@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# PAM service "otorongo": what the login window (oto-greeter) and the lock screen (oto-lock) should ask. They authenticate
+# and check the account (pam_authenticate, pam_acct_mgmt); they open no PAM session, loginwindow starts the user's session.
+# NOTE: today both ask the service "login" (GreeterController's default; oto-lock names it), so /etc/pam.d/login is what
+# applies and this file is unused until they are switched to "otorongo" (an open item, docs/PORTS.md).
+# Installed as otorongo.sample and copied to etc/pam.d/otorongo (under the ports prefix, normally /usr/local) if there is none; edit it freely.
+#
+# auth
+auth		include		system
+# account
+account		required	pam_nologin.so
+account		include		system
+# session
+session		include		system
+# password
+password	include		system

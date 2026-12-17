@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+
+# PROVIDE: otorongo_settings_helper
+# REQUIRE: DAEMON
+# KEYWORD: shutdown
+#
+# settings-helper: the one root process System Preferences asks to change system-wide settings (the time, the zone, ...).
+# It listens on a Unix socket, asks the kernel who is calling on every connection, and serves only root and wheel.
+#
+# otorongo_settings_helper_enable (bool): Set to YES to run it.
+#                                         Default: NO
+# otorongo_settings_helper_socket (string): The socket's path (OTO_SETTINGS_SOCKET).
+#                                         Default: /var/run/otorongo/settings-helper.sock
+
+. /etc/rc.subr
+
+name="otorongo_settings_helper"
+rcvar="${name}_enable"
+start_precmd="${name}_prestart"
+
+load_rc_config "$name"
+
+: ${otorongo_settings_helper_enable:="NO"}
+: ${otorongo_settings_helper_socket:="/var/run/otorongo/settings-helper.sock"}
+
+pidfile="/var/run/${name}.pid"
+procname="%%PREFIX%%/libexec/otorongo/settings-helper"
+command="/usr/sbin/daemon"
+command_args="-f -p ${pidfile} -T ${name} /usr/bin/env OTO_SETTINGS_SOCKET=${otorongo_settings_helper_socket} ${procname}"
+
+otorongo_settings_helper_prestart()
+{
+	/bin/mkdir -p "$(/usr/bin/dirname "${otorongo_settings_helper_socket}")"
+	/bin/rm -f "${otorongo_settings_helper_socket}"
+}
+
+run_rc_command "$1"

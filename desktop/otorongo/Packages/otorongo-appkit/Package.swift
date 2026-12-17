@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
 import PackageDescription
 import CompilerPluginSupport
+import Foundation
+
+// swift-syntax (the macros' only external dependency) comes from GitHub unless OTO_VENDORED_SYNTAX_DIR names a checkout of
+// it (tag 604.0.0, the version in Package.resolved): the ports build offline and extract it as a distfile (ports/, PHASE7 S3).
+let syntax: Package.Dependency = ProcessInfo.processInfo.environment["OTO_VENDORED_SYNTAX_DIR"].map { .package(path: $0) }
+    ?? .package(url: "https://github.com/swiftlang/swift-syntax.git", "602.0.0"..<"700.0.0")
 
 // AppKit (PHASE3.md): Jaguar's Cocoa in the modern SDK's spellings. A kit:
 // it depends only downward (ADR-0007) and never on the WindowServer,
@@ -19,7 +25,7 @@ let package = Package(
         .package(path: "../otorongo-coregraphics"),
         .package(path: "../otorongo-text"),
         .package(path: "../otorongo-appearance"),
-        .package(url: "https://github.com/swiftlang/swift-syntax.git", "602.0.0"..<"700.0.0"),
+        syntax,
     ],
     targets: [
         // `@Responder`: the action table, generated natively from @IBAction

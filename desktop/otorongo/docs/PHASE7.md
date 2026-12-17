@@ -104,3 +104,14 @@ login service, logs in, opens Firefox and GIMP, builds a sample with `otorongo-b
   `/usr/local/Applications` (test added). `tools/smoke/staged-session.sh` runs a session from the stage: ok on Linux, and ok
   in the jail **with every `Packages/*/.build` moved away** (`OTO_STAGE_HIDE_BUILD=1`). Not yet: the shared runtime and
   dynamic kits (spike G), `NAMES.md` read by the scripts, the rc.d script (S3).
+- **S2 (2026-12-17):** `otorongo-bundle` builds `Contents/<platform>` bundles (document types, `--service`, linked resources), has a SwiftPM
+  plugin (Linux/6.3.1 only; the CLI is the supported path), and the six `make-*-app.sh` are thin wrappers.
+- **S3 (2026-12-17):** `ports/` holds `x11/otorongo`, `devel/otorongo-devel`, `x11/otorongo-foreign`; in the jail all three pass
+  `make stage`, `check-plist`, `stage-qa`, and the session smoke runs from the port's stage. **Open:** a clean-jail
+  `pkg install` (the unprivileged `.pkg` files carry no inter-port dependencies; poudriere or the owner's root step),
+  no `distinfo` until a release tag, PAM service name (`login` is read, the shipped `pam.d/otorongo` is not), SDK ships
+  `.swiftmodule` not `.swiftinterface`, `.desktop` hook unbuilt. See docs/PORTS.md.
+- **S5, S6 (2026-12-17):** docs and three samples landed; the Mac Studio ran the two-SDK test (the Mac Pro's Swift 5.7 cannot read
+  tools-version 6.2). Gaps they found (defaults tool, Undo/Redo via the window, service slug, Applications place,
+  System Preferences menu item, bundle `--service`) are fixed.
+- **Remaining:** S4 (foreign apps in the jail; needs the owner's `pkg install xmessage kcalc`), S7, S8 (metal, owner-gated).
