@@ -19,6 +19,10 @@ let package = Package(
         .executable(name: "oto-servicessmoke", targets: ["oto-servicessmoke"]),
         .executable(name: "ActivityMonitor", targets: ["ActivityMonitor"]),
         .executable(name: "Preview", targets: ["Preview"]),
+        .library(name: "PrefPaneKit", targets: ["PrefPaneKit"]),
+        .library(name: "SystemPreferencesCore", targets: ["SystemPreferencesCore"]),
+        .executable(name: "SystemPreferences", targets: ["SystemPreferences"]),
+        .executable(name: "oto-prefsscene", targets: ["oto-prefsscene"]),
         .library(name: "PreviewCore", targets: ["PreviewCore"]),
         .executable(name: "oto-activityscene", targets: ["oto-activityscene"]),
         .library(name: "TextEditCore", targets: ["TextEditCore"]),
@@ -101,6 +105,24 @@ let package = Package(
             "PreviewCore", .product(name: "AppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // System Preferences (PHASE6 S1): the pane base, the shell and the program.
+        .target(name: "PrefPaneKit", dependencies: [
+            .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .target(name: "SystemPreferencesCore", dependencies: [
+            "PrefPaneKit", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "SystemPreferences", dependencies: [
+            "SystemPreferencesCore", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .executableTarget(name: "oto-prefsscene", dependencies: [
+            "SystemPreferencesCore", "PrefPaneKit", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "SystemPreferencesCoreTests", dependencies: [
+            "SystemPreferencesCore", "PrefPaneKit", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "PreviewCoreTests", dependencies: [
             "PreviewCore", .product(name: "AppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),

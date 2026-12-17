@@ -1,6 +1,6 @@
 # Phase 6: settings and polish
 
-- Status: **Draft, 2026-12-17. Scope chosen by the owner (System Preferences first; the Phase 5 carry-overs ride along). Decisions in §3 are recommendations awaiting a ruling.**
+- Status: **Scope settled by the owner, 2026-12-17: System Preferences first, the Phase 5 carry-overs ride along, and every recommendation in §3 is accepted (P6.0a–f).**
 - Date: 2026-12-17
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 6
 - Depends on: [PHASE5](PHASE5.md) (closed 2026-12-17), [PHASE4](PHASE4.md) (shell),
@@ -95,4 +95,28 @@ As CLAUDE.md. In particular: tests under a second, Linux and FreeBSD both green,
 
 ## 10. Progress
 
-(Not started. Next: the owner's rulings on §3, then S1.)
+### S1. Preferences framework (2026-12-17)
+
+- **`settings-helper`.** The wire is `SettingsPlan` (OtoIPC, so a pane and the helper share it): a closed enumeration
+  (`setTime`, `setTimeZone`, `setHostName`, `setSharing`), parsed from bytes with every field checked (zone names
+  cannot leave the zone directory, host names follow DNS), and `HelperReply`. `SettingsHelperCore` is the
+  decision: the caller is checked (root or `wheel`, asked afresh each request) **before the request is read**. The
+  `settings-helper` executable listens on `OTO_SETTINGS_SOCKET` (default `/var/run/otorongo/settings-helper.sock`,
+  mode 0666), takes the caller from `peerCredentials`, and applies time, zone and host name with plain system calls;
+  `setSharing` is refused until the Sharing pane. `SettingsClient.request(_:)` is what a pane calls. 8 tests; run by
+  hand against a private socket, a non-root `wheel` caller got `failed` (not permitted by the kernel), a bad tag
+  and a path-escaping zone got `invalid`.
+- **Panes.** `PrefPaneKit`: `NSPreferencePane` (`loadMainView`, `willSelect`, `didSelect`, `willUnselect`,
+  `didUnselect`, `needsPadlock`), `PaneDescriptor` and `PaneRegistry.standard()`, Jaguar's list as `menu-1`
+  shows it in four groups. **Classic is left out** (a non-goal); panes without a built version are
+  `PlaceholderPane`s. Panes run in the shell's process for now (P6.0a's allowed start); the move out of process is
+  a leftover in §4.
+- **System Preferences.** `SystemPreferencesCore` (`ShowAllView`, `SystemPreferencesWindowController` with the
+  toolbar, Show All and the user's four panes, a pane sizing the window), `SystemPreferences` (the program),
+  `tools/make-systempreferences-app.sh`. The Show All view passes `menu-1` as `sysprefs-showall` (5 accepted:
+  the two lights' rims; icons, captions and headings are masked: the theme's icons are Tango-derived, the
+  font is a substitute; `refcheck/sysprefs-showall.md`).
+- **Real session.** `tools/smoke/systempreferences.sh`: a click on General shows that pane, a click on Show All
+  returns, and it idles at no CPU. It found a real fault the unit tests did not: the controller had no action
+  table (`@Responder`), so the toolbar's Show All crashed with "unrecognized selector". A test now sends the
+  actions through `NSApplication`.

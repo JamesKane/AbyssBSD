@@ -19,12 +19,23 @@ let package = Package(
         .library(name: "PasteboardCore", targets: ["PasteboardCore", "CPasteboardWayland"]),
         .executable(name: "open", targets: ["open"]),
         .executable(name: "dbus-bridge", targets: ["dbus-bridge"]),
+        .library(name: "SettingsHelperCore", targets: ["SettingsHelperCore"]),
+        .executable(name: "settings-helper", targets: ["settings-helper"]),
     ],
     dependencies: [
         .package(path: "../otorongo-platform"),
         .package(path: "../otorongo-ipc"),
     ],
     targets: [
+        // `settings-helper`'s plans, policy and handler (PHASE6 S1): bytes in, a decision out.
+        .target(name: "SettingsHelperCore", dependencies: [.product(name: "OtoIPC", package: "otorongo-ipc")],
+                swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .testTarget(name: "SettingsHelperTests", dependencies: ["SettingsHelperCore", .product(name: "OtoIPC", package: "otorongo-ipc")]),
+        .executableTarget(name: "settings-helper", dependencies: [
+            "SettingsHelperCore",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // The D-Bus wire format and nothing else (PHASE4 S6.1), for the
         // `dbus-bridge` to come: a codec, never a bus (ADR-0005).
         .target(name: "DBusWire",
