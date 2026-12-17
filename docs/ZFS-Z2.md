@@ -1086,3 +1086,15 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   case's (`abz2zil`, `abz2log`). Shutdown: the kernel's `unmount_all` is a forced unmount, which the
   `kld` case runs on a dataset with unsynced data (`zfs_doomed`): the pool imports and has the data.
   A real reboot with a dataset mounted (two boots) is not a case of its own.
+- **Step 10.5, a reboot with a dataset mounted; step 10 closed** (2026-12-17; exit 5). Two new `kld`
+  cases, `x86_64-kld-reboot` and `aarch64-kld-reboot` (warm reset, one machine, a 192 MiB disk both
+  boots see): the first boot makes a pool, mounts a dataset, writes (a file synced, one not, a
+  directory, one held open) and calls `reboot(2)`, which unmounts and resets; the second finds the
+  pool, imports it without `-f`, reads everything, scrubs it with no errors and unloads. The
+  kernel's first-boot reset is skipped for it (`abyss.test.zfs_reboot`), so the program runs in
+  the first boot too. The arm64 release build of `zfs.ko` read the atomics' flag
+  (`hal::atomic::LSE`), which the kernel now exports. The FreeBSD recording of `zfs.sh` exists for
+  aarch64 as well as x86_64 (identical), and both shell cases match it. The shell case's final
+  `No such file or directory` is the kyua baseline of 15.2 (B4 of BASELINE-15.2.md, not recorded
+  yet), reached only because `ABYSS_DIFF` narrowed the run. Step 10 is done; next is the OpenZFS
+  2.4.4 import (BASELINE-15.2.md §4), then step 11.
