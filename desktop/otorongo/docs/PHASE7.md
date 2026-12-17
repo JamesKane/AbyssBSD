@@ -45,7 +45,7 @@ the owner's jail step. S5 and S6 can run beside S3. S7 is independent. S8 is las
 | # | Decision | Ruling |
 |---|---|---|
 | P7.0a | Where applications install | `/usr/local/Applications`, inside PREFIX; Finder presents it as the top-level Applications; `/Applications` an optional symlink ([ADR-0008](adr/0008-install-layout.md)) |
-| P7.0b | Package split | Overlay in `./ports`, one port per Swift package and an `otorongo` meta-port (ARCHITECTURE §6); swift-syntax vendored as a distfile; verified in the CI jail |
+| P7.0b | Package split | **Amended 2026-12-17:** SwiftPM path dependencies compile dependencies from source, so one port per package would rebuild everything below it. The overlay in `./ports` is a **runtime + devel pair from one source**: `x11/otorongo` (desktop, apps, runtime), `devel/otorongo-devel` (SDK: swiftmodules/swiftinterfaces and `otorongo-bundle`), and `x11/otorongo-foreign` (Firefox policy, GTK and Qt themes); swift-syntax vendored as a distfile; verified by `make stage`/`check-plist` against a ports tree cloned into the jail user's home (package creation and a clean-jail install stay the owner's root step) |
 | P7.0c | Hardware | The metal run (PHASE2 P2.0b) is a Phase 7 gate: 1.0 is not claimed on headless evidence alone |
 | P7.0d | Names | Jaguar names are working names, kept in [NAMES.md](NAMES.md) so a rename is mechanical ([ADR-0009](adr/0009-names.md)) |
 

@@ -189,10 +189,12 @@ its dependents from `path:` to `url:` + version, with no source changes.
 - Development host: Linux or FreeBSD. A change is green only when it is
   green on both, and on a FreeBSD VM or jail for anything touching devd,
   PAM, DRM or jails.
-- Packaging: a ports overlay with one port per package
-  (`devel/otorongo-coregraphics`, `x11-toolkits/otorongo-appkit`,
-  `x11-wm/otorongo-windowserver`, …), plus an `otorongo` meta-port for the
-  whole desktop. The services package synthesizes `.app` bundles for
+- Packaging: a ports overlay (`ports/`) of a runtime and devel pair built
+  from one source tree: `x11/otorongo` (the desktop, its apps and runtime),
+  `devel/otorongo-devel` (the SDK and `otorongo-bundle`) and
+  `x11/otorongo-foreign` (Firefox policy, GTK and Qt themes). Not one port per
+  package: SwiftPM path dependencies compile their dependencies from source
+  ([PHASE7](PHASE7.md) P7.0b). The services package synthesizes `.app` bundles for
   `.desktop` files in a post-install hook.
 
 ## 7. Cross-cutting rules

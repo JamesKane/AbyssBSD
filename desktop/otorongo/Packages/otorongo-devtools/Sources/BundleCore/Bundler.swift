@@ -5,8 +5,10 @@
 //
 //   Foo.app/Contents/Info.plist
 //   Foo.app/Contents/PkgInfo            "APPL????"
-//   Foo.app/Contents/MacOS/Foo          the executable
-//   Foo.app/Contents/Resources/…        the resources folder, copied
+//   Foo.app/Contents/<platform>/Foo     the executable (ADR-0006: `FreeBSD`, `Linux`; not `MacOS`)
+//   Foo.app/Contents/Resources/…        the resources folder, and the package's SwiftPM resource
+//                                       bundles (`.bundle` on FreeBSD, `.resources` on Linux), copied
+//                                       or linked
 //
 // The Info.plist is a template's keys (if one is given) with the bundle's
 // own keys filled in where the template leaves them out; values given on
@@ -16,8 +18,23 @@
 import Foundation
 
 package struct BundleSpec: Sendable {
-    /// The built executable to copy into `Contents/MacOS`.
+    /// The built executable to copy into `Contents/<platform>`.
     package var executable: String
+    /// `CFBundleExecutable`, when it is not the bundle's name (`Activity Monitor.app` runs `ActivityMonitor`).
+    package var executableName: String?
+    /// The directory under `Contents` that holds the executable: `FreeBSD` or `Linux`, the host's by default.
+    /// Tests override it.
+    package var platform = Bundler.hostPlatform
+    /// A SwiftPM build directory; the resource bundles beside the executable (`Package_Target.bundle` and
+    /// `Package_Target.resources`) go into `Contents/Resources`.
+    package var resourceBundlesFrom: String?
+    /// When set, the resource bundles are kept once in this directory (copied there if it lacks them) and
+    /// the bundle holds relative symbolic links to them: a staged install shares one copy among its bundles.
+    package var linkResourceBundlesInto: String?
+    /// `CFBundleDocumentTypes` entries, added to the template's.
+    package var documentTypes: [DocumentType] = []
+    /// `CFBundleIconFile`: a file name in `Contents/Resources`.
+    package var iconFile: String?
     /// The bundle's name (`Foo` for `Foo.app`); also `CFBundleName`.
     package var name: String
     package var identifier: String
@@ -36,6 +53,61 @@ package struct BundleSpec: Sendable {
     }
 }
 
+/// One `CFBundleDocumentTypes` entry: what `lsd` reads to open a file with the application.
+package struct DocumentType: Sendable, Equatable {
+    package var name: String
+    package var extensions: [String] = []
+    /// `Editor`, `Viewer`, `Shell` or `None`.
+    package var role = "Viewer"
+    /// Uniform type identifiers (`public.png`), written as `LSItemContentTypes` and `CFBundleTypeUTIs`.
+    package var utis: [String] = []
+    package var mimeTypes: [String] = []
+
+    package init(name: String, extensions: [String] = [], role: String = "Viewer", utis: [String] = [],
+                 mimeTypes: [String] = []) {
+        self.name = name; self.extensions = extensions; self.role = role; self.utis = utis
+        self.mimeTypes = mimeTypes
+    }
+
+    /// Parse `name=PNG image;ext=png,apng;role=Viewer;uti=public.png;mime=image/png`.
+    /// Only `name` and one of `ext`, `uti` or `mime` are required.
+    package init(parsing text: String) throws(BundleError) {
+        var t = DocumentType(name: "")
+        var hasRole = false
+        for field in text.split(separator: ";", omittingEmptySubsequences: true) {
+            guard let eq = field.firstIndex(of: "=") else { throw BundleError("document type field \"\(field)\" is not key=value") }
+            let key = field[..<eq].trimmingCharacters(in: .whitespaces)
+            let value = String(field[field.index(after: eq)...])
+            let list = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            switch key {
+            case "name": t.name = value
+            case "ext": t.extensions = list
+            case "role": t.role = value; hasRole = true
+            case "uti": t.utis = list
+            case "mime": t.mimeTypes = list
+            default: throw BundleError("unknown document type key \"\(key)\"")
+            }
+        }
+        _ = hasRole
+        guard !t.name.isEmpty else { throw BundleError("a document type needs name=") }
+        guard !(t.extensions.isEmpty && t.utis.isEmpty && t.mimeTypes.isEmpty) else {
+            throw BundleError("document type \"\(t.name)\" needs ext=, uti= or mime=")
+        }
+        guard ["Editor", "Viewer", "Shell", "None"].contains(t.role) else {
+            throw BundleError("document type role \"\(t.role)\" is not Editor, Viewer, Shell or None")
+        }
+        self = t
+    }
+
+    var plist: [String: Any] {
+        var d: [String: Any] = ["CFBundleTypeName": name, "CFBundleTypeRole": role]
+        if !extensions.isEmpty { d["CFBundleTypeExtensions"] = extensions }
+        if !mimeTypes.isEmpty { d["CFBundleTypeMIMETypes"] = mimeTypes }
+        if !utis.isEmpty { d["LSItemContentTypes"] = utis; d["CFBundleTypeUTIs"] = utis }
+        return d
+    }
+}
+
 package struct BundleError: Error, CustomStringConvertible {
     package let description: String
     init(_ d: String) { description = d }
@@ -49,15 +121,18 @@ package enum Bundler {
         guard fm.isExecutableFile(atPath: spec.executable) else {
             throw BundleError("\(spec.executable) is not an executable file")
         }
-        guard !spec.name.isEmpty, !spec.name.utf8.contains(0x2F) else { throw BundleError("bad bundle name \"\(spec.name)\"") }
+        guard Self.isFileName(spec.name) else { throw BundleError("bad bundle name \"\(spec.name)\"") }
+        guard Self.isFileName(spec.executableName ?? spec.name) else { throw BundleError("bad executable name") }
+        guard Self.isFileName(spec.platform) else { throw BundleError("bad platform \"\(spec.platform)\"") }
+        if let icon = spec.iconFile, !Self.isFileName(icon) { throw BundleError("bad icon file name \"\(icon)\"") }
         let app = (spec.outputDirectory as NSString).appendingPathComponent(spec.name + ".app")
         let contents = (app as NSString).appendingPathComponent("Contents")
-        let macOS = (contents as NSString).appendingPathComponent("MacOS")
+        let platformDirectory = (contents as NSString).appendingPathComponent(spec.platform)
         let resources = (contents as NSString).appendingPathComponent("Resources")
         do {
             if fm.fileExists(atPath: app) { try fm.removeItem(atPath: app) }
-            try fm.createDirectory(atPath: macOS, withIntermediateDirectories: true)
-            let exe = (macOS as NSString).appendingPathComponent(spec.name)
+            try fm.createDirectory(atPath: platformDirectory, withIntermediateDirectories: true)
+            let exe = (platformDirectory as NSString).appendingPathComponent(spec.executableName ?? spec.name)
             try fm.copyItem(atPath: spec.executable, toPath: exe)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe)
             if let r = spec.resources {
@@ -69,6 +144,9 @@ package enum Bundler {
             } else {
                 try fm.createDirectory(atPath: resources, withIntermediateDirectories: true)
             }
+            if let build = spec.resourceBundlesFrom {
+                try addResourceBundles(from: build, to: resources, linkingInto: spec.linkResourceBundlesInto)
+            }
             let info = try infoDictionary(spec)
             let data = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             try data.write(to: URL(fileURLWithPath: (contents as NSString).appendingPathComponent("Info.plist")))
@@ -79,6 +157,56 @@ package enum Bundler {
             throw BundleError("could not make \(app): \(error)")
         }
         return app
+    }
+
+    /// A SwiftPM resource bundle's file name: `Package_Target.bundle` (FreeBSD) or `Package_Target.resources` (Linux).
+    static func isResourceBundle(_ name: String) -> Bool {
+        (name.hasSuffix(".bundle") || name.hasSuffix(".resources")) && name.contains("_")
+    }
+
+    static func isFileName(_ s: String) -> Bool {
+        !s.isEmpty && s != "." && s != ".." && !s.utf8.contains(0x2F) && !s.utf8.contains(0)
+    }
+
+    /// Copy (or link) the resource bundles found beside a built executable into `resources`.
+    static func addResourceBundles(from build: String, to resources: String, linkingInto shared: String?) throws {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: build) else { throw BundleError("cannot read \(build)") }
+        for name in names.sorted() where isResourceBundle(name) {
+            let source = (build as NSString).appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: source, isDirectory: &isDir), isDir.boolValue else { continue }
+            let destination = (resources as NSString).appendingPathComponent(name)
+            if fm.fileExists(atPath: destination) || (try? fm.destinationOfSymbolicLink(atPath: destination)) != nil {
+                try fm.removeItem(atPath: destination)
+            }
+            if let shared {
+                try fm.createDirectory(atPath: shared, withIntermediateDirectories: true)
+                let one = (shared as NSString).appendingPathComponent(name)
+                if !fm.fileExists(atPath: one) { try fm.copyItem(atPath: source, toPath: one) }
+                try fm.createSymbolicLink(atPath: destination,
+                                          withDestinationPath: relativePath(from: resources, to: one))
+            } else {
+                try fm.copyItem(atPath: source, toPath: destination)
+            }
+        }
+    }
+
+    /// The path that leads from directory `from` to `to`, as a relative one (both made absolute first).
+    static func relativePath(from: String, to: String) -> String {
+        func parts(_ p: String) -> [Substring] {
+            let abs = p.hasPrefix("/") ? p : FileManager.default.currentDirectoryPath + "/" + p
+            var out: [Substring] = []
+            for c in abs.split(separator: "/") {
+                if c == "." { continue }
+                if c == ".." { _ = out.popLast() } else { out.append(c) }
+            }
+            return out
+        }
+        let a = parts(from), b = parts(to)
+        var i = 0
+        while i < a.count, i < b.count, a[i] == b[i] { i += 1 }
+        return (Array(repeating: "..", count: a.count - i) + b[i...].map(String.init)).joined(separator: "/")
     }
 
     /// The Info.plist: the template's keys, then the bundle's where the
@@ -106,9 +234,26 @@ package enum Bundler {
         for (k, v) in defaults where info[k] == nil { info[k] = v }
         // These describe this bundle; a template can't say otherwise.
         info["CFBundleName"] = spec.name
-        info["CFBundleExecutable"] = spec.name
+        info["CFBundleExecutable"] = spec.executableName ?? spec.name
         info["CFBundleIdentifier"] = spec.identifier
+        if let icon = spec.iconFile { info["CFBundleIconFile"] = icon }
+        if !spec.documentTypes.isEmpty {
+            info["CFBundleDocumentTypes"] = (info["CFBundleDocumentTypes"] as? [[String: Any]] ?? []) + spec.documentTypes.map(\.plist)
+        }
         return info
+    }
+
+    /// The `Contents/` directory name for this host's executables (ADR-0006).
+    package static var hostPlatform: String {
+        #if os(FreeBSD)
+        "FreeBSD"
+        #elseif os(Linux)
+        "Linux"
+        #elseif os(macOS)
+        "MacOS"
+        #else
+        "Unknown"
+        #endif
     }
 
     /// The ISA the executable was built for, as SERVICES §5 names them.
