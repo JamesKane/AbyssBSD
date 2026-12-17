@@ -85,13 +85,13 @@ As CLAUDE.md. In particular: tests under a second, Linux and FreeBSD both green,
 ## 9. Exit checklist (to be ticked)
 
 - [ ] The Jaguar user's checklist below is written (it is) and passes in a real session on Linux and in the jail
-- [x] System Preferences opens, lists the panes and loads each; every pane in §2 S2 is built or recorded as moved (24 registered; CDs & DVDs, ColorSync, Internet, QuickTime and Speech stay placeholders, recorded in §10)
+- [x] System Preferences opens, lists the panes and loads each; every pane in §2 S2 is built or recorded as moved (all 24 registered and built; the five without a Guidebook reference have composed records)
 - [x] `settings-helper` refuses a caller outside `wheel`; each system-wide change goes through a typed plan (`SettingsHelperTests`; Date & Time and Sharing send plans)
 - [x] Greeter with PAM, and screen lock, in a real session (`tools/smoke/greeter.sh`, `tools/smoke/lock.sh`; both ok on Linux and in the jail). Open: switching to another account needs a root loginwindow; the lock has no trigger yet
 - [ ] Genie, sheet slide, Dock effects and Exposé within their frame budgets (jail bench). All built (S4); the existing bench lanes (C1, C2, C6) stay within 2σ in the jail with them present, but **no bench lane yet measures an effect running** (the lanes are described in EFFECTS.md, not written)
-- [ ] The five Phase 5 carry-overs built, or recorded as moved with the reason. Done: Dock bounce, tile drag, file watching, the `@safe`/`@unsafe` audit, the Terminal inspector and preferences. **Moved to Phase 7, not built:** `applicationDockMenu` (needs an application-to-Dock protocol). Bidi text (UAX #9) was moved too, then built afterwards the same day: see S5, "Bidi"
-- [x] Foreign-app theme, icons and cursors (GTK 4 checked; GTK 3 and Qt not); Qt menus (Wayland-native since Phase 4 S7.Q) and opt-in XWayland **built** (P6.0d: see "S6b" below); Graphite **moved** (no references)
-- [ ] Every package's tests on Linux and FreeBSD, each under a second; the smokes; the jail bench; library evolution; every reference scene. **Done 2026-12-17:** all tests green on Linux and in the jail, library evolution ok on both, bench within 2σ, 78 of 80 Jaguar scenes PASS. **Open:** `sysprefs-intl-1` and `-5` (recorded FAILs); all ten smokes (session, terminal-session, terminal, services, activitymonitor, textedit-files, gtkchooser, greeter, lock, systempreferences) pass on Linux and in the jail after fixes the jail found: `sethostname`'s `Int32` length, the Finder's Trash state (now always watched; the poll is 10 s), and the lock smoke's start order
+- [ ] The five Phase 5 carry-overs built, or recorded as moved with the reason. Done: Dock bounce, tile drag, file watching, the `@safe`/`@unsafe` audit, the Terminal inspector and preferences. **All built (2026-12-17):** `applicationDockMenu` (wire `dockmenu`/`dockactivate`, Dock shows the app's items above its own) and bidi (UAX #9, see "S5: bidi text").
+- [x] Foreign-app theme, icons and cursors (GTK 4 checked; GTK 3 and Qt not); Qt menus (Wayland-native since Phase 4 S7.Q) and opt-in XWayland **built** (P6.0d: see "S6b" below); Graphite **built** as an Aqua variant (composed: no Jaguar Graphite capture exists; `refcheck/graphite-composed.md`)
+- [ ] Every package's tests on Linux and FreeBSD, each under a second; the smokes; the jail bench; library evolution; every reference scene. **Done 2026-12-17:** all tests green on Linux and in the jail, library evolution ok on both, bench within 2σ, 80 of 80 Jaguar scenes PASS. `sysprefs-intl-1` and `-5` now PASS. all ten smokes (session, terminal-session, terminal, services, activitymonitor, textedit-files, gtkchooser, greeter, lock, systempreferences) pass on Linux and in the jail after fixes the jail found: `sethostname`'s `Int32` length, the Finder's Trash state (now always watched; the poll is 10 s), and the lock smoke's start order
 
 ### The Jaguar user's checklist (P6.0e)
 
@@ -146,13 +146,13 @@ automated) or **open**.
 
 ### S2. Panes (2026-12-17)
 Built by four parallel agents, each in its own files, then reviewed together. 24 panes are registered; five stay
-placeholders (CDs & DVDs, ColorSync, Internet, QuickTime, Speech).
+(CDs & DVDs, ColorSync, Internet, QuickTime and Speech were placeholders here; built 2026-12-17, composed records).
 - **With a Jaguar reference, scenes pass:** General, Displays (2), Keyboard (2), Mouse, Energy Saver (2),
   Date & Time (4), Screen Effects (3), Universal Access (4), International 2–4: 23 of 25 `sysprefs-*` scenes PASS,
   every accepted region citing a part record.
-- **Known FAIL, recorded:** `sysprefs-intl-1` (about 64 px: the language list's scroll-arrow rows) and
+- **Fixed 2026-12-17 (now PASS):** `sysprefs-intl-1` (about 64 px: the language list's scroll-arrow rows) and
   `sysprefs-intl-5` (the Input Menu table has no flag pictures; its checkboxes, header and scroller differ).
-  Their records say so. Left open for the exit checklist.
+  Both pass with recorded accepted regions; one rests on a recorded `checkbox` deviation (a disabled, checked box draws light blue where Jaguar draws grey-white: fix belongs in `controls.dl`).
 - **Composed, no reference (REFERENCE-SCREENS §5):** Desktop, Dock, My Account, Accounts, Login Items, Sound,
   Network, Sharing, Software Update, Startup Disk (`refcheck/sysprefs-<id>-composed.md`).
 - **Through `settings-helper`:** Date & Time (`setTimeZone`, `setTime`) and Sharing (`setHostName`, `setSharing`),
@@ -216,7 +216,7 @@ run). WindowServer 245 tests.
 - **Terminal:** Inspector (⌘I; Shell, Processes, Emulation, Buffer, Display, Color, Window) and Preferences (⌘,),
   composed, no pictures checked (no scene yet); font, colour and cursor choice and foreground-process lists are
   dimmed or absent. 14 new tests.
-- **Still not done from the carry-overs:** `applicationDockMenu` (a protocol between an application and the Dock).
+- **applicationDockMenu is built** (see the Dock commit): no Jaguar reference, composed record `refcheck/dock-menu.md`.
 - **Bidi (UAX #9), built afterwards (2026-12-17):** see "S5: bidi text" below for what it covers and what it does not.
 
 ### S5: bidi text (UAX #9), 2026-12-17
@@ -270,7 +270,7 @@ popovers and scroll bars were not rendered; Qt is documented only. **Qt dbusmenu
 ### Gates run on Linux (2026-12-17)
 `tools/dev test`: every package green (the AppKit suite's `theBarDescribesValidatesSubscribesAndChooses` has a
 0.5 s deadline and failed once under load: a pre-existing flake to harden); `tools/dev check` ok; all 80 non-Tiger
-reference scenes PASS except `sysprefs-intl-1` and `-5` (recorded FAILs); greeter, lock and System Preferences
+reference scenes PASS; greeter, lock and System Preferences
 smokes ok. A screenshot of a real session is in the README (`tools/screenshot-desktop.sh`).
 
 ### S6b. Opt-in XWayland and Qt menus on X11 (P6.0d, 2026-12-17)
