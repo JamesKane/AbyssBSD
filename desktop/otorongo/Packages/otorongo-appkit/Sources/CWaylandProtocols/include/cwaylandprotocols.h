@@ -33,6 +33,7 @@
 #define namespace namespace_
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #undef namespace
+#include "ext-session-lock-v1-client-protocol.h"
 
 static const struct wl_interface *const wc_compositor_iface = &wl_compositor_interface;
 static const struct wl_interface *const wc_shm_iface = &wl_shm_interface;
@@ -41,6 +42,7 @@ static const struct wl_interface *const wc_output_iface = &wl_output_interface;
 static const struct wl_interface *const wc_data_device_manager_iface = &wl_data_device_manager_interface;
 static const struct wl_interface *const wc_xdg_wm_base_iface = &xdg_wm_base_interface;
 static const struct wl_interface *const wc_layer_shell_iface = &zwlr_layer_shell_v1_interface;
+static const struct wl_interface *const wc_session_lock_manager_iface = &ext_session_lock_manager_v1_interface;
 static const struct wl_interface *const wc_xdg_activation_iface = &xdg_activation_v1_interface;
 static const struct wl_interface *const wc_text_input_manager_iface = &zwp_text_input_manager_v3_interface;
 static const struct wl_interface *const wc_decoration_manager_iface = &zxdg_decoration_manager_v1_interface;

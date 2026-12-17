@@ -158,3 +158,12 @@ placeholders (CDs & DVDs, ColorSync, Internet, QuickTime, Speech).
 - **Smoke:** `tools/smoke/greeter.sh`: a wrong password does not start the session, the right one does.
 - **Our mark:** the owner's panther head (cut out of the supplied picture) replaces the Apple placeholder in the
   system menu and login window (P4.0e settled).
+- **Screen lock:** `ext-session-lock-v1` client in `WaylandClient` (`SessionLock`, `LockWindow`; generated code
+  added to AppKit's `CWaylandProtocols` by `tools/gen-protocols.sh`), `LockCore` (`LockModel`, tested; `LockPainter`,
+  composed: no Jaguar reference shows a lock) and `oto-lock`. It must run on the privileged connection (a shell
+  component or service of loginwindow: `WAYLAND_SOCKET`; connecting to the privileged socket by path is not
+  enough). `tools/smoke/lock.sh`: locks, refuses a wrong password and stays locked, unlocks on the right one. A
+  lock surface may not commit before its configure (the compositor killed the first try with "committed with a
+  null buffer"); a lock client that dies leaves the session locked, as designed.
+  **Not done:** a trigger (idle time and the Screen Effects hot corner/"require password" setting should start it
+  as an on-demand service), and no `--fake-auth` guard beyond it being an argument of the program.
