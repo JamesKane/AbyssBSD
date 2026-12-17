@@ -2,7 +2,7 @@
 //! Cryptographic primitives: the ChaCha20 stream cipher (RFC 8439) and
 //! the BLAKE2b hash (RFC 7693), as FreeBSD's fxrng uses them; SHA-1, for
 //! identifiers FreeBSD derives with it; and what kernel TLS needs: AES
-//! (FIPS 197) in CBC and GCM modes, ChaCha20-Poly1305, SHA-256, SHA-384,
+//! (FIPS 197) in CBC, CCM and GCM modes, ChaCha20-Poly1305, SHA-256, SHA-384,
 //! and HMAC.
 //!
 //! Pure, constant-time where it matters (no data-dependent branches or
@@ -20,6 +20,7 @@
 pub mod aes;
 pub mod blake2b;
 pub mod cbc;
+pub mod ccm;
 pub mod chacha20;
 pub mod chacha20poly1305;
 pub mod gcm;

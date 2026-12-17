@@ -439,3 +439,62 @@ fn poly1305_final_reduction() {
         assert_eq!(m.finish().to_vec(), unhex(want), "{} bytes", msg.len());
     }
 }
+
+#[test]
+fn ccm_matches_openssl() {
+    // AES-CCM with a 12-byte nonce and a 16-byte tag, made by OpenSSL: key bytes 0, 1, 2, ...,
+    // nonce 0x40, 0x41, ..., associated data i * 7, plaintext i * 13 + 5 (all mod 256). The
+    // 300-byte associated data uses the two-byte length prefix's longest form below 0xff00.
+    let cases: [(usize, usize, usize, &str, &str); 5] = [
+        (16, 0, 0, "", "0a3f5323dafd91e29f8104692df61412"),
+        (
+            16,
+            8,
+            23,
+            "759db202a6ff7b54f2bde39980a7505455584770889570",
+            "21cc58fa4c3b19192308504bcd3b5e58",
+        ),
+        (
+            32,
+            20,
+            64,
+            "fc9e0f68b2aab02be1f34e546e35d2d59d0ee3d3c1a9a66c6d2532b6f079d6fe6a29b23592618a76c39ac06d76b3edc757ac26e68465bde3014be444c374855d",
+            "e9544e2d2730f3769881e484a3604fb2",
+        ),
+        (32, 300, 1, "fc", "5c7e85c21e9bf0871959381e47180f25"),
+        (
+            16,
+            16,
+            33,
+            "759db202a6ff7b54f2bde39980a750545558477088957099028380bf965f47968e",
+            "f2a6e902ffc8590114a02622aa981765",
+        ),
+    ];
+    for (kl, al, pl, ct, tag) in cases {
+        let key: std::vec::Vec<u8> = (0..kl as u8).collect();
+        let aes = crate::aes::Aes::new(&key).unwrap();
+        let nonce: [u8; 12] = core::array::from_fn(|i| 0x40 + i as u8);
+        let aad: std::vec::Vec<u8> = (0..al).map(|i| (i * 7) as u8).collect();
+        let pt: std::vec::Vec<u8> = (0..pl).map(|i| (i * 13 + 5) as u8).collect();
+        let mut data = pt.clone();
+        let t = crate::ccm::seal(&aes, &nonce, &aad, &mut data).unwrap();
+        assert_eq!(data, unhex(ct), "ciphertext, key {kl}, aad {al}, data {pl}");
+        assert_eq!(t.to_vec(), unhex(tag), "tag, key {kl}, aad {al}, data {pl}");
+        assert!(crate::ccm::open(&aes, &nonce, &aad, &mut data, &t));
+        assert_eq!(data, pt);
+        // A flipped bit anywhere is refused and releases nothing.
+        let mut bad = unhex(ct);
+        if let Some(b) = bad.first_mut() {
+            *b ^= 1;
+            assert!(!crate::ccm::open(&aes, &nonce, &aad, &mut bad, &t));
+            assert!(bad.iter().all(|&b| b == 0));
+        }
+        let mut again = unhex(ct);
+        let mut bad_tag = t;
+        bad_tag[15] ^= 0x80;
+        assert!(!crate::ccm::open(&aes, &nonce, &aad, &mut again, &bad_tag));
+    }
+    let aes = crate::aes::Aes::new(&[0u8; 16]).unwrap();
+    let mut long = std::vec![0u8; crate::ccm::MAX + 1];
+    assert!(crate::ccm::seal(&aes, &[0; 12], &[], &mut long).is_none());
+}
