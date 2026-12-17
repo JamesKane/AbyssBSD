@@ -43,7 +43,13 @@ public enum MenuWire {
     /// bundle identifier or a name; it is lower-cased and every byte outside
     /// [a-z0-9.-] becomes "-".
     public static func serviceName(app: String, pid: Int32) -> String {
-        "menus.\(slug(app)).\(pid)"
+        "\(servicePrefix(app: app))\(pid)"
+    }
+
+    /// `menus.<app>.`: what every process of `app` publishes under, for
+    /// listing them (`Bootstrap.list(prefix:)`). The same slug as `serviceName`.
+    public static func servicePrefix(app: String) -> String {
+        "menus.\(slug(app))."
     }
 
     public static let servicePrefix = "menus."

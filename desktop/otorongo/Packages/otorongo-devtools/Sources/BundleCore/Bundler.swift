@@ -33,6 +33,8 @@ package struct BundleSpec: Sendable {
     package var linkResourceBundlesInto: String?
     /// `CFBundleDocumentTypes` entries, added to the template's.
     package var documentTypes: [DocumentType] = []
+    /// `NSServices` entries, added to the template's.
+    package var services: [ServiceSpec] = []
     /// `CFBundleIconFile`: a file name in `Contents/Resources`.
     package var iconFile: String?
     /// The bundle's name (`Foo` for `Foo.app`); also `CFBundleName`.
@@ -62,14 +64,17 @@ package struct DocumentType: Sendable, Equatable {
     /// Uniform type identifiers (`public.png`), written as `LSItemContentTypes` and `CFBundleTypeUTIs`.
     package var utis: [String] = []
     package var mimeTypes: [String] = []
+    /// `NSDocumentClass`: the `NSDocument` subclass that reads and writes it (`Module.Class`), which Apple's
+    /// AppKit reads from the Info.plist; Otorongo registers its types in code.
+    package var documentClass: String?
 
     package init(name: String, extensions: [String] = [], role: String = "Viewer", utis: [String] = [],
-                 mimeTypes: [String] = []) {
+                 mimeTypes: [String] = [], documentClass: String? = nil) {
         self.name = name; self.extensions = extensions; self.role = role; self.utis = utis
-        self.mimeTypes = mimeTypes
+        self.mimeTypes = mimeTypes; self.documentClass = documentClass
     }
 
-    /// Parse `name=PNG image;ext=png,apng;role=Viewer;uti=public.png;mime=image/png`.
+    /// Parse `name=PNG image;ext=png,apng;role=Viewer;uti=public.png;mime=image/png;class=Mod.Doc`.
     /// Only `name` and one of `ext`, `uti` or `mime` are required.
     package init(parsing text: String) throws(BundleError) {
         var t = DocumentType(name: "")
@@ -84,6 +89,7 @@ package struct DocumentType: Sendable, Equatable {
             case "role": t.role = value
             case "uti": t.utis = list
             case "mime": t.mimeTypes = list
+            case "class": t.documentClass = value.isEmpty ? nil : value
             default: throw BundleError("unknown document type key \"\(key)\"")
             }
         }
@@ -102,6 +108,68 @@ package struct DocumentType: Sendable, Equatable {
         if !extensions.isEmpty { d["CFBundleTypeExtensions"] = extensions }
         if !mimeTypes.isEmpty { d["CFBundleTypeMIMETypes"] = mimeTypes }
         if !utis.isEmpty { d["LSItemContentTypes"] = utis; d["CFBundleTypeUTIs"] = utis }
+        if let documentClass { d["NSDocumentClass"] = documentClass }
+        return d
+    }
+}
+
+/// One `NSServices` entry: what `lsd` reads to list a service in other applications' Services menus, and
+/// what Apple's system reads to offer it.
+package struct ServiceSpec: Sendable, Equatable {
+    /// `NSMessage`: the method the provider is asked to run.
+    package var message: String
+    /// `NSMenuItem` (`default`): the title, `Group/Item` for a submenu.
+    package var menu: String
+    /// `NSPortName`: what Apple's system looks the provider up by; Otorongo does not use it.
+    package var port: String?
+    package var sendTypes: [String] = []
+    package var returnTypes: [String] = []
+    /// `NSKeyEquivalent` (`default`).
+    package var keyEquivalent: String?
+    /// `NSUserData`.
+    package var userData: String?
+    /// `NSTimeout`, in milliseconds.
+    package var timeout: Int?
+
+    package init(message: String, menu: String) { self.message = message; self.menu = menu }
+
+    /// Parse `message=makeUppercase;menu=TextTools/Make Uppercase;port=TextTools;send=public.utf8-plain-text;
+    /// return=public.utf8-plain-text;timeout=5000` (one line). `message` and `menu` are required; `send` and
+    /// `return` are comma-separated type lists; `key=` and `data=` set `NSKeyEquivalent` and `NSUserData`.
+    package init(parsing text: String) throws(BundleError) {
+        var s = ServiceSpec(message: "", menu: "")
+        for field in text.split(separator: ";", omittingEmptySubsequences: true) {
+            guard let eq = field.firstIndex(of: "=") else { throw BundleError("service field \"\(field)\" is not key=value") }
+            let key = field[..<eq].trimmingCharacters(in: .whitespaces)
+            let value = String(field[field.index(after: eq)...])
+            let list = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            switch key {
+            case "message": s.message = value
+            case "menu": s.menu = value
+            case "port": s.port = value.isEmpty ? nil : value
+            case "send": s.sendTypes = list
+            case "return": s.returnTypes = list
+            case "key": s.keyEquivalent = value.isEmpty ? nil : value
+            case "data": s.userData = value.isEmpty ? nil : value
+            case "timeout":
+                guard let t = Int(value), t >= 0 else { throw BundleError("service timeout \"\(value)\" is not a number of milliseconds") }
+                s.timeout = t
+            default: throw BundleError("unknown service key \"\(key)\"")
+            }
+        }
+        guard !s.message.isEmpty else { throw BundleError("a service needs message=") }
+        guard !s.menu.isEmpty else { throw BundleError("service \"\(s.message)\" needs menu=") }
+        self = s
+    }
+
+    var plist: [String: Any] {
+        var d: [String: Any] = ["NSMessage": message, "NSMenuItem": ["default": menu]]
+        if let port { d["NSPortName"] = port }
+        if !sendTypes.isEmpty { d["NSSendTypes"] = sendTypes }
+        if !returnTypes.isEmpty { d["NSReturnTypes"] = returnTypes }
+        if let keyEquivalent { d["NSKeyEquivalent"] = ["default": keyEquivalent] }
+        if let userData { d["NSUserData"] = userData }
+        if let timeout { d["NSTimeout"] = timeout }
         return d
     }
 }
@@ -237,6 +305,9 @@ package enum Bundler {
         if let icon = spec.iconFile { info["CFBundleIconFile"] = icon }
         if !spec.documentTypes.isEmpty {
             info["CFBundleDocumentTypes"] = (info["CFBundleDocumentTypes"] as? [[String: Any]] ?? []) + spec.documentTypes.map(\.plist)
+        }
+        if !spec.services.isEmpty {
+            info["NSServices"] = (info["NSServices"] as? [[String: Any]] ?? []) + spec.services.map(\.plist)
         }
         return info
     }

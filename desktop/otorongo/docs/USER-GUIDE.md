@@ -81,10 +81,10 @@ The Finder's windows are the usual browser windows with a toolbar, and its deskt
 - **The Trash** is a per-volume trash with the Dock's tile; its window is titled "Trash" and shows every volume's together.
 - **Icon places** (where you put an icon) are kept in an extended attribute on the file; on a file system that keeps none
   the folder's `.otorongo-folder` keeps them by name, and a place is lost when the file is renamed. A copy has none.
-- **Applications.** The Go menu's Applications goes to `/Applications` on the disk. Programs installed with the system live
-  in `/usr/local/Applications`, which `open` and the Dock find, but which the Finder does **not** yet present as the top
-  level Applications folder ([ADR-0008](adr/0008-install-layout.md) says it should; this is open). Reach it from Computer,
-  by path, or keep your own copies in `~/Applications`.
+- **Applications.** The Go menu's Applications goes to the system's Applications folder: the first that exists of
+  the system entries of `OTO_APPLICATION_DIRS`, `/usr/local/Applications` (where programs installed with the system live) and
+  `/Applications` ([ADR-0008](adr/0008-install-layout.md)); the top of the disk shows it as "Applications" whether or not
+  `/Applications` is a link to it. Your own are in `~/Applications`.
 - **Not built:** spatial windows (one window per folder), window frames and view choices remembered per folder.
   The Finder's look is composed from the verified controls; no Jaguar capture shows its selected icons or dialogs.
 
@@ -157,8 +157,8 @@ Drag an application's Dock tile to where you like it and choose **Keep in Dock**
 
 **To make one**, write it with Otorongo's AppKit and run `swift build` and then `otorongo-bundle`, as
 [COMING-FROM-COCOA](COMING-FROM-COCOA.md) shows ([otorongo-bundle(1)](man/otorongo-bundle.1)). Two things from that page
-that a user of such programs should know: preferences live in `~/.config/<domain>.plist`, and there is **no
-`defaults` command**; to change an application's preference by hand, quit the application and edit its plist.
+that a user of such programs should know: preferences live in `~/.config/<domain>.plist`, and `defaults` reads and writes them ([defaults(1)](man/defaults.1)); quit the
+application before changing its preference by hand.
 
 **Foreign programs** (GTK 3 and 4, Qt, X11) run as they are, and `tools/foreign/install.sh` installs the "Otorongo-Aqua" GTK
 theme, the icon theme and the cursor theme so they look like neighbours. GTK 4 was checked; GTK 3 was never loaded, and

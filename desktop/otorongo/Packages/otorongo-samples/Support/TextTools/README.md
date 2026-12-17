@@ -10,10 +10,10 @@ Dock menu over TextTools' icon adds **Show Log**, **Copy Last Result**, **Clear 
 | What each service does, the request log | `Sources/TextTools/TextTool.swift` |
 | Window, menus, Dock menu | `Sources/TextTools/AppDelegate.swift` |
 | How a request reaches the code on each SDK | `Sources/TextTools/Shim.swift` |
-| `NSServices` entries | `Support/TextTools/Info.plist` (the `NSMessage` is the `TextTool` raw value) |
+| `NSServices` entries | `Support/TextTools/Info.plist` on a Mac, `--service` flags on Otorongo (the `NSMessage` is the `TextTool` raw value) |
 
 To try it: start another text application (TextEdit), select text, choose Services ▸ TextTools ▸ Make Uppercase. TextTools
-is started by `lsd` if it is not running. **Use an all-lower-case bundle identifier** on Otorongo (see below).
+is started by `lsd` if it is not running.
 
 There is no menu extra: Otorongo has no `NSStatusBar`/`NSStatusItem` in its public API, so this sample is Services and the
 Dock menu only.
@@ -29,8 +29,11 @@ From the repository root (Swift 6 from the `swift6` package; strict memory safet
 ```sh
 swift build -c release --package-path Packages/otorongo-samples --product TextTools
 otorongo-bundle --build-dir Packages/otorongo-samples/.build/release --product TextTools \
-    --identifier org.otorongo.samples.texttools \
-    --info-plist Packages/otorongo-samples/Support/TextTools/Info.plist --output /usr/local/Applications
+    --identifier org.otorongo.samples.TextTools --output /usr/local/Applications \
+    --service "message=makeUppercase;menu=TextTools/Make Uppercase;port=TextTools;send=public.utf8-plain-text;return=public.utf8-plain-text;timeout=5000" \
+    --service "message=makeLowercase;menu=TextTools/Make Lowercase;port=TextTools;send=public.utf8-plain-text;return=public.utf8-plain-text;timeout=5000" \
+    --service "message=sortLines;menu=TextTools/Sort Lines;port=TextTools;send=public.utf8-plain-text;return=public.utf8-plain-text;timeout=5000" \
+    --service "message=countWords;menu=TextTools/Count Words;port=TextTools;send=public.utf8-plain-text;timeout=5000"
 ```
 
 `otorongo-bundle` makes `TextTools.app` (the program in `Contents/<platform>`, the theme resources in `Contents/Resources`).

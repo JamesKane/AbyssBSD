@@ -110,7 +110,7 @@ extension Bar {
         _ = barWindow()
         let menu = SystemMenu.make()
         let enabled = menu.items.filter { !$0.isSeparatorItem && $0.isEnabled }.map(\.title)
-        #expect(enabled == ["About This Computer", "Lock Screen", "Log Out\u{2026}"])
+        #expect(enabled == ["About This Computer", "System Preferences\u{2026}", "Lock Screen", "Log Out\u{2026}"])
         #expect(menu.items.contains { $0.title == "Force Quit\u{2026}" && !$0.isEnabled })
     }
 

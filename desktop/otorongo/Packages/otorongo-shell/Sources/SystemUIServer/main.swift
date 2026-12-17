@@ -124,6 +124,14 @@ func startExtras() {
             guard let why else { return }
             FileHandle.standardError.write(Data("SystemUIServer: lock screen: \(why)\n".utf8))
         }
+    }, preferences: {
+        // As the Dock starts an application: lsd, by identifier (a running one is brought forward).
+        trace("starting System Preferences")
+        DispatchQueue.global().async {
+            do { _ = try LaunchWire.launch(.identifier(SystemMenu.preferencesIdentifier)) } catch {
+                FileHandle.standardError.write(Data("SystemUIServer: System Preferences: \(error)\n".utf8))
+            }
+        }
     })
     bar.onSystemCommand = { panels.run($0) }
     let idleLock = startIdleLock(on: provider.display)

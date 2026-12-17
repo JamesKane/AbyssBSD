@@ -180,7 +180,7 @@ final class Folder {
     @Test func theTopOfTheDiskShowsWhatAMacsDoes() throws {
         let disk = Folder()
         for name in ["Applications", "Library", "System", "home", "etc", "usr", ".snap"] { disk.directory(name) }
-        let places = Places(home: disk.directory("home/jim"), root: disk.path, userName: "Jim Midnite")
+        let places = Places(home: disk.directory("home/jim"), root: disk.path, environment: [:], userName: "Jim Midnite")
         let items = try FolderListing.read(disk.path).items
         let shown = SortOrder().sorted(places.shown(items, of: disk.path, all: false))
         #expect(shown.map { places.name(of: $0) }.sorted() == ["Applications", "Library", "System", "Users"])
@@ -195,5 +195,21 @@ final class Folder {
         let again = places.shown(try FolderListing.read(disk.path).items, of: disk.path, all: false)
         #expect(again.map { places.name(of: $0) }.sorted() == ["Applications", "Library", "System", "Users"])
         #expect(!again.contains { $0.path == disk.path.appending("home") })
+    }
+
+    /// ADR-0008: the Applications of the top of the disk are /usr/local/Applications, with no link at /.
+    @Test func theTopOfTheDiskShowsUsrLocalApplicationsAsApplications() throws {
+        let disk = Folder()
+        for name in ["Library", "System", "etc", "usr/local/Applications"] { disk.directory(name) }
+        let places = Places(home: disk.directory("home/jim"), root: disk.path, environment: [:], userName: "Jim Midnite")
+        #expect(places.applications == disk.path.appending("usr")!.appending("local")!.appending("Applications")!)
+        let shown = places.shown(try FolderListing.read(disk.path).items, of: disk.path, all: false)
+        #expect(shown.map { places.name(of: $0) }.sorted() == ["Applications", "Library", "System", "Users"])
+        #expect(shown.contains { $0.path == places.applications })
+        // A link at / is the same folder: not listed twice.
+        #expect(symlink(places.applications.description, disk.string + "/Applications") == 0)
+        let linked = Places(home: places.home, root: disk.path, environment: [:], userName: "Jim")
+        #expect(linked.shown(try FolderListing.read(disk.path).items, of: disk.path, all: false)
+            .filter { linked.name(of: $0) == "Applications" }.count == 1)
     }
 }

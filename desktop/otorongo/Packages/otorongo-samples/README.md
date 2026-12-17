@@ -9,8 +9,9 @@ Sample apps for the two-SDK test: the same sources build against Otorongo's AppK
 | Scribble | CoreGraphics drawing, the mouse, drag and drop, a colour well and a slider | [Support/Scribble](Support/Scribble/README.md) |
 | TextTools | `NSServices` provider, Dock menu (`applicationDockMenu`) | [Support/TextTools](Support/TextTools/README.md) |
 
-Each app has its `Info.plist` start in `Support/<App>/Info.plist`, used by `otorongo-bundle --info-plist` on Otorongo and by
-`samples/make-mac-app.sh <App>` on a Mac. `tools/smoke/samples.sh` runs Tally, Scribble and TextTools as `.app`
+Each app has its `Info.plist` start in `Support/<App>/Info.plist`, used by `samples/make-mac-app.sh <App>` on a Mac. On
+Otorongo no template is needed: `otorongo-bundle --document-type "…;class=Tally.TallyDocument"` and `--service "…"` write the
+same keys (`CFBundleDocumentTypes`, `NSDocumentClass`, `NSServices`; see each app's README). `tools/smoke/samples.sh` runs Tally, Scribble and TextTools as `.app`
 bundles in a headless session.
 
 ## Where the SDKs differ (found by building these on both)
@@ -26,8 +27,6 @@ The sources are the same on both except the places below, each marked `#if os(ma
 | `NSDocument.read(from:ofType:)` / `data(ofType:)` isolation | main actor | nonisolated | `MainActor.assumeIsolated` in `TallyDocument` |
 | Service provider | `NSServicesProviding.performService(_:pasteboard:userData:)` | `@objc` method per `NSMessage` | TextTools `Shim.swift` |
 | `NSColor` components | no `redComponent`, `usingColorSpace` | both | `RGB.init(_:)` reads `cgColor.components` |
-| Edit ▸ Undo / Redo | answered by text responders only | by the window | app delegates implement `undo:` / `redo:` |
 | Colour drag | no colour pasteboard type; `NSColor` not `NSPasteboardWriting` | yes | Scribble drops text `#rrggbb` instead |
 | Status item | no `NSStatusBar` | yes | not used; TextTools has no menu extra |
 | `NSView.window` | plain | `unowned(unsafe)`: needs `unsafe` under strict memory safety | `CanvasView.mouseDown` |
-| Mixed-case bundle identifier as a service provider | not found by `NSServices` (`carry` looks up `menus.<identifier>.` unslugged) | fine | use lower case; see `tools/smoke/samples.sh` |

@@ -60,7 +60,7 @@ public protocol NSWindowDelegate: AnyObject {
 #endif
 @Responder
 @MainActor
-open class NSWindow: NSResponder {
+open class NSWindow: NSResponder, NSMenuItemValidation {
     public static let didBecomeKeyNotification = Notification.Name("NSWindowDidBecomeKeyNotification")
     public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
     public static let didBecomeMainNotification = Notification.Name("NSWindowDidBecomeMainNotification")
@@ -192,6 +192,27 @@ open class NSWindow: NSResponder {
         if ownUndoManager == nil { ownUndoManager = UndoManager() }
         return ownUndoManager
     }
+    /// Edit ▸ Undo and Redo for whatever has no answer of its own further down the chain: a
+    /// document window (the controller gives the document's manager), or a canvas that registers its
+    /// edits with `undoManager`. A text field or text view that is first responder answers first.
+    @IBAction open func undo(_ sender: Any?) { undoManager?.undo() }
+    @IBAction open func redo(_ sender: Any?) { undoManager?.redo() }
+
+    /// Undo and Redo are on when the manager has something to do, and say what it is ("Undo Draw Line").
+    open func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action?.name {
+        case "undo:":
+            let m = undoManager
+            menuItem.title = m?.undoMenuItemTitle ?? "Undo"
+            return m?.canUndo ?? false
+        case "redo:":
+            let m = undoManager
+            menuItem.title = m?.redoMenuItemTitle ?? "Redo"
+            return m?.canRedo ?? false
+        default: return true
+        }
+    }
+
     /// The delegate's, or the one made already, without making one (the run loop closes its event
     /// group: a document's manager comes through the delegate, and its groups close here too).
     var _undoManagerIfMade: UndoManager? { delegate?.windowWillReturnUndoManager(self) ?? ownUndoManager }

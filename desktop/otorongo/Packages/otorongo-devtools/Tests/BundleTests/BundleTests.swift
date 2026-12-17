@@ -168,6 +168,44 @@ import BundleCore
         #expect(png["CFBundleTypeMIMETypes"] as? [String] == ["image/png"])
     }
 
+    @Test func documentClassAndServicesComeFromTheirFlags() throws {
+        let d = try scratch()
+        defer { try? FileManager.default.removeItem(atPath: d) }
+        var spec = BundleSpec(executable: try fakeExecutable(in: d), name: "Tools", identifier: "org.example.t", outputDirectory: d)
+        spec.documentTypes = [try DocumentType(parsing: "name=Tally List;ext=tally;role=Editor;class=Tally.TallyDocument")]
+        spec.services = [
+            try ServiceSpec(parsing: "message=makeUppercase;menu=Tools/Make Uppercase;port=Tools;send=public.utf8-plain-text, public.rtf;return=public.utf8-plain-text;timeout=5000;key=U;data=up"),
+            try ServiceSpec(parsing: "message=count;menu=Tools/Count"),
+        ]
+        let info = try Bundler.infoDictionary(spec)
+        let type = try #require((info["CFBundleDocumentTypes"] as? [[String: Any]])?.first)
+        #expect(type["NSDocumentClass"] as? String == "Tally.TallyDocument")
+        let services = try #require(info["NSServices"] as? [[String: Any]])
+        #expect(services.count == 2)
+        let up = services[0]
+        #expect(up["NSMessage"] as? String == "makeUppercase" && up["NSPortName"] as? String == "Tools")
+        #expect((up["NSMenuItem"] as? [String: String])?["default"] == "Tools/Make Uppercase")
+        #expect(up["NSSendTypes"] as? [String] == ["public.utf8-plain-text", "public.rtf"])
+        #expect(up["NSReturnTypes"] as? [String] == ["public.utf8-plain-text"])
+        #expect(up["NSTimeout"] as? Int == 5000 && up["NSUserData"] as? String == "up")
+        #expect((up["NSKeyEquivalent"] as? [String: String])?["default"] == "U")
+        #expect(services[1]["NSSendTypes"] == nil && services[1]["NSTimeout"] == nil)
+        // Beside a template's own services.
+        let t = d + "/T.plist"
+        try PropertyListSerialization.data(fromPropertyList: ["NSServices": [["NSMessage": "old"]]], format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: t))
+        spec.infoTemplate = t
+        #expect((try Bundler.infoDictionary(spec)["NSServices"] as? [[String: Any]])?.count == 3)
+    }
+
+    @Test func badServicesAreRefused() {
+        #expect(throws: BundleError.self) { try ServiceSpec(parsing: "menu=A/B") }
+        #expect(throws: BundleError.self) { try ServiceSpec(parsing: "message=m") }
+        #expect(throws: BundleError.self) { try ServiceSpec(parsing: "message=m;menu=A;timeout=soon") }
+        #expect(throws: BundleError.self) { try ServiceSpec(parsing: "message=m;menu=A;bogus=1") }
+        #expect(throws: BundleError.self) { try ServiceSpec(parsing: "message") }
+    }
+
     @Test func badDocumentTypesAndNamesAreRefused() throws {
         #expect(throws: BundleError.self) { try DocumentType(parsing: "ext=png") }
         #expect(throws: BundleError.self) { try DocumentType(parsing: "name=X") }

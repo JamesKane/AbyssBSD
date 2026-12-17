@@ -122,15 +122,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: The main menu
 
-    // MARK: Undo and Redo
-
-    // Edit > Undo and Redo go up the responder chain; Otorongo's AppKit answers
-    // them in text fields and text views only (a Mac's AppKit answers them in
-    // the window), so the delegate, last in the chain, answers for the front
-    // window's undo manager. On a Mac it is simply never reached first.
-    @IBAction func undo(_ sender: Any?) { NSApp.keyWindow?.undoManager?.undo() }
-    @IBAction func redo(_ sender: Any?) { NSApp.keyWindow?.undoManager?.redo() }
-
     static func makeMainMenu() -> NSMenu {
         let main = NSMenu(title: "MainMenu")
         func add(_ submenu: NSMenu) {
@@ -159,22 +150,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.addItem(withTitle: "Minimize", action: Selector("performMiniaturize:"), keyEquivalent: "m")
         add(window)
         return main
-    }
-}
-
-extension AppDelegate: NSMenuItemValidation {
-    /// Undo and Redo are available when the front window's undo manager has something to do,
-    /// and say what it is ("Undo Add Item").
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        let manager = NSApp.keyWindow?.undoManager
-        if menuItem.action == Selector("undo:") {
-            menuItem.title = manager?.undoMenuItemTitle ?? "Undo"
-            return manager?.canUndo ?? false
-        }
-        if menuItem.action == Selector("redo:") {
-            menuItem.title = manager?.redoMenuItemTitle ?? "Redo"
-            return manager?.canRedo ?? false
-        }
-        return true
     }
 }

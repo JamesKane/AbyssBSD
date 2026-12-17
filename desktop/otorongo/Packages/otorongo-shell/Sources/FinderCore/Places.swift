@@ -9,6 +9,7 @@
 // all files are; /home is shown as Users where there is no /Users. The paths
 // are never changed.
 
+import Foundation
 #if canImport(Glibc)
 import Glibc
 #elseif canImport(Darwin)
@@ -34,11 +35,28 @@ package struct Places: Sendable {
     /// uses, which is made on the main thread. Listings ask afresh.
     private let usersShownAs: FilePath?
 
+    /// Where the top-level Applications are (ADR-0008): the first existing folder of the session's
+    /// system entries in `OTO_APPLICATION_DIRS` (those outside `home`), then `/usr/local/Applications`
+    /// and `/Applications` (a link to it, optionally). With none there, `/usr/local/Applications`.
+    package static func applicationsFolder(home: FilePath, root: FilePath = .root,
+                                           environment: [String: String],
+                                           exists: (FilePath) -> Bool = { FileItem.at($0) != nil }) -> FilePath {
+        var candidates: [FilePath] = []
+        for entry in (environment["OTO_APPLICATION_DIRS"] ?? "").split(separator: ":") where entry.hasPrefix("/") {
+            guard let path = FilePath(String(entry)), !path.isWithin(home) else { continue }
+            candidates.append(path)
+        }
+        let local = root.appending("usr")!.appending("local")!.appending("Applications")!
+        candidates += [local, root.appending("Applications")!]
+        return candidates.first(where: exists) ?? local
+    }
+
     package init(home: FilePath, applications: FilePath? = nil, root: FilePath = .root,
+                 environment: [String: String] = ProcessInfo.processInfo.environment,
                  diskName: String = "Otorongo", userName: String) {
         usersShownAs = FileItem.at(root.appending("Users")!) == nil ? root.appending("home") : nil
         self.home = home
-        self.applications = applications ?? root.appending("Applications")!
+        self.applications = applications ?? Self.applicationsFolder(home: home, root: root, environment: environment)
         self.root = root
         self.diskName = diskName
         self.userName = userName
@@ -76,15 +94,22 @@ package struct Places: Sendable {
         guard !all else { return items }
         guard path == root else { return items.filter { !$0.isDotFile && !($0.isDesktopEntry && $0.kind != .folder) } }
         let users = shownUsers
-        return items.filter { item in
+        var out = items.filter { item in
             Self.atTheTop.contains { Array($0.utf8) == item.path.name } || item.path == users
         }
+        // Applications live in /usr/local/Applications (ADR-0008): shown at the top as Applications,
+        // as /home is as Users, when no Applications of the disk's own is there.
+        if applications.parent != root, !out.contains(where: { $0.path.name == Array("Applications".utf8) }),
+           let item = FileItem.at(applications) {
+            out.append(item)
+        }
+        return out
     }
 
     /// The name shown for an item (the startup disk's top calls /home
     /// "Users").
     package func name(of item: FileItem) -> String {
-        item.path == shownUsers ? "Users" : item.displayName
+        item.path == shownUsers ? "Users" : item.path == applications && item.path.parent != root ? "Applications" : item.displayName
     }
 
     /// The place one up: the folder holding it, and above the disk the

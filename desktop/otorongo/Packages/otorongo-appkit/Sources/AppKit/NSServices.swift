@@ -299,7 +299,7 @@ final class ServicesState: NSObject, NSMenuDelegate {
 
     /// To the provider's application, started when it isn't running.
     static func carry(_ service: LaunchWire.Service, _ request: ServiceWire.Request) throws(NSServiceError) -> ServiceWire.Result {
-        let prefix = "menus.\(service.application)."
+        let prefix = MenuWire.servicePrefix(app: service.application)
         func running() -> String? { Bootstrap.list(prefix: prefix).first { Bootstrap.owningPid($0) != nil } }
         var name = running()
         if name == nil {

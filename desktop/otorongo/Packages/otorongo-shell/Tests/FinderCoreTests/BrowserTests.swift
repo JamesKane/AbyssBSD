@@ -9,7 +9,7 @@ import Testing
 @testable import FinderCore
 
 @MainActor final class FakeSystem: FinderSystem {
-    let places = Places(home: FilePath("/Users/kim")!, userName: "Kim")
+    let places = Places(home: FilePath("/Users/kim")!, applications: FilePath("/Applications")!, userName: "Kim")
     var volumes = [Volume(name: "Disk", icon: "icon.disk", path: .root),
                    Volume(name: "Elsewhere", icon: "icon.globe", path: nil)]
     /// Folders by path, each a list of names; one ending "/" is a folder.

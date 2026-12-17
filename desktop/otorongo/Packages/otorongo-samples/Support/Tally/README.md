@@ -27,8 +27,8 @@ From the repository root (Swift 6 from the `swift6` package; strict memory safet
 ```sh
 swift build -c release --package-path Packages/otorongo-samples --product Tally
 otorongo-bundle --build-dir Packages/otorongo-samples/.build/release --product Tally \
-    --identifier org.otorongo.samples.tally \
-    --info-plist Packages/otorongo-samples/Support/Tally/Info.plist --output /usr/local/Applications
+    --identifier org.otorongo.samples.tally --output /usr/local/Applications \
+    --document-type "name=Tally List;ext=tally;role=Editor;class=Tally.TallyDocument"
 ```
 
 `otorongo-bundle` makes `Tally.app` (the program in `Contents/<platform>`, the theme resources in `Contents/Resources`).

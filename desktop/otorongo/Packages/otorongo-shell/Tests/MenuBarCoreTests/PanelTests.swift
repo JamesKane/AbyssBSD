@@ -50,6 +50,21 @@ extension Bar {
         #expect(locked == 1 && panels.logOutController == nil && panels.about == nil)
     }
 
+    @Test func systemPreferencesAsksForTheApplicationAtOnceWithNoPanel() {
+        _ = barWindow()
+        var asked = 0
+        let panels = SystemPanels(info: { machine }, logOut: {}, preferences: { asked += 1 })
+        panels.run(.systemPreferences)
+        #expect(asked == 1 && panels.logOutController == nil && panels.about == nil)
+    }
+
+    @Test func theSystemMenuItemCarriesTheCommandAndTheApplicationIsLsdsToStart() {
+        _ = barWindow()
+        let item = SystemMenu.make().items.first { $0.title == "System Preferences\u{2026}" }
+        #expect(item.map { $0.isEnabled && SystemMenu.command(of: $0) == .systemPreferences } == true)
+        #expect(SystemMenu.preferencesIdentifier == "com.otorongo.systempreferences")
+    }
+
     @Test func loggingOutAsksLoginwindowWithoutWaiting() throws {
         let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
         let path = "\(base)/oto-lo-\(getpid())-\(UInt32.random(in: 0..<UInt32.max)).sock"

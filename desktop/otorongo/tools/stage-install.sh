@@ -6,7 +6,7 @@
 #   tools/stage-install.sh [-c debug|release] [-p PREFIX] DESTDIR
 #
 # Layout under DESTDIR/PREFIX (default /usr/local):
-#   bin/                       loginwindow, WindowServer, open, otorongo-bundle, otorongo-session
+#   bin/                       loginwindow, WindowServer, open, defaults, otorongo-bundle, otorongo-session
 #   libexec/otorongo/          the session's components and the resource bundles they read beside themselves
 #   share/otorongo/LaunchAgents/   lsd's agent plist
 #   Applications/              Finder.app, TextEdit.app, ... (tools/make-*-app.sh, over otorongo-bundle)
@@ -37,7 +37,7 @@ put() { # put DIR PACKAGE PRODUCT...
 put bin otorongo-shell loginwindow
 put bin otorongo-windowserver WindowServer
 put bin otorongo-services open
-put bin otorongo-devtools otorongo-bundle
+put bin otorongo-devtools otorongo-bundle defaults
 put libexec/otorongo otorongo-shell SystemUIServer Dock NotificationBanner oto-lock oto-greeter oto-menuextra-clock oto-menuextra-volume
 put libexec/otorongo otorongo-services bootstrapd lsd pbs notifyd dbus-bridge settings-helper
 

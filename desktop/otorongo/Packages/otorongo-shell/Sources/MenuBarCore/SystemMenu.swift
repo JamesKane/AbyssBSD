@@ -2,18 +2,21 @@
 //
 // The menu at the left end of the bar (PHASE4 S2.5), where Jaguar's Apple
 // menu is. Its mark is a placeholder until the owner supplies one (P4.0e).
-// Only About This Computer and Log Out work yet; the rest are shown disabled
+// Only About This Computer, System Preferences, Lock Screen and Log Out work yet; the rest are shown disabled
 // (D13). That these are Jaguar's items in Jaguar's order is from memory and
 // ADE's, unverified: no gallery shot shows the menu (its §5 record is S2.9).
 
 @_spi(Otorongo) import AppKit
 
 package enum SystemCommand: String, Sendable {
-    case aboutThisComputer, lockScreen, logOut
+    case aboutThisComputer, systemPreferences, lockScreen, logOut
 }
 
 @MainActor
 package enum SystemMenu {
+    /// The application the menu's System Preferences… starts, through lsd as the Dock starts one.
+    package nonisolated static let preferencesIdentifier = "com.otorongo.systempreferences"
+
     package static func command(of item: NSMenuItem) -> SystemCommand? {
         (item.representedObject as? String).flatMap(SystemCommand.init(rawValue:))
     }
@@ -34,7 +37,7 @@ package enum SystemMenu {
         rule()
         add("Software Update\u{2026}")
         rule()
-        add("System Preferences\u{2026}")
+        add("System Preferences\u{2026}", .systemPreferences)
         add("Dock", submenu: true)
         add("Location", submenu: true)
         rule()

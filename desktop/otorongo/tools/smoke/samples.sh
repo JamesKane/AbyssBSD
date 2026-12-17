@@ -3,7 +3,7 @@
 #
 # PHASE7 S6: the three third-party-style samples (Packages/otorongo-samples) run as .app bundles made by
 # otorongo-bundle, in a real (headless) session, started by lsd as a user would:
-#   Tally      `open x.tally` finds the document type in its Info.plist; a name is typed and Return pressed
+#   Tally      `open x.tally` finds the document type in its Info.plist (made by --document-type); a name is typed and Return pressed
 #              (an undoable change), File > Save is run over MenuWire and the file read back; Undo likewise.
 #   Scribble   a drag over its canvas draws a shape, Undo takes it back.
 #   TextTools  a requestor (oto-servicessmoke) chooses "Make Uppercase" from its Services menu: lsd starts the
@@ -28,16 +28,20 @@ for f in "$SB/Tally" "$SB/Scribble" "$SB/TextTools" "$BUNDLE" "$SSMOKE" "$OM"; d
     [ -x "$f" ] || { echo "$SMOKE: not built: $f"; exit 1; }
 done
 
-# The bundles, as a person building them would: product, identifier and the Info.plist start.
+# The bundles, as a person building them would: product, identifier, and the flags that used to be Info.plist starts.
 mkdir -p "$R/Applications"
-SUP=$WT/Packages/otorongo-samples/Support
-# The identifiers are lower case on purpose: NSServices' carry() looks the provider's menu service up under the
-# identifier as written, and the service is published under it lower-cased (NSServices.swift, MenuWire.serviceName),
-# so a mixed-case identifier cannot be reached as a service provider (found by this smoke, 2026-12-17).
-for app in Tally Scribble TextTools; do
-    "$BUNDLE" --build-dir "$SB" --product "$app" --identifier "org.otorongo.samples.$(echo "$app" | tr A-Z a-z)" \
-        --info-plist "$SUP/$app/Info.plist" --output "$R/Applications" >/dev/null || fail "otorongo-bundle failed for $app"
-done
+bundle() { "$BUNDLE" --build-dir "$SB" --output "$R/Applications" "$@" >/dev/null || fail "otorongo-bundle failed for $2"; }
+bundle --product Tally --identifier org.otorongo.samples.tally \
+    --document-type "name=Tally List;ext=tally;role=Editor;class=Tally.TallyDocument"
+bundle --product Scribble --identifier org.otorongo.samples.scribble
+# Mixed case on purpose: NSServices slugs the identifier the way MenuWire.serviceName does (MenuWire.servicePrefix),
+# so a provider with a mixed-case identifier is found (the smoke found it was not, 2026-12-17).
+TT="send=public.utf8-plain-text;return=public.utf8-plain-text;port=TextTools;timeout=5000"
+bundle --product TextTools --identifier org.otorongo.samples.TextTools \
+    --service "message=makeUppercase;menu=TextTools/Make Uppercase;$TT" \
+    --service "message=makeLowercase;menu=TextTools/Make Lowercase;$TT" \
+    --service "message=sortLines;menu=TextTools/Sort Lines;$TT" \
+    --service "message=countWords;menu=TextTools/Count Words;send=public.utf8-plain-text;port=TextTools;timeout=5000"
 T=$R/trace; mkdir -p "$T"
 OTO_SMOKE_ENV="OTO_TALLY_TRACE=$T/tally OTO_SCRIBBLE_TRACE=$T/scribble OTO_TEXTTOOLS_TRACE=$T/texttools"
 # An app that asked about unsaved changes (Tally, after the undo) outlives the quit request; stop what this session started.

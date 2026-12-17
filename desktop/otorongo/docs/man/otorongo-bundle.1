@@ -15,6 +15,7 @@
 .Op Fl \-version Ar version
 .Op Fl \-principal\-class Ar class
 .Op Fl \-document\-type Ar spec
+.Op Fl \-service Ar spec
 .Op Fl \-icon\-file Ar file
 .Op Fl \-resources Ar dir
 .Op Fl \-info\-plist Ar plist
@@ -161,7 +162,58 @@ is
 .Ql Shell
 or
 .Ql None .
+.Cm class
+is
+.Dv NSDocumentClass ,
+the
+.Ql Module.Class
+of the
+.Dv NSDocument
+subclass, which Apple's AppKit reads from the Info.plist to open the type; Otorongo registers its types in code
+and ignores it.
 Any other key or role is an error.
+.It Fl \-service Ar spec
+An
+.Dv NSServices
+entry, which
+.Nm lsd
+reads to list the service in other applications' Services menus.
+It may be given more than once.
+.Ar spec
+is a list of
+.Ql key=value
+fields separated by semicolons:
+.Bd -literal -offset indent
+message=makeUppercase;menu=TextTools/Make Uppercase;port=TextTools;send=public.utf8-plain-text;return=public.utf8-plain-text;timeout=5000
+.Ed
+.Pp
+.Cm message
+.Pq Dv NSMessage
+and
+.Cm menu
+.Pq Dv NSMenuItem ,
+the title, where
+.Ql Group/Item
+makes a submenu,
+are required.
+.Cm port
+.Pq Dv NSPortName ,
+which Apple's system needs and Otorongo does not use,
+.Cm send
+and
+.Cm return
+.Pq Dv NSSendTypes No and Dv NSReturnTypes ,
+comma-separated lists of type identifiers,
+.Cm key
+.Pq Dv NSKeyEquivalent ,
+.Cm data
+.Pq Dv NSUserData
+and
+.Cm timeout
+.Pq Dv NSTimeout ,
+in milliseconds,
+are optional.
+Any other key is an error.
 .It Fl \-icon\-file Ar file
 .Dv CFBundleIconFile :
 a file name (no slash) in
@@ -182,6 +234,8 @@ and
 itself.
 Document types given with
 .Fl \-document\-type
+and services given with
+.Fl \-service
 are added to the template's.
 .It Fl \-output Ar dir
 Where

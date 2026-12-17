@@ -6,6 +6,7 @@
 //   otorongo-bundle --build-dir .build/release --product Foo --identifier org.example.Foo
 //                   [--name "Foo Pro"] [--version 1.0] [--principal-class NSApplication]
 //                   [--document-type "name=Foo text;ext=foo,fooml;role=Editor;uti=org.example.foo;mime=text/x-foo"]...
+//                   [--service "message=makeUpper;menu=Foo/Make Upper;port=Foo;send=public.utf8-plain-text;return=public.utf8-plain-text"]...
 //                   [--icon-file Foo.png] [--resources DIR] [--info-plist TEMPLATE] [--output DIR]
 //                   [--link-resources-into DIR] [--platform FreeBSD|Linux] [--print-executable]
 //
@@ -22,27 +23,31 @@ func fail(_ message: String) -> Never {
 
 let usage = """
 usage: otorongo-bundle (--build-dir DIR --product NAME | --executable PATH [--build-dir DIR]) --identifier ID
-                       [--name NAME] [--version V] [--principal-class CLASS] [--document-type SPEC]...
+                       [--name NAME] [--version V] [--principal-class CLASS] [--document-type SPEC]... [--service SPEC]...
                        [--icon-file FILE] [--resources DIR] [--info-plist PLIST] [--output DIR]
                        [--link-resources-into DIR] [--platform NAME] [--print-executable]
   The bundle is NAME.app/Contents/<platform>/<executable>; the package's resource bundles
   (Package_Target.bundle on FreeBSD, .resources on Linux) from --build-dir go to Contents/Resources,
   copied or, with --link-resources-into, linked to one shared copy in DIR.
-  SPEC is name=TEXT;ext=a,b;role=Viewer|Editor|Shell|None;uti=u1,u2;mime=m1,m2
+  --document-type SPEC is name=TEXT;ext=a,b;role=Viewer|Editor|Shell|None;uti=u1,u2;mime=m1,m2;class=Module.Class
+    (class= is NSDocumentClass, which Apple's AppKit reads)
+  --service SPEC is message=METHOD;menu=Group/Item;port=NAME;send=t1,t2;return=t1,t2;key=K;data=TEXT;timeout=MS
+    (NSServices: message and menu are required)
 """
 
 var values: [String: String] = [:]
 var documentSpecs: [String] = []
+var serviceSpecs: [String] = []
 var printExecutable = false
 var args = CommandLine.arguments.dropFirst()
 let known: Set = ["executable", "build-dir", "product", "name", "identifier", "version", "principal-class", "resources",
-                  "info-plist", "output", "document-type", "icon-file", "link-resources-into", "platform"]
+                  "info-plist", "output", "document-type", "service", "icon-file", "link-resources-into", "platform"]
 while let a = args.popFirst() {
     if a == "--help" || a == "-h" { print(usage); exit(0) }
     if a == "--print-executable" { printExecutable = true; continue }
     guard a.hasPrefix("--"), known.contains(String(a.dropFirst(2))) else { fail("unknown argument \(a)\n\(usage)") }
     guard let v = args.popFirst() else { fail("\(a) needs a value") }
-    if a == "--document-type" { documentSpecs.append(v) } else { values[String(a.dropFirst(2))] = v }
+    if a == "--document-type" { documentSpecs.append(v) } else if a == "--service" { serviceSpecs.append(v) } else { values[String(a.dropFirst(2))] = v }
 }
 guard let id = values["identifier"] else { fail("--identifier is required\n\(usage)") }
 let product = values["product"]
@@ -68,6 +73,7 @@ spec.linkResourceBundlesInto = values["link-resources-into"]
 spec.iconFile = values["icon-file"]
 do {
     for d in documentSpecs { spec.documentTypes.append(try DocumentType(parsing: d)) }
+    for d in serviceSpecs { spec.services.append(try ServiceSpec(parsing: d)) }
     let app = try Bundler.assemble(spec)
     print(printExecutable ? "\(app)/Contents/\(spec.platform)/\(spec.executableName ?? spec.name)" : app)
 } catch {

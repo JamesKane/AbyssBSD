@@ -87,7 +87,8 @@ open class NSDocument: NSObject, NSWindowDelegate {
     private var ownUndoManager: UndoManager?
     private var hasUndoManager = true
     /// The document's own, made on first use; nil if `hasUndoManager` is false. Undoing back to
-    /// where the file was is not tracked: any undo or redo counts as a change.
+    /// where the file was is tracked by count: each closed group is a change, an undo takes one back
+    /// and a redo puts it again, so undoing to the saved state clears the dot and undoing past it sets it.
     open var undoManager: UndoManager? {
         get {
             if ownUndoManager == nil, hasUndoManager {

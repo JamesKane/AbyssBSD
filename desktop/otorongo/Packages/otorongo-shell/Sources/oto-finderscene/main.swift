@@ -16,7 +16,7 @@ import FinderCore
 
 /// What the references' Finder was reading: the same for any thread.
 struct ReferenceSource: ContentSource {
-    let places = Places(home: FilePath("/Users/jim")!, userName: "Jim Midnite")
+    let places = Places(home: FilePath("/Users/jim")!, applications: FilePath("/Applications")!, userName: "Jim Midnite")
     let volumes: [Volume]
     var ports: [PortApplication] { [] }
     var trashContents: [FilePath] { [] }
@@ -78,7 +78,7 @@ struct ReferenceSource: ContentSource {
 
 /// What the references' Finder was looking at.
 @MainActor final class ReferenceSystem: FinderSystem {
-    let places = Places(home: FilePath("/Users/jim")!, userName: "Jim Midnite")
+    let places = Places(home: FilePath("/Users/jim")!, applications: FilePath("/Applications")!, userName: "Jim Midnite")
     let volumes: [Volume]
 
     init(disks: [Volume] = [Volume(name: "Mac OS X", icon: "icon.disk", path: nil),

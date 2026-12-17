@@ -17,7 +17,7 @@ drawing, or drop text such as `#ff8800` to set the pen colour (the well follows)
 What the SDKs do differently: Otorongo has no colour pasteboard type and `NSColor` is not `NSPasteboardWriting`, so a
 colour is dropped as text rather than as a swatch from the colour panel; `NSColor` has no `redComponent` (`RGB.init(_:)` reads
 `cgColor.components`); there is no `NSTrackingArea`, so hover works through `acceptsMouseMovedEvents` and the first responder;
-Edit ▸ Undo is answered by the app delegate (Otorongo answers `undo:` in text responders only).
+Edit ▸ Undo and Redo go to the window's undo manager, as on a Mac.
 
 ## Build and run on Otorongo
 
@@ -27,7 +27,7 @@ From the repository root (Swift 6 from the `swift6` package; strict memory safet
 swift build -c release --package-path Packages/otorongo-samples --product Scribble
 otorongo-bundle --build-dir Packages/otorongo-samples/.build/release --product Scribble \
     --identifier org.otorongo.samples.scribble \
-    --info-plist Packages/otorongo-samples/Support/Scribble/Info.plist --output /usr/local/Applications
+    --output /usr/local/Applications
 ```
 
 `otorongo-bundle` makes `Scribble.app` (the program in `Contents/<platform>`, the theme resources in `Contents/Resources`).

@@ -105,6 +105,13 @@ final class MenuWireTests: XCTestCase {
         XCTAssertEqual(Bootstrap.owningPid(MenuWire.serviceName(app: "Fake", pid: 77)), 77)
     }
 
+    func testServicePrefixSlugsLikeServiceName() {
+        let id = "com.Example.Converter"
+        let name = MenuWire.serviceName(app: id, pid: 4242)
+        XCTAssertTrue(name.hasPrefix(MenuWire.servicePrefix(app: id)))
+        XCTAssertEqual(MenuWire.servicePrefix(app: id), "menus.com.example.converter.")
+    }
+
     func testArgumentsAreCheckedAgainstTheirDeclaredTypes() {
         let go = FakeApp().menuModel.command("file.go")!
         XCTAssertNil(MenuService.check(go, ["path": "/tmp", "times": "2"]))

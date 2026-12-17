@@ -190,9 +190,8 @@ of bundles shares one copy.
 `lsd` searches `~/Applications`, `/usr/local/Applications`, `/Applications` and `/System/Applications` unless
 `OTO_APPLICATION_DIRS` says otherwise, and looks again whenever it is asked to launch, so an app you have just built into
 `~/Applications` is found at once ([ADR-0008](adr/0008-install-layout.md); `otorongo-session(8)` sets its own default).
-The Finder's "Applications" button goes to `/Applications` on the disk, not to `/usr/local/Applications`. ADR-0008 says the
-Finder presents `/usr/local/Applications` as the top-level Applications; the code in `FinderCore/Places.swift` does not
-do so yet.
+The Finder's "Applications" button goes to the first folder that exists of the system entries of `OTO_APPLICATION_DIRS`,
+`/usr/local/Applications` and `/Applications` (`FinderCore/Places.swift`), and the top of the disk shows it as Applications.
 
 ## Preferences
 
@@ -202,10 +201,12 @@ external edit after `synchronize()`. ADR-0006's intent that the Finder shows thi
 **not built**: the Finder has no such view. The system's own domains are `org.otorongo.dock`, `org.otorongo.screensaver`
 and `org.otorongo.WindowServer`.
 
-**There is no `defaults(1)` tool.** ADR-0006 and ADR-0008 promise one; no executable of that name exists in any package,
-and `stage-install.sh` installs none. Read and write domains through `UserDefaults`, or edit the XML plist. (For this
-reason there is no `defaults.1` in [man/](man/).) What `UserDefaults.standard` writes for an application — its file name
-under `~/.config` — was not verified; use `UserDefaults(suiteName: "your.identifier")` where you need to know.
+**`defaults(1)`** ([man/defaults.1](man/defaults.1), in `otorongo-devtools`, installed in `bin/`) reads and writes these
+files: `defaults read org.example.app`, `defaults write org.example.app size -int 12`, `defaults delete`, `read-type`,
+`domains`, `export` and `import`. Not built: the global domain (`-g`), `-currentHost`, `find`, `rename`. A suite's file is
+`<suite>.plist` (`UserDefaults(suiteName: "your.identifier")`). `UserDefaults.standard` of a bare program was measured to
+write `<executable name>.plist` (a program called `u` made `u.plist`); what it writes for an application in a `.app` was
+not verified, so use a suite where you need to know the domain.
 
 ## Notifications
 
@@ -261,7 +262,8 @@ shape are Apple's: `registerUndo(withTarget:handler:)`, `beginUndoGrouping()`, `
 `canUndo`, `groupsByEvent`. **Not built:** `prepare(withInvocationTarget:)` (it needs invocation forwarding) and the
 selector form `registerUndo(withTarget:selector:object:)`. Misuse that Apple answers with an exception (an unbalanced end,
 undo with an explicit group open) traps here. Each `NSDocument` has its own `undoManager`, and responders find theirs through
-the window and document.
+the window and document, and Edit ▸ Undo and Redo (`undo:`, `redo:`) reach the key window, which answers for its
+undo manager (a document window's is the document's) unless a text field or view answers first.
 
 ## Documents
 
