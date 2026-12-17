@@ -60,13 +60,14 @@ long oto_watch_read(int fd, int *ids, size_t max) {
 
 int oto_watch_open(void) { return kqueue(); }
 
-/* The id is the descriptor of the folder, which stays open as long as it is watched. */
+/* The id is the descriptor of the folder, which stays open as long as it is watched. NOTE_ATTRIB is left out on
+ * purpose: reading a folder must never be what reports it changed. */
 int oto_watch_add(int fd, const char *path) {
     int d = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (d < 0) return -1;
     struct kevent ev;
     EV_SET(&ev, d, EVFILT_VNODE, EV_ADD | EV_CLEAR,
-           NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_DELETE | NOTE_RENAME | NOTE_LINK, 0, NULL);
+           NOTE_WRITE | NOTE_EXTEND | NOTE_DELETE | NOTE_RENAME | NOTE_LINK, 0, NULL);
     if (kevent(fd, &ev, 1, NULL, 0, NULL) < 0) { int e = errno; close(d); errno = e; return -1; }
     return d;
 }

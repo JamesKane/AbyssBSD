@@ -284,7 +284,8 @@ extension FinderApp {
 
     /// Ask, then delete what is in the Trash.
     package func askToEmptyTrash() {
-        guard !system.trashSeen.isEmpty else { return }
+        guard !system.trashSeen.isEmpty else { trace("empty the Trash: nothing seen in it"); return }
+        trace("empty the Trash: asking")
         ask(Self.question, detail: Self.warning, confirm: "OK") { [weak self] in self?.emptyTrash() }
     }
 
@@ -301,7 +302,10 @@ extension FinderApp {
 
     /// Delete what is in the Trash, each volume's by itself: one that hangs
     /// holds up only its own.
-    package func emptyTrash() { emptyTrash(items: system.trashSeen.contents) }
+    package func emptyTrash() {
+        trace("empty the Trash: confirmed")
+        emptyTrash(items: system.trashSeen.contents)
+    }
 
     /// Delete these of what is in the Trash, each trash's by itself: nothing
     /// put there since the question was answered, and one volume that hangs

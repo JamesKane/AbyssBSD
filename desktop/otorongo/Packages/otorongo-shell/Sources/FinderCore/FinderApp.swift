@@ -340,7 +340,8 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     /// still covers it.
     private func refreshWatches() {
         guard let watcher else { return }
-        watcher.setWatched(Set(shownFolders.compactMap { String(validating: $0.bytes, as: UTF8.self) }))
+        // The Trash is always watched: its tile, the Empty Trash item and the Dock's full/empty picture follow it.
+        watcher.setWatched(Set((shownFolders + [system.places.trash]).compactMap { String(validating: $0.bytes, as: UTF8.self) }))
     }
 
     private func startFolderWatcher() {
@@ -353,6 +354,7 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
                 let changed = Set(w.changed().compactMap { FilePath(bytes: Array($0.utf8)) })
                 if !changed.isEmpty {
                     self.trace("changed \(changed.count)")
+                    if changed.contains(self.system.places.trash) { self.lookAtTrash() }
                     self.reload(changed)
                 }
             }

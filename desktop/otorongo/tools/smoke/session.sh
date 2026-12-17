@@ -437,7 +437,8 @@ thrown=0
 # Its tile opens it; ⇧⌘⌫ asks, and Return says yes.
 trash_x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $NF }')
 { sleep 0.3; printf 'm %s 735\np\nr\n' "$trash_x"; sleep 1; } | point
-{ sleep 0.4; echo "c 65 14"; sleep 0.6; echo "k 28"; sleep 0.8; echo "c 64 17"; sleep 0.5; } | keys
+# The window must be up and listed before the keys come (a slower machine needs longer).
+{ sleep 2.0; echo "c 65 14"; sleep 1.2; echo "k 28"; sleep 1.2; echo "c 64 17"; sleep 0.5; } | keys
 emptied=0
 [ -z "$(ls -A "$H/.local/share/Trash/files" 2>/dev/null)" ] && [ $thrown -eq 1 ] && emptied=1
 # A folder made on the desktop, which takes the keyboard when clicked, and
