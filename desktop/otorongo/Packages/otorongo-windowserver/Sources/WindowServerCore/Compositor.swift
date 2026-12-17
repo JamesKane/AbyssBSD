@@ -1028,6 +1028,7 @@ package final class Compositor {
             seat?.menuOpened(on: l)
         }
         guard p.node == nil, let o = p.origin else { return }
+        ServerLog.trace("popup mapped rect \(o.x) \(o.y) \(p.width) \(p.height)")
         // The shadow first, so it lies under the popup in its band.
         let pieces = art.shadow(.menu, scale: scale)
         p.shadowNodes = unsafe pieces.textures.map { tex in

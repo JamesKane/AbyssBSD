@@ -510,6 +510,8 @@ package final class Idle {
     private var inhibitors: [InhibitorEntry] = []
     private var listener: UnsafeMutablePointer<tw_listener>?
     package private(set) var inhibited = false
+    /// The pointer rests in a hot corner set to "never": idle is held back as for an inhibitor (HotCorners.swift).
+    package var heldByCorner = false { didSet { if heldByCorner != oldValue { refresh() } } }
     package var inhibitorCount: Int { inhibitors.count }
 
     init(compositor: Compositor) {
@@ -547,7 +549,7 @@ package final class Idle {
 
     /// An inhibitor counts while its surface can be seen.
     package func refresh() {
-        let now = inhibitors.contains { e in
+        let now = heldByCorner || inhibitors.contains { e in
             let root = unsafe wlr_surface_get_root_surface(e.surface)
             return compositor.toplevels.contains { unsafe $0.mapped && !$0.concealed && $0.surface == root }
                 || compositor.layers.contains { unsafe $0.mapped && $0.surface == root }

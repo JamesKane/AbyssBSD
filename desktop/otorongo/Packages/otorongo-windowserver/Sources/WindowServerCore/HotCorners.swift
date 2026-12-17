@@ -40,8 +40,11 @@ package enum HotCornerAction: Equatable, Sendable {
 package struct HotCornerSettings: Equatable, Sendable {
     package var corners: [HotCornerAction]
     package var asksForPassword: Bool
-    package init(corners: [HotCornerAction] = Array(repeating: .none, count: 4), asksForPassword: Bool = false) {
-        self.corners = corners; self.asksForPassword = asksForPassword
+    /// The corners the pane set to "never start the effect here": the pointer in one holds back the idle lock.
+    package var neverCorners: [Bool]
+    package init(corners: [HotCornerAction] = Array(repeating: .none, count: 4), asksForPassword: Bool = false,
+                 neverCorners: [Bool] = Array(repeating: false, count: 4)) {
+        self.corners = corners; self.asksForPassword = asksForPassword; self.neverCorners = neverCorners
     }
 
     /// The domain Screen Effects writes (`ScreenEffectsKeys`).
@@ -67,6 +70,7 @@ package struct HotCornerSettings: Equatable, Sendable {
             default: .none
             }
         }
+        neverCorners = Self.cornerKeys.map { (root[$0] as? Int) == 2 }
     }
 
     package static func fromFile() -> HotCornerSettings {
@@ -74,6 +78,9 @@ package struct HotCornerSettings: Equatable, Sendable {
         let home = env["HOME"] ?? NSHomeDirectory()
         return HotCornerSettings(plist: FileManager.default.contents(atPath: path(home: home, environment: env)))
     }
+
+    /// Whether the pointer resting in `corner` keeps the idle lock from starting.
+    package func holdsBackIdle(_ corner: HotCorner) -> Bool { neverCorners[corner.rawValue] }
 
     /// What the corner does, with the password question taken into account.
     package func action(for corner: HotCorner) -> HotCornerAction {
@@ -141,8 +148,10 @@ extension Compositor {
         let now = hotCornerClock()
         if hotCorners.moved(to: corner, now: now) {
             hotCornerSettingsRead = hotCornerSettings()
+            idle?.heldByCorner = corner.map { hotCornerSettingsRead.holdsBackIdle($0) } ?? false
             armHotCornerTimer(now: now)
         } else if corner == nil {
+            idle?.heldByCorner = false
             disarmHotCornerTimer()
         }
     }

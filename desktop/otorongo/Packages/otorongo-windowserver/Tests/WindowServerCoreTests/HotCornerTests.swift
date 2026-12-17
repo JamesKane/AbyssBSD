@@ -59,6 +59,7 @@ import CWaylandTestClient
         // The effect is the lock, which with no password asked has nothing to guard.
         let open = HotCornerSettings(plist: plist("<key>cornerTopLeft</key><integer>1</integer>"))
         #expect(open.action(for: .topLeft) == .none)
+        #expect(s.neverCorners == [false, true, false, false] && s.holdsBackIdle(.topRight) && !s.holdsBackIdle(.topLeft))
         #expect(HotCornerSettings(plist: nil) == HotCornerSettings())
         #expect(HotCornerSettings(plist: Data("not a plist".utf8)) == HotCornerSettings())
         #expect(HotCornerSettings.path(home: "/h", environment: [:]) == "/h/.config/org.otorongo.screensaver.plist")
@@ -126,6 +127,20 @@ extension Wlroots {
         open.h.move(to: 0, 0)
         open.rest(1000)
         #expect(open.locks.n == 0)
+    }
+
+    @Test func aNeverCornerHoldsBackTheIdleLockWhileThePointerIsInIt() throws {
+        let never = HotCornerSettings(corners: [.none, .none, .none, .none], asksForPassword: true,
+                                      neverCorners: [false, true, false, false])
+        let d = try Desk(never)
+        #expect(d.comp.idle?.inhibited == false)
+        d.h.move(to: d.right, 0)                           // top right: never
+        #expect(d.comp.idle?.inhibited == true)
+        d.h.move(to: 0, 0)                                 // top left: an ordinary corner
+        #expect(d.comp.idle?.inhibited == false)
+        d.h.move(to: d.right, 0)
+        d.h.move(to: 300, 300)
+        #expect(d.comp.idle?.inhibited == false)
     }
 
     @Test func theBottomRightCornerLocksToo() throws {

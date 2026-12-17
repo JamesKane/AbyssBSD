@@ -52,7 +52,7 @@ the owner's jail step. S5 and S6 can run beside S3. S7 is independent. S8 is las
 ## 4. Inherited debt
 
 From PHASE6 §10: the XWayland smokes have not run in the jail (it lacks `xmessage` and `kcalc`; `xmessage` is in
-`tools/ci/packages.txt`); hot corners act (the WindowServer watches the pointer; `tools/smoke/hotcorner.sh`; the pane offers only the effect and "never", Exposé is a hand-set 3, and "never" does not yet hold back the idle lock); the Dock's auto-hide is
+`tools/ci/packages.txt`); hot corners act (the WindowServer watches the pointer; `tools/smoke/hotcorner.sh`; the pane offers only the effect and "never", Exposé is a hand-set 3, and a "never" corner holds the idle lock back while the pointer is in it); the Dock's auto-hide is
 built (S7: `tools/smoke/dockhide.sh`); RTF does not save text direction; GTK 3 menus and popovers, and Qt on Wayland without KDE's
 integration, are unchecked; Graphite and the Highlight Color tints are composed (no Jaguar capture); the effect lanes'
 2σ gates begin after 8 recorded runs; aarch64 stays deferred until a FreeBSD swift6 aarch64 package exists. From
@@ -116,7 +116,7 @@ login service, logs in, opens Firefox and GIMP, builds a sample with `otorongo-b
   System Preferences menu item, bundle `--service`) are fixed.
 - **Remaining:** S4 (foreign apps in the jail; needs the owner's `pkg install xmessage kcalc`), S7, S8 (metal, owner-gated).
 - **S7 (2026-12-17):** hot corners (WindowServer, 0.3 s dwell; effect → lock, Exposé from a hand-set value 3; the pane offers no Exposé choice yet,
-  and a "never" corner does not yet hold back the idle lock), Dock auto-hide (state machine, strip, slide, all three edges), and RTF
+  and a "never" corner holds the idle lock back while the pointer is in it), Dock auto-hide (state machine, strip, slide, all three edges), and RTF
   writing direction (`\rtlpar`/`\ltrpar`, `\rtlch`/`\ltrch`) are built with tests and smokes (`hotcorner.sh`, `dockhide.sh`) on Linux.
   The effect-lane 2σ gates still wait for 8 recorded runs; GTK 3 menus and popovers stay unchecked (no GIMP in the jail).
 - **S7 gates (2026-12-17):** Linux: `tools/dev check` and every package suite pass (one load-only flake in `WireMenuCallsTests`, which passes alone and on rerun). Jail: build, all tests, bench (C1/C2/C6/E0–E5, 28 s of 30), and the smokes `hotcorner`, `dockhide`, `session`, `systempreferences`, `samples`, `staged-session` (with `.build` hidden) pass; the jail has no `/run/user`, so it runs `hotcorner` and `staged-session` with `OTO_SMOKE_DIR=/var/tmp/...`.
@@ -124,3 +124,7 @@ login service, logs in, opens Firefox and GIMP, builds a sample with `otorongo-b
   (`PAM.defaultService`); `devel/otorongo-devel` ships `.swiftinterface` files (`tools/build-sdk.sh`, `--build-system native`,
   `OtoAttributeValue` module renamed `OtoAttributes`, a few closed enums `@frozen`), checked by `tools/smoke/sdk-client.sh` on
   Linux (6.3.1) and on the port's stage in the jail (6.4).
+- **S7 closed (2026-12-17):** the effect lanes' 2σ gates are live (nine more jail bench runs recorded, E0–E5 now report "within … 9–10 runs"); a hot corner set to "never"
+  inhibits idle while the pointer is in it (`Idle.heldByCorner`, tested); GTK 3 menus and popovers are checked in `gtktheme.sh` on Linux and in the jail
+  (a colour check against the theme's paper; the WindowServer traces `popup mapped rect`). Still open, and not S7: GTK menus exported to the bar,
+  Qt-on-Wayland-without-KDE menus, Jaguar captures for the Graphite and Highlight tints.

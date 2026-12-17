@@ -224,7 +224,7 @@ sets it** (a still taken while a sheet slides failed `aSheetHangsUnderItsParents
 run). WindowServer 245 tests.
 - **Open:** the Dock does not tell the WindowServer where its tiles are (the protocol's `set_minimize_target` was only
   planned; the effect aims at the middle of the Dock's top edge); sheets do not slide out; Exposé skips minimised
-  windows and has no F10/F11. **Hot corners (PHASE7 S7): done**, a corner set to the screen effect locks the screen (with a password asked) and one set to 3 opens Exposé, after a 0.3 s rest; `HotCorners.swift`, `tools/smoke/hotcorner.sh`. A "never" corner (2) does not yet hold the idle lock back.
+  windows and has no F10/F11. **Hot corners (PHASE7 S7): done**, a corner set to the screen effect locks the screen (with a password asked) and one set to 3 opens Exposé, after a 0.3 s rest; `HotCorners.swift`, `tools/smoke/hotcorner.sh`. A "never" corner (2) holds the idle lock back while the pointer rests in it (the compositor inhibits idle).
 
 ### S5. Audit, Terminal (2026-12-17)
 - **Audit:** 62 "storage involving unsafe types" warnings gone: 61 types `@safe`, 1 `@unsafe`, each with its reason
@@ -386,4 +386,4 @@ the 2σ gate for regressions); a checkbox drawn disabled and on is now plain (no
 `xmessage` is in `tools/ci/packages.txt`, and the jail needs a `pkg install` as root); aarch64 stays deferred; hot
 corners are stored by the Screen Effects pane but nothing acts on them; the Dock's auto-hide is built (PHASE7 S7: `DockAutoHide.swift`, `tools/smoke/dockhide.sh`; it holds no exclusive zone and slides over the windows);
 Graphite is composed (no Jaguar capture) and the Highlight Color tints are composed; RTF saves text direction (done after Phase 6; the headless `textedit-files` smoke was not extended);
-GTK 3 menus/popovers and Qt-on-Wayland-without-KDE menus are unchecked; the Dock at a side edge has been drawn (`oto-dockshot empty-left|-right`, PHASE7 S7) but has no Jaguar reference to compare with.
+GTK 3 menus and popovers are checked (PHASE7 S7: `tools/smoke/gtktheme.sh` opens a real `GtkMenu` and a `GtkPopover` themed and plain; the body is Aqua's paper `f4f4f4` against GTK's `ffffff`/`f6f5f4`; a colour check, not a comparison with a Jaguar capture, and menus exported to the bar through gtk-shell are not part of it); Qt-on-Wayland-without-KDE menus are unchecked; the Dock at a side edge has been drawn (`oto-dockshot empty-left|-right`, PHASE7 S7) but has no Jaguar reference to compare with.

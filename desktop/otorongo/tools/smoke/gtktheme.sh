@@ -47,12 +47,18 @@ run_case() {
     env XDG_RUNTIME_DIR="$R" WAYLAND_DISPLAY="$R/otorongo/wayland-0" GDK_BACKEND=wayland HOME="$H" \
         XDG_CONFIG_HOME="$cfg" XDG_DATA_HOME="$PREFIX/share" XDG_DATA_DIRS="$PREFIX/share" GSETTINGS_BACKEND=memory \
         XCURSOR_PATH="$PREFIX/share/icons" NO_AT_BRIDGE=1 "$@" \
-        timeout 30 "$R/gtktheme" 20 >"$R/$name.out" 2>"$R/$name.err" &
+        timeout 30 "$R/gtktheme" 20 ${POPARG:-} >"$R/$name.out" 2>"$R/$name.err" &
     gtk=$!
     wait_log 'trace [0-9]+ mapped [0-9]+ .*title=GTK Smoke' 15 "$from" || { cat "$R/$name.out" "$R/$name.err" | head; kill $gtk 2>/dev/null; fail "$name: the GTK window never mapped"; }
+    if [ -n "${POPARG:-}" ]; then   # a menu or a popover opens a second after the window
+        wait_log '^' 1 "$from" >/dev/null 2>&1
+        n=0; while ! grep -q "^$KIND" "$R/$name.out" && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+        grep -q "^$KIND" "$R/$name.out" || fail "$name: the program never opened its $KIND"
+    fi
     sleep 1.5
     rect=$(since "$from" 'mapped [0-9]+ .*title=GTK Smoke' | head -1 | sed -E 's/.* rect (-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+) title=.*/\1 \2 \3 \4/')
     echo "$rect" >"$R/$name.rect"
+    since "$from" 'popup mapped rect' | head -1 | sed -E 's/.*popup mapped rect (-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+).*/\1 \2 \3 \4/' >"$R/$name.popup"
     stop_session
     kill $gtk 2>/dev/null; wait $gtk 2>/dev/null
     [ -s "$R/$name.ppm" ] || fail "$name: no capture was written"
@@ -72,4 +78,26 @@ echo "window body pixel: themed $a (at $x,$y), default $b (at $px2,$py2)"
 r=$((0x$(echo $a | cut -c1-2))); g=$((0x$(echo $a | cut -c3-4))); bl=$((0x$(echo $a | cut -c5-6)))
 for c in $r $g $bl; do [ $c -ge 212 ] && [ $c -le 240 ] || fail "the themed body ($a) is not Aqua's grey"; done
 [ $((r - bl)) -le 6 ] && [ $((bl - r)) -le 6 ] || fail "the themed body ($a) is not a neutral grey"
+
+# Menus and popovers (PHASE7 S7): a GtkMenu popup, an xdg_popup of a real GTK 3, and a GtkPopover, each themed and plain.
+POPARG=1 KIND=menu run_case menu-themed "$R/cfg-themed"
+POPARG=1 KIND=menu run_case menu-plain "$R/cfg-plain"
+set -- $(cat "$R/menu-themed.popup"); [ -n "$1" ] || fail "the themed menu never mapped as a popup"
+mx=$(($1 + $3 - 8)); my=$(($2 + $4 / 2))
+set -- $(cat "$R/menu-plain.popup"); [ -n "$1" ] || fail "the plain menu never mapped as a popup"
+mx2=$(($1 + $3 - 8)); my2=$(($2 + $4 / 2))
+a=$(px "$R/menu-themed.ppm" $mx $my); b=$(px "$R/menu-plain.ppm" $mx2 $my2)
+echo "menu body pixel: themed $a (at $mx,$my), default $b (at $mx2,$my2)"
+[ "$a" != "$b" ] || fail "the themed menu's body is the default theme's colour"
+r=$((0x$(echo $a | cut -c1-2))); g=$((0x$(echo $a | cut -c3-4))); bl=$((0x$(echo $a | cut -c5-6)))
+for c in $r $g $bl; do [ $c -ge 225 ] && [ $c -le 250 ] || fail "the themed menu ($a) is not Aqua's paper"; done
+POPARG=2 KIND=popover run_case popover-themed "$R/cfg-themed"
+POPARG=2 KIND=popover run_case popover-plain "$R/cfg-plain"
+set -- $(cat "$R/popover-themed.rect"); px1=$(($1 + 180)); py1=$(($2 + 150))
+set -- $(cat "$R/popover-plain.rect"); px3=$(($1 + 180)); py3=$(($2 + 150))
+a=$(px "$R/popover-themed.ppm" $px1 $py1); b=$(px "$R/popover-plain.ppm" $px3 $py3)
+echo "popover body pixel: themed $a (at $px1,$py1), default $b (at $px3,$py3)"
+[ "$a" != "$b" ] || fail "the themed popover's body is the default theme's colour"
+r=$((0x$(echo $a | cut -c1-2))); g=$((0x$(echo $a | cut -c3-4))); bl=$((0x$(echo $a | cut -c5-6)))
+for c in $r $g $bl; do [ $c -ge 225 ] && [ $c -le 250 ] && [ $r = $g ] && [ $g = $bl ] || fail "the themed popover ($a) is not Aqua's paper"; done
 finish_ok
