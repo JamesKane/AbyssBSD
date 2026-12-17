@@ -95,4 +95,6 @@ login service, logs in, opens Firefox and GIMP, builds a sample with `otorongo-b
 
 ## 9. Progress
 
-(none yet)
+- **S1 spike, static or shared runtime (2026-12-17):** see [spikes/G-static-linking.md](spikes/G-static-linking.md). Static
+  linking works only with explicit Foundation archives and is 93 MB per program; a shared runtime is 21 MB per program
+  plus about 85 MB once. Recommended: a small runtime port with an `$ORIGIN` rpath, and kits built as shared libraries.
