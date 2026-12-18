@@ -46,6 +46,8 @@ static SYSTEM_TABLE: AtomicPtr<raw::SystemTable> = AtomicPtr::new(core::ptr::nul
 
 const KERNEL_PATH: &str = "EFI/ABYSS/KERNEL";
 const CMDLINE_PATH: &str = "EFI/ABYSS/CMDLINE";
+/// Settings for the next boot only, which the loader removes as it reads them.
+const NEXTBOOT_PATH: &str = "EFI/ABYSS/NEXTBOOT";
 const MD_PATH: &str = "EFI/ABYSS/MD";
 
 /// Why booting failed.
@@ -144,10 +146,22 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
         }
     }
 
-    let settings = match kernel::read_file(&st, &root, CMDLINE_PATH) {
-        Ok(f) => Settings::new(f.bytes()),
-        Err(_) => Settings::default(),
+    let mut cmdline = match kernel::read_file(&st, &root, CMDLINE_PATH) {
+        Ok(f) => f.bytes().to_vec(),
+        Err(_) => alloc::vec::Vec::new(),
     };
+    // One-time settings (a ZFS root's `nextboot`: the loader cannot write ZFS, but it can the ESP):
+    // `EFI/ABYSS/NEXTBOOT` is read, deleted first so that a boot that fails does not repeat, and
+    // follows the command line, so that its settings win.
+    if let Ok(f) = kernel::read_file(&st, &root, NEXTBOOT_PATH) {
+        if let Ok(old) = root.open(NEXTBOOT_PATH, efi::Mode::Create) {
+            let _ = old.delete();
+        }
+        let _ = writeln!(con, "loader: {NEXTBOOT_PATH} used, and removed");
+        cmdline.push(b' ');
+        cmdline.extend_from_slice(f.bytes());
+    }
+    let settings = Settings::new(&cmdline);
     // The kernel from UFS2 if one has it, else from the ESP; the memory
     // disk (optional) from the same place.
     let choice = match select::from_ufs(&st, device, &settings, &mut con)

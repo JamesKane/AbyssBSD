@@ -965,6 +965,9 @@ pub(crate) fn read_esp_file(disk: &std::path::Path, path: &str) -> Result<Vec<u8
         .map_err(|e| format!("ESP {path}: {e:?}").into())
 }
 
+/// The spare partition of a ZFS root's disk.
+const SPARE_BYTES: usize = 512 * MIB;
+
 /// A GUID derived from a stable name, so rebuilt images are identical.
 fn stable_guid(name: &str) -> guid::Guid {
     let mut bytes = [0u8; 16];
@@ -1009,14 +1012,38 @@ fn make_disk(arch: Arch, contents: &Contents<'_>) -> Result<Vec<u8>> {
         attributes: 0,
         name: contents.labels.1,
     });
+    // A ZFS root's disk has a spare partition after it for the test to make a second pool in.
+    let spare_first = contents
+        .ufs
+        .map(|u| gpt::align_up(ufs_first + (u.len() / gpt::SECTOR) as u64, 2048));
+    let spare_sectors = (SPARE_BYTES / gpt::SECTOR) as u64;
+    let spare_part = contents
+        .zfs
+        .then_some(())
+        .and(spare_first)
+        .map(|first| gpt::PartitionSpec {
+            type_guid: gpt::types::FREEBSD_ZFS,
+            unique_guid: stable_guid(&format!("{image}-spare")),
+            first_lba: first,
+            last_lba: first + spare_sectors - 1,
+            attributes: 0,
+            name: "abzspare",
+        });
+    let spare_end = spare_part
+        .as_ref()
+        .map_or(0, |p| (p.last_lba as usize + 1) * gpt::SECTOR);
     let bytes = match contents.ufs {
         Some(u) => (usize::try_from(ufs_first).unwrap_or(0) * gpt::SECTOR + u.len() + MIB)
             .next_multiple_of(MIB)
-            .max(DISK_BYTES),
+            .max(DISK_BYTES)
+            .max((spare_end + MIB).next_multiple_of(MIB)),
         None => DISK_BYTES,
     };
     let mut disk = vec![0u8; bytes];
-    let parts: Vec<gpt::PartitionSpec<'_>> = core::iter::once(esp).chain(ufs_part).collect();
+    let parts: Vec<gpt::PartitionSpec<'_>> = core::iter::once(esp)
+        .chain(ufs_part)
+        .chain(spare_part)
+        .collect();
     gpt::write(&mut disk, stable_guid(&format!("{image}-disk")), &parts)
         .map_err(|e| format!("GPT: {e:?}"))?;
     if let Some(u) = contents.ufs {
@@ -1050,7 +1077,9 @@ fn make_disk(arch: Arch, contents: &Contents<'_>) -> Result<Vec<u8>> {
 
     // Read everything back through the parsers before handing it out.
     let table = gpt::Table::read(&disk).map_err(|e| format!("GPT read-back: {e:?}"))?;
-    if table.partitions().count() != 1 + usize::from(contents.ufs.is_some()) {
+    if table.partitions().count()
+        != 1 + usize::from(contents.ufs.is_some()) + usize::from(contents.zfs)
+    {
         return Err("GPT read-back: wrong partition count".into());
     }
     let v = fat::Volume::open(&disk[start..start + ESP_BYTES])

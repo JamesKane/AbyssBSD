@@ -45,11 +45,63 @@ const STEPS: &[Step] = &[
     ),
     // The ESP is mounted read-write at `/boot/efi`; the loader reads the command line there.
     step(
-        "echo 'abyss.shell=1 abyss.verifier=1 vfs.root.mountfrom=zfs:abzroot/ROOT/second' \
-         > /boot/efi/EFI/ABYSS/CMDLINE && sync && echo cmdline-$?\n",
+        "echo 'vfs.root.mountfrom=zfs:abzroot/ROOT/second' \
+         > /boot/efi/EFI/ABYSS/NEXTBOOT && sync && echo cmdline-$?\n",
         "\ncmdline-0\r\n",
-        "the loader is told to boot it",
+        "the loader is told to boot it once",
     ),
+];
+
+/// The shell back on the default environment.
+const AGAIN: &[Step] = &[step(
+    "mount\n",
+    "abzroot/ROOT/default on / (zfs, local",
+    "the one-time choice is gone",
+)];
+
+/// A second pool made by `zpool create` and filled by `cp`, made to boot once.
+const OWN: &[Step] = &[
+    step(
+        "mkdir -p /mnt && zpool create -f -o altroot=/mnt -O mountpoint=none abzpool2 /dev/gpt/abzspare && \\
+         zfs create abzpool2/ROOT && \\
+         zfs create -o mountpoint=/ -o canmount=noauto abzpool2/ROOT/default && \\
+         zpool set bootfs=abzpool2/ROOT/default abzpool2 && echo create-$?\n",
+        "\ncreate-0\r\n",
+        "zpool create makes a boot pool",
+    ),
+    step(
+        "mount -t zfs abzpool2/ROOT/default /mnt && echo mount-$?\n",
+        "\nmount-0\r\n",
+        "its boot environment mounts",
+    ),
+    step(
+        "mkdir -p /mnt/boot/kernel /mnt/dev && cp /boot/kernel/kernel /boot/kernel/zfs.ko /mnt/boot/kernel/ && \\
+         echo 'zfs_load=\"YES\"' > /mnt/boot/loader.conf && mkdir /mnt/rescue && cp /rescue/sh /mnt/rescue/sh && \\
+         for f in $(ls /rescue); do [ -e /mnt/rescue/$f ] || ln /mnt/rescue/sh /mnt/rescue/$f; done && \\
+         echo 'own-pool' > /mnt/marker && echo fill-$?\n",
+        "\nfill-0\r\n",
+        "the kernel, the module and a shell are copied in",
+    ),
+    step(
+        "umount /mnt && zpool export abzpool2 && echo export-$?\n",
+        "\nexport-0\r\n",
+        "the pool is exported",
+    ),
+    step(
+        "echo 'vfs.root.mountfrom=zfs:abzpool2/ROOT/default' > /boot/efi/EFI/ABYSS/NEXTBOOT && sync && echo once-$?\n",
+        "\nonce-0\r\n",
+        "the loader is told to boot it once",
+    ),
+];
+
+/// The shell on the pool `zpool create` made.
+const OWN_BOOTED: &[Step] = &[
+    step(
+        "mount\n",
+        "abzpool2/ROOT/default on / (zfs, local",
+        "the root is the pool made by zpool create",
+    ),
+    step("cat /marker\n", "\nown-pool\r\n", "its file is there"),
 ];
 
 /// What the shell on the second boot environment is asked.
@@ -104,7 +156,26 @@ pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result
         )?;
         session.expect("# ", Duration::from_secs(300))?;
         session.script(crate::expect::SHELL, Duration::from_secs(30))?;
-        session.script(SECOND, Duration::from_secs(120))
+        session.script(SECOND, Duration::from_secs(120))?;
+        // Once: the next boot is the pool's own choice again.
+        session.send("reboot\n")?;
+        session.expect(
+            "loader: root zfs:abzroot/ROOT/default",
+            Duration::from_secs(300),
+        )?;
+        session.expect("# ", Duration::from_secs(300))?;
+        session.script(crate::expect::SHELL, Duration::from_secs(30))?;
+        session.script(AGAIN, Duration::from_secs(60))?;
+        // A pool of our own `zpool create`, on the disk's spare partition, becomes the boot pool.
+        session.script(OWN, Duration::from_secs(240))?;
+        session.send("reboot\n")?;
+        session.expect(
+            "loader: root zfs:abzpool2/ROOT/default",
+            Duration::from_secs(300),
+        )?;
+        session.expect("# ", Duration::from_secs(300))?;
+        session.script(crate::expect::SHELL, Duration::from_secs(30))?;
+        session.script(OWN_BOOTED, Duration::from_secs(60))
     })();
     let _ = session.finish(Duration::from_secs(5));
     Ok(result.map_err(|e| {

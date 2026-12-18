@@ -118,6 +118,8 @@ impl Found<'_> {
             (Some(be), _) if be.strip_prefix(name).is_some_and(|r| r.starts_with('/')) => {
                 String::from(be)
             }
+            // Another pool's environment was asked for.
+            (Some(_), _) => return None,
             (_, Ok(Some(b))) => b,
             _ => format!("{root}/default"),
         };
