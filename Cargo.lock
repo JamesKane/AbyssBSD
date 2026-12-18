@@ -1933,6 +1933,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "zfs-boot"
+version = "0.0.0"
+dependencies = [
+ "crypto",
+]
+
+[[package]]
 name = "zfs-spl"
 version = "0.0.0"
 dependencies = [

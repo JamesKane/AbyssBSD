@@ -1,0 +1,12 @@
+[package]
+name = "zfs-boot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+crypto = { path = "../../data/crypto" }
+
+[lints]
+workspace = true
