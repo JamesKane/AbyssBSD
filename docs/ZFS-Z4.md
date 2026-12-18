@@ -111,9 +111,24 @@ machine's second NVMe, and the root steps go through a script the owner runs); u
 6. UFS cases are unchanged: `x86_64-nextboot` (UFS) passes on the new loader and kernel.
 7. Time to the shell, QEMU on the build server: x86_64 13 to 22 s, aarch64 10 s (recorded, not gated).
 
-Z4.5 (the X870E): the owner gave the go on 2026-12-18. Done so far: the machine was identified by
-the media NVMe's serial number (24413C804394); the loader now tries a `zfs:` root first when the
-settings ask for one (a disk that has a UFS root beside a pool otherwise boots the UFS one), and
-that loader, the kernel and `zfs.ko` run on the machine for one boot (`deploy --loader --reboot`).
-Left: a ZFS partition on the media NVMe (the benchmark scratch partition `abyssbench` is replaced),
-the pool, a copy of the root, and the boot with `NEXTBOOT`.
+Z4.5 (the X870E), 2026-12-18, with the owner's go: done. The machine was identified by the media
+NVMe's serial number (24413C804394). The loader tries a `zfs:` root first when the settings ask for
+one (a disk with a UFS root beside a pool otherwise boots the UFS one). The partition `abyssbench`
+(`nda1p6`, regenerable benchmark scratch) became a `freebsd-zfs` partition with the pool `abzhw`
+(`ROOT/default`, `bootfs`), made by the module on the machine, and filled with a copy of the AbyssBSD
+root (without `/usr/obj`, `/usr/src`, `/usr/local`, `/opt`, the old kernels), plus the new kernel and
+`zfs.ko`. Results on the real machine:
+
+- stock FreeBSD 15.1 imports the pool read-only (ONLINE, no errors) and reads every file;
+- `EFI/ABYSS/NEXTBOOT` (`vfs.root.mountfrom=zfs:abzhw/ROOT/default vfs.root.mountfrom.options=rw`)
+  plus BootNext boots it twice: `abzhw/ROOT/default on / (zfs, local)`, `zfs.ko` preloaded, ssh up
+  in about a minute, writes survive the reboot (read back through the module's own import);
+- the boot after it returns to the UFS root (one-time activation), and a clean reboot of the ZFS
+  root works.
+
+Two things went wrong on the way. (1) `deploy --loader --reboot` without `--keep` leaves the old
+kernel in `/boot/kernel`: a loader with bootproto 5 and a kernel that wants 4 stops silently after
+"loader: starting the kernel" and the machine had to be power cycled. A loader change that changes
+the bootproto version needs `--keep` (or both files copied) in one step. (2) A reset of the machine
+once happened just after the copy, during the first unmount and export of the pool; the same
+unmount and export worked later and the pool was intact. No log of it was saved: open.
