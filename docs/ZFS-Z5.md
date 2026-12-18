@@ -26,8 +26,12 @@ and temporary probes (all removed again):
   removal in 34 ms**, against about 7,000 ms each before. The same OpenZFS code runs on FreeBSD, so a
   pool in this state slows FreeBSD the same way; the recorded FreeBSD runs used a fresh 128 MiB pool
   with different numbers (quota about 64 MB). **The "300 times" of Z3 §11 was a difference of pool
-  state, not of the create path.** Not yet shown on FreeBSD itself (the build server did not answer at
-  192.168.0.10 on 2026-12-18; its address moves).
+  state, not of the create path.** **Shown on FreeBSD 15.2 itself (2026-12-18, the build server, the same `abz2pop` image on a
+vnode-backed `md` device, `speed-main` three times):** 2,000 creates took 85.7 s, 254 s and 346 s,
+and removal 173 s, 218 s and 264 s: the same function, on the same pool state, is slower there than
+here (the `md` sits on that server's own file system, so the absolute numbers are not comparable; the
+point is that stock FreeBSD does not do it in 30 ms on this pool). So the recorded gap was never a
+property of our create path.
 
 ## 2. What Z5 measures, therefore
 
