@@ -4802,7 +4802,7 @@ in `kld` (the resume's options by a new check in `zfs_rollback`, which fails wit
   - BUG: a lookup mounting a snapshot raced the unmount of its parent: the mount could land on a vnode about to be reclaimed and stay in the namespace, keeping the snapshot's dataset owned. Resolution: fixed in `Namespace::mount`, which refuses (`EBUSY`) a covered vnode whose mount is being unmounted; `unmount_marked` sets that mark before it looks for what is mounted on it, and both take the mount list's lock.
   - COMMENT: the comment on the parent's `zfsvfs_t` named `before_unmount` as what keeps it; it is the covered vnode's hold. Resolution: comment corrected.
   - NOTE: a snapshot's vnode keeps the name it was loaded with; a lookup that hits the name cache after a rename may mount the old name. Not memory-unsafe.
-  - NOTE: an inode that is not `CTL | (1 << 61) | id` reaches the same snapshot as `id`; a crafted file handle can make a second vnode for one snapshot. Open.
+  - NOTE (closed): an inode that was not `CTL | (1 << 61) | id` reached the same snapshot as `id`. Resolution: `load` refuses it with `ENOENT`.
 
 ### modules/zfs/src/os/crypto.rs
 - Sites: see docs/unsafe-review.tsv
@@ -4812,5 +4812,5 @@ in `kld` (the resume's options by a new check in `zfs_rollback`, which fails wit
 - Findings:
   - UNSOUND: a write-back of a zero-length vector with a null base was a `copy_nonoverlapping` with a null pointer. Resolution: skipped when nothing is past the associated data.
   - UNSOUND: `abyss_aead_run` made a slice from `iov` before it knew `iovcnt` was above zero. Resolution: refused first.
-  - NOTE: keys and the plaintext buffer are wiped with ordinary stores that the compiler may drop before the free; the HMAC state is not wiped. A hardening gap, listed for Z5.
+  - NOTE (mostly closed): the wipes of the plaintext buffer, the hash subkey and the CBC decryption key are followed by `black_box`, so the compiler keeps them. The expanded key schedules of the ciphers and the HMAC state are still not wiped. Listed for Z5.
   - NOTE: CCM's limit is 2^24 - 1 bytes with a 12-byte nonce; a 16 MiB record fails; ZFS's largest record size has to stay below it for CCM.

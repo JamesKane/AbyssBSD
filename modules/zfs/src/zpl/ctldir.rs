@@ -115,6 +115,10 @@ pub(crate) fn load(zfsvfs: *mut Zfsvfs, ino: u64) -> Result<NodeOps, Errno> {
         ROOT => What::Root,
         SNAPDIR => What::SnapDir,
         _ => {
+            // Only the inodes this file system hands out: a snapshot's has both bits.
+            if ino & SNAPSHOT != SNAPSHOT || ino == SNAPSHOT {
+                return Err(Errno::ENOENT);
+            }
             let id = ino & !SNAPSHOT;
             What::Snapshot {
                 id,

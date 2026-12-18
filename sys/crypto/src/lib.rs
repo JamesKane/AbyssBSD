@@ -70,6 +70,7 @@ impl gcm::Engine for HwGcm {
 impl Drop for HwGcm {
     fn drop(&mut self) {
         self.h.fill(0);
+        core::hint::black_box(&mut self.h);
     }
 }
 
@@ -118,6 +119,7 @@ impl Gcm {
         }
         e.h = h;
         h.fill(0);
+        core::hint::black_box(&mut h);
         Some(Self(GcmImpl::Hw(e)))
     }
 
@@ -241,6 +243,7 @@ impl Drop for Cbc {
     fn drop(&mut self) {
         if let Some(dk) = &mut self.dk {
             dk.fill(0);
+            core::hint::black_box(&mut *dk);
         }
     }
 }

@@ -144,6 +144,7 @@ fn scattered(
         }
     }
     buf.fill(0);
+    core::hint::black_box(&mut buf);
     result
 }
 
