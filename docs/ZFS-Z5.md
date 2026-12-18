@@ -65,6 +65,20 @@ device command; ours sent the flush, which bhyve serves with a host `fsync` (~3 
 to the buffer cache (`ffs_use_bio_flush`). Rerun (1 run): `fsync` 154.5 -> 1.33, geometric mean
 1.835 -> **1.401**. Next by size: `rand_read` 3.05, `seq_read.warm` 2.36, `readdir` 1.90, `create` 1.60.
 
+**Fix 2 (2026-12-18): large blocks kept for reuse.** The kernel heap serves every block over 4 KiB with
+pages mapped fresh and unmapped on free (with a TLB shootdown to every CPU); OpenZFS allocates and
+frees a 128 KiB buffer for each record it decompresses or compresses, and a random 4 KiB read of a
+compressed record that the dbuf cache no longer holds does exactly that. The profile of the read
+benchmarks had `map_fresh`, `unmap_and_free` and `cross_call` in the lead. The porting layer's
+allocator (`modules/zfs/spl/src/mem.rs`) now keeps freed blocks of 4 KiB to 256 KiB (by size and
+alignment, at most 8 MiB of a kind and 64 MiB in all) and hands them out again; the page daemon's
+hook, `kmem_cache_reap_now` and the module's stop give them back (FreeBSD's UMA caches and
+`uma_reclaim`). Rerun (1 run): `rand_read` 3.05 -> 1.24, `seq_read.warm` 2.36 -> 1.31, `seq_write`
+1.39 -> 1.02, `rand_write` 1.51 -> 1.20, geometric mean 1.401 -> **1.216**. Next by size: `readdir` 1.90,
+`create` 1.8, `open_close` 1.47, `extract` 1.42, `fsync` 1.40, `unlink` 1.31, `seq_read.warm` 1.31.
+Still open from the audit: the default ARC maximum is half of memory here and
+`max(5/8, memory - 1 GiB)` in FreeBSD (`arc_default_max`), which it should follow.
+
 ## 3. Open
 
 - A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool
