@@ -52,6 +52,11 @@ pub struct Stat {
     pub st_spare: [u64; 9],
 }
 
+/// `st_bsdflags`: a named attribute or attribute directory.
+pub const SFBSD_NAMEDATTR: u16 = 0x0001;
+/// `st_bsdflags`: a mount point, the root of a mounted file system (15.2).
+pub const SFBSD_MNTPOINT: u16 = 0x0002;
+
 /// The file type bits of `st_mode`, and the types.
 pub const S_IFMT: u16 = 0o170_000;
 pub const S_IFIFO: u16 = 0o010_000;
@@ -104,6 +109,8 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("S_IFDIR", S_IFDIR),
     c("S_IFBLK", S_IFBLK),
     c("S_IFREG", S_IFREG),
+    c("SFBSD_NAMEDATTR", SFBSD_NAMEDATTR),
+    c("SFBSD_MNTPOINT", SFBSD_MNTPOINT),
     c("S_IFLNK", S_IFLNK),
     c("S_IFSOCK", S_IFSOCK),
     c("ALLPERMS", ALLPERMS),

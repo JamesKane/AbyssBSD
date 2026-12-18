@@ -48,6 +48,10 @@
 
 static int failed;
 
+#ifndef SFBSD_MNTPOINT
+#define	SFBSD_MNTPOINT	0x0002
+#endif
+
 #define	CHECK(cond, ...) do {						\
 	if (!(cond)) {							\
 		printf("pdopen: line %d: %s: ", __LINE__, #cond);	\
@@ -383,6 +387,19 @@ swapped(void)
 	iov[3].iov_base = dir;
 	iov[3].iov_len = strlen(dir) + 1;
 	CHECK(nmount(iov, 4, 0) == 0, "tmpfs: %s", strerror(errno));
+
+	/* A file system's root says it is a mount point (15.2). */
+	CHECK(stat(dir, &sa) == 0 && (sa.st_bsdflags & SFBSD_MNTPOINT) != 0,
+	    "mount point not marked: %#x", sa.st_bsdflags);
+	fd = open(dir, O_RDONLY | O_DIRECTORY);
+	CHECK(fstat(fd, &sa) == 0 && (sa.st_bsdflags & SFBSD_MNTPOINT) != 0,
+	    "fstat: mount point not marked");
+	close(fd);
+	CHECK(stat("/", &sa) == 0 && (sa.st_bsdflags & SFBSD_MNTPOINT) != 0,
+	    "/ not marked");
+	CHECK(stat("/etc", &sa) == 0 && (sa.st_bsdflags & SFBSD_MNTPOINT) == 0,
+	    "/etc marked");
+
 	snprintf(a, sizeof(a), "%s/a", dir);
 	snprintf(b, sizeof(b), "%s/b", dir);
 	close(open(a, O_CREAT | O_WRONLY, 0600));
