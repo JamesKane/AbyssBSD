@@ -37,16 +37,17 @@ pub(crate) fn import(s: &Sleepable, pool: &str) -> Result<(), Errno> {
             let Ok(label) = disk.read(s, at, size) else {
                 continue;
             };
-            // SAFETY: a whole label of this layer's size, and a C string.
+            // SAFETY: `label` is at least `zfs_abyss_label_size()` bytes (the C reads its first bytes
+            // only, as a `char` array, so alignment does not matter), and `cname` has exactly one
+            // trailing NUL.
             let txg = unsafe { zfs_abyss_root_probe(label.as_ptr().cast(), cname.as_ptr().cast()) };
             if txg != 0 && best.as_ref().is_none_or(|(t, _, _)| txg > *t) {
                 best = Some((txg, disk.clone(), label));
             }
         }
     }
-    let (txg, disk, label) = best.ok_or(Errno::ENOENT)?;
-    let _ = (txg, &disk);
-    // SAFETY: as above.
+    let (_, _, label) = best.ok_or(Errno::ENOENT)?;
+    // SAFETY: as above, on the same label.
     let error = unsafe { zfs_abyss_root_import(label.as_ptr().cast(), cname.as_ptr().cast()) };
     if error != 0 {
         return Err(crate::zpl::zfsvfs::errno(error));

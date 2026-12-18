@@ -205,7 +205,7 @@ pub struct BootInfo {
 
 /// The most modules a loader preloads.
 pub const MAX_MODULES: usize = 8;
-/// The longest module name (its file name without `.ko`), with room for a NUL.
+/// The longest module name (its file name with its `.ko`), with room for a NUL.
 pub const MODULE_NAME: usize = 32;
 
 /// One preloaded module: its name and where its file is.

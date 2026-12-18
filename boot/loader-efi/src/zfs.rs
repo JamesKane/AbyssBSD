@@ -36,6 +36,10 @@ impl Device for Part<'_> {
     fn read(&self, offset: u64, buf: &mut [u8]) -> Result<(), ZfsError> {
         let bs = u64::from(self.0.media.block_size);
         let end = offset.checked_add(buf.len() as u64).ok_or(ZfsError::Io)?;
+        // Reads lie within the partition (and the rounding below cannot overflow).
+        if end > self.size() {
+            return Err(ZfsError::Io);
+        }
         let first = offset / bs * bs;
         let last = end.next_multiple_of(bs);
         let mut done = 0u64;
@@ -137,7 +141,8 @@ fn read_node(st: &SystemTable, fs: &Fs<'_, '_>, node: &zfs_boot::Node) -> Result
     let len = usize::try_from(node.size).map_err(|_| Error::Kernel("file too large"))?;
     let pages = len.div_ceil(4096).max(1);
     let phys = tracked::boot_data(st, pages).map_err(|s| Error::Efi("allocate file buffer", s))?;
-    // SAFETY: freshly allocated pages, identity mapped, `pages * 4096` bytes long.
+    // SAFETY: freshly allocated, non-null, identity-mapped pages that only this function
+    // refers to (recorded as boot data by range alone), `pages * 4096` bytes long.
     let buf = unsafe { core::slice::from_raw_parts_mut(phys as *mut u8, pages * 4096) };
     buf.fill(0);
     let mut done = 0;
