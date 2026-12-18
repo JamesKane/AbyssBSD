@@ -118,6 +118,10 @@ impl CharDevice for Gated {
 }
 
 impl CharDevice for Opened {
+    fn identity(&self) -> usize {
+        self.held.lock().as_ref().map_or(0, |d| d.identity())
+    }
+
     fn read(
         &self,
         s: &Sleepable,

@@ -203,6 +203,24 @@ pub(crate) unsafe fn abyss_file_stat(s: &Sleepable, f: Handle) -> Result<(i64, u
     Ok((st.st_size, st.st_mode))
 }
 
+/// Which device's open `f` is: the address of the driver object behind it (`Open`, for a
+/// driver that gives each open its own), or 0 for a file that is no device. Names an open for
+/// the driver's own table, as `devfs_get_cdevpriv` finds the private data of a file.
+///
+/// # Safety
+/// `f` is a handle not yet closed.
+#[unsafe(no_mangle)]
+pub(crate) unsafe fn abyss_file_device(f: Handle) -> usize {
+    // SAFETY: the caller's contract.
+    match unsafe { file(f) }.kind() {
+        super::file::FileKind::Vnode(v) => v
+            .device
+            .as_ref()
+            .map_or(0, |d| d.ops.identity()),
+        _ => 0,
+    }
+}
+
 /// Puts the file's data on stable storage. `EINVAL` for one that is no vnode.
 ///
 /// # Safety

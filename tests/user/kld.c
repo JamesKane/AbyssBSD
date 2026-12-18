@@ -1290,7 +1290,7 @@ zfs_disk_pool(void)
 	int keep;
 
 	keep = kenv(KENV_GET, "abyss.test.zfs_keep", value, sizeof(value)) > 0 &&
-	    strcmp(value, "enc") != 0;
+	    (strcmp(value, "disk") == 0 || strcmp(value, "file") == 0);
 	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no blank disk");
 	snprintf(node, sizeof(node), "/dev/%s", disk);
 	ZPOOL("create", "-m", "none", "abzdisk", node, NULL);
@@ -5178,6 +5178,42 @@ zfs_streams(void)
 	sum_is("/tmp/zmnt/random", "3f8b9872941fabacb441fde915872467");
 	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
 
+	/* A replication send holds its snapshots through a second open of the control device. */
+	CHECK(shell("/rescue/zfs send -R abzs/src@three >/dev/null") == 0, "send -R");
+	/*
+	 * Streams of ours for FreeBSD to receive (tests/zfs/exchange.sh streams): over the slots of
+	 * the disk they were read from, with abyss.test.zfs_keep=streams.
+	 */
+	if (kenv(KENV_GET, "abyss.test.zfs_keep", token, sizeof(token)) > 0 &&
+	    strcmp(token, "streams") == 0) {
+		static const struct {
+			int slot;
+			const char *send;
+		} ours[] = {
+			{ STREAM_FULL, "send abzs/full@one" },
+			{ STREAM_INCR, "send -i @one abzs/full@two" },
+			{ STREAM_COMPRESSED, "send -c abzs/comp@one" },
+			{ STREAM_REPL, "send -R abzs/src@three" },
+			{ STREAM_RAW, "send -w abzs/raw@one" },
+		};
+		size_t i;
+
+		ZFS("list", "-Honame", "-tsnapshot", "abzs/raw", NULL, NULL);
+		CHECK(strcmp(zfs_out, "abzs/raw@one\n") == 0, "the raw snapshot: %s", zfs_out);
+		for (i = 0; i < sizeof(ours) / sizeof(ours[0]); i++) {
+			snprintf(command, sizeof(command), "/rescue/zfs %s >/tmp/ours", ours[i].send);
+			CHECK(shell(command) == 0, "%s", ours[i].send);
+			snprintf(command, sizeof(command),
+			    "/rescue/dd if=/tmp/ours of=/dev/%s bs=2m seek=%d conv=sync status=none",
+			    dev, ours[i].slot);
+			CHECK(shell(command) == 0, "stream %s on the disk", ours[i].send);
+			CHECK(stat("/tmp/ours", &st) == 0 && st.st_size < 2 << 20, "%s: %jd bytes",
+			    ours[i].send, (intmax_t)st.st_size);
+		}
+		(void)unlink("/tmp/ours");
+		printf("kld: zfs streams of ours left on %s\n", dev);
+	}
+
 	/* Our own stream, cut and resumed. */
 	CHECK(shell("/rescue/zfs send abzs/full@one >/tmp/own") == 0, "send");
 	CHECK(shell("/rescue/dd if=/tmp/own of=/tmp/own.cut bs=1k count=700 status=none") == 0, "cut");
@@ -5409,10 +5445,10 @@ static void
 zfs_volumes(void)
 {
 	static char out[512];
-	char disk[16], node[32];
+	char disk[16], node[32], value[8];
 	off_t size, stripe;
 	u_int sector;
-	int i;
+	int i, keep;
 
 	pid_t watch = fork();
 	long heap_before = heap_count("vm.heap_live");
@@ -5424,6 +5460,8 @@ zfs_volumes(void)
 	}
 	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no blank disk");
 	snprintf(node, sizeof(node), "/dev/%s", disk);
+	keep = kenv(KENV_GET, "abyss.test.zfs_keep", value, sizeof(value)) > 0 &&
+	    strcmp(value, "vol") == 0;
 	/* What FreeBSD made (tests/corpus/zfs/z3/abz3vol-volumes.txt): two nodes and a UFS. */
 	ZPOOL("import", "-fN", "-ocachefile=none", "abz3vol", NULL, NULL);
 	CHECK(node_is("/dev/zvol/abz3vol/v1") && node_is("/dev/zvol/abz3vol/sparse") &&
@@ -5531,6 +5569,17 @@ zfs_volumes(void)
 	CHECK(node_is("/dev/zvol/abzv/c1"), "a clone has a node");
 
 
+	/* A volume of a known pattern, for FreeBSD to read (tests/zfs/exchange.sh vol). */
+	ZFS("create", "-V", "1m", "abzv/pat", NULL, NULL);
+	{
+		static char pattern[1 << 20];
+
+		for (i = 0; i < (int)sizeof(pattern); i++)
+			pattern[i] = "zvol pattern\n"[i % 13];
+		write_file("/dev/zvol/abzv/pat", pattern, sizeof(pattern));
+		sum_is("/dev/zvol/abzv/pat", "66f4af1177685aaaefc7ba2ed37d7f3c");
+	}
+
 	/* Unloading is refused while a volume has a node. */
 	{
 		int id = kldfind("zfs.ko");
@@ -5539,15 +5588,20 @@ zfs_volumes(void)
 		FAILS(kldunload(id), EBUSY);
 	}
 
-	/* The nodes go with their pool. */
-	/* Held for a moment still, by a table looked for or a close not yet settled. */
+	/*
+	 * The nodes go with their pool (abyss.test.zfs_keep=vol: exported, for FreeBSD to read).
+	 * Held for a moment still, by a table looked for or a close not yet settled.
+	 */
 	for (i = 0; i < 100; i++) {
-		if (zfs_run("/rescue/zpool", "destroy", "abzv", NULL, NULL, NULL, NULL) == 0)
+		if (zfs_run("/rescue/zpool", keep ? "export" : "destroy", "abzv", NULL, NULL, NULL,
+		    NULL) == 0)
 			break;
 		usleep(100000);
 	}
-	CHECK(i < 100, "destroy of the pool: %d tries", i);
+	CHECK(i < 100, "the end of the pool: %d tries", i);
 	CHECK(!node_is("/dev/zvol/abzv/v1") && !node_is("/dev/zvol/abzv/w2"), "gone with the pool");
+	if (keep)
+		printf("kld: zfs volume pool left on %s\n", node);
 	(void)out;
 	kill(watch, SIGKILL);
 	(void)waitpid(watch, NULL, 0);

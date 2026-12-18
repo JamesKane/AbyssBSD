@@ -43,6 +43,7 @@ unsafe extern "Rust" {
     ) -> Result<usize, Errno>;
     fn abyss_file_offset(s: &Sleepable, f: *const File) -> i64;
     fn abyss_file_stat(s: &Sleepable, f: *const File) -> Result<(i64, u16), Errno>;
+    fn abyss_file_device(f: *const File) -> usize;
     fn abyss_file_sync(s: &Sleepable, f: *const File) -> Result<(), Errno>;
     fn abyss_file_deallocate(
         s: &Sleepable,
@@ -294,10 +295,16 @@ unsafe extern "C" fn zfs_file_put(fp: *const File) {
     unsafe { abyss_file_close(fp) };
 }
 
-/// The state of another open of `/dev/zfs`, which `zpool events` and the commands with a cleanup
-/// descriptor name. An open's state is where only the node's own calls find it, so none is found
-/// and those commands fail with `EBADF` (ZFS.md §8).
+/// The state of another open of `/dev/zfs` (`zfs_file_private`, FreeBSD's `devfs_get_cdevpriv`),
+/// which the commands with a cleanup descriptor name (`zfs send -R`'s holds, `zfs receive`'s
+/// map of guids): the table of the control device's opens finds it by the address of the
+/// driver object behind the file. Null for a file that is no open of that device.
+///
+/// # Safety
+/// `fp` is a file from [`zfs_file_get`].
 #[unsafe(no_mangle)]
-extern "C" fn zfs_file_private(_fp: *const File) -> *mut c_void {
-    core::ptr::null_mut()
+unsafe extern "C" fn zfs_file_private(fp: *const File) -> *mut c_void {
+    // SAFETY: the caller's contract.
+    let at = unsafe { abyss_file_device(fp) };
+    super::control::state_of(at)
 }

@@ -38,6 +38,20 @@ unsafe extern "Rust" {
 
 static NODE: SpinLock<Option<DevNode>> = SpinLock::new(None);
 
+/// Every open's address and state, for [`state_of`].
+static OPENS: SpinLock<alloc::vec::Vec<(usize, usize)>> = SpinLock::new(alloc::vec::Vec::new());
+
+/// The state of the open whose driver object is at `at`, or null.
+pub(super) fn state_of(at: usize) -> *mut c_void {
+    let opens = OPENS.lock();
+    opens
+        .iter()
+        .find(|(open, _)| *open == at)
+        .map_or(core::ptr::null_mut(), |(_, state)| {
+            core::ptr::with_exposed_provenance_mut(*state)
+        })
+}
+
 /// The node, whose every open has a state of its own.
 struct Control;
 
@@ -73,7 +87,11 @@ impl CharDevice for Control {
         if error != 0 {
             return Err(error_of(error as isize));
         }
-        Ok(Some(Arc::new(Open(state))))
+        let open = Arc::new(Open(state));
+        OPENS
+            .lock()
+            .push((Arc::as_ptr(&open) as usize, state.expose_provenance()));
+        Ok(Some(open))
     }
 }
 
@@ -141,6 +159,8 @@ impl CharDevice for Open {
 impl Drop for Open {
     /// The last close, or the node's removal.
     fn drop(&mut self) {
+        let at = core::ptr::from_ref(self) as usize;
+        OPENS.lock().retain(|(open, _)| *open != at);
         // SAFETY: the state `instance` made, which nothing else destroys.
         unsafe { zfsdev_state_destroy(self.0) };
     }

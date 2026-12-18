@@ -541,6 +541,12 @@ pub const D_TTY: u32 = 0x0004;
 
 /// A character device's operations, as devfs serves them.
 pub trait CharDevice: Send + Sync {
+    /// What names this object among the opens of a device: its address, or the address of the
+    /// per-open object a framework wraps (so a driver that keeps a table of its opens finds the
+    /// one a file belongs to, as `devfs_get_cdevpriv` does).
+    fn identity(&self) -> usize {
+        core::ptr::from_ref(self).cast::<()>() as usize
+    }
     /// Called when the device is opened: `Some` opens that vnode instead
     /// (`/dev/tty` opens the caller's controlling terminal).
     fn open(&self) -> Result<Option<Arc<crate::Vnode>>, Errno> {
