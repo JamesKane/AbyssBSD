@@ -265,6 +265,12 @@ there from code that waits in `RunLoop.run`. Details in PHASE4 §11 (S2.8).
   read for S1.3 show no such isolation, so code valid on a Mac could fail to
   build here. `NSAffineTransform.set()` also drops the backing scale, so on a
   2× display later drawing is in pixels.
+- **Window server tests crash intermittently** (found 2026-12-18 in the v2 rehearsal; not caused by the move). The
+  `WindowServerCoreTests` runner exits with signal 11 about half the time on FreeBSD 15.2 in the `otorongo-ci` jail
+  (4 of 5 runs in an unmoved clone, 3 of 5 moved; passes with 267 and 4 tests when it survives). On Fedora the same
+  package crashes in `surface_handle_commit` in the system `libwlroots-0.20` (`readonly_data_buffer_drop`), and the
+  test process then hangs while printing its backtrace. Not yet diagnosed: start from the FreeBSD crash's backtrace.
+  Fix in this repository.
 - **Timing headroom:** two integration tests took 0.96–0.99 s in the jail
   (traffic-light hover and press), at the edge of the one-second rule.
   `theClockComesToTheRightEndAndOpens` allows the clock's helper 0.6 s and
