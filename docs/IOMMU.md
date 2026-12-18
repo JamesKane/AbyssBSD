@@ -25,7 +25,7 @@ Behavior reference: sys/arm64/iommu (smmu.c, smmu_acpi.c, smmureg.h, smmuvar.h, 
 iommu_pmap.c, iommu_pte.h), sys/dev/iommu (busdma_iommu.c, iommu_gas.c, iommu.h, iommu_msi.h),
 sys/arm64/acpica/acpi_iort.c, sys/arm64/arm64/gicv3_its.c (`gicv3_iommu_init`), and the
 `%iommu` handler in sys/kern/subr_bus.c. On top of that is the user's own FreeBSD port that the
-board runs (`https://github.com/JamesKane/freebsd-src`, branch `orangepi-6-plus`, BSD-2-Clause, kernel
+board runs (the author's `freebsd-src` fork, branch `orangepi-6-plus`, kept in a local mirror, `~/Projects/OS/forks/freebsd-src.git`, BSD-2-Clause, kernel
 `GENERIC-HMP-IOMMU`), whose IOMMU changes are summarized in §3.3. The hardware references are the
 Arm SMMUv3 architecture specification (IHI 0070), the IORT specification (DEN 0049, revision E.e,
 which the board's revision-5 table follows), and the GICv3 specification (IHI 0069) for the

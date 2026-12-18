@@ -1498,7 +1498,7 @@ Code: `drivers/gpu/amd/amdgpu/src/si` (MIT, with AMD's notices); the kernel half
 
 ### 18.1 Reference and licence
 
-The reference is AMD's driver as the `https://github.com/JamesKane/AbyssBSD` fork runs it: `https://github.com/JamesKane/drm-kmod` at
+The reference is AMD's driver as the `https://github.com/JamesKane/AbyssBSD` fork runs it: the author's `drm-kmod` fork (local mirror `~/Projects/OS/forks/drm-kmod.git`) at
 `e90c912900` (branch `sysfbdrm`), under `drivers/gpu/drm/amd`. That is stock `drm-kmod` plus the
 fork's four changes for this machine. It is read **directly** (owner, 2026-11-29): its files are
 MIT. The Southern Islands plan in `~/Projects/OS/chinese-wall/specs/amd-southern-islands` still says

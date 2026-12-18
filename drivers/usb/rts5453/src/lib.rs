@@ -19,7 +19,7 @@
 //! (the chip takes no role swap from the host).
 //!
 //! Behavior reference: the AbyssBSD Project's FreeBSD driver,
-//! https://github.com/JamesKane/freebsd-src/blob/f12c9f4ee6/sys/dev/iicbus/rts5453.c (BSD-2-Clause, by this
+//! sys/dev/iicbus/rts5453.c at commit f12c9f4ee6 of ~/Projects/OS/forks/freebsd-src.git (BSD-2-Clause, by this
 //! project's author); the clean-room spec
 //! chinese-wall/specs/sky1-peripherals/04-usb-pd-rts5453.md.
 

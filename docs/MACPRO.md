@@ -18,7 +18,7 @@ scope and firmware floor are [ADR-0023](adr/0023-hardware-scope-consumer-decade.
 Since 2026-10-02 the FreeBSD-fork project has run FreeBSD 16-CURRENT (its fork,
 `__FreeBSD_version` 1600034) and macOS 12.7.6 on this unit. Its results are the best ground truth
 we have. They are restated here so this document does not depend on another project's notes, which
-change hourly. "Fork" below means `https://github.com/JamesKane/freebsd-src`; "drm-kmod" means `https://github.com/JamesKane/drm-kmod`.
+change hourly. "Fork" below means the author's `freebsd-src` fork, and "drm-kmod" the author's `drm-kmod` fork; both are kept as local mirrors in `~/Projects/OS/forks/` (they are not on GitHub).
 Hashes checked against both trees on 2026-11-27; neither is pushed.
 
 **Configuration (SMBIOS, `pciconf`, `dmesg`, 2026-11-26):**
