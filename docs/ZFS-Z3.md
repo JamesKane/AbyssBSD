@@ -290,3 +290,25 @@ below it, and the parents read only; creates, snapshots and mounts below, not be
 same commands on FreeBSD 15.2 gave the same answers (`create` in the parent: permission denied).
 Left: `mount(2)` of ZFS by a delegated user who is not root (`vfs.usermount`), and the
 `zfs.mount_snapshot` jail parameter.
+
+**Step 7, volumes (2026-12-17), done on x86_64 and aarch64 (debug `kld`).** `modules/zfs/c/zvol_os.c`
+(FreeBSD's `zvol_os.c` without GEOM and `cdev`) and `src/os/zvol.rs` make each volume a disk of
+`sys/storage` named `zvol/POOL/NAME`: `volmode=geom` is tasted for partition tables, `dev` is not,
+`none` has no node. Reads, writes, `BIO_DELETE` and `BIO_FLUSH` go through the volume taskqs to the
+DMU. The volume's objset is owned while its disk is held: `DiskQueues::holds_changed` (new) is called
+on the first hold, which may be refused, and on the last release; a worker settles the close, and a
+request that arrives with no hold opens the volume for itself (a taste read, `gpart`). Resize
+(`volsize`), rename, `snapdev` snapshot nodes, clones, destroy of an open volume refused ("dataset is
+busy"), and `kldunload` refused while a volume has a provider. `sys/storage` got `publish_provider`
+(no devstat entry), a real `DIOCGSTRIPESIZE`, a table commit that lets the disk go (an edited table
+counts as a hold), and a `retaste` that reads through a hold of its own. Tested: the numbers of
+FreeBSD's `diskinfo` and `geom` for the same commands (`abz3vol-volumes.txt`), FreeBSD's volumes
+read by ours (`abz3vol`: UFS mounted, its file's sum, `snapdev`), ours written and read back,
+`newfs`, `fsck_ffs`, `gpart`, rename, clone, `zpool create` on a volume refused (size).
+Differences: `gpart` works on a `volmode=dev` volume here (FreeBSD refuses it).
+
+**Exchanges (2026-12-17).** `tests/zfs/exchange.sh vol`: FreeBSD 15.2 imports the pool of volumes of
+ours, reads the sums, runs `fsck_ffs` and mounts the snapshot's UFS, writes one of its own and
+scrubs. `exchange.sh streams`: five streams of ours (full, incremental, compressed, replication,
+raw) receive on 15.2 with the sums of 15.2's own streams. `zfs send -R` needed the cleanup descriptor
+(`zfs_file_private`, via `CharDevice::identity`), which closed Z2's note on `EBADF`.
