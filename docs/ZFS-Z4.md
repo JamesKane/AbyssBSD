@@ -111,4 +111,9 @@ machine's second NVMe, and the root steps go through a script the owner runs); u
 6. UFS cases are unchanged: `x86_64-nextboot` (UFS) passes on the new loader and kernel.
 7. Time to the shell, QEMU on the build server: x86_64 13 to 22 s, aarch64 10 s (recorded, not gated).
 
-Z4.5 (the X870E) waits for the owner's go.
+Z4.5 (the X870E): the owner gave the go on 2026-12-18. Done so far: the machine was identified by
+the media NVMe's serial number (24413C804394); the loader now tries a `zfs:` root first when the
+settings ask for one (a disk that has a UFS root beside a pool otherwise boots the UFS one), and
+that loader, the kernel and `zfs.ko` run on the machine for one boot (`deploy --loader --reboot`).
+Left: a ZFS partition on the media NVMe (the benchmark scratch partition `abyssbench` is replaced),
+the pool, a copy of the root, and the boot with `NEXTBOOT`.

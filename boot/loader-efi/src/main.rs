@@ -164,9 +164,19 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
     let settings = Settings::new(&cmdline);
     // The kernel from UFS2 if one has it, else from the ESP; the memory
     // disk (optional) from the same place.
-    let choice = match select::from_ufs(&st, device, &settings, &mut con)
-        .or_else(|| select::from_zfs(&st, device, &settings, &mut con))
-    {
+    // A disk with both (AbyssBSD's UFS root beside a ZFS pool) boots the UFS one, unless the
+    // settings ask for a `zfs:` root: then the pool is tried first, and the UFS one is the fallback.
+    let wants_zfs = settings
+        .get("vfs.root.mountfrom")
+        .is_some_and(|v| v.starts_with(b"zfs:"));
+    let ufs = |con: &mut efi::Console<'_>| select::from_ufs(&st, device, &settings, con);
+    let zfs = |con: &mut efi::Console<'_>| select::from_zfs(&st, device, &settings, con);
+    let found = if wants_zfs {
+        zfs(&mut con).or_else(|| ufs(&mut con))
+    } else {
+        ufs(&mut con).or_else(|| zfs(&mut con))
+    };
+    let choice = match found {
         Some(choice) => choice,
         None => select::Choice {
             kernel: kernel::read_file(&st, &root, KERNEL_PATH)?,
