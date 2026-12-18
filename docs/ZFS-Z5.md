@@ -117,6 +117,12 @@ than FreeBSD's (the disk's queue thread, then the zio taskq); (2) `create`: `Raw
 mutexes 7.5% and `UserIo::copy_out` 4% around a copy of 46%. The default ARC maximum still differs
 from FreeBSD's (`arc_default_max`).
 
+**Fix 6 (2026-12-18): `ZNode::perm` reads the znode's own fields.** The access check at every path
+component asked `Node::perm`, whose default reads the whole attribute set (three system-attribute
+lookups); a znode now answers from `z_mode`, `z_uid`, `z_gid`, `z_pflags` as FreeBSD's access check
+does. `open_close` 1.18 -> 1.06; `fs.zfs` 1.035 (3 runs). Same VM, same VFS: UFS `open_close` 0.98 and
+`readdir` 0.67, so what is left is in the module (`readdir` 1.13 not yet traced).
+
 ## 3. Open
 
 - A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool

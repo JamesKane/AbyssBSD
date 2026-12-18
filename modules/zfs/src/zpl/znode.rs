@@ -23,7 +23,7 @@ use abi::stat::{S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_
 use abi::time::Timespec;
 use sched::Sleepable;
 use vfs::node::{
-    Attr, Create, DirEntry, DirectoryNode, Kind, Made, NewNode, Node, NodeOps, RegularNode,
+    Attr, Create, DirEntry, DirectoryNode, Kind, Made, NewNode, Node, NodeOps, Perm, RegularNode,
     SetAttr, SymlinkNode,
 };
 use vfs::pager::Detachable;
@@ -937,6 +937,26 @@ impl Node for ZNode {
         };
         let zp = self.zp();
         rd!(zp, z_sa_hdl).is_null() || rd!(zp, z_links) == 0
+    }
+
+    /// What an access check reads, from the znode's own fields: no system-attribute lookups
+    /// (FreeBSD's `zfs_freebsd_access` reads `z_mode`, `z_uid`, `z_gid` and `z_pflags`). The
+    /// same values `getattr` gives for these fields; a torn-down file system has none.
+    fn perm(&self, _s: &Sleepable) -> Perm {
+        let Ok(_in) = super::fs::Entered::new(self.zfsvfs) else {
+            return Perm::from(&Attr::default());
+        };
+        let (z, zp) = (self.zfsvfs(), self.zp());
+        Perm {
+            mode: rd!(zp, z_mode) & !S_IFMT,
+            uid: fuid(rd!(zp, z_uid)),
+            gid: fuid(rd!(zp, z_gid)),
+            flags: if rd!(z, z_use_fuids) != 0 {
+                chflags(rd!(zp, z_pflags))
+            } else {
+                0
+            },
+        }
     }
 
     fn attr(&self, _s: &Sleepable) -> Attr {
