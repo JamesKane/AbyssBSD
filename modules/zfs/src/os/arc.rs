@@ -122,7 +122,14 @@ extern "C" fn arc_available_memory() -> i64 {
 
 #[unsafe(no_mangle)]
 extern "C" fn arc_default_max(least: u64, all: u64) -> u64 {
-    (all / 2).max(least)
+    // FreeBSD's `arc_default_max`: all but 1 GiB of memory (the least when there is less than
+    // that), and at least five eighths of it.
+    let size = if all >= 1 << 30 {
+        all - (1 << 30)
+    } else {
+        least
+    };
+    (all / 8 * 5).max(size)
 }
 
 #[unsafe(no_mangle)]
