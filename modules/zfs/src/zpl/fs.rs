@@ -276,9 +276,10 @@ impl FileSystem for Zfs {
         false
     }
 
-    /// `mount -u -o rw` of a read-only root: its objset is owned for writing (a read-only root
-    /// only); the mount's flags are cleared and the unlinked set drained, which a read-only
-    /// mount does not. Going back to read-only is not supported (as for FreeBSD's ZFS).
+    /// `mount -u -o rw` of a read-only mount (a root owns its objset for writing; others are
+    /// refused when it is not writable): the mount's flags are cleared and the unlinked set
+    /// drained, which a read-only mount does not (FreeBSD's remount drains nothing; the
+    /// statistics of a read-write mount's setup are not redone, which is harmless). Going back to read-only is not supported (as for FreeBSD's ZFS).
     fn set_read_only(&self, _s: &Sleepable, read_only: bool, _force: bool) -> Result<(), Errno> {
         if read_only {
             return Err(Errno::EOPNOTSUPP);
@@ -288,6 +289,11 @@ impl FileSystem for Zfs {
         unsafe {
             let os = (*z).z_os;
             if (*z).z_issnap != 0 || spa_writeable(dmu_objset_spa(os)) == 0 {
+                return Err(Errno::EROFS);
+            }
+            // As `setup` refuses a read-write mount of a dataset encrypted with a version this
+            // code cannot write.
+            if dmu_objset_incompatible_encryption_version(os) != 0 {
                 return Err(Errno::EROFS);
             }
             super::zfsvfs::make_writable(z);

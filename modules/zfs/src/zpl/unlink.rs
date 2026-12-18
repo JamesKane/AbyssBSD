@@ -595,7 +595,7 @@ unsafe fn purgedir(dzp: *mut Znode) -> u32 {
 /// mount (or an extended attribute directory's, from [`rmnode`]), marked unlinked and let
 /// go, so its reclaim frees it.
 ///
-/// Not entered, as FreeBSD's is not: at mount nothing else reaches the file system yet, and
+/// Not entered, as FreeBSD's is not: at mount nothing else reaches the file system yet; after `mount -u -o rw` it may run beside live operations, which `zfs_zget`'s refusal of an unlinked file allows, and
 /// the queued drain runs before an unmount's teardown, which waits for the release queue.
 /// Run before a replay, it will come before the intent log's (docs/ZFS-Z2.md step 7.6).
 ///

@@ -621,7 +621,8 @@ pub(crate) unsafe fn make_writable(zfsvfs: *mut Zfsvfs) {
         if let Some(f) = flags_of(zfsvfs.cast()) {
             let mut o = Options::unpack(f.options.load(core::sync::atomic::Ordering::Acquire));
             o.readonly = None;
-            f.options.store(o.pack(), core::sync::atomic::Ordering::Release);
+            f.options
+                .store(o.pack(), core::sync::atomic::Ordering::Release);
         }
         apply(zfsvfs.cast(), MNT_RDONLY, false);
     }
