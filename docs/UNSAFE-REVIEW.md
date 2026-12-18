@@ -4815,3 +4815,30 @@ in `kld` (the resume's options by a new check in `zfs_rollback`, which fails wit
   - UNSOUND: `abyss_aead_run` made a slice from `iov` before it knew `iovcnt` was above zero. Resolution: refused first.
   - NOTE (mostly closed): the wipes of the plaintext buffer, the hash subkey and the CBC decryption key are followed by `black_box`, so the compiler keeps them. The expanded key schedules of the ciphers and the HMAC state are still not wiped. Listed for Z5.
   - NOTE: CCM's limit is 2^24 - 1 bytes with a 12-byte nonce; a 16 MiB record fails; ZFS's largest record size has to stay below it for CCM.
+
+## ZFS root (docs/ZFS-Z4.md), stage Z4
+
+Reviewed by one agent (Claude Sonnet 5.5), reading only; its five COMMENT items were fixed by the lead (a bound check in `Part::read`, three SAFETY texts, the `MODULE_NAME` doc). No BUG or UNSOUND finding.
+
+### boot/loader-efi/src/zfs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The pages are firmware-allocated boot data, identity mapped and referred to only by `read_node`; the slice is exactly what was allocated.
+  - `Part::read` asks `read_into` for whole blocks at block-aligned offsets into an aligned buffer, and refuses a read past the partition.
+- Findings: none.
+
+### kernel/src/syscall/kld.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Each module range was built by the loader from pages it allocated as boot data, which the kernel's allocator is never given; `phys_bytes` returns an empty slice for a start outside the direct map. The file is only read: `kld::map` copies it.
+- Findings: none (the loader is trusted to build the table; a range check against the memory map would harden it).
+
+### modules/zfs/src/os/root.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The label buffer is at least the C's `vdev_phys_t` size, which the C reads only as bytes; the pool name is NUL terminated; the C frees its nvlists on every path.
+- Findings: none.
+
+### kernel/src/fs/kfile.rs (addition)
+- `abyss_file_open` and `abyss_file_unlink` return `ENOENT` until the namespace exists (a root pool import must not reach it); every other entry point works on an existing handle.
+- Findings: none.
