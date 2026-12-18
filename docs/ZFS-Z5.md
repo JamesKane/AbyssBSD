@@ -102,6 +102,21 @@ Rerun (1 run): geometric mean 1.126 -> **1.049**; `readdir` 1.72 -> 1.13, `creat
 1.01 -> 0.88, `open_close` 1.40 -> 1.26, `stat.hit` 0.98 -> 0.87. Next: `open_close` 1.26, `seq_read.warm`
 1.26, `create` 1.24, `seq_write` 1.18, `extract` 1.18, `rand_write` 1.14, `rand_read` 1.13, `readdir` 1.13.
 
+**Fix 5 (2026-12-18): a vnode's last use asks `unlinked`, not for every attribute.** `Vnode::inactive`
+read all of a file's attributes (three system-attribute lookups for a ZFS file) to learn whether its
+link count was zero; `Node::unlinked` says it, and a znode answers from its own `z_links`
+(FreeBSD's `zfs_inactive` reads `z_unlinked`). `open_close` 1.26 -> 1.17.
+
+**State after fix 5 (3 runs, the build server's bhyve, stock 15.2-RELEASE): `fs.zfs` geometric mean
+1.039** (gate 1.02; first measure 1.835). By ratio: `fsync` 1.29, `seq_read.warm` 1.24, `create` 1.23,
+`open_close` 1.17, `extract` 1.15, `readdir` 1.14, `rand_read` 1.14, `rand_write` 1.13, `unlink` 1.11,
+`seq_write` 1.07 (noisy); wins: `fsx` 0.59, `find` 0.89, `stat.hit` 0.89, `stat.miss` 0.90, `rename` 0.91.
+Leads, by their profiles: (1) `fsync`: the completion of a disk request goes through one more thread
+than FreeBSD's (the disk's queue thread, then the zio taskq); (2) `create`: `RawMutex::lock/unlock` are
+20% of it and the heap's refill 6% (the C's `kmem_cache` keeps no objects); (3) `seq_read.warm`:
+mutexes 7.5% and `UserIo::copy_out` 4% around a copy of 46%. The default ARC maximum still differs
+from FreeBSD's (`arc_default_max`).
+
 ## 3. Open
 
 - A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool

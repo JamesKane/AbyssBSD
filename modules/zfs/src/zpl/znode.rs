@@ -929,6 +929,16 @@ impl ZNode {
 }
 
 impl Node for ZNode {
+    /// As `attr(..).nlink == 0` says it, without the attributes' lookups: a file system torn
+    /// down, or a file with no handle, has none and is reclaimed too.
+    fn unlinked(&self, _s: &Sleepable) -> bool {
+        let Ok(_in) = super::fs::Entered::new(self.zfsvfs) else {
+            return true;
+        };
+        let zp = self.zp();
+        rd!(zp, z_sa_hdl).is_null() || rd!(zp, z_links) == 0
+    }
+
     fn attr(&self, _s: &Sleepable) -> Attr {
         // A file system torn down under a forced unmount has no attributes to give: its vnodes
         // are reclaimed before anything asks again.

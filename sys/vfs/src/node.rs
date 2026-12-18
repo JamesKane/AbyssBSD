@@ -362,6 +362,13 @@ pub trait Node: Send + Sync + Any {
         Err(Errno::EINVAL)
     }
 
+    /// Whether the file has no names left, once its last use is gone (it is then reclaimed to
+    /// free its storage): `nlink == 0`, which a file system that has the answer at hand says
+    /// without reading all its attributes (FreeBSD's `zfs_inactive` reads `z_unlinked`).
+    fn unlinked(&self, s: &Sleepable) -> bool {
+        self.attr(s).nlink == 0
+    }
+
     /// Whether the vnode goes as soon as its last use does, as nullfs's go
     /// on a mount without `cache` (`null_want_recycle`).
     fn recycle_when_unused(&self) -> bool {

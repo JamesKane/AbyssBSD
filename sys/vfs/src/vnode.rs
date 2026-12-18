@@ -892,7 +892,7 @@ impl Vnode {
             };
             let node = ops.node_mut();
             node.inactive(s);
-            (node.attr(s).nlink == 0, node.recycle_when_unused())
+            (node.unlinked(s), node.recycle_when_unused())
         };
         // A use taken meanwhile keeps it. A mount's root stays until the
         // unmount, as in `reclaim_if_idle_held`: the vnode it covers
