@@ -120,6 +120,11 @@ opened(void)
 		CHECK(kevent(kq, &ev, 1, NULL, 0, NULL) == 0, "%s",
 		    strerror(errno));
 		close(fd1);
+		/* Signal 0 asks only whether one could be sent. */
+		CHECK(pdkill(fd2, 0) == 0, "pdkill 0: %s", strerror(errno));
+		errno = 0;
+		CHECK(pdkill(fd2, _SIG_MAXSIG + 1) == -1 && errno == EINVAL,
+		    "pdkill past the last signal: %s", strerror(errno));
 		pdkill(fd2, SIGKILL);
 		CHECK(kevent(kq, NULL, 0, &ev, 1, &ts) == 1 &&
 		    (ev.fflags & NOTE_EXIT) != 0, "no exit event");

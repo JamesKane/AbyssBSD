@@ -165,7 +165,7 @@ pub(super) fn pdgetpid(s: &Sleepable, fd: u64, pidp: u64) -> SysResult {
 /// `pdkill(fd, signum)`.
 pub(super) fn pdkill(s: &Sleepable, fd: u64, signum: u64) -> SysResult {
     let sig = u32::try_from(signum).map_err(|_| Errno::EINVAL)?;
-    if sig == 0 || sig > abi::signal::SIG_MAXSIG {
+    if sig > abi::signal::SIG_MAXSIG {
         return Err(Errno::EINVAL);
     }
     let target = described(s, fd, &crate::capsicum::rights::PDKILL)?;
@@ -175,10 +175,13 @@ pub(super) fn pdkill(s: &Sleepable, fd: u64, signum: u64) -> SysResult {
     }
     let me = process()?;
     me.can_signal(&target, sig)?;
-    let _ = crate::signal::post(
-        &target,
-        crate::signal::user_info(sig, me.pid(), abi::signal::code::SI_USER),
-    );
+    // Signal 0 only asks whether one could be sent (`sys_pdkill`).
+    if sig != 0 {
+        let _ = crate::signal::post(
+            &target,
+            crate::signal::user_info(sig, me.pid(), abi::signal::code::SI_USER),
+        );
+    }
     Ok(0)
 }
 
