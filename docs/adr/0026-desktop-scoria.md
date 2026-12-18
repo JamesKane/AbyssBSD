@@ -1,6 +1,6 @@
 # ADR-0026: The desktop is Scoria, a Rust tiling Wayland desktop built in this workspace
 
-- Status: Accepted
+- Status: Accepted; **deferred indefinitely 2026-12-18** by [ADR-0041](0041-otorongo-is-the-desktop.md)
 - Date: 2026-11-23
 - Supersedes: [ADR-0018](0018-desktop-architecture.md)
 - Amended: 2026-11-23. The installer, the greeter, and the live medium are Scoria's, in this

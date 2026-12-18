@@ -3,7 +3,9 @@
 - Status: **Proposed** (2026-12-16). Scope only: nothing has been moved, removed or pushed.
   [§7](#7-decisions-for-the-owner) lists what the owner has to decide.
   **Revised 2026-12-18:** §1 (the move) is superseded by the owner's migration plan, `MIGRATION-V2.md`:
-  a new repository, not a merge into the monorepo (see the note at the top of §1). §2 to §5 stand
+  a new repository, not a merge into the monorepo (see the note at the top of §1). §2 and §5 stand.
+  **§3 and §4 are void** where they rest on ADE or Scoria: ADE is deprecated and Scoria deferred
+  ([ADR-0041](adr/0041-otorongo-is-the-desktop.md))
 - Decision record: [ADR-0040](adr/0040-one-repository.md) (Proposed)
 - Builds on: [ADR-0039](adr/0039-installer-from-the-monorepo.md),
   [ADR-0026](adr/0026-desktop-scoria.md), [INSTALLER.md](INSTALLER.md), and the monorepo's

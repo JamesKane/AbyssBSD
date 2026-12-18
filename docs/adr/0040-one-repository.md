@@ -2,7 +2,8 @@
 
 - Status: Proposed. Decisions 1 and 2 as first written are **replaced by the v2 migration plan**
   (`MIGRATION-V2.md`, decided 2026-12-17; see [Revision](#revision-2026-12-18)). Decisions 3 to 5
-  are unchanged and still proposed. Would amend [ADR-0026](0026-desktop-scoria.md) and
+  are unchanged and still proposed, except that decisions 3 and 4 are withdrawn by
+  [ADR-0041](0041-otorongo-is-the-desktop.md) (ADE deprecated, Scoria deferred). Would amend [ADR-0026](0026-desktop-scoria.md) and
   [ADR-0039](0039-installer-from-the-monorepo.md)
 - Date: 2026-12-16; revised 2026-12-18
 
@@ -43,10 +44,10 @@ the tree goes. Decisions 1 and 2 become:
    `e90c912900` in `drm-kmod`) and archive the repositories. `kmod/drm-msm` is not carried either. No
    history is rewritten here.
 
-**Open because of this.** ADE, the old Swift desktop, is not imported (it stays in the archived monorepo,
-as a reference). Decisions 3 and 4 above name ADE's installer and ADE's services. Where the installer
-and the shared services live in v2, and whether ADE or Otorongo is the desktop they serve, is not
-settled by the plan. Decision 5 is unaffected.
+**Settled afterwards.** ADE is not imported (it stays in the archived monorepo, as a reference), and on
+2026-12-18 [ADR-0041](0041-otorongo-is-the-desktop.md) deprecated it, made Otorongo the desktop and
+deferred Scoria. Decisions 3 and 4 name ADE's installer and services, and are withdrawn. Where the
+installer comes from is open. Decision 5 is unaffected.
 
 **Rehearsed 2026-12-18** (clones only; nothing pushed): Rust `main` is an ancestor of v2 `main`, all seven
 tags keep their IDs, the tree outside `desktop/otorongo/` is byte-identical to Rust `main`, Otorongo's 502

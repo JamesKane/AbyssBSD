@@ -32,7 +32,7 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0023](0023-hardware-scope-consumer-decade.md) | Hardware scope is what consumers could buy in the last decade, where we have a machine; the AMD64 firmware floor is 64-bit EFI 1.10 | Accepted |
 | [0024](0024-zones-as-exact-layout-classes.md) | Zones are exact-layout classes of the one heap, declared at build time; `Zone<T>` and `ZBox<T>` are not built | Accepted |
 | [0025](0025-graphics-abi-and-native-drivers.md) | Graphics: the Direct Rendering Manager interface as FreeBSD's ports see it, implemented natively, with no LinuxKPI | Accepted |
-| [0026](0026-desktop-scoria.md) | The desktop is Scoria, a Rust tiling Wayland desktop built in this workspace; ADR-0002 amended for C libraries in `desk/` | Accepted; amended 2026-11-23, and by 0039 |
+| [0026](0026-desktop-scoria.md) | The desktop is Scoria, a Rust tiling Wayland desktop built in this workspace; ADR-0002 amended for C libraries in `desk/` | Accepted; amended 2026-11-23, and by 0039; deferred by 0041 |
 | [0027](0027-platform-osi-and-device-properties.md) | Platforms may change `_OSI` before the DSDT loads and supply typed device properties; firmware identity includes SMBIOS (amends ADR-0020) | Accepted |
 | [0028](0028-x870e-p10-exit-syscall-and-p3.md) | The X870E's P10 performance exit accepts `syscall` (1.043) and exempts `p3` (amends ADR-0011 and ADR-0014 for that exit only) | Accepted |
 | [0029](0029-source-layout-by-taxonomy.md) | Drivers by class of hardware, vendors' SoC and board support under `platform/`, a package's kinds of hardware in subdirectories; only directories move | Accepted |
@@ -46,7 +46,8 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0037](0037-symbol-linked-modules.md) | Modules are linked against the kernel's symbols | Accepted |
 | [0038](0038-openzfs.md) | OpenZFS: upstream portable C in `zfs.ko`, its operating-system layer written in Rust | Accepted; amended 2026-12-13 |
 | [0039](0039-installer-from-the-monorepo.md) | The installer and desktop are the monorepo's; the tiling choice is a Sway profile, then Scoria | Accepted |
-| [0040](0040-one-repository.md) | One repository for the kernel and the desktop; the FreeBSD forks leave; services shared by both desktops; test machines without FreeBSD | Proposed |
+| [0040](0040-one-repository.md) | One repository for the kernel and the desktop; the FreeBSD forks leave; services shared by both desktops; test machines without FreeBSD | Proposed; revised 2026-12-18, decisions 3 and 4 withdrawn by 0041 |
+| [0041](0041-otorongo-is-the-desktop.md) | Otorongo is the desktop; ADE is deprecated; Scoria is deferred indefinitely | Accepted |
 
 Template:
 

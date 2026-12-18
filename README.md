@@ -12,8 +12,8 @@ VFS, and UFS2 with soft updates) is built in-house on stable Rust with **zero ex
 dependencies** (`core` and `alloc` only). AMD64 (`x86_64`) and ARM64 (`aarch64`) are developed side
 by side as first-class targets, and every phase is gated on matching or beating stock FreeBSD 15.1's
 performance on the same hardware. Once the kernel is self-hosting on real AMD64 and ARM64 machines,
-the project extends to RV64 (`riscv64gc`), a Rust userland, and Scoria, a Rust tiling Wayland
-desktop that runs as FreeBSD userland ([ADR-0026](docs/adr/0026-desktop-scoria.md)).
+the project extends to RV64 (`riscv64gc`), a Rust userland, and Otorongo, a Mac OS X 10.2 work-alike
+desktop in Swift on Wayland that runs as FreeBSD userland ([ADR-0041](docs/adr/0041-otorongo-is-the-desktop.md)).
 
 ## Documents
 

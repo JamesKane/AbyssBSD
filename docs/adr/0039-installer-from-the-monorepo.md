@@ -1,7 +1,9 @@
 # ADR-0039: The installer and desktop are the monorepo's; the tiling choice is Sway, then Scoria
 
 - Status: Accepted (the owner, 2026-12-14). Amends [ADR-0026](0026-desktop-scoria.md) and
-  [ADR-0033](0033-release-2-scope.md)
+  [ADR-0033](0033-release-2-scope.md). **2026-12-18:** ADE is deprecated
+  ([ADR-0041](0041-otorongo-is-the-desktop.md)), so the installer's source is open again; the Sway
+  profile stands
 - Date: 2026-12-14
 
 ## Context
