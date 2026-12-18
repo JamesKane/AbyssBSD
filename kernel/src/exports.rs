@@ -302,6 +302,10 @@ pub(crate) fn keep() {
         arc_mount,
         arc_vnode,
         vnode_use_drop,
+        arc_live,
+        arc_entry,
+        arc_jail,
+        fs_ref_drop,
         arc_withdrawn,
         arc_claim_watch,
         arc_any,
@@ -316,6 +320,8 @@ pub(crate) fn keep() {
     storage::exports();
     sync::exports();
     event::exports();
+    vfs::exports();
+    security::exports();
     vm::exports();
     drm::exports();
     pci::exports();
@@ -433,6 +439,20 @@ export::standin!(
     unsafe fn vnode_use_drop(this: &mut vfs::VnodeUse) {
         // SAFETY: the caller's contract is `release`'s.
         unsafe { this.release() }
+    }
+);
+drop_slow!(arc_live, vfs::mount::Live);
+drop_slow!(arc_entry, vfs::types::Entry);
+drop_slow!(arc_jail, dyn security::Jail);
+export::standin!(
+    "<vfs::mount::FsRef as core::ops::drop::Drop>::drop",
+    /// What a file system reference's `drop` does: a trait's method cannot be named in a table.
+    ///
+    /// # Safety
+    /// `this` is a reference whose drop glue is running, which calls this once.
+    unsafe fn fs_ref_drop(this: &mut vfs::mount::FsRef<'_>) {
+        // A safe call: it gives the lent reference back once.
+        this.release();
     }
 );
 drop_slow!(

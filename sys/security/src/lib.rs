@@ -865,3 +865,8 @@ pub fn normalize(groups: &[u32]) -> Vec<u32> {
     g.dedup();
     g
 }
+
+/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+pub fn exports() {
+    export::keep!(Cred::jail_id);
+}

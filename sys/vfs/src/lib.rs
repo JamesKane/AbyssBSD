@@ -365,5 +365,10 @@ impl Uio for WriteBuf<'_> {
     }
 }
 
+/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+pub fn exports() {
+    export::keep!(crate::mount::Mount::fs,);
+}
+
 #[cfg(test)]
 mod tests;

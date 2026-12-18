@@ -457,10 +457,16 @@ enum Fs {
 }
 
 /// A module's file system and the registration of its type (`types::mount`), which it keeps.
-struct Live {
+pub struct Live {
     /// First, so the file system, whose code is the module's, is dropped before the type.
     fs: Box<dyn FileSystem>,
     _type: crate::types::TypeHold,
+}
+
+impl core::fmt::Debug for Live {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Live")
+    }
 }
 
 /// What [`Mount::fs`] lends: the file system, or after a module's mount ended a dead one
@@ -497,8 +503,12 @@ impl core::ops::Deref for FsRef<'_> {
     }
 }
 
-impl Drop for FsRef<'_> {
-    fn drop(&mut self) {
+impl FsRef<'_> {
+    /// What `drop` does, for a module's drop glue to call (a trait's method cannot be named in
+    /// a table of exports).
+    ///
+    /// Done twice it does nothing more: the reference it lent is given back once.
+    pub fn release(&mut self) {
         if let Lent::Held(live, m) = &mut self.lent {
             drop(live.take());
             if let Fs::Module { ended, drained, .. } = &m.fs
@@ -507,6 +517,12 @@ impl Drop for FsRef<'_> {
                 drained.wake_all();
             }
         }
+    }
+}
+
+impl Drop for FsRef<'_> {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
