@@ -610,6 +610,23 @@ unsafe fn register_callbacks(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), 
     Ok(())
 }
 
+/// The mount option `ro` taken back (`mount -u -o rw`): the flags of the mount and of its
+/// placeholder cleared, as the `readonly` callback does, over the mount's own options.
+///
+/// # Safety
+/// `zfsvfs` is mounted.
+pub(crate) unsafe fn make_writable(zfsvfs: *mut Zfsvfs) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        if let Some(f) = flags_of(zfsvfs.cast()) {
+            let mut o = Options::unpack(f.options.load(core::sync::atomic::Ordering::Acquire));
+            o.readonly = None;
+            f.options.store(o.pack(), core::sync::atomic::Ordering::Release);
+        }
+        apply(zfsvfs.cast(), MNT_RDONLY, false);
+    }
+}
+
 /// `zfs_unregister_callbacks`.
 ///
 /// # Safety

@@ -201,14 +201,15 @@ fn mount_root_zfs(s: &Sleepable, dataset: &str) -> Result<Arc<Mount>, Errno> {
     let options = [(b"from\0".to_vec(), from)];
     let req = vfs::types::MountRequest {
         options: &options,
-        // FreeBSD mounts a ZFS root as it is asked: read-write unless the options say `ro`.
+        // Read-only until `mount -u -o rw`, as FreeBSD's root is until `rc` remounts it; the
+        // boot options may say `rw`.
         flags: MNT_ROOTFS
             | if crate::boot::value("vfs.root.mountfrom.options")
-                .is_some_and(|o| o.split(',').any(|w| w == "ro"))
+                .is_some_and(|o| o.split(',').any(|w| w == "rw"))
             {
-                MNT_RDONLY
-            } else {
                 0
+            } else {
+                MNT_RDONLY
             },
         covered: None,
     };

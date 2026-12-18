@@ -16,14 +16,19 @@ const STEPS: &[Step] = &[
     step("PATH=/rescue:$PATH\n", "\n", "the rescue tools"),
     step(
         "mount\n",
-        "abzroot/ROOT/default on / (zfs, local",
-        "the root is the boot environment",
+        "abzroot/ROOT/default on / (zfs, local, read-only",
+        "the root is the boot environment, read-only",
     ),
     step("kldstat\n", "zfs.ko", "the module came from the loader"),
     step(
         "ls -l /boot/kernel/kernel && echo ls-$?\n",
         "\nls-0\r\n",
         "the kernel is in the pool",
+    ),
+    step(
+        "mount -u -o rw / && echo rw-$?\n",
+        "\nrw-0\r\n",
+        "the root is made writable",
     ),
     step(
         "echo root-on-zfs > /zfsroot-test && cat /zfsroot-test\n",
@@ -61,6 +66,11 @@ const AGAIN: &[Step] = &[step(
 
 /// A second pool made by `zpool create` and filled by `cp`, made to boot once.
 const OWN: &[Step] = &[
+    step(
+        "mount -u -o rw / && echo rw-$?\n",
+        "\nrw-0\r\n",
+        "the root is made writable again after the reboot",
+    ),
     step(
         "mkdir -p /mnt && zpool create -f -o altroot=/mnt -O mountpoint=none abzpool2 /dev/gpt/abzspare && \\
          zfs create abzpool2/ROOT && \\

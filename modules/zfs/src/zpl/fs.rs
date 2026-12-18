@@ -65,7 +65,7 @@ impl FsType for Type {
             let pool = core::str::from_utf8(pool).map_err(|_| Errno::EINVAL)?;
             crate::os::root::import(s, pool)?;
         }
-        let (mut info, fs) = domount(s, name, &opts)?;
+        let (mut info, fs) = domount(s, name, &opts, root)?;
         if root {
             info.flags |= abi::mount::MNT_ROOTFS;
         }
@@ -133,11 +133,14 @@ fn domount(
     s: &Sleepable,
     name: &[u8],
     opts: &Options,
+    root: bool,
 ) -> Result<(MountInfo, Box<dyn FileSystem>), Errno> {
     let _ = s;
     let mut cname: Vec<u8> = name.to_vec();
     cname.push(0);
-    let readonly = opts.readonly == Some(true);
+    // A root mounted read-only owns its objset for writing: the log replays, and `mount -u -o rw`
+    // can make it writable (FreeBSD's root is read-only until `rc` remounts it).
+    let readonly = opts.readonly == Some(true) && !root;
     let mut zfsvfs = core::ptr::null_mut();
     // SAFETY: a C string and a place for the result.
     let error = unsafe {
@@ -271,6 +274,26 @@ impl FileSystem for Zfs {
     /// FreeBSD's ZFS answers `posix_fallocate` with `EOPNOTSUPP`.
     fn can_allocate(&self) -> bool {
         false
+    }
+
+    /// `mount -u -o rw` of a read-only root: its objset is owned for writing (a read-only root
+    /// only); the mount's flags are cleared and the unlinked set drained, which a read-only
+    /// mount does not. Going back to read-only is not supported (as for FreeBSD's ZFS).
+    fn set_read_only(&self, _s: &Sleepable, read_only: bool, _force: bool) -> Result<(), Errno> {
+        if read_only {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        let z = self.zfsvfs;
+        // SAFETY: mounted, so its objset is owned and its placeholder set.
+        unsafe {
+            let os = (*z).z_os;
+            if (*z).z_issnap != 0 || spa_writeable(dmu_objset_spa(os)) == 0 {
+                return Err(Errno::EROFS);
+            }
+            super::zfsvfs::make_writable(z);
+            super::unlink::unlinked_drain(z);
+        }
+        Ok(())
     }
 
     fn root(&self) -> u64 {
