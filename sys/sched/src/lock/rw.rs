@@ -276,6 +276,50 @@ impl RwCore {
         witness::acquire(self.class, ptr::from_ref(self).addr());
     }
 
+    /// As [`Self::read_unlock`], for a lock whose storage a caller may free once it is released
+    /// (`releasing` counts the unlocks still touching it). With no sleeper in sight the release
+    /// is one atomic subtraction, after which nothing of the lock is touched, so it is not
+    /// counted. A sleeper that registers between that look and the subtraction cannot run
+    /// before this unlock wakes it, so the lock is not freed under the wake, which is counted
+    /// from when it is seen to be needed.
+    #[inline]
+    fn read_unlock_counted(&self, releasing: &AtomicUsize) {
+        witness::release(self.class, ptr::from_ref(self).addr());
+        if self.word.load(Ordering::Relaxed) & WAITERS != 0 {
+            // Counted while still held, so whoever takes the lock next sees the count.
+            releasing.fetch_add(1, Ordering::Relaxed);
+            self.read_release();
+            releasing.fetch_sub(1, Ordering::Release);
+            return;
+        }
+        let old = hal::atomic::fetch_sub_release(&self.word, ONE_READER);
+        if readers(old) == 1 && old & WRITER == 0 && old & WAITERS != 0 {
+            releasing.fetch_add(1, Ordering::Relaxed);
+            self.wake_after_readers();
+            releasing.fetch_sub(1, Ordering::Release);
+        }
+    }
+
+    /// As [`Self::write_unlock`], counting (`releasing`) only the release that touches the lock
+    /// after letting go: the word that names only the writer is exchanged for the unlocked one,
+    /// and nothing more is touched.
+    #[inline]
+    fn write_unlock_counted(&self, releasing: &AtomicUsize) {
+        witness::release(self.class, ptr::from_ref(self).addr());
+        let w = self.word.load(Ordering::Relaxed);
+        if w & (WAITERS | COUNT_MASK) != 0
+            || self
+                .word
+                .compare_exchange(w, UNLOCKED, Ordering::Release, Ordering::Relaxed)
+                .is_err()
+        {
+            // Counted while still held, so whoever takes the lock next sees the count.
+            releasing.fetch_add(1, Ordering::Relaxed);
+            self.write_release();
+            releasing.fetch_sub(1, Ordering::Release);
+        }
+    }
+
     /// Takes the write hold if the lock is free (waiter bits may be set;
     /// they are kept).
     fn try_write(&self, me: usize) -> bool {
@@ -537,14 +581,11 @@ impl RawSx {
     pub fn unlock(&self) {
         let writing = self.is_write_mine();
         assert!(writing || self.is_read_held(), "lock left that is not held");
-        // Counted while still held, so whoever takes the lock next sees the count.
-        self.releasing.fetch_add(1, Ordering::Relaxed);
         if writing {
-            self.core.write_unlock();
+            self.core.write_unlock_counted(&self.releasing);
         } else {
-            self.core.read_unlock();
+            self.core.read_unlock_counted(&self.releasing);
         }
-        self.releasing.fetch_sub(1, Ordering::Release);
     }
 
     /// Turns the running thread's write hold into a read hold, without letting a writer in

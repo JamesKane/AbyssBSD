@@ -193,6 +193,27 @@ impl MutexCore {
         }
     }
 
+    /// As [`Self::unlock`], for a lock whose storage a caller may free once it is released
+    /// (`releasing` counts the unlocks still touching it): the uncontended release is one
+    /// atomic exchange, after which nothing of the mutex is touched, so it is not counted.
+    /// A contested one is counted from before it lets go.
+    #[inline]
+    fn unlock_counted(&self, releasing: &AtomicUsize) {
+        let me = crate::current_ref();
+        let me_word = ptr::from_ref(me).expose_provenance();
+        witness::release(self.class, ptr::from_ref(self).addr());
+        if self
+            .owner
+            .compare_exchange(me_word, 0, Ordering::Release, Ordering::Relaxed)
+            .is_err()
+        {
+            // Counted while still held, so whoever takes the mutex next sees the count.
+            releasing.fetch_add(1, Ordering::Relaxed);
+            self.unlock_slow(me);
+            releasing.fetch_sub(1, Ordering::Release);
+        }
+    }
+
     /// A contested unlock: release, and wake every waiter to compete.
     #[cold]
     fn unlock_slow(&self, me: &Thread) {
@@ -344,10 +365,7 @@ impl RawMutex {
             self.is_mine(),
             "mutex left by a thread that does not hold it"
         );
-        // Counted while still held, so whoever takes the mutex next sees the count.
-        self.releasing.fetch_add(1, Ordering::Relaxed);
-        self.core.unlock();
-        self.releasing.fetch_sub(1, Ordering::Release);
+        self.core.unlock_counted(&self.releasing);
     }
 
     /// Waits until no unlock is still touching the mutex, after which its storage may be

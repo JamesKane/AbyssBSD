@@ -79,6 +79,18 @@ hook, `kmem_cache_reap_now` and the module's stop give them back (FreeBSD's UMA 
 Still open from the audit: the default ARC maximum is half of memory here and
 `max(5/8, memory - 1 GiB)` in FreeBSD (`arc_default_max`), which it should follow.
 
+**Fix 3 (2026-12-18): the uncontended unlock.** `RawMutex` and `RawSx` (what C code's `mutex_exit` and
+`rw_exit` are) counted each unlock in and out (two atomic additions around it) so that a lock may be
+freed as soon as it is released. The profile of `readdir` had `RawSx::unlock` at 21% and `read` at 9%.
+An uncontended release is one atomic exchange after which nothing of the lock is touched, so it is not
+counted now; a release that has sleepers to wake is counted from before it lets go (the mutex's
+contested unlock, the writer's slow release, and the reader's with a sleeper in sight), and a sleeper
+that registers between the look and the subtraction of a reader's release cannot run before that
+release wakes it, which is counted. Rerun (1 run): geometric mean 1.216 -> **1.126**: `create` 1.8 ->
+1.39, `readdir` 1.90 -> 1.72, `unlink` 1.31 -> 1.19, `extract` 1.42 -> 1.23, `rename` 1.17 -> 1.00.
+Next by size: `readdir` 1.72, `open_close` 1.40, `create` 1.39, `fsync` 1.31, `seq_read.warm` 1.24,
+`extract` 1.23, `unlink` 1.19.
+
 ## 3. Open
 
 - A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool
