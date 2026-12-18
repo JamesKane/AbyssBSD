@@ -711,9 +711,9 @@ fn ufs_root(
                     "-o",
                     "poolname=abzroot,ashift=12,rootpath=/,bootfs=abzroot/ROOT/default",
                 ])
-                .args(["-o", "fs=abzroot\\;mountpoint=none"])
-                .args(["-o", "fs=abzroot/ROOT\\;mountpoint=none"])
-                .args(["-o", "fs=abzroot/ROOT/default\\;mountpoint=/"])
+                .args(["-o", "fs=abzroot;mountpoint=none"])
+                .args(["-o", "fs=abzroot/ROOT;mountpoint=none"])
+                .args(["-o", "fs=abzroot/ROOT/default;mountpoint=/"])
                 .arg("-F")
                 .arg(&spec_path)
                 .arg(&img)

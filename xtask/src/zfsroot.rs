@@ -16,19 +16,14 @@ const STEPS: &[Step] = &[
     step("PATH=/rescue:$PATH\n", "\n", "the rescue tools"),
     step(
         "mount\n",
-        "abzroot/ROOT/default on / (zfs, local, read-only",
-        "the root is the boot environment, read-only",
+        "abzroot/ROOT/default on / (zfs, local",
+        "the root is the boot environment",
     ),
     step("kldstat\n", "zfs.ko", "the module came from the loader"),
     step(
         "ls -l /boot/kernel/kernel && echo ls-$?\n",
         "\nls-0\r\n",
         "the kernel is in the pool",
-    ),
-    step(
-        "mount -u -o rw / && echo rw-$?\n",
-        "\nrw-0\r\n",
-        "the root is made writable",
     ),
     step(
         "echo root-on-zfs > /zfsroot-test && cat /zfsroot-test\n",
@@ -59,6 +54,7 @@ pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result
     let mut session = Session::start(vm, &log)?;
     let result = (|| -> Result<()> {
         session.expect("# ", Duration::from_secs(300))?;
+        session.script(crate::expect::SHELL, Duration::from_secs(30))?;
         session.script(STEPS, Duration::from_secs(120))
     })();
     let _ = session.finish(Duration::from_secs(5));

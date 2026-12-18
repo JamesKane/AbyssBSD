@@ -192,7 +192,7 @@ fn mount_root_from(
     Ok((m, Some(disk.into_disk())))
 }
 
-/// The ZFS dataset `dataset` as the root, read-only: the module the loader preloaded makes the
+/// The ZFS dataset `dataset` as the root: the module the loader preloaded makes the
 /// mount, importing the pool first (`MNT_ROOTFS`), as FreeBSD's `zfs_mount` does for the root.
 fn mount_root_zfs(s: &Sleepable, dataset: &str) -> Result<Arc<Mount>, Errno> {
     let entry = vfs::types::find(b"zfs").ok_or(Errno::ENODEV)?;
@@ -201,7 +201,15 @@ fn mount_root_zfs(s: &Sleepable, dataset: &str) -> Result<Arc<Mount>, Errno> {
     let options = [(b"from\0".to_vec(), from)];
     let req = vfs::types::MountRequest {
         options: &options,
-        flags: MNT_RDONLY | MNT_ROOTFS,
+        // FreeBSD mounts a ZFS root as it is asked: read-write unless the options say `ro`.
+        flags: MNT_ROOTFS
+            | if crate::boot::value("vfs.root.mountfrom.options")
+                .is_some_and(|o| o.split(',').any(|w| w == "ro"))
+            {
+                MNT_RDONLY
+            } else {
+                0
+            },
         covered: None,
     };
     vfs::types::mount(s, &entry, &req)
@@ -552,6 +560,11 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         )
         .expect("vfs.conflist");
     });
+}
+
+/// Whether there is a namespace yet: not while the root file system is being mounted.
+pub(crate) fn ready() -> bool {
+    NAMESPACE.get().is_some()
 }
 
 /// The namespace. [`init`] runs before any process, and processes are

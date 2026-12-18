@@ -45,6 +45,10 @@ fn open(s: &Sleepable, path: &[u8], flags: u32, mode: u16) -> Result<Arc<File>, 
     let fflags = (flags & O_ACCMODE) + 1;
     let writes = fflags & FWRITE != 0 || flags & O_TRUNC != 0;
     let cred = super::cred(s);
+    // The root file system being mounted (a ZFS root's pool import) has no namespace to look in.
+    if !super::ready() {
+        return Err(Errno::ENOENT);
+    }
     let root = super::root();
     let lookup = Lookup {
         start: &root,
@@ -261,6 +265,10 @@ pub(crate) fn abyss_file_unlink(s: &Sleepable, path: &[u8]) -> Result<(), Errno>
         return Err(Errno::EINVAL);
     }
     let cred = super::cred(s);
+    // The root file system being mounted (a ZFS root's pool import) has no namespace to look in.
+    if !super::ready() {
+        return Err(Errno::ENOENT);
+    }
     let root = super::root();
     let lookup = Lookup {
         start: &root,
