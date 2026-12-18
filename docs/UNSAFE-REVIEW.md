@@ -4842,3 +4842,10 @@ Reviewed by one agent (Claude Sonnet 5.5), reading only; its five COMMENT items 
 ### kernel/src/fs/kfile.rs (addition)
 - `abyss_file_open` and `abyss_file_unlink` return `ENOENT` until the namespace exists (a root pool import must not reach it); every other entry point works on an existing handle.
 - Findings: none.
+
+### modules/zfs/src/zpl/fs.rs, modules/zfs/src/zpl/zfsvfs.rs (Z4 addition: a read-only root's `mount -u -o rw`)
+- Reviewed by one agent (Claude Sonnet 5.5), reading only; its UNSOUND finding (the incompatible encryption version was not checked on the way to read-write) is fixed, and its comment findings applied.
+- Invariants:
+  - `Zfs::set_read_only` and `make_writable` need a mounted `zfsvfs_t` that owns its objset; the placeholder mount and `Flags` live until unmount. An objset has no enforced read-only flag (the argument of `dmu_objset_own` only drives the snapshot and encryption checks), so a root owned for writing is safe while the mount flags keep it read-only.
+  - Writes are gated by the mount flags, `spa_writeable` and `z_issnap`, all checked or cleared on this path; the drain runs beside live operations as `drain_later` does.
+- Findings: none open.
