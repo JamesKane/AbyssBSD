@@ -69,7 +69,7 @@ kernel/src/coretemp.rs	6e52be765cfb3fe0	4	46646038+	review agents (Claude Fable 
 kernel/src/devctl.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devices.rs	2b898c05825124d0	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devstat.rs	5f750336c51ed530	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/exports.rs	7dbb1c223987c962	32	0e0e86fd	review agents (Claude Sonnet 5.5), reading only, of Z3 steps 3 to 7 and B5; the stand-ins added after (Live, Entry, Jail, FsRef) read by the lead
+kernel/src/exports.rs	138c12071c4f2a1a	33	c076a875	review agent (Claude Sonnet 5.5), reading only
 kernel/src/firmware.rs	75174a0d5beff87b	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/firmware_call.rs	791857200149bce9	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/fs/cd9660.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -165,7 +165,7 @@ modules/ktest-spl/src/context.rs	b146067c82024c0b	4	80e61b08+	review agent (Clau
 modules/zfs/spl/src/fmt.rs	c2ea549e731a77bf	10	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/kstat.rs	be56ac51c0ea1f03	15	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/spl/src/lock.rs	65d59e85ce7dca85	48	4a89af87+	the lead alone, after the review agent's findings
-modules/zfs/spl/src/mem.rs	55c79711bb4ac306	37	a6735f48	review agent (Claude Sonnet 5.5), reading only
+modules/zfs/spl/src/mem.rs	a8ed63135cdc7ab3	38	c076a875	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/misc.rs	a51476612077a80e	8	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/print.rs	fb5e09ca8da71d1d	15	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/procfs.rs	508027293753befd	5	7a9d55ef+	review agent (Claude Sonnet 5.5), reading only
@@ -178,7 +178,7 @@ modules/zfs/spl/src/uio.rs	74ea57d4ff2ff8de	6	43c0bbdd	review agent (Claude Sonn
 modules/zfs/spl/src/va.rs	5e2b5d7bb0b9fdd5	3	24d40dda+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/src/context.rs	bc7f27c7981b0bcd	6	13882ca3	review agents (Claude Sonnet 5.5), reading only, two rounds; their fixes by the lead, tested; kfile.rs's shared-memory branch added after the second round, untested
 modules/zfs/src/os/abd.rs	7dffa38ccfe20c27	32	7a9d55ef+	review agent (Claude Sonnet 5.5), reading only
-modules/zfs/src/os/arc.rs	1879b9dbc28db59b	12	c066bb29	review agent (Claude Sonnet 5.5), reading only, two rounds of the uncommitted step; fixes by the lead, tested, not all reviewed again
+modules/zfs/src/os/arc.rs	202c988324a92ece	12	c076a875	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/src/os/control.rs	c9311b429f0e7053	17	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/create.rs	c03b5604847efae1	8	70ed75a1	review agent (Claude Sonnet 5.5), reading only, of the step before 70ed75a1; fixes by the lead, tested, not reviewed again
 modules/zfs/src/os/cred.rs	58604e7d335c357b	33	60f81b4d	review agent (Claude Sonnet 5.5), reading only, of the delegated-user mount and the HMAC wipe; fixes by the lead, tested
