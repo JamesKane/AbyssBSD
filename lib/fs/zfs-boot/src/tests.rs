@@ -242,3 +242,39 @@ fn damaged_pool_never_panics() {
         }
     }
 }
+
+/// A two-way mirror FreeBSD 15.2 made: the pool opens with both devices, and with either one
+/// alone (the loader opens the one disk it booted from).
+#[test]
+fn mirror_pool_reads_from_either_side() {
+    let (Some(a), Some(b)) = (corpus("abz4mir-1.img.zst"), corpus("abz4mir-2.img.zst")) else {
+        return;
+    };
+    let sums = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/corpus/zfs/abz4mir-sha256.txt"),
+    )
+    .unwrap();
+    let both = |devices: Vec<Vec<u8>>| {
+        let devices = devices
+            .into_iter()
+            .map(|d| Box::new(Image(d)) as Box<dyn Device>)
+            .collect();
+        Pool::open(devices).expect("mirror opens")
+    };
+    for pool in [
+        both(vec![a.clone(), b.clone()]),
+        both(vec![a.clone()]),
+        both(vec![b.clone()]),
+    ] {
+        assert_eq!(pool.name(), "abz4mir");
+        let fs = pool.fs("abz4mir").expect("dataset");
+        for line in sums.lines() {
+            let (sum, path) = line.split_once(' ').unwrap();
+            let data = fs
+                .read_file(path)
+                .unwrap_or_else(|e| panic!("{path}: {e:?}"));
+            assert_eq!(sha256_hex(&data), sum, "{path}");
+        }
+    }
+}

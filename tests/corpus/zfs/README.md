@@ -78,3 +78,10 @@ Made by `tests/zfs/capture-z3.sh` on FreeBSD 15.2 amd64 (OpenZFS 2.4.4), 2026-12
 - `z3/abz3enc.img.zst`: datasets `gcm` (`aes-256-gcm`) and `ccm` (`aes-128-ccm`) with the raw key
   `enc.key` (the bytes 0 to 31); `abz3enc-properties.txt`, `abz3enc-keys.txt` (mount without a key,
   load, a wrong key) and the listings.
+
+## Z4 (the loader's reader, `lib/fs/zfs-boot`)
+
+- `abz4mir-1.img.zst`, `abz4mir-2.img.zst`: the two sides of a mirror pool `abz4mir` that FreeBSD 15.2
+  made (`zpool create -o ashift=12 abz4mir mirror ...`, 64 MiB each) holding `rand` (200,000
+  random bytes), `small` and `d/cat`; `abz4mir-sha256.txt` has their digests. The reader opens it
+  with both sides and with either alone.
