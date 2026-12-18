@@ -27,8 +27,10 @@ stock packages.
 - ADR-0040's decision 3 (ADE as an install-time option) and 4 (services written once, ADE's, shared with
   Scoria) are withdrawn: neither desktop they name is carried. Its decision 5 (test machines without a
   FreeBSD partition) and its fork removal (decision 2) are unaffected.
-- **Left open, not settled here:** where the installer comes from, since ADR-0039's is ADE's
-  (`Installer`, `abyss-install`); and which login screen the Sway profile and Otorongo use, since ADE's
+- **The installer is built in the new repository** (the owner, 2026-12-18), not taken from ADE
+  (ADR-0039's `Installer` and `abyss-install`). Its design starts from `INSTALLER.md` and the
+  `cargo xtask install` flow already used for test machines.
+- **Left open, not settled here:** which login screen the Sway profile and Otorongo use, since ADE's
   login daemon goes (`ly` is the earlier fallback). Spikes S1 to S3 of `ONE-REPOSITORY.md` §3 were about
   ADE and are void.
 - Documents that still describe Scoria or ADE as the plan (`DESKTOP.md`, `INSTALLER.md`, `RELEASE2.md`,

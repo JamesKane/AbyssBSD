@@ -46,8 +46,8 @@ the tree goes. Decisions 1 and 2 become:
 
 **Settled afterwards.** ADE is not imported (it stays in the archived monorepo, as a reference), and on
 2026-12-18 [ADR-0041](0041-otorongo-is-the-desktop.md) deprecated it, made Otorongo the desktop and
-deferred Scoria. Decisions 3 and 4 name ADE's installer and services, and are withdrawn. Where the
-installer comes from is open. Decision 5 is unaffected.
+deferred Scoria. Decisions 3 and 4 name ADE's installer and services, and are withdrawn; the installer
+is built in the new repository. Decision 5 is unaffected.
 
 **Rehearsed 2026-12-18** (clones only; nothing pushed): Rust `main` is an ancestor of v2 `main`, all seven
 tags keep their IDs, the tree outside `desktop/otorongo/` is byte-identical to Rust `main`, Otorongo's 502
