@@ -100,10 +100,12 @@ machine's second NVMe, and the root steps go through a script the owner runs); u
    FreeBSD does for ZFS (the plan's read-only first step was dropped: FreeBSD does not take it);
    `zpool list` shows the pool `ONLINE`.
 5. The case boots a `makefs`-made pool (FreeBSD 15.2 on the build server) to the shell, writes a
-   file, clones `ROOT/default` to `ROOT/second` with our `zfs`, points the loader at it through the
-   ESP command line, reboots, and finds the file in the second environment (the pool left clean
-   by the reboot). *Not done:* a pool made by `zpool create` on a second partition as the boot
-   pool, and the one-time activation (the loader cannot write ZFS: out of scope, decision 5).
+   file, clones `ROOT/default` to `ROOT/second` with our `zfs`, and activates it for one boot
+   through `EFI/ABYSS/NEXTBOOT` on the ESP (the loader cannot write ZFS, so one-time settings
+   live on the ESP; it deletes the file as it reads it); the second environment has the file, and
+   the next reboot is back on `ROOT/default`. It then makes a pool with our own `zpool create` on
+   the image's spare partition, fills it with `cp`, exports it, and boots it once through
+   `NEXTBOOT` (root `zfs:abzpool2/ROOT/default`, marker file found). All on both architectures.
 6. UFS cases are unchanged: `x86_64-nextboot` (UFS) passes on the new loader and kernel.
 7. Time to the shell, QEMU on the build server: x86_64 13 to 22 s, aarch64 10 s (recorded, not gated).
 
