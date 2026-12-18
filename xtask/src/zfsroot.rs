@@ -88,7 +88,13 @@ pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result
     };
     let mut session = Session::start(vm, &log)?;
     let result = (|| -> Result<()> {
+        let started = std::time::Instant::now();
         session.expect("# ", Duration::from_secs(300))?;
+        // Recorded, not gated (docs/ZFS-Z4.md exit 7): from the machine's start to the shell.
+        println!(
+            "{arch}-zfsroot: time to the shell {:.1} s",
+            started.elapsed().as_secs_f64()
+        );
         session.script(crate::expect::SHELL, Duration::from_secs(30))?;
         session.script(STEPS, Duration::from_secs(120))?;
         session.send("reboot\n")?;
