@@ -200,6 +200,24 @@ unsafe extern "C" fn abyss_zvol_provider_remove(provider: *mut c_void) {
     }
 }
 
+/// Takes the provider's disk away and waits for the calls inside it; the provider stays, for the
+/// tasks that still hold it, until [`abyss_zvol_provider_remove`].
+///
+/// # Safety
+/// As [`abyss_zvol_provider_remove`], and not used again but for the tasks that hold it.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn abyss_zvol_provider_withdraw(provider: *mut c_void) {
+    if provider.is_null() {
+        return;
+    }
+    // SAFETY: the caller's contract.
+    let p = unsafe { &*provider.cast::<Provider>() };
+    let disk = p.disk.lock().take();
+    if let Some(disk) = disk {
+        storage::disk::withdraw(&sleepable(), &disk);
+    }
+}
+
 /// Withers the provider and makes another under the new name (`g_wither_provider`,
 /// `g_new_providerf`): its holders of the old have `ENXIO`.
 ///

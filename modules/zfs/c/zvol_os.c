@@ -52,6 +52,7 @@ struct zvol_state_os {
 /* The Rust side. */
 extern void *abyss_zvol_provider_new(const char *name, zvol_state_t *zv, uint64_t volsize,
     uint64_t volblocksize, int readonly, int taste);
+extern void abyss_zvol_provider_withdraw(void *provider);
 extern void abyss_zvol_provider_remove(void *provider);
 extern int abyss_zvol_provider_rename(void *provider, const char *name);
 extern void abyss_zvol_provider_resize(void *provider, uint64_t volsize);
@@ -178,7 +179,8 @@ zvol_abyss_closed(zvol_state_t *zv)
 	if (zso == NULL)
 		return;
 	atomic_inc_32(&zso->zso_busy);
-	if (taskq_dispatch(system_taskq, zvol_abyss_close_task, zv, TQ_SLEEP) ==
+	/* The last hold may be let go where nothing may sleep. */
+	if (taskq_dispatch(system_taskq, zvol_abyss_close_task, zv, TQ_NOSLEEP) ==
 	    TASKQID_INVALID)
 		atomic_dec_32(&zso->zso_busy);
 }
@@ -521,12 +523,21 @@ zvol_os_remove_minor(zvol_state_t *zv)
 	ASSERT0(zv->zv_open_count);
 	ASSERT(zv->zv_flags & ZVOL_REMOVING);
 
-	zv->zv_zso = NULL;
+	zso->zso_dying = B_TRUE;
 	mutex_exit(&zv->zv_state_lock);
 
-	abyss_zvol_provider_remove(zso->zso_provider);
+	/*
+	 * The disk goes first, and with it every call of the provider's queues. The tasks under
+	 * way read the volume's state and the provider again when they run, so both stay until
+	 * the last one has ended.
+	 */
+	abyss_zvol_provider_withdraw(zso->zso_provider);
 	while (zso->zso_busy != 0)
 		delay(1);
+	mutex_enter(&zv->zv_state_lock);
+	zv->zv_zso = NULL;
+	mutex_exit(&zv->zv_state_lock);
+	abyss_zvol_provider_remove(zso->zso_provider);
 	kmem_free(zso, sizeof (struct zvol_state_os));
 
 	mutex_enter(&zv->zv_state_lock);

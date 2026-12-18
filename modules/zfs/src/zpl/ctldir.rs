@@ -358,7 +358,7 @@ impl DirectoryNode for Ctl {
                         name: &name,
                         ino: SNAPSHOT | id,
                         kind: Kind::Directory,
-                        next: next + 2,
+                        next: next.saturating_add(2),
                     };
                     if !f(entry) {
                         break;

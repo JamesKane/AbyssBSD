@@ -127,14 +127,18 @@ fn scattered(
         for v in iov {
             // The part of this vector past the associated data.
             let skip = keep.saturating_sub(at).min(v.len);
-            // SAFETY: the vectors are writable (the caller's contract) and `buf` holds as
-            // many bytes as they do together.
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    buf[at + skip..].as_ptr(),
-                    v.base.add(skip),
-                    v.len - skip,
-                );
+            // A vector with nothing past the associated data (an empty one may have a null base)
+            // is not touched.
+            if v.len > skip {
+                // SAFETY: the vectors are writable (the caller's contract) and `buf` holds as
+                // many bytes as they do together.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        buf[at + skip..].as_ptr(),
+                        v.base.add(skip),
+                        v.len - skip,
+                    );
+                }
             }
             at += v.len;
         }
@@ -160,7 +164,10 @@ unsafe extern "C" fn abyss_aead_run(
     aad_len: usize,
     data_len: usize,
 ) -> c_int {
-    // SAFETY: the caller's contract.
+    if iovcnt <= 0 {
+        return Errno::EINVAL.get();
+    }
+    // SAFETY: the caller's contract, and `iovcnt` is above zero so `iov` is not null.
     let (cipher, nonce, iov) = unsafe {
         (
             &*cipher.cast::<Cipher>(),

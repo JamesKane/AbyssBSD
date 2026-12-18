@@ -226,7 +226,9 @@ impl Namespace {
             }
         }
         let mut mounts = self.mounts.lock();
-        if covered.mounted().is_some() {
+        // `unmount_marked` marks its unmount before it looks for what is mounted on its files,
+        // under this lock: a mount made after that look would be left on a vnode about to go.
+        if covered.mounted().is_some() || covered.mount().is_unmounting() {
             drop(mounts);
             drop(root);
             self.abandon(s, &m);

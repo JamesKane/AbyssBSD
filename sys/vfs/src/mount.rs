@@ -742,6 +742,11 @@ impl Mount {
         true
     }
 
+    /// Whether an unmount is under way: nothing new may be mounted on its files.
+    pub(crate) fn is_unmounting(&self) -> bool {
+        self.unmounting.load(Ordering::Acquire)
+    }
+
     /// Marks an unmount under way: `false` if one already is.
     pub(crate) fn begin_unmount(&self) -> bool {
         !self.unmounting.swap(true, Ordering::AcqRel)
