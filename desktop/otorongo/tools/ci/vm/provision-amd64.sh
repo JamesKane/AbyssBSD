@@ -3,7 +3,7 @@
 # Fetch, verify, boot and provision the amd64 VM, then run Otorongo's tests in it.
 set -eu
 D=$(cd "$(dirname "$0")" && pwd); cd "$D"
-REPO=${REPO:-$HOME/Projects/desktop/Otorongo}
+REPO=${REPO:-$(cd "$D/../../.." && pwd)}   # desktop/otorongo, wherever the repository is
 BASE=https://download.freebsd.org/releases/VM-IMAGES/15.1-RELEASE/amd64/Latest
 IMG=FreeBSD-15.1-RELEASE-amd64-BASIC-CLOUDINIT-ufs.qcow2.xz
 if [ ! -f freebsd-15.1-amd64.qcow2 ]; then

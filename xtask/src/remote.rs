@@ -74,6 +74,9 @@ pub(crate) fn sync() -> Result<()> {
                 "--exclude=/.git/",
                 // Agents' worktrees, with their own build trees.
                 "--exclude=/.claude/",
+                // The desktop (Swift, with its own build and its own CI jail): no xtask command
+                // reads it, and its build output is half a gigabyte.
+                "--exclude=/desktop/",
             ])
             .arg(src)
             .arg(format!("{host}:{dir}/")),
