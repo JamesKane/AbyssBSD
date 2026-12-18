@@ -96,9 +96,11 @@ machine's second NVMe, and the root steps go through a script the owner runs); u
    and `zfs.ko` read from the pool; `vfs.root.mountfrom=zfs:...` on the command line chooses the
    environment.
 3. Bootproto 5 carries the modules; `kld: preloaded zfs.ko` precedes `Trying to mount root`.
-4. The kernel mounts `zfs:abzroot/ROOT/default` as root. It is mounted read-write at once, as
-   FreeBSD does for ZFS (the plan's read-only first step was dropped: FreeBSD does not take it);
-   `zpool list` shows the pool `ONLINE`.
+4. The kernel mounts `zfs:abzroot/ROOT/default` as root read-only (unless
+   `vfs.root.mountfrom.options` says `rw`); the case's `mount` shows `(zfs, local, read-only`, then
+   `mount -u -o rw /` makes it writable and a file is written and read back; `zpool list` shows
+   the pool `ONLINE`. (A read-only root owns its objset for writing, which OpenZFS allows: the
+   objset has no read-only flag; the mount flags keep it read-only.) Both architectures.
 5. The case boots a `makefs`-made pool (FreeBSD 15.2 on the build server) to the shell, writes a
    file, clones `ROOT/default` to `ROOT/second` with our `zfs`, and activates it for one boot
    through `EFI/ABYSS/NEXTBOOT` on the ESP (the loader cannot write ZFS, so one-time settings
