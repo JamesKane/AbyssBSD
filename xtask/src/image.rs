@@ -1029,9 +1029,9 @@ fn make_disk(arch: Arch, contents: &Contents<'_>) -> Result<Vec<u8>> {
             attributes: 0,
             name: "abzspare",
         });
-    let spare_end = spare_part
-        .as_ref()
-        .map_or(0, |p| (p.last_lba as usize + 1) * gpt::SECTOR);
+    let spare_end = spare_part.as_ref().map_or(0, |p| {
+        (usize::try_from(p.last_lba).unwrap_or(0) + 1) * gpt::SECTOR
+    });
     let bytes = match contents.ufs {
         Some(u) => (usize::try_from(ufs_first).unwrap_or(0) * gpt::SECTOR + u.len() + MIB)
             .next_multiple_of(MIB)
