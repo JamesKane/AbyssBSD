@@ -1,0 +1,51 @@
+# ZFS Z5: speed
+
+Started 2026-12-18 on branch `zfs-z3f` (after Z3's follow-ups). Z2 and Z3 recorded creates and removals
+at about 30 to 300 times FreeBSD's and called it Z5's first lead. This file keeps what the first
+investigation found, and the plan that follows from it.
+
+## 1. The first lead was the test, not the create path
+
+Measured on `x86_64-kld` (release, QEMU, virtio disk) with the kernel profiler, the pool's counters
+and temporary probes (all removed again):
+
+- During the 2,000 creates the pool issued 3,370 cache flushes, about 1,700 transaction group
+  syncs, 72,000 writes and 9 reads. The CPUs were about 80 % idle. No intent log record was written,
+  no dirty-data throttle fired, memory was not short. The intent log, the throttle and the ARC are
+  ruled out.
+- Every sync was asked for by `dmu_tx_wait` (`txg_wait_synced_flags`), because the first
+  `dmu_tx_assign` of each create failed with `ERESTART` in `dsl_dir_tempreserve_impl` (the counter
+  `dmu_tx_quota` rose by 1,704).
+- That check failed because `used + in-flight >= quota + quota/32` on every create: the speed test's
+  pool `abz2pop` is 112 MiB, so OpenZFS's reserved ("slop") space is 56 MiB and the usable quota
+  is 56.8 MB; the test's 32 MiB file plus the pool's own data was 40 MB used; and a create's in-flight
+  estimate is 16 to 18 MB in each open transaction group (`dsl_dir_space_towrite`; no leaked
+  reservation: the reserved part was 0). 40 + 18 is over 57, so each create waited for a whole sync
+  (about 3.5 ms on this disk).
+- With the 32 MiB file deleted before the create phase (nothing else changed): **2,000 creates in 126 ms,
+  removal in 34 ms**, against about 7,000 ms each before. The same OpenZFS code runs on FreeBSD, so a
+  pool in this state slows FreeBSD the same way; the recorded FreeBSD runs used a fresh 128 MiB pool
+  with different numbers (quota about 64 MB). **The "300 times" of Z3 §11 was a difference of pool
+  state, not of the create path.** Not yet shown on FreeBSD itself (the build server did not answer at
+  192.168.0.10 on 2026-12-18; its address moves).
+
+## 2. What Z5 measures, therefore
+
+1. The same pool on both sides: a fresh pool on a disk large enough that the slop space does not decide
+   (1 GiB or more, never 128 MiB), made by `zpool create` with defaults, on a virtio disk in bhyve for
+   FreeBSD and in QEMU/KVM for ours; no run on a populated pool of the corpus.
+2. A `zfs` suite in the existing perf harness (`cargo xtask --remote perf`, PERFORMANCE.md §6), so
+   the gate is the component's geometric mean against stock FreeBSD 15.2 on the same machine, as every
+   other component (ADR-0011, ADR-0014); single numbers are diagnostics.
+3. Only then profile the gaps that remain, by the largest first, auditing the path against
+   FreeBSD's design before any tuning.
+
+## 3. Open
+
+- A scheduler panic seen once in a `x86_64-kld` run (not reproduced in four reruns): `thread
+  vdev_validate already on a list (state Dead)` at `sys/sched/src/list.rs:68`, from
+  `sched::finish_switch` in the idle loop, right after `zpool export abz2log`. The log is kept in
+  `~/.cache/abyss-z3f/sched-panic-1.log`. A dead thread reached a run list twice: to be
+  hunted with an event timeline of the thread's states (not guessed).
+- Z3's leftovers that belong to speed: the stack copies of HMAC state, key schedules, `kmem_cache`
+  object retention, scatter lists (ZFS-NATIVE.md §4).
