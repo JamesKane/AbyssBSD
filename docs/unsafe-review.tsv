@@ -165,7 +165,7 @@ modules/ktest-spl/src/context.rs	b146067c82024c0b	4	80e61b08+	review agent (Clau
 modules/zfs/spl/src/fmt.rs	c2ea549e731a77bf	10	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/kstat.rs	be56ac51c0ea1f03	15	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/spl/src/lock.rs	65d59e85ce7dca85	48	4a89af87+	the lead alone, after the review agent's findings
-modules/zfs/spl/src/mem.rs	4cc73d5f0bfef391	34	7a9d55ef+	review agent (Claude Sonnet 5.5), reading only
+modules/zfs/spl/src/mem.rs	55c79711bb4ac306	37	a6735f48	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/misc.rs	a51476612077a80e	8	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/print.rs	fb5e09ca8da71d1d	15	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/procfs.rs	508027293753befd	5	7a9d55ef+	review agent (Claude Sonnet 5.5), reading only
