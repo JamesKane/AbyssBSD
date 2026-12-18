@@ -5424,6 +5424,27 @@ zfs_volumes(void)
 	}
 	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no blank disk");
 	snprintf(node, sizeof(node), "/dev/%s", disk);
+	/* What FreeBSD made (tests/corpus/zfs/z3/abz3vol-volumes.txt): two nodes and a UFS. */
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz3vol", NULL, NULL);
+	CHECK(node_is("/dev/zvol/abz3vol/v1") && node_is("/dev/zvol/abz3vol/sparse") &&
+	    node_is("/dev/zvol/abz3vol/vdev") && !node_is("/dev/zvol/abz3vol/vnone"),
+	    "FreeBSD's volumes");
+	disk_geometry("/dev/zvol/abz3vol/v1", &size, &sector, &stripe);
+	CHECK(size == 24 << 20 && sector == 512 && stripe == 8192, "FreeBSD's v1: %jd %u %jd",
+	    (intmax_t)size, sector, (intmax_t)stripe);
+	disk_geometry("/dev/zvol/abz3vol/sparse", &size, &sector, &stripe);
+	CHECK(size == 1 << 30 && stripe == 16384, "FreeBSD's sparse volume: %jd %jd",
+	    (intmax_t)size, (intmax_t)stripe);
+	(void)mkdir("/tmp/zvm", 0755);
+	CHECK(shell("/rescue/mount -r -t ufs /dev/zvol/abz3vol/v1 /tmp/zvm && "
+	    "[ \"$(/rescue/md5 -q /tmp/zvm/file)\" = 9841bf920b2854c1aeb07cdc8a23037b ]; "
+	    "r=$?; /rescue/umount /tmp/zvm; exit $r") == 0, "the file FreeBSD wrote on the volume");
+	ZFS("set", "snapdev=visible", "abz3vol/v1", NULL, NULL, NULL);
+	CHECK(node_is("/dev/zvol/abz3vol/v1@snap"), "FreeBSD's snapshot as a node");
+	ZFS("set", "snapdev=hidden", "abz3vol/v1", NULL, NULL, NULL);
+	ZPOOL("export", "abz3vol", NULL, NULL, NULL, NULL);
+	CHECK(!node_is("/dev/zvol/abz3vol/v1"), "the nodes go with the export");
+
 	ZPOOL("create", "-f", "-mnone", "abzv", node, NULL);
 	ZFS("create", "-V", "16m", "-o", "volblocksize=8k", "abzv/v1");
 	ZFS("create", "-V", "16m", "-o", "volmode=dev", "abzv/vdev");

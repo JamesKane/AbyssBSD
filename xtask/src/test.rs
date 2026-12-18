@@ -519,6 +519,7 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
     let zil = fresh("freebsd-zil", "z2/abz2zil.img.zst")?;
     let log = fresh("freebsd-log", "z2/abz2log.img.zst")?;
     let enc = fresh("freebsd-enc", "z3/abz3enc.img.zst")?;
+    let vol = fresh("freebsd-vol", "z3/abz3vol.img.zst")?;
     let blank = disk.with_file_name(format!("zfs-blank-{}.img", case.name));
     std::fs::File::create(&blank)?.set_len(ZFS_BLANK_DISK)?;
     // The send streams FreeBSD made (`z3/streams`), each at a multiple of 2 MiB of one disk of
@@ -557,6 +558,7 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
         ("zfszil", &zil),
         ("zfslog", &log),
         ("zfsenc", &enc),
+        ("zfsvol", &vol),
         ("zfsstreams", &streams),
         ("zfsblank", &blank),
     ] {
