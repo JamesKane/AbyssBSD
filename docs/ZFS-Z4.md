@@ -84,4 +84,27 @@ machine's second NVMe, and the root steps go through a script the owner runs); u
 - Z4.3 kernel and module: the kernel preloads the modules before the root mount
   (`syscall::kld::preload`), `mount_root_from` knows `zfs:`, and the module imports the pool.
 - Z4.4 xtask: `Root::ZfsTests` (makefs `-t zfs`, pool `abzroot`, boot environment
-  `abzroot/ROOT/default`), case `ARCH-zfsroot`. x86_64: PASS (2026-12-18).
+  `abzroot/ROOT/default`), case `ARCH-zfsroot`. PASS on both architectures (2026-12-18).
+
+**Exit, item by item (QEMU):**
+
+1. Reader: `cargo test -p zfs-boot`, 7 tests: single-disk pools FreeBSD 15.2 made (lz4, holes, links,
+   embedded blocks, snapshots), a mirror opened with both sides and with either alone, named
+   refusals (gzip, encrypted), 120 rounds of damaged images without a panic. Pools our `zfs.ko`
+   wrote are read by the case below (the clone the loader boots was made by our module).
+2. Loader: the case's log shows `pool abzroot ... boot environment ...`, the kernel, `loader.conf`
+   and `zfs.ko` read from the pool; `vfs.root.mountfrom=zfs:...` on the command line chooses the
+   environment.
+3. Bootproto 5 carries the modules; `kld: preloaded zfs.ko` precedes `Trying to mount root`.
+4. The kernel mounts `zfs:abzroot/ROOT/default` as root. It is mounted read-write at once, as
+   FreeBSD does for ZFS (the plan's read-only first step was dropped: FreeBSD does not take it);
+   `zpool list` shows the pool `ONLINE`.
+5. The case boots a `makefs`-made pool (FreeBSD 15.2 on the build server) to the shell, writes a
+   file, clones `ROOT/default` to `ROOT/second` with our `zfs`, points the loader at it through the
+   ESP command line, reboots, and finds the file in the second environment (the pool left clean
+   by the reboot). *Not done:* a pool made by `zpool create` on a second partition as the boot
+   pool, and the one-time activation (the loader cannot write ZFS: out of scope, decision 5).
+6. UFS cases are unchanged: `x86_64-nextboot` (UFS) passes on the new loader and kernel.
+7. Time to the shell, QEMU on the build server: x86_64 13 to 22 s, aarch64 10 s (recorded, not gated).
+
+Z4.5 (the X870E) waits for the owner's go.
