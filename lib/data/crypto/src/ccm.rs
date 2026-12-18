@@ -116,13 +116,7 @@ pub fn seal(aes: &Aes, nonce: &[u8; NONCE], aad: &[u8], data: &mut [u8]) -> Opti
 /// Decrypts `data` in place and checks `tag`; if it is wrong, `data` is zeroed and the answer
 /// is `false`.
 #[must_use]
-pub fn open(
-    aes: &Aes,
-    nonce: &[u8; NONCE],
-    aad: &[u8],
-    data: &mut [u8],
-    tag: &[u8; TAG],
-) -> bool {
+pub fn open(aes: &Aes, nonce: &[u8; NONCE], aad: &[u8], data: &mut [u8], tag: &[u8; TAG]) -> bool {
     if data.len() > MAX {
         return false;
     }

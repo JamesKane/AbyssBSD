@@ -276,7 +276,12 @@ impl FileSystem for Zfs {
     }
 
     /// `zfsctl_snapdir_lookup`'s `mount_snapshot`.
-    fn cross(&self, s: &Sleepable, v: &Arc<vfs::Vnode>, ns: &vfs::namei::Namespace) -> Result<(), Errno> {
+    fn cross(
+        &self,
+        s: &Sleepable,
+        v: &Arc<vfs::Vnode>,
+        ns: &vfs::namei::Namespace,
+    ) -> Result<(), Errno> {
         super::ctldir::cross(self, s, v, ns)
     }
 

@@ -18,10 +18,10 @@ use abi::errno::Errno;
 use abi::mount::{MNT_NOSUID, MNT_RDONLY};
 use abi::time::Timespec;
 use sched::Sleepable;
+use vfs::namei::Namespace;
 use vfs::node::{
     Attr, Create, DirEntry, DirectoryNode, Kind, Made, NewNode, Node, NodeOps, SetAttr,
 };
-use vfs::namei::Namespace;
 use vfs::types::MountRequest;
 use vfs::{Cred, Mount, Vnode};
 
@@ -69,10 +69,7 @@ const NAME_LEN: usize = 256;
 
 /// The next snapshot of `os` from `cookie`: its name, object number, and the cookie after it;
 /// `None` at the end.
-fn next_snapshot(
-    zfsvfs: *mut Zfsvfs,
-    cookie: u64,
-) -> Result<Option<(Vec<u8>, u64, u64)>, Errno> {
+fn next_snapshot(zfsvfs: *mut Zfsvfs, cookie: u64) -> Result<Option<(Vec<u8>, u64, u64)>, Errno> {
     let mut name = [0 as c_char; NAME_LEN];
     let (mut id, mut off) = (0u64, cookie);
     // SAFETY: the file system is entered by the caller, so its objset is owned; a buffer of
@@ -163,9 +160,7 @@ impl Ctl {
             What::Root => {
                 // The root directory's creation time.
                 // SAFETY: entered, so the objset is owned.
-                let _ = unsafe {
-                    zfs_abyss_root_crtime(self.zfsvfs, &raw mut sec, &raw mut nsec)
-                };
+                let _ = unsafe { zfs_abyss_root_crtime(self.zfsvfs, &raw mut sec, &raw mut nsec) };
                 3
             }
             What::SnapDir => {
@@ -406,12 +401,7 @@ fn zfsvfs_of(m: &Mount) -> Option<*mut Zfsvfs> {
 /// it, and the dataset it came from is its parent (`z_parent`). Lookups that meet here find it
 /// mounted by one of them: a mount that finds the snapshot already being mounted is retried
 /// until it is seen.
-pub(crate) fn cross(
-    zfs: &Zfs,
-    s: &Sleepable,
-    v: &Arc<Vnode>,
-    ns: &Namespace,
-) -> Result<(), Errno> {
+pub(crate) fn cross(zfs: &Zfs, s: &Sleepable, v: &Arc<Vnode>, ns: &Namespace) -> Result<(), Errno> {
     let Some((_, name)) = v.named() else {
         return Ok(());
     };

@@ -16,10 +16,10 @@ use core::ffi::{c_int, c_void};
 
 use abi::errno::Errno;
 use crypto::aes::Aes;
+use crypto::ccm;
 use crypto::gcm;
 use crypto::hmac::{Key, Mac};
 use crypto::sha512::Sha512;
-use crypto::ccm;
 
 /// A keyed cipher, one mode of the two.
 enum Cipher {
@@ -111,7 +111,10 @@ fn scattered(
     keep: usize,
     f: impl FnOnce(&mut [u8]) -> Result<(), Errno>,
 ) -> Result<(), Errno> {
-    let total = iov.iter().try_fold(0usize, |t, v| t.checked_add(v.len)).ok_or(Errno::EINVAL)?;
+    let total = iov
+        .iter()
+        .try_fold(0usize, |t, v| t.checked_add(v.len))
+        .ok_or(Errno::EINVAL)?;
     let mut buf = Vec::new();
     buf.try_reserve_exact(total).map_err(|_| Errno::ENOMEM)?;
     for v in iov {
@@ -165,7 +168,10 @@ unsafe extern "C" fn abyss_aead_run(
             core::slice::from_raw_parts(iov, usize::try_from(iovcnt).unwrap_or(0)),
         )
     };
-    let Some(need) = aad_len.checked_add(data_len).and_then(|n| n.checked_add(16)) else {
+    let Some(need) = aad_len
+        .checked_add(data_len)
+        .and_then(|n| n.checked_add(16))
+    else {
         return Errno::EINVAL.get();
     };
     let have = iov.iter().fold(0usize, |t, v| t.saturating_add(v.len));

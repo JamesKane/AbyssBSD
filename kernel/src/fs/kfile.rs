@@ -213,10 +213,7 @@ pub(crate) unsafe fn abyss_file_stat(s: &Sleepable, f: Handle) -> Result<(i64, u
 pub(crate) unsafe fn abyss_file_device(f: Handle) -> usize {
     // SAFETY: the caller's contract.
     match unsafe { file(f) }.kind() {
-        super::file::FileKind::Vnode(v) => v
-            .device
-            .as_ref()
-            .map_or(0, |d| d.ops.identity()),
+        super::file::FileKind::Vnode(v) => v.device.as_ref().map_or(0, |d| d.ops.identity()),
         _ => 0,
     }
 }

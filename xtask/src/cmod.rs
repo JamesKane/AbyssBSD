@@ -74,10 +74,7 @@ pub(crate) const ZFS: CSources = CSources {
         // The string buffer, as the C library builds it: it needs no more than that does.
         ("sys/kern/subr_sbuf.c", &["-U_KERNEL"]),
     ],
-    wrap: &[
-        "ddt_unload",
-        "spa_stats_destroy",
-    ],
+    wrap: &["ddt_unload", "spa_stats_destroy"],
     keep: &[
         "zfs_kmod_init",
         "zfs_kmod_fini",

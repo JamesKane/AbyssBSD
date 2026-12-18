@@ -1984,7 +1984,10 @@ fn a_lookup_crossing_an_automount_point_mounts_it_once() {
     let fs = AutoFs {
         crossed: core::sync::atomic::AtomicUsize::new(0),
     };
-    let root = Mount::new(info("autofs", abi::mount::MNT_RDONLY), alloc::boxed::Box::new(fs));
+    let root = Mount::new(
+        info("autofs", abi::mount::MNT_RDONLY),
+        alloc::boxed::Box::new(fs),
+    );
     let ns = Namespace::new(&s, root.clone()).unwrap();
     let crossed = || {
         root.fs()

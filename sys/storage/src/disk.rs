@@ -1570,7 +1570,8 @@ pub fn retaste(s: &Sleepable, disk: &Arc<Disk>) {
     // for as long as the disk is held (a volume's objset) is asked to in this thread, which
     // may hold what its open needs (a pool's namespace).
     let who = crate::hold::Who::Node;
-    let Ok(hold) = crate::hold::Named::from(Arc::clone(disk)).access(s, who, geom::Access::new(1, 0, 0))
+    let Ok(hold) =
+        crate::hold::Named::from(Arc::clone(disk)).access(s, who, geom::Access::new(1, 0, 0))
     else {
         return;
     };

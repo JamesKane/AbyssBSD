@@ -108,8 +108,14 @@ impl DiskQueues for Queues {
         match s {
             Some(_) => {
                 // SAFETY: as in `start`.
-                let e = unsafe { zvol_abyss_reconcile(self.zv as *mut c_void, c_int::from(self.held(true))) };
-                if e == 0 { Ok(()) } else { Err(Errno::from_raw(e).unwrap_or(Errno::EIO)) }
+                let e = unsafe {
+                    zvol_abyss_reconcile(self.zv as *mut c_void, c_int::from(self.held(true)))
+                };
+                if e == 0 {
+                    Ok(())
+                } else {
+                    Err(Errno::from_raw(e).unwrap_or(Errno::EIO))
+                }
             }
             None => {
                 // SAFETY: as in `start`; the C counts the call, so that removal waits for it.
@@ -200,7 +206,10 @@ unsafe extern "C" fn abyss_zvol_provider_remove(provider: *mut c_void) {
 /// # Safety
 /// As [`abyss_zvol_provider_remove`], and `name` is a C string.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn abyss_zvol_provider_rename(provider: *mut c_void, name: *const c_char) -> c_int {
+unsafe extern "C" fn abyss_zvol_provider_rename(
+    provider: *mut c_void,
+    name: *const c_char,
+) -> c_int {
     // SAFETY: the caller's contract.
     let (p, name) = unsafe { (&*provider.cast::<Provider>(), CStr::from_ptr(name)) };
     let Ok(name) = name.to_str() else {
