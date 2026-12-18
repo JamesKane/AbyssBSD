@@ -121,6 +121,12 @@ pub(crate) fn zone_stats() -> alloc::vec::Vec<vm::slab::ZoneStats> {
     HEAP.zone_stats().collect()
 }
 
+/// Contiguous pages of the direct map for a large `layout`, or null if there are none now
+/// ([`Heap::allocate_contiguous`]).
+pub(crate) fn alloc_contiguous(layout: core::alloc::Layout) -> *mut u8 {
+    HEAP.allocate_contiguous(layout)
+}
+
 /// Gives back all the magazines the heap's depots hold: memory is short.
 pub(crate) fn heap_reclaim() {
     super::kmem::trim();

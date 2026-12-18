@@ -941,6 +941,29 @@ impl<S: PageSource, const CPUS: usize> Heap<S, CPUS> {
         }
     }
 
+    /// A block of contiguous pages for a large `layout`, if the source has one now: null if
+    /// not, never waiting or reclaiming, for a caller that has the mapped path to fall back
+    /// on. Freed as any block is, with the same layout.
+    pub fn allocate_contiguous(&self, layout: Layout) -> *mut u8 {
+        if self.class_of(layout).is_some() {
+            return ptr::null_mut();
+        }
+        let Some(order) = Order::for_bytes(layout.size().max(layout.align()) as u64) else {
+            return ptr::null_mut();
+        };
+        match self.source.alloc_pages(order) {
+            Some(p) => {
+                // Relaxed: a statistic.
+                self.large_pages.fetch_add(order.pages(), Ordering::Relaxed);
+                if let Some(n) = self.large_orders.get(usize::from(order.get())) {
+                    n.fetch_add(1, Ordering::Relaxed);
+                }
+                p.as_ptr()
+            }
+            None => ptr::null_mut(),
+        }
+    }
+
     /// # Safety
     ///
     /// `p` came from `alloc_large(layout)`.

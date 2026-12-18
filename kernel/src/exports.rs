@@ -94,6 +94,7 @@ pub(crate) fn keep() {
         abyss_module_alloc,
         abyss_module_dealloc,
         abyss_alloc_wait,
+        abyss_alloc_contiguous,
         abyss_page_counts,
         abyss_free_target,
         abyss_lowmem_register,
@@ -573,6 +574,16 @@ unsafe fn abyss_alloc_wait(s: &sched::Sleepable, layout: core::alloc::Layout) ->
         }
         crate::mm::pageout::wait_for_memory(s);
     }
+}
+
+/// Contiguous pages of the direct map for a large block, or null if there are none now: no
+/// wait, no reclaim. A caller that cannot get them allocates as usual.
+///
+/// # Safety
+/// As `alloc::alloc::alloc`.
+#[unsafe(no_mangle)]
+unsafe fn abyss_alloc_contiguous(layout: core::alloc::Layout) -> *mut u8 {
+    crate::mm::alloc_contiguous(layout)
 }
 
 /// The pages that are free, and all the pages of memory.

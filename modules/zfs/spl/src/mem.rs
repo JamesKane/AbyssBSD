@@ -22,6 +22,7 @@ use sync::SpinLock;
 // are of one build.
 unsafe extern "Rust" {
     fn abyss_alloc_wait(s: &Sleepable, layout: Layout) -> *mut u8;
+    fn abyss_alloc_contiguous(layout: Layout) -> *mut u8;
     safe fn abyss_page_counts() -> (u64, u64);
 }
 
@@ -65,6 +66,12 @@ pub unsafe fn release(p: *mut u8, size: usize) {
     // SAFETY: the caller's contract.
     unsafe { give(p, size, 0) };
 }
+
+/// Buffers of a power of two from this size are taken from the direct map when it has a block
+/// (FreeBSD's `uma` large zones serve these from it): the heap's other way, single pages
+/// mapped in a row, costs a translation per page to map, to unmap (with a shootdown on every
+/// processor) and to touch.
+const DIRECT_MIN: usize = 16 << 10;
 
 /// The layout of `size` bytes, which a free works out again: page aligned when it is whole
 /// pages, as the slab allocators OpenZFS is written for give.
@@ -215,7 +222,11 @@ fn drain() {
 /// Allocates `size` bytes as `flags` say: null only for `KM_NOSLEEP`.
 pub(crate) fn take(size: usize, align: usize, flags: c_int) -> *mut u8 {
     let (layout, header) = whole(layout(size, align));
-    let kept = pool_take(layout);
+    let mut kept = pool_take(layout);
+    if kept.is_null() && layout.size() >= DIRECT_MIN && layout.size().is_power_of_two() {
+        // SAFETY: the layout's size is not zero; the kernel gives null if it has no such block.
+        kept = unsafe { abyss_alloc_contiguous(layout) };
+    }
     let p = if !kept.is_null() {
         kept
     } else if flags & KM_NOSLEEP != 0 {

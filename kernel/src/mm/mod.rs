@@ -41,7 +41,9 @@ use crate::arch;
 
 #[cfg(feature = "ktest")]
 pub(crate) use heap::NO_ALLOC;
-pub(crate) use heap::{heap_reclaim, heap_stats, heap_trim, start_heap_trim, zone_stats};
+pub(crate) use heap::{
+    alloc_contiguous, heap_reclaim, heap_stats, heap_trim, start_heap_trim, zone_stats,
+};
 
 type Format = arch::mmu::Format;
 
