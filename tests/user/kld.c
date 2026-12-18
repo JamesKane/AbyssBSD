@@ -4243,6 +4243,19 @@ zfs_snapshots(void)
 	CHECK(mkdir("/tmp/zmnt/.zfs/snapshot/s1/new", 0755) != 0 && errno == EROFS, "a mkdir: %s",
 	    strerror(errno));
 	CHECK(unlink("/tmp/zmnt/.zfs/snapshot/s1/sn/f") != 0, "an unlink");
+	/* What pjdfstest asks of a read-only file system, on a snapshot: each changes nothing, EROFS. */
+#define SNAPRO(call, what) CHECK((call) != 0 && errno == EROFS, what ": %s", strerror(errno))
+	SNAPRO(chmod("/tmp/zmnt/.zfs/snapshot/s1/sn/f", 0600), "chmod");
+	SNAPRO(chown("/tmp/zmnt/.zfs/snapshot/s1/sn/f", 1, 1), "chown");
+	SNAPRO(truncate("/tmp/zmnt/.zfs/snapshot/s1/sn/f", 0), "truncate");
+	SNAPRO(rename("/tmp/zmnt/.zfs/snapshot/s1/sn/f", "/tmp/zmnt/.zfs/snapshot/s1/sn/h"), "rename");
+	SNAPRO(symlink("f", "/tmp/zmnt/.zfs/snapshot/s1/sn/l"), "symlink");
+	SNAPRO(link("/tmp/zmnt/.zfs/snapshot/s1/sn/f", "/tmp/zmnt/.zfs/snapshot/s1/sn/l"), "link");
+	SNAPRO(mkfifo("/tmp/zmnt/.zfs/snapshot/s1/sn/q", 0600), "mkfifo");
+	SNAPRO(rmdir("/tmp/zmnt/.zfs/snapshot/s1/sn"), "rmdir");
+	SNAPRO(utimes("/tmp/zmnt/.zfs/snapshot/s1/sn/f", NULL), "utimes");
+	SNAPRO(chflags("/tmp/zmnt/.zfs/snapshot/s1/sn/f", UF_NODUMP), "chflags");
+#undef SNAPRO
 	CHECK(stat("/tmp/zmnt/.zfs/snapshot", &st) == 0 &&
 	    (int)st.st_nlink == dir_count("/tmp/zmnt/.zfs/snapshot"), "nlink with one snapshot");
 
@@ -4270,6 +4283,14 @@ zfs_snapshots(void)
 	CHECK(mounts_from("abz2pop@s1") == 0, "unmounted");
 	CHECK(strcmp(text_of("/tmp/zmnt/.zfs/snapshot/s1/sn/f"), "one") == 0, "mounted again");
 	CHECK(mounts_from("abz2pop@s1") == 1, "mounted again once");
+
+	/* A forced unmount takes a snapshot that has a file open; the file's reads then fail. */
+	fd = open("/tmp/zmnt/.zfs/snapshot/s1/sn/f", O_RDONLY);
+	CHECK(fd >= 0, "open before the forced unmount");
+	CHECK(shell("/rescue/umount -f /tmp/zmnt/.zfs/snapshot/s1") == 0, "forced umount with a file open");
+	CHECK(mounts_from("abz2pop@s1") == 0, "forced: unmounted");
+	close(fd);
+	CHECK(strcmp(text_of("/tmp/zmnt/.zfs/snapshot/s1/sn/f"), "one") == 0, "mounted again after force");
 
 	/* A mounted snapshot renamed is unmounted, and the new name mounts. */
 	ZFS("rename", "abz2pop@s1", "abz2pop@s1b", NULL, NULL, NULL);
