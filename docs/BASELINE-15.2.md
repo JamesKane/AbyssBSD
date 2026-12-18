@@ -142,7 +142,7 @@ Sizes are relative: S, M, L.
 | **B3** The switch. **Done 2026-12-17** | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); a shared memory object's `st_blocks` in 512-byte units; 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
 | **B4** New recordings. **Done 2026-12-17** | kyua's baseline on stock 15.2, the differential runs, `tests/corpus/freebsd`, and the triage of `known-failures.txt` (169 lines) again | M | B3 |
 | **B5** OpenZFS 2.4.4 | §4 | M | Z2 step 10; not B3 |
-| **B6** What 15.2 added | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `security.bsd.unprivileged_kenv_read`, `kern.ipc.tls.rx_enable` | M | B3 |
+| **B6** What 15.2 added. **Done 2026-12-17** | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `security.bsd.unprivileged_kenv_read`, `kern.ipc.tls.rx_enable` | M | B3 |
 | **B7** Performance | Stock 15.2 on every machine, all ratios measured again | L | B3; a milestone exit |
 
 Candidates for later, not part of this: `ntsync(4)`, which Wine and Proton use
@@ -258,6 +258,35 @@ jail's loopback index until its connections leave `TIME_WAIT`.
 
 Comments that record what 15.1 was seen to do stay as they are: they say when a fact was checked.
 Old results under `tests/perf` stay too.
+
+### B6, 2026-12-17
+
+What 15.2 added is in, as its source has it; `tests/user/pdopen.c` covers each piece and passes on
+stock 15.2 and on AbyssBSD (both architectures), and `sys/kern/procdesc` passes, its 16 new cases
+included.
+
+- **`pdopenpid`:** a process may have several descriptors. Closing one not made with `PD_DAEMON`
+  kills it even while another stays open; only the last close reparents or reaps, and only it
+  wakes the pollers. A descriptor that could not be handed out (no room) leaves the process be.
+- **The right to debug:** a process descriptor holds `CAP_PTRACE` only with `PD_PTRACE_CAP`,
+  from `pdfork` too.
+- **`pddupfd`:** another process's file, for whoever may debug it, closed on exec. A kqueue is
+  not passable: `pddupfd` and `SCM_RIGHTS` refuse it.
+- **`pdptrace`:** debugging in capability mode, through a descriptor with the right.
+- **`ptrace`:** `PT_SET_SC_RET` (answer a call at its entry without making it),
+  `PT_GET_CHILDREN`, `PT_GET_ABI_NAME`.
+- **`RENAME_EXCHANGE`:** the swap is tmpfs's; UFS and the others answer `EOPNOTSUPP`, as
+  FreeBSD's do.
+- **`security.bsd.unprivileged_kenv_read`:** off, reading the kernel environment needs privilege,
+  which a jail does not grant. `kern.ipc.tls.rx_enable` came with B4's settings.
+- **Not on the list, found in 15.2's changes:** `stat` and `fstat` mark a file system's root
+  with `SFBSD_MNTPOINT`.
+- **Fixed on the way:** `pdkill` refused signal 0, which FreeBSD has always allowed.
+
+15.2's `kern_renameat` also answers `EBUSY` when a lookup's parent is not a directory, which its
+comment says a `nullfs` mount over a regular file can cause. AbyssBSD answers `EBUSY` to a rename
+whose source or target has anything mounted on it, files included (`sys/vfs/src/ops.rs`). No path
+that reaches 15.2's check by another route was found, and 15.2 has no test for it.
 
 ### Performance (B7)
 

@@ -159,22 +159,6 @@ sys/posixshm/posixshm_test:largepage_pipe            # no superpage objects (com
 sys/vm/mlock_test:mlock__superpage_fault          # timing: skips when no 2 MiB block is free for the first promotion, which depends on what ran before; passed in two of four runs
 lib/libnv/nvlist_send_recv_test:nvlist_send_recv__send_many_fds__dgram # timing: the test drops datagrams when its reader falls behind (it ignores nvlist_send's ENOBUFS); stock 15.1 failed it in 16 of 300 runs
 # B4: the move to the 15.2 baseline (2026-12-17)
-sys/kern/procdesc:pddupfd_basic                         # pddupfd: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_basic                       # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_capmode                     # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_child                       # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_cloexec                     # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_close_one_of_two            # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_einval                      # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_emfile                      # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_esrch                       # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_exiting                     # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_fork_then_open              # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_no_wakeup                   # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_open_twice                  # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_pdfork_then_open            # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_pdwait_only_one             # pdopenpid: new in 15.2, B6
-sys/kern/procdesc:pdopenpid_self                        # pdopenpid: new in 15.2, B6
 sys/kern/resolve_beneath_test:getfhat_beneath           # getfhat: file handle calls are not implemented
 libexec/rc/svcj_test:audit_user                         # setaudit: no security event auditing (compat-deviations)
 sys/net/wg/if_wg_nojail:wg_bad_decrypt                  # wg(4), a P7 non-goal
