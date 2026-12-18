@@ -1,0 +1,167 @@
+$ sh -c ls -a m/.zfs; ls m/.zfs/snapshot
+. .. snapshot
+one two
+(exit 0)
+$ sh -c cat m/.zfs/snapshot/one/f m/.zfs/snapshot/two/f m/.zfs/snapshot/one/d/g
+one
+two
+inner
+(exit 0)
+$ sh -c mount -p | grep "diffy/s@" | wc -l | tr -d " "
+2
+(exit 0)
+$ sh -c echo x > m/.zfs/snapshot/one/f 2>&1
+sh: cannot create m/.zfs/snapshot/one/f: Read-only file system
+(exit 2)
+$ sh -c rm -f m/.zfs/snapshot/one/f 2>&1 < /dev/null
+rm: m/.zfs/snapshot/one/f: Read-only file system
+(exit 1)
+$ sh -c ls -ld m/.zfs/snapshot/one | cut -c1-10
+drwxr-xr-x
+(exit 0)
+$ sh -c ls -a m | tr "\n" " "; echo
+. .. .zfs d f
+(exit 0)
+$ sh -c ls -a m | tr "\n" " "; echo
+. .. d f
+(exit 0)
+$ zfs destroy diffy/s@one
+(exit 0)
+$ sh -c mount -p | grep "diffy/s@" | wc -l | tr -d " "
+1
+(exit 0)
+$ sh -c ls m/.zfs/snapshot
+renamed
+(exit 0)
+$ sh -c cat m/.zfs/snapshot/renamed/f
+two
+(exit 0)
+$ zfs list -H -o name -t snapshot -r diffy/s
+diffy/s@renamed
+(exit 0)
+$ zfs get -H -o name,property,value origin diffy/c
+diffy/c origin diffy/s@renamed
+(exit 0)
+$ zfs destroy diffy/s@renamed
+cannot destroy 'diffy/s@renamed': snapshot has dependent clones
+use '-R' to destroy the following datasets:
+diffy/c
+(exit 1)
+$ zfs get -H -o name,property,value origin diffy/c diffy/s
+diffy/c origin -
+diffy/s origin diffy/c@renamed
+(exit 0)
+$ sh -c ls n; cat n/f
+d f own
+two
+(exit 0)
+$ sh -c cat n/f n/d/g
+three
+inner
+(exit 0)
+$ zfs list -H -o name -t snapshot -r diffy/r1
+diffy/r1@three
+diffy/r1@four
+(exit 0)
+$ sh -c cat n/f
+four
+(exit 0)
+$ sh -c zfs send -i @three diffy/s@four | zfs receive diffy/r1 2>&1 | tail -1
+(exit 0)
+$ zfs allow diffy/dg
+---- Permissions on diffy/dg -----------------------------------------
+Local+Descendent permissions:
+user nobody create,mount,snapshot
+(exit 0)
+$ su -m nobody -c zfs create diffy/dg/mine
+(exit 0)
+$ su -m nobody -c zfs snapshot diffy/dg/mine@a
+(exit 0)
+$ su -m nobody -c zfs create diffy/outside 2>&1
+cannot create 'diffy/outside': permission denied
+(exit 1)
+$ su -m nobody -c zfs destroy diffy/dg/mine@a 2>&1
+cannot destroy snapshots: permission denied
+(exit 1)
+$ su -m nobody -c zfs create diffy/dg/more 2>&1
+cannot create 'diffy/dg/more': permission denied
+(exit 1)
+$ zfs jail zj diffy/j/in
+(exit 0)
+$ jexec zj zfs list -H -o name,jailed -r diffy/j/in
+diffy/j/in on
+(exit 0)
+$ jexec zj zfs create diffy/j/in/made
+(exit 0)
+$ jexec zj zfs create diffy/j/outside
+cannot create 'diffy/j/outside': permission denied
+(exit 1)
+$ jexec zj zfs snapshot diffy/j/in/made@s
+(exit 0)
+$ zfs list -H -o name -r diffy/j
+diffy/j
+diffy/j/in
+diffy/j/in/made
+(exit 0)
+$ zfs unjail zj diffy/j/in
+(exit 0)
+$ sh -c ls /dev/zvol/diffy | tr "\n" " "; echo
+v1 vd
+(exit 0)
+$ diskinfo /dev/zvol/diffy/v1
+/dev/zvol/diffy/v1 512 16777216 32768 16384 0
+(exit 0)
+$ sh -c dd if=/dev/zvol/diffy/v1 bs=64k count=16 2> /dev/null | sha256 -q
+<addr>
+(exit 0)
+$ sh -c fsck_ffs -n /dev/zvol/diffy/v1 > /dev/null; echo $?
+0
+(exit 0)
+$ diskinfo /dev/zvol/diffy/v1
+/dev/zvol/diffy/v1 512 25165824 49152 16384 0
+(exit 0)
+$ sh -c ls /dev/zvol/diffy | tr "\n" " "; echo
+v1 v1@s vd
+(exit 0)
+$ diskinfo /dev/zvol/diffy/v1@s
+/dev/zvol/diffy/v1@s 512 16777216 32768 16384 0
+(exit 0)
+$ cat m/f
+on-a-volume
+(exit 0)
+$ zfs destroy diffy/v1
+cannot destroy 'diffy/v1': volume has children
+use '-r' to destroy the following datasets:
+diffy/v1@s
+(exit 1)
+$ sh -c exec 3< /dev/zvol/diffy/vd; zfs destroy diffy/vd 2>&1; exec 3<&-
+cannot destroy 'diffy/vd': dataset is busy
+(exit 0)
+$ zfs get -H -o name,property,value encryption,keyformat,keystatus diffy/e
+diffy/e encryption aes-256-gcm
+diffy/e keyformat raw
+diffy/e keystatus available
+(exit 0)
+$ zfs get -H -o name,property,value keystatus diffy/e
+diffy/e keystatus unavailable
+(exit 0)
+$ sh -c mount -t zfs diffy/e m 2>&1
+mount: diffy/e: Permission denied
+(exit 1)
+$ sh -c zfs load-key -L file://$PWD/wrong diffy/e 2>&1
+Key load error: Incorrect key provided for 'diffy/e'.
+(exit 255)
+$ zfs load-key diffy/e
+(exit 0)
+$ cat m/f
+secret
+(exit 0)
+$ zfs get -H -o name,property,value keystatus,encryptionroot diffy/eraw
+diffy/eraw keystatus unavailable
+diffy/eraw encryptionroot diffy/eraw
+(exit 0)
+$ zfs load-key -L file:///var/tmp/diff.zfs3/key diffy/eraw
+(exit 0)
+$ cat m/f
+secret
+(exit 0)

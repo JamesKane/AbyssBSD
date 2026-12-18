@@ -5610,6 +5610,16 @@ zfs_volumes(void)
 	    heap_count("vm.heap_live"));
 }
 
+/* Whether abyss.test.zfs_keep names `what`. */
+static int
+zfs_keep_is(const char *what)
+{
+	char value[16];
+
+	return (kenv(KENV_GET, "abyss.test.zfs_keep", value, sizeof(value)) > 0 &&
+	    strcmp(value, what) == 0);
+}
+
 /* The pools on disks, with zfs.ko loaded: a scratch tmpfs for their files. */
 static void
 zfs_disks(void)
@@ -5629,9 +5639,12 @@ zfs_disks(void)
 	zfs_freebsd_pool();
 	zfs_freebsd_gzip();
 	zfs_encrypted();
-	zfs_streams();
-	zfs_jails();
-	zfs_volumes();
+	/* The pool kept for FreeBSD to read is on the disk the rest would make theirs on. */
+	if (!zfs_keep_is("enc")) {
+		zfs_streams();
+		zfs_jails();
+		zfs_volumes();
+	}
 	zfs_disk_removed();
 	zfs_disk_boot_code();
 	zfs_disk_holds();
