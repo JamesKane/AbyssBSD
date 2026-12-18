@@ -456,14 +456,15 @@ fn is_under(s: &Sleepable, dir: &Arc<Vnode>, ancestor: &Vnode) -> Result<bool, E
 
 /// Checks a rename's ends against each other; `Ok(false)` when they are
 /// one file under two names, which leaves nothing to do.
-fn ends_differ(from: &Arc<Vnode>, to: Option<&Arc<Vnode>>) -> Result<bool, Errno> {
+/// An exchange takes ends of any kinds.
+fn ends_differ(from: &Arc<Vnode>, to: Option<&Arc<Vnode>>, exchange: bool) -> Result<bool, Errno> {
     if let Some(t) = to {
         if Arc::ptr_eq(t, from) {
             return Ok(false);
         }
         match (from.is_dir(), t.is_dir()) {
-            (true, false) => return Err(Errno::ENOTDIR),
-            (false, true) => return Err(Errno::EISDIR),
+            (true, false) if !exchange => return Err(Errno::ENOTDIR),
+            (false, true) if !exchange => return Err(Errno::EISDIR),
             _ => {}
         }
         if t.mounted().is_some() {
@@ -486,6 +487,10 @@ pub struct RenameHow {
     /// (`NIRES_BENEATH`), so no directory moves (`ENOTCAPABLE`): one could
     /// carry a working directory out of its jail.
     pub beneath: bool,
+    /// The two names swap their files (`AT_RENAME_EXCHANGE`, 15.2): both
+    /// must exist, of any kinds, and nothing is removed. Only some file
+    /// systems can (`EOPNOTSUPP`).
+    pub exchange: bool,
 }
 
 /// Renames `fname` in `fdir` to `tname` in `tdir` (`rename`), with
@@ -500,7 +505,19 @@ pub fn rename(
     cred: &Cred,
     how: RenameHow,
 ) -> Result<(), Errno> {
-    let RenameHow { noreplace, beneath } = how;
+    let RenameHow {
+        noreplace,
+        beneath,
+        exchange,
+    } = how;
+    // Both ends must be there to swap (`kern_renameat`).
+    let both = |to: Option<&Arc<Vnode>>| {
+        if exchange && to.is_none() {
+            Err(Errno::ENOENT)
+        } else {
+            Ok(())
+        }
+    };
     let allowed = |from: &Vnode| {
         if beneath && from.is_dir() {
             Err(Errno::ENOTCAPABLE)
@@ -538,10 +555,11 @@ pub fn rename(
         if noreplace && to.is_some() {
             return Err(Errno::EEXIST);
         }
-        if !ends_differ(&from, to.as_ref())? {
+        if !ends_differ(&from, to.as_ref(), exchange)? {
             return Ok(());
         }
         allowed(&from)?;
+        both(to.as_ref())?;
         rename(s, lf, fname, lt, tname, cred, how)?;
         rename_notes(fdir, tdir, &from, to.as_deref());
         if let Some(t) = to {
@@ -563,10 +581,11 @@ pub fn rename(
         if noreplace && to.is_some() {
             return Err(Errno::EEXIST);
         }
-        if !ends_differ(&from, to.as_ref())? {
+        if !ends_differ(&from, to.as_ref(), exchange)? {
             return Ok(());
         }
         allowed(&from)?;
+        both(to.as_ref())?;
         held[0] = Some((&**fdir, st));
         let mut files = [&*from, to.as_deref().unwrap_or(&from)];
         files.sort_by_key(|v| core::ptr::from_ref(*v).addr());
@@ -587,13 +606,22 @@ pub fn rename(
         if noreplace && to.is_some() {
             return Err(Errno::EEXIST);
         }
-        if !ends_differ(&from, to.as_ref())? {
+        if !ends_differ(&from, to.as_ref(), exchange)? {
             return Ok(());
         }
         allowed(&from)?;
+        both(to.as_ref())?;
         // A directory may not move under itself (the rename lock keeps the
         // tree's shape still meanwhile).
         if from.is_dir() && is_under(s, tdir, &from)? {
+            return Err(Errno::EINVAL);
+        }
+        // Nor, swapped, the other end under where it goes.
+        if exchange
+            && let Some(t) = &to
+            && t.is_dir()
+            && is_under(s, fdir, t)?
+        {
             return Err(Errno::EINVAL);
         }
         // Without a target, `from` stands in for it: locked once.
@@ -633,13 +661,20 @@ pub fn rename(
     if let Some(t) = &to {
         let ta = perm_of(s, guard_of(&mut held, t))?;
         may_unlink(&tda, &ta, cred)?;
-        if t.is_dir() && !empty_dir(s, guard_of(&mut held, t))? {
+        if !exchange && t.is_dir() && !empty_dir(s, guard_of(&mut held, t))? {
             return Err(Errno::ENOTEMPTY);
         }
     }
     // Moving a directory to another parent rewrites its `..`.
     if from.is_dir() && !same_dir {
         access_st(s, &from, guard_of(&mut held, &from), cred, VWRITE)?;
+    }
+    if exchange
+        && let Some(t) = &to
+        && t.is_dir()
+        && !same_dir
+    {
+        access_st(s, t, guard_of(&mut held, t), cred, VWRITE)?;
     }
     // Take the guards apart for the file system.
     let mut fdir_g = None;
@@ -673,18 +708,20 @@ pub fn rename(
         (Some(t), Some(g)) => Some((t.ino(), g.live_mut()?)),
         _ => None,
     };
-    fdir.mount().fs().rename(
-        s,
-        Rename {
-            from_dir: &mut **fd,
-            from_name: fname,
-            from_ino: from.ino(),
-            from: from_ops,
-            to_dir,
-            to_name: tname,
-            to: to_ops,
-        },
-    )?;
+    let r = Rename {
+        from_dir: &mut **fd,
+        from_name: fname,
+        from_ino: from.ino(),
+        from: from_ops,
+        to_dir,
+        to_name: tname,
+        to: to_ops,
+    };
+    if exchange {
+        fdir.mount().fs().exchange(s, r)?;
+    } else {
+        fdir.mount().fs().rename(s, r)?;
+    }
     cache::remove(fdir, fname);
     cache::remove(tdir, tname);
     // The new name is left for a lookup to enter, as FreeBSD does; a
@@ -692,14 +729,27 @@ pub fn rename(
     if from.is_dir() {
         cache::enter_made(tdir, tname, &from);
     }
+    let swapped = to.as_ref().filter(|_| exchange);
+    if let Some(t) = swapped
+        && t.is_dir()
+    {
+        cache::enter_made(fdir, fname, t);
+    }
     drop(held);
     rename_notes(fdir, tdir, &from, to.as_deref());
     // A file now in a watched directory answers to its new name there.
     if !from.is_dir() && crate::inotify::watched(tdir) {
         from.set_named(tdir, tname);
     }
+    if let Some(t) = swapped
+        && !t.is_dir()
+        && crate::inotify::watched(fdir)
+    {
+        t.set_named(fdir, fname);
+    }
     crate::inotify::move_event(s, &from, (fdir, fname), (tdir, tname), to.as_deref());
-    if let Some(t) = to {
+    // A file swapped in stays linked.
+    if let Some(t) = to.filter(|_| !exchange) {
         if t.is_dir() {
             cache::purge(&t);
         }

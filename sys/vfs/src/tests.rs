@@ -813,6 +813,65 @@ fn rename_noreplace_refuses_any_target() {
 }
 
 #[test]
+fn rename_exchange_swaps_two_files_of_any_kinds() {
+    let ns = tmp();
+    let s = s();
+    let a = mk(&ns, b"/a", NewNode::Directory).unwrap();
+    let e = mk(&ns, b"/e", NewNode::Directory).unwrap();
+    let f = mk(&ns, b"/f", NewNode::Regular).unwrap();
+    let g = mk(&ns, b"/e/g", NewNode::Regular).unwrap();
+    let d = mk(&ns, b"/e/d", NewNode::Directory).unwrap();
+    mk(&ns, b"/e/d/x", NewNode::Regular).unwrap();
+    let mvx = |from: &[u8], to: &[u8]| {
+        let (fd, fname) = try_parent(&ns, from)?;
+        let (td, tname) = try_parent(&ns, to)?;
+        ops::rename(
+            &s,
+            &fd,
+            &fname,
+            &td,
+            &tname,
+            &Cred::root(),
+            ops::RenameHow {
+                exchange: true,
+                ..Default::default()
+            },
+        )
+    };
+    let at = |p: &[u8]| lookup(&ns, p, true).unwrap();
+    // Both ends must be there.
+    assert_eq!(mvx(b"/f", b"/none"), Err(Errno::ENOENT));
+    assert_eq!(mvx(b"/none", b"/f"), Err(Errno::ENOENT));
+    // Two files in one directory, then across two.
+    let h = mk(&ns, b"/h", NewNode::Regular).unwrap();
+    mvx(b"/f", b"/h").unwrap();
+    assert!(Arc::ptr_eq(&at(b"/h"), &f) && Arc::ptr_eq(&at(b"/f"), &h));
+    mvx(b"/f", b"/e/g").unwrap();
+    assert!(Arc::ptr_eq(&at(b"/e/g"), &h) && Arc::ptr_eq(&at(b"/f"), &g));
+    // A file and a directory, which is not empty: kinds need not match,
+    // nothing is removed, and the directory's `..` and links follow.
+    let links = |v: &Arc<Vnode>| v.stat(&s).unwrap().st_nlink;
+    let (root_links, e_links) = (links(&at(b"/")), links(&e));
+    mvx(b"/f", b"/e/d").unwrap();
+    assert!(Arc::ptr_eq(&at(b"/f"), &d) && Arc::ptr_eq(&at(b"/e/d"), &g));
+    assert!(Arc::ptr_eq(&at(b"/f/.."), &at(b"/")));
+    assert!(!at(b"/f/x").is_dir());
+    assert_eq!(links(&at(b"/")), root_links + 1);
+    assert_eq!(links(&e), e_links - 1);
+    assert!(!g.is_doomed(&s) && !d.is_doomed(&s));
+    // A directory may not go under itself, whichever end it is.
+    mk(&ns, b"/a/in", NewNode::Directory).unwrap();
+    assert_eq!(mvx(b"/a/in", b"/a"), Err(Errno::EINVAL));
+    assert_eq!(mvx(b"/a", b"/a/in"), Err(Errno::EINVAL));
+    // Not with `AT_RENAME_NOREPLACE`'s meaning: a second name of one file
+    // leaves nothing to do.
+    let (dir, _) = parent(&ns, b"/k");
+    ops::link(&s, &g, &dir, b"k", &Cred::root()).unwrap();
+    mvx(b"/e/d", b"/k").unwrap();
+    drop(a);
+}
+
+#[test]
 fn the_lockless_walk_crosses_mounts_and_lets_them_go() {
     let ns = tmp();
     let s = s();

@@ -1657,6 +1657,11 @@ pub static LAYOUTS: &[StructLayout] = &[
         pc_flags => "pc_flags",
         pc_limit => "pc_limit",
     }),
+    layout!(crate::ptrace::PtraceChild, "struct ptrace_child", ["sys/types.h", "sys/ptrace.h"], All, {
+        pid => "pid",
+        flags => "flags",
+        rsrv => "rsrv",
+    }),
     layout!(crate::ptrace::PtraceScRemote, "struct ptrace_sc_remote", ["sys/types.h", "sys/ptrace.h"], All, {
         pscr_ret => "pscr_ret",
         pscr_syscall => "pscr_syscall",

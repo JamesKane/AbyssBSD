@@ -1231,6 +1231,12 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         );
         knob(
             t,
+            "unprivileged_kenv_read",
+            "Unprivileged processes can read the kernel environment",
+            &kn::UNPRIVILEGED_KENV_READ,
+        );
+        knob(
+            t,
             "unprivileged_read_msgbuf",
             "Unprivileged processes may read the kernel message buffer",
             &kn::UNPRIVILEGED_READ_MSGBUF,

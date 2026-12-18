@@ -318,19 +318,35 @@ pub(crate) fn entry(frame: &mut TrapFrame) {
     if ktraced && crate::ktrace::point(abi::ktrace::KTR_SYSCALL) {
         crate::ktrace::syscall(&s, code, &call.args[..call.narg]);
     }
-    // A debugger sees the call first, and may change it (`syscallenter`).
-    if debugged
-        && fetched.is_ok()
-        && crate::ptrace::syscall_enter(&s, code, &call.args[..call.narg])
-    {
-        call = decode_again(frame, &mut fetched);
-        if ktraced && crate::ktrace::point(abi::ktrace::KTR_SYSCALL) {
-            crate::ktrace::syscall(&s, code, &call.args[..call.narg]);
+    // A debugger sees the call first, and may change it, or answer it
+    // in its place (`syscallenter`).
+    let mut answered = None;
+    if debugged && fetched.is_ok() {
+        match crate::ptrace::syscall_enter(&s, code, &call.args[..call.narg]) {
+            crate::ptrace::Entered::Run => {}
+            crate::ptrace::Entered::Reread => {
+                call = decode_again(frame, &mut fetched);
+                if ktraced && crate::ktrace::point(abi::ktrace::KTR_SYSCALL) {
+                    crate::ktrace::syscall(&s, code, &call.args[..call.narg]);
+                }
+            }
+            crate::ptrace::Entered::Results(error, retval) => answered = Some((error, retval)),
         }
     }
     // `None`: the handler set the frame itself (`execve`), which returns
     // as `EJUSTRETURN`.
-    let r = fetched.and_then(|()| run(&s, frame, &call));
+    let r = match answered {
+        Some((0, retval)) => Ok(Some(retval[0])),
+        Some((error, _)) => match Errno::from_raw(error) {
+            Some(e) => Err(e),
+            None => {
+                // A number with no name here goes back as it is.
+                encode_error_number(frame, error);
+                Err(Errno::EJUSTRETURN)
+            }
+        },
+        None => fetched.and_then(|()| run(&s, frame, &call)),
+    };
     let ret = match r {
         Ok(Some(v)) => {
             encode(frame, Ok(v));
@@ -343,8 +359,13 @@ pub(crate) fn entry(frame: &mut TrapFrame) {
             Err(e)
         }
     };
+    // The debugger's second value too (`td_retval[1]`).
+    if let Some((0, retval)) = answered {
+        set_second_result(frame, retval[1]);
+    }
     let (error, retval) = match ret {
         Ok(v) => (0, v),
+        Err(Errno::EJUSTRETURN) if let Some((e, _)) = answered => (e, 0),
         Err(e) => (e.get(), 0),
     };
     if ktraced && crate::ktrace::point(abi::ktrace::KTR_SYSRET) {
@@ -357,7 +378,10 @@ pub(crate) fn entry(frame: &mut TrapFrame) {
     }
     // The debugger sees the call return (`syscallret`): a process traced
     // now, or one whose call made the tracing (`PT_TRACE_ME`).
-    if debugged || (code == Sysno::Ptrace as u32 && crate::ptrace::current_traced()) {
+    if debugged
+        || ((code == Sysno::Ptrace as u32 || code == Sysno::Pdptrace as u32)
+            && crate::ptrace::current_traced())
+    {
         crate::ptrace::syscall_exit(&s, error, [retval, second_result(frame)]);
         // A traced `vfork` parent waits for its child here, after its
         // debugger has seen the fork (`ast_vfork`).
@@ -365,6 +389,32 @@ pub(crate) fn entry(frame: &mut TrapFrame) {
         crate::ptrace::vfork_done(&s);
     }
     hal::irq::mask();
+}
+
+/// Sets the second result register (`td_retval[1]`).
+fn set_second_result(f: &mut TrapFrame, v: u64) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        f.rdx = v;
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        f.x[1] = v;
+    }
+}
+
+/// Returns error number `n` as it is, named or not (`cpu_set_syscall_retval`).
+fn encode_error_number(f: &mut TrapFrame, n: i32) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        f.rax = u64::from(n.cast_unsigned());
+        f.rflags |= 1;
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        f.x[0] = u64::from(n.cast_unsigned());
+        f.spsr |= 1 << 29;
+    }
 }
 
 /// The second result register as the call left it (`td_retval[1]`).
@@ -407,6 +457,8 @@ fn run(s: &Sleepable, frame: &mut TrapFrame, call: &Call) -> Result<Option<u64>,
         Sysno::Pdrfork => proc::pdrfork(s, frame, a0, a1, a2),
         Sysno::Pdgetpid => proc::pdgetpid(s, a0, a1),
         Sysno::Pdkill => proc::pdkill(s, a0, a1),
+        Sysno::Pdopenpid => proc::pdopenpid(s, a0, a1),
+        Sysno::Pddupfd => proc::pddupfd(s, a0, a1, a2),
         Sysno::Getrusage => proc::getrusage(s, a0, a1),
         Sysno::Wait4 => proc::wait4(s, a0, a1, a2, a3),
         Sysno::Wait6 => proc::wait6(s, a0, a1, a2, a3, a4, a5),
@@ -616,6 +668,7 @@ fn run(s: &Sleepable, frame: &mut TrapFrame, call: &Call) -> Result<Option<u64>,
         Sysno::Utrace => misc::utrace(s, a0, a1),
         Sysno::Ktrace => crate::ktrace::ktrace(s, a0, a1, a2, a3),
         Sysno::Ptrace => crate::ptrace::ptrace(s, a0, a1, a2, a3),
+        Sysno::Pdptrace => crate::ptrace::pdptrace(s, a0, a1, a2, a3, a4),
         Sysno::Kldload => kld::kldload(s, a0),
         Sysno::Kldunload => kld::kldunload(s, a0, 0),
         Sysno::Kldunloadf => kld::kldunload(s, a0, a1),

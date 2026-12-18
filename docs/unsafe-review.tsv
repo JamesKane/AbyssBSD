@@ -113,7 +113,7 @@ kernel/src/pciio.rs	4331377bce5eef05	2	46646038+	review agents (Claude Fable 5.2
 kernel/src/power.rs	401ac90121af1d09	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/proc.rs	043bdc3fce83d7f6	12	9b8e6f4f+	fourth and fifth review agents (Claude Fable 5.2); the fifth's fixes by the lead, tested
 kernel/src/prof.rs	c41594b2c758649b	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/ptrace.rs	b60292a5ad039d67	29	d29594a5	self-review by Claude Sonnet 5.5 (solo, not independent); see UNSAFE-REVIEW.md
+kernel/src/ptrace.rs	164dfa86cf2a44d3	30	d79e46dc	self-review by Claude Opus 5.5 (solo, not independent)
 kernel/src/qemu.rs	7e1c38969d804948	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/shared_page.rs	7015fc5501c8b3f7	8	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/signal/aarch64.rs	aa2d856e8d786ec4	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

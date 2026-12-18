@@ -123,6 +123,9 @@ pub mod knobs {
     pub static ALLOW_PTRACE: AtomicBool = AtomicBool::new(true);
     /// `security.bsd.allow_ptrace_in_cap_mode` (15.2).
     pub static ALLOW_PTRACE_IN_CAP_MODE: AtomicBool = AtomicBool::new(true);
+    /// `security.bsd.unprivileged_kenv_read` (15.2): anyone may read the
+    /// kernel environment.
+    pub static UNPRIVILEGED_KENV_READ: AtomicBool = AtomicBool::new(true);
 }
 
 /// A login class name (`cr_loginclass`); `None` is `default`.

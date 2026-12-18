@@ -46,6 +46,13 @@ pub const PT_VM_ENTRY: i32 = 41;
 pub const PT_GETREGSET: i32 = 42;
 pub const PT_SETREGSET: i32 = 43;
 pub const PT_SC_REMOTE: i32 = 44;
+/// Sets the results of the call it stopped at the entry of, which then
+/// does not run (15.2).
+pub const PT_SET_SC_RET: i32 = 45;
+/// Lists a process's children (15.2).
+pub const PT_GET_CHILDREN: i32 = 46;
+/// The name of the process's system call interface (15.2).
+pub const PT_GET_ABI_NAME: i32 = 47;
 pub const PT_FIRSTMACH: i32 = 64;
 /// The kernel's own requests, refused from user mode
 /// (`PTINTERNAL_FIRST`..`PTINTERNAL_LAST`).
@@ -150,6 +157,21 @@ pub struct PtraceScRet {
     pub sr_retval: [u64; 2],
     pub sr_error: i32,
     pub _pad: u32,
+}
+
+/// `PT_GET_CHILDREN`'s flags of a child.
+pub const PTCHLD_TRACED: i32 = 0x1;
+pub const PTCHLD_TRACED_BY_ME: i32 = 0x2;
+pub const PTCHLD_EXITED: i32 = 0x4;
+pub const PTCHLD_ORPHAN: i32 = 0x8;
+
+/// `struct ptrace_child` (15.2).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PtraceChild {
+    pub pid: i32,
+    pub flags: i32,
+    pub rsrv: [u64; 3],
 }
 
 /// `struct ptrace_vm_entry`.
@@ -407,6 +429,13 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("PT_GETREGSET", PT_GETREGSET as i64),
     c("PT_SETREGSET", PT_SETREGSET as i64),
     c("PT_SC_REMOTE", PT_SC_REMOTE as i64),
+    c("PT_SET_SC_RET", PT_SET_SC_RET as i64),
+    c("PT_GET_CHILDREN", PT_GET_CHILDREN as i64),
+    c("PT_GET_ABI_NAME", PT_GET_ABI_NAME as i64),
+    c("PTCHLD_TRACED", PTCHLD_TRACED as i64),
+    c("PTCHLD_TRACED_BY_ME", PTCHLD_TRACED_BY_ME as i64),
+    c("PTCHLD_EXITED", PTCHLD_EXITED as i64),
+    c("PTCHLD_ORPHAN", PTCHLD_ORPHAN as i64),
     c("PT_FIRSTMACH", PT_FIRSTMACH as i64),
     c("PTRACE_EXEC", PTRACE_EXEC as i64),
     c("PTRACE_SCE", PTRACE_SCE as i64),

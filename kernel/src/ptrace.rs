@@ -46,6 +46,8 @@ unsafe impl Plain for PtraceIoDesc {}
 unsafe impl Plain for PtraceLwpinfo {}
 // SAFETY: as above.
 unsafe impl Plain for PtraceScRet {}
+// SAFETY: integers only, no padding.
+unsafe impl Plain for PtraceChild {}
 // SAFETY: as above.
 unsafe impl Plain for PtraceVmEntry {}
 // SAFETY: as above.
@@ -109,6 +111,9 @@ pub(crate) mod tdb {
     pub(crate) const COREDUMPREQ: u32 = 0x0001_0000;
     /// The debugger asked it to make a system call.
     pub(crate) const SCREMOTEREQ: u32 = 0x0002_0000;
+    /// The debugger set the results of the call it entered, which is not
+    /// made (`PT_SET_SC_RET`).
+    pub(crate) const SET_SC_RET: u32 = 0x0004_0000;
     /// Serving a debugger's request: it takes no signal and starts no
     /// stop until that is done.
     pub(crate) const INREMOTEREQ: u32 = 0x0008_0000;
@@ -430,22 +435,39 @@ pub(crate) fn signal_sent(p: &Process, sig: u32, stop_prop: bool) -> bool {
     false
 }
 
+/// What a traced call does after its entry stop.
+pub(crate) enum Entered {
+    /// It is made as it was.
+    Run,
+    /// The debugger wrote the registers: it is read again.
+    Reread,
+    /// The debugger set its results (`PT_SET_SC_RET`): it is not made,
+    /// and returns these, an error number or two values.
+    Results(i32, [u64; 2]),
+}
+
 /// System call entry in a traced process (`syscallenter`): the call's
 /// arguments are kept for the debugger, and it stops there if asked
-/// (`PTRACE_SCE`). Returns whether the debugger wrote the registers, so
-/// that the call must be read again.
-pub(crate) fn syscall_enter(s: &Sleepable, code: u32, args: &[u64]) -> bool {
+/// (`PTRACE_SCE`).
+pub(crate) fn syscall_enter(s: &Sleepable, code: u32, args: &[u64]) -> Entered {
     let Some(t) = UserThread::current() else {
-        return false;
+        return Entered::Run;
     };
     let p = t.process();
-    t.dbg.clear(tdb::USERWR);
+    t.dbg.clear(tdb::USERWR | tdb::SET_SC_RET);
     t.dbg.set(tdb::SCE);
     t.dbg.set_call(code, args);
     if p.trace.lock().events & PTRACE_SCE != 0 {
         stop(s, &t, SIGTRAP);
     }
-    t.dbg.has(tdb::USERWR)
+    if t.dbg.has(tdb::SET_SC_RET) {
+        let st = t.dbg.state.lock();
+        Entered::Results(st.error, st.retval)
+    } else if t.dbg.has(tdb::USERWR) {
+        Entered::Reread
+    } else {
+        Entered::Run
+    }
 }
 
 /// System call exit in a traced process (`syscallret`): after `exec` or
@@ -456,7 +478,7 @@ pub(crate) fn syscall_exit(s: &Sleepable, error: i32, retval: [u64; 2]) {
         return;
     };
     let p = t.process();
-    t.dbg.clear(tdb::SCE | tdb::BOUNDARY);
+    t.dbg.clear(tdb::SCE | tdb::BOUNDARY | tdb::SET_SC_RET);
     t.dbg.set_result(error, retval);
     if p.is_traced() {
         t.dbg.set(tdb::SCX);
@@ -652,12 +674,21 @@ fn target(pid: i32) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Errno> {
     }
 }
 
+/// Whom a request is about: a pid or a thread's id (`ptrace`), or a
+/// process descriptor and, unless -1, a thread in that process
+/// (`pdptrace`).
+#[derive(Clone, Copy)]
+enum Whom {
+    Id(i32),
+    Desc { fd: i32, lwpid: i32 },
+}
+
 /// Whether `ptrace(req, pid)` may be asked at all (`ptrace_check_allowed`):
 /// not if `security.bsd.allow_ptrace` is off, and in capability mode, since
-/// 15.2, only about the process itself: `PT_TRACE_ME`, and `PT_CLEARSTEP`
-/// on its own thread. (15.2's `PT_GET_CHILDREN` of itself is let through
-/// too; it comes with the request.)
-fn allowed(req: i32, pid: i32) -> Result<(), Errno> {
+/// 15.2, only through a process descriptor or about the process itself:
+/// `PT_TRACE_ME`, `PT_GET_CHILDREN` of itself, and `PT_CLEARSTEP` on its
+/// own thread.
+fn allowed(req: i32, whom: Whom) -> Result<(), Errno> {
     use security::knobs::{ALLOW_PTRACE, ALLOW_PTRACE_IN_CAP_MODE};
     if !ALLOW_PTRACE.load(Ordering::Relaxed) {
         return Err(Errno::ENOSYS);
@@ -668,11 +699,65 @@ fn allowed(req: i32, pid: i32) -> Result<(), Errno> {
     if !ALLOW_PTRACE_IN_CAP_MODE.load(Ordering::Relaxed) {
         return Err(Errno::ECAPMODE);
     }
+    let Whom::Id(pid) = whom else {
+        return Ok(());
+    };
     match req {
         PT_TRACE_ME => Ok(()),
+        PT_GET_CHILDREN if Process::current().is_some_and(|me| me.pid() == pid) => Ok(()),
         PT_CLEARSTEP if UserThread::with_current(UserThread::tid) == Some(pid) => Ok(()),
         _ => Err(Errno::ECAPMODE),
     }
+}
+
+/// The process descriptor `fd` names, which must hold `CAP_PTRACE`, and
+/// its thread `lwpid` unless that is -1 (`fget_procdesc`).
+fn described(
+    s: &Sleepable,
+    me: &Process,
+    fd: i32,
+    lwpid: i32,
+) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Errno> {
+    let f = me
+        .files
+        .lock(s)
+        .get_checked(fd, &crate::capsicum::rights::PTRACE)?;
+    let p = match f.kind() {
+        crate::fs::file::FileKind::Process(pd) => Arc::clone(pd.process()),
+        _ => return Err(Errno::EINVAL),
+    };
+    // Reaped: the descriptor names no process now.
+    if p.reaped.load(Ordering::Acquire) {
+        return Err(Errno::ESRCH);
+    }
+    if lwpid == -1 {
+        return Ok((p, None));
+    }
+    let t = p.thread_by_tid(lwpid).ok_or(Errno::ESRCH)?;
+    Ok((p, Some(t)))
+}
+
+/// `pdptrace(req, pfd, lwpid, addr, data)`: `ptrace` of the process a
+/// descriptor names, which may be asked in capability mode too (15.2).
+pub(crate) fn pdptrace(
+    s: &Sleepable,
+    req: u64,
+    pfd: u64,
+    lwpid: u64,
+    addr: u64,
+    data: u64,
+) -> Result<u64, Errno> {
+    let whom = Whom::Desc {
+        fd: crate::syscall::int(pfd),
+        lwpid: crate::syscall::int(lwpid),
+    };
+    traced(
+        s,
+        crate::syscall::int(req),
+        whom,
+        addr,
+        crate::syscall::int(data),
+    )
 }
 
 /// `ptrace(req, pid, addr, data)` (`sys_ptrace`, `kern_ptrace`).
@@ -688,15 +773,27 @@ pub(crate) fn ptrace(
         crate::syscall::int(pid),
         crate::syscall::int(data),
     );
-    allowed(req, pid)?;
-    if (PTINTERNAL_FIRST..=PTINTERNAL_LAST).contains(&req) {
-        return Err(Errno::EINVAL);
+    traced(s, req, Whom::Id(pid), addr, data)
+}
+
+/// `ptrace` and `pdptrace` (`ptrace_useraction`, `ptrace_action`).
+fn traced(s: &Sleepable, req: i32, whom: Whom, addr: u64, data: i32) -> Result<u64, Errno> {
+    allowed(req, whom)?;
+    // What is wrong with the request itself, before its target.
+    match req {
+        PTINTERNAL_FIRST..=PTINTERNAL_LAST => return Err(Errno::EINVAL),
+        PT_SET_SC_RET if usize::try_from(data) != Ok(size_of::<PtraceScRet>()) => {
+            return Err(Errno::EINVAL);
+        }
+        PT_GET_CHILDREN if addr != 0 && data < 0 => return Err(Errno::EINVAL),
+        PT_GET_ABI_NAME if data < 0 => return Err(Errno::EINVAL),
+        _ => {}
     }
     let me = Process::current().ok_or(Errno::ESRCH)?;
-    let (p, td2) = if req == PT_TRACE_ME {
-        (Arc::clone(&me), None)
-    } else {
-        target(pid)?
+    let (p, td2) = match whom {
+        _ if req == PT_TRACE_ME => (Arc::clone(&me), None),
+        Whom::Id(pid) => target(pid)?,
+        Whom::Desc { fd, lwpid } => described(s, &me, fd, lwpid)?,
     };
     if p.has_exited() {
         return Err(Errno::ESRCH);
@@ -755,6 +852,11 @@ pub(crate) fn ptrace(
         }
         PT_CLEARSTEP if UserThread::with_current(UserThread::tid) == Some(td2.tid()) => {}
         _ => {
+            // Its own children are any process's to list, traced or not.
+            let need = !(req == PT_GET_CHILDREN && Arc::ptr_eq(&p, &me));
+            let can_ptrace = |me: &Process, p: &Process| {
+                if need { can_ptrace(me, p) } else { Ok(()) }
+            };
             can_ptrace(&me, &p)?;
             // One request at a time (`P2_PTRACEREQ`).
             loop {
@@ -803,6 +905,49 @@ pub(crate) fn ptrace(
     }
     p.trace_wait().wake_all();
     r
+}
+
+/// `PT_GET_CHILDREN`: how many children and orphans `p` has that the
+/// caller may see, with no buffer; else as many as `data` bytes hold, in
+/// the buffer at `addr` (`ENOMEM` if the whole list does not fit).
+fn children(me: &Arc<Process>, p: &Arc<Process>, addr: u64, data: i32) -> Result<u64, Errno> {
+    let all = p.children_and_orphans();
+    if addr == 0 {
+        // Only those it may see, not to tell of the others.
+        let n = all.iter().filter(|(c, _)| me.can_see(c).is_ok()).count();
+        return Ok(n as u64);
+    }
+    if usize::try_from(data).unwrap_or(0) < all.len() * size_of::<PtraceChild>() {
+        return Err(Errno::ENOMEM);
+    }
+    let list: Vec<PtraceChild> = all
+        .iter()
+        .filter(|(c, _)| me.can_see(c).is_ok())
+        .map(|(c, orphan)| {
+            let mut flags = 0;
+            if c.is_traced() {
+                flags |= PTCHLD_TRACED;
+                if c.ppid_tree() == me.pid() {
+                    flags |= PTCHLD_TRACED_BY_ME;
+                }
+            }
+            if c.has_exited() {
+                flags |= PTCHLD_EXITED;
+            }
+            if *orphan {
+                flags |= PTCHLD_ORPHAN;
+            }
+            PtraceChild {
+                pid: c.pid(),
+                flags,
+                rsrv: [0; 3],
+            }
+        })
+        .collect();
+    for (i, c) in list.iter().enumerate() {
+        UserPtr::<PtraceChild>::new(addr + (i * size_of::<PtraceChild>()) as u64).write(c)?;
+    }
+    Ok(list.len() as u64)
 }
 
 /// The request itself (`kern_ptrace`'s second switch).
@@ -920,6 +1065,31 @@ fn request(
                 .unwrap_or(0)
                 .min(size_of::<[u64; 8]>());
             uaccess::copy_out(addr, &uaccess::bytes_of(&args)[..len])?;
+            Ok(0)
+        }
+        PT_SET_SC_RET => {
+            if !td2.dbg.has(tdb::SCE) {
+                return Err(Errno::EINVAL);
+            }
+            let r = UserPtr::<PtraceScRet>::new(addr).read()?;
+            {
+                let mut st = td2.dbg.state.lock();
+                st.error = r.sr_error;
+                if r.sr_error == 0 {
+                    st.retval = r.sr_retval;
+                }
+            }
+            td2.dbg.set(tdb::SET_SC_RET);
+            Ok(0)
+        }
+        PT_GET_CHILDREN => children(me, p, addr, data),
+        PT_GET_ABI_NAME => {
+            // `sv_name`, the same for both architectures' 64-bit programs.
+            const NAME: &[u8] = b"FreeBSD ELF64\0";
+            if usize::try_from(data).unwrap_or(0) < NAME.len() {
+                return Err(Errno::ENOMEM);
+            }
+            uaccess::copy_out(addr, NAME)?;
             Ok(0)
         }
         PT_GET_SC_RET => {

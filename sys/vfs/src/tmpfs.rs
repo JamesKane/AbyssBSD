@@ -124,6 +124,15 @@ impl Dir {
         }
     }
 
+    /// Points entry `name` at another file, where it stands (`td_node`).
+    fn repoint(&mut self, name: &[u8], ino: u64, kind: Kind) -> Option<()> {
+        let c = self.cookie(hash(name), name)?;
+        let e = self.entries.get_mut(&c)?;
+        e.1 = ino;
+        e.2 = kind;
+        Some(())
+    }
+
     fn remove(&mut self, name: &[u8]) -> Option<u64> {
         let h = hash(name);
         let c = self.cookie(h, name)?;
@@ -943,6 +952,50 @@ impl FileSystem for TmpFs {
         }
         from.settle();
         from.attr.ctime = t;
+        Ok(())
+    }
+
+    /// The two entries trade files in place; a directory that changes
+    /// parent takes its link along (`tmpfs_rename`'s exchange). The files'
+    /// own times stay, as FreeBSD's do.
+    fn exchange(&self, _s: &Sleepable, r: Rename<'_>) -> Result<(), Errno> {
+        let (to_ino, to_ops) = r.to.ok_or(Errno::ENOENT)?;
+        let from_kind = r.from.kind();
+        let to_kind = to_ops.kind();
+        let from = downcast(r.from.node_mut())?;
+        let to = downcast(to_ops.node_mut())?;
+        let from_dir = downcast(r.from_dir)?;
+        match r.to_dir {
+            None => {
+                let d = dir_mut(from_dir)?;
+                d.repoint(r.from_name, to_ino, to_kind)
+                    .ok_or(Errno::ENOENT)?;
+                d.repoint(r.to_name, r.from_ino, from_kind)
+                    .ok_or(Errno::ENOENT)?;
+                from_dir.touch_dir();
+            }
+            Some(d) => {
+                let to_dir = downcast(d)?;
+                dir_mut(from_dir)?
+                    .repoint(r.from_name, to_ino, to_kind)
+                    .ok_or(Errno::ENOENT)?;
+                dir_mut(to_dir)?
+                    .repoint(r.to_name, r.from_ino, from_kind)
+                    .ok_or(Errno::ENOENT)?;
+                if let Data::Directory(d) = &mut from.data {
+                    d.parent = to_dir.ino;
+                    to_dir.attr.nlink += 1;
+                    from_dir.attr.nlink -= 1;
+                }
+                if let Data::Directory(d) = &mut to.data {
+                    d.parent = from_dir.ino;
+                    from_dir.attr.nlink += 1;
+                    to_dir.attr.nlink -= 1;
+                }
+                from_dir.touch_dir();
+                to_dir.touch_dir();
+            }
+        }
         Ok(())
     }
 

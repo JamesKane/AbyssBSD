@@ -105,15 +105,31 @@ fn unset(name: &[u8]) -> bool {
     env.len() != before
 }
 
+/// Whether the caller may read the environment (`kenv_read_allowed`):
+/// anyone, unless `security.bsd.unprivileged_kenv_read` is off.
+fn read_allowed() -> Result<(), Errno> {
+    if security::knobs::UNPRIVILEGED_KENV_READ.load(core::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    current()?.priv_check(Priv::KenvRead)
+}
+
 /// `kenv(what, name, value, len)`, as `sys_kenv`.
 pub(crate) fn kenv(what: u64, name: u64, value: u64, len: u64) -> crate::syscall::SysResult {
     let len = i32::try_from(len.cast_signed()).map_err(|_| Errno::EINVAL)?;
     match what {
-        KENV_DUMP => return dump(value, len),
+        KENV_DUMP => {
+            read_allowed()?;
+            return dump(value, len);
+        }
         // Without `PRESERVE_EARLY_KENV` (not in GENERIC).
-        KENV_DUMP_LOADER | KENV_DUMP_STATIC => return Err(Errno::ENOENT),
+        KENV_DUMP_LOADER | KENV_DUMP_STATIC => {
+            read_allowed()?;
+            return Err(Errno::ENOENT);
+        }
         KENV_SET => current()?.priv_check(Priv::KenvSet)?,
         KENV_UNSET => current()?.priv_check(Priv::KenvUnset)?,
+        KENV_GET => read_allowed()?,
         _ => {}
     }
     let name = uaccess::copy_in_str_vec(name, MNAMELEN + 1)?;

@@ -659,6 +659,10 @@ fn internalize_in(
                             Ok(slot) => slot,
                             Err(e) => return Some(e),
                         };
+                        // A kqueue cannot travel (no `DFLAG_PASSABLE`).
+                        if matches!(slot.file.kind(), crate::fs::file::FileKind::Kqueue(_)) {
+                            return Some(Errno::EOPNOTSUPP);
+                        }
                         let file = Arc::clone(&slot.file) as Arc<dyn socket::Passable>;
                         // Looking beneath it stays with it (`fde_flags`).
                         let flags = if slot.flags.resolve_beneath {
