@@ -1,6 +1,6 @@
 # FreeBSD reference recordings
 
-How FreeBSD 15.1-RELEASE names and describes the devices of the P3 reference configurations, for
+How FreeBSD 15.2-RELEASE names and describes the devices of the P3 reference configurations, for
 the differential tests in `lib/devtree` (and later the device manager's).
 
 | Directory | Configuration |

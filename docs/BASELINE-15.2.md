@@ -140,7 +140,7 @@ Sizes are relative: S, M, L.
 | **B1** One version. **Done 2026-12-16** | One constant for the release, used by everything that spelled it out (below); `abi-check` uses a pinned sysroot on both architectures. Still 15.1: no behavior changes | S | Nothing |
 | **B2** Advisory audit. **Done 2026-12-16** | §3. A fix or a "not affected" for each, with 15.2's own tests where there is one | M to L | Nothing |
 | **B3** The switch. **Done 2026-12-17** | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); a shared memory object's `st_blocks` in 512-byte units; 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
-| **B4** New recordings | kyua's baseline on stock 15.2, the differential runs, `tests/corpus/freebsd`, and the triage of `known-failures.txt` (169 lines) again | M | B3 |
+| **B4** New recordings. **Done 2026-12-17** | kyua's baseline on stock 15.2, the differential runs, `tests/corpus/freebsd`, and the triage of `known-failures.txt` (169 lines) again | M | B3 |
 | **B5** OpenZFS 2.4.4 | §4 | M | Z2 step 10; not B3 |
 | **B6** What 15.2 added | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `security.bsd.unprivileged_kenv_read`, `kern.ipc.tls.rx_enable` | M | B3 |
 | **B7** Performance | Stock 15.2 on every machine, all ratios measured again | L | B3; a milestone exit |
@@ -238,6 +238,23 @@ the loader's old wording stopped it, now fixed), and its recordings are still 15
 in B4 from that run: `unix_passfd` `peek_gc` (no `net.local.recycled`), `jailmeta:keyvalue`,
 `jail_lookup_root:jail_root`, `jail_basic_test` (`basic`, `nested`, `setaudit`), and
 `ptrace__PT_ATTACH_no_EINTR` (skipped: no `debug.ptrace_attach_transparent`).
+
+### B4, 2026-12-17
+
+kyua's baseline is stock 15.2's (`tests/kyua/freebsd/`). AbyssBSD's full run against it has no
+unlisted failure: 98.6% of FreeBSD's passes in the supported areas, 97.4% in `sys/kern`. What the
+suite turned up and was fixed: `..` leaving a jail through a `chroot` inside it, waits that missed
+their event (`pdwait`, `NOTE_REAP`, a late CPU limit), root held to its process limit, a program
+named after the link it ran through, reaped processes still found by `kill` and the process list,
+and a yes-or-no setting read as an integer. Each has a program in `tests/user`, and passes on stock.
+The cases 15.2 adds that AbyssBSD does not have yet are listed: `pdopenpid` and `pddupfd` (B6),
+`getfhat`, unionfs.
+
+The differential scenarios and the device recordings (`bhyve`, `usb`, `rman`) are stock 15.2's;
+`bhyve` and `usb` came out as 15.1's. Under bhyve, 15.2's `nvme0` takes five interrupts where
+15.1's took three, which the comparison leaves to the driver. The network scenarios give a jail's
+interfaces back before removing it, and `tunbridge` hides interface numbers: stock keeps a removed
+jail's loopback index until its connections leave `TIME_WAIT`.
 
 Comments that record what 15.1 was seen to do stay as they are: they say when a fact was checked.
 Old results under `tests/perf` stay too.

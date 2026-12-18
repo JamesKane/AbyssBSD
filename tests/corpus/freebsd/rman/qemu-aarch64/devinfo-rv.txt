@@ -208,7 +208,7 @@ nexus0
   ram0 <System RAM>
       I/O memory addresses:
           0x40232000-0xb41fffff
-          0xb56d7000-0xbc46ffff
+          0xb574c000-0xbc46ffff
           0xbcb40000-0xbcb40fff
           0xbcb44000-0xbfe1ffff
           0xbfeb0000-0xbfebffff

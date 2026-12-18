@@ -22,7 +22,9 @@ Interrupt request lines:
     0x28 (nvme0)
     0x29 (nvme0)
     0x2a (nvme0)
-    0x2b (xhci0)
+    0x2b (nvme0)
+    0x2c (nvme0)
+    0x2d (xhci0)
 DMA request lines:
     0-7 ----
 I/O ports:
