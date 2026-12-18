@@ -26,6 +26,17 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
 - Drivers with no FreeBSD counterpart are written from the clean-room specifications in
   `~/Projects/OS/chinese-wall/specs/` (`panthor`, `linlon-dpu`, `sky1-soc`, `sky1-dp-tx`, ...).
 
+## Layout of this repository
+
+- The Rust tree (everything but `desktop/` and `ports/`) is this file's subject, and its hard rules
+  above apply to it. **`desktop/otorongo/` is a Swift tree with its own build (SwiftPM) and its own
+  `CLAUDE.md`, which governs it.** "No external crates" is about Cargo; Swift dependencies are listed
+  in `desktop/otorongo/LICENSES.md` before they are added.
+- Where the two differ, the stricter rule wins: **never consult GPL code**, anywhere in the repository.
+- `docs/boards/` is the ground truth for two boards (Orange Pi 6 Plus, Radxa Dragon Q8B), copied from the
+  old AbyssBSD repository, which is archived. ADE (the old Swift desktop) and the FreeBSD forks are not in
+  this repository; their references point at the archive.
+
 ## Environment
 
 - FreeBSD reference source: `../freebsd-src` (16.0-CURRENT). The ABI target is FreeBSD 15.x

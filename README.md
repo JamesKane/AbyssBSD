@@ -15,6 +15,19 @@ performance on the same hardware. Once the kernel is self-hosting on real AMD64 
 the project extends to RV64 (`riscv64gc`), a Rust userland, and Otorongo, a Mac OS X 10.2 work-alike
 desktop in Swift on Wayland that runs as FreeBSD userland ([ADR-0041](docs/adr/0041-otorongo-is-the-desktop.md)).
 
+## Layout
+
+| Path | What |
+|---|---|
+| `kernel/`, `sys/`, `drivers/`, `arch/`, `boot/`, `lib/`, `modules/`, `platform/`, `tests/` | The kernel, loader, drivers and modules (Rust, one Cargo workspace) |
+| `xtask/`, `tools/` | `cargo xtask ...`: build, test, perf, images, deploy |
+| `docs/` | Design, decisions and records; `docs/boards/` holds the board notes for the Orange Pi 6 Plus and the Radxa Dragon Q8B |
+| `desktop/otorongo/` | Otorongo, the Mac OS X 10.2 work-alike desktop (Swift, its own SwiftPM packages and its own [CLAUDE.md](desktop/otorongo/CLAUDE.md)) |
+| `ports/` | The poudriere overlay Release 2 needs (`graphics/libdrm`); see [ports/README.md](ports/README.md) |
+| `contrib/` | Imported third-party sources, each with its licence |
+
+The kernel and Otorongo build separately: there is no shared build file.
+
 ## Documents
 
 | Document | Purpose |
@@ -59,4 +72,7 @@ Sky1, the Radeon 610M, and `virtio-gpu` in QEMU), desktops, sound, an installer,
 
 ## License
 
-BSD-2-Clause (see [ADR-0007](docs/adr/0007-license-and-clean-implementation.md)).
+BSD-2-Clause (see [ADR-0007](docs/adr/0007-license-and-clean-implementation.md)). The same licence and
+copyright holder (James R Kane) cover `desktop/otorongo/`, whose [LICENSE](desktop/otorongo/LICENSE) is a
+copy of the root's; [LICENSES.md](desktop/otorongo/LICENSES.md) lists what it depends on. The rule against
+consulting GPL code applies to the whole repository.

@@ -10,8 +10,9 @@ It is also the foundation for AbyssBSD-Rust's macOS personality. Start with
 - `https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop`: ADE, the prior Jaguar-style desktop.
   Rust at HEAD; the Swift version is at commit `e329b0c2^`. See
   [docs/SALVAGE.md](docs/SALVAGE.md).
-- `~/Projects/OS/AbyssBSD-Rust`: the target OS. Read
-  `docs/macos-personality-design.md` and ADR-0007.
+- The repository root (this tree sits at `desktop/otorongo/` in it): the target OS. Read
+  `docs/macos-personality-design.md` and ADR-0007 there, and the root `CLAUDE.md`, whose rules apply
+  here too (the stricter one wins).
 - Scoria (in AbyssBSD-Rust) is a separate personality. Do not design
   against it.
 
