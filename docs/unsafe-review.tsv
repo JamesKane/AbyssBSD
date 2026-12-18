@@ -49,6 +49,7 @@ boot/loader-efi/src/smbios.rs	ed6277bb0cb54d09	4	46646038+	review agents (Claude
 boot/loader-efi/src/tests.rs	ebf04ec5ddb5ad7b	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/tracked.rs	cf2a933d181c9dd7	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/ufs.rs	ce52119a6f8653af	4	4a1c4069+	the change's author (Claude Opus 5.5), reading; tested
+boot/loader-efi/src/zfs.rs	0e606039db43d70e	1	6cbac53a	review agent (Claude Sonnet 5.5), reading only, of Z4; fixes by the lead, tested
 drivers/bus/i2c/cdnc-i2c/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/gpio/cdns-gpio/src/tests.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/gpu/arm/linlondp/src/card_tests.rs	1ad1eb300fbddb7a	2	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested
@@ -74,7 +75,7 @@ kernel/src/firmware_call.rs	791857200149bce9	1	46646038+	review agents (Claude F
 kernel/src/fs/cd9660.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/fs/devfs.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/fs/fifo.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/fs/kfile.rs	75b504ad75df661c	12	29297bed	review agents (Claude Sonnet 5.5), reading only, of Z3 steps 3 to 7 and B5; fixes by the lead, tested
+kernel/src/fs/kfile.rs	3aafb5653e6cfc11	12	6cbac53a	review agent (Claude Sonnet 5.5), reading only, of Z4; fixes by the lead, tested
 kernel/src/fs/mod.rs	221f3d6424e6d11b	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/fs/msdosfs.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/fs/ufs.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -131,6 +132,7 @@ kernel/src/syscall/fsops.rs	6653a9873982a242	2	46646038+	review agents (Claude F
 kernel/src/syscall/io.rs	c10184cdf72a4622	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/ipc.rs	d0b5fd67d6cd9f59	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/jail.rs	370284a171d19dec	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/syscall/kld.rs	dccf56277f9d7fa6	1	6cbac53a	review agent (Claude Sonnet 5.5), reading only, of Z4; fixes by the lead, tested
 kernel/src/syscall/misc.rs	44ba5e87f029ce10	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/mod.rs	a8c7a8eee7d57f9f	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/path.rs	90383cdd0043c352	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -186,6 +188,7 @@ modules/zfs/src/os/file.rs	69cdb2b073be0091	19	29297bed	review agents (Claude So
 modules/zfs/src/os/params.rs	dd1de7651a9e6da9	15	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
 modules/zfs/src/os/params/setters.rs	aaa9d4001f2c2f3e	11	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
 modules/zfs/src/os/refused.rs	47b532ab2e00ec98	2	29297bed	review agents (Claude Sonnet 5.5), reading only, of Z3 steps 3 to 7 and B5; fixes by the lead, tested
+modules/zfs/src/os/root.rs	a693a2ec6c9d7a74	3	6cbac53a	review agent (Claude Sonnet 5.5), reading only, of Z4; fixes by the lead, tested
 modules/zfs/src/os/sha2.rs	dc2fe756a654c87d	6	7a9d55ef+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/src/os/spa.rs	bb4e9c4f99d5866f	10	52b5349e+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/stack.rs	af0a60a2359c8eb0	3	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
