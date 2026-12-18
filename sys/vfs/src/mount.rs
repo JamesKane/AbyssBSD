@@ -134,6 +134,14 @@ pub trait FileSystem: Send + Sync + Any {
         Ok(())
     }
 
+    /// Whether the calling user, who has no privilege to unmount, may unmount this file system
+    /// (a type with delegated administration, `VFCF_DELEGADMIN`, decides itself: ZFS by the
+    /// `mount` permission of `zfs allow`). Asked by `unmount(2)` only, not by the unmounts a
+    /// file system makes itself.
+    fn user_may_unmount(&self, _s: &Sleepable) -> Result<(), Errno> {
+        Err(Errno::EPERM)
+    }
+
     /// The unmount that [`begin_unmount`](Self::begin_unmount) began did not happen: its files
     /// were in use.
     fn unmount_aborted(&self, _s: &Sleepable) {}

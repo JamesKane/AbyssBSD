@@ -773,6 +773,16 @@ fn option_flags(opts: &[MountOption], mut flags: u64) -> u64 {
     flags
 }
 
+/// `vfs.usermount`: whether a user outside any jail may mount and unmount a file system of a type
+/// that delegates its administration (`VFCF_DELEGADMIN`: ZFS, which asks `zfs allow`). FreeBSD's
+/// knob lets users mount any type, each type guarding itself; here only those that say they do.
+pub(crate) static USERMOUNT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+
+/// Whether `fstype` (a type's name, maybe with its NUL) delegates its administration.
+fn delegates_administration(fstype: &[u8]) -> bool {
+    vfs::types::find(fstype).is_some_and(|e| e.flags() & abi::mount::VFCF_DELEGADMIN != 0)
+}
+
 /// `nmount(iov, iovcnt, flags)`: tmpfs (with `mode`, `uid`, and `gid`),
 /// UFS (with `acls` or `nfsv4acls`), and msdosfs, with the generic flag
 /// options. Mounting takes `PRIV_VFS_MOUNT` (`vfs.usermount` is 0).
@@ -912,9 +922,28 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
         _ => fstype,
     };
     let fspath = get(b"fspath").ok_or(Errno::EINVAL)?;
-    let flags = option_flags(opts, flags);
+    let mut flags = option_flags(opts, flags);
     let p = process()?;
-    p.priv_check(crate::cred::Priv::VfsMount)?;
+    // `vfs_donmount`: with `vfs.usermount`, a user outside a jail mounts without `PRIV_VFS_MOUNT`;
+    // here a type that delegates its administration, new mounts only (an update takes the privilege).
+    let privileged = p.priv_check(crate::cred::Priv::VfsMount).is_ok();
+    if !privileged {
+        let delegated = flags & abi::mount::MNT_UPDATE == 0
+            && !p.cred().jailed()
+            && USERMOUNT.load(core::sync::atomic::Ordering::Relaxed) != 0
+            && delegates_administration(fstype);
+        if !delegated {
+            return Err(Errno::EPERM);
+        }
+        // No export and no suiddir by users; the mount is the user's and nosuid.
+        if flags & abi::mount::MNT_EXPORTED != 0 {
+            p.priv_check(crate::cred::Priv::VfsMountExported)?;
+        }
+        if flags & abi::mount::MNT_SUIDDIR != 0 {
+            p.priv_check(crate::cred::Priv::VfsMountSuiddir)?;
+        }
+        flags |= abi::mount::MNT_NOSUID | abi::mount::MNT_USER;
+    }
     // In a jail, only a file system marked for jails, with its
     // `allow.mount.<fs>` (`vfs_domount_first`'s `VFCF_JAIL` and
     // `vfc_prison_flag`).
@@ -935,6 +964,10 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
     let file_mount = fstype == b"nullfs" && covered.kind() == vfs::Kind::Regular;
     if !covered.is_dir() && !file_mount {
         return Err(Errno::ENOTDIR);
+    }
+    // `vfs_domount_first`: a user mounts only on what is theirs (or with `PRIV_VFS_ADMIN`).
+    if !privileged && covered.attr(s)?.uid != p.cred().euid() {
+        p.priv_check(crate::cred::Priv::VfsAdmin)?;
     }
     let devfs = fstype.strip_suffix(b"\0").unwrap_or(fstype) == b"devfs";
     let rsnum = if devfs {
@@ -1420,7 +1453,14 @@ pub(super) fn unmount(s: &Sleepable, path_ptr: u64, flags: u64) -> SysResult {
     if !p.cred().allows(security::allow::MOUNT) {
         return Err(Errno::EPERM);
     }
-    p.priv_check(crate::cred::Priv::VfsUnmount)?;
+    // A user outside a jail may unmount a type that delegates its administration, which then
+    // decides (`vfs.usermount`; `kern_unmount`).
+    let privileged = p.priv_check(crate::cred::Priv::VfsUnmount).is_ok();
+    if !privileged
+        && (p.cred().jailed() || USERMOUNT.load(core::sync::atomic::Ordering::Relaxed) == 0)
+    {
+        return Err(Errno::EPERM);
+    }
     // A space set aside may still hold a file of it.
     crate::mm::space::AddressSpace::reap(s);
     user_path!(path = path_ptr);
@@ -1442,6 +1482,12 @@ pub(super) fn unmount(s: &Sleepable, path_ptr: u64, flags: u64) -> SysResult {
         }
         Arc::clone(v.mount())
     };
+    if !privileged {
+        if !delegates_administration(m.type_name().as_bytes()) {
+            return Err(Errno::EPERM);
+        }
+        m.fs().user_may_unmount(s)?;
+    }
     crate::fs::namespace().unmount(s, &m, force)?;
     Ok(0)
 }

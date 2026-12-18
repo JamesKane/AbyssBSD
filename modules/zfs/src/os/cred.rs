@@ -185,13 +185,46 @@ fn in_host() -> bool {
     }
 }
 
+// SAFETY: OpenZFS's `dsl_deleg.c`, linked into this module.
+unsafe extern "C" {
+    fn dsl_deleg_access(dataset: *const c_char, perm: *const c_char, cr: *const c_void) -> c_int;
+}
+
+/// Whether the calling process holds privilege `p`.
+pub(crate) fn current_has(p: Priv) -> bool {
+    let c = abyss_current_cred();
+    // SAFETY: a count is held on it until it is given back, here.
+    unsafe {
+        let has = cred(c).priv_check(p).is_ok();
+        abyss_cred_release(c);
+        has
+    }
+}
+
+/// Whether the calling process has the delegated permission `perm` (`zfs allow`) on dataset
+/// `name` (`dsl_deleg_access`).
+pub(crate) fn deleg_allows(name: &[u8], perm: &core::ffi::CStr) -> bool {
+    let mut cname = name.to_vec();
+    cname.push(0);
+    let c = abyss_current_cred();
+    // SAFETY: a C string, a permission name, and the credential, held until given back, here.
+    unsafe {
+        let ok = dsl_deleg_access(cname.as_ptr().cast(), perm.as_ptr(), c.cast()) == 0;
+        abyss_cred_release(c);
+        ok
+    }
+}
+
 /// Whether the calling process's jail has the parameter `zfs.mount_snapshot`: its automounts of
 /// the snapshots of `.zfs` may be of datasets that are not attached to it (`zfs_mount`).
 pub(crate) fn jail_mounts_snapshots() -> bool {
     let c = abyss_current_cred();
     // SAFETY: a count is held on it until it is given back, here.
     unsafe {
-        let allowed = cred(c).jail.as_ref().is_some_and(|j| j.zfs_mount_snapshot());
+        let allowed = cred(c)
+            .jail
+            .as_ref()
+            .is_some_and(|j| j.zfs_mount_snapshot());
         abyss_cred_release(c);
         allowed
     }

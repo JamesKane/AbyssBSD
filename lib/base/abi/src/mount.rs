@@ -135,6 +135,10 @@ pub const MNT_ROOTFS: u64 = 0x0000_4000;
 pub const MNT_IGNORE: u64 = 0x0080_0000;
 pub const MNT_ASYNC: u64 = 0x0000_0040;
 pub const MNT_SUIDDIR: u64 = 0x0010_0000;
+/// Exported to NFS clients.
+pub const MNT_EXPORTED: u64 = 0x0000_0100;
+/// Mounted by an unprivileged user.
+pub const MNT_USER: u64 = 0x0000_8000;
 pub const MNT_SOFTDEP: u64 = 0x0020_0000;
 /// Using journaled soft updates.
 pub const MNT_SUJ: u64 = 0x0000_0001_0000_0000;

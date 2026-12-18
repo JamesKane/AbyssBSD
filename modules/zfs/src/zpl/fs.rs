@@ -54,15 +54,24 @@ impl FsType for Type {
         let mut writable: core::ffi::c_int = 0;
         // SAFETY: a C string and a place for the answer; the function is ours (os/cred.rs).
         let visible = unsafe { zone_dataset_visible(cname.as_ptr().cast(), &raw mut writable) };
+        let in_ctl = req.covered.is_some_and(|c| super::ctldir::is_ctl(c.ino()));
         if visible == 0 || writable == 0 {
             // Snapshots may be mounted in `.zfs` for datasets that are not the jail's, if the jail
             // parameter `zfs.mount_snapshot` allows it (`zfs_mount`'s `isctlsnap`).
-            let in_ctl = req.covered.is_some_and(|c| super::ctldir::is_ctl(c.ino()));
             if !(in_ctl && name.contains(&b'@') && crate::os::cred::jail_mounts_snapshots()) {
                 return Err(Errno::EPERM);
             }
         }
-        let opts = options(req);
+        let mut opts = options(req);
+        // A user (`vfs.usermount`) mounts what `zfs allow` gave them the `mount` permission on,
+        // set-id off; the superuser and the automounts of `.zfs` ask nothing (`zfs_mount`).
+        let root_fs = req.flags & abi::mount::MNT_ROOTFS != 0;
+        if !in_ctl && !root_fs && !crate::os::cred::current_has(security::Priv::VfsMount) {
+            if !crate::os::cred::deleg_allows(name, c"mount") {
+                return Err(Errno::EPERM);
+            }
+            opts.setuid = Some(false);
+        }
         // The root: the pool is not imported yet (`zfs_mount`'s `spa_import_rootpool`).
         let root = req.flags & abi::mount::MNT_ROOTFS != 0;
         if root {
@@ -328,6 +337,19 @@ impl FileSystem for Zfs {
         ns: &vfs::namei::Namespace,
     ) -> Result<(), Errno> {
         super::ctldir::cross(self, s, v, ns)
+    }
+
+    /// `zfs_umount`'s check for a user without the privilege: the `mount` permission of `zfs allow`.
+    fn user_may_unmount(&self, _s: &Sleepable) -> Result<(), Errno> {
+        let name = {
+            let _in = Entered::new(self.zfsvfs)?;
+            super::ctldir::dataset_name(self.zfsvfs)
+        };
+        if crate::os::cred::deleg_allows(&name, c"mount") {
+            Ok(())
+        } else {
+            Err(Errno::EPERM)
+        }
     }
 
     /// `zfs_umount`'s `zfsctl_umount_snapshots`.

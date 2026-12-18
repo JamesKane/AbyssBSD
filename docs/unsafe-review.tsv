@@ -181,8 +181,8 @@ modules/zfs/src/os/abd.rs	7dffa38ccfe20c27	32	7a9d55ef+	review agent (Claude Son
 modules/zfs/src/os/arc.rs	1879b9dbc28db59b	12	c066bb29	review agent (Claude Sonnet 5.5), reading only, two rounds of the uncommitted step; fixes by the lead, tested, not all reviewed again
 modules/zfs/src/os/control.rs	c9311b429f0e7053	17	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/create.rs	c03b5604847efae1	8	70ed75a1	review agent (Claude Sonnet 5.5), reading only, of the step before 70ed75a1; fixes by the lead, tested, not reviewed again
-modules/zfs/src/os/cred.rs	1e2481834083a8e8	29	29297bed	review agents (Claude Sonnet 5.5), reading only, of Z3 steps 3 to 7 and B5; fixes by the lead, tested
-modules/zfs/src/os/crypto.rs	66ed7edb73a7d6c6	9	29297bed	review agents (Claude Sonnet 5.5), reading only, of Z3 steps 3 to 7 and B5; fixes by the lead, tested
+modules/zfs/src/os/cred.rs	58604e7d335c357b	33	60f81b4d	review agent (Claude Sonnet 5.5), reading only, of the delegated-user mount and the HMAC wipe; fixes by the lead, tested
+modules/zfs/src/os/crypto.rs	b9fe36d12510dcbd	9	60f81b4d	review agent (Claude Sonnet 5.5), reading only, of the delegated-user mount and the HMAC wipe; fixes by the lead, tested
 modules/zfs/src/os/disk.rs	eed175da95dacc6a	20	f9d35054	review agent (Claude Sonnet 5.5), reading only, of the steps 10.1 to 10.5 and B5; fixes by the lead, tested
 modules/zfs/src/os/file.rs	69cdb2b073be0091	19	29297bed	review agents (Claude Sonnet 5.5), reading only, of Z3 steps 3 to 7 and B5; fixes by the lead, tested
 modules/zfs/src/os/params.rs	dd1de7651a9e6da9	15	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested

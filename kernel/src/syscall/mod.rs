@@ -51,6 +51,7 @@ mod time;
 mod timers;
 mod umtx;
 
+pub(crate) use fsops::USERMOUNT;
 pub(crate) use mem::mlock_in;
 pub(crate) use path::{open_core_file, open_trace_file};
 

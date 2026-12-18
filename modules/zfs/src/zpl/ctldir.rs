@@ -130,7 +130,7 @@ pub(crate) fn load(zfsvfs: *mut Zfsvfs, ino: u64) -> Result<NodeOps, Errno> {
 }
 
 /// `zfsvfs`'s dataset's name.
-fn dataset_name(zfsvfs: *mut Zfsvfs) -> Vec<u8> {
+pub(crate) fn dataset_name(zfsvfs: *mut Zfsvfs) -> Vec<u8> {
     let mut buf = [0 as c_char; NAME_LEN];
     // SAFETY: the file system is entered by the caller; a buffer of the length the C needs.
     unsafe { dmu_objset_name(rd!(zfsvfs, z_os), buf.as_mut_ptr()) };

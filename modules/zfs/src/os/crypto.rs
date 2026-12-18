@@ -239,6 +239,7 @@ unsafe extern "C" fn abyss_hmac_final(ctx: *mut HmacCtx, out: *mut u8, outlen: u
     let mac = unsafe {
         let state = ctx.read();
         ctx.write(HmacCtx(Key::<Sha512>::new(&[]).start()));
+        core::hint::black_box(ctx);
         state
     }
     .0

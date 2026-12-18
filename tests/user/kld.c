@@ -5371,6 +5371,48 @@ jail_snapshot_param(int jid, int set)
 	return (got);
 }
 
+/* What a child that is a user does for `as_user`: mounts abzj/user, or tmpfs, on /tmp/zju; unmounts it. */
+static int
+user_nmount(const char *type, const char *from)
+{
+	struct iovec iov[6];
+
+	memset(iov, 0, sizeof(iov));
+	iov[0].iov_base = __DECONST(char *, "fstype");
+	iov[0].iov_len = sizeof("fstype");
+	iov[1].iov_base = __DECONST(char *, type);
+	iov[1].iov_len = strlen(type) + 1;
+	iov[2].iov_base = __DECONST(char *, "fspath");
+	iov[2].iov_len = sizeof("fspath");
+	iov[3].iov_base = __DECONST(char *, "/tmp/zju");
+	iov[3].iov_len = sizeof("/tmp/zju");
+	iov[4].iov_base = __DECONST(char *, "from");
+	iov[4].iov_len = sizeof("from");
+	iov[5].iov_base = __DECONST(char *, from);
+	iov[5].iov_len = strlen(from) + 1;
+	return (nmount(iov, 6, 0) == 0 ? 0 : errno);
+}
+
+static int user_mount(void) { return (user_nmount("zfs", "abzj/user")); }
+static int user_tmpfs(void) { return (user_nmount("tmpfs", "tmpfs")); }
+static int user_unmount(void) { return (unmount("/tmp/zju", 0) == 0 ? 0 : errno); }
+
+/* What `fn` returns, run in a child that is user `uid`. */
+static int
+as_user(uid_t uid, int (*fn)(void))
+{
+	int status = 0;
+	pid_t pid = fork();
+
+	if (pid == 0) {
+		if (setgid(uid) != 0 || setuid(uid) != 0)
+			_exit(125);
+		_exit(fn());
+	}
+	CHECK(pid > 0 && waitpid(pid, &status, 0) == pid, "%s", strerror(errno));
+	return (WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+}
+
 /*
  * Datasets in a jail (docs/ZFS-Z3.md step 6): `zfs jail` attaches a dataset with the
  * `jailed` property, the jail sees it, what is below it and the parents (read only) and nothing
@@ -5461,6 +5503,39 @@ zfs_jails(void)
 	    "refused again");
 	CHECK(mounts_from("abzj/out@s") == 0, "nothing mounted when refused again");
 	ZFS("destroy", "abzj/out@s", NULL, NULL, NULL, NULL);
+
+	/*
+	 * `vfs.usermount`: a user outside a jail mounts and unmounts what `zfs allow` gave them the
+	 * `mount` permission on, on a directory of theirs, set-id off; a type that does not delegate
+	 * its administration stays the superuser's.
+	 */
+	{
+		int one = 1, zero = 0;
+		struct statfs sf;
+
+		(void)mkdir("/tmp/zju", 0755);
+		CHECK(chown("/tmp/zju", 1001, 1001) == 0, "chown of the mount point");
+		ZFS("create", "-ocanmount=noauto", "-omountpoint=/tmp/zju", "abzj/user", NULL, NULL);
+		ZFS("allow", "-u", "1001", "mount", "abzj/user", NULL);
+		CHECK(as_user(1001, user_mount) == EPERM, "vfs.usermount is 0: refused");
+		CHECK(sysctlbyname("vfs.usermount", NULL, NULL, &one, sizeof(one)) == 0, "vfs.usermount=1");
+		CHECK(as_user(1001, user_tmpfs) == EPERM, "a type that does not delegate: refused");
+		CHECK(as_user(1001, user_mount) == 0, "the user mounts what is allowed");
+		CHECK(mounts_from("abzj/user") == 1, "mounted once");
+		CHECK(statfs("/tmp/zju", &sf) == 0 && strcmp(sf.f_fstypename, "zfs") == 0 &&
+		    (sf.f_flags & MNT_NOSUID) != 0, "nosuid");
+		CHECK(as_user(1002, user_unmount) == EPERM, "another user cannot unmount it");
+		CHECK(as_user(1001, user_unmount) == 0, "the user unmounts it");
+		CHECK(mounts_from("abzj/user") == 0, "unmounted");
+		ZFS("unallow", "-u", "1001", "mount", "abzj/user", NULL);
+		CHECK(as_user(1001, user_mount) == EPERM, "without the permission: refused");
+		ZFS("allow", "-u", "1001", "mount", "abzj/user", NULL);
+		CHECK(chown("/tmp/zju", 0, 0) == 0, "the mount point is the superuser's");
+		CHECK(as_user(1001, user_mount) == EPERM, "on a directory that is not theirs: refused");
+		CHECK(sysctlbyname("vfs.usermount", NULL, NULL, &zero, sizeof(zero)) == 0, "vfs.usermount=0");
+		ZFS("destroy", "abzj/user", NULL, NULL, NULL, NULL);
+		(void)rmdir("/tmp/zju");
+	}
 
 	/* Taken away. */
 	ZFS("unjail", "zjail", "abzj/in", NULL, NULL, NULL);

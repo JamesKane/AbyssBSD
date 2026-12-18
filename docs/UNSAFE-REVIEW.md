@@ -4044,7 +4044,8 @@ no unprivileged memory-safety hole with no pools; the fixes below are the lead's
 - Sites: see docs/unsafe-review.tsv
 - Invariants:
   - A `cred_t *` is a credential's address, counted by the kernel. A call holds a count across the handler and clears the thread's value before giving it back; calls do not nest. The superuser's credential lasts for ever, so a hold on it balances. The accessors rely on the C holding a count, as in FreeBSD.
-- Findings: none.
+  - `current_has` and `deleg_allows` take a count on the calling process's credential and give it back on every path (nothing between can return early); `dsl_deleg_access` is declared as in OpenZFS's `dsl_deleg.h`, and gets a NUL-terminated copy of the dataset name.
+- Findings: none (note: an interior NUL in a dataset name would truncate it for the C; callers pass dataset names).
 
 ### modules/zfs/src/os/user.rs
 - Sites: see docs/unsafe-review.tsv
@@ -4813,7 +4814,7 @@ in `kld` (the resume's options by a new check in `zfs_rollback`, which fails wit
 - Findings:
   - UNSOUND: a write-back of a zero-length vector with a null base was a `copy_nonoverlapping` with a null pointer. Resolution: skipped when nothing is past the associated data.
   - UNSOUND: `abyss_aead_run` made a slice from `iov` before it knew `iovcnt` was above zero. Resolution: refused first.
-  - NOTE (mostly closed): the wipes of the plaintext buffer, the hash subkey and the CBC decryption key are followed by `black_box`, so the compiler keeps them. The expanded key schedules of the ciphers and the HMAC state are still not wiped. Listed for Z5.
+  - NOTE (mostly closed): the wipes of the plaintext buffer, the hash subkey and the CBC decryption key are followed by `black_box`, so the compiler keeps them. The moved-out HMAC state in C's space is now overwritten with a keyless state (`abyss_hmac_final`; reviewed sound: no double drop, the slot stays valid). Still not wiped: the by-value copies of the HMAC state on the stack inside `Mac::finish`, and the expanded key schedules of the ciphers. Listed for Z5.
   - NOTE: CCM's limit is 2^24 - 1 bytes with a 12-byte nonce; a 16 MiB record fails; ZFS's largest record size has to stay below it for CCM.
 
 ## ZFS root (docs/ZFS-Z4.md), stage Z4

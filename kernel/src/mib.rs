@@ -177,6 +177,22 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             }),
         )
         .expect("debug.minidump");
+        t.add_writable(
+            vfs,
+            Number::Auto,
+            "usermount",
+            "Unprivileged users may mount and unmount file systems that delegate their administration",
+            abi::sysctl::ctlflag::TUN,
+            Value::Int(Box::new(|| {
+                crate::syscall::USERMOUNT.load(core::sync::atomic::Ordering::Relaxed)
+            })),
+            sysctl::int_writer(|n| {
+                crate::syscall::USERMOUNT
+                    .store(i32::from(n != 0), core::sync::atomic::Ordering::Relaxed);
+                Ok(())
+            }),
+        )
+        .expect("vfs.usermount");
         // USB's buses hold it while they find what the boot has plugged
         // in, which can outlast the root's mount.
         t.add_value(
