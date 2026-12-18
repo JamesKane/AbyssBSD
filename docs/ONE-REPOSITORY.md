@@ -1,13 +1,15 @@
 # One repository, one installer, and test machines without FreeBSD
 
 - Status: **Proposed** (2026-12-16). Scope only: nothing has been moved, removed or pushed.
-  [§7](#7-decisions-for-the-owner) lists what the owner has to decide
+  [§7](#7-decisions-for-the-owner) lists what the owner has to decide.
+  **Revised 2026-12-18:** §1 (the move) is superseded by the owner's migration plan, `MIGRATION-V2.md`:
+  a new repository, not a merge into the monorepo (see the note at the top of §1). §2 to §5 stand
 - Decision record: [ADR-0040](adr/0040-one-repository.md) (Proposed)
 - Builds on: [ADR-0039](adr/0039-installer-from-the-monorepo.md),
   [ADR-0026](adr/0026-desktop-scoria.md), [INSTALLER.md](INSTALLER.md), and the monorepo's
   `desktop/docs/INSTALLER-STRATEGY.md` ("the strategy" below)
 
-"The monorepo" is `../AbyssBSD`: ADE (the Swift desktop), its installer, a ports overlay, board
+"The monorepo" is the old one, `../AbyssBSD` (a sibling checkout, archived at the move): ADE (the Swift desktop), its installer, a ports overlay, board
 notes, and three FreeBSD forks as submodules. "This tree" is AbyssBSD-Rust.
 
 The request has four parts:
@@ -22,6 +24,13 @@ Parts 1, 2 and 4 can start now. Part 3's installer waits on two spikes that nobo
 built on FreeBSD 15.x, and ADE running on this kernel.
 
 ## 1. The move
+
+> **Superseded 2026-12-17 by `MIGRATION-V2.md`.** The plan builds a **new repository** (v2) with this tree
+> at its root and Otorongo under `desktop/otorongo/`, instead of merging this tree into the old monorepo.
+> Kept from this section: the root, not a subdirectory, for this tree (§1.1's reasoning), and the list of
+> things that change (§1.2), now with a script for the path rewrites. Changed: the old monorepo's
+> history is not part of v2, ADE is not imported, and only `docs/boards/` and the needed part of `ports/`
+> come over. Rehearsed on clones 2026-12-18. The text below is the first proposal, kept for its evidence.
 
 ### 1.1 Recommendation: merge at the root, not into a subdirectory
 
@@ -62,7 +71,9 @@ ID, and our documents, results and `exit/*` tags cite them by the hundred.
 It does not have to wait for `zfs-z2`. The easiest moment is still just after that branch merges,
 because its worktree is in this checkout. It should come **before** the switch to 15.2
 ([BASELINE-15.2.md](BASELINE-15.2.md), step B3), so that the installer, the medium and the kernel
-read the release from one place.
+read the release from one place. *(2026-12-18: that ordering has passed. B1 to B4 and B6 were done on
+2026-12-17, and `zfs-z2` and the Z3 to Z5 work are merged. The plan now waits only on the desktop work in
+flight and the pre-flight list in `MIGRATION-V2.md` §4.)*
 
 ## 2. The forks
 
@@ -217,6 +228,11 @@ milestones, bhyve on the build server is enough, as it is now.
 
 ## 7. Decisions for the owner
 
+*2026-12-18:* rows 1 and 2 were decided on 2026-12-17 (`MIGRATION-V2.md` §1): a new repository, this tree
+at its root, after the work in flight lands. Row 3's effect is how the plan treats the forks (§3: not
+carried, tagged and archived), which waits for the owner's go at its step 8. Rows 4 to 8 are open, and
+rows 5 to 7 name ADE, which v2 does not import.
+
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | Merge at the monorepo's root, or into a subdirectory? | The root (§1.1) |
@@ -234,8 +250,9 @@ milestones, bhyve on the build server is enough, as it is now.
 now ─┬─► T1 stick ─► T2 install from it ─► T4 rescue on disk
      ├─► T3 one-shot kernels ───────────────┘
      ├─► B2 advisory audit (BASELINE-15.2.md)
-     └─► zfs-z2 merges ─► the move (§1) ─► forks out (§2) ─► B3 switch to 15.2
+     └─► ZFS and desktop work lands ─► the move (MIGRATION-V2, replaces §1) ─► forks out (§2)
                                                                └─► S1, S2, S3 ─► K.2, K.3 installer ─► login daemon
+         (B3, the switch to 15.2, was done 2026-12-17, before the move)
 ```
 
 T1 to T3 and B2 depend on nothing here, so they need not wait for the decisions.
