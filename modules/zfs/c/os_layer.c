@@ -238,6 +238,8 @@ void zfs_abyss_vdev_ids(const vdev_t *, uint64_t *, uint64_t *, int *);
 uint64_t zfs_abyss_label_offset(uint64_t, int);
 size_t zfs_abyss_label_size(void);
 int zfs_abyss_label_ids(const void *, uint64_t *, uint64_t *, uint64_t *);
+uint64_t zfs_abyss_root_probe(const void *, const char *);
+int zfs_abyss_root_import(const void *, const char *);
 void zfs_abyss_zio_read_buf(zio_t *, const void *, uint64_t, uint64_t);
 void zfs_abyss_zio_write_buf(zio_t *, void *, uint64_t, uint64_t);
 void zfs_abyss_zio_done(zio_t *, int);
@@ -462,6 +464,62 @@ zfs_abyss_label_ids(const void *label, uint64_t *pool, uint64_t *top,
 	(void) nvlist_lookup_uint64(config, ZPOOL_CONFIG_GUID, guid);
 	nvlist_free(config);
 	return (1);
+}
+
+/*
+ * The root pool (FreeBSD's spa_generate_rootconf and spa_import_rootpool): a label's
+ * configuration, if it is the pool `pool`'s, and its transaction group, else zero.
+ */
+uint64_t
+zfs_abyss_root_probe(const void *label, const char *pool)
+{
+	const vdev_phys_t *vp = label;
+	nvlist_t *config;
+	const char *name;
+	uint64_t txg = 0;
+
+	if (nvlist_unpack((char *)(uintptr_t)vp->vp_nvlist,
+	    sizeof (vp->vp_nvlist), &config, 0) != 0)
+		return (0);
+	if (nvlist_lookup_string(config, ZPOOL_CONFIG_POOL_NAME, &name) != 0 ||
+	    strcmp(name, pool) != 0 ||
+	    nvlist_lookup_uint64(config, ZPOOL_CONFIG_POOL_TXG, &txg) != 0)
+		txg = 0;
+	nvlist_free(config);
+	return (txg);
+}
+
+/*
+ * Puts the pool in the namespace as if it had been loaded at boot: the label's top-level vdev
+ * under a root vdev, imported verbatim; the first use loads it.
+ */
+int
+zfs_abyss_root_import(const void *label, const char *pool)
+{
+	const vdev_phys_t *vp = label;
+	nvlist_t *config, *top, *root;
+	uint64_t guid;
+	int error;
+
+	if (nvlist_unpack((char *)(uintptr_t)vp->vp_nvlist,
+	    sizeof (vp->vp_nvlist), &config, 0) != 0)
+		return (EINVAL);
+	if (nvlist_lookup_nvlist(config, ZPOOL_CONFIG_VDEV_TREE, &top) != 0 ||
+	    nvlist_lookup_uint64(config, ZPOOL_CONFIG_POOL_GUID, &guid) != 0) {
+		nvlist_free(config);
+		return (EINVAL);
+	}
+	root = fnvlist_alloc();
+	fnvlist_add_string(root, ZPOOL_CONFIG_TYPE, VDEV_TYPE_ROOT);
+	fnvlist_add_uint64(root, ZPOOL_CONFIG_ID, 0);
+	fnvlist_add_uint64(root, ZPOOL_CONFIG_GUID, guid);
+	fnvlist_add_nvlist_array(root, ZPOOL_CONFIG_CHILDREN,
+	    (const nvlist_t * const *)&top, 1);
+	fnvlist_add_nvlist(config, ZPOOL_CONFIG_VDEV_TREE, root);
+	fnvlist_free(root);
+	error = spa_import(pool, config, NULL, ZFS_IMPORT_VERBATIM);
+	nvlist_free(config);
+	return (error);
 }
 
 /* What was read, into the zio's buffer; what is to be written, out of it. */

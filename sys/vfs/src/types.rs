@@ -26,12 +26,12 @@ use crate::vnode::Vnode;
 
 /// What `nmount` asks of a type: its options as given (name and value, a value's trailing NUL
 /// kept as `nmount` passes it), the `MNT_*` flags they and the call make, and the directory to
-/// be covered, already checked to be one.
+/// be covered, already checked to be one (none for the root).
 #[derive(Debug)]
 pub struct MountRequest<'a> {
     pub options: &'a [(Vec<u8>, Vec<u8>)],
     pub flags: u64,
-    pub covered: &'a Arc<Vnode>,
+    pub covered: Option<&'a Arc<Vnode>>,
 }
 
 impl MountRequest<'_> {

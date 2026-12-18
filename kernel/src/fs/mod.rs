@@ -150,9 +150,15 @@ const ROOT_WAIT_NS: u64 = 3_000_000_000;
 /// The root file system `spec` (`ufs:/dev/gpt/rootfs0`) names, read-only,
 /// and its disk; the disk may take [`ROOT_WAIT_NS`] to appear (FreeBSD's
 /// `parse_mount`).
-fn mount_root_from(s: &Sleepable, spec: &str) -> Result<(Arc<Mount>, Arc<storage::Disk>), Errno> {
+fn mount_root_from(
+    s: &Sleepable,
+    spec: &str,
+) -> Result<(Arc<Mount>, Option<Arc<storage::Disk>>), Errno> {
     let (fstype, dev) = spec.split_once(':').ok_or(Errno::EINVAL)?;
     kprintln!("Trying to mount root from {fstype}:{dev} []...");
+    if fstype == "zfs" {
+        return mount_root_zfs(s, dev).map(|m| (m, None));
+    }
     if fstype != "ufs" {
         return Err(Errno::ENOENT);
     }
@@ -183,7 +189,22 @@ fn mount_root_from(s: &Sleepable, spec: &str) -> Result<(Arc<Mount>, Arc<storage
         },
         Box::new(fs),
     );
-    Ok((m, disk.into_disk()))
+    Ok((m, Some(disk.into_disk())))
+}
+
+/// The ZFS dataset `dataset` as the root, read-only: the module the loader preloaded makes the
+/// mount, importing the pool first (`MNT_ROOTFS`), as FreeBSD's `zfs_mount` does for the root.
+fn mount_root_zfs(s: &Sleepable, dataset: &str) -> Result<Arc<Mount>, Errno> {
+    let entry = vfs::types::find(b"zfs").ok_or(Errno::ENODEV)?;
+    let mut from = dataset.as_bytes().to_vec();
+    from.push(0);
+    let options = [(b"from\0".to_vec(), from)];
+    let req = vfs::types::MountRequest {
+        options: &options,
+        flags: MNT_RDONLY | MNT_ROOTFS,
+        covered: None,
+    };
+    vfs::types::mount(s, &entry, &req)
 }
 
 /// The root file system (see the module comment), and the disk it is on
@@ -191,7 +212,7 @@ fn mount_root_from(s: &Sleepable, spec: &str) -> Result<(Arc<Mount>, Arc<storage
 fn mount_root(s: &Sleepable) -> (Arc<Mount>, Option<Arc<storage::Disk>>) {
     if let Some(spec) = crate::boot::value("vfs.root.mountfrom") {
         match mount_root_from(s, spec) {
-            Ok((m, disk)) => return (m, Some(disk)),
+            Ok((m, disk)) => return (m, disk),
             Err(e) => kprintln!("Mounting from {spec} failed with error {}.", e.get()),
         }
     }
@@ -230,6 +251,7 @@ pub(crate) fn init() {
     }
     // SAFETY: boot runs in the first kernel thread, which may sleep.
     let s = unsafe { Sleepable::assume() };
+    crate::syscall::preload_modules(&s);
     let (root, root_disk) = mount_root(&s);
     if let Some(line) = crate::console::dual_report() {
         kprintln!("{line}");

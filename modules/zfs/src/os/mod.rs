@@ -15,6 +15,7 @@ mod disk;
 mod file;
 mod params;
 mod refused;
+pub(crate) mod root;
 mod sha2;
 mod spa;
 pub(crate) mod stack;

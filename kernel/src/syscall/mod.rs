@@ -34,6 +34,7 @@ mod io;
 mod ipc;
 mod jail;
 mod kld;
+pub(crate) use kld::preload as preload_modules;
 mod mem;
 mod misc;
 mod netlink;

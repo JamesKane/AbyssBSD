@@ -17,7 +17,7 @@ mod setattr;
 pub(crate) mod sys;
 mod unlink;
 mod xattr;
-mod zfsvfs;
+pub(crate) mod zfsvfs;
 mod znode;
 
 use alloc::sync::Arc;

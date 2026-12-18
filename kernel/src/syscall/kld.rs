@@ -76,6 +76,24 @@ pub(super) fn kldload(s: &Sleepable, file: u64) -> SysResult {
     Ok(u64::from(id.cast_unsigned()))
 }
 
+/// Loads the modules the boot loader read for it (`loader.conf`'s `*_load`, and `zfs.ko` for a
+/// ZFS root), before the root file system is mounted: the root may be one of theirs.
+pub(crate) fn preload(s: &Sleepable) {
+    for (name, range) in crate::boot::info().modules.iter() {
+        // SAFETY: the loader's boot information names boot data it filled with the module's file,
+        // RAM in the direct map that the memory map keeps from the allocator and nothing writes.
+        let file = unsafe { crate::boot::phys_bytes(range) };
+        let path = alloc::format!("/boot/kernel/{name}");
+        match crate::kld::load(s, files(), name.as_bytes(), path.as_bytes(), file, built_in) {
+            Ok(id) => kprintln!(
+                "kld: preloaded {name} ({} KiB) as file {id}",
+                file.len() / 1024
+            ),
+            Err(e) => kprintln!("kld: preloading {name} failed with error {}", e.get()),
+        }
+    }
+}
+
 fn base_name(path: &[u8]) -> &[u8] {
     path.rsplit(|&b| b == b'/').next().unwrap_or(path)
 }

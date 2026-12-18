@@ -976,7 +976,7 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
             let req = vfs::types::MountRequest {
                 options: opts,
                 flags,
-                covered: &covered,
+                covered: Some(&covered),
             };
             if let Some(r) = vfs::types::update(s, covered.mount(), &req) {
                 r?;
@@ -1220,7 +1220,7 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
             let req = vfs::types::MountRequest {
                 options: opts,
                 flags,
-                covered: &covered,
+                covered: Some(&covered),
             };
             vfs::types::mount(s, &t, &req)?
         }

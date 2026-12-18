@@ -58,7 +58,18 @@ impl FsType for Type {
             return Err(Errno::EPERM);
         }
         let opts = options(req);
-        domount(s, name, &opts)
+        // The root: the pool is not imported yet (`zfs_mount`'s `spa_import_rootpool`).
+        let root = req.flags & abi::mount::MNT_ROOTFS != 0;
+        if root {
+            let pool = name.split(|&c| c == b'/').next().unwrap_or(name);
+            let pool = core::str::from_utf8(pool).map_err(|_| Errno::EINVAL)?;
+            crate::os::root::import(s, pool)?;
+        }
+        let (mut info, fs) = domount(s, name, &opts)?;
+        if root {
+            info.flags |= abi::mount::MNT_ROOTFS;
+        }
+        Ok((info, fs))
     }
 }
 

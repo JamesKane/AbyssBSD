@@ -428,7 +428,7 @@ pub(crate) fn cross(zfs: &Zfs, s: &Sleepable, v: &Arc<Vnode>, ns: &Namespace) ->
         let req = MountRequest {
             options: &options,
             flags: MNT_RDONLY | MNT_NOSUID,
-            covered: v,
+            covered: Some(v),
         };
         match vfs::types::mount(s, &entry, &req) {
             Ok(m) => {
