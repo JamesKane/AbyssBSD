@@ -123,6 +123,21 @@ lookups); a znode now answers from `z_mode`, `z_uid`, `z_gid`, `z_pflags` as Fre
 does. `open_close` 1.18 -> 1.06; `fs.zfs` 1.035 (3 runs). Same VM, same VFS: UFS `open_close` 0.98 and
 `readdir` 0.67, so what is left is in the module (`readdir` 1.13 not yet traced).
 
+**Fix 7 (2026-12-18): `arc_default_max` as FreeBSD's.** The larger of 5/8 of memory and all but 1 GiB
+(it was half). `seq_read.warm` 1.26 -> 1.23.
+
+**Fix 8 (2026-12-18): large buffers from the direct map.** A power-of-two buffer from 16 KiB (OpenZFS's
+zio buffers, the 128 KiB records) is taken as contiguous pages of the direct map when the heap has a
+block now (`Heap::allocate_contiguous`: no wait, no reclaim), else the mapped path as before; the
+free is the same. The mapped path costs a 4 KiB translation per page, to map, to unmap and to touch.
+`rand_write` 1.14 -> 0.90. (Tried first by aligning such buffers past a page, which forces contiguous
+pages and waits for them: the kld case hung on a fragmented heap; reverted.)
+
+**State after fix 8: `fs.zfs` geometric mean 1.017 (6 runs; 1.008 and 1.013 in two 3-run runs), gate
+1.02: met, with little margin.** Left, by ratio: `fsync` 1.27, `create` 1.24, `seq_write` noisy,
+`seq_read.warm` 1.20, `extract` 1.11, `readdir`/`rand_read` 1.13, `unlink` 1.10, `open_close` 1.06.
+Tried and dropped: waking a taskq worker after unlocking its queue (no change).
+
 ## 3. Open
 
 - A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool
