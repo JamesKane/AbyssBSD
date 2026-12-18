@@ -4284,6 +4284,15 @@ zfs_snapshots(void)
 	CHECK(strcmp(text_of("/tmp/zmnt/.zfs/snapshot/s1/sn/f"), "one") == 0, "mounted again");
 	CHECK(mounts_from("abz2pop@s1") == 1, "mounted again once");
 
+	/* Unload is refused while a snapshot is mounted. */
+	CHECK(mounts_from("abz2pop@s1") == 1, "s1 is mounted for the unload check");
+	{
+		int zid = kldfind("zfs.ko");
+
+		CHECK(zid > 0, "zfs.ko");
+		FAILS(kldunload(zid), EBUSY);
+	}
+
 	/* A forced unmount takes a snapshot that has a file open; the file's reads then fail. */
 	fd = open("/tmp/zmnt/.zfs/snapshot/s1/sn/f", O_RDONLY);
 	CHECK(fd >= 0, "open before the forced unmount");
