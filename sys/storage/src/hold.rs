@@ -315,13 +315,22 @@ impl Hold {
     /// a module can be given: a destructor has none.
     #[inline(never)]
     pub fn leave(&mut self) {
-        let gone = {
+        let (gone, closes) = {
             let mut holds = HOLDS.lock();
             let at = holds.iter().position(|e| e.id == self.id);
-            at.map(|i| holds.swap_remove(i))
+            let gone = at.map(|i| holds.swap_remove(i));
+            let closes = gone.as_ref().and_then(|e| {
+                let root = e.on.root();
+                (!holds.iter().any(|h| within(&h.on, &root))).then_some(root)
+            });
+            (gone, closes)
         };
         // Outside the lock: it may be the disk's last reference.
         drop(gone);
+        if let Some(root) = closes {
+            // A close cannot be refused.
+            let _ = root.holds_changed(None);
+        }
     }
 
     /// Changes the counts of hold `self` (a mount going read-write or back, `ffs_mount`'s
@@ -398,7 +407,8 @@ impl Named {
         // Both made before the lock: they allocate.
         let edited = edited(self);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let spoils = {
+        let root = self.disk.root();
+        let (spoils, opens) = {
             let mut holds = HOLDS.lock();
             if self.is_gone() {
                 return Err(Errno::ENXIO);
@@ -406,6 +416,7 @@ impl Named {
             if refuses(all(&holds, &edited, 0), self, &who, mode, foot_shooting()) {
                 return Err(Errno::EPERM);
             }
+            let opens = !holds.iter().any(|e| within(&e.on, &root));
             let first = mode.w > 0 && who != Who::Table && !written(&holds, self, None);
             holds.push(Entry {
                 id,
@@ -414,8 +425,14 @@ impl Named {
                 mode,
                 watch: watch.clone(),
             });
-            first
+            (first, opens)
         };
+        // The driver may refuse the first hold (a volume that cannot be opened).
+        if opens && let Err(e) = root.holds_changed(Some(s)) {
+            let mut hold = Hold { id, watch };
+            hold.leave();
+            return Err(e);
+        }
         if spoils {
             crate::disk::spoil(s, self);
         }

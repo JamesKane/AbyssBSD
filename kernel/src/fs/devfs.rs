@@ -353,7 +353,18 @@ impl CharDevice for DiskDev {
             // table's.
             DIOCGFWSECTORS => put(arg, &crate::geom_kern::fw_geometry(&self.0).1.to_ne_bytes()),
             DIOCGFWHEADS => put(arg, &crate::geom_kern::fw_geometry(&self.0).0.to_ne_bytes()),
-            DIOCGSTRIPESIZE | DIOCGSTRIPEOFFSET => put(arg, &0i64.to_ne_bytes()),
+            DIOCGSTRIPESIZE => put(
+                arg,
+                &i64::try_from(crate::geom_kern::stripe(&self.0).0)
+                    .unwrap_or(0)
+                    .to_ne_bytes(),
+            ),
+            DIOCGSTRIPEOFFSET => put(
+                arg,
+                &i64::try_from(crate::geom_kern::stripe(&self.0).1)
+                    .unwrap_or(0)
+                    .to_ne_bytes(),
+            ),
             DIOCGFLUSH => self.0.flush(s).map_err(bio_errno)?,
             // `g_dev_ioctl`: whole sectors, sent in pieces of at most
             // `kern.geom.dev.delete_max_sectors`. A node not open for writing is refused

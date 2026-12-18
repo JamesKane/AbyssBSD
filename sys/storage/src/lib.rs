@@ -35,6 +35,13 @@ pub use hold::{Hold, Named, Watcher, Who, set_foot_shooting};
 pub fn exports() {
     export::keep!(
         Bio::shared,
+        Bio::complete,
+        disk::publish_provider,
+        disk::withdraw,
+        disk::resize,
+        Disk::in_use,
+        Disk::sectors,
+        Disk::describe,
         BioError::errno,
         Named::claim,
         Disk::delete_max,

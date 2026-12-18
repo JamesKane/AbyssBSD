@@ -11,6 +11,7 @@ unsafe extern "C" {
     fn zfs_abyss_register_zfs_type();
     fn zvol_init_impl() -> c_int;
     fn zvol_fini_impl();
+    fn zvol_busy() -> c_int;
 }
 
 // SAFETY: the kernel defines it with this signature (kernel/src/exports.rs), and both are of
@@ -20,10 +21,10 @@ unsafe extern "Rust" {
 }
 
 /// Whether something of ZFS's is in use, which refuses an unload: a mounted file system
-/// (`zfs_busy`) or a volume's device node (`zvol_busy`). No volume has a node until Z3
-/// (ZFS.md §1).
+/// (`zfs_busy`) or a volume's provider (`zvol_busy`).
 pub(crate) fn busy() -> bool {
-    crate::zpl::mounted()
+    // SAFETY: zvol_os.c defines it; it reads a count.
+    crate::zpl::mounted() || unsafe { zvol_busy() } != 0
 }
 
 /// The file system's own start: its znodes and mounts come with file system creation (ZFS.md

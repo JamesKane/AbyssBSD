@@ -22,6 +22,7 @@ mod system;
 mod unmounted;
 mod user;
 mod zlib;
+mod zvol;
 
 pub(crate) use arc::set_ready;
 pub(crate) use params::{publish, retire, tune};

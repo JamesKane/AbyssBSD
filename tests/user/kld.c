@@ -38,6 +38,7 @@
 #include <sys/jail.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
+#include <sys/user.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 
@@ -5346,6 +5347,194 @@ zfs_jails(void)
 	printf("kld: zfs in a jail\n");
 }
 
+
+
+/* The kernel stacks of every process's threads, to the console: what a hung step waits for. */
+static void
+dump_stacks(void)
+{
+	static char buf[64 * 1024];
+	struct kld_file_stat st;
+	int pid, id = kldfind("zfs.ko");
+
+	st.version = sizeof(st);
+	if (id > 0 && kldstat(id, &st) == 0)
+		printf("kld: zfs.ko at %p size %zu\n", st.address, st.size);
+	for (pid = 0; pid < 4000; pid++) {
+		int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_KSTACK, pid };
+		size_t len = sizeof(buf);
+		struct kinfo_kstack *k = (struct kinfo_kstack *)(void *)buf;
+		size_t i;
+
+		if (sysctl(mib, 4, buf, &len, NULL, 0) != 0)
+			continue;
+		for (i = 0; i < len / sizeof(*k); i++)
+			printf("kld: stack pid %d tid %d state %d: %s\n", pid, (int)k[i].kkst_tid,
+			    (int)k[i].kkst_state, k[i].kkst_trace);
+	}
+}
+
+/* A disk node's size, sector size and stripe size, in the words of diskinfo. */
+static void
+disk_geometry(const char *path, off_t *size, u_int *sector, off_t *stripe)
+{
+	int fd = open(path, O_RDONLY);
+
+	CHECK(fd >= 0, "%s: %s", path, strerror(errno));
+	*size = *stripe = 0;
+	*sector = 0;
+	if (fd >= 0) {
+		CHECK(ioctl(fd, DIOCGMEDIASIZE, size) == 0, "%s: size", path);
+		CHECK(ioctl(fd, DIOCGSECTORSIZE, sector) == 0, "%s: sector size", path);
+		CHECK(ioctl(fd, DIOCGSTRIPESIZE, stripe) == 0, "%s: stripe size", path);
+		close(fd);
+	}
+}
+
+/* Whether `path` is there now. */
+static int
+node_is(const char *path)
+{
+	return (access(path, F_OK) == 0);
+}
+
+/*
+ * Volumes as providers (docs/ZFS-Z3.md step 7), what FreeBSD 15.2 did with the same commands
+ * (tests/corpus/zfs/z3/abz3vol-volumes.txt): a node `zvol/POOL/NAME` of 512-byte sectors and a
+ * stripe of `volblocksize`; reads, writes and a file system on it; `volmode=dev` and `none`;
+ * growing; snapshots as nodes with `snapdev`; rename; and a volume that is open is not
+ * destroyed.
+ */
+static void
+zfs_volumes(void)
+{
+	static char out[512];
+	char disk[16], node[32];
+	off_t size, stripe;
+	u_int sector;
+	int i;
+
+	pid_t watch = fork();
+	long heap_before = heap_count("vm.heap_live");
+
+	if (watch == 0) {
+		sleep(200);
+		dump_stacks();
+		_exit(0);
+	}
+	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no blank disk");
+	snprintf(node, sizeof(node), "/dev/%s", disk);
+	ZPOOL("create", "-f", "-mnone", "abzv", node, NULL);
+	ZFS("create", "-V", "16m", "-o", "volblocksize=8k", "abzv/v1");
+	ZFS("create", "-V", "16m", "-o", "volmode=dev", "abzv/vdev");
+	ZFS("create", "-sV", "64m", "-o", "volmode=dev", "abzv/sparse");
+	ZFS("create", "-V", "4m", "-o", "volmode=none", "abzv/hidden");
+
+	disk_geometry("/dev/zvol/abzv/v1", &size, &sector, &stripe);
+	CHECK(size == 16 << 20 && sector == 512 && stripe == 8192, "geometry: %jd %u %jd",
+	    (intmax_t)size, sector, (intmax_t)stripe);
+	CHECK(node_is("/dev/zvol/abzv/vdev") && node_is("/dev/zvol/abzv/sparse") &&
+	    !node_is("/dev/zvol/abzv/hidden"), "the nodes");
+	CHECK(geom_has("zvol/abzv/v1") && geom_has("zvol/abzv/vdev"), "the providers");
+
+	/* A pattern in and out, through the node. */
+	CHECK(shell("/rescue/dd if=/dev/random of=/tmp/vpat bs=64k count=16 status=none && "
+	    "/rescue/dd if=/tmp/vpat of=/dev/zvol/abzv/v1 bs=64k status=none && "
+	    "/rescue/dd if=/dev/zvol/abzv/v1 of=/tmp/vback bs=64k count=16 status=none && "
+	    "[ \"$(/rescue/md5 -q /tmp/vpat)\" = \"$(/rescue/md5 -q /tmp/vback)\" ]") == 0,
+	    "a pattern through the volume");
+	/* Past the end is an error. */
+	CHECK(shell("/rescue/dd if=/tmp/vpat of=/dev/zvol/abzv/v1 bs=64k seek=256 count=1 "
+	    "status=none 2>/dev/null") != 0, "a write past the end");
+
+	/* A file system on it. */
+	(void)mkdir("/tmp/zvm", 0755);
+	CHECK(shell("/rescue/newfs -U /dev/zvol/abzv/v1 >/dev/null && "
+	    "/rescue/mount /dev/zvol/abzv/v1 /tmp/zvm") == 0, "a file system on the volume");
+	write_file("/tmp/zvm/f", "volume", 6);
+	CHECK(shell("/rescue/umount /tmp/zvm") == 0, "umount");
+	CHECK(shell("/rescue/fsck_ffs -n /dev/zvol/abzv/v1 >/dev/null") == 0, "fsck of the volume");
+	zfs_fails_saying("exec 3</dev/zvol/abzv/vdev; /rescue/zfs destroy abzv/vdev 2>&1; r=$?; "
+	    "exec 3<&-; exit $r", "dataset is busy");
+
+	/* Taken away when no one holds it: the last close is settled by a worker. */
+	for (i = 0; i < 100; i++) {
+		if (shell("/rescue/zfs destroy abzv/vdev 2>/dev/null") == 0)
+			break;
+		usleep(100000);
+	}
+	CHECK(i < 100 && !node_is("/dev/zvol/abzv/vdev"), "destroy after the close: %d", i);
+
+	/* A partition table on a provider; a volume of volmode dev has none tasted. */
+	ZFS("create", "-V", "8m", "abzv/v2", NULL, NULL);
+	CHECK(shell("/rescue/gpart create -s gpt zvol/abzv/v2 >/dev/null && "
+	    "/rescue/gpart add -t freebsd-ufs -s 2m zvol/abzv/v2 >/dev/null") == 0, "gpart");
+	CHECK(node_is("/dev/zvol/abzv/v2p1"), "a partition of the volume");
+	ZFS("set", "volmode=dev", "abzv/v2", NULL, NULL, NULL);
+	CHECK(node_is("/dev/zvol/abzv/v2") && !node_is("/dev/zvol/abzv/v2p1"),
+	    "a dev volume has no partitions");
+	ZFS("set", "volmode=geom", "abzv/v2", NULL, NULL, NULL);
+	CHECK(node_is("/dev/zvol/abzv/v2p1"), "the partition again");
+
+	/* Growing, and snapshots as nodes. */
+	ZFS("snapshot", "abzv/v1@snap", NULL, NULL, NULL, NULL);
+	ZFS("set", "volsize=24m", "abzv/v1", NULL, NULL, NULL);
+	disk_geometry("/dev/zvol/abzv/v1", &size, &sector, &stripe);
+	CHECK(size == 24 << 20, "volsize 24m: %jd", (intmax_t)size);
+	CHECK(!node_is("/dev/zvol/abzv/v1@snap"), "snapdev is hidden");
+	ZFS("set", "snapdev=visible", "abzv/v1", NULL, NULL, NULL);
+	CHECK(node_is("/dev/zvol/abzv/v1@snap"), "snapdev visible");
+	disk_geometry("/dev/zvol/abzv/v1@snap", &size, &sector, &stripe);
+	CHECK(size == 16 << 20 && sector == 512 && stripe == 8192, "the snapshot's size: %jd",
+	    (intmax_t)size);
+	CHECK(shell("/rescue/dd if=/tmp/vpat of=/dev/zvol/abzv/v1@snap bs=64k count=1 "
+	    "status=none 2>/dev/null") != 0, "a snapshot is read only");
+	CHECK(shell("/rescue/dd if=/dev/zero of=/dev/zvol/abzv/v1 bs=64k count=16 status=none") == 0,
+	    "overwrite");
+	CHECK(shell("/rescue/mount -r -t ufs /dev/zvol/abzv/v1@snap /tmp/zvm && "
+	    "[ \"$(/rescue/cat /tmp/zvm/f)\" = volume ]; r=$?; /rescue/umount /tmp/zvm; exit $r") == 0,
+	    "the snapshot as it was: a file system with a file");
+	ZFS("set", "snapdev=hidden", "abzv/v1", NULL, NULL, NULL);
+	CHECK(!node_is("/dev/zvol/abzv/v1@snap"), "snapdev hidden again");
+
+	/* Rename and clone. */
+	CHECK(shell("/rescue/dd if=/dev/zvol/abzv/v2 bs=512 count=40 status=none | /rescue/md5 -q "
+	    ">/tmp/vtable-before") == 0, "the table before");
+	ZFS("rename", "abzv/v2", "abzv/w2", NULL, NULL, NULL);
+	CHECK(node_is("/dev/zvol/abzv/w2") && !node_is("/dev/zvol/abzv/v2"), "renamed");
+	CHECK(shell("/rescue/dd if=/dev/zvol/abzv/w2 bs=512 count=40 status=none | /rescue/md5 -q "
+	    ">/tmp/vtable-after && [ \"$(/rescue/cat /tmp/vtable-before)\" = "
+	    "\"$(/rescue/cat /tmp/vtable-after)\" ]") == 0,
+	    "the same blocks under the new name");
+	ZFS("clone", "abzv/v1@snap", "abzv/c1", NULL, NULL, NULL);
+	CHECK(node_is("/dev/zvol/abzv/c1"), "a clone has a node");
+
+
+	/* Unloading is refused while a volume has a node. */
+	{
+		int id = kldfind("zfs.ko");
+
+		CHECK(id > 0, "zfs.ko");
+		FAILS(kldunload(id), EBUSY);
+	}
+
+	/* The nodes go with their pool. */
+	/* Held for a moment still, by a table looked for or a close not yet settled. */
+	for (i = 0; i < 100; i++) {
+		if (zfs_run("/rescue/zpool", "destroy", "abzv", NULL, NULL, NULL, NULL) == 0)
+			break;
+		usleep(100000);
+	}
+	CHECK(i < 100, "destroy of the pool: %d tries", i);
+	CHECK(!node_is("/dev/zvol/abzv/v1") && !node_is("/dev/zvol/abzv/w2"), "gone with the pool");
+	(void)out;
+	kill(watch, SIGKILL);
+	(void)waitpid(watch, NULL, 0);
+	sleep(2);
+	printf("kld: zfs volumes: heap %ld before, %ld after\n", heap_before,
+	    heap_count("vm.heap_live"));
+}
+
 /* The pools on disks, with zfs.ko loaded: a scratch tmpfs for their files. */
 static void
 zfs_disks(void)
@@ -5367,6 +5556,7 @@ zfs_disks(void)
 	zfs_encrypted();
 	zfs_streams();
 	zfs_jails();
+	zfs_volumes();
 	zfs_disk_removed();
 	zfs_disk_boot_code();
 	zfs_disk_holds();
@@ -6177,10 +6367,14 @@ fs_module_doomed_mapping(void)
 	    "object pages %ld to %ld\n", before, after, pages, pages_after, held,
 	    held_after);
 	/*
-	 * Each round's object, gone, leaves its allocation on the page daemon's list of pager
-	 * objects until the list's next pruning (sys/vm's PAGED): one each, no more.
+	 * Each round's objects, gone, leave their allocations on the page daemon's list of pager
+	 * objects until the list's next pruning (sys/vm's PAGED), which a pass of the daemon does:
+	 * a mapping's file and the twin its dirty pages are written through, two each at most. A
+	 * pass inside the window prunes some of what was left before it as well; one before the
+	 * window leaves all of it to the count (29 a window, 16 rounds, when the pass came
+	 * earlier).
 	 */
-	CHECK(after - before < 8 + 16, "%ld allocations more", after - before);
+	CHECK(after - before < 8 + 2 * 16, "%ld allocations more", after - before);
 	CHECK(pages_after - pages < 8, "%ld heap pages more", pages_after - pages);
 	CHECK(held_after - held < 8, "%ld object pages more", held_after - held);
 	printf("kld: a mapping across a forced unmount and the unload\n");

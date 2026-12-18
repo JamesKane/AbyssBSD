@@ -452,6 +452,20 @@ pub(crate) fn fw_geometry(d: &Arc<Disk>) -> (u32, u32) {
     }
 }
 
+/// A provider's stripe size and offset, as `DIOCGSTRIPESIZE` and `DIOCGSTRIPEOFFSET` give them.
+pub(crate) fn stripe(d: &Arc<Disk>) -> (u64, u64) {
+    match d.partition() {
+        Some((_, e)) => {
+            let m = partition_media(d, &e);
+            (m.stripesize, m.stripeoffset)
+        }
+        None => {
+            let desc = d.description();
+            (desc.stripesize, desc.stripeoffset)
+        }
+    }
+}
+
 /// A partition's provider's size and alignment.
 fn partition_media(part: &Arc<Disk>, e: &storage::PartitionEntry) -> Media {
     let desc = part.description();

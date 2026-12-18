@@ -63,6 +63,16 @@ pub trait DiskQueues: Send + Sync {
         None
     }
 
+    /// Whether the disk, or a partition of it, is held changed: the first hold was taken
+    /// (`s` is `Some`, and an error refuses it) or the last was given up (`s` is `None`: from
+    /// wherever the hold was dropped, so it may not sleep). A driver that opens something
+    /// for as long as it is held (a volume's objset) asks [`Disk::in_use`] for the state: calls
+    /// from two threads may arrive in either order.
+    fn holds_changed(&self, s: Option<&Sleepable>) -> Result<(), Errno> {
+        let _ = s;
+        Ok(())
+    }
+
     /// A way to write the disk in a panic (docs/DUMP.md §5), made now, in a thread that may
     /// sleep: `None` if the driver has none (`ENODEV` for `dumpon`).
     fn dump_target(&self, s: &Sleepable) -> Option<Box<dyn crate::dump::DumpTarget>> {
@@ -296,6 +306,8 @@ pub struct Disk {
     /// A partition withdrawn from its table (spoiled, deleted): GEOM withers its provider,
     /// and its consumers get `ENXIO`.
     withered: core::sync::atomic::AtomicBool,
+    /// No partition table is looked for on it (a volume of volmode `dev`).
+    untasted: bool,
 }
 
 /// [`Disk`]'s `claimed`: no claim.
@@ -712,6 +724,30 @@ impl Disk {
         // Cloned in its own statement: no spinlock across the call.
         let queues = queues.lock().clone();
         queues?.ioctl(s, req, arg)
+    }
+
+    /// The disk its driver serves.
+    pub(crate) fn root(self: &Arc<Self>) -> Arc<Disk> {
+        match &self.target {
+            Target::Device { .. } => Arc::clone(self),
+            Target::Partition { parent, .. } => parent.root(),
+        }
+    }
+
+    /// Tells its driver that whether the disk is held changed ([`DiskQueues::holds_changed`]).
+    pub(crate) fn holds_changed(&self, s: Option<&Sleepable>) -> Result<(), Errno> {
+        let Target::Device { queues, gate, .. } = &self.target else {
+            return Ok(());
+        };
+        let Ok(_inside) = gate.enter() else {
+            return Ok(());
+        };
+        // Cloned in its own statement: no spinlock across the call.
+        let queues = queues.lock().clone();
+        match queues {
+            Some(q) => q.holds_changed(s),
+            None => Ok(()),
+        }
     }
 
     /// The disk its driver serves, and where this one starts on it, in bytes.
@@ -1262,6 +1298,7 @@ fn new_partition(disk: &Arc<Disk>, e: &geom::table::Entry, batch: u64) -> Arc<Di
         device_stat: None,
         claimed: core::sync::atomic::AtomicU8::new(FREE),
         withered: core::sync::atomic::AtomicBool::new(false),
+        untasted: false,
         target: Target::Partition {
             parent: Arc::clone(disk),
             first: e.start * u64::from(disk.sector_size),
@@ -1420,6 +1457,9 @@ pub fn set_table(s: &Sleepable, disk: &Arc<Disk>, t: Option<geom::table::Table>)
     for p in &new {
         publish_table(s, p, false);
     }
+    // Uncommitted edits hold the disk (`g_part_ctl`): committing or undoing them lets go.
+    // A close cannot be refused.
+    let _ = disk.root().holds_changed(None);
 }
 
 /// Makes `disk`'s partitions those of its table's entries in use, and returns the new ones.
@@ -1523,10 +1563,19 @@ pub(crate) fn spoil(s: &Sleepable, disk: &Arc<Disk>) {
 /// happens while its partitions are still there, while a writer holds it,
 /// or once it is withdrawn.
 pub fn retaste(s: &Sleepable, disk: &Arc<Disk>) {
-    if disk.is_gone() || disk.table().is_some() || disk.is_written() {
+    if disk.is_gone() || disk.untasted || disk.table().is_some() || disk.is_written() {
         return;
     }
+    // Read through a hold, as GEOM's taste opens the provider: a driver that opens something
+    // for as long as the disk is held (a volume's objset) is asked to in this thread, which
+    // may hold what its open needs (a pool's namespace).
+    let who = crate::hold::Who::Node;
+    let Ok(hold) = crate::hold::Named::from(Arc::clone(disk)).access(s, who, geom::Access::new(1, 0, 0))
+    else {
+        return;
+    };
     publish_table(s, disk, true);
+    drop(hold);
 }
 
 /// What happened to a disk or partition, for whoever names them in `/dev`.
@@ -1569,13 +1618,46 @@ pub fn all() -> Vec<Arc<Disk>> {
 /// Publishes a disk, announces it as FreeBSD does, and publishes its GPT
 /// partitions. Call from the driver's `start`, ready for I/O.
 pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Arc<Disk> {
+    let name = format!("{}{}", info.name, info.unit);
+    let device_stat = Stat::device(
+        info.name,
+        info.unit,
+        info.sector_size,
+        devstat::Kind::GEOM_DISK,
+    );
+    publish_as(s, name, device_stat, true, false, info, queues)
+}
+
+/// Publishes a provider of a name of its own (`zvol/POOL/NAME`, which has no unit), with no
+/// entry in the device list. It is not tasted here, where its driver may not be ready to read it:
+/// with `tables` the caller does it ([`retaste`]); without, no partition table is looked for on
+/// it, ever.
+pub fn publish_provider(
+    s: &Sleepable,
+    name: &str,
+    info: DiskInfo,
+    queues: Arc<dyn DiskQueues>,
+    tables: bool,
+) -> Arc<Disk> {
+    publish_as(s, String::from(name), None, false, !tables, info, queues)
+}
+
+fn publish_as(
+    s: &Sleepable,
+    name: String,
+    device_stat: Option<Arc<Stat>>,
+    taste: bool,
+    untasted: bool,
+    info: DiskInfo,
+    queues: Arc<dyn DiskQueues>,
+) -> Arc<Disk> {
     let sector = info.sector_size.max(1);
     let ss = usize::try_from(sector).unwrap_or(usize::MAX);
     let n = queues.queues().max(1);
     let queues = PreemptLock::new(Some(queues));
     let serial = next_serial();
     let disk = Arc::new(Disk {
-        name: format!("{}{}", info.name, info.unit),
+        name,
         serial,
         sector_size: info.sector_size,
         sectors: AtomicU64::new(info.sectors),
@@ -1591,12 +1673,8 @@ pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Ar
         provider_stat: devstat::for_provider(serial),
         claimed: core::sync::atomic::AtomicU8::new(FREE),
         withered: core::sync::atomic::AtomicBool::new(false),
-        device_stat: Stat::device(
-            info.name,
-            info.unit,
-            info.sector_size,
-            devstat::Kind::GEOM_DISK,
-        ),
+        device_stat,
+        untasted,
         target: Target::Device {
             queues,
             gate: Gate::boxed(),
@@ -1618,7 +1696,9 @@ pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Ar
         DISKS.lock().push(Arc::clone(&disk));
         tell(s, Event::Published(&disk));
     }
-    publish_table(s, &disk, false);
+    if taste {
+        publish_table(s, &disk, false);
+    }
     disk
 }
 
@@ -1627,7 +1707,8 @@ pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Ar
 /// requests are failed. Call from the driver's `stop`, before it resets
 /// the hardware (which must then fail what the hardware still holds).
 pub fn withdraw(s: &Sleepable, disk: &Arc<Disk>) {
-    if let Some(i) = disk.name.find(|c: char| c.is_ascii_digit())
+    if !disk.name.contains('/')
+        && let Some(i) = disk.name.find(|c: char| c.is_ascii_digit())
         && let Ok(unit) = disk.name[i..].parse::<u32>()
     {
         let base = &disk.name[..i];
