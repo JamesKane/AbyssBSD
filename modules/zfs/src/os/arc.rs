@@ -56,6 +56,8 @@ const LONGEST_NS: u64 = 1_000_000_000;
 /// pages by its other means and neither waits for the other for good (ZFS-Z2.md §5.5). The
 /// daemon itself must not wait for memory here either (ZFS.md §8).
 fn low_memory(s: &Sleepable, _: usize) {
+    // The buffers kept for reuse go first (`uma_reclaim`).
+    zfs_spl::release_retained();
     if !READY.load(Ordering::Acquire) {
         return;
     }

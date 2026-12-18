@@ -16,6 +16,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use sched::Sleepable;
+use sync::SpinLock;
 
 // SAFETY: the kernel defines these with these signatures (kernel/src/exports.rs), and both
 // are of one build.
@@ -99,10 +100,125 @@ fn whole(block: Layout) -> (Layout, usize) {
     (layout, header)
 }
 
+/// Freed blocks of more than a page that the heap would unmap and map again: OpenZFS's caches
+/// (`zio_buf_cache`, `zio_data_buf_cache`) keep such buffers, and the kernel heap serves what is
+/// larger than its classes with fresh pages mapped for each allocation and unmapped, on every
+/// processor, with each free. A cached read of a compressed record allocates and frees one of
+/// these each time. A block is kept by its size and alignment, up to [`POOL_BYTES`] in all and
+/// [`POOL_SLOT_BYTES`] of a kind; [`release_retained`] gives them all back, as the page daemon
+/// and the module's end ask.
+const POOL_BYTES: usize = 64 << 20;
+const POOL_SLOT_BYTES: usize = 8 << 20;
+/// Blocks are kept in steps of this many bytes (a zio buffer's), up to [`POOL_LARGEST`].
+const POOL_STEP: usize = 512;
+const POOL_LARGEST: usize = 256 << 10;
+/// The alignments kept apart: a word's two, a sector's, a page's.
+const POOL_ALIGNS: [usize; 3] = [16, 512, PAGE];
+
+struct Pool {
+    /// Each kind's first block, as an address; a block's first word is the address of the next.
+    head: [[usize; POOL_ALIGNS.len()]; POOL_LARGEST / POOL_STEP + 1],
+    count: [[u32; POOL_ALIGNS.len()]; POOL_LARGEST / POOL_STEP + 1],
+    /// The bytes it holds, all kinds.
+    bytes: usize,
+    /// Whether it keeps what is given: not once the module is stopping, whose memory it would
+    /// outlive.
+    open: bool,
+}
+
+static POOL: SpinLock<Pool> = SpinLock::new(Pool {
+    head: [[0; POOL_ALIGNS.len()]; POOL_LARGEST / POOL_STEP + 1],
+    count: [[0; POOL_ALIGNS.len()]; POOL_LARGEST / POOL_STEP + 1],
+    bytes: 0,
+    open: true,
+});
+
+/// Where `layout`'s blocks are kept, if they are.
+fn pool_slot(layout: Layout) -> Option<(usize, usize)> {
+    let size = layout.size();
+    if size <= PAGE || size > POOL_LARGEST || !size.is_multiple_of(POOL_STEP) {
+        return None;
+    }
+    let a = POOL_ALIGNS.iter().position(|&a| a == layout.align())?;
+    Some((size / POOL_STEP, a))
+}
+
+/// A kept block of `layout`, or null.
+fn pool_take(layout: Layout) -> *mut u8 {
+    let Some((i, a)) = pool_slot(layout) else {
+        return ptr::null_mut();
+    };
+    let mut pool = POOL.lock();
+    let head = pool.head[i][a];
+    if head == 0 {
+        return ptr::null_mut();
+    }
+    let block = ptr::with_exposed_provenance_mut::<u8>(head);
+    // SAFETY: a block `pool_give` kept: at least a page, its first word the next one's address.
+    pool.head[i][a] = unsafe { block.cast::<usize>().read() };
+    pool.count[i][a] -= 1;
+    pool.bytes -= layout.size();
+    block
+}
+
+/// Keeps `p`, a block of `layout` that is no longer used, if there is room; whether it did.
+fn pool_give(p: *mut u8, layout: Layout) -> bool {
+    let Some((i, a)) = pool_slot(layout) else {
+        return false;
+    };
+    let size = layout.size();
+    let mut pool = POOL.lock();
+    if !pool.open
+        || pool.bytes + size > POOL_BYTES
+        || pool.count[i][a] as usize * size + size > POOL_SLOT_BYTES
+    {
+        return false;
+    }
+    // SAFETY: the block is the caller's and is not used again, and holds a word at its start.
+    unsafe { p.cast::<usize>().write(pool.head[i][a]) };
+    pool.head[i][a] = p.expose_provenance();
+    pool.count[i][a] += 1;
+    pool.bytes += size;
+    true
+}
+
+/// Gives every block the pool keeps back to the heap.
+pub fn release_retained() {
+    drain();
+}
+
+/// Gives every block back and keeps no more: the module is going.
+pub(crate) fn close_pool() {
+    POOL.lock().open = false;
+    drain();
+}
+
+fn drain() {
+    for (i, a) in
+        (0..=POOL_LARGEST / POOL_STEP).flat_map(|i| (0..POOL_ALIGNS.len()).map(move |a| (i, a)))
+    {
+        let layout = match Layout::from_size_align(i * POOL_STEP, POOL_ALIGNS[a]) {
+            Ok(l) if pool_slot(l).is_some() => l,
+            _ => continue,
+        };
+        loop {
+            let block = pool_take(layout);
+            if block.is_null() {
+                break;
+            }
+            // SAFETY: a block of this layout from the heap, which nothing else holds.
+            unsafe { dealloc(block, layout) };
+        }
+    }
+}
+
 /// Allocates `size` bytes as `flags` say: null only for `KM_NOSLEEP`.
 pub(crate) fn take(size: usize, align: usize, flags: c_int) -> *mut u8 {
     let (layout, header) = whole(layout(size, align));
-    let p = if flags & KM_NOSLEEP != 0 {
+    let kept = pool_take(layout);
+    let p = if !kept.is_null() {
+        kept
+    } else if flags & KM_NOSLEEP != 0 {
         // SAFETY: the layout's size is not zero.
         sched::no_wait(|| unsafe { alloc(layout) })
     } else {
@@ -150,6 +266,9 @@ pub(crate) unsafe fn give(p: *mut u8, size: usize, align: usize) {
     }
     COUNT.fetch_sub(1, Ordering::Relaxed);
     BYTES.fetch_sub(size, Ordering::Relaxed);
+    if pool_give(p, layout) {
+        return;
+    }
     // SAFETY: the caller's contract: the layout is the one it was allocated with.
     unsafe { dealloc(p, layout) };
 }
@@ -369,9 +488,11 @@ extern "C" fn kmem_cache_reap_active() -> c_int {
     0
 }
 
-/// The heap keeps no objects of a cache's own to give back.
+/// The heap keeps no objects of a cache's own; what the pool keeps goes back.
 #[unsafe(no_mangle)]
-extern "C" fn kmem_cache_reap_now(_cache: &Cache) {}
+extern "C" fn kmem_cache_reap_now(_cache: &Cache) {
+    release_retained();
+}
 
 /// Objects do not move (FreeBSD's is as empty).
 #[unsafe(no_mangle)]

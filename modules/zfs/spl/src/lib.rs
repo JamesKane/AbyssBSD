@@ -43,7 +43,7 @@ mod va;
 #[cfg(target_os = "none")]
 pub use kernel::{Ledger, ledger, report, start, stop};
 #[cfg(target_os = "none")]
-pub use mem::{allocate, allocate_nowait, release};
+pub use mem::{allocate, allocate_nowait, release, release_retained};
 
 #[cfg(target_os = "none")]
 mod kernel {
@@ -106,6 +106,7 @@ mod kernel {
     pub fn stop(s: &Sleepable) -> Ledger {
         taskq::stop(s);
         thread::stop(s);
+        mem::close_pool();
         crate::kstat::stop(s);
         ledger()
     }

@@ -4851,3 +4851,9 @@ Reviewed by one agent (Claude Sonnet 5.5), reading only; its five COMMENT items 
   - `Zfs::set_read_only` and `make_writable` need a mounted `zfsvfs_t` that owns its objset; the placeholder mount and `Flags` live until unmount. An objset has no enforced read-only flag (the argument of `dmu_objset_own` only drives the snapshot and encryption checks), so a root owned for writing is safe while the mount flags keep it read-only.
   - Writes are gated by the mount flags, `spa_writeable` and `z_issnap`, all checked or cleared on this path; the drain runs beside live operations as `drain_later` does.
 - Findings: none open.
+
+### modules/zfs/spl/src/mem.rs (Z5 addition: the pool of kept large blocks)
+- Reviewed by one agent (Claude Sonnet 5.5), reading only. It found layout equality, the debug header path, the intrusive list, `KM_ZERO` and the lock's context sound, and one defect: the byte count was updated outside the lock, so a give and a take on two processors could make it underflow (a panic in a debug build). The count is now a field of the locked pool, so the cap is checked under the lock as well; its note on late frees is answered by closing the pool when the module stops (`close_pool`). Those two changes were checked by the author, not by a second review.
+- Invariants:
+  - A kept block is a whole heap block of the layout it keys, at least a page, and on one list at most; its first word is the next block's address, and `take` rewrites the debug header and zeroes for `KM_ZERO` after a block comes out. Nothing allocates or frees with the pool's lock held. A closed pool keeps nothing, and the drain runs after the module's threads are gone.
+- Findings: none open.
