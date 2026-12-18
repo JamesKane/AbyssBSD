@@ -144,6 +144,7 @@ fn publish(p: &Provider, name: &str, sectors: u64) {
         max_transfer: MAX_TRANSFER,
         read_only: p.read_only,
         delete_max: DELETE_MAX,
+        can_flush: true,
     };
     let s = sleepable();
     let dyn_queues: Arc<dyn DiskQueues> = Arc::clone(&p.queues) as Arc<dyn DiskQueues>;

@@ -1016,6 +1016,7 @@ impl Driver for AhciCh {
             delete_max: (drive.trim_blocks * DSM_BLOCK_RANGES) as u64
                 * DSM_RANGE_SECTORS
                 * u64::from(drive.sector_size),
+            can_flush: true,
         };
         bus::manager().log(format_args!(
             "ada{}: <{}> {}",

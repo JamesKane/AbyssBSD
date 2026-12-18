@@ -437,6 +437,7 @@ impl Driver for VtBlk {
                 } else {
                     0
                 },
+                can_flush: true,
             };
             let shared = Shared {
                 queue: Mutex::new(

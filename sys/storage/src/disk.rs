@@ -99,6 +99,10 @@ pub struct DiskInfo {
     /// The most one [`BioOp::Delete`] may carry, in bytes; 0 if the disk cannot delete
     /// (`d_delmaxsize`, `DISKFLAG_CANDELETE`).
     pub delete_max: u64,
+    /// Whether a [`BioOp::Flush`] reaches the device (`DISKFLAG_CANFLUSHCACHE`); a disk with no
+    /// volatile write cache answers it `NotSupported` (`EOPNOTSUPP`) without going to it, as
+    /// GEOM's `g_disk_start` does.
+    pub can_flush: bool,
 }
 
 /// Above the binding serializer, below drivers' own queue locks.
@@ -291,6 +295,7 @@ pub struct Disk {
     sectors: AtomicU64,
     max_transfer: usize,
     delete_max: u64,
+    can_flush: bool,
     read_only: bool,
     /// A disk's partition table, while its partitions are published.
     table: SpinLock<Option<Arc<Table>>>,
@@ -619,7 +624,11 @@ impl Disk {
 
     fn check(&self, bio: &Bio) -> Result<(), BioError> {
         if bio.op == BioOp::Flush {
-            return Ok(());
+            return if self.can_flush {
+                Ok(())
+            } else {
+                Err(BioError::NotSupported)
+            };
         }
         if matches!(bio.op, BioOp::Write | BioOp::Delete(_)) && self.read_only {
             return Err(BioError::ReadOnly);
@@ -1291,6 +1300,7 @@ fn new_partition(disk: &Arc<Disk>, e: &geom::table::Entry, batch: u64) -> Arc<Di
         sectors: AtomicU64::new(e.end - e.start + 1),
         max_transfer: disk.max_transfer,
         delete_max: disk.delete_max,
+        can_flush: disk.can_flush,
         read_only: disk.read_only,
         table: SpinLock::new(None),
         description: SpinLock::new(Description::default()),
@@ -1668,6 +1678,7 @@ fn publish_as(
         // transfer). A transfer is at least one sector; less than a sector cannot delete.
         max_transfer: (info.max_transfer / ss * ss).max(ss),
         delete_max: info.delete_max / u64::from(sector) * u64::from(sector),
+        can_flush: info.can_flush,
         read_only: info.read_only,
         table: SpinLock::new(None),
         description: SpinLock::new(Description::default()),

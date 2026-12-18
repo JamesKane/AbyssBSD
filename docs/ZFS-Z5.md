@@ -58,6 +58,13 @@ the build server, stock 15.2-RELEASE, **one run per side** (so no confidence yet
 `rand_write` 1.00, `stat.miss` 0.90, `fsx` 0.70. `fsync` alone is a factor of 1.4 of the mean: the
 largest gap goes first (audit its path against FreeBSD's design, then the cached reads).
 
+**Fix 1 (2026-12-18): fsync.** bhyve's NVMe controller reports no volatile write cache. FreeBSD's `nda`
+then leaves `DISKFLAG_CANFLUSHCACHE` off and GEOM answers every `BIO_FLUSH` with `EOPNOTSUPP` without a
+device command; ours sent the flush, which bhyve serves with a host `fsync` (~3 ms). `DiskInfo` has
+`can_flush` now; the NVMe driver sets it from the controller's VWC bit; a refused flush is not an error
+to the buffer cache (`ffs_use_bio_flush`). Rerun (1 run): `fsync` 154.5 -> 1.33, geometric mean
+1.835 -> **1.401**. Next by size: `rand_read` 3.05, `seq_read.warm` 2.36, `readdir` 1.90, `create` 1.60.
+
 ## 3. Open
 
 - A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool

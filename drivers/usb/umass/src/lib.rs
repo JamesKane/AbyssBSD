@@ -748,6 +748,7 @@ impl Umass {
             delete_max: p.trim.map_or(0, |(_, blocks)| {
                 u64::from(blocks) * u64::from(p.capacity.block_size)
             }),
+            can_flush: true,
         };
         let disk = storage::publish(
             s,

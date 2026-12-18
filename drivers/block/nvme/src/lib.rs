@@ -128,6 +128,9 @@ const DSM_DEALLOCATE: u32 = 1 << 2;
 /// Identify Controller: Optional NVM Command Support, and its Dataset Management bit.
 const CDATA_ONCS: usize = 520;
 const ONCS_DSM: u8 = 1 << 2;
+/// The controller data's volatile write cache byte, and its "present" bit.
+const CDATA_VWC: usize = 525;
+const VWC_PRESENT: u8 = 1;
 /// Identify CNS values.
 const CNS_NAMESPACE: u32 = 0;
 const CNS_CONTROLLER: u32 = 1;
@@ -2207,6 +2210,8 @@ fn configure(
             } else {
                 0
             },
+            // `nda` (`DISKFLAG_CANFLUSHCACHE`): a flush only if there is a cache to flush.
+            can_flush: ctrl.cdata[CDATA_VWC] & VWC_PRESENT != 0,
         };
         let queues = NsQueues {
             ctrl: Arc::clone(ctrl),

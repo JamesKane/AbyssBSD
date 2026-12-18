@@ -387,6 +387,7 @@ fn attach(s: &Sleepable, arg: &mut [u8]) -> Result<(), Errno> {
         // Every kind deletes (`sc->candelete`), any length at once: `md` is its own GEOM
         // class, not a `geom_disk` with a `d_delmaxsize`.
         delete_max: u64::MAX,
+        can_flush: true,
     };
     // `int`s: a negative one is none.
     let geometry =

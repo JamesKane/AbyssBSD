@@ -196,7 +196,12 @@ impl BlockDev for DiskBlocks {
     }
 
     fn flush(&self, s: &Sleepable) -> Result<(), IoError> {
-        self.0.flush(s).map_err(|_| IoError)
+        // A disk with no cache to flush refuses (`EOPNOTSUPP`), which a file system does not mind
+        // (`ffs_use_bio_flush`).
+        match self.0.flush(s) {
+            Ok(()) | Err(storage::BioError::NotSupported) => Ok(()),
+            Err(_) => Err(IoError),
+        }
     }
 }
 
