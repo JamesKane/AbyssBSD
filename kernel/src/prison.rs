@@ -101,6 +101,9 @@ pub(crate) struct Settings {
     pub(crate) allow: u32,
     pub(crate) children_max: i32,
     pub(crate) devfs_ruleset: i32,
+    /// Its own `zfs.mount_snapshot` (OpenZFS's `zfs_jailparam`); `None` inherits the parent's
+    /// (`zfs=inherit`).
+    pub(crate) zfs_mount_snapshot: Option<bool>,
     pub(crate) osrelease: String,
     pub(crate) osreldate: i32,
     /// `jail_remove` was called, or it has no reason to live (`dying`).
@@ -170,6 +173,19 @@ impl Prison {
             st.allow = security::prison0::ALLOW.load(Ordering::Relaxed) | mount_allow::ALL;
         }
         st
+    }
+
+    /// Its `zfs.mount_snapshot`: its own value, or the nearest ancestor's that has one.
+    pub(crate) fn zfs_snapshot_effective(&self) -> bool {
+        match self.st.lock().zfs_mount_snapshot {
+            Some(v) => v,
+            None => self.parent().is_some_and(|p| p.zfs_snapshot_effective()),
+        }
+    }
+
+    /// Its own `zfs.mount_snapshot`, `None` when it inherits (`zfs=inherit`).
+    pub(crate) fn zfs_snapshot_own(&self) -> Option<bool> {
+        self.st.lock().zfs_mount_snapshot
     }
 
     /// Its parent, prison0's own being none.
@@ -540,6 +556,10 @@ impl Jail for Prison {
         self.datasets.lock().clone()
     }
 
+    fn zfs_mount_snapshot(&self) -> bool {
+        self.zfs_snapshot_effective()
+    }
+
     fn zone_attach(&self, name: &[u8]) -> Result<(), Errno> {
         let mut d = self.datasets.lock();
         if d.iter().any(|x| x == name) {
@@ -589,6 +609,7 @@ pub(crate) fn prison0() -> &'static Arc<Prison> {
                 allow: security::allow::PRISON0,
                 children_max: JAIL_MAX,
                 devfs_ruleset: 0,
+                zfs_mount_snapshot: Some(false),
                 osrelease: String::from(abi::sysctl::identity::OSRELEASE),
                 osreldate: abi::sysctl::identity::OSRELDATE,
                 dying: false,
@@ -773,6 +794,7 @@ pub(crate) fn create(n: New) -> Arc<Prison> {
             allow: DEFAULT_ALLOW & ps.allow,
             children_max: 0,
             devfs_ruleset: ps.devfs_ruleset,
+            zfs_mount_snapshot: None,
             osrelease: n.osrelease.unwrap_or(ps.osrelease),
             osreldate: n.osreldate.unwrap_or(ps.osreldate),
             dying: false,

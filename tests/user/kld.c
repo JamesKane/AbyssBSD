@@ -5338,6 +5338,39 @@ in_jail(int jid, const char *const args[])
 	return (status);
 }
 
+/* Sets jail `jid`'s `zfs.mount_snapshot` to `set` (0 or 1; -1 leaves it), and returns what `jail_get` says. */
+static int
+jail_snapshot_param(int jid, int set)
+{
+	struct iovec iov[6];
+	int value = set, got = -1, n = 0;
+
+	if (set >= 0) {
+		memset(iov, 0, sizeof(iov));
+		iov[n].iov_base = __DECONST(char *, "jid");
+		iov[n++].iov_len = 4;
+		iov[n].iov_base = &jid;
+		iov[n++].iov_len = sizeof(jid);
+		iov[n].iov_base = __DECONST(char *, "zfs.mount_snapshot");
+		iov[n++].iov_len = sizeof("zfs.mount_snapshot");
+		iov[n].iov_base = &value;
+		iov[n++].iov_len = sizeof(value);
+		CHECK(jail_set(iov, n, JAIL_UPDATE) == jid, "jail_set zfs.mount_snapshot: %s", strerror(errno));
+	}
+	n = 0;
+	memset(iov, 0, sizeof(iov));
+	iov[n].iov_base = __DECONST(char *, "jid");
+	iov[n++].iov_len = 4;
+	iov[n].iov_base = &jid;
+	iov[n++].iov_len = sizeof(jid);
+	iov[n].iov_base = __DECONST(char *, "zfs.mount_snapshot");
+	iov[n++].iov_len = sizeof("zfs.mount_snapshot");
+	iov[n].iov_base = &got;
+	iov[n++].iov_len = sizeof(got);
+	CHECK(jail_get(iov, n, 0) == jid, "jail_get zfs.mount_snapshot: %s", strerror(errno));
+	return (got);
+}
+
 /*
  * Datasets in a jail (docs/ZFS-Z3.md step 6): `zfs jail` attaches a dataset with the
  * `jailed` property, the jail sees it, what is below it and the parents (read only) and nothing
@@ -5405,6 +5438,29 @@ zfs_jails(void)
 	write_file("/tmp/zjm/inside", "jail", 4);
 	CHECK(strcmp(text_of("/tmp/zjm/.zfs/snapshot/s/inside"), "") == 0, "the snapshot has no file");
 	CHECK(shell("/rescue/umount /tmp/zjm") == 0, "unmount");
+
+	/*
+	 * `zfs.mount_snapshot`: the snapshots of `.zfs` of a dataset the jail has not got mount only
+	 * with the jail parameter (`zfs_mount`, `isctlsnap`); `zfs_jailparam_set` bounds a child by
+	 * its parent, and a jail that does not inherit reports its own value.
+	 */
+	ZFS("snapshot", "abzj/out@s", NULL, NULL, NULL, NULL);
+	ZFS("set", "snapdir=visible", "abzj/out", NULL, NULL, NULL);
+	CHECK(jail_snapshot_param(jid, -1) == 0, "zfs.mount_snapshot is 0 by default");
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/ls", "/tmp/zjo/.zfs/snapshot/s", NULL }) != 0,
+	    "a snapshot of what is not attached, without the parameter");
+	CHECK(mounts_from("abzj/out@s") == 0, "nothing mounted without the parameter");
+	CHECK(jail_snapshot_param(jid, 1) == 1, "set to 1 and read back");
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/ls", "/tmp/zjo/.zfs/snapshot/s", NULL }) == 0,
+	    "a snapshot of what is not attached, with the parameter");
+	CHECK(mounts_from("abzj/out@s") == 1, "mounted with the parameter");
+	CHECK(shell("/rescue/umount /tmp/zjo") == 0, "unmount abzj/out with its snapshot");
+	CHECK(shell("/rescue/mount -t zfs abzj/out /tmp/zjo") == 0, "host mount of abzj/out again");
+	CHECK(jail_snapshot_param(jid, 0) == 0, "set back to 0");
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/ls", "/tmp/zjo/.zfs/snapshot/s", NULL }) != 0,
+	    "refused again");
+	CHECK(mounts_from("abzj/out@s") == 0, "nothing mounted when refused again");
+	ZFS("destroy", "abzj/out@s", NULL, NULL, NULL, NULL);
 
 	/* Taken away. */
 	ZFS("unjail", "zjail", "abzj/in", NULL, NULL, NULL);

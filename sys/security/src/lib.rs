@@ -88,6 +88,11 @@ pub trait Jail: Send + Sync + core::fmt::Debug {
     fn zone_datasets(&self) -> Vec<Vec<u8>> {
         Vec::new()
     }
+    /// Whether the jail may mount the snapshots of `.zfs` of datasets that are not attached to
+    /// it (the jail parameter `zfs.mount_snapshot`).
+    fn zfs_mount_snapshot(&self) -> bool {
+        false
+    }
     /// Attaches dataset `name`; `EEXIST` if it is.
     fn zone_attach(&self, _name: &[u8]) -> Result<(), abi::errno::Errno> {
         Err(abi::errno::Errno::EOPNOTSUPP)

@@ -484,6 +484,15 @@ fn set(
             return Err(said(Errno::EINVAL, "vnet cannot be changed after creation"));
         }
     }
+    // OpenZFS's jail parameters: `zfs` (new or inherit) and `zfs.mount_snapshot` (0 or 1). A
+    // child jail cannot have more than its parent, unless that is prison0 (`zfs_jailparam_set`).
+    let zfs_jsys = opts.int("zfs").map_err(plain)?;
+    let zfs_snap = opts.int("zfs.mount_snapshot").map_err(plain)?;
+    if zfs_jsys.is_some_and(|v| v != JAIL_SYS_NEW && v != JAIL_SYS_INHERIT)
+        || zfs_snap.is_some_and(|v| v != 0 && v != 1)
+    {
+        return Err(plain(Errno::EINVAL));
+    }
     if flags & (JAIL_CREATE | JAIL_ATTACH) == JAIL_CREATE && pr_flags & flags::PERSIST == 0 {
         return Err(said(Errno::EINVAL, "new jail must persist or attach"));
     }
@@ -718,6 +727,9 @@ fn set(
     } else if pr.is_none() && cuflags == JAIL_UPDATE {
         return Err(said(Errno::ENOENT, "update specified no jail"));
     }
+    if zfs_snap == Some(1) && !ppr.is_prison0() && !ppr.zfs_snapshot_effective() {
+        return Err(plain(Errno::EPERM));
+    }
     let created = pr.is_none();
     let pr = match pr {
         Some(e) => e,
@@ -857,6 +869,19 @@ fn set(
         ));
     }
     // Set what was asked.
+    if created || zfs_jsys.is_some() || zfs_snap.is_some() {
+        // A new jail starts from its parent's value (not `inherit`, which follows its changes).
+        let value = if zfs_jsys == Some(JAIL_SYS_INHERIT) && zfs_snap.is_none() {
+            None
+        } else {
+            Some(match zfs_snap {
+                Some(v) => v != 0,
+                None if created => ppr.zfs_snapshot_effective(),
+                None => pr.zfs_snapshot_effective(),
+            })
+        };
+        pr.update(|st| st.zfs_mount_snapshot = value);
+    }
     for (n, af) in [Af::Inet, Af::Inet6].into_iter().enumerate() {
         if let Some(on) = saddrsel[n] {
             pr.ipnet().set_saddrsel(af, on);
@@ -1371,6 +1396,19 @@ fn get(
         JAIL_SYS_INHERIT
     };
     opts.set_int("vnet", vnet).map_err(e)?;
+    // A jail that inherits reports zero, as OpenZFS does.
+    let zfs_own = pr.zfs_snapshot_own();
+    opts.set_int(
+        "zfs",
+        if zfs_own.is_some() {
+            JAIL_SYS_NEW
+        } else {
+            JAIL_SYS_INHERIT
+        },
+    )
+    .map_err(e)?;
+    opts.set_int("zfs.mount_snapshot", i32::from(zfs_own.unwrap_or(false)))
+        .map_err(e)?;
     for name in ["sysvmsg", "sysvsem", "sysvshm"] {
         opts.set_int(name, JAIL_SYS_INHERIT).map_err(e)?;
     }

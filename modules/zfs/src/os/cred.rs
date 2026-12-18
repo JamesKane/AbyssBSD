@@ -185,6 +185,18 @@ fn in_host() -> bool {
     }
 }
 
+/// Whether the calling process's jail has the parameter `zfs.mount_snapshot`: its automounts of
+/// the snapshots of `.zfs` may be of datasets that are not attached to it (`zfs_mount`).
+pub(crate) fn jail_mounts_snapshots() -> bool {
+    let c = abyss_current_cred();
+    // SAFETY: a count is held on it until it is given back, here.
+    unsafe {
+        let allowed = cred(c).jail.as_ref().is_some_and(|j| j.zfs_mount_snapshot());
+        abyss_cred_release(c);
+        allowed
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn spl_inglobalzone(_process: *const c_void) -> c_int {
     in_host().into()

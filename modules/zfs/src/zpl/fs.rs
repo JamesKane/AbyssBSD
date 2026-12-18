@@ -55,7 +55,12 @@ impl FsType for Type {
         // SAFETY: a C string and a place for the answer; the function is ours (os/cred.rs).
         let visible = unsafe { zone_dataset_visible(cname.as_ptr().cast(), &raw mut writable) };
         if visible == 0 || writable == 0 {
-            return Err(Errno::EPERM);
+            // Snapshots may be mounted in `.zfs` for datasets that are not the jail's, if the jail
+            // parameter `zfs.mount_snapshot` allows it (`zfs_mount`'s `isctlsnap`).
+            let in_ctl = req.covered.is_some_and(|c| super::ctldir::is_ctl(c.ino()));
+            if !(in_ctl && name.contains(&b'@') && crate::os::cred::jail_mounts_snapshots()) {
+                return Err(Errno::EPERM);
+            }
         }
         let opts = options(req);
         // The root: the pool is not imported yet (`zfs_mount`'s `spa_import_rootpool`).

@@ -481,14 +481,22 @@ pub(crate) fn unmount_snapshots(
 }
 
 /// `zfsctl_snapshot_unmount`: the mount of snapshot `name` (`pool/dataset@snapshot`), if there
-/// is one, unmounted by force; nothing is not an error.
+/// is one, unmounted by force; nothing is not an error. The snapshot is about to go or change
+/// name, so the names the dataset's mounts have cached for its `.zfs/snapshot` (the old name,
+/// which a lookup would otherwise find again) are forgotten.
 pub(crate) fn unmount_snapshot(s: &Sleepable, name: &[u8]) {
     let Some(ns) = vfs::namei::global() else {
         return;
     };
+    let dataset = name.split(|&c| c == b'@').next().unwrap_or(name);
     for m in ns.mounts() {
         if m.type_name() == "zfs" && m.from_name() == name {
             let _ = ns.unmount(s, &m, true);
+        }
+    }
+    for m in ns.mounts() {
+        if m.type_name() == "zfs" && m.from_name() == dataset {
+            vfs::cache::purge_fs(m.id);
         }
     }
 }
