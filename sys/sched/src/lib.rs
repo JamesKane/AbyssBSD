@@ -1472,6 +1472,10 @@ pub(crate) fn switch_away() {
     let mut inner = cur.inner.lock();
     let state = inner.state;
     let elapsed = now.saturating_sub(inner.since);
+    if state == State::Dead {
+        cur.dbg[0].fetch_add(1, Ordering::Relaxed);
+        cur.dbg[1].store(u64::from(c.id.0), Ordering::Relaxed);
+    }
     if !cur.idle {
         // `sched_switch`: the time since the last update was spent running.
         inner.pct.update(hz_of(now), true);
@@ -1664,6 +1668,8 @@ fn finish_switch() {
             // Reaped by the next thread to start, or after a while
             // (`thread_stash`): waking a thread here would cost each exit
             // a wakeup, often of another CPU.
+            t.dbg[2].fetch_add(1, Ordering::Relaxed);
+            t.dbg[3].store(u64::from(c.id.0), Ordering::Relaxed);
             let mut z = ZOMBIES.lock();
             if z.is_empty() {
                 ZOMBIES_SINCE.store(platform().now(), Ordering::Relaxed);

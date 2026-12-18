@@ -41,6 +41,7 @@ impl RunQueue {
     }
 
     /// Queues `t` behind threads of equal priority.
+    #[track_caller]
     pub(crate) fn push(&mut self, t: Arc<Thread>, p: Priority) {
         let i = Self::index(p);
         self.queues[i].push_back(t);

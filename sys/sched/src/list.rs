@@ -16,6 +16,8 @@ pub(crate) struct Link {
     next: *const Thread,
     prev: *const Thread,
     linked: bool,
+    /// Where the thread was last pushed, for the panic of a second push.
+    pushed_at: Option<&'static core::panic::Location<'static>>,
 }
 
 impl Link {
@@ -24,6 +26,7 @@ impl Link {
             next: ptr::null(),
             prev: ptr::null(),
             linked: false,
+            pushed_at: None,
         }
     }
 }
@@ -57,6 +60,7 @@ impl ThreadList {
         self.len == 0
     }
 
+    #[track_caller]
     pub(crate) fn push_back(&mut self, t: Arc<Thread>) {
         let p = Arc::into_raw(t);
         // SAFETY: `p` is live (we hold its reference) and, per the
@@ -66,13 +70,18 @@ impl ThreadList {
             if link.linked {
                 let state = (*p).inner.try_lock().map(|i| i.state);
                 panic!(
-                    "thread {} already on a list (state {state:?}, on_cpu {}, this list holds {})",
+                    "thread {} already on a list (state {state:?}, on_cpu {}, this list holds {}), \
+                     pushed at {:?} before, now at {}; dbg {:?}",
                     (*p).name(),
                     (*p).on_cpu.load(core::sync::atomic::Ordering::Relaxed),
-                    self.len
+                    self.len,
+                    link.pushed_at,
+                    core::panic::Location::caller(),
+                    (*p).dbg
                 );
             }
             link.linked = true;
+            link.pushed_at = Some(core::panic::Location::caller());
             link.next = ptr::null();
             link.prev = self.tail;
             match self.tail.as_ref() {

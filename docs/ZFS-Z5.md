@@ -46,10 +46,17 @@ property of our create path.
 
 ## 3. Open
 
-- A scheduler panic seen once in a `x86_64-kld` run (not reproduced in four reruns): `thread
-  vdev_validate already on a list (state Dead)` at `sys/sched/src/list.rs:68`, from
-  `sched::finish_switch` in the idle loop, right after `zpool export abz2log`. The log is kept in
-  `~/.cache/abyss-z3f/sched-panic-1.log`. A dead thread reached a run list twice: to be
-  hunted with an event timeline of the thread's states (not guessed).
+- A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool
+  import/export cycles, not more often with the host CPUs loaded): `thread vdev_validate` / `vdev_open
+  already on a list (state Dead, on_cpu false, this list holds 1)`, from `sched::finish_switch` on a
+  secondary CPU's idle thread, right after a `zpool export`. The second run's message says the thread was
+  pushed at `sys/sched/src/lib.rs:1671` (the zombie list) before and now again at the same line: a dead
+  thread went through `finish_switch` twice, with nothing reaping it in between. Ruled out by reading:
+  `make_runnable` (refuses a dead thread), `wake_all`/mutex `unlock_slow` (their local lists hold sleeping
+  threads only), the list code (`unlink` clears the link), the taskq and `spl_thread_exit` paths (one exit).
+  The panic now prints the last push site and four counters (`Thread::dbg`: switches away while dead and
+  their CPU, queues for reaping and their CPU), so the next occurrence says whether `switch_away` ran
+  twice for the thread (it would then have been current on two CPUs) or `finish_switch` ran twice for one
+  switch. Logs: `~/.cache/abyss-z3f/sched-panic-1.log`, `loop-8.log`.
 - Z3's leftovers that belong to speed: the stack copies of HMAC state, key schedules, `kmem_cache`
   object retention, scatter lists (ZFS-NATIVE.md §4).

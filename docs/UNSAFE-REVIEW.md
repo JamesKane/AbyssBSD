@@ -667,6 +667,7 @@ FILES: 15 reviewed of 15 with unsafe
   `push_back`/`unlink`).
 - Findings: none
 - Self-review, 2026-12-10 (Claude Sonnet 5.5, solo): `push_back`'s "already on a list" assertion became a panic that names the thread and reports its state (`try_lock`, so it cannot deadlock), `on_cpu` and the list length; no other change to the list code.
+- Self-review, 2026-12-18 (Claude Sonnet 5.5, solo, not independent): the same panic also reports where the thread was last pushed (`Link::pushed_at`, a `&'static Location` set under the list's lock and reset with the link) and the thread's `dbg` counters (atomics, read through the live `p`); nothing else in the list code changed.
 
 ### sys/sched/src/lock/contention.rs
 - Sites: 1
