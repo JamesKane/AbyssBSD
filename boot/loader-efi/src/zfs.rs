@@ -100,12 +100,21 @@ pub(crate) fn pools(st: &SystemTable, boot: Handle) -> Vec<Found<'_>> {
 impl Found<'_> {
     /// The boot environment to use: the pool's `bootfs`, else `POOL/ROOT/default`; and the others
     /// there are, for the log.
-    pub(crate) fn boot_environment(&self, con: &mut Console<'_>) -> Option<String> {
+    pub(crate) fn boot_environment(
+        &self,
+        asked: Option<&str>,
+        con: &mut Console<'_>,
+    ) -> Option<String> {
         let name = self.pool.name();
         let root = format!("{name}/ROOT");
         let others = self.pool.children(&root).unwrap_or_default();
-        let chosen = match self.pool.bootfs() {
-            Ok(Some(b)) => b,
+        let chosen = match (asked, self.pool.bootfs()) {
+            // `vfs.root.mountfrom=zfs:POOL/ROOT/BE`, from the command line, names the
+            // environment (FreeBSD's loader takes `currdev`/`vfs.root.mountfrom` likewise).
+            (Some(be), _) if be.strip_prefix(name).is_some_and(|r| r.starts_with('/')) => {
+                String::from(be)
+            }
+            (_, Ok(Some(b))) => b,
             _ => format!("{root}/default"),
         };
         let _ = writeln!(

@@ -30,7 +30,41 @@ const STEPS: &[Step] = &[
         "\nroot-on-zfs\r\n",
         "a file is written and read back",
     ),
-    step("sync\n", "\n", "synced"),
+    step(
+        "zpool list -H -o name,health\n",
+        "abzroot\tONLINE",
+        "the pool is imported",
+    ),
+    // A second boot environment, as `bectl create` makes one: a clone of the running one.
+    step(
+        "zfs snapshot abzroot/ROOT/default@second && \
+         zfs clone -o canmount=noauto abzroot/ROOT/default@second abzroot/ROOT/second && \
+         echo clone-$?\n",
+        "\nclone-0\r\n",
+        "a second boot environment is cloned",
+    ),
+    // The ESP is mounted read-write at `/boot/efi`; the loader reads the command line there.
+    step(
+        "echo 'abyss.shell=1 abyss.verifier=1 vfs.root.mountfrom=zfs:abzroot/ROOT/second' \
+         > /boot/efi/EFI/ABYSS/CMDLINE && sync && echo cmdline-$?\n",
+        "\ncmdline-0\r\n",
+        "the loader is told to boot it",
+    ),
+];
+
+/// What the shell on the second boot environment is asked.
+const SECOND: &[Step] = &[
+    step("PATH=/rescue:$PATH\n", "\n", "the rescue tools"),
+    step(
+        "mount\n",
+        "abzroot/ROOT/second on / (zfs, local",
+        "the root is the second boot environment",
+    ),
+    step(
+        "cat /zfsroot-test\n",
+        "\nroot-on-zfs\r\n",
+        "the file the first one wrote came with the clone, so the first pool was left clean",
+    ),
 ];
 
 /// Builds the disk, boots it, and runs [`STEPS`].
@@ -49,13 +83,22 @@ pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result
         smp: 4,
         mem: "2G".into(),
         nvme: true,
+        allow_reset: true,
         ..Vm::new(Vmm::Qemu, arch, copy)
     };
     let mut session = Session::start(vm, &log)?;
     let result = (|| -> Result<()> {
         session.expect("# ", Duration::from_secs(300))?;
         session.script(crate::expect::SHELL, Duration::from_secs(30))?;
-        session.script(STEPS, Duration::from_secs(120))
+        session.script(STEPS, Duration::from_secs(120))?;
+        session.send("reboot\n")?;
+        session.expect(
+            "loader: root zfs:abzroot/ROOT/second",
+            Duration::from_secs(300),
+        )?;
+        session.expect("# ", Duration::from_secs(300))?;
+        session.script(crate::expect::SHELL, Duration::from_secs(30))?;
+        session.script(SECOND, Duration::from_secs(120))
     })();
     let _ = session.finish(Duration::from_secs(5));
     Ok(result.map_err(|e| {

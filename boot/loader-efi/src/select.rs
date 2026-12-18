@@ -113,8 +113,13 @@ pub(crate) fn from_zfs(
     settings: &Settings,
     con: &mut Console<'_>,
 ) -> Option<Choice> {
+    let asked = settings
+        .get("vfs.root.mountfrom")
+        .and_then(|v| core::str::from_utf8(v).ok())
+        .and_then(|v| v.strip_prefix("zfs:"))
+        .map(String::from);
     for found in zfs::pools(st, device) {
-        let Some(be) = found.boot_environment(con) else {
+        let Some(be) = found.boot_environment(asked.as_deref(), con) else {
             continue;
         };
         let fs = match found.pool.fs(&be) {
