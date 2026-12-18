@@ -1635,6 +1635,7 @@ FILES: 48 reviewed of 48
     access, but the comment should state that this is the rule relied on.
     - Resolution: fixed in the third pass (`with_frame` makes no reference: it reads the frame whole through the pointer, runs the closure on the copy, and writes it back).
 - Self-review, 2026-12-10 (Claude Sonnet 5.5, solo; not an independent review), hardware breakpoints and watchpoints: New `unsafe`: `read_dbregs` and `write_dbregs` call `Thread::debug_state` and `set_debug_state` inside `parked`, which runs its closure while the thread is off CPU and held there, and `sched::set_current_debug` for a user thread's own state; `debug_hit` and `clear_dbregs` set only the running thread's own (`DR6` bits; none at `exec`). The states they store come from `machdep::set_dbregs`, which checks what the hardware routines rely on (see the arch sections). Request data is copied through `UserPtr` as for the other register sets.
+- Self-review, 2026-12-18 (Claude Opus 5.5, solo; not an independent review), `PT_GET_CHILDREN` (15.2): one more `Plain` impl, for `abi::ptrace::PtraceChild`: `repr(C)`, two `i32` then three `u64`, 32 bytes with no padding (the ABI check compares its layout with FreeBSD's `struct ptrace_child`); it is only written out, element by element, through `UserPtr`.
 
 ### kernel/src/qemu.rs
 - Sites: 1

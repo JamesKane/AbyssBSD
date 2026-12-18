@@ -11,7 +11,7 @@
 #   diff-raw: | LINE        (as printed, for reading a mismatch)
 #   diff: done
 #
-# FreeBSD 15.1 runs it from rc.local (cargo xtask --remote freebsd-diff),
+# FreeBSD 15.2 runs it from rc.local (cargo xtask --remote freebsd-diff),
 # AbyssBSD from its boot shell (the shell cases): as root, on the console.
 # Each scenario runs in a new empty directory under /var/tmp, under
 # script(1), leading a session on a terminal of its own, with a fixed

@@ -216,7 +216,8 @@ pub(super) fn renameat(
 
 /// `renameat2(oldfd, old, newfd, new, flags)` (`kern_renameat`):
 /// `renameat`, with `AT_RENAME_NOREPLACE` failing with `EEXIST` if the
-/// new name exists.
+/// new name exists, or `AT_RENAME_EXCHANGE` swapping the two files; not
+/// both.
 pub(super) fn renameat2(
     s: &Sleepable,
     fromfd: u64,
@@ -225,8 +226,10 @@ pub(super) fn renameat2(
     to_ptr: u64,
     flags: u64,
 ) -> SysResult {
+    use abi::fcntl::{AT_RENAME_EXCHANGE, AT_RENAME_NOREPLACE};
     let flags = int(flags).cast_unsigned();
-    if flags & !abi::fcntl::AT_RENAME_NOREPLACE != 0 {
+    let both = AT_RENAME_NOREPLACE | AT_RENAME_EXCHANGE;
+    if flags & !both != 0 || flags & both == both {
         return Err(Errno::EINVAL);
     }
     let p = process()?;
@@ -254,8 +257,9 @@ pub(super) fn renameat2(
         &t.name,
         crate::fs::cred(s),
         vfs::ops::RenameHow {
-            noreplace: flags & abi::fcntl::AT_RENAME_NOREPLACE != 0,
+            noreplace: flags & AT_RENAME_NOREPLACE != 0,
             beneath: fi.beneath || ti.beneath,
+            exchange: flags & AT_RENAME_EXCHANGE != 0,
         },
     )?;
     Ok(0)

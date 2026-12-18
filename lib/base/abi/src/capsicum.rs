@@ -189,6 +189,16 @@ impl CapRights {
         self
     }
 
+    /// These rights without `right` (`cap_rights_clear`); the bits naming
+    /// its element stay.
+    #[must_use]
+    pub const fn without(mut self, right: u64) -> Self {
+        if let Some(i) = index_of(right) {
+            self.cr_rights[i] &= !(right & !(0x1f << 57));
+        }
+        self
+    }
+
     /// These rights and `o`'s (`cap_rights_merge`).
     #[must_use]
     pub const fn union(mut self, o: &Self) -> Self {

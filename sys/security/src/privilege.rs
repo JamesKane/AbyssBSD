@@ -98,6 +98,8 @@ pub enum Priv {
     KenvSet = 120,
     /// `PRIV_KENV_UNSET`: Unset kernel env. variables.
     KenvUnset = 121,
+    /// `PRIV_KENV_READ`: Get/dump kernel env. variables (15.2).
+    KenvRead = 122,
     /// `PRIV_KLD_LOAD`: Load a kernel module.
     KldLoad = 130,
     /// `PRIV_KLD_UNLOAD`: Unload a kernel module.

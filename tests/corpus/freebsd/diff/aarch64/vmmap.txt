@@ -2,6 +2,7 @@ $ procstat -v <mapper>
 PID START END PRT RES PRES REF SHD FLAG TP PATH
 <mapper> * * r-- * * * * CN--- vn /usr/tests/diff/bin/diffproc
 <mapper> * * r-x * * * * CN--- vn /usr/tests/diff/bin/diffproc
+<mapper> * * rw- * * * * CN--- vn /usr/tests/diff/bin/diffproc
 <mapper> * * rw- * * * * ----- sw
 <mapper> * * rw- * * * * C---- vn /usr/tests/diff/bin/diffproc
 <mapper> * * rw- * * * * ----- sw

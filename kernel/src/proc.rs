@@ -127,9 +127,13 @@ pub(crate) fn pgrp_orphaned(pgid: i32) -> bool {
 /// Every live process. The only way to look through the table: a process
 /// whose last reference goes takes the table's lock to leave it, so no
 /// reference may be dropped while it is held. Here none is (each moves
-/// into the list); callers drop theirs after.
+/// into the list); callers drop theirs after. One reaped is gone from here
+/// at once, as `proc_reap` takes it off the lists, whoever still holds a
+/// reference; its pid is free once the last of them goes.
 pub(crate) fn all() -> Vec<Arc<Process>> {
-    PROCS.lock().values().filter_map(Weak::upgrade).collect()
+    let mut procs: Vec<_> = PROCS.lock().values().filter_map(Weak::upgrade).collect();
+    procs.retain(|p| !p.reaped.load(Ordering::Acquire));
+    procs
 }
 
 /// Live processes by pid.
@@ -425,9 +429,10 @@ fn alloc_pid(p: &Weak<Process>) -> i32 {
     pid
 }
 
-/// The live process with pid `pid`.
+/// The process with pid `pid`, running or a zombie, but not one reaped.
 pub(crate) fn find(pid: i32) -> Option<Arc<Process>> {
-    PROCS.lock().get(&pid)?.upgrade()
+    let p = PROCS.lock().get(&pid)?.upgrade()?;
+    (!p.reaped.load(Ordering::Acquire)).then_some(p)
 }
 
 /// What `wait` found: a child's pid and its status, and whether that is
@@ -599,12 +604,15 @@ fn cpu_watch(_: &Sleepable, _: usize) {
             continue;
         }
         any = true;
-        let used = crate::time::ticks_to_ns(p.runtime()) / 1_000_000_000;
-        if used <= lim {
+        // To the nanosecond: whole seconds would let it run on for
+        // another one.
+        let used = crate::time::ticks_to_ns(p.runtime());
+        let ns = |secs: u64| secs.saturating_mul(1_000_000_000);
+        if used <= ns(lim) {
             continue;
         }
         let max = p.limits.lock()[rlimit::CPU as usize].rlim_max;
-        let sig = if used >= max {
+        let sig = if used >= ns(max) {
             kprintln!(
                 "pid {} ({}), jid {}, uid {}: exceeded maximum CPU limit",
                 p.pid,
@@ -754,8 +762,14 @@ pub(crate) struct Process {
     pub(crate) klist: event::Notify,
     /// Pollers and knotes of its process descriptor (`pd_selinfo`).
     pub(crate) pd_sel: event::Notify,
+    /// It was reaped: it is found no more ([`find`], [`all`]), and no more
+    /// events come for `klist`.
+    pub(crate) reaped: AtomicBool,
     /// The pid of the child it forked last (`pd_last_child`).
     last_child: AtomicI32,
+    /// How many files are process descriptors for it (`pd_fpcount`);
+    /// changes with the tree locked.
+    pd_files: AtomicU32,
     /// Its interval and POSIX timers, made on first use (`p_itimers`).
     timers: sync::Once<Box<crate::timers::Timers>>,
     /// Its asynchronous I/O requests, from its first (`p_aioinfo`).
@@ -1091,7 +1105,8 @@ pub(crate) const MAXLOGNAME: usize = 33;
 /// The program a process runs, as `kern.proc` reports it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Image {
-    /// The command name (`ki_comm`): the file name it was run as.
+    /// The command name (`ki_comm`): the name of the file it runs, not of
+    /// a symbolic link that led there.
     pub(crate) comm: Vec<u8>,
     /// The arguments, each NUL-terminated (`kern.proc.args`).
     pub(crate) args: Arc<[u8]>,
@@ -1102,9 +1117,8 @@ pub(crate) struct Image {
 }
 
 impl Image {
-    /// For the program at `path` (as given, from directory `cwd`) run with
-    /// `argv`.
-    fn new(s: &Sleepable, cwd: &Arc<Vnode>, path: &[u8], argv: &[&[u8]]) -> Self {
+    /// For the program at `path`, its whole path, run with `argv`.
+    fn new(path: &[u8], argv: &[&[u8]]) -> Self {
         let name = path.rsplit(|&b| b == b'/').next().unwrap_or(path);
         let comm = name[..name.len().min(abi::kinfo::MAXCOMLEN)].to_vec();
         let mut args = Vec::new();
@@ -1112,22 +1126,10 @@ impl Image {
             args.extend_from_slice(a);
             args.push(0);
         }
-        let full = if path.first() == Some(&b'/') {
-            path.to_vec()
-        } else {
-            let mut dir = crate::fs::namespace()
-                .path_of(s, cwd, &crate::fs::root())
-                .unwrap_or_else(|_| b"/".to_vec());
-            if dir.last() != Some(&b'/') {
-                dir.push(b'/');
-            }
-            dir.extend_from_slice(path);
-            dir
-        };
         Self {
             comm,
             args: args.into(),
-            path: full.into(),
+            path: path.into(),
             auxv: Arc::from([]),
         }
     }
@@ -1186,6 +1188,7 @@ struct Loaded {
     file: Arc<Vnode>,
     space: Arc<AddressSpace>,
     image: crate::exec::Image,
+    /// The whole path of the file it runs, symbolic links followed.
     path: Vec<u8>,
     argv: Vec<Vec<u8>>,
 }
@@ -1283,7 +1286,9 @@ impl Process {
                 zref: AtomicU32::new(zref::PARENT | zref::NEEDPARENT),
                 klist: event::Notify::new(),
                 pd_sel: event::Notify::new(),
+                reaped: AtomicBool::new(false),
                 last_child: AtomicI32::new(0),
+                pd_files: AtomicU32::new(0),
                 timers: sync::Once::new(),
                 aio: SpinLock::new(None),
                 io_counts: [const { AtomicU64::new(0) }; 4],
@@ -1689,6 +1694,21 @@ impl Process {
         self.ppid_tree()
     }
 
+    /// Its children, then the children a debugger took from it (`p_orphans`),
+    /// with whether each is one of those.
+    pub(crate) fn children_and_orphans(&self) -> Vec<(Arc<Self>, bool)> {
+        let tree = TREE.lock();
+        let mut out: Vec<(Arc<Self>, bool)> = tree
+            .children
+            .get(&self.pid)
+            .map(|k| k.iter().map(|c| (Arc::clone(c), false)).collect())
+            .unwrap_or_default();
+        let orphans: Vec<i32> = tree.orphans.get(&self.pid).cloned().unwrap_or_default();
+        drop(tree);
+        out.extend(orphans.into_iter().filter_map(find).map(|c| (c, true)));
+        out
+    }
+
     /// The parent's pid in the tree (`p_pptr`: the debugger while
     /// traced; 1 for an orphan, 0 for a process the kernel started).
     pub(crate) fn ppid_tree(&self) -> i32 {
@@ -1964,7 +1984,7 @@ impl Process {
         let p = Self::create(space, image.layout, None, own(crate::fs::console_table()));
         *p.image.lock() = Image {
             auxv: image.auxv.into(),
-            ..Image::new(s, &root, path, argv)
+            ..Image::new(path, argv)
         };
         *p.text.lock() = core::iter::once(Text::new(&file)?)
             .chain(image.interp)
@@ -2129,10 +2149,14 @@ impl Process {
         share_files: bool,
     ) -> Result<(i32, Option<i32>), Errno> {
         // A user's processes, zombies too, are held to `RLIMIT_NPROC`,
-        // counted by real user, the superuser's included (`fork1`'s
-        // `chgproccnt`).
+        // counted by real user, but not with `PRIV_PROC_LIMIT` (`fork1`).
+        // A limit of 0 is none (`chglimit`).
         let max = self.limits.lock()[rlimit::NPROC as usize].rlim_cur;
-        if max != RLIM_INFINITY && Self::count_of(self.cred().ruid) as u64 >= max {
+        if max != RLIM_INFINITY
+            && max != 0
+            && Self::count_of(self.cred().ruid) as u64 >= max
+            && self.priv_check(crate::cred::Priv::ProcLimit).is_err()
+        {
             return Err(Errno::EAGAIN);
         }
         let space = if vfork {
@@ -2178,21 +2202,22 @@ impl Process {
                     },
                     Ordering::Release,
                 );
-                let file = crate::fs::file::File::new(
-                    crate::fs::file::FileKind::Process(ProcDesc {
-                        process: Arc::clone(&child),
-                        daemon: pdflags & abi::procdesc::PD_DAEMON != 0,
-                    }),
-                    // `procdesc_finit`.
-                    abi::fcntl::FREAD | abi::fcntl::FWRITE,
-                );
+                child.pd_files.store(1, Ordering::Relaxed);
+                let file = ProcDesc::file(&child, pdflags, true);
                 let flags = crate::fs::fdtable::FdFlags {
                     cloexec,
                     clofork: false,
                     resolve_beneath: false,
                 };
-                let installed =
-                    file.and_then(|file| self.files.lock(s).alloc(file, flags, 0, limit));
+                let installed = file.and_then(|file| {
+                    self.files.lock(s).alloc_with(
+                        file,
+                        flags,
+                        Some(ProcDesc::caps(pdflags)),
+                        0,
+                        limit,
+                    )
+                });
                 match installed {
                     Ok(fd) => Some(fd),
                     Err(e) => {
@@ -2272,6 +2297,7 @@ impl Process {
             kids.retain(|c| c.pid != self.pid);
         }
         tree.reaped(self.pid);
+        self.reaped.store(true, Ordering::Release);
     }
 
     /// Ends a `vfork` borrow: the parent may run again.
@@ -2363,10 +2389,9 @@ impl Process {
         let closed = self.files.lock(s).exec();
         crate::fs::closed(self.pid, &closed);
         drop(closed);
-        let cwd = Arc::clone(self.cwd.lock().vnode());
         *self.image.lock() = Image {
             auxv: image.auxv.into(),
-            ..Image::new(s, &cwd, path, argv)
+            ..Image::new(path, argv)
         };
         self.execed.store(true, Ordering::Relaxed);
         *self.text.lock() = core::iter::once(text).chain(image.interp).collect();
@@ -2452,19 +2477,19 @@ impl Process {
         // A program run from a descriptor goes by its path if it has one
         // to find, and a script's interpreter is handed `/dev/fd/N`
         // (`imgact_shell`).
-        let (mut file, mut path, script_name) = match program {
+        let (mut file, mut path, script_name, mut resolved) = match program {
             Program::Path(p) => {
                 if crate::ktrace::cap_tracing() {
                     crate::ktrace::capfail(crate::ktrace::CapFail::Namei(p));
                 }
-                (lookup(p)?, p.to_vec(), p.to_vec())
+                (lookup(p)?, p.to_vec(), p.to_vec(), self.program_path(s, p))
             }
             Program::File(v, fd) => {
                 let dev_fd = alloc::format!("/dev/fd/{fd}").into_bytes();
                 let path = crate::fs::namespace()
                     .path_of(s, &v, &crate::fs::root_of(self))
                     .unwrap_or_else(|_| dev_fd.clone());
-                (v, path, dev_fd)
+                (v, path.clone(), dev_fd, path)
             }
         };
         let mut argv: Vec<Vec<u8>> = argv.iter().map(|a| a.to_vec()).collect();
@@ -2483,7 +2508,12 @@ impl Process {
                 crate::ktrace::capfail(crate::ktrace::CapFail::Namei(&sc.interp));
             }
             file = lookup(&sc.interp)?;
+            resolved = self.program_path(s, &sc.interp);
             path = sc.interp;
+        }
+        // What `AT_EXECPATH` says: an absolute path as given.
+        if path.first() != Some(&b'/') {
+            path.clone_from(&resolved);
         }
         let (cred, setid) = self.exec_cred(s, &file)?;
         let text = Text::new(&file)?;
@@ -2508,9 +2538,28 @@ impl Process {
             file,
             space,
             image,
-            path,
+            path: resolved,
             argv,
         })
+    }
+
+    /// The whole path, from this process's root, of the program that
+    /// `path` leads to, for its name and its path (`do_execve` with
+    /// `vn_fullpath_hardlink`); `path` itself if it cannot be told.
+    fn program_path(&self, s: &Sleepable, path: &[u8]) -> Vec<u8> {
+        let found = crate::fs::found_under(s, self, crate::fs::At::Cwd, path);
+        let Ok(Some((dir, name))) = found else {
+            return path.to_vec();
+        };
+        let Ok(mut full) = crate::fs::namespace().path_of(s, &dir, &crate::fs::root_of(self))
+        else {
+            return path.to_vec();
+        };
+        if full.last() != Some(&b'/') {
+            full.push(b'/');
+        }
+        full.extend_from_slice(&name);
+        full
     }
 
     /// The credential the program `file` runs with (`do_execve`): its
@@ -2912,6 +2961,8 @@ impl Process {
         let mut death_signals: Vec<(Arc<Self>, u32)> = Vec::new();
         // Processes this one traced, to let go once the tree is unlocked.
         let mut untraced: Vec<Arc<Self>> = Vec::new();
+        // Whether init has a child it did not have before.
+        let mut init_news = false;
         let told = {
             let mut tree = TREE.lock();
             self.zombie.store(true, Ordering::Release);
@@ -2939,6 +2990,7 @@ impl Process {
                 }
             }
             if let Some(orphans) = tree.children.remove(&self.pid) {
+                init_news = !orphans.is_empty();
                 for o in orphans {
                     if o.is_traced() {
                         let to = real_parent(&tree, &o);
@@ -2990,6 +3042,7 @@ impl Process {
                     (Some(init), Some(me)) => {
                         tree.parent.insert(self.pid, init.pid);
                         tree.children.entry(init.pid).or_default().push(me);
+                        init_news = true;
                     }
                     _ => {
                         tree.parent.remove(&self.pid);
@@ -2998,6 +3051,7 @@ impl Process {
             }
             told
         };
+        crate::event::procdesc_exited(self);
         // The vfork parent goes on once this is a zombie, as FreeBSD's
         // wakes it under its lock with the state set: a `waitpid` with
         // `WNOHANG` right after finds it (`posix_spawn` reaps a child that
@@ -3009,7 +3063,9 @@ impl Process {
             p.child_gen.fetch_add(1, Ordering::AcqRel);
             p.child_wait.wake_all();
         }
-        if let Some(init) = find(INIT) {
+        // Only with news: init's own child would otherwise end its wait
+        // before its `SIGCHLD` does.
+        if init_news && let Some(init) = find(INIT) {
             init.child_changed();
         }
         // A process it traced forgets its debugger, and is killed
@@ -3424,16 +3480,128 @@ fn arch_fork_return(f: &mut TrapFrame) {
     }
 }
 
-/// A process descriptor (`pdfork`): the file behind the descriptor.
-/// Dropping it is closing the last descriptor.
+/// A process descriptor (`pdfork`, `pdopenpid`): the file behind the
+/// descriptor. Dropping it is closing the last descriptor of this file;
+/// the process may have others.
 pub(crate) struct ProcDesc {
     process: Arc<Process>,
-    daemon: bool,
+    /// Its closing sends no `SIGKILL`: opened with `PD_DAEMON`, or never
+    /// handed out (`F_PD_NOKILL`).
+    nokill: AtomicBool,
+    /// It was never handed out (`F_PD_NOFINSTALL`): its closing leaves the
+    /// process where it is.
+    uninstalled: AtomicBool,
+    /// It is one of the process's descriptors (`pd_fpcount`); one made but
+    /// refused before it was counted does nothing as it goes.
+    counted: AtomicBool,
 }
 
 impl ProcDesc {
     pub(crate) fn process(&self) -> &Arc<Process> {
         &self.process
+    }
+
+    /// A file for `p`, opened with `PD_*` flags `pdflags` (`procdesc_finit`).
+    fn file(
+        p: &Arc<Process>,
+        pdflags: u32,
+        counted: bool,
+    ) -> Result<Arc<crate::fs::file::File>, Errno> {
+        crate::fs::file::File::new(
+            crate::fs::file::FileKind::Process(ProcDesc {
+                process: Arc::clone(p),
+                nokill: AtomicBool::new(pdflags & abi::procdesc::PD_DAEMON != 0),
+                uninstalled: AtomicBool::new(false),
+                counted: AtomicBool::new(counted),
+            }),
+            abi::fcntl::FREAD | abi::fcntl::FWRITE,
+        )
+    }
+
+    /// Its descriptor's rights: all, but `CAP_PTRACE` only with
+    /// `PD_PTRACE_CAP` (`fork1`, `kern_pdopenpid`).
+    fn caps(pdflags: u32) -> crate::fs::fdtable::FileCaps {
+        let mut caps = crate::fs::fdtable::FileCaps::all();
+        if pdflags & abi::procdesc::PD_PTRACE_CAP == 0 {
+            caps.rights = caps.rights.without(abi::capsicum::CAP_PTRACE);
+        }
+        caps
+    }
+
+    /// `pdopenpid(pid, flags)`: a descriptor for process `pid` in `me`'s
+    /// table, for whoever may debug it. One that is exiting is `EBUSY`. In
+    /// capability mode only a parent or debugger may, and any refusal
+    /// there is `ECAPMODE` (`kern_pdopenpid`, `p_canopen`).
+    pub(crate) fn open(
+        me: &Arc<Process>,
+        s: &Sleepable,
+        pid: i32,
+        pdflags: u32,
+        limit: usize,
+    ) -> Result<i32, Errno> {
+        let capmode = me.in_capability_mode();
+        let file = Self::opened(me, pid, pdflags, capmode)
+            .map_err(|e| if capmode { Errno::ECAPMODE } else { e })?;
+        let flags = crate::fs::fdtable::FdFlags {
+            cloexec: pdflags & abi::procdesc::PD_CLOEXEC != 0,
+            clofork: false,
+            resolve_beneath: false,
+        };
+        let kept = Arc::clone(&file);
+        let installed =
+            me.files
+                .lock(s)
+                .alloc_with(file, flags, Some(Self::caps(pdflags)), 0, limit);
+        if installed.is_err()
+            && let crate::fs::file::FileKind::Process(pd) = kept.kind()
+        {
+            // Not handed out: its closing neither kills the process nor
+            // moves it.
+            pd.nokill.store(true, Ordering::Relaxed);
+            pd.uninstalled.store(true, Ordering::Relaxed);
+        }
+        installed
+    }
+
+    /// The file `pdopenpid` installs (`pdopenpid1`).
+    fn opened(
+        me: &Arc<Process>,
+        pid: i32,
+        pdflags: u32,
+        capmode: bool,
+    ) -> Result<Arc<crate::fs::file::File>, Errno> {
+        // `pget(PGET_NOTID | PGET_CANDEBUG)`.
+        if pid > PID_MAX {
+            return Err(Errno::ESRCH);
+        }
+        let p = if pid == me.pid {
+            Arc::clone(me)
+        } else {
+            find(pid).ok_or(Errno::ESRCH)?
+        };
+        me.can_debug(&p)?;
+        // Made before the tree is locked, which its going takes; it counts
+        // once the checks pass.
+        let file = Self::file(&p, pdflags, false)?;
+        let tree = TREE.lock();
+        if p.has_exited() || p.is_zombie() || p.reaped.load(Ordering::Acquire) {
+            return Err(Errno::EBUSY);
+        }
+        // `p_canopen`: in capability mode, its parent or its debugger.
+        if capmode
+            && !(security::knobs::ALLOW_PTRACE_IN_CAP_MODE.load(Ordering::Relaxed)
+                && (tree.parent.get(&p.pid) == Some(&me.pid) || p.trace.lock().oppid == me.pid))
+        {
+            return Err(Errno::ECAPMODE);
+        }
+        if p.pd_files.fetch_add(1, Ordering::Relaxed) == 0 {
+            p.zref.fetch_or(zref::PROCDESC, Ordering::AcqRel);
+        }
+        if let crate::fs::file::FileKind::Process(pd) = file.kind() {
+            pd.counted.store(true, Ordering::Relaxed);
+        }
+        drop(tree);
+        Ok(file)
     }
 
     /// `fstat`: a regular file, owner-accessible while the process lives;
@@ -3449,51 +3617,64 @@ impl ProcDesc {
 
 impl Drop for ProcDesc {
     fn drop(&mut self) {
+        if !self.counted.load(Ordering::Relaxed) {
+            return;
+        }
         let p = &self.process;
         let mut reaped = false;
+        let nokill = self.nokill.load(Ordering::Relaxed);
+        let mut last_file = false;
         let kill = {
             let mut tree = TREE.lock();
-            let last = p.unref(zref::PROCDESC);
-            if p.zombie.load(Ordering::Acquire) {
-                // Reaped now, unless its parent still holds it for `wait`
-                // (`proc_reap` for the descriptor's reference).
-                if last {
-                    if let Some(ppid) = tree.parent.remove(&p.pid)
-                        && let Some(kids) = tree.children.get_mut(&ppid)
-                    {
-                        kids.retain(|c| c.pid != p.pid);
-                    }
-                    tree.clear_orphan(p.pid);
-                    tree.reaped(p.pid);
-                    reaped = true;
-                }
-                false
-            } else if p.waitable() {
-                // Its parent collects it: it stays that parent's child.
-                !self.daemon
-            } else if p.is_traced() {
-                // Its debugger keeps it; its reaper is its real parent from
-                // now on, the one it goes back to (`procdesc_close`).
-                let r = tree.reaper_of(p.pid);
-                tree.clear_orphan(p.pid);
-                p.trace.lock().oppid = r;
-                tree.orphans.entry(r).or_default().push(p.pid);
-                !self.daemon
+            if p.pd_files.fetch_sub(1, Ordering::Relaxed) > 1 {
+                // Another descriptor stays; this one's own kind still
+                // decides the signal (`procdesc_close_tail`).
+                !nokill && !p.zombie.load(Ordering::Acquire)
             } else {
-                // To its reaper (init unless one took the role), which
-                // reaps it when it goes (`procdesc_close`); holding it
-                // even if it was the parent already, which
-                // `proc_reparent` leaves without the reference.
-                let r = tree.reaper_of(p.pid);
-                p.zref.fetch_or(zref::PARENT, Ordering::AcqRel);
-                if tree.parent.get(&p.pid) != Some(&r)
-                    && let Some(rp) = find(r)
-                {
-                    tree.reparent(p, r);
-                    drop(tree);
-                    rp.child_changed();
+                last_file = true;
+                let last = p.unref(zref::PROCDESC);
+                if p.zombie.load(Ordering::Acquire) {
+                    // Reaped now, unless its parent still holds it for `wait`
+                    // (`proc_reap` for the descriptor's reference).
+                    if last {
+                        if let Some(ppid) = tree.parent.remove(&p.pid)
+                            && let Some(kids) = tree.children.get_mut(&ppid)
+                        {
+                            kids.retain(|c| c.pid != p.pid);
+                        }
+                        tree.clear_orphan(p.pid);
+                        tree.reaped(p.pid);
+                        reaped = true;
+                    }
+                    false
+                } else if p.waitable() || self.uninstalled.load(Ordering::Relaxed) {
+                    // Its parent collects it: it stays that parent's child. A
+                    // descriptor never handed out leaves it be too.
+                    !nokill
+                } else if p.is_traced() {
+                    // Its debugger keeps it; its reaper is its real parent from
+                    // now on, the one it goes back to (`procdesc_close`).
+                    let r = tree.reaper_of(p.pid);
+                    tree.clear_orphan(p.pid);
+                    p.trace.lock().oppid = r;
+                    tree.orphans.entry(r).or_default().push(p.pid);
+                    !nokill
+                } else {
+                    // To its reaper (init unless one took the role), which
+                    // reaps it when it goes (`procdesc_close`); holding it
+                    // even if it was the parent already, which
+                    // `proc_reparent` leaves without the reference.
+                    let r = tree.reaper_of(p.pid);
+                    p.zref.fetch_or(zref::PARENT, Ordering::AcqRel);
+                    if tree.parent.get(&p.pid) != Some(&r)
+                        && let Some(rp) = find(r)
+                    {
+                        tree.reparent(p, r);
+                        drop(tree);
+                        rp.child_changed();
+                    }
+                    !nokill
                 }
-                !self.daemon
             }
         };
         if reaped {
@@ -3510,9 +3691,12 @@ impl Drop for ProcDesc {
                 crate::signal::user_info(abi::signal::SIGKILL, 0, abi::signal::code::SI_KERNEL),
             );
         }
-        // Whoever polls the descriptor finds it closed (`procdesc_close`'s
-        // `seldrain`).
-        p.pd_sel.drain();
+        // Whoever polls a descriptor of it finds it closed once the last
+        // goes (`procdesc_free`'s `seldrain`); another's pollers and knotes
+        // stay.
+        if last_file {
+            p.pd_sel.drain();
+        }
     }
 }
 

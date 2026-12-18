@@ -564,7 +564,13 @@ impl Vnode {
     pub fn stat(&self, s: &Sleepable) -> Result<Stat, Errno> {
         // The node's attributes made in place, not through a result.
         let a = self.read(s).live()?.node().attr(s);
-        Ok(self.stat_of(&a))
+        let mut st = self.stat_of(&a);
+        // A file system's root says it is a mount point (15.2's
+        // `kern_statat` and `vn_statfile`, for `VV_ROOT`).
+        if self.is_mount_root() {
+            st.st_bsdflags |= abi::stat::SFBSD_MNTPOINT.cast_signed();
+        }
+        Ok(st)
     }
 
     /// `struct stat` from attributes already read.

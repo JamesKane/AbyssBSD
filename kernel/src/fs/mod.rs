@@ -222,6 +222,7 @@ fn vfs_timestamp() -> Timespec {
 /// disk is found and before any process starts.
 pub(crate) fn init() {
     vfs::set_clock(vfs_timestamp);
+    vfs::namei::set_jail_root(crate::prison::is_root_for);
     vfs::set_rlimit_fsize(file::rlimit_fsize);
     vfs::set_page_ops(crate::mm::space::page_ops());
     for &(name, flags) in TYPES {

@@ -1065,6 +1065,9 @@ fn meta_get(opts: &Opts, which: &str, v: &[u8]) -> Result<(), Errno> {
         if !rest.is_empty() && rest[0] != b'.' {
             continue;
         }
+        if rest == b"." {
+            return Err(Errno::EINVAL);
+        }
         let answer = if rest.is_empty() {
             Some(v.to_vec())
         } else {

@@ -773,7 +773,7 @@ impl File {
                 if let Some(w) = w {
                     p.pd_sel.record(w);
                 }
-                if p.has_exited() { POLLHUP } else { 0 }
+                if p.is_zombie() { POLLHUP } else { 0 }
             }
             FileKind::Jail(j) => j.poll(w),
             FileKind::Socket(so) => so.so.poll(events, w),

@@ -103,6 +103,13 @@ pub trait FileSystem: Send + Sync + Any {
     /// Moves `r.from` from one name to another.
     fn rename(&self, s: &Sleepable, r: Rename<'_>) -> Result<(), Errno>;
 
+    /// Swaps the files `r.from_name` and `r.to_name` name, `r.to` being
+    /// there (`AT_RENAME_EXCHANGE`); a file system that cannot says
+    /// `EOPNOTSUPP`, as UFS and ZFS do.
+    fn exchange(&self, _s: &Sleepable, _r: Rename<'_>) -> Result<(), Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+
     /// `pathconf`'s answer for `name` about a node of `kind` (FreeBSD's
     /// `VOP_PATHCONF`); by default, `vop_stdpathconf`'s.
     fn pathconf(&self, _kind: crate::Kind, name: u32) -> Result<i64, Errno> {

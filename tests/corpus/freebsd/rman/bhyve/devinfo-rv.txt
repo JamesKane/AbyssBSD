@@ -39,6 +39,8 @@ nexus0
                 0x28
                 0x29
                 0x2a
+                0x2b
+                0x2c
             I/O memory addresses:
                 0xc2002000-0xc2003fff
                 0x800000000-0x800003fff
@@ -55,7 +57,7 @@ nexus0
           drmn0
         xhci0 <Intel Panther Point USB 3.0 controller> pnpinfo vendor=0x8086 device=0x1e31 subvendor=0x0000 subdevice=0x0000 class=0x0c0330 at slot=30 function=0 dbsf=pci0:0:30:0
             Interrupt request lines:
-                0x2b
+                0x2d
             I/O memory addresses:
                 0xc2004000-0xc2004fff
           usbus0

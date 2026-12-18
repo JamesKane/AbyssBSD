@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
-use abi::procdesc::PD_ALLOWED_AT_FORK;
+use abi::procdesc::{PD_ALLOWED_AT_FORK, PD_ALLOWED_AT_OPENPID};
 use abi::resource::{
     Rusage, WCONTINUED, WEXITED, WNOHANG, WNOWAIT, WTRAPPED, WUNTRACED, wait_status,
 };
@@ -165,7 +165,7 @@ pub(super) fn pdgetpid(s: &Sleepable, fd: u64, pidp: u64) -> SysResult {
 /// `pdkill(fd, signum)`.
 pub(super) fn pdkill(s: &Sleepable, fd: u64, signum: u64) -> SysResult {
     let sig = u32::try_from(signum).map_err(|_| Errno::EINVAL)?;
-    if sig == 0 || sig > abi::signal::SIG_MAXSIG {
+    if sig > abi::signal::SIG_MAXSIG {
         return Err(Errno::EINVAL);
     }
     let target = described(s, fd, &crate::capsicum::rights::PDKILL)?;
@@ -175,11 +175,72 @@ pub(super) fn pdkill(s: &Sleepable, fd: u64, signum: u64) -> SysResult {
     }
     let me = process()?;
     me.can_signal(&target, sig)?;
-    let _ = crate::signal::post(
-        &target,
-        crate::signal::user_info(sig, me.pid(), abi::signal::code::SI_USER),
-    );
+    // Signal 0 only asks whether one could be sent (`sys_pdkill`).
+    if sig != 0 {
+        let _ = crate::signal::post(
+            &target,
+            crate::signal::user_info(sig, me.pid(), abi::signal::code::SI_USER),
+        );
+    }
     Ok(0)
+}
+
+/// `pdopenpid(pid, flags)`: a process descriptor for a process that
+/// exists already.
+pub(super) fn pdopenpid(s: &Sleepable, pid: u64, flags: u64) -> SysResult {
+    let flags = int(flags).cast_unsigned();
+    if flags & !PD_ALLOWED_AT_OPENPID != 0 {
+        return Err(Errno::EINVAL);
+    }
+    let me = process()?;
+    let limit = super::io::max_files(&me);
+    let fd = crate::proc::ProcDesc::open(&me, s, int(pid), flags, limit)?;
+    Ok(u64::from(fd.unsigned_abs()))
+}
+
+/// `pddupfd(pd, fd, flags)`: a descriptor in this process for the file
+/// open on `fd` in the process `pd` describes, for whoever may debug it
+/// (`kern_pddupfd`). The copy closes on exec; it keeps the original's
+/// rights and its staying beneath, and a file that cannot be passed in a
+/// message cannot be had so either.
+pub(super) fn pddupfd(s: &Sleepable, pd: u64, fd: u64, flags: u64) -> SysResult {
+    use crate::fs::file::FileKind;
+    if int(flags) != 0 {
+        return Err(Errno::EINVAL);
+    }
+    let f = super::io::current_file(s, pd, &crate::capsicum::rights::PDDUPFD)?;
+    let target = match f.kind() {
+        FileKind::Process(pd) => alloc::sync::Arc::clone(pd.process()),
+        _ => return Err(Errno::EINVAL),
+    };
+    drop(f);
+    // Reaped (`pd_proc` gone) or exiting (`P_WEXIT`).
+    if target.has_exited() || target.is_zombie() {
+        return Err(Errno::ESRCH);
+    }
+    let me = process()?;
+    // What its credential allows holds until the file is taken
+    // (`execve_block_wait`).
+    let held = crate::proc::ExecHold::wait(s, target);
+    me.can_debug(&held)?;
+    let slot = held.files.lock(s).slot(int(fd))?.clone();
+    drop(held);
+    // Not `DFLAG_PASSABLE`.
+    if matches!(slot.file.kind(), FileKind::Kqueue(_)) {
+        return Err(Errno::EOPNOTSUPP);
+    }
+    let caps = slot.caps();
+    let flags = crate::fs::fdtable::FdFlags {
+        cloexec: true,
+        clofork: false,
+        resolve_beneath: slot.flags.resolve_beneath,
+    };
+    let limit = super::io::max_files(&me);
+    let fd = me
+        .files
+        .lock(s)
+        .alloc_with(slot.file, flags, Some(caps), 0, limit)?;
+    Ok(u64::from(fd.unsigned_abs()))
 }
 
 fn path(addr: u64) -> Result<Vec<u8>, Errno> {

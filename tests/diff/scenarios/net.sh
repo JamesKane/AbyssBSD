@@ -84,7 +84,8 @@ show jexec n2 netstat -an -p tcp -f inet | ports
 kill $lsn $lsn6 $udp $cli 2> /dev/null
 pkill -j n1 nc
 pkill -j n2 nc
+home n1 $a
+home n2 $b
 jail -r n1 n2
 rm -f cli.in
-# The interfaces go home in the background on FreeBSD.
-ifconfig $a destroy 2> /dev/null
+ifconfig $a destroy

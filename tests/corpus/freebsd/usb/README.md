@@ -1,6 +1,6 @@
 # FreeBSD's view of the USB and input devices
 
-How FreeBSD 15.1-RELEASE names and describes the USB and input devices of the track's reference
+How FreeBSD 15.2-RELEASE names and describes the USB and input devices of the track's reference
 machines (ROADMAP U.0), for the USB, input, and vt differential tests.
 
 | Directory | Configuration |

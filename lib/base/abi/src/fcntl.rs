@@ -150,6 +150,9 @@ pub const AT_RESOLVE_BENEATH: u32 = 0x2000;
 /// `renameat2`: fail if the target exists (`AT_RENAME_NOREPLACE`, also
 /// `RENAME_NOREPLACE`).
 pub const AT_RENAME_NOREPLACE: u32 = 0x0001;
+/// `renameat2`: swap the two files (`AT_RENAME_EXCHANGE`, also
+/// `RENAME_EXCHANGE`; 15.2).
+pub const AT_RENAME_EXCHANGE: u32 = 0x0002;
 
 /// `posix_fadvise` advice.
 pub const POSIX_FADV_NORMAL: u32 = 0;
@@ -303,6 +306,7 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("AT_REMOVEDIR", AT_REMOVEDIR),
     c("AT_RESOLVE_BENEATH", AT_RESOLVE_BENEATH),
     c("AT_RENAME_NOREPLACE", AT_RENAME_NOREPLACE),
+    c("AT_RENAME_EXCHANGE", AT_RENAME_EXCHANGE),
     c("POSIX_FADV_NORMAL", POSIX_FADV_NORMAL),
     c("POSIX_FADV_RANDOM", POSIX_FADV_RANDOM),
     c("POSIX_FADV_SEQUENTIAL", POSIX_FADV_SEQUENTIAL),

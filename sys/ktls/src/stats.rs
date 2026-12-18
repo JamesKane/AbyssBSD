@@ -7,6 +7,8 @@ use crate::Suite;
 
 /// `kern.ipc.tls.enable`.
 pub static ENABLE: AtomicBool = AtomicBool::new(true);
+/// `kern.ipc.tls.rx_enable`.
+pub static RX_ENABLE: AtomicBool = AtomicBool::new(true);
 /// `kern.ipc.tls.cbc_enable`.
 pub static CBC_ENABLE: AtomicBool = AtomicBool::new(true);
 /// `kern.ipc.tls.stats.threads`.

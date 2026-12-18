@@ -58,8 +58,8 @@ root diffproc <files> 21 *
 (exit 0)
 $ fstat diff.file
 USER CMD PID FD MOUNT INUM MODE SZ|DV R/W NAME
-root diffproc <files> 3 / * -rw-r--r-- 13 rw diff.file
 root diffproc <p1> 3 / * -rw-r--r-- 13 rw diff.file
+root diffproc <files> 3 / * -rw-r--r-- 13 rw diff.file
 (exit 0)
 $ fstat -s -p <files>
 USER CMD PID FD MOUNT INUM MODE SZ|DV R/W

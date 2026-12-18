@@ -8,7 +8,7 @@
 
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicIsize, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicIsize, Ordering};
 
 use abi::socket::{SCM_CREDS, SCM_CREDS2, SCM_RIGHTS, SOL_SOCKET, cmsg_space};
 
@@ -29,6 +29,21 @@ static INFLIGHT: AtomicIsize = AtomicIsize::new(0);
 /// How many descriptors are in flight.
 pub fn inflight() -> isize {
     INFLIGHT.load(Ordering::Relaxed)
+}
+
+/// Passes of the collector (`net.local.taskcount`), and the sockets they
+/// claimed (`net.local.recycled`).
+static GC_RUNS: AtomicI32 = AtomicI32::new(0);
+static GC_RECYCLED: AtomicI32 = AtomicI32::new(0);
+
+/// How many times the collector ran.
+pub fn gc_runs() -> i32 {
+    GC_RUNS.load(Ordering::Relaxed)
+}
+
+/// How many unreachable sockets the collector claimed.
+pub fn gc_recycled() -> i32 {
+    GC_RECYCLED.load(Ordering::Relaxed)
 }
 
 /// One descriptor in a message, holding its file (`struct filedescent`).
@@ -245,6 +260,7 @@ pub fn gc() -> usize {
     if inflight() == 0 {
         return 0;
     }
+    GC_RUNS.fetch_add(1, Ordering::Relaxed);
     let all: Vec<Arc<Socket>> = ALL.lock().iter().filter_map(Weak::upgrade).collect();
     // Candidates: every reference to their file is in flight.
     let mut dead: Vec<(Arc<Socket>, isize)> = Vec::new();
@@ -300,6 +316,7 @@ pub fn gc() -> usize {
             n += 1;
         }
     }
+    GC_RECYCLED.fetch_add(i32::try_from(n).unwrap_or(i32::MAX), Ordering::Relaxed);
     n
 }
 

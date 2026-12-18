@@ -616,6 +616,23 @@ pub(crate) fn of(c: &Ucred) -> Arc<Prison> {
         .unwrap_or_else(|| Arc::clone(prison0()))
 }
 
+/// Whether `v` is the root of the jail `c` is in or of one around it
+/// (`vfs_lookup_isroot`); the system's root, prison0's, is the lookup's to
+/// know.
+pub(crate) fn is_root_for(c: &Ucred, v: &Arc<Vnode>) -> bool {
+    let mut cur = c
+        .jail
+        .as_ref()
+        .and_then(|j| j.as_any().downcast_ref::<Prison>());
+    while let Some(p) = cur {
+        if p.root.as_ref().is_some_and(|r| Arc::ptr_eq(r, v)) {
+            return true;
+        }
+        cur = p.parent.as_deref();
+    }
+    false
+}
+
 /// The address policy of the jail credential `c` is in, if it is in one
 /// (`cr_prison`'s `pr_addrs`): no lookup, so the packet paths may ask.
 pub(crate) fn ipnet_of(c: &Ucred) -> Option<Arc<inet::jailnet::JailNet>> {
@@ -864,6 +881,20 @@ fn param_tree(t: &mut sysctl::Tree, jail: sysctl::NodeId) {
         .expect("children");
     leaf(t, children, "cur", int_kind, "I", int());
     leaf(t, children, "max", int_kind, "I", int());
+    let cpuset = t
+        .add_node(param, Number::Auto, "cpuset", "Jail cpuset")
+        .expect("cpuset");
+    // Told, not set.
+    t.add_formatted(
+        cpuset,
+        Number::Auto,
+        "id",
+        "Jail cpuset ID",
+        int_kind,
+        "I",
+        int(),
+    )
+    .expect("cpuset.id");
     let host = t
         .add_node(param, Number::Auto, "host", "Jail host info")
         .expect("host");
@@ -1223,6 +1254,12 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             "unprivileged_mlock",
             "Allow non-root users to call mlock(2)",
             &kn::UNPRIVILEGED_MLOCK,
+        );
+        knob(
+            t,
+            "unprivileged_kenv_read",
+            "Unprivileged processes can read the kernel environment",
+            &kn::UNPRIVILEGED_KENV_READ,
         );
         knob(
             t,

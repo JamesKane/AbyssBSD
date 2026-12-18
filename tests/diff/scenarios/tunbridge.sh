@@ -4,7 +4,9 @@
 # through nc --tun, as FreeBSD's if_tun_test does; a tap is listed closed.
 # Hardware addresses, and the seconds an address has left, vary; a
 # failed request's extended error (FreeBSD 15's exterror) is not shown,
-# AbyssBSD keeping none.
+# AbyssBSD keeping none. Interface numbers are masked: a jail's lo0 keeps
+# its own until the jail's stack goes, which on FreeBSD waits for the last
+# connection in TIME_WAIT, so an earlier scenario's may still be taken.
 kldload -n if_epair 2> /dev/null
 kldload -n if_bridge 2> /dev/null
 kldload -n if_tuntap 2> /dev/null
@@ -12,7 +14,8 @@ kldload -n if_tuntap 2> /dev/null
 macs() {
 	sed -E -e 's/([0-9a-f]{2}:){5}[0-9a-f]{2}/<mac>/g' \
 	    -e 's/fe80::[0-9a-f:]+/fe80::<iid>/g' \
-	    -e 's/ 1[12][0-9][0-9] flags=/ <expire> flags=/'
+	    -e 's/ 1[12][0-9][0-9] flags=/ <expire> flags=/' \
+	    -e 's/ port [0-9]+ / port <n> /' -e 's/link#[0-9]+/link#<n>/'
 }
 noext() {
 	sed -E 's/^(ifconfig: .*: [A-Za-z ]+) \(.*\)$/\1/'
@@ -62,7 +65,7 @@ jexec h1 ifconfig $t1 inet 10.96.0.1/24 10.96.0.2 up
 jexec h2 ifconfig $t2 inet 10.96.0.2/24 10.96.0.1 up
 show sh -c "jexec h2 ping -q -c 1 -t 5 10.96.0.1 > /dev/null"
 show jexec h1 ifconfig $t1
-show jexec h1 netstat -rn -f inet
+show jexec h1 netstat -rn -f inet | macs
 show sysctl net.link.tun net.link.tap
 
 # tap: closed, no carrier.
@@ -71,9 +74,9 @@ show ifconfig $p | macs
 show ifconfig $p destroy
 
 kill $n1 $n2 2> /dev/null
+home h1 $b $t1
+home h2 $d $t2
 jail -r h1 h2
-ifconfig $br destroy
-ifconfig $a destroy 2> /dev/null
-ifconfig $c destroy 2> /dev/null
-ifconfig $t1 destroy 2> /dev/null
-ifconfig $t2 destroy 2> /dev/null
+for i in $br $a $c $t1 $t2; do
+	ifconfig $i destroy
+done

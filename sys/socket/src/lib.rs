@@ -46,7 +46,9 @@ use event::Notify;
 use sync::{DelayLock, SpinLock};
 
 use buf::{Item, Sockbuf, len32};
-pub use control::{Control, Cred, InFlight, Passable, cmsgcred, gc, inflight};
+pub use control::{
+    Control, Cred, InFlight, Passable, cmsgcred, gc, gc_recycled, gc_runs, inflight,
+};
 use dgram::Dgrams;
 pub use mbuf::{Chain, NoBufs};
 

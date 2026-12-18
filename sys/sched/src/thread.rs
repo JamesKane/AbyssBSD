@@ -482,6 +482,9 @@ pub struct Thread {
     /// Set by [`Thread::interrupt`]: interruptible sleeps end at once
     /// until the kernel clears it.
     pub(crate) interrupted: AtomicBool,
+    /// An interrupt, not a wakeup, ended the sleep in progress (FreeBSD's
+    /// `td_intrval`, which `sleepq_abort` sets).
+    pub(crate) aborted: AtomicBool,
     /// The queue of the interruptible sleep in progress, or null; set by
     /// the sleeper under the queue's lock.
     pub(crate) wchan: AtomicPtr<WaitQueue>,
@@ -608,6 +611,7 @@ impl Thread {
             owner_at: AtomicPtr::new(core::ptr::null_mut()),
             ast: AtomicU32::new(0),
             interrupted: AtomicBool::new(false),
+            aborted: AtomicBool::new(false),
             wchan: AtomicPtr::new(core::ptr::null_mut()),
             abort: SpinLock::new(()),
         }
@@ -934,6 +938,8 @@ impl Thread {
             unsafe { q.as_ref() }.and_then(|q| q.remove(self))
         };
         if let Some(t) = woken {
+            // Off its queue, it runs again only once made runnable here.
+            self.aborted.store(true, Ordering::SeqCst);
             crate::make_runnable(t);
             return;
         }

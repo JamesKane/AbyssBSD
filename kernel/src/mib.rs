@@ -128,6 +128,16 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             }),
         )
         .expect("debug.bootverbose");
+        // `debug.ptrace_attach_transparent` (`kern_sig.c`): the only way
+        // an attach works here, so it is read only.
+        t.add_value(
+            debug,
+            Number::Auto,
+            "ptrace_attach_transparent",
+            "Hide wakes from PT_ATTACH on interruptible sleeps",
+            Value::U8(Box::new(|| 1)),
+        )
+        .expect("debug.ptrace_attach_transparent");
         // `debug.kdb.panic` (`kdb_sysctl_panic`): writing a nonzero value panics, which is how a
         // dump is tried on a machine. FreeBSD marks it secure: not at an elevated securelevel.
         let kdb = t
