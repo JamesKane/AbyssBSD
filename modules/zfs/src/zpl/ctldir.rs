@@ -430,7 +430,7 @@ pub(crate) fn cross(zfs: &Zfs, s: &Sleepable, v: &Arc<Vnode>, ns: &Namespace) ->
             Ok(m) => {
                 if let Some(child) = zfsvfs_of(&m) {
                     // SAFETY: the new mount's `zfsvfs_t` is its own, and this one's lives
-                    // while its snapshots are mounted (`before_unmount`).
+                    // while the covered vnode, which holds this mount, does.
                     unsafe { (*child).z_parent = zfs.zfsvfs };
                 }
                 match ns.mount(s, Arc::clone(v), m, &on) {

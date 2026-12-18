@@ -4781,3 +4781,36 @@ in `kld` (the resume's options by a new check in `zfs_rollback`, which fails wit
   - COMMENT: `zfsvfs_create_hold`'s `SAFETY` argued from the caller's contract. Resolution: "allocated above and not yet shared".
   - UNSOUND (not changed): `zfs_resume_fs` makes a `&mut Zfsvfs` in `init` while the callbacks are unregistered and the teardown locks are held: no other thread has a reference then, as `teardown` waited out every operation; the rule that no reference to the whole structure is made covers the time the callbacks are registered.
   - COMMENT (not changed): `zfs_abyss_owned_objset` `VERIFY`s as FreeBSD's does; a damaged pool can fail it after a receive, and stops the machine as it does there.
+
+### modules/zfs/src/os/zvol.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A `Provider` is made by `abyss_zvol_provider_new`, owned by the volume's `zvol_state_os`, withdrawn (`abyss_zvol_provider_withdraw`: its disk goes and the calls inside it end) and then freed once (`abyss_zvol_provider_remove`), only after every deferred task the volume counted (`zso_busy`) has ended. A `Request` is a `Box` leaked to C and taken back once by `abyss_zvol_request_done`; the data pointer is the Rust side's until then.
+  - `Queues::zv` is the volume's address; the disk's gate guarantees no call of the queues after the withdrawal.
+- Findings:
+  - BUG: `zvol_os_remove_minor` cleared the volume's state and freed the provider before the tasks that read them again had run (a taste or a close queued just before a destroy, a request waiting in the volume's queue): a null read or a use after free. Resolution: fixed, withdraw, wait for `zso_busy`, then clear and free (the split `abyss_zvol_provider_withdraw`/`remove`).
+  - UNSOUND: `zvol_abyss_closed` dispatched with `TQ_SLEEP` from a call that may not sleep. Resolution: `TQ_NOSLEEP`; a dispatch that fails (no memory) loses the close, so the volume stays open until its next request or hold; noted.
+  - NOTE: `zvol_os_rename_minor` lets go of `zv_state_lock` around the provider's rename; a destroy of the same volume racing it is kept out by the dataset's own locking (not shown).
+  - NOTE: a volume is inserted in the lists before its provider is set; a rename in between skips the provider.
+
+### modules/zfs/src/zpl/ctldir.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A `Ctl` lives in a vnode of the mount whose `Zfs` frees the `zfsvfs_t` only after the mount is gone, so the pointers it keeps are valid; every entry point holds `Entered` (the teardown lock) while it reads them.
+  - A snapshot mounted by a lookup holds the covered vnode, which holds an `Arc<Mount>` of the parent.
+- Findings:
+  - BUG: a lookup mounting a snapshot raced the unmount of its parent: the mount could land on a vnode about to be reclaimed and stay in the namespace, keeping the snapshot's dataset owned. Resolution: fixed in `Namespace::mount`, which refuses (`EBUSY`) a covered vnode whose mount is being unmounted; `unmount_marked` sets that mark before it looks for what is mounted on it, and both take the mount list's lock.
+  - COMMENT: the comment on the parent's `zfsvfs_t` named `before_unmount` as what keeps it; it is the covered vnode's hold. Resolution: comment corrected.
+  - NOTE: a snapshot's vnode keeps the name it was loaded with; a lookup that hits the name cache after a rename may mount the old name. Not memory-unsafe.
+  - NOTE: an inode that is not `CTL | (1 << 61) | id` reaches the same snapshot as `id`; a crafted file handle can make a second vnode for one snapshot. Open.
+
+### modules/zfs/src/os/crypto.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A cipher session is a `Box` made once by `abyss_aead_new` and freed once by `abyss_aead_free`. The vectors are readable and writable for their lengths; the lengths are checked to add up to `aad + data + 16` before any slice is made. A tag that does not match writes nothing back.
+  - The `crypto` crate itself has `forbid(unsafe_code)`.
+- Findings:
+  - UNSOUND: a write-back of a zero-length vector with a null base was a `copy_nonoverlapping` with a null pointer. Resolution: skipped when nothing is past the associated data.
+  - UNSOUND: `abyss_aead_run` made a slice from `iov` before it knew `iovcnt` was above zero. Resolution: refused first.
+  - NOTE: keys and the plaintext buffer are wiped with ordinary stores that the compiler may drop before the free; the HMAC state is not wiped. A hardening gap, listed for Z5.
+  - NOTE: CCM's limit is 2^24 - 1 bytes with a 12-byte nonce; a 16 MiB record fails; ZFS's largest record size has to stay below it for CCM.
