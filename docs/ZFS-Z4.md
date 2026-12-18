@@ -55,10 +55,12 @@ machine's second NVMe, and the root steps go through a script the owner runs); u
 5. **Preload** (MODULES.md S8): the loader reads the files named by `*_load` from the root
    dataset (`/boot/kernel/zfs.ko`, as FreeBSD names modules), puts them in memory, and the
    bootproto lists them (`name`, address, length). The kernel's module loader takes a buffer.
-6. **Root import.** FreeBSD's `spa_import_rootpool` imports by the pool's guid (the loader passes
-   `vfs.zfs.boot.guid`... through `vfs.root.mountfrom` and the environment); ours is
-   `zfs.ko`'s `abyss_zfs_mountroot(pool, dataset)`, which opens the disks by name, imports the pool
-   read-write (as the kernel will use it), and returns a mount for the namespace.
+6. **Root import.** FreeBSD's `spa_import_rootpool` finds the pool by name from the loader's
+   `vfs.root.mountfrom`. Ours: the kernel mounts the type `zfs` with `MNT_ROOTFS`; the module's
+   mount function (`os/root.rs`) reads the labels of every disk, takes the newest label of the
+   pool named, builds a root vdev around its top-level vdev, and imports it verbatim
+   (`spa_import`, no cache file); the dataset then mounts as any other. The root is mounted
+   read-write unless `vfs.root.mountfrom.options` says `ro`, as FreeBSD does for ZFS.
 7. **GELI**: not here (`geom_eli`); the X870E's encrypted layout waits.
 
 ## 3. Steps
@@ -73,4 +75,13 @@ machine's second NVMe, and the root steps go through a script the owner runs); u
 
 ## 4. Progress
 
-(Appended as steps finish.)
+- Z4.1 `lib/fs/zfs-boot`: done (6 tests on FreeBSD-made pools; RAID-Z, several top-level
+  vdevs and gzip/zstd/encrypted blocks are refused by name).
+- Z4.2 loader: done. `boot/loader-efi/src/zfs.rs` scans `freebsd-zfs` partitions of the boot disk,
+  chooses the boot environment (`bootfs`, else `ROOT/default`), reads the kernel, `loader.conf`
+  and the `*_load` modules (and `zfs.ko` unless `zfs_load="NO"`), and hands the modules over in
+  bootproto 5.
+- Z4.3 kernel and module: the kernel preloads the modules before the root mount
+  (`syscall::kld::preload`), `mount_root_from` knows `zfs:`, and the module imports the pool.
+- Z4.4 xtask: `Root::ZfsTests` (makefs `-t zfs`, pool `abzroot`, boot environment
+  `abzroot/ROOT/default`), case `ARCH-zfsroot`. x86_64: PASS (2026-12-18).
