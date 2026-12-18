@@ -142,6 +142,43 @@ pub fn options(text: &str) -> Vars {
     vars
 }
 
+/// The modules `loader.conf` asks for: each `name_load="YES"` (the last setting of a name
+/// counts), in the order first set.
+#[must_use]
+pub fn module_names(vars: &Vars) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (var, _) in vars {
+        let Some(module) = var.strip_suffix("_load").filter(|m| !m.is_empty()) else {
+            continue;
+        };
+        let last = vars
+            .iter()
+            .rev()
+            .find(|(n, _)| n == var)
+            .map(|(_, v)| v.as_str());
+        if last.is_some_and(|v| v.eq_ignore_ascii_case("yes")) && !out.iter().any(|m| m == module) {
+            out.push(module.to_string());
+        }
+    }
+    out
+}
+
+/// The files that may hold module `name`, in the order to try them: its file name (`zfs.ko`) in
+/// each directory of `module_path`.
+#[must_use]
+pub fn module_files(name: &str, module_path: &str) -> Vec<String> {
+    let file = if name.ends_with(".ko") {
+        name.to_string()
+    } else {
+        format!("{name}.ko")
+    };
+    module_path
+        .split(';')
+        .filter(|d| !d.is_empty())
+        .map(|d| format!("{}/{file}", d.trim_end_matches('/')))
+        .collect()
+}
+
 /// The places `kernel` may name, in the order to try them: the file, and
 /// the directory its modules are in, if it names one.
 #[must_use]

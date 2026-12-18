@@ -33,7 +33,7 @@ fn corpus(name: &str) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-fn open(img: Vec<u8>) -> Pool {
+fn open(img: Vec<u8>) -> Pool<'static> {
     Pool::open(vec![Box::new(Image(img)) as Box<dyn Device>]).expect("pool opens")
 }
 

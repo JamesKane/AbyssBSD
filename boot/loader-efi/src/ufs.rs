@@ -33,21 +33,21 @@ const CACHED: usize = 8;
 const MAX_TRANSFER: usize = 1 << 20;
 
 /// One `freebsd-ufs` partition, through its disk's Block I/O.
-struct Partition<'a> {
-    st: &'a SystemTable,
-    bio: *mut raw::BlockIo,
-    media: raw::BlockIoMedia,
-    first_lba: u64,
+pub(crate) struct Partition<'a> {
+    pub(crate) st: &'a SystemTable,
+    pub(crate) bio: *mut raw::BlockIo,
+    pub(crate) media: raw::BlockIoMedia,
+    pub(crate) first_lba: u64,
     /// Blocks in the partition.
-    blocks: u64,
+    pub(crate) blocks: u64,
     /// Recent metadata reads: offset, and the bytes.
-    cache: RefCell<Vec<(u64, Vec<u8>)>>,
+    pub(crate) cache: RefCell<Vec<(u64, Vec<u8>)>>,
 }
 
 impl Partition<'_> {
     /// Reads whole blocks at byte `offset` of the partition into `buf`,
     /// which meets the media's alignment.
-    fn read_into(&self, offset: u64, buf: &mut [u8]) -> Result<(), ufs::Error> {
+    pub(crate) fn read_into(&self, offset: u64, buf: &mut [u8]) -> Result<(), ufs::Error> {
         let bs = u64::from(self.media.block_size);
         let len = buf.len() as u64;
         if !offset.is_multiple_of(bs)
@@ -75,21 +75,21 @@ impl Partition<'_> {
 
 /// A heap buffer of `len` bytes aligned to `align` (a power of two),
 /// as the firmware's `io_align` asks.
-struct Aligned {
+pub(crate) struct Aligned {
     raw: Vec<u8>,
     start: usize,
     len: usize,
 }
 
 impl Aligned {
-    fn new(len: usize, align: usize) -> Self {
+    pub(crate) fn new(len: usize, align: usize) -> Self {
         let align = align.max(1);
         let raw = alloc::vec![0u8; len + align];
         let start = raw.as_ptr().align_offset(align).min(align);
         Self { raw, start, len }
     }
 
-    fn bytes(&mut self) -> &mut [u8] {
+    pub(crate) fn bytes(&mut self) -> &mut [u8] {
         &mut self.raw[self.start..self.start + self.len]
     }
 }
@@ -149,9 +149,9 @@ pub(crate) struct FileSystem<'a> {
     fs: ufs::Ufs<Partition<'a>>,
 }
 
-/// The UFS2 file systems on the disk that `boot` (the loader's own
-/// partition, or a whole disk) lies on.
-pub(crate) fn file_systems(st: &SystemTable, boot: Handle) -> Vec<FileSystem<'_>> {
+/// The disks on the same device path as `boot` (the loader's own partition, or a whole disk),
+/// each as its whole-disk [`Partition`] and its place in the firmware's order (from 1).
+pub(crate) fn disks(st: &SystemTable, boot: Handle) -> Vec<(usize, Partition<'_>)> {
     let mut out = Vec::new();
     let Some(boot_path) = st.device_path(boot) else {
         return out;
@@ -175,23 +175,36 @@ pub(crate) fn file_systems(st: &SystemTable, boot: Handle) -> Vec<FileSystem<'_>
         {
             continue;
         }
-        let whole = Partition {
-            st,
-            bio,
-            media,
-            first_lba: 0,
-            blocks: media.last_block + 1,
-            cache: RefCell::new(Vec::new()),
-        };
         disk += 1;
-        for (index, first_lba, blocks, guid) in ufs_partitions(&whole) {
+        out.push((
+            disk,
+            Partition {
+                st,
+                bio,
+                media,
+                first_lba: 0,
+                blocks: media.last_block + 1,
+                cache: RefCell::new(Vec::new()),
+            },
+        ));
+    }
+    out
+}
+
+/// The UFS2 file systems on the disk that `boot` (the loader's own
+/// partition, or a whole disk) lies on.
+pub(crate) fn file_systems(st: &SystemTable, boot: Handle) -> Vec<FileSystem<'_>> {
+    let mut out = Vec::new();
+    for (disk, whole) in disks(st, boot) {
+        let block_size = whole.media.block_size;
+        for (index, first_lba, blocks, guid) in partitions(&whole, gpt::types::FREEBSD_UFS) {
             let part = Partition {
                 first_lba,
                 blocks,
                 cache: RefCell::new(Vec::new()),
                 ..whole
             };
-            if let Ok(fs) = ufs::Ufs::open(&(), part, media.block_size) {
+            if let Ok(fs) = ufs::Ufs::open(&(), part, block_size) {
                 let origin = Origin {
                     disk,
                     partition: index,
@@ -204,9 +217,9 @@ pub(crate) fn file_systems(st: &SystemTable, boot: Handle) -> Vec<FileSystem<'_>
     out
 }
 
-/// The `freebsd-ufs` partitions of a disk's GPT: index, first block,
+/// The partitions of type `ty` of a disk's GPT: index, first block,
 /// length in blocks, and unique GUID.
-fn ufs_partitions(disk: &Partition<'_>) -> Vec<(u32, u64, u64, gpt::Guid)> {
+pub(crate) fn partitions(disk: &Partition<'_>, ty: gpt::Guid) -> Vec<(u32, u64, u64, gpt::Guid)> {
     let bs = disk.media.block_size as usize;
     let mut header = Aligned::new(bs, disk.media.io_align as usize);
     if disk.read_into(bs as u64, header.bytes()).is_err() {
@@ -228,7 +241,7 @@ fn ufs_partitions(disk: &Partition<'_>) -> Vec<(u32, u64, u64, gpt::Guid)> {
     };
     table
         .partitions()
-        .filter(|p| p.type_guid == gpt::types::FREEBSD_UFS)
+        .filter(|p| p.type_guid == ty)
         .map(|p| (p.index + 1, p.first_lba, p.sectors(), p.unique_guid))
         .collect()
 }

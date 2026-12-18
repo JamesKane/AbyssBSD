@@ -148,3 +148,22 @@ fn a_kernel_is_a_directory_in_boot_or_a_path() {
         ]
     );
 }
+
+#[test]
+fn modules_asked_for() {
+    let v = vars(&[
+        ("zfs_load", "YES"),
+        ("if_foo_load", "no"),
+        ("autoboot_delay", "0"),
+        ("if_bar_load", "yes"),
+        ("if_foo_load", "YES"),
+        ("zfs_load", "NO"),
+        ("_load", "YES"),
+    ]);
+    assert_eq!(module_names(&v), ["if_foo", "if_bar"]);
+    assert_eq!(
+        module_files("zfs", "/boot/kernel;/boot/modules/;"),
+        ["/boot/kernel/zfs.ko", "/boot/modules/zfs.ko"]
+    );
+    assert_eq!(module_files("a.ko", "/m"), ["/m/a.ko"]);
+}

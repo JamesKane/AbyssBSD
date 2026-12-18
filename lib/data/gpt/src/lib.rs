@@ -33,6 +33,8 @@ pub mod types {
     pub const EFI_SYSTEM: Guid = Guid::must_parse("C12A7328-F81F-11D2-BA4B-00A0C93EC93B");
     /// FreeBSD UFS / UFS2.
     pub const FREEBSD_UFS: Guid = Guid::must_parse("516E7CB6-6ECF-11D6-8FF8-00022D09712B");
+    /// FreeBSD ZFS.
+    pub const FREEBSD_ZFS: Guid = Guid::must_parse("516E7CBA-6ECF-11D6-8FF8-00022D09712B");
     /// FreeBSD swap.
     pub const FREEBSD_SWAP: Guid = Guid::must_parse("516E7CB5-6ECF-11D6-8FF8-00022D09712B");
 }

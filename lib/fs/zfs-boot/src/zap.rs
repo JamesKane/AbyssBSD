@@ -55,7 +55,7 @@ fn trim_nul(b: &[u8]) -> &[u8] {
 }
 
 /// The value of `name` in the ZAP object `dn`.
-pub(crate) fn lookup(pool: &Pool, dn: &Dnode, name: &str) -> Result<Option<Value>, Error> {
+pub(crate) fn lookup(pool: &Pool<'_>, dn: &Dnode, name: &str) -> Result<Option<Value>, Error> {
     let b0 = dn.read_block(pool, 0)?;
     match le64(&b0, 0) {
         ZBT_MICRO => {
@@ -75,7 +75,7 @@ pub(crate) fn lookup(pool: &Pool, dn: &Dnode, name: &str) -> Result<Option<Value
 }
 
 /// Every entry of the ZAP object `dn`.
-pub(crate) fn list(pool: &Pool, dn: &Dnode) -> Result<Vec<(String, Value)>, Error> {
+pub(crate) fn list(pool: &Pool<'_>, dn: &Dnode) -> Result<Vec<(String, Value)>, Error> {
     let b0 = dn.read_block(pool, 0)?;
     let mut out = Vec::new();
     match le64(&b0, 0) {
@@ -117,7 +117,7 @@ pub(crate) fn list(pool: &Pool, dn: &Dnode) -> Result<Vec<(String, Value)>, Erro
 }
 
 /// The leaf block numbers of a fat ZAP's pointer table, in order.
-fn pointer_table(pool: &Pool, dn: &Dnode, b0: &[u8]) -> Result<Vec<u64>, Error> {
+fn pointer_table(pool: &Pool<'_>, dn: &Dnode, b0: &[u8]) -> Result<Vec<u64>, Error> {
     if le64(b0, 8) != ZAP_MAGIC {
         return Err(Error::Corrupt("zap magic"));
     }
@@ -146,7 +146,7 @@ fn pointer_table(pool: &Pool, dn: &Dnode, b0: &[u8]) -> Result<Vec<u64>, Error> 
     Ok(t)
 }
 
-fn fat_lookup(pool: &Pool, dn: &Dnode, b0: &[u8], name: &str) -> Result<Option<Value>, Error> {
+fn fat_lookup(pool: &Pool<'_>, dn: &Dnode, b0: &[u8], name: &str) -> Result<Option<Value>, Error> {
     let table = pointer_table(pool, dn, b0)?;
     let shift = le64(b0, 32);
     let (salt, flags) = (le64(b0, 80), le64(b0, 96));

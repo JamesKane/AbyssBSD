@@ -55,8 +55,8 @@ struct Sa {
 }
 
 /// A file system: one object set of the ZPL kind.
-pub struct Fs<'p> {
-    pool: &'p Pool,
+pub struct Fs<'p, 'd> {
+    pool: &'p Pool<'d>,
     meta: Dnode,
     root: u64,
     sa: Option<Sa>,
@@ -71,7 +71,7 @@ fn kind_of_mode(mode: u64) -> Kind {
     }
 }
 
-impl core::fmt::Debug for Fs<'_> {
+impl core::fmt::Debug for Fs<'_, '_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Fs")
             .field("pool", &self.pool)
@@ -80,8 +80,8 @@ impl core::fmt::Debug for Fs<'_> {
     }
 }
 
-impl<'p> Fs<'p> {
-    pub(crate) fn open(pool: &'p Pool, meta: Dnode) -> Result<Self, Error> {
+impl<'p, 'd> Fs<'p, 'd> {
+    pub(crate) fn open(pool: &'p Pool<'d>, meta: Dnode) -> Result<Self, Error> {
         let master = pool.object(&meta, 1)?;
         let root = zap::lookup(pool, &master, "ROOT")?
             .and_then(|v| v.ints.first().copied())
@@ -302,7 +302,7 @@ impl<'p> Fs<'p> {
 }
 
 /// The system attribute registry and layouts of the master node's `SA_ATTRS`.
-fn load_sa(pool: &Pool, meta: &Dnode, obj: u64) -> Result<Sa, Error> {
+fn load_sa(pool: &Pool<'_>, meta: &Dnode, obj: u64) -> Result<Sa, Error> {
     let master = pool.object(meta, obj)?;
     let reg_obj = zap::lookup(pool, &master, "REGISTRY")?
         .and_then(|v| v.ints.first().copied())

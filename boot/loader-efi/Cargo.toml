@@ -30,6 +30,7 @@ logring = { path = "../../lib/base/logring" }
 pt = { path = "../../lib/cpu/pt" }
 smbios = { path = "../../lib/firmware/smbios" }
 ufs = { path = "../../lib/fs/ufs" }
+zfs-boot = { path = "../../lib/fs/zfs-boot" }
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 arch-aarch64 = { path = "../../arch/aarch64" }

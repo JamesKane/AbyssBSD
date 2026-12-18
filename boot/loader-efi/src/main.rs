@@ -30,6 +30,7 @@ mod smbios;
 mod tests;
 mod tracked;
 mod ufs;
+mod zfs;
 
 use core::fmt::Write;
 use core::sync::atomic::{AtomicPtr, Ordering};
@@ -149,19 +150,29 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
     };
     // The kernel from UFS2 if one has it, else from the ESP; the memory
     // disk (optional) from the same place.
-    let choice = match select::from_ufs(&st, device, &settings, &mut con) {
+    let choice = match select::from_ufs(&st, device, &settings, &mut con)
+        .or_else(|| select::from_zfs(&st, device, &settings, &mut con))
+    {
         Some(choice) => choice,
         None => select::Choice {
             kernel: kernel::read_file(&st, &root, KERNEL_PATH)?,
             md: kernel::read_file(&st, &root, MD_PATH).ok(),
+            modules: alloc::vec::Vec::new(),
             settings,
         },
     };
     let select::Choice {
         kernel: file,
         md,
+        modules,
         settings,
     } = choice;
+    let mut preload = bootproto::Modules::NONE;
+    for (name, m) in &modules {
+        if let Some(range) = bootproto::PhysRange::from_len(m.phys, m.len as u64) {
+            let _ = preload.push(name, range);
+        }
+    }
     let cmdline = &settings.cmdline;
     let md = md.and_then(|f| bootproto::PhysRange::from_len(f.phys, f.len as u64));
     if let Some(md) = &md {
@@ -284,6 +295,7 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
             log: log.map(|(ring, _)| ring),
             md,
             boot_partition,
+            modules: preload,
         },
     );
     // SAFETY: the entry point follows the `bootproto` calling contract, the

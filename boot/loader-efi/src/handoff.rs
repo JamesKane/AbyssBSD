@@ -70,6 +70,7 @@ pub(crate) struct Fields {
     pub(crate) log: Option<bootproto::LogRing>,
     pub(crate) md: Option<bootproto::PhysRange>,
     pub(crate) boot_partition: Option<[u8; 16]>,
+    pub(crate) modules: bootproto::Modules,
 }
 
 impl Handoff {
@@ -120,6 +121,7 @@ impl Handoff {
             log: f.log.into(),
             md: f.md.into(),
             boot_partition: f.boot_partition.into(),
+            modules: f.modules,
         };
         // SAFETY: `prepare` reserved `INFO_SPACE` bytes at `info`, suitably
         // aligned (page start).

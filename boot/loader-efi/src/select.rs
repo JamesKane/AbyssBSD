@@ -10,7 +10,9 @@
 //! be started again at every reset. It has no prompt to stop at either:
 //! when the kernel asked for does not load, it boots the normal one.
 
+use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt::Write;
 
 use efi::{Console, Handle, SystemTable};
@@ -18,6 +20,7 @@ use loader_conf::{DISABLED, ENABLED, Settings, Vars, kernel_paths};
 
 use crate::kernel::{self, Loaded};
 use crate::ufs::{self, FileSystem};
+use crate::zfs;
 
 const KERNEL: &str = "kernel";
 const KERNEL_FILE: &str = "/boot/kernel/kernel";
@@ -31,6 +34,8 @@ pub(crate) struct Choice {
     pub(crate) kernel: Loaded,
     /// The memory disk, if there is one.
     pub(crate) md: Option<Loaded>,
+    /// Modules for the kernel to load before it mounts the root: file name and contents.
+    pub(crate) modules: Vec<(String, Loaded)>,
     pub(crate) settings: Settings,
 }
 
@@ -87,8 +92,101 @@ fn from(fs: &FileSystem<'_>, settings: &Settings, con: &mut Console<'_>) -> Opti
     Some(Choice {
         kernel,
         md: fs.load(MD_FILE),
+        modules: Vec::new(),
         settings,
     })
+}
+
+/// The `loader.conf` files of a boot environment, in FreeBSD's order (later ones win).
+const LOADER_CONF: [&str; 2] = ["/boot/loader.conf", "/boot/loader.conf.local"];
+/// The longest `loader.conf` read.
+const LOADER_CONF_MAX: usize = 256 * 1024;
+/// The most modules one boot preloads.
+const MODULES_MAX: usize = bootproto::MAX_MODULES;
+
+/// The kernel of a ZFS boot environment: the pool's `bootfs` (or `ROOT/default`) on the first
+/// pool of the loader's disk that has a kernel there, with its `loader.conf`, the modules that
+/// asks for (and `zfs.ko`, which a ZFS root needs), and the root `zfs:DATASET`.
+pub(crate) fn from_zfs(
+    st: &SystemTable,
+    device: Handle,
+    settings: &Settings,
+    con: &mut Console<'_>,
+) -> Option<Choice> {
+    for found in zfs::pools(st, device) {
+        let Some(be) = found.boot_environment(con) else {
+            continue;
+        };
+        let fs = match found.pool.fs(&be) {
+            Ok(fs) => fs,
+            Err(e) => {
+                let _ = writeln!(con, "loader: {be}: not readable ({e:?})");
+                continue;
+            }
+        };
+        let Some(kernel) = zfs::load(st, &fs, KERNEL_FILE) else {
+            let _ = writeln!(con, "loader: {be}: no {KERNEL_FILE}");
+            continue;
+        };
+        let mut settings = settings.clone();
+        let mut vars = loader_conf::Vars::new();
+        for file in LOADER_CONF {
+            if let Some(text) = zfs::read(&fs, file, LOADER_CONF_MAX) {
+                let (v, malformed) = loader_conf::parse(&text);
+                if malformed > 0 {
+                    let _ = writeln!(con, "loader: {file}: {malformed} lines are not settings");
+                }
+                vars.extend(v);
+            }
+        }
+        settings.apply(&vars);
+        settings.set_kernel(KERNEL_FILE, Some("/boot/kernel"));
+        let _ = writeln!(
+            con,
+            "loader: kernel {KERNEL_FILE} from ZFS {be} ({})",
+            found.origin
+        );
+        let mut wanted = loader_conf::module_names(&vars);
+        // A ZFS root cannot be mounted without the module: it is loaded unless loader.conf says no.
+        let said_no = vars
+            .iter()
+            .rev()
+            .find(|(n, _)| n == "zfs_load")
+            .is_some_and(|(_, v)| !v.eq_ignore_ascii_case("yes"));
+        if !said_no && !wanted.iter().any(|m| m == "zfs") {
+            wanted.insert(0, String::from("zfs"));
+        }
+        let module_path = settings
+            .get("module_path")
+            .map(|p| String::from_utf8_lossy(p).into_owned())
+            .unwrap_or_default();
+        let mut modules = Vec::new();
+        for name in wanted.iter().take(MODULES_MAX) {
+            let loaded = loader_conf::module_files(name, &module_path)
+                .iter()
+                .find_map(|path| zfs::load(st, &fs, path).map(|l| (path.clone(), l)));
+            match loaded {
+                Some((path, l)) => {
+                    let _ = writeln!(con, "loader: module {path}: {} KiB", l.len / 1024);
+                    modules.push((format!("{name}.ko"), l));
+                }
+                None => {
+                    let _ = writeln!(con, "loader: module {name}: not found in {module_path}");
+                }
+            }
+        }
+        if settings.get("vfs.root.mountfrom").is_none() {
+            settings.set("vfs.root.mountfrom", &format!("zfs:{be}"));
+        }
+        let _ = writeln!(con, "loader: root zfs:{be}");
+        return Some(Choice {
+            kernel,
+            md: None,
+            modules,
+            settings,
+        });
+    }
+    None
 }
 
 /// The kernel `name` stands for, if one is there and can be started.

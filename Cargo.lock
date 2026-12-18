@@ -1043,6 +1043,7 @@ dependencies = [
  "pt",
  "smbios",
  "ufs",
+ "zfs-boot",
 ]
 
 [[package]]

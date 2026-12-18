@@ -74,7 +74,11 @@ impl Dnode {
     }
 
     /// The pointer of data block `blkid`, through the indirect blocks.
-    pub(crate) fn block_pointer(&self, pool: &Pool, blkid: u64) -> Result<Option<Blkptr>, Error> {
+    pub(crate) fn block_pointer(
+        &self,
+        pool: &Pool<'_>,
+        blkid: u64,
+    ) -> Result<Option<Blkptr>, Error> {
         let levels = self.nlevels as u32;
         if levels == 0 || self.bps.is_empty() || self.indblkshift < 7 || self.indblkshift > 24 {
             return Err(Error::Corrupt("block tree shape"));
@@ -105,7 +109,7 @@ impl Dnode {
     }
 
     /// Data block `blkid`: `blksz` bytes (zeros for a hole).
-    pub fn read_block(&self, pool: &Pool, blkid: u64) -> Result<Vec<u8>, Error> {
+    pub fn read_block(&self, pool: &Pool<'_>, blkid: u64) -> Result<Vec<u8>, Error> {
         match self.block_pointer(pool, blkid)? {
             Some(bp) => {
                 let mut d = pool.read_bp(&bp)?;
@@ -120,7 +124,7 @@ impl Dnode {
 
     /// Reads up to `buf.len()` bytes of the object at `offset`; returns how many (the object's
     /// length is not known here: the caller limits `buf`).
-    pub fn read(&self, pool: &Pool, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
+    pub fn read(&self, pool: &Pool<'_>, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
         let bs = self.blksz as u64;
         if bs == 0 {
             return Err(Error::Corrupt("block size"));

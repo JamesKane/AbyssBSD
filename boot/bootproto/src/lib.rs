@@ -35,7 +35,7 @@ pub use addr::{PhysAddr, PhysRange, VirtAddr};
 /// `"ABYSSBI\0"`, little-endian.
 pub const MAGIC: u64 = u64::from_le_bytes(*b"ABYSSBI\0");
 /// The handoff version this crate describes.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// A C-layout optional value.
 ///
@@ -198,6 +198,76 @@ pub struct BootInfo {
     /// ESP), in on-disk byte order, as the partition's device path gives
     /// it. The kernel mounts that ESP, and no other, on `/boot/efi`.
     pub boot_partition: Opt<[u8; 16]>,
+    /// Modules the loader read for the kernel to load before it mounts the root
+    /// (`zfs.ko` for a ZFS root), in boot data.
+    pub modules: Modules,
+}
+
+/// The most modules a loader preloads.
+pub const MAX_MODULES: usize = 8;
+/// The longest module name (its file name without `.ko`), with room for a NUL.
+pub const MODULE_NAME: usize = 32;
+
+/// One preloaded module: its name and where its file is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Module {
+    /// The module's file name (`zfs.ko`), NUL padded.
+    pub name: [u8; MODULE_NAME],
+    /// The file, in [`MemoryKind::BootData`].
+    pub file: PhysRange,
+}
+
+/// The preloaded modules.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Modules {
+    /// How many of `list` are in use.
+    pub len: u64,
+    /// The modules, in the order to load them.
+    pub list: [Module; MAX_MODULES],
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the count is at most MAX_MODULES, and the handoff is 64-bit"
+)]
+impl Modules {
+    /// No modules.
+    pub const NONE: Self = Self {
+        len: 0,
+        list: [Module {
+            name: [0; MODULE_NAME],
+            file: PhysRange {
+                start: PhysAddr::ZERO,
+                end: PhysAddr::ZERO,
+            },
+        }; MAX_MODULES],
+    };
+
+    /// Adds a module; false if there is no room or the name is too long.
+    pub fn push(&mut self, name: &str, file: PhysRange) -> bool {
+        let n = self.len as usize;
+        if n >= MAX_MODULES || name.len() >= MODULE_NAME || name.is_empty() {
+            return false;
+        }
+        let mut b = [0u8; MODULE_NAME];
+        b[..name.len()].copy_from_slice(name.as_bytes());
+        self.list[n] = Module { name: b, file };
+        self.len += 1;
+        true
+    }
+
+    /// The modules in use.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, PhysRange)> {
+        self.list
+            .iter()
+            .take((self.len as usize).min(MAX_MODULES))
+            .filter_map(|m| {
+                let end = m.name.iter().position(|&c| c == 0).unwrap_or(MODULE_NAME);
+                Some((core::str::from_utf8(&m.name[..end]).ok()?, m.file))
+            })
+    }
 }
 
 /// The persistent log ring (format: `lib/base/logring`), in memory of kind
@@ -449,6 +519,21 @@ mod tests {
         ));
         h.magic = 0;
         assert_eq!(h.validate(), Err(HandoffError::BadMagic(0)));
+    }
+
+    #[test]
+    fn modules_are_listed() {
+        let mut m = Modules::NONE;
+        let r = PhysRange::from_len(PhysAddr::new(0x20_0000), 0x1000).unwrap();
+        assert!(m.push("zfs.ko", r));
+        assert!(!m.push("", r));
+        assert!(!m.push("0123456789012345678901234567890123", r));
+        assert_eq!(m.iter().next(), Some(("zfs.ko", r)));
+        assert_eq!(m.iter().count(), 1);
+        for _ in 0..MAX_MODULES {
+            m.push("a.ko", r);
+        }
+        assert_eq!(m.iter().count(), MAX_MODULES);
     }
 
     #[test]

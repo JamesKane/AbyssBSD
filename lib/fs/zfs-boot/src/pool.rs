@@ -76,8 +76,8 @@ struct CacheEntry {
 }
 
 /// An open pool.
-pub struct Pool {
-    devs: Vec<Box<dyn Device>>,
+pub struct Pool<'d> {
+    devs: Vec<Box<dyn Device + 'd>>,
     name: String,
     guid: u64,
     txg: u64,
@@ -85,7 +85,7 @@ pub struct Pool {
     cache: RefCell<Vec<CacheEntry>>,
 }
 
-impl core::fmt::Debug for Pool {
+impl core::fmt::Debug for Pool<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Pool")
             .field("name", &self.name)
@@ -135,9 +135,9 @@ fn label_verify(block: &[u8], offset: u64) -> Result<(), Error> {
     }
 }
 
-impl Pool {
+impl<'d> Pool<'d> {
     /// Opens the pool on `devs` (the devices of one pool; others' labels are ignored).
-    pub fn open(devs: Vec<Box<dyn Device>>) -> Result<Pool, Error> {
+    pub fn open(devs: Vec<Box<dyn Device + 'd>>) -> Result<Pool<'d>, Error> {
         // The newest valid configuration of any label.
         let mut best: Option<(u64, List)> = None;
         for d in &devs {
@@ -425,7 +425,7 @@ impl Pool {
     }
 
     /// The file system of the dataset `name` (`pool/ROOT/default`), at the pool's newest state.
-    pub fn fs(&self, name: &str) -> Result<Fs<'_>, Error> {
+    pub fn fs(&self, name: &str) -> Result<Fs<'_, 'd>, Error> {
         let dir = self.mos_object(self.dir_of(name)?)?;
         let ds = self.mos_object(self.dir_head(&dir)?)?;
         let bp = Blkptr::parse(ds.bonus.get(128..).ok_or(Error::Corrupt("dataset bonus"))?)?;
