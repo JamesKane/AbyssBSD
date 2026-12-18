@@ -47,8 +47,8 @@ impl<H: Hash> Key<H> {
             *p = k ^ 0x5c;
         }
         outer.update(&pad[..H::BLOCK]);
-        k.fill(0);
-        pad.fill(0);
+        crate::wipe(&mut k);
+        crate::wipe(&mut pad);
         Self { inner, outer }
     }
 
@@ -89,9 +89,26 @@ impl<H: Hash> Mac<H> {
     }
 
     #[must_use]
-    pub fn finish(self) -> H::Digest {
-        let mut outer = self.outer;
-        outer.update(self.inner.finish().as_ref());
+    pub fn finish(mut self) -> H::Digest {
+        // Taken out, as a type with a `Drop` cannot be taken apart; what stays is a fresh state,
+        // which the drop wipes again.
+        let mut outer = core::mem::replace(&mut self.outer, H::new());
+        let inner = core::mem::replace(&mut self.inner, H::new());
+        outer.update(inner.finish().as_ref());
         outer.finish()
+    }
+}
+
+impl<H: Hash> Drop for Mac<H> {
+    fn drop(&mut self) {
+        self.inner.wipe();
+        self.outer.wipe();
+    }
+}
+
+impl<H: Hash> Drop for Key<H> {
+    fn drop(&mut self) {
+        self.inner.wipe();
+        self.outer.wipe();
     }
 }

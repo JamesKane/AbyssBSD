@@ -40,6 +40,18 @@ pub trait Hash: Clone {
     fn new() -> Self;
     fn update(&mut self, data: &[u8]);
     fn finish(self) -> Self::Digest;
+    /// Overwrites the state (which, under a key, is secret) with a fresh one, in a way the
+    /// compiler keeps even when the value is about to be dropped.
+    fn wipe(&mut self) {
+        *self = Self::new();
+        core::hint::black_box(&*self);
+    }
+}
+
+/// Zeroes `bytes` in a way the compiler keeps even when the memory is about to be freed.
+pub fn wipe(bytes: &mut [u8]) {
+    bytes.fill(0);
+    core::hint::black_box(&*bytes);
 }
 
 impl Hash for sha1::Sha1 {

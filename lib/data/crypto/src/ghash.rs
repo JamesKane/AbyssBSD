@@ -111,5 +111,6 @@ impl Drop for Ghash {
         self.h1 = 0;
         self.h0r = 0;
         self.h1r = 0;
+        core::hint::black_box(&*self);
     }
 }

@@ -233,8 +233,16 @@ unsafe extern "C" fn abyss_hmac_update(ctx: *mut HmacCtx, data: *const u8, len: 
 /// `outlen` bytes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn abyss_hmac_final(ctx: *mut HmacCtx, out: *mut u8, outlen: usize) {
-    // SAFETY: the caller's contract: the state is moved out, and what is left is plain bytes.
-    let mac = unsafe { ctx.read() }.0.finish();
+    // SAFETY: the caller's contract: the state is moved out, and what is left is plain bytes;
+    // those are overwritten at once with a state that holds no key (the keyed one is secret, and
+    // the space is C's, which may keep it).
+    let mac = unsafe {
+        let state = ctx.read();
+        ctx.write(HmacCtx(Key::<Sha512>::new(&[]).start()));
+        state
+    }
+    .0
+    .finish();
     let mac = mac.as_ref();
     let n = outlen.min(mac.len());
     // SAFETY: as above, `out` takes `outlen` bytes.

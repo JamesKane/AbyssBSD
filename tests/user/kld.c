@@ -4307,6 +4307,11 @@ zfs_snapshots(void)
 	CHECK(stat("/tmp/zmnt/.zfs/snapshot/s1", &st) != 0 && errno == ENOENT, "the old name");
 	CHECK(strcmp(text_of("/tmp/zmnt/.zfs/snapshot/s1b/sn/f"), "one") == 0, "the new name");
 	CHECK(mounts_from("abz2pop@s1b") == 1, "the new name mounted");
+	CHECK(!dir_has("/tmp/zmnt/.zfs/snapshot", "s1") && dir_has("/tmp/zmnt/.zfs/snapshot", "s1b"),
+	    "the directory lists the new name only");
+	/* The inode is the old one's (a rename keeps the snapshot): the mount is of the present name. */
+	CHECK(statfs("/tmp/zmnt/.zfs/snapshot/s1b", &sf) == 0 &&
+	    strcmp(sf.f_mntfromname, "abz2pop@s1b") == 0, "the mount is from the new name");
 
 	/* A mounted snapshot destroyed is unmounted first. */
 	ZFS("destroy", "abz2pop@s1b", NULL, NULL, NULL, NULL);

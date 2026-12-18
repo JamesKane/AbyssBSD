@@ -406,12 +406,19 @@ fn zfsvfs_of(m: &Mount) -> Option<*mut Zfsvfs> {
 /// mounted by one of them: a mount that finds the snapshot already being mounted is retried
 /// until it is seen.
 pub(crate) fn cross(zfs: &Zfs, s: &Sleepable, v: &Arc<Vnode>, ns: &Namespace) -> Result<(), Errno> {
-    let Some((_, name)) = v.named() else {
+    // The inode says which snapshot this is; the name the vnode was found under may be an old one
+    // (the snapshot renamed since), so the dataset is asked for the present name. A snapshot
+    // destroyed since ends as `ENOENT`.
+    let ino = v.ino();
+    if ino & SNAPSHOT != SNAPSHOT || ino == SNAPSHOT {
         return Ok(());
-    };
-    let mut full = {
+    }
+    let (mut full, name) = {
         let _in = Entered::new(zfs.zfsvfs)?;
-        dataset_name(zfs.zfsvfs)
+        (
+            dataset_name(zfs.zfsvfs),
+            snapshot_name(zfs.zfsvfs, ino & !SNAPSHOT)?,
+        )
     };
     full.push(b'@');
     full.extend_from_slice(&name);

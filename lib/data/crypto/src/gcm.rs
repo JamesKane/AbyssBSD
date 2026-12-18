@@ -41,7 +41,7 @@ impl Soft {
         let mut h = [0u8; 16];
         aes.encrypt_block(&mut h);
         let ghash = Ghash::new(&h);
-        h.fill(0);
+        crate::wipe(&mut h);
         Some(Self { aes, ghash })
     }
 }
@@ -206,8 +206,8 @@ impl<'a, E: Engine + ?Sized> Stream<'a, E> {
 
 impl<E: Engine + ?Sized> Drop for Stream<'_, E> {
     fn drop(&mut self) {
-        self.ks.fill(0);
-        self.y.fill(0);
+        crate::wipe(&mut self.ks);
+        crate::wipe(&mut self.y);
     }
 }
 

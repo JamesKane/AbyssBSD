@@ -166,6 +166,7 @@ impl Aes {
             *b = w.to_be_bytes();
         }
         w.fill(0);
+        core::hint::black_box(&w);
         Some(Self { rounds, rk })
     }
 
@@ -230,6 +231,6 @@ impl Aes {
 
 impl Drop for Aes {
     fn drop(&mut self) {
-        self.rk.fill(0);
+        crate::wipe(&mut self.rk);
     }
 }
