@@ -4,7 +4,7 @@
 - Date: 2026-12-17
 - Reference: `international-5`
 - Render: git `37e7646+dirty`
-- Theme: `/home/jkane/Projects/desktop/Otorongo/Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua` (OTO_THEME_DIR)
+- Theme: `desktop/otorongo/Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua` (OTO_THEME_DIR)
 - Size: 623×550
 - Differing pixels: 0.11 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48

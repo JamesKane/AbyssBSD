@@ -122,7 +122,7 @@ questions (its §12) are settled in A0's ADR.
 v1.0 ships a guide of commands ([INSTALL.md](INSTALL.md)). Release 2 replaces the typing with an
 installer on a medium that boots the machine to be installed.
 
-The installer is the one the monorepo already has (`../AbyssBSD/desktop`): a graphical interface, a
+The installer is the one the monorepo already has (`https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop`): a graphical interface, a
 root service that checks the plan and carries it out, and its live medium, realigned to this kernel
 and FreeBSD 15.1 ([ADR-0039](adr/0039-installer-from-the-monorepo.md)). It installs either of §3's
 desktops.

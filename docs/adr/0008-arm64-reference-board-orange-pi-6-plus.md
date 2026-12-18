@@ -6,7 +6,7 @@
 ## Context
 
 ARM64 needs a physical Tier 1 machine that boots UEFI with ACPI only, which rules out device-tree
-SBCs. The sibling project `../AbyssBSD` already brought FreeBSD 16-CURRENT up on an **Orange Pi 6
+SBCs. The sibling project `https://github.com/JamesKane/AbyssBSD` already brought FreeBSD 16-CURRENT up on an **Orange Pi 6
 Plus** (CIX P1 / Sky1): GICv3/ITS, PSCI SMP, NVMe, 2× RTL8126, 10× xHCI, `_LPI` idle, CPPC,
 thermal, the SBSA watchdog, and SMMUv3 translation all work there. Its firmware is a SystemReady-style
 ACPI platform written for an OS (power resources, `_CPC`, `_LPI`, SCMI over PCC), and EL2 belongs

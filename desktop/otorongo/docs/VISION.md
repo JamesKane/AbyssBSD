@@ -87,7 +87,7 @@ personality will carry ([PERSONALITY-BRIDGE.md](PERSONALITY-BRIDGE.md)).
 
 ## 5. What we borrow, and from where
 
-- **From ADE** (the AbyssBSD desktop, `~/Projects/OS/AbyssBSD/desktop`), a
+- **From ADE** (the AbyssBSD desktop, `https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop`), a
   working Jaguar-style Wayland desktop whose Swift implementation (86 k lines,
   957 tests) survives in git history at `e329b0c2^`. We take:
   - the theme-as-data system and its draw-list language. ADE's *look* is not

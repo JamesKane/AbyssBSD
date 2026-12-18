@@ -4,7 +4,7 @@
 - Date: 2026-12-17
 - Reference: `login-1`, crop 272,214,480,340
 - Render: git `a069062+dirty`
-- Theme: `/home/jkane/Projects/desktop/Otorongo/Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua` (OTO_THEME_DIR)
+- Theme: `desktop/otorongo/Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua` (OTO_THEME_DIR)
 - Size: 480×340
 - Differing pixels: 0.02 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48

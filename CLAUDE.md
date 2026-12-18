@@ -36,7 +36,7 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
 - ARM64 reference board: **Orange Pi 6 Plus** (CIX P1/Sky1), at `192.168.0.19` (DHCP; it moves after a router reset) in Ubuntu or FreeBSD
   (key login as `jkane`; Ubuntu has passwordless `sudo`, FreeBSD `su`). FreeBSD 16-CURRENT is on the same NVMe. Board
   facts: `docs/HARDWARE.md` §4. Prior bring-up notes are in the sibling project
-  `../AbyssBSD/docs/boards/orangepi-6-plus/`, plus `../AbyssBSD/docs/boards/radxa-dragon-q8b/lessons.md`.
+  `docs/boards/orangepi-6-plus/`, plus `docs/boards/radxa-dragon-q8b/lessons.md`.
   - **Read before experimenting on the board.** Hangs cost power cycles.
   - Don't write to its boot NVMe (Crucial P3: the ESP, Ubuntu, FreeBSD, which stays the default boot).
     AbyssBSD lives on the Samsung 990 PRO (`nda1`, serial S7LANU0Y715456L: ESP `abyssefi`, root

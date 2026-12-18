@@ -7,7 +7,7 @@
   [`docs/macos-personality-design.md`](../../../OS/AbyssBSD-Rust/docs/macos-personality-design.md)
   (called "the personality design" below), its ADR-0007 (licence), ADR-0018
   (the old Swift ADE) and ADR-0026 (Scoria); the ADE desktop at
-  `~/Projects/OS/AbyssBSD/desktop`.
+  `https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop`.
 
 ## 1. The relationship in one paragraph
 

@@ -1,7 +1,7 @@
 # Spike (d): rebuild ADE's Swift tree on FreeBSD
 
 - Date: 2026-11-27
-- Question: does ADE's Swift desktop (`~/Projects/OS/AbyssBSD`, commit
+- Question: does ADE's Swift desktop (`https://github.com/JamesKane/AbyssBSD`, commit
   `e329b0c2^`, 86 k lines, 119 targets) still build and pass its tests on
   FreeBSD with today's toolchain, on amd64 and aarch64? This is what
   [SALVAGE.md](../SALVAGE.md) rests on.

@@ -8,7 +8,7 @@
 
 ## Context
 
-The AbyssBSD monorepo (`../AbyssBSD`, `desktop/`) has a working installer: an unprivileged
+The AbyssBSD monorepo (`https://github.com/JamesKane/AbyssBSD`, `desktop/`) has a working installer: an unprivileged
 graphical interface (`Installer`, Swift) that builds a plan, a root service (`abyss-install`) that
 checks and carries it out, and a live medium (`abyss/mk/live-image.sh`), tested by installing and
 booting what it installed. ADR-0026 replaced it with Scoria components to be written here, and

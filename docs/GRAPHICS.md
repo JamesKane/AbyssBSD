@@ -1405,7 +1405,7 @@ hang costs a power cycle):
    - **panvk is not in the packages.** Mesa 26.2.2 on the board has `panthor_dri.so`,
      `panfrost_dri.so` and `komeda_dri.so`, but no panvk Vulkan driver (only lavapipe and radv).
      The planned exit, panvk's vkcube and Sway on Vulkan, is out of reach without building Mesa.
-     The sibling project reached the same conclusion (`../AbyssBSD/docs/boards/orangepi-6-plus/gpu.md`).
+     The sibling project reached the same conclusion (`docs/boards/orangepi-6-plus/gpu.md`).
    - **Stock libdrm cannot find a GPU that is not on PCI.** FreeBSD's libdrm 2.4.134 parses only a
      `pci:` bus ID (`get_sysctl_pci_bus_info`). For any other device, `drmGetDevice2` fails, Mesa's
      loader prints `failed to retrieve device information`, and EGL does not initialise on the
@@ -1498,7 +1498,7 @@ Code: `drivers/gpu/amd/amdgpu/src/si` (MIT, with AMD's notices); the kernel half
 
 ### 18.1 Reference and licence
 
-The reference is AMD's driver as the `../AbyssBSD` fork runs it: `../AbyssBSD/kmod/drm` at
+The reference is AMD's driver as the `https://github.com/JamesKane/AbyssBSD` fork runs it: `https://github.com/JamesKane/drm-kmod` at
 `e90c912900` (branch `sysfbdrm`), under `drivers/gpu/drm/amd`. That is stock `drm-kmod` plus the
 fork's four changes for this machine. It is read **directly** (owner, 2026-11-29): its files are
 MIT. The Southern Islands plan in `~/Projects/OS/chinese-wall/specs/amd-southern-islands` still says

@@ -9,7 +9,7 @@
 //! Southern Islands (the first Graphics Core Next generation), without
 //! hardware: the Mac Pro 2013's two `FirePro` D700s (docs/GRAPHICS.md section 18).
 //!
-//! The reference is AMD's MIT-licensed driver as the `../AbyssBSD` fork runs
+//! The reference is AMD's MIT-licensed driver as the `https://github.com/JamesKane/AbyssBSD` fork runs
 //! it (`kmod/drm` at `e90c912900`: stock `drm-kmod` and the fork's four
 //! changes for this machine), read directly.
 //!

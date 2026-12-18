@@ -111,7 +111,7 @@ FreeBSD's model is the behavioral reference for AbyssBSD, so it gets the most de
    thread by hand. [D19375](https://reviews.freebsd.org/D19375) had to make detach return `EBUSY`
    while attach was still running, after `kldunload` crashed mid-attach. Our own Q8B bring-up hit
    the same class of bug: a callout that nothing drained at unload hard-hung the board (see
-   `../AbyssBSD/docs/boards/radxa-dragon-q8b/lessons.md`).
+   `docs/boards/radxa-dragon-q8b/lessons.md`).
 3. **There is no dependency graph.** Ordering is a global numeric pass. A consumer whose supplier
    (clock, GPIO, IOMMU, PHY, power resource) attaches later must either fail or force the supplier
    into an earlier pass. `BUS_PASS_SUPPORTDEV` is the catch-all.

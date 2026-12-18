@@ -3,7 +3,7 @@
 How FreeBSD 16-CURRENT and macOS see the Mac Pro (HARDWARE.md §9, docs/MACPRO.md MP0), for the
 ACPI corpus tests of MP2 and the device-tree comparison of the track's exit.
 
-The FreeBSD-fork project (`../AbyssBSD`) captured it on 2026-11-27 from its FreeBSD stick and from
+The FreeBSD-fork project (`https://github.com/JamesKane/AbyssBSD`) captured it on 2026-11-27 from its FreeBSD stick and from
 macOS 12.7.6, read-only. Its own index is [CAPTURE.md](CAPTURE.md). Withheld throughout: serial
 numbers (USB device serials included), the system UUID, Ethernet addresses (Apple's OUI kept,
 `00:3e:e1:xx:xx:01`/`:02`), Wi-Fi networks, the hostname, and secret-looking NVRAM values.

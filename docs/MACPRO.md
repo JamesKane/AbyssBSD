@@ -9,7 +9,7 @@ scope and firmware floor are [ADR-0023](adr/0023-hardware-scope-consumer-decade.
 | Question | Decision |
 |---|---|
 | Disk AbyssBSD may write | **A dedicated USB stick** booted through the Startup Manager, as the FreeBSD-fork project's live stick is (replanned 2026-11-27, MP4): `disk-board.img` written to it by the owner, identified by serial number. The internal Apple SSD holds macOS 12.7.6 and is never written: `ahci` may attach to it, `deploy` refuses it by serial number |
-| Sharing the machine | **QEMU and host tests first.** The FreeBSD-fork project (`../AbyssBSD`) is running thermal experiments on the machine now, booted from its own FreeBSD stick. This track goes to the machine only when that work is done or the owner hands it over. The full ground-truth capture (§5, MP0) is asked of that project, since it already has FreeBSD running there |
+| Sharing the machine | **QEMU and host tests first.** The FreeBSD-fork project (`https://github.com/JamesKane/AbyssBSD`) is running thermal experiments on the machine now, booted from its own FreeBSD stick. This track goes to the machine only when that work is done or the owner hands it over. The full ground-truth capture (§5, MP0) is asked of that project, since it already has FreeBSD running there |
 | Where the fan table lives | **`platform/apple/mac/description` states it as typed properties of the SMC's `APP0001` node; `asmc` holds all the behavior** ([ADR-0027](adr/0027-platform-osi-and-device-properties.md), which also settles the `_OSI` hook). A Mac with no such properties runs the SMC's own curve |
 | Roadmap placement | **Its own track**, parallel to P10/P11. Per ADR-0023 a Tier 2 machine is checked for correctness, booted at milestone exits, and gates nothing. It has no performance gate |
 
@@ -18,7 +18,7 @@ scope and firmware floor are [ADR-0023](adr/0023-hardware-scope-consumer-decade.
 Since 2026-10-02 the FreeBSD-fork project has run FreeBSD 16-CURRENT (its fork,
 `__FreeBSD_version` 1600034) and macOS 12.7.6 on this unit. Its results are the best ground truth
 we have. They are restated here so this document does not depend on another project's notes, which
-change hourly. "Fork" below means `../AbyssBSD/src`; "drm-kmod" means `../AbyssBSD/kmod/drm`.
+change hourly. "Fork" below means `https://github.com/JamesKane/freebsd-src`; "drm-kmod" means `https://github.com/JamesKane/drm-kmod`.
 Hashes checked against both trees on 2026-11-27; neither is pushed.
 
 **Configuration (SMBIOS, `pciconf`, `dmesg`, 2026-11-26):**

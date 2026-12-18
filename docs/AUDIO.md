@@ -12,7 +12,7 @@
   [ADR-0004](adr/0004-abi-target.md), [ADR-0007](adr/0007-license-and-clean-implementation.md),
   [ADR-0011](adr/0011-performance-parity.md),
   [ADR-0014](adr/0014-performance-parity-per-component.md), the monorepo desktop's findings
-  (`../AbyssBSD/desktop/docs/API-STUDY.md`, Phase 14; ADR-0026 has since replaced that
+  (`https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop/docs/API-STUDY.md`, Phase 14; ADR-0026 has since replaced that
   desktop), the clean-room specification
   `~/Projects/OS/chinese-wall/specs/sky1-audio`, and FreeBSD's `sound(4)` as the behavioral
   reference (`../freebsd-src/sys/dev/sound/`, `sys/sys/soundcard.h`, `usr.sbin/{mixer,sndctl}`,

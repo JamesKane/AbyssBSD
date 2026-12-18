@@ -15,7 +15,7 @@
   [GRAPHICS.md](GRAPHICS.md) (§7.5, §7.6), [BOOTSPLASH.md](BOOTSPLASH.md), FreeBSD's
   `bsdinstall` (its ZFS and encrypted layouts) and `bectl(8)` as the behavioral reference, and the
   monorepo desktop's installer (`de/install`, `de/installrun`, `abyss/mk/live-image.sh` in
-  `../AbyssBSD`) for the lessons it learned
+  `https://github.com/JamesKane/AbyssBSD`) for the lessons it learned
 
 The short version: **boot silently from the power button to a login screen with one mode set,
 show a boot-environment and crash-log menu only when asked, and install from a live session with a
@@ -74,7 +74,7 @@ Everything is in this workspace except the installer and the live medium (ADR-00
 | `lib/loaderconf` | `lib/` | `no_std`, pure, fuzzed | FreeBSD `loader.conf` syntax: variables, `*_load` lines, includes, and the `loader.conf.d` order |
 | `lib/qoi` | `lib/` | `no_std`, pure, fuzzed | QOI decoder for the splash image |
 | `lib/zfs-boot` | `lib/` | `no_std`, pure, fuzzed | Read-only ZFS: vdev labels, uberblocks, the MOS, DSL under `zroot/ROOT/*`, and ZPL files (`lz4`, `zstd`, uncompressed) |
-| Installer and live medium | `../AbyssBSD/desktop` | Swift | `Installer`, `abyss-install`, `abyss/mk/live-image.sh` (ADR-0039) |
+| Installer and live medium | `https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop` | Swift | `Installer`, `abyss-install`, `abyss/mk/live-image.sh` (ADR-0039) |
 | `scoria-greetd` | `desk/greetd/` | Rust, root, from `rc(8)` | PAM, sessions, automatic login, the owner's password and disk key (§6, §7) |
 | `scoria-greet` | `desk/greet/` | Rust, `scoria-ui` | The greeter's interface, in a restricted `scoriad` session |
 
@@ -234,7 +234,7 @@ On new hardware, the medium is also how a board's ground truth is captured (`acp
 The monorepo's installer has this shape already: the unprivileged `Installer` builds an
 `InstallPlan`, and `abyss-install` (root, live medium only) checks the caller, checks the plan
 against the machine, expands it into a fixed list of steps, and runs them. Its design and the work
-to realign it are in `../AbyssBSD/desktop/docs/INSTALLER-STRATEGY.md`.
+to realign it are in `https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop/docs/INSTALLER-STRATEGY.md`.
 
 What this kernel asks of it: the plan names disks by serial number and size, and the checks use them;
 `--dry-run` prints the steps and the tests compare them; a password never appears in a log, a

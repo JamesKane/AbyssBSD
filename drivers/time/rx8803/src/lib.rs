@@ -21,7 +21,7 @@
 //! framework already did. Here the framework's time is written as it is.
 //!
 //! Behavior reference: sys/dev/iicbus/rtc/rx8803.c (with the ACPI match
-//! of the sibling port, ../AbyssBSD/src).
+//! of the sibling port, https://github.com/JamesKane/freebsd-src).
 
 #![no_std]
 // The tests make a `Sleepable` for the host; the driver has no unsafe

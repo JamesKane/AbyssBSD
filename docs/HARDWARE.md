@@ -46,8 +46,8 @@ The three AMD64 reference machines cover both major x86 vendors and microarchite
 - **Intel Core i7-12700KF / MSI PRO Z690-A DDR4** ([§7](#7-board-profile-amd64-intel-core-i7-12700kf--msi-pro-z690-a-ddr4)): the FreeBSD 15.1 build/test and `bhyve` benchmark server (`abyss-build`). As a bare-metal USB boot target it exercises Intel-specific paths that the two Ryzen machines lack: hybrid Golden Cove P-cores + Gracemont E-cores, firmware-enabled x2APIC + TSC-deadline LAPIC timer, Intel Speed Shift (HWP), Intel VT-d (DMAR), Intel I225-V (`igc`), and discrete RDNA2 graphics (Radeon RX 6700 XT).
 
 The **Radxa Dragon Q8B** (Qualcomm SC8280XP) runs FreeBSD under ACPI in the sibling project
-`../AbyssBSD`: stock GENERIC, root on NVMe, Ethernet, USB, power and thermal, GPU and display. Its
-board notes (`../AbyssBSD/docs/boards/radxa-dragon-q8b/`) are our ground truth, and `lessons.md`
+`https://github.com/JamesKane/AbyssBSD`: stock GENERIC, root on NVMe, Ethernet, USB, power and thermal, GPU and display. Its
+board notes (`docs/boards/radxa-dragon-q8b/`) are our ground truth, and `lessons.md`
 there is required reading. Its quirks are driver work, not reasons to exclude it: the kernel runs
 at EL1 under Qualcomm's hypervisor, which polices SMMU programming, and ACPI routes clocks and
 power through Windows' PEP, so those need native drivers keyed on the SoC. Its GPU, NPU and video
@@ -182,8 +182,8 @@ See [docs/GRAPHICS.md](GRAPHICS.md) for the DRM/KMS architecture and step order.
 
 ## 4. Board profile: Orange Pi 6 Plus (CIX P1 / Sky1)
 
-The ARM64 Tier 1 physical machine. The sibling project `../AbyssBSD` brought FreeBSD 16-CURRENT up
-on it. Its board notes (`../AbyssBSD/docs/boards/orangepi-6-plus/README.md`) are our ground truth
+The ARM64 Tier 1 physical machine. The sibling project `https://github.com/JamesKane/AbyssBSD` brought FreeBSD 16-CURRENT up
+on it. Its board notes (`docs/boards/orangepi-6-plus/README.md`) are our ground truth
 for this hardware, and its Q8B `lessons.md` has the general bring-up hazards.
 
 | Item | Fact | What it means for AbyssBSD |

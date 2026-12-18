@@ -2,7 +2,7 @@
 
 - Status: Phase 1's imports are done (§0). The rest waits for Phases 2–6.
 - Date: 2026-11-27, updated 2026-11-28
-- Source: `~/Projects/OS/AbyssBSD` (git), commit **`e329b0c2^`** (= `5966f355`).
+- Source: `https://github.com/JamesKane/AbyssBSD` (git), commit **`e329b0c2^`** (= `5966f355`).
   This is the peak of the Swift desktop: 86,017 Swift lines, 119 SwiftPM
   targets, and no Foundation imports. Commit `e329b0c2` ("Rust R7h: Swift
   leaves") deleted it.

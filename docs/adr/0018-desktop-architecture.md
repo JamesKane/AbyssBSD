@@ -15,7 +15,7 @@ Vulkan-only tiling compositor, Conduit IPC, a KDL configuration tree, a Rust too
 file manager, and installer) was drafted in DESKTOP.md and six companion documents on 2026-10-27.
 None of it was built.
 
-A desktop already exists. The AbyssBSD monorepo's `desktop/` (`../AbyssBSD/desktop`) is a complete
+A desktop already exists. The AbyssBSD monorepo's `desktop/` (`https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop`) is a complete
 desktop on Wayland, written in Swift 6 when this was decided and in Rust since 2026-10-31
 (decision 7): the `undertow` compositor (over wlroots), the Aqua toolkit and
 shell (Jaguar-style menu bar, Dock, Finder), portals, a D-Bus bridge for GTK applications, System
@@ -33,7 +33,7 @@ Writing a second one would split the work across two products.
 
 ## Decision
 
-1. **M-D is the AbyssBSD desktop.** AbyssBSD ships the desktop from `../AbyssBSD/desktop` and designs
+1. **M-D is the AbyssBSD desktop.** AbyssBSD ships the desktop from `https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop` and designs
    no desktop of its own. DESKTOP.md is replaced by the plan for running it here. TOOLKIT.md,
    FILEMANAGER.md, TERMINAL.md, CLIPBOARD.md, STYLE.md, and `docs/desktop-themes/` are deleted.
    They remain in git history at commit `8ff58ee`.

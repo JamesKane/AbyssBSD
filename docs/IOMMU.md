@@ -25,7 +25,7 @@ Behavior reference: sys/arm64/iommu (smmu.c, smmu_acpi.c, smmureg.h, smmuvar.h, 
 iommu_pmap.c, iommu_pte.h), sys/dev/iommu (busdma_iommu.c, iommu_gas.c, iommu.h, iommu_msi.h),
 sys/arm64/acpica/acpi_iort.c, sys/arm64/arm64/gicv3_its.c (`gicv3_iommu_init`), and the
 `%iommu` handler in sys/kern/subr_bus.c. On top of that is the user's own FreeBSD port that the
-board runs (`../AbyssBSD/src`, branch `orangepi-6-plus`, BSD-2-Clause, kernel
+board runs (`https://github.com/JamesKane/freebsd-src`, branch `orangepi-6-plus`, BSD-2-Clause, kernel
 `GENERIC-HMP-IOMMU`), whose IOMMU changes are summarized in §3.3. The hardware references are the
 Arm SMMUv3 architecture specification (IHI 0070), the IORT specification (DEN 0049, revision E.e,
 which the board's revision-5 table follows), and the GICv3 specification (IHI 0069) for the
@@ -651,7 +651,7 @@ against FreeBSD's design before tuning).
   stays `Boot0007` by `BootNext`. Nothing here changes that.
 - If the SMMU leaves the board unbootable, FreeBSD is still the default boot. Removing
   `hw.physmem` is a separate step after translation has run clean with it.
-- Read before experimenting: the board notes in `../AbyssBSD/docs/boards/orangepi-6-plus/` (the
+- Read before experimenting: the board notes in `docs/boards/orangepi-6-plus/` (the
   IOMMU row, the branch notes) and HARDWARE.md §4. HARDWARE.md's storage row lost its "SMMUv3 +
   IORT RMRs come in P11" at stage 0 (ADR-0022), and says the board translates when stage 5
   lands.
