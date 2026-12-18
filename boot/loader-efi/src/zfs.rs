@@ -4,6 +4,11 @@
 //! FreeBSD's loader chooses it (the pool's `bootfs`), and files read from it into pages the
 //! kernel keeps.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "the loader runs on 64-bit machines, and each size is bounded by a transfer"
+)]
+
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
