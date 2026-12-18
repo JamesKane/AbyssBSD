@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>reference</key><string>empty</string>
+<key>background</key><string>white</string>
+<key>items</key><array>
+ <dict><key>part</key><string>menubar</string><key>rect</key><array><integer>0</integer><integer>0</integer><integer>1024</integer><integer>22</integer></array></dict>
+ <dict><key>part</key><string>status.volume.3</string><key>rect</key><array><integer>888</integer><integer>2</integer><integer>22</integer><integer>18</integer></array></dict>
+</array>
+<key>samples</key><array><array><integer>893</integer><integer>10</integer></array><array><integer>896</integer><integer>6</integer></array><array><integer>900</integer><integer>10</integer></array><array><integer>903</integer><integer>10</integer></array><array><integer>906</integer><integer>10</integer></array></array>
+<key>masks</key><array>
+ <array><integer>0</integer><integer>0</integer><integer>886</integer><integer>768</integer></array>
+ <array><integer>912</integer><integer>0</integer><integer>112</integer><integer>768</integer></array>
+ <array><integer>886</integer><integer>22</integer><integer>26</integer><integer>746</integer></array>
+</array>
+</dict></plist>

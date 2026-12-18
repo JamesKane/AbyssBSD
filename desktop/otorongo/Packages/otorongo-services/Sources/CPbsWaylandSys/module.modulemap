@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// libwayland-client, via pkg-config, for pbs. Its own name: AppKit's and the
+// WindowServer's packages have theirs.
+module CPbsWaylandSys [system] {
+    header "shim.h"
+    link "wayland-client"
+    export *
+}

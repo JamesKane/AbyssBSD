@@ -1,0 +1,213 @@
+/* SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Otorongo-Aqua for GTK 3 (3.24): Mac OS X 10.2 Jaguar's look for GTK applications.
+ * Written for Otorongo from Aqua's own measurements (Themes/Aqua tokens and
+ * parts; refcheck/parts-*.md). The images in assets/ are rendered from those
+ * parts by tools/foreign/build-gtk-theme.sh. No other theme's text is used.
+ * Widget node names come from GTK's documentation of its CSS nodes.
+ */
+
+* {
+  font-family: "Lucida Grande", "Noto Sans", sans-serif;
+  font-size: 11px;
+  -gtk-icon-style: regular;
+}
+
+window, dialog.background, .background {
+  background-color: #e6e6e6;
+  background-image: url("assets/pinstripe.png");
+  color: #000000;
+}
+window.csd { border-radius: 5px 5px 0 0; box-shadow: 0 6px 16px rgba(0,0,0,0.45), 0 0 0 1px rgba(0,0,0,0.35); }
+window.csd.maximized, window.csd.fullscreen, window.csd.tiled { border-radius: 0; box-shadow: none; }
+
+label { color: inherit; }
+label:disabled, *:disabled label { color: #7f7f7f; }
+.dim-label { color: #5a5a5a; }
+separator { background-color: #a8a8a8; min-width: 1px; min-height: 1px; }
+
+/* The middle of every nine-slice image is a one-pixel strip as a background, clipped to the padding box. */
+button, entry, spinbutton, scale trough, scrollbar trough, scrollbar slider, progressbar trough, progressbar progress,
+notebook > header > tabs > tab, headerbar, .titlebar {
+  background-size: 100% 100%; background-clip: padding-box; background-origin: padding-box; background-repeat: no-repeat;
+}
+
+/* ---- title bar and the three lights ---- */
+headerbar, .titlebar {
+  min-height: 20px; padding: 0 6px; margin: 0;
+  border-style: solid; border-color: transparent; border-width: 1px 10px;
+  border-image-source: url("assets/header.png"); background-image: url("assets/header-fill.png"); border-image-slice: 1 10 1 10 fill; border-image-width: 1px 10px 1px 10px; border-image-repeat: stretch; box-shadow: none; color: #000000;
+}
+headerbar:backdrop, .titlebar:backdrop {
+  border-image-source: url("assets/header-inactive.png"); background-image: url("assets/header-inactive-fill.png"); border-image-slice: 1 10 1 10 fill; border-image-width: 1px 10px 1px 10px; border-image-repeat: stretch;
+  color: #6a6a6a;
+}
+headerbar .title, headerbar title, .titlebar .title { font-size: 13px; font-weight: normal; }
+headerbar button:not(.titlebutton) { border: none; border-image: none; background: none; box-shadow: none; min-height: 18px; padding: 0 4px; }
+
+headerbar button.titlebutton {
+  min-width: 16px; min-height: 16px; padding: 0; margin: 0 2px;
+  border: none; border-image: none; box-shadow: none; background-color: transparent;
+  background-repeat: no-repeat; background-position: center; -gtk-icon-source: none;
+}
+headerbar button.titlebutton image { opacity: 0; }
+headerbar button.titlebutton.close { background-image: url("assets/light-close.png"); }
+headerbar button.titlebutton.minimize { background-image: url("assets/light-minimize.png"); }
+headerbar button.titlebutton.maximize { background-image: url("assets/light-zoom.png"); }
+headerbar button.titlebutton.close:hover { background-image: url("assets/light-close-hover.png"); }
+headerbar button.titlebutton.minimize:hover { background-image: url("assets/light-minimize-hover.png"); }
+headerbar button.titlebutton.maximize:hover { background-image: url("assets/light-zoom-hover.png"); }
+headerbar button.titlebutton.close:active { background-image: url("assets/light-close-pressed.png"); }
+headerbar button.titlebutton.minimize:active { background-image: url("assets/light-minimize-pressed.png"); }
+headerbar button.titlebutton.maximize:active { background-image: url("assets/light-zoom-pressed.png"); }
+headerbar button.titlebutton:backdrop { background-image: url("assets/light-off.png"); }
+
+/* ---- push buttons: the white gel; blue for the default one ---- */
+button {
+  min-height: 19px; min-width: 20px; padding: 0 0 2px 0; margin: 0;
+  border-style: solid; border-color: transparent; border-width: 1px 12px 1px 12px;
+  border-image-source: url("assets/button.png"); background-image: url("assets/button-fill.png"); border-image-slice: 1 12 1 12 fill; border-image-width: 1px 12px 1px 12px; border-image-repeat: stretch; box-shadow: none; color: #000000; text-shadow: none;
+}
+button:active, button:checked { border-image-source: url("assets/button-pressed.png"); background-image: url("assets/button-pressed-fill.png"); border-image-slice: 1 12 1 12 fill; border-image-width: 1px 12px 1px 12px; border-image-repeat: stretch; }
+button.default, button.suggested-action { border-image-source: url("assets/button-default.png"); background-image: url("assets/button-default-fill.png"); border-image-slice: 1 12 1 12 fill; border-image-width: 1px 12px 1px 12px; border-image-repeat: stretch; color: #000000; }
+button.default:active, button.suggested-action:active { border-image-source: url("assets/button-pressed.png"); background-image: url("assets/button-pressed-fill.png"); border-image-slice: 1 12 1 12 fill; border-image-width: 1px 12px 1px 12px; border-image-repeat: stretch; }
+button:disabled { border-image-source: url("assets/button-disabled.png"); background-image: url("assets/button-disabled-fill.png"); border-image-slice: 1 12 1 12 fill; border-image-width: 1px 12px 1px 12px; border-image-repeat: stretch; color: #7f7f7f; }
+button.flat, button.image-button.flat, button.titlebutton { border-image: none; border-width: 0; background: none; padding: 0 4px; }
+button.flat:hover { background-color: rgba(0,0,0,0.08); }
+button.flat:active, button.flat:checked { background-color: rgba(0,0,0,0.18); }
+button.circular, button.image-button { min-width: 22px; padding-left: 0; padding-right: 0; border-width: 1px 12px; }
+button:focus { outline: none; }
+
+/* ---- text fields ---- */
+entry, spinbutton {
+  min-height: 15px; padding: 0 2px; margin: 0;
+  border-style: solid; border-color: transparent; border-width: 7px;
+  border-image-source: url("assets/entry.png"); background-image: url("assets/entry-fill.png"); border-image-slice: 7 7 7 7 fill; border-image-width: 7px 7px 7px 7px; border-image-repeat: stretch; box-shadow: none; color: #000000;
+}
+entry:focus-within, spinbutton:focus-within { border-image-source: url("assets/entry-focus.png"); background-image: url("assets/entry-focus-fill.png"); border-image-slice: 7 7 7 7 fill; border-image-width: 7px 7px 7px 7px; border-image-repeat: stretch; }
+entry:disabled, spinbutton:disabled { border-image-source: url("assets/entry-disabled.png"); background-image: url("assets/entry-disabled-fill.png"); border-image-slice: 7 7 7 7 fill; border-image-width: 7px 7px 7px 7px; border-image-repeat: stretch; color: #7f7f7f; }
+entry { color: rgba(0,0,0,0.4); }
+spinbutton button { min-width: 14px; border-image: none; border-width: 0; background: none; }
+selection, entry selection, textview text selection, *:selected { background-color: #bfd8fa; color: #000000; }
+textview, textview text { background-color: #ffffff; color: #000000; }
+
+/* ---- check boxes and radio buttons: the 18-px glyphs ---- */
+check, radio {
+  min-width: 18px; min-height: 18px; margin: 0 3px 0 0; padding: 0;
+  border: none; border-image: none; background: none; box-shadow: none; color: transparent;
+  -gtk-icon-source: url("assets/check-off.png");
+}
+check:hover, check:focus { -gtk-icon-source: url("assets/check-off.png"); }
+check:active { -gtk-icon-source: url("assets/check-off-pressed.png"); }
+check:checked { -gtk-icon-source: url("assets/check-on.png"); }
+check:checked:active { -gtk-icon-source: url("assets/check-on-pressed.png"); }
+check:indeterminate { -gtk-icon-source: url("assets/check-mixed.png"); }
+check:disabled { -gtk-icon-source: url("assets/check-off-disabled.png"); }
+check:checked:disabled { -gtk-icon-source: url("assets/check-on-disabled.png"); }
+radio { min-height: 17px; -gtk-icon-source: url("assets/radio-off.png"); }
+radio:active { -gtk-icon-source: url("assets/radio-off-pressed.png"); }
+radio:checked { -gtk-icon-source: url("assets/radio-on.png"); }
+radio:checked:active { -gtk-icon-source: url("assets/radio-on-pressed.png"); }
+radio:disabled { -gtk-icon-source: url("assets/radio-off-disabled.png"); }
+radio:checked:disabled { -gtk-icon-source: url("assets/radio-on-disabled.png"); }
+
+/* ---- sliders ---- */
+scale trough {
+  border-style: solid; border-color: transparent; background: none; box-shadow: none; outline: none;
+}
+scale.horizontal trough {
+  min-height: 8px; border-width: 1px 5px;
+  border-image-source: url("assets/scale-trough.png"); background-image: url("assets/scale-trough-fill.png"); border-image-slice: 1 5 1 5 fill; border-image-width: 1px 5px 1px 5px; border-image-repeat: stretch;
+}
+scale.vertical trough { min-width: 6px; border-width: 0; background-color: #737373; border-radius: 3px; }
+scale highlight, scale fill { background: none; border: none; box-shadow: none; min-height: 0; }
+scale slider {
+  min-width: 17px; min-height: 24px; margin: -7px 0 -7px 0; padding: 0;
+  border: none; border-image: none; background-color: transparent; box-shadow: none;
+  background-image: url("assets/scale-knob.png"); background-repeat: no-repeat; background-position: center;
+}
+scale slider:active { background-image: url("assets/scale-knob-pressed.png"); }
+scale.vertical slider { min-width: 20px; min-height: 17px; margin: 0 -7px; border-radius: 8px; background-image: linear-gradient(#cbd5ec, #6fa4d7 40%, #86c7ff); box-shadow: 0 1px 2px rgba(0,0,0,0.6); }
+scale marks, scale indicator { color: #808080; }
+
+/* ---- scroll bars: blue pills in a grey channel ---- */
+scrollbar { background: none; border: none; box-shadow: none; }
+scrollbar trough { border: none; background: none; }
+scrollbar.vertical trough { min-width: 13px; border-width: 9px 1px; border-style: solid; border-color: transparent; border-image-source: url("assets/scrolltrack-v.png"); background-image: url("assets/scrolltrack-v-fill.png"); border-image-slice: 9 1 9 1 fill; border-image-width: 9px 1px 9px 1px; border-image-repeat: stretch; }
+scrollbar.horizontal trough { min-height: 13px; border-width: 1px 9px; border-style: solid; border-color: transparent; border-image-source: url("assets/scrolltrack-h.png"); background-image: url("assets/scrolltrack-h-fill.png"); border-image-slice: 1 9 1 9 fill; border-image-width: 1px 9px 1px 9px; border-image-repeat: stretch; }
+scrollbar slider { background: none; box-shadow: none; outline: none; border-style: solid; border-color: transparent; }
+scrollbar.vertical slider { min-width: 13px; min-height: 6px; border-width: 9px 1px; border-image-source: url("assets/scrollthumb-v.png"); background-image: url("assets/scrollthumb-v-fill.png"); border-image-slice: 9 1 9 1 fill; border-image-width: 9px 1px 9px 1px; border-image-repeat: stretch; }
+scrollbar.horizontal slider { min-height: 13px; min-width: 6px; border-width: 1px 9px; border-image-source: url("assets/scrollthumb-h.png"); background-image: url("assets/scrollthumb-h-fill.png"); border-image-slice: 1 9 1 9 fill; border-image-width: 1px 9px 1px 9px; border-image-repeat: stretch; }
+scrollbar button { min-width: 0; min-height: 0; border: none; border-image: none; background: none; padding: 0; }
+junction { background-color: #f1f1f1; }
+
+/* ---- progress ---- */
+progressbar trough {
+  min-height: 14px; padding: 0 0 3px 0; border-style: solid; border-color: transparent; border-width: 1px 3px;
+  border-image-source: url("assets/progress-trough.png"); background-image: url("assets/progress-trough-fill.png"); border-image-slice: 1 3 1 3 fill; border-image-width: 1px 3px 1px 3px; border-image-repeat: stretch; box-shadow: none;
+}
+progressbar progress {
+  min-height: 14px; min-width: 8px; margin: -1px -3px; border-style: solid; border-color: transparent; border-width: 1px 3px;
+  border-image-source: url("assets/progress-bar.png"); background-image: url("assets/progress-bar-fill.png"); border-image-slice: 1 3 1 3 fill; border-image-width: 1px 3px 1px 3px; border-image-repeat: stretch; box-shadow: none;
+}
+progressbar text { font-size: 11px; }
+levelbar trough { min-height: 8px; background-color: #d9d9d9; border: 1px solid #8e8e8e; border-radius: 4px; }
+levelbar block.filled { background-color: #4a90e0; border-radius: 3px; }
+
+/* ---- tabs ---- */
+notebook { background: none; }
+notebook > header { background: none; border: none; box-shadow: none; padding: 0; }
+notebook > header > tabs > tab {
+  min-height: 18px; min-width: 16px; padding: 0 4px; margin: 0 -1px 0 0;
+  border-style: solid; border-color: transparent; border-width: 4px 6px 1px 6px;
+  border-image-source: url("assets/tab.png"); background-image: url("assets/tab-fill.png"); border-image-slice: 4 6 1 6 fill; border-image-width: 4px 6px 1px 6px; border-image-repeat: stretch; box-shadow: none; outline: none; color: #000000;
+}
+notebook > header > tabs > tab:checked { border-image-source: url("assets/tab-selected.png"); background-image: url("assets/tab-selected-fill.png"); border-image-slice: 4 6 1 6 fill; border-image-width: 4px 6px 1px 6px; border-image-repeat: stretch; }
+notebook > header > tabs > tab:disabled { color: #7f7f7f; }
+notebook > header.bottom, notebook > header.left, notebook > header.right { border: 1px solid #8e8e8e; }
+notebook > stack { background-color: #ececec; border: 1px solid #8e8e8e; border-radius: 0 0 3px 3px; }
+
+/* ---- menus and popovers: paper with the blue pinstripe highlight ---- */
+menu, .menu, .popup, popover, popover.background {
+  background-color: #f4f4f4; background-image: url("assets/menu-paper.png"); color: #000000;
+  border: 1px solid rgba(0,0,0,0.45); border-radius: 0; box-shadow: 0 4px 10px rgba(0,0,0,0.4); padding: 4px 0; margin: 0;
+}
+menu menuitem, .menu menuitem, popover modelbutton {
+  min-height: 19px; padding: 0 18px; margin: 0; border: none; border-image: none; background: none; box-shadow: none; color: #000000; border-radius: 0;
+}
+menu menuitem:hover, .menu menuitem:hover, popover modelbutton:hover, popover modelbutton:focus {
+  background-image: url("assets/menu-highlight.png"); background-size: 100% 100%; background-color: #346cbe; color: #ffffff;
+}
+menu menuitem:disabled, popover modelbutton:disabled { color: #999999; }
+menu separator, popover separator { margin: 5px 0; background-color: #c9c9c9; }
+menu menuitem check, menu menuitem radio { -gtk-icon-source: none; min-width: 0; margin: 0; }
+menubar, .menubar {
+  background-color: #e9e9e9; background-image: url("assets/pinstripe-band.png"); color: #000000;
+  border-style: solid; border-width: 0 0 1px 0; border-color: #757575; min-height: 19px;
+}
+menubar > menuitem { padding: 0 8px; min-height: 19px; background: none; border: none; color: #000000; }
+menubar > menuitem:hover { background-color: #346cbe; background-image: url("assets/menu-highlight.png"); background-size: 100% 100%; color: #ffffff; }
+tooltip, tooltip.background { background-color: #ffffcc; background-image: none; color: #000000; border: 1px solid #000000; border-radius: 0; box-shadow: 1px 1px 2px rgba(0,0,0,0.4); padding: 1px 4px; }
+tooltip label { color: #000000; }
+
+/* ---- lists and trees: white rows, blue selection ---- */
+treeview.view, list, .view, iconview {
+  background-color: #ffffff; color: #000000; border: none; box-shadow: none;
+}
+row { min-height: 17px; padding: 0 3px; border: none; background: none; box-shadow: none; }
+treeview.view { background-color: #ffffff; }
+row:selected, treeview.view:selected, .view:selected, iconview:selected {
+  background-color: #3875d7; background-image: none; color: #ffffff;
+}
+row:selected:backdrop, .view:selected:backdrop { background-color: #d4d4d4; color: #000000; }
+treeview header button {
+  min-height: 17px; padding: 0 6px; border-width: 0 1px 1px 0; border-style: solid; border-color: #a8a8a8; border-image: none;
+  background-color: #f4f4f4; background-image: linear-gradient(#fefefe, #dcdcdc); box-shadow: none; border-radius: 0;
+}
+scrolledwindow { border: none; }
+scrolledwindow.frame, frame > border, .frame { border: 1px solid #a8a8a8; border-top-color: #7c7c7c; border-radius: 0; }
+frame > label { font-weight: bold; }
+expander title arrow { color: #333333; }
+infobar, .infobar { background-color: #fff5c2; border: 1px solid #b3a468; }
+statusbar { color: #333333; }
+toolbar, .toolbar { background-image: url("assets/pinstripe-band.png"); background-color: #fafafa; border-bottom: 1px solid #a8a8a8; padding: 3px; }

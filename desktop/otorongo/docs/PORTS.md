@@ -1,0 +1,168 @@
+# Ports: building the FreeBSD packages
+
+- Status: first cut, **staged, plist-checked and packaged in the CI jail; not yet installed in a clean jail** (Phase 7 S3)
+- Date: 2026-12-17
+- Decisions: [PHASE7](PHASE7.md) P7.0b (amended), [ADR-0008](adr/0008-install-layout.md); spike
+  [G](spikes/G-static-linking.md) (the Swift runtime)
+
+## 1. Layout
+
+The overlay is `ports/` in this repository. It is a **runtime + devel pair from one source tree** (SwiftPM path
+dependencies compile their dependencies from source, so one port per package would rebuild the kits below it):
+
+| Port | Package | Contents |
+|---|---|---|
+| `x11/otorongo` | `otorongo` | What `tools/stage-install.sh` stages, minus the SDK: `bin/` (`loginwindow`, `WindowServer`, `open`, `otorongo-session`), `libexec/otorongo/` (the session's components), `share/otorongo/LaunchAgents`, `Applications/` (`Finder`, `TextEdit`, `Terminal`, `Preview`, `System Preferences`, `Activity Monitor`); rc.d scripts `otorongo_session` and `otorongo_settings_helper`; PAM service sample `etc/pam.d/otorongo.sample` |
+| `devel/otorongo-devel` | `otorongo-devel` | The SDK, staged by `tools/stage-sdk.sh`: `bin/otorongo-bundle`, `lib/otorongo/sdk/` (`Modules/*.swiftinterface`, `lib/libAppKit.a`, `include/module.modulemap` and headers, `plugins/AppKitMacros`), `share/doc/otorongo-devel/SDK.md` |
+| `x11/otorongo-foreign` | `otorongo-foreign` | `lib/firefox/distribution/policies.json` (`browser.tabs.inTitlebar` = 0, status `default`), the GTK 3/4 theme `Otorongo-Aqua`, the icon and Xcursor theme `Otorongo`, `share/otorongo/foreign/settings.ini`, `share/doc/otorongo-foreign/` (Qt notes, FOREIGN-THEME.md). Options `FIREFOX` (default on: depends on `www/firefox`) and `GIMP` (off: `graphics/gimp-app`) |
+
+`x11/otorongo/Makefile.common` is included by all three: the one source distfile (`GH_ACCOUNT=JamesKane`,
+`GH_PROJECT=Otorongo`, version 0.7.0 and a **placeholder tag**), the vendored swift-syntax, the build helper, the licences.
+`x11/otorongo` depends on `x11/otorongo-foreign` (so `pkg install otorongo` brings the Firefox policy and the themes);
+`devel/otorongo-devel` depends on `x11/otorongo` (the Appearance resource bundle that `otorongo-bundle` reads is linked
+into `bin/` by the runtime). No separate meta-port was needed.
+
+Each port runs `swift build -c release` for its own packages (the runtime: shell, services, windowserver, devtools'
+`otorongo-bundle`, apps; the SDK: appkit's `AppKit` product and `otorongo-bundle`; foreign: devtools' `otorongo-foreign`),
+so the kits compile once per package that has programs. `PREFIX` is passed to `tools/stage-install.sh -p`, so the
+installed `otorongo-session` names the right paths. `plist` entries are generated from the staged tree (the theme and font
+bundles run to hundreds of files); `check-plist` confirms it.
+
+### swift-syntax, offline
+
+`Packages/otorongo-appkit/Package.swift` uses `.package(path: $OTO_VENDORED_SYNTAX_DIR)` when that variable is set and the
+GitHub URL otherwise (the same requirement as before, checked with `swift package dump-package`; the Linux
+`tools/dev test appkit` still passes: 621 tests). The ports set it to `${WRKSRC}/vendor/swift-syntax`, which `GH_TUPLE`
+extracts from the 604.0.0 tag (the version in `Package.resolved`). The directory must be named `swift-syntax`.
+
+### The Swift runtime
+
+First cut (spike G, option 3): the programs link the Swift runtime and Foundation dynamically, with the toolchain's
+`RUNPATH` (`/usr/local/swift6/usr/local/lib/swift/freebsd`), so `x11/otorongo` and `devel/otorongo-devel` **run-depend on
+`lang/swift6`** (about 1.4 GB). A follow-up ships the 85 MB runtime subset as its own package.
+
+### The SDK, and what it lacks
+
+`devel/otorongo-devel` ships **`.swiftinterface` files** for the kits (`lib/otorongo/sdk/Modules/`), built by `tools/build-sdk.sh`
+(`swift build --enable-parseable-module-interfaces` with `-enable-library-evolution` for every kit, in
+`Packages/otorongo-appkit/.build-sdk`), so a client's own Swift 6 compiles them on first use; `libAppKit.a` comes from the
+same build. The SDK is checked by compiling and linking `import AppKit` and an `@Responder` class with `swiftc` against the
+staged tree with no `.swiftmodule` anywhere (`tools/smoke/sdk-client.sh SDKDIR`: ok on Linux with Swift 6.3.1, and in the jail
+with Swift 6.4 on the port's stage). The build pins `--build-system native`: SwiftPM 6.4's default keeps the interfaces under
+`Intermediates.noindex`. `SDK.md` has the command line.
+The kits' own manifests still ask for library evolution only for CoreGraphics, OtoRuntime and AppKit; the SDK build asks it
+of all of them, which needed `@frozen` on a few closed enums (RTF alignment and direction, wire results, the frame buttons)
+and the module `OtoAttributes` (it was `OtoAttributeValue`, named like its class, which a swiftinterface cannot spell).
+SwiftPM consumption (a `Package.swift` that finds the SDK) is not done.
+
+### Not shipped
+
+- **The `.desktop` to `.app` post-install hook** (FOREIGN-APPS §6, ARCHITECTURE §6.3: a task of the services package):
+  nothing in `Packages/*/Sources` implements it. Documented, skipped; the packages need only a `@postexec` line when it
+  exists.
+- A meta-port, `/Applications`, man pages (S5), aarch64 (no `swift6` package for it).
+
+## 2. Running a session
+
+- `service seatd enable`/`sysrc seatd_enable=YES`; the user must be in group `video`.
+- `sysrc otorongo_session_enable=YES otorongo_session_user=NAME otorongo_session_vt=9` (add
+  `otorongo_session_autologin=YES` to skip the greeter). The script (`REQUIRE: LOGIN seatd`) makes `/var/run/user/UID`,
+  switches to the VT with `vidcontrol -s` and starts `otorongo-session` through `daemon -u NAME`, with
+  `LIBSEAT_BACKEND=seatd`. Output: `/var/log/otorongo_session.log`.
+- `sysrc otorongo_settings_helper_enable=YES` starts the root `settings-helper` (socket
+  `/var/run/otorongo/settings-helper.sock`, default of `OTO_SETTINGS_SOCKET`; it serves root and `wheel`).
+- **Not run.** Neither rc script was started (no root in the jail, no display); `sh -n`-level only. How a daemon started by
+  `rc` obtains a seat on a VT is exactly what PHASE2 P2.0b (the metal run, Phase 7 S8) has to show.
+
+**PAM.** The login window and the lock screen ask the service `PAM.defaultService()`: `otorongo` when `/etc/pam.d/otorongo` or
+`/usr/local/etc/pam.d/otorongo` exists (the port copies its sample to the latter), else `login`; `OTO_PAM_SERVICE` names one
+outright. Not yet tried against a real PAM stack with the port installed (the metal run).
+
+## 3. Building
+
+### In the CI jail, unprivileged (what was verified)
+
+```
+tools/dev freebsd tools/ci/build-ports.sh -p -s            # all three ports
+tools/dev freebsd tools/ci/build-ports.sh -k x11/otorongo-foreign    # one port, keep its work directory
+```
+
+`tools/ci/build-ports.sh` (read its header for the options and environment):
+
+1. shallow-clones the FreeBSD ports tree into `~/ports` if it is absent (`git clone --depth 1
+   https://git.freebsd.org/ports.git`; the clone of 2026-12-17 was `37e8a0c32`);
+2. copies `ports/` to `~/oto-ports/overlay` and makes the source distfile from the synced tree (a tarball without `.build`
+   and `.git`, named and laid out as GitHub's `JamesKane-Otorongo-0.7.0_GH0.tar.gz`, so uncommitted work builds;
+   `OTO_TARBALL=` takes a `git archive` instead), then `make makesum` (swift-syntax is fetched from GitHub here);
+3. for each port: lists the build/library dependencies that are not installed, then `make stage`, `make check-plist`,
+   `make stage-qa` and, with `-p`, `make package`, all with `-DNO_DEPENDS BATCH=yes DISABLE_VULNERABILITIES=yes
+   PORTSDIR=~/ports OVERLAYS=<copy> DISTDIR=… WRKDIRPREFIX=…`;
+4. with `-s`, runs `tools/smoke/staged-session.sh` against the **port's stage** (`OTO_STAGED_PREFIX=`), with the port's source
+   tree moved aside so no resource can come from a `.build` directory.
+
+### In poudriere on the build host (the owner's step; not run)
+
+The overlay has no `distinfo` (its checksums belong to a release, not to a local tarball). To release: tag
+`v`/`0.7.0` on GitHub (set `DISTVERSION` and, if the tag differs, `GH_TAGNAME` in `Makefile.common`), run
+`make -C ports/x11/otorongo makesum`, commit the `distinfo`. Then, with the overlay registered as a ports tree
+and the usual jail:
+
+```
+poudriere ports -c -p otorongo -m null -M /path/to/Otorongo/ports
+poudriere bulk -j 151amd64 -p default -O otorongo x11/otorongo devel/otorongo-devel x11/otorongo-foreign
+```
+
+Notes: the `FIREFOX` option is on by default, so the bulk build also builds `www/firefox` (a long build; set
+`x11_otorongo-foreign_UNSET=FIREFOX` in the options to leave it out). Poudriere builds without network after fetching the
+distfiles (the swift-syntax tarball is a `GH_TUPLE` distfile); that SwiftPM then stays offline is checked in the jail, but
+there the network was available (§4). `pkg install otorongo` from the resulting repository is the test the roadmap names, in
+a **clean second jail**; poudriere's packages carry the dependencies between the three ports.
+
+## 4. What was verified, and what was not (2026-12-17, jail `otorongo-ci`, FreeBSD 15.1 amd64, `swift6` 6.4.0)
+
+**Built, staged and checked, unprivileged, in the jail** (`tools/ci/build-ports.sh -p -s`; the first run was from an empty
+work directory, about 15 minutes for the devel and runtime ports together and 1 minute for foreign; `make stage` of
+`x11/otorongo` was repeated once after a product (`defaults`) was added to `tools/stage-install.sh`, which is why the
+runtime builds whole packages now):
+
+| Port | `make stage` | `check-plist` | `stage-qa` | `make package` | Package |
+|---|---|---|---|---|---|
+| `x11/otorongo-foreign` | ok | no issues | clean | ok | 1.1 MB (1.6 MiB installed) |
+| `devel/otorongo-devel` | ok | no issues | clean (after turning its `LIB_DEPENDS` into file dependencies) | ok | 8.9 MB (48 MiB installed) |
+| `x11/otorongo` | ok (72 files) | no issues | clean (after dropping four redundant `LIB_DEPENDS`) | ok | 10.2 MB (62 MiB installed) |
+
+(`stage-qa` ran without `DEVELOPER=yes`, which only adds the automatic run; the full-log grep for `Warning:` and `Error:` finds none.)
+
+- **The session runs from the port's stage.** `tools/smoke/staged-session.sh` (`OTO_STAGED_PREFIX=`), with the port's
+  whole source tree moved aside so that SwiftPM's resource accessor cannot fall back to a `.build` directory, brings up the
+  Finder, the menu bar, the Dock and the Finder's desktop from the **stripped** binaries of `${WRKDIR}/stage/usr/local`:
+  `staged-session: ok`.
+- **The SDK works.** `swiftc` against the staged SDK compiled and linked a program that does `import AppKit` and one that
+  expands `@Responder` (the macro plugin loads); the first ran. This was a hand-run check of `SDK.md`'s command line, not a
+  script in the tree.
+- **No network use by SwiftPM.** The logs have no clone or fetch lines; each package's `.build/workspace-state.json` records
+  swift-syntax as a `fileSystem` dependency at `vendor/swift-syntax`, and `.build/checkouts` and `repositories` are empty.
+  The jail has network access, so this is evidence, not proof of an offline build; poudriere is the proof.
+- **Tests.** `tools/dev test appkit` on Linux (the manifest change): 621 tests pass.
+
+**What needed root, and was therefore not done:** installing anything (`pkg install`, `pkg add`, `service`); a build that
+installs missing dependencies (all 16-20 build and library dependencies per port were already in the jail; `make missing`
+for the whole tree, including `www/firefox`'s build dependencies, lists about 50 absent ports and is not needed to
+stage); registering the packages in a repository. `make package` itself runs unprivileged, but **those `.pkg` files are not
+valid for the clean-second-jail test**: `pkg create` could not register the dependencies on the other two ports
+(`actual-package-depends: dependency on otorongo>=0.7.0 not registered`; the `otorongo` package lists no dependency on
+`otorongo-foreign`, `otorongo-devel` none on `otorongo`) because those were not installed. Poudriere builds the ports in
+dependency order and records them.
+
+**Not verified:** an install in any jail, so file ownership, the rc scripts (`otorongo_session`, `otorongo_settings_helper`)
+and `etc/pam.d/otorongo` as installed; Firefox reading `lib/firefox/distribution/policies.json` (Firefox is not installed in the
+jail; ESR builds use their own directory, `lib/firefox-esr`, and would need a second copy); GIMP; `pkg install otorongo`
+pulling `otorongo-foreign`; a poudriere build; the metal run; aarch64; the `www/firefox` option in poudriere. The icon
+theme's `icon-theme.cache` is not generated (`gtk-update-icon-cache` is not run). `libdrm`, `libinput` and `libseat` are
+not listed as library dependencies of `x11/otorongo` because wlroots brings them.
+
+**Fragilities to know.** The distfile of a local run is a tarball of the working tree, so its checksum changes with every
+edit (the script recreates `distinfo` each run). The runtime's build list is whole packages and `tools/stage-install.sh`'s
+`put` lines are what the stage needs: a new package there must be added to `OTO_BUILD_STEPS`. `swift build` of all of
+`Packages/otorongo-appkit` in release fails (`wc-runloop-probe` uses `@testable import`), which is why the SDK builds the
+`AppKit` product only; nothing else is affected.

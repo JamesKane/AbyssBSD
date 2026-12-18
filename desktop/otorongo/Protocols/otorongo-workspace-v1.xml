@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="otorongo_workspace_v1">
+  <copyright>
+    Copyright © 2026 the Otorongo authors
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="which applications are running">
+    What NSWorkspace tells a Mac application: the applications that are
+    running, which is in front and which are hidden. The WindowServer knows
+    this of every client, so it says it; what each process is, `lsd` says
+    (PHASE4 S5.5, proposed).
+
+    It is offered to every client and it only reads. It names no window,
+    title or menu address: an ordinary client can't list windows
+    (WINDOWSERVER-AND-SHELL §4.2). It changes nothing: an application hides
+    itself through otorongo_application_v1, and only the shell activates or
+    hides another (otorongo_shell_v1).
+
+    It is an optional enhancement (ADR-0004): without it an application
+    knows only of itself.
+  </description>
+
+  <interface name="otorongo_workspace_v1" version="1">
+    <description summary="the running applications, pushed">
+      The whole listing is sent on binding and again whenever it changes,
+      each time as one `application` event for each application and then
+      `done`. Changes that come together may be sent as one. A change to a
+      window that changes nothing said here (its title, being minimised)
+      sends nothing.
+
+      An application is listed from its first window on screen, or from
+      saying where its menus are, until its last connection ends: closing
+      its windows doesn't take it out. The shell's own processes (those on
+      the privileged socket) are left out.
+
+      The order is the order the applications' numbers were given out, so
+      applications already listed keep their order.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop listening"/>
+    </request>
+
+    <enum name="state" bitfield="true">
+      <entry name="hidden" value="1" summary="hidden (⌘-H)"/>
+      <entry name="active" value="2" summary="the application in front"/>
+    </enum>
+
+    <event name="application">
+      <description summary="one running application">
+        `app` is its number, as in otorongo_shell_v1: not used again while
+        the WindowServer runs. `pid` is the process it was first known by
+        while that process has a connection of its, else that of another that
+        has; 0 if not known. A process may still have ended and left its
+        connection to a child: check before signalling it. `app_id` is what its client last said, "" if nothing,
+        cut to 255 bytes: it is the client's claim and proves nothing.
+      </description>
+      <arg name="app" type="uint"/>
+      <arg name="pid" type="int"/>
+      <arg name="app_id" type="string"/>
+      <arg name="state" type="uint" enum="state"/>
+    </event>
+
+    <event name="done">
+      <description summary="the end of a listing"/>
+    </event>
+  </interface>
+</protocol>

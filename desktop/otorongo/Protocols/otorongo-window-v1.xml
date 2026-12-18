@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="otorongo_window_v1">
+  <copyright>
+    Copyright © 2026 the Otorongo authors
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="windows that hang from other windows">
+    A sheet hangs from the title bar of a window of the same application,
+    centred on it, in front of it, and moves with it, and the window it hangs
+    from is modal to it: Jaguar's save and alert sheets. A drawer is the same
+    at a side of its parent. The WindowServer keeps them so, which a client
+    cannot do on Wayland, since it cannot place or stack its own windows.
+
+    It is an optional enhancement (ADR-0004): without it the client places
+    the window by hints and the parent stays in front of nothing in
+    particular.
+  </description>
+
+  <interface name="otorongo_window_v1" version="1">
+    <description summary="the global that attaches windows to windows">
+      Both surfaces must have the role xdg_toplevel and belong to the
+      client that makes the request.
+    </description>
+
+    <enum name="edge">
+      <entry name="top" value="1" summary="a sheet: under the parent's title bar, centred"/>
+      <entry name="left" value="2" summary="a drawer on the parent's left side"/>
+      <entry name="right" value="3" summary="a drawer on the parent's right side"/>
+    </enum>
+
+    <enum name="error">
+      <entry name="bad_edge" value="0" summary="the edge is none of those listed"/>
+      <entry name="bad_surface" value="1" summary="the surface is not an xdg_toplevel of this client, or is its own parent"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop using the global">
+        Attached windows stay attached until their own objects are destroyed.
+      </description>
+    </request>
+
+    <request name="attach">
+      <description summary="hang a window from another">
+        The attachment lasts as long as the new object does. While it does,
+        the compositor places `surface` by `edge`, `offset` points from the
+        top of the parent's window geometry (a sheet hangs below what is
+        above it: a title bar, a toolbar), raises it with the parent, and
+        gives it the keyboard the parent would have had.
+      </description>
+      <arg name="id" type="new_id" interface="otorongo_attachment_v1"/>
+      <arg name="surface" type="object" interface="wl_surface" summary="the sheet or drawer"/>
+      <arg name="parent" type="object" interface="wl_surface" summary="what it hangs from"/>
+      <arg name="edge" type="uint" enum="edge"/>
+      <arg name="offset" type="int" summary="points below the top of the parent's geometry"/>
+    </request>
+  </interface>
+
+  <interface name="otorongo_attachment_v1" version="1">
+    <description summary="one window hanging from another"/>
+
+    <request name="destroy" type="destructor">
+      <description summary="let go">
+        The window is a window of its own again, where it is.
+      </description>
+    </request>
+
+    <request name="set_offset">
+      <description summary="move it along the parent's top">
+        For when the parent's toolbar shows or hides.
+      </description>
+      <arg name="offset" type="int"/>
+    </request>
+  </interface>
+</protocol>

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// xkbcommon through pkg-config: WaylandClient turns keycodes into keysyms
+// and UTF-8 with it.
+module CXkb [system] {
+    header "shim.h"
+    link "xkbcommon"
+    export *
+}

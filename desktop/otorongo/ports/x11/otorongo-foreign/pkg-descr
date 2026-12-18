@@ -1,0 +1,9 @@
+What makes applications that are not Otorongo's own look at home on the desktop:
+
+- Firefox: distribution/policies.json sets browser.tabs.inTitlebar to 0 (as a
+  default the user may change), so Firefox asks for a server-side frame and
+  gets Otorongo's Aqua frame with its tabs below it.
+- GTK 3 and 4: the Otorongo-Aqua theme (CSS and images drawn from the Aqua
+  theme), the Otorongo icon theme and, inside it, the Otorongo Xcursor theme.
+  An example settings.ini selects them.
+- Qt: notes on what stock Qt can follow (share/doc/otorongo-foreign/QT.md).

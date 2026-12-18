@@ -1,0 +1,4 @@
+module CFontconfig [system] {
+    header "shim.h"
+    export *
+}

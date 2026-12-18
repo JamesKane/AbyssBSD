@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>reference</key><string>full</string>
+<key>background</key><string>#3567a2</string>
+<key>items</key><array>
+ <dict><key>part</key><string>window.titlebar</string><key>state</key><array><string>inactive</string></array><key>rect</key><array><integer>60</integer><integer>76</integer><integer>612</integer><integer>23</integer></array></dict>
+</array>
+<key>samples</key><array><array><integer>400</integer><integer>77</integer></array><array><integer>400</integer><integer>79</integer></array><array><integer>400</integer><integer>86</integer></array><array><integer>400</integer><integer>96</integer></array><array><integer>400</integer><integer>98</integer></array></array>
+<key>columns</key><array><integer>400</integer></array>
+<key>masks</key><array>
+ <array><integer>0</integer><integer>0</integer><integer>1024</integer><integer>76</integer></array>
+ <array><integer>0</integer><integer>76</integer><integer>380</integer><integer>24</integer></array>
+ <array><integer>420</integer><integer>76</integer><integer>604</integer><integer>24</integer></array>
+ <array><integer>0</integer><integer>99</integer><integer>1024</integer><integer>669</integer></array>
+</array>
+</dict></plist>

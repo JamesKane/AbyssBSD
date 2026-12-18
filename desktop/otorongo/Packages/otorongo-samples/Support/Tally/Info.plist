@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSD-2-Clause
+     Start for otorongo-bundle (--info-plist). It names the document type for
+     lsd (extensions, role) and, for Apple's AppKit, the class that reads it:
+     the module is the executable target's name. -->
+<plist version="1.0"><dict>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Tally List</string>
+			<key>CFBundleTypeExtensions</key><array><string>tally</string></array>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>NSDocumentClass</key><string>Tally.TallyDocument</string>
+		</dict>
+	</array>
+</dict></plist>

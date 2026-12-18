@@ -1,0 +1,215 @@
+# The shell: menu bar and menu extras, desktop, Dock.
+#
+# Coordinates are the widget's own (0 0 its top-left, y down). See
+# DrawList.swift for the format. Started from ADE's lists (e329b0c2^),
+# relicensed BSD-2-Clause by the owner; every list is re-verified against the
+# Mac OS X 10.2 references (docs/REFERENCE-SCREENS.md).
+
+# wallpaper (PHASE11 P11.5). Like aqua.dl, each list is the Swift it replaced,
+# op for op, held to the golden gate; the text on these surfaces is still drawn
+# by the toolkit's text calls until type comes by role (P11.7).
+# The menu bar's background.
+#
+# The pinstripe's first hairline is stroked TOGETHER with the bar's outline:
+# the gradient was filled with fill_preserve, so the bar's rectangle was still
+# the path when the pinstripe began (HANDOFF §2.67). So the bar is outlined, 1 px,
+# in the pinstripe's colour, and that is what `and` below reproduces.
+# The menu bar, 22 px: 20 rows of the band pinstripe (#ffffff #fafafa
+# #e9e9e9 #fafafa, white on rows 2, 6, 10, 14, 18; row 1 white too), a
+# #d4d4d4 row and a #757575 row under it (empty, full: x=500, x=900). The
+# screen's top corners are rounded off in black, 6 px: the fit to the pixels of
+# `empty` and `full`, which agree (x0–5, x1018–1023; PHASE4 S2.9).
+list menubar
+  rect 0 0 w 20
+  fill chrome.band.base
+  rules across 2.5 4 chrome.band.light 1
+  rules across 0.5 4 chrome.band.dark 1
+  rect 0 1 w 1
+  fill chrome.band.light
+  rect 0 20 w 1
+  fill chrome.menubar.rule1
+  rect 0 21 w 1
+  fill chrome.menubar.rule2
+  path 0 0 0 6 arc 6 6 6 pi pi*1.5 close
+  fill #000000
+  path w 0 w-6 0 arc w-6 6 6 pi*1.5 pi*2 close
+  fill #000000
+end
+
+list menubar.clock
+  text $label 2 h-6.5 left baseline size=$size role=readout color=menuBarText
+end
+
+# An open title's highlight; the rect is the title's slot, full height.
+# A menu title being held open: the selected-item blue pinstripe
+# (#285cb7 #346cbe #3973c1 #336abd, light on rows 2, 6, 10, 14, 18), with
+# #2557b4 and #113383 rows under it (full: "Address Book", x45–162).
+list menubar.highlight
+  rect 0 0 w 20
+  fill chrome.select.base
+  rules across 2.5 4 chrome.select.light 1
+  rules across 0.5 4 chrome.select.dark 1
+  rect 0 1 w 1
+  fill chrome.select.row1
+  rect 0 20 w 1
+  fill chrome.select.rule1
+  rect 0 21 w 1
+  fill chrome.select.rule2
+end
+
+list menubar.system
+  circle w/2 h*0.62 w*0.42
+  and path w/2 h*0.08 w/2+w*0.42*0.92 h*0.62 w/2-w*0.42*0.92 h*0.62 close
+  unless selected fill menuBarText
+  when selected fill menuTextOnHighlight
+end
+
+# A notification toast's panel.
+#
+# There is no border: the Swift stroked toastBorder along a path the pinstripe
+# had already stroked and so consumed — deleting that stroke moved no pixel.
+# What outlines the panel is the pinstripe's first hairline, stroked with the
+# kept outline (§2.67), clipped to the panel. toastBorder is a token nothing
+# draws, until the look is changed on purpose.
+
+# The drop that marks a toast as the system's, 13 × 13.
+
+# The menu bar's volume item: a speaker, and one arc per third of the range —
+# none when muted, which is the point of arcs rather than a fixed glyph. One
+# list per level (a list cannot count); the toolkit picks by level. $color is
+# the bar's text colour.
+# The volume menu extra, a 22×18 box (empty: x888–909, y2–19): a #303030
+# speaker (a 7×4 box and a cone 12 px tall) and up to three #252525 waves,
+# arcs 1.3 px wide of radius 4.5, 7.5 and 10.5 about the cone's mouth. Level 3
+# is the reference; 0–2 drop waves.
+list status.volume.0
+  path 2 7 5 7 9 3 9 15 5 11 2 11 close
+  unless selected fill chrome.extra.glyph
+  when selected fill chrome.extra.glyphOnHighlight
+end
+list status.volume.1
+  path 2 7 5 7 9 3 9 15 5 11 2 11 close
+  unless selected fill chrome.extra.glyph
+  when selected fill chrome.extra.glyphOnHighlight
+  arc 8 9 4.5 -0.9 0.9
+  unless selected stroke chrome.extra.wave 1.3
+  when selected stroke chrome.extra.glyphOnHighlight 1.3
+end
+list status.volume.2
+  path 2 7 5 7 9 3 9 15 5 11 2 11 close
+  unless selected fill chrome.extra.glyph
+  when selected fill chrome.extra.glyphOnHighlight
+  arc 8 9 4.5 -0.9 0.9
+  unless selected stroke chrome.extra.wave 1.3
+  when selected stroke chrome.extra.glyphOnHighlight 1.3
+  arc 8 9 7.5 -0.9 0.9
+  unless selected stroke chrome.extra.wave 1.3
+  when selected stroke chrome.extra.glyphOnHighlight 1.3
+end
+list status.volume.3
+  path 2 7 5 7 9 3 9 15 5 11 2 11 close
+  unless selected fill chrome.extra.glyph
+  when selected fill chrome.extra.glyphOnHighlight
+  arc 8 9 4.5 -0.9 0.9
+  unless selected stroke chrome.extra.wave 1.3
+  when selected stroke chrome.extra.glyphOnHighlight 1.3
+  arc 8 9 7.5 -0.9 0.9
+  unless selected stroke chrome.extra.wave 1.3
+  when selected stroke chrome.extra.glyphOnHighlight 1.3
+  arc 8 9 10.5 -0.9 0.9
+  unless selected stroke chrome.extra.wave 1.3
+  when selected stroke chrome.extra.glyphOnHighlight 1.3
+end
+
+list status.battery
+  rect 0.5 0.5 w-1 h-1
+  stroke $color 1
+  rect w h*0.3 1.5 h*0.4
+  fill $color
+  rect 2 2 (w-2*2)*$charge h-2*2
+  fill $color
+  when active path w*0.52 1 w*0.36 h*0.55 w*0.50 h*0.55 w*0.42 h-1 w*0.64 h*0.45 w*0.50 h*0.45 close
+  when active fill statusGlyphCutout
+end
+
+# A desktop icon's selection: a translucent plate behind the icon. (Its label
+# sits on iconlabel.selected, as a Finder icon's does — aqua.dl.)
+list desktop.selection
+  rect -3 -3 w+6 h+6 6
+  fill menuHighlight/0.35
+end
+
+# The built-in "Aqua Blue" backdrop: a light sky top deepening to ocean blue,
+# with a broad soft sheen high and left of centre. (A flat colour, gradient or
+# picture chosen in desktop.ini is the person's, not the theme's, and is drawn
+# by the toolkit.)
+list wallpaper
+  rect 0 0 w h
+  fill vertical stops 0 desktopTop 0.55 desktopMiddle 1 desktopBottom
+  fill radial w*0.42 h*0.30 max(w,h)*0.75 stops 0 desktopGlow 1 desktopGlow/0
+end
+
+# The Dock: its translucent shelf (the rect), the separator before the Trash
+# ($x across the shelf), the running mark under a tile (its rect, 6 × 4), and
+# the hovered tile's label plate.
+# The Dock's shelf, 10.2: a flat translucent white (40 %) over the desktop
+# with a 15 % black outline (top, left and right), and a lighter first row
+# and side columns (50 % white). Square corners; the shelf runs off the
+# bottom of the screen (empty: x75–948, y693–767; #7488b2 over #183b7f).
+list dock.shelf
+  # The outline, on the edge only: under the body it would darken it all.
+  rect 0 0 w 1
+  fill chrome.dock.outline
+  rect 0 1 1 h-1
+  fill chrome.dock.outline
+  rect w-1 1 1 h-1
+  fill chrome.dock.outline
+  rect 1 1 w-2 h-1
+  fill chrome.dock.body
+  rect 1 1 w-2 1
+  fill chrome.dock.edge
+  rect 1 2 1 h-2
+  fill chrome.dock.edge
+  rect w-2 2 1 h-2
+  fill chrome.dock.edge
+end
+
+# The separator between applications and documents: a dark 1 px line at
+# $x with a lighter column either side, the shelf's full height under its
+# first row (empty x799–801: #98b1cf #275288 #98b1d0).
+list dock.separator
+  rect $x-1 2 1 h-2
+  fill chrome.dock.edge
+  rect $x 1 1 h-1
+  fill chrome.dock.separator
+  rect $x+1 2 1 h-2
+  fill chrome.dock.edge
+end
+
+# A running application's mark: a black triangle 9 px wide and 5 px tall
+# under its icon (empty: x108–116, y762–766).
+list dock.running
+  path 0 h w h w/2 0 close
+  fill chrome.dock.running
+end
+
+# The Agent tile's badge (PHASE18 P18.13b): a disc at the tile's top right,
+# Mail's count badge; $c is its colour token's value, chosen by state.
+list dock.badge
+  circle w/2 h/2 w/2
+  fill vertical stops 0 shift($c, 0.35) 0.5 $c 1 shift($c, -0.15)
+  circle w/2 h/2 w/2-1
+  stroke rgb(1, 1, 1) 1.5
+end
+
+# The tile ⌘-Tab has come to: a darkened square behind its icon. Composed,
+# with no reference (refcheck/command-tab.md).
+list dock.chosen
+  rect 0 0 w h 6
+  fill chrome.dock.chosen
+end
+
+list dock.label
+  rect 0 0 w h 5
+  fill dockLabelBackground
+end
