@@ -40,7 +40,7 @@ struct wl_resource;
  *
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * Copyright © 2026 the Otorongo authors
+ * Copyright © 2026 James R Kane
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions are

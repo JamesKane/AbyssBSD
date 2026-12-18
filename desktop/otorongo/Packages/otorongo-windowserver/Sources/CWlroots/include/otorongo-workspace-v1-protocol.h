@@ -39,7 +39,7 @@ struct wl_resource;
  * @section page_copyright_otorongo_workspace_v1 Copyright
  * <pre>
  *
- * Copyright © 2026 the Otorongo authors
+ * Copyright © 2026 James R Kane
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),

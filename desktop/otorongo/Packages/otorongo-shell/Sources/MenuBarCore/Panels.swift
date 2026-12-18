@@ -54,7 +54,7 @@ package enum AboutPanel {
         row(info.system, y: 184, height: 13, size: 10)
         row("Memory: \(info.memoryMB) MB", y: 207, height: 17)
         row(info.processor, y: 224, height: 17, size: 10)
-        row("\u{00A9} 2026 the Otorongo authors", y: 291, height: 14, size: 10)
+        row("\u{00A9} 2026 James R Kane", y: 291, height: 14, size: 10)
         let more = NSButton(title: "More Info\u{2026}", target: nil, action: nil)
         more.frame = NSRect(x: 87, y: 251, width: 114, height: 32)
         more.isEnabled = false
