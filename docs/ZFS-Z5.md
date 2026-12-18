@@ -44,6 +44,20 @@ property of our create path.
 3. Only then profile the gaps that remain, by the largest first, auditing the path against
    FreeBSD's design before any tuning.
 
+## 2a. The suite and its first result (2026-12-18)
+
+`cargo xtask --remote perf --suite zfs` (`ubench zfs`, tests/perf/ubench/ubench.c): a fresh pool made
+by `zpool create` with its defaults on the 4 GiB scratch disk (`nda0`), mounted at `/bench`, then
+p5's file-system measurements as `fs.zfs.*` (no cold read: unmounting does not empty ZFS's cache). On
+AbyssBSD the module is `zfs.ko` from the memory disk (`UBENCH_ZFS_KO`), on FreeBSD its own. bhyve on
+the build server, stock 15.2-RELEASE, **one run per side** (so no confidence yet):
+
+`fs.zfs` geometric mean **1.835** (gate 1.02), 15 benchmarks: `fsync` 154.5 (3.23 ms against 21 us),
+`rand_read` 3.09, `seq_read.warm` 2.36, `readdir` 1.87, `create` 1.54, `open_close` 1.50,
+`extract` 1.45, `seq_write` 1.39, `unlink` 1.30, `rename` 1.09, `stat.hit` 1.03, `find` 1.01,
+`rand_write` 1.00, `stat.miss` 0.90, `fsx` 0.70. `fsync` alone is a factor of 1.4 of the mean: the
+largest gap goes first (audit its path against FreeBSD's design, then the cached reads).
+
 ## 3. Open
 
 - A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool

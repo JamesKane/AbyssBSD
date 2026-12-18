@@ -49,6 +49,16 @@ fn run_ubench_p5(s: &Sleepable) -> bool {
     run_waiting(s, SH, &[SH, b"-c", SCRIPT])
 }
 
+/// The `zfs` suite: as `p5`, `ubench zfs`, loading ZFS from the memory disk
+/// (`UBENCH_ZFS_KO`) and making its pool on the scratch disk.
+fn run_ubench_zfs(s: &Sleepable) -> bool {
+    const SH: &[u8] = b"/rescue/sh";
+    const SCRIPT: &[u8] = b"mount -o ro /dev/vtbd1 /mnt && \
+        cp /mnt/ubench /mnt/tree.tar /mnt/fsx /tmp/ && umount /mnt && \
+        UBENCH_ZFS_KO=/usr/bench/zfs.ko exec /tmp/ubench zfs";
+    run_waiting(s, SH, &[SH, b"-c", SCRIPT])
+}
+
 /// The threads component of the `p6` suite: as `p5`, `ubench p6.thr` (the
 /// threaded build) from the bench disk.
 fn run_ubench_p6_thr(s: &Sleepable) -> bool {
@@ -117,6 +127,7 @@ pub(crate) fn run(s: &Sleepable, suite: &str) -> bool {
     match suite {
         "p4" => return run_ubench(s),
         "p5" => return run_ubench_p5(s),
+        "zfs" => return run_ubench_zfs(s),
         "p6.thr" => return run_ubench_p6_thr(s),
         "p6.event" => return run_ubench_p6_event(s),
         "p6.unix" => return run_ubench_p6_unix(s),

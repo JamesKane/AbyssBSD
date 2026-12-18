@@ -72,7 +72,7 @@ commands:
                                                          case (x86_64-console), --no-usb drops the USB set,
                                                          --quick leaves the shell cases' test programs out,
                                                          --iommu runs aarch64-multiuser behind an SMMUv3
-  perf        [--suite p2|p3|p4|p5|vt|diag] [--runs N] [--prepare] [--freebsd-only]
+  perf        [--suite p2|p3|p4|p5|zfs|vt|diag] [--runs N] [--prepare] [--freebsd-only]
                                                          compare with FreeBSD in bhyve (server only)
   net-soak    [--duration SECONDS] [--freebsd] [--probe FILE [--prof [--prof-cpu N] [--prof-thread NAME]]]
                                                          iperf3 for an hour with leak checks, or a probe (server only)

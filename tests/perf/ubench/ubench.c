@@ -556,6 +556,7 @@ suite_p4(void)
 
 #define	UB_UFS		"/bench"
 #define	UB_TMPFS	"/benchtmp"
+#define	UB_ZFS		"/bench"	/* the memory disk's root is read-only: a directory it has */
 
 /* Runs `argv` (a full path first) with output discarded, and waits. */
 static void
@@ -1254,6 +1255,46 @@ suite_p5(void)
 	suite_fs("tmpfs", UB_TMPFS);
 	if (unmount(UB_UFS, 0) != 0 || unmount(UB_TMPFS, 0) != 0)
 		die("unmount");
+}
+
+/* Runs `argv` (a full path first), its output left on the console, and waits. */
+static void
+run_loud(char *const argv[])
+{
+	pid_t pid = vfork();
+
+	if (pid < 0)
+		die("vfork");
+	if (pid == 0) {
+		execv(argv[0], argv);
+		_exit(127);
+	}
+	reap(pid);
+}
+
+/*
+ * Suite zfs (docs/ZFS-Z5.md): p5's file-system measurements on a fresh pool
+ * of the scratch disk, made with `zpool create`'s defaults, as fs.zfs.*. The
+ * module comes by `UBENCH_ZFS_KO` (AbyssBSD's, a file) or by name (FreeBSD's
+ * own). The pool is a whole disk of 4 GiB, so that its reserved space does not
+ * decide (a 128 MiB pool keeps half of itself back). There is no cold read:
+ * unmounting does not empty ZFS's cache.
+ */
+static void
+suite_zfs(void)
+{
+	char *create[] = { "/rescue/zpool", "create", "-f", "-m", UB_ZFS,
+	    "ubpool", NULL, NULL };
+	char *destroy[] = { "/rescue/zpool", "destroy", "-f", "ubpool", NULL };
+	const char *ko = getenv("UBENCH_ZFS_KO");
+
+	ub_disk = scratch_disk();
+	if (kldload(ko != NULL ? ko : "zfs") < 0 && errno != EEXIST)
+		die("kldload zfs");
+	create[6] = (char *)(uintptr_t)ub_disk;
+	run_loud(create);
+	suite_fs("zfs", UB_ZFS);
+	run_loud(destroy);
 }
 
 /*
@@ -2792,14 +2833,15 @@ main(int argc, char **argv)
 	if (UB_HAS_P6 && argc == 3 && strcmp(argv[1], "p7") == 0)
 		;
 	else if (argc != 2 || (strcmp(argv[1], "p4") != 0 &&
-	    strcmp(argv[1], "p5") != 0 && strcmp(argv[1], "vt") != 0 &&
+	    strcmp(argv[1], "p5") != 0 && strcmp(argv[1], "zfs") != 0 &&
+	    strcmp(argv[1], "vt") != 0 &&
 	    strcmp(argv[1], "snd") != 0 &&
 	    !(UB_HAS_P6 && (strcmp(argv[1], "p6") == 0 ||
 	    strcmp(argv[1], "p6.thr") == 0 ||
 	    strcmp(argv[1], "p6.event") == 0 ||
 	    strcmp(argv[1], "p6.unix") == 0 ||
 	    strcmp(argv[1], "p6.pty") == 0)))) {
-		fprintf(stderr, "usage: ubench p4 | p5 | vt | snd%s\n",
+		fprintf(stderr, "usage: ubench p4 | p5 | zfs | vt | snd%s\n",
 		    UB_HAS_P6 ? " | p6 | p6.thr | p6.event | p6.unix | p6.pty"
 		    " | p7 PEER | p7.peer ADDR" : "");
 		return (2);
@@ -2824,6 +2866,8 @@ main(int argc, char **argv)
 		suite_p4();
 	else if (strcmp(argv[1], "p5") == 0)
 		suite_p5();
+	else if (strcmp(argv[1], "zfs") == 0)
+		suite_zfs();
 	else if (strcmp(argv[1], "vt") == 0)
 		suite_vt();
 	else if (strcmp(argv[1], "snd") == 0)

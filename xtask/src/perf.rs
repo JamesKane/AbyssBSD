@@ -50,7 +50,7 @@ const BOUND: f64 = 1.02;
 const MAX_CV: f64 = 0.01;
 const BOOTSTRAP: usize = 2000;
 
-const USAGE: &str = "usage: cargo xtask --remote perf [--suite p2|p3|p4|p5|p6|p6.thr|p6.event|p6.unix|p6.pty|p7|p11[.build|.kbuild|.suj|.swap]|vt|snd|diag] [--runs N] [--prepare] \
+const USAGE: &str = "usage: cargo xtask --remote perf [--suite p2|p3|p4|p5|zfs|p6|p6.thr|p6.event|p6.unix|p6.pty|p7|p11[.build|.kbuild|.suj|.swap]|vt|snd|diag] [--runs N] [--prepare] \
                      [--freebsd-only [--prof] | --abyss-only [--prof [--prof-cpu N]]]\n       \
                      cargo xtask perf --platform opi6p|x870e --dir DIR [--rev REV]";
 
@@ -124,14 +124,14 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     // `diag` holds AbyssBSD-side diagnostics, some with FreeBSD
     // counterparts; it is for investigation, not gating.
     if ![
-        "p2", "p3", "p4", "p5", "p6", "p6.thr", "p6.event", "p6.unix", "p6.pty", "p7", "vt", "snd",
-        "diag",
+        "p2", "p3", "p4", "p5", "zfs", "p6", "p6.thr", "p6.event", "p6.unix", "p6.pty", "p7", "vt",
+        "snd", "diag",
     ]
     .contains(&suite.as_str())
         && !p11::is(&suite)
     {
         return Err(format!(
-            "unknown suite `{suite}` (p2, p3, p4, p5, p6, p6.thr, p6.event, p6.unix, p6.pty, p7, \
+            "unknown suite `{suite}` (p2, p3, p4, p5, zfs, p6, p6.thr, p6.event, p6.unix, p6.pty, p7, \
              p11, p11.build, p11.kbuild, p11.suj, p11.swap, vt, snd, diag)"
         )
         .into());
@@ -199,14 +199,14 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     // The userland suites run ubench; the earlier ones, kbench. The file
     // systems' suite also needs its tree and fsx beside it.
     let userland = [
-        "p4", "p5", "p6", "p6.thr", "p6.event", "p6.unix", "p6.pty", "p7", "vt", "snd",
+        "p4", "p5", "zfs", "p6", "p6.thr", "p6.event", "p6.unix", "p6.pty", "p7", "vt", "snd",
     ]
     .contains(&suite.as_str())
         || selfhost;
     let bench = if userland { &ubench } else { &kbench };
     let extras = if selfhost {
         vec![build_tree(&dirs)?]
-    } else if suite == "p5" {
+    } else if suite == "p5" || suite == "zfs" {
         vec![build_tree(&dirs)?, build_fsx(&dirs)?]
     } else if net {
         p7::iperf3(&dirs)?
@@ -224,8 +224,12 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     };
     // The userland suite runs the same ubench on AbyssBSD, from the memory
     // disk (no UFS yet to read the bench disk).
+    let zfs_ko = build::kernel_path(Arch::X86_64, opts).with_file_name("zfs.ko");
     let extra: &[(&str, &Path)] = if suite == "p4" || suite == "vt" || suite == "snd" {
         &[("usr/bench/ubench", ubench.as_path())]
+    } else if suite == "zfs" {
+        // AbyssBSD's ZFS is a module, which `build_with` builds; the suite loads this file.
+        &[("usr/bench/zfs.ko", zfs_ko.as_path())]
     } else {
         &[]
     };
@@ -1067,7 +1071,11 @@ fn make_bench_disk(
     }
     // The NVMe disk: the P3 suite reads it (zeros are fine), the P5 suite
     // formats it. Sparse.
-    let nvme = if suite == "p5" { 4 << 30 } else { 64 << 20 };
+    let nvme = if suite == "p5" || suite == "zfs" {
+        4 << 30
+    } else {
+        64 << 20
+    };
     fs::File::create(out.join("nvme.img"))?.set_len(nvme)?;
     remake_bench_disk(out)
 }
