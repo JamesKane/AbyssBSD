@@ -104,6 +104,8 @@ struct Contents<'a> {
     cmdline: &'a str,
     md: Option<&'a [u8]>,
     ufs: Option<&'a [u8]>,
+    /// The root is a ZFS pool (a `freebsd-zfs` partition), not UFS2.
+    zfs: bool,
     /// The GPT labels of the ESP and the root.
     labels: (&'static str, &'static str),
 }
@@ -158,6 +160,7 @@ pub(crate) fn build_with(
             cmdline: &cmdline,
             md: md.as_deref(),
             ufs: None,
+            zfs: false,
             labels: ("efiboot0", "rootfs0"),
         },
     )?;
@@ -436,6 +439,12 @@ pub(crate) fn build_ufs_root(arch: Arch, opts: build::Options, cmdline: &str) ->
     ufs_root(arch, opts, cmdline, Root::Tests, None)
 }
 
+/// As [`build_ufs_root`], on a ZFS pool: the loader reads the kernel and `loader.conf` from the
+/// pool, and the kernel mounts `zfs:abzroot/ROOT/default` as the root.
+pub(crate) fn build_zfs_root(arch: Arch, opts: build::Options, cmdline: &str) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::ZfsTests, None)
+}
+
 /// The root docs/INSTALL.md installs: [`build_installed_root`]'s system
 /// without the test programs, and with GPT labels (and an `fstab`) that do
 /// not collide with a FreeBSD installation's on the same machine.
@@ -531,6 +540,8 @@ fn test_modules(images: &build::Images) -> Result<Vec<(String, PathBuf)>> {
 enum Root {
     /// The base and the test programs.
     Tests,
+    /// That, on a ZFS pool `makefs` makes (docs/ZFS-Z4.md), booted by the loader's own reader.
+    ZfsTests,
     /// That, as the installer leaves it.
     Installed,
     /// That, with a network interface and `sshd` configured.
@@ -562,6 +573,7 @@ impl Root {
             // Nothing else uses these: the stick's `fstab` must not find
             // a partition of the machine's own.
             Root::Stick => ("stickefi", "stickroot"),
+            Root::ZfsTests => ("efizfs0", "abzroot"),
             _ => ("efiboot0", "rootfs0"),
         }
     }
@@ -581,6 +593,7 @@ fn ufs_root(
     let dir = util::root().join("build").join(arch.to_string());
     let name = match root {
         Root::Tests => "ufsroot",
+        Root::ZfsTests => "zfsroot",
         Root::Installed => "installedroot",
         Root::Net => "netroot",
         Root::Kyua => "kyuaroot",
@@ -591,6 +604,7 @@ fn ufs_root(
         Root::Multiuser => "multiuserroot",
     };
     let tests = !matches!(root, Root::Release | Root::Stick | Root::Machine);
+    let zfs = root == Root::ZfsTests;
     // What goes over the base: made afresh each time.
     let stage = dir.join(name);
     let _ = fs::remove_dir_all(&stage);
@@ -599,11 +613,9 @@ fn ufs_root(
     fs::copy(&images.kernel, stage.join("boot/kernel/kernel"))?;
     // The test root has ZFS too, a test module until it is part of the release: pjdfstest
     // runs on a pool (docs/ZFS-Z2.md step 7).
-    for (module, path) in images
-        .modules
-        .iter()
-        .filter(|(m, _)| !m.test || (root == Root::Tests && m.name == "zfs"))
-    {
+    for (module, path) in images.modules.iter().filter(|(m, _)| {
+        !m.test || (matches!(root, Root::Tests | Root::ZfsTests) && m.name == "zfs")
+    }) {
         fs::copy(path, stage.join(format!("boot/kernel/{}.ko", module.name)))?;
     }
     // What `devmatch` chooses a module by (MODULES.md §8.2).
@@ -632,8 +644,16 @@ fn ufs_root(
         // A stick is slow to write and wears out.
         table.push_str("tmpfs\t\t\t/tmp\t\ttmpfs\trw,mode=1777\t0\t0\n");
     }
+    if zfs {
+        // The root comes from the pool, not from the table.
+        table = format!(
+            "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/{efi_label}\t/boot/efi\tmsdosfs\trw\t2\t2\n"
+        );
+        // A ZFS root needs its module and the pool's cache-free import (docs/ZFS-Z4.md).
+        fs::write(stage.join("boot/loader.conf"), "zfs_load=\"YES\"\n")?;
+    }
     fs::write(stage.join("etc/fstab"), table)?;
-    if root != Root::Tests {
+    if !matches!(root, Root::Tests | Root::ZfsTests) {
         let full = crate::base::full(arch)?;
         let files = if root == Root::Net {
             crate::net::installed_files(&full)?
@@ -681,33 +701,54 @@ fn ufs_root(
 
     let img = dir.join(format!("{name}.img"));
     let _ = fs::remove_file(&img);
-    util::run(
-        std::process::Command::new("makefs")
-            .args(["-t", "ffs", "-o", "version=2,softupdates=1"])
-            // Room for the tests to write; in the kyua root, also for the
-            // packages its harness adds (Python, Perl: about 350 MB in
-            // 10,000 files). `-b` counts bytes.
-            .args(match root {
-                Root::Kyua => ["-b", "1g", "-f", "30000"],
-                // `ABYSS_ROOT_FREE=6g`: room for a package set (a graphics
-                // stack is a few gigabytes), for a development image.
-                _ => match std::env::var("ABYSS_ROOT_FREE") {
-                    Ok(v) if !v.is_empty() => {
-                        ["-b", Box::leak(v.into_boxed_str()) as &str, "-f", "100000"]
-                    }
-                    _ => ["-b", "25%", "-f", "25%"],
-                },
-            })
-            .arg("-F")
-            .arg(&spec_path)
-            .arg(&img)
-            .arg(crate::base::full(arch)?)
-            .arg(&stage),
-    )?;
+    if zfs {
+        // A pool of one disk with the boot environment `abzroot/ROOT/default`, as FreeBSD's
+        // installer lays it out; the staged tree and the base go in it.
+        util::run(
+            std::process::Command::new("makefs")
+                .args(["-t", "zfs", "-s", "3g"])
+                .args([
+                    "-o",
+                    "poolname=abzroot,ashift=12,rootpath=/,bootfs=abzroot/ROOT/default",
+                ])
+                .args(["-o", "fs=abzroot\\;mountpoint=none"])
+                .args(["-o", "fs=abzroot/ROOT\\;mountpoint=none"])
+                .args(["-o", "fs=abzroot/ROOT/default\\;mountpoint=/"])
+                .arg("-F")
+                .arg(&spec_path)
+                .arg(&img)
+                .arg(crate::base::full(arch)?)
+                .arg(&stage),
+        )?;
+    } else {
+        util::run(
+            std::process::Command::new("makefs")
+                .args(["-t", "ffs", "-o", "version=2,softupdates=1"])
+                // Room for the tests to write; in the kyua root, also for the
+                // packages its harness adds (Python, Perl: about 350 MB in
+                // 10,000 files). `-b` counts bytes.
+                .args(match root {
+                    Root::Kyua => ["-b", "1g", "-f", "30000"],
+                    // `ABYSS_ROOT_FREE=6g`: room for a package set (a graphics
+                    // stack is a few gigabytes), for a development image.
+                    _ => match std::env::var("ABYSS_ROOT_FREE") {
+                        Ok(v) if !v.is_empty() => {
+                            ["-b", Box::leak(v.into_boxed_str()) as &str, "-f", "100000"]
+                        }
+                        _ => ["-b", "25%", "-f", "25%"],
+                    },
+                })
+                .arg("-F")
+                .arg(&spec_path)
+                .arg(&img)
+                .arg(crate::base::full(arch)?)
+                .arg(&stage),
+        )?;
+    }
     let ufs = read(&img)?;
     fs::remove_file(&img)?;
     let cmdline = match root {
-        Root::Tests => with_shell(cmdline),
+        Root::Tests | Root::ZfsTests => with_shell(cmdline),
         Root::Installed
         | Root::Net
         | Root::Kyua
@@ -725,11 +766,13 @@ fn ufs_root(
             cmdline: &cmdline,
             md: None,
             ufs: Some(&ufs),
+            zfs: root == Root::ZfsTests,
             labels: root.labels(),
         },
     )?;
     let path = dir.join(match root {
         Root::Tests => "disk-ufs.img",
+        Root::ZfsTests => "disk-zfs.img",
         Root::Installed => "disk-installed.img",
         Root::Net => "disk-net.img",
         Root::Kyua => "disk-kyua.img",
@@ -955,7 +998,11 @@ fn make_disk(arch: Arch, contents: &Contents<'_>) -> Result<Vec<u8>> {
     // it and the backup table.
     let ufs_first = gpt::align_up(ESP_FIRST_LBA + esp_sectors, 2048);
     let ufs_part = contents.ufs.map(|u| gpt::PartitionSpec {
-        type_guid: gpt::types::FREEBSD_UFS,
+        type_guid: if contents.zfs {
+            gpt::types::FREEBSD_ZFS
+        } else {
+            gpt::types::FREEBSD_UFS
+        },
         unique_guid: stable_guid(&format!("{image}-rootfs")),
         first_lba: ufs_first,
         last_lba: ufs_first + (u.len() / gpt::SECTOR) as u64 - 1,
@@ -1031,6 +1078,7 @@ mod tests {
             cmdline: "kaslr=0",
             md: Some(b"ustar"),
             ufs: None,
+            zfs: false,
             labels: ("efiboot0", "rootfs0"),
         };
         let a = make_disk(Arch::X86_64, &contents).unwrap();
@@ -1051,6 +1099,7 @@ mod tests {
                 cmdline: "",
                 md: None,
                 ufs: Some(&[0; 2 * MIB]),
+                zfs: false,
                 labels: root.labels(),
             };
             let disk = make_disk(Arch::X86_64, &contents).unwrap();

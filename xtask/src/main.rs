@@ -44,6 +44,7 @@ mod ufsverify;
 mod unsafereview;
 mod usertests;
 mod util;
+mod zfsroot;
 
 use std::process::ExitCode;
 
