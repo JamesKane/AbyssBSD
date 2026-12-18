@@ -91,6 +91,17 @@ release wakes it, which is counted. Rerun (1 run): geometric mean 1.216 -> **1.1
 Next by size: `readdir` 1.72, `open_close` 1.40, `create` 1.39, `fsync` 1.31, `seq_read.warm` 1.24,
 `extract` 1.23, `unlink` 1.19.
 
+**Fix 4 (2026-12-18): modules copy with the kernel's `memcpy`.** `abyss.prof` now lists the addresses no
+kernel symbol holds (a module's; `kld: NAME at BASE` gives its load address when the profiler is on),
+which a script resolves against the `.ko` with `nm`. Of `readdir`'s samples the largest single
+function was the module's own `memcpy`, 20% of all: the toolchain's, which does every copy as three
+`rep movs` string instructions (arch/x86_64/mem/src/lib.rs says why the kernel has its own). A module
+linked the toolchain's; the arch mem crates are now among the stateless crates each module links
+(`PURE`), so zfs.ko (and every module) has the kernel's `memcpy`, `memmove`, `memset` and `memcmp`.
+Rerun (1 run): geometric mean 1.126 -> **1.049**; `readdir` 1.72 -> 1.13, `create` 1.39 -> 1.24, `find`
+1.01 -> 0.88, `open_close` 1.40 -> 1.26, `stat.hit` 0.98 -> 0.87. Next: `open_close` 1.26, `seq_read.warm`
+1.26, `create` 1.24, `seq_write` 1.18, `extract` 1.18, `rand_write` 1.14, `rand_read` 1.13, `readdir` 1.13.
+
 ## 3. Open
 
 - A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool

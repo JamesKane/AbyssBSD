@@ -188,6 +188,15 @@ pub(crate) fn load(
     let id = table
         .add(name, path, bus::intern(decl.name), decl.version, data)
         .ok_or(Errno::ENOMEM)?;
+    if crate::prof::on() {
+        // So that the profiler's addresses in a module can be looked up in its file.
+        kprintln!(
+            "kld: {} at {:#x}, {} bytes",
+            decl.name,
+            mapping.base.get(),
+            mapping.size
+        );
+    }
     mapping.keep = true;
     if let Some(load) = decl.load
         && let Err(e) = load(s)

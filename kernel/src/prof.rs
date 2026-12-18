@@ -42,6 +42,9 @@ const CALLERS: usize = 4;
 const TOP_WITH_OFFSETS: usize = 4;
 const OFFSETS: usize = 8;
 
+/// Addresses in no kernel symbol (a module's) listed per report, hottest first.
+const UNNAMED: usize = 300;
+
 /// What a user-mode sample records.
 const USER: u64 = 1;
 
@@ -262,6 +265,8 @@ fn print_report(label: &[u8]) {
     let mut by_offset: BTreeMap<&'static [u8], BTreeMap<u64, u64>> = BTreeMap::new();
     let mut unknown = 0u64;
     let mut user = 0u64;
+    // The addresses no kernel symbol holds (a module's), by address.
+    let mut unnamed: BTreeMap<u64, u64> = BTreeMap::new();
     for (&(pc, caller), &n) in &by_pc {
         if pc == USER {
             user += n;
@@ -269,6 +274,7 @@ fn print_report(label: &[u8]) {
         }
         let Some((start, name)) = start_of(pc) else {
             unknown += n;
+            *unnamed.entry(pc).or_default() += n;
             continue;
         };
         *by_offset
@@ -295,6 +301,11 @@ fn print_report(label: &[u8]) {
     let mut line = alloc::string::String::new();
     for (cpu, n) in busy_on.iter().enumerate().filter(|(_, n)| **n > 0) {
         let _ = core::fmt::write(&mut line, format_args!(" {cpu}:{n}"));
+    }
+    let mut v: Vec<_> = unnamed.into_iter().collect();
+    v.sort_by_key(|&(_, n)| core::cmp::Reverse(n));
+    for (pc, n) in v.into_iter().take(UNNAMED) {
+        kprintln!("prof {label}: unnamed {pc:#x} {n}");
     }
     if only == usize::MAX {
         kprintln!("prof {label}: busy by CPU:{line}");

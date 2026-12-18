@@ -196,6 +196,10 @@ pub(crate) fn damaged(bytes: &[u8], build: &str) -> Result<Vec<(&'static str, Ve
 const PURE: &[&str] = &[
     "abi",
     "addr",
+    // The kernel's `memcpy` and the rest, which a module would otherwise take from the
+    // toolchain, whose copies run every copy as three string instructions.
+    "arch_aarch64_mem",
+    "arch_x86_64_mem",
     "crypto",
     "drm_fourcc",
     "edid",
