@@ -79,6 +79,18 @@ private final class Starter: @unchecked Sendable {
     }
 }
 
+extension Session {
+    /// Where the helper processes' standard error goes: nowhere, or appended to the file named by `OTO_IT_STDERR`
+    /// (to see why a window server, application or service ended).
+    static let errorSink: FileHandle = {
+        guard let path = ProcessInfo.processInfo.environment["OTO_IT_STDERR"],
+              let handle = FileHandle(forWritingAtPath: path) ?? (FileManager.default.createFile(atPath: path, contents: nil)
+                ? FileHandle(forWritingAtPath: path) : nil) else { return FileHandle.nullDevice }
+        _ = try? handle.seekToEnd()
+        return handle
+    }()
+}
+
 extension Process {
     /// `run()`, on `Starter`'s thread: use this in these tests.
     func start() throws { try Starter.shared.start(self) }
@@ -184,7 +196,7 @@ final class Session: @unchecked Sendable {
             + (privilegedSocket.map { ["--privileged-socket", $0] } ?? [])
         server.environment = env
         server.standardOutput = FileHandle.nullDevice
-        server.standardError = FileHandle.nullDevice
+        server.standardError = Session.errorSink
         try server.start()
         guard Self.wait(1.0, { Self.accepts(self.socket) }) else { throw SessionError("the WindowServer never listened") }
         if let p = privilegedSocket, !Self.wait(1.0, { FileManager.default.fileExists(atPath: p) }) {
@@ -212,7 +224,7 @@ final class Session: @unchecked Sendable {
         }
         app.environment = env
         app.standardOutput = appOut
-        app.standardError = FileHandle.nullDevice
+        app.standardError = Session.errorSink
         try app.start()
         let flags = fcntl(appOut.fileHandleForReading.fileDescriptor, F_GETFL)
         _ = fcntl(appOut.fileHandleForReading.fileDescriptor, F_SETFL, flags | O_NONBLOCK)
@@ -237,7 +249,7 @@ final class Session: @unchecked Sendable {
         p.arguments = arguments
         p.environment = environment.merging(more) { _, new in new }
         p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
+        p.standardError = Session.errorSink
         try p.start()
         launched.append(p)
         return p
@@ -251,7 +263,7 @@ final class Session: @unchecked Sendable {
         p.environment = environment.merging(more) { _, new in new }
         let pipe = Pipe()
         p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
+        p.standardError = Session.errorSink
         try p.start()
         launched.append(p)
         let fd = pipe.fileHandleForReading.fileDescriptor
@@ -326,7 +338,7 @@ final class Session: @unchecked Sendable {
         p.arguments = ["--fd", "0", "--commands", fifo]
         p.standardInput = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         p.standardOutput = watcherOut
-        p.standardError = FileHandle.nullDevice
+        p.standardError = Session.errorSink
         try p.start()
         watcher = p
         let flags = fcntl(watcherOut.fileHandleForReading.fileDescriptor, F_GETFL)

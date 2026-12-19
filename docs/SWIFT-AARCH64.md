@@ -174,12 +174,22 @@ swift-corelibs-foundation:
   it crashes in `CFRelease` (`__CFRunLoopSourceCopyDescription`), which kills the test process and hides the failure.
   Not ours; worth a bug report upstream.
 
-After those changes everything passes on the board (shell 296, appkit 623, integration: drag 8, layer 8, live app 2,
-live menu bar 9, notification 1, pasteboard 5, samples 4, window 15) **except `WorkspaceTests`**
-(`lsdStartsAnApplicationWithAFileAndAnotherIsDeliveredToIt`: 2 issues). There, `lsd` starts the application with the
-first file, but the second opening never happens: the application is launched and then ends, with no `activate`
-notification in between and no core file, so the second file is not delivered. It fails in 1.3 s, so it is not a time
-budget; it passed in the AbyssBSD guest under QEMU. Unexplained; open.
+After those changes every suite passes on the board when run on its own (shell 296, appkit 623, integration: drag 8,
+layer 8, live app 2, live menu bar 9, notification 1, pasteboard 5, samples 4, window 15, workspace 2).
+
+`WorkspaceTests.lsdStartsAnApplicationWithAFileAndAnotherIsDeliveredToIt` first failed because of the board's test
+setup, not the product: the application `lsd` launches (a copy of `IntegrationApp` as `Other.app/Run`) died at start
+with "could not load resource bundle ... otorongo-appearance_Appearance.resources", which SwiftPM's accessor looks for
+next to the executable and then at the build-time scratch path (`~/swift-build/otopk/nn-integration/<triple>/debug`).
+That path has to exist on the machine that runs the tests: link it to the staged test directory. (`OTO_IT_STDERR=<file>`
+now sends every helper process's standard error there instead of to `/dev/null`; that is how this was found.)
+
+Whole-package runs are not stable yet: with the tests of a package running in parallel on 12 cores, `integration`
+(54 tests) and `windowserver` (271) each passed once and failed once in two runs, with 4 issues each time: the mixed
+refresh rates test counts frames in a window (`DisplaysTests`), a menu-popup and a keyboard-focus wait (`spin`), the
+close-light hover test (`WindowTests:133`), and "the app's window was never focused". They are frame-rate and focus waits
+under load from many debug-build compositors at once, a different set each time. Fix by serialising the suites that start
+a compositor (as D6 did for wlroots) or raising their bounds; not done.
 
 The board also showed that FreeBSD's `timeout(1)` waits for every descendant: a test run that dies leaves its helper
 daemons (`lsd`, `notifyd`, the sample apps), and `timeout` then never returns. `run-tests-guest.sh` is fine in the
