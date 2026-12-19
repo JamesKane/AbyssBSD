@@ -10,7 +10,7 @@ self-hosting (the compiler running on aarch64) follows later.
 |---|---|
 | M1: aarch64 runtime SDK (stdlib, concurrency, regex, observation, synchronization, dispatch) | **Done 2026-12-19.** A cross-compiled program (actors, task group, regex literal, `Synchronization`) runs on aarch64 AbyssBSD under QEMU |
 | M2: Foundation (with FoundationEssentials, Internationalization, Networking, XML, ICU), Dispatch overlay, XCTest, swift-testing for aarch64 | **Done 2026-12-19.** On aarch64 AbyssBSD in QEMU an XCTest run (JSON with ISO dates, German date formatting through ICU, XML parsing, file I/O: 4 cases) and a swift-testing run (3 tests, one parameterised) pass |
-| M3: the compiler itself for aarch64 (needs a `freebsd-aarch64` host patch in `build-script-impl`), run in the guest | Open |
+| M3: the compiler itself for aarch64, run in the guest | **Done 2026-12-19.** `swiftc` 6.4.4 (cross-built `swift-frontend`, `swift-driver`, clang 21, lld) runs on aarch64 AbyssBSD in QEMU and compiles and runs a hello program (1 s), and a Foundation, `Codable`, task-group program with `-O` (14 s under emulation) |
 | M4: Otorongo packages built and tested in an aarch64 guest | **Built: all 12 packages (2026-12-19). Tests: 8 pass completely; 4 have failures that look like emulation timing (below)** |
 | M5: repeatable CI recipe and package | Open |
 
@@ -49,6 +49,30 @@ The macro plug-ins (`libFoundationMacros.so`, `libTestingMacros.so`) are the hos
 host compiler, so they are not cross-built. Compile test programs with `-plugin-path` set to that directory.
 swift-testing's entry point from a plain executable is `Testing.__swiftPMEntryPoint()`. Ship every `.so` of
 `sdk-aarch64/usr/lib/swift/freebsd/aarch64` plus `libxml2` and `libcurl`; the guest's base supplies OpenSSL and zlib.
+
+## Recipe (M3: the compiler for aarch64), on the build server
+
+Everything is cross-built from the amd64 toolchain; scripts in `tools/swift-cross/`, run in this order after M1 and M2:
+
+1. `build-llvm.sh`: Swift's LLVM, clang and lld for aarch64 (with the host's tablegen tools), installed into `tc-aarch64`.
+2. `fetch-packages.sh`: now also fetches `libuuid` and `sqlite3` for aarch64 (the compiler and llbuild link them).
+3. `build-swift-compiler.sh`: cmark, then the compiler with the standard library in one cmake build whose
+   Swift compiler is the native 6.4.4 one (`BOOTSTRAPPING_MODE=BOOTSTRAPPING` with `SWIFT_NATIVE_SWIFT_TOOLS_PATH`; the
+   native 6.4.0 package compiler is refused: "differs from the Swift compiler in SWIFT_NATIVE_SWIFT_TOOLS_PATH"). Run
+   `ninja swift-frontend` with `LD_LIBRARY_PATH` set to the native tree's `lib/swift/freebsd/x86_64`. The script builds a
+   private resource directory `res-cross` (aarch64 libraries in the place of the unsuffixed x86_64 ones) and puts it
+   first in the link search path, because the compiler's own cmake adds the native tree's directory first.
+4. `build-driver.sh`: `swift-driver` as a SwiftPM package for aarch64; llbuild's manifest hard-codes the host's
+   `/usr/local` for FreeBSD, so it is patched to read `CROSS_PREFIX`.
+5. `assemble-toolchain.sh`: `toolchain-aarch64.tar` (1.2 GB: `bin/`, `sdk/`). Extract at `/opt` (a tmpfs) in the guest;
+   `export PATH=/opt/toolchain-aarch64/bin:$PATH LD_LIBRARY_PATH=/opt/toolchain-aarch64/sdk/usr/lib/swift/freebsd`, then
+   `swiftc -sdk /opt/toolchain-aarch64/sdk file.swift`.
+
+Traps: the wchar.h workaround header must have **no include guard** (copies in the LLVM include directory, the Swift
+shims, each resource directory and the SDK chain with `include_next`; a guard makes the second copy swallow the first
+one's `include_next`); `swift-autolink-extract` and `swift-symbolgraph-extract` are symlinks to `swift-frontend`, not to
+the driver; the driver warns "Unable to locate libSwiftScan" and falls back to the frontend scanner (the scan library is not
+built yet); the driver has no rpath, hence `LD_LIBRARY_PATH`.
 
 ## Recipe (a package)
 
@@ -93,6 +117,9 @@ image's root has 512 MiB spare), and `LD_LIBRARY_PATH`.
 `stage-tests.sh` collects the binaries and libraries; `run-tests-guest.sh` runs them.
 
 ## Open points
+
+- M3 leaves out: `libSwiftScan`, SwiftPM and llbuild in the guest (so `swift build` there), the sourcekit pieces, macros in the guest
+  (the macro plug-in host libraries are in `sdk/usr/lib/swift/host` but untested), and a run of the compiler's own tests.
 
 - The sysroot's `base.txz` checksum was not compared to a published file; pin it when the CI recipe is written.
 - The classic install tree holds only the first architecture's libraries in the unsuffixed directory; a packaging

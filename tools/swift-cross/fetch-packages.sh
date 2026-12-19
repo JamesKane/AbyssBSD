@@ -16,7 +16,7 @@ cd /
 export ASSUME_ALWAYS_YES=yes
 P="doas pkg -o ABI=FreeBSD:15:aarch64 -o OSVERSION=1500000 -o IGNORE_OSVERSION=yes -o REPOS_DIR=$R/etc/pkg -o PKG_DBDIR=$R/var/db/pkg -o PKG_CACHEDIR=$R/cache"
 $P update -f
-$P fetch -d -y wayland libxkbcommon pixman jpeg-turbo cairo harfbuzz freetype2 fontconfig wlroots020 wayland-protocols libpng libuuid
+$P fetch -d -y wayland libxkbcommon pixman jpeg-turbo cairo harfbuzz freetype2 fontconfig wlroots020 wayland-protocols libpng libuuid sqlite3
 doas chown -R "$(id -un)" $R
 rm -rf $B/pkgprefix; mkdir -p $B/pkgprefix
 for f in $(find $R -name '*.pkg'); do tar -xf $f -C $B/pkgprefix --exclude '+*' 2>/dev/null || true; done
