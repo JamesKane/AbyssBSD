@@ -1,0 +1,86 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c47789bc72..a90fad91af 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -552,6 +552,9 @@ defaults to the default install location for Musl.")
+ set(SWIFT_SDK_LINUX_STATIC_ARCHITECTURES "" CACHE STRING
+   "The architectures to configure when using the static Linux SDK.")
+ 
++set(SWIFT_SDK_FREEBSD_ARCHITECTURES "" CACHE STRING
++    "Architectures to build the FreeBSD SDK for; the host architecture if empty.")
++
+ set(SWIFT_SDK_LINUX_ARCHITECTURES "" CACHE STRING
+   "The architectures to configure when using the Linux SDK.")
+ 
+@@ -1254,7 +1257,12 @@ elseif("${SWIFT_HOST_VARIANT_SDK}" STREQUAL "FREEBSD")
+   set(SWIFT_HOST_VARIANT "freebsd" CACHE STRING
+       "Deployment OS for Swift host tools (the compiler) [freebsd].")
+ 
+-  configure_sdk_unix("FreeBSD" "${SWIFT_HOST_VARIANT_ARCH}")
++  # As Linux: the architectures to build the standard library for, the host
++  # architecture by default (a cross-built aarch64 SDK on an x86_64 host).
++  if("${SWIFT_SDK_FREEBSD_ARCHITECTURES}" STREQUAL "")
++    set(SWIFT_SDK_FREEBSD_ARCHITECTURES "${SWIFT_HOST_VARIANT_ARCH}")
++  endif()
++  configure_sdk_unix("FreeBSD" "${SWIFT_SDK_FREEBSD_ARCHITECTURES}")
+   set(SWIFT_PRIMARY_VARIANT_SDK_default  "${SWIFT_HOST_VARIANT_SDK}")
+   set(SWIFT_PRIMARY_VARIANT_ARCH_default "${SWIFT_HOST_VARIANT_ARCH}")
+ 
+diff --git a/cmake/modules/Libdispatch.cmake b/cmake/modules/Libdispatch.cmake
+index ff68c9ed59..6a31227c6d 100644
+--- a/cmake/modules/Libdispatch.cmake
++++ b/cmake/modules/Libdispatch.cmake
+@@ -130,6 +130,11 @@ foreach(sdk ${DISPATCH_SDKS})
+       set(SWIFT_LIBDISPATCH_COMPILER_TRIPLE_CMAKE_ARGS -DCMAKE_C_COMPILER_TARGET=${SWIFT_SDK_WINDOWS_ARCH_${arch}_TRIPLE};-DCMAKE_CXX_COMPILER_TARGET=${SWIFT_SDK_WINDOWS_ARCH_${arch}_TRIPLE})
+     endif()
+ 
++    if(sdk STREQUAL "FREEBSD" AND NOT arch STREQUAL SWIFT_HOST_VARIANT_ARCH)
++      # Cross-built architecture: compile for its triple against its sysroot.
++      set(SWIFT_LIBDISPATCH_COMPILER_TRIPLE_CMAKE_ARGS -DCMAKE_C_COMPILER_TARGET=${SWIFT_SDK_FREEBSD_ARCH_${arch}_TRIPLE};-DCMAKE_CXX_COMPILER_TARGET=${SWIFT_SDK_FREEBSD_ARCH_${arch}_TRIPLE};-DCMAKE_SYSROOT=${SWIFT_SDK_FREEBSD_ARCH_${arch}_PATH})
++    endif()
++
+     if("${sdk}" STREQUAL "ANDROID")
+       file(TO_CMAKE_PATH "${SWIFT_ANDROID_NDK_PATH}" _ANDROID_NDK)
+       set(SWIFT_LIBDISPATCH_ANDROID_NDK -DCMAKE_ANDROID_NDK=${_ANDROID_NDK})
+@@ -246,6 +251,7 @@ foreach(sdk ${DISPATCH_SDKS})
+                             -DCMAKE_AR=${CMAKE_AR}
+                             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+                             ${SWIFT_LIBDISPATCH_COMPILER_CMAKE_ARGS}
++                            ${SWIFT_LIBDISPATCH_COMPILER_TRIPLE_CMAKE_ARGS}
+                             -DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}
+                             -DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}
+                             -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+diff --git a/stdlib/cmake/modules/AddSwiftStdlib.cmake b/stdlib/cmake/modules/AddSwiftStdlib.cmake
+index d538410690..2cdeed4b47 100644
+--- a/stdlib/cmake/modules/AddSwiftStdlib.cmake
++++ b/stdlib/cmake/modules/AddSwiftStdlib.cmake
+@@ -721,9 +721,12 @@ function(_add_swift_lipo_target)
+         OUTPUT "${LIPO_OUTPUT}"
+         DEPENDS ${source_targets})
+   else()
+-    # We don't know how to create fat binaries for other platforms.
++    # We don't know how to create fat binaries for other platforms. With
++    # several architectures (a cross-built FreeBSD SDK) the per-architecture
++    # directories are the real layout; the unsuffixed copy takes the first.
++    list(GET source_binaries 0 first_source_binary)
+     add_custom_command_target(unused_var
+-        COMMAND "${CMAKE_COMMAND}" "-E" "copy" "${source_binaries}" "${LIPO_OUTPUT}"
++        COMMAND "${CMAKE_COMMAND}" "-E" "copy" "${first_source_binary}" "${LIPO_OUTPUT}"
+         CUSTOM_TARGET_NAME "${LIPO_TARGET}"
+         OUTPUT "${LIPO_OUTPUT}"
+         DEPENDS ${source_targets})
+diff --git a/stdlib/public/core/CMakeLists.txt b/stdlib/public/core/CMakeLists.txt
+index d7b90e594a..8f3bbf432b 100644
+--- a/stdlib/public/core/CMakeLists.txt
++++ b/stdlib/public/core/CMakeLists.txt
+@@ -338,8 +338,8 @@ if(SWIFT_PRIMARY_VARIANT_SDK STREQUAL "CYGWIN")
+   execute_process(COMMAND "cygpath" "-u" "$ENV{SYSTEMROOT}" OUTPUT_VARIABLE ENV_SYSTEMROOT)
+   list(APPEND swift_core_private_link_libraries "${ENV_SYSTEMROOT}/system32/psapi.dll")
+ elseif(SWIFT_PRIMARY_VARIANT_SDK STREQUAL "FREEBSD")
+-  find_library(EXECINFO_LIBRARY execinfo)
+-  list(APPEND swift_core_private_link_libraries ${EXECINFO_LIBRARY})
++  # By name, so each architecture finds the library in its own sysroot.
++  list(APPEND swift_core_private_link_libraries execinfo)
+ elseif(SWIFT_PRIMARY_VARIANT_SDK STREQUAL "LINUX")
+   if(SWIFT_BUILD_STATIC_STDLIB)
+     list(APPEND swift_core_private_link_libraries)

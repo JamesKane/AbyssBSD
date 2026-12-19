@@ -1,0 +1,48 @@
+# Swift for aarch64: cross-building from our amd64 toolchain (D2a)
+
+Ruling (2026-12-19): the aarch64 Swift toolchain is built from the Swift 6.4.4 sources with our own
+amd64 `swift6` as the host compiler. No third-party binary toolchain enters the chain. Native
+self-hosting (the compiler running on aarch64) follows later.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| M1: aarch64 runtime SDK (stdlib, concurrency, regex, observation, synchronization, dispatch) | **Done 2026-12-19.** A cross-compiled program (actors, task group, regex literal, `Synchronization`) runs on aarch64 AbyssBSD under QEMU |
+| M2: Foundation, FoundationEssentials, XCTest, Testing for aarch64 | Open |
+| M3: the compiler itself for aarch64 (needs a `freebsd-aarch64` host patch in `build-script-impl`), run in the guest | Open |
+| M4: Otorongo packages built and tested in an aarch64 guest | Open |
+| M5: repeatable CI recipe and package | Open |
+
+## Recipe (M1), on the build server (FreeBSD 15.2 amd64)
+
+1. `pkg install swift6 cmake ninja python312 rsync` (stock quarterly `swift6` 6.4.0 is the host compiler).
+   `build-script` wants `python3` on `PATH`: link `python3.12` as `python3` in a private `bin/`.
+2. `swift/utils/update-checkout --clone --tag swift-6.4.4-RELEASE --skip-history --skip-repository swift-sdk-generator`.
+3. aarch64 sysroot: `./lib ./usr/lib ./usr/include ./libexec` from the official FreeBSD 15.2-RELEASE arm64 `base.txz`.
+4. Work around the clang 21 and libc++ `wchar.h` module clash (also done by the FreeBSD port): copy
+   `extra-swift-wchar.h` to `llvm-project/llvm/include/wchar.h`, `swift/stdlib/public/SwiftShims/swift/shims/wchar.h`,
+   and `<build>/lib/swift/wchar.h`.
+5. Apply `0001-freebsd-cross-arch.patch` to the `swift` checkout. It does four things:
+   - `SWIFT_SDK_FREEBSD_ARCHITECTURES` lets the FreeBSD SDK list more architectures than the host's;
+   - the non-Mach-O "universal library" step copies the first input instead of failing with several;
+   - `execinfo` is linked by name, so each architecture finds it in its own sysroot (`find_library` found the host's);
+   - the external libdispatch build gets the target triple and sysroot for a cross-built architecture.
+6. `build-stdlib.sh` runs `build-script` with the host tools and `-DSWIFT_SDK_FREEBSD_ARCHITECTURES=x86_64;aarch64`,
+   `-DSWIFT_SDK_FREEBSD_ARCH_aarch64_PATH=<sysroot>`. About 15 minutes on 20 threads.
+7. `assemble-sdk.sh` makes `sdk-aarch64` (sysroot plus the built libraries and modules). Compile with
+   `swiftc -target aarch64-unknown-freebsd15.2 -sdk sdk-aarch64 -resource-dir sdk-aarch64/usr/lib/swift`,
+   driven by the host 6.4.0 `swiftc` (the new `swiftc`'s runpath finds an unsuffixed library of the wrong
+   architecture; the installed `.so` files under `lib/swift/freebsd/` are those of the first input, not aarch64).
+8. Ship `sdk-aarch64/usr/lib/swift/freebsd/aarch64/*.so` to the guest (we used `/opt/swift-aarch64/lib` with an rpath).
+
+A regex literal needs `-enable-bare-slash-regex`. The standalone `swift/Runtimes/{Core,Overlay,Supplemental}` CMake
+route also works for the runtime (`Resync.cmake` first; `swiftc`'s implicit host `-L` needs a private `-resource-dir`),
+but the classic `build-script` route gives the complete set in one run.
+
+## Open points
+
+- The sysroot's `base.txz` checksum was not compared to a published file; pin it when the CI recipe is written.
+- The classic install tree holds only the first architecture's libraries in the unsuffixed directory; a packaging
+  step must take the aarch64 ones from the build tree (see `assemble-sdk.sh`).
+- 6.4.4 has no official FreeBSD toolchain; the port is 6.4.3. We build 6.4.4 sources with a 6.4.0 host compiler.
