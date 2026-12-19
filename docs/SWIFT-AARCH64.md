@@ -12,7 +12,40 @@ self-hosting (the compiler running on aarch64) follows later.
 | M2: Foundation (with FoundationEssentials, Internationalization, Networking, XML, ICU), Dispatch overlay, XCTest, swift-testing for aarch64 | **Done 2026-12-19.** On aarch64 AbyssBSD in QEMU an XCTest run (JSON with ISO dates, German date formatting through ICU, XML parsing, file I/O: 4 cases) and a swift-testing run (3 tests, one parameterised) pass |
 | M3: the compiler itself for aarch64, run in the guest | **Done 2026-12-19.** `swiftc` 6.4.4 (cross-built `swift-frontend`, `swift-driver`, clang 21, lld) runs on aarch64 AbyssBSD in QEMU and compiles and runs a hello program (1 s), and a Foundation, `Codable`, task-group program with `-O` (14 s under emulation) |
 | M4: Otorongo packages built and tested in an aarch64 guest | **Built: all 12 packages (2026-12-19). Tests: 8 pass completely; 4 have failures that look like emulation timing (below)** |
-| M5: repeatable CI recipe and package | Open |
+| M5: repeatable CI recipe and package | **Recipe done 2026-12-19** (pinned sources, checked sysroot, one driver script, guest smoke test); a full run from an empty directory is still to be done, see "Repeatable build (M5)" |
+
+## Repeatable build (M5)
+
+One command on the build server (FreeBSD 15.2 amd64 with `pkg install swift6 cmake ninja python312 git rsync pkgconf`,
+`doas`, about 60 GB free, 20 threads):
+
+```sh
+sh tools/swift-cross/build-all.sh        # or: build-all.sh 06-llvm   to redo from a step on
+```
+
+It writes `~/swift-build/swift-aarch64-freebsd15.2.tar` (about 1.2 GB) and its `.sha256`. Each step leaves a stamp in
+`~/swift-build/stamps`, so an interrupted run resumes. The steps are the recipes below, in order:
+`01-sources` (`prepare-sources.sh`), `02-stdlib`, `03-sdk`, `04-libraries`, `05-packages`, `06-llvm`, `07-configure`,
+`08-compiler`, `09-driver`, `10-package`.
+
+What makes it repeatable:
+
+- `sources.lock` pins every source repository to a commit (Swift 6.4.4 and the 2026-12-04 snapshot of its companions,
+  LLVM from `swift-6.4.x-DEVELOPMENT-SNAPSHOT-2026-11-30-a`, libxml2 2.11.5, curl 8.9.1, swift-syntax twice: the compiler's
+  and Otorongo's 604.0.0). `prepare-sources.sh` fetches exactly those commits and refuses a checkout at another one.
+  Checked from an empty directory on 2026-12-19: all repositories fetch, our patch applies, 2.3 GB.
+- `base.sha256` pins FreeBSD 15.2-RELEASE arm64 `base.txz` to the SHA-256 in the release's own `MANIFEST`
+  (`3728bedd…22c5`); the sysroot built from the download is byte-identical to the one used so far.
+- Our changes to upstream are `0001-freebsd-cross-arch.patch`, the llbuild manifest edit in `build-driver.sh`, and the
+  `wchar.h` workaround header.
+- `smoke-guest.sh TAR`, run as root in an aarch64 AbyssBSD guest, mounts a tmpfs on `/opt`, unpacks the tar, compiles and
+  runs a hello program and a Foundation, `Codable`, task-group program built with `-O`, and prints `smoke test passed`.
+  Passed 2026-12-19 on the tar with SHA-256 `6982f476…995c`.
+
+Not done: a complete `build-all.sh` run from an empty `~/swift-build` (each step was run and works, in this order, and
+`01-sources` was run from empty; the whole takes hours: LLVM is built twice, once for the host and once for aarch64);
+running it from CI automatically (it is a shell script with no input but the pins, so any runner on the build server
+can call it); signing or publishing the tar anywhere.
 
 ## Recipe (M1), on the build server (FreeBSD 15.2 amd64)
 

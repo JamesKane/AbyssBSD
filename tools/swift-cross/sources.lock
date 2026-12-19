@@ -1,0 +1,25 @@
+# name  url  commit — the exact source revisions the aarch64 toolchain was built from (D2a M5).
+# Generated 2026-12-19 from the build server's ~/swift-build; syntax604 is the swift-syntax Otorongo vendors.
+swift https://github.com/swiftlang/swift.git 92e53ed5986fdf5c873876b5fb2ea6e0e4143eda
+llvm-project https://github.com/swiftlang/llvm-project.git b665d3e35c3c225c729256d26f44c187d9681a70
+swift-foundation https://github.com/swiftlang/swift-foundation.git 3b2296d9ed86ccc4e653fe8190de568d75c94b47
+swiftpm https://github.com/swiftlang/swift-package-manager.git b07bd1c8e823e5ebdd8ece58b87b01e848eb7cb0
+swift-syntax https://github.com/swiftlang/swift-syntax.git 050f1a346fbbac0ca2cfb15a95274f7bd1cf0ccf
+swift-corelibs-libdispatch https://github.com/swiftlang/swift-corelibs-libdispatch.git 024805abec6daa9cdda569fd736b9c7686dfd735
+llbuild https://github.com/swiftlang/swift-llbuild.git ab6421207b9e4971c94e97c5832a3d8a4cae9092
+swift-driver https://github.com/swiftlang/swift-driver.git 174567a5681a9a949bcd52f821deb8fa65105434
+swift-tools-support-core https://github.com/swiftlang/swift-tools-support-core.git 0496a15648b286a259356c534f3f26a57bbf48a5
+swift-argument-parser https://github.com/apple/swift-argument-parser.git 309a47b2b1d9b5e991f36961c983ecec72275be3
+swift-corelibs-xctest https://github.com/swiftlang/swift-corelibs-xctest.git baa16a068e053d93d1ee4d5218294ea6709fb1ee
+swift-testing https://github.com/swiftlang/swift-testing.git e8fb4ac7ece3c3ec57adf70afacbb9ee811290dc
+cmark https://github.com/swiftlang/swift-cmark.git 08ddb528923cc1a6527e02b7a1aee9e516ca749a
+swift-experimental-string-processing https://github.com/swiftlang/swift-experimental-string-processing.git 1aff0639198e4dd7845c16d24f9700f77b975609
+swift-system https://github.com/apple/swift-system.git 61e4ca4b81b9e09e2ec863b00c340eb13497dac6
+swift-corelibs-foundation https://github.com/swiftlang/swift-corelibs-foundation.git 1d24f752ca119132ccc983faaf7006da2af9cde3
+swift-foundation-icu https://github.com/swiftlang/swift-foundation-icu.git f986d0728da0766cf81f371521b909d4a11681d2
+swift-collections https://github.com/apple/swift-collections.git c11818f3cae0780656baa430b49e7f163f08dffd
+libxml2 https://github.com/gnome/libxml2.git 2b998a4ffbdfea04fc6a620721abc690a15743af
+curl https://github.com/curl/curl.git 83bedbd730d62b83744cc26fa0433d3f6e2e4cd6
+swift-asn1 https://github.com/apple/swift-asn1.git a54383ada6cecde007d374f58f864e29370ba5c3
+swift-crypto https://github.com/apple/swift-crypto.git d79c573e1b400d670ed12c0cb29d33f2c0f5ab70
+syntax604/swift-syntax https://github.com/swiftlang/swift-syntax.git 050f1a346fbbac0ca2cfb15a95274f7bd1cf0ccf

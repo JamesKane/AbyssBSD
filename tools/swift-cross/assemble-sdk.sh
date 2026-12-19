@@ -21,3 +21,5 @@ cp -R "$B/sdk-aarch64/usr/lib/swift/freebsd/aarch64/." "$B/sdk-aarch64/usr/lib/s
 #     -resource-dir $B/sdk-aarch64/usr/lib/swift ...
 # The clang 21 and libc++ wchar.h clash: the importer finds this copy first (as in the FreeBSD port).
 cp "$(dirname "$0")/extra-swift-wchar.h" "$B/sdk-aarch64/usr/lib/swift/wchar.h"
+# The C++ interop shim modules (CxxStdlibShim): the compiler's own Swift sources import them.
+for f in "$S"/freebsd/*.h "$S"/freebsd/*.modulemap; do [ -e "$f" ] && cp "$f" "$B/sdk-aarch64/usr/lib/swift/freebsd/"; done
