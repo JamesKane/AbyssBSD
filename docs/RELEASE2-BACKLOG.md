@@ -97,6 +97,18 @@ New items from these rulings:
 
 These cost little and stop the next planner being misled.
 
+**Done 2026-12-18 (all ten).** H1: RELEASE2.md, ADR index, DESKTOP.md, INSTALLER.md, ROADMAP M-D and
+ONE-REPOSITORY carry the ADR-0041 changes (INSTALLER.md's login and Scoria sections are marked
+superseded, not rewritten: the installer's design restarts under I1 and I2). H2: four rows. H3: the
+sound-hardware commit is in `main`; the `gctl-mbr` and region-handler documentation commits were written
+against a ROADMAP that has since been restructured, and their other files already carry the content, so they
+were dropped. H4: `cargo xtask loc` is in `main` and places the v2 layout (it now counts Swift; a count of
+the whole tree runs clean). H5: 14 branches deleted (all patches in `main`, or the two scratch merge
+branches that held only a merge commit), and `spike/boundary` and `spike/modules` kept as the tags
+`archive/spike-boundary` and `archive/spike-modules`. H6, H8: ENGINEERING.md §8 and §9. H7:
+`desktop/otorongo/docs/ADE-LESSONS.md` (16 lessons, each with a check to run). H9: SUPPORTED-HARDWARE.md has the
+probe-report evidence form and a Dell row. H10: ADR-0040 superseded.
+
 | # | Item | Source | Size |
 |---|---|---|---|
 | H1 | **Rewrite for ADR-0041**: RELEASE2 §1 list, §3 "The desktops", §5 "The installer", §13 decisions 1 to 3; INSTALLER.md (ADE references); DESKTOP.md; ROADMAP M-D (still Scoria); ONE-REPOSITORY rows 4 to 8. RELEASE2 never mentions Otorongo; add a desktop exit (proposal: "an install boots to a login screen, logs in, runs the file manager, text editor, terminal and Firefox") | OT harvest A1 | S |
