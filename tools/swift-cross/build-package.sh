@@ -1,11 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# Cross-build a SwiftPM package for aarch64 FreeBSD against the SDK from assemble-sdk.sh and build-libraries.sh.
-# usage: build-package.sh PACKAGE_DIR SCRATCH_DIR [swift build arguments, e.g. --build-tests]
-# The default build system wants a registered Swift SDK; the native one takes --sdk.
+# Cross-build a SwiftPM package for aarch64 FreeBSD with the Swift SDK from make-swift-sdk.sh (host tools such
+# Uses the native build system: the default one (swift-build) could not find swift-syntax modules when building
+# the AppKit macros for the host ("no such module SwiftCompilerPlugin").
+# as macros are built for the host). usage: build-package.sh PACKAGE_DIR SCRATCH_DIR [swift build arguments]
 . "$(dirname "$0")/env.sh"
 d=$1; s=$2; shift 2
-cd "$d" && swift build --build-system native --triple $T --sdk $SDK --toolchain /usr/local/swift6/usr/local \
-  -Xswiftc -sdk -Xswiftc $SDK -Xswiftc -resource-dir -Xswiftc $SDK/usr/lib/swift \
-  -Xswiftc -plugin-path -Xswiftc /usr/local/swift6/usr/local/lib/swift/host/plugins \
-  -Xcc --sysroot=$SDK -Xlinker --sysroot=$SDK --scratch-path "$s" "$@"
+# FreeBSD aarch64 packages (wayland, cairo, freetype, ...), extracted by fetch-packages.sh.
+PK=${PK:-$B/pkgprefix}
+export PKG_CONFIG_SYSROOT_DIR=$PK
+export PKG_CONFIG_LIBDIR=$PK/usr/local/libdata/pkgconfig:$PK/usr/local/lib/pkgconfig:$PK/usr/local/share/pkgconfig
+export OTO_VENDORED_SYNTAX_DIR=${OTO_VENDORED_SYNTAX_DIR:-$B/syntax604/swift-syntax}
+cd "$d" && swift build --build-system native --swift-sdk aarch64-freebsd15.2 --scratch-path "$s" "$@"

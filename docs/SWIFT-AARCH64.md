@@ -11,7 +11,7 @@ self-hosting (the compiler running on aarch64) follows later.
 | M1: aarch64 runtime SDK (stdlib, concurrency, regex, observation, synchronization, dispatch) | **Done 2026-12-19.** A cross-compiled program (actors, task group, regex literal, `Synchronization`) runs on aarch64 AbyssBSD under QEMU |
 | M2: Foundation (with FoundationEssentials, Internationalization, Networking, XML, ICU), Dispatch overlay, XCTest, swift-testing for aarch64 | **Done 2026-12-19.** On aarch64 AbyssBSD in QEMU an XCTest run (JSON with ISO dates, German date formatting through ICU, XML parsing, file I/O: 4 cases) and a swift-testing run (3 tests, one parameterised) pass |
 | M3: the compiler itself for aarch64 (needs a `freebsd-aarch64` host patch in `build-script-impl`), run in the guest | Open |
-| M4: Otorongo packages built and tested in an aarch64 guest | **Started 2026-12-19:** `otorongo-platform` (no dependencies) cross-built with SwiftPM; in the aarch64 guest 25 XCTest cases and 44 swift-testing tests pass. The other nine packages are open |
+| M4: Otorongo packages built and tested in an aarch64 guest | **Built: all 12 packages (2026-12-19). Tests: 8 pass completely; 4 have failures that look like emulation timing (below)** |
 | M5: repeatable CI recipe and package | Open |
 
 ## Recipe (M1), on the build server (FreeBSD 15.2 amd64)
@@ -59,9 +59,45 @@ linker flag the link takes the host's `crt1.o`). SwiftPM's default build system 
 Run the test bundle in the guest with `LD_LIBRARY_PATH=/opt/swift-aarch64/lib`; the runner takes `--testing-library
 xctest` (default) or `swift-testing`, so run both.
 
+## Otorongo on aarch64 (M4), 2026-12-19
+
+All twelve packages cross-build (`build-package.sh`, SwiftPM's native build system with a Swift SDK bundle from
+`make-swift-sdk.sh`; the AppKit macros are built for the host with swift-syntax 604.0.0). Their libraries come from
+FreeBSD's own aarch64 packages (`fetch-packages.sh`: wayland, xkbcommon, pixman, jpeg, cairo, harfbuzz, freetype,
+fontconfig, wlroots and their dependencies; 78 shared libraries in the closure). Test run in an aarch64 AbyssBSD
+guest under QEMU **without hardware acceleration** (an x86_64 host runs the aarch64 guest by emulation, 4 CPUs):
+
+| Package | XCTest | swift-testing |
+|---|---|---|
+| platform | 25 pass | 44 pass |
+| ipc | 42 pass | 79 of 81 pass; two have time budgets: 1.4 s against 0.5 s, and a reply wait |
+| coregraphics | none | 56 pass |
+| text | 12 pass | 81 pass |
+| appearance | none | 54 pass |
+| services | none | 278 pass |
+| appkit | none | 621 of 623 pass; a 900 ms layout budget and a 20 ms run-loop timer check |
+| apps | none | 222 pass |
+| shell | none | 295 of 296 pass; a helper thread must answer within 0.5 s |
+| integration | none | 54 pass |
+| devtools | none | 60 pass |
+| windowserver | none | 20 to 37 of 271 fail, a different set each run (Wayland round trips and menu animation frames); once a failed animation test was followed by an index-out-of-range trap |
+
+The failures that remain fail the same way in isolation (ipc, appkit, shell) or vary from run to run
+(windowserver), and each one is a time budget or a frame-timing wait. That fits emulated CPUs, but it is **not
+verified**: confirming needs an aarch64 guest with hardware acceleration (the Orange Pi 6 Plus, which is lent out:
+ask first) or an aarch64 host. The test environment needed seven things the packages do not set up by themselves:
+sources at their build-time path (tests find fixtures through `#filePath`), `.build/debug` links for the test
+helper programs, fontconfig's configuration (`FONTCONFIG_FILE`), xkeyboard-config's data (`XKB_CONFIG_ROOT`),
+an absolute path to the test binary (one test refuses a relative `argv[0]`), a `tmpfs` for the binaries (the board
+image's root has 512 MiB spare), and `LD_LIBRARY_PATH`.
+`stage-tests.sh` collects the binaries and libraries; `run-tests-guest.sh` runs them.
+
 ## Open points
 
 - The sysroot's `base.txz` checksum was not compared to a published file; pin it when the CI recipe is written.
 - The classic install tree holds only the first architecture's libraries in the unsuffixed directory; a packaging
   step must take the aarch64 ones from the build tree (see `assemble-sdk.sh`).
+- `otorongo-samples` is not built yet (it depends on `samples/otorongo-actions`).
+- The deprecated native build system is used because swift-build could not find swift-syntax's modules while building the
+  host macros (`no such module SwiftCompilerPlugin`); that deserves a SwiftPM bug report.
 - 6.4.4 has no official FreeBSD toolchain; the port is 6.4.3. We build 6.4.4 sources with a 6.4.0 host compiler.
