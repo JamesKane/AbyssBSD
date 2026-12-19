@@ -508,6 +508,24 @@ int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], cons
     int s = open(slave, O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (s < 0) { int e = errno; close(master); errno = e; return -1; }
 
+    /* The child waits until we have closed our slave. A session leader that
+     * exits revokes its terminal, and a revoke throws away output the master
+     * has not read, however many descriptors still have the slave open: a
+     * program that ends before this process closes `s` (a few milliseconds
+     * on a busy machine) would lose what it printed. Stock FreeBSD does the
+     * same. The child holds the read end, we close the write end after `s`,
+     * and it sees the end of the pipe. */
+    int gate[2];
+    if (pipe2(gate, O_CLOEXEC) < 0) { int e = errno; close(s); close(master); errno = e; return -1; }
+    /* Out of the way of descriptors 0 to 2, which the child fills in. */
+    for (int i = 0; i < 2; i++) {
+        if (gate[i] >= 3) continue;
+        int moved = fcntl(gate[i], F_DUPFD_CLOEXEC, 3);
+        if (moved < 0) { int e = errno; close(gate[0]); close(gate[1]); close(s); close(master); errno = e; return -1; }
+        close(gate[i]);
+        gate[i] = moved;
+    }
+
     int pd = -1;
     bind_for_children();
 #if defined(__FreeBSD__)
@@ -515,11 +533,12 @@ int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], cons
 #else
     pid_t pid = _Fork();
 #endif
-    if (pid < 0) { int e = errno; close(s); close(master); errno = e; return -1; }
+    if (pid < 0) { int e = errno; close(gate[0]); close(gate[1]); close(s); close(master); errno = e; return -1; }
     if (pid == 0) {
         /* CHILD: async-signal-safe calls only. Signals back to their
          * defaults and unblocked: an ignored disposition survives exec, and
          * a shell that inherits SIGINT ignored cannot un-ignore it. */
+        (void)syscall(SYS_close, gate[1]);
         child_default_signals();
         if (child_setsid() < 0) child_exit(126);
         if (syscall(SYS_ioctl, s, (unsigned long)TIOCSCTTY, 0) < 0) child_exit(126);
@@ -533,12 +552,20 @@ int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], cons
                 child_exit(126);
             }
         }
+        {
+            /* Until the parent closes its end: the read returns 0 then. */
+            char byte;
+            long r;
+            do { r = syscall(SYS_read, gate[0], &byte, 1); } while (r < 0 && errno == EINTR);
+        }
         child_close_from(3);
         if (cwd != NULL) (void)child_chdir(cwd);
         child_execve(path, argv, envp);
         child_exit(127);
     }
     close(s);
+    close(gate[0]);
+    close(gate[1]);
     if (child_handle(pid, pd, out) != 0) { int e = errno; close(master); errno = e; return -1; }
     int fl = fcntl(master, F_GETFL);
     if (fl >= 0) (void)fcntl(master, F_SETFL, fl | O_NONBLOCK);

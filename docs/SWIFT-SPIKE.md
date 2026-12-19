@@ -18,7 +18,7 @@ a user account. Build products live on a tmpfs, because the guest root had 2 GB 
 | Otorongo `tools/dev test`: platform, ipc, services, coregraphics, text, appearance, devtools, appkit, samples, shell | all pass |
 | windowserver: live sessions, shutdown, privileged peer | pass |
 | windowserver: `WindowServerCoreTests` (D6) | passed 8 of 8 direct runs and 6 of 6 `swift test` runs after one earlier signal 11; not diagnosed |
-| apps | one test fails intermittently, see below |
+| apps | all pass after the pty spawn fix below |
 | integration | not run |
 
 The Dispatch signal-source case that first failed was a test race (a signal sent right after `resume()`, which
@@ -40,12 +40,21 @@ got `pts/0` again, and the exiting leader revoked the new terminal's node. FreeB
 took the terminal through. Fix: the session keeps the terminal until the revoke is done (`kernel/src/tty/mod.rs`).
 7097 failures in 20000 cycles of the probe before, 0 after.
 
-## Open
+## Second cause: Otorongo's pty spawn (not ours)
 
-After the fix the Terminal test still fails about 2% of runs (3 in 140): the child exits with status 0, the screen
-is empty, `isRunning` is false. Not reproduced by the C probes (with or without a kqueue thread on the master, or a
-delayed first read), so it may be in the session's read path rather than the kernel. Next: record the master's
-reads and the child's writes with `ktrace` in the failing case.
+After the fix the Terminal test still failed about 5% of runs: the child exited 0, the screen was empty. `ktrace` at
+the full default level hid it (0 of 950 runs); `ktrace -t c` caught it. The child wrote 36 bytes and exited, then the
+parent's first `read` of the master returned 0. A temporary log in the terminal layer showed the output being flushed
+by the leader's revoke in `session_ended`, with the parent's own slave descriptor still open (it closes it a few
+milliseconds after `pdfork`, later on a busy machine). A revoke flushes unread output whoever still has the slave open
+(`ttydev_close` with `FREVOKE`).
+
+A C probe that delays the parent's `close(s)` loses output on **stock FreeBSD 15.2** too (92 of 300 runs at 5 ms, 300
+of 300 at 30 ms), so it is not a kernel bug. Fix in `oto_pty_spawn`: the child waits on a pipe until the parent has
+closed the slave. 0 failures in 300 runs, against about 5%; the platform and apps packages pass.
+
+This is also the likeliest reading of the "known" `swift6` errata search: none matched; the cause was ours to find, in
+Otorongo.
 
 ## Left for D1
 
