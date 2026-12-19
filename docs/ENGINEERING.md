@@ -155,3 +155,19 @@ See [ADR-0007](adr/0007-license-and-clean-implementation.md).
 - Conventional commit subjects scoped by area (`vm: …`, `arch/aarch64: …`, `fs/ufs2: …`).
 - `main` must always build for **both** first-class architectures and pass the fast test tier.
   A change that builds on only one ISA is not mergeable.
+- **Upstream submissions** (FreeBSD, Mesa, libdrm, dri-devel, FFmpeg): `Signed-off-by` is the human
+  author's only, never an assistant's. Read the project's policy on AI assistance before sending
+  anything, and follow it. Run the project's own style checks (FreeBSD's `checkstyle9`, for one).
+  Never send code derived from GPL sources; Linux fixes in the old `msm` tree stay out of this
+  repository.
+
+## 9. Working rules
+
+Two rules from the old desktop's handoff that match how this tree is worked:
+
+- **A test that has never failed has not been shown to test anything.** Break the code on purpose
+  (fault-injection) and watch the suite notice, before relying on a test. A defence's test sets up
+  the state the attack needs, not only the call the attack makes.
+- **A model of the work is not the work.** Run the thing: an install that reports success is not an
+  install that boots, a list of commands is not verified until something runs it, and a probe needs a
+  positive control (a case it must catch) before it can be believed on a negative.

@@ -13,6 +13,10 @@ Evidence is one of:
 - **CI:** a boot case of `cargo xtask test --tier boot`.
 - **Machine, date:** run on that physical machine, last seen working then. These are not rerun on
   every change.
+- **Probe report, machine, date** (planned, backlog I9): the live medium's hardware probe measured
+  what works on that machine (boot path, modules bound, display, input, disks, network, audio) and its
+  report is kept in `tests/corpus/<machine>/`. Every row in the list below will then cite one. Until
+  the probe exists, rows keep their "machine, date" evidence.
 
 ## Machines
 
@@ -24,6 +28,7 @@ Evidence is one of:
 | Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7 | Supported | Installed on an NVMe; performance suites, 2026-12-07; device tree and network, 2026-12-08 |
 | Orange Pi 6 Plus (CIX P1) | Supported | Installed on an NVMe; performance suites, November 2026, and kyua, 2026-12-03. Not part of v1.0's exit runs: the board is lent out |
 | Core i7-12700KF, MSI PRO Z690-A | Partly | Boots from a SATA SSD with the network up, 2026-11-25. Not part of any suite. Its Radeon card needs `hw.drmn.kms=0` |
+| Dell OptiPlex 3060 | Partly | Boots from the USB stick with the network up and its disk readable, 2026-12-16. No install: none is approved on it |
 | Ryzen 7 9700X, ASRock B650E Taichi Lite | Not verified | Surveyed from Linux only |
 | Mac Pro (Late 2013) | Not supported | Bring-up is parked ([MACPRO.md](MACPRO.md)) |
 | Other UEFI and ACPI machines | Untested | The drivers match by class where the hardware has one (PCI, NVMe, AHCI, xHCI, HD Audio) |

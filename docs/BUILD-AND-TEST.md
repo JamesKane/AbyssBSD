@@ -63,6 +63,7 @@ cargo xtask run     --arch <a> [--release] [--ktest] [--cmdline "..."] [--smp N]
                     # user-mode network, or bhyve's test bridge (no --forward)
 cargo xtask test    [--tier unit|boot|stress|all] [--arch <a|all>] [--duration S] [--verbose]
 cargo xtask check                                        # rustfmt, clippy (host, loader, kernel), policy
+cargo xtask loc                                          # lines of code by component and origin (--files, --json, --rev)
 cargo xtask policy                                       # path-only dependencies, SPDX headers
 cargo xtask syscallgen [--check] [--src DIR]             # regenerate lib/base/abi syscall tables (15.1)
 cargo xtask abi-check  [--arch <a|all>]                  # layouts vs FreeBSD headers, on the build server
