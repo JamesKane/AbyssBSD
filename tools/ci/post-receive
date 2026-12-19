@@ -10,6 +10,12 @@
 # to main only update the repository. The push returns immediately (the
 # job closes every descriptor git passed in); runs are serialised with a
 # lock file.
+#
+# A second kind of tag, `swift/<name>`, builds and tests the aarch64 Swift toolchain instead
+# (tools/swift-cross/ci.sh: build-all.sh, then a guest smoke test in QEMU; hours the first time,
+# resumed after that) under the same lock, so it waits for a running exit job and holds the
+# next one back. Its log is named the same way and ends in PASS or FAIL; the tar it keeps is in
+# ~/abyss/ci/swift/artifacts.
 
 ci="$HOME/abyss/ci"
 work="$HOME/abyss/ci-work"
@@ -21,17 +27,18 @@ mkdir -p "$ci"
 zero=0000000000000000000000000000000000000000
 while read -r _old new ref; do
 	case "$ref" in
-	refs/tags/exit/*) ;;
+	refs/tags/exit/*) kind=exit; name="${ref#refs/tags/exit/}"; cmd="${ABYSS_CI_CMD:-cargo xtask test --tier all}" ;;
+	refs/tags/swift/*) kind=swift; name="swift/${ref#refs/tags/swift/}"; cmd="sh tools/swift-cross/ci.sh" ;;
 	*) continue ;;
 	esac
 	# A deleted tag tests nothing.
 	[ "$new" = "$zero" ] && continue
-	name="${ref#refs/tags/exit/}"
 	# An annotated tag names its commit.
 	rev="$(git --git-dir="$repo" rev-parse "$new^{commit}")"
 	# A milestone whose changes since the previous one are all under desktop/ (the Swift desktop,
 	# with its own CI) leaves nothing of the kernel to test.
-	prev="$(git --git-dir="$repo" describe --tags --abbrev=0 --match 'exit/*' "$rev^" 2>/dev/null || true)"
+	prev=
+	[ "$kind" = exit ] && prev="$(git --git-dir="$repo" describe --tags --abbrev=0 --match 'exit/*' "$rev^" 2>/dev/null || true)"
 	if [ -n "$prev" ]; then
 		changed="$(git --git-dir="$repo" diff --name-only "$prev" "$rev")"
 		if [ -n "$changed" ] && ! echo "$changed" | grep -qv '^desktop/'; then
@@ -40,8 +47,8 @@ while read -r _old new ref; do
 		fi
 	fi
 	log="$ci/$(date +%Y%m%d-%H%M%S)-$(echo "$name" | tr / -)-$(echo "$rev" | cut -c1-12).log"
-	echo "ci: exit $name: testing $rev, log $log"
-	nohup sh -c '
+	echo "ci: $kind $name: testing $rev, log $log"
+	ABYSS_CI_CMD="$cmd" nohup sh -c '
 		lockf -k "$1/.lock" sh -c "
 			set -e
 			[ -d \"$2/.git\" ] || git clone -q \"$3\" \"$2\"

@@ -52,6 +52,29 @@ failing run had already built the standard library). The resulting tar, SHA-256 
 Not done: calling `build-all.sh` from an automatic CI job (it is a shell script with no input but the pins, so any
 runner on the build server can call it); signing or publishing the tar anywhere.
 
+## Continuous integration
+
+On the build server, pushing a tag `swift/<name>` to `~/abyss/repo.git` runs `tools/swift-cross/ci.sh` through the existing
+`tools/ci/post-receive` hook (the same one that runs `exit/*` tags; same lock, same log directory, log ends in `PASS` or
+`FAIL`; docs/BUILD-AND-TEST.md §5):
+
+1. `build-all.sh`, resuming from its step stamps. `ci.sh` first hashes the inputs (`sources.lock`, `base.sha256`, the
+   patch, the workaround header and every build script) and, if they differ from the last run's, drops the stamps so the
+   whole toolchain is rebuilt. `SWIFT_CI_CLEAN=1` forces that.
+2. `smoke-qemu.sh`: `cargo xtask image --arch aarch64 --root board` with a CI-only ssh key (`~/abyss/ci/swift/key`),
+   boots it under QEMU 11 (user-mode network, a forwarded port), copies the tar in, runs `smoke-guest.sh`, and stops that
+   QEMU by the process id of this run's own disk copy. It exits 0 only if the guest printed `smoke test passed`.
+3. Keeps the tar as `~/abyss/ci/swift/artifacts/swift-aarch64-freebsd15.2-<commit>.tar` with its `.sha256` (the three latest).
+   Skipping step 2 (`SWIFT_CI_SMOKE=0`) builds without keeping.
+
+Checked 2026-12-19 on the build server: `ci.sh` end to end against the from-empty tar (stamps resumed, guest smoke test
+passed, artifact kept), `smoke-qemu.sh` seven times in a row, and the hook with stand-in jobs for both tag kinds. A
+smoke test that compared JSON text failed one run in four (Swift's `JSONEncoder` orders keys differently in each process);
+it sorts them now. Not run: a tag push through the real hook (that needs the commit in the server's repository, which the
+owner pushes), and a from-nothing run through `ci.sh` (`build-all.sh` itself ran from empty, above).
+
+Publishing the tar outside the build server (a package repository, a release page, signing) is not done.
+
 ## Recipe (M1), on the build server (FreeBSD 15.2 amd64)
 
 1. `pkg install swift6 cmake ninja python312 rsync` (stock quarterly `swift6` 6.4.0 is the host compiler).
