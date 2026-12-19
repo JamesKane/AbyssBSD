@@ -563,9 +563,12 @@ pub(crate) fn session_ended(s: &Sleepable, sid: i32) {
     let Some(t) = controlling(sid) else {
         return;
     };
-    let c = core::mem::take(&mut *t.ctty.lock());
-    t.fg_gen.fetch_add(1, Ordering::Release);
-    t.bg_wait.wake_all();
+    // The session keeps the terminal until its node is revoked: a
+    // terminal no session holds can be freed by its master's close, and
+    // its name (`pts/0`) given to the next terminal made, which the
+    // revoke by name would then take instead (FreeBSD revokes the vnode
+    // the leader took it through, not a name).
+    let c = *t.ctty.lock();
     if c.pgrp != 0 {
         let mut st = t.st.lock(s);
         st.d.signaled();
@@ -576,6 +579,9 @@ pub(crate) fn session_ended(s: &Sleepable, sid: i32) {
     if let Some(unit) = c.unit {
         crate::fs::devfs::revoke_path(s, t.node_name(unit).as_bytes());
     }
+    *t.ctty.lock() = Ctty::default();
+    t.fg_gen.fetch_add(1, Ordering::Release);
+    t.bg_wait.wake_all();
     t.rel_free(s);
 }
 
