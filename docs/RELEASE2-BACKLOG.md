@@ -1,6 +1,6 @@
 # Release 2 backlog
 
-- Status: **Draft for the owner's review** (2026-12-18). It lists work; it rules nothing. Rulings go in
+- Status: **Draft for the owner's review** (2026-12-18); Q1 to Q8 ruled the same day ([§1.1](#11-ruled-by-the-owner-2026-12-18)). Rulings go in
   [§1](#1-decisions-the-owner-has-to-make) first, then in [RELEASE2.md](RELEASE2.md) and the ADRs.
 - Built from three harvests made on the day v2 became the go-forward tree:
   1. **Kernel ancestor** (AbyssBSD-Rust): `docs/` of v2 (RELEASE2, ROADMAP, ZFS-Z2..Z5, MODULES, AUDIO, GRAPHICS,
@@ -30,22 +30,25 @@
   - ZFS is nearly closed; the networking set (`pf`, `vlan`, `lagg`, `gif`, `wg`, GELI, FUSE), pkgbase and RV64 have
     not started.
 
-## 1. Decisions the owner has to make
+## 1. Decisions
 
 Grouped by what each one unblocks. Where a harvest recommended an answer it is given in *italics*; none is taken.
 
-### 1.1 Block planning now
+### 1.1 Ruled by the owner (2026-12-18)
 
-| # | Question | Unblocks |
-|---|---|---|
-| Q1 | **Login screen** for Otorongo and the Sway profile: Otorongo's `loginwindow` and greeter, `ly`, or one each by choice (ADR-0041 left it open) | installer design, I1, D3 |
-| Q2 | **Installer toolkit**: Otorongo's AppKit, a text interface, or a Rust program. AppKit makes the live medium depend on Swift running on AbyssBSD | I1, I2 |
-| Q3 | **Is Otorongo amd64 only in Release 2?** If yes, RELEASE2 §5's "both architectures" exit needs a carve-out for the desktop (the aarch64 installer would be text or Sway only). If no, someone ports swift6 to aarch64 | D2, I1 |
-| Q4 | **Swift runtime packaging**: the 85 MB runtime port plus shared-library kits, or a run dependency on `lang/swift6` (1.4 GB) | D8, installer size budget |
-| Q5 | **Does the Sway profile stay** as a second desktop choice, and does "no desktop" stay a choice? (ADR-0041 says Sway "already gives the tiling user a desktop".) | RELEASE2 §3, H1 |
-| Q6 | **Exit evidence for the desktop**: is a run on FreeBSD's kernel enough, or must the metal run be AbyssBSD on the X870E? *The second: nothing else shows the desktop on our kernel.* | D4 |
-| Q7 | **Does RV64 stay in Release 2?** The BPI-SM10 has not arrived; it needs SpacemiT's edk2 port first | R1..R4 |
-| Q8 | **The M-G.5 exit**: stock Mesa has no panvk and stock libdrm finds PCI GPUs only. Rule the exit as met with the patched libdrm port, or require stock packages | G5 |
+| # | Question | Ruling | Consequence for the backlog |
+|---|---|---|---|
+| Q1 | Login screen | **Otorongo's own** (`loginwindow` and greeter). `ly` is out | D7 is the one login; G12 (Sway profile) needs a login that is not `ly`: Sway's session is chosen from Otorongo's greeter, or it starts from a console |
+| Q2 | Installer toolkit | **Otorongo's AppKit** | I1 depends on D1, D3 and D6 on the live medium. A text fallback is not ruled; I9's console report stays (it runs when nothing can draw) |
+| Q3 | Architectures | **amd64 and arm64** both | D2 becomes required, not optional. The harvest found **no record that the Swift tree was ever built or tested on aarch64** (no swift6 aarch64 package exists). Treat as not done: build swift6 for aarch64, then run the tree in an aarch64 VM, then amd64 and aarch64 guests of our own kernel (D4). The installer exit stays "both architectures" |
+| Q4 | Swift runtime | **A runtime that does not depend on `lang/swift6`** (the 85 MB runtime with shared-library kits) | D8a is the build item: package the runtime and the kits for both architectures; Otorongo's ports drop the `lang/swift6` run dependency; the toolchain stays a build-time dependency only |
+| Q5 | Desktop choices | **Otorongo, Sway, or none** | RELEASE2 §3 and the installer offer these three (H1) |
+| Q6 | Desktop exit evidence | **Metal on both the X870E and the Orange Pi 6 Plus** | D5 runs on both machines; the board is lent out, so it needs Q23 |
+| Q7 | RV64 | **May move to Release 2.x** | R1 to R4 leave Release 2 (kept here as the 2.x list); R2 §6 and the order in §14 change accordingly. Not yet a firm cut: it stays if the board and QEMU work come early |
+| Q8 | M-G.5 exit | **Ship patched packages** (libdrm, and Mesa where needed) | G5's exit is judged with our patched ports; add the patched Mesa and libdrm ports to P9's upstreaming list |
+
+New work from these rulings: **D2a** (swift6 for aarch64: toolchain build from ports or source, a package, and CI for it), **D8a** (runtime
+package for both architectures), **G16** (patched Mesa and libdrm ports: carry, test and document each patch).
 
 ### 1.2 Scope: in Release 2, after it, or never
 
@@ -105,7 +108,7 @@ Reference: [GRAPHICS.md](GRAPHICS.md) §14, R2 §1.
 | G2 | M-G.3 (Venus): the run on KVM hardware; explicit-sync needs a wlroots patch for the port; two calibrated-timestamp conformance failures (no `CLOCK_MONOTONIC_RAW`; decide whether the kernel adds the clock or Mesa's test is skipped) | R2 §1 | S | hardware, board or x86 KVM host |
 | G3 | M-G.4 leftovers: backlight skipped; the link relight path "never seen to run"; two translation faults after a Sway restart | R2 §1 | S-M | board |
 | G4 | **Radeon ring hang under Sway on the X870E**: fix `eb384f51` (in `main`) cleared only 4 of 12 runs. Root cause unknown. Next steps in the note: read waves under RLC safe mode; clock and power gating untried; the Fedora register comparison is done | mem:radeon-ring-hang-2026-12-13 | M-L | X870E access |
-| G5 | M-G.5 (Mali, panthor): exit not met with stock packages (Q8). Open: rotate the busy group on the 10 ms tick, strict-priority starvation, a possible reboot under Sway, witness violations, grant leaks at reboot | R2 §1 | M | board, Q8 |
+| G5 | M-G.5 (Mali, panthor): exit not met with stock packages (Q8: ship patched packages, see G16). Open: rotate the busy group on the 10 ms tick, strict-priority starvation, a possible reboot under Sway, witness violations, grant leaks at reboot | R2 §1 | M | board, Q8 |
 | G6 | M-G.6 (RDNA2): Vulkan capture, parity with drm-kmod, Z690-A (Navi 22) bring-up | R2 §1, GRAPHICS §16.10 | L | Z690-A = build server (Q22) |
 | G7 | X870E: the first `swaymsg output enable` after a disable fails (amd and the Sky1 display driver) | mem:x870e-gpu-fixes | S | |
 | G8 | AMD: fence interrupts instead of polling; compute and DMA rings (R4.8); SCDC; modes beyond the 1080p60 watermark model; interlaced and above 148.5 MHz; hotplug on other connectors; scan-out of non-firmware buffers; compute preemption and wave-kill recovery | mem:mg-amd-x870e-radeon-progress | L | |
@@ -115,6 +118,7 @@ Reference: [GRAPHICS.md](GRAPHICS.md) §14, R2 §1.
 | G12 | Sway profile: configuration files in the repository, login, exit test on the X870E against FreeBSD 15.1/15.2 | R2 §3 | M | Q1, Q5, G6, A4 |
 | G13 | Compositor-side lessons for the DRM backend: render on the GPU that owns the display (a two-GPU test on the Mac Pro); fall back to implicit sync when the backend has no timelines (legacy modesetting GPUs) | ADE BL §3b | S | |
 | G14 | **Late flip completions bench** (`metal-bench.sh c2` and its adversaries) as a gate on native `amdgpu` on the X870E and Z690-A. ADE traced 0.25 to 2.4 s late completions under load to the LinuxKPI task queues; v2's drivers are native, so run the bench, not the investigation | ADE BL §6 | M | G6 |
+| G16 | **Patched Mesa and libdrm ports** (Q8): carry, test and document each patch; the `libdrm` render-node patch (P9) and panvk-capable Mesa for the board; check licences of every patch | Q8 | M | G5 |
 | G15 | Qualcomm display and GPU (`msm`) are not in §1 of RELEASE2; decide with Q25 | R2 §9 | L | Q25 |
 
 ## 4. OpenZFS (M-Z)
@@ -159,7 +163,9 @@ Required for Release 2 (derived from ADR-0041 and RELEASE2's exits, since RELEAS
 | # | Item | Source | Size | Blocker |
 |---|---|---|---|---|
 | D1 | **Swift 6 toolchain and runtime on AbyssBSD**: FreeBSD's `lang/swift6` is a FreeBSD-userland binary; check the syscalls Swift, Foundation and libdispatch use against our ABI. The first thing to try | OT PORTS:41-46 | M | |
-| D2 | **aarch64**: no swift6 package exists; the Swift tree has never been built there | OT HANDOFF:30 | L | Q3 |
+| D2 | **aarch64 (required, Q3)**: no swift6 package exists and the Swift tree has no recorded aarch64 build or test. Build swift6 for aarch64, run the tree in an aarch64 VM, then in our own aarch64 guest (D4) | OT HANDOFF:30 | L | Q3 ruled |
+| D2a | swift6 for aarch64 as a package (toolchain from ports or source) with CI, so the build is repeatable | Q3 | L | |
+| D8a | Swift runtime and shared-library kits as packages for both architectures, with no run dependency on `lang/swift6` (Q4) | OT PORTS:41-46, spikes/G-static-linking.md | M | D1 |
 | D3 | **WindowServer on our DRM, libinput, seatd and evdev**, both architectures. Only run headless, nested and in a jail on FreeBSD so far. How an rc-started daemon gets a seat on a VT is unproven. A VT switch destroys every DRM output (wlroots 0.20); the compositor must release and retake outputs by name | OT PHASE2:1000, ADE PHASE16 | L | G-track |
 | D4 | Run the ports build and smoke scripts in an AbyssBSD guest (QEMU amd64, then aarch64) | OT PHASE7:86-94 | M | D1, D3 |
 | D5 | **Metal run**: Firefox and GTK on DRM, C1 and C2 on metal, a VT switch, the Jaguar checklist from an installed package. Was planned on FreeBSD hardware; now needs an AbyssBSD machine (Q6) | OT PHASE2, PHASE7 S8 | M | Q6, owner at the machine |
@@ -301,7 +307,7 @@ None exists yet.
 | M5 | **X870E**: G4, `rge` RTL8125D revisions other than the one in hand (host-tested only), `amdsbwd` untested, one dark-screen hang after reboot, USB port 11 (I14), iGPU modes, `hwpstate` and `cppc`; boot order hazard (the stick first, then stock FreeBSD, then Fedora) | ROADMAP:540-552, mem:x870e-reboot-hazard | M | |
 | M6 | **Z690-A**: AbyssBSD on the build server (`igc` works); Navi 22 driver (G6); sound (A2); CI is down while it runs | mem:z690a-abyssbsd-bringup | L | Q22 |
 | M7 | Late-flip, Wi-Fi and similar facts from ADE's metal sittings: confirm which of its machines map to ours (the 12700KF is the Z690-A?) and which rows are still owed (installed on metal, second display, S3) | ADE BL §3 | S | |
-| R1 | **RV64 (Phase 12)**: `arch/riscv64` (S-mode entry, Sv48, traps, SBI, AIA from ACPI RHCT/MADT); riscv64 `abi` (struct layouts, signal frames, `ecall`); FreeBSD riscv64 base multi-user on QEMU `virt` (the P6-equivalent exit) | ROADMAP P12 | L | Q7 |
+| R1 | **RV64 (Phase 12), may move to Release 2.x (Q7)**: `arch/riscv64` (S-mode entry, Sv48, traps, SBI, AIA from ACPI RHCT/MADT); riscv64 `abi` (struct layouts, signal frames, `ecall`); FreeBSD riscv64 base multi-user on QEMU `virt` (the P6-equivalent exit) | ROADMAP P12 | L | Q7 |
 | R2 | RV64 board (BPI-SM10): save the SPI NOR and U-Boot environment first; SpacemiT K3 edk2 port with ACPI; NVMe boot; RPMI | ROADMAP P12 | L | hardware, firmware |
 | R3 | PERFORMANCE.md rule for RV64 (no FreeBSD on the board); HAL-seam follow-up record; hardware breakpoints (`PT_*DBREGS`); modules on RV64 (MODULES q8); desktop availability on riscv64 | ROADMAP P12, R2 §7 | S-M | |
 | R4 | IOMMU for the Radxa (SMMUv2, stage 2). x86 VT-d and AMD-Vi with interrupt remapping, ATS and PASIDs are post-Release 2 (ADR-0032) | IOMMU §9 | L | M1 |
