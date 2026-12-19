@@ -12,7 +12,7 @@ self-hosting (the compiler running on aarch64) follows later.
 | M2: Foundation (with FoundationEssentials, Internationalization, Networking, XML, ICU), Dispatch overlay, XCTest, swift-testing for aarch64 | **Done 2026-12-19.** On aarch64 AbyssBSD in QEMU an XCTest run (JSON with ISO dates, German date formatting through ICU, XML parsing, file I/O: 4 cases) and a swift-testing run (3 tests, one parameterised) pass |
 | M3: the compiler itself for aarch64, run in the guest | **Done 2026-12-19.** `swiftc` 6.4.4 (cross-built `swift-frontend`, `swift-driver`, clang 21, lld) runs on aarch64 AbyssBSD in QEMU and compiles and runs a hello program (1 s), and a Foundation, `Codable`, task-group program with `-O` (14 s under emulation) |
 | M4: Otorongo packages built and tested in an aarch64 guest | **Built: all 12 packages (2026-12-19). Tests: 8 pass completely; 4 have failures that look like emulation timing (below)** |
-| M5: repeatable CI recipe and package | **Recipe done 2026-12-19** (pinned sources, checked sysroot, one driver script, guest smoke test); a full run from an empty directory is still to be done, see "Repeatable build (M5)" |
+| M5: repeatable CI recipe and package | **Done 2026-12-19.** `build-all.sh` ran from an empty `~/swift-build` to a toolchain tar that passes the guest smoke test (below) |
 
 ## Repeatable build (M5)
 
@@ -40,12 +40,17 @@ What makes it repeatable:
   `wchar.h` workaround header.
 - `smoke-guest.sh TAR`, run as root in an aarch64 AbyssBSD guest, mounts a tmpfs on `/opt`, unpacks the tar, compiles and
   runs a hello program and a Foundation, `Codable`, task-group program built with `-O`, and prints `smoke test passed`.
-  Passed 2026-12-19 on the tar with SHA-256 `6982f476…995c`.
+  Passed 2026-12-19, also on the tar from the from-empty run.
 
-Not done: a complete `build-all.sh` run from an empty `~/swift-build` (each step was run and works, in this order, and
-`01-sources` was run from empty; the whole takes hours: LLVM is built twice, once for the host and once for aarch64);
-running it from CI automatically (it is a shell script with no input but the pins, so any runner on the build server
-can call it); signing or publishing the tar anywhere.
+A complete run from an empty `~/swift-build` was done 2026-12-19 (the old tree set aside): it needed three fixes that
+the earlier hand-built tree had hidden (the `wchar.h` workaround in the build tree's resource directory, the
+`swift-toolchain-sqlite` checkout that llbuild wants beside it, fetched by its tag `1.0.9` because no branch names that
+commit), then built through all ten steps in one run of about 70 minutes of compiling after the fixes (the first
+failing run had already built the standard library). The resulting tar, SHA-256 `71e7622f…c6ae`, passed
+`smoke-guest.sh` in an aarch64 AbyssBSD guest.
+
+Not done: calling `build-all.sh` from an automatic CI job (it is a shell script with no input but the pins, so any
+runner on the build server can call it); signing or publishing the tar anywhere.
 
 ## Recipe (M1), on the build server (FreeBSD 15.2 amd64)
 

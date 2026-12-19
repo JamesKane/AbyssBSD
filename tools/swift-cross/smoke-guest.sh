@@ -5,6 +5,7 @@
 set -e
 tar_=${1:?tar}
 mount | grep -q ' on /opt ' || mount -t tmpfs -o size=4g tmpfs /opt
+rm -rf /opt/toolchain-aarch64
 tar -xf "$tar_" -C /opt
 T=/opt/toolchain-aarch64
 export PATH=$T/bin:$PATH LD_LIBRARY_PATH=$T/sdk/usr/lib/swift/freebsd

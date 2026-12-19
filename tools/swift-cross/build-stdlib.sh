@@ -2,6 +2,9 @@
 # Classic build-script run: amd64 host compiler, standard library for amd64 and aarch64 FreeBSD.
 B=$HOME/swift-build; export PATH=$B/bin:$PATH
 H=/usr/local/swift6/usr/local
+# The wchar.h workaround must also sit in the build tree's resource directory (clang 21 with libc++).
+mkdir -p $B/build/Ninja-Build/swift-freebsd-x86_64/lib/swift
+cp "$(dirname "$0")/extra-swift-wchar.h" $B/build/Ninja-Build/swift-freebsd-x86_64/lib/swift/wchar.h
 cd $B/swift
 exec ./utils/build-script --build-subdir Ninja-Build --install-prefix /usr/local --install-all true \
   --install-destdir $B/out-classic --jobs 20 --host-cc /usr/bin/clang --host-cxx /usr/bin/clang++ \

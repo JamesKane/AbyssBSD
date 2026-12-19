@@ -1,4 +1,4 @@
-# name  url  commit — the exact source revisions the aarch64 toolchain was built from (D2a M5).
+# name  url  commit  [tag to fetch it by] — the exact source revisions the aarch64 toolchain was built from (D2a M5).
 # Generated 2026-12-19 from the build server's ~/swift-build; syntax604 is the swift-syntax Otorongo vendors.
 swift https://github.com/swiftlang/swift.git 92e53ed5986fdf5c873876b5fb2ea6e0e4143eda
 llvm-project https://github.com/swiftlang/llvm-project.git b665d3e35c3c225c729256d26f44c187d9681a70
@@ -23,3 +23,4 @@ curl https://github.com/curl/curl.git 83bedbd730d62b83744cc26fa0433d3f6e2e4cd6
 swift-asn1 https://github.com/apple/swift-asn1.git a54383ada6cecde007d374f58f864e29370ba5c3
 swift-crypto https://github.com/apple/swift-crypto.git d79c573e1b400d670ed12c0cb29d33f2c0f5ab70
 syntax604/swift-syntax https://github.com/swiftlang/swift-syntax.git 050f1a346fbbac0ca2cfb15a95274f7bd1cf0ccf
+swift-toolchain-sqlite https://github.com/swiftlang/swift-toolchain-sqlite.git c0ecc1e0fd1b4fbc38db1efa6113bc12c2a4e559 1.0.9

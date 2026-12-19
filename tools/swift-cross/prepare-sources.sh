@@ -7,10 +7,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 B=${B:-$HOME/swift-build}
 mkdir -p $B/bin $B/dl; cd $B
 [ -e bin/python3 ] || ln -s "$(command -v python3.12 || command -v python3)" bin/python3
-grep -v '^#' $here/sources.lock | while read name url rev; do
+grep -v '^#' $here/sources.lock | while read name url rev ref; do
   if [ ! -d "$name/.git" ]; then
     mkdir -p "$name"; git -C "$name" init -q; git -C "$name" remote add origin "$url"
-    git -C "$name" fetch -q --depth 1 origin "$rev"; git -C "$name" checkout -q FETCH_HEAD
+    # A commit that no branch tip names cannot be fetched by hash: the optional fourth column gives a tag to fetch.
+    if [ -n "$ref" ]; then want=refs/tags/$ref; else want=$rev; fi
+    git -C "$name" fetch -q --depth 1 origin "$want"; git -C "$name" checkout -q FETCH_HEAD
   fi
   [ "$(git -C "$name" rev-parse HEAD)" = "$rev" ] || { echo "$name: not at $rev" >&2; exit 1; }
 done
