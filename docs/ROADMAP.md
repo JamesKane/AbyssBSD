@@ -1111,6 +1111,10 @@ ports see it, implemented natively, and a step order for this milestone).
 
 ### M-D: Desktop
 
+> **Changed 2026-12-18.** [ADR-0041](adr/0041-otorongo-is-the-desktop.md): the desktop is Otorongo
+> (`desktop/otorongo/`); Scoria below is **deferred indefinitely**, kept as history. Release 2's desktop
+> scope is in [RELEASE2.md](RELEASE2.md) §3 and [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) §6.
+
 Plan: [DESKTOP.md](DESKTOP.md) under [ADR-0026](adr/0026-desktop-scoria.md), which
 supersedes [ADR-0018](adr/0018-desktop-architecture.md).
 

@@ -1,6 +1,7 @@
 # One repository, one installer, and test machines without FreeBSD
 
-- Status: **Proposed** (2026-12-16). Scope only: nothing has been moved, removed or pushed.
+- Status: **Superseded** (2026-12-18) by ADR-0041 and `MIGRATION-V2.md`, except §2 (forks) and §5 (test
+  machines). Was **Proposed** (2026-12-16). Scope only: nothing has been moved, removed or pushed.
   [§7](#7-decisions-for-the-owner) lists what the owner has to decide.
   **Revised 2026-12-18:** §1 (the move) is superseded by the owner's migration plan, `MIGRATION-V2.md`:
   a new repository, not a merge into the monorepo (see the note at the top of §1). §2 and §5 stand.
@@ -234,6 +235,9 @@ milestones, bhyve on the build server is enough, as it is now.
 at its root, after the work in flight lands. Row 3's effect is how the plan treats the forks (§3: not
 carried, tagged and archived), which waits for the owner's go at its step 8. Rows 4 to 8 are open, and
 rows 5 to 7 name ADE, which v2 does not import.
+**Closed 2026-12-18:** rows 5 to 7 are void (ADR-0041: ADE deprecated, Scoria deferred, Otorongo's own login).
+Row 4 (the Radxa's repository) is moot with the forks not carried: Q8B work is best effort
+([RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) Q25, M8). Row 8 is not asked; the stock FreeBSD stick stays as it is.
 
 | # | Question | Recommendation |
 |---|---|---|

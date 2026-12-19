@@ -1,5 +1,14 @@
 # Live media, graphical boot loader (`loader-efi`), and installer
 
+> **Superseded in part, 2026-12-18.** [ADR-0041](adr/0041-otorongo-is-the-desktop.md) makes **Otorongo**
+> the desktop, deprecates ADE and defers Scoria; the installer is built **in this repository**, with
+> Otorongo's AppKit as its interface, on amd64 and aarch64. Everything below that names `scoria-install`,
+> `scoria-greetd`, `scoria-greet`, `scoriad`, `desk/`, ADE or the monorepo's installer is history until the
+> installer's design restarts from this document (backlog I1, I2). **Still current:** the loader,
+> boot environments, the live medium's boot path, the handover (§3.5, with the greeter being Otorongo's),
+> what the installer writes (§5), and the layouts. The login design (§6, §7) is replaced by
+> Otorongo's `loginwindow` and greeter ([RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) D7).
+
 - Status: **Draft**. A forward design for installing and booting AbyssBSD: the graphical UEFI boot
   loader (`boot/loader-efi`), boot environments, the live medium, the installer, and the login
   path from the loader's splash to a Scoria session

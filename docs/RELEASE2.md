@@ -3,6 +3,10 @@
 - Status: **Scope ruled** ([ADR-0033](adr/0033-release-2-scope.md), 2026-12-08), and §13's decisions.
   Order and exits are proposals
 - Date: 2026-12-08
+- **Amended 2026-12-18** by [ADR-0041](adr/0041-otorongo-is-the-desktop.md): the desktop is Otorongo
+  (ADE is deprecated, Scoria deferred), the installer is built in this repository, and the owner ruled
+  Q1 to Q30 of [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md), which lists the pending work. Where this
+  document and the backlog's §1 differ, §1 wins
 - Follows: v1.0 ([PHASE11.md](PHASE11.md))
 
 Release 2 makes AbyssBSD a system a person can install and use at a desktop, and adds the third
@@ -10,12 +14,12 @@ architecture:
 
 1. **Graphics** (ROADMAP M-G).
 2. **OpenZFS** (ROADMAP M-Z).
-3. **A choice of desktops**: the monorepo's traditional one (ADE), and a tiling one from FreeBSD's
-   packages (Sway), set up with configuration files to come close to what [DESKTOP.md](DESKTOP.md)
-   designs.
+3. **A choice of desktops**: **Otorongo** (a Mac OS X 10.2 work-alike in Swift, `desktop/otorongo/`),
+   a tiling one from FreeBSD's packages (**Sway**), or **none**. The Sway profile is set up with
+   configuration files and no longer approximates Scoria's design.
 4. **Sound** ([AUDIO.md](AUDIO.md), all its stages).
-5. **An installer.**
-6. **RV64** (ROADMAP Phase 12).
+5. **An installer**, built in this repository, with Otorongo's AppKit as its interface.
+6. **RV64** (ROADMAP Phase 12). *The owner ruled on 2026-12-18 that it may move to Release 2.x.*
 7. **Eight behaviors that differ from FreeBSD's** today (§7).
 8. **Readiness for FreeBSD's packaged base system** (§8).
 9. **Three more machines**: the Radxa Dragon Q8B, the Mac Pro (Late 2013), and a Dell OptiPlex 3060
@@ -23,8 +27,9 @@ architecture:
 10. **Firewall, networking, disk encryption and FUSE** features missing today (§10).
 11. **Loadable modules** (§14, [ADR-0036](adr/0036-release-2-loadable-modules.md)).
 
-Scoria, the desktop written in this workspace (M-D, [ADR-0026](adr/0026-desktop-scoria.md)), is a
-separate scope, not part of Release 2. Its design stands.
+Scoria (M-D, [ADR-0026](adr/0026-desktop-scoria.md)) is deferred indefinitely
+([ADR-0041](adr/0041-otorongo-is-the-desktop.md)); its design in [DESKTOP.md](DESKTOP.md) stands as history.
+Windows games (Wine and the NT personality) are Release 3 or later.
 
 ## 1. Graphics (M-G)
 
@@ -59,9 +64,28 @@ in Rust, and stock `zpool` and `zfs`.
 
 ## 3. The desktops
 
-The installer offers two ([ADR-0039](adr/0039-installer-from-the-monorepo.md)): **ADE**, the
-monorepo's traditional desktop, and a **tiling** one. The tiling one is the Sway profile below,
-standing in for Scoria until Scoria is ready.
+The installer offers three ([ADR-0041](adr/0041-otorongo-is-the-desktop.md), the owner's ruling Q5):
+**Otorongo**, **Sway**, and **none**. ADE is deprecated and Scoria deferred.
+
+### Otorongo
+
+A Mac OS X 10.2 (Jaguar) work-alike: AppKit and CoreGraphics in Swift, a Wayland window server on
+wlroots, a shell (menu bar, Dock, file manager), settings panes, and a foreign-application bridge for
+GTK, Qt and Firefox. It lives in `desktop/otorongo/` with its own build (SwiftPM) and `CLAUDE.md`.
+Its state and the work it needs are in [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) §6.
+
+**Today:** feature complete through its Phase 7 except what needs the owner, built and tested on Linux
+and in a FreeBSD 15.x jail. **It has not run on this kernel**, and its aarch64 build is not recorded.
+
+**Needs for Release 2 (rulings, 2026-12-18):** Swift 6 and a runtime package that does not depend on
+`lang/swift6`, on amd64 **and** aarch64; its own login window and greeter (not `ly`); the WindowServer
+on this kernel's DRM, libinput and seatd; foreign apps run in jails; Disk Utility, System Profiler, the
+small utilities and accessibility with 1.0.
+
+**Exit (proposed):** on a machine installed by §5's installer with the Otorongo choice, on both
+architectures in QEMU and on metal (the X870E and the Orange Pi 6 Plus), the system boots to Otorongo's
+login window, a user logs in, and runs the file manager, text editor, terminal and Firefox, with the
+Jaguar checklist of `desktop/otorongo/docs/PHASE7.md` passing on that machine.
 
 ### The Sway profile
 
@@ -81,15 +105,14 @@ this repository and installed for a new user. It is a profile, not new programs.
 | Clipboard history | `wl-clipboard`, `cliphist` | present |
 | Games | `gamescope` | 3.13.8 |
 | Seat access | `seatd` | 0.9.3 |
-| Login | `ly` | 1.4.1 |
+| Login | `ly`, **not used** (ruling Q1); the Sway session is started from Otorongo's greeter or a console, to be designed (backlog G12) | 1.4.1 |
 
 The arm64 and riscv64 repositories have not been checked.
 
-**What the approximation does not give.** One configuration that reloads atomically with a timed
+**What the profile does not give** (it no longer approximates Scoria, which is deferred): One configuration that reloads atomically with a timed
 revert; contrast floors; windows redacted from or private to a capture; the lock and privacy
 guarantees as tested requirements; a command palette of every binding; and DESKTOP.md's interaction
-rules as tests. Some of these packages also bring D-Bus and PipeWire, which Scoria's core session
-does without. All of that remains Scoria's.
+rules as tests. Those were Scoria's, which is deferred.
 
 **Exit (proposed):** on a machine installed by §5's installer with the tiling choice, a new user
 logs in to the profile and has a terminal, a browser, the bar, the launcher, notifications, screen lock, a screenshot and
@@ -122,24 +145,27 @@ questions (its §12) are settled in A0's ADR.
 v1.0 ships a guide of commands ([INSTALL.md](INSTALL.md)). Release 2 replaces the typing with an
 installer on a medium that boots the machine to be installed.
 
-The installer is the one the monorepo already has (`https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop`): a graphical interface, a
-root service that checks the plan and carries it out, and its live medium, realigned to this kernel
-and FreeBSD 15.1 ([ADR-0039](adr/0039-installer-from-the-monorepo.md)). It installs either of §3's
-desktops.
+The installer is **built in this repository** ([ADR-0041](adr/0041-otorongo-is-the-desktop.md)),
+not taken from ADE (deprecated; [ADR-0039](adr/0039-installer-from-the-monorepo.md) is withdrawn on
+this point). Its interface is **Otorongo's AppKit** (ruling Q2): a graphical interface, a root service
+that checks the plan and carries it out, and a live medium. It installs any of §3's three choices.
+The design restarts from [INSTALLER.md](INSTALLER.md), keeping the lessons of ADE's installer listed in
+[RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) §7 (the plan as a value, the safety predicate, a test that
+installs and boots what it installed).
 
-- **A live medium** built by the monorepo's recipe from this kernel and loader: amd64 first.
-  The recipe and the installer's boot step are amd64 only today, and aarch64 is not checked.
+- **A live medium** built from this kernel and loader, on **both architectures** (ruling Q3). Read-only
+  root over a memory file system; a development-only `sshd` that is absent by default.
 - **Layouts:** UFS first, then ZFS once M-Z allows, then encrypted (`geom_eli`, not yet written).
 - **The same result as the guide:** FreeBSD's own layout and configuration, so FreeBSD's tools
   manage what it made.
 - **Tested like the guide:** a scripted install onto an empty disk that then boots, as the
   monorepo's harness does on FreeBSD's kernel today.
 
-Moving this tree into the monorepo, making ADE optional, and a test medium that needs no FreeBSD
-partition are scoped in [ONE-REPOSITORY.md](ONE-REPOSITORY.md) (proposed).
+The move to this repository is done (the owner's `MIGRATION-V2.md`; [ADR-0040](adr/0040-one-repository.md) is superseded). A test medium that
+needs no FreeBSD partition is scoped in [ONE-REPOSITORY.md](ONE-REPOSITORY.md) §5.
 
 **Exit (proposed):** each layout installs in QEMU on both architectures and on the X870E's second
-NVMe, and the installed system boots to the chosen desktop's login.
+NVMe (the owner approved no other disk), and the installed system boots to the chosen desktop's login.
 
 ## 6. RV64
 
@@ -278,12 +304,13 @@ not wait for graphics until A4's digital outputs.
 
 The owner, 2026-12-08.
 
-1. **Compositor:** Sway, for the tiling desktop; ADE brings its own (amended 2026-12-14, ADR-0039).
-2. **Installer:** the monorepo's, graphical (§5; amended 2026-12-14, ADR-0039). It was "our own, in
-   text".
-3. **Login:** `ly`, for the Sway desktop; ADE has its own login window.
+1. **Compositor:** Sway for the tiling desktop; Otorongo brings its own (amended 2026-12-18, ADR-0041;
+   2026-12-14, ADR-0039, is withdrawn on ADE).
+2. **Installer:** built in this repository, graphical, with Otorongo's AppKit (§5; amended 2026-12-18,
+   ADR-0041, ruling Q2). It was "our own, in text", then "the monorepo's".
+3. **Login:** Otorongo's login window and greeter (ruling Q1, 2026-12-18). `ly` is not used.
 4. **CPU idle states and a battery driver:** neither is in Release 2.
-5. **Scoria:** a separate scope from Release 2. The Sway desktop stands in for it.
+5. **Scoria:** deferred indefinitely (ADR-0041). The Sway profile serves that user class.
 6. **FreeBSD:** be able to install and upgrade 15.x and 16.0, and gate on whichever is released when
    §5 starts. ([ADR-0004](adr/0004-abi-target.md) holds the ABI at 15.x until 16.0-RELEASE.)
    15.2 is out; moving to it is scoped in [BASELINE-15.2.md](BASELINE-15.2.md).
@@ -301,3 +328,14 @@ Ruled 2026-12-12 ([ADR-0036](adr/0036-release-2-loadable-modules.md)). The GPU d
 
 **Exit (proposed):** neither kernel carries the GPU drivers, ZFS or `pf`; each loads as on FreeBSD;
 and the performance components they touch still pass.
+
+Added 2026-12-18 (the owner; details in [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) §1):
+
+9. **Desktop choices:** Otorongo, Sway, or none. Otorongo ships on amd64 and aarch64, with a Swift
+   runtime that does not depend on `lang/swift6`.
+10. **Exit evidence for the desktop:** metal on both the X870E and the Orange Pi 6 Plus.
+11. **RV64:** may move to Release 2.x. **Windows games:** Release 3 or later.
+12. **M-G.5:** ship patched Mesa and libdrm packages.
+13. **Out of Release 2:** Wi-Fi, Bluetooth, printing, camera and suspend; media engines; the Energy Saver
+    pane. **In:** jails for foreign applications; Disk Utility, System Profiler, small utilities and
+    accessibility in Otorongo.

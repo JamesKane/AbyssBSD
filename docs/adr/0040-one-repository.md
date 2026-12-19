@@ -1,10 +1,11 @@
 # ADR-0040: One repository for the kernel and the desktop
 
-- Status: Proposed. Decisions 1 and 2 as first written are **replaced by the v2 migration plan**
-  (`MIGRATION-V2.md`, decided 2026-12-17; see [Revision](#revision-2026-12-18)). Decisions 3 to 5
-  are unchanged and still proposed, except that decisions 3 and 4 are withdrawn by
-  [ADR-0041](0041-otorongo-is-the-desktop.md) (ADE deprecated, Scoria deferred). Would amend [ADR-0026](0026-desktop-scoria.md) and
-  [ADR-0039](0039-installer-from-the-monorepo.md)
+- Status: **Superseded** (2026-12-18) by [ADR-0041](0041-otorongo-is-the-desktop.md) and the v2
+  migration plan (`MIGRATION-V2.md`, decided 2026-12-17). Decisions 1 and 2 were replaced by the plan
+  (see [Revision](#revision-2026-12-18)); decisions 3 and 4 were withdrawn by ADR-0041; decision 5
+  (test machines need no FreeBSD partition) stands and is carried by
+  [ONE-REPOSITORY.md](../ONE-REPOSITORY.md) §5. The text below is kept as history. It would have
+  amended [ADR-0026](0026-desktop-scoria.md) and [ADR-0039](0039-installer-from-the-monorepo.md)
 - Date: 2026-12-16; revised 2026-12-18
 
 ## Context

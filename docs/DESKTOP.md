@@ -1,5 +1,10 @@
 # Desktop
 
+> **Deferred indefinitely, 2026-12-18.** [ADR-0041](adr/0041-otorongo-is-the-desktop.md): Scoria is
+> not part of Release 2; the desktop is **Otorongo** (`desktop/otorongo/`). This design is kept as
+> history and for the Sway profile's goals. Its kernel needs (§15) that Release 2 still wants are in
+> [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md).
+
 - Status: **Draft**. The design for M-D under [ADR-0026](adr/0026-desktop-scoria.md) (Accepted),
   which supersedes [ADR-0018](adr/0018-desktop-architecture.md)
 - Date: 2026-11-23

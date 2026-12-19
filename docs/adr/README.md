@@ -39,14 +39,14 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0030](0030-kernel-text-dumps.md) | Panics are kept as FreeBSD text dumps on a disk, written by a polled NVMe queue of their own | Accepted |
 | [0031](0031-self-hosting-toolchain-rustup.md) | AbyssBSD builds itself with the pinned toolchain, installed by FreeBSD's `rustup-init` package | Accepted |
 | [0032](0032-v1-scope-and-performance.md) | v1.0's scope, and full performance compliance at its exit | Accepted |
-| [0033](0033-release-2-scope.md) | Release 2: graphics, OpenZFS, a desktop from packages, sound, an installer, and RV64 | Accepted; amended by 0036, 0039 |
+| [0033](0033-release-2-scope.md) | Release 2: graphics, OpenZFS, a desktop from packages, sound, an installer, and RV64 | Accepted; amended by 0036, 0039, 0041 |
 | [0034](0034-v1-closed.md) | v1.0 is closed on `dc057fd`: no physical ARM64 run, and 3 runs a side on the X870E, accepted | Accepted |
 | [0035](0035-sound-engine.md) | Sound: one engine with two faces, FreeBSD 15.1 as recorded, true reported delay, rerouting of `sound(4)` streams only on request | Accepted |
 | [0036](0036-release-2-loadable-modules.md) | Loadable modules in Release 2, for drivers, OpenZFS and `pf` | Accepted |
 | [0037](0037-symbol-linked-modules.md) | Modules are linked against the kernel's symbols | Accepted |
 | [0038](0038-openzfs.md) | OpenZFS: upstream portable C in `zfs.ko`, its operating-system layer written in Rust | Accepted; amended 2026-12-13 |
-| [0039](0039-installer-from-the-monorepo.md) | The installer and desktop are the monorepo's; the tiling choice is a Sway profile, then Scoria | Accepted |
-| [0040](0040-one-repository.md) | One repository for the kernel and the desktop; the FreeBSD forks leave; services shared by both desktops; test machines without FreeBSD | Proposed; revised 2026-12-18, decisions 3 and 4 withdrawn by 0041 |
+| [0039](0039-installer-from-the-monorepo.md) | The installer and desktop are the monorepo's; the tiling choice is a Sway profile, then Scoria | Accepted; withdrawn on ADE by 0041 |
+| [0040](0040-one-repository.md) | One repository for the kernel and the desktop; the FreeBSD forks leave; services shared by both desktops; test machines without FreeBSD | Superseded 2026-12-18 by 0041 and the v2 migration plan |
 | [0041](0041-otorongo-is-the-desktop.md) | Otorongo is the desktop; ADE is deprecated; Scoria is deferred indefinitely | Accepted |
 
 Template:
