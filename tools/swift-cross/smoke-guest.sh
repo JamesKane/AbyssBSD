@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Smoke test of the aarch64 toolchain tar, run in an aarch64 AbyssBSD (or FreeBSD) guest as root. usage:
-#   smoke-guest.sh TAR   (mounts a tmpfs on /opt unless it is mounted already, unpacks, compiles and runs two programs)
+#   smoke-guest.sh TAR [PKG]   (mounts a tmpfs on /opt unless it is mounted already, unpacks, compiles and runs two programs)
 set -e
 tar_=${1:?tar}
 mkdir -p /opt
@@ -30,3 +30,19 @@ S
 swiftc -O -parse-as-library -sdk $T/sdk smoke2.swift -o smoke2
 [ "$(./smoke2)" = '{"n":7,"name":"abyss"} 7 30' ]
 echo "smoke test passed"
+# With a package as the second argument: drop the unpacked tree, install the package with pkg(8) (onto its own tmpfs, so
+# the guest's disk is not needed) and compile and run a program with the installed toolchain.
+pkg_=${2:-}
+if [ -n "$pkg_" ]; then
+	rm -rf "$T"
+	P=/usr/local/swift6-aarch64
+	mkdir -p $P; mount | grep -q " on $P " || mount -t tmpfs -o size=3g tmpfs $P
+	ASSUME_ALWAYS_YES=yes pkg add "$pkg_"
+	[ -x $P/bin/swiftc ]
+	export PATH=$P/bin:$PATH LD_LIBRARY_PATH=$P/sdk/usr/lib/swift/freebsd
+	cd /opt
+	swiftc -O -parse-as-library -sdk $P/sdk smoke2.swift -o smoke3
+	[ "$(./smoke3)" = '{"n":7,"name":"abyss"} 7 30' ]
+	pkg info swift-aarch64 | head -3
+	echo "package smoke test passed"
+fi

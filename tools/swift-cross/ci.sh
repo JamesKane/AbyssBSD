@@ -26,8 +26,10 @@ elif [ "$(cat "$B/stamps/.inputs")" != "$inputs" ]; then
 fi
 sh "$here/build-all.sh"
 tar_=$B/swift-aarch64-freebsd15.2.tar
+sh "$here/make-pkg.sh" "$B/pkgout"
+pkg_=$B/pkgout/swift-aarch64-6.4.4.pkg
 if [ "${SWIFT_CI_SMOKE:-1}" = 1 ]; then
-	sh "$here/smoke-qemu.sh" "$tar_"
+	sh "$here/smoke-qemu.sh" "$tar_" "$pkg_"
 else
 	echo "ci: guest smoke test skipped (SWIFT_CI_SMOKE=0): the tar is built but not proven, so it is not kept"
 	exit 0
@@ -38,6 +40,10 @@ mkdir -p "$dir"
 rev=$(git -C "$here" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 cp "$tar_" "$dir/swift-aarch64-freebsd15.2-$rev.tar"
 ( cd "$dir" && sha256 "swift-aarch64-freebsd15.2-$rev.tar" > "swift-aarch64-freebsd15.2-$rev.tar.sha256" )
-ls -t "$dir"/*.tar 2>/dev/null | tail -n +4 | while read -r old; do rm -f "$old" "$old.sha256"; done
-cat "$dir/swift-aarch64-freebsd15.2-$rev.tar.sha256"
+cp "$pkg_" "$dir/swift-aarch64-6.4.4-$rev.pkg"
+( cd "$dir" && sha256 "swift-aarch64-6.4.4-$rev.pkg" > "swift-aarch64-6.4.4-$rev.pkg.sha256" )
+for ext in tar pkg; do
+	ls -t "$dir"/*.$ext 2>/dev/null | tail -n +4 | while read -r old; do rm -f "$old" "$old.sha256"; done
+done
+cat "$dir"/*-$rev.*.sha256
 echo "ci: swift toolchain PASS ($rev)"

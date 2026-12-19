@@ -724,8 +724,8 @@ required):
    desktop, which has its own CI) is skipped, and `cargo xtask --remote` does not copy `desktop/`.
    A second kind of tag, `swift/<name>` (`git tag -a swift/2026-12-19 -m "..." && git push build swift/2026-12-19`),
    builds the aarch64 Swift toolchain instead and proves it: `tools/swift-cross/ci.sh` runs `build-all.sh`, boots an
-   aarch64 AbyssBSD guest in QEMU on the server and runs `smoke-guest.sh` on the tar in it, then keeps the tar and its
-   checksum in `~/abyss/ci/swift/artifacts` (the three latest). It takes the same lock as the exit jobs, so it waits for a
+   aarch64 AbyssBSD guest in QEMU on the server and runs `smoke-guest.sh` on the tar in it, then keeps the tar, a pkg(8) package of it and their
+   checksums in `~/abyss/ci/swift/artifacts` (the three latest). It takes the same lock as the exit jobs, so it waits for a
    running one and holds the next back; the first run takes hours, later ones resume (and start over when a pin, a patch
    or a build script changed). Its log ends in `PASS` or `FAIL` like the others. See `docs/SWIFT-AARCH64.md`.
 2. A nightly `cron` job runs `cargo xtask test --tier full` plus fuzzing for a fixed time budget,
