@@ -1,6 +1,6 @@
 # Release 2 backlog
 
-- Status: **Draft for the owner's review** (2026-12-18); Q1 to Q8 ruled the same day ([§1.1](#11-ruled-by-the-owner-2026-12-18)). Rulings go in
+- Status: **Rulings recorded** (2026-12-18): Q1 to Q30 all answered ([§1](#1-decisions)); the order and sizes are still proposals. Rulings go in
   [§1](#1-decisions-the-owner-has-to-make) first, then in [RELEASE2.md](RELEASE2.md) and the ADRs.
 - Built from three harvests made on the day v2 became the go-forward tree:
   1. **Kernel ancestor** (AbyssBSD-Rust): `docs/` of v2 (RELEASE2, ROADMAP, ZFS-Z2..Z5, MODULES, AUDIO, GRAPHICS,
@@ -50,37 +50,48 @@ Grouped by what each one unblocks. Where a harvest recommended an answer it is g
 New work from these rulings: **D2a** (swift6 for aarch64: toolchain build from ports or source, a package, and CI for it), **D8a** (runtime
 package for both architectures), **G16** (patched Mesa and libdrm ports: carry, test and document each patch).
 
-### 1.2 Scope: in Release 2, after it, or never
+### 1.2 Ruled by the owner: scope (2026-12-18)
 
-| # | Question | Source |
+| # | Ruling | Consequence |
 |---|---|---|
-| Q9 | Spotlight, Fast User Switching, printing, PDF in Otorongo: after 1.0 as now? | OT ROADMAP:72-80 |
-| Q10 | Wi-Fi, Bluetooth, printing (CUPS), camera, S3 suspend/resume on one desktop board: after Release 2 or never? Suspend and Wi-Fi are already "after R2" in RELEASE2 §10; the desktop's Sleep item and Network pane depend on them | ADE BL §6; R2 §10 |
-| Q11 | Energy Saver pane without CPU idle states or a battery driver (both ruled out of Release 2): ship a reduced pane, or none? | ADE P14.8; R2 §13.4 |
-| Q12 | Which Jaguar bundle apps ship: Disk Utility, System Profiler, Grab, Console, Network Utility, Key Caps, Stickies, archive opener. And Accessibility scope (Universal Access pane, screen reader, reduced motion) | ADE PRODUCT §4.6 |
-| Q13 | Qt without KDE's integration on Wayland: build the per-process window mapping in the WindowServer (otherwise such Qt apps have no menu bar)? | OT phase4-s7-qt.md |
-| Q14 | Media engines (Radxa Iris, CIX VPU, FastRPC/QNN NPU): in or out of Release 2? Decides the ffmpeg V4L2 and Mesa freedreno ports | ADE ports/; boards docs |
-| Q15 | Windows games: Wine as a stopgap, or only the NT personality of WINDOWS-GAMES.md? *Either way, the Wayland pieces in D6 belong in Otorongo.* | ADE PHASE19 vs WINDOWS-GAMES.md |
-| Q16 | Confine ordinary foreign apps in jails (the one part of ADE's agents/jail product that outlives it)? Otorongo VISION says it borrows none of it | ADE PRODUCT §5.4 |
-| Q17 | Software groups for the installer (mail, viewers, media, ...): carry the mechanism, re-pick the apps, and keep the 1.5 GB target and 3.0 GB hard limit? | ADE PHASE21 §5 |
+| Q9 | Spotlight, Fast User Switching, printing, PDF: **all after 1.0** | Stay in §6.6 |
+| Q10 | Wi-Fi, Bluetooth, printing, camera, S3 suspend: **none in Release 2** | The Network pane has no join flow; Sleep is absent from the desktop; ADE's S3 findings stay as notes |
+| Q11 | Energy Saver: **omit the pane** | Drop ADE P14.8 from the carry list; return when idle states and a battery driver exist |
+| Q12 | **Disk Utility, System Profiler, Console, Network Utility, Key Caps, Stickies, Grab, and Accessibility (Universal Access pane)** ship with Otorongo 1.0 | New items D42 to D44 |
+| Q13 | Qt window-to-process mapping: **later** | Qt apps have no menu bar in R2 (document it); stays in §6.6 |
+| Q14 | Media engines (Iris, CIX VPU, FastRPC and QNN): **all after Release 2** | No V4L2 codec layer; the ffmpeg V4L2 and Mesa freedreno ports are not carried; M1's media items move out |
+| Q15 | Windows games (Wine and the NT personality): **Release 3 or beyond** | No Wine or games work in Release 2. D25's Wayland protocols stay in on their own merits (tearing control, shortcuts inhibit, icons, security context) |
+| Q16 | **Confine ordinary foreign apps in jails: yes, in Release 2** | New item D45; reopens part of ADE's jail design (launcher, per-app grants), without the agent product |
+| Q17 | Installer software groups: **mechanism now, apps later**; keep the 1.5 GB target and 3.0 GB hard limit | I13 is the mechanism only (groups as data, offline, complete defaults) |
 
-### 1.3 Release engineering and machines
+### 1.3 Ruled by the owner: release engineering and machines (2026-12-18)
 
-| # | Question | Source |
+| # | Ruling | Consequence |
 |---|---|---|
-| Q18 | **Package signing**: who holds the offline key and its backup; where the repository is hosted. Entering this is the point where people start to depend on the project | ADE P17 §6; R2 §8 |
-| Q19 | **Firmware**: how v2 packages and licenses the linux-firmware blobs for native `amdgpu` and Intel (plain files with licence files, not FreeBSD kernel module Makefiles). The Radxa Iris firmware has no stated redistribution terms: leave it out unless ruled | ADE firmware/; ONE-REPOSITORY §6.1 |
-| Q20 | **Go for a real install** on the Dell (and the X870E second NVMe): T2 passes in QEMU, has not run on a disk | mem:usb-stick-t1-t2 |
-| Q21 | **Mac Pro**: hand over the machine and a 32 GB stick to resume; MP0 capture comes from the fork project | mem:macpro-bringup-worktree |
-| Q22 | **Z690-A is also the build server**: running AbyssBSD there stops CI. Accept for M-G.6 and sound A4? | R2 §12 |
-| Q23 | **Orange Pi**: when does the board come back for M-G.4/5, sound A6, dumps, and the perf reruns? | mem:opi6p-lent-ask-first |
-| Q24 | **Private findings in stock FreeBSD** (set-id environment leak via `kern.proc.env` in 15.2; a stock 15.1 `fuzz` panic): report them? Drafts are in `~/.cache/b2/private` and stay out of the repository | mem:baseline-15-2 |
-| Q25 | **Radxa Dragon Q8B**: still "best effort"? Is the FreeBSD upstream series (UART, GENI, tcx, tsens, EPSS, powerd, ...) still to be submitted, and does anything of the Q8B work exist only on the Mac? Back it up first | ADE UPSTREAMING, MIGRATION |
-| Q26 | **ZFS gate**: `fs.zfs` geometric mean 1.017 against a 1.02 gate, a thin margin. Accept? | mem:zfs-z5-handoff |
-| Q27 | **Housekeeping the user does**: push `main` and tags (pushing an `exit/*` tag runs the full CI); delete the GitHub forks and the rehearsal copies (`~/.cache/v2-rehearsal`, `~/Projects/OS/v2-migration`); archive the old repositories. The token lacks `delete_repo` | mem:v2-migration |
-| Q28 | **ADR-0040** is still "Proposed". Close it as superseded by ADR-0041 and MIGRATION-V2, or amend | docs/adr |
-| Q29 | Per-application volume: is it in sound stage scope (route: per-channel volume on the device, or `virtual_oss`)? | ADE BL §4 |
-| Q30 | Run ADE's list of 17 Rust-port bugs (CRLF, `hasPrefix` by Character, JSON numbers, Unicode in ini keys, ...) against the modules Otorongo imported from it? | ADE BL §5 |
+| Q18 | Package signing: **the owner holds the offline key; GitHub Releases hosts the repository** | P5 is unblocked: `signing_command` with an offline RSA key; the owner chooses the key backup |
+| Q19 | Firmware: **plain-file package with licence files; the Radxa Iris firmware is left out** | I12 as written; loader-loaded blobs, no FreeBSD module Makefiles |
+| Q20 | Real installs: **the X870E second NVMe (by serial) only.** The Dell is **not** approved | I15 narrows to the X870E; M3's real install waits for a later go |
+| Q21 | Mac Pro: **parked until after the desktop and installer** | M2 and G10 move behind §14 steps 2 and 3 |
+| Q22 | Z690-A as the build server: **accepted, in scheduled windows** | M6, G6 and A2 run in agreed windows; CI pauses then |
+| Q23 | Orange Pi: **ask per session** | Every board item (G3, G5, A1, M4, D5) asks first |
+| Q24 | Private stock-FreeBSD findings: **the owner reports them**; drafts stay in `~/.cache/b2/private` | Nothing for the backlog |
+| Q25 | Radxa Dragon Q8B: **best effort; the upstream series is not submitted now**; check the archive for Q8B work that exists only on the Mac | New item M8 |
+| Q26 | ZFS gate at 1.017 against 1.02: **accepted; the phase-end run decides** | Z1 stays a diagnostic, not a blocker |
+| Q27 | Pushing, tags, deleting forks and rehearsal copies, archiving: **the owner does it later**. I commit only | Never push |
+| Q28 | ADR-0040: **mark superseded** by ADR-0041 and MIGRATION-V2 | New item H10 |
+| Q29 | Per-application volume: **yes, via per-channel volume on the sound engine** | A8 is in scope; the Sound pane keeps the Jaguar layout (one output volume) |
+| Q30 | ADE's 17 Rust-port bugs against Otorongo's imported modules: **yes, as a small audit** | D40 is in scope |
+
+New items from these rulings:
+
+| # | Item | Size |
+|---|---|---|
+| D42 | Otorongo apps: Disk Utility (uses the installer's disk model and ZFS), System Profiler (shows the probe reports, I9) | M each |
+| D43 | Otorongo apps: Console, Network Utility (a tab of the Network pane), Key Caps, Stickies, Grab; an archive opener in the file manager over `bsdtar` | S each |
+| D44 | Accessibility: a Universal Access pane, a keyboard-only audit, reduced motion; ADE's contrast-refusal rule for themes. A screen reader is not ruled in | L |
+| D45 | Jail confinement of foreign apps: a launcher that runs a `pkg`-installed app in a jail, per-app grants, the portal and bridge reachable from inside. Design from ADE PRODUCT §5.4 without the agent product; needs an ADR | L |
+| M8 | Check the archive for Q8B branches that exist only on the Mac (`q8b-upstream`, `radxa-dragon-q8b-dt`, uncommitted `linux/delay.h` and `iopoll.h`); back them up now | S |
+| H10 | Mark ADR-0040 and ONE-REPOSITORY §1 superseded | S |
 
 ## 2. Housekeeping first (documents and branches)
 
@@ -361,7 +372,7 @@ Dropped on purpose; recorded so nobody re-harvests them.
 
 ## 14. A suggested order (a proposal, not a ruling)
 
-1. **Rulings and housekeeping**: Q1 to Q8, then H1 to H5. Nothing else is blocked on code.
+1. **Rulings and housekeeping**: Q1 to Q30 are ruled (§1); do H1 to H5 and H10. Nothing else is blocked on code.
 2. **Desktop on our kernel**, because it is the largest unknown: D1, D3 (with G12 on the X870E), D6, then D4 and D5. This tells whether the desktop and installer fit in Release 2.
 3. **Installer** once Q1 to Q3 are answered: I1 to I9 in QEMU on both architectures, then I15 on hardware (Q20).
 4. **ZFS closeout** (Z1 to Z4), then GELI (N4) and the encrypted layout, then updates (I10).
