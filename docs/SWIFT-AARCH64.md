@@ -11,7 +11,7 @@ self-hosting (the compiler running on aarch64) follows later.
 | M1: aarch64 runtime SDK (stdlib, concurrency, regex, observation, synchronization, dispatch) | **Done 2026-12-19.** A cross-compiled program (actors, task group, regex literal, `Synchronization`) runs on aarch64 AbyssBSD under QEMU |
 | M2: Foundation (with FoundationEssentials, Internationalization, Networking, XML, ICU), Dispatch overlay, XCTest, swift-testing for aarch64 | **Done 2026-12-19.** On aarch64 AbyssBSD in QEMU an XCTest run (JSON with ISO dates, German date formatting through ICU, XML parsing, file I/O: 4 cases) and a swift-testing run (3 tests, one parameterised) pass |
 | M3: the compiler itself for aarch64, run in the guest | **Done 2026-12-19.** `swiftc` 6.4.4 (cross-built `swift-frontend`, `swift-driver`, clang 21, lld) runs on aarch64 AbyssBSD in QEMU and compiles and runs a hello program (1 s), and a Foundation, `Codable`, task-group program with `-O` (14 s under emulation) |
-| M4: Otorongo packages built and tested in an aarch64 guest | **Built: all 12 packages (2026-12-19). Tests: 8 pass completely; 4 have failures that look like emulation timing (below)** |
+| M4: Otorongo packages built and tested in an aarch64 guest | **Built: all 13 packages (2026-12-19; the 13th, `otorongo-samples`, was built and run with the toolchain from the from-empty build). Tests: 8 pass completely; 4 have failures that look like emulation timing (below)** |
 | M5: repeatable CI recipe and package | **Done 2026-12-19.** `build-all.sh` ran from an empty `~/swift-build` to a toolchain tar that passes the guest smoke test (below) |
 
 ## Repeatable build (M5)
@@ -139,6 +139,7 @@ guest under QEMU **without hardware acceleration** (an x86_64 host runs the aarc
 | services | none | 278 pass |
 | appkit | none | 621 of 623 pass; a 900 ms layout budget and a 20 ms run-loop timer check |
 | apps | none | 222 pass |
+| samples | none (all swift-testing) | 20 tests in 4 suites pass |
 | shell | none | 295 of 296 pass; a helper thread must answer within 0.5 s |
 | integration | none | 54 pass |
 | devtools | none | 60 pass |
@@ -162,7 +163,7 @@ image's root has 512 MiB spare), and `LD_LIBRARY_PATH`.
 - The sysroot's `base.txz` checksum was not compared to a published file; pin it when the CI recipe is written.
 - The classic install tree holds only the first architecture's libraries in the unsuffixed directory; a packaging
   step must take the aarch64 ones from the build tree (see `assemble-sdk.sh`).
-- `otorongo-samples` is not built yet (it depends on `samples/otorongo-actions`).
+- `otorongo-samples` builds and its tests pass; the four sample apps themselves (CurrencyConverter, Tally, Scribble, TextTools) were not launched on aarch64 (needs a window server session in the guest). Off macOS the package does not use `samples/otorongo-actions`.
 - The deprecated native build system is used because swift-build could not find swift-syntax's modules while building the
   host macros (`no such module SwiftCompilerPlugin`); that deserves a SwiftPM bug report.
 - 6.4.4 has no official FreeBSD toolchain; the port is 6.4.3. We build 6.4.4 sources with a 6.4.0 host compiler.

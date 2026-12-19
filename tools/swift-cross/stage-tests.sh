@@ -9,7 +9,7 @@ cd $B
 PK=$B/pkgprefix/usr/local/lib; SW=$SDK/usr/lib/swift/freebsd/aarch64; SYS=$SDK/usr/lib
 needed() { readelf -d "$1" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'; }
 rm -rf otopk/stage libs-need pk2; mkdir -p otopk/stage libs-need pk2/opt
-for p in platform ipc coregraphics text appearance services appkit apps shell integration devtools windowserver; do
+for p in ${PKGS:-platform ipc coregraphics text appearance services appkit apps shell integration devtools windowserver samples}; do
   d=otopk/nn-$p/aarch64-unknown-freebsd/debug; mkdir -p otopk/stage/$p
   (cd $d && for f in *; do case $f in *.build|*.product|*.derived|ModuleCache|Modules|index|description.json|*.txt|*.swiftmodule|*.swiftdoc|*.json|*.o) ;; *) cp -R $f $B/otopk/stage/$p/ ;; esac; done)
 done

@@ -7,7 +7,7 @@ export LD_LIBRARY_PATH=/opt/otorongo-libs
 export FONTCONFIG_FILE=/opt/fc/fonts/fonts.conf
 export XKB_CONFIG_ROOT=/opt/xkbd/xkb
 export TMPDIR=/opt/tmp; mkdir -p $TMPDIR
-for p in ${PKGS:-platform ipc coregraphics text appearance services appkit apps shell integration devtools windowserver}; do
+for p in ${PKGS:-platform ipc coregraphics text appearance services appkit apps shell integration devtools windowserver samples}; do
   cd /opt/otorongo/$p || continue
   t=$(ls *.xctest 2>/dev/null | head -1)
   [ -z "$t" ] && { echo "$p: no test bundle"; continue; }
