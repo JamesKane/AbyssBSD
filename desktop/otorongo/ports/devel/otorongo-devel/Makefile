@@ -23,7 +23,9 @@ _OTO_KITLIBS=	${LOCALBASE}/lib/libcairo.so:graphics/cairo \
 		${LOCALBASE}/lib/libwayland-client.so:graphics/wayland \
 		${LOCALBASE}/lib/libxkbcommon.so:x11/libxkbcommon
 BUILD_DEPENDS+=	${_OTO_KITLIBS}
-RUN_DEPENDS=	${SWIFT_ROOT}/lib/swift/freebsd/libswiftCore.so:lang/swift6 \
+# The compiler is the client's choice (lang/swift6, or swift-aarch64 on arm64): this package ships interfaces and
+# otorongo-bundle, whose run-time needs are the runtime package; the toolchain is a build-time dependency only (Q4).
+RUN_DEPENDS=	swift-runtime>=6.4:lang/swift-runtime \
 		${_OTO_KITLIBS} \
 		otorongo>=${PORTVERSION}:x11/otorongo
 

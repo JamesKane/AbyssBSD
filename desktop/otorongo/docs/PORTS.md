@@ -41,7 +41,7 @@ The programs link the Swift runtime and Foundation dynamically. `x11/otorongo` r
 (the 85 MB subset of the toolchain's shared libraries, in `/usr/local/lib/swift-runtime`, registered with `ldconfig` so the
 toolchain's `RUNPATH` does not matter; port in `ports/lang/swift-runtime`; the package for amd64 and aarch64 is made by
 `tools/swift-cross/make-runtime-pkg.sh`, see `docs/SWIFT-AARCH64.md`, D8a). `lang/swift6` is a build dependency only.
-`devel/otorongo-devel` still run-depends on `lang/swift6`: it is the SDK for compiling clients. The kits are linked into each
+`devel/otorongo-devel` run-depends on `swift-runtime` as well; a client brings its own compiler. The kits are linked into each
 program statically.
 
 ### The SDK, and what it lacks

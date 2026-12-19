@@ -97,8 +97,9 @@ and failed with "Shared object libFoundation.so not found" once that library was
 runs the guest test with the aarch64 one and keeps all of them with their `.sha256` (three latest of each kind). The
 Otorongo overlay's `x11/otorongo` now run-depends on `swift-runtime` (`lang/swift-runtime`, a port in
 `desktop/otorongo/ports/lang/swift-runtime` that copies the libraries from the toolchain), not on `lang/swift6`;
-`devel/otorongo-devel` keeps `lang/swift6` because it is the SDK for compiling clients. Not done: the port itself was not
-run through poudriere, and the Otorongo kits (CoreGraphics, AppKit, ...) are still linked into each program statically
+`devel/otorongo-devel` run-depends on `swift-runtime` too: the compiler a client uses is the client's choice. The port was
+staged, checked (`check-plist`, `stage-qa`) and packaged with `make package` against a ports checkout on the build server (not
+in a poudriere jail), and a program ran against its stripped libraries. Not done: the Otorongo kits (CoreGraphics, AppKit, ...) are still linked into each program statically
 (spike G allows that as a first cut); shared kits are a size item, not a dependency on the toolchain.
 
 Publishing the tar and the package outside the build server (a package repository with `pkg repo`, a release page, signing) is not done: it needs a place to host them and a signing key, which are the owner's to choose.

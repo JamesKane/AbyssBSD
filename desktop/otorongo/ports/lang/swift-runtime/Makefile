@@ -15,18 +15,7 @@ LICENSE=	APACHE20
 LICENSE_FILE=	${.CURDIR}/files/LICENSE
 
 ONLY_FOR_ARCHS=	amd64 aarch64
-# The toolchain is a build-time dependency only: its libraries are copied, the compiler is not. amd64: lang/swift6.
-# aarch64: the swift-aarch64 package (tools/swift-cross), which keeps its libraries in sdk/usr/lib/swift/freebsd.
-.if ${ARCH} == amd64
-SWIFT_LIBS=	${LOCALBASE}/swift6/usr/local/lib/swift/freebsd
-BUILD_DEPENDS=	${SWIFT_LIBS}/libswiftCore.so:lang/swift6
-.else
-SWIFT_LIBS=	${LOCALBASE}/swift6-aarch64/sdk/usr/lib/swift/freebsd
-BUILD_DEPENDS=	${SWIFT_LIBS}/libswiftCore.so:lang/swift-aarch64
-.endif
-
 NO_BUILD=	yes
-NO_ARCH=	no
 USE_LDCONFIG=	${PREFIX}/lib/swift-runtime
 _LIBS=		swiftCore swift_Concurrency swift_StringProcessing swift_RegexParser swiftSynchronization swiftObservation \
 		swiftGlibc swiftSwiftOnoneSupport swiftRegexBuilder swiftDistributed swift_Builtin_float swift_Volatile \
@@ -39,4 +28,16 @@ do-install:
 	@${ECHO_CMD} lib/swift-runtime/lib${l}.so >>${TMPPLIST}
 .endfor
 
-.include <bsd.port.mk>
+.include <bsd.port.pre.mk>
+
+# The toolchain is a build-time dependency only: its libraries are copied, the compiler is not. amd64: lang/swift6.
+# aarch64: the swift-aarch64 package (tools/swift-cross), which keeps its libraries in sdk/usr/lib/swift/freebsd.
+.if ${ARCH} == amd64
+SWIFT_LIBS=	${LOCALBASE}/swift6/usr/local/lib/swift/freebsd
+BUILD_DEPENDS=	${SWIFT_LIBS}/libswiftCore.so:lang/swift6
+.else
+SWIFT_LIBS=	${LOCALBASE}/swift6-aarch64/sdk/usr/lib/swift/freebsd
+BUILD_DEPENDS=	${SWIFT_LIBS}/libswiftCore.so:lang/swift-aarch64
+.endif
+
+.include <bsd.port.post.mk>
