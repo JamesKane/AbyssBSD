@@ -11,7 +11,7 @@ self-hosting (the compiler running on aarch64) follows later.
 | M1: aarch64 runtime SDK (stdlib, concurrency, regex, observation, synchronization, dispatch) | **Done 2026-12-19.** A cross-compiled program (actors, task group, regex literal, `Synchronization`) runs on aarch64 AbyssBSD under QEMU |
 | M2: Foundation (with FoundationEssentials, Internationalization, Networking, XML, ICU), Dispatch overlay, XCTest, swift-testing for aarch64 | **Done 2026-12-19.** On aarch64 AbyssBSD in QEMU an XCTest run (JSON with ISO dates, German date formatting through ICU, XML parsing, file I/O: 4 cases) and a swift-testing run (3 tests, one parameterised) pass |
 | M3: the compiler itself for aarch64 (needs a `freebsd-aarch64` host patch in `build-script-impl`), run in the guest | Open |
-| M4: Otorongo packages built and tested in an aarch64 guest | Open |
+| M4: Otorongo packages built and tested in an aarch64 guest | **Started 2026-12-19:** `otorongo-platform` (no dependencies) cross-built with SwiftPM; in the aarch64 guest 25 XCTest cases and 44 swift-testing tests pass. The other nine packages are open |
 | M5: repeatable CI recipe and package | Open |
 
 ## Recipe (M1), on the build server (FreeBSD 15.2 amd64)
@@ -49,6 +49,15 @@ The macro plug-ins (`libFoundationMacros.so`, `libTestingMacros.so`) are the hos
 host compiler, so they are not cross-built. Compile test programs with `-plugin-path` set to that directory.
 swift-testing's entry point from a plain executable is `Testing.__swiftPMEntryPoint()`. Ship every `.so` of
 `sdk-aarch64/usr/lib/swift/freebsd/aarch64` plus `libxml2` and `libcurl`; the guest's base supplies OpenSSL and zlib.
+
+## Recipe (a package)
+
+`build-package.sh PACKAGE_DIR SCRATCH --build-tests` runs SwiftPM's native build system with `--triple`, `--sdk`,
+the SDK's resource directory, the host macro plug-ins and `--sysroot` for both compiler and linker (without the
+linker flag the link takes the host's `crt1.o`). SwiftPM's default build system refuses an SDK directory
+("unable to resolve run destination SDK"); registering a Swift SDK bundle would avoid the deprecated native one.
+Run the test bundle in the guest with `LD_LIBRARY_PATH=/opt/swift-aarch64/lib`; the runner takes `--testing-library
+xctest` (default) or `swift-testing`, so run both.
 
 ## Open points
 
