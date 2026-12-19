@@ -59,6 +59,7 @@ private struct Bundle {
     func remove() { try? FileManager.default.removeItem(atPath: folder) }
 }
 
+extension Sessions {
 @Suite struct WorkspaceTests {
     @Test(.enabled(if: Binaries.missing == nil && Binaries.lsd != nil))
     func oneProgramOpensAnotherHearsItComeAndQuitsIt() throws {
@@ -124,4 +125,5 @@ private struct Bundle {
         #expect((try? String(contentsOfFile: log, encoding: .utf8)) == "open \(first)\nopen \(second)\n",
                 "\((try? String(contentsOfFile: log, encoding: .utf8)) ?? "no log")")
     }
+}
 }

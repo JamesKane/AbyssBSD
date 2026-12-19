@@ -13,6 +13,7 @@ import Foundation
 import Glibc
 #endif
 
+extension Sessions {
 @Suite(.serialized) struct SampleTests {
     let ox = Session.windowOrigin.x, oy = Session.windowOrigin.y
     /// The rate field's centre: the window's content is 380 × 190 under a
@@ -126,4 +127,5 @@ import Glibc
         _ = try? MenuClient.activate(address, verb: "terminate:")
         #expect(Session.wait(0.8) { s.appExited }, "the app is still running")
     }
+}
 }

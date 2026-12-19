@@ -71,6 +71,7 @@ import Testing
     }
 }
 
+extension Wlroots {
 @Suite(.serialized) struct ConductorTests {
     private func serve(_ c: inout Conductor<SyntheticOutput, SyntheticScene>, forNs ns: UInt64) -> [FlightRecorder] {
         let warm = c.outputs.map { _ in FlightRecorder(capacity: 256) }
@@ -100,4 +101,5 @@ import Testing
         #expect((frames.max() ?? 0) - (frames.min() ?? 0) <= 3, "frames per output: \(frames)")
         for f in frames { #expect((32...42).contains(f), "frames per output in 150 ms: \(frames)") }
     }
+}
 }

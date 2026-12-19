@@ -9,6 +9,7 @@
 import Testing
 import Foundation
 
+extension Sessions {
 @Suite(.serialized) struct LiveMenuBarTests {
     /// The bar, with Currency Converter in front and its menus on the bar.
     private func session() throws -> (Session, app: Process)? {
@@ -182,4 +183,5 @@ import Foundation
         #expect(s.said("menubar: chose Hide CurrencyConverter"), "\(s.appLines)")
         #expect(s.said("menubar: titles Finder"), "\(s.appLines)")
     }
+}
 }

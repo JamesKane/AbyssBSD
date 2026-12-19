@@ -8,6 +8,7 @@
 import Testing
 import Foundation
 
+extension Sessions {
 @Suite(.serialized) struct WindowTests {
     let ox = Session.windowOrigin.x, oy = Session.windowOrigin.y
 
@@ -244,6 +245,7 @@ import Foundation
         _ = s.line("key y")
         #expect(s.appLines.filter { $0.hasPrefix("key ") } == ["key x", "key y"], "app said: \(s.appLines)")
     }
+}
 }
 
 /// Two threads' results, one slot each.

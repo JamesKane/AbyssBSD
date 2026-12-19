@@ -227,6 +227,7 @@ private struct World {
 
 private let windowServer = Binaries.windowServer
 
+extension Sessions {
 @Suite struct PasteboardServerTests {
     private func short() -> TransferLimits {
         var l = TransferLimits()
@@ -379,6 +380,7 @@ private let windowServer = Binaries.windowServer
         #expect(world.turn(until: { (try? world.types(app)) == [text] }))
         #expect(try world.read(app, text) == "B")
     }
+}
 }
 
 extension Application {

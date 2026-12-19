@@ -184,12 +184,17 @@ next to the executable and then at the build-time scratch path (`~/swift-build/o
 That path has to exist on the machine that runs the tests: link it to the staged test directory. (`OTO_IT_STDERR=<file>`
 now sends every helper process's standard error there instead of to `/dev/null`; that is how this was found.)
 
-Whole-package runs are not stable yet: with the tests of a package running in parallel on 12 cores, `integration`
-(54 tests) and `windowserver` (271) each passed once and failed once in two runs, with 4 issues each time: the mixed
-refresh rates test counts frames in a window (`DisplaysTests`), a menu-popup and a keyboard-focus wait (`spin`), the
-close-light hover test (`WindowTests:133`), and "the app's window was never focused". They are frame-rate and focus waits
-under load from many debug-build compositors at once, a different set each time. Fix by serialising the suites that start
-a compositor (as D6 did for wlroots) or raising their bounds; not done.
+Whole-package runs were not stable at first: with a package's suites running in parallel on 12 cores, `integration`
+(54 tests) and `windowserver` (271) each failed about half the runs, with four issues, a different set each time. Two
+causes, both in the tests:
+
+- `integration`: nine suites each start their own window server and applications, and their frame and focus waits
+  missed their bounds when all ran at once. The suites now sit in one serialized `Sessions` suite (as the wlroots suites
+  of `windowserver` sit in `Wlroots`): 4 of 4 whole runs pass, in 85 s instead of 30 s.
+- `windowserver`: the harness serves frames at 1 kHz, and `spin` gave up after 120 frames, that is 120 ms, so a layer-shell
+  popup or a keyboard-focus change that needs a few more milliseconds was missed on a fast core (`LayerPopupTests` failed
+  by itself about half the runs). The default is now 1200 frames, and the real-time `ConductorTests` joined `Wlroots`:
+  4 of 4 whole runs pass (271 tests, 28 s), and `LayerPopupTests` 6 of 6 alone.
 
 The board also showed that FreeBSD's `timeout(1)` waits for every descendant: a test run that dies leaves its helper
 daemons (`lsd`, `notifyd`, the sample apps), and `timeout` then never returns. `run-tests-guest.sh` is fine in the

@@ -96,9 +96,10 @@ final class Harness {
         tc_disconnect(c)
     }
 
-    /// Run client and server in turn until `done`, or `frames` frames.
+    /// Run client and server in turn until `done`, or `frames` frames (the default is generous: a wait for something that
+    /// never comes costs time, but one that comes late on a loaded or fast machine must not be missed).
     @discardableResult
-    func spin(frames: Int = 120, until done: () -> Bool = { false }) -> Bool {
+    func spin(frames: Int = 1200, until done: () -> Bool = { false }) -> Bool {
         for _ in 0..<frames {
             for c in clients { _ = tc_pump(c) }
             server.frame()

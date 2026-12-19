@@ -5,6 +5,7 @@
 
 import Testing
 
+extension Sessions {
 @Suite struct NotificationTests {
     @Test(.enabled(if: Binaries.missing == nil && Binaries.notifyd != nil))
     func oneProgramHearsWhatAnotherPosts() throws {
@@ -16,4 +17,5 @@ import Testing
         // And nothing else: it wasn't the app's own posting.
         #expect(session.appLines.filter { $0.hasPrefix("heard") }.count == 1)
     }
+}
 }

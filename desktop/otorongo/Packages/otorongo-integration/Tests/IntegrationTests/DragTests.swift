@@ -4,6 +4,7 @@
 
 import Testing
 
+extension Sessions {
 @Suite(.serialized) struct DragTests {
     /// The content's top-left, and the drag box's and the drop box's middles.
     private let ox = Session.windowOrigin.x, oy = Session.windowOrigin.y + 23
@@ -122,4 +123,5 @@ import Testing
         try drag(s, from: from, to: to)
         #expect(s.said("drag ended 1"), "\(s.appLines)")
     }
+}
 }

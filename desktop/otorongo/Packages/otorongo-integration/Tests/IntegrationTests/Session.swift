@@ -9,6 +9,14 @@ import Foundation
 import Glibc
 #endif
 
+import Testing
+
+/// One session at a time: each test here starts its own window server and applications, and their frame-rate and
+/// focus waits miss their bounds when nine suites do that at once (a debug build on 12 cores: about half the runs
+/// failed four tests). The suites sit in this one; swift-testing runs a serialized suite's tests, nested suites
+/// included, one after the other.
+@Suite(.serialized) enum Sessions {}
+
 enum Binaries {
     static let packages = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

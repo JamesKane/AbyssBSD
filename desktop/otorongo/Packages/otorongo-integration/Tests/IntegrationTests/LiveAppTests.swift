@@ -11,6 +11,7 @@ import Foundation
 import Testing
 @_spi(Otorongo) import CoreGraphics
 
+extension Sessions {
 @Suite struct LiveAppTests {
     static let livescene = Binaries.find("otorongo-windowserver", "oto-livescene")
     static let refcheckApp = Binaries.find("otorongo-integration", "RefCheckApp")
@@ -77,4 +78,5 @@ import Testing
         #expect(min(px(260, 140).r, px(260, 141).r, px(260, 142).r, px(260, 143).r) < 250, "the sheet's body")
         #expect(px(260, 200) == (255, 255, 255), "parent below the sheet \(px(260, 200))")
     }
+}
 }

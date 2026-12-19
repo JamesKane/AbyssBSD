@@ -5,6 +5,7 @@
 
 import Testing
 
+extension Sessions {
 @Suite(.serialized) struct LayerTests {
     private func strip() throws -> Session? {
         if let why = Binaries.missing {
@@ -111,4 +112,5 @@ import Testing
         let below = cap.pixel(512, 40)
         #expect(!(below.g > 240 && below.r < 20), "nothing of it below: \(below)")
     }
+}
 }
