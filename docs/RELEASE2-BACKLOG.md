@@ -185,7 +185,7 @@ Required for Release 2 (derived from ADR-0041 and RELEASE2's exits, since RELEAS
 
 | # | Item | Source | Size | Blocker |
 |---|---|---|---|---|
-| D1 | **Swift 6 toolchain and runtime on AbyssBSD**: FreeBSD's `lang/swift6` is a FreeBSD-userland binary; check the syscalls Swift, Foundation and libdispatch use against our ABI. The first thing to try | OT PORTS:41-46 | M | |
+| D1 | **Swift 6 toolchain and runtime on AbyssBSD**: FreeBSD's `lang/swift6` is a FreeBSD-userland binary; check the syscalls Swift, Foundation and libdispatch use against our ABI. The first thing to try. **Spike done on amd64 2026-12-18** (`docs/SWIFT-SPIKE.md`): Swift 6.4 runs; battery and nine Otorongo packages pass; one kernel bug found and fixed (pty node revoked by name); aarch64 and `integration` left | OT PORTS:41-46 | M | |
 | D2 | **aarch64 (required, Q3)**: no swift6 package exists and the Swift tree has no recorded aarch64 build or test. Build swift6 for aarch64, run the tree in an aarch64 VM, then in our own aarch64 guest (D4) | OT HANDOFF:30 | L | Q3 ruled |
 | D2a | swift6 for aarch64 as a package (toolchain from ports or source) with CI, so the build is repeatable | Q3 | L | |
 | D8a | Swift runtime and shared-library kits as packages for both architectures, with no run dependency on `lang/swift6` (Q4) | OT PORTS:41-46, spikes/G-static-linking.md | M | D1 |
