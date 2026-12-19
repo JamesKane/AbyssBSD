@@ -19,3 +19,5 @@ cp -R "$B/sdk-aarch64/usr/lib/swift/freebsd/aarch64/." "$B/sdk-aarch64/usr/lib/s
 # Compile with:
 #   swiftc -target aarch64-unknown-freebsd15.2 -sdk $B/sdk-aarch64 \
 #     -resource-dir $B/sdk-aarch64/usr/lib/swift ...
+# The clang 21 and libc++ wchar.h clash: the importer finds this copy first (as in the FreeBSD port).
+cp "$(dirname "$0")/extra-swift-wchar.h" "$B/sdk-aarch64/usr/lib/swift/wchar.h"
