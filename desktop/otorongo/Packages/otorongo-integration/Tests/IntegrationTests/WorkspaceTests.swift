@@ -91,7 +91,7 @@ private struct Bundle {
         #expect(said.filter { $0.hasPrefix("ws launch ") }.count == 1, "\(said)")
         #expect(place("ws terminate \(other)") > place("ws activate \(other)"), "\(said)")
         // It was asked, and has gone.
-        #expect(Session.wait(0.3) { kill(started, 0) != 0 })
+        #expect(Session.wait(10) { kill(started, 0) != 0 })
     }
 
     /// The session's real path for a document: `NSWorkspace.open(_:withApplicationAt:)`

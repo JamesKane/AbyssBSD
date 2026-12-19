@@ -222,7 +222,9 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         #expect(timer?.isValid == true)
         gone?.removeFromSuperview()
         gone = nil
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        // The timer goes at its next tick; wait for it, up to a bound, instead of a fixed 20 ms that a slow core misses.
+        let limit = Date(timeIntervalSinceNow: 5)
+        while timer?.isValid == true && Date() < limit { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01)) }
         #expect(timer?.isValid == false)
     }
 

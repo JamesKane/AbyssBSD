@@ -83,9 +83,9 @@ extension Process {
     /// `run()`, on `Starter`'s thread: use this in these tests.
     func start() throws { try Starter.shared.start(self) }
 
-    /// Wait for it to end, for no more than a second, with no run loop.
+    /// Wait for it to end, for no more than half a minute (a debug build on a slow core needs seconds), with no run loop.
     func awaitExit() {
-        for _ in 0..<1000 where isRunning { usleep(1000) }
+        for _ in 0..<30_000 where isRunning { usleep(1000) }
     }
 }
 
@@ -275,14 +275,14 @@ final class Session: @unchecked Sendable {
     }
 
     /// Wait until the app has written `line`, whole, `times` times over.
-    func said(_ line: String, times: Int = 1, within seconds: Double = 0.6) -> Bool {
+    func said(_ line: String, times: Int = 1, within seconds: Double = 10) -> Bool {
         Self.wait(seconds) { self.appLines.filter { $0 == line }.count >= times }
     }
 
     // MARK: The app's reports
 
     /// Wait up to `seconds` for a line starting with `prefix`; the line.
-    func line(_ prefix: String, within seconds: Double = 0.8) -> String? {
+    func line(_ prefix: String, within seconds: Double = 10) -> String? {
         var found: String?
         _ = Self.wait(seconds) {
             self.readApp()
@@ -335,7 +335,7 @@ final class Session: @unchecked Sendable {
 
     /// The watcher's last line starting with `prefix`, waiting up to
     /// `seconds` for one to appear.
-    func watcherLine(_ prefix: String, within seconds: Double = 0.8) -> String? {
+    func watcherLine(_ prefix: String, within seconds: Double = 10) -> String? {
         var found: String?
         _ = Self.wait(seconds) {
             var buf = [UInt8](repeating: 0, count: 4096)
@@ -357,7 +357,7 @@ final class Session: @unchecked Sendable {
 
     /// Wait until the watcher's last line starting with `prefix` satisfies
     /// `condition`; that line, or the last one there was.
-    func watcherLine(_ prefix: String, within seconds: Double = 0.8, where condition: (String) -> Bool) -> String? {
+    func watcherLine(_ prefix: String, within seconds: Double = 10, where condition: (String) -> Bool) -> String? {
         var last: String?
         _ = Self.wait(seconds) {
             last = self.watcherLine(prefix, within: 0)
@@ -373,7 +373,7 @@ final class Session: @unchecked Sendable {
     /// focuses a window (Compositor.mapped). Input sent before that lands
     /// nowhere: a click on the empty desktop, keys with no focused surface.
     /// Needs `watchShell()`.
-    func waitForAppWindow(within seconds: Double = 0.9) throws {
+    func waitForAppWindow(within seconds: Double = 10) throws {
         // `focused 0 …` means no application (it is also what a watcher is
         // told when it binds): wait for a real one.
         let focused = Self.wait(seconds) {
@@ -389,7 +389,7 @@ final class Session: @unchecked Sendable {
 
     /// The window's frame size the app reported once shown.
     func shownFrame() -> (w: Int, h: Int)? {
-        guard let l = line("frame ", within: 0.9) else { return nil }
+        guard let l = line("frame ", within: 10) else { return nil }
         let p = l.split(separator: " ").compactMap { Int($0) }
         return p.count == 2 ? (p[0], p[1]) : nil
     }

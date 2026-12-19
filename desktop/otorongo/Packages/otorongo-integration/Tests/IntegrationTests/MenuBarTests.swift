@@ -44,7 +44,7 @@ import Foundation
         #expect(s.said("menubar: open 1"), "\(s.appLines)")
         try s.pointer([quitRow, "p", "r"])
         #expect(s.said("menubar: chose Quit CurrencyConverter"), "\(s.appLines)")
-        #expect(Session.wait(0.4) { !app.isRunning }, "the application is still running")
+        #expect(Session.wait(10) { !app.isRunning }, "the application is still running")
         #expect(s.said("menubar: titles Finder"), "\(s.appLines)")
     }
 
@@ -85,7 +85,7 @@ import Foundation
         // The wait covers the bar's own start, as long as the other tests
         // give it: with 0.6 it failed with nothing said yet when other
         // suites ran beside it.
-        let shown = Session.wait(0.8) { s.appLines.contains { Self.isClock($0) } }
+        let shown = Session.wait(10) { s.appLines.contains { Self.isClock($0) } }
         try #require(shown, "no clock: \(s.appLines)")
         // The clock is last: 12 from the display's edge, and wider than this.
         try s.pointer(["m \(1024 - 12 - 20) 10", "p", "r"])

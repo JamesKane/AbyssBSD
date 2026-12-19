@@ -19,7 +19,7 @@ import Testing
     /// popup below it in which a click chooses.
     @Test func aLayerWindowSpansTheTopAndItsMenuChooses() throws {
         guard let s = try strip() else { return }
-        #expect(s.line("layer ", within: 0.9) == "layer 1024 22", "app said: \(s.appLines)")
+        #expect(s.line("layer ", within: 10) == "layer 1024 22", "app said: \(s.appLines)")
         try s.pointer(["m 70 10", "p", "r"])
         let l = try #require(s.line("menu at "), "no menu: \(s.appLines)")
         let p = l.split(separator: " ").compactMap { Int($0) }
@@ -33,7 +33,7 @@ import Testing
     /// keys: Down twice and Return choose the second item.
     @Test func keysWalkAMenuFromTheStrip() throws {
         guard let s = try strip() else { return }
-        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        _ = try #require(s.line("layer ", within: 10), "app said: \(s.appLines)")
         try s.pointer(["m 70 10", "p", "r"])
         _ = try #require(s.line("menu at "), "no menu: \(s.appLines)")
         try s.keys([108, 108, 28])
@@ -45,7 +45,7 @@ import Testing
     /// sliding along the menu bar's titles needs.
     @Test func slidingToASecondTitleOpensItsMenu() throws {
         guard let s = try strip() else { return }
-        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        _ = try #require(s.line("layer ", within: 10), "app said: \(s.appLines)")
         try s.pointer(["m 70 10", "p", "r"])
         _ = try #require(s.line("menu at 40 "), "no menu: \(s.appLines)")
         try s.pointer(["m 150 10", "m 230 10", "m 232 10"])
@@ -59,7 +59,7 @@ import Testing
     /// menu, release on an item.
     @Test func pressDragAndReleaseChooses() throws {
         guard let s = try strip() else { return }
-        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        _ = try #require(s.line("layer ", within: 10), "app said: \(s.appLines)")
         try s.pointer(["m 70 10", "p"])
         _ = try #require(s.line("menu at "), "no menu: \(s.appLines)")
         try s.pointer(["m 70 \(22 + 4 + 19 + 9)", "m 72 \(22 + 4 + 19 + 9)", "r"])
@@ -70,7 +70,7 @@ import Testing
     /// goes and the second grabs while the button is down.
     @Test func draggingToASecondTitleChoosesFromItsMenu() throws {
         guard let s = try strip() else { return }
-        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        _ = try #require(s.line("layer ", within: 10), "app said: \(s.appLines)")
         try s.pointer(["m 70 10", "p"])
         _ = try #require(s.line("menu at 40 "), "no menu: \(s.appLines)")
         try s.pointer(["m 150 10", "m 230 10", "m 232 10"])
@@ -84,7 +84,7 @@ import Testing
     /// goes and nothing is chosen.
     @Test func aReleaseOutsideTheMenuDismissesIt() throws {
         guard let s = try strip() else { return }
-        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        _ = try #require(s.line("layer ", within: 10), "app said: \(s.appLines)")
         try s.pointer(["m 70 10", "p"])
         _ = try #require(s.line("menu at "), "no menu: \(s.appLines)")
         try s.pointer(["m 70 \(22 + 4 + 9)", "m 600 400", "m 602 400", "r"])
@@ -94,7 +94,7 @@ import Testing
     /// With no menu: the strip keeps the pointer while the button is down.
     @Test func aDragOffTheStripStaysTheStrips() throws {
         guard let s = try strip() else { return }
-        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        _ = try #require(s.line("layer ", within: 10), "app said: \(s.appLines)")
         try s.pointer(["m 600 10", "p", "m 600 400", "r"])
         #expect(s.line("strip dragged 600") != nil, "app said: \(s.appLines)")
         #expect(s.line("strip up ") == "strip up 600", "app said: \(s.appLines)")
@@ -102,7 +102,7 @@ import Testing
 
     @Test func theStripIsDrawnAtTheTopOfTheScreen() throws {
         guard let s = try strip() else { return }
-        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        _ = try #require(s.line("layer ", within: 10), "app said: \(s.appLines)")
         let cap = try s.capture()
         for x in [2, 512, 1021] {
             let p = cap.pixel(x, 11)

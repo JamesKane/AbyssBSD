@@ -11,7 +11,7 @@ self-hosting (the compiler running on aarch64) follows later.
 | M1: aarch64 runtime SDK (stdlib, concurrency, regex, observation, synchronization, dispatch) | **Done 2026-12-19.** A cross-compiled program (actors, task group, regex literal, `Synchronization`) runs on aarch64 AbyssBSD under QEMU |
 | M2: Foundation (with FoundationEssentials, Internationalization, Networking, XML, ICU), Dispatch overlay, XCTest, swift-testing for aarch64 | **Done 2026-12-19.** On aarch64 AbyssBSD in QEMU an XCTest run (JSON with ISO dates, German date formatting through ICU, XML parsing, file I/O: 4 cases) and a swift-testing run (3 tests, one parameterised) pass |
 | M3: the compiler itself for aarch64, run in the guest | **Done 2026-12-19.** `swiftc` 6.4.4 (cross-built `swift-frontend`, `swift-driver`, clang 21, lld) runs on aarch64 AbyssBSD in QEMU and compiles and runs a hello program (1 s), and a Foundation, `Codable`, task-group program with `-O` (14 s under emulation) |
-| M4: Otorongo packages built and tested in an aarch64 guest | **Built: all 13 packages (2026-12-19; the 13th, `otorongo-samples`, was built and run with the toolchain from the from-empty build). Tests: 8 pass completely; 4 have failures that look like emulation timing (below)** |
+| M4: Otorongo packages built and tested in an aarch64 guest | **Built: all 13 packages (2026-12-19; the 13th, `otorongo-samples`, was built and run with the toolchain from the from-empty build). Tests on the Orange Pi 6 Plus (stock FreeBSD 16.0-CURRENT, 2026-12-19): all pass except two tests of `integration`'s `WorkspaceTests` (below)** |
 | M5: repeatable CI recipe and package | **Done 2026-12-19.** `build-all.sh` ran from an empty `~/swift-build` to a toolchain tar that passes the guest smoke test (below) |
 
 ## Repeatable build (M5)
@@ -146,14 +146,44 @@ guest under QEMU **without hardware acceleration** (an x86_64 host runs the aarc
 | windowserver | none | 20 to 37 of 271 fail, a different set each run (Wayland round trips and menu animation frames); once a failed animation test was followed by an index-out-of-range trap |
 
 The failures that remain fail the same way in isolation (ipc, appkit, shell) or vary from run to run
-(windowserver), and each one is a time budget or a frame-timing wait. That fits emulated CPUs, but it is **not
-verified**: confirming needs an aarch64 guest with hardware acceleration (the Orange Pi 6 Plus, which is lent out:
-ask first) or an aarch64 host. The test environment needed seven things the packages do not set up by themselves:
+(windowserver), and each one is a time budget or a frame-timing wait. That fitted emulated CPUs; it was
+confirmed on the Orange Pi (next section). The test environment needed seven things the packages do not set up by themselves:
 sources at their build-time path (tests find fixtures through `#filePath`), `.build/debug` links for the test
 helper programs, fontconfig's configuration (`FONTCONFIG_FILE`), xkeyboard-config's data (`XKB_CONFIG_ROOT`),
 an absolute path to the test binary (one test refuses a relative `argv[0]`), a `tmpfs` for the binaries (the board
 image's root has 512 MiB spare), and `LD_LIBRARY_PATH`.
 `stage-tests.sh` collects the binaries and libraries; `run-tests-guest.sh` runs them.
+
+### The same tests on the Orange Pi 6 Plus, 2026-12-19
+
+The same cross-built binaries ran natively on the board under its stock FreeBSD 16.0-CURRENT (12 CPUs, 32 GB; the
+user allowed installing software on it, not overwriting its partitions; everything is under `~/otoboard` and
+`~/swift-build/otopk-src` in the user's home). Results, first run: platform, ipc, coregraphics, text, appearance,
+services, apps, devtools, windowserver (271, against 20 to 37 failing under emulation) and samples pass completely, so
+the QEMU failures of ipc and windowserver were emulation. Four packages still failed, and they were **debug-build time
+budgets that are too short even on real hardware** (the tests' own bounds, not the code under test), plus one crash in
+swift-corelibs-foundation:
+
+- shell: a helper thread had 0.5 s to draw and answer (now 10 s); appkit: a 20 ms run-loop wait for a timer to go
+  (now waits up to 5 s for it);
+- integration: `line`, `said` and `watcherLine` waited 0.6 to 0.9 s for a window's first frame (now 10 s; the waits
+  return as soon as the condition holds, so passing runs are as fast as before), `Process.awaitExit` gave up after one
+  second and then hit Foundation's `terminationStatus` trap (now 30 s), and the menu bar and workspace tests had waits
+  of 0.3 to 0.8 s (now 10 s);
+- swift-corelibs-foundation: when a swift-testing expectation fails on a value that holds a run-loop source, describing
+  it crashes in `CFRelease` (`__CFRunLoopSourceCopyDescription`), which kills the test process and hides the failure.
+  Not ours; worth a bug report upstream.
+
+After those changes everything passes on the board (shell 296, appkit 623, integration: drag 8, layer 8, live app 2,
+live menu bar 9, notification 1, pasteboard 5, samples 4, window 15) **except `WorkspaceTests`**
+(`lsdStartsAnApplicationWithAFileAndAnotherIsDeliveredToIt`: 2 issues). There, `lsd` starts the application with the
+first file, but the second opening never happens: the application is launched and then ends, with no `activate`
+notification in between and no core file, so the second file is not delivered. It fails in 1.3 s, so it is not a time
+budget; it passed in the AbyssBSD guest under QEMU. Unexplained; open.
+
+The board also showed that FreeBSD's `timeout(1)` waits for every descendant: a test run that dies leaves its helper
+daemons (`lsd`, `notifyd`, the sample apps), and `timeout` then never returns. `run-tests-guest.sh` is fine in the
+guest; on a board, stop the helpers by process id.
 
 ## Open points
 

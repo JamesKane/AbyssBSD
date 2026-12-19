@@ -75,7 +75,8 @@ private final class FakeFeed: VolumeFeed, Sendable {
             close(helper)
             ended.signal()
         }
-        Bootstrap.applyTimeouts(pair.0, seconds: 0.5)
+        // An upper bound only: a debug build on a slow core takes longer than half a second to draw the first item.
+        Bootstrap.applyTimeouts(pair.0, seconds: 10)
         var first = try IPC.receive(on: pair.0)
         first.closeFDs()
         #expect(try MenuExtraWire.decodeItem(first).menu.commands.first?.state == .on)
@@ -85,6 +86,6 @@ private final class FakeFeed: VolumeFeed, Sendable {
         #expect(try MenuExtraWire.decodeItem(second).menu.commands[3].state == .on)
         #expect(feed.sets == [25])
         close(pair.0)
-        #expect(ended.wait(timeout: .now() + 0.5) == .success)
+        #expect(ended.wait(timeout: .now() + 10) == .success)
     }
 }

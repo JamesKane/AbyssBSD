@@ -72,19 +72,19 @@ import Glibc
         guard let s = try session(privileged: true) else { return }
         try s.watchShell()
         try s.waitForAppWindow()
-        let focused = try #require(s.watcherLine("focused ", within: 0.2))
+        let focused = try #require(s.watcherLine("focused ", within: 10))
         try s.keys([35], modifiers: 64)      // ⌘H
-        let gone = s.watcherLine("focused ", within: 0.3) { $0.hasPrefix("focused 0") }
+        let gone = s.watcherLine("focused ", within: 10) { $0.hasPrefix("focused 0") }
         #expect(gone?.hasPrefix("focused 0") == true, "still in front: \(s.watcherLines)")
         s.tellWatcher("list")
-        #expect(s.watcherLine("list ", within: 0.2) == "list 1 1 1", "watcher said: \(s.watcherLines)")
+        #expect(s.watcherLine("list ", within: 10) == "list 1 1 1", "watcher said: \(s.watcherLines)")
         s.tellWatcher("showall")
-        let back = s.watcherLine("focused ", within: 0.3) { $0 == focused }
+        let back = s.watcherLine("focused ", within: 10) { $0 == focused }
         #expect(back == focused, "not back: \(s.watcherLines)")
         // It heard that it is shown: ⌘H, which does nothing while the app
         // takes itself for hidden, hides it again.
         try s.keys([35], modifiers: 64)
-        let again = s.watcherLine("focused ", within: 0.3) { $0.hasPrefix("focused 0") }
+        let again = s.watcherLine("focused ", within: 10) { $0.hasPrefix("focused 0") }
         #expect(again?.hasPrefix("focused 0") == true, "not again: \(s.watcherLines)")
     }
 
@@ -95,7 +95,7 @@ import Glibc
         try focusRate(s)
 
         // The address arrives with focus, through otorongo-menu-v1.
-        let focused = try #require(s.watcherLine("focused ", within: 0.9), "watcher said: \(s.watcherLines)")
+        let focused = try #require(s.watcherLine("focused ", within: 10), "watcher said: \(s.watcherLines)")
         let address = String(focused.split(separator: " ").last ?? "")
         #expect(address.hasPrefix("menus.") && address.hasSuffix(".\(s.appPID)"), "address \(address)")
 
