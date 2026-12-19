@@ -8,9 +8,10 @@ COMMENT=	Mac OS X 10.2 style desktop in Swift for FreeBSD and Wayland
 
 .include "${.CURDIR}/Makefile.common"
 
-# The Swift runtime (libswiftCore, Foundation, ...) is linked dynamically and found through the toolchain's rpath under
-# ${SWIFT_ROOT}/lib/swift: the first cut depends on the whole of lang/swift6 (spike G, option 3). A follow-up ships just
-# the runtime libraries (about 85 MB) as their own package.
+# The Swift runtime (libswiftCore, Foundation, ...) is linked dynamically. It comes from the swift-runtime package (the 85 MB
+# subset of the toolchain's libraries, in /usr/local/lib/swift-runtime and registered with ldconfig, so the loader finds it
+# whatever RUNPATH the toolchain wrote; tools/swift-cross/make-runtime-pkg.sh makes it for amd64 and aarch64). The toolchain,
+# lang/swift6, is a build-time dependency only (spike G, Q4).
 # libdrm, libinput and libseat are wlroots' (they come with it); libepoll-shim comes with libwayland but its headers are
 # needed to build.
 LIB_DEPENDS=	libcairo.so:graphics/cairo \
@@ -23,7 +24,7 @@ LIB_DEPENDS=	libcairo.so:graphics/cairo \
 		libwlroots-0.20.so:x11-toolkits/wlroots020 \
 		libxkbcommon.so:x11/libxkbcommon
 BUILD_DEPENDS+=	${LOCALBASE}/lib/libepoll-shim.so:devel/libepoll-shim
-RUN_DEPENDS=	${SWIFT_ROOT}/lib/swift/freebsd/libswiftCore.so:lang/swift6 \
+RUN_DEPENDS=	swift-runtime>=6.4:lang/swift-runtime \
 		${LOCALBASE}/lib/dri/swrast_dri.so:graphics/mesa-dri \
 		${LOCALBASE}/share/hwdata/pnp.ids:misc/hwdata \
 		Xwayland:x11-servers/xwayland \

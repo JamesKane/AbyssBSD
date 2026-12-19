@@ -75,6 +75,32 @@ smoke test that compared JSON text failed one run in four (Swift's `JSONEncoder`
 it sorts them now. Not run: a tag push through the real hook (that needs the commit in the server's repository, which the
 owner pushes), and a from-nothing run through `ci.sh` (`build-all.sh` itself ran from empty, above).
 
+## The runtime package (D8a)
+
+`make-runtime-pkg.sh aarch64|amd64` makes `swift-runtime`, the answer to Q4: only the shared libraries a Swift program
+needs at run time (`libswiftCore`, `_Concurrency`, `_StringProcessing`, `_RegexParser`, `Synchronization`, `Observation`,
+`Glibc`, `SwiftOnoneSupport`, `RegexBuilder`, `Distributed`, `Dispatch`, `libdispatch`, `BlocksRuntime`, Foundation,
+FoundationEssentials, FoundationInternationalization and the ICU data), no compiler and no SDK. About 85 MB installed and
+16 to 18 MB as a package. It installs into `/usr/local/lib/swift-runtime` and registers the directory with `ldconfig`
+(`/usr/local/libdata/ldconfig/swift-runtime` and a post-install step), so the loader finds the libraries whatever `RUNPATH`
+the toolchain wrote into a program; nothing needs `LD_LIBRARY_PATH` or the toolchain. The aarch64 package (6.4.4, ABI
+`FreeBSD:15:aarch64`) comes from our own tar; the amd64 one (6.4.0, `FreeBSD:15:amd64`) from the installed stock `lang/swift6`.
+FoundationNetworking and FoundationXML are not in it (they need libcurl and libxml2); a program that links them needs
+those and a later package.
+
+Checked 2026-12-19: in the aarch64 QEMU guest `smoke-guest.sh` installs the toolchain package, builds a program, **unmounts
+the toolchain**, installs only `swift-runtime` and runs the program (`ldd` resolves every library to
+`/usr/local/lib/swift-runtime`; no `not found`); after `pkg delete swift-runtime` the program no longer starts, so the pass
+is not an accident (`runtime package smoke test passed`). On amd64, a program built by `lang/swift6` ran inside a chroot
+holding only the base libraries it names and the runtime package (installed with `pkg -r`, hints made with `ldconfig`),
+and failed with "Shared object libFoundation.so not found" once that library was removed. `ci.sh` builds both packages,
+runs the guest test with the aarch64 one and keeps all of them with their `.sha256` (three latest of each kind). The
+Otorongo overlay's `x11/otorongo` now run-depends on `swift-runtime` (`lang/swift-runtime`, a port in
+`desktop/otorongo/ports/lang/swift-runtime` that copies the libraries from the toolchain), not on `lang/swift6`;
+`devel/otorongo-devel` keeps `lang/swift6` because it is the SDK for compiling clients. Not done: the port itself was not
+run through poudriere, and the Otorongo kits (CoreGraphics, AppKit, ...) are still linked into each program statically
+(spike G allows that as a first cut); shared kits are a size item, not a dependency on the toolchain.
+
 Publishing the tar and the package outside the build server (a package repository with `pkg repo`, a release page, signing) is not done: it needs a place to host them and a signing key, which are the owner's to choose.
 
 ## Recipe (M1), on the build server (FreeBSD 15.2 amd64)

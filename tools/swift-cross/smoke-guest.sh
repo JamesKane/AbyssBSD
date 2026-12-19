@@ -46,3 +46,22 @@ if [ -n "$pkg_" ]; then
 	pkg info swift-aarch64 | head -3
 	echo "package smoke test passed"
 fi
+# With a runtime package as the third argument (D8a): remove the toolchain completely, install only the runtime package and
+# run the program the toolchain built. No LD_LIBRARY_PATH, no toolchain directory: the loader finds the libraries
+# through the hints the package registered.
+rt_=${3:-}
+if [ -n "$rt_" ]; then
+	umount $P
+	rmdir $P 2>/dev/null || true
+	[ ! -e $P/bin/swiftc ]
+	unset LD_LIBRARY_PATH
+	ASSUME_ALWAYS_YES=yes pkg add "$rt_"
+	cd /opt
+	[ "$(./smoke3)" = '{"n":7,"name":"abyss"} 7 30' ]
+	ldd ./smoke3 | grep -E "swift|Foundation" | head -4
+	! ldd ./smoke3 | grep -q "not found"
+	pkg info swift-runtime | head -3
+	pkg delete -y swift-runtime >/dev/null
+	! ./smoke3 >/dev/null 2>&1    # without the package the program no longer runs: the test above did not pass by accident
+	echo "runtime package smoke test passed"
+fi

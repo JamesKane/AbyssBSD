@@ -28,8 +28,13 @@ sh "$here/build-all.sh"
 tar_=$B/swift-aarch64-freebsd15.2.tar
 sh "$here/make-pkg.sh" "$B/pkgout"
 pkg_=$B/pkgout/swift-aarch64-6.4.4.pkg
+# The runtime-only packages (D8a), one per architecture: aarch64 from the tar, amd64 from the installed lang/swift6.
+sh "$here/make-runtime-pkg.sh" aarch64 "$B/pkgout-runtime-aarch64"
+rt_=$B/pkgout-runtime-aarch64/swift-runtime-6.4.4.pkg
+sh "$here/make-runtime-pkg.sh" amd64 "$B/pkgout-runtime-amd64"
+rtamd_=$(ls "$B"/pkgout-runtime-amd64/swift-runtime-*.pkg)
 if [ "${SWIFT_CI_SMOKE:-1}" = 1 ]; then
-	sh "$here/smoke-qemu.sh" "$tar_" "$pkg_"
+	sh "$here/smoke-qemu.sh" "$tar_" "$pkg_" "$rt_"
 else
 	echo "ci: guest smoke test skipped (SWIFT_CI_SMOKE=0): the tar is built but not proven, so it is not kept"
 	exit 0
@@ -42,8 +47,12 @@ cp "$tar_" "$dir/swift-aarch64-freebsd15.2-$rev.tar"
 ( cd "$dir" && sha256 "swift-aarch64-freebsd15.2-$rev.tar" > "swift-aarch64-freebsd15.2-$rev.tar.sha256" )
 cp "$pkg_" "$dir/swift-aarch64-6.4.4-$rev.pkg"
 ( cd "$dir" && sha256 "swift-aarch64-6.4.4-$rev.pkg" > "swift-aarch64-6.4.4-$rev.pkg.sha256" )
-for ext in tar pkg; do
-	ls -t "$dir"/*.$ext 2>/dev/null | tail -n +4 | while read -r old; do rm -f "$old" "$old.sha256"; done
+cp "$rt_" "$dir/swift-runtime-aarch64-6.4.4-$rev.pkg"
+cp "$rtamd_" "$dir/swift-runtime-amd64-$(basename "$rtamd_" .pkg | sed 's/^swift-runtime-//')-$rev.pkg"
+( cd "$dir" && for f in swift-runtime-*-$rev.pkg; do sha256 "$f" > "$f.sha256"; done )
+# Three latest of each kind (the names before the revision differ per kind).
+for kind in swift-aarch64-freebsd15.2 swift-aarch64-6.4.4 swift-runtime-aarch64 swift-runtime-amd64; do
+	ls -t "$dir/$kind"-* 2>/dev/null | grep -v '\.sha256$' | tail -n +4 | while read -r old; do rm -f "$old" "$old.sha256"; done
 done
 cat "$dir"/*-$rev.*.sha256
 echo "ci: swift toolchain PASS ($rev)"

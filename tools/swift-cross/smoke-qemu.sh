@@ -6,6 +6,7 @@
 set -eu
 tar_=${1:?tar}
 pkg_=${2:-}   # optional: the .pkg of the same toolchain, installed and used in the guest too
+rt_=${3:-}    # optional: the swift-runtime .pkg, installed alone (no toolchain) to run what the toolchain built
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=${SWIFT_CI_DIR:-$HOME/abyss/ci/swift}
@@ -42,11 +43,13 @@ must() { # description, command...: say which step failed, since set -e would ex
 must "make /opt a tmpfs" $ssh_ 'mkdir -p /opt && mount -t tmpfs -o size=4g tmpfs /opt'
 must "copy the toolchain tar" sh -c "$ssh_ 'cat > /opt/tc.tar' < '$tar_'"
 [ -z "$pkg_" ] || must "copy the package" sh -c "$ssh_ 'cat > /opt/tc.pkg' < '$pkg_'"
+[ -z "$rt_" ] || must "copy the runtime package" sh -c "$ssh_ 'cat > /opt/rt.pkg' < '$rt_'"
 must "copy smoke-guest.sh" sh -c "$ssh_ 'cat > /root/smoke.sh' < '$here/smoke-guest.sh'"
 rc=0
-out=$($ssh_ "sh /root/smoke.sh /opt/tc.tar ${pkg_:+/opt/tc.pkg} 2>&1" 2>&1) || rc=$?
+out=$($ssh_ "sh /root/smoke.sh /opt/tc.tar ${pkg_:+/opt/tc.pkg} ${rt_:+/opt/rt.pkg} 2>&1" 2>&1) || rc=$?
 echo "smoke-qemu: the guest's smoke test ended with status $rc"
 printf '%s\n' "$out" | grep -v libSwiftScan || true
 printf '%s\n' "$out" | grep -q '^smoke test passed$' || { echo "smoke-qemu: FAILED: the guest did not print 'smoke test passed'"; exit 1; }
 [ -z "$pkg_" ] || printf '%s\n' "$out" | grep -q '^package smoke test passed$' || { echo "smoke-qemu: FAILED: the package did not install and work in the guest"; exit 1; }
+[ -z "$rt_" ] || printf '%s\n' "$out" | grep -q '^runtime package smoke test passed$' || { echo "smoke-qemu: FAILED: the runtime package did not run the program alone"; exit 1; }
 echo "smoke-qemu: PASS"

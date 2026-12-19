@@ -37,9 +37,12 @@ extracts from the 604.0.0 tag (the version in `Package.resolved`). The directory
 
 ### The Swift runtime
 
-First cut (spike G, option 3): the programs link the Swift runtime and Foundation dynamically, with the toolchain's
-`RUNPATH` (`/usr/local/swift6/usr/local/lib/swift/freebsd`), so `x11/otorongo` and `devel/otorongo-devel` **run-depend on
-`lang/swift6`** (about 1.4 GB). A follow-up ships the 85 MB runtime subset as its own package.
+The programs link the Swift runtime and Foundation dynamically. `x11/otorongo` run-depends on **`lang/swift-runtime`**
+(the 85 MB subset of the toolchain's shared libraries, in `/usr/local/lib/swift-runtime`, registered with `ldconfig` so the
+toolchain's `RUNPATH` does not matter; port in `ports/lang/swift-runtime`; the package for amd64 and aarch64 is made by
+`tools/swift-cross/make-runtime-pkg.sh`, see `docs/SWIFT-AARCH64.md`, D8a). `lang/swift6` is a build dependency only.
+`devel/otorongo-devel` still run-depends on `lang/swift6`: it is the SDK for compiling clients. The kits are linked into each
+program statically.
 
 ### The SDK, and what it lacks
 
@@ -60,7 +63,7 @@ SwiftPM consumption (a `Package.swift` that finds the SDK) is not done.
 - **The `.desktop` to `.app` post-install hook** (FOREIGN-APPS §6, ARCHITECTURE §6.3: a task of the services package):
   nothing in `Packages/*/Sources` implements it. Documented, skipped; the packages need only a `@postexec` line when it
   exists.
-- A meta-port, `/Applications`, man pages (S5), aarch64 (no `swift6` package for it).
+- A meta-port, `/Applications`, man pages (S5); aarch64 packages of the desktop (the runtime package exists, the SwiftPM build of the desktop does not run on aarch64 yet).
 
 ## 2. Running a session
 
