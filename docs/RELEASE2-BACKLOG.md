@@ -1,0 +1,368 @@
+# Release 2 backlog
+
+- Status: **Draft for the owner's review** (2026-12-18). It lists work; it rules nothing. Rulings go in
+  [§1](#1-decisions-the-owner-has-to-make) first, then in [RELEASE2.md](RELEASE2.md) and the ADRs.
+- Built from three harvests made on the day v2 became the go-forward tree:
+  1. **Kernel ancestor** (AbyssBSD-Rust): `docs/` of v2 (RELEASE2, ROADMAP, ZFS-Z2..Z5, MODULES, AUDIO, GRAPHICS,
+     INSTALLER, MACPRO, SWAP, PHASE11, compat-deviations, BASELINE-15.2, ...), the project memory notes
+     (handoffs, open items), and the branches not merged to `main`.
+  2. **Desktop successor** (Otorongo, `desktop/otorongo/docs/`): HANDOFF, ROADMAP, PHASE1..7, API-COVERAGE, PORTS,
+     the `phase4-s7-*` notes.
+  3. **Desktop ancestor** (ADE, the archived `../AbyssBSD` monorepo): `desktop/docs/BACKLOG.md`, PHASE17/19/20/21,
+     INSTALLER-STRATEGY, PROPOSAL-LIVE-SSH, `docs/UPSTREAMING.md`, `MIGRATION.md`, `ports/`, `firmware/`, `kmod/`.
+     ADE is deprecated ([ADR-0041](adr/0041-otorongo-is-the-desktop.md)), so only what outlives it was carried; the
+     rest is in [§13](#13-not-carried-from-ade).
+- Scope reminders: Release 2 is as [RELEASE2.md](RELEASE2.md) says, **as amended by ADR-0041** (Otorongo is the
+  desktop, the installer is built in v2, Scoria is deferred, ADE is gone). RELEASE2 §3, §5 and §13, INSTALLER.md,
+  DESKTOP.md and ROADMAP M-D still describe the old plan (item H1).
+- Sizes: **S** a day or less, **M** a few days, **L** a week or more. They are guesses from the source notes.
+- "Board" means the Orange Pi 6 Plus, which is **lent to VectraOS: ask before running anything on it**. Items that
+  need a machine the owner has to hand over are marked **hw**.
+- Sources: `R2` = RELEASE2.md, `mem:` = project memory note, `OT` = `desktop/otorongo/docs/`, `ADE` = old
+  monorepo `desktop/docs/`, `CD` = compat-deviations.md. Line numbers come from the harvest and may be a few lines off.
+- **Facts that shape the order:**
+  - Otorongo has **never run on the AbyssBSD kernel**. It is built and tested on Linux and in the FreeBSD 15.x
+    `otorongo-ci` jail only. Swift 6 on our syscall surface is the largest unknown on the desktop side.
+  - There is **no swift6 package for FreeBSD aarch64**. Either Otorongo is amd64 only in Release 2, or someone builds
+    the toolchain.
+  - The installer (not started in v2) hangs on three open rulings: login screen, installer toolkit, and the aarch64
+    question.
+  - ZFS is nearly closed; the networking set (`pf`, `vlan`, `lagg`, `gif`, `wg`, GELI, FUSE), pkgbase and RV64 have
+    not started.
+
+## 1. Decisions the owner has to make
+
+Grouped by what each one unblocks. Where a harvest recommended an answer it is given in *italics*; none is taken.
+
+### 1.1 Block planning now
+
+| # | Question | Unblocks |
+|---|---|---|
+| Q1 | **Login screen** for Otorongo and the Sway profile: Otorongo's `loginwindow` and greeter, `ly`, or one each by choice (ADR-0041 left it open) | installer design, I1, D3 |
+| Q2 | **Installer toolkit**: Otorongo's AppKit, a text interface, or a Rust program. AppKit makes the live medium depend on Swift running on AbyssBSD | I1, I2 |
+| Q3 | **Is Otorongo amd64 only in Release 2?** If yes, RELEASE2 §5's "both architectures" exit needs a carve-out for the desktop (the aarch64 installer would be text or Sway only). If no, someone ports swift6 to aarch64 | D2, I1 |
+| Q4 | **Swift runtime packaging**: the 85 MB runtime port plus shared-library kits, or a run dependency on `lang/swift6` (1.4 GB) | D8, installer size budget |
+| Q5 | **Does the Sway profile stay** as a second desktop choice, and does "no desktop" stay a choice? (ADR-0041 says Sway "already gives the tiling user a desktop".) | RELEASE2 §3, H1 |
+| Q6 | **Exit evidence for the desktop**: is a run on FreeBSD's kernel enough, or must the metal run be AbyssBSD on the X870E? *The second: nothing else shows the desktop on our kernel.* | D4 |
+| Q7 | **Does RV64 stay in Release 2?** The BPI-SM10 has not arrived; it needs SpacemiT's edk2 port first | R1..R4 |
+| Q8 | **The M-G.5 exit**: stock Mesa has no panvk and stock libdrm finds PCI GPUs only. Rule the exit as met with the patched libdrm port, or require stock packages | G5 |
+
+### 1.2 Scope: in Release 2, after it, or never
+
+| # | Question | Source |
+|---|---|---|
+| Q9 | Spotlight, Fast User Switching, printing, PDF in Otorongo: after 1.0 as now? | OT ROADMAP:72-80 |
+| Q10 | Wi-Fi, Bluetooth, printing (CUPS), camera, S3 suspend/resume on one desktop board: after Release 2 or never? Suspend and Wi-Fi are already "after R2" in RELEASE2 §10; the desktop's Sleep item and Network pane depend on them | ADE BL §6; R2 §10 |
+| Q11 | Energy Saver pane without CPU idle states or a battery driver (both ruled out of Release 2): ship a reduced pane, or none? | ADE P14.8; R2 §13.4 |
+| Q12 | Which Jaguar bundle apps ship: Disk Utility, System Profiler, Grab, Console, Network Utility, Key Caps, Stickies, archive opener. And Accessibility scope (Universal Access pane, screen reader, reduced motion) | ADE PRODUCT §4.6 |
+| Q13 | Qt without KDE's integration on Wayland: build the per-process window mapping in the WindowServer (otherwise such Qt apps have no menu bar)? | OT phase4-s7-qt.md |
+| Q14 | Media engines (Radxa Iris, CIX VPU, FastRPC/QNN NPU): in or out of Release 2? Decides the ffmpeg V4L2 and Mesa freedreno ports | ADE ports/; boards docs |
+| Q15 | Windows games: Wine as a stopgap, or only the NT personality of WINDOWS-GAMES.md? *Either way, the Wayland pieces in D6 belong in Otorongo.* | ADE PHASE19 vs WINDOWS-GAMES.md |
+| Q16 | Confine ordinary foreign apps in jails (the one part of ADE's agents/jail product that outlives it)? Otorongo VISION says it borrows none of it | ADE PRODUCT §5.4 |
+| Q17 | Software groups for the installer (mail, viewers, media, ...): carry the mechanism, re-pick the apps, and keep the 1.5 GB target and 3.0 GB hard limit? | ADE PHASE21 §5 |
+
+### 1.3 Release engineering and machines
+
+| # | Question | Source |
+|---|---|---|
+| Q18 | **Package signing**: who holds the offline key and its backup; where the repository is hosted. Entering this is the point where people start to depend on the project | ADE P17 §6; R2 §8 |
+| Q19 | **Firmware**: how v2 packages and licenses the linux-firmware blobs for native `amdgpu` and Intel (plain files with licence files, not FreeBSD kernel module Makefiles). The Radxa Iris firmware has no stated redistribution terms: leave it out unless ruled | ADE firmware/; ONE-REPOSITORY §6.1 |
+| Q20 | **Go for a real install** on the Dell (and the X870E second NVMe): T2 passes in QEMU, has not run on a disk | mem:usb-stick-t1-t2 |
+| Q21 | **Mac Pro**: hand over the machine and a 32 GB stick to resume; MP0 capture comes from the fork project | mem:macpro-bringup-worktree |
+| Q22 | **Z690-A is also the build server**: running AbyssBSD there stops CI. Accept for M-G.6 and sound A4? | R2 §12 |
+| Q23 | **Orange Pi**: when does the board come back for M-G.4/5, sound A6, dumps, and the perf reruns? | mem:opi6p-lent-ask-first |
+| Q24 | **Private findings in stock FreeBSD** (set-id environment leak via `kern.proc.env` in 15.2; a stock 15.1 `fuzz` panic): report them? Drafts are in `~/.cache/b2/private` and stay out of the repository | mem:baseline-15-2 |
+| Q25 | **Radxa Dragon Q8B**: still "best effort"? Is the FreeBSD upstream series (UART, GENI, tcx, tsens, EPSS, powerd, ...) still to be submitted, and does anything of the Q8B work exist only on the Mac? Back it up first | ADE UPSTREAMING, MIGRATION |
+| Q26 | **ZFS gate**: `fs.zfs` geometric mean 1.017 against a 1.02 gate, a thin margin. Accept? | mem:zfs-z5-handoff |
+| Q27 | **Housekeeping the user does**: push `main` and tags (pushing an `exit/*` tag runs the full CI); delete the GitHub forks and the rehearsal copies (`~/.cache/v2-rehearsal`, `~/Projects/OS/v2-migration`); archive the old repositories. The token lacks `delete_repo` | mem:v2-migration |
+| Q28 | **ADR-0040** is still "Proposed". Close it as superseded by ADR-0041 and MIGRATION-V2, or amend | docs/adr |
+| Q29 | Per-application volume: is it in sound stage scope (route: per-channel volume on the device, or `virtual_oss`)? | ADE BL §4 |
+| Q30 | Run ADE's list of 17 Rust-port bugs (CRLF, `hasPrefix` by Character, JSON numbers, Unicode in ini keys, ...) against the modules Otorongo imported from it? | ADE BL §5 |
+
+## 2. Housekeeping first (documents and branches)
+
+These cost little and stop the next planner being misled.
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| H1 | **Rewrite for ADR-0041**: RELEASE2 §1 list, §3 "The desktops", §5 "The installer", §13 decisions 1 to 3; INSTALLER.md (ADE references); DESKTOP.md; ROADMAP M-D (still Scoria); ONE-REPOSITORY rows 4 to 8. RELEASE2 never mentions Otorongo; add a desktop exit (proposal: "an install boots to a login screen, logs in, runs the file manager, text editor, terminal and Firefox") | OT harvest A1 | S |
+| H2 | Stale rows in compat-deviations: `hidraw.ko`, `hms`, `snd_dummy` "no loadable modules"; USB isochronous and ALTINTERFACE now built; sound deviations (`/dev/sound` devd events, `follow_default`) possibly superseded by A3's native interface. Check each | CD:148-168, 296-298 | S |
+| H3 | Land or drop the unique docs commits on three branches: `docs/sound-hardware-status` (de416cfa), `gctl-mbr` (9f22f078, "as built"), `worktree-agent-a7f006…` (6104ebbb, region handlers, RTC, PD) | kernel harvest | S |
+| H4 | Land `xtask-loc` (`cargo xtask loc`: lines of code by component and origin, 2a7cb3e2), the only real unmerged code | branch | S |
+| H5 | Delete the 14 branches already landed under other hashes (`amd-compute-queues`, `amd-mode-order`, `fix-layers-busy`, `geom-nest-fix`, `qemu-crash-docs`, `usb-order`, `worktree-agent-a5b…`, `a5d…`); inspect `amd-hw-test` and `pi-hw-test` (merge commits, ambiguous scratch) before deleting; archive `spike/boundary` and `spike/modules` (results adopted in `main`) | kernel harvest | S |
+| H6 | Add a contributing paragraph: `Signed-off-by` is the author's only; check each project's AI-assistance policy before submitting upstream (dri-devel, Mesa, FreeBSD) | ADE UPSTREAMING | S |
+| H7 | Put the ADE lessons that bind Otorongo into `desktop/otorongo/docs/`: the 10 to 15 entries of ADE HANDOFF §2 about Wayland, DRM, menus, popup placement, clipboard, drag and drop, `wl_proxy_destroy` leaks (§2.57), `xdg_toplevel.activated` (§2.59), and `set_mode` before the initial commit crashing wlroots. The other 120 entries are ADE history | ADE HO §2 | M |
+| H8 | Record two working rules in ENGINEERING.md: "a test that has never failed has not been shown to test anything" (break the code, see the suite notice) and "a model of the work is not the work" (run it) | ADE HO §5 | S |
+| H9 | Hardware-support matrix as a deliverable: per-machine rows in HARDWARE.md fed by the probe reports of I9 | ADE PRODUCT §4.5 | S |
+
+## 3. Graphics (M-G)
+
+Reference: [GRAPHICS.md](GRAPHICS.md) §14, R2 §1.
+
+| # | Item | Source | Size | Blocker |
+|---|---|---|---|---|
+| G1 | M-G.1 exit: check the exit list on both reference machines | R2 §1 | S | machines |
+| G2 | M-G.3 (Venus): the run on KVM hardware; explicit-sync needs a wlroots patch for the port; two calibrated-timestamp conformance failures (no `CLOCK_MONOTONIC_RAW`; decide whether the kernel adds the clock or Mesa's test is skipped) | R2 §1 | S | hardware, board or x86 KVM host |
+| G3 | M-G.4 leftovers: backlight skipped; the link relight path "never seen to run"; two translation faults after a Sway restart | R2 §1 | S-M | board |
+| G4 | **Radeon ring hang under Sway on the X870E**: fix `eb384f51` (in `main`) cleared only 4 of 12 runs. Root cause unknown. Next steps in the note: read waves under RLC safe mode; clock and power gating untried; the Fedora register comparison is done | mem:radeon-ring-hang-2026-12-13 | M-L | X870E access |
+| G5 | M-G.5 (Mali, panthor): exit not met with stock packages (Q8). Open: rotate the busy group on the 10 ms tick, strict-priority starvation, a possible reboot under Sway, witness violations, grant leaks at reboot | R2 §1 | M | board, Q8 |
+| G6 | M-G.6 (RDNA2): Vulkan capture, parity with drm-kmod, Z690-A (Navi 22) bring-up | R2 §1, GRAPHICS §16.10 | L | Z690-A = build server (Q22) |
+| G7 | X870E: the first `swaymsg output enable` after a disable fails (amd and the Sky1 display driver) | mem:x870e-gpu-fixes | S | |
+| G8 | AMD: fence interrupts instead of polling; compute and DMA rings (R4.8); SCDC; modes beyond the 1080p60 watermark model; interlaced and above 148.5 MHz; hotplug on other connectors; scan-out of non-firmware buffers; compute preemption and wave-kill recovery | mem:mg-amd-x870e-radeon-progress | L | |
+| G9 | GPU unload: revoke open DRM files (`kldunload` refuses with EBUSY); the Linlon display driver's load leaks a 7 MiB console framebuffer; no unplug response with it unloaded | MODULES §7.5 | M | |
+| G10 | **Mac Pro D700 (Southern Islands) driver**, stages S2c to S5 of GRAPHICS §18 (power tables, start and switch, display engine 6, rings, video decode). Host tests only so far; check the `macpro-si` worktree state in v2 | mem:macpro-si-gpu-worktree | L | Q21 |
+| G11 | Syncobj timelines with `SYNCOBJ_EVENTFD`, atomic async flips, variable refresh rate. Timelines exist for Venus; the rest unchecked | ROADMAP M-D | M | |
+| G12 | Sway profile: configuration files in the repository, login, exit test on the X870E against FreeBSD 15.1/15.2 | R2 §3 | M | Q1, Q5, G6, A4 |
+| G13 | Compositor-side lessons for the DRM backend: render on the GPU that owns the display (a two-GPU test on the Mac Pro); fall back to implicit sync when the backend has no timelines (legacy modesetting GPUs) | ADE BL §3b | S | |
+| G14 | **Late flip completions bench** (`metal-bench.sh c2` and its adversaries) as a gate on native `amdgpu` on the X870E and Z690-A. ADE traced 0.25 to 2.4 s late completions under load to the LinuxKPI task queues; v2's drivers are native, so run the bench, not the investigation | ADE BL §6 | M | G6 |
+| G15 | Qualcomm display and GPU (`msm`) are not in §1 of RELEASE2; decide with Q25 | R2 §9 | L | Q25 |
+
+## 4. OpenZFS (M-Z)
+
+Z2 to Z5 are merged to `main` (unpushed). `fs.zfs` geometric mean 1.017.
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| Z1 | Speed left: `fsync` 1.27 (an extra completion hop, `modules/zfs/src/os/disk.rs`), create 1.24, `seq_read.warm` 1.20, extract 1.11, readdir and `rand_read` 1.13, unlink 1.10. Z3 leftovers that belong to speed: stack HMAC state, key schedules, `kmem_cache` retention, scatter lists | ZFS-Z5 §3 | M |
+| Z2 | **Scheduler panic** "thread vdev_validate already on a list (state Dead)", `sched/list.rs:68`: `finish_switch` double on the zombie list, about 2 in 45 release `x86_64-kld` runs. Parked; the panic message carries diagnostics (8d709093) | ZFS-Z5 §3 | M |
+| Z3 | One unexplained X870E reset on the first unmount or export of `abzhw` after a large copy; not reproduced | mem:zfs-z4-handoff | S-M |
+| Z4 | aarch64 has only the kld run for the Z5 changes; no pjdfstest or full CI after Z5 (belongs to the phase-end run, V1) | mem:zfs-z5-handoff | S |
+| Z5 | Z3 open: stale snapshot name after rename; cipher key schedules and HMAC state not wiped; `zfs.mount_snapshot` jail parameter; ETXTBSY on `..` xattr set; K4 GEOM topology lock for volumes (deadlock risk; status unclear) | mem:zfs-z2-handoff, ZFS-Z3 | S-M |
+| Z6 | Z2 leftovers: over-quota put leaves pages dirty; sync put completing at log commit; `dmu_write_pages` coalescing; empty `zpool list` pipe; read-only export EBUSY race; `hardlink_check_uid`; mount-point rename EBUSY against EXDEV; `stack.rs` `Ioctl(u32)` warning; ACL `who=0`; extended-attribute 16 MiB cap; last-reference drop on the sync thread | mem:zfs-z2-handoff | M (together) |
+| Z7 | Unsafe-review records exist only for `spl/mem.rs` and the scheduler list; reviews so far are by agents, not a human | mem:zfs-z5-handoff | M |
+| Z8 | The loader cannot write ZFS: `nextboot` uses the `NEXTBOOT` file on the ESP as a substitute (deviation). Remove when the loader reads and writes ZFS | CD "nextboot" | M |
+| Z9 | ZFS as real root on the Dell and the X870E (two boots passed on the X870E) | mem:dell-drivers | S (Q20) |
+| Z10 | Installer layouts: ZFS, then encrypted (needs GELI, N4), boot environments | R2 §5 | L (I3) |
+
+## 5. Sound
+
+Done through A5. See [AUDIO.md](AUDIO.md).
+
+| # | Item | Source | Size | Blocker |
+|---|---|---|---|---|
+| A1 | **A6**: `sky1-audio` driver and DisplayPort sound on the board; raw MIDI with a USB MIDI class driver (test with a USB MIDI keyboard on the X870E) | AUDIO §11, R2 §4 | L | board |
+| A2 | A4 leftovers: Z690-A Realtek codec and jacks; digital outputs over DP and HDMI (via G6); idle power (runtime power management); HD Audio interrupts (we poll every 4 ms); fixed 48 kHz 16-bit stereo; channel matrix; `polling` sysctl; pindump; the 512-byte ring against our 16 KiB polled buffer | AUDIO A4, CD:299 | M-L | G6, Q22 |
+| A3 | A5 leftovers: capture latency compensation, UAC `bDelay`, feature-unit mixer, 24-bit, rate changes on request, UAC2 | mem:a5-uaudio-sblaster-goal | M | |
+| A4 | **`mac_priority`**: unprivileged real-time threads, for the compositor and desktop audio. The MAC framework is not built. ADE also found no `RLIMIT_RTTIME` equivalent: decide a real-time CPU budget (needs an ADR) | AUDIO C8, ADE BL §6 | M | |
+| A5 | `snd` benchmarks: mix, record and CPU per audio second need a paced device (bhyve HDA with a host back end: owner decision); `snd.ctl` 1.179 unexplained; confirm the `snd.open` and `snd.write` wins | AUDIO A2 | M | owner |
+| A6 | Mac Pro audio: the CS4208 codec's GPIO0 gates the speaker amplifier (must be driven high); the headphone jack is a separate device; twelve HDMI audio outputs have no sink. Add to the HD Audio quirk table and AUDIO.md | ADE BL §3b item 8 | S | Q21 |
+| A7 | Sound pane (Otorongo): Jaguar layout with three tabs, device table, one output volume and Mute, test tone; list only outputs with a connected sink | ADE PHASE20 P20.4 | M | D-track |
+| A8 | Per-application volume (Q29); NVIDIA HDMI audio needs a display driver for the card; capture content check in QEMU | AUDIO | S-L | |
+| A9 | Desktop sound: Otorongo uses `sound(4)` and `mixer(3)`; no system sounds are documented as built | OT PERSONALITY-BRIDGE | M | A4 |
+
+## 6. Desktop: Otorongo
+
+Required for Release 2 (derived from ADR-0041 and RELEASE2's exits, since RELEASE2 does not name Otorongo).
+
+### 6.1 Running on AbyssBSD (the large unknowns)
+
+| # | Item | Source | Size | Blocker |
+|---|---|---|---|---|
+| D1 | **Swift 6 toolchain and runtime on AbyssBSD**: FreeBSD's `lang/swift6` is a FreeBSD-userland binary; check the syscalls Swift, Foundation and libdispatch use against our ABI. The first thing to try | OT PORTS:41-46 | M | |
+| D2 | **aarch64**: no swift6 package exists; the Swift tree has never been built there | OT HANDOFF:30 | L | Q3 |
+| D3 | **WindowServer on our DRM, libinput, seatd and evdev**, both architectures. Only run headless, nested and in a jail on FreeBSD so far. How an rc-started daemon gets a seat on a VT is unproven. A VT switch destroys every DRM output (wlroots 0.20); the compositor must release and retake outputs by name | OT PHASE2:1000, ADE PHASE16 | L | G-track |
+| D4 | Run the ports build and smoke scripts in an AbyssBSD guest (QEMU amd64, then aarch64) | OT PHASE7:86-94 | M | D1, D3 |
+| D5 | **Metal run**: Firefox and GTK on DRM, C1 and C2 on metal, a VT switch, the Jaguar checklist from an installed package. Was planned on FreeBSD hardware; now needs an AbyssBSD machine (Q6) | OT PHASE2, PHASE7 S8 | M | Q6, owner at the machine |
+| D6 | **Defect: `WindowServerCoreTests` crashes (signal 11) about half the runs** on FreeBSD 15.2; on Fedora it crashes in wlroots `surface_handle_commit` and hangs printing its backtrace. Undiagnosed (50a9eda7). May be a real use-after-free in the surface handling, which matters for the shipped compositor | OT HANDOFF:268 | M | |
+
+### 6.2 Installed-system integration
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| D7 | Login: wire the choice of Q1. The greeter logs in only the user whose session it is; switching accounts needs a root `loginwindow` that sets uid and gid, which an installed multi-user system needs (Restart and Shut Down act only in a root `loginwindow`) | OT PHASE6 S3 | M |
+| D8 | rc scripts `otorongo_session`, `otorongo_settings_helper` and `etc/pam.d/otorongo` have never run (no root in the jail): test in a clean AbyssBSD guest | OT PORTS:98-104 | S |
+| D9 | Settings: "saved, not applied" (key repeat, pointer speed, display options, Universal Access: the seat and compositor must read them; recheck, later work may have fixed it); panes run inside the shell process; `openPane` unwired; Sharing (`setSharing`, Remote Login reverts); no NTP plan | OT PHASE6 S2 | M |
+| D10 | The settings helper refuses a non-admin and the refusal must be visible; in the live installer session the user is not in `wheel`. System Preferences must open from the live session | ADE BL §3b item 8 | S |
+| D11 | **Setup Assistant** at the first login of a new account (welcome, network, keyboard, account); the installer hands over the state it continues | ADE PHASE16 P16.7 | M |
+| D12 | **Fixed-feature power button**: devctl event for the ACPI fixed-feature button (FreeBSD reports only control-method buttons; seen on the 2013 Mac Pro). The desktop's Restart and Shut Down cannot work without it. Confirm it exists in our ACPI and add a kernel test | ADE BL §6 | S |
+| D13 | `dev.cpu.N` core-type sysctl (performance or efficiency, big or little) so userland does not probe cache topology | ADE BL §6 | S |
+| D14 | Game controllers: DualSense and Xbox One/Series HID, with evdev force feedback (`EV_FF`). Not in v2's docs | ADE P19 §4 | L |
+
+### 6.3 Packaging
+
+| # | Item | Source | Size | Blocker |
+|---|---|---|---|---|
+| D15 | `pkg install` of the desktop in a clean second jail passes the smokes (poudriere; inter-port dependencies are missing from unprivileged packages). PHASE7 exit box 3 | OT HANDOFF:11, PORTS:128 | M | owner: root on the build host |
+| D16 | Release tag and `make makesum` (`distinfo`); the overlay has none; the GitHub tag is a placeholder at 0.7.0 | OT HANDOFF:13 | S | owner |
+| D17 | Foreign-app smokes (Firefox policy, GIMP, Qt, XWayland) need `pkg install xmessage kcalc` as root; Firefox never read the shipped `policies.json`: verify; ESR needs a second copy | OT PHASE7:34,89 | M | owner |
+| D18 | `.desktop` to `.app` post-install hook (a `@postexec` waits for it). ADE's answer to where `/Applications` lives outside `PREFIX`: a `pkg` trigger | OT HANDOFF:20, ADE P17.2 | M |
+| D19 | Ports: `icon-theme.cache` not generated; `libdrm`, `libinput`, `libseat` missing from `LIB_DEPENDS`; the whole `otorongo-appkit` release build fails (`wc-runloop-probe` uses `@testable import`) | OT PORTS:142-149 | S |
+| D20 | PHASE7 exit boxes still unticked: staged install without `.build` (reported done), `otorongo-bundle` replacing the six `make-*-app.sh` (wrappers remain), samples, leftovers. Reconcile the checklist with the progress log | OT PHASE7:86-94 | S |
+| D21 | Runtime closure names no libglib, libX11 or libxcb (ADE's `ldd`-of-every-binary check); ports options off for wlroots X11, libinput `LIBWACOM`, seatd `BASU`, xkbcommon X11. Reconcile with Otorongo's opt-in XWayland lean | ADE BL §7 T.4-T.5 | M |
+| D22 | GTK glue confined to `otorongo-foreign` and one protocol module (a grep rule) | ADE BL §7 T.6 | S |
+
+### 6.4 Compositor and shell lessons carried from ADE
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| D23 | **No disk I/O or lock waits on the compositor's main loop**: ADE's `fsync` of a settings file stalled flips 16 to 900 ms. Audit the WindowServer (fontconfig, `unlink`, config writes) and add "the main thread never sleeps on a vnode" to the C2 bench; a killed compositor loses queued writes | ADE BL §3b item 10 | S |
+| D24 | A window that starts fullscreen gets the display: ignore `unset_maximized` when not maximised; do not re-place a fullscreen or maximised window on map (`firefox --kiosk` repro) | ADE BL F.1 | S |
+| D25 | **Wayland protocols ADE served and Otorongo lacks** (grep-checked): `wp-tearing-control-v1`, `keyboard-shortcuts-inhibit-v1` (with a reserved escape chord), `xdg-toplevel-icon-v1`, `security-context-v1`, `pointer-gestures`. `security-context` is how a privileged protocol is granted per client; `wlr-data-control` should go only to granted clients | ADE P19 §3, §6 | M |
+| D26 | Variable refresh, tearing and direct scan-out of a fullscreen client; the VRR switch in the Displays pane | ADE P19.4 | M |
+| D27 | One **conformance matrix** with a live test per protocol row (subsurfaces, minimised 1 Hz clock, fractional scale, viewporter, presentation time, xdg-shell v6 `suspended`, text-input-v3 with input-method-v2, pointer constraints, cursor shape) and independent clients (GTK sample, Qt `kcalc`, Firefox). Method: "name the object a client receives through a global; if nothing constructs one, the global is furniture" | ADE BL §1-2, HO §5 | M |
+| D28 | Display topology: multi-output, drag and snap, mirroring, display off, `wlr-output-management`; display sleep and idle inhibit behaviour (sleep after N minutes, wake on input, 1 Hz clock for hidden clients) | ADE P14.7, U.9 | L |
+| D29 | D-Bus bridge: keep the seven security rules (peer uid, only services reachable, no client-to-client routing) and a `check-no-bus` build check as tests; GTK menus and Qt dbusmenu follow `org.gtk.Menus.Changed` and `LayoutUpdated` (hold a `Start` on every group); one dialog at a time in the portal; `Request.Close` mid-dialog | ADE BL §1, §2, §5 | M |
+| D30 | Allocation counter as a test for the frame contract (ADE: preallocation sufficed, 15 µs worst frame against 2 ms) | ADE PLAN risk 4 | S |
+| D31 | Software Update and Install Software panes over an update helper (depends on I10) | ADE P17.8-9 | L |
+
+### 6.5 Defects and debt
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| D32 | Flaky tests: `PasteboardServerTests.takesTheSelectionThereIsAndKeepsItWhenItsOwnerGoes` (2 of 40 runs; **may be a real data-loss bug**), `WireMenuCallsTests`, AppKit menu-bar and clock tests; two tests at 0.96 to 0.99 s against the one-second rule | OT HANDOFF:140-150, 274 | S-M |
+| D33 | Harness hygiene: hung stale `xctest` processes; a failed session test hangs `swift test` (the fake window server left running) | OT HANDOFF:28 | S |
+| D34 | `NSAffineTransform.set()` drops the backing scale: on a 2x display later drawing is in pixels; screens report 1024x768 until a configure carries bounds. Matters on real HiDPI displays | OT HANDOFF:255 | S-M |
+| D35 | AppKit ABI: the library-evolution check covers CoreGraphics only; the SDK's swiftinterface build pins `--build-system native` | OT HANDOFF:253 | M |
+| D36 | `NSScrollView` with a document view before a frame crashes in `visibleRect`; `NSSlider` `limitValue` applied twice (may be fixed since); `NSImage` and `NSBezierPath` drawing are main-actor here, unlike Apple's headers | OT PHASE6:161, HANDOFF:258 | S |
+| D37 | Text: bidirectional gaps (word segmentation, joining across lines, RTL cursor rectangles, per-script font choice, layout switching); selection writing direction in the ruler | OT PHASE6:300-312 | M |
+| D38 | Duplicate `RunLoopWatch` and `DescriptorWatch`; `@safe` and `@unsafe` audit not built for `integration`, `samples`, `devtools` | OT AUDIT-UNSAFE | S |
+| D39 | Portal FileChooser: SaveFiles `NotSupported`, no choices, filter or parent window; `oto-filechooser` must be on `PATH` | OT PHASE5:497 | S-M |
+| D40 | Rust-port bug list against imported modules (Q30); Aqua save panel with name field and New Folder, Empty Trash sheet, Terminal and Text Edit real-session boxes: confirm each closed by Otorongo's phase 5 | ADE BL §5, OT PHASE5 | M |
+| D41 | Open questions with proposals still unaccepted: bootstrapd channel-authority rule for the bridge, `gtkmenu` for `geany`, `DBUS_SESSION_BUS_ADDRESS` for every session process, the notification, portal and Qt decisions; trademark and names (Finder, Dock, Aqua) before any public release; licence mixing (BSD-2-Clause tree, MIT-derived files) | OT HANDOFF, NAMES, ROADMAP:92 | S |
+
+### 6.6 Later, not Release 2 (recorded)
+
+The macOS personality foundation (Phase 8 of Otorongo, depends on [macos-personality-design.md](macos-personality-design.md)); PDF
+and printing; Spotlight; Fast User Switching; input-method and CJK composition; AppleScript; the 74 AppKit types marked "partial" and the absent
+ones (`NSComboBox`, `NSMatrix`, `NSStatusItem`, `NSBitmapImageRep`, `NSNib`, Auto Layout and the post-10.2 API, by design); Text Edit, Terminal,
+Finder column-view and Services gaps; a GPU `CoreGraphics` backend; per-version themes; notification extras; XWayland on FreeBSD; a Mac run for the
+open two-SDK items; Jaguar reference sources for composed screens. Details: OT harvest §D.
+
+## 7. Installer, live medium and delivery
+
+Built in v2 ([ADR-0041](adr/0041-otorongo-is-the-desktop.md)). Nothing exists yet in the tree; `cargo xtask install` (T2) and the USB stick
+(T1, T3) are the test side.
+
+| # | Item | Source | Size | Blocker |
+|---|---|---|---|---|
+| I1 | **The installer**: interface, root service, live medium recipe; amd64, then aarch64 | R2 §5, INSTALLER.md | L | Q1, Q2, Q3 |
+| I2 | Design rules to adopt from ADE (add to INSTALLER.md §5): the plan is a value with a golden step list; a safety predicate; the root service refuses what the interface allowed; **a test that installs and boots what it installed** (login on serial, `uname -v` says AbyssBSD) | ADE IS §0, §2 | M | |
+| I3 | Layouts: UFS, then ZFS, then encrypted; scripted install tested in QEMU on both architectures plus the X870E NVMe (the RELEASE2 §5 exit) | R2 §5 | L | N4, Z10 |
+| I4 | Plan validation rules, as test cases: hostname RFC 1123; keymap is a name not a path; time zone with no `..` or leading `/`; account names by `pw`'s rule plus backquote; full names with no `:` or control characters; pool names refuse `mirror`, `raidz`, `draid`, `spare`, `log` prefixes and over-long names, all before `gpart` | ADE BL §5 | S | |
+| I5 | Disk identity: carry the **serial and size**, not only the device name; refuse a disk holding a pool or data; only the media disk may be written; GPT labels unique on the machine (refuse or change the prefix if `abyssefi`, `abyssswap` or `abyssroot` exists) | ADE IS §1.2, §1.5 | S | |
+| I6 | Boot files: `fstab` by GPT label; `CMDLINE` on the ESP; optional UEFI boot entry; kernel, modules and `linker.hints` installed as one set from one build; the disk probe must not fail on a machine without ZFS (`zfs.ko` is a module now) | ADE IS §1.2-1.4, BL §5 | M | |
+| I7 | Live medium: **read-only root plus tmpfs** (read-write is wrong for a shipped stick); a development-only key-only `sshd` that is **absent by default** (marker file `/etc/abyss-live-ssh`; test that a published image has no listening socket or key); keyboard layout shown by name and applied at once | ADE BL §5, PROPOSAL-LIVE-SSH | S | |
+| I8 | Offline install: nothing fetched during install; `dlopen`ed libraries (Mesa driver, glvnd vendor chain) are the trap; a "no network" install test | ADE P21 §4 | S | |
+| I9 | **Probe on the live medium** (ADE's Fathom): measure boot path, modules bound, display, input, disks, network (link, DHCP), audio, power, CPU and memory before installing; exercise the negative case of every probe; a text report on the console when nothing can draw; saved to the stick; gates the install ("no GPU", "no installable disk", "no network device"); feeds H9 and `tests/corpus` | ADE PRODUCT §6.4 | M | |
+| I10 | Updates: a boot environment clone, `pkg` upgrade, migrations run once (`NNNN-name`), one-shot boot with `nextboot`, **confirm at the login screen or revert on the next boot**, keep three; release identity `YYYY.MM.DD-<commit>`. Needs a ZFS root | ADE P17.7, IS §3 | L | Z10, N4 |
+| I11 | T4 rescue on disk (recovery without the stick); test medium needing no FreeBSD partition (T1 to T3 done) | ONE-REPOSITORY §8 | M | |
+| I12 | GPU firmware as a package of plain files with licences checked (Q19) | ONE-REPOSITORY §6.1 | M | Q19 |
+| I13 | Software groups as data (Q17); Dock seeded from the choices | ADE PHASE21 | L | Q17 |
+| I14 | USB port 11 on the X870E fails enumeration three times at boot (not compared with stock) | mem:usb-stick-t1-t2 | S | |
+| I15 | Real install on the Dell and the X870E NVMe (`cargo xtask install` T2 on hardware) | mem:usb-stick-t1-t2 | S-M | Q20 |
+
+## 8. pkgbase and the baseline (R2 §8)
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| P1 | Our kernel and loader as packages from our own repository that `pkg upgrade` never replaces (ADE's finding: `pkg upgrade` would restore FreeBSD's kernel and loader) | R2 §8, ADE IS §3 | L |
+| P2 | The installer installs base from packages (bsdinstall's pkgbase step); `xtask` images and tests built from packages (replace `fetch-base` and `base.txz`) | R2 §8 | M |
+| P3 | `pkg` upgrade of libc, the runtime and files with system flags on a running AbyssBSD; check what `freebsd-update` does to an AbyssBSD install, v1.0 installs included | R2 §8 | M |
+| P4 | Package pipeline lessons: poudriere builder; overlay **split** (`-O` replaces every port it carries; ADE's board overlay replaced FreeBSD's Mesa in the desktop build); pinned ports tree; `PACKAGE_FETCH_BRANCH=latest` can lose a package (swift6 on 16-CURRENT) | ADE P17 §3.1 | L |
+| P5 | Package signing and hosting (Q18) | ADE P17 §6 | M |
+| P6 | Exit: install from packages, base upgrade by `pkg`, reboot into our kernel (QEMU, both architectures); decide 15.x and 16.0 support | R2 §8, §13.6 | M |
+| P7 | **B7**: re-measure performance against stock 15.2 on every machine; ratios against 15.1 are not comparable. Do at a milestone, not per step | BASELINE-15.2 | L |
+| P8 | 15.2 gaps: inotify through nullfs; `getfh`, `fhopen`, `getfhat` not implemented; `jail_lookup_root` stale in known failures; no kyua baseline for the shell case | BASELINE-15.2:115 | M |
+| P9 | `libdrm` patch upstream (render nodes matched by `dev.drm.N.busid`): a freedesktop issue or a `git send-email` to dri-devel; needs an account and a Reviewed-by | ADE UPSTREAMING | S |
+
+## 9. Networking, firewall, encryption and FUSE (R2 §10)
+
+None exists yet.
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| N1 | `pf` with NAT as a **loadable module** (module context S7), stock `pfctl`, `rc.d/pf` loads it; the network gate with and without it | R2 §10, §14 | L |
+| N2 | `vlan`, `lagg`, `gif`, `wg` cloned interfaces (`wg` is the large one) | R2 §10 | M each |
+| N3 | Bridge spanning tree (`IFBIF_STP` returns `EOPNOTSUPP`) | CD:251 | S-M |
+| N4 | **GELI** (`geom_eli`, crypto(9)) with loader unlock, before an encrypted installer layout | R2 §10, §5 | L |
+| N5 | FUSE (`fusefs`) | R2 §10 | L |
+| N6 | kyua cases for each pass or listed with a reason | R2 §10 | M |
+| N7 | `nvme` under INTx: admin timeout and recovery queue (controller without MSI-X) | ROADMAP:511-538 | S |
+| N8 | Deviations to close when a program needs them: accept filters, `SO_REUSEPORT_LB`, SCTP and UDP-Lite absent, kTLS software only, `SIGIO`, `MSG_PEEK` control messages | CD:224-253 | S each |
+
+## 10. Modules (R2 §14)
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| K1 | S7 (`pf` module) is N1; S8: confirm the exit "a UFS system carries no ZFS code" and the loader's `zfs_load` | MODULES §10 | S |
+| K2 | Exit: kernels carry no GPU, ZFS or `pf`; the perf components still pass; ACPI devmatch on the board (S6 ran only on the X870E) | R2 §14 | M |
+| K3 | Open questions: witness discovery from unresolved imports automated (q11); module allocation ledger (q2); other drivers as modules (Wi-Fi, Bluetooth, video engine; q7); kernel address placement (q5); firmware packaging (q6, Q19) | MODULES §11 | M |
+| K4 | Release builds only: exports break only in `cargo xtask build --release` after a module-called change; add a CI check | mem:nextboot-t3 | S |
+| K5 | Revoking GPU files at unload (G9) | MODULES §7.5 | M |
+
+## 11. Machines and RV64
+
+| # | Item | Source | Size | Blocker |
+|---|---|---|---|---|
+| M1 | **Radxa Dragon Q8B** (never booted; best effort): serial, pins, firmware calls, power and clock votes, CPU frequency, sensors, SMMUv2 behind Qualcomm's hypervisor, 2.5 GbE (TC956x); open table in `docs/boards/radxa-dragon-q8b/README.md`: DisplayPort over USB-C, microphone and headset buttons, camera, NPU | R2 §9, boards | L | Q25 |
+| M2 | **Mac Pro 2013** (parked before MP4): MP0 capture, MP2 corpus tests, `bge` on hardware, MP4 stick image and first boot, thermal gate, no watchdog (`ichwd` disabled), EIST and `_CST`, HD Audio C602J, Thunderbolt 2, D700 (G10); CPU mitigations (PTI, IBRS, MDS) when a supported machine needs one (this one does) | MACPRO.md, CD:201 | L | Q21 |
+| M3 | **Dell OptiPlex 3060**: real install (Q20), Intel UHD 630 driver (framebuffer only today), `igc` and `bge` hardware runs, `fsx`, `fsck_ffs` and `devinfo` comparisons, SATA RAID class write path | R2 §9, mem:dell-drivers | M-L | Q20 |
+| M4 | **Orange Pi 6 Plus**: sound A1, G3, G5, dumps (`dumpon` not in rc files, persistent dump partition, last stage), `nvme0` fatal status, little-core code-layout residual, `ctxsw.cross` big-core 1.10, perf reruns (loopback TCP, `connect.net` 6.3x from 2026-11-21: recheck), board code-layout notes | mem:opi6p-*, R2 §7 | M-L | Q23 |
+| M5 | **X870E**: G4, `rge` RTL8125D revisions other than the one in hand (host-tested only), `amdsbwd` untested, one dark-screen hang after reboot, USB port 11 (I14), iGPU modes, `hwpstate` and `cppc`; boot order hazard (the stick first, then stock FreeBSD, then Fedora) | ROADMAP:540-552, mem:x870e-reboot-hazard | M | |
+| M6 | **Z690-A**: AbyssBSD on the build server (`igc` works); Navi 22 driver (G6); sound (A2); CI is down while it runs | mem:z690a-abyssbsd-bringup | L | Q22 |
+| M7 | Late-flip, Wi-Fi and similar facts from ADE's metal sittings: confirm which of its machines map to ours (the 12700KF is the Z690-A?) and which rows are still owed (installed on metal, second display, S3) | ADE BL §3 | S | |
+| R1 | **RV64 (Phase 12)**: `arch/riscv64` (S-mode entry, Sv48, traps, SBI, AIA from ACPI RHCT/MADT); riscv64 `abi` (struct layouts, signal frames, `ecall`); FreeBSD riscv64 base multi-user on QEMU `virt` (the P6-equivalent exit) | ROADMAP P12 | L | Q7 |
+| R2 | RV64 board (BPI-SM10): save the SPI NOR and U-Boot environment first; SpacemiT K3 edk2 port with ACPI; NVMe boot; RPMI | ROADMAP P12 | L | hardware, firmware |
+| R3 | PERFORMANCE.md rule for RV64 (no FreeBSD on the board); HAL-seam follow-up record; hardware breakpoints (`PT_*DBREGS`); modules on RV64 (MODULES q8); desktop availability on riscv64 | ROADMAP P12, R2 §7 | S-M | |
+| R4 | IOMMU for the Radxa (SMMUv2, stage 2). x86 VT-d and AMD-Vi with interrupt remapping, ATS and PASIDs are post-Release 2 (ADR-0032) | IOMMU §9 | L | M1 |
+
+## 12. Validation, bugs and tooling
+
+### 12.1 Performance gates at phase end
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| V1 | Phase-end gate reruns for Release 2: network (`jailnet`, `pf`), scheduler (`nice`), VM (`overcommit`), ZFS, sound, modules; B7 (P7); the X870E LRO pure-ACK folding; `ctxsw.cross` on big cores. Full CI, kyua and perf run **only at milestone exits** | R2 §7, mem:ci-at-milestone-exits | L |
+| V2 | Diagnostics near a gate, picked up only when a component nears it: `tcp.rr.lo.p50` 1.40 on big cores, `tcp.lo.s4`, `thr.rwlock.t2`, `mtx.t4` (unfair mutex), `kevent.pipe1000` 7%, `fs.suj.par_create` 2.7x in bhyve (3.0 on the X870E), `swap.in` 1.8/1.3. Little cores: layout swings 20 to 60%, so compare by instruction count | ROADMAP:510-517, 1023 | M |
+
+### 12.2 Known bugs and flakes
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| X1 | Open list from PHASE11: sync that overlaps another does not wait for dependencies (soft dependencies); possible stale write on a re-written page during write-back (unreproduced); inode-table growth with no soft failure; heap panic against `M_WAITOK` with no memory; page allocation `SIGBUS` against FreeBSD's wait; sparse mmap file written twice; `minherit(INHERIT_COPY)` with fork; `time -l` `maxrss` 0; `procstat -kk 0`; `security.bsd.stack_guard_page` and `security.mac` missing | PHASE11:239-262 | M |
+| X2 | A writable-mapped file rewrites its pages at every write-back (no write-protect when clean) | CD:246 | M |
+| X3 | `pshared` flake (12/12 alone); aarch64 shared-memory swap guest untested; heap panic under extreme swap pressure | mem:release2-s7-closed-open-items | S-M |
+| X4 | Swap and reservations: partial unmaps and shared memory not charged as FreeBSD does; files and tmpfs lack reservations; wired and `mlock` of files, md(4) swap, `procctl` OOM-protect, `SHM_LARGEPAGE` | SWAP.md:142-303 | M |
+| X5 | Dumps: a boot case for a panic during device shutdown; `dumpon` into rc files; persistent dump on the board | DUMP.md | S-M |
+| X6 | `nvme0` fatal status (Orange Pi); xhci first-transfer timeouts (the mouse was fixed by serialising interface attach; the device ignoring parallel requests was not chased); the board fails to return from reboot about 4 in 140 times (firmware) | mem:sky1-display-lock-fix | M |
+| X7 | Jails: `EVFILT_JAILDESC` EINVAL; hardware debug registers (forked child starts with none, `%dr7` bit 13 refused); `fsx` and `fsck_ffs` on a USB disk (deferred by the owner) | CD, ROADMAP:918 | S |
+| X8 | Missing syscalls and interfaces when a program needs them: `kcmp`, `membarrier`, cpuset domains, `posix_fadvise`, `mincore` dirty accounting, `procctl` rest, `rfork` flags, core dumps, audit, KTR extended errors, devstat 224-entry cap, `/dev/mem` limits, process-descriptor times | CD:200-275 | M each |
+| X9 | QEMU 10.1 and 10.2 race (11.1.3 required); the `aarch64-el2` boot case times out intermittently | mem:aarch64-qemu-tests-off | S |
+| X10 | Regression cases from old fork-era bugs (ADE): unmount of a jail root with nullfs over tmpfs (lock order), destroying many ZFS clones, core-dump path handling when the binary moved, a power button reported by devd | ADE BL §6, P17 | S |
+| X11 | Compile-time lock-level tokens not built; aarch64 numbers not recorded for some items; unsafe-review upkeep (about 40 interfaces, `unsafe-review.tsv`) | ROADMAP:114, 137 | S-M |
+
+### 12.3 Tooling and CI
+
+| # | Item | Source | Size |
+|---|---|---|---|
+| T1 | Verify full CI on the v2 layout after the first `exit/*` tag: the hook skips `desktop/`-only changes; the `build` remote now points at the v2 bare repository | mem:v2-migration | S |
+| T2 | Swift tests on the FreeBSD jail and Linux in CI; the jail and VM images stay outside the repository | MIGRATION-V2 §6 | S |
+| T3 | `xtask` traps: plain `x86_64` and `aarch64` cases run kernel tests, `-kld` and `-shell` cases do not; a worktree needs `build/dist` copied from `main`; `/tmp` is memory-backed (use `~/.cache`) | memory notes | – |
+| T4 | Rustup self-hosting toolchain (ADR-0031), manuals installation (MANUALS.md): status unclear | ROADMAP:1076 | M |
+
+## 13. Not carried from ADE
+
+Dropped on purpose; recorded so nobody re-harvests them.
+
+- ADE's toolkit and shell internals (Aqua toolkit, theme layers and Trench, draw lists, golden scenes, `CurrentIPC`); Islands, Shoals; its session services
+  and installer code (`anchor`, `abyss-jaild`, `jailkeeper`, `abyss-install`); the Swift-on-Linux VM harness; the Rust-port history; the phase narratives
+  PHASE2 to PHASE16, STATUS and HANDOFF; fork build mechanics (`buildworld`, rebase discipline, submodule pins, `mac_priority` kmod, `hms`).
+- Apps out of scope for the Jaguar bundle: Chess, iChat, Script Editor, Keychain Access, Classic, Inkwell, AirPort, NetInfo, ColorSync.
+- **GPL-derived and kernel-module sources, never consulted**: `kmod/drm`, `kmod/drm-msm`, the LinuxKPI kmod ports, Linux msm bug patches. The Radxa Iris
+  firmware port is out unless ruled (Q19).
+- ADE's `ly` login and the Scoria install choice (withdrawn); ADE's "no XWayland" ruling (Otorongo's open question stands on its own).
+- `docs/BUILDING.md` (cross-building the FreeBSD fork); keep only the Radxa boot-image notes if that board is revived.
+
+## 14. A suggested order (a proposal, not a ruling)
+
+1. **Rulings and housekeeping**: Q1 to Q8, then H1 to H5. Nothing else is blocked on code.
+2. **Desktop on our kernel**, because it is the largest unknown: D1, D3 (with G12 on the X870E), D6, then D4 and D5. This tells whether the desktop and installer fit in Release 2.
+3. **Installer** once Q1 to Q3 are answered: I1 to I9 in QEMU on both architectures, then I15 on hardware (Q20).
+4. **ZFS closeout** (Z1 to Z4), then GELI (N4) and the encrypted layout, then updates (I10).
+5. **Networking set** (N1 to N6) and the module exit (K1, K2).
+6. **pkgbase** (P1 to P6).
+7. **Machines**: X870E and Dell first (no owner dependency beyond Q20), board items when it comes back, Mac Pro and Radxa as the owner allows.
+8. **RV64** only if Q7 keeps it; the board's late arrival makes QEMU work first.
+9. **Phase-end gates** (V1) once, at the end, with B7 (P7).
+
+Inside each step, take the largest gap first, not the quick wins.
