@@ -16,6 +16,11 @@ import CWlroots
 import Glibc
 #endif
 
+/// In the serialized `Wlroots` suite: two of these make a whole headless server,
+/// and wlroots keeps process-wide state, so they must not overlap another
+/// session (the whole run crashed in `wlr_buffer_try_from_resource` about
+/// half the time when they did).
+extension Wlroots {
 @Suite struct XWaylandTests {
     // MARK: opt-in
 
@@ -155,4 +160,5 @@ import Glibc
         #expect(s.compositor.xwaylandDisplayName == nil)
         #expect(access(file, F_OK) != 0)
     }
+}
 }

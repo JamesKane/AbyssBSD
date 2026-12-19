@@ -4,6 +4,11 @@ import Testing
 import CWlroots
 @_spi(Otorongo) import WindowServerCore
 
+/// In the serialized `Wlroots` suite: this brings up a display and a backend,
+/// and wlroots keeps process-wide state, so it must not overlap another
+/// session (it crashed the whole run in `wlr_buffer_try_from_resource` about
+/// one run in ten, when it did).
+extension Wlroots {
 @Suite struct SkeletonTests {
     @Test func builtAgainstWlroots020() {
         #expect(WindowServer.wlrootsVersion.hasPrefix("0.20."))
@@ -18,6 +23,7 @@ import CWlroots
         let backend = try #require(wlr_headless_backend_create(wl_display_get_event_loop(display)))
         wlr_backend_destroy(backend)
     }
+}
 }
 
 @Suite struct CaptureTests {

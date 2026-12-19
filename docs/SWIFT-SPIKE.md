@@ -17,7 +17,7 @@ a user account. Build products live on a tmpfs, because the guest root had 2 GB 
 | `fatalError` | symbolized backtrace, `SIGILL`, exit in 0.1 s; no hang |
 | Otorongo `tools/dev test`: platform, ipc, services, coregraphics, text, appearance, devtools, appkit, samples, shell | all pass |
 | windowserver: live sessions, shutdown, privileged peer | pass |
-| windowserver: `WindowServerCoreTests` (D6) | passed 8 of 8 direct runs and 6 of 6 `swift test` runs after one earlier signal 11; not diagnosed |
+| windowserver: `WindowServerCoreTests` (D6) | crashed about 1 run in 10 in parallel; cause found and fixed (below) |
 | apps | all pass after the pty spawn fix below |
 | integration | not run |
 
@@ -55,6 +55,14 @@ closed the slave. 0 failures in 300 runs, against about 5%; the platform and app
 
 This is also the likeliest reading of the "known" `swift6` errata search: none matched; the cause was ours to find, in
 Otorongo.
+
+## D6: the window server test crash
+
+Reproduced on our kernel (about 1 run in 10; 0 in 40 with `--no-parallel`). Core dumps in `lldb` all showed the same
+fault: `wlr_buffer_try_from_resource` calling through a clobbered entry of wlroots' global list of buffer-resource
+interfaces. Filtering showed the serialized `Wlroots` suite alone never crashed (0 in 60); adding `XWaylandTests` made
+half the runs crash (21 in 40). It and `SkeletonTests` bring up wlroots outside the serialized suite. Moved both in:
+0 crashes in 100 runs. A test bug, not a kernel or compositor one, and the same on FreeBSD's own kernel.
 
 ## Left for D1
 

@@ -192,7 +192,7 @@ Required for Release 2 (derived from ADR-0041 and RELEASE2's exits, since RELEAS
 | D3 | **WindowServer on our DRM, libinput, seatd and evdev**, both architectures. Only run headless, nested and in a jail on FreeBSD so far. How an rc-started daemon gets a seat on a VT is unproven. A VT switch destroys every DRM output (wlroots 0.20); the compositor must release and retake outputs by name | OT PHASE2:1000, ADE PHASE16 | L | G-track |
 | D4 | Run the ports build and smoke scripts in an AbyssBSD guest (QEMU amd64, then aarch64) | OT PHASE7:86-94 | M | D1, D3 |
 | D5 | **Metal run**: Firefox and GTK on DRM, C1 and C2 on metal, a VT switch, the Jaguar checklist from an installed package. Was planned on FreeBSD hardware; now needs an AbyssBSD machine (Q6) | OT PHASE2, PHASE7 S8 | M | Q6, owner at the machine |
-| D6 | **Defect: `WindowServerCoreTests` crashes (signal 11) about half the runs** on FreeBSD 15.2; on Fedora it crashes in wlroots `surface_handle_commit` and hangs printing its backtrace. Undiagnosed (50a9eda7). May be a real use-after-free in the surface handling, which matters for the shipped compositor | OT HANDOFF:268 | M | |
+| D6 | **Defect: `WindowServerCoreTests` crashed (signal 11)**: fixed 2026-12-19. Two suites that bring up wlroots (`XWaylandTests`, `SkeletonTests`) ran outside the serialized `Wlroots` suite and overlapped its sessions; wlroots keeps process-wide state. Test-only; the compositor is not at fault. 0 crashes in 100 runs on AbyssBSD (was about 1 in 10; 1 in 2 in the FreeBSD jail). See `desktop/otorongo/docs/HANDOFF.md` | OT HANDOFF:268 | M | done |
 
 ### 6.2 Installed-system integration
 
