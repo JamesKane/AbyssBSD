@@ -100,9 +100,17 @@ Otorongo overlay's `x11/otorongo` now run-depends on `swift-runtime` (`lang/swif
 `devel/otorongo-devel` run-depends on `swift-runtime` too: the compiler a client uses is the client's choice. The port was
 staged, checked (`check-plist`, `stage-qa`) and packaged with `make package` against a ports checkout on the build server (not
 in a poudriere jail), and a program ran against its stripped libraries. Otorongo's own kits (CoreGraphics, the text kits, Appearance, AppKit and the platform and IPC libraries) are shared
-libraries too, installed once in `/usr/local/lib/otorongo` (desktop/otorongo/docs/PORTS.md). Not done: FoundationNetworking
-and FoundationXML are not in the runtime package, and the kits were checked on amd64 only (the desktop's SwiftPM build does
-not run on aarch64 yet).
+libraries too, installed once in `/usr/local/lib/otorongo` (desktop/otorongo/docs/PORTS.md). On aarch64 they are the `otorongo-kits` package
+(`make-kits-pkg.sh`: the six libraries from a cross-built release build of the shell package, ABI `FreeBSD:15:aarch64`,
+4 MB, depends on `swift-runtime`, registered with `ldconfig`). Cross-building them needed two changes in
+`build-package.sh`: `-Xcc -fPIC` (clang does not make position-independent code for aarch64 FreeBSD by default, and a shared
+library needs it) and `-Xlinker -L` to the package prefix (a program linking a kit also names `-lxkbcommon` and the like).
+Checked 2026-12-19: in the aarch64 guest `kits-guest.sh` installs only `swift-runtime` and `otorongo-kits` (no toolchain),
+runs `oto-dockshot` (the Dock drawn through AppKit, CoreGraphics, the text kits and Appearance into a PNG) with `ldd` showing
+the kits from `/usr/local/lib/otorongo` and Swift from `/usr/local/lib/swift-runtime`, and the PNG is written; after
+`pkg delete otorongo-kits` the program no longer starts (`kits package smoke test passed`). `ci.sh` runs the cross-build, the
+package and this test and keeps `otorongo-kits-aarch64-0.7.0-<commit>.pkg`. Not done: the desktop's own ports build for
+aarch64 (a native SwiftPM build in the guest or on the board), FoundationNetworking and FoundationXML.
 
 Publishing the tar and the package outside the build server (a package repository with `pkg repo`, a release page, signing) is not done: it needs a place to host them and a signing key, which are the owner's to choose.
 

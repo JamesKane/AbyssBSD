@@ -33,8 +33,16 @@ sh "$here/make-runtime-pkg.sh" aarch64 "$B/pkgout-runtime-aarch64"
 rt_=$B/pkgout-runtime-aarch64/swift-runtime-6.4.4.pkg
 sh "$here/make-runtime-pkg.sh" amd64 "$B/pkgout-runtime-amd64"
 rtamd_=$(ls "$B"/pkgout-runtime-amd64/swift-runtime-*.pkg)
+# Otorongo's kits for aarch64 (D8a): cross-build the shell package in release (it links all six kit libraries), pack the
+# libraries as otorongo-kits, and make the program that proves them in the guest.
+otodir=$here/../../desktop/otorongo/Packages/otorongo-shell
+rel=$B/otopk/ci-shell/aarch64-unknown-freebsd/release
+sh "$here/build-package.sh" "$otodir" "$B/otopk/ci-shell" -c release
+sh "$here/make-kits-pkg.sh" "$rel" "$B/pkgout-kits"
+sh "$here/stage-kitproof.sh" "$rel" "$B/kitproof-aarch64.tar"
+kits_=$B/pkgout-kits/otorongo-kits-0.7.0.pkg
 if [ "${SWIFT_CI_SMOKE:-1}" = 1 ]; then
-	sh "$here/smoke-qemu.sh" "$tar_" "$pkg_" "$rt_"
+	sh "$here/smoke-qemu.sh" "$tar_" "$pkg_" "$rt_" "$kits_" "$B/kitproof-aarch64.tar"
 else
 	echo "ci: guest smoke test skipped (SWIFT_CI_SMOKE=0): the tar is built but not proven, so it is not kept"
 	exit 0
@@ -48,10 +56,11 @@ cp "$tar_" "$dir/swift-aarch64-freebsd15.2-$rev.tar"
 cp "$pkg_" "$dir/swift-aarch64-6.4.4-$rev.pkg"
 ( cd "$dir" && sha256 "swift-aarch64-6.4.4-$rev.pkg" > "swift-aarch64-6.4.4-$rev.pkg.sha256" )
 cp "$rt_" "$dir/swift-runtime-aarch64-6.4.4-$rev.pkg"
+cp "$kits_" "$dir/otorongo-kits-aarch64-0.7.0-$rev.pkg"
 cp "$rtamd_" "$dir/swift-runtime-amd64-$(basename "$rtamd_" .pkg | sed 's/^swift-runtime-//')-$rev.pkg"
-( cd "$dir" && for f in swift-runtime-*-$rev.pkg; do sha256 "$f" > "$f.sha256"; done )
+( cd "$dir" && for f in swift-runtime-*-$rev.pkg otorongo-kits-*-$rev.pkg; do sha256 "$f" > "$f.sha256"; done )
 # Three latest of each kind (the names before the revision differ per kind).
-for kind in swift-aarch64-freebsd15.2 swift-aarch64-6.4.4 swift-runtime-aarch64 swift-runtime-amd64; do
+for kind in swift-aarch64-freebsd15.2 swift-aarch64-6.4.4 swift-runtime-aarch64 swift-runtime-amd64 otorongo-kits-aarch64; do
 	ls -t "$dir/$kind"-* 2>/dev/null | grep -v '\.sha256$' | tail -n +4 | while read -r old; do rm -f "$old" "$old.sha256"; done
 done
 cat "$dir"/*-$rev.*.sha256

@@ -11,4 +11,6 @@ PK=${PK:-$B/pkgprefix}
 export PKG_CONFIG_SYSROOT_DIR=$PK
 export PKG_CONFIG_LIBDIR=$PK/usr/local/libdata/pkgconfig:$PK/usr/local/lib/pkgconfig:$PK/usr/local/share/pkgconfig
 export OTO_VENDORED_SYNTAX_DIR=${OTO_VENDORED_SYNTAX_DIR:-$B/syntax604/swift-syntax}
-cd "$d" && swift build --build-system native --swift-sdk aarch64-freebsd15.2 --scratch-path "$s" "$@"
+# -fPIC: the kits are shared libraries, and clang does not make position-independent code for aarch64 FreeBSD by default.
+# -L: a program that links a kit library also names the libraries the kit needs (-lxkbcommon, ...), which pkg-config no longer finds for it.
+cd "$d" && swift build --build-system native --swift-sdk aarch64-freebsd15.2 --scratch-path "$s" -Xcc -fPIC -Xlinker -L$PK/usr/local/lib -Xlinker --rpath-link=$PK/usr/local/lib "$@"

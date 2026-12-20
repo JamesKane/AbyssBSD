@@ -7,6 +7,8 @@ set -eu
 tar_=${1:?tar}
 pkg_=${2:-}   # optional: the .pkg of the same toolchain, installed and used in the guest too
 rt_=${3:-}    # optional: the swift-runtime .pkg, installed alone (no toolchain) to run what the toolchain built
+kits_=${4:-}  # optional: the otorongo-kits .pkg, and
+proof_=${5:-} # the tar of the program that draws through the kits (stage-kitproof.sh): run with only rt_ and kits_ installed
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=${SWIFT_CI_DIR:-$HOME/abyss/ci/swift}
@@ -52,4 +54,12 @@ printf '%s\n' "$out" | grep -v libSwiftScan || true
 printf '%s\n' "$out" | grep -q '^smoke test passed$' || { echo "smoke-qemu: FAILED: the guest did not print 'smoke test passed'"; exit 1; }
 [ -z "$pkg_" ] || printf '%s\n' "$out" | grep -q '^package smoke test passed$' || { echo "smoke-qemu: FAILED: the package did not install and work in the guest"; exit 1; }
 [ -z "$rt_" ] || printf '%s\n' "$out" | grep -q '^runtime package smoke test passed$' || { echo "smoke-qemu: FAILED: the runtime package did not run the program alone"; exit 1; }
+if [ -n "$kits_" ]; then
+	must "copy the kits package" sh -c "$ssh_ 'cat > /opt/kits.pkg' < '$kits_'"
+	must "copy the kits proof program" sh -c "$ssh_ 'cat > /opt/proof.tar' < '$proof_'"
+	must "copy kits-guest.sh" sh -c "$ssh_ 'cat > /root/kits.sh' < '$here/kits-guest.sh'"
+	rc=0; out=$($ssh_ "sh /root/kits.sh /opt/rt.pkg /opt/kits.pkg /opt/proof.tar 2>&1" 2>&1) || rc=$?
+	printf '%s\n' "$out"
+	printf '%s\n' "$out" | grep -q '^kits package smoke test passed$' || { echo "smoke-qemu: FAILED: the kits package did not work in the guest (status $rc)"; exit 1; }
+fi
 echo "smoke-qemu: PASS"

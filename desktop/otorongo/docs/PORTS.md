@@ -61,7 +61,7 @@ Checked 2026-12-19 in the CI jail (FreeBSD 15.1 amd64, `swift6` 6.4.0): every pa
 `-Xswiftc -no-toolchain-stdlib-rpath` (the programs' `RUNPATH` is `$ORIGIN`, no path into the toolchain) with the
 `swift-runtime` package installed in the jail: all three ports stage, `check-plist` finds nothing, `stage-qa` reports no
 error, the packages build (`otorongo` 4.6 MB, was 10.2 MB; `otorongo-devel` depends on `swift-runtime`), and the headless
-session runs from the staged tree (`staged-session: ok`). aarch64: not run (no SwiftPM there yet).
+session runs from the staged tree (`staged-session: ok`). aarch64: the kits are cross-built into the `otorongo-kits` package and proven in an aarch64 guest (docs/SWIFT-AARCH64.md); the ports build itself is amd64 only.
 
 ### The SDK, and what it lacks
 
