@@ -99,6 +99,9 @@ pub struct Card {
     driver: Arc<dyn DrmDriver>,
     /// The open file with modesetting rights: the master.
     master: SpinLock<Option<(u64, u32)>>,
+    /// Whether a master has had the display since the console last had it
+    /// ([`console_returned`] puts the console back once).
+    driven: AtomicBool,
     next_group: AtomicU32,
     next_file: AtomicU64,
     revoked: AtomicBool,
@@ -142,6 +145,7 @@ pub fn register(driver: Arc<dyn DrmDriver>) -> Result<Arc<Card>, Errno> {
         unit,
         driver,
         master: SpinLock::new(None),
+        driven: AtomicBool::new(false),
         next_file: AtomicU64::new(1),
         revoked: AtomicBool::new(false),
         files: SpinLock::new(Vec::new()),
@@ -193,6 +197,20 @@ pub fn panic_restore() {
     };
     for c in cards.values() {
         c.driver.panic_restore();
+    }
+}
+
+/// A text window of the virtual terminals is on the screen: every card that
+/// has had a master since the console last had the display, and has none now
+/// (the compositor's seat daemon dropped it when its virtual terminal went
+/// away), shows the console again ([`DrmDriver::last_close`]). With a master
+/// the display stays as it is, as `drm_fb_helper_restore_fbdev_mode` leaves
+/// it. A card nobody drove is left alone, so switching among text windows
+/// costs nothing.
+pub fn console_returned() {
+    let cards: Vec<Arc<Card>> = CARDS.lock().values().cloned().collect();
+    for c in cards {
+        c.console_returned();
     }
 }
 
@@ -403,7 +421,10 @@ impl Card {
         let mut m = self.master.lock();
         match *m {
             Some((_, group)) => open.group.store(group, Ordering::Release),
-            None => *m = Some((open.id, open.new_group(pid))),
+            None => {
+                *m = Some((open.id, open.new_group(pid)));
+                self.driven.store(true, Ordering::Release);
+            }
         }
     }
 
@@ -423,8 +444,19 @@ impl Card {
                     open.group.load(Ordering::Acquire)
                 };
                 *m = Some((open.id, group));
+                self.driven.store(true, Ordering::Release);
                 Ok(())
             }
+        }
+    }
+
+    /// [`console_returned`] for this card.
+    pub(crate) fn console_returned(&self) {
+        if self.is_revoked() || self.master.lock().is_some() {
+            return;
+        }
+        if self.driven.swap(false, Ordering::AcqRel) {
+            self.driver.last_close();
         }
     }
 
@@ -544,6 +576,7 @@ impl Drop for Open {
         if !self.render && !self.card.is_revoked() {
             let others = self.card.open_files().iter().any(|f| !f.render);
             if !others {
+                self.card.driven.store(false, Ordering::Release);
                 self.card.driver().last_close();
             }
         }

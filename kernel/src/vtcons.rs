@@ -136,6 +136,10 @@ impl vt::Host for Host {
     fn beep(&self, hz: u32, ms: u32) {
         let _ = crate::beep::sysbeep(hz, u64::from(ms) * 1_000_000);
     }
+
+    fn text_window_shown(&self) {
+        drm::console_returned();
+    }
 }
 
 /// `kern.vt.enable_bell`, 0 unless the command line sets it (a tunable

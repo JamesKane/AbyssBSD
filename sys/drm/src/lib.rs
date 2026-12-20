@@ -40,7 +40,9 @@ mod tests;
 mod vblank;
 
 pub use build::{KmsBuilder, in_formats_blob};
-pub use card::{Card, Open, cards, panic_restore, register, retire_firmware_cards};
+pub use card::{
+    Card, Open, cards, console_returned, panic_restore, register, retire_firmware_cards,
+};
 pub use dmabuf::DmaBuf;
 pub use driver::{DriverInfo, DrmDriver, DumbLimits, IoctlCx};
 pub use live::{Quiesce, quiesce, retired_cards};

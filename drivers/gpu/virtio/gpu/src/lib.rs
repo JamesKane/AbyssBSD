@@ -254,7 +254,7 @@ impl DrmDriver for GpuCard {
 
     fn last_close(&self) {
         // Nobody drives the display: the console is shown again.
-        if self.screen.console.get().is_none() {
+        if self.screen.console.get().is_none() || self.screen.console.is_visible() {
             return;
         }
         let taken = self.screen.scanout.lock().take();

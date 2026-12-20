@@ -93,6 +93,11 @@ pub trait Host: Send + Sync {
     /// Sounds `hz` for `ms` milliseconds, if there is a speaker
     /// (`sysbeep`).
     fn beep(&self, hz: u32, ms: u32);
+    /// A text window is now the one on the screen, so a display driver that a
+    /// graphics window's program (a compositor) had may show the console again
+    /// (`vt_fb_postswitch`'s `fb_set_par`, which restores the console's mode
+    /// when no program is master).
+    fn text_window_shown(&self) {}
 }
 
 /// A window's state beyond its terminal (`struct vt_window`).
@@ -178,6 +183,9 @@ struct Vt {
     active: AtomicUsize,
     /// The visible window changed since the last frame.
     dirty: AtomicBool,
+    /// A text window was switched to: the display driver may show the console again
+    /// ([`Host::text_window_shown`]), before the next frame.
+    text_shown: AtomicBool,
     /// The next frame draws every cell (`VDF_INVALID`).
     invalid: AtomicBool,
     /// The visible window's view moved through its history: every row
@@ -250,6 +258,7 @@ pub fn start(display: Display, early: &[u8], host: &'static dyn Host) -> Result<
         windows,
         active: AtomicUsize::new(CONSWINDOW),
         dirty: AtomicBool::new(true),
+        text_shown: AtomicBool::new(false),
         invalid: AtomicBool::new(true),
         moved: AtomicBool::new(false),
         holds: PreemptLock::new(0),
@@ -533,6 +542,10 @@ impl Vt {
         }
         self.active.store(to, Ordering::Release);
         self.invalidate(to);
+        // The flush thread tells the host, which may sleep.
+        if !self.state.lock().win[to].graphics {
+            self.text_shown.store(true, Ordering::Release);
+        }
         self.switched.wake_all();
         if self.state.lock().win[cur].kbdmode == K_XLATE {
             self.save_kbd_state(cur);
@@ -869,6 +882,9 @@ fn thread(s: &Sleepable) {
             vt.dirty.load(Ordering::Acquire) || vt.state.lock().dead.is_some()
         });
         vt.dirty.store(false, Ordering::Release);
+        if vt.text_shown.swap(false, Ordering::AcqRel) {
+            vt.host.text_window_shown();
+        }
         vt.flush(Some(s));
         vt.check_dead();
         vt.host.sleep_ns(s, 1_000_000_000 / TIMERFREQ);

@@ -3110,6 +3110,42 @@ fn the_console_comes_back_when_the_last_file_on_the_cards_own_node_closes() {
     c.unregister(&s());
 }
 
+#[test]
+fn a_text_window_gives_the_console_back_once_the_master_has_let_go() {
+    setup();
+    let lasts = Arc::new(Mutex::new(0u32));
+    let c = crate::register(Arc::new(Render {
+        closed: Arc::default(),
+        seen_files: Arc::default(),
+        last_closes: Arc::clone(&lasts),
+    }))
+    .unwrap();
+    // Nobody has driven the display: nothing to give back.
+    c.console_returned();
+    assert_eq!(*lasts.lock().unwrap(), 0);
+    let a = open(&c);
+    // A master holds it: a text window on the screen leaves it alone.
+    c.console_returned();
+    assert_eq!(*lasts.lock().unwrap(), 0);
+    // The seat daemon drops the master as the compositor's terminal goes away.
+    assert_eq!(call(&a, DRM_IOCTL_DROP_MASTER, &mut []), Ok(0));
+    c.console_returned();
+    assert_eq!(*lasts.lock().unwrap(), 1);
+    // Switching among text windows costs nothing more.
+    c.console_returned();
+    assert_eq!(*lasts.lock().unwrap(), 1);
+    // The terminal returns, the seat daemon makes the file master again, and the next
+    // switch away gives the console back again.
+    assert_eq!(call(&a, DRM_IOCTL_SET_MASTER, &mut []), Ok(0));
+    c.console_returned();
+    assert_eq!(*lasts.lock().unwrap(), 1);
+    assert_eq!(call(&a, DRM_IOCTL_DROP_MASTER, &mut []), Ok(0));
+    c.console_returned();
+    assert_eq!(*lasts.lock().unwrap(), 2);
+    drop(a);
+    c.unregister(&s());
+}
+
 /// A fence a test finishes by hand, and that wakes whoever asked to be told.
 #[derive(Default)]
 struct Gate {
