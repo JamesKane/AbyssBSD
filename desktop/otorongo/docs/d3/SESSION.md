@@ -30,7 +30,7 @@ Nothing keeps a `wlr_output` pointer past wlroots' destroy signal.
   the outputs; a flag for the stand-in) and `onSessionActive(Bool)` (the real `wlr_session.events.active`, same seam for
   the stand-in). On DRM the backend's own listener of that signal was registered first: when `onSessionActive(false)`
   runs the outputs are already destroyed, and when `onSessionActive(true)` runs the new ones are already announced.
-  The code does not depend on that order: it decides by `paused` at the moment of loss.
+  Loss is decided by `paused` at the moment of the destroy, not by the signal order. The *settle* step (matching what was announced to what waits, giving up on what did not return) does depend on order: if outputs were announced since the pause (`announcedSincePause > 0`) it settles at once; if none were (a backend that signals first, or nothing returned) it waits `Server.settleGraceFrames` (30) frames, so a late announcement is matched by name and nothing is moved or closed. Tested with `standInVTBack(lateActive: true)`. A log line `display X is gone` right after a switch means the announcement came later than the grace.
 * **Lost while paused** (`Server.parkedForPause`): the display keeps its place in the layout, its windows and its
   layers; the layer surface's `output` is set to nil (*parked*, not closed), `outputsOn` is emptied. Nothing is drawn
   (`WlrootsOutput.submit` has no output).
@@ -66,6 +66,9 @@ Nothing keeps a `wlr_output` pointer past wlroots' destroy signal.
   the script holds nothing. `loginwindow --vt-active` prints the active VT.
   AbyssBSD's `sys/vt/src/lib.rs` (`proc_window_switch`) refuses an unopened window with EINVAL, as FreeBSD does.
 
+* **The session lock** (`ext-session-lock`): wlroots destroys a lock surface with its output; `LockSurfaceEntry.outputName` is now read once at creation. Scenes stay locked across a pause, and a display that appears while locked is born locked (`Server.addOutput`; before, `Stage.adopt` did not copy the lock, so a new display showed the desktop). The lock client (`oto-lock`) must make a lock surface for the re-announced `wl_output`; not checked on the client side.
+* **Where the log lines come from**: `ServerLog.say` writes to fd 2; loginwindow starts WindowServer with its own stderr (`Spawn` `.inherit`), and rc's `daemon -o` collects it in `/var/log/otorongo_session.log`.
+
 ## What changed (files, under `desktop/otorongo/`)
 
 * `Packages/otorongo-windowserver/Sources/WindowServerCore/`: `Backend.swift` (pause seam, `paused`, stand-ins
@@ -74,9 +77,9 @@ Nothing keeps a `wlr_output` pointer past wlroots' destroy signal.
   `sessionPaused/Resumed`), `Server.swift` (output matching and the settle step), `LayerShell.swift`
   (`homeName`, `followsMain`, no dangling read), `Toplevel.swift` (`displaced`), `Displays.swift`
   (`insert`, `index`, `rename`), `Seat.swift` (pause/resume).
-* Tests: `Tests/WindowServerCoreTests/SessionPauseTests.swift` (11 tests, 0.3 s together; checked to fail without
+* Tests: `Tests/WindowServerCoreTests/SessionPauseTests.swift` (14 tests, 0.4 s together; checked to fail without
   the fix, and run clean under `swift test --sanitize=address`), `Harness` takes `outputs:` in `CompositorTests.swift`.
-* `Packages/otorongo-shell/Sources/LoginWindowCore/VirtualTerminal.swift` (+ `loginwindow --activate-vt N`,
+* `Packages/otorongo-platform/Sources/COtoPlatform/oto_platform.c` (+ header, `Platform.openTerminal/activateTerminal/activeTerminal`): the `vt(4)` calls in C. `Packages/otorongo-shell/Sources/LoginWindowCore/VirtualTerminal.swift` (+ `loginwindow --activate-vt N`,
   `--vt-active`), `Tests/LoginWindowCoreTests/VirtualTerminalTests.swift` (8 tests with a stand-in `vt(4)`).
 * `ports/x11/otorongo/files/otorongo_session.in` (rc: the VT step, seatd socket wait; `otorongo_session_vt=0` skips).
 * `tools/smoke/vt-session.sh`.
@@ -122,8 +125,7 @@ the wait failed, with errno); `fstat /dev/ttyv8` (who holds the VT); `service se
    around it for switching *back* from outside; a fix would be in our seatd port.
 3. **Which VT seatd binds the session to** (the one in front when the client opens the seat, assumed). If the session
    lands on the wrong VT, `--activate-vt` ran too late or seatd was started in the wrong mode.
-4. **`Glibc.ioctl(fd, request, Int32)`** on FreeBSD (the overlay's overloads) and the request values
-   `0x20047605/6`, `0x40047607` are from `sys/consio.h`; the Linux unit tests prove the encoding, not the call.
+4. **Unbuilt on FreeBSD:** the terminal calls are C (`oto_vt_open/activate/active` in `COtoPlatform/oto_platform.c`, using `sys/consio.h`'s own `VT_ACTIVATE` and `VT_GETACTIVE`; Linux gets `ENOTTY` stubs). **Build `otorongo-platform` and `otorongo-shell` on FreeBSD first**; the Linux unit tests prove the order of steps and the ioctl encoding (`0x20047605`, `0x20047606`, `0x40047607`, same as `lib/base/abi/src/consio.rs`), not the FreeBSD call.
 5. **A compositor in `VT_PROCESS` mode keeps the VT**: switching away from VT 9 asks libseat to release; wlroots acks
    inside the active signal. A hung compositor blocks every switch (the kernel's dead timer eventually forces it).
 6. Rename adoption is one-to-one by count; no make/model/serial matching, so two displays swapping connectors across

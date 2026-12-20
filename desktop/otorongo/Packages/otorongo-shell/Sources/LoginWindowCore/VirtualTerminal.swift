@@ -24,8 +24,10 @@ import Glibc
 #elseif canImport(Darwin)
 import Darwin
 #endif
+@_spi(Otorongo) import OtoPlatform
 
-/// The `vt(4)` requests, as `sys/ioccom.h` encodes them: direction in the top
+/// The `vt(4)` requests, as `sys/ioccom.h` encodes them (not used to call: C's `oto_vt_*` use the
+/// header's macros; these are a cross-check of the encoding against `lib/base/abi/src/consio.rs`): direction in the top
 /// three bits, the argument's size, the group letter and the number.
 @_spi(Otorongo)
 public enum VirtualTerminalRequest {
@@ -57,10 +59,10 @@ public protocol TerminalControl {
     /// Open a device; the descriptor, or the `errno`.
     func open(_ path: String) -> Result<Int32, TerminalError>
     func close(_ fd: Int32)
-    /// `ioctl(fd, request, value)` with an `int` argument; 0 or the `errno`.
-    func setInt(_ fd: Int32, _ request: UInt, _ value: Int32) -> Int32
-    /// `ioctl(fd, request, &value)`: the `int` out, or the `errno`.
-    func getInt(_ fd: Int32, _ request: UInt) -> Result<Int32, TerminalError>
+    /// `VT_ACTIVATE` (the VT from 1) through `fd`: 0, or the `errno`.
+    func activate(_ fd: Int32, number: Int32) -> Int32
+    /// `VT_GETACTIVE` through `fd`: the VT in front, or the `errno`.
+    func active(_ fd: Int32) -> Result<Int32, TerminalError>
     func sleep(milliseconds: Int)
 }
 
@@ -84,7 +86,7 @@ public struct VirtualTerminal: Equatable, Sendable {
         case .failure(let e): return .failure(e)
         case .success(let fd):
             defer { control.close(fd) }
-            return control.getInt(fd, VirtualTerminalRequest.getActive)
+            return control.active(fd)
         }
     }
 
@@ -112,7 +114,7 @@ public struct VirtualTerminal: Equatable, Sendable {
         }
         defer { control.close(fd) }
         log("vt \(number): opened \(path)")
-        let before = control.getInt(fd, VirtualTerminalRequest.getActive)
+        let before = control.active(fd)
         switch before {
         case .success(let a): log("vt \(number): VT \(a) is active")
             if a == Int32(number) { return .alreadyActive }
@@ -120,7 +122,7 @@ public struct VirtualTerminal: Equatable, Sendable {
             log("vt \(number): VT_GETACTIVE failed: errno \(e.errno)")
             return .failed(step: "VT_GETACTIVE", errno: e.errno)
         }
-        let e = control.setInt(fd, VirtualTerminalRequest.activate, Int32(number))
+        let e = control.activate(fd, number: Int32(number))
         guard e == 0 else {
             log("vt \(number): VT_ACTIVATE failed: errno \(e)")
             return .failed(step: "VT_ACTIVATE", errno: e)
@@ -129,7 +131,7 @@ public struct VirtualTerminal: Equatable, Sendable {
         var waited = 0
         let step = 20
         while true {
-            if case .success(let a) = control.getInt(fd, VirtualTerminalRequest.getActive), a == Int32(number) {
+            if case .success(let a) = control.active(fd), a == Int32(number) {
                 log("vt \(number): active after \(waited) ms")
                 return .activated
             }
@@ -142,28 +144,24 @@ public struct VirtualTerminal: Equatable, Sendable {
     }
 }
 
-/// The real thing.
+/// The real thing: the calls are C's (`oto_vt_*`, which use `sys/consio.h`'s
+/// own macros), not Swift's variadic `ioctl`.
 @_spi(Otorongo)
 public struct SystemTerminalControl: TerminalControl {
     public init() {}
 
     public func open(_ path: String) -> Result<Int32, TerminalError> {
-        // No controlling terminal: this process must not become attached to a
-        // VT it only opens.
-        let fd = unsafe Glibc.open(path, O_RDWR | O_NOCTTY | O_CLOEXEC)
-        return fd >= 0 ? .success(fd) : .failure(TerminalError(errno))
+        let fd = Platform.openTerminal(path)
+        return fd >= 0 ? .success(fd) : .failure(TerminalError(-fd))
     }
 
     public func close(_ fd: Int32) { _ = Glibc.close(fd) }
 
-    public func setInt(_ fd: Int32, _ request: UInt, _ value: Int32) -> Int32 {
-        Glibc.ioctl(fd, request, value) == 0 ? 0 : errno
-    }
+    public func activate(_ fd: Int32, number: Int32) -> Int32 { Platform.activateTerminal(fd, number: number) }
 
-    public func getInt(_ fd: Int32, _ request: UInt) -> Result<Int32, TerminalError> {
-        var value: Int32 = 0
-        let r = unsafe withUnsafeMutablePointer(to: &value) { unsafe Glibc.ioctl(fd, request, $0) }
-        return r == 0 ? .success(value) : .failure(TerminalError(errno))
+    public func active(_ fd: Int32) -> Result<Int32, TerminalError> {
+        let n = Platform.activeTerminal(fd)
+        return n >= 0 ? .success(n) : .failure(TerminalError(-n))
     }
 
     public func sleep(milliseconds: Int) { usleep(UInt32(milliseconds) * 1000) }

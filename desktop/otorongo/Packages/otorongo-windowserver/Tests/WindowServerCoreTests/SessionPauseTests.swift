@@ -250,5 +250,62 @@ extension Wlroots {
         #expect(d.session.standInVTBack())
         d.h.spin(frames: 2)
     }
+
+    /// The lock holds across a VT switch: wlroots destroys the lock surface
+    /// with its output, the scenes stay locked (the desktop is never shown),
+    /// and a display that appears under the lock is locked too.
+    @Test func theSessionStaysLockedAcrossAPauseAndForANewDisplay() throws {
+        let d = try Desk()
+        let locker = try d.h.connectPrivileged()
+        #expect(tc_lock(locker))
+        _ = try #require(tc_lock_surface(locker, grey))
+        #expect(d.h.spin { tc_locked(locker) == 1 })
+        #expect(d.h.compositor.locked && d.h.server.scenes.allSatisfy(\.locked))
+        #expect(d.session.standInVTAway())
+        d.h.spin(frames: 4)
+        #expect(d.h.compositor.locked && d.h.server.scenes.allSatisfy(\.locked), "locked while away")
+        #expect(d.session.standInVTBack())
+        d.h.spin(frames: 4)
+        #expect(d.h.compositor.locked && d.h.server.scenes.allSatisfy(\.locked), "locked on return")
+        #expect(d.session.standInPlug("HDMI-A-2", width: 800, height: 600))
+        d.h.spin(frames: 4)
+        #expect(d.h.server.scenes.count == 2 && d.h.server.scenes.allSatisfy(\.locked), "the new display is locked too")
+        tc_unlock(locker)
+        #expect(d.h.spin { !d.h.compositor.locked })
+        #expect(d.h.server.scenes.allSatisfy { !$0.locked })
+    }
+
+    /// If a backend says the seat is back before it announces the outputs,
+    /// nothing is given up in the meantime: the displays are matched when
+    /// they arrive, and nothing is moved or closed.
+    @Test func outputsAnnouncedAfterTheSeatIsBackAreNotTakenForUnplugged() throws {
+        let d = try Desk(second: true)
+        let names = d.h.compositor.layout.displays.map(\.name)
+        let box = d.h.compositor.layout.named(names[1])!
+        d.top.x = box.x + 100; d.top.y = box.y + 100
+        d.h.compositor.relayout(d.top)
+        let at = (d.top.x, d.top.y)
+        #expect(d.session.standInVTAway())
+        #expect(d.session.standInVTBack(lateActive: true))
+        d.h.spin(frames: 3)
+        #expect(d.h.compositor.layout.displays.map(\.name) == names)
+        #expect((d.top.x, d.top.y) == at && d.h.server.absent.isEmpty && d.layer.mapped)
+        d.h.spin(frames: Server.settleGraceFrames + 5)
+        #expect(d.h.compositor.layout.displays.map(\.name) == names, "both arrived in time")
+        #expect(d.h.server.outputs.allSatisfy(\.attached) && d.h.server.parkedForPause.isEmpty)
+        #expect(d.layer.homeName == names[0] && (d.top.x, d.top.y) == at)
+    }
+
+    @Test func aDisplayThatNeverAnnouncesAfterALateSeatSignalIsGivenUpAfterTheGrace() throws {
+        let d = try Desk(second: true)
+        let names = d.h.compositor.layout.displays.map(\.name)
+        #expect(d.session.standInVTAway())
+        #expect(d.session.standInVTBack(dropping: [names[1]], lateActive: true))
+        d.h.spin(frames: 3)
+        #expect(d.h.compositor.layout.displays.count == 2, "not given up yet")
+        d.h.spin(frames: Server.settleGraceFrames + 5)
+        #expect(d.h.compositor.layout.displays.map(\.name) == [names[0]])
+        #expect(d.h.server.absent[names[1]] != nil)
+    }
 }
 }

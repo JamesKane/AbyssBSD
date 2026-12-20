@@ -24,11 +24,17 @@ final class LockSurfaceEntry {
     var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
     weak var owner: SessionLock?
     var node: StageNode?
-    init(_ s: UnsafeMutablePointer<wlr_session_lock_surface_v1>) { unsafe lockSurface = unsafe s }
+    /// The display it covers, by name, read once: wlroots destroys a lock
+    /// surface when its output goes (a VT switch destroys every DRM output),
+    /// and its `output` field is not to be read after that.
+    let outputName: String
+    init(_ s: UnsafeMutablePointer<wlr_session_lock_surface_v1>) {
+        unsafe lockSurface = unsafe s
+        outputName = unsafe s.pointee.output.map { unsafe String(cString: $0.pointee.name) } ?? ""
+    }
     deinit { for unsafe l in unsafe listeners { unsafe tw_listener_free(l) } }
 
     var surface: UnsafeMutablePointer<wlr_surface> { unsafe lockSurface.pointee.surface }
-    var outputName: String { unsafe lockSurface.pointee.output.map { unsafe String(cString: $0.pointee.name) } ?? "" }
 }
 
 @safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`

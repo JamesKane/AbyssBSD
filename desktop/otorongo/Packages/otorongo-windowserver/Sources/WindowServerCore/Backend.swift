@@ -324,14 +324,17 @@ package final class WlrootsSession {
     /// a connector that comes back as another; `dropping` names those that
     /// do not come back at all), then say the seat is back.
     @discardableResult
-    package func standInVTBack(rename: [String: String] = [:], dropping: Set<String> = []) -> Bool {
+    package func standInVTBack(rename: [String: String] = [:], dropping: Set<String> = [], lateActive: Bool = false) -> Bool {
         guard case .headless = kind, !standInAway.isEmpty else { return false }
         ServerLog.say("stand-in VT: back; the outputs announced again")
         standInReturning = standInAway.filter { !dropping.contains($0.name) }.map { (rename[$0.name] ?? $0.name, $0.size) }
         standInAway = []
         standInPaused = false
+        // `lateActive`: the other order a backend might have, the seat's
+        // signal first and the announcements after it.
+        if lateActive { onSessionActive?(true) }
         for r in standInReturning { _ = unsafe wlr_headless_add_output(backend, UInt32(r.size.width), UInt32(r.size.height)) }
-        onSessionActive?(true)
+        if !lateActive { onSessionActive?(true) }
         return true
     }
 

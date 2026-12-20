@@ -37,6 +37,12 @@ load_rc_config "$name"
 : ${otorongo_session_autologin:="NO"}
 : ${otorongo_session_args:=""}
 
+# rc.subr runs ${command} through su(1) as ${name}_user when that variable is set, and a daemon -u started by
+# an unprivileged su cannot initgroups ("Operation not permitted"). The account is this script's own business:
+# keep it under another name and unset rc.subr's.
+session_user="${otorongo_session_user}"
+unset otorongo_session_user
+
 pidfile="/var/run/${name}.pid"
 procname="%%PREFIX%%/bin/loginwindow"
 logfile="/var/log/${name}.log"
@@ -45,28 +51,31 @@ command="/usr/sbin/daemon"
 
 otorongo_session_prestart()
 {
-	if [ -z "${otorongo_session_user}" ]; then
+	if [ -z "${session_user}" ]; then
 		warn "otorongo_session_user is not set in rc.conf"
 		return 1
 	fi
-	if ! uid=$(/usr/bin/id -u "${otorongo_session_user}" 2>/dev/null); then
-		warn "no such user: ${otorongo_session_user}"
+	if ! uid=$(/usr/bin/id -u "${session_user}" 2>/dev/null); then
+		warn "no such user: ${session_user}"
 		return 1
 	fi
-	if ! /usr/bin/id -Gn "${otorongo_session_user}" | /usr/bin/grep -qw video; then
-		warn "${otorongo_session_user} is not in group video: seatd will not give the session a seat (pw groupmod video -m ${otorongo_session_user})"
+	if ! /usr/bin/id -Gn "${session_user}" | /usr/bin/grep -qw video; then
+		warn "${session_user} is not in group video: seatd will not give the session a seat (pw groupmod video -m ${session_user})"
 		return 1
 	fi
-	home=$(/usr/sbin/pw usershow "${otorongo_session_user}" | /usr/bin/cut -d: -f9)
+	# daemon(8) opens its pid and log files after it has dropped privileges, so they belong to the user.
+	/usr/bin/touch "${pidfile}" "${logfile}"
+	/usr/sbin/chown "${session_user}" "${pidfile}" "${logfile}"
+	home=$(/usr/sbin/pw usershow "${session_user}" | /usr/bin/cut -d: -f9)
 	# A short path: Wayland and the session's sockets live here, and a Unix socket path is limited to about 108 bytes.
 	runtime="/var/run/user/${uid}"
 	/bin/mkdir -p "${runtime}"
-	/usr/sbin/chown "${otorongo_session_user}" "${runtime}"
+	/usr/sbin/chown "${session_user}" "${runtime}"
 	/bin/chmod 700 "${runtime}"
 	mode=
 	checkyesno otorongo_session_autologin && mode="OTO_AUTOLOGIN=1"
-	command_args="-f -u ${otorongo_session_user} -p ${pidfile} -o ${logfile} -T ${name} \
-/usr/bin/env HOME=${home} USER=${otorongo_session_user} LOGNAME=${otorongo_session_user} \
+	command_args="-f -u ${session_user} -p ${pidfile} -o ${logfile} -T ${name} \
+/usr/bin/env HOME=${home} USER=${session_user} LOGNAME=${session_user} \
 XDG_RUNTIME_DIR=${runtime} LIBSEAT_BACKEND=seatd PATH=%%PREFIX%%/bin:/usr/bin:/bin ${mode} ${otorongo_session_args} \
 %%PREFIX%%/bin/otorongo-session"
 	# seatd binds the session to the virtual terminal that is in front when
@@ -100,7 +109,7 @@ XDG_RUNTIME_DIR=${runtime} LIBSEAT_BACKEND=seatd PATH=%%PREFIX%%/bin:/usr/bin:/b
 otorongo_session_poststop()
 {
 	# A separate "service otorongo_session stop" runs without prestart's variables: derive the directory again.
-	uid=$(/usr/bin/id -u "${otorongo_session_user}" 2>/dev/null) || return 0
+	uid=$(/usr/bin/id -u "${session_user}" 2>/dev/null) || return 0
 	/bin/rm -rf "/var/run/user/${uid}" 2>/dev/null || :
 }
 

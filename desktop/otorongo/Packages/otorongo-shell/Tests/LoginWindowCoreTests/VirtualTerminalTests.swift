@@ -12,7 +12,7 @@ import Glibc
 /// A kernel that numbers its VTs and switches the way `vt(4)` does: a window
 /// that is not open (and not the console) is refused.
 private final class FakeVT: TerminalControl, @unchecked Sendable {
-    var active: Int32 = 1
+    var activeVT: Int32 = 1
     var opened: Set<String> = []
     var openCount: [String: Int] = [:]
     var calls: [String] = []
@@ -32,22 +32,20 @@ private final class FakeVT: TerminalControl, @unchecked Sendable {
     }
     func close(_ fd: Int32) { calls.append("close") }
     private var pending: Int32?
-    func setInt(_ fd: Int32, _ request: UInt, _ value: Int32) -> Int32 {
-        calls.append("ioctl \(request == VirtualTerminalRequest.activate ? "VT_ACTIVATE" : "?") \(value)")
-        guard request == VirtualTerminalRequest.activate else { return ENOTTY }
+    func activate(_ fd: Int32, number value: Int32) -> Int32 {
+        calls.append("ioctl VT_ACTIVATE \(value)")
         let path = "/dev/ttyv" + String(value - 1, radix: 16)
         guard value == 1 || opened.contains(path) else { return EINVAL }
         if neverSwitches { return 0 }
-        if slowFor == 0 { active = value } else { pending = value }
+        if slowFor == 0 { activeVT = value } else { pending = value }
         return 0
     }
-    func getInt(_ fd: Int32, _ request: UInt) -> Result<Int32, TerminalError> {
+    func active(_ fd: Int32) -> Result<Int32, TerminalError> {
         calls.append("get")
-        guard request == VirtualTerminalRequest.getActive else { return .failure(TerminalError(ENOTTY)) }
         if let p = pending {
-            if slowFor == 0 { active = p; pending = nil } else { slowFor -= 1 }
+            if slowFor == 0 { activeVT = p; pending = nil } else { slowFor -= 1 }
         }
-        return .success(active)
+        return .success(activeVT)
     }
     func sleep(milliseconds: Int) { clock += milliseconds }
 }
@@ -72,7 +70,7 @@ private final class FakeVT: TerminalControl, @unchecked Sendable {
         let k = FakeVT()
         var log: [String] = []
         let r = VirtualTerminal(9)!.activate(using: k, log: { log.append($0) })
-        #expect(r == .activated && k.active == 9)
+        #expect(r == .activated && k.activeVT == 9)
         #expect(k.calls.first == "open /dev/ttyv8", "opened before it is asked for")
         #expect(k.calls.last == "close")
         #expect(log.contains { $0.contains("VT_ACTIVATE asked") } && log.last?.contains("active after") == true)
@@ -81,12 +79,12 @@ private final class FakeVT: TerminalControl, @unchecked Sendable {
     @Test func throughTheConsoleItWouldHaveFailed() {
         // What vidcontrol -s 9 </dev/console does: no window open.
         let k = FakeVT()
-        #expect(k.setInt(0, VirtualTerminalRequest.activate, 9) == EINVAL)
+        #expect(k.activate(0, number: 9) == EINVAL)
     }
 
     @Test func theVTAlreadyInFrontNeedsNoSwitch() {
         let k = FakeVT()
-        k.active = 9
+        k.activeVT = 9
         let r = VirtualTerminal(9)!.activate(using: k, log: { _ in })
         #expect(r == .alreadyActive)
         #expect(!k.calls.contains { $0.hasPrefix("ioctl") })

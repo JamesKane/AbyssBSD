@@ -72,7 +72,22 @@ fi
 # 3. the session as rc starts it
 service otorongo_session onestop >/dev/null 2>&1
 off=$(logsize)
-sysrc -q otorongo_session_user="$USER_NAME" otorongo_session_vt="$VT" otorongo_session_autologin=YES >/dev/null
+# rc.conf is the machine's: remember what was there and put it back on exit (unless -k).
+saved=
+for v in otorongo_session_user otorongo_session_vt otorongo_session_autologin; do
+    if cur=$(sysrc -n "$v" 2>/dev/null); then saved="$saved $v=$cur"; else saved="$saved $v!"; fi
+done
+restore_rc() {
+    [ "$KEEP" = 1 ] && return
+    for kv in $saved; do
+        case $kv in
+        *!) sysrc -x "${kv%!}" >/dev/null 2>&1 ;;
+        *) sysrc "$kv" >/dev/null 2>&1 ;;
+        esac
+    done
+}
+trap restore_rc EXIT
+sysrc otorongo_session_user="$USER_NAME" otorongo_session_vt="$VT" otorongo_session_autologin=YES >/dev/null
 service otorongo_session onestart
 if waitlog 30 "outputs\|output .* is attached\|WindowServer" "$off"; then ok "the session started and WindowServer logged"; else bad "no WindowServer line in $LOG after 30 s"; fi
 sleep 3

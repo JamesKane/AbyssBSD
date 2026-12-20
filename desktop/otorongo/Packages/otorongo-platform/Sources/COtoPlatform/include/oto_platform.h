@@ -49,6 +49,16 @@ int oto_mixer_volume(void);
 /* Set both channels to `volume` (0 to 100). 0, or -1 with errno. */
 int oto_mixer_set_volume(int volume);
 
+/* Virtual terminals (vt(4)). `oto_vt_open` opens a terminal device without
+ * making it this process's controlling terminal: the descriptor, or -1 with
+ * errno. `oto_vt_activate` is VT_ACTIVATE (the VT numbered from 1) through
+ * that descriptor: 0, or -1 with errno. `oto_vt_active` is VT_GETACTIVE: the
+ * number of the VT in front, or -1 with errno. Without vt(4) (Linux), the
+ * last two fail with ENOTTY. */
+int oto_vt_open(const char *path);
+int oto_vt_activate(int fd, int vt);
+int oto_vt_active(int fd);
+
 /* Ask for real-time scheduling (the WindowServer's present loop). FreeBSD:
  * rtprio(2) RTP_PRIO_REALTIME, `priority` 0 (highest) to 31. Linux:
  * SCHED_FIFO counted down from the maximum. 0, or -1 with errno (EPERM). */

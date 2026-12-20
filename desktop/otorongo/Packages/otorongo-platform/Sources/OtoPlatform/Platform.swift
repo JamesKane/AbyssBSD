@@ -99,6 +99,24 @@ public enum Platform {
         return String(decoding: buf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    /// Open a virtual terminal's device (`/dev/ttyv8`) without taking it as the
+    /// controlling terminal: the descriptor, or the negated `errno`.
+    public static func openTerminal(_ path: String) -> Int32 {
+        let fd = unsafe path.withCString { unsafe oto_vt_open($0) }
+        return fd >= 0 ? fd : -errno
+    }
+
+    /// `VT_ACTIVATE` through an open terminal: 0, or the `errno`.
+    public static func activateTerminal(_ fd: Int32, number: Int32) -> Int32 {
+        oto_vt_activate(fd, number) == 0 ? 0 : errno
+    }
+
+    /// `VT_GETACTIVE`: the number of the VT in front (from 1), or the negated `errno`.
+    public static func activeTerminal(_ fd: Int32) -> Int32 {
+        let n = oto_vt_active(fd)
+        return n >= 0 ? n : -errno
+    }
+
     /// Real-time scheduling for this process, 0 (highest) to 31.
     /// Throws `EPERM` when not permitted (FreeBSD: root, or group `realtime`
     /// with mac_priority(4); Linux: CAP_SYS_NICE).

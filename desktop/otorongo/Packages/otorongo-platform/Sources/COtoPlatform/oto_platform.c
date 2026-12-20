@@ -142,6 +142,40 @@ int oto_request_realtime(int priority) {
 #error "COtoPlatform: unsupported platform"
 #endif
 
+/* ------------------------------------------------------ virtual terminals */
+
+#if defined(__FreeBSD__)
+#include <sys/consio.h>
+#endif
+
+int oto_vt_open(const char *path) {
+    if (path == NULL) { errno = EINVAL; return -1; }
+    /* No controlling terminal: opening a VT must not attach this process to it. */
+    return open(path, O_RDWR | O_NOCTTY | O_CLOEXEC);
+}
+
+int oto_vt_activate(int fd, int vt) {
+#if defined(__FreeBSD__)
+    return ioctl(fd, VT_ACTIVATE, vt);
+#else
+    (void)fd; (void)vt;
+    errno = ENOTTY;
+    return -1;
+#endif
+}
+
+int oto_vt_active(int fd) {
+#if defined(__FreeBSD__)
+    int vt = 0;
+    if (ioctl(fd, VT_GETACTIVE, &vt) != 0) return -1;
+    return vt;
+#else
+    (void)fd;
+    errno = ENOTTY;
+    return -1;
+#endif
+}
+
 /* ------------------------------------------------- close-on-exec, at once */
 
 /* pipe2 and accept4 set the flag in the same system call that makes the

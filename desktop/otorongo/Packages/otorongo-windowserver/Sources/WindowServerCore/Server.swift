@@ -95,6 +95,9 @@ package final class Server {
         let scene = SurfaceScene(display: d, capacity: 2048, nodeCapacity: 1024)
         unsafe scene.renderer = unsafe session.renderer
         out.scene = scene
+        // A display that appears while the session is locked shows the lock
+        // band and nothing else, never the desktop.
+        scene.locked = compositor.locked
         outputs.append(out)
         scenes.append(scene)
         recorders.append(FlightRecorder(capacity: 1024))
@@ -150,6 +153,7 @@ package final class Server {
     /// layout to the right.
     private func outputArrived(_ o: UnsafeMutablePointer<wlr_output>) {
         let name = unsafe String(cString: o.pointee.name)
+        announcedSincePause += 1
         if let i = outputs.firstIndex(where: { $0.name == name && !$0.attached }) {
             reattach(i, o)
             return
@@ -212,15 +216,43 @@ package final class Server {
         ServerLog.say("output \(name) is attached")
     }
 
+    /// Outputs announced since the seat went away: evidence that the backend
+    /// announces before it says the seat is back (DRM does), so what is still
+    /// missing then did not come back.
+    private var announcedSincePause = 0
+    /// Frames left before displays still waiting after a resume are given up:
+    /// zero when nothing waits. A backend that announced its outputs *after*
+    /// the seat's signal (nothing announced when it came) gets this long.
+    private var settleFramesLeft = 0
+    package static let settleGraceFrames = 30
+
     /// The seat went away or came back (`WlrootsSession.onSessionActive`).
     private func sessionActive(_ active: Bool) {
         guard active else {
+            announcedSincePause = 0
+            settleFramesLeft = 0
             compositor.sessionPaused()
             return
         }
-        // The outputs are announced; match what is left. A single display
-        // waiting and a single output unmatched are the same display under
-        // another name. Displays still waiting did not come back.
+        if announcedSincePause > 0 || parkedForPause.isEmpty {
+            settle()
+        } else {
+            // Nothing has been announced: either none returned or the
+            // announcements are still to come. Waiting costs a few frames;
+            // giving up too early moves windows and closes layer surfaces,
+            // which cannot be undone.
+            settleFramesLeft = Self.settleGraceFrames
+            ServerLog.say("session: the seat is back and no output announced yet; waiting \(settleFramesLeft) frames")
+        }
+        for s in scenes { s.invalidate() }
+        compositor.sessionResumed()
+    }
+
+    /// Decide what the outputs announced after a pause were. A single display
+    /// waiting and a single output unmatched are the same display under
+    /// another name. Displays still waiting did not come back.
+    private func settle() {
+        settleFramesLeft = 0
         let arrivals = unsafe pendingArrivals
         unsafe pendingArrivals = unsafe []
         var waiting = waitingOutputs().filter { parkedForPause.contains(outputs[$0].name) }
@@ -233,8 +265,12 @@ package final class Server {
         let gone = waiting.map { outputs[$0].name }
         parkedForPause = []
         for name in gone { unplug(name) }
-        for s in scenes { s.invalidate() }
-        compositor.sessionResumed()
+    }
+
+    private func tickSettle() {
+        guard settleFramesLeft > 0 else { return }
+        settleFramesLeft -= 1
+        if settleFramesLeft == 0 { settle() }
     }
 
     /// The main display's input-to-reply samples (C6).
@@ -254,6 +290,7 @@ package final class Server {
     package func frame() {
         guard var c = conductor else {
             session.dispatch(timeoutMs: 16)
+            tickSettle()
             return
         }
         conductor = nil
@@ -273,6 +310,7 @@ package final class Server {
         retunes = []
         compositor.endFrame()
         framesServed += 1
+        tickSettle()
     }
 
     /// Frames until `stop()` or a SIGTERM/SIGINT/SIGHUP.
