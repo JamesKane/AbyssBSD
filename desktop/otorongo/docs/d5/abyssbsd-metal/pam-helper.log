@@ -1,0 +1,17 @@
+otorongo_authd_enable:  -> YES
+Starting otorongo_authd.
+ls: /var/run/otorongo/auth.sock: No such file or directory
+AppKit: the compositor closed the connection
+
+==> /var/tmp/oto-greet-16412/vk.out <==
+vkeyboard: ready
+===
+greeter: ok
+Dec 20 11:29:22 abyss otorongo_authd[16438]: denied oto for uid 1001 pid 16428: refused by PAM
+Dec 20 11:29:25 abyss otorongo_authd[16442]: denied oto for uid 1001 pid 16428: refused by PAM
+Dec 20 11:29:34 abyss otorongo_authd[16479]: denied oto for uid 1001 pid 16469: refused by PAM
+Dec 20 11:29:36 abyss otorongo_authd[16485]: accepted oto for uid 1001 pid 16469
+Stopping otorongo_authd.
+Waiting for PIDS: 16407.
+stop/start ok
+16576 auth-helper

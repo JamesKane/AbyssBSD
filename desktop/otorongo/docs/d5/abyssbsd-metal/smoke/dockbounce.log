@@ -1,0 +1,11 @@
+--- row 5: the Dock starts with what the pane saved
+dock: settings tilesize=48;magnification=1;largesize=96;orientation=bottom;launchanim=1;autohide=0;mineffect=scale
+dock: shelf 130 centres 29 101
+--- row 7: a click on the tile of an application that is not running
+dock: tiles Smoke Converter | Trash
+dock: launch Smoke Converter
+dock: bounce org.otorongo.smoke
+dock: tiles Smoke Converter* | Trash
+dock: bounce ends org.otorongo.smoke
+--- row 5: a change posted by the pane is followed live
+dockbounce: ok

@@ -1,0 +1,414 @@
+--- runtime dir
+bootstrap.sock
+bus
+loginwindow.sock
+wayland-0
+wayland-0.lock
+wayland-privileged
+--- otomenu list (look-up through bootstrapd)
+Finder	menus.com.otorongo.finder.12872
+CurrencyConverter	menus.currencyconverter.12874
+Dock	menus.dock.12870
+NotificationBanner	menus.notificationbanner.12871
+SystemUIServer	menus.systemuiserver.12869
+--- otomenu describe currencyconverter (first lines)
+app CurrencyConverter
+menu CurrencyConverter
+  orderFrontStandardAboutPanel:	About CurrencyConverter	enabled
+    About CurrencyConverter
+  hide:	Hide CurrencyConverter	⌘H	enabled
+    Hide CurrencyConverter
+--- type 1.5 Tab 10 Return
+--- the bar: Hide, from the application's menu
+--- quit over MenuWire
+ok
+--- the Dock: a click starts the converter
+--- copy and paste, the converter and geany, both ways
+12979 geany /var/tmp/oto-ss-12824/clip.txt
+--- the Dock: hold the converter's tile and choose Quit
+--- the converter has quit: paste what it copied into geany
+--- the Dock: a click starts geany
+13122 geany
+--- a GTK application's menus through dbus-bridge and the bar
+
+ready shows-menubar=1
+menubar: titles MenuSpike | File | Edit
+service: menus.org.otorongo.menuspike_w6.13136
+app MenuSpike
+menu MenuSpike
+menu File
+  app.new	New	enabled
+    New
+  app.open	Open…	enabled
+    Open…
+  app.quit	Quit	enabled
+    Quit
+menu Edit
+  app.copy	Copy	enabled
+    Copy
+  app.paste	Paste	disabled (the application has disabled it)
+    Paste
+ok
+activated=open
+activated=new
+gtk menus: ok
+--- a notification through dbus-bridge and the banner
+(uint32 1,)
+notify-send: 1 
+server: ('Otorongo', 'Otorongo', '0.1', '1.2')
+banner lines:
+banner: claimed com.otorongo.notifications through bootstrapd
+banner: ready
+banner: show 1 Smoke expiring
+banner: stack 1 shown 1 waiting 0
+banner: close 1
+banner: stack 0 shown 0 waiting 0
+banner: show 2 Smoke sticky
+banner: stack 1 shown 1 waiting 0
+banner: dismissed 2
+banner: stack 0 shown 0 waiting 0
+banner: show 3 Smoke notify-send
+banner: stack 1 shown 1 waiting 0
+notifications: ok
+color-scheme: (<uint32 2>,)
+OpenURI version: (<uint32 4>,)
+portals: ok
+--- a Qt application's menus through dbus-bridge and the bar
+menubar: titles kcalc | File | Edit | Settings | Help
+service: menus.org.kde.kcalc_w7.13226
+app kcalc
+menu kcalc
+menu File
+  file.quit	Quit	⌃Q	enabled
+    Quit
+menu Edit
+  edit.undo	Undo	⌃Z	enabled
+    Undo
+  edit.redo	Redo	⌃⇧Z	enabled
+    Redo
+  edit.cut	Cut	⌃X	enabled
+    Cut
+  edit.copy	Copy	⌃C	enabled
+    Copy
+ok
+  settings.simple-mode	Simple Mode	enabled
+  settings.science-mode	Science Mode	enabled	checked
+menubar: chose Undo
+qt menus: ok
+--- no window: ⌘M, then ⌘Q goes through the bar
+--- browse in the Finder: a folder from the desktop, into one, and back
+--- open: a document from the desktop, and a folder from a shell
+--- files: a new folder named, a file dragged to the Dock's Trash, and the Trash emptied
+--- the bar: Log Out
+--- loginwindow log
+loginwindow: bootstrapd started (/usr/local/libexec/otorongo/bootstrapd)
+loginwindow: bootstrapd is accepting connections
+loginwindow: org.otorongo.lsd starts when com.otorongo.lsd is looked up
+loginwindow: WindowServer started (/usr/local/bin/WindowServer)
+loginwindow: WindowServer is accepting connections
+loginwindow: notifyd started
+loginwindow: dbus-bridge started
+loginwindow: oto-shellprobe started
+loginwindow: pbs started
+loginwindow: SystemUIServer started
+loginwindow: Dock started
+loginwindow: NotificationBanner started
+loginwindow: Finder started
+loginwindow: login item /usr/local/libexec/otorongo-smoke/CurrencyConverter opened
+loginwindow: session is up (8 of 8 component(s) running)
+notifyd: ready
+dbus-bridge: ready: unix:path=/var/tmp/oto-ss-12824/otorongo/bus
+WindowServer: serving /var/tmp/oto-ss-12824/otorongo/wayland-0 and /var/tmp/oto-ss-12824/otorongo/wayland-privileged on HEADLESS-1 (headless), renderer pixman
+pbs: ready
+dock: settings tilesize=64;magnification=1;largesize=128;orientation=bottom;launchanim=1;autohide=0
+oto-shellprobe: shell bound and com.otorongo.shellprobe claimed through bootstrapd
+dbus-bridge: the banner is here
+banner: claimed com.otorongo.notifications through bootstrapd
+banner: ready
+loginwindow: org.otorongo.lsd started
+lsd: ready, 19 applications
+finder: ready
+dock: claimed com.otorongo.Dock through bootstrapd
+dock: ready
+menubar: claimed com.otorongo.SystemUIServer through bootstrapd
+menubar: ready
+menubar: title-centres 121
+menubar: titles CurrencyConverter
+menubar: extras Sun 11:21 AM
+menubar: title-centres 121 220 279 963
+menubar: titles CurrencyConverter | Edit | Window
+dock: tiles Finder | Smoke Converter | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+dock: tile Currency Converter: 326,94 64x64
+dock: tiles Finder | Smoke Converter* | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+dock: tiles Finder* | Smoke Converter* | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+finder: desktop Otorongo | Projects | zz.log
+converted 15.00
+menubar: open 1
+menubar: closed
+menubar: chose Hide CurrencyConverter
+menubar: title-centres 77 963
+menubar: titles Finder
+menubar: title-centres 94 963
+menubar: titles Application
+menubar: title-centres 77 130 173 221 266 322 384 963
+menubar: titles Finder | File | Edit | View | Go | Window | Help
+dock: tiles Finder* | Smoke Converter | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+dock: magnified
+dock: launch Smoke Converter
+dock: bounce org.otorongo.smoke
+lsd: started pid 12961
+dock: tiles Finder* | Smoke Converter* | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+menubar: title-centres 121 963
+menubar: titles CurrencyConverter
+dock: tile Currency Converter: 326,94 64x64
+dock: bounce ends org.otorongo.smoke
+menubar: title-centres 121 220 279 963
+menubar: titles CurrencyConverter | Edit | Window
+lsd: started pid 12979
+
+(geany:12979): dbind-WARNING **: 11:21:52.881: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: org.a11y.Bus is not here: the bridge connects applications to the desktop, not to each other
+menubar: title-centres 77 963
+menubar: titles Geany
+dock: tile clip.txt - /var/tmp/oto-ss-12824 - Geany: 326,94 64x64
+dock: tiles Finder* | Smoke Converter* | Geany* | Trash
+dock: shelf 298 centres 37 101 165 261
+dock: switching to Smoke Converter
+dock: switched to Smoke Converter
+menubar: title-centres 121 963
+menubar: titles CurrencyConverter
+menubar: title-centres 121 220 279 963
+menubar: titles CurrencyConverter | Edit | Window
+menubar: extras Sun 11:22 AM
+converted 84.00
+dock: tiles Finder* | Smoke Converter* | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+converted 126.00
+dock: menu Smoke Converter: Currency Converter | Remove from Dock | Quit
+dock: at rest
+dock: quit Smoke Converter
+menubar: title-centres 77 963
+menubar: titles Finder
+dock: tiles Finder* | Smoke Converter | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+menubar: title-centres 94 963
+menubar: titles Application
+menubar: title-centres 77 130 173 221 266 322 384 963
+menubar: titles Finder | File | Edit | View | Go | Window | Help
+lsd: started pid 13084
+
+(geany:13084): dbind-WARNING **: 11:22:10.068: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: org.a11y.Bus is not here: the bridge connects applications to the desktop, not to each other
+menubar: title-centres 77 963
+menubar: titles Geany
+dock: tile clip2.txt - /var/tmp/oto-ss-12824 - Geany: 326,94 64x64
+dock: tiles Finder* | Smoke Converter | Geany* | Trash
+dock: shelf 298 centres 37 101 165 261
+menubar: title-centres 77 963
+menubar: titles Finder
+dock: tiles Finder* | Smoke Converter | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+menubar: title-centres 94 963
+menubar: titles Application
+menubar: title-centres 77 130 173 221 266 322 384 963
+menubar: titles Finder | File | Edit | View | Go | Window | Help
+dock: magnified
+dock: launch Geany
+dock: bounce geany
+lsd: started pid 13122
+
+(geany:13122): dbind-WARNING **: 11:22:16.184: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: org.a11y.Bus is not here: the bridge connects applications to the desktop, not to each other
+menubar: title-centres 77 963
+menubar: titles Geany
+dock: tile clip2.txt - /var/tmp/oto-ss-12824 - Geany: 326,94 64x64
+dock: tiles Finder* | Smoke Converter | Geany* | Trash
+dock: shelf 298 centres 37 101 165 261
+menubar: title-centres 77 963
+menubar: titles Finder
+dock: tiles Finder* | Smoke Converter | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+menubar: title-centres 94 963
+menubar: titles Application
+menubar: title-centres 77 130 173 221 266 322 384 963
+menubar: titles Finder | File | Edit | View | Go | Window | Help
+menubar: title-centres 87 963
+menubar: titles Gtkmenu
+dock: tile gtkmenu: 326,94 64x64
+menubar: title-centres 94 164 207 963
+menubar: titles MenuSpike | File | Edit
+dock: tiles Finder* | Smoke Converter | Geany | gtkmenu* | Trash
+dock: shelf 362 centres 37 101 165 229 325
+dock: tile gtkmenu: 390,94 64x64
+dock: at rest
+menubar: open 2
+menubar: closed
+menubar: chose New
+menubar: title-centres 77 963
+menubar: titles Finder
+menubar: title-centres 94 963
+menubar: titles Application
+dock: tiles Finder* | Smoke Converter | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+menubar: title-centres 77 130 173 221 266 322 384 963
+menubar: titles Finder | File | Edit | View | Go | Window | Help
+banner: show 1 Smoke expiring
+banner: stack 1 shown 1 waiting 0
+banner: close 1
+banner: stack 0 shown 0 waiting 0
+banner: show 2 Smoke sticky
+banner: stack 1 shown 1 waiting 0
+dock: bounce ends geany
+banner: dismissed 2
+banner: stack 0 shown 0 waiting 0
+banner: show 3 Smoke notify-send
+banner: stack 1 shown 1 waiting 0
+menubar: title-centres 73 963
+menubar: titles Kcalc
+dock: tile KCalc: 326,94 64x64
+dock: tiles Finder* | Smoke Converter | Geany | KCalc* | Trash
+dock: shelf 362 centres 37 101 165 229 325
+dock: tile KCalc: 390,94 64x64
+menubar: title-centres 73 122 165 224 286 963
+menubar: titles kcalc | File | Edit | Settings | Help
+menubar: title-centres 73 122 165 231 310 372 963
+menubar: titles kcalc | File | Edit | Constants | Settings | Help
+menubar: open 3
+menubar: closed
+menubar: chose Undo
+banner: close 3
+banner: stack 0 shown 0 waiting 0
+menubar: title-centres 77 963
+menubar: titles Finder
+menubar: title-centres 94 963
+menubar: titles Application
+dock: tiles Finder* | Smoke Converter | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+lsd: started pid 13277
+menubar: title-centres 77 130 173 221 266 322 384 963
+menubar: titles Finder | File | Edit | View | Go | Window | Help
+dock: tiles Finder* | Smoke Converter* | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+menubar: title-centres 121 963
+menubar: titles CurrencyConverter
+dock: tile Currency Converter: 326,94 64x64
+menubar: title-centres 121 220 279 963
+menubar: titles CurrencyConverter | Edit | Window
+dock: tiles Finder* | Smoke Converter* | Geany | [Currency Converter] | Trash
+dock: shelf 362 centres 37 101 165 261 325
+dock: magnified
+dock: restore Currency Converter
+dock: tiles Finder* | Smoke Converter* | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+dock: tiles Finder* | Smoke Converter* | Geany | [Currency Converter] | Trash
+dock: shelf 362 centres 37 101 165 261 325
+menubar: key chose Quit CurrencyConverter
+menubar: title-centres 77 963
+menubar: titles Finder
+menubar: title-centres 94 963
+menubar: titles Application
+dock: tiles Finder* | Smoke Converter | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+menubar: title-centres 77 130 173 221 266 322 384 963
+menubar: titles Finder | File | Edit | View | Go | Window | Help
+dock: at rest
+finder: window Projects
+finder: lists Projects: Inner
+dock: tile Projects: 326,94 64x64
+finder: lists Projects: Inner
+finder: lists Projects: Inner
+finder: shows Inner
+finder: lists Inner: 
+finder: shows Projects
+finder: lists Projects: Inner
+finder: closed Projects
+finder: opens zz.log
+lsd: started pid 13347
+finder: window Inner
+finder: lists Inner: 
+dock: tile Inner: 326,94 64x64
+finder: lists Inner: 
+finder: lists Inner: 
+finder: closed Inner
+finder: window Projects
+finder: lists Projects: Inner
+dock: tile Projects: 326,94 64x64
+finder: lists Projects: Inner
+finder: lists Projects: Inner
+finder: changed 1
+finder: done
+finder: lists Projects: Inner | untitled folder
+finder: lists Projects: Inner | untitled folder
+finder: changed 1
+finder: done
+finder: lists Projects: Inner | Made
+finder: lists Projects: Inner | Made
+finder: closed Projects
+dock: magnified
+dock: throw away 1
+finder: changed 2
+dock: Trash full
+dock: open the Trash
+finder: window Trash
+finder: lists Trash: zz.log
+dock: tile Trash: 326,94 64x64
+finder: lists Trash: zz.log
+finder: lists Trash: zz.log
+finder: empty the Trash: asking
+dock: tile : 326,94 64x64
+finder: empty the Trash: confirmed
+finder: changed 1
+finder: done
+finder: lists Trash: 
+finder: lists Trash: 
+finder: lists Trash: 
+finder: closed Trash
+dock: Trash empty
+dock: at rest
+finder: changed 1
+finder: done
+menubar: extras Sun 11:23 AM
+finder: changed 1
+finder: done
+finder: window Projects
+finder: lists Projects: Inner | Made
+dock: tile Projects: 326,94 64x64
+finder: lists Projects: Inner | Made
+finder: lists Projects: Inner | Made
+finder: changed 2
+finder: done
+finder: lists Projects: Inner | Made | zz.dir
+finder: placed zz.dir
+finder: lists Projects: Inner | Made | zz.dir
+finder: lists Projects: Inner | Made | zz.dir
+finder: closed Projects
+finder: placed Projects
+finder: placed Projects
+menubar: open 0
+menubar: closed
+menubar: chose logOut
+menubar: key Log Out
+menubar: key Log Out
+menubar: logging out
+loginwindow: log out requested
+loginwindow: stopping Finder
+loginwindow: stopping NotificationBanner
+menubar: title-centres 77 963
+menubar: titles Finder
+dock: tiles Finder | Smoke Converter | Geany | Trash
+dock: shelf 298 centres 37 101 165 261
+loginwindow: stopping Dock
+dbus-bridge: the banner has gone
+loginwindow: stopping SystemUIServer
+loginwindow: stopping pbs
+loginwindow: stopping oto-shellprobe
+loginwindow: stopping dbus-bridge
+loginwindow: stopping notifyd
+loginwindow: stopping org.otorongo.lsd
+loginwindow: stopping the WindowServer
+loginwindow: stopping bootstrapd
+loginwindow: session ended
+--- left in the runtime dir
+session smoke: ok

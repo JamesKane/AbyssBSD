@@ -1,0 +1,125 @@
+# D5 on the Orange Pi 6 Plus: Otorongo on AbyssBSD (metal)
+
+Backlog row D5. Run 2026-12-20 on the Orange Pi 6 Plus (CIX Sky1) at 192.168.0.20, owner at the machine, **AbyssBSD booted from
+the Samsung 990 PRO** (kernel and loader of this repository's main at `f4efea82`), FreeBSD 15.1 userland on `abyssroot`.
+Companion of [ORANGE-PI.md](ORANGE-PI.md) (stock FreeBSD 16). Logs: [abyssbsd-metal/](abyssbsd-metal/).
+
+**Result: AbyssBSD boots on the board; all 21 applicable smokes pass headless on it; the session runs on the real display (komeda,
+DisplayPort, pixman) and survives a VT switch away and back; the greeter logs the ordinary user in through real PAM and
+`otorongo_authd`; Firefox and a GTK 3 program ran against the DRM session without crashing. What the screen showed is not
+recorded (see "What the owner must look at").**
+
+## Boot (and the first failure)
+
+* A new EFI entry was made, as the owner decided: **`Boot000C` "AbyssBSD (Samsung)"** = `HD(1,GPT,07f3125d-...)/EFI/BOOT/BOOTAA64.EFI`
+  (the `abyssefi` partition `nda1p1`), active, **not in BootOrder** (`efibootmgr -c -b 000C -a ...` then `efibootmgr -o` put
+  BootOrder back to `0005, 0004, 0000, 0002, 0003, 0001, 000B`). `Boot0007` is now "Plan R NVMe" (another project's) and was left alone.
+  Every boot used `efibootmgr -n -b 000C` (one shot) from stock FreeBSD; a plain `reboot` from AbyssBSD lands in stock FreeBSD.
+* Installed on `abyssroot` (`nda1p2`, mounted from FreeBSD): `/boot/kernel/kernel` and the five modules of the same build
+  (`amdgpu linlondp nvgpu panthor zfs`, `linker.hints`); the previous kernel is `kernel.prev` (with `*.ko.prev`). Script: the
+  commands in "Commands" below.
+* **First boot hung after "loader: exiting boot services", with no serial output at all.** Cause: the loader on `abyssefi` was of
+  2026-12-13 (128,512 bytes) and the kernel of main; `b6fe1593` (2026-12-18) raised `bootproto::VERSION` to 5, and the kernel
+  refuses a hand-off of another version before its console exists. (Inferred from the code and the silence; the board gave no
+  output to confirm.) The owner power-cycled it. Fix: the loader of main was installed on `abyssefi`
+  (`EFI/BOOT/BOOTAA64.EFI`, SHA-256 `e8a1c6b1...`; the old one is `BOOTAA64.DEC13`). **Kernel and loader must be installed as a
+  pair**: `cargo xtask deploy --machine opi6p --loader` (not used here: it needs a running AbyssBSD) does both.
+* Second boot (the matching pair): serial excerpt in `abyssbsd-metal/serial-boot.txt`:
+  `AbyssBSD loader 0.0.0 (arm64), UEFI 2.70 ... loader: kernel /boot/kernel/kernel from UFS2 ... loader: exiting boot services ...
+  AbyssBSD 0.0.0 (arm64) kernel / command line: "boot_multicons=YES boot_serial=YES vfs.root.mountfrom=ufs:/dev/gpt/abyssroot"`.
+  `uname -v` = `AbyssBSD 0.0.0 (arm64, 15.2-RELEASE ABI)`, DHCP address 192.168.0.20, ssh by key as root. The ssh host key is new
+  (the earlier one in `~/.ssh/known_hosts.abyss` was for another address use). `dmesg`: `komeda4: DisplayPort connected, 1 mode(s),
+  first 1680x1050@59`, `komeda4: took over from the firmware framebuffer card`, `panthor0: Mali-G720-Immortalis` attached.
+  No panic, SMMU fault or translation fault in the whole `dmesg` (`abyssbsd-metal/dmesg.txt`).
+
+## Packages and install
+
+On AbyssBSD (`pkg config ABI` = `FreeBSD:15:aarch64`, network through `rge0`, the FreeBSD 15 repository): `pkg add swift-runtime-aarch64-6.4.4`
+(from `~/abyss/ci/swift/artifacts` on the build server), then `pkg install` of 144 packages (seatd libinput wlroots020 mesa-dri
+mesa-libs gtk3 xwayland xmessage kcalc geany noto-basic libxcb **firefox** ...; sway, seatd, wlroots020, gtk3 and mesa were
+already there). The Otorongo stage was **rebuilt from this commit** on the build server (the artifacts of 2026-12-19 predated the
+authentication helper): `rsync` of `desktop/otorongo` to `~/swift-build/d4-aarch64/otopk-src`, `build-all.sh` (six release
+packages, 3 minutes, incremental), `make-otorongo-stage-aarch64.sh`, `make-d4-tree-aarch64.sh`; tars unpacked at `/`,
+`finish-stage-guest.sh`, the GTK theme installer, user `oto` (group video).
+
+**Defect fixed:** `tools/swift-cross/make-otorongo-stage-aarch64.sh` did not stage `auth-helper` or the `otorongo_authd` rc script
+(the amd64 stage script did), so an aarch64 install had no PAM helper. Both are added. (The script also needs the sources at
+`$B/../desktop/otorongo` or `$B/otopk-src`; on the server `~/swift-build/otopk-src` is an older tree, so a symlink
+`~/swift-build/desktop/otorongo -> d4-aarch64/otopk-src` was made.)
+
+## Smokes (headless, as root, `OTO_PREFIX=/usr/local WLR_RENDERER=pixman OTO_SMOKE_SLOW=1 OTO_SMOKE_WAIT=15`, `run-installed.sh`)
+
+All 21 pass: session 90 s, staged-session 16, services 2, greeter 24, lock 20, lock-trigger 14, dockbounce 4, dockhide 8, effects 6,
+finder-watch 1, hotcorner 10, activitymonitor 9, systempreferences 32, terminal 1, terminal-session 22, textedit-files 36,
+samples 9, xwayland 27, xwayland-qt 25, gtkchooser 22, gtktheme 19 (`abyssbsd-metal/smoke-summary.txt`, logs in `smoke/`).
+`sdk-client.sh`: not applicable (owner's ruling, no native Swift compiler for aarch64). `vt-session.sh`: next section.
+
+## The DRM session on the real display
+
+`/root/drm.sh` (a 75 s watchdog that switches to VT 1 and stops the session, then `vt-session.sh -u oto -v 9 -k`): seatd, VT 9,
+`WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=pixman`, rc script as user `oto`. Compositor log (`abyssbsd-metal/vt-session.log`):
+`WindowServer: serving .../wayland-0 and .../wayland-privileged on DP-1 (drm), renderer pixman`, `session is up (7 of 7 components)`,
+then "the seat is away" on VT 1, "output DP-1 is attached" and "the seat is back" on the return: **vt-session.sh: all steps passed**.
+While it ran (about 35 s after the switch back): Firefox 162 (`MOZ_ENABLE_WAYLAND=1`, new profile, `about:blank`) and `gtk3-demo`
+started against the session and ran until the watchdog ended it (Firefox's content process was up; no crash); the watchdog fired,
+the session ended in order ("session ended") and the console came back. The board did not reset (the stock FreeBSD kernel's
+komeda/seatd reset in ORANGE-PI.md does not occur on AbyssBSD's own driver).
+**Screenshot: none.** The WindowServer does not implement wlr-screencopy (`grim`: "compositor doesn't support the screen capture
+protocol"); no other capture tool of ours exists for a DRM output on the board. The display's content is known only from logs.
+
+## PAM login through `otorongo_authd`
+
+`sysrc otorongo_authd_enable=YES; service otorongo_authd start`; `greeter.sh` as the ordinary user `oto` (not root, not in wheel) with
+`OTO_GREETER_PASSWORD` set: a wrong password first (refused), then the right one (`greeter: ok`, logged in). syslog
+(`abyssbsd-metal/authd-syslog.txt`): `denied oto for uid 1001 ...: refused by PAM` twice, then `accepted oto for uid 1001`;
+stop and start of the rc script work (`pam-helper.log`). The first aarch64 run of D8's helper.
+
+## C2 (and C1) on the board
+
+C2 (`oto-adversary` flood x6, hard, zombie, deaf, churn beside `oto-present`, against `WindowServer headless --hz 240 --socket`),
+run twice on the board's CPUs (script in the commands; the tools are not part of the stage tar, they were copied from the build):
+**0 missed flips of 600, healthy client 480 of 480 frames, median interval 4167 us for a 4167 us period**, 1.34 to 1.37 million
+adversary commits (limits: at most 3 missed, load arrived, median within 10 %). These are the headless-backend numbers on the board's
+CPUs, **not on the DRM output**: the bench harness has no mode that runs on a DRM output, so "C1 and C2 on metal" in the PHASE2 sense
+(page flips on real hardware) is **not done**. C1 (`bench-metronome`, `headless`) is not built for aarch64 (the cross build omits those
+products); not run.
+
+## What the owner must look at
+
+The session was on the board's own monitor for about 35 s; nothing was captured. Please check by eye (the session is a few minutes of
+`vt-session.sh -k`, or `service otorongo_session onestart` with `otorongo_session_user=oto`):
+
+1. Menu bar, Dock and Finder desktop draw correctly at 1680x1050, with the clock, on VT 9; the mouse and keyboard work (libinput on the real USB devices).
+2. Ctrl-Alt-F1 and back keeps the windows.
+3. Firefox and `gtk3-demo` windows have Otorongo frames and the theme; Firefox renders a page (it needs `about:blank` replaced; the network works).
+4. The Jaguar checklist (PHASE6 section 9, PHASE7 section 7): log in through the greeter with a real account, Appearance, Dock and Date & Time panes, lock and unlock,
+   minimise, Exposé, a GTK and a Qt app, `otorongo-bundle` of a sample opened from Finder, quit and log out.
+
+## Not done
+
+* A screenshot of the DRM output; GPU rendering (pixman only; the Mali path is later); a second output; monitor unplug.
+* C1 and C2 on the DRM output (no harness mode); C1 at all on aarch64.
+* The Jaguar checklist needs a person (list above). Firefox beyond "starts and runs 35 s".
+* The 21 smokes ran headless (pixman, headless backend), as in ORANGE-PI.md.
+
+## Commands (the one-shot boot)
+
+```sh
+# workstation: cargo xtask build --arch aarch64 --release  -> target/aarch64-unknown-none-softfloat/release/out/{kernel,*.ko,linker.hints}
+#                                                            target/aarch64-unknown-uefi/release/loader-efi.efi
+# board, stock FreeBSD, as root (su root -c): mount /dev/nda1p2 /mnt; cp -p kernel kernel.prev (and *.ko to *.ko.prev); copy the new kernel,
+#   modules and linker.hints; sync; umount.  mount -t msdosfs /dev/nda1p1 /mnt; cp loader to EFI/BOOT/BOOTAA64.NEW, sync, mv over BOOTAA64.EFI; umount.
+efibootmgr -c -b 000C -a -L "AbyssBSD (Samsung)" -l /dev/nda1p1:/EFI/BOOT/BOOTAA64.EFI   # once; then efibootmgr -o 0005,0004,0000,0002,0003,0001,000B
+efibootmgr -n -b 000C; shutdown -r now        # one boot of AbyssBSD
+# workstation: serial: stty -F /dev/ttyUSB0 115200 cs8 -cstopb -parenb raw -echo clocal; timeout 900 cat /dev/ttyUSB0 > serial.log
+#   wait: ssh -o UserKnownHostsFile=~/.ssh/known_hosts.abyss root@192.168.0.20 uname -v   (contains AbyssBSD; never uname -s)
+# from AbyssBSD: reboot  (lands in stock FreeBSD)
+```
+Only one reader should hold `/dev/ttyUSB0` (a second `cat` takes half the bytes).
+
+## How the board was left
+
+Stock FreeBSD 16.0-CURRENT running at 192.168.0.20, default boot Boot0005, BootNext cleared, BootOrder unchanged. `abyssroot` holds the tested kernel and
+modules (`kernel.prev` is the one of 2026-12-13), the matching loader is on `abyssefi` (`BOOTAA64.DEC13` is the old one), and the
+Otorongo install, Firefox, user `oto` (password `otopw-test-1`, change it), `otorongo_authd_enable=YES`, `seatd_enable=YES`
+and `otorongo_session_args` in AbyssBSD's `/etc/rc.conf`. `Boot000C` stays for the next run.

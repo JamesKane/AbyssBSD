@@ -1,0 +1,6 @@
+Dec 20 11:29:16 abyss otorongo_authd[16407]: ready on /var/run/otorongo/auth.sock
+Dec 20 11:29:22 abyss otorongo_authd[16438]: denied oto for uid 1001 pid 16428: refused by PAM
+Dec 20 11:29:25 abyss otorongo_authd[16442]: denied oto for uid 1001 pid 16428: refused by PAM
+Dec 20 11:29:34 abyss otorongo_authd[16479]: denied oto for uid 1001 pid 16469: refused by PAM
+Dec 20 11:29:36 abyss otorongo_authd[16485]: accepted oto for uid 1001 pid 16469
+Dec 20 11:29:39 abyss otorongo_authd[16576]: ready on /var/run/otorongo/auth.sock

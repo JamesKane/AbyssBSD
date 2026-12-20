@@ -38,7 +38,7 @@ put bin windowserver WindowServer
 put bin services open
 put bin devtools otorongo-bundle defaults
 put libexec/otorongo shell SystemUIServer Dock NotificationBanner oto-lock oto-greeter oto-menuextra-clock oto-menuextra-volume
-put libexec/otorongo services bootstrapd lsd pbs notifyd dbus-bridge settings-helper
+put libexec/otorongo services bootstrapd lsd pbs notifyd dbus-bridge settings-helper auth-helper
 # What tools/smoke/install-helpers.sh puts beside the installed programs: the helpers the smokes drive the session with.
 mkdir -p "$R/libexec/otorongo-smoke"
 put libexec/otorongo-smoke windowserver oto-vkeyboard oto-vpointer oto-shellprobe
@@ -64,7 +64,7 @@ sed "s|@PREFIX@|$PREFIX|g" "$OTO/tools/install/otorongo-session.in" > "$R/bin/ot
 sed "s|@PREFIX@|$PREFIX|g" "$OTO/tools/install/org.otorongo.lsd.plist.in" > "$R/share/otorongo/LaunchAgents/org.otorongo.lsd.plist"
 # The rc scripts (what the port installs): the session on a virtual terminal, and the root settings helper.
 mkdir -p "$R/etc/rc.d"
-for n in otorongo_session otorongo_settings_helper; do
+for n in otorongo_session otorongo_settings_helper otorongo_authd; do
 	sed "s|%%PREFIX%%|$PREFIX|g" "$OTO/ports/x11/otorongo/files/$n.in" > "$R/etc/rc.d/$n"; chmod 755 "$R/etc/rc.d/$n"
 done
 # The application bundles are made in the guest: their inputs (executables and resource bundles) and the wrappers.
