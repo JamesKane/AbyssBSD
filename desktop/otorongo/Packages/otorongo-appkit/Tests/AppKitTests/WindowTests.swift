@@ -4,6 +4,7 @@ import Testing
 @_spi(Otorongo) import OtoIPC
 @testable @_spi(Otorongo) import AppKit
 @_spi(Otorongo) import Appearance
+import WaylandClient
 
 @MainActor
 final class Recorder: NSWindowDelegate {
@@ -349,6 +350,34 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         NSApp.hide(nil)
         NSApp._reopen()
         #expect(!NSApp.isHidden && w.isVisible && opener.opened == 1)
+    }
+
+    /// A surface in a shell layer is not one of the application's windows:
+    /// the Finder's desktop, always on screen, must not stand for a window,
+    /// or a click on its Dock tile never opens one (the HIG's "Clicking in
+    /// the Dock").
+    @Test func aDesktopLayerWindowIsNotAWindowToReopen() {
+        _ = freshApp()
+        let opener = Opener()
+        NSApp.delegate = opener
+        defer { NSApp.delegate = nil }
+        let desktop = window()
+        desktop._layerPlacement = LayerPlacement(level: .background, edges: [.top, .bottom, .left, .right],
+                                                 exclusiveZone: -1, name: "desktop")
+        desktop.orderFront(nil)
+        NSApp._reopen()
+        #expect(opener.opened == 1)
+    }
+
+    /// With every window minimised, the last one minimised comes back.
+    @Test func reopeningBringsBackTheLastMinimisedWindow() {
+        _ = freshApp()
+        let first = window(), second = window()
+        first.orderFront(nil); second.orderFront(nil)
+        second.miniaturize(nil)
+        first.miniaturize(nil)
+        NSApp._reopen()
+        #expect(!first.isMiniaturized && second.isMiniaturized)
     }
 
     @Test func aScrollEventsPointsAreItsScrollingDeltas() {

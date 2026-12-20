@@ -54,33 +54,38 @@ private func tileOfRunningApplication(_ services: MenuServices) -> DockTile {
 }
 
 @MainActor @Suite(.serialized) struct ApplicationDockMenuTests {
-    @Test func theApplicationsItemsComeAboveTheDocksOwn() throws {
+    /// As the HIG's Figure 3-2 (iTunes): the windows, the application's
+    /// items, then the Dock's own.
+    @Test func theApplicationsItemsComeBetweenItsWindowsAndTheDocksOwn() throws {
         let services = MenuServices()
         let tile = tileOfRunningApplication(services)
         let menu = try #require(DockMenu(for: tile, extras: offered))
         let titles = menu.menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
-        #expect(titles == ["New Drawing", "Recent", "-", "Tools", "-", "Sketch", "-", "Keep in Dock", "Quit"], "\(titles)")
-        #expect(menu.menu.items.map { menu.command(of: $0) }.prefix(2) == [.application("dock.0"), .application("dock.1")])
-        #expect(menu.menu.items[0].isEnabled && !menu.menu.items[1].isEnabled && menu.menu.items[1].state == .on)
-        let pen = try #require(menu.menu.items[3].submenu?.items.first)
+        #expect(titles == ["Sketch", "-", "New Drawing", "Recent", "-", "Tools", "-",
+                           "Keep In Dock", "Show In Finder", "Quit"], "\(titles)")
+        let items = menu.menu.items
+        #expect(items.map { menu.command(of: $0) }[2...3] == [.application("dock.0"), .application("dock.1")])
+        #expect(items[2].isEnabled && !items[3].isEnabled && items[3].state == .on)
+        let pen = try #require(items[5].submenu?.items.first)
         #expect(menu.command(of: pen) == .application("dock.2"))
-        // The standard rows are as they were.
+        // Without the application's items, the rest is as it was.
         let plain = try #require(DockMenu(for: tile))
-        #expect(menu.menu.items.suffix(plain.menu.items.count).map(\.title) == plain.menu.items.map(\.title))
+        #expect(plain.menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+                    == ["Sketch", "-", "Keep In Dock", "Show In Finder", "Quit"])
     }
 
     @Test func aTileTheApplicationIsNotRunningForIgnoresWhatWasOffered() throws {
         let kept = DockTile(kind: .application, name: "Draw", identifier: "draw", icon: "", isKept: true, app: nil,
                             processID: 0, isHidden: false)
         let menu = try #require(DockMenu(for: kept, extras: offered))
-        #expect(menu.menu.items.map(\.title) == ["Remove from Dock", "Open"])
+        #expect(menu.menu.items.map(\.title) == ["Remove from Dock", "Show In Finder", "Open"])
     }
 
     @Test func anEmptyOfferAddsNothingNotEvenASeparator() throws {
         let tile = tileOfRunningApplication(MenuServices())
         let none = DockApplicationMenu(menu: Menu("Dock", [.separator]))
         let menu = try #require(DockMenu(for: tile, extras: none))
-        #expect(menu.menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Sketch", "-", "Keep in Dock", "Quit"])
+        #expect(menu.menu.items.map { $0.isSeparatorItem ? "-" : $0.title } == ["Sketch", "-", "Keep In Dock", "Show In Finder", "Quit"])
     }
 
     @Test func rightClickingARunningTileAsksItsApplicationAndShowsWhatItSaid() throws {
@@ -104,7 +109,8 @@ private func tileOfRunningApplication(_ services: MenuServices) -> DockTile {
                                             timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                             eventNumber: 0, clickCount: 1, pressure: 1)!)
         #expect(services.asked == [10])
-        #expect(lines.contains("menu Draw: New Drawing | Recent | Tools | Sketch | Keep in Dock | Quit"), "\(lines)")
+        #expect(lines.contains("menu Draw: Sketch | New Drawing | Recent | Tools | Keep In Dock | Show In Finder | Quit"),
+                "\(lines)")
         MenuTracking.current?.clickedOutside()
         // Choosing one asks that application to run it.
         dock.run(.application("dock.0"), for: dock.tiles[0])

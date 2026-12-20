@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // What a tile's menu offers: held down, or pressed with the other button
-// (PHASE4 S3.6). Its windows, then what can be done with the application.
-// "Show In Finder" isn't there yet. The Finder's own tile offers neither to
-// quit it nor to take it out. No 10.2 reference shows a Dock
-// menu: refcheck/dock-menu.md.
+// (PHASE4 S3.6). Aqua Human Interface Guidelines (2002), "Dock Menus": "The
+// menu lists the application's open windows and contains the Show In Finder
+// and Quit commands. If the tile has not been permanently added to the Dock,
+// the command Keep In Dock also appears"; an application's own items go
+// "above the standard Dock menu items". Its Figure 3-2 (iTunes) shows the
+// order: the windows, a separator, the application's items, a separator,
+// Show In Finder and Quit (refcheck/dock-menu.md). The Finder's own tile
+// offers neither to quit it nor to take it out, nor to show itself.
 
 @_spi(Otorongo) import AppKit
 @_spi(Otorongo) import OtoIPC
 
 package enum DockCommand: Equatable, Sendable {
     case window(UInt32)
-    case open, quit, keep, remove
+    case open, quit, keep, remove, showInFinder
     /// An item the application itself added (`applicationDockMenu`), by its verb.
     case application(String)
 }
@@ -33,8 +37,9 @@ package struct DockMenu {
     package init?(for tile: DockTile, extras: DockApplicationMenu? = nil) {
         guard tile.kind == .application else { return nil }
         var commands: [ObjectIdentifier: DockCommand] = [:]
-        // The application's own items come first, then a separator.
-        var top: [NSMenuItem] = []
+        // What the application itself adds (Figure 3-2: between its windows
+        // and the Dock's own items).
+        var own: [NSMenuItem] = []
         if let extras, tile.isRunning {
             func items(of menu: Menu) -> [NSMenuItem] {
                 menu.items.map { entry in
@@ -57,34 +62,37 @@ package struct DockMenu {
                     }
                 }
             }
-            top = items(of: extras.menu)
-            while top.last?.isSeparatorItem == true { top.removeLast() }
+            own = items(of: extras.menu)
+            while own.first?.isSeparatorItem == true { own.removeFirst() }
+            while own.last?.isSeparatorItem == true { own.removeLast() }
         }
-        var rows: [(String, DockCommand)?] = tile.windows.map {
-            ($0.title.isEmpty ? tile.name : $0.title, .window($0.id))
+        func row(_ title: String, _ command: DockCommand) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            commands[ObjectIdentifier(item)] = command
+            return item
         }
-        if !rows.isEmpty { rows.append(nil) }
-        // The Finder stays, and doesn't quit.
+        let windows = tile.windows.map { row($0.title.isEmpty ? tile.name : $0.title, .window($0.id)) }
+        // The Finder stays, doesn't quit, and is not shown in itself.
         let finder = tile.identifier == finderIdentifier
-        // Only what `lsd` knows can be kept, or started again.
-        if !tile.identifier.isEmpty, !finder {
-            rows.append(tile.isKept ? ("Remove from Dock", .remove) : ("Keep in Dock", .keep))
+        // Only what `lsd` knows can be kept, shown or started again.
+        let known = !tile.identifier.isEmpty && !finder
+        var standard: [NSMenuItem] = []
+        if known {
+            standard.append(tile.isKept ? row("Remove from Dock", .remove) : row("Keep In Dock", .keep))
+            standard.append(row("Show In Finder", .showInFinder))
         }
         if tile.isRunning {
-            if !finder { rows.append(("Quit", .quit)) }
+            if !finder { standard.append(row("Quit", .quit)) }
         } else if !tile.identifier.isEmpty {
-            rows.append(("Open", .open))
+            standard.append(row("Open", .open))
         }
-        if rows.last.map({ $0 == nil }) == true { rows.removeLast() }
-        guard !rows.isEmpty || !top.isEmpty else { return nil }
+        let groups = [windows, own, standard].filter { !$0.isEmpty }
+        guard !groups.isEmpty else { return nil }
         let menu = NSMenu(title: tile.name)
         menu.autoenablesItems = false
-        for item in top { menu.addItem(item) }
-        if !top.isEmpty, !rows.isEmpty { menu.addItem(.separator()) }
-        for row in rows {
-            guard let (title, command) = row else { menu.addItem(.separator()); continue }
-            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
-            commands[ObjectIdentifier(item)] = command
+        for (n, group) in groups.enumerated() {
+            if n > 0 { menu.addItem(.separator()) }
+            for item in group { menu.addItem(item) }
         }
         self.menu = menu
         self.commands = commands

@@ -51,8 +51,9 @@ public protocol NSApplicationDelegate: AnyObject {
     /// `NSApplication.reply(toOpenOrPrint:)`; one that doesn't reply is taken
     /// to have opened them.
     func application(_ sender: NSApplication, openFiles filenames: [String])
-    /// The items the application adds to its Dock tile's menu: shown above
-    /// the Dock's own (its windows, Keep in Dock, Quit), when the person
+    /// The items the application adds to its Dock tile's menu: shown below
+    /// its windows and above the Dock's own (Keep In Dock, Show In Finder,
+    /// Quit), as in the 2002 HIG's Figure 3-2, when the person
     /// presses the tile with the other button or holds it. Called each time
     /// the menu is asked for. Choosing an item sends its action, as a click in
     /// any menu does. Nil, or an empty menu, adds nothing. Items need an
@@ -256,16 +257,24 @@ open class NSApplication: NSResponder {
 
     /// The app was opened again (a click on its Dock tile): it is shown if
     /// hidden, and comes forward. Unless the delegate says it has seen to
-    /// it: a minimised window comes back when none is on screen, and with no
-    /// window at all the delegate is asked for an untitled one.
+    /// it: a minimised window comes back when none is on screen (the last
+    /// one minimised), and with no window at all the delegate is asked for an
+    /// untitled one. Aqua Human Interface Guidelines (2002), "Clicking in
+    /// the Dock": "If there are no unminimized windows when the user clicks
+    /// the Dock icon, the last minimized window should be expanded and made
+    /// active. If no documents are open, the application should open a new
+    /// window."
     func _reopen() {
         if isHidden { unhide(nil) }
-        // A minimised window counts as visible (Apple's page).
-        let real = windows.filter { !($0 is NSPanel) }
+        // Only the application's own windows count: not panels, and not a
+        // surface placed in a shell layer (the Finder's desktop, which is
+        // always on screen, would otherwise stand for a window forever).
+        let real = windows.filter { !($0 is NSPanel) && $0._layerPlacement == nil }
         let onScreen = real.contains { $0.isVisible && !$0.isMiniaturized }
+        // A minimised window counts as visible (Apple's page).
         let visible = onScreen || real.contains(where: \.isMiniaturized)
         if delegate?.applicationShouldHandleReopen(self, hasVisibleWindows: visible) ?? true, !onScreen {
-            if let minimised = real.first(where: \.isMiniaturized) {
+            if let minimised = real.filter(\.isMiniaturized).max(by: { $0._miniaturizedAt < $1._miniaturizedAt }) {
                 minimised.deminiaturize(nil)
             } else if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
                 _ = delegate?.applicationOpenUntitledFile(self)

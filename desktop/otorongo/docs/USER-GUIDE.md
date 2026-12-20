@@ -58,9 +58,11 @@ nothing, and appear dimmed. Lock Screen is Otorongo's: Jaguar's menu had none.
   running.
 - **Open** an application by clicking its tile. If it is not running, the tile **hops** until the application is up (checked
   in a session).
-- **Keep and remove.** Press a tile with the other mouse button, or hold the press; the menu lists its windows, and **Keep in
-  Dock** or **Remove from Dock**, **Quit**, and **Open**. The Finder cannot quit. An application can add its own items at
-  the top (`applicationDockMenu`).
+- **Keep and remove.** Press a tile with the other mouse button, Control-click it, or hold the press; the menu lists its
+  windows, then any items the application adds (`applicationDockMenu`), then **Keep In Dock** or **Remove from Dock**,
+  **Show In Finder** (the application's bundle, selected in its folder), and **Quit** or **Open**. The Finder cannot quit.
+- **Click the Finder** with no Finder window open, and it opens one on your home folder; an application with every
+  window minimised brings back the last one minimised.
 - **Move a tile** by dragging it; the order is saved and survives a restart of the Dock (test).
 - **Minimise** a window (the yellow light, or ⌘M) and it goes to the Dock with a scale effect; click its tile to bring it back.
   The genie effect is an option (see System Preferences below); it is stepped in 8-pixel strips, not smooth.
@@ -152,7 +154,7 @@ open -a Foo document.txt           # by name
 open ~/Documents                   # a folder opens in the Finder
 ```
 
-Drag an application's Dock tile to where you like it and choose **Keep in Dock** to keep it. ([open(1)](man/open.1).)
+Drag an application's Dock tile to where you like it and choose **Keep In Dock** to keep it. ([open(1)](man/open.1).)
 
 **To make one**, write it with Otorongo's AppKit and run `swift build` and then `otorongo-bundle`, as
 [COMING-FROM-COCOA](COMING-FROM-COCOA.md) shows ([otorongo-bundle(1)](man/otorongo-bundle.1)). Two things from that page

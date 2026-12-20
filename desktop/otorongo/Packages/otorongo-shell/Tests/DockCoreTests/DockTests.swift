@@ -216,7 +216,8 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
 @MainActor private final class FakeServices: DockServices {
     var known: [Int32: DockApplication] = [:]
     var installed: [String: DockApplication] = [:]
-    var launched: [String] = [], reopened: [Int32] = [], identified: [Int32] = []
+    var launched: [String] = [], reopened: [Int32] = [], identified: [Int32] = [], shownInFinder: [String] = []
+    func showInFinder(_ identifier: String) { shownInFinder.append(identifier) }
     func find(_ identifier: String, reply: @escaping @MainActor (DockApplication?) -> Void) {
         reply(installed[identifier])
     }
@@ -434,7 +435,7 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         mouse(.leftMouseDown, 0, of: dock, in: window)
         view.held()          // as the timer does, half a second on
         mouse(.leftMouseUp, 0, of: dock, in: window)
-        #expect(lines.contains("menu Draw: Sketch | Draw | Keep in Dock | Quit"))
+        #expect(lines.contains("menu Draw: Sketch | Draw | Keep In Dock | Show In Finder | Quit"))
         #expect(shell.activated.isEmpty && services.launched.isEmpty, "the release clicks nothing")
         MenuTracking.current?.clickedOutside()
         lines = []
@@ -461,7 +462,9 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         dock.running([running(7, pid: 10)])
         var tile = dock.tiles[0]
         let menu = try #require(DockMenu(for: tile))
-        #expect(menu.menu.items.compactMap { menu.command(of: $0) } == [.window(0), .keep, .quit])
+        #expect(menu.menu.items.compactMap { menu.command(of: $0) } == [.window(0), .keep, .showInFinder, .quit])
+        dock.run(.showInFinder, for: tile)
+        #expect(services.shownInFinder == ["draw"])
         dock.run(.window(0), for: tile)
         dock.run(.quit, for: tile)
         dock.run(.keep, for: tile)
@@ -471,7 +474,7 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         tile = dock.tiles[0]
         #expect(tile.name == "Draw" && !tile.isRunning)
         let after = try #require(DockMenu(for: tile))
-        #expect(after.menu.items.compactMap { after.command(of: $0) } == [.remove, .open])
+        #expect(after.menu.items.compactMap { after.command(of: $0) } == [.remove, .showInFinder, .open])
         dock.run(.open, for: tile)
         dock.run(.remove, for: tile)
         #expect(services.launched == ["draw"] && kept.last == [] && dock.tiles.map(\.name) == ["Trash"])

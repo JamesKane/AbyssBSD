@@ -178,8 +178,8 @@ socket and `otorongo-shell-v1` where needed.
   It magnifies under the pointer, with a separator between applications and
   documents, minimised windows and the Trash.
 - Running apps come from `otorongo-shell-v1`, and the triangle indicators
-  match. The click-and-hold menu lists the app's windows, Keep in Dock,
-  Show in Finder and Quit.
+  match. The click-and-hold menu lists the app's windows, Keep In Dock,
+  Show In Finder and Quit (the 2002 HIG's "Dock Menus" and Figure 3-2).
 - A bouncing icon means the app is launching (until its first toplevel
   appears) or wants attention (`xdg_activation`).
 - Docked items are a plist in the Dock's preferences domain, as in Jaguar.

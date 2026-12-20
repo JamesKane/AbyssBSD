@@ -83,6 +83,16 @@ package final class SessionServices: DockServices {
         }, reply: { _ in })
     }
 
+    package func showInFinder(_ identifier: String) {
+        ask({
+            // Its bundle (or a port's entry), which the Finder shows selected
+            // in the folder that holds it.
+            guard let path = try? LaunchWire.find(.identifier(identifier)).path, !path.isEmpty,
+                  let finder = MenuClient.finderService() else { return false }
+            return (try? MenuClient.beginOpen(finder, files: [path])) != nil
+        }, reply: { _ in })
+    }
+
     /// The person's Trash, with those of the other volumes.
     private nonisolated static let ownTrash = Trash(
         environment: ProcessInfo.processInfo.environment,

@@ -229,6 +229,10 @@ open class NSWindow: NSResponder, NSMenuItemValidation {
     public private(set) var isKeyWindow = false
     public private(set) var isMainWindow = false
     public private(set) var isMiniaturized = false
+    /// When it was last minimised, in the order windows were: what a Dock
+    /// click brings back is the last one (`NSApplication._reopen`).
+    private(set) var _miniaturizedAt: UInt64 = 0
+    private static var _miniaturizations: UInt64 = 0
     public private(set) var isZoomed = false
     public private(set) weak var firstResponder: NSResponder?
     public weak var initialFirstResponder: NSView?
@@ -797,6 +801,8 @@ open class NSWindow: NSResponder, NSMenuItemValidation {
     @_spi(Otorongo) public func _backendMiniaturized(_ minimised: Bool) {
         if minimised {
             isMiniaturized = true
+            Self._miniaturizations += 1
+            _miniaturizedAt = Self._miniaturizations
             _isOrderedIn = false
             post(Self.didMiniaturizeNotification) { $0.windowDidMiniaturize($1) }
         } else {

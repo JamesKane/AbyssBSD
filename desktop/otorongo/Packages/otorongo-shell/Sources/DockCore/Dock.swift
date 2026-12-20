@@ -23,6 +23,9 @@ package protocol DockServices: AnyObject {
     func quit(_ process: Int32)
     /// Have the Finder show the Trash.
     func showTrash()
+    /// Have the Finder show where the application `identifier` is, selected
+    /// in its folder (a Dock menu's Show In Finder).
+    func showInFinder(_ identifier: String)
     /// Put files in the Trash; `reply` has why not, or nil.
     func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void)
     /// Whether there is anything in the Trash.
@@ -38,6 +41,7 @@ package protocol DockServices: AnyObject {
 extension DockServices {
     package func dockMenu(of process: Int32, reply: @escaping @MainActor (DockApplicationMenu?) -> Void) { reply(nil) }
     package func chooseDockItem(_ verb: String, of process: Int32) {}
+    package func showInFinder(_ identifier: String) {}
 }
 
 /// What the Dock asks of the WindowServer.
@@ -435,6 +439,9 @@ package final class Dock {
             if tile.processID > 0 { services.chooseDockItem(verb, of: tile.processID) }
         case .open:
             clicked(tile)
+        case .showInFinder:
+            trace?("show \(tile.name) in the Finder")
+            services.showInFinder(tile.identifier)
         case .quit:
             trace?("quit \(tile.name)")
             if tile.processID > 0 { services.quit(tile.processID) }
