@@ -72,7 +72,7 @@ S=$R/share/otorongo/stage
 mkdir -p "$S/build/shell" "$S/build/apps" "$S/tools"
 install -m 755 "$(rel shell)/Finder" "$S/build/shell/"
 for r in "$(rel shell)"/*_*.bundle "$(rel shell)"/*_*.resources; do [ -d "$r" ] && cp -R "$r" "$S/build/shell/"; done || true
-for a in TextEdit Terminal SystemPreferences Preview ActivityMonitor; do install -m 755 "$(rel apps)/$a" "$S/build/apps/"; done
+for a in TextEdit Terminal SystemPreferences Preview ActivityMonitor SystemProfiler; do install -m 755 "$(rel apps)/$a" "$S/build/apps/"; done
 for r in "$(rel apps)"/*_*.bundle "$(rel apps)"/*_*.resources; do [ -d "$r" ] && cp -R "$r" "$S/build/apps/"; done || true
 cp "$OTO"/tools/make-*-app.sh "$OTO/tools/lib-bundle.sh" "$S/tools/"
 cp -R "$OTO/tools/bundles" "$S/tools/bundles"
@@ -84,7 +84,7 @@ set -eu
 P=${1:-/usr/local}; S=$P/share/otorongo/stage
 export OTO_BUNDLE_TOOL=$P/bin/otorongo-bundle OTO_LINK_RESOURCES_INTO=$P/libexec/otorongo OTO_ROOT=$S
 sh $S/tools/make-finder-app.sh $S/build/shell $P/Applications >/dev/null
-for a in textedit terminal systempreferences preview activitymonitor; do sh $S/tools/make-$a-app.sh $S/build/apps $P/Applications >/dev/null; done
+for a in textedit terminal systempreferences preview activitymonitor systemprofiler; do sh $S/tools/make-$a-app.sh $S/build/apps $P/Applications >/dev/null; done
 # What the port's @sample line does: the PAM service of the login window and the lock screen, when there is none.
 [ -e $P/etc/pam.d/otorongo ] || cp $P/etc/pam.d/otorongo.sample $P/etc/pam.d/otorongo
 ls $P/Applications

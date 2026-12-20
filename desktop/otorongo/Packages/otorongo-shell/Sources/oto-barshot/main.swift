@@ -61,11 +61,14 @@ func stub(_ title: String) -> Menu { Menu(title, [command(title)]) }
 
 /// About This Computer's window, with fixed figures.
 @MainActor func shootAbout(_ out: String) -> Int32 {
-    let panel = AboutPanel.make(ComputerInfo(system: "FreeBSD 15.2", memoryMB: 32768, processor: "12 x Cortex-A720"))
+    let target = MoreInfoTarget {}
+    let panel = AboutPanel.make(ComputerInfo(system: "FreeBSD 15.2", memoryMB: 32768, processor: "12 x Cortex-A720"),
+                                moreInfo: target)
     panel.orderFront(nil)
     panel.display()
     guard let backend = panel._backend as? OffscreenWindowBackend, let image = backend.image,
           let png = image.pngData(), FileManager.default.createFile(atPath: out, contents: png) else { return 1 }
+    withExtendedLifetime(target) {}
     return 0
 }
 

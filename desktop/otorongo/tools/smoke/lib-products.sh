@@ -50,7 +50,7 @@ oto_bundle_dir() {
 # takes), made by tools/MAKER over PACKAGE's build into OUTDIR, or (installed) the one in PREFIX/Applications.
 oto_app() {
     if [ -n "${OTO_PREFIX:-}" ]; then
-        for e in "$OTO_PREFIX"/Applications/*.app/Contents/*/"$1"; do
+        for e in "$OTO_PREFIX"/Applications/*.app/Contents/*/"$1" "$OTO_PREFIX"/Applications/Utilities/*.app/Contents/*/"$1"; do
             [ -x "$e" ] && { echo "$e"; return 0; }
         done
         return 1

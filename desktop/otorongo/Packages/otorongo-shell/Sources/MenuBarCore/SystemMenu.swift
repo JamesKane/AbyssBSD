@@ -16,6 +16,8 @@ package enum SystemCommand: String, Sendable {
 package enum SystemMenu {
     /// The application the menu's System Preferences… starts, through lsd as the Dock starts one.
     package nonisolated static let preferencesIdentifier = "com.otorongo.systempreferences"
+    /// System Profiler, which About This Computer's More Info… starts (backlog D42).
+    package nonisolated static let profilerIdentifier = "com.otorongo.systemprofiler"
 
     package static func command(of item: NSMenuItem) -> SystemCommand? {
         (item.representedObject as? String).flatMap(SystemCommand.init(rawValue:))

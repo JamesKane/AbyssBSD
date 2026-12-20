@@ -30,6 +30,19 @@ extension Bar {
         about.close()
     }
 
+    @Test func moreInfoIsOnAndAsksForSystemProfiler() throws {
+        _ = barWindow()
+        var asked = 0
+        let panels = SystemPanels(info: { machine }, logOut: {}, moreInfo: { asked += 1 })
+        panels.run(.aboutThisComputer)
+        let about = try #require(panels.about)
+        let more = try #require(about.contentView?.subviews.compactMap { $0 as? NSButton }.first { $0.title == "More Info\u{2026}" })
+        #expect(more.isEnabled)
+        more.performClick(nil)
+        #expect(asked == 1)
+        about.close()
+    }
+
     @Test func logOutAsksFirstAndReturnAgrees() throws {
         _ = barWindow()
         var loggedOut = 0

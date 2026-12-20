@@ -9,7 +9,8 @@
 // (the owner's panther head), the X's size and place: 100 points square,
 // 14 down, in the middle (the X spans 94-193 across and 14-138 down in
 // `aboutgui`'s content). Under it, where "Mac OS X" is, the name.
-// More Info is disabled (D13).
+// More Info… starts System Profiler, as Jaguar's starts Apple System Profiler
+// (backlog D42).
 //
 // Log Out asks first, in a small titled panel: Jaguar's is a borderless
 // alert, which AppKit can't draw yet (a recorded deviation). Its words are
@@ -56,9 +57,19 @@ func texts(of window: NSWindow) -> [String] {
     (window.contentView?.subviews ?? []).compactMap { ($0 as? NSTextField)?.stringValue }
 }
 
+/// What More Info… does, for its button's target.
+@Responder
+@MainActor
+public final class MoreInfoTarget: NSObject {
+    private let run: () -> Void
+    public init(_ run: @escaping () -> Void) { self.run = run; super.init() }
+    @IBAction public func moreInfoPressed(_ sender: Any?) { run() }
+}
+
 @MainActor
 package enum AboutPanel {
-    package static func make(_ info: ComputerInfo) -> NSPanel {
+    /// The panel; More Info… calls `moreInfo`'s action (the panel doesn't hold it: its maker does).
+    package static func make(_ info: ComputerInfo, moreInfo: MoreInfoTarget? = nil) -> NSPanel {
         let content = NSRect(x: 0, y: 0, width: 287, height: 314)
         let panel = NSPanel(contentRect: content, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         panel.title = "About This Computer"
@@ -74,9 +85,9 @@ package enum AboutPanel {
         row("Memory: \(info.memoryMB) MB", y: 207, height: 17)
         row(info.processor, y: 224, height: 17, size: 10)
         row("\u{00A9} 2026 James R Kane", y: 291, height: 14, size: 10)
-        let more = NSButton(title: "More Info\u{2026}", target: nil, action: nil)
+        let more = NSButton(title: "More Info\u{2026}", target: moreInfo, action: Selector("moreInfoPressed:"))
         more.frame = NSRect(x: 87, y: 251, width: 114, height: 32)
-        more.isEnabled = false
+        more.isEnabled = moreInfo != nil
         view.addSubview(more)
         panel.center()
         return panel
@@ -134,21 +145,24 @@ package final class SystemPanels {
     private let logOut: () -> Void
     private let lockScreen: () -> Void
     private let preferences: () -> Void
+    private let moreInfo: MoreInfoTarget
     private(set) var about: NSPanel?
     private(set) var logOutController: LogOutPanelController?
 
     package init(info: @escaping () -> ComputerInfo = ComputerInfo.current, logOut: @escaping () -> Void,
-                         lockScreen: @escaping () -> Void = {}, preferences: @escaping () -> Void = {}) {
+                         lockScreen: @escaping () -> Void = {}, preferences: @escaping () -> Void = {},
+                         moreInfo: @escaping () -> Void = {}) {
         self.info = info
         self.logOut = logOut
         self.lockScreen = lockScreen
         self.preferences = preferences
+        self.moreInfo = MoreInfoTarget(moreInfo)
     }
 
     package func run(_ command: SystemCommand) {
         switch command {
         case .aboutThisComputer:
-            let panel = about ?? AboutPanel.make(info())
+            let panel = about ?? AboutPanel.make(info(), moreInfo: moreInfo)
             about = panel
             panel.makeKeyAndOrderFront(nil)
         case .systemPreferences:

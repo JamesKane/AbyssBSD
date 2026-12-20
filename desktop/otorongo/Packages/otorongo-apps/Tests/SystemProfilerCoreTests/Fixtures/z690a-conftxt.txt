@@ -1,0 +1,24 @@
+0 DISK ada0 240057409536 512 hd 16 sc 63
+1 PART ada0p2 107374182400 512 i 2 o 536891392 ty freebsd-ufs xs GPT xt 516e7cb6-6ecf-11d6-8ff8-00022d09712b
+2 LABEL ufsid/6b07433503df3ac1 107374182400 512 i 0 o 0
+2 LABEL gpt/abyssroot 107374182400 512 i 0 o 0
+1 PART ada0p1 536870912 512 i 1 o 20480 ty efi xs GPT xt c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+2 LABEL msdosfs/ABYSS_ESP 536870912 512 i 0 o 0
+2 LABEL gpt/abyssefi 536870912 512 i 0 o 0
+0 DISK cd0 0 2048 hd 0 sc 0
+0 DISK nda1 1000204886016 512 hd 0 sc 0
+1 PART nda1p4 997782978560 512 i 4 o 2421161984 ty freebsd-zfs xs GPT xt 516e7cba-6ecf-11d6-8ff8-00022d09712b
+1 PART nda1p3 2147483648 512 i 3 o 273678336 ty freebsd-swap xs GPT xt 516e7cb5-6ecf-11d6-8ff8-00022d09712b
+1 PART nda1p2 524288 512 i 2 o 272650240 ty freebsd-boot xs GPT xt 83bd6b9d-7f41-11dc-be0b-001560b84f0f
+2 LABEL gpt/gptboot0 524288 512 i 0 o 0
+1 PART nda1p1 272629760 512 i 1 o 20480 ty efi xs GPT xt c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+2 LABEL gpt/efiboot0 272629760 512 i 0 o 0
+0 DISK nda0 1000204886016 512 hd 0 sc 0
+1 PART nda0p4 965738496 512 i 4 o 999237353472 ty ms-recovery xs GPT xt de94bba4-06d1-4d40-a16a-bfd50179d6ac
+1 PART nda0p3 999114670080 512 i 3 o 122683392 ty ms-basic-data xs GPT xt ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
+2 LABEL gpt/Basic%20data%20partition 999114670080 512 i 0 o 0
+1 PART nda0p2 16777216 512 i 2 o 105906176 ty ms-reserved xs GPT xt e3c9e316-0b5c-4db8-817d-f92df00215ae
+2 LABEL gpt/Microsoft%20reserved%20partition 16777216 512 i 0 o 0
+1 PART nda0p1 104857600 512 i 1 o 1048576 ty efi xs GPT xt c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+2 LABEL gpt/EFI%20system%20partition 104857600 512 i 0 o 0
+

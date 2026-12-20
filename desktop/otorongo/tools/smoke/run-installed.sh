@@ -17,7 +17,7 @@ OUT=${TMPDIR:-/var/tmp}/oto-smoke-results
 [ "${1:-}" != -o ] || { OUT=$2; shift 2; }
 OTO_PREFIX=${OTO_PREFIX:-/usr/local}; export OTO_PREFIX
 [ $# -gt 0 ] || set -- session staged-session services greeter lock lock-trigger dockbounce dockhide effects finder-watch \
-    hotcorner activitymonitor systempreferences terminal terminal-session textedit-files samples \
+    hotcorner activitymonitor systempreferences systemprofiler terminal terminal-session textedit-files samples \
     xwayland xwayland-qt gtkchooser gtktheme
 mkdir -p "$OUT"
 fail=0

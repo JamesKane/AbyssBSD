@@ -65,7 +65,7 @@ done
 # bundles are kept once, in libexec, and each application links to that copy.
 export OTO_BUNDLE_TOOL=$ROOT/bin/otorongo-bundle OTO_LINK_RESOURCES_INTO=$ROOT/libexec/otorongo
 "$HERE/tools/make-finder-app.sh" "$(b otorongo-shell)" "$ROOT/Applications" >/dev/null
-for app in textedit terminal systempreferences preview activitymonitor; do
+for app in textedit terminal systempreferences preview activitymonitor systemprofiler; do
     "$HERE/tools/make-$app-app.sh" "$(b otorongo-apps)" "$ROOT/Applications" >/dev/null
 done
 

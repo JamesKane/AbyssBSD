@@ -86,7 +86,7 @@ New items from these rulings:
 
 | # | Item | Size |
 |---|---|---|
-| D42 | Otorongo apps: Disk Utility (uses the installer's disk model and ZFS), System Profiler (shows the probe reports, I9) | M each |
+| D42 | Otorongo apps: Disk Utility (uses the installer's disk model and ZFS), System Profiler (shows the probe reports, I9). **System Profiler started 2026-12-20:** About This Computer's More Info… opens it (Applications/Utilities, `com.otorongo.systemprofiler`); two tabs read live (System Profile: hardware, software, network; Devices and Volumes: device tree, PCI, disks, volumes); composed, no reference (`desktop/otorongo/refcheck/systemprofiler-composed.md`). Left: its other tabs, the I9 report as a source, an icon, Disk Utility | M each |
 | D43 | Otorongo apps: Console, Network Utility (a tab of the Network pane), Key Caps, Stickies, Grab; an archive opener in the file manager over `bsdtar` | S each |
 | D44 | Accessibility: a Universal Access pane, a keyboard-only audit, reduced motion; ADE's contrast-refusal rule for themes. A screen reader is not ruled in | L |
 | D45 | Jail confinement of foreign apps: a launcher that runs a `pkg`-installed app in a jail, per-app grants, the portal and bridge reachable from inside. Design from ADE PRODUCT §5.4 without the agent product; needs an ADR | L |

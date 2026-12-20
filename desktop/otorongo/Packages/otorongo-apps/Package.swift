@@ -26,6 +26,9 @@ let package = Package(
         .executable(name: "oto-prefsscene", targets: ["oto-prefsscene"]),
         .library(name: "PreviewCore", targets: ["PreviewCore"]),
         .executable(name: "oto-activityscene", targets: ["oto-activityscene"]),
+        .library(name: "SystemProfilerCore", targets: ["SystemProfilerCore"]),
+        .executable(name: "SystemProfiler", targets: ["SystemProfiler"]),
+        .executable(name: "oto-profilerscene", targets: ["oto-profilerscene"]),
         .library(name: "TextEditCore", targets: ["TextEditCore"]),
         .executable(name: "oto-texteditscene", targets: ["oto-texteditscene"]),
     ],
@@ -101,6 +104,36 @@ let package = Package(
             "ActivityMonitorCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // System Profiler (backlog D42): Jaguar's Apple System Profiler, opened by About This Computer's More Info….
+        .target(name: "SystemProfilerCore", dependencies: [
+            .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .executableTarget(name: "SystemProfiler", dependencies: [
+            "SystemProfilerCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // Its window as a picture, with recorded facts.
+        .executableTarget(name: "oto-profilerscene", dependencies: [
+            "SystemProfilerCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "SystemProfilerCoreTests", dependencies: [
+            "SystemProfilerCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ], resources: [.copy("Fixtures")],
+           swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // A requestor in a real session: chooses a service through the Services
         // menu (PHASE5 T6). A development tool, not part of the product.
         .executableTarget(name: "oto-servicessmoke", dependencies: [

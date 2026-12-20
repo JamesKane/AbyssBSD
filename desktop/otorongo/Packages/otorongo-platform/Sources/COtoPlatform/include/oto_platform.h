@@ -206,6 +206,39 @@ int oto_memory_is_sealed(int fd);
  * from any thread. */
 long oto_mount_points(char *buf, size_t len);
 
+/* ------------------------------------------------- the machine's facts */
+
+/* System Profiler's facts (oto_facts.c). Linux answers the first four with
+ * -1 and ENOSYS: it has no sysctl names, kernel environment or boot time
+ * asked this way. */
+
+/* The string sysctl `name` (FreeBSD sysctlbyname) into `buf`, NUL
+ * terminated: its length (> 0), or -1. */
+int oto_sysctl_string(const char *name, char *buf, size_t len);
+/* How many bytes sysctl `name` holds now (a string's with its NUL), or -1. */
+long oto_sysctl_size(const char *name);
+/* The integer sysctl `name`, of 32 or 64 bits: 0, or -1. */
+int oto_sysctl_number(const char *name, int64_t *value);
+/* The kernel environment's `name` (FreeBSD kenv(2), such as
+ * smbios.system.product): its length (> 0), or -1 when unset. */
+int oto_kenv(const char *name, char *buf, size_t len);
+/* When the system started, in seconds since 1970 (kern.boottime), or -1. */
+int64_t oto_boot_time(void);
+
+/* Every mounted file system as five NUL-terminated fields one after another:
+ * where it is mounted, its type, what it was mounted from, its size and the
+ * bytes free to an ordinary user (both in decimal). A record that doesn't fit
+ * is left out whole. The bytes used, or -1. FreeBSD: getfsstat(2) with
+ * MNT_NOWAIT; Linux: /proc/self/mounts and statvfs. */
+long oto_volumes(char *buf, size_t len);
+
+/* Every address of every network interface (getifaddrs) as four
+ * NUL-terminated fields: the interface's name, "1" if it is up or "0", the
+ * kind ("link", "inet" or "inet6") and the address (link: hex pairs with
+ * colons). Interfaces without a link address give no link record. Records
+ * that don't fit are left out whole. The bytes used, or -1. */
+long oto_interfaces(char *buf, size_t len);
+
 /* ----------------------------------------------- extended attributes */
 
 /* The attribute `name` in the user's namespace of `path` itself, a symbolic

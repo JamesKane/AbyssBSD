@@ -135,6 +135,14 @@ func startExtras() {
                 FileHandle.standardError.write(Data("SystemUIServer: System Preferences: \(error)\n".utf8))
             }
         }
+    }, moreInfo: {
+        // About This Computer's More Info…: System Profiler, the same way.
+        trace("starting System Profiler")
+        DispatchQueue.global().async {
+            do { _ = try LaunchWire.launch(.identifier(SystemMenu.profilerIdentifier)) } catch {
+                FileHandle.standardError.write(Data("SystemUIServer: System Profiler: \(error)\n".utf8))
+            }
+        }
     })
     bar.onSystemCommand = { panels.run($0) }
     let idleLock = startIdleLock(on: provider.display)
