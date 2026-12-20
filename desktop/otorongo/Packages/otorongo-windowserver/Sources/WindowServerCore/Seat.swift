@@ -245,6 +245,9 @@ package final class Seat {
                 // clients the keymap.
                 unsafe giveKeymap(to: k)
                 unsafe attach(keyboard: k)
+                // A keyboard the backend announces has no key down: after a
+                // VT switch libinput announces them all again.
+                clearModifiersSeenByClients()
             }
         case WLR_INPUT_DEVICE_TOUCH:
             if let t = unsafe wlr_touch_from_input_device(device) { unsafe attach(touch: t) }
@@ -1004,6 +1007,38 @@ package final class Seat {
     }
 
     /// Locked: nobody behind the lock keeps the pointer or the keys.
+    /// The seat was taken away (a VT switch): the devices are closed and
+    /// every release of what is held happens elsewhere. A key whose press the
+    /// WindowServer took (Ctrl-Alt-F2 itself) never comes up here, a button
+    /// never comes up, and the switcher would wait for a ⌘ nobody lets go.
+    func sessionPaused() {
+        endSwitching(cancelled: true)
+        consumedKeys.removeAll()
+        pressedLight = nil
+        hoveredFrame = nil
+        unsafe held = nil
+        touchOrigins.removeAll()
+    }
+
+    /// The seat is back. libinput hands the keyboards over again (each one
+    /// announced as a new device, no key down); the focused client is told no
+    /// modifier is held, or the Ctrl and Alt of the switch itself would stay
+    /// down in it.
+    func sessionResumed() {
+        clearModifiersSeenByClients()
+    }
+
+    /// A new keyboard has nothing held: say so to whoever has the keys.
+    func clearModifiersSeenByClients() {
+        guard unsafe wlr_seat_get_keyboard(seat) != nil else { return }
+        var none = unsafe wlr_keyboard_modifiers()
+        unsafe wlr_seat_keyboard_notify_modifiers(seat, &none)
+    }
+
+
+    /// Keys whose release the WindowServer will swallow (witness).
+    package var consumedKeyCount: Int { consumedKeys.count }
+
     func sessionLocked() {
         endSwitching(cancelled: true)
         pressedLight = nil

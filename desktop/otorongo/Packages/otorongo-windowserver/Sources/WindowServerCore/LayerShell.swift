@@ -115,8 +115,19 @@ package final class LayerSurface {
     package var wantsExclusiveKeyboard: Bool {
         unsafe handle.pointee.current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE && layer >= 2
     }
-    /// The display it is on: the one wlroots assigned, else the main one.
-    var outputName: String? { unsafe handle.pointee.output.map { unsafe String(cString: $0.pointee.name) } }
+    /// The display it is on, by name: the one the client chose, else the main
+    /// one at the time. **Kept as a name, never read back from
+    /// `handle.output`**: wlroots 0.20 does not clear that pointer when its
+    /// output is destroyed (a VT switch destroys every DRM output), so it
+    /// dangles until `outputLost` parks it and `outputReturned` binds the
+    /// new one (ADE HANDOFF §2.114).
+    internal(set) var homeName: String
+    /// The first display it was on, which an implicitly placed surface goes
+    /// back to when that display returns as the main one.
+    let firstHome: String
+    /// The client named no output: the surface follows the main display.
+    let followsMain: Bool
+    var outputName: String? { homeName }
 
     init(_ handle: UnsafeMutablePointer<wlr_layer_surface_v1>, compositor: Compositor) {
         unsafe self.handle = unsafe handle
@@ -124,10 +135,14 @@ package final class LayerSurface {
         self.compositor = compositor
         // No output named: the main display's (the protocol lets the
         // compositor choose).
+        let named = unsafe handle.pointee.output.map { unsafe String(cString: $0.pointee.name) }
+        followsMain = named == nil
         if unsafe handle.pointee.output == nil, let main = compositor.layout.main,
            let o = unsafe compositor.session.output(named: main.name) {
             unsafe handle.pointee.output = unsafe o
         }
+        homeName = named ?? compositor.layout.main?.name ?? ""
+        firstHome = homeName
         let me = unsafe Unmanaged.passUnretained(self).toOpaque()
         func on(_ s: UnsafeMutablePointer<wl_signal>,
                 _ fn: @escaping @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void) {
@@ -230,7 +245,7 @@ extension Compositor {
         for d in layout.displays {
             let output = Rect(x: d.x, y: d.y, width: d.width, height: d.height)
             var left = output
-            let on = layers.filter { ($0.outputName ?? layout.main?.name) == d.name }
+            let on = layers.filter { $0.homeName == d.name }
             let ordered = on.filter { $0.request.exclusiveZone > 0 }.sorted { $0.layer > $1.layer }
                 + on.filter { $0.request.exclusiveZone <= 0 }.sorted { $0.layer > $1.layer }
             for l in ordered {

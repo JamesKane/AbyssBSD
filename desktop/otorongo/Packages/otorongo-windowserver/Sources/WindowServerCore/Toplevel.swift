@@ -86,6 +86,15 @@ package final class Toplevel {
     let titleArt = ArtSlot<FrameArt.Key, ArtBitmap>()
     var titleTexture: UnsafeMutablePointer<wlr_texture>?
     var titleRenders = 0
+    /// Set while the display this window was on is unplugged: where the window
+    /// was (its content origin) and where it was put, so that the display
+    /// coming back takes it home unless the person has moved it since.
+    var displaced: Displaced?
+    struct Displaced: Equatable {
+        var display: String
+        var homeX: Int32, homeY: Int32
+        var movedX: Int32, movedY: Int32
+    }
     /// The outputs it was last told it is on.
     var outputsOn: [UnsafeMutablePointer<wlr_output>] = unsafe []
     /// The next `outputsOn`, built in place on every commit (no allocation

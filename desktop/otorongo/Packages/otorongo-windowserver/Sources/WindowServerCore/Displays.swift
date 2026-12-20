@@ -114,6 +114,20 @@ package struct DisplayLayout: Equatable, Sendable {
 
     package mutating func remove(_ name: String) { displays.removeAll { $0.name == name } }
 
+    /// Put a display back at `index` (clamped): the main display is the
+    /// first, so a main display that returns goes to the front.
+    package mutating func insert(_ box: DisplayBox, at index: Int) {
+        displays.insert(box, at: min(max(index, 0), displays.count))
+    }
+
+    /// Where `name` is in the order, if present.
+    package func index(of name: String) -> Int? { displays.firstIndex { $0.name == name } }
+
+    /// The same display under another name (its connector was renumbered).
+    package mutating func rename(_ old: String, to new: String) {
+        if let i = index(of: old) { displays[i].name = new }
+    }
+
     /// The layout as one line for the log: `HEADLESS-1 1024x768@0,0 main;
     /// HEADLESS-2 800x600@1024,0`.
     package var summary: String {

@@ -80,10 +80,9 @@ package final class Server {
         for unsafe (o, d) in unsafe zip(session.outputs, displays) { unsafe addOutput(o, display: d) }
         rebuildConductor()
 
-        unsafe session.onOutputRemoved = { [unowned self] o in
-            for out in outputs where unsafe out.isBound(to: o) { out.detach() }
-        }
+        unsafe session.onOutputRemoved = { [unowned self] o in unsafe outputLeft(o) }
         unsafe session.onOutputAdded = { [unowned self] o in unsafe outputArrived(o) }
+        session.onSessionActive = { [unowned self] active in sessionActive(active) }
     }
 
     deinit {
@@ -107,13 +106,80 @@ package final class Server {
         conductor = Conductor(outputs: outputs, sinks: scenes)
     }
 
+    // MARK: - Outputs that go and come back (ADE HANDOFF §2.114)
+
+    /// Displays removed from the layout because their output went and the
+    /// seat was ours (a monitor unplugged), by name: the box and its place in
+    /// the order, for the same name to come back to.
+    package private(set) var absent: [String: (box: DisplayBox, index: Int)] = [:]
+    /// Displays whose output went with the seat (a VT switch). They keep
+    /// their place in the layout, with their windows, until the seat is back
+    /// and the outputs it announces have been matched to them.
+    package private(set) var parkedForPause: Set<String> = []
+    /// Outputs announced after a pause that name no display yet: matched
+    /// when the seat is back and all of them are known.
+    private var pendingArrivals: [UnsafeMutablePointer<wlr_output>] = unsafe []
+
+    /// Inside wlroots' destroy signal for `o`: every holder lets go of it.
+    private func outputLeft(_ o: UnsafeMutablePointer<wlr_output>) {
+        unsafe pendingArrivals.removeAll { $0 == o }
+        compositor.outputLost(o)
+        for out in outputs where unsafe out.isBound(to: o) {
+            out.detach()
+            if session.paused {
+                parkedForPause.insert(out.name)
+            } else {
+                unplug(out.name)
+            }
+        }
+    }
+
+    /// A display's output is gone and the seat is ours: it is a monitor
+    /// unplugged. Its windows move; the same name may come back.
+    private func unplug(_ name: String) {
+        if let gone = compositor.removeDisplay(name) {
+            absent[name] = gone
+        } else {
+            ServerLog.say("display \(name) is gone, the last one: kept, waiting for it to return")
+        }
+    }
+
     /// An output came (back): the same name reattaches, keeping its scene
-    /// and clock; a new one joins the layout to the right.
+    /// and clock; one that names no display takes the place of the only one
+    /// waiting (a connector renumbered, a monitor swapped), else joins the
+    /// layout to the right.
     private func outputArrived(_ o: UnsafeMutablePointer<wlr_output>) {
         let name = unsafe String(cString: o.pointee.name)
         if let i = outputs.firstIndex(where: { $0.name == name && !$0.attached }) {
-            unsafe outputs[i].attach(o)
-            retunes.insert(i)
+            reattach(i, o)
+            return
+        }
+        // After a pause the outputs come first and the seat's own signal
+        // after: wait for all of them before deciding which is which.
+        if !parkedForPause.isEmpty {
+            unsafe pendingArrivals.append(o)
+            return
+        }
+        newOutput(o, waiting: waitingOutputs())
+    }
+
+    /// Displays still in the layout whose output is not there.
+    private func waitingOutputs() -> [Int] {
+        outputs.indices.filter { !outputs[$0].attached && absent[outputs[$0].name] == nil }
+    }
+
+    /// An output no display of that name waits for: the only waiting one is
+    /// the same display under another name; otherwise it is a new display.
+    private func newOutput(_ o: UnsafeMutablePointer<wlr_output>, waiting: [Int]) {
+        let name = unsafe String(cString: o.pointee.name)
+        if waiting.count == 1, outputs.count > 0 {
+            let i = waiting[0]
+            let old = outputs[i].name
+            ServerLog.say("output \(name) takes the place of \(old)")
+            outputs[i].rename(to: name)
+            parkedForPause.remove(old)
+            compositor.renameDisplay(from: old, to: name)
+            reattach(i, o)
             return
         }
         var layout = compositor.layout
@@ -124,6 +190,51 @@ package final class Server {
         unsafe addOutput(o, display: d)
         if serving { rebuildPending = true } else { rebuildConductor() }
         compositor.outputsChanged(layout)
+        compositor.outputReturned(o)
+        compositor.arrangeLayers()
+    }
+
+    /// Output `i` has a `wlr_output` again.
+    private func reattach(_ i: Int, _ o: UnsafeMutablePointer<wlr_output>) {
+        let name = outputs[i].name
+        unsafe outputs[i].attach(o)
+        retunes.insert(i)
+        parkedForPause.remove(name)
+        compositor.outputReturned(o)
+        if let gone = absent.removeValue(forKey: name) {
+            compositor.restoreDisplay(gone.box, at: gone.index)
+        } else {
+            // wlroots dropped the old output from its layout and from the
+            // surfaces' enter lists, and the new one has no head published.
+            compositor.outputsChanged(compositor.layout)
+            compositor.arrangeLayers()
+        }
+        ServerLog.say("output \(name) is attached")
+    }
+
+    /// The seat went away or came back (`WlrootsSession.onSessionActive`).
+    private func sessionActive(_ active: Bool) {
+        guard active else {
+            compositor.sessionPaused()
+            return
+        }
+        // The outputs are announced; match what is left. A single display
+        // waiting and a single output unmatched are the same display under
+        // another name. Displays still waiting did not come back.
+        let arrivals = unsafe pendingArrivals
+        unsafe pendingArrivals = unsafe []
+        var waiting = waitingOutputs().filter { parkedForPause.contains(outputs[$0].name) }
+        if arrivals.count == 1, waiting.count == 1 {
+            unsafe newOutput(arrivals[0], waiting: waiting)
+            waiting = []
+        } else {
+            for unsafe o in unsafe arrivals { newOutput(o, waiting: []) }
+        }
+        let gone = waiting.map { outputs[$0].name }
+        parkedForPause = []
+        for name in gone { unplug(name) }
+        for s in scenes { s.invalidate() }
+        compositor.sessionResumed()
     }
 
     /// The main display's input-to-reply samples (C6).

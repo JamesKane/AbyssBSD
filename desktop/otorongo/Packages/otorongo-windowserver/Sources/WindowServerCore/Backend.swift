@@ -133,6 +133,24 @@ package final class WlrootsSession {
     package private(set) var outputsLost = 0
     package private(set) var outputsReturned = 0
 
+    /// The seat was taken away (`false`: a VT switch, fast user switching) or
+    /// given back (`true`). **Order, on DRM:** wlroots' own listener for the
+    /// same signal was registered first, so by the time this runs the
+    /// outputs of a pause are already destroyed (each announced to
+    /// `onOutputRemoved` with `paused` true) and those of a resume already
+    /// announced (to `onOutputAdded`). The stand-in VT keeps the same order.
+    package var onSessionActive: ((Bool) -> Void)?
+    private var activeListener: UnsafeMutablePointer<tw_listener>?
+    private var standInPaused = false
+
+    /// The seat is away: the outputs that go now are on a VT switch and come
+    /// back, as opposed to a monitor unplugged. wlroots clears
+    /// `wlr_session.active` before it emits the signal that destroys them.
+    package var paused: Bool {
+        if let session = unsafe session { return unsafe !session.pointee.active }
+        return standInPaused
+    }
+
     /// Input devices announced while the backend started, before anything
     /// that handles input existed: libinput announces every device present at
     /// start from inside `wlr_backend_start` (ADE PHASE4 §5.11, a dead
@@ -182,6 +200,15 @@ package final class WlrootsSession {
         // Listen before the backend starts, or its announcements arrive with
         // nobody listening.
         let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        if let sess = unsafe session {
+            unsafe activeListener = unsafe tw_listen(&sess.pointee.events.active, { ctx, _ in
+                guard let ctx = unsafe ctx else { return }
+                let me = unsafe Unmanaged<WlrootsSession>.fromOpaque(ctx).takeUnretainedValue()
+                ServerLog.say(me.paused ? "session: the seat is away (VT switched out); outputs and input devices released"
+                                        : "session: the seat is back")
+                me.onSessionActive?(!me.paused)
+            }, unsafe me)
+        }
         unsafe newOutputListener = unsafe tw_listen(&b.pointee.events.new_output, { ctx, data in
             guard let ctx = unsafe ctx, let data = unsafe data else { return }
             unsafe Unmanaged<WlrootsSession>.fromOpaque(ctx).takeUnretainedValue()
@@ -275,29 +302,53 @@ package final class WlrootsSession {
     // MARK: - The stand-in VT (headless tests of a session pause)
 
     private var standInAway: [(name: String, size: HeadlessSize)] = []
+    /// What a returning output is called and sized, in the order the backend
+    /// announces them; consumed by `adopt`.
     private var standInReturning: [(name: String, size: HeadlessSize)] = []
 
     /// Do to the headless outputs what wlroots does to DRM outputs when the
-    /// VT is switched away: destroy them all. False on a real backend, which
-    /// has a real VT, or when already away.
+    /// VT is switched away: destroy them all, then say the seat is away.
+    /// False on a real backend, which has a real VT, or when already away.
     @discardableResult
     package func standInVTAway() -> Bool {
         guard case .headless = kind, standInAway.isEmpty else { return false }
         standInAway = unsafe outputs.map { unsafe (String(cString: $0.pointee.name), HeadlessSize($0.pointee.width, $0.pointee.height)) }
         ServerLog.say("stand-in VT: away; every output destroyed, as DRM's are")
+        standInPaused = true
         for unsafe o in unsafe outputs { unsafe wlr_output_destroy(o) }
+        onSessionActive?(false)
         return true
     }
 
-    /// Announce them again, by the same names and sizes.
+    /// Announce them again, by the same names and sizes (or by `rename`'s:
+    /// a connector that comes back as another; `dropping` names those that
+    /// do not come back at all), then say the seat is back.
     @discardableResult
-    package func standInVTBack() -> Bool {
+    package func standInVTBack(rename: [String: String] = [:], dropping: Set<String> = []) -> Bool {
         guard case .headless = kind, !standInAway.isEmpty else { return false }
         ServerLog.say("stand-in VT: back; the outputs announced again")
-        standInReturning = standInAway
+        standInReturning = standInAway.filter { !dropping.contains($0.name) }.map { (rename[$0.name] ?? $0.name, $0.size) }
         standInAway = []
+        standInPaused = false
         for r in standInReturning { _ = unsafe wlr_headless_add_output(backend, UInt32(r.size.width), UInt32(r.size.height)) }
+        onSessionActive?(true)
         return true
+    }
+
+    /// A monitor unplugged while the seat is ours: one output destroyed.
+    @discardableResult
+    package func standInUnplug(_ name: String) -> Bool {
+        guard case .headless = kind, !standInPaused, let o = output(named: name) else { return false }
+        unsafe wlr_output_destroy(o)
+        return true
+    }
+
+    /// A monitor plugged in (or back): one output announced under `name`.
+    @discardableResult
+    package func standInPlug(_ name: String, width: Int32, height: Int32) -> Bool {
+        guard case .headless = kind, !standInPaused else { return false }
+        standInReturning = [(name, HeadlessSize(width, height))]
+        return unsafe wlr_headless_add_output(backend, UInt32(width), UInt32(height)) != nil
     }
 
     /// The devices announced before the seat existed, handed over once; from
@@ -310,6 +361,7 @@ package final class WlrootsSession {
     }
 
     deinit {
+        unsafe tw_listener_free(activeListener)
         unsafe tw_listener_free(startupInputListener)
         unsafe tw_listener_free(newOutputListener)
         for unsafe l in unsafe outputDestroyListeners.values { unsafe tw_listener_free(l) }
@@ -355,7 +407,7 @@ package final class WlrootsOutput: Output {
     /// back (`attach`).
     private var output: UnsafeMutablePointer<wlr_output>?
     /// The connector's name, which outlives any one `wlr_output` for it.
-    package let name: String
+    package private(set) var name: String
     private var lastWidth: Int32, lastHeight: Int32
     private let session: WlrootsSession
     private let events = OutputEvents()
@@ -456,7 +508,16 @@ package final class WlrootsOutput: Output {
         unsafe output = nil
         refusedPending = 0
         events.clear()
+        // Everything that belonged to the old output's swapchain goes with
+        // it: its buffers, and the commits whose sequence numbers the next
+        // output starts over from.
+        releasePresented()
+        for i in targets.indices { targets[i] = Pending() }
     }
+
+    /// The connector came back under another name (a dock's port renumbered):
+    /// the same logical output, called what the backend now calls it.
+    package func rename(to new: String) { name = new }
 
     /// One of the same name is back: draw on it. If the displays were asleep
     /// when it went, it goes back to sleep.
@@ -465,6 +526,12 @@ package final class WlrootsOutput: Output {
         lastWidth = unsafe o.pointee.width
         lastHeight = unsafe o.pointee.height
         gridEpoch = 0
+        // The damage ring remembers which buffer held which frame, by
+        // address: the old swapchain's buffers are gone and a new one may
+        // reuse their addresses, which would make a stale age read as true
+        // and leave old pixels on the screen.
+        unsafe wlr_damage_ring_finish(damageRing)
+        unsafe wlr_damage_ring_init(damageRing)
         unsafe listen(to: o)
         scene?.invalidate()
         refreshPeriod()
