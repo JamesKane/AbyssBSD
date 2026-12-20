@@ -5,7 +5,10 @@
 //
 // About This Computer follows the layout verified against `aboutgui` in
 // Phase 3 (RefCheckApp's scene), with Otorongo's own words and this
-// machine's figures; where Jaguar has its Mac OS X logo there is the name.
+// machine's figures. Where Jaguar has its Mac OS X logo there is our mark
+// (the owner's panther head), the X's size and place: 100 points square,
+// 14 down, in the middle (the X spans 94-193 across and 14-138 down in
+// `aboutgui`'s content). Under it, where "Mac OS X" is, the name.
 // More Info is disabled (D13).
 //
 // Log Out asks first, in a small titled panel: Jaguar's is a borderless
@@ -13,10 +16,25 @@
 // from memory, unverified.
 
 @_spi(Otorongo) import AppKit
+@_spi(Otorongo) import Appearance
 
 /// A content view with a top-left origin.
 private final class Sheet: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// Otorongo's mark, from the theme; nothing if the theme has none.
+@MainActor
+final class AboutMarkView: NSView {
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext, let m = Appearance.mark(points: bounds.height) else { return }
+        // The context is flipped like the view; draw the picture upright.
+        c.saveGState()
+        c.translateBy(x: 0, y: bounds.height); c.scaleBy(x: 1, y: -1)
+        c.draw(m, in: CGRect(origin: .zero, size: bounds.size))
+        c.restoreGState()
+    }
 }
 
 @MainActor
@@ -50,7 +68,8 @@ package enum AboutPanel {
         func row(_ text: String, y: CGFloat, height: CGFloat, size: CGFloat = 13) {
             label(text, size: size, in: view, NSRect(x: 4, y: y, width: content.width - 8, height: height))
         }
-        row("Otorongo", y: 90, height: 36, size: 28)
+        view.addSubview(AboutMarkView(frame: NSRect(x: 94, y: 14, width: 100, height: 100)))
+        row("Otorongo", y: 116, height: 36, size: 28)
         row(info.system, y: 184, height: 13, size: 10)
         row("Memory: \(info.memoryMB) MB", y: 207, height: 17)
         row(info.processor, y: 224, height: 17, size: 10)

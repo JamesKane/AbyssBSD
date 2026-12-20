@@ -9,6 +9,8 @@
 //                                open with Preferences… under the pointer
 //   oto-barshot system OUT.png   the system menu open over `empty`'s bar (no
 //                                reference: REFERENCE-SCREENS §5)
+//   oto-barshot about OUT.png    About This Computer, its window alone
+//                                (compare by eye with `aboutgui`)
 //
 // The picture is the display's top left, 1024 wide, over white.
 
@@ -57,9 +59,20 @@ func command(_ title: String, key: KeyEquivalent? = nil) -> OtoIPC.MenuItem {
 /// A menu with one row, so that its title can open.
 func stub(_ title: String) -> Menu { Menu(title, [command(title)]) }
 
+/// About This Computer's window, with fixed figures.
+@MainActor func shootAbout(_ out: String) -> Int32 {
+    let panel = AboutPanel.make(ComputerInfo(system: "FreeBSD 15.2", memoryMB: 32768, processor: "12 x Cortex-A720"))
+    panel.orderFront(nil)
+    panel.display()
+    guard let backend = panel._backend as? OffscreenWindowBackend, let image = backend.image,
+          let png = image.pngData(), FileManager.default.createFile(atPath: out, contents: png) else { return 1 }
+    return 0
+}
+
 @MainActor func shoot(_ scene: String, _ out: String) -> Int32 {
     let app = NSApplication.shared
     app._backend = OffscreenBackendProvider()
+    if scene == "about" { return shootAbout(out) }
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1024, height: MenuBarMetrics.height),
                           styleMask: [], backing: .buffered, defer: false)
     let name: String, menus: [Menu]
@@ -141,7 +154,7 @@ func stub(_ title: String) -> Menu { Menu(title, [command(title)]) }
 
 let arguments = CommandLine.arguments
 guard arguments.count == 3 else {
-    print("usage: oto-barshot empty|full|system OUT.png")
+    print("usage: oto-barshot empty|full|system|about OUT.png")
     exit(2)
 }
 exit(MainActor.assumeIsolated { shoot(arguments[1], arguments[2]) })

@@ -22,6 +22,8 @@ extension Bar {
         let shown = texts(of: about)
         #expect(shown.contains("FreeBSD 15.1") && shown.contains("Memory: 16384 MB") && shown.contains("A Processor"))
         #expect(!shown.contains { $0.contains("Apple") }, "Otorongo's words")
+        let mark = try #require(about.contentView?.subviews.first { $0 is AboutMarkView }, "our mark where Jaguar's X is")
+        #expect(mark.frame == NSRect(x: 94, y: 14, width: 100, height: 100))
         about.close()
         panels.run(.aboutThisComputer)
         #expect(panels.about === about && about.isVisible)
