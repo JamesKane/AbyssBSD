@@ -7,15 +7,15 @@
 # wrappers) under share/otorongo/stage/, and finish-stage-guest.sh, run once in the guest, runs the installed
 # otorongo-bundle to make Applications/*.app. The Swift runtime comes from the swift-runtime package, the third-party
 # libraries (wayland, wlroots, cairo, ...) from the guest's pkg repository (pkg install; the tar needs none of them).
-#   make-otorongo-stage-aarch64.sh [OUT.tar]       default $B/d3-aarch64/otorongo-stage-aarch64.tar
+#   make-otorongo-stage-aarch64.sh [OUT.tar]       default $B/d4-aarch64/otorongo-stage-aarch64.tar
 # Needs the five release builds made by build-package.sh into $D/{windowserver,shell,services,devtools,apps}
-# (D=$B/d3-aarch64, override with OTO_STAGE_BUILDS).
+# (D=$B/d4-aarch64, override with OTO_STAGE_BUILDS).
 set -eu
 . "$(dirname "$0")/env.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 OTO=$here/../../desktop/otorongo
 [ -d "$OTO/tools" ] || OTO=$B/otopk-src   # on the build server the sources are rsynced to otopk-src
-D=${OTO_STAGE_BUILDS:-$B/d3-aarch64}
+D=${OTO_STAGE_BUILDS:-$B/d4-aarch64}
 out=${1:-$D/otorongo-stage-aarch64.tar}
 PREFIX=/usr/local
 rel() { echo "$D/$1/aarch64-unknown-freebsd/release"; }
@@ -46,6 +46,7 @@ for pkg in shell services windowserver devtools; do
 		[ -e "$R/bin/$n" ] || ln -s "../libexec/otorongo/$n" "$R/bin/$n"
 	done
 done
+mkdir -p "$R/etc/pam.d"; install -m 644 "$OTO/ports/x11/otorongo/files/otorongo.pam" "$R/etc/pam.d/otorongo.sample"
 sed "s|@PREFIX@|$PREFIX|g" "$OTO/tools/install/otorongo-session.in" > "$R/bin/otorongo-session"; chmod 755 "$R/bin/otorongo-session"
 sed "s|@PREFIX@|$PREFIX|g" "$OTO/tools/install/org.otorongo.lsd.plist.in" > "$R/share/otorongo/LaunchAgents/org.otorongo.lsd.plist"
 # The rc scripts (what the port installs): the session on a virtual terminal, and the root settings helper.
@@ -71,13 +72,8 @@ P=${1:-/usr/local}; S=$P/share/otorongo/stage
 export OTO_BUNDLE_TOOL=$P/bin/otorongo-bundle OTO_LINK_RESOURCES_INTO=$P/libexec/otorongo OTO_ROOT=$S
 sh $S/tools/make-finder-app.sh $S/build/shell $P/Applications >/dev/null
 for a in textedit terminal systempreferences preview activitymonitor; do sh $S/tools/make-$a-app.sh $S/build/apps $P/Applications >/dev/null; done
-# On aarch64 (Foundation 6.4.4) SwiftPM's resource accessor looks for a resource bundle beside the .app, not in
-# Contents/Resources, where otorongo-bundle puts it (to be reported); link each one there as well.
-for app in $P/Applications/*.app; do
-	for r in "$app"/Contents/Resources/*_*.resources "$app"/Contents/Resources/*_*.bundle; do
-		[ -e "$r" ] && ln -sf "Contents/Resources/${r##*/}" "$app/${r##*/}"
-	done
-done
+# What the port's @sample line does: the PAM service of the login window and the lock screen, when there is none.
+[ -e $P/etc/pam.d/otorongo ] || cp $P/etc/pam.d/otorongo.sample $P/etc/pam.d/otorongo
 ls $P/Applications
 F
 chmod 755 "$R/share/otorongo/stage/finish-stage-guest.sh"

@@ -136,9 +136,29 @@ public enum Appearance {
         return base.graphite(scale: scale, from: from, to: to, feather: t.metrics["graphite.feather"] ?? 0).cg
     }
 
+    /// Where this package's resources are. Inside an application bundle (`Finder.app/Contents/FreeBSD/Finder`) the
+    /// resource bundle sits in `Contents/Resources`, where `otorongo-bundle` puts it; SwiftPM's generated
+    /// `Bundle.module` looks only beside the `.app` (and then at the absolute path of the build), so a program run from
+    /// an install with no build tree died on first use. Look in the application's resources first (SwiftPM names the
+    /// bundle `.bundle` or `.resources` by target, so both are tried), then fall back to `Bundle.module`.
+    static let resourceBundle: Bundle = {
+        let name = "otorongo-appearance_Appearance"
+        var folders: [URL] = []
+        if let r = Bundle.main.resourceURL { folders.append(r) }
+        if let exe = Bundle.main.executableURL {   // .../Contents/FreeBSD/Finder -> .../Contents/Resources
+            folders.append(exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources"))
+        }
+        for folder in folders {
+            for ext in ["bundle", "resources"] {
+                if let found = Bundle(url: folder.appendingPathComponent("\(name).\(ext)")) { return found }
+            }
+        }
+        return Bundle.module
+    }()
+
     /// The directory of a theme bundled with Otorongo.
     public static func bundledTheme(_ name: String = "Aqua") -> URL? {
-        Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Themes")
+        resourceBundle.url(forResource: name, withExtension: nil, subdirectory: "Themes")
     }
 
     /// The directory of the theme used until another is chosen: the bundled
@@ -252,7 +272,7 @@ public enum Appearance {
     private static func fontSet(for t: Theme) -> FontSet {
         for d in t.fontDirectories { FontLibrary.addDirectory(d) }
         var fallback: [Font] = []
-        if let dir = Bundle.module.url(forResource: "Fallback", withExtension: nil, subdirectory: "Themes") {
+        if let dir = resourceBundle.url(forResource: "Fallback", withExtension: nil, subdirectory: "Themes") {
             for f in ["DejaVuSans.ttf", "DejaVuSans-Bold.ttf"] {
                 if let font = Font(path: dir.appendingPathComponent(f).path) { fallback.append(font) }
             }
