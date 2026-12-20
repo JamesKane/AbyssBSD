@@ -8,7 +8,9 @@
 #   default NAMEs: the session smokes, then the foreign-application smokes
 #
 # OTO_PREFIX (default /usr/local) names the install; OTO_SMOKE_TOOLS the helpers (install-helpers.sh). Each smoke gets
-# `timeout` (OTO_SMOKE_TIMEOUT seconds, default 300). Exit status: 0 when none failed.
+# a watchdog (OTO_SMOKE_TIMEOUT seconds, default 300; not timeout(1): on FreeBSD it waits for every process the smoke
+# left behind). Programs of the install that outlive their smoke are reported ("left running") and stopped. Exit status:
+# 0 when none failed.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${TMPDIR:-/var/tmp}/oto-smoke-results
@@ -24,11 +26,20 @@ for name in "$@"; do
     [ -f "$script" ] || { echo "$name: no such smoke"; fail=1; continue; }
     start=$(date +%s)
     if [ "$name" = staged-session ]; then
-        env OTO_STAGED_PREFIX="$OTO_PREFIX" timeout "${OTO_SMOKE_TIMEOUT:-300}" sh "$script" release >"$OUT/$name.log" 2>&1
+        env OTO_STAGED_PREFIX="$OTO_PREFIX" sh "$script" release >"$OUT/$name.log" 2>&1 &
     else
-        timeout "${OTO_SMOKE_TIMEOUT:-300}" sh "$script" >"$OUT/$name.log" 2>&1
+        sh "$script" >"$OUT/$name.log" 2>&1 &
     fi
-    rc=$?
+    pid=$!
+    ( sleep "${OTO_SMOKE_TIMEOUT:-300}"; kill "$pid"; sleep 5; kill -9 "$pid" ) >/dev/null 2>&1 &
+    dog=$!
+    wait "$pid"; rc=$?
+    pkill -P "$dog" 2>/dev/null; kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null
+    left=$(pgrep -u "$(id -u)" -f "^$OTO_PREFIX/(bin|libexec|Applications)/" 2>/dev/null | tr '\n' ' ')
+    if [ -n "$left" ]; then
+        echo "$name: left running: $(ps -o pid=,args= -p "$(echo "$left" | tr ' ' ',' | sed 's/,$//')" | cut -c1-100 | tr '\n' ';')"
+        kill $left 2>/dev/null; sleep 1; kill -9 $left 2>/dev/null
+    fi
     secs=$(($(date +%s) - start))
     if [ $rc = 0 ] && grep -qi 'skipped' "$OUT/$name.log"; then
         echo "$name: skipped (${secs}s): $(grep -i skipped "$OUT/$name.log" | head -1)"

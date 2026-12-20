@@ -78,7 +78,7 @@ env -i HOME=$H2 PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R2 OTO_MENUBA
 lw=$!
 i=0; while [ $i -lt 50 ] && ! grep -q '^menubar: ready' "$R2/lw.log" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
 if grep -q '^menubar: ready' "$R2/lw.log"; then
-    started() { pgrep -u "$(id -u)" -f "$(oto_apps_dir "$R2/Applications")/SystemPreferences.app" >/dev/null 2>&1; }
+    started() { pgrep -u "$(id -u)" -f "$R2/Applications/SystemPreferences.app" >/dev/null 2>&1; }
     started && { echo "System Preferences was running before the menu was used"; ok=0; }
     mkfifo "$R2/keys"
     env XDG_RUNTIME_DIR=$R2 WAYLAND_DISPLAY=$R2/otorongo/wayland-0 "$VK" <"$R2/keys" >"$R2/vk.out" 2>&1 &
@@ -94,7 +94,7 @@ if grep -q '^menubar: ready' "$R2/lw.log"; then
     started || { echo "lsd did not start System Preferences from the menu"; ok=0; }
     wait "$POINTER" 2>/dev/null
     exec 4>&-
-    pkill -u "$(id -u)" -f "$(oto_apps_dir "$R2/Applications")/SystemPreferences.app" 2>/dev/null
+    pkill -u "$(id -u)" -f "$R2/Applications/SystemPreferences.app" 2>/dev/null
 else
     echo "the menu bar did not start"; tail -8 "$R2/lw.log"; ok=0
 fi

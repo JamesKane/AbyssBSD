@@ -348,7 +348,16 @@ open class NSApplication: NSResponder {
     static func _automaticBackend() -> any WindowBackendProvider {
         let want = ProcessInfo.processInfo.environment["OTO_APPKIT_BACKEND"] ?? ""
         if want == "offscreen" { return OffscreenBackendProvider() }
-        if let w = WaylandBackendProvider() { return w }
+        if let w = WaylandBackendProvider() {
+            // The compositor going away ends the application, as an X client ends when its server does: with the
+            // connection gone nothing can be shown, and a process left behind keeps the session's descriptors open
+            // (found by the smokes of D4, which left the sample application running after the session ended).
+            w.display.onDisconnect = {
+                FileHandle.standardError.write(Data("AppKit: the compositor closed the connection\n".utf8))
+                exit(0)
+            }
+            return w
+        }
         if want == "wayland" {
             FileHandle.standardError.write(Data("AppKit: no Wayland compositor answered (OTO_APPKIT_BACKEND=wayland)\n".utf8))
             exit(1)

@@ -33,10 +33,12 @@ public enum MenuClient {
     }
 
     static func call(_ service: String, _ request: Msg, timeout: Double = timeoutSeconds) throws(MenuWireError) -> Msg {
-        let s = try connect(service, timeout: timeout)
+        // `release()` and an explicit close: an OwnedFD is closed after its last use, which for `.raw` as the last argument is before the call.
+        let s = try connect(service, timeout: timeout).release()
+        defer { close(s) }
         do {
-            try IPC.send(request, on: s.raw)
-            return try receiveReply(on: s.raw)
+            try IPC.send(request, on: s)
+            return try receiveReply(on: s)
         } catch {
             throw .ipc(error)
         }

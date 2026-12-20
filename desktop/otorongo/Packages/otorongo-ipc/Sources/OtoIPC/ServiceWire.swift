@@ -16,6 +16,9 @@
 // is not asked for yet.)
 
 @_spi(Otorongo) import OtoPlatform
+#if canImport(Glibc)
+import Glibc
+#endif
 
 @_spi(Otorongo)
 public enum ServiceWire {
@@ -129,10 +132,12 @@ extension MenuClient {
     public static func perform(_ service: String, _ request: ServiceWire.Request,
                                timeout: Double = 5.0) throws(MenuWireError) -> ServiceWire.Result {
         do {
-            let s = try Bootstrap.lookUp(service)
-            Bootstrap.applyTimeouts(s.raw, seconds: timeout)
-            try IPC.send(try ServiceWire.encode(request), on: s.raw)
-            return try ServiceWire.decodeReply(try receiveReply(on: s.raw))
+            // `release()` and an explicit close: an OwnedFD is closed after its last use, which for `.raw` as the last argument is before the call.
+            let s = try Bootstrap.lookUp(service).release()
+            defer { close(s) }
+            Bootstrap.applyTimeouts(s, seconds: timeout)
+            try IPC.send(try ServiceWire.encode(request), on: s)
+            return try ServiceWire.decodeReply(try receiveReply(on: s))
         } catch {
             throw .ipc(error)
         }

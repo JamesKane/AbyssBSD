@@ -188,11 +188,13 @@ public enum SettingsClient {
     /// Ask for `plan`. Throws when the helper cannot be reached or answers nonsense; otherwise its status and message.
     public static func request(_ plan: SettingsPlan, path: String? = nil) throws -> (HelperStatus, String) {
         let bytes = try PlanWire.encode(plan)
-        let sock = try IPC.connect(path: path ?? Self.path)
+        // `release()` and an explicit close: an OwnedFD is closed after its last use, which for `.raw` as the last argument is before the call.
+        let sock = try IPC.connect(path: path ?? Self.path).release()
+        defer { close(sock) }
         var tv = timeval(tv_sec: 5, tv_usec: 0)
-        _ = unsafe setsockopt(sock.raw, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        try UnixSocket.send(sock.raw, bytes, endOfRecord: true)
-        let got = try UnixSocket.receive(sock.raw, capacity: 1024, maxDescriptors: 0)
+        _ = unsafe setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        try UnixSocket.send(sock, bytes, endOfRecord: true)
+        let got = try UnixSocket.receive(sock, capacity: 1024, maxDescriptors: 0)
         guard !got.truncated, let reply = HelperReply.parse(got.bytes) else { throw PlanError.badField("reply") }
         return reply
     }

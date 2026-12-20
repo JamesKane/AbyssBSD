@@ -123,6 +123,29 @@ import BundleCore
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: r + "/Pkg_Theme.bundle")) == nil)
     }
 
+    /// What bundling against the installed SDK copies: a read-only tree of someone else's (root's) files, with a link. The copy
+    /// keeps contents, links and modes (and the owner's write bit, so it can be removed), and asks for no owner.
+    @Test func aTreeIsCopiedWithLinksAndModesButNoOwner() throws {
+        let d = try scratch()
+        defer {
+            _ = try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: d + "/from/sub")
+            try? FileManager.default.removeItem(atPath: d)
+        }
+        let from = d + "/from"
+        try FileManager.default.createDirectory(atPath: from + "/sub", withIntermediateDirectories: true)
+        try Data("one".utf8).write(to: URL(fileURLWithPath: from + "/sub/one"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: from + "/sub/one")
+        try FileManager.default.createSymbolicLink(atPath: from + "/link", withDestinationPath: "sub/one")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: from + "/sub")
+        try Bundler.copyTree(from, to: d + "/to")
+        #expect(FileManager.default.contents(atPath: d + "/to/sub/one") == Data("one".utf8))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: d + "/to/link") == "sub/one")
+        let mode = try FileManager.default.attributesOfItem(atPath: d + "/to/sub/one")[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o644)
+        let dirMode = try FileManager.default.attributesOfItem(atPath: d + "/to/sub")[.posixPermissions] as? NSNumber
+        #expect(dirMode?.intValue == 0o755)
+    }
+
     @Test func linkedResourceBundlesShareOneCopyThroughRelativeLinks() throws {
         let d = try scratch()
         defer { try? FileManager.default.removeItem(atPath: d) }

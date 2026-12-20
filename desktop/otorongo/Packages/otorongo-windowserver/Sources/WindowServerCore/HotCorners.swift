@@ -197,12 +197,14 @@ extension Compositor {
         let path = IPC.runtimeDirPath() + "/loginwindow.sock"
         DispatchQueue.global().async {
             do {
-                let sock = try IPC.connect(path: path)
-                Bootstrap.applyTimeouts(sock.raw, seconds: 2)
+                // `release()` and an explicit close: an OwnedFD is closed after its last use, which for `.raw` as the last argument is before the call.
+                let sock = try IPC.connect(path: path).release()
+                defer { close(sock) }
+                Bootstrap.applyTimeouts(sock, seconds: 2)
                 var request = Msg()
                 request.set("method", "lock")
-                try IPC.send(request, on: sock.raw)
-                var reply = try IPC.receive(on: sock.raw)
+                try IPC.send(request, on: sock)
+                var reply = try IPC.receive(on: sock)
                 reply.closeFDs()
                 if reply.bool("ok") != true { ServerLog.say("hot corner lock: loginwindow said no") }
             } catch {

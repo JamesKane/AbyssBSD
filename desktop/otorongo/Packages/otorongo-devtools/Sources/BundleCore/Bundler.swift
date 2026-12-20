@@ -199,14 +199,14 @@ package enum Bundler {
             if fm.fileExists(atPath: app) { try fm.removeItem(atPath: app) }
             try fm.createDirectory(atPath: platformDirectory, withIntermediateDirectories: true)
             let exe = (platformDirectory as NSString).appendingPathComponent(spec.executableName ?? spec.name)
-            try fm.copyItem(atPath: spec.executable, toPath: exe)
+            try Self.copyTree(spec.executable, to: exe)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe)
             if let r = spec.resources {
                 var isDir: ObjCBool = false
                 guard fm.fileExists(atPath: r, isDirectory: &isDir), isDir.boolValue else {
                     throw BundleError("\(r) is not a folder")
                 }
-                try fm.copyItem(atPath: r, toPath: resources)
+                try Self.copyTree(r, to: resources)
             } else {
                 try fm.createDirectory(atPath: resources, withIntermediateDirectories: true)
             }
@@ -223,6 +223,30 @@ package enum Bundler {
             throw BundleError("could not make \(app): \(error)")
         }
         return app
+    }
+
+    /// Copy a file, a link or a tree the way `cp -R` does for someone who does not own it: contents, links and modes, not the
+    /// owner. `FileManager.copyItem` asks to keep the owner (`fchown(fd, 0, 0)`), which fails with EPERM for a person
+    /// copying what a package installed under /usr/local, which is what bundling against the installed SDK does. Modes keep
+    /// the owner's write bit, so that the bundle can be removed again.
+    package static func copyTree(_ source: String, to destination: String) throws {
+        let fm = FileManager.default
+        let attributes = try fm.attributesOfItem(atPath: source)
+        let mode = ((attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0o644) & 0o7777 | 0o200
+        switch attributes[.type] as? FileAttributeType {
+        case .typeDirectory:
+            try fm.createDirectory(atPath: destination, withIntermediateDirectories: true)
+            for name in try fm.contentsOfDirectory(atPath: source).sorted() {
+                try copyTree((source as NSString).appendingPathComponent(name),
+                             to: (destination as NSString).appendingPathComponent(name))
+            }
+            try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: destination)
+        case .typeSymbolicLink:
+            try fm.createSymbolicLink(atPath: destination, withDestinationPath: try fm.destinationOfSymbolicLink(atPath: source))
+        default:
+            try Data(contentsOf: URL(fileURLWithPath: source)).write(to: URL(fileURLWithPath: destination))
+            try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: destination)
+        }
     }
 
     /// A SwiftPM resource bundle's file name: `Package_Target.bundle` (FreeBSD) or `Package_Target.resources` (Linux).
@@ -249,11 +273,11 @@ package enum Bundler {
             if let shared {
                 try fm.createDirectory(atPath: shared, withIntermediateDirectories: true)
                 let one = (shared as NSString).appendingPathComponent(name)
-                if !fm.fileExists(atPath: one) { try fm.copyItem(atPath: source, toPath: one) }
+                if !fm.fileExists(atPath: one) { try copyTree(source, to: one) }
                 try fm.createSymbolicLink(atPath: destination,
                                           withDestinationPath: relativePath(from: resources, to: one))
             } else {
-                try fm.copyItem(atPath: source, toPath: destination)
+                try copyTree(source, to: destination)
             }
         }
     }
