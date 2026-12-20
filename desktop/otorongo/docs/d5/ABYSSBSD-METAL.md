@@ -134,6 +134,13 @@ flip (0 before: completing at the latch leaves the compositor slightly less time
 
 The same clock fix applies to the X870E's display (RDNA2 passes the same counter time); not run there yet.
 
+A `foot` terminal outlived Sway at the end of a `compare.sh` run and ignored SIGTERM. Reproduced 1 in 4 with Sway and its clients pinned
+to the big cores (`cpuset -l 0-1,6-11`, real display, GLES), never unpinned or headless. Not the kernel: its main thread is in libwayland's
+`wl_display_read_events`, in `pthread_cond_wait` on the reader condition (libthr's wake word still 0: nobody signalled), and its 12
+render threads wait on their semaphore with a count of 0 and the waiters bit set: consistent states, no lost wakeup. libwayland waits
+there when it counts another reader that never finishes, a userland accounting race when the compositor goes at an unlucky moment;
+SIGTERM goes through foot's own main loop, which is stuck. Left as it is (a client of a dead compositor).
+
 Owner note: Firefox drew its own chrome, not the Aqua theme. Not a problem for now; the browser is to be revisited later (possibly
 WebKit with our own skin; backlog D17).
 
