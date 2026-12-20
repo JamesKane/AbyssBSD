@@ -22,8 +22,8 @@ REPO_MANIFEST=$HERE/refcheck/references.tsv
 UA="Mozilla/5.0 (compatible; reference-fetcher)"
 
 # ref-id  path (relative to BASE). Multi-view images list each view.
-# The installer's welcome/licence/complete shots are not Otorongo's
-# (REFERENCE-SCREENS §4.6); only copying-* is fetched, for the progress bar.
+# The installer's shots are AbyssBSD's installer's references, not Otorongo's
+# (REFERENCE-SCREENS §4.6); copying-* also gives the progress bar.
 LIST='
 empty            pics/gui/desktop/empty/macosx102.png
 full             pics/gui/desktop/full/macosx102.png
@@ -111,6 +111,11 @@ logout           pics/gui/startupshutdown/logout/macosx102.png
 shutdownwindow-1 pics/gui/startupshutdown/shutdownwindow/macosx102-1-1.png
 shutdownwindow-2 pics/gui/startupshutdown/shutdownwindow/macosx102-2-1.png
 shuttingdown     pics/gui/startupshutdown/shuttingdown/macosx102.png
+welcome          pics/gui/installation/welcome/macosx102.png
+licence-1        pics/gui/installation/licence/macosx102-1-1.png
+licence-2        pics/gui/installation/licence/macosx102-1-2.png
+licence-3        pics/gui/installation/licence/macosx102-1-3.png
+complete         pics/gui/installation/complete/macosx102.png
 copying-1        pics/gui/installation/copying/macosx102-1-1.png
 copying-2        pics/gui/installation/copying/macosx102-1-2.png
 copying-3        pics/gui/installation/copying/macosx102-1-3.png

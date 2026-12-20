@@ -329,6 +329,47 @@ root (`--root stick`, which already boots machines with blank disks) plus the sy
 offline repository, the Swift runtime and `abyss-install`; milestone 3 replaces it with the live
 medium of §4 (read-only root over a memory file system, backlog I7).
 
+### 5.7 The window and the socket (milestone 2)
+
+**The socket.** `abyss-install --serve` (root, from `rc(8)` on the medium: `abyss_install_enable`,
+`abyss_install_user`) listens on `/var/run/abyss-install.sock`, a `SOCK_SEQPACKET` socket. Like Otorongo's
+`settings-helper`, it checks the peer on **every** request from the identity the kernel reports
+(`LOCAL_PEERCRED`), never from anything sent: root or the one user `abyss_install_user` names (the live
+session's). A request is one message, read as bytes (`InstallKit/Wire.swift`):
+
+| Request | Answer |
+|---|---|
+| `machine` | The facts the window offers: each disk (device, serial, model, size, what is on it as `erase` would name it, and why it cannot be chosen, if it cannot), the keymaps, time zones, desktops and layouts the medium carries |
+| `check(plan)` | `refused(sentence)` or the step list's purposes (no arguments), compiled as `install` would |
+| `install(plan)` | Events on the same connection: `step(index, count, purpose)` as each step starts, then `done(device)`, `refused(sentence)` or `failed(index, output)`; one install at a time, a second is refused |
+
+The plan is the property list of §5.2, and `abyss-install` compiles it against **its own** inventory
+taken when the request arrives, so nothing the window believed is trusted. A failed step's output is
+returned to the session's user; the password hash is never in a step's arguments or output (§5.5).
+`abyss-install --connect PLAN` is the same request from a command line, as any permitted user.
+
+**The window** (`Installer`, an Otorongo AppKit application, the live session user's): Jaguar's
+Installer, 620×440 with the step list on the left (bullets: blue for the current step, gray once passed,
+dimmed text for steps ahead), a bold title, a framed content box and **Go Back** / **Continue**
+(references `welcome`, `licence-1…3`, `copying-1…6`, `complete`; REFERENCE-SCREENS §4.6; records in
+`installer/refcheck/`). The large X watermark is Apple's artwork and is not drawn (a recorded
+deviation). The steps:
+
+| Step | Shows | Jaguar |
+|---|---|---|
+| Introduction | What will happen | Introduction |
+| Read Me | The release notes on the medium | Read Me |
+| License | The licences (BSD-2-Clause, FreeBSD's, the packages'), with Agree / Disagree as a sheet | License |
+| Select Destination | The disks from `machine`, as a row of icons with their size; one that cannot be chosen is shown dimmed with its reason below. Choosing a disk with data names what will be erased (B6) | Select Destination |
+| Installation Type | The desktop (Otorongo, Sway, none) and the layout (UFS; ZFS when the medium has it) | Installation Type |
+| Your Account | Name, short name, password twice, computer name, time zone, keyboard | Setup Assistant's *Create Your Account*, moved here because the plan needs it before the copy |
+| Installing | The step's purpose and a determinate bar from `step` events | Installing |
+| Finish Up | Success or the refusal/failure text; **Restart** | Finish Up |
+
+The window hashes the password itself (`crypt(3)`, `$6$` with 16 random salt characters) and keeps only
+the hash; the password is never sent. Nothing is written before Installing; Continue on Installation Type
+first sends `check`, and a refusal stays on that step with its sentence.
+
 ## 6. Login: `scoria-greetd` and `scoria-greet`
 
 ### 6.1 Processes
@@ -393,7 +434,12 @@ On an encrypted install the owner's password is also the GELI passphrase (§3.4)
 | **I.4b** | The milestone-1 medium (§5.6) and the `<arch>-installer` boot case, desktop `none`. **Done 2026-12-20** on amd64: `cargo xtask image --root medium` (inputs from `installer/tools/medium-inputs`: `abyss-install` with its Swift libraries by `$ORIGIN`, and an offline repository of `pkg` and `doas`; `pkg-static` on the medium, base's `pkg(7)` would fetch); `x86_64-installer` passes: the medium and a wrong serial refused, a dry run writes nothing, the install runs, the disk boots alone, the account logs in and is root through `doas`, both file systems check clean | I.4a | amd64: the medium installs to an empty disk in QEMU and the disk boots alone |
 | **I.4c** | The offline repository and desktop `otorongo`. **Done 2026-12-20** on amd64: the medium's repository carries `otorongo` (built from the tree by Otorongo's `build-ports.sh -p`), `swift-runtime` and the 136 FreeBSD packages they need (468 MB), with `pkg` and `doas`; the plan sets `otorongo_session_user` to the account. `x86_64-installer` installs with the medium's default route deleted, and the disk boots to Otorongo's login screen (`loginwindow`, the WindowServer on the `virtio-gpu` card, the greeter) | I.4b, D8a | The installed disk boots to Otorongo's login screen, with no network during the install |
 | **I.4d** | arm64. **Done 2026-12-20**: `abyss-install` cross-built (`medium-inputs aarch64`: `build-package.sh`, its libraries by their ELF NEEDED entries in the build and the Swift SDK); an aarch64 `otorongo` package (`tools/swift-cross/make-otorongo-pkg-aarch64.sh`: the cross-built stage, bundled on the server with `otorongo-bundle --architecture aarch64`, the amd64 package's manifest) beside `swift-runtime` 6.4.4 and FreeBSD's 136 aarch64 packages (453 MB). `aarch64-installer` passes as `x86_64-installer` does | I.4c | As I.4c in QEMU on arm64 |
-| **I.4e** | The `Installer` window and the socket (milestone 2), the live medium (milestone 3), then ZFS and encrypted layouts | I.4d, M-Z, `geom_eli` | RELEASE2 §5's exit, the X870E's second NVMe included |
+| **I.4e** | *Split 2026-12-20 into I.4e1 to I.4e5* | | |
+| **I.4e1** | The socket (`--serve`, `--connect`, the wire, the peer check) and the `Installer` window (§5.7), with refcheck records against the gallery's installer screens | I.4d | Wire and server tests on Linux and FreeBSD; `<arch>-installer` installs through the socket as an ordinary permitted user, and another user is refused; the window's screens rendered and compared |
+| **I.4e2** | The live medium (§4, milestone 3): read-only root over a memory file system, the live session logged in automatically with `Installer` open | I.4e1 | `<arch>-installer` drives the window in the live session to an install, and the disk boots to the login screen |
+| **I.4e3** | The ZFS layout (§5.4): `bsdinstall`'s datasets, `bootfs`, kernels read from the pool | I.4e1, M-Z (Z4) | As I.4c with `layout` `zfs` on both architectures |
+| **I.4e4** | The encrypted layout | I.4e3, N4 (`geom_eli`, not started) | As I.4e3 with `encrypted-zfs`; one passphrase at the loader |
+| **I.4e5** | The X870E's second NVMe, named by its serial (Q20), from a stick; asked of the owner first | I.4e2 | RELEASE2 §5's exit |
 
 ---
 

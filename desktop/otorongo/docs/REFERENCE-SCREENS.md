@@ -157,19 +157,17 @@ IDs are the gallery's section slugs with the view number.
 | `keyboardmap` 448×236 | Key Caps | `pics/gui/applications/accessibility/keyboardmap/macosx102.png` | Key Caps-style keyboard viewer |
 | `browser` 860×670 | Internet Explorer 5.2 | `pics/gui/applications/internet/browser/macosx102.png` | how a third-party app in Aqua looked: the target for foreign-app styling |
 
-### 4.6 Installer: not Otorongo's
+### 4.6 Installer: AbyssBSD's, not Otorongo's
 
-Otorongo is installed as packages on FreeBSD and ships no installer. An
-installer belongs to the AbyssBSD distribution. The gallery's installer
-shots are therefore not screens Otorongo verifies, and only `copying-*` is
-fetched: `welcome`, `licence-1…3` and `complete` are not.
+Otorongo is installed as packages on FreeBSD and ships no installer. AbyssBSD's installer
+(`installer/` at the repository root, INSTALLER.md §5.7) is built on Otorongo's AppKit and follows
+Jaguar's Installer, so the gallery's installer shots are **its** references, kept with these: `welcome`,
+`licence-1…3`, `copying-1…6` and `complete` (all 800×600, emulator-rendered, the whole screen with the
+window in it). Its refcheck records are in `installer/refcheck/`.
 
-One exception: `copying-1…6` (all 800×600, emulator-rendered,
-`pics/gui/installation/copying/macosx102-1-1.png`) holds the gallery's only
-views of the determinate **progress bar** (empty in `copying-1`, partly
-filled in the others). They are used as crops of that control only. **No
-barber pole appears in any view**, so the indeterminate progress bar needs a
-second source (§5).
+`copying-1…6` also hold the gallery's only views of the determinate **progress bar** (empty in
+`copying-1`, partly filled in the others), which Otorongo uses as crops of that control. **No barber pole
+appears in any view**, so the indeterminate progress bar needs a second source (§5).
 
 ## 5. Screens with no gallery reference
 
