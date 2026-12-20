@@ -5,7 +5,8 @@ import PackageDescription
 // The installer (docs/INSTALLER.md §5): InstallKit holds the plan, the disk
 // inventory, the safety check and the step list, with no input or output of
 // its own; abyss-install is the root service that gathers the machine's facts
-// and runs the steps. The window comes in milestone 2 (I.4e).
+// and runs the steps, from a plan file or from its socket (--serve). The
+// window comes with I.4e1 (§5.7).
 let strict: [SwiftSetting] = [
     .strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
     .enableUpcomingFeature("MemberImportVisibility"),
@@ -19,11 +20,13 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../desktop/otorongo/Packages/otorongo-platform"),
+        .package(path: "../desktop/otorongo/Packages/otorongo-ipc"),
     ],
     targets: [
         .target(name: "InstallKit", swiftSettings: strict),
         .executableTarget(name: "abyss-install", dependencies: [
             "InstallKit", .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: strict),
         .testTarget(name: "InstallKitTests", dependencies: ["InstallKit"], resources: [.copy("Fixtures")]),
     ]

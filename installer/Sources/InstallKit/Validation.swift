@@ -32,7 +32,7 @@ extension Plan {
 /// empty or over 63 bytes, none starting or ending with `-`; 253 bytes at
 /// most. It goes into `rc.conf` between quotes, so this also keeps a quote or
 /// a newline from writing lines of its own.
-func hostnameProblem(_ name: String) -> String? {
+public func hostnameProblem(_ name: String) -> String? {
     let bytes = Array(name.utf8)
     guard !bytes.isEmpty else { return "it is empty" }
     guard bytes.count <= 253 else { return "it is longer than 253 characters" }
@@ -82,7 +82,7 @@ func timezoneProblem(_ name: String) -> String? {
 /// no `:`, `,`, white space, `+`, `-` first, characters below space or
 /// above `~`, and a final `$` only; plus a backquote, which `pw` allows but a
 /// shell would run, and the 16-byte limit of `MAXLOGNAME - 1`.
-func loginProblem(_ name: String) -> String? {
+public func loginProblem(_ name: String) -> String? {
     let bytes = Array(name.utf8)
     guard !bytes.isEmpty else { return "it is empty" }
     guard bytes.count <= 16 else { return "it is longer than 16 characters" }
@@ -103,7 +103,7 @@ func loginProblem(_ name: String) -> String? {
 
 /// The GECOS field: `pw` refuses `:`, and a newline or other control
 /// character would write a line of its own into `master.passwd`.
-func fullNameProblem(_ name: String) -> String? {
+public func fullNameProblem(_ name: String) -> String? {
     guard !name.utf8.isEmpty else { return "it is empty" }
     guard !name.unicodeScalars.contains(where: { $0 == ":" || $0.value < 0x20 || $0.value == 0x7F }) else {
         return "it may not hold : or control characters"

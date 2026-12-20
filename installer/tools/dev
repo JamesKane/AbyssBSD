@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # The installer's checks, as Otorongo's tools/dev runs its own:
-#   tools/dev test            swift test here (Linux)
-#   tools/dev freebsd         swift test in the otorongo-ci jail on the build host
+#   tools/dev test            swift test here (Linux): the installer, then its window (window/)
+#   tools/dev freebsd         the same in the otorongo-ci jail on the build host
 # The jail is shared: one agent at a time (desktop/otorongo/CLAUDE.md). The
 # installer's packages name Otorongo's by path (../desktop/otorongo/...), so
 # the jail gets the installer beside its copy of Otorongo, and a link that
@@ -11,14 +11,15 @@ set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 case "${1:-}" in
 test)
-    cd "$here" && swift build --build-tests && swift test --skip-build ;;
+    cd "$here" && swift build --build-tests && swift test --skip-build
+    cd "$here/window" && swift build --build-tests && swift test --skip-build ;;
 freebsd)
     host=${OTO_CI_HOST:-abyss-build}; jail=${OTO_CI_JAIL:-otorongo-ci}; user=${OTO_CI_USER:-oto}
     home=/jails/$jail/home/$user
     # Otorongo's copy first (its own sync), then this package beside it.
     "$here/../desktop/otorongo/tools/dev" freebsd true
-    rsync -a --delete --exclude .build "$here/" "$host:$home/installer/"
-    ssh "$host" "doas jexec -U $user $jail env HOME=/home/$user PATH=/usr/local/swift6/usr/local/bin:/usr/local/bin:/usr/bin:/bin sh -c 'mkdir -p ~/desktop && ln -sfn ../otorongo ~/desktop/otorongo && cd ~/installer && swift build --build-tests && swift test --skip-build'" ;;
+    rsync -a --delete --exclude .build --exclude window/.build "$here/" "$host:$home/installer/"
+    ssh "$host" "doas jexec -U $user $jail env HOME=/home/$user PATH=/usr/local/swift6/usr/local/bin:/usr/local/bin:/usr/bin:/bin sh -c 'mkdir -p ~/desktop && ln -sfn ../otorongo ~/desktop/otorongo && cd ~/installer && swift build --build-tests && swift test --skip-build && cd window && swift build --build-tests && swift test --skip-build'" ;;
 *)
     sed -n '3,8p' "$0"; exit 2 ;;
 esac

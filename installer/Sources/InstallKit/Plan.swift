@@ -79,6 +79,7 @@ public enum Refusal: Error, Sendable, Equatable, CustomStringConvertible {
     case labelTaken(String, on: String)
     case badSetting(String, value: String, why: String)
     case notOnMedium(String)
+    case machineUnreadable(String)
 
     public var description: String {
         switch self {
@@ -110,6 +111,8 @@ public enum Refusal: Error, Sendable, Equatable, CustomStringConvertible {
             return "The \(what) \"\(shown(value))\" cannot be used: \(why)."
         case .notOnMedium(let what):
             return "This installer does not carry \(what)."
+        case .machineUnreadable(let why):
+            return "The installer cannot read this computer's disks: \(why)."
         }
     }
 }

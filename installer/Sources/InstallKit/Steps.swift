@@ -102,11 +102,7 @@ public func compile(_ plan: Plan, on machine: Machine) -> Result<[Step], Refusal
             + ", \(plan.disk.bytes) bytes"
         return .failure(.otherDisk(name, expected: expected, found: found))
     }
-    if machine.mediumDisks.contains(name) { return .failure(.diskHoldsMedium(name)) }
-    if inv.poolDisks.contains(name) || disk.allPartitions.contains(where: { $0.type == "freebsd-zfs" }) {
-        return .failure(.diskHoldsPool(name))
-    }
-    if disk.busy || disk.allPartitions.contains(where: \.busy) { return .failure(.diskInUse(name)) }
+    if let refusal = unavailability(of: disk, on: machine) { return .failure(refusal) }
     let now = disk.allPartitions.map(ErasedPartition.init)
     guard now == plan.erase else { return .failure(.contentsChanged(name, shown: plan.erase, now: now)) }
     for other in inv.disks where other.name != name {
@@ -132,6 +128,24 @@ public func compile(_ plan: Plan, on machine: Machine) -> Result<[Step], Refusal
         packages += carried
     }
     return .success(steps(plan, disk: disk, payload: machine.payload, packages: packages))
+}
+
+/// Why `disk` cannot be installed on whatever the plan says, or nil: it holds
+/// the medium or a ZFS pool, or something holds it. The window dims such a disk
+/// with this sentence (the `machine` answer), and `compile` refuses it.
+public func unavailability(of disk: Disk, on machine: Machine) -> Refusal? {
+    let name = disk.name
+    if machine.mediumDisks.contains(name) { return .diskHoldsMedium(name) }
+    if machine.inventory.poolDisks.contains(name) || disk.allPartitions.contains(where: { $0.type == "freebsd-zfs" }) {
+        return .diskHoldsPool(name)
+    }
+    if disk.busy || disk.allPartitions.contains(where: \.busy) { return .diskInUse(name) }
+    return nil
+}
+
+/// The smallest disk any plan fits on: the ESP, no swap, and the root.
+public func minimumDiskBytes(_ payload: Payload) -> UInt64 {
+    (espMiB + 4) << 20 + max(minimumRootBytes, payload.rootBytes)
 }
 
 /// The list for a plan known to be safe; reached only through `compile`.

@@ -23,11 +23,13 @@ host=${ABYSS_BUILD_HOST:-abyss-build}
 src=abyss/installer-src
 out=abyss/installer-inputs/$arch
 
-# The package and the one Otorongo package it builds on, laid out as in the tree; the cross-build scripts.
+# The package and the Otorongo packages it builds on, laid out as in the tree; the cross-build scripts.
 ssh "$host" "mkdir -p $src/desktop/otorongo/Packages $src/tools"
-rsync -a --delete --exclude .build --exclude '.build-*' "$here/" "$host:$src/installer/"
-rsync -a --delete --exclude .build --exclude '.build-*' "$here/../desktop/otorongo/Packages/otorongo-platform/" \
-    "$host:$src/desktop/otorongo/Packages/otorongo-platform/"
+rsync -a --delete --exclude .build --exclude '.build-*' --exclude /window/ "$here/" "$host:$src/installer/"
+for p in otorongo-platform otorongo-ipc; do
+    rsync -a --delete --exclude .build --exclude '.build-*' "$here/../desktop/otorongo/Packages/$p/" \
+        "$host:$src/desktop/otorongo/Packages/$p/"
+done
 rsync -a --delete "$here/../tools/swift-cross/" "$host:$src/tools/swift-cross/"
 
 # The remote script reads its settings from the environment, so it is quoted whole.
@@ -37,7 +39,9 @@ o=$HOME/$OUT
 cd ~/"$SRC"/installer
 rm -rf "$o/bundle" && mkdir -p "$o/bundle"
 if [ "$ARCH" = amd64 ]; then
-    swift build -c release --product abyss-install -Xlinker -rpath -Xlinker '$ORIGIN' 2>&1 | tail -3
+    # A failed build must stop here, not leave the last good binary to be bundled.
+    swift build -c release --product abyss-install -Xlinker -rpath -Xlinker '$ORIGIN' > "$o/build.log" 2>&1 ||
+        { tail -20 "$o/build.log"; exit 1; }
     bin=$(swift build -c release --show-bin-path)
     install -m 755 "$bin/abyss-install" "$o/bundle/"
     # Every library it loads that base does not carry: the Swift runtime and OtoPlatform.
@@ -47,7 +51,7 @@ if [ "$ARCH" = amd64 ]; then
 else
     scratch=$HOME/$SRC/scratch-aarch64
     sh ~/"$SRC"/tools/swift-cross/build-package.sh ~/"$SRC"/installer "$scratch" -c release --product abyss-install \
-        -Xlinker -rpath -Xlinker '$ORIGIN' 2>&1 | grep -v -E 'prohibited flag' | tail -3
+        -Xlinker -rpath -Xlinker '$ORIGIN' > "$o/build.log" 2>&1 || { tail -20 "$o/build.log"; exit 1; }
     bin=$scratch/aarch64-unknown-freebsd/release
     file "$bin/abyss-install" | grep -q 'ELF.*aarch64' || { echo "medium-inputs: no aarch64 abyss-install"; exit 1; }
     install -m 755 "$bin/abyss-install" "$o/bundle/"

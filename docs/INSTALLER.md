@@ -332,7 +332,9 @@ medium of §4 (read-only root over a memory file system, backlog I7).
 ### 5.7 The window and the socket (milestone 2)
 
 **The socket.** `abyss-install --serve` (root, from `rc(8)` on the medium: `abyss_install_enable`,
-`abyss_install_user`) listens on `/var/run/abyss-install.sock`, a `SOCK_SEQPACKET` socket. Like Otorongo's
+`abyss_install_user`) listens on `/var/run/abyss-install.sock`, a `SOCK_STREAM` socket carrying frames (a
+four-byte length, then the message: the time zones alone are larger than a local `SOCK_SEQPACKET` record may
+be on FreeBSD, `net.local.seqpacket.maxseqpacket`, 8 KiB by default). Like Otorongo's
 `settings-helper`, it checks the peer on **every** request from the identity the kernel reports
 (`LOCAL_PEERCRED`), never from anything sent: root or the one user `abyss_install_user` names (the live
 session's). A request is one message, read as bytes (`InstallKit/Wire.swift`):
@@ -341,7 +343,8 @@ session's). A request is one message, read as bytes (`InstallKit/Wire.swift`):
 |---|---|
 | `machine` | The facts the window offers: each disk (device, serial, model, size, what is on it as `erase` would name it, and why it cannot be chosen, if it cannot), the keymaps, time zones, desktops and layouts the medium carries |
 | `check(plan)` | `refused(sentence)` or the step list's purposes (no arguments), compiled as `install` would |
-| `install(plan)` | Events on the same connection: `step(index, count, purpose)` as each step starts, then `done(device)`, `refused(sentence)` or `failed(index, output)`; one install at a time, a second is refused |
+| `install(plan)` | Events on the same connection: `step(index, count, purpose)` as each step starts, then `done(device)`, `refused(sentence)` or `failed(index, purpose, output)`; one install at a time, a second is answered `busy` |
+| `restart` | `restarting`, then `shutdown -r now`; refused until an install has finished (Finish Up's **Restart**) |
 
 The plan is the property list of §5.2, and `abyss-install` compiles it against **its own** inventory
 taken when the request arrives, so nothing the window believed is trusted. A failed step's output is
@@ -367,8 +370,9 @@ deviation). The steps:
 | Finish Up | Success or the refusal/failure text; **Restart** | Finish Up |
 
 The window hashes the password itself (`crypt(3)`, `$6$` with 16 random salt characters) and keeps only
-the hash; the password is never sent. Nothing is written before Installing; Continue on Installation Type
-first sends `check`, and a refusal stays on that step with its sentence.
+the hash; the password is never sent. Nothing is written before Installing; Continue on Your Account first
+sends `check`, and a refusal stays on that step as a sheet with its sentence. A failed step's output has any
+secret it was given (the hash) replaced before it is sent.
 
 ## 6. Login: `scoria-greetd` and `scoria-greet`
 
@@ -435,7 +439,7 @@ On an encrypted install the owner's password is also the GELI passphrase (§3.4)
 | **I.4c** | The offline repository and desktop `otorongo`. **Done 2026-12-20** on amd64: the medium's repository carries `otorongo` (built from the tree by Otorongo's `build-ports.sh -p`), `swift-runtime` and the 136 FreeBSD packages they need (468 MB), with `pkg` and `doas`; the plan sets `otorongo_session_user` to the account. `x86_64-installer` installs with the medium's default route deleted, and the disk boots to Otorongo's login screen (`loginwindow`, the WindowServer on the `virtio-gpu` card, the greeter) | I.4b, D8a | The installed disk boots to Otorongo's login screen, with no network during the install |
 | **I.4d** | arm64. **Done 2026-12-20**: `abyss-install` cross-built (`medium-inputs aarch64`: `build-package.sh`, its libraries by their ELF NEEDED entries in the build and the Swift SDK); an aarch64 `otorongo` package (`tools/swift-cross/make-otorongo-pkg-aarch64.sh`: the cross-built stage, bundled on the server with `otorongo-bundle --architecture aarch64`, the amd64 package's manifest) beside `swift-runtime` 6.4.4 and FreeBSD's 136 aarch64 packages (453 MB). `aarch64-installer` passes as `x86_64-installer` does | I.4c | As I.4c in QEMU on arm64 |
 | **I.4e** | *Split 2026-12-20 into I.4e1 to I.4e5* | | |
-| **I.4e1** | The socket (`--serve`, `--connect`, the wire, the peer check) and the `Installer` window (§5.7), with refcheck records against the gallery's installer screens | I.4d | Wire and server tests on Linux and FreeBSD; `<arch>-installer` installs through the socket as an ordinary permitted user, and another user is refused; the window's screens rendered and compared |
+| **I.4e1** | The socket (`--serve`, `--connect`, the wire, the peer check) and the `Installer` window (§5.7), with refcheck records against the gallery's installer screens. **Done 2026-12-20**: `abyss-install --serve` and `--connect` (`InstallKit`'s `Wire` and `InstallServer`, 31 tests); the `installer/window` package (`Installer`, `installer-scene`, 10 tests), both green on Linux and in the FreeBSD jail (`installer/tools/dev`); the record `installer/refcheck/installer-window.md` (measured against `welcome`, `licence-2`, `copying-3`, `complete`; eight recorded deviations). `x86_64-installer` and `aarch64-installer` pass with the install through the socket: another user refused, `live` installs, the hash never printed. The window runs in the live session with I.4e2 | I.4d | Wire and server tests on Linux and FreeBSD; `<arch>-installer` installs through the socket as an ordinary permitted user, and another user is refused; the window's screens rendered and compared |
 | **I.4e2** | The live medium (§4, milestone 3): read-only root over a memory file system, the live session logged in automatically with `Installer` open | I.4e1 | `<arch>-installer` drives the window in the live session to an install, and the disk boots to the login screen |
 | **I.4e3** | The ZFS layout (§5.4): `bsdinstall`'s datasets, `bootfs`, kernels read from the pool | I.4e1, M-Z (Z4) | As I.4c with `layout` `zfs` on both architectures |
 | **I.4e4** | The encrypted layout | I.4e3, N4 (`geom_eli`, not started) | As I.4e3 with `encrypted-zfs`; one passphrase at the loader |

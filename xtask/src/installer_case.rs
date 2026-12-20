@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The `<arch>-installer` boot case (docs/INSTALLER.md §5.6): the installer's
 //! medium boots from USB beside a blank NVMe disk; `abyss-install` refuses
-//! what it must and installs the Otorongo desktop onto the blank disk from
+//! what it must, and through its socket (§5.7), for the one user it serves,
+//! installs the Otorongo desktop onto the blank disk from
 //! the medium alone (its default route deleted first, so a fetch would fail). The disk then
 //! boots alone to Otorongo's login screen, and on the console the account
 //! it made logs in and becomes root with `doas`.
@@ -124,13 +125,58 @@ fn wait_for_ssh(session: &mut Session, lab: &Lab, key: &Path) -> Result<()> {
 /// Runs `command` on the medium; its status and what it printed (both
 /// streams).
 fn run(lab: &Lab, key: &Path, command: &str) -> Result<(bool, String)> {
-    let out = net::guest_ssh(lab, key, command)?.output()?;
+    use std::io::Read;
+    // Every command has a limit: one that never returns (a daemon holding the
+    // session's pipes open, a hung install) fails the case instead of waiting
+    // for ever. The install under emulation is the longest, well inside it.
+    let limit = Duration::from_secs(45 * 60);
+    let mut child = net::guest_ssh(lab, key, command)?
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let out = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let until = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "{command:?} did not return in {} minutes",
+                limit.as_secs() / 60
+            )
+            .into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
     let text = format!(
         "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&out.join().unwrap_or_default()),
+        String::from_utf8_lossy(&err.join().unwrap_or_default())
     );
-    Ok((out.status.success(), text))
+    Ok((status.success(), text))
 }
 
 /// The refusals that must leave every disk alone, a dry run, then the
@@ -190,7 +236,34 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
     if !ok {
         return Err(format!("taking the medium off the network: {text}").into());
     }
-    let (ok, text) = run(lab, key, "abyss-install /root/plan.plist")?;
+    // Through the socket (§5.7), as the live session's user would: another
+    // account is turned away, the named one installs.
+    let (ok, text) = run(
+        lab,
+        key,
+        "pw useradd live -m && pw useradd other -m && install -m 644 /root/plan.plist /var/tmp/plan.plist && \
+         daemon -f -o /var/log/abyss-install.log /usr/local/sbin/abyss-install --serve --user live && \
+         for i in $(jot 50); do [ -S /var/run/abyss-install.sock ] && break; sleep 0.2; done; \
+         [ -S /var/run/abyss-install.sock ] || { ps -ax | grep abyss; cat /var/log/abyss-install.log; false; }",
+    )?;
+    if !ok {
+        return Err(format!("starting abyss-install --serve: {text}").into());
+    }
+    let connect = |user: &str| {
+        format!("su -m {user} -c '/usr/local/sbin/abyss-install --connect /var/tmp/plan.plist'")
+    };
+    let (ok, text) = run(lab, key, &connect("other"))?;
+    if ok || !text.contains("this account may not install") {
+        // What the client's system calls answered, for the report.
+        let (_, calls) = run(
+            lab,
+            key,
+            "su -m other -c 'truss -f -o /var/tmp/connect.truss /usr/local/sbin/abyss-install --connect /var/tmp/plan.plist'; \
+             grep -v -E 'mmap|munmap|mprotect|sigprocmask|issetugid|elf_aux|__sysctl' /var/tmp/connect.truss | tail -40",
+        )?;
+        return Err(format!("another user was not turned away: {text}\n{calls}").into());
+    }
+    let (ok, text) = run(lab, key, &connect("live"))?;
     if !ok || !text.contains("done: nda0 holds the new system") {
         return Err(format!("the install: {text}").into());
     }
