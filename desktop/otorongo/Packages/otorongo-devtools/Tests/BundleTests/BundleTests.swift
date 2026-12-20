@@ -42,10 +42,28 @@ import BundleCore
         #expect(info["CFBundlePackageType"] as? String == "APPL")
         #expect(info["CFBundleShortVersionString"] as? String == "1.2")
         #expect(info["NSPrincipalClass"] as? String == "NSApplication")
-        #expect((info["OTOArchitectures"] as? [String])?.count == 1)
+        #expect(info["OTOArchitectures"] as? [String] == [Bundler.architecture], "the host's, unless told")
         // Foundation reads it back as a bundle.
         let b = try #require(Bundle(path: app))
         #expect(b.bundleIdentifier == "org.otorongo.CurrencyConverter")
+    }
+
+    /// The build directory's resource bundles are the application's, except a test target's fixtures.
+    @Test func aTestTargetsResourcesAreNotTheApplications() {
+        #expect(Bundler.isResourceBundle("otorongo-appearance_Appearance.bundle"))
+        #expect(Bundler.isResourceBundle("otorongo-appearance_Appearance.resources"))
+        #expect(!Bundler.isResourceBundle("otorongo-apps_SystemProfilerCoreTests.bundle"))
+        #expect(!Bundler.isResourceBundle("otorongo-apps_SystemProfilerCoreTests.resources"))
+        #expect(!Bundler.isResourceBundle("Appearance.bundle"))
+        #expect(!Bundler.isResourceBundle("otorongo-apps_Foo.swiftmodule"))
+    }
+
+    /// A cross-built executable, bundled on another host, names its own instruction set.
+    @Test func aCrossBuiltExecutableNamesItsArchitecture() throws {
+        var spec = BundleSpec(executable: "/nonexistent/Foo", name: "Foo", identifier: "org.example.Foo",
+                              outputDirectory: "/nonexistent")
+        spec.architecture = "aarch64"
+        #expect(try Bundler.infoDictionary(spec)["OTOArchitectures"] as? [String] == ["aarch64"])
     }
 
     @Test func aTemplateKeepsItsKeysButNotTheBundlesOwn() throws {

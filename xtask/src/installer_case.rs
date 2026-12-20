@@ -48,11 +48,6 @@ fn plan(device: &str, serial: &str, bytes: u64) -> String {
 }
 
 pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
-    if arch == Arch::Aarch64 {
-        // abyss-install is not cross-built yet (INSTALLER.md §8, I.4d).
-        println!("{arch}-installer: skipped until I.4d");
-        return Ok(Ok(()));
-    }
     let opts = build::Options {
         release,
         ktest: false,
@@ -208,7 +203,8 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
 /// Boots the installed disk alone; the account logs in on the console and
 /// becomes root with `doas`.
 fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
-    // A display, as the D3 guests had: virtio-gpu, its keyboard and mouse.
+    // A display, as the D3 guests had: virtio-gpu, its keyboard and mouse
+    // (`gpu0`: on aarch64 `video0` is the firmware's ramfb).
     let vm = Vm {
         nvme: true,
         no_vga: true,
@@ -216,11 +212,11 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
         mem: "4G".into(),
         devices: [
             "-device",
-            "virtio-gpu-pci,id=video0",
+            "virtio-gpu-pci,id=gpu0",
             "-device",
-            "virtio-keyboard-pci,id=vkbd,display=video0",
+            "virtio-keyboard-pci,id=vkbd,display=gpu0",
             "-device",
-            "virtio-mouse-pci,id=vmouse,display=video0",
+            "virtio-mouse-pci,id=vmouse,display=gpu0",
         ]
         .map(String::from)
         .to_vec(),
@@ -265,9 +261,10 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
             "\ndesktop-42\r\n",
         ),
         // The login screen: the session's login window, the WindowServer on
-        // the card, and the greeter, within two minutes of the console's.
+        // the card, and the greeter, within four minutes of the console's
+        // (aarch64 is emulated on the build server).
         (
-            "for i in $(jot 60); do pgrep -qx oto-greeter && grep -q 'on Virtual-1 (drm)' \
+            "for i in $(jot 120); do pgrep -qx oto-greeter && grep -q 'on Virtual-1 (drm)' \
              /var/log/otorongo_session.log && break; sleep 2; done; pgrep -qx loginwindow && \
              pgrep -qx WindowServer && pgrep -qx oto-greeter && echo screen-$((6*7)) || \
              { ps -ax -o comm; tail -20 /var/log/otorongo_session.log; }\n",
@@ -276,7 +273,7 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
     ];
     for (command, answer) in checks {
         s.send(command)?;
-        s.expect(answer, 3 * minute)?;
+        s.expect(answer, 5 * minute)?;
     }
     // Root: locked, and reached with doas and the account's own password.
     s.send("doas id -u\n")?;

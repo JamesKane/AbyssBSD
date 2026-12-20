@@ -25,7 +25,7 @@ let usage = """
 usage: otorongo-bundle (--build-dir DIR --product NAME | --executable PATH [--build-dir DIR]) --identifier ID
                        [--name NAME] [--version V] [--principal-class CLASS] [--document-type SPEC]... [--service SPEC]...
                        [--icon-file FILE] [--resources DIR] [--info-plist PLIST] [--output DIR]
-                       [--link-resources-into DIR] [--platform NAME] [--print-executable]
+                       [--link-resources-into DIR] [--platform NAME] [--architecture amd64|aarch64] [--print-executable]
   The bundle is NAME.app/Contents/<platform>/<executable>; the package's resource bundles
   (Package_Target.bundle on FreeBSD, .resources on Linux) from --build-dir go to Contents/Resources,
   copied or, with --link-resources-into, linked to one shared copy in DIR.
@@ -41,7 +41,8 @@ var serviceSpecs: [String] = []
 var printExecutable = false
 var args = CommandLine.arguments.dropFirst()
 let known: Set = ["executable", "build-dir", "product", "name", "identifier", "version", "principal-class", "resources",
-                  "info-plist", "output", "document-type", "service", "icon-file", "link-resources-into", "platform"]
+                  "info-plist", "output", "document-type", "service", "icon-file", "link-resources-into", "platform",
+                  "architecture"]
 while let a = args.popFirst() {
     if a == "--help" || a == "-h" { print(usage); exit(0) }
     if a == "--print-executable" { printExecutable = true; continue }
@@ -66,6 +67,10 @@ if exeName != name { spec.executableName = exeName }
 if let v = values["version"] { spec.version = v }
 if let p = values["principal-class"] { spec.principalClass = p }
 if let p = values["platform"] { spec.platform = p }
+if let a = values["architecture"] {
+    guard ["amd64", "aarch64"].contains(a) else { fail("--architecture is amd64 or aarch64, not \(a)") }
+    spec.architecture = a
+}
 spec.resources = values["resources"]
 spec.infoTemplate = values["info-plist"]
 spec.resourceBundlesFrom = values["build-dir"]

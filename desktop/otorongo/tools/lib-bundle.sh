@@ -18,6 +18,8 @@ oto_bundle_tool() {
 
 oto_bundle() {
     _tool=$(oto_bundle_tool) || { echo "make-app: cannot build otorongo-bundle" >&2; return 1; }
+    # OTO_BUNDLE_ARCHITECTURE: the executables' instruction set when it is not the tool's (bundling a cross build).
+    if [ -n "${OTO_BUNDLE_ARCHITECTURE:-}" ]; then set -- --architecture "$OTO_BUNDLE_ARCHITECTURE" "$@"; fi
     if [ -n "${OTO_LINK_RESOURCES_INTO:-}" ]; then
         "$_tool" --link-resources-into "$OTO_LINK_RESOURCES_INTO" "$@"
     else

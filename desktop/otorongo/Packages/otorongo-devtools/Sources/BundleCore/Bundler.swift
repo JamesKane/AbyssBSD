@@ -25,6 +25,9 @@ package struct BundleSpec: Sendable {
     /// The directory under `Contents` that holds the executable: `FreeBSD` or `Linux`, the host's by default.
     /// Tests override it.
     package var platform = Bundler.hostPlatform
+    /// `OTOArchitectures`: the executable's instruction set, the host's by default; a cross-built
+    /// executable (aarch64, bundled on an amd64 server) names its own.
+    package var architecture = Bundler.architecture
     /// A SwiftPM build directory; the resource bundles beside the executable (`Package_Target.bundle` and
     /// `Package_Target.resources`) go into `Contents/Resources`.
     package var resourceBundlesFrom: String?
@@ -250,8 +253,13 @@ package enum Bundler {
     }
 
     /// A SwiftPM resource bundle's file name: `Package_Target.bundle` (FreeBSD) or `Package_Target.resources` (Linux).
-    static func isResourceBundle(_ name: String) -> Bool {
-        (name.hasSuffix(".bundle") || name.hasSuffix(".resources")) && name.contains("_")
+    /// A test target's (`Package_FooTests.bundle`, its fixtures) is not the application's.
+    package static func isResourceBundle(_ name: String) -> Bool {
+        guard name.contains("_") else { return false }
+        for suffix in [".bundle", ".resources"] where name.hasSuffix(suffix) {
+            return !name.dropLast(suffix.count).hasSuffix("Tests")
+        }
+        return false
     }
 
     static func isFileName(_ s: String) -> Bool {
@@ -319,7 +327,7 @@ package enum Bundler {
             "CFBundleShortVersionString": spec.version,
             "CFBundleVersion": spec.version,
             "NSPrincipalClass": spec.principalClass,
-            "OTOArchitectures": [Self.architecture],
+            "OTOArchitectures": [spec.architecture],
         ]
         for (k, v) in defaults where info[k] == nil { info[k] = v }
         // These describe this bundle; a template can't say otherwise.
@@ -350,7 +358,7 @@ package enum Bundler {
     }
 
     /// The ISA the executable was built for, as SERVICES §5 names them.
-    static var architecture: String {
+    package static var architecture: String {
         #if arch(x86_64)
         "amd64"
         #elseif arch(arm64)

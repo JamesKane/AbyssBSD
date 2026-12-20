@@ -5,52 +5,99 @@
 #
 #   ~/abyss/installer-inputs/<arch>/bundle/     abyss-install and the Swift libraries it needs, found by $ORIGIN
 #   ~/abyss/installer-inputs/<arch>/packages/   an offline pkg repository: pkg and doas (every install), and each
-#                                               desktop's packages as later steps add them
+#                                               desktop's packages
 #
-#   installer/tools/medium-inputs [amd64]
+#   installer/tools/medium-inputs [amd64|aarch64]
 #
-# The Otorongo desktop's own packages come from Otorongo's ports build (tools/ci/build-ports.sh -p, in the CI jail:
-# otorongo) and the runtime's (swift-runtime); their FreeBSD dependencies are fetched with theirs. Override where ours
-# are found with OTO_PACKAGES (a directory of .pkg files on the server).
-# aarch64 comes with I.4d (the cross-built toolchain, tools/swift-cross).
+# The Otorongo desktop's own packages are otorongo and swift-runtime; their FreeBSD dependencies are fetched with
+# theirs. amd64's come from Otorongo's ports build (tools/ci/build-ports.sh -p, in the CI jail) and the D3 runtime
+# package; aarch64's from the cross build (tools/swift-cross: make-otorongo-pkg-aarch64.sh, make-runtime-pkg.sh).
+# Override where ours are found with OTO_PACKAGES (a directory of .pkg files on the server).
+# aarch64's abyss-install is cross-built with tools/swift-cross/build-package.sh, so the libraries it needs are found
+# by their ELF NEEDED entries in the build and the Swift SDK instead of by ldd.
 set -eu
 arch=${1:-amd64}
-[ "$arch" = amd64 ] || { echo "medium-inputs: only amd64 so far" >&2; exit 2; }
+case $arch in amd64 | aarch64) ;; *) echo "medium-inputs: amd64 or aarch64, not $arch" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")/.." && pwd)
 host=${ABYSS_BUILD_HOST:-abyss-build}
 src=abyss/installer-src
 out=abyss/installer-inputs/$arch
 
-# The package and the one Otorongo package it builds on, laid out as in the tree.
-ssh "$host" "mkdir -p $src/desktop/otorongo/Packages"
-rsync -a --delete --exclude .build "$here/" "$host:$src/installer/"
-rsync -a --delete --exclude .build "$here/../desktop/otorongo/Packages/otorongo-platform/" \
+# The package and the one Otorongo package it builds on, laid out as in the tree; the cross-build scripts.
+ssh "$host" "mkdir -p $src/desktop/otorongo/Packages $src/tools"
+rsync -a --delete --exclude .build --exclude '.build-*' "$here/" "$host:$src/installer/"
+rsync -a --delete --exclude .build --exclude '.build-*' "$here/../desktop/otorongo/Packages/otorongo-platform/" \
     "$host:$src/desktop/otorongo/Packages/otorongo-platform/"
+rsync -a --delete "$here/../tools/swift-cross/" "$host:$src/tools/swift-cross/"
 
-# shellcheck disable=SC2087
-ssh "$host" sh -eu <<EOF
-export PATH=/usr/local/swift6/usr/local/bin:\$PATH
-cd ~/$src/installer
-swift build -c release --product abyss-install -Xlinker -rpath -Xlinker '\$ORIGIN' 2>&1 | tail -3
-bin=\$(swift build -c release --show-bin-path)
-rm -rf ~/$out/bundle && mkdir -p ~/$out/bundle
-install -m 755 \$bin/abyss-install ~/$out/bundle/
-# Every library it loads that base does not carry: the Swift runtime and OtoPlatform.
-ldd \$bin/abyss-install | awk '\$3 ~ /^\// { print \$3 }' | grep -v -E '^/(lib|usr/lib)/' | while read -r l; do
-    install -m 644 "\$l" ~/$out/bundle/
-done
-ls ~/$out/bundle | tr '\n' ' '; echo
+# The remote script reads its settings from the environment, so it is quoted whole.
+ssh "$host" "env ARCH=$arch SRC=$src OUT=$out OTO_PACKAGES='${OTO_PACKAGES:-}' sh -eu" <<'REMOTE'
+export PATH=/usr/local/swift6/usr/local/bin:$PATH
+o=$HOME/$OUT
+cd ~/"$SRC"/installer
+rm -rf "$o/bundle" && mkdir -p "$o/bundle"
+if [ "$ARCH" = amd64 ]; then
+    swift build -c release --product abyss-install -Xlinker -rpath -Xlinker '$ORIGIN' 2>&1 | tail -3
+    bin=$(swift build -c release --show-bin-path)
+    install -m 755 "$bin/abyss-install" "$o/bundle/"
+    # Every library it loads that base does not carry: the Swift runtime and OtoPlatform.
+    ldd "$bin/abyss-install" | awk '$3 ~ /^\// { print $3 }' | grep -v -E '^/(lib|usr/lib)/' | while read -r l; do
+        install -m 644 "$l" "$o/bundle/"
+    done
+else
+    scratch=$HOME/$SRC/scratch-aarch64
+    sh ~/"$SRC"/tools/swift-cross/build-package.sh ~/"$SRC"/installer "$scratch" -c release --product abyss-install \
+        -Xlinker -rpath -Xlinker '$ORIGIN' 2>&1 | grep -v -E 'prohibited flag' | tail -3
+    bin=$scratch/aarch64-unknown-freebsd/release
+    file "$bin/abyss-install" | grep -q 'ELF.*aarch64' || { echo "medium-inputs: no aarch64 abyss-install"; exit 1; }
+    install -m 755 "$bin/abyss-install" "$o/bundle/"
+    # The NEEDED closure: a library in the build or the SDK's Swift runtime is carried (libBlocksRuntime.so too,
+    # which base has only as a development link); base's are not.
+    sdk=$HOME/swift-build/sdk-aarch64
+    todo=$o/bundle/abyss-install
+    while [ -n "$todo" ]; do
+        next=
+        for f in $todo; do
+            for n in $(readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+                [ -e "$o/bundle/$n" ] && continue
+                for d in "$bin" "$sdk/usr/lib/swift/freebsd"; do
+                    if [ -e "$d/$n" ]; then install -m 644 "$d/$n" "$o/bundle/"; next="$next $o/bundle/$n"; break; fi
+                done
+                [ -e "$o/bundle/$n" ] || [ -e "$sdk/lib/$n" ] || [ -e "$sdk/usr/lib/$n" ] || { echo "medium-inputs: $n (for $f) is in neither the build, the SDK nor base"; exit 1; }
+            done
+        done
+        todo=$next
+    done
+fi
+ls "$o/bundle" | tr '\n' ' '; echo
 
 # The offline repository: pkg and doas for every install; Otorongo's packages and every FreeBSD package they need;
 # then one catalogue of them all.
-rm -rf ~/$out/packages && mkdir -p ~/$out/packages/All
-ours=\${OTO_PACKAGES:-}
-otorongo=\$(ls -t \${ours:-/jails/otorongo-ci/home/oto/oto-ports/packages/All}/otorongo-[0-9]*.pkg | head -1)
-runtime=\$(ls -t \${ours:-\$HOME/abyss/d3/pkgs}/swift-runtime-[0-9]*.pkg | head -1)
-cp "\$otorongo" "\$runtime" ~/$out/packages/All/
-deps=\$(for p in "\$otorongo" "\$runtime"; do pkg query -F "\$p" '%dn'; done | grep -v -x -E 'swift-runtime|otorongo' | sort -u)
-pkg fetch -y -U -d -o ~/$out/packages pkg doas \$deps >/dev/null
-pkg repo ~/$out/packages >/dev/null
-echo "ours: \${otorongo##*/} \${runtime##*/}; FreeBSD's: \$(ls ~/$out/packages/All/Hashed | wc -l) packages"
-du -sh ~/$out/packages
-EOF
+rm -rf "$o/packages" && mkdir -p "$o/packages/All"
+if [ "$ARCH" = amd64 ]; then
+    otorongo=$(ls -t "${OTO_PACKAGES:-/jails/otorongo-ci/home/oto/oto-ports/packages/All}"/otorongo-[0-9]*.pkg | head -1)
+    runtime=$(ls -t "${OTO_PACKAGES:-$HOME/abyss/d3/pkgs}"/swift-runtime-[0-9]*.pkg | head -1)
+    set -- pkg
+else
+    otorongo=$(ls -t "${OTO_PACKAGES:-$HOME/swift-build/pkgout-otorongo-aarch64}"/otorongo-[0-9]*.pkg | head -1)
+    runtime=$(ls -t "${OTO_PACKAGES:-$HOME/swift-build/pkgout-runtime-aarch64}"/swift-runtime-[0-9]*.pkg | head -1)
+    # FreeBSD's aarch64 repository, read into a catalogue of this script's own; pkg wants its database root's
+    # (as fetch-packages.sh), and the files are given back after the fetch.
+    r=$HOME/abyss/installer-pkgroot-aarch64
+    mkdir -p "$r/repos" "$r/db" "$r/cache"
+    echo 'FreeBSD: { url: "pkg+http://pkg.FreeBSD.org/${ABI}/quarterly", mirror_type: "srv", enabled: yes }' \
+        > "$r/repos/FreeBSD.conf"
+    doas chown -R root:wheel "$r"
+    set -- doas pkg -o ABI=FreeBSD:15:aarch64 -o OSVERSION=1500000 -o IGNORE_OSVERSION=yes -o REPOS_DIR="$r/repos" \
+        -o PKG_DBDIR="$r/db" -o PKG_CACHEDIR="$r/cache"
+    "$@" update -q
+fi
+cp "$otorongo" "$runtime" "$o/packages/All/"
+deps=$(for p in "$otorongo" "$runtime"; do pkg query -F "$p" '%dn'; done | grep -v -x -E 'swift-runtime|otorongo' | sort -u)
+# shellcheck disable=SC2086
+"$@" fetch -y -U -d -o "$o/packages" pkg doas $deps >/dev/null
+[ "$ARCH" = amd64 ] || doas chown -R "$(id -un)" "$r" "$o/packages"
+pkg repo "$o/packages" >/dev/null
+echo "ours: ${otorongo##*/} ${runtime##*/}; FreeBSD's: $(ls "$o/packages/All/Hashed" | wc -l) packages"
+du -sh "$o/packages"
+REMOTE

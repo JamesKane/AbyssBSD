@@ -386,14 +386,15 @@ from USB mass storage on a machine whose NVMe disk is blank, and check over `ssh
 the stick's and the disk is untouched (`xtask/src/stick.rs`). Then `install` (below) puts AbyssBSD on
 the disk from there, which boots without the stick, as `install-test` has it.
 
-The installer case, `x86_64-installer` (QEMU, FreeBSD hosts only; `aarch64-installer` is skipped until
-INSTALLER.md's I.4d), boots the `medium` image from USB beside a blank NVMe disk. `abyss-install` refuses
+The installer cases, `x86_64-installer` and `aarch64-installer` (QEMU, FreeBSD hosts only), boot the `medium` image from USB beside a blank NVMe disk. `abyss-install` refuses
 the medium itself and a plan naming another serial number, prints a dry run that writes nothing, then
 installs the Otorongo desktop with the medium's default route deleted (nothing may be fetched); the disk
 boots alone to Otorongo's login screen on a `virtio-gpu` card, the plan's account logs in on the console
 and becomes root with `doas`, and both file systems are checked (`xtask/src/installer_case.rs`). It needs
-`installer/tools/medium-inputs` run once on the server, and again after `installer/` changes or a new
-`otorongo` package (Otorongo's `tools/ci/build-ports.sh -p x11/otorongo` in the CI jail).
+`installer/tools/medium-inputs <amd64|aarch64>` run once on the server, and again after `installer/` changes
+or a new `otorongo` package: on amd64 Otorongo's `tools/ci/build-ports.sh -p x11/otorongo` in the CI jail;
+on aarch64 `tools/swift-cross/make-otorongo-pkg-aarch64.sh` over the cross-built stage tar
+(`make-otorongo-stage-aarch64.sh`), with the amd64 package's manifest.
 
 The nextboot cases, `x86_64-nextboot` and `aarch64-nextboot` (QEMU, FreeBSD hosts only), boot another
 kernel once, as below, and panic in it (`xtask/src/nextboot.rs`): the reset brings the normal kernel
