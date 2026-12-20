@@ -108,6 +108,11 @@ XDG_RUNTIME_DIR=${runtime} LIBSEAT_BACKEND=seatd PATH=%%PREFIX%%/bin:/usr/bin:/b
 
 otorongo_session_poststop()
 {
+	# The session took a VT with no getty: give the console's VT (1) back, or the screen is left on
+	# an empty text window that nothing reads (the keyboard seems dead).
+	if [ "${otorongo_session_vt}" != "0" ]; then
+		%%PREFIX%%/bin/loginwindow --activate-vt 1 >>"${logfile}" 2>&1 || :
+	fi
 	# A separate "service otorongo_session stop" runs without prestart's variables: derive the directory again.
 	uid=$(/usr/bin/id -u "${session_user}" 2>/dev/null) || return 0
 	/bin/rm -rf "/var/run/user/${uid}" 2>/dev/null || :
