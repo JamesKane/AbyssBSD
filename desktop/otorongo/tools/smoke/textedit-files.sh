@@ -11,15 +11,16 @@
 #   tools/smoke/textedit-files.sh [tree]     (build the apps, windowserver, shell, services first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+. "$WT/tools/smoke/lib-products.sh"
 R=${OTO_SMOKE_DIR:-/var/tmp/oto-tf-$$}; H=$R/home
 rm -rf "$R"; mkdir -p "$H" "$R/agents"; chmod 700 "$R"
 B=$WT/Packages
-LW=$B/otorongo-shell/.build/debug/loginwindow
-WS=$B/otorongo-windowserver/.build/debug/WindowServer
-BS=$B/otorongo-services/.build/debug/bootstrapd
-VK=$B/otorongo-windowserver/.build/debug/oto-vkeyboard
-VP=$B/otorongo-windowserver/.build/debug/oto-vpointer
-TE=$B/otorongo-apps/.build/debug/TextEdit
+LW=$(oto_product otorongo-shell loginwindow)
+WS=$(oto_product otorongo-windowserver WindowServer)
+BS=$(oto_product otorongo-services bootstrapd)
+VK=$(oto_product otorongo-windowserver oto-vkeyboard)
+VP=$(oto_product otorongo-windowserver oto-vpointer)
+TE=$(oto_product otorongo-apps TextEdit)
 printf 'an existing file\n' >"$H/existing.txt"
 env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R \
     "$LW" --autologin --headless --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" >"$R/lw.log" 2>&1 &

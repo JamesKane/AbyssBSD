@@ -11,15 +11,16 @@
 #   tools/smoke/terminal-session.sh [tree]     (build first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+. "$WT/tools/smoke/lib-products.sh"
 R=${OTO_SMOKE_DIR:-/var/tmp/oto-term-$$}; H=$R/home
 rm -rf "$R"; mkdir -p "$H"; chmod 700 "$R"
 B=$WT/Packages
-LW=$B/otorongo-shell/.build/debug/loginwindow
-WS=$B/otorongo-windowserver/.build/debug/WindowServer
-BS=$B/otorongo-services/.build/debug/bootstrapd
-VK=$B/otorongo-windowserver/.build/debug/oto-vkeyboard
-VP=$B/otorongo-windowserver/.build/debug/oto-vpointer
-TERMINAL=$B/otorongo-apps/.build/debug/Terminal
+LW=$(oto_product otorongo-shell loginwindow)
+WS=$(oto_product otorongo-windowserver WindowServer)
+BS=$(oto_product otorongo-services bootstrapd)
+VK=$(oto_product otorongo-windowserver oto-vkeyboard)
+VP=$(oto_product otorongo-windowserver oto-vpointer)
+TERMINAL=$(oto_product otorongo-apps Terminal)
 env XDG_RUNTIME_DIR=$R HOME=$H "$LW" --autologin --headless --windowserver "$WS" --bootstrapd "$BS" >"$R/lw.log" 2>&1 &
 lw=$!
 i=0; while [ $i -lt 50 ] && ! [ -S "$R/otorongo/wayland-0" ]; do sleep 0.2; i=$((i + 1)); done

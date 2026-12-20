@@ -14,19 +14,15 @@ if [ -n "${OTO_SMOKE_DIR:-}" ]; then R=$OTO_SMOKE_DIR
 else mkdir -p "/run/user/$(id -u)/oto" 2>/dev/null && R=/run/user/$(id -u)/oto/sp-$$ || R=/var/tmp/oto-sp-$$; fi
 H=$R/home
 rm -rf "$R"; mkdir -p "$H" "$R/agents"; chmod 700 "$R"
-B=$WT/Packages
-SHB=${OTO_SHELL_BUILD:-$B/otorongo-shell/.build/debug}
-WSB=${OTO_WS_BUILD:-$B/otorongo-windowserver/.build/debug}
-SVB=${OTO_SVC_BUILD:-$B/otorongo-services/.build/debug}
-APB=${OTO_APPS_BUILD:-$B/otorongo-apps/.build/debug}
-LW=$SHB/loginwindow
-WS=$WSB/WindowServer
-BS=$SVB/bootstrapd
-VP=$WSB/oto-vpointer
-VK=$WSB/oto-vkeyboard
-SP=$APB/SystemPreferences
-BAR=$SHB/SystemUIServer
-LSD=$SVB/lsd
+. "$WT/tools/smoke/lib-products.sh"
+LW=$(oto_product otorongo-shell loginwindow)
+WS=$(oto_product otorongo-windowserver WindowServer)
+BS=$(oto_product otorongo-services bootstrapd)
+VP=$(oto_product otorongo-windowserver oto-vpointer)
+VK=$(oto_product otorongo-windowserver oto-vkeyboard)
+SP=$(oto_product otorongo-apps SystemPreferences)
+BAR=$(oto_product otorongo-shell SystemUIServer)
+LSD=$(oto_product otorongo-services lsd)
 env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R \
     "$LW" --autologin --headless --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" >"$R/lw.log" 2>&1 &
 lw=$!
@@ -65,7 +61,9 @@ echo "--- the system menu: System Preferences…"
 # A session of its own: the real menu bar (SystemUIServer) and lsd, with SystemPreferences only as a bundle in
 # $R/Applications, so that the menu item is the one thing that can start it.
 R2=$R/menu; H2=$R2/home; mkdir -p "$H2" "$R2/agents" "$R2/Applications"; chmod 700 "$R2"
-"$WT/tools/make-systempreferences-app.sh" "$APB" "$R2/Applications" >/dev/null || { echo "no bundle"; ok=0; }
+oto_app SystemPreferences "$R2/Applications" make-systempreferences-app.sh otorongo-apps >/dev/null || { echo "no bundle"; ok=0; }
+# Installed: the install's bundle, linked in, so that lsd indexes this one only and the process is named by this path.
+if [ -n "${OTO_PREFIX:-}" ]; then ln -s "$OTO_PREFIX/Applications/SystemPreferences.app" "$R2/Applications/SystemPreferences.app"; fi
 cat >"$R2/agents/org.otorongo.lsd.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -80,7 +78,7 @@ env -i HOME=$H2 PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R2 OTO_MENUBA
 lw=$!
 i=0; while [ $i -lt 50 ] && ! grep -q '^menubar: ready' "$R2/lw.log" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
 if grep -q '^menubar: ready' "$R2/lw.log"; then
-    started() { pgrep -f "$R2/Applications/SystemPreferences.app" >/dev/null 2>&1; }
+    started() { pgrep -u "$(id -u)" -f "$(oto_apps_dir "$R2/Applications")/SystemPreferences.app" >/dev/null 2>&1; }
     started && { echo "System Preferences was running before the menu was used"; ok=0; }
     mkfifo "$R2/keys"
     env XDG_RUNTIME_DIR=$R2 WAYLAND_DISPLAY=$R2/otorongo/wayland-0 "$VK" <"$R2/keys" >"$R2/vk.out" 2>&1 &
@@ -96,7 +94,7 @@ if grep -q '^menubar: ready' "$R2/lw.log"; then
     started || { echo "lsd did not start System Preferences from the menu"; ok=0; }
     wait "$POINTER" 2>/dev/null
     exec 4>&-
-    pkill -f "$R2/Applications/SystemPreferences.app" 2>/dev/null
+    pkill -u "$(id -u)" -f "$(oto_apps_dir "$R2/Applications")/SystemPreferences.app" 2>/dev/null
 else
     echo "the menu bar did not start"; tail -8 "$R2/lw.log"; ok=0
 fi

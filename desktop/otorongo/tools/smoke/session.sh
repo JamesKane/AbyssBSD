@@ -18,26 +18,30 @@
 #   tools/smoke/session.sh [tree]      (default: this checkout; build first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+. "$WT/tools/smoke/lib-products.sh"
 # A short directory: Unix socket paths are limited to about 108 bytes.
 # /var/tmp, not /tmp: that is memory on the Linux development box.
 R=${OTO_SMOKE_DIR:-/var/tmp/oto-ss-$$}; H=$R/home
 rm -rf "$R"; mkdir -p "$H/.config"; chmod 700 "$R"
-LW=$WT/Packages/otorongo-shell/.build/debug/loginwindow
-WS=$WT/Packages/otorongo-windowserver/.build/debug/WindowServer
-BS=$WT/Packages/otorongo-services/.build/debug/bootstrapd
-OM=$WT/Packages/otorongo-services/.build/debug/otomenu
-APP=$WT/Packages/otorongo-samples/.build/debug/CurrencyConverter
-VK=$WT/Packages/otorongo-windowserver/.build/debug/oto-vkeyboard
-VP=$WT/Packages/otorongo-windowserver/.build/debug/oto-vpointer
-PROBE=$WT/Packages/otorongo-windowserver/.build/debug/oto-shellprobe
-BAR=$WT/Packages/otorongo-shell/.build/debug/SystemUIServer
-DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
-LSD=$WT/Packages/otorongo-services/.build/debug/lsd
-BRIDGE=$WT/Packages/otorongo-services/.build/debug/dbus-bridge
-OPEN=$WT/Packages/otorongo-services/.build/debug/open
-BANNER=$WT/Packages/otorongo-shell/.build/debug/NotificationBanner
+LW=$(oto_product otorongo-shell loginwindow)
+WS=$(oto_product otorongo-windowserver WindowServer)
+BS=$(oto_product otorongo-services bootstrapd)
+OM=$(oto_product otorongo-services otomenu)
+APP=$(oto_product otorongo-samples CurrencyConverter)
+VK=$(oto_product otorongo-windowserver oto-vkeyboard)
+VP=$(oto_product otorongo-windowserver oto-vpointer)
+PROBE=$(oto_product otorongo-windowserver oto-shellprobe)
+BAR=$(oto_product otorongo-shell SystemUIServer)
+DOCK=$(oto_product otorongo-shell Dock)
+LSD=$(oto_product otorongo-services lsd)
+BRIDGE=$(oto_product otorongo-services dbus-bridge)
+OPEN=$(oto_product otorongo-services open)
+BANNER=$(oto_product otorongo-shell NotificationBanner)
 # The Finder, in a bundle as installed, and something on its desktop.
-FINDER=$("$WT/tools/make-finder-app.sh" "$WT/Packages/otorongo-shell/.build/debug" "$R/Applications") || exit 1
+FINDER=$(oto_app Finder "$R/Applications" make-finder-app.sh otorongo-shell) || exit 1
+# lsd indexes only the Finder: with an install's other applications in sight (TextEdit takes plain text), a document opened
+# from the desktop would not reach the smoke's reader, and the keys meant for the Finder would go to TextEdit.
+if [ -n "${OTO_PREFIX:-}" ]; then mkdir -p "$R/Applications"; ln -s "$OTO_PREFIX/Applications/Finder.app" "$R/Applications/Finder.app"; fi
 mkdir -p "$H/Desktop/Projects/Inner"
 # A document, and what opens plain text: a program that notes what it is
 # given. (Found before any port's in the system's folders.)
@@ -50,8 +54,8 @@ chmod 755 "$R/reader.sh"
 mkdir -p "$H/.local/share/applications"
 printf '[Desktop Entry]\nType=Application\nName=Smoke Reader\nNoDisplay=false\nExec=%s %%f\nMimeType=text/plain;\n' \
     "$R/reader.sh" >"$H/.local/share/applications/org.otorongo.smoke-reader.desktop"
-PBS=$WT/Packages/otorongo-services/.build/debug/pbs
-NOTIFYD=$WT/Packages/otorongo-services/.build/debug/notifyd
+PBS=$(oto_product otorongo-services pbs)
+NOTIFYD=$(oto_product otorongo-services notifyd)
 # The converter again, as a port would have it.
 mkdir -p "$H/.local/share/applications"
 printf '[Desktop Entry]\nType=Application\nName=Smoke Converter\nExec=%s\n' "$APP" \

@@ -8,13 +8,14 @@
 #   tools/smoke/lock.sh [tree]   (build the shell, windowserver and services first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+. "$WT/tools/smoke/lib-products.sh"
 R=${OTO_SMOKE_DIR:-/var/tmp/oto-lock-$$}; H=$R/home
 rm -rf "$R"; mkdir -p "$H"; chmod 700 "$R"
 B=$WT/Packages
-LW=$B/otorongo-shell/.build/debug/loginwindow
-LK=$B/otorongo-shell/.build/debug/oto-lock
-WS=$B/otorongo-windowserver/.build/debug/WindowServer
-VK=$B/otorongo-windowserver/.build/debug/oto-vkeyboard
+LW=$(oto_product otorongo-shell loginwindow)
+LK=$(oto_product otorongo-shell oto-lock)
+WS=$(oto_product otorongo-windowserver WindowServer)
+VK=$(oto_product otorongo-windowserver oto-vkeyboard)
 # The privileged connection is handed to a process loginwindow starts (WAYLAND_SOCKET), so the lock runs as a
 # shell component, through a wrapper that gives it the fake authenticator and a trace on a file.
 cat >"$R/lock-wrapper.sh" <<WRAP

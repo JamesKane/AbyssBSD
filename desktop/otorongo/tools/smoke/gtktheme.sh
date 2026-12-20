@@ -21,9 +21,14 @@ command -v cc >/dev/null 2>&1 || { echo "gtktheme: skipped (no cc)"; exit 0; }
 . "$WT/tools/smoke/lib-realsession.sh"
 cc -O0 "$WT/tools/smoke/gtktheme.c" -ldl -o "$R/gtktheme" || fail "could not build the test program"
 # The theme, into a private prefix, then the user's settings as install.sh says to.
-PREFIX=$R/prefix
-SCRATCH=${SCRATCH:-$TMPDIR/scratch-foreign} "$WT/tools/foreign/install.sh" "$PREFIX" >"$R/install.out" 2>&1 ||
-    { cat "$R/install.out"; fail "install.sh failed"; }
+# (Installed, OTO_PREFIX: the theme is the otorongo-foreign package's, in the system's own prefix.)
+if [ -n "${OTO_PREFIX:-}" ]; then
+    PREFIX=$OTO_PREFIX
+else
+    PREFIX=$R/prefix
+    SCRATCH=${SCRATCH:-$TMPDIR/scratch-foreign} "$WT/tools/foreign/install.sh" "$PREFIX" >"$R/install.out" 2>&1 ||
+        { cat "$R/install.out"; fail "install.sh failed"; }
+fi
 [ -f "$PREFIX/share/themes/Otorongo-Aqua/gtk-3.0/gtk.css" ] || fail "install.sh left no GTK 3 theme"
 mkdir -p "$R/cfg-themed/gtk-3.0" "$R/cfg-plain/gtk-3.0"
 cp "$PREFIX/share/otorongo/foreign/settings.ini" "$R/cfg-themed/gtk-3.0/settings.ini"
@@ -47,7 +52,7 @@ run_case() {
     env XDG_RUNTIME_DIR="$R" WAYLAND_DISPLAY="$R/otorongo/wayland-0" GDK_BACKEND=wayland HOME="$H" \
         XDG_CONFIG_HOME="$cfg" XDG_DATA_HOME="$PREFIX/share" XDG_DATA_DIRS="$PREFIX/share" GSETTINGS_BACKEND=memory \
         XCURSOR_PATH="$PREFIX/share/icons" NO_AT_BRIDGE=1 "$@" \
-        timeout 30 "$R/gtktheme" 20 ${POPARG:-} >"$R/$name.out" 2>"$R/$name.err" &
+        timeout $(oto_scale 30) "$R/gtktheme" 20 ${POPARG:-} >"$R/$name.out" 2>"$R/$name.err" &
     gtk=$!
     wait_log 'trace [0-9]+ mapped [0-9]+ .*title=GTK Smoke' 15 "$from" || { cat "$R/$name.out" "$R/$name.err" | head; kill $gtk 2>/dev/null; fail "$name: the GTK window never mapped"; }
     if [ -n "${POPARG:-}" ]; then   # a menu or a popover opens a second after the window

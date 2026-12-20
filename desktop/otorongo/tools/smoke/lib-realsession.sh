@@ -7,13 +7,16 @@
 # Build directories can be named with OTO_WS_BUILD, OTO_SHELL_BUILD and OTO_SVC_BUILD (the debug
 # directories of otorongo-windowserver, otorongo-shell and otorongo-services).
 set -u
-WSB=${OTO_WS_BUILD:-$WT/Packages/otorongo-windowserver/.build/debug}
-SHB=${OTO_SHELL_BUILD:-$WT/Packages/otorongo-shell/.build/debug}
-SVB=${OTO_SVC_BUILD:-$WT/Packages/otorongo-services/.build/debug}
-LW=$SHB/loginwindow; WS=$WSB/WindowServer; BS=$SVB/bootstrapd; LSD=$SVB/lsd; OPEN=$SVB/open
-VK=$WSB/oto-vkeyboard; VP=$WSB/oto-vpointer; DOCK=${OTO_DOCK:-$SHB/Dock}
+. "$WT/tools/smoke/lib-products.sh"
+# SHB, WSB and SVB are the build directories of the shell, the windowserver and the services (empty when installed).
+SHB=$(oto_bundle_dir otorongo-shell); WSB=$(oto_bundle_dir otorongo-windowserver); SVB=$(oto_bundle_dir otorongo-services)
+LW=$(oto_product otorongo-shell loginwindow); WS=$(oto_product otorongo-windowserver WindowServer)
+BS=$(oto_product otorongo-services bootstrapd); LSD=$(oto_product otorongo-services lsd); OPEN=$(oto_product otorongo-services open)
+VK=$(oto_product otorongo-windowserver oto-vkeyboard); VP=$(oto_product otorongo-windowserver oto-vpointer)
+DOCK=${OTO_DOCK:-$(oto_product otorongo-shell Dock)}
+FINDER_EXE=$(oto_product otorongo-shell Finder)
 SCREEN_W=1024; SCREEN_H=768
-for f in "$LW" "$WS" "$BS" "$LSD" "$OPEN" "$VK" "$VP" "$SHB/Finder"; do
+for f in "$LW" "$WS" "$BS" "$LSD" "$OPEN" "$VK" "$VP" "$FINDER_EXE"; do
     [ -x "$f" ] || { echo "$SMOKE: not built: $f"; exit 1; }
 done
 # A short socket directory (about 100 bytes at most), on disk, not in /tmp (memory on the development box).
@@ -39,7 +42,8 @@ finish_ok() { stop_session; echo "$SMOKE: ok"; [ -n "${OTO_SMOKE_KEEP:-}" ] || r
 
 # start_session: lsd by agent plist, the Finder from a bundle, the Dock if OTO_SMOKE_DOCK=1; waits for the Finder.
 start_session() {
-    FINDER=$("$WT/tools/make-finder-app.sh" "$SHB" "$R/Applications") || { echo "$SMOKE: no Finder bundle"; exit 1; }
+    FINDER=$(oto_app Finder "$R/Applications" make-finder-app.sh otorongo-shell) || { echo "$SMOKE: no Finder bundle"; exit 1; }
+    APPDIRS=${OTO_SMOKE_APPDIRS:-$(oto_apps_dir "$R/Applications")}
     cat >"$R/agents/org.otorongo.lsd.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -51,7 +55,7 @@ PL
     [ "${OTO_SMOKE_DOCK:-0}" = 1 ] && dock_arg="--shell-service com.otorongo.Dock=$DOCK"
     # shellcheck disable=SC2086
     env -i HOME="$H" PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$R" TMPDIR="$TMPDIR" OTO_WS_TRACE=1 \
-        OTO_FINDER_TRACE=1 OTO_DOCK_TRACE=1 OTO_APPLICATION_DIRS="$R/Applications" ${OTO_SMOKE_ENV:-} \
+        OTO_FINDER_TRACE=1 OTO_DOCK_TRACE=1 OTO_APPLICATION_DIRS="$APPDIRS" ${OTO_SMOKE_ENV:-} \
         "$LW" --autologin --headless --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" \
         --shell-service "com.otorongo.Finder=$FINDER" $dock_arg >"$LOG" 2>&1 &
     lw=$!

@@ -9,8 +9,8 @@
 #   tools/smoke/xwayland.sh [tree]   (build otorongo-windowserver first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
-B=${OTO_WS_BUILD:-$WT/Packages/otorongo-windowserver/.build/debug}
-WS=$B/WindowServer; VP=$B/oto-vpointer
+. "$WT/tools/smoke/lib-products.sh"
+WS=$(oto_product otorongo-windowserver WindowServer); VP=$(oto_product otorongo-windowserver oto-vpointer)
 command -v Xwayland >/dev/null 2>&1 && command -v xmessage >/dev/null 2>&1 || { echo "xwayland: skipped (no Xwayland or xmessage)"; exit 0; }
 R=${OTO_SMOKE_DIR:-/var/tmp/oto-xw-$$}   # a short path: socket paths hold about 100 bytes
 mkdir -p "$R" && chmod 700 "$R"
@@ -22,13 +22,13 @@ socks() { ls /tmp/.X11-unix 2>/dev/null | tr '\n' ' '; }
 
 run() { # name, extra env, the x of the traffic light to click (0: none)
     name=$1; envs=$2; click=$3
-    env XDG_RUNTIME_DIR=$R $envs "$WS" headless --socket "$R/$name.w" --frames 380 --x-display-file "$R/$name.x" \
+    env XDG_RUNTIME_DIR=$R $envs "$WS" headless --socket "$R/$name.w" --frames $(oto_scale 380) --x-display-file "$R/$name.x" \
         --capture "$R/$name.ppm" >"$R/$name.out" 2>"$R/$name.err" &
     echo $! >"$R/$name.pid"
     sleep 1.5
     if [ -s "$R/$name.x" ]; then
         D=$(cat "$R/$name.x"); echo "$D" >"$R/$name.seen"
-        env DISPLAY="$D" timeout 12 xmessage -geometry 200x80+300+200 "hello from X" >"$R/$name.xm" 2>&1 &
+        env DISPLAY="$D" timeout $(oto_scale 12) xmessage -geometry 200x80+300+200 "hello from X" >"$R/$name.xm" 2>&1 &
         echo $! >"$R/$name.xpid"
     fi
     if [ "$click" != 0 ]; then

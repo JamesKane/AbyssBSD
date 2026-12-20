@@ -15,7 +15,10 @@
 set -u
 CONFIG=${1:-debug}
 WT=$(cd "$(dirname "$0")/../.." && pwd)
-R=${OTO_SMOKE_DIR:-/run/user/$(id -u)/oto/staged}; H=$R/home
+# A short directory (socket paths hold about 100 bytes), on disk: /run/user where there is one (Linux), else /var/tmp (FreeBSD).
+if [ -n "${OTO_SMOKE_DIR:-}" ]; then R=$OTO_SMOKE_DIR
+else mkdir -p "/run/user/$(id -u)/oto" 2>/dev/null && R=/run/user/$(id -u)/oto/staged || R=/var/tmp/oto-staged-$$; fi
+H=$R/home
 rm -rf "$R"; mkdir -p "$H/.config" "$H/Desktop" "$R/agents"; chmod 700 "$R"
 export TMPDIR=${TMPDIR:-/var/tmp}
 if [ -n "${OTO_STAGED_PREFIX:-}" ]; then

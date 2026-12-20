@@ -20,10 +20,16 @@
 SMOKE=samples
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
 . "$WT/tools/smoke/lib-realsession.sh"
-SB=${OTO_SAMPLES_BUILD:-$WT/Packages/otorongo-samples/.build/debug}
-BUNDLE=${OTO_BUNDLE:-$WT/Packages/otorongo-devtools/.build/debug/otorongo-bundle}
-SSMOKE=${OTO_SERVICESSMOKE:-$WT/Packages/otorongo-apps/.build/debug/oto-servicessmoke}
-OM=$SVB/otomenu
+if [ -n "${OTO_PREFIX:-}" ]; then   # installed: the samples are among the smoke helpers (install-helpers.sh)
+    SB=${OTO_SAMPLES_BUILD:-${OTO_SMOKE_TOOLS:-$OTO_PREFIX/libexec/otorongo-smoke}}
+else
+    SB=${OTO_SAMPLES_BUILD:-$WT/Packages/otorongo-samples/.build/debug}
+fi
+BUNDLE=${OTO_BUNDLE:-$(oto_product otorongo-devtools otorongo-bundle)}
+SSMOKE=${OTO_SERVICESSMOKE:-$(oto_product otorongo-apps oto-servicessmoke)}
+OM=$(oto_product otorongo-services otomenu)
+# lsd indexes the bundles made here (installed: they are not in PREFIX/Applications).
+OTO_SMOKE_APPDIRS=$R/Applications
 for f in "$SB/Tally" "$SB/Scribble" "$SB/TextTools" "$BUNDLE" "$SSMOKE" "$OM"; do
     [ -x "$f" ] || { echo "$SMOKE: not built: $f"; exit 1; }
 done
@@ -56,9 +62,15 @@ trace_has() {
 }
 # win_rect TITLE: sets WX WY WW WH from the WindowServer's trace of the window mapped with that title (its frame,
 # title bar included); the window's content is the lower WH-23 tall part.
+# It waits up to OTO_SMOKE_WINDOW_WAIT seconds (default 10) for the window: an emulated CPU maps it later than a native one.
 win_rect() {
-    set -- $(sed -n "s/.*mapped [0-9]* app=[0-9]* rect \([0-9]*\) \([0-9]*\) \([0-9]*\) \([0-9]*\) title=$1.*/\1 \2 \3 \4/p" "$LOG" | tail -1)
-    [ -n "${1:-}" ] || return 1
+    t=$1; w=0
+    while :; do
+        set -- $(sed -n "s/.*mapped [0-9]* app=[0-9]* rect \([0-9]*\) \([0-9]*\) \([0-9]*\) \([0-9]*\) title=$t.*/\1 \2 \3 \4/p" "$LOG" | tail -1)
+        [ -n "${1:-}" ] && break
+        [ $w -lt $((${OTO_SMOKE_WINDOW_WAIT:-10} * 10)) ] || return 1
+        sleep 0.1; w=$((w + 1))
+    done
     WX=$1; WY=$2; WW=$3; WH=$4
 }
 app_running() { XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$1"; }

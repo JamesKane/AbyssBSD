@@ -15,6 +15,9 @@
 #        with the port's source tree (and so every .build) moved aside
 #   -u   `git pull` the ports tree first (otherwise it is cloned once, shallow, and left alone)
 #   -k   keep the work directories of a port that built (default: `make clean` after a success)
+#   -d   (root) install the build, library and run dependencies that are absent, from the pkg repository, before each port
+#   -i   (root, with -p) `pkg add` each package after it is made, so that the next port's `pkg create` finds its dependency
+#        registered (poudriere does this by building in dependency order)
 #
 # Environment ([default]):
 #   OTO_PORTSDIR [~/ports]        the FreeBSD ports tree (shallow clone of https://git.freebsd.org/ports.git)
@@ -31,15 +34,15 @@ set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 PORTSDIR=${OTO_PORTSDIR:-$HOME/ports}
 WORK=${OTO_PORTS_WORK:-$HOME/oto-ports}
-PACKAGE=0 SMOKE=0 UPDATE=0 KEEP=0
-while getopts pskuh o; do
+PACKAGE=0 SMOKE=0 UPDATE=0 KEEP=0 DEPS=0 ADD=0
+while getopts pskudih o; do
     case $o in
-        p) PACKAGE=1;; s) SMOKE=1;; u) UPDATE=1;; k) KEEP=1;;
-        *) sed -n '4,29p' "$0"; exit 2;;
+        p) PACKAGE=1;; s) SMOKE=1;; u) UPDATE=1;; k) KEEP=1;; d) DEPS=1;; i) ADD=1;;
+        *) sed -n '4,35p' "$0"; exit 2;;
     esac
 done
 shift $((OPTIND - 1))
-[ $# -gt 0 ] || set -- x11/otorongo-foreign devel/otorongo-devel x11/otorongo
+[ $# -gt 0 ] || set -- lang/swift-runtime x11/otorongo-foreign x11/otorongo devel/otorongo-devel
 
 # pkg lives in /usr/local/sbin, outside a non-login shell's PATH; make(1) needs it for dependency and plist checks.
 PATH=/usr/local/swift6/usr/local/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
@@ -94,6 +97,22 @@ for port in "$@"; do
     for o in $need; do
         pkg info -qO "$o" 2>/dev/null || absent="$absent $o"
     done
+    if [ $DEPS = 1 ]; then
+        # Run-time dependencies too (the package's own list must name installed packages); the overlay's ports are not in
+        # the repository: they are installed from their own packages (-i), in the order of the port list.
+        # (-DNO_DEPENDS would empty this list: it is asked for without it.)
+        rundeps=$(make -C "$OVERLAY/$port" PORTSDIR="$PORTSDIR" OVERLAYS="$OVERLAY" BATCH=yes DEV_WARNING_WAIT=0 \
+            run-depends-list 2>/dev/null | sed "s|^$PORTSDIR/||; s|^$OVERLAY/||" | sort -u)
+        need="$need $rundeps"
+        for o in $need; do
+            [ -d "$OVERLAY/$o" ] && continue
+            pkg info -qO "$o" 2>/dev/null || pkg install -y "$o" || say "could not install $o"
+        done
+        absent=
+        for o in $need; do
+            [ -d "$OVERLAY/$o" ] || pkg info -qO "$o" 2>/dev/null || absent="$absent $o"
+        done
+    fi
     if [ -n "$absent" ]; then
         say "build/library dependencies not installed (a real build installs them as root):$absent"
     else
@@ -106,6 +125,10 @@ for port in "$@"; do
     pmake "$port" stage-qa || { say "FAILED: $port: stage-qa"; status=1; }
     if [ $PACKAGE = 1 ]; then
         pmake "$port" package || { say "FAILED: $port: package"; status=1; }
+        if [ $ADD = 1 ]; then
+            pkgfile=$(ls -t "$WORK"/packages/All/"$(pmake "$port" -V PKGNAME)".pkg 2>/dev/null | head -1)
+            [ -n "$pkgfile" ] && pkg add -f "$pkgfile" || { say "FAILED: $port: pkg add"; status=1; }
+        fi
     fi
     if [ $SMOKE = 1 ] && [ "$port" = x11/otorongo ]; then
         prefix=$(pmake "$port" -V WRKDIR)/stage$(pmake "$port" -V PREFIX)

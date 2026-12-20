@@ -12,15 +12,16 @@
 #   tools/smoke/gtkchooser.sh [tree]     (build first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+. "$WT/tools/smoke/lib-products.sh"
 R=${OTO_SMOKE_DIR:-/var/tmp/oto-gc-$$}; H=$R/home
 rm -rf "$R"; mkdir -p "$H/.config"; chmod 700 "$R"
 B=$WT/Packages
-LW=$B/otorongo-shell/.build/debug/loginwindow
-WS=$B/otorongo-windowserver/.build/debug/WindowServer
-BS=$B/otorongo-services/.build/debug/bootstrapd
-BRIDGE=$B/otorongo-services/.build/debug/dbus-bridge
-CHOOSER=$B/otorongo-shell/.build/debug/oto-filechooser
-VK=$B/otorongo-windowserver/.build/debug/oto-vkeyboard
+LW=$(oto_product otorongo-shell loginwindow)
+WS=$(oto_product otorongo-windowserver WindowServer)
+BS=$(oto_product otorongo-services bootstrapd)
+BRIDGE=$(oto_product otorongo-services dbus-bridge)
+CHOOSER=$(oto_product otorongo-shell oto-filechooser)
+VK=$(oto_product otorongo-windowserver oto-vkeyboard)
 cc -O0 "$WT/tools/smoke/gtkchooser.c" -ldl -o "$R/gtkchooser" || exit 1
 cat >"$R/fake-chooser" <<'SH'
 #!/bin/sh
@@ -44,7 +45,7 @@ mkfifo "$R/keys"
 env XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 "$VK" <"$R/keys" >"$R/vk.out" 2>&1 &
 exec 3>"$R/keys"
 env XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 GDK_BACKEND=wayland GTK_USE_PORTAL=1 \
-    DBUS_SESSION_BUS_ADDRESS=unix:path=$R/otorongo/bus timeout 30 "$R/gtkchooser" >"$R/gtk.out" 2>&1 &
+    DBUS_SESSION_BUS_ADDRESS=unix:path=$R/otorongo/bus timeout $(oto_scale 30) "$R/gtkchooser" >"$R/gtk.out" 2>&1 &
 gtk=$!
 if [ "${OTO_SMOKE_STANDIN:-0}" != 1 ]; then
     # The panel maps a moment after GTK asks; its Go to: field has the keys. The path goes in
@@ -53,7 +54,7 @@ if [ "${OTO_SMOKE_STANDIN:-0}" != 1 ]; then
     ps ax | grep -E "[o]to-filechooser" >"$R/ps.out"
     # A click on the panel's title bar (it opens in the middle of 1024 x 768) gives it the keyboard.
     { printf 'm 512 205\np\nr\n'; sleep 0.5; } |
-        env XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 "$B/otorongo-windowserver/.build/debug/oto-vpointer" 1024 768 >/dev/null 2>&1
+        env XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 "$(oto_product otorongo-windowserver oto-vpointer)" 1024 768 >/dev/null 2>&1
     { sleep 1; echo "t /etc/passwd"; sleep 1.5; echo "k 28"; sleep 3; } >&3
 fi
 wait $gtk

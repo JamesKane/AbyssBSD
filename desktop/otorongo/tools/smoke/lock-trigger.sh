@@ -14,18 +14,22 @@
 #   tools/smoke/lock-trigger.sh [tree]   (build the shell and the windowserver first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+. "$WT/tools/smoke/lib-products.sh"
 # A short directory: Unix socket paths are limited to about 108 bytes. Not /tmp: that is memory here.
-R=${OTO_SMOKE_DIR:-/run/user/$(id -u)/oto/lt-$$}; H=$R/home
+# A short directory, on disk: /run/user where there is one (Linux), else /var/tmp (FreeBSD).
+if [ -n "${OTO_SMOKE_DIR:-}" ]; then R=$OTO_SMOKE_DIR
+else mkdir -p "/run/user/$(id -u)/oto" 2>/dev/null && R=/run/user/$(id -u)/oto/lt-$$ || R=/var/tmp/oto-lt-$$; fi
+H=$R/home
 [ -n "${OTO_SMOKE_DIR:-}" ] || mkdir -p "$(dirname "$R")"
 rm -rf "$R"; mkdir -p "$H/.config"; chmod 700 "$R"
 B=$WT/Packages
-LW=$B/otorongo-shell/.build/debug/loginwindow
-LK=$B/otorongo-shell/.build/debug/oto-lock
-BAR=$B/otorongo-shell/.build/debug/SystemUIServer
-WS=$B/otorongo-windowserver/.build/debug/WindowServer
-VK=$B/otorongo-windowserver/.build/debug/oto-vkeyboard
-VP=$B/otorongo-windowserver/.build/debug/oto-vpointer
-BS=$B/otorongo-services/.build/debug/bootstrapd
+LW=$(oto_product otorongo-shell loginwindow)
+LK=$(oto_product otorongo-shell oto-lock)
+BAR=$(oto_product otorongo-shell SystemUIServer)
+WS=$(oto_product otorongo-windowserver WindowServer)
+VK=$(oto_product otorongo-windowserver oto-vkeyboard)
+VP=$(oto_product otorongo-windowserver oto-vpointer)
+BS=$(oto_product otorongo-services bootstrapd)
 cat >"$R/lock-wrapper.sh" <<WRAP
 #!/bin/sh
 exec env OTO_LOCK_TRACE=1 "$LK" --fake-auth open-sesame >>"$R/lock.out" 2>>"$R/lock.err"

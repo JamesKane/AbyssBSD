@@ -9,6 +9,9 @@
 #   tools/smoke/terminal.sh [tree]
 set -eu
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
-cd "$WT/Packages/otorongo-apps"
-swift build --product oto-terminalsmoke >/dev/null
-exec "$(swift build --show-bin-path)/oto-terminalsmoke"
+. "$WT/tools/smoke/lib-products.sh"
+if [ -z "${OTO_PREFIX:-}" ] && [ -z "${OTO_APPS_BUILD:-}" ]; then
+    cd "$WT/Packages/otorongo-apps"
+    swift build --product oto-terminalsmoke >/dev/null
+fi
+exec "$(oto_product otorongo-apps oto-terminalsmoke)"

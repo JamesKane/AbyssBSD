@@ -10,14 +10,13 @@
 #   tools/smoke/xwayland-qt.sh [tree]   (build otorongo-windowserver and otorongo-services first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
-WSB=${OTO_WS_BUILD:-$WT/Packages/otorongo-windowserver/.build/debug}
-SVB=${OTO_SVC_BUILD:-$WT/Packages/otorongo-services/.build/debug}
-WS=$WSB/WindowServer; BR=$SVB/dbus-bridge; OM=$SVB/otomenu
+. "$WT/tools/smoke/lib-products.sh"
+WS=$(oto_product otorongo-windowserver WindowServer); BR=$(oto_product otorongo-services dbus-bridge); OM=$(oto_product otorongo-services otomenu)
 command -v Xwayland >/dev/null 2>&1 && command -v kcalc >/dev/null 2>&1 || { echo "xwayland-qt: skipped (no Xwayland or kcalc)"; exit 0; }
 R=${OTO_SMOKE_DIR:-/var/tmp/oto-xq-$$}   # short: socket paths hold about 100 bytes
 mkdir -p "$R/otorongo" "$R/home" "$R/cfg" && chmod 700 "$R"
 ok=1
-env XDG_RUNTIME_DIR=$R OTO_XWAYLAND=1 "$WS" headless --socket "$R/otorongo/wayland-0" --frames 1500 \
+env XDG_RUNTIME_DIR=$R OTO_XWAYLAND=1 "$WS" headless --socket "$R/otorongo/wayland-0" --frames $(oto_scale 1500) \
     --x-display-file "$R/otorongo/x-display" >"$R/ws.out" 2>"$R/ws.err" &
 ws=$!
 env XDG_RUNTIME_DIR=$R "$BR" >"$R/br.out" 2>"$R/br.err" &
@@ -26,7 +25,7 @@ i=0; while [ $i -lt 50 ] && ! [ -s "$R/otorongo/x-display" ]; do sleep 0.1; i=$(
 D=$(cat "$R/otorongo/x-display" 2>/dev/null)
 [ -n "$D" ] || { echo "no X display"; ok=0; }
 env XDG_RUNTIME_DIR=$R DISPLAY="$D" QT_QPA_PLATFORM=xcb HOME="$R/home" XDG_CONFIG_HOME="$R/cfg" \
-    DBUS_SESSION_BUS_ADDRESS=unix:path=$R/otorongo/bus timeout 40 kcalc >"$R/kcalc.out" 2>&1 &
+    DBUS_SESSION_BUS_ADDRESS=unix:path=$R/otorongo/bus timeout $(oto_scale 40) kcalc >"$R/kcalc.out" 2>&1 &
 qt=$!
 name=""
 i=0; while [ $i -lt 100 ] && [ -z "$name" ] && kill -0 $qt 2>/dev/null; do

@@ -8,14 +8,15 @@
 #   tools/smoke/greeter.sh [tree]   (build the shell, windowserver and services first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+. "$WT/tools/smoke/lib-products.sh"
 R=${OTO_SMOKE_DIR:-/var/tmp/oto-greet-$$}; H=$R/home
 rm -rf "$R"; mkdir -p "$H"; chmod 700 "$R"
 B=$WT/Packages
-LW=$B/otorongo-shell/.build/debug/loginwindow
-GR=$B/otorongo-shell/.build/debug/oto-greeter
-WS=$B/otorongo-windowserver/.build/debug/WindowServer
-VK=$B/otorongo-windowserver/.build/debug/oto-vkeyboard
-VP=$B/otorongo-windowserver/.build/debug/oto-vpointer
+LW=$(oto_product otorongo-shell loginwindow)
+GR=$(oto_product otorongo-shell oto-greeter)
+WS=$(oto_product otorongo-windowserver WindowServer)
+VK=$(oto_product otorongo-windowserver oto-vkeyboard)
+VP=$(oto_product otorongo-windowserver oto-vpointer)
 me=$(id -un)
 E="XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0"
 mkfifo "$R/keys"

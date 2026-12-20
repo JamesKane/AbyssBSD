@@ -21,9 +21,8 @@ base=/run/user/$(id -u)/oto
 [ -d "/run/user/$(id -u)" ] && mkdir -p "$base" || base=/var/tmp
 R=${OTO_SMOKE_DIR:-$base/dh-$$}; H=$R/home
 rm -rf "$R"; mkdir -p "$H/.config"; chmod 700 "$R"
-bin() { # PACKAGE PRODUCT
-    if [ -n "${OTO_SCRATCH:-}" ]; then echo "$OTO_SCRATCH/$1-build/debug/$2"; else echo "$WT/Packages/$1/.build/debug/$2"; fi
-}
+. "$WT/tools/smoke/lib-products.sh"
+bin() { oto_product "$1" "$2"; }
 LW=$(bin otorongo-shell loginwindow)
 DOCK=$(bin otorongo-shell Dock)
 POST=$(bin otorongo-shell oto-dockpost)

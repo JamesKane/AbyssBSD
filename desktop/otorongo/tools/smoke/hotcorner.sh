@@ -14,14 +14,16 @@
 #                                      OTO_SHELL_BUILD and OTO_SERVICES_BUILD name private scratch directories)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
-R=${OTO_SMOKE_DIR:-/run/user/$(id -u)/oto/hc-$$}; H=$R/home
+# A short directory, on disk: /run/user where there is one (Linux), else /var/tmp (FreeBSD).
+if [ -n "${OTO_SMOKE_DIR:-}" ]; then R=$OTO_SMOKE_DIR
+else mkdir -p "/run/user/$(id -u)/oto" 2>/dev/null && R=/run/user/$(id -u)/oto/hc-$$ || R=/var/tmp/oto-hc-$$; fi
+H=$R/home
 [ -n "${OTO_SMOKE_DIR:-}" ] || mkdir -p "$(dirname "$R")"
 rm -rf "$R"; mkdir -p "$H/.config"; chmod 700 "$R"
-B=$WT/Packages
-SB=${OTO_SHELL_BUILD:-$B/otorongo-shell/.build/debug}
-WB=${OTO_WS_BUILD:-$B/otorongo-windowserver/.build/debug}
-VB=${OTO_SERVICES_BUILD:-$B/otorongo-services/.build/debug}
-LW=$SB/loginwindow; LK=$SB/oto-lock; WS=$WB/WindowServer; VP=$WB/oto-vpointer; BS=$VB/bootstrapd
+. "$WT/tools/smoke/lib-products.sh"
+LW=$(oto_product otorongo-shell loginwindow); LK=$(oto_product otorongo-shell oto-lock)
+WS=$(oto_product otorongo-windowserver WindowServer); VP=$(oto_product otorongo-windowserver oto-vpointer)
+BS=$(oto_product otorongo-services bootstrapd)
 cat >"$R/lock-wrapper.sh" <<WRAP
 #!/bin/sh
 exec env OTO_LOCK_TRACE=1 "$LK" --fake-auth open-sesame >>"$R/lock.out" 2>>"$R/lock.err"

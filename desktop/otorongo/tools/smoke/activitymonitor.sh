@@ -9,14 +9,15 @@
 #   tools/smoke/activitymonitor.sh [tree]   (build the apps, windowserver, shell, services first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+. "$WT/tools/smoke/lib-products.sh"
 R=${OTO_SMOKE_DIR:-/var/tmp/oto-am-$$}; H=$R/home
 rm -rf "$R"; mkdir -p "$H" "$R/agents"; chmod 700 "$R"
 B=$WT/Packages
-LW=$B/otorongo-shell/.build/debug/loginwindow
-WS=$B/otorongo-windowserver/.build/debug/WindowServer
-BS=$B/otorongo-services/.build/debug/bootstrapd
-AM=$B/otorongo-apps/.build/debug/ActivityMonitor
-PV=$B/otorongo-apps/.build/debug/Preview
+LW=$(oto_product otorongo-shell loginwindow)
+WS=$(oto_product otorongo-windowserver WindowServer)
+BS=$(oto_product otorongo-services bootstrapd)
+AM=$(oto_product otorongo-apps ActivityMonitor)
+PV=$(oto_product otorongo-apps Preview)
 # An 8 x 6 GIF (the one the decoder tests use).
 printf '%s' 'R0lGODlhCAAGAPUAAAAAACAAFAAoFCAoKEAAKGAAPEAoPABQKCBQPAB4PGAoUCB4UEBQUGBQZEB4ZGB4eIAAUKAAZIAoZKAoeMAAeIBQeACgUCCgZECgeADIZCDIeOAAjMAojOAooKBQjIB4jKB4oMBQoOBQtMB4tOB4yGCgjEDIjGDIoICgoKCgtIDItMCgyOCg3KDIyMDI3ODI8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACH5BAAAAAAALAAAAAAIAAYAAAYsQECAUIBEKBvBwKCQTDidA4LRqHhCosTC8fiARiTLBVNCpVasjMZ0UrVcryAAOw==' | base64 -d >"$R/p.gif" 2>/dev/null
 env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R \
