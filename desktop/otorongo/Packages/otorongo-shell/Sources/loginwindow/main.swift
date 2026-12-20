@@ -6,6 +6,8 @@
 // (oto-greeter, PHASE6 S3) and starts the session when it says that person
 // logged in.
 //
+//   loginwindow --vt-active              (print the active VT's number)
+//   loginwindow --activate-vt N          (root: switch to VT N, the rc script's step before a session; see VirtualTerminal.swift)
 //   loginwindow (--autologin | --greeter PATH [ARG ...] [--]) [--windowserver PATH] [--headless]
 //               [--bootstrapd PATH | --no-bootstrapd]
 //               [--shell PATH ...] [--service NAME=PATH ...]
@@ -65,6 +67,8 @@ func service(_ option: String, _ value: String, privileged: Bool) -> ComponentSp
 }
 
 var autologin = false, headless = false
+var activateVT: Int?
+var queryVT = false
 var greeter: [String]?
 var windowServer = "WindowServer"
 var bootstrapd: String? = "bootstrapd"
@@ -77,6 +81,11 @@ while let a = args.popFirst() {
     switch a {
     case "--autologin": autologin = true
     case "--headless": headless = true
+    // As root, before a session starts on a VT (the rc script's job): switch to it and wait. See VirtualTerminal.swift.
+    case "--activate-vt":
+        guard let n = Int(value(for: a)), VirtualTerminal(n) != nil else { fail("--activate-vt needs a VT number from 1 to 16") }
+        activateVT = n
+    case "--vt-active": queryVT = true
     case "--greeter":
         // --greeter PATH [ARGUMENT ...] ends at the next option that names a path of ours, or at `--`.
         var g = [value(for: a)]
@@ -96,6 +105,19 @@ while let a = args.popFirst() {
     case "--login-items": loginItemsPlist = value(for: a)
     case "--agents": agentDirectories.append(value(for: a))
     default: fail("unknown argument \(a)")
+    }
+}
+if queryVT {
+    switch VirtualTerminal.active(using: SystemTerminalControl()) {
+    case .success(let n): print(n); exit(0)
+    case .failure(let e): fail("cannot read the active VT: errno \(e.errno)", code: 1)
+    }
+}
+if let n = activateVT, let vt = VirtualTerminal(n) {
+    let stamp = { (line: String) in FileHandle.standardError.write(Data("loginwindow: \(line)\n".utf8)) }
+    switch vt.activate(using: SystemTerminalControl(), log: stamp) {
+    case .alreadyActive, .activated: exit(0)
+    case .failed: exit(1)
     }
 }
 guard autologin || greeter != nil else {

@@ -374,7 +374,9 @@ package final class WlrootsSession {
     @discardableResult
     package func changeVT(_ vt: UInt32) -> Bool {
         guard let session = unsafe session else { return false }
-        return unsafe wlr_session_change_vt(session, vt)
+        let asked = unsafe wlr_session_change_vt(session, vt)
+        ServerLog.say(asked ? "session: asked the seat daemon for VT \(vt)" : "session: the seat daemon refused VT \(vt)")
+        return asked
     }
 
     package func output(named name: String) -> UnsafeMutablePointer<wlr_output>? {

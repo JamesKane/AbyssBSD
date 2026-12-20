@@ -89,7 +89,8 @@ SwiftPM consumption (a `Package.swift` that finds the SDK) is not done.
 - `service seatd enable`/`sysrc seatd_enable=YES`; the user must be in group `video`.
 - `sysrc otorongo_session_enable=YES otorongo_session_user=NAME otorongo_session_vt=9` (add
   `otorongo_session_autologin=YES` to skip the greeter). The script (`REQUIRE: LOGIN seatd`) makes `/var/run/user/UID`,
-  switches to the VT with `vidcontrol -s` and starts `otorongo-session` through `daemon -u NAME`, with
+  switches to the VT as root with `loginwindow --activate-vt N` (it opens `ttyv(N-1)` first: `vt(4)` switches only to an
+  opened window; see `docs/d3/SESSION.md`), waits for `/var/run/seatd.sock`, and starts `otorongo-session` through `daemon -u NAME`, with
   `LIBSEAT_BACKEND=seatd`. Output: `/var/log/otorongo_session.log`.
 - `sysrc otorongo_settings_helper_enable=YES` starts the root `settings-helper` (socket
   `/var/run/otorongo/settings-helper.sock`, default of `OTO_SETTINGS_SOCKET`; it serves root and `wheel`).

@@ -12,8 +12,8 @@
 #                                   Default: NO
 # otorongo_session_user (string):   The account the session runs as (it must be in group "video" for seatd's seat).
 #                                   Default: none; the script refuses to start without one.
-# otorongo_session_vt (int):        The virtual terminal to switch to first (vt(4) numbers them from 1; ttyv8 is 9).
-#                                   Default: 9
+# otorongo_session_vt (int):        The virtual terminal to switch to first (vt(4) numbers them from 1; ttyv8 is 9);
+#                                   0 leaves the terminal alone. Default: 9
 # otorongo_session_autologin (bool): YES logs otorongo_session_user in without the greeter (kiosks, development);
 #                                   NO shows the login window (oto-greeter; see the PAM note in pkg-message).
 #                                   Default: NO
@@ -69,9 +69,32 @@ otorongo_session_prestart()
 /usr/bin/env HOME=${home} USER=${otorongo_session_user} LOGNAME=${otorongo_session_user} \
 XDG_RUNTIME_DIR=${runtime} LIBSEAT_BACKEND=seatd PATH=%%PREFIX%%/bin:/usr/bin:/bin ${mode} ${otorongo_session_args} \
 %%PREFIX%%/bin/otorongo-session"
-	# The seat belongs to the virtual terminal in front; take it.
-	/usr/sbin/vidcontrol -s "${otorongo_session_vt}" </dev/console >/dev/null 2>&1 || \
-		warn "could not switch to vt ${otorongo_session_vt}"
+	# seatd binds the session to the virtual terminal that is in front when
+	# it opens the seat, so the VT is taken first and waited for. `vt(4)`
+	# switches only to a window somebody has open, and VT 9 and up have no
+	# getty: "vidcontrol -s 9" through the console fails with EINVAL (ADE
+	# HANDOFF 2.116). "loginwindow --activate-vt" (as root, here) opens the
+	# VT's own device (ttyv8 for VT 9), asks for the switch through it and
+	# waits until the VT is the active one, saying each step in the log.
+	# otorongo_session_vt=0 leaves the VT alone (a development box already on it).
+	if [ "${otorongo_session_vt}" != "0" ]; then
+		echo "$(date '+%Y-%m-%d %H:%M:%S') ${name}: taking vt ${otorongo_session_vt}" >>"${logfile}"
+		if ! %%PREFIX%%/bin/loginwindow --activate-vt "${otorongo_session_vt}" >>"${logfile}" 2>&1; then
+			warn "could not switch to vt ${otorongo_session_vt} (see ${logfile}); not starting the session"
+			return 1
+		fi
+	fi
+	# seatd's socket must be there before the compositor asks for a seat.
+	seatd_sock="${SEATD_SOCK:-/var/run/seatd.sock}"
+	n=0
+	while [ ! -S "${seatd_sock}" ] && [ ${n} -lt 50 ]; do
+		/bin/sleep 0.1
+		n=$((n + 1))
+	done
+	if [ ! -S "${seatd_sock}" ]; then
+		warn "seatd has no socket at ${seatd_sock} (service seatd start); not starting the session"
+		return 1
+	fi
 }
 
 otorongo_session_poststop()
