@@ -213,7 +213,7 @@ Required for Release 2 (derived from ADR-0041 and RELEASE2's exits, since RELEAS
 |---|---|---|---|---|
 | D15 | `pkg install` of the desktop in a clean second jail passes the smokes (poudriere; inter-port dependencies are missing from unprivileged packages). PHASE7 exit box 3 | OT HANDOFF:11, PORTS:128 | M | owner: root on the build host |
 | D16 | Release tag and `make makesum` (`distinfo`); the overlay has none; the GitHub tag is a placeholder at 0.7.0 | OT HANDOFF:13 | S | owner |
-| D17 | Foreign-app smokes (Firefox policy, GIMP, Qt, XWayland) need `pkg install xmessage kcalc` as root; Firefox never read the shipped `policies.json`: verify; ESR needs a second copy | OT PHASE7:34,89 | M | owner |
+| D17 | Foreign-app smokes (Firefox policy, GIMP, Qt, XWayland) need `pkg install xmessage kcalc` as root; Firefox never read the shipped `policies.json`: verify; ESR needs a second copy Owner note 2026-12-20: on the Orange Pi under AbyssBSD, Firefox drew its own chrome, not the Otorongo Aqua theme; revisit the browser later (possibly WebKit with our own skin). | OT PHASE7:34,89 | M | owner |
 | D18 | `.desktop` to `.app` post-install hook (a `@postexec` waits for it). ADE's answer to where `/Applications` lives outside `PREFIX`: a `pkg` trigger | OT HANDOFF:20, ADE P17.2 | M |
 | D19 | Ports: `icon-theme.cache` not generated; `libdrm`, `libinput`, `libseat` missing from `LIB_DEPENDS`; the whole `otorongo-appkit` release build fails (`wc-runloop-probe` uses `@testable import`) | OT PORTS:142-149 | S |
 | D20 | PHASE7 exit boxes still unticked: staged install without `.build` (reported done), `otorongo-bundle` replacing the six `make-*-app.sh` (wrappers remain), samples, leftovers. Reconcile the checklist with the progress log | OT PHASE7:86-94 | S |

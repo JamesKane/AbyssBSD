@@ -134,6 +134,9 @@ flip (0 before: completing at the latch leaves the compositor slightly less time
 
 The same clock fix applies to the X870E's display (RDNA2 passes the same counter time); not run there yet.
 
+Owner note: Firefox drew its own chrome, not the Aqua theme. Not a problem for now; the browser is to be revisited later (possibly
+WebKit with our own skin; backlog D17).
+
 ## What the owner must look at
 
 The session was on the board's own monitor for about 35 s; nothing was captured. Please check by eye (the session is a few minutes of
