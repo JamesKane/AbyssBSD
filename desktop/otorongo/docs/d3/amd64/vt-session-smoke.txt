@@ -1,0 +1,69 @@
+vt-session: user oto, VT 9, prefix /usr/local; the VT in front now is 1
+vt-session: ok: seatd has /var/run/seatd.sock
+loginwindow: vt 9: opened /dev/ttyv8
+loginwindow: vt 9: VT 1 is active
+loginwindow: vt 9: VT_ACTIVATE asked
+loginwindow: vt 9: active after 20 ms
+vt-session: ok: VT 9 is active (was 1)
+Starting otorongo_session.
+vt-session: ok: the session started and WindowServer logged
+vt-session: ok: VT 9 is in front
+vt-session: ok: WindowServer is running
+    log: loginwindow: signal 15: logging out
+    log: loginwindow: stopping Finder
+    log: loginwindow: stopping NotificationBanner
+    log: loginwindow: stopping Dock
+    log: dbus-bridge: the banner has gone
+    log: loginwindow: stopping SystemUIServer
+    log: loginwindow: stopping pbs
+    log: loginwindow: stopping dbus-bridge
+    log: loginwindow: stopping notifyd
+    log: loginwindow: stopping org.otorongo.lsd
+    log: loginwindow: stopping the WindowServer
+    log: loginwindow: stopping bootstrapd
+    log: loginwindow: session ended
+    log: 2026-12-20 03:07:55 otorongo_session: taking vt 9
+    log: loginwindow: vt 9: opened /dev/ttyv8
+    log: loginwindow: vt 9: VT 1 is active
+    log: loginwindow: vt 9: VT_ACTIVATE asked
+    log: loginwindow: vt 9: active after 0 ms
+    log: loginwindow: bootstrapd started (/usr/local/libexec/otorongo/bootstrapd)
+    log: loginwindow: bootstrapd is accepting connections
+    log: loginwindow: org.otorongo.lsd starts when com.otorongo.lsd is looked up
+    log: loginwindow: WindowServer started (/usr/local/bin/WindowServer)
+    log: loginwindow: WindowServer is accepting connections
+    log: loginwindow: notifyd started
+    log: loginwindow: dbus-bridge started
+    log: loginwindow: pbs started
+    log: loginwindow: SystemUIServer started
+    log: loginwindow: Dock started
+    log: loginwindow: NotificationBanner started
+    log: loginwindow: Finder started
+    log: loginwindow: session is up (7 of 7 component(s) running)
+    log: notifyd: ready
+    log: dbus-bridge: ready: unix:path=/var/run/user/1001/otorongo/bus
+    log: WindowServer: real-time priority refused (Operation not permitted); running without it
+    log: WindowServer: serving /var/run/user/1001/otorongo/wayland-0 and /var/run/user/1001/otorongo/wayland-privileged on Virtual-1 (drm), renderer pixman
+    log: pbs: ready
+    log: dbus-bridge: the banner is here
+    log: loginwindow: org.otorongo.lsd started
+    log: oto-menuextra-clock: system(sendmsg: Bad file descriptor)
+    log: lsd: ready, 9 applications
+loginwindow: vt 1: opened /dev/ttyv0
+loginwindow: vt 1: VT 9 is active
+loginwindow: vt 1: VT_ACTIVATE asked
+loginwindow: vt 1: active after 20 ms
+vt-session: ok: switched to VT 1
+vt-session: ok: WindowServer saw the seat go away
+vt-session: ok: WindowServer survived the switch
+loginwindow: vt 9: opened /dev/ttyv8
+loginwindow: vt 9: VT 1 is active
+loginwindow: vt 9: VT_ACTIVATE asked
+loginwindow: vt 9: active after 0 ms
+vt-session: ok: switched back to VT 9
+vt-session: ok: WindowServer saw the seat return
+vt-session: ok: an output is attached again
+vt-session: ok: WindowServer is still running
+    log: WindowServer: output Virtual-1 is attached
+    log: WindowServer: session: the seat is back
+vt-session: all steps passed

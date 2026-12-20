@@ -63,10 +63,19 @@ Backlog row D3, the amd64 guest. 2026-12-19/20. The compositor and VT design is 
 - `oto-menuextra-clock: system(sendmsg: Bad file descriptor)` in the log; the menu bar shows no clock. For the shell owner.
 - libinput's first pointer event prints a time of `+4294967.295s` (evdev event time of the first event looks like -1 ms).
 
-## Not proven (needs a build on FreeBSD amd64)
+## Second run: the session agent's code (packages of 2026-12-19 21:07, main with 875f7426, ea631727, ce7d2512, 529bf189, b2b53bdc)
 
-The packages in `~/abyss/d3/pkgs` predate the session agent's code. Not run: `session: the seat is away` / `output NAME is
-attached` / `the seat is back` log lines; parked layer surfaces; Ctrl-Alt-F1 through the compositor (the old binary ignores it:
-seatd saw no switch request); `loginwindow --activate-vt` and `tools/smoke/vt-session.sh`. The CI jail is held by another agent, so
-no new amd64 packages could be made here. With them: copy to the guest, `pkg add -f`, then follow `SESSION.md` "How to test a VT
-switch in a guest"; the guest and image are reproducible from the commands above in about 25 minutes.
+Same guest, new packages with `pkg add -f`, `otorongo_session_vt=9`, **no** `otorongo_session_args` (no `WLR_RENDERER`), kernel with the console fix.
+
+| Item | Result |
+|------|--------|
+| `sh tools/smoke/vt-session.sh -u oto -v 9 -k` | **PASS, "all steps passed"** (`vt-session-smoke.txt`): seatd up, `loginwindow --activate-vt 9`, rc starts the session, away to VT 1, back to VT 9 |
+| `loginwindow --activate-vt N` | **PASS.** `vt 9: opened /dev/ttyv8`, `VT 1 is active`, `VT_ACTIVATE asked`, `active after 0 ms`; `--vt-active` prints 9 / 1. The rc script ran it as root before `daemon -u`; the session started on VT 9 |
+| rc script (ce7d2512 fix) | **PASS.** `service otorongo_session start` runs as `oto`, log and pid file owned by the user |
+| Renderer fallback (b2b53bdc) | **PASS.** Without `WLR_RENDERER` the log says `... on Virtual-1 (drm), renderer pixman` |
+| New log lines | **PASS**: `WindowServer: session: the seat is away (VT switched out); outputs and input devices released`, `WindowServer: output Virtual-1 is attached`, `WindowServer: session: the seat is back` |
+| Parked layer surfaces, windows | **PASS.** After away and back the menu bar, Dock, desktop picture and an open Finder window are all there, SystemUIServer, Dock, Finder still the same processes; no abort in `wlr_output_finish` (`after-compositor-vt.png`). Pointer and menus work afterwards |
+| Ctrl-Alt-F1 through the compositor | **PASS**: log `session: asked the seat daemon for VT 1`, then `the seat is away`; VT 1 shows the console (`ctrl-alt-f1-console.png`, kernel fix); `loginwindow --activate-vt 9` brings the session back. Notes: QMP wants qcodes `ctrl`, `alt` (not `ctrl_l`), pressed one at a time (`chord.py`); the F1 reaches the text console as `^[OP` after the switch (visible in the capture, harmless) |
+| Finder resource bundle lookup | The amd64 package works: `Finder.app/Contents/Resources/otorongo-appearance_Appearance.bundle` is a symlink to `libexec/otorongo/`, SwiftPM names it `.bundle` on FreeBSD (`tools/stage-install.sh`). A `truss` of a started Finder shows no failing probe for it, and the theme draws. The aarch64 `.resources` name comes from the cross-built SwiftPM (naming differs from the native FreeBSD one); root cause not found here and not fixed |
+
+Still open: the menu-bar clock (`oto-menuextra-clock: system(sendmsg: Bad file descriptor)`), the virtio tablet (libinput rejects it, use `virtio-mouse`), not tried: a monitor unplug and replug, renamed connectors, a second display, the lock screen with a re-announced output.
