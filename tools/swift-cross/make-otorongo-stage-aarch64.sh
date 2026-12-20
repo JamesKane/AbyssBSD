@@ -39,6 +39,18 @@ put bin services open
 put bin devtools otorongo-bundle defaults
 put libexec/otorongo shell SystemUIServer Dock NotificationBanner oto-lock oto-greeter oto-menuextra-clock oto-menuextra-volume
 put libexec/otorongo services bootstrapd lsd pbs notifyd dbus-bridge settings-helper
+# What tools/smoke/install-helpers.sh puts beside the installed programs: the helpers the smokes drive the session with.
+mkdir -p "$R/libexec/otorongo-smoke"
+put libexec/otorongo-smoke windowserver oto-vkeyboard oto-vpointer oto-shellprobe
+put libexec/otorongo-smoke services otomenu
+put libexec/otorongo-smoke shell oto-filechooser oto-dockpost
+put libexec/otorongo-smoke apps oto-servicessmoke oto-terminalsmoke
+put libexec/otorongo-smoke samples CurrencyConverter Tally Scribble TextTools
+for pkg in shell apps samples windowserver services; do
+	for r in "$(rel $pkg)"/*_*.bundle "$(rel $pkg)"/*_*.resources; do
+		[ -d "$r" ] && [ ! -e "$R/libexec/otorongo-smoke/${r##*/}" ] && cp -R "$r" "$R/libexec/otorongo-smoke/${r##*/}"
+	done
+done || true
 for pkg in shell services windowserver devtools; do
 	for r in "$(rel $pkg)"/*_*.bundle "$(rel $pkg)"/*_*.resources; do
 		[ -d "$r" ] || continue; n=${r##*/}

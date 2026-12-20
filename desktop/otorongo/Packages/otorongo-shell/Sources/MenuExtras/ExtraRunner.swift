@@ -64,8 +64,11 @@ package func runExtra(_ source: inout some ExtraSource, on fd: Int32) throws(IPC
 /// the bar goes, 1 when it can't be reached.
 package func runHelper(_ name: String, _ source: inout some ExtraSource) -> Never {
     do {
-        let bar = try Bootstrap.lookUp(menuBarService)
-        try runExtra(&source, on: bar.raw)
+        // `release()`, not `bar.raw`: an OwnedFD is closed after its last use, which for `runExtra(on: bar.raw)` is
+        // before the call (the first send then failed with "Bad file descriptor" in an optimised build). The process
+        // ends when the bar does, so nothing closes the descriptor.
+        let bar = try Bootstrap.lookUp(menuBarService).release()
+        try runExtra(&source, on: bar)
         exit(0)
     } catch {
         let line = Array("\(name): \(error)\n".utf8)
