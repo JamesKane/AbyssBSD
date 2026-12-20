@@ -56,6 +56,7 @@ private func column(of descriptor: NSSortDescriptor) -> String? {
 private func sortDescriptor(_ id: String) -> NSSortDescriptor { descriptor(id, ascending: true) }
 
 @MainActor
+@Responder
 public final class ActivityMonitorWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate,
                                                    NSTextFieldDelegate {
     public static let lessHeight: CGFloat = 434, moreHeight: CGFloat = 626, width: CGFloat = 524

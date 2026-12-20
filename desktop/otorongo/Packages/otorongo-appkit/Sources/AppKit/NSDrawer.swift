@@ -23,6 +23,7 @@ public protocol NSDrawerDelegate: AnyObject {
     public func drawerShouldOpen(_ sender: NSDrawer) -> Bool { true }
 }
 
+@Responder
 @MainActor
 open class NSDrawer: NSResponder {
     public static let willOpenNotification = Notification.Name("NSDrawerWillOpenNotification")
@@ -123,7 +124,7 @@ open class NSDrawer: NSResponder {
         NotificationCenter.default.post(name: Self.didCloseNotification, object: self)
     }
 
-    open func toggle(_ sender: Any?) {
+    @IBAction open func toggle(_ sender: Any?) {
         if state == .open || state == .opening { close() } else { open() }
     }
     @IBAction open func open(_ sender: Any?) { open() }

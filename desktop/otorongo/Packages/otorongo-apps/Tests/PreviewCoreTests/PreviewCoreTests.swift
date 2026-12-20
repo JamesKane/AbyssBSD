@@ -91,6 +91,20 @@ private let gif = Data(base64Encoded: "R0lGODlhCAAGAPUAAAAAACAAFAAoFCAoKEAAKGAAP
         #expect(c.layout.quarterTurns == 0 && c.layout.zoom == 1)
     }
 
+    /// The View menu's items have no target: the responder chain finds the
+    /// window's controller only by its action table.
+    @Test func theMenusActionsReachTheController() throws {
+        _ = setUp()
+        let doc = PreviewDocument()
+        try doc.read(from: gif, ofType: "public.gif")
+        let c = PreviewWindowController(document: doc)
+        for action in ["zoomIn:", "zoomOut:", "actualSize:", "zoomToFit:", "rotateLeft:", "rotateRight:"] {
+            #expect(c.responds(to: Selector(action)), "\(action)")
+        }
+        #expect(NSApplication.shared.sendAction(Selector("zoomIn:"), to: c, from: nil))
+        #expect(c.layout.zoom == 1.5)
+    }
+
     @Test func aBigPictureOpensFitted() {
         var l = PreviewLayout(imageSize: CGSize(width: 3600, height: 1280))
         l.zoom = PreviewLayout.fit(l.imageSize, in: PreviewWindowController.largestInitialContent)

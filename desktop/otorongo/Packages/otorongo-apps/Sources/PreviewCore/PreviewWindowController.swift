@@ -28,6 +28,7 @@ final class PreviewImageView: NSView {
 }
 
 @MainActor
+@Responder
 public final class PreviewWindowController: NSWindowController {
     /// The largest a picture's window opens: a picture bigger than this is fitted.
     public static let largestInitialContent = NSSize(width: 900, height: 640)

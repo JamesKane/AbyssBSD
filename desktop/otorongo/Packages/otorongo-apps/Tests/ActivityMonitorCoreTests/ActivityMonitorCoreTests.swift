@@ -132,6 +132,19 @@ private func sampler(_ reads: [[ProcessRecord]], times: [Double]) -> ProcessSamp
         #expect(c.window!.frame.height == before)
     }
 
+    /// The controls reach the controller by selector, as a click sends them:
+    /// a controller without an action table trapped with "unrecognized
+    /// selector toggleMoreInfo:".
+    @Test func theControlsActionsReachTheController() {
+        let c = controller(table)
+        for action in ["toggleMoreInfo:", "quitProcess:", "forceQuitProcess:", "showChanged:", "stepperChanged:"] {
+            #expect(c.responds(to: Selector(action)), "\(action)")
+        }
+        let before = c.showsMoreInfo
+        #expect(c.disclosure.sendAction(c.disclosure.action, to: c.disclosure.target))
+        #expect(c.showsMoreInfo != before)
+    }
+
     @Test func intervalIsClamped() {
         let c = controller(table)
         c.setInterval(0)

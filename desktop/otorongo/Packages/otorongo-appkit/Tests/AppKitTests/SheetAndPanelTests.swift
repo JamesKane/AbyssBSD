@@ -233,6 +233,15 @@ final class PanelTests {
 
 @MainActor @Suite(.serialized)
 struct DrawerTests {
+    /// `open:`, `close:` and `toggle:` are actions, as in Cocoa.
+    @Test func itsActionsAreReachableBySelector() {
+        _ = freshApp()
+        let drawer = NSDrawer(contentSize: NSSize(width: 100, height: 100), preferredEdge: .maxX)
+        for action in ["open:", "close:", "toggle:"] {
+            #expect(drawer.responds(to: Selector(action)), "\(action)")
+        }
+    }
+
     @Test func aDrawerHangsFromTheRightSideAndFollowsItsParent() {
         _ = freshApp()
         let parent = window(NSSize(width: 400, height: 300))
