@@ -238,69 +238,94 @@ On new hardware, the medium is also how a board's ground truth is captured (`acp
 
 ## 5. The installer
 
-### 5.1 Two processes and a plan
+Restarted 2026-12-20 under [ADR-0041](adr/0041-otorongo-is-the-desktop.md) and the rulings Q1 to Q3
+([RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) §1): built here, its interface is Otorongo's AppKit, on
+amd64 and arm64. Nothing is taken from ADE's code; its lessons are (backlog I2, I4, I5): the plan is a
+value, it is refused before any step exists, the step list is golden-tested, and the test installs and
+boots what it installed.
 
-The monorepo's installer has this shape already: the unprivileged `Installer` builds an
-`InstallPlan`, and `abyss-install` (root, live medium only) checks the caller, checks the plan
-against the machine, expands it into a fixed list of steps, and runs them. Its design and the work
-to realign it are in `https://github.com/JamesKane/AbyssBSD/tree/7fd8e016698e/desktop/docs/INSTALLER-STRATEGY.md`.
+### 5.1 Where it lives, and its parts
 
-What this kernel asks of it: the plan names disks by serial number and size, and the checks use them;
-`--dry-run` prints the steps and the tests compare them; a password never appears in a log, a
-listing, or a progress event.
+A SwiftPM package at the repository root, **`installer/`** (owner, 2026-12-20): it installs AbyssBSD
+(this kernel, loader and `CMDLINE`), which the portable desktop in `desktop/otorongo/` knows nothing
+of. It depends on Otorongo's packages by path (`otorongo-platform` for processes, `otorongo-ipc` for
+the wire, `otorongo-appkit` for the window) and follows Otorongo's rules: Swift 6.4, swift-testing,
+tests under a second, green on Linux and in the FreeBSD jail, formats parsed as bytes, BSD-2-Clause.
 
-### 5.2 Screens
+| Target | What | Privilege |
+|---|---|---|
+| `InstallKit` | The plan, its validation, the disk inventory (parsed from `geom disk list`, `gpart show -lp`, `mount -p`, `zpool import` output, as bytes), the safety check, and the step list. No input or output of its own: a `Machine` protocol supplies the facts, so tests pass fixtures captured from real machines | none |
+| `abyss-install` | The root service: reads a plan, takes the inventory **itself**, refuses what is unsafe, expands the plan and runs the steps, reporting progress. Milestone 1 is a command (`abyss-install [--dry-run] PLAN`); milestone 2 adds a socket that admits only the live session's user | root, on the medium only |
+| `Installer` | The window (milestone 2): Jaguar's Installer screens, building a plan and sending it | the live session's user |
 
-The monorepo's (its `PHASE5.md`), with a desktop choice: ADE, or tiling (the Sway profile of RELEASE2.md §3, and Scoria once it is
-ready).
+### 5.2 The plan
 
-### 5.3 Disks with data
+A property list, one install:
 
-The installer names what is on each disk and refuses what it must not touch. `abyss-install`
-refuses a disk that is mounted, holds the running root (the medium itself), or holds a ZFS pool
-that is not imported. It names the partitions on a disk (`ntfs`, `efi`, `linux-data`, `apfs`, …)
-and the file systems it can recognize, and erases them only after a confirmation sheet that says
-what would be lost. These rules come from the monorepo installer's safety checks (`de/install`).
+| Field | Value | Checked (before any step exists) |
+|---|---|---|
+| `disk` | device name, **serial number and size in bytes** | The disk exists with that serial and size when `abyss-install` runs (not when the window was drawn); a whole disk, not a partition |
+| `erase` | what the person was told is on the disk (partition types and labels, file systems) | Equal to what is there now: what was shown is what is lost. Absent only for a disk with no partition table |
+| `layout` | `ufs` (then `zfs`, `encrypted-zfs`) | Known; ZFS only where `zfs.ko` is on the medium |
+| `swap` | MiB | Whole MiB; the disk holds ESP, swap and a root of at least 8 GiB |
+| `hostname` | RFC 1123 | Labels of letters, digits and `-`, none empty, over 63 or edged by `-` |
+| `keymap` | a name in `/usr/share/vt/keymaps` | A name, not a path |
+| `timezone` | a zoneinfo name | No `..`, no leading `/`, exists on the medium |
+| `account` | login, full name, password **hash** (SHA-512 `crypt`) | `pw`'s name rule (`pw_checkname`) plus backquote; full name without `:` or control characters; the hash only, never a password |
+| `desktop` | `otorongo`, `sway` or `none` (ruling Q5) | Its packages are on the medium |
 
-That warning is only as good as what the kernel reports, so `geom disk list`, `gpart show`, and
-`zpool import` must describe a disk here exactly as they do on FreeBSD 15.1, which the GEOM work
-checks differentially.
+The account is the administrator: in `wheel`, `operator` and `video`. Root gets the same hash
+(open question 6).
+
+### 5.3 The safety check
+
+`abyss-install` refuses, with a sentence a person can act on, a disk that: is mounted; holds the
+running root or the medium; holds a ZFS pool (imported or not); is not the plan's (serial or size
+differ); holds anything not listed in the plan's `erase`; is too small. It also refuses when another
+disk already carries one of the labels it would write (`abyssefi`, `abyssswap`, `abyssroot`), since
+`fstab` names partitions by label. The refusal happens while the plan is compiled, so **no step list
+exists** for a plan that should not run (ADE's lesson). On the X870E only the second NVMe, named by
+its serial, may be written (Q20); that is the test's plan, not a rule in the installer.
 
 ### 5.4 Layouts
 
-All three are GPT with an ESP (FAT32, 260 MiB, as `bsdinstall`), then:
+All are GPT with an ESP, as the guide ([INSTALL.md](INSTALL.md)) makes them, so FreeBSD's tools
+manage the result:
 
 | Layout | Partitions | Root |
 |---|---|---|
-| **UFS** (before M-Z) | `freebsd-swap`, `freebsd-ufs` | `newfs -U -j`; `/` holds everything |
-| **ZFS** (M-Z) | `freebsd-swap`, `freebsd-zfs` | `bsdinstall`'s layout: `zroot/ROOT/default` as `bootfs`, `zroot/home`, `zroot/tmp`, `zroot/usr/{ports,src}`, `zroot/var/{audit,crash,log,mail,tmp}` |
-| **Encrypted ZFS** (M-Z, `geom_eli`) | `freebsd-swap` (encrypted with a one-time key, `.eli` in `fstab`), `freebsd-zfs` on GELI | As ZFS, the pool on `geli init -b -g -s 4096` with the owner's password (§3.4) |
+| **UFS** (milestone 1) | `efi` 512 MiB `abyssefi`, `freebsd-swap` `abyssswap`, `freebsd-ufs` `abyssroot` | The release image's root, grown (`growfs`), soft updates with journaling (`tunefs -j enable`) |
+| **ZFS** (after UFS) | `efi`, `freebsd-swap`, `freebsd-zfs` | `bsdinstall`'s datasets: `zroot/ROOT/default` as `bootfs`, `zroot/home`, `zroot/tmp`, `zroot/usr/{ports,src}`, `zroot/var/{audit,crash,log,mail,tmp}` |
+| **Encrypted ZFS** (needs `geom_eli`, N4) | as ZFS, swap encrypted with a one-time key | the pool on GELI with the owner's password (§3.4) |
 
 ### 5.5 What it writes
 
-1. The partitions and file systems of §5.4.
-2. `base.txz` extracted to the new root, and this kernel as `/boot/kernel/kernel`.
-3. The chosen desktop's packages from the medium's repository (`pkg -r <root> install`). Items 5
-   and 7 show Scoria's; ADE's are the monorepo's, and the Sway desktop runs `ly`.
-4. The owner with `pw -R`: in `wheel` (for `su`) and `video` (for seatd), with the password.
-5. `rc.conf`: host name, `keymap`, `seatd_enable`, `scoria_greetd_enable`, `devd`, `dumpdev`,
-   `zfs_enable` where ZFS; `/etc/localtime`; `fstab`.
-6. `loader.conf`: `autoboot_delay="0"`, `boot_mute="YES"` (BOOTSPLASH.md), `zfs_load` and
-   `geom_eli_load` where used (accepted as built in, §3.1), and the splash.
-7. `/usr/local/etc/scoria/greet.ucl`: the owner, for automatic login after an unlock (§6.3).
-8. `loader-efi` on the ESP, at `\EFI\ABYSS\LOADER.EFI` and `\EFI\BOOT\BOOT<arch>.EFI`, and a UEFI
-   boot entry for it with `efibootmgr`.
+1. The partition table and labels of §5.4.
+2. The medium's **system image** (the release image `cargo xtask image --root release` makes, kernel,
+   modules, `linker.hints` and `loader-efi` from one build) copied to the ESP and the root, as the
+   guide copies it; the root grown and journaled.
+3. The chosen desktop's packages from the medium's **offline repository** (`pkg -r <root>` with a
+   repository configuration naming only the medium; nothing is fetched, backlog I8).
+4. The account with `pw -R <root> useradd … -H 0`, the hash on standard input, never in an argument
+   (every process can read arguments); root's hash the same way.
+5. `rc.conf`: host name, `keymap`, `ifconfig_DEFAULT=DHCP`, `dumpdev=AUTO`, and per desktop
+   (Otorongo: `seatd_enable`, `otorongo_session_enable`, `otorongo_settings_helper_enable`,
+   `otorongo_authd_enable`); `/etc/localtime`; `fstab` by GPT label; `etc/pam.d/otorongo`.
+6. `CMDLINE` on the ESP as the release image has it; a UEFI boot entry only when asked
+   (`efibootmgr`).
 
-| Step | Interfaces | Where here |
-|---|---|---|
-| Find disks | `geom disk list`, `kern.disks`, `DIOCGMEDIASIZE`, `DIOCGIDENT` | GEOM work in progress (`lib/fs/geom`, `geom_kern`); P3.7 |
-| Partition | `gpart create/add/destroy` (GEOM's `gctl` requests), `/dev/gpt/*` labels | GPT and MBR done (P9, `/dev/geom.ctl`); BSD labels read only |
-| ESP | `newfs_msdos`, `mount_msdosfs` | P5.6 |
-| Root | `newfs -U -j` (UFS); `zpool create`, `zfs create`, `bootfs` (ZFS); `geli init`, `geli attach` | P5.5, P5.7; M-Z; `geom_eli` |
-| Extract, configure | `tar` (libarchive), `pkg -r`, `pw -R`, `pwd_mkdb`, file flags and ACLs | P5, P6.7 |
-| Boot entry | `efibootmgr` (`/dev/efi`, UEFI variable services) | In: runtime services (P3.8) and `/dev/efi` (`kernel/src/efidev.rs`); the multi-user boot case sets and deletes `BootNext` |
+A password never appears in a log, an argument list, a listing or a progress event. `--dry-run`
+prints the step list; tests compare it with golden lists.
 
----
+### 5.6 The test
+
+`cargo xtask installer-test --arch <arch>` boots the **medium** in QEMU with an empty disk beside it,
+gives `abyss-install` a plan, powers off, boots the installed disk **alone**, and passes when the
+chosen desktop's login screen is up (for Otorongo: `loginwindow` and the greeter running, the
+WindowServer on the display) and `uname -v` names AbyssBSD. The medium of milestone 1 is the stick's
+root (`--root stick`, which already boots machines with blank disks) plus the system image, the
+offline repository, the Swift runtime and `abyss-install`; milestone 3 replaces it with the live
+medium of §4 (read-only root over a memory file system, backlog I7).
 
 ## 6. Login: `scoria-greetd` and `scoria-greet`
 
@@ -360,8 +385,13 @@ On an encrypted install the owner's password is also the GELI passphrase (§3.4)
 |---|---|---|---|
 | **I.1** | `lib/loaderconf`, `lib/qoi`, `bootproto` v3; splash, silence, and the boot menu in `loader-efi`; the quiet console in `fb-console` and `sys/vt` | — | QEMU boots silently through the splash on both arches; a held `Space` opens the menu; FreeBSD 15.1's `loader.conf` from a P6 image is honored |
 | **I.2** | `lib/zfs-boot`, fuzzed against `zpool`-made images from the build server; GELI in `loader-efi` and the boot key buffer | M-Z's on-disk work, or images made on FreeBSD | `loader-efi` lists and boots `zroot/ROOT/*` from images FreeBSD wrote, including a GELI-encrypted one after one passphrase prompt |
-| **I.3** | `scoria-greetd` and `scoria-greet`; the monorepo's live medium on this kernel | The monorepo's compositor running on `gop-kms` | The medium boots this kernel to its live session in QEMU, and an image with a test account boots to the greeter and logs in |
-| **I.4** | The monorepo's installer realigned (ADR-0039): UFS, then ZFS, then encrypted ZFS with the one password; §7's password change | I.3, §5.5's rows, M-Z for ZFS, `geom_eli` for encryption | Each layout installs and boots as QEMU boots, dry-run step lists match their expectations, and an install to the X870E's second NVMe boots |
+| **I.3** | *Superseded (ADR-0041): Otorongo's `loginwindow` and greeter are the login; D3 to D5 run them on this kernel* | | |
+| **I.4** | *Superseded 2026-12-20 by I.4a to I.4e* | | |
+| **I.4a** | `installer/`: `InstallKit` (plan, validation, inventory parsers, safety, steps) and `abyss-install` as a command, `--dry-run` | — | Golden step lists and every refusal tested on Linux and FreeBSD; fixtures from the X870E, the Orange Pi and QEMU |
+| **I.4b** | The milestone-1 medium (§5.6) and `cargo xtask installer-test`, desktop `none` | I.4a | amd64: the medium installs to an empty disk in QEMU and the disk boots alone |
+| **I.4c** | The offline repository and desktop `otorongo` | I.4b, D8a | The installed disk boots to Otorongo's login screen, with no network during the install |
+| **I.4d** | arm64 | I.4c | As I.4c in QEMU on arm64 |
+| **I.4e** | The `Installer` window and the socket (milestone 2), the live medium (milestone 3), then ZFS and encrypted layouts | I.4d, M-Z, `geom_eli` | RELEASE2 §5's exit, the X870E's second NVMe included |
 
 ---
 
@@ -383,6 +413,13 @@ Decided 2026-11-23 (ADR-0026):
 6. **The medium is built here**, by `cargo xtask live-image`, for testing and release alike (§4).
    *Superseded 2026-12-14 (ADR-0039): the monorepo's recipe builds it.*
 
+Decided 2026-12-20 (the owner):
+
+7. **The installer lives in `installer/`** at the repository root, a SwiftPM package over Otorongo's
+   packages (§5.1).
+8. **The engine and a boot test come first**, driven by a command; the window is milestone 2 (§8,
+   I.4a to I.4e).
+
 ## 10. Open questions
 
 1. **Updates.** The monorepo plans `abyss update` (its `PHASE17.md`): update a new boot
@@ -396,3 +433,6 @@ Decided 2026-11-23 (ADR-0026):
    medium's exact state.
 5. **Localization.** Which languages and keyboard layouts the greeter and installer offer in the
    first release.
+6. **Root's password.** Jaguar had no root login and FreeBSD's base has no `sudo`; `su` needs root's
+   password. Proposal: root takes the administrator's hash, so `su` asks for the same password. The
+   alternative is a locked root and `mdo(1)` rules for `wheel`.

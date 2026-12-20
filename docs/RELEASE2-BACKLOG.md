@@ -264,7 +264,7 @@ Built in v2 ([ADR-0041](adr/0041-otorongo-is-the-desktop.md)). Nothing exists ye
 
 | # | Item | Source | Size | Blocker |
 |---|---|---|---|---|
-| I1 | **The installer**: interface, root service, live medium recipe; amd64, then aarch64 | R2 §5, INSTALLER.md | L | Q1, Q2, Q3 |
+| I1 | **The installer**: interface, root service, live medium recipe; amd64, then aarch64. **Started 2026-12-20:** design restarted in INSTALLER.md §5 (in `installer/`, a SwiftPM package; engine and boot test first, steps I.4a to I.4e in §8) | R2 §5, INSTALLER.md | L | Q1, Q2, Q3 |
 | I2 | Design rules to adopt from ADE (add to INSTALLER.md §5): the plan is a value with a golden step list; a safety predicate; the root service refuses what the interface allowed; **a test that installs and boots what it installed** (login on serial, `uname -v` says AbyssBSD) | ADE IS §0, §2 | M | |
 | I3 | Layouts: UFS, then ZFS, then encrypted; scripted install tested in QEMU on both architectures plus the X870E NVMe (the RELEASE2 §5 exit) | R2 §5 | L | N4, Z10 |
 | I4 | Plan validation rules, as test cases: hostname RFC 1123; keymap is a name not a path; time zone with no `..` or leading `/`; account names by `pw`'s rule plus backquote; full names with no `:` or control characters; pool names refuse `mirror`, `raidz`, `draid`, `spare`, `log` prefixes and over-long names, all before `gpart` | ADE BL §5 | S | |
