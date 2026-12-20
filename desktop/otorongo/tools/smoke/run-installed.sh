@@ -25,6 +25,8 @@ for name in "$@"; do
     script=$HERE/tools/smoke/$name.sh
     [ -f "$script" ] || { echo "$name: no such smoke"; fail=1; continue; }
     start=$(date +%s)
+    # Daemons of the install that were already running (seatd, as rc started it) are not the smoke's to stop.
+    before=$(pgrep -u "$(id -u)" -f "^$OTO_PREFIX/(bin|libexec|Applications)/" 2>/dev/null | tr '\n' ' ')
     if [ "$name" = staged-session ]; then
         env OTO_STAGED_PREFIX="$OTO_PREFIX" sh "$script" release >"$OUT/$name.log" 2>&1 &
     else
@@ -35,7 +37,10 @@ for name in "$@"; do
     dog=$!
     wait "$pid"; rc=$?
     pkill -P "$dog" 2>/dev/null; kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null
-    left=$(pgrep -u "$(id -u)" -f "^$OTO_PREFIX/(bin|libexec|Applications)/" 2>/dev/null | tr '\n' ' ')
+    left=
+    for p in $(pgrep -u "$(id -u)" -f "^$OTO_PREFIX/(bin|libexec|Applications)/" 2>/dev/null); do
+        case " $before " in *" $p "*) ;; *) left="$left $p" ;; esac
+    done
     if [ -n "$left" ]; then
         echo "$name: left running: $(ps -o pid=,args= -p "$(echo "$left" | tr ' ' ',' | sed 's/,$//')" | cut -c1-100 | tr '\n' ';')"
         kill $left 2>/dev/null; sleep 1; kill -9 $left 2>/dev/null
