@@ -597,6 +597,11 @@ impl Hdac {
     /// Finds the codecs that answer and adds a child for each.
     fn add_codecs<D: Driver>(&self, cx: &mut StartCx<'_, D>) {
         let s = cx.sleepable();
+        let unit = cx.unit();
+        if self.present == 0 {
+            bus::manager().log(format_args!("hdac{unit}: no codec came out of reset"));
+            self.ctlr.report(unit, s);
+        }
         let mut codecs: Vec<Link> = Vec::new();
         for cad in 0..15u8 {
             if !reg::codec_present(self.present, cad) {
@@ -609,6 +614,8 @@ impl Hdac {
                 self.ctlr
                     .command(s, cad, verb::get_parameter(0, 0, verb::PARAM_REVISION_ID));
             let (Some(v), Some(r)) = (vendor, revision) else {
+                bus::manager().log(format_args!("hdac{unit}: codec {cad} does not answer"));
+                self.ctlr.report(unit, s);
                 continue;
             };
             if v == verb::INVALID && r == verb::INVALID {
@@ -633,6 +640,42 @@ impl Hdac {
 }
 
 impl Controller {
+    /// Logs the link's and the command engines' state, for a controller
+    /// whose codecs are missing or silent (as FreeBSD's port does).
+    fn report(&self, unit: u32, s: &Sleepable) {
+        let m = &self.mmio;
+        let log = |a: core::fmt::Arguments<'_>| bus::manager().log(a);
+        log(format_args!(
+            "hdac{unit}: GCAP/VMIN/VMAJ {:#x} GCTL {:#x} STATESTS/WAKEEN {:#x} INTCTL {:#x} INTSTS {:#x}",
+            m.read32(0x00),
+            m.read32(reg::GCTL),
+            m.read32(0x0c),
+            m.read32(0x20),
+            m.read32(0x24),
+        ));
+        log(format_args!(
+            "hdac{unit}: CORB base {:#x}:{:#x} WP/RP {:#x} CTL/STS/SIZE {:#x}; RIRB base {:#x}:{:#x} WP/RINTCNT {:#x} CTL/STS/SIZE {:#x}",
+            m.read32(reg::CORBUBASE),
+            m.read32(reg::CORBLBASE),
+            m.read32(0x48),
+            m.read32(0x4c),
+            m.read32(reg::RIRBUBASE),
+            m.read32(reg::RIRBLBASE),
+            m.read32(0x58),
+            m.read32(0x5c),
+        ));
+        let r = self.rings.lock(s);
+        log(format_args!(
+            "hdac{unit}: CORB pa {:#x} bus {:#x}, RIRB pa {:#x} bus {:#x}, first response {:#x}:{:#x}",
+            r.corb.phys_addr(),
+            r.corb.bus_addr(),
+            r.rirb.phys_addr(),
+            r.rirb.bus_addr(),
+            r.rirb.read(0),
+            r.rirb.read(1),
+        ));
+    }
+
     /// Waits up to 1 ms for `CORBRP`'s reset bit to read `set`.
     fn wait_corbrp_rst(&self, set: bool) {
         for _ in 0..1000 {
@@ -697,9 +740,15 @@ impl Driver for Hdac {
     }
 }
 
-/// Where the Sky1's controller sees memory: CPU `0x9000_0000` at its 0,
-/// 2 GiB (02 §2.3).
-pub(crate) const SKY1_WINDOW: FixedWindow = match FixedWindow::new(0x9000_0000, 0, 0x8000_0000) {
+/// Where the Sky1's controller sees memory: CPU `0x9000_0000` at its 0
+/// (02 §2.3). The specification gives the window as 2 GiB, from the
+/// vendor devicetree's `dma-ranges`; on the Orange Pi 6 Plus, rings at
+/// bus `0x7F00_0000` were fetched (the command ring's read pointer moved)
+/// but no response ever reached the response ring, while rings below bus
+/// `0x4000_0000` work. Every address the vendor's software is seen to use
+/// is below that too (its HDA pool is at bus `0x40C0_0000`), so the
+/// window is taken as its first gigabyte.
+pub(crate) const SKY1_WINDOW: FixedWindow = match FixedWindow::new(0x9000_0000, 0, 0x4000_0000) {
     Some(w) => w,
     None => panic!("the window fits the address space"),
 };
@@ -741,6 +790,10 @@ impl Driver for HdacSky1 {
         for name in ["sysclk", "clk48m"] {
             let mut c = cx.clock(Some(name))?;
             c.enable(s).map_err(provider)?;
+            if bus::bootverbose() {
+                let hz = c.rate(s).map_or(0, |h| h.0);
+                bus::manager().log(format_args!("hdac{}: {name}: {hz} Hz", cx.unit()));
+            }
             clocks.push(c);
         }
         let mut reset = cx.reset(Some("hda"))?;

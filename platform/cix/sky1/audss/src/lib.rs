@@ -284,9 +284,10 @@ impl Driver for Sky1Audss {
         rcsu.write32(RCSU_REMAP, RCSU_REMAP_VALUE);
         rcsu.write32(RCSU_TIMEOUT, RCSU_TIMEOUT_VALUE);
         log(format_args!(
-            "up: gates {:#x}, dividers {:#x}, resets {:#x}",
+            "up: gates {:#x}, dividers {:#x}, muxes {:#x}, resets {:#x}",
             cru.read(cru::CLK_GATE).unwrap_or(0),
             cru.read(cru::CLK_DIV).unwrap_or(0),
+            cru.read(cru::CLK_MUX).unwrap_or(0),
             cru.read(cru::SW_RST).unwrap_or(0)
         ));
         Ok(Self {

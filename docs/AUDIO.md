@@ -588,6 +588,15 @@ The box also has AMD xHCI controllers with real USB 3 ports, which A5 needs.
 **So** A0 to A3 and most of A5 need no hardware, and the X870E is the vehicle for A4, for real
 isochronous timing in A5, and for A6's MIDI half. Only `sky1-audio`'s running and its exit wait for the board.
 
+**A6 on the board (2026-12-20).** The Orange Pi 6 Plus's analog codec plays: `sky1_audss` brings the
+audio subsystem up and serves its clocks, `sky1_audss_rst` its resets, and `hdac` attaches on ACPI to
+`CIXH6020` (whole-word register access, the command ring's read-pointer handshake, polled, DMA
+through the controller's window, the board's codec verbs by `cix,model`). `hdacc0` finds the Realtek
+ALC269 and `pcm0` drains at the stream's rate. One board finding the specification lacks: the
+window's upper gigabyte does not work (rings at bus `0x7F00_0000` were fetched but drew no
+response), so the driver uses its first gigabyte. Left for A6: DisplayPort audio (the I2S, DMA-350 and
+signal processor path, specification 03), jack sensing by polling (02 §2.2.6), and raw MIDI.
+
 **What would need the user:** booting AbyssBSD on the box (BootNext, then back) whenever A4 work needs it; what
 is plugged into the ALC1220's jacks, and whether a line-out to line-in cable can join two of them; a USB audio
 device and a USB MIDI keyboard for the A5 and A6 checks (none are attached). The A0 same-machine baseline no
