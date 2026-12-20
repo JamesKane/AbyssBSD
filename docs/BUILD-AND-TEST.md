@@ -52,11 +52,14 @@ Implemented so far:
 
 ```
 cargo xtask build   --arch <x86_64|aarch64|all> [--release] [--ktest]   # loader + kernel
-cargo xtask image   --arch <a> [--release] [--ktest] [--cmdline "..."] [--root md|installed|board|stick|release]
+cargo xtask image   --arch <a> [--release] [--ktest] [--cmdline "..."]
+                    [--root md|installed|board|stick|release|medium]
                     # GPT disk, FAT32 ESP -> build/<arch>/; `installed` is the multi-user
                     # boot's UFS2 root (disk-installed.img; makefs, so with --remote, as the
                     # rest are); `board` adds DHCP and sshd with --authorized-key; `stick` is
-                    # that for a USB stick; `release` is what INSTALL.md installs
+                    # that for a USB stick; `release` is what INSTALL.md installs; `medium`
+                    # is `stick` carrying the installer (run installer/tools/medium-inputs
+                    # first: it makes abyss-install and the offline packages on the server)
 cargo xtask run     --arch <a> [--release] [--ktest] [--cmdline "..."] [--smp N] [--mem SIZE]
                     [--gdb] [--display] [--el2] [--iommu] [--vmm qemu|bhyve]
                     [--disk IMAGE] [--net] [--forward HOST:GUEST]...   # a made image; QEMU's
@@ -382,6 +385,13 @@ The stick cases, `x86_64-stick` and `aarch64-stick` (QEMU, FreeBSD hosts only), 
 from USB mass storage on a machine whose NVMe disk is blank, and check over `ssh` that the root is
 the stick's and the disk is untouched (`xtask/src/stick.rs`). Then `install` (below) puts AbyssBSD on
 the disk from there, which boots without the stick, as `install-test` has it.
+
+The installer case, `x86_64-installer` (QEMU, FreeBSD hosts only; `aarch64-installer` is skipped until
+INSTALLER.md's I.4d), boots the `medium` image from USB beside a blank NVMe disk. `abyss-install` refuses
+the medium itself and a plan naming another serial number, prints a dry run that writes nothing, then
+installs (desktop `none`); the disk boots alone, the plan's account logs in on the console and becomes
+root with `doas`, and both file systems are checked (`xtask/src/installer_case.rs`). It needs
+`installer/tools/medium-inputs` run once on the server, and again after `installer/` changes.
 
 The nextboot cases, `x86_64-nextboot` and `aarch64-nextboot` (QEMU, FreeBSD hosts only), boot another
 kernel once, as below, and panic in it (`xtask/src/nextboot.rs`): the reset brings the normal kernel

@@ -159,8 +159,9 @@ private func steps(_ plan: Plan, disk: Disk, payload: Payload, packages: [String
         Step(.run(["mkdir", "-p", t]), "make the mount point"),
         Step(.run(["mount", root, t]), "mount the new system"),
     ]
-    // The medium's repository only: nothing is fetched (backlog I8).
-    s.append(Step(.run(["pkg", "-r", t, "-R", payload.repositories, "install", "-y"] + packages),
+    // The medium's repository only: nothing is fetched (backlog I8). The
+    // static pkg, since base's pkg(7) would fetch pkg itself first.
+    s.append(Step(.run(["pkg-static", "-r", t, "-R", payload.repositories, "install", "-y"] + packages),
                   plan.desktop == .none ? "install the system's packages"
                       : "install the \(plan.desktop.rawValue) desktop"))
     let hash = Secret(plan.account.passwordHash + "\n")

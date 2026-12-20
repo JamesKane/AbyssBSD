@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# What the installer's medium carries besides the system image (docs/INSTALLER.md §5.5, §5.6), made on the build
+# server for `cargo xtask image --root medium` and the `<arch>-installer` boot case to stage:
+#
+#   ~/abyss/installer-inputs/<arch>/bundle/     abyss-install and the Swift libraries it needs, found by $ORIGIN
+#   ~/abyss/installer-inputs/<arch>/packages/   an offline pkg repository: pkg and doas (every install), and each
+#                                               desktop's packages as later steps add them
+#
+#   installer/tools/medium-inputs [amd64]
+#
+# aarch64 comes with I.4d (the cross-built toolchain, tools/swift-cross).
+set -eu
+arch=${1:-amd64}
+[ "$arch" = amd64 ] || { echo "medium-inputs: only amd64 so far" >&2; exit 2; }
+here=$(cd "$(dirname "$0")/.." && pwd)
+host=${ABYSS_BUILD_HOST:-abyss-build}
+src=abyss/installer-src
+out=abyss/installer-inputs/$arch
+
+# The package and the one Otorongo package it builds on, laid out as in the tree.
+ssh "$host" "mkdir -p $src/desktop/otorongo/Packages"
+rsync -a --delete --exclude .build "$here/" "$host:$src/installer/"
+rsync -a --delete --exclude .build "$here/../desktop/otorongo/Packages/otorongo-platform/" \
+    "$host:$src/desktop/otorongo/Packages/otorongo-platform/"
+
+# shellcheck disable=SC2087
+ssh "$host" sh -eu <<EOF
+export PATH=/usr/local/swift6/usr/local/bin:\$PATH
+cd ~/$src/installer
+swift build -c release --product abyss-install -Xlinker -rpath -Xlinker '\$ORIGIN' 2>&1 | tail -3
+bin=\$(swift build -c release --show-bin-path)
+rm -rf ~/$out/bundle && mkdir -p ~/$out/bundle
+install -m 755 \$bin/abyss-install ~/$out/bundle/
+# Every library it loads that base does not carry: the Swift runtime and OtoPlatform.
+ldd \$bin/abyss-install | awk '\$3 ~ /^\// { print \$3 }' | grep -v -E '^/(lib|usr/lib)/' | while read -r l; do
+    install -m 644 "\$l" ~/$out/bundle/
+done
+ls ~/$out/bundle | tr '\n' ' '; echo
+
+# The offline repository: only FreeBSD's packages, fetched once, then a catalogue of them.
+rm -rf ~/$out/packages && mkdir -p ~/$out/packages
+pkg fetch -y -U -d -o ~/$out/packages pkg doas >/dev/null
+pkg repo ~/$out/packages >/dev/null
+ls ~/$out/packages ~/$out/packages/All | tr '\n' ' '; echo
+EOF

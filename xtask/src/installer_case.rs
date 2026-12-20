@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! The `<arch>-installer` boot case (docs/INSTALLER.md §5.6): the installer's
+//! medium boots from USB beside a blank NVMe disk; `abyss-install` refuses
+//! what it must, installs onto the blank disk, and the disk then boots
+//! alone, where the account it made logs in and becomes root with `doas`.
+
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use crate::arch::Arch;
+use crate::expect::Session;
+use crate::net::{self, Lab};
+use crate::qemu::{Vm, Vmm};
+use crate::util::Result;
+use crate::{build, image, install};
+
+/// The machine's own disk, blank: room for the release root's 8 GiB.
+const DISK_BYTES: u64 = 16 << 30;
+const SERIAL: &str = "abyssown";
+/// Room past the image, as on a real stick.
+const STICK_SPARE: u64 = 1 << 30;
+/// The account the plan makes, and its password's SHA-512 hash
+/// (`openssl passwd -6 -salt abyssinstallsalt install-test`).
+const LOGIN: &str = "kim";
+const HASH: &str = "$6$abyssinstallsalt$rvoMbdixgmHLacETGf6ZEJpgqLNCpqqVBt7elT4xxuXS2Z3ucM0ZOMxTNEciifDvExwNaES3hQK9Kat92hLmj/";
+
+/// A plan, as the window will send it: a property list.
+fn plan(device: &str, serial: &str, bytes: u64) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>disk</key><dict><key>device</key><string>{device}</string><key>serial</key><string>{serial}</string><key>bytes</key><integer>{bytes}</integer></dict>
+<key>erase</key><array/>
+<key>layout</key><string>ufs</string>
+<key>swapMiB</key><integer>512</integer>
+<key>hostname</key><string>abyss</string>
+<key>keymap</key><string>us</string>
+<key>timezone</key><string>America/Chicago</string>
+<key>account</key><dict><key>login</key><string>{LOGIN}</string><key>fullName</key><string>Kim Doe</string><key>passwordHash</key><string>{HASH}</string></dict>
+<key>desktop</key><string>none</string>
+</dict></plist>
+"#
+    )
+}
+
+pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
+    if arch == Arch::Aarch64 {
+        // abyss-install is not cross-built yet (INSTALLER.md §8, I.4d).
+        println!("{arch}-installer: skipped until I.4d");
+        return Ok(Ok(()));
+    }
+    let opts = build::Options {
+        release,
+        ktest: false,
+    };
+    let dir = crate::util::root()
+        .join("build")
+        .join(arch.to_string())
+        .join("installer");
+    fs::create_dir_all(&dir)?;
+    let (key, public) = net::new_key(&dir)?;
+    let cmdline = "boot_multicons=YES boot_serial=YES";
+    let medium = dir.join("medium.img");
+    {
+        let _lock = image::lock()?;
+        fs::copy(
+            image::build_medium_root(arch, opts, cmdline, &public)?,
+            &medium,
+        )?;
+    }
+    let file = fs::OpenOptions::new().write(true).open(&medium)?;
+    file.set_len(file.metadata()?.len() + STICK_SPARE)?;
+    let disk = dir.join("disk.img");
+    let _ = fs::remove_file(&disk);
+    fs::File::create(&disk)?.set_len(DISK_BYTES)?;
+
+    let (vm, lab) = net::networked(Vm {
+        smp: 4,
+        mem: "2G".into(),
+        usb_boot: true,
+        devices: vec![
+            "-drive".into(),
+            format!("if=none,id=own,format=raw,file={}", disk.display()),
+            "-device".into(),
+            format!("nvme,serial={SERIAL},drive=own"),
+        ],
+        ..Vm::new(Vmm::Qemu, arch, medium)
+    })?;
+    let mut session = Session::start(vm, &dir.join("medium.log"))?;
+    let result = wait_for_ssh(&mut session, &lab, &key).and_then(|()| {
+        install(&lab, &key)?;
+        net::guest_ssh(&lab, &key, "shutdown -p now")?.output()?;
+        Ok(())
+    });
+    let exited = session.finish(Duration::from_secs(300));
+    let verdict = match (result, exited) {
+        (Err(e), _) | (_, Err(e)) => Err(e.to_string()),
+        (Ok(()), Ok(false)) => Err("the medium did not power off".into()),
+        (Ok(()), Ok(true)) => boot_installed(arch, &disk, &dir.join("installed.log"))
+            .and_then(|()| install::check_disk(&disk).map(|_| ()))
+            .map_err(|e| format!("the installed disk: {e}")),
+    };
+    if verdict.is_err() {
+        println!("{arch}-installer: serial logs in {}", dir.display());
+    }
+    Ok(verdict)
+}
+
+fn wait_for_ssh(session: &mut Session, lab: &Lab, key: &Path) -> Result<()> {
+    let patterns = ["login: ", "panic:", "mountroot>", "(no init)"];
+    let hit = session.expect_any(&patterns, Duration::from_secs(900))?;
+    if hit > 0 {
+        return Err(format!("{:?} before a login prompt", patterns[hit]).into());
+    }
+    let until = Instant::now() + Duration::from_secs(120);
+    while !net::guest_ssh(lab, key, "true")?.output()?.status.success() {
+        if Instant::now() > until {
+            return Err("no ssh login within two minutes of the login prompt".into());
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    Ok(())
+}
+
+/// Runs `command` on the medium; its status and what it printed (both
+/// streams).
+fn run(lab: &Lab, key: &Path, command: &str) -> Result<(bool, String)> {
+    let out = net::guest_ssh(lab, key, command)?.output()?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok((out.status.success(), text))
+}
+
+/// The refusals that must leave every disk alone, a dry run, then the
+/// install.
+fn install(lab: &Lab, key: &Path) -> Result<()> {
+    let write = |name: &str, plan: &str| -> Result<()> {
+        let (ok, text) = run(
+            lab,
+            key,
+            &format!("cat > /root/{name} <<'PLAN'\n{plan}PLAN"),
+        )?;
+        if !ok {
+            return Err(format!("writing {name}: {text}").into());
+        }
+        Ok(())
+    };
+    let refused = |what: &str, name: &str, why: &str| -> Result<()> {
+        let (ok, text) = run(lab, key, &format!("abyss-install /root/{name}"))?;
+        if ok || !text.contains(why) {
+            return Err(format!("{what}: not refused with {why:?}: {text}").into());
+        }
+        Ok(())
+    };
+    // The medium itself, named as it is.
+    let (_, size) = run(lab, key, "diskinfo da0 | cut -f3")?;
+    let (_, serial) = run(lab, key, "diskinfo -s da0")?;
+    write(
+        "medium.plist",
+        &plan("da0", serial.trim(), size.trim().parse().unwrap_or(0)),
+    )?;
+    refused(
+        "the medium",
+        "medium.plist",
+        "holds the system that is running this installer",
+    )?;
+    write("other.plist", &plan("nda0", "other", DISK_BYTES))?;
+    refused(
+        "another serial number",
+        "other.plist",
+        "is not the disk that was chosen",
+    )?;
+    write("plan.plist", &plan("nda0", SERIAL, DISK_BYTES))?;
+    let (ok, text) = run(lab, key, "abyss-install --dry-run /root/plan.plist")?;
+    if !ok || !text.contains("gpart create -s gpt nda0") || text.contains(HASH) {
+        return Err(format!("the dry run: {text}").into());
+    }
+    let (_, table) = run(lab, key, "gpart show nda0 2>&1 || true")?;
+    if !table.contains("No such geom") {
+        return Err(format!("a refusal or the dry run wrote to the disk: {table}").into());
+    }
+    let (ok, text) = run(lab, key, "abyss-install /root/plan.plist")?;
+    if !ok || !text.contains("done: nda0 holds the new system") {
+        return Err(format!("the install: {text}").into());
+    }
+    if text.contains(HASH) {
+        return Err("the install printed the password hash".into());
+    }
+    Ok(())
+}
+
+/// Boots the installed disk alone; the account logs in on the console and
+/// becomes root with `doas`.
+fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
+    let vm = Vm {
+        nvme: true,
+        smp: 4,
+        mem: "2G".into(),
+        ..Vm::new(Vmm::Qemu, arch, disk.to_path_buf())
+    };
+    let minute = Duration::from_secs(60);
+    let mut s = Session::start(vm, log)?;
+    s.expect("login: ", 10 * minute)?;
+    s.send(&format!("{LOGIN}\n"))?;
+    s.expect("Password:", minute)?;
+    s.send(&format!("{}\n", install::PASSWORD))?;
+    // The prompt first: the account's `.profile` runs `resizewin`, which
+    // reads the terminal, and would take a command typed before it.
+    s.expect(&format!("{LOGIN}@abyss:~ $ "), minute)?;
+    // A command's answer, with its newline before it so the echo of the
+    // command (which has `$((6*7))`, not 42) cannot match.
+    let checks: &[(&str, &str)] = &[
+        ("echo ready-$((6*7))\n", "\nready-42\r\n"),
+        ("uname -v | cut -d' ' -f1\n", "\nAbyssBSD\r\n"),
+        (
+            "id -Gn | tr ' ' '\\n' | grep -c -E '^(wheel|operator|video)$'\n",
+            "\n3\r\n",
+        ),
+        ("hostname\n", "\nabyss\r\n"),
+        ("cat /var/db/zoneinfo\n", "\nAmerica/Chicago\r\n"),
+        ("swapinfo | grep -c '^/dev/gpt/abyssswap '\n", "\n1\r\n"),
+        (
+            "mount | grep -q ' on / .*journaled soft-updates' && echo suj-$((6*7))\n",
+            "\nsuj-42\r\n",
+        ),
+        (
+            "[ $(df -k / | awk 'NR == 2 { print $2 }') -gt 5000000 ] && echo grown-$((6*7))\n",
+            "\ngrown-42\r\n",
+        ),
+        (
+            "pkg info -e doas && pkg info -e pkg && echo packages-$((6*7))\n",
+            "\npackages-42\r\n",
+        ),
+        ("[ -d /home/kim ] && echo home-$((6*7))\n", "\nhome-42\r\n"),
+    ];
+    for (command, answer) in checks {
+        s.send(command)?;
+        s.expect(answer, minute)?;
+    }
+    // Root: locked, and reached with doas and the account's own password.
+    s.send("doas id -u\n")?;
+    s.expect("Password:", minute)?;
+    s.send(&format!("{}\n", install::PASSWORD))?;
+    s.expect("\n0\r\n", minute)?;
+    s.send("doas grep -c '^root:\\*:' /etc/master.passwd\n")?;
+    s.expect("Password:", minute)?;
+    s.send(&format!("{}\n", install::PASSWORD))?;
+    s.expect("\n1\r\n", minute)?;
+    s.send("doas shutdown -p now\n")?;
+    s.expect("Password:", minute)?;
+    s.send(&format!("{}\n", install::PASSWORD))?;
+    if !s.finish(5 * minute)? {
+        return Err("the installed system did not power off".into());
+    }
+    Ok(())
+}

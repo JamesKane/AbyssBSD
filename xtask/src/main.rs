@@ -22,6 +22,7 @@ mod graphics;
 mod hints;
 mod image;
 mod install;
+mod installer_case;
 mod isotest;
 mod kyua;
 mod loc;

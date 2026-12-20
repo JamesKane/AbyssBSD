@@ -105,6 +105,12 @@ pub(crate) fn boot_and_check(
     more: &[(&str, &str)],
 ) -> Result<String> {
     boot(vmm, arch, disk, log, more)?;
+    check_disk(disk)
+}
+
+/// Holds an installed disk's two file systems to be sound, from the build
+/// server, the disk's machine powered off; returns what the checkers said.
+pub(crate) fn check_disk(disk: &Path) -> Result<String> {
     let md = Md::attach(disk)?;
     let root = doas(&["fsck_ffs", "-f", "-n", &format!("/dev/{}p3", md.name)])?;
     if root.contains("? no") {

@@ -21,7 +21,7 @@
 11. mount the new system
    mount /dev/vtbd1p3 /mnt/abyss-install
 12. install the otorongo desktop
-   pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y doas otorongo
+   pkg-static -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y doas otorongo
 13. add the account kim
    pw -R /mnt/abyss-install useradd -n kim -c 'Kim Doe' -m -G wheel,operator,video -s /bin/sh -H 0 < (password hash)
 14. lock the root account

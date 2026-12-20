@@ -85,10 +85,23 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             let _lock = lock()?;
             build_release_root(arch, opts, cmdline)?
         }
+        // The installer's medium (docs/INSTALLER.md §5.6): `stick` with the
+        // release image, `abyss-install` and the offline packages.
+        Some("medium") => {
+            let key = key.ok_or("--root medium needs --authorized-key <public key>")?;
+            let cmdline = if cmdline.is_empty() {
+                "boot_multicons=YES boot_serial=YES"
+            } else {
+                &cmdline
+            };
+            let _lock = lock()?;
+            build_medium_root(arch, opts, cmdline, &key)?
+        }
         Some(other) => {
-            return Err(
-                format!("unknown root `{other}` (md, installed, board, stick, release)").into(),
-            );
+            return Err(format!(
+                "unknown root `{other}` (md, installed, board, stick, release, medium)"
+            )
+            .into());
         }
     };
     println!("{}", path.display());
@@ -487,6 +500,18 @@ pub(crate) fn build_stick_root(
     ufs_root(arch, opts, cmdline, Root::Stick, Some(key))
 }
 
+/// The installer's medium ([`Root::Medium`]), root let in by `key`. It
+/// carries [`build_release_root`]'s image, so that is built first.
+pub(crate) fn build_medium_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+    key: &str,
+) -> Result<PathBuf> {
+    build_release_root(arch, opts, cmdline)?;
+    ufs_root(arch, opts, cmdline, Root::Medium, Some(key))
+}
+
 /// A reference machine's AbyssBSD disk ([`Root::Machine`]), root let in
 /// by `key`.
 pub(crate) fn build_machine_root(
@@ -563,6 +588,10 @@ enum Root {
     /// The installed root of the multi-user boot test: with the test
     /// driver's module in `/boot/kernel` for `devmatch` to load.
     Multiuser,
+    /// [`Root::Stick`] carrying the installer: [`Root::Release`]'s disk,
+    /// cut into its ESP and root, `abyss-install`, and the offline packages
+    /// (docs/INSTALLER.md §5.6).
+    Medium,
 }
 
 impl Root {
@@ -572,7 +601,7 @@ impl Root {
             Root::Release | Root::Machine => ("abyssefi", "abyssroot"),
             // Nothing else uses these: the stick's `fstab` must not find
             // a partition of the machine's own.
-            Root::Stick => ("stickefi", "stickroot"),
+            Root::Stick | Root::Medium => ("stickefi", "stickroot"),
             Root::ZfsTests => ("efizfs0", "abzroot"),
             _ => ("efiboot0", "rootfs0"),
         }
@@ -602,8 +631,12 @@ fn ufs_root(
         Root::Stick => "stickroot",
         Root::Machine => "machineroot",
         Root::Multiuser => "multiuserroot",
+        Root::Medium => "mediumroot",
     };
-    let tests = !matches!(root, Root::Release | Root::Stick | Root::Machine);
+    let tests = !matches!(
+        root,
+        Root::Release | Root::Stick | Root::Machine | Root::Medium
+    );
     let zfs = root == Root::ZfsTests;
     // What goes over the base: made afresh each time.
     let stage = dir.join(name);
@@ -640,7 +673,7 @@ fn ufs_root(
     }
     let (efi_label, root_label) = root.labels();
     let mut table = fstab(efi_label, root_label);
-    if root == Root::Stick {
+    if matches!(root, Root::Stick | Root::Medium) {
         // A stick is slow to write and wears out.
         table.push_str("tmpfs\t\t\t/tmp\t\ttmpfs\trw,mode=1777\t0\t0\n");
     }
@@ -659,7 +692,7 @@ fn ufs_root(
             crate::net::installed_files(&full)?
         } else if matches!(root, Root::Board | Root::Machine) {
             crate::net::board_files(&full, authorized_key.unwrap_or_default())?
-        } else if root == Root::Stick {
+        } else if matches!(root, Root::Stick | Root::Medium) {
             crate::net::stick_files(&full, authorized_key.unwrap_or_default())?
         } else {
             crate::multiuser::installed_files(&full)?
@@ -680,6 +713,9 @@ fn ufs_root(
     }
     if tests {
         stage_tests(arch, root, &dir, name, &stage)?;
+    }
+    if root == Root::Medium {
+        stage_installer(arch, &dir.join("disk-release.img"), &stage)?;
     }
     // Owners and modes for what the base's specification lacks.
     let base_spec = fs::read_to_string(crate::base::spec(arch)?)?;
@@ -756,7 +792,8 @@ fn ufs_root(
         | Root::Release
         | Root::Stick
         | Root::Machine
-        | Root::Multiuser => cmdline.to_owned(),
+        | Root::Multiuser
+        | Root::Medium => cmdline.to_owned(),
     };
     let disk = make_disk(
         arch,
@@ -781,9 +818,114 @@ fn ufs_root(
         Root::Stick => "disk-stick.img",
         Root::Machine => "disk-machine.img",
         Root::Multiuser => "disk-multiuser-root.img",
+        Root::Medium => "disk-medium.img",
     });
     fs::write(&path, &disk)?;
     Ok(path)
+}
+
+/// Where the medium's inputs are made (`installer/tools/medium-inputs`),
+/// on the build server.
+fn installer_inputs(arch: Arch) -> Result<PathBuf> {
+    let home = std::env::var("HOME").map_err(|_| "no HOME")?;
+    let dir = PathBuf::from(home)
+        .join("abyss/installer-inputs")
+        .join(arch.freebsd_name());
+    if !dir.join("bundle/abyss-install").is_file()
+        || !dir.join("packages/packagesite.pkg").is_file()
+    {
+        return Err(format!(
+            "{} lacks abyss-install or the packages: run installer/tools/medium-inputs {}",
+            dir.display(),
+            arch.freebsd_name()
+        )
+        .into());
+    }
+    Ok(dir)
+}
+
+/// The installer onto the medium's stage (docs/INSTALLER.md §5.5):
+/// `abyss-install` with its libraries in `/usr/local/libexec/abyss-install`
+/// and a command in `/usr/local/sbin`; under `/usr/local/share/abyss-install`
+/// the release disk's ESP and root as partition images, the offline
+/// repository, its configuration, and the list every install gets; and
+/// `pkg-static` from the repository's own `pkg`, which `pkg(7)`, base's
+/// bootstrap, would otherwise fetch from the network.
+fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Path) -> Result<()> {
+    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+    use std::os::unix::fs::PermissionsExt;
+    let inputs = installer_inputs(arch)?;
+    let share = stage.join("usr/local/share/abyss-install");
+    let libexec = stage.join("usr/local/libexec/abyss-install");
+    fs::create_dir_all(&share)?;
+    fs::create_dir_all(&libexec)?;
+    fs::create_dir_all(stage.join("usr/local/sbin"))?;
+    for entry in fs::read_dir(inputs.join("bundle"))? {
+        let entry = entry?;
+        fs::copy(entry.path(), libexec.join(entry.file_name()))?;
+    }
+    let command = stage.join("usr/local/sbin/abyss-install");
+    fs::write(
+        &command,
+        "#!/bin/sh\n# The installer's root service (docs/INSTALLER.md §5.1).\n\
+         exec /usr/local/libexec/abyss-install/abyss-install \"$@\"\n",
+    )?;
+    fs::set_permissions(&command, fs::Permissions::from_mode(0o755))?;
+    // The release disk's ESP and root, each as its own image.
+    let parts = partitions(release)?;
+    if parts.len() != 2 {
+        return Err(format!(
+            "{} has {} partitions, not 2",
+            release.display(),
+            parts.len()
+        )
+        .into());
+    }
+    let mut disk = fs::File::open(release)?;
+    for (range, name) in parts.iter().zip(["esp.img", "root.img"]) {
+        disk.seek(SeekFrom::Start(range.start))?;
+        let mut out = fs::File::create(share.join(name))?;
+        let mut left = range.end - range.start;
+        let mut buf = vec![0u8; 1 << 20];
+        while left > 0 {
+            let n = usize::try_from(left).map_or(buf.len(), |l| l.min(buf.len()));
+            disk.read_exact(&mut buf[..n])?;
+            out.write_all(&buf[..n])?;
+            left -= n as u64;
+        }
+    }
+    util::run(
+        std::process::Command::new("cp")
+            .arg("-R")
+            .arg(inputs.join("packages"))
+            .arg(share.join("packages")),
+    )?;
+    fs::create_dir_all(share.join("repos"))?;
+    fs::write(
+        share.join("repos/medium.conf"),
+        "# The medium's own packages; nothing is fetched (docs/INSTALLER.md §5.5).\n\
+         medium: {\n  url: \"file:///usr/local/share/abyss-install/packages\",\n  \
+         signature_type: \"none\",\n  enabled: yes\n}\n",
+    )?;
+    fs::write(share.join("system"), "pkg\ndoas\n")?;
+    let pkg = fs::read_dir(share.join("packages/All/Hashed"))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("pkg-"))
+        })
+        .ok_or("the medium's packages have no pkg")?;
+    util::run(
+        std::process::Command::new("tar")
+            .arg("-xf")
+            .arg(&pkg)
+            .arg("-C")
+            .arg(stage)
+            .arg("/usr/local/sbin/pkg-static"),
+    )?;
+    Ok(())
 }
 
 /// The test programs and their tools, onto a root's stage.

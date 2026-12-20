@@ -321,7 +321,7 @@ prints the step list; tests compare it with golden lists.
 
 ### 5.6 The test
 
-`cargo xtask installer-test --arch <arch>` boots the **medium** in QEMU with an empty disk beside it,
+The `<arch>-installer` boot case (`cargo xtask --remote test --tier boot --case x86_64-installer`) boots the **medium** in QEMU with an empty disk beside it,
 gives `abyss-install` a plan, powers off, boots the installed disk **alone**, and passes when the
 chosen desktop's login screen is up (for Otorongo: `loginwindow` and the greeter running, the
 WindowServer on the display) and `uname -v` names AbyssBSD. The medium of milestone 1 is the stick's
@@ -390,7 +390,7 @@ On an encrypted install the owner's password is also the GELI passphrase (§3.4)
 | **I.3** | *Superseded (ADR-0041): Otorongo's `loginwindow` and greeter are the login; D3 to D5 run them on this kernel* | | |
 | **I.4** | *Superseded 2026-12-20 by I.4a to I.4e* | | |
 | **I.4a** | `installer/`: `InstallKit` (plan, validation, inventory parsers, safety, steps) and `abyss-install` as a command, `--dry-run`. **Done 2026-12-20**: inventory from `kern.geom.confxml` (access counts mark a disk in use), 19 tests green on Linux and in the FreeBSD jail (`installer/tools/dev`); fixture from the build server; the X870E, Orange Pi and QEMU fixtures and the run of `abyss-install` itself come with I.4b | — | Golden step lists and every refusal tested on Linux and FreeBSD; fixtures from the X870E, the Orange Pi and QEMU |
-| **I.4b** | The milestone-1 medium (§5.6) and `cargo xtask installer-test`, desktop `none` | I.4a | amd64: the medium installs to an empty disk in QEMU and the disk boots alone |
+| **I.4b** | The milestone-1 medium (§5.6) and the `<arch>-installer` boot case, desktop `none`. **Done 2026-12-20** on amd64: `cargo xtask image --root medium` (inputs from `installer/tools/medium-inputs`: `abyss-install` with its Swift libraries by `$ORIGIN`, and an offline repository of `pkg` and `doas`; `pkg-static` on the medium, base's `pkg(7)` would fetch); `x86_64-installer` passes: the medium and a wrong serial refused, a dry run writes nothing, the install runs, the disk boots alone, the account logs in and is root through `doas`, both file systems check clean | I.4a | amd64: the medium installs to an empty disk in QEMU and the disk boots alone |
 | **I.4c** | The offline repository and desktop `otorongo` | I.4b, D8a | The installed disk boots to Otorongo's login screen, with no network during the install |
 | **I.4d** | arm64 | I.4c | As I.4c in QEMU on arm64 |
 | **I.4e** | The `Installer` window and the socket (milestone 2), the live medium (milestone 3), then ZFS and encrypted layouts | I.4d, M-Z, `geom_eli` | RELEASE2 §5's exit, the X870E's second NVMe included |
