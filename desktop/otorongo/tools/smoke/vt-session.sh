@@ -44,7 +44,7 @@ waitlog() {
     done
     return 1
 }
-logsize() { wc -c <"$LOG" 2>/dev/null | tr -d ' ' || echo 0; }
+logsize() { if [ -f "$LOG" ]; then wc -c <"$LOG" | tr -d " "; else echo 0; fi; }
 active() { "$LW" --vt-active 2>/dev/null; }
 
 [ "$(id -u)" = 0 ] || { say "run as root"; exit 2; }

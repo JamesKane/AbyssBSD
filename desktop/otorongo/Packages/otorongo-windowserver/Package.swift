@@ -27,7 +27,8 @@ let package = Package(
         .systemLibrary(name: "CXkb", pkgConfig: "xkbcommon"),
         .systemLibrary(name: "CPixman", pkgConfig: "pixman-1"),
         // libwayland's event model is macros; this is the trampoline.
-        .target(name: "CWlroots", dependencies: ["CWlrootsSys", "CWaylandServer"]),
+        // libxcb: the X window's own _NET_WM_PID, where the X server gives wlroots none (CWlroots/xwayland.c).
+        .target(name: "CWlroots", dependencies: ["CWlrootsSys", "CWaylandServer"], linkerSettings: [.linkedLibrary("xcb")]),
         // Counts allocations by interposing the allocator. Works only in an
         // executable, never in an .xctest bundle (ADE HANDOFF §2.37).
         .target(name: "CAllocProbe"),

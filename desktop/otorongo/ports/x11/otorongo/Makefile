@@ -22,6 +22,7 @@ LIB_DEPENDS=	libcairo.so:graphics/cairo \
 		libpixman-1.so:x11/pixman \
 		libwayland-client.so:graphics/wayland \
 		libwlroots-0.20.so:x11-toolkits/wlroots020 \
+		libxcb.so:x11/libxcb \
 		libxkbcommon.so:x11/libxkbcommon
 BUILD_DEPENDS+=	${LOCALBASE}/lib/libepoll-shim.so:devel/libepoll-shim
 RUN_DEPENDS=	swift-runtime>=6.4:lang/swift-runtime \

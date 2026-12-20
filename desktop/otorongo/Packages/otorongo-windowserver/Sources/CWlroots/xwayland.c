@@ -10,6 +10,7 @@
 
 #if WLR_HAS_XWAYLAND
 #include <wlr/xwayland.h>
+#include <xcb/xcb.h>
 #endif
 
 bool tw_xwayland_executable_found(void) {
@@ -31,14 +32,21 @@ bool tw_xwayland_executable_found(void) {
 
 bool tw_xwayland_available(void) { return true; }
 
+/* The server this process runs, for the one question wlroots does not answer on every system (see tw_xsurface_pid). */
+static struct wlr_xwayland *the_xwayland;
+
 struct wlr_xwayland *tw_xwayland_create(struct wl_display *display, struct wlr_compositor *compositor,
                                         struct wlr_seat *seat, bool lazy) {
     struct wlr_xwayland *x = wlr_xwayland_create(display, compositor, lazy);
+    if (x) the_xwayland = x;
     if (x && seat) wlr_xwayland_set_seat(x, seat);
     return x;
 }
 
-void tw_xwayland_destroy(struct wlr_xwayland *x) { if (x) wlr_xwayland_destroy(x); }
+void tw_xwayland_destroy(struct wlr_xwayland *x) {
+    if (x == the_xwayland) the_xwayland = NULL;
+    if (x) wlr_xwayland_destroy(x);
+}
 
 const char *tw_xwayland_display_name(const struct wlr_xwayland *x) { return x ? x->display_name : NULL; }
 
@@ -100,7 +108,43 @@ bool tw_xsurface_override_redirect(const struct wlr_xwayland_surface *s) { retur
 const char *tw_xsurface_title(const struct wlr_xwayland_surface *s) { return s->title; }
 const char *tw_xsurface_class(const struct wlr_xwayland_surface *s) { return s->class; }
 const char *tw_xsurface_instance(const struct wlr_xwayland_surface *s) { return s->instance; }
-pid_t tw_xsurface_pid(const struct wlr_xwayland_surface *s) { return s->pid; }
+/* wlroots takes the pid from the X server's resource extension, which asks the socket's peer credentials: the X server on
+ * FreeBSD does not fill the pid in (D4: kcalc under Xwayland in the AbyssBSD guest, pid 0). The window's own _NET_WM_PID is
+ * then read over a connection of ours to the same server. It is the client's claim and nothing more; whoever relies on the
+ * pid compares it with the pid the kernel names for the connection that registered the menus (dbus-bridge does). */
+static pid_t claimed_pid(uint32_t window) {
+    static xcb_connection_t *connection;
+    static bool tried;
+    static xcb_atom_t atom;
+    if (!the_xwayland || !the_xwayland->display_name) return 0;
+    if (!tried) {
+        tried = true;
+        connection = xcb_connect(the_xwayland->display_name, NULL);
+        if (connection && xcb_connection_has_error(connection)) { xcb_disconnect(connection); connection = NULL; }
+        if (connection) {
+            const char name[] = "_NET_WM_PID";
+            xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(connection,
+                xcb_intern_atom(connection, 1, sizeof name - 1, name), NULL);
+            if (r) { atom = r->atom; free(r); }
+        }
+    }
+    if (!connection || atom == XCB_ATOM_NONE) return 0;
+    xcb_get_property_reply_t *r = xcb_get_property_reply(connection,
+        xcb_get_property(connection, 0, window, atom, XCB_ATOM_CARDINAL, 0, 1), NULL);
+    if (!r) return 0;
+    pid_t pid = 0;
+    if (r->type == XCB_ATOM_CARDINAL && r->format == 32 && xcb_get_property_value_length(r) == 4) {
+        uint32_t value;
+        memcpy(&value, xcb_get_property_value(r), sizeof value);
+        pid = (pid_t)value;
+    }
+    free(r);
+    return pid > 0 ? pid : 0;
+}
+
+pid_t tw_xsurface_pid(const struct wlr_xwayland_surface *s) {
+    return s->pid > 0 ? s->pid : claimed_pid(s->window_id);
+}
 struct wlr_xwayland_surface *tw_xsurface_parent(const struct wlr_xwayland_surface *s) { return s->parent; }
 bool tw_xsurface_fullscreen(const struct wlr_xwayland_surface *s) { return s->fullscreen; }
 bool tw_xsurface_maximized(const struct wlr_xwayland_surface *s) { return s->maximized_horz && s->maximized_vert; }
