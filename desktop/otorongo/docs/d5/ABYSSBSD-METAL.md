@@ -69,7 +69,7 @@ komeda/seatd reset in ORANGE-PI.md does not occur on AbyssBSD's own driver).
 logs "serving ... on DP-1 (drm), renderer pixman", the output attached again after the VT return, and no error. But neither the
 WindowServer nor the komeda driver logs a committed frame, a page flip or a flip timeout, so whether any frame reached the plane is
 **unknown**; with pixman the picture goes through a dumb buffer scanned out by komeda's layer, and that path (and the CRTC/plane
-state after the modeset) is the first suspect. **Open defect: the DRM session draws nothing visible on komeda.** Next step: log
+state after the modeset) is the first suspect. **Open defect (fixed the same day, see "The black screen, found and fixed" below): the DRM session draws nothing visible on komeda.** Next step: log
 flips in the komeda driver and the WindowServer's DRM backend (first flip, flip count, errors), then read them over ssh while the
 owner watches. **Screenshot: none.** The WindowServer does not implement wlr-screencopy (`grim`: "compositor doesn't support the screen capture
 protocol"); no other capture tool of ours exists for a DRM output on the board. The display's content is known only from logs.
@@ -90,6 +90,41 @@ adversary commits (limits: at most 3 missed, load arrived, median within 10 %). 
 CPUs, **not on the DRM output**: the bench harness has no mode that runs on a DRM output, so "C1 and C2 on metal" in the PHASE2 sense
 (page flips on real hardware) is **not done**. C1 (`bench-metronome`, `headless`) is not built for aarch64 (the cross build omits those
 products); not run.
+
+## The black screen, found and fixed (2026-12-20, owner watching)
+
+Climbing from the bottom of the display stack, the owner reading the monitor at each step (scripts in `~/.cache/opi-black/`):
+
+| Step | What ran | Seen |
+|---|---|---|
+| 1 | `tests/graphics/kmsflip.c` on `card1` (raw ioctls, dumb buffers, page flips, no libdrm) | test patterns correct |
+| 2 | stock Sway, pixman, on the system seatd, VT 1 | the three panels |
+| 3 | our session, `otorongo_session_vt=0` (VT 1) | the blue background only, then the pointer not moving |
+| 4 | `WindowServer run --frames 300` alone | still running after 2 minutes (300 frames are 5 s), main thread in `ppoll` |
+
+`kmsflip` changed to read the flip event (`kmsev`) showed the cause: **the event's time was 2762.92 s while `CLOCK_MONOTONIC` read
+426.37 s.** komeda (and amdgpu's RDNA2 display) stamp the vertical blank with `sched::now_ns()`, the platform counter, which on a board
+runs from power-on (through the firmware and every warm reset), while programs read uptime. The WindowServer schedules its next
+frame from a present time with the hardware-clock flag, so it computed a deadline 39 minutes away and slept toward it; the screen kept
+its first frame. Sway does not schedule from these times, so it drew. In QEMU the counter starts with the machine, which hid it (D3
+passed on virtio-gpu, whose events the DRM core's own timer stamps).
+
+Fix, kernel commit `6d761071`: `Kms::vblank` takes a driver's time on the platform clock and moves it onto the uptime clock, as far in
+the past as it was; the kernel's `drm::Env.now_ns` is the clock `clock_gettime(CLOCK_MONOTONIC)` reads (`timers::now`), which also lines
+up the absolute timeouts of syncobj waits; unit test `vblank_time_moves_to_uptime`. After it, on the board:
+
+| Check | Result |
+|---|---|
+| `kmsev`: flip event against `CLOCK_MONOTONIC` | 34.601595 against 34.601600 (5 µs) |
+| `WindowServer run --frames 300` | 300 frames, **0 missed flips**, period 16.68 ms |
+| session on VT 1 | desktop, the pointer follows the mouse, a new Finder window opens (owner) |
+| session on VT 9 (rc default) | desktop shown (owner) |
+| VT 9, away to VT 1 for 10 s, back | console, then the desktop **with its windows** (owner); log: seat away, DP-1 attached, seat back |
+| stop | the screen stayed on VT 9's empty text window (no getty; keyboard seemed dead): rc script fixed (`df413b69`), it gives VT 1 back on stop; checked (owner) |
+| stock Sway, GLES on Mali (panthor, harness libdrm) | runs; jellyfish about 4,000 frames a second (4,100 steady and 5,155 best in November; to look at later), no GPU faults |
+| `gtk3-demo` and Firefox (`about:policies`) in our session on VT 9 | both up and drawn (owner); **tearing** while Firefox's default-browser prompt was shown: open |
+
+The same clock fix applies to the X870E's display (RDNA2 passes the same counter time); not run there yet.
 
 ## What the owner must look at
 
