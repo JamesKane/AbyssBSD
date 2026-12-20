@@ -71,11 +71,30 @@ public final class TerminalSession {
         ttyName = Spawn.terminalName(master) ?? ""
         process = consume p
         isRunning = true
-        let source = DispatchSource.makeReadSource(fileDescriptor: master, queue: .main)
+        guard let source = TerminalSession.readSource(master: master) else { return }
         let box = Weak(self)
         source.setEventHandler { MainActor.assumeIsolated { _ = box.session?.pump() } }
         source.resume()
         reader = source
+    }
+
+    /// A dispatch source on a descriptor of its own (a duplicate of the master), closed when its cancel has run: cancelling is
+    /// asynchronous, the master is closed at once when the session ends, and libdispatch complains ("BUG in libdispatch
+    /// client: kevent delete: Bad file descriptor", seen in the AbyssBSD guest) when a source outlives its descriptor.
+    private static func readSource(master: Int32) -> DispatchSourceRead? {
+        let own = fcntl(master, F_DUPFD_CLOEXEC, 0)
+        guard own >= 0 else { return nil }
+        let source = DispatchSource.makeReadSource(fileDescriptor: own, queue: .main)
+        source.setCancelHandler { closeDescriptor(own) }
+        return source
+    }
+
+    private static func writeSource(master: Int32) -> DispatchSourceWrite? {
+        let own = fcntl(master, F_DUPFD_CLOEXEC, 0)
+        guard own >= 0 else { return nil }
+        let source = DispatchSource.makeWriteSource(fileDescriptor: own, queue: .main)
+        source.setCancelHandler { closeDescriptor(own) }
+        return source
     }
 
     /// The user's shell as a login shell, or `/bin/sh`.
@@ -160,7 +179,7 @@ public final class TerminalSession {
 
     private func armWriter() {
         guard writer == nil, master >= 0 else { return }
-        let source = DispatchSource.makeWriteSource(fileDescriptor: master, queue: .main)
+        guard let source = TerminalSession.writeSource(master: master) else { return }
         let box = Weak(self)
         source.setEventHandler { MainActor.assumeIsolated { box.session?.flush() } }
         source.resume()
@@ -206,3 +225,6 @@ public final class TerminalSession {
         isRunning = false
     }
 }
+
+/// `close(2)`, from outside `TerminalSession`, whose own `close()` hides it.
+private func closeDescriptor(_ fd: Int32) { _ = close(fd) }

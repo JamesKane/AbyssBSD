@@ -80,8 +80,11 @@ func startExtras() {
                     if !watcher.changed().isEmpty { idle.reload() }
                 }
             }
+            // The watcher owns the descriptor: the source's cancel handler holds it, so that it is closed only after the
+            // source has left the kernel queue (libdispatch complains otherwise: "kevent delete: Bad file descriptor").
+            source.setCancelHandler { withExtendedLifetime(watcher) {} }
             source.resume()
-            idle.retained = [watcher, source]
+            idle.retained = [source]
         }
     }
     return idle

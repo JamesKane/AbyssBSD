@@ -14,7 +14,8 @@
 #   -s   after x11/otorongo stages, run the headless session smoke from its staged tree (tools/smoke/staged-session.sh),
 #        with the port's source tree (and so every .build) moved aside
 #   -u   `git pull` the ports tree first (otherwise it is cloned once, shallow, and left alone)
-#   -k   keep the work directories of a port that built (default: `make clean` after a success)
+#   -k   keep the work directories of a port that built (default: `make clean` after a success); with the sources and release
+#        builds kept, tools/smoke/install-helpers.sh -n takes the smoke helpers from them
 #   -d   (root) install the build, library and run dependencies that are absent, from the pkg repository, before each port
 #   -i   (root, with -p) `pkg add` each package after it is made, so that the next port's `pkg create` finds its dependency
 #        registered (poudriere does this by building in dependency order)
@@ -49,6 +50,8 @@ PATH=/usr/local/swift6/usr/local/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/us
 export PATH
 OVERLAY=$WORK/overlay
 say() { echo "build-ports: $*"; }
+# Is the port with this origin installed? (`pkg info -qO` answers yes for any origin on pkg 2.9.)
+installed() { [ -n "$(pkg query -e "%o = $1" %n 2>/dev/null)" ]; }
 
 # 1. The ports tree.
 if [ ! -d "$PORTSDIR/Mk" ]; then
@@ -80,7 +83,7 @@ pmake() { # pmake PORT TARGET...
     port=$1; shift
     make -C "$OVERLAY/$port" PORTSDIR="$PORTSDIR" OVERLAYS="$OVERLAY" DISTDIR="$WORK/distfiles" \
         WRKDIRPREFIX="$WORK/wrk" PACKAGES="$WORK/packages" BATCH=yes DISABLE_VULNERABILITIES=yes \
-        DEV_WARNING_WAIT=0 -DNO_DEPENDS "$@"
+        DEV_WARNING_WAIT=0 -DNO_DEPENDS -DNOCLEANDEPENDS "$@"
 }
 
 say "make makesum (distinfo for this tarball and swift-syntax)"
@@ -90,12 +93,12 @@ cat "$OVERLAY/x11/otorongo/distinfo"
 status=0
 for port in "$@"; do
     say "== $port"
-    # What `make stage` needs installed (build and library dependencies, as origins); runtime-only dependencies, such as
+    # What `make stage` needs installed (build and library dependencies, as origins: `build-depends-list` has both); runtime-only dependencies, such as
     # the Firefox or GIMP the foreign port may depend on, are not needed to stage, so they are not asked for.
-    need=$(pmake "$port" build-depends-list lib-depends-list 2>/dev/null | sed "s|^$PORTSDIR/||; s|^$OVERLAY/||" | sort -u)
+    need=$(pmake "$port" build-depends-list 2>/dev/null | sed "s|^$PORTSDIR/||; s|^$OVERLAY/||" | sort -u)
     absent=
     for o in $need; do
-        pkg info -qO "$o" 2>/dev/null || absent="$absent $o"
+        installed "$o" || absent="$absent $o"
     done
     if [ $DEPS = 1 ]; then
         # Run-time dependencies too (the package's own list must name installed packages); the overlay's ports are not in
@@ -106,11 +109,11 @@ for port in "$@"; do
         need="$need $rundeps"
         for o in $need; do
             [ -d "$OVERLAY/$o" ] && continue
-            pkg info -qO "$o" 2>/dev/null || pkg install -y "$o" || say "could not install $o"
+            installed "$o" || pkg install -y "$o" || say "could not install $o"
         done
         absent=
         for o in $need; do
-            [ -d "$OVERLAY/$o" ] || pkg info -qO "$o" 2>/dev/null || absent="$absent $o"
+            [ -d "$OVERLAY/$o" ] || installed "$o" || absent="$absent $o"
         done
     fi
     if [ -n "$absent" ]; then

@@ -4,6 +4,8 @@
 # PHASE6 S3: the login window in a real (headless) session. loginwindow runs oto-greeter before it starts
 # the session; the smoke chooses the person with Return, types a wrong password (the session must not
 # start), then the right one (it must), using the greeter's fake authenticator so no PAM or account is needed.
+#   OTO_GREETER_PASSWORD=SECRET   asks the system's PAM instead (the service the port installs, `otorongo`): the person is
+#                                 the user running the smoke, SECRET their password (D8: the login window on a real stack)
 #
 #   tools/smoke/greeter.sh [tree]   (build the shell, windowserver and services first)
 set -u
@@ -18,10 +20,12 @@ WS=$(oto_product otorongo-windowserver WindowServer)
 VK=$(oto_product otorongo-windowserver oto-vkeyboard)
 VP=$(oto_product otorongo-windowserver oto-vpointer)
 me=$(id -un)
+pw=open-sesame; auth="--fake-auth $me:open-sesame"
+if [ -n "${OTO_GREETER_PASSWORD:-}" ]; then pw=$OTO_GREETER_PASSWORD; auth=; fi
 E="XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0"
 mkfifo "$R/keys"
 env XDG_RUNTIME_DIR=$R HOME=$H "$LW" --headless --windowserver "$WS" --no-bootstrapd \
-    --greeter "$GR" --fake-auth "$me:open-sesame" --user "$me=Smoke Tester" --computer "Smoke Mac" -- >"$R/lw.log" 2>&1 &
+    --greeter "$GR" $auth --user "$me=Smoke Tester" --computer "Smoke Mac" -- >"$R/lw.log" 2>&1 &
 lw=$!
 i=0; while [ $i -lt 50 ] && ! [ -S "$R/otorongo/wayland-0" ]; do sleep 0.2; i=$((i + 1)); done
 [ -S "$R/otorongo/wayland-0" ] || { echo "no display"; cat "$R/lw.log"; kill $lw 2>/dev/null; exit 1; }
@@ -37,7 +41,7 @@ grep -q "greeter started" "$R/lw.log" || { echo "the greeter did not start"; ok=
 grep -q "logged in" "$R/lw.log" && { echo "a wrong password logged in"; ok=0; }
 kill -0 $lw 2>/dev/null || { echo "loginwindow ended after a wrong password"; ok=0; }
 # Select-all is not assumed: the field was cleared by the refusal, so the right password goes in whole.
-{ echo "t open-sesame"; sleep 0.3; echo "k 28"; sleep 3; } >&3
+{ echo "t $pw"; sleep 0.3; echo "k 28"; sleep 3; } >&3
 grep -q "$me logged in" "$R/lw.log" || { echo "the right password did not log in"; ok=0; }
 grep -q "session is up" "$R/lw.log" || { echo "the session did not start"; ok=0; }
 exec 3>&-
