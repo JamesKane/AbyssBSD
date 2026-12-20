@@ -369,7 +369,7 @@ pub(crate) fn cmd_run(mut args: Args) -> Result<()> {
     vm.venus = venus;
     if virtio_gpu {
         vm.devices
-            .extend(["-device".into(), "virtio-gpu-pci".into()]);
+            .extend(["-device".into(), "virtio-gpu-pci,id=gpu0".into()]);
     }
 
     let mut cmd = vm.command()?;

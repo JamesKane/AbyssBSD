@@ -192,7 +192,15 @@ package final class WlrootsSession {
             unsafe session = unsafe sess
         }
         unsafe backend = unsafe b
-        guard let r = unsafe wlr_renderer_autocreate(b) else { unsafe wl_display_destroy(d); throw .noRenderer }
+        // A card with no way to render on it (virtio-gpu 2D, a firmware framebuffer: no render node, no EGL) fails the
+        // GPU renderers; the software renderer draws into dumb buffers on any card. Fall back to it unless the
+        // environment chose a renderer (WLR_RENDERER still wins). Found on AbyssBSD's virtio-gpu card (D3, aarch64).
+        var made = unsafe wlr_renderer_autocreate(b)
+        if made == nil, unsafe getenv("WLR_RENDERER") == nil {
+            unsafe setenv("WLR_RENDERER", "pixman", 1)
+            made = unsafe wlr_renderer_autocreate(b)
+        }
+        guard let r = made else { unsafe wl_display_destroy(d); throw .noRenderer }
         unsafe renderer = unsafe r
         guard let a = unsafe wlr_allocator_autocreate(b, r) else { unsafe wl_display_destroy(d); throw .noAllocator }
         unsafe allocator = unsafe a
