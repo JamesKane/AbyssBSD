@@ -6,7 +6,7 @@ ports build runs in the amd64 guest (this file); aarch64 runs only the smokes (`
 **Result: the four ports build in the guest from the ports tree (about 12 minutes, KVM, 8 CPUs), their packages install on a clean
 system with `pkg add`, and all 21 smokes pass against the installed system with no `.build` directory on the machine
 (`find / -xdev -name .build` finds none); plus `vt-session.sh` on a real DRM card and `sdk-client.sh`.** The Firefox policy is read.
-One item needs the owner: PAM login for a session started as an ordinary user (see "What is left"). Logs: [amd64/](amd64/).
+PAM login for a session started as an ordinary user works through the privileged helper `otorongo_authd` (see "D8"). Logs: [amd64/](amd64/).
 
 ## Setup (local, KVM)
 
@@ -109,9 +109,19 @@ No smoke is not applicable on amd64. 24 of 24 pass: 21 from `run-installed.sh`, 
 - **`otorongo_session`**: started by rc in `vt-session.sh` (`otorongo_session_autologin`): `loginwindow` takes VT 9, starts the seven
   components, "session is up (7 of 7 component(s) running)"; `service otorongo_session stop` ends it.
 - **`etc/pam.d/otorongo`**: installed as a sample and copied by the package's finish script. `greeter.sh` with a real account
-  (`OTO_GREETER_PASSWORD=...`, new in this work) **as root**: the right password starts the session, a wrong one is refused; a
-  temporary `pam_deny` in the file made the right password fail, so this file is the one consulted. **As the unprivileged `oto`
-  the right password does not log in**: see below.
+  (`OTO_GREETER_PASSWORD=...`) as root: the right password starts the session, a wrong one is refused; a temporary `pam_deny` in
+  the file made the right password fail, so this file is the one consulted. As the unprivileged `oto` this failed (`pam_unix`
+  cannot read `master.passwd`); the owner chose a privileged helper, below.
+- **`otorongo_authd`** (the helper, 2026-12-20, `docs/AUTH-HELPER.md`): `sysrc otorongo_authd_enable=YES; service otorongo_authd start`
+  leaves a daemon and `/var/run/otorongo/auth.sock` (mode 0666, in a root-owned 0755 directory). **`greeter.sh` with
+  `OTO_GREETER_PASSWORD` as the ordinary user `oto` passes with a real PAM conversation**: the wrong password is refused (syslog:
+  `denied oto for uid 1001 pid ...: refused by PAM`), the right one logs in (`accepted oto ...`); with the helper stopped the same
+  run fails (the stale socket makes the client fall back to PAM in its own process, which cannot read the password database), so the
+  helper is what makes it work. `service otorongo_authd stop` and `restart` are clean (no process, no socket file left after the
+  fix to `stop_postcmd`). Log: [amd64/pam-helper.log](amd64/pam-helper.log). Packages were built in the guest by `build-ports.sh`
+  (this also caught a FreeBSD-only compile error that Linux did not show: `SOCK_SEQPACKET` is an enum there, so the socket is made in C).
+  Not run in the guest: the lock screen (same `PAM.authenticate`, same path), a hung conversation's kill at 15 seconds and the limit of
+  8 (unit tests cover the decisions and the codec; the child, kill and busy paths are in `auth-helper/main.swift` only).
 
 ## D19
 
@@ -154,11 +164,7 @@ No smoke is not applicable on amd64. 24 of 24 pass: 21 from `run-installed.sh`, 
 
 ## What is left
 
-- **PAM as an ordinary user (owner).** `loginwindow` runs as the session user (rc: `daemon -u USER`), and on FreeBSD `pam_unix` cannot
-  read `master.passwd` without root, so the greeter's real authentication, and the lock screen's, fail for a non-root user (a wrong
-  and the right password are both refused). `PHASE6` already lists "loginwindow runs as the user". A real login needs authentication
-  by a privileged helper (a setuid or rc-started daemon like the settings helper that answers one PAM conversation), or a root
-  `loginwindow` that drops privileges. It is a design, not a one-line fix.
+- **PAM as an ordinary user: done** (`otorongo_authd`, above). Open there: the hung-conversation and busy paths in a guest, aarch64.
 - **Memory.** The `x11/otorongo` build needs swap in the guest (above), because our kernel pages nothing out; `docs/SWAP.md` and the
   release-2 item on swap cover it. 12 GB without swap is not enough for 8 jobs of the Swift compiler.
 - Re-run the guest once with the `WaylandBackend` fix (defect 6) and check `/var/log/messages` for dispatch warnings; the aarch64

@@ -6,6 +6,7 @@
 
 import Foundation
 import Testing
+internal import COtoPlatform
 @_spi(Otorongo) import OtoPlatform
 
 #if canImport(Glibc)
@@ -18,7 +19,7 @@ private func request(_ user: String = "oto", _ password: String = "open-sesame",
 
 private func pair() -> (Int32, Int32) {
     var fds: [Int32] = [0, 0]
-    let rc = unsafe socketpair(AF_UNIX, Int32(SOCK_SEQPACKET.rawValue) | Int32(SOCK_NONBLOCK.rawValue), 0, &fds)
+    let rc = unsafe oto_seqpacket_pair(&fds)
     precondition(rc == 0)
     return (fds[0], fds[1])
 }
@@ -129,7 +130,7 @@ private func pair() -> (Int32, Int32) {
         #expect(!AuthHelperClient.isPresent(at: path))
         #expect(AuthHelperClient.authenticate(path: path, user: "x", password: "y") == .noHelper)
         // A listener that is gone leaves its file behind.
-        let s = socket(AF_UNIX, Int32(SOCK_SEQPACKET.rawValue), 0)
+        let s = oto_seqpacket_socket()
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)

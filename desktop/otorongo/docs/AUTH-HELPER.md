@@ -1,6 +1,6 @@
 # The authentication helper
 
-Status: built and verified in an amd64 guest (see `docs/d4/AMD64.md`, "D8"). Owner's decision, 2026-12-20: PAM login for
+Status: built and verified in an amd64 guest (`docs/d4/AMD64.md`, "D8"; log `docs/d4/amd64/pam-helper.log`; not yet run on aarch64). Owner's decision, 2026-12-20: PAM login for
 a session user goes through a privileged helper.
 
 ## Why

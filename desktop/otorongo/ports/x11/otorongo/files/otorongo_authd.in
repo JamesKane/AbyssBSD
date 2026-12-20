@@ -20,6 +20,7 @@
 name="otorongo_authd"
 rcvar="${name}_enable"
 start_precmd="${name}_prestart"
+stop_postcmd="${name}_poststop"
 
 load_rc_config "$name"
 
@@ -34,6 +35,12 @@ command_args="-f -p ${pidfile} -T ${name} /usr/bin/env OTO_AUTH_SOCKET=${otorong
 otorongo_authd_prestart()
 {
 	/bin/mkdir -p "$(/usr/bin/dirname "${otorongo_authd_socket}")"
+	/bin/rm -f "${otorongo_authd_socket}"
+}
+
+otorongo_authd_poststop()
+{
+	# SIGTERM ends the daemon without removing its socket file; a stale file is harmless (clients fall back) but untidy.
 	/bin/rm -f "${otorongo_authd_socket}"
 }
 

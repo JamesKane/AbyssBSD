@@ -168,7 +168,7 @@ public enum AuthHelperClient {
     public static func authenticate(path: String, user: String, password: String,
                                     service: String = AuthWire.service,
                                     timeoutMilliseconds: Int32 = 20_000) -> Outcome {
-        let s = socket(AF_UNIX, Int32(SOCK_SEQPACKET.rawValue) | Int32(SOCK_CLOEXEC.rawValue) | Int32(SOCK_NONBLOCK.rawValue), 0)
+        let s = oto_seqpacket_socket()
         guard s >= 0 else { return .failed("socket: \(SystemError.text(errno))") }
         defer { close(s) }
         return authenticate(connectedTo: s, path: path, user: user, password: password, service: service,

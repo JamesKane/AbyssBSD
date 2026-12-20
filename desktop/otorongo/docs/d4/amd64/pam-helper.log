@@ -1,0 +1,30 @@
+AMD64 AbyssBSD guest (our kernel, FreeBSD 15.2 userland), 2026-12-20. Packages built in the guest by tools/ci/build-ports.sh -p -d -i
+(otorongo 0.7.0 with auth-helper), installed with pkg add. oto: ordinary user (uid 1001, group video), not in wheel.
+
+== rc: start
+otorongo_authd_enable:  -> YES
+Starting otorongo_authd.
+otorongo_authd is running as pid 11400.
+drwxr-xr-x  2 root wheel 512 Dec 20 10:49 /var/run/otorongo
+srw-rw-rw-  1 root wheel 0 Dec 20 10:49 /var/run/otorongo/auth.sock
+
+== tools/smoke/greeter.sh as oto, OTO_GREETER_PASSWORD set (real PAM through the helper; a wrong password first, then the right one)
+greeter: ok
+loginwindow: greeter started (/usr/local/libexec/otorongo/oto-greeter)
+loginwindow: oto logged in
+loginwindow: session is up (0 of 0 component(s) running)
+
+== syslog (/var/log/auth.log)
+Dec 20 10:49:00 abyss otorongo_authd[11400]: ready on /var/run/otorongo/auth.sock
+Dec 20 10:49:08 abyss otorongo_authd[11478]: denied oto for uid 1001 pid 11468: refused by PAM
+Dec 20 10:49:10 abyss otorongo_authd[11482]: accepted oto for uid 1001 pid 11468
+
+== negative control: helper stopped (stale socket file, so PAM runs in the greeter's own process, as oto)
+the right password did not log in
+the session did not start
+greeter: failed
+
+== rc: stop, restart, stop
+Stopping otorongo_authd. / Waiting for PIDS: ... / otorongo_authd is not running. (no auth-helper process)
+Starting otorongo_authd. ... restart ... otorongo_authd is running as pid 11715.
+The first version of the script left auth.sock behind after stop; stop_postcmd now removes it (checked: directory empty after stop).

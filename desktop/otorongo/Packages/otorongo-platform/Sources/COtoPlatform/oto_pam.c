@@ -9,6 +9,7 @@
 #include "oto_platform.h"
 
 #include <dlfcn.h>
+#include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,4 +103,14 @@ void oto_wipe(void *p, size_t len)
     /* volatile so that the compiler does not drop the wipe */
     volatile unsigned char *w = p;
     for (size_t i = 0; i < len; i++) w[i] = 0;
+}
+
+int oto_seqpacket_socket(void)
+{
+    return socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+}
+
+int oto_seqpacket_pair(int fds[2])
+{
+    return socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, fds);
 }

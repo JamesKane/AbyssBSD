@@ -264,6 +264,11 @@ int oto_parse_proc(const char *stat, size_t stat_len, const char *status, size_t
 int oto_pam_authenticate(const char *library, const char *service, const char *user,
                          const char *password, char *why, size_t why_len);
 
+/* A close-on-exec, non-blocking SOCK_SEQPACKET socket of the Unix domain (-1 with errno), and a connected pair of them
+ * (0, or -1 with errno): the constants are an enum in Linux's Swift import and plain integers on FreeBSD's. */
+int oto_seqpacket_socket(void);
+int oto_seqpacket_pair(int fds[2]);
+
 /* Overwrite `len` bytes at `p` with zeros; the compiler may not drop it (secrets: passwords). */
 void oto_wipe(void *p, size_t len);
 
