@@ -1,0 +1,38 @@
+1. create the partition table
+   gpart create -s gpt vtbd1
+2. add the EFI system partition
+   gpart add -a 1m -t efi -s 512m -l abyssefi vtbd1
+3. add the swap partition
+   gpart add -a 1m -t freebsd-swap -s 4096m -l abyssswap vtbd1
+4. add the system partition
+   gpart add -a 1m -t freebsd-ufs -l abyssroot vtbd1
+5. copy the boot loader and kernel settings
+   dd if=/usr/local/share/abyss-install/esp.img of=/dev/vtbd1p1 bs=1m
+6. copy the system
+   dd if=/usr/local/share/abyss-install/root.img of=/dev/vtbd1p3 bs=1m
+7. grow the system's file system to fill its partition
+   growfs -y /dev/vtbd1p3
+8. check the file system
+   fsck_ffs -f -p /dev/vtbd1p3
+9. turn on the file system's journal
+   tunefs -j enable /dev/vtbd1p3
+10. make the mount point
+   mkdir -p /mnt/abyss-install
+11. mount the new system
+   mount /dev/vtbd1p3 /mnt/abyss-install
+12. install the otorongo desktop
+   pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y otorongo
+13. add the account kim
+   pw -R /mnt/abyss-install useradd -n kim -c 'Kim Doe' -m -G wheel,operator,video -s /bin/sh -H 0 < (password hash)
+14. set the administrator password
+   pw -R /mnt/abyss-install usermod root -H 0 < (password hash)
+15. write the system's settings
+   sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP dumpdev=AUTO seatd_enable=YES otorongo_session_enable=YES otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
+16. set the time zone
+   cp /mnt/abyss-install/usr/share/zoneinfo/America/Chicago /mnt/abyss-install/etc/localtime
+17. record the time zone's name
+   write /mnt/abyss-install/var/db/zoneinfo: 'America/Chicago\n'
+18. use the swap partition
+   append /mnt/abyss-install/etc/fstab: '/dev/gpt/abyssswap\tnone\tswap\tsw\t0\t0\n'
+19. unmount the new system
+   umount /mnt/abyss-install

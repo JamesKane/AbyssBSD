@@ -1,0 +1,950 @@
+<mesh>
+  <class id="0xffffffff81b3da50">
+    <name>FD</name>
+  </class>
+  <class id="0xffffffff81ab68c8">
+    <name>RAID</name>
+  </class>
+  <class id="0xffffffff82682d00">
+    <name>ZFS::ZVOL</name>
+  </class>
+  <class id="0xffffffff82680c18">
+    <name>ZFS::VDEV</name>
+    <geom id="0xfffff801058e4800">
+      <class ref="0xffffffff82680c18"/>
+      <name>zfs::vdev</name>
+      <rank>3</rank>
+	<consumer id="0xfffff8047985dd00">
+	  <geom ref="0xfffff801058e4800"/>
+	  <provider ref="0xfffff80105280300"/>
+	  <mode>r1w1e1</mode>
+	</consumer>
+    </geom>
+  </class>
+  <class id="0xffffffff81b345b8">
+    <name>SWAP</name>
+    <geom id="0xfffff8012adea000">
+      <class ref="0xffffffff81b345b8"/>
+      <name>swap</name>
+      <rank>3</rank>
+	<consumer id="0xfffff8010544fc80">
+	  <geom ref="0xfffff8012adea000"/>
+	  <provider ref="0xfffff80105280500"/>
+	  <mode>r1w1e0</mode>
+	</consumer>
+    </geom>
+  </class>
+  <class id="0xffffffff81ab5410">
+    <name>PART</name>
+    <geom id="0xfffff80105280200">
+      <class ref="0xffffffff81ab5410"/>
+      <name>ada0</name>
+      <rank>2</rank>
+      <config>
+	<scheme>GPT</scheme>
+	<entries>128</entries>
+	<first>40</first>
+	<last>468862094</last>
+	<fwsectors>63</fwsectors>
+	<fwheads>16</fwheads>
+	<state>OK</state>
+	<modified>false</modified>
+      </config>
+	<consumer id="0xfffff801051af700">
+	  <geom ref="0xfffff80105280200"/>
+	  <provider ref="0xfffff8010578e800"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff801051bb400">
+	  <geom ref="0xfffff80105280200"/>
+	  <mode>r0w0e0</mode>
+	  <name>ada0p2</name>
+	  <mediasize>107374182400</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>4096</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <start>1048616</start>
+	    <end>210763815</end>
+	    <index>2</index>
+	    <type>freebsd-ufs</type>
+	    <offset>536891392</offset>
+	    <length>107374182400</length>
+	    <label>abyssroot</label>
+	    <rawtype>516e7cb6-6ecf-11d6-8ff8-00022d09712b</rawtype>
+	    <rawuuid>357ca0ba-e90e-11f1-8946-d8bbc16c6352</rawuuid>
+	    <efimedia>HD(2,GPT,357ca0ba-e90e-11f1-8946-d8bbc16c6352,0x100028,0xc800000)</efimedia>
+	  </config>
+	</provider>
+	<provider id="0xfffff801051bb600">
+	  <geom ref="0xfffff80105280200"/>
+	  <mode>r0w0e0</mode>
+	  <name>ada0p1</name>
+	  <mediasize>536870912</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>4096</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <start>40</start>
+	    <end>1048615</end>
+	    <index>1</index>
+	    <type>efi</type>
+	    <offset>20480</offset>
+	    <length>536870912</length>
+	    <label>abyssefi</label>
+	    <rawtype>c12a7328-f81f-11d2-ba4b-00a0c93ec93b</rawtype>
+	    <rawuuid>35794aee-e90e-11f1-8946-d8bbc16c6352</rawuuid>
+	    <efimedia>HD(1,GPT,35794aee-e90e-11f1-8946-d8bbc16c6352,0x28,0x100000)</efimedia>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff8010537e900">
+      <class ref="0xffffffff81ab5410"/>
+      <name>nda1</name>
+      <rank>2</rank>
+      <config>
+	<scheme>GPT</scheme>
+	<entries>128</entries>
+	<first>40</first>
+	<last>1953525134</last>
+	<fwsectors>63</fwsectors>
+	<fwheads>255</fwheads>
+	<state>OK</state>
+	<modified>false</modified>
+      </config>
+	<consumer id="0xfffff801058c3280">
+	  <geom ref="0xfffff8010537e900"/>
+	  <provider ref="0xfffff8010517a500"/>
+	  <mode>r3w3e6</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff80105280300">
+	  <geom ref="0xfffff8010537e900"/>
+	  <mode>r1w1e1</mode>
+	  <name>nda1p4</name>
+	  <alias>nvd1p4</alias>
+	  <mediasize>997782978560</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>2421161984</stripeoffset>
+	  <config>
+	    <start>4728832</start>
+	    <end>1953523711</end>
+	    <index>4</index>
+	    <type>freebsd-zfs</type>
+	    <offset>2421161984</offset>
+	    <length>997782978560</length>
+	    <label>zfs0</label>
+	    <rawtype>516e7cba-6ecf-11d6-8ff8-00022d09712b</rawtype>
+	    <rawuuid>dfd2ec00-c70f-11f1-8186-d8bbc16c6352</rawuuid>
+	    <efimedia>HD(4,GPT,dfd2ec00-c70f-11f1-8186-d8bbc16c6352,0x482800,0x74284000)</efimedia>
+	  </config>
+	</provider>
+	<provider id="0xfffff80105280500">
+	  <geom ref="0xfffff8010537e900"/>
+	  <mode>r1w1e0</mode>
+	  <name>nda1p3</name>
+	  <alias>nvd1p3</alias>
+	  <mediasize>2147483648</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>273678336</stripeoffset>
+	  <config>
+	    <start>534528</start>
+	    <end>4728831</end>
+	    <index>3</index>
+	    <type>freebsd-swap</type>
+	    <offset>273678336</offset>
+	    <length>2147483648</length>
+	    <label>swap0</label>
+	    <rawtype>516e7cb5-6ecf-11d6-8ff8-00022d09712b</rawtype>
+	    <rawuuid>dfce106a-c70f-11f1-8186-d8bbc16c6352</rawuuid>
+	    <efimedia>HD(3,GPT,dfce106a-c70f-11f1-8186-d8bbc16c6352,0x82800,0x400000)</efimedia>
+	  </config>
+	</provider>
+	<provider id="0xfffff80105280700">
+	  <geom ref="0xfffff8010537e900"/>
+	  <mode>r0w0e0</mode>
+	  <name>nda1p2</name>
+	  <alias>nvd1p2</alias>
+	  <mediasize>524288</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>272650240</stripeoffset>
+	  <config>
+	    <start>532520</start>
+	    <end>533543</end>
+	    <index>2</index>
+	    <type>freebsd-boot</type>
+	    <offset>272650240</offset>
+	    <length>524288</length>
+	    <label>gptboot0</label>
+	    <rawtype>83bd6b9d-7f41-11dc-be0b-001560b84f0f</rawtype>
+	    <rawuuid>dfc66380-c70f-11f1-8186-d8bbc16c6352</rawuuid>
+	    <efimedia>HD(2,GPT,dfc66380-c70f-11f1-8186-d8bbc16c6352,0x82028,0x400)</efimedia>
+	  </config>
+	</provider>
+	<provider id="0xfffff80105280900">
+	  <geom ref="0xfffff8010537e900"/>
+	  <mode>r1w1e2</mode>
+	  <name>nda1p1</name>
+	  <alias>nvd1p1</alias>
+	  <mediasize>272629760</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>20480</stripeoffset>
+	  <config>
+	    <start>40</start>
+	    <end>532519</end>
+	    <index>1</index>
+	    <type>efi</type>
+	    <offset>20480</offset>
+	    <length>272629760</length>
+	    <label>efiboot0</label>
+	    <rawtype>c12a7328-f81f-11d2-ba4b-00a0c93ec93b</rawtype>
+	    <rawuuid>dfc1d5d6-c70f-11f1-8186-d8bbc16c6352</rawuuid>
+	    <efimedia>HD(1,GPT,dfc1d5d6-c70f-11f1-8186-d8bbc16c6352,0x28,0x82000)</efimedia>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff8010537d100">
+      <class ref="0xffffffff81ab5410"/>
+      <name>nda0</name>
+      <rank>2</rank>
+      <config>
+	<scheme>GPT</scheme>
+	<entries>128</entries>
+	<first>34</first>
+	<last>1953525134</last>
+	<fwsectors>63</fwsectors>
+	<fwheads>255</fwheads>
+	<state>OK</state>
+	<modified>false</modified>
+      </config>
+	<consumer id="0xfffff801118b7b00">
+	  <geom ref="0xfffff8010537d100"/>
+	  <provider ref="0xfffff80479370a00"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff80105b94500">
+	  <geom ref="0xfffff8010537d100"/>
+	  <mode>r0w0e0</mode>
+	  <name>nda0p4</name>
+	  <alias>nvd0p4</alias>
+	  <mediasize>965738496</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>999237353472</stripeoffset>
+	  <config>
+	    <start>1951635456</start>
+	    <end>1953521663</end>
+	    <index>4</index>
+	    <type>ms-recovery</type>
+	    <offset>999237353472</offset>
+	    <length>965738496</length>
+	    <label></label>
+	    <rawtype>de94bba4-06d1-4d40-a16a-bfd50179d6ac</rawtype>
+	    <rawuuid>69765c72-824b-4abb-9425-9fe5ec9db095</rawuuid>
+	    <efimedia>HD(4,GPT,69765c72-824b-4abb-9425-9fe5ec9db095,0x74539800,0x1cc800)</efimedia>
+	  </config>
+	</provider>
+	<provider id="0xfffff80105b94700">
+	  <geom ref="0xfffff8010537d100"/>
+	  <mode>r0w0e0</mode>
+	  <name>nda0p3</name>
+	  <alias>nvd0p3</alias>
+	  <mediasize>999114670080</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>122683392</stripeoffset>
+	  <config>
+	    <start>239616</start>
+	    <end>1951635455</end>
+	    <index>3</index>
+	    <type>ms-basic-data</type>
+	    <offset>122683392</offset>
+	    <length>999114670080</length>
+	    <label>Basic data partition</label>
+	    <rawtype>ebd0a0a2-b9e5-4433-87c0-68b6b72699c7</rawtype>
+	    <rawuuid>3df06dbf-c7f8-4806-93a5-0af141bfbc7f</rawuuid>
+	    <efimedia>HD(3,GPT,3df06dbf-c7f8-4806-93a5-0af141bfbc7f,0x3a800,0x744ff000)</efimedia>
+	  </config>
+	</provider>
+	<provider id="0xfffff80105b94900">
+	  <geom ref="0xfffff8010537d100"/>
+	  <mode>r0w0e0</mode>
+	  <name>nda0p2</name>
+	  <alias>nvd0p2</alias>
+	  <mediasize>16777216</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>105906176</stripeoffset>
+	  <config>
+	    <start>206848</start>
+	    <end>239615</end>
+	    <index>2</index>
+	    <type>ms-reserved</type>
+	    <offset>105906176</offset>
+	    <length>16777216</length>
+	    <label>Microsoft reserved partition</label>
+	    <rawtype>e3c9e316-0b5c-4db8-817d-f92df00215ae</rawtype>
+	    <rawuuid>88285fb0-8252-4442-8e6b-9cd8e30fdbf6</rawuuid>
+	    <efimedia>HD(2,GPT,88285fb0-8252-4442-8e6b-9cd8e30fdbf6,0x32800,0x8000)</efimedia>
+	  </config>
+	</provider>
+	<provider id="0xfffff80105b94b00">
+	  <geom ref="0xfffff8010537d100"/>
+	  <mode>r0w0e0</mode>
+	  <name>nda0p1</name>
+	  <alias>nvd0p1</alias>
+	  <mediasize>104857600</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>1048576</stripeoffset>
+	  <config>
+	    <start>2048</start>
+	    <end>206847</end>
+	    <index>1</index>
+	    <type>efi</type>
+	    <offset>1048576</offset>
+	    <length>104857600</length>
+	    <label>EFI system partition</label>
+	    <rawtype>c12a7328-f81f-11d2-ba4b-00a0c93ec93b</rawtype>
+	    <rawuuid>cb8b9437-392d-4ce0-b1dc-de9c38048b17</rawuuid>
+	    <efimedia>HD(1,GPT,cb8b9437-392d-4ce0-b1dc-de9c38048b17,0x800,0x32000)</efimedia>
+	  </config>
+	</provider>
+    </geom>
+  </class>
+  <class id="0xffffffff81ab4040">
+    <name>LABEL</name>
+    <geom id="0xfffff801051bc600">
+      <class ref="0xffffffff81ab4040"/>
+      <name>ada0p2</name>
+      <rank>3</rank>
+      <config>
+      </config>
+	<consumer id="0xfffff801051b1c80">
+	  <geom ref="0xfffff801051bc600"/>
+	  <provider ref="0xfffff801051bb400"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff801051bc500">
+	  <geom ref="0xfffff801051bc600"/>
+	  <mode>r0w0e0</mode>
+	  <name>ufsid/6b07433503df3ac1</name>
+	  <mediasize>107374182400</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>4096</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <index>0</index>
+	    <length>107374182400</length>
+	    <seclength>209715200</seclength>
+	    <offset>0</offset>
+	    <secoffset>0</secoffset>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff801051bc900">
+      <class ref="0xffffffff81ab4040"/>
+      <name>ada0p2</name>
+      <rank>3</rank>
+      <config>
+      </config>
+	<consumer id="0xfffff801051b1d00">
+	  <geom ref="0xfffff801051bc900"/>
+	  <provider ref="0xfffff801051bb400"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff801051bc800">
+	  <geom ref="0xfffff801051bc900"/>
+	  <mode>r0w0e0</mode>
+	  <name>gpt/abyssroot</name>
+	  <mediasize>107374182400</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>4096</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <index>0</index>
+	    <length>107374182400</length>
+	    <seclength>209715200</seclength>
+	    <offset>0</offset>
+	    <secoffset>0</secoffset>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff801051bcc00">
+      <class ref="0xffffffff81ab4040"/>
+      <name>ada0p1</name>
+      <rank>3</rank>
+      <config>
+      </config>
+	<consumer id="0xfffff801051b1e80">
+	  <geom ref="0xfffff801051bcc00"/>
+	  <provider ref="0xfffff801051bb600"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff801051bcb00">
+	  <geom ref="0xfffff801051bcc00"/>
+	  <mode>r0w0e0</mode>
+	  <name>msdosfs/ABYSS_ESP</name>
+	  <mediasize>536870912</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>4096</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <index>0</index>
+	    <length>536870912</length>
+	    <seclength>1048576</seclength>
+	    <offset>0</offset>
+	    <secoffset>0</secoffset>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff801051bb000">
+      <class ref="0xffffffff81ab4040"/>
+      <name>ada0p1</name>
+      <rank>3</rank>
+      <config>
+      </config>
+	<consumer id="0xfffff801051b1f00">
+	  <geom ref="0xfffff801051bb000"/>
+	  <provider ref="0xfffff801051bb600"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff801051bce00">
+	  <geom ref="0xfffff801051bb000"/>
+	  <mode>r0w0e0</mode>
+	  <name>gpt/abyssefi</name>
+	  <mediasize>536870912</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>4096</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <index>0</index>
+	    <length>536870912</length>
+	    <seclength>1048576</seclength>
+	    <offset>0</offset>
+	    <secoffset>0</secoffset>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff801051ba200">
+      <class ref="0xffffffff81ab4040"/>
+      <name>nda1p2</name>
+      <rank>3</rank>
+      <config>
+      </config>
+	<consumer id="0xfffff801051f3400">
+	  <geom ref="0xfffff801051ba200"/>
+	  <provider ref="0xfffff80105280700"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff801051ba100">
+	  <geom ref="0xfffff801051ba200"/>
+	  <mode>r0w0e0</mode>
+	  <name>gpt/gptboot0</name>
+	  <mediasize>524288</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>272650240</stripeoffset>
+	  <config>
+	    <index>0</index>
+	    <length>524288</length>
+	    <seclength>1024</seclength>
+	    <offset>0</offset>
+	    <secoffset>0</secoffset>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff8047987e300">
+      <class ref="0xffffffff81ab4040"/>
+      <name>nda1p1</name>
+      <rank>3</rank>
+      <config>
+      </config>
+	<consumer id="0xfffff8047985cb80">
+	  <geom ref="0xfffff8047987e300"/>
+	  <provider ref="0xfffff80105280900"/>
+	  <mode>r1w1e2</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff8047987e200">
+	  <geom ref="0xfffff8047987e300"/>
+	  <mode>r1w1e1</mode>
+	  <name>gpt/efiboot0</name>
+	  <mediasize>272629760</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>20480</stripeoffset>
+	  <config>
+	    <index>0</index>
+	    <length>272629760</length>
+	    <seclength>532480</seclength>
+	    <offset>0</offset>
+	    <secoffset>0</secoffset>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff80111089400">
+      <class ref="0xffffffff81ab4040"/>
+      <name>nda0p3</name>
+      <rank>3</rank>
+      <config>
+      </config>
+	<consumer id="0xfffff80111090e80">
+	  <geom ref="0xfffff80111089400"/>
+	  <provider ref="0xfffff80105b94700"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff80111089300">
+	  <geom ref="0xfffff80111089400"/>
+	  <mode>r0w0e0</mode>
+	  <name>gpt/Basic%20data%20partition</name>
+	  <mediasize>999114670080</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>122683392</stripeoffset>
+	  <config>
+	    <index>0</index>
+	    <length>999114670080</length>
+	    <seclength>1951395840</seclength>
+	    <offset>0</offset>
+	    <secoffset>0</secoffset>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff80479370700">
+      <class ref="0xffffffff81ab4040"/>
+      <name>nda0p2</name>
+      <rank>3</rank>
+      <config>
+      </config>
+	<consumer id="0xfffff8047921ad00">
+	  <geom ref="0xfffff80479370700"/>
+	  <provider ref="0xfffff80105b94900"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff80479278200">
+	  <geom ref="0xfffff80479370700"/>
+	  <mode>r0w0e0</mode>
+	  <name>gpt/Microsoft%20reserved%20partition</name>
+	  <mediasize>16777216</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>105906176</stripeoffset>
+	  <config>
+	    <index>0</index>
+	    <length>16777216</length>
+	    <seclength>32768</seclength>
+	    <offset>0</offset>
+	    <secoffset>0</secoffset>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff80105280e00">
+      <class ref="0xffffffff81ab4040"/>
+      <name>nda0p1</name>
+      <rank>3</rank>
+      <config>
+      </config>
+	<consumer id="0xfffff801051f2b00">
+	  <geom ref="0xfffff80105280e00"/>
+	  <provider ref="0xfffff80105b94b00"/>
+	  <mode>r0w0e0</mode>
+	  <config>
+	  </config>
+	</consumer>
+	<provider id="0xfffff80105280d00">
+	  <geom ref="0xfffff80105280e00"/>
+	  <mode>r0w0e0</mode>
+	  <name>gpt/EFI%20system%20partition</name>
+	  <mediasize>104857600</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>1048576</stripeoffset>
+	  <config>
+	    <index>0</index>
+	    <length>104857600</length>
+	    <seclength>204800</seclength>
+	    <offset>0</offset>
+	    <secoffset>0</secoffset>
+	  </config>
+	</provider>
+    </geom>
+  </class>
+  <class id="0xffffffff81ab3e20">
+    <name>VFS</name>
+    <geom id="0xfffff8012adeb900">
+      <class ref="0xffffffff81ab3e20"/>
+      <name>msdosfs.gpt/efiboot0</name>
+      <rank>4</rank>
+	<consumer id="0xfffff8012af2c100">
+	  <geom ref="0xfffff8012adeb900"/>
+	  <provider ref="0xfffff8047987e200"/>
+	  <mode>r1w1e1</mode>
+	</consumer>
+    </geom>
+  </class>
+  <class id="0xffffffff81ab3390">
+    <name>Flashmap</name>
+  </class>
+  <class id="0xffffffff81ab3120">
+    <name>DISK</name>
+    <geom id="0xfffff80479370800">
+      <class ref="0xffffffff81ab3120"/>
+      <name>ada0</name>
+      <rank>1</rank>
+      <config>
+      </config>
+	<provider id="0xfffff8010578e800">
+	  <geom ref="0xfffff80479370800"/>
+	  <mode>r0w0e0</mode>
+	  <name>ada0</name>
+	  <mediasize>240057409536</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>4096</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <fwheads>16</fwheads>
+	    <fwsectors>63</fwsectors>
+	    <rotationrate>0</rotationrate>
+	    <ident>BTDA3330088F2403GN</ident>
+	    <lunid>55cd2e404b43fbb8</lunid>
+	    <descr>INTEL SSDSC2BW240A4</descr>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff801058e4c00">
+      <class ref="0xffffffff81ab3120"/>
+      <name>cd0</name>
+      <rank>1</rank>
+      <config>
+      </config>
+	<provider id="0xfffff801058e4b00">
+	  <geom ref="0xfffff801058e4c00"/>
+	  <mode>r0w0e0</mode>
+	  <name>cd0</name>
+	  <mediasize>0</mediasize>
+	  <sectorsize>2048</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <fwheads>0</fwheads>
+	    <fwsectors>0</fwsectors>
+	    <rotationrate>unknown</rotationrate>
+	    <ident></ident>
+	    <descr>TSSTcorp CDDVDW SH-S203B</descr>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff8010517a600">
+      <class ref="0xffffffff81ab3120"/>
+      <name>nda1</name>
+      <rank>1</rank>
+      <config>
+      </config>
+	<provider id="0xfffff8010517a500">
+	  <geom ref="0xfffff8010517a600"/>
+	  <mode>r3w3e6</mode>
+	  <name>nda1</name>
+	  <alias>nvd1</alias>
+	  <mediasize>1000204886016</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <fwheads>0</fwheads>
+	    <fwsectors>0</fwsectors>
+	    <rotationrate>0</rotationrate>
+	    <ident>S7LANU0Y715446A</ident>
+	    <lunid>0025384751a4fb2c</lunid>
+	    <descr>Samsung SSD 990 PRO 1TB</descr>
+	  </config>
+	</provider>
+    </geom>
+    <geom id="0xfffff80479370b00">
+      <class ref="0xffffffff81ab3120"/>
+      <name>nda0</name>
+      <rank>1</rank>
+      <config>
+      </config>
+	<provider id="0xfffff80479370a00">
+	  <geom ref="0xfffff80479370b00"/>
+	  <mode>r0w0e0</mode>
+	  <name>nda0</name>
+	  <alias>nvd0</alias>
+	  <mediasize>1000204886016</mediasize>
+	  <sectorsize>512</sectorsize>
+	  <stripesize>0</stripesize>
+	  <stripeoffset>0</stripeoffset>
+	  <config>
+	    <fwheads>0</fwheads>
+	    <fwsectors>0</fwsectors>
+	    <rotationrate>0</rotationrate>
+	    <ident>23026T802972</ident>
+	    <lunid>e8238fa6bf530001001b448b4e70f13e</lunid>
+	    <descr>WD_BLACK SN850X 1000GB</descr>
+	  </config>
+	</provider>
+    </geom>
+  </class>
+  <class id="0xffffffff81ab2de8">
+    <name>DEV</name>
+    <geom id="0xfffff801051bc700">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>ufsid/6b07433503df3ac1</name>
+      <rank>4</rank>
+	<consumer id="0xfffff801051b1800">
+	  <geom ref="0xfffff801051bc700"/>
+	  <provider ref="0xfffff801051bc500"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff801051bca00">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>gpt/abyssroot</name>
+      <rank>4</rank>
+	<consumer id="0xfffff801051b1900">
+	  <geom ref="0xfffff801051bca00"/>
+	  <provider ref="0xfffff801051bc800"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff801051bcd00">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>msdosfs/ABYSS_ESP</name>
+      <rank>4</rank>
+	<consumer id="0xfffff801051b1a00">
+	  <geom ref="0xfffff801051bcd00"/>
+	  <provider ref="0xfffff801051bcb00"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff801051bb300">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>gpt/abyssefi</name>
+      <rank>4</rank>
+	<consumer id="0xfffff801051b1b00">
+	  <geom ref="0xfffff801051bb300"/>
+	  <provider ref="0xfffff801051bce00"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff801051bb500">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>ada0p2</name>
+      <rank>3</rank>
+	<consumer id="0xfffff801051b1c00">
+	  <geom ref="0xfffff801051bb500"/>
+	  <provider ref="0xfffff801051bb400"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff801051bb900">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>ada0p1</name>
+      <rank>3</rank>
+	<consumer id="0xfffff801051b1e00">
+	  <geom ref="0xfffff801051bb900"/>
+	  <provider ref="0xfffff801051bb600"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff8047987e100">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>gpt/gptboot0</name>
+      <rank>4</rank>
+	<consumer id="0xfffff801051b0a80">
+	  <geom ref="0xfffff8047987e100"/>
+	  <provider ref="0xfffff801051ba100"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff8010578e700">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>gpt/efiboot0</name>
+      <rank>4</rank>
+	<consumer id="0xfffff801051af000">
+	  <geom ref="0xfffff8010578e700"/>
+	  <provider ref="0xfffff8047987e200"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff801051bb100">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>ada0</name>
+      <rank>2</rank>
+	<consumer id="0xfffff801051af500">
+	  <geom ref="0xfffff801051bb100"/>
+	  <provider ref="0xfffff8010578e800"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff80105280400">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda1p4</name>
+      <rank>3</rank>
+	<consumer id="0xfffff801051af780">
+	  <geom ref="0xfffff80105280400"/>
+	  <provider ref="0xfffff80105280300"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff80105280600">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda1p3</name>
+      <rank>3</rank>
+	<consumer id="0xfffff8010522ff00">
+	  <geom ref="0xfffff80105280600"/>
+	  <provider ref="0xfffff80105280500"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff80105280800">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda1p2</name>
+      <rank>3</rank>
+	<consumer id="0xfffff801051f4c00">
+	  <geom ref="0xfffff80105280800"/>
+	  <provider ref="0xfffff80105280700"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff801058e4a00">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda1p1</name>
+      <rank>3</rank>
+	<consumer id="0xfffff801051f3900">
+	  <geom ref="0xfffff801058e4a00"/>
+	  <provider ref="0xfffff80105280900"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff8047987e500">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>cd0</name>
+      <rank>2</rank>
+	<consumer id="0xfffff8047985cd00">
+	  <geom ref="0xfffff8047987e500"/>
+	  <provider ref="0xfffff801058e4b00"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff8010537e600">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>gpt/Basic%20data%20partition</name>
+      <rank>4</rank>
+	<consumer id="0xfffff8011161ee00">
+	  <geom ref="0xfffff8010537e600"/>
+	  <provider ref="0xfffff80111089300"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff80105280c00">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>gpt/Microsoft%20reserved%20partition</name>
+      <rank>4</rank>
+	<consumer id="0xfffff8011118e600">
+	  <geom ref="0xfffff80105280c00"/>
+	  <provider ref="0xfffff80479278200"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff8010517a400">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>gpt/EFI%20system%20partition</name>
+      <rank>4</rank>
+	<consumer id="0xfffff8011128b700">
+	  <geom ref="0xfffff8010517a400"/>
+	  <provider ref="0xfffff80105280d00"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff80105280000">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda1</name>
+      <rank>2</rank>
+	<consumer id="0xfffff801051f3b00">
+	  <geom ref="0xfffff80105280000"/>
+	  <provider ref="0xfffff8010517a500"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff80105b94600">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda0p4</name>
+      <rank>3</rank>
+	<consumer id="0xfffff8011128b800">
+	  <geom ref="0xfffff80105b94600"/>
+	  <provider ref="0xfffff80105b94500"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff80105b94800">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda0p3</name>
+      <rank>3</rank>
+	<consumer id="0xfffff8011128b780">
+	  <geom ref="0xfffff80105b94800"/>
+	  <provider ref="0xfffff80105b94700"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff80105b94a00">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda0p2</name>
+      <rank>3</rank>
+	<consumer id="0xfffff80105250080">
+	  <geom ref="0xfffff80105b94a00"/>
+	  <provider ref="0xfffff80105b94900"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff8010537ec00">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda0p1</name>
+      <rank>3</rank>
+	<consumer id="0xfffff801118b7a80">
+	  <geom ref="0xfffff8010537ec00"/>
+	  <provider ref="0xfffff80105b94b00"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+    <geom id="0xfffff8010517a700">
+      <class ref="0xffffffff81ab2de8"/>
+      <name>nda0</name>
+      <rank>2</rank>
+	<consumer id="0xfffff80105181300">
+	  <geom ref="0xfffff8010517a700"/>
+	  <provider ref="0xfffff80479370a00"/>
+	  <mode>r0w0e0</mode>
+	</consumer>
+    </geom>
+  </class>
+  <class id="0xffffffff81a3a3f0">
+    <name>MD</name>
+  </class>
+</mesh>
+ 

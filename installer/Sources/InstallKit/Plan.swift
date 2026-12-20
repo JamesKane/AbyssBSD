@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// One install, as a value (docs/INSTALLER.md §5.2). The window builds it, the
+// root service checks it against the machine as the machine is when it runs,
+// and only then is there a list of steps.
+
+/// The disk to install on, as the person chose it: by name, and by what
+/// identifies the device, so a renumbered or swapped disk is not written.
+public struct DiskChoice: Sendable, Equatable, Codable {
+    public var device: String
+    public var serial: String
+    public var bytes: UInt64
+    public init(device: String, serial: String, bytes: UInt64) {
+        self.device = device; self.serial = serial; self.bytes = bytes
+    }
+}
+
+/// A partition the person was told would be erased.
+public struct ErasedPartition: Sendable, Equatable, Codable {
+    public var index: Int
+    public var type: String
+    public var label: String?
+    public init(index: Int, type: String, label: String? = nil) {
+        self.index = index; self.type = type; self.label = label
+    }
+    public init(_ p: Partition) { self.init(index: p.index, type: p.type, label: p.label) }
+}
+
+public enum Layout: String, Sendable, Equatable, Codable { case ufs }
+
+/// The desktop the installed system starts (ruling Q5).
+public enum Desktop: String, Sendable, Equatable, Codable, CaseIterable { case otorongo, sway, none }
+
+/// The administrator.
+public struct Account: Sendable, Equatable, Codable {
+    public var login: String
+    public var fullName: String
+    /// SHA-512 `crypt` of the password (`$6$salt$hash`). The plan never holds
+    /// the password itself.
+    public var passwordHash: String
+    public init(login: String, fullName: String, passwordHash: String) {
+        self.login = login; self.fullName = fullName; self.passwordHash = passwordHash
+    }
+}
+
+public struct Plan: Sendable, Equatable, Codable {
+    public var disk: DiskChoice
+    /// What is on the disk now, as the person was shown it; empty for a disk
+    /// with no partition table.
+    public var erase: [ErasedPartition]
+    public var layout: Layout
+    public var swapMiB: UInt64
+    public var hostname: String
+    /// A keymap's file name in `/usr/share/vt/keymaps`, without `.kbd`.
+    public var keymap: String
+    /// A zoneinfo name.
+    public var timezone: String
+    public var account: Account
+    public var desktop: Desktop
+
+    public init(disk: DiskChoice, erase: [ErasedPartition], layout: Layout = .ufs, swapMiB: UInt64, hostname: String,
+                keymap: String, timezone: String, account: Account, desktop: Desktop) {
+        self.disk = disk; self.erase = erase; self.layout = layout; self.swapMiB = swapMiB; self.hostname = hostname
+        self.keymap = keymap; self.timezone = timezone; self.account = account; self.desktop = desktop
+    }
+}
+
+/// Why a plan was refused. Each says what is wrong in a sentence a person can
+/// act on.
+public enum Refusal: Error, Sendable, Equatable, CustomStringConvertible {
+    case noSuchDisk(String, available: [String])
+    case notADisk(String)
+    case otherDisk(String, expected: String, found: String)
+    case diskInUse(String)
+    case diskHoldsMedium(String)
+    case diskHoldsPool(String)
+    case contentsChanged(String, shown: [ErasedPartition], now: [ErasedPartition])
+    case diskTooSmall(String, has: UInt64, needs: UInt64)
+    case labelTaken(String, on: String)
+    case badSetting(String, value: String, why: String)
+    case notOnMedium(String)
+
+    public var description: String {
+        switch self {
+        case .noSuchDisk(let d, let available):
+            return "There is no disk \(d)" + (available.isEmpty ? "." : "; the disks are \(available.joined(separator: ", ")).")
+        case .notADisk(let d):
+            return "\(d) is not a disk to install on (a partition, or a memory disk)."
+        case .otherDisk(let d, let expected, let found):
+            return "\(d) is not the disk that was chosen: \(expected) was, and \(d) is now \(found). Choose the disk again."
+        case .diskInUse(let d):
+            return "\(d) is in use (mounted, swap, or held by another program). Stop using it, then install."
+        case .diskHoldsMedium(let d):
+            return "\(d) holds the system that is running this installer."
+        case .diskHoldsPool(let d):
+            return "\(d) is part of a ZFS pool. Destroy or export the pool first."
+        case .contentsChanged(let d, let shown, let now):
+            func list(_ ps: [ErasedPartition]) -> String {
+                ps.isEmpty ? "nothing" : ps.map { "p\($0.index) \($0.type)" + ($0.label.map { " \"\($0)\"" } ?? "") }
+                    .joined(separator: ", ")
+            }
+            return "\(d) does not hold what was shown to be erased (\(list(shown))); it holds \(list(now)). "
+                + "Choose the disk again to see what would be lost."
+        case .diskTooSmall(let d, let has, let needs):
+            return "\(d) is too small: it has \(mib(has)) MiB, and the install needs \(mib(needs)) MiB."
+        case .labelTaken(let label, let other):
+            return "Another disk, \(other), already has a partition labelled \(label), which the new system's "
+                + "partitions are found by. Relabel or remove that partition first."
+        case .badSetting(let what, let value, let why):
+            return "The \(what) \"\(shown(value))\" cannot be used: \(why)."
+        case .notOnMedium(let what):
+            return "This installer does not carry \(what)."
+        }
+    }
+}
+
+func mib(_ bytes: UInt64) -> UInt64 { bytes >> 20 }
+
+/// A value as a refusal shows it: control characters seen, not acted on.
+func shown(_ s: String) -> String {
+    var out = ""
+    for u in s.unicodeScalars {
+        switch u {
+        case "\n": out += "\\n"
+        case "\r": out += "\\r"
+        case "\t": out += "\\t"
+        case "\\": out += "\\\\"
+        default: out += u.value < 0x20 || u.value == 0x7F ? "\\u{\(String(u.value, radix: 16))}" : String(u)
+        }
+    }
+    return out
+}
