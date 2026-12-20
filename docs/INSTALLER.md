@@ -275,8 +275,8 @@ A property list, one install:
 | `account` | login, full name, password **hash** (SHA-512 `crypt`) | `pw`'s name rule (`pw_checkname`) plus backquote; full name without `:` or control characters; the hash only, never a password |
 | `desktop` | `otorongo`, `sway` or `none` (ruling Q5) | Its packages are on the medium |
 
-The account is the administrator: in `wheel`, `operator` and `video`. Root gets the same hash
-(open question 6).
+The account is the administrator: in `wheel`, `operator` and `video`. Root is locked, as Jaguar had
+no root login; the administrator acts as root with `doas` and their own password (decision 9).
 
 ### 5.3 The safety check
 
@@ -308,7 +308,8 @@ manage the result:
 3. The chosen desktop's packages from the medium's **offline repository** (`pkg -r <root>` with a
    repository configuration naming only the medium; nothing is fetched, backlog I8).
 4. The account with `pw -R <root> useradd … -H 0`, the hash on standard input, never in an argument
-   (every process can read arguments); root's hash the same way.
+   (every process can read arguments). Root locked (`pw usermod root -h -`); `doas` installed on every
+   install from the medium's repository, and `/usr/local/etc/doas.conf` saying `permit :wheel`.
 5. `rc.conf`: host name, `keymap`, `ifconfig_DEFAULT=DHCP`, `dumpdev=AUTO`, and per desktop
    (Otorongo: `seatd_enable`, `otorongo_session_enable`, `otorongo_settings_helper_enable`,
    `otorongo_authd_enable`); `/etc/localtime`; `fstab` by GPT label; `etc/pam.d/otorongo`.
@@ -420,6 +421,9 @@ Decided 2026-12-20 (the owner):
    packages (§5.1).
 8. **The engine and a boot test come first**, driven by a command; the window is milestone 2 (§8,
    I.4a to I.4e).
+9. **No root password on an installed system**: root is locked, and `wheel` uses `doas` (the
+   `security/doas` package, on every install) with the administrator's own password. The live medium's
+   root has no password; it is not the installed system's.
 
 ## 10. Open questions
 
@@ -434,6 +438,3 @@ Decided 2026-12-20 (the owner):
    medium's exact state.
 5. **Localization.** Which languages and keyboard layouts the greeter and installer offer in the
    first release.
-6. **Root's password.** Jaguar had no root login and FreeBSD's base has no `sudo`; `su` needs root's
-   password. Proposal: root takes the administrator's hash, so `su` asks for the same password. The
-   alternative is a locked root and `mdo(1)` rules for `wheel`.

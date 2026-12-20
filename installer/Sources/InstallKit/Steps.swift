@@ -16,11 +16,14 @@ public struct Payload: Sendable, Equatable {
     /// entry is not carried. `none` needs none.
     public var repositories: String
     public var desktops: [Desktop: [String]]
+    /// What every install gets, whatever its desktop: `doas`, the
+    /// administrator's way to root.
+    public var system: [String]
 
     public init(espImage: String, espBytes: UInt64, rootImage: String, rootBytes: UInt64, repositories: String,
-                desktops: [Desktop: [String]]) {
+                desktops: [Desktop: [String]], system: [String] = ["doas"]) {
         self.espImage = espImage; self.espBytes = espBytes; self.rootImage = rootImage; self.rootBytes = rootBytes
-        self.repositories = repositories; self.desktops = desktops
+        self.repositories = repositories; self.desktops = desktops; self.system = system
     }
 }
 
@@ -120,14 +123,13 @@ public func compile(_ plan: Plan, on machine: Machine) -> Result<[Step], Refusal
     if let refusal = plan.badSetting(keymaps: machine.keymaps, timezones: machine.timezones) {
         return .failure(refusal)
     }
-    let packages: [String]
-    if plan.desktop == .none {
-        packages = []
-    } else {
+    guard machine.payload.system.contains("doas") else { return .failure(.notOnMedium("doas")) }
+    var packages = machine.payload.system
+    if plan.desktop != .none {
         guard let carried = machine.payload.desktops[plan.desktop], !carried.isEmpty else {
             return .failure(.notOnMedium("the \(plan.desktop.rawValue) desktop"))
         }
-        packages = carried
+        packages += carried
     }
     return .success(steps(plan, disk: disk, payload: machine.payload, packages: packages))
 }
@@ -157,19 +159,20 @@ private func steps(_ plan: Plan, disk: Disk, payload: Payload, packages: [String
         Step(.run(["mkdir", "-p", t]), "make the mount point"),
         Step(.run(["mount", root, t]), "mount the new system"),
     ]
-    if !packages.isEmpty {
-        // The medium's repository only: nothing is fetched (backlog I8).
-        s.append(Step(.run(["pkg", "-r", t, "-R", payload.repositories, "install", "-y"] + packages),
-                      "install the \(plan.desktop.rawValue) desktop"))
-    }
+    // The medium's repository only: nothing is fetched (backlog I8).
+    s.append(Step(.run(["pkg", "-r", t, "-R", payload.repositories, "install", "-y"] + packages),
+                  plan.desktop == .none ? "install the system's packages"
+                      : "install the \(plan.desktop.rawValue) desktop"))
     let hash = Secret(plan.account.passwordHash + "\n")
     let a = plan.account
     s += [
         Step(.run(["pw", "-R", t, "useradd", "-n", a.login, "-c", a.fullName, "-m", "-G", "wheel,operator,video",
                    "-s", "/bin/sh", "-H", "0"], input: hash), "add the account \(a.login)"),
-        // INSTALLER.md open question 6: root takes the administrator's
-        // password, so su asks for the same one.
-        Step(.run(["pw", "-R", t, "usermod", "root", "-H", "0"], input: hash), "set the administrator password"),
+        // No root login, as Jaguar had none: the administrator becomes root
+        // with doas and their own password (INSTALLER.md decision 9).
+        Step(.run(["pw", "-R", t, "usermod", "root", "-h", "-"]), "lock the root account"),
+        Step(.write(path: "\(t)/usr/local/etc/doas.conf", contents: "permit :wheel\n"),
+             "let administrators act as root with doas"),
     ]
     var rc = ["hostname=\(plan.hostname)", "keymap=\(plan.keymap)", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO"]
     switch plan.desktop {

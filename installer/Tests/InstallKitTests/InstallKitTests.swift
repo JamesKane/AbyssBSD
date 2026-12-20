@@ -215,7 +215,7 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
                 #expect(!c.contains(hash))
             }
         }
-        #expect(carried == 2, "the account's and root's")
+        #expect(carried == 1, "the account's only: root is locked")
         #expect(!render(s).contains(hash))
     }
 
@@ -233,7 +233,19 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
                                    "seatd_enable=YES"])
         #expect(try rc(.none) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO"])
         let none = try steps(plan(for: blank, desktop: .none), on: machine(Inventory(disks: [blank])))
-        #expect(!none.contains { if case .run(let a, _) = $0.action { a.first == "pkg" } else { false } })
+        let pkg = none.compactMap { if case .run(let a, _) = $0.action, a.first == "pkg" { a } else { nil } }
+        #expect(pkg.map { Array($0.suffix(2)) } == [["-y", "doas"]], "doas whatever the desktop")
+    }
+
+    /// No root login: root is locked, and wheel uses doas.
+    @Test func rootIsLockedAndAdministratorsUseDoas() throws {
+        let s = try steps(plan(for: blank), on: machine(Inventory(disks: [blank])))
+        #expect(s.contains { $0.action == .run(["pw", "-R", targetRoot, "usermod", "root", "-h", "-"]) })
+        #expect(s.contains { $0.action == .write(path: "\(targetRoot)/usr/local/etc/doas.conf", contents: "permit :wheel\n") })
+        var m = machine(Inventory(disks: [blank]))
+        m.payload.system = []
+        if case .failure(let r) = compile(plan(for: blank), on: m) { #expect(r == .notOnMedium("doas")) }
+        else { Issue.record("a medium without doas is refused") }
     }
 
     @Test func aPlanSurvivesThePropertyList() throws {

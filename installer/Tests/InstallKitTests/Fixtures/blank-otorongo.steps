@@ -21,18 +21,20 @@
 11. mount the new system
    mount /dev/vtbd1p3 /mnt/abyss-install
 12. install the otorongo desktop
-   pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y otorongo
+   pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y doas otorongo
 13. add the account kim
    pw -R /mnt/abyss-install useradd -n kim -c 'Kim Doe' -m -G wheel,operator,video -s /bin/sh -H 0 < (password hash)
-14. set the administrator password
-   pw -R /mnt/abyss-install usermod root -H 0 < (password hash)
-15. write the system's settings
+14. lock the root account
+   pw -R /mnt/abyss-install usermod root -h -
+15. let administrators act as root with doas
+   write /mnt/abyss-install/usr/local/etc/doas.conf: 'permit :wheel\n'
+16. write the system's settings
    sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP dumpdev=AUTO seatd_enable=YES otorongo_session_enable=YES otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
-16. set the time zone
+17. set the time zone
    cp /mnt/abyss-install/usr/share/zoneinfo/America/Chicago /mnt/abyss-install/etc/localtime
-17. record the time zone's name
+18. record the time zone's name
    write /mnt/abyss-install/var/db/zoneinfo: 'America/Chicago\n'
-18. use the swap partition
+19. use the swap partition
    append /mnt/abyss-install/etc/fstab: '/dev/gpt/abyssswap\tnone\tswap\tsw\t0\t0\n'
-19. unmount the new system
+20. unmount the new system
    umount /mnt/abyss-install

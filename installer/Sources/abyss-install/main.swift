@@ -50,14 +50,20 @@ func size(_ path: String) -> UInt64 {
     ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.uint64Value ?? 0
 }
 
-/// The packages of each desktop the medium carries: `desktops/<name>`, one
-/// package name a line.
+/// A list of packages the medium carries (`desktops/<name>`, `system`): one
+/// package name a line; nil where there is no list.
+func carried(_ list: String) -> [String] {
+    guard let data = FileManager.default.contents(atPath: "\(payloadDir)/\(list)") else { return [] }
+    return Array(data).split(separator: UInt8(ascii: "\n")).map { String(decoding: $0, as: UTF8.self) }
+        .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+}
+
+/// The packages of each desktop the medium carries.
 func carriedDesktops() -> [Desktop: [String]] {
     var out: [Desktop: [String]] = [:]
     for d in Desktop.allCases where d != .none {
-        guard let data = FileManager.default.contents(atPath: "\(payloadDir)/desktops/\(d.rawValue)") else { continue }
-        out[d] = Array(data).split(separator: UInt8(ascii: "\n")).map { String(decoding: $0, as: UTF8.self) }
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        let packages = carried("desktops/\(d.rawValue)")
+        if !packages.isEmpty { out[d] = packages }
     }
     return out
 }
@@ -97,7 +103,7 @@ for v in Platform.volumes() where v.source.hasPrefix("/dev/") {
 }
 let payload = Payload(espImage: "\(payloadDir)/esp.img", espBytes: size("\(payloadDir)/esp.img"),
                       rootImage: "\(payloadDir)/root.img", rootBytes: size("\(payloadDir)/root.img"),
-                      repositories: "\(payloadDir)/repos", desktops: carriedDesktops())
+                      repositories: "\(payloadDir)/repos", desktops: carriedDesktops(), system: carried("system"))
 guard payload.rootBytes > 0, payload.espBytes > 0 else {
     say("this medium carries no system to install (\(payloadDir)/esp.img and root.img)")
     exit(2)
