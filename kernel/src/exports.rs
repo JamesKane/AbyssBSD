@@ -236,6 +236,8 @@ pub(crate) fn keep() {
         drm::gem::Gem::frames,
         drm::kms::Kms::connector_ids,
         drm::kms::Kms::vblank,
+        drm::kms::Kms::vblank_with,
+        drm::kms::Kms::flip_done,
         drm::panic_restore,
         drm::resv::Reservation::add,
         drm::retire_firmware_cards,

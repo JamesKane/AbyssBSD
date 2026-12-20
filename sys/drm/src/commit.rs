@@ -610,7 +610,20 @@ impl Kms {
     /// is the proof of that; nothing here sleeps. (FreeBSD's LinuxKPI
     /// runs these drivers' handlers in an interrupt thread:
     /// `lkpi_request_irq`, `linux_interrupt.c`.)
-    pub fn vblank(&self, _thread: &Sleepable, crtc: usize, now_ns: u64) {
+    pub fn vblank(&self, thread: &Sleepable, crtc: usize, now_ns: u64) {
+        self.vblank_with(thread, crtc, now_ns, true);
+    }
+
+    /// As [`Kms::vblank`], for a controller that reports separately when
+    /// the hardware took a commit (a latch of shadowed registers, which
+    /// can come a frame after the vertical blank): `flips` says whether
+    /// the commits pending now were taken, and completes them only then.
+    /// Those not taken complete at [`Kms::flip_done`], or at a later
+    /// vertical blank that finds them taken. Completing a flip before the
+    /// hardware reads the new buffer hands the old one back to the
+    /// compositor while it is still on the screen, and the compositor
+    /// draws into it: tearing (seen on the Orange Pi's komeda).
+    pub fn vblank_with(&self, _thread: &Sleepable, crtc: usize, now_ns: u64, flips: bool) {
         let Some(rt) = self.rt.get(crtc) else { return };
         // Events carry `CLOCK_MONOTONIC` time, which compositors schedule
         // their next frame by: the platform counter runs from power-on (on
@@ -639,8 +652,43 @@ impl Kms {
                     i += 1;
                 }
             }
-            (seq, core::mem::take(&mut r.pending))
+            let pending = if flips {
+                core::mem::take(&mut r.pending)
+            } else {
+                Vec::new()
+            };
+            (seq, pending)
         };
+        self.send_flips(crtc, now_ns, seq, pending);
+        if self.crtcs[crtc].hw.vblank_interrupt() {
+            let r = rt.lock();
+            if r.pending.is_empty() && r.waiters.is_empty() {
+                self.crtcs[crtc].hw.vblank_enable(false);
+            }
+        }
+        self.done.wake_all();
+    }
+
+    /// The hardware of controller `crtc` took the commits pending on it
+    /// at `now_ns` (platform clock, as for [`Kms::vblank`]): their events
+    /// go, with the frame count of the last vertical blank.
+    pub fn flip_done(&self, _thread: &Sleepable, crtc: usize, now_ns: u64) {
+        let Some(rt) = self.rt.get(crtc) else { return };
+        let now_ns = uptime_of(now_ns);
+        let (seq, pending) = {
+            let mut r = rt.lock();
+            (r.seq, core::mem::take(&mut r.pending))
+        };
+        if pending.is_empty() {
+            return;
+        }
+        self.send_flips(crtc, now_ns, seq, pending);
+        self.done.wake_all();
+    }
+
+    /// Sends each completed commit's flip event, stamped `now_ns`
+    /// (uptime) and frame `seq`.
+    fn send_flips(&self, crtc: usize, now_ns: u64, seq: u64, pending: Vec<Pending>) {
         let id = self.crtcs[crtc].id.0;
         for p in pending {
             if let Some((file, mut ev)) = p.event {
@@ -661,13 +709,6 @@ impl Kms {
                 }
             }
         }
-        if self.crtcs[crtc].hw.vblank_interrupt() {
-            let r = rt.lock();
-            if r.pending.is_empty() && r.waiters.is_empty() {
-                self.crtcs[crtc].hw.vblank_enable(false);
-            }
-        }
-        self.done.wake_all();
     }
 
     /// Tells the layers that show framebuffer `fb` that its contents

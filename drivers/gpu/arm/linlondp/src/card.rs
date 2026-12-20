@@ -461,14 +461,23 @@ pub fn create(dpu: Dpu, plat: Arc<dyn Platform>, outputs: Vec<Output>) -> Result
 }
 
 impl Card {
-    /// Handles the device's interrupt, on its thread: frames complete
-    /// commits and wake waiters. Whether the device raised it.
+    /// Handles the device's interrupt, on its thread: the programmed line
+    /// counts a frame and wakes its waiters; a commit completes when the
+    /// hardware latched it (`CVAL`, section 03 §3.5.2: "flip done"), or
+    /// at a frame that finds nothing left to latch. The line fires at line
+    /// 4, before the latch at the frame boundary: completing commits there
+    /// gave the compositor back the buffer still on the screen, and it drew
+    /// into it (tearing). Whether the device raised it.
     pub fn interrupt(&self, s: &Sleepable) -> bool {
         let ev = self.inner.dpu.interrupt();
         let now = self.inner.plat.now_ns();
         for p in 0..2 {
             if ev.frame[p] {
-                self.kms.vblank(s, p, now);
+                let taken = self.inner.dpu.latched(p);
+                self.kms.vblank_with(s, p, now, taken);
+            }
+            if ev.latched[p] {
+                self.kms.flip_done(s, p, now);
             }
         }
         ev != crate::hw::Events::default()

@@ -3850,3 +3850,41 @@ fn vblank_time_moves_to_uptime() {
     // Never before boot.
     assert_eq!(shift_to_uptime(5, 2762 * s, 0), 0);
 }
+
+/// A controller that reports the hardware taking a commit separately (a
+/// latch that can come after the vertical blank) completes the commit at
+/// the latch: a frame that finds it not taken counts, and sends nothing.
+#[test]
+fn a_flip_not_taken_at_the_frame_completes_at_the_latch() {
+    let (c, _calls) = card_logged();
+    let f = open(&c);
+    let i = ids(&f);
+    let fb = make_fb(&f, 1920, 1080);
+    let changes = light(&f, &i, fb);
+    let on = DrmSetClientCap {
+        capability: DRM_CLIENT_CAP_ATOMIC,
+        value: 1,
+    };
+    ctl(&f, DRM_IOCTL_SET_CLIENT_CAP, &on).unwrap();
+    atomic(
+        &f,
+        DRM_MODE_ATOMIC_ALLOW_MODESET | DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT,
+        0xbeef,
+        &changes,
+    )
+    .unwrap();
+    let k = c.driver().kms().unwrap();
+    k.vblank_with(&s(), 0, 0, false);
+    assert_eq!(k.frames(0), 1);
+    assert_eq!(f.poll(abi::event::POLLIN, None), 0);
+    k.flip_done(&s(), 0, 0);
+    let ev = read_event(&f).expect("a flip event at the latch");
+    assert_eq!(
+        (ev.base.kind, ev.user_data, ev.sequence),
+        (DRM_EVENT_FLIP_COMPLETE, 0xbeef, 1)
+    );
+    // Nothing more is pending: the latch of an empty commit sends nothing.
+    k.flip_done(&s(), 0, 0);
+    assert_eq!(f.poll(abi::event::POLLIN, None), 0);
+    fire(c.unit());
+}
