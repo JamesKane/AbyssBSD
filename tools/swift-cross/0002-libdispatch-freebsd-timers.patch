@@ -1,0 +1,33 @@
+diff --git a/src/event/event_kevent.c b/src/event/event_kevent.c
+index d271094..a7d9e10 100644
+--- a/src/event/event_kevent.c
++++ b/src/event/event_kevent.c
+@@ -2390,6 +2390,16 @@ _dispatch_event_loop_timer_program(dispatch_timer_heap_t dth, uint32_t tidx,
+ #endif
+ 	};
+ 	(void)leeway; // if !DISPATCH_HAVE_TIMER_COALESCING
++#if defined(__FreeBSD__)
++	// FreeBSD measures a NOTE_ABSTIME deadline on CLOCK_REALTIME: only the
++	// wall clock's deadlines are absolute there. The uptime and monotonic
++	// clocks' are given as delays (_dispatch_event_loop_timer_arm), or the
++	// kernel finds them long past, fires at once, and the timer is re-armed
++	// for the same deadline in a loop until it comes.
++	if (DISPATCH_TIMER_CLOCK(tidx) != DISPATCH_CLOCK_WALL) {
++		ke.fflags &= ~(uint32_t)NOTE_ABSOLUTE;
++	}
++#endif
+ 
+ 	_dispatch_kq_deferred_update(wlh, &ke);
+ }
+@@ -2406,6 +2416,11 @@ _dispatch_event_loop_timer_arm(dispatch_timer_heap_t dth, uint32_t tidx,
+ 	}
+ #if !NOTE_ABSOLUTE
+ 	target = range.delay;
++#elif defined(__FreeBSD__)
++	// See _dispatch_event_loop_timer_program: absolute is wall-clock time.
++	if (clock != DISPATCH_CLOCK_WALL) {
++		target = range.delay;
++	}
+ #endif
+ 
+ 	_dispatch_event_loop_timer_program(dth, tidx, target, range.leeway,

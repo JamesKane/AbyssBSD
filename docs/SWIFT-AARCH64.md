@@ -36,8 +36,8 @@ What makes it repeatable:
   Checked from an empty directory on 2026-12-19: all repositories fetch, our patch applies, 2.3 GB.
 - `base.sha256` pins FreeBSD 15.2-RELEASE arm64 `base.txz` to the SHA-256 in the release's own `MANIFEST`
   (`3728bedd…22c5`); the sysroot built from the download is byte-identical to the one used so far.
-- Our changes to upstream are `0001-freebsd-cross-arch.patch`, the llbuild manifest edit in `build-driver.sh`, and the
-  `wchar.h` workaround header.
+- Our changes to upstream are `0001-freebsd-cross-arch.patch`, `0002-libdispatch-freebsd-timers.patch`, the llbuild
+  manifest edit in `build-driver.sh`, and the `wchar.h` workaround header.
 - `smoke-guest.sh TAR`, run as root in an aarch64 AbyssBSD guest, mounts a tmpfs on `/opt`, unpacks the tar, compiles and
   runs a hello program and a Foundation, `Codable`, task-group program built with `-O`, and prints `smoke test passed`.
   Passed 2026-12-19, also on the tar from the from-empty run.
@@ -128,6 +128,15 @@ Publishing the tar and the package outside the build server (a package repositor
    - the non-Mach-O "universal library" step copies the first input instead of failing with several;
    - `execinfo` is linked by name, so each architecture finds it in its own sysroot (`find_library` found the host's);
    - the external libdispatch build gets the target triple and sysroot for a cross-built architecture.
+
+   Apply `0002-libdispatch-freebsd-timers.patch` to the `swift-corelibs-libdispatch` checkout. libdispatch arms every
+   timer as a one-shot `EVFILT_TIMER` with `NOTE_ABSTIME`, the deadline counted on the timer's own clock. FreeBSD reads
+   an absolute deadline as wall-clock time (`kern_event.c`, `timer2sbintime` less the boot time), so a deadline on the
+   uptime or monotonic clock, a few thousand seconds, is long past: the timer fires at once, libdispatch finds it not
+   yet due and arms it again, and the process spins a whole core for as long as any such timer is pending. The patch
+   keeps `NOTE_ABSTIME` for wall-clock timers only and gives the others as a delay. Found on the Orange Pi 2026-12-20
+   (SystemUIServer and System Profiler at 78 % CPU each); FreeBSD's own `swift6` package (amd64) has the same bug: a
+   pending five-second `asyncAfter` costs it 2.2 s of CPU in 3 s.
 6. `build-stdlib.sh` runs `build-script` with the host tools and `-DSWIFT_SDK_FREEBSD_ARCHITECTURES=x86_64;aarch64`,
    `-DSWIFT_SDK_FREEBSD_ARCH_aarch64_PATH=<sysroot>`. About 15 minutes on 20 threads.
 7. `assemble-sdk.sh` makes `sdk-aarch64` (sysroot plus the built libraries and modules). Compile with

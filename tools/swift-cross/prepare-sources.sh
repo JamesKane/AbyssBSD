@@ -18,6 +18,10 @@ grep -v '^#' $here/sources.lock | while read name url rev ref; do
 done
 # Our changes to the Swift tree (cross-architecture FreeBSD SDK) and the wchar.h workaround for clang 21 with libc++.
 if git -C swift apply --check -R $here/0001-freebsd-cross-arch.patch 2>/dev/null; then :; else git -C swift apply $here/0001-freebsd-cross-arch.patch; fi
+# libdispatch armed its uptime and monotonic timers with NOTE_ABSTIME, which FreeBSD reads as wall-clock time: every
+# pending timer fired at once and was re-armed in a loop, a whole core per process with one pending (2026-12-20).
+d=swift-corelibs-libdispatch
+if git -C $d apply --check -R $here/0002-libdispatch-freebsd-timers.patch 2>/dev/null; then :; else git -C $d apply $here/0002-libdispatch-freebsd-timers.patch; fi
 cp $here/extra-swift-wchar.h extra-swift-wchar.h
 cp $here/extra-swift-wchar.h llvm-project/llvm/include/wchar.h
 cp $here/extra-swift-wchar.h swift/stdlib/public/SwiftShims/swift/shims/wchar.h

@@ -12,7 +12,7 @@ B=$HOME/swift-build
 [ -z "${SWIFT_CI_CLEAN:-}" ] || rm -rf "$B/stamps"
 # The step stamps stand for the inputs they were made from: pinned sources, sysroot checksum, patch, and the build
 # scripts. When any of them changed since, start from nothing (a changed pin must not be skipped as "done already").
-inputs=$(cd "$here" && cat sources.lock base.sha256 0001-freebsd-cross-arch.patch extra-swift-wchar.h env.sh \
+inputs=$(cd "$here" && cat sources.lock base.sha256 0001-freebsd-cross-arch.patch 0002-libdispatch-freebsd-timers.patch extra-swift-wchar.h env.sh \
 	prepare-sources.sh build-stdlib.sh assemble-sdk.sh build-libraries.sh fetch-packages.sh build-llvm.sh \
 	build-swift-compiler.sh build-driver.sh assemble-toolchain.sh build-all.sh | sha256 -q)
 mkdir -p "$B/stamps"
