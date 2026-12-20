@@ -12,7 +12,7 @@ dependencies compile their dependencies from source, so one port per package wou
 
 | Port | Package | Contents |
 |---|---|---|
-| `x11/otorongo` | `otorongo` | What `tools/stage-install.sh` stages, minus the SDK: `bin/` (`loginwindow`, `WindowServer`, `open`, `otorongo-session`), `libexec/otorongo/` (the session's components), `share/otorongo/LaunchAgents`, `Applications/` (`Finder`, `TextEdit`, `Terminal`, `Preview`, `System Preferences`, `Activity Monitor`); rc.d scripts `otorongo_session` and `otorongo_settings_helper`; PAM service sample `etc/pam.d/otorongo.sample` |
+| `x11/otorongo` | `otorongo` | What `tools/stage-install.sh` stages, minus the SDK: `bin/` (`loginwindow`, `WindowServer`, `open`, `otorongo-session`), `libexec/otorongo/` (the session's components), `share/otorongo/LaunchAgents`, `Applications/` (`Finder`, `TextEdit`, `Terminal`, `Preview`, `System Preferences`, `Activity Monitor`); rc.d scripts `otorongo_session`, `otorongo_settings_helper` and `otorongo_authd` (the root PAM helper, `docs/AUTH-HELPER.md`); PAM service sample `etc/pam.d/otorongo.sample` |
 | `devel/otorongo-devel` | `otorongo-devel` | The SDK, staged by `tools/stage-sdk.sh`: `bin/otorongo-bundle`, `lib/otorongo/sdk/` (`Modules/*.swiftinterface`, `lib/libAppKit.a`, `include/module.modulemap` and headers, `plugins/AppKitMacros`), `share/doc/otorongo-devel/SDK.md` |
 | `x11/otorongo-foreign` | `otorongo-foreign` | `lib/firefox/distribution/policies.json` (`browser.tabs.inTitlebar` = 0, status `default`), the GTK 3/4 theme `Otorongo-Aqua`, the icon and Xcursor theme `Otorongo`, `share/otorongo/foreign/settings.ini`, `share/doc/otorongo-foreign/` (Qt notes, FOREIGN-THEME.md). Options `FIREFOX` (default on: depends on `www/firefox`) and `GIMP` (off: `graphics/gimp-app`) |
 
@@ -94,6 +94,9 @@ SwiftPM consumption (a `Package.swift` that finds the SDK) is not done.
   `LIBSEAT_BACKEND=seatd`. Output: `/var/log/otorongo_session.log`.
 - `sysrc otorongo_settings_helper_enable=YES` starts the root `settings-helper` (socket
   `/var/run/otorongo/settings-helper.sock`, default of `OTO_SETTINGS_SOCKET`; it serves root and `wheel`).
+- `sysrc otorongo_authd_enable=YES` starts the root `auth-helper` (socket `/var/run/otorongo/auth.sock`, `OTO_AUTH_SOCKET`):
+  without it the login window and the lock screen, which run as the session user, cannot check a password through
+  `pam_unix`. They use it when its socket exists and fall back to PAM in their own process otherwise (`docs/AUTH-HELPER.md`).
 - **Not run.** Neither rc script was started (no root in the jail, no display); `sh -n`-level only. How a daemon started by
   `rc` obtains a seat on a VT is exactly what PHASE2 P2.0b (the metal run, Phase 7 S8) has to show.
 

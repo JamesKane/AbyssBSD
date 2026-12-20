@@ -41,7 +41,7 @@ OTO_BUILD_STEPS=	otorongo-shell otorongo-services otorongo-windowserver otorongo
 
 # The kits' shared libraries (lib/otorongo) are found through the loader's hints.
 USE_LDCONFIG=	${PREFIX}/lib/otorongo
-USE_RC_SUBR=	otorongo_session otorongo_settings_helper
+USE_RC_SUBR=	otorongo_session otorongo_settings_helper otorongo_authd
 SUB_FILES=	pkg-message
 
 # What tools/stage-install.sh stages, except the SDK (devel/otorongo-devel): otorongo-bundle and what only it reads.

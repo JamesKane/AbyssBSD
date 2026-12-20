@@ -2,7 +2,7 @@ Otorongo is a Mac OS X 10.2 (Jaguar) work-alike desktop written in Swift, for
 FreeBSD and Wayland. This package is the desktop: the login window, the menu
 bar (SystemUIServer), the Dock, the Finder, the WindowServer (a wlroots
 compositor with Aqua window frames), the session services (bootstrapd, lsd,
-pbs, notifyd, dbus-bridge, settings-helper) and the applications TextEdit,
+pbs, notifyd, dbus-bridge, settings-helper, auth-helper) and the applications TextEdit,
 Terminal, Preview, System Preferences and Activity Monitor, installed under
 /usr/local/Applications.
 

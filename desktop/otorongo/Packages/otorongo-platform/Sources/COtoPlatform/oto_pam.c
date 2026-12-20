@@ -96,3 +96,10 @@ int oto_pam_authenticate(const char *library, const char *service, const char *u
     dlclose(lib);
     return result;
 }
+
+void oto_wipe(void *p, size_t len)
+{
+    /* volatile so that the compiler does not drop the wipe */
+    volatile unsigned char *w = p;
+    for (size_t i = 0; i < len; i++) w[i] = 0;
+}

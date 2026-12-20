@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+
+# PROVIDE: otorongo_authd
+# REQUIRE: DAEMON
+# KEYWORD: shutdown
+#
+# auth-helper: the root process that answers the login window's and the lock screen's PAM conversation (they run as the
+# session user, who cannot read the password database). It listens on a Unix socket that every local user may open, runs
+# each conversation in a child process with a time limit, answers only the PAM service "otorongo", delays every refusal
+# and logs it to syslog. See docs/AUTH-HELPER.md.
+#
+# otorongo_authd_enable (bool): Set to YES to run it.
+#                                         Default: NO
+# otorongo_authd_socket (string): The socket's path (OTO_AUTH_SOCKET).
+#                                         Default: /var/run/otorongo/auth.sock
+
+. /etc/rc.subr
+
+name="otorongo_authd"
+rcvar="${name}_enable"
+start_precmd="${name}_prestart"
+
+load_rc_config "$name"
+
+: ${otorongo_authd_enable:="NO"}
+: ${otorongo_authd_socket:="/var/run/otorongo/auth.sock"}
+
+pidfile="/var/run/${name}.pid"
+procname="%%PREFIX%%/libexec/otorongo/auth-helper"
+command="/usr/sbin/daemon"
+command_args="-f -p ${pidfile} -T ${name} /usr/bin/env OTO_AUTH_SOCKET=${otorongo_authd_socket} ${procname}"
+
+otorongo_authd_prestart()
+{
+	/bin/mkdir -p "$(/usr/bin/dirname "${otorongo_authd_socket}")"
+	/bin/rm -f "${otorongo_authd_socket}"
+}
+
+run_rc_command "$1"

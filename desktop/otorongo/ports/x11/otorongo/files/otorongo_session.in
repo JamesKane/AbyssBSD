@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 # PROVIDE: otorongo_session
-# REQUIRE: LOGIN seatd otorongo_settings_helper
+# REQUIRE: LOGIN seatd otorongo_settings_helper otorongo_authd
 # KEYWORD: shutdown
 #
 # Run an Otorongo session on a virtual terminal at boot, as one user, with seatd giving the session its display and

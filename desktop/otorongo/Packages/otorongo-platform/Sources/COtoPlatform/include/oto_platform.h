@@ -264,6 +264,9 @@ int oto_parse_proc(const char *stat, size_t stat_len, const char *status, size_t
 int oto_pam_authenticate(const char *library, const char *service, const char *user,
                          const char *password, char *why, size_t why_len);
 
+/* Overwrite `len` bytes at `p` with zeros; the compiler may not drop it (secrets: passwords). */
+void oto_wipe(void *p, size_t len);
+
 /* -------------------------------------------------------------- watching */
 
 /* A descriptor that tells of change in folders (inotify; kqueue on FreeBSD):

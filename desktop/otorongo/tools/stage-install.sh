@@ -48,7 +48,7 @@ put bin otorongo-windowserver WindowServer
 put bin otorongo-services open
 put bin otorongo-devtools otorongo-bundle defaults
 put libexec/otorongo otorongo-shell SystemUIServer Dock NotificationBanner oto-lock oto-greeter oto-menuextra-clock oto-menuextra-volume
-put libexec/otorongo otorongo-services bootstrapd lsd pbs notifyd dbus-bridge settings-helper
+put libexec/otorongo otorongo-services bootstrapd lsd pbs notifyd dbus-bridge settings-helper auth-helper
 
 # The packages' resources (the theme, the fonts) are read from beside the executable: SwiftPM names them .bundle on
 # FreeBSD and .resources on Linux. They live once, in libexec; bin/ links to them.

@@ -21,6 +21,8 @@ let package = Package(
         .executable(name: "dbus-bridge", targets: ["dbus-bridge"]),
         .library(name: "SettingsHelperCore", targets: ["SettingsHelperCore"]),
         .executable(name: "settings-helper", targets: ["settings-helper"]),
+        .library(name: "AuthHelperCore", targets: ["AuthHelperCore"]),
+        .executable(name: "auth-helper", targets: ["auth-helper"]),
     ],
     dependencies: [
         .package(path: "../otorongo-platform"),
@@ -33,6 +35,15 @@ let package = Package(
         .testTarget(name: "SettingsHelperTests", dependencies: ["SettingsHelperCore", .product(name: "OtoIPC", package: "otorongo-ipc")]),
         .executableTarget(name: "settings-helper", dependencies: [
             "SettingsHelperCore",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        // `auth-helper`'s decisions (docs/AUTH-HELPER.md): bytes in, a decision out; the daemon is the executable.
+        .target(name: "AuthHelperCore", dependencies: [.product(name: "OtoPlatform", package: "otorongo-platform")],
+                swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .testTarget(name: "AuthHelperTests", dependencies: ["AuthHelperCore", .product(name: "OtoPlatform", package: "otorongo-platform")]),
+        .executableTarget(name: "auth-helper", dependencies: [
+            "AuthHelperCore",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
