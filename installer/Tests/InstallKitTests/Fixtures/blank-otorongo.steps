@@ -29,7 +29,7 @@
 15. let administrators act as root with doas
    write /mnt/abyss-install/usr/local/etc/doas.conf: 'permit :wheel\n'
 16. write the system's settings
-   sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP dumpdev=AUTO seatd_enable=YES otorongo_session_enable=YES otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
+   sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP dumpdev=AUTO seatd_enable=YES otorongo_session_enable=YES otorongo_session_user=kim otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
 17. set the time zone
    cp /mnt/abyss-install/usr/share/zoneinfo/America/Chicago /mnt/abyss-install/etc/localtime
 18. record the time zone's name

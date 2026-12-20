@@ -908,6 +908,22 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
          signature_type: \"none\",\n  enabled: yes\n}\n",
     )?;
     fs::write(share.join("system"), "pkg\ndoas\n")?;
+    // A desktop is offered when its package is in the repository; pkg
+    // brings what it needs from there.
+    fs::create_dir_all(share.join("desktops"))?;
+    let carries = |name: &str| -> Result<bool> {
+        Ok(fs::read_dir(share.join("packages/All"))?
+            .filter_map(|e| e.ok())
+            .any(|e| {
+                e.file_name()
+                    .to_str()
+                    .and_then(|n| n.strip_prefix(name))
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            }))
+    };
+    if carries("otorongo-")? {
+        fs::write(share.join("desktops/otorongo"), "otorongo\n")?;
+    }
     let pkg = fs::read_dir(share.join("packages/All/Hashed"))?
         .filter_map(|e| e.ok())
         .map(|e| e.path())

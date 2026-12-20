@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The `<arch>-installer` boot case (docs/INSTALLER.md §5.6): the installer's
 //! medium boots from USB beside a blank NVMe disk; `abyss-install` refuses
-//! what it must, installs onto the blank disk, and the disk then boots
-//! alone, where the account it made logs in and becomes root with `doas`.
+//! what it must and installs the Otorongo desktop onto the blank disk from
+//! the medium alone (its default route deleted first, so a fetch would fail). The disk then
+//! boots alone to Otorongo's login screen, and on the console the account
+//! it made logs in and becomes root with `doas`.
 
 use std::fs;
 use std::path::Path;
@@ -39,7 +41,7 @@ fn plan(device: &str, serial: &str, bytes: u64) -> String {
 <key>keymap</key><string>us</string>
 <key>timezone</key><string>America/Chicago</string>
 <key>account</key><dict><key>login</key><string>{LOGIN}</string><key>fullName</key><string>Kim Doe</string><key>passwordHash</key><string>{HASH}</string></dict>
-<key>desktop</key><string>none</string>
+<key>desktop</key><string>otorongo</string>
 </dict></plist>
 "#
     )
@@ -184,6 +186,15 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
     if !table.contains("No such geom") {
         return Err(format!("a refusal or the dry run wrote to the disk: {table}").into());
     }
+    // Offline: nothing beyond the host's forward to ssh (backlog I8).
+    let (ok, text) = run(
+        lab,
+        key,
+        "route -n delete default && ! fetch -T 5 -o /dev/null http://pkg.FreeBSD.org/ 2>/dev/null",
+    )?;
+    if !ok {
+        return Err(format!("taking the medium off the network: {text}").into());
+    }
     let (ok, text) = run(lab, key, "abyss-install /root/plan.plist")?;
     if !ok || !text.contains("done: nda0 holds the new system") {
         return Err(format!("the install: {text}").into());
@@ -197,10 +208,22 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
 /// Boots the installed disk alone; the account logs in on the console and
 /// becomes root with `doas`.
 fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
+    // A display, as the D3 guests had: virtio-gpu, its keyboard and mouse.
     let vm = Vm {
         nvme: true,
+        no_vga: true,
         smp: 4,
-        mem: "2G".into(),
+        mem: "4G".into(),
+        devices: [
+            "-device",
+            "virtio-gpu-pci,id=video0",
+            "-device",
+            "virtio-keyboard-pci,id=vkbd,display=video0",
+            "-device",
+            "virtio-mouse-pci,id=vmouse,display=video0",
+        ]
+        .map(String::from)
+        .to_vec(),
         ..Vm::new(Vmm::Qemu, arch, disk.to_path_buf())
     };
     let minute = Duration::from_secs(60);
@@ -237,10 +260,23 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
             "\npackages-42\r\n",
         ),
         ("[ -d /home/kim ] && echo home-$((6*7))\n", "\nhome-42\r\n"),
+        (
+            "pkg info -e otorongo && echo desktop-$((6*7))\n",
+            "\ndesktop-42\r\n",
+        ),
+        // The login screen: the session's login window, the WindowServer on
+        // the card, and the greeter, within two minutes of the console's.
+        (
+            "for i in $(jot 60); do pgrep -qx oto-greeter && grep -q 'on Virtual-1 (drm)' \
+             /var/log/otorongo_session.log && break; sleep 2; done; pgrep -qx loginwindow && \
+             pgrep -qx WindowServer && pgrep -qx oto-greeter && echo screen-$((6*7)) || \
+             { ps -ax -o comm; tail -20 /var/log/otorongo_session.log; }\n",
+            "\nscreen-42\r\n",
+        ),
     ];
     for (command, answer) in checks {
         s.send(command)?;
-        s.expect(answer, minute)?;
+        s.expect(answer, 3 * minute)?;
     }
     // Root: locked, and reached with doas and the account's own password.
     s.send("doas id -u\n")?;

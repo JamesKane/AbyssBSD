@@ -178,8 +178,9 @@ private func steps(_ plan: Plan, disk: Disk, payload: Payload, packages: [String
     var rc = ["hostname=\(plan.hostname)", "keymap=\(plan.keymap)", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO"]
     switch plan.desktop {
     case .otorongo:
-        rc += ["seatd_enable=YES", "otorongo_session_enable=YES", "otorongo_settings_helper_enable=YES",
-               "otorongo_authd_enable=YES"]
+        // The session is the account's: its login window, on VT 9.
+        rc += ["seatd_enable=YES", "otorongo_session_enable=YES", "otorongo_session_user=\(plan.account.login)",
+               "otorongo_settings_helper_enable=YES", "otorongo_authd_enable=YES"]
     case .sway:
         rc += ["seatd_enable=YES"]
     case .none:

@@ -229,6 +229,7 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
             return []
         }
         #expect(try rc(.otorongo).contains("otorongo_session_enable=YES"))
+        #expect(try rc(.otorongo).contains("otorongo_session_user=kim"), "the session is the account's")
         #expect(try rc(.sway) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO",
                                    "seatd_enable=YES"])
         #expect(try rc(.none) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO"])

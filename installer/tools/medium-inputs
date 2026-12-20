@@ -9,6 +9,9 @@
 #
 #   installer/tools/medium-inputs [amd64]
 #
+# The Otorongo desktop's own packages come from Otorongo's ports build (tools/ci/build-ports.sh -p, in the CI jail:
+# otorongo) and the runtime's (swift-runtime); their FreeBSD dependencies are fetched with theirs. Override where ours
+# are found with OTO_PACKAGES (a directory of .pkg files on the server).
 # aarch64 comes with I.4d (the cross-built toolchain, tools/swift-cross).
 set -eu
 arch=${1:-amd64}
@@ -38,9 +41,16 @@ ldd \$bin/abyss-install | awk '\$3 ~ /^\// { print \$3 }' | grep -v -E '^/(lib|u
 done
 ls ~/$out/bundle | tr '\n' ' '; echo
 
-# The offline repository: only FreeBSD's packages, fetched once, then a catalogue of them.
-rm -rf ~/$out/packages && mkdir -p ~/$out/packages
-pkg fetch -y -U -d -o ~/$out/packages pkg doas >/dev/null
+# The offline repository: pkg and doas for every install; Otorongo's packages and every FreeBSD package they need;
+# then one catalogue of them all.
+rm -rf ~/$out/packages && mkdir -p ~/$out/packages/All
+ours=\${OTO_PACKAGES:-}
+otorongo=\$(ls -t \${ours:-/jails/otorongo-ci/home/oto/oto-ports/packages/All}/otorongo-[0-9]*.pkg | head -1)
+runtime=\$(ls -t \${ours:-\$HOME/abyss/d3/pkgs}/swift-runtime-[0-9]*.pkg | head -1)
+cp "\$otorongo" "\$runtime" ~/$out/packages/All/
+deps=\$(for p in "\$otorongo" "\$runtime"; do pkg query -F "\$p" '%dn'; done | grep -v -x -E 'swift-runtime|otorongo' | sort -u)
+pkg fetch -y -U -d -o ~/$out/packages pkg doas \$deps >/dev/null
 pkg repo ~/$out/packages >/dev/null
-ls ~/$out/packages ~/$out/packages/All | tr '\n' ' '; echo
+echo "ours: \${otorongo##*/} \${runtime##*/}; FreeBSD's: \$(ls ~/$out/packages/All/Hashed | wc -l) packages"
+du -sh ~/$out/packages
 EOF
