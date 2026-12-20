@@ -1,0 +1,5 @@
+window body pixel: themed e6e6e6 (at 60,263), default f6f5f4 (at 60,263)
+menu body pixel: themed f4f4f4 (at 130,168), default ffffff (at 128,195)
+popover body pixel: themed f4f4f4 (at 200,180), default f6f5f4 (at 200,180)
+gtktheme: ok
+RESULT gtktheme rc=0 secs=49
