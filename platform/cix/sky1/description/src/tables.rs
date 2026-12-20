@@ -11,6 +11,10 @@
 //!   "the ACPI clock provider", serves nothing: its AML speaks for another
 //!   agent, which knows no clocks.) An empty name is the device's unnamed
 //!   clock; a missing consumer is the carrier.
+//! - `CLKA`: `{output ID, name, consumer}`, as `CLKT` but carried by a
+//!   clock controller of the SoC's own (the audio subsystem's `CIXH6061`)
+//!   and served by it: the ID is one of its outputs (clean-room
+//!   `sky1-audio` specification 01 §1.6).
 //! - `RSTL`: `{controller, index, consumer, name}`; the name is optional.
 //! - `RSNL`: `{device, type, index, name}`, naming the `index`th `_CRS`
 //!   resource of a type: 0x200 a memory range, 0x400 an interrupt (the
@@ -44,6 +48,8 @@ pub const CLOCKS_HID: &str = "CIXHA006";
 pub enum Table {
     /// Clock lookups.
     Clkt,
+    /// A clock controller's own lookups.
+    Clka,
     /// Reset lookups.
     Rstl,
     /// Resource names.
@@ -55,13 +61,21 @@ pub enum Table {
 }
 
 impl Table {
-    const ALL: [Self; 5] = [Self::Clkt, Self::Rstl, Self::Rsnl, Self::Dlkl, Self::Rsvl];
+    const ALL: [Self; 6] = [
+        Self::Clkt,
+        Self::Clka,
+        Self::Rstl,
+        Self::Rsnl,
+        Self::Dlkl,
+        Self::Rsvl,
+    ];
 
     /// The object's name.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Clkt => "CLKT",
+            Self::Clka => "CLKA",
             Self::Rstl => "RSTL",
             Self::Rsnl => "RSNL",
             Self::Dlkl => "DLKL",
@@ -178,6 +192,21 @@ impl Entry<'_> {
                     provider,
                     id,
                 });
+            }
+            Table::Clka => {
+                let [id, name, consumer, ..] = f.as_slice() else {
+                    return Err(arity(f.len()));
+                };
+                let id = u32_of(id, "output ID")?;
+                let name = string_of(name, "name")?;
+                if let Some(consumer) = self.node(consumer, "consumer")? {
+                    self.out.description.clocks.push(ClockLine {
+                        consumer,
+                        name: (!name.is_empty()).then_some(name),
+                        provider: self.carrier,
+                        id,
+                    });
+                }
             }
             Table::Rstl => {
                 let (controller, index, consumer, name) = match f.as_slice() {

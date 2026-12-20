@@ -141,9 +141,93 @@ pub const fn codec_present(statests: u16, cad: u8) -> bool {
 /// The most codec addresses (`HDAC_CODEC_MAX`).
 pub const CODEC_MAX: usize = 15;
 
+/// Bytes of the 32-bit word at `word` (a multiple of 4) that are status
+/// bits a write of 1 clears: `STATESTS` beside `WAKEEN`, `CORBSTS` beside
+/// `CORBCTL`, `RIRBSTS` beside `RIRBCTL`, and each stream's status beside
+/// its control bytes. A controller that takes only whole-word accesses
+/// writes them as 0 when it changes a neighbour, so a narrow write never
+/// clears status it did not mean to (clean-room `sky1-audio` 02 §2.2.1).
+#[must_use]
+pub const fn w1c_bytes(word: usize) -> u32 {
+    match word {
+        0x0c => 0xffff_0000,
+        0x4c | 0x5c => 0x0000_ff00,
+        // The 30 stream descriptors at most (`GCAP`'s counts are 4 bits
+        // each, 15 + 15); nothing past them.
+        w if w >= SD_BASE
+            && w < SD_BASE + 30 * SD_STEP
+            && (w - SD_BASE).is_multiple_of(SD_STEP) =>
+        {
+            0xff00_0000
+        }
+        _ => 0,
+    }
+}
+
+/// A narrow register's place in its word: the word's offset, the shift,
+/// and the mask of `width` bytes (1 or 2) at `offset`.
+#[must_use]
+pub const fn narrow(offset: usize, width: usize) -> (usize, u32, u32) {
+    let shift = (offset & 3) as u32 * 8;
+    let mask = if width >= 4 {
+        u32::MAX
+    } else {
+        ((1u32 << (width * 8)) - 1) << shift
+    };
+    (offset & !3, shift, mask)
+}
+
+/// The word to write so that the `width` bytes at `offset` become `value`
+/// and the rest of `current` (the word read back) stays as it is, but for
+/// the word's write-1-to-clear status bytes, written as 0 unless they are
+/// the ones meant.
+#[must_use]
+pub const fn merge(current: u32, offset: usize, width: usize, value: u32) -> u32 {
+    let (word, shift, mask) = narrow(offset, width);
+    let keep = current & !w1c_bytes(word) & !mask;
+    keep | (value << shift) & mask
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrow_registers_in_their_words() {
+        assert_eq!(narrow(GCAP, 2), (0x00, 0, 0xffff));
+        assert_eq!(narrow(STATESTS, 2), (0x0c, 16, 0xffff_0000));
+        assert_eq!(narrow(CORBRP, 2), (0x48, 16, 0xffff_0000));
+        assert_eq!(narrow(RIRBCTL, 1), (0x5c, 0, 0xff));
+        assert_eq!(narrow(CORBSIZE, 1), (0x4c, 16, 0x00ff_0000));
+        assert_eq!(narrow(SD_BASE + 0x23, 1), (SD_BASE + 0x20, 24, 0xff00_0000));
+        assert_eq!(narrow(GCTL, 4), (GCTL, 0, u32::MAX));
+    }
+
+    #[test]
+    fn a_narrow_write_spares_its_neighbours_status() {
+        // WAKEEN beside STATESTS with two codecs' bits set: writing WAKEEN
+        // must not clear them.
+        let cur = 0x0005_0000;
+        assert_eq!(merge(cur, WAKEEN, 2, 0), 0);
+        // Writing STATESTS itself clears exactly what is asked.
+        assert_eq!(merge(cur, STATESTS, 2, 0x0005), 0x0005_0000);
+        // RIRBCTL beside a stuck RIRBSTS and a RIRBSIZE: the size stays.
+        let cur = 0x0042_0103;
+        assert_eq!(merge(cur, RIRBCTL, 1, 0x02), 0x0042_0002);
+        // CORBSIZE keeps CORBCTL, drops CORBSTS.
+        assert_eq!(merge(0x0002_0102, CORBSIZE, 1, 0x02), 0x0002_0002);
+        // A stream's control byte keeps the other control bytes and drops
+        // the status byte; its status byte is written as asked.
+        let sd = SD_BASE + 3 * SD_STEP;
+        assert_eq!(merge(0x1c10_0002, sd, 1, 0x06), 0x0010_0006);
+        assert_eq!(merge(0x1c10_0002, sd + 3, 1, 0x1c), 0x1c10_0002);
+        // Words without status are merged plainly.
+        assert_eq!(merge(0x1234_5678, CORBWP, 2, 0x00ff), 0x1234_00ff);
+        // The last descriptor has status; the alias space past them none.
+        assert_eq!(w1c_bytes(SD_BASE + 29 * SD_STEP), 0xff00_0000);
+        assert_eq!(w1c_bytes(SD_BASE + 30 * SD_STEP), 0);
+        assert_eq!(w1c_bytes(0x2080), 0);
+    }
 
     #[test]
     fn caps_of_a_controller_with_four_streams_each_way() {

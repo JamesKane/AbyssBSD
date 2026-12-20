@@ -53,21 +53,31 @@ use crate::PAGE_SIZE;
 ///
 /// # Safety
 ///
-/// `alloc` returns memory exclusively the caller's until freed, mapped at
-/// `virt` (read and write), physically contiguous, and wholly below
-/// `below`. `virt` and `phys` translate within allocated memory and stream
+/// `alloc` and `alloc_within` return memory exclusively the caller's until
+/// freed, mapped at `virt` (read and write), physically contiguous, and
+/// wholly below `below` (and, for `alloc_within`, at or above `above`). `virt` and `phys` translate within allocated memory and stream
 /// buffers. `clean` and `invalidate` operate on the given virtual range.
 pub unsafe trait DmaMemory: Sync {
     /// `bytes` at `align`, below physical address `below`, or `None`.
     /// Callers pass a size that is a multiple of `align` (itself a
     /// multiple of the page size), so `free` can work from the size.
     fn alloc(&self, bytes: u64, align: u64, below: u64) -> Option<u64>;
-    /// Frees memory from [`DmaMemory::alloc`].
+    /// As [`DmaMemory::alloc`], at or above physical address `above` too
+    /// (a device that reaches memory only through a window). A memory
+    /// that cannot honour a floor gives `None` for one.
+    fn alloc_within(&self, bytes: u64, align: u64, above: u64, below: u64) -> Option<u64> {
+        if above == 0 {
+            self.alloc(bytes, align, below)
+        } else {
+            None
+        }
+    }
+    /// Frees memory from [`DmaMemory::alloc`] or [`DmaMemory::alloc_within`].
     ///
     /// # Safety
     ///
-    /// `pa` and `bytes` are from a matching `alloc`, and the memory is no
-    /// longer used.
+    /// `pa` and `bytes` are from a matching `alloc` or `alloc_within`, and
+    /// the memory is no longer used.
     unsafe fn free(&self, pa: u64, bytes: u64);
     /// The kernel virtual address of physical address `pa`.
     fn virt(&self, pa: u64) -> NonNull<u8>;
@@ -201,6 +211,11 @@ pub trait IoDomain: Send + Sync {
     /// The first physical address the domain cannot map (the unit's
     /// output size): memory for the device comes from below it.
     fn reach(&self) -> u64;
+    /// The first physical address the domain can map: memory for the
+    /// device comes from at or above it. Zero for an IOMMU.
+    fn floor(&self) -> u64 {
+        0
+    }
     /// Maps physical `ranges`, in order, at one range of bus addresses
     /// that `c` allows (below its limit, aligned, within its boundary
     /// when the buffer fits in one), read-only to the device unless
@@ -230,6 +245,101 @@ pub trait IoDomain: Send + Sync {
     /// [`DmaError::NoMemory`], or [`DmaError::Unsatisfiable`] for a
     /// second doorbell page.
     fn doorbell(&self, pa: u64) -> Result<u64, DmaError>;
+}
+
+/// A fixed window, the translation devicetree's `dma-ranges` describes:
+/// the device sees physical `[cpu, cpu + len)` at bus `[bus, bus + len)`
+/// and nothing else. Memory for it comes from inside the window, and
+/// mapping is arithmetic: no tables, nothing to invalidate. A buffer
+/// outside the window is bounced through memory inside it.
+/// The CIX Sky1's audio masters reach memory so, at `cpu - 0x9000_0000`
+/// (clean-room `sky1-audio` specification 00 §0.3).
+///
+/// A buffer is mapped as one run, so a tag's `boundary` and `max_segment`
+/// are not applied: `cpu - bus` must be a multiple of the device's
+/// alignment and boundary, so that memory aligned on the CPU's side is
+/// aligned on the bus's. Build one with [`FixedWindow::new`]. It has no
+/// MSI doorbell ([`IoDomain::doorbell`] fails), so it is for a device that
+/// signals by wire or is polled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FixedWindow {
+    /// The first physical address in the window.
+    pub cpu: u64,
+    /// The bus address `cpu` appears at.
+    pub bus: u64,
+    /// The window's length in bytes.
+    pub len: u64,
+}
+
+impl FixedWindow {
+    /// The window of `len` bytes from physical `cpu` at bus `bus`, if
+    /// neither end passes the top of the address space.
+    #[must_use]
+    pub const fn new(cpu: u64, bus: u64, len: u64) -> Option<Self> {
+        if cpu.checked_add(len).is_none() || bus.checked_add(len).is_none() {
+            return None;
+        }
+        Some(Self { cpu, bus, len })
+    }
+
+    /// The bus address of physical `[pa, pa + len)`, if it lies wholly in
+    /// the window.
+    #[must_use]
+    pub fn translate(&self, pa: u64, len: u64) -> Option<u64> {
+        let off = pa.checked_sub(self.cpu)?;
+        let end = off.checked_add(len)?;
+        if end > self.len {
+            return None;
+        }
+        self.bus.checked_add(off)
+    }
+}
+
+impl IoDomain for FixedWindow {
+    fn reach(&self) -> u64 {
+        self.cpu.saturating_add(self.len)
+    }
+
+    fn floor(&self) -> u64 {
+        self.cpu
+    }
+
+    fn map(
+        &self,
+        ranges: &[(u64, u64)],
+        _write: bool,
+        c: &DmaConstraints,
+    ) -> Result<IoMapping, DmaError> {
+        let (&(first, _), rest) = ranges.split_first().ok_or(DmaError::BadBuffer)?;
+        // One run of bus addresses means one run of physical ones.
+        let mut end = first;
+        for &(pa, len) in core::iter::once(&(first, ranges[0].1)).chain(rest) {
+            if pa != end {
+                return Err(DmaError::TooManySegments);
+            }
+            end = pa.checked_add(len).ok_or(DmaError::BadBuffer)?;
+        }
+        let len = end - first;
+        let addr = self.translate(first, len).ok_or(DmaError::BadBuffer)?;
+        if addr.checked_add(len).is_none_or(|e| e > c.limit()) || addr & (c.align - 1) != 0 {
+            return Err(DmaError::Unsatisfiable);
+        }
+        let end = (addr + len)
+            .checked_next_multiple_of(PAGE_SIZE)
+            .ok_or(DmaError::Unsatisfiable)?;
+        Ok(IoMapping {
+            start: addr & !(PAGE_SIZE - 1),
+            end,
+            addr,
+            len,
+        })
+    }
+
+    fn unmap(&self, _: &IoMapping) {}
+
+    fn doorbell(&self, _: u64) -> Result<u64, DmaError> {
+        Err(DmaError::Unsatisfiable)
+    }
 }
 
 /// Why DMA memory could not be provided.
@@ -384,6 +494,12 @@ impl DmaTag {
         self.domain.as_ref()
     }
 
+    /// The lowest physical address memory for the device may start at: the
+    /// domain's floor when translated, 0 otherwise.
+    fn floor(&self) -> u64 {
+        self.domain.as_ref().map_or(0, |d| d.floor())
+    }
+
     /// The first physical address memory for the device may not reach:
     /// the domain's reach when translated, the device's limit otherwise.
     fn alloc_limit(&self) -> u64 {
@@ -474,9 +590,10 @@ impl DmaTag {
         if self.constraints.boundary.is_some_and(|b| bytes > b) {
             return Err(DmaError::Unsatisfiable);
         }
+        let floor = self.floor();
         let pa = self
             .mem
-            .alloc(bytes, align, self.alloc_limit())
+            .alloc_within(bytes, align, floor, self.alloc_limit())
             .ok_or(DmaError::NoMemory)?;
         let va = self.mem.virt(pa);
         // SAFETY: freshly allocated, `bytes` long, ours alone.
@@ -1076,6 +1193,7 @@ impl DmaTag {
     ) -> Result<Map, DmaError> {
         let c = &self.constraints;
         let reach = domain.reach();
+        let floor = domain.floor();
         let payload = buf.payload_only();
         let page = to_usize(PAGE_SIZE);
         let mut ranges: Vec<(u64, u64)> = Vec::new();
@@ -1097,7 +1215,7 @@ impl DmaTag {
                 let in_page = to_usize(PAGE_SIZE - (pa % PAGE_SIZE));
                 let n = in_page.min(len - off);
                 let n64 = u64::try_from(n).unwrap_or(u64::MAX);
-                if pa.saturating_add(n64) > reach {
+                if pa < floor || pa.saturating_add(n64) > reach {
                     in_place = false;
                     break 'ranges;
                 }
@@ -1180,7 +1298,7 @@ impl DmaTag {
         let align = c.align.max(PAGE_SIZE);
         let alloc = len.next_multiple_of(align);
         let pa = mem
-            .alloc(alloc, align, self.alloc_limit())
+            .alloc_within(alloc, align, self.floor(), self.alloc_limit())
             .ok_or(DmaError::NoMemory)?;
         let bva = mem.virt(pa);
         if D::READS {
@@ -1352,7 +1470,7 @@ impl DmaPool {
         while made < count {
             let pa = tag
                 .mem
-                .alloc(chunk_bytes, align, tag.alloc_limit())
+                .alloc_within(chunk_bytes, align, tag.floor(), tag.alloc_limit())
                 .ok_or(DmaError::NoMemory)?;
             let mapping = match &tag.domain {
                 Some(d) => match d.map(&[(pa, chunk_bytes)], true, &tag.constraints) {

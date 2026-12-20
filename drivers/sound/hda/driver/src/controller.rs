@@ -8,15 +8,26 @@
 //! the response-count interrupt) wait for the sound engine; with
 //! `INTCTL` left at zero the controller raises none.
 //!
-//! Behavior reference: sys/dev/sound/pci/hda/hdac.c (15.1).
+//! Two attachments share it: `hdac` on PCI, and `hdac` on ACPI for the CIX
+//! Sky1's controller (`CIXH6020`, clean-room `sky1-audio` specification 02),
+//! which takes only whole 32-bit register accesses, needs the command
+//! ring's read-pointer reset handshake, reaches memory through a fixed
+//! window, does not snoop the CPU's caches, and runs polled: its response
+//! interrupt status cannot be cleared, and nothing here enables it.
+//!
+//! Behavior reference: sys/dev/sound/pci/hda/hdac.c (15.1); the Sky1
+//! attachment after the owner's FreeBSD driver (`hdac_sky1.c`,
+//! BSD-2-Clause) and the specification.
 
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
+use bus::provider::{ClockHandle, Micros, ResetHandle};
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx, StopReason,
 };
+use devtree::ids::AcpiId;
 use devtree::ids::PciId;
 use hda::reg::{self, Caps};
 use hda::stream;
@@ -25,7 +36,7 @@ use pci::bus::PciChild;
 use regs::Bytes;
 use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
-use vm::dma::{Coherency, DmaCoherent, DmaConstraints, DmaTag};
+use vm::dma::{Coherency, DmaCoherent, DmaConstraints, DmaTag, FixedWindow};
 
 use crate::names;
 
@@ -48,11 +59,84 @@ struct Rings {
     unsolicited: u32,
 }
 
+/// Which controller it is, for what differs from the specification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flavor {
+    /// A PCI controller, as FreeBSD drives it.
+    Standard,
+    /// The CIX Sky1's (02 §2.2): whole-word accesses only, the read-pointer
+    /// reset handshake, and 100 us more in a stream's reset.
+    Sky1,
+}
+
+/// The registers, accessed as the controller takes them: a byte or a
+/// half-word register of a controller that takes only whole words is read
+/// from its word and written by a read-modify-write of it
+/// ([`reg::merge`]), its neighbours' status bits spared.
+struct Regs {
+    mmio: bus::MmioGrant<Bytes>,
+    words_only: bool,
+}
+
+impl Regs {
+    fn read32(&self, o: usize) -> u32 {
+        self.mmio.read32(o)
+    }
+
+    fn write32(&self, o: usize, v: u32) {
+        self.mmio.write32(o, v);
+    }
+
+    fn narrow_read(&self, o: usize, width: usize) -> u32 {
+        let (word, shift, mask) = reg::narrow(o, width);
+        (self.mmio.read32(word) & mask) >> shift
+    }
+
+    fn narrow_write(&self, o: usize, width: usize, v: u32) {
+        let word = reg::narrow(o, width).0;
+        let cur = self.mmio.read32(word);
+        self.mmio.write32(word, reg::merge(cur, o, width, v));
+    }
+
+    fn read16(&self, o: usize) -> u16 {
+        if self.words_only {
+            u16::try_from(self.narrow_read(o, 2)).unwrap_or(0)
+        } else {
+            self.mmio.read16(o)
+        }
+    }
+
+    fn read8(&self, o: usize) -> u8 {
+        if self.words_only {
+            u8::try_from(self.narrow_read(o, 1)).unwrap_or(0)
+        } else {
+            self.mmio.read8(o)
+        }
+    }
+
+    fn write16(&self, o: usize, v: u16) {
+        if self.words_only {
+            self.narrow_write(o, 2, v.into());
+        } else {
+            self.mmio.write16(o, v);
+        }
+    }
+
+    fn write8(&self, o: usize, v: u8) {
+        if self.words_only {
+            self.narrow_write(o, 1, v.into());
+        } else {
+            self.mmio.write8(o, v);
+        }
+    }
+}
+
 /// One controller: its registers and rings. The codecs' drivers reach it
 /// through [`Link`]s that hold it weakly, so detaching the controller
 /// never waits on them.
 pub(crate) struct Controller {
-    mmio: bus::MmioGrant<Bytes>,
+    mmio: Regs,
+    flavor: Flavor,
     caps: Caps,
     rings: Mutex<Rings>,
     /// For the stream buffers.
@@ -83,7 +167,7 @@ impl Controller {
     /// controller in reset for at least 100 us, and, if `wakeup`, takes it
     /// out again and waits for the codecs' own reset (521 us at least).
     fn reset(&self, wakeup: bool) -> Result<(), &'static str> {
-        let m = &*self.mmio;
+        let m = &self.mmio;
         for i in 0..self.caps.streams() {
             m.write32(reg::SD_BASE + i * reg::SD_STEP, 0);
         }
@@ -124,7 +208,7 @@ impl Controller {
             return None;
         }
         let mut r = self.rings.lock(s);
-        let m = &*self.mmio;
+        let m = &self.mmio;
         let verb = verb & 0x0fff_ffff | u32::from(cad) << 28;
         r.corb_wp = (r.corb_wp + 1) % r.corb_size;
         let wp = r.corb_wp;
@@ -206,7 +290,7 @@ impl Stream {
 
     /// Starts the DMA engine.
     pub(crate) fn start(&self) {
-        let m = &*self.ctlr.mmio;
+        let m = &self.ctlr.mmio;
         m.write8(
             self.sd + stream::SD_STS,
             stream::STS_DESE | stream::STS_FIFOE | stream::STS_BCIS,
@@ -219,7 +303,7 @@ impl Stream {
 
     /// Stops the DMA engine.
     pub(crate) fn stop(&self) {
-        let m = &*self.ctlr.mmio;
+        let m = &self.ctlr.mmio;
         let ctl = m.read8(self.sd + stream::SD_CTL0);
         m.write8(
             self.sd + stream::SD_CTL0,
@@ -254,7 +338,7 @@ impl Drop for Stream {
 impl Controller {
     /// Resets stream descriptor `sd` (`hdac_stream_reset`).
     fn stream_reset(&self, sd: usize) -> bool {
-        let m = &*self.mmio;
+        let m = &self.mmio;
         let at = sd + stream::SD_CTL0;
         m.write8(at, m.read8(at) | stream::CTL_SRST);
         let mut ok = false;
@@ -267,6 +351,10 @@ impl Controller {
         }
         if !ok {
             return false;
+        }
+        // The Sky1's stream needs 100 us in reset before it leaves it.
+        if self.flavor == Flavor::Sky1 {
+            delay_us(100);
         }
         m.write8(at, m.read8(at) & !stream::CTL_SRST);
         for _ in 0..1000 {
@@ -341,7 +429,7 @@ impl Controller {
             Dir::Out => 1u8,
             Dir::In => 2u8,
         };
-        let m = &*self.mmio;
+        let m = &self.mmio;
         m.write32(sd + stream::SD_CBL, u32::try_from(bytes).unwrap_or(0));
         m.write16(
             sd + stream::SD_LVI,
@@ -416,43 +504,18 @@ impl core::fmt::Debug for Hdac {
     }
 }
 
-impl Driver for Hdac {
-    const NAME: &'static str = "hdac";
-    // Multimedia, HD audio.
-    const IDS: Ids = Ids::Pci(&[PciId::subclass(0x04, 0x03)]);
-
-    fn describe(ident: &Ident) -> String {
-        match ident {
-            Ident::Pci(i, _, _) => {
-                alloc::format!("{} HDA Controller", names::controller(i.vendor, i.device))
-            }
-            _ => "HDA Controller".into(),
-        }
-    }
-
-    fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
-        let child = cx.bus_data_arc::<PciChild>().ok_or(AttachError::Decline)?;
-        let mmio = cx.mmio_bytes(0)?;
-        child.enable_memory();
-        child.set_bus_master(true);
+impl Hdac {
+    /// Resets the link, starts the command and response rings, and reads
+    /// which codecs came out of reset: what both attachments share.
+    fn bring_up(
+        cx: &mut AttachCx<'_>,
+        mmio: Regs,
+        flavor: Flavor,
+        tag: DmaTag,
+    ) -> Result<Self, AttachError> {
         let caps = Caps::of(mmio.read16(reg::GCAP));
         let corb_size = reg::ring_entries(mmio.read8(reg::CORBSIZE)).unwrap_or(256);
         let rirb_size = reg::ring_entries(mmio.read8(reg::RIRBSIZE)).unwrap_or(256);
-        let tag = cx.dma_tag(DmaConstraints {
-            addr_bits: if caps.addr64 { 64 } else { 32 },
-            // The rings are 128-byte aligned (`HDA_DMA_ALIGNMENT`).
-            align: 128,
-            // On x86 FreeBSD maps the rings and the buffers uncacheable
-            // (`HDAC_F_DMA_NOCACHE`), because the controller may mark its
-            // DMA no-snoop and the snoop bits are vendor-specific. The
-            // same here: each access cleans or invalidates its lines.
-            coherency: if cfg!(target_arch = "x86_64") {
-                Coherency::NonCoherent
-            } else {
-                Coherency::Coherent
-            },
-            ..DmaConstraints::UNLIMITED
-        })?;
         let corb = tag
             .coherent::<u32>(usize::from(corb_size))
             .map_err(|_| AttachError::NoMemory)?;
@@ -461,6 +524,7 @@ impl Driver for Hdac {
             .map_err(|_| AttachError::NoMemory)?;
         let ctlr = Controller {
             mmio,
+            flavor,
             caps,
             tag,
             busy: [
@@ -484,7 +548,7 @@ impl Driver for Hdac {
         // read the capabilities and once with the rings allocated.
         ctlr.reset(true).map_err(AttachError::Device)?;
         ctlr.reset(true).map_err(AttachError::Device)?;
-        let m = &*ctlr.mmio;
+        let m = &ctlr.mmio;
         let s = cx.sleepable();
         let r = ctlr.rings.lock(s);
         // The command ring.
@@ -494,8 +558,19 @@ impl Driver for Hdac {
         m.write32(reg::CORBUBASE, low(corb_pa >> 32));
         m.write16(reg::CORBWP, 0);
         m.write16(reg::CORBRP, reg::CORBRP_RST);
-        m.write16(reg::CORBRP, 0);
-        // The response ring, with its interrupt off (`INTCTL` is zero).
+        if flavor == Flavor::Sky1 {
+            // The specification's handshake: the reset bit reads back set,
+            // is cleared, and reads back clear. The Sky1's ring does not
+            // start without it (the owner's FreeBSD driver); bounded, as
+            // some controllers never read it back set.
+            ctlr.wait_corbrp_rst(true);
+            m.write16(reg::CORBRP, 0);
+            ctlr.wait_corbrp_rst(false);
+        } else {
+            m.write16(reg::CORBRP, 0);
+        }
+        // The response ring, with its interrupt off (`INTCTL` is zero, and
+        // `RIRBCTL` never enables it: the Sky1's status cannot be cleared).
         m.write8(reg::RIRBSIZE, reg::ring_size_select(rirb_size));
         let rirb_pa = r.rirb.bus_addr();
         m.write32(reg::RIRBLBASE, low(rirb_pa));
@@ -519,7 +594,8 @@ impl Driver for Hdac {
         })
     }
 
-    fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+    /// Finds the codecs that answer and adds a child for each.
+    fn add_codecs<D: Driver>(&self, cx: &mut StartCx<'_, D>) {
         let s = cx.sleepable();
         let mut codecs: Vec<Link> = Vec::new();
         for cad in 0..15u8 {
@@ -553,6 +629,65 @@ impl Driver for Hdac {
             };
             cx.add_child(ident, Some(Arc::new(link) as _), Vec::<Resource>::new());
         }
+    }
+}
+
+impl Controller {
+    /// Waits up to 1 ms for `CORBRP`'s reset bit to read `set`.
+    fn wait_corbrp_rst(&self, set: bool) {
+        for _ in 0..1000 {
+            if (self.mmio.read16(reg::CORBRP) & reg::CORBRP_RST != 0) == set {
+                return;
+            }
+            delay_us(1);
+        }
+    }
+}
+
+impl Driver for Hdac {
+    const NAME: &'static str = "hdac";
+    // Multimedia, HD audio.
+    const IDS: Ids = Ids::Pci(&[PciId::subclass(0x04, 0x03)]);
+
+    fn describe(ident: &Ident) -> String {
+        match ident {
+            Ident::Pci(i, _, _) => {
+                alloc::format!("{} HDA Controller", names::controller(i.vendor, i.device))
+            }
+            _ => "HDA Controller".into(),
+        }
+    }
+
+    fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+        let child = cx.bus_data_arc::<PciChild>().ok_or(AttachError::Decline)?;
+        let mmio = cx.mmio_bytes(0)?;
+        child.enable_memory();
+        child.set_bus_master(true);
+        let caps = Caps::of(mmio.read16(reg::GCAP));
+        let tag = cx.dma_tag(DmaConstraints {
+            addr_bits: if caps.addr64 { 64 } else { 32 },
+            // The rings are 128-byte aligned (`HDA_DMA_ALIGNMENT`).
+            align: 128,
+            // On x86 FreeBSD maps the rings and the buffers uncacheable
+            // (`HDAC_F_DMA_NOCACHE`), because the controller may mark its
+            // DMA no-snoop and the snoop bits are vendor-specific. The
+            // same here: each access cleans or invalidates its lines.
+            coherency: if cfg!(target_arch = "x86_64") {
+                Coherency::NonCoherent
+            } else {
+                Coherency::Coherent
+            },
+            ..DmaConstraints::UNLIMITED
+        })?;
+        let regs = Regs {
+            mmio,
+            words_only: false,
+        };
+        Self::bring_up(cx, regs, Flavor::Standard, tag)
+    }
+
+    fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+        self.add_codecs(cx);
         Ok(())
     }
 
@@ -562,5 +697,105 @@ impl Driver for Hdac {
     }
 }
 
+/// Where the Sky1's controller sees memory: CPU `0x9000_0000` at its 0,
+/// 2 GiB (02 §2.3).
+pub(crate) const SKY1_WINDOW: FixedWindow = match FixedWindow::new(0x9000_0000, 0, 0x8000_0000) {
+    Some(w) => w,
+    None => panic!("the window fits the address space"),
+};
+
+/// `hdac` on ACPI: the CIX Sky1's controller (`CIXH6020`).
+pub(crate) struct HdacSky1 {
+    hdac: Hdac,
+    /// The board's codec settings, sent before the codecs are probed.
+    verbs: &'static [u32],
+    /// Its system and link clocks, kept running.
+    _clocks: Vec<ClockHandle>,
+    _reset: ResetHandle,
+}
+
+impl core::fmt::Debug for HdacSky1 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.hdac.fmt(f)
+    }
+}
+
+fn provider(_: bus::provider::ProviderError) -> AttachError {
+    AttachError::Device("its clocks or its reset failed")
+}
+
+impl Driver for HdacSky1 {
+    const NAME: &'static str = "hdac";
+    const IDS: Ids = Ids::Acpi(&[AcpiId::new("CIXH6020")]);
+
+    fn describe(_: &Ident) -> String {
+        "CIX Sky1 HDA Controller".into()
+    }
+
+    fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+        let s = cx.sleepable();
+        // Its clocks (one gate in the audio subsystem's unit), then a pulse
+        // of its block reset with them running (01 §1.4; 20 us as the
+        // vendor driver), before any register.
+        let mut clocks = Vec::new();
+        for name in ["sysclk", "clk48m"] {
+            let mut c = cx.clock(Some(name))?;
+            c.enable(s).map_err(provider)?;
+            clocks.push(c);
+        }
+        let mut reset = cx.reset(Some("hda"))?;
+        reset.pulse(s, Micros(20)).map_err(provider)?;
+        let mmio = cx.mmio_bytes(0)?;
+        // 32-bit DMA through the window, not snooped (`_CCA` 0).
+        let base = cx.dma_tag(DmaConstraints {
+            addr_bits: 32,
+            align: 128,
+            coherency: Coherency::NonCoherent,
+            ..DmaConstraints::UNLIMITED
+        })?;
+        let tag = DmaTag::translated(base.memory(), *base.constraints(), Arc::new(SKY1_WINDOW));
+        let model = acpi::properties::string(cx, "cix,model");
+        let verbs = model
+            .as_deref()
+            .and_then(crate::sky1::verbs)
+            .unwrap_or_default();
+        if verbs.is_empty() {
+            bus::manager().log(format_args!(
+                "hdac{}: no codec configuration for {}",
+                cx.unit(),
+                model.as_deref().unwrap_or("this board")
+            ));
+        }
+        let regs = Regs {
+            mmio,
+            words_only: true,
+        };
+        Ok(Self {
+            hdac: Hdac::bring_up(cx, regs, Flavor::Sky1, tag)?,
+            verbs,
+            _clocks: clocks,
+            _reset: reset,
+        })
+    }
+
+    fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+        // The board's codec settings go to codec 0 before it is probed.
+        if reg::codec_present(self.hdac.present, 0) {
+            let s = cx.sleepable();
+            for &v in self.verbs {
+                let _ = self.hdac.ctlr.command(s, 0, v);
+            }
+        }
+        self.hdac.add_codecs(cx);
+        Ok(())
+    }
+
+    fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {
+        let _ = self.hdac.ctlr.reset(false);
+    }
+}
+
 /// The declaration for the build's driver table.
 pub const HDAC: DriverDecl = DriverDecl::of::<Hdac>();
+/// The Sky1 attachment's declaration.
+pub const HDAC_SKY1: DriverDecl = DriverDecl::of::<HdacSky1>();

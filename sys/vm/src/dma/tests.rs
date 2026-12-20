@@ -52,11 +52,17 @@ impl Fake {
 // SAFETY: allocations are disjoint pages of the leaked arena.
 unsafe impl DmaMemory for Fake {
     fn alloc(&self, bytes: u64, align: u64, below: u64) -> Option<u64> {
+        self.alloc_within(bytes, align, 0, below)
+    }
+
+    fn alloc_within(&self, bytes: u64, align: u64, above: u64, below: u64) -> Option<u64> {
         let pages = (bytes / PAGE_SIZE) as usize;
         let step = (align / PAGE_SIZE).max(1) as usize;
         let mut used = self.used.lock().unwrap();
         let top = (below.min(self.size) / PAGE_SIZE) as usize;
-        let first = (0..top.saturating_sub(pages - 1))
+        let low = above.div_ceil(PAGE_SIZE) as usize;
+        let low = low.next_multiple_of(step);
+        let first = (low..top.saturating_sub(pages - 1))
             .step_by(step)
             .find(|&p| p + pages <= top && used[p..p + pages].iter().all(|&u| !u))?;
         used[first..first + pages]
@@ -518,4 +524,104 @@ fn non_coherent_shared_memory_keeps_the_caches_right() {
     c.write(0, 1);
     let _ = c.read(0);
     assert!(mem.log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_fixed_window_translates_and_bounds() {
+    let w = FixedWindow {
+        cpu: 2 * MIB,
+        bus: 0,
+        len: 4 * MIB,
+    };
+    assert_eq!(w.translate(2 * MIB, 4096), Some(0));
+    assert_eq!(w.translate(3 * MIB, MIB), Some(MIB));
+    assert_eq!(w.translate(6 * MIB - 4096, 4096), Some(4 * MIB - 4096));
+    // Below the window, past its end, straddling either edge.
+    assert_eq!(w.translate(MIB, 4096), None);
+    assert_eq!(w.translate(6 * MIB, 4096), None);
+    assert_eq!(w.translate(2 * MIB - 4096, 8192), None);
+    assert_eq!(w.translate(6 * MIB - 4096, 8192), None);
+    assert_eq!((w.floor(), w.reach()), (2 * MIB, 6 * MIB));
+    // Mapping: one run, aligned as asked, below the device's limit.
+    let c = DmaConstraints {
+        addr_bits: 32,
+        align: 128,
+        ..DmaConstraints::UNLIMITED
+    };
+    let m = w.map(&[(3 * MIB, 4096), (3 * MIB + 4096, 100)], true, &c);
+    assert_eq!(m.map(|m| (m.addr, m.len)), Ok((MIB, 4196)));
+    assert_eq!(
+        w.map(&[(3 * MIB, 4096), (4 * MIB, 4096)], true, &c),
+        Err(DmaError::TooManySegments)
+    );
+    assert_eq!(w.map(&[(MIB, 4096)], true, &c), Err(DmaError::BadBuffer));
+    assert_eq!(
+        w.map(&[(3 * MIB + 64, 64)], true, &c),
+        Err(DmaError::Unsatisfiable),
+        "not 128-byte aligned at the bus"
+    );
+    assert_eq!(w.doorbell(0), Err(DmaError::Unsatisfiable));
+    // A window past the top of the address space cannot be built, and
+    // one at its top translates without wrapping.
+    assert_eq!(FixedWindow::new(0, u64::MAX - 10, 4096), None);
+    assert_eq!(FixedWindow::new(u64::MAX - 10, 0, 4096), None);
+    let top = FixedWindow::new(0, u64::MAX - 4096, 4096).unwrap();
+    assert_eq!(top.translate(4095, 1), Some(u64::MAX - 1));
+    assert_eq!(top.translate(4096, 1), None);
+}
+
+#[test]
+fn memory_for_a_window_comes_from_inside_it() {
+    // The fake hands out its lowest free pages first, which lie below
+    // the window.
+    let mem = Fake::new(8 * MIB);
+    let w = FixedWindow {
+        cpu: 2 * MIB,
+        bus: 0x100,
+        len: 4 * MIB,
+    };
+    let tag = DmaTag::translated(mem, bits(32), Arc::new(w));
+    let ring: DmaCoherent<u32> = tag.coherent(1024).unwrap();
+    let pa = ring.phys_addr();
+    assert!(
+        (2 * MIB..6 * MIB).contains(&pa),
+        "{pa:#x} inside the window"
+    );
+    assert_eq!(ring.bus_addr(), pa - 2 * MIB + 0x100);
+    // Too big for the window: refused, nothing leaked.
+    let before = mem.pages_used();
+    assert!(tag.coherent::<u8>(8 * MIB as usize).is_err());
+    assert_eq!(mem.pages_used(), before);
+}
+
+#[test]
+fn a_memory_without_a_floor_refuses_one() {
+    struct NoFloor(core::sync::atomic::AtomicBool);
+    // SAFETY: never hands out memory (`alloc` refuses every request).
+    unsafe impl DmaMemory for NoFloor {
+        fn alloc(&self, _: u64, _: u64, _: u64) -> Option<u64> {
+            self.0.store(true, core::sync::atomic::Ordering::Relaxed);
+            None
+        }
+        unsafe fn free(&self, _: u64, _: u64) {}
+        fn virt(&self, _: u64) -> NonNull<u8> {
+            NonNull::dangling()
+        }
+        fn phys(&self, _: *const u8) -> Option<u64> {
+            None
+        }
+        fn clean(&self, _: *const u8, _: usize) {}
+        fn invalidate(&self, _: *const u8, _: usize) {}
+    }
+    let m = NoFloor(core::sync::atomic::AtomicBool::new(false));
+    assert_eq!(m.alloc_within(4096, 4096, 4096, u64::MAX), None);
+    assert!(
+        !m.0.load(core::sync::atomic::Ordering::Relaxed),
+        "a floor is refused"
+    );
+    assert_eq!(m.alloc_within(4096, 4096, 0, u64::MAX), None);
+    assert!(
+        m.0.load(core::sync::atomic::Ordering::Relaxed),
+        "no floor is `alloc`"
+    );
 }

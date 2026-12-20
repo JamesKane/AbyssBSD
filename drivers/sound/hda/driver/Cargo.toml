@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+acpi = { path = "../../../../sys/acpi" }
 bus = { path = "../../../../sys/bus" }
 devtree = { path = "../../../../lib/firmware/devtree" }
 hda = { path = "../hw" }

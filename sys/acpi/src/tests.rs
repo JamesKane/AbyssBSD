@@ -609,6 +609,14 @@ mod hand {
                 controller: prov,
                 index: 3,
             });
+            x.description
+                .extra_memory
+                .push(devtree::platform::ExtraMemory {
+                    device: prov,
+                    base: 0x0700_0000,
+                    len: 0x2000,
+                    why: "a test",
+                });
             x
         }
 
@@ -704,5 +712,19 @@ mod hand {
                 (LineKind::Reset, None, prov, 3, LineDetail::None),
             ]
         );
+        // The platform's extra range joins the provider's resources.
+        let ranges = |w: &crate::bus::Walk| {
+            let f = w
+                .found
+                .iter()
+                .find(|f| f.device.path == "\\_SB_.PROV")
+                .unwrap();
+            crate::ranges::consumed(&f.device.crs)
+                .iter()
+                .map(|r| (r.base, r.len))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ranges(&w), [(0x0700_0000, 0x2000)]);
+        assert!(ranges(&walk_with(false)).is_empty());
     }
 }

@@ -72,6 +72,16 @@ pub(crate) const SHARED: &[(&str, &str)] = &[
     ),
 ];
 
+/// Memory a device's driver needs that its `_CRS` leaves out, by `_HID`: base,
+/// length, and why.
+pub const EXTRA_MEMORY: &[(&str, u64, u64, &str)] = &[(
+    "CIXH6061",
+    0x0700_0000,
+    0x2000,
+    "audio RCSU: the clock controller sets its address remap (0x34) and bus timeout (0x1000) \
+     at bring-up (sky1-audio 00 §0.5); no device's _CRS lists it",
+)];
+
 /// The SCMI power-domain agent in Trusted Firmware (Sky1 SoC specification 01 §1.3): reached by
 /// SMC, with its shared memory in memory the UEFI map reserves. No ACPI device stands for it.
 pub const PD_AGENT: devtree::platform::FirmwareAgent = devtree::platform::FirmwareAgent {
@@ -143,6 +153,18 @@ impl PlatformSource for CixSky1 {
             x.description
                 .shared
                 .push(devtree::platform::SharedRange { device: d, why });
+        }
+        for &(hid, base, len, why) in EXTRA_MEMORY {
+            if let Some(device) = tables::find_hid(interp, host, devices, hid) {
+                x.description
+                    .extra_memory
+                    .push(devtree::platform::ExtraMemory {
+                        device,
+                        base,
+                        len,
+                        why,
+                    });
+            }
         }
         let mut agent_used = false;
         for &(hid, name, id) in POWER_DOMAINS {

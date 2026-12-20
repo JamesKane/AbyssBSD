@@ -90,3 +90,15 @@ pub fn integer(cx: &bus::AttachCx<'_>, name: &'static str) -> Option<u64> {
         }
     })
 }
+
+/// The string `_DSD` property `name` of the device being attached.
+pub fn string(cx: &bus::AttachCx<'_>, name: &'static str) -> Option<alloc::string::String> {
+    let node = cx.bus_data::<AcpiDevice>()?.node;
+    let svc = service()?;
+    svc.run(cx.sleepable(), move |interp, host| {
+        match property(interp, host, node, name)? {
+            Value::String(s) => Some(s),
+            _ => None,
+        }
+    })
+}

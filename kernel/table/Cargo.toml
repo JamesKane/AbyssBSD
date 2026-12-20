@@ -67,6 +67,7 @@ sky1-gpt = { path = "../../platform/cix/sky1/gpt" }
 sky1-pd = { path = "../../platform/cix/sky1/pd" }
 sky1-pinctrl = { path = "../../platform/cix/sky1/pinctrl" }
 sky1-reset = { path = "../../platform/cix/sky1/reset" }
+sky1-audss = { path = "../../platform/cix/sky1/audss" }
 sky1-syscon = { path = "../../platform/cix/sky1/syscon" }
 smmu = { path = "../../drivers/iommu/smmu" }
 

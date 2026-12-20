@@ -127,7 +127,8 @@ pub static HOSTB_CHILDREN: &[pci::hostb::Child] = &[
 /// `smmu` is `optional iommu`, which the board's FreeBSD and its
 /// AbyssBSD have, IOMMU.md §2.2), `gpiobus` and `gpioc`
 /// (arm64's `std.dev` has `device gpio`; amd64's GENERIC does not), and
-/// the Sky1's SoC blocks,
+/// the Sky1's SoC blocks (its audio subsystem and its HDA controller among
+/// them),
 /// which FreeBSD lacks or builds for arm64 only (`cdnc_i2c`), and the
 /// devices on its I2C buses, which FreeBSD builds where it has FDT
 /// (`rx8803`, `files` `optional rx8803 iicbus fdt`) or the sibling port
@@ -146,6 +147,9 @@ pub static AARCH64: &[DriverDecl] = drivers![
     sky1_pinctrl::DRIVER,
     sky1_reset::DRIVER,
     sky1_syscon::DRIVER,
+    sky1_audss::CLOCKS,
+    sky1_audss::RESETS,
+    hda_driver::HDAC_SKY1,
     cix_mbox::DRIVER,
     cdns_gpio::DRIVER,
     gpiobus::GPIOBUS,

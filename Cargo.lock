@@ -431,6 +431,7 @@ dependencies = [
  "rts5453",
  "rx8803",
  "sbsa-gwdt",
+ "sky1-audss",
  "sky1-clk",
  "sky1-dp",
  "sky1-gpt",
@@ -666,6 +667,7 @@ name = "hda-driver"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "acpi",
  "bus",
  "devtree",
  "hda",
@@ -1383,6 +1385,18 @@ version = "0.0.0"
 dependencies = [
  "abi",
  "export",
+]
+
+[[package]]
+name = "sky1-audss"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "cix-sky1",
+ "devtree",
+ "regs",
+ "sched",
+ "sync",
 ]
 
 [[package]]

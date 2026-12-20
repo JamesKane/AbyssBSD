@@ -41,6 +41,23 @@ unsafe impl DmaMemory for KernelDma {
         Some(pfn?.addr().get())
     }
 
+    fn alloc_within(&self, bytes: u64, align: u64, above: u64, below: u64) -> Option<u64> {
+        if above == 0 {
+            return self.alloc(bytes, align, below);
+        }
+        let order = order_for(bytes, align)?;
+        let low = above.checked_next_multiple_of(vm::PAGE_SIZE)?;
+        let mut phys = PHYS.lock();
+        let phys = phys.as_mut()?;
+        let pfn = phys.alloc_within(
+            order,
+            Pfn::containing(PhysAddr::new(low)),
+            Pfn::containing(PhysAddr::new(below.min(top_of_ram_locked(phys)))),
+        );
+        super::publish(phys);
+        Some(pfn?.addr().get())
+    }
+
     unsafe fn free(&self, pa: u64, bytes: u64) {
         // The same order `alloc` chose (alignment only ever raised it to
         // at least the size, which `for_bytes` of the size reproduces when

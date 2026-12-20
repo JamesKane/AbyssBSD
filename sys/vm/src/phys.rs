@@ -379,6 +379,61 @@ impl<'a> PhysAllocator<'a> {
         })
     }
 
+    /// Allocates a block of `order` lying wholly within frames `[low, limit)`
+    /// (for devices that reach memory only through a window, as FreeBSD's
+    /// `vm_page_alloc_contig` takes a low and a high bound). As
+    /// [`PhysAllocator::alloc_below`], it searches the free lists.
+    pub fn alloc_within(&mut self, order: Order, low: Pfn, limit: Pfn) -> Option<Pfn> {
+        let n = self.ndomains.max(1);
+        (0..n)
+            .rev()
+            .find_map(|d| self.alloc_in_range(order, d, low, limit))
+    }
+
+    /// Takes the first free block in domain `d` that holds an aligned block
+    /// of `order` inside `[low, limit)`, and splits it down to that block,
+    /// freeing the rest (a large free block may start below the window and
+    /// reach into it).
+    fn alloc_in_range(&mut self, order: Order, d: usize, low: Pfn, limit: Pfn) -> Option<Pfn> {
+        let want = order.pages();
+        let (i, mut found, target) = (order.index()..ORDERS).find_map(|o| {
+            let mut cur = self.domains[d].heads[o];
+            while cur != NIL {
+                let i = ix(cur);
+                let start = self.pfn_at(i).0;
+                let end = start.saturating_add(1 << o);
+                let at = start.max(low.0).next_multiple_of(want);
+                if at.saturating_add(want) <= end.min(limit.0) {
+                    return Some((i, o, at));
+                }
+                cur = self.pages[i].next;
+            }
+            None
+        })?;
+        self.unlink(d, i, found);
+        // Split down to the requested order, keeping the half that holds
+        // the target and freeing the other.
+        let mut i = i;
+        while found > order.index() {
+            found -= 1;
+            let half = 1usize << found;
+            let upper = i + half;
+            let (keep, free) = if target >= self.pfn_at(upper).0 {
+                (upper, i)
+            } else {
+                (i, upper)
+            };
+            self.pages[free].state = PageState::Free;
+            self.pages[free].order = Order(u8::try_from(found).unwrap_or(0)).get();
+            self.push(d, free, found);
+            i = keep;
+        }
+        self.pages[i].state = PageState::Allocated;
+        self.pages[i].order = order.get();
+        self.domains[d].free_pages -= want;
+        Some(self.pfn_at(i))
+    }
+
     /// Takes the first free block of at least `order` in domain `d` whose
     /// start `ok` accepts, and carves `order` from its low end.
     fn alloc_in_where(&mut self, order: Order, d: usize, ok: impl Fn(Pfn) -> bool) -> Option<Pfn> {
@@ -1075,6 +1130,26 @@ mod tests {
             let p = a.alloc_below(Order(2), Pfn(64)).unwrap();
             assert!(p.0 + 4 <= 64, "{p:?}");
             assert!(a.alloc_below(Order(0), Pfn(1)).is_none_or(|q| q.0 == 0));
+        });
+    }
+
+    #[test]
+    fn alloc_within_a_window() {
+        with(&[seg(0, 256, 0)], |a| {
+            a.add_free(Pfn(0), Pfn(256));
+            // Every block lies in [64, 128), however the free lists stand.
+            let mut got = Vec::new();
+            while let Some(p) = a.alloc_within(Order(2), Pfn(64), Pfn(128)) {
+                assert!(p.0 >= 64 && p.0 + 4 <= 128, "{p:?}");
+                got.push(p);
+            }
+            assert_eq!(got.len(), 16, "the window holds 16 blocks of 4");
+            // Memory outside the window is left alone.
+            assert_eq!(a.stats().free, 256 - 64);
+            for p in got {
+                a.free(p, Order(2)).unwrap();
+            }
+            assert!(a.alloc_within(Order(0), Pfn(10), Pfn(10)).is_none());
         });
     }
 }

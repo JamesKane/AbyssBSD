@@ -65,10 +65,11 @@ const MACHINES: &[Machine<'static>] = &[
     Machine {
         name: "opi6p",
         arch: Arch::Aarch64,
-        host: "192.168.0.19",
+        host: "192.168.0.20",
         // Samsung 990 PRO 1 TB (HARDWARE.md §4); the Crucial boot NVMe is never written.
         serial: "S7LANU0Y715456L",
-        boot_entry: "0007",
+        // Since 2026-12-20 (Boot0007 now starts another project's system).
+        boot_entry: "000C",
     },
 ];
 

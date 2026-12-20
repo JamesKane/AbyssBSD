@@ -213,11 +213,13 @@ fn sky1_tables() {
         p.links.len(),
         p.reserved.len(),
     );
-    assert_eq!(counts, (183, 109, 130, 37, 3));
+    // 153 from CLKT, 30 from the audio clock controller's CLKA.
+    assert_eq!(counts, (213, 109, 130, 37, 3));
     let edges = |table| deps.edges.iter().filter(|e| e.via == via(table)).count();
     assert_eq!(
         (edges("clocks"), edges("resets"), edges("links")),
-        (69, 65, 37)
+        // 7 of them from the audio clock controller to its present consumers.
+        (76, 65, 37)
     );
     let node = |path: &str| node(&i, path);
     let scmi = node("\\_SB.SCMI");
@@ -229,6 +231,17 @@ fn sky1_tables() {
     let com0 = node("\\_SB.COM0");
     assert_eq!(p.clock(&com0, Some("uartclk")).map(|c| c.id), Some(0x107));
     assert!(p.clock(&com0, None).is_none(), "two named clocks");
+    // CLKA: the audio clock controller serves its outputs by name; the
+    // HDA's are its system clock (output 7) and its link clock (8).
+    let aclk = node("\\_SB.ADSS.ACLK");
+    let hda = node("\\_SB.HDA");
+    for (name, id) in [("sysclk", 7), ("clk48m", 8)] {
+        let c = p.clock(&hda, Some(name)).unwrap();
+        assert_eq!((c.provider, c.id), (aclk, id), "{name}");
+    }
+    // The clock controller's own parents are SCMI clocks.
+    let c = p.clock(&aclk, Some("audio_clk5")).unwrap();
+    assert_eq!((c.provider, c.id), (scmi, 0x47));
     // Resets: the FCH controller's I2C line 18, the audio subsystem's own
     // controller for HDA.
     let r = p.reset(&node("\\_SB.I2C0"), Some("i2c_reset")).unwrap();
@@ -419,4 +432,26 @@ fn the_gpu_takes_its_power_domain_from_the_smc_agent() {
             );
         }
     }
+}
+
+/// The audio clock controller is given the audio RCSU, which no `_CRS` lists.
+#[test]
+fn the_audio_clock_controller_is_given_the_audio_rcsu() {
+    let (mut i, mut h) = acpi_corpus::load("opi6p");
+    let devices = acpi::deps::devices(&mut i, &mut h);
+    let x = PLATFORM.extract(&mut i, &mut h, &devices);
+    let extra: Vec<(String, u64, u64)> = x
+        .description
+        .extra_memory
+        .iter()
+        .map(|e| (i.path(e.device).to_text(), e.base, e.len))
+        .collect();
+    assert_eq!(
+        extra,
+        [(String::from("\\_SB_.ADSS.ACLK"), 0x0700_0000, 0x2000)]
+    );
+    // Its own `_CRS` has none: the range is the description's.
+    let aclk = node(&i, "\\_SB.ADSS.ACLK");
+    let crs = i.crs(aclk, &mut h).ok().flatten().unwrap_or_default();
+    assert!(acpi::ranges::consumed(&crs).is_empty());
 }

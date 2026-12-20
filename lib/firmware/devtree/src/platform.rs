@@ -132,6 +132,22 @@ pub struct PowerDomainLine<N> {
     pub id: u32,
 }
 
+/// A memory range a device's driver needs that its `_CRS` leaves out (the
+/// Sky1's audio clock controller writes the audio subsystem's RCSU, which no
+/// device lists). The bus appends it to the device's resources, after its
+/// `_CRS` ranges, so the driver maps it as any other.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ExtraMemory<N> {
+    /// The device that is given it.
+    pub device: N,
+    /// The physical base.
+    pub base: u64,
+    /// The length in bytes.
+    pub len: u64,
+    /// Why firmware's description lacks it: the hardware fact it reflects.
+    pub why: &'static str,
+}
+
 /// A platform's description.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Description<N> {
@@ -151,6 +167,8 @@ pub struct Description<N> {
     pub agents: Vec<FirmwareAgent>,
     /// Power-domain lines by consumer, served by those agents.
     pub power_domains: Vec<PowerDomainLine<N>>,
+    /// Memory ranges added to devices' resources.
+    pub extra_memory: Vec<ExtraMemory<N>>,
 }
 
 impl<N> Default for Description<N> {
@@ -164,6 +182,7 @@ impl<N> Default for Description<N> {
             shared: Vec::new(),
             agents: Vec::new(),
             power_domains: Vec::new(),
+            extra_memory: Vec::new(),
         }
     }
 }
@@ -180,6 +199,7 @@ impl<N: PartialEq> Description<N> {
             && self.shared.is_empty()
             && self.agents.is_empty()
             && self.power_domains.is_empty()
+            && self.extra_memory.is_empty()
     }
 
     /// The clock `consumer`'s driver asks for by `name` (`None`: its

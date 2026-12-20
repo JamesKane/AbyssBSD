@@ -4857,3 +4857,24 @@ Reviewed by one agent (Claude Sonnet 5.5), reading only; its five COMMENT items 
 - Invariants:
   - A kept block is a whole heap block of the layout it keys, at least a page, and on one list at most; its first word is the next block's address, and `take` rewrites the debug header and zeroes for `KM_ZERO` after a block comes out. Nothing allocates or frees with the pool's lock held. A closed pool keeps nothing, and the drain runs after the module's threads are gone.
 - Findings: none open.
+
+## DMA through a fixed window (the CIX Sky1's HD Audio)
+
+Reviewed by one agent (Claude Opus 5.5), reading only, of the change that gives DMA memory a floor (`DmaMemory::alloc_within`, `IoDomain::floor`, the buddy allocator's `alloc_within`) and adds `vm::dma::FixedWindow`. No memory error. Its two latent wrong results are fixed: bounce pages and pool chunks were allocated without the floor, and a buffer below the window was mapped in place (and refused) instead of bounced. Its unsound edges are fixed too: `FixedWindow` is built by a checked `new` and translates without wrapping, and the kernel's floor is rounded with a checked add. So are its comment findings: the `free` contract, what a window does not apply, and its missing doorbell. A test double broke the trait contract while claiming not to (`NoFloor` returned memory at 0) and now refuses. The fixes were checked by the lead and tested, not by a second review.
+
+### sys/vm/src/dma.rs (addition)
+- Invariants: `alloc_within` gives memory under the same contract as `alloc`, and at or above `above`; its default refuses a floor it cannot honour. Every allocation of a translated tag (`coherent`, bounce pages, pool chunks) asks for the domain's floor, and `free` takes what either call returned. `FixedWindow::map` maps one physically contiguous run wholly inside the window, checked without overflow.
+- Findings: none open.
+
+### sys/vm/src/dma/tests.rs (addition)
+- Invariants: the fake's `alloc_within` hands out pages of its arena inside the window; `NoFloor` hands out nothing.
+- Findings: none open.
+
+### kernel/src/mm/dma.rs (addition)
+- Invariants: `alloc_within` takes a buddy block inside `[above rounded up to a page, min(below, top of RAM))` under the physical allocator's lock, so a block is exclusive and reached through the direct map; `free` recomputes the same order from the size.
+- Findings: none open.
+
+### platform/cix/sky1/audss/src/tests.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: host tests may block (`Sleepable::assume`).
+- Findings: none

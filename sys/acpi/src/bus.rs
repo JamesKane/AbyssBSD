@@ -290,6 +290,31 @@ pub(crate) fn walk(
             ));
         }
     }
+    // Memory the platform gives a device beyond its `_CRS`: appended as a
+    // fixed range, so it is listed, checked for overlaps and granted as
+    // firmware's own are.
+    for x in &p.extra_memory {
+        let (Ok(min), Ok(length)) = (u32::try_from(x.base), u32::try_from(x.len)) else {
+            notes.push(alloc::format!(
+                "acpi0: {}: extra range {:#x}+{:#x} is above 4 GiB",
+                interp.path(x.device),
+                x.base,
+                x.len
+            ));
+            continue;
+        };
+        if let Some(f) = found.iter_mut().find(|f| f.device.node == x.device) {
+            f.device
+                .crs
+                .push(AmlResource::FixedMemory32(aml::resource::Memory {
+                    writeable: true,
+                    min,
+                    max: min,
+                    alignment: 0,
+                    length,
+                }));
+        }
+    }
     // The register windows the applying platforms say `_DSD` references.
     let region_names: Vec<&'static str> = platforms
         .iter()
