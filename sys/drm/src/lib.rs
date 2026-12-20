@@ -94,7 +94,8 @@ pub struct Env {
     pub pages: &'static dyn PageOps,
     /// Where the core says what it refused (`kprintln!`).
     pub log: fn(core::fmt::Arguments<'_>),
-    /// Nanoseconds of uptime.
+    /// Nanoseconds of uptime, on the clock programs read as
+    /// `CLOCK_MONOTONIC`: event time stamps and absolute timeouts use it.
     pub now_ns: fn() -> u64,
     /// A new timer.
     pub ticker: fn() -> alloc::boxed::Box<dyn Ticker>,

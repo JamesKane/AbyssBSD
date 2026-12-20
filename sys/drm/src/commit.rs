@@ -600,7 +600,9 @@ impl Kms {
             .any(|(a, b)| a != b && (a.crtc == id || b.crtc == id))
     }
 
-    /// A frame of display controller `crtc` began at `now_ns`: completes
+    /// A frame of display controller `crtc` began at `now_ns`, on the
+    /// platform clock (`sched::now_ns`, what a driver reads in its
+    /// interrupt): completes
     /// what waited for it, sending each requester its event. A controller
     /// with a vertical blanking interrupt calls this from its interrupt
     /// thread, never from a filter: sending an event locks the kqueues
@@ -610,6 +612,12 @@ impl Kms {
     /// `lkpi_request_irq`, `linux_interrupt.c`.)
     pub fn vblank(&self, _thread: &Sleepable, crtc: usize, now_ns: u64) {
         let Some(rt) = self.rt.get(crtc) else { return };
+        // Events carry `CLOCK_MONOTONIC` time, which compositors schedule
+        // their next frame by: the platform counter runs from power-on (on
+        // a board, through the firmware and every warm reset), so its time
+        // was 39 minutes ahead on the Orange Pi and a compositor slept that
+        // long for its next frame.
+        let now_ns = uptime_of(now_ns);
         let (seq, pending) = {
             let mut r = rt.lock();
             r.seq += 1;
@@ -780,6 +788,28 @@ impl Kms {
 /// advance: a vertical blanking event (`WAIT_VBLANK`, whose time is in
 /// seconds and microseconds) or a sequence event (`CRTC_QUEUE_SEQUENCE`,
 /// in nanoseconds), by its type.
+/// `platform_ns`, a time on the platform clock (`sched::now_ns`), on the
+/// environment's uptime clock (`CLOCK_MONOTONIC`): the same distance in
+/// the past. Without a platform clock (host tests) the time is now.
+fn uptime_of(platform_ns: u64) -> u64 {
+    let Some(env) = crate::env() else {
+        return platform_ns;
+    };
+    let up = (env.now_ns)();
+    let platform_now = sched::now_ns();
+    if platform_now == 0 {
+        return up;
+    }
+    shift_to_uptime(up, platform_now, platform_ns)
+}
+
+/// `platform_ns` moved onto the uptime clock, which reads `up` while the
+/// platform clock reads `platform_now`: as far before `up` as it was
+/// before `platform_now`.
+pub(crate) fn shift_to_uptime(up: u64, platform_now: u64, platform_ns: u64) -> u64 {
+    up.saturating_sub(platform_now.saturating_sub(platform_ns))
+}
+
 fn stamp_wait_event(ev: &mut [u8], now_ns: u64, seq: u64, crtc: u32) {
     let kind = u32::from_ne_bytes([ev[0], ev[1], ev[2], ev[3]]);
     if kind == DRM_EVENT_CRTC_SEQUENCE {
@@ -818,11 +848,13 @@ fn tick(s: &Sleepable, arg: usize) {
         return;
     };
     let Some(k) = card.driver().kms() else { return };
-    let Some(env) = crate::env() else { return };
+    if crate::env().is_none() {
+        return;
+    }
     if let Some(r) = k.rt.get(crtc) {
         r.lock().armed = false;
     }
-    k.vblank(s, crtc, (env.now_ns)());
+    k.vblank(s, crtc, sched::now_ns());
     // More waiting: another frame.
     k.arm_timer(crtc);
 }

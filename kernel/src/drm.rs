@@ -42,7 +42,9 @@ pub(crate) fn init() {
         },
         pages: crate::mm::space::page_ops(),
         log: |args| kprintln!("{args}"),
-        now_ns: crate::time::now_ns,
+        // `clock_gettime(CLOCK_MONOTONIC)`'s clock: event stamps and the
+        // absolute timeouts programs pass are read against it.
+        now_ns: crate::timers::now,
         ticker: || alloc::boxed::Box::new(FrameTimer(crate::softclock::Callout::new())),
         export_dmabuf: crate::syscall::dmabuf::export,
         import_dmabuf: crate::syscall::dmabuf::import,

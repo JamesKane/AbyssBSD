@@ -3831,3 +3831,22 @@ fn first(p: vm::object::PageBytes<'_>, n: usize) -> Vec<u8> {
     p.sub(0, n).read(&mut v);
     v
 }
+
+/// A vertical blank's time from a driver (the platform counter, which on a
+/// board runs from power-on) is stamped on the uptime clock programs read
+/// as `CLOCK_MONOTONIC`, as far in the past as it was: 2336 s apart on the
+/// Orange Pi, where a compositor slept that long for its next frame.
+#[test]
+fn vblank_time_moves_to_uptime() {
+    use crate::commit::shift_to_uptime;
+    let s = 1_000_000_000;
+    assert_eq!(
+        shift_to_uptime(426 * s, 2762 * s, 2762 * s - 300_000),
+        426 * s - 300_000
+    );
+    assert_eq!(shift_to_uptime(426 * s, 2762 * s, 2762 * s), 426 * s);
+    // A driver's time read after the clocks were: now, never the future.
+    assert_eq!(shift_to_uptime(426 * s, 2762 * s, 2763 * s), 426 * s);
+    // Never before boot.
+    assert_eq!(shift_to_uptime(5, 2762 * s, 0), 0);
+}
