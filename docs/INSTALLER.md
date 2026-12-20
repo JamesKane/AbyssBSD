@@ -246,7 +246,8 @@ boots what it installed.
 
 ### 5.1 Where it lives, and its parts
 
-A SwiftPM package at the repository root, **`installer/`** (owner, 2026-12-20): it installs AbyssBSD
+A SwiftPM package at the repository root, **`installer/`** (owner, 2026-12-20; Swift is approved for userland
+applications, root `CLAUDE.md`): it installs AbyssBSD
 (this kernel, loader and `CMDLINE`), which the portable desktop in `desktop/otorongo/` knows nothing
 of. It depends on Otorongo's packages by path (`otorongo-platform` for processes, `otorongo-ipc` for
 the wire, `otorongo-appkit` for the window) and follows Otorongo's rules: Swift 6.4, swift-testing,

@@ -28,12 +28,13 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
 
 ## Layout of this repository
 
-- The Rust tree (everything but `desktop/`, `installer/` and `ports/`) is this file's subject, and its hard rules
-  above apply to it. **`desktop/otorongo/` is a Swift tree with its own build (SwiftPM) and its own
-  `CLAUDE.md`, which governs it.** "No external crates" is about Cargo; Swift dependencies are listed
-  in `desktop/otorongo/LICENSES.md` before they are added.
-- **`installer/` is a Swift package** (SwiftPM) over Otorongo's packages, and follows `desktop/otorongo/CLAUDE.md`'s
-  rules (`docs/INSTALLER.md` §5).
+- **Languages** (owner, 2026-12-20): the kernel, loader, modules and build tools are Rust, and the hard rules above
+  apply to them. **Swift is approved for userland applications** anywhere in the tree (SwiftPM packages, Swift 6.4,
+  the rules of `desktop/otorongo/CLAUDE.md`: swift-testing, tests under a second, green on Linux and FreeBSD, formats
+  parsed as bytes). "No external crates" is about Cargo; Swift dependencies are listed in
+  `desktop/otorongo/LICENSES.md` before they are added.
+- **`desktop/otorongo/`** is the desktop, with its own `CLAUDE.md`, which governs it. **`installer/`** is the
+  installer, over Otorongo's packages (`docs/INSTALLER.md` §5).
 - Where the two differ, the stricter rule wins: **never consult GPL code**, anywhere in the repository.
 - `docs/boards/` is the ground truth for two boards (Orange Pi 6 Plus, Radxa Dragon Q8B), copied from the
   old AbyssBSD repository, which is archived. ADE (the old Swift desktop) and the FreeBSD forks are not in
