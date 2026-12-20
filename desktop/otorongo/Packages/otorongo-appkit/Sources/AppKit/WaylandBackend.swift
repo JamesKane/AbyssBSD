@@ -177,8 +177,13 @@ public final class WaylandBackendProvider: WindowBackendProvider {
     private func serve() {
         nonisolated(unsafe) let loop = RunLoop.current   // CFRunLoop takes timers from any thread
         let box = SourceBox(self)
-        let src = DispatchSource.makeReadSource(fileDescriptor: display.fileDescriptor,
-                                                queue: DispatchQueue(label: "org.otorongo.wayland"))
+        // The source has a descriptor of its own, closed when its cancel has run: cancelling is asynchronous, and the
+        // connection's descriptor is closed at once when the compositor goes (libdispatch: "BUG in libdispatch
+        // client: kevent delete: Bad file descriptor", seen in SystemUIServer at the end of a session).
+        let sourceFD = fcntl(display.fileDescriptor, F_DUPFD_CLOEXEC, 0)
+        guard sourceFD >= 0 else { return }
+        let src = DispatchSource.makeReadSource(fileDescriptor: sourceFD, queue: DispatchQueue(label: "org.otorongo.wayland"))
+        src.setCancelHandler { _ = close(sourceFD) }
         box.source = src
         src.setEventHandler { @Sendable in
             guard let src = box.source else { return }

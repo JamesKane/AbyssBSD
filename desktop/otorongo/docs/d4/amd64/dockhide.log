@@ -1,0 +1,17 @@
+--- starts hidden, holding no exclusive zone
+--- the pointer at the bottom edge reveals it, and leaving hides it after a delay
+--- the pane turns hiding off, then on, live
+--- the pointer at the left edge reveals it
+dock: settings tilesize=48;magnification=0;largesize=128;orientation=bottom;launchanim=1;autohide=1
+dock: placement bottom zone 0
+dock: hidden
+dock: revealed
+dock: hidden
+dock: settings tilesize=48;magnification=0;largesize=128;orientation=bottom;launchanim=1;autohide=0
+dock: placement bottom zone 59
+dock: revealed
+dock: settings tilesize=48;magnification=0;largesize=128;orientation=left;launchanim=1;autohide=1
+dock: placement left zone 0
+dock: hidden
+dock: revealed
+dockhide: ok

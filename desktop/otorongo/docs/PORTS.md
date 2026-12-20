@@ -189,3 +189,24 @@ edit (the script recreates `distinfo` each run). The runtime's build list is who
 `put` lines are what the stage needs: a new package there must be added to `OTO_BUILD_STEPS`. `swift build` of all of
 `Packages/otorongo-appkit` in release fails (`wc-runloop-probe` uses `@testable import`), which is why the SDK builds the
 `AppKit` product only; nothing else is affected.
+
+### Update 2026-12-20: built and installed in an AbyssBSD amd64 guest (D4, D8, D17, D19)
+
+Details, logs and the per-smoke table: [d4/AMD64.md](d4/AMD64.md). In a QEMU/KVM guest of our kernel (FreeBSD 15.2 userland, root,
+`tools/ci/build-ports.sh -p -d -i`):
+
+- All four ports (`lang/swift-runtime`, `x11/otorongo-foreign`, `x11/otorongo`, `devel/otorongo-devel`) pass `make stage`,
+  `check-plist`, `stage-qa` (no warnings) and `make package`: 11.6 minutes in total. The guest needs swap for the runtime's build
+  (our kernel pages nothing out; without a swap file `swift-frontend` is killed).
+- The packages are valid: `-i` registers each one, `pkg info -d otorongo` lists `otorongo-foreign` and `swift-runtime`. This
+  closes the "not valid for the clean-second-jail test" gap above. `pkg add` of a local file does not fetch dependencies:
+  `pkg install` them first.
+- Installed on a system with no `.build` directory and no `swift6`: all 21 smokes pass (`OTO_PREFIX=/usr/local`,
+  `tools/smoke/run-installed.sh`), plus `vt-session.sh` on a real DRM card, `sdk-client.sh` (with `swift6`) and the Firefox
+  policy (read from `lib/firefox/distribution/policies.json`; ESR's second copy is still unproven).
+- The rc scripts `otorongo_session` and `otorongo_settings_helper` work. `etc/pam.d/otorongo` is the file consulted, and the
+  greeter's real authentication passes as root and **fails for an ordinary user** (`pam_unix` cannot read `master.passwd`):
+  needs an owner decision.
+- `icon-theme.cache` is made by the `gtk-update-icon-cache` trigger (the port now depends on that package so that it runs after it).
+  `libdrm`, `libinput` and `libseat` are not `NEEDED` by any program: no `LIB_DEPENDS`. `libxcb` was added (the WindowServer reads
+  `_NET_WM_PID` itself).
