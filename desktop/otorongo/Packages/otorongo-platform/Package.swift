@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "otorongo-platform",
-    products: [.library(name: "OtoPlatform", targets: ["OtoPlatform"])],
+    products: [.library(name: "OtoPlatform", type: .dynamic, targets: ["OtoPlatform"])],
     targets: [
         // Thin C for what Swift cannot reach: macros (cmsg), per-OS calls,
         // and everything that runs between fork and exec.

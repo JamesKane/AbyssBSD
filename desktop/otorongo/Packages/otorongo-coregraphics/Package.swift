@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "otorongo-coregraphics",
-    products: [.library(name: "CoreGraphics", targets: ["CoreGraphics"])],
+    products: [.library(name: "CoreGraphics", type: .dynamic, targets: ["CoreGraphics"])],
     targets: [
         // cairo + pixman: the private v1 backend (PHASE1 P1.5). Never visible
         // in CoreGraphics' public API.

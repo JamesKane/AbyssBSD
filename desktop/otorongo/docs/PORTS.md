@@ -41,8 +41,27 @@ The programs link the Swift runtime and Foundation dynamically. `x11/otorongo` r
 (the 85 MB subset of the toolchain's shared libraries, in `/usr/local/lib/swift-runtime`, registered with `ldconfig` so the
 toolchain's `RUNPATH` does not matter; port in `ports/lang/swift-runtime`; the package for amd64 and aarch64 is made by
 `tools/swift-cross/make-runtime-pkg.sh`, see `docs/SWIFT-AARCH64.md`, D8a). `lang/swift6` is a build dependency only.
-`devel/otorongo-devel` run-depends on `swift-runtime` as well; a client brings its own compiler. The kits are linked into each
-program statically.
+`devel/otorongo-devel` run-depends on `swift-runtime` as well; a client brings its own compiler.
+
+**The kits are shared libraries.** Every kit package's library product is `.dynamic` (CoreGraphics, OtoPlatform, OtoIPC,
+Appearance, and one product each for the text kits, `OtoTextKit`, and for AppKit with its runtime and Wayland client,
+`OtoAppKit`: products that share targets would each carry a copy of them, and two copies of a class are two types). A
+program that uses a kit's symbols names that product itself, since the linker does not look through a library's own
+dependencies. `tools/stage-install.sh` installs the set once, from the shell's build, into `PREFIX/lib/otorongo`; the port
+registers that directory with `ldconfig` (`USE_LDCONFIG`), so every program finds the one copy. Each package's build makes
+its own copy of the libraries from the same sources, with the same flags and the same exported symbols (checked on five of
+them; only paths inside differ), so the programs of all packages run against the one set. The SDK build is unchanged in kind
+(`build-sdk.sh` builds `OtoAppKit` with library evolution and still ships a static `libAppKit.a`, a different build from the
+installed libraries).
+
+Checked 2026-12-19 in the CI jail (FreeBSD 15.1 amd64, `swift6` 6.4.0): every package's tests pass with the dynamic kits
+(integration 54 tests, appkit 576, windowserver 267, shell, apps, devtools, text, coregraphics and the rest; one
+`NotificationTests` case failed once in services and passed in six reruns); `ldd` of every staged program names the one set in
+`lib/otorongo`; `build-sdk.sh`, `stage-sdk.sh` and `smoke/sdk-client.sh` pass. `tools/ci/build-ports.sh -p -s` with
+`-Xswiftc -no-toolchain-stdlib-rpath` (the programs' `RUNPATH` is `$ORIGIN`, no path into the toolchain) with the
+`swift-runtime` package installed in the jail: all three ports stage, `check-plist` finds nothing, `stage-qa` reports no
+error, the packages build (`otorongo` 4.6 MB, was 10.2 MB; `otorongo-devel` depends on `swift-runtime`), and the headless
+session runs from the staged tree (`staged-session: ok`). aarch64: not run (no SwiftPM there yet).
 
 ### The SDK, and what it lacks
 

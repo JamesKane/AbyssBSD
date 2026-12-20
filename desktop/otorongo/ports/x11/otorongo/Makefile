@@ -38,6 +38,8 @@ RUN_DEPENDS+=	${LOCALBASE}/share/fonts/dejavu/DejaVuSans.ttf:x11-fonts/dejavu \
 # product added to one (`defaults` came to devtools after the first cut) needs no change here.
 OTO_BUILD_STEPS=	otorongo-shell otorongo-services otorongo-windowserver otorongo-devtools otorongo-apps
 
+# The kits' shared libraries (lib/otorongo) are found through the loader's hints.
+USE_LDCONFIG=	${PREFIX}/lib/otorongo
 USE_RC_SUBR=	otorongo_session otorongo_settings_helper
 SUB_FILES=	pkg-message
 
@@ -53,16 +55,16 @@ do-install:
 	cd ${_OTO_STAGE}${PREFIX} && ${FIND} . -name otorongo-bundle | ${XARGS} ${RM}
 	@${MKDIR} ${STAGEDIR}${PREFIX}
 	cd ${_OTO_STAGE}${PREFIX} && ${TAR} -cf - . | ${TAR} -xf - -C ${STAGEDIR}${PREFIX}
-	${FIND} ${STAGEDIR}${PREFIX}/bin ${STAGEDIR}${PREFIX}/libexec/otorongo ${STAGEDIR}${PREFIX}/Applications \
+	${FIND} ${STAGEDIR}${PREFIX}/bin ${STAGEDIR}${PREFIX}/lib/otorongo ${STAGEDIR}${PREFIX}/libexec/otorongo ${STAGEDIR}${PREFIX}/Applications \
 		-type f -perm -u+x -exec sh -c '${STRIP_CMD} "$$1" 2>/dev/null || :' sh {} \;
 	@${MKDIR} ${STAGEDIR}${PREFIX}/etc/pam.d
 	${INSTALL_DATA} ${FILESDIR}/otorongo.pam ${STAGEDIR}${PREFIX}/etc/pam.d/otorongo.sample
 
 # The plist is made from the staged tree: the theme and font bundles run to hundreds of files.
 post-install:
-	cd ${STAGEDIR}${PREFIX} && ${FIND} bin libexec/otorongo share/otorongo Applications \( -type f -o -type l \) | \
+	cd ${STAGEDIR}${PREFIX} && ${FIND} bin lib/otorongo libexec/otorongo share/otorongo Applications \( -type f -o -type l \) | \
 		${SORT} >>${TMPPLIST}
-	cd ${STAGEDIR}${PREFIX} && ${FIND} libexec/otorongo share/otorongo Applications -type d | ${SORT} -r | \
+	cd ${STAGEDIR}${PREFIX} && ${FIND} lib/otorongo libexec/otorongo share/otorongo Applications -type d | ${SORT} -r | \
 		${SED} -e 's|^|@dir |' >>${TMPPLIST}
 	@${ECHO_CMD} "@sample etc/pam.d/otorongo.sample" >>${TMPPLIST}
 

@@ -39,8 +39,9 @@ restore() {
 }
 trap restore EXIT INT TERM
 
+# The port registers lib/otorongo with ldconfig; a stage that is not installed names it through LD_LIBRARY_PATH instead.
 env -i HOME="$H" PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$R" TMPDIR="$TMPDIR" \
-    OTO_PREFIX="$PREFIX" OTO_AGENTS="$R/agents" OTO_AUTOLOGIN=1 OTO_HEADLESS=1 \
+    LD_LIBRARY_PATH="$PREFIX/lib/otorongo" OTO_PREFIX="$PREFIX" OTO_AGENTS="$R/agents" OTO_AUTOLOGIN=1 OTO_HEADLESS=1 \
     OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 OTO_FINDER_TRACE=1 OTO_APPLICATION_DIRS="$PREFIX/Applications" \
     "$PREFIX/bin/otorongo-session" >"$R/lw.log" 2>&1 &
 LW=$!

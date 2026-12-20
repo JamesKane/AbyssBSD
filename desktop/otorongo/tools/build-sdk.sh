@@ -20,7 +20,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 SWIFT_BUILD=${OTO_SWIFT_BUILD:-swift build}
 cd "$HERE/Packages/otorongo-appkit"
 # shellcheck disable=SC2086
-$SWIFT_BUILD -c "$CONFIG" --product AppKit --build-system native --scratch-path .build-sdk --enable-parseable-module-interfaces \
+$SWIFT_BUILD -c "$CONFIG" --product OtoAppKit --build-system native --scratch-path .build-sdk --enable-parseable-module-interfaces \
     -Xswiftc -enable-library-evolution -Xswiftc -no-verify-emitted-module-interface -Xswiftc -enable-testing
 cd "$HERE/Packages/otorongo-devtools"
 # shellcheck disable=SC2086

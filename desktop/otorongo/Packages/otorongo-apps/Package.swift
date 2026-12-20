@@ -34,108 +34,165 @@ let package = Package(
         .package(path: "../otorongo-appkit"),
         .package(path: "../otorongo-text"),
         .package(path: "../otorongo-platform"),
+        .package(path: "../otorongo-appearance"),
+        .package(path: "../otorongo-coregraphics"),
     ],
     targets: [
         // Terminal's emulator: bytes in, a grid of cells out; no window, no pty (PHASE5 T5).
         .target(name: "TerminalEngine", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "TerminalEngineTests", dependencies: ["TerminalEngine"]),
         .target(name: "TerminalCore", dependencies: [
-            "TerminalEngine", .product(name: "AppKit", package: "otorongo-appkit"),
+            "TerminalEngine", .product(name: "OtoAppKit", package: "otorongo-appkit"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "Terminal", dependencies: [
-            "TerminalCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "TerminalCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // Terminal's window as a picture, for the reference check (PHASE5 T5).
         .executableTarget(name: "oto-terminalscene", dependencies: [
-            "TerminalCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "TerminalCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .executableTarget(name: "oto-terminalsmoke", dependencies: [
-            "TerminalCore", "TerminalEngine", .product(name: "AppKit", package: "otorongo-appkit"),
+            "TerminalCore", "TerminalEngine", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // Activity Monitor (PHASE5 T7): Jaguar's Process Listing.
         .target(name: "ActivityMonitorCore", dependencies: [
-            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "OtoAppKit", package: "otorongo-appkit"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .executableTarget(name: "ActivityMonitor", dependencies: [
-            "ActivityMonitorCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "ActivityMonitorCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // Its window as a picture, for the reference check.
         .executableTarget(name: "oto-activityscene", dependencies: [
-            "ActivityMonitorCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "ActivityMonitorCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "ActivityMonitorCoreTests", dependencies: [
-            "ActivityMonitorCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "ActivityMonitorCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // A requestor in a real session: chooses a service through the Services
         // menu (PHASE5 T6). A development tool, not part of the product.
         .executableTarget(name: "oto-servicessmoke", dependencies: [
-            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "TerminalCoreTests", dependencies: [
-            "TerminalCore", "TerminalEngine", .product(name: "AppKit", package: "otorongo-appkit"),
+            "TerminalCore", "TerminalEngine", .product(name: "OtoAppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .target(name: "TextEditCore", dependencies: [
-            .product(name: "AppKit", package: "otorongo-appkit"),
-            .product(name: "OtoRTF", package: "otorongo-text"),
+            .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "TextEdit", dependencies: [
-            "TextEditCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "TextEditCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // TextEdit's window as a picture, for the reference check (PHASE5 T4).
         .executableTarget(name: "oto-texteditscene", dependencies: [
-            "TextEditCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "TextEditCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "TextEditCoreTests", dependencies: [
-            "TextEditCore", .product(name: "AppKit", package: "otorongo-appkit"),
-            .product(name: "OtoUndo", package: "otorongo-text"),
+            "TextEditCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // Preview (PHASE5 T7): pictures in PNG, JPEG, GIF and TIFF.
         .target(name: "PreviewCore", dependencies: [
-            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "OtoAppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "Preview", dependencies: [
-            "PreviewCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "PreviewCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // System Preferences (PHASE6 S1): the pane base, the shell and the program.
         .target(name: "PrefPaneKit", dependencies: [
-            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "OtoAppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .target(name: "SystemPreferencesCore", dependencies: [
-            "PrefPaneKit", .product(name: "AppKit", package: "otorongo-appkit"),
+            "PrefPaneKit", .product(name: "OtoAppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // The panes themselves, one file each (PHASE6 S2).
         .target(name: "SystemPreferencesPanes", dependencies: [
-            "PrefPaneKit", .product(name: "AppKit", package: "otorongo-appkit"),
+            "PrefPaneKit", .product(name: "OtoAppKit", package: "otorongo-appkit"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "SystemPreferencesPanesTests", dependencies: [
-            "SystemPreferencesPanes", "PrefPaneKit", .product(name: "AppKit", package: "otorongo-appkit"),
+            "SystemPreferencesPanes", "PrefPaneKit", .product(name: "OtoAppKit", package: "otorongo-appkit"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .executableTarget(name: "SystemPreferences", dependencies: [
-            "SystemPreferencesCore", "SystemPreferencesPanes", .product(name: "AppKit", package: "otorongo-appkit"),
+            "SystemPreferencesCore", "SystemPreferencesPanes", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .executableTarget(name: "oto-prefsscene", dependencies: [
-            "SystemPreferencesCore", "SystemPreferencesPanes", "PrefPaneKit", .product(name: "AppKit", package: "otorongo-appkit"),
+            "SystemPreferencesCore", "SystemPreferencesPanes", "PrefPaneKit", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "SystemPreferencesCoreTests", dependencies: [
-            "SystemPreferencesCore", "PrefPaneKit", .product(name: "AppKit", package: "otorongo-appkit"),
+            "SystemPreferencesCore", "PrefPaneKit", .product(name: "OtoAppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "PreviewCoreTests", dependencies: [
-            "PreviewCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "PreviewCore", .product(name: "OtoAppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )

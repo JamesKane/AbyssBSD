@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "otorongo-ipc",
-    products: [.library(name: "OtoIPC", targets: ["OtoIPC"])],
+    products: [.library(name: "OtoIPC", type: .dynamic, targets: ["OtoIPC"])],
     dependencies: [
         .package(path: "../otorongo-platform"),
     ],

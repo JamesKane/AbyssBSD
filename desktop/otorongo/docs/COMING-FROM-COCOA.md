@@ -155,7 +155,7 @@ designed (SERVICES-IPC-BUNDLES §5) but no tool here makes or loads one, so let 
 ```sh
 # 1. The SDK is a SwiftPM path dependency: a package of yours says
 #       .package(path: "/path/to/Otorongo/Packages/otorongo-appkit")
-#    and a target depends on  .product(name: "AppKit", package: "otorongo-appkit").
+#    and a target depends on  .product(name: "OtoAppKit", package: "otorongo-appkit").
 swift build -c release --product CurrencyConverter
 
 # 2. Make the bundle.
@@ -342,7 +342,7 @@ let dependencies: [Package.Dependency] = [.package(path: "…/samples/otorongo-a
 let appKit: [Target.Dependency] = [.product(name: "OtorongoActions", package: "otorongo-actions")]
 #else
 let dependencies: [Package.Dependency] = [.package(path: "…/otorongo-appkit")]
-let appKit: [Target.Dependency] = [.product(name: "AppKit", package: "otorongo-appkit")]
+let appKit: [Target.Dependency] = [.product(name: "OtoAppKit", package: "otorongo-appkit")]
 #endif
 ```
 

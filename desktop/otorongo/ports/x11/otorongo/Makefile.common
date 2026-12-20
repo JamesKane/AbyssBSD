@@ -41,7 +41,10 @@ BUILD_DEPENDS+=	${SWIFT_ROOT}/bin/swift:lang/swift6
 OTO_ENV=	HOME=${WRKDIR}/home TMPDIR=${WRKDIR}/tmp \
 		PATH=${SWIFT_ROOT}/bin:${PATH} \
 		OTO_VENDORED_SYNTAX_DIR=${WRKSRC}/vendor/swift-syntax
+# -no-toolchain-stdlib-rpath: the programs name no path into the toolchain; the swift-runtime package's directory is in the
+# loader's hints, so lang/swift6 is not needed to run them.
 OTO_SWIFTBUILD=	${SWIFT_ROOT}/bin/swift build -c release --jobs ${MAKE_JOBS_NUMBER} --disable-sandbox \
+		-Xswiftc -no-toolchain-stdlib-rpath \
 		--cache-path ${WRKDIR}/home/cache --config-path ${WRKDIR}/home/config \
 		--security-path ${WRKDIR}/home/security
 

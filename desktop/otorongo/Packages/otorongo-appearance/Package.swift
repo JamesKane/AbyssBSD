@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "otorongo-appearance",
     products: [
-        .library(name: "Appearance", targets: ["Appearance"]),
+        .library(name: "Appearance", type: .dynamic, targets: ["Appearance"]),
         .library(name: "ForeignTheme", targets: ["ForeignTheme"]),
     ],
     dependencies: [
@@ -15,7 +15,7 @@ let package = Package(
     targets: [
         .target(name: "Appearance", dependencies: [
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
-            .product(name: "OtoText", package: "otorongo-text"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
         ], resources: [.copy("Themes")]),
         // Xcursor bytes, the asset manifest and icon names for the GTK/Qt/X theme (S6). Pure bytes.
         .target(name: "ForeignTheme"),

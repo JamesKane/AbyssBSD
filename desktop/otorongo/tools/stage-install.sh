@@ -7,6 +7,7 @@
 #
 # Layout under DESTDIR/PREFIX (default /usr/local):
 #   bin/                       loginwindow, WindowServer, open, defaults, otorongo-bundle, otorongo-session
+#   lib/otorongo/              the kits as shared libraries (CoreGraphics, text, Appearance, AppKit, ...): one copy for every program
 #   libexec/otorongo/          the session's components and the resource bundles they read beside themselves
 #   share/otorongo/LaunchAgents/   lsd's agent plist
 #   Applications/              Finder.app, TextEdit.app, ... (tools/make-*-app.sh, over otorongo-bundle)
@@ -21,7 +22,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 P=$HERE/Packages
 ROOT=$DEST$PREFIX
 rm -rf "$DEST"
-mkdir -p "$ROOT/bin" "$ROOT/libexec/otorongo" "$ROOT/share/otorongo/LaunchAgents" "$ROOT/Applications"
+mkdir -p "$ROOT/bin" "$ROOT/lib/otorongo" "$ROOT/libexec/otorongo" "$ROOT/share/otorongo/LaunchAgents" "$ROOT/Applications"
 
 b() { echo "$P/$1/.build/$CONFIG"; }
 put() { # put DIR PACKAGE PRODUCT...
@@ -34,6 +35,14 @@ put() { # put DIR PACKAGE PRODUCT...
 # otorongo-bundle makes the applications below; a debug build of it is brought up to date here.
 . "$HERE/tools/lib-bundle.sh"
 [ "$CONFIG" != debug ] || oto_bundle_tool >/dev/null
+# The kits are dynamic products (ADR-0007): every package's build holds its own copy of the libraries, built from the same
+# sources with the same flags (the same exported symbols; only paths inside them differ), and the programs of all packages
+# run against this one set, found through the loader's hints (the port registers the directory with ldconfig). The shell's
+# build has all of them.
+for lib in "$(b otorongo-shell)"/lib*.so; do
+    [ -f "$lib" ] || { echo "stage-install: no kit libraries in $(b otorongo-shell)" >&2; exit 1; }
+    install -m 755 "$lib" "$ROOT/lib/otorongo/${lib##*/}"
+done
 put bin otorongo-shell loginwindow
 put bin otorongo-windowserver WindowServer
 put bin otorongo-services open

@@ -15,8 +15,15 @@ let dependencies: [Package.Dependency] = [.package(path: "../../samples/otorongo
 let appKit: [Target.Dependency] = [.product(name: "OtorongoActions", package: "otorongo-actions")]
 let testSettings: [SwiftSetting] = []
 #else
-let dependencies: [Package.Dependency] = [.package(path: "../otorongo-appkit")]
-let appKit: [Target.Dependency] = [.product(name: "AppKit", package: "otorongo-appkit")]
+let dependencies: [Package.Dependency] = [
+    .package(path: "../otorongo-appkit"), .package(path: "../otorongo-coregraphics"), .package(path: "../otorongo-text"),
+]
+// The kits are shared libraries, and a program that uses a kit's symbols links that library itself.
+let appKit: [Target.Dependency] = [
+    .product(name: "OtoAppKit", package: "otorongo-appkit"),
+    .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+    .product(name: "OtoTextKit", package: "otorongo-text"),
+]
 // swift-testing's cross-import overlay for a module named CoreGraphics
 // exists only on Apple platforms (PHASE1 P1.6).
 let testSettings: [SwiftSetting] = [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]

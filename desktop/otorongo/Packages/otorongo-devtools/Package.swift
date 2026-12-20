@@ -29,7 +29,7 @@ let package = Package(
         .executableTarget(name: "refcheck", dependencies: [
             "RefCheckCore",
             .product(name: "Appearance", package: "otorongo-appearance"),
-            .product(name: "OtoText", package: "otorongo-text"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
         ]),
         // SVG artwork into draw lists, at build time (icons).
         .target(name: "SVGImport", dependencies: [

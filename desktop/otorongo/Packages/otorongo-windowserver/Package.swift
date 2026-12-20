@@ -36,7 +36,7 @@ let package = Package(
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
-            .product(name: "OtoText", package: "otorongo-text"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
             .product(name: "Appearance", package: "otorongo-appearance"),
         ], swiftSettings: [.strictMemorySafety()]),
         .executableTarget(name: "WindowServer", dependencies: ["WindowServerCore", "CAllocProbe"], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),

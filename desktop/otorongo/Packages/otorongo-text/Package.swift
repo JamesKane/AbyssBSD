@@ -5,11 +5,9 @@ import PackageDescription
 let package = Package(
     name: "otorongo-text",
     products: [
-        .library(name: "OtoText", targets: ["OtoText"]),
-        .library(name: "OtoTextModel", targets: ["OtoTextModel"]),
-        .library(name: "OtoUndo", targets: ["OtoUndo"]),
-        .library(name: "OtoAttributes", targets: ["OtoAttributes"]),
-        .library(name: "OtoRTF", targets: ["OtoRTF"]),
+        // One shared library for the whole package: separate products would each embed the targets they share
+        // (OtoText holds OtoTextModel), and two copies of a class are two types.
+        .library(name: "OtoTextKit", type: .dynamic, targets: ["OtoText", "OtoTextModel", "OtoUndo", "OtoAttributes", "OtoRTF"]),
     ],
     dependencies: [
         .package(path: "../otorongo-coregraphics"),

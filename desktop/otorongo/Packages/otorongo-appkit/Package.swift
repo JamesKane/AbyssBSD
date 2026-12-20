@@ -15,9 +15,8 @@ let syntax: Package.Dependency = ProcessInfo.processInfo.environment["OTO_VENDOR
 let package = Package(
     name: "otorongo-appkit",
     products: [
-        .library(name: "AppKit", targets: ["AppKit"]),
-        .library(name: "OtoRuntime", targets: ["OtoRuntime"]),
-        .library(name: "WaylandClient", targets: ["WaylandClient"]),
+        // One shared library: AppKit holds OtoRuntime and WaylandClient, so separate products would carry two copies.
+        .library(name: "OtoAppKit", type: .dynamic, targets: ["AppKit", "OtoRuntime", "WaylandClient"]),
     ],
     dependencies: [
         .package(path: "../otorongo-platform"),
@@ -59,11 +58,7 @@ let package = Package(
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
-            .product(name: "OtoText", package: "otorongo-text"),
-            .product(name: "OtoTextModel", package: "otorongo-text"),
-            .product(name: "OtoUndo", package: "otorongo-text"),
-            .product(name: "OtoAttributes", package: "otorongo-text"),
-            .product(name: "OtoRTF", package: "otorongo-text"),
+            .product(name: "OtoTextKit", package: "otorongo-text"),
             .product(name: "Appearance", package: "otorongo-appearance"),
         ],
         // The interface imports CAppKit, a C module of this package that the
