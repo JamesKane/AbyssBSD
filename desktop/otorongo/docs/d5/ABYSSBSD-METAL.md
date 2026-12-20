@@ -64,7 +64,14 @@ While it ran (about 35 s after the switch back): Firefox 162 (`MOZ_ENABLE_WAYLAN
 started against the session and ran until the watchdog ended it (Firefox's content process was up; no crash); the watchdog fired,
 the session ended in order ("session ended") and the console came back. The board did not reset (the stock FreeBSD kernel's
 komeda/seatd reset in ORANGE-PI.md does not occur on AbyssBSD's own driver).
-**Screenshot: none.** The WindowServer does not implement wlr-screencopy (`grim`: "compositor doesn't support the screen capture
+**What the owner saw: nothing** (black with a signal during the 60 s, then the console framebuffer again). The logs do not say why:
+`dmesg` shows `sky1_dp: link up, Rbr x4, 8 bits a component` (the link trained when the session took the card), and the compositor
+logs "serving ... on DP-1 (drm), renderer pixman", the output attached again after the VT return, and no error. But neither the
+WindowServer nor the komeda driver logs a committed frame, a page flip or a flip timeout, so whether any frame reached the plane is
+**unknown**; with pixman the picture goes through a dumb buffer scanned out by komeda's layer, and that path (and the CRTC/plane
+state after the modeset) is the first suspect. **Open defect: the DRM session draws nothing visible on komeda.** Next step: log
+flips in the komeda driver and the WindowServer's DRM backend (first flip, flip count, errors), then read them over ssh while the
+owner watches. **Screenshot: none.** The WindowServer does not implement wlr-screencopy (`grim`: "compositor doesn't support the screen capture
 protocol"); no other capture tool of ours exists for a DRM output on the board. The display's content is known only from logs.
 
 ## PAM login through `otorongo_authd`
@@ -116,6 +123,13 @@ efibootmgr -n -b 000C; shutdown -r now        # one boot of AbyssBSD
 # from AbyssBSD: reboot  (lands in stock FreeBSD)
 ```
 Only one reader should hold `/dev/ttyUSB0` (a second `cat` takes half the bytes).
+
+## The reboot after the last round
+
+The board went to stock FreeBSD at 11:08 board time because the run ended with a deliberate `reboot` from AbyssBSD (the way
+back to stock FreeBSD), not a crash: no `PREVLOG.TXT` on `abyssefi`, `LOGRING.TXT` says only "starting the kernel", no new dump in
+`/var/crash` or on `abyssdump`, and the C2 runs had finished before. The serial capture of that session was cut at 05:31 workstation
+time because a second `cat` shared the port.
 
 ## How the board was left
 
