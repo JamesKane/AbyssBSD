@@ -5,8 +5,8 @@ aarch64 only the **smoke scripts** run, against the cross-built install in a QEM
 QEMU 11.1.3 (TCG, no KVM), 4 CPUs, 4 GiB, board-root image of this repository's HEAD (`cargo xtask --remote image --arch aarch64
 --release --root board`), FreeBSD 15.2 userland, packages from the FreeBSD 15 aarch64 repository.
 
-**Result: 20 of 21 applicable smokes pass; 1 fails with a root cause that is not the guest's (the Qt menu smoke); 1 is not
-applicable (the SDK client).** The session on a real DRM card (`vt-session.sh`, virtio-gpu, seatd, libinput) passes; the settings
+**Result: all 21 applicable smokes pass; 1 (the SDK client) is not applicable.** The Qt menu smoke failed in the first run and
+passes since the amd64 agent's fix (`8b7bb7b5`, see "What failed"). The session on a real DRM card (`vt-session.sh`, virtio-gpu, seatd, libinput) passes; the settings
 helper's rc script and the PAM login (greeter, real account) pass (D8). All results come from one run of all smokes in one guest,
 logs in [aarch64/](aarch64/).
 
@@ -39,7 +39,7 @@ Every smoke ran as root in the guest against the installed system (`OTO_PREFIX=/
 | gtkchooser.sh | pass | 52 s | `pkg install gtk3`; the C test program is built by the base system's `cc` in the guest |
 | gtktheme.sh | pass | 52 s | theme installed first (`tools/foreign/install.sh /usr/local`, as the otorongo-foreign package does) |
 | vt-session.sh | pass | 12 s | **real DRM** (virtio-gpu card 1, pixman renderer), rc script, seatd, VT 9, switch to VT 1 and back; "all steps passed" |
-| xwayland-qt.sh | **fail** | 76 s | kcalc maps and registers its menu, but the X window has no process id: see below |
+| xwayland-qt.sh | pass (second run, 76 s) | 76 s | failed in the first run (X window with no process id); passes with `8b7bb7b5` (`_NET_WM_PID` read over libxcb; `pkg install libxcb`): `service: menus.kcalc_w1.3041`, logs `aarch64/*.rerun.log` |
 | sdk-client.sh | not applicable | | needs the SDK (`devel/otorongo-devel`) and a native Swift compiler in the guest; there is no compiler build for aarch64 |
 
 Also checked (D8, aarch64):
@@ -58,7 +58,11 @@ Also checked (D8, aarch64):
 
 ## What failed, and why
 
-**xwayland-qt.sh (not the guest's fault; needs an owner ruling).** kcalc on Qt's xcb platform maps under Xwayland and registers its
+**xwayland-qt.sh: fixed by the amd64 agent's commits `8b7bb7b5`/`2c14c421`** (`tw_xsurface_pid` falls back to the window's
+`_NET_WM_PID` over the WindowServer's own libxcb connection). Re-run on aarch64 after rebuilding the programs from main and
+`pkg install libxcb`: xwayland-qt, xwayland, gtkchooser and gtktheme all pass (76, 81, 53, 49 s, `OTO_SMOKE_SLOW=3`). The first-run analysis follows.
+
+**xwayland-qt.sh as first found (not the guest's fault).** kcalc on Qt's xcb platform maps under Xwayland and registers its
 dbusmenu with the registrar (`registrar: window 4194311 of :1.1`), but no menu service appears. The WindowServer now says why
 (`XWayland: X window 4194311 (kcalc) names no process (pid 0): its menus are not looked for`): wlroots takes an X window's process
 id only from the X server's XRes extension (`xwm.c`, `read_surface_client_id`; it reads `_NET_WM_PID` but "intentionally ignores"
@@ -144,7 +148,6 @@ OTO_PREFIX=/usr/local sh tools/smoke/vt-session.sh -u oto -v 9
 
 ## What is left
 
-* **xwayland-qt.sh** (above): an owner decision on how Qt-on-X11 menus get their pairing on FreeBSD.
 * The virtio tablet is still rejected by libinput (D3), and the menu-bar clock now draws, but the D3 screenshots were not retaken.
 * `sdk-client.sh` has no aarch64 run until a native compiler build of the SDK exists in the guest.
 * The smokes' `OTO_SMOKE_SLOW` does not reach `vt-session.sh` and `staged-session.sh` (they have their own waits, which sufficed).
