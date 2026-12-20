@@ -16,6 +16,5 @@ w=$D/tree-work
 rm -rf "$w"; R=$w$TREE
 mkdir -p "$R"
 cp -R "$OTO/tools" "$R/tools"
-rm -rf "$R/tools/icons" "$R/tools/fontstudy" "$R/tools/survey" "$R/tools/unicode" "$R/tools/bench"
 tar -C "$w" --uid 0 --gid 0 --uname root --gname wheel -cf "$out" "${TREE#/}"
 ls -la "$out"

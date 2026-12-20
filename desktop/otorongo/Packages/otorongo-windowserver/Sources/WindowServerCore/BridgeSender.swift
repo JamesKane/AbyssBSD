@@ -133,12 +133,16 @@ final class BridgeSender: Sendable {
     /// One message on a connection of its own; whether it went.
     private static func deliver(_ message: Msg) -> Bool {
         do {
-            let connection = try Bootstrap.lookUp(ForeignMenuWire.serviceName)
-            Bootstrap.applyTimeouts(connection.raw, seconds: 2)
-            try? UnixSocket.disableSIGPIPE(connection.raw)
-            try IPC.send(message, on: connection.raw)
+            // `release()` and an explicit close, not `connection.raw`: an OwnedFD is closed after its last use, which for
+            // `IPC.send(on: connection.raw)` is before the call (EBADF in an optimised build, and the message was lost).
+            let fd = try Bootstrap.lookUp(ForeignMenuWire.serviceName).release()
+            defer { close(fd) }
+            Bootstrap.applyTimeouts(fd, seconds: 2)
+            try? UnixSocket.disableSIGPIPE(fd)
+            try IPC.send(message, on: fd)
             return true
         } catch {
+            ServerLog.say("the bridge did not take a message: \(error)")
             return false
         }
     }

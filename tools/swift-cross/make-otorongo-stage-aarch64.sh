@@ -46,7 +46,8 @@ put libexec/otorongo-smoke services otomenu
 put libexec/otorongo-smoke shell oto-filechooser oto-dockpost
 put libexec/otorongo-smoke apps oto-servicessmoke oto-terminalsmoke
 put libexec/otorongo-smoke samples CurrencyConverter Tally Scribble TextTools
-for pkg in shell apps samples windowserver services; do
+put libexec/otorongo-smoke devtools otorongo-foreign   # gtktheme.sh: OTO_FOREIGN=PREFIX/libexec/otorongo-smoke/otorongo-foreign
+for pkg in shell apps samples windowserver services devtools; do
 	for r in "$(rel $pkg)"/*_*.bundle "$(rel $pkg)"/*_*.resources; do
 		[ -d "$r" ] && [ ! -e "$R/libexec/otorongo-smoke/${r##*/}" ] && cp -R "$r" "$R/libexec/otorongo-smoke/${r##*/}"
 	done

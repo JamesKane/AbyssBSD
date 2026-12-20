@@ -469,10 +469,12 @@ public enum LaunchWire {
         var reply: Msg
         do throws(IPCError) {
             let message = try encode(request)
-            let connection = try Bootstrap.lookUp(serviceName)
-            Bootstrap.applyTimeouts(connection.raw, seconds: timeout)
-            try IPC.send(message, on: connection.raw)
-            reply = try IPC.receive(on: connection.raw)
+            // `release()` and an explicit close: an OwnedFD is closed after its last use, before the call that takes `.raw`.
+            let fd = try Bootstrap.lookUp(serviceName).release()
+            defer { close(fd) }
+            Bootstrap.applyTimeouts(fd, seconds: timeout)
+            try IPC.send(message, on: fd)
+            reply = try IPC.receive(on: fd)
         } catch {
             throw .unreachable(error)
         }

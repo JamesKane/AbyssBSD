@@ -96,6 +96,7 @@ public final class DBusBridge {
                 return say("too many X11 windows; window \(x.window)'s menus are not looked for")
             }
             x11Windows[x.window] = x
+            say("x11: window \(x.window) is X window \(x.x11) of pid \(x.pid)")
             pairX11Windows()
         } else if let window = ForeignMenuWire.cleared(m) {
             x11Windows[window] = nil
@@ -173,7 +174,10 @@ public final class DBusBridge {
             var wanted: ForeignMenuWire.Properties?
             for r in registrar?.registrations ?? [] where r.windowID == x.x11 {
                 guard server.credentials(of: r.connection)?.pid == x.pid,
-                      let name = server.uniqueName(of: r.connection) else { continue }
+                      let name = server.uniqueName(of: r.connection) else {
+                    say("x11: window \(window): the registration of X window \(r.windowID) is by pid \(server.credentials(of: r.connection)?.pid ?? -1), the window's is \(x.pid)")
+                    continue
+                }
                 let p = ForeignMenuWire.Properties(window: window, pid: x.pid, appID: x.appID,
                                                    uniqueName: String(decoding: name, as: UTF8.self),
                                                    menuBarPath: String(decoding: r.path, as: UTF8.self), kind: .dbusmenu)

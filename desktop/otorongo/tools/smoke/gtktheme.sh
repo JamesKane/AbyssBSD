@@ -30,6 +30,14 @@ else
         { cat "$R/install.out"; fail "install.sh failed"; }
 fi
 [ -f "$PREFIX/share/themes/Otorongo-Aqua/gtk-3.0/gtk.css" ] || fail "install.sh left no GTK 3 theme"
+# GTK's data directories: the prefix's themes and icons only. An installed system has GSettings schemas in PREFIX/share
+# (gsettings-desktop-schemas comes with GTK), whose gtk-theme default, Adwaita, overrides settings.ini: so the installed
+# prefix is shown through a directory of its own with nothing but the theme and the icons in it.
+DATA=$PREFIX/share
+if [ -n "${OTO_PREFIX:-}" ]; then
+    DATA=$R/data; mkdir -p "$DATA"
+    ln -s "$PREFIX/share/themes" "$DATA/themes"; ln -s "$PREFIX/share/icons" "$DATA/icons"
+fi
 mkdir -p "$R/cfg-themed/gtk-3.0" "$R/cfg-plain/gtk-3.0"
 cp "$PREFIX/share/otorongo/foreign/settings.ini" "$R/cfg-themed/gtk-3.0/settings.ini"
 # The WindowServer writes what is on screen when the session ends.
@@ -50,7 +58,7 @@ run_case() {
     start_session
     from=$(($(lines) + 1))
     env XDG_RUNTIME_DIR="$R" WAYLAND_DISPLAY="$R/otorongo/wayland-0" GDK_BACKEND=wayland HOME="$H" \
-        XDG_CONFIG_HOME="$cfg" XDG_DATA_HOME="$PREFIX/share" XDG_DATA_DIRS="$PREFIX/share" GSETTINGS_BACKEND=memory \
+        XDG_CONFIG_HOME="$cfg" XDG_DATA_HOME="$DATA" XDG_DATA_DIRS="$DATA" GSETTINGS_BACKEND=memory \
         XCURSOR_PATH="$PREFIX/share/icons" NO_AT_BRIDGE=1 "$@" \
         timeout $(oto_scale 30) "$R/gtktheme" 20 ${POPARG:-} >"$R/$name.out" 2>"$R/$name.err" &
     gtk=$!

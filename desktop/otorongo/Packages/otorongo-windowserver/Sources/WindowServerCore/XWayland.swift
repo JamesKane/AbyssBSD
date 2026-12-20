@@ -315,7 +315,10 @@ extension Compositor {
         guard let xw = unsafe t.xwin, t.x11MenuAddress.isEmpty else { return }
         let w = unsafe ForeignMenuWire.X11Window(window: UInt64(t.id), x11: tw_xsurface_window_id(xw),
                                                  pid: Int32(tw_xsurface_pid(xw)), appID: Self.sentAppID(t.appID ?? ""))
-        guard let message = ForeignMenuWire.message(x11: w), Bootstrap.isValid(w.address) else { return }
+        guard let message = ForeignMenuWire.message(x11: w), Bootstrap.isValid(w.address) else {
+            ServerLog.say("XWayland: X window \(w.x11) (\(t.appID ?? "no class")) names no process (pid \(w.pid)): its menus are not looked for")
+            return
+        }
         t.x11MenuAddress = w.address
         toBridge(message)
     }
