@@ -1,0 +1,5 @@
+--- Tally: open a .tally file
+--- Scribble: draw, undo
+--- TextTools: a service from another application
+samples: ok
+RESULT samples rc=0 secs=30

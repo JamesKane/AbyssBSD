@@ -1,0 +1,16 @@
+no menu service for kcalc
+xwayland-qt: failed (/var/tmp/oto-xq-26255)
+==> /var/tmp/oto-xq-26255/ws.err <==
+WindowServer: XWayland: DISPLAY=:0 (starts with the first X client)
+WindowServer: serving /var/tmp/oto-xq-26255/otorongo/wayland-0 on HEADLESS-1 (headless), renderer pixman
+WindowServer: XWayland: ready
+WindowServer: XWayland: window mapped (kcalc), application 1, at 20,53
+WindowServer: XWayland: X window 4194311 (kcalc) names no process (pid 0): its menus are not looked for
+
+==> /var/tmp/oto-xq-26255/br.err <==
+dbus-bridge: ready: unix:path=/var/tmp/oto-xq-26255/otorongo/bus
+dbus-bridge: registrar: window 4194311 of :1.1 at /MenuBar/1
+dbus-bridge: registrar: window 4194311 of :1.1 at /MenuBar/2
+
+==> /var/tmp/oto-xq-26255/kcalc.out <==
+RESULT xwayland-qt rc=1 secs=76

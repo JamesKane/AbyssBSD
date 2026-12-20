@@ -1,0 +1,4 @@
+greeter: ok
+RESULT greeter-pam rc=0 secs=56
+abyss
+connect: Connection refused
