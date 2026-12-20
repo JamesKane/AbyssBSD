@@ -97,6 +97,27 @@ private func wheel(_ view: NSView, dx: CGFloat = 0, dy: CGFloat = 0) {
 
     /// With clipping off, a view that sticks out of its parent is drawn and
     /// visible there.
+    /// A bordered scroll view made with no size, given an outline before it is
+    /// laid out: nothing of it shows. (Its clip view was put at the infinite
+    /// origin of CGRect.null, the inset of a rectangle smaller than its
+    /// border, and the outline's visible part trapped.)
+    @Test func aTableInAScrollViewOfNoSizeShowsNothing() {
+        let scroll = NSScrollView(frame: .zero)
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let table = NSOutlineView(frame: .zero)
+        table.rowHeight = 18
+        for w in [250.0, 270.0] {
+            let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("\(w)"))
+            c.width = CGFloat(w)
+            table.addTableColumn(c)
+        }
+        scroll.documentView = table
+        #expect(table.visibleRect == .zero)
+        scroll.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
+        #expect(!table.visibleRect.isEmpty)
+    }
+
     @Test func aParentThatDoesNotClipLeavesItsSubviewsAlone() {
         _ = freshApp()
         let w = window()

@@ -152,8 +152,13 @@ open class NSScrollView: NSView {
 
     private var tiling = false
 
+    /// Inside the border. A scroll view too small for its border has nothing
+    /// inside (an inset that large is CGRect.null, whose origin is infinite,
+    /// and put the clip view there).
     private var inner: NSRect {
-        borderType == .noBorder ? bounds : bounds.insetBy(dx: 1, dy: 1)
+        guard borderType != .noBorder else { return bounds }
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        return r.isNull ? NSRect(origin: NSPoint(x: bounds.midX, y: bounds.midY), size: .zero) : r
     }
 
     /// Which scrollers show. One takes room, which can be what makes the
