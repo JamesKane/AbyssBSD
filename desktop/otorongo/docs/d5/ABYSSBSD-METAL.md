@@ -122,7 +122,15 @@ up the absolute timeouts of syncobj waits; unit test `vblank_time_moves_to_uptim
 | VT 9, away to VT 1 for 10 s, back | console, then the desktop **with its windows** (owner); log: seat away, DP-1 attached, seat back |
 | stop | the screen stayed on VT 9's empty text window (no getty; keyboard seemed dead): rc script fixed (`df413b69`), it gives VT 1 back on stop; checked (owner) |
 | stock Sway, GLES on Mali (panthor, harness libdrm) | runs; jellyfish about 4,000 frames a second (4,100 steady and 5,155 best in November; to look at later), no GPU faults |
-| `gtk3-demo` and Firefox (`about:policies`) in our session on VT 9 | both up and drawn (owner); **tearing** while Firefox's default-browser prompt was shown: open |
+| `gtk3-demo` and Firefox (`about:policies`) in our session on VT 9 | both up and drawn (owner); **tearing** while Firefox's default-browser prompt was shown: fixed below |
+
+**Tearing, found and fixed** (kernel `7f015e05`): komeda completed a flip at its vertical-blank line (`PL0`, programmed at line 4),
+which comes before the frame boundary where the hardware latches the new buffer (`CVAL`). The compositor got the old buffer back a frame
+early and drew into it while it was still scanned out. The Linlon DPU specification (03 §3.5.2) names `CVAL` as "flip done". Now a
+frame completes pending flips only if the hardware took them, and the latch interrupt completes the rest (`Kms::vblank_with`,
+`Kms::flip_done`; test `a_flip_not_taken_at_the_frame_completes_at_the_latch`). On the board: Firefox's prompt, YouTube video (the
+Danny Carey "Pneuma" clip) in Firefox inside the Otorongo session, no tearing seen (owner); `WindowServer run --frames 300`: 1 missed
+flip (0 before: completing at the latch leaves the compositor slightly less time; watch it).
 
 The same clock fix applies to the X870E's display (RDNA2 passes the same counter time); not run there yet.
 
