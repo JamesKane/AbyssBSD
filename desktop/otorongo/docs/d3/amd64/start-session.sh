@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # usage: start-session.sh [VAR=value ...]  (as root; the rc script's command line, with extra environment)
 uid=$(id -u oto)
 mkdir -p /var/run/user/$uid; chown oto /var/run/user/$uid; chmod 700 /var/run/user/$uid

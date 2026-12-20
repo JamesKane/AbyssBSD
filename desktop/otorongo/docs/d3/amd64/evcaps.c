@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
 #include <dev/evdev/input.h>
 #include <sys/ioctl.h>
 #include <stdio.h>

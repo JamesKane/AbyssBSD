@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # Step 1: only a VT switch. Away to VT 9 and back to VT 1, markers on the serial port.
 m() { echo "STEP1 $*" > /dev/ttyu2; }
 sync; m start

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
 #include <sys/consio.h>
 #include <sys/ioctl.h>
 #include <stdio.h>

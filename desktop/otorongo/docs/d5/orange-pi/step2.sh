@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # Step 2: stock sway on seatd, pixman renderer, VT 9, 15 s, then back to VT 1.
 m() { echo "STEP2 $*" > /dev/ttyu2; }
 printf 'output * bg #336699 solid_color\n' > /var/tmp/oto-sway.conf

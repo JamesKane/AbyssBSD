@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # Copy new kernel message lines to the debug serial port (ttyu2) until killed.
 n=0
 while :; do
