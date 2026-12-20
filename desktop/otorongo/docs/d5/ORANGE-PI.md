@@ -117,3 +117,22 @@ driver was made to survive (D3: "the console returns to the display after a VT s
    headless path is implicated.
 
 Not checked: Firefox, GIMP, the Jaguar checklist, audio, GPU rendering (pixman everywhere), a second output, the SMMU.
+
+## Stepwise retry with the serial console (2026-12-20)
+
+Setup: the debug UART (universal asynchronous receiver-transmitter) 2 (`ttyu2`, 115200 8N1, FTDI adapter) was captured on the
+workstation. The stock kernel's console is the on-screen terminal only, and `conscontrol add ttyu2` fails ("Device not
+configured"), so kernel panic text does not reach the serial port. A mirror script (`orange-pi/mirror.sh`) copied new
+`dmesg` lines to `ttyu2` every 0.2 s; progress markers were written there too. `clocal` had to be set on `ttyu2.init` and
+`.lock`, or the first write blocks waiting for carrier.
+
+| Step | What ran | Result |
+|---|---|---|
+| 1 (`step1.sh`) | `loginwindow --activate-vt 9`, 5 s, `--activate-vt 1` | pass: no reset, markers `away rc=0`, `back rc=0` |
+| 2 (`step2.sh`) | stock `sway` (not ours) on the board's `seatd`, `WLR_RENDERER=pixman`, `WLR_DRM_DEVICES=/dev/dri/card0`, VT 9, 15 s limit | **the board stopped in the kernel debugger within 30 s and then reset itself**; markers end at `vt9 rc=0`; no kernel message reached the mirror; no crash dump in `/var/crash`; files written after the last `sync` were lost |
+
+Conclusion: the reset is reproduced by stock `sway`, so it is not caused by Otorongo. It comes from `seatd` opening the
+`komeda` card and the first modeset (or sway's DRM use) on the stock kernel (`GENERIC-HMP-IOMMU`, October 2026). Not retried
+further. To learn the cause, someone must read the debugger screen (`show panic`, `bt`, `show msgbuf`), or the board needs a
+kernel with the debugger console on the serial port. The real-display run of Otorongo belongs on AbyssBSD (the display
+driver there is ours, `docs/boards/orangepi-6-plus/`), which stays open under D5.
