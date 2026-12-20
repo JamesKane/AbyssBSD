@@ -121,7 +121,7 @@ up the absolute timeouts of syncobj waits; unit test `vblank_time_moves_to_uptim
 | session on VT 9 (rc default) | desktop shown (owner) |
 | VT 9, away to VT 1 for 10 s, back | console, then the desktop **with its windows** (owner); log: seat away, DP-1 attached, seat back |
 | stop | the screen stayed on VT 9's empty text window (no getty; keyboard seemed dead): rc script fixed (`df413b69`), it gives VT 1 back on stop; checked (owner) |
-| stock Sway, GLES on Mali (panthor, harness libdrm) | runs; jellyfish about 4,000 frames a second (4,100 steady and 5,155 best in November; to look at later), no GPU faults |
+| stock Sway, GLES on Mali (panthor, harness libdrm) | runs; jellyfish about 4,000 frames a second in the tiled `sway.conf` (a window of about 1.8 times the pixels of `compare.sh`'s 800x600), no GPU faults. Same conditions as November (`tests/graphics/panthor/compare.sh`, `d1b2657`): jellyfish **5,469** unpinned and **5,416** on the big cores (5,155 and 5,144 then), `gl_frames` **0.068 ms** a frame (0.070); no regression |
 | `gtk3-demo` and Firefox (`about:policies`) in our session on VT 9 | both up and drawn (owner); **tearing** while Firefox's default-browser prompt was shown: fixed below |
 
 **Tearing, found and fixed** (kernel `7f015e05`): komeda completed a flip at its vertical-blank line (`PL0`, programmed at line 4),
