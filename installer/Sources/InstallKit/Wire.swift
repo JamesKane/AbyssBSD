@@ -236,7 +236,9 @@ extension Event {
             for d in f.disks {
                 w.string(d.device); w.string(d.serial); w.string(d.model); w.u64(d.bytes)
                 w.count(d.contents.count)
-                for p in d.contents { w.u32(UInt32(clamping: p.index)); w.string(p.type); w.optional(p.label) }
+                for p in d.contents {
+                    w.u32(UInt32(clamping: p.index)); w.string(p.type); w.optional(p.label); w.optional(p.pool)
+                }
                 w.optional(d.unavailable)
             }
             w.strings(f.keymaps); w.strings(f.timezones)
@@ -266,7 +268,8 @@ extension Event {
                 let device = try r.string(), serial = try r.string(), model = try r.string(), size = try r.u64()
                 var contents: [ErasedPartition] = []
                 for _ in 0..<(try r.count()) {
-                    contents.append(ErasedPartition(index: Int(try r.u32()), type: try r.string(), label: try r.optional()))
+                    contents.append(ErasedPartition(index: Int(try r.u32()), type: try r.string(), label: try r.optional(),
+                                                    pool: try r.optional()))
                 }
                 disks.append(DiskFacts(device: device, serial: serial, model: model, bytes: size, contents: contents,
                                        unavailable: try r.optional()))

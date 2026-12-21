@@ -24,14 +24,14 @@ public protocol StepRunner: Sendable {
 public let failureOutputBytes = 4096
 
 /// Runs `steps` in order, reporting each as it starts, and stops at the first
-/// that fails. The final event is `done` or `failed`. A step's secret input
+/// that fails, unless its failure is ignored (`Step.failureIgnored`). The final event is `done` or `failed`. A step's secret input
 /// (the password hash, or the disk's passphrase) is taken out of anything it printed before that
 /// is reported, with or without its line's end: it must never be shown (§5.5).
 public func execute(_ steps: [Step], device: String, with runner: some StepRunner,
                     report: (Event) -> Void) -> Event {
     for (i, step) in steps.enumerated() {
         report(.step(index: i, count: steps.count, purpose: step.purpose))
-        if case .failed(let output) = runner.run(step) {
+        if case .failed(let output) = runner.run(step), !step.failureIgnored {
             var text = output
             if case .run(_, let input?) = step.action, let secret = String(validating: input.bytes, as: UTF8.self) {
                 let line = secret.hasSuffix("\n") ? String(secret.dropLast()) : secret

@@ -9,8 +9,10 @@
 #                                               and Swift's libraries beside it (by $ORIGIN, so it does not depend on
 #                                               the commit the medium's otorongo package was built from), its
 #                                               resources in Contents/Resources; FreeBSD's libraries from the medium
-#   ~/abyss/installer-inputs/<arch>/packages/   an offline pkg repository: pkg and doas (every install), and each
-#                                               desktop's packages
+#   ~/abyss/installer-inputs/<arch>/packages/   an offline pkg repository: pkg and doas (every install), each
+#                                               desktop's packages, and the firmware packages fwget(8) names for the
+#                                               GPUs the kernel drives
+#   ~/abyss/installer-inputs/<arch>/firmware    those firmware packages' names, one a line
 #
 #   installer/tools/medium-inputs [amd64|aarch64]
 #
@@ -150,8 +152,17 @@ else
 fi
 cp "$otorongo" "$runtime" "$o/packages/All/"
 deps=$(for p in "$otorongo" "$runtime"; do pkg query -F "$p" '%dn'; done | grep -v -x -E 'swift-runtime|otorongo' | sort -u)
+# The firmware fwget(8) names (usr.sbin/fwget/pci/pci_video_amd) for the GPUs drmn drives: Raphael (1002:164e) and
+# the Mac Pro's Tahiti (1002:6798). The installer installs those the machine's fwget names (bsdinstall's firmware
+# step), and the live medium has them all, so its own display can change mode.
+firmware=
+[ "$ARCH" = amd64 ] && firmware="gpu-firmware-amd-kmod-dcn-3-1-5 gpu-firmware-amd-kmod-gc-10-3-6
+    gpu-firmware-amd-kmod-psp-13-0-5 gpu-firmware-amd-kmod-sdma-5-2-6 gpu-firmware-amd-kmod-vcn-3-1-2
+    gpu-firmware-amd-kmod-tahiti"
 # shellcheck disable=SC2086
-"$@" fetch -y -U -d -o "$o/packages" pkg doas $deps >/dev/null
+echo $firmware | tr ' ' '\n' | grep . > "$o/firmware" || : > "$o/firmware"
+# shellcheck disable=SC2086
+"$@" fetch -y -U -d -o "$o/packages" pkg doas $deps $firmware >/dev/null
 [ "$ARCH" = amd64 ] || doas chown -R "$(id -un)" "$r" "$o/packages"
 pkg repo "$o/packages" >/dev/null
 echo "ours: ${otorongo##*/} ${runtime##*/}; FreeBSD's: $(ls "$o/packages/All/Hashed" | wc -l) packages"

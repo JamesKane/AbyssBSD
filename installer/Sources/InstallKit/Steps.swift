@@ -22,11 +22,16 @@ public struct Payload: Sendable, Equatable {
     /// The layouts its system can be installed in: UFS always; ZFS when the
     /// system carries the module (the medium's `layouts` file says so).
     public var layouts: [Layout]
+    /// The firmware packages it carries (the medium's `firmware` file): those
+    /// for the GPUs the kernel drives.
+    public var firmware: [String]
 
     public init(espImage: String, espBytes: UInt64, rootImage: String, rootBytes: UInt64, repositories: String,
-                desktops: [Desktop: [String]], system: [String] = ["doas"], layouts: [Layout] = [.ufs]) {
+                desktops: [Desktop: [String]], system: [String] = ["doas"], layouts: [Layout] = [.ufs],
+                firmware: [String] = []) {
         self.espImage = espImage; self.espBytes = espBytes; self.rootImage = rootImage; self.rootBytes = rootBytes
         self.repositories = repositories; self.desktops = desktops; self.system = system; self.layouts = layouts
+        self.firmware = firmware
     }
 }
 
@@ -38,11 +43,13 @@ public struct Machine: Sendable, Equatable {
     public var keymaps: Set<String>
     public var timezones: Set<String>
     public var payload: Payload
+    /// The firmware packages fwget(8) names for this machine's devices.
+    public var firmware: [String]
 
     public init(inventory: Inventory, mediumDisks: Set<String>, keymaps: Set<String>, timezones: Set<String>,
-                payload: Payload) {
+                payload: Payload, firmware: [String] = []) {
         self.inventory = inventory; self.mediumDisks = mediumDisks; self.keymaps = keymaps
-        self.timezones = timezones; self.payload = payload
+        self.timezones = timezones; self.payload = payload; self.firmware = firmware
     }
 }
 
@@ -64,9 +71,14 @@ public struct Step: Sendable, Equatable {
     /// The first step that changes the disk is the point of no return; the
     /// window asks for its confirmation before it, and nowhere else.
     public var changesDisk: Bool
+    /// Its failure is no failure of the install, as `bsdinstall` runs some
+    /// steps with `f_eval_catch -d`: clearing ZFS labels from a partition that
+    /// has none fails.
+    public var failureIgnored: Bool
 
-    init(_ action: Action, _ purpose: String, changesDisk: Bool = true) {
+    init(_ action: Action, _ purpose: String, changesDisk: Bool = true, failureIgnored: Bool = false) {
         self.action = action; self.purpose = purpose; self.changesDisk = changesDisk
+        self.failureIgnored = failureIgnored
     }
 }
 
@@ -182,7 +194,10 @@ public func compile(_ plan: Plan, on machine: Machine) -> Result<[Step], Refusal
         }
         packages += carried
     }
-    return .success(steps(plan, disk: disk, space: space, payload: machine.payload, packages: packages))
+    // bsdinstall's firmware step: what fwget names for the machine, of what the medium carries.
+    let firmware = machine.firmware.filter(machine.payload.firmware.contains)
+    return .success(steps(plan, disk: disk, space: space, payload: machine.payload, packages: packages,
+                          firmware: firmware))
 }
 
 /// Where the new system goes.
@@ -199,17 +214,24 @@ private enum Space {
 }
 
 /// Why `disk` cannot be installed on whatever the plan says, or nil: it holds
-/// the medium or a ZFS pool, or something holds it. The window dims such a disk
-/// with this sentence (the `machine` answer), and `compile` refuses it.
+/// the medium or an imported ZFS pool, or something holds it. The window dims
+/// such a disk with this sentence (the `machine` answer), and `compile` refuses it.
 /// With `replacing`, only those partitions are lost, so only they must be free
-/// and hold no pool; the disk's other partitions may be in use.
+/// and in no pool; the disk's other partitions may be in use.
+/// An exported pool's partition may be erased, as any other partition holding
+/// data may: the person is shown the pool's name with it (`ErasedPartition.pool`),
+/// and a plan that did not name it is refused as showing other contents. While
+/// the exported pools are unread, a `freebsd-zfs` partition may hold any, so it
+/// is refused.
 public func unavailability(of disk: Disk, on machine: Machine, replacing: [Partition]? = nil) -> Refusal? {
     let name = disk.name
+    let inv = machine.inventory
     if machine.mediumDisks.contains(name) { return .diskHoldsMedium(name) }
     let lost = replacing ?? disk.allPartitions
-    if (replacing == nil && machine.inventory.poolDisks.contains(name)) || lost.contains(where: { $0.type == "freebsd-zfs" }) {
+    if (replacing == nil && inv.poolDisks.contains(name)) || lost.contains(where: { inv.poolPartitions.contains($0.name) }) {
         return .diskHoldsPool(name)
     }
+    if !inv.exportedPoolsRead && lost.contains(where: { $0.type == "freebsd-zfs" }) { return .poolsUnread(name) }
     if (replacing == nil && disk.busy) || lost.contains(where: \.busy) { return .diskInUse(name) }
     return nil
 }
@@ -220,7 +242,8 @@ public func minimumDiskBytes(_ payload: Payload) -> UInt64 {
 }
 
 /// The list for a plan known to be safe; reached only through `compile`.
-private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, packages: [String]) -> [Step] {
+private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, packages: [String],
+                   firmware: [String]) -> [Step] {
     let d = disk.name, dev = "/dev/\(disk.name)"
     let rootType = plan.layout.isZFS ? "freebsd-zfs" : "freebsd-ufs"
     let t = targetRoot
@@ -241,6 +264,7 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
             Step(.run(["gpart", "add", "-a", "1m", "-t", rootType, "-l", systemLabels.root, d]),
                  "add the system partition"),
         ]
+        s += clearLabels(["\(dev)p2", "\(dev)p3"], payload: payload)
     case .partitions(let replaced, let keptESP, let sector, let kept):
         // Each new partition at a place and index of its own, so gpart puts none in another free stretch.
         // The places are aligned here, and no `-a` is given: with `-a`, gpart(8) takes the free stretch
@@ -284,6 +308,7 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
                        "-t", rootType, "-l", systemLabels.root, "-i", "\(rootIndex)", d]), "add the system partition"),
         ]
         esp = "\(dev)p\(espIndex)"; root = "\(dev)p\(rootIndex)"
+        s += clearLabels(["\(dev)p\(swapIndex)", root], payload: payload)
     }
     s.append(Step(.run(["dd", "if=\(payload.espImage)", "of=\(esp)", "bs=1m"]), "copy the boot loader and kernel settings"))
     // The loader boots the root its command line names, as FreeBSD's boots a configured `rootdev`:
@@ -332,6 +357,11 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
                        + packages),
                   plan.desktop == .none ? "install the system's packages"
                       : "install the \(plan.desktop.rawValue) desktop"))
+    if !firmware.isEmpty {
+        s.append(Step(.run(["pkg-static", "-o", "PKG_CACHEDIR=\(cache)", "-r", t, "-R", payload.repositories, "install",
+                            "-y"] + firmware),
+                      "install the firmware for this computer's devices"))
+    }
     s.append(Step(.run(["rm", "-rf", cache]), "remove the copies of the packages"))
     let hash = Secret(plan.account.passwordHash + "\n")
     let a = plan.account
@@ -360,6 +390,13 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
         Step(.run(["sysrc", "-f", "\(t)/etc/rc.conf"] + rc), "write the system's settings"),
         Step(.run(["cp", "\(t)/usr/share/zoneinfo/\(plan.timezone)", "\(t)/etc/localtime"]), "set the time zone"),
         Step(.write(path: "\(t)/var/db/zoneinfo", contents: plan.timezone + "\n"), "record the time zone's name"),
+    ]
+    // tzsetup(8)'s answer "no" to "Is this machine's CMOS clock set to UTC?": adjkerntz(8) then
+    // keeps the kernel's offset from it.
+    if plan.hardwareClock == .local {
+        s.append(Step(.write(path: "\(t)/etc/wall_cmos_clock", contents: ""), "keep the hardware clock in local time"))
+    }
+    s += [
         // Encrypted swap is GELI with a one-time key, which swapon(8) attaches (`.eli`).
         Step(.append(path: "\(t)/etc/fstab",
                      contents: "/dev/gpt/\(systemLabels.swap)\(plan.layout == .encryptedZfs ? geliSuffix : "")"
@@ -377,6 +414,18 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
         ]
     }
     return s
+}
+
+/// `bsdinstall`'s "pedantically nuke any old labels": a new partition where a
+/// pool's was would otherwise still show that pool to `zpool import` (its last
+/// two labels lie at the partition's end, which nothing else writes). The
+/// failure is ignored, since a partition with no labels fails, as `bsdinstall`
+/// ignores it; and without ZFS on the medium `zpool` cannot run.
+private func clearLabels(_ partitions: [String], payload: Payload) -> [Step] {
+    guard payload.layouts.contains(where: \.isZFS) else { return [] }
+    return partitions.map { p in
+        Step(.run(["zpool", "labelclear", "-f", p]), "clear old ZFS labels from \(p)", failureIgnored: true)
+    }
 }
 
 /// The suffix of a GELI provider's decrypted provider.
@@ -449,7 +498,7 @@ public func render(_ steps: [Step]) -> String {
         case .append(let path, let contents):
             what = "append \(quoted(path)): \(quoted(contents))"
         }
-        return "\(i + 1). \(step.purpose)\n   \(what)"
+        return "\(i + 1). \(step.purpose)\n   \(what)" + (step.failureIgnored ? " (its failure is ignored)" : "")
     }.joined(separator: "\n") + "\n"
 }
 

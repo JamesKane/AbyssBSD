@@ -88,9 +88,18 @@ func timezones() -> Set<String> {
     guard confxml.succeeded else {
         return .failure(.machineUnreadable("sysctl kern.geom.confxml: \(confxml.stderrText)"))
     }
-    let inventory: Inventory
+    var inventory: Inventory
     do { inventory = try Inventory(confxml: confxml.stdout) } catch {
         return .failure(.machineUnreadable("GEOM's description of them: \(error)"))
+    }
+    // The exported pools, which a partition the plan erases may hold. Only when the medium carries
+    // ZFS (its `layouts` file): elsewhere `zpool` cannot load its module, and a ZFS partition is
+    // refused as unread.
+    if carried("layouts").contains(Layout.zfs.rawValue) {
+        let pools = Spawn.run(["zpool", "import"], stderr: .merge)
+        if pools.succeeded || pools.stdoutText.contains("no pools available to import") {
+            inventory.noteExportedPools(zpoolImport: pools.stdout)
+        }
     }
     var medium: Set<String> = []
     for v in Platform.volumes() where v.source.hasPrefix("/dev/") {
@@ -99,12 +108,18 @@ func timezones() -> Set<String> {
     let payload = Payload(espImage: "\(payloadDir)/esp.img", espBytes: size("\(payloadDir)/esp.img"),
                           rootImage: "\(payloadDir)/root.img", rootBytes: size("\(payloadDir)/root.img"),
                           repositories: "\(payloadDir)/repos", desktops: carriedDesktops(), system: carried("system"),
-                          layouts: [.ufs] + carried("layouts").compactMap(Layout.init(rawValue:)).filter { $0 != .ufs })
+                          layouts: [.ufs] + carried("layouts").compactMap(Layout.init(rawValue:)).filter { $0 != .ufs },
+                          firmware: carried("firmware"))
     guard payload.rootBytes > 0, payload.espBytes > 0 else {
         return .failure(.notOnMedium("a system to install (\(payloadDir)/esp.img and root.img)"))
     }
+    // The firmware packages fwget(8) names for the machine's devices, as bsdinstall's firmware step asks it.
+    let fwget = Spawn.run(["fwget", "-n", "-q"])
+    let firmware = fwget.succeeded
+        ? fwget.stdoutText.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        : []
     return .success(Machine(inventory: inventory, mediumDisks: medium, keymaps: keymaps(), timezones: timezones(),
-                            payload: payload))
+                            payload: payload, firmware: firmware))
 }
 
 /// Runs steps as processes and file writes.

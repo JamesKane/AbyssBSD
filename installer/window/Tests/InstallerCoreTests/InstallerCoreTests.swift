@@ -64,6 +64,22 @@ private func filled() -> InstallerModel {
         #expect(notice.contains("erased") && notice.contains("\"rootfs\"") && notice.contains("223.6 GB"))
     }
 
+    @Test func theClockIsLocalTimeUnlessSaidToBeUTC() throws {
+        var m = filled()
+        #expect(try #require(m.plan(salt: "abyssinstallsalt")).hardwareClock == .local)
+        m.clockIsUTC = true
+        #expect(try #require(m.plan(salt: "abyssinstallsalt")).hardwareClock == .utc)
+    }
+
+    @Test func anExportedPoolIsNamedWithItsPartition() {
+        var m = filled()
+        var facts = MachineFacts.sample
+        facts.disks[2].contents[1] = ErasedPartition(index: 2, type: "freebsd-zfs", label: "zfs0", pool: "tank")
+        m.received(facts)
+        m.disk = 2
+        #expect(m.erasureNotice?.contains("partition 2, freebsd-zfs \"zfs0\" (ZFS pool tank)") == true)
+    }
+
     @Test func thePlanCarriesTheHashNeverThePassword() throws {
         let m = filled()
         let plan = try #require(m.plan(salt: "abyssinstallsalt"))
@@ -195,6 +211,8 @@ private func filled() -> InstallerModel {
             <key>password</key><string>pw</string><key>swapMiB</key><integer>512</integer></dict></plist>
             """
         #expect(DriveScript(propertyList: Array(plist.utf8)) == kim)
+        let utc = plist.replacingOccurrences(of: "</dict>", with: "<key>clockIsUTC</key><true/></dict>")
+        #expect(DriveScript(propertyList: Array(utc.utf8))?.clockIsUTC == true)
         #expect(DriveScript(propertyList: Array("<plist><dict/></plist>".utf8)) == nil)
         #expect(DriveScript(propertyList: [0xff, 0x00]) == nil)
     }

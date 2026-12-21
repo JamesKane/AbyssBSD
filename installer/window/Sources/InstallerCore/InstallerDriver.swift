@@ -20,15 +20,17 @@ public struct DriveScript: Sendable, Equatable {
     public var password: String
     public var hostname: String
     public var timezone: String
+    /// The answer to the clock question; nil leaves the window's default.
+    public var clockIsUTC: Bool?
     public var keymap: String
     public var swapMiB: UInt64
 
     public init(disk: String, desktop: Desktop = .otorongo, layout: Layout = .ufs, fullName: String, shortName: String = "",
                 password: String, hostname: String = "abyss", timezone: String = "UTC", keymap: String = "us",
-                swapMiB: UInt64 = 2048) {
+                swapMiB: UInt64 = 2048, clockIsUTC: Bool? = nil) {
         self.disk = disk; self.desktop = desktop; self.layout = layout; self.fullName = fullName; self.shortName = shortName
         self.password = password; self.hostname = hostname; self.timezone = timezone; self.keymap = keymap
-        self.swapMiB = swapMiB
+        self.swapMiB = swapMiB; self.clockIsUTC = clockIsUTC
     }
 
     /// The script in a property list's bytes; nil when a required key is missing or the wrong kind.
@@ -43,7 +45,8 @@ public struct DriveScript: Sendable, Equatable {
         self.init(disk: disk, desktop: desktop, layout: layout, fullName: fullName, shortName: root["shortName"] as? String ?? "",
                   password: password, hostname: root["hostname"] as? String ?? "abyss",
                   timezone: root["timezone"] as? String ?? "UTC", keymap: root["keymap"] as? String ?? "us",
-                  swapMiB: (root["swapMiB"] as? Int).map { UInt64(max(0, $0)) } ?? 2048)
+                  swapMiB: (root["swapMiB"] as? Int).map { UInt64(max(0, $0)) } ?? 2048,
+                  clockIsUTC: root["clockIsUTC"] as? Bool)
     }
 }
 
@@ -108,6 +111,7 @@ public final class InstallerDriver {
                 $0.fullName = s.fullName; $0.shortName = s.shortName
                 $0.password = s.password; $0.verify = s.password
                 $0.hostname = s.hostname; $0.timezone = s.timezone; $0.keymap = s.keymap
+                if let utc = s.clockIsUTC { $0.clockIsUTC = utc }
             }
             if let why = controller.model.needs(.account) { return end(.stopped(why)) }
             press()

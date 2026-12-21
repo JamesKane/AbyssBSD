@@ -470,6 +470,12 @@ public final class InstallerWindowController: NSWindowController {
             fields[key] = p
             y -= 32
         }
+        // tzsetup(8)'s question, below the time zone it applies to.
+        let utc = NSButton(checkboxWithTitle: "The computer's clock is set to UTC", target: nil, action: nil)
+        utc.frame = NSRect(x: 128, y: y + 4, width: 264, height: 18)
+        utc.state = model.clockIsUTC ? .on : .off
+        box.addSubview(utc)
+        fields["utc"] = utc
     }
 
     /// The account step's controls, read into the model.
@@ -480,6 +486,7 @@ public final class InstallerWindowController: NSWindowController {
         model.password = text("password"); model.verify = text("verify"); model.hostname = text("host")
         if let p = fields["zone"] as? NSPopUpButton, let t = p.titleOfSelectedItem { model.timezone = t }
         if let p = fields["keys"] as? NSPopUpButton, let t = p.titleOfSelectedItem { model.keymap = t }
+        if let b = fields["utc"] as? NSButton { model.clockIsUTC = b.state == .on }
     }
 
     private func buildProgress(title: String) {

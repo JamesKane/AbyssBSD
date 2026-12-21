@@ -90,14 +90,36 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
         #expect(refusal(plan(for: windows), on: machine(inv)) == .labelTaken("abyssefi", on: "ada0"))
     }
 
-    @Test func aPoolsDiskIsRefusedEvenWhenNotHeld() throws {
+    @Test func anImportedPoolsDiskIsRefusedAndOneWhosePoolsAreUnread() throws {
         var inv = try z690a()
+        #expect(inv.poolPartitions == ["nda1p4"])
         #expect(refusal(plan(for: try #require(inv.disk("nda1"))), on: machine(inv)) == .diskHoldsPool("nda1"))
-        // Exported: no vdev holds it, but its partition says what it is.
+        // Exported: no vdev holds it, and while the exported pools are unread its partition may hold any.
         inv.poolDisks = []
+        inv.poolPartitions = []
         let i = try #require(inv.disks.firstIndex { $0.name == "nda1" })
         inv.disks[i].busy = false
-        #expect(refusal(plan(for: inv.disks[i]), on: machine(inv)) == .diskHoldsPool("nda1"))
+        let idle = inv.disks[i].allPartitions.map { var p = $0; p.busy = false; return p }
+        inv.disks[i].table?.partitions = idle
+        #expect(refusal(plan(for: inv.disks[i]), on: machine(inv)) == .poolsUnread("nda1"))
+        // Read, it is a partition like any other, shown with its pool's name.
+        inv.noteExportedPools(zpoolImport: Array("""
+              pool: zroot
+                id: 7203148296178523004
+             state: ONLINE
+            action: The pool can be imported using its name or numeric identifier.
+            config:
+
+            \tzroot       ONLINE
+            \t  nda1p4    ONLINE
+
+            """.utf8))
+        #expect(inv.exportedPoolsRead && inv.disks[i].allPartitions.map(\.pool) == [nil, nil, nil, "zroot"])
+        // Without ada0, whose earlier AbyssBSD carries the new system's labels.
+        inv.disks.removeAll { $0.name == "ada0" }
+        let p = plan(for: try #require(inv.disk("nda1")))
+        #expect(p.erase[3].shown == "p4 freebsd-zfs \"zfs0\" (ZFS pool zroot)")
+        #expect(refusal(p, on: machine(inv)) == nil)
     }
 
     @Test func aDiskInUseOrTheMediumIsRefused() throws {
@@ -334,6 +356,39 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
         #expect(try PropertyListDecoder().decode(Plan.self, from: data) == p)
     }
 
+    /// tzsetup(8)'s "no" to "Is this machine's CMOS clock set to UTC?"; a plan
+    /// that does not say leaves it UTC, as `tzsetup -s` does.
+    @Test func aLocalTimeClockIsWrittenAsTzsetupWritesIt() throws {
+        var p = plan(for: blank)
+        let m = machine(Inventory(disks: [blank]))
+        #expect(!render(try steps(p, on: m)).contains("wall_cmos_clock"))
+        p.hardwareClock = .utc
+        #expect(!render(try steps(p, on: m)).contains("wall_cmos_clock"))
+        p.hardwareClock = .local
+        let s = try steps(p, on: m)
+        let i = try #require(s.firstIndex { $0.purpose == "keep the hardware clock in local time" })
+        #expect(s[i].action == .write(path: "/mnt/abyss-install/etc/wall_cmos_clock", contents: ""))
+        #expect(s[i - 1].purpose == "record the time zone's name")
+        // The plan's key survives the property list.
+        #expect(try Plan(propertyList: try p.propertyList()).hardwareClock == .local)
+    }
+
+    /// bsdinstall's firmware step: the packages fwget(8) names for the machine,
+    /// of those the medium carries, after the system's packages.
+    @Test func theFirmwareFwgetNamesIsInstalledWhenTheMediumCarriesIt() throws {
+        let p = plan(for: blank)
+        var m = machine(Inventory(disks: [blank]))
+        #expect(!render(try steps(p, on: m)).contains("firmware"))
+        m.firmware = ["gpu-firmware-amd-kmod-dcn-3-1-5", "wifi-firmware-rtw89-kmod-rtw8852b"]
+        #expect(!render(try steps(p, on: m)).contains("firmware"), "nothing carried")
+        m.payload.firmware = ["gpu-firmware-amd-kmod-dcn-3-1-5", "gpu-firmware-amd-kmod-tahiti"]
+        let s = try steps(p, on: m)
+        let i = try #require(s.firstIndex { $0.purpose == "install the firmware for this computer's devices" })
+        #expect(s[i - 1].purpose == "install the otorongo desktop")
+        guard case .run(let argv, _) = s[i].action else { Issue.record("not a command"); return }
+        #expect(argv.suffix(2) == ["-y", "gpu-firmware-amd-kmod-dcn-3-1-5"])
+    }
+
     @Test func anArgumentWithASpaceIsQuotedInTheListing() {
         #expect(quoted("Kim Doe") == "'Kim Doe'" && quoted("it's") == "'it'\\''s'" && quoted("-G") == "-G")
     }
@@ -388,12 +443,91 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
                     == .notSideBySide("nda1", between: ErasedPartition(index: 2, type: "freebsd-ufs", label: "abyssroot")))
     }
 
+    /// `zpool import` on the X870E's live medium (2026-12-21), after a ZFS install
+    /// stopped partway: the test pool on p6, and the stopped install's pool on the
+    /// partition that was the earlier AbyssBSD's root.
+    private let exported = """
+          pool: abzhw
+            id: 851019758180324606
+         state: ONLINE
+        action: The pool can be imported using its name or numeric identifier.
+        config:
+
+        \tabzhw          ONLINE
+        \t  gpt/abyszfs  ONLINE
+
+          pool: zroot
+            id: 6994044421058139392
+         state: ONLINE
+        action: The pool can be imported using its name or numeric identifier.
+        config:
+
+        \tzroot            ONLINE
+        \t  gpt/abyssroot  ONLINE
+
+        """
+
+    /// The X870E as it was then: p2 a `freebsd-zfs` partition holding the stopped install's pool.
+    private func stopped() throws -> Inventory {
+        var inv = try x870e()
+        let i = try #require(inv.disks.firstIndex { $0.name == "nda1" })
+        let parts = inv.disks[i].allPartitions.map { p in
+            var p = p
+            if p.index == 2 { p.type = "freebsd-zfs" }
+            return p
+        }
+        inv.disks[i].table?.partitions = parts
+        return inv
+    }
+
     @Test func aPoolsOrABusyPartitionIsRefusedAndTheKeptOnesMayBeInUse() throws {
-        let inv = try x870e()
+        var inv = try x870e()
         let nda1 = try #require(inv.disk("nda1"))
+        #expect(refusal(partial(nda1, replacing: [6]), on: machine(inv)) == .poolsUnread("nda1"))
+        inv.poolPartitions = ["nda1p6"]
         #expect(refusal(partial(nda1, replacing: [6]), on: machine(inv)) == .diskHoldsPool("nda1"))
+        inv.poolPartitions = []
         #expect(refusal(partial(nda1, replacing: [4]), on: machine(inv)) == .diskInUse("nda1"))
         #expect(refusal(partial(nda1, replacing: [1, 2]), on: machine(inv, medium: ["nda1"])) == .diskHoldsMedium("nda1"))
+    }
+
+    /// A stopped ZFS install's pool is replaced once its name was shown, and the
+    /// new partitions lose any labels it left; a plan that did not show it is refused.
+    @Test func anExportedPoolIsReplacedOnceShownAndItsLabelsCleared() throws {
+        var inv = try stopped()
+        let unread = try #require(inv.disk("nda1"))
+        #expect(refusal(partial(unread, replacing: [1, 2]), on: machine(inv)) == .poolsUnread("nda1"))
+        inv.noteExportedPools(zpoolImport: Array(exported.utf8))
+        let nda1 = try #require(inv.disk("nda1"))
+        #expect(nda1.allPartitions.map(\.pool) == [nil, "zroot", nil, nil, nil, "abzhw"])
+        var notShown = partial(nda1, replacing: [1, 2])
+        notShown.erase[1].pool = nil
+        if case .contentsChanged(_, _, let now)? = refusal(notShown, on: machine(inv)) {
+            #expect(now[1].shown == "p2 freebsd-zfs \"abyssroot\" (ZFS pool zroot)")
+        } else {
+            Issue.record("a pool that was not shown")
+        }
+        var m = machine(inv)
+        m.payload.layouts = [.ufs, .zfs]
+        let list = render(try compile(partial(nda1, replacing: [1, 2]), on: m).get())
+        #expect(list.contains("zpool labelclear -f /dev/nda1p2 (its failure is ignored)"))
+        #expect(list.contains("zpool labelclear -f /dev/nda1p7 (its failure is ignored)"))
+        #expect(!list.contains("nda1p6"))
+        // Without ZFS on the medium there is no `zpool` to run.
+        #expect(!render(try compile(partial(nda1, replacing: [1, 2]), on: machine(inv)).get()).contains("labelclear"))
+    }
+
+    @Test func poolsAreReadOnlyWhenEveryDeviceIsPlaced() throws {
+        var inv = try x870e()
+        inv.noteExportedPools(zpoolImport: Array("no pools available to import\n".utf8))
+        #expect(inv.exportedPoolsRead && inv.disks.allSatisfy { $0.allPartitions.allSatisfy { $0.pool == nil } })
+        for device in ["diskid/DISK-24413C804394p6", "ada2", "nda1p6.eli"] {
+            var other = try x870e()
+            other.noteExportedPools(zpoolImport: Array("  pool: tank\nconfig:\n\n\ttank  ONLINE\n\t  mirror-0  ONLINE\n\t    \(device)  ONLINE\n".utf8))
+            let placed = device.hasSuffix(".eli")
+            #expect(other.exportedPoolsRead == placed, "\(device)")
+            if placed { #expect(other.disk("nda1")?.allPartitions.last?.pool == "tank") }
+        }
     }
 
     @Test func whatWasShownIsWhatIsReplaced() throws {

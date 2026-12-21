@@ -20,11 +20,14 @@ public struct Partition: Sendable, Equatable, Codable {
     /// Its first and last sectors on the disk, as `gpart show` prints them.
     public var start: UInt64
     public var end: UInt64
+    /// The exported ZFS pool its labels name, as `zpool import` lists it; nil for none
+    /// (or for pools not read: `Inventory.exportedPoolsRead`).
+    public var pool: String?
 
     public init(name: String, index: Int, type: String, label: String?, bytes: UInt64, busy: Bool,
-                start: UInt64 = 0, end: UInt64 = 0) {
+                start: UInt64 = 0, end: UInt64 = 0, pool: String? = nil) {
         self.name = name; self.index = index; self.type = type; self.label = label; self.bytes = bytes
-        self.busy = busy; self.start = start; self.end = end
+        self.busy = busy; self.start = start; self.end = end; self.pool = pool
     }
 }
 
@@ -62,12 +65,81 @@ public struct Inventory: Sendable, Equatable {
     public var disks: [Disk]
     /// Disks that are part of a ZFS pool now (an imported pool's vdevs).
     public var poolDisks: Set<String>
+    /// The partitions under an imported pool's vdevs, directly or through a label or GELI.
+    public var poolPartitions: Set<String>
+    /// Whether the exported pools were read (`noteExportedPools`), so each partition's `pool` says
+    /// which one its labels name. Until then a `freebsd-zfs` partition may hold any pool.
+    public var exportedPoolsRead: Bool
 
-    public init(disks: [Disk], poolDisks: Set<String> = []) {
-        self.disks = disks; self.poolDisks = poolDisks
+    public init(disks: [Disk], poolDisks: Set<String> = [], poolPartitions: Set<String> = [],
+                exportedPoolsRead: Bool = false) {
+        self.disks = disks; self.poolDisks = poolDisks; self.poolPartitions = poolPartitions
+        self.exportedPoolsRead = exportedPoolsRead
     }
 
     public func disk(_ name: String) -> Disk? { disks.first { $0.name == name } }
+
+    /// The partition a device path or provider name is: `/dev/ada0p3`, `ada0p3`,
+    /// `gpt/abyssroot`. Nil for a whole disk or a name it cannot place.
+    public func partition(named device: String) -> Partition? {
+        var name = device
+        if name.hasPrefix("/dev/") { name = String(name.dropFirst(5)) }
+        for d in disks {
+            if name.hasPrefix("gpt/"), let p = d.allPartitions.first(where: { $0.label == String(name.dropFirst(4)) }) {
+                return p
+            }
+            if let p = d.allPartitions.first(where: { $0.name == name }) { return p }
+        }
+        return nil
+    }
+
+    /// Notes the exported pools `zpool import` lists (its output, as bytes): each partition a pool's
+    /// configuration names gets that pool's name. Pools are read only when every device of every pool
+    /// listed is placed on a partition here; one it cannot place (a whole disk, a `diskid/` name)
+    /// leaves them unread, so a `freebsd-zfs` partition is still taken to hold an unknown pool.
+    public mutating func noteExportedPools(zpoolImport output: [UInt8]) {
+        var found: [String: String] = [:]   // partition → pool
+        var pool: String?
+        var inConfig = false
+        for raw in output.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
+            let line = String(decoding: raw, as: UTF8.self)
+            let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            guard let first = words.first else { continue }
+            if first == "pool:" {
+                pool = words.count > 1 ? words[1] : nil
+                inConfig = false
+                continue
+            }
+            if first == "config:" { inConfig = true; continue }
+            guard inConfig, let pool, line.hasPrefix("\t") else {
+                if !line.hasPrefix("\t") && first.hasSuffix(":") { inConfig = false }
+                continue
+            }
+            // The pool's own line, and the groupings (`mirror-0`, `raidz1-0`, `logs`, ...), are not devices.
+            if first == pool || first.contains("-") && !first.contains("/") && words.count > 1
+                || ["logs", "cache", "spares", "special", "dedup"].contains(first) {
+                continue
+            }
+            var device = first
+            if device.hasSuffix(".eli") { device = String(device.dropLast(4)) }
+            guard let p = partition(named: device) else { return }
+            found[p.name] = pool
+        }
+        func named(_ ps: [Partition]) -> [Partition] {
+            ps.map { p in
+                var p = p
+                p.pool = found[p.name]
+                return p
+            }
+        }
+        disks = disks.map { d in
+            var d = d
+            if let t = d.table { d.table = PartitionTable(scheme: t.scheme, partitions: named(t.partitions)) }
+            d.nested = named(d.nested)
+            return d
+        }
+        exportedPoolsRead = true
+    }
 
     /// The disk a device path or provider name lies on: `/dev/ada0p3`,
     /// `ada0p3`, `gpt/abyssroot`, `/dev/gpt/abyssroot`.
@@ -123,14 +195,17 @@ extension Inventory {
             parts.sort { $0.index < $1.index }
             return PartitionTable(scheme: config?.value("scheme") ?? "", partitions: parts)
         }
-        // The DISK or MD provider underneath `providerID`, through PART geoms.
-        func base(of providerID: String) -> String? {
+        // The DISK or MD provider underneath `providerID`, through PART, LABEL (`gpt/...`) and
+        // ELI (`.eli`) geoms, and the partition it passes through on its way there.
+        func base(of providerID: String) -> (disk: String, partition: String?)? {
             var id = providerID
+            var partition: String?
             for _ in 0..<8 {
                 guard let p = providers[id] else { return nil }
                 let cls = geomClass[p.geom] ?? ""
-                if cls == "DISK" || cls == "MD" { return id }
-                guard cls == "PART", let below = consumed[p.geom]?.first else { return nil }
+                if cls == "DISK" || cls == "MD" { return (id, partition) }
+                guard ["PART", "LABEL", "ELI"].contains(cls), let below = consumed[p.geom]?.first else { return nil }
+                if cls == "PART" { partition = p.name }
                 id = below
             }
             return nil
@@ -146,21 +221,30 @@ extension Inventory {
                              serial: p.config?.value("ident") ?? "", model: p.config?.value("descr") ?? "",
                              bytes: p.mediaSize, sectorBytes: p.sectorSize, busy: p.busy, table: nil, nested: [])
         }
-        var pools: Set<String> = []
+        var pools: Set<String> = [], poolParts: Set<String> = []
         for (cls, g) in geoms {
             let id = g.attributes["id"] ?? ""
-            guard let below = consumed[id]?.first, let diskID = base(of: below), disks[diskID] != nil else { continue }
             switch cls {
             case "PART":
+                // A table on a disk, or on another table's partition (an MBR slice's BSD label); not
+                // one on a label or GELI provider, which is no partition of the disk's own.
+                guard let below = consumed[id]?.first, let (diskID, _) = base(of: below), disks[diskID] != nil,
+                      providers[below].map({ ["DISK", "MD", "PART"].contains(geomClass[$0.geom] ?? "") }) == true
+                else { continue }
                 let t = table(of: g)
                 if below == diskID { disks[diskID]?.table = t } else { disks[diskID]?.nested += t.partitions }
             case "ZFS::VDEV":
-                if let name = disks[diskID]?.name { pools.insert(name) }
+                // A vdev geom may consume several providers (one per vdev of the pool).
+                for below in consumed[id] ?? [] {
+                    guard let (diskID, partition) = base(of: below), let name = disks[diskID]?.name else { continue }
+                    pools.insert(name)
+                    if let partition { poolParts.insert(partition) }
+                }
             default:
                 break
             }
         }
-        self.init(disks: disks.values.sorted { $0.name < $1.name }, poolDisks: pools)
+        self.init(disks: disks.values.sorted { $0.name < $1.name }, poolDisks: pools, poolPartitions: poolParts)
     }
 
     /// `r0w0e0` is free; any count is someone holding it.

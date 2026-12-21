@@ -75,6 +75,9 @@ public struct InstallerModel: Sendable {
     public var verify = ""
     public var hostname = "abyss"
     public var timezone = "UTC"
+    /// Whether the hardware clock keeps UTC. Off, as tzsetup(8) advises when
+    /// unsure: a computer that also starts Windows keeps local time.
+    public var clockIsUTC = false
     public var keymap = "us"
     public var swapMiB: UInt64 = 2048
     public var progress: Progress = .notStarted
@@ -151,7 +154,10 @@ public struct InstallerModel: Sendable {
         guard !d.contents.isEmpty else {
             return "AbyssBSD will be installed on \(d.device) (\(size)), which is empty."
         }
-        let parts = d.contents.map { p in "partition \(p.index), \(p.type)" + (p.label.map { " \"\($0)\"" } ?? "") }
+        let parts = d.contents.map { p in
+            "partition \(p.index), \(p.type)" + (p.label.map { " \"\($0)\"" } ?? "")
+                + (p.pool.map { " (ZFS pool \($0))" } ?? "")
+        }
         return "Everything on \(d.device) (\(size)) will be erased: \(parts.joined(separator: "; "))."
     }
 
@@ -175,7 +181,8 @@ public struct InstallerModel: Sendable {
                     layout: layout, swapMiB: swapMiB, hostname: hostname, keymap: keymap, timezone: timezone,
                     account: Account(login: login, fullName: fullName, passwordHash: hash), desktop: desktop,
                     // The encrypted disk's passphrase is the password itself (INSTALLER.md §3.4).
-                    diskPassphrase: layout == .encryptedZfs ? password : nil)
+                    diskPassphrase: layout == .encryptedZfs ? password : nil,
+                    hardwareClock: clockIsUTC ? .utc : .local)
     }
 
     /// SHA-512 `crypt` of a password (`$6$salt$…`); the password is not kept.

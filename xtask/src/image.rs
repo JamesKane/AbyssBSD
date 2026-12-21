@@ -839,9 +839,10 @@ fn installer_inputs(arch: Arch) -> Result<PathBuf> {
         .join(arch.freebsd_name());
     if !dir.join("bundle/abyss-install").is_file()
         || !dir.join("packages/packagesite.pkg").is_file()
+        || !dir.join("firmware").is_file()
     {
         return Err(format!(
-            "{} lacks abyss-install or the packages: run installer/tools/medium-inputs {}",
+            "{} lacks abyss-install, the packages or the firmware list: run installer/tools/medium-inputs {}",
             dir.display(),
             arch.freebsd_name()
         )
@@ -914,6 +915,9 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
          signature_type: \"none\",\n  enabled: yes\n}\n",
     )?;
     fs::write(share.join("system"), "pkg\ndoas\n")?;
+    // The firmware packages the medium carries: an install gets those fwget(8)
+    // names for its machine (bsdinstall's firmware step).
+    fs::copy(inputs.join("firmware"), share.join("firmware"))?;
     // The system carries zfs.ko, so it can be installed on a pool (INSTALLER.md §5.4).
     fs::write(share.join("layouts"), "ufs\nzfs\nencrypted-zfs\n")?;
     // A desktop is offered when its package is in the repository; pkg
@@ -1043,6 +1047,16 @@ command_args="-f -p ${pidfile} -o /var/log/abyss-install.log ${procname} --serve
 run_rc_command "$1"
 "#;
 
+/// The firmware packages the installer inputs carry (`installer-inputs/<arch>/firmware`).
+fn firmware_packages(inputs: &std::path::Path) -> Result<Vec<String>> {
+    Ok(fs::read_to_string(inputs.join("firmware"))?
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
 /// The live medium (docs/INSTALLER.md §4, I.4e2), over what
 /// [`stage_installer`] staged: Otorongo installed from the medium's own
 /// repository, the window, the session's account and services, and a
@@ -1089,6 +1103,9 @@ fn stage_live(arch: Arch, dir: &std::path::Path, stage: &std::path::Path) -> Res
         .arg("-r")
         .arg(stage)
         .args(["install", "-y", "-q", "otorongo"])
+        // Every firmware package carried, so the medium's own GPU has its
+        // display firmware (a mode change needs it) whatever the machine.
+        .args(firmware_packages(&inputs)?)
         .output()?;
     if !out.status.success() {
         return Err(format!(

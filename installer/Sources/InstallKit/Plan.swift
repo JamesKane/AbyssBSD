@@ -20,10 +20,17 @@ public struct ErasedPartition: Sendable, Equatable, Codable {
     public var index: Int
     public var type: String
     public var label: String?
-    public init(index: Int, type: String, label: String? = nil) {
-        self.index = index; self.type = type; self.label = label
+    /// The exported ZFS pool it holds, named to the person, who loses it.
+    public var pool: String?
+    public init(index: Int, type: String, label: String? = nil, pool: String? = nil) {
+        self.index = index; self.type = type; self.label = label; self.pool = pool
     }
-    public init(_ p: Partition) { self.init(index: p.index, type: p.type, label: p.label) }
+    public init(_ p: Partition) { self.init(index: p.index, type: p.type, label: p.label, pool: p.pool) }
+
+    /// As a refusal or the window names it: `p7 freebsd-zfs "abyssroot" (ZFS pool zroot)`.
+    public var shown: String {
+        "p\(index) \(type)" + (label.map { " \"\($0)\"" } ?? "") + (pool.map { " (ZFS pool \($0))" } ?? "")
+    }
 }
 
 public enum Layout: String, Sendable, Equatable, Codable, CaseIterable {
@@ -34,6 +41,11 @@ public enum Layout: String, Sendable, Equatable, Codable, CaseIterable {
     /// Whether the system is a ZFS pool.
     public var isZFS: Bool { self != .ufs }
 }
+
+/// What the computer's hardware clock keeps, as tzsetup(8) asks: UTC, or
+/// local time (`/etc/wall_cmos_clock`), which a computer that also starts
+/// Windows keeps.
+public enum HardwareClock: String, Sendable, Equatable, Codable, CaseIterable { case utc, local }
 
 /// The desktop the installed system starts (ruling Q5).
 public enum Desktop: String, Sendable, Equatable, Codable, CaseIterable { case otorongo, sway, none }
@@ -67,6 +79,8 @@ public struct Plan: Sendable, Equatable, Codable {
     public var keymap: String
     /// A zoneinfo name.
     public var timezone: String
+    /// Absent: UTC, as `tzsetup -s` leaves it when it does not ask.
+    public var hardwareClock: HardwareClock?
     public var account: Account
     public var desktop: Desktop
     /// The encrypted layout's passphrase: the owner's password itself (§3.4), which GELI needs as
@@ -75,9 +89,10 @@ public struct Plan: Sendable, Equatable, Codable {
 
     public init(disk: DiskChoice, erase: [ErasedPartition], layout: Layout = .ufs, swapMiB: UInt64, hostname: String,
                 keymap: String, timezone: String, account: Account, desktop: Desktop, diskPassphrase: String? = nil,
-                partitionsOnly: Bool? = nil) {
+                partitionsOnly: Bool? = nil, hardwareClock: HardwareClock? = nil) {
         self.disk = disk; self.erase = erase; self.partitionsOnly = partitionsOnly; self.layout = layout
         self.swapMiB = swapMiB; self.hostname = hostname; self.keymap = keymap; self.timezone = timezone
+        self.hardwareClock = hardwareClock
         self.account = account; self.desktop = desktop; self.diskPassphrase = diskPassphrase
     }
 }
@@ -91,6 +106,8 @@ public enum Refusal: Error, Sendable, Equatable, CustomStringConvertible {
     case diskInUse(String)
     case diskHoldsMedium(String)
     case diskHoldsPool(String)
+    /// A `freebsd-zfs` partition it would erase, when the exported pools could not be read.
+    case poolsUnread(String)
     case contentsChanged(String, shown: [ErasedPartition], now: [ErasedPartition])
     case diskTooSmall(String, has: UInt64, needs: UInt64)
     /// Partitions only: the partitions to replace hold too little.
@@ -117,11 +134,12 @@ public enum Refusal: Error, Sendable, Equatable, CustomStringConvertible {
         case .diskHoldsMedium(let d):
             return "\(d) holds the system that is running this installer."
         case .diskHoldsPool(let d):
-            return "\(d) is part of a ZFS pool. Destroy or export the pool first."
+            return "\(d) is part of a ZFS pool that is in use. Destroy or export the pool first."
+        case .poolsUnread(let d):
+            return "\(d) has a ZFS partition, and the installer could not read which pool it holds (zpool import)."
         case .contentsChanged(let d, let shown, let now):
             func list(_ ps: [ErasedPartition]) -> String {
-                ps.isEmpty ? "nothing" : ps.map { "p\($0.index) \($0.type)" + ($0.label.map { " \"\($0)\"" } ?? "") }
-                    .joined(separator: ", ")
+                ps.isEmpty ? "nothing" : ps.map(\.shown).joined(separator: ", ")
             }
             return "\(d) does not hold what was shown to be erased (\(list(shown))); it holds \(list(now)). "
                 + "Choose the disk again to see what would be lost."
@@ -133,8 +151,8 @@ public enum Refusal: Error, Sendable, Equatable, CustomStringConvertible {
             return "\(other) already has a partition labelled \(label), which the new system's "
                 + "partitions are found by. Relabel or remove that partition first."
         case .notSideBySide(let d, let p):
-            return "The partitions to replace on \(d) are not side by side: p\(p.index) \(p.type)"
-                + (p.label.map { " \"\($0)\"" } ?? "") + " lies between them, and would be kept. "
+            return "The partitions to replace on \(d) are not side by side: \(p.shown)"
+                + " lies between them, and would be kept. "
                 + "Choose partitions next to each other."
         case .noTableToKeep(let d):
             return "\(d) has no GPT partition table whose other partitions could be kept. Erase the whole disk instead."

@@ -147,6 +147,16 @@ private func ask(_ s: InstallServer, _ r: Request, uid: UInt32 = 1001) throws ->
         for e in events { #expect(!String(decoding: e.encoded(), as: UTF8.self).contains(hash)) }
     }
 
+    @Test func aStepWhoseFailureIsIgnoredDoesNotStopTheInstall() {
+        let steps = [Step(.run(["zpool", "labelclear", "-f", "/dev/nda0p3"]), "clear old ZFS labels from /dev/nda0p3",
+                          failureIgnored: true),
+                     Step(.run(["true"]), "go on")]
+        let r = Recorder(failing: "clear old ZFS labels")
+        #expect(execute(steps, device: "nda0", with: r) { _ in } == .done(device: "nda0"))
+        #expect(r.ran.withLock { $0 } == ["clear old ZFS labels from /dev/nda0p3", "go on"])
+        #expect(render(steps).contains("(its failure is ignored)"))
+    }
+
     @Test func aFailedStepNeverShowsTheDiskPasswordEvenWithoutItsLineEnd() {
         let steps = [Step(.run(["geli", "init", "/dev/gpt/abyssroot"], input: Secret("hunter2\n", name: "disk password")),
                           "encrypt the system partition")]
