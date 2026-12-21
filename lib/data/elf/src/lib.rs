@@ -274,6 +274,53 @@ impl<'a> Elf<'a> {
         Ok(None)
     }
 
+    /// The bytes `ld -b binary` put between `_binary_<name>_start` and
+    /// `_binary_<name>_end` of a relocatable object: how a FreeBSD firmware
+    /// module carries its image (`sys/tools/fw_stub.awk`, which names the
+    /// symbols after the image's file, `-`, `.`, `/` and `@` made `_`). With
+    /// `None`, the object's only such image, if it has exactly one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] for a malformed file, or a pair whose end is before its
+    /// start or in another section.
+    pub fn binary_image(&self, name: Option<&[u8]>) -> Result<Option<&'a [u8]>, Error> {
+        let Some(table) = self.symbol_table()? else {
+            return Ok(None);
+        };
+        let stem = |s: &Symbol<'a>, suffix: &[u8]| -> Option<&'a [u8]> {
+            s.name.strip_prefix(b"_binary_")?.strip_suffix(suffix)
+        };
+        let mut starts = table
+            .symbols()
+            .filter_map(|s| stem(&s, b"_start").map(|n| (n, s)));
+        let start = match name {
+            Some(want) => starts.find(|(n, _)| *n == want),
+            None => match (starts.next(), starts.next()) {
+                (Some(only), None) => Some(only),
+                _ => None,
+            },
+        };
+        let Some((stem_name, start)) = start else {
+            return Ok(None);
+        };
+        let Some(end) = table
+            .symbols()
+            .find(|s| stem(s, b"_end") == Some(stem_name))
+        else {
+            return Ok(None);
+        };
+        if end.section != start.section || end.value < start.value {
+            return Err(Error::Malformed("binary image bounds"));
+        }
+        let section = self.section(usize::from(start.section))?;
+        if end.value > section.size {
+            return Err(Error::Malformed("binary image bounds"));
+        }
+        self.bytes(section.offset + start.value, end.value - start.value)
+            .map(Some)
+    }
+
     /// The value of each entry of `PT_DYNAMIC`, or `None` if there is no
     /// dynamic segment.
     pub fn dynamic(&self) -> Result<Option<Dynamic>, Error> {

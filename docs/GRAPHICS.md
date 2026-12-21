@@ -843,9 +843,14 @@ Mesa's `radeonsi` on a render node, and runs Sway with hardware rendering. The N
   write pointer, `_69` to `_71` address and size; 64-byte frames), loads the table of contents
   (`psp_13_0_5_toc.bin` from offset `0x100`, 1,536 bytes, command `0x20`) and sets up the trusted memory zone
   (`0x05`, flags 2): `0xa00000` bytes at `0xf41e000000` (physical `0x185e000000`). Every buffer is in video
-  memory. Firmware files are read by `kernel/src/firmware_files.rs` from `/lib/firmware/amdgpu/` (decompressed
-  from linux-firmware 20261019, checked against 02 section 11) on a kernel thread, because a sysctl writer
-  cannot sleep. **Teardown** (03 section 9) destroys the zone (command `0x07`) then the ring
+  memory. Firmware images are read by `kernel/src/firmware_files.rs` on a kernel thread, because a sysctl
+  writer cannot sleep. Since 2026-12-21 they are found as FreeBSD finds them: for each name LinuxKPI's
+  `request_firmware` tries (`amdgpu/psp_13_0_5_toc.bin`, ..., `amdgpu_psp_13_0_5_toc_bin`), the module
+  `<name>.ko` on the module path, the image read from its `_binary_<name>_start` to `_end`
+  (`sys/tools/fw_stub.awk`), then the file `/boot/firmware/<name>`. The modules are FreeBSD's
+  `gpu-firmware-amd-kmod-*` packages, which the medium carries and the installer adds as `fwget(8)` names
+  them (owner's decision, 2026-12-21). `/lib/firmware/<name>`, where the images were first placed by hand
+  (decompressed from linux-firmware 20261019, checked against 02 section 11), is still read last. **Teardown** (03 section 9) destroys the zone (command `0x07`) then the ring
   (`DESTROY_RINGS` `0x00030000`); a chip reset needs it because the security processor survives a mode-2 reset.
 - **Engines' firmware** (`drivers/gpu/amd/amdgpu/src/rdna2/gcfw.rs`, `drivers/gpu/amd/drmn/src/amd/rdna2/gcload.rs`): the vendor containers give
   twelve images in the security processor's order (SDMA0, CE, PFP, ME, MEC1, MEC2, the restore lists CNTL, GPM,

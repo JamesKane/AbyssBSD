@@ -20,8 +20,8 @@ use vgapci::Aperture;
 use crate::amd::rdna2::Bar5;
 use crate::amd::rdna2::psp::STAGING_AT;
 
-/// The display firmware's file.
-pub(crate) const PATH: &str = "/lib/firmware/amdgpu/dcn_3_1_5_dmcub.bin";
+/// The display firmware's image (`drm::read_firmware`'s name).
+pub(crate) const PATH: &str = "amdgpu/dcn_3_1_5_dmcub.bin";
 /// The file's header: 256 bytes before the instruction region (02 section 6).
 const FILE_HEADER: usize = 0x100;
 /// Where the instruction region's size is, in the file's header.

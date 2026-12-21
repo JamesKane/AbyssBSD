@@ -441,3 +441,90 @@ fn elf_hash_matches_the_gabi_examples() {
     assert_eq!(vdso::elf_hash(b"printf"), 0x077905a6);
     assert_eq!(vdso::elf_hash(b"exit"), 0x0006cf04);
 }
+
+/// A relocatable object shaped as `sys/tools/fw_stub.awk` makes a firmware
+/// module: `rodata` holding the images `ld -b binary` put there, with their
+/// `_binary_<name>_start` and `_end` symbols; one image, or two.
+fn firmware_module(two: bool) -> Vec<u8> {
+    let mut b = vec![0u8; 0x200];
+    put(&mut b, 0, b"\x7fELF\x02\x01\x01\x09"); // ELFOSABI_FREEBSD
+    put(&mut b, 16, &1u16.to_le_bytes()); // ET_REL
+    put(&mut b, 18, &62u16.to_le_bytes());
+    put(&mut b, 20, &1u32.to_le_bytes());
+    put(&mut b, 40, &0x200u64.to_le_bytes()); // e_shoff
+    put(&mut b, 52, &64u16.to_le_bytes());
+    put(&mut b, 58, &64u16.to_le_bytes());
+    put(&mut b, 60, &5u16.to_le_bytes());
+    put(&mut b, 62, &4u16.to_le_bytes()); // e_shstrndx
+    // rodata at 0x40: the images "IMAGE" and "OTHER!".
+    put(&mut b, 0x40, b"..IMAGE..OTHER!");
+    let names =
+        b"\0_binary_amdgpu_x_bin_start\0_binary_amdgpu_x_bin_end\0_binary_y_start\0_binary_y_end\0";
+    put(&mut b, 0x60, names);
+    let at = |n: &[u8]| -> u32 {
+        u32::try_from(names.windows(n.len()).position(|w| w == n).expect("name")).expect("small")
+    };
+    let mut syms = vec![(0u32, 0u8, 0u16, 0u64, 0u64)];
+    syms.push((at(b"_binary_amdgpu_x_bin_start\0"), 1, 1, 2, 5));
+    syms.push((at(b"_binary_amdgpu_x_bin_end\0"), 1, 1, 7, 0));
+    if two {
+        syms.push((at(b"_binary_y_start\0"), 1, 1, 9, 6));
+        syms.push((at(b"_binary_y_end\0"), 1, 1, 15, 0));
+    }
+    for (i, (name, info, shndx, value, size)) in syms.iter().enumerate() {
+        let o = 0xc0 + i * 24;
+        put(&mut b, o, &name.to_le_bytes());
+        b[o + 4] = *info;
+        put(&mut b, o + 6, &shndx.to_le_bytes());
+        put(&mut b, o + 8, &value.to_le_bytes());
+        put(&mut b, o + 16, &size.to_le_bytes());
+    }
+    put(&mut b, 0x1a0, b"\0rodata\0.symtab\0.strtab\0.shstrtab\0");
+    let sh = |b: &mut Vec<u8>, i: usize, name: u32, kind: u32, off: u64, size: u64, link: u32| {
+        let o = 0x200 + i * 64;
+        put(b, o, &name.to_le_bytes());
+        put(b, o + 4, &kind.to_le_bytes());
+        put(b, o + 24, &off.to_le_bytes());
+        put(b, o + 32, &size.to_le_bytes());
+        put(b, o + 40, &link.to_le_bytes());
+    };
+    sh(&mut b, 0, 0, 0, 0, 0, 0);
+    sh(&mut b, 1, 1, 1, 0x40, 15, 0);
+    sh(&mut b, 2, 8, 2, 0xc0, 24 * syms.len() as u64, 3);
+    sh(&mut b, 3, 16, 3, 0x60, names.len() as u64, 0);
+    sh(&mut b, 4, 24, 3, 0x1a0, 34, 0);
+    b.resize(0x200 + 5 * 64, 0);
+    b
+}
+
+#[test]
+fn a_firmware_modules_image_is_found_by_name_or_as_the_only_one() {
+    let one = firmware_module(false);
+    let elf = Elf::parse(&one).expect("parse");
+    assert_eq!(
+        elf.binary_image(Some(b"amdgpu_x_bin")).expect("ok"),
+        Some(&b"IMAGE"[..])
+    );
+    assert_eq!(elf.binary_image(None).expect("ok"), Some(&b"IMAGE"[..]));
+    assert_eq!(elf.binary_image(Some(b"amdgpu_z_bin")).expect("ok"), None);
+    let two = firmware_module(true);
+    let elf = Elf::parse(&two).expect("parse");
+    assert_eq!(
+        elf.binary_image(Some(b"y")).expect("ok"),
+        Some(&b"OTHER!"[..])
+    );
+    assert_eq!(
+        elf.binary_image(None).expect("ok"),
+        None,
+        "two images: which is not known"
+    );
+}
+
+#[test]
+fn a_firmware_image_past_its_section_is_an_error() {
+    let mut b = firmware_module(false);
+    // The end symbol (entry 2) past rodata's 15 bytes.
+    put(&mut b, 0xc0 + 2 * 24 + 8, &99u64.to_le_bytes());
+    let elf = Elf::parse(&b).expect("parse");
+    assert!(elf.binary_image(None).is_err());
+}

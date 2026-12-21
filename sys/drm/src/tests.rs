@@ -3888,3 +3888,30 @@ fn a_flip_not_taken_at_the_frame_completes_at_the_latch() {
     assert_eq!(f.poll(abi::event::POLLIN, None), 0);
     fire(c.unit());
 }
+
+#[test]
+fn firmware_names_are_tried_in_linuxkpis_order() {
+    use crate::firmware::{candidates, symbol_stem};
+    assert_eq!(
+        candidates("amdgpu/dcn_3_1_5_dmcub.bin"),
+        [
+            "amdgpu/dcn_3_1_5_dmcub.bin",
+            "dcn_3_1_5_dmcub.bin",
+            "amdgpu_dcn_3_1_5_dmcub.bin",
+            "amdgpu_dcn_3_1_5_dmcub_bin",
+        ]
+    );
+    assert_eq!(
+        candidates("mali_csffw.bin"),
+        ["mali_csffw.bin", "mali_csffw_bin"]
+    );
+    assert_eq!(candidates("a-b/c"), ["a-b/c", "c", "a-b_c", "a_b_c"]);
+    assert_eq!(
+        symbol_stem("amdgpu_dcn_3_1_5_dmcub_bin"),
+        "amdgpu_dcn_3_1_5_dmcub_bin"
+    );
+    assert_eq!(
+        symbol_stem("iwlwifi-9000-pu-b0-jf-b0-46.ucode"),
+        "iwlwifi_9000_pu_b0_jf_b0_46_ucode"
+    );
+}

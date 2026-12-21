@@ -4,7 +4,8 @@
 //! security processor is handed, in the order it is handed them.
 //!
 //! The files are the GPU vendor's and are not in this repository: the driver
-//! reads them from `/lib/firmware/amdgpu/`. Every offset and size in them is
+//! reads them as FreeBSD's does, from the `gpu-firmware-amd-kmod` packages'
+//! modules (`drm::read_firmware`). Every offset and size in them is
 //! untrusted input and is checked in 64 bits.
 
 use alloc::vec::Vec;

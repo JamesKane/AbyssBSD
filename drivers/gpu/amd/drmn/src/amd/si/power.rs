@@ -46,8 +46,9 @@ const WATCH_EVERY_NS: u64 = 1_000_000_000;
 const WAITS: u32 = 3_000;
 const WAIT_NS: u64 = 10_000_000;
 
-/// Where the controller's and the memory engine's firmware are read from.
-const FIRMWARE_DIRECTORY: &str = "/lib/firmware/amdgpu";
+/// The directory of the controller's and the memory engine's firmware, in
+/// the images' names (`drm::read_firmware`).
+const FIRMWARE_DIRECTORY: &str = "amdgpu";
 
 /// The register window, written as well as read: [`crate::amd::si`]'s attach
 /// uses one that drops writes.

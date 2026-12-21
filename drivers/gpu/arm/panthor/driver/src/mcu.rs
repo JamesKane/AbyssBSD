@@ -8,7 +8,6 @@
 //! a boot that stops the machine cannot keep the installed kernel from booting. Each step is
 //! logged before it runs.
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -22,8 +21,6 @@ use vm::dma::{DmaCoherent, DmaTag};
 
 use crate::{Spin, Window};
 
-/// Where the firmware store keeps the image (FreeBSD's `/boot/firmware`, 05 §5.1's path below).
-const STORE: &str = "/boot/firmware/";
 /// The most sections an image may have.
 const SECTIONS: usize = 16;
 /// Doorbell 0: the global interface (02 §2.9).
@@ -118,7 +115,8 @@ pub(crate) fn read_image(
         info.gpu_id.arch_minor(),
         &mut name,
     );
-    let path = format!("{STORE}{}", core::str::from_utf8(&name[..n]).unwrap_or(""));
+    // The image's name below the firmware store (FreeBSD's `/boot/firmware`, 05 §5.1's path).
+    let path = String::from(core::str::from_utf8(&name[..n]).unwrap_or(""));
     let file = drm::read_firmware(s, &path).map_err(|e| {
         log(format_args!("reading {path}: {e:?}"));
         "firmware image missing"

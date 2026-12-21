@@ -14,8 +14,8 @@ use vgapci::Aperture;
 use crate::amd::rdna2::Bar5;
 use crate::amd::rdna2::psp::STAGING_AT;
 
-/// Where the files are, and which.
-pub(crate) const DIR: &str = "/lib/firmware/amdgpu/";
+/// The images' directory in their names (`request_firmware`'s), and which.
+pub(crate) const DIR: &str = "amdgpu/";
 /// The seven files: SDMA, CE, PFP, ME, MEC, MEC2, RLC.
 pub(crate) const FILES: [&str; 7] = [
     "sdma_5_2_6.bin",

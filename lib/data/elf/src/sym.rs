@@ -19,6 +19,9 @@ pub struct Symbol<'a> {
     pub size: u64,
     /// Whether it is a function (`STT_FUNC`).
     pub is_function: bool,
+    /// `st_shndx`: the section it is in (in a relocatable object, `value`
+    /// is an offset into that section).
+    pub section: u16,
 }
 
 /// A symbol table and its strings.
@@ -52,7 +55,8 @@ impl<'a> SymbolTable<'a> {
                     return None;
                 }
                 // SHN_UNDEF: no address.
-                if u16_at(e, 6).ok()? == 0 {
+                let section = u16_at(e, 6).ok()?;
+                if section == 0 {
                     return None;
                 }
                 let name = cstr(strings, u32_at(e, 0).ok()?).ok()?;
@@ -64,6 +68,7 @@ impl<'a> SymbolTable<'a> {
                     value: u64_at(e, 8).ok()?,
                     size: u64_at(e, 16).ok()?,
                     is_function: kind == STT_FUNC,
+                    section,
                 })
             })
     }

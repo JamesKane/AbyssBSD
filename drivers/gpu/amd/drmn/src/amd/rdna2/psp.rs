@@ -24,7 +24,7 @@ pub(crate) const STAGING_AT: usize = 161 << 20;
 pub(crate) const TMR_AT: u64 = 0x1e00_0000;
 /// The table of contents' file, and what is in it (02 section 8.1): 1,792
 /// bytes with 1,536 of table from offset `0x100`.
-pub(crate) const TOC_PATH: &str = "/lib/firmware/amdgpu/psp_13_0_5_toc.bin";
+pub(crate) const TOC_PATH: &str = "amdgpu/psp_13_0_5_toc.bin";
 const TOC_FILE_BYTES: usize = 1792;
 const TOC_OFFSET: usize = 0x100;
 const TOC_BYTES: usize = 1536;

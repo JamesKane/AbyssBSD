@@ -26,6 +26,7 @@ mod commit;
 mod cursor;
 pub mod dmabuf;
 pub mod driver;
+pub mod firmware;
 pub mod gem;
 mod ioctl;
 pub mod kms;
@@ -150,15 +151,17 @@ pub(crate) fn env() -> Option<&'static Env> {
     ENV.get()
 }
 
-/// Reads the firmware file at `path` for a graphics driver: the images are the GPU vendor's,
-/// put in place by the operator. Read from a thread that may sleep.
+/// Reads the firmware image `name` for a graphics driver (`amdgpu/dcn_3_1_5_dmcub.bin`, as
+/// `request_firmware` names it), found as FreeBSD finds it ([`firmware`]): from a firmware
+/// module (`gpu-firmware-*` packages) or a file in `/boot/firmware`. Read from a thread that
+/// may sleep.
 ///
 /// # Errors
 ///
-/// The error number of whatever failed (`ENOENT`, `EIO`, `EFBIG`); `ENXIO` before the
-/// kernel's environment is set.
-pub fn read_firmware(s: &sched::Sleepable, path: &str) -> Result<alloc::vec::Vec<u8>, Errno> {
-    (env().ok_or(Errno::ENXIO)?.firmware)(s, path)
+/// The error number of whatever failed (`ENOENT` when no image of that name is anywhere, `EIO`,
+/// `EFBIG`); `ENXIO` before the kernel's environment is set.
+pub fn read_firmware(s: &sched::Sleepable, name: &str) -> Result<alloc::vec::Vec<u8>, Errno> {
+    (env().ok_or(Errno::ENXIO)?.firmware)(s, name)
 }
 
 /// The loader tunable `name` (`TUNABLE_INT_FETCH`), if it is set.

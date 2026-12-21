@@ -84,7 +84,7 @@ flight and the pre-flight list in `MIGRATION-V2.md` §4.)*
 |---|---|---|
 | `src/` (`freebsd-src`, `orangepi-6-plus`; 4.0 GB) | Orange Pi's and Radxa's FreeBSD; the Mac Pro's sensor and sound work; the release pipeline (the strategy drops `buildworld`) | **No.** One use remains: the Orange Pi's performance baseline is this branch at `f12c9f4ee6` |
 | `kmod/drm` (`drm-kmod`, `sysfbdrm`) | The medium's GPU modules; a reference for our Radeon work (GRAPHICS.md §18) | **No.** LinuxKPI modules do not load on this kernel, and the reference only needs a commit |
-| `firmware/` (`drm-kmod-firmware`, `qcom`) | The same modules, and the Radxa | **No.** Our `amdgpu` reads plain files from `/lib/firmware/amdgpu/`, taken from linux-firmware. How they reach an installed system is open (§6) |
+| `firmware/` (`drm-kmod-firmware`, `qcom`) | The same modules, and the Radxa | **No.** FreeBSD's own `gpu-firmware-amd-kmod` packages, as FreeBSD ships them (owner, 2026-12-21): the kernel reads the image out of the package's module in `/boot/modules`, the medium carries the packages for the GPUs the kernel drives, and the installer adds those `fwget(8)` names (GRAPHICS.md §16) |
 | `kmod/drm-msm` (in the tree, not a submodule) | The Radxa's display under FreeBSD | **No, and it should go first.** 264 of its files carry a licence tag naming the GPL, in a tree whose rule is never to consult GPL code |
 | `ports/` | Poudriere overlay | **Partly.** Keep `x11/abyss-desktop`. Look at `libdrm` and `mesa-*` before deciding: the Orange Pi's GPU needs a `libdrm` change (RELEASE2.md §1). The rest serves LinuxKPI or Qualcomm |
 
