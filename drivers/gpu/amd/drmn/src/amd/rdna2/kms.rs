@@ -30,6 +30,8 @@ struct Scanout {
     gpu: Weak<Aperture>,
     /// The GPU address of the first byte of video memory.
     base: u64,
+    /// The pitch of the console's surface, in pixels.
+    console_pitch: u32,
     hdp_ready: SpinLock<bool>,
     /// The interrupts: while they run, frames come from them.
     irq: Arc<crate::amd::rdna2::interrupt::Irq>,
@@ -68,6 +70,18 @@ impl Display for Scanout {
     fn show(&self, offset: usize) {
         if let Some(gpu) = self.gpu.upgrade() {
             flip::flip(&Bar5(&gpu), self.base + offset as u64);
+        }
+    }
+
+    fn show_console_at_once(&self) {
+        if let Some(gpu) = self.gpu.upgrade() {
+            let w = Bar5(&gpu);
+            let pitch = w.read32(flip::SURFACE_PITCH);
+            w.write32(
+                flip::SURFACE_PITCH,
+                (pitch & !0x3fff) | (self.console_pitch - 1),
+            );
+            flip::flip(&w, self.base);
         }
     }
 
@@ -209,6 +223,7 @@ pub(crate) fn card(
     let display = Arc::new(Scanout {
         gpu: Arc::downgrade(gpu),
         base: adopted.vram_base,
+        console_pitch: adopted.pitch_pixels,
         hdp_ready: SpinLock::new(false),
         irq,
         amd,

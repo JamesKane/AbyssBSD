@@ -410,44 +410,60 @@ fn the_connector_follows_the_hot_plug_line_and_the_new_monitors_modes() {
 }
 
 #[test]
-fn a_buffer_is_shown_in_place_only_when_it_is_the_firmwares_surface() {
-    let g = Geometry {
-        width: 1920,
-        height: 1080,
-    };
+fn a_buffer_is_shown_in_place_only_when_it_is_laid_out_as_the_display_reads_it() {
     let vis = |x, y, w, h, sx| kms_check::Visible {
         shown: true,
         src: kms_check::SrcRect { x: sx, y: 0, w, h },
         dst: kms_check::DstRect { x, y, w, h },
     };
     let full = 1920 * 1080 * 4;
-    assert!(in_place_fits(g, 7680, 0, &vis(0, 0, 1920, 1080, 0), full));
-    // A different pitch, an offset, a smaller plane, a plane away from the
-    // corner, a source that does not start at the corner, a buffer too small.
-    assert!(!in_place_fits(g, 8192, 0, &vis(0, 0, 1920, 1080, 0), full));
+    assert!(in_place_fits(7680, 0, &vis(0, 0, 1920, 1080, 0), full));
+    // A smaller mode's picture, at its own width.
+    assert!(in_place_fits(5120, 0, &vis(0, 0, 1280, 720, 0), 5120 * 720));
+    // A pitch other than the picture's width, an offset, a plane away from
+    // the corner, a source that does not start at the corner, a buffer too
+    // small.
+    assert!(!in_place_fits(8192, 0, &vis(0, 0, 1920, 1080, 0), full));
+    assert!(!in_place_fits(7680, 0, &vis(0, 0, 1280, 720, 0), full));
+    assert!(!in_place_fits(7680, 4096, &vis(0, 0, 1920, 1080, 0), full));
+    assert!(!in_place_fits(7680, 0, &vis(8, 0, 1920, 1080, 0), full));
     assert!(!in_place_fits(
-        g,
-        7680,
-        4096,
-        &vis(0, 0, 1920, 1080, 0),
-        full
-    ));
-    assert!(!in_place_fits(g, 7680, 0, &vis(0, 0, 1280, 720, 0), full));
-    assert!(!in_place_fits(g, 7680, 0, &vis(8, 0, 1920, 1080, 0), full));
-    assert!(!in_place_fits(
-        g,
         7680,
         0,
         &vis(0, 0, 1920, 1080, 1 << 16),
         full
     ));
-    assert!(!in_place_fits(
-        g,
-        7680,
-        0,
-        &vis(0, 0, 1920, 1080, 0),
-        full - 1
-    ));
+    assert!(!in_place_fits(7680, 0, &vis(0, 0, 1920, 1080, 0), full - 1));
+}
+
+/// A boot menu leaves 1024 by 768: the card still offers the monitor's
+/// 1080p, its limits and surfaces sized for that, not the firmware's picture.
+#[test]
+fn a_smaller_firmware_picture_leaves_room_for_the_biggest_mode() {
+    let d = Arc::new(Modal {
+        inner: Fake::new(),
+        sets: Mutex::new(Vec::new()),
+        plugged: true.into(),
+        small: false.into(),
+    });
+    let c = create(
+        Geometry {
+            width: 1024,
+            height: 768,
+        },
+        d,
+    )
+    .unwrap();
+    let full = Geometry {
+        width: 1920,
+        height: 1080,
+    };
+    // The capacity is the card's size limit as well.
+    assert_eq!(c.screen.capacity, full);
+    // The two surfaces each hold a 1080p picture, the first past the
+    // firmware's surface.
+    let (a, b) = c.screen.at;
+    assert!(a >= 1024 * 768 * 4 && b - a >= 1920 * 1080 * 4);
 }
 
 #[test]

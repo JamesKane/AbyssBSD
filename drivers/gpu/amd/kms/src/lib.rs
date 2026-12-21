@@ -4,11 +4,13 @@
 //! primary plane, one connector, the mode the firmware set and the others
 //! the display itself can be set to.
 //!
-//! The display is adopted as it is: its format, pitch and watermarks are
-//! never written. What changes is the address of the surface it scans out;
+//! The display is adopted as it is: its format and watermarks are never
+//! written here. What changes is the address of the surface it scans out;
 //! a mode set goes through [`Display::set_mode`], which the driver for the
-//! chip does. A smaller mode scans the top-left part of the same surfaces
-//! (their line pitch stays that of the firmware's picture). Clients' buffers are in system memory (the buffer
+//! chip does, and which makes the surface's pitch the mode's width. The two
+//! surfaces are as big as the biggest mode offered, whatever the firmware's
+//! picture (a boot menu leaves 1024 by 768); a picture is laid out in them
+//! at its own width. Clients' buffers are in system memory (the buffer
 //! objects of `sys/drm` are cached system pages), which the display cannot
 //! read before the memory stage, so a commit copies the pixels into the
 //! back one of two surfaces in video memory through the PCI aperture and
@@ -51,6 +53,12 @@ pub trait Display: Send + Sync {
     /// Starts showing the surface at byte `offset` of video memory, from
     /// the next vertical update.
     fn show(&self, offset: usize);
+    /// Starts showing the console's surface after a panic, whatever the mode:
+    /// register writes only, no lock and no wait. A display whose pitch
+    /// follows the mode puts the console's back, so its lines are straight.
+    fn show_console_at_once(&self) {
+        self.show(0);
+    }
     /// Whether a [`Display::show`] is still waiting for its update.
     fn pending(&self) -> bool;
     /// Waits `us` microseconds.
@@ -139,22 +147,16 @@ fn surfaces(bytes: usize) -> (usize, usize) {
 /// The longest a flip is waited for: several frames.
 const SETTLE_US: u32 = 200_000;
 
-/// Whether a client's buffer can be shown in place: the plane at the
-/// corner, showing the buffer from its start, exactly the firmware
-/// surface's size and pitch, and the buffer big enough for it.
-fn in_place_fits(
-    g: Geometry,
-    pitch: u32,
-    offset: u32,
-    v: &kms_check::Visible,
-    gem_bytes: u64,
-) -> bool {
+/// Whether a client's buffer can be shown in place: the plane (a mode's
+/// size, which the plane's check made sure of) at the corner, showing the
+/// buffer from its start, the buffer's lines the picture's width (the
+/// display's pitch in that mode), and the buffer big enough for it.
+fn in_place_fits(pitch: u32, offset: u32, v: &kms_check::Visible, gem_bytes: u64) -> bool {
     (v.dst.x, v.dst.y) == (0, 0)
         && (v.src.x, v.src.y) == (0, 0)
-        && (v.dst.w, v.dst.h) == (g.width, g.height)
-        && u64::from(pitch) == u64::from(g.width) * 4
+        && u64::from(pitch) == u64::from(v.dst.w) * 4
         && offset == 0
-        && gem_bytes >= u64::from(pitch) * u64::from(g.height)
+        && gem_bytes >= u64::from(pitch) * u64::from(v.dst.h)
 }
 
 /// Which surface the display shows.
@@ -214,8 +216,9 @@ impl FrameMemory for Opaque<'_> {
 
 /// The card's shared parts.
 struct Screen {
-    /// The biggest picture: the surfaces' size and pitch.
-    geometry: Geometry,
+    /// The biggest picture (of the firmware's and the modes'): what each
+    /// surface holds.
+    capacity: Geometry,
     /// The modes the connector offers when the display names none, the
     /// firmware's.
     modes: Vec<Mode>,
@@ -258,8 +261,8 @@ impl Screen {
         }
     }
 
-    /// Shows `gem` in place if it is exactly the firmware's surface: the
-    /// plane at the corner, the surface's size and pitch, the buffer at its
+    /// Shows `gem` in place if it is laid out as the display reads it: the
+    /// plane at the corner, the picture's width as pitch, the buffer at its
     /// start. Returns whether it did (otherwise the caller copies).
     fn show_in_place(
         &self,
@@ -268,9 +271,8 @@ impl Screen {
         gem: &Arc<drm::gem::Gem>,
         v: &kms_check::Visible,
     ) -> bool {
-        let g = self.geometry;
-        let pitch = u64::from(g.width) * 4;
-        if !in_place_fits(g, fb.pitches[0], fb.offsets[0], v, gem.size()) {
+        let pitch = u64::from(v.dst.w) * 4;
+        if !in_place_fits(fb.pitches[0], fb.offsets[0], v, gem.size()) {
             return false;
         }
         let h = v.dst.h;
@@ -446,9 +448,10 @@ impl PlaneHw for Plane {
         let Some(gem) = fb.gems[0].as_ref() else {
             return;
         };
-        let g = s.geometry;
+        let g = s.capacity;
         let v = u.visible;
-        // The picture is the plane's size; the surface keeps the firmware's pitch.
+        // The picture is the plane's size (a mode's), laid out at its width:
+        // the display's pitch in that mode.
         let (w, h) = (v.dst.w.min(g.width), v.dst.h.min(g.height));
         let mut front = s.front.lock();
         s.settle();
@@ -477,7 +480,7 @@ impl PlaneHw for Plane {
                 h,
             },
             (0, 0),
-            usize::try_from(g.width).unwrap_or(0) * 4,
+            usize::try_from(w).unwrap_or(0) * 4,
             &mem,
         );
         if !copied {
@@ -537,15 +540,31 @@ impl AmdKms {
     }
 }
 
-/// Makes the card for the display `display`, showing a picture of size `g`.
+/// The biggest picture of the firmware's `g` and the display's modes: the
+/// widest and the tallest.
+fn capacity_for(g: Geometry, modes: &[Mode]) -> Geometry {
+    modes.iter().fold(g, |c, m| Geometry {
+        width: c.width.max(u32::from(m.hdisplay)),
+        height: c.height.max(u32::from(m.vdisplay)),
+    })
+}
+
+/// Makes the card for the display `display`, showing a picture of size `g`
+/// (the firmware's); its surfaces hold the biggest of the display's modes.
 ///
 /// # Errors
 ///
 /// [`Error::Size`] for a size with no area, or one whose surfaces do not
 /// fit in the video memory the card may use.
 pub fn create(g: Geometry, display: Arc<dyn Display>) -> Result<Arc<AmdKms>, Error> {
-    let bytes =
-        usize::try_from(u64::from(g.width) * u64::from(g.height) * 4).map_err(|_| Error::Size)?;
+    let mut modes = display.modes();
+    if modes.is_empty() {
+        modes.push(mode_of(&g));
+    }
+    let cap = capacity_for(g, &modes);
+    let bytes = usize::try_from(u64::from(cap.width) * u64::from(cap.height) * 4)
+        .map_err(|_| Error::Size)?;
+    // The firmware's surface is no bigger (the capacity includes its size).
     let at = surfaces(bytes);
     // Both surfaces must be in the aperture, below the top two mebibytes.
     if g.width == 0
@@ -557,12 +576,8 @@ pub fn create(g: Geometry, display: Arc<dyn Display>) -> Result<Arc<AmdKms>, Err
     {
         return Err(Error::Size);
     }
-    let mut modes = display.modes();
-    if modes.is_empty() {
-        modes.push(mode_of(&g));
-    }
     let screen = Arc::new(Screen {
-        geometry: g,
+        capacity: cap,
         modes,
         at,
         display,
@@ -571,9 +586,9 @@ pub fn create(g: Geometry, display: Arc<dyn Display>) -> Result<Arc<AmdKms>, Err
     });
     let mut b = KmsBuilder::new(KmsLimits {
         min_width: 1,
-        max_width: g.width,
+        max_width: cap.width,
         min_height: 1,
-        max_height: g.height,
+        max_height: cap.height,
     });
     let c = b.crtc(Arc::new(Crtc(screen.clone())));
     b.plane(Arc::new(Plane(screen.clone())), PlaneKind::Primary, 1 << c);
@@ -655,10 +670,10 @@ impl DrmDriver for AmdKms {
 
     /// The display goes back to the console's surface at once: no lock
     /// (the one that guards which surface is on show may be held by a
-    /// stopped processor), no wait for a flip, no flush. Two register
+    /// stopped processor), no wait for a flip, no flush. A few register
     /// writes, which the display takes at its next update.
     fn panic_restore(&self) {
-        self.screen.display.show(0);
+        self.screen.display.show_console_at_once();
     }
 }
 

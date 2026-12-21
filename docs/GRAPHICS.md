@@ -760,7 +760,7 @@ Mesa's `radeonsi` on a render node, and runs Sway with hardware rendering. The N
   `HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH` `0xeb2c` and `_ADDRESS` `0xeb28`) with the flip-type bit, and
   polls the flip-pending bit; it takes 3 to 10 ms and never blanks the panel. A commit **copies** the client's
   pixels (forced opaque) into the back one of two video-memory surfaces and flips to it, **unless the buffer
-  is the firmware's surface exactly** (the plane at the corner, 1920x1080, pitch 7,680, offset 0): then it is
+  is laid out as the mode reads it** (the plane at the corner, pitch the mode's width, offset 0): then it is
   shown in place (§16.14). A plane smaller than the screen is refused.
 - **Frames complete on a thread.** `Kms::vblank` takes the thread's `Sleepable`: sending a
   flip-complete event locks the kqueues watching the file, which an interrupt filter may not. A
@@ -782,7 +782,7 @@ Mesa's `radeonsi` on a render node, and runs Sway with hardware rendering. The N
   3, 18, 1: 1080p60/50, 720p60/50, 480p, 576p, 640x480) that the EDID lists, the native one preferred when the
   card can set it, else 1080p60; no usable EDID gives the whole table. The matching includes the pixel clock
   (1080p25 has the totals of 1080p50). `dev.drmn.<unit>.sink` shows the result. The plane takes a size equal to one of the
-  modes' at the corner and copies exactly that size into the surface, whose pitch stays 1920 pixels; a mode-set
+  modes' at the corner and copies exactly that size into the surface, at the mode's width; a mode-set
   commit calls `Display::set_mode` and turning the controller off sets the firmware's mode again.
 - **Hot-plug** (`drivers/gpu/amd/drmn/src/amd/rdna2/hotplug.rs`, `drivers/gpu/amd/amdgpu/src/rdna2/hpd.rs`; 08 section 4.3). A kernel thread
   (`amd-hpd`) reads the line's sense (`HPD0_DC_HPD_INT_STATUS` `0x14f50` bit 1; `0x12` with the Dell connected)
@@ -866,6 +866,15 @@ Mesa's `radeonsi` on a render node, and runs Sway with hardware rendering. The N
   needed for graphics to run at the firmware's clocks (600 MHz idle, 2200 MHz loaded); GFXOFF is never allowed.
 
 ### 16.5 The display firmware, HDMI and mode setting
+
+**The firmware's mode is read, not assumed** (2026-12-21). After its boot menu (F12) the X870E's firmware keeps the
+monitor at 1080p60 and scales a 1024x768 picture up to it: the generator's timing is that of a native 1080p boot, and
+of the captured display registers only the viewport and the pitch differ (`DSCL_MODE` is 1; the ratio registers read
+1.0). A mode set therefore writes the viewport, makes the pitch the mode's width and, if the pipe was scaling, turns
+the scaler's own ratios off and bypasses it (`amdgpu::rdna2::modeset::scaled`). The card's two surfaces hold its
+biggest mode. "The firmware's mode" (turning the controller off, `mode` 0) puts back what was found, the scaler too.
+Seen on the X870E after F12: the installer at 1080p, scanned out in place. A commit flips to the new picture before
+it sets the mode, so for a moment the new picture is read at the old width: a brief garbled frame, not yet hidden.
 
 - **Display microcontroller** (`drivers/gpu/amd/amdgpu/src/rdna2/dmcub.rs`, `drivers/gpu/amd/drmn/src/amd/rdna2/dmcub.rs`; 08 section 3.2): the
   platform's firmware is asked to stop, the unit is held in reset, the security processor loads the driver's image

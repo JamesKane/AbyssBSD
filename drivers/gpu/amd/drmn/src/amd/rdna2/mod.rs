@@ -95,12 +95,11 @@ pub(crate) struct Amd {
     psp: SpinLock<Option<crate::amd::rdna2::psp::Brought>>,
     /// Whether the audio side of HDMI is prepared (stage R3.4).
     hdmi_prepared: core::sync::atomic::AtomicBool,
-    /// The pixel clock now running, in kHz (the firmware's, until a mode
-    /// change that moves it).
+    /// The pixel clock now running, in kHz: the firmware's once known, then
+    /// what a mode change set; 0 while not known.
     clock_khz: core::sync::atomic::AtomicU32,
-    /// The firmware's own values of the registers a mode change writes,
-    /// taken before the first change, to put back.
-    baseline: SpinLock<Option<amdgpu::rdna2::modeset::Baseline>>,
+    /// The firmware's mode, read before the first change, to put back.
+    firmware: SpinLock<Option<FirmwareMode>>,
     /// Whether the display firmware was loaded (stage R3.3).
     dmcub_up: core::sync::atomic::AtomicBool,
     /// The encoder's front end and back end registers as the firmware had
@@ -127,7 +126,7 @@ pub(crate) struct Amd {
     pub(crate) sink: SpinLock<Option<edid::Edid>>,
     /// A monitor is connected (the hot-plug line, debounced).
     pub(crate) connected: core::sync::atomic::AtomicBool,
-    /// The code of the mode now running (16 = the firmware's 1080p60).
+    /// The code of the mode now running; 0 for the firmware's.
     pub(crate) current_vic: core::sync::atomic::AtomicU8,
     /// The display hub's translation context is set up (scan-out from system
     /// memory).
@@ -174,6 +173,23 @@ pub(crate) fn identify(gpu: &Aperture) -> Option<Identity> {
     })
 }
 
+/// The mode the firmware left running, as read before the first mode change.
+/// On the X870E the timing is 1080p60 either way; after the boot menu the
+/// picture is 1024 by 768, scaled up to it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FirmwareMode {
+    /// Its registers, to put back.
+    baseline: amdgpu::rdna2::modeset::Baseline,
+    /// Its timing and pixel clock, if it is a known mode's: the card's table,
+    /// the common fallback modes, the monitor's own.
+    mode: Option<kms_check::Mode>,
+    /// Its CTA code, if it is one of the card's table; else 0.
+    vic: u8,
+    /// Its picture is scaled to the timing's size, so it is not that mode as
+    /// a client means it.
+    scaled: bool,
+}
+
 impl Amd {
     pub(crate) fn new(name: String, gpu: Weak<Aperture>, me: Weak<Amd>) -> Self {
         Self {
@@ -189,10 +205,8 @@ impl Amd {
             dummy: SpinLock::new(None),
             psp: SpinLock::new(None),
             hdmi_prepared: core::sync::atomic::AtomicBool::new(false),
-            clock_khz: core::sync::atomic::AtomicU32::new(
-                amdgpu::rdna2::modeset::FIRMWARE_CLOCK_KHZ,
-            ),
-            baseline: SpinLock::new(None),
+            clock_khz: core::sync::atomic::AtomicU32::new(0),
+            firmware: SpinLock::new(None),
             dmcub_up: core::sync::atomic::AtomicBool::new(false),
             link_saved: SpinLock::new(None),
             me,
@@ -201,7 +215,7 @@ impl Amd {
             sdma: SpinLock::new(None),
             sink: SpinLock::new(None),
             connected: core::sync::atomic::AtomicBool::new(true),
-            current_vic: core::sync::atomic::AtomicU8::new(16),
+            current_vic: core::sync::atomic::AtomicU8::new(0),
             relink: core::sync::atomic::AtomicBool::new(false),
             display_vm: core::sync::atomic::AtomicBool::new(false),
             scanout_frames: core::sync::atomic::AtomicU64::new(0),
@@ -812,7 +826,7 @@ impl Amd {
     }
 
     /// Changes the mode to CTA video identification code `vic` on the running
-    /// pipe (stage R3.4, 08 section 3.7). The firmware's own mode (code 16)
+    /// pipe (stage R3.4, 08 section 3.7). The firmware's own mode (code 0)
     /// puts every register back to the firmware's values; a mode at the
     /// running pixel clock and size changes the few registers that differ;
     /// any other needs the display firmware loaded (`dmcub`) to set the pixel
@@ -910,7 +924,7 @@ impl Amd {
         use abi::errno::Errno;
         use core::sync::atomic::Ordering;
         let vic = match mode {
-            None => 16,
+            None => 0,
             Some(m) => crate::amd::rdna2::sink::settable()
                 .into_iter()
                 .find(|(_, w)| {
@@ -926,10 +940,18 @@ impl Amd {
         let mut result = Ok(());
         // The display firmware is needed for any clock other than the one
         // running; the platform's own copy of the video BIOS is read then.
-        let wanted = crate::amd::rdna2::sink::settable()
-            .into_iter()
-            .find(|(v, _)| *v == vic)
-            .map_or(0, |(_, m)| m.clock_khz);
+        let firmware = self.gpu().map(|gpu| self.firmware_mode(&Bar5(&gpu)));
+        let wanted = if vic == 0 {
+            firmware
+                .ok()
+                .and_then(|f| f.mode)
+                .map_or(0, |m| m.clock_khz)
+        } else {
+            crate::amd::rdna2::sink::settable()
+                .into_iter()
+                .find(|(v, _)| *v == vic)
+                .map_or(0, |(_, m)| m.clock_khz)
+        };
         if wanted != self.clock_khz.load(Ordering::Acquire)
             && !self.dmcub_up.load(Ordering::Acquire)
         {
@@ -945,6 +967,62 @@ impl Amd {
         result
     }
 
+    /// The firmware's mode, read the first time (before any change): its
+    /// registers, and which known mode it is. The running clock starts as
+    /// that mode's.
+    fn firmware_mode(&self, w: &Bar5<'_>) -> FirmwareMode {
+        use core::sync::atomic::Ordering;
+        // Mode changes are one at a time, so nothing changes the registers
+        // between this read and the store below.
+        if let Some(f) = *self.firmware.lock() {
+            return f;
+        }
+        let table = crate::amd::rdna2::sink::settable();
+        let mut known: Vec<kms_check::Mode> = table.iter().map(|(_, m)| *m).collect();
+        known.extend(edid::fallback_modes());
+        if let Some(e) = self.sink.lock().as_ref() {
+            known.extend(e.modes.iter().copied());
+        }
+        let mode = amdgpu::rdna2::modeset::running_mode(w, &known);
+        let vic = mode
+            .and_then(|m| {
+                table.iter().find(|(_, t)| {
+                    (t.hdisplay, t.vdisplay, t.htotal, t.vtotal, t.clock_khz)
+                        == (m.hdisplay, m.vdisplay, m.htotal, m.vtotal, m.clock_khz)
+                })
+            })
+            .map_or(0, |(v, _)| *v);
+        let f = FirmwareMode {
+            baseline: amdgpu::rdna2::modeset::snapshot(w),
+            mode,
+            vic,
+            scaled: amdgpu::rdna2::modeset::scaled(w),
+        };
+        match mode {
+            Some(m) => {
+                let _ = self.clock_khz.compare_exchange(
+                    0,
+                    m.clock_khz,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+                self.log(format_args!(
+                    "mode: the firmware's is {}x{} total {}x{} at {} kHz (code {vic}){}",
+                    m.hdisplay,
+                    m.vdisplay,
+                    m.htotal,
+                    m.vtotal,
+                    m.clock_khz,
+                    if f.scaled { ", its picture scaled" } else { "" }
+                ));
+            }
+            None => self.log(format_args!(
+                "mode: the firmware's timing is no known mode's; its clock is not known"
+            )),
+        }
+        *self.firmware.lock().get_or_insert(f)
+    }
+
     fn set_mode_by_code(&self, vic: i32, measure: bool) -> Result<(), abi::errno::Errno> {
         use abi::errno::Errno;
         // The link is not trusted healthy again until it reads so.
@@ -956,8 +1034,17 @@ impl Amd {
         let gpu = self.gpu()?;
         let w = Bar5(&gpu);
         let pause = |us: u32| bus::manager().delay_us(u64::from(us));
-        let code = u8::try_from(vic).unwrap_or(0);
-        let Some(mut mode) = edid::mode_for_vic(code) else {
+        let code = u8::try_from(vic).map_err(|_| Errno::EINVAL)?;
+        let firmware = self.firmware_mode(&w);
+        // Code 0, or the firmware's own code (unless it scales its picture to
+        // it): its registers put back.
+        let firmware_mode = code == 0 || (code == firmware.vic && !firmware.scaled);
+        let found = if firmware_mode {
+            firmware.mode.or_else(|| edid::mode_for_vic(code))
+        } else {
+            edid::mode_for_vic(code)
+        };
+        let Some(mut mode) = found else {
             self.log(format_args!("mode: no timing for code {vic}"));
             return Err(Errno::EINVAL);
         };
@@ -969,18 +1056,17 @@ impl Amd {
             self.log(format_args!("mode: the pipe is not as expected: {e:?}"));
             return Err(Errno::EINVAL);
         }
-        // The firmware's own register values, before the first change.
-        let baseline = *self
-            .baseline
-            .lock()
-            .get_or_insert_with(|| modeset::snapshot(&w));
+        let baseline = firmware.baseline;
         let clock = self.clock_khz.load(Ordering::Acquire);
-        let firmware_mode = code == 16;
-        let target_clock = if firmware_mode {
-            modeset::FIRMWARE_CLOCK_KHZ
-        } else {
-            mode.clock_khz
-        };
+        // The firmware's clock, if it is known; 0 (not known) is only right
+        // while it still runs.
+        let target_clock = mode.clock_khz;
+        if firmware_mode && firmware.mode.is_none() && clock != 0 {
+            self.log(format_args!(
+                "mode: the firmware's clock is not known, so its mode cannot be put back"
+            ));
+            return Err(Errno::ENOTSUP);
+        }
         let plan = if firmware_mode {
             Ok(modeset::plan_restore(&w, &baseline))
         } else {
@@ -999,6 +1085,10 @@ impl Amd {
             }
         };
         let clock_change = target_clock != clock || self.relink.swap(false, Ordering::AcqRel);
+        if clock_change && target_clock == 0 {
+            self.log(format_args!("mode: no clock to set"));
+            return Err(Errno::ENOTSUP);
+        }
         self.log(format_args!(
             "mode: code {vic}: {}x{} total {}x{} at {} kHz (running {} kHz); the writes:",
             mode.hdisplay, mode.vdisplay, mode.htotal, mode.vtotal, target_clock, clock
@@ -1110,8 +1200,21 @@ impl Amd {
             // generator, as the firmware had it.
             self.link_reconnect_now(&w, "before the transmitter is on");
         }
-        let avi_code = if apply { code } else { 16 };
-        let avi_wide = if apply { wide } else { true };
+        // The code sent is the mode's, the firmware's (0 when it has none) for
+        // its own; when the clock did not change, the mode left running.
+        let as_sent = |c: u8| if c == 0 { firmware.vic } else { c };
+        let avi_code = as_sent(if apply {
+            code
+        } else {
+            self.current_vic.load(Ordering::Acquire)
+        });
+        let avi_wide = if apply {
+            wide
+        } else {
+            edid::mode_for_vic(avi_code)
+                .or(firmware.mode)
+                .is_none_or(|m| u32::from(m.hdisplay) * 9 == u32::from(m.vdisplay) * 16)
+        };
         let clear = hdmi::write_packet(&w, 0, &hdmi::avi_for(avi_code, avi_wide), &pause);
         if clock_change {
             hdmi::packet_controls(&w);
@@ -1150,7 +1253,8 @@ impl Amd {
         if !apply {
             return Err(Errno::EIO);
         }
-        self.current_vic.store(code, Ordering::Release);
+        self.current_vic
+            .store(if firmware_mode { 0 } else { code }, Ordering::Release);
         Ok(())
     }
 

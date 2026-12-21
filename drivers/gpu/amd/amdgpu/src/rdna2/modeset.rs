@@ -1,4 +1,7 @@
-// SPDX-License-Identifier: BSD-2-Clause
+// SPDX-License-Identifier: MIT
+// Copyright 2016 Advanced Micro Devices, Inc.
+// Copyright (C) 2022  Advanced Micro Devices, Inc.
+// Copyright (c) 2026 The AbyssBSD Project
 //! Changing the mode on the pipe the firmware left running (08 section 3.7):
 //! one output (HDMI on DIG0), one full-screen linear plane, the pixel clock
 //! unchanged for now.
@@ -10,6 +13,7 @@
 
 use kms_check::Mode;
 
+use crate::rdna2::flip::SURFACE_PITCH;
 use crate::rdna2::timing::{self, Timing};
 use crate::regs::Window;
 
@@ -53,8 +57,22 @@ pub const DSCL_V_BLANK: usize = 0x10740;
 pub const DPG_DIMENSIONS: usize = 0x13458;
 /// The display hub's reference clock, in kHz (24 MHz).
 pub const REFERENCE_KHZ: u64 = 24_000;
+/// `DSCL0_SCL_MODE`: what the scaler does, in bits 2:0; 0 is the bypass of
+/// an unscaled picture.
+pub const SCL_MODE: usize = 0x106ec;
+const SCL_MODE_FIELD: u32 = 7;
+/// `DSCL0_DSCL_CONTROL`: the scaler's treatment of the picture's edge.
+pub const DSCL_CONTROL: usize = 0x106f4;
+/// `DSCL0_DSCL_AUTOCAL`: the scaler works its own ratios out from the
+/// viewport and the output size (bits 1:0).
+pub const DSCL_AUTOCAL: usize = 0x10730;
 
-/// The pixel clock the firmware's mode runs at, in kHz (08 section 9.0).
+/// Room for every register a plan may write.
+const MAX_WRITES: usize = 28;
+
+/// The pixel clock of the board's firmware's usual mode, 1080p60, in kHz
+/// (08 section 9.0). The mode the firmware left can be another (a boot menu
+/// leaves 1024 by 768): [`running_mode`] says which.
 pub const FIRMWARE_CLOCK_KHZ: u32 = 148_500;
 /// Segment 0 fed by pipe 0, the others unused (the firmware's value).
 const ODM_RUNNING: u32 = 0xfff0_0000;
@@ -116,7 +134,7 @@ pub fn preflight<W: Window + ?Sized>(w: &W) -> Result<(), Error> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     /// (name, byte, old value, new value).
-    pub writes: [Option<(&'static str, usize, u32, u32)>; 24],
+    pub writes: [Option<(&'static str, usize, u32, u32)>; MAX_WRITES],
 }
 
 impl Plan {
@@ -124,6 +142,30 @@ impl Plan {
     pub fn changes(&self) -> impl Iterator<Item = &(&'static str, usize, u32, u32)> {
         self.writes.iter().flatten().filter(|c| c.2 != c.3)
     }
+}
+
+/// Whether the pipe scales: the picture it reads (the viewport) is not the
+/// size the generator shows. A firmware may keep the monitor at 1080p and
+/// scale its 1024 by 768 boot menu up to it, rather than change the timing.
+pub fn scaled<W: Window + ?Sized>(w: &W) -> bool {
+    let (h, v, _, _) = Timing::read(w).size();
+    w.read32(VIEWPORT_DIMENSION) & 0x3fff_3fff != h | (v << 16)
+}
+
+/// The scaler taken out of the way, for a picture of the mode's own size:
+/// its own ratios off, the plain edge, the bypass (the order of AMD's
+/// `dpp1_dscl_set_scaler_manual_scale`). Nothing if the pipe does not scale.
+fn unscaled<W: Window + ?Sized>(w: &W) -> [Option<(&'static str, usize, u32, u32)>; 3] {
+    if !scaled(w) {
+        return [None; 3];
+    }
+    let mode = w.read32(SCL_MODE);
+    [
+        ("DSCL_AUTOCAL", DSCL_AUTOCAL, w.read32(DSCL_AUTOCAL), 0),
+        ("DSCL_CONTROL", DSCL_CONTROL, w.read32(DSCL_CONTROL), 0),
+        ("DSCL_SCL_MODE", SCL_MODE, mode, mode & !SCL_MODE_FIELD),
+    ]
+    .map(|c| (c.2 != c.3).then_some(c))
 }
 
 /// The plan for `mode` against the running registers: the timing registers
@@ -146,7 +188,7 @@ pub fn plan<W: Window + ?Sized>(w: &W, mode: &Mode, clock_khz: u32) -> Result<Pl
     if (oh, ov) != (nh, nv) {
         return Err(Error::SizeChange);
     }
-    let mut writes = [None; 24];
+    let mut writes = [None; MAX_WRITES];
     let mut n = 0;
     for (i, (name, at)) in timing::REGISTERS.iter().enumerate() {
         if new.0[i] != old.0[i] {
@@ -178,8 +220,49 @@ pub fn plan<W: Window + ?Sized>(w: &W, mode: &Mode, clock_khz: u32) -> Result<Pl
             dst,
             (dst & !0x1f_ffff) | scaled,
         ));
+        n += 1;
+    }
+    // A picture the firmware scaled to this size is now the size itself.
+    let view = w.read32(VIEWPORT_DIMENSION);
+    let pitch = w.read32(SURFACE_PITCH);
+    let source = [
+        (
+            "HUBP_PRI_VIEWPORT_DIMENSION",
+            VIEWPORT_DIMENSION,
+            view,
+            nh | (nv << 16),
+        ),
+        (
+            "HUBPREQ_DCSURF_SURFACE_PITCH",
+            SURFACE_PITCH,
+            pitch,
+            (pitch & !0x3fff) | (nh.saturating_sub(1) & 0x3fff),
+        ),
+    ]
+    .map(|c| (c.2 != c.3).then_some(c));
+    for c in source.into_iter().chain(unscaled(w)).flatten() {
+        writes[n] = Some(c);
+        n += 1;
     }
     Ok(Plan { writes })
+}
+
+/// The mode running, with its pixel clock (the registers do not hold the
+/// clock): the first of `known` whose timing registers are exactly the ones
+/// running, else the first with the same active size and totals (a firmware
+/// may set the sync polarity its own way). `None` when none is.
+pub fn running_mode<W: Window + ?Sized>(w: &W, known: &[Mode]) -> Option<Mode> {
+    let running = Timing::read(w);
+    let timing = |m: &Mode| Timing::from_mode(m).ok();
+    known
+        .iter()
+        .find(|m| timing(m) == Some(running))
+        .or_else(|| {
+            known
+                .iter()
+                .find(|m| timing(m).is_some_and(|t| t.size() == running.size()))
+        })
+        .copied()
 }
 
 /// The plan for a mode at another pixel clock and size (08 section 3.7.2 and
@@ -204,7 +287,7 @@ pub fn plan_retimed<W: Window + ?Sized>(w: &W, mode: &Mode) -> Result<Plan, Erro
     let new = Timing::from_mode(mode).map_err(Error::Timing)?;
     let old = Timing::read(w);
     let (hactive, vactive, htotal, _) = new.size();
-    let mut writes = [None; 24];
+    let mut writes = [None; MAX_WRITES];
     let mut n = 0;
     let mut put = |name: &'static str, at: usize, old: u32, new: u32| {
         if old != new && n < writes.len() {
@@ -312,12 +395,28 @@ pub fn plan_retimed<W: Window + ?Sized>(w: &W, mode: &Mode) -> Result<Plan, Erro
         reg(DPG_DIMENSIONS),
         vactive | (hactive << 16),
     );
+    // The surface's lines are the picture's width: a surface drawn for the
+    // mode, whatever the firmware's pitch was.
+    put(
+        "HUBPREQ_DCSURF_SURFACE_PITCH",
+        SURFACE_PITCH,
+        reg(SURFACE_PITCH),
+        field(
+            reg(SURFACE_PITCH),
+            0x3fff,
+            0,
+            u64::from(hactive.saturating_sub(1)),
+        ),
+    );
+    for (name, at, old, new) in unscaled(w).into_iter().flatten() {
+        put(name, at, old, new);
+    }
     Ok(Plan { writes })
 }
 
 /// The registers a plan may write, with their names: what [`snapshot`] keeps
 /// so the firmware's own values can be put back exactly.
-pub const BASELINE: [(&str, usize); 22] = [
+pub const BASELINE: [(&str, usize); 26] = [
     ("OTG_H_TOTAL", timing::H_TOTAL),
     ("OTG_H_BLANK_START_END", timing::H_BLANK_START_END),
     ("OTG_H_SYNC_A", timing::H_SYNC_A),
@@ -338,13 +437,17 @@ pub const BASELINE: [(&str, usize); 22] = [
     ("DSCL_OTG_H_BLANK", DSCL_H_BLANK),
     ("DSCL_OTG_V_BLANK", DSCL_V_BLANK),
     ("DPG_DIMENSIONS", DPG_DIMENSIONS),
+    ("HUBPREQ_DCSURF_SURFACE_PITCH", SURFACE_PITCH),
+    ("DSCL_AUTOCAL", DSCL_AUTOCAL),
+    ("DSCL_CONTROL", DSCL_CONTROL),
+    ("DSCL_SCL_MODE", SCL_MODE),
     ("PIXEL_RATE_CNTL", 0x500),
     ("PHYPLLA_PIXCLK_RESYNC_CNTL", 0x400),
 ];
 
 /// The values of [`BASELINE`], as the firmware left them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Baseline(pub [u32; 22]);
+pub struct Baseline(pub [u32; 26]);
 
 /// Reads the registers a plan may write.
 pub fn snapshot<W: Window + ?Sized>(w: &W) -> Baseline {
@@ -356,9 +459,9 @@ pub fn snapshot<W: Window + ?Sized>(w: &W) -> Baseline {
 /// control) are only read: a plan never writes them.
 #[must_use]
 pub fn plan_restore<W: Window + ?Sized>(w: &W, baseline: &Baseline) -> Plan {
-    let mut writes = [None; 24];
+    let mut writes = [None; MAX_WRITES];
     let mut n = 0;
-    for (i, (name, at)) in BASELINE.iter().take(20).enumerate() {
+    for (i, (name, at)) in BASELINE.iter().take(BASELINE.len() - 2).enumerate() {
         let now = w.read32(*at);
         if now != baseline.0[i] {
             writes[n] = Some((*name, *at, now, baseline.0[i]));
@@ -534,6 +637,7 @@ mod tests {
                 (DSCL_H_BLANK, 0x00c0_0840),
                 (DSCL_V_BLANK, 0x0029_0461),
                 (DPG_DIMENSIONS, 0x0780_0438),
+                (SURFACE_PITCH, 0x77f),
             ] {
                 p.regs.borrow_mut().insert(at, v);
             }
@@ -657,6 +761,72 @@ mod tests {
         // Timing as the specification's table.
         assert_eq!(get(timing::H_TOTAL), Some(0x671));
         assert_eq!(get(timing::H_BLANK_START_END), Some(0x0104_0604));
+    }
+
+    /// A mode's surface has its width as pitch: the firmware's 1024 by 768
+    /// surface is too narrow for 1080p, and 720p's lines are 1280 pixels.
+    #[test]
+    fn a_retimed_plan_sets_the_surface_pitch_to_the_modes_width() {
+        let p = Pipe::new();
+        let get = |pl: &Plan| {
+            pl.writes
+                .iter()
+                .flatten()
+                .find(|c| c.1 == SURFACE_PITCH)
+                .map(|c| c.3)
+        };
+        assert_eq!(get(&plan_retimed(&p, &cta(4)).unwrap()), Some(1279));
+        p.regs.borrow_mut().insert(SURFACE_PITCH, 0x3ff);
+        assert_eq!(get(&plan_retimed(&p, &cta(16)).unwrap()), Some(1919));
+    }
+
+    /// The running mode is the known mode whose timing it is, 1080p60 here
+    /// (1080p50 has other totals); a timing no known mode has gives none.
+    #[test]
+    fn the_running_mode_is_the_known_one_whose_timing_runs() {
+        let p = Pipe::new();
+        let clock = |known: &[Mode]| running_mode(&p, known).map(|m| m.clock_khz);
+        let known = [cta(4), cta(31), cta(16)];
+        assert_eq!(clock(&known), Some(148_500));
+        assert_eq!(clock(&known[..2]), None);
+        apply(&p, &plan_retimed(&p, &cta(4)).unwrap());
+        assert_eq!(clock(&known), Some(74_250));
+        // The same totals with the other sync polarity.
+        let mut flipped = cta(4);
+        flipped.flags = 0;
+        assert_eq!(clock(&[flipped]), Some(74_250));
+    }
+
+    /// The X870E after its boot menu: 1080p on the wire, a 1024 by 768
+    /// picture scaled up to it (read there on 2026-12-21; only the viewport
+    /// and the pitch differ from its native 1080p). Setting 1080p, or any
+    /// other mode, takes the scaler out; the firmware's state comes back.
+    #[test]
+    fn a_picture_the_firmware_scaled_is_unscaled_by_a_mode_set() {
+        for vic in [16, 31, 4] {
+            let p = Pipe::new();
+            assert!(!scaled(&p));
+            for (at, v) in [
+                (VIEWPORT_DIMENSION, 0x0300_0400),
+                (SURFACE_PITCH, 0x3ff),
+                (SCL_MODE, 1),
+                (DSCL_AUTOCAL, 1),
+            ] {
+                p.regs.borrow_mut().insert(at, v);
+            }
+            assert!(scaled(&p));
+            let base = snapshot(&p);
+            let mode = cta(vic);
+            let pl = plan(&p, &mode, FIRMWARE_CLOCK_KHZ)
+                .or_else(|_| plan_retimed(&p, &mode))
+                .unwrap();
+            apply(&p, &pl);
+            assert!(!scaled(&p), "VIC {vic}");
+            assert_eq!(p.get(SURFACE_PITCH), u32::from(mode.hdisplay) - 1);
+            assert_eq!((p.get(SCL_MODE), p.get(DSCL_AUTOCAL)), (0, 0));
+            apply(&p, &plan_restore(&p, &base));
+            assert_eq!(snapshot(&p), base, "VIC {vic}");
+        }
     }
 
     #[test]

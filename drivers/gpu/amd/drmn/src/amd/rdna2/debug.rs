@@ -872,11 +872,17 @@ impl Amd {
             ("HUBP0_DCHUBP_CNTL", 0xeacc),
             ("HUBP0_DCSURF_PRI_VIEWPORT_START", 0xeaa4),
             ("HUBP0_DCSURF_PRI_VIEWPORT_DIMENSION", 0xeaa8),
-            ("DSCL0_SCL_MODE", 0x10700),
-            ("DSCL0_SCL_HORZ_FILTER_SCALE_RATIO", 0x10704),
-            ("DSCL0 0x10708", 0x10708),
-            ("DSCL0 0x1070c", 0x1070c),
-            ("DSCL0 0x10710", 0x10710),
+            ("HUBPREQ0_DCSURF_SURFACE_PITCH", 0xeb1c),
+            ("DSCL0_SCL_MODE", 0x106ec),
+            ("DSCL0_SCL_TAP_CONTROL", 0x106f0),
+            ("DSCL0_DSCL_CONTROL", 0x106f4),
+            ("DSCL0_SCL_HORZ_FILTER_SCALE_RATIO", 0x10700),
+            ("DSCL0_SCL_HORZ_FILTER_INIT", 0x10704),
+            ("DSCL0_SCL_VERT_FILTER_SCALE_RATIO", 0x10710),
+            ("DSCL0_SCL_VERT_FILTER_INIT", 0x10714),
+            ("DSCL0_DSCL_AUTOCAL", 0x10730),
+            ("DSCL0_LB_DATA_FORMAT", 0x10750),
+            ("DSCL0_LB_MEMORY_CTRL", 0x10754),
             ("DSCL0_OTG_H_BLANK", 0x1073c),
             ("DSCL0_OTG_V_BLANK", 0x10740),
             ("DSCL0_RECOUT_START", 0x10744),
@@ -898,8 +904,6 @@ impl Amd {
             ("OTG0_PIXEL_RATE_CNTL", 0x00500),
             ("DIG0_DIG_BE_CNTL", 0x155c0),
             ("BIOS_SCRATCH_6", 0x148),
-            ("DSCL0_SCL_MODE (0x106ec)", 0x106ec),
-            ("DSCL0_SCL_TAP_CONTROL (0x106f0)", 0x106f0),
         ] {
             self.log(format_args!(
                 "MODE: {name} @{at:#07x} = {:#010x}",
@@ -1123,7 +1127,7 @@ pub(super) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         t,
         node,
         "mode",
-        "Write a CTA video identification code (16 = 1080p60, 31 = 1080p50) to change the mode at the firmware's pixel clock; the picture goes while the generator restarts",
+        "Write a CTA video identification code (16 = 1080p60, 31 = 1080p50), or 0 for the firmware's mode, to change the mode; the picture goes while the generator restarts",
         move |vic| {
             let _pass = r.gate.enter().ok_or(abi::errno::Errno::ENXIO)?;
             r.set_mode(vic)
