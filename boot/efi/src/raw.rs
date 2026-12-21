@@ -116,7 +116,7 @@ pub struct SystemTable {
     pub firmware_vendor: *const u16,
     pub firmware_revision: u32,
     pub console_in_handle: Handle,
-    pub con_in: *mut c_void,
+    pub con_in: *mut SimpleTextInput,
     pub console_out_handle: Handle,
     pub con_out: *mut SimpleTextOutput,
     pub standard_error_handle: Handle,
@@ -143,6 +143,25 @@ impl TableHeader {
 impl SystemTable {
     /// `"IBI SYST"` in little-endian.
     pub const SIGNATURE: u64 = 0x5453_5953_2049_4249;
+}
+
+/// `EFI_INPUT_KEY`: a key's scan code (0 for a character) and its character.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub struct InputKey {
+    pub scan_code: u16,
+    pub unicode_char: u16,
+}
+
+/// `EFI_SIMPLE_TEXT_INPUT_PROTOCOL` (EFI 1.10).
+#[repr(C)]
+#[derive(Debug)]
+#[allow(missing_docs)]
+pub struct SimpleTextInput {
+    pub reset: Slot,
+    pub read_key_stroke: unsafe extern "efiapi" fn(*mut SimpleTextInput, *mut InputKey) -> Status,
+    pub wait_for_key: *mut c_void,
 }
 
 /// `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL`.

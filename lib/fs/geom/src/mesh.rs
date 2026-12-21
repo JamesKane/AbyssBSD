@@ -84,11 +84,17 @@ pub enum Kind {
     Dev,
     /// VFS: a mounted file system; its consumer's counts are the mount's.
     Vfs,
+    /// ELI: an encrypted provider; its consumer holds its parent with fixed counts
+    /// (`g_eli_create`'s `r1w1e1`, or `r1w0e1` read-only), whatever is open above.
+    Eli,
 }
 
 impl Kind {
     fn dumpconf(self) -> bool {
-        matches!(self, Self::Disk | Self::Md | Self::Part | Self::Label)
+        matches!(
+            self,
+            Self::Disk | Self::Md | Self::Part | Self::Label | Self::Eli
+        )
     }
 }
 
@@ -334,7 +340,7 @@ impl Mesh {
                 cp.own
                     .plus(Access::new(a.r, a.w, a.e.saturating_add(extra)))
             }
-            Kind::Disk | Kind::Md | Kind::Dev | Kind::Vfs => cp.own,
+            Kind::Disk | Kind::Md | Kind::Dev | Kind::Vfs | Kind::Eli => cp.own,
         }
     }
 

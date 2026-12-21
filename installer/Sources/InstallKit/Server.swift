@@ -25,17 +25,17 @@ public let failureOutputBytes = 4096
 
 /// Runs `steps` in order, reporting each as it starts, and stops at the first
 /// that fails. The final event is `done` or `failed`. A step's secret input
-/// (the password hash) is taken out of anything it printed before that is
-/// reported: it must never be shown (§5.5).
+/// (the password hash, or the disk's passphrase) is taken out of anything it printed before that
+/// is reported, with or without its line's end: it must never be shown (§5.5).
 public func execute(_ steps: [Step], device: String, with runner: some StepRunner,
                     report: (Event) -> Void) -> Event {
     for (i, step) in steps.enumerated() {
         report(.step(index: i, count: steps.count, purpose: step.purpose))
         if case .failed(let output) = runner.run(step) {
             var text = output
-            if case .run(_, let input?) = step.action, let secret = String(validating: input.bytes, as: UTF8.self),
-               !secret.isEmpty {
-                text = text.replacing(secret, with: "<secret>")
+            if case .run(_, let input?) = step.action, let secret = String(validating: input.bytes, as: UTF8.self) {
+                let line = secret.hasSuffix("\n") ? String(secret.dropLast()) : secret
+                if !line.isEmpty { text = text.replacing(line, with: "<secret>") }
             }
             let end = String(decoding: Array(text.utf8).suffix(failureOutputBytes), as: UTF8.self)
             return .failed(index: i, purpose: step.purpose, output: end)

@@ -130,6 +130,22 @@ impl SystemTable {
         Firmware { vendor, revision }
     }
 
+    /// The key the console input device has waiting, if one: its scan code (0 for a
+    /// character) and its character; `None` if none is waiting or there is no input device.
+    pub fn read_key(&self) -> Option<raw::InputKey> {
+        // SAFETY: the system table is mapped and initialised (`from_raw`); the field is read by
+        // value through the pointer.
+        let input = unsafe { (&raw const (*self.raw.as_ptr()).con_in).read() };
+        if input.is_null() {
+            return None;
+        }
+        let mut key = raw::InputKey::default();
+        // SAFETY: `input` is the firmware's console input protocol, valid until
+        // ExitBootServices (the loader's lifetime here); `key` is written on success only.
+        let status = unsafe { ((*input).read_key_stroke)(input, &raw mut key) };
+        (status == Status::SUCCESS).then_some(key)
+    }
+
     /// The console output device.
     pub fn console(&self) -> Console<'_> {
         Console {

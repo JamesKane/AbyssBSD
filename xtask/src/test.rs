@@ -221,9 +221,11 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         // The USB stick (docs/BUILD-AND-TEST.md), which only QEMU can boot,
         // and kernels booted once, whose machine resets.
         type Case = fn(Arch, bool) -> Result<std::result::Result<(), String>>;
-        let cases: [(&'static str, Case); 5] = [
+        let cases: [(&'static str, Case); 7] = [
             ("stick", crate::stick::boot_case),
             ("installer", crate::installer_case::boot_case),
+            ("installer-zfs", crate::installer_case::zfs_case),
+            ("installer-encrypted", crate::installer_case::encrypted_case),
             ("nextboot", crate::nextboot::boot_case),
             ("zfsroot", crate::zfsroot::boot_case),
             ("deploy", crate::deploy_case::boot_case),
@@ -295,6 +297,8 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
             "net",
             "stick",
             "installer",
+            "installer-zfs",
+            "installer-encrypted",
             "nextboot",
             "zfsroot",
             "deploy",
@@ -302,7 +306,14 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
             names.push(format!("{arch}-{kind}"));
             if !matches!(
                 kind,
-                "console" | "stick" | "installer" | "nextboot" | "zfsroot" | "deploy"
+                "console"
+                    | "stick"
+                    | "installer"
+                    | "installer-zfs"
+                    | "installer-encrypted"
+                    | "nextboot"
+                    | "zfsroot"
+                    | "deploy"
             ) && Vmm::Bhyve.available(arch)
             {
                 names.push(format!("{arch}-bhyve-{kind}"));
@@ -321,6 +332,8 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
             "-multiuser",
             "-stick",
             "-installer",
+            "-installer-zfs",
+            "-installer-encrypted",
             "-nextboot",
             "-zfsroot",
             "-deploy",

@@ -261,7 +261,11 @@ pub(crate) fn init() {
     // SAFETY: boot runs in the first kernel thread, which may sleep.
     let s = unsafe { Sleepable::assume() };
     crate::syscall::preload_modules(&s);
+    // GELI providers the loader unlocked, attached before the root they may hold is looked for.
+    crate::geom_eli::take_boot_keys(crate::boot::take_geli_keys());
+    crate::geom_eli::taste_at_boot(&s);
     let (root, root_disk) = mount_root(&s);
+    crate::geom_eli::forget_boot_keys();
     if let Some(line) = crate::console::dual_report() {
         kprintln!("{line}");
     }

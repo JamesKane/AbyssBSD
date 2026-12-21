@@ -26,7 +26,14 @@ public struct ErasedPartition: Sendable, Equatable, Codable {
     public init(_ p: Partition) { self.init(index: p.index, type: p.type, label: p.label) }
 }
 
-public enum Layout: String, Sendable, Equatable, Codable { case ufs }
+public enum Layout: String, Sendable, Equatable, Codable, CaseIterable {
+    case ufs, zfs
+    /// The ZFS layout on GELI, unlocked at boot with the owner's password (§3.4).
+    case encryptedZfs = "encrypted-zfs"
+
+    /// Whether the system is a ZFS pool.
+    public var isZFS: Bool { self != .ufs }
+}
 
 /// The desktop the installed system starts (ruling Q5).
 public enum Desktop: String, Sendable, Equatable, Codable, CaseIterable { case otorongo, sway, none }
@@ -57,11 +64,15 @@ public struct Plan: Sendable, Equatable, Codable {
     public var timezone: String
     public var account: Account
     public var desktop: Desktop
+    /// The encrypted layout's passphrase: the owner's password itself (§3.4), which GELI needs as
+    /// typed. Only that layout's plans carry it; it goes to `geli` on standard input and nowhere else.
+    public var diskPassphrase: String?
 
     public init(disk: DiskChoice, erase: [ErasedPartition], layout: Layout = .ufs, swapMiB: UInt64, hostname: String,
-                keymap: String, timezone: String, account: Account, desktop: Desktop) {
+                keymap: String, timezone: String, account: Account, desktop: Desktop, diskPassphrase: String? = nil) {
         self.disk = disk; self.erase = erase; self.layout = layout; self.swapMiB = swapMiB; self.hostname = hostname
         self.keymap = keymap; self.timezone = timezone; self.account = account; self.desktop = desktop
+        self.diskPassphrase = diskPassphrase
     }
 }
 

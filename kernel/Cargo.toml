@@ -23,6 +23,7 @@ crc = { path = "../lib/data/crc" }
 bufcache = { path = "../sys/bufcache" }
 cd9660 = { path = "../lib/fs/cd9660" }
 fat = { path = "../lib/fs/fat" }
+geli = { path = "../lib/fs/geli" }
 geom = { path = "../lib/fs/geom" }
 gpt = { path = "../lib/data/gpt" }
 guid = { path = "../lib/data/guid" }

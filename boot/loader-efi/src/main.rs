@@ -18,6 +18,7 @@
 extern crate alloc;
 
 mod devices;
+mod geli;
 mod handoff;
 mod heap;
 mod kernel;
@@ -183,6 +184,7 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
             md: kernel::read_file(&st, &root, MD_PATH).ok(),
             modules: alloc::vec::Vec::new(),
             settings,
+            geli_keys: alloc::vec::Vec::new(),
         },
     };
     let select::Choice {
@@ -190,6 +192,7 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
         md,
         modules,
         settings,
+        mut geli_keys,
     } = choice;
     let mut preload = bootproto::Modules::NONE;
     for (name, m) in &modules {
@@ -283,7 +286,14 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
     }
     // The kernel takes the later setting of a name.
     let env = [smbios::serialize(&env), settings.env()].concat();
-    let handoff = handoff::prepare(&st, map_bytes / 40 + 64 + 256, cmdline, &env)?;
+    let handoff = handoff::prepare(&st, map_bytes / 40 + 64 + 256, cmdline, &env, &geli_keys);
+    // The keys are in the handoff now (or nowhere, if it failed): no copy stays in the heap.
+    for k in &mut geli_keys {
+        k.fill(0);
+    }
+    core::hint::black_box(&geli_keys);
+    drop(geli_keys);
+    let handoff = handoff?;
     if let Some((ring, outcome)) = &log {
         logring::report_start(&root, ring, outcome);
     }

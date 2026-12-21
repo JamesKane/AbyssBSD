@@ -285,6 +285,8 @@ const MODULES: &[&[u8]] = &[
     b"fdescfs",
     b"cd9660",
     b"aio",
+    // Appended, so that the ids above stay as they were.
+    b"g_eli",
 ];
 
 /// The module with id `id`.

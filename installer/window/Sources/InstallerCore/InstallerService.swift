@@ -92,5 +92,5 @@ extension MachineFacts {
                       unavailable: nil),
         ],
         keymaps: ["fr", "uk", "us"], timezones: ["America/Chicago", "Europe/London", "UTC"],
-        desktops: [.otorongo, .sway, .none], layouts: [.ufs])
+        desktops: [.otorongo, .sway, .none], layouts: [.ufs, .zfs, .encryptedZfs])
 }

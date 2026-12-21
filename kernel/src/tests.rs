@@ -9006,6 +9006,44 @@ ktest! {
     }
 }
 
+ktest! {
+    fn crypto_xts_matches_ieee_1619_and_software() {
+        use kcrypto::xts::Engine as _;
+        // IEEE 1619-2007 vector 4 (data unit 0, 512 bytes of 00..ff twice), its first two
+        // blocks, and the whole of it back again.
+        let key = unhex(
+            "27182818284590452353602874713526 31415926535897932384626433832795",
+        );
+        let pt: alloc::vec::Vec<u8> = (0..512u32).map(|i| i.to_le_bytes()[0]).collect();
+        let hw = kcrypto::Xts::new(&key).unwrap();
+        let mut d = pt.clone();
+        hw.encrypt(&[0; 16], &mut d);
+        assert_eq!(
+            d[..32],
+            unhex("27a7479befa1d476489f308cd4cfa6e2a96e4bbe3208ff25287dd3819616e89c"),
+            "XTS vector 4"
+        );
+        hw.decrypt(&[0; 16], &mut d);
+        assert_eq!(d, pt);
+        // Against software: both key sizes, GELI's sector sizes, and a pass boundary.
+        let data: alloc::vec::Vec<u8> = (0..8192u32).map(|i| (i * 131 + 9).to_le_bytes()[0]).collect();
+        for klen in [32u8, 64] {
+            let key: alloc::vec::Vec<u8> = (0..klen).map(|i: u8| i.wrapping_mul(29) ^ 0x5a).collect();
+            let (hw, sw) = (kcrypto::Xts::new(&key).unwrap(), kcrypto::Xts::new_soft(&key).unwrap());
+            for len in [16usize, 512, 528, 4096, 8192] {
+                let mut iv = [0u8; 16];
+                iv[..8].copy_from_slice(&(len as u64 * 4096).to_le_bytes());
+                let (mut a, mut b) = (data[..len].to_vec(), data[..len].to_vec());
+                hw.encrypt(&iv, &mut a);
+                sw.encrypt(&iv, &mut b);
+                assert_eq!(a, b, "XTS encryption, {klen}-byte key, {len} bytes");
+                hw.decrypt(&iv, &mut a);
+                assert_eq!(a, data[..len], "XTS decryption, {klen}-byte key, {len} bytes");
+            }
+        }
+    }
+}
+
 extern "C" fn crypto_between() {
     let g = kcrypto::Gcm::new(&[7; 16]).unwrap();
     let mut d = [9u8; 100];

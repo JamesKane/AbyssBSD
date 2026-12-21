@@ -20,7 +20,7 @@ use zfs_boot::{Device, Error as ZfsError, Fs, Kind, Pool};
 
 use crate::kernel::Loaded;
 use crate::ufs::{self, Aligned, Origin, Partition};
-use crate::{Error, tracked};
+use crate::{Error, geli, tracked};
 
 /// The most bytes one firmware transfer reads.
 const MAX_TRANSFER: usize = 1 << 20;
@@ -71,7 +71,13 @@ pub(crate) struct Found<'a> {
 }
 
 /// The pools on the `freebsd-zfs` partitions of the disk that `boot` lies on, one entry per pool.
-pub(crate) fn pools(st: &SystemTable, boot: Handle) -> Vec<Found<'_>> {
+/// A partition that is GELI for boot is unlocked first (`keys`; the prompts on `con`).
+pub(crate) fn pools<'a>(
+    st: &'a SystemTable,
+    boot: Handle,
+    keys: &mut geli::Keys,
+    con: &mut Console<'_>,
+) -> Vec<Found<'a>> {
     let mut out: Vec<Found<'_>> = Vec::new();
     for (disk, whole) in ufs::disks(st, boot) {
         for (index, first_lba, blocks, guid) in ufs::partitions(&whole, gpt::types::FREEBSD_ZFS) {
@@ -81,8 +87,15 @@ pub(crate) fn pools(st: &SystemTable, boot: Handle) -> Vec<Found<'_>> {
                 cache: core::cell::RefCell::new(Vec::new()),
                 ..whole
             };
-            let Ok(pool) = Pool::open(alloc::vec![Box::new(Part(part)) as Box<dyn Device + '_>])
-            else {
+            let sector = part.media.block_size;
+            let name = format!("disk{disk}p{index}");
+            let device: Box<dyn Device + '_> =
+                match geli::open(st, con, &name, Part(part), sector, keys) {
+                    geli::Opened::Plain(p) => Box::new(p),
+                    geli::Opened::Eli(e) => e,
+                    geli::Opened::Locked => continue,
+                };
+            let Ok(pool) = Pool::open(alloc::vec![device]) else {
                 continue;
             };
             if out.iter().any(|f| f.pool.guid() == pool.guid()) {

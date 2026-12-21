@@ -34,11 +34,11 @@ arch/x86_64/src/trap.rs	2565dd42e26721c0	21	76269554	self-review by Claude Sonne
 arch/x86_64/src/user.rs	c803b9d815d2bc90	41	76269554	self-review by Claude Sonnet 5.5 after Fable 5.2 independent review of 76269554
 boot/efi/src/devpath.rs	880ea983897f3073	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/efi/src/file.rs	8f3a65bcda5281be	10	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-boot/efi/src/lib.rs	4a22020009e23c5a	41	4a1c4069+	the change's author (Claude Opus 5.5), reading; tested
-boot/efi/src/raw.rs	bd242a84510a2f0f	6	4a1c4069+	the change's author (Claude Opus 5.5), reading; tested
+boot/efi/src/lib.rs	2900e9e01f56bab1	43	24aa199e+	the change's author (Claude Opus 5.5), reading; tested
+boot/efi/src/raw.rs	7f9d9b5a532f6e88	6	24aa199e+	the change's author (Claude Opus 5.5), reading; tested
 boot/efi/src/tests.rs	3ec4724d07229209	18	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/devices.rs	81ed885bae5315f8	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-boot/loader-efi/src/handoff.rs	a95438cda9d7e526	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+boot/loader-efi/src/handoff.rs	a230b82365780d92	3	24aa199e+	the change's author (Claude Opus 5.5), reading; tested
 boot/loader-efi/src/heap.rs	35283b523812676b	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/kernel.rs	ee00582107493b63	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/logring.rs	5259657e5fe21864	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -62,7 +62,7 @@ kernel/src/acpi_bus.rs	fbba7007b473e695	6	46646038+	review agents (Claude Fable 
 kernel/src/aio.rs	cf421149e57396e8	5	9b8e6f4f+	fourth and fifth review agents (Claude Fable 5.2); the fifth's fixes by the lead, tested
 kernel/src/beep.rs	d204decf53f83a6f	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/bench.rs	45dbb99eeedf24d6	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/boot.rs	f31fcb9550239dbc	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/boot.rs	b714534ce48ff553	5	24aa199e+	the change's author (Claude Opus 5.5), reading; tested
 kernel/src/capsicum.rs	4d4db245f11738b9	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/console.rs	547239d2e020e2d3	16	c74b0ef7	self-review by Claude Sonnet 5.5 (solo, not independent); see UNSAFE-REVIEW.md
 kernel/src/coretemp.rs	6e52be765cfb3fe0	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -224,7 +224,7 @@ sys/bus/src/platform.rs	71965f02d8a904f4	1	46646038+	review agents (Claude Fable
 sys/bus/src/provider.rs	5ce563474f2b27ad	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/sysctl.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/cpufreq/src/lib.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-sys/crypto/src/lib.rs	0033c0ad27565786	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/crypto/src/lib.rs	a7992c5e78a16461	8	24aa199e+	the change's author (Claude Opus 5.5), reading; tested
 sys/drm/src/tests.rs	6e359c5573760bca	2	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested
 sys/epoch/src/tests.rs	d56c2190a91cc873	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/event/src/kqueue.rs	d0a58614ccd3a53a	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

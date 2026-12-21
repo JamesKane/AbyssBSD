@@ -3,7 +3,7 @@
 //! the BLAKE2b hash (RFC 7693), as FreeBSD's fxrng uses them; SHA-1, for
 //! identifiers FreeBSD derives with it; and what kernel TLS needs: AES
 //! (FIPS 197) in CBC, CCM and GCM modes, ChaCha20-Poly1305, SHA-256, SHA-384,
-//! and HMAC.
+//! and HMAC; and for GELI's disk encryption, AES-XTS, PBKDF2 and MD5.
 //!
 //! Pure, constant-time where it matters (no data-dependent branches or
 //! table lookups), and checked against the published test vectors. The
@@ -26,10 +26,13 @@ pub mod chacha20poly1305;
 pub mod gcm;
 pub mod ghash;
 pub mod hmac;
+pub mod md5;
+pub mod pbkdf2;
 pub mod poly1305;
 pub mod sha1;
 pub mod sha256;
 pub mod sha512;
+pub mod xts;
 
 /// A hash function, for [`hmac`].
 pub trait Hash: Clone {

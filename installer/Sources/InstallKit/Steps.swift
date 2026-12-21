@@ -19,11 +19,14 @@ public struct Payload: Sendable, Equatable {
     /// What every install gets, whatever its desktop: `doas`, the
     /// administrator's way to root.
     public var system: [String]
+    /// The layouts its system can be installed in: UFS always; ZFS when the
+    /// system carries the module (the medium's `layouts` file says so).
+    public var layouts: [Layout]
 
     public init(espImage: String, espBytes: UInt64, rootImage: String, rootBytes: UInt64, repositories: String,
-                desktops: [Desktop: [String]], system: [String] = ["doas"]) {
+                desktops: [Desktop: [String]], system: [String] = ["doas"], layouts: [Layout] = [.ufs]) {
         self.espImage = espImage; self.espBytes = espBytes; self.rootImage = rootImage; self.rootBytes = rootBytes
-        self.repositories = repositories; self.desktops = desktops; self.system = system
+        self.repositories = repositories; self.desktops = desktops; self.system = system; self.layouts = layouts
     }
 }
 
@@ -70,7 +73,9 @@ public struct Step: Sendable, Equatable {
 /// Text that must not be shown: kept, compared, sent, but never described.
 public struct Secret: Sendable, Equatable, CustomStringConvertible {
     public let bytes: [UInt8]
-    public init(_ s: String) { bytes = Array(s.utf8) }
+    /// What it is, as a dry run names it: never its value.
+    public let name: String
+    public init(_ s: String, name: String = "password hash") { bytes = Array(s.utf8); self.name = name }
     public var description: String { "<secret>" }
 }
 
@@ -120,6 +125,9 @@ public func compile(_ plan: Plan, on machine: Machine) -> Result<[Step], Refusal
         return .failure(refusal)
     }
     guard machine.payload.system.contains("doas") else { return .failure(.notOnMedium("doas")) }
+    guard machine.payload.layouts.contains(plan.layout) else {
+        return .failure(.notOnMedium("the \(plan.layout.rawValue) layout"))
+    }
     var packages = machine.payload.system
     if plan.desktop != .none {
         guard let carried = machine.payload.desktops[plan.desktop], !carried.isEmpty else {
@@ -163,21 +171,46 @@ private func steps(_ plan: Plan, disk: Disk, payload: Payload, packages: [String
              "add the EFI system partition"),
         Step(.run(["gpart", "add", "-a", "1m", "-t", "freebsd-swap", "-s", "\(plan.swapMiB)m", "-l", systemLabels.swap, d]),
              "add the swap partition"),
-        Step(.run(["gpart", "add", "-a", "1m", "-t", "freebsd-ufs", "-l", systemLabels.root, d]),
+        Step(.run(["gpart", "add", "-a", "1m", "-t", plan.layout.isZFS ? "freebsd-zfs" : "freebsd-ufs",
+                   "-l", systemLabels.root, d]),
              "add the system partition"),
         Step(.run(["dd", "if=\(payload.espImage)", "of=\(esp)", "bs=1m"]), "copy the boot loader and kernel settings"),
-        Step(.run(["dd", "if=\(payload.rootImage)", "of=\(root)", "bs=1m"]), "copy the system"),
-        Step(.run(["growfs", "-y", root]), "grow the system's file system to fill its partition"),
-        Step(.run(["fsck_ffs", "-f", "-p", root]), "check the file system"),
-        Step(.run(["tunefs", "-j", "enable", root]), "turn on the file system's journal"),
-        Step(.run(["mkdir", "-p", t]), "make the mount point"),
-        Step(.run(["mount", root, t]), "mount the new system"),
     ]
+    switch plan.layout {
+    case .ufs:
+        s += [
+            Step(.run(["dd", "if=\(payload.rootImage)", "of=\(root)", "bs=1m"]), "copy the system"),
+            Step(.run(["growfs", "-y", root]), "grow the system's file system to fill its partition"),
+            Step(.run(["fsck_ffs", "-f", "-p", root]), "check the file system"),
+            Step(.run(["tunefs", "-j", "enable", root]), "turn on the file system's journal"),
+            Step(.run(["mkdir", "-p", t]), "make the mount point"),
+            Step(.run(["mount", root, t]), "mount the new system"),
+        ]
+    case .zfs:
+        s += zfsSystem(payload: payload, vdev: "/dev/gpt/\(systemLabels.root)")
+    case .encryptedZfs:
+        // `bsdinstall`'s encrypted ZFS: GELI marked for boot (`-b`) and for the loader (`-g`),
+        // AES-XTS with 256-bit keys on 4 KiB sectors, the passphrase on standard input (`-J -`).
+        // No metadata backup file: the live medium's `/var` is in memory.
+        let pass = Secret((plan.diskPassphrase ?? "") + "\n", name: "disk password")
+        let part = "/dev/gpt/\(systemLabels.root)"
+        s += [
+            Step(.run(["geli", "init", "-b", "-g", "-B", "none", "-e", "AES-XTS", "-l", "256", "-s", "4096", "-J", "-",
+                       part], input: pass), "encrypt the system partition"),
+            Step(.run(["geli", "attach", "-j", "-", part], input: pass), "unlock the system partition"),
+        ]
+        s += zfsSystem(payload: payload, vdev: part + geliSuffix)
+    }
     // The medium's repository only: nothing is fetched (backlog I8). The
     // static pkg, since base's pkg(7) would fetch pkg itself first.
-    s.append(Step(.run(["pkg-static", "-r", t, "-R", payload.repositories, "install", "-y"] + packages),
+    // The cache on the new system's disk: on the live medium `/var` is in memory, too small for a desktop's
+    // packages, which `pkg` copies into its cache even from a `file://` repository.
+    let cache = "\(t)/var/cache/pkg"
+    s.append(Step(.run(["pkg-static", "-o", "PKG_CACHEDIR=\(cache)", "-r", t, "-R", payload.repositories, "install", "-y"]
+                       + packages),
                   plan.desktop == .none ? "install the system's packages"
                       : "install the \(plan.desktop.rawValue) desktop"))
+    s.append(Step(.run(["rm", "-rf", cache]), "remove the copies of the packages"))
     let hash = Secret(plan.account.passwordHash + "\n")
     let a = plan.account
     s += [
@@ -190,6 +223,7 @@ private func steps(_ plan: Plan, disk: Disk, payload: Payload, packages: [String
              "let administrators act as root with doas"),
     ]
     var rc = ["hostname=\(plan.hostname)", "keymap=\(plan.keymap)", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO"]
+    if plan.layout.isZFS { rc.append("zfs_enable=YES") }
     switch plan.desktop {
     case .otorongo:
         // The session is the account's: its login window, on VT 9.
@@ -204,9 +238,77 @@ private func steps(_ plan: Plan, disk: Disk, payload: Payload, packages: [String
         Step(.run(["sysrc", "-f", "\(t)/etc/rc.conf"] + rc), "write the system's settings"),
         Step(.run(["cp", "\(t)/usr/share/zoneinfo/\(plan.timezone)", "\(t)/etc/localtime"]), "set the time zone"),
         Step(.write(path: "\(t)/var/db/zoneinfo", contents: plan.timezone + "\n"), "record the time zone's name"),
-        Step(.append(path: "\(t)/etc/fstab", contents: "/dev/gpt/\(systemLabels.swap)\tnone\tswap\tsw\t0\t0\n"),
+        // Encrypted swap is GELI with a one-time key, which swapon(8) attaches (`.eli`).
+        Step(.append(path: "\(t)/etc/fstab",
+                     contents: "/dev/gpt/\(systemLabels.swap)\(plan.layout == .encryptedZfs ? geliSuffix : "")"
+                         + "\tnone\tswap\tsw\t0\t0\n"),
              "use the swap partition"),
-        Step(.run(["umount", t]), "unmount the new system"),
+    ]
+    switch plan.layout {
+    case .ufs: s.append(Step(.run(["umount", t]), "unmount the new system"))
+    // Exported, so the installed system imports it as its own at boot.
+    case .zfs: s.append(Step(.run(["zpool", "export", zfsPool]), "export the new system's pool"))
+    case .encryptedZfs:
+        s += [
+            Step(.run(["zpool", "export", zfsPool]), "export the new system's pool"),
+            Step(.run(["geli", "detach", "gpt/\(systemLabels.root)\(geliSuffix)"]), "lock the system partition"),
+        ]
+    }
+    return s
+}
+
+/// The suffix of a GELI provider's decrypted provider.
+public let geliSuffix = ".eli"
+
+/// The ZFS layout's pool, named as `bsdinstall` names it.
+public let zfsPool = "zroot"
+/// The memory disk unit and mount point the system image is read through for the ZFS layout.
+public let systemImageUnit = "99"
+public let systemImageMount = "/mnt/abyss-system"
+
+/// The ZFS layout (INSTALLER.md §5.4): `bsdinstall`'s pool and datasets on the
+/// system partition, the system image's files copied in from a read-only memory
+/// disk (the image is UFS, so it cannot be written as it is), and the pool told
+/// to boot `ROOT/default` with the module loaded.
+private func zfsSystem(payload: Payload, vdev: String) -> [Step] {
+    let t = targetRoot, p = zfsPool
+    func create(_ dataset: String, _ options: [String] = []) -> Step {
+        Step(.run(["zfs", "create"] + options.flatMap { ["-o", $0] } + ["\(p)/\(dataset)"]), "create \(p)/\(dataset)")
+    }
+    let s = [
+        Step(.run(["mkdir", "-p", t]), "make the mount point"),
+        Step(.run(["zpool", "create", "-f", "-o", "altroot=\(t)", "-o", "cachefile=none", "-O", "compress=lz4",
+                   "-O", "atime=off", "-m", "none", p, vdev]), "create the pool \(p)"),
+        create("ROOT", ["mountpoint=none"]),
+        create("ROOT/default", ["mountpoint=/"]),
+        create("home", ["mountpoint=/home"]),
+        create("tmp", ["mountpoint=/tmp", "exec=on", "setuid=off"]),
+        create("usr", ["mountpoint=/usr", "canmount=off"]),
+        create("usr/ports", ["setuid=off"]),
+        create("usr/src"),
+        create("var", ["mountpoint=/var", "canmount=off"]),
+        create("var/audit", ["exec=off", "setuid=off"]),
+        create("var/crash", ["exec=off", "setuid=off"]),
+        create("var/log", ["exec=off", "setuid=off"]),
+        create("var/mail", ["atime=on"]),
+        create("var/tmp", ["setuid=off"]),
+        Step(.run(["zpool", "set", "bootfs=\(p)/ROOT/default", p]), "boot \(p)/ROOT/default"),
+        Step(.run(["mdconfig", "-a", "-t", "vnode", "-o", "readonly", "-f", payload.rootImage, "-u", systemImageUnit]),
+             "open the system image"),
+        Step(.run(["mkdir", "-p", systemImageMount]), "make the system image's mount point"),
+        Step(.run(["mount", "-o", "ro", "/dev/md\(systemImageUnit)", systemImageMount]), "mount the system image"),
+        // `home` and `tmp` are datasets already; the image's own entries for them would replace their mount points.
+        Step(.run(["sh", "-c", "tar -C \(systemImageMount) --exclude ./home --exclude ./tmp -cf - . | tar -C \(t) -xpf -"]),
+             "copy the system"),
+        Step(.run(["umount", systemImageMount]), "unmount the system image"),
+        Step(.run(["mdconfig", "-d", "-u", systemImageUnit]), "close the system image"),
+        Step(.run(["chmod", "1777", "\(t)/tmp", "\(t)/var/tmp"]), "let everyone use the temporary directories"),
+        // The image's table names a UFS root; the pool's datasets mount themselves.
+        Step(.write(path: "\(t)/etc/fstab",
+                    contents: "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n"
+                        + "/dev/gpt/\(systemLabels.esp)\t/boot/efi\tmsdosfs\trw\t2\t2\n"),
+             "write the file system table"),
+        Step(.append(path: "\(t)/boot/loader.conf", contents: "zfs_load=\"YES\"\n"), "load ZFS at boot"),
     ]
     return s
 }
@@ -219,7 +321,7 @@ public func render(_ steps: [Step]) -> String {
         let what: String
         switch step.action {
         case .run(let argv, let input):
-            what = argv.map(quoted).joined(separator: " ") + (input == nil ? "" : " < (password hash)")
+            what = argv.map(quoted).joined(separator: " ") + (input.map { " < (\($0.name))" } ?? "")
         case .write(let path, let contents):
             what = "write \(quoted(path)): \(quoted(contents))"
         case .append(let path, let contents):

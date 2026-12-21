@@ -77,6 +77,14 @@ private func filled() -> InstallerModel {
         #expect(unready.plan() == nil)
     }
 
+    @Test func onlyAnEncryptedDiskCarriesThePasswordAsItsPassphrase() throws {
+        var m = filled()
+        #expect(try #require(m.plan(salt: "abyssinstallsalt")).diskPassphrase == nil)
+        m.layout = .encryptedZfs
+        let plan = try #require(m.plan(salt: "abyssinstallsalt"))
+        #expect(plan.diskPassphrase == "install-test" && plan.account.passwordHash == caseHash)
+    }
+
     @Test func sizesAreShownAsJaguarDid() {
         #expect(InstallerModel.size(16 << 30) == "16 GB")
         #expect(InstallerModel.size(240_057_409_536) == "223.6 GB")
@@ -130,5 +138,64 @@ private func filled() -> InstallerModel {
         let c = window()
         c.fill { $0.pane = .installing }
         #expect(!c.model.canGoBack && !c.next.isEnabled)
+    }
+}
+
+@MainActor @Suite struct DriverTests {
+    private func drive(_ service: RecordedService, _ script: DriveScript) -> (InstallerDriver, [String]) {
+        NSApplication.shared._backend = OffscreenBackendProvider()
+        let c = InstallerWindowController(service: service, inBackground: false, readMe: "read me", license: "license")
+        let said = Box()
+        let d = InstallerDriver(controller: c, script: script) { said.lines.append($0) }
+        for _ in 0..<40 where !d.step() {}
+        return (d, said.lines)
+    }
+
+    private final class Box: @unchecked Sendable { var lines: [String] = [] }
+
+    private let kim = DriveScript(disk: "nda0", fullName: "Kim Doe", password: "pw", swapMiB: 512)
+
+    @Test func aScriptIsDrivenThroughEveryStepToTheEnd() {
+        let (d, said) = drive(RecordedService(facts: .sample), kim)
+        #expect(d.outcome == .done(device: "nda0"))
+        #expect(said.first == "Introduction" && said.contains("Your Account") && said.last == "done: nda0")
+        #expect(d.controller.model.swapMiB == 512 && d.controller.model.login == "kimdoe")
+    }
+
+    @Test func theLayoutIsTheScriptsAndOnlyWhatIsOffered() {
+        var s = kim
+        s.layout = .zfs
+        let (d, _) = drive(RecordedService(facts: .sample), s)
+        #expect(d.outcome == .done(device: "nda0") && d.controller.model.layout == .zfs)
+        var facts = MachineFacts.sample
+        facts.layouts = [.ufs]
+        #expect(drive(RecordedService(facts: facts), s).0.outcome == .stopped("the zfs layout is not offered"))
+    }
+
+    @Test func aRefusalEndsTheDrive() {
+        let (d, said) = drive(RecordedService(facts: .sample, refusal: "nda0 is in use."), kim)
+        #expect(d.outcome == .stopped("nda0 is in use.") && said.last == "stopped: nda0 is in use.")
+    }
+
+    @Test func aDiskTheMachineDoesNotOfferEndsTheDrive() {
+        var s = kim
+        s.disk = "nvd9"
+        #expect(drive(RecordedService(facts: .sample), s).0.outcome == .stopped("no disk nvd9 is offered"))
+        s.disk = "da0"
+        guard case .stopped(let why) = drive(RecordedService(facts: .sample), s).0.outcome else {
+            Issue.record("the medium was chosen"); return
+        }
+        #expect(why.hasPrefix("da0: "))
+    }
+
+    @Test func theScriptIsReadFromAPropertyList() {
+        let plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><dict><key>disk</key><string>nda0</string><key>fullName</key><string>Kim Doe</string>
+            <key>password</key><string>pw</string><key>swapMiB</key><integer>512</integer></dict></plist>
+            """
+        #expect(DriveScript(propertyList: Array(plist.utf8)) == kim)
+        #expect(DriveScript(propertyList: Array("<plist><dict/></plist>".utf8)) == nil)
+        #expect(DriveScript(propertyList: [0xff, 0x00]) == nil)
     }
 }

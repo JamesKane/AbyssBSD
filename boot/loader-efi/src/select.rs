@@ -37,6 +37,8 @@ pub(crate) struct Choice {
     /// Modules for the kernel to load before it mounts the root: file name and contents.
     pub(crate) modules: Vec<(String, Loaded)>,
     pub(crate) settings: Settings,
+    /// The keys of the GELI providers the loader unlocked, for the kernel.
+    pub(crate) geli_keys: Vec<[u8; bootproto::GELI_KEY_LEN]>,
 }
 
 /// The kernel of the first file system on the loader's disk with a
@@ -94,6 +96,7 @@ fn from(fs: &FileSystem<'_>, settings: &Settings, con: &mut Console<'_>) -> Opti
         md: fs.load(MD_FILE),
         modules: Vec::new(),
         settings,
+        geli_keys: Vec::new(),
     })
 }
 
@@ -118,7 +121,8 @@ pub(crate) fn from_zfs(
         .and_then(|v| core::str::from_utf8(v).ok())
         .and_then(|v| v.strip_prefix("zfs:"))
         .map(String::from);
-    for found in zfs::pools(st, device) {
+    let mut keys = crate::geli::Keys::new();
+    for found in zfs::pools(st, device, &mut keys, con) {
         let Some(be) = found.boot_environment(asked.as_deref(), con) else {
             continue;
         };
@@ -189,6 +193,7 @@ pub(crate) fn from_zfs(
             md: None,
             modules,
             settings,
+            geli_keys: core::mem::take(&mut keys.handoff),
         });
     }
     None

@@ -460,6 +460,23 @@ impl Named {
         self.hold(s, Who::Claim(owner), mode, watch)
     }
 
+    /// Claims the disk for a GEOM class layered on it (ELI), as [`Self::claim`] does, except
+    /// that the dump device may lie under it: a dump writes beneath GEOM, as over a swap
+    /// device, and FreeBSD's `dumpdev=AUTO` names the partition under encrypted swap
+    /// (`rc.d/dumpon` runs before `swapon` attaches it).
+    pub fn claim_layer(
+        &self,
+        s: &Sleepable,
+        owner: &'static str,
+        writes: bool,
+    ) -> Result<Hold, Errno> {
+        if writes && self.is_read_only() {
+            return Err(Errno::EROFS);
+        }
+        let mode = Access::new(1, u32::from(writes), 1);
+        self.hold(s, Who::Claim(owner), mode, None)
+    }
+
     /// Claims the disk for a mount or a swap device: `EBUSY` if it has one, `EPERM` if another
     /// holder refuses its access counts ([`Named::access`]).
     pub fn claim_for_mount(&self, s: &Sleepable, by: Use) -> Result<MountClaim, Errno> {
@@ -496,13 +513,13 @@ impl Disk {
         written(&HOLDS.lock(), self, Some(&Who::Table))
     }
 
-    /// The claims on exactly this disk: the name each was made by, and whether it writes.
+    /// `owner`'s claims on exactly this disk: the name each was made by, and whether it writes.
     #[must_use]
-    pub fn claims(self: &Arc<Self>) -> Vec<(Named, bool)> {
+    pub fn claims(self: &Arc<Self>, owner: &str) -> Vec<(Named, bool)> {
         HOLDS
             .lock()
             .iter()
-            .filter(|e| Arc::ptr_eq(&e.on, self) && matches!(e.who, Who::Claim(_)))
+            .filter(|e| Arc::ptr_eq(&e.on, self) && matches!(e.who, Who::Claim(o) if o == owner))
             .map(|e| (e.on.clone(), e.mode.w > 0))
             .collect()
     }

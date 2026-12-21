@@ -24,6 +24,31 @@ pub(crate) fn take(phys: PhysAddr) -> Result<&'static BootInfo, HandoffError> {
     Ok(info)
 }
 
+/// The loader's GELI keys, copied out of the handoff and wiped there.
+pub(crate) fn take_geli_keys() -> alloc::vec::Vec<[u8; bootproto::GELI_KEY_LEN]> {
+    let t = info().geli_keys;
+    let n = usize::try_from(t.len)
+        .unwrap_or(0)
+        .min(bootproto::MAX_GELI_KEYS);
+    let mut keys = alloc::vec::Vec::with_capacity(n);
+    let Some(va) = dmap(t.base) else {
+        return keys;
+    };
+    let base = va.get() as *mut [u8; bootproto::GELI_KEY_LEN];
+    for i in 0..n {
+        // SAFETY: the loader wrote `n` keys at `base` in boot data, which the kernel keeps and the
+        // DMAP maps writable; no reference covers them (they are apart from `BootInfo`, and only
+        // this function reads them, once, on the boot thread), so reading and then overwriting
+        // them through the raw pointer aliases nothing.
+        unsafe {
+            let at = base.add(i);
+            keys.push(at.read());
+            at.write_volatile([0; bootproto::GELI_KEY_LEN]);
+        }
+    }
+    keys
+}
+
 /// The handoff. Panics if called before [`take`] succeeded.
 pub(crate) fn info() -> &'static BootInfo {
     INFO.lock().expect("boot info used before take()")

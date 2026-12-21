@@ -206,7 +206,10 @@ fn dispatch(s: &Sleepable, req: &mut Request) {
         req.error(format_args!("Missing class argument"));
         return;
     };
-    let Some(class) = crate::geom_kern::class_named(&class) else {
+    // ELI is the class of a module FreeBSD loads when it is used (`geom_eli.ko`): it is not in
+    // the classes `confxml` lists from boot.
+    let eli = (class == crate::geom_eli::CLASS.as_bytes()).then_some(crate::geom_eli::CLASS);
+    let Some(class) = crate::geom_kern::class_named(&class).or(eli) else {
         req.error(format_args!("Class not found: \"{}\"", Show(&class)));
         return;
     };
@@ -216,6 +219,8 @@ fn dispatch(s: &Sleepable, req: &mut Request) {
     };
     if verb == b"getxml" {
         getxml(req, class);
+    } else if class == crate::geom_eli::CLASS {
+        crate::geom_eli::ctlreq(s, req, &verb);
     } else if class == "PART" {
         geom::table::ctlreq(req, &verb, &mut Topo { s });
     } else {

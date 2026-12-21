@@ -98,7 +98,8 @@ func timezones() -> Set<String> {
     }
     let payload = Payload(espImage: "\(payloadDir)/esp.img", espBytes: size("\(payloadDir)/esp.img"),
                           rootImage: "\(payloadDir)/root.img", rootBytes: size("\(payloadDir)/root.img"),
-                          repositories: "\(payloadDir)/repos", desktops: carriedDesktops(), system: carried("system"))
+                          repositories: "\(payloadDir)/repos", desktops: carriedDesktops(), system: carried("system"),
+                          layouts: [.ufs] + carried("layouts").compactMap(Layout.init(rawValue:)).filter { $0 != .ufs })
     guard payload.rootBytes > 0, payload.espBytes > 0 else {
         return .failure(.notOnMedium("a system to install (\(payloadDir)/esp.img and root.img)"))
     }
@@ -115,14 +116,9 @@ struct SystemRunner: StepRunner {
             return r.succeeded ? .ok : .failed("\(argv[0]) ended with status \(r.code)\n"
                 + String(decoding: r.stdout.suffix(failureOutputBytes), as: UTF8.self))
         case .write(let path, let contents):
-            return FileManager.default.createFile(atPath: path, contents: Data(contents.utf8))
-                ? .ok : .failed("cannot write \(path)")
+            return put(contents, at: path, flags: O_TRUNC)
         case .append(let path, let contents):
-            guard let h = FileHandle(forWritingAtPath: path) else { return .failed("cannot open \(path)") }
-            h.seekToEndOfFile()
-            h.write(Data(contents.utf8))
-            h.closeFile()
-            return .ok
+            return put(contents, at: path, flags: O_APPEND)
         }
     }
 }
@@ -277,4 +273,23 @@ default:
         exit(0)
     }
     exit(show(execute(steps, device: plan.disk.device, with: SystemRunner()) { _ = show($0) }) ?? 1)
+}
+
+/// Writes `contents` to `path` as the shell's `>` (`O_TRUNC`) or `>>` (`O_APPEND`) does: a file
+/// that is not there is made, mode 0644 before the umask, in place (no temporary file renamed over
+/// it, whose mode a later `fchmod` would have to set).
+func put(_ contents: String, at path: String, flags: Int32) -> StepOutcome {
+    let fd = unsafe open(path, O_WRONLY | O_CREAT | flags, 0o644)
+    guard fd >= 0 else { return .failed("cannot open \(path): \(unsafe String(cString: strerror(errno)))") }
+    defer { close(fd) }
+    var bytes = Array(contents.utf8)[...]
+    while !bytes.isEmpty {
+        let n = unsafe bytes.withUnsafeBytes { unsafe write(fd, $0.baseAddress, $0.count) }
+        if n < 0 {
+            if errno == EINTR { continue }
+            return .failed("cannot write \(path): \(unsafe String(cString: strerror(errno)))")
+        }
+        bytes = bytes.dropFirst(n)
+    }
+    return .ok
 }

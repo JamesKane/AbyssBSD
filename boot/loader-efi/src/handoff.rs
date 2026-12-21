@@ -21,31 +21,43 @@ pub(crate) struct Handoff {
     cmdline_len: usize,
     env: PhysAddr,
     env_len: usize,
+    geli_keys: PhysAddr,
+    geli_keys_len: usize,
 }
 
 const INFO_SPACE: usize = size_of::<BootInfo>().next_multiple_of(64);
 
 /// Allocates room for the handoff, a memory map of up to `capacity`
-/// entries, and copies of `cmdline` and `env` (the environment's
-/// variables).
+/// entries, and copies of `cmdline`, `env` (the environment's
+/// variables) and the GELI keys.
 pub(crate) fn prepare(
     st: &SystemTable,
     capacity: usize,
     cmdline: &[u8],
     env: &[u8],
+    geli_keys: &[[u8; bootproto::GELI_KEY_LEN]],
 ) -> Result<Handoff, Error> {
+    let geli_keys = &geli_keys[..geli_keys.len().min(bootproto::MAX_GELI_KEYS)];
+    let keys_bytes = size_of_val(geli_keys);
     let regions_bytes = capacity * size_of::<MemoryRegion>();
-    let total = INFO_SPACE + regions_bytes + cmdline.len() + env.len();
+    let total = INFO_SPACE + regions_bytes + cmdline.len() + env.len() + keys_bytes;
     let base = tracked::boot_data(st, total.div_ceil(4096))
         .map_err(|s| Error::Efi("allocate handoff", s))?;
     let base = PhysAddr::new(base);
     let regions = base + INFO_SPACE as u64;
     let cmd = regions + regions_bytes as u64;
     let envp = cmd + cmdline.len() as u64;
-    // SAFETY: freshly allocated, identity-mapped pages sized above.
+    let keys = envp + env.len() as u64;
+    // SAFETY: freshly allocated, identity-mapped pages sized above; the
+    // three copies go to disjoint ranges of them.
     unsafe {
         core::ptr::copy_nonoverlapping(cmdline.as_ptr(), cmd.get() as *mut u8, cmdline.len());
         core::ptr::copy_nonoverlapping(env.as_ptr(), envp.get() as *mut u8, env.len());
+        core::ptr::copy_nonoverlapping(
+            geli_keys.as_ptr().cast::<u8>(),
+            keys.get() as *mut u8,
+            keys_bytes,
+        );
     }
     Ok(Handoff {
         info: base,
@@ -55,6 +67,8 @@ pub(crate) fn prepare(
         cmdline_len: cmdline.len(),
         env: envp,
         env_len: env.len(),
+        geli_keys: keys,
+        geli_keys_len: geli_keys.len(),
     })
 }
 
@@ -122,6 +136,7 @@ impl Handoff {
             md: f.md.into(),
             boot_partition: f.boot_partition.into(),
             modules: f.modules,
+            geli_keys: Table::new(self.geli_keys, self.geli_keys_len as u64),
         };
         // SAFETY: `prepare` reserved `INFO_SPACE` bytes at `info`, suitably
         // aligned (page start).

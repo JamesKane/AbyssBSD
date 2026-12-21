@@ -176,8 +176,26 @@ password unlocks the disk and the session.
   the authentication. The lock screen, a logout, and every other account still ask.
 - **Staying one password.** Changing the owner's password through Scoria re-keys the disk in the
   same step (§7).
-- **Kernel side.** `geom_eli` (GELI providers, the keys from the boot key buffer) and the crypto it
-  uses, on `lib/data/crypto`. Not yet scheduled; it is needed before encrypted installs (I.4).
+- **Kernel side** (backlog N4, built 2026-12-20). `lib/fs/geli` reads and writes what FreeBSD
+  15's `geli init` writes: version 7 metadata (its MD5 checked), the passphrase's key (PKCS #5 v2
+  with HMAC-SHA-512), the master key, and each sector's AES-XTS under its run's key; it is tested
+  against images FreeBSD's `geli` made on the build server, both key lengths. `lib/data/crypto`
+  gained AES-XTS, PBKDF2 and MD5 for it. The loader asks `GELI Passphrase for disk0p3` (three
+  tries, the passphrase tried first on the next provider, as FreeBSD's loader does), reads the pool
+  through the decryption, and hands the keys over in `BootInfo::geli_keys` (handoff version 6), in
+  boot data apart from `BootInfo`. The kernel's ELI class (`kernel/src/geom_eli.rs`) attaches
+  every provider marked for boot with those keys before the root is mounted, then wipes them, and
+  answers geli(8)'s `attach`, `detach` and `onetime` (encrypted swap), with `g_eli_str2ealgo`'s
+  algorithm names (`aes` is geli's default). Each attached provider is in `kern.geom.confxml` as
+  `g_eli_dumpconf` writes it, so `geli status` and `geli list` read it. Sectors are encrypted on
+  the CPU's AES instructions where it has them (`kcrypto::Xts`, from the ECB and CBC routines TLS
+  uses, one FP/SIMD section per sector; "accelerated software", as FreeBSD's `aesni` and
+  `armv8crypto`); the constant-time software AES, at about 10 MB/s, is too slow for a desktop's
+  disk. The loader still decrypts in software. The ELI class's claim lets the dump device lie
+  under it, as `dumpdev=AUTO` puts it on the swap partition GELI then layers on. Not done: data
+  authentication, ciphers other than AES-XTS, `setkey`/`delkey`/`kill`/`resize`/`suspend`, key
+  files, the kernel's console prompt (the loader asks instead), and detaching on last close
+  (`-d`). The `abyss.boot.unlocked_root` handover to the login is still to be done.
 
 ### 3.5 Handover (`bootproto` v3 → `sys/vt` → `gop-kms` → `scoriad`)
 
@@ -267,7 +285,8 @@ A property list, one install:
 |---|---|---|
 | `disk` | device name, **serial number and size in bytes** | The disk exists with that serial and size when `abyss-install` runs (not when the window was drawn); a whole disk, not a partition |
 | `erase` | what the person was told is on the disk (partition types and labels, file systems) | Equal to what is there now: what was shown is what is lost. Absent only for a disk with no partition table |
-| `layout` | `ufs` (then `zfs`, `encrypted-zfs`) | Known; ZFS only where `zfs.ko` is on the medium |
+| `layout` | `ufs`, `zfs` or `encrypted-zfs` | Known; ZFS only where `zfs.ko` is on the medium |
+| `diskPassphrase` | the GELI passphrase (the account password), `encrypted-zfs` only | One line, not empty, at most 255 bytes, no NUL; absent for the other layouts; never printed |
 | `swap` | MiB | Whole MiB; the disk holds ESP, swap and a root of at least 8 GiB |
 | `hostname` | RFC 1123 | Labels of letters, digits and `-`, none empty, over 63 or edged by `-` |
 | `keymap` | a name in `/usr/share/vt/keymaps` | A name, not a path |
@@ -297,7 +316,7 @@ manage the result:
 |---|---|---|
 | **UFS** (milestone 1) | `efi` 512 MiB `abyssefi`, `freebsd-swap` `abyssswap`, `freebsd-ufs` `abyssroot` | The release image's root, grown (`growfs`), soft updates with journaling (`tunefs -j enable`) |
 | **ZFS** (after UFS) | `efi`, `freebsd-swap`, `freebsd-zfs` | `bsdinstall`'s datasets: `zroot/ROOT/default` as `bootfs`, `zroot/home`, `zroot/tmp`, `zroot/usr/{ports,src}`, `zroot/var/{audit,crash,log,mail,tmp}` |
-| **Encrypted ZFS** (needs `geom_eli`, N4) | as ZFS, swap encrypted with a one-time key | the pool on GELI with the owner's password (§3.4) |
+| **Encrypted ZFS** (`geom_eli`, N4) | as ZFS, swap encrypted with a one-time key | the pool on GELI with the owner's password (§3.4) |
 
 ### 5.5 What it writes
 
@@ -440,9 +459,9 @@ On an encrypted install the owner's password is also the GELI passphrase (§3.4)
 | **I.4d** | arm64. **Done 2026-12-20**: `abyss-install` cross-built (`medium-inputs aarch64`: `build-package.sh`, its libraries by their ELF NEEDED entries in the build and the Swift SDK); an aarch64 `otorongo` package (`tools/swift-cross/make-otorongo-pkg-aarch64.sh`: the cross-built stage, bundled on the server with `otorongo-bundle --architecture aarch64`, the amd64 package's manifest) beside `swift-runtime` 6.4.4 and FreeBSD's 136 aarch64 packages (453 MB). `aarch64-installer` passes as `x86_64-installer` does | I.4c | As I.4c in QEMU on arm64 |
 | **I.4e** | *Split 2026-12-20 into I.4e1 to I.4e5* | | |
 | **I.4e1** | The socket (`--serve`, `--connect`, the wire, the peer check) and the `Installer` window (§5.7), with refcheck records against the gallery's installer screens. **Done 2026-12-20**: `abyss-install --serve` and `--connect` (`InstallKit`'s `Wire` and `InstallServer`, 31 tests); the `installer/window` package (`Installer`, `installer-scene`, 10 tests), both green on Linux and in the FreeBSD jail (`installer/tools/dev`); the record `installer/refcheck/installer-window.md` (measured against `welcome`, `licence-2`, `copying-3`, `complete`; eight recorded deviations). `x86_64-installer` and `aarch64-installer` pass with the install through the socket: another user refused, `live` installs, the hash never printed. The window runs in the live session with I.4e2 | I.4d | Wire and server tests on Linux and FreeBSD; `<arch>-installer` installs through the socket as an ordinary permitted user, and another user is refused; the window's screens rendered and compared |
-| **I.4e2** | The live medium (§4, milestone 3): read-only root over a memory file system, the live session logged in automatically with `Installer` open | I.4e1 | `<arch>-installer` drives the window in the live session to an install, and the disk boots to the login screen |
-| **I.4e3** | The ZFS layout (§5.4): `bsdinstall`'s datasets, `bootfs`, kernels read from the pool | I.4e1, M-Z (Z4) | As I.4c with `layout` `zfs` on both architectures |
-| **I.4e4** | The encrypted layout | I.4e3, N4 (`geom_eli`, not started) | As I.4e3 with `encrypted-zfs`; one passphrase at the loader |
+| **I.4e2** | The live medium (§4, milestone 3): read-only root over a memory file system, the live session logged in automatically with `Installer` open. **Done 2026-12-20**: the medium boots a read-only root with `/etc` and `/var` over memory file systems (`/etc/diskless`, `conf/base/etc`), logs `live` in, and opens `Installer`, which installs through the socket; `x86_64-installer` and `aarch64-installer` pass | I.4e1 | `<arch>-installer` drives the window in the live session to an install, and the disk boots to the login screen |
+| **I.4e3** | The ZFS layout (§5.4): `bsdinstall`'s datasets, `bootfs`, kernels read from the pool. **Done 2026-12-20**: `zfs.ko` is a release module on the medium; the disk boots from `zroot/ROOT/default` with `bsdinstall`'s nine datasets mounted; `x86_64-installer-zfs` and `aarch64-installer-zfs` pass. `abyss-install` now writes files with open(2) (mode 0644, created when missing), as `>` and `>>` do | I.4e1, M-Z (Z4) | As I.4c with `layout` `zfs` on both architectures |
+| **I.4e4** | The encrypted layout. **Done 2026-12-20**: `encrypted-zfs` puts the pool on `gpt/abyssroot.eli` (`geli init -b -g`, AES-XTS 256, 4 KiB sectors, the account password as the passphrase, never printed) and swap on a one-time GELI provider; the loader asks once and the kernel attaches with its keys; `x86_64-installer-encrypted` and `aarch64-installer-encrypted` pass (one prompt, `geli status`, encrypted swap, the login screen). GELI itself is N4 (§3.4) | I.4e3, N4 (`geom_eli`) | As I.4e3 with `encrypted-zfs`; one passphrase at the loader |
 | **I.4e5** | The X870E's second NVMe, named by its serial (Q20), from a stick; asked of the owner first | I.4e2 | RELEASE2 §5's exit |
 
 ---

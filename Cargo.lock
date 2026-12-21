@@ -595,6 +595,13 @@ name = "font"
 version = "0.0.0"
 
 [[package]]
+name = "geli"
+version = "0.0.0"
+dependencies = [
+ "crypto",
+]
+
+[[package]]
 name = "geom"
 version = "0.0.0"
 dependencies = [
@@ -907,6 +914,7 @@ dependencies = [
  "export",
  "fat",
  "fb-console",
+ "geli",
  "geom",
  "gop-kms",
  "gpt",
@@ -1037,6 +1045,7 @@ dependencies = [
  "crc",
  "efi",
  "elf",
+ "geli",
  "gpt",
  "guid",
  "ktest",

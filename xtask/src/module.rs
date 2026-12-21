@@ -74,13 +74,14 @@ pub(crate) const MODULES: &[Module] = &[
         test: false,
         c: None,
     },
-    // Not on installed systems until it works (docs/ZFS.md §8).
+    // On installed systems since a ZFS root boots (Z4, docs/ZFS-Z4.md) and the installer offers the ZFS
+    // layout (docs/INSTALLER.md I.4e3); loaded only where `loader.conf` says `zfs_load`.
     Module {
         name: "zfs",
         package: "module-zfs",
         own: &["module_zfs", "zfs_spl", "arch_setjmp"],
         arches: &[Arch::X86_64, Arch::Aarch64],
-        test: true,
+        test: false,
         c: Some(&cmod::ZFS),
     },
     // A file system in a module (docs/ZFS-Z2.md §4).

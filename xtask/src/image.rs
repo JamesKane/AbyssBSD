@@ -545,7 +545,7 @@ fn test_modules(images: &build::Images) -> Result<Vec<(String, PathBuf)>> {
     for (module, path) in images
         .modules
         .iter()
-        .filter(|(m, _)| m.test || m.name == "amdgpu")
+        .filter(|(m, _)| m.test || m.name == "amdgpu" || m.name == "zfs")
     {
         files.push((format!("boot/kernel/{}.ko", module.name), path.clone()));
         if module.name == crate::module::TEST_MODULE {
@@ -644,11 +644,9 @@ fn ufs_root(
     fs::create_dir_all(stage.join("boot/kernel"))?;
     fs::create_dir_all(stage.join("etc"))?;
     fs::copy(&images.kernel, stage.join("boot/kernel/kernel"))?;
-    // The test root has ZFS too, a test module until it is part of the release: pjdfstest
-    // runs on a pool (docs/ZFS-Z2.md step 7).
-    for (module, path) in images.modules.iter().filter(|(m, _)| {
-        !m.test || (matches!(root, Root::Tests | Root::ZfsTests) && m.name == "zfs")
-    }) {
+    // Every root has the release's modules, ZFS among them (the test root's pjdfstest runs on a
+    // pool, docs/ZFS-Z2.md step 7).
+    for (module, path) in images.modules.iter().filter(|(m, _)| !m.test) {
         fs::copy(path, stage.join(format!("boot/kernel/{}.ko", module.name)))?;
     }
     // What `devmatch` chooses a module by (MODULES.md §8.2).
@@ -676,6 +674,13 @@ fn ufs_root(
     if matches!(root, Root::Stick | Root::Medium) {
         // A stick is slow to write and wears out.
         table.push_str("tmpfs\t\t\t/tmp\t\ttmpfs\trw,mode=1777\t0\t0\n");
+    }
+    if root == Root::Medium {
+        // The live medium is never written (docs/INSTALLER.md §4): the root and
+        // the ESP read-only, the writable directories in memory ([`stage_live`]).
+        table = table
+            .replace("\tufs\trw\t", "\tufs\tro\t")
+            .replace("\tmsdosfs\trw\t", "\tmsdosfs\tro\t");
     }
     if zfs {
         // The root comes from the pool, not from the table.
@@ -716,6 +721,7 @@ fn ufs_root(
     }
     if root == Root::Medium {
         stage_installer(arch, &dir.join("disk-release.img"), &stage)?;
+        stage_live(arch, &dir, &stage)?;
     }
     // Owners and modes for what the base's specification lacks.
     let base_spec = fs::read_to_string(crate::base::spec(arch)?)?;
@@ -908,6 +914,8 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
          signature_type: \"none\",\n  enabled: yes\n}\n",
     )?;
     fs::write(share.join("system"), "pkg\ndoas\n")?;
+    // The system carries zfs.ko, so it can be installed on a pool (INSTALLER.md §5.4).
+    fs::write(share.join("layouts"), "ufs\nzfs\nencrypted-zfs\n")?;
     // A desktop is offered when its package is in the repository; pkg
     // brings what it needs from there.
     fs::create_dir_all(share.join("desktops"))?;
@@ -941,6 +949,218 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
             .arg(stage)
             .arg("/usr/local/sbin/pkg-static"),
     )?;
+    Ok(())
+}
+
+/// `rc.conf`'s lines for the live session: the root stays read-only, the
+/// `live` account ([`LIVE_RC`]) is logged in to Otorongo with the Installer
+/// open, and `abyss-install --serve` answers it (docs/INSTALLER.md §4, §5.7).
+const LIVE_RC_CONF: &str = "root_rw_mount=\"NO\"\n\
+    abyss_live_enable=\"YES\"\n\
+    abyss_install_enable=\"YES\"\n\
+    abyss_install_user=\"live\"\n\
+    seatd_enable=\"YES\"\n\
+    otorongo_session_enable=\"YES\"\n\
+    otorongo_session_user=\"live\"\n\
+    otorongo_session_autologin=\"YES\"\n\
+    otorongo_settings_helper_enable=\"YES\"\n\
+    otorongo_authd_enable=\"YES\"\n";
+
+/// Where the medium keeps the window.
+pub(crate) const INSTALLER_APP: &str = "usr/local/Applications/Utilities/Installer.app";
+
+/// `rc.d/abyss_live`: the live session's account, made at each boot in the
+/// memory `/etc` and `/var`, with the Installer as its login item.
+const LIVE_RC: &str = r#"#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# PROVIDE: abyss_live
+# REQUIRE: FILESYSTEMS var tmp
+# BEFORE: LOGIN
+#
+# The live medium's session account (docs/INSTALLER.md §4): made at each boot,
+# since /etc and /var are in memory; no password, logged in automatically.
+
+. /etc/rc.subr
+
+name="abyss_live"
+rcvar="abyss_live_enable"
+start_cmd="abyss_live_start"
+stop_cmd=":"
+
+abyss_live_start()
+{
+	/usr/sbin/pw usershow live >/dev/null 2>&1 && return 0
+	/bin/mkdir -p /var/home
+	/usr/sbin/pw useradd live -c "AbyssBSD Live" -d /var/home/live -m -G video -s /bin/sh -h -
+	/bin/mkdir -p /var/home/live/.config
+	/bin/cat > /var/home/live/.config/org.otorongo.loginwindow.plist <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>AutoLaunchedApplicationDictionary</key><array>
+<dict><key>Path</key><string>/%APP%/Contents/FreeBSD/Installer</string></dict>
+</array></dict></plist>
+PLIST
+	/usr/sbin/chown -R live:live /var/home/live/.config
+}
+
+load_rc_config $name
+run_rc_command "$1"
+"#;
+
+/// `rc.d/abyss_install`: `abyss-install --serve` (docs/INSTALLER.md §5.7).
+const INSTALL_RC: &str = r#"#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# PROVIDE: abyss_install
+# REQUIRE: LOGIN abyss_live
+# BEFORE: otorongo_session
+# KEYWORD: shutdown
+#
+# abyss_install_enable (bool): YES serves /var/run/abyss-install.sock.
+# abyss_install_user (string): the one account besides root that may install.
+
+. /etc/rc.subr
+
+name="abyss_install"
+rcvar="abyss_install_enable"
+
+load_rc_config $name
+
+: ${abyss_install_enable:="NO"}
+: ${abyss_install_user:=""}
+
+# rc.subr would run the service through su(1) as ${name}_user: the account is
+# the service's argument here, and the service is root's.
+serves="${abyss_install_user}"
+unset abyss_install_user
+
+pidfile="/var/run/${name}.pid"
+procname="/usr/local/libexec/abyss-install/abyss-install"
+command="/usr/sbin/daemon"
+command_args="-f -p ${pidfile} -o /var/log/abyss-install.log ${procname} --serve ${serves:+--user ${serves}}"
+
+run_rc_command "$1"
+"#;
+
+/// The live medium (docs/INSTALLER.md §4, I.4e2), over what
+/// [`stage_installer`] staged: Otorongo installed from the medium's own
+/// repository, the window, the session's account and services, and a
+/// read-only root whose `/etc` is copied into memory at boot by FreeBSD's
+/// `rc.initdiskless` (`/etc/diskless`, `/conf/base/etc`); `/var` and `/tmp`
+/// are memory file systems by `rc`'s defaults (`varmfs`, `tmpmfs`) once the
+/// root is not writable.
+fn stage_live(arch: Arch, dir: &std::path::Path, stage: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let full = crate::base::full(arch)?;
+    let inputs = installer_inputs(arch)?;
+    // `pkg -r` as this user: the packages' scripts make their users and
+    // groups with `pw -R`, which needs the root's account files. makefs will
+    // not merge a file the base has too, so they leave the stage afterwards
+    // for `/conf/base/etc`, which becomes `/etc`.
+    const ACCOUNTS: [&str; 5] = ["group", "master.passwd", "passwd", "pwd.db", "spwd.db"];
+    let etc = stage.join("etc");
+    for f in ACCOUNTS {
+        fs::copy(full.join("etc").join(f), etc.join(f))?;
+        fs::set_permissions(etc.join(f), fs::Permissions::from_mode(0o600))?;
+    }
+    let work = dir.join("medium-pkg");
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(work.join("repos"))?;
+    let share = stage.join("usr/local/share/abyss-install");
+    fs::write(
+        work.join("repos/medium.conf"),
+        format!(
+            "medium: {{ url: \"file://{}\", signature_type: \"none\", enabled: yes }}\n",
+            share.join("packages").display()
+        ),
+    )?;
+    let abi = match arch {
+        Arch::X86_64 => "FreeBSD:15:amd64",
+        Arch::Aarch64 => "FreeBSD:15:aarch64",
+    };
+    let out = std::process::Command::new("pkg")
+        .args(["-o", "INSTALL_AS_USER=yes", "-o", &format!("ABI={abi}")])
+        .args(["-o", "OSVERSION=1500000", "-o", "IGNORE_OSVERSION=yes"])
+        .arg("-o")
+        .arg(format!("REPOS_DIR={}", work.join("repos").display()))
+        .arg("-o")
+        .arg(format!("PKG_CACHEDIR={}", work.join("cache").display()))
+        .arg("-r")
+        .arg(stage)
+        .args(["install", "-y", "-q", "otorongo"])
+        .output()?;
+    if !out.status.success() {
+        return Err(format!(
+            "installing otorongo on the medium: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+        .into());
+    }
+    let _ = fs::remove_dir_all(&work);
+    // The window, which lsd lists with the other utilities.
+    let app = stage.join(INSTALLER_APP);
+    fs::create_dir_all(app.parent().ok_or("no parent")?)?;
+    util::run(
+        std::process::Command::new("cp")
+            .arg("-R")
+            .arg(inputs.join("Installer.app"))
+            .arg(&app),
+    )?;
+    let rc_d = stage.join("usr/local/etc/rc.d");
+    fs::create_dir_all(&rc_d)?;
+    for (name, text) in [
+        (
+            "abyss_live",
+            LIVE_RC.replace("/%APP%", &format!("/{INSTALLER_APP}")),
+        ),
+        ("abyss_install", INSTALL_RC.to_owned()),
+    ] {
+        fs::write(rc_d.join(name), text)?;
+        fs::set_permissions(rc_d.join(name), fs::Permissions::from_mode(0o755))?;
+    }
+    // abyss-install's mount points: the root cannot make them at run time.
+    fs::create_dir_all(stage.join("mnt/abyss-install"))?;
+    fs::create_dir_all(stage.join("mnt/abyss-system"))?;
+    let rc = etc.join("rc.conf");
+    let mut text = fs::read_to_string(&rc)?;
+    text.push_str(LIVE_RC_CONF);
+    fs::write(&rc, text)?;
+    // rc runs rc.initdiskless when /etc/diskless exists.
+    fs::write(etc.join("diskless"), "")?;
+    // `/conf/base/etc`: the base's `/etc` with the stage's over it.
+    let conf = stage.join("conf/base/etc");
+    fs::create_dir_all(&conf)?;
+    for from in [full.join("etc"), etc.clone()] {
+        util::run(
+            std::process::Command::new("cp")
+                .arg("-Rp")
+                .arg(format!("{}/.", from.display()))
+                .arg(&conf),
+        )?;
+    }
+    // In 512-byte sectors, as `rc.initdiskless` reads it: 32 MiB of tmpfs.
+    fs::write(conf.join("md_size"), "65536\n")?;
+    // Whatever of base's the packages changed (the accounts, `shells`) lives on
+    // in `/conf/base/etc` only: makefs will not merge a file both trees have.
+    remove_base_files(&full.join("etc"), &etc)?;
+    Ok(())
+}
+
+/// Removes from `stage` every file that `base` has at the same path.
+fn remove_base_files(base: &std::path::Path, stage: &std::path::Path) -> Result<()> {
+    for e in fs::read_dir(stage)? {
+        let e = e?;
+        let (b, path) = (base.join(e.file_name()), e.path());
+        if e.file_type()?.is_dir() {
+            if b.is_dir() {
+                remove_base_files(&b, &path)?;
+            }
+        } else if b.symlink_metadata().is_ok() {
+            fs::remove_file(&path)?;
+        }
+    }
     Ok(())
 }
 
@@ -1052,7 +1272,7 @@ fn add_spec(
     for e in entries {
         let path = e.path();
         let rel = path.strip_prefix(stage).map_err(|e| e.to_string())?;
-        let name = format!("./{}", rel.display());
+        let name = format!("./{}", mtree_name(rel.as_os_str().as_encoded_bytes()));
         let meta = e.metadata()?;
         if !known.contains(name.as_str()) {
             let mode = meta.permissions().mode() & 0o7777;
@@ -1061,7 +1281,10 @@ fn add_spec(
                 "dir".to_owned()
             } else if meta.is_symlink() {
                 let to = fs::read_link(&path)?;
-                format!("link link={}", to.display())
+                format!(
+                    "link link={}",
+                    mtree_name(to.as_os_str().as_encoded_bytes())
+                )
             } else {
                 "file".to_owned()
             };
@@ -1075,6 +1298,22 @@ fn add_spec(
         }
     }
     Ok(())
+}
+
+/// A path as an mtree specification writes it (`vis(3)`'s octal escapes, as
+/// `mtree -c` does): a space, a `#`, a backslash, and any byte that is not a
+/// printable ASCII character becomes `\ooo`, so a name such as
+/// `Activity Monitor.app` stays one word.
+fn mtree_name(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
+        if b.is_ascii_graphic() && b != b'#' && b != b'\\' {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("\\{b:03o}"));
+        }
+    }
+    out
 }
 
 /// The byte range of the UFS2 partition on a disk image
@@ -1256,6 +1495,19 @@ fn make_disk(arch: Arch, contents: &Contents<'_>) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mtree_names_escape_what_would_split_them() {
+        assert_eq!(
+            mtree_name(b"usr/local/Applications/Activity Monitor.app"),
+            "usr/local/Applications/Activity\\040Monitor.app"
+        );
+        assert_eq!(
+            mtree_name(b"a#b\\c\tc\xc3\xa9"),
+            "a\\043b\\134c\\011c\\303\\251"
+        );
+        assert_eq!(mtree_name(b"etc/rc.conf"), "etc/rc.conf");
+    }
 
     #[test]
     fn images_are_reproducible() {

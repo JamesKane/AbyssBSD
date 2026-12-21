@@ -30,25 +30,76 @@ const HASH: &str = "$6$abyssinstallsalt$rvoMbdixgmHLacETGf6ZEJpgqLNCpqqVBt7elT4x
 
 /// A plan, as the window will send it: a property list.
 fn plan(device: &str, serial: &str, bytes: u64) -> String {
+    plan_in(device, serial, bytes, Layout::Ufs)
+}
+
+/// [`plan`] in `layout`.
+fn plan_in(device: &str, serial: &str, bytes: u64, layout: Layout) -> String {
+    // The encrypted disk's passphrase is the account's password (INSTALLER.md §3.4).
+    let passphrase = if layout == Layout::EncryptedZfs {
+        format!(
+            "<key>diskPassphrase</key><string>{}</string>\n",
+            install::PASSWORD
+        )
+    } else {
+        String::new()
+    };
+    let layout = layout.name();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>disk</key><dict><key>device</key><string>{device}</string><key>serial</key><string>{serial}</string><key>bytes</key><integer>{bytes}</integer></dict>
 <key>erase</key><array/>
-<key>layout</key><string>ufs</string>
+<key>layout</key><string>{layout}</string>
 <key>swapMiB</key><integer>512</integer>
 <key>hostname</key><string>abyss</string>
 <key>keymap</key><string>us</string>
 <key>timezone</key><string>America/Chicago</string>
 <key>account</key><dict><key>login</key><string>{LOGIN}</string><key>fullName</key><string>Kim Doe</string><key>passwordHash</key><string>{HASH}</string></dict>
 <key>desktop</key><string>otorongo</string>
-</dict></plist>
+{passphrase}</dict></plist>
 "#
     )
 }
 
+/// The system's file system the case installs (INSTALLER.md §5.4).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    /// Through the live session's window, after the refusals and a dry run.
+    Ufs,
+    /// From the live medium's command line as root (I.4e3).
+    Zfs,
+    /// As `Zfs`, on GELI: the passphrase typed at the loader (I.4e4).
+    EncryptedZfs,
+}
+
+impl Layout {
+    fn name(self) -> &'static str {
+        match self {
+            Layout::Ufs => "ufs",
+            Layout::Zfs => "zfs",
+            Layout::EncryptedZfs => "encrypted-zfs",
+        }
+    }
+}
+
+/// `<arch>-installer`: the UFS layout through the window.
 pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
+    run_case(arch, release, Layout::Ufs)
+}
+
+/// `<arch>-installer-zfs`: the ZFS layout; the disk boots its pool's `ROOT/default`.
+pub(crate) fn zfs_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
+    run_case(arch, release, Layout::Zfs)
+}
+
+/// `<arch>-installer-encrypted`: the encrypted ZFS layout; the loader asks for the passphrase once.
+pub(crate) fn encrypted_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
+    run_case(arch, release, Layout::EncryptedZfs)
+}
+
+fn run_case(arch: Arch, release: bool, layout: Layout) -> Result<std::result::Result<(), String>> {
     let opts = build::Options {
         release,
         ktest: false,
@@ -56,7 +107,11 @@ pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result
     let dir = crate::util::root()
         .join("build")
         .join(arch.to_string())
-        .join("installer");
+        .join(match layout {
+            Layout::Ufs => "installer",
+            Layout::Zfs => "installer-zfs",
+            Layout::EncryptedZfs => "installer-encrypted",
+        });
     fs::create_dir_all(&dir)?;
     let (key, public) = net::new_key(&dir)?;
     let cmdline = "boot_multicons=YES boot_serial=YES";
@@ -76,19 +131,31 @@ pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result
 
     let (vm, lab) = net::networked(Vm {
         smp: 4,
-        mem: "2G".into(),
+        // The live session (Otorongo, the Installer) and the memory file systems.
+        mem: "4G".into(),
         usb_boot: true,
+        no_vga: true,
         devices: vec![
             "-drive".into(),
             format!("if=none,id=own,format=raw,file={}", disk.display()),
             "-device".into(),
             format!("nvme,serial={SERIAL},drive=own"),
+            // The live session's display, as the installed disk's (`gpu0`).
+            "-device".into(),
+            "virtio-gpu-pci,id=gpu0".into(),
+            "-device".into(),
+            "virtio-keyboard-pci,id=vkbd,display=gpu0".into(),
+            "-device".into(),
+            "virtio-mouse-pci,id=vmouse,display=gpu0".into(),
         ],
         ..Vm::new(Vmm::Qemu, arch, medium)
     })?;
     let mut session = Session::start(vm, &dir.join("medium.log"))?;
     let result = wait_for_ssh(&mut session, &lab, &key).and_then(|()| {
-        install(&lab, &key)?;
+        match layout {
+            Layout::Ufs => install(&lab, &key)?,
+            Layout::Zfs | Layout::EncryptedZfs => install_zfs(&lab, &key, layout)?,
+        }
         net::guest_ssh(&lab, &key, "shutdown -p now")?.output()?;
         Ok(())
     });
@@ -96,12 +163,15 @@ pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result
     let verdict = match (result, exited) {
         (Err(e), _) | (_, Err(e)) => Err(e.to_string()),
         (Ok(()), Ok(false)) => Err("the medium did not power off".into()),
-        (Ok(()), Ok(true)) => boot_installed(arch, &disk, &dir.join("installed.log"))
-            .and_then(|()| install::check_disk(&disk).map(|_| ()))
+        (Ok(()), Ok(true)) => boot_installed(arch, &disk, &dir.join("installed.log"), layout)
+            .and_then(|()| match layout {
+                Layout::Ufs => install::check_disk(&disk).map(|_| ()),
+                Layout::Zfs | Layout::EncryptedZfs => Ok(()),
+            })
             .map_err(|e| format!("the installed disk: {e}")),
     };
     if verdict.is_err() {
-        println!("{arch}-installer: serial logs in {}", dir.display());
+        println!("serial logs in {}", dir.display());
     }
     Ok(verdict)
 }
@@ -183,18 +253,14 @@ fn run(lab: &Lab, key: &Path, command: &str) -> Result<(bool, String)> {
 /// install.
 fn install(lab: &Lab, key: &Path) -> Result<()> {
     let write = |name: &str, plan: &str| -> Result<()> {
-        let (ok, text) = run(
-            lab,
-            key,
-            &format!("cat > /root/{name} <<'PLAN'\n{plan}PLAN"),
-        )?;
+        let (ok, text) = run(lab, key, &format!("cat > /tmp/{name} <<'PLAN'\n{plan}PLAN"))?;
         if !ok {
             return Err(format!("writing {name}: {text}").into());
         }
         Ok(())
     };
     let refused = |what: &str, name: &str, why: &str| -> Result<()> {
-        let (ok, text) = run(lab, key, &format!("abyss-install /root/{name}"))?;
+        let (ok, text) = run(lab, key, &format!("abyss-install /tmp/{name}"))?;
         if ok || !text.contains(why) {
             return Err(format!("{what}: not refused with {why:?}: {text}").into());
         }
@@ -219,7 +285,7 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
         "is not the disk that was chosen",
     )?;
     write("plan.plist", &plan("nda0", SERIAL, DISK_BYTES))?;
-    let (ok, text) = run(lab, key, "abyss-install --dry-run /root/plan.plist")?;
+    let (ok, text) = run(lab, key, "abyss-install --dry-run /tmp/plan.plist")?;
     if !ok || !text.contains("gpart create -s gpt nda0") || text.contains(HASH) {
         return Err(format!("the dry run: {text}").into());
     }
@@ -236,23 +302,35 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
     if !ok {
         return Err(format!("taking the medium off the network: {text}").into());
     }
-    // Through the socket (§5.7), as the live session's user would: another
-    // account is turned away, the named one installs.
+    // The live session (§4): `rc` started the socket's service for `live`,
+    // and Otorongo logged `live` in with the Installer open.
     let (ok, text) = run(
         lab,
         key,
-        "pw useradd live -m && pw useradd other -m && install -m 644 /root/plan.plist /var/tmp/plan.plist && \
-         daemon -f -o /var/log/abyss-install.log /usr/local/sbin/abyss-install --serve --user live && \
-         for i in $(jot 50); do [ -S /var/run/abyss-install.sock ] && break; sleep 0.2; done; \
-         [ -S /var/run/abyss-install.sock ] || { ps -ax | grep abyss; cat /var/log/abyss-install.log; false; }",
+        "for i in $(jot 600); do [ -S /var/run/abyss-install.sock ] && pgrep -U live -f Installer.app >/dev/null && break; \
+         sleep 1; done; [ -S /var/run/abyss-install.sock ] && pgrep -U live -f Installer.app",
     )?;
     if !ok {
-        return Err(format!("starting abyss-install --serve: {text}").into());
+        let (_, why) = run(
+            lab,
+            key,
+            "mount; ps -ax -o user,pid,command | grep -v '\\[' | tail -40; \
+             tail -20 /var/log/abyss-install.log /var/log/otorongo_session.log",
+        )?;
+        return Err(format!("no live session with the Installer open: {text}\n{why}").into());
     }
-    let connect = |user: &str| {
-        format!("su -m {user} -c '/usr/local/sbin/abyss-install --connect /var/tmp/plan.plist'")
-    };
-    let (ok, text) = run(lab, key, &connect("other"))?;
+    let window = text.trim().lines().next().unwrap_or_default().to_owned();
+    // Through the socket (§5.7): another account is turned away.
+    let (ok, text) = run(
+        lab,
+        key,
+        "pw useradd other && install -m 644 /tmp/plan.plist /var/tmp/plan.plist",
+    )?;
+    if !ok {
+        return Err(format!("adding another account: {text}").into());
+    }
+    let connect = "su -m other -c '/usr/local/sbin/abyss-install --connect /var/tmp/plan.plist'";
+    let (ok, text) = run(lab, key, connect)?;
     if ok || !text.contains("this account may not install") {
         // What the client's system calls answered, for the report.
         let (_, calls) = run(
@@ -263,19 +341,69 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
         )?;
         return Err(format!("another user was not turned away: {text}\n{calls}").into());
     }
-    let (ok, text) = run(lab, key, &connect("live"))?;
+    // The window, driven as a person would click it (`InstallerDriver`): the
+    // session's copy gives way to one started in the same session with a script.
+    write(
+        "drive.plist",
+        &format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+             <key>disk</key><string>nda0</string><key>fullName</key><string>Kim Doe</string>\
+             <key>shortName</key><string>{LOGIN}</string><key>password</key><string>{}</string>\
+             <key>timezone</key><string>America/Chicago</string><key>swapMiB</key><integer>512</integer></dict></plist>\n",
+            crate::install::PASSWORD
+        ),
+    )?;
+    let (ok, text) = run(
+        lab,
+        key,
+        &format!(
+            "chmod 644 /tmp/drive.plist && \
+             vars=$(procstat -e {window} | tail -1 | tr ' ' '\\n' | \
+                    grep -E '^(HOME|USER|LOGNAME|PATH|XDG_[A-Z_]*|WAYLAND_DISPLAY|DISPLAY|LIBSEAT_BACKEND|OTO_[A-Z_]*)=') && \
+             kill {window} && \
+             su -m live -c \"daemon -f -o /tmp/installer-drive.log env -i $(echo $vars) \
+                 ABYSS_INSTALLER_DRIVE=/tmp/drive.plist /{app}/Contents/FreeBSD/Installer\" && \
+             for i in $(jot 1500); do grep -q -E '^Installer: (done|stopped):' /tmp/installer-drive.log && break; \
+             sleep 1; done; cat /tmp/installer-drive.log",
+            app = crate::image::INSTALLER_APP,
+        ),
+    )?;
+    if !ok || !text.contains("Installer: done: nda0") {
+        let (_, log) = run(lab, key, "tail -30 /var/log/abyss-install.log")?;
+        return Err(format!("the window's install: {text}\n{log}").into());
+    }
+    if text.contains(HASH) {
+        return Err("the window's install printed the password hash".into());
+    }
+    Ok(())
+}
+
+/// A ZFS layout from the live medium's command line, as root, offline.
+fn install_zfs(lab: &Lab, key: &Path, layout: Layout) -> Result<()> {
+    let (ok, text) = run(
+        lab,
+        key,
+        &format!(
+            "umask 077 && cat > /tmp/zfs.plist <<'PLAN'\n{}PLAN\n\
+             route -n delete default && abyss-install /tmp/zfs.plist; s=$?; rm -f /tmp/zfs.plist; exit $s",
+            plan_in("nda0", SERIAL, DISK_BYTES, layout)
+        ),
+    )?;
     if !ok || !text.contains("done: nda0 holds the new system") {
-        return Err(format!("the install: {text}").into());
+        return Err(format!("the {} install: {text}", layout.name()).into());
     }
     if text.contains(HASH) {
         return Err("the install printed the password hash".into());
+    }
+    if text.contains(install::PASSWORD) {
+        return Err("the install printed the password".into());
     }
     Ok(())
 }
 
 /// Boots the installed disk alone; the account logs in on the console and
 /// becomes root with `doas`.
-fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
+fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result<()> {
     // A display, as the D3 guests had: virtio-gpu, its keyboard and mouse
     // (`gpu0`: on aarch64 `video0` is the firmware's ramfb).
     let vm = Vm {
@@ -297,6 +425,13 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
     };
     let minute = Duration::from_secs(60);
     let mut s = Session::start(vm, log)?;
+    if layout == Layout::EncryptedZfs {
+        // One prompt, the loader's; the kernel attaches with the keys it hands over (§3.4).
+        // `diskNpM`: the firmware's numbering of the disk, which differs between machines.
+        s.expect("GELI Passphrase for disk", 10 * minute)?;
+        s.expect("p3 ", minute)?;
+        s.send(&format!("{}\r", install::PASSWORD))?;
+    }
     s.expect("login: ", 10 * minute)?;
     s.send(&format!("{LOGIN}\n"))?;
     s.expect("Password:", minute)?;
@@ -306,7 +441,7 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
     s.expect(&format!("{LOGIN}@abyss:~ $ "), minute)?;
     // A command's answer, with its newline before it so the echo of the
     // command (which has `$((6*7))`, not 42) cannot match.
-    let checks: &[(&str, &str)] = &[
+    let mut checks: Vec<(&str, &str)> = vec![
         ("echo ready-$((6*7))\n", "\nready-42\r\n"),
         ("uname -v | cut -d' ' -f1\n", "\nAbyssBSD\r\n"),
         (
@@ -315,15 +450,12 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
         ),
         ("hostname\n", "\nabyss\r\n"),
         ("cat /var/db/zoneinfo\n", "\nAmerica/Chicago\r\n"),
-        ("swapinfo | grep -c '^/dev/gpt/abyssswap '\n", "\n1\r\n"),
-        (
-            "mount | grep -q ' on / .*journaled soft-updates' && echo suj-$((6*7))\n",
-            "\nsuj-42\r\n",
-        ),
-        (
-            "[ $(df -k / | awk 'NR == 2 { print $2 }') -gt 5000000 ] && echo grown-$((6*7))\n",
-            "\ngrown-42\r\n",
-        ),
+        if layout == Layout::EncryptedZfs {
+            // Swap on GELI with a one-time key, which swapon(8) attached.
+            ("swapinfo | grep -c '^/dev/gpt/abyssswap.eli '\n", "\n1\r\n")
+        } else {
+            ("swapinfo | grep -c '^/dev/gpt/abyssswap '\n", "\n1\r\n")
+        },
         (
             "pkg info -e doas && pkg info -e pkg && echo packages-$((6*7))\n",
             "\npackages-42\r\n",
@@ -344,6 +476,56 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path) -> Result<()> {
             "\nscreen-42\r\n",
         ),
     ];
+    checks.extend_from_slice(match layout {
+        Layout::Ufs => &[
+            (
+                "mount | grep -q ' on / .*journaled soft-updates' && echo suj-$((6*7))\n",
+                "\nsuj-42\r\n",
+            ),
+            (
+                "[ $(df -k / | awk 'NR == 2 { print $2 }') -gt 5000000 ] && echo grown-$((6*7))\n",
+                "\ngrown-42\r\n",
+            ),
+        ],
+        // The root is the pool's boot environment, and bsdinstall's datasets are mounted.
+        Layout::Zfs | Layout::EncryptedZfs => &[
+            (
+                "mount -p | awk '$2 == \"/\" { print $1 \"-\" $3 }'\n",
+                "\nzroot/ROOT/default-zfs\r\n",
+            ),
+            (
+                "mount -p | grep -c -E '^zroot/(home|tmp|usr/ports|usr/src|var/audit|var/crash|var/log|var/mail|var/tmp)[[:space:]]'\n",
+                "\n9\r\n",
+            ),
+            (
+                "[ $(zfs list -H -p -o avail zroot) -gt 5000000000 ] && echo roomy-$((6*7))\n",
+                "\nroomy-42\r\n",
+            ),
+            // A mode set on an open file (install(1)'s fchmod) holds on a dataset.
+            (
+                "install -m 644 /etc/hosts /tmp/fchmod && stat -f %Lp /tmp/fchmod\n",
+                "\n644\r\n",
+            ),
+        ],
+    });
+    if layout == Layout::EncryptedZfs {
+        checks.extend_from_slice(&[
+            // The pool is on the provider the kernel attached at boot, asking nothing.
+            (
+                "[ -c /dev/nda0p3.eli ] && zpool status zroot | grep -q -E 'ONLINE' && echo eli-$((6*7))\n",
+                "\neli-42\r\n",
+            ),
+            (
+                "dmesg | grep -c -E '^(GELI Passphrase|Enter passphrase)'\n",
+                "\n0\r\n",
+            ),
+            // geli(8) sees both: the root's, and swap's one-time provider (the names right-aligned).
+            (
+                "geli status | grep -c -E '^ *(nda0p3|gpt/abyssswap)\\.eli +ACTIVE '\n",
+                "\n2\r\n",
+            ),
+        ]);
+    }
     for (command, answer) in checks {
         s.send(command)?;
         s.expect(answer, 5 * minute)?;

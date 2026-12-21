@@ -173,7 +173,9 @@ public struct InstallerModel: Sendable {
               let hash = Self.hash(password, salt: salt) else { return nil }
         return Plan(disk: DiskChoice(device: d.device, serial: d.serial, bytes: d.bytes), erase: d.contents,
                     layout: layout, swapMiB: swapMiB, hostname: hostname, keymap: keymap, timezone: timezone,
-                    account: Account(login: login, fullName: fullName, passwordHash: hash), desktop: desktop)
+                    account: Account(login: login, fullName: fullName, passwordHash: hash), desktop: desktop,
+                    // The encrypted disk's passphrase is the password itself (INSTALLER.md §3.4).
+                    diskPassphrase: layout == .encryptedZfs ? password : nil)
     }
 
     /// SHA-512 `crypt` of a password (`$6$salt$…`); the password is not kept.

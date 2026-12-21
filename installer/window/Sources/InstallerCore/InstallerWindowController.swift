@@ -398,8 +398,12 @@ public final class InstallerWindowController: NSWindowController {
         }
         _ = label("File system:", x: 10, y: 92, width: 100, right: true)
         let layouts = NSPopUpButton(frame: NSRect(x: 114, y: 88, width: 220, height: 26), pullsDown: false)
-        layouts.addItems(withTitles: (model.facts?.layouts ?? [.ufs]).map { $0 == .ufs ? "UFS, journaled" : $0.rawValue })
+        let offeredLayouts = model.facts?.layouts ?? [.ufs]
+        layouts.addItems(withTitles: offeredLayouts.map(Self.layoutTitle))
+        layouts.selectItem(at: offeredLayouts.firstIndex(of: model.layout) ?? 0)
+        layouts.target = self; layouts.action = Selector("pickLayout:")
         box.addSubview(layouts)
+        fields["layout"] = layouts
         _ = label("Swap:", x: 10, y: 60, width: 100, right: true)
         let swap = NSPopUpButton(frame: NSRect(x: 114, y: 56, width: 120, height: 26), pullsDown: false)
         let sizes: [UInt64] = [512, 1024, 2048, 4096, 8192]
@@ -415,6 +419,21 @@ public final class InstallerWindowController: NSWindowController {
         model.desktop = Desktop.allCases[b.tag]
         for (k, v) in fields where k.hasPrefix("desktop.") {
             (v as? NSButton)?.state = k == "desktop.\(model.desktop.rawValue)" ? .on : .off
+        }
+    }
+
+    static func layoutTitle(_ l: Layout) -> String {
+        switch l {
+        case .ufs: "UFS, journaled"
+        case .zfs: "ZFS, with boot environments"
+        case .encryptedZfs: "ZFS, encrypted with your password"
+        }
+    }
+
+    @IBAction func pickLayout(_ sender: Any?) {
+        let offered = model.facts?.layouts ?? [.ufs]
+        if let p = sender as? NSPopUpButton, p.indexOfSelectedItem >= 0, p.indexOfSelectedItem < offered.count {
+            model.layout = offered[p.indexOfSelectedItem]
         }
     }
 

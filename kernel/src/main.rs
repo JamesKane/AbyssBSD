@@ -52,6 +52,7 @@ mod firmware_files;
 mod firstuse;
 mod fs;
 mod geom_ctl;
+mod geom_eli;
 mod geom_kern;
 mod gopkms;
 #[cfg(target_arch = "x86_64")]
@@ -226,6 +227,7 @@ fn kmain(boot_info: PhysAddr) -> ! {
     proc::sysctl_init(&s);
     coredump::sysctl_init(&s);
     geom_kern::init(&s);
+    geom_eli::init(&s);
     init::sysctl_init(&s);
     console::sysctl_init(&s);
     mib::sysctl_init(&s);

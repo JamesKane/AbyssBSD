@@ -35,7 +35,7 @@ pub use addr::{PhysAddr, PhysRange, VirtAddr};
 /// `"ABYSSBI\0"`, little-endian.
 pub const MAGIC: u64 = u64::from_le_bytes(*b"ABYSSBI\0");
 /// The handoff version this crate describes.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// A C-layout optional value.
 ///
@@ -201,7 +201,18 @@ pub struct BootInfo {
     /// Modules the loader read for the kernel to load before it mounts the root
     /// (`zfs.ko` for a ZFS root), in boot data.
     pub modules: Modules,
+    /// The GELI keys the loader derived from the passphrases it was given (each
+    /// [`GELI_KEY_LEN`] bytes, at most [`MAX_GELI_KEYS`]), in boot data apart from this
+    /// structure, for the kernel to attach the same providers with (FreeBSD's
+    /// `MODINFOMD_KEYBUF`, `KEYBUF_TYPE_GELI`). The kernel copies them out through a raw
+    /// pointer and wipes them there.
+    pub geli_keys: Table<[u8; GELI_KEY_LEN]>,
 }
+
+/// The most GELI keys a loader hands over (FreeBSD's `GELI_MAX_KEYS`).
+pub const MAX_GELI_KEYS: usize = 64;
+/// A GELI user key's length (`G_ELI_USERKEYLEN`).
+pub const GELI_KEY_LEN: usize = 64;
 
 /// The most modules a loader preloads.
 pub const MAX_MODULES: usize = 8;

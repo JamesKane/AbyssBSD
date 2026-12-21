@@ -196,6 +196,85 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
         #expect(list == golden, "\(list)")
     }
 
+    /// The ZFS layout: bsdinstall's pool and datasets, the system copied in
+    /// from the image, the pool exported at the end.
+    @Test func theZFSLayoutsStepsAreBsdinstalls() throws {
+        var p = plan(for: blank)
+        p.layout = .zfs
+        var m = machine(Inventory(disks: [blank]))
+        m.payload.layouts = [.ufs, .zfs]
+        let list = render(try steps(p, on: m))
+        let golden = String(decoding: try fixture("blank-otorongo-zfs.steps"), as: UTF8.self)
+        #expect(list == golden, "\(list)")
+    }
+
+    @Test func theEncryptedLayoutPutsThePoolOnGELI() throws {
+        var p = plan(for: blank)
+        p.layout = .encryptedZfs
+        p.diskPassphrase = "correct horse"
+        var m = machine(Inventory(disks: [blank]))
+        m.payload.layouts = [.ufs, .zfs, .encryptedZfs]
+        let s = try steps(p, on: m)
+        let list = render(s)
+        let golden = String(decoding: try fixture("blank-otorongo-encrypted-zfs.steps"), as: UTF8.self)
+        #expect(list == golden, "\(list)")
+        // The passphrase goes to `geli` on standard input, twice, and nowhere else.
+        var carried = 0
+        for step in s {
+            switch step.action {
+            case .run(let argv, let input):
+                #expect(!argv.contains { $0.contains("correct horse") })
+                if input?.bytes == Array("correct horse\n".utf8) {
+                    carried += 1
+                    #expect(argv.first == "geli")
+                }
+            case .write(_, let c), .append(_, let c):
+                #expect(!c.contains("correct horse"))
+            }
+        }
+        #expect(carried == 2 && !list.contains("correct horse"))
+    }
+
+    @Test func onlyTheEncryptedLayoutHasADiskPassword() {
+        var m = machine(Inventory(disks: [blank]))
+        m.payload.layouts = [.ufs, .zfs, .encryptedZfs]
+        func refusal(_ layout: Layout, _ pass: String?) -> Refusal? {
+            var p = plan(for: blank)
+            p.layout = layout
+            p.diskPassphrase = pass
+            if case .failure(let r) = compile(p, on: m) { return r }
+            return nil
+        }
+        #expect(refusal(.encryptedZfs, "pw") == nil)
+        #expect(refusal(.encryptedZfs, nil) == .badSetting("disk password", value: "…", why: "an encrypted disk needs one"))
+        #expect(refusal(.encryptedZfs, "") != nil)
+        #expect(refusal(.encryptedZfs, "two\nlines") != nil)
+        #expect(refusal(.encryptedZfs, String(repeating: "x", count: 256)) != nil)
+        #expect(refusal(.zfs, "pw") == .badSetting("disk password", value: "…", why: "only an encrypted disk has one"))
+        #expect(refusal(.ufs, nil) == nil)
+    }
+
+    @Test func aPlanWithoutAPassphraseReadsAsBefore() throws {
+        var p = plan(for: blank)
+        p.layout = .encryptedZfs
+        p.diskPassphrase = "s3cret"
+        #expect(try Plan(propertyList: p.propertyList()) == p)
+        p.layout = .ufs
+        p.diskPassphrase = nil
+        let list = String(decoding: try p.propertyList(), as: UTF8.self)
+        #expect(!list.contains("diskPassphrase"))
+        #expect(try Plan(propertyList: Array(list.utf8)) == p)
+    }
+
+    @Test func aLayoutTheMediumCannotInstallIsRefused() {
+        var p = plan(for: blank)
+        p.layout = .zfs
+        let m = machine(Inventory(disks: [blank]))
+        #expect(MachineFacts(m).layouts == [.ufs])
+        if case .failure(let r) = compile(p, on: m) { #expect(r == .notOnMedium("the zfs layout")) }
+        else { Issue.record("a ZFS plan on a medium without ZFS was compiled") }
+    }
+
     @Test func aDiskWithATableHasItErasedFirst() throws {
         let inv = try z690a()
         let s = try steps(plan(for: try #require(inv.disk("ada0"))), on: machine(inv))

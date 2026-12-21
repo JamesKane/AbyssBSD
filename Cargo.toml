@@ -104,6 +104,7 @@ members = [
     "lib/data/elf",
     "lib/fs/cd9660",
     "lib/fs/fat",
+    "lib/fs/geli",
     "lib/fs/geom",
     "lib/fs/zfs-boot",
     "lib/data/font",

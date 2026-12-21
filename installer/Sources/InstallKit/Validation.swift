@@ -24,7 +24,17 @@ extension Plan {
             // Never shown: it may be a password typed in the wrong place.
             return .badSetting("password", value: "…", why: why)
         }
-        return nil
+        switch (layout, diskPassphrase) {
+        case (.encryptedZfs, nil), (.encryptedZfs, ""):
+            return .badSetting("disk password", value: "…", why: "an encrypted disk needs one")
+        case (.encryptedZfs, let p?) where p.utf8.count > 255 || p.contains("\n") || p.contains("\0"):
+            // `geli` reads one line, and the loader takes at most 255 characters.
+            return .badSetting("disk password", value: "…", why: "it must be one line of at most 255 characters")
+        case (.ufs, _?), (.zfs, _?):
+            return .badSetting("disk password", value: "…", why: "only an encrypted disk has one")
+        default:
+            return nil
+        }
     }
 }
 

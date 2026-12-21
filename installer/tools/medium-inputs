@@ -4,6 +4,11 @@
 # server for `cargo xtask image --root medium` and the `<arch>-installer` boot case to stage:
 #
 #   ~/abyss/installer-inputs/<arch>/bundle/     abyss-install and the Swift libraries it needs, found by $ORIGIN
+#   ~/abyss/installer-inputs/<arch>/Installer.app/
+#                                               the window (installer/window, §5.7) for the live session: Otorongo's
+#                                               and Swift's libraries beside it (by $ORIGIN, so it does not depend on
+#                                               the commit the medium's otorongo package was built from), its
+#                                               resources in Contents/Resources; FreeBSD's libraries from the medium
 #   ~/abyss/installer-inputs/<arch>/packages/   an offline pkg repository: pkg and doas (every install), and each
 #                                               desktop's packages
 #
@@ -23,13 +28,11 @@ host=${ABYSS_BUILD_HOST:-abyss-build}
 src=abyss/installer-src
 out=abyss/installer-inputs/$arch
 
-# The package and the Otorongo packages it builds on, laid out as in the tree; the cross-build scripts.
+# The packages and the Otorongo packages they build on, laid out as in the tree; the cross-build scripts.
 ssh "$host" "mkdir -p $src/desktop/otorongo/Packages $src/tools"
-rsync -a --delete --exclude .build --exclude '.build-*' --exclude /window/ "$here/" "$host:$src/installer/"
-for p in otorongo-platform otorongo-ipc; do
-    rsync -a --delete --exclude .build --exclude '.build-*' "$here/../desktop/otorongo/Packages/$p/" \
-        "$host:$src/desktop/otorongo/Packages/$p/"
-done
+rsync -a --delete --exclude .build --exclude '.build-*' "$here/" "$host:$src/installer/"
+rsync -a --delete --exclude .build --exclude '.build-*' "$here/../desktop/otorongo/Packages/" \
+    "$host:$src/desktop/otorongo/Packages/"
 rsync -a --delete "$here/../tools/swift-cross/" "$host:$src/tools/swift-cross/"
 
 # The remote script reads its settings from the environment, so it is quoted whole.
@@ -74,6 +77,55 @@ else
     done
 fi
 ls "$o/bundle" | tr '\n' ' '; echo
+
+# The window, as an application bundle that carries its own libraries.
+export OTO_VENDORED_SYNTAX_DIR=$HOME/swift-build/syntax604/swift-syntax
+app=$o/Installer.app
+rm -rf "$app" && mkdir -p "$app/Contents/FreeBSD" "$app/Contents/Resources"
+cd ~/"$SRC"/installer/window
+if [ "$ARCH" = amd64 ]; then
+    swift build -c release --product Installer -Xlinker -rpath -Xlinker '$ORIGIN' > "$o/window-build.log" 2>&1 ||
+        { tail -20 "$o/window-build.log"; exit 1; }
+    wbin=$(swift build -c release --show-bin-path)
+    libs="$wbin /usr/local/swift6/usr/local/lib/swift/freebsd"
+else
+    wscratch=$HOME/$SRC/scratch-window-aarch64
+    sh ~/"$SRC"/tools/swift-cross/build-package.sh ~/"$SRC"/installer/window "$wscratch" -c release --product Installer \
+        -Xlinker -rpath -Xlinker '$ORIGIN' > "$o/window-build.log" 2>&1 || { tail -20 "$o/window-build.log"; exit 1; }
+    wbin=$wscratch/aarch64-unknown-freebsd/release
+    file "$wbin/Installer" | grep -q 'ELF.*aarch64' || { echo "medium-inputs: no aarch64 Installer"; exit 1; }
+    libs="$wbin $HOME/swift-build/sdk-aarch64/usr/lib/swift/freebsd"
+fi
+install -m 755 "$wbin/Installer" "$app/Contents/FreeBSD/"
+# The NEEDED closure within the build and the Swift runtime; the rest (base's, FreeBSD's packages') the medium has.
+todo=$app/Contents/FreeBSD/Installer
+while [ -n "$todo" ]; do
+    next=
+    for f in $todo; do
+        for n in $(readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+            [ -e "$app/Contents/FreeBSD/$n" ] && continue
+            for d in $libs; do
+                if [ -e "$d/$n" ]; then
+                    install -m 644 "$d/$n" "$app/Contents/FreeBSD/"; next="$next $app/Contents/FreeBSD/$n"; break
+                fi
+            done
+        done
+    done
+    todo=$next
+done
+for r in "$wbin"/*.resources "$wbin"/*.bundle; do [ -e "$r" ] && cp -R "$r" "$app/Contents/Resources/"; done
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Installer</string>
+<key>CFBundleIdentifier</key><string>org.abyssbsd.installer</string>
+<key>CFBundleName</key><string>Installer</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+echo "Installer.app: $(ls "$app/Contents/FreeBSD" | wc -l) files, $(ls "$app/Contents/Resources" | tr '\n' ' ')"
+cd ~/"$SRC"/installer
 
 # The offline repository: pkg and doas for every install; Otorongo's packages and every FreeBSD package they need;
 # then one catalogue of them all.

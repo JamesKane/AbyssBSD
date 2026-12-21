@@ -498,3 +498,99 @@ fn ccm_matches_openssl() {
     let mut long = std::vec![0u8; crate::ccm::MAX + 1];
     assert!(crate::ccm::seal(&aes, &[0; 12], &[], &mut long).is_none());
 }
+
+#[test]
+fn md5_matches_rfc_1321() {
+    use crate::md5::{Md5, md5};
+    assert_eq!(
+        md5(b"").as_slice(),
+        unhex("d41d8cd98f00b204e9800998ecf8427e")
+    );
+    assert_eq!(
+        md5(b"abc").as_slice(),
+        unhex("900150983cd24fb0d6963f7d28e17f72")
+    );
+    assert_eq!(
+        md5(b"The quick brown fox jumps over the lazy dog").as_slice(),
+        unhex("9e107d9d372bb6826bd81d3542a419d6")
+    );
+    // Across block edges, fed in uneven pieces.
+    let data: std::vec::Vec<u8> = (0..768u32).map(|i| (i % 256) as u8).collect();
+    let mut h = Md5::new();
+    for piece in data.chunks(37) {
+        h.update(piece);
+    }
+    assert_eq!(
+        h.finish().as_slice(),
+        unhex("e6899eaaf06fd702f3ed3f988eb19362")
+    );
+}
+
+#[test]
+fn pbkdf2_hmac_sha512_matches_known_answers() {
+    use crate::{pbkdf2, sha512::Sha512};
+    let mut out = [0u8; 64];
+    pbkdf2::derive::<Sha512>(b"password", b"salt", 1, &mut out);
+    assert_eq!(
+        out.as_slice(),
+        unhex(
+            "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce"
+        )
+    );
+    pbkdf2::derive::<Sha512>(b"password", b"salt", 2, &mut out);
+    assert_eq!(
+        out.as_slice(),
+        unhex(
+            "e1d9c16aa681708a45f5c7c4e215ceb66e011a2e9f0040713f18aefdb866d53cf76cab2868a39b9f7840edce4fef5a82be67335c77a6068e04112754f27ccf4e"
+        )
+    );
+    // Longer than one digest: a second block, cut short.
+    let mut long = [0u8; 80];
+    pbkdf2::derive::<Sha512>(
+        b"passwordPASSWORDpassword",
+        b"saltSALTsaltSALTsaltSALTsaltSALTsalt",
+        4096,
+        &mut long,
+    );
+    assert_eq!(
+        long.as_slice(),
+        unhex(
+            "8c0511f4c6e597c6ac6315d8f0362e225f3c501495ba23b868c005174dc4ee71115b59f9e60cd9532fa33e0f75aefe30225c583a186cd82bd4daea9724a3d3b804f75bdd41494fa324cab24bcc680fb3"
+        )
+    );
+}
+
+#[test]
+fn xts_aes_matches_ieee_1619() {
+    use crate::xts::Xts;
+    // Vectors 1 and 2 of IEEE 1619-2007, Annex B.
+    let x = Xts::new(&[0; 32]).unwrap();
+    let mut d = [0u8; 32];
+    x.encrypt(&[0; 16], &mut d);
+    assert_eq!(
+        d.as_slice(),
+        unhex("917cf69ebd68b2ec9b9fe9a3eadda692cd43d2f59598ed858c02c2652fbf922e")
+    );
+    x.decrypt(&[0; 16], &mut d);
+    assert_eq!(d, [0; 32]);
+    let mut key = [0x11u8; 32];
+    key[16..].fill(0x22);
+    let x = Xts::new(&key).unwrap();
+    let mut iv = [0u8; 16];
+    iv[..8].copy_from_slice(&0x33_3333_3333u64.to_le_bytes());
+    let mut d = [0x44u8; 32];
+    x.encrypt(&iv, &mut d);
+    assert_eq!(
+        d.as_slice(),
+        unhex("c454185e6a16936e39334038acef838bfb186fff7480adc4289382ecd6d394f0")
+    );
+    // A 256-bit pair and a whole sector: decryption undoes encryption, and every block differs.
+    let key: std::vec::Vec<u8> = (0..64).collect();
+    let x = Xts::new(&key).unwrap();
+    let mut sector = [0x5au8; 4096];
+    x.encrypt(&iv, &mut sector);
+    assert!(sector.as_chunks::<16>().0.windows(2).all(|w| w[0] != w[1]));
+    x.decrypt(&iv, &mut sector);
+    assert_eq!(sector, [0x5a; 4096]);
+    assert!(Xts::new(&[0; 48]).is_none());
+}

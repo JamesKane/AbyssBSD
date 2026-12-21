@@ -69,7 +69,7 @@ public struct MachineFacts: Sendable, Equatable {
         keymaps = machine.keymaps.sorted()
         timezones = machine.timezones.sorted()
         desktops = Desktop.allCases.filter { $0 == .none || !(machine.payload.desktops[$0] ?? []).isEmpty }
-        layouts = [.ufs]
+        layouts = Layout.allCases.filter { machine.payload.layouts.contains($0) }
     }
 }
 

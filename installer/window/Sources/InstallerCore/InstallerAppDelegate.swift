@@ -21,7 +21,20 @@ public final class InstallerAppDelegate: NSObject, NSApplicationDelegate {
         c.window?.center()
         c.showWindow(nil)
         NSApp.activate()
+        // The boot case's drive (InstallerDriver): a script of what to choose.
+        if let path = ProcessInfo.processInfo.environment["ABYSS_INSTALLER_DRIVE"], !path.isEmpty {
+            guard let bytes = FileManager.default.contents(atPath: path).map({ [UInt8]($0) }),
+                  let script = DriveScript(propertyList: bytes) else {
+                FileHandle.standardError.write(Data("Installer: stopped: cannot read the drive script \(path)\n".utf8))
+                return
+            }
+            let d = InstallerDriver(controller: c, script: script)
+            driver = d
+            d.run()
+        }
     }
+
+    private var driver: InstallerDriver?
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 

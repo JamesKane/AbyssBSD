@@ -147,6 +147,18 @@ private func ask(_ s: InstallServer, _ r: Request, uid: UInt32 = 1001) throws ->
         for e in events { #expect(!String(decoding: e.encoded(), as: UTF8.self).contains(hash)) }
     }
 
+    @Test func aFailedStepNeverShowsTheDiskPasswordEvenWithoutItsLineEnd() {
+        let steps = [Step(.run(["geli", "init", "/dev/gpt/abyssroot"], input: Secret("hunter2\n", name: "disk password")),
+                          "encrypt the system partition")]
+        struct Echo: StepRunner {
+            func run(_ step: Step) -> StepOutcome { .failed("geli: bad passphrase hunter2 (try again)\n") }
+        }
+        let end = execute(steps, device: "nda0", with: Echo()) { _ in }
+        guard case .failed(_, _, let output) = end else { Issue.record("no failure"); return }
+        #expect(!output.contains("hunter2") && output.contains("<secret>"))
+        #expect(render(steps).contains("< (disk password)"))
+    }
+
     @Test func oneInstallAtATime() throws {
         let s = server()
         // While one install runs (its first step's event), a second is turned away.

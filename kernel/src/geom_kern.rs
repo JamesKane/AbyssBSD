@@ -83,6 +83,7 @@ const CLASS_IDS: u64 = 0xffff_ffff_8190_0000;
 const OBJECT_IDS: u64 = 0xffff_f800_0000_0000;
 const MOUNT_IDS: u64 = 0xffff_fc00_0000_0000;
 const ZFS_IDS: u64 = 0xffff_fa00_0000_0000;
+const ELI_IDS: u64 = 0xffff_f900_0000_0000;
 
 /// The objects of one disk or partition, each an id slot: its own geom
 /// and provider, its PART geom and consumer, its DEV geom (and consumer,
@@ -559,6 +560,24 @@ impl Builder<'_> {
             );
             self.m.set_provider_config(p, config, txt);
             (p, (md.fwheads, md.fwsectors))
+        } else if let Some(e) = crate::geom_eli::info(d) {
+            // An attached GELI provider: its geom, a consumer of its parent, and its provider
+            // (`g_eli_create`, `g_eli_dumpconf`). The class is here only while one is attached,
+            // as a loaded module's is.
+            let c = match self.m.class(crate::geom_eli::CLASS) {
+                Some(c) => c,
+                None => self.m.add_class(ELI_IDS, crate::geom_eli::CLASS),
+            };
+            let g = self.m.add_geom(c, id(serial, GEOM), d.name(), Kind::Eli);
+            if let Some(parent) = self.m.provider(&e.parent) {
+                let cp = self.m.attach(g, id(serial, GEOM) | 8, parent);
+                self.m.open(cp, Access::new(1, u32::from(!e.read_only), 1));
+            }
+            self.m.set_geom_config(g, e.config);
+            let p = self
+                .m
+                .add_provider(g, id(serial, PROVIDER), d.name(), media);
+            (p, (0, 0))
         } else {
             let c = self.class("DISK");
             let g = self.m.add_geom(c, id(serial, GEOM), d.name(), Kind::Disk);
@@ -829,7 +848,8 @@ pub(crate) fn build() -> Mesh {
         claims: storage::disk::all()
             .into_iter()
             .filter_map(|d| {
-                let claims = d.claims();
+                // ZFS's own: the ELI class claims its parents too, and has a geom of its own.
+                let claims = d.claims("zfs");
                 let writes = claims.iter().any(|&(_, w)| w);
                 let (on, _) = claims.first()?;
                 Some((String::from(on.provider()), d.serial(), writes))
