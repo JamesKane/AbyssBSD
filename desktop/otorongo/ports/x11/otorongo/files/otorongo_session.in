@@ -74,9 +74,13 @@ otorongo_session_prestart()
 	/bin/chmod 700 "${runtime}"
 	mode=
 	checkyesno otorongo_session_autologin && mode="OTO_AUTOLOGIN=1"
+	# The path a login gives (login.conf's default class, as login(1) and sshd set it through setusercontext(3)),
+	# so that the session's Terminal finds the administrator's commands in /sbin and /usr/sbin; daemon(8) applies
+	# no login class.
+	path="/sbin:/bin:/usr/sbin:/usr/bin:%%PREFIX%%/sbin:%%PREFIX%%/bin:${home}/bin"
 	command_args="-f -u ${session_user} -p ${pidfile} -o ${logfile} -T ${name} \
 /usr/bin/env HOME=${home} USER=${session_user} LOGNAME=${session_user} \
-XDG_RUNTIME_DIR=${runtime} LIBSEAT_BACKEND=seatd PATH=%%PREFIX%%/bin:/usr/bin:/bin ${mode} ${otorongo_session_args} \
+XDG_RUNTIME_DIR=${runtime} LIBSEAT_BACKEND=seatd PATH=${path} ${mode} ${otorongo_session_args} \
 %%PREFIX%%/bin/otorongo-session"
 	# seatd binds the session to the virtual terminal that is in front when
 	# it opens the seat, so the VT is taken first and waited for. `vt(4)`

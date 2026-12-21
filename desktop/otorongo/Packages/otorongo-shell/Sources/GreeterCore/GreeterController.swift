@@ -31,6 +31,13 @@ public struct FakeAuthenticator: Authenticator {
     }
 }
 
+/// The login panel's window: no title bar, yet key, as a login window is, so that it takes the pointer as well as the
+/// keyboard. A borderless window cannot become key, and a click in a window that is not key only activates it.
+@MainActor
+final class GreeterWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
+
 @MainActor
 public final class GreeterController {
     public let window: NSWindow
@@ -44,7 +51,7 @@ public final class GreeterController {
         self.model = model
         self.authenticator = authenticator
         panel = GreeterPanelView(model: model)
-        window = NSWindow(contentRect: panel.frame, styleMask: [], backing: .buffered, defer: false)
+        window = GreeterWindow(contentRect: panel.frame, styleMask: [], backing: .buffered, defer: false)
         window.title = "Login"
         window.contentView = panel
         window.isReleasedWhenClosed = false
