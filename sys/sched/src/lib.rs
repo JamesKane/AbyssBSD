@@ -448,6 +448,22 @@ impl Drop for RunQueueGuard<'_> {
     }
 }
 
+/// What becomes of the thread a CPU switches away from, once it is off that
+/// CPU. [`switch_away`] decides, while the thread is still its own: from the
+/// moment `on_cpu` is clear, another CPU may run the thread, and its state
+/// then says what it does there (a sleeper woken at once can be dead by the
+/// time this CPU looks, and that CPU has it reaped).
+enum Outgoing {
+    /// Nothing to do: a run queue has it, or it is the idle thread.
+    Queued,
+    /// It sleeps; the switch's reference goes.
+    Asleep(Arc<Thread>),
+    /// It is bound to another CPU: woken there.
+    Moving(Arc<Thread>),
+    /// It ended, in this switch: reaped.
+    Dead(Arc<Thread>),
+}
+
 /// A CPU's scheduling state.
 pub struct PerCpu {
     id: CpuId,
@@ -456,12 +472,8 @@ pub struct PerCpu {
     idle: Cell<*const Thread>,
     /// The thread just switched away from, for [`finish_switch`].
     prev: Cell<*const Thread>,
-    /// The previous thread's reference, when the switch path still owns
-    /// it (it slept or died rather than going back on a queue).
-    prev_owned: Cell<Option<Arc<Thread>>>,
-    /// The previous thread is moving to the CPU it is bound to: once it is
-    /// off this one, it is woken there.
-    prev_moving: Cell<bool>,
+    /// What becomes of it, decided before the switch.
+    outgoing: Cell<Outgoing>,
     runq: LockedRunQueue,
     need_resched: AtomicBool,
     /// When the running thread's slice started, in platform time.
@@ -582,8 +594,7 @@ fn new_percpu(id: CpuId) -> &'static mut PerCpu {
         current: Cell::new(ptr::null()),
         idle: Cell::new(ptr::null()),
         prev: Cell::new(ptr::null()),
-        prev_owned: Cell::new(None),
-        prev_moving: Cell::new(false),
+        outgoing: Cell::new(Outgoing::Queued),
         runq: LockedRunQueue::new(),
         slice_start: Cell::new(0),
         need_resched: AtomicBool::new(false),
@@ -1472,10 +1483,6 @@ pub(crate) fn switch_away() {
     let mut inner = cur.inner.lock();
     let state = inner.state;
     let elapsed = now.saturating_sub(inner.since);
-    if state == State::Dead {
-        cur.dbg[0].fetch_add(1, Ordering::Relaxed);
-        cur.dbg[1].store(u64::from(c.id.0), Ordering::Relaxed);
-    }
     if !cur.idle {
         // `sched_switch`: the time since the last update was spent running.
         inner.pct.update(hz_of(now), true);
@@ -1503,7 +1510,6 @@ pub(crate) fn switch_away() {
             c.runq.lock().push(Arc::clone(&cur), prio);
         }
     }
-    c.prev_moving.set(moving);
     // Under the thread lock, with the state changed: `runtime` adds the
     // slice in progress only while the thread is running, so the two
     // never count it twice or not at all.
@@ -1557,24 +1563,27 @@ pub(crate) fn switch_away() {
     }
     next.switches.fetch_add(1, Ordering::Relaxed);
     count_switch(c, now);
-    // `owned` is dropped by the incoming side unless the thread is dead,
-    // in which case the reaper takes it.
-    let keep = match owned {
-        Some(t) if state == State::Running && !moving => {
+    let outgoing = match owned {
+        None => Outgoing::Queued,
+        Some(t) if moving => Outgoing::Moving(t),
+        Some(t) => match state {
+            State::Dead => Outgoing::Dead(t),
             // Queued already; the queue holds its own reference.
-            drop(t);
-            None
-        }
-        other => other,
+            State::Running => {
+                drop(t);
+                Outgoing::Queued
+            }
+            State::New | State::Sleeping | State::Runnable => Outgoing::Asleep(t),
+        },
     };
     c.prev.set(cur_ptr);
-    c.prev_owned.set(keep);
+    c.outgoing.set(outgoing);
     set_current(c, Arc::into_raw(next));
 
     // SAFETY: interrupts are masked; `next`'s context was saved by a
     // switch or made by `Context::init`, its stack is mapped, and no other
     // CPU runs it (`on_cpu` was clear). `cur_ptr` stays valid: the run
-    // queue, a wait queue, or `prev_owned` holds a reference.
+    // queue, a wait queue, or `outgoing` holds a reference.
     unsafe {
         fpu::switch_out(&*cur_ptr);
         // A user thread's thread registers may have changed (`sysarch`,
@@ -1650,26 +1659,25 @@ fn finish_switch() {
     let c = this_cpu();
     load_space(c);
     let prev = c.prev.replace(ptr::null());
-    let owned = c.prev_owned.take();
+    let outgoing = c.outgoing.replace(Outgoing::Queued);
     if prev.is_null() {
         return;
     }
-    // SAFETY: `prev` is kept alive by a queue or by `owned`.
+    // SAFETY: `prev` is kept alive by a queue or by `outgoing`.
     let prev_thread = unsafe { &*prev };
     // Release: everything the outgoing thread did, and its saved context,
-    // is visible to the next CPU that resumes it.
+    // is visible to the next CPU that resumes it. The thread is that CPU's
+    // from here on: its state is not looked at again.
     prev_thread.on_cpu.store(false, Ordering::Release);
-    let moving = c.prev_moving.replace(false);
-    if let Some(t) = owned {
-        if moving {
-            // Off this CPU now: wake it where it is bound.
-            make_runnable(t);
-        } else if t.inner.lock().state == State::Dead {
+    match outgoing {
+        Outgoing::Queued => {}
+        Outgoing::Asleep(t) => drop(t),
+        // Off this CPU now: wake it where it is bound.
+        Outgoing::Moving(t) => make_runnable(t),
+        Outgoing::Dead(t) => {
             // Reaped by the next thread to start, or after a while
             // (`thread_stash`): waking a thread here would cost each exit
             // a wakeup, often of another CPU.
-            t.dbg[2].fetch_add(1, Ordering::Relaxed);
-            t.dbg[3].store(u64::from(c.id.0), Ordering::Relaxed);
             let mut z = ZOMBIES.lock();
             if z.is_empty() {
                 ZOMBIES_SINCE.store(platform().now(), Ordering::Relaxed);

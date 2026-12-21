@@ -140,17 +140,13 @@ Tried and dropped: waking a taskq worker after unlocking its queue (no change).
 
 ## 3. Open
 
-- A scheduler panic, twice in about 45 release runs of `x86_64-kld` (never in 400 pool
-  import/export cycles, not more often with the host CPUs loaded): `thread vdev_validate` / `vdev_open
-  already on a list (state Dead, on_cpu false, this list holds 1)`, from `sched::finish_switch` on a
-  secondary CPU's idle thread, right after a `zpool export`. The second run's message says the thread was
-  pushed at `sys/sched/src/lib.rs:1671` (the zombie list) before and now again at the same line: a dead
-  thread went through `finish_switch` twice, with nothing reaping it in between. Ruled out by reading:
-  `make_runnable` (refuses a dead thread), `wake_all`/mutex `unlock_slow` (their local lists hold sleeping
-  threads only), the list code (`unlink` clears the link), the taskq and `spl_thread_exit` paths (one exit).
-  The panic now prints the last push site and four counters (`Thread::dbg`: switches away while dead and
-  their CPU, queues for reaping and their CPU), so the next occurrence says whether `switch_away` ran
-  twice for the thread (it would then have been current on two CPUs) or `finish_switch` ran twice for one
-  switch. Logs: `~/.cache/abyss-z3f/sched-panic-1.log`, `loop-8.log`.
+- ~~A scheduler panic, twice in about 45 release runs of `x86_64-kld`~~ (`thread vdev_validate already on a list
+  (state Dead...)`, from `finish_switch`). **Fixed 2026-12-21.** Not ZFS's: `finish_switch` cleared the outgoing
+  thread's `on_cpu` and then read its state to see whether it had died. A thread that had only gone to sleep could be
+  woken in between, run on another CPU and exit there; both CPUs then queued it for reaping (or the first one while
+  it still ran, so its stack could be freed under it). `switch_away` now decides what becomes of the thread while it
+  is still its own (`Outgoing`). With the window widened to 20 microseconds the old code panics at once in the ktest
+  `a_thread_that_exits_as_soon_as_it_is_woken_is_reaped_once` (switched away dead once, queued twice), and the new
+  code passes it.
 - Z3's leftovers that belong to speed: the stack copies of HMAC state, key schedules, `kmem_cache`
   object retention, scatter lists (ZFS-NATIVE.md §4).

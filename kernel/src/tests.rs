@@ -685,6 +685,40 @@ ktest! {
 }
 
 ktest! {
+    fn a_thread_that_exits_as_soon_as_it_is_woken_is_reaped_once() {
+        // Each thread is woken while the CPU it went to sleep on may still
+        // be finishing the switch away from it, runs on another CPU and
+        // exits there. The first CPU must not take it for a thread that
+        // died in its own switch (it would be queued for reaping twice).
+        use core::sync::atomic::AtomicBool;
+        struct Gate {
+            open: AtomicBool,
+            q: sched::WaitQueue,
+        }
+        for _ in 0..2000 {
+            let gate = alloc::sync::Arc::new(Gate {
+                open: AtomicBool::new(false),
+                q: sched::WaitQueue::new(),
+            });
+            let g = alloc::sync::Arc::clone(&gate);
+            let t = sched::spawn("brief", sched::Priority::KERNEL, move |s| {
+                g.q.wait_until(s, || g.open.load(Ordering::Acquire));
+            })
+            .unwrap();
+            // Asleep, or about to be: no sleep here, to wake it at once.
+            while gate.q.waiters() == 0 {
+                core::hint::spin_loop();
+                sched::preempt_point();
+            }
+            gate.open.store(true, Ordering::Release);
+            gate.q.wake_all();
+            t.join(&cx());
+        }
+        sched::reap_zombies();
+    }
+}
+
+ktest! {
     fn clock_advances_and_sleeps_last() {
         let t0 = crate::time::now_ns();
         crate::time::sleep_ns(&cx(), 20_000_000);

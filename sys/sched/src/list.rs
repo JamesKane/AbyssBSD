@@ -71,13 +71,12 @@ impl ThreadList {
                 let state = (*p).inner.try_lock().map(|i| i.state);
                 panic!(
                     "thread {} already on a list (state {state:?}, on_cpu {}, this list holds {}), \
-                     pushed at {:?} before, now at {}; dbg {:?}",
+                     pushed at {:?} before, now at {}",
                     (*p).name(),
                     (*p).on_cpu.load(core::sync::atomic::Ordering::Relaxed),
                     self.len,
                     link.pushed_at,
-                    core::panic::Location::caller(),
-                    (*p).dbg
+                    core::panic::Location::caller()
                 );
             }
             link.linked = true;

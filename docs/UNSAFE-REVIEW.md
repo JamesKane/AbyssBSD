@@ -624,7 +624,8 @@ FILES: 15 reviewed of 15 with unsafe
   owning CPU with interrupts masked. `PerCpu::current` owns one strong reference to the running
   thread. A thread's `context`, `tls`, `space` are written by the thread itself or the CPU
   switching it out, and read by the CPU switching it in after `on_cpu` clears. The outgoing
-  thread stays alive across `hal::switch` through a queue or `prev_owned`.
+  thread stays alive across `hal::switch` through a queue or `outgoing`. Once `finish_switch` clears
+  its `on_cpu`, the thread belongs to whichever CPU runs it next: its state is not read again.
 - Findings:
   - UNSOUND sys/sched/src/lib.rs:576: `current()` returns `&'static Thread`, but a thread is
     freed once it has exited and the last `Arc` is dropped (the reaper). `Thread` is `Sync`, so
@@ -668,6 +669,7 @@ FILES: 15 reviewed of 15 with unsafe
 - Findings: none
 - Self-review, 2026-12-10 (Claude Sonnet 5.5, solo): `push_back`'s "already on a list" assertion became a panic that names the thread and reports its state (`try_lock`, so it cannot deadlock), `on_cpu` and the list length; no other change to the list code.
 - Self-review, 2026-12-18 (Claude Sonnet 5.5, solo, not independent): the same panic also reports where the thread was last pushed (`Link::pushed_at`, a `&'static Location` set under the list's lock and reset with the link) and the thread's `dbg` counters (atomics, read through the live `p`); nothing else in the list code changed.
+- Self-review, 2026-12-21 (Claude Opus 5.6, solo, not independent): the panic no longer prints the `dbg` counters, which are gone with the race they were for (`finish_switch` queued a thread for reaping twice); no other change to the list code.
 
 ### sys/sched/src/lock/contention.rs
 - Sites: 1

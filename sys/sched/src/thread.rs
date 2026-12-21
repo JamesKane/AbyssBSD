@@ -419,10 +419,6 @@ pub struct Thread {
     pub(crate) context: UnsafeCell<hal::Context>,
     /// Set while a CPU is running the thread or still saving its context.
     pub(crate) on_cpu: AtomicBool,
-    /// Diagnostics for the panic of a dead thread queued for reaping twice
-    /// (`ThreadList::push_back`): how often it was switched away from while dead, the CPU of
-    /// the last, how often it was queued for reaping, the CPU of the last.
-    pub(crate) dbg: [core::sync::atomic::AtomicU64; 4],
     pub(crate) idle: bool,
     pub(crate) stack: SpinLock<Option<Stack>>,
     /// The body, taken when the thread first runs.
@@ -591,7 +587,6 @@ impl Thread {
             link: UnsafeCell::new(Link::new()),
             context: UnsafeCell::new(context),
             on_cpu: AtomicBool::new(false),
-            dbg: [const { core::sync::atomic::AtomicU64::new(0) }; 4],
             idle,
             stack: SpinLock::new(stack),
             entry: SpinLock::new(entry),

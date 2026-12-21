@@ -151,7 +151,7 @@ Z2 to Z5 are merged to `main` (unpushed). `fs.zfs` geometric mean 1.017.
 | # | Item | Source | Size |
 |---|---|---|---|
 | Z1 | Speed left: `fsync` 1.27 (an extra completion hop, `modules/zfs/src/os/disk.rs`), create 1.24, `seq_read.warm` 1.20, extract 1.11, readdir and `rand_read` 1.13, unlink 1.10. Z3 leftovers that belong to speed: stack HMAC state, key schedules, `kmem_cache` retention, scatter lists | ZFS-Z5 §3 | M |
-| Z2 | **Scheduler panic** "thread vdev_validate already on a list (state Dead)", `sched/list.rs:68`: `finish_switch` double on the zombie list, about 2 in 45 release `x86_64-kld` runs. Parked; the panic message carries diagnostics (8d709093) | ZFS-Z5 §3 | M |
+| Z2 | ~~**Scheduler panic** "thread vdev_validate already on a list (state Dead)"~~ **Fixed 2026-12-21**: a race in `finish_switch`, which read the outgoing thread's state after letting other CPUs run it | ZFS-Z5 §3 | done |
 | Z3 | One unexplained X870E reset on the first unmount or export of `abzhw` after a large copy; not reproduced | mem:zfs-z4-handoff | S-M |
 | Z4 | aarch64 has only the kld run for the Z5 changes; no pjdfstest or full CI after Z5 (belongs to the phase-end run, V1) | mem:zfs-z5-handoff | S |
 | Z5 | Z3 open: stale snapshot name after rename; cipher key schedules and HMAC state not wiped; `zfs.mount_snapshot` jail parameter; ETXTBSY on `..` xattr set; K4 GEOM topology lock for volumes (deadlock risk; status unclear) | mem:zfs-z2-handoff, ZFS-Z3 | S-M |
