@@ -338,3 +338,108 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
         #expect(quoted("Kim Doe") == "'Kim Doe'" && quoted("it's") == "'it'\\''s'" && quoted("-G") == "-G")
     }
 }
+
+/// Partitions only: an install in place of some partitions, keeping the rest.
+/// Fixtures/freebsd-x870e.xml is `kern.geom.confxml` from the X870E under stock
+/// FreeBSD 15.1 (2026-12-20), running from nda1: nda1 holds an earlier AbyssBSD
+/// (p1 `abyssefi`, p2 `abyssroot`), stock FreeBSD (p3 to p5, mounted) and an
+/// exported test pool (p6 `abyszfs`).
+@Suite struct PartitionsOnlyTests {
+    private func x870e() throws -> Inventory { try Inventory(confxml: try fixture("freebsd-x870e.xml")) }
+
+    private func partial(_ disk: Disk, replacing indexes: [Int]) -> Plan {
+        var p = plan(for: disk)
+        p.erase = disk.allPartitions.filter { indexes.contains($0.index) }.map(ErasedPartition.init)
+        p.partitionsOnly = true
+        return p
+    }
+
+    private func refusal(_ plan: Plan, on m: Machine) -> Refusal? {
+        if case .failure(let r) = compile(plan, on: m) { return r }
+        return nil
+    }
+
+    @Test func eachPartitionsPlaceIsRead() throws {
+        let nda1 = try #require(try x870e().disk("nda1"))
+        #expect(nda1.serial == "24413C804394" && nda1.busy)
+        #expect(nda1.allPartitions.map(\.label) == ["abyssefi", "abyssroot", "fbsdefi", "fbsdroot", "fbsdswap", "abyszfs"])
+        #expect(nda1.allPartitions.map(\.start) == [2048, 1_050_624, 248_514_560, 250_611_712, 460_326_912, 477_104_128])
+        #expect(nda1.allPartitions[1].end == 248_514_559)
+    }
+
+    /// The earlier AbyssBSD's partitions, in use by nothing, beside a running
+    /// FreeBSD: its ESP is kept in place (the firmware's entry names its GUID),
+    /// its root is removed, and swap and the new root take that space.
+    @Test func theEarlierSystemsPartitionsAreReplacedAndTheRestKept() throws {
+        let inv = try x870e()
+        let nda1 = try #require(inv.disk("nda1"))
+        let list = render(try compile(partial(nda1, replacing: [1, 2]), on: machine(inv)).get())
+        let golden = String(decoding: try fixture("x870e-replace-otorongo.steps"), as: UTF8.self)
+        #expect(list == golden, "\(list)")
+        for kept in ["nda1p3", "nda1p4", "nda1p5", "nda1p6", "destroy", "-i 3 ", "-i 4 ", "-i 5 ", "-i 6 "] {
+            #expect(!list.contains(kept), "\(kept)")
+        }
+    }
+
+    @Test func partitionsThatAreNotSideBySideAreRefused() throws {
+        let inv = try x870e()
+        let nda1 = try #require(inv.disk("nda1"))
+        #expect(refusal(partial(nda1, replacing: [1, 3]), on: machine(inv))
+                    == .notSideBySide("nda1", between: ErasedPartition(index: 2, type: "freebsd-ufs", label: "abyssroot")))
+    }
+
+    @Test func aPoolsOrABusyPartitionIsRefusedAndTheKeptOnesMayBeInUse() throws {
+        let inv = try x870e()
+        let nda1 = try #require(inv.disk("nda1"))
+        #expect(refusal(partial(nda1, replacing: [6]), on: machine(inv)) == .diskHoldsPool("nda1"))
+        #expect(refusal(partial(nda1, replacing: [4]), on: machine(inv)) == .diskInUse("nda1"))
+        #expect(refusal(partial(nda1, replacing: [1, 2]), on: machine(inv, medium: ["nda1"])) == .diskHoldsMedium("nda1"))
+    }
+
+    @Test func whatWasShownIsWhatIsReplaced() throws {
+        let inv = try x870e()
+        let nda1 = try #require(inv.disk("nda1"))
+        var p = partial(nda1, replacing: [1, 2])
+        p.erase[1].label = "fbsdroot"
+        if case .contentsChanged = refusal(p, on: machine(inv)) {} else { Issue.record("a label that differs") }
+        p.erase = []
+        #expect(refusal(p, on: machine(inv)) == .noTableToKeep("nda1"))
+        #expect(refusal(partial(blank, replacing: []), on: machine(Inventory(disks: [blank]))) == .noTableToKeep("vtbd1"))
+    }
+
+    @Test func tooLittleSpaceOrAKeptSystemLabelIsRefused() throws {
+        let inv = try x870e()
+        let nda1 = try #require(inv.disk("nda1"))
+        // A kept partition would still carry a label the new system is found by.
+        #expect(refusal(partial(nda1, replacing: [1]), on: machine(inv)) == .labelTaken("abyssroot", on: "nda1"))
+        #expect(refusal(partial(nda1, replacing: [2]), on: machine(inv)) == .labelTaken("abyssefi", on: "nda1"))
+        // The ESP alone: room for it, not for the system.
+        var inv2 = inv
+        let i = try #require(inv2.disks.firstIndex { $0.name == "nda1" })
+        inv2.disks[i].table?.partitions[1].label = "old"
+        let needs: UInt64 = (512 + 4096 + 4) << 20 + (8 << 30)
+        #expect(refusal(partial(inv2.disks[i], replacing: [1]), on: machine(inv2))
+                    == .spaceTooSmall("nda1", has: 512 << 20, needs: needs))
+    }
+
+    /// No ESP among them: one is made at the start of the space, at the first free index.
+    @Test func anESPIsMadeWhenNoneIsReplaced() throws {
+        let part = { (i: Int, type: String, label: String, start: UInt64, end: UInt64) in
+            Partition(name: "vtbd1p\(i)", index: i, type: type, label: label, bytes: (end - start + 1) * 512, busy: false,
+                      start: start, end: end)
+        }
+        var disk = blank
+        disk.bytes = 32 << 30
+        disk.table = PartitionTable(scheme: "GPT", partitions: [
+            part(1, "efi", "otherefi", 40, 1_048_615),
+            part(2, "freebsd-ufs", "old", 1_048_616, 31_457_319),
+            part(3, "freebsd-ufs", "keep", 31_457_320, 33_554_431),
+        ])
+        let list = render(try compile(partial(disk, replacing: [2]), on: machine(Inventory(disks: [disk]))).get())
+        #expect(list.contains("gpart delete -i 2 vtbd1"))
+        #expect(list.contains("gpart add -b 1050624 -t efi -s 512m -l abyssefi -i 2 vtbd1"))
+        #expect(list.contains("gpart add -b 2099200 -t freebsd-swap -s 4096m -l abyssswap -i 4 vtbd1"))
+        #expect(list.contains("gpart add -b 10487808 -t freebsd-ufs -l abyssroot -i 5 vtbd1"))
+        #expect(list.contains("of=/dev/vtbd1p2 ") && list.contains("growfs -y /dev/vtbd1p5"))
+    }
+}

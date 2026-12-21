@@ -65,8 +65,8 @@ FreeBSD's own layout and configuration, so an installed system is one FreeBSD to
 
 - Legacy BIOS, CSM, or MBR boot (ADR-0006).
 - Forth or Lua menus, `loader.rc`, or loading kernel modules (the kernel is static).
-- Installing beside another system on the same disk. The installer uses whole disks; resizing
-  another system's partitions is out of scope.
+- Resizing another system's partitions. The installer takes a whole disk, or (`partitionsOnly`,
+  §5.2) partitions side by side that it replaces, keeping the disk's others as they are.
 - Network installs. Sets and packages come from the medium.
 - An update tool. Updating into a new boot environment is §10 question 1.
 
@@ -285,6 +285,7 @@ A property list, one install:
 |---|---|---|
 | `disk` | device name, **serial number and size in bytes** | The disk exists with that serial and size when `abyss-install` runs (not when the window was drawn); a whole disk, not a partition |
 | `erase` | what the person was told is on the disk (partition types and labels, file systems) | Equal to what is there now: what was shown is what is lost. Absent only for a disk with no partition table |
+| `partitionsOnly` | optional; true: `erase` names only the partitions the new system replaces, and the disk's others are kept | A GPT disk; each named partition there now as shown; side by side (no kept partition among them); together big enough for ESP, swap and root. An ESP that comes first among them is kept in place and rewritten, so its partition GUID, which the firmware's boot entry names, stays; the rest are deleted and the swap and root added in their space, at explicit sectors and indexes |
 | `layout` | `ufs`, `zfs` or `encrypted-zfs` | Known; ZFS only where `zfs.ko` is on the medium |
 | `diskPassphrase` | the GELI passphrase (the account password), `encrypted-zfs` only | One line, not empty, at most 255 bytes, no NUL; absent for the other layouts; never printed |
 | `swap` | MiB | Whole MiB; the disk holds ESP, swap and a root of at least 8 GiB |
@@ -303,7 +304,9 @@ no root login; the administrator acts as root with `doas` and their own password
 running root or the medium; holds a ZFS pool (imported or not); is not the plan's (serial or size
 differ); holds anything not listed in the plan's `erase`; is too small. It also refuses when another
 disk already carries one of the labels it would write (`abyssefi`, `abyssswap`, `abyssroot`), since
-`fstab` names partitions by label. The refusal happens while the plan is compiled, so **no step list
+`fstab` names partitions by label. With `partitionsOnly` the same rules apply to the partitions it
+replaces (in use, a pool's, changed since they were shown); the kept ones may be in use, and must not
+carry those labels either. The refusal happens while the plan is compiled, so **no step list
 exists** for a plan that should not run (ADE's lesson). On the X870E only the second NVMe, named by
 its serial, may be written (Q20); that is the test's plan, not a rule in the installer.
 
@@ -462,7 +465,7 @@ On an encrypted install the owner's password is also the GELI passphrase (§3.4)
 | **I.4e2** | The live medium (§4, milestone 3): read-only root over a memory file system, the live session logged in automatically with `Installer` open. **Done 2026-12-20**: the medium boots a read-only root with `/etc` and `/var` over memory file systems (`/etc/diskless`, `conf/base/etc`), logs `live` in, and opens `Installer`, which installs through the socket; `x86_64-installer` and `aarch64-installer` pass | I.4e1 | `<arch>-installer` drives the window in the live session to an install, and the disk boots to the login screen |
 | **I.4e3** | The ZFS layout (§5.4): `bsdinstall`'s datasets, `bootfs`, kernels read from the pool. **Done 2026-12-20**: `zfs.ko` is a release module on the medium; the disk boots from `zroot/ROOT/default` with `bsdinstall`'s nine datasets mounted; `x86_64-installer-zfs` and `aarch64-installer-zfs` pass. `abyss-install` now writes files with open(2) (mode 0644, created when missing), as `>` and `>>` do | I.4e1, M-Z (Z4) | As I.4c with `layout` `zfs` on both architectures |
 | **I.4e4** | The encrypted layout. **Done 2026-12-20**: `encrypted-zfs` puts the pool on `gpt/abyssroot.eli` (`geli init -b -g`, AES-XTS 256, 4 KiB sectors, the account password as the passphrase, never printed) and swap on a one-time GELI provider; the loader asks once and the kernel attaches with its keys; `x86_64-installer-encrypted` and `aarch64-installer-encrypted` pass (one prompt, `geli status`, encrypted swap, the login screen). GELI itself is N4 (§3.4) | I.4e3, N4 (`geom_eli`) | As I.4e3 with `encrypted-zfs`; one passphrase at the loader |
-| **I.4e5** | The X870E's second NVMe, named by its serial (Q20), from a stick; asked of the owner first. **Open, by the owner's choice (2026-12-20)**: that NVMe (`nda1`, 24413C804394) is not spare; it holds stock FreeBSD 15.1 (the performance baseline), AbyssBSD's install and a ZFS test partition, and `abyss-install` takes whole disks only. It waits for a disk that may be erased, or for installs into free space | I.4e2 | RELEASE2 §5's exit |
+| **I.4e5** | The X870E's second NVMe, named by its serial (Q20), from a stick; asked of the owner first. That NVMe (`nda1`, 24413C804394) is not spare: it holds stock FreeBSD 15.1 (the performance baseline), an earlier AbyssBSD (`abyssefi`, `abyssroot`) and a ZFS test pool (`abyszfs`, pool `abzhw`). **The owner's choice (2026-12-20): replace the earlier AbyssBSD.** `abyss-install` gained `partitionsOnly` (§5.2): it replaces p1 and p2 and keeps p3 to p6; the golden list for that disk is `installer/Tests/InstallKitTests/Fixtures/x870e-replace-otorongo.steps`, and `x86_64-installer-replace` and `aarch64-installer-replace` pass: in QEMU, beside two kept partitions, their GUIDs and data and the ESP's GUID unchanged, swap and root in the replaced space, the disk boots to the login screen. Found on the way: with `-a`, `gpart add` takes the best-fitting free stretch at or after `-b`, so the steps align the places themselves and pass no `-a`; and `abyss-install` set no umask, so one started under `umask 077` made a home directory its account could not enter (it sets 022 now). Left: the run on the X870E | I.4e2 | RELEASE2 §5's exit |
 
 ---
 

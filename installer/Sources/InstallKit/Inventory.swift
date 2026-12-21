@@ -17,10 +17,14 @@ public struct Partition: Sendable, Equatable, Codable {
     public var bytes: UInt64
     /// Something holds it open: a mount, swap, a pool.
     public var busy: Bool
+    /// Its first and last sectors on the disk, as `gpart show` prints them.
+    public var start: UInt64
+    public var end: UInt64
 
-    public init(name: String, index: Int, type: String, label: String?, bytes: UInt64, busy: Bool) {
+    public init(name: String, index: Int, type: String, label: String?, bytes: UInt64, busy: Bool,
+                start: UInt64 = 0, end: UInt64 = 0) {
         self.name = name; self.index = index; self.type = type; self.label = label; self.bytes = bytes
-        self.busy = busy
+        self.busy = busy; self.start = start; self.end = end
     }
 }
 
@@ -113,7 +117,8 @@ extension Inventory {
                 let c = p.child("config")
                 return Partition(name: p.value("name") ?? "", index: Int(c?.value("index") ?? "") ?? 0,
                                  type: c?.value("type") ?? "", label: c?.value("label").flatMap { $0.isEmpty ? nil : $0 },
-                                 bytes: UInt64(p.value("mediasize") ?? "") ?? 0, busy: Self.busy(p.value("mode")))
+                                 bytes: UInt64(p.value("mediasize") ?? "") ?? 0, busy: Self.busy(p.value("mode")),
+                                 start: UInt64(c?.value("start") ?? "") ?? 0, end: UInt64(c?.value("end") ?? "") ?? 0)
             }
             parts.sort { $0.index < $1.index }
             return PartitionTable(scheme: config?.value("scheme") ?? "", partitions: parts)

@@ -107,20 +107,67 @@ public func compile(_ plan: Plan, on machine: Machine) -> Result<[Step], Refusal
             + ", \(plan.disk.bytes) bytes"
         return .failure(.otherDisk(name, expected: expected, found: found))
     }
-    if let refusal = unavailability(of: disk, on: machine) { return .failure(refusal) }
-    let now = disk.allPartitions.map(ErasedPartition.init)
-    guard now == plan.erase else { return .failure(.contentsChanged(name, shown: plan.erase, now: now)) }
-    for other in inv.disks where other.name != name {
+    // What the install takes: the whole disk, or (partitions only) the ones the plan names, side by side.
+    let replaced: [Partition]
+    if plan.partitionsOnly == true {
+        guard let table = disk.table, table.scheme == "GPT", disk.nested.isEmpty, !plan.erase.isEmpty else {
+            return .failure(.noTableToKeep(name))
+        }
+        var found: [Partition] = []
+        for e in plan.erase {
+            guard let p = table.partitions.first(where: { $0.index == e.index }), ErasedPartition(p) == e,
+                  !found.contains(where: { $0.index == e.index }) else {
+                let now = plan.erase.compactMap { e in table.partitions.first { $0.index == e.index } }
+                return .failure(.contentsChanged(name, shown: plan.erase, now: now.map(ErasedPartition.init)))
+            }
+            found.append(p)
+        }
+        replaced = found.sorted { $0.start < $1.start }
+        let lo = replaced[0].start, hi = replaced[replaced.count - 1].end
+        if let between = table.partitions.first(where: { p in
+            !found.contains { $0.index == p.index } && p.start >= lo && p.start <= hi
+        }) {
+            return .failure(.notSideBySide(name, between: ErasedPartition(between)))
+        }
+        if let refusal = unavailability(of: disk, on: machine, replacing: replaced) { return .failure(refusal) }
+    } else {
+        if let refusal = unavailability(of: disk, on: machine) { return .failure(refusal) }
+        let now = disk.allPartitions.map(ErasedPartition.init)
+        guard now == plan.erase else { return .failure(.contentsChanged(name, shown: plan.erase, now: now)) }
+        replaced = disk.allPartitions
+    }
+    // The labels the new system is found by are its own: on no other disk, and on no partition this one keeps.
+    for other in inv.disks {
         for label in [systemLabels.esp, systemLabels.swap, systemLabels.root]
-        where other.allPartitions.contains(where: { $0.label == label }) {
+        where other.allPartitions.contains(where: { p in
+            p.label == label && (other.name != name || !replaced.contains { $0.index == p.index })
+        }) {
             return .failure(.labelTaken(label, on: other.name))
         }
     }
     // gpart's alignment can cost up to a MiB before each partition, and GPT
     // keeps 33 sectors at each end.
-    let needs = (espMiB + plan.swapMiB + 4) << 20 + max(minimumRootBytes, machine.payload.rootBytes)
-    guard disk.bytes >= needs else { return .failure(.diskTooSmall(name, has: disk.bytes, needs: needs)) }
-    guard machine.payload.espBytes <= espMiB << 20 else { return .failure(.notOnMedium("an ESP that fits")) }
+    let rootNeeds = max(minimumRootBytes, machine.payload.rootBytes)
+    let space: Space
+    if plan.partitionsOnly == true {
+        let sector = disk.sectorBytes == 0 ? 512 : disk.sectorBytes
+        let first = replaced[0], last = replaced[replaced.count - 1]
+        // An ESP among them, first, is kept where it is and rewritten: its partition GUID, which the
+        // firmware's boot entry names, stays the same.
+        let esp = first.type == "efi" && first.bytes >= machine.payload.espBytes ? first : nil
+        let has = (last.end - first.start + 1) * sector
+        let needs = (esp?.bytes ?? espMiB << 20) + (plan.swapMiB + 4) << 20 + rootNeeds
+        guard has >= needs else { return .failure(.spaceTooSmall(name, has: has, needs: needs)) }
+        space = .partitions(replaced, keptESP: esp, sector: sector,
+                            kept: Set(disk.allPartitions.map(\.index)).subtracting(replaced.map(\.index)))
+    } else {
+        let needs = (espMiB + plan.swapMiB + 4) << 20 + rootNeeds
+        guard disk.bytes >= needs else { return .failure(.diskTooSmall(name, has: disk.bytes, needs: needs)) }
+        space = .wholeDisk
+    }
+    if space.keptESP == nil {
+        guard machine.payload.espBytes <= espMiB << 20 else { return .failure(.notOnMedium("an ESP that fits")) }
+    }
     if let refusal = plan.badSetting(keymaps: machine.keymaps, timezones: machine.timezones) {
         return .failure(refusal)
     }
@@ -135,19 +182,35 @@ public func compile(_ plan: Plan, on machine: Machine) -> Result<[Step], Refusal
         }
         packages += carried
     }
-    return .success(steps(plan, disk: disk, payload: machine.payload, packages: packages))
+    return .success(steps(plan, disk: disk, space: space, payload: machine.payload, packages: packages))
+}
+
+/// Where the new system goes.
+private enum Space {
+    case wholeDisk
+    /// In place of these partitions (by place on the disk), keeping the others (by index), and an ESP
+    /// among them kept as it is.
+    case partitions([Partition], keptESP: Partition?, sector: UInt64, kept: Set<Int>)
+
+    var keptESP: Partition? {
+        if case .partitions(_, let esp, _, _) = self { return esp }
+        return nil
+    }
 }
 
 /// Why `disk` cannot be installed on whatever the plan says, or nil: it holds
 /// the medium or a ZFS pool, or something holds it. The window dims such a disk
 /// with this sentence (the `machine` answer), and `compile` refuses it.
-public func unavailability(of disk: Disk, on machine: Machine) -> Refusal? {
+/// With `replacing`, only those partitions are lost, so only they must be free
+/// and hold no pool; the disk's other partitions may be in use.
+public func unavailability(of disk: Disk, on machine: Machine, replacing: [Partition]? = nil) -> Refusal? {
     let name = disk.name
     if machine.mediumDisks.contains(name) { return .diskHoldsMedium(name) }
-    if machine.inventory.poolDisks.contains(name) || disk.allPartitions.contains(where: { $0.type == "freebsd-zfs" }) {
+    let lost = replacing ?? disk.allPartitions
+    if (replacing == nil && machine.inventory.poolDisks.contains(name)) || lost.contains(where: { $0.type == "freebsd-zfs" }) {
         return .diskHoldsPool(name)
     }
-    if disk.busy || disk.allPartitions.contains(where: \.busy) { return .diskInUse(name) }
+    if (replacing == nil && disk.busy) || lost.contains(where: \.busy) { return .diskInUse(name) }
     return nil
 }
 
@@ -157,25 +220,72 @@ public func minimumDiskBytes(_ payload: Payload) -> UInt64 {
 }
 
 /// The list for a plan known to be safe; reached only through `compile`.
-private func steps(_ plan: Plan, disk: Disk, payload: Payload, packages: [String]) -> [Step] {
+private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, packages: [String]) -> [Step] {
     let d = disk.name, dev = "/dev/\(disk.name)"
-    let esp = "\(dev)p1", root = "\(dev)p3"
+    let rootType = plan.layout.isZFS ? "freebsd-zfs" : "freebsd-ufs"
     let t = targetRoot
     var s: [Step] = []
-    if disk.table != nil {
-        s.append(Step(.run(["gpart", "destroy", "-F", d]), "erase the disk's partition table"))
+    let esp: String, root: String
+    switch space {
+    case .wholeDisk:
+        esp = "\(dev)p1"; root = "\(dev)p3"
+        if disk.table != nil {
+            s.append(Step(.run(["gpart", "destroy", "-F", d]), "erase the disk's partition table"))
+        }
+        s += [
+            Step(.run(["gpart", "create", "-s", "gpt", d]), "create the partition table"),
+            Step(.run(["gpart", "add", "-a", "1m", "-t", "efi", "-s", "\(espMiB)m", "-l", systemLabels.esp, d]),
+                 "add the EFI system partition"),
+            Step(.run(["gpart", "add", "-a", "1m", "-t", "freebsd-swap", "-s", "\(plan.swapMiB)m", "-l", systemLabels.swap, d]),
+                 "add the swap partition"),
+            Step(.run(["gpart", "add", "-a", "1m", "-t", rootType, "-l", systemLabels.root, d]),
+                 "add the system partition"),
+        ]
+    case .partitions(let replaced, let keptESP, let sector, let kept):
+        // Each new partition at a place and index of its own, so gpart puts none in another free stretch.
+        // The places are aligned here, and no `-a` is given: with `-a`, gpart(8) takes the free stretch
+        // at or after `-b` that fits the size best, which may be another one (`gpart_autofill`).
+        let align = max(1, (1 << 20) / sector)
+        func aligned(_ lba: UInt64) -> UInt64 { (lba + align - 1) / align * align }
+        var used = kept
+        if let e = keptESP { used.insert(e.index) }
+        func nextIndex() -> Int {
+            var i = 1
+            while used.contains(i) { i += 1 }
+            used.insert(i)
+            return i
+        }
+        for p in replaced where p.index != keptESP?.index {
+            s.append(Step(.run(["gpart", "delete", "-i", "\(p.index)", d]),
+                          "remove p\(p.index) \(p.type)" + (p.label.map { " \"\($0)\"" } ?? "")))
+        }
+        let espIndex: Int
+        var next: UInt64
+        if let e = keptESP {
+            espIndex = e.index
+            next = aligned(e.end + 1)
+            if e.label != systemLabels.esp {
+                s.append(Step(.run(["gpart", "modify", "-i", "\(e.index)", "-l", systemLabels.esp, d]),
+                              "label the EFI system partition"))
+            }
+        } else {
+            espIndex = nextIndex()
+            let b = aligned(replaced[0].start)
+            s.append(Step(.run(["gpart", "add", "-b", "\(b)", "-t", "efi", "-s", "\(espMiB)m",
+                                "-l", systemLabels.esp, "-i", "\(espIndex)", d]), "add the EFI system partition"))
+            next = b + (espMiB << 20) / sector
+        }
+        let swapIndex = nextIndex(), rootIndex = nextIndex()
+        s += [
+            Step(.run(["gpart", "add", "-b", "\(next)", "-t", "freebsd-swap", "-s", "\(plan.swapMiB)m",
+                       "-l", systemLabels.swap, "-i", "\(swapIndex)", d]), "add the swap partition"),
+            // No size: the rest of the free stretch.
+            Step(.run(["gpart", "add", "-b", "\(aligned(next + (plan.swapMiB << 20) / sector))",
+                       "-t", rootType, "-l", systemLabels.root, "-i", "\(rootIndex)", d]), "add the system partition"),
+        ]
+        esp = "\(dev)p\(espIndex)"; root = "\(dev)p\(rootIndex)"
     }
-    s += [
-        Step(.run(["gpart", "create", "-s", "gpt", d]), "create the partition table"),
-        Step(.run(["gpart", "add", "-a", "1m", "-t", "efi", "-s", "\(espMiB)m", "-l", systemLabels.esp, d]),
-             "add the EFI system partition"),
-        Step(.run(["gpart", "add", "-a", "1m", "-t", "freebsd-swap", "-s", "\(plan.swapMiB)m", "-l", systemLabels.swap, d]),
-             "add the swap partition"),
-        Step(.run(["gpart", "add", "-a", "1m", "-t", plan.layout.isZFS ? "freebsd-zfs" : "freebsd-ufs",
-                   "-l", systemLabels.root, d]),
-             "add the system partition"),
-        Step(.run(["dd", "if=\(payload.espImage)", "of=\(esp)", "bs=1m"]), "copy the boot loader and kernel settings"),
-    ]
+    s.append(Step(.run(["dd", "if=\(payload.espImage)", "of=\(esp)", "bs=1m"]), "copy the boot loader and kernel settings"))
     switch plan.layout {
     case .ufs:
         s += [

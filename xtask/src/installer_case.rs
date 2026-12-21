@@ -6,6 +6,9 @@
 //! the medium alone (its default route deleted first, so a fetch would fail). The disk then
 //! boots alone to Otorongo's login screen, and on the console the account
 //! it made logs in and becomes root with `doas`.
+//!
+//! `<arch>-installer-replace` installs in place of an earlier system's two
+//! partitions on a disk that keeps two others, as on the X870E's second NVMe.
 
 use std::fs;
 use std::path::Path;
@@ -35,6 +38,11 @@ fn plan(device: &str, serial: &str, bytes: u64) -> String {
 
 /// [`plan`] in `layout`.
 fn plan_in(device: &str, serial: &str, bytes: u64, layout: Layout) -> String {
+    plan_replacing(device, serial, bytes, layout, "<key>erase</key><array/>")
+}
+
+/// [`plan_in`] with `erase` (its key and value) as given.
+fn plan_replacing(device: &str, serial: &str, bytes: u64, layout: Layout, erase: &str) -> String {
     // The encrypted disk's passphrase is the account's password (INSTALLER.md §3.4).
     let passphrase = if layout == Layout::EncryptedZfs {
         format!(
@@ -50,7 +58,7 @@ fn plan_in(device: &str, serial: &str, bytes: u64, layout: Layout) -> String {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>disk</key><dict><key>device</key><string>{device}</string><key>serial</key><string>{serial}</string><key>bytes</key><integer>{bytes}</integer></dict>
-<key>erase</key><array/>
+{erase}
 <key>layout</key><string>{layout}</string>
 <key>swapMiB</key><integer>512</integer>
 <key>hostname</key><string>abyss</string>
@@ -72,12 +80,14 @@ enum Layout {
     Zfs,
     /// As `Zfs`, on GELI: the passphrase typed at the loader (I.4e4).
     EncryptedZfs,
+    /// UFS from the command line, in place of an earlier system's partitions only.
+    Replace,
 }
 
 impl Layout {
     fn name(self) -> &'static str {
         match self {
-            Layout::Ufs => "ufs",
+            Layout::Ufs | Layout::Replace => "ufs",
             Layout::Zfs => "zfs",
             Layout::EncryptedZfs => "encrypted-zfs",
         }
@@ -92,6 +102,11 @@ pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result
 /// `<arch>-installer-zfs`: the ZFS layout; the disk boots its pool's `ROOT/default`.
 pub(crate) fn zfs_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
     run_case(arch, release, Layout::Zfs)
+}
+
+/// `<arch>-installer-replace`: partitions only; the others and the ESP's GUID are kept.
+pub(crate) fn replace_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
+    run_case(arch, release, Layout::Replace)
 }
 
 /// `<arch>-installer-encrypted`: the encrypted ZFS layout; the loader asks for the passphrase once.
@@ -111,6 +126,7 @@ fn run_case(arch: Arch, release: bool, layout: Layout) -> Result<std::result::Re
             Layout::Ufs => "installer",
             Layout::Zfs => "installer-zfs",
             Layout::EncryptedZfs => "installer-encrypted",
+            Layout::Replace => "installer-replace",
         });
     fs::create_dir_all(&dir)?;
     let (key, public) = net::new_key(&dir)?;
@@ -155,6 +171,7 @@ fn run_case(arch: Arch, release: bool, layout: Layout) -> Result<std::result::Re
         match layout {
             Layout::Ufs => install(&lab, &key)?,
             Layout::Zfs | Layout::EncryptedZfs => install_zfs(&lab, &key, layout)?,
+            Layout::Replace => install_replacing(&lab, &key)?,
         }
         net::guest_ssh(&lab, &key, "shutdown -p now")?.output()?;
         Ok(())
@@ -166,7 +183,8 @@ fn run_case(arch: Arch, release: bool, layout: Layout) -> Result<std::result::Re
         (Ok(()), Ok(true)) => boot_installed(arch, &disk, &dir.join("installed.log"), layout)
             .and_then(|()| match layout {
                 Layout::Ufs => install::check_disk(&disk).map(|_| ()),
-                Layout::Zfs | Layout::EncryptedZfs => Ok(()),
+                // Checked in the guests: the root is not p3.
+                Layout::Zfs | Layout::EncryptedZfs | Layout::Replace => Ok(()),
             })
             .map_err(|e| format!("the installed disk: {e}")),
     };
@@ -401,6 +419,74 @@ fn install_zfs(lab: &Lab, key: &Path, layout: Layout) -> Result<()> {
     Ok(())
 }
 
+/// The disk as the X870E's second NVMe has it: an earlier system (`abyssefi`,
+/// `abyssroot`), then partitions to keep. The install replaces the first two,
+/// from the command line as root, offline; the kept ones keep their GUIDs and
+/// data, and the ESP its GUID (the firmware's boot entry names it).
+fn install_replacing(lab: &Lab, key: &Path) -> Result<()> {
+    let must = |what: &str, command: &str| -> Result<String> {
+        let (ok, text) = run(lab, key, command)?;
+        if !ok {
+            return Err(format!("{what}: {text}").into());
+        }
+        Ok(text)
+    };
+    must(
+        "laying out the earlier system",
+        "gpart create -s gpt nda0 && \
+         gpart add -a 1m -t efi -s 512m -l abyssefi nda0 && \
+         gpart add -a 1m -t freebsd-ufs -s 13g -l abyssroot nda0 && \
+         gpart add -a 1m -t freebsd-ufs -s 1g -l keepdata nda0 && \
+         gpart add -a 1m -t freebsd-swap -s 256m -l keepswap nda0 && \
+         newfs_msdos /dev/nda0p1 >/dev/null && newfs -U /dev/nda0p3 >/dev/null && \
+         mount /dev/nda0p3 /mnt && echo kept-42 > /mnt/marker && umount /mnt",
+    )?;
+    let uuids = "gpart list nda0 | awk '$2 == \"Name:\" { n = $3 } $1 == \"rawuuid:\" { print n, $2 }' | \
+                 grep -E '^nda0p(1|3|4) ' | sort";
+    let before = must("reading the partitions' GUIDs", uuids)?;
+    let erase = "<key>partitionsOnly</key><true/>\n<key>erase</key><array>\
+        <dict><key>index</key><integer>1</integer><key>type</key><string>efi</string><key>label</key><string>abyssefi</string></dict>\
+        <dict><key>index</key><integer>2</integer><key>type</key><string>freebsd-ufs</string><key>label</key><string>abyssroot</string></dict>\
+        </array>";
+    let text = must(
+        "the install",
+        &format!(
+            "umask 077 && cat > /tmp/replace.plist <<'PLAN'\n{}PLAN\n\
+             route -n delete default && abyss-install --dry-run /tmp/replace.plist && \
+             abyss-install /tmp/replace.plist; s=$?; rm -f /tmp/replace.plist; exit $s",
+            plan_replacing("nda0", SERIAL, DISK_BYTES, Layout::Replace, erase)
+        ),
+    )?;
+    if !text.contains("done: nda0 holds the new system") || text.contains("gpart destroy") {
+        return Err(format!("the install: {text}").into());
+    }
+    if text.contains(HASH) {
+        return Err("the install printed the password hash".into());
+    }
+    let after = must("reading the partitions' GUIDs again", uuids)?;
+    if before.lines().count() != 3 || before != after {
+        return Err(format!(
+            "the kept partitions or the ESP changed: before\n{before}after\n{after}"
+        )
+        .into());
+    }
+    let table = must(
+        "reading the table",
+        "gpart show -l -p nda0 | awk 'NF >= 4 && $3 ~ /^nda0p/ { print $3, $4 }'",
+    )?;
+    // In the disk's order: the new swap and root in the replaced space, before the kept ones.
+    let expected =
+        "nda0p1 abyssefi\nnda0p2 abyssswap\nnda0p5 abyssroot\nnda0p3 keepdata\nnda0p4 keepswap\n";
+    if table.lines().map(str::trim).ne(expected.lines()) {
+        return Err(format!("the table after the install: {table:?}").into());
+    }
+    must(
+        "the kept data",
+        "mount -r /dev/gpt/keepdata /mnt && grep -qx kept-42 /mnt/marker; s=$?; umount /mnt; exit $s",
+    )?;
+    Ok(())
+}
+
 /// Boots the installed disk alone; the account logs in on the console and
 /// becomes root with `doas`.
 fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result<()> {
@@ -476,8 +562,15 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
             "\nscreen-42\r\n",
         ),
     ];
+    if layout == Layout::Replace {
+        // The kept partitions are still there, beside the new system's.
+        checks.push((
+            "gpart show -l nda0 | grep -c -E ' (keepdata|keepswap|abyssefi|abyssswap|abyssroot) '\n",
+            "\n5\r\n",
+        ));
+    }
     checks.extend_from_slice(match layout {
-        Layout::Ufs => &[
+        Layout::Ufs | Layout::Replace => &[
             (
                 "mount | grep -q ' on / .*journaled soft-updates' && echo suj-$((6*7))\n",
                 "\nsuj-42\r\n",

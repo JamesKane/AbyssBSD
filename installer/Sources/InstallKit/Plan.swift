@@ -53,8 +53,13 @@ public struct Account: Sendable, Equatable, Codable {
 public struct Plan: Sendable, Equatable, Codable {
     public var disk: DiskChoice
     /// What is on the disk now, as the person was shown it; empty for a disk
-    /// with no partition table.
+    /// with no partition table. With `partitionsOnly`, only the partitions
+    /// the new system replaces.
     public var erase: [ErasedPartition]
+    /// Replace only the partitions `erase` names, which lie side by side on a
+    /// GPT disk, and keep every other partition as it is: an install beside
+    /// other systems. Absent or false: the whole disk is erased.
+    public var partitionsOnly: Bool?
     public var layout: Layout
     public var swapMiB: UInt64
     public var hostname: String
@@ -69,10 +74,11 @@ public struct Plan: Sendable, Equatable, Codable {
     public var diskPassphrase: String?
 
     public init(disk: DiskChoice, erase: [ErasedPartition], layout: Layout = .ufs, swapMiB: UInt64, hostname: String,
-                keymap: String, timezone: String, account: Account, desktop: Desktop, diskPassphrase: String? = nil) {
-        self.disk = disk; self.erase = erase; self.layout = layout; self.swapMiB = swapMiB; self.hostname = hostname
-        self.keymap = keymap; self.timezone = timezone; self.account = account; self.desktop = desktop
-        self.diskPassphrase = diskPassphrase
+                keymap: String, timezone: String, account: Account, desktop: Desktop, diskPassphrase: String? = nil,
+                partitionsOnly: Bool? = nil) {
+        self.disk = disk; self.erase = erase; self.partitionsOnly = partitionsOnly; self.layout = layout
+        self.swapMiB = swapMiB; self.hostname = hostname; self.keymap = keymap; self.timezone = timezone
+        self.account = account; self.desktop = desktop; self.diskPassphrase = diskPassphrase
     }
 }
 
@@ -87,7 +93,13 @@ public enum Refusal: Error, Sendable, Equatable, CustomStringConvertible {
     case diskHoldsPool(String)
     case contentsChanged(String, shown: [ErasedPartition], now: [ErasedPartition])
     case diskTooSmall(String, has: UInt64, needs: UInt64)
+    /// Partitions only: the partitions to replace hold too little.
+    case spaceTooSmall(String, has: UInt64, needs: UInt64)
     case labelTaken(String, on: String)
+    /// The partitions to replace are not one stretch of the disk: `between` lies among them.
+    case notSideBySide(String, between: ErasedPartition)
+    /// Partitions only, on a disk whose table cannot be kept as it is.
+    case noTableToKeep(String)
     case badSetting(String, value: String, why: String)
     case notOnMedium(String)
     case machineUnreadable(String)
@@ -115,9 +127,17 @@ public enum Refusal: Error, Sendable, Equatable, CustomStringConvertible {
                 + "Choose the disk again to see what would be lost."
         case .diskTooSmall(let d, let has, let needs):
             return "\(d) is too small: it has \(mib(has)) MiB, and the install needs \(mib(needs)) MiB."
+        case .spaceTooSmall(let d, let has, let needs):
+            return "The partitions to replace on \(d) hold \(mib(has)) MiB, and the install needs \(mib(needs)) MiB."
         case .labelTaken(let label, let other):
-            return "Another disk, \(other), already has a partition labelled \(label), which the new system's "
+            return "\(other) already has a partition labelled \(label), which the new system's "
                 + "partitions are found by. Relabel or remove that partition first."
+        case .notSideBySide(let d, let p):
+            return "The partitions to replace on \(d) are not side by side: p\(p.index) \(p.type)"
+                + (p.label.map { " \"\($0)\"" } ?? "") + " lies between them, and would be kept. "
+                + "Choose partitions next to each other."
+        case .noTableToKeep(let d):
+            return "\(d) has no GPT partition table whose other partitions could be kept. Erase the whole disk instead."
         case .badSetting(let what, let value, let why):
             return "The \(what) \"\(shown(value))\" cannot be used: \(why)."
         case .notOnMedium(let what):

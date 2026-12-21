@@ -234,6 +234,11 @@ func connect(socket path: String, plan: Plan) -> Never {
 
 // MARK: The modes
 
+// The new system's files get the modes the steps give them, not what the shell
+// that started the installer keeps for its own: under `umask 077`, `pw -m` would
+// make a home directory its account cannot enter.
+umask(0o022)
+
 var args = Array(CommandLine.arguments.dropFirst())
 switch args.first {
 case "--serve":

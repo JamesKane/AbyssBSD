@@ -1,0 +1,40 @@
+1. remove p2 freebsd-ufs "abyssroot"
+   gpart delete -i 2 nda1
+2. add the swap partition
+   gpart add -b 1050624 -t freebsd-swap -s 4096m -l abyssswap -i 2 nda1
+3. add the system partition
+   gpart add -b 9439232 -t freebsd-ufs -l abyssroot -i 7 nda1
+4. copy the boot loader and kernel settings
+   dd if=/usr/local/share/abyss-install/esp.img of=/dev/nda1p1 bs=1m
+5. copy the system
+   dd if=/usr/local/share/abyss-install/root.img of=/dev/nda1p7 bs=1m
+6. grow the system's file system to fill its partition
+   growfs -y /dev/nda1p7
+7. check the file system
+   fsck_ffs -f -p /dev/nda1p7
+8. turn on the file system's journal
+   tunefs -j enable /dev/nda1p7
+9. make the mount point
+   mkdir -p /mnt/abyss-install
+10. mount the new system
+   mount /dev/nda1p7 /mnt/abyss-install
+11. install the otorongo desktop
+   pkg-static -o PKG_CACHEDIR=/mnt/abyss-install/var/cache/pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y doas otorongo
+12. remove the copies of the packages
+   rm -rf /mnt/abyss-install/var/cache/pkg
+13. add the account kim
+   pw -R /mnt/abyss-install useradd -n kim -c 'Kim Doe' -m -G wheel,operator,video -s /bin/sh -H 0 < (password hash)
+14. lock the root account
+   pw -R /mnt/abyss-install usermod root -h -
+15. let administrators act as root with doas
+   write /mnt/abyss-install/usr/local/etc/doas.conf: 'permit :wheel\n'
+16. write the system's settings
+   sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP dumpdev=AUTO seatd_enable=YES otorongo_session_enable=YES otorongo_session_user=kim otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
+17. set the time zone
+   cp /mnt/abyss-install/usr/share/zoneinfo/America/Chicago /mnt/abyss-install/etc/localtime
+18. record the time zone's name
+   write /mnt/abyss-install/var/db/zoneinfo: 'America/Chicago\n'
+19. use the swap partition
+   append /mnt/abyss-install/etc/fstab: '/dev/gpt/abyssswap\tnone\tswap\tsw\t0\t0\n'
+20. unmount the new system
+   umount /mnt/abyss-install
