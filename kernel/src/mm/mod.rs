@@ -34,7 +34,7 @@ use sync::SpinLock;
 use vm::object::reserv;
 use vm::pageout::{AllocClass, Thresholds};
 use vm::phys::{self, DomainId, PageMagazine, PhysAllocator, Segment, VmPage};
-use vm::vmem::{Vmem, VmemError};
+use vm::vmem::{Span, Vmem, VmemError};
 use vm::{Order, Pfn};
 
 use crate::arch;
@@ -1044,8 +1044,99 @@ pub(crate) fn free_module(va: VirtAddr, size: u64) {
     let _ = KVA.lock().free(va.get() - 4096, size + 2 * 4096);
 }
 
-/// The kernel virtual memory arena: stacks and device mappings.
-pub(crate) static KVA: SpinLock<Vmem<1024>> = SpinLock::new(Vmem::new(KVA_BASE, KVA_SIZE, 4096));
+/// The kernel virtual memory arena: stacks, `kmem` blocks and device mappings.
+pub(crate) static KVA: SpinLock<Kva> = SpinLock::new(Kva {
+    arena: Vmem::new(KVA_BASE, KVA_SIZE, 4096),
+    block: None,
+});
+
+/// The arena, and the pages its free-range array lives in once it has outgrown the inline one.
+///
+/// A free must not fail for want of a slot to record the range in (FreeBSD's vmem keeps boundary
+/// tags in reserve for that): under ZFS the arena's holes passed the inline 1,024, and freeing a
+/// kernel stack panicked (the X870E, 2026-12-21). So every operation first makes room when the
+/// array is full.
+pub(crate) struct Kva {
+    arena: Vmem<1024>,
+    /// The block holding the arena's array, when it is not the inline one.
+    block: Option<(PhysAddr, Order)>,
+}
+
+impl Kva {
+    /// `size` bytes of addresses aligned to `align` ([`Vmem::alloc`]).
+    pub(crate) fn alloc(&mut self, size: u64, align: u64) -> Result<u64, VmemError> {
+        self.make_room();
+        self.arena.alloc(size, align)
+    }
+
+    /// Gives addresses back ([`Vmem::free`]).
+    pub(crate) fn free(&mut self, start: u64, size: u64) -> Result<(), VmemError> {
+        self.make_room();
+        self.arena.free(start, size)
+    }
+
+    /// Bytes of addresses in use.
+    pub(crate) fn allocated(&self) -> u64 {
+        self.arena.allocated()
+    }
+
+    /// How many free ranges the arena's array holds now.
+    #[cfg_attr(not(feature = "ktest"), allow(dead_code))]
+    pub(crate) fn capacity(&self) -> usize {
+        self.arena.capacity()
+    }
+
+    /// When every slot is in use, moves the free ranges into twice the room, taken from the page
+    /// allocator through the direct map: never from the heap, which takes its addresses from
+    /// here. The page allocator never reclaims (`alloc_pages`), so it takes no lock of ours.
+    /// Without pages the operation goes on, and fails as before only if it needs the slot.
+    fn make_room(&mut self) {
+        if !self.arena.full() {
+            return;
+        }
+        let want = self.arena.capacity() * 2 * size_of::<Span>();
+        let Some(order) = Order::for_bytes(want as u64) else {
+            return;
+        };
+        let Some(pa) = alloc_pages(order) else {
+            return;
+        };
+        let len = usize::try_from(order.bytes()).unwrap_or(0) / size_of::<Span>();
+        let Some(va) = dmap(pa).filter(|_| len > self.arena.capacity()) else {
+            free_pages(pa, order);
+            return;
+        };
+        let p = va.get() as *mut Span;
+        // SAFETY: the block is fresh from the buddy allocator (order 3 or more, so not through a
+        // per-CPU cache) and no one else's; every page the allocator manages is in the direct map
+        // (mapped at boot, `init`), so the whole block is valid memory. It is page-aligned, more
+        // than `Span` (two `u64`s, plain data) needs, and `len * size_of::<Span>()` is at most
+        // `order.bytes()` (16 MiB at most). Each slot is written before the slice is made. The
+        // slice goes to the arena alone (`self.block` records only the block's address): it is
+        // used through the arena until a later `make_room` gives the arena a larger one, and
+        // then that call frees this block, after `grow` has copied the ranges out of it.
+        let slots: &'static mut [Span] = unsafe {
+            for i in 0..len {
+                p.add(i).write(Span::EMPTY);
+            }
+            core::slice::from_raw_parts_mut(p, len)
+        };
+        // `grow` hands back the array given before (or this one, were it not larger: then
+        // nothing changed, and the new block goes back).
+        // Only its address is looked at, and the reference ends here.
+        let handed_back = self
+            .arena
+            .grow(slots)
+            .map(|back| back.as_ptr() == p.cast_const());
+        if handed_back == Some(true) {
+            free_pages(pa, order);
+            return;
+        }
+        if let Some((old, old_order)) = self.block.replace((pa, order)) {
+            free_pages(old, old_order);
+        }
+    }
+}
 
 /// Why a device could not be mapped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

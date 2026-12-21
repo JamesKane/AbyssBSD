@@ -2,21 +2,30 @@
 //! A resource arena for address ranges: kernel virtual memory for stacks
 //! and mappings.
 //!
-//! The free ranges live in a fixed-capacity sorted array, so the arena
-//! never allocates memory itself and can be used before (and by) the
-//! heap. Allocation is first fit with alignment; freeing coalesces with
-//! both neighbors and refuses ranges that overlap free space, which
-//! catches double frees.
+//! The free ranges live in a sorted array, so the arena never allocates
+//! memory itself and can be used before (and by) the heap. The array
+//! starts inline, `N` ranges; the owner can give it a larger one
+//! ([`Vmem::grow`]) whenever [`Vmem::full`] says the next operation might
+//! need a slot, as FreeBSD's vmem keeps boundary tags in reserve so that a
+//! free never fails. Allocation is first fit with alignment; freeing
+//! coalesces with both neighbors and refuses ranges that overlap free
+//! space, which catches double frees.
 //!
 //! Behavior reference: sys/kern/subr_vmem.c (the interface, not the
 //! boundary-tag implementation).
 
 use core::fmt;
 
+/// One free range: a slot of the arena's array, opaque to its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Span {
+pub struct Span {
     start: u64,
     end: u64,
+}
+
+impl Span {
+    /// An unused slot.
+    pub const EMPTY: Self = Self { start: 0, end: 0 };
 }
 
 /// Why an arena operation failed.
@@ -27,7 +36,8 @@ pub enum VmemError {
     /// The size or alignment is zero, not a multiple of the quantum, or
     /// the alignment is not a power of two.
     BadRequest,
-    /// The free-range array is full (the arena is too fragmented).
+    /// The free-range array is full (the arena is too fragmented), and
+    /// was not given a larger one.
     TooFragmented,
     /// The freed range is outside the arena or overlaps free space.
     NotAllocated { start: u64, size: u64 },
@@ -46,13 +56,16 @@ impl fmt::Display for VmemError {
     }
 }
 
-/// An arena over `[base, base + size)` holding up to `N` free ranges.
+/// An arena over `[base, base + size)` holding `N` free ranges inline,
+/// and more once [`Vmem::grow`] gives it a larger array.
 #[derive(Debug)]
 pub struct Vmem<const N: usize> {
     base: u64,
     size: u64,
     quantum: u64,
-    spans: [Span; N],
+    inline: [Span; N],
+    /// The larger array, once given: it replaces `inline`.
+    more: Option<&'static mut [Span]>,
     len: usize,
     allocated: u64,
 }
@@ -66,8 +79,8 @@ impl<const N: usize> Vmem<N> {
         assert!(N > 0 && quantum.is_power_of_two());
         assert!(base.is_multiple_of(quantum) && size.is_multiple_of(quantum));
         assert!(base.checked_add(size).is_some());
-        let mut spans = [Span { start: 0, end: 0 }; N];
-        spans[0] = Span {
+        let mut inline = [Span::EMPTY; N];
+        inline[0] = Span {
             start: base,
             end: base + size,
         };
@@ -75,9 +88,45 @@ impl<const N: usize> Vmem<N> {
             base,
             size,
             quantum,
-            spans,
+            inline,
+            more: None,
             len: if size > 0 { 1 } else { 0 },
             allocated: 0,
+        }
+    }
+
+    /// How many free ranges the array holds.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.more.as_ref().map_or(N, |m| m.len())
+    }
+
+    /// Whether every slot is in use: the next split or lone free needs a
+    /// larger array first.
+    #[must_use]
+    pub fn full(&self) -> bool {
+        self.len == self.capacity()
+    }
+
+    /// Moves the free ranges into `bigger`, which must hold more than the
+    /// current array, and returns the array given before, if any, for its
+    /// owner to free. A `bigger` that is no bigger is handed back.
+    pub fn grow(&mut self, bigger: &'static mut [Span]) -> Option<&'static mut [Span]> {
+        if bigger.len() <= self.capacity() {
+            return Some(bigger);
+        }
+        bigger[..self.len].copy_from_slice(&self.spans()[..self.len]);
+        self.more.replace(bigger)
+    }
+
+    fn spans(&self) -> &[Span] {
+        self.more.as_deref().unwrap_or(&self.inline)
+    }
+
+    fn spans_mut(&mut self) -> &mut [Span] {
+        match &mut self.more {
+            Some(m) => m,
+            None => &mut self.inline,
         }
     }
 
@@ -89,7 +138,7 @@ impl<const N: usize> Vmem<N> {
         }
         let mut short_of_slots = false;
         for i in 0..self.len {
-            let Span { start, end } = self.spans[i];
+            let Span { start, end } = self.spans()[i];
             let Some(at) = start.checked_next_multiple_of(align) else {
                 continue;
             };
@@ -99,16 +148,16 @@ impl<const N: usize> Vmem<N> {
             let (left, right) = (at > start, at + size < end);
             match (left, right) {
                 (false, false) => self.remove(i),
-                (true, false) => self.spans[i].end = at,
-                (false, true) => self.spans[i].start = at + size,
+                (true, false) => self.spans_mut()[i].end = at,
+                (false, true) => self.spans_mut()[i].start = at + size,
                 (true, true) => {
-                    if self.len == N {
+                    if self.full() {
                         // Splitting needs a slot; an exact fit elsewhere
                         // might not.
                         short_of_slots = true;
                         continue;
                     }
-                    self.spans[i].end = at;
+                    self.spans_mut()[i].end = at;
                     self.insert(
                         i + 1,
                         Span {
@@ -141,9 +190,10 @@ impl<const N: usize> Vmem<N> {
         {
             return Err(bad);
         }
-        let p = self.spans[..self.len].partition_point(|s| s.start < start);
-        let left = p.checked_sub(1).map(|i| self.spans[i]);
-        let right = (p < self.len).then(|| self.spans[p]);
+        let spans = &self.spans()[..self.len];
+        let p = spans.partition_point(|s| s.start < start);
+        let left = p.checked_sub(1).map(|i| spans[i]);
+        let right = spans.get(p).copied();
         if left.is_some_and(|l| l.end > start) || right.is_some_and(|r| r.start < end) {
             return Err(bad);
         }
@@ -151,13 +201,14 @@ impl<const N: usize> Vmem<N> {
         let joins_right = right.is_some_and(|r| r.start == end);
         match (joins_left, joins_right) {
             (true, true) => {
-                self.spans[p - 1].end = self.spans[p].end;
+                let joined = self.spans()[p].end;
+                self.spans_mut()[p - 1].end = joined;
                 self.remove(p);
             }
-            (true, false) => self.spans[p - 1].end = end,
-            (false, true) => self.spans[p].start = start,
+            (true, false) => self.spans_mut()[p - 1].end = end,
+            (false, true) => self.spans_mut()[p].start = start,
             (false, false) => {
-                if self.len == N {
+                if self.full() {
                     return Err(VmemError::TooFragmented);
                 }
                 self.insert(p, Span { start, end });
@@ -186,13 +237,16 @@ impl<const N: usize> Vmem<N> {
     }
 
     fn remove(&mut self, i: usize) {
-        self.spans.copy_within(i + 1..self.len, i);
+        let len = self.len;
+        self.spans_mut().copy_within(i + 1..len, i);
         self.len -= 1;
     }
 
     fn insert(&mut self, i: usize, s: Span) {
-        self.spans.copy_within(i..self.len, i + 1);
-        self.spans[i] = s;
+        let len = self.len;
+        let spans = self.spans_mut();
+        spans.copy_within(i..len, i + 1);
+        spans[i] = s;
         self.len += 1;
     }
 }
@@ -261,6 +315,40 @@ mod tests {
         // An aligned request that would split the tail range also needs one.
         assert_eq!(v.alloc(Q, 32 * Q), Err(VmemError::TooFragmented));
         assert_eq!(v.alloc(Q, Q), Ok(ranges[1]));
+    }
+
+    #[test]
+    fn a_larger_array_takes_the_ranges_and_frees_succeed() {
+        let mut v = Vmem::<2>::new(0, 64 * Q, Q);
+        let ranges: Vec<u64> = (0..16).map(|_| v.alloc(Q, Q).unwrap()).collect();
+        v.free(ranges[1], Q).unwrap();
+        assert!(v.full());
+        assert_eq!(v.free(ranges[3], Q), Err(VmemError::TooFragmented));
+        // The owner grows the array whenever it is full; a smaller one comes back unused.
+        let small: &'static mut [Span] = Vec::leak(std::vec![Span::EMPTY; 2]);
+        assert_eq!(v.grow(small).map(|s| s.len()), Some(2));
+        assert_eq!(v.grow(Vec::leak(std::vec![Span::EMPTY; 4])), None);
+        assert_eq!(v.capacity(), 4);
+        let mut old = None;
+        for r in [3, 5, 7, 9, 11, 13] {
+            if v.full() {
+                let n = v.capacity() * 2;
+                old = v.grow(Vec::leak(std::vec![Span::EMPTY; n]));
+            }
+            v.free(ranges[r], Q).unwrap();
+        }
+        assert_eq!(
+            old.map(|s| s.len()),
+            Some(4),
+            "the array given before comes back"
+        );
+        assert_eq!(v.free_ranges(), 8);
+        for r in [0, 2, 4, 6, 8, 10, 12, 14, 15] {
+            v.free(ranges[r], Q).unwrap();
+        }
+        assert_eq!(v.free_ranges(), 1);
+        assert_eq!(v.allocated(), 0);
+        assert_eq!(v.alloc(64 * Q, Q), Ok(0));
     }
 
     #[test]

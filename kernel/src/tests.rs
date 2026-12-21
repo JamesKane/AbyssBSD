@@ -5494,6 +5494,28 @@ ktest! {
 }
 
 ktest! {
+    fn kva_frees_past_the_inline_array() {
+        // Addresses only: the arena hands them out and takes them back; nothing is mapped.
+        // Every other page freed leaves a hole each, past the 1,024 the arena holds inline:
+        // the array grows instead of refusing the free (the X870E's kernel stack panic).
+        const N: usize = 2600;
+        let mut pages = alloc::vec::Vec::with_capacity(N);
+        for _ in 0..N {
+            pages.push(crate::mm::KVA.lock().alloc(4096, 4096).expect("kva"));
+        }
+        for &a in pages.iter().step_by(2) {
+            crate::mm::KVA.lock().free(a, 4096).expect("a lone free");
+        }
+        // Other threads use the arena meanwhile, so its totals are not compared; its array is.
+        let capacity = crate::mm::KVA.lock().capacity();
+        assert!(capacity > 1024, "the array still holds {capacity} ranges");
+        for &a in pages.iter().skip(1).step_by(2) {
+            crate::mm::KVA.lock().free(a, 4096).expect("a joining free");
+        }
+    }
+}
+
+ktest! {
     fn virtio_transport_detach_and_reattach() {
         let s = cx();
         let m = bus::manager();
@@ -8571,7 +8593,7 @@ ktest! {
         let part = storage::find_named("vtbd1p1").unwrap();
         // A claim (ZFS's) is alone with its disk and what holds it or is in it.
         let refused = Some(abi::errno::Errno::EPERM);
-        let claim = part.claim(&s, "test", true, None).expect("claimed");
+        let claim = part.claim(&s, "zfs", true, None).expect("claimed");
         assert!(read("kern.geom.confxml").contains("<name>ZFS::VDEV</name>"));
         assert!(part.in_use() && scratch.in_use());
         let writer = crate::geom_kern::open(&s, nothing(), &scratch, "vtbd1", true);
@@ -8584,24 +8606,24 @@ ktest! {
         assert_eq!(scratch.claim_for_mount(&s, rw).err(), refused);
         assert_eq!(scratch.claim(&s, "other", true, None).err(), refused);
         // The same owner shares its claim of this disk, not one of its whole.
-        assert_eq!(scratch.claim(&s, "test", true, None).err(), refused);
-        drop(part.claim(&s, "test", false, None).expect("the same owner's"));
+        assert_eq!(scratch.claim(&s, "zfs", true, None).err(), refused);
+        drop(part.claim(&s, "zfs", false, None).expect("the same owner's"));
         claim.release(&s);
         assert!(!scratch.in_use());
         assert!(!read("kern.geom.confxml").contains("<name>ZFS::VDEV</name>"));
         // Read-only claims share, a disk's with its partition's, and with a read-only mount.
-        let claim = part.claim(&s, "test", false, None).expect("to read");
+        let claim = part.claim(&s, "zfs", false, None).expect("to read");
         drop(scratch.claim(&s, "other", false, None).expect("both read"));
         drop(part.claim_for_mount(&s, ro).expect("mounted to read"));
         assert_eq!(part.claim_for_mount(&s, rw).err(), refused);
         claim.release(&s);
         // A read-only mount lets a pool be made on its disk; a read-write one refuses it.
         let mount = part.claim_for_mount(&s, ro).expect("free again");
-        let claim = part.claim(&s, "test", true, None).expect("over a read-only mount");
+        let claim = part.claim(&s, "zfs", true, None).expect("over a read-only mount");
         assert_eq!(mount.set_writable(&s, true).err(), refused);
         claim.release(&s);
         mount.set_writable(&s, true).expect("written from now");
-        assert_eq!(scratch.claim(&s, "test", true, None).err(), refused);
+        assert_eq!(scratch.claim(&s, "zfs", true, None).err(), refused);
         mount.set_writable(&s, false).expect("read again");
         mount.release(&s);
         assert!(!scratch.in_use());
