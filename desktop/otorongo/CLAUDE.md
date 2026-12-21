@@ -2,7 +2,7 @@
 
 A Mac OS X 10.2 Jaguar work-alike desktop in Swift on FreeBSD and Wayland.
 **Resuming? Read [docs/HANDOFF.md](docs/HANDOFF.md) first.**
-It is also the foundation for AbyssBSD-Rust's macOS personality. Start with
+It is also the foundation for AbyssBSD's macOS personality. Start with
 [README.md](README.md), then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Related trees (read-only from here)
@@ -13,12 +13,12 @@ It is also the foundation for AbyssBSD-Rust's macOS personality. Start with
 - The repository root (this tree sits at `desktop/otorongo/` in it): the target OS. Read
   `docs/macos-personality-design.md` and ADR-0007 there, and the root `CLAUDE.md`, whose rules apply
   here too (the stricter one wins).
-- Scoria (in AbyssBSD-Rust) is a separate personality. Do not design
+- Scoria is deferred indefinitely (ADR-0041 in the repository root). Do not design
   against it.
 
 ## Rules
 
-ADR-0003 and ADR-0007 are accepted; the others are proposed. Follow them all
+[docs/adr/README.md](docs/adr/README.md) lists which ADRs are accepted and which are proposed. Follow them all
 until they are amended.
 
 - BSD-2-Clause with SPDX headers. **Never consult GPL code** (Darling
@@ -45,7 +45,7 @@ until they are amended.
 ## Working practices
 
 - **CI:** `tools/dev freebsd <cmd>` syncs the tree into the `otorongo-ci` jail
-  on `abyss-build` (`~/.ssh/config`; the host is currently 192.168.0.31). The
+  on `abyss-build` (the alias in `~/.ssh/config` holds its current address). The
   jail is reproducible with `tools/ci/make-jail.sh`. If the host is down,
   `tools/ci/vm/` runs the same checks in a local FreeBSD VM. Power that VM
   off from inside the guest: killing QEMU loses writes.
@@ -58,7 +58,7 @@ until they are amended.
   `accepted` region that cites an existing part record; never accept to get a
   PASS without a recorded part deviation.
 - **Goldens:** `OTO_GOLDEN_UPDATE=<group>` rewrites one group
-  (`chrome`, `controls`, `containers`, `icons`); never `all` without reason.
+  (`chrome`, `controls`, `containers`, `icons`, `appkit`, `banner`); never `all` without reason.
   Freeze goldens only after the part passes its reference check.
 - **Generated docs:** `Themes/Aqua/PARTS.md` and `METRICS.md` come from
   `refcheck/parts-*.md` and `metrics-*.md` via `tools/assemble-theme-docs.sh`.

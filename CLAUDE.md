@@ -2,7 +2,7 @@
 
 A from-scratch Rust reimplementation of modern 64-bit FreeBSD kernel subsystems (UEFI + ACPI only)
 that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current phase, and
-`docs/ENGINEERING.md` before writing code. Development is **QEMU first** through P5 (ADR-0010).
+`docs/ENGINEERING.md` before writing code. Development is **QEMU first** (ADR-0010).
 
 ## Hard rules
 
@@ -13,8 +13,8 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
 - Algebraic types: enums for states, newtypes for addresses/IDs/units, typestate for lifecycles,
   `Result<_, Errno>` on syscall paths, no panics on untrusted input.
 - Every `unsafe` block has a `// SAFETY:` comment. Inline asm only in `arch/*`.
-- **Don't touch the physical machines** (no ssh, no captures, no boots) until FreeBSD userland
-  runs end to end in QEMU (P6, ADR-0010).
+- **Physical machines** have been in use since P8 (ADR-0010). Follow the rules given for each one under
+  Environment.
 - **Performance parity** (ADR-0011, ADR-0014): from P2 on, each component a phase measures must be,
   overall (the geometric mean of its benchmarks), no more than 2% slower than stock FreeBSD 15.1 on
   the same machine, and ideally faster. Single microbenchmarks are diagnostics, not gates. See
@@ -47,19 +47,19 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
 - Build/test server: `ssh abyss-build` (alias in ~/.ssh/config, currently 192.168.0.10; FreeBSD 15.2 amd64, 20 threads, 128 GiB, `doas`). Used
   for UFS2 images (`makefs`), `fsck_ffs`, `abi-check`, bhyve, kyua, and differential tests.
 - Local: Rust 1.99, `qemu-system-{x86_64,aarch64}`, edk2 firmware under `/usr/share/edk2/`.
-- ARM64 reference board: **Orange Pi 6 Plus** (CIX P1/Sky1), at `192.168.0.19` (DHCP; it moves after a router reset) in Ubuntu or FreeBSD
+- ARM64 reference board: **Orange Pi 6 Plus** (CIX P1/Sky1), at `192.168.0.20` on 2026-12-20 (DHCP; it moves, so check the host key) in Ubuntu or FreeBSD
   (key login as `jkane`; Ubuntu has passwordless `sudo`, FreeBSD `su`). FreeBSD 16-CURRENT is on the same NVMe. Board
-  facts: `docs/HARDWARE.md` §4. Prior bring-up notes are in the sibling project
+  facts: `docs/HARDWARE.md` §4. Prior bring-up notes are in
   `docs/boards/orangepi-6-plus/`, plus `docs/boards/radxa-dragon-q8b/lessons.md`.
   - **Read before experimenting on the board.** Hangs cost power cycles.
   - Don't write to its boot NVMe (Crucial P3: the ESP, Ubuntu, FreeBSD, which stays the default boot).
     AbyssBSD lives on the Samsung 990 PRO (`nda1`, serial S7LANU0Y715456L: ESP `abyssefi`, root
-    `abyssroot`), booted as EFI `Boot0007` by BootNext from FreeBSD; root `ssh` by key. Never read
+    `abyssroot`), booted by BootNext from FreeBSD as the EFI entry "AbyssBSD (Samsung)" (`Boot000C` on 2026-12-20; `Boot0007` is another project's); root `ssh` by key. Never read
     `/dev/mem` under FreeBSD (it panics).
     Its ground truth (FreeBSD and Linux, captured 2026-11-09) is in `tests/corpus/opi6p/`.
   - "Nothing special": no board-specific config knobs. A board setting means a driver bug.
 - AMD64 reference machine: **Ryzen 9 7900X / Gigabyte X870E AORUS ELITE WIFI7**, Fedora 44 at
-  `192.168.0.16` (key login; `sudo` needs the user's password, so root steps go through a script
+  `192.168.0.15` on 2026-12-08 (DHCP; it moves, so check the host key; key login; `sudo` needs the user's password, so root steps go through a script
   the user runs). Board facts: `docs/HARDWARE.md` §5.
   - AbyssBSD may write **only to the second NVMe** (the media disk), identified by serial number.
     The Samsung 980 PRO is Fedora's system disk. The WD 8 TB ×2 (`md0`) and HGST 6 TB (`md1`) hold
@@ -67,7 +67,7 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
   - There is no serial console. Use the framebuffer, the persistent log the loader saves to the
     ESP, and the watchdog.
 - RV64 reference board: **Banana Pi BPI-SM10** (SpacemiT K3), arriving late 2026. Board facts:
-  `docs/HARDWARE.md` §6, ADR-0017; SoC spec in `~/Projects/OS/chinese-wall/specs/spacemit-k3/`.
+  `docs/HARDWARE.md` §8, ADR-0017; SoC spec in `~/Projects/OS/chinese-wall/specs/spacemit-k3/`.
   - Untouched until FreeBSD riscv64 userland runs end to end in QEMU (P12).
   - Ships with U-Boot and a devicetree only; AbyssBSD needs SpacemiT's edk2 port (UEFI + ACPI).
     Dump the SPI NOR and save the U-Boot environment before changing anything.
@@ -83,7 +83,7 @@ cargo xtask test --tier stress --duration 600   # P2 stress test, 64 threads on 
 cargo xtask --remote perf --suite p2  # benchmarks vs FreeBSD 15.1 in bhyve (PERFORMANCE.md §6)
 cargo xtask run --arch aarch64        # interactive QEMU (Ctrl-A X quits); --cmdline abyss.halt=1 keeps it up
 cargo xtask check                     # fmt, clippy for host and UEFI targets, policy
-cargo xtask syscallgen --check        # generated syscall table matches FreeBSD 15.1's list (in the tree)
+cargo xtask syscallgen --check        # generated syscall table matches FreeBSD 15.2's list (in the tree)
 cargo xtask abi-check                 # lib/base/abi layouts vs FreeBSD headers (on the build server)
 cargo xtask --remote test --tier unit # anything, on the build server
 ```
