@@ -80,7 +80,9 @@ pub(crate) fn pools<'a>(
 ) -> Vec<Found<'a>> {
     let mut out: Vec<Found<'_>> = Vec::new();
     for (disk, whole) in ufs::disks(st, boot) {
-        for (index, first_lba, blocks, guid) in ufs::partitions(&whole, gpt::types::FREEBSD_ZFS) {
+        for (index, first_lba, blocks, guid, label) in
+            ufs::partitions(&whole, gpt::types::FREEBSD_ZFS)
+        {
             let part = Partition {
                 first_lba,
                 blocks,
@@ -106,6 +108,7 @@ pub(crate) fn pools<'a>(
                     disk,
                     partition: index,
                     guid,
+                    label,
                 },
                 pool,
             });

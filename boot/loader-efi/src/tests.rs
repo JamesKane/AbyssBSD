@@ -44,3 +44,22 @@ ktest! {
         assert_eq!(crate::ufs::fstab_root("#/dev/x / ufs rw 1 1\n\n"), None);
     }
 }
+
+ktest! {
+    fn mountfrom_names_a_partition() {
+        use crate::ufs::names;
+        let mut label = [0u16; gpt::NAME_UNITS];
+        for (i, u) in "abyssroot".encode_utf16().enumerate() {
+            label[i] = u;
+        }
+        let guid = gpt::Guid::parse("d92e5395-fcc1-11f1-9d5c-10ffe06aab8b").expect("guid");
+        assert!(names("ufs:/dev/gpt/abyssroot", &label, guid));
+        assert!(names("ufs:/dev/gptid/D92E5395-FCC1-11F1-9D5C-10FFE06AAB8B", &label, guid));
+        // Another label, a prefix of this one, a ZFS root, a device name: not this partition.
+        assert!(!names("ufs:/dev/gpt/fbsdroot", &label, guid));
+        assert!(!names("ufs:/dev/gpt/abyss", &label, guid));
+        assert!(!names("ufs:/dev/gpt/", &[0; gpt::NAME_UNITS], guid));
+        assert!(!names("zfs:zroot/ROOT/default", &label, guid));
+        assert!(!names("ufs:/dev/nda1p7", &label, guid));
+    }
+}

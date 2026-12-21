@@ -3,7 +3,10 @@
 //! from the root partition: the disk the loader was loaded from (the one
 //! whose device path the boot partition's extends) is searched for GPT
 //! partitions of type `freebsd-ufs`, and the first holding the file
-//! supplies it. Other disks are not searched: FreeBSD's `find_currdev`
+//! supplies it, unless the command line's `vfs.root.mountfrom` names one
+//! of them (by GPT label or GUID): then that one is tried first, as
+//! FreeBSD's loader takes a configured `rootdev` (a disk can hold another
+//! FreeBSD, whose partition may come first). Other disks are not searched: FreeBSD's `find_currdev`
 //! tries only the boot device's partitions (`try_boot_device_partitions`),
 //! so a machine's own FreeBSD install is never picked up by a loader on a
 //! USB stick.
@@ -135,6 +138,30 @@ pub(crate) struct Origin {
     pub(crate) partition: u32,
     /// The partition's unique GUID (its `/dev/gptid/` name).
     pub(crate) guid: gpt::Guid,
+    /// The partition's GPT label (its `/dev/gpt/` name), UTF-16 padded with zeros.
+    pub(crate) label: [u16; gpt::NAME_UNITS],
+}
+
+impl Origin {
+    /// Whether the root device `mountfrom` names this partition.
+    pub(crate) fn named_by(&self, mountfrom: &str) -> bool {
+        names(mountfrom, &self.label, self.guid)
+    }
+}
+
+/// Whether the root device `mountfrom` (`vfs.root.mountfrom`: `ufs:/dev/gpt/LABEL` or
+/// `ufs:/dev/gptid/GUID`) names the partition with GPT `label` and unique `guid`. The loader's
+/// counterpart of FreeBSD's `rootdev`: a disk with more than one system boots the one named.
+pub(crate) fn names(mountfrom: &str, label: &[u16], guid: gpt::Guid) -> bool {
+    let Some(dev) = mountfrom.strip_prefix("ufs:") else {
+        return false;
+    };
+    if let Some(want) = dev.strip_prefix("/dev/gpt/") {
+        let units = label.iter().copied().take_while(|&u| u != 0);
+        return !want.is_empty() && want.encode_utf16().eq(units);
+    }
+    dev.strip_prefix("/dev/gptid/")
+        .is_some_and(|want| format!("{guid}").eq_ignore_ascii_case(want))
 }
 
 impl core::fmt::Display for Origin {
@@ -197,7 +224,7 @@ pub(crate) fn file_systems(st: &SystemTable, boot: Handle) -> Vec<FileSystem<'_>
     let mut out = Vec::new();
     for (disk, whole) in disks(st, boot) {
         let block_size = whole.media.block_size;
-        for (index, first_lba, blocks, guid) in partitions(&whole, gpt::types::FREEBSD_UFS) {
+        for (index, first_lba, blocks, guid, label) in partitions(&whole, gpt::types::FREEBSD_UFS) {
             let part = Partition {
                 first_lba,
                 blocks,
@@ -209,6 +236,7 @@ pub(crate) fn file_systems(st: &SystemTable, boot: Handle) -> Vec<FileSystem<'_>
                     disk,
                     partition: index,
                     guid,
+                    label,
                 };
                 out.push(FileSystem { origin, fs });
             }
@@ -218,8 +246,11 @@ pub(crate) fn file_systems(st: &SystemTable, boot: Handle) -> Vec<FileSystem<'_>
 }
 
 /// The partitions of type `ty` of a disk's GPT: index, first block,
-/// length in blocks, and unique GUID.
-pub(crate) fn partitions(disk: &Partition<'_>, ty: gpt::Guid) -> Vec<(u32, u64, u64, gpt::Guid)> {
+/// length in blocks, unique GUID, and label.
+pub(crate) fn partitions(
+    disk: &Partition<'_>,
+    ty: gpt::Guid,
+) -> Vec<(u32, u64, u64, gpt::Guid, [u16; gpt::NAME_UNITS])> {
     let bs = disk.media.block_size as usize;
     let mut header = Aligned::new(bs, disk.media.io_align as usize);
     if disk.read_into(bs as u64, header.bytes()).is_err() {
@@ -242,7 +273,7 @@ pub(crate) fn partitions(disk: &Partition<'_>, ty: gpt::Guid) -> Vec<(u32, u64, 
     table
         .partitions()
         .filter(|p| p.type_guid == ty)
-        .map(|p| (p.index + 1, p.first_lba, p.sectors(), p.unique_guid))
+        .map(|p| (p.index + 1, p.first_lba, p.sectors(), p.unique_guid, p.name))
         .collect()
 }
 

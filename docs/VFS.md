@@ -529,11 +529,16 @@ listings of it were made, and `ls -aliRnT` and `md5 -r` must print what FreeBSD'
   including `f_fsid`, the flags, and the `mntfromname` and `mntonname` strings.
 - **Root**: the loader names the root in `vfs.root.mountfrom`: the `/` line of `/etc/fstab` on
   the UFS2 file system it loaded the kernel from (for example `ufs:/dev/gpt/rootfs0`), or else
-  that partition as `ufs:/dev/gptid/<uuid>`. The kernel mounts it read-only, as FreeBSD mounts
-  root first, waiting up to 3 seconds for the disk (`vfs.mountroot.timeout`), and falls back to
-  the memory disk. A disk is found by its name or by the `gpt/<label>` and `gptid/<uuid>` names
-  that devfs also shows (FreeBSD's `glabel`). devfs goes on `/dev`, tmpfs on `/tmp`, and the root
-  disk's ESP on `/boot/efi`. The shell is `/rescue/sh` as before, now from the disk.
+  that partition as `ufs:/dev/gptid/<uuid>`. When `EFI/ABYSS/CMDLINE` already names a root
+  (`ufs:/dev/gpt/<label>` or `ufs:/dev/gptid/<uuid>`), the loader takes the kernel from that
+  partition first, as FreeBSD's loader takes a configured `rootdev`; otherwise it takes the
+  first `freebsd-ufs` partition on its disk with a kernel. The installer writes the root there,
+  because a disk can hold another FreeBSD whose root comes first (the X870E's, 2026-12-21).
+  The kernel mounts it read-only, as FreeBSD mounts root first, waiting up to 3 seconds for the
+  disk (`vfs.mountroot.timeout`), and falls back to the memory disk. A disk is found by its name
+  or by the `gpt/<label>` and `gptid/<uuid>` names that devfs also shows (FreeBSD's `glabel`).
+  devfs goes on `/dev`, tmpfs on `/tmp`, and the root disk's ESP on `/boot/efi`. The shell is
+  `/rescue/sh` as before, now from the disk.
 - `mount -u` (`MNT_UPDATE`) moves a UFS2 mount between read-only and read-write. Going
   read-write loads the summary (counted from the groups with soft updates) and marks the file
   system dirty, refusing an unclean one as a read-write mount would. Going read-only writes

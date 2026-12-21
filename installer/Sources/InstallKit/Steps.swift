@@ -286,6 +286,18 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
         esp = "\(dev)p\(espIndex)"; root = "\(dev)p\(rootIndex)"
     }
     s.append(Step(.run(["dd", "if=\(payload.espImage)", "of=\(esp)", "bs=1m"]), "copy the boot loader and kernel settings"))
+    // The loader boots the root its command line names, as FreeBSD's boots a configured `rootdev`:
+    // without it, it takes the first system on the disk, which may be another FreeBSD's.
+    let rootDevice = plan.layout == .ufs ? "ufs:/dev/gpt/\(systemLabels.root)" : "zfs:\(zfsPool)/ROOT/default"
+    // On the new system's mount point, before the system is there: the medium's root is read-only, and it has
+    // that directory already.
+    s += [
+        Step(.run(["mkdir", "-p", t]), "make the mount point"),
+        Step(.run(["mount", "-t", "msdosfs", esp, t]), "mount the boot partition"),
+        Step(.append(path: "\(t)/EFI/ABYSS/CMDLINE", contents: " vfs.root.mountfrom=\(rootDevice)\n"),
+             "name the system the boot loader starts"),
+        Step(.run(["umount", t]), "unmount the boot partition"),
+    ]
     switch plan.layout {
     case .ufs:
         s += [

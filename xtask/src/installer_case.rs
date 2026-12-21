@@ -422,7 +422,10 @@ fn install_zfs(lab: &Lab, key: &Path, layout: Layout) -> Result<()> {
 /// The disk as the X870E's second NVMe has it: an earlier system (`abyssefi`,
 /// `abyssroot`), then partitions to keep. The install replaces the first two,
 /// from the command line as root, offline; the kept ones keep their GUIDs and
-/// data, and the ESP its GUID (the firmware's boot entry names it).
+/// data, and the ESP its GUID (the firmware's boot entry names it). The kept
+/// UFS partition comes before the new root and has a `/boot/kernel/kernel`, as
+/// the X870E's stock FreeBSD does: the loader must boot the root its command
+/// line names, not the first with a kernel (I.4e5's first hardware boot).
 fn install_replacing(lab: &Lab, key: &Path) -> Result<()> {
     let must = |what: &str, command: &str| -> Result<String> {
         let (ok, text) = run(lab, key, command)?;
@@ -439,7 +442,8 @@ fn install_replacing(lab: &Lab, key: &Path) -> Result<()> {
          gpart add -a 1m -t freebsd-ufs -s 1g -l keepdata nda0 && \
          gpart add -a 1m -t freebsd-swap -s 256m -l keepswap nda0 && \
          newfs_msdos /dev/nda0p1 >/dev/null && newfs -U /dev/nda0p3 >/dev/null && \
-         mount /dev/nda0p3 /mnt && echo kept-42 > /mnt/marker && umount /mnt",
+         mount /dev/nda0p3 /mnt && echo kept-42 > /mnt/marker && \
+         mkdir -p /mnt/boot/kernel && echo not-a-kernel > /mnt/boot/kernel/kernel && umount /mnt",
     )?;
     let uuids = "gpart list nda0 | awk '$2 == \"Name:\" { n = $3 } $1 == \"rawuuid:\" { print n, $2 }' | \
                  grep -E '^nda0p(1|3|4) ' | sort";

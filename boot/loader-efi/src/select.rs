@@ -41,16 +41,38 @@ pub(crate) struct Choice {
     pub(crate) geli_keys: Vec<[u8; bootproto::GELI_KEY_LEN]>,
 }
 
-/// The kernel of the first file system on the loader's disk with a
-/// `/boot/kernel/kernel`, if any; everything else comes from that one too.
+/// The kernel of the file system on the loader's disk that the settings' `vfs.root.mountfrom`
+/// names, else of the first with a `/boot/kernel/kernel`, if any; everything else comes from that
+/// one too.
 pub(crate) fn from_ufs(
     st: &SystemTable,
     device: Handle,
     settings: &Settings,
     con: &mut Console<'_>,
 ) -> Option<Choice> {
-    ufs::file_systems(st, device)
-        .iter()
+    let all = ufs::file_systems(st, device);
+    let named = settings
+        .get("vfs.root.mountfrom")
+        .and_then(|v| core::str::from_utf8(v).ok())
+        .filter(|v| v.starts_with("ufs:"));
+    if let Some(want) = named {
+        match all.iter().find(|fs| fs.origin.named_by(want)) {
+            Some(fs) if fs.has(KERNEL_FILE) => {
+                if let Some(choice) = from(fs, settings, con) {
+                    return Some(choice);
+                }
+            }
+            Some(fs) => {
+                let _ = writeln!(con, "loader: root {want} ({}): no {KERNEL_FILE}", fs.origin);
+            }
+            None => {
+                let _ = writeln!(con, "loader: root {want}: not on this disk");
+            }
+        }
+        let _ = writeln!(con, "loader: searching the disk's other UFS2 file systems");
+    }
+    all.iter()
+        .filter(|fs| named.is_none_or(|want| !fs.origin.named_by(want)))
         .filter(|fs| fs.has(KERNEL_FILE))
         .find_map(|fs| from(fs, settings, con))
 }

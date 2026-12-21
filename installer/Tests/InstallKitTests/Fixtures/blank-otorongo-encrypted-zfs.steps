@@ -8,79 +8,87 @@
    gpart add -a 1m -t freebsd-zfs -l abyssroot vtbd1
 5. copy the boot loader and kernel settings
    dd if=/usr/local/share/abyss-install/esp.img of=/dev/vtbd1p1 bs=1m
-6. encrypt the system partition
-   geli init -b -g -B none -e AES-XTS -l 256 -s 4096 -J - /dev/gpt/abyssroot < (disk password)
-7. unlock the system partition
-   geli attach -j - /dev/gpt/abyssroot < (disk password)
-8. make the mount point
+6. make the mount point
    mkdir -p /mnt/abyss-install
-9. create the pool zroot
+7. mount the boot partition
+   mount -t msdosfs /dev/vtbd1p1 /mnt/abyss-install
+8. name the system the boot loader starts
+   append /mnt/abyss-install/EFI/ABYSS/CMDLINE: ' vfs.root.mountfrom=zfs:zroot/ROOT/default\n'
+9. unmount the boot partition
+   umount /mnt/abyss-install
+10. encrypt the system partition
+   geli init -b -g -B none -e AES-XTS -l 256 -s 4096 -J - /dev/gpt/abyssroot < (disk password)
+11. unlock the system partition
+   geli attach -j - /dev/gpt/abyssroot < (disk password)
+12. make the mount point
+   mkdir -p /mnt/abyss-install
+13. create the pool zroot
    zpool create -f -o altroot=/mnt/abyss-install -o cachefile=none -O compress=lz4 -O atime=off -m none zroot /dev/gpt/abyssroot.eli
-10. create zroot/ROOT
+14. create zroot/ROOT
    zfs create -o mountpoint=none zroot/ROOT
-11. create zroot/ROOT/default
+15. create zroot/ROOT/default
    zfs create -o mountpoint=/ zroot/ROOT/default
-12. create zroot/home
+16. create zroot/home
    zfs create -o mountpoint=/home zroot/home
-13. create zroot/tmp
+17. create zroot/tmp
    zfs create -o mountpoint=/tmp -o exec=on -o setuid=off zroot/tmp
-14. create zroot/usr
+18. create zroot/usr
    zfs create -o mountpoint=/usr -o canmount=off zroot/usr
-15. create zroot/usr/ports
+19. create zroot/usr/ports
    zfs create -o setuid=off zroot/usr/ports
-16. create zroot/usr/src
+20. create zroot/usr/src
    zfs create zroot/usr/src
-17. create zroot/var
+21. create zroot/var
    zfs create -o mountpoint=/var -o canmount=off zroot/var
-18. create zroot/var/audit
+22. create zroot/var/audit
    zfs create -o exec=off -o setuid=off zroot/var/audit
-19. create zroot/var/crash
+23. create zroot/var/crash
    zfs create -o exec=off -o setuid=off zroot/var/crash
-20. create zroot/var/log
+24. create zroot/var/log
    zfs create -o exec=off -o setuid=off zroot/var/log
-21. create zroot/var/mail
+25. create zroot/var/mail
    zfs create -o atime=on zroot/var/mail
-22. create zroot/var/tmp
+26. create zroot/var/tmp
    zfs create -o setuid=off zroot/var/tmp
-23. boot zroot/ROOT/default
+27. boot zroot/ROOT/default
    zpool set bootfs=zroot/ROOT/default zroot
-24. open the system image
+28. open the system image
    mdconfig -a -t vnode -o readonly -f /usr/local/share/abyss-install/root.img -u 99
-25. make the system image's mount point
+29. make the system image's mount point
    mkdir -p /mnt/abyss-system
-26. mount the system image
+30. mount the system image
    mount -o ro /dev/md99 /mnt/abyss-system
-27. copy the system
+31. copy the system
    sh -c 'tar -C /mnt/abyss-system --exclude ./home --exclude ./tmp -cf - . | tar -C /mnt/abyss-install -xpf -'
-28. unmount the system image
+32. unmount the system image
    umount /mnt/abyss-system
-29. close the system image
+33. close the system image
    mdconfig -d -u 99
-30. let everyone use the temporary directories
+34. let everyone use the temporary directories
    chmod 1777 /mnt/abyss-install/tmp /mnt/abyss-install/var/tmp
-31. write the file system table
+35. write the file system table
    write /mnt/abyss-install/etc/fstab: '# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/abyssefi\t/boot/efi\tmsdosfs\trw\t2\t2\n'
-32. load ZFS at boot
+36. load ZFS at boot
    append /mnt/abyss-install/boot/loader.conf: 'zfs_load="YES"\n'
-33. install the otorongo desktop
+37. install the otorongo desktop
    pkg-static -o PKG_CACHEDIR=/mnt/abyss-install/var/cache/pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y doas otorongo
-34. remove the copies of the packages
+38. remove the copies of the packages
    rm -rf /mnt/abyss-install/var/cache/pkg
-35. add the account kim
+39. add the account kim
    pw -R /mnt/abyss-install useradd -n kim -c 'Kim Doe' -m -G wheel,operator,video -s /bin/sh -H 0 < (password hash)
-36. lock the root account
+40. lock the root account
    pw -R /mnt/abyss-install usermod root -h -
-37. let administrators act as root with doas
+41. let administrators act as root with doas
    write /mnt/abyss-install/usr/local/etc/doas.conf: 'permit :wheel\n'
-38. write the system's settings
+42. write the system's settings
    sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP dumpdev=AUTO zfs_enable=YES seatd_enable=YES otorongo_session_enable=YES otorongo_session_user=kim otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
-39. set the time zone
+43. set the time zone
    cp /mnt/abyss-install/usr/share/zoneinfo/America/Chicago /mnt/abyss-install/etc/localtime
-40. record the time zone's name
+44. record the time zone's name
    write /mnt/abyss-install/var/db/zoneinfo: 'America/Chicago\n'
-41. use the swap partition
+45. use the swap partition
    append /mnt/abyss-install/etc/fstab: '/dev/gpt/abyssswap.eli\tnone\tswap\tsw\t0\t0\n'
-42. export the new system's pool
+46. export the new system's pool
    zpool export zroot
-43. lock the system partition
+47. lock the system partition
    geli detach gpt/abyssroot.eli
