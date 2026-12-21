@@ -53,6 +53,10 @@ if [ "$ARCH" = amd64 ]; then
     ldd "$bin/abyss-install" | awk '$3 ~ /^\// { print $3 }' | grep -v -E '^/(lib|usr/lib)/' | while read -r l; do
         install -m 644 "$l" "$o/bundle/"
     done
+    # swift6's own libdispatch spins while a timer is pending: ours instead (as in the swift-runtime package).
+    sh ~/"$SRC"/tools/swift-cross/build-dispatch-amd64.sh
+    dispatch=$HOME/swift-build/dispatch-amd64/libdispatch.so
+    [ ! -e "$o/bundle/libdispatch.so" ] || install -m 644 "$dispatch" "$o/bundle/"
 else
     scratch=$HOME/$SRC/scratch-aarch64
     sh ~/"$SRC"/tools/swift-cross/build-package.sh ~/"$SRC"/installer "$scratch" -c release --product abyss-install \
@@ -89,7 +93,8 @@ if [ "$ARCH" = amd64 ]; then
     swift build -c release --product Installer -Xlinker -rpath -Xlinker '$ORIGIN' > "$o/window-build.log" 2>&1 ||
         { tail -20 "$o/window-build.log"; exit 1; }
     wbin=$(swift build -c release --show-bin-path)
-    libs="$wbin /usr/local/swift6/usr/local/lib/swift/freebsd"
+    # Ours first, for libdispatch.
+    libs="$wbin ${dispatch%/*} /usr/local/swift6/usr/local/lib/swift/freebsd"
 else
     wscratch=$HOME/$SRC/scratch-window-aarch64
     sh ~/"$SRC"/tools/swift-cross/build-package.sh ~/"$SRC"/installer/window "$wscratch" -c release --product Installer \
@@ -130,8 +135,10 @@ echo "Installer.app: $(ls "$app/Contents/FreeBSD" | wc -l) files, $(ls "$app/Con
 cd ~/"$SRC"/installer
 
 # The offline repository: pkg and doas for every install; Otorongo's packages and every FreeBSD package they need;
-# then one catalogue of them all.
-rm -rf "$o/packages" && mkdir -p "$o/packages/All"
+# then one catalogue of them all. FreeBSD's packages from the last run stay (All/Hashed): pkg fetch checks their sums
+# and downloads only what is new; those no longer wanted are removed below.
+mkdir -p "$o/packages/All"
+find "$o/packages" \( -type f -o -type l \) ! -path '*/All/Hashed/*' -delete
 if [ "$ARCH" = amd64 ]; then
     otorongo=$(ls -t "${OTO_PACKAGES:-/jails/otorongo-ci/home/oto/oto-ports/packages/All}"/otorongo-[0-9]*.pkg | head -1)
     runtime=$(ls -t "${OTO_PACKAGES:-$HOME/abyss/d3/pkgs}"/swift-runtime-[0-9]*.pkg | head -1)
@@ -163,7 +170,29 @@ firmware=
 echo $firmware | tr ' ' '\n' | grep . > "$o/firmware" || : > "$o/firmware"
 # shellcheck disable=SC2086
 "$@" fetch -y -U -d -o "$o/packages" pkg doas $deps $firmware >/dev/null
+# What is wanted: the named packages and everything they need, at the repository's version.
+# shellcheck disable=SC2086
+want=$(echo pkg doas $deps $firmware | tr ' ' '\n' | sort -u)
+while :; do
+    # shellcheck disable=SC2086
+    more=$({ echo "$want"; "$@" rquery -U '%dn' $want; } | sort -u)
+    [ "$more" = "$want" ] && break
+    want=$more
+done
+# shellcheck disable=SC2086
+"$@" rquery -U '%n-%v' $want | sort -u > "$o/wanted"
 [ "$ARCH" = amd64 ] || doas chown -R "$(id -un)" "$r" "$o/packages"
+# Newest first: a package rebuilt at the same version has another sum in its name, and only the newest is the
+# repository's (the files keep the repository's dates).
+: > "$o/kept"
+ls -t "$o/packages/All/Hashed" | while read -r n; do
+    v=${n%%~*}
+    if grep -qxF "$v" "$o/wanted" && ! grep -qxF "$v" "$o/kept"; then
+        echo "$v" >> "$o/kept"
+    else
+        echo "no longer wanted: $n"; rm -f "$o/packages/All/Hashed/$n"
+    fi
+done
 pkg repo "$o/packages" >/dev/null
 echo "ours: ${otorongo##*/} ${runtime##*/}; FreeBSD's: $(ls "$o/packages/All/Hashed" | wc -l) packages"
 du -sh "$o/packages"

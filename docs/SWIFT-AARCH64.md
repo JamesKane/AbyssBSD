@@ -136,7 +136,9 @@ Publishing the tar and the package outside the build server (a package repositor
    yet due and arms it again, and the process spins a whole core for as long as any such timer is pending. The patch
    keeps `NOTE_ABSTIME` for wall-clock timers only and gives the others as a delay. Found on the Orange Pi 2026-12-20
    (SystemUIServer and System Profiler at 78 % CPU each); FreeBSD's own `swift6` package (amd64) has the same bug: a
-   pending five-second `asyncAfter` costs it 2.2 s of CPU in 3 s.
+   pending five-second `asyncAfter` costs it 2.2 s of CPU in 3 s. amd64's `swift-runtime` package and the installer's
+   bundles therefore carry a patched libdispatch from `build-dispatch-amd64.sh` in place of the package's (2026-12-21:
+   the idle installer used half a core on the X870E).
 6. `build-stdlib.sh` runs `build-script` with the host tools and `-DSWIFT_SDK_FREEBSD_ARCHITECTURES=x86_64;aarch64`,
    `-DSWIFT_SDK_FREEBSD_ARCH_aarch64_PATH=<sysroot>`. About 15 minutes on 20 threads.
 7. `assemble-sdk.sh` makes `sdk-aarch64` (sysroot plus the built libraries and modules). Compile with

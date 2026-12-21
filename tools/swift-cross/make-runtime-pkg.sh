@@ -5,7 +5,8 @@
 # Programs built by the toolchain package find them through the loader's hints (the package registers its directory with
 # ldconfig), so a system running Otorongo needs this package and not the toolchain (Q4, spike G).
 #   make-runtime-pkg.sh aarch64 [OUTDIR]   from the aarch64 toolchain tar ($B/swift-aarch64-freebsd15.2.tar)
-#   make-runtime-pkg.sh amd64   [OUTDIR]   from the installed lang/swift6 (/usr/local/swift6) on this host
+#   make-runtime-pkg.sh amd64   [OUTDIR]   from the installed lang/swift6 (/usr/local/swift6) on this host, but with
+#                                          libdispatch from build-dispatch-amd64.sh (its timers do not spin)
 # Output: OUTDIR/swift-runtime-<version>.pkg (default $B/pkgout-runtime-<arch>). Runs on the amd64 build server; the
 # architecture is what the manifest says, since `pkg create` only packs a tree.
 set -e
@@ -22,7 +23,9 @@ aarch64)
 	tar -xf "$B/swift-aarch64-freebsd15.2.tar" -C "$src" --strip-components 1
 	from=$src/sdk/usr/lib/swift/freebsd ;;
 amd64)
-	ver=$(pkg query %v swift6 | sed 's/[,_].*//')
+	# _1: our libdispatch in place of the package's.
+	ver=$(pkg query %v swift6 | sed 's/[,_].*//')_1
+	sh "$(dirname "$0")/build-dispatch-amd64.sh"
 	from=/usr/local/swift6/usr/local/lib/swift/freebsd ;;
 *) echo "unknown architecture $arch"; exit 2 ;;
 esac
@@ -32,12 +35,14 @@ for l in swiftCore swift_Concurrency swift_StringProcessing swift_RegexParser sw
 	BlocksRuntime dispatch Foundation FoundationEssentials FoundationInternationalization _FoundationICU; do
 	cp -p "$from/lib$l.so" "$w/root$libdir/"
 done
+[ "$arch" = aarch64 ] || cp -p "$B/dispatch-amd64/libdispatch.so" "$w/root$libdir/"
 echo $libdir > "$w/root/usr/local/libdata/ldconfig/swift-runtime"
 cat > "$w/root/usr/local/share/licenses/swift-runtime/LICENSE" <<L
 The Swift runtime libraries (the standard library, concurrency, Dispatch, Foundation and their dependencies) are
 Apache License 2.0 with the Runtime Library Exception (https://www.swift.org/LICENSE.txt). Foundation also carries
 ICU data (Unicode License, https://www.unicode.org/license.txt). Built from the sources pinned in
-tools/swift-cross/sources.lock (aarch64) or taken from lang/swift6 (amd64).
+tools/swift-cross/sources.lock (aarch64) or taken from lang/swift6 (amd64), except amd64's libdispatch, built from
+sources.lock. libdispatch is modified: tools/swift-cross/0002-libdispatch-freebsd-timers.patch.
 L
 ( cd "$w/root" && find ./usr \( -type f -o -type l \) | sed 's|^\.||' | sort ) > "$w/plist"
 size=$(du -sk "$w/root" | cut -f1)
