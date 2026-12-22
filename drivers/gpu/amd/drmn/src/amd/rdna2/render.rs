@@ -773,6 +773,16 @@ impl Render {
             "render: {engine:?}: ring {}; jobs up to {last} completed",
             if done { "reset" } else { "reset FAILED" }
         ));
+        // A ring that does not come back is a chip that hangs (a shader
+        // core that no longer answers, on the X870E): only the reset of the
+        // whole graphics block clears it, as in the reference driver. It
+        // runs on a thread of its own; one at a time.
+        if !done {
+            match amd.chip_reset_trigger() {
+                Ok(()) => log(format_args!("render: resetting the chip")),
+                Err(e) => log(format_args!("render: the chip reset did not start: {e:?}")),
+            }
+        }
         done
     }
 

@@ -139,6 +139,13 @@ impl Amd {
             return Err(Errno::ENXIO);
         }
         self.log(format_args!("chip reset: starting"));
+        // What the system firmware told the graphics hub about the machine's
+        // memory goes with the reset and nothing else sets it: kept from the
+        // first reset on, since a failed one leaves it cleared.
+        let layout = *self
+            .memory_layout
+            .lock()
+            .get_or_insert_with(|| amdgpu::rdna2::gmc::memory_layout(&w));
         // New work waits until the graphics block is built again.
         self.gfx_state
             .store(1, core::sync::atomic::Ordering::Release);
@@ -186,6 +193,7 @@ impl Amd {
                 .store(3, core::sync::atomic::Ordering::Release);
             return Err(Errno::EIO);
         }
+        amdgpu::rdna2::gmc::set_memory_layout(&w, &layout);
         // 5. The video BIOS's initialisation.
         if self.skip_asic_init.load(Ordering::Acquire) {
             self.log(format_args!("chip reset: ASIC init left out"));

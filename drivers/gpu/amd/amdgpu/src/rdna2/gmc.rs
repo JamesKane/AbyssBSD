@@ -453,6 +453,29 @@ pub fn ring_vm_flush(
     ring_vm_flush_on(vmid, root, system, engine, true)
 }
 
+/// The graphics hub's description of the machine's memory, which the system
+/// firmware writes at power-on and a reset of the graphics block clears
+/// (BAR5 byte offsets; the names are the reference's): `GCMC_VM_NB_PCI_CTRL`,
+/// `GCMC_VM_NB_TOP_OF_DRAM_SLOT1`, `GCMC_VM_NB_LOWER_TOP_OF_DRAM2` and
+/// `_UPPER_`, then where video memory is in system memory,
+/// `GCMC_VM_LOCAL_HBM_ADDRESS_START` and `_END`, and their lock,
+/// `GCMC_VM_LOCAL_HBM_ADDRESS_LOCK_CNTL`, last. Without them the engines
+/// still run, at a third of the speed (X870E: glmark2's jellyfish 3,100
+/// frames a second against 9,200).
+pub const MEMORY_LAYOUT: [usize; 7] = [0xa508, 0xa510, 0xa514, 0xa518, 0xa544, 0xa548, 0xa540];
+
+/// Reads [`MEMORY_LAYOUT`], to put back after a reset.
+pub fn memory_layout<W: Window + ?Sized>(w: &W) -> [u32; 7] {
+    MEMORY_LAYOUT.map(|at| w.read32(at))
+}
+
+/// Writes [`MEMORY_LAYOUT`] as [`memory_layout`] read it, the lock last.
+pub fn set_memory_layout<W: Window + ?Sized>(w: &W, saved: &[u32; 7]) {
+    for (at, v) in MEMORY_LAYOUT.iter().zip(saved) {
+        w.write32(*at, *v);
+    }
+}
+
 /// `WRITE_DATA`'s engine select for the prefetch parser (the micro engine is
 /// 0), which is how the reference driver's graphics ring writes registers
 /// (`gfx_v10_0_ring_emit_wreg`).
@@ -827,6 +850,31 @@ mod tests {
         let (sem, ..) = Hub::Gfx.engine(CPU_ENGINE);
         assert!(m.log.borrow().iter().all(|w| w.0 != sem));
         assert!(!*m.sem.borrow());
+    }
+
+    #[test]
+    fn the_memory_layout_is_put_back_as_read_with_the_lock_last() {
+        use core::cell::RefCell;
+        struct Regs(RefCell<std::vec::Vec<(usize, u32)>>);
+        impl Window for Regs {
+            fn read32(&self, offset: usize) -> u32 {
+                u32::try_from(offset).unwrap() + 1
+            }
+            fn write32(&self, offset: usize, value: u32) {
+                self.0.borrow_mut().push((offset, value));
+            }
+        }
+        let r = Regs(RefCell::new(std::vec::Vec::new()));
+        let saved = memory_layout(&r);
+        set_memory_layout(&r, &saved);
+        let w = r.0.borrow();
+        assert_eq!(w.len(), 7);
+        assert!(
+            w.iter()
+                .all(|(at, v)| *v == u32::try_from(*at).unwrap() + 1)
+        );
+        assert_eq!(w.last().unwrap().0, 0xa540, "the lock is written last");
+        assert_eq!(w[4].0, 0xa544);
     }
 
     #[test]

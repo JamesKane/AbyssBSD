@@ -1242,9 +1242,14 @@ one word, more when the engine is busy) was behind most of it:
   could pass on the acknowledgement the last flush left, and the job's first commands ran with the flush not yet
   made. The reference driver's graphics ring makes these writes on the prefetch parser (`WRITE_DATA` engine select
   1, `gfx_v10_0_ring_emit_wreg`), and so does `gmc::ring_vm_flush` now; a compute ring has only the micro engine
-  and is unchanged. Sway with glmark2's jellyfish, six starts a boot: 1 hung boot in 18 with the fix, against 2 in
-  6 with the old order on the same kernel and 5 in 7 before. The reference driver on stock FreeBSD 15.1 on the same
-  machine, with the same Mesa, Sway and glmark2: 1 in 21 (it recovers with a whole-chip reset; ours does not yet).
+  and is unchanged. Sway with glmark2's jellyfish, six starts a boot: 3 hung boots in 22 with the fix (1 in 18 on the
+  test build, 2 in 4 on the committed one), against 2 in 6 with the old order on the same kernel and 5 in 7 before. The reference driver on stock FreeBSD 15.1 on the same
+  machine, with the same Mesa, Sway and glmark2: 1 in 21, and it recovers with a whole-chip reset. So does ours
+  now: a ring reset that fails starts `Amd::chip_reset` (`Render::recover`), which had only a trigger. The reset
+  clears what the system firmware told the graphics hub about memory (`gmc::MEMORY_LAYOUT`: the top of system
+  memory and where video memory is), and the engines then ran at a third of the speed (jellyfish 3,100 fps against
+  9,200); the reset now reads those registers before and writes them back after. A hang costs the two-second
+  wait and about a second of reset; the display stays up and the next Sway start runs at full speed.
   Ruled out on the way, by changing the reference driver: clock and power gating of the graphics engine (off: 0 in
   6), video memory limited to 64 MiB (0 in 6); by changing ours: the reference's answers to `AMDGPU_INFO`, page
   table entries written with one store and flushed through the host data path (kept, as corrections), the power

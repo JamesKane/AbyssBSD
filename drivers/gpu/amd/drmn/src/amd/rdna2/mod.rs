@@ -116,6 +116,9 @@ pub(crate) struct Amd {
     sdma: SpinLock<Option<crate::amd::rdna2::gcring::Sdma>>,
     /// A chip reset is running.
     reset_busy: core::sync::atomic::AtomicBool,
+    /// The graphics hub's memory layout registers as the firmware left them
+    /// (`gmc::MEMORY_LAYOUT`), read before the first chip reset.
+    memory_layout: sync::SpinLock<Option<[u32; 7]>>,
     /// A chip reset leaves out the video BIOS's initialisation (a test of
     /// what it changes).
     skip_asic_init: core::sync::atomic::AtomicBool,
@@ -223,6 +226,7 @@ impl Amd {
             link_recoveries: core::sync::atomic::AtomicU8::new(0),
             link_seen_healthy: core::sync::atomic::AtomicBool::new(false),
             reset_busy: core::sync::atomic::AtomicBool::new(false),
+            memory_layout: sync::SpinLock::new(None),
             skip_asic_init: core::sync::atomic::AtomicBool::new(false),
             render: SpinLock::new(None),
         }
