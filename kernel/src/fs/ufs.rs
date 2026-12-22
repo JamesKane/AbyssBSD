@@ -837,11 +837,9 @@ impl Shared {
     /// Writes every in-core file's dirty pages.
     fn sync_pages(&self, s: &Sleepable) {
         // All under way at once (FreeBSD's `bawrite` of each file's
-        // buffers), then waited for.
-        self.each_object(|o| {
-            wait_running(s);
-            o.start_sync(0, u64::MAX);
-        });
+        // buffers), then waited for: under way as far as `wait_running` lets
+        // a writer go, within a file too.
+        self.each_object(|o| o.start_sync_paced(0, u64::MAX, &mut || wait_running(s)));
         self.wait_writes(s);
         // What could not start (a hole to allocate, a block still being
         // written) goes now.

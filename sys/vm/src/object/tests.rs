@@ -251,6 +251,19 @@ fn start_sync_of_many_pages_makes_no_large_request() {
     assert!(w.times.values().all(|&n| n == 1));
 }
 
+/// A caller that waits for the disk is asked before every piece, with the
+/// pieces before it started and no more, and its pages not held.
+#[test]
+fn a_paced_start_asks_before_each_piece() {
+    let pager = Recorder::new(256, 1, None);
+    let o = dirty(Frames::leak(true), &pager, 0, 1000);
+    let mut left = std::vec::Vec::new();
+    o.start_sync_paced(0, u64::MAX, &mut || left.push(o.dirty_pages()));
+    assert_eq!(left, [1000, 744, 488, 232]);
+    assert_eq!(o.dirty_pages(), 0);
+    o.start_sync_paced(0, u64::MAX, &mut || panic!("nothing is dirty"));
+}
+
 /// A long dirty run goes in whole transfers, each ending where a block
 /// does, wherever the run begins; a cluster of the largest size that
 /// begins on a block goes whole.

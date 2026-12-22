@@ -4315,17 +4315,32 @@ impl Object {
     /// stays dirty, for a later [`Self::sync`]. Pages a [`Self::sync`] has
     /// yet to reach are left to it.
     pub fn start_sync(self: &Arc<Self>, start: PageIndex, end: PageIndex) {
+        self.start_sync_paced(start, end, &mut || ());
+    }
+
+    /// [`Self::start_sync`], with `before` called before each piece (1 MiB at
+    /// most) and nothing held: where a caller that may sleep waits while too
+    /// much is being written, as FreeBSD's `bufwrite` does after each buffer.
+    /// Without it a large file goes to the disk's queue whole, and every read
+    /// waits behind it.
+    pub fn start_sync_paced(
+        self: &Arc<Self>,
+        start: PageIndex,
+        end: PageIndex,
+        before: &mut dyn FnMut(),
+    ) {
         let Some(pager) = &self.pager else {
             return;
         };
-        // The pages are clean from `take_dirty` on and lent only after it:
-        // held in place across.
-        let _io = self.io();
         let Some((mut span, mut todo)) = self.dirty_walk(start, end) else {
             return;
         };
         let block = pager.block_pages();
         while !span.is_empty() {
+            before();
+            // The pages are clean from `take_dirty` on and lent only after
+            // it: held in place across.
+            let _io = self.io();
             span.start = self
                 .inner
                 .lock()
