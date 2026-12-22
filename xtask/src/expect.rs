@@ -339,6 +339,13 @@ pub(crate) const SYSINFO: &[Step] = &[
         "\n2\r\n",
         "geom disk list: a rotation rate and an identifier",
     ),
+    // geli(8) loads its class on first use, and lists none of a machine
+    // without an encrypted disk.
+    step(
+        "geli status && echo geli-$((6 * 7))\n",
+        "\ngeli-42\r\n",
+        "geli status with nothing attached",
+    ),
     step(
         "iostat -x -c 2 -w 1 > /dev/null && echo iostat-$((6 * 7))\n",
         "\niostat-42\r\n",

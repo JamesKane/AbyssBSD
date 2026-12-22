@@ -562,8 +562,7 @@ impl Builder<'_> {
             (p, (md.fwheads, md.fwsectors))
         } else if let Some(e) = crate::geom_eli::info(d) {
             // An attached GELI provider: its geom, a consumer of its parent, and its provider
-            // (`g_eli_create`, `g_eli_dumpconf`). The class is here only while one is attached,
-            // as a loaded module's is.
+            // (`g_eli_create`, `g_eli_dumpconf`).
             let c = match self.m.class(crate::geom_eli::CLASS) {
                 Some(c) => c,
                 None => self.m.add_class(ELI_IDS, crate::geom_eli::CLASS),
@@ -864,6 +863,9 @@ pub(crate) fn build() -> Mesh {
     };
     for (i, name) in (0u64..).zip(CLASSES) {
         b.m.add_class(CLASS_IDS + (i << 8), name);
+    }
+    if crate::geom_eli::class_loaded() {
+        b.m.add_class(ELI_IDS, crate::geom_eli::CLASS);
     }
     // Disks as they were published; the tables found or made later, and
     // the partitions and names that came after their tables, when they

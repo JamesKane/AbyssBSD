@@ -207,8 +207,11 @@ fn dispatch(s: &Sleepable, req: &mut Request) {
         return;
     };
     // ELI is the class of a module FreeBSD loads when it is used (`geom_eli.ko`): it is not in
-    // the classes `confxml` lists from boot.
-    let eli = (class == crate::geom_eli::CLASS.as_bytes()).then_some(crate::geom_eli::CLASS);
+    // the classes `confxml` lists from boot, and is once a request has named it.
+    let eli = (class == crate::geom_eli::CLASS.as_bytes()).then(|| {
+        crate::geom_eli::load_class();
+        crate::geom_eli::CLASS
+    });
     let Some(class) = crate::geom_kern::class_named(&class).or(eli) else {
         req.error(format_args!("Class not found: \"{}\"", Show(&class)));
         return;

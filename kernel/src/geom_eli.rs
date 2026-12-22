@@ -25,6 +25,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use geli::{Error as EliError, MasterKey, Metadata, Provider, flag};
 use geom::ctl::{Request, Show};
@@ -34,6 +35,20 @@ use sync::SpinLock;
 
 /// The class's name, as geli(8) and `confxml` give it.
 pub(crate) const CLASS: &str = "ELI";
+/// Whether the class is there. FreeBSD has it in a module (`geom_eli.ko`) that geli(8) or the
+/// loader loads: `confxml` lists the class from then on, with or without an attached provider.
+static LOADED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the class is among GEOM's: a request named it, or a provider was attached.
+pub(crate) fn class_loaded() -> bool {
+    LOADED.load(Ordering::Acquire)
+}
+
+/// The class is used: it is among GEOM's from now on.
+pub(crate) fn load_class() {
+    LOADED.store(true, Ordering::Release);
+}
+
 /// The suffix of a provider's decrypted provider.
 const SUFFIX: &str = ".eli";
 /// `G_ELI_VERSION`, which geli(8) reads from `kern.geom.eli.version`.
@@ -162,6 +177,7 @@ fn create(
     md: &Metadata,
     key: &MasterKey,
 ) -> Result<Arc<Disk>, String> {
+    load_class();
     let sector = parent.sector_size();
     let provider = Provider::new(md, key, sector).map_err(|e| format!("{e}"))?;
     if u64::from(md.sectorsize) < u64::from(sector) || !md.sectorsize.is_multiple_of(sector) {
