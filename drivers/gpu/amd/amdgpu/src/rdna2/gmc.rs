@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// Copyright (C) 2019  Advanced Micro Devices, Inc.
 // Copyright (c) 2026 The AbyssBSD Project
 //! The memory controller's two translation hubs (GMC 10; specification 05
 //! sections 2 to 6): where each hub's registers are, and the order in which
@@ -452,6 +453,11 @@ pub fn ring_vm_flush(
     ring_vm_flush_on(vmid, root, system, engine, true)
 }
 
+/// `WRITE_DATA`'s engine select for the prefetch parser (the micro engine is
+/// 0), which is how the reference driver's graphics ring writes registers
+/// (`gfx_v10_0_ring_emit_wreg`).
+pub const WRITE_BY_PREFETCH_PARSER: u32 = 1 << 30;
+
 /// [`ring_vm_flush`] for either kind of ring: a compute ring has no prefetch
 /// parser, so its wait runs on the micro engine and there is no
 /// `PFP_SYNC_ME` (06 section 10.4).
@@ -469,9 +475,21 @@ pub fn ring_vm_flush_on(
     let entry = crate::rdna2::vm::pde(root, system);
     let dword = |byte: usize| u32::try_from(byte / 4).unwrap_or(0);
     let mut p = crate::rdna2::pm4::Packets::new();
-    p.write_data_reg(dword(base_lo), (entry & 0xffff_ffff) as u32);
-    p.write_data_reg(dword(base_hi), (entry >> 32) as u32);
-    p.write_data_reg(dword(req), invalidate_request(vmid));
+    for (reg, value) in [
+        (base_lo, (entry & 0xffff_ffff) as u32),
+        (base_hi, (entry >> 32) as u32),
+        (req, invalidate_request(vmid)),
+    ] {
+        let at = p.0.len();
+        p.write_data_reg(dword(reg), value);
+        // The engine that waits for the acknowledgement makes the request,
+        // or the wait could run first and pass on the last flush's
+        // acknowledgement: the prefetch parser runs ahead of the micro
+        // engine.
+        if pfp {
+            p.0[at + 1] |= WRITE_BY_PREFETCH_PARSER;
+        }
+    }
     p.wait_reg(3, dword(ack), 1 << vmid, 1 << vmid, 0x20, pfp);
     if pfp {
         p.pfp_sync_me();
@@ -822,6 +840,10 @@ mod tests {
             w[0],
             crate::rdna2::pm4::header(crate::rdna2::pm4::op::WRITE_DATA, 4, false)
         );
+        // Each write is confirmed and made by the prefetch parser, which
+        // also waits.
+        assert_eq!((w[1], w[6], w[11]), (0x4010_0000, 0x4010_0000, 0x4010_0000));
+        assert_eq!(w[16] & (1 << 8), 1 << 8);
         assert_eq!(w[2] as usize, lo / 4);
         assert_eq!(w[4], 0x4a00_0001, "the root as a valid directory entry");
         assert_eq!(w[7] as usize, hi / 4);
@@ -839,5 +861,9 @@ mod tests {
         let p = ring_vm_flush(2, 0x1_2345_6000, true, 1);
         assert_eq!(p.0[4], 0x2345_6003);
         assert_eq!(p.0[9], 1);
+        // A compute ring has only the micro engine.
+        let p = ring_vm_flush_on(2, 0x1_2345_6000, true, 4, false);
+        assert_eq!((p.0[1], p.0[6], p.0[11]), (1 << 20, 1 << 20, 1 << 20));
+        assert_eq!(p.0[16] & (1 << 8), 0);
     }
 }

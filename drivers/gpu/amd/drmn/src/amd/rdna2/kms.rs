@@ -180,8 +180,7 @@ pub(crate) fn show_system_pages(
         mem.clean(mem.virt(*pa).as_ptr(), 4096);
         let e = amdgpu::rdna2::scanout::entry(*pa);
         let off = crate::amd::rdna2::GART_AT + (first + i) * 8;
-        gpu.vram_write32(off, u32::try_from(e & 0xffff_ffff).unwrap_or(0));
-        gpu.vram_write32(off + 4, u32::try_from(e >> 32).unwrap_or(0));
+        crate::amd::rdna2::gcring::write_entry(gpu, off, e);
     }
     let w = Bar5(gpu);
     // The table is in video memory: the writes complete, then are made

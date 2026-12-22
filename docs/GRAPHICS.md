@@ -1236,6 +1236,21 @@ one word, more when the engine is busy) was behind most of it:
   reset; a new mapping into unused space needs none). Measured by comparing against the FreeBSD run, with the
   clocks, memory placement and page-table setup ruled out first.
 
+- **The flush is asked for by the engine that waits for it (2026-12-22, the X870E hang under Sway).** On the
+  graphics ring the three register writes of a switch (base low, base high, the invalidation request) went to the
+  micro engine, and the wait for the acknowledgement ran on the prefetch parser, which runs ahead of it: the wait
+  could pass on the acknowledgement the last flush left, and the job's first commands ran with the flush not yet
+  made. The reference driver's graphics ring makes these writes on the prefetch parser (`WRITE_DATA` engine select
+  1, `gfx_v10_0_ring_emit_wreg`), and so does `gmc::ring_vm_flush` now; a compute ring has only the micro engine
+  and is unchanged. Sway with glmark2's jellyfish, six starts a boot: 1 hung boot in 18 with the fix, against 2 in
+  6 with the old order on the same kernel and 5 in 7 before. The reference driver on stock FreeBSD 15.1 on the same
+  machine, with the same Mesa, Sway and glmark2: 1 in 21 (it recovers with a whole-chip reset; ours does not yet).
+  Ruled out on the way, by changing the reference driver: clock and power gating of the graphics engine (off: 0 in
+  6), video memory limited to 64 MiB (0 in 6); by changing ours: the reference's answers to `AMDGPU_INFO`, page
+  table entries written with one store and flushed through the host data path (kept, as corrections), the power
+  brake. At a hang one or both compute units stop answering (thread state reads zeros, texture units busy) and the
+  other's threads wait at their pixel export; killing the threads (`SQ_CMD`) and the ring reset do nothing.
+
 - **Large pages for the translation cache.** A buffer's pages were scattered single frames (268 of 37,251 mapped
   pages happened to be aligned runs), each page table entry its own cache entry. A buffer's pages are now made, when
   the client maps it, as the largest aligned runs of consecutive frames up to 2 MiB (`Object::populate_runs`,

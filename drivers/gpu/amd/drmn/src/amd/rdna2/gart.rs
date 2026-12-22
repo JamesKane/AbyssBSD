@@ -38,8 +38,7 @@ pub(crate) fn map_system(gpu: &Arc<Aperture>, at: u64, first: u64, pages: usize)
     for i in 0..pages {
         let entry = amdgpu::rdna2::vm::pte(first + 4096 * i as u64, flags);
         let off = GART_AT + (index + i) * 8;
-        gpu.vram_write32(off, u32::try_from(entry & 0xffff_ffff).unwrap_or(0));
-        gpu.vram_write32(off + 4, u32::try_from(entry >> 32).unwrap_or(0));
+        crate::amd::rdna2::gcring::write_entry(gpu, off, entry);
     }
     // The table is in video memory: the writes complete and are made
     // visible, and the hubs forget what they had translated.

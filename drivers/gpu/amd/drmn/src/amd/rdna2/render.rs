@@ -1371,6 +1371,7 @@ impl Render {
                 );
                 let (flush, epoch) = self.vm_check(engine, vmid);
                 if flush {
+                    crate::amd::rdna2::gcring::tables_written(&gpu);
                     p.0.extend(amdgpu::rdna2::gmc::ring_vm_flush(vmid, root, false, 0).0);
                 } else {
                     // The flush ends with this; a job without one needs it
@@ -1518,6 +1519,7 @@ impl Render {
                 }
                 let (flush, epoch) = self.vm_check(engine, vmid);
                 if flush {
+                    crate::amd::rdna2::gcring::tables_written(&gpu);
                     p.0.extend(
                         amdgpu::rdna2::gmc::ring_vm_flush_on(vmid, root, false, 4 + r, false).0,
                     );

@@ -828,6 +828,20 @@ pub(crate) struct VramTables {
     used: usize,
 }
 
+/// Writes a page-table entry at offset `at` of the video memory, with one
+/// store: the engines walk the tables while they are written, and must not
+/// see the valid bit with half an address.
+pub(crate) fn write_entry(gpu: &Aperture, at: usize, entry: u64) {
+    gpu.vram_write64(at, entry);
+}
+
+/// Makes what was written to page tables visible to the engines: the stores
+/// go through the PCI aperture, whose host data path holds them until it is
+/// flushed. To be called before the job that flushes the translations.
+pub(crate) fn tables_written(gpu: &Arc<Aperture>) {
+    amdgpu::rdna2::flip::hdp_flush(&Bar5(gpu));
+}
+
 impl VramTables {
     /// A pool of `count` tables from video memory offset `at`.
     pub(crate) fn new(gpu: Arc<Aperture>, phys: u64, at: u64, count: usize) -> Self {
@@ -865,8 +879,7 @@ impl amdgpu::rdna2::vm::Tables for VramTables {
 
     fn write(&mut self, handle: usize, index: usize, entry: u64) {
         let at = usize::try_from(self.at(handle)).unwrap_or(0) + 8 * index;
-        self.gpu.vram_write32(at, (entry & 0xffff_ffff) as u32);
-        self.gpu.vram_write32(at + 4, (entry >> 32) as u32);
+        write_entry(&self.gpu, at, entry);
     }
 
     fn read(&self, handle: usize, index: usize) -> u64 {
