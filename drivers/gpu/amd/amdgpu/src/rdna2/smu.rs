@@ -180,6 +180,21 @@ impl Metrics {
     }
 }
 
+/// The clocks table (the reference's `DpmClocks_t`, table 4): its number for
+/// the transfer message and its size.
+pub const CLOCKS_TABLE: u32 = 4;
+pub const CLOCKS_BYTES: usize = 0xb0;
+
+/// The graphics clock's range in MHz from the clocks table's bytes
+/// (`MinGfxClk` at 0xa8, `MaxGfxClk` at 0xac): `None` for a short table or
+/// a range that is not one (a table the firmware did not fill).
+#[must_use]
+pub fn graphics_clock_range(b: &[u8]) -> Option<(u32, u32)> {
+    let at = |o: usize| Some(u32::from_le_bytes(*b.get(o..o + 4)?.first_chunk::<4>()?));
+    let (min, max) = (at(0xa8)?, at(0xac)?);
+    (min > 0 && min <= max && max <= 10_000).then_some((min, max))
+}
+
 /// Splits the version message's answer: program, major, minor, debug.
 #[must_use]
 pub const fn version_fields(v: u32) -> (u32, u32, u32, u32) {
@@ -188,6 +203,19 @@ pub const fn version_fields(v: u32) -> (u32, u32, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_graphics_clock_range_is_read_from_the_clocks_table() {
+        // The X870E's: 400 to 2200 MHz.
+        let mut b = [0u8; CLOCKS_BYTES];
+        b[0xa8..0xac].copy_from_slice(&400u32.to_le_bytes());
+        b[0xac..0xb0].copy_from_slice(&2200u32.to_le_bytes());
+        assert_eq!(graphics_clock_range(&b), Some((400, 2200)));
+        assert_eq!(graphics_clock_range(&b[..0xac]), None);
+        assert_eq!(graphics_clock_range(&[0u8; CLOCKS_BYTES]), None);
+        b[0xa8..0xac].copy_from_slice(&3000u32.to_le_bytes());
+        assert_eq!(graphics_clock_range(&b), None);
+    }
+
     use super::*;
     use alloc::vec::Vec;
     use core::cell::RefCell;

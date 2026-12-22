@@ -249,6 +249,68 @@ impl Amd {
         Ok(())
     }
 
+    /// Holds the graphics clock at its maximum (the clocks table's
+    /// `MaxGfxClk`), for the engines' start: the hard minimum and the soft
+    /// maximum both set to it, so the power firmware never changes the clock
+    /// with work on the engines.
+    ///
+    /// Left to itself the firmware moves the clock between its idle value
+    /// and the maximum with the load, and on the X870E the first heavy
+    /// drawing after power-on then hung a shader core in 7 boots of 28 (21
+    /// of 49 with the engines started by the same client); held, 0 of 28.
+    /// It costs nothing that the power rail's reading shows at idle (19.5 to
+    /// 19.7 W either way). The reference sets the table's minimum and
+    /// maximum instead, which did not stop the hang here (1 boot in 10).
+    pub(crate) fn smu_hold_graphics_clock(&self) {
+        use amdgpu::rdna2::psp::Memory as _;
+        use amdgpu::rdna2::smu;
+        use amdgpu::regs::Window as _;
+        /// Where the table goes: the video memory offset the metrics use.
+        const AT: usize = 200 << 20;
+        let Ok(gpu) = self.gpu() else {
+            return;
+        };
+        let w = Bar5(&gpu);
+        let pause = |us: u32| bus::manager().delay_us(u64::from(us));
+        let base = u64::from(w.read32(amdgpu::rdna2::flip::FB_LOCATION_BASE) & 0xffff) << 24;
+        let address = base + AT as u64;
+        let send = |m: u32, a: u32| smu::send(&w, m, a, 2_000_000, &pause);
+        let r = send(
+            smu::message::SET_DRIVER_TABLE_ADDRESS_HIGH,
+            u32::try_from(address >> 32).unwrap_or(0),
+        )
+        .and_then(|_| {
+            send(
+                smu::message::SET_DRIVER_TABLE_ADDRESS_LOW,
+                u32::try_from(address & 0xffff_ffff).unwrap_or(0),
+            )
+        })
+        .and_then(|_| send(smu::message::TRANSFER_TABLE_TO_DRAM, smu::CLOCKS_TABLE));
+        if let Err(e) = r {
+            self.log(format_args!(
+                "SMU: clocks table: {e:?}; the graphics clock is not held"
+            ));
+            return;
+        }
+        let mem = crate::amd::rdna2::psp::vram_memory(&gpu, base);
+        mem.invalidate();
+        let mut b = [0u8; smu::CLOCKS_BYTES];
+        for (i, c) in b.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            c.copy_from_slice(&mem.read32(address + 4 * i as u64).to_le_bytes());
+        }
+        let Some((min, max)) = smu::graphics_clock_range(&b) else {
+            self.log(format_args!(
+                "SMU: clocks table: no graphics clock range; the clock is not held"
+            ));
+            return;
+        };
+        let r = send(smu::message::SET_SOFT_MAX_GFX_CLOCK, max)
+            .and_then(|_| send(smu::message::SET_HARD_MIN_GFX_CLOCK, max));
+        self.log(format_args!(
+            "SMU: graphics clock {min} to {max} MHz, held at {max}: {r:?}"
+        ));
+    }
+
     /// Sends the power firmware's "disallow GFXOFF entry" (23) or "allow"
     /// (22) message (04 section 4): whether the graphics block may power
     /// itself off when idle. A test of what a reset leaves it at.

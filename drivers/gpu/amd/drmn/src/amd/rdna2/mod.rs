@@ -684,6 +684,9 @@ impl Amd {
                     Ok(d) => *self.sdma.lock() = Some(d),
                     Err(e) => self.log(format_args!("SDMA: not started: {e:?}")),
                 }
+                // Before the first job (no client's request returns until
+                // this does): see the function.
+                self.smu_hold_graphics_clock();
                 true
             }
             Err(e) => {
