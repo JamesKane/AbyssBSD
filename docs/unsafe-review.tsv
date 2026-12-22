@@ -247,7 +247,7 @@ sys/net/src/link_tests.rs	cac51bde3707952d	1	46646038+	review agents (Claude Fab
 sys/net/src/rtmsg.rs	6770ab23b0df0d83	8	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/net/src/rtsock.rs	ce0f9130365f834a	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/net/src/tests.rs	cac51bde3707952d	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-sys/net/src/view.rs	0d04ae25797e0419	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/net/src/view.rs	875a24b3d0e82777	3	3cb9b2a4+	review agent (Claude Opus 5.6), reading only; its two findings fixed and tested by the lead
 sys/pci/src/config.rs	0f558d0587a516bd	7	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/pci/src/msi.rs	51c254c18634ead9	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/pci/src/tests.rs	6428d5da11d65b21	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

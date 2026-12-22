@@ -26,12 +26,19 @@ use crate::link::LinkRef;
 /// The network epoch (`net_epoch_preempt`).
 pub static NET_EPOCH: epoch::Epoch = epoch::Epoch::new("net");
 
-/// A read section of the network epoch (`NET_EPOCH_ENTER`).
-pub type Section = epoch::Section<'static>;
+/// A read section of the network epoch (`NET_EPOCH_ENTER`): only [`enter`]
+/// makes one, so what is read under it is safe from this epoch's frees.
+#[derive(Debug)]
+#[must_use = "a section ends when dropped"]
+pub struct Section {
+    _in: epoch::Section<'static>,
+}
 
 /// Enters the network epoch.
 pub fn enter() -> Section {
-    NET_EPOCH.enter()
+    Section {
+        _in: NET_EPOCH.enter(),
+    }
 }
 
 /// An interface as the packet paths see it.
@@ -117,6 +124,15 @@ impl View {
         self.ifaces.iter().find(|i| i.index == index)
     }
 
+    /// `lo0`'s index (`V_loif`), 0 before there is one.
+    #[must_use]
+    pub fn loif(&self) -> u16 {
+        self.ifaces
+            .iter()
+            .find(|i| i.ty == abi::net::IFT_LOOP)
+            .map_or(0, |i| i.index)
+    }
+
     /// The route to `dst` in table `fib` (`fib4_lookup`), as
     /// [`Net::route_in`].
     #[must_use]
@@ -133,37 +149,39 @@ impl View {
     }
 }
 
-/// Where a VNET's current view is published.
+/// Where the current one of something read inside the network epoch is
+/// published: a VNET's view, a hook's filters.
+/// `Sync`, as readers on every CPU share it.
 #[derive(Debug)]
-pub(crate) struct Published(AtomicPtr<View>);
+pub(crate) struct Published<T: Send + Sync + 'static>(AtomicPtr<T>);
 
-impl Published {
-    pub(crate) fn new(v: View) -> Self {
+impl<T: Send + Sync + 'static> Published<T> {
+    pub(crate) fn new(v: T) -> Self {
         Self(AtomicPtr::new(Box::into_raw(Box::new(v))))
     }
 
-    /// The current view, for as long as the section `_s` lasts.
-    pub(crate) fn get<'s>(&self, _s: &'s Section) -> &'s View {
-        // Acquire: pairs with the release in `replace`; the view was
+    /// The current one, for as long as the section `_s` lasts.
+    pub(crate) fn get<'s>(&self, _s: &'s Section) -> &'s T {
+        // Acquire: pairs with the release in `replace`; it was
         // built before it was published.
         let p = self.0.load(Ordering::Acquire);
-        // SAFETY: never null (set at `new` and by `replace`); a view is
+        // SAFETY: never null (set at `new` and by `replace`); one is
         // freed only by `retire`, after every section that began before
         // it was unpublished has ended, and `_s` began before any
         // unpublishing of the one loaded here can have been waited out.
         unsafe { &*p }
     }
 
-    /// Publishes `v` in place of the current view, which goes once no
+    /// Publishes `v` in place of the current one, which goes once no
     /// section can still see it.
-    pub(crate) fn replace(&self, v: View) {
-        // Release: the view's contents before the pointer.
+    pub(crate) fn replace(&self, v: T) {
+        // Release: its contents before the pointer.
         let old = self.0.swap(Box::into_raw(Box::new(v)), Ordering::AcqRel);
         retire(old);
     }
 }
 
-impl Drop for Published {
+impl<T: Send + Sync + 'static> Drop for Published<T> {
     fn drop(&mut self) {
         retire(*self.0.get_mut());
     }
@@ -199,7 +217,7 @@ pub fn pending() -> usize {
 }
 
 /// Frees `old` after a grace period (`epoch_call`).
-fn retire(old: *mut View) {
+fn retire<T: Send + 'static>(old: *mut T) {
     let old = SendPtr(old);
     let first = NET_EPOCH.call(Box::new(move || {
         let p = old;
@@ -213,17 +231,18 @@ fn retire(old: *mut View) {
     }
 }
 
-/// A view's pointer, carried to the deferred free.
-struct SendPtr(*mut View);
+/// A retired one's pointer, carried to the deferred free.
+struct SendPtr<T>(*mut T);
 
-// SAFETY: a view is `Send` (its parts are), and the pointer is only used
+// SAFETY: `T` is `Send`, and the pointer is only used
 // to free it once, on whichever CPU runs the call.
-unsafe impl Send for SendPtr {}
+unsafe impl<T: Send> Send for SendPtr<T> {}
 
 /// Waits until no section can still see an interface just taken out,
 /// and frees the views that held it (`if_detach_internal`'s
 /// `epoch_drain_callbacks(net_epoch_preempt)`): its device goes only
-/// after this. Thread context, holding no lock.
+/// after this. Thread context, holding no lock, outside any section and
+/// any deferred call: inside one it would wait for itself.
 pub fn drain() {
     NET_EPOCH.drain(&mut core::hint::spin_loop);
 }

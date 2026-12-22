@@ -23,6 +23,7 @@ use abi::net::{IFT_LOOP, ifcap, iff, rtf};
 use mbuf::{MHLEN, Packet, csum, flags};
 use net::addr::{from_v4, is_loopback4, is_multicast4, prefix_match, v4_of};
 use net::ifnet::{Gateway, Ifaddr, Ifnet, Net};
+use net::pfil::{At, Dir, Point, Verdict};
 use net::view::{IfView, View};
 use net::{Family, Vnet};
 
@@ -362,6 +363,24 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
         st.ipstat.inc(ips::BADADDR);
         return;
     }
+    // The filter first, before the options are read or the destination
+    // decided: it may change either.
+    let (ip, hlen) = if vnet.pfil.hooked(Point::Ip) {
+        let at = At {
+            point: Point::Ip,
+            dir: Dir::In,
+            ifindex: rcvif,
+        };
+        match filtered(vnet, at, m) {
+            Ok(Some((p, h))) => {
+                m = p;
+                (h, usize::from(h.hl))
+            }
+            _ => return,
+        }
+    } else {
+        (ip, hlen)
+    };
     if hlen > HDR_LEN {
         let mut opts = [0u8; 40];
         let opts = &mut opts[..hlen - HDR_LEN];
@@ -379,6 +398,19 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
         }
         Dest::Forward => forward(vnet, st, m, ip),
         Dest::Ours => {
+            let (m, ip) = if vnet.pfil.hooked(Point::IpLocal) {
+                let at = At {
+                    point: Point::IpLocal,
+                    dir: Dir::Out,
+                    ifindex: view.loif(),
+                };
+                match filtered(vnet, at, m) {
+                    Ok(Some(x)) => x,
+                    _ => return,
+                }
+            } else {
+                (m, ip)
+            };
             let (m, ip) = if ip.is_fragment() {
                 match crate::reass::reass(st, m, &ip) {
                     Some(m) => {
@@ -397,6 +429,27 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
             deliver(vnet, m, &ip);
         }
     }
+}
+
+/// Shows `m` to the filters at `at`: what they passed with its header
+/// read again, `None` if a filter kept it.
+///
+/// # Errors
+///
+/// `EACCES` for a packet dropped, `EINVAL` for one passed on without a
+/// header.
+fn filtered(vnet: &Arc<Vnet>, at: At, m: Packet) -> Result<Option<(Packet, Ip)>, Errno> {
+    let mut m = match vnet.pfil.run(vnet, at, m) {
+        Verdict::Pass(m) => m,
+        Verdict::Dropped => return Err(Errno::EACCES),
+        Verdict::Consumed => return Ok(None),
+    };
+    let ip = m.header::<Ip>(0).map_err(|_| Errno::EINVAL)?;
+    let hlen = usize::from(ip.hl);
+    if hlen < HDR_LEN || hlen > m.len() {
+        return Err(Errno::EINVAL);
+    }
+    Ok(Some((m, ip)))
 }
 
 /// To the protocol (`ip_protox`).
@@ -423,6 +476,9 @@ pub mod out {
     pub const ROUTETOIF: u32 = 0x10;
     /// `SO_BROADCAST`.
     pub const ALLOWBROADCAST: u32 = 0x20;
+    /// A filter changed where it goes: its header is kept, and it has been
+    /// counted and looped back already.
+    pub const REROUTED: u32 = 0x40;
 }
 
 /// A socket's multicast choices (`struct ip_moptions`).
@@ -649,8 +705,11 @@ fn send(
     i: &IfView,
     nexthop: &[u8; 16],
     is_gw: bool,
-    m: Packet,
+    mut m: Packet,
 ) -> Result<Option<Found>, Errno> {
+    // `m_clrprotoflags`: what comes back by a loopback interface is
+    // filtered as it comes in.
+    m.hdr.flags &= !flags::SKIP_FIREWALL;
     if i.ty == IFT_LOOP
         && let Some(link) = &i.link.0
     {
@@ -730,6 +789,7 @@ pub(crate) fn output_cached(
     let st = state::of(vnet);
     if let Some(c) = route.as_ref()
         && o.flags == 0
+        && !vnet.pfil.hooked(Point::Ip)
         && o.mcast.is_none()
         && !o.router_alert
         && o.pcp.is_none()
@@ -872,7 +932,7 @@ fn output_full(
     o: &Opts,
 ) -> Result<Option<(u16, u32, u32, Found)>, Errno> {
     let st = state::of(vnet);
-    if o.flags & (out::FORWARDING | out::RAWOUTPUT) == 0 {
+    if o.flags & (out::FORWARDING | out::RAWOUTPUT | out::REROUTED) == 0 {
         ip.v = VERSION;
         ip.hl = 20;
         // `ip_insertoptions`.
@@ -895,7 +955,7 @@ fn output_full(
     if !opts.is_empty() {
         m.data.copy_out(HDR_LEN, opts);
     }
-    if o.flags & out::FORWARDING == 0 {
+    if o.flags & (out::FORWARDING | out::REROUTED) == 0 {
         st.ipstat.inc(ips::LOCALOUT);
     }
     // The route and the interface under the network epoch, no lock
@@ -920,7 +980,7 @@ fn output_full(
         }
         // `ip_mloopback`: a copy goes up here, as received on the
         // interface; input drops it unless some socket joined the group.
-        if o.mcast.is_none_or(|mo| mo.loop_) {
+        if o.mcast.is_none_or(|mo| mo.loop_) && o.flags & out::REROUTED == 0 {
             let mut c = m.copy().map_err(|_| Errno::ENOBUFS)?;
             if c.hdr.csum_flags & (csum::IP_UDP | csum::IP_TCP) != 0 {
                 delayed_cksum(&mut c, hlen);
@@ -955,6 +1015,42 @@ fn output_full(
         } else {
             m.hdr.flags &= !flags::BCAST;
         }
+    }
+    if vnet.pfil.hooked(Point::Ip) {
+        m.data
+            .copy_in(0, &header_bytes(&ip, opts, false))
+            .map_err(|_| Errno::ENOBUFS)?;
+        m.hdr.fib = o.fib;
+        let at = At {
+            point: Point::Ip,
+            dir: if o.flags & out::FORWARDING != 0 {
+                Dir::Forward
+            } else {
+                Dir::Out
+            },
+            ifindex: p.ifindex,
+        };
+        let odst = ip.dst;
+        let Some((p, h)) = filtered(vnet, at, m)? else {
+            return Ok(None);
+        };
+        m = p;
+        if h.dst != odst && n.is_local4(&h.dst) {
+            return to_self(vnet, n, m).map(|()| None);
+        }
+        if h.dst != odst || m.hdr.fib != o.fib || h.hl != ip.hl {
+            // The way out is chosen again, and the filter not asked again.
+            m.hdr.flags |= flags::SKIP_FIREWALL;
+            let o = Opts {
+                flags: (o.flags & !(out::SENDONES | out::ROUTETOIF)) | out::REROUTED,
+                fib: m.hdr.fib,
+                router_alert: false,
+                ..*o
+            };
+            return output_full(vnet, m, h, &o);
+        }
+        ip = h;
+        m.data.copy_out(HDR_LEN, opts);
     }
     if (is_loopback4(&ip.dst) || is_loopback4(&ip.src)) && ifflags & iff::LOOPBACK == 0 {
         st.ipstat.inc(ips::BADADDR);
@@ -1014,6 +1110,23 @@ fn output_full(
         st.ipstat.inc(ips::FRAGMENTED);
     }
     r.map(|()| None)
+}
+
+/// A packet on its way out that a filter turned to an address of this
+/// host (`ip_output_pfil`): to its own input, its checksums taken as done.
+fn to_self(vnet: &Arc<Vnet>, n: &View, mut m: Packet) -> Result<(), Errno> {
+    m.hdr.flags |= flags::SKIP_FIREWALL;
+    if m.hdr.rcvif == 0 {
+        m.hdr.rcvif = n.loif();
+    }
+    if m.hdr.csum_flags & (csum::IP_UDP | csum::IP_TCP) != 0 {
+        m.hdr.csum_flags |= csum::DATA_VALID | csum::PSEUDO_HDR;
+        m.hdr.csum_data = 0xffff;
+    }
+    m.hdr.csum_flags |= csum::IP_CHECKED | csum::IP_VALID;
+    vnet.netisr
+        .queue(net::netisr::Proto::Ip, m)
+        .map_err(|_| Errno::ENOBUFS)
 }
 
 /// `ip_optcopy`: the options a fragment after the first carries (those

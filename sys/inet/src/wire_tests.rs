@@ -17,7 +17,7 @@ use crate::cksum;
 use crate::state::{self, icps, ips, udps};
 use crate::{Cred, Proto, Socket};
 
-fn ctx() -> Ctx {
+pub(crate) fn ctx() -> Ctx {
     Ctx {
         now: 0,
         hostuuid: "6b0c3f6e-1111-2222-3333-444455556666".into(),
@@ -26,7 +26,7 @@ fn ctx() -> Ctx {
     }
 }
 
-fn addr(v: &Vnet, name: &[u8], a: [u8; 4]) {
+pub(crate) fn addr(v: &Vnet, name: &[u8], a: [u8; 4]) {
     let b = [a[0], a[1], a[2], 255];
     let x = Ifaddr {
         family: Family::Inet,
@@ -44,11 +44,11 @@ fn addr(v: &Vnet, name: &[u8], a: [u8; 4]) {
     v.net.lock().add_addr(name, x).unwrap();
 }
 
-fn index(v: &Vnet, name: &[u8]) -> u16 {
+pub(crate) fn index(v: &Vnet, name: &[u8]) -> u16 {
     v.net.lock().by_name(name).unwrap().index
 }
 
-fn default_via(v: &Vnet, name: &[u8], gw: [u8; 4], src: [u8; 4]) {
+pub(crate) fn default_via(v: &Vnet, name: &[u8], gw: [u8; 4], src: [u8; 4]) {
     let r = Route {
         family: Family::Inet,
         dst: from_v4([0; 4]),
@@ -68,7 +68,7 @@ fn default_via(v: &Vnet, name: &[u8], gw: [u8; 4], src: [u8; 4]) {
 
 /// Two hosts on 192.0.2.0/24: `epair*a` in the first, `epair*b` in the
 /// second, with the epair's own names.
-fn pair(a: u8, b: u8) -> (Arc<Vnet>, Arc<Vnet>, alloc::string::String) {
+pub(crate) fn pair(a: u8, b: u8) -> (Arc<Vnet>, Arc<Vnet>, alloc::string::String) {
     let h1 = Vnet::new(0);
     let h2 = Vnet::new(0);
     let name = clone::create(&h1, b"epair", &ctx()).unwrap();
@@ -80,7 +80,7 @@ fn pair(a: u8, b: u8) -> (Arc<Vnet>, Arc<Vnet>, alloc::string::String) {
     (h1, h2, base)
 }
 
-fn udp_in(v: &Arc<Vnet>) -> Arc<Socket> {
+pub(crate) fn udp_in(v: &Arc<Vnet>) -> Arc<Socket> {
     Socket::new_in(v, Family::Inet, Proto::Udp, &Cred::root())
 }
 

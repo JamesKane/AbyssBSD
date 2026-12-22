@@ -32,7 +32,7 @@ fn index(v: &Vnet, name: &str) -> u16 {
     v.net.lock().by_name(name.as_bytes()).unwrap().index
 }
 
-fn a6(s: &[u16; 8]) -> In6 {
+pub(crate) fn a6(s: &[u16; 8]) -> In6 {
     let mut a = [0u8; 16];
     for (i, w) in s.iter().enumerate() {
         a[i * 2..i * 2 + 2].copy_from_slice(&w.to_be_bytes());
@@ -41,7 +41,7 @@ fn a6(s: &[u16; 8]) -> In6 {
 }
 
 /// `ifconfig <if> inet6 -ifdisabled up`: IPv6 on, the interface up.
-fn enable6(v: &Vnet, name: &str) {
+pub(crate) fn enable6(v: &Vnet, name: &str) {
     let mut n = v.net.lock();
     let i = n.by_name(name.as_bytes()).unwrap().index;
     n.with_iface(name.as_bytes(), |i| {
@@ -53,7 +53,7 @@ fn enable6(v: &Vnet, name: &str) {
 }
 
 /// `ifconfig <if> inet6 <a>/64`.
-fn addr6(v: &Vnet, name: &str, a: In6) {
+pub(crate) fn addr6(v: &Vnet, name: &str, a: In6) {
     let x = Ifaddr {
         family: Family::Inet6,
         addr: a,
@@ -92,7 +92,7 @@ fn linklocal(v: &Vnet, name: &str) -> In6 {
 
 /// Two IPv6 hosts on an epair, past DAD, with `2001:db8::a` and
 /// `2001:db8::b`; the ends' names.
-fn pair6(
+pub(crate) fn pair6(
     a: u16,
     b: u16,
 ) -> (
@@ -116,7 +116,7 @@ fn pair6(
     (h1, h2, na, nb)
 }
 
-fn udp6(v: &Arc<Vnet>) -> Arc<Socket> {
+pub(crate) fn udp6(v: &Arc<Vnet>) -> Arc<Socket> {
     Socket::new_in(v, Family::Inet6, Proto::Udp, &Cred::root())
 }
 

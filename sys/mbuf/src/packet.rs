@@ -45,6 +45,9 @@ pub mod flags {
     pub const RTALERT_MLD: u32 = 0x0000_2000;
     /// IPv6: put together from fragments (`M_FRAGMENTED`).
     pub const FRAGMENTED: u32 = 0x0000_4000;
+    /// A packet filter has had its say, and sent it another way
+    /// (`M_SKIP_FIREWALL`): not filtered again before it leaves.
+    pub const SKIP_FIREWALL: u32 = 0x0000_8000;
 }
 
 /// Flow hash types (`M_HASHTYPE_*`).

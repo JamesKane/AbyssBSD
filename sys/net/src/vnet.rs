@@ -32,6 +32,8 @@ pub struct Vnet {
     pub netisr: Queues,
     /// The units its cloners have handed out (`ifc_unrhdr`).
     pub(crate) units: SpinLock<Vec<(&'static str, i32)>>,
+    /// Its packet filter hooks.
+    pub pfil: crate::pfil::Pfil,
     /// Its `net.link.bridge` settings.
     pub bridge: crate::bridge::Conf,
     /// The internet protocols' state in it (their `VNET_DEFINE`s), made
@@ -67,6 +69,7 @@ impl Vnet {
                 lotap,
                 netisr: Queues::new(),
                 units: SpinLock::new(alloc::vec![("lo", 0)]),
+                pfil: crate::pfil::Pfil::new(),
                 bridge: crate::bridge::Conf::new(),
                 inet: Once::new(),
             }

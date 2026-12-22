@@ -25,6 +25,7 @@ use abi::net::{IFT_LOOP, ifcap, iff, rtf};
 use mbuf::{Packet, csum, flags};
 use net::addr::{In6, is_multicast6, is_unspecified, is_v4mapped};
 use net::ifnet::{Gateway, Later6, Later6Kind, Net, in6_iff};
+use net::pfil::{At, Dir, Point, Verdict};
 use net::view::{IfView, View};
 use net::{Family, Vnet};
 
@@ -393,6 +394,22 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
         st.ip6stat.inc(ip6s::BADSCOPE);
         return;
     }
+    let mut srcrt = false;
+    let ip6 = if vnet.pfil.hooked(Point::Ip6) {
+        let at = At {
+            point: Point::Ip6,
+            dir: Dir::In,
+            ifindex: rcvif,
+        };
+        let Ok(Some((p, h))) = filtered(vnet, at, m) else {
+            return;
+        };
+        m = p;
+        srcrt = h.dst != ip6.dst;
+        h
+    } else {
+        ip6
+    };
     let plen = usize::from(ip6.plen);
     // No jumbograms.
     if plen == 0 {
@@ -446,11 +463,55 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
         return;
     }
     if !ours {
-        forward(vnet, st, m, false);
+        forward(vnet, st, m, srcrt);
         return;
+    }
+    if vnet.pfil.hooked(Point::Ip6Local) {
+        let at = At {
+            point: Point::Ip6Local,
+            dir: Dir::Out,
+            ifindex: vnet.net.view(&net::view::enter()).loif(),
+        };
+        let Ok(Some((p, _))) = filtered(vnet, at, m) else {
+            return;
+        };
+        m = p;
     }
     st.ip6stat.inc(ip6s::DELIVERED);
     deliver(vnet, st, m, off, nxt);
+}
+
+/// Shows `m` to the filters at `at`: what they passed with its header
+/// read again, `None` if a filter kept it.
+///
+/// # Errors
+///
+/// `EACCES` for a packet dropped, `EINVAL` for one passed on without a
+/// header.
+fn filtered(vnet: &Arc<Vnet>, at: At, m: Packet) -> Result<Option<(Packet, Ip6)>, Errno> {
+    let mut m = match vnet.pfil.run(vnet, at, m) {
+        Verdict::Pass(m) => m,
+        Verdict::Dropped => return Err(Errno::EACCES),
+        Verdict::Consumed => return Ok(None),
+    };
+    let ip6 = m.header::<Ip6>(0).map_err(|_| Errno::EINVAL)?;
+    Ok(Some((m, ip6)))
+}
+
+/// A packet on its way out that a filter turned to an address of this
+/// host: to its own input, its checksum taken as done.
+fn to_self(vnet: &Arc<Vnet>, n: &View, mut m: Packet) -> Result<(), Errno> {
+    m.hdr.flags |= flags::SKIP_FIREWALL;
+    if m.hdr.rcvif == 0 {
+        m.hdr.rcvif = n.loif();
+    }
+    if m.hdr.csum_flags & (csum::IP6_UDP | csum::IP6_TCP) != 0 {
+        m.hdr.csum_flags |= csum::DATA_VALID | csum::PSEUDO_HDR;
+        m.hdr.csum_data = 0xffff;
+    }
+    vnet.netisr
+        .queue(net::netisr::Proto::Ipv6, m)
+        .map_err(|_| Errno::ENOBUFS)
 }
 
 /// `ip6_input`'s address checks: multicast is this host's (its
@@ -598,6 +659,9 @@ pub mod out {
     pub const MINMTU: u32 = 0x04;
     /// `IP6PO_DONTFRAG`.
     pub const DONTFRAG: u32 = 0x08;
+    /// A filter changed where it goes: its header is kept, and it has been
+    /// counted and looped back already.
+    pub const REROUTED: u32 = 0x10;
 }
 
 /// `IP6PO_MINMTU_*` (`IPV6_USE_MIN_MTU`).
@@ -744,7 +808,7 @@ pub(crate) fn output_if(
     }
     let plen = m.len() - HDR_LEN;
     ip6.plen = u16::try_from(plen).map_err(|_| Errno::EMSGSIZE)?;
-    if o.flags & out::FORWARDING == 0 {
+    if o.flags & (out::FORWARDING | out::REROUTED) == 0 {
         st.ip6stat.inc(ip6s::LOCALOUT);
     }
     if let Some(tc) = o.tclass {
@@ -760,7 +824,7 @@ pub(crate) fn output_if(
     }
     if let Some(h) = o.hlim {
         ip6.hlim = h;
-    } else if is_multicast6(&ip6.dst) {
+    } else if is_multicast6(&ip6.dst) && o.flags & out::REROUTED == 0 {
         ip6.hlim = o.mcast.map_or_else(|| default_mcast_hlim(st), |mo| mo.hlim);
     }
     // The route and the interface under the network epoch, no lock
@@ -811,7 +875,7 @@ pub(crate) fn output_if(
         }
         // `ip6_mloopback`: a copy goes up as received on the interface;
         // the protocols drop it unless some socket joined the group.
-        if o.mcast.is_none_or(|mo| mo.loop_) {
+        if o.mcast.is_none_or(|mo| mo.loop_) && o.flags & out::REROUTED == 0 {
             let mut c = m.copy().map_err(|_| Errno::ENOBUFS)?;
             c.data
                 .copy_in(0, &ip6.bytes())
@@ -847,6 +911,45 @@ pub(crate) fn output_if(
             || (is_multicast6(&ip6.dst) && o.minmtu != minmtu::DISABLE))
     {
         mtu = MMTU;
+    }
+    if vnet.pfil.hooked(Point::Ip6) {
+        m.data
+            .copy_in(0, &ip6.bytes())
+            .map_err(|_| Errno::ENOBUFS)?;
+        m.hdr.fib = o.fib;
+        let at = At {
+            point: Point::Ip6,
+            dir: Dir::Out,
+            ifindex,
+        };
+        let Some((p, h)) = filtered(vnet, at, m)? else {
+            return Ok(ifindex);
+        };
+        m = p;
+        let turned = h.dst != ip6.dst;
+        if turned && in6::is_local(n, &h.dst) {
+            return to_self(vnet, n, m).map(|()| ifindex);
+        }
+        if turned || m.hdr.fib != o.fib {
+            // The way out is chosen again, and the filter not asked again.
+            m.hdr.flags |= flags::SKIP_FIREWALL;
+            let o = Opts6 {
+                flags: o.flags | out::REROUTED,
+                fib: m.hdr.fib,
+                hlim: None,
+                tclass: None,
+                nexthop: if turned { None } else { o.nexthop },
+                zone: match (is_zoned(&h.dst), turned) {
+                    (false, _) => 0,
+                    (true, true) => ifindex,
+                    (true, false) => o.zone,
+                },
+                router_alert: false,
+                ..*o
+            };
+            return output_if(vnet, st, m, &o);
+        }
+        ip6 = h;
     }
     if let Some(pcp) = o.pcp {
         m.hdr.vlan_tag = u16::from(pcp & 7) << 13;
@@ -918,6 +1021,9 @@ fn send(
     nexthop: &In6,
     mut m: Packet,
 ) -> Result<(), Errno> {
+    // `m_clrprotoflags`: what comes back by a loopback interface is
+    // filtered as it comes in.
+    m.hdr.flags &= !flags::SKIP_FIREWALL;
     if i.ty == IFT_LOOP {
         m.hdr.rcvif = link_for;
         if let Some(link) = &i.link.0 {
@@ -1060,7 +1166,13 @@ fn fragment(st: &State, m: Packet, hlen: usize, len: usize, id: u32) -> Result<V
 /// cannot go on, packet too big over the next link's MTU, and a redirect
 /// when it leaves by the interface it came in on. `srcrt`: it had a
 /// source route (never here).
-pub(crate) fn forward(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool) {
+pub(crate) fn forward(vnet: &Arc<Vnet>, st: &State, m: Packet, srcrt: bool) {
+    forward_by(vnet, st, m, srcrt, false);
+}
+
+/// [`forward`]; `again` when a filter changed where the packet goes, whose
+/// hop limit is down already.
+fn forward_by(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool, again: bool) {
     let Ok(mut ip6) = m.header::<Ip6>(0) else {
         return;
     };
@@ -1072,7 +1184,7 @@ pub(crate) fn forward(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool) 
         st.ip6stat.inc(ip6s::CANTFORWARD);
         return;
     }
-    if ip6.hlim <= 1 {
+    if ip6.hlim <= 1 && !again {
         icmp6::error(
             vnet,
             m,
@@ -1087,7 +1199,9 @@ pub(crate) fn forward(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool) 
         .copy(0, m.len().min(PLD_MAXLEN))
         .ok()
         .map(|data| Packet { hdr: m.hdr, data });
-    ip6.hlim -= 1;
+    if !again {
+        ip6.hlim -= 1;
+    }
     let rcvif = m.hdr.rcvif;
     let dst_zone = if is_zoned(&ip6.dst) { rcvif } else { 0 };
     let section = net::view::enter();
@@ -1163,6 +1277,27 @@ pub(crate) fn forward(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool) 
     let origif = if out_loop { rcvif } else { outif };
     if m.data.copy_in(0, &ip6.bytes()).is_err() {
         return;
+    }
+    if vnet.pfil.hooked(Point::Ip6) {
+        let at = At {
+            point: Point::Ip6,
+            dir: Dir::Forward,
+            ifindex: outif,
+        };
+        let Ok(Some((p, h))) = filtered(vnet, at, m) else {
+            return;
+        };
+        m = p;
+        if h.dst != ip6.dst {
+            if in6::is_local(n, &h.dst) {
+                let _ = to_self(vnet, n, m);
+            } else {
+                m.hdr.flags |= flags::SKIP_FIREWALL;
+                forward_by(vnet, st, m, srcrt, true);
+            }
+            return;
+        }
+        ip6 = h;
     }
     if m.len() > linkmtu as usize {
         if let Some(c) = mcopy {

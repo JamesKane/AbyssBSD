@@ -976,9 +976,13 @@ FILES: 15 reviewed of 15 with unsafe
 
 ### sys/net/src/view.rs
 - Sites: 3
-- Invariants: the published `View` pointer is never null; a view is freed only by a call deferred past a grace period after it was unpublished, and `get` borrows it for a section's lifetime.
-  `SendPtr`: the view's parts are `Send + Sync` (`Arc<dyn Link>` with `Link: Send + Sync`, per-CPU counters, plain data).
-- Findings: none
+- Invariants: `Published<T>`'s pointer is never null; a `T` is freed only by a call deferred past a grace period after it was unpublished, once, and `get` borrows it for the lifetime of a section, which only `enter` makes, so it is one of the network epoch's.
+  `T: Send + Sync + 'static`: readers on every CPU share it (`AtomicPtr<T>` is `Sync` for any `T`, so the bound is what says so), and it is dropped on whichever CPU runs the call. It is a `View` or a hook's filters (`Arc<dyn Filter>` with `Filter: Send + Sync`).
+- Findings (2026-12-22, when it became generic):
+  - UNSOUND sys/net/src/view.rs `get`: a section of any epoch was taken, and `Epoch::new` and `enter` are safe and public. No caller did.
+    - Resolution: fixed (`Section` is a type of its own).
+  - BUG sys/epoch/src/lib.rs `drain`: it returned while another thread was still running a call it had taken off the queue, so an unloaded module's code or a filter's destructor could be unmapped under it (`kld.rs` `net_quiesce`).
+    - Resolution: fixed (calls running are counted under the queue's lock, and `drain` waits for them).
 
 ### sys/pci/src/config.rs
 - Sites: 7

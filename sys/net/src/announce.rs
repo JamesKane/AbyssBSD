@@ -82,7 +82,7 @@ pub struct NetLock {
     listeners: SpinLock<Vec<Weak<dyn Listener>>>,
     /// What the packet paths read without the lock, remade when a holder
     /// changes it ([`crate::view`]).
-    view: crate::view::Published,
+    view: crate::view::Published<crate::view::View>,
     /// [`Net::hash_outbound`] as of the last change, a plain word for
     /// every packet (`V_fib_hash_outbound`).
     hash_outbound: AtomicBool,

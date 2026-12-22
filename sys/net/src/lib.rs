@@ -38,6 +38,7 @@ pub mod netif;
 pub mod netisr;
 pub mod netlink;
 pub mod output;
+pub mod pfil;
 pub mod rtmsg;
 pub mod rtsock;
 #[cfg(test)]

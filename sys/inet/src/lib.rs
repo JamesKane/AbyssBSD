@@ -58,6 +58,8 @@ pub mod nd6_rtr;
 mod opt;
 pub mod pcb;
 mod pcbhash;
+#[cfg(test)]
+mod pfil_tests;
 mod poll;
 pub mod raw;
 pub mod raw6;
