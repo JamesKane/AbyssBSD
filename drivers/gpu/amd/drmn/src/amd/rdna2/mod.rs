@@ -136,6 +136,9 @@ pub(crate) struct Amd {
     pub(crate) display_vm: core::sync::atomic::AtomicBool,
     /// How many pictures were shown from system memory in place.
     pub(crate) scanout_frames: core::sync::atomic::AtomicU64,
+    /// Frames at whose start a flip was still waiting: it came after the
+    /// update, and shows a frame later.
+    late_flips: core::sync::atomic::AtomicU64,
     /// Link health: consecutive bad looks, recoveries tried, and whether the
     /// link has been seen healthy since the last mode set.
     pub(crate) link_bad: core::sync::atomic::AtomicU8,
@@ -222,6 +225,7 @@ impl Amd {
             relink: core::sync::atomic::AtomicBool::new(false),
             display_vm: core::sync::atomic::AtomicBool::new(false),
             scanout_frames: core::sync::atomic::AtomicU64::new(0),
+            late_flips: core::sync::atomic::AtomicU64::new(0),
             link_bad: core::sync::atomic::AtomicU8::new(0),
             link_recoveries: core::sync::atomic::AtomicU8::new(0),
             link_seen_healthy: core::sync::atomic::AtomicBool::new(false),
@@ -374,8 +378,12 @@ impl Amd {
         // vector; without one the core times them.
         // Weakly: the card holds the interrupt handler, which holds this.
         let frames = Arc::downgrade(&card);
+        let me = self.me.clone();
         self.irq.set_on_frame(alloc::boxed::Box::new(move |s, now| {
             use drm::DrmDriver;
+            if let Some(me) = me.upgrade() {
+                me.flip_latched();
+            }
             if let Some(card) = frames.upgrade()
                 && let Some(kms) = card.kms()
             {
@@ -616,6 +624,25 @@ impl Amd {
     /// The aperture, for the render interface.
     pub(crate) fn gpu_arc(&self) -> Result<Arc<Aperture>, abi::errno::Errno> {
         self.gpu()
+    }
+
+    /// At a frame's start: lets the display take the flip that waits for this
+    /// frame. The interrupt is the start-up line's; the update that takes the
+    /// flip follows it by `VUPDATE_PARAM`'s offset, a quarter of a line (4
+    /// microseconds at 1920 by 1080, 8 at 640 by 480). A flip still waiting
+    /// after that came too late, and is counted.
+    fn flip_latched(&self) {
+        use amdgpu::rdna2::flip;
+        let Ok(gpu) = self.gpu() else { return };
+        let w = Bar5(&gpu);
+        for _ in 0..10 {
+            if !flip::pending(&w) {
+                return;
+            }
+            bus::manager().delay_us(2);
+        }
+        self.late_flips
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     }
 
     /// The video memory's physical offset (the carve-out's address), from
@@ -1477,8 +1504,9 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             let _ = core::fmt::Write::write_fmt(
                 out,
                 format_args!(
-                    "{} in place",
-                    r.scanout_frames.load(core::sync::atomic::Ordering::Relaxed)
+                    "{} in place, {} came after the frame's update",
+                    r.scanout_frames.load(core::sync::atomic::Ordering::Relaxed),
+                    r.late_flips.load(core::sync::atomic::Ordering::Relaxed)
                 ),
             );
         })),

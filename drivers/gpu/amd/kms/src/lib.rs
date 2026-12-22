@@ -352,6 +352,12 @@ impl CrtcHw for Crtc {
         self.0.display.vblank_interrupt()
     }
 
+    /// A flip programmed just after the frame's update is taken at the next
+    /// one: till then the display reads the old buffer.
+    fn taken(&self) -> bool {
+        !self.0.display.pending()
+    }
+
     /// Only the modes the connector offers.
     fn check(&self, u: &CrtcUpdate<'_>) -> Result<(), Errno> {
         let Some(m) = u.new.mode.as_ref().filter(|_| u.new.active) else {

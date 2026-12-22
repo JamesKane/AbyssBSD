@@ -761,6 +761,10 @@ type Calls = Arc<Mutex<Vec<String>>>;
 
 struct MockCrtc(Calls);
 impl CrtcHw for MockCrtc {
+    /// Not while the log ends in a test's note that the flip came late.
+    fn taken(&self) -> bool {
+        self.0.lock().unwrap().last().is_none_or(|l| l != "late")
+    }
     fn commit(&self, u: &crate::kms::CrtcUpdate<'_>) {
         self.0
             .lock()
@@ -3887,6 +3891,37 @@ fn a_flip_not_taken_at_the_frame_completes_at_the_latch() {
     k.flip_done(&s(), 0, 0);
     assert_eq!(f.poll(abi::event::POLLIN, None), 0);
     fire(c.unit());
+}
+
+/// A controller with one interrupt for both: a frame at which the hardware
+/// says it has not taken the flip leaves it waiting, busy, for the next.
+#[test]
+fn a_flip_that_came_after_the_update_completes_a_frame_later() {
+    let (c, calls) = card_logged();
+    let f = open(&c);
+    let i = ids(&f);
+    let (fb, next) = (make_fb(&f, 1920, 1080), make_fb(&f, 1920, 1080));
+    set_crtc(&f, &i, fb).unwrap();
+    let flip = |fb_id, user_data| {
+        let a = DrmModeCrtcPageFlip {
+            crtc_id: i.crtc,
+            fb_id,
+            flags: DRM_MODE_PAGE_FLIP_EVENT,
+            reserved: 0,
+            user_data,
+        };
+        ctl(&f, DRM_IOCTL_MODE_PAGE_FLIP, &a)
+    };
+    flip(next, 7).unwrap();
+    calls.lock().unwrap().push("late".into());
+    let k = c.driver().kms().unwrap();
+    k.vblank(&s(), 0, 0);
+    assert!(read_event(&f).is_none(), "the old buffer is still read");
+    assert_eq!(flip(fb, 8).err(), Some(Errno::EBUSY));
+    take(&calls);
+    k.vblank(&s(), 0, 0);
+    assert_eq!(read_event(&f).unwrap().user_data, 7);
+    c.unregister(&s());
 }
 
 #[test]

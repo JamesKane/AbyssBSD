@@ -695,7 +695,7 @@ impl Kms {
                     i += 1;
                 }
             }
-            let pending = if flips {
+            let pending = if flips && !r.pending.is_empty() && self.crtcs[crtc].hw.taken() {
                 core::mem::take(&mut r.pending)
             } else {
                 Vec::new()

@@ -173,6 +173,13 @@ pub trait CrtcHw: Send + Sync {
     fn vblank_interrupt(&self) -> bool {
         false
     }
+    /// Whether the hardware has taken the last commit programmed: it no longer
+    /// reads the buffers shown before. Asked at each frame, with the list of
+    /// waiting commits locked, so no commit is counted that came after the
+    /// answer; it must not sleep. One not taken waits for a later frame.
+    fn taken(&self) -> bool {
+        true
+    }
     /// Refuses a state the hardware cannot do, beyond the generic rules.
     ///
     /// # Errors
