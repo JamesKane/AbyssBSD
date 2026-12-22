@@ -124,6 +124,22 @@ fn choose_queue(slot: u8, bound: &[u32; COMPUTE_QUEUES], queues: usize) -> u8 {
     }
 }
 
+/// The job a client names by the engine it submitted it to and the handle it
+/// got: `None` for handle 0, which is no job. A compute handle says its queue
+/// itself.
+fn job_of(ip: u32, ring: u32, handle: u64) -> Result<Option<(Engine, u32)>, Errno> {
+    let mut engine = Engine::new(ip, ring).ok_or(Errno::EINVAL)?;
+    let seq = u32::try_from(handle & 0xffff_ffff).map_err(|_| Errno::EINVAL)?;
+    if let Engine::Compute(_) = engine {
+        let q = u8::try_from(handle >> 32).map_err(|_| Errno::EINVAL)?;
+        if usize::from(q) >= COMPUTE_QUEUES {
+            return Err(Errno::EINVAL);
+        }
+        engine = Engine::Compute(q);
+    }
+    Ok((handle != 0).then_some((engine, seq)))
+}
+
 /// A compute job's handle: the queue in the high half, the job's number on
 /// that queue in the low half. A context's jobs are all on one queue, so
 /// the handles a client compares (its fence word) only grow.
@@ -229,7 +245,30 @@ struct Mapping {
 }
 
 /// What one open file has.
+/// A mapping its client removed while jobs of its address space could still
+/// be using it. The buffer and its translations stay until they are done:
+/// clients free what the engines are still reading, and count on the driver
+/// to wait.
+struct Retired {
+    mapping: Mapping,
+    /// The last job of the address space on each engine when it was removed.
+    after: [u32; ENGINES],
+}
+
+/// Whether every engine that ran a job of `after` (0: none) has finished it,
+/// `finished` being the last job each has finished.
+fn all_passed(after: &[u32; ENGINES], finished: &[u32; ENGINES]) -> bool {
+    after
+        .iter()
+        .zip(finished)
+        .all(|(a, f)| *a == 0 || f.wrapping_sub(*a) < 0x8000_0000)
+}
+
 struct FileState {
+    /// The last job on each engine (0: none).
+    last: [u32; ENGINES],
+    /// Mappings removed but perhaps still in use.
+    retired: Vec<Retired>,
     /// Which pool (and VMID `slot + 1`).
     slot: usize,
     space: Space<VramTables>,
@@ -241,8 +280,6 @@ struct FileState {
     queues: BTreeMap<(u32, u8), u8>,
     /// The buffer lists: an id and the buffer handles in it.
     lists: BTreeMap<u32, Vec<u32>>,
-    /// The metadata a client keeps with a buffer, by handle.
-    metadata: BTreeMap<u32, Vec<u8>>,
     /// Where the next buffer the kernel maps for itself (a fence word) goes,
     /// in the top 4 MiB the device information reserves.
     kernel_next: u64,
@@ -262,6 +299,8 @@ struct Counters {
 
 struct State {
     files: BTreeMap<u64, FileState>,
+    /// The address spaces of closed files whose jobs may still run.
+    closing: Vec<FileState>,
     slots: [bool; VMIDS],
     count: Counters,
 }
@@ -296,6 +335,8 @@ pub(crate) struct Render {
     /// Deadline hints from waiters, and the last one's time.
     deadline_hints: AtomicU32,
     latest_deadline: core::sync::atomic::AtomicU64,
+    /// How many mappings and closed files wait for jobs to finish.
+    retiring: AtomicU32,
     /// The engines (bit per [`Engine::index`]) that a waiting fence is on:
     /// the only ones the notifier looks for a hung ring on.
     waited_engines: AtomicU32,
@@ -320,6 +361,10 @@ pub(crate) struct Render {
     /// every job its translations, and the next its walks).
     vm_epoch: AtomicU64,
     ring_vm: SpinLock<[Option<(u32, u64)>; ENGINES]>,
+    /// Jobs named as dependencies on another engine, and those of them that
+    /// had not finished yet.
+    deps_seen: AtomicU32,
+    deps_late: AtomicU32,
     /// Jobs that skipped the switch, and jobs that made it.
     vm_skipped: AtomicU64,
     vm_flushed: AtomicU64,
@@ -362,6 +407,7 @@ impl Render {
             fence_wakers: SpinLock::new(Vec::new()),
             notifier_running: core::sync::atomic::AtomicBool::new(false),
             waited_engines: AtomicU32::new(0),
+            retiring: AtomicU32::new(0),
             cs_count: AtomicU32::new(0),
             cs_with_list: AtomicU32::new(0),
             cs_with_handles: AtomicU32::new(0),
@@ -369,6 +415,7 @@ impl Render {
             latest_deadline: core::sync::atomic::AtomicU64::new(0),
             state: PreemptLock::new(State {
                 files: BTreeMap::new(),
+                closing: Vec::new(),
                 slots: [false; VMIDS],
                 count: Counters {
                     next_id: 1,
@@ -382,6 +429,8 @@ impl Render {
             ),
             vm_epoch: AtomicU64::new(1),
             ring_vm: SpinLock::new([None; ENGINES]),
+            deps_seen: AtomicU32::new(0),
+            deps_late: AtomicU32::new(0),
             vm_skipped: AtomicU64::new(0),
             vm_flushed: AtomicU64::new(0),
             pages_mapped: AtomicU64::new(0),
@@ -400,6 +449,7 @@ impl Render {
     pub(crate) fn summary(&self) -> alloc::string::String {
         alloc::format!(
             "{} submissions ({} switched address space, {} did not), {} with a buffer list, {} with inline buffer handles, {} ring resets, {} deadline hints; \
+             {} dependencies on other engines ({} not yet finished); \
              {} pages mapped, {} in fragments; buffer requests: {} ({} write-combined, {} MiB of them; {} local); {} asked for video memory ({} that could be shared), {} made there, {} KiB of {} KiB in use",
             self.cs_count.load(Ordering::Relaxed),
             self.vm_flushed.load(Ordering::Relaxed),
@@ -408,6 +458,8 @@ impl Render {
             self.cs_with_handles.load(Ordering::Relaxed),
             self.resets.load(Ordering::Relaxed),
             self.deadline_hints.load(Ordering::Relaxed),
+            self.deps_seen.load(Ordering::Relaxed),
+            self.deps_late.load(Ordering::Relaxed),
             self.pages_mapped.load(Ordering::Relaxed),
             self.pages_fragmented.load(Ordering::Relaxed),
             self.asks.load(Ordering::Relaxed),
@@ -433,10 +485,15 @@ impl Render {
     /// ms it also wakes them anyway and looks for a hung ring, so a lost
     /// interrupt costs latency, not a wait for ever.
     fn add_waker(&self, w: &Arc<dyn vfs::event::Wake>, engine: Engine) {
-        use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
         self.waited_engines
             .fetch_or(1 << engine.index(), Ordering::AcqRel);
         self.fence_wakers.lock().push(Arc::clone(w));
+        self.start_notifier();
+    }
+
+    /// Starts the thread that acts when jobs finish, if it is not running.
+    fn start_notifier(&self) {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
         if self.notifier_running.swap(true, AcqRel) {
             return;
         }
@@ -458,13 +515,14 @@ impl Render {
                     return;
                 };
                 let woken: Vec<_> = core::mem::take(&mut *r.fence_wakers.lock());
-                if woken.is_empty() {
+                if woken.is_empty() && r.retiring.load(Acquire) == 0 {
                     idle += 1;
                     if idle >= 20 {
                         // Idle for a second: stop, unless one came in as we
                         // decided to.
                         r.notifier_running.store(false, Release);
-                        if r.fence_wakers.lock().is_empty() || r.notifier_running.swap(true, AcqRel)
+                        if (r.fence_wakers.lock().is_empty() && r.retiring.load(Acquire) == 0)
+                            || r.notifier_running.swap(true, AcqRel)
                         {
                             return;
                         }
@@ -483,6 +541,7 @@ impl Render {
                     for e in Engine::all().filter(|e| mask & (1 << e.index()) != 0) {
                         r.hang_check(&amd, e);
                     }
+                    r.reap(&amd);
                 }
                 for w in woken {
                     w.wake();
@@ -491,6 +550,115 @@ impl Render {
         });
         if spawned.is_err() {
             self.notifier_running.store(false, Release);
+        }
+    }
+
+    /// The last job each engine has finished.
+    fn finished(&self, amd: &Amd) -> [u32; ENGINES] {
+        // An engine that is not there runs nothing any more.
+        let mut out = [0; ENGINES];
+        for e in Engine::all() {
+            out[e.index()] = self.last_seq(e);
+        }
+        let Ok(gpu) = amd.gpu_arc() else {
+            return out;
+        };
+        if let Some(g) = amd.gfx_lock().as_ref() {
+            out[Engine::Gfx.index()] = g.finished(&gpu);
+            for q in 0..g.compute_rings() {
+                let e = Engine::Compute(u8::try_from(q).unwrap_or(0));
+                out[e.index()] = g.compute_finished(&gpu, q);
+            }
+        }
+        if let Some(d) = amd.sdma_lock().as_ref() {
+            out[Engine::Dma.index()] = d.finished(&gpu);
+        }
+        out
+    }
+
+    /// Has the notifier look after what was just put aside: it frees it when
+    /// the jobs in `after` finish, and finds a ring that hangs.
+    fn retire(&self, after: &[u32; ENGINES]) {
+        let mask = after
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| **a != 0)
+            .fold(0, |m, (i, _)| m | 1 << i);
+        self.waited_engines.fetch_or(mask, Ordering::AcqRel);
+        self.retiring.fetch_add(1, Ordering::AcqRel);
+        self.start_notifier();
+    }
+
+    /// Removes the mappings and address spaces that were put aside and whose
+    /// jobs have finished since.
+    fn reap(&self, amd: &Amd) {
+        if self.retiring.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let finished = self.finished(amd);
+        // Dropped after the lock: the last reference frees a buffer's pages.
+        let mut gone = Vec::new();
+        let mut closed = Vec::new();
+        {
+            let mut st = self.state.lock();
+            let State {
+                files,
+                closing,
+                slots,
+                ..
+            } = &mut *st;
+            for fs in files.values_mut() {
+                let mut i = 0;
+                while i < fs.retired.len() {
+                    if all_passed(&fs.retired[i].after, &finished) {
+                        let r = fs.retired.swap_remove(i);
+                        let _ = fs.space.unmap(r.mapping.va, r.mapping.pages);
+                        self.vm_changed();
+                        gone.push(r);
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            let mut i = 0;
+            while i < closing.len() {
+                if all_passed(&closing[i].last, &finished) {
+                    let fs = closing.swap_remove(i);
+                    self.vm_changed();
+                    slots[fs.slot] = false;
+                    closed.push(fs);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        let n: usize = gone.len() + closed.iter().map(|fs| 1 + fs.retired.len()).sum::<usize>();
+        // The engines' translations of what was removed go with the next
+        // job's flush; a job of a freed address space can only come after
+        // its number was given out again, which flushes too.
+        self.retiring
+            .fetch_sub(u32::try_from(n).unwrap_or(0), Ordering::AcqRel);
+    }
+
+    /// Waits until nothing put aside keeps `busy` true.
+    fn wait_retired(
+        &self,
+        cx: &IoctlCx<'_>,
+        amd: &Amd,
+        busy: impl Fn(&State) -> bool,
+    ) -> Result<(), Errno> {
+        loop {
+            self.reap(amd);
+            if !busy(&self.state.lock()) {
+                return Ok(());
+            }
+            if sched::current().is_interrupted() {
+                return Err(Errno::EINTR);
+            }
+            for e in Engine::all() {
+                self.hang_check(amd, e);
+            }
+            bus::manager().sleep_ms(cx.sleepable(), 1);
         }
     }
 
@@ -674,13 +842,14 @@ impl Render {
             st.files.insert(
                 file,
                 FileState {
+                    last: [0; ENGINES],
+                    retired: Vec::new(),
                     slot,
                     space,
                     maps: Vec::new(),
                     contexts: BTreeMap::new(),
                     queues: BTreeMap::new(),
                     lists: BTreeMap::new(),
-                    metadata: BTreeMap::new(),
                     kernel_next: KERNEL_VA,
                     fence_pages: false,
                 },
@@ -836,6 +1005,17 @@ impl Render {
                 } else {
                     None
                 };
+                // An address given out again while the last mapping there may
+                // still be in use: that one goes first.
+                let file = cx.file_id();
+                self.wait_retired(cx, &amd, |st| {
+                    st.files.get(&file).is_some_and(|fs| {
+                        fs.retired.iter().any(|m| {
+                            m.mapping.va < end
+                                && r.va_address < m.mapping.va + m.mapping.pages * page
+                        })
+                    })
+                })?;
                 self.with_file(&amd, cx.file_id(), |fs, _| {
                     let before = fs.space.fragmented_pages();
                     fs.space
@@ -861,9 +1041,9 @@ impl Render {
                         pages,
                         gem,
                     });
+                    self.vm_changed();
                     Ok(())
                 })?;
-                self.vm_changed();
                 Ok(0)
             }
             uapi::va_op::UNMAP => {
@@ -873,13 +1053,13 @@ impl Render {
                         .iter()
                         .position(|m| m.va == r.va_address && m.pages == pages)
                         .ok_or(Errno::EINVAL)?;
-                    fs.space
-                        .unmap(r.va_address, pages)
-                        .map_err(|_| Errno::EINVAL)?;
-                    fs.maps.remove(at);
+                    let mapping = fs.maps.remove(at);
+                    let after = fs.last;
+                    fs.retired.push(Retired { mapping, after });
+                    self.retire(&after);
                     Ok(0)
                 });
-                self.vm_changed();
+                self.reap(&amd);
                 done
             }
             _ => Err(Errno::EINVAL),
@@ -937,6 +1117,8 @@ impl Render {
         let mut out_syncobjs: Vec<(u32, u64)> = Vec::new();
         // What the job waits for before it runs: objects (at points).
         let mut in_syncobjs: Vec<(u32, u64)> = Vec::new();
+        // And jobs of the client's own, by the number each was given.
+        let mut in_jobs: Vec<(Engine, u32)> = Vec::new();
         for i in 0..u64::from(r.num_chunks) {
             let mut p = [0u8; 8];
             cx.copy_in(&mut p, r.chunks + 8 * i)?;
@@ -951,6 +1133,7 @@ impl Render {
             if !matches!(
                 c.id,
                 uapi::chunk::IB
+                    | uapi::chunk::DEPENDENCIES
                     | uapi::chunk::BO_HANDLES
                     | uapi::chunk::FENCE
                     | uapi::chunk::SYNCOBJ_OUT
@@ -1011,9 +1194,21 @@ impl Render {
                 uapi::chunk::SYNCOBJ_TIMELINE_SIGNAL => {
                     out_syncobjs.extend(timeline_entries(&data))
                 }
-                // Dependencies on other jobs of this driver: every job is on
-                // one ring, in order; the buffer handles list is not needed
-                // (every mapping stays resident).
+                // Jobs that must finish first. Each engine keeps its own
+                // jobs in order, but not after another engine's: a client
+                // fills buffers and shaders on a compute queue and names
+                // that job here for the drawing that uses them.
+                uapi::chunk::DEPENDENCIES => {
+                    for d in data.as_chunks::<24>().0 {
+                        let d = uapi::Dependency::decode(d).map_err(|_| Errno::EINVAL)?;
+                        if d.ip_instance != 0 {
+                            return Err(Errno::EINVAL);
+                        }
+                        in_jobs.extend(job_of(d.ip_type, d.ring, d.handle)?);
+                    }
+                }
+                // (Dependencies on a job having been scheduled need nothing:
+                // a job is on its ring when its submission returns.)
                 _ => {}
             }
         }
@@ -1067,6 +1262,16 @@ impl Render {
         // What the job waits for before it runs: its objects, and the fences
         // on its buffers from other rings and from outside (its own ring
         // orders its own jobs).
+        for (on, seq) in in_jobs {
+            if on != engine {
+                let late = !self.done(&amd, on, seq)?;
+                self.deps_seen.fetch_add(1, Ordering::Relaxed);
+                if late {
+                    self.deps_late.fetch_add(1, Ordering::Relaxed);
+                }
+                self.wait_job(cx, &amd, on, seq)?;
+            }
+        }
         wait_dependencies(cx, &in_syncobjs, &bos, engine)?;
         let gpu = amd.gpu_arc()?;
         // The address space's root and the user fence's address, under the
@@ -1357,6 +1562,11 @@ impl Render {
             engine,
             seq,
         });
+        // Before the client can free anything the job uses.
+        self.with_file(&amd, cx.file_id(), |fs, _| {
+            fs.last[engine.index()] = seq;
+            Ok(())
+        })?;
         for (h, point) in out_syncobjs {
             let slot = cx.syncobj(h).ok_or(Errno::ENOENT)?;
             // The point was checked; the handle may have been destroyed or
@@ -1396,20 +1606,25 @@ impl Render {
         Ok(finished_at(amd, &gpu, engine, seq))
     }
 
+    /// Waits for job `seq` of `engine`, resetting a ring that hangs.
+    fn wait_job(&self, cx: &IoctlCx<'_>, amd: &Amd, engine: Engine, seq: u32) -> Result<(), Errno> {
+        while !self.done(amd, engine, seq)? {
+            if sched::current().is_interrupted() {
+                return Err(Errno::EINTR);
+            }
+            self.hang_check(amd, engine);
+            self.sleep_for(cx.sleepable(), amd, engine, seq, 50_000_000);
+        }
+        Ok(())
+    }
+
     fn wait_cs(&self, cx: &IoctlCx<'_>, arg: &mut [u8]) -> Result<usize, Errno> {
         let r = uapi::WaitCs::decode(arg).map_err(|_| Errno::EINVAL)?;
         let amd = self.amd()?;
-        let seq = u32::try_from(r.handle & 0xffff_ffff).map_err(|_| Errno::EINVAL)?;
-        let engine = match Engine::new(r.ip_type, r.ring).ok_or(Errno::EINVAL)? {
-            // A compute handle names its queue in the high half.
-            Engine::Compute(_) => {
-                let q = u8::try_from(r.handle >> 32).map_err(|_| Errno::EINVAL)?;
-                if usize::from(q) >= COMPUTE_QUEUES {
-                    return Err(Errno::EINVAL);
-                }
-                Engine::Compute(q)
-            }
-            e => e,
+        // Handle 0 is no job, and so is finished.
+        let (engine, seq) = match job_of(r.ip_type, r.ring, r.handle)? {
+            Some(job) => job,
+            None => (Engine::Gfx, 0),
         };
         let start = sched::now_ns();
         let mut timed_out = false;
@@ -1441,24 +1656,22 @@ impl Render {
         }
         let handle = u32::from_le_bytes([arg[0], arg[1], arg[2], arg[3]]);
         let op = u32::from_le_bytes([arg[4], arg[5], arg[6], arg[7]]);
-        cx.gem(handle).ok_or(Errno::ENOENT)?;
-        let amd = self.amd()?;
-        self.with_file(&amd, cx.file_id(), |fs, _| {
-            match op {
-                // SET_METADATA
-                1 => {
-                    fs.metadata.insert(handle, arg[8..288].to_vec());
+        let gem = cx.gem(handle).ok_or(Errno::ENOENT)?;
+        match op {
+            // SET_METADATA
+            1 => gem.set_metadata(arg[8..288].to_vec()),
+            // GET_METADATA
+            2 => {
+                let m = gem.metadata();
+                if m.len() == 280 {
+                    arg[8..288].copy_from_slice(&m);
+                } else {
+                    arg[8..288].fill(0);
                 }
-                // GET_METADATA
-                2 => {
-                    if let Some(m) = fs.metadata.get(&handle) {
-                        arg[8..288].copy_from_slice(m);
-                    }
-                }
-                _ => return Err(Errno::EINVAL),
             }
-            Ok(0)
-        })
+            _ => return Err(Errno::EINVAL),
+        }
+        Ok(0)
     }
 }
 
@@ -1467,6 +1680,14 @@ impl Render {
         let amd = self.amd()?;
         // The graphics block starts with the first request.
         amd.ensure_gfx(cx.sleepable())?;
+        // A new client may need the address space of one whose last jobs are
+        // still running.
+        let file = cx.file_id();
+        self.wait_retired(cx, &amd, |st| {
+            !st.closing.is_empty()
+                && !st.files.contains_key(&file)
+                && st.slots.iter().all(|used| *used)
+        })?;
         match nr - abi::drm::DRM_COMMAND_BASE {
             cmd::INFO => self.info(&amd, cx, arg),
             cmd::GEM_CREATE => self.gem_create(cx, arg),
@@ -1659,11 +1880,16 @@ impl RenderApi for Render {
     }
 
     fn file_closed(&self, file: u64) {
-        self.vm_changed();
         let mut st = self.state.lock();
         if let Some(mut fs) = st.files.remove(&file) {
-            st.slots[fs.slot] = false;
             unbind(&mut fs, &mut st.count, None);
+            let last = fs.last;
+            st.closing.push(fs);
+            drop(st);
+            self.retire(&last);
+            if let Ok(amd) = self.amd() {
+                self.reap(&amd);
+            }
         }
     }
 }
@@ -1850,6 +2076,44 @@ fn wait_dependencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_is_named_by_its_engine_and_handle() {
+        let gfx = job_of(uapi::ip::GFX, 0, 7).unwrap();
+        assert!(matches!(gfx, Some((Engine::Gfx, 7))));
+        // A compute handle says which queue the job went to, whatever ring
+        // the client named.
+        let c = job_of(uapi::ip::COMPUTE, 0, compute_handle(3, 9)).unwrap();
+        assert!(matches!(c, Some((Engine::Compute(3), 9))));
+        // Handle 0 is no job.
+        assert!(job_of(uapi::ip::GFX, 0, 0).unwrap().is_none());
+        // No such engine, ring or queue.
+        assert!(job_of(99, 0, 1).is_err());
+        assert!(job_of(uapi::ip::GFX, 1, 1).is_err());
+        assert!(job_of(uapi::ip::COMPUTE, 0, 200 << 32 | 1).is_err());
+        assert!(job_of(uapi::ip::COMPUTE, 0, u64::MAX).is_err());
+    }
+
+    #[test]
+    fn memory_put_aside_waits_for_every_engine_that_used_it() {
+        let mut after = [0; ENGINES];
+        let mut finished = [0; ENGINES];
+        assert!(all_passed(&after, &finished), "used by no job");
+        after[0] = 5;
+        after[2] = 8;
+        finished[0] = 5;
+        finished[2] = 7;
+        assert!(!all_passed(&after, &finished));
+        finished[2] = 8;
+        assert!(all_passed(&after, &finished));
+        // The numbers wrap around.
+        after[0] = u32::MAX;
+        finished[0] = 2;
+        assert!(all_passed(&after, &finished));
+        after[0] = 2;
+        finished[0] = u32::MAX;
+        assert!(!all_passed(&after, &finished));
+    }
 
     #[test]
     fn a_mapping_has_the_memory_type_the_client_names() {

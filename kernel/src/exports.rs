@@ -137,6 +137,8 @@ pub(crate) fn keep() {
         bus::manager::Manager::console_framebuffer,
         drm::driver::IoctlCx::new_device_gem,
         drm::gem::Gem::is_device,
+        drm::gem::Gem::metadata,
+        drm::gem::Gem::set_metadata,
         drm::gem::Gem::placement,
         drm::gem::Gem::populate_runs,
         drm::gem::Gem::reservation,

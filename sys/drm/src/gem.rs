@@ -95,6 +95,8 @@ pub struct Gem {
     /// when the buffer goes.
     #[allow(dead_code, reason = "held for its drop")]
     range: Option<Arc<dyn core::any::Any + Send + Sync>>,
+    /// What its clients say about its contents ([`Gem::metadata`]).
+    metadata: sync::SpinLock<Vec<u8>>,
     _live: Live,
 }
 
@@ -140,6 +142,7 @@ impl Gem {
             offset,
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: None,
+            metadata: sync::SpinLock::new(Vec::new()),
             _live: Live::new(),
         }))
     }
@@ -207,6 +210,7 @@ impl Gem {
             offset,
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: Some(range),
+            metadata: sync::SpinLock::new(Vec::new()),
             _live: Live::new(),
         }))
     }
@@ -229,6 +233,21 @@ impl Gem {
         let mut g = Arc::into_inner(g).unwrap_or_else(|| unreachable!("a new buffer"));
         g.range = Some(tag);
         Ok(Arc::new(g))
+    }
+
+    /// What a client said about the buffer's contents (their tiling, for one),
+    /// in the driver's own form; empty if nobody said anything. It is the
+    /// buffer's, not a handle's: a program the buffer is shared with reads
+    /// what the program that made it wrote.
+    #[must_use]
+    pub fn metadata(&self) -> Vec<u8> {
+        self.metadata.lock().clone()
+    }
+
+    /// Says it, in place of what was said before.
+    pub fn set_metadata(&self, m: Vec<u8>) {
+        let old = core::mem::replace(&mut *self.metadata.lock(), m);
+        drop(old);
     }
 
     /// What the driver tagged it with (the memory range a device buffer

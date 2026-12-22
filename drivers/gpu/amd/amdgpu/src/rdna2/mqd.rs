@@ -15,6 +15,7 @@
 
 use alloc::vec::Vec;
 
+use crate::rdna2::mqd_reset as reset;
 use crate::rdna2::pm4::{Packets, header};
 
 /// The size of an MQD in bytes.
@@ -126,8 +127,8 @@ pub fn compute_mqd(q: &Queue) -> Vec<u32> {
     put(field::MQD_ADDR_HI, hi(q.mqd));
     put(field::ACTIVE, 1);
     put(field::VMID, 0);
-    // PRELOAD_SIZE (bits 17:8) = 0x53.
-    put(field::PERSISTENT_STATE, 0x53 << 8);
+    put(field::PERSISTENT_STATE, reset::PERSISTENT_STATE);
+    put(field::MQD_CONTROL, reset::MQD_CONTROL);
     put(field::QUEUE_ADDR_LO, lo(q.ring >> 8));
     put(field::QUEUE_ADDR_HI, hi(q.ring >> 8));
     put(field::RPTR_REPORT_LO, lo(q.rptr_report) & !3);
@@ -138,7 +139,12 @@ pub fn compute_mqd(q: &Queue) -> Vec<u32> {
     // QUEUE_SIZE, RPTR_BLOCK_SIZE 9, UNORD_DISPATCH, PRIV_STATE, KMD_QUEUE.
     put(
         field::QUEUE_CONTROL,
-        queue_size_field(q.ring_bytes) | (9 << 8) | (1 << 28) | (1 << 30) | (1 << 31),
+        reset::PQ_CONTROL_KEPT
+            | queue_size_field(q.ring_bytes)
+            | (9 << 8)
+            | (1 << 28)
+            | (1 << 30)
+            | (1 << 31),
     );
     // MIN_IB_AVAIL_SIZE (bits 21:20) = 3.
     put(field::IB_CONTROL, 3 << 20);
@@ -195,7 +201,11 @@ pub fn gfx_mqd(q: &Queue) -> Vec<u32> {
     put(field::DOORBELL_CONTROL, doorbell_control(q.doorbell_dword));
     // RB_BUFSZ = log2(bytes / 4) - 1 in 5:0, RB_BLKSZ = RB_BUFSZ - 2 in 13:8.
     let bufsz = queue_size_field(q.ring_bytes);
-    put(field::QUEUE_CONTROL, bufsz | (bufsz.saturating_sub(2) << 8));
+    put(
+        field::QUEUE_CONTROL,
+        reset::GFX_CNTL_KEPT | bufsz | (bufsz.saturating_sub(2) << 8),
+    );
+    put(field::QUANTUM, reset::GFX_QUANTUM);
     // The write pointer starts at 0 (the dwords at 0x254 and 0x258).
     put(field::GFX_WPTR_LO, 0);
     put(field::GFX_WPTR_HI, 0);
@@ -391,18 +401,20 @@ mod tests {
         assert_eq!(at(0x080), 3);
         assert_eq!((at(0x200), at(0x204)), (0xab0_4000, 0xf4));
         assert_eq!(at(0x208), 1);
-        assert_eq!(at(0x210), 0x5300);
+        assert_eq!(at(0x210), 0x0be0_5301);
+        assert_eq!(at(field::MQD_CONTROL), 0x100);
         assert_eq!((at(0x220), at(0x224)), (0xf40ab000, 0));
         assert_eq!((at(0x22c), at(0x230)), (0xab0_3000, 0xf4));
         assert_eq!(at(0x23c), (0x116 << 2) | (1 << 30));
         // 4096-byte queue: log2(1024) - 1 = 9; block size 9; the flags.
-        assert_eq!(at(0x244), 9 | (9 << 8) | (1 << 28) | (1 << 30) | (1 << 31));
+        // and what the register holds after a reset.
+        assert_eq!(at(0x244), 0xd030_8909);
         assert_eq!(at(0x254), 0x30_0000);
         assert_eq!((at(0x294), at(0x298)), (0xf40a_b020, 0));
         assert_eq!(at(0x29c), 8);
         // Everything else is zero: count the non-zero dwords.
         let nonzero = m.iter().filter(|v| **v != 0).count();
-        assert_eq!(nonzero, 21);
+        assert_eq!(nonzero, 22);
     }
 
     #[test]
@@ -414,10 +426,12 @@ mod tests {
         assert_eq!(at(0x208), 1);
         assert_eq!((at(0x220), at(0x224)), (0xf40a_b000, 0));
         assert_eq!(at(0x23c), (0x116 << 2) | (1 << 30));
-        assert_eq!(at(0x244), 9 | (7 << 8));
+        // As the X870E's register reads under Linux, for its larger ring.
+        assert_eq!(at(0x244), 0x00a0_0000 | 9 | (7 << 8));
+        assert_eq!(at(field::QUANTUM), 0xa01);
         assert_eq!(at(0x288), 1 << 8);
         let nonzero = m.iter().filter(|v| **v != 0).count();
-        assert_eq!(nonzero, 11);
+        assert_eq!(nonzero, 12);
     }
 
     #[test]
