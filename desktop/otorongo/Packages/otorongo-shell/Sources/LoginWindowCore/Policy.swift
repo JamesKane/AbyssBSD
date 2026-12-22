@@ -126,7 +126,7 @@ public enum SessionEnding: Sendable, Equatable {
     case stopped
     /// The session never came up.
     case failed
-    /// The login window's buttons.
+    /// The login window's buttons, and the system menu's items.
     case restart, shutDown
 
     /// Whether the login window comes back. A session that logs itself in and dies young would do so for ever.

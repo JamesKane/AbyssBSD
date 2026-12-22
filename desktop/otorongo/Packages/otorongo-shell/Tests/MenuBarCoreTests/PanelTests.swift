@@ -43,18 +43,28 @@ extension Bar {
         about.close()
     }
 
-    @Test func logOutAsksFirstAndReturnAgrees() throws {
+    @Test(arguments: [(SystemCommand.logOut, EndingQuestion.logOut), (.restart, .restart), (.shutDown, .shutDown)])
+    func whatEndsTheSessionAsksFirstAndReturnAgrees(_ command: SystemCommand, _ question: EndingQuestion) throws {
         _ = barWindow()
-        var loggedOut = 0
-        let panels = SystemPanels(info: { machine }, logOut: { loggedOut += 1 })
-        panels.run(.logOut)
-        let controller = try #require(panels.logOutController)
-        #expect(controller.panel.isVisible && loggedOut == 0)
+        var done: [EndingQuestion] = []
+        let panels = SystemPanels(info: { machine }, logOut: { done.append(.logOut) }, restart: { done.append(.restart) },
+                                  shutDown: { done.append(.shutDown) })
+        panels.run(command)
+        let controller = try #require(panels.endingControllers[question])
+        #expect(controller.panel.isVisible && done.isEmpty && controller.confirm.title == question.title)
         press(0x1B, in: controller.panel)
-        #expect(!controller.panel.isVisible && loggedOut == 0, "Escape cancels")
-        panels.run(.logOut)
+        #expect(!controller.panel.isVisible && done.isEmpty, "Escape cancels")
+        panels.run(command)
         press(NSCarriageReturnCharacter, in: controller.panel)
-        #expect(!controller.panel.isVisible && loggedOut == 1)
+        #expect(!controller.panel.isVisible && done == [question])
+    }
+
+    @Test func onlyOneQuestionIsAskedAtATime() {
+        _ = barWindow()
+        let panels = SystemPanels(info: { machine }, logOut: {})
+        panels.run(.restart)
+        panels.run(.shutDown)
+        #expect(panels.endingControllers[.restart]?.panel.isVisible == false && panels.endingControllers[.shutDown]?.panel.isVisible == true)
     }
 
     @Test func lockScreenAsksAtOnceWithNoPanel() {
@@ -62,7 +72,7 @@ extension Bar {
         var locked = 0
         let panels = SystemPanels(info: { machine }, logOut: {}, lockScreen: { locked += 1 })
         panels.run(.lockScreen)
-        #expect(locked == 1 && panels.logOutController == nil && panels.about == nil)
+        #expect(locked == 1 && panels.endingControllers.isEmpty && panels.about == nil)
     }
 
     @Test func systemPreferencesAsksForTheApplicationAtOnceWithNoPanel() {
@@ -70,7 +80,7 @@ extension Bar {
         var asked = 0
         let panels = SystemPanels(info: { machine }, logOut: {}, preferences: { asked += 1 })
         panels.run(.systemPreferences)
-        #expect(asked == 1 && panels.logOutController == nil && panels.about == nil)
+        #expect(asked == 1 && panels.endingControllers.isEmpty && panels.about == nil)
     }
 
     @Test func theSystemMenuItemCarriesTheCommandAndTheApplicationIsLsdsToStart() {

@@ -2,14 +2,14 @@
 //
 // The menu at the left end of the bar (PHASE4 S2.5), where Jaguar's Apple
 // menu is. Its mark is a placeholder until the owner supplies one (P4.0e).
-// Only About This Computer, System Preferences, Lock Screen and Log Out work yet; the rest are shown disabled
-// (D13). That these are Jaguar's items in Jaguar's order is from memory and
+// About This Computer, System Preferences, Restart, Shut Down, Lock Screen and Log Out work; the rest are shown
+// disabled (D13). That these are Jaguar's items in Jaguar's order is from memory and
 // ADE's, unverified: no gallery shot shows the menu (its §5 record is S2.9).
 
 @_spi(Otorongo) import AppKit
 
 package enum SystemCommand: String, Sendable {
-    case aboutThisComputer, systemPreferences, lockScreen, logOut
+    case aboutThisComputer, systemPreferences, restart, shutDown, lockScreen, logOut
 }
 
 @MainActor
@@ -48,8 +48,8 @@ package enum SystemMenu {
         add("Force Quit\u{2026}")
         rule()
         add("Sleep")
-        add("Restart\u{2026}")
-        add("Shut Down\u{2026}")
+        add("Restart\u{2026}", .restart)
+        add("Shut Down\u{2026}", .shutDown)
         rule()
         // Not in Jaguar's menu (it had no screen lock to ask for); next to Log Out, where later releases put it.
         add("Lock Screen", .lockScreen)

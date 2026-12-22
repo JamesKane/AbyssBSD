@@ -252,6 +252,18 @@ import Testing
         #expect(sup.ending == .died)
     }
 
+    /// The system menu's items: the session ends in order, and loginwindow is told what to do with the machine.
+    @Test(arguments: [("restart", SessionEnding.restart), ("shutdown", .shutDown)])
+    func theSessionEndsForARestart(_ method: String, _ ending: SessionEnding) throws {
+        let s = try Harness()
+        let sup = s.supervisor([])
+        let done = s.runInBackground(sup)
+        var ask = Msg(); ask.set("method", method)
+        #expect(try s.call(ask).bool("ok") == true)
+        #expect(done.wait() == 0)
+        #expect(sup.ending == ending && sup.journal.contains("stopping the WindowServer"))
+    }
+
     @Test func theLoginWindowComesBackAfterALogOut() throws {
         let s = try Harness()
         let sup = s.supervisor([])

@@ -121,6 +121,18 @@ func startExtras() {
             guard let why else { return }
             FileHandle.standardError.write(Data("SystemUIServer: log out: \(why)\n".utf8))
         }
+    }, restart: {
+        trace("restarting")
+        LoginWindow.restart { why in
+            guard let why else { return }
+            FileHandle.standardError.write(Data("SystemUIServer: restart: \(why)\n".utf8))
+        }
+    }, shutDown: {
+        trace("shutting down")
+        LoginWindow.shutDown { why in
+            guard let why else { return }
+            FileHandle.standardError.write(Data("SystemUIServer: shut down: \(why)\n".utf8))
+        }
     }, lockScreen: {
         trace("locking the screen")
         LoginWindow.lock { why in

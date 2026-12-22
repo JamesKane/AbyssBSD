@@ -23,7 +23,8 @@ list. For development there is `OTO_AUTOLOGIN=1 otorongo-session`, which logs th
 
 **Limits today:** this `loginwindow` runs as the user who started it, so the login window can only log *that* person in;
 switching to another account needs a root `loginwindow`, which is not built. **Restart** and **Shut Down** in the login window
-and in the system menu end the session with a message; they do not yet restart or power off the machine.
+and in the system menu end the session and run `shutdown(8)`, which needs the person to be in the group `operator`; for anybody
+else the login window comes back.
 
 ## The screen
 
@@ -42,14 +43,14 @@ exports none shows no menus there.
 
 The **system menu** has, in order: About This Computer; Software Update…; System Preferences…, Dock, Location; Recent Items;
 Force Quit…; Sleep, Restart…, Shut Down…; Lock Screen; Log Out…. **Not all of it works yet.** Only
-**About This Computer**, **Lock Screen** and **Log Out…** are enabled. The other items are drawn as Jaguar drew them but do
+**About This Computer**, **System Preferences…**, **Restart…**, **Shut Down…**, **Lock Screen** and **Log Out…** are enabled. The other items are drawn as Jaguar drew them but do
 nothing, and appear dimmed. Lock Screen is Otorongo's: Jaguar's menu had none.
 
 - **Force Quit:** the keyboard shortcut ⌥⌘Esc asks the shell to force-quit the frontmost application; the menu item is
   not wired. (Not checked what the shell shows.)
 - **The volume** (a speaker) offers steps rather than a slider; **the clock** shows the day and time ("Wed 4:10 PM"). Its
   menu cannot yet be used to change anything.
-- **Log Out…** asks for confirmation, then ends the session cleanly (checked in a session).
+- **Log Out…**, **Restart…** and **Shut Down…** ask for confirmation, then end the session cleanly.
 
 ### The Dock
 
@@ -109,7 +110,8 @@ Preferences"`. (The system menu's own item is not wired yet.) It opens to **Show
 ColorSync, Displays, Energy Saver, Keyboard, Mouse, Sound), **Internet & Network** (Internet, Network, QuickTime, Sharing)
 and **System** (Accounts, Date & Time, Software Update, Speech, Startup Disk, Universal Access). Classic is left out.
 Click a pane; **Show All** in the toolbar returns. The padlock at the bottom of a pane that changes the machine asks
-for permission.
+for an administrator's name and password (somebody in the `wheel` group). It stays open until you click it again or quit
+System Preferences.
 
 Know before you trust a pane:
 
@@ -117,7 +119,7 @@ Know before you trust a pane:
 |---|---|
 | Dock | Applied at once to the running Dock |
 | Screen Effects | The idle time with "Use my user account password" locks the screen after that long (below). A corner marked with a check locks the screen (when a password is asked) after the pointer rests in it for 0.3 s |
-| Date & Time | The time and the time zone go through `settings-helper`, a small privileged service that **refuses a caller outside the `wheel` group**, when the padlock is open. There is no network time |
+| Date & Time | The time and the time zone go through `settings-helper`, a small privileged service that **refuses a caller outside the `wheel` group, and any change without the key that the padlock's password gives**. There is no network time |
 | Sharing | The computer's name and Remote Login, through the helper; both last across a restart. While Remote Login is on, the pane shows what to type at the other computer (`ssh you@address`) and the fingerprint of this computer's key |
 | Keyboard, Mouse, Displays, Universal Access | **Saved, not applied**: the seat and compositor do not read the values yet |
 | Accounts, Network, Sound, Startup Disk, Software Update, Login Items, Desktop, My Account | Built from the 10.2 design; five have no Jaguar capture, so they are composed, not checked. Check what each actually does before relying on it |
@@ -170,8 +172,8 @@ Qt menus appear in the bar where Qt exports them (with KDE's platform integratio
 
 ## Settings that are not applied, in one place
 
-Keyboard repeat and pointer speed, display options, Universal Access switches, Remote
-Login, network time, account switching, Sleep, Restart and Shut Down. If one of these matters to you, it is on the list
+Keyboard repeat and pointer speed, display options, Universal Access switches,
+network time, account switching and Sleep. If one of these matters to you, it is on the list
 of what is not done: [PHASE6 §10](PHASE6.md) ("Still open") and [PHASE7](PHASE7.md) S7 say which are being built.
 
 ## Where to go next

@@ -90,7 +90,7 @@ public final class Supervisor {
     ///   - components: shell processes and services, started in this order
     ///     and stopped in the reverse one.
     ///   - loginItems: executables started once, after the shell.
-    ///   - controlPath: where to serve `status`, `logout` and `force-quit`,
+    ///   - controlPath: where to serve `status`, `logout`, `restart`, `shutdown` and `force-quit`,
     ///     or nil for none.
     ///   - handleSignals: SIGTERM, SIGINT and SIGHUP end the session. Off in
     ///     tests, since the signal pipe is the whole process's.
@@ -521,6 +521,13 @@ public final class Supervisor {
                 reply.set("ok", true)
                 log("log out requested")
                 ending = .loggedOut
+                stopping = true
+            case "restart", "shutdown":
+                // The session ends as at a log out; loginwindow then runs shutdown(8).
+                let restart = request.string("method") == "restart"
+                reply.set("ok", true)
+                log(restart ? "restart requested" : "shut down requested")
+                ending = restart ? .restart : .shutDown
                 stopping = true
             case "lock":
                 lockRequested(into: &reply)

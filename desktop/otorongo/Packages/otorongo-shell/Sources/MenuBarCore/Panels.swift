@@ -94,30 +94,52 @@ package enum AboutPanel {
     }
 }
 
-/// The Log Out question, and what its buttons do.
+/// What ends the session, and the question asked first. Log Out's words are Jaguar's; the others follow them.
+package enum EndingQuestion: CaseIterable {
+    case logOut, restart, shutDown
+
+    /// The panel's title, and its button's.
+    var title: String {
+        switch self {
+        case .logOut: "Log Out"
+        case .restart: "Restart"
+        case .shutDown: "Shut Down"
+        }
+    }
+
+    var lines: [String] {
+        switch self {
+        case .logOut: ["Are you sure you want to quit all applications and", "log out now?"]
+        case .restart: ["Are you sure you want to quit all applications and", "restart the computer now?"]
+        case .shutDown: ["Are you sure you want to quit all applications and", "shut down the computer now?"]
+        }
+    }
+}
+
+/// The question before the session ends, and what its buttons do.
 @Responder
 @MainActor
-final class LogOutPanelController: NSObject {
+final class EndingPanelController: NSObject {
     let panel: NSPanel
     let cancel: NSButton
     let confirm: NSButton
-    private let logOut: () -> Void
+    private let act: () -> Void
 
-    init(logOut: @escaping () -> Void) {
-        self.logOut = logOut
+    init(_ question: EndingQuestion, act: @escaping () -> Void) {
+        self.act = act
         let content = NSRect(x: 0, y: 0, width: 420, height: 110)
         panel = NSPanel(contentRect: content, styleMask: [.titled], backing: .buffered, defer: false)
-        panel.title = "Log Out"
+        panel.title = question.title
         panel.isReleasedWhenClosed = false
         let view = Sheet(frame: content)
         panel.contentView = view
-        label("Are you sure you want to quit all applications and", in: view,
-              NSRect(x: 16, y: 18, width: 388, height: 17))
-        label("log out now?", in: view, NSRect(x: 16, y: 36, width: 388, height: 17))
+        for (i, line) in question.lines.enumerated() {
+            label(line, in: view, NSRect(x: 16, y: 18 + CGFloat(i) * 18, width: 388, height: 17))
+        }
         cancel = NSButton(title: "Cancel", target: nil, action: nil)
         cancel.frame = NSRect(x: 214, y: 66, width: 90, height: 32)
         cancel.keyEquivalent = "\u{1B}"
-        confirm = NSButton(title: "Log Out", target: nil, action: nil)
+        confirm = NSButton(title: question.title, target: nil, action: nil)
         confirm.frame = NSRect(x: 312, y: 66, width: 94, height: 32)
         confirm.keyEquivalent = "\r"
         view.addSubview(cancel)
@@ -134,7 +156,7 @@ final class LogOutPanelController: NSObject {
 
     @IBAction func confirmPressed(_ sender: Any?) {
         panel.orderOut(nil)
-        logOut()
+        act()
     }
 }
 
@@ -142,18 +164,19 @@ final class LogOutPanelController: NSObject {
 @MainActor
 package final class SystemPanels {
     private let info: () -> ComputerInfo
-    private let logOut: () -> Void
+    private let endings: [EndingQuestion: () -> Void]
     private let lockScreen: () -> Void
     private let preferences: () -> Void
     private let moreInfo: MoreInfoTarget
     private(set) var about: NSPanel?
-    private(set) var logOutController: LogOutPanelController?
+    private(set) var endingControllers: [EndingQuestion: EndingPanelController] = [:]
 
     package init(info: @escaping () -> ComputerInfo = ComputerInfo.current, logOut: @escaping () -> Void,
+                         restart: @escaping () -> Void = {}, shutDown: @escaping () -> Void = {},
                          lockScreen: @escaping () -> Void = {}, preferences: @escaping () -> Void = {},
                          moreInfo: @escaping () -> Void = {}) {
         self.info = info
-        self.logOut = logOut
+        endings = [.logOut: logOut, .restart: restart, .shutDown: shutDown]
         self.lockScreen = lockScreen
         self.preferences = preferences
         self.moreInfo = MoreInfoTarget(moreInfo)
@@ -169,10 +192,17 @@ package final class SystemPanels {
             preferences()
         case .lockScreen:
             lockScreen()
-        case .logOut:
-            let controller = logOutController ?? LogOutPanelController(logOut: logOut)
-            logOutController = controller
-            controller.panel.makeKeyAndOrderFront(nil)
+        case .logOut: ask(.logOut)
+        case .restart: ask(.restart)
+        case .shutDown: ask(.shutDown)
         }
+    }
+
+    private func ask(_ question: EndingQuestion) {
+        // One question at a time.
+        for (other, c) in endingControllers where other != question { c.panel.orderOut(nil) }
+        let controller = endingControllers[question] ?? EndingPanelController(question, act: endings[question] ?? {})
+        endingControllers[question] = controller
+        controller.panel.makeKeyAndOrderFront(nil)
     }
 }

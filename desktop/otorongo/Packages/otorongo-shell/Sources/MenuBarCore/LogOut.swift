@@ -21,6 +21,17 @@ package enum LoginWindow {
         call("logout", at: path, done: done)
     }
 
+    /// Ask to end the session and restart the computer. loginwindow says ok at once: shutdown(8) may still refuse
+    /// a person who is not in the group `operator`, and then the login window comes back.
+    package static func restart(at path: String = controlPath, done: @escaping @Sendable (String?) -> Void) {
+        call("restart", at: path, done: done)
+    }
+
+    /// Ask to end the session and turn the computer off, as `restart`.
+    package static func shutDown(at path: String = controlPath, done: @escaping @Sendable (String?) -> Void) {
+        call("shutdown", at: path, done: done)
+    }
+
     /// Ask to lock the screen (PHASE6 S3). loginwindow starts the lock with the privileged connection, and says
     /// ok at once, also when the screen is locked already.
     package static func lock(at path: String = controlPath, done: @escaping @Sendable (String?) -> Void) {
