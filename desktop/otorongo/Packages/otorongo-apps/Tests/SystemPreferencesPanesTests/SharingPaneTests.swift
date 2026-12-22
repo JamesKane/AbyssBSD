@@ -18,6 +18,15 @@ struct FixedReader: SharingReading {
     func read() -> SharingState { state }
 }
 
+/// A helper whose only password is "right" and whose only key is 7, 7.
+final class FakePadlock: PadlockService, @unchecked Sendable {
+    var shut: [[UInt8]] = []
+    func unlock(user: String, password: String) -> (HelperStatus, String, key: [UInt8]) {
+        password == "right" ? (.done, "", [7, 7]) : (.denied, "", [])
+    }
+    func lock(key: [UInt8]) { shut.append(key) }
+}
+
 @MainActor
 @Suite struct SharingPaneTests {
     @Test func renamingSendsAHostNamePlan() {
@@ -104,18 +113,74 @@ struct FixedReader: SharingReading {
         #expect(pane.instructionLabels[0].stringValue.hasPrefix("Allow others") && pane.instructionLabels[1].stringValue.isEmpty)
     }
 
-    /// By its own lock: a pane that only a test can unlock is of no use.
-    @Test func theLockInThePaneOpensAndShutsIt() throws {
-        _ = NSApplication.shared
-        let pane = SharingPane(sender: RecordingSender(), reader: FixedReader(), computerName: "mac")
+    /// By its own lock, in a window: a pane that only a test can unlock is of no use.
+    func shown(_ pane: SharingPane) throws -> (NSWindow, PaneLockStrip) {
         let view = pane.ensureMainView()
         let strip = try #require(pane.strip)
         #expect(strip.isDescendant(of: view) && view.bounds.contains(strip.convert(strip.bounds, to: view)))
+        let w = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.contentView = view
+        pane.padlock.inBackground = { work, done in let (s, m, k) = work(); done(s, m, k) }
+        return (w, strip)
+    }
+
+    @Test func theLockOpensWithAPasswordAndShutsWithout() throws {
+        _ = NSApplication.shared
+        let helper = FakePadlock()
+        let pane = SharingPane(sender: RecordingSender(), reader: FixedReader(), computerName: "mac", padlock: helper)
+        let (w, strip) = try shown(pane)
         #expect(strip.text == PaneLockStrip.shutText)
         strip.onToggle()
-        #expect(pane.isUnlocked && pane.remoteLoginBox?.isEnabled == true && strip.text == PaneLockStrip.openText)
+        // A click alone opens nothing: it asks.
+        let sheet = try #require(pane.padlock.sheet)
+        #expect(!pane.isUnlocked && w.attachedSheet === sheet.window && sheet.nameField.stringValue == NSUserName())
+        sheet.passwordField.stringValue = "wrong"
+        sheet.okButton.performClick(nil)
+        #expect(!pane.isUnlocked && w.attachedSheet === sheet.window && sheet.passwordField.stringValue.isEmpty)
+        #expect(sheet.statusText.contains("not right") && sheet.okButton.isEnabled)
+        sheet.passwordField.stringValue = "right"
+        sheet.okButton.performClick(nil)
+        #expect(pane.isUnlocked && w.attachedSheet == nil && pane.padlock.sheet == nil && sheet.passwordField.stringValue.isEmpty)
+        #expect(pane.padlock.key.bytes == [7, 7] && pane.remoteLoginBox?.isEnabled == true && strip.text == PaneLockStrip.openText)
         strip.onToggle()
-        #expect(!pane.isUnlocked && pane.remoteLoginBox?.isEnabled == false)
+        #expect(!pane.isUnlocked && pane.remoteLoginBox?.isEnabled == false && pane.padlock.key.bytes.isEmpty)
+        #expect(helper.shut == [[7, 7]])
+    }
+
+    @Test func cancellingLeavesItShutEvenWhenTheAnswerComesLater() throws {
+        _ = NSApplication.shared
+        let helper = FakePadlock()
+        let pane = SharingPane(sender: RecordingSender(), reader: FixedReader(), computerName: "mac", padlock: helper)
+        let (w, strip) = try shown(pane)
+        var answer: (() -> Void)?
+        pane.padlock.inBackground = { work, done in answer = { let (s, m, k) = work(); done(s, m, k) } }
+        strip.onToggle()
+        let sheet = try #require(pane.padlock.sheet)
+        sheet.passwordField.stringValue = "right"
+        sheet.okButton.performClick(nil)
+        #expect(sheet.isChecking && !sheet.okButton.isEnabled)
+        sheet.cancelButton.performClick(nil)
+        #expect(w.attachedSheet == nil && pane.padlock.sheet == nil)
+        let late = try #require(answer)
+        late()
+        #expect(!pane.isUnlocked && pane.padlock.key.bytes.isEmpty)
+        // The key that came is given back.
+        answer?()
+        #expect(helper.shut == [[7, 7]])
+    }
+
+    @Test func aHelperThatForgotTheKeyShutsTheLock() throws {
+        _ = NSApplication.shared
+        let s = RecordingSender()
+        let pane = SharingPane(sender: s, reader: FixedReader(), computerName: "mac", padlock: FakePadlock())
+        pane.ensureMainView()
+        pane.isUnlocked = true
+        s.reply = (.locked, "locked")
+        let box = try #require(pane.remoteLoginBox)
+        box.state = .on
+        NSApp.sendAction(Selector("remoteLoginChanged:"), to: pane, from: box)
+        #expect(!pane.isUnlocked && box.state == .off && pane.statusText.contains("The lock has shut"))
     }
 
     @Test func theToolsOutputIsRead() {

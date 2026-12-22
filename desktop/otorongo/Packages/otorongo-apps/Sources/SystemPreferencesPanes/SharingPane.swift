@@ -20,9 +20,11 @@ public protocol SettingsSending {
 
 /// The real helper, through its socket.
 public struct HelperSender: SettingsSending {
-    public init() {}
+    private let key: SettingsKey
+    /// `key` is the pane's padlock's.
+    public init(key: SettingsKey) { self.key = key }
     public func send(_ plan: SettingsPlan) -> (HelperStatus, String) {
-        do { return try SettingsClient.request(plan) } catch { return (.failed, "The settings helper could not be reached.") }
+        do { return try SettingsClient.request(plan, key: key.bytes) } catch { return (.failed, "The settings helper could not be reached.") }
     }
 }
 
@@ -31,6 +33,8 @@ public struct SharingModel {
     public private(set) var state: SharingState
     public var remoteLogin: Bool { state.remoteLogin }
     public private(set) var status = ""
+    /// The helper's last answer was that the padlock is shut.
+    public private(set) var wasLocked = false
     private let sender: SettingsSending
     private let reader: SharingReading
     private let user: String
@@ -59,6 +63,7 @@ public struct SharingModel {
             return false
         }
         let (s, m) = sender.send(.setHostName(n))
+        wasLocked = s == .locked
         if s == .done { computerName = n; status = "Computer name changed." } else { status = Self.say(s, m) }
         return s == .done
     }
@@ -67,6 +72,7 @@ public struct SharingModel {
     @discardableResult
     public mutating func setRemoteLogin(_ on: Bool) -> Bool {
         let (s, m) = sender.send(.setSharing(.remoteLogin, enabled: on))
+        wasLocked = s == .locked
         if s == .done { state = reader.read(); state.remoteLogin = on; status = on ? "Remote Login is on." : "Remote Login is off." } else { status = Self.say(s, m) }
         return s == .done
     }
@@ -75,7 +81,8 @@ public struct SharingModel {
         switch s {
         case .done: return m
         case .notPermitted: return "Not permitted: you must be an administrator."
-        case .invalid: return "The request was not valid."
+        case .invalid, .denied: return "The request was not valid."
+        case .locked: return "The lock has shut. Click it to make changes."
         case .failed: return m.isEmpty ? "The change failed." : "The change failed: \(m)"
         }
     }
@@ -92,10 +99,17 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
     private var statusLabel: NSTextField?
     private(set) var strip: PaneLockStrip?
     private(set) var instructionLabels: [NSTextField] = []
+    private(set) lazy var padlock = PanePadlock(pane: self, service: padlockService, key: key)
+    private let padlockService: any PadlockService
+    private let key: SettingsKey
 
-    public init(sender: SettingsSending = HelperSender(), reader: SharingReading = SystemSharing(),
-                computerName: String = ProcessInfo.processInfo.hostName) {
-        model = SharingModel(computerName: computerName, sender: sender, reader: reader)
+    /// Without a `sender` the changes go to the helper, with the padlock's key.
+    public init(sender: SettingsSending? = nil, reader: SharingReading = SystemSharing(),
+                computerName: String = ProcessInfo.processInfo.hostName, padlock service: any PadlockService = HelperPadlock()) {
+        let key = SettingsKey()
+        self.key = key
+        padlockService = service
+        model = SharingModel(computerName: computerName, sender: sender ?? HelperSender(key: key), reader: reader)
         super.init()
     }
 
@@ -123,7 +137,7 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
         statusLabel = c.label("", [154, 208, 420, 14], size: 11)
         PanePieces.note(c, ["Changes need an administrator, and the lock to be open."], x: 26, y: 280, width: 543)
         let s = PaneLockStrip(frame: .zero)
-        s.onToggle = { [weak self] in self?.isUnlocked.toggle() }
+        s.onToggle = { [weak self, weak s] in if let s { self?.padlock.clicked(in: s) } }
         c.place(s, [39, 300, 420, 24])
         strip = s
         unlockedDidChange()
@@ -140,7 +154,11 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
     @IBAction public func nameEntered(_ sender: Any?) {
         guard isUnlocked else { statusLabel?.stringValue = Self.lockedText; return }
         guard let f = nameField else { return }
-        if !model.rename(f.stringValue) { statusLabel?.stringValue = model.status; return }
+        if !model.rename(f.stringValue) {
+            statusLabel?.stringValue = model.status
+            if model.wasLocked { padlock.wasRefused() }
+            return
+        }
         f.stringValue = model.computerName
         statusLabel?.stringValue = model.status
     }
@@ -155,6 +173,7 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
         if !model.setRemoteLogin(b.state == .on) { b.state = model.remoteLogin ? .on : .off }
         for (label, line) in zip(instructionLabels, model.instructions) { label.stringValue = line }
         statusLabel?.stringValue = model.status
+        if model.wasLocked { padlock.wasRefused() }
     }
 
     /// For tests: the status line.

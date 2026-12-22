@@ -2,8 +2,8 @@
 //
 // The padlock at the foot of a pane (`power-1`, `timedate-1`): a round lock
 // and "Click the lock to prevent further changes." (open) or "...to make
-// changes." (shut). A click asks the pane to toggle; authentication, when
-// there is any, is the shell's. The lock's picture is drawn here (Otorongo's
+// changes." (shut). A click goes to the pane's `PanePadlock`, which asks for
+// the password. The lock's picture is drawn here (Otorongo's
 // own, a silver disc and a padlock), not Apple's.
 
 @_spi(Otorongo) import AppKit

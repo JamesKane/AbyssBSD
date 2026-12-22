@@ -47,4 +47,9 @@ public enum StandardPanes {
         build("speech") { SpeechPane(store: store) }
         return r
     }
+
+    /// Clicks `pane`'s padlock, for a scene.
+    public static func clickPadlock(of pane: NSPreferencePane?) {
+        ((pane as? SharingPane)?.strip ?? (pane as? DateTimePane)?.strip)?.onToggle()
+    }
 }

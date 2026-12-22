@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// `settings-helper`'s requests (PHASE6 P6.0b), in OtoIPC so that a pane and the
-// helper share one wire. Anything system-wide that a
+// `settings-helper`'s plans (PHASE6 P6.0b), in OtoIPC so that a pane and the
+// helper share one wire (`SettingsRequest.swift` has what carries them). Anything system-wide that a
 // System Preferences pane changes goes to the helper as one *plan*: a closed
 // enumeration, never a command line. A plan is parsed from bytes with every
 // field checked, so that what reaches the executor can be applied as it is.
@@ -10,10 +10,6 @@
 // a `u16` big-endian length and that many UTF-8 bytes (at most 255).
 
 import Foundation
-@_spi(Otorongo) import OtoPlatform
-#if canImport(Glibc)
-import Glibc
-#endif
 
 public enum SharingService: UInt8, Sendable, Equatable, CaseIterable {
     case remoteLogin = 1
@@ -160,6 +156,10 @@ public enum HelperStatus: UInt8, Sendable, Equatable {
     case invalid = 2
     /// The plan was valid and permitted, and applying it failed.
     case failed = 3
+    /// The key is not one of an open padlock: ask for the password (again).
+    case locked = 4
+    /// The name and password do not open the padlock.
+    case denied = 5
 }
 
 /// Response (bytes): `status u8`, then a message as a `u16` length and UTF-8.
@@ -174,31 +174,5 @@ public enum HelperReply {
         let n = Int(bytes[1]) << 8 | Int(bytes[2])
         guard bytes.count == 3 + n, let m = String(validating: bytes[3...], as: UTF8.self) else { return nil }
         return (s, m)
-    }
-}
-
-/// What a pane uses to ask `settings-helper`: one connection per plan.
-public enum SettingsClient {
-    public static let defaultPath = "/var/run/otorongo/settings-helper.sock"
-
-    public static var path: String {
-        ProcessInfo.processInfo.environment["OTO_SETTINGS_SOCKET"] ?? defaultPath
-    }
-
-    /// Ask for `plan`. Throws when the helper cannot be reached or answers nonsense; otherwise its status and message.
-    public static func request(_ plan: SettingsPlan, path: String? = nil) throws -> (HelperStatus, String) {
-        let bytes = try PlanWire.encode(plan)
-        // `release()` and an explicit close: an OwnedFD is closed after its last use, which for `.raw` as the last argument is before the call.
-        let sock = try IPC.connect(path: path ?? Self.path).release()
-        defer { close(sock) }
-        // A service's first start may have keys to make, slowly on a small machine.
-        var seconds = 5
-        if case .setSharing = plan { seconds = 60 }
-        var tv = timeval(tv_sec: seconds, tv_usec: 0)
-        _ = unsafe setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        try UnixSocket.send(sock, bytes, endOfRecord: true)
-        let got = try UnixSocket.receive(sock, capacity: 1024, maxDescriptors: 0)
-        guard !got.truncated, let reply = HelperReply.parse(got.bytes) else { throw PlanError.badField("reply") }
-        return reply
     }
 }

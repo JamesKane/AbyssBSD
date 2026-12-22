@@ -227,14 +227,21 @@ public final class DateTimePane: NSPreferencePane, PaneTabSelecting {
     private(set) var serverPopUp: NSPopUpButton?
     private(set) var clockControls: [String: NSControl] = [:]
     private(set) var lockedControls: [NSControl] = []
-    private var strip: PaneLockStrip?
+    private(set) var strip: PaneLockStrip?
+    private(set) lazy var padlock = PanePadlock(pane: self, service: padlockService, key: key)
+    private let padlockService: any PadlockService
+    private let key: SettingsKey
     private var arrows: [ArrowButton] = []
 
-    public init(store: PreferenceStore = PreferenceStore(), sender: @escaping PlanSender = { try SettingsClient.request($0) },
+    /// Without a `sender` the changes go to the helper, with the padlock's key.
+    public init(store: PreferenceStore = PreferenceStore(), sender: PlanSender? = nil, padlock service: any PadlockService = HelperPadlock(),
                 now: @escaping () -> Date = Date.init, timeZone: String = TimeZone.current.identifier,
                 startsUnlocked: Bool = false) {
         self.store = store
-        self.sender = sender
+        let key = SettingsKey()
+        self.key = key
+        padlockService = service
+        self.sender = sender ?? { try SettingsClient.request($0, key: key.bytes) }
         self.now = now
         model = DateTimeModel(store, now: now(), zone: timeZone)
         super.init()
@@ -252,7 +259,7 @@ public final class DateTimePane: NSPreferencePane, PaneTabSelecting {
         buildNetworkPage(pages[2])
         buildClockPage(pages[3])
         let s = PaneLockStrip(frame: .zero)
-        s.onToggle = { [weak self] in self?.isUnlocked.toggle() }
+        s.onToggle = { [weak self, weak s] in if let s { self?.padlock.clicked(in: s) } }
         c.place(s, [39, 469, 420, 24])
         strip = s
         refresh()
@@ -496,14 +503,19 @@ public final class DateTimePane: NSPreferencePane, PaneTabSelecting {
     @IBAction public func openInternational(_ sender: Any?) { openPane("international") }
 
     private func send(_ plan: SettingsPlan) -> (HelperStatus, String) {
-        do { return try sender(plan) } catch { return (.failed, "The settings helper could not be reached.") }
+        do {
+            let answer = try sender(plan)
+            if answer.0 == .locked { padlock.wasRefused() }
+            return answer
+        } catch { return (.failed, "The settings helper could not be reached.") }
     }
 
     static func say(_ s: HelperStatus, _ m: String) -> String {
         switch s {
         case .done: return m
         case .notPermitted: return "Not permitted: you must be an administrator."
-        case .invalid: return "The request was not valid."
+        case .invalid, .denied: return "The request was not valid."
+        case .locked: return "The lock has shut. Click it to make changes."
         case .failed: return m.isEmpty ? "The change failed." : "The change failed: \(m)"
         }
     }

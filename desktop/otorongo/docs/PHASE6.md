@@ -129,6 +129,15 @@ automated) or **open**.
   `setSharing` is refused until the Sharing pane. `SettingsClient.request(_:)` is what a pane calls. 8 tests; run by
   hand against a private socket, a non-root `wheel` caller got `failed` (not permitted by the kernel), a bad tag
   and a path-escaping zone got `invalid`.
+- **The padlock asks for a password (2026-12-22, owner).** Until then it opened on a click, and the helper did what any process of
+  a `wheel` user asked: whatever an administrator ran could turn on Remote Login. A request is now `HelperRequest`
+  (`SettingsRequest.swift`, version 2): `unlock` with a name and password, checked through PAM's `otorongo` service
+  (docs/AUTH-HELPER.md), gives a random 32-byte key; `apply` carries it; `lock` gives it up. A key works only for the process that
+  opened the lock (user and process id from the kernel), while the account whose password it was is still in `wheel`, and
+  until the helper is started again. Root needs none. The bare plan of version 1 is refused. `PanePadlock` is the pane's side, a
+  sheet (composed: no capture of Jaguar's). **What it does not stop:** a program running as the same person that can read
+  System Preferences' memory or its keyboard; and, unlike Mac OS X, somebody outside `wheel` cannot use an administrator's
+  name, because the helper still turns such callers away unread.
 - **Panes.** `PrefPaneKit`: `NSPreferencePane` (`loadMainView`, `willSelect`, `didSelect`, `willUnselect`,
   `didUnselect`, `needsPadlock`), `PaneDescriptor` and `PaneRegistry.standard()`, Jaguar's list as `menu-1`
   shows it in four groups. **Classic is left out** (a non-goal); panes without a built version are

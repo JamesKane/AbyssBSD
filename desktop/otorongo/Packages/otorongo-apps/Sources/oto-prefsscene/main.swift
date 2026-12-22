@@ -31,6 +31,8 @@ import SystemPreferencesPanes
         }
         c.window?.setFrameOrigin(NSPoint(x: 14, y: 0))
         c.showPreferences()
+        // `id:lock` clicks the pane's padlock, which asks for the password.
+        if name.hasSuffix(":lock") { StandardPanes.clickPadlock(of: c.current) }
     }
 }
 

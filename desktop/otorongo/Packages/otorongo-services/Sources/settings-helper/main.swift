@@ -5,8 +5,10 @@
 // started by the system (rc.d on FreeBSD, a unit on Linux) and listens on
 // `OTO_SETTINGS_SOCKET` (default `/var/run/otorongo/settings-helper.sock`),
 // mode 0666, **asking the kernel who called** on every connection. Everything
-// else is `SettingsHelperCore`: only `wheel` and root are served, and only
-// closed `SettingsPlan`s are applied.
+// else is `SettingsHelperCore`: only `wheel` and root are served, only with a
+// key that an administrator's password gave (root needs none), and only closed
+// `SettingsPlan`s are applied. The password is checked by PAM's service
+// `otorongo`, through `auth-helper` when it runs (docs/AUTH-HELPER.md).
 //
 // One request, one reply, one connection at a time; a client that says nothing
 // is dropped at the timeout.
@@ -89,8 +91,29 @@ func isWheelMember(_ uid: UInt32) -> Bool {
     return false
 }
 
+/// Whether the password is the account's. A refusal takes a second at least, whoever checks it.
+func checkPassword(_ user: String, _ password: [UInt8]) -> PasswordAnswer {
+    let start = ContinuousClock.now
+    switch PAM.authenticate(service: PAM.defaultService(), user: user, password: String(decoding: password, as: UTF8.self)) {
+    case .accepted:
+        say("the padlock was opened with \(user)'s password")
+        return .accepted
+    case .rejected:
+        let left = Duration.seconds(1) - start.duration(to: .now)
+        if left > .zero { usleep(UInt32(left / .microseconds(1))) }
+        say("a password for \(user) was refused")
+        return .refused
+    case .unavailable(let why):
+        say("no password check: \(why)")
+        return .unavailable("the password could not be checked")
+    }
+}
+
 signal(SIGPIPE, SIG_IGN)
-let helper = SettingsHelper(policy: CallerPolicy(isWheelMember: isWheelMember), executor: SystemExecutor())
+let helper = SettingsHelper(
+    policy: CallerPolicy(isWheelMember: isWheelMember),
+    passwords: PasswordPolicy(userID: { name in unsafe getpwnam(name).map { unsafe UInt32($0.pointee.pw_uid) } }, check: checkPassword),
+    executor: SystemExecutor())
 let path = ProcessInfo.processInfo.environment["OTO_SETTINGS_SOCKET"] ?? "/var/run/otorongo/settings-helper.sock"
 let server: IPC.Server
 do { server = try IPC.Server(path: path, mode: 0o666) } catch {
@@ -105,11 +128,11 @@ while true {
     // What the kernel says about the other end, never what it sends.
     guard let creds = try? UnixSocket.peerCredentials(client.raw) else { continue }
     do {
-        let got = try UnixSocket.receive(client.raw, capacity: 1024, maxDescriptors: 0)
+        let got = try UnixSocket.receive(client.raw, capacity: RequestWire.maxRequest, maxDescriptors: 0)
         for fd in got.descriptors { close(fd) }
         let reply = got.truncated
             ? HelperReply.encode(.invalid, "request too large")
-            : helper.handle(request: got.bytes, callerUID: creds.uid)
+            : helper.handle(request: got.bytes, callerUID: creds.uid, callerPID: creds.pid)
         try UnixSocket.send(client.raw, reply, endOfRecord: true)
     } catch {
         say("a request: \(error)")
