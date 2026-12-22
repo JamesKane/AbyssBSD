@@ -717,8 +717,16 @@ impl Render {
         let i = engine.index();
         {
             let mut w = self.watch.lock();
-            // Idle, or progressing: start the clock again from now.
-            if finished == last || w[i].is_none_or(|(f, _)| f != finished) {
+            // Idle: no clock. One left running would count the idle time
+            // against the next job, whose first waiter would then reset a
+            // ring that had just started on it.
+            if finished == last {
+                w[i] = None;
+                return false;
+            }
+            // Progressing, or the first look at this job: the clock starts
+            // from now.
+            if w[i].is_none_or(|(f, _)| f != finished) {
                 w[i] = Some((finished, now));
                 return false;
             }
