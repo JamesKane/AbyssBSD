@@ -242,7 +242,7 @@ impl Socket {
             return Err(Errno::ENXIO);
         }
         if !is_unspecified(&sa.addr) {
-            let Some((_, f)) = in6::ifa_with(&n, &sa.addr, zone) else {
+            let Some((_, f)) = in6::ifa_with(&*n, &sa.addr, zone) else {
                 return Err(Errno::EADDRNOTAVAIL);
             };
             if f & (in6_iff::NOTREADY | in6_iff::DETACHED | in6_iff::DEPRECATED) != 0 {
@@ -274,7 +274,7 @@ impl Socket {
                 return Err(Errno::EADDRNOTAVAIL);
             }
             let req = self.srcreq(&sa, None);
-            let (src, ifp) = in6::selectsrc(&n, st, &req)?;
+            let (src, ifp) = in6::selectsrc(&*n, st, &req)?;
             (
                 src,
                 if sa.scope == 0 && is_zoned(&sa.addr) {
@@ -442,18 +442,19 @@ impl Socket {
         // The table's lock before the interfaces', never under it.
         let pflags = self.pcb_flags();
         let laddr = RIPCB.lock().get(self.id).map_or([0; 16], |x| x.laddr);
-        let mut n = self.vnet.net.lock();
+        let section = net::view::enter();
+        let n = self.vnet.net.view(&section);
         if dst.scope != 0 && n.by_index(u16::try_from(dst.scope).unwrap_or(0)).is_none() {
             return Err(Errno::ENXIO);
         }
         let req = self.srcreq(&dst, Some(ctl));
-        let (src, ifp) = in6::selectsrc(&n, st, &req)?;
+        let (src, ifp) = in6::selectsrc(n, st, &req)?;
         let src = crate::pcb::jail_source(&cred.jail, crate::jailnet::Af::Inet6, src)?;
         if dst.scope == 0 && is_zoned(&dst.addr) {
             dst.scope = u32::from(ifp);
         }
         let hops = self.inner.lock().ip.hops;
-        let hlim = in6::selecthlim(&n, hops, ifp, None);
+        let hlim = in6::selecthlim(n, hops, ifp, None);
         let mut m = Packet::for_output(data.len()).map_err(|_| Errno::ENOBUFS)?;
         m.data.extend_from_slice(data).map_err(|_| Errno::ENOBUFS)?;
         let plen = u16::try_from(data.len()).map_err(|_| Errno::EMSGSIZE)?;
@@ -474,17 +475,16 @@ impl Socket {
         if n.hash_outbound {
             o.flowid = crate::udp::flow_hash6(&laddr, &dst.addr, 0, 0, p);
         }
-        let r = ip6::output_if(&mut n, st, m, &o);
+        let r = ip6::output_if(&self.vnet, st, m, &o);
         if p == proto::ICMPV6 {
             let (t, c) = (data[0], data[1]);
             if let Ok(outif) = r {
-                icmp6::ifoutstat(&n, outif, t, c);
+                icmp6::ifoutstat(n, outif, t, c);
             }
             st.icmp6stat.inc(icp6s::OUTHIST + usize::from(t));
         } else {
             st.rip6stat.inc(rip6s::OPACKETS);
         }
-        drop(n);
         r.map(|_| data.len())
     }
 
@@ -559,7 +559,7 @@ pub fn check_pktinfo(vnet: &Vnet, val: &[u8]) -> Result<(In6, u32), Errno> {
     }
     if !is_unspecified(&a) {
         let zone = u16::try_from(idx).unwrap_or(0);
-        match in6::ifa_with(&n, &a, zone) {
+        match in6::ifa_with(&*n, &a, zone) {
             Some((_, f)) if f & (in6_iff::ANYCAST | in6_iff::NOTREADY) == 0 => {}
             _ => return Err(Errno::EADDRNOTAVAIL),
         }

@@ -156,6 +156,9 @@ pub struct In6Hooks {
     /// (true) or went, whose solicited-node group the interface joins or
     /// leaves.
     pub proxy: fn(&mut ifnet::Net, u16, &addr::In6, bool),
+    /// Sends a message that was made under the lock (`ifnet::Net::later6`),
+    /// after it was let go: the one hook called without it.
+    pub send: fn(&alloc::sync::Arc<vnet::Vnet>, ifnet::Later6),
 }
 
 static IN6: sync::Once<In6Hooks> = sync::Once::new();

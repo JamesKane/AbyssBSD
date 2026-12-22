@@ -31,7 +31,7 @@ use net::Family;
 use net::Vnet;
 use net::addr::{In6, is_multicast6, is_unspecified};
 use net::arp::Resolved;
-use net::ifnet::{Gateway, Net, Route, icmp6_ifs, ifa6_update, in6_iff};
+use net::ifnet::{Gateway, Later6Kind, Net, Route, icmp6_ifs, ifa6_update, in6_iff};
 use net::lltable::{Lle, lle, state as lls};
 
 use crate::icmp6::{self, ty};
@@ -835,14 +835,17 @@ pub(crate) fn icmp6_packet(src: &In6, dst: &In6, hlim: u8, body: &[u8]) -> Optio
 
 /// The options `ip6_output` gets for ND's multicasts out of `ifindex`
 /// (hop limit 255, no loopback).
-fn nd_opts(ifindex: u16, dst: &In6) -> Opts6 {
+pub(crate) fn nd_opts(ifindex: u16, ip6: &Ip6, dad: bool) -> Opts6 {
+    let zone = |a: &In6| if is_zoned(a) { ifindex } else { 0 };
     Opts6 {
-        mcast: is_multicast6(dst).then_some(Mopts6 {
+        flags: if dad { out::UNSPECSRC } else { 0 },
+        mcast: is_multicast6(&ip6.dst).then_some(Mopts6 {
             ifindex,
             hlim: 255,
             loop_: false,
         }),
-        zone: if is_zoned(dst) { ifindex } else { 0 },
+        zone: zone(&ip6.dst),
+        src_zone: zone(&ip6.src),
         minmtu: ip6::minmtu::MCASTONLY,
         ..Opts6::default()
     }
@@ -912,12 +915,8 @@ pub(crate) fn ns_output(
     let Some(m) = icmp6_packet(&src, &dst, 255, &body) else {
         return;
     };
-    let mut o = nd_opts(ifindex, &dst);
-    if nonce.is_some() {
-        o.flags |= out::UNSPECSRC;
-    }
-    o.src_zone = if is_zoned(&src) { ifindex } else { 0 };
-    let _ = ip6::output_in(n, st, m, &o);
+    let dad = nonce.is_some();
+    ip6::later(n, ifindex, Later6Kind::Nd { dad }, m);
     if let Some(i) = n.by_index(ifindex) {
         i.stats.icmp6_inc(icmp6_ifs::OUT_MSG);
         i.stats.icmp6_inc(icmp6_ifs::OUT_NEIGHBORSOLICIT);
@@ -963,9 +962,7 @@ pub(crate) fn na_output(
     let Some(m) = icmp6_packet(&src, &dst, 255, &body) else {
         return;
     };
-    let mut o = nd_opts(ifindex, &dst);
-    o.src_zone = if is_zoned(&src) { ifindex } else { 0 };
-    let _ = ip6::output_in(n, st, m, &o);
+    ip6::later(n, ifindex, Later6Kind::Nd { dad: false }, m);
     if let Some(i) = n.by_index(ifindex) {
         i.stats.icmp6_inc(icmp6_ifs::OUT_MSG);
         i.stats.icmp6_inc(icmp6_ifs::OUT_NEIGHBORADVERT);
@@ -1802,7 +1799,7 @@ pub(crate) fn redirect_output(
     let Ok(sip6) = m0.header::<Ip6>(0) else {
         return;
     };
-    let mut n = vnet.net.lock();
+    let n = vnet.net.lock();
     let zone = if is_zoned(&sip6.src) { ifindex } else { 0 };
     let ok = {
         let nd = st.nd6.lock();
@@ -1865,8 +1862,9 @@ pub(crate) fn redirect_output(
         minmtu: ip6::minmtu::MCASTONLY,
         ..Opts6::default()
     };
-    if let Ok(outif) = ip6::output_if(&mut n, st, m, &o)
-        && let Some(i) = n.by_index(outif)
+    drop(n);
+    if let Ok(outif) = ip6::output_if(vnet, st, m, &o)
+        && let Some(i) = vnet.net.view(&net::view::enter()).by_index(outif)
     {
         i.stats.icmp6_inc(icmp6_ifs::OUT_MSG);
         i.stats.icmp6_inc(icmp6_ifs::OUT_REDIRECT);

@@ -12,13 +12,14 @@
 //! `mld_is_addr_reported`, `mld_set_version`), sys/netinet6/in6_mcast.c
 //! (`in6_joingroup_locked`, `in6_leavegroup_locked`).
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use abi::net::iff;
 use mbuf::Packet;
 use net::Vnet;
 use net::addr::{In6, is_unspecified};
-use net::ifnet::{Net, icmp6_ifs, in6_iff};
+use net::ifnet::{Later6Kind, Net, icmp6_ifs, in6_iff};
 
 use crate::icmp6::ty;
 use crate::in6::{self, mc_scope, scope};
@@ -307,7 +308,7 @@ pub(crate) fn leave(n: &mut Net, st: &State, ifindex: u16, group: &In6) {
             }
         };
     if let Some(g) = v1_done {
-        send_v1(n, st, ifindex, ty::MLD_LISTENER_DONE, &g);
+        send_v1(n, ifindex, ty::MLD_LISTENER_DONE, &g);
     }
     if gone {
         let _ = n.del_multi(ifindex, ether_group(group));
@@ -453,10 +454,10 @@ pub(crate) fn fasttimo(n: &mut Net, st: &State, now: u64) {
         }
     }
     for (ifindex, g) in v1 {
-        send_v1(n, st, ifindex, ty::MLD_LISTENER_REPORT, &g);
+        send_v1(n, ifindex, ty::MLD_LISTENER_REPORT, &g);
     }
     for (ifindex, recs) in sends {
-        send_v2(n, st, ifindex, &recs);
+        send_v2(n, ifindex, &recs);
     }
     for (ifindex, g) in gone {
         let _ = n.del_multi(ifindex, ether_group(&g));
@@ -493,7 +494,7 @@ fn report_src(n: &Net, ifindex: u16) -> In6 {
 
 /// An MLDv2 report of `recs` (record type, group) out of `ifindex`, to
 /// all MLDv2 routers.
-fn send_v2(n: &mut Net, st: &State, ifindex: u16, recs: &[(u8, In6)]) {
+fn send_v2(n: &mut Net, ifindex: u16, recs: &[(u8, In6)]) {
     let src = report_src(n, ifindex);
     let mut body = alloc::vec![ty::MLDV2_LISTENER_REPORT, 0, 0, 0, 0, 0];
     body.extend_from_slice(&u16::try_from(recs.len()).unwrap_or(0).to_be_bytes());
@@ -501,11 +502,11 @@ fn send_v2(n: &mut Net, st: &State, ifindex: u16, recs: &[(u8, In6)]) {
         body.extend_from_slice(&[*t, 0, 0, 0]);
         body.extend_from_slice(g);
     }
-    dispatch(n, st, ifindex, &src, &in6::ALLV2ROUTERS, &body);
+    dispatch(n, ifindex, &src, &in6::ALLV2ROUTERS, &body);
 }
 
 /// An MLDv1 report or done for `group` out of `ifindex` (`mld_v1_transmit_report`).
-fn send_v1(n: &mut Net, st: &State, ifindex: u16, t: u8, group: &In6) {
+fn send_v1(n: &mut Net, ifindex: u16, t: u8, group: &In6) {
     let src = report_src(n, ifindex);
     let dst = if t == ty::MLD_LISTENER_DONE {
         in6::ALLROUTERS
@@ -514,18 +515,26 @@ fn send_v1(n: &mut Net, st: &State, ifindex: u16, t: u8, group: &In6) {
     };
     let mut body = alloc::vec![t, 0, 0, 0, 0, 0, 0, 0];
     body.extend_from_slice(group);
-    dispatch(n, st, ifindex, &src, &dst, &body);
+    dispatch(n, ifindex, &src, &dst, &body);
 }
 
 /// `mld_dispatch_packet`.
-fn dispatch(n: &mut Net, st: &State, ifindex: u16, src: &In6, dst: &In6, body: &[u8]) {
+fn dispatch(n: &mut Net, ifindex: u16, src: &In6, dst: &In6, body: &[u8]) {
     let Some(m) = crate::nd6::icmp6_packet(src, dst, 1, body) else {
         return;
     };
-    let t = body[0];
-    if let Ok(outif) = ip6::output_if(n, st, m, &mld_opts(ifindex)) {
+    ip6::later(n, ifindex, Later6Kind::Mld, m);
+}
+
+/// The sending half of `mld_dispatch_packet`, with the interfaces' lock let
+/// go: message `m` out of `ifindex`, and counted.
+pub(crate) fn send(vnet: &Arc<Vnet>, st: &State, ifindex: u16, m: Packet) {
+    let mut t = [0u8; 1];
+    m.data.copy_out(ip6::HDR_LEN, &mut t);
+    let [t] = t;
+    if let Ok(outif) = ip6::output_if(vnet, st, m, &mld_opts(ifindex)) {
         ip6::count_out(st, t);
-        if let Some(i) = n.by_index(outif) {
+        if let Some(i) = vnet.net.view(&net::view::enter()).by_index(outif) {
             i.stats.icmp6_inc(icmp6_ifs::OUT_MSG);
             match t {
                 ty::MLD_LISTENER_REPORT | ty::MLDV2_LISTENER_REPORT => {

@@ -16,7 +16,8 @@ use abi::errno::Errno;
 use mbuf::{Packet, flags};
 use net::Vnet;
 use net::addr::{In6, is_multicast6, is_unspecified};
-use net::ifnet::{Net, icmp6_ifs, in6_ifs};
+use net::ifnet::{icmp6_ifs, in6_ifs};
+use net::view::View;
 
 use crate::in6::{self, is_zoned};
 use crate::ip6::{self, HDR_LEN, Ip6, Opts6, PLD_MAXLEN, proto};
@@ -185,7 +186,7 @@ fn errcount(st: &State, t: u8, c: u8) {
 
 /// `icmp6_ifoutstat_inc`: a message of type `t` sent out of interface
 /// `ifindex`.
-pub(crate) fn ifoutstat(n: &Net, ifindex: u16, t: u8, c: u8) {
+pub(crate) fn ifoutstat(n: &View, ifindex: u16, t: u8, c: u8) {
     let Some(i) = n.by_index(ifindex) else {
         return;
     };
@@ -310,16 +311,17 @@ pub(crate) fn reflect(vnet: &Arc<Vnet>, st: &State, mut m: Packet, off: usize) {
     let mut t = [0u8; 2];
     m.data.copy_out(HDR_LEN, &mut t);
     let rcvif = m.hdr.rcvif;
-    let mut n = vnet.net.lock();
+    let section = net::view::enter();
+    let n = vnet.net.view(&section);
     let mut src = None;
     let mut hlim = crate::udp::hops(-1);
     if !is_multicast6(&ip6.dst)
-        && let Some((_, f)) = in6::ifa_with(&n, &ip6.dst, rcvif)
+        && let Some((_, f)) = in6::ifa_with(n, &ip6.dst, rcvif)
         && f & (net::ifnet::in6_iff::ANYCAST | net::ifnet::in6_iff::NOTREADY) == 0
     {
         src = Some(ip6.dst);
         if let Some(i) = n.by_index(rcvif) {
-            hlim = i.nd.chlim;
+            hlim = i.chlim;
         }
     }
     let zone = if is_zoned(&ip6.src) { rcvif } else { 0 };
@@ -333,9 +335,9 @@ pub(crate) fn reflect(vnet: &Arc<Vnet>, st: &State, mut m: Packet, off: usize) {
                 prefer_tempaddr: -1,
                 ..in6::SrcReq::default()
             };
-            match in6::selectsrc(&n, st, &req) {
+            match in6::selectsrc(n, st, &req) {
                 Ok((s, ifp)) => {
-                    hlim = in6::selecthlim(&n, -1, ifp, None);
+                    hlim = in6::selecthlim(n, -1, ifp, None);
                     s
                 }
                 Err(_) => return,
@@ -365,8 +367,8 @@ pub(crate) fn reflect(vnet: &Arc<Vnet>, st: &State, mut m: Packet, off: usize) {
         minmtu: ip6::minmtu::MCASTONLY,
         ..Opts6::default()
     };
-    if let Ok(outif) = ip6::output_if(&mut n, st, m, &o) {
-        ifoutstat(&n, outif, t[0], t[1]);
+    if let Ok(outif) = ip6::output_if(vnet, st, m, &o) {
+        ifoutstat(n, outif, t[0], t[1]);
     }
 }
 

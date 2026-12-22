@@ -328,6 +328,7 @@ pub fn init() {
         if_up: nd6::if_up,
         if_detach: nd6::if_detach,
         proxy: nd6::proxy,
+        send: ip6::send_later,
     });
 }
 

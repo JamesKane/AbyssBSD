@@ -115,7 +115,7 @@ Each ends green on both architectures, committed, with host tests and one boot c
 
 | Stage | Contents | Exit |
 |---|---|---|
-| **F0** | IPv6 output without the interfaces' lock (§4.1) | The IPv6 cases pass as before |
+| **F0** | IPv6 output without the interfaces' lock (§4.1). **Done 2026-12-22** | The IPv6 cases pass as before: 8 packet comparisons and 80 of 80 `netinet6` cases as on FreeBSD |
 | **F1** | `pfil` hooks, the netlink registry, `pf.ko` that loads, unloads and answers `pfctl -s info`, `-e`, `-d`, limits and timeouts | `service pf onestart` with an empty rule file; a hook that blocks everything stops every path, short cuts included |
 | **F2** | Rules, anchors, tables, states for TCP, UDP, ICMP and others, `return`, `set skip`, counters | `pass_block`, `anchor`, `table`, `match`, `icmp`, `icmp6`, `set_skip`, `killstate`, `counters` |
 | **F3** | Translation, for IPv4 and IPv6, with ICMP errors translated, port allocation and pools | `nat`, `rdr`, `nat64`; a VM behind AbyssBSD reaches the network |

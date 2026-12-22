@@ -46,6 +46,12 @@ pub struct IfView {
     /// `if_hwassist`.
     pub hwassist: u32,
     pub lladdr: Option<[u8; 6]>,
+    /// `ND6_IFF_*`.
+    pub nd6_flags: u32,
+    /// Neighbor discovery's `CurHopLimit` (`chlim`).
+    pub chlim: u8,
+    /// `IN6_LINKMTU`.
+    pub linkmtu6: u32,
     pub bpf: Option<Arc<crate::bpf::Tap>>,
     pub stats: Arc<Stats>,
     pub addrs: Vec<Ifaddr>,
@@ -90,6 +96,9 @@ impl View {
                     capenable: i.capenable,
                     hwassist: i.hwassist,
                     lladdr: i.lladdr,
+                    nd6_flags: i.nd6_flags,
+                    chlim: i.nd.chlim,
+                    linkmtu6: i.linkmtu6(),
                     bpf: i.bpf.clone(),
                     stats: Arc::clone(&i.stats),
                     addrs: i.addrs.clone(),

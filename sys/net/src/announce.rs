@@ -254,6 +254,7 @@ impl Drop for NetGuard<'_> {
     fn drop(&mut self) {
         let mut tx = Few::new();
         let mut isr = Few::new();
+        let mut later6 = Few::new();
         let (events, vnet) = match self.g.as_mut() {
             Some(g) => {
                 // Drained, not taken: the queues keep their room.
@@ -292,7 +293,10 @@ impl Drop for NetGuard<'_> {
                 for e in g.isrq.drain(..) {
                     isr.push(e);
                 }
-                let vnet = if tx.is_empty() && isr.is_empty() {
+                for l in g.later6.drain(..) {
+                    later6.push(l);
+                }
+                let vnet = if tx.is_empty() && isr.is_empty() && later6.is_empty() {
                     None
                 } else {
                     g.owner.upgrade()
@@ -314,6 +318,11 @@ impl Drop for NetGuard<'_> {
                     None => {
                         let _ = crate::ether::output_frame(&v, index, &link, flags, family, m);
                     }
+                }
+            }
+            if let Some(h) = crate::in6_hooks() {
+                for l in later6.into_iter() {
+                    (h.send)(&v, l);
                 }
             }
         }

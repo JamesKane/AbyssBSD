@@ -1049,21 +1049,24 @@ impl Socket {
         };
         // The table's lock before the interfaces', never under it.
         let pflags = self.pcb_flags();
-        let mut n = self.vnet.net.lock();
+        // The address and the hop limit by the published tables, no lock
+        // (`udp_send` runs in a `NET_EPOCH` section).
+        let section = net::view::enter();
+        let n = self.vnet.net.view(&section);
         if dst.scope != 0 && n.by_index(u16::try_from(dst.scope).unwrap_or(0)).is_none() {
             return Err(Errno::ENXIO);
         }
         let (saddr, ifp) = if connected && !is_unspecified(&src.addr) {
             (src.addr, u16::try_from(src.scope).unwrap_or(0))
         } else {
-            crate::in6::selectsrc(&n, st, &req)?
+            crate::in6::selectsrc(n, st, &req)?
         };
         if dst.scope == 0 && crate::in6::is_zoned(&dst.addr) {
             dst.scope = u32::from(ifp);
         }
         let hops = self.inner.lock().ip.hops;
         let faddr = connected.then_some((&dst.addr, u16::try_from(dst.scope).unwrap_or(0)));
-        let hlim = crate::in6::selecthlim(&n, hops, 0, faddr);
+        let hlim = crate::in6::selecthlim(n, hops, 0, faddr);
         let mut m = data.into_packet(HDR + crate::ip6::HDR_LEN)?;
         let mut uh = [0u8; HDR];
         uh[0..2].copy_from_slice(&src.port.to_be_bytes());
@@ -1090,7 +1093,7 @@ impl Socket {
             o.flowid = flow_hash6(&saddr, &dst.addr, src.port, dst.port, ip::proto::UDP);
         }
         st.udpstat.inc(udps::OPACKETS);
-        crate::ip6::output_in(&mut n, st, m, &o)
+        crate::ip6::output(&self.vnet, m, &o)
     }
 
     /// Whether it joined IPv6 `group` on interface `ifindex`.
@@ -1195,7 +1198,7 @@ pub(crate) fn input6(vnet: &Arc<Vnet>, mut m: Packet, off: usize) {
         }
         if crate::state::on(&st.conf.udp_blackhole)
             && (crate::state::on(&st.conf.udp_blackhole_local)
-                || !crate::in6::is_local(&vnet.net.lock(), &ip6.src))
+                || !crate::in6::is_local(&*vnet.net.lock(), &ip6.src))
         {
             return;
         }

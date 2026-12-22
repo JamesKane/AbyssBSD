@@ -24,10 +24,11 @@ use abi::errno::Errno;
 use abi::net::{IFT_LOOP, ifcap, iff, rtf};
 use mbuf::{Packet, csum, flags};
 use net::addr::{In6, is_multicast6, is_unspecified, is_v4mapped};
-use net::ifnet::{Gateway, Net, in6_iff};
+use net::ifnet::{Gateway, Later6, Later6Kind, Net, in6_iff};
+use net::view::{IfView, View};
 use net::{Family, Vnet};
 
-use crate::in6::{self, is_loopback, is_zoned, mc_scope, scope};
+use crate::in6::{self, Tables, is_loopback, is_zoned, mc_scope, scope};
 use crate::state::{self, State, icp6s, ip6s, on, val};
 use crate::{cksum, icmp6};
 
@@ -650,7 +651,7 @@ const MLD_HBH: [u8; 8] = [0, 0, opt::PADN, 0, opt::ROUTER_ALERT, 2, 0, 0];
 
 /// What the interface does of the checksum work (`if_hwassist`): a
 /// loopback interface with IPv6 transmit checksums does all of it.
-fn hwassist6(i: &net::ifnet::Ifnet) -> u32 {
+fn hwassist6(i: &IfView) -> u32 {
     if i.ty == IFT_LOOP && i.capenable & ifcap::TXCSUM_IPV6 != 0 {
         csum::IP6_UDP | csum::IP6_TCP
     } else {
@@ -683,20 +684,44 @@ pub(crate) fn delayed_cksum(m: &mut Packet, off: usize) {
 /// `EMSGSIZE` over the MTU when it may not be fragmented; `ENETDOWN`,
 /// `ENOBUFS`, and neighbor discovery's errors from the interface.
 pub fn output(vnet: &Arc<Vnet>, m: Packet, o: &Opts6) -> Result<(), Errno> {
+    output_if(vnet, state::of(vnet), m, o).map(|_| ())
+}
+
+/// The [`net::In6Hooks`] sender: a message neighbor discovery or MLD made
+/// under the interfaces' lock ([`later`]), now that it is let go.
+pub(crate) fn send_later(vnet: &Arc<Vnet>, l: Later6) {
     let st = state::of(vnet);
-    let mut n = vnet.net.lock();
-    output_in(n.data_path(), st, m, o)
+    let Later6 {
+        mut m,
+        ifindex,
+        kind,
+    } = l;
+    match kind {
+        Later6Kind::Nd { dad } => {
+            let Ok(ip6) = m.header::<Ip6>(0) else {
+                return;
+            };
+            let _ = output(vnet, m, &crate::nd6::nd_opts(ifindex, &ip6, dad));
+        }
+        Later6Kind::Mld => crate::mld6::send(vnet, st, ifindex, m),
+    }
 }
 
-/// [`output`] under the interfaces' lock (neighbor discovery and MLD
-/// send this way).
-pub(crate) fn output_in(n: &mut Net, st: &State, m: Packet, o: &Opts6) -> Result<(), Errno> {
-    output_if(n, st, m, o).map(|_| ())
+/// Leaves `m` for [`send_later`]: IPv6's output takes the interfaces' lock,
+/// which who calls this holds.
+pub(crate) fn later(n: &mut Net, ifindex: u16, kind: Later6Kind, m: Packet) {
+    n.later6.push(Later6 { m, ifindex, kind });
 }
 
-/// [`output_in`], telling which interface the packet left by (`*ifpp`),
-/// 0 for none.
-pub(crate) fn output_if(n: &mut Net, st: &State, mut m: Packet, o: &Opts6) -> Result<u16, Errno> {
+/// [`output`], telling which interface the packet left by (`*ifpp`),
+/// 0 for none. The interfaces' lock is not held, and is taken only to
+/// resolve the neighbor.
+pub(crate) fn output_if(
+    vnet: &Arc<Vnet>,
+    st: &State,
+    mut m: Packet,
+    o: &Opts6,
+) -> Result<u16, Errno> {
     let mut ip6 = m.header::<Ip6>(0).map_err(|_| Errno::EINVAL)?;
     if is_unspecified(&ip6.src) && o.flags & out::UNSPECSRC == 0 {
         st.ip6stat.inc(ip6s::BADSCOPE);
@@ -738,6 +763,10 @@ pub(crate) fn output_if(n: &mut Net, st: &State, mut m: Packet, o: &Opts6) -> Re
     } else if is_multicast6(&ip6.dst) {
         ip6.hlim = o.mcast.map_or_else(|| default_mcast_hlim(st), |mo| mo.hlim);
     }
+    // The route and the interface under the network epoch, no lock
+    // (`ip6_output` runs in a `NET_EPOCH` section).
+    let section = net::view::enter();
+    let n = vnet.net.view(&section);
     // The interface, the one whose address or link it is, and the next
     // hop.
     let Some((ifindex, origif, nexthop, rmtu)) = select_route(n, st, &ip6, o)? else {
@@ -746,7 +775,7 @@ pub(crate) fn output_if(n: &mut Net, st: &State, mut m: Packet, o: &Opts6) -> Re
     let Some(ifp) = n.by_index(ifindex) else {
         return Err(Errno::EHOSTUNREACH);
     };
-    let (ifflags, assist, linkmtu) = (ifp.flags, hwassist6(ifp), ifp.linkmtu6());
+    let (ifflags, assist, linkmtu) = (ifp.flags, hwassist6(ifp), ifp.linkmtu6);
     let origifp_loop = n
         .by_index(origif)
         .is_some_and(|i| i.flags & iff::LOOPBACK != 0);
@@ -764,7 +793,7 @@ pub(crate) fn output_if(n: &mut Net, st: &State, mut m: Packet, o: &Opts6) -> Re
     let dst_zone = if is_zoned(&ip6.dst) { o.zone } else { 0 };
     let src_ok = !is_zoned(&ip6.src) || src_zone == origif;
     let dst_ok = !is_zoned(&ip6.dst) || dst_zone == origif;
-    let loop_ok = |n: &Net| {
+    let loop_ok = |n: &View| {
         origifp_loop
             && dst_zone != 0
             && (src_zone == 0 || src_zone == dst_zone)
@@ -793,7 +822,7 @@ pub(crate) fn output_if(n: &mut Net, st: &State, mut m: Packet, o: &Opts6) -> Re
             }
             c.hdr.rcvif = ifindex;
             c.hdr.flags |= flags::LOOP;
-            n.isrq.push((net::netisr::Proto::Ipv6, c));
+            let _ = vnet.netisr.queue(net::netisr::Proto::Ipv6, c);
         }
         if ip6.hlim == 0
             || ifflags & iff::LOOPBACK != 0
@@ -843,7 +872,7 @@ pub(crate) fn output_if(n: &mut Net, st: &State, mut m: Packet, o: &Opts6) -> Re
         ifindex
     };
     if dontfrag || tlen <= mtu as usize {
-        return send(n, ifindex, link_for, &nexthop, m).map(|()| ifindex);
+        return send(vnet, ifp, link_for, &nexthop, m).map(|()| ifindex);
     }
     if mtu < MMTU {
         return Err(Errno::EMSGSIZE);
@@ -861,7 +890,7 @@ pub(crate) fn output_if(n: &mut Net, st: &State, mut m: Packet, o: &Opts6) -> Re
     let mut r = Ok(());
     for f in frags {
         if r.is_ok() {
-            r = send(n, ifindex, link_for, &nexthop, f);
+            r = send(vnet, ifp, link_for, &nexthop, f);
         }
     }
     if r.is_ok() {
@@ -877,22 +906,45 @@ fn default_mcast_hlim(st: &State) -> u8 {
 
 /// `ip6_output_send` and `nd6_output_ifp`: to the interface's output,
 /// a loopback interface's packet received as on `link_for`.
+///
+/// A loopback interface takes it at once and says whether it could; an
+/// Ethernet one resolves the next hop under the lock, and the frame goes
+/// with the lock let go. As for IPv4, a frame the device refuses then is
+/// a lost one, not an error.
 fn send(
-    n: &mut Net,
-    ifindex: u16,
+    vnet: &Arc<Vnet>,
+    i: &IfView,
     link_for: u16,
     nexthop: &In6,
     mut m: Packet,
 ) -> Result<(), Errno> {
-    if n.by_index(ifindex).is_some_and(|i| i.ty == IFT_LOOP) {
+    if i.ty == IFT_LOOP {
         m.hdr.rcvif = link_for;
+        if let Some(link) = &i.link.0 {
+            return net::ether::output_frame(vnet, i.index, link, i.flags, Some(Family::Inet6), m);
+        }
     }
     let is_gw = *nexthop != {
         let mut d = [0u8; 16];
         m.data.copy_out(24, &mut d);
         d
     };
-    net::output::output(n, ifindex, Family::Inet6, nexthop, is_gw, m, net::uptime())
+    let direct = {
+        let mut guard = vnet.net.lock();
+        net::output::output_direct(
+            guard.data_path(),
+            i.index,
+            Family::Inet6,
+            nexthop,
+            is_gw,
+            m,
+            net::uptime(),
+        )?
+    };
+    if let Some(d) = direct {
+        let _ = net::ether::output_frame(vnet, i.index, &d.link, d.flags, None, d.m);
+    }
+    Ok(())
 }
 
 /// `in6_selectroute` for `ip6_output`: the interface, the interface whose
@@ -900,7 +952,7 @@ fn send(
 /// (0 for none); `None` for a blackhole.
 type Path6 = Option<(u16, u16, In6, u32)>;
 
-fn select_route(n: &Net, st: &State, ip6: &Ip6, o: &Opts6) -> Result<Path6, Errno> {
+fn select_route(n: &View, st: &State, ip6: &Ip6, o: &Opts6) -> Result<Path6, Errno> {
     let dst = ip6.dst;
     let mc = is_multicast6(&dst);
     // `IPV6_PKTINFO`'s interface: multicast needs no route; unicast must
@@ -927,7 +979,7 @@ fn select_route(n: &Net, st: &State, ip6: &Ip6, o: &Opts6) -> Result<Path6, Errn
     // `IPV6_NEXTHOP`: an on-link next hop.
     let hop = o.nexthop.as_ref().map(crate::raw6::nexthop_zone);
     let (target, zone) = hop.unwrap_or((dst, o.zone));
-    let Some(r) = n.route6(o.fib, &target, zone) else {
+    let Some(r) = n.lookup6(o.fib, &target, zone) else {
         st.ip6stat.inc(ip6s::NOROUTE);
         return Err(Errno::EHOSTUNREACH);
     };
@@ -1038,9 +1090,10 @@ pub(crate) fn forward(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool) 
     ip6.hlim -= 1;
     let rcvif = m.hdr.rcvif;
     let dst_zone = if is_zoned(&ip6.dst) { rcvif } else { 0 };
+    let section = net::view::enter();
+    let n = vnet.net.view(&section);
     let decided = {
-        let n = vnet.net.lock();
-        match n.route6(m.hdr.fib, &ip6.dst, dst_zone) {
+        match n.lookup6(m.hdr.fib, &ip6.dst, dst_zone) {
             None => Err(None),
             Some(r) => {
                 let r = crate::ip::mpath_select(&n.routes, r, m.hdr.flowid);
@@ -1058,7 +1111,7 @@ pub(crate) fn forward(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool) 
                     let out_loop = n
                         .by_index(outif)
                         .is_some_and(|i| i.flags & iff::LOOPBACK != 0);
-                    let linkmtu = n.by_index(outif).map_or(0, |i| i.linkmtu6());
+                    let linkmtu = n.by_index(outif).map_or(0, |i| i.linkmtu6);
                     let assist = n.by_index(outif).map_or(0, hwassist6);
                     Ok((outif, gw, redirect, out_loop, linkmtu, assist))
                 }
@@ -1124,9 +1177,9 @@ pub(crate) fn forward(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool) 
     }
     let nexthop = gw.unwrap_or(ip6.dst);
     m.hdr.flags &= !(flags::BCAST | flags::MCAST);
-    let r = {
-        let mut n = vnet.net.lock();
-        send(n.data_path(), outif, origif, &nexthop, m)
+    let r = match n.by_index(outif) {
+        Some(i) => send(vnet, i, origif, &nexthop, m),
+        None => Err(Errno::ENXIO),
     };
     match r {
         Ok(()) => {

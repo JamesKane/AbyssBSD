@@ -189,7 +189,7 @@ pub(crate) fn input(
     // The destination's interface, for its counters.
     let dstif = {
         let n = vnet.net.lock();
-        crate::in6::ifa_with(&n, &ip6.dst, m.hdr.rcvif)
+        crate::in6::ifa_with(&*n, &ip6.dst, m.hdr.rcvif)
             .and_then(|(i, _)| n.by_index(i).map(|i| Arc::clone(&i.stats)))
     };
     let offlg = u16::from_be_bytes([fh[2], fh[3]]);

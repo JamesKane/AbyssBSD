@@ -277,7 +277,10 @@ link-local address carries its zone beside it, an interface index, where FreeBSD
 the address; a route to a link-local prefix of more than 16 bits belongs to its interface's
 zone. The interface layer reaches IPv6 through `net::In6Hooks` (resolution, an address or
 interface coming and going), called under the interfaces' lock; IPv6's ND and MLD state is
-taken after that lock, never before it. One kernel thread runs IPv6's timers (neighbor
+taken after that lock, never before it. IPv6's own output does not hold it (2026-12-22): route and
+source come from the published view inside the epoch, as IPv4's, and the lock is taken for the
+neighbor alone. What neighbor discovery and MLD send while they hold it is queued
+(`Net::later6`) and sent when it is let go. One kernel thread runs IPv6's timers (neighbor
 entries, DAD, MLD's fast ticks, `nd6_timer`, reassembly), sleeping until the next deadline or
 until a sooner one is armed. The node information group an address joins is named by the MD5
 of the jail's host name, so `sys/inet` has MD5.

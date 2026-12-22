@@ -400,6 +400,9 @@ pub struct Net {
     /// Packets for this host's own input, queued to `netisr` once the
     /// lock is let go (looped broadcasts and multicasts).
     pub isrq: Vec<(crate::netisr::Proto, mbuf::Packet)>,
+    /// Neighbor discovery's and MLD's own messages, sent through IPv6's
+    /// output once the lock is let go, which it takes itself.
+    pub later6: Vec<Later6>,
     /// ARP's settings and counts.
     pub arp: crate::arp::Conf,
     pub arpstat: crate::arp::Stat,
@@ -408,6 +411,43 @@ pub struct Net {
     /// `net.route.hash_outbound`: flows of this host's packets hashed
     /// over multipath routes, on since the first one.
     pub hash_outbound: bool,
+}
+
+/// An ICMPv6 message made under the interfaces' lock, for IPv6's output
+/// to send after it ([`crate::In6Hooks::send`]).
+#[derive(Debug)]
+pub struct Later6 {
+    /// The packet, its IPv6 header first.
+    pub m: mbuf::Packet,
+    /// The interface it is for, whose zone its link-local addresses are
+    /// in.
+    pub ifindex: u16,
+    pub kind: Later6Kind,
+}
+
+/// Whose message a [`Later6`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Later6Kind {
+    /// Neighbor discovery's; `dad` for duplicate address detection's,
+    /// from `::`.
+    Nd { dad: bool },
+    /// Multicast listener discovery's.
+    Mld,
+}
+
+/// [`Net::route6`] in `routes`.
+#[must_use]
+pub fn route6_in<'a>(routes: &'a [Route], fib: u16, dst: &In6, zone: u16) -> Option<&'a Route> {
+    let scoped_dst = is_linklocal6(dst);
+    routes
+        .iter()
+        .filter(|r| {
+            r.family == Family::Inet6
+                && r.fib == fib
+                && prefix_match(Family::Inet6, &r.dst, dst, r.plen)
+                && (!route_scoped(r) || (scoped_dst && route_zone(r) == zone))
+        })
+        .min_by_key(|r| (core::cmp::Reverse(r.plen), r.nhidx))
 }
 
 /// [`Net::route_in`] in `routes`.
@@ -487,6 +527,7 @@ impl Net {
             lle: Vec::new(),
             txq: Vec::new(),
             isrq: Vec::new(),
+            later6: Vec::new(),
             arp: crate::arp::Conf::DEFAULT,
             arpstat: crate::arp::Stat::ZERO,
             garp: Vec::new(),
@@ -681,16 +722,7 @@ impl Net {
     /// to the interface whose it is.
     #[must_use]
     pub fn route6(&self, fib: u16, dst: &In6, zone: u16) -> Option<&Route> {
-        let scoped_dst = is_linklocal6(dst);
-        self.routes
-            .iter()
-            .filter(|r| {
-                r.family == Family::Inet6
-                    && r.fib == fib
-                    && prefix_match(Family::Inet6, &r.dst, dst, r.plen)
-                    && (!route_scoped(r) || (scoped_dst && route_zone(r) == zone))
-            })
-            .min_by_key(|r| (core::cmp::Reverse(r.plen), r.nhidx))
+        route6_in(&self.routes, fib, dst, zone)
     }
 
     /// Source address selection for a packet to `dst` (`in_pcbladdr`,

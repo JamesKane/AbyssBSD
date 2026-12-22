@@ -20,7 +20,8 @@ use abi::errno::Errno;
 use abi::net::{In6Addrpolicy, iff, nd6_iff, rtf};
 use net::Family;
 use net::addr::{In6, LOOPBACK6, is_multicast6, is_unspecified};
-use net::ifnet::{Ifnet, Net, Route, in6_iff, route_zone};
+use net::ifnet::{Ifaddr, Ifnet, Net, Route, in6_iff, route_zone, route6_in};
+use net::view::{IfView, View};
 
 use crate::state::{State, ip6s, on};
 
@@ -84,14 +85,102 @@ pub fn is_zoned(a: &In6) -> bool {
     !is_loopback(a) && matches!(addrscope(a), scope::INTFACELOCAL | scope::LINKLOCAL)
 }
 
+/// An interface as address selection reads it: the locked tables'
+/// ([`Ifnet`]) or the packet paths' ([`IfView`]).
+pub trait Iface {
+    fn index(&self) -> u16;
+    /// `IFF_*`.
+    fn flags(&self) -> u32;
+    /// `ND6_IFF_*`.
+    fn nd6_flags(&self) -> u32;
+    /// `CurHopLimit`.
+    fn chlim(&self) -> u8;
+    fn addrs(&self) -> &[Ifaddr];
+}
+
+impl Iface for Ifnet {
+    fn index(&self) -> u16 {
+        self.index
+    }
+    fn flags(&self) -> u32 {
+        self.flags
+    }
+    fn nd6_flags(&self) -> u32 {
+        self.nd6_flags
+    }
+    fn chlim(&self) -> u8 {
+        self.nd.chlim
+    }
+    fn addrs(&self) -> &[Ifaddr] {
+        &self.addrs
+    }
+}
+
+impl Iface for IfView {
+    fn index(&self) -> u16 {
+        self.index
+    }
+    fn flags(&self) -> u32 {
+        self.flags
+    }
+    fn nd6_flags(&self) -> u32 {
+        self.nd6_flags
+    }
+    fn chlim(&self) -> u8 {
+        self.chlim
+    }
+    fn addrs(&self) -> &[Ifaddr] {
+        &self.addrs
+    }
+}
+
+/// The interfaces and routes: under their lock ([`Net`]), for who is
+/// changing them, or as last published ([`View`]), inside the network
+/// epoch, for a packet.
+pub trait Tables {
+    type If: Iface;
+    fn ifs(&self) -> &[Self::If];
+    fn routes(&self) -> &[Route];
+
+    /// `ifnet_byindex`.
+    fn ifp(&self, index: u16) -> Option<&Self::If> {
+        self.ifs().iter().find(|i| i.index() == index)
+    }
+
+    /// `fib6_lookup`, as [`Net::route6`].
+    fn lookup6(&self, fib: u16, dst: &In6, zone: u16) -> Option<&Route> {
+        route6_in(self.routes(), fib, dst, zone)
+    }
+}
+
+impl Tables for Net {
+    type If = Ifnet;
+    fn ifs(&self) -> &[Ifnet] {
+        &self.ifaces
+    }
+    fn routes(&self) -> &[Route] {
+        &self.routes
+    }
+}
+
+impl Tables for View {
+    type If = IfView;
+    fn ifs(&self) -> &[IfView] {
+        &self.ifaces
+    }
+    fn routes(&self) -> &[Route] {
+        &self.routes
+    }
+}
+
 /// `in6_setscope`: `a`'s zone on interface `ifp`, 0 for none; `None` for
 /// the loopback address on another interface than a loopback one.
 #[must_use]
-pub fn zone_on(a: &In6, ifp: &Ifnet) -> Option<u16> {
+pub fn zone_on(a: &In6, ifp: &impl Iface) -> Option<u16> {
     if is_loopback(a) {
-        return (ifp.flags & iff::LOOPBACK != 0).then_some(0);
+        return (ifp.flags() & iff::LOOPBACK != 0).then_some(0);
     }
-    Some(if is_zoned(a) { ifp.index } else { 0 })
+    Some(if is_zoned(a) { ifp.index() } else { 0 })
 }
 
 /// `in6_solicited_node_maddr`: `ff02::1:ffXX:XXXX` for `a`.
@@ -252,10 +341,10 @@ pub struct SrcReq {
 ///
 /// `EHOSTUNREACH` with no route (a reject route to a host too),
 /// `ENETUNREACH` for a reject or blackhole route to a network.
-pub(crate) fn selectif(n: &Net, st: &State, r: &SrcReq) -> Result<Option<u16>, Errno> {
+pub(crate) fn selectif(n: &impl Tables, st: &State, r: &SrcReq) -> Result<Option<u16>, Errno> {
     if let Some((_, ifindex)) = r.pktinfo
         && ifindex != 0
-        && n.by_index(ifindex).is_some()
+        && n.ifp(ifindex).is_some()
     {
         return Ok(Some(ifindex));
     }
@@ -267,11 +356,11 @@ pub(crate) fn selectif(n: &Net, st: &State, r: &SrcReq) -> Result<Option<u16>, E
         && r.zone != 0
     {
         return n
-            .by_index(r.zone)
-            .map(|i| Some(i.index))
+            .ifp(r.zone)
+            .map(|i| Some(i.index()))
             .ok_or(Errno::EHOSTUNREACH);
     }
-    let Some(route) = n.route6(r.fib, &r.dst, r.zone) else {
+    let Some(route) = n.lookup6(r.fib, &r.dst, r.zone) else {
         st.ip6stat.inc(ip6s::NOROUTE);
         // A caller with an interface may go on without a route.
         if r.oifp != 0 && r.fib == 0 {
@@ -302,19 +391,19 @@ pub fn route_aifp(r: &Route) -> u16 {
 ///
 /// `EADDRNOTAVAIL` for an `IPV6_PKTINFO` address not this host's (or not
 /// ready), or with no address to choose; [`selectif`]'s errors.
-pub(crate) fn selectsrc(n: &Net, st: &State, r: &SrcReq) -> Result<(In6, u16), Errno> {
+pub(crate) fn selectsrc<T: Tables>(n: &T, st: &State, r: &SrcReq) -> Result<(In6, u16), Errno> {
     let dst = r.dst;
     if let Some((a, _)) = r.pktinfo
         && !is_unspecified(&a)
     {
         let ifp = selectif(n, st, r)?.unwrap_or(0);
         if !r.bindany {
-            let ok = n.ifaces.iter().any(|i| {
-                i.addrs.iter().any(|x| {
+            let ok = n.ifs().iter().any(|i| {
+                i.addrs().iter().any(|x| {
                     x.family == Family::Inet6
                         && x.addr == a
                         && x.flags6 & (in6_iff::ANYCAST | in6_iff::NOTREADY) == 0
-                        && (!is_zoned(&a) || ifp == 0 || i.index == ifp)
+                        && (!is_zoned(&a) || ifp == 0 || i.index() == ifp)
                 })
             });
             if !ok {
@@ -327,7 +416,7 @@ pub(crate) fn selectsrc(n: &Net, st: &State, r: &SrcReq) -> Result<(In6, u16), E
         return Ok((r.laddr, 0));
     }
     let ifp_index = selectif(n, st, r)?.unwrap_or(r.oifp);
-    let Some(ifp) = n.by_index(ifp_index) else {
+    let Some(ifp) = n.ifp(ifp_index) else {
         st.ip6stat.inc(ip6s::SOURCES_NONE);
         return Err(Errno::EADDRNOTAVAIL);
     };
@@ -345,8 +434,8 @@ pub(crate) fn selectsrc(n: &Net, st: &State, r: &SrcReq) -> Result<(In6, u16), E
     let mut dst_label: Option<i32> = None;
     // The best so far: its interface, address, and what the rules
     // compared (scope, label, match length).
-    struct Best<'a> {
-        ifp: &'a Ifnet,
+    struct Best<'a, I> {
+        ifp: &'a I,
         a: &'a net::ifnet::Ifaddr,
         scope: u8,
         label: i32,
@@ -358,10 +447,10 @@ pub(crate) fn selectsrc(n: &Net, st: &State, r: &SrcReq) -> Result<(In6, u16), E
         Replace(usize),
         Take(usize),
     }
-    let mut best: Option<Best<'_>> = None;
+    let mut best: Option<Best<'_, T::If>> = None;
     let mut rule = 0usize;
-    'cand: for i1 in &n.ifaces {
-        for a in i1.addrs.iter().filter(|a| a.family == Family::Inet6) {
+    'cand: for i1 in n.ifs() {
+        for a in i1.addrs().iter().filter(|a| a.family == Family::Inet6) {
             if zone_on(&dst, i1) != Some(odstzone) {
                 continue;
             }
@@ -409,11 +498,11 @@ pub(crate) fn selectsrc(n: &Net, st: &State, r: &SrcReq) -> Result<(In6, u16), E
                     break 'v Verdict::Replace(3);
                 }
                 // Rule 5: the outgoing interface's.
-                if ifp.nd6_flags & nd6_iff::NO_PREFER_IFACE == 0 {
-                    if b.ifp.index == ifp.index && i1.index != ifp.index {
+                if ifp.nd6_flags() & nd6_iff::NO_PREFER_IFACE == 0 {
+                    if b.ifp.index() == ifp.index() && i1.index() != ifp.index() {
                         break 'v Verdict::Next;
                     }
-                    if b.ifp.index != ifp.index && i1.index == ifp.index {
+                    if b.ifp.index() != ifp.index() && i1.index() == ifp.index() {
                         break 'v Verdict::Replace(5);
                     }
                 }
@@ -446,8 +535,8 @@ pub(crate) fn selectsrc(n: &Net, st: &State, r: &SrcReq) -> Result<(In6, u16), E
                     };
                 }
                 // Rule 8: an interface that is up.
-                let b_up = b.ifp.flags & iff::UP != 0;
-                let n_up = i1.flags & iff::UP != 0;
+                let b_up = b.ifp.flags() & iff::UP != 0;
+                let n_up = i1.flags() & iff::UP != 0;
                 if b_up && !n_up {
                     break 'v Verdict::Next;
                 }
@@ -493,7 +582,7 @@ pub(crate) fn selectsrc(n: &Net, st: &State, r: &SrcReq) -> Result<(In6, u16), E
     };
     st.ip6stat.inc(ip6s::SOURCES_RULE + rule);
     let sc = usize::from(b.scope & 0x0f);
-    if b.ifp.index == ifp.index {
+    if b.ifp.index() == ifp.index() {
         st.ip6stat.inc(ip6s::SOURCES_SAMEIF + sc);
     } else {
         st.ip6stat.inc(ip6s::SOURCES_OTHERIF + sc);
@@ -506,25 +595,25 @@ pub(crate) fn selectsrc(n: &Net, st: &State, r: &SrcReq) -> Result<(In6, u16), E
     if b.a.flags6 & in6_iff::DEPRECATED != 0 || b.a.is_deprecated(now) {
         st.ip6stat.inc(ip6s::SOURCES_DEPRECATED + sc);
     }
-    Ok((b.a.addr, ifp.index))
+    Ok((b.a.addr, ifp.index()))
 }
 
 /// `in6_selecthlim`: the socket's hop limit if set, else the interface's
 /// `CurHopLimit`, else the route's interface's, else the default.
 #[must_use]
-pub(crate) fn selecthlim(n: &Net, hops: i16, ifp: u16, faddr: Option<(&In6, u16)>) -> u8 {
+pub(crate) fn selecthlim(n: &impl Tables, hops: i16, ifp: u16, faddr: Option<(&In6, u16)>) -> u8 {
     if hops >= 0 {
         return u8::try_from(hops).unwrap_or(64);
     }
-    if let Some(i) = n.by_index(ifp) {
-        return i.nd.chlim;
+    if let Some(i) = n.ifp(ifp) {
+        return i.chlim();
     }
     if let Some((a, zone)) = faddr
         && !is_unspecified(a)
-        && let Some(r) = n.route6(0, a, zone)
-        && let Some(i) = n.by_index(r.ifindex)
+        && let Some(r) = n.lookup6(0, a, zone)
+        && let Some(i) = n.ifp(r.ifindex)
     {
-        return i.nd.chlim;
+        return i.chlim();
     }
     crate::udp::hops(-1)
 }
@@ -532,8 +621,8 @@ pub(crate) fn selecthlim(n: &Net, hops: i16, ifp: u16, faddr: Option<(&In6, u16)
 /// `in6ifa_ifpforlinklocal`: interface `ifp`'s first link-local address
 /// without any of `ignore`'s flags.
 #[must_use]
-pub fn linklocal_of(ifp: &Ifnet, ignore: i32) -> Option<In6> {
-    ifp.addrs
+pub fn linklocal_of(ifp: &impl Iface, ignore: i32) -> Option<In6> {
+    ifp.addrs()
         .iter()
         .find(|a| a.family == Family::Inet6 && is_linklocal(&a.addr) && a.flags6 & ignore == 0)
         .map(|a| a.addr)
@@ -542,8 +631,8 @@ pub fn linklocal_of(ifp: &Ifnet, ignore: i32) -> Option<In6> {
 /// `in6ifa_ifpwithaddr`: whether `a` is one of interface `ifp`'s IPv6
 /// addresses, with its flags.
 #[must_use]
-pub fn ifa_flags(ifp: &Ifnet, a: &In6) -> Option<i32> {
-    ifp.addrs
+pub fn ifa_flags(ifp: &impl Iface, a: &In6) -> Option<i32> {
+    ifp.addrs()
         .iter()
         .find(|x| x.family == Family::Inet6 && x.addr == *a)
         .map(|x| x.flags6)
@@ -552,19 +641,19 @@ pub fn ifa_flags(ifp: &Ifnet, a: &In6) -> Option<i32> {
 /// `in6ifa_ifwithaddr` with a zone: the interface that has address `a`
 /// (for a zoned one, only interface `zone`), and the address's flags.
 #[must_use]
-pub fn ifa_with(n: &Net, a: &In6, zone: u16) -> Option<(u16, i32)> {
-    n.ifaces.iter().find_map(|i| {
-        if is_zoned(a) && zone != 0 && i.index != zone {
+pub fn ifa_with(n: &impl Tables, a: &In6, zone: u16) -> Option<(u16, i32)> {
+    n.ifs().iter().find_map(|i| {
+        if is_zoned(a) && zone != 0 && i.index() != zone {
             return None;
         }
-        ifa_flags(i, a).map(|f| (i.index, f))
+        ifa_flags(i, a).map(|f| (i.index(), f))
     })
 }
 
 /// `in6_localip`: whether `a` is an address of this host.
 #[must_use]
-pub fn is_local(n: &Net, a: &In6) -> bool {
-    n.ifaces.iter().any(|i| ifa_flags(i, a).is_some())
+pub fn is_local(n: &impl Tables, a: &In6) -> bool {
+    n.ifs().iter().any(|i| ifa_flags(i, a).is_some())
 }
 
 /// Whether address `a` with zone `zone` names something on interface
