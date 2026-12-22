@@ -288,6 +288,7 @@ package final class Server {
     /// Serve the next frame (whichever output is due first), then release
     /// clients to draw the one after.
     package func frame() {
+        if session.rendererLost { replaceRenderer() }
         guard var c = conductor else {
             session.dispatch(timeoutMs: 16)
             tickSettle()
@@ -311,6 +312,26 @@ package final class Server {
         compositor.endFrame()
         framesServed += 1
         tickSettle()
+    }
+
+    /// Frames to let pass before trying again, after no renderer could be made.
+    private var rendererRetryIn = 0
+
+    /// The GPU was reset. Clients that draw with it lose their own contexts
+    /// and see to that themselves; the rest are drawn again from the buffers
+    /// they last gave.
+    private func replaceRenderer() {
+        guard rendererRetryIn == 0 else { rendererRetryIn -= 1; return }
+        let replaced = session.replaceRenderer { compositor.dropTextures() }
+        guard replaced else {
+            ServerLog.say("the GPU was reset and no new renderer could be made; trying again")
+            rendererRetryIn = 30
+            return
+        }
+        unsafe compositor.art.renderer = unsafe session.renderer
+        for o in outputs { o.rendererReplaced() }
+        compositor.redrawArt()
+        ServerLog.say("the GPU was reset: drawing with a new renderer (\(session.rendererName))")
     }
 
     /// Frames until `stop()` or a SIGTERM/SIGINT/SIGHUP.

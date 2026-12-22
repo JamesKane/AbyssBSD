@@ -1236,6 +1236,16 @@ package final class Seat {
         if let d = dragIconNode { stage.move(d, x: cx, y: cy) }
     }
 
+    /// The theme's pointer is a texture of a renderer that is going.
+    func dropCursorPicture() {
+        if case .shape = cursorImage, let n = cursorNode {
+            compositor.stage.remove(n)
+            cursorNode = nil
+        }
+    }
+
+    func redrawCursorPicture() { updateCursorNode() }
+
     private func startDragIcon(_ icon: UnsafeMutablePointer<wlr_drag_icon>?) {
         guard let icon = unsafe icon, let s = unsafe icon.pointee.surface else { return }
         let cx = Int32(cursorX.rounded(.down)), cy = Int32(cursorY.rounded(.down))

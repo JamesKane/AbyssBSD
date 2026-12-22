@@ -257,6 +257,13 @@ package final class SurfaceScene: FrameSink {
     /// awake again, refused the last commit, or was asked to (screencopy).
     package func invalidate() { forceNext = true }
 
+    /// The textures of the frame last latched are being destroyed.
+    package func forgetEntries() {
+        count = 0
+        pCount = 0
+        forceNext = true
+    }
+
     /// An input event at `time` (monotonic ns): the next frame drawn is the
     /// first that can show its effect.
     package func noteInput(at time: UInt64) {

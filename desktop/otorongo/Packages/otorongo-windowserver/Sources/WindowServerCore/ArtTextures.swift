@@ -27,7 +27,8 @@ package struct ShadowLayout: Equatable {
 
 @safe // owns every texture it uploads and destroys them in deinit; renderer is private
 package final class ArtTextures {
-    private let renderer: UnsafeMutablePointer<wlr_renderer>
+    /// What the next textures are made with; replaced after `dropTextures`.
+    package var renderer: UnsafeMutablePointer<wlr_renderer>
     private struct ShadowKey: Hashable { var kind: ShadowArt.Kind; var scale: CGFloat }
     @safe // textures are borrowed from ArtTextures, which destroys them in deinit; the array is unsafe-typed, so each use is marked
     package struct ShadowPieces {
@@ -50,7 +51,18 @@ package final class ArtTextures {
 
     package init(renderer: UnsafeMutablePointer<wlr_renderer>) { unsafe self.renderer = unsafe renderer }
 
-    deinit {
+    deinit { destroyAll() }
+
+    /// Destroy every texture, before the renderer they belong to goes: who
+    /// shows one asks for it again.
+    package func dropTextures() {
+        destroyAll()
+        shadows = [:]
+        unsafe grips = unsafe [:]
+        pointers = [:]
+    }
+
+    private func destroyAll() {
         for p in shadows.values { for unsafe t in unsafe p.textures { if let t = unsafe t { unsafe wlr_texture_destroy(t) } } }
         for unsafe t in unsafe grips.values { unsafe wlr_texture_destroy(t) }
         for p in pointers.values { unsafe wlr_texture_destroy(p.texture) }

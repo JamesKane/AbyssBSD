@@ -21,8 +21,23 @@ import CWlroots
 /// One per client surface, made when the surface is (never on the frame
 /// path), kept in its `data`; it frees its own listeners when the surface
 /// goes (wlroots asserts that destroy listeners are gone, ADE §2.82).
+/// Every record there is, so that a lost renderer's textures can be let go
+/// (`WlrootsSession.replaceRenderer`). Records hold it, and leave it when
+/// their surface goes, which may be after the compositor has.
+final class SurfaceRecords {
+    fileprivate var all: [ObjectIdentifier: SurfaceRecord] = [:]
+    var count: Int { all.count }
+
+    /// Each surface's texture is made anew from its current buffer when it is
+    /// next drawn; the picture of one that has lost its buffer is gone.
+    func dropTextures() {
+        for r in all.values { r.rendererGone() }
+    }
+}
+
 @safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`; releases its texture and buffer lock
 package final class SurfaceRecord {
+    private let records: SurfaceRecords
     private unowned let compositor: Compositor
     private let surface: UnsafeMutablePointer<wlr_surface>
     private var commit: UnsafeMutablePointer<tw_listener>?
@@ -44,6 +59,7 @@ package final class SurfaceRecord {
 
     private init(_ c: Compositor, _ s: UnsafeMutablePointer<wlr_surface>) {
         compositor = c
+        records = c.surfaceRecords
         unsafe surface = unsafe s
         unsafe damage = .allocate(capacity: 1)
         unsafe pixman_region32_init(damage)
@@ -52,6 +68,7 @@ package final class SurfaceRecord {
     /// Keep a record for `surface`, in its `data`, until it is destroyed.
     static func watch(_ surface: UnsafeMutablePointer<wlr_surface>, for c: Compositor) {
         let record = unsafe SurfaceRecord(c, surface)
+        record.records.all[ObjectIdentifier(record)] = record
         let me = unsafe Unmanaged.passRetained(record).toOpaque()
         unsafe surface.pointee.data = unsafe me
         unsafe record.commit = unsafe tw_listen(&surface.pointee.events.commit, { ctx, _ in
@@ -87,7 +104,13 @@ package final class SurfaceRecord {
         dirty = true
     }
 
+    fileprivate func rendererGone() {
+        dropTexture()
+        dropGhost()
+    }
+
     private func destroyed() {
+        records.all[ObjectIdentifier(self)] = nil
         dropTexture()
         dropGhost()
         if let held = unsafe held { unsafe wlr_buffer_unlock(held) }

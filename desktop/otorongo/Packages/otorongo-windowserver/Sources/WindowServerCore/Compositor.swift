@@ -61,6 +61,7 @@ package final class Compositor {
     package let session: WlrootsSession
     package let stage: Stage
     package let art: ArtTextures
+    let surfaceRecords = SurfaceRecords()
     package let places: PlaceStore
     package private(set) var layout: DisplayLayout
     /// Every live toplevel, bottom to top: the stacking order.
@@ -551,6 +552,38 @@ package final class Compositor {
         if let n = t.surfaceNode { stage.remove(n) }
         t.surfaceNode = nil
         removeFrameNodes(t)
+    }
+
+    /// The renderer is being replaced: every texture belongs to the old one.
+    /// Nodes that show one show nothing until `redrawArt`.
+    func dropTextures() {
+        let nothing = SceneContent.fill(wlr_render_color())
+        dropMenuFades()
+        exposeClearHover()
+        for t in toplevels {
+            for n in t.shadowNodes { stage.set(n, nothing) }
+            if let n = t.titleNode { stage.set(n, nothing) }
+            if let n = t.gripNode { stage.set(n, nothing) }
+            destroyTitleTexture(t)
+            t.shadowKind = nil
+        }
+        for p in popups { for n in p.shadowNodes { stage.set(n, nothing) } }
+        seat?.dropCursorPicture()
+        surfaceRecords.dropTextures()
+        art.dropTextures()
+    }
+
+    /// The new renderer is there: what `dropTextures` took away, again.
+    func redrawArt() {
+        for t in toplevels {
+            if let n = t.gripNode, let g = unsafe art.grip(scale: scale) { unsafe stage.set(n, .texture(g)) }
+            refreshArt(t)
+        }
+        let menu = art.shadow(.menu, scale: scale)
+        for p in popups {
+            for unsafe (n, tex) in unsafe zip(p.shadowNodes, menu.textures) { if let tex = unsafe tex { unsafe stage.set(n, .texture(tex)) } }
+        }
+        seat?.redrawCursorPicture()
     }
 
     private func destroyTitleTexture(_ t: Toplevel) {

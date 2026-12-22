@@ -86,8 +86,16 @@ package final class WlrootsSession {
     package let display: OpaquePointer
     package let eventLoop: OpaquePointer
     package let backend: UnsafeMutablePointer<wlr_backend>
-    package let renderer: UnsafeMutablePointer<wlr_renderer>
-    package let allocator: UnsafeMutablePointer<wlr_allocator>
+    /// Replaced when the GPU is reset under it (`replaceRenderer`).
+    package private(set) var renderer: UnsafeMutablePointer<wlr_renderer>
+    package private(set) var allocator: UnsafeMutablePointer<wlr_allocator>
+    /// The GPU was reset: the renderer's context is dead. It accepts every
+    /// call from here on and draws nothing, and wlroots says so once, from
+    /// inside the draw that found out, where nothing may be destroyed. So it
+    /// is only noted here, and the server replaces it before its next frame.
+    package private(set) var rendererLost = false
+    package private(set) var renderersReplaced = 0
+    private var lostListener: UnsafeMutablePointer<tw_listener>?
 
     /// The renderer wlroots chose (`WLR_RENDERER` may ask for one).
     package var rendererName: String {
@@ -228,6 +236,8 @@ package final class WlrootsSession {
                 .startupInputs.append(data.assumingMemoryBound(to: wlr_input_device.self))
         }, unsafe me)
 
+        listenForLoss()
+
         // Every stored property is set: from here a throw runs deinit, which
         // unhooks the listeners and then destroys the display. Destroying it
         // here as well asserted in wlr_backend_finish (ADE, 2026-10-02).
@@ -246,6 +256,46 @@ package final class WlrootsSession {
         for unsafe (index, out) in unsafe outputs.enumerated() { unsafe try configure(out, index: index) }
         started = true
     }
+
+    private func listenForLoss() {
+        unsafe lostListener = unsafe tw_listen(&renderer.pointee.events.lost, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<WlrootsSession>.fromOpaque(ctx).takeUnretainedValue().rendererLost = true
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    /// After the GPU was reset: a new renderer and allocator, for every
+    /// output. `dropTextures` runs once they exist and before the old ones
+    /// go, and must let go of every texture, each of which belongs to the old
+    /// renderer. False if no renderer can be made yet: nothing has changed,
+    /// and `rendererLost` stays set.
+    package func replaceRenderer(dropTextures: () -> Void) -> Bool {
+        guard let r = unsafe wlr_renderer_autocreate(backend) else { return false }
+        guard let a = unsafe wlr_allocator_autocreate(backend, r) else {
+            unsafe wlr_renderer_destroy(r)
+            return false
+        }
+        dropTextures()
+        unsafe tw_listener_free(lostListener)
+        let (oldRenderer, oldAllocator) = unsafe (renderer, allocator)
+        unsafe renderer = unsafe r
+        unsafe allocator = unsafe a
+        listenForLoss()
+        // This drops each output's swapchain, whose buffers the old renderer
+        // had imported.
+        for unsafe out in unsafe outputs where unsafe !wlr_output_init_render(out, a, r) {
+            ServerLog.say(unsafe "output \(String(cString: out.pointee.name)) refused the new renderer")
+        }
+        unsafe wlr_allocator_destroy(oldAllocator)
+        unsafe wlr_renderer_destroy(oldRenderer)
+        rendererLost = false
+        renderersReplaced &+= 1
+        return true
+    }
+
+    /// Say what wlroots says when the GPU is reset (tests: no headless
+    /// renderer has a GPU to lose).
+    package func standInGPUReset() { unsafe wl_signal_emit_mutable(&renderer.pointee.events.lost, nil) }
 
     /// A renderer, a mode and a global, for an output found at start or one
     /// that arrives later.
@@ -372,6 +422,7 @@ package final class WlrootsSession {
     }
 
     deinit {
+        unsafe tw_listener_free(lostListener)
         unsafe tw_listener_free(activeListener)
         unsafe tw_listener_free(startupInputListener)
         unsafe tw_listener_free(newOutputListener)
@@ -549,6 +600,16 @@ package final class WlrootsOutput: Output {
         scene?.invalidate()
         refreshPeriod()
         if asleep { asleep = false; setAsleep(true) }
+    }
+
+    /// The session has a new renderer: nothing kept from the old one's
+    /// swapchain, and the next frame drawn whole.
+    package func rendererReplaced() {
+        releasePresented()
+        unsafe wlr_damage_ring_finish(damageRing)
+        unsafe wlr_damage_ring_init(damageRing)
+        unsafe scene?.renderer = unsafe session.renderer
+        scene?.forgetEntries()
     }
 
     private func listen(to output: UnsafeMutablePointer<wlr_output>) {

@@ -302,6 +302,15 @@ extension Compositor {
         }
     }
 
+    /// The fading menus go at once.
+    func dropMenuFades() {
+        for f in menuFades {
+            for n in f.nodes { stage.remove(n) }
+            unsafe wlr_texture_destroy(f.texture)
+        }
+        menuFades.removeAll(keepingCapacity: true)
+    }
+
     /// What the menu fades have drawn at `now` (for the tests).
     package var menusFading: Int { menuFades.count }
 
@@ -418,7 +427,7 @@ extension Compositor {
     package var exposeIsOpen: Bool { expose != nil && expose?.closing == false }
     package var exposeHovered: UInt32? { expose?.hovered }
 
-    private func exposeClearHover() {
+    func exposeClearHover() {
         guard let x = expose else { return }
         for n in x.outline { stage.remove(n) }
         x.outline = []
