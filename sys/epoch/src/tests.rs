@@ -153,3 +153,38 @@ fn readers_never_see_a_freed_object() {
     // SAFETY: the last object, no readers left.
     drop(unsafe { Box::from_raw(CUR.load(Ordering::Acquire)) });
 }
+
+#[test]
+fn a_drain_waits_for_a_call_that_is_running() {
+    static E: Epoch = Epoch::new("running");
+    let (started, go, ended) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (s, g, e) = (started.clone(), go.clone(), ended.clone());
+    E.call(Box::new(move || {
+        s.store(true, Ordering::SeqCst);
+        while !g.load(Ordering::SeqCst) {
+            pause();
+        }
+        e.store(true, Ordering::SeqCst);
+    }));
+    let runner = thread::spawn(|| E.reclaim(&mut pause));
+    while !started.load(Ordering::SeqCst) {
+        pause();
+    }
+    // Off the queue, and not done: whoever unmaps its code must wait.
+    assert_eq!(E.pending(), 0);
+    let e = ended.clone();
+    let drainer = thread::spawn(move || {
+        E.drain(&mut pause);
+        e.load(Ordering::SeqCst)
+    });
+    for _ in 0..1000 {
+        pause();
+    }
+    go.store(true, Ordering::SeqCst);
+    assert!(drainer.join().unwrap(), "returned while a call was running");
+    assert_eq!(runner.join().unwrap(), 1);
+}

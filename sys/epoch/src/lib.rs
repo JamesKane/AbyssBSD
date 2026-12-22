@@ -65,6 +65,9 @@ pub struct Epoch {
     /// Held by the one grace period in progress.
     busy: AtomicBool,
     deferred: SpinLock<VecDeque<Deferred>>,
+    /// Deferred calls taken off the queue and not finished: raised under
+    /// the queue's lock, so a call is always seen in one place or the other.
+    running: AtomicUsize,
 }
 
 impl core::fmt::Debug for Epoch {
@@ -118,6 +121,7 @@ impl Epoch {
             done: AtomicU64::new(0),
             busy: AtomicBool::new(false),
             deferred: SpinLock::new(VecDeque::new()),
+            running: AtomicUsize::new(0),
         }
     }
 
@@ -235,7 +239,11 @@ impl Epoch {
             let f = {
                 let mut q = self.deferred.lock();
                 match q.front() {
-                    Some(d) if d.0 <= done => q.pop_front().map(|d| d.1),
+                    Some(d) if d.0 <= done => {
+                        // Relaxed: under the lock `idle` reads it under.
+                        self.running.fetch_add(1, Ordering::Relaxed);
+                        q.pop_front().map(|d| d.1)
+                    }
                     _ => None,
                 }
             };
@@ -243,14 +251,30 @@ impl Epoch {
                 return ran;
             };
             f();
+            // Release: what the call did comes before a `drain` that sees
+            // it done.
+            self.running.fetch_sub(1, Ordering::Release);
             ran += 1;
         }
     }
 
-    /// Runs deferred calls until none is left (`epoch_drain_callbacks`).
+    /// Whether no deferred call is waiting or running.
+    fn idle(&self) -> bool {
+        let q = self.deferred.lock();
+        // Acquire: pairs with the end of a call in `run_due`.
+        q.is_empty() && self.running.load(Ordering::Acquire) == 0
+    }
+
+    /// Runs deferred calls until none is left, and waits for those another
+    /// thread is running (`epoch_drain_callbacks`): after it, what was
+    /// deferred before it is over, and the code of a call may go. Not to be
+    /// called inside a section, or from a deferred call: it would wait for
+    /// itself.
     pub fn drain(&self, pause: &mut dyn FnMut()) {
-        while self.pending() > 0 {
-            self.reclaim(pause);
+        while !self.idle() {
+            if self.reclaim(pause) == 0 {
+                pause();
+            }
         }
     }
 }
