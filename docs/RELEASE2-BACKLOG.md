@@ -360,6 +360,7 @@ None exists yet.
 | X10 | Regression cases from old fork-era bugs (ADE): unmount of a jail root with nullfs over tmpfs (lock order), destroying many ZFS clones, core-dump path handling when the binary moved, a power button reported by devd | ADE BL §6, P17 | S |
 | X11 | Compile-time lock-level tokens not built; aarch64 numbers not recorded for some items; unsafe-review upkeep (about 40 interfaces, `unsafe-review.tsv`) | ROADMAP:114, 137 | S-M |
 | X12 | **Disk requests are not sorted**: the deferred list (`sys/storage/src/disk.rs`) is first come, first served, and so is what a slow USB stick gets. FreeBSD sorts by block with `bioq_disksort` (`cam_iosched.c`), and turns that off for disks that say they do not rotate. A read behind a full running limit waits about 4 s on a USB 2 stick (limit over speed) | D5 on the X870E | S-M |
+| X13 | **Orange Pi: a YouTube stream in Firefox was interrupted about 45 s in** (picture and sound were right until then; the owner, 2026-12-22). The same clip kept playing on the X870E with the software renderer. Cause unknown: not yet looked at whether data stopped arriving (network) or the player stopped (sound, video, memory) | owner | S-M |
 
 ### 12.3 Tooling and CI
 
