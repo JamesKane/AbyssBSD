@@ -1,6 +1,6 @@
 # The packet filter: `pf`
 
-Status: **proposed** (2026-12-22), for the owner's decision on §9. It works out item N1 of
+Status: **accepted** (the owner, 2026-12-22, with §9 a and b as proposed). It works out item N1 of
 [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) and stage S7 of [MODULES.md](MODULES.md) §10. Already decided: `pf`
 is a loadable module ([ADR-0036](adr/0036-release-2-loadable-modules.md)), it calls the kernel's crates directly
 ([ADR-0037](adr/0037-symbol-linked-modules.md)), and it is Rust, since C is allowed for `zfs.ko` and nowhere else
@@ -136,7 +136,7 @@ F3 is where `pf` becomes useful for what most people want: a firewall that share
   keeps state, the last against stock FreeBSD with the same rules
   ([ADR-0014](adr/0014-performance-parity-per-component.md)).
 
-## 9. For the owner to decide
+## 9. Decided by the owner (2026-12-22, both as proposed)
 
 **a. Left out of Release 2.** Proposed: `pfsync` and `pflow` (failover pairs of firewalls and flow export; modules of their own);
 `divert-to` and the `dummynet` limits (they need `divert` sockets and `dummynet`, which we do not have); SCTP; and ALTQ, which stock
