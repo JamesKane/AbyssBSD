@@ -363,6 +363,16 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
                       "install the firmware for this computer's devices"))
     }
     s.append(Step(.run(["rm", "-rf", cache]), "remove the copies of the packages"))
+    // With another root pkg only notes the packages' triggers (the databases of file types, icons, picture formats
+    // and settings that GTK needs to start): they run inside the new system, with devices as bsdinstall gives it.
+    s += [
+        Step(.run(["mount", "-t", "devfs", "devfs", "\(t)/dev"]), "give the new system its devices"),
+        // Where the programs they run find their libraries: otherwise written at boot, and without it each fails
+        // and pkg says nothing.
+        Step(.run(["chroot", t, "/usr/sbin/service", "ldconfig", "onestart"]), "list the new system's libraries"),
+        Step(.run(["pkg-static", "-c", t, "triggers"]), "build the packages' databases"),
+        Step(.run(["umount", "\(t)/dev"]), "take the devices away again"),
+    ]
     let hash = Secret(plan.account.passwordHash + "\n")
     let a = plan.account
     s += [

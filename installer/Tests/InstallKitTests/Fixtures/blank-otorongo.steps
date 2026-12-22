@@ -32,19 +32,27 @@
    pkg-static -o PKG_CACHEDIR=/mnt/abyss-install/var/cache/pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y doas otorongo
 17. remove the copies of the packages
    rm -rf /mnt/abyss-install/var/cache/pkg
-18. add the account kim
+18. give the new system its devices
+   mount -t devfs devfs /mnt/abyss-install/dev
+19. list the new system's libraries
+   chroot /mnt/abyss-install /usr/sbin/service ldconfig onestart
+20. build the packages' databases
+   pkg-static -c /mnt/abyss-install triggers
+21. take the devices away again
+   umount /mnt/abyss-install/dev
+22. add the account kim
    pw -R /mnt/abyss-install useradd -n kim -c 'Kim Doe' -m -G wheel,operator,video -s /bin/sh -H 0 < (password hash)
-19. lock the root account
+23. lock the root account
    pw -R /mnt/abyss-install usermod root -h -
-20. let administrators act as root with doas
+24. let administrators act as root with doas
    write /mnt/abyss-install/usr/local/etc/doas.conf: 'permit :wheel\n'
-21. write the system's settings
+25. write the system's settings
    sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP dumpdev=AUTO seatd_enable=YES otorongo_session_enable=YES otorongo_session_user=kim otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
-22. set the time zone
+26. set the time zone
    cp /mnt/abyss-install/usr/share/zoneinfo/America/Chicago /mnt/abyss-install/etc/localtime
-23. record the time zone's name
+27. record the time zone's name
    write /mnt/abyss-install/var/db/zoneinfo: 'America/Chicago\n'
-24. use the swap partition
+28. use the swap partition
    append /mnt/abyss-install/etc/fstab: '/dev/gpt/abyssswap\tnone\tswap\tsw\t0\t0\n'
-25. unmount the new system
+29. unmount the new system
    umount /mnt/abyss-install

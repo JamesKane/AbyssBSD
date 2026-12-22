@@ -555,6 +555,13 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
             "pkg info -e otorongo && echo desktop-$((6*7))\n",
             "\ndesktop-42\r\n",
         ),
+        // The packages' triggers ran: without these no GTK program starts.
+        (
+            "cd /usr/local && [ -s share/mime/mime.cache ] && [ -s share/glib-2.0/schemas/gschemas.compiled ] && \
+             [ -s share/icons/hicolor/icon-theme.cache ] && grep -q png lib/gdk-pixbuf-2.0/2.10.0/loaders.cache && \
+             [ -z \"$(ls /var/db/pkg/triggers)\" ] && echo triggers-$((6*7)); cd\n",
+            "\ntriggers-42\r\n",
+        ),
         // The login screen: the session's login window, the WindowServer on
         // the card, and the greeter, within four minutes of the console's
         // (aarch64 is emulated on the build server).

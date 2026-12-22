@@ -335,7 +335,7 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
                                    "seatd_enable=YES"])
         #expect(try rc(.none) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO"])
         let none = try steps(plan(for: blank, desktop: .none), on: machine(Inventory(disks: [blank])))
-        let pkg = none.compactMap { if case .run(let a, _) = $0.action, a.first == "pkg-static" { a } else { nil } }
+        let pkg = none.compactMap { if case .run(let a, _) = $0.action, a.contains("install") { a } else { nil } }
         #expect(pkg.map { Array($0.suffix(2)) } == [["-y", "doas"]], "doas whatever the desktop")
     }
 

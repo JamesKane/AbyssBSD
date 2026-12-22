@@ -1116,6 +1116,7 @@ fn stage_live(arch: Arch, dir: &std::path::Path, stage: &std::path::Path) -> Res
         .into());
     }
     let _ = fs::remove_dir_all(&work);
+    run_triggers(stage)?;
     // The window, which lsd lists with the other utilities.
     let app = stage.join(INSTALLER_APP);
     fs::create_dir_all(app.parent().ok_or("no parent")?)?;
@@ -1162,6 +1163,87 @@ fn stage_live(arch: Arch, dir: &std::path::Path, stage: &std::path::Path) -> Res
     // Whatever of base's the packages changed (the accounts, `shells`) lives on
     // in `/conf/base/etc` only: makefs will not merge a file both trees have.
     remove_base_files(&full.join("etc"), &etc)?;
+    Ok(())
+}
+
+/// What the packages' triggers would have done: `pkg` only notes them when it
+/// installs into another root, to be run from inside it (`pkg triggers`), and
+/// this user may not `chroot(2)`. They build the databases of file types,
+/// icons, picture formats and settings, without which no GTK program starts.
+/// The databases are the same on every architecture, so this machine's copies
+/// of the programs make them. A trigger not known here is an error.
+fn run_triggers(stage: &std::path::Path) -> Result<()> {
+    use std::process::Command;
+    let local = stage.join("usr/local");
+    let deferred = stage.join("var/db/pkg/triggers");
+    for e in fs::read_dir(&deferred)? {
+        let path = e?.path();
+        let text = fs::read_to_string(&path)?;
+        // The script follows the paths that set it off.
+        let script = text.split_once("--end args").map_or(&*text, |(_, s)| s);
+        let program = script
+            .split_once("pkg.exec({\"/usr/local/bin/")
+            .and_then(|(_, s)| s.split_once('"'))
+            .map(|(name, _)| name);
+        match program {
+            Some("update-mime-database") => {
+                util::run(Command::new("update-mime-database").arg(local.join("share/mime")))?;
+            }
+            Some("glib-compile-schemas") => {
+                util::run(
+                    Command::new("glib-compile-schemas").arg(local.join("share/glib-2.0/schemas")),
+                )?;
+            }
+            Some("gtk-update-icon-cache") => {
+                for theme in fs::read_dir(local.join("share/icons"))? {
+                    util::run(
+                        Command::new("gtk-update-icon-cache")
+                            .args(["-q", "-t", "-f"])
+                            .arg(theme?.path()),
+                    )?;
+                }
+            }
+            Some("gdk-pixbuf-query-loaders") => {
+                // It loads each module to ask it, so this machine's modules
+                // answer for the stage's, by the same paths.
+                let dir = "lib/gdk-pixbuf-2.0/2.10.0";
+                let mut modules = Vec::new();
+                for m in fs::read_dir(local.join(dir).join("loaders"))? {
+                    let name = m?.file_name();
+                    if name.as_encoded_bytes().ends_with(b".so") {
+                        let here = std::path::Path::new("/usr/local")
+                            .join(dir)
+                            .join("loaders")
+                            .join(name);
+                        if !here.is_file() {
+                            return Err(format!("this machine lacks {}", here.display()).into());
+                        }
+                        modules.push(here);
+                    }
+                }
+                modules.sort();
+                let out = Command::new("gdk-pixbuf-query-loaders")
+                    .args(&modules)
+                    .output()?;
+                if !out.status.success() {
+                    return Err("gdk-pixbuf-query-loaders failed".into());
+                }
+                fs::write(local.join(dir).join("loaders.cache"), out.stdout)?;
+            }
+            // Fonts are listed in `/var`, which the live medium has in memory,
+            // and by each program that finds no list. No package on the medium
+            // has a GIO module, and GIO wants no list of none.
+            Some("fc-cache" | "gio-querymodules") => {}
+            other => {
+                return Err(format!(
+                    "{}: a package's trigger this does not know ({other:?})",
+                    path.display()
+                )
+                .into());
+            }
+        }
+    }
+    fs::remove_dir_all(&deferred)?;
     Ok(())
 }
 
