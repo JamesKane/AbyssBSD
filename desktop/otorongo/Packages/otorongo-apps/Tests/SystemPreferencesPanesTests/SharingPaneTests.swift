@@ -104,6 +104,20 @@ struct FixedReader: SharingReading {
         #expect(pane.instructionLabels[0].stringValue.hasPrefix("Allow others") && pane.instructionLabels[1].stringValue.isEmpty)
     }
 
+    /// By its own lock: a pane that only a test can unlock is of no use.
+    @Test func theLockInThePaneOpensAndShutsIt() throws {
+        _ = NSApplication.shared
+        let pane = SharingPane(sender: RecordingSender(), reader: FixedReader(), computerName: "mac")
+        let view = pane.ensureMainView()
+        let strip = try #require(pane.strip)
+        #expect(strip.isDescendant(of: view) && view.bounds.contains(strip.convert(strip.bounds, to: view)))
+        #expect(strip.text == PaneLockStrip.shutText)
+        strip.onToggle()
+        #expect(pane.isUnlocked && pane.remoteLoginBox?.isEnabled == true && strip.text == PaneLockStrip.openText)
+        strip.onToggle()
+        #expect(!pane.isUnlocked && pane.remoteLoginBox?.isEnabled == false)
+    }
+
     @Test func theToolsOutputIsRead() {
         let ifconfig = "rge0: flags=1008843<UP> metric 0 mtu 1500\n\tinet 192.168.0.34 netmask 0xffffff00\nlo0: flags=1\n\tinet 127.0.0.1 netmask 0xff000000\n"
         #expect(SharingState.address(ifconfig: ifconfig) == "192.168.0.34")

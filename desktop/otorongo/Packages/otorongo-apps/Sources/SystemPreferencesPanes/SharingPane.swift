@@ -90,6 +90,7 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
     private(set) var nameField: NSTextField?
     private(set) var remoteLoginBox: NSButton?
     private var statusLabel: NSTextField?
+    private(set) var strip: PaneLockStrip?
     private(set) var instructionLabels: [NSTextField] = []
 
     public init(sender: SettingsSending = HelperSender(), reader: SharingReading = SystemSharing(),
@@ -121,6 +122,10 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
         }
         statusLabel = c.label("", [154, 208, 420, 14], size: 11)
         PanePieces.note(c, ["Changes need an administrator, and the lock to be open."], x: 26, y: 280, width: 543)
+        let s = PaneLockStrip(frame: .zero)
+        s.onToggle = { [weak self] in self?.isUnlocked.toggle() }
+        c.place(s, [39, 300, 420, 24])
+        strip = s
         unlockedDidChange()
         return c
     }
@@ -128,6 +133,8 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
     public override func unlockedDidChange() {
         nameField?.isEnabled = isUnlocked
         remoteLoginBox?.isEnabled = isUnlocked
+        strip?.isUnlocked = isUnlocked
+        if isUnlocked, statusLabel?.stringValue == Self.lockedText { statusLabel?.stringValue = "" }
     }
 
     @IBAction public func nameEntered(_ sender: Any?) {
