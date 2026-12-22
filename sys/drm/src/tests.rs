@@ -3915,3 +3915,71 @@ fn firmware_names_are_tried_in_linuxkpis_order() {
         "iwlwifi_9000_pu_b0_jf_b0_46_ucode"
     );
 }
+
+/// A job that finishes when it is waited for, and says how far the display
+/// had been programmed then.
+struct Drawing {
+    calls: Calls,
+    done: std::sync::atomic::AtomicBool,
+    waited: Mutex<Vec<usize>>,
+}
+
+impl crate::Fence for Drawing {
+    fn signaled(&self) -> bool {
+        self.done.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn wait(&self, _s: &sched::Sleepable, _ns: u64) -> bool {
+        self.waited
+            .lock()
+            .unwrap()
+            .push(self.calls.lock().unwrap().len());
+        self.done.store(true, std::sync::atomic::Ordering::SeqCst);
+        true
+    }
+}
+
+#[test]
+fn a_buffer_is_shown_only_when_the_job_that_draws_it_has_finished() {
+    let (c, calls) = card_logged();
+    let f = open(&c);
+    let i = ids(&f);
+    // Handles are given in order: the first buffer is 1, the second 2.
+    let fb = make_fb(&f, 1920, 1080);
+    let next = make_fb(&f, 1920, 1080);
+    set_crtc(&f, &i, fb).unwrap();
+    take(&calls);
+    let draws = |handle: u32, write: bool| {
+        let job = Arc::new(Drawing {
+            calls: calls.clone(),
+            done: std::sync::atomic::AtomicBool::default(),
+            waited: Mutex::default(),
+        });
+        let g = f.gem(handle).unwrap();
+        g.reservation().lock().add(job.clone(), write, 0);
+        job
+    };
+    let flip = |fb_id| {
+        let a = DrmModeCrtcPageFlip {
+            crtc_id: i.crtc,
+            fb_id,
+            ..Default::default()
+        };
+        ctl(&f, DRM_IOCTL_MODE_PAGE_FLIP, &a)
+    };
+    let job = draws(2, true);
+    let reader = draws(2, false);
+    flip(next).unwrap();
+    // Once, and before anything was programmed.
+    assert_eq!(*job.waited.lock().unwrap(), [0]);
+    assert!(!take(&calls).is_empty(), "then the flip went through");
+    // One who only reads it holds nothing up.
+    assert!(reader.waited.lock().unwrap().is_empty());
+    // A flip refused because the last one has not shown does not wait.
+    let early = draws(1, true);
+    assert_eq!(flip(fb).err(), Some(Errno::EBUSY));
+    assert!(early.waited.lock().unwrap().is_empty());
+    fire(c.unit());
+    flip(fb).unwrap();
+    assert_eq!(*early.waited.lock().unwrap(), [0]);
+    c.unregister(&s());
+}

@@ -100,14 +100,20 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
     let mut at = 0;
     // The fences the new buffers wait for (`IN_FENCE_FD` of the planes).
     let mut waits = Vec::new();
+    let mut fenced = 0;
     for (obj, count) in objs.iter().zip(&counts) {
         let end = at + usize::try_from(*count).map_err(|_| Errno::EINVAL)?;
         for j in at..end {
-            if PropId(props[j]) == k.std.in_fence_fd && k.plane_index(ObjId(*obj)).is_some() {
+            if PropId(props[j]) == k.std.in_fence_fd
+                && let Some(plane) = k.plane_index(ObjId(*obj))
+            {
                 let fd = i32::try_from(values[j].cast_signed()).map_err(|_| Errno::EINVAL)?;
                 if fd >= 0 {
                     let env = crate::env().ok_or(Errno::ENXIO)?;
                     waits.push((env.import_syncfile)(s, fd)?.fence());
+                    if plane < 64 {
+                        fenced |= 1 << plane;
+                    }
                 }
                 continue;
             }
@@ -141,6 +147,7 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
             event: a.flags & DRM_MODE_PAGE_FLIP_EVENT != 0,
             user_data: a.user_data,
             force: None,
+            fenced,
         },
     )?;
     Ok(0)

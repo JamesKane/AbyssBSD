@@ -43,13 +43,41 @@ pub(crate) struct Flags {
     /// A controller a commit reaches even if no state of it changes (a
     /// page flip to the framebuffer already shown still owes its event).
     pub force: Option<usize>,
+    /// The planes (a bit each, by index) whose fence the caller gave
+    /// (`IN_FENCE_FD`) and has waited for: their buffers' own do not count.
+    pub fenced: u64,
 }
+
+/// How long a commit waits for the jobs that draw its buffers. A hung one
+/// is reset by its driver long before; then the buffer is shown as it is,
+/// so that a renderer's fault does not take the display.
+const DRAWN_WAIT_NS: u64 = 10_000_000_000;
 
 /// An event is one `drm_event_vblank`.
 const EVENT_LEN: usize = 32;
 
 /// The refresh interval of a controller with no mode: 60 hertz.
 const DEFAULT_FRAME_NS: u64 = 16_666_667;
+
+/// The unfinished jobs that write the buffers `new` puts on a plane.
+fn drawing(
+    old: &State,
+    new: &State,
+    planes: &[(Visible, Option<Arc<crate::kms::Fb>>)],
+    flags: &Flags,
+) -> Vec<Arc<dyn crate::Fence>> {
+    let mut fences = Vec::new();
+    for (i, (_, fb)) in planes.iter().enumerate() {
+        let given = i < 64 && flags.fenced & (1 << i) != 0;
+        if given || (flags.force.is_none() && old.planes[i].fb == new.planes[i].fb) {
+            continue;
+        }
+        for g in fb.iter().flat_map(|f| f.gems.iter().flatten()) {
+            fences.extend(g.reservation().lock().blocking(false, None));
+        }
+    }
+    fences
+}
 
 impl Kms {
     /// Records the card's unit, for timer callbacks.
@@ -387,6 +415,7 @@ impl Kms {
         flags: Flags,
     ) -> Result<(), Errno> {
         let id = self.commit_id.fetch_add(1, Ordering::Relaxed);
+        let mut drawn = false;
         let touched = loop {
             let guard = self.commit_lock.lock(s);
             let old = self.state.lock().clone();
@@ -410,6 +439,20 @@ impl Kms {
                         .all(|i| self.rt[*i].lock().pending.is_empty())
                 })?;
                 continue;
+            }
+            // What draws a new buffer finishes before it is shown (implicit
+            // synchronisation: `drm_gem_plane_helper_prepare_fb`). Once: a
+            // job that comes after the commit is the caller's affair.
+            if !drawn {
+                drawn = true;
+                let fences = drawing(&old, new, &planes, &flags);
+                if !fences.is_empty() {
+                    drop(guard);
+                    for f in fences {
+                        let _ = f.wait(s, DRAWN_WAIT_NS);
+                    }
+                    continue;
+                }
             }
             // Room for each event first: a refusal leaves everything as
             // it was.
