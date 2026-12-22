@@ -300,7 +300,7 @@ None exists yet.
 
 | # | Item | Source | Size |
 |---|---|---|---|
-| N1 | `pf` with NAT as a **loadable module** (module context S7), stock `pfctl`, `rc.d/pf` loads it; the network gate with and without it | R2 §10, §14 | L |
+| N1 | `pf` with NAT as a **loadable module** (module context S7), stock `pfctl`, `rc.d/pf` loads it; the network gate with and without it. **Design proposed 2026-12-22: [PF.md](PF.md)**, stages F0 to F6 | R2 §10, §14 | L |
 | N2 | `vlan`, `lagg`, `gif`, `wg` cloned interfaces (`wg` is the large one) | R2 §10 | M each |
 | N3 | Bridge spanning tree (`IFBIF_STP` returns `EOPNOTSUPP`) | CD:251 | S-M |
 | N4 | **GELI** (`geom_eli`, crypto(9)) with loader unlock, before an encrypted installer layout. **Done 2026-12-20** for the installer: AES-XTS version 7 providers, the loader's one prompt and key handover, boot attach, `attach`/`detach`/`onetime`, encrypted swap, the CPU's AES instructions; what is left is in INSTALLER.md §3.4 | R2 §10, §5 | L |

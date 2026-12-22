@@ -1,0 +1,156 @@
+# The packet filter: `pf`
+
+Status: **proposed** (2026-12-22), for the owner's decision on §9. It works out item N1 of
+[RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) and stage S7 of [MODULES.md](MODULES.md) §10. Already decided: `pf`
+is a loadable module ([ADR-0036](adr/0036-release-2-loadable-modules.md)), it calls the kernel's crates directly
+([ADR-0037](adr/0037-symbol-linked-modules.md)), and it is Rust, since C is allowed for `zfs.ko` and nowhere else
+([ADR-0038](adr/0038-openzfs.md), decision 4). The behavior reference is FreeBSD `release/15.2.0` (commit
+188a8982), whose `pf` differs from `../freebsd-src`'s.
+
+## 1. What it delivers
+
+Stock 15.2 `pfctl`, `/etc/rc.d/pf` and `/etc/pf.conf`, unchanged, on both architectures:
+
+- filtering with state (`pass`, `block`, `return`, `quick`, `match`), anchors, tables, macros, interface groups, `set skip`,
+  limits, timeouts and counters, for IPv4 and IPv6;
+- address translation: `nat`, `rdr`, `binat`, `nat-to`, `rdr-to`, `af-to`, port ranges and the pool types;
+- `scrub`, fragment reassembly, `route-to`, `reply-to`, `synproxy`, SYN cookies, source tracking, operating system
+  fingerprints, Ethernet rules, and `pflog`;
+- a filter for each VNET, so a VNET jail has its own rules.
+
+A machine without `pf_enable` loads none of it and pays one test of a pointer at each hook.
+
+## 2. Size
+
+FreeBSD's `pf.ko` is 13 C files, about 32,000 lines; `pf.c` is 11,500 and `pf_ioctl.c` 7,300. Its largest function is
+the state check for ICMP errors (1,070 lines). `pfsync` (3,450) and `pflow` (1,850) are modules of their own.
+This is the largest item of Release 2's networking.
+
+## 3. What the kernel has, and what it lacks
+
+| Needed | Today | Work |
+|---|---|---|
+| Hooks on the packet path (`pfil`) | None | New, §4 |
+| Module that is not a driver, with load and unload | Yes, for `zfs.ko` | Hooks, a netlink family and `/dev/pf` join what it can register |
+| Generic netlink families from a module | Only the controller, `nlctrl`, written as the one family | A registry; the controller lists what is registered |
+| Name-value lists | `lib/data/nv` | Used for the requests that still need them |
+| VNETs, `epair`, bridges | Yes | A per-VNET slot for the filter |
+| Tags on a packet (`pf_mtag`) | None: `PktHdr` is a small copied structure | One optional boxed tag, `None` costing a word |
+| `pflog0`, a cloned interface with a tap | The cloners and `bpf` | A cloner registered by the module |
+
+## 4. The hooks
+
+`sys/net/src/pfil.rs`, after FreeBSD's `pfil(9)`: for each VNET a head for IPv4, IPv6, their locally delivered
+packets, and Ethernet frames, each holding at most a short list of filters, read inside the network epoch and replaced as a
+whole by a writer. The answer is an enum: `Pass(Packet)`, `Dropped`, `Consumed` (the filter kept it or sent it on), or
+`Refused(Errno, ...)`. The filter takes the packet by value, so nothing can go on using a dropped one.
+
+Where they are called, as in FreeBSD:
+
+| Point | In AbyssBSD | Remarks |
+|---|---|---|
+| IPv4 in | `ip::input`, after the length checks, before the destination is decided | The filter may change the destination: header and `classify` are read again |
+| IPv4 out | `ip::output_full`, after the route and the source are chosen, before the delayed checksum and fragmenting | The destination may change: the route is chosen again |
+| IPv4 forwarding | Both of the above | `forward` looks at the route before it sends: it must use the filter's answer |
+| IPv6 in and out | `ip6::input`, `ip6::output_if` | §4.1 |
+| Ethernet in and out | `sys/net/src/ether.rs` | For `ether` rules |
+| Bridge members | `sys/net/src/bridge.rs` | Its `pfil_*` settings exist already and do nothing |
+
+**The short cuts must know of the filter.** `ip::output_cached` sends a UDP datagram by a remembered way, past the whole of
+`output_full`; TCP's receive offload and any later short cut are the same kind. With a hook present in that VNET they are not
+taken. A test sends through each of them with a rule that blocks.
+
+### 4.1 IPv6 output runs under the interfaces' lock
+
+`ip6::output_if` is given the locked tables and does everything under that lock: the route, the source, multicast copies,
+fragments, neighbor resolution. A filter cannot run there. It may send a reset or an ICMP error of its own, or a packet by
+another route, which takes the same lock; and it would hold every sender up while it evaluates rules. IPv4 does not have the
+problem: its output reads a view inside the epoch.
+
+So IPv6 output is first put in IPv4's form: route and source from the view, the filter with no lock held, then the lock for
+the neighbor alone. Its callers that hold the lock while they send (`nd6`, `mld6`, `icmp6`, `raw6`, `udp`) change to collect
+packets under it and send them after. This comes before any of `pf`, and it stands on its own: IPv6 senders
+stop waiting for one another.
+
+## 5. The module
+
+| Place | Holds |
+|---|---|
+| `sys/net/src/pfil.rs` | The hooks, in the kernel |
+| `modules/pf/engine` | Everything that decides: packets described, rules, tables, states, translation, normalising. No kernel calls: time, random numbers, interfaces and sending come through one trait, so it runs under host tests |
+| `modules/pf/src` | Load and unload, the hooks, `/dev/pf`, the netlink family `pfctl`, sysctls, the purge thread, `pflog` |
+| `lib/base/abi` | The structures of `pfvar.h` and the `PFNL_*` numbers, checked against FreeBSD's headers by `abi-check` |
+
+**Types, not flags, where FreeBSD relies on care.** An address is an enum by family. A state holds its key as seen on the wire and as seen
+by the stack, and the two are different types, because mixing them up is translation's classic mistake. A rule's action is an enum
+carrying what that action needs.
+
+**Rules** are immutable once committed. `DIOCXBEGIN` gives a ticket and an inactive set, rules are added to it, and
+`DIOCXCOMMIT` publishes the whole set at once; readers are inside the epoch. FreeBSD holds a read-mostly lock over each packet instead.
+Skip steps are computed at commit, as FreeBSD's are. Counters are per CPU.
+
+**States** are in two hash tables, by key and by identity, 131,072 rows each as FreeBSD's, one lock to a row, made when the filter is
+first enabled and not at load. The order is FreeBSD's: the identity row's lock is the state's. A purge thread goes over a part of
+the table each pass, by `PFTM_INTERVAL`.
+
+**Tables** need the longest matching prefix. FreeBSD uses its radix tree (`radix.c`, BSD-licensed), which is the
+reference: nothing in `sys/` does this yet, since the routes are a list. The tree is written to serve both.
+
+**Untrusted input** comes from two sides. Packets: every header is read through bounds-checked parsing, and a packet that does not parse is
+dropped with `PFRES_SHORT` or `PFRES_NORM`. The control device: root only, but every count and length is limited before anything is allocated.
+
+## 6. The control side
+
+15.2's `pfctl` uses **33 netlink commands** of the family `pfctl` for rules, states, tables, timeouts, limits, status and
+start and stop, and about **50 ioctls** on `/dev/pf` for the rest: the transactions, most table address requests, fingerprints, interface
+flags, SYN cookies, Ethernet rules, source nodes. Five of the largest take name-value lists.
+
+Requests that only older `pfctl` binaries make (`DIOCADDRULE` with its raw structure, `DIOCGETSTATES`, the `V0` forms)
+are left out and answer `ENOTTY`; the ABI target is 15.x ([ADR-0004](adr/0004-abi-target.md)). Programs from packages that use them would be
+the reason to add one.
+
+## 7. Stages
+
+Each ends green on both architectures, committed, with host tests and one boot case.
+
+| Stage | Contents | Exit |
+|---|---|---|
+| **F0** | IPv6 output without the interfaces' lock (§4.1) | The IPv6 cases pass as before |
+| **F1** | `pfil` hooks, the netlink registry, `pf.ko` that loads, unloads and answers `pfctl -s info`, `-e`, `-d`, limits and timeouts | `service pf onestart` with an empty rule file; a hook that blocks everything stops every path, short cuts included |
+| **F2** | Rules, anchors, tables, states for TCP, UDP, ICMP and others, `return`, `set skip`, counters | `pass_block`, `anchor`, `table`, `match`, `icmp`, `icmp6`, `set_skip`, `killstate`, `counters` |
+| **F3** | Translation, for IPv4 and IPv6, with ICMP errors translated, port allocation and pools | `nat`, `rdr`, `nat64`; a VM behind AbyssBSD reaches the network |
+| **F4** | `scrub`, reassembly, `modulate`, `synproxy`, SYN cookies, `route-to`, `reply-to`, source tracking, fingerprints | `scrub*`, `fragmentation*`, `route_to`, `syncookie`, `synproxy`, `src_track` |
+| **F5** | `pflog`, Ethernet rules, bridges, `dup-to`, `pf` in VNET jails | `pflog`, `ether`, `mbuf` |
+| **F6** | FreeBSD's whole `tests/sys/netpfil/pf`, each case passing or listed with a reason; speed | §8 |
+
+F3 is where `pf` becomes useful for what most people want: a firewall that shares one connection.
+
+## 8. Tests and speed
+
+- **Host**: the engine against packets built in tests. The TCP window tracking, translation with checksum updates, and the skip
+  steps each get a comparison with a plain, slow version over generated input.
+- **FreeBSD's cases**: 54 shell files (352 cases) with their Python helpers, many needing `scapy`. They build routers from
+  VNET jails and `epair`, which work here.
+- **Not a lockout**: a boot case enables `block all` over the test's own connection and checks that the console still disables it.
+- **Speed**: the network component passes with `pf` absent, with it loaded and disabled, and with a short rule set that
+  keeps state, the last against stock FreeBSD with the same rules
+  ([ADR-0014](adr/0014-performance-parity-per-component.md)).
+
+## 9. For the owner to decide
+
+**a. Left out of Release 2.** Proposed: `pfsync` and `pflow` (failover pairs of firewalls and flow export; modules of their own);
+`divert-to` and the `dummynet` limits (they need `divert` sockets and `dummynet`, which we do not have); SCTP; and ALTQ, which stock
+`GENERIC` does not have either, so `pfctl` prints the same message as there. The test cases for them are listed as absent.
+
+**b. The order.** Proposed: F0 to F3, then the other networking items (`vlan`, `lagg`, `gif`, `wg`, spanning tree), then F4 to F6.
+That gives a working firewall with address translation early and does not leave the smaller items waiting for the rarer half
+of `pf`. The other way is to finish `pf` first.
+
+## 10. Risks
+
+- **The state check is where the subtlety is.** FreeBSD's TCP window rules have twenty years of exceptions in them. They are taken over with their
+  reasons, and a deviation needs a test.
+- **Checksums left to the hardware.** Translation changes headers whose checksum the device will finish. Both cases, finished and
+  unfinished, are tested for every rewrite.
+- **Unloading.** A packet may be inside a hook while the module goes. The hooks are removed, the epoch is waited for, then the states go
+  ([MODULES.md](MODULES.md) §7).
