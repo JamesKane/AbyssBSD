@@ -23,7 +23,7 @@ The window, toolbar, controls and type are the verified parts ([sysprefs-general
 ## Deviations
 
 - System-wide: the name goes to `settings-helper` as `.setHostName`, Remote Login as `.setSharing(.remoteLogin, enabled:)`, through an injected sender, and only while the padlock is open (`isUnlocked`). A name the helper would refuse is not sent.
-- The helper does not apply `setSharing` yet (it answers `failed`); the pane shows that answer and puts the box back. The state is not read back from the system.
+- On FreeBSD and AbyssBSD the helper sets `sshd_enable` and starts or stops sshd; elsewhere it answers `failed`, and the pane shows that and puts the box back. The state is read from the system when the pane opens. The `ssh` line and the key's fingerprint under Remote Login are ours.
 - Jaguar's Services table with Start/Stop, and the Firewall and Internet tabs, are absent.
 
 Checked by tests (`SharingPane`'s suite under `SystemPreferencesPanesTests`) and by looking at the render, not by pixels against a reference.

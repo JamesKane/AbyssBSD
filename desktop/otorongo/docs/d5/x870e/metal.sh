@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # metal.sh: C1 and C2 on the real display: WindowServer run on the DRM output, alone, then with GL and hostile clients
 S=/usr/local/libexec/otorongo-smoke; W=/usr/local/bin/WindowServer; D=/var/run/user/1001/c; O=/tmp/metal
 rm -rf $D; mkdir -p $D $O; chown live $D $O; chmod 700 $D

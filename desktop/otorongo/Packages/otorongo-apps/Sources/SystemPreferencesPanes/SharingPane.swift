@@ -4,8 +4,9 @@
 // computer's name and the list of services, of which Remote Login is the one
 // there is. Both are system-wide, so they go to `settings-helper` as typed
 // plans through an injected sender, and only while the padlock is open. The
-// pane does not read the state back from the system: the helper's answer is
-// shown, and a refused change puts the checkbox back.
+// state is read from the system when the pane opens and after a change; a
+// refused change puts the checkbox back. While Remote Login is on, the pane
+// says what to type at the other computer, and the key it will be shown.
 
 @_spi(Otorongo) import AppKit
 import Foundation
@@ -27,13 +28,26 @@ public struct HelperSender: SettingsSending {
 
 public struct SharingModel {
     public var computerName: String
-    public var remoteLogin = false
+    public private(set) var state: SharingState
+    public var remoteLogin: Bool { state.remoteLogin }
     public private(set) var status = ""
     private let sender: SettingsSending
+    private let reader: SharingReading
+    private let user: String
 
-    public init(computerName: String, sender: SettingsSending) {
+    public init(computerName: String, sender: SettingsSending, reader: SharingReading, user: String = NSUserName()) {
         self.computerName = computerName
         self.sender = sender
+        self.reader = reader
+        self.user = user
+        state = reader.read()
+    }
+
+    /// What to do at the other computer, while Remote Login is on.
+    public var instructions: [String] {
+        guard remoteLogin else { return ["Allow others to log in to this computer from the network.", ""] }
+        return ["To log in from another computer, type: ssh \(user)@\(state.address ?? computerName)",
+                state.fingerprint.map { "Its key: \($0)" } ?? ""]
     }
 
     /// Ask for the name. A name the helper would refuse is not sent. Returns whether it was applied.
@@ -53,7 +67,7 @@ public struct SharingModel {
     @discardableResult
     public mutating func setRemoteLogin(_ on: Bool) -> Bool {
         let (s, m) = sender.send(.setSharing(.remoteLogin, enabled: on))
-        if s == .done { remoteLogin = on; status = on ? "Remote Login is on." : "Remote Login is off." } else { status = Self.say(s, m) }
+        if s == .done { state = reader.read(); state.remoteLogin = on; status = on ? "Remote Login is on." : "Remote Login is off." } else { status = Self.say(s, m) }
         return s == .done
     }
 
@@ -76,9 +90,11 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
     private(set) var nameField: NSTextField?
     private(set) var remoteLoginBox: NSButton?
     private var statusLabel: NSTextField?
+    private(set) var instructionLabels: [NSTextField] = []
 
-    public init(sender: SettingsSending = HelperSender(), computerName: String = ProcessInfo.processInfo.hostName) {
-        model = SharingModel(computerName: computerName, sender: sender)
+    public init(sender: SettingsSending = HelperSender(), reader: SharingReading = SystemSharing(),
+                computerName: String = ProcessInfo.processInfo.hostName) {
+        model = SharingModel(computerName: computerName, sender: sender, reader: reader)
         super.init()
     }
 
@@ -98,12 +114,13 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
         let box = NSBox(frame: .zero)
         box.boxType = .primary
         box.titlePosition = .noTitle
-        c.place(box, [154, 104, 415, 70])
+        c.place(box, [154, 104, 415, 88])
         remoteLoginBox = c.checkbox("Remote Login", on: model.remoteLogin, [168, 116, 200, 18], target: self, action: Selector("remoteLoginChanged:"))
-        c.label("Allow others to log in to this computer from the network.", [186, 138, 380, 14], size: 11)
-        statusLabel = c.label("", [154, 190, 420, 14], size: 11)
-        PanePieces.note(c, ["Changes need an administrator, and the lock to be open.",
-                            "The state of Remote Login is not read back from the system."], x: 26, y: 280, width: 543)
+        instructionLabels = model.instructions.enumerated().map { i, line in
+            c.label(line, [186, 138 + CGFloat(i) * 18, 380, 14], size: 11)
+        }
+        statusLabel = c.label("", [154, 208, 420, 14], size: 11)
+        PanePieces.note(c, ["Changes need an administrator, and the lock to be open."], x: 26, y: 280, width: 543)
         unlockedDidChange()
         return c
     }
@@ -129,6 +146,7 @@ public final class SharingPane: NSPreferencePane, NSControlTextEditingDelegate {
             return
         }
         if !model.setRemoteLogin(b.state == .on) { b.state = model.remoteLogin ? .on : .off }
+        for (label, line) in zip(instructionLabels, model.instructions) { label.stringValue = line }
         statusLabel?.stringValue = model.status
     }
 

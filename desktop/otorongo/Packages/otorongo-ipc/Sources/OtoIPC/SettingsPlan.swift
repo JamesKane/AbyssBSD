@@ -191,7 +191,10 @@ public enum SettingsClient {
         // `release()` and an explicit close: an OwnedFD is closed after its last use, which for `.raw` as the last argument is before the call.
         let sock = try IPC.connect(path: path ?? Self.path).release()
         defer { close(sock) }
-        var tv = timeval(tv_sec: 5, tv_usec: 0)
+        // A service's first start may have keys to make, slowly on a small machine.
+        var seconds = 5
+        if case .setSharing = plan { seconds = 60 }
+        var tv = timeval(tv_sec: seconds, tv_usec: 0)
         _ = unsafe setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         try UnixSocket.send(sock, bytes, endOfRecord: true)
         let got = try UnixSocket.receive(sock, capacity: 1024, maxDescriptors: 0)

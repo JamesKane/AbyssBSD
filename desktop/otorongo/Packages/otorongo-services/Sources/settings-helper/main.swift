@@ -28,6 +28,13 @@ struct Unsupported: Error, CustomStringConvertible {
     var description: String
 }
 
+#if !os(Linux)
+let rcSettings = RCSettings { argv in
+    let r = Spawn.run(argv, stderr: .merge)
+    return (r.code, r.stdoutText)
+}
+#endif
+
 /// Applies plans to this system. Each is a few system calls on values the plan's decoder has already checked.
 struct SystemExecutor: PlanExecutor {
     func apply(_ plan: SettingsPlan) throws {
@@ -56,9 +63,15 @@ struct SystemExecutor: PlanExecutor {
             guard rc == 0 else {
                 throw Unsupported(description: unsafe "sethostname: \(String(cString: strerror(errno)))")
             }
-        case .setSharing:
-            // Per-system (rc.conf and service(8), or systemd); added with the Sharing pane.
-            throw Unsupported(description: "sharing is not applied by this build")
+            #if !os(Linux)
+            try rcSettings.keepHostName(name)
+            #endif
+        case .setSharing(.remoteLogin, let on):
+            #if os(Linux)
+            throw Unsupported(description: "sharing is not applied on this system")
+            #else
+            try rcSettings.setRemoteLogin(on)
+            #endif
         }
     }
 }

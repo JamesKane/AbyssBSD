@@ -118,7 +118,7 @@ Know before you trust a pane:
 | Dock | Applied at once to the running Dock |
 | Screen Effects | The idle time with "Use my user account password" locks the screen after that long (below). A corner marked with a check locks the screen (when a password is asked) after the pointer rests in it for 0.3 s |
 | Date & Time | The time and the time zone go through `settings-helper`, a small privileged service that **refuses a caller outside the `wheel` group**, when the padlock is open. There is no network time |
-| Sharing | The computer's name is applied through the helper; **Remote Login reverts** (the helper does not yet support it) |
+| Sharing | The computer's name and Remote Login, through the helper; both last across a restart. While Remote Login is on, the pane shows what to type at the other computer (`ssh you@address`) and the fingerprint of this computer's key |
 | Keyboard, Mouse, Displays, Universal Access | **Saved, not applied**: the seat and compositor do not read the values yet |
 | Accounts, Network, Sound, Startup Disk, Software Update, Login Items, Desktop, My Account | Built from the 10.2 design; five have no Jaguar capture, so they are composed, not checked. Check what each actually does before relying on it |
 

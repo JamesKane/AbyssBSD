@@ -156,8 +156,8 @@ Built by four parallel agents, each in its own files, then reviewed together. 24
 - **Composed, no reference (REFERENCE-SCREENS §5):** Desktop, Dock, My Account, Accounts, Login Items, Sound,
   Network, Sharing, Software Update, Startup Disk (`refcheck/sysprefs-<id>-composed.md`).
 - **Through `settings-helper`:** Date & Time (`setTimeZone`, `setTime`) and Sharing (`setHostName`, `setSharing`),
-  by an injected sender and only when unlocked. `setSharing` is still unsupported in the helper, so Remote Login
-  reverts; no NTP plan exists.
+  by an injected sender and only when unlocked. The helper applies both (2026-12-22: `sysrc` and `service`, and the
+  name is kept in rc.conf too); no NTP plan exists.
 - **Saved, not applied:** key repeat, pointer speed, display options, Universal Access switches. The seat and
   compositor must read them.
 - **Debt found:** `openPane` is unwired in the shell (Energy Saver → Screen Effects, Date & Time → International);

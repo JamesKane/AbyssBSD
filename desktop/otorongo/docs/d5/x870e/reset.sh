@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # reset.sh MODE: on the X870E, a live session with programs open; MODE reset = a chip reset in the middle, none = control
 mode=$1; L=/var/log/otorongo_session.log
 service otorongo_session onestop >/dev/null 2>&1; sleep 1; service otorongo_session onestart >/dev/null

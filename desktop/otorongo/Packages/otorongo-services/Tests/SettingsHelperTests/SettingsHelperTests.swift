@@ -57,6 +57,55 @@ final class Recorder: PlanExecutor, @unchecked Sendable {
     }
 }
 
+@Suite struct RCSettingsTests {
+    /// A system of which only sshd is known.
+    final class Fake: @unchecked Sendable {
+        nonisolated(unsafe) var enabled = "NO", running = false, broken = false, ran: [String] = []
+        var settings: RCSettings { RCSettings { self.run($0) } }
+        func run(_ argv: [String]) -> (code: Int32, output: String) {
+            ran.append(argv.dropFirst().joined(separator: " "))
+            switch argv.dropFirst().joined(separator: " ") {
+            case "-n sshd_enable": return (0, enabled + "\n")
+            case "sshd_enable=YES": enabled = "YES"
+            case "sshd_enable=NO": enabled = "NO"
+            case "sshd onestatus": return (running ? 0 : 1, "")
+            case "sshd onestart": if broken { return (1, "Starting sshd.\nno keys\n") }; running = true
+            case "sshd onestop": running = false
+            default: break
+            }
+            return (0, "")
+        }
+    }
+
+    @Test func remoteLoginHoldsNowAndAfterARestart() throws {
+        let f = Fake()
+        try f.settings.setRemoteLogin(true)
+        #expect(f.enabled == "YES" && f.running)
+        try f.settings.setRemoteLogin(false)
+        #expect(f.enabled == "NO" && !f.running)
+    }
+
+    @Test func aRunningServiceIsNotStartedAgain() throws {
+        let f = Fake()
+        f.running = true
+        try f.settings.setRemoteLogin(true)
+        #expect(f.enabled == "YES" && !f.ran.contains("sshd onestart"))
+    }
+
+    @Test func aServiceThatDoesNotStartIsNotLeftEnabled() {
+        let f = Fake()
+        f.broken = true
+        let e = #expect(throws: RCSettings.Failed.self) { try f.settings.setRemoteLogin(true) }
+        #expect(f.enabled == "NO" && e?.description == "service: no keys")
+    }
+
+    @Test func theHostNameIsKept() throws {
+        let f = Fake()
+        try f.settings.keepHostName("box")
+        #expect(f.ran == ["hostname=box"])
+    }
+}
+
 @Suite struct SettingsHelperTests {
     static let wheel: Set<UInt32> = [1000]
     func helper(_ r: Recorder) -> SettingsHelper {

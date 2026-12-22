@@ -197,6 +197,7 @@ let package = Package(
         // The panes themselves, one file each (PHASE6 S2).
         .target(name: "SystemPreferencesPanes", dependencies: [
             "PrefPaneKit", .product(name: "OtoAppKit", package: "otorongo-appkit"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "SystemPreferencesPanesTests", dependencies: [

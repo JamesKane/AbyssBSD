@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # ff.sh: Firefox in the live session on the Radeon, a WebGL page; then a chip reset under it
 L=/var/log/otorongo_session.log; U="env XDG_RUNTIME_DIR=/var/run/user/1001 WAYLAND_DISPLAY=/var/run/user/1001/otorongo/wayland-0 HOME=/var/home/live MOZ_ENABLE_WAYLAND=1 PATH=/bin:/usr/bin:/usr/local/bin"
 service otorongo_session onestatus >/dev/null 2>&1 || { service otorongo_session onestart >/dev/null; sleep 8; }
