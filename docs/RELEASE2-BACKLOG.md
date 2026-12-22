@@ -361,6 +361,9 @@ None exists yet.
 | X11 | Compile-time lock-level tokens not built; aarch64 numbers not recorded for some items; unsafe-review upkeep (about 40 interfaces, `unsafe-review.tsv`) | ROADMAP:114, 137 | S-M |
 | X12 | **Disk requests are not sorted**: the deferred list (`sys/storage/src/disk.rs`) is first come, first served, and so is what a slow USB stick gets. FreeBSD sorts by block with `bioq_disksort` (`cam_iosched.c`), and turns that off for disks that say they do not rotate. A read behind a full running limit waits about 4 s on a USB 2 stick (limit over speed) | D5 on the X870E | S-M |
 | X13 | **Orange Pi: a YouTube stream in Firefox was interrupted about 45 s in** (picture and sound were right until then; the owner, 2026-12-22). The same clip kept playing on the X870E with the software renderer. Cause unknown: not yet looked at whether data stopped arriving (network) or the player stopped (sound, video, memory) | owner | S-M |
+| X14 | **The padlock in System Preferences asks for no password** (Date & Time, Sharing): it opens on a click, and `settings-helper` carries out the request of any process of a user in `wheel`. So any program an administrator runs can turn on Remote Login or set the clock. The helper has to demand the proof, not the pane. Needs the owner's decision | D5 on the X870E | S-M |
+| X15 | **`cargo xtask deploy` refuses a ZFS root**: it knows only the `abyssroot` UFS partition, so a kernel for an installed ZFS system is copied by hand | D5 on the X870E | S |
+| X16 | Desktop with Firefox: its window has no Aqua title bar (PHASE7 §8 expects one), and the Dock and the Finder show the same generic icon for it and for other programs | D5 on the X870E | S-M |
 
 ### 12.3 Tooling and CI
 
