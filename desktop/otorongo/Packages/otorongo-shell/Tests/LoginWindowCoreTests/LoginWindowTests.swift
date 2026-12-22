@@ -249,6 +249,24 @@ import Testing
         #expect(sup.run() == 0)
         #expect(sup.journal.filter { $0 == "dock started" }.count == 1)
         #expect(sup.journal.contains("the WindowServer exited; ending the session"))
+        #expect(sup.ending == .died)
+    }
+
+    @Test func theLoginWindowComesBackAfterALogOut() throws {
+        let s = try Harness()
+        let sup = s.supervisor([])
+        let done = s.runInBackground(sup)
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+        #expect(sup.ending == .loggedOut)
+        #expect(SessionEnding.loggedOut.startsOver(upFor: 0, autologin: true))
+        #expect(SessionEnding.died.startsOver(upFor: 0, autologin: false))
+        // One that logs itself in and dies at once would do it for ever.
+        #expect(!SessionEnding.died.startsOver(upFor: 1, autologin: true))
+        for ending: SessionEnding in [.stopped, .failed, .restart, .shutDown] {
+            #expect(!ending.startsOver(upFor: 100, autologin: false))
+        }
     }
 
     @Test func aWindowServerThatNeverListensEndsTheSessionAtOnce() throws {

@@ -25,7 +25,7 @@ if [ -n "${OTO_GREETER_PASSWORD:-}" ]; then pw=$OTO_GREETER_PASSWORD; auth=; fi
 E="XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0"
 mkfifo "$R/keys"
 env XDG_RUNTIME_DIR=$R HOME=$H "$LW" --headless --windowserver "$WS" --no-bootstrapd \
-    --greeter "$GR" $auth --user "$me=Smoke Tester" --computer "Smoke Mac" -- >"$R/lw.log" 2>&1 &
+    --greeter "$GR" $auth --user "$me=Smoke Tester" --computer "Smoke Mac" -- --relogin >"$R/lw.log" 2>&1 &
 lw=$!
 i=0; while [ $i -lt 50 ] && ! [ -S "$R/otorongo/wayland-0" ]; do sleep 0.2; i=$((i + 1)); done
 [ -S "$R/otorongo/wayland-0" ] || { echo "no display"; cat "$R/lw.log"; kill $lw 2>/dev/null; exit 1; }
@@ -45,6 +45,11 @@ kill -0 $lw 2>/dev/null || { echo "loginwindow ended after a wrong password"; ok
 grep -q "$me logged in" "$R/lw.log" || { echo "the right password did not log in"; ok=0; }
 grep -q "session is up" "$R/lw.log" || { echo "the session did not start"; ok=0; }
 exec 3>&-
-kill $lw 2>/dev/null; wait $lw 2>/dev/null
+# When the session goes, the login window comes back, in the same process; and a stop still ends it.
+pkill -P $lw WindowServer; i=0
+while [ $i -lt 40 ] && [ "$(grep -c "greeter started" "$R/lw.log")" -lt 2 ]; do sleep 0.2; i=$((i + 1)); done
+[ "$(grep -c "greeter started" "$R/lw.log")" -eq 2 ] && kill -0 $lw 2>/dev/null || { echo "the login window did not come back"; ok=0; }
+# The greeter first: loginwindow waits for its answer, and a killed loginwindow would leave it behind.
+gr=$(pgrep -P $lw); kill $lw 2>/dev/null; wait $lw 2>/dev/null; [ -z "$gr" ] || kill $gr 2>/dev/null
 if [ $ok = 1 ]; then echo "greeter: ok"; exit 0; fi
 echo "greeter: failed"; tail -8 "$R/lw.log" "$R/vk.out" 2>/dev/null; exit 1

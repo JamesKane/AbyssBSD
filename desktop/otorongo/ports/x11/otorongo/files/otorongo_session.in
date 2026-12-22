@@ -80,7 +80,7 @@ otorongo_session_prestart()
 	path="/sbin:/bin:/usr/sbin:/usr/bin:%%PREFIX%%/sbin:%%PREFIX%%/bin:${home}/bin"
 	command_args="-f -u ${session_user} -p ${pidfile} -o ${logfile} -T ${name} \
 /usr/bin/env HOME=${home} USER=${session_user} LOGNAME=${session_user} \
-XDG_RUNTIME_DIR=${runtime} LIBSEAT_BACKEND=seatd PATH=${path} ${mode} ${otorongo_session_args} \
+XDG_RUNTIME_DIR=${runtime} LIBSEAT_BACKEND=seatd PATH=${path} OTO_RELOGIN=1 ${mode} ${otorongo_session_args} \
 %%PREFIX%%/bin/otorongo-session"
 	# seatd binds the session to the virtual terminal that is in front when
 	# it opens the seat, so the VT is taken first and waited for. `vt(4)`

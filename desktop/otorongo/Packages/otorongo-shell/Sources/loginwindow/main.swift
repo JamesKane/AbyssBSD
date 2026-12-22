@@ -12,7 +12,11 @@
 //               [--bootstrapd PATH | --no-bootstrapd]
 //               [--shell PATH ...] [--service NAME=PATH ...]
 //               [--shell-service NAME=PATH ...] [--lock PATH | --no-lock] [--login-items PLIST]
-//               [--agents DIR ...]
+//               [--agents DIR ...] [--relogin]
+//
+// --relogin is the installed service's: after a log out, or when the session dies, this program starts itself over
+// (the same process, so whoever watches it sees one), and the login window's Restart and Shut Down are done. Without
+// it loginwindow exits when the session ends, as a development session and the tests want.
 //
 // --shell starts a shell process, --service a service that may claim the
 // system name NAME, and --shell-service one process that is both. They start
@@ -34,6 +38,11 @@ import Foundation
 @_spi(Otorongo) import OtoPlatform
 @_spi(Otorongo) import OtoIPC
 @_spi(Otorongo) import LoginWindowCore
+
+// Blocked while this program started itself over (below): a stop that came then ends it here.
+var heldSignals = sigset_t()
+unsafe sigemptyset(&heldSignals)
+unsafe sigprocmask(SIG_SETMASK, &heldSignals, nil)
 
 // Nothing this session starts is told which of its arguments are files an
 // open request handed it: only `lsd` says so, for what it starts itself.
@@ -76,6 +85,7 @@ var components: [ComponentSpec] = []
 var loginItemsPlist: String?
 var lockPath: String?
 var noLock = false
+var relogin = false
 var agentDirectories: [String] = []
 while let a = args.popFirst() {
     switch a {
@@ -91,7 +101,7 @@ while let a = args.popFirst() {
         var g = [value(for: a)]
         while let n = args.first, n != "--" , !n.hasPrefix("--windowserver"), !n.hasPrefix("--shell"), !n.hasPrefix("--service"),
               !n.hasPrefix("--bootstrapd"), !n.hasPrefix("--lock"), !n.hasPrefix("--no-lock"), !n.hasPrefix("--no-bootstrapd"), !n.hasPrefix("--login-items"), !n.hasPrefix("--agents"),
-              n != "--autologin", n != "--headless" { g.append(args.removeFirst()) }
+              n != "--autologin", n != "--headless", n != "--relogin" { g.append(args.removeFirst()) }
         if args.first == "--" { args.removeFirst() }
         greeter = g
     case "--windowserver": windowServer = value(for: a)
@@ -102,6 +112,7 @@ while let a = args.popFirst() {
     case "--shell-service": components.append(service(a, value(for: a), privileged: true))
     case "--lock": lockPath = value(for: a)
     case "--no-lock": noLock = true
+    case "--relogin": relogin = true
     case "--login-items": loginItemsPlist = value(for: a)
     case "--agents": agentDirectories.append(value(for: a))
     default: fail("unknown argument \(a)")
@@ -178,4 +189,28 @@ let supervisor = Supervisor(
     windowServerEnvironment: windowServerEnvironment,
     layout: layout, components: declared.components + components, loginItems: items, greeter: greeter,
     controlPath: layout.socketDir + "/loginwindow.sock")
-exit(supervisor.run())
+let code = supervisor.run()
+guard relogin else { exit(code) }
+
+func note(_ line: String) { FileHandle.standardError.write(Data("loginwindow: \(line)\n".utf8)) }
+
+var again = supervisor.ending.startsOver(upFor: supervisor.upFor, autologin: autologin)
+if supervisor.ending == .restart || supervisor.ending == .shutDown {
+    // shutdown(8) is for root and the group operator.
+    let r = Spawn.run(["/sbin/shutdown", supervisor.ending == .restart ? "-r" : "-p", "now"], stderr: .merge)
+    if !r.succeeded {
+        note("shutdown: \(r.stdoutText)")
+        again = true
+    }
+}
+guard again, let own = try? Platform.selfExecutable() else { exit(code) }
+note("starting over")
+// From here a stop waits for the new start, which lets it through; the descriptors stay behind.
+unsafe sigaddset(&heldSignals, SIGTERM)
+unsafe sigaddset(&heldSignals, SIGINT)
+unsafe sigaddset(&heldSignals, SIGHUP)
+unsafe sigprocmask(SIG_BLOCK, &heldSignals, nil)
+closefrom(3)
+var argv: [UnsafeMutablePointer<CChar>?] = unsafe CommandLine.arguments.map { unsafe strdup($0) } + [nil]
+unsafe execv(own, &argv)
+fail("could not start over: errno \(errno)", code: 1)

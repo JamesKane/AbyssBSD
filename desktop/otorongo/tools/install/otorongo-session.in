@@ -6,6 +6,7 @@
 #   otorongo-session            ask who is logging in (the greeter), on the display
 #   OTO_AUTOLOGIN=1 otorongo-session     log in the current user at once (development, kiosks)
 #   OTO_HEADLESS=1 otorongo-session      no display (tests)
+#   OTO_RELOGIN=1 otorongo-session       the login window again after a log out (the rc script)
 #
 # The components are in @PREFIX@/libexec/otorongo; applications are in @PREFIX@/Applications.
 # OTO_APPLICATION_DIRS, OTO_AGENTS and XDG_RUNTIME_DIR override what they name.
@@ -20,6 +21,7 @@ mode=--greeter
 set -- "$mode"
 [ "$mode" != --greeter ] || set -- --greeter "$LIBEXEC/oto-greeter"
 [ -z "${OTO_HEADLESS:-}" ] || set -- "$@" --headless
+[ -z "${OTO_RELOGIN:-}" ] || set -- "$@" --relogin
 exec "$PREFIX/bin/loginwindow" "$@" \
     --windowserver "$PREFIX/bin/WindowServer" \
     --bootstrapd "$LIBEXEC/bootstrapd" \

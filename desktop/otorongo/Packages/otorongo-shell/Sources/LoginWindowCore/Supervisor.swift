@@ -72,6 +72,9 @@ public final class Supervisor {
     private var signalFD: Int32 = -1
     private var stopping = false
     private var exitCode: Int32 = 0
+    /// How it ended, once `run` has returned, and how long the session was up.
+    public private(set) var ending = SessionEnding.failed
+    public private(set) var upFor = 0.0
 
     /// Every decision, in order, so tests can assert on them.
     public private(set) var journal: [String] = []
@@ -126,9 +129,16 @@ public final class Supervisor {
             log("could not start the session: \(why)")
             exitCode = 1
         } else {
+            let since = monotonicSeconds()
             loop()
+            upFor = monotonicSeconds() - since
         }
         teardown()
+        // One that came while the session was being ended is not lost.
+        if signalFD >= 0 {
+            var p = pollfd(fd: signalFD, events: Int16(POLLIN), revents: 0)
+            if unsafe poll(&p, 1, 0) > 0 { ending = .stopped }
+        }
         return exitCode
     }
 
@@ -207,8 +217,12 @@ public final class Supervisor {
             guard name == mine else { return "\(name) logged in, but this loginwindow can only start \(mine)'s session" }
             log("\(name) logged in")
             return nil
-        case .restart: return "restart requested"
-        case .shutDown: return "shut down requested"
+        case .restart:
+            ending = .restart
+            return "restart requested"
+        case .shutDown:
+            ending = .shutDown
+            return "shut down requested"
         }
     }
 
@@ -420,6 +434,7 @@ public final class Supervisor {
         // The WindowServer is the session: when it goes, everything goes,
         // and nothing is restarted (ADE HANDOFF §2.97).
         log("the WindowServer exited; ending the session")
+        ending = .died
         stopping = true
     }
 
@@ -428,6 +443,7 @@ public final class Supervisor {
         bootstrapdFD = -1
         // Every name went with it; the services can't be found again.
         log("bootstrapd exited; ending the session")
+        ending = .died
         exitCode = 1
         stopping = true
     }
@@ -485,6 +501,7 @@ public final class Supervisor {
         var b: UInt8 = 0
         guard unsafe read(signalFD, &b, 1) == 1 else { return }
         log("signal \(b): logging out")
+        ending = .stopped
         stopping = true
     }
 
@@ -503,6 +520,7 @@ public final class Supervisor {
             case "logout":
                 reply.set("ok", true)
                 log("log out requested")
+                ending = .loggedOut
                 stopping = true
             case "lock":
                 lockRequested(into: &reply)

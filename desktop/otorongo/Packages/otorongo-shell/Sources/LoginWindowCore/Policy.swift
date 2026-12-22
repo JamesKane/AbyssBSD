@@ -114,3 +114,27 @@ public enum GreeterAnswer: Equatable, Sendable {
         return .session(String(decoding: name, as: UTF8.self))
     }
 }
+
+/// How a loginwindow's run ended, which says what comes next (`--relogin`).
+@_spi(Otorongo)
+public enum SessionEnding: Sendable, Equatable {
+    /// The person logged out.
+    case loggedOut
+    /// A session that was up went by itself: its WindowServer or bootstrapd exited.
+    case died
+    /// A signal: whoever runs loginwindow wants it gone.
+    case stopped
+    /// The session never came up.
+    case failed
+    /// The login window's buttons.
+    case restart, shutDown
+
+    /// Whether the login window comes back. A session that logs itself in and dies young would do so for ever.
+    public func startsOver(upFor seconds: Double, autologin: Bool) -> Bool {
+        switch self {
+        case .loggedOut: return true
+        case .died: return !autologin || seconds >= 10
+        case .stopped, .failed, .restart, .shutDown: return false
+        }
+    }
+}
