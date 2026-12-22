@@ -94,6 +94,11 @@ pub trait Display: Send + Sync {
         let _ = (pages, slot);
         Err(Errno::ENOTSUP)
     }
+    /// The connector the display is on, `DRM_MODE_CONNECTOR_*`: the output's
+    /// name in every program that lists it. The same for the card's life.
+    fn connector(&self) -> u32 {
+        DRM_MODE_CONNECTOR_UNKNOWN
+    }
     /// Whether a monitor is connected (the hot-plug line's sense). Asked on
     /// every connector probe.
     fn connected(&self) -> bool {
@@ -394,7 +399,7 @@ struct Connector(Arc<Screen>);
 
 impl ConnectorHw for Connector {
     fn kind(&self) -> u32 {
-        DRM_MODE_CONNECTOR_UNKNOWN
+        self.0.display.connector()
     }
 
     fn detect(&self) -> Connection {

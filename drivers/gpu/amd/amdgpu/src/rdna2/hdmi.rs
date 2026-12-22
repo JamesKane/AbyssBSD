@@ -362,6 +362,14 @@ pub fn set_dig_mode<W: Window + ?Sized>(w: &W, mode: u32) {
     update(w, DIG_BE_CNTL, 7 << 16, (mode & 7) << 16);
 }
 
+/// Whether the first encoder feeds an HDMI connector: a front end is connected
+/// to it (`DIG_BE_CNTL` bits 14:8) and its signal is HDMI's or DVI's, which is
+/// what the firmware drives the HDMI port with.
+pub fn drives_hdmi<W: Window + ?Sized>(w: &W) -> bool {
+    let be = w.read32(DIG_BE_CNTL);
+    be != u32::MAX && be & (0x7f << 8) != 0 && matches!((be >> 16) & 7, 2 | 3)
+}
+
 /// The stream controls of 08 section 4.5, without the clock pattern and the
 /// start pulse (the encoder-control command does that): packet generator
 /// version 1, keep-out mode, no extra null packets, no deep colour, no
@@ -512,6 +520,22 @@ mod tests {
         packets: RefCell<Vec<u32>>,
         cursor: RefCell<usize>,
         log: RefCell<Vec<(usize, u32)>>,
+    }
+
+    #[test]
+    fn an_hdmi_port_is_told_from_its_encoder() {
+        let m = Model::new();
+        assert!(!drives_hdmi(&m), "nothing connected");
+        for (be, hdmi) in [
+            (0x1002_0100, true),
+            (0x1003_0100, true),
+            (0x1003_0000, false),
+            (0x1000_0100, false),
+            (u32::MAX, false),
+        ] {
+            m.set(DIG_BE_CNTL, be);
+            assert_eq!(drives_hdmi(&m), hdmi, "{be:#x}");
+        }
     }
 
     impl Model {

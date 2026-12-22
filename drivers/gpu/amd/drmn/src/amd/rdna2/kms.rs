@@ -32,6 +32,8 @@ struct Scanout {
     base: u64,
     /// The pitch of the console's surface, in pixels.
     console_pitch: u32,
+    /// The connector the firmware's picture was on.
+    connector: u32,
     hdp_ready: SpinLock<bool>,
     /// The interrupts: while they run, frames come from them.
     irq: Arc<crate::amd::rdna2::interrupt::Irq>,
@@ -101,6 +103,10 @@ impl Display for Scanout {
 
     fn usable(&self) -> usize {
         self.gpu.upgrade().and_then(|g| g.vram_len()).unwrap_or(0)
+    }
+
+    fn connector(&self) -> u32 {
+        self.connector
     }
 
     fn connected(&self) -> bool {
@@ -223,6 +229,11 @@ pub(crate) fn card(
         gpu: Arc::downgrade(gpu),
         base: adopted.vram_base,
         console_pitch: adopted.pitch_pixels,
+        connector: if amdgpu::rdna2::hdmi::drives_hdmi(&w) {
+            abi::drm::DRM_MODE_CONNECTOR_HDMIA
+        } else {
+            abi::drm::DRM_MODE_CONNECTOR_UNKNOWN
+        },
         hdp_ready: SpinLock::new(false),
         irq,
         amd,
