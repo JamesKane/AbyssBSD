@@ -488,6 +488,34 @@ mod rtsock {
         );
     }
 
+    /// A route is of the address whose network its router is on
+    /// (`ifaof_ifpforaddr`), and else of the first.
+    #[test]
+    fn a_route_is_of_the_address_near_its_router() {
+        let (v, ep) = setup();
+        let mut n = v.net.lock();
+        let first = n.by_index(ep).unwrap().addrs[0].clone();
+        let addr = |b: [u8; 4], plen| Ifaddr {
+            addr: from_v4(b),
+            plen,
+            ..first.clone()
+        };
+        let i = n.ifaces.iter_mut().find(|i| i.index == ep).unwrap();
+        i.addrs = alloc::vec![addr([10, 0, 0, 1], 8), addr([10, 1, 0, 1], 16)];
+        let of = |i: &crate::ifnet::Ifnet, b| {
+            let a = i.addr_for(Family::Inet, &from_v4(b));
+            a.unwrap().addr[13]
+        };
+        // The first that holds it, not the closest.
+        assert_eq!((of(i, [10, 1, 0, 9]), of(i, [11, 0, 0, 9])), (0, 0));
+        i.addrs.swap(0, 1);
+        assert_eq!((of(i, [10, 1, 0, 9]), of(i, [10, 2, 0, 9])), (1, 0));
+        i.flags = abi::net::iff::POINTOPOINT;
+        i.addrs[1].dst = Some(from_v4([172, 16, 0, 1]));
+        assert_eq!((of(i, [172, 16, 0, 1]), of(i, [10, 2, 0, 9])), (0, 1));
+        assert!(i.addr_for(Family::Inet6, &[0; 16]).is_none());
+    }
+
     /// Routes through this host's own addresses, through none of them, and
     /// blackholes: each answer is what FreeBSD 15.2 gave for the same
     /// requests (2026-12-17, in a VNET jail).

@@ -1696,11 +1696,10 @@ fn rtsock(r: &[i32], out: &mut Vec<u8>) -> Result<(), ReadError> {
     }
     let af = u8::try_from(r[0]).map_err(|_| ReadError::Failed(Errno::EINVAL))?;
     let arg = r[2];
-    // The table named (`RT_ALL_FIBS`: every one), or the caller's.
+    // The table named, or the caller's (`RT_ALL_FIBS`, too).
     let fib = match r.get(3) {
-        Some(-1) => None,
-        Some(&f) => u16::try_from(f).ok(),
-        None => Some(
+        Some(&f) if f != -1 => u16::try_from(f).ok(),
+        _ => Some(
             crate::proc::Process::current()
                 .map_or(0, |p| p.fib.load(core::sync::atomic::Ordering::Relaxed)),
         ),

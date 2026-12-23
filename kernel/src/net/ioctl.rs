@@ -619,7 +619,10 @@ fn set(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
             } else {
                 Priv::NetDelifgroup
             })?;
-            let group = arg.get(IFRU..IFRU + IFNAMSIZ).ok_or(Errno::EINVAL)?;
+            // `struct ifgroupreq`: the name shares its place with a pointer,
+            // which `ifgr_len` is padded for.
+            let group = arg.get(IFRU + 8..).ok_or(Errno::EINVAL)?;
+            let group = group.get(..IFNAMSIZ).ok_or(Errno::EINVAL)?;
             let end = group.iter().position(|&b| b == 0).ok_or(Errno::EINVAL)?;
             let group = core::str::from_utf8(&group[..end]).map_err(|_| Errno::EINVAL)?;
             let vn = curvnet();

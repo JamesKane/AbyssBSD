@@ -329,6 +329,24 @@ impl Default for NdInfo {
 const ALL: &str = "all";
 
 impl Ifnet {
+    /// `ifaof_ifpforaddr`: which of its addresses a route to `to`, or by
+    /// router `to`, is of: that whose network, or other end, it is, or else
+    /// the first.
+    #[must_use]
+    pub fn addr_for(&self, family: Family, to: &In6) -> Option<&Ifaddr> {
+        let ptp = self.flags & iff::POINTOPOINT != 0;
+        let mut own = self.addrs.iter().filter(|a| a.family == family);
+        let first = own.clone().next();
+        own.find(|a| {
+            if ptp {
+                a.dst.is_some_and(|d| same_addr(family, &d, to))
+            } else {
+                crate::addr::prefix_match(family, &a.addr, to, a.plen)
+            }
+        })
+        .or(first)
+    }
+
     /// `if_addgroup`.
     ///
     /// # Errors
@@ -1067,9 +1085,13 @@ impl Net {
                 a.pltime = 0;
             }
         }
-        // An address already there is changed in place.
+        // An IPv6 address already there is changed in place; an IPv4 one goes
+        // and is the newest again (`in_aifaddr_ioctl`).
         if let Some(i) = old {
             let gone = core::mem::replace(&mut ifp.addrs[i], a.clone());
+            if a.family == Family::Inet {
+                ifp.addrs[i..].rotate_left(1);
+            }
             self.drop_implied(index, &gone);
         } else {
             ifp.addrs.push(a.clone());

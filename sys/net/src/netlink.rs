@@ -1462,7 +1462,7 @@ fn newroute(ctx: &Ctx, net: &NetLock, h: &Hdr, body: &[u8], o: &mut Outcome) -> 
     };
     let ifa = n
         .by_index(ifindex)
-        .and_then(|i| i.addrs.iter().find(|x| x.family == family))
+        .and_then(|i| i.addr_for(family, &gw.filter(|_| blackhole.is_none()).unwrap_or(dst)))
         .map_or([0; 16], |x| x.addr);
     // Any gateway makes a gateway route, an address of this host's too
     // (`nl_set_nexthop_gw`), unlike a routing socket's request.

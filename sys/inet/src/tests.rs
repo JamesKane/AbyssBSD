@@ -152,7 +152,7 @@ fn lo0_has_its_addresses_and_routes() {
     let addrs: std::vec::Vec<_> = lo.addrs.iter().map(|a| (a.family, a.plen)).collect();
     assert_eq!(
         addrs,
-        [(Family::Inet, 8), (Family::Inet6, 128), (Family::Inet6, 64)]
+        [(Family::Inet6, 128), (Family::Inet6, 64), (Family::Inet, 8)]
     );
     assert!(n.is_local(Family::Inet, &addr::from_v4(LO), 0));
     assert!(!n.is_local(Family::Inet, &addr::from_v4([127, 0, 0, 2]), 0));

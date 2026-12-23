@@ -199,9 +199,9 @@ fn find(n: &Net, fib: u16, family: Family, dst: &In6, plen: Option<u8>) -> Optio
 }
 
 /// Which interface a gateway is reached through (`ifa_ifwithroute`): an
-/// interface it names, one of whose addresses it is, or else one of whose
-/// prefixes holds it.
-fn via(n: &Net, family: Family, gw: &Sa) -> Option<(u16, In6, bool)> {
+/// interface it names, one of whose addresses or other ends it is, or else one
+/// of whose prefixes holds it. With the address the route to `dst` is of.
+fn via(n: &Net, family: Family, dst: &In6, gw: &Sa) -> Option<(u16, In6, bool)> {
     match gw {
         Sa::Link(index, name) => {
             let ifp = if *index != 0 {
@@ -209,11 +209,7 @@ fn via(n: &Net, family: Family, gw: &Sa) -> Option<(u16, In6, bool)> {
             } else {
                 n.by_name(name)
             }?;
-            let ifa = ifp
-                .addrs
-                .iter()
-                .find(|a| a.family == family)
-                .map_or([0; 16], |a| a.addr);
+            let ifa = ifp.addr_for(family, dst).map_or([0; 16], |a| a.addr);
             Some((ifp.index, ifa, false))
         }
         // `ifa_ifwithnet`: the most specific prefix holding it.
@@ -221,13 +217,20 @@ fn via(n: &Net, family: Family, gw: &Sa) -> Option<(u16, In6, bool)> {
             .ifaces
             .iter()
             .flat_map(|i| i.addrs.iter().map(move |a| (i, a)))
-            .filter(|(_, a)| {
-                a.family == family
-                    && (crate::ifnet::same_addr(family, &a.addr, g)
-                        || crate::addr::prefix_match(family, &a.addr, g, a.plen))
+            .filter(|(_, a)| a.family == family)
+            .filter_map(|(i, a)| {
+                let is = |b: &In6| crate::ifnet::same_addr(family, b, g);
+                let there =
+                    i.flags & abi::net::iff::POINTOPOINT != 0 && a.dst.is_some_and(|d| is(&d));
+                let own = is(&a.addr) || there;
+                (own || crate::addr::prefix_match(family, &a.addr, g, a.plen)).then_some((
+                    (own, a.plen),
+                    i,
+                    a,
+                ))
             })
-            .max_by_key(|(_, a)| (crate::ifnet::same_addr(family, &a.addr, g), a.plen))
-            .map(|(i, a)| (i.index, a.addr, true)),
+            .max_by_key(|(rank, ..)| *rank)
+            .map(|(_, i, a)| (i.index, a.addr, true)),
         _ => None,
     }
 }
@@ -410,7 +413,7 @@ fn add(
 ) -> Result<Route, Errno> {
     let gw = gw.ok_or(Errno::EINVAL)?;
     let blackhole = h.rtm_flags & (rtf::BLACKHOLE | rtf::REJECT) != 0;
-    let (ifindex, ifa, by_addr) = via(n, family, gw).ok_or(Errno::ENETUNREACH)?;
+    let (ifindex, ifa, by_addr) = via(n, family, dst, gw).ok_or(Errno::ENETUNREACH)?;
     let gateway = match gw {
         Sa::In(_, g) if by_addr => Gateway::Addr(*g),
         _ => Gateway::Link(ifindex),
@@ -496,7 +499,7 @@ fn change(
         Some(Sa::In(f, a)) if *f == family => {
             if old.flags & rtf::GATEWAY != 0 {
                 let (ifindex, ifa, _) =
-                    via(n, family, &Sa::In(*f, *a)).ok_or(Errno::ENETUNREACH)?;
+                    via(n, family, dst, &Sa::In(*f, *a)).ok_or(Errno::ENETUNREACH)?;
                 new.ifindex = ifindex;
                 new.ifa = ifa;
             }
@@ -504,7 +507,7 @@ fn change(
             new.flags = new.flags & !rtf::GATEWAY | h.rtm_flags & rtf::GATEWAY;
         }
         Some(g) => {
-            let (ifindex, ifa, _) = via(n, family, g).ok_or(Errno::ENETUNREACH)?;
+            let (ifindex, ifa, _) = via(n, family, dst, g).ok_or(Errno::ENETUNREACH)?;
             new.gateway = Gateway::Link(ifindex);
             new.ifindex = ifindex;
             new.ifa = ifa;
