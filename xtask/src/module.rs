@@ -84,6 +84,15 @@ pub(crate) const MODULES: &[Module] = &[
         test: false,
         c: Some(&cmod::ZFS),
     },
+    // The packet filter, loaded where `rc.conf` says `pf_enable` (docs/PF.md).
+    Module {
+        name: "pf",
+        package: "module-pf",
+        own: &["module_pf", "pf_engine"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: false,
+        c: None,
+    },
     // A file system in a module (docs/ZFS-Z2.md §4).
     Module {
         name: "ktest_fs",
@@ -206,6 +215,7 @@ const PURE: &[&str] = &[
     "edid",
     "intmap",
     "kms_check",
+    "nv",
     "regs",
 ];
 /// The toolchain's libraries, likewise.

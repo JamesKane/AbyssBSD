@@ -10,6 +10,8 @@ members = [
     "modules/ktest-spl",
     "modules/nvgpu",
     "modules/panthor",
+    "modules/pf",
+    "modules/pf/engine",
     "modules/zfs",
     "modules/zfs/spl",
     "sys/module",

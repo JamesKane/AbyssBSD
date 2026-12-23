@@ -4884,3 +4884,23 @@ Reviewed by one agent (Claude Opus 5.5), reading only, of the change that gives 
 - Sites: see docs/unsafe-review.tsv
 - Invariants: host tests may block (`Sleepable::assume`).
 - Findings: none
+
+## The packet filter (docs/PF.md), stage F1
+
+A review agent (Claude Opus 5.6), reading only, of `pf.ko` as it was before its commit: the unsafe code and what an
+unload leaves behind. The lead made the fixes, tested, not reviewed again.
+
+### modules/pf/src/context.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The five kernel functions are declared with the signatures they have in kernel/src/exports.rs. The three declared safe touch only a slice they are lent, or read the calling process's settings.
+  - A user address stays a number that the kernel checks; the buffer beside it is lent to that call alone.
+  - The unload takes the ways in away first (`/dev/pf`, the netlink family), then stops each stack's filter and waits until nothing but its own list holds it: no packet is inside, and no hook's list is waiting to be freed.
+- Findings:
+  - SUSPECTED: the last wait was for an epoch queue seen empty, which a busy machine may never show. Resolution: it frees what is due and looks at the count.
+  - Outside unsafe code: a netlink socket's buffers had no limit, and one write's requests were all answered at once, so a process could make the kernel hold gigabytes of replies. Resolution: FreeBSD's limit, and requests wait while the reader's buffer is full (`tests/user/inet.c`).
+
+### kernel/src/exports.rs (stage F1)
+- Sites: see docs/unsafe-review.tsv
+- Invariants: `arc_vnet` and `arc_filter` are `drop_slow!` for `Arc<net::Vnet>`, named by its defining path, and `Arc<dyn net::pfil::Filter>`, as the others.
+- Findings: none.

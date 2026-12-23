@@ -1165,6 +1165,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-pf"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "module",
+ "net",
+ "pf-engine",
+ "sched",
+ "sync",
+ "vfs",
+]
+
+[[package]]
 name = "module-zfs"
 version = "0.0.0"
 dependencies = [
@@ -1272,6 +1286,17 @@ dependencies = [
 [[package]]
 name = "pcm"
 version = "0.0.0"
+
+[[package]]
+name = "pf-engine"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "mbuf",
+ "net",
+ "nv",
+ "sync",
+]
 
 [[package]]
 name = "pt"

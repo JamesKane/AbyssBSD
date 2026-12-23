@@ -1,0 +1,235 @@
+$ kldstat -q -m pf
+(exit 1)
+(before: 0)
+$ pfctl -s info
+pfctl: /dev/pf: No such file or directory
+(exit 1)
+(kldload 0)
+(loaded: 0)
+crw------- root wheel /dev/pf
+$ status
+No ALTQ support in kernel
+ALTQ related functions disabled
+Status: Disabled for <time> Debug: Urgent
+
+Hostid: <id>
+Checksum: <addr>
+
+State Table Total Rate
+current entries 0
+searches 0
+inserts 0
+removals 0
+Source Tracking Table
+current entries 0
+searches 0
+inserts 0
+removals 0
+Counters
+match 0
+bad-offset 0
+fragment 0
+short 0
+normalize 0
+memory 0
+bad-timestamp 0
+congestion 0
+ip-option 0
+proto-cksum 0
+state-mismatch 0
+state-insert 0
+state-limit 0
+src-limit 0
+synproxy 0
+map-failed 0
+translate 0
+Limit Counters
+max states per rule 0
+max-src-states 0
+max-src-nodes 0
+max-src-conn 0
+max-src-conn-rate 0
+overload table insertion 0
+overload flush states 0
+synfloods detected 0
+syncookies sent 0
+syncookies validated 0
+Syncookies
+mode adaptive
+active inactive
+highwater 0 %
+lowwater 0 %
+halfopen states 0
+Reassemble no
+(exit 0)
+$ pfctl -s timeouts
+tcp.first 120s
+tcp.opening 30s
+tcp.established 86400s
+tcp.closing 900s
+tcp.finwait 45s
+tcp.closed 90s
+tcp.tsdiff 30s
+sctp.first 120s
+sctp.opening 30s
+sctp.established 86400s
+sctp.closing 900s
+sctp.closed 90s
+udp.first 60s
+udp.single 30s
+udp.multiple 60s
+icmp.first 20s
+icmp.error 10s
+other.first 60s
+other.single 30s
+other.multiple 60s
+frag 60s
+interval 10s
+adaptive.start 60000 states
+adaptive.end 120000 states
+src.track 0s
+(exit 0)
+$ pfctl -s memory
+states hard limit 100000
+src-nodes hard limit 10000
+frags hard limit 5000
+table-entries hard limit 200000
+anchors hard limit 512
+eth-anchors hard limit 512
+(exit 0)
+$ pfctl -s Running
+Disabled
+(exit 1)
+$ pfctl -e
+pf enabled
+(exit 0)
+$ pfctl -e
+pfctl: pf already enabled
+(exit 1)
+$ pfctl -s Running
+Enabled
+(exit 0)
+$ pfctl -x loud
+debug level set to 'loud'
+(exit 0)
+$ status
+No ALTQ support in kernel
+ALTQ related functions disabled
+Status: Enabled for <time> Debug: Loud
+
+Hostid: <id>
+Checksum: <addr>
+
+State Table Total Rate
+current entries 0
+searches 0
+inserts 0
+removals 0
+Source Tracking Table
+current entries 0
+searches 0
+inserts 0
+removals 0
+Counters
+match 0
+bad-offset 0
+fragment 0
+short 0
+normalize 0
+memory 0
+bad-timestamp 0
+congestion 0
+ip-option 0
+proto-cksum 0
+state-mismatch 0
+state-insert 0
+state-limit 0
+src-limit 0
+synproxy 0
+map-failed 0
+translate 0
+Limit Counters
+max states per rule 0
+max-src-states 0
+max-src-nodes 0
+max-src-conn 0
+max-src-conn-rate 0
+overload table insertion 0
+overload flush states 0
+synfloods detected 0
+syncookies sent 0
+syncookies validated 0
+Syncookies
+mode adaptive
+active inactive
+highwater 0 %
+lowwater 0 %
+halfopen states 0
+Reassemble no
+(exit 0)
+$ pfctl -F info
+pf: statistics cleared
+(exit 0)
+$ pfctl -x none
+debug level set to 'none'
+(exit 0)
+$ pfctl -d
+pf disabled
+(exit 0)
+$ pfctl -d
+pfctl: pf not enabled
+(exit 1)
+$ jexec pf1 pfctl -e
+pf enabled
+(exit 0)
+$ jexec pf1 pfctl -s Running
+Enabled
+(exit 0)
+$ pfctl -s Running
+Disabled
+(exit 1)
+$ jexec pf1 pfctl -x misc
+debug level set to 'misc'
+(exit 0)
+$ jexec pf1 pfctl -s info -q
+Status: Enabled for 0 days <time> Debug: Misc
+
+State Table Total Rate
+current entries 0
+searches 0
+inserts 0
+removals 0
+Counters
+match 0
+bad-offset 0
+fragment 0
+short 0
+normalize 0
+memory 0
+bad-timestamp 0
+congestion 0
+ip-option 0
+proto-cksum 0
+state-mismatch 0
+state-insert 0
+state-limit 0
+src-limit 0
+synproxy 0
+map-failed 0
+translate 0
+(exit 0)
+Status: Enabled for <time> Debug: Misc
+Status: Disabled for <time> Debug: None
+$ pfctl -e
+pf enabled
+(exit 0)
+(ping 0)
+(ping6 0)
+(kldunload 0)
+ls: /dev/pf: No such file or directory
+(ping 0)
+(kldload 0)
+$ pfctl -s Running
+Disabled
+(exit 1)
+(kldunload 0)

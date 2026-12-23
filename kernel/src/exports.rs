@@ -126,6 +126,31 @@ pub(crate) fn keep() {
         abyss_getenv,
         abyss_with_sysctls,
         abyss_hostid,
+        abyss_curvnet,
+        abyss_securelevel_gt,
+    );
+    // What pf.ko uses of the network stack (docs/PF.md §5).
+    export::keep!(
+        net::genl::register,
+        net::genl::Registration::withdraw,
+        net::genl::Request::name,
+        net::genl::Request::number,
+        net::genl::Request::reply,
+        net::netlink::Msg::attr,
+        net::netlink::Msg::end_nest,
+        net::netlink::Msg::finish,
+        net::netlink::Msg::nest,
+        net::netlink::Msg::string,
+        net::netlink::Msg::u32,
+        net::netlink::Msg::u8,
+        net::pfil::Pfil::add,
+        net::pfil::Pfil::remove,
+        net::realtime,
+        net::uptime,
+        net::view::reclaim,
+        net::Vnet::is_alive,
+        net::Vnet::weak,
+        core::ptr::drop_in_place::<Vec<u8>>,
     );
     // What the GPU modules use that the others above do not.
     export::keep!(
@@ -314,6 +339,8 @@ pub(crate) fn keep() {
         arc_withdrawn,
         arc_claim_watch,
         arc_any,
+        arc_vnet,
+        arc_filter,
         module_alloc_error,
         witness_vec_u64,
         crate::panic::panic,
@@ -507,6 +534,8 @@ drop_slow!(arc_crtc, dyn drm::kms::CrtcHw);
 drop_slow!(arc_encoder, dyn drm::kms::EncoderHw);
 drop_slow!(arc_plane, dyn drm::kms::PlaneHw);
 drop_slow!(arc_aperture, vgapci::Aperture);
+drop_slow!(arc_vnet, net::Vnet, "net::vnet::Vnet");
+drop_slow!(arc_filter, dyn net::pfil::Filter);
 drop_slow!(
     arc_any,
     dyn core::any::Any + core::marker::Sync + core::marker::Send
@@ -648,6 +677,21 @@ fn abyss_console_write(text: &[u8]) {
 #[unsafe(no_mangle)]
 fn abyss_random_fill(out: &mut [u8]) -> bool {
     crate::random::fill(out).is_ok()
+}
+
+/// The calling process's network stack (`TD_TO_VNET`).
+#[unsafe(no_mangle)]
+fn abyss_curvnet() -> Arc<net::Vnet> {
+    crate::net::curvnet()
+}
+
+/// `securelevel_gt` for the calling process.
+#[unsafe(no_mangle)]
+fn abyss_securelevel_gt(level: i32) -> bool {
+    crate::proc::Process::current()
+        .map_or_else(crate::cred::root_shared, |p| p.cred())
+        .securelevel_gt(level)
+        .is_err()
 }
 
 /// `copyin` from the calling process's memory; false for a fault.

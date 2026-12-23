@@ -1,0 +1,27 @@
+[package]
+name = "module-pf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# pf.ko (docs/PF.md): the engine, joined to the kernel.
+[lib]
+name = "module_pf"
+test = false
+bench = false
+
+[dependencies]
+module = { path = "../../sys/module" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+abi = { path = "../../lib/base/abi" }
+bus = { path = "../../sys/bus" }
+net = { path = "../../sys/net" }
+pf-engine = { path = "engine" }
+sched = { path = "../../sys/sched" }
+sync = { path = "../../sys/sync" }
+vfs = { path = "../../sys/vfs" }
+
+[lints]
+workspace = true
