@@ -120,6 +120,7 @@ pub const CONSTANTS: &[&[ConstValue]] = &[
     crate::efi::CONSTANTS,
     crate::gpio::CONSTANTS,
     crate::iic::CONSTANTS,
+    crate::smb::CONSTANTS,
     crate::watchdog::CONSTANTS,
     crate::soundcard::CONSTANTS,
     crate::sndstat::CONSTANTS,
@@ -2361,6 +2362,18 @@ pub static LAYOUTS: &[StructLayout] = &[
     layout!(crate::iic::IicRdwrData, "struct iic_rdwr_data", ["sys/types.h", "dev/iicbus/iic.h"], All, {
         msgs => "msgs",
         nmsgs => "nmsgs",
+    }),
+    layout!(crate::smb::SmbCmd, "struct smbcmd", ["sys/types.h", "dev/smbus/smb.h"], All, {
+        cmd => "cmd",
+        reserved => "reserved",
+        op => "op",
+        wdata => "wdata",
+        rdata => "rdata",
+        slave => "slave",
+        wbuf => "wbuf",
+        wcount => "wcount",
+        rbuf => "rbuf",
+        rcount => "rcount",
     }),
     layout!(crate::pciio::PciSel, "struct pcisel", ["sys/types.h", "sys/pciio.h"], All, {
         pc_domain => "pc_domain",

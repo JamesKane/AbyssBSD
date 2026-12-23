@@ -32,7 +32,7 @@ licence) were deleted on the machine; `acpidump-dt.txt` has only their headers.
 | USB | One xHCI, `8086:a36d`. Like the SATA and graphics, it names the power engine `PEPD` in `_DEP` | `xhci`: the stick, a keyboard and a mouse |
 | Serial | `uart0` at port 0x3f8, IRQ 4; `DBG2` names the same port; no `SPCR`. Whether the case has a connector is not known | |
 | IOMMU | VT-d, two units (`DMAR`) | |
-| Other | TPM 2.0 (`tpmtis0`), `ichsmb0`, `pchtherm0` | `pchtherm` (2026-12-23): stock's nodes and levels, 61-66 °C. No driver for the other two |
+| Other | TPM 2.0 (`tpmtis0`), `ichsmb0`, `pchtherm0` | `pchtherm` (2026-12-23): stock's nodes and levels, 61-66 °C. `ichsmb` (2026-12-23): byte, word and block reads of the memory module's EEPROM (address `0xa4`) answer as on stock, errors included; no write was tried. No driver for the TPM |
 | Not attached in FreeBSD | `8086:1911` (GMM), `a36f` (shared SRAM), `a360` (HECI), `a324` (SPI), `168c:0042` (Wi-Fi) | |
 
 Speed Shift under FreeBSD 15.2 (2026-12-23): CPUID 6 is `27f5 2 9 0`, so there is no package-level

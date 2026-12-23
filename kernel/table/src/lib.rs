@@ -99,6 +99,9 @@ pub static X86_64: &[DriverDecl] = drivers![
     amdsmn::DRIVER,
     amdtemp::DRIVER,
     pchtherm::DRIVER,
+    ichsmb::DRIVER,
+    smbus::SMBUS,
+    smbus::SMB,
     asmc::DRIVER,
 ];
 

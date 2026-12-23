@@ -3936,6 +3936,58 @@ ktest! {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+ktest! {
+    /// The chipset's SMBus controller (q35's is an ICH9's): `ichsmb0` with
+    /// `smbus0`, which gets `smb0` once `smb` is loaded; then
+    /// `tests/user/smb.c` and FreeBSD's `smbmsg(8)` on the memory modules'
+    /// EEPROMs; and detach and attach, with `smb` loaded and not.
+    fn ichsmb_and_smb_on_the_chipset() {
+        use bus::NodeState;
+        let s = cx();
+        let m = bus::manager();
+        let Some(ctl) = m.lookup("ichsmb0", &s) else {
+            kprintln!("ichsmb: no such controller in this machine");
+            return;
+        };
+        let bus_of = |ctl| {
+            let kids = m.children(ctl, &s);
+            assert_eq!(kids.len(), 1);
+            assert_eq!(m.state(kids[0], &s), Some(NodeState::Attached));
+            kids[0]
+        };
+        let smbus = bus_of(ctl);
+        assert_eq!(m.nameunit(smbus, &s).as_deref(), Some("smbus0"));
+        assert_eq!(m.description(smbus, &s).as_deref(), Some("System Management Bus"));
+        assert!(m.children(smbus, &s).is_empty(), "smb is not loaded");
+        let run = || {
+            let prog: &[u8] = b"/usr/tests/abyss/smb";
+            if crate::md::archive().is_some() {
+                let p = crate::proc::Process::spawn(&s, prog, &[b"smb", b"/dev/smb0"], &[], None)
+                    .expect("spawn smb");
+                assert_eq!(p.wait(&s), crate::proc::Exit::Code(0), "tests/user/smb.c");
+            }
+        };
+        run();
+        assert!(m.children(smbus, &s).is_empty(), "smb was unloaded");
+        for loaded in [true, false] {
+            assert_eq!(smbus::set_loaded(&s, loaded), !loaded);
+            m.devctl_detach(ctl, false, &s).expect("detach");
+            assert_eq!(m.children(ctl, &s).len(), 0);
+            m.devctl_attach(ctl, &s).expect("attach");
+            m.wait_idle(&s);
+            let smb = m.children(bus_of(ctl), &s);
+            assert_eq!(smb.len(), usize::from(loaded));
+            if let Some(&c) = smb.first() {
+                assert_eq!(m.nameunit(c, &s).as_deref(), Some("smb0"));
+                assert_eq!(m.description(c, &s).as_deref(), Some("SMBus generic I/O"));
+            }
+        }
+        run();
+        let _ = m.take_events();
+    }
+}
+
 ktest! {
     fn gpio_and_i2c_consumers_reach_their_controller() {
         use bus::{DetachReason, Ident, NodeState, TestIdent};

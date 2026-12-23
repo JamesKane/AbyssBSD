@@ -396,6 +396,9 @@ pub(crate) fn init(s: &Sleepable) {
     if crate::boot::value("hidraw_load").is_some_and(|v| v.eq_ignore_ascii_case("yes")) {
         hidbus::set_hidraw(s, true);
     }
+    if crate::boot::value("smb_load").is_some_and(|v| v.eq_ignore_ascii_case("yes")) {
+        smbus::set_loaded(s, true);
+    }
     evdev::init(
         s,
         evdev::Clocks {

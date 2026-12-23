@@ -300,6 +300,7 @@ fn the_optiplexs_functions_have_drivers() {
         driver(0x8086, 0xa379),
         (0x11_80_00, Vec::from(["pchtherm"]))
     );
+    assert_eq!(driver(0x8086, 0xa323), (0x0c_05_00, Vec::from(["ichsmb"])));
 }
 
 /// The tables differ only by each ISA's own drivers: everything in one
@@ -325,6 +326,9 @@ fn the_tables_share_the_common_drivers() {
             "amdsmn",
             "amdtemp",
             "pchtherm",
+            "ichsmb",
+            "smbus",
+            "smb",
             "asmc"
         ]
     );
