@@ -20,10 +20,26 @@ pub fn sum(b: &[u8]) -> u64 {
         let (s, carry) = acc.overflowing_add(v);
         s + u64::from(carry)
     };
-    let (words, rest) = b.as_chunks::<8>();
-    let mut acc = words
-        .iter()
-        .fold(0u64, |acc, w| add(acc, u64::from_ne_bytes(*w)));
+    // Two sums side by side, each over four words with the carry of one in
+    // the next: neither waits for the other, nor for a carry put back at
+    // each word.
+    let (blocks, rest) = b.as_chunks::<64>();
+    let mut two = [0u64; 2];
+    for block in blocks {
+        let (halves, _) = block.as_chunks::<32>();
+        for (acc, half) in two.iter_mut().zip(halves) {
+            let (words, _) = half.as_chunks::<8>();
+            let mut carry = false;
+            for w in words {
+                (*acc, carry) = acc.carrying_add(u64::from_ne_bytes(*w), carry);
+            }
+            *acc = add(*acc, u64::from(carry));
+        }
+    }
+    let (words, rest) = rest.as_chunks::<8>();
+    let mut acc = words.iter().fold(add(two[0], two[1]), |acc, w| {
+        add(acc, u64::from_ne_bytes(*w))
+    });
     let (pairs, last) = rest.as_chunks::<2>();
     for p in pairs {
         acc = add(acc, u64::from(u16::from_ne_bytes(*p)));
