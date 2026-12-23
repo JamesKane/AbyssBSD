@@ -3277,6 +3277,16 @@ pub(crate) mod bus_test {
                         line(LineKind::Clock, "gpu_clk_core"),
                     ],
                 );
+                cx.set_power_steps(
+                    dev,
+                    &[
+                        devtree::platform::PowerStep::Domain("gpu"),
+                        devtree::platform::PowerStep::Clock {
+                            name: "gpu_clk_core",
+                            optional: false,
+                        },
+                    ],
+                );
                 Ok(())
             }
             fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {

@@ -97,10 +97,13 @@ pub fn exports() {
         // Every binding's detach, inlined where a module's driver is.
         crate::manager::try_manager,
         crate::powered::end,
+        crate::manager::Manager::provide,
+        crate::manager::try_sleep_ms,
         crate::sysctl::device_node,
         // A module's inlined lock takes its class's address.
         &raw const crate::driver::SERIALIZER,
     );
     provider::exports();
+    powered::exports();
     gpio::exports();
 }

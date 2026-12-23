@@ -126,10 +126,19 @@ pub struct PowerDomainLine<N> {
     pub consumer: N,
     /// The name its driver asks for it by.
     pub name: Option<String>,
-    /// The agent's class.
-    pub agent: &'static str,
-    /// The domain, in the agent's numbering.
+    /// What switches it.
+    pub supplier: DomainSupplier<N>,
+    /// The domain, in the supplier's numbering.
     pub id: u32,
+}
+
+/// What switches a power domain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DomainSupplier<N> {
+    /// A firmware agent, by its class.
+    Agent(&'static str),
+    /// A device, whose driver publishes it.
+    Device(N),
 }
 
 /// One step of bringing a device's supplies up, by the names its driver would
@@ -204,7 +213,7 @@ pub struct Description<N> {
     pub shared: Vec<SharedRange<N>>,
     /// Firmware services the bus adds as children.
     pub agents: Vec<FirmwareAgent>,
-    /// Power-domain lines by consumer, served by those agents.
+    /// Power-domain lines by consumer.
     pub power_domains: Vec<PowerDomainLine<N>>,
     /// The order devices' supplies come up in.
     pub power_sequences: Vec<PowerSequence<N>>,

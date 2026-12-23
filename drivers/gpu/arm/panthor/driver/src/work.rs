@@ -32,7 +32,7 @@ use sched::Sleepable;
 
 use crate::mcu::{Booted, SharedMem};
 use crate::mem::{self, Kbo, PageTables, VaRange};
-use crate::{Dev, Spin};
+use crate::{Dev, Hw, Spin};
 
 /// Kernel buffers in the MCU's address space: no-exec; cached or not as 07 §7.2.1 says.
 const MCU_NC: Map = Map {
@@ -211,7 +211,7 @@ fn shared(b: &Booted) -> SharedMem<'_> {
 
 impl Booted {
     /// A kernel buffer in the MCU's address space.
-    pub(crate) fn kbo(&mut self, d: &Dev, size: u64, m: Map) -> Result<Kbo, Errno> {
+    pub(crate) fn kbo(&mut self, d: Hw<'_>, size: u64, m: Map) -> Result<Kbo, Errno> {
         let mut pt = PageTables {
             pages: core::mem::take(&mut self.tables),
             root: self.root,
@@ -222,7 +222,7 @@ impl Booted {
             free: core::mem::take(&mut self.free_va),
         };
         let r = mem::kbo(
-            &d.regs,
+            d.gpu,
             &d.tag,
             &mut pt,
             Some(0),
@@ -241,13 +241,13 @@ impl Booted {
     }
 
     /// Unmaps and frees a kernel buffer of the MCU's space (its user has left the firmware).
-    pub(crate) fn free(&mut self, d: &Dev, k: Kbo) {
+    pub(crate) fn free(&mut self, d: Hw<'_>, k: Kbo) {
         let mut pt = PageTables {
             pages: core::mem::take(&mut self.tables),
             root: self.root,
         };
         let (va, len) = (k.va, k.len());
-        let ok = mem::update(&d.regs, Some(0), va, va + len, || {
+        let ok = mem::update(d.gpu, Some(0), va, va + len, || {
             pt.unmap(&d.tag, d.info.va_bits(), va, len)
         })
         .is_ok();
@@ -329,7 +329,9 @@ impl Dev {
         );
         Ok((id, user_end))
     }
+}
 
+impl Hw<'_> {
     pub(crate) fn vm_destroy(&self, core: &mut Core, file: u64, id: u32) -> Result<(), Errno> {
         let f = core.files.get_mut(&file).ok_or(Errno::EINVAL)?;
         let vm = f
@@ -354,12 +356,9 @@ impl Dev {
             return;
         };
         if let Some(slot) = vm.as_slot {
-            let _ = panthor::control::flush(
-                &self.regs,
-                &mut Spin,
-                panthor::control::Flush::PAGE_TABLES,
-            );
-            if mmu::disable(&self.regs, &mut Spin, slot).is_err() {
+            let _ =
+                panthor::control::flush(self.gpu, &mut Spin, panthor::control::Flush::PAGE_TABLES);
+            if mmu::disable(self.gpu, &mut Spin, slot).is_err() {
                 core::mem::forget(vm);
                 return;
             }
@@ -413,7 +412,7 @@ impl Dev {
                 };
                 let (tag, bits) = (&self.tag, vm.va_bits);
                 let pt = &mut vm.pt;
-                let r = mem::update(&self.regs, slot, start, end, || {
+                let r = mem::update(self.gpu, slot, start, end, || {
                     pt.unmap(tag, bits, start, size);
                     pt.map_pages(tag, bits, start, &pas, m)
                 })
@@ -436,7 +435,7 @@ impl Dev {
             crate::uapi::OP_UNMAP => {
                 let (tag, bits) = (&self.tag, vm.va_bits);
                 let pt = &mut vm.pt;
-                mem::update(&self.regs, slot, start, end, || {
+                mem::update(self.gpu, slot, start, end, || {
                     pt.unmap(tag, bits, start, size)
                 })
                 .map_err(|_| Errno::EIO)?;
@@ -489,11 +488,11 @@ impl Dev {
         .into_iter()
         .chain(queues.iter().map(|_| 0x2000));
         for (k, size) in sizes.enumerate() {
-            match fw.kbo(self, size, if k < 2 { MCU_CACHED } else { MCU_NC }) {
+            match fw.kbo(*self, size, if k < 2 { MCU_CACHED } else { MCU_NC }) {
                 Ok(b) => mcu.push(b),
                 Err(e) => {
                     for b in mcu {
-                        fw.free(self, b);
+                        fw.free(*self, b);
                     }
                     return Err(e);
                 }
@@ -511,7 +510,7 @@ impl Dev {
             .filter(|v| !v.destroyed)
             .ok_or(Errno::EINVAL)?;
         let syncs = mem::kbo(
-            &self.regs,
+            self.gpu,
             &self.tag,
             &mut vm.pt,
             vm.as_slot,
@@ -523,7 +522,7 @@ impl Dev {
         let mut rings = Vec::new();
         for &(_, size) in queues {
             match mem::kbo(
-                &self.regs,
+                self.gpu,
                 &self.tag,
                 &mut vm.pt,
                 vm.as_slot,
@@ -545,10 +544,10 @@ impl Dev {
                     vm.retired.push(s);
                 }
                 let fw = core.fw.as_mut().ok_or(Errno::ENODEV)?;
-                fw.free(self, suspend);
-                fw.free(self, protm);
+                fw.free(*self, suspend);
+                fw.free(*self, protm);
                 for io in ios {
-                    fw.free(self, io);
+                    fw.free(*self, io);
                 }
                 return Err(Errno::ENOMEM);
             }
@@ -634,11 +633,11 @@ impl Dev {
             syncs,
             ..
         } = g;
-        fw.free(self, suspend);
-        fw.free(self, protm);
+        fw.free(*self, suspend);
+        fw.free(*self, protm);
         let mut rings = Vec::new();
         for q in queues {
-            fw.free(self, q.io);
+            fw.free(*self, q.io);
             rings.push(q.ring);
         }
         let mut drop_vm = false;
@@ -658,11 +657,11 @@ impl Dev {
                 } else if let Some(slot) = vm.as_slot.take() {
                     // No group uses its MMU slot any more: it goes back.
                     let _ = panthor::control::flush(
-                        &self.regs,
+                        self.gpu,
                         &mut Spin,
                         panthor::control::Flush::PAGE_TABLES,
                     );
-                    if mmu::disable(&self.regs, &mut Spin, slot).is_ok() {
+                    if mmu::disable(self.gpu, &mut Spin, slot).is_ok() {
                         core.as_slots[slot] = None;
                     } else {
                         vm.as_slot = Some(slot);
@@ -699,7 +698,7 @@ impl Dev {
     }
 
     /// Sends SUSPEND to CSG slot `slot` and waits; `false` if the firmware did not answer.
-    fn suspend(&self, core: &mut Core, slot: u32) -> bool {
+    fn suspend_group(&self, core: &mut Core, slot: u32) -> bool {
         let Some(fw) = core.fw.as_ref() else {
             return true;
         };
@@ -728,7 +727,7 @@ impl Dev {
     ) -> bool {
         let i = &fw.iface;
         csf::ring_group(sh, i, slot);
-        crate::mcu::ring(&self.regs);
+        crate::mcu::ring(self.gpu);
         for n in 0..10_000u32 {
             if csf::csg_acked(sh, b, mask) {
                 return true;
@@ -737,7 +736,7 @@ impl Dev {
                 && csf::read64(sh, i.glb_input + 0x08) as u32 == sh.read32(i.glb_output + 0x08)
             {
                 csf::ring_group(sh, i, slot);
-                crate::mcu::ring(&self.regs);
+                crate::mcu::ring(self.gpu);
             }
             bus::manager().delay_us(10);
         }
@@ -787,7 +786,7 @@ impl Dev {
         let vm_id = core.files[&file].groups[&handle].vm;
         // SUSPEND, not TERMINATE: the stream's registers (its state between jobs, which the
         // command streams rely on) are kept in the suspend buffer for the resume (07 §7.6.4).
-        if !self.suspend(core, slot) {
+        if !self.suspend_group(core, slot) {
             return false;
         }
         core.csg[slot as usize] = None;
@@ -815,12 +814,9 @@ impl Dev {
                 .and_then(|f| f.vms.get_mut(&vm_id))
             && let Some(mslot) = vm.as_slot
         {
-            let _ = panthor::control::flush(
-                &self.regs,
-                &mut Spin,
-                panthor::control::Flush::PAGE_TABLES,
-            );
-            if mmu::disable(&self.regs, &mut Spin, mslot).is_ok() {
+            let _ =
+                panthor::control::flush(self.gpu, &mut Spin, panthor::control::Flush::PAGE_TABLES);
+            if mmu::disable(self.gpu, &mut Spin, mslot).is_ok() {
                 vm.as_slot = None;
                 self.mmu_mask
                     .fetch_and(!(1 << mslot), core::sync::atomic::Ordering::AcqRel);
@@ -828,6 +824,71 @@ impl Dev {
             }
         }
         true
+    }
+
+    /// Whether a job is in flight: the GPU has to stay on. A queue that failed has none.
+    pub(crate) fn busy(&self, core: &Core) -> bool {
+        core.csg
+            .iter()
+            .filter_map(|x| *x)
+            .filter_map(|(f, h)| core.files.get(&f).and_then(|x| x.groups.get(&h)))
+            .any(|g| !g.timedout && !group_idle(g))
+    }
+
+    /// Takes every group off the firmware and every address space but the MCU's off its slot,
+    /// before the GPU loses its power (07 §7.12.1). A group is suspended, and its next submission
+    /// resumes it; one that failed is terminated, as is one that does not suspend, whose state
+    /// is lost.
+    pub(crate) fn park(&self, core: &mut Core) {
+        for slot in 0..core.csg.len() {
+            let Some((file, handle)) = core.csg[slot].take() else {
+                continue;
+            };
+            let Some((sound, queues)) = core
+                .files
+                .get(&file)
+                .and_then(|f| f.groups.get(&handle))
+                .map(|g| (!g.timedout && g.fatal_queues == 0, g.queues.len()))
+            else {
+                continue;
+            };
+            let kept = sound && self.suspend_group(core, slot as u32);
+            if !kept {
+                self.terminate(core, slot as u32, queues);
+            }
+            if let Some(g) = core
+                .files
+                .get_mut(&file)
+                .and_then(|f| f.groups.get_mut(&handle))
+            {
+                g.slot = None;
+                g.suspended = kept;
+                g.state = GState::Created;
+                if !kept {
+                    fail_queues(g, u32::MAX);
+                }
+            }
+        }
+        // The suspend buffers reach memory before the L2 goes.
+        if let Err(e) =
+            panthor::control::flush(self.gpu, &mut Spin, panthor::control::Flush::SUSPEND)
+        {
+            self.log(format_args!("flush of the suspended groups: {e:?}"));
+        }
+        for (slot, held) in core.as_slots.iter_mut().enumerate().skip(1) {
+            let Some((file, vm)) = held.take() else {
+                continue;
+            };
+            // Off the GPU with its power, if not now.
+            let _ = mmu::disable(self.gpu, &mut Spin, slot);
+            if let Some(v) = core.files.get_mut(&file).and_then(|f| f.vms.get_mut(&vm)) {
+                v.as_slot = None;
+                v.faulted = false;
+            }
+        }
+        // Slot 0's alone again.
+        self.mmu_mask
+            .store(1, core::sync::atomic::Ordering::Release);
     }
 
     /// Gives group `handle` of `file` a CSG slot (and its VM an MMU slot) and starts it
@@ -887,7 +948,7 @@ impl Dev {
                 Some(s) => {
                     let (root, bits) = (vm.pt.root, vm.va_bits);
                     mmu::enable(
-                        &self.regs,
+                        self.gpu,
                         &mut Spin,
                         s,
                         root,
@@ -913,7 +974,7 @@ impl Dev {
                         .ok_or(Errno::EBUSY)?;
                     let (root, bits) = (vm.pt.root, vm.va_bits);
                     mmu::enable(
-                        &self.regs,
+                        self.gpu,
                         &mut Spin,
                         s,
                         root,
@@ -1011,7 +1072,7 @@ impl Dev {
     /// Returns its fence. An empty job's fence is the queue's last one.
     #[allow(clippy::too_many_arguments, reason = "the request's own fields")]
     pub(crate) fn submit(
-        self: &Arc<Self>,
+        &self,
         core: &mut Core,
         file: u64,
         handle: u32,
@@ -1075,15 +1136,17 @@ impl Dev {
             syncs,
             off: 16 * q,
             seq: qu.seq,
-            dev: Arc::downgrade(self),
+            dev: Arc::downgrade(self.dev),
         });
         qu.last = Some(Arc::clone(&fence));
         hal::dma::doorbell_barrier();
-        self.regs
+        self.gpu
             .write32(0x8_0000 + (slot as usize + 1) * 0x1_0000, 1);
         Ok(fence)
     }
+}
 
+impl Dev {
     pub(crate) fn group_state(
         &self,
         core: &Core,
@@ -1104,7 +1167,9 @@ impl Dev {
         }
         Ok((state, g.fatal_queues))
     }
+}
 
+impl Hw<'_> {
     /// TILER_HEAP_CREATE (10 §10.7.1, 08 §8.3.4): the context's and the first chunk's addresses.
     #[allow(clippy::too_many_arguments, reason = "the request's own fields")]
     pub(crate) fn heap_create(
@@ -1132,7 +1197,7 @@ impl Dev {
         let stride = 32u64.max(1 << self.info.l2_line_log2());
         if vm.heaps.is_none() {
             let pool = mem::kbo(
-                &self.regs,
+                self.gpu,
                 &self.tag,
                 &mut vm.pt,
                 vm.as_slot,
@@ -1155,7 +1220,7 @@ impl Dev {
         let mut chunks: Vec<Kbo> = Vec::new();
         for _ in 0..initial {
             let c = match mem::kbo(
-                &self.regs,
+                self.gpu,
                 &self.tag,
                 &mut vm.pt,
                 vm.as_slot,
@@ -1193,7 +1258,9 @@ impl Dev {
         });
         Ok((vm_id << 16 | idx as u32, ctx, first))
     }
+}
 
+impl Dev {
     pub(crate) fn heap_destroy(
         &self,
         core: &mut Core,
@@ -1214,7 +1281,9 @@ impl Dev {
         vm.retired.extend(heap.chunks);
         Ok(())
     }
+}
 
+impl Hw<'_> {
     /// A file closed: its groups, then its VMs.
     pub(crate) fn file_closed(&self, core: &mut Core, file: u64) {
         let groups: Vec<u32> = core
@@ -1237,8 +1306,10 @@ impl Dev {
             core.files.remove(&file);
         }
     }
+}
 
-    /// The driver is stopping: every queue of every group is failed, so each job's fence is
+impl Dev {
+    /// The driver is stopping, or its GPU is lost: every queue of every group is failed, so each job's fence is
     /// signaled (the caller wakes the waiters).
     pub(crate) fn fail_all(&self, core: &mut Core) {
         for g in core.files.values_mut().flat_map(|f| f.groups.values_mut()) {
@@ -1254,7 +1325,9 @@ impl Dev {
             x.wake();
         }
     }
+}
 
+impl Hw<'_> {
     /// The JOB interrupt's events (06 §6.3.7, 07 §7.9), after the block's bits were cleared.
     pub(crate) fn job_events(&self, core: &mut Core, bits: u32) {
         let Some(fw) = core.fw.as_ref() else {
@@ -1342,7 +1415,7 @@ impl Dev {
             }
             csf::ring_group(&sh, &iface, slot);
         }
-        crate::mcu::ring(&self.regs);
+        crate::mcu::ring(self.gpu);
         let failed = !faulted.is_empty();
         for (slot, mask) in faulted {
             if let Some((file, h)) = core.csg.get(slot as usize).copied().flatten()
@@ -1392,7 +1465,7 @@ impl Dev {
         if let Some(vm) =
             vm_id.and_then(|v| core.files.get_mut(&file).and_then(|f| f.vms.get_mut(&v)))
         {
-            let (regs, tag) = (&self.regs, &self.tag);
+            let (regs, tag) = (self.gpu, &self.dev.tag);
             let (pt, slot_as, bits, krange) = (&mut vm.pt, vm.as_slot, vm.va_bits, &mut vm.krange);
             match vm.heaps.as_mut() {
                 Some(pool) if addr >= pool.pool.va => {
@@ -1452,7 +1525,7 @@ impl Dev {
             1 << j,
         );
         csf::ring_group(&sh, &iface, slot);
-        crate::mcu::ring(&self.regs);
+        crate::mcu::ring(self.gpu);
     }
 
     /// The faulting slots' hardware half (04 §4.9.1 steps 1 to 6), without the core lock: the
@@ -1463,13 +1536,13 @@ impl Dev {
             if bits & 1 << slot == 0 {
                 continue;
             }
-            let st = self.regs.read32(mmu::as_reg(slot, mmu::AS_FAULTSTATUS));
-            let addr = self.regs.read64(mmu::as_reg(slot, mmu::AS_FAULTADDRESS));
+            let st = self.gpu.read32(mmu::as_reg(slot, mmu::AS_FAULTSTATUS));
+            let addr = self.gpu.read64(mmu::as_reg(slot, mmu::AS_FAULTADDRESS));
             self.log(format_args!(
                 "MMU fault on address space {slot}: status {st:#x} at {addr:#x}"
             ));
             if slot != 0 {
-                let _ = mmu::disable(&self.regs, &mut Spin, slot);
+                let _ = mmu::disable(self.gpu, &mut Spin, slot);
             }
         }
     }
@@ -1511,10 +1584,13 @@ fn fail_queues(g: &mut Group, mask: u32) {
 }
 
 /// Whether nothing of `g` is in flight: every ring is read to its end and every job's sync object
-/// has reached its number (07 §7.7.2's idle, for a group the firmware is not running).
+/// has reached its number (07 §7.7.2's idle, for a group the firmware is not running). What a
+/// failed queue left in its ring does not run.
 fn group_idle(g: &Group) -> bool {
     g.queues.iter().enumerate().all(|(k, q)| {
-        q.io.mem.read_at::<u64>(0x1000) == q.insert && g.syncs.mem.read_at::<u64>(16 * k) >= q.seq
+        g.fatal_queues & 1 << k != 0
+            || q.io.mem.read_at::<u64>(0x1000) == q.insert
+                && g.syncs.mem.read_at::<u64>(16 * k) >= q.seq
     })
 }
 

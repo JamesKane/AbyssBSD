@@ -1404,11 +1404,12 @@ hang costs a power cycle):
      reports 22 domains, the running display's DPU4 on and the others off, and the GPU's domain
      already on at boot;
    - `sky1_gpupwr0` for `GPUP`, so the GPU's power edge to it is served (the framework brings it
-     to D0; its `_STA` already said on, so its `_ON` did not run). The GPU's kbase-only
+     to D0; its `_STA` already said on, so its `_ON` did not run until step 6). The GPU's kbase-only
      references (`protected-memory-allocator`, `physical-memory-group-manager`, `tzgt`) became
      optional edges: nothing serves the two managers;
    - the order: domain, clocks, `gpu_reset` pulsed 20 µs, `PGCTRL` bit 0 (`0x3e77000` to
      `0x3e77001`), then the GPU. The RCSU is mapped shared with firmware (`GPUP`'s AML uses it).
+     Step 6 puts `GPUP` between the clocks and the reset.
    Interrupts are not claimed yet; nothing has unmasked them.
 3. Address space 0, the firmware image (`arm/mali/arch12.8/mali_csffw.bin`, installed on the
    board, never committed), and the MCU boot. Exit: interface 3.13.0 read back. **Met
@@ -1429,17 +1430,13 @@ hang costs a power cycle):
      `/boot/firmware/arm/mali/arch12.8/` (FreeBSD's place for it), through the kernel's firmware
      reader. To install it on the board's AbyssBSD root: copy it from the board's FreeBSD (same
      path) — it is Arm's, redistributable, and not in this repository.
-   Not yet: the JOB, MMU and GPU interrupts; the watchdog ping; halt, suspend and recovery.
-   Detach (and shutdown) stops a running MCU before its memory goes: the JOB block masked,
-   `MCU_CONTROL` 0 and seen 0, the caches flushed and slot 0 unbound, the L2 down; if the MCU does
-   not stop, the memory is kept rather than freed under it. A failed boot after slot 0 is bound
-   does the same.
+   The interrupts and the ping came with step 4, halt and suspend with step 6.
+   Detach (and shutdown) stops a running MCU before its memory goes: the JOB block masked, the
+   firmware asked to halt, `MCU_CONTROL` 0 and seen 0, the caches flushed and slot 0 unbound, the
+   L2 down; an MCU that does not stop that way gets a soft reset, and if that fails too the memory
+   is kept rather than freed under it. A failed boot after slot 0 is bound does the same.
 
    Open:
-   - **`GPUP`'s order against the domain.** On this board the firmware leaves both the domain and
-     `GPUP`'s power resource on, so `_ON` has never run here. Were `_STA` to read off,
-     `sky1_gpupwr0` would run `_ON` (power gates and the memory repair) before panthor votes the
-     domain on: whether that order is right is not established (a question for the wall).
    - **A crash leaves the MCU running.** A panic or a watchdog reset skips detach, so slot 0
      stays bound across a warm reset into the next system (FreeBSD by default). Whether FreeBSD's
      driver then initialises the GPU has not been tried.
@@ -1463,8 +1460,8 @@ hang costs a power cycle):
      - the firmware's watchdog ping every 12 s;
      - per-file VMs with their own address-space slots and kernel ranges, binds through the 04
        §4.4 lock, flush, unlock sequence;
-     - groups made resident on a free group slot until destroyed (no time-slicing yet: `EBUSY`
-       when all eight are taken);
+     - groups made resident on a free group slot when they first have work (since then: a group
+       with nothing in flight gives its slot up to one that needs it);
      - each queue's sync object as the job's fence;
      - tiler heaps and their out-of-memory growth (08);
      - files' cleanup deferred to the driver's thread.
@@ -1577,10 +1574,45 @@ hang costs a power cycle):
      kernel. One run each; neither side was tuned.
 
    Open:
-   - **Scheduling.** Groups stay resident until destroyed; with more than eight groups, creation
-     fails with `EBUSY`. Time-slicing, priorities and suspend and resume (07) are owed.
-   - **Not done:** halt, suspend and resume, recovery after a hang (07 §7.10), and the
-     protected-mode paths.
+   - **Scheduling.** A group that finds no free slot takes that of one with nothing in flight.
+     Time-slicing between groups that all have work, and priorities (07), are owed.
+   - **Not done:** recovery after a hang (07 §7.10): firmware that does not answer its ping is
+     only logged. And the protected-mode paths.
+6. The GPU's power, off when it is idle (`bus::powered`, DRIVER-MODEL.md §8.5). **Met
+   (2026-12-23).** After 50 ms with no job the driver suspends the groups, halts and stops the
+   firmware, and the framework takes the supplies down; the next request that needs the GPU brings
+   them up, resets the GPU and loads the firmware again. `dev.panthor.0.power` says whether it is
+   on and how often it was switched off.
+   - **The order**, data in the Sky1 description: the SCMI power domain, the four clocks, `GPUP`'s
+     power resource, `gpu_reset` for 20 µs. Off is the reverse. VectraOS, on this same board, had
+     cycled everything but the domain; the domain going off was tried here first, after a run
+     without that step.
+   - **`GPUP`'s `_STA` is not to be believed.** The firmware leaves it reading on with `_ON` never
+     run: `PGCTRL` read `0x3e77000` at our first access, and `0x3e77ffc` once `_ON` has run. So the
+     sequence runs `_ON` whatever `_STA` says, and checks `_STA` after.
+   - **`gpu_rcsu_reset` is never pulsed.** It clears what `_ON` set, and the GPU's next access
+     ends in an SError (VectraOS's finding, not repeated here).
+   - **What was run**, each with the domain cycling and without: `pt_job N idle MS`, one group
+     whose later jobs use registers the first one loaded, 70 power cuts, every sum right; 12
+     concurrent `gl_frames`; faulting streams; Sway with glmark2's jellyfish.
+
+     | A job after | took (mean of 49) | at most |
+     |---|---|---|
+     | 0 ms idle | 20 µs | 24 µs |
+     | 20 ms idle | 23 µs | 27 µs |
+     | 150 ms idle: the GPU was off | 1,300 µs | 1,462 µs |
+
+     Frames under load are as before: `gl_frames` 0.068 ms (0.067), jellyfish 5,093 and 5,297
+     frames a second in one run each (5,056 and 5,226).
+   - **Detach**, with the GPU asleep and a file of the render node open, and under a rendering
+     client: both returned with no grant left, and the driver attached again and ran its jobs.
+   - **Open: what it saves is not known.** No power sensor of the board is known to us, and the
+     temperatures do not show a difference: the mean of the 13 zones, four minutes each, was
+     46.0 °C kept on, 46.3 asleep, 46.3 kept on, 46.2 asleep. (The job that kept the GPU on ended
+     some 15 s before each reading did.) The firmware reports both supplies off, but `PGCTRL`
+     comes back with bit 0 set, which only the driver sets: that register, at least, keeps its
+     value. Whether the GPU's own power is cut needs a meter at the board's supply, or a GPU
+     register looked at after a cycle without the `gpu_reset` pulse, which clears it either way.
 
 ## 18. Southern Islands on the Mac Pro 2013 (two FirePro D700)
 

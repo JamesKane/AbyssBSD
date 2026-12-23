@@ -1031,8 +1031,8 @@ case of this.
   later: they idle in tens of milliseconds, and suspend is a firmware handshake the driver performs.
   Until a driver opts in, its device stays powered while bound, and it keeps its `MmioGrant` as it
   is.
-- **Opting in means giving up the bare registers** (`bus::powered`, built 2026-12-23; no driver
-  uses it yet). The driver moves its register windows, and whatever else needs the power, into a
+- **Opting in means giving up the bare registers** (`bus::powered`, built 2026-12-23;
+  `panthor` is the first to use it, GRAPHICS.md §17 step 6). The driver moves its register windows, and whatever else needs the power, into a
   type that implements `Runtime` (`resume`, `suspend`), and that into a `Powered<T>`. The windows
   are reached only through a hold:
 

@@ -10,6 +10,7 @@ name = "panthor_driver"
 
 [dependencies]
 abi = { path = "../../../../../lib/base/abi" }
+acpi = { path = "../../../../../sys/acpi" }
 bus = { path = "../../../../../sys/bus" }
 devtree = { path = "../../../../../lib/firmware/devtree" }
 drm = { path = "../../../../../sys/drm" }

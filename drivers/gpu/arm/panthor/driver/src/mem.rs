@@ -10,7 +10,7 @@ use panthor::mmu::{self, Map};
 use vm::dma::{DmaCoherent, DmaTag};
 
 use crate::mcu::TableMem;
-use crate::{Spin, Window};
+use crate::{Mmio, Spin};
 
 /// An address space's page tables.
 pub(crate) struct PageTables {
@@ -96,7 +96,7 @@ impl PageTables {
 /// update sequence (04 §4.4.1). With no slot, the tables are changed alone: the next bind makes
 /// the GPU see them.
 pub(crate) fn update<T>(
-    gpu: &Window,
+    gpu: &Mmio,
     slot: Option<usize>,
     start: u64,
     end: u64,
@@ -162,7 +162,7 @@ impl VaRange {
     reason = "an address space's parts, borrowed apart"
 )]
 pub(crate) fn kbo(
-    gpu: &Window,
+    gpu: &Mmio,
     tag: &DmaTag,
     pt: &mut PageTables,
     slot: Option<usize>,

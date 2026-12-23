@@ -36,6 +36,7 @@ use bus::{
 };
 use devtree::graph::{EdgeKind, Origin};
 use devtree::ids::AcpiIdent;
+use devtree::platform::DomainSupplier;
 
 use crate::deps::Provider;
 use crate::{Ops, service};
@@ -277,11 +278,15 @@ pub(crate) fn walk(
                 .push((kind, name.clone(), path, id, LineDetail::None));
         }
     }
-    // Power domains a firmware agent serves: the consumer waits for the agent, which the bus
-    // adds as a child (`start`), and its driver votes the domain on before touching registers.
+    // Power domains: the consumer waits for what switches one (a device, or a firmware agent,
+    // which the bus adds as a child in `start`), and its driver votes it on before touching
+    // registers.
     for l in &p.power_domains {
         if let Some(f) = found.iter_mut().find(|f| f.device.node == l.consumer) {
-            let path = agent_path(l.agent);
+            let path = match l.supplier {
+                DomainSupplier::Agent(class) => agent_path(class),
+                DomainSupplier::Device(d) => alloc::format!("{}", interp.path(d)),
+            };
             f.deps
                 .push((path.clone(), EdgeKind::Required, Origin::Platform));
             f.lines.push((

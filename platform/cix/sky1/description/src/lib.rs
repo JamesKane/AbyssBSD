@@ -21,6 +21,7 @@ extern crate alloc;
 use acpi_platform::{Extracted, FirmwareIdentity, PlatformSource};
 use aml::{Host, Interpreter, NodeId};
 use devtree::graph::EdgeKind;
+use devtree::platform::{DomainSupplier, PowerStep};
 
 pub mod tables;
 
@@ -95,6 +96,39 @@ pub const PD_AGENT: devtree::platform::FirmwareAgent = devtree::platform::Firmwa
 /// none of their own AML switches it (Sky1 SoC specification 01 §1.3.3; panthor 11 §11.5): by
 /// `_HID`, the name the driver asks for, and the domain.
 pub const POWER_DOMAINS: &[(&str, &str, u32)] = &[("CIXH5000", "gpu", 21)];
+
+/// The device whose power resource is the GPU's second supply (`\\_SB.GPUP`): the RCSU's power
+/// gates, and the repair of the memories behind them.
+const GPU_SUPPLY: &str = "CIXH5001";
+
+/// The GPU's supplies in order (panthor specification 11 §11.5, with the power resource where
+/// VectraOS has run it on this board: after the clocks and before the reset). `gpu_rcsu_reset` is
+/// not among them: it clears what `_ON` sets, and the GPU's accesses then end in an SError.
+const GPU_POWER: &[PowerStep] = &[
+    PowerStep::Domain("gpu"),
+    PowerStep::Clock {
+        name: "gpu_clk_core",
+        optional: false,
+    },
+    PowerStep::Clock {
+        name: "gpu_clk_stacks",
+        optional: true,
+    },
+    PowerStep::Clock {
+        name: "gpu_clk_200M",
+        optional: true,
+    },
+    PowerStep::Clock {
+        name: "gpu_clk_400M",
+        optional: true,
+    },
+    PowerStep::Domain("supply"),
+    PowerStep::Pulse {
+        name: "gpu_reset",
+        hold_us: 20,
+        optional: true,
+    },
+];
 
 /// The platform.
 #[derive(Debug)]
@@ -174,7 +208,7 @@ impl PlatformSource for CixSky1 {
                     .push(devtree::platform::PowerDomainLine {
                         consumer,
                         name: Some(alloc::string::String::from(name)),
-                        agent: PD_AGENT.class,
+                        supplier: DomainSupplier::Agent(PD_AGENT.class),
                         id,
                     });
                 agent_used = true;
@@ -182,6 +216,26 @@ impl PlatformSource for CixSky1 {
         }
         if agent_used {
             x.description.agents.push(PD_AGENT);
+        }
+        if let (Some(consumer), Some(supply)) = (
+            tables::find_hid(interp, host, devices, "CIXH5000"),
+            tables::find_hid(interp, host, devices, GPU_SUPPLY),
+        ) {
+            x.description
+                .power_domains
+                .push(devtree::platform::PowerDomainLine {
+                    consumer,
+                    name: Some(alloc::string::String::from("supply")),
+                    supplier: DomainSupplier::Device(supply),
+                    id: 0,
+                });
+            x.description
+                .power_sequences
+                .push(devtree::platform::PowerSequence {
+                    consumer,
+                    steps: GPU_POWER,
+                    why: "panthor specification 11 §11.5; the Orange Pi 6 Plus",
+                });
         }
         x
     }

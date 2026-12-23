@@ -11,9 +11,9 @@ use acpi::deps::{FirmwareDeps, Via, build};
 use acpi_platform::{FirmwareIdentity, Malformed, PlatformSource};
 use aml::asm::{cat, device, int, name, name_op, package, table};
 use aml::host::{Host, HostError, RegionAccess};
-use aml::{AmlPath, Config, Interpreter};
+use aml::{AmlPath, Config, Interpreter, NodeId};
 use devtree::graph::EdgeKind;
-use devtree::platform::ResourceKind;
+use devtree::platform::{DomainSupplier, PowerStep, ResourceKind};
 
 use crate::{NAME, PLATFORM};
 
@@ -395,7 +395,8 @@ fn the_register_window_properties_include_the_phys_orientation_syscon() {
 }
 
 /// The board's GPU takes power domain 21 from the SMC agent, which is described once, with its
-/// shared memory outside every device's `_CRS` (in memory the UEFI map reserves).
+/// shared memory outside every device's `_CRS` (in memory the UEFI map reserves), and its second
+/// supply from `GPUP`. Every step of its power order that has to be there is.
 #[test]
 fn the_gpu_takes_its_power_domain_from_the_smc_agent() {
     let (mut i, mut h) = acpi_corpus::load("opi6p");
@@ -403,22 +404,60 @@ fn the_gpu_takes_its_power_domain_from_the_smc_agent() {
     let x = PLATFORM.extract(&mut i, &mut h, &devices);
     let d = &x.description;
     assert_eq!(d.agents, [crate::PD_AGENT]);
-    let lines: Vec<(String, Option<&str>, &str, u32)> = d
+    let gpup = i
+        .lookup(&aml::AmlPath::parse("\\_SB.GPUP").unwrap())
+        .unwrap();
+    let lines: Vec<(String, Option<&str>, DomainSupplier<NodeId>, u32)> = d
         .power_domains
         .iter()
         .map(|l| {
             (
                 i.path(l.consumer).to_text(),
                 l.name.as_deref(),
-                l.agent,
+                l.supplier,
                 l.id,
             )
         })
         .collect();
     assert_eq!(
         lines,
-        [(String::from("\\_SB_.GPU_"), Some("gpu"), "sky1_pd", 21)]
+        [
+            (
+                String::from("\\_SB_.GPU_"),
+                Some("gpu"),
+                DomainSupplier::Agent("sky1_pd"),
+                21
+            ),
+            (
+                String::from("\\_SB_.GPU_"),
+                Some("supply"),
+                DomainSupplier::Device(gpup),
+                0
+            ),
+        ]
     );
+    let [power] = &d.power_sequences[..] else {
+        panic!("one order: {:?}", d.power_sequences);
+    };
+    assert_eq!(i.path(power.consumer).to_text(), "\\_SB_.GPU_");
+    let gpu = power.consumer;
+    let clocks = d.clocks.iter().filter(|c| c.consumer == gpu);
+    let clocks: Vec<_> = clocks.map(|c| c.name.as_deref()).collect();
+    let resets = d.resets.iter().filter(|r| r.consumer == gpu);
+    let resets: Vec<_> = resets.map(|r| r.name.as_deref()).collect();
+    let domains: Vec<_> = lines.iter().map(|l| l.1).collect();
+    for step in power.steps {
+        let (name, all) = match *step {
+            PowerStep::Domain(name) => (name, &domains),
+            PowerStep::Clock { name, .. } => (name, &clocks),
+            PowerStep::Pulse { name, .. } => (name, &resets),
+            PowerStep::Settle(_) => continue,
+        };
+        assert!(
+            all.contains(&Some(name)),
+            "{name} is not a line of the GPU's"
+        );
+    }
     let (base, end) = (
         crate::PD_AGENT.base,
         crate::PD_AGENT.base + crate::PD_AGENT.len,

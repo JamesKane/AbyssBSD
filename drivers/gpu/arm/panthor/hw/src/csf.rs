@@ -188,6 +188,10 @@ const GLB_ALLOC_EN: usize = 0x18;
 const GLB_IDLE_TIMER: usize = 0x80;
 const GLB_ACK: usize = 0x00;
 
+/// Halt, before interface 4.1; from there the state field, whose value 1 is a halt (05 §5.7.1).
+const REQ_HALT: u32 = 1;
+const REQ_STATE_MASK: u32 = 7 << 12;
+const REQ_STATE_HALT: u32 = 1 << 12;
 const REQ_CFG_PROGRESS_TIMER: u32 = 1 << 1;
 const REQ_CFG_ALLOC_EN: u32 = 1 << 2;
 const REQ_CFG_PWROFF_TIMER: u32 = 1 << 3;
@@ -231,6 +235,23 @@ pub fn ping(s: &dyn Shared, i: &Iface) {
     let ack = s.read32(i.glb_output + GLB_ACK);
     let req = s.read32(i.glb_input + GLB_REQ);
     s.write32(i.glb_input + GLB_REQ, req & !REQ_PING | !ack & REQ_PING);
+}
+
+/// Asks the firmware to halt (05 §5.7.1); the caller rings doorbell 0 and waits for [`halted`].
+pub fn request_halt(s: &dyn Shared, i: &Iface) {
+    if i.version.has_state_field() {
+        set_field(s, i.glb_input + GLB_REQ, REQ_STATE_MASK, REQ_STATE_HALT);
+    } else {
+        set_field(s, i.glb_input + GLB_REQ, REQ_HALT, REQ_HALT);
+    }
+}
+
+/// Whether the halt is complete, `mcu_status` being what `MCU_STATUS` reads. Only an interface
+/// with the state field acknowledges it as well.
+pub fn halted(s: &dyn Shared, i: &Iface, mcu_status: u32) -> bool {
+    mcu_status == crate::regs::MCU_HALTED
+        && (!i.version.has_state_field()
+            || s.read32(i.glb_output + GLB_ACK) & REQ_STATE_MASK == REQ_STATE_HALT)
 }
 
 /// Whether the firmware has acknowledged the requests in `bits` (request and acknowledge equal).

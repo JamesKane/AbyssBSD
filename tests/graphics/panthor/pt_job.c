@@ -8,6 +8,10 @@
  *
  * cc -O2 -o pt_job pt_job.c -I/usr/local/include/libdrm -I.   (panthor_drm.h beside it)
  * usage: pt_job [rounds [fault]]   ("fault" adds a stream at an unmapped address)
+ *        pt_job rounds idle MS     one group throughout: the first job loads two registers and
+ *                                  adds, each later one only adds, by the registers the group
+ *                                  kept while it was idle for MS milliseconds. Over 50 the
+ *                                  driver has cut the GPU's power in between.
  */
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -111,6 +115,63 @@ wait1(uint32_t syncobj, int64_t ns)
 	return (ioctl(fd, DRM_IOCTL_SYNCOBJ_WAIT, &w) == 0 ? 0 : -errno);
 }
 
+static uint64_t
+now_us(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return ((uint64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000);
+}
+
+/* Jobs of one group, idle between them. */
+static int
+idle_rounds(uint32_t group, volatile uint64_t *stream, volatile uint64_t *target, int rounds,
+    int ms)
+{
+	uint64_t sum = 0, most = 0;
+	int failures = 0;
+
+	target[0] = 0;
+	stream[0] = mov48(0, TARGET_VA);
+	stream[1] = mov48(2, 5);
+	stream[2] = 0x33ULL << 56 | 0ULL << 40 | 2ULL << 32 | 1;
+	/* The add alone, at the next address a stream may start at. */
+	stream[8] = stream[2];
+	__sync_synchronize();
+	for (int r = 0; r < rounds; r++) {
+		struct drm_syncobj_create sc = { 0 };
+		struct drm_syncobj_destroy sd = { 0 };
+
+		if (x(DRM_IOCTL_SYNCOBJ_CREATE, &sc, "SYNCOBJ_CREATE"))
+			return (failures + 1);
+		uint64_t t = now_us();
+		if (r == 0 ? submit(group, STREAM_VA, 24, sc.handle) :
+		    submit(group, STREAM_VA + 64, 8, sc.handle))
+			return (failures + 1);
+		int w = wait1(sc.handle, 2000000000LL);
+		t = now_us() - t;
+		if (w != 0 || target[0] != 5 * (uint64_t)(r + 1)) {
+			printf("pt_job: job %d %s, target reads %llu, not %d\n", r,
+			    w == 0 ? "signalled" : strerror(-w),
+			    (unsigned long long)target[0], 5 * (r + 1));
+			failures++;
+		}
+		if (r > 0) {
+			sum += t;
+			if (t > most)
+				most = t;
+		}
+		sd.handle = sc.handle;
+		x(DRM_IOCTL_SYNCOBJ_DESTROY, &sd, "SYNCOBJ_DESTROY");
+		usleep(ms * 1000);
+	}
+	if (rounds > 1)
+		printf("pt_job: idle %d ms: a job took %llu us, at most %llu\n", ms,
+		    (unsigned long long)(sum / (rounds - 1)), (unsigned long long)most);
+	return (failures);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -157,6 +218,12 @@ main(int argc, char **argv)
 		gc.vm_id = vc.id;
 		if (x(DRM_IOCTL_PANTHOR_GROUP_CREATE, &gc, "GROUP_CREATE"))
 			return (1);
+
+		if (argc > 3 && strcmp(argv[2], "idle") == 0) {
+			failures = idle_rounds(gc.group_handle, stream, target, rounds,
+			    atoi(argv[3]));
+			break;
+		}
 
 		/* The job: [TARGET] += 5. */
 		target[0] = 0;

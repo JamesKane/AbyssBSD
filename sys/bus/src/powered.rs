@@ -608,6 +608,27 @@ impl<T: Runtime> Managed for Powered<T> {
     }
 }
 
+/// What a module's [`Powered`] calls: it is generic, so its code is the module's
+/// (docs/MODULES.md §5.3).
+pub(crate) fn exports() {
+    export::keep!(
+        Holds::again,
+        Holds::close,
+        Holds::count,
+        Holds::drop_one,
+        Holds::fall,
+        Holds::new,
+        Holds::phase,
+        Holds::set,
+        Holds::take,
+        Sequence::lower,
+        Sequence::raise,
+        Sequence::release,
+        <crate::AttachError as From<PowerError>>::from,
+        &raw const CHANGE,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;

@@ -681,6 +681,7 @@ revocable!(ClockSource, ResetSource, DomainSource);
 pub(crate) fn exports() {
     export::keep!(
         ClockHandle::on_drop,
+        DomainSource::new,
         ResetHandle::on_drop,
         PowerVote::on_drop
     );
