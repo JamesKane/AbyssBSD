@@ -12,9 +12,9 @@
 //! slot posted again, and the frame handed to Ethernet input in the
 //! queue's interrupt thread, a budget of frames per pass.
 //!
-//! A frame to send is copied into a buffer mapped for the device behind
-//! its header slot; completions are reaped on the next send and when the
-//! ring fills.
+//! A frame to send is copied into a fixed slot of DMA memory too, or, one
+//! too long for that, into a buffer mapped for the device; its header has a
+//! slot of its own. Completions are reaped on sends, some at a time.
 //!
 //! The control queue sets promiscuous and all-multicast reception, the
 //! address filter, and the number of pairs in use; its commands complete
@@ -140,6 +140,13 @@ const QUEUE: u16 = 256;
 const SLOT: usize = 4096;
 /// The same, as a descriptor length.
 const SLOT_LEN: u32 = 4096;
+/// A transmit slot: a frame of an Ethernet's usual MTU (`MCLBYTES`).
+const TX_SLOT: usize = 2048;
+/// Transmit slots per DMA chunk, a receive chunk's size.
+const TX_SLOTS_PER_CHUNK: usize = SLOT * SLOTS_PER_CHUNK / TX_SLOT;
+/// Descriptors in use before a send reaps: the next frames then get slots
+/// that are still in the cache, and completions are read some at a time.
+const REAP_AT: u16 = 128;
 /// Slots per DMA chunk, so no allocation needs much contiguous memory.
 const SLOTS_PER_CHUNK: usize = 16;
 /// Frames handled per pass of a receive queue (`hw.vtnet.rx_process_limit`
@@ -194,9 +201,10 @@ impl RxQ {
     }
 }
 
-/// A frame on the device.
-struct Sent {
-    data: Mapped<Vec<u8>, dir::ToDevice>,
+/// A frame on the device: in a transmit slot, or in a buffer of its own.
+enum Sent {
+    Slot(usize),
+    Buffer(Mapped<Vec<u8>, dir::ToDevice>),
 }
 
 /// A transmit queue.
@@ -204,12 +212,36 @@ struct TxQ {
     vq: Virtqueue,
     /// Each head's header slot.
     headers: DmaCoherent<u8>,
+    chunks: Vec<DmaCoherent<u8>>,
+    /// The slots without a frame, the last used first.
+    free: Vec<usize>,
     sent: Vec<Option<Sent>>,
     /// Frames pushed during a receive batch whose kick is still owed.
     kick_owed: bool,
 }
 
 impl TxQ {
+    /// The device is through with `s`, or never got it.
+    fn done(&mut self, s: Sent) {
+        match s {
+            Sent::Slot(slot) => self.free.push(slot),
+            Sent::Buffer(data) => drop(data.unmap()),
+        }
+    }
+
+    /// Copies `m`, of up to [`TX_SLOT`] bytes, into slot `slot`: where the
+    /// device finds it.
+    fn fill(&self, slot: usize, m: &Chain) -> u64 {
+        let chunk = &self.chunks[slot / TX_SLOTS_PER_CHUNK];
+        let start = slot % TX_SLOTS_PER_CHUNK * TX_SLOT;
+        let mut off = start;
+        for seg in m.segments() {
+            seg.copy_to_dma(chunk, off);
+            off += seg.len();
+        }
+        chunk.bus_addr() + start as u64
+    }
+
     /// Frees what the device has finished sending (`vtnet_txq_eof`).
     fn reap(&mut self) -> usize {
         let mut n = 0;
@@ -219,7 +251,7 @@ impl TxQ {
                 .get_mut(usize::from(u.head))
                 .and_then(Option::take)
             {
-                drop(s.data.unmap());
+                self.done(s);
                 n += 1;
             }
         }
@@ -484,36 +516,53 @@ impl Shared {
         if len > MAX_FRAME {
             return Err(NoBufs);
         }
-        // The frame gathered into one buffer, not zeroed first.
-        let mut buf = Vec::with_capacity(len);
-        for seg in m.data.segments() {
-            seg.append_to(&mut buf);
-        }
         let mcast = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
         self.port.tap.mtap(&m, net::bpf::Way::Out);
-        drop(m);
-        let data = self.tag.map::<dir::ToDevice, _>(buf).map_err(|_| NoBufs)?;
+        let long = if len > TX_SLOT {
+            // The frame gathered into one buffer, not zeroed first.
+            let mut buf = Vec::with_capacity(len);
+            for seg in m.data.segments() {
+                seg.append_to(&mut buf);
+            }
+            Some(self.tag.map::<dir::ToDevice, _>(buf).map_err(|_| NoBufs)?)
+        } else {
+            None
+        };
+        let need = 1 + long.as_ref().map_or(1, |d| d.segments().len());
         let mut t = self.tx[q].lock();
-        if usize::from(t.vq.ring().free()) < 1 + data.segments().len() {
+        let ring = t.vq.ring();
+        let (size, free) = (ring.size(), ring.free());
+        if size - free >= REAP_AT.min(size / 2) || usize::from(free) < need {
             t.reap();
         }
-        let Some(head) = t.vq.ring().next_head() else {
-            drop(data.unmap());
+        let head = t.vq.ring().next_head();
+        let Some(head) = head.filter(|_| usize::from(t.vq.ring().free()) >= need) else {
+            if let Some(data) = long {
+                drop(data.unmap());
+            }
             return Err(NoBufs);
         };
-        let at = usize::from(head) * 16;
-        for i in 0..self.hdr_len {
-            t.headers.write(at + i, 0);
-        }
-        let hb = t.headers.bus_addr() + at as u64;
-        let mut out = Vec::with_capacity(1 + data.segments().len());
-        out.push((hb, u32::try_from(self.hdr_len).unwrap_or(0)));
-        for s in data.segments() {
-            out.push((s.bus, u32::try_from(s.len).unwrap_or(u32::MAX)));
-        }
-        match t.vq.push(&out, &[]) {
+        // Its header, all zero, as it was made.
+        let hb = t.headers.bus_addr() + u64::from(head) * 16;
+        let hb = (hb, u32::try_from(self.hdr_len).unwrap_or(0));
+        let (pushed, sent) = if let Some(data) = long {
+            let mut out = Vec::with_capacity(need);
+            out.push(hb);
+            for s in data.segments() {
+                out.push((s.bus, u32::try_from(s.len).unwrap_or(u32::MAX)));
+            }
+            (t.vq.push(&out, &[]), Sent::Buffer(data))
+        } else {
+            let Some(slot) = t.free.pop() else {
+                return Err(NoBufs);
+            };
+            let at = t.fill(slot, &m.data);
+            let out = [hb, (at, u32::try_from(len).unwrap_or(0))];
+            (t.vq.push(&out, &[]), Sent::Slot(slot))
+        };
+        match pushed {
             Ok(h) => {
-                t.sent[usize::from(h)] = Some(Sent { data });
+                t.sent[usize::from(h)] = Some(sent);
                 if self.batch_cpu.load(Ordering::Relaxed) == hal::cpu_id().0 {
                     t.kick_owed = true;
                 } else {
@@ -521,7 +570,7 @@ impl Shared {
                 }
             }
             Err(_) => {
-                drop(data.unmap());
+                t.done(sent);
                 return Err(NoBufs);
             }
         }
@@ -746,9 +795,17 @@ impl Driver for VtNet {
                 let headers = tag
                     .coherent::<u8>(tsize * 16)
                     .map_err(|_| AttachError::NoMemory)?;
+                // Each frame has a header beside it.
+                let nslots = tsize.div_ceil(2);
+                let chunks = (0..nslots.div_ceil(TX_SLOTS_PER_CHUNK))
+                    .map(|_| tag.coherent::<u8>(TX_SLOT * TX_SLOTS_PER_CHUNK))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| AttachError::NoMemory)?;
                 tx.push(SpinLock::new(TxQ {
                     vq: tvq,
                     headers,
+                    chunks,
+                    free: (0..nslots).rev().collect(),
                     sent: (0..tsize).map(|_| None).collect(),
                     kick_owed: false,
                 }));
@@ -915,8 +972,10 @@ impl Driver for VtNet {
         self.shared.dev.reset();
         for t in &self.shared.tx {
             let mut t = t.lock();
-            for s in t.sent.iter_mut().filter_map(Option::take) {
-                drop(s.data.unmap());
+            for i in 0..t.sent.len() {
+                if let Some(s) = t.sent[i].take() {
+                    t.done(s);
+                }
             }
         }
     }
