@@ -32,7 +32,7 @@ disks=$(ioreg -r -c IOUSBHostDevice -l -w0 | awk -v s="$serial" '
 [ "$(echo "$disks" | grep -c .)" = 1 ] || die "not one disk with serial number $serial: ${disks:-none}"
 disk=$disks
 
-info() { diskutil info "$disk" | sed -n "s/^ *$1: *//p" | head -1; }
+info() { diskutil info "$disk" | sed -n "s|^ *$1: *||p" | head -1; }
 [ "$(info Protocol)" = USB ] || die "$disk is not on USB"
 [ "$(info 'Device Location')" = External ] || die "$disk is not external"
 [ "$(info Whole)" = Yes ] || die "$disk is not a whole disk"
@@ -40,10 +40,13 @@ room=$(info 'Disk Size' | sed 's/.*(\([0-9]*\) Bytes.*/\1/')
 
 # The image: read whole once, so that nothing is written if it is damaged.
 echo "checking $image ..."
-size=$(gzip -dc "$image" | wc -c | tr -d ' ')
+sizes=$(mktemp)
+trap 'rm -f "$sizes"' EXIT
+got=$(gzip -dc "$image" | tee >(wc -c >"$sizes") | shasum -a 256 | cut -d' ' -f1)
+while [ ! -s "$sizes" ]; do sleep 1; done
+size=$(tr -d ' \n' <"$sizes")
 [ $((size % 1048576)) = 0 ] || die "the image is not of whole MiB: $size bytes"
 [ "$size" -le "$room" ] || die "the image ($size bytes) does not fit on $disk ($room bytes)"
-got=$(gzip -dc "$image" | shasum -a 256 | cut -d' ' -f1)
 [ "$got" = "$want" ] || die "the image is damaged: SHA-256 $got"
 
 echo "$image ($((size >> 20)) MiB) -> $disk, $(info 'Device / Media Name'), $((room / 1000000000)) GB, serial $serial"
