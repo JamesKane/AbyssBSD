@@ -149,10 +149,13 @@ fn lo0_has_its_addresses_and_routes() {
     let lo = n.by_name(b"lo0").unwrap();
     assert_eq!(lo.index, 1);
     assert!(lo.flags & abi::net::iff::UP != 0);
-    let addrs: std::vec::Vec<_> = lo.addrs.iter().map(|a| (a.family, a.plen)).collect();
+    // In no order: another test may have made the stack before IPv6's hooks
+    // were set.
+    let mut addrs: std::vec::Vec<_> = lo.addrs.iter().map(|a| (a.family, a.plen)).collect();
+    addrs.sort_unstable();
     assert_eq!(
         addrs,
-        [(Family::Inet6, 128), (Family::Inet6, 64), (Family::Inet, 8)]
+        [(Family::Inet, 8), (Family::Inet6, 64), (Family::Inet6, 128)]
     );
     assert!(n.is_local(Family::Inet, &addr::from_v4(LO), 0));
     assert!(!n.is_local(Family::Inet, &addr::from_v4([127, 0, 0, 2]), 0));
