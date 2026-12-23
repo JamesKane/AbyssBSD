@@ -82,6 +82,7 @@ const COMPONENTS: &[(&str, &str)] = &[
     ("boot/", "Boot loader"),
     ("modules/", "Loadable modules"),
     ("desktop/otorongo/", "Desktop (Otorongo)"),
+    ("installer/", "Installer"),
     ("ports/", "Ports (patches to other projects)"),
     ("docs/boards/", "Board notes (bring-up scripts)"),
     ("contrib/openzfs-abyss/", "OpenZFS porting headers"),
@@ -126,6 +127,31 @@ const GENERATORS: &[(&str, &str)] = &[
 /// Files with no licence header that need one rule each. Shell and Python
 /// scripts under `tests/` and `tools/` need none.
 const UNHEADED: &[(&str, Provenance, &str)] = &[
+    (
+        "tools/swift-cross/0001-freebsd-cross-arch.patch",
+        Provenance::Derived,
+        "Swift",
+    ),
+    (
+        "tools/swift-cross/0002-libdispatch-freebsd-timers.patch",
+        Provenance::Derived,
+        "Swift (libdispatch)",
+    ),
+    (
+        "tools/swift-cross/extra-swift-wchar.h",
+        Provenance::Derived,
+        "FreeBSD ports (lang/swift6)",
+    ),
+    (
+        "desktop/otorongo/docs/d3/amd64/chord.py",
+        Provenance::Original,
+        "",
+    ),
+    (
+        "desktop/otorongo/docs/d3/amd64/qmp.py",
+        Provenance::Original,
+        "",
+    ),
     (
         "tests/graphics/venus/compute_spv.h",
         Provenance::Generated,
