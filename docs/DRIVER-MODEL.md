@@ -1097,7 +1097,10 @@ impl<T: ?Sized> Gate<T> {
     and subtract go to the same slot (an earlier version subtracted on the current CPU, and the pair
     could cancel a call still inside; UNSAFE-REVIEW.md). A scan that reads zero therefore means no
     call is inside.
-  - This argument has not been model-checked.
+  - *Checked.* `tools/modelcheck/tests/gate.rs` runs this code through every interleaving of two calls
+    and a revocation on two CPUs, under C++20's memory model without load buffering, and finds each of
+    five planted bugs: either barrier missing, a refused entry leaving from another slot, and the last
+    decrement or the sum not ordered.
 - **Revocation** sets the flag and waits until the sum of the counters is zero. Calls that entered
   before the flag was set run to completion. Later calls get `Revoked`, which classes turn into
   `ENXIO` for user operations, or fail with `ENXIO` for queued I/O.

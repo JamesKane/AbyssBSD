@@ -82,6 +82,7 @@ AbyssBSD-Rust/
 │   ├── cix/sky1/              # description/ (data only), and clk/ pd/ pinctrl/ reset/ ...
 │   └── apple/mac/             # description/ and smc/
 ├── tools/
+│   ├── modelcheck/            # model checker for lock-free code, and its models
 │   ├── syscallgen/            # syscalls.master → Rust tables
 │   └── (abi-check lives in xtask; layouts come from lib/base/abi::layout)
 ├── tests/                     # QEMU-driven integration and compatibility tests

@@ -397,8 +397,8 @@ GPU is an NVIDIA RTX 4070, and its CPU has an RDNA2 iGPU.
 ## 11. Testing
 
 - **Host**: `drivers/gpu/common/edid` and `drivers/gpu/cix/sky1-dp-tx` (its link-training simulator) against captured EDIDs and DP traces (fuzzed); `drivers/gpu/common/kms-check`
-  against recorded atomic states; fence, timeline, and wound-wait algorithms model-checked with the
-  in-house loom-style checker.
+  against recorded atomic states; fence, timeline, and wound-wait algorithms to be model-checked with the
+  in-house checker (`tools/modelcheck`; not done yet, RELEASE2-BACKLOG X20).
 - **Differential**: the DRM ioctl results from libdrm's test programs (`modetest`, `drmdevice`) and
   `kmscube` on AbyssBSD and on FreeBSD with `drm-kmod`, on the same VM or machine.
 - **Conformance**: igt-gpu-tools (MIT) for the DRM core and KMS, Vulkan CTS and dEQP for Mesa

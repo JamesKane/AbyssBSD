@@ -178,6 +178,7 @@ members = [
     "sys/vfs",
     "sys/watchdog",
     "tools/allocwatch",
+    "tools/modelcheck",
     "tools/rgegen",
     "tools/syscallgen",
 ]
@@ -341,6 +342,7 @@ default-members = [
     "sys/vfs",
     "sys/watchdog",
     "tools/allocwatch",
+    "tools/modelcheck",
     "tools/rgegen",
     "tools/syscallgen",
 ]

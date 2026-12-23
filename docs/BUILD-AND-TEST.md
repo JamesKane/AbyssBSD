@@ -318,6 +318,7 @@ to be again.
 | Tier | What | Where | When |
 |---|---|---|---|
 | **Unit** | Pure crates (`lib/`, and those beside drivers): parsers, AML, collections, on-disk formats, TCP state machine, allocator algorithms | Host `cargo test`, plus Miri for `unsafe` crates | Every commit |
+| **Model** | Lock-free code that threads share (`tools/modelcheck/tests`): the kernel's own source over modelled atomics, every interleaving of a few threads under C++20's memory model (load buffering excepted). Each model must also find a planted bug, made by a replacement in `tools/modelcheck/build.rs` | Host, with the unit tests | Every commit |
 | **Property / fuzz** | ELF, GPT, FAT, UFS2, AML, ACPI tables, packet parsers. In-house harness: deterministic PRNG, coverage-free mutation, minimization | Host | Nightly on the server (20 threads) |
 | **Kernel unit** | `#[ktest]` functions compiled into a test kernel, run on boot, results over serial | QEMU, both arches | Every commit |
 | **Boot** | Loader → kernel → `/rescue/sh` → single-user → multi-user `login:` with expect scripts | QEMU both arches, bhyve | Every commit (fast subset), nightly (full) |
