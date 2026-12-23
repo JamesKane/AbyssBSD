@@ -385,7 +385,8 @@ fn block_init_programs_the_rings_and_blocks() {
     assert_eq!(m.bar(r::HCC_MODE), 0x102);
     assert_eq!(m.bar(r::MAC_MODE), 0x00e0_d804);
     assert_eq!(m.bar(r::WDMA_MODE), 0x2000_03fe);
-    assert_eq!(m.bar(r::RDMA_MODE), r::RDMA_INIT);
+    assert_eq!(m.bar(r::RDMA_MODE), 0x1803_03fe);
+    assert_eq!(m.bar(r::SDI_MODE), 0x0a);
     assert_eq!(m.bar(r::TX_LENGTHS), 0x2620);
     assert_eq!(
         m.bar(r::TX_RANDOM_BACKOFF),

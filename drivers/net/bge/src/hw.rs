@@ -30,8 +30,10 @@ pub trait Regs {
     fn cfg_read16(&self, off: u16) -> u16;
     /// Writes a 16-bit configuration register (0x40 and up).
     fn cfg_write16(&self, off: u16, v: u16);
-    /// Saves the configuration header and the MSI capability, which the
-    /// core reset clears.
+    /// Saves the command and cache line size registers, which the core
+    /// reset clears. The rest survives it, and must not be written back:
+    /// the chip's indirect-access data registers and mailboxes are there,
+    /// and `reset` has set Device Control since.
     fn save_config(&self);
     /// Puts them back.
     fn restore_config(&self);
@@ -531,8 +533,7 @@ impl<R: Regs> Chip<R> {
         ] {
             regs.write32(m, r::ENABLE);
         }
-        // Without TSO, no `HW_LSO_PRE_DMA`.
-        regs.write32(r::SDI_MODE, r::ENABLE);
+        regs.write32(r::SDI_MODE, r::SDI_INIT);
         regs.write32(r::SBDI_MODE, r::ENABLE);
         regs.write32(r::SRS_MODE, r::ENABLE);
         regs.write32(r::SDI_STATS_ENABLE_MASK, 0x007f_ffff);

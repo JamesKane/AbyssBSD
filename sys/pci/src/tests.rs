@@ -465,13 +465,41 @@ fn drivers_write_only_device_registers() {
     for off in [0x04, 0x10, 0x18, 0x3c] {
         assert_eq!(child.write32(off, 0), Err(Protected), "{off:#x}");
     }
-    // MSI-X and MSI capabilities whole; other capabilities' links.
+    // MSI-X and MSI capabilities whole (this one 64-bit with per-vector
+    // masking); other capabilities' links.
+    child.cfg.write16(addr, 0x62, 0x0180);
     assert_eq!(child.write32(0x48, 0), Err(Protected));
     assert_eq!(child.write32(0x4c, 1), Ok(()));
     assert_eq!(child.write16(0x50, 0), Err(Protected));
     assert_eq!(child.write16(0x52, 7), Ok(()));
     assert_eq!(child.write32(0x74, 0), Err(Protected));
     assert_eq!(child.write32(0x78, 2), Ok(()));
+    // The capability is as long as its message control says: the BCM57762
+    // (0x0086 as captured from the Mac Pro: 8 messages, 64-bit, no masking)
+    // has its own registers from 16 bytes after its start.
+    for (ctl, len) in [(0x0086, 14), (0x0006, 10), (0x0106, 20), (0x0186, 24)] {
+        child.cfg.write16(addr, 0x62, ctl);
+        for at in (0x60..0x7c).step_by(2) {
+            let want = if at < 0x60 + len {
+                Err(Protected)
+            } else {
+                Ok(())
+            };
+            let v = child.read16(at);
+            assert_eq!(child.write16(at, v), want, "{ctl:#x} {at:#x}");
+        }
+    }
+    // What a chip's own reset clears is put back, and nothing else.
+    child.cfg.write16(addr, COMMAND, 0x0006);
+    child.cfg.write32(addr, 0x0c, 0x10);
+    child.cfg.write32(addr, 0x80, 1);
+    let saved = child.save_header();
+    child.cfg.write16(addr, COMMAND, 0);
+    child.cfg.write32(addr, 0x0c, 0);
+    child.cfg.write32(addr, 0x80, 2);
+    child.restore_header(saved);
+    assert_eq!(child.read16(COMMAND), 0x0006);
+    assert_eq!((child.read32(0x0c), child.read32(0x80)), (0x10, 2));
     assert_eq!(child.write32(0x100, 0), Err(Protected));
     assert_eq!(child.write32(0x104, 3), Ok(()));
     // Alignment and the end of the space.

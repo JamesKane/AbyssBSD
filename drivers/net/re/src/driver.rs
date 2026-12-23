@@ -138,7 +138,11 @@ impl Regs for Bar {
         self.child.read16(off)
     }
     fn cfg_write16(&self, off: u16, v: u16) {
-        let _ = self.child.write16(off, v);
+        if self.child.write16(off, v).is_err() {
+            bus::manager().log(format_args!(
+                "re: write to configuration register {off:#x} refused"
+            ));
+        }
     }
     fn delay_us(&self, us: u32) {
         bus::manager().delay_us(u64::from(us));

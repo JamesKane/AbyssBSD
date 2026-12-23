@@ -44,7 +44,7 @@ use mbuf::{Chain, NoBufs, Packet, PktHdr, csum, flags};
 use net::link::{Link, Media, ifm};
 use net::netif::{Ether, Port};
 use net::{Family, Vnet};
-use pci::bus::{ConfigState, Messages, PciChild};
+use pci::bus::{HeaderState, Messages, PciChild};
 use regs::Bytes;
 use sched::lock::{LockClass, Mutex};
 use sched::{IrqCx, Sleepable, Thread, WaitQueue};
@@ -98,13 +98,22 @@ impl State {
 pub struct Bar {
     mmio: MmioGrant<Bytes>,
     child: Arc<PciChild>,
-    saved: SpinLock<Option<ConfigState>>,
+    saved: SpinLock<Option<HeaderState>>,
 }
 
 impl core::fmt::Debug for Bar {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Bar").finish_non_exhaustive()
     }
+}
+
+/// A register the driver needs that the bus keeps to itself: the chip will
+/// not work, and this says why.
+#[cold]
+fn refused(off: u16) {
+    bus::manager().log(format_args!(
+        "bge: write to configuration register {off:#x} refused"
+    ));
 }
 
 impl Regs for Bar {
@@ -118,20 +127,24 @@ impl Regs for Bar {
         self.child.read32(off)
     }
     fn cfg_write32(&self, off: u16, v: u32) {
-        let _ = self.child.write32(off, v);
+        if self.child.write32(off, v).is_err() {
+            refused(off);
+        }
     }
     fn cfg_read16(&self, off: u16) -> u16 {
         self.child.read16(off)
     }
     fn cfg_write16(&self, off: u16, v: u16) {
-        let _ = self.child.write16(off, v);
+        if self.child.write16(off, v).is_err() {
+            refused(off);
+        }
     }
     fn save_config(&self) {
-        *self.saved.lock() = Some(self.child.save_state());
+        *self.saved.lock() = Some(self.child.save_header());
     }
     fn restore_config(&self) {
         if let Some(s) = self.saved.lock().take() {
-            self.child.restore_state(&s);
+            self.child.restore_header(s);
         }
     }
     fn delay_us(&self, us: u32) {

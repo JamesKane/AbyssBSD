@@ -168,6 +168,9 @@ pub mod txrx {
 
 pub const ENABLE: u32 = 0x2;
 pub const SDI_MODE: usize = 0x0c00;
+/// `BGE_SDIMODE_ENABLE | BGE_SDIMODE_HW_LSO_PRE_DMA`, with [`RDMA_INIT`]'s
+/// TSO bits.
+pub const SDI_INIT: u32 = 0x0a;
 pub const SDI_STATS_CTL: usize = 0x0c08;
 pub const SDI_STATS_ENABLE_MASK: usize = 0x0c0c;
 pub const SDC_MODE: usize = 0x1000;
@@ -212,9 +215,10 @@ pub const BMAN_DESC_HIWAT: usize = 0x4438;
 /// `BGE_BMANMODE_ENABLE | BGE_BMANMODE_LOMBUF_ATTN`.
 pub const BMAN_INIT: u32 = 0x12;
 pub const RDMA_MODE: usize = 0x4800;
-/// `ENABLE | ALL_ATTNS | FIFO_LONG_BURST`. TSO4/TSO6 (0x18000000) are
-/// left out until the driver offers TSO.
-pub const RDMA_INIT: u32 = 0x0003_03fe;
+/// `ENABLE | ALL_ATTNS | FIFO_LONG_BURST | TSO4_ENABLE | TSO6_ENABLE`: as
+/// `bge_blockinit` sets a TSO-capable chip whether or not TSO is in use,
+/// though this driver does not offer it.
+pub const RDMA_INIT: u32 = 0x1803_03fe;
 pub const RDMA_RSRVCTRL: usize = 0x4900;
 pub const RDMA_FIFO_OFLW_FIX: u32 = 0x4;
 pub const WDMA_MODE: usize = 0x4c00;

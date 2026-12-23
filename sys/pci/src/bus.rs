@@ -72,6 +72,9 @@ impl core::fmt::Debug for PciChild {
     }
 }
 
+/// The dword of the cache line size, latency timer and header type.
+const CACHE_LINE: u16 = 0x0c;
+
 /// How many dwords a function's configuration space has (4 KiB).
 const STATE_DWORDS: usize = 1024;
 
@@ -93,10 +96,33 @@ impl ConfigState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Protected;
 
-/// Bytes of an MSI capability (the largest form: 64-bit, per-vector
-/// masking) and of an MSI-X capability.
-const MSI_BYTES: u16 = 24;
+/// Bytes of an MSI-X capability.
 const MSIX_BYTES: u16 = 12;
+
+/// Bytes of an MSI capability whose message control is `ctl`: the header,
+/// a 32 or 64-bit address and the data, then, with per-vector masking, a
+/// reserved half, the mask and the pending bits. What follows belongs to
+/// the device: the BCM57762's control registers are at 0x68, 16 bytes
+/// after its capability.
+const fn msi_bytes(ctl: u16) -> u16 {
+    match (
+        ctl & crate::msi::MSI_64BIT != 0,
+        ctl & crate::msi::MSI_MASKABLE != 0,
+    ) {
+        (false, false) => 10,
+        (true, false) => 14,
+        (false, true) => 20,
+        (true, true) => 24,
+    }
+}
+
+/// The header registers a chip's own reset clears: see
+/// [`PciChild::save_header`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeaderState {
+    command: u16,
+    cache_line: u32,
+}
 
 impl PciChild {
     /// Reads the byte at `offset`.
@@ -127,7 +153,7 @@ impl PciChild {
         let caps = self.function.caps.iter().any(|c| {
             let at = u16::from(c.offset);
             match c.id {
-                crate::caps::id::MSI => overlaps(at, MSI_BYTES),
+                crate::caps::id::MSI => overlaps(at, msi_bytes(self.read16(at + 2))),
                 crate::caps::id::MSIX => overlaps(at, MSIX_BYTES),
                 _ => overlaps(at, 2),
             }
@@ -179,7 +205,9 @@ impl PciChild {
     /// capabilities in the order they were found, which keeps a
     /// capability's header ahead of its body), then the command register
     /// last, so the function decodes and masters the bus only once the rest
-    /// is in place. The status bits that clear when written are not written.
+    /// is in place. The status bits that clear when written are not written,
+    /// nor is a VPD capability, whose address register starts a write of the
+    /// device's ROM if a finished read's flag is put back in it.
     pub fn restore_state(&self, saved: &ConfigState) {
         let a = self.function.addr;
         let at = |i: usize| u16::try_from(i * 4).unwrap_or(0);
@@ -191,13 +219,36 @@ impl PciChild {
             }
         }
         // Everything after the header.
+        let vpd = crate::caps::find(&self.function.caps, crate::vpd::CAP_ID)
+            .map(|c| usize::from(c.offset) / 4);
         for i in 16..saved.dwords.len() {
+            if vpd.is_some_and(|v| i == v || i == v + 1) {
+                continue;
+            }
             self.cfg.write32(a, at(i), saved.dwords[i]);
         }
         // The command register (the status half left clear).
         if let Some(v) = saved.dwords.get(1) {
             self.cfg.write32(a, 0x04, v & 0xffff);
         }
+    }
+
+    /// The command register, and the dword of the cache line size and the
+    /// latency timer, to put back after a reset that clears these alone
+    /// (what `bge_reset` saves).
+    #[must_use]
+    pub fn save_header(&self) -> HeaderState {
+        HeaderState {
+            command: self.read16(COMMAND),
+            cache_line: self.read32(CACHE_LINE),
+        }
+    }
+
+    /// Writes [`Self::save_header`]'s registers back, the command last.
+    pub fn restore_header(&self, saved: HeaderState) {
+        let a = self.function.addr;
+        self.cfg.write32(a, CACHE_LINE, saved.cache_line);
+        crate::config::write_command(self.cfg, a, saved.command);
     }
 
     /// Sets and clears command bits, the change in effect on return

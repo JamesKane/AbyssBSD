@@ -149,8 +149,8 @@ const MSIX_ENABLE: u16 = 1 << 15;
 const MSIX_FUNCTION_MASK: u16 = 1 << 14;
 /// MSI message control: enable, 64-bit address, per-vector masking.
 const MSI_ENABLE: u16 = 1;
-const MSI_64BIT: u16 = 1 << 7;
-const MSI_MASKABLE: u16 = 1 << 8;
+pub(crate) const MSI_64BIT: u16 = 1 << 7;
+pub(crate) const MSI_MASKABLE: u16 = 1 << 8;
 
 fn entry_ptr(table: usize, entry: u16, dword: usize) -> *mut u32 {
     core::ptr::with_exposed_provenance_mut(table + usize::from(entry) * ENTRY + dword * 4)
