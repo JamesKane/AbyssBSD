@@ -138,9 +138,22 @@ macro_rules! integer {
 integer!(AtomicU64, u64, v, v, v);
 integer!(AtomicUsize, usize, v, v as u64, from_u64(v));
 integer!(AtomicI64, i64, v, v.cast_unsigned(), v.cast_signed());
+integer!(
+    AtomicI32,
+    i32,
+    v,
+    v.cast_unsigned() as u64,
+    low(v).cast_signed()
+);
 
 /// The host is a 64-bit one.
 #[expect(clippy::cast_possible_truncation, reason = "it came from a usize")]
 const fn from_u64(v: u64) -> usize {
     v as usize
+}
+
+/// Only 32-bit values are stored where this reads.
+#[expect(clippy::cast_possible_truncation, reason = "it came from an i32")]
+const fn low(v: u64) -> u32 {
+    v as u32
 }

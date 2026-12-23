@@ -26,6 +26,7 @@ mod commit;
 mod cursor;
 pub mod dmabuf;
 pub mod driver;
+pub mod fence;
 pub mod firmware;
 pub mod gem;
 mod ioctl;

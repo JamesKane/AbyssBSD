@@ -8,20 +8,18 @@
 //! Opening makes a timeline, at 0. `CREATE_FENCE` (`_IOWR('W', 0, 40)`)
 //! gives back a sync file for the fence at a number; `INC` (`_IOW('W', 1, 4)`)
 //! moves the timeline on, finishing the fences it passes. Closing the file
-//! finishes every fence left on it.
+//! finishes every fence left on it, as cancelled.
 
-use alloc::sync::{Arc, Weak};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use sched::Sleepable;
 use sync::{Once, SpinLock};
 use vfs::CharDevice;
-use vfs::event::Wake;
 
 use crate::SyncFile;
-use crate::syncobj::Fence;
+use crate::fence::{Completer, completion};
 
 /// `_IOWR('W', 0, 40)`: value in, a name, the new descriptor out.
 pub(crate) const CREATE_FENCE: u32 = 0xc028_5700;
@@ -34,59 +32,30 @@ const FD_AT: usize = 36;
 /// Fences one timeline may have outstanding.
 const MAX_FENCES: usize = 4096;
 
-/// What a timeline and its fences share.
+/// One open of `/dev/sw_sync`: a timeline. Closing it drops the fences left
+/// on it, which finish as failed.
+struct Timeline(SpinLock<State>);
+
+impl Timeline {
+    /// Takes out a fence the timeline has reached.
+    fn take_passed(&self) -> Option<Completer> {
+        let mut t = self.0.lock();
+        let at = t.pending.iter().position(|(seqno, _)| t.passed(*seqno))?;
+        Some(t.pending.remove(at).1)
+    }
+}
+
 struct State {
-    value: AtomicU32,
-    /// The timeline's file closed: every fence is finished.
-    closed: AtomicBool,
-    pending: SpinLock<Vec<Weak<Point>>>,
-}
-
-/// A fence at a number of a timeline.
-struct Point {
-    seqno: u32,
-    state: Arc<State>,
-    waiters: SpinLock<Vec<Arc<dyn Wake>>>,
-}
-
-impl Fence for Point {
-    fn signaled(&self) -> bool {
-        self.state.closed.load(Ordering::Acquire)
-            // Numbers wrap: a fence is finished once the timeline is at or
-            // past it by less than half the range.
-            || self.state.value.load(Ordering::Acquire).wrapping_sub(self.seqno).cast_signed() >= 0
-    }
-
-    fn register(&self, w: &Arc<dyn Wake>) {
-        self.waiters.lock().push(Arc::clone(w));
-    }
+    value: u32,
+    /// The fences not finished yet, by their number.
+    pending: Vec<(u32, Completer)>,
 }
 
 impl State {
-    /// Wakes the waiters of the fences that are finished now.
-    fn finish_passed(&self) {
-        let points: Vec<Arc<Point>> = {
-            let mut p = self.pending.lock();
-            p.retain(|w| w.strong_count() > 0);
-            p.iter().filter_map(Weak::upgrade).collect()
-        };
-        for point in points.iter().filter(|p| p.signaled()) {
-            // Woken outside the lock: a waiter looks at the fence again.
-            let waiters = core::mem::take(&mut *point.waiters.lock());
-            for w in waiters {
-                w.wake();
-            }
-        }
-    }
-}
-
-/// One open of `/dev/sw_sync`.
-struct Timeline(Arc<State>);
-
-impl Drop for Timeline {
-    fn drop(&mut self) {
-        self.0.closed.store(true, Ordering::Release);
-        self.0.finish_passed();
+    /// Whether the timeline has reached `seqno`. Numbers wrap: it has once it
+    /// is at or past it by less than half the range.
+    fn passed(&self, seqno: u32) -> bool {
+        self.value.wrapping_sub(seqno).cast_signed() >= 0
     }
 }
 
@@ -105,20 +74,20 @@ impl CharDevice for Timeline {
                 }
                 let seqno = u32::from_le_bytes([arg[0], arg[1], arg[2], arg[3]]);
                 let env = crate::env().ok_or(Errno::ENXIO)?;
-                let point = Arc::new(Point {
-                    seqno,
-                    state: Arc::clone(&self.0),
-                    waiters: SpinLock::new(Vec::new()),
-                });
+                let (end, fence) = completion();
                 {
-                    let mut p = self.0.pending.lock();
-                    p.retain(|w| w.strong_count() > 0);
-                    if p.len() >= MAX_FENCES {
-                        return Err(Errno::ENOMEM);
+                    let mut t = self.0.lock();
+                    if t.passed(seqno) {
+                        drop(t);
+                        end.complete();
+                    } else {
+                        t.pending.retain(|(_, c)| !c.is_unwatched());
+                        if t.pending.len() >= MAX_FENCES {
+                            return Err(Errno::ENOMEM);
+                        }
+                        t.pending.push((seqno, end));
                     }
-                    p.push(Arc::downgrade(&point));
                 }
-                let fence: Arc<dyn Fence> = point;
                 let fd = (env.export_syncfile)(s, SyncFile::new(alloc::vec![fence]), true)?;
                 arg[FD_AT..FD_AT + 4].copy_from_slice(&fd.to_le_bytes());
                 Ok(0)
@@ -128,8 +97,15 @@ impl CharDevice for Timeline {
                     return Err(Errno::EINVAL);
                 }
                 let count = u32::from_le_bytes([arg[0], arg[1], arg[2], arg[3]]);
-                self.0.value.fetch_add(count, Ordering::AcqRel);
-                self.0.finish_passed();
+                {
+                    let mut t = self.0.lock();
+                    t.value = t.value.wrapping_add(count);
+                }
+                // One at a time, each finished outside the lock: that wakes
+                // its waiters.
+                while let Some(end) = self.take_passed() {
+                    end.complete();
+                }
                 Ok(0)
             }
             _ => Err(Errno::ENOTTY),
@@ -142,12 +118,10 @@ pub(crate) struct Node;
 
 impl CharDevice for Node {
     fn instance(&self, _: &Sleepable) -> Result<Option<Arc<dyn CharDevice>>, Errno> {
-        let state = Arc::new(State {
-            value: AtomicU32::new(0),
-            closed: AtomicBool::new(false),
-            pending: SpinLock::new(Vec::new()),
-        });
-        let open: Arc<dyn CharDevice> = Arc::new(Timeline(state));
+        let open: Arc<dyn CharDevice> = Arc::new(Timeline(SpinLock::new(State {
+            value: 0,
+            pending: Vec::new(),
+        })));
         Ok(Some(open))
     }
 }

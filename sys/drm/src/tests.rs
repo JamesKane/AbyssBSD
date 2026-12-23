@@ -4030,3 +4030,63 @@ fn a_buffer_is_shown_only_when_the_job_that_draws_it_has_finished() {
     assert_eq!(*early.waited.lock().unwrap(), [0]);
     c.unregister(&s());
 }
+
+#[test]
+fn a_fence_finishes_once_and_a_lost_right_fails_it() {
+    use crate::Fence;
+    use crate::fence::completion;
+
+    let woken = Arc::new(Counter::default());
+    let waker: Arc<dyn vfs::event::Wake> = woken.clone();
+    let count = || woken.0.load(std::sync::atomic::Ordering::SeqCst);
+
+    let (end, fence) = completion();
+    assert!(!fence.signaled());
+    assert_eq!(fence.outcome(), None);
+    fence.register(&waker);
+    assert_eq!(count(), 0);
+    end.complete();
+    assert_eq!(fence.outcome(), Some(Ok(())));
+    assert_eq!(count(), 1, "once: dropping what is used up says nothing");
+    // Too late to be told: told at once.
+    fence.register(&waker);
+    assert_eq!(count(), 2);
+
+    let (end, fence) = completion();
+    fence.register(&waker);
+    drop(end);
+    assert_eq!(fence.outcome(), Some(Err(Errno::ECANCELED)));
+    assert_eq!(count(), 3);
+
+    let (end, fence) = completion();
+    end.fail(Errno::EIO);
+    assert_eq!(fence.outcome(), Some(Err(Errno::EIO)));
+    // A code of the kernel's own is not taken for success.
+    let (end, fence) = completion();
+    end.fail(Errno::ERESTART);
+    assert!(matches!(fence.outcome(), Some(Err(_))));
+
+    let (end, fence) = completion();
+    assert!(!end.is_unwatched());
+    drop(fence);
+    assert!(end.is_unwatched());
+}
+
+#[test]
+fn a_sync_file_says_that_one_of_its_fences_failed() {
+    use crate::fence::completion;
+
+    let status = |f: &crate::SyncFile| {
+        let mut arg = [0u8; 56];
+        f.info(&mut arg).unwrap();
+        i32::from_le_bytes(arg[32..36].try_into().unwrap())
+    };
+    let ((a, fa), (b, fb)) = (completion(), completion());
+    let f = crate::SyncFile::new(alloc::vec![fa, fb]);
+    a.fail(Errno::EIO);
+    assert_eq!(status(&f), 0, "one is still going");
+    b.complete();
+    assert!(f.signaled());
+    assert_eq!(status(&f), -Errno::EIO.get());
+    assert_eq!(status(&crate::SyncFile::new(alloc::vec![])), 1);
+}

@@ -806,7 +806,7 @@ struct Classic {
     /// The pages the device holds, and what keeps them valid.
     keep: SpinLock<Option<Arc<dyn Any + Send + Sync>>>,
     /// The last transfer's end.
-    last: SpinLock<Option<Arc<crate::queue::Completion>>>,
+    last: SpinLock<Option<Arc<crate::queue::Answer>>>,
 }
 
 impl Drop for Classic {

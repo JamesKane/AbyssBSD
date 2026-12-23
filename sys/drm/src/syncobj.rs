@@ -75,6 +75,12 @@ pub trait Fence: Send + Sync {
     /// Whether it has finished.
     fn signaled(&self) -> bool;
 
+    /// How it finished, `None` while it has not. The default knows of no
+    /// failures.
+    fn outcome(&self) -> Option<Result<(), Errno>> {
+        self.signaled().then_some(Ok(()))
+    }
+
     /// Waits up to `ns` nanoseconds for it to finish (returns early when it
     /// does); the default gives the processor up and looks again.
     fn wait(&self, s: &sched::Sleepable, ns: u64) -> bool {
@@ -115,6 +121,12 @@ pub(crate) struct All(pub(crate) Vec<Arc<dyn Fence>>);
 impl Fence for All {
     fn signaled(&self) -> bool {
         self.0.iter().all(|f| f.signaled())
+    }
+
+    /// The first failure, once all have finished.
+    fn outcome(&self) -> Option<Result<(), Errno>> {
+        let all: Option<Vec<_>> = self.0.iter().map(|f| f.outcome()).collect();
+        all.map(|r| r.into_iter().collect())
     }
 
     fn wait(&self, s: &sched::Sleepable, ns: u64) -> bool {

@@ -259,7 +259,7 @@ with an acquire context: when two submitters lock overlapping sets in different 
 younger backs off, drops what it holds, and retries. `sys/sched` gains a `WwMutex` with an
 `AcquireCx`, checked by the witness. FreeBSD has no counterpart outside LinuxKPI.
 
-### 5.3 The signalling rule, as a type
+### 5.3 The signalling rule, and who may finish a fence
 
 Between the point a fence is published (another thread can wait on it) and the point it signals,
 the code must not:
@@ -268,15 +268,33 @@ the code must not:
 - take a lock that is ever held while allocating that way;
 - wait on another fence that could depend on this one.
 
-**As built:** `FenceSignalCx` does not exist. The rule is kept by each driver's signalling path and
-checked by review, not by a type (§19). What follows is the design.
+These are kept by each driver's signalling path and checked by review.
 
-In Linux this is a lockdep annotation. Here it is a context token: **`FenceSignalCx`**, created when
-a job is armed and consumed when its fence signals. It cannot produce `Sleepable`, and the
-allocator's sleeping entry points require `Sleepable`. Allocation on this path uses pre-reserved
-pools (`KBox::try_new_in(pool)`). The scheduler's run, timeout, and completion paths take
-`FenceSignalCx`. The witness additionally treats "held in fence-signalling context" as a lock class,
-so a lock taken both there and around a sleeping allocation is a witness error.
+**Finishing is a type** (`drm::fence`, 2026-12-23). `completion()` gives a fence and its `Completer`, the
+right to finish it:
+
+- `complete` and `fail` use the right up, so a fence finishes once.
+- Dropping it fails the fence with `ECANCELED`: an early return, or a queue torn down with the job in it,
+  leaves no one waiting.
+- A right kept for ever is covered by neither, so whoever holds one for a device keeps a **deadline**.
+- How a fence ended is `Fence::outcome`; a sync file's status is the negative error.
+
+`tools/modelcheck` checks the hand-over between finishing and asking to be told (`tests/fence.rs`).
+
+| Fence | How it finishes | If the device never answers |
+|---|---|---|
+| `virtio-gpu`, a fenced command | A `Completer` held with the command; an error answer fails it | Fails with `ETIMEDOUT` after 120 s in which the device answered nothing; what the command holds stays the device's. A thread looks for those who only wait to be told. `stop` resets the device, then drops the rest |
+| `/dev/sw_sync` | A `Completer` on its timeline | Closing the timeline drops them |
+| Radeon, a job | The ring's number in memory, looked at | No progress for 2 s: the ring is reset, its jobs count as finished |
+| Mali (`panthor`), a job | The queue's number in memory, looked at | The firmware's progress timeout fails the group. **Open:** firmware that no longer answers its ping is only logged, and its jobs' fences never finish |
+
+The two that look at a number have no right to hand out: the number is the device's to write, and one store
+finishes many jobs. They report no failures through `outcome` yet; a program learns of a lost job from the
+driver's own requests.
+
+**Not built:** a context token (`FenceSignalCx`) that would make the first two of these rules a type too, by not
+giving a `Sleepable` between arming a job and its end, with the witness treating "finishing a fence" as a lock
+class.
 
 ## 6. Job submission
 
@@ -422,8 +440,8 @@ GPU is an NVIDIA RTX 4070, and its CPU has an RDNA2 iGPU.
 ## 11. Testing
 
 - **Host**: `drivers/gpu/common/edid` and `drivers/gpu/cix/sky1-dp-tx` (its link-training simulator) against captured EDIDs and DP traces (fuzzed); `drivers/gpu/common/kms-check`
-  against recorded atomic states; fence, timeline, and wound-wait algorithms to be model-checked with the
-  in-house checker (`tools/modelcheck`; not done yet, RELEASE2-BACKLOG X20).
+  against recorded atomic states; finishing a fence is model-checked with the in-house checker
+  (`tools/modelcheck`); timelines and the wound-wait lock are not yet.
 - **Differential**: the DRM ioctl results from libdrm's test programs (`modetest`, `drmdevice`) and
   `kmscube` on AbyssBSD and on FreeBSD with `drm-kmod`, on the same VM or machine.
 - **Conformance**: igt-gpu-tools (MIT) for the DRM core and KMS, Vulkan CTS and dEQP for Mesa
@@ -2576,6 +2594,7 @@ Ranked by how many drivers repeat them and how little differs:
    their device's wake list. A `sys/drm::fence::Signal` (flag, waiters, `complete()`, a `wait` over a given
    `WaitQueue`) serves the flag-style fences, and is the type 5.3 asks for: `complete()` takes no lock
    that allocates. The number-style fences (a ring's sequence word) keep their `signaled`.
+   **Done 2026-12-23** as `drm::fence` (5.3), for `virtio-gpu` and `sw_sync`.
 3. **The fake mode of a display with no timings.** `gop-kms`, `amd/kms` (for its fallback) and
    `virtio-gpu` each build the same `Mode` for a width and height (sync equals active, 60 hertz, no
    blanking). `Mode::framebuffer(width, height)` in `sys/drm` replaces three.
@@ -2597,7 +2616,7 @@ abstraction; the common surface is `DrmDriver`, `IoctlCx`, `Gem` and `Fence`, wh
 1. Move the identity publication into `sys/drm` (item 1), deleting the four copies. It touches every
    card and needs the boot tier on both architectures and the Radeon's X870E check, so it goes with a
    phase's closing runs, not alone.
-2. `Signal` and `Mode::framebuffer` (items 2, 3): small, and host-testable in `sys/drm`.
+2. `Mode::framebuffer` (item 3; item 2 is done, see 5.3): small, and host-testable in `sys/drm`.
 3. `RangeAlloc` and `Args` (items 4, 5), moving each driver over with its own tests as the guard.
 4. Write the two missing sections (virtio-gpu; `vgapci`), and fold 19.1 into 3 and 9 once the moves land.
 

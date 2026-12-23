@@ -10,7 +10,9 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use abi::errno::Errno;
 use drm::Fence;
+use drm::fence::{Completer, Completion, completion};
 use sync::SpinLock;
 use vfs::event::Wake;
 use virtio::Virtqueue;
@@ -29,34 +31,33 @@ const TRIES: u32 = 10_000;
 const WAIT_TRIES: u32 = 600_000;
 const STEP_US: u64 = 100;
 
+/// How long the device may answer nothing while a command with a fence
+/// waits, in nanoseconds: the fence then fails. As long as a request waits
+/// for one (`render3d`'s `WAIT_SECONDS`): the host may draw in software, and
+/// a fence failed too early lets a program use what is still being drawn.
+pub(crate) const DEADLINE_NS: u64 = 120_000_000_000;
+/// How often the watcher looks while someone who does not look themselves
+/// waits for a fence.
+const WATCH_NS: u64 = 1_000_000_000;
+/// How long it sleeps when there is nothing to watch.
+const IDLE_NS: u64 = 3_600_000_000_000;
+
 /// The end of a command with a fence: the device's answer to it.
-pub(crate) struct Completion {
-    done: AtomicBool,
-    waiters: SpinLock<Vec<Arc<dyn Wake>>>,
+pub(crate) struct Answer {
+    end: Arc<Completion>,
     control: Weak<Control>,
 }
 
-impl Completion {
-    fn complete(&self) {
-        self.done.store(true, Ordering::Release);
-        // Woken outside any lock of the queue: a waiter looks again.
-        let waiters = core::mem::take(&mut *self.waiters.lock());
-        for w in waiters {
-            w.wake();
-        }
-    }
-}
-
-impl Fence for Completion {
+impl Fence for Answer {
     fn signaled(&self) -> bool {
-        if self.done.load(Ordering::Acquire) {
+        if self.end.signaled() {
             return true;
         }
         // Without waiting for the interrupt: whoever looks collects.
         if let Some(c) = self.control.upgrade() {
             c.poll();
         }
-        self.done.load(Ordering::Acquire)
+        self.end.signaled()
     }
 
     fn wait(&self, s: &sched::Sleepable, ns: u64) -> bool {
@@ -71,12 +72,8 @@ impl Fence for Completion {
         let step = ns.min(5_000_000);
         let mut left = ns;
         while left > 0 {
-            if bus::manager().wait_timeout(
-                s,
-                &c.answers,
-                &mut || self.done.load(Ordering::Acquire),
-                step,
-            ) || self.signaled()
+            if bus::manager().wait_timeout(s, &c.answers, &mut || self.end.signaled(), step)
+                || self.signaled()
             {
                 return true;
             }
@@ -85,27 +82,55 @@ impl Fence for Completion {
         false
     }
 
+    fn outcome(&self) -> Option<Result<(), Errno>> {
+        if self.signaled() {
+            self.end.outcome()
+        } else {
+            None
+        }
+    }
+
     fn register(&self, w: &Arc<dyn Wake>) {
-        self.waiters.lock().push(Arc::clone(w));
-        // It may have finished before it was asked.
-        if self.done.load(Ordering::Acquire) {
-            let waiters = core::mem::take(&mut *self.waiters.lock());
-            for w in waiters {
-                w.wake();
-            }
+        self.end.register(w);
+        // One who waits to be told does not look for a late answer.
+        if !self.end.signaled()
+            && let Some(c) = self.control.upgrade()
+            && !c.watched.swap(true, Ordering::AcqRel)
+        {
+            c.watcher.wake_all();
         }
     }
 }
 
 /// What a command holds until the device answers it.
-struct Pending {
-    slot: usize,
+pub(crate) struct Pending {
+    pub(crate) slot: usize,
     /// The backing entries it carries.
-    backing: Option<DmaCoherent<u8>>,
-    keep: Option<Arc<dyn Any + Send + Sync>>,
-    /// Finished when it is answered (an error answer finishes it too: the
-    /// work is over).
-    fence: Option<Arc<Completion>>,
+    pub(crate) backing: Option<DmaCoherent<u8>>,
+    pub(crate) keep: Option<Arc<dyn Any + Send + Sync>>,
+    /// Finished when it is answered, or failed: by an error answer, by the
+    /// deadline (what the command holds stays the device's), or by being
+    /// dropped with the queue.
+    pub(crate) fence: Option<Completer>,
+    /// When it was sent.
+    pub(crate) sent: u64,
+    /// The answer was an error.
+    pub(crate) refused: bool,
+}
+
+/// Takes the fences out of `pending` that are past their deadline at `now`:
+/// sent that long ago, and nothing answered since `answered` either (a queue
+/// that moves is only slow).
+pub(crate) fn overdue(pending: &mut [Option<Pending>], answered: u64, now: u64) -> Vec<Completer> {
+    if now.saturating_sub(answered) < DEADLINE_NS {
+        return Vec::new();
+    }
+    pending
+        .iter_mut()
+        .flatten()
+        .filter(|p| now.saturating_sub(p.sent) >= DEADLINE_NS)
+        .filter_map(|p| p.fence.take())
+        .collect()
 }
 
 struct Ring {
@@ -120,6 +145,8 @@ struct Ring {
     /// commands are queued, as the host retires a ring's fences by number
     /// (a fence queued after a higher one would never be reported).
     fence_seq: u64,
+    /// When the device last answered anything.
+    answered: u64,
 }
 
 impl Ring {
@@ -127,7 +154,8 @@ impl Ring {
     /// let go of the lock.
     fn collect(&mut self, done: &mut Vec<Pending>) {
         while let Ok(Some(used)) = self.vq.pop() {
-            let Some(p) = self
+            self.answered = sched::now_ns();
+            let Some(mut p) = self
                 .pending
                 .get_mut(usize::from(used.head))
                 .and_then(Option::take)
@@ -137,6 +165,7 @@ impl Ring {
             let kind = self.slots.read_at::<u32>(p.slot * SLOT + ANSWER_AT);
             // An answer with its own buffer left the slot's as it was: 0.
             if kind >= 0x1200 {
+                p.refused = true;
                 if self.errors < 8 {
                     let sent = self.slots.read_at::<u32>(p.slot * SLOT);
                     bus::manager().log(format_args!(
@@ -158,6 +187,13 @@ pub(crate) struct Control {
     /// Where those waiting for a fence sleep; woken when answers are
     /// collected.
     answers: sched::WaitQueue,
+    /// The device is stopped: nothing more is queued. Set with the ring
+    /// locked.
+    closed: AtomicBool,
+    /// Someone waits to be told of a fence: the watcher looks for them.
+    watched: AtomicBool,
+    /// Where the watcher sleeps.
+    watcher: sched::WaitQueue,
 }
 
 impl core::fmt::Debug for Control {
@@ -179,6 +215,9 @@ impl Control {
         Some(Self {
             tag,
             answers: sched::WaitQueue::new(),
+            closed: AtomicBool::new(false),
+            watched: AtomicBool::new(false),
+            watcher: sched::WaitQueue::new(),
             ring: SpinLock::new(Ring {
                 vq,
                 slots,
@@ -186,6 +225,7 @@ impl Control {
                 pending: (0..size).map(|_| None).collect(),
                 errors: 0,
                 fence_seq: 0,
+                answered: 0,
             }),
         })
     }
@@ -198,7 +238,7 @@ impl Control {
         backing: &[u8],
         mut keep: Option<Arc<dyn Any + Send + Sync>>,
         answer: Option<&DmaCoherent<u8>>,
-        mut fence: Option<Arc<Completion>>,
+        mut fence: Option<Completer>,
         tries: u32,
     ) -> Option<u16> {
         let mut request = cmd.encode();
@@ -213,6 +253,9 @@ impl Control {
             let mut done = Vec::new();
             let head = {
                 let mut r = self.ring.lock();
+                if self.closed.load(Ordering::Acquire) {
+                    return None;
+                }
                 r.collect(&mut done);
                 r.free.pop().and_then(|slot| {
                     let at = slot * SLOT;
@@ -243,6 +286,8 @@ impl Control {
                             backing: backing.take(),
                             keep: keep.take(),
                             fence: fence.take(),
+                            sent: sched::now_ns(),
+                            refused: false,
                         });
                     }
                     r.vq.kick();
@@ -284,6 +329,10 @@ impl Control {
             // are finished here, or no one would.
             self.finish(done);
             if !waiting {
+                // Taken out by `shut`, not answered.
+                if self.closed.load(Ordering::Acquire) {
+                    return None;
+                }
                 let mut out = alloc::vec![0; answer.len()];
                 answer.copy_to_slice(0, &mut out);
                 return Some(out);
@@ -386,6 +435,8 @@ impl Control {
                         backing: None,
                         keep: None,
                         fence: None,
+                        sent: 0,
+                        refused: false,
                     });
                 }
                 r.vq.kick();
@@ -406,21 +457,13 @@ impl Control {
         cmd: Command,
         payload: &[u8],
         keep: Option<Arc<dyn Any + Send + Sync>>,
-    ) -> Option<Arc<Completion>> {
-        let fence = Arc::new(Completion {
-            done: AtomicBool::new(false),
-            waiters: SpinLock::new(Vec::new()),
+    ) -> Option<Arc<Answer>> {
+        let (completer, end) = completion();
+        self.submit(cmd, payload, keep, None, Some(completer), WAIT_TRIES)?;
+        Some(Arc::new(Answer {
+            end,
             control: Arc::downgrade(self),
-        });
-        self.submit(
-            cmd,
-            payload,
-            keep,
-            None,
-            Some(Arc::clone(&fence)),
-            WAIT_TRIES,
-        )?;
-        Some(fence)
+        }))
     }
 
     /// Sends `cmd` with `payload` and waits as long as the device takes to
@@ -436,14 +479,86 @@ impl Control {
             .map(|a| proto::answer_type(&a))
     }
 
-    /// Collects the answers there are, finishing their fences: what the
-    /// queue's interrupt does, and what waiting for a fence does.
+    /// Collects the answers there are, finishing their fences, and fails
+    /// those past their deadline: what the queue's interrupt does, and what
+    /// waiting for a fence does.
     pub(crate) fn poll(&self) {
         let mut done = Vec::new();
+        let mut late = Vec::new();
         if let Some(mut r) = self.ring.try_lock() {
             r.collect(&mut done);
+            let answered = r.answered;
+            late = overdue(&mut r.pending, answered, sched::now_ns());
         }
         self.finish(done);
+        if !late.is_empty() {
+            bus::manager().log(format_args!(
+                "vtgpu: no answer for {} s; {} fences fail",
+                DEADLINE_NS / 1_000_000_000,
+                late.len()
+            ));
+            for f in late {
+                f.fail(Errno::ETIMEDOUT);
+            }
+            self.answers.wake_all();
+        }
+    }
+
+    /// Starts the thread that looks after fences whose waiters only wait to
+    /// be told: a lost interrupt or a dead device would leave them asleep.
+    pub(crate) fn watch(self: &Arc<Self>) {
+        let me = Arc::clone(self);
+        let spawned = sched::spawn("vtgpu-fence", sched::Priority::KERNEL, move |s| {
+            loop {
+                let watched = me.watched.load(Ordering::Acquire);
+                let _ = bus::manager().wait_timeout(
+                    s,
+                    &me.watcher,
+                    &mut || {
+                        me.closed.load(Ordering::Acquire)
+                            || (!watched && me.watched.load(Ordering::Acquire))
+                    },
+                    if watched { WATCH_NS } else { IDLE_NS },
+                );
+                if me.closed.load(Ordering::Acquire) {
+                    return;
+                }
+                // Cleared before the look: a fence that comes after it sets
+                // it again.
+                me.watched.store(false, Ordering::Release);
+                me.poll();
+                if me.has_fences() {
+                    me.watched.store(true, Ordering::Release);
+                }
+            }
+        });
+        if spawned.is_err() {
+            bus::manager().log(format_args!("vtgpu: the fence thread did not start"));
+        }
+    }
+
+    /// Whether a command's fence is still to be finished.
+    fn has_fences(&self) -> bool {
+        self.ring
+            .lock()
+            .pending
+            .iter()
+            .flatten()
+            .any(|p| p.fence.is_some())
+    }
+
+    /// The device has been reset: what it was never to answer is given back,
+    /// its fences fail, and nothing more is queued.
+    pub(crate) fn shut(&self) {
+        let left: Vec<Pending> = {
+            let mut r = self.ring.lock();
+            self.closed.store(true, Ordering::Release);
+            r.pending.iter_mut().filter_map(Option::take).collect()
+        };
+        // Dropped outside the lock: a buffer let go of sends commands.
+        drop(left);
+        self.answers.wake_all();
+        self.watcher.wake_all();
     }
 
     /// Finishes the fences of answered commands, wakes whoever sleeps for
@@ -453,8 +568,12 @@ impl Control {
             return;
         }
         for p in done {
-            if let Some(f) = &p.fence {
-                f.complete();
+            if let Some(f) = p.fence {
+                if p.refused {
+                    f.fail(Errno::EIO);
+                } else {
+                    f.complete();
+                }
             }
             drop((p.backing, p.keep));
         }
@@ -477,7 +596,7 @@ impl Host for Control {
         let ok = self
             .submit(cmd, &backing, keep, None, None, TRIES)
             .is_some();
-        if !ok {
+        if !ok && !self.closed.load(Ordering::Acquire) {
             bus::manager().log(format_args!("vtgpu: the device is not answering"));
         }
         ok

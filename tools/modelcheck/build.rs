@@ -40,6 +40,25 @@ const GATE_BUGS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// `drm::fence`'s planted bugs.
+const FENCE_BUGS: &[(&str, &str, &str)] = &[
+    (
+        "fence_finishes_relaxed",
+        "self.state.store(state, Ordering::Release);",
+        "self.state.store(state, Ordering::Relaxed);",
+    ),
+    (
+        "fence_wakes_first",
+        "self.state.store(state, Ordering::Release);\n        self.wake();",
+        "self.wake();\n        self.state.store(state, Ordering::Release);",
+    ),
+    (
+        "fence_registers_without_a_look",
+        "if self.signaled() {\n            self.wake();\n        }",
+        "",
+    ),
+];
+
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     let gate = source("sys/bus/src/gate.rs");
@@ -49,6 +68,15 @@ fn main() {
     write("gate", &gate);
     for (name, from, to) in GATE_BUGS {
         write(name, &replace(&gate, from, to));
+    }
+
+    let fence = source("sys/drm/src/fence.rs");
+    let fence = replace(&fence, "use abi::", "use crate::abi::");
+    let fence = replace(&fence, "use sync::", "use crate::sync::");
+    let fence = replace(&fence, "use vfs::", "use crate::vfs::");
+    write("fence", &fence);
+    for (name, from, to) in FENCE_BUGS {
+        write(name, &replace(&fence, from, to));
     }
 
     let percpu = source("sys/sync/src/percpu.rs");

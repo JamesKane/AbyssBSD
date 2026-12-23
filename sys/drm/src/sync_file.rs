@@ -160,7 +160,7 @@ impl SyncFile {
     }
 
     /// `SYNC_IOC_FILE_INFO`: the name, the status (1 finished, 0 still
-    /// going), how many fences, and, when the caller gave room for them,
+    /// going, a negative error if one failed), how many fences, and, when the caller gave room for them,
     /// each one's description. `arg` is the request's structure.
     pub(crate) fn info(&self, arg: &mut [u8]) -> Result<usize, Errno> {
         if arg.len() < INFO_LEN {
@@ -172,7 +172,7 @@ impl SyncFile {
         }
         let want = u32_at(arg, 40)?;
         let ptr = u64_at(arg, 48)?;
-        let status = i32::from(self.signaled());
+        let status = status_of(&*self.fence());
         arg[..32].fill(0);
         arg[..4].copy_from_slice(b"sync");
         arg[32..36].copy_from_slice(&status.to_le_bytes());
@@ -194,7 +194,7 @@ impl SyncFile {
         {
             e[..5].copy_from_slice(b"fence");
             e[32..35].copy_from_slice(b"drm");
-            e[64..68].copy_from_slice(&i32::from(f.signaled()).to_le_bytes());
+            e[64..68].copy_from_slice(&status_of(&**f).to_le_bytes());
         }
         env.user.copy_out(ptr, &out)?;
         Ok(0)
@@ -221,6 +221,15 @@ impl SyncFile {
         let fd = (env.export_syncfile)(s, merged, true)?;
         arg[36..40].copy_from_slice(&fd.to_le_bytes());
         Ok(0)
+    }
+}
+
+/// A fence's status as the request gives it.
+fn status_of(f: &dyn Fence) -> i32 {
+    match f.outcome() {
+        None => 0,
+        Some(Ok(())) => 1,
+        Some(Err(e)) => -e.get(),
     }
 }
 

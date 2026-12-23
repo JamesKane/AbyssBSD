@@ -284,3 +284,43 @@ fn the_host_visible_region_is_first_fit_and_coalesces() {
     assert_eq!(r.alloc(1), None);
     assert_eq!(r.alloc(0), None);
 }
+
+#[test]
+fn a_fence_fails_when_the_device_answers_nothing_for_long() {
+    use crate::queue::{DEADLINE_NS, Pending, overdue};
+    use drm::Fence;
+
+    let sent = |at: u64| {
+        let (end, fence) = drm::fence::completion();
+        let keep = Arc::new(());
+        let p = Pending {
+            slot: 0,
+            backing: None,
+            keep: Some(keep.clone()),
+            fence: Some(end),
+            sent: at,
+            refused: false,
+        };
+        (Some(p), fence, keep)
+    };
+    let (old, old_fence, old_keep) = sent(10);
+    let (young, young_fence, _) = sent(20);
+    let mut pending = [old, None, young];
+
+    assert!(overdue(&mut pending, 0, 9 + DEADLINE_NS).is_empty());
+    // The device answered something since: the queue moves.
+    assert!(overdue(&mut pending, 15, 14 + DEADLINE_NS).is_empty());
+    for f in overdue(&mut pending, 0, 10 + DEADLINE_NS) {
+        f.fail(abi::errno::Errno::ETIMEDOUT);
+    }
+    assert_eq!(old_fence.outcome(), Some(Err(abi::errno::Errno::ETIMEDOUT)));
+    assert_eq!(young_fence.outcome(), None);
+    // The device may still use what the command holds.
+    assert_eq!(Arc::strong_count(&old_keep), 2);
+    // The queue goes, and the rest with it.
+    drop(pending);
+    assert_eq!(
+        young_fence.outcome(),
+        Some(Err(abi::errno::Errno::ECANCELED))
+    );
+}

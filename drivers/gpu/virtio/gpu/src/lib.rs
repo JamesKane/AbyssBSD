@@ -598,6 +598,9 @@ impl Driver for VtGpu {
         if any {
             self.host.enable_interrupts();
         }
+        if self.three.lock().is_some() {
+            self.host.watch();
+        }
         Ok(())
     }
 
@@ -609,8 +612,12 @@ impl Driver for VtGpu {
         if let Some(card) = card {
             card.unregister(cx.sleepable());
         }
-        // The device lets go of every buffer.
+        // The device lets go of every buffer, and answers nothing more.
         self.dev.reset();
+        self.host.shut();
+        if let Some(c) = &self.cursor {
+            c.shut();
+        }
     }
 }
 
