@@ -26,7 +26,7 @@ use abi::inet::{AF_INET, AF_INET6, AF_UNSPEC};
 use abi::net::{iff, rtf};
 
 use crate::Family;
-use crate::addr::{In6, from_v4, is_linklocal6, v4_of};
+use crate::addr::{In6, from_v4, is_linklocal6, router_family, v4_of};
 use crate::announce::NetLock;
 use crate::ifnet::{Gateway, INFINITE, Ifaddr, LOMTU, Net, Route};
 
@@ -124,8 +124,8 @@ mod rta {
     pub(super) use abi::netlink::{
         NL_RTA_DST as DST, NL_RTA_GATEWAY as GATEWAY, NL_RTA_KNH_ID as KNH_ID,
         NL_RTA_METRICS as METRICS, NL_RTA_MULTIPATH as MULTIPATH, NL_RTA_OIF as OIF,
-        NL_RTA_RTFLAGS as RTFLAGS, NL_RTA_TABLE as TABLE, NL_RTA_WEIGHT as WEIGHT,
-        NL_RTAX_MTU as AX_MTU,
+        NL_RTA_RTFLAGS as RTFLAGS, NL_RTA_TABLE as TABLE, NL_RTA_VIA as VIA,
+        NL_RTA_WEIGHT as WEIGHT, NL_RTAX_MTU as AX_MTU,
     };
 }
 mod rtn {
@@ -1259,7 +1259,7 @@ fn route_msg(ctx: &Ctx, h: &Hdr, group: &[&Route], multi: bool) -> Vec<u8> {
     if let Gateway::Addr(g) = r.gateway
         && r.flags & rtf::GATEWAY != 0
     {
-        m.attr(rta::GATEWAY, addr_bytes(r.family, &g));
+        router(&mut m, r.family, &g);
     }
     let flags_of = |r: &Route| r.flags.cast_unsigned();
     if group.len() > 1 {
@@ -1275,7 +1275,7 @@ fn route_msg(ctx: &Ctx, h: &Hdr, group: &[&Route], multi: bool) -> Vec<u8> {
             m.buf.push(u8::try_from(p.weight).unwrap_or(u8::MAX));
             m.buf.extend_from_slice(&i32::from(p.ifindex).to_ne_bytes());
             if let Gateway::Addr(g) = p.gateway {
-                m.attr(rta::GATEWAY, addr_bytes(p.family, &g));
+                router(&mut m, p.family, &g);
             }
             if flags_of(p) != base {
                 m.u32(rta::RTFLAGS, flags_of(p));
@@ -1402,6 +1402,39 @@ fn getroute(
 /// `RTM_F_PREFIX`: a lookup of the prefix exactly.
 const RTM_F_PREFIX: u32 = 0x800;
 
+/// `dump_rc_nhop_gw`: router `g` of a route of `family`.
+fn router(m: &mut Msg, family: Family, g: &In6) {
+    let of = router_family(family, g);
+    if of == family {
+        return m.attr(rta::GATEWAY, addr_bytes(family, g));
+    }
+    // `struct rtvia`.
+    let mut via = [of.af(); 17];
+    via[1..].copy_from_slice(g);
+    m.attr(rta::VIA, &via);
+}
+
+/// The router that a request for a route of `family` names, in a
+/// `struct rtvia` if it is of the other one.
+fn asked_router(family: Family, a: &[(u16, &[u8])]) -> Result<Option<(Family, In6)>, Errno> {
+    let Some(via) = find(a, rta::VIA) else {
+        return Ok(ip_attr(family, find(a, rta::GATEWAY)).map(|g| (family, g)));
+    };
+    let of = match via.first().copied() {
+        Some(AF_INET) => Family::Inet,
+        Some(AF_INET6) => Family::Inet6,
+        Some(_) => return Err(Errno::ENOTSUP),
+        None => return Err(Errno::EINVAL),
+    };
+    let n = if of == Family::Inet { 4 } else { 16 };
+    let g = ip_attr(of, via.get(1..=n)).ok_or(Errno::EINVAL)?;
+    // An IPv6 route has none of IPv4.
+    if of != family && of == Family::Inet {
+        return Err(Errno::EINVAL);
+    }
+    Ok(Some((of, g)))
+}
+
 /// `rtnl_handle_newroute`: a route to `RTA_DST/rtm_dst_len` through
 /// `RTA_GATEWAY` or out of `RTA_OIF`, rejecting or blackholing by
 /// `rtm_type`.
@@ -1425,7 +1458,7 @@ fn newroute(ctx: &Ctx, net: &NetLock, h: &Hdr, body: &[u8], o: &mut Outcome) -> 
     }
     #[allow(clippy::cast_possible_truncation, reason = "below RT_MAXFIBS")]
     let fib = fib as u16;
-    let gw = ip_attr(family, find(&a, rta::GATEWAY));
+    let gw = asked_router(family, &a)?;
     let oif = find(&a, rta::OIF).map(|d| rd32(d, 0));
     let mut flags = find(&a, rta::RTFLAGS).map_or(0, |d| rd32(d, 0).cast_signed());
     match rtype {
@@ -1449,27 +1482,28 @@ fn newroute(ctx: &Ctx, net: &NetLock, h: &Hdr, body: &[u8], o: &mut Outcome) -> 
     let ifindex = match (oif, gw) {
         _ if let Some((_, lo)) = blackhole => lo,
         (Some(i), _) => u16::try_from(i).map_err(|_| Errno::EINVAL)?,
-        (None, Some(g)) => {
-            if let Some((i, _)) = n.ifaddr(family, &g) {
+        (None, Some((of, g))) => {
+            if let Some((i, _)) = n.ifaddr(of, &g) {
                 i.index
             } else {
-                n.lookup(family, &g)
-                    .map_err(|_| Errno::EHOSTUNREACH)?
-                    .ifindex
+                n.lookup(of, &g).map_err(|_| Errno::EHOSTUNREACH)?.ifindex
             }
         }
         (None, None) => return Err(Errno::EINVAL),
     };
     let ifa = n
         .by_index(ifindex)
-        .and_then(|i| i.addr_for(family, &gw.filter(|_| blackhole.is_none()).unwrap_or(dst)))
+        .and_then(|i| {
+            let near = gw.filter(|(of, _)| blackhole.is_none() && *of == family);
+            i.addr_for(family, &near.map_or(dst, |(_, g)| g))
+        })
         .map_or([0; 16], |x| x.addr);
     // Any gateway makes a gateway route, an address of this host's too
     // (`nl_set_nexthop_gw`), unlike a routing socket's request.
     flags &= !rtf::GATEWAY;
     let gateway = match (blackhole, gw) {
         (Some((g, _)), _) => g,
-        (None, Some(g)) => {
+        (None, Some((_, g))) => {
             flags |= rtf::GATEWAY;
             Gateway::Addr(g)
         }

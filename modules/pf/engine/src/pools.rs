@@ -17,7 +17,8 @@ use sync::SpinLock;
 
 use crate::eval::World;
 use crate::places::{self, Net, mask_of};
-use crate::rule::{Address, INET, INET6, Pool, kind, padded};
+use crate::rule::{Address, INET, INET6, Pool, Rule, Use, kind, padded};
+use crate::sources::{For, Sources, Wants};
 use crate::tables::{Content, Table};
 use crate::wire::{Name, Value, attributes};
 
@@ -83,6 +84,7 @@ pub(crate) struct Around<'a> {
     pub(crate) world: &'a World,
     pub(crate) view: &'a View,
     pub(crate) random: fn() -> u32,
+    pub(crate) sources: &'a Sources,
 }
 
 /// What was chosen.
@@ -92,6 +94,40 @@ pub(crate) struct Chosen {
     pub(crate) family: u8,
     /// The place of the member it is of.
     pub(crate) member: usize,
+}
+
+impl Around<'_> {
+    /// `pf_map_addr_sn`: [`Choice::pick`] of `r`'s addresses for `pool`, but
+    /// with `sticky-address` the one that the same source had before.
+    pub(crate) fn pick(
+        &self,
+        r: &Arc<Rule>,
+        pool: Use,
+        (from, theirs): (&[u8; 16], u8),
+        family: u8,
+        first: Option<&mut [u8; 16]>,
+    ) -> Option<Chosen> {
+        let set = r.set.pool(pool);
+        if set.is_sticky() {
+            let w = Wants {
+                rule: r,
+                addr: from,
+                family: theirs,
+            };
+            let use_ = if pool == Use::Route {
+                For::Route
+            } else {
+                For::Nat
+            };
+            if let Some(c) = self.sources.before(&w, use_) {
+                if let Some(f) = first {
+                    *f = c.addr;
+                }
+                return Some(c);
+            }
+        }
+        r.pools[pool as usize].pick(set, self, from, family, first)
+    }
 }
 
 /// The addresses of a table or of an interface, in order.

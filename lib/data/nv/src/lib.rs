@@ -21,8 +21,12 @@
 //!   followed by n lists, each a list header, its pairs and a "next" marker
 //!   pair (type 254, empty name).
 //!
-//! Descriptors, binary blobs, null values and scalar arrays are not
-//! supported; unpacking them returns [`Error::Unsupported`].
+//! * binary data is a pair of type 7; an array of numbers, type 9, has eight
+//!   bytes for each; an array of strings, type 10, has them one after another,
+//!   each with its terminating zero.
+//!
+//! Descriptors, null values and arrays of booleans are not supported;
+//! unpacking them returns [`Error::Unsupported`].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -63,6 +67,9 @@ const T_BOOL: u8 = 2;
 const T_NUMBER: u8 = 3;
 const T_STRING: u8 = 4;
 const T_LIST: u8 = 5;
+const T_BINARY: u8 = 7;
+const T_NUMBERS: u8 = 9;
+const T_STRINGS: u8 = 10;
 const T_LISTS: u8 = 11;
 const T_LAST: u8 = 12;
 const T_ARRAY_NEXT: u8 = 254;
@@ -114,6 +121,12 @@ pub enum Value {
     List(NvList),
     /// An array of nested lists.
     Lists(Vec<NvList>),
+    /// Bytes.
+    Binary(Vec<u8>),
+    /// An array of numbers.
+    Numbers(Vec<u64>),
+    /// An array of strings, each as [`Value::String`].
+    Strings(Vec<String>),
 }
 
 /// An ordered name/value list.
@@ -241,6 +254,30 @@ impl NvList {
         }
     }
 
+    /// The bytes stored under `name`, if that is its type.
+    pub fn get_binary(&self, name: &str) -> Option<&[u8]> {
+        match self.get(name) {
+            Some(Value::Binary(b)) => Some(b.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// The array of numbers stored under `name`, if that is its type.
+    pub fn get_numbers(&self, name: &str) -> Option<&[u64]> {
+        match self.get(name) {
+            Some(Value::Numbers(n)) => Some(n.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// The array of strings stored under `name`, if that is its type.
+    pub fn get_strings(&self, name: &str) -> Option<&[String]> {
+        match self.get(name) {
+            Some(Value::Strings(s)) => Some(s.as_slice()),
+            _ => None,
+        }
+    }
+
     // ---- packing ----
 
     /// Bytes of the pairs of this list (without the list header).
@@ -319,6 +356,25 @@ impl NvList {
                     l.pack_into(out, headers);
                     Self::pack_pair_header(out, T_UP, "", 0, 0);
                 }
+                Value::Binary(b) => {
+                    Self::pack_pair_header(out, T_BINARY, name, b.len() as u64, 0);
+                    out.extend_from_slice(b);
+                }
+                Value::Numbers(ns) => {
+                    let size = value_size(value) as u64;
+                    Self::pack_pair_header(out, T_NUMBERS, name, size, ns.len() as u64);
+                    for n in ns {
+                        out.extend_from_slice(&n.to_ne_bytes());
+                    }
+                }
+                Value::Strings(ss) => {
+                    let size = value_size(value) as u64;
+                    Self::pack_pair_header(out, T_STRINGS, name, size, ss.len() as u64);
+                    for s in ss {
+                        out.extend_from_slice(clip(s, usize::MAX).as_bytes());
+                        out.push(0);
+                    }
+                }
                 Value::Lists(ls) => {
                     Self::pack_pair_header(out, T_LISTS, name, 0, ls.len() as u64);
                     for l in ls {
@@ -351,6 +407,9 @@ fn value_size(v: &Value) -> usize {
         Value::Bool(_) => 1,
         Value::Number(_) => 8,
         Value::String(s) => clip(s, usize::MAX).len() + 1,
+        Value::Binary(b) => b.len(),
+        Value::Numbers(ns) => 8 * ns.len(),
+        Value::Strings(ss) => ss.iter().map(|s| clip(s, usize::MAX).len() + 1).sum(),
         Value::List(l) => LIST_HEADER + l.body_size() + PAIR_HEADER + 1,
         Value::Lists(ls) => ls
             .iter()
@@ -558,6 +617,36 @@ impl<'a> Reader<'a> {
                     return Err(Error::BadData);
                 }
                 Ok(Value::List(self.list(depth + 1, End::Up)?))
+            }
+            T_BINARY => {
+                // datasize <= left was checked by pair_header.
+                let n = usize::try_from(ph.datasize).map_err(|_| Error::BadData)?;
+                if n == 0 {
+                    return Err(Error::BadData);
+                }
+                Ok(Value::Binary(self.take(n)?.to_vec()))
+            }
+            T_NUMBERS => {
+                let n = usize::try_from(ph.datasize).map_err(|_| Error::BadData)?;
+                if n == 0 || ph.nitems.checked_mul(8) != Some(ph.datasize) {
+                    return Err(Error::BadData);
+                }
+                let big = self.big;
+                let all = self.take(n)?.chunks(8);
+                Ok(Value::Numbers(all.map(|b| Self::u64_of(big, b)).collect()))
+            }
+            T_STRINGS => {
+                let n = usize::try_from(ph.datasize).map_err(|_| Error::BadData)?;
+                let (last, all) = self.take(n)?.split_last().ok_or(Error::BadData)?;
+                if *last != 0 {
+                    return Err(Error::BadData);
+                }
+                let text = core::str::from_utf8(all).map_err(|_| Error::BadData)?;
+                let all: Vec<String> = text.split('\0').map(String::from).collect();
+                if all.len() as u64 != ph.nitems {
+                    return Err(Error::BadData);
+                }
+                Ok(Value::Strings(all))
             }
             T_LISTS => {
                 // Each element needs at least a header and a marker.

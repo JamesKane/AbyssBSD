@@ -16,7 +16,7 @@ use abi::inet::{AF_INET, AF_INET6, AF_LINK};
 use abi::net::{IfData, RTM_VERSION, net_rt, rta, rtf, rtm};
 
 use crate::Family;
-use crate::addr::{In6, is_linklocal6, sockaddr_in, sockaddr_in6, v4_of};
+use crate::addr::{In6, is_linklocal6, router_family, sockaddr_in, sockaddr_in6, v4_of};
 use crate::ifnet::{Gateway, Ifaddr, Ifnet, Net, masked};
 
 /// `SA_SIZE`: an address's room, rounded up to a `long`.
@@ -389,7 +389,7 @@ pub fn dump(n: &Net, af: u8, fib: Option<u16>, flags: i32) -> Vec<u8> {
                 d[4] = n.by_index(i).map_or(0, |f| f.ty);
                 d
             }
-            Gateway::Addr(g) => sa_of(r.family, &g, r.ifindex),
+            Gateway::Addr(g) => sa_of(router_family(r.family, &g), &g, r.ifindex),
         });
         if r.plen != max_plen(r.family) {
             addrs[2] = Some(mask_of(r.family, r.plen));
@@ -459,7 +459,7 @@ pub fn nhops(n: &Net, af: u8, fib: Option<u16>) -> Vec<u8> {
                 d[4] = n.by_index(i).map_or(0, |f| f.ty);
                 d
             }
-            Gateway::Addr(g) => sa_of(r.family, &g, r.ifindex),
+            Gateway::Addr(g) => sa_of(router_family(r.family, &g), &g, r.ifindex),
         };
         let src = sa_of(r.family, &r.ifa, r.ifindex);
         let aif = match r.gateway {

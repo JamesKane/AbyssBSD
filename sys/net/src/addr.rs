@@ -34,6 +34,17 @@ pub const fn v4_of(a: &In6) -> [u8; 4] {
     [a[12], a[13], a[14], a[15]]
 }
 
+/// Of which family `a` is, the router of a route of `family`: an IPv4 route
+/// may name an IPv6 one (RFC 5549).
+#[must_use]
+pub fn router_family(family: Family, a: &In6) -> Family {
+    if a[..12] == [0; 12] {
+        family
+    } else {
+        Family::Inet6
+    }
+}
+
 /// `::ffff:a.b.c.d`.
 #[must_use]
 pub const fn v4mapped(a: [u8; 4]) -> In6 {

@@ -405,7 +405,7 @@ impl Tally {
 #[repr(C)]
 pub struct Thread {
     hal: hal::ThreadLocal,
-    c_view: CView,
+    pub(crate) c_view: CView,
     /// Set while the thread asks for memory without waiting for it ([`crate::no_wait`]).
     pub(crate) no_wait: AtomicBool,
     tid: Tid,

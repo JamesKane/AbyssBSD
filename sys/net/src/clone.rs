@@ -25,6 +25,7 @@ use sync::SpinLock;
 use crate::ifnet::{self, Ifnet, Stats};
 use crate::link::{self, Link, LinkRef, Media, ifm};
 use crate::netisr::Proto;
+use crate::pflog;
 use crate::{Family, Vnet};
 
 /// `ETHERMTU`.
@@ -35,7 +36,13 @@ const MAXUNIT: i32 = 0x7fff;
 /// The cloners, as `SIOCIFGCLONERS` lists them (most recently attached
 /// first: `if_bridge` and `if_epair` are modules loaded after the
 /// kernel's own, `lo` and `tuntap`'s three).
-pub const CLONERS: [&str; 6] = ["bridge", "epair", "lo", "vmnet", "tap", "tun"];
+const CLONERS: [&str; 7] = [pflog::NAME, "bridge", "epair", "lo", "vmnet", "tap", "tun"];
+
+/// Those there are now: `pflog`'s comes and goes with its module.
+#[must_use]
+pub fn cloners() -> &'static [&'static str] {
+    &CLONERS[usize::from(!pflog::is_attached())..]
+}
 
 /// What a create needs from the creating thread: the time, and for
 /// `epair`'s addresses the host UUID and jail name, or random bytes.
@@ -291,6 +298,7 @@ fn epair_ifnet(
         maddrs: Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,
+        hwaddr: None,
         link: LinkRef(Some(link)),
     }
 }
@@ -351,23 +359,15 @@ pub fn create(vnet: &Arc<Vnet>, name: &[u8], ctx: &Ctx) -> Result<String, Errno>
         return crate::tuntap::create(vnet, kind, unit, ctx);
     }
     if matches("bridge", name) {
-        let named = |u: i32| {
-            vnet.net
-                .lock()
-                .by_name(format!("bridge{u}").as_bytes())
-                .is_some()
-        };
-        let u = vnet.alloc_unit("bridge", unit, &named)?;
+        let u = self::unit(vnet, "bridge", unit)?;
         return Ok(crate::bridge::create(vnet, u, ctx));
     }
+    if pflog::is_attached() && matches(pflog::NAME, name) {
+        let u = self::unit(vnet, pflog::NAME, unit)?;
+        return Ok(pflog::create(vnet, u, ctx.now));
+    }
     if matches("lo", name) {
-        let named = |u: i32| {
-            vnet.net
-                .lock()
-                .by_name(format!("lo{u}").as_bytes())
-                .is_some()
-        };
-        let u = vnet.alloc_unit("lo", unit, &named)?;
+        let u = self::unit(vnet, "lo", unit)?;
         let mut n = vnet.net.lock();
         let mut i = lo_ifnet(u, n.next_index(), ctx.now, Arc::new(Stats::default()));
         i.home = vnet.id;
@@ -376,6 +376,16 @@ pub fn create(vnet: &Arc<Vnet>, name: &[u8], ctx: &Ctx) -> Result<String, Errno>
         return Ok(out);
     }
     Err(Errno::EINVAL)
+}
+
+/// Takes unit `unit` of cloner `name`, whose interfaces are named so, or the
+/// lowest free one.
+pub(crate) fn unit(vnet: &Arc<Vnet>, name: &'static str, unit: Option<i32>) -> Result<i32, Errno> {
+    let named = |u: i32| {
+        let n = vnet.net.lock();
+        n.by_name(format!("{name}{u}").as_bytes()).is_some()
+    };
+    vnet.alloc_unit(name, unit, &named)
 }
 
 fn create_epair(vnet: &Arc<Vnet>, unit: Option<i32>, ctx: &Ctx) -> Result<String, Errno> {
@@ -428,8 +438,21 @@ fn create_epair(vnet: &Arc<Vnet>, unit: Option<i32>, ctx: &Ctx) -> Result<String
 /// # Errors
 ///
 /// `ENXIO` if there is no such interface, `EINVAL` if no cloner made it
-/// or it is `lo0`.
+/// or it is `lo0` or `pflog0`.
 pub fn destroy(vnet: &Arc<Vnet>, name: &[u8]) -> Result<Vec<(Arc<Vnet>, Ifnet)>, Errno> {
+    let first = vnet
+        .net
+        .lock()
+        .by_name(name)
+        .is_some_and(|i| i.dname == pflog::NAME && i.dunit == 0);
+    if first {
+        return Err(Errno::EINVAL);
+    }
+    remove(vnet, name)
+}
+
+/// [`destroy`], with `pflog0` too (`IFC_F_FORCE`).
+pub(crate) fn remove(vnet: &Arc<Vnet>, name: &[u8]) -> Result<Vec<(Arc<Vnet>, Ifnet)>, Errno> {
     let (dname, dunit, link, index, home) = {
         let n = vnet.net.lock();
         let i = n.by_name(name).ok_or(Errno::ENXIO)?;
@@ -474,6 +497,9 @@ pub fn destroy(vnet: &Arc<Vnet>, name: &[u8]) -> Result<Vec<(Arc<Vnet>, Ifnet)>,
             .find(|v| v.id == home)
             .unwrap_or_else(|| Arc::clone(vnet));
         v.free_unit(dname, dunit);
+        if dname == pflog::NAME {
+            v.logs.remove(dunit);
+        }
     }
     if let Some(i) = vnet.net.lock().detach(index) {
         untap(&i);
@@ -538,10 +564,8 @@ fn move_to(from: &Arc<Vnet>, name: &[u8], to: &Arc<Vnet>) -> Result<(), Errno> {
     i.flags &= !iff::UP;
     i.addrs.clear();
     let mut n = to.net.lock();
-    if i.flags != was
-        && let Some(l) = &i.link.0
-    {
-        l.flags_changed(i.flags);
+    if i.flags != was {
+        i.tell_flags();
     }
     if let Some(l) = &i.link.0 {
         l.moved(to, i.index);

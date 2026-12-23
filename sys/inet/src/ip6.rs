@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 
 use abi::errno::Errno;
 use abi::net::{IFT_LOOP, ifcap, iff, rtf};
-use mbuf::{Packet, csum, flags};
+use mbuf::{Packet, Pieces, csum, flags};
 use net::addr::{In6, is_multicast6, is_unspecified, is_v4mapped};
 use net::ifnet::{Gateway, Later6, Later6Kind, Net, in6_iff};
 use net::pfil::{At, Dir, Point, Verdict};
@@ -950,6 +950,20 @@ pub(crate) fn output_if(
             return output_if(vnet, st, m, &o);
         }
         ip6 = h;
+        if let Some(c) = m.hdr.pieces.take() {
+            let link_for = if ifflags & iff::LOOPBACK != 0 {
+                origif
+            } else {
+                ifindex
+            };
+            for f in recut(st, m, c)? {
+                if f.len() > linkmtu as usize {
+                    return Err(Errno::EMSGSIZE);
+                }
+                send(vnet, ifp, link_for, &nexthop, f)?;
+            }
+            return Ok(ifindex);
+        }
     }
     if let Some(pcp) = o.pcp {
         m.hdr.vlan_tag = u16::from(pcp & 7) << 13;
@@ -1116,6 +1130,17 @@ fn select_route(n: &View, st: &State, ip6: &Ip6, o: &Opts6) -> Result<Path6, Err
     Ok(Some((r.ifindex, aifp, nexthop, mtu)))
 }
 
+/// Where the last of the headers in `unfrag`, which begins with an IPv6 header,
+/// says what comes after it; none if they do not end where it does.
+fn last_next(unfrag: &[u8]) -> Option<usize> {
+    let (mut at, mut next) = (HDR_LEN, 6);
+    while at < unfrag.len() {
+        next = at;
+        at += (usize::from(*unfrag.get(at + 1)?) + 1) * 8;
+    }
+    (at == unfrag.len()).then_some(next)
+}
+
 /// `ip6_fragment` with `ip6_insertfraghdr`: `m` (its unfragmentable part
 /// `hlen` bytes) cut into fragments of `len` bytes, each behind a copy of
 /// that part and a fragment header with identification `id`. Data is
@@ -1126,7 +1151,7 @@ fn fragment(st: &State, m: Packet, hlen: usize, len: usize, id: u32) -> Result<V
     m.data.copy_out(0, &mut unfrag);
     // The last unfragmentable header's next header becomes the fragment
     // header's; it names a fragment header now.
-    let nxt_at = if hlen > HDR_LEN { HDR_LEN } else { 6 };
+    let nxt_at = last_next(&unfrag).ok_or(Errno::EMSGSIZE)?;
     let nextproto = unfrag[nxt_at];
     unfrag[nxt_at] = proto::FRAGMENT;
     let mut out = Vec::new();
@@ -1139,6 +1164,7 @@ fn fragment(st: &State, m: Packet, hlen: usize, len: usize, id: u32) -> Result<V
             Errno::ENOBUFS
         })?;
         let mut f = Packet { hdr: m.hdr, data };
+        f.hdr.pieces = None;
         let mut fh = [0u8; 8];
         fh[0] = nextproto;
         #[allow(clippy::cast_possible_truncation, reason = "under 64 KiB")]
@@ -1159,6 +1185,26 @@ fn fragment(st: &State, m: Packet, hlen: usize, len: usize, id: u32) -> Result<V
         off += len;
     }
     Ok(out)
+}
+
+/// `pf_refragment6`: `m`, which a filter had put together, in the pieces it
+/// came in, as `c` says, their checksums made.
+///
+/// # Errors
+///
+/// `EMSGSIZE` if there can be none like that, or `ENOBUFS`.
+fn recut(st: &State, mut m: Packet, c: Pieces) -> Result<Vec<Packet>, Errno> {
+    let hlen = usize::from(c.unfragmentable);
+    let len = usize::from(c.most.get() & !7);
+    if len < 8 || hlen < HDR_LEN || hlen >= m.len() {
+        return Err(Errno::EMSGSIZE);
+    }
+    if m.hdr.csum_flags & (csum::IP6_UDP | csum::IP6_TCP) != 0
+        && let Some((off, _)) = lasthdr(&m)
+    {
+        delayed_cksum(&mut m, off);
+    }
+    fragment(st, m, hlen, len, c.id)
 }
 
 /// `ip6_forward`: a packet for another host, its hop limit taken down
@@ -1298,6 +1344,24 @@ fn forward_by(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool, again: b
             return;
         }
         ip6 = h;
+        if let Some(c) = m.hdr.pieces.take() {
+            m.hdr.flags &= !(flags::BCAST | flags::MCAST);
+            let Some(i) = n.by_index(outif) else {
+                return;
+            };
+            let nexthop = gw.unwrap_or(ip6.dst);
+            // The filter has seen to it that they fit.
+            let sent = recut(st, m, c).and_then(|all| {
+                all.into_iter()
+                    .try_for_each(|f| send(vnet, i, origif, &nexthop, f))
+            });
+            st.ip6stat.inc(if sent.is_ok() {
+                ip6s::FORWARD
+            } else {
+                ip6s::CANTFORWARD
+            });
+            return;
+        }
     }
     if m.len() > linkmtu as usize {
         if let Some(c) = mcopy {
@@ -1360,6 +1424,16 @@ pub(crate) fn carry(
     let i = vnet.net.view(&section).by_index(ifindex);
     let i = i.ok_or(Errno::ENXIO)?;
     let ip6 = m.header::<Ip6>(0).map_err(|_| Errno::EINVAL)?;
+    let nexthop = router.unwrap_or(ip6.dst);
+    if let Some(c) = m.hdr.pieces.take() {
+        let all = recut(state::of(vnet), m, c)?;
+        if all.iter().any(|f| f.len() > i.linkmtu6 as usize) {
+            return Err(Errno::EMSGSIZE);
+        }
+        return all
+            .into_iter()
+            .try_for_each(|f| send(vnet, i, ifindex, &nexthop, f));
+    }
     if m.len() > i.linkmtu6 as usize {
         return Err(Errno::EMSGSIZE);
     }
@@ -1368,7 +1442,7 @@ pub(crate) fn carry(
     {
         delayed_cksum(&mut m, off);
     }
-    send(vnet, i, ifindex, &router.unwrap_or(ip6.dst), m)
+    send(vnet, i, ifindex, &nexthop, m)
 }
 
 /// Counts an ICMPv6 message sent (`icp6s_outhist`).

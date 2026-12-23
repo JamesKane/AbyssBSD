@@ -30,6 +30,13 @@ impl Shift {
         }
     }
 
+    /// The same of bytes that begin at an odd place of the sum's.
+    pub(crate) fn change_odd(&mut self, old: &[u8], new: &[u8]) {
+        let mut by = Self::default();
+        by.change(old, new);
+        self.add(Self(by.0.swap_bytes()));
+    }
+
     pub(crate) fn port(&mut self, old: u16, new: u16) {
         self.change(&old.to_be_bytes(), &new.to_be_bytes());
     }
@@ -37,6 +44,11 @@ impl Shift {
     /// And by as much as `other`.
     pub(crate) fn add(&mut self, other: Self) {
         self.0 = add(self.0, other.0);
+    }
+
+    /// Whether it is by nothing.
+    pub(crate) fn is_none(self) -> bool {
+        self.0 == 0
     }
 
     /// The checksum that `sum` becomes.
@@ -49,7 +61,7 @@ impl Shift {
     }
 
     /// Changes the one at `off` of `m`: the old and the new.
-    fn put(self, m: &mut Packet, off: usize) -> Result<[u16; 2], NoBufs> {
+    pub(crate) fn put(self, m: &mut Packet, off: usize) -> Result<[u16; 2], NoBufs> {
         let old = word(m, off);
         let new = self.sum(old);
         m.data.copy_in(off, &new.to_be_bytes())?;

@@ -6,9 +6,10 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::num::NonZeroU16;
 
 use abi::errno::Errno;
-use mbuf::{Packet, csum};
+use mbuf::{Packet, Pieces, csum};
 use net::addr::{In6, sockaddr_in, sockaddr_in6};
 use net::clone;
 use net::ifnet::{Gateway, Route};
@@ -16,6 +17,7 @@ use net::pfil::{At, Dir, Filter, Point, Verdict};
 use net::{Family, Vnet};
 use sync::SpinLock;
 
+use crate::state::ip6s;
 use crate::wire_tests::{addr, ctx, default_via, index, pair, udp_in};
 use crate::wire6_tests::{a6, addr6, enable6, pair6, udp6};
 use crate::{Cred, Socket, state};
@@ -261,5 +263,40 @@ fn ipv6_is_filtered_out_in_and_turned() {
     assert_eq!(r.recv_dgram(10, false).unwrap().data, b"six");
     assert_eq!(t.seen.lock().len(), 1);
     h1.pfil.remove(Point::Ip6, &f);
+    closed(&[&r, &s]);
+}
+
+/// What a filter put together goes on in pieces like those that came, though
+/// it would fit: a sender's path MTU discovery is by their size.
+#[test]
+fn what_a_filter_joined_is_cut_again() {
+    let _g = crate::tests::setup();
+    let [h1, rt, h2] = routed();
+    let r = udp6(&h2);
+    r.bind(&sockaddr_in6(&[0; 16], 31001, 0), &Cred::root())
+        .unwrap();
+    let s = udp6(&h1);
+    let to = sockaddr_in6(&host6(2, 1), 31001, 0);
+    let count = |i| state::of(&h2).ip6stat.get(i);
+    let sent = alloc::vec![7; 1300];
+    for (v, dir) in [(&rt, Dir::In), (&rt, Dir::Forward), (&h1, Dir::Out)] {
+        let before = (count(ip6s::FRAGMENTS), count(ip6s::REASSEMBLED));
+        // Whichever way it is asked, the packet keeps the mark to its end.
+        let (t, f) = hook(v, Point::Ip6, |mut m| {
+            m.hdr.pieces = Some(Pieces {
+                most: NonZeroU16::new(1003).unwrap(),
+                unfragmentable: 40,
+                id: 77,
+            });
+            Verdict::Pass(m)
+        });
+        s.send_dgram(&sent, Some(&to), &Cred::root()).unwrap();
+        assert_eq!(r.recv_dgram(2000, false).unwrap().data, sent);
+        assert!(t.seen.lock().iter().any(|a| a.dir == dir));
+        // 1000 of the 1308 bytes, and the rest.
+        let after = (count(ip6s::FRAGMENTS), count(ip6s::REASSEMBLED));
+        assert_eq!(after, (before.0 + 2, before.1 + 1));
+        v.pfil.remove(Point::Ip6, &f);
+    }
     closed(&[&r, &s]);
 }

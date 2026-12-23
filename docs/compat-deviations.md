@@ -302,3 +302,11 @@ stays here with what was tried, so that a second sighting starts from it.
 | HD Audio hardware buffer (`hwbuf_size`, `hwbuf_blksz` in `sndstat`'s nvlist) | 512 bytes for playback and 2048 for capture, with an interrupt per block | 16384 bytes in four blocks for both, kept ahead of the link position by a polled thread (4 ms) | A 512-byte ring needs the controller's interrupt; ours reads the position (`LPIB`) instead, until the interrupt path is measured on metal (AUDIO.md A4) |
 | Aggregate devices (`kern.abyss.snd_aggregate`) | Do not exist | New: a `pcm` whose channels are its members' side by side, the first member its clock, the others through asynchronous rate converters; a member that leaves plays as silence and is marked `(gone)`. Members are lined up by the output delay each driver declares (`uaudio`: 33.5 ms for every device, calibrated at the jacks on one stick; the class's `bDelay` is not read), and capture is not compensated for it | AUDIO.md §4.5; another USB device's own delay will differ by a little |
 | `uaudio` devices | Class 1 and Class 2; 16- and 24-bit formats; rate changes on request; `vol` and `rec` on the device's feature units | Class 1 only; 16-bit; the device's best rate shared by both directions (`vchanrate` reports it); `vol` and `rec` applied in the engine, and a capture feature unit left at 0 dB | Class 2, 24-bit samples and rate changes when a device needs them; a capture unit's top clips a line signal |
+
+## The packet filter (`pf`, docs/PF.md)
+
+| What | FreeBSD | AbyssBSD | Why |
+|---|---|---|---|
+| `pfsync`, `pflow`, `divert-to`, `dummynet` limits, SCTP | There | Not there: a rule that asks for one is refused when it is loaded, and rules that keep state drop SCTP | Left out of Release 2 by the owner (PF.md §9) |
+| `sticky-address` with `af-to` | The next connection of the same host still gets another address (FreeBSD's `src_track:mixed_af` calls it broken) | It gets the same one | It is what `pf.conf(5)` says |
+| Smaller differences | | PF.md §7.1 | |

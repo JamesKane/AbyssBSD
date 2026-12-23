@@ -202,7 +202,7 @@ mod rtsock {
 
     use super::*;
     use crate::addr::from_v4;
-    use crate::ifnet::{INFINITE, Ifaddr};
+    use crate::ifnet::{Gateway, INFINITE, Ifaddr, Net};
 
     fn sin(a: [u8; 4]) -> Vec<u8> {
         let mut v = alloc::vec![0u8; 16];
@@ -514,6 +514,52 @@ mod rtsock {
         i.addrs[1].dst = Some(from_v4([172, 16, 0, 1]));
         assert_eq!((of(i, [172, 16, 0, 1]), of(i, [10, 2, 0, 9])), (0, 1));
         assert!(i.addr_for(Family::Inet6, &[0; 16]).is_none());
+    }
+
+    /// An IPv4 route may be by an IPv6 router (RFC 5549), and a route keeps
+    /// to its interface's MTU, unless it has a smaller one of its own.
+    #[test]
+    fn an_ipv4_route_by_an_ipv6_router_and_its_mtu() {
+        let (v, ep) = setup();
+        let router = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9];
+        let mut sin6 = alloc::vec![0u8; 28];
+        (sin6[0], sin6[1]) = (28, abi::inet::AF_INET6);
+        sin6[8..24].copy_from_slice(&router);
+        // `sin6_scope_id`.
+        sin6[24] = ep.to_le_bytes()[0];
+        let of = |to: [u8; 4], by: Vec<u8>| {
+            let sas = [
+                (rta::DST, sin(to)),
+                (rta::GATEWAY, by),
+                (rta::NETMASK, sin([255, 255, 255, 0])),
+            ];
+            msg(rtm::ADD, rtf::GATEWAY | rtf::STATIC, &sas)
+        };
+        let mut n = v.net.lock();
+        let mut own = n.by_index(ep).unwrap().addrs[0].clone();
+        (own.family, own.plen, own.broadcast) = (Family::Inet6, 64, None);
+        own.addr = router;
+        own.addr[15] = 1;
+        n.add_addr(b"epair0a", own).unwrap();
+        for m in [
+            of([198, 51, 100, 0], sin6),
+            of([203, 0, 113, 0], sin([192, 0, 2, 9])),
+        ] {
+            crate::rtsock::request(&mut n, &m, 1, true, 0).1.unwrap();
+        }
+        let at = |n: &Net, a| {
+            let r = n.lookup(Family::Inet, &from_v4(a)).unwrap();
+            (r.ifindex, r.gateway, r.mtu)
+        };
+        let far = at(&n, [198, 51, 100, 1]);
+        assert_eq!((far.0, far.1), (ep, Gateway::Addr(router)));
+        let own = n.routes.iter_mut().find(|r| r.dst[14] == 113).unwrap();
+        (own.mtu, own.flags) = (1000, own.flags | rtf::FIXEDMTU);
+        n.set_mtu(b"epair0a", 1200).unwrap();
+        assert_eq!(at(&n, [198, 51, 100, 1]).2, 1200);
+        assert_eq!(at(&n, [203, 0, 113, 1]).2, 1000);
+        n.set_mtu(b"epair0a", 900).unwrap();
+        assert_eq!(at(&n, [203, 0, 113, 1]).2, 900);
     }
 
     /// Routes through this host's own addresses, through none of them, and

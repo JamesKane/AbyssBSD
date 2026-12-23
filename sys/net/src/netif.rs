@@ -143,6 +143,7 @@ pub fn attach_ether(e: &Ether, port: &Arc<Port>, link: Arc<dyn Link>) -> String 
         maddrs: alloc::vec::Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,
+        hwaddr: None,
     };
     n.attach(i);
     name

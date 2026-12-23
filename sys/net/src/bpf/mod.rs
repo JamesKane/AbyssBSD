@@ -111,6 +111,12 @@ impl Tap {
         Self::new(dlt::NULL, 4)
     }
 
+    /// A tap for a `pflog` interface (`DLT_PFLOG`, `PFLOG_HDRLEN`).
+    #[must_use]
+    pub fn pflog() -> Arc<Self> {
+        Self::new(dlt::PFLOG, 72)
+    }
+
     fn new(dlt: u32, hdrlen: u32) -> Arc<Self> {
         Arc::new(Self {
             dlt,

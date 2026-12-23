@@ -24,14 +24,18 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crypto::siphash::siphash24;
-use sync::{SpinGuard, SpinLock};
+use sync::{Once, SpinGuard, SpinLock};
 
+use crate::edit;
 use crate::eval::World;
 use crate::nat::{Mapping, Mappings};
 use crate::packet::Ends;
-use crate::rule::{Rule, action};
+use crate::route::Route;
+use crate::rule::{OWN_TABLE, Rule, action};
+use crate::sources::{self, For, Hold};
+use crate::stamps::{Seen, Stamps};
 use crate::track::{self, Fit, Peer, Segment, level};
-use crate::{DEFAULT_LIMITS, TIMEOUTS, Timeout};
+use crate::{DEFAULT_LIMITS, Limited, TIMEOUTS, Timeout};
 
 /// `PF_HASHSIZ`, and the rows for a host test.
 const ROWS: usize = if cfg!(test) { 64 } else { 131_072 };
@@ -115,6 +119,8 @@ pub(crate) struct Live {
     /// The way of the first packet, and back.
     pub(crate) packets: [u64; 2],
     pub(crate) bytes: [u64; 2],
+    /// Counted among the half-open.
+    half: bool,
 }
 
 /// A connection remembered (`struct pf_kstate`).
@@ -132,10 +138,11 @@ pub(crate) struct State {
     pub(crate) out: bool,
     /// The interface that was on.
     pub(crate) interface: Vec<u8>,
-    /// The one it is good on, besides that (`set state-policy if-bound`): the
-    /// same, but of one between IP versions the one it goes out by. None if
-    /// it is good on any.
-    pub(crate) bound: Option<Vec<u8>>,
+    /// The two it is good on (`set state-policy if-bound`), if not on any: the
+    /// one its packets are outside by, which `route-to` or another IP version
+    /// can make another than that, and where they are seen otherwise. With
+    /// `reply-to` that is known only once there is an answer.
+    bound: Once<[Vec<u8>; 2]>,
     /// Its place in the sequence is not checked.
     pub(crate) sloppy: bool,
     pub(crate) rule: Arc<Rule>,
@@ -149,11 +156,15 @@ pub(crate) struct State {
     /// What those rules said (`struct pf_rule_actions`).
     pub(crate) acts: Acts,
     pub(crate) created: u64,
+    /// `reassemble tcp`. Locked while `live` is.
+    pub(crate) stamps: Option<Box<SpinLock<Stamps>>>,
+    /// Where it is from, by [`crate::sources::For`].
+    pub(crate) sources: Holds,
     pub(crate) live: SpinLock<Live>,
 }
 
 /// What rules say to do with a packet that passes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Acts {
     pub(crate) options: bool,
     pub(crate) table: u32,
@@ -162,6 +173,37 @@ pub(crate) struct Acts {
     pub(crate) tag: u16,
     /// `set prio`: its 802.1Q priority, and that of one in a hurry.
     pub(crate) priority: Option<[u8; 2]>,
+    pub(crate) no_df: bool,
+    pub(crate) random_id: bool,
+    /// `reassemble tcp`: its timestamps are looked at, and changed.
+    pub(crate) timestamps: bool,
+    pub(crate) tos: Option<u8>,
+    /// These are 0 for none.
+    pub(crate) min_ttl: u8,
+    pub(crate) max_mss: u16,
+    /// What the rules ask to log ([`crate::log::asks`]), a state's only of all
+    /// its packets.
+    pub(crate) log: u8,
+    /// `route-to` and its like, with the router it got.
+    pub(crate) route: Option<Arc<Route>>,
+}
+
+impl Acts {
+    pub(crate) const NOTHING: Self = Self {
+        options: false,
+        table: OWN_TABLE,
+        longest: 0,
+        tag: 0,
+        priority: None,
+        no_df: false,
+        random_id: false,
+        timestamps: false,
+        tos: None,
+        min_ttl: 0,
+        max_mss: 0,
+        log: 0,
+        route: None,
+    };
 }
 
 /// What a new state is made of.
@@ -180,6 +222,23 @@ pub(crate) struct New<'a> {
     pub(crate) acts: Acts,
     /// Of a TCP connection: its first segment.
     pub(crate) segment: Option<Segment>,
+    pub(crate) begin: Begin,
+    pub(crate) stamps: Option<Box<SpinLock<Stamps>>>,
+    pub(crate) sources: Holds,
+}
+
+/// A state's sources.
+pub(crate) type Holds = [Option<Hold>; sources::USES];
+
+/// How a TCP connection begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Begin {
+    Plain,
+    /// `modulate state`: by how much the numbers of who began it are moved.
+    Moved(u32),
+    /// `synproxy state`: the filter answers with this number, and asks for
+    /// segments no larger than this.
+    Proxied(u32, u16),
 }
 
 /// Why there is no new state.
@@ -228,8 +287,27 @@ impl State {
 
     /// Whether packets on `interface` are its.
     fn is_on(&self, interface: &[u8]) -> bool {
-        let other = |b: &Vec<u8>| b != interface && self.interface != interface;
-        !self.bound.as_ref().is_some_and(other)
+        let bound = self.bound.get();
+        bound.is_none_or(|b| b.iter().any(|b| b == interface))
+    }
+
+    /// The one interface it is good on, if there is one.
+    pub(crate) fn bound(&self) -> Option<&[u8]> {
+        self.bound.get().map(|[b, _]| b.as_slice())
+    }
+
+    /// The interface it began on, or, bound since, the other it is good on
+    /// (`orig_kif`).
+    pub(crate) fn first_on(&self) -> &[u8] {
+        self.bound.get().map_or(&self.interface, |[_, b]| b)
+    }
+
+    /// Makes it good on `to` only, unless it is bound already.
+    pub(crate) fn bind(&self, to: [&[u8]; 2]) {
+        if self.bound.get().is_none() {
+            // Another packet's may be the first.
+            let _ = self.bound.set(to.map(<[u8]>::to_vec));
+        }
     }
 
     /// Whether `family` is that of its far side, which answers come in on
@@ -252,7 +330,7 @@ impl State {
     /// Whether some packet could be of this one or of `o`
     /// (`pf_state_key_attach`).
     fn is_like(&self, o: &Self) -> bool {
-        let there = self.bound == o.bound;
+        let there = self.bound() == o.bound();
         there
             && [false, true].into_iter().any(|out| {
                 let k = self.key(out);
@@ -272,6 +350,14 @@ impl State {
     /// another.
     pub(crate) fn beyond(&self, out: bool, family: u8) -> Option<&Key> {
         (self.wire != self.stack).then(|| self.key(out == self.is_turned(family)))
+    }
+
+    /// `pf_src_connlimit`: it is open: which limits of its source's that is
+    /// over, if any.
+    pub(crate) fn opened(&self, uptime: fn() -> u64) -> Option<[Option<Limited>; 2]> {
+        let h = self.sources[For::Limit as usize].as_ref()?;
+        let over = h.opened(&self.rule, uptime);
+        (over != [None; 2]).then_some(over)
     }
 
     /// Whether it has ended.
@@ -304,6 +390,9 @@ impl State {
         len: u32,
     ) {
         let forward = self.is_forward(out, family);
+        for h in self.sources.iter().flatten() {
+            h.count(out, len);
+        }
         // Both sides of this kind come in; it counts as one that goes out.
         if self.is_across() && !self.out {
             out = forward;
@@ -360,6 +449,45 @@ pub(crate) enum Answer {
     /// answered with where the connection is, the next of the other end and
     /// of its own, for the two to find out.
     Again([u32; 2]),
+    /// The timestamps are not those of the connection.
+    BadTimestamp,
+    /// It is open now, and one too many of its source's: which limits it is
+    /// over.
+    Limited([Option<Limited>; 2]),
+    /// The filter opens the connection itself: the packet goes no further,
+    /// and this is to be sent.
+    Proxied([Option<Say>; 2]),
+}
+
+/// A segment that the filter sends in the place of an end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Say {
+    /// Whether it goes to who sent the one here, or on to the other.
+    pub(crate) back: bool,
+    pub(crate) seq: u32,
+    pub(crate) ack: u32,
+    pub(crate) flags: u8,
+    pub(crate) window: u16,
+    /// The largest segment it asks for, 0 for nothing said.
+    pub(crate) size: u16,
+    /// It is not filtered.
+    pub(crate) free: bool,
+}
+
+/// What a segment is besides its numbers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Around {
+    /// It goes the way the first packet went, not only from that end.
+    pub(crate) same_way: bool,
+    /// It answers a cookie.
+    pub(crate) cookie: bool,
+    pub(crate) hops: u8,
+    /// `set timeout tcp.tsdiff`.
+    pub(crate) slack: u32,
+    /// The uptime in milliseconds.
+    pub(crate) clock: u64,
+    pub(crate) random: fn() -> u32,
+    pub(crate) uptime: fn() -> u64,
 }
 
 impl Live {
@@ -369,15 +497,26 @@ impl Live {
         &mut self,
         s: &State,
         forward: bool,
-        t: Option<&Segment>,
+        t: Option<(&Segment, &Around, &mut edit::Segment)>,
         now: u64,
     ) -> Answer {
+        if let Some((t, a, _)) = &t {
+            let before = self.from.level;
+            if let Some(say) = self.proxy(t, a) {
+                // Its end is there, whatever becomes of the other.
+                let there = before == level::PROXY_FROM && self.from.level != before;
+                return match there.then(|| s.opened(a.uptime)).flatten() {
+                    Some(over) => Answer::Limited(over),
+                    None => Answer::Proxied(say),
+                };
+            }
+        }
         let (from, to) = if forward {
             (&mut self.from, &mut self.to)
         } else {
             (&mut self.to, &mut self.from)
         };
-        let Some(t) = t else {
+        let Some((t, a, edit)) = t else {
             from.level = from.level.max(level::SINGLE);
             if to.level == level::SINGLE {
                 to.level = level::MULTIPLE;
@@ -392,28 +531,183 @@ impl Live {
             self.seen = now;
             return Answer::Pass;
         };
-        if t.flags & (track::SYN | track::ACK) == track::SYN {
+        let syn = t.flags & (track::SYN | track::ACK) == track::SYN;
+        if syn || a.cookie {
             let least = from.level.min(to.level);
             if least >= level::FIN_WAIT_2 {
                 return Answer::Over;
             }
-            if least >= level::ESTABLISHED {
-                return Answer::Again([to.next, from.next]);
+            if syn && least >= level::ESTABLISHED {
+                return Answer::Again([to.next.wrapping_add(to.moved), from.next]);
             }
         }
+        if !from.heard && to.moved != 0 && from.moved == 0 && !s.sloppy {
+            // The other's are, so this one's are from its first on.
+            from.moved = (a.random)().max(1);
+        }
+        let mut own = *t;
+        if from.moved != 0 {
+            edit.seq = Some([t.seq, t.seq.wrapping_add(from.moved)]);
+        }
+        if to.moved != 0 && t.flags & track::ACK != 0 {
+            own.ack = t.ack.wrapping_sub(to.moved);
+            edit.ack = Some([t.ack, own.ack]);
+            edit.options.sack(to.moved);
+        }
         if s.sloppy {
-            track::sloppy(from, to, t);
+            track::sloppy(from, to, &own);
         } else {
-            match track::full(from, to, t) {
-                Fit::In => {}
-                Fit::Near => return Answer::Pass,
+            let before = (*from, *to);
+            let fit = track::full(from, to, &own);
+            match fit {
+                Fit::In | Fit::Near => {}
                 Fit::Out => return Answer::Bad,
                 Fit::Clash => return Answer::Clash,
             }
+            if let Some(stamps) = &s.stamps {
+                let seen = Seen {
+                    segment: t,
+                    hops: a.hops,
+                    levels: [before.0.level, before.1.level],
+                    now: a.clock,
+                    created: s.created * 1000,
+                    slack: a.slack,
+                    random: a.random,
+                };
+                let (o, by) = edit.options.parts();
+                edit.hops = stamps.lock().pass(forward, &seen, o, by);
+                if edit.hops.is_none() {
+                    (*from, *to) = before;
+                    return Answer::BadTimestamp;
+                }
+            }
+            if fit == Fit::Near {
+                return Answer::Pass;
+            }
+        }
+        if [&self.from, &self.to].map(|p| p.level) == [level::ESTABLISHED; 2]
+            && let Some(over) = s.opened(a.uptime)
+        {
+            return Answer::Limited(over);
         }
         self.timeout = track::timeout(&self.from, &self.to);
         self.seen = now;
         Answer::Pass
+    }
+
+    /// `pf_synproxy`: goes on opening a connection in the ends' places: what
+    /// to send, or nothing if it is open. A host that cannot be reached at the
+    /// address it gave never gets as far as the other end.
+    fn proxy(&mut self, t: &Segment, a: &Around) -> Option<[Option<Say>; 2]> {
+        use track::{ACK, FIN, RST, SYN};
+        const NOTHING: [Option<Say>; 2] = [None; 2];
+        let (from, to) = (&mut self.from, &mut self.to);
+        // While it lasts `from.limit` is the number that was sent to `from`,
+        // and `to.limit` that to `to`.
+        let answers = t.ack == from.limit.wrapping_add(1) && t.seq == from.next.wrapping_add(1);
+        let say = Say {
+            back: true,
+            seq: 0,
+            ack: 0,
+            flags: ACK,
+            window: 0,
+            size: 0,
+            free: false,
+        };
+        if from.level == level::PROXY_FROM {
+            if !a.same_way {
+                return Some(NOTHING);
+            }
+            if t.flags & SYN != 0 {
+                let again = Say {
+                    seq: from.limit,
+                    ack: t.seq.wrapping_add(1),
+                    flags: SYN | ACK,
+                    size: from.size,
+                    free: true,
+                    ..say
+                };
+                return Some([(t.seq == from.next).then_some(again), None]);
+            }
+            if t.flags & (ACK | RST | FIN) != ACK || !answers {
+                return Some(NOTHING);
+            }
+            from.level = level::PROXY_TO;
+        }
+        if from.level != level::PROXY_TO {
+            return None;
+        }
+        if a.same_way {
+            if t.flags & (SYN | ACK) != ACK || !answers {
+                return Some(NOTHING);
+            }
+            from.window = t.window.max(1);
+            if to.limit == 1 {
+                to.limit = (a.random)();
+            }
+            let syn = Say {
+                back: false,
+                seq: to.limit,
+                flags: SYN,
+                size: from.size,
+                ..say
+            };
+            return Some([Some(syn), None]);
+        }
+        if t.flags & (SYN | ACK) != SYN | ACK || t.ack != to.limit.wrapping_add(1) {
+            return Some(NOTHING);
+        }
+        to.window = t.window.max(1);
+        to.next = t.seq;
+        let done = [
+            Some(Say {
+                seq: t.ack,
+                ack: t.seq.wrapping_add(1),
+                window: from.window,
+                ..say
+            }),
+            // Only now may it send: its window was none.
+            Some(Say {
+                back: false,
+                seq: from.limit.wrapping_add(1),
+                ack: from.next.wrapping_add(1),
+                window: to.window,
+                free: true,
+                ..say
+            }),
+        ];
+        from.moved = to.limit.wrapping_sub(from.next);
+        to.moved = from.limit.wrapping_sub(to.next);
+        from.limit = from.next.wrapping_add(to.window.into());
+        to.limit = to.next.wrapping_add(from.window.into());
+        for e in [from, to] {
+            (e.scale, e.heard, e.level) = (0, true, level::ESTABLISHED);
+        }
+        Some(done)
+    }
+
+    /// A cookie came back from the end that began it, with a segment `t` that
+    /// the filter has let make this state: the other end is to be asked, for
+    /// segments of `size`.
+    pub(crate) fn answered(&mut self, t: &Segment, size: u16) {
+        let f = &mut self.from;
+        f.limit = t.ack.wrapping_sub(1);
+        f.next = t.seq.wrapping_sub(1);
+        f.size = size;
+        f.level = level::PROXY_TO;
+        self.to.limit = 1;
+    }
+
+    /// Whether an end's numbers are others on their way.
+    pub(crate) fn is_moved(&self) -> bool {
+        self.from.moved != 0 || self.to.moved != 0
+    }
+
+    /// Whether the first one's connection is no longer half open, for the
+    /// first time asked.
+    fn opened(&mut self) -> bool {
+        let open = (level::ESTABLISHED..=level::TIME_WAIT).contains(&self.from.level);
+        open && core::mem::take(&mut self.half)
     }
 }
 
@@ -425,6 +719,10 @@ pub(crate) struct States {
     rows: Box<[Row]>,
     seed: [u8; 16],
     count: AtomicUsize,
+    /// TCP connections that did not open yet (`states_halfopen`).
+    half: AtomicU64,
+    /// Moved on with each sequence number chosen (`V_pf_tcp_iss_off`).
+    moved: AtomicU32,
     /// The last id given; they start with the time, so that none is given
     /// twice over a restart.
     id: AtomicU64,
@@ -454,6 +752,8 @@ impl States {
             rows: (0..ROWS).map(|_| SpinLock::new(Vec::new())).collect(),
             seed,
             count: AtomicUsize::new(0),
+            half: AtomicU64::new(0),
+            moved: AtomicU32::new(0),
             id: AtomicU64::new(start),
             next: AtomicUsize::new(0),
             limit: AtomicU32::new(DEFAULT_LIMITS[crate::Limit::States as usize]),
@@ -468,6 +768,32 @@ impl States {
 
     pub(crate) fn len(&self) -> usize {
         self.count.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn half_open(&self) -> u64 {
+        self.half.load(Ordering::Relaxed)
+    }
+
+    /// After a packet moved `l` on.
+    pub(crate) fn note(&self, l: &mut Live) {
+        if l.opened() {
+            self.half.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// `pf_tcp_iss`: a first sequence number for a connection with `key`, for
+    /// no other to guess, and past those it had before (RFC 6528).
+    pub(crate) fn number(&self, key: &Key, random: fn() -> u32) -> u32 {
+        let mut b = [0; 37];
+        b[..16].copy_from_slice(&key.addr[0]);
+        b[16..32].copy_from_slice(&key.addr[1]);
+        b[32..34].copy_from_slice(&key.port[0].to_le_bytes());
+        b[34..36].copy_from_slice(&key.port[1].to_le_bytes());
+        // Unlike a row's.
+        b[36] = 1;
+        let h = u32::try_from(siphash24(&self.seed, &b) >> 32).unwrap_or(0);
+        let on = self.moved.fetch_add(4096, Ordering::Relaxed);
+        h.wrapping_add(on).wrapping_add(random() & 4095)
     }
 
     #[cfg(test)]
@@ -489,7 +815,7 @@ impl States {
         let mut found: Option<(u8, &Arc<State>)> = None;
         for s in row.iter().filter(|s| s.is_on(interface) && !s.is_gone()) {
             let rank = if s.key(out) == key {
-                if s.bound.is_some() {
+                if s.bound().is_some() {
                     return Some(Arc::clone(s));
                 }
                 1
@@ -564,7 +890,7 @@ impl States {
             level: level::SINGLE,
             ..Peer::default()
         };
-        let (from, to, timeout) = match (&n.segment, n.wire.proto) {
+        let (mut from, to, timeout) = match (&n.segment, n.wire.proto) {
             (Some(s), _) => {
                 let (a, b) = track::first(s);
                 (a, b, Timeout::TcpFirstPacket)
@@ -575,6 +901,13 @@ impl States {
             }
             (None, _) => (single, Peer::default(), Timeout::OtherFirstPacket),
         };
+        match n.begin {
+            Begin::Plain => {}
+            Begin::Moved(by) => from.moved = by,
+            Begin::Proxied(seq, size) => {
+                (from.level, from.limit, from.size) = (level::PROXY_FROM, seq, size);
+            }
+        }
         // What it takes is asked for first where that may fail: a flood that
         // uses up memory ends in dropped packets.
         let room = size_of::<State>() + n.interface.len() + 256;
@@ -591,14 +924,17 @@ impl States {
             id: self.id.fetch_add(1, Ordering::Relaxed),
             out: n.out,
             interface: n.interface.to_vec(),
-            bound: n.bound.map(<[u8]>::to_vec),
+            bound: Once::new(),
             sloppy: n.rule.set.flags & flag::SLOPPY != 0,
             rule: Arc::clone(n.rule),
             anchor: n.anchor.cloned(),
             matched: n.matched.iter().map(|r| Arc::clone(r)).collect(),
             acts: n.acts,
             created: now,
+            stamps: n.stamps,
+            sources: n.sources,
             live: SpinLock::new(Live {
+                half: n.segment.is_some(),
                 from,
                 to,
                 timeout,
@@ -607,6 +943,9 @@ impl States {
                 bytes: [0; 2],
             }),
         });
+        if let Some(b) = n.bound {
+            s.bind([b, n.interface]);
+        }
         let (mut low, mut high) = self.both(s.rows);
         // `pf_state_key_attach`: it cannot be told from one on the same
         // interfaces with one of its keys, but a TCP connection that is over
@@ -630,8 +969,12 @@ impl States {
         }
         over.retain(|o| o.end());
         // Before anyone can find it, and so end it.
+        if n.segment.is_some() {
+            self.half.fetch_add(1, Ordering::Relaxed);
+        }
         self.inserts.fetch_add(1, Ordering::Relaxed);
         s.rules().for_each(|r| r.did.state_made());
+        s.sources.iter().flatten().for_each(Hold::keep);
         low.push(Arc::clone(&s));
         if let Some(high) = &mut high {
             high.push(Arc::clone(&s));
@@ -656,6 +999,9 @@ impl States {
             };
             drop(row);
             drop((gone, left));
+        }
+        if core::mem::take(&mut old.live.lock().half) {
+            self.half.fetch_sub(1, Ordering::Relaxed);
         }
         self.count.fetch_sub(1, Ordering::Relaxed);
         self.removals.fetch_add(1, Ordering::Relaxed);

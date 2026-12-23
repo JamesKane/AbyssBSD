@@ -104,6 +104,7 @@ pub const SIZEOF_BPF_XHDR: usize = core::mem::offset_of!(BpfXhdr, bh_hdrlen) + 2
 pub mod dlt {
     pub const NULL: u32 = 0;
     pub const EN10MB: u32 = 1;
+    pub const PFLOG: u32 = 117;
 }
 
 /// Directions (`enum bpf_direction`).

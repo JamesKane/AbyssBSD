@@ -1,0 +1,248 @@
+(kldload 0)
+(kldstat 0)
+$ ifconfig pflog0
+pflog0: flags=0 metric 0 mtu 33152
+options=0
+groups: pflog
+(exit 0)
+pflog
+$ ifconfig pflog0 destroy
+ifconfig: SIOCIFDESTROY: Invalid argument
+(exit 1)
+$ ifconfig pflog create
+pflog1
+(exit 0)
+$ ifconfig pflog create
+pflog2
+(exit 0)
+$ ifconfig pflog7 create
+(exit 0)
+pflog0
+pflog1
+pflog2
+pflog7
+$ ifconfig pflog1 destroy
+(exit 0)
+$ ifconfig pflog create
+pflog1
+(exit 0)
+$ ifconfig pflog1 up
+(exit 0)
+pflog1: flags=1000041<UP,RUNNING,LOWER_UP> metric 0 mtu 33152
+options=0
+groups: pflog
+$ ifconfig pflog1 destroy
+(exit 0)
+$ ifconfig pflog2 destroy
+(exit 0)
+$ ifconfig pflog7 destroy
+(exit 0)
+lo0 pflog0
+lo0 pflog0
+== one 2
+set skip on lo0
+pass log inet
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+2 packets transmitted, 2 packets received, <p>% packet loss
+0: rule 0/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0:
+1:
+== one 2
+set skip on lo0
+pass log (all) inet
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+2 packets transmitted, 2 packets received, <p>% packet loss
+0: rule 0/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 0/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 0/0(match): pass out on in2: 192.0.2.1 > 192.0.2.2: ICMP echo reply, id <id>, seq <seq>, length 64
+0: rule 0/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 0/0(match): pass out on in2: 192.0.2.1 > 192.0.2.2: ICMP echo reply, id <id>, seq <seq>, length 64
+0:
+1:
+== one
+set skip on lo0
+pass log (all) inet no state
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+1 packets transmitted, 1 packets received, <p>% packet loss
+0: rule 0/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 0/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 0/0(match): pass out on in2: 192.0.2.1 > 192.0.2.2: ICMP echo reply, id <id>, seq <seq>, length 64
+0: rule 0/0(match): pass out on in2: 192.0.2.1 > 192.0.2.2: ICMP echo reply, id <id>, seq <seq>, length 64
+0:
+1:
+== one
+set skip on lo0
+block log inet
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+1 packets transmitted, 0 packets received, <p>% packet loss
+0: rule 0/0(match): block in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0:
+1:
+== one
+set skip on lo0
+block log (all) inet
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+1 packets transmitted, 0 packets received, <p>% packet loss
+0: rule 0/0(match): block in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 0/0(match): block in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0:
+1:
+== connect
+set skip on lo0
+block return log inet proto tcp
+pass
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+hello
+0:
+1:
+== one
+set skip on lo0
+match log (matches) inet proto icmp
+match log (matches) inet from 192.0.2.2
+match inet to 192.0.2.1
+pass
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+1 packets transmitted, 1 packets received, <p>% packet loss
+0: rule 0/0(match): match in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 1/0(match): match in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 2/0(match): match in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 2/0(match): match in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 3/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 3/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 3/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 3/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0:
+1:
+== one
+set skip on lo0
+match log (matches, to pflog1) inet proto icmp
+match log inet from 192.0.2.2
+pass log (to pflog0)
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+1 packets transmitted, 1 packets received, <p>% packet loss
+0: rule 1/0(match): match in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 2/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0:
+1: rule 0/0(match): match in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+1: rule 1/0(match): match in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+1: rule 2/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+1: rule 2/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+1:
+== two
+set skip on lo0
+pass log inet keep state (max 1)
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+1 packets transmitted, 1 packets received, <p>% packet loss
+1 packets transmitted, 0 packets received, <p>% packet loss
+0: rule 0/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 0/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0: rule 0/12(state-limit): block in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0:
+1:
+== one
+set skip on lo0
+pass log inet all label "a" ridentifier 42
+anchor "outer" {
+anchor "inner" {
+pass log inet proto icmp
+}
+pass log inet proto tcp
+}
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+1 packets transmitted, 1 packets received, <p>% packet loss
+0: rule 0.inner.0/0(match): pass in on in2: 192.0.2.2 > 192.0.2.1: ICMP echo request, id <id>, seq <seq>, length 64
+0:
+1:
+== connect
+set skip on lo0
+pass log inet all label "a" ridentifier 42
+anchor "outer" {
+anchor "inner" {
+pass log inet proto icmp
+}
+pass log inet proto tcp
+}
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+hello
+0: rule 1.outer.1/0(match): pass in on in2: 192.0.2.2.<port> > 192.0.2.1.13: Flags [S], seq <seq>, win <win>, length 0
+0:
+1:
+== connect 192.0.2.99
+set skip on lo0
+rdr log on in2 inet proto tcp to 192.0.2.99 port 13 -> 192.0.2.1
+pass log inet proto tcp
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+hello
+0: rule 0/0(match): rdr in on in2: 192.0.2.2.<port> > 192.0.2.99.13: Flags [S], seq <seq>, win <win>, length 0
+0: rule 0/0(match): pass in on in2: 192.0.2.2.<port> > 192.0.2.1.13: Flags [S], seq <seq>, win <win>, length 0
+0:
+1:
+== connect 192.0.2.99
+set skip on lo0
+rdr pass log on in2 inet proto tcp to 192.0.2.99 port 13 -> 192.0.2.1
+block log
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+hello
+0: rule 0/0(match): rdr in on in2: 192.0.2.2.<port> > 192.0.2.99.13: Flags [S], seq <seq>, win <win>, length 0
+0: rule 0/0(match): rdr in on in2: 192.0.2.2.<port> > 192.0.2.1.13: Flags [S], seq <seq>, win <win>, length 0
+0:
+1:
+== connect 192.0.2.1 14
+set skip on lo0
+pass log (all) inet proto tcp to port 14 rdr-to 192.0.2.1 port 13
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+/var/tmp/diff.pflog/rules:2: nat-to and rdr-to require a direction
+/var/tmp/diff.pflog/rules:2: skipping rule due to errors
+/var/tmp/diff.pflog/rules:2: rule expands to no valid combination
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+0: rule 0/0(match): block in on in2: 192.0.2.2.<port> > 192.0.2.1.14: Flags [S], seq <seq>, win <win>, length 0
+0:
+1:
+== connect
+set skip on lo0
+pass log (user) inet proto tcp
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+hello
+0: rule 0/0(match) [uid 0]: pass in on in2: 192.0.2.2.<port> > 192.0.2.1.13: Flags [S], seq <seq>, win <win>, length 0
+0:
+1:
+== connect
+set skip on lo0
+pass in log inet proto tcp to port 13 synproxy state
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+hello
+0: rule 0/0(match): pass in on in2: 192.0.2.2.<port> > 192.0.2.1.13: Flags [S], seq <seq>, win <win>, length 0
+0:
+1:
+== one
+set skip on lo0
+block log (to pflog9)
+$ jexec lf pfctl -f /var/tmp/diff.pflog/rules
+(exit 0)
+1 packets transmitted, 0 packets received, <p>% packet loss
+0:
+1:
+block drop log (to pflog9) all
+0
+12 Name Mtu
+12 pflog0 33152
+(kldunload 0)
+$ ifconfig pflog0
+ifconfig: interface pflog0 does not exist
+(exit 1)

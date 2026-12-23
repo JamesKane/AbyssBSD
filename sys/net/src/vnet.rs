@@ -35,6 +35,8 @@ pub struct Vnet {
     pub(crate) units: SpinLock<Vec<(&'static str, i32)>>,
     /// Its packet filter hooks.
     pub pfil: crate::pfil::Pfil,
+    /// Where its packet filter logs.
+    pub logs: crate::pflog::Logs,
     /// Its `net.link.bridge` settings.
     pub bridge: crate::bridge::Conf,
     /// The internet protocols' state in it (their `VNET_DEFINE`s), made
@@ -71,6 +73,7 @@ impl Vnet {
                 netisr: Queues::new(),
                 units: SpinLock::new(alloc::vec![("lo", 0)]),
                 pfil: crate::pfil::Pfil::new(),
+                logs: crate::pflog::Logs::new(),
                 bridge: crate::bridge::Conf::new(),
                 inet: Once::new(),
             }
@@ -112,7 +115,11 @@ impl Vnet {
     /// configured, as a VNET jail's is.
     #[must_use]
     pub fn new(now: i64) -> Arc<Self> {
-        Self::with_id(NEXT.fetch_add(1, Ordering::Relaxed), now)
+        let v = Self::with_id(NEXT.fetch_add(1, Ordering::Relaxed), now);
+        if crate::pflog::is_attached() {
+            crate::pflog::first(&v, now);
+        }
+        v
     }
 }
 

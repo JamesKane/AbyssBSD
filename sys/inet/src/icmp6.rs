@@ -360,6 +360,8 @@ pub(crate) fn reflect(vnet: &Arc<Vnet>, st: &State, mut m: Packet, off: usize) {
     m.hdr.flags &= !(flags::BCAST | flags::MCAST | flags::LOOP | flags::RTALERT_MLD);
     m.hdr.rcvif = 0;
     m.hdr.csum_flags = 0;
+    // What it is made of may have been in pieces; it is not.
+    m.hdr.pieces = None;
     let o = Opts6 {
         zone,
         src_zone,

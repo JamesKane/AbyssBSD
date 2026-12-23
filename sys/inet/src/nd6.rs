@@ -254,6 +254,10 @@ fn run_vnet(vnet: &Arc<Vnet>, now: u64) -> u64 {
     for (m, ifindex) in errors {
         let mut m = m;
         m.hdr.rcvif = ifindex;
+        // An IPv4 packet for an IPv6 router is lost untold.
+        if ether_type(&m) != net::ether::ty::IPV6 {
+            continue;
+        }
         icmp6::error(vnet, m, ty::DST_UNREACH, icmp6::code::DST_UNREACH_ADDR, 0);
     }
     next
@@ -716,6 +720,17 @@ pub(crate) fn cache_lladdr(
     }
 }
 
+/// What held packet `m` is: IPv4's go to IPv6 routers too.
+fn ether_type(m: &Packet) -> u16 {
+    let mut b = [0];
+    m.data.copy_out(0, &mut b);
+    if b[0] >> 4 == 4 {
+        net::ether::ty::IP
+    } else {
+        net::ether::ty::IPV6
+    }
+}
+
 /// `nd6_flush_holdchain`: the held packets go to `dst` now.
 fn flush_hold(n: &mut Net, ifindex: u16, dst: [u8; 6], held: Vec<Packet>) {
     let Some(src) = n.by_index(ifindex).and_then(|i| i.lladdr) else {
@@ -725,7 +740,7 @@ fn flush_hold(n: &mut Net, ifindex: u16, dst: [u8; 6], held: Vec<Packet>) {
         let h = net::ether::Header {
             dst,
             src,
-            ty: net::ether::ty::IPV6,
+            ty: ether_type(&m),
         };
         if net::ether::encap(&mut m, &h).is_ok() {
             n.txq.push((ifindex, None, m));

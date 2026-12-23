@@ -33,9 +33,12 @@ pub enum Point {
     IpLocal = 2,
     /// IPv6's (`V_inet6_local_pfil_head`).
     Ip6Local = 3,
+    /// Ethernet frames in and out (`V_link_pfil_head`): the packet begins
+    /// with the frame's header.
+    Link = 4,
 }
 
-const POINTS: usize = 4;
+const POINTS: usize = 5;
 
 /// Which way a packet goes (`PFIL_IN`, `PFIL_OUT`, `PFIL_FWD`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +97,11 @@ pub struct Segment {
     pub seq: u32,
     pub ack: u32,
     pub flags: u8,
+    pub window: u16,
+    /// The largest segment it asks for, 0 for nothing said.
+    pub size: u16,
+    /// What a filter is to know it by, or 0.
+    pub tag: u16,
     /// 0 for the system's.
     pub ttl: u8,
     pub fib: u16,
@@ -128,6 +136,9 @@ pub struct Answering {
     pub owner: fn(&Arc<Vnet>, &Ends) -> Option<Owner>,
     /// Sends a packet past the filters, cut if it is too long and may be.
     pub carry: fn(&Arc<Vnet>, Onward),
+    /// An IPv4 packet in pieces that fit an interface, none if it may not be
+    /// cut.
+    pub cut: fn(&Arc<Vnet>, Packet, u16) -> Vec<Packet>,
 }
 
 /// Who made a socket.
@@ -188,6 +199,13 @@ pub fn carry(vnet: &Arc<Vnet>, o: Onward) {
     if let Some(f) = ANSWERING.get() {
         (f.carry)(vnet, o);
     }
+}
+
+/// [`Answering::cut`].
+pub(crate) fn cut(vnet: &Arc<Vnet>, m: Packet, ifindex: u16) -> Vec<Packet> {
+    ANSWERING
+        .get()
+        .map_or_else(Vec::new, |f| (f.cut)(vnet, m, ifindex))
 }
 
 /// A packet filter (`struct pfil_hook`).

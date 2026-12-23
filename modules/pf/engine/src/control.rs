@@ -5,6 +5,7 @@
 //! Behavior reference: sys/netpfil/pf/pf_nl.c, pf_ioctl.c (`pfioctl`,
 //! `pf_ioctl_*`), pf_syncookies.c.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -17,11 +18,14 @@ use crate::ifaces::{self, RECORD};
 use crate::packet::{Ends, proto};
 use crate::pools::{self, Member};
 use crate::rule::Settings as RuleSettings;
-use crate::rule::{End, INET, INET6, Labels, Use};
-use crate::rulesets::{AnchorLimits, Element, PATH, Part, Which};
+use crate::rule::{End, INET, INET6, Labels, SET_PRIORITY, Use};
+use crate::rulesets::{AnchorLimits, Element, PATH, Part, Which, normal};
+use crate::scrub::{NO_DF, RANDOM_ID, SCRUB_TCP, SET_TOS};
 use crate::states::{Live, Lives, State, States};
 use crate::wire::Value as _;
-use crate::{Limit, Pf, Stacks, Syncookies, TABLE_COUNTERS, Timeout, eval, now, osfp, tablectl};
+use crate::{
+    Limit, Pf, Stacks, Syncookies, TABLE_COUNTERS, Timeout, eval, frames, now, osfp, tablectl,
+};
 
 /// `FWRITE`: a file opened for writing.
 pub const WRITE: u32 = 0x2;
@@ -55,6 +59,7 @@ pub(crate) mod cmd {
     pub(crate) const GET_ADDR: u8 = 22;
     pub(crate) const GET_RULESETS: u8 = 23;
     pub(crate) const GET_RULESET: u8 = 24;
+    pub(crate) const GET_SRCNODES: u8 = 25;
     pub(crate) const CLEAR_TABLES: u8 = 26;
     pub(crate) const ADD_TABLE: u8 = 27;
     pub(crate) const DEL_TABLE: u8 = 28;
@@ -140,6 +145,7 @@ const COMMANDS: &[Command] = &{
         asks(cmd::GET_ADDR, DUMP),
         asks(cmd::GET_RULESETS, DUMP),
         asks(cmd::GET_RULESET, DUMP),
+        asks(cmd::GET_SRCNODES, DUMP),
         sets(cmd::CLEAR_TABLES, DO),
         sets(cmd::ADD_TABLE, DO),
         sets(cmd::DEL_TABLE, DO),
@@ -325,6 +331,16 @@ impl Family for Stacks {
                 m.string(3, &name);
                 out.extend(m.finish());
             }
+            cmd::GET_SRCNODES => {
+                let wait = pf.settings.lock().timeouts[Timeout::SrcNode as usize];
+                let (now, clock) = (net::uptime(), (pf.host.clock)());
+                pf.sources.each(|s| {
+                    let mut m = r.part();
+                    s.tell(&mut m, now, wait, clock);
+                    out.extend(m.finish());
+                });
+                out.extend(r.end());
+            }
             cmd::CLEAR_TABLES..=cmd::TABLE_DEL_ADDR => pf.table_command(r, out)?,
             _ => return Err(Errno::EOPNOTSUPP),
         }
@@ -352,10 +368,14 @@ impl Pf {
         let states = self.states.get();
         let held = states.map_or(0, States::len);
         m.u32(gs::STATES, u32::try_from(held).unwrap_or(u32::MAX));
-        m.u32(gs::SRC_NODES, 0);
-        m.u32(gs::REASSEMBLE, s.reassemble);
-        // In the adaptive mode, once there are half-open states to count.
-        let active = s.syncookies == Syncookies::Always;
+        let sources = &self.sources;
+        m.u32(
+            gs::SRC_NODES,
+            u32::try_from(sources.len()).unwrap_or(u32::MAX),
+        );
+        m.u32(gs::REASSEMBLE, self.reassemble.load(Ordering::Relaxed));
+        let always = self.when().mode == Syncookies::Always;
+        let active = always || self.cookies.is_active();
         m.u32(gs::SYNCOOKIES_ACTIVE, u32::from(active));
         let mut counters = |ty, values: &mut dyn Iterator<Item = (&'static str, u64)>| {
             for (i, (name, value)) in (0u32..).zip(values) {
@@ -375,8 +395,10 @@ impl Pf {
             did(|s| &s.removals),
         ];
         let names = TABLE_COUNTERS.iter().copied();
-        counters(gs::FCOUNTERS, &mut names.zip(did));
-        counters(gs::SCOUNTERS, &mut self.node_counters.values());
+        counters(gs::FCOUNTERS, &mut names.clone().zip(did));
+        let did = [&sources.searches, &sources.inserts, &sources.removals];
+        let did = did.map(|c| c.load(Ordering::Relaxed));
+        counters(gs::SCOUNTERS, &mut names.zip(did));
         // The interface of `set loginterface`: bytes by family and way,
         // packets by family, way and whether they passed.
         let counts = ifaces::counts(vnet, &s.interface);
@@ -400,7 +422,10 @@ impl Pf {
                 c.store(0, Ordering::Relaxed);
             }
         }
-        self.node_counters.clear();
+        let s = &self.sources;
+        for c in [&s.searches, &s.inserts, &s.removals] {
+            c.store(0, Ordering::Relaxed);
+        }
         let name = {
             let mut s = self.settings.lock();
             s.since = net::uptime();
@@ -437,6 +462,9 @@ impl Pf {
         {
             t.set_limit(limit);
         }
+        if which as usize == Limit::SrcNodes as usize {
+            self.sources.set_limit(limit);
+        }
         Ok(old)
     }
 
@@ -446,16 +474,13 @@ impl Pf {
 
     /// `pf_get_syncookies`.
     pub(crate) fn syncookies(&self) -> NvList {
-        let s = self.settings.lock().clone();
+        let w = self.when();
         let mut l = NvList::new();
-        l.add("enabled", Value::Bool(s.syncookies != Syncookies::Never));
-        l.add(
-            "adaptive",
-            Value::Bool(s.syncookies == Syncookies::Adaptive),
-        );
-        l.add("highwater", Value::Number(u64::from(s.cookies_high)));
-        l.add("lowwater", Value::Number(u64::from(s.cookies_low)));
-        l.add("halfopen_states", Value::Number(0));
+        l.add("enabled", Value::Bool(w.mode != Syncookies::Never));
+        l.add("adaptive", Value::Bool(w.mode == Syncookies::Adaptive));
+        l.add("highwater", Value::Number(u64::from(w.high)));
+        l.add("lowwater", Value::Number(u64::from(w.low)));
+        l.add("halfopen_states", Value::Number(w.half));
         l
     }
 
@@ -463,26 +488,22 @@ impl Pf {
     fn set_syncookies(&self, l: &NvList) -> Result<(), Errno> {
         let flag = |name| l.get_bool(name).ok_or(Errno::EBADMSG);
         let (enabled, adaptive) = (flag("enabled")?, flag("adaptive")?);
-        let mut s = self.settings.lock();
+        let mut w = self.cookies_when.lock();
         let water = |name, old| match l.get_number(name) {
             None => Ok(old),
             Some(v) => u32::try_from(v).map_err(|_| Errno::EINVAL),
         };
-        let high = water("highwater", s.cookies_high)?;
-        let low = water("lowwater", s.cookies_low)?;
+        let high = water("highwater", w.1[0])?;
+        let low = water("lowwater", w.1[1])?;
         if low >= high {
             return Err(Errno::EINVAL);
         }
-        if enabled {
-            net::log(4, "pf: set syncookies is not supported yet");
-            return Err(Errno::EOPNOTSUPP);
-        }
-        (s.cookies_high, s.cookies_low) = (high, low);
-        s.syncookies = match (enabled, adaptive) {
+        let mode = match (enabled, adaptive) {
             (false, _) => Syncookies::Never,
             (true, false) => Syncookies::Always,
             (true, true) => Syncookies::Adaptive,
         };
+        *w = (mode, [high, low]);
         Ok(())
     }
 }
@@ -529,6 +550,7 @@ const XBEGIN: u32 = iowr(81, 16);
 const XCOMMIT: u32 = iowr(82, 16);
 const XROLLBACK: u32 = iowr(83, 16);
 const CLRSRCNODES: u32 = 0x2000_0000 | (0x44 << 8) | 85;
+const KILLSRCNODES: u32 = iowr(91, 128);
 const SETHOSTID: u32 = iowr(86, 4);
 const IGETIFACES: u32 = iowr(87, 40);
 const SETIFFLAG: u32 = iowr(89, 40);
@@ -536,6 +558,8 @@ const CLRIFFLAG: u32 = iowr(90, 40);
 const GETSYNCOOKIES: u32 = iowr(94, 24);
 const SETSYNCOOKIES: u32 = iowr(95, 24);
 const KEEPCOUNTERS: u32 = iowr(96, 24);
+const ADDETHRULE: u32 = iowr(97, 24);
+const GETETHRULE: u32 = iowr(98, 24);
 const GETETHRULES: u32 = iowr(99, 24);
 const GETETHRULESETS: u32 = iowr(100, 24);
 const GETETHRULESET: u32 = iowr(101, 24);
@@ -562,7 +586,7 @@ impl Stacks {
     /// request's own.
     pub fn ioctl(
         &self,
-        vnet: &alloc::sync::Arc<net::Vnet>,
+        vnet: &Arc<net::Vnet>,
         req: u32,
         arg: &mut [u8],
         (flags, secure): (u32, bool),
@@ -579,6 +603,7 @@ impl Stacks {
                 | GETRULESETS
                 | GETRULESET
                 | GETSRCNODES
+                | GETETHRULE
                 | GETETHRULES
                 | GETETHRULESETS
                 | GETETHRULESET
@@ -638,15 +663,12 @@ impl Stacks {
                 };
                 pf.settings.lock().hostid = id;
             }
-            SETREASS if word(arg, 0)? & 1 != 0 => {
-                net::log(4, "pf: set reassemble is not supported yet");
-                return Err(Errno::EOPNOTSUPP);
-            }
             SETREASS => {
                 // `PF_REASS_ENABLED | PF_REASS_NODF`; the second only with
                 // the first.
                 let v = word(arg, 0)? & 0x3;
-                pf.settings.lock().reassemble = if v & 1 == 0 { 0 } else { v };
+                let v = if v & 1 == 0 { 0 } else { v };
+                pf.reassemble.store(v, Ordering::Relaxed);
             }
             OSFPFLUSH => pf.fingerprints.lock().clear(),
             OSFPADD => {
@@ -658,7 +680,12 @@ impl Stacks {
                 pf.fingerprints.lock().get(b)?;
                 return Ok(());
             }
-            XBEGIN | XCOMMIT | XROLLBACK => pf.transaction(req, arg, user)?,
+            XBEGIN | XCOMMIT | XROLLBACK => {
+                pf.transaction(req, arg, user)?;
+                if req == XCOMMIT {
+                    pf.settle_frames(vnet);
+                }
+            }
             GETRULESETS | GETRULESET => {
                 // `struct pfioc_ruleset`: a number, the path, a name.
                 let nr = word(arg, 0)?;
@@ -677,13 +704,33 @@ impl Stacks {
                     to.copy_from_slice(&found);
                 }
             }
-            // No source nodes yet.
+            // `pfctl` asks by netlink; so many bytes, of none here.
             GETSRCNODES => {
                 if let Some(len) = arg.get_mut(..4) {
                     len.fill(0);
                 }
             }
-            CLRSRCNODES => {}
+            CLRSRCNODES => {
+                pf.sources.kill(|_, _, _| true);
+            }
+            KILLSRCNODES => {
+                // `struct pfioc_src_node_kill`: a family nobody looks at, two
+                // `struct pf_rule_addr`, and how many went.
+                let b: &mut [u8; 128] = arg.try_into().map_err(|_| Errno::EINVAL)?;
+                let n = pf.sources.kill(|from, to, family| {
+                    [(8, from), (64, to)].into_iter().all(|(at, a)| {
+                        let part =
+                            |i: usize| -> [u8; 16] { core::array::from_fn(|j| b[at + i + j]) };
+                        let w = crate::rule::Address {
+                            addr: part(0),
+                            mask: part(16),
+                            ..Default::default()
+                        };
+                        eval::has(&w, a, family) == (b[at + 52] == 0)
+                    })
+                });
+                b[120..124].copy_from_slice(&u32::try_from(n).unwrap_or(u32::MAX).to_ne_bytes());
+            }
             IGETIFACES => pf.list_interfaces(vnet, arg, user)?,
             SETIFFLAG | CLRIFFLAG => {
                 let (name, flags) = (iface_name(arg)?, word(arg, 9)?);
@@ -701,6 +748,14 @@ impl Stacks {
             GETETHRULES | GETETHRULESETS | GETETHRULESET => {
                 let l = pf.ethernet(req, &list_in(arg, user)?)?;
                 list_out(arg, &l, user)?;
+            }
+            ADDETHRULE => pf.add_frames(&list_in(arg, user)?)?,
+            GETETHRULE => {
+                let (l, r) = pf.frames(&list_in(arg, user)?, flags & WRITE != 0)?;
+                list_out(arg, &l, user)?;
+                if let Some(r) = r {
+                    r.did.clear();
+                }
             }
             SETSYNCOOKIES => pf.set_syncookies(&list_in(arg, user)?)?,
             KEEPCOUNTERS => {
@@ -916,6 +971,37 @@ impl Pf {
         }
     }
 
+    /// `DIOCADDETHRULE`.
+    fn add_frames(&self, l: &NvList) -> Result<(), Errno> {
+        let ticket = l.get_number("ticket").ok_or(Errno::EBADMSG)?;
+        let anchor = l.get_string("anchor").unwrap_or("");
+        let call = l.get_string("anchor_call").unwrap_or("");
+        let set = frames::Settings::read(l)?;
+        let limits = self.anchor_limits();
+        let which = (anchor.as_bytes(), ticket);
+        self.prepare(|t| t.add_frames(which, call.as_bytes(), set, limits))
+    }
+
+    /// `DIOCGETETHRULE`: what there is to tell of a rule; and it, if its
+    /// counters are to be cleared once that is told.
+    fn frames(
+        &self,
+        l: &NvList,
+        may_clear: bool,
+    ) -> Result<(NvList, Option<Arc<frames::Rule>>), Errno> {
+        let ticket = l.get_number("ticket").ok_or(Errno::EBADMSG)?;
+        let anchor = l.get_string("anchor").ok_or(Errno::EBADMSG)?;
+        let clear = l.get_bool("clear").unwrap_or(false);
+        if clear && !may_clear {
+            return Err(Errno::EACCES);
+        }
+        let nr = l.get_number("nr").ok_or(Errno::EBADMSG)?;
+        let which = (anchor.as_bytes(), ticket);
+        let (r, held) = self.rulesets.lock().frames(which, nr)?;
+        let from = normal(anchor.as_bytes());
+        Ok((r.tell(from, held), clear.then_some(r)))
+    }
+
     /// `DIOCGETETHRULES`, `DIOCGETETHRULESETS` and `DIOCGETETHRULESET`: about
     /// the Ethernet rules of an anchor, and the anchors in one.
     fn ethernet(&self, req: u32, l: &NvList) -> Result<NvList, Errno> {
@@ -924,9 +1010,9 @@ impl Pf {
         let mut out = NvList::new();
         match req {
             GETETHRULES => {
-                let ticket = r.ethernet_ticket(text("anchor")?.as_bytes())?;
+                let (ticket, nr) = r.ethernet_info(text("anchor")?.as_bytes())?;
                 out.add("ticket", Value::Number(u64::from(ticket)));
-                out.add("nr", Value::Number(0));
+                out.add("nr", Value::Number(nr as u64));
             }
             GETETHRULESETS => {
                 let nr = r.ethernet_count(text("path")?.as_bytes())?;
@@ -949,7 +1035,7 @@ impl Pf {
     /// `DIOCIGETIFACES`.
     fn list_interfaces(
         &self,
-        vnet: &alloc::sync::Arc<net::Vnet>,
+        vnet: &Arc<net::Vnet>,
         arg: &mut [u8],
         user: &dyn User,
     ) -> Result<(), Errno> {
@@ -1076,12 +1162,12 @@ impl Kill {
             there && eval::has_port(e, k.port[i])
         };
         let Labels(labels) = &s.rule.set.labels;
+        let by = s.acts.route.as_ref().map_or([0; 16], |r| r.addr);
         (self.family == 0 || self.family == k.family)
             && (self.proto == 0 || self.proto == k.proto)
             && end(&self.src, a)
             && end(&self.dst, b)
-            // None is sent another way yet.
-            && eval::has(&self.route.address, &[0; 16], k.family) == (self.route.not == 0)
+            && eval::has(&self.route.address, &by, k.family) == (self.route.not == 0)
             && (self.label.is_empty() || labels.iter().any(|l| l.bytes() == self.label))
             && (self.interface.is_empty() || self.interface == home(s))
     }
@@ -1171,12 +1257,28 @@ impl Pf {
 
 /// The interface a state is of, for who asks for one's.
 fn home(s: &State) -> &[u8] {
-    s.bound.as_deref().unwrap_or(&s.interface)
+    s.bound().unwrap_or(&s.interface)
 }
 
 /// The interface a state is shown on: `all`, unless it is bound to one.
 fn shown_interface(s: &State) -> &[u8] {
-    s.bound.as_deref().unwrap_or(b"all")
+    s.bound().unwrap_or(b"all")
+}
+
+/// `state_flags`: what its rules do with its packets.
+fn state_flags(s: &State) -> u16 {
+    // `PFSTATE_ALLOWOPTS`, `PFSTATE_SLOPPY`.
+    let all = [
+        (s.acts.options, 1),
+        (s.sloppy, 2),
+        (s.acts.no_df, NO_DF),
+        (s.acts.tos.is_some(), SET_TOS),
+        (s.acts.random_id, RANDOM_ID),
+        (s.acts.timestamps, SCRUB_TCP),
+        (s.acts.priority.is_some(), SET_PRIORITY),
+    ];
+    let set = all.iter().filter(|(on, _)| *on);
+    set.fold(0, |f, (_, bit)| f | bit)
 }
 
 /// `dump_state`.
@@ -1196,18 +1298,23 @@ fn tell_state(m: &mut Msg, s: &State, live: &Live, l: &Lives, host: u32) {
     m.u8(21, s.wire.proto);
     m.u8(19, s.wire.family);
     m.string(3, shown_interface(s));
-    m.string(4, &s.interface);
+    m.string(4, s.first_on());
     let now = net::uptime();
     let word = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
     m.u32(13, word(now.saturating_sub(s.created)));
     m.u32(14, word(s.expires(live, l).saturating_sub(now)));
     m.u8(22, if s.out { 2 } else { 1 });
-    m.u8(23, 0);
+    m.u8(23, s.acts.log);
     m.u8(24, u8::try_from(live.timeout as usize).unwrap_or(0));
-    // `PFSTATE_ALLOWOPTS`, `PFSTATE_SLOPPY`.
-    let flags = u16::from(s.acts.options) | u16::from(s.sloppy) << 1;
-    m.attr(25, &flags.to_ne_bytes());
-    m.u8(26, 0);
+    m.attr(25, &state_flags(s).to_ne_bytes());
+    let held = s.sources.iter().flatten();
+    let flags = held.fold(0, |all, h| all | h.flags());
+    // `PFSYNC_FLAG_SRCNODE`, `PFSYNC_FLAG_NATSRCNODE`.
+    m.u8(
+        26,
+        if flags & 1 != 0 { 4 } else { 0 } | if flags & 6 != 0 { 8 } else { 0 },
+    );
+    m.u8(38, flags);
     m.attr(1, &s.id.to_be_bytes());
     m.u32(2, u32::from_be(host));
     m.u32(10, s.rule.number);
@@ -1222,6 +1329,15 @@ fn tell_state(m: &mut Msg, s: &State, live: &Live, l: &Lives, host: u32) {
         m.attr(ty, &v.to_ne_bytes());
     }
     m.u32(31, s.acts.table);
+    m.u8(32, s.acts.min_ttl);
+    m.attr(33, &s.acts.max_mss.to_ne_bytes());
+    if let Some(r) = &s.acts.route {
+        let n = if r.family == INET { 4 } else { 16 };
+        m.attr(9, &r.addr[..n]);
+        m.u8(36, r.how);
+        m.string(37, r.interface.bytes());
+        m.u8(39, r.family);
+    }
     for (ty, p) in [(7, &live.from), (8, &live.to)] {
         let at = m.nest(ty);
         m.u32(5, p.next);

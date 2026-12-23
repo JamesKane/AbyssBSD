@@ -427,9 +427,9 @@ impl TxInfo {
     }
 
     /// A segment sent for no socket (a reset): the defaults.
-    fn default_for() -> Self {
+    fn default_for(vnet: &Vnet) -> Self {
         Self {
-            ttl: u8::try_from(tune::IP_TTL.load(Ordering::Relaxed)).unwrap_or(64),
+            ttl: state::of(vnet).conf.hops(),
             tos: 0,
             hops: -1,
             tclass: -1,
@@ -629,7 +629,7 @@ fn transmit_replies(vnet: &Arc<Vnet>, rs: Vec<Reply>) {
     for r in rs {
         let tx = TxInfo {
             flow: r.flowlabel,
-            ..TxInfo::default_for()
+            ..TxInfo::default_for(vnet)
         };
         let _ = transmit_one(vnet, &r.inc, &tx, r.seg);
     }
@@ -2180,7 +2180,7 @@ fn closed_port(vnet: &Arc<Vnet>, st: &state::State, inc: &Inc, t: &Th, tlen: u32
         tso_segsz: 0,
         sent: None,
     };
-    let _ = transmit_one(vnet, inc, &TxInfo::default_for(), seg);
+    let _ = transmit_one(vnet, inc, &TxInfo::default_for(vnet), seg);
 }
 
 /// What a listener's segment needs of its PCB.

@@ -59,6 +59,16 @@ impl<const N: usize> Value for [u8; N] {
 pub(crate) struct Name<const N: usize>(Vec<u8>);
 
 impl<const N: usize> Name<N> {
+    /// # Errors
+    ///
+    /// `EINVAL` for one too long.
+    pub(crate) fn new(name: &[u8]) -> Result<Self, Errno> {
+        if name.len() >= N {
+            return Err(Errno::EINVAL);
+        }
+        Ok(Self(name.to_vec()))
+    }
+
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.0
     }
@@ -71,10 +81,7 @@ impl<const N: usize> Name<N> {
 impl<const N: usize> Value for Name<N> {
     fn read(b: &[u8]) -> Result<Self, Errno> {
         let len = b.iter().position(|&c| c == 0).ok_or(Errno::EINVAL)?;
-        if len >= N {
-            return Err(Errno::EINVAL);
-        }
-        Ok(Self(b[..len].to_vec()))
+        Self::new(&b[..len])
     }
     fn write(&self, m: &mut Msg, ty: u16) {
         m.string(ty, &self.0);

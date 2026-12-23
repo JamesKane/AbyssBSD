@@ -21,6 +21,7 @@ pub mod announce;
 pub mod arp;
 pub mod bpf;
 pub mod bridge;
+mod bridge_filter;
 #[cfg(test)]
 mod bridge_tests;
 pub mod clone;
@@ -40,6 +41,7 @@ pub mod netisr;
 pub mod netlink;
 pub mod output;
 pub mod pfil;
+pub mod pflog;
 pub mod rtmsg;
 pub mod rtsock;
 #[cfg(test)]
@@ -84,6 +86,19 @@ pub fn set_uptime(f: fn() -> u64) {
 #[must_use]
 pub fn uptime() -> u64 {
     UPTIME.get().map_or(0, |f| f())
+}
+
+/// Whether little is left of the running thread's stack.
+static STACK_LOW: sync::Once<fn() -> bool> = sync::Once::new();
+
+/// Sets the test for a stack that is getting short.
+pub fn set_stack_low(f: fn() -> bool) {
+    let _ = STACK_LOW.set(f);
+}
+
+/// Whether what may go deep is to be left to the `netisr` thread.
+pub(crate) fn is_stack_low() -> bool {
+    STACK_LOW.get().is_some_and(|f| f())
 }
 
 /// The time of day in seconds, for interfaces' attach times.

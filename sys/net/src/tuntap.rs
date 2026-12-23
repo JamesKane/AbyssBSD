@@ -959,6 +959,7 @@ pub fn create(vnet: &Arc<Vnet>, kind: Kind, unit: Option<i32>, ctx: &Ctx) -> Res
         maddrs: Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,
+        hwaddr: None,
     };
     n.attach(i);
     drop(n);

@@ -6,7 +6,6 @@
 //! `pf_intr`, `pf_check_proto_cksum`).
 
 use alloc::sync::Arc;
-use core::sync::atomic::Ordering;
 
 use mbuf::{Packet, csum, flags};
 use net::Vnet;
@@ -17,7 +16,7 @@ use crate::cksum;
 use crate::in6::{self, is_zoned};
 use crate::ip::proto;
 use crate::state::{self, bandlim};
-use crate::{icmp, icmp6, ip, ip6, pcb, tune};
+use crate::{icmp, icmp6, ip, ip6, pcb};
 
 /// `IPTOS_LOWDELAY`.
 const LOW_DELAY: u8 = 0x10;
@@ -120,18 +119,25 @@ fn to_self(vnet: &Arc<Vnet>, mut m: Packet, v6: bool) {
 
 /// `pf_build_tcp`, and its way out.
 fn tcp(vnet: &Arc<Vnet>, s: &Segment) {
-    let mut t = [0u8; 20];
+    let mut t = [0u8; 24];
     t[..2].copy_from_slice(&s.ports[0].to_be_bytes());
     t[2..4].copy_from_slice(&s.ports[1].to_be_bytes());
     t[4..8].copy_from_slice(&s.seq.to_be_bytes());
     t[8..12].copy_from_slice(&s.ack.to_be_bytes());
-    t[12] = 5 << 4;
     t[13] = s.flags;
+    t[14..16].copy_from_slice(&s.window.to_be_bytes());
+    // The largest segment is its only option.
+    t[20..22].copy_from_slice(&[2, 4]);
+    t[22..24].copy_from_slice(&s.size.to_be_bytes());
+    let n: u8 = if s.size == 0 { 20 } else { 24 };
+    t[12] = (n / 4) << 4;
+    let t = &mut t[..n.into()];
     let hlen = if s.v6 { 40 } else { 20 };
     let Ok(mut m) = Packet::for_output(hlen + t.len()) else {
         return;
     };
     m.hdr.fib = s.fib;
+    m.hdr.tag = s.tag;
     let four = |a: &[u8; 16]| [a[0], a[1], a[2], a[3]];
     let (src, dst) = (four(&s.src), four(&s.dst));
     let here = {
@@ -148,8 +154,8 @@ fn tcp(vnet: &Arc<Vnet>, s: &Segment) {
         m.hdr.flags |= flags::SKIP_FIREWALL;
     }
     if s.v6 {
-        let h = ip6::Ip6::new(proto::TCP, s.src, s.dst, 20, crate::udp::hops(-1), 0);
-        if m.data.extend_from_slice(&h.bytes()).is_err() || m.data.extend_from_slice(&t).is_err() {
+        let h = ip6::Ip6::new(proto::TCP, s.src, s.dst, n.into(), crate::udp::hops(-1), 0);
+        if m.data.extend_from_slice(&h.bytes()).is_err() || m.data.extend_from_slice(t).is_err() {
             return;
         }
         let sum = ip6::cksum6(&m, proto::TCP, hlen, t.len());
@@ -169,19 +175,18 @@ fn tcp(vnet: &Arc<Vnet>, s: &Segment) {
         let _ = ip6::output(vnet, m, &o);
         return;
     }
-    let sum = !cksum::fold(cksum::pseudo4(src, dst, proto::TCP, t.len()) + cksum::sum(&t));
+    let sum = !cksum::fold(cksum::pseudo4(src, dst, proto::TCP, t.len()) + cksum::sum(t));
     t[16..18].copy_from_slice(&sum.to_be_bytes());
     let ttl = if s.ttl == 0 {
-        // Relaxed: a setting.
-        u8::try_from(tune::IP_TTL.load(Ordering::Relaxed).clamp(0, 255)).unwrap_or(64)
+        state::of(vnet).conf.hops()
     } else {
         s.ttl
     };
-    let mut h = ip::Ip::new(proto::TCP, src, dst, 40, ttl, LOW_DELAY);
+    let mut h = ip::Ip::new(proto::TCP, src, dst, 20 + u16::from(n), ttl, LOW_DELAY);
     if state::on(&state::of(vnet).tcp.conf.path_mtu_discovery) {
         h.off = ip::DF;
     }
-    if m.data.extend_from_slice(&h.bytes()).is_err() || m.data.extend_from_slice(&t).is_err() {
+    if m.data.extend_from_slice(&h.bytes()).is_err() || m.data.extend_from_slice(t).is_err() {
         return;
     }
     if here {

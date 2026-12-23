@@ -21,7 +21,7 @@ use core::sync::atomic::Ordering;
 use abi::errno::Errno;
 use abi::net::{IFT_LOOP, ifcap, iff, rtf};
 use mbuf::{MHLEN, Packet, csum, flags};
-use net::addr::{from_v4, is_loopback4, is_multicast4, prefix_match, v4_of};
+use net::addr::{from_v4, is_loopback4, is_multicast4, prefix_match, router_family, v4_of};
 use net::ifnet::{Gateway, Ifaddr, Ifnet, Net};
 use net::pfil::{At, Dir, Point, Verdict};
 use net::view::{IfView, View};
@@ -516,7 +516,8 @@ const RA_OPTION: [u8; 4] = [0x94, 0x04, 0, 0];
 struct Path {
     ifindex: u16,
     mtu: u32,
-    gw: Option<[u8; 4]>,
+    /// The router, IPv4's or an IPv6 one.
+    gw: Option<[u8; 16]>,
     src: [u8; 4],
     bcast: bool,
 }
@@ -591,12 +592,12 @@ fn path(n: &View, st: &State, ip: &mut Ip, o: &Opts) -> Result<Option<Path>, Err
     }
     let i = n.by_index(r.ifindex).ok_or(Errno::EHOSTUNREACH)?;
     let gw = match r.gateway {
-        Gateway::Addr(a) if r.flags & rtf::GATEWAY != 0 => Some(v4_of(&a)),
+        Gateway::Addr(a) if r.flags & rtf::GATEWAY != 0 => Some(a),
         _ => None,
     };
     let src = v4_of(&r.ifa);
     let ia = i.addrs4().find(|a| v4_of(&a.addr) == src);
-    let target = gw.unwrap_or(dst);
+    let target = gw.map_or(dst, |g| v4_of(&g));
     let bcast = (r.flags & (rtf::HOST | RTF_BROADCAST) == rtf::HOST | RTF_BROADCAST)
         || (i.flags & iff::BROADCAST != 0
             && (is_any_broadcast(&dst) || ia.is_some_and(|a| is_ifa_broadcast(&target, a))));
@@ -1064,7 +1065,7 @@ fn output_full(
         m.hdr.vlan_tag = u16::from(pcp & 7) << 13;
         m.hdr.flags |= flags::VLANTAG;
     }
-    let nexthop = from_v4(p.gw.unwrap_or(ip.dst));
+    let nexthop = p.gw.unwrap_or(from_v4(ip.dst));
     let tso = m.hdr.csum_flags & csum::IP_TSO != 0;
     let found = transmit(vnet, st, i, m, (&ip, opts), (&nexthop, p.gw.is_some()), mtu)?;
     // What the next datagram to this address can go by: a plain
@@ -1154,6 +1155,28 @@ pub(crate) fn carry(
     m.data.copy_out(HDR_LEN, opts);
     let to = (&router.unwrap_or(from_v4(ip.dst)), router.is_some());
     transmit(vnet, state::of(vnet), i, m, (&ip, opts), to, i.mtu as usize).map(|_| ())
+}
+
+/// `bridge_fragment`: `m` in pieces that fit interface `ifindex`, for
+/// [`net::pfil::Answering::cut`].
+pub(crate) fn cut(vnet: &Arc<Vnet>, mut m: Packet, ifindex: u16) -> Vec<Packet> {
+    let st = state::of(vnet);
+    let section = net::view::enter();
+    let Some(i) = vnet.net.view(&section).by_index(ifindex) else {
+        return Vec::new();
+    };
+    let Ok(ip) = m.header::<Ip>(0) else {
+        return Vec::new();
+    };
+    let mut opts = [0u8; 40];
+    let opts = &mut opts[..usize::from(ip.hl).saturating_sub(HDR_LEN).min(40)];
+    m.data.copy_out(HDR_LEN, opts);
+    m.hdr.csum_flags |= csum::IP;
+    let all = fragment(st, m, &ip, opts, i.mtu as usize, hwassist(i));
+    if all.is_ok() {
+        st.ipstat.inc(ips::FRAGMENTED);
+    }
+    all.unwrap_or_default()
 }
 
 /// A packet on its way out that a filter turned to an address of this
@@ -1376,7 +1399,12 @@ fn forward(vnet: &Arc<Vnet>, st: &State, m: Packet, mut ip: Ip) {
                         && prefix_match(Family::Inet, &ia.addr, &from_v4(ip.src), ia.plen)
                     {
                         redirect = match r.gateway {
-                            Gateway::Addr(g) if r.flags & rtf::GATEWAY != 0 => Some(v4_of(&g)),
+                            Gateway::Addr(g)
+                                if r.flags & rtf::GATEWAY != 0
+                                    && router_family(Family::Inet, &g) == Family::Inet =>
+                            {
+                                Some(v4_of(&g))
+                            }
                             _ if r.flags & rtf::GATEWAY == 0 => Some(ip.dst),
                             _ => None,
                         };

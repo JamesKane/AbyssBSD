@@ -18,11 +18,20 @@ mod across;
 #[cfg(test)]
 mod across_tests;
 mod control;
+mod cookies;
+mod edit;
 mod eval;
 mod filter;
 #[cfg(test)]
 mod filter_tests;
+mod fragments;
+mod frames;
+#[cfg(test)]
+mod frames_tests;
 mod ifaces;
+mod log;
+#[cfg(test)]
+mod log_tests;
 mod nat;
 #[cfg(test)]
 mod nat_tests;
@@ -31,9 +40,21 @@ mod packet;
 mod places;
 mod pools;
 mod prefixes;
+#[cfg(test)]
+mod proxy_tests;
 mod rewrite;
+mod route;
+#[cfg(test)]
+mod route_tests;
 mod rule;
 mod rulesets;
+mod scrub;
+#[cfg(test)]
+mod scrub_tests;
+#[cfg(test)]
+mod source_tests;
+mod sources;
+mod stamps;
 #[cfg(test)]
 mod state_tests;
 mod states;
@@ -52,7 +73,7 @@ pub use control::{MAX_COUNT, User, WRITE};
 
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use abi::errno::Errno;
 use mbuf::Packet;
@@ -185,10 +206,19 @@ const LIMIT_COUNTERS: [&str; 10] = [
 ];
 
 /// Which of [`LIMIT_COUNTERS`] (`LCNT_*`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Limited {
     /// A rule's `max`.
     States = 0,
+    SrcStates = 1,
+    SrcNodes = 2,
+    SrcConnections = 3,
+    SrcRate = 4,
+    Overloads = 5,
+    Flushes = 6,
+    Floods = 7,
+    CookiesSent = 8,
+    CookiesValid = 9,
 }
 
 /// What the state table and the source node table did (`FCNT_NAMES`,
@@ -247,21 +277,19 @@ enum Syncookies {
 #[derive(Clone, Debug)]
 struct Settings {
     running: bool,
+    /// Whether frames pass through it: while it runs, if there are Ethernet
+    /// rules.
+    frames: bool,
     /// The uptime at which it last started, stopped or was cleared.
     since: u64,
     debug: u32,
     /// In the network's order, as `pfctl` gives it.
     hostid: u32,
-    /// `PF_REASS_*`.
-    reassemble: u32,
     keep_counters: bool,
     /// `set loginterface`'s interface.
     interface: Vec<u8>,
     timeouts: [u32; TIMEOUTS],
     limits: [u32; LIMITS],
-    syncookies: Syncookies,
-    cookies_high: u32,
-    cookies_low: u32,
     /// Over the main rules (`pf_chksum`).
     checksum: [u8; 16],
 }
@@ -289,6 +317,12 @@ pub struct Pf {
     /// The filter rules in force and what their tables hold: replaced under
     /// `rulesets`.
     world: Published<eval::World>,
+    /// `set reassemble` (`PF_REASS_*`).
+    reassemble: AtomicU32,
+    fragments: fragments::Fragments,
+    /// How SYNs are answered in a flood of them, and when.
+    cookies: cookies::Cookies,
+    cookies_when: SpinLock<(Syncookies, [u32; 2])>,
     /// Made when it is first started: they take some megabytes.
     states: Once<states::States>,
     host: Host,
@@ -302,7 +336,9 @@ pub struct Pf {
     skipping: AtomicBool,
     reasons: Counters<17>,
     limit_counters: Counters<10>,
-    node_counters: Counters<3>,
+    sources: Arc<sources::Sources>,
+    /// Who was over a limit (`V_pf_overloadqueue`).
+    overloads: SpinLock<Vec<sources::Overload>>,
 }
 
 impl core::fmt::Debug for Pf {
@@ -323,26 +359,27 @@ impl Pf {
             turns: turn::Turns::default(),
             settings: SpinLock::new(Settings {
                 running: false,
+                frames: false,
                 since: 0,
                 // `PF_DEBUG_URGENT`.
                 debug: 1,
                 // What names this host to others.
                 hostid: (host.random)(),
-                reassemble: 0,
                 keep_counters: false,
                 interface: Vec::new(),
                 timeouts: DEFAULT_TIMEOUTS,
                 limits: DEFAULT_LIMITS,
-                syncookies: Syncookies::Adaptive,
-                // `PF_SYNCOOKIES_HIWATPCT` and `_LOWATPCT` of a limit that
-                // `pfattach_vnet` sets only after it: FreeBSD's are 0 too,
-                // until `set syncookies adaptive` names some.
-                cookies_high: 0,
-                cookies_low: 0,
                 checksum: [0; 16],
             }),
             rulesets: SpinLock::new(rulesets::Rulesets::new()),
             world: Published::new(eval::World::default()),
+            reassemble: AtomicU32::new(0),
+            fragments: fragments::Fragments::default(),
+            cookies: cookies::Cookies::default(),
+            // `PF_SYNCOOKIES_HIWATPCT` and `_LOWATPCT` of a limit that
+            // `pfattach_vnet` sets only after it: FreeBSD's are 0 too, until
+            // `set syncookies adaptive` names some.
+            cookies_when: SpinLock::new((Syncookies::Adaptive, [0; 2])),
             states: Once::new(),
             host,
             fingerprints: SpinLock::new(osfp::Fingerprints::new()),
@@ -350,7 +387,8 @@ impl Pf {
             skipping: AtomicBool::new(false),
             reasons: Counters::new(REASONS),
             limit_counters: Counters::new(LIMIT_COUNTERS),
-            node_counters: Counters::new(TABLE_COUNTERS),
+            sources: Arc::default(),
+            overloads: SpinLock::new(Vec::new()),
         }
     }
 
@@ -376,7 +414,32 @@ impl Pf {
         }
         s.running = true;
         s.since = net::uptime();
+        drop(s);
+        self.settle_frames(vnet);
         Ok(())
+    }
+
+    /// `hook_pf_eth` and `dehook_pf_eth`: whether frames pass through it is as
+    /// the rules in force and whether it runs have it.
+    fn settle_frames(self: &Arc<Self>, vnet: &Vnet) {
+        // Whoever comes last sees what is in force last.
+        let mut s = self.settings.lock();
+        let main = {
+            let section = net::view::enter();
+            let sets = self.world.get(&section).frames();
+            sets.first().is_some_and(|main| !main.is_empty())
+        };
+        let want = s.running && main;
+        if want == s.frames {
+            return;
+        }
+        s.frames = want;
+        let me = Arc::clone(self) as Arc<dyn Filter>;
+        if want {
+            vnet.pfil.add(Point::Link, me);
+        } else {
+            vnet.pfil.remove(Point::Link, &me);
+        }
     }
 
     /// `pf_stop`: its rules and states stay.
@@ -395,6 +458,8 @@ impl Pf {
         }
         s.running = false;
         s.since = net::uptime();
+        drop(s);
+        self.settle_frames(vnet);
         Ok(())
     }
 }
@@ -407,9 +472,25 @@ impl Pf {
     }
 }
 
+impl Pf {
+    /// What says whether SYNs are answered with cookies.
+    fn when(&self) -> cookies::When {
+        let (mode, [high, low]) = *self.cookies_when.lock();
+        cookies::When {
+            mode,
+            high,
+            low,
+            half: self.states.get().map_or(0, states::States::half_open),
+        }
+    }
+}
+
 impl Filter for Pf {
     fn check(&self, vnet: &Arc<Vnet>, at: At, m: Packet) -> Verdict {
-        self.test(vnet, at, m)
+        match at.point {
+            Point::Link => self.test_frame(vnet, at, m),
+            _ => self.test(vnet, at, m),
+        }
     }
 }
 
@@ -476,6 +557,7 @@ impl Stacks {
             all.push((v.clone(), Arc::clone(pf)));
         }
         for (v, pf) in all {
+            pf.overload();
             let answers = core::mem::take(&mut *pf.answers.lock());
             if let Some(v) = v.upgrade() {
                 for a in answers {
@@ -494,9 +576,17 @@ impl Stacks {
         }
         let now = net::uptime();
         for pf in all {
+            let timeouts = pf.settings.lock().timeouts;
             if let Some(states) = pf.states.get() {
-                let timeouts = pf.settings.lock().timeouts;
                 states.purge(now, timeouts);
+            }
+            let wait = timeouts[Timeout::SrcNode as usize];
+            pf.sources.purge(now, wait);
+            if let Some(t) = now.checked_sub(timeouts[Timeout::Frag as usize].into()) {
+                pf.fragments.purge(t);
+            }
+            if pf.cookies.turn(&pf.when(), pf.host.random, now) && pf.settings.lock().debug >= 2 {
+                net::log(7, "pf: syncookies disabled");
             }
             // If another is changing them, the next time will do.
             if pf.rulesets.lock().lingers()

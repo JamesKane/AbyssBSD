@@ -36,10 +36,12 @@ use mbuf::{NoBufs, Packet, flags};
 use sync::PreemptLock;
 
 use crate::bpf::{Tap, Way};
+use crate::bridge_filter;
 use crate::clone::Ctx;
 use crate::ether::{self, Header};
 use crate::ifnet::{Ifnet, Net, Stats};
 use crate::link::{self, Link, LinkRef};
+use crate::pfil::Dir;
 use crate::view::View;
 use crate::{Family, Vnet};
 
@@ -94,7 +96,7 @@ impl Conf {
         }
     }
 
-    fn get(a: &AtomicI32) -> bool {
+    pub(crate) fn get(a: &AtomicI32) -> bool {
         // Relaxed: a setting.
         a.load(Ordering::Relaxed) != 0
     }
@@ -233,6 +235,10 @@ struct Pass<'a> {
     now: u64,
     outs: Vec<Out>,
     flap: Option<Flap>,
+    /// Whether packet filters see what is forwarded, which then waits in
+    /// `held` for the lock to go: a filter may send packets of its own.
+    filters: bool,
+    held: Option<Packet>,
 }
 
 /// A note to log once the lock is let go (`log_mac_flap`).
@@ -544,6 +550,25 @@ impl Bridge {
         }
     }
 
+    /// The members a frame `m` from `src` that goes everywhere goes to.
+    fn targets<'s>(
+        st: &'s State,
+        view: &'s View,
+        src: Option<u16>,
+        m: &Packet,
+    ) -> impl Iterator<Item = &'s Member> {
+        let sflags = src
+            .and_then(|s| st.members.iter().find(|b| b.index == s))
+            .map(|b| b.flags);
+        let mcast = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
+        st.members
+            .iter()
+            .filter(move |b| Some(b.index) != src)
+            .filter(move |b| sflags.is_none_or(|f| f & b.flags & ifbif::PRIVATE == 0))
+            .filter(move |b| b.flags & ifbif::DISCOVER != 0 || mcast)
+            .filter(|b| Self::running(view, b.index))
+    }
+
     /// `bridge_broadcast`: copies out of every member but `src`, as its
     /// flags allow.
     fn broadcast(
@@ -554,18 +579,7 @@ impl Bridge {
         dst: &[u8; 6],
         outs: &mut Vec<Out>,
     ) {
-        let sflags = src
-            .and_then(|s| st.members.iter().find(|b| b.index == s))
-            .map(|b| b.flags);
-        let mcast = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
-        let targets: Vec<&Member> = st
-            .members
-            .iter()
-            .filter(|b| Some(b.index) != src)
-            .filter(|b| sflags.is_none_or(|f| f & b.flags & ifbif::PRIVATE == 0))
-            .filter(|b| b.flags & ifbif::DISCOVER != 0 || mcast)
-            .filter(|b| Self::running(view, b.index))
-            .collect();
+        let targets: Vec<&Member> = Self::targets(st, view, src, &m).collect();
         let mut m = Some(m);
         let last = targets.len().saturating_sub(1);
         for (k, b) in targets.iter().enumerate() {
@@ -585,55 +599,129 @@ impl Bridge {
     /// `bridge_forward`: frame `m` from member `src`, learned from, out
     /// of where its destination is or everywhere, as `p` collects.
     fn forward(&self, st: &mut State, p: &mut Pass<'_>, src: u16, m: Packet, eh: &Header) {
-        let (view, now) = (p.view, p.now);
-        let (outs, flap) = (&mut p.outs, &mut p.flap);
-        self.stats.ipackets.add(1);
-        self.stats.ibytes.add(m.len() as u64);
-        let vlan = vlan_of(&m);
-        let Some(sb) = st.members.iter().find(|b| b.index == src) else {
+        if p.filters {
+            p.held = Some(m);
+            return;
+        }
+        let Some(dst) = self.learn(st, p, src, &m, eh) else {
             return;
         };
+        match dst {
+            None => Self::broadcast(st, p.view, Some(src), m, &eh.dst, &mut p.outs),
+            Some(d) => {
+                if let Some(b) = Self::reaches(st, p.view, src, d)
+                    && let Some(o) = Self::prepare(st, b, p.view, m, &eh.dst)
+                {
+                    p.outs.push(o);
+                }
+            }
+        }
+    }
+
+    /// The same with the filters asked, which are without the lock.
+    fn forward_filtered(
+        &self,
+        vnet: &Arc<Vnet>,
+        p: &mut Pass<'_>,
+        (src, bindex): (u16, u16),
+        m: Packet,
+        eh: &Header,
+    ) {
+        let Some(dst) = self.learn(&mut self.st.lock(), p, src, &m, eh) else {
+            return;
+        };
+        let view = p.view;
+        let (bridge, from) = (view.by_index(bindex), view.by_index(src));
+        for m in bridge_filter::pass(vnet, m, bridge, from, Dir::In) {
+            if let Some(d) = dst {
+                if Self::reaches(&self.st.lock(), view, src, d).is_some() {
+                    let to = view.by_index(d);
+                    let left = bridge_filter::pass(vnet, m, bridge, to, Dir::Out);
+                    self.leave(p, d, left, &eh.dst);
+                }
+                continue;
+            }
+            // Of the bridge once, then of each member.
+            for m in bridge_filter::pass(vnet, m, bridge, None, Dir::Out) {
+                let targets: Vec<u16> = {
+                    let st = self.st.lock();
+                    let all = Self::targets(&st, view, Some(src), &m);
+                    all.map(|b| b.index).collect()
+                };
+                for d in targets {
+                    let Ok(c) = m.copy() else {
+                        self.stats.oerrors.add(1);
+                        continue;
+                    };
+                    let to = view.by_index(d);
+                    let left = bridge_filter::pass(vnet, c, None, to, Dir::Out);
+                    self.leave(p, d, left, &eh.dst);
+                }
+            }
+        }
+    }
+
+    /// Frames `all` are to go out of member `d`, if it is one still.
+    fn leave(&self, p: &mut Pass<'_>, d: u16, all: Vec<Packet>, dst: &[u8; 6]) {
+        let st = self.st.lock();
+        if let Some(b) = st.members.iter().find(|b| b.index == d) {
+            let all = all.into_iter();
+            p.outs
+                .extend(all.filter_map(|m| Self::prepare(&st, b, p.view, m, dst)));
+        }
+    }
+
+    /// Member `d`, if a frame from member `src` may leave by it.
+    fn reaches<'s>(st: &'s State, view: &View, src: u16, d: u16) -> Option<&'s Member> {
+        if !Self::running(view, d) {
+            return None;
+        }
+        let flags = st.members.iter().find(|b| b.index == src)?.flags;
+        let b = st.members.iter().find(|b| b.index == d)?;
+        (flags & b.flags & ifbif::PRIVATE == 0).then_some(b)
+    }
+
+    /// What frame `m` from member `src` teaches, and where it is to go: out of
+    /// a member, or everywhere, the inner `None`; or nowhere.
+    fn learn(
+        &self,
+        st: &mut State,
+        p: &mut Pass<'_>,
+        src: u16,
+        m: &Packet,
+        eh: &Header,
+    ) -> Option<Option<u16>> {
+        let (now, flap) = (p.now, &mut p.flap);
+        self.stats.ipackets.add(1);
+        self.stats.ibytes.add(m.len() as u64);
+        let vlan = vlan_of(m);
+        let sb = st.members.iter().find(|b| b.index == src)?;
         let (sflags, addrmax) = (sb.flags, sb.addrmax);
         if sflags & ifbif::LEARNING != 0
             && Self::rt_update(st, &eh.src, vlan, src, None, now, flap).is_err()
             && addrmax != 0
         {
-            return;
+            return None;
         }
         let multi = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
         let dst = if multi {
             // 802.1D §7.12.6's reserved addresses are not forwarded.
             if eh.dst[..5] == BSTP_ADDR[..5] && eh.dst[5] <= 0x0f {
-                return;
+                return None;
             }
             self.stats.imcasts.add(1);
             None
         } else {
             let d = Self::rt_find(st, &eh.dst, vlan).map(|(_, n)| n.member);
             if d == Some(src) {
-                return;
+                return None;
             }
             d
         };
         if dst.is_some() || !multi {
-            self.tap.mtap(&m, Way::In);
+            self.tap.mtap(m, Way::In);
         }
-        let Some(d) = dst else {
-            Self::broadcast(st, view, Some(src), m, &eh.dst, outs);
-            return;
-        };
-        if !Self::running(view, d) {
-            return;
-        }
-        let Some(db) = st.members.iter().find(|b| b.index == d) else {
-            return;
-        };
-        if sflags & db.flags & ifbif::PRIVATE != 0 {
-            return;
-        }
-        if let Some(o) = Self::prepare(st, db, view, m, &eh.dst) {
-            outs.push(o);
-        }
+        Some(dst)
     }
 
     /// `bridge_input`: frame `m` (header `eh`) arrived on member
@@ -665,11 +753,33 @@ impl Bridge {
             now: crate::uptime(),
             outs: Vec::new(),
             flap: None,
+            filters: bridge_filter::is_on(vnet),
+            held: None,
         };
         let ret = self.claim(&mut p, src, bindex, bif.lladdr, conf, m, eh);
+        if let Some(m) = p.held.take() {
+            self.forward_filtered(vnet, &mut p, (src, bindex), m, eh);
+        }
         self.send(vnet, p.outs);
         self.log_flap(vnet, p.flap);
-        let (m, up) = ret?;
+        let (mut m, up) = ret?;
+        let to = m.hdr.rcvif;
+        if to != src {
+            // Passing over or to the bridge, locally.
+            if bridge_filter::is_on_here(vnet) {
+                let member = view.by_index(src);
+                m = bridge_filter::pass(vnet, m, None, member, Dir::In).pop()?;
+            }
+            if to != bindex
+                && let Some(t) = view.by_index(to).and_then(|i| i.bpf.as_ref())
+            {
+                t.mtap(&m, Way::In);
+            }
+            // Tagged frames are `vlan(4)`'s, and there is none.
+            if vlan_of(&m) != VID_NULL {
+                return None;
+            }
+        }
         if let Some(c) = up {
             ether::input(vnet, c);
         }
@@ -763,19 +873,9 @@ impl Bridge {
             Some(Some(to)) => {
                 m.hdr.rcvif = to;
                 if to != src {
-                    // Passing over or to the bridge, locally.
                     self.tap.mtap(&m, Way::In);
                     self.stats.ipackets.add(1);
                     self.stats.ibytes.add(m.len() as u64);
-                    if to != bindex
-                        && let Some(t) = view.by_index(to).and_then(|i| i.bpf.as_ref())
-                    {
-                        t.mtap(&m, Way::In);
-                    }
-                    // Tagged frames are `vlan(4)`'s, and there is none.
-                    if vlan_of(&m) != VID_NULL {
-                        return None;
-                    }
                 }
                 Some((m, None))
             }
@@ -1958,6 +2058,7 @@ pub(crate) fn create(vnet: &Arc<Vnet>, unit: i32, ctx: &Ctx) -> String {
         maddrs: Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,
+        hwaddr: None,
     };
     n.attach(i);
     name

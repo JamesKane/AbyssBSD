@@ -16,6 +16,7 @@ use crate::Vnet;
 use crate::bpf::Way;
 use crate::link::Link;
 use crate::netisr::{self, Proto};
+use crate::pfil::{At, Dir, Point, Verdict};
 
 /// `ETHER_ADDR_LEN`, `ETHER_HDR_LEN`, `ETHER_VLAN_ENCAP_LEN`.
 pub const ADDR_LEN: usize = 6;
@@ -164,6 +165,18 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
     if !is_multicast(&eh.dst) && i.lladdr.is_some_and(|l| l != eh.dst) {
         m.hdr.flags |= flags::PROMISC;
     }
+    let link = Point::Link;
+    if vnet.pfil.hooked(link) && m.hdr.flags & flags::PROMISC == 0 {
+        let at = At {
+            point: link,
+            dir: Dir::In,
+            ifindex: i.index,
+        };
+        let Verdict::Pass(back) = vnet.pfil.run(vnet, at, m) else {
+            return;
+        };
+        m = back;
+    }
     demux(vnet, i.flags, &i.stats, eh.ty, m);
 }
 
@@ -204,18 +217,30 @@ fn demux(vnet: &Arc<Vnet>, ifflags: u32, stats: &crate::ifnet::Stats, ety: u16, 
 ///
 /// # Errors
 ///
-/// `ENETDOWN` if it is not up and running, `ENOBUFS` if the device
-/// cannot take it.
+/// `ENETDOWN` if it is not up and running, `EACCES` if a filter drops it,
+/// `ENOBUFS` if the device cannot take it.
 pub fn output_frame(
     vnet: &Arc<Vnet>,
     index: u16,
     link: &Arc<dyn Link>,
     ifflags: u32,
     family: Option<crate::Family>,
-    m: Packet,
+    mut m: Packet,
 ) -> Result<(), Errno> {
     if ifflags & (iff::UP | iff::RUNNING) != iff::UP | iff::RUNNING {
         return Err(Errno::ENETDOWN);
+    }
+    if family.is_none() && vnet.pfil.hooked(Point::Link) {
+        let at = At {
+            point: Point::Link,
+            dir: Dir::Out,
+            ifindex: index,
+        };
+        match vnet.pfil.run(vnet, at, m) {
+            Verdict::Pass(back) => m = back,
+            Verdict::Dropped => return Err(Errno::EACCES),
+            Verdict::Consumed => return Ok(()),
+        }
     }
     link.transmit(vnet, index, family, m).map_err(Errno::from)
 }

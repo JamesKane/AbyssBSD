@@ -321,8 +321,15 @@ impl Drop for NetGuard<'_> {
                 }
             }
             if let Some(h) = crate::in6_hooks() {
+                // Sent from within a filter that is within another send, it
+                // could end the stack: through the filters again it goes.
+                let low = !later6.is_empty() && crate::is_stack_low();
                 for l in later6.into_iter() {
-                    (h.send)(&v, l);
+                    if low {
+                        v.netisr.leave(l);
+                    } else {
+                        (h.send)(&v, l);
+                    }
                 }
             }
         }

@@ -164,3 +164,10 @@ libexec/rc/svcj_test:audit_user                         # setaudit: no security 
 sys/net/wg/if_wg_nojail:wg_bad_decrypt                  # wg(4), a P7 non-goal
 sys/posixshm/posixshm_test:largepage_truncate           # no superpage objects (compat-deviations: POSIX shared memory)
 sys/vfs/lookup_cap_dotdot:lookup_cap_dotdot__union      # unionfs: not implemented
+# The packet filter's run (2026-12-23)
+sys/netpfil/pf/prio:set_prio                            # needs vlan(4), RELEASE2-BACKLOG N2
+sys/netpfil/pf/src_track:mixed_af                       # expects FreeBSD's sticky-address with af-to, which its own comment calls broken (compat-deviations: pf)
+sbin/pfctl/pfctl_test:pf1057                          # names a vlan(4) interface, RELEASE2-BACKLOG N2
+sbin/pfctl/pfctl_test:pf1058                          # names a vlan(4) interface, RELEASE2-BACKLOG N2
+sbin/pfctl/pfctl_test:pf1061                          # names a vlan(4) interface, RELEASE2-BACKLOG N2
+sbin/pfctl/pfctl_test:pf1062                          # names a vlan(4) interface, RELEASE2-BACKLOG N2

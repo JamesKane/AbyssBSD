@@ -375,6 +375,8 @@ pub struct Conf {
     pub quotelen: AtomicI32,
     /// `net.inet.icmp.reply_from_interface`.
     pub rfi: AtomicI32,
+    /// `net.inet.ip.ttl`.
+    pub ttl: AtomicI32,
     pub udp_blackhole: AtomicI32,
     pub udp_blackhole_local: AtomicI32,
     pub udp_cksum: AtomicI32,
@@ -392,6 +394,12 @@ pub struct Conf {
 }
 
 impl Conf {
+    /// How many hops a packet goes (`V_ip_defttl`, put in a byte).
+    pub(crate) fn hops(&self) -> u8 {
+        // Relaxed: a setting.
+        self.ttl.load(Ordering::Relaxed).to_le_bytes()[0]
+    }
+
     const fn new() -> Self {
         Self {
             forwarding: AtomicI32::new(0),
@@ -413,6 +421,7 @@ impl Conf {
             redirtimeout: AtomicI32::new(600),
             quotelen: AtomicI32::new(548),
             rfi: AtomicI32::new(0),
+            ttl: AtomicI32::new(64),
             udp_blackhole: AtomicI32::new(0),
             udp_blackhole_local: AtomicI32::new(0),
             udp_cksum: AtomicI32::new(1),

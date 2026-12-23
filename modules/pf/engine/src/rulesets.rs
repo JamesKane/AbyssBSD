@@ -17,9 +17,10 @@ use crypto::md5::Md5;
 use net::view::View;
 
 use crate::eval::{Into, Program, World};
+use crate::frames;
 use crate::places;
 use crate::pools::Member;
-use crate::rule::{Address, Call, INET, INET6, Rule, Settings, USES, Use, action, kind};
+use crate::rule::{Address, Call, INET, INET6, Rule, Settings, Tally, USES, Use, action, kind};
 use crate::tables::{Id, Merge, Table, Tables};
 use crate::tags::Tags;
 
@@ -163,9 +164,18 @@ impl Node for Rules {
 }
 
 /// An anchor's Ethernet rules (`struct pf_keth_ruleset`).
-impl Node for Set {
+#[derive(Debug, Default)]
+struct Ethernet {
+    set: Set,
+    active: Vec<Arc<frames::Rule>>,
+    coming: Vec<Arc<frames::Rule>>,
+    /// Rules that call it.
+    calls: usize,
+}
+
+impl Node for Ethernet {
     fn is_empty(&self) -> bool {
-        self.idle()
+        self.calls == 0 && self.set.idle() && self.active.is_empty() && self.coming.is_empty()
     }
 }
 
@@ -256,13 +266,36 @@ impl<T: Node> Tree<T> {
             .map_while(move |p| p.starts_with(&below).then(|| &p[below.len()..]))
             .filter(|n| !n.is_empty() && !n.contains(&b'/'))
     }
+
+    /// Where calls of its anchors lead: to their numbers, in the order it has
+    /// them. The main one, whose path is empty and so the least, is the first.
+    fn leads(&self) -> impl Fn(Option<&Call>) -> Into {
+        let place: BTreeMap<&[u8], usize> = self
+            .0
+            .keys()
+            .enumerate()
+            .map(|(i, p)| (p.as_slice(), i))
+            .collect();
+        move |call| match call {
+            None => Into::Nowhere,
+            Some(c) if c.each => Into::Each(
+                self.children(&c.path)
+                    .filter_map(|name| {
+                        let path = [c.path.as_slice(), b"/", name].concat();
+                        place.get(path.as_slice()).copied()
+                    })
+                    .collect(),
+            ),
+            Some(c) => Into::One(place.get(c.path.as_slice()).copied().unwrap_or(usize::MAX)),
+        }
+    }
 }
 
 /// A network stack's rule sets.
 #[derive(Debug)]
 pub(crate) struct Rulesets {
     rules: Tree<Rules>,
-    ethernet: Tree<Set>,
+    ethernet: Tree<Ethernet>,
     pub(crate) tables: Tables,
     tags: Tags,
     /// Rules out of force whose states still count for the tables they name.
@@ -460,7 +493,9 @@ impl Rulesets {
         let set = &rule.set;
         // One that translates has to say to what; and `sticky-address` is
         // of states.
-        let sticky = [&set.nat, &set.rdr].iter().any(|p| p.is_sticky());
+        let sticky = [&set.nat, &set.rdr, &set.route_pool]
+            .iter()
+            .any(|p| p.is_sticky());
         if rule.is_translation() && rule.call.is_none() && rule.pools[Use::Rdr as usize].is_empty()
             || set.action == action::PASS && sticky && set.keep_state == 0
         {
@@ -474,6 +509,19 @@ impl Rulesets {
             }
             match self.attach(which.anchor, a.table.bytes(), limits.rules, crate::now()) {
                 Ok(t) => rule.tables[i] = Some(t),
+                Err(e) => {
+                    self.released(alloc::vec![Arc::new(rule)]);
+                    return Err(e);
+                }
+            }
+        }
+        if !rule.set.overload.is_empty() {
+            let name = rule.set.overload.bytes();
+            match self.attach(which.anchor, name, limits.rules, crate::now()) {
+                Ok(t) => {
+                    self.activate(&t);
+                    rule.overload = Some(t);
+                }
                 Err(e) => {
                     self.released(alloc::vec![Arc::new(rule)]);
                     return Err(e);
@@ -601,6 +649,11 @@ impl Rulesets {
                 *all.entry(n.to_vec()).or_default() += 1;
             }
         };
+        let ethernet = self.ethernet.0.values();
+        for r in ethernet.flat_map(|a| a.active.iter().chain(&a.coming)) {
+            one(r.set.interface.bytes());
+            one(r.set.bridge_to.bytes());
+        }
         let sets = self.rules.0.values().flat_map(|a| &a.sets);
         for r in sets.flat_map(|p| p.active.iter().chain(&p.coming)) {
             one(r.set.interface.bytes());
@@ -622,39 +675,27 @@ impl Rulesets {
 
     /// The rules in force, laid out for packets.
     fn laid_out(&self) -> Program {
-        // Every anchor has a place, the main one, whose path is empty and so
-        // the least, the first.
-        let place: BTreeMap<&[u8], usize> = self
-            .rules
-            .0
-            .keys()
-            .enumerate()
-            .map(|(i, p)| (p.as_slice(), i))
-            .collect();
-        let into = |r: &Arc<Rule>| match &r.call {
-            None => Into::Nowhere,
-            Some(c) if c.each => Into::Each(
-                self.rules
-                    .children(&c.path)
-                    .filter_map(|name| {
-                        let path = [c.path.as_slice(), b"/", name].concat();
-                        place.get(path.as_slice()).copied()
-                    })
-                    .collect(),
-            ),
-            Some(c) => Into::One(place.get(c.path.as_slice()).copied().unwrap_or(usize::MAX)),
-        };
+        let into = self.rules.leads();
         let sets = core::array::from_fn(|k| {
-            // Of the `scrub` rules there is no use yet.
-            let of = |r: &Rules| match &r.sets[k].active {
-                rules if k != Kind::Scrub as usize => {
-                    rules.iter().map(|r| (Arc::clone(r), into(r))).collect()
-                }
-                _ => Vec::new(),
+            let of = |r: &Rules| {
+                let rules = r.sets[k].active.iter();
+                rules
+                    .map(|r| (Arc::clone(r), into(r.call.as_ref())))
+                    .collect()
             };
             self.rules.0.values().map(of).collect()
         });
-        Program::new(sets, &self.lingering, Arc::clone(&self.fallback))
+        let last = |p: &Vec<u8>| p.rsplit(|b| *b == b'/').next().unwrap_or(&[]).into();
+        let names = self.rules.0.keys().map(last).collect();
+        let into = self.ethernet.leads();
+        let of = |e: &Ethernet| {
+            let rules = e.active.iter();
+            rules
+                .map(|r| (Arc::clone(r), into(r.call.as_ref())))
+                .collect()
+        };
+        let ethernet = self.ethernet.0.values().map(of).collect();
+        Program::new(sets, ethernet, &self.lingering, Arc::clone(&self.fallback)).named(names)
     }
 
     /// `DIOCXBEGIN`: opens each part and fills in its ticket. As there, one
@@ -679,11 +720,14 @@ impl Rulesets {
                     let rules = self.rules.make(&e.anchor, limits.rules);
                     rules.ok_or(Errno::ENOMEM)?.tables.begin()
                 }
-                Part::Ethernet => self
-                    .ethernet
-                    .make(&e.anchor, limits.ethernet)
-                    .ok_or(Errno::EINVAL)?
-                    .begin(),
+                Part::Ethernet => {
+                    let made = self.ethernet.make(&e.anchor, limits.ethernet);
+                    let made = made.ok_or(Errno::EINVAL)?;
+                    let ticket = made.set.begin();
+                    let old = core::mem::take(&mut made.coming);
+                    self.frames_released(old);
+                    ticket
+                }
             };
         }
         Ok(())
@@ -694,7 +738,7 @@ impl Rulesets {
         let set = match e.part {
             Part::Rules(k) => &mut self.rules.find(&e.anchor)?.sets[k as usize].set,
             Part::Tables => &mut self.rules.find(&e.anchor)?.tables,
-            Part::Ethernet => self.ethernet.find(&e.anchor)?,
+            Part::Ethernet => &mut self.ethernet.find(&e.anchor)?.set,
         };
         set.is_open(e.ticket).then_some(set)
     }
@@ -724,6 +768,12 @@ impl Rulesets {
                 }
                 if e.part == Part::Tables {
                     self.tables_dropped(&e.anchor);
+                }
+                if e.part == Part::Ethernet
+                    && let Some(f) = self.ethernet.find(&e.anchor)
+                {
+                    let old = core::mem::take(&mut f.coming);
+                    self.frames_released(old);
                 }
                 self.prune(e);
             } else if e.part == Part::Ethernet && self.ethernet.find(&e.anchor).is_none() {
@@ -789,6 +839,13 @@ impl Rulesets {
                 }
                 self.released(old);
             }
+            if e.part == Part::Ethernet
+                && let Some(f) = self.ethernet.find(&e.anchor)
+            {
+                let coming = core::mem::take(&mut f.coming);
+                let old = core::mem::replace(&mut f.active, coming);
+                self.frames_released(old);
+            }
             if e.part == Part::Tables {
                 self.tables_committed(&e.anchor, merges, now);
             }
@@ -840,13 +897,125 @@ impl Rulesets {
             .ok_or(Errno::EBUSY)
     }
 
-    /// The ticket of an anchor's active Ethernet rules.
+    /// Ethernet rules that are gone, as [`Rulesets::released`].
+    fn frames_released(&mut self, rules: Vec<Arc<frames::Rule>>) {
+        for r in rules {
+            if let Some(c) = &r.call {
+                if let Some(a) = self.ethernet.find(&c.path) {
+                    a.calls = a.calls.saturating_sub(1);
+                }
+                self.ethernet.prune(&c.path);
+            }
+            r.tables.iter().flatten().for_each(|t| self.detach(t));
+        }
+    }
+
+    /// Whether `ticket` is that of the set in the making of the anchor at
+    /// `path`, or of one around it: `pfctl` uses that of the outermost for
+    /// all it loads. (FreeBSD's never count, so that all of them are 1.)
+    fn frames_open(&mut self, path: &[u8], ticket: u64) -> bool {
+        let path = normal(path);
+        let ends = (0..path.len()).filter(|&i| i == 0 || path[i] == b'/');
+        let mut around = ends.chain([path.len()]).map(|end| &path[..end]);
+        around.any(|p| {
+            let set = self.ethernet.find(p).map(|a| &a.set);
+            set.is_some_and(|s| s.open && u64::from(s.ticket) == ticket)
+        })
+    }
+
+    /// `DIOCADDETHRULE`: adds an Ethernet rule to the set in the making of
+    /// the anchor at `path`.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for an anchor there is not or that cannot be called, `EBUSY`
+    /// for a ticket of no open set or too many tags, `ENOMEM` for a table
+    /// there cannot be.
+    pub(crate) fn add_frames(
+        &mut self,
+        (path, ticket): (&[u8], u64),
+        call: &[u8],
+        set: frames::Settings,
+        limits: AnchorLimits,
+    ) -> Result<(), Errno> {
+        if !self.ethernet.find(path).ok_or(Errno::EINVAL)?.set.open
+            || !self.frames_open(path, ticket)
+        {
+            return Err(Errno::EBUSY);
+        }
+        let call = Call::of(call, relative(path))?;
+        let mut tag = |name: &[u8]| match name {
+            b"" => Ok(None),
+            n => self.tags.get(n).map(Some),
+        };
+        let (gives, asks) = (tag(set.tag.bytes())?, tag(set.tagged.bytes())?);
+        if let Some(c) = &call {
+            let called = self.ethernet.make(&c.path, limits.ethernet);
+            called.ok_or(Errno::EINVAL)?.calls += 1;
+        }
+        let mut rule = frames::Rule {
+            set,
+            call,
+            tag: gives,
+            tagged: asks,
+            number: 0,
+            tables: [None, None],
+            did: Tally::default(),
+        };
+        for i in 0..rule.tables.len() {
+            let a = &rule.set.hosts[i].address;
+            if a.kind != kind::TABLE {
+                continue;
+            }
+            match self.attach(path, a.table.bytes(), limits.rules, crate::now()) {
+                Ok(t) => rule.tables[i] = Some(t),
+                Err(e) => {
+                    self.frames_released(alloc::vec![Arc::new(rule)]);
+                    return Err(e);
+                }
+            }
+        }
+        let coming = &mut self.ethernet.find(path).ok_or(Errno::EINVAL)?.coming;
+        rule.number = u32::try_from(coming.len()).map_err(|_| Errno::ENOMEM)?;
+        coming.push(Arc::new(rule));
+        Ok(())
+    }
+
+    /// `DIOCGETETHRULE`: number `nr` of the Ethernet rules in force in the
+    /// anchor at `path`, and how many addresses its tables hold, if they are
+    /// there.
+    ///
+    /// # Errors
+    ///
+    /// `ENOENT` for an anchor or a rule there is not, `EBUSY` for a ticket
+    /// not the active one's.
+    pub(crate) fn frames(
+        &mut self,
+        (path, ticket): (&[u8], u64),
+        nr: u64,
+    ) -> Result<(Arc<frames::Rule>, [Option<usize>; 2]), Errno> {
+        let anchor = self.ethernet.find(path).ok_or(Errno::ENOENT)?;
+        if u64::from(anchor.set.active) != ticket {
+            return Err(Errno::EBUSY);
+        }
+        let nr = usize::try_from(nr).map_err(|_| Errno::ENOENT)?;
+        let r = Arc::clone(anchor.active.get(nr).ok_or(Errno::ENOENT)?);
+        let held = [0, 1].map(|i| {
+            let t = self.tables.active(r.tables[i].as_ref()?)?;
+            Some(t.content.len())
+        });
+        Ok((r, held))
+    }
+
+    /// The ticket of an anchor's active Ethernet rules, and how many there
+    /// are.
     ///
     /// # Errors
     ///
     /// `ENOENT` if there is no such anchor.
-    pub(crate) fn ethernet_ticket(&mut self, path: &[u8]) -> Result<u32, Errno> {
-        Ok(self.ethernet.find(path).ok_or(Errno::ENOENT)?.active)
+    pub(crate) fn ethernet_info(&mut self, path: &[u8]) -> Result<(u32, usize), Errno> {
+        let a = self.ethernet.find(path).ok_or(Errno::ENOENT)?;
+        Ok((a.set.active, a.active.len()))
     }
 
     /// As [`Rulesets::count`], of anchors with Ethernet rules.

@@ -901,15 +901,9 @@ pub(crate) fn init(s: &Sleepable) {
         );
         // By number too (`IPCTL_DEFTTL`, `IPCTL_FORWARDING`,
         // `IPCTL_SENDREDIRECTS`): `traceroute` reads the first that way.
-        rw_i32_n(
-            t,
-            ip,
-            Number::Fixed(3),
-            "ttl",
-            "Maximum TTL on IP packets",
-            &tune::IP_TTL,
-            |v| (0..=255).contains(&v),
-        );
+        vknob_n(t, ip, 3, "ttl", "Maximum TTL on IP packets", |s| {
+            &s.conf.ttl
+        });
         vknob_n(
             t,
             ip,

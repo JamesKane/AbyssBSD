@@ -5,8 +5,8 @@
 //! Behavior reference: sys/netpfil/pf/pf.c (`pf_setup_pdesc`,
 //! `pf_walk_header`, `pf_walk_header6`, `pf_walk_option`,
 //! `pf_walk_option6`, `pf_scan_sctp`), pf_norm.c (`pf_normalize_ip`,
-//! `pf_normalize_ip6`, `pf_normalize_tcp`), as far as they apply without
-//! `scrub` rules.
+//! `pf_normalize_ip6`, `pf_normalize_tcp`), but for what `scrub` rules may
+//! leave out (`scrub.rs`).
 
 use mbuf::{Packet, csum};
 
@@ -23,11 +23,15 @@ pub(crate) enum Reason {
     Short = 3,
     Normalize = 4,
     Memory = 5,
+    BadTimestamp = 6,
     IpOption = 8,
     ProtoChecksum = 9,
     BadState = 10,
     StateInsert = 11,
     StateLimit = 12,
+    /// Not lost: the filter answers in a host's place.
+    SrcLimit = 13,
+    SynProxy = 14,
     MapFailed = 15,
     /// More than one rule would translate it.
     Translate = 16,
@@ -106,6 +110,9 @@ pub(crate) struct Described {
     /// Who asks whom, by the addresses a state has them by: neighbor
     /// discovery's are in the message (`pf_state_key_addr_setup`).
     pub(crate) between: [[u8; 16]; 2],
+    /// Of an IPv6 fragment: where its fragment header is, and the last
+    /// extension header before that, or 0.
+    pub(crate) piece: Option<(usize, usize)>,
 }
 
 /// Why a packet is not even shown to the rules, and what FreeBSD logs of it
@@ -152,6 +159,9 @@ struct Walk {
     off: usize,
     proto: u8,
     fragment: bool,
+    /// [`Described::piece`]'s.
+    piece: usize,
+    last: usize,
     /// `PF_OPT_OTHER` and `PF_OPT_JUMBO`, and `PF_OPT_ROUTER_ALERT`.
     other: bool,
     router_alert: bool,
@@ -164,6 +174,31 @@ fn pull<const N: usize>(m: &Packet, off: usize, end: usize) -> Result<[u8; N], R
         return Err(Reason::Short);
     }
     Ok(b)
+}
+
+/// What the IPv4 header `h` says by itself, for the `scrub` rules, which are
+/// asked before anything is known to be sound.
+pub(crate) fn before4(h: &[u8; 20], out: bool) -> Described {
+    let four = |at: usize| {
+        let mut a = [0; 16];
+        a[..4].copy_from_slice(&h[at..at + 4]);
+        a
+    };
+    let (src, dst) = (four(12), four(16));
+    Described {
+        out,
+        family: INET,
+        src,
+        dst,
+        proto: h[9],
+        tos: h[1] & !3,
+        total: u16::from_be_bytes([h[2], h[3]]).into(),
+        off: usize::from(h[0] & 0xf) * 4,
+        head: Head::Other,
+        options: false,
+        between: [src, dst],
+        piece: None,
+    }
 }
 
 /// Describes `m`, which begins with an IPv4 header.
@@ -181,15 +216,8 @@ pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Bad> {
     if hlen < h.len() || hlen > total {
         return Err(Reason::Normalize.into());
     }
-    // A fragment that may not be one, that is not of whole units, or that
-    // ends past what a packet can be.
     let frag = u16::from_be_bytes([h[6], h[7]]);
     let (more, at) = (frag & 0x2000 != 0, usize::from(frag & 0x1fff) * 8);
-    if (more || at != 0)
-        && (frag & 0x4000 != 0 || (more && (total - hlen) % 8 != 0) || at + total - hlen > 65535)
-    {
-        return Err(Reason::Fragment.into());
-    }
     let mut w = Walk {
         off: hlen,
         proto: h[9],
@@ -230,6 +258,7 @@ pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Bad> {
         head,
         options: w.other || w.router_alert,
         between: [src, dst],
+        piece: None,
     })
 }
 
@@ -316,12 +345,6 @@ pub(crate) fn describe6(m: &Packet, out: bool) -> Result<Described, Bad> {
         ..Walk::default()
     };
     headers6(&mut w, m, end, h[7], &src)?;
-    // FreeBSD puts these together first, always. Until this does (docs/PF.md,
-    // stage F4) none passes: in pieces, a packet would go by the rules about
-    // its ports.
-    if w.fragment {
-        return Err(Reason::Fragment.into());
-    }
     let head = transport(&w, m, end, INET6, h[7])?;
     Ok(Described {
         out,
@@ -335,6 +358,7 @@ pub(crate) fn describe6(m: &Packet, out: bool) -> Result<Described, Bad> {
         head,
         options: w.other || w.router_alert,
         between: neighbors(m, w.off, &head, src, dst),
+        piece: w.fragment.then_some((w.piece, w.last)),
     })
 }
 
@@ -373,6 +397,7 @@ fn headers6(
                 }
                 let f: [u8; 8] = pull(m, w.off, end)?;
                 let field = u16::from_be_bytes([f[2], f[3]]);
+                w.piece = w.off;
                 if field & !7 != 0 {
                     w.fragment = true;
                     return Ok(());
@@ -443,6 +468,9 @@ fn headers6(
                 None => Err(Reason::Short.of("IPv6 long exthdr")),
             };
         }
+        if fragment_at.is_none() {
+            w.last = w.off;
+        }
         w.off += len;
         w.proto = e[0];
     }
@@ -494,7 +522,6 @@ fn transport(w: &Walk, m: &Packet, end: usize, family: u8, ttl: u8) -> Result<He
     match (w.proto, family) {
         (proto::TCP, _) => {
             let h: [u8; 20] = pull(m, w.off, end)?;
-            legal_tcp(&h)?;
             Ok(Head::Tcp {
                 ports: ports(&h),
                 segment: segment(m, w.off, end, &h)?,
@@ -553,17 +580,23 @@ fn transport(w: &Walk, m: &Packet, end: usize, family: u8, ttl: u8) -> Result<He
 const PUSH: u8 = 0x08;
 const URG: u8 = 0x20;
 
-/// `pf_normalize_tcp`'s checks: flags no TCP sends together, which are how a
-/// scan looks for what a rule about `flags S/SA` lets by, and a header that
-/// ends before its own fixed part.
-fn legal_tcp(h: &[u8; 20]) -> Result<(), Reason> {
-    let f = h[13];
+/// `pf_normalize_tcp`'s checks of the segment at `off`: flags no TCP sends
+/// together, which are how a scan looks for what a rule about `flags S/SA` lets
+/// by, and a header that ends before its own fixed part.
+///
+/// # Errors
+///
+/// It is one of those.
+pub(crate) fn legal_tcp(m: &Packet, off: usize) -> Result<(), Reason> {
+    let mut h = [0; 2];
+    m.data.copy_out(off + 12, &mut h);
+    let f = h[1];
     let legal = if f & SYN != 0 {
         f & (RST | FIN) == 0
     } else {
         f & (ACK | RST) != 0
     };
-    if !legal || (f & ACK == 0 && f & (FIN | PUSH | URG) != 0) || h[12] >> 4 < 5 {
+    if !legal || (f & ACK == 0 && f & (FIN | PUSH | URG) != 0) || h[0] >> 4 < 5 {
         return Err(Reason::Normalize);
     }
     Ok(())

@@ -204,6 +204,7 @@ pub(crate) fn ifioctl(
         | sio::SIOCGIFFIB
         | sio::SIOCGIFPHYS
         | sio::SIOCGIFDESCR
+        | sio::SIOCGHWADDR
         | sio::SIOCGIFDATA
         | sio::SIOCGIFGROUP => return get(req, arg),
         sio::SIOCSIFFLAGS
@@ -212,6 +213,7 @@ pub(crate) fn ifioctl(
         | sio::SIOCSIFCAP
         | sio::SIOCSIFFIB
         | sio::SIOCSIFDESCR
+        | sio::SIOCSIFLLADDR
         | sio::SIOCAIFGROUP
         | sio::SIOCDIFGROUP => return set(req, arg),
         sio::SIOCGIFMEDIA | sio::SIOCGIFXMEDIA => return media(arg),
@@ -302,7 +304,7 @@ fn cloners(arg: &mut [u8]) -> Result<usize, Errno> {
     let count = i32::from_ne_bytes(arg[4..8].try_into().unwrap_or([0; 4]));
     let buf = u64::from_ne_bytes(arg[8..16].try_into().unwrap_or([0; 8]));
     let count = usize::try_from(count).map_err(|_| Errno::EINVAL)?;
-    let all = net::clone::CLONERS;
+    let all = net::clone::cloners();
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -373,6 +375,12 @@ fn get(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
         }
         sio::SIOCGIFMETRIC => wr32(arg, IFRU, i.metric),
         sio::SIOCGIFMTU => wr32(arg, IFRU, i.mtu),
+        // `if_gethwaddr`: `sa_data`.
+        sio::SIOCGHWADDR => {
+            let own = i.hwaddr.or(i.lladdr);
+            let own = own.filter(|_| i.ty == abi::net::IFT_ETHER);
+            arg[IFRU + 2..IFRU + 8].copy_from_slice(&own.ok_or(Errno::ENODEV)?);
+        }
         sio::SIOCGIFCAP => {
             wr32(arg, IFRU, i.capabilities);
             wr32(arg, IFRU + 4, i.capenable);
@@ -565,6 +573,16 @@ fn set(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
                 b.set_mtu(&mut n, v)?;
             }
             n.set_mtu(&name, v)?;
+        }
+        sio::SIOCSIFLLADDR => {
+            priv_check(Priv::NetSetlladdr)?;
+            let vn = curvnet();
+            let mut n = vn.net.lock();
+            ifp(&n, arg)?;
+            // `ifr_addr.sa_len`: the length cannot change.
+            let ll = arg[IFRU + 2..IFRU + 8].try_into();
+            let ll = ll.ok().filter(|_| arg[IFRU] == 6);
+            n.set_lladdr(&name, ll.ok_or(Errno::EINVAL)?)?;
         }
         sio::SIOCSIFCAP => {
             priv_check(Priv::NetSetifcap)?;
@@ -844,6 +862,10 @@ fn in6_control(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
             let vn = curvnet();
             let n = vn.net.lock();
             let i = ifp(&n, arg)?;
+            // `in6_domifattach`: it has nothing of IPv6.
+            if i.ty == abi::net::IFT_PFLOG {
+                return Err(Errno::EPFNOSUPPORT);
+            }
             let ndi = abi::net::NdIfinfo {
                 linkmtu: i.nd.linkmtu,
                 maxmtu: i.mtu,
@@ -871,6 +893,9 @@ fn in6_control(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
             let st = inet::state::of(&vn);
             let mut n = vn.net.lock();
             let i = ifp(&n, arg)?;
+            if i.ty == abi::net::IFT_PFLOG {
+                return Err(Errno::EPFNOSUPPORT);
+            }
             let index = i.index;
             let was = i.nd6_flags;
             let up = i.flags & iff::UP != 0;

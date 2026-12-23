@@ -445,7 +445,7 @@ impl Table {
         })
     }
 
-    fn id(&self) -> Id {
+    pub(crate) fn id(&self) -> Id {
         Id {
             name: self.name.clone(),
             anchor: self.anchor.clone(),
@@ -517,7 +517,7 @@ impl Id {
     }
 
     /// The main one of its name.
-    fn main(&self) -> Self {
+    pub(crate) fn main(&self) -> Self {
         Self {
             name: self.name.clone(),
             anchor: Vec::new(),
@@ -765,6 +765,13 @@ impl Rulesets {
         k.rules += 1;
         k.flags |= tflag::REFERENCED;
         Ok(Arc::clone(&k.table))
+    }
+
+    /// A table that a rule puts addresses in is there though nobody made it.
+    pub(crate) fn activate(&mut self, t: &Table) {
+        if let Some(k) = self.tables.all.get_mut(&t.id()) {
+            k.flags |= tflag::ACTIVE;
+        }
     }
 
     /// `pfr_detach_table`.

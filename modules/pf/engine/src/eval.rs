@@ -11,19 +11,26 @@
 //! `pf_rule_apply_nat`), pf_lb.c (`pf_match_translation_rule`,
 //! `pf_get_translation`).
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use mbuf::Packet;
 use net::Vnet;
-use net::pfil::{Ends, Owner};
+use net::pfil::Owner;
 use net::view::{IfView, View};
 
 use crate::across::Far;
+use crate::frames;
+use crate::log::{NOBODY, Note, asks, owner_of};
 use crate::nat::{Mapping, Translated, Way, across, translate};
+use crate::osfp;
 use crate::packet::{Described, Head, Reason, proto};
 use crate::pools::Around;
+use crate::pools::Chosen;
 use crate::rule::{Address, End, INET, Ids, Rule, Use, action, flag, kind, op};
 use crate::rulesets::{KINDS, Kind};
+use crate::sources::Sources;
 use crate::states::States;
 use crate::tables::{Content, InUse, Table, Tables};
 use crate::{Host, places};
@@ -79,11 +86,17 @@ pub(crate) struct Program {
     tables: Vec<Arc<Table>>,
     /// What decides if none of them does.
     pub(crate) fallback: Arc<Rule>,
+    /// Whether a rule asks what system a packet is from (`os`).
+    systems: bool,
+    /// What each anchor is called, by its set's number.
+    names: Vec<Box<[u8]>>,
+    /// The Ethernet rules, whose anchors are others.
+    frames: Vec<Vec<frames::Step>>,
 }
 
 impl Default for Program {
     fn default() -> Self {
-        Self::new(Default::default(), &[], Rule::fallback())
+        Self::new(Default::default(), Vec::new(), &[], Rule::fallback())
     }
 }
 
@@ -96,7 +109,7 @@ pub(crate) struct World {
 }
 
 /// Where `t` is in `all`.
-fn place(all: &[Arc<Table>], t: &Arc<Table>) -> Option<usize> {
+pub(crate) fn place(all: &[Arc<Table>], t: &Arc<Table>) -> Option<usize> {
     all.binary_search_by_key(&Arc::as_ptr(t), Arc::as_ptr).ok()
 }
 
@@ -113,6 +126,16 @@ impl World {
         self.program.is_empty()
     }
 
+    /// The Ethernet rules of each anchor, the main one's first.
+    pub(crate) fn frames(&self) -> &[Vec<frames::Step>] {
+        &self.program.frames
+    }
+
+    /// Whether a rule asks what system a packet is from.
+    pub(crate) fn asks_systems(&self) -> bool {
+        self.program.systems
+    }
+
     pub(crate) fn fallback(&self) -> &Arc<Rule> {
         &self.program.fallback
     }
@@ -124,7 +147,7 @@ impl World {
     }
 
     /// Whether `a` is in table number `i` (`pfr_match_addr`).
-    fn has(&self, i: usize, a: &[u8; 16], family: u8) -> bool {
+    pub(crate) fn has(&self, i: usize, a: &[u8; 16], family: u8) -> bool {
         let there = self.tables.get(i).and_then(Option::as_ref);
         let entry = there.and_then(|t| t.content.find(a, family));
         let found = entry.is_some_and(|(_, e)| !e.not);
@@ -158,14 +181,8 @@ impl World {
         }
     }
 
-    /// What the rules say of `p`.
-    ///
-    /// # Errors
-    ///
-    /// `None` if they cannot be followed, or why it cannot be translated as
-    /// they say.
-    pub(crate) fn ask(&self, p: &Described, at: &Scene<'_>) -> Result<Verdict<'_>, Reason> {
-        let mut w = Walk {
+    fn walk<'p, 'a>(&'p self, p: &Described, at: &'a Scene<'a>) -> Walk<'p, 'a> {
+        Walk {
             world: self,
             p: p.clone(),
             at,
@@ -173,10 +190,12 @@ impl World {
             anchor: None,
             status: Status::Ok,
             why: Reason::None,
+            log: 0,
             owner: None,
             hit: None,
             found: Verdict {
                 rule: None,
+                name: &[],
                 anchor: None,
                 matched: Vec::new(),
                 tag: None,
@@ -184,9 +203,48 @@ impl World {
                 nat: None,
                 mapping: None,
                 to: None,
+                by: None,
                 far: None,
             },
-        };
+        }
+    }
+
+    /// The `scrub` rule for `p`, of which there is none that says anything if
+    /// it is a `no scrub`; nothing if there are no such rules at all. TCP
+    /// segments go by their ports too.
+    pub(crate) fn scrub(
+        &self,
+        p: &Described,
+        at: &Scene<'_>,
+        ports: bool,
+    ) -> Option<Option<&Arc<Rule>>> {
+        // Only the main set's: `pfctl` takes them out of anchors, as there.
+        let steps = self.program.sets[Kind::Scrub as usize].first()?;
+        if steps.is_empty() {
+            return None;
+        }
+        let w = self.walk(p, at);
+        let mut i = 0;
+        while let Some(s) = steps.get(i) {
+            s.rule.did.evaluated();
+            match w.is_scrubbed(s, i, ports) {
+                Ok(()) => {
+                    return Some(Some(&s.rule).filter(|r| r.set.action == action::SCRUB));
+                }
+                Err(next) => i = next,
+            }
+        }
+        Some(None)
+    }
+
+    /// What the rules say of `p`.
+    ///
+    /// # Errors
+    ///
+    /// `None` if they cannot be followed, or why it cannot be translated as
+    /// they say.
+    pub(crate) fn ask(&self, p: &Described, at: &Scene<'_>) -> Result<Verdict<'_>, Reason> {
+        let mut w = self.walk(p, at);
         w.before()?;
         if let Some(n) = w.found.nat.filter(|n| n.set.nat_pass != 0) {
             w.found.rule = Some(n);
@@ -210,11 +268,16 @@ impl World {
 pub(crate) struct Scene<'a> {
     pub(crate) vnet: &'a Arc<Vnet>,
     pub(crate) view: &'a View,
+    /// It, for what logs it.
+    pub(crate) packet: Option<&'a Packet>,
     /// The interface it is on, and the one it came in by.
     pub(crate) on: &'a IfView,
     pub(crate) received: Option<&'a IfView>,
     pub(crate) host: &'a Host,
     pub(crate) states: Option<&'a States>,
+    pub(crate) sources: &'a Sources,
+    /// What it may be from, by its look, if that is known.
+    pub(crate) systems: Option<&'a [u32]>,
     pub(crate) fib: u16,
     pub(crate) tag: u16,
     /// Its 802.1Q priority, one higher; 0 for none.
@@ -228,6 +291,8 @@ pub(crate) struct Verdict<'p> {
     /// for the default rule, which passes.
     pub(crate) rule: Option<&'p Arc<Rule>>,
     pub(crate) anchor: Option<&'p Arc<Rule>>,
+    /// What the anchor of `rule` is called; the main one, nothing.
+    pub(crate) name: &'p [u8],
     /// The `match` rules on the way.
     pub(crate) matched: Vec<&'p Arc<Rule>>,
     /// The packet's tag after them, if one of them asked for it or gave one.
@@ -239,6 +304,9 @@ pub(crate) struct Verdict<'p> {
     pub(crate) nat: Option<&'p Arc<Rule>>,
     pub(crate) mapping: Option<Mapping>,
     pub(crate) to: Option<Described>,
+    /// What that got of its rule's addresses, if the next connection from the
+    /// same source is to get the same.
+    pub(crate) by: Option<Chosen>,
     /// What it is in the other IP version, if it goes there.
     pub(crate) far: Option<Far>,
 }
@@ -262,6 +330,8 @@ struct Walk<'p, 'a> {
     why: Reason,
     /// The rule that translates, of the kind looked at.
     hit: Option<&'p Arc<Rule>>,
+    /// What rules asked to log so far ([`asks`]).
+    log: u8,
     /// Whose socket it is of, if that was asked: nobody's is all ones.
     owner: Option<Owner>,
     anchor: Option<&'p Arc<Rule>>,
@@ -272,20 +342,43 @@ struct Walk<'p, 'a> {
 impl Program {
     /// Lays out `sets`: the rules of each with where they lead. The tables
     /// of `old` rules, which only have states left, count for those.
-    pub(crate) fn new(sets: [Sets; KINDS], old: &[Arc<Rule>], fallback: Arc<Rule>) -> Self {
+    pub(crate) fn new(
+        sets: [Sets; KINDS],
+        ethernet: frames::Sets,
+        old: &[Arc<Rule>],
+        fallback: Arc<Rule>,
+    ) -> Self {
         let rules = sets.iter().flatten().flatten().map(|(r, _)| r);
+        let systems = rules.clone().any(|r| r.set.fingerprint != 0);
         let mut tables: Vec<Arc<Table>> = rules
             .chain(old)
             .flat_map(|r| r.all_tables())
+            .chain(
+                ethernet
+                    .iter()
+                    .flatten()
+                    .flat_map(|(r, _)| r.tables.iter().flatten()),
+            )
             .cloned()
             .collect();
         tables.sort_unstable_by_key(Arc::as_ptr);
         tables.dedup_by(|a, b| Arc::ptr_eq(a, b));
         Self {
+            frames: ethernet
+                .into_iter()
+                .map(|s| frames::steps(s, &tables))
+                .collect(),
             sets: sets.map(|k| k.into_iter().map(|s| steps(s, &tables)).collect()),
             tables,
             fallback,
+            systems,
+            names: Vec::new(),
         }
+    }
+
+    /// The same with what each of its anchors is called.
+    pub(crate) fn named(self, names: Vec<Box<[u8]>>) -> Self {
+        Self { names, ..self }
     }
 
     /// The same with no skip steps, to compare with.
@@ -372,6 +465,14 @@ impl<'p> Walk<'p, '_> {
             // One that changes nothing is as if it were not there.
             if self.change(r, (way, Use::Rdr))? {
                 self.found.nat = Some(r);
+                if r.set.log != 0 {
+                    // As it came.
+                    let note = Note {
+                        anchor: self.found.anchor,
+                        ..Note::of(r)
+                    };
+                    note.tell(self.at, self.way(), r);
+                }
             } else {
                 self.found.anchor = None;
             }
@@ -385,15 +486,22 @@ impl<'p> Walk<'p, '_> {
             world: self.world,
             view: self.at.view,
             random: self.at.host.random,
+            sources: self.at.sources,
         }
     }
 
     /// Makes the packet what `r` says; whether it is another then.
-    fn change(&mut self, r: &Rule, by: (Way, Use)) -> Result<bool, Reason> {
+    fn change(&mut self, r: &Arc<Rule>, by: (Way, Use)) -> Result<bool, Reason> {
         let around = self.around();
         let t = translate(&around, self.at.states, r, by, &self.p)?;
         let changed = t.is_some();
-        if let Some(Translated { ends, mapping }) = t {
+        if let Some(Translated {
+            ends,
+            mapping,
+            by: got,
+        }) = t
+        {
+            self.found.by = got.filter(|_| r.set.pool(by.1).is_sticky());
             self.p = self.p.with(&ends);
             self.found.mapping = mapping;
         }
@@ -406,7 +514,10 @@ impl<'p> Walk<'p, '_> {
             if self.found.nat.is_some() {
                 return Err(Reason::Translate);
             }
-            self.found.far = across(&self.around(), self.at.states, r, &self.p)?;
+            let far = across(&self.around(), self.at.states, r, &self.p)?;
+            let sticky = r.set.pool(Use::Nat).is_sticky();
+            self.found.by = far.map(|(_, by)| by).filter(|_| sticky);
+            self.found.far = far.map(|(far, _)| far);
             self.found.nat = self.found.far.map(|_| r);
             return Ok(());
         }
@@ -537,6 +648,26 @@ impl<'p> Walk<'p, '_> {
         there == (e.not == 0)
     }
 
+    /// Whether `scrub` rule `s`, number `i`, is about the packet; if not,
+    /// which rule to look at next.
+    fn is_scrubbed(&self, s: &Step, i: usize, ports: bool) -> Result<(), usize> {
+        let (r, p) = (&s.rule.set, &self.p);
+        let to = |same: Same| s.skip[same as usize];
+        self.is_about(s)?;
+        need(self.is_end(s, 0, &p.src), to(Same::Src))?;
+        need(self.is_end(s, 1, &p.dst), to(Same::Dst))?;
+        if ports {
+            let [a, b] = p.ends().port;
+            need(has_port(&r.src, a), to(Same::SrcPort))?;
+            need(has_port(&r.dst, b), to(Same::DstPort))?;
+        } else if p.family == INET
+            && let Some(t) = &s.rule.tagged
+        {
+            need((t.0 == self.at.tag) == (r.not_tagged == 0), i + 1)?;
+        }
+        Ok(())
+    }
+
     /// `pf_match_rule`: goes through set number `set`.
     fn set(&mut self, set: usize, depth: usize) -> Status {
         let world = self.world;
@@ -567,9 +698,18 @@ impl<'p> Walk<'p, '_> {
                         break;
                     }
                     self.found.matched.push(r);
+                    self.log |= r.set.log;
+                    if r.set.log != 0 {
+                        self.note(r, set).tell(self.at, self.way(), r);
+                    }
                 } else {
                     self.found.rule = Some(r);
                     self.found.anchor = self.anchor;
+                    self.found.name = self.name(set);
+                }
+                if self.log & asks::MATCHES != 0 {
+                    let n = self.note(r, set);
+                    n.matches(self.at, self.way(), &self.found.matched);
                 }
                 if r.set.quick != 0 {
                     self.status = Status::Quick;
@@ -590,6 +730,26 @@ impl<'p> Walk<'p, '_> {
             i += 1;
         }
         self.status
+    }
+
+    fn name(&self, set: usize) -> &'p [u8] {
+        let name = self.world.program.names.get(set);
+        name.map_or(&[], |n| n)
+    }
+
+    fn way(&self) -> (u8, bool) {
+        (self.p.family, self.p.out)
+    }
+
+    /// That `r`, of set `set`, matched.
+    fn note(&mut self, r: &'p Rule, set: usize) -> Note<'p> {
+        let asks = r.set.log & asks::USER != 0;
+        Note {
+            anchor: self.anchor,
+            name: self.name(set),
+            user: if asks { self.owner().uid } else { NOBODY },
+            ..Note::of(r)
+        }
     }
 
     /// `pf_step_into_anchor`.
@@ -618,25 +778,7 @@ impl<'p> Walk<'p, '_> {
         if let Some(o) = self.owner {
             return o;
         }
-        let p = &self.p;
-        let (tcp, ports) = match p.head {
-            Head::Tcp { ports, .. } => (true, ports),
-            Head::Udp { ports } => (false, ports),
-            _ => return NOBODY,
-        };
-        let ([a, b], [x, y]) = ([p.src, p.dst], ports);
-        let (addr, port) = if p.out {
-            ([b, a], [y, x])
-        } else {
-            ([a, b], [x, y])
-        };
-        let e = Ends {
-            tcp,
-            v6: p.family != INET,
-            addr,
-            port,
-        };
-        let o = net::pfil::owner(self.at.vnet, &e).unwrap_or(NOBODY);
+        let o = owner_of(self.at, &self.p).unwrap_or(NO_OWNER);
         self.owner = Some(o);
         o
     }
@@ -713,12 +855,18 @@ impl<'p> Walk<'p, '_> {
         need(
             r.flags & flag::FRAGMENT == 0 || p.head == Head::Fragment,
             next,
+        )?;
+        need(
+            r.fingerprint == 0
+                || matches!(p.head, Head::Tcp { .. })
+                    && osfp::is_one(self.at.systems, r.fingerprint),
+            next,
         )
     }
 }
 
 /// Goes on if `ok`, or else with rule `next`.
-fn need(ok: bool, next: usize) -> Result<(), usize> {
+pub(crate) fn need(ok: bool, next: usize) -> Result<(), usize> {
     if ok { Ok(()) } else { Err(next) }
 }
 
@@ -753,7 +901,7 @@ pub(crate) fn has(w: &Address, a: &[u8; 16], family: u8) -> bool {
 }
 
 /// Nobody's: a packet that no socket is for.
-const NOBODY: Owner = Owner {
+const NO_OWNER: Owner = Owner {
     uid: u32::MAX,
     gid: u32::MAX,
 };

@@ -16,10 +16,10 @@ use abi::inet::{AF_INET, AF_INET6, AF_LINK};
 use abi::net::{IFNAMSIZ, RTM_VERSION, RtMsghdr, rta, rtf, rtm, rtv};
 
 use crate::Family;
-use crate::addr::{In6, from_v4};
+use crate::addr::{In6, from_v4, is_linklocal6, router_family};
 use crate::announce::Event;
 use crate::ifnet::{Gateway, Ifnet, Net, Route, masked, route_scoped, route_zone};
-use crate::netlink::can_multipath;
+use crate::netlink::{can_multipath, rd32};
 use crate::rtmsg::{self, mask_of, max_plen, put, record, sa_of, sa_size};
 
 /// `sizeof(struct rt_msghdr)`.
@@ -30,7 +30,8 @@ const RTAX_MAX: usize = 8;
 /// A parsed address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Sa {
-    In(Family, In6),
+    /// An address, and the interface whose link it is on if it says one.
+    In(Family, In6, u32),
     /// A `sockaddr_dl`: its index, and its name if it has one.
     Link(u16, Vec<u8>),
     Other,
@@ -42,11 +43,12 @@ fn parse_sa(b: &[u8]) -> Sa {
     };
     let b = &b[..usize::from(len).min(b.len())];
     match fam {
-        AF_INET if b.len() >= 8 => Sa::In(Family::Inet, from_v4([b[4], b[5], b[6], b[7]])),
+        AF_INET if b.len() >= 8 => Sa::In(Family::Inet, from_v4([b[4], b[5], b[6], b[7]]), 0),
         AF_INET6 if b.len() >= 24 => {
             let mut a = [0u8; 16];
             a.copy_from_slice(&b[8..24]);
-            Sa::In(Family::Inet6, a)
+            let zone = b.get(24..28).map_or(0, |z| rd32(z, 0));
+            Sa::In(Family::Inet6, a, zone)
         }
         AF_LINK if b.len() >= 8 => {
             let index = u16::from_ne_bytes([b[2], b[3]]);
@@ -144,7 +146,7 @@ fn route_addrs(r: &Route, gw_ty: u8, ifp: Option<&Ifnet>) -> [Option<Vec<u8>>; R
     a[0] = Some(sa_of(r.family, &r.dst, r.ifindex));
     a[1] = Some(match r.gateway {
         Gateway::Link(i) => link_gw(i, gw_ty),
-        Gateway::Addr(g) => sa_of(r.family, &g, r.ifindex),
+        Gateway::Addr(g) => sa_of(router_family(r.family, &g), &g, r.ifindex),
     });
     if r.plen != max_plen(r.family) {
         a[2] = Some(mask_of(r.family, r.plen));
@@ -213,24 +215,33 @@ fn via(n: &Net, family: Family, dst: &In6, gw: &Sa) -> Option<(u16, In6, bool)> 
             Some((ifp.index, ifa, false))
         }
         // `ifa_ifwithnet`: the most specific prefix holding it.
-        Sa::In(f, g) if *f == family => n
+        // An IPv4 route's router may be an IPv6 one.
+        Sa::In(f, g, zone) if *f == family || family == Family::Inet => n
             .ifaces
             .iter()
+            .filter(|i| *zone == 0 || !is_linklocal6(g) || u32::from(i.index) == *zone)
             .flat_map(|i| i.addrs.iter().map(move |a| (i, a)))
-            .filter(|(_, a)| a.family == family)
+            .filter(|(_, a)| a.family == *f)
             .filter_map(|(i, a)| {
-                let is = |b: &In6| crate::ifnet::same_addr(family, b, g);
+                let is = |b: &In6| crate::ifnet::same_addr(*f, b, g);
                 let there =
                     i.flags & abi::net::iff::POINTOPOINT != 0 && a.dst.is_some_and(|d| is(&d));
                 let own = is(&a.addr) || there;
-                (own || crate::addr::prefix_match(family, &a.addr, g, a.plen)).then_some((
+                (own || crate::addr::prefix_match(*f, &a.addr, g, a.plen)).then_some((
                     (own, a.plen),
                     i,
                     a,
                 ))
             })
             .max_by_key(|(rank, ..)| *rank)
-            .map(|(_, i, a)| (i.index, a.addr, true)),
+            .map(|(_, i, a)| {
+                let own = if *f == family {
+                    a.addr
+                } else {
+                    i.addr_for(family, dst).map_or([0; 16], |a| a.addr)
+                };
+                (i.index, own, true)
+            }),
         _ => None,
     }
 }
@@ -271,7 +282,7 @@ pub fn request(
         return fail(base, Errno::EPERM);
     }
     let dst = match req.sas[0].map(parse_sa) {
-        Some(Sa::In(f, a)) => (f, a),
+        Some(Sa::In(f, a, _)) => (f, a),
         _ => return fail(base, Errno::EINVAL),
     };
     let (family, dst_addr) = dst;
@@ -301,7 +312,7 @@ pub fn request(
     };
     let mut gw = req.sas[1].map(parse_sa);
     let mut asked = base;
-    if let Some(Sa::In(f, g)) = &gw
+    if let Some(Sa::In(f, g, _)) = &gw
         && own_address(n, fib, *f, g)
     {
         asked.rtm_flags &= !rtf::GATEWAY;
@@ -311,7 +322,7 @@ pub fn request(
         0 => {}
         rtf::BLACKHOLE | rtf::REJECT => match n.blackhole_hop(family) {
             Some((Gateway::Addr(g), lo)) if lo.addrs.iter().any(|a| a.family == family) => {
-                gw = Some(Sa::In(family, g));
+                gw = Some(Sa::In(family, g, 0));
             }
             _ => return fail(base, Errno::ENOTSUP),
         },
@@ -396,7 +407,9 @@ fn own_address(n: &Net, fib: u16, family: Family, g: &In6) -> bool {
 
 fn gw_matches(r: &Route, g: &Sa) -> bool {
     match (g, r.gateway) {
-        (Sa::In(_, a), Gateway::Addr(b)) => crate::ifnet::same_addr(r.family, a, &b),
+        (Sa::In(_, a, _), Gateway::Addr(b)) => {
+            crate::ifnet::same_addr(router_family(r.family, &b), a, &b)
+        }
         (Sa::Link(i, _), Gateway::Link(j)) => *i == 0 || *i == j,
         _ => false,
     }
@@ -415,7 +428,7 @@ fn add(
     let blackhole = h.rtm_flags & (rtf::BLACKHOLE | rtf::REJECT) != 0;
     let (ifindex, ifa, by_addr) = via(n, family, dst, gw).ok_or(Errno::ENETUNREACH)?;
     let gateway = match gw {
-        Sa::In(_, g) if by_addr => Gateway::Addr(*g),
+        Sa::In(_, g, _) if by_addr => Gateway::Addr(*g),
         _ => Gateway::Link(ifindex),
     };
     let mut flags = h.rtm_flags & KEPT | rtf::UP;
@@ -496,10 +509,9 @@ fn change(
         // `change_nhop` looks for the interface again only if the route
         // was a gateway route: another keeps its own, whether or not the
         // new gateway can be reached there.
-        Some(Sa::In(f, a)) if *f == family => {
+        Some(g @ Sa::In(f, a, _)) if *f == family || family == Family::Inet => {
             if old.flags & rtf::GATEWAY != 0 {
-                let (ifindex, ifa, _) =
-                    via(n, family, dst, &Sa::In(*f, *a)).ok_or(Errno::ENETUNREACH)?;
+                let (ifindex, ifa, _) = via(n, family, dst, g).ok_or(Errno::ENETUNREACH)?;
                 new.ifindex = ifindex;
                 new.ifa = ifa;
             }

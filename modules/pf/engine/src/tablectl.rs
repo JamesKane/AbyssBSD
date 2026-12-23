@@ -14,8 +14,11 @@ use abi::errno::Errno;
 use net::genl::Request;
 
 use crate::control::{MAX_COUNT, User, cmd, elements, iowr};
+use crate::prefixes::Prefix;
+use crate::rule::INET;
 use crate::rulesets::PATH;
 use crate::tables::{ADDRESS, Address, Content, Id, NAME, Told, accept, how, tflag};
+use crate::tables::{Table, fate};
 use crate::wire::{Value as _, attributes};
 use crate::{Limit, Pf, now};
 
@@ -254,6 +257,20 @@ impl Pf {
             let (new, n) = old.with(all, now());
             (new, n, n)
         })
+    }
+
+    /// `pfr_insert_kentry`: puts an address into `t`, or what stands for it.
+    pub(crate) fn insert_into(&self, t: &Table, addr: [u8; 16], family: u8) -> Result<(), Errno> {
+        let mut all = [Address {
+            prefix: Prefix::new(addr, if family == INET { 32 } else { 128 }),
+            family,
+            not: false,
+            fate: fate::NONE,
+        }];
+        let own = t.id();
+        self.add_addresses(&own, &mut all, 0)
+            .or_else(|_| self.add_addresses(&own.main(), &mut all, 0))
+            .map(|_| ())
     }
 
     fn delete_addresses(&self, id: &Id, all: &mut [Address], flags: u32) -> Result<usize, Errno> {

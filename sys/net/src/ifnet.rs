@@ -279,6 +279,9 @@ pub struct Ifnet {
     pub pcp: u8,
     /// The bridge it is a member of (`if_bridge`).
     pub bridge: Option<Arc<crate::bridge::Bridge>>,
+    /// The device's own address, once another was given to the interface
+    /// (`if_hw_addr`).
+    pub hwaddr: Option<[u8; 6]>,
 }
 
 /// `IFNET_PCP_NONE`.
@@ -329,6 +332,15 @@ impl Default for NdInfo {
 const ALL: &str = "all";
 
 impl Ifnet {
+    /// Tells the driver its flags. One whose filter is for the device's own
+    /// address is to receive everything once the interface has another.
+    pub(crate) fn tell_flags(&self) {
+        let foreign = self.hwaddr.is_some_and(|h| Some(h) != self.lladdr);
+        if let Some(l) = &self.link.0 {
+            l.flags_changed(self.flags | if foreign { iff::PROMISC } else { 0 });
+        }
+    }
+
     /// `ifaof_ifpforaddr`: which of its addresses a route to `to`, or by
     /// router `to`, is of: that whose network, or other end, it is, or else
     /// the first.
@@ -1322,10 +1334,8 @@ impl Net {
         } else {
             ifp.flags = (ifp.flags & !iff::RUNNING) | (before & iff::RUNNING);
         }
-        if ifp.flags != before
-            && let Some(l) = &ifp.link.0
-        {
-            l.flags_changed(ifp.flags);
+        if ifp.flags != before {
+            ifp.tell_flags();
         }
         let index = ifp.index;
         // A driver started by coming up learns its link
@@ -1434,9 +1444,7 @@ impl Net {
             }
             ifp.flags &= !iff::PROMISC;
         }
-        if let Some(l) = &ifp.link.0 {
-            l.flags_changed(ifp.flags);
-        }
+        ifp.tell_flags();
         // `if_setflag`'s `rt_ifmsg`.
         let snap = ifp.clone();
         self.outbox.push(Event::Info(snap));
@@ -1566,7 +1574,43 @@ impl Net {
         }
         ifp.mtu = mtu;
         let snap = ifp.clone();
+        // `nhops_update_ifmtu`.
+        let mtu6 = snap.linkmtu6();
+        for r in self.routes.iter_mut().filter(|r| r.ifindex == snap.index) {
+            let new = if r.family == Family::Inet6 { mtu6 } else { mtu };
+            if r.flags & rtf::FIXEDMTU == 0 || r.mtu > new {
+                r.mtu = new;
+            }
+        }
         self.outbox.push(Event::Info(snap));
+        self.bump();
+        Ok(())
+    }
+
+    /// `if_setlladdr`: interface `name` gets the address `ll`, which its
+    /// neighbors are told.
+    ///
+    /// # Errors
+    ///
+    /// `ENXIO` for no such interface, `ENODEV` for one that is no Ethernet.
+    pub fn set_lladdr(&mut self, name: &[u8], ll: [u8; 6]) -> Result<(), Errno> {
+        let ifp = self.by_name_mut(name).ok_or(Errno::ENXIO)?;
+        let Some(was) = ifp.lladdr.filter(|_| crate::ether::is_ether(ifp.ty)) else {
+            return Err(Errno::ENODEV);
+        };
+        ifp.lladdr = Some(ll);
+        ifp.hwaddr = Some(ifp.hwaddr.unwrap_or(was));
+        ifp.tell_flags();
+        let (index, up) = (ifp.index, ifp.flags & iff::UP != 0);
+        let addrs: Vec<_> = ifp.addrs.iter().map(|a| (a.family, a.addr)).collect();
+        // `iflladdr_event`: `arp_iflladdr` and `nd6_iflladdr`.
+        for (family, a) in addrs {
+            if family == Family::Inet && up {
+                crate::arp::ifinit(self, index, crate::addr::v4_of(&a));
+            } else if let Some(e) = self.lle_mut(index, family, &a) {
+                e.set_lladdr(ll);
+            }
+        }
         self.bump();
         Ok(())
     }
@@ -1808,6 +1852,7 @@ pub fn loopback(index: u16, now: i64, stats: Arc<Stats>) -> Ifnet {
         maddrs: Vec::new(),
         pcp: PCP_NONE,
         bridge: None,
+        hwaddr: None,
     }
 }
 

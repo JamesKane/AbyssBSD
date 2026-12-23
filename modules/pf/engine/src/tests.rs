@@ -276,13 +276,10 @@ fn the_device_answers_what_pfctl_still_asks_it() {
         *user.0.lock().unwrap() = b;
         place(0x1000, len, len)
     };
-    assert_eq!(
-        ask(iowr(95, 24), &mut give(&l), write),
-        Err(Errno::EOPNOTSUPP)
-    );
+    ask(iowr(95, 24), &mut give(&l), write).unwrap();
+    assert_eq!(stacks.of(&v).syncookies().get_bool("adaptive"), Some(false));
     l.add("lowwater", Value::Number(30_000));
     assert_eq!(ask(iowr(95, 24), &mut give(&l), write), Err(Errno::EINVAL));
-    // Off is what it is; and so is reassembly.
     let mut l = NvList::new();
     l.add("enabled", Value::Bool(false));
     l.add("adaptive", Value::Bool(false));
@@ -290,7 +287,7 @@ fn the_device_answers_what_pfctl_still_asks_it() {
     ask(iowr(95, 24), &mut give(&l), write).unwrap();
     assert_eq!(stacks.of(&v).syncookies().get_bool("enabled"), Some(false));
     let reassemble = |on: u32| ask(iowr(102, 4), &mut on.to_ne_bytes(), write);
-    assert_eq!(reassemble(1), Err(Errno::EOPNOTSUPP));
+    reassemble(1).unwrap();
     reassemble(0).unwrap();
     // Too long a list, a bad address, and one that is no list.
     let mut nv = place(0x1000, 1 << 40, 0);
@@ -337,11 +334,14 @@ impl User for Process {
 
 impl Process {
     pub(crate) fn new() -> Self {
-        Self {
+        let p = Self {
             vnet: Vnet::new(0),
             stacks: Stacks::new(host()),
             memory: Mutex::new(Vec::new()),
-        }
+        };
+        // As `pfctl` has it with any rules it loads.
+        p.stacks.of(&p.vnet).cookies_when.lock().0 = crate::Syncookies::Never;
+        p
     }
 
     pub(crate) fn set_memory(&self, b: Vec<u8>) {
@@ -375,6 +375,20 @@ impl Process {
         self.ioctl(0xc010_4400 | n, &mut arg)?;
         let m = self.memory.lock().unwrap();
         Ok(m.chunks(1032).map(|e| word(&e[1028..])).collect())
+    }
+
+    /// Request `n`, which takes a list and may give one back.
+    pub(crate) fn list(&self, n: u32, l: &NvList) -> Result<NvList, Errno> {
+        const ROOM: usize = 4096;
+        let mut m = l.pack();
+        let len = m.len() as u64;
+        m.resize(ROOM, 0);
+        *self.memory.lock().unwrap() = m;
+        let mut arg = [0x1000, len, ROOM as u64].map(u64::to_ne_bytes).concat();
+        self.ioctl(0xc018_4400 | n, &mut arg)?;
+        let len = u64::from_ne_bytes(arg[8..16].try_into().unwrap());
+        let m = self.memory.lock().unwrap();
+        Ok(NvList::unpack(&m[..usize::try_from(len).unwrap()]).unwrap())
     }
 
     pub(crate) fn anchors(&self, path: &str) -> Result<Vec<Vec<u8>>, Errno> {
@@ -558,17 +572,7 @@ fn ethernet_anchors_are_told() {
     let p = Process::new();
     let t = p.transaction(81, &[(7, "e/f", 0), (7, "g", 0)]).unwrap();
     assert_eq!(t, [1, 1]);
-    let ask = |n: u32, l: &NvList| {
-        let mut m = l.pack();
-        let len = m.len() as u64;
-        m.resize(1024, 0);
-        *p.memory.lock().unwrap() = m;
-        let mut arg = [0x1000, len, 1024].map(u64::to_ne_bytes).concat();
-        p.ioctl(0xc018_4400 | n, &mut arg)?;
-        let len = u64::from_ne_bytes(arg[8..16].try_into().unwrap());
-        let m = p.memory.lock().unwrap();
-        Ok(NvList::unpack(&m[..usize::try_from(len).unwrap()]).unwrap())
-    };
+    let ask = |n, l: &NvList| p.list(n, l);
     let list = |key: &str, path: &str, nr: Option<u64>| {
         let mut l = NvList::new();
         l.add(key, Value::String(path.into()));

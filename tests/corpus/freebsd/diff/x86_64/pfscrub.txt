@@ -1,0 +1,170 @@
+$ jexec psr pfctl -e
+pf enabled
+(exit 0)
+$ jexec psr pfctl -f /var/tmp/diff.pfscrub/pf.conf
+(exit 0)
+pass in on in2 inet proto icmp all icmp-type echoreq keep state
+block drop in on in2 inet proto icmp all fragment
+pass all flags S/SA keep state
+(ping -s 3000 192.0.2.2: ttl=63 1 packets received )
+(ping -s 3000 2001:db8:91::2: hlim=63 1 packets received )
+ps1 ip: 3 fragments received
+ps1 ip: 1 packet reassembled ok
+ps1 ip6: 3 fragments received
+ps1 ip6: 1 packet reassembled ok
+ps2 ip: 3 fragments received
+ps2 ip: 1 packet reassembled ok
+ps2 ip6: 3 fragments received
+ps2 ip6: 1 packet reassembled ok
+$ jexec psr pfctl -f /var/tmp/diff.pfscrub/pf.conf
+(exit 0)
+pass quick inet6 proto ipv6-icmp all icmp6-type neighbrsol no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type neighbradv no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type grouprep no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type groupterm no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type listenrepv2 no state allow-opts
+block drop in on in2 inet proto icmp all fragment
+pass all flags S/SA keep state
+No ALTQ support in kernel
+ALTQ related functions disabled
+Reassemble yes
+(ping -s 3000 192.0.2.2: ttl=63 1 packets received )
+(ping -s 1000 192.0.2.2: ttl=63 1 packets received )
+(ping -s 3000 2001:db8:91::2: hlim=63 1 packets received )
+(ping -s 20000 2001:db8:91::2: 0 packets received )
+(ping -s 20000 192.0.2.2: ttl=63 1 packets received )
+ps1 ip: 17 fragments received
+ps1 ip: 2 packets reassembled ok
+ps1 ip6: 3 fragments received
+ps1 ip6: 1 packet reassembled ok
+ps2 ip: 17 fragments received
+ps2 ip: 2 packets reassembled ok
+ps2 ip6: 3 fragments received
+ps2 ip6: 1 packet reassembled ok
+No ALTQ support in kernel
+ALTQ related functions disabled
+block drop in on in2 inet proto icmp all fragment
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass all flags S/SA keep state
+[ Packets: 16 Bytes: 108528 States: 8 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+(ping -s 3000 192.0.2.2: ttl=63 1 packets received )
+(ping -D -s 1400 192.0.2.2: 0 packets received )
+(ping -s 3000 2001:db8:91::2: hlim=63 1 packets received )
+$ jexec psr pfctl -f /var/tmp/diff.pfscrub/pf.conf
+(exit 0)
+pass all flags S/SA keep state
+(ping -D -s 1400 192.0.2.2: ttl=63 1 packets received )
+ps1 ip: 0 fragments received
+ps1 ip: 0 packets reassembled ok
+ps1 ip6: 0 fragments received
+ps1 ip6: 0 packets reassembled ok
+ps2 ip: 2 fragments received
+ps2 ip: 1 packet reassembled ok
+ps2 ip6: 0 fragments received
+ps2 ip6: 0 packets reassembled ok
+$ jexec psr pfctl -f /var/tmp/diff.pfscrub/pf.conf
+(exit 0)
+scrub in on in2 inet proto icmp all no-df fragment reassemble
+no scrub on out1 inet6 all
+scrub on out1 all random-id min-ttl 20 set-tos <hex> fragment reassemble
+pass quick inet6 proto ipv6-icmp all icmp6-type neighbrsol no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type neighbradv no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type grouprep no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type groupterm no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type listenrepv2 no state allow-opts
+pass all flags S/SA keep state
+(ping -s 3000 192.0.2.2: ttl=63 1 packets received )
+(ping -m 5 192.0.2.2: ttl=63 1 packets received )
+(ping -m 5 2001:db8:91::2: hlim=63 1 packets received )
+(ping -s 3000 2001:db8:91::2: hlim=63 1 packets received )
+ps1 ip: 3 fragments received
+ps1 ip: 1 packet reassembled ok
+ps1 ip6: 3 fragments received
+ps1 ip6: 1 packet reassembled ok
+ps2 ip: 3 fragments received
+ps2 ip: 1 packet reassembled ok
+ps2 ip6: 3 fragments received
+ps2 ip6: 1 packet reassembled ok
+No ALTQ support in kernel
+ALTQ related functions disabled
+scrub in on in2 inet proto icmp all no-df fragment reassemble
+[ Packets: 4 Bytes: <n> States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+no scrub on out1 inet6 all
+[ Packets: 0 Bytes: <n> States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+scrub on out1 all random-id min-ttl 20 set-tos <hex> fragment reassemble
+[ Packets: 6 Bytes: <n> States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass all flags S/SA keep state
+[ Packets: 24 Bytes: 25280 States: 6 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+$ jexec psr pfctl -f /var/tmp/diff.pfscrub/pf.conf
+(exit 0)
+scrub in on in2 all fragment no reassemble
+pass quick inet6 proto ipv6-icmp all icmp6-type neighbrsol no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type neighbradv no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type grouprep no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type groupterm no state allow-opts
+pass quick inet6 proto ipv6-icmp all icmp6-type listenrepv2 no state allow-opts
+block drop in on in2 inet proto icmp all fragment
+pass all flags S/SA keep state
+(ping -s 3000 192.0.2.2: ttl=63 1 packets received )
+(ping -s 3000 2001:db8:91::2: hlim=63 1 packets received )
+ps1 ip: 3 fragments received
+ps1 ip: 1 packet reassembled ok
+ps1 ip6: 3 fragments received
+ps1 ip6: 1 packet reassembled ok
+ps2 ip: 3 fragments received
+ps2 ip: 1 packet reassembled ok
+ps2 ip6: 3 fragments received
+ps2 ip6: 1 packet reassembled ok
+No ALTQ support in kernel
+ALTQ related functions disabled
+scrub in on in2 all fragment no reassemble
+[ Packets: 6 Bytes: <n> States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+block drop in on in2 inet proto icmp all fragment
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass all flags S/SA keep state
+[ Packets: 20 Bytes: 24672 States: 2 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+$ jexec psr pfctl -f /var/tmp/diff.pfscrub/pf.conf
+(exit 0)
+match in on in2 all scrub( no-df min-ttl 100)
+match in on in2 inet6 all scrub( max-mss 1000)
+pass out on out1 all flags S/SA set ( tos <hex> ) keep state scrub( random-id set-tos <hex> max-mss 1200)
+pass in on in2 all flags S/SA keep state
+(ping -m 3 192.0.2.2: ttl=100 1 packets received )
+(ping -m 3 2001:db8:91::2: hlim=100 1 packets received )
+(tcp 192.0.2.2: answer hello)
+(tcp 2001:db8:91::2: answer hello)
+0 discarded for bad checksums
+0 bad header checksums
+No ALTQ support in kernel
+ALTQ related functions disabled
+bad-offset 0
+fragment 0
+short 0
+normalize 0
+memory 0
+$ jexec psr pfctl -f -
+stdin:1: illegal max-mss value 70000
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+$ jexec psr pfctl -f -
+(exit 0)
+$ jexec psr pfctl -f -
+(exit 0)
+$ jexec psr pfctl -f -
+stdin:1: syntax error
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+scrub in all fragment reassemble
+$ jexec psr pfctl -d
+pf disabled
+(exit 0)
+(kldunload 0)

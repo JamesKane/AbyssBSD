@@ -1,0 +1,134 @@
+$ jexec ef pfctl -e
+pf enabled
+(exit 0)
+(192.0.2.2: 1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether block from <time>:<time> l3 all
+(192.0.2.2: 0 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether block to <time>:<time> l3 all
+ether block out on in2 to ! <time>:<time> l3 all
+ether block in on lo0 l3 all
+(192.0.2.2: 1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether block in on ! in2 l3 all
+ether block out on in2 to <time>:<time>/32 l3 all
+(192.0.2.2: 0 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether block out to <time>:<time>&ff:ff:<time>:ff l3 all
+(192.0.2.2: 0 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether pass in quick proto <hex> l3 all
+ether block in proto <hex> l3 all
+ether pass out l3 all label "answers" ridentifier 7
+(192.0.2.2: 1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether block in proto <hex> l3 all
+(192.0.2.2: 1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether block in l3 from <near> to any
+ether block in proto <hex> l3 from any to 192.0.2.7
+ether block in proto <hex> l3 from ! 192.0.2.0/24 to any
+(192.0.2.2: 1 packets received)
+$ jexec ef pfctl -t near -T delete 192.0.2.1
+0/1 addresses deleted.
+(exit 0)
+(192.0.2.2: 1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether pass in proto <hex> l3 all tag seen
+ether block out l3 all tagged seen
+(192.0.2.2: 0 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether pass in l3 all tag first
+ether block in l3 all tagged second
+ether block in l3 all ! tagged first
+ether anchor "a" in on in2 l3 all
+ether anchor "b/*" l3 all
+ether block in from ! <time>:<time> l3 all
+(192.0.2.2: 1 packets received)
+$ jexec ef pfctl -a a -s ether
+ether pass quick from <time>:<time> l3 all
+ether block l3 all
+(exit 0)
+$ jexec ef pfctl -s Anchors
+a
+b
+(exit 0)
+(192.0.2.2: 1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether pass in on in2 bridge-to out1 l3 all
+(192.0.2.2: 0 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether pass in proto <hex> l3 all
+ether pass quick l3 all
+No ALTQ support in kernel
+ALTQ related functions disabled
+ether pass in proto <hex> l3 all
+[ Evaluations: 4 Packets: 0 Bytes: 0 ]
+ether pass quick l3 all
+[ Evaluations: 4 Packets: 4 Bytes: 392 ]
+No ALTQ support in kernel
+ALTQ related functions disabled
+@0 ether pass in proto <hex> l3 all
+[ Evaluations: 4 Packets: 0 Bytes: 0 ]
+@1 ether pass quick l3 all
+[ Evaluations: 4 Packets: 4 Bytes: 392 ]
+$ jexec ef pfctl -F ethernet
+Ethernet rules cleared
+(exit 0)
+(192.0.2.2: 1 packets received)
+net.link.bridge.pfil_member: 0
+net.link.bridge.pfil_bridge: 0
+net.link.bridge.pfil_onlyip: 1
+net.link.bridge.pfil_local_phys: 0
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+== 0 0
+(192.0.2.4: 1 packets received)
+== 1 0
+(192.0.2.4: 0 packets received)
+== 0 1
+(192.0.2.4: 1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+== 0 0
+(192.0.2.4: 1 packets received)
+== 1 0
+(192.0.2.4: 0 packets received)
+== 0 1
+(192.0.2.4: 1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+== 0 0
+(192.0.2.4: 1 packets received)
+== 1 0
+(192.0.2.4: 1 packets received)
+== 0 1
+(192.0.2.4: 0 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+== 1 0
+(192.0.2.4: 1 packets received)
+(1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+ether block in on in2 proto <hex> l3 all
+(192.0.2.4: 1 packets received)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+$ jexec ef pfctl -f /var/tmp/diff.pfether/pf.conf
+(exit 0)
+(192.0.2.3: 1 packets received)
+(192.0.2.3: 0 packets received)
+(kldunload 0)

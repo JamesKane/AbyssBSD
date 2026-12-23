@@ -93,6 +93,14 @@ pub(crate) const MODULES: &[Module] = &[
         test: false,
         c: None,
     },
+    Module {
+        name: "pflog",
+        package: "module-pflog",
+        own: &["module_pflog"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: false,
+        c: None,
+    },
     // A file system in a module (docs/ZFS-Z2.md §4).
     Module {
         name: "ktest_fs",

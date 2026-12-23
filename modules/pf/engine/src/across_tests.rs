@@ -20,8 +20,9 @@ use crate::track::{ACK, SYN};
 
 /// What a stack's filter did besides answering its caller, by the stack.
 #[derive(Debug)]
-enum Did {
-    Carried(Vec<u8>, u32),
+pub(crate) enum Did {
+    /// The bytes, the sums to be made, and the router.
+    Carried(Vec<u8>, u32, Option<[u8; 16]>),
     Told(u8, u8, u32),
 }
 static DID: Mutex<Vec<(usize, Did)>> = Mutex::new(Vec::new());
@@ -38,6 +39,7 @@ fn name(vnet: &Arc<net::Vnet>) -> usize {
 
 fn watch() {
     pfil::set_answering(Answering {
+        cut: |_, m, _| alloc::vec![m],
         send: |v, a| {
             if let Answer::Error { ty, code, mtu, .. } = a {
                 DID.lock()
@@ -49,7 +51,7 @@ fn watch() {
         may_tell: |_, _| true,
         owner: |_, _| None,
         carry: |v, o: Onward| {
-            let did = Did::Carried(bytes(&o.m), o.m.hdr.csum_flags);
+            let did = Did::Carried(bytes(&o.m), o.m.hdr.csum_flags, o.router);
             DID.lock().unwrap().push((name(v), did));
         },
     });
@@ -98,7 +100,7 @@ fn six_to_four() -> (Settings, Vec<(Use, Member)>) {
     (s, alloc::vec![(Use::Nat, m)])
 }
 
-fn started(rules: &[(Settings, Vec<(Use, Member)>)]) -> Process {
+pub(crate) fn started(rules: &[(Settings, Vec<(Use, Member)>)]) -> Process {
     watch();
     let p = Process::started(rules);
     let on = p.lo0();
@@ -128,7 +130,7 @@ fn started(rules: &[(Settings, Vec<(Use, Member)>)]) -> Process {
 }
 
 impl Process {
-    fn did(&self) -> Vec<Did> {
+    pub(crate) fn did(&self) -> Vec<Did> {
         let pf = self.stacks.of(&self.vnet);
         for a in core::mem::take(&mut *pf.answers.lock()) {
             pfil::answer(&self.vnet, a);
@@ -155,7 +157,7 @@ impl Process {
         let v = pf.check(&self.vnet, at, packet(b));
         assert!(matches!(v, Verdict::Consumed), "{v:?}");
         let mut did = self.did();
-        let Some(Did::Carried(out, later)) = did.pop() else {
+        let Some(Did::Carried(out, later, _)) = did.pop() else {
             panic!("{did:?}");
         };
         assert!(did.is_empty());
@@ -342,7 +344,7 @@ fn a_datagram_without_a_checksum_gets_one() {
     };
     let pf = p.stacks.of(&p.vnet);
     let _ = pf.check(&p.vnet, at, packet(&back));
-    let Some(Did::Carried(mut b, later)) = p.did().pop() else {
+    let Some(Did::Carried(mut b, later, _)) = p.did().pop() else {
         panic!();
     };
     // The way out sums up from there.

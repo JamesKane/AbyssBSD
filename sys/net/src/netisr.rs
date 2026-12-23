@@ -14,12 +14,14 @@
 
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use mbuf::Packet;
 use sync::PreemptLock;
 
 use crate::Vnet;
+use crate::ifnet::Later6;
 
 /// The protocols that take queued packets (`NETISR_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,8 @@ fn handler(proto: Proto) -> Option<Handler> {
 #[derive(Debug)]
 struct Waiting {
     q: VecDeque<(Proto, Packet)>,
+    /// Messages that whose thread made them had no stack left to send.
+    out: Vec<Later6>,
     len: [usize; PROTOS],
     /// The last batch's emptied queue, the next one's room.
     spare: VecDeque<(Proto, Packet)>,
@@ -94,6 +98,7 @@ impl Queues {
         Self {
             q: PreemptLock::new(Waiting {
                 q: VecDeque::new(),
+                out: Vec::new(),
                 len: [0; PROTOS],
                 spare: VecDeque::new(),
             }),
@@ -129,6 +134,21 @@ impl Queues {
         Ok(())
     }
 
+    /// Leaves `l` for the thread to send.
+    pub(crate) fn leave(&self, l: Later6) {
+        let mut w = self.q.lock();
+        if w.out.len() >= QLIMIT {
+            drop(w);
+            self.qdrops.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        w.out.push(l);
+        drop(w);
+        if let Some(k) = KICK.get() {
+            k();
+        }
+    }
+
     /// Everything waiting, taken at once.
     fn take(&self) -> VecDeque<(Proto, Packet)> {
         let mut w = self.q.lock();
@@ -155,7 +175,8 @@ impl Queues {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        let w = self.q.lock();
+        w.q.is_empty() && w.out.is_empty()
     }
 }
 
@@ -194,5 +215,11 @@ pub fn drain(vnet: &Arc<Vnet>) -> usize {
         }
     }
     vnet.netisr.give_back(batch);
+    let out = core::mem::take(&mut vnet.netisr.q.lock().out);
+    if let Some(h) = crate::in6_hooks() {
+        for l in out {
+            (h.send)(vnet, l);
+        }
+    }
     n
 }

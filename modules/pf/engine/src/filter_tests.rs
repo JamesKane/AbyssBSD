@@ -115,10 +115,20 @@ impl Process {
     }
 }
 
+/// A packet whose headers are in buffers of a few bytes each, wherever they
+/// happen to end: what FreeBSD's `mbuf` cases try with `dummymbuf(4)`.
 pub(crate) fn packet(b: &[u8]) -> Packet {
+    let (mut data, mut rest) = (Chain::new(), b);
+    for n in [1, 2, 7, 3, 11, 5, 13, 1, 9].into_iter().cycle().take(18) {
+        let (here, more) = rest.split_at(rest.len().min(n));
+        data.append(Chain::from_slice(here).unwrap());
+        rest = more;
+    }
+    data.append(Chain::from_slice(rest).unwrap());
+    assert_eq!(data.len(), b.len());
     Packet {
         hdr: PktHdr::default(),
-        data: Chain::from_slice(b).unwrap(),
+        data,
     }
 }
 
@@ -506,13 +516,7 @@ fn what_is_not_there_yet_is_refused() {
         f(&mut s);
         s.check().unwrap_err()
     };
-    let missing: [&dyn Fn(&mut Settings); 5] = [
-        &|s| s.action = action::SCRUB,
-        &|s| s.keep_state = 2,
-        &|s| s.route = 1,
-        &|s| s.flags = 0x100,
-        &|s| s.scrub_flags = 1,
-    ];
+    let missing: [&dyn Fn(&mut Settings); 2] = [&|s| s.divert_port = 1, &|s| s.flags = 0x80];
     for f in missing {
         assert_eq!(no(f), Errno::EOPNOTSUPP);
     }
@@ -602,7 +606,7 @@ fn skipping_never_changes_an_answer() {
             let r = rules.iter().map(|(r, ())| (Arc::clone(r), Into::Nowhere));
             let mut all: [crate::eval::Sets; crate::rulesets::KINDS] = Default::default();
             all[crate::rulesets::Kind::Filter as usize] = alloc::vec![r.collect::<Vec<_>>()];
-            Program::new(all, &[], Rule::fallback())
+            Program::new(all, Vec::new(), &[], Rule::fallback())
         };
         let world = |g| World::new(Arc::new(g), &held.tables);
         let (fast, plain) = (sets(), sets().plain());
@@ -618,6 +622,7 @@ fn skipping_never_changes_an_answer() {
                 describe4(&packet(&ip4(src, B, body.0, &[], &body.1)), out)
             };
             let d = d.unwrap();
+            let sources = crate::sources::Sources::default();
             let scene = Scene {
                 vnet: &p.vnet,
                 view,
@@ -625,6 +630,9 @@ fn skipping_never_changes_an_answer() {
                 received: None,
                 host: &host,
                 states: None,
+                sources: &sources,
+                packet: None,
+                systems: None,
                 fib: 0,
                 tag: 0,
                 priority: 0,
@@ -702,9 +710,10 @@ fn pieces_do_not_get_by() {
     assert!(p.passes(&piece(0x2000, 16), Dir::In));
     assert!(p.passes(&piece(0x0002, 13), Dir::In));
     for b in [piece(0x6000, 16), piece(0x2000, 13), piece(0x1fff, 16)] {
-        assert_eq!(describe4(&packet(&b), false).unwrap_err(), Reason::Fragment);
+        assert!(!p.passes(&b, Dir::In));
     }
-    // IPv6: none, until they are put together; one that is all, is none.
+    assert_eq!(p.reason(Reason::Fragment), 3);
+    // IPv6's are put together; one that is all, is none.
     let six = |field: u8| {
         ip6(
             44,
@@ -713,7 +722,7 @@ fn pieces_do_not_get_by() {
         )
     };
     assert!(p.passes(&six(0), Dir::In));
-    assert!(!p.passes(&six(1), Dir::In) && !p.passes(&six(8), Dir::In));
+    assert!(!p.passes(&six(1), Dir::In) && p.passes(&six(8), Dir::In));
     // `flags` are looked at in fragments of TCP only.
     let syn = Settings {
         tcp_flags: 0x02,

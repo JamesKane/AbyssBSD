@@ -13,7 +13,7 @@ use sync::SpinLock;
 use crate::across::{Far, embed, extract, onto, proto_of};
 use crate::packet::{Described, Ends, Head, Reason, proto};
 use crate::places::bits_of;
-use crate::pools::{Around, Choice, ENDPOINT, by, fixed, mix, only};
+use crate::pools::{Around, Choice, Chosen, ENDPOINT, by, fixed, mix, only};
 use crate::rule::{Address, INET, INET6, Pool, Rule, Use, kind};
 use crate::states::States;
 
@@ -126,6 +126,8 @@ impl Drop for Mapping {
 pub(crate) struct Translated {
     pub(crate) ends: Ends,
     pub(crate) mapping: Option<Mapping>,
+    /// What it got of the rule's addresses, but for `binat`.
+    pub(crate) by: Option<Chosen>,
 }
 
 /// What a source becomes: the address, the port, and which member of the pool
@@ -139,6 +141,8 @@ struct Ask<'a> {
     p: &'a Described,
     from: Ends,
     pool: (&'a Choice, &'a Pool),
+    rule: &'a Arc<Rule>,
+    which: Use,
 }
 
 /// `pf_get_transaddr`: what rule `r` makes of `p`, by its addresses for
@@ -150,7 +154,7 @@ struct Ask<'a> {
 pub(crate) fn translate(
     a: &Around<'_>,
     states: Option<&States>,
-    r: &Rule,
+    r: &Arc<Rule>,
     (way, pool): (Way, Use),
     p: &Described,
 ) -> Result<Option<Translated>, Reason> {
@@ -160,9 +164,12 @@ pub(crate) fn translate(
         p,
         from: p.ends(),
         pool: (&r.pools[pool as usize], r.set.pool(pool)),
+        rule: r,
+        which: pool,
     };
     let mut ends = ask.from;
     let mut mapping = None;
+    let mut by = None;
     match way {
         Way::Nat => {
             let ports = if p.proto == proto::ICMP {
@@ -176,7 +183,13 @@ pub(crate) fn translate(
                 ask.source(ports)
             };
             let found = found.ok_or(Reason::MapFailed)?;
-            (ends.addr[0], ends.port[0], mapping, _) = found;
+            let member;
+            (ends.addr[0], ends.port[0], mapping, member) = found;
+            by = Some(Chosen {
+                addr: ends.addr[0],
+                family: p.family,
+                member,
+            });
         }
         Way::Binat => {
             let (end, to) = if p.out {
@@ -189,9 +202,12 @@ pub(crate) fn translate(
             let (net, mask) = net.ok_or(Reason::MapFailed)?;
             ends.addr[end] = only(mix(&net, &ends.addr[end], &mask), p.family);
         }
-        Way::Rdr => ask.redirect(r, &mut ends).ok_or(Reason::MapFailed)?,
+        Way::Rdr => {
+            let c = ask.redirect(r, &mut ends);
+            by = Some(c.ok_or(Reason::MapFailed)?);
+        }
     }
-    Ok((ends != ask.from).then_some(Translated { ends, mapping }))
+    Ok((ends != ask.from).then_some(Translated { ends, mapping, by }))
 }
 
 /// `pf_get_transaddr_af`: what `af-to` rule `r` makes of `p` in the other IP
@@ -207,9 +223,9 @@ pub(crate) fn translate(
 pub(crate) fn across(
     a: &Around<'_>,
     states: Option<&States>,
-    r: &Rule,
+    r: &Arc<Rule>,
     p: &Described,
-) -> Result<Option<Far>, Reason> {
+) -> Result<Option<(Far, Chosen)>, Reason> {
     if p.key().is_none() {
         return Ok(None);
     }
@@ -226,7 +242,7 @@ pub(crate) fn across(
     let (family, proto) = (r.set.new_family, proto_of(p.proto));
     let nat = &r.pools[Use::Nat as usize];
     let own = r.set.pool(Use::Nat);
-    let by = nat.pick(own, a, &from.addr[0], family, None);
+    let by = a.pick(r, Use::Nat, (&from.addr[0], p.family), family, None);
     let by = by.ok_or(Reason::Translate)?;
     let (src, member) = (by.addr, by.member);
     let mut ends = Ends {
@@ -284,11 +300,12 @@ pub(crate) fn across(
         });
         ends = free.find(|e| !taken(e)).ok_or(Reason::Translate)?;
     }
-    Ok(Some(Far {
+    let far = Far {
         family,
         proto,
         ends,
-    }))
+    };
+    Ok(Some((far, by)))
 }
 
 /// The ports of `low` to `high`, from one at random up, and then down.
@@ -320,7 +337,7 @@ impl Ask<'_> {
     /// `pf_get_sport`: an address for the source, and a port, one of `low`
     /// to `high` unless both are 0, that together are free.
     fn source(&self, [low, high]: [u16; 2]) -> Option<Source> {
-        let (choice, set) = self.pool;
+        let (_, set) = self.pool;
         let p = self.p;
         let mappings = self
             .states
@@ -334,8 +351,11 @@ impl Ask<'_> {
         }
         let mut first = [0; 16];
         let mut pick = || {
-            let from = &self.from.addr[0];
-            let c = choice.pick(set, self.around, from, p.family, Some(&mut first));
+            let from = (&self.from.addr[0], p.family);
+            let pick = (self.rule, self.which);
+            let c = self
+                .around
+                .pick(pick.0, pick.1, from, p.family, Some(&mut first));
             c.map(|c| (c.addr, first, c.member))
         };
         let (mut addr, _, mut member) = pick()?;
@@ -410,10 +430,13 @@ impl Ask<'_> {
 
     /// The destination's other address and port, and, if the connection
     /// would then be another's, another source port.
-    fn redirect(&self, r: &Rule, ends: &mut Ends) -> Option<()> {
+    fn redirect(&self, r: &Rule, ends: &mut Ends) -> Option<Chosen> {
         let (choice, set) = self.pool;
         let p = self.p;
-        let c = choice.pick(set, self.around, &self.from.addr[0], p.family, None)?;
+        let from = (&self.from.addr[0], p.family);
+        let c = self
+            .around
+            .pick(self.rule, self.which, from, p.family, None)?;
         ends.addr[1] = c.addr;
         if by::of(set.options) == by::BITMASK {
             // By what it was sent to, not who sent it.
@@ -421,7 +444,7 @@ impl Ask<'_> {
             ends.addr[1] = only(mix(&c.addr, &self.from.addr[1], &m.mask), p.family);
         }
         if p.proto == proto::SCTP {
-            return Some(());
+            return Some(c);
         }
         let [low, high] = set.ports;
         if high != 0 {
@@ -437,7 +460,7 @@ impl Ask<'_> {
             ends.port[1] = low;
         }
         if !self.is_taken(ends) {
-            return Some(());
+            return Some(c);
         }
         let ports = around(PORTS, self.around).take(TRIES);
         // Without one, the state's making decides.
@@ -445,10 +468,10 @@ impl Ask<'_> {
         for port in ports {
             ends.port[0] = port;
             if !self.is_taken(ends) {
-                return Some(());
+                return Some(c);
             }
         }
         ends.port[0] = before;
-        Some(())
+        Some(c)
     }
 }

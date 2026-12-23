@@ -8,8 +8,8 @@
 //! Filtering in IP Filter").
 //!
 //! Behavior reference: sys/netpfil/pf/pf.c (`pf_tcp_track_full`,
-//! `pf_tcp_track_sloppy`, `pf_create_state`), without sequence number
-//! modulation, which no rule here can ask for.
+//! `pf_tcp_track_sloppy`, `pf_create_state`); `edit.rs` has what is done to
+//! the numbers of a segment on its way.
 
 use crate::Timeout;
 
@@ -29,6 +29,10 @@ pub(crate) mod level {
     pub(crate) const CLOSING: u8 = 7;
     pub(crate) const FIN_WAIT_2: u8 = 9;
     pub(crate) const TIME_WAIT: u8 = 10;
+    /// `PF_TCPS_PROXY_SRC`, `PF_TCPS_PROXY_DST`: the filter opens the
+    /// connection with the end that asked, and then with the other.
+    pub(crate) const PROXY_FROM: u8 = 11;
+    pub(crate) const PROXY_TO: u8 = 12;
 }
 
 /// `PF_WSCALE_FLAG`: the end sent a window scale, which may be 0; and
@@ -56,6 +60,12 @@ pub(crate) struct Peer {
     pub(crate) scale: u8,
     /// [`level`].
     pub(crate) level: u8,
+    /// What is added to its numbers on their way (`seqdiff`): 0 for nothing.
+    /// Those here are its own.
+    pub(crate) moved: u32,
+    /// While the filter answers for the other end: the largest segment to ask
+    /// for.
+    pub(crate) size: u16,
 }
 
 impl Peer {
@@ -131,6 +141,8 @@ pub(crate) fn first(s: &Segment) -> (Peer, Peer) {
         window: s.window.max(1),
         scale: 0,
         level: level::SYN_SENT,
+        moved: 0,
+        size: 0,
     };
     if s.has(SYN) {
         from.limit = from.limit.wrapping_add(1);

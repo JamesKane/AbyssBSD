@@ -17,6 +17,7 @@ use sync::PerCpuStats;
 use crate::TIMEOUTS;
 use crate::pools::{self, Choice, Member};
 use crate::rulesets::{PATH, normal};
+use crate::sources::{self, For};
 use crate::tables::Table;
 use crate::tags::Tag;
 use crate::wire::{Name, Value, attributes};
@@ -42,6 +43,12 @@ pub(crate) mod action {
     pub(crate) const NO: [u8; 3] = [NO_NAT, NO_BINAT, NO_RDR];
 }
 
+/// `PF_STATE_*`, in `keep_state`.
+pub(crate) mod keep {
+    pub(crate) const MODULATE: u8 = 2;
+    pub(crate) const SYNPROXY: u8 = 3;
+}
+
 /// `PFRULE_*` in `rule_flag`.
 pub(crate) mod flag {
     pub(crate) const RETURN_RST: u32 = 0x1;
@@ -49,6 +56,15 @@ pub(crate) mod flag {
     pub(crate) const RETURN_ICMP: u32 = 0x4;
     pub(crate) const RETURN: u32 = 0x8;
     pub(crate) const NO_SYNC: u32 = 0x10;
+    /// Sources are tracked, and for the rule alone.
+    pub(crate) const SOURCES: u32 = 0x20;
+    pub(crate) const BY_RULE: u32 = 0x40;
+    pub(crate) const NO_DF: u32 = 0x100;
+    /// `scrub fragment no reassemble`.
+    pub(crate) const NOT_REASSEMBLED: u32 = 0x200;
+    pub(crate) const RANDOM_ID: u32 = 0x800;
+    pub(crate) const REASSEMBLE_TCP: u32 = 0x1000;
+    pub(crate) const SET_TOS: u32 = 0x2000;
     pub(crate) const IF_BOUND: u32 = 0x1_0000;
     pub(crate) const SLOPPY: u32 = 0x2_0000;
     pub(crate) const ALLOW_RELATED: u32 = 0x8_0000;
@@ -320,7 +336,7 @@ impl Value for Pool {
 }
 
 /// `PF_RULE_MAX_LABEL_COUNT`.
-const LABELS: usize = 5;
+pub(crate) const LABELS: usize = 5;
 
 /// A rule's labels.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -538,10 +554,6 @@ impl Settings {
         if !self.src.is_valid() || !self.dst.is_valid() {
             return Err(Errno::EINVAL);
         }
-        if self.log != 0 {
-            // It filters as it should: the rest is not refused for this.
-            net::log(4, "pf: log is not supported yet: nothing is logged");
-        }
         if let Some(what) = self.missing() {
             net::log(4, &alloc::format!("pf: {what} is not supported yet"));
             return Err(Errno::EOPNOTSUPP);
@@ -567,36 +579,19 @@ impl Settings {
             | flag::RETURN_ICMP
             | flag::RETURN
             | flag::NO_SYNC
+            | flag::SOURCES
+            | flag::BY_RULE
+            | flag::NO_DF
+            | flag::NOT_REASSEMBLED
+            | flag::RANDOM_ID
+            | flag::REASSEMBLE_TCP
+            | flag::SET_TOS
             | flag::IF_BOUND
             | flag::SLOPPY
             | flag::ALLOW_RELATED
             | flag::AF_TO;
-        let source_tracking = self.max_src_nodes
-            | self.max_src_states
-            | self.max_src_connections
-            | self.max_src_rate_limit;
         [
-            (
-                matches!(self.action, action::SCRUB | action::NO_SCRUB),
-                "a scrub rule",
-            ),
-            (
-                [&self.nat, &self.rdr, &self.route_pool]
-                    .iter()
-                    .any(|p| p.is_sticky()),
-                "sticky-address",
-            ),
-            (self.route != 0, "route-to"),
             (self.flags & !KNOWN != 0, "an option of a rule"),
-            (self.keep_state > 1, "modulate or synproxy state"),
-            (
-                self.scrub_flags & !SET_PRIORITY != 0 || self.max_mss != 0,
-                "scrub",
-            ),
-            (self.min_ttl != 0 || self.set_tos != 0, "scrub"),
-            (self.fingerprint != 0, "os"),
-            (source_tracking != 0, "source tracking"),
-            (!self.overload.is_empty(), "overload"),
             (self.dummynet_pipe | self.dummynet_return != 0, "dnpipe"),
             (self.divert_port != 0, "divert-to"),
             (!self.queue.is_empty(), "queue"),
@@ -613,7 +608,7 @@ pub(crate) struct Call {
     pub(crate) path: Vec<u8>,
     /// 0 if it was named from the main one; else how many steps up from the
     /// rule's own, and one.
-    relative: u8,
+    pub(crate) relative: u8,
     /// All the anchors in it, in turn.
     pub(crate) each: bool,
 }
@@ -667,7 +662,7 @@ impl Call {
     }
 
     /// `pf_kanchor_copyout`: its name in a rule of the anchor at `from`.
-    fn name(&self, from: &[u8]) -> Vec<u8> {
+    pub(crate) fn name(&self, from: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         if self.relative == 0 {
             out.push(b'/');
@@ -709,12 +704,13 @@ pub(crate) struct Tally {
     /// The time of day it last matched.
     last: AtomicU64,
     rated: Rated,
+    sources: [AtomicU64; sources::USES],
 }
 
 /// How many packets matched lately, for `max-pkt-rate` (`struct
 /// counter_rate`).
 #[derive(Debug, Default)]
-struct Rated {
+pub(crate) struct Rated {
     /// When the period began, in milliseconds of uptime.
     since: AtomicU64,
     packets: AtomicU64,
@@ -723,7 +719,7 @@ struct Rated {
 impl Rated {
     /// `counter_ratecheck`: counts one more, and whether that is not more
     /// than `r` allows.
-    fn may(&self, r: Rate, now: u64) -> bool {
+    pub(crate) fn may(&self, r: Rate, now: u64) -> bool {
         // Relaxed: at worst two periods that begin at once are one packet
         // off.
         let since = self.since.load(Ordering::Relaxed);
@@ -739,7 +735,51 @@ impl Rated {
     }
 }
 
+impl Rated {
+    /// `counter_rate_get`: how many there were in this period.
+    pub(crate) fn lately(&self, r: Rate, now: u64) -> u32 {
+        let since = self.since.load(Ordering::Relaxed);
+        if now.wrapping_sub(since) > u64::from(r.seconds) * 1000 {
+            return 0;
+        }
+        u32::try_from(self.packets.load(Ordering::Relaxed)).unwrap_or(u32::MAX)
+    }
+}
+
 impl Tally {
+    /// How many sources it has for `u`.
+    pub(crate) fn sources(&self, u: For) -> u64 {
+        self.sources[u as usize].load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn source_made(&self, u: For) {
+        self.sources[u as usize].fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn source_gone(&self, u: For) {
+        self.sources[u as usize].fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// What there is to tell of an Ethernet rule: how often it was looked at,
+    /// the packets and the bytes in and out, and when it last matched.
+    pub(crate) fn frames(&self) -> (u64, [u64; 2], [u64; 2], u64) {
+        let two = |c: Count| [0, 1].map(|way| self.counts.get(c as usize + way));
+        (
+            self.counts.get(Count::Evaluations as usize),
+            two(Count::Packets),
+            two(Count::Bytes),
+            // Relaxed: for display.
+            self.last.load(Ordering::Relaxed),
+        )
+    }
+
+    /// All but the states that are there.
+    pub(crate) fn clear(&self) {
+        for i in (0..COUNTS).filter(|i| *i != Count::States as usize) {
+            self.counts.clear_word(i);
+        }
+    }
+
     /// A packet was compared with it.
     pub(crate) fn evaluated(&self) {
         self.counts.add(Count::Evaluations as usize, 1);
@@ -778,6 +818,8 @@ pub(crate) struct Rule {
     pub(crate) call: Option<Call>,
     /// The tables its source and destination name.
     pub(crate) tables: [Option<Arc<Table>>; 2],
+    /// Where it puts who is over its limits.
+    pub(crate) overload: Option<Arc<Table>>,
     /// The addresses it translates and routes to, by [`Use`].
     pub(crate) pools: [Choice; USES],
     /// The tag it gives, and the one it asks for.
@@ -816,6 +858,7 @@ impl Rule {
             number,
             call,
             tables: [None, None],
+            overload: None,
             tag: None,
             tagged: None,
             user: by.0,
@@ -842,7 +885,7 @@ impl Rule {
     /// Every table it names.
     pub(crate) fn all_tables(&self) -> impl Iterator<Item = &Arc<Table>> {
         let members = self.pools.iter().flat_map(|p| &p.members);
-        let own = self.tables.iter().flatten();
+        let own = self.tables.iter().chain([&self.overload]).flatten();
         own.chain(members.filter_map(|m| m.table.as_ref()))
     }
 
@@ -883,8 +926,9 @@ impl Rule {
         // Relaxed: for display.
         m.attr(68, &self.did.last.load(Ordering::Relaxed).to_ne_bytes());
         // Source nodes: all, and by what they are for.
-        for ty in [71, 79, 80, 81] {
-            m.attr(ty, &0u64.to_ne_bytes());
+        let [a, b, c] = [For::Limit, For::Nat, For::Route].map(|u| self.did.sources(u));
+        for (ty, n) in [(71, a + b + c), (79, a), (80, b), (81, c)] {
+            m.attr(ty, &n.to_ne_bytes());
         }
         let name = self.call.as_ref().map(|c| c.name(from));
         m.string(72, name.as_deref().unwrap_or(&[]));
@@ -902,9 +946,7 @@ impl Rule {
 
     /// `pf_krule_clear_counters`: all but the states that are there.
     pub(crate) fn clear(&self) {
-        for i in (0..COUNTS).filter(|i| *i != Count::States as usize) {
-            self.did.counts.clear_word(i);
-        }
+        self.did.clear();
     }
 
     /// `set keepcounters`: goes on from where `old` was.

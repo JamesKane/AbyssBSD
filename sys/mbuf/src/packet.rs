@@ -5,6 +5,8 @@
 //! `M_HASHTYPE_*`), sys/kern/uipc_mbuf.c (`m_pullup`, `m_split`,
 //! `m_copypacket`).
 
+use core::num::NonZeroU16;
+
 use crate::chain::Chain;
 use crate::mbuf::{Cluster, Mbuf};
 use crate::{MAX_HDR, MLEN, NoBufs};
@@ -99,6 +101,24 @@ pub struct PktHdr {
     /// 0 for none (`MTAG_8021Q_PCP_IN`, `MTAG_8021Q_PCP_OUT`).
     pub pcp_in: u8,
     pub pcp_out: u8,
+    /// How it was cut before a filter put it together, for IPv6 to cut it so
+    /// again on its way out (`PACKET_TAG_PF_REASSEMBLED`).
+    pub pieces: Option<Pieces>,
+    /// How often a filter sent it another way than its routes, and whether
+    /// that was with a copy (`routed` of `struct pf_mtag`, and
+    /// `PF_MTAG_FLAG_DUPLICATED`).
+    pub turns: u8,
+    pub copied: bool,
+}
+
+/// The fragments that an IPv6 packet was in (`struct pf_fragment_tag`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pieces {
+    /// The most data that one of them had.
+    pub most: NonZeroU16,
+    /// How long the part of the packet is that each of them has.
+    pub unfragmentable: u16,
+    pub id: u32,
 }
 
 impl PktHdr {
@@ -106,6 +126,8 @@ impl PktHdr {
     /// (`m_tag_delete_nonpersistent`).
     pub fn untag(&mut self) {
         (self.tag, self.pcp_in, self.pcp_out) = (0, 0, 0);
+        self.pieces = None;
+        (self.turns, self.copied) = (0, false);
     }
 }
 
@@ -162,6 +184,7 @@ impl Packet {
     }
 
     #[must_use]
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.data.is_empty()
     }

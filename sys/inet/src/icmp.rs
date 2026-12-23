@@ -436,7 +436,7 @@ fn reflect(vnet: &Arc<Vnet>, st: &State, mut m: Packet, ip: &Ip) {
     let Ok(len) = u16::try_from(HDR_LEN + m.len()) else {
         return;
     };
-    let ttl = u8::try_from(crate::tune::IP_TTL.load(Ordering::Relaxed).clamp(0, 255)).unwrap_or(64);
+    let ttl = st.conf.hops();
     let h = Ip::new(proto::ICMP, from, src, len, ttl, ip.tos);
     let Ok(b) = m.prepend(HDR_LEN) else {
         return;

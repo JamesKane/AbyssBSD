@@ -754,6 +754,21 @@ pub(crate) fn current_ref() -> &'static Thread {
     unsafe { &*p }
 }
 
+/// Whether over a quarter of the running thread's kernel stack is in use
+/// (netgraph's test, by `GET_STACK_USAGE`, for whether work that may go deep
+/// is to be left to another thread; but a packet's way out through a filter
+/// takes more than half of ours).
+#[must_use]
+pub fn is_stack_low() -> bool {
+    let here = 0u8;
+    let at = (&raw const here).addr();
+    let t = current_ref();
+    let bottom = t.c_view.kstack;
+    let top = usize::try_from(t.kstack_top).unwrap_or(0);
+    // One without a stack of its own has the boot's.
+    (bottom..top).contains(&at) && (top - at) * 4 > top - bottom
+}
+
 /// A new reference to the running thread.
 #[must_use]
 pub fn current_thread() -> Arc<Thread> {

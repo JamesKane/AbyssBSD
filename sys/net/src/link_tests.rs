@@ -419,6 +419,18 @@ fn a_driver_attaches_runs_while_up_and_follows_moves() {
         data: Chain::from_slice(&fr).unwrap(),
     });
     assert_eq!(v.net.lock().arpstat.received, before + 1);
+    // Given another address, it is to hear everything; its own is not lost.
+    let set = |ll| v.net.lock().set_lladdr(b"tnet7", ll);
+    let promisc = || dev.flags.load(Ordering::Relaxed) & iff::PROMISC != 0;
+    set([2, 0, 0, 0, 0, 8]).unwrap();
+    assert!(promisc());
+    let i = v.net.lock().by_name(b"tnet7").unwrap().clone();
+    assert_eq!(i.flags & iff::PROMISC, 0);
+    assert_eq!(i.lladdr, Some([2, 0, 0, 0, 0, 8]));
+    assert_eq!(i.hwaddr, Some([2, 0, 0, 0, 0, 7]));
+    set([2, 0, 0, 0, 0, 7]).unwrap();
+    assert!(!promisc());
+    assert_eq!(v.net.lock().set_lladdr(b"no", [0; 6]), Err(Errno::ENXIO));
     port.link_state(false);
     assert_eq!(
         v.net.lock().by_name(b"tnet7").unwrap().link_state,

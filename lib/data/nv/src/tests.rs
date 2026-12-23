@@ -88,6 +88,30 @@ fn array3_exact() {
     check(&sample_array3(), v::ARRAY3);
 }
 
+fn sample_scalars() -> NvList {
+    let mut l = NvList::new();
+    l.add("b", Value::Binary(vec![1, 2, 3]));
+    l.add("n", Value::Numbers(vec![7, 0x1234]));
+    let strings = ["one", "", "three"].map(String::from).to_vec();
+    l.add("s", Value::Strings(strings));
+    l
+}
+
+#[test]
+fn binary_and_arrays() {
+    let l = sample_scalars();
+    check(&l, v::SCALARS);
+    assert_eq!(l.get_binary("b"), Some(&[1, 2, 3][..]));
+    assert_eq!(l.get_numbers("n"), Some(&[7, 0x1234][..]));
+    assert_eq!(l.get_strings("s").unwrap()[2], "three");
+    // One number fewer than there are bytes for, and one string more.
+    for (at, n) in [(54, 1), (91, 4)] {
+        let mut b = v::SCALARS.to_vec();
+        b[at] = n;
+        assert_eq!(NvList::unpack(&b), Err(Error::BadData), "at {at}");
+    }
+}
+
 #[test]
 fn flags() {
     let mut l = NvList::with_flags(FLAG_IGNORE_CASE);
@@ -238,6 +262,7 @@ fn fuzz_random_truncated_flipped() {
     let seeds = [
         sample_array3().pack(),
         sample_nested().pack(),
+        sample_scalars().pack(),
         v::BOOL.to_vec(),
     ];
     for _ in 0..20000 {

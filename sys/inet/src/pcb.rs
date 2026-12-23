@@ -1558,7 +1558,7 @@ fn selectsrc6(me: &Pcb, dst: &In6, zone: u32) -> Result<(In6, u32), Errno> {
     let st = crate::state::of(&me.vnet);
     let o = me
         .socket()
-        .map_or_else(crate::IpOpts::new, |s| s.inner.lock().ip);
+        .map_or_else(|| crate::IpOpts::new(&me.vnet), |s| s.inner.lock().ip);
     let req = crate::in6::SrcReq {
         dst: *dst,
         zone: u16::try_from(zone).unwrap_or(0),

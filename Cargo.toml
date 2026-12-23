@@ -12,6 +12,7 @@ members = [
     "modules/panthor",
     "modules/pf",
     "modules/pf/engine",
+    "modules/pflog",
     "modules/zfs",
     "modules/zfs/spl",
     "sys/module",

@@ -14,7 +14,7 @@ use abi::net::{IFT_LOOP, IFT_PPP, iff};
 use mbuf::{Packet, csum, flags};
 
 use crate::Family;
-use crate::addr::{In6, v4_of};
+use crate::addr::{In6, router_family, v4_of};
 use crate::arp::{self, Resolved};
 use crate::ether::{self, Header};
 use crate::ifnet::Net;
@@ -134,7 +134,7 @@ fn output_in(
         t if ether::is_ether(t) => {
             let src = lladdr.ok_or(Errno::EAFNOSUPPORT)?;
             let mut slot = Some(m);
-            let dst = match family {
+            let dst = match router_family(family, nexthop) {
                 Family::Inet => {
                     match arp::resolve(n, ifindex, is_gw, &mut slot, v4_of(nexthop), now)? {
                         Resolved::Addr(a) => a,

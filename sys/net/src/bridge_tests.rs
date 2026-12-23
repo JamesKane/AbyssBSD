@@ -17,6 +17,7 @@ use crate::bridge::{self, Bridge, VlanSet};
 use crate::clone::{self, Ctx};
 use crate::ifnet::Ifaddr;
 use crate::link::Link;
+use crate::pfil::{At, Dir, Filter, Point, Verdict};
 use crate::tuntap::{Kind, WriteLen};
 use crate::{Family, Vnet, netisr};
 
@@ -712,4 +713,93 @@ fn a_renamed_interface_keeps_its_bridge_and_is_announced() {
     assert_eq!(l.br.net.lock().rename(b"uplink", &l.b1), Err(Errno::EEXIST));
     assert_eq!(l.br.net.lock().rename(b"uplink", ""), Err(Errno::EINVAL));
     assert_eq!(l.br.net.lock().rename(b"nonesuch", "x"), Err(Errno::ENXIO));
+}
+
+/// What it is shown, and what it says no to.
+struct Watch {
+    seen: sync::SpinLock<Vec<(u16, Dir)>>,
+    no: Option<(u16, Dir)>,
+}
+
+impl Filter for Watch {
+    fn check(&self, _: &Arc<Vnet>, at: At, m: Packet) -> Verdict {
+        let mut first = [0u8; 1];
+        m.data.copy_out(0, &mut first);
+        assert_eq!(first, [0x45], "a packet, not a frame");
+        self.seen.lock().push((at.ifindex, at.dir));
+        if self.no == Some((at.ifindex, at.dir)) {
+            return Verdict::Dropped;
+        }
+        Verdict::Pass(m)
+    }
+}
+
+/// An IPv4 packet in a frame.
+fn framed(from: [u8; 6], to: [u8; 6]) -> Packet {
+    let ip = [
+        0x45, 0, 0, 20, 0, 0, 0, 0, 64, 17, 0xf6, 0xd5, 192, 0, 2, 1, 192, 0, 2, 2,
+    ];
+    let b = [&to[..], &from, &[8, 0], &ip].concat();
+    Packet {
+        hdr: mbuf::PktHdr::default(),
+        data: Chain::from_slice(&b).unwrap(),
+    }
+}
+
+#[test]
+fn filters_see_what_crosses_a_bridge() {
+    let l = lan();
+    let [br, b0, b1] = [&l.bname, &l.b0, &l.b1].map(|n| index(&l.br, n));
+    let (h1, h2) = (lladdr(&l.h1, &l.a0), lladdr(&l.h2, &l.a1));
+    let crossed = |from: u16, m: Packet, no| {
+        let w = Arc::new(Watch {
+            seen: sync::SpinLock::new(Vec::new()),
+            no,
+        });
+        let f = w.clone() as Arc<dyn Filter>;
+        l.br.pfil.add(Point::Ip, f.clone());
+        let sent = || {
+            let n = l.br.net.lock();
+            n.by_name(l.bname.as_bytes()).unwrap().stats.opackets.get()
+        };
+        let before = sent();
+        let mut m = m;
+        m.hdr.rcvif = from;
+        crate::ether::input(&l.br, m);
+        let n = sent() - before;
+        l.br.pfil.remove(Point::Ip, &f);
+        let seen = w.seen.lock().clone();
+        (seen, n)
+    };
+    let (set, conf) = (Ordering::Relaxed, &l.br.bridge);
+    // Not asked for, none is shown anything.
+    assert_eq!(crossed(b0, framed(h1, [255; 6]), None), (alloc::vec![], 1));
+    conf.pfil_member.store(1, set);
+    conf.pfil_bridge.store(1, set);
+    // To everywhere: of the bridge once.
+    let all = alloc::vec![(b0, Dir::In), (br, Dir::In), (br, Dir::Out), (b1, Dir::Out)];
+    let (seen, n) = crossed(b0, framed(h1, [255; 6]), None);
+    // The copy for this host is another, which does not cross it.
+    assert_eq!((&seen[..4], n), (&all[..], 1));
+    // To one that is known.
+    crossed(b1, framed(h2, [255; 6]), None);
+    assert_eq!(crossed(b0, framed(h1, h2), None), (all.clone(), 1));
+    for (i, no) in all.iter().enumerate() {
+        let (seen, n) = crossed(b0, framed(h1, h2), Some(*no));
+        assert_eq!((seen.len(), n), (i + 1, 0));
+    }
+    conf.pfil_bridge.store(0, set);
+    let some = alloc::vec![all[0], all[3]];
+    assert_eq!(crossed(b0, framed(h1, h2), None), (some, 1));
+    // One that is no IP packet does not cross at all, unless that is let.
+    let mut other = framed(h1, h2);
+    other.data.copy_in(12, &[0x90, 0]).unwrap();
+    let copy = other.copy().unwrap();
+    assert_eq!(crossed(b0, other, None), (alloc::vec![], 0));
+    conf.pfil_onlyip.store(0, set);
+    assert_eq!(crossed(b0, copy, None), (alloc::vec![], 1));
+    // Nor one whose header is wrong.
+    let mut bad = framed(h1, h2);
+    bad.data.copy_in(14 + 8, &[1]).unwrap();
+    assert_eq!(crossed(b0, bad, None), (alloc::vec![], 0));
 }

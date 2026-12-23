@@ -1,0 +1,173 @@
+$ jexec rf pfctl -e
+pf enabled
+(exit 0)
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass all flags S/SA keep state
+(: r1)
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass in on in2 route-to (two1 203.0.113.2) inet proto tcp from any to 10.9.9.9 port = daytime flags S/SA keep state
+pass out all flags S/SA keep state
+(: r2)
+2 all tcp 10.9.9.9:13 <- 192.0.2.2:<port> FIN_WAIT_2:FIN_WAIT_2
+2 all tcp 192.0.2.2:<port> -> 10.9.9.9:13 FIN_WAIT_2:FIN_WAIT_2
+4 [<seq>] wscale <n> [<seq>] wscale <n>
+3 age <t>, expires in <t>, <n>, rule 0
+1 age <t>, expires in <t>, <n>, rule 1
+2 id: <id> creatorid: <id>
+2 id: <id> creatorid: <id> route-to: 203.0.113.2@two1
+2 origif: in2
+1 origif: one1
+1 origif: two1
+2 all tcp 10.9.9.9:13 <- 192.0.2.2:<port> FIN_WAIT_2:FIN_WAIT_2
+2 all tcp 192.0.2.2:<port> -> 10.9.9.9:13 FIN_WAIT_2:FIN_WAIT_2
+No ALTQ support in kernel
+ALTQ related functions disabled
+pass in on in2 route-to (two1 203.0.113.2) inet proto tcp from any to 10.9.9.9 port = daytime flags S/SA keep state
+[ <n> States: 1 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass out all flags S/SA keep state
+[ <n> States: 1 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+1 packets transmitted, 1 packets received, <p>% packet loss
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass in all flags S/SA keep state (if-bound)
+pass out on one1 route-to (two1 203.0.113.2) inet proto tcp from any to 10.9.9.9 flags S/SA keep state (if-bound)
+(: r2)
+1 all icmp 10.9.9.9:8 -> 192.0.2.2:<port> 0:0
+1 all icmp 192.0.2.2:<port> -> 10.9.9.9:8 0:0
+2 all tcp 10.9.9.9:13 <- 192.0.2.2:<port> FIN_WAIT_2:FIN_WAIT_2
+2 all tcp 192.0.2.2:<port> -> 10.9.9.9:13 FIN_WAIT_2:FIN_WAIT_2
+1 in2 tcp 10.9.9.9:13 <- 192.0.2.2:<port> FIN_WAIT_2:FIN_WAIT_2
+1 two1 tcp 192.0.2.2:<port> -> 10.9.9.9:13 FIN_WAIT_2:FIN_WAIT_2
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass in on in2 route-to { (one1 198.51.100.2), (two1 203.0.113.2) } round-robin inet proto tcp from any to 10.9.9.9 flags S/SA keep state
+pass out all flags S/SA keep state
+(: r2)
+(: r1)
+(: r2)
+(: r1)
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass in on in2 route-to { (one1 198.51.100.2), (two1 203.0.113.2) } round-robin sticky-address inet proto tcp from any to 10.9.9.9 flags S/SA keep state
+pass out all flags S/SA keep state
+(: r2)
+(: r2)
+(: r2)
+(-s 192.0.2.3: r1)
+(-s 192.0.2.3: r1)
+192.0.2.2 -> 203.0.113.2 ( states 3, connections 0, rate <r>/0s )
+192.0.2.3 -> 198.51.100.2 ( states 2, connections 0, rate <r>/0s )
+No ALTQ support in kernel
+ALTQ related functions disabled
+age <t>, <n>, filter rule 0, route sticky-address
+age <t>, <n>, filter rule 0, route sticky-address
+192.0.2.2 -> 203.0.113.2 ( states 3, connections 0, rate <r>/0s )
+192.0.2.3 -> 198.51.100.2 ( states 2, connections 0, rate <r>/0s )
+$ jexec rf pfctl -K 192.0.2.2
+killed 1 src nodes from 1 sources and 0 destinations
+(exit 0)
+192.0.2.3 -> 198.51.100.2 ( states 2, connections 0, rate <r>/0s )
+$ jexec rf pfctl -F Sources
+source tracking entries cleared
+(exit 0)
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass in on two1 reply-to (two1 203.0.113.2) inet proto tcp from any to 192.0.2.2 flags S/SA keep state
+pass all flags S/SA keep state
+(back: )
+1 all icmp 10.9.9.9:8 -> 192.0.2.2:<port> 0:0
+1 all icmp 192.0.2.2:<port> -> 10.9.9.9:8 0:0
+9 all tcp 10.9.9.9:13 <- 192.0.2.2:<port> FIN_WAIT_2:FIN_WAIT_2
+2 all tcp 10.9.9.9:13 <- 192.0.2.3:<port> FIN_WAIT_2:FIN_WAIT_2
+1 all tcp 172.16.0.1:<port> -> 192.0.2.2:<port> TIME_WAIT:TIME_WAIT
+9 all tcp 192.0.2.2:<port> -> 10.9.9.9:13 FIN_WAIT_2:FIN_WAIT_2
+1 all tcp 192.0.2.2:<port> <- 172.16.0.1:<port> TIME_WAIT:TIME_WAIT
+2 all tcp 192.0.2.3:<port> -> 10.9.9.9:13 FIN_WAIT_2:FIN_WAIT_2
+1 in2 tcp 10.9.9.9:13 <- 192.0.2.2:<port> FIN_WAIT_2:FIN_WAIT_2
+1 two1 tcp 192.0.2.2:<port> -> 10.9.9.9:13 FIN_WAIT_2:FIN_WAIT_2
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass in on in2 dup-to (two1 203.0.113.2) inet proto icmp from any to 198.51.100.2 keep state
+pass out all flags S/SA keep state
+2 packets transmitted, 2 packets received, <p>% packet loss
+4 packets not forwardable
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+block drop in quick from <bad> to any
+pass in on in2 inet proto tcp from any to 10.9.9.9 port = daytime flags S/SA keep state (source-track rule, max-src-conn-rate 2/100, overload <bad> flush global, src.track 100)
+pass out all flags S/SA keep state
+(: r1)
+(: r1)
+(: )
+$ jexec rf pfctl -t bad -T show
+192.0.2.2
+(exit 0)
+(: )
+(-s 192.0.2.3: r1)
+192.0.2.2 -> 0.0.0.0 ( states 0, connections 0, rate <r>/100s )
+192.0.2.3 -> 0.0.0.0 ( states 1, connections 1, rate <r>/100s )
+No ALTQ support in kernel
+ALTQ related functions disabled
+age <t>, <n>, filter rule 1, limit source-track
+age <t>, expires in <t>, <n>, filter rule 1, limit source-track
+192.0.2.2 -> 0.0.0.0 ( states 0, connections 0, rate <r>/100s )
+192.0.2.3 -> 0.0.0.0 ( states 1, connections 1, rate <r>/100s )
+sed: 1: "/^Source/,/^Counters/p; ...": unterminated regular expression
+No ALTQ support in kernel
+ALTQ related functions disabled
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass in on in2 inet proto tcp from any to 10.9.9.9 port = daytime flags S/SA keep state (source-track rule, max-src-nodes 1)
+pass out all flags S/SA keep state
+block drop in on in2 inet proto tcp from any to 10.9.9.9 port = discard
+(: r1)
+(-s 192.0.2.3: )
+No ALTQ support in kernel
+ALTQ related functions disabled
+max-src-nodes 2 <r>
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass in on in2 inet proto tcp from any to 10.9.9.9 port = daytime flags S/SA keep state (source-track global, max-src-states 1)
+pass out all flags S/SA keep state
+(: r1)
+(: )
+No ALTQ support in kernel
+ALTQ related functions disabled
+age <t>, <n>, limit source-track
+192.0.2.2 -> 0.0.0.0 ( states 1, connections 1, rate <r>/0s )
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass all flags S/SA keep state
+block drop in on in2 inet proto tcp from any os "Windows" to any port = daytime
+(: r1)
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+pass all flags S/SA keep state
+block drop in on in2 inet proto tcp from any os "unknown" to any port = daytime
+(: )
+$ jexec rf pfctl -f /var/tmp/diff.pfroute/pf.conf
+(exit 0)
+scrub all fragment reassemble
+pass all flags S/SA keep state
+pass in on in2 route-to (two1 2001:db8:c::2) inet6 proto ipv6-icmp from 2001:db8:a::2 to 2001:db8:9::/64 keep state
+2 packets transmitted, 2 packets received, <p>% packet loss
+1 packets transmitted, 0 packets received, <p>% packet loss
+IP6 (hlim 64, next-header ICMPv6 (58), payload length 1240) 2001:db8:a::1 > 2001:db8:a::2: [icmp6 sum ok] ICMP6, packet too big, mtu 1300
+quoted 0000 6000 0000 04d8 3a40 2001 0db8 000a 0000
+quoted 0010 0000 0000 0000 0001 2001 0db8 000a 0000
+quoted 0020 0000 0000 0000 0002 0200 (sum) 0000 0514
+quoted 0030 6000 0000 0500 2c(hops) 2001 0db8 000a 0000
+quoted 0040 0000 0000 0000 0002 2001 0db8 0009 0000
+quoted 0050 0000 0000 0000 0009 3a00 0001 (id)
+IP6 (hlim 64, next-header ICMPv6 (58), payload length 1240) 2001:db8:a::1 > 2001:db8:a::2: [icmp6 sum ok] ICMP6, packet too big, mtu 1300
+quoted 0000 6000 0000 04d8 3a40 2001 0db8 000a 0000
+quoted 0010 0000 0000 0000 0001 2001 0db8 000a 0000
+quoted 0020 0000 0000 0000 0002 0200 (sum) 0000 0514
+quoted 0030 6000 0000 0500 2c(hops) 2001 0db8 000a 0000
+quoted 0040 0000 0000 0000 0002 2001 0db8 0009 0000
+quoted 0050 0000 0000 0000 0009 3a00 04f9 (id)
+(kldunload 0)

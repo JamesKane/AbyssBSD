@@ -293,6 +293,7 @@ pub(crate) fn init(s: &Sleepable) {
         net::set_numfibs(n);
     }
     net::set_uptime(uptime_s);
+    net::set_stack_low(sched::is_stack_low);
     net::set_log(|pri, msg| crate::klog::log(pri, format_args!("{msg}")));
     net::set_realtime(now_s);
     net::init();

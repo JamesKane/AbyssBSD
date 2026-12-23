@@ -183,8 +183,7 @@ pub mod tune {
     pub static RESERVEDHIGH: AtomicI32 = AtomicI32::new(1023);
     pub static RESERVEDLOW: AtomicI32 = AtomicI32::new(0);
     pub static RANDOMIZED: AtomicI32 = AtomicI32::new(1);
-    /// `net.inet.ip.ttl`, `net.inet6.ip6.hlim`.
-    pub static IP_TTL: AtomicI32 = AtomicI32::new(64);
+    /// `net.inet6.ip6.hlim`.
     pub static IP6_HLIM: AtomicI32 = AtomicI32::new(64);
     /// `net.inet6.ip6.v6only`.
     pub static V6ONLY: AtomicI32 = AtomicI32::new(1);
@@ -332,6 +331,7 @@ pub fn init() {
         may_tell: answer::may_tell,
         owner: answer::owner,
         carry: answer::carry,
+        cut: ip::cut,
     });
     net::set_in6_hooks(net::In6Hooks {
         resolve: nd6::resolve,
@@ -455,9 +455,9 @@ pub(crate) struct IpOpts {
 }
 
 impl IpOpts {
-    fn new() -> Self {
+    fn new(vnet: &Vnet) -> Self {
         Self {
-            ttl: u8::try_from(tune::IP_TTL.load(Ordering::Relaxed)).unwrap_or(64),
+            ttl: state::of(vnet).conf.hops(),
             tos: 0,
             minttl: 0,
             mttl: 1,
@@ -724,7 +724,7 @@ impl Socket {
                 linger: 0,
                 rcv,
                 snd,
-                ip: IpOpts::new(),
+                ip: IpOpts::new(vnet),
                 dgrams: VecDeque::new(),
                 stream: mbuf::Chain::default(),
                 sndq: mbuf::Chain::default(),
