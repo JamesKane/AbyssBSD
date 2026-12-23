@@ -1640,6 +1640,9 @@ pub(crate) fn exports() {
     export::keep!(
         DmaTag::alloc_limit,
         DmaTag::floor,
+        DmaOwner::stopped,
+        DmaOwner::stopping,
+        give_back,
         alloc::vec::Vec::<u64>::push,
         core::ptr::drop_in_place::<alloc::sync::Arc<dyn IoDomain>>,
     );

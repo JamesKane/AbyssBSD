@@ -353,6 +353,7 @@ pub(crate) fn keep() {
         arc_fence,
         arc_wake,
         arc_iodomain,
+        arc_dma_owner,
         arc_thread,
         arc_object,
         arc_pci_child,
@@ -483,6 +484,7 @@ drop_slow!(arc_syncobj, drm::syncobj::SyncObj);
 drop_slow!(arc_fence, dyn drm::syncobj::Fence);
 drop_slow!(arc_wake, dyn event::Wake, "dyn event::notify::Wake");
 drop_slow!(arc_iodomain, dyn vm::dma::IoDomain);
+drop_slow!(arc_dma_owner, vm::dma::DmaOwner, "vm::dma::owner::DmaOwner");
 drop_slow!(arc_thread, sched::Thread, "sched::thread::Thread");
 drop_slow!(arc_object, vm::object::Object);
 drop_slow!(arc_pager, dyn vm::object::Pager);
