@@ -48,6 +48,9 @@ pub struct Stats {
     /// (`struct icmp6_ifstat`, [`icmp6_ifs`]) for it.
     pub in6: [AtomicU64; in6_ifs::N],
     pub icmp6: [AtomicU64; icmp6_ifs::N],
+    /// The packet filter's (`struct pfi_kkif`): the packets and then the
+    /// bytes of each family, way, and whether it dropped them.
+    pub filtered: sync::PerCpuStats<16>,
 }
 
 /// `struct in6_ifstat`'s fields.
@@ -130,6 +133,7 @@ impl Default for Stats {
             ierrors: sync::PerCpuU64::new(),
             in6: [const { AtomicU64::new(0) }; in6_ifs::N],
             icmp6: [const { AtomicU64::new(0) }; icmp6_ifs::N],
+            filtered: sync::PerCpuStats::new(),
         }
     }
 }

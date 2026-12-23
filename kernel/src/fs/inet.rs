@@ -101,10 +101,12 @@ impl Drop for InetFile {
 /// The caller's privileges as the protocols need them.
 pub(crate) fn cred() -> inet::Cred {
     use crate::cred::Priv;
-    let uid = crate::proc::Process::with_current(|p| p.cred().euid())
-        .unwrap_or_else(|| super::cred_arc().euid());
+    let ids = |c: &crate::cred::Ucred| (c.euid(), c.egid());
+    let (uid, gid) = crate::proc::Process::with_current(|p| ids(&p.cred()))
+        .unwrap_or_else(|| ids(&super::cred_arc()));
     inet::Cred {
         uid,
+        gid,
         reservedport: super::priv_check(Priv::NetinetReservedport).is_ok(),
         reuseport: super::priv_check(Priv::NetinetReuseport).is_ok(),
         bindany: super::priv_check(Priv::NetinetBindany).is_ok(),
@@ -122,6 +124,7 @@ pub(crate) fn cred_of(s: &Sleepable) -> inet::Cred {
     let c = super::cred(s);
     inet::Cred {
         uid: c.euid(),
+        gid: c.egid(),
         reservedport: c.priv_check(Priv::NetinetReservedport).is_ok(),
         reuseport: c.priv_check(Priv::NetinetReuseport).is_ok(),
         bindany: c.priv_check(Priv::NetinetBindany).is_ok(),

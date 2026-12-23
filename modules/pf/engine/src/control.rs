@@ -171,10 +171,10 @@ impl Family for Stacks {
             }
             cmd::GET_STATUS => {
                 let mut m = r.reply();
-                pf.status(&mut m);
+                pf.status(r.vnet, &mut m);
                 out.extend(m.finish());
             }
-            cmd::CLEAR_STATUS => pf.clear_status(),
+            cmd::CLEAR_STATUS => pf.clear_status(r.vnet),
             cmd::SET_DEBUG => pf.settings.lock().debug = r.number(FIRST)?,
             cmd::SET_TIMEOUT => {
                 pf.set_timeout(r.number(FIRST)?, r.number(SECOND)?)?;
@@ -218,7 +218,8 @@ impl Family for Stacks {
                 let (rule, held) = {
                     let mut t = pf.rulesets.lock();
                     let rule = t.rule(which, nr)?;
-                    let held = t.held(&rule);
+                    let section = net::view::enter();
+                    let held = t.held(&rule, r.vnet.net.view(&section));
                     (rule, held)
                 };
                 let from = &anchor[anchor.iter().take_while(|c| **c == b'/').count()..];
@@ -298,7 +299,7 @@ impl Family for Stacks {
 
 impl Pf {
     /// `pf_handle_get_status`'s reply.
-    fn status(&self, m: &mut Msg) {
+    fn status(&self, vnet: &net::Vnet, m: &mut Msg) {
         // A copy, so that nothing is allocated under the lock but it.
         let s = self.settings.lock().clone();
         m.string(gs::IFNAME, &s.interface);
@@ -343,17 +344,20 @@ impl Pf {
         counters(gs::SCOUNTERS, &mut self.node_counters.values());
         // The interface of `set loginterface`: bytes by family and way,
         // packets by family, way and whether they passed.
-        for (ty, n) in [(gs::BCOUNTERS, 4), (gs::PCOUNTERS, 8)] {
+        let counts = ifaces::counts(vnet, &s.interface);
+        let (packets, bytes) = counts.split_at(ifaces::BYTES);
+        let bytes: Vec<u64> = bytes.as_chunks().0.iter().map(|[a, b]| a + b).collect();
+        for (ty, values) in [(gs::BCOUNTERS, &*bytes), (gs::PCOUNTERS, packets)] {
             let at = m.nest(ty);
-            for _ in 0..n {
-                m.attr(0, &0u64.to_ne_bytes());
+            for n in values {
+                m.attr(0, &n.to_ne_bytes());
             }
             m.end_nest(at);
         }
         m.attr(gs::CHKSUM, &s.checksum);
     }
 
-    fn clear_status(&self) {
+    fn clear_status(&self, vnet: &net::Vnet) {
         self.reasons.clear();
         self.limit_counters.clear();
         if let Some(s) = self.states.get() {
@@ -362,7 +366,12 @@ impl Pf {
             }
         }
         self.node_counters.clear();
-        self.settings.lock().since = net::uptime();
+        let name = {
+            let mut s = self.settings.lock();
+            s.since = net::uptime();
+            s.interface.clone()
+        };
+        self.interfaces.lock().zero(vnet, &name, seconds());
     }
 
     /// `pf_ioctl_set_timeout`: the one before.
@@ -554,7 +563,7 @@ impl Stacks {
         // The answer to the requests of an index and a value.
         let mut answer = None;
         match req {
-            CLRSTATUS => pf.clear_status(),
+            CLRSTATUS => pf.clear_status(vnet),
             SETDEBUG => pf.settings.lock().debug = word(arg, 0)?,
             SETTIMEOUT => answer = Some(pf.set_timeout(word(arg, 0)?, word(arg, 1)?)?),
             GETTIMEOUT => answer = Some(pf.timeout(word(arg, 0)?)?),
@@ -638,6 +647,11 @@ impl Stacks {
         }
         Ok(())
     }
+}
+
+/// The time of day, as `pf`'s structures have it.
+fn seconds() -> u32 {
+    u32::try_from(now()).unwrap_or(u32::MAX)
 }
 
 /// The name at the start of a `struct pfioc_iface`.
@@ -779,14 +793,13 @@ impl Pf {
         // count.
         let room = elements(arg, (7, 6), RECORD)?;
         let array = list_place(arg.get(16..24).ok_or(Errno::EINVAL)?, 1)?[0];
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "32 bits in the structure"
-        )]
-        let now = net::realtime() as u32;
         let n = ifaces::Names::of(vnet);
-        let (records, found) = self.interfaces.lock().list(&n, iface_name(arg)?, room, now);
+        let named = self.rulesets.lock().interfaces();
+        let counts = |name: &[u8]| ifaces::counts(vnet, name);
+        let filter = iface_name(arg)?;
+        let mut all = self.interfaces.lock();
+        let (records, found) = all.list(&n, filter, room, seconds(), &named, &counts);
+        drop(all);
         for (i, b) in records.iter().enumerate() {
             user.copy_out(b, array.wrapping_add((i * RECORD) as u64))?;
         }

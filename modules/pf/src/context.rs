@@ -74,6 +74,11 @@ fn wait(done: &mut dyn FnMut() -> bool) {
     sched::wait_for(&s, &TURNS, done, None, false);
 }
 
+/// The uptime in milliseconds.
+fn clock() -> u64 {
+    sched::now_ns() / 1_000_000
+}
+
 fn wake() {
     TURNS.wake_all();
 }
@@ -146,6 +151,7 @@ pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
         kick,
         wait,
         wake,
+        clock,
     }));
     let control = Arc::new(Control(Arc::clone(&stacks)));
     // `UID_ROOT`, `GID_WHEEL`, 0600.

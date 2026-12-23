@@ -17,6 +17,7 @@ use sync::PerCpuStats;
 use crate::TIMEOUTS;
 use crate::rulesets::{PATH, normal};
 use crate::tables::Table;
+use crate::tags::Tag;
 use crate::wire::{Name, Value, attributes};
 
 /// `AF_INET`, `AF_INET6`.
@@ -42,12 +43,15 @@ pub(crate) mod flag {
     pub(crate) const ALLOW_RELATED: u32 = 0x8_0000;
 }
 
-/// `PF_ADDR_*`, without those there is no use for yet: a source without a
-/// route (1), one by the wrong interface (4), and none at all (6).
+/// `PF_ADDR_*`.
 pub(crate) mod kind {
     pub(crate) const MASK: u8 = 0;
+    /// Without a route.
+    pub(crate) const NO_ROUTE: u8 = 1;
     pub(crate) const DYNAMIC: u8 = 2;
     pub(crate) const TABLE: u8 = 3;
+    /// By another interface than an answer would leave by.
+    pub(crate) const URPF_FAILED: u8 = 4;
     pub(crate) const RANGE: u8 = 5;
 }
 
@@ -64,7 +68,7 @@ pub(crate) struct Address {
     pub(crate) kind: u8,
     /// `PFI_AFLAG_*`, for a dynamic one.
     pub(crate) flags: u8,
-    /// How many addresses its table holds, for telling.
+    /// How many addresses its table or interface has, for telling.
     pub(crate) count: u32,
 }
 
@@ -94,7 +98,7 @@ impl Address {
         match self.kind {
             kind::DYNAMIC => {
                 self.interface.write(m, 3);
-                m.u32(8, 0);
+                m.u32(8, self.count);
             }
             kind::TABLE => {
                 self.table.write(m, 4);
@@ -453,6 +457,10 @@ settings! {
 /// The largest ICMP type (`ICMP_MAXTYPE`).
 const MAX_ICMP: u16 = 40;
 
+/// `PFSTATE_SETPRIO` in `scrub_flags`, and `PF_PRIO_MAX`.
+pub(crate) const SET_PRIORITY: u16 = 0x200;
+const MAX_PRIORITY: u8 = 7;
+
 /// `-1`: the packet's own routing table.
 pub(crate) const OWN_TABLE: u32 = u32::MAX;
 
@@ -482,6 +490,14 @@ impl Settings {
         if let Some(what) = self.missing() {
             net::log(4, &alloc::format!("pf: {what} is not supported yet"));
             return Err(Errno::EOPNOTSUPP);
+        }
+        let prios = [self.set_priority, self.set_priority_reply];
+        if self.scrub_flags & SET_PRIORITY != 0 && prios.iter().any(|p| *p > MAX_PRIORITY)
+            || [&self.src, &self.dst]
+                .iter()
+                .any(|e| e.address.kind > kind::RANGE)
+        {
+            return Err(Errno::EINVAL);
         }
         if self.rtable != OWN_TABLE && self.rtable > 0 && self.rtable >= net::numfibs() {
             return Err(Errno::EBUSY);
@@ -514,7 +530,10 @@ impl Settings {
             (self.route != 0, "route-to"),
             (self.flags & !KNOWN != 0, "an option of a rule"),
             (self.keep_state > 1, "modulate or synproxy state"),
-            (self.scrub_flags != 0 || self.max_mss != 0, "scrub"),
+            (
+                self.scrub_flags & !SET_PRIORITY != 0 || self.max_mss != 0,
+                "scrub",
+            ),
             (self.min_ttl != 0 || self.set_tos != 0, "scrub"),
             (self.fingerprint != 0, "os"),
             (source_tracking != 0, "source tracking"),
@@ -522,16 +541,6 @@ impl Settings {
             (self.dummynet_pipe | self.dummynet_return != 0, "dnpipe"),
             (self.divert_port != 0, "divert-to"),
             (!self.queue.is_empty(), "queue"),
-            (
-                [&self.src, &self.dst]
-                    .iter()
-                    .any(|e| !matches!(e.address.kind, kind::MASK | kind::RANGE | kind::TABLE)),
-                "an address of an interface or a route",
-            ),
-            (!self.tag.is_empty() || !self.tagged.is_empty(), "tag"),
-            (self.users.op | self.groups.op != 0, "user or group"),
-            (self.priority != 0, "prio"),
-            (self.rate.limit != 0, "max-pkt-rate"),
         ]
         .into_iter()
         .find_map(|(asked, what)| asked.then_some(what))
@@ -640,6 +649,35 @@ pub(crate) struct Tally {
     counts: PerCpuStats<COUNTS>,
     /// The time of day it last matched.
     last: AtomicU64,
+    rated: Rated,
+}
+
+/// How many packets matched lately, for `max-pkt-rate` (`struct
+/// counter_rate`).
+#[derive(Debug, Default)]
+struct Rated {
+    /// When the period began, in milliseconds of uptime.
+    since: AtomicU64,
+    packets: AtomicU64,
+}
+
+impl Rated {
+    /// `counter_ratecheck`: counts one more, and whether that is not more
+    /// than `r` allows.
+    fn may(&self, r: Rate, now: u64) -> bool {
+        // Relaxed: at worst two periods that begin at once are one packet
+        // off.
+        let since = self.since.load(Ordering::Relaxed);
+        if now.wrapping_sub(since) >= u64::from(r.seconds) * 1000
+            && self
+                .since
+                .compare_exchange(since, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            self.packets.store(0, Ordering::Relaxed);
+        }
+        self.packets.fetch_add(1, Ordering::Relaxed) < u64::from(r.limit)
+    }
 }
 
 impl Tally {
@@ -681,6 +719,9 @@ pub(crate) struct Rule {
     pub(crate) call: Option<Call>,
     /// The tables its source and destination name.
     pub(crate) tables: [Option<Arc<Table>>; 2],
+    /// The tag it gives, and the one it asks for.
+    pub(crate) tag: Option<Arc<Tag>>,
+    pub(crate) tagged: Option<Arc<Tag>>,
     /// Who loaded it.
     pub(crate) user: u32,
     pub(crate) port: u32,
@@ -696,6 +737,8 @@ impl Rule {
             number,
             call,
             tables: [None, None],
+            tag: None,
+            tagged: None,
             user: by.0,
             port: by.1,
             did: Tally::default(),
@@ -743,6 +786,11 @@ impl Rule {
         }
         let name = self.call.as_ref().map(|c| c.name(from));
         m.string(72, name.as_deref().unwrap_or(&[]));
+    }
+
+    /// Whether one more packet of it is within its `max-pkt-rate`.
+    pub(crate) fn may(&self, now: fn() -> u64) -> bool {
+        self.set.rate.limit == 0 || self.did.rated.may(self.set.rate, now())
     }
 
     /// How many of its states there are.

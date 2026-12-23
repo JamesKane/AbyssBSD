@@ -130,6 +130,10 @@ pub(crate) struct Acts {
     pub(crate) options: bool,
     pub(crate) table: u32,
     pub(crate) longest: u32,
+    /// The tag to give it, 0 for none.
+    pub(crate) tag: u16,
+    /// `set prio`: its 802.1Q priority, and that of one in a hurry.
+    pub(crate) priority: Option<[u8; 2]>,
 }
 
 /// What a new state is made of.

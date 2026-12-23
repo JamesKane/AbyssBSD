@@ -110,6 +110,7 @@ impl Link for Loop {
         }
         // `looutput` with `IFCAP_RXCSUM`: whatever checksum work the
         // sender left to the device counts as done (`LO_CSUM_SET`).
+        m.hdr.untag();
         m.hdr.csum_data = 0xffff;
         m.hdr.csum_flags = mbuf::csum::DATA_VALID
             | mbuf::csum::PSEUDO_HDR
@@ -217,6 +218,7 @@ impl Link for Epair {
         self.stats.obytes.add(len);
         peer.stats.ipackets.add(1);
         peer.stats.ibytes.add(len);
+        m.hdr.untag();
         m.hdr.rcvif = pi;
         pv.netisr.queue(Proto::Ether, m).map_err(|_| {
             peer.stats.iqdrops.add(1);

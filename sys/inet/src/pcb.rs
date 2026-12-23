@@ -57,6 +57,8 @@ pub struct Pcb {
     pub hashed: bool,
     /// The creator's uid (`inp_cred->cr_uid`).
     pub uid: u32,
+    /// And their group (`cr_gid`).
+    pub gid: u32,
     /// The creator's jail's address policy (`inp_cred->cr_prison`); `None` out of any jail.
     pub jail: Option<Arc<JailNet>>,
     /// `inp_gencnt`.
@@ -334,7 +336,7 @@ impl Table {
     pub(crate) fn alloc_with(
         &mut self,
         so: &Arc<Socket>,
-        uid: u32,
+        (uid, gid): (u32, u32),
         jail: Option<Arc<JailNet>>,
         init: impl FnOnce(&mut Pcb),
     ) {
@@ -383,6 +385,7 @@ impl Table {
                 zone: 0,
                 hashed: false,
                 uid,
+                gid,
                 jail,
                 gencnt: self.gencnt,
                 tw_until: None,

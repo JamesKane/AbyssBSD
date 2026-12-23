@@ -14,10 +14,13 @@ use alloc::vec::Vec;
 
 use abi::errno::Errno;
 use crypto::md5::Md5;
+use net::view::View;
 
 use crate::eval::{Into, Program, World};
+use crate::places;
 use crate::rule::{Call, Rule, Settings, kind};
 use crate::tables::{Id, Merge, Tables};
+use crate::tags::Tags;
 
 /// `MAXPATHLEN`, `PF_ANCHOR_NAME_SIZE`, `PF_ANCHOR_MAXPATH`: with the
 /// string's end.
@@ -261,6 +264,7 @@ pub(crate) struct Rulesets {
     rules: Tree<Rules>,
     ethernet: Tree<Set>,
     pub(crate) tables: Tables,
+    tags: Tags,
     /// Rules out of force whose states still count for the tables they name.
     lingering: Vec<Arc<Rule>>,
     /// The filter rules in force, laid out.
@@ -291,6 +295,7 @@ impl Rulesets {
             rules: Tree::new(),
             ethernet: Tree::new(),
             tables: Tables::default(),
+            tags: Tags::default(),
             lingering: Vec::new(),
             program: Arc::default(),
             pools: 0,
@@ -436,6 +441,19 @@ impl Rulesets {
                 }
             }
         }
+        let tag = |t: &mut Tags, name: &[u8]| match name {
+            b"" => Ok(None),
+            n => t.get(n).map(Some),
+        };
+        let tags = tag(&mut self.tags, rule.set.tag.bytes())
+            .and_then(|a| Ok((a, tag(&mut self.tags, rule.set.tagged.bytes())?)));
+        match tags {
+            Ok((a, b)) => (rule.tag, rule.tagged) = (a, b),
+            Err(e) => {
+                self.released(alloc::vec![Arc::new(rule)]);
+                return Err(e);
+            }
+        }
         let rules = self.rules.find(which.anchor).ok_or(Errno::EINVAL)?;
         let coming = &mut rules.sets[kind as usize].coming;
         rule.number = u32::try_from(coming.len()).map_err(|_| Errno::ENOMEM)?;
@@ -464,13 +482,43 @@ impl Rulesets {
     }
 
     /// How many addresses the tables that `r` names hold, all ones for one
-    /// that is not there (`pf_tbladdr_copyout`).
-    pub(crate) fn held(&self, r: &Rule) -> [u32; 2] {
-        [0, 1].map(|i| {
-            let t = r.tables[i].as_ref().and_then(|t| self.tables.active(t));
+    /// that is not there (`pf_tbladdr_copyout`), and the interfaces it names
+    /// have.
+    pub(crate) fn held(&self, r: &Rule, v: &View) -> [u32; 2] {
+        let [src, dst] = &r.tables;
+        [(&r.set.src, src), (&r.set.dst, dst)].map(|(e, t)| {
+            if e.address.kind == kind::DYNAMIC {
+                return places::count(&e.address, r.set.family, v);
+            }
+            let t = t.as_ref().and_then(|t| self.tables.active(t));
             t.and_then(|t| u32::try_from(t.content.len()).ok())
                 .unwrap_or(u32::MAX)
         })
+    }
+
+    /// How many times rules in force or coming name each interface or group
+    /// (`pfik_rulerefs`).
+    pub(crate) fn interfaces(&self) -> BTreeMap<Vec<u8>, u32> {
+        let mut all: BTreeMap<Vec<u8>, u32> = BTreeMap::new();
+        let mut one = |n: &[u8]| {
+            if !n.is_empty() {
+                *all.entry(n.to_vec()).or_default() += 1;
+            }
+        };
+        let sets = self.rules.0.values().flat_map(|a| &a.sets);
+        for r in sets.flat_map(|p| p.active.iter().chain(&p.coming)) {
+            one(r.set.interface.bytes());
+            one(r.set.received_on.bytes());
+            for e in [&r.set.src, &r.set.dst] {
+                if e.address.kind == kind::DYNAMIC {
+                    one(match e.address.interface.bytes() {
+                        b"self" => b"all",
+                        n => n,
+                    });
+                }
+            }
+        }
+        all
     }
 
     /// The filter rules in force, laid out for packets.

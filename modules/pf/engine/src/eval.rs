@@ -12,11 +12,14 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use net::view::IfView;
+use net::Vnet;
+use net::pfil::{Ends, Owner};
+use net::view::{IfView, View};
 
 use crate::packet::{Described, Head, proto};
-use crate::rule::{Address, End, INET, Rule, action, flag, kind, op};
+use crate::rule::{Address, End, INET, Ids, Rule, action, flag, kind, op};
 use crate::tables::{InUse, Table, Tables};
+use crate::{Host, places};
 
 /// `PF_ANCHOR_STACK_MAX`.
 const DEPTH: usize = 64;
@@ -128,29 +131,38 @@ impl World {
     }
 
     /// What the rules say of `p`; `None` if they cannot be followed.
-    pub(crate) fn ask(
-        &self,
-        p: &Described,
-        on: &IfView,
-        received: Option<&IfView>,
-        random: fn() -> u32,
-    ) -> Option<Verdict<'_>> {
+    pub(crate) fn ask(&self, p: &Described, at: &Scene<'_>) -> Option<Verdict<'_>> {
         let mut w = Walk {
             world: self,
             p,
-            on,
-            received,
-            random,
+            at,
             anchor: None,
             status: Status::Ok,
+            owner: None,
             found: Verdict {
                 rule: None,
                 anchor: None,
                 matched: Vec::new(),
+                tag: None,
             },
         };
         (w.set(0, 0) != Status::Fail).then_some(w.found)
     }
+}
+
+/// Where a packet is, and what is known of it besides its headers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Scene<'a> {
+    pub(crate) vnet: &'a Arc<Vnet>,
+    pub(crate) view: &'a View,
+    /// The interface it is on, and the one it came in by.
+    pub(crate) on: &'a IfView,
+    pub(crate) received: Option<&'a IfView>,
+    pub(crate) host: &'a Host,
+    pub(crate) fib: u16,
+    pub(crate) tag: u16,
+    /// Its 802.1Q priority, one higher; 0 for none.
+    pub(crate) priority: u8,
 }
 
 /// What the rules said.
@@ -162,6 +174,8 @@ pub(crate) struct Verdict<'p> {
     pub(crate) anchor: Option<&'p Arc<Rule>>,
     /// The `match` rules on the way.
     pub(crate) matched: Vec<&'p Arc<Rule>>,
+    /// The packet's tag after them, if one of them asked for it or gave one.
+    pub(crate) tag: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,10 +190,9 @@ enum Status {
 struct Walk<'p, 'a> {
     world: &'p World,
     p: &'a Described,
-    /// Where it is, and where it came in.
-    on: &'a IfView,
-    received: Option<&'a IfView>,
-    random: fn() -> u32,
+    at: &'a Scene<'a>,
+    /// Whose socket it is of, if that was asked: nobody's is all ones.
+    owner: Option<Owner>,
     anchor: Option<&'p Arc<Rule>>,
     status: Status,
     found: Verdict<'p>,
@@ -272,6 +285,14 @@ impl<'p> Walk<'p, '_> {
                 continue;
             }
             let r = &s.rule;
+            // Last, as it counts.
+            if !r.may(self.at.host.clock) {
+                i += 1;
+                continue;
+            }
+            if let Some(t) = &r.tag {
+                self.found.tag = Some(t.0);
+            }
             if matches!(s.into, Into::Nowhere) {
                 if r.set.action == action::MATCH {
                     self.found.matched.push(r);
@@ -321,14 +342,42 @@ impl<'p> Walk<'p, '_> {
         }
     }
 
+    /// `pf_socket_lookup`, once for a packet.
+    fn owner(&mut self) -> Owner {
+        if let Some(o) = self.owner {
+            return o;
+        }
+        let p = self.p;
+        let (tcp, ports) = match p.head {
+            Head::Tcp { ports, .. } => (true, ports),
+            Head::Udp { ports } => (false, ports),
+            _ => return NOBODY,
+        };
+        let ([a, b], [x, y]) = ([p.src, p.dst], ports);
+        let (addr, port) = if p.out {
+            ([b, a], [y, x])
+        } else {
+            ([a, b], [x, y])
+        };
+        let e = Ends {
+            tcp,
+            v6: p.family != INET,
+            addr,
+            port,
+        };
+        let o = net::pfil::owner(self.at.vnet, &e).unwrap_or(NOBODY);
+        self.owner = Some(o);
+        o
+    }
+
     /// Whether the packet is one rule `s`, number `i`, is about; if not,
     /// which rule to look at next.
-    fn matches(&self, s: &Step, i: usize) -> Result<(), usize> {
+    fn matches(&mut self, s: &Step, i: usize) -> Result<(), usize> {
         let (r, p) = (&s.rule.set, self.p);
         let to = |same: Same| s.skip[same as usize];
         let need = |ok: bool, next: usize| if ok { Ok(()) } else { Err(next) };
         need(
-            is_interface(r.interface.bytes(), self.on) == (r.not_interface == 0),
+            is_interface(r.interface.bytes(), self.at.on) == (r.not_interface == 0),
             to(Same::Interface),
         )?;
         // `PF_IN` 1, `PF_OUT` 2, either 0.
@@ -341,6 +390,15 @@ impl<'p> Walk<'p, '_> {
         let end = |i: usize, e: &End, a: &[u8; 16]| {
             let there = match e.address.kind {
                 kind::TABLE => self.world.has(s.tables[i], a, p.family),
+                kind::DYNAMIC => places::has(&e.address, a, p.family, self.at.view),
+                kind::NO_ROUTE => {
+                    !places::is_routable(a, p.family, self.at.view, self.at.fib, None)
+                }
+                // Of a destination it is not asked.
+                kind::URPF_FAILED => {
+                    let on = Some(self.at.on);
+                    i != 0 || !places::is_routable(a, p.family, self.at.view, self.at.fib, on)
+                }
                 _ => has(&e.address, a, p.family),
             };
             there == (e.not == 0)
@@ -354,7 +412,9 @@ impl<'p> Walk<'p, '_> {
                     && r.dst.op == 0
                     && (r.tcp_flag_set == 0 || p.proto != proto::TCP)
                     && r.icmp_type == 0
-                    && r.icmp_code == 0,
+                    && r.icmp_code == 0
+                    && r.users.op == 0
+                    && r.groups.op == 0,
                 next,
             )?,
             Head::Tcp { ports, segment } => {
@@ -374,11 +434,31 @@ impl<'p> Walk<'p, '_> {
             )?,
             Head::Other => {}
         }
+        // Only of TCP and UDP: a rule about another protocol has none.
+        if r.users.op | r.groups.op != 0 && matches!(p.head, Head::Tcp { .. } | Head::Udp { .. }) {
+            let Owner { uid, gid } = self.owner();
+            need(is_one_of(&r.users, uid) && is_one_of(&r.groups, gid), next)?;
+        }
         need(r.tos == 0 || r.tos == p.tos, next)?;
-        need(r.probability == 0 || r.probability > (self.random)(), next)?;
+        // `prio 0` is 255, and one without a priority has none.
+        need(
+            r.priority == 0
+                || self.at.priority != 0
+                    && self.at.priority - 1 == if r.priority == 0xff { 0 } else { r.priority },
+            next,
+        )?;
+        need(
+            r.probability == 0 || r.probability > (self.at.host.random)(),
+            next,
+        )?;
+        if let Some(t) = &s.rule.tagged {
+            let has = *self.found.tag.get_or_insert(self.at.tag);
+            need((t.0 == has) == (r.not_tagged == 0), next)?;
+        }
         need(
             r.received_on.is_empty()
                 || self
+                    .at
                     .received
                     .is_some_and(|i| is_interface(r.received_on.bytes(), i))
                     == (r.not_received_on == 0),
@@ -393,7 +473,7 @@ impl<'p> Walk<'p, '_> {
 
 /// `pfi_kkif_match`: whether `name`, of an interface, a group or `any`, or
 /// none at all, means `i`.
-fn is_interface(name: &[u8], i: &IfView) -> bool {
+pub(crate) fn is_interface(name: &[u8], i: &IfView) -> bool {
     match name {
         b"" | b"all" => true,
         b"any" => i.flags & abi::net::iff::LOOPBACK == 0,
@@ -421,20 +501,38 @@ pub(crate) fn has(w: &Address, a: &[u8; 16], family: u8) -> bool {
     }
 }
 
-/// `pf_match_port`.
-pub(crate) fn has_port(e: &End, port: u16) -> bool {
-    let [a, b] = e.ports.map(u16::from_be);
-    match e.op {
-        0 => true,
-        op::IRG => port > a && port < b,
-        op::XRG => port < a || port > b,
-        op::RRG => port >= a && port <= b,
-        op::EQ => port == a,
-        op::NE => port != a,
-        op::LT => port < a,
-        op::LE => port <= a,
-        op::GT => port > a,
-        op::GE => port >= a,
+/// Nobody's: a packet that no socket is for.
+const NOBODY: Owner = Owner {
+    uid: u32::MAX,
+    gid: u32::MAX,
+};
+
+/// `pf_match_uid`, `pf_match_gid`; anyone, if `i` asks for none.
+fn is_one_of(i: &Ids, id: u32) -> bool {
+    if i.op == 0 {
+        return true;
+    }
+    (id != u32::MAX || matches!(i.op, op::EQ | op::NE)) && compare(i.op, i.low, i.high, id)
+}
+
+/// `pf_match`.
+fn compare(o: u8, a: u32, b: u32, n: u32) -> bool {
+    match o {
+        op::IRG => n > a && n < b,
+        op::XRG => n < a || n > b,
+        op::RRG => n >= a && n <= b,
+        op::EQ => n == a,
+        op::NE => n != a,
+        op::LT => n < a,
+        op::LE => n <= a,
+        op::GT => n > a,
+        op::GE => n >= a,
         _ => false,
     }
+}
+
+/// `pf_match_port`.
+pub(crate) fn has_port(e: &End, port: u16) -> bool {
+    let [a, b] = e.ports.map(|p| u32::from(u16::from_be(p)));
+    e.op == 0 || compare(e.op, a, b, port.into())
 }

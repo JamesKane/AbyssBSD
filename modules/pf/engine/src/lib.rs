@@ -22,6 +22,7 @@ mod filter_tests;
 mod ifaces;
 mod osfp;
 mod packet;
+mod places;
 mod prefixes;
 mod rule;
 mod rulesets;
@@ -32,6 +33,7 @@ mod states;
 mod table_tests;
 mod tablectl;
 mod tables;
+mod tags;
 #[cfg(test)]
 mod tests;
 mod track;
@@ -268,6 +270,8 @@ pub struct Host {
     /// after each `wake`.
     pub wait: fn(&mut dyn FnMut() -> bool),
     pub wake: fn(),
+    /// The uptime in milliseconds.
+    pub clock: fn() -> u64,
 }
 
 /// The packet filter of one network stack.
@@ -452,6 +456,9 @@ impl Stacks {
             return Arc::clone(pf);
         }
         all.push((me, Arc::clone(&fresh)));
+        drop(all);
+        // What another one counted, before the module was unloaded.
+        ifaces::forget_counts(vnet);
         fresh
     }
 

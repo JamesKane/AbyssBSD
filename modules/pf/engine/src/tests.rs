@@ -24,6 +24,16 @@ pub(crate) fn ctx(may_pf: bool) -> Ctx {
     }
 }
 
+/// For making an interface.
+pub(crate) fn cloner() -> net::clone::Ctx {
+    net::clone::Ctx {
+        now: 0,
+        hostuuid: "6b0c3f6e-1111-2222-3333-444455556666".into(),
+        jail: "0".into(),
+        random: [9; 12],
+    }
+}
+
 /// A request to family `ty`: command `cmd` with number attributes.
 pub(crate) fn message(ty: u16, cmd: u8, attrs: &[(u16, &[u8])]) -> Vec<u8> {
     let mut m = alloc::vec![0u8; 4];
@@ -89,6 +99,7 @@ pub(crate) fn host() -> Host {
             }
         },
         wake: || {},
+        clock: || 0,
     }
 }
 

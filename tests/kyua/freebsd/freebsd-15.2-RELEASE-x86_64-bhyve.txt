@@ -1,6 +1,6 @@
 # kyua on FreeBSD 15.2-RELEASE, x86_64-bhyve, 8 CPUs, parallelism=8
 # written by cargo xtask kyua; 10890 test cases
-# broken 104, crashed 11, expected_failure 45, failed 3, passed 9487, skipped 1240
+# broken 104, crashed 11, expected_failure 45, failed 7, passed 10087, skipped 636
 # packages: expat-2.10.0_1 gettext-runtime-1.0_2 indexinfo-0.3.1_1 jq-1.8.2_1 libffi-3.8.0_1 mpdecimal-4.0.1 ndisc6-1.0.9 oniguruma-6.9.10_1 perl5-5.42.3_1 py312-cffi-2.1.1 py312-cryptography-50.0.1_1,1 py312-dpkt-1.9.6_1 py312-iniconfig-2.3.0 py312-packaging-26.3 py312-pluggy-1.6.0 py312-pycparser-3.0 py312-pygments-2.21.0_1 py312-pypcap-1.3.0_1 py312-pytest-9.1.1,1 py312-scapy-2.8.0_1 python-3.12_3,2 python3-3_4 python312-3.12.16_1 readline-8.3.6_1
 # wall time: suite 1734 s, harness 1764 s
 # crashed in: usr.sbin/ctladm
@@ -5514,286 +5514,286 @@ sbin/nvmecontrol/basic:logpage	passed
 sbin/nvmecontrol/basic:nsid	passed
 sbin/nvmecontrol/basic:power	passed
 sbin/nvmecontrol/basic:reset	passed
-sbin/pfctl/macro:space	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0001	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0002	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0003	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0004	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0005	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0006	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0007	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0008	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0009	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0010	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0011	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0012	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0013	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0014	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0016	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0018	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0019	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0020	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0022	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0023	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0024	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0025	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0026	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0028	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0030	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0031	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0032	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0034	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0035	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0038	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0039	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0040	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0041	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0047	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0048	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0049	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0050	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0052	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0053	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0055	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0056	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0057	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0060	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0061	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0065	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0067	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0069	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0070	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0071	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0072	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0074	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0075	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0077	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0078	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0079	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0081	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0082	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0084	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0085	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0087	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0088	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0089	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0090	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0091	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0092	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0094	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0095	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0096	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0097	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0098	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0100	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0101	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0102	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf0104	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1001	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1002	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1003	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1004	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1005	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1006	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1007	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1008	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1009	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1010	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1011	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1012	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1013	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1014	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1015	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1016	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1017	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1018	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1019	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1020	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1021	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1022	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1023	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1024	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1025	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1026	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1027	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1028	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1029	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1030	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1031	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1032	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1033	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1034	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1035	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1036	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1037	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1038	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1039	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1040	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1041	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1042	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1043	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1044	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1045	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1046	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1047	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1048	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1049	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1050	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1051	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1052	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1053	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1054	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1055	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1056	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1057	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1058	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1059	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1060	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1061	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1062	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1063	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1064	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1065	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1066	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1067	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1068	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1069	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1070	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1071	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1072	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1073	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1074	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:pf1078	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0001	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0002	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0003	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0004	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0005	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0006	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0007	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0008	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0009	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0010	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0011	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0012	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0013	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0014	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0016	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0018	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0019	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0020	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0022	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0023	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0024	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0025	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0026	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0028	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0030	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0031	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0032	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0034	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0035	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0038	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0039	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0040	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0041	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0047	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0048	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0049	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0050	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0052	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0053	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0055	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0056	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0057	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0060	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0061	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0065	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0067	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0069	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0070	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0071	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0072	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0074	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0075	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0077	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0078	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0079	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0081	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0082	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0084	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0085	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0087	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0088	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0089	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0090	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0091	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0092	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0094	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0095	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0096	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0097	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0098	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0100	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0101	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0102	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf0104	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1001	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1002	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1003	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1004	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1005	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1006	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1007	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1008	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1009	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1010	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1011	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1012	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1013	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1014	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1015	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1016	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1017	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1018	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1019	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1020	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1021	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1022	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1023	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1024	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1025	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1026	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1027	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1028	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1029	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1030	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1031	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1032	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1035	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1036	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1037	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1038	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1039	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1041	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1044	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1045	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1048	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1049	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1050	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1051	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1052	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1053	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1054	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1055	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1056	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1065	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1066	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1068	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1069	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1071	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1073	skipped	Required kmods are not loaded: pf.
-sbin/pfctl/pfctl_test:selfpf1078	skipped	Required kmods are not loaded: pf.
+sbin/pfctl/macro:space	passed
+sbin/pfctl/pfctl_test:pf0001	passed
+sbin/pfctl/pfctl_test:pf0002	passed
+sbin/pfctl/pfctl_test:pf0003	passed
+sbin/pfctl/pfctl_test:pf0004	passed
+sbin/pfctl/pfctl_test:pf0005	passed
+sbin/pfctl/pfctl_test:pf0006	passed
+sbin/pfctl/pfctl_test:pf0007	passed
+sbin/pfctl/pfctl_test:pf0008	passed
+sbin/pfctl/pfctl_test:pf0009	passed
+sbin/pfctl/pfctl_test:pf0010	passed
+sbin/pfctl/pfctl_test:pf0011	passed
+sbin/pfctl/pfctl_test:pf0012	passed
+sbin/pfctl/pfctl_test:pf0013	passed
+sbin/pfctl/pfctl_test:pf0014	passed
+sbin/pfctl/pfctl_test:pf0016	passed
+sbin/pfctl/pfctl_test:pf0018	passed
+sbin/pfctl/pfctl_test:pf0019	passed
+sbin/pfctl/pfctl_test:pf0020	passed
+sbin/pfctl/pfctl_test:pf0022	passed
+sbin/pfctl/pfctl_test:pf0023	passed
+sbin/pfctl/pfctl_test:pf0024	passed
+sbin/pfctl/pfctl_test:pf0025	passed
+sbin/pfctl/pfctl_test:pf0026	passed
+sbin/pfctl/pfctl_test:pf0028	passed
+sbin/pfctl/pfctl_test:pf0030	passed
+sbin/pfctl/pfctl_test:pf0031	passed
+sbin/pfctl/pfctl_test:pf0032	passed
+sbin/pfctl/pfctl_test:pf0034	passed
+sbin/pfctl/pfctl_test:pf0035	passed
+sbin/pfctl/pfctl_test:pf0038	passed
+sbin/pfctl/pfctl_test:pf0039	passed
+sbin/pfctl/pfctl_test:pf0040	passed
+sbin/pfctl/pfctl_test:pf0041	passed
+sbin/pfctl/pfctl_test:pf0047	passed
+sbin/pfctl/pfctl_test:pf0048	passed
+sbin/pfctl/pfctl_test:pf0049	passed
+sbin/pfctl/pfctl_test:pf0050	passed
+sbin/pfctl/pfctl_test:pf0052	passed
+sbin/pfctl/pfctl_test:pf0053	passed
+sbin/pfctl/pfctl_test:pf0055	passed
+sbin/pfctl/pfctl_test:pf0056	passed
+sbin/pfctl/pfctl_test:pf0057	passed
+sbin/pfctl/pfctl_test:pf0060	passed
+sbin/pfctl/pfctl_test:pf0061	passed
+sbin/pfctl/pfctl_test:pf0065	passed
+sbin/pfctl/pfctl_test:pf0067	passed
+sbin/pfctl/pfctl_test:pf0069	passed
+sbin/pfctl/pfctl_test:pf0070	passed
+sbin/pfctl/pfctl_test:pf0071	passed
+sbin/pfctl/pfctl_test:pf0072	passed
+sbin/pfctl/pfctl_test:pf0074	passed
+sbin/pfctl/pfctl_test:pf0075	passed
+sbin/pfctl/pfctl_test:pf0077	passed
+sbin/pfctl/pfctl_test:pf0078	passed
+sbin/pfctl/pfctl_test:pf0079	passed
+sbin/pfctl/pfctl_test:pf0081	passed
+sbin/pfctl/pfctl_test:pf0082	passed
+sbin/pfctl/pfctl_test:pf0084	passed
+sbin/pfctl/pfctl_test:pf0085	passed
+sbin/pfctl/pfctl_test:pf0087	passed
+sbin/pfctl/pfctl_test:pf0088	passed
+sbin/pfctl/pfctl_test:pf0089	passed
+sbin/pfctl/pfctl_test:pf0090	passed
+sbin/pfctl/pfctl_test:pf0091	passed
+sbin/pfctl/pfctl_test:pf0092	passed
+sbin/pfctl/pfctl_test:pf0094	passed
+sbin/pfctl/pfctl_test:pf0095	passed
+sbin/pfctl/pfctl_test:pf0096	passed
+sbin/pfctl/pfctl_test:pf0097	passed
+sbin/pfctl/pfctl_test:pf0098	passed
+sbin/pfctl/pfctl_test:pf0100	passed
+sbin/pfctl/pfctl_test:pf0101	passed
+sbin/pfctl/pfctl_test:pf0102	passed
+sbin/pfctl/pfctl_test:pf0104	passed
+sbin/pfctl/pfctl_test:pf1001	passed
+sbin/pfctl/pfctl_test:pf1002	passed
+sbin/pfctl/pfctl_test:pf1003	passed
+sbin/pfctl/pfctl_test:pf1004	passed
+sbin/pfctl/pfctl_test:pf1005	passed
+sbin/pfctl/pfctl_test:pf1006	passed
+sbin/pfctl/pfctl_test:pf1007	passed
+sbin/pfctl/pfctl_test:pf1008	passed
+sbin/pfctl/pfctl_test:pf1009	passed
+sbin/pfctl/pfctl_test:pf1010	passed
+sbin/pfctl/pfctl_test:pf1011	passed
+sbin/pfctl/pfctl_test:pf1012	passed
+sbin/pfctl/pfctl_test:pf1013	passed
+sbin/pfctl/pfctl_test:pf1014	passed
+sbin/pfctl/pfctl_test:pf1015	passed
+sbin/pfctl/pfctl_test:pf1016	passed
+sbin/pfctl/pfctl_test:pf1017	passed
+sbin/pfctl/pfctl_test:pf1018	passed
+sbin/pfctl/pfctl_test:pf1019	passed
+sbin/pfctl/pfctl_test:pf1020	passed
+sbin/pfctl/pfctl_test:pf1021	passed
+sbin/pfctl/pfctl_test:pf1022	passed
+sbin/pfctl/pfctl_test:pf1023	passed
+sbin/pfctl/pfctl_test:pf1024	passed
+sbin/pfctl/pfctl_test:pf1025	passed
+sbin/pfctl/pfctl_test:pf1026	passed
+sbin/pfctl/pfctl_test:pf1027	passed
+sbin/pfctl/pfctl_test:pf1028	passed
+sbin/pfctl/pfctl_test:pf1029	passed
+sbin/pfctl/pfctl_test:pf1030	passed
+sbin/pfctl/pfctl_test:pf1031	passed
+sbin/pfctl/pfctl_test:pf1032	passed
+sbin/pfctl/pfctl_test:pf1033	passed
+sbin/pfctl/pfctl_test:pf1034	passed
+sbin/pfctl/pfctl_test:pf1035	passed
+sbin/pfctl/pfctl_test:pf1036	passed
+sbin/pfctl/pfctl_test:pf1037	passed
+sbin/pfctl/pfctl_test:pf1038	passed
+sbin/pfctl/pfctl_test:pf1039	passed
+sbin/pfctl/pfctl_test:pf1040	passed
+sbin/pfctl/pfctl_test:pf1041	passed
+sbin/pfctl/pfctl_test:pf1042	passed
+sbin/pfctl/pfctl_test:pf1043	passed
+sbin/pfctl/pfctl_test:pf1044	passed
+sbin/pfctl/pfctl_test:pf1045	passed
+sbin/pfctl/pfctl_test:pf1046	passed
+sbin/pfctl/pfctl_test:pf1047	passed
+sbin/pfctl/pfctl_test:pf1048	passed
+sbin/pfctl/pfctl_test:pf1049	passed
+sbin/pfctl/pfctl_test:pf1050	passed
+sbin/pfctl/pfctl_test:pf1051	passed
+sbin/pfctl/pfctl_test:pf1052	passed
+sbin/pfctl/pfctl_test:pf1053	passed
+sbin/pfctl/pfctl_test:pf1054	passed
+sbin/pfctl/pfctl_test:pf1055	passed
+sbin/pfctl/pfctl_test:pf1056	passed
+sbin/pfctl/pfctl_test:pf1057	passed
+sbin/pfctl/pfctl_test:pf1058	passed
+sbin/pfctl/pfctl_test:pf1059	passed
+sbin/pfctl/pfctl_test:pf1060	passed
+sbin/pfctl/pfctl_test:pf1061	passed
+sbin/pfctl/pfctl_test:pf1062	passed
+sbin/pfctl/pfctl_test:pf1063	passed
+sbin/pfctl/pfctl_test:pf1064	passed
+sbin/pfctl/pfctl_test:pf1065	passed
+sbin/pfctl/pfctl_test:pf1066	passed
+sbin/pfctl/pfctl_test:pf1067	passed
+sbin/pfctl/pfctl_test:pf1068	passed
+sbin/pfctl/pfctl_test:pf1069	passed
+sbin/pfctl/pfctl_test:pf1070	passed
+sbin/pfctl/pfctl_test:pf1071	passed
+sbin/pfctl/pfctl_test:pf1072	passed
+sbin/pfctl/pfctl_test:pf1073	passed
+sbin/pfctl/pfctl_test:pf1074	passed
+sbin/pfctl/pfctl_test:pf1078	passed
+sbin/pfctl/pfctl_test:selfpf0001	passed
+sbin/pfctl/pfctl_test:selfpf0002	passed
+sbin/pfctl/pfctl_test:selfpf0003	passed
+sbin/pfctl/pfctl_test:selfpf0004	passed
+sbin/pfctl/pfctl_test:selfpf0005	passed
+sbin/pfctl/pfctl_test:selfpf0006	passed
+sbin/pfctl/pfctl_test:selfpf0007	passed
+sbin/pfctl/pfctl_test:selfpf0008	passed
+sbin/pfctl/pfctl_test:selfpf0009	passed
+sbin/pfctl/pfctl_test:selfpf0010	passed
+sbin/pfctl/pfctl_test:selfpf0011	passed
+sbin/pfctl/pfctl_test:selfpf0012	passed
+sbin/pfctl/pfctl_test:selfpf0013	passed
+sbin/pfctl/pfctl_test:selfpf0014	passed
+sbin/pfctl/pfctl_test:selfpf0016	passed
+sbin/pfctl/pfctl_test:selfpf0018	passed
+sbin/pfctl/pfctl_test:selfpf0019	passed
+sbin/pfctl/pfctl_test:selfpf0020	passed
+sbin/pfctl/pfctl_test:selfpf0022	passed
+sbin/pfctl/pfctl_test:selfpf0023	passed
+sbin/pfctl/pfctl_test:selfpf0024	passed
+sbin/pfctl/pfctl_test:selfpf0025	passed
+sbin/pfctl/pfctl_test:selfpf0026	passed
+sbin/pfctl/pfctl_test:selfpf0028	passed
+sbin/pfctl/pfctl_test:selfpf0030	passed
+sbin/pfctl/pfctl_test:selfpf0031	passed
+sbin/pfctl/pfctl_test:selfpf0032	passed
+sbin/pfctl/pfctl_test:selfpf0034	passed
+sbin/pfctl/pfctl_test:selfpf0035	passed
+sbin/pfctl/pfctl_test:selfpf0038	passed
+sbin/pfctl/pfctl_test:selfpf0039	passed
+sbin/pfctl/pfctl_test:selfpf0040	passed
+sbin/pfctl/pfctl_test:selfpf0041	passed
+sbin/pfctl/pfctl_test:selfpf0047	passed
+sbin/pfctl/pfctl_test:selfpf0048	passed
+sbin/pfctl/pfctl_test:selfpf0049	passed
+sbin/pfctl/pfctl_test:selfpf0050	passed
+sbin/pfctl/pfctl_test:selfpf0052	passed
+sbin/pfctl/pfctl_test:selfpf0053	passed
+sbin/pfctl/pfctl_test:selfpf0055	passed
+sbin/pfctl/pfctl_test:selfpf0056	passed
+sbin/pfctl/pfctl_test:selfpf0057	passed
+sbin/pfctl/pfctl_test:selfpf0060	passed
+sbin/pfctl/pfctl_test:selfpf0061	passed
+sbin/pfctl/pfctl_test:selfpf0065	passed
+sbin/pfctl/pfctl_test:selfpf0067	passed
+sbin/pfctl/pfctl_test:selfpf0069	passed
+sbin/pfctl/pfctl_test:selfpf0070	passed
+sbin/pfctl/pfctl_test:selfpf0071	passed
+sbin/pfctl/pfctl_test:selfpf0072	passed
+sbin/pfctl/pfctl_test:selfpf0074	passed
+sbin/pfctl/pfctl_test:selfpf0075	passed
+sbin/pfctl/pfctl_test:selfpf0077	passed
+sbin/pfctl/pfctl_test:selfpf0078	passed
+sbin/pfctl/pfctl_test:selfpf0079	passed
+sbin/pfctl/pfctl_test:selfpf0081	passed
+sbin/pfctl/pfctl_test:selfpf0082	passed
+sbin/pfctl/pfctl_test:selfpf0084	passed
+sbin/pfctl/pfctl_test:selfpf0085	passed
+sbin/pfctl/pfctl_test:selfpf0087	passed
+sbin/pfctl/pfctl_test:selfpf0088	passed
+sbin/pfctl/pfctl_test:selfpf0089	passed
+sbin/pfctl/pfctl_test:selfpf0090	passed
+sbin/pfctl/pfctl_test:selfpf0091	passed
+sbin/pfctl/pfctl_test:selfpf0092	passed
+sbin/pfctl/pfctl_test:selfpf0094	passed
+sbin/pfctl/pfctl_test:selfpf0095	passed
+sbin/pfctl/pfctl_test:selfpf0096	passed
+sbin/pfctl/pfctl_test:selfpf0097	passed
+sbin/pfctl/pfctl_test:selfpf0098	passed
+sbin/pfctl/pfctl_test:selfpf0100	passed
+sbin/pfctl/pfctl_test:selfpf0101	passed
+sbin/pfctl/pfctl_test:selfpf0102	passed
+sbin/pfctl/pfctl_test:selfpf0104	passed
+sbin/pfctl/pfctl_test:selfpf1001	passed
+sbin/pfctl/pfctl_test:selfpf1002	passed
+sbin/pfctl/pfctl_test:selfpf1003	passed
+sbin/pfctl/pfctl_test:selfpf1004	passed
+sbin/pfctl/pfctl_test:selfpf1005	passed
+sbin/pfctl/pfctl_test:selfpf1006	passed
+sbin/pfctl/pfctl_test:selfpf1007	passed
+sbin/pfctl/pfctl_test:selfpf1008	passed
+sbin/pfctl/pfctl_test:selfpf1009	passed
+sbin/pfctl/pfctl_test:selfpf1010	passed
+sbin/pfctl/pfctl_test:selfpf1011	passed
+sbin/pfctl/pfctl_test:selfpf1012	passed
+sbin/pfctl/pfctl_test:selfpf1013	passed
+sbin/pfctl/pfctl_test:selfpf1014	passed
+sbin/pfctl/pfctl_test:selfpf1015	passed
+sbin/pfctl/pfctl_test:selfpf1016	passed
+sbin/pfctl/pfctl_test:selfpf1017	passed
+sbin/pfctl/pfctl_test:selfpf1018	passed
+sbin/pfctl/pfctl_test:selfpf1019	passed
+sbin/pfctl/pfctl_test:selfpf1020	passed
+sbin/pfctl/pfctl_test:selfpf1021	passed
+sbin/pfctl/pfctl_test:selfpf1022	passed
+sbin/pfctl/pfctl_test:selfpf1023	passed
+sbin/pfctl/pfctl_test:selfpf1024	passed
+sbin/pfctl/pfctl_test:selfpf1025	passed
+sbin/pfctl/pfctl_test:selfpf1026	passed
+sbin/pfctl/pfctl_test:selfpf1027	passed
+sbin/pfctl/pfctl_test:selfpf1028	passed
+sbin/pfctl/pfctl_test:selfpf1029	passed
+sbin/pfctl/pfctl_test:selfpf1030	passed
+sbin/pfctl/pfctl_test:selfpf1031	passed
+sbin/pfctl/pfctl_test:selfpf1032	passed
+sbin/pfctl/pfctl_test:selfpf1035	passed
+sbin/pfctl/pfctl_test:selfpf1036	passed
+sbin/pfctl/pfctl_test:selfpf1037	passed
+sbin/pfctl/pfctl_test:selfpf1038	passed
+sbin/pfctl/pfctl_test:selfpf1039	passed
+sbin/pfctl/pfctl_test:selfpf1041	passed
+sbin/pfctl/pfctl_test:selfpf1044	passed
+sbin/pfctl/pfctl_test:selfpf1045	passed
+sbin/pfctl/pfctl_test:selfpf1048	passed
+sbin/pfctl/pfctl_test:selfpf1049	passed
+sbin/pfctl/pfctl_test:selfpf1050	passed
+sbin/pfctl/pfctl_test:selfpf1051	passed
+sbin/pfctl/pfctl_test:selfpf1052	passed
+sbin/pfctl/pfctl_test:selfpf1053	passed
+sbin/pfctl/pfctl_test:selfpf1054	passed
+sbin/pfctl/pfctl_test:selfpf1055	passed
+sbin/pfctl/pfctl_test:selfpf1056	passed
+sbin/pfctl/pfctl_test:selfpf1065	passed
+sbin/pfctl/pfctl_test:selfpf1066	passed
+sbin/pfctl/pfctl_test:selfpf1068	passed
+sbin/pfctl/pfctl_test:selfpf1069	passed
+sbin/pfctl/pfctl_test:selfpf1071	passed
+sbin/pfctl/pfctl_test:selfpf1073	passed
+sbin/pfctl/pfctl_test:selfpf1078	passed
 sbin/ping/in_cksum_test:aligned_even_length	passed
 sbin/ping/in_cksum_test:aligned_odd_length	passed
 sbin/ping/in_cksum_test:unaligned_even_length	passed
@@ -8756,38 +8756,38 @@ sys/netpfil/ipfw/lookup:ip4	skipped	This test requires ipfw
 sys/netpfil/ipfw/lookup:ip6	skipped	This test requires ipfw
 sys/netpfil/ipfw/lookup:port	skipped	This test requires ipfw
 sys/netpfil/ipfw/lookup:rulenum	skipped	This test requires ipfw
-sys/netpfil/pf/altq:cbq_vlan	skipped	This test requires pf
-sys/netpfil/pf/altq:codel_bridge	skipped	This test requires pf
-sys/netpfil/pf/altq:codel_vlan	skipped	This test requires pf
-sys/netpfil/pf/altq:hfsc	skipped	This test requires pf
-sys/netpfil/pf/altq:match	skipped	This test requires pf
-sys/netpfil/pf/altq:prioritise	skipped	This test requires pf
-sys/netpfil/pf/anchor:counter	skipped	This test requires pf
-sys/netpfil/pf/anchor:deeply_nested	skipped	This test requires pf
-sys/netpfil/pf/anchor:include	skipped	This test requires pf
-sys/netpfil/pf/anchor:nat	skipped	This test requires pf
-sys/netpfil/pf/anchor:nested_anchor	skipped	This test requires pf
-sys/netpfil/pf/anchor:nested_label	skipped	This test requires pf
-sys/netpfil/pf/anchor:pr183198	skipped	This test requires pf
-sys/netpfil/pf/anchor:pr279225	skipped	This test requires pf
-sys/netpfil/pf/anchor:quick	skipped	This test requires pf
-sys/netpfil/pf/anchor:quick_nested	skipped	This test requires pf
-sys/netpfil/pf/anchor:recursive_flush	skipped	This test requires pf
-sys/netpfil/pf/anchor:show_recursive	skipped	This test requires pf
-sys/netpfil/pf/anchor:wildcard	skipped	This test requires pf
-sys/netpfil/pf/counters:match_block	skipped	This test requires pf
-sys/netpfil/pf/counters:match_fail	skipped	This test requires pf
-sys/netpfil/pf/counters:match_pass_no_state	skipped	This test requires pf
-sys/netpfil/pf/counters:match_pass_state	skipped	This test requires pf
-sys/netpfil/pf/counters:nat64_in	skipped	This test requires pf
-sys/netpfil/pf/counters:nat64_out	skipped	This test requires pf
-sys/netpfil/pf/counters:nat_match	skipped	This test requires pf
-sys/netpfil/pf/counters:nat_nat	skipped	This test requires pf
-sys/netpfil/pf/counters:nat_natonly	skipped	This test requires pf
-sys/netpfil/pf/counters:nat_pass	skipped	This test requires pf
-sys/netpfil/pf/counters:rdr_match	skipped	This test requires pf
-sys/netpfil/pf/debug:basic	skipped	This test requires pf
-sys/netpfil/pf/debug:reset	skipped	This test requires pf
+sys/netpfil/pf/altq:cbq_vlan	skipped	Test requires ALTQ
+sys/netpfil/pf/altq:codel_bridge	skipped	Test requires ALTQ
+sys/netpfil/pf/altq:codel_vlan	skipped	Test requires ALTQ
+sys/netpfil/pf/altq:hfsc	skipped	Test requires ALTQ
+sys/netpfil/pf/altq:match	skipped	Test requires ALTQ
+sys/netpfil/pf/altq:prioritise	skipped	Test requires ALTQ
+sys/netpfil/pf/anchor:counter	passed
+sys/netpfil/pf/anchor:deeply_nested	passed
+sys/netpfil/pf/anchor:include	passed
+sys/netpfil/pf/anchor:nat	passed
+sys/netpfil/pf/anchor:nested_anchor	passed
+sys/netpfil/pf/anchor:nested_label	passed
+sys/netpfil/pf/anchor:pr183198	passed
+sys/netpfil/pf/anchor:pr279225	passed
+sys/netpfil/pf/anchor:quick	passed
+sys/netpfil/pf/anchor:quick_nested	passed
+sys/netpfil/pf/anchor:recursive_flush	passed
+sys/netpfil/pf/anchor:show_recursive	passed
+sys/netpfil/pf/anchor:wildcard	passed
+sys/netpfil/pf/counters:match_block	passed
+sys/netpfil/pf/counters:match_fail	passed
+sys/netpfil/pf/counters:match_pass_no_state	passed
+sys/netpfil/pf/counters:match_pass_state	passed
+sys/netpfil/pf/counters:nat64_in	passed
+sys/netpfil/pf/counters:nat64_out	passed
+sys/netpfil/pf/counters:nat_match	passed
+sys/netpfil/pf/counters:nat_nat	passed
+sys/netpfil/pf/counters:nat_natonly	passed
+sys/netpfil/pf/counters:nat_pass	passed
+sys/netpfil/pf/counters:rdr_match	passed
+sys/netpfil/pf/debug:basic	passed
+sys/netpfil/pf/debug:reset	passed
 sys/netpfil/pf/divert-to:in_div	skipped	Required kmods are not loaded: ipdivert.
 sys/netpfil/pf/divert-to:in_div_in	skipped	Required kmods are not loaded: ipdivert.
 sys/netpfil/pf/divert-to:in_div_in_fwd_out_div_out	skipped	Required kmods are not loaded: ipdivert.
@@ -8796,300 +8796,300 @@ sys/netpfil/pf/divert-to:out_div	skipped	Required kmods are not loaded: ipdivert
 sys/netpfil/pf/divert-to:out_div_out	skipped	Required kmods are not loaded: ipdivert.
 sys/netpfil/pf/divert-to:pr260867	skipped	Required kmods are not loaded: ipdivert.
 sys/netpfil/pf/divert-to:pr260867_icmp	skipped	Required kmods are not loaded: ipdivert.
-sys/netpfil/pf/dup:dup_to	skipped	This test requires pf
-sys/netpfil/pf/ether:anchor	skipped	This test requires pf
-sys/netpfil/pf/ether:bridge_to	skipped	This test requires pf
-sys/netpfil/pf/ether:captive	skipped	This test requires pf
-sys/netpfil/pf/ether:captive_long	skipped	This test requires pf
-sys/netpfil/pf/ether:direction	skipped	This test requires pf
-sys/netpfil/pf/ether:dummynet	skipped	This test requires pf
-sys/netpfil/pf/ether:ip	skipped	This test requires pf
-sys/netpfil/pf/ether:mac	skipped	This test requires pf
-sys/netpfil/pf/ether:match_tag	skipped	This test requires pf
-sys/netpfil/pf/ether:proto	skipped	This test requires pf
-sys/netpfil/pf/ether:short_pkt	skipped	This test requires pf
-sys/netpfil/pf/ether:tag	skipped	This test requires pf
-sys/netpfil/pf/forward:v4	skipped	This test requires pf
-sys/netpfil/pf/forward:v6	skipped	This test requires pf
-sys/netpfil/pf/frag4.py:TestFrag4_NoReassemble::test_udp_frag	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/frag6.py:TestFrag6::test_dup_frag_hdr	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/frag6.py:TestFrag6::test_overlong	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/frag6.py:TestFrag6HopHyHop::test_hop_by_hop	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/frag6.py:TestFrag6_Overlap::test_overlap	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/frag6.py:TestFrag6_RouteTo::test_too_big	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/fragmentation_compat:mtu_diff	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_compat:overindex	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_compat:overlimit	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_compat:overreplace	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_compat:reassemble	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_compat:too_many_fragments	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_compat:v6	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_no_reassembly:compat_override_v4	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_no_reassembly:match_fragment_v4	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_no_reassembly:match_full_v4	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:adjhole	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:dummynet	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:dummynet_fragmented	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:dummynet_nat	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:mtu_diff	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:no_df	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:overhole	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:overindex	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:overlimit	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:overreplace	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:reassemble	skipped	This test requires pf
+sys/netpfil/pf/dup:dup_to	passed
+sys/netpfil/pf/ether:anchor	passed
+sys/netpfil/pf/ether:bridge_to	passed
+sys/netpfil/pf/ether:captive	passed
+sys/netpfil/pf/ether:captive_long	skipped	This test requires dummynet
+sys/netpfil/pf/ether:direction	passed
+sys/netpfil/pf/ether:dummynet	skipped	This test requires dummynet
+sys/netpfil/pf/ether:ip	passed
+sys/netpfil/pf/ether:mac	passed
+sys/netpfil/pf/ether:match_tag	passed
+sys/netpfil/pf/ether:proto	passed
+sys/netpfil/pf/ether:short_pkt	passed
+sys/netpfil/pf/ether:tag	passed
+sys/netpfil/pf/forward:v4	passed
+sys/netpfil/pf/forward:v6	passed
+sys/netpfil/pf/frag4.py:TestFrag4_NoReassemble::test_udp_frag	passed
+sys/netpfil/pf/frag6.py:TestFrag6::test_dup_frag_hdr	skipped	kernel module 'dummymbuf' not available: No such file or directory
+sys/netpfil/pf/frag6.py:TestFrag6::test_overlong	skipped	kernel module 'dummymbuf' not available: No such file or directory
+sys/netpfil/pf/frag6.py:TestFrag6HopHyHop::test_hop_by_hop	passed
+sys/netpfil/pf/frag6.py:TestFrag6_Overlap::test_overlap	passed
+sys/netpfil/pf/frag6.py:TestFrag6_RouteTo::test_too_big	passed
+sys/netpfil/pf/fragmentation_compat:mtu_diff	passed
+sys/netpfil/pf/fragmentation_compat:overindex	passed
+sys/netpfil/pf/fragmentation_compat:overlimit	passed
+sys/netpfil/pf/fragmentation_compat:overreplace	passed
+sys/netpfil/pf/fragmentation_compat:reassemble	passed
+sys/netpfil/pf/fragmentation_compat:too_many_fragments	passed
+sys/netpfil/pf/fragmentation_compat:v6	passed
+sys/netpfil/pf/fragmentation_no_reassembly:compat_override_v4	passed
+sys/netpfil/pf/fragmentation_no_reassembly:match_fragment_v4	passed
+sys/netpfil/pf/fragmentation_no_reassembly:match_full_v4	passed
+sys/netpfil/pf/fragmentation_pass:adjhole	passed
+sys/netpfil/pf/fragmentation_pass:dummynet	skipped	This test requires dummynet
+sys/netpfil/pf/fragmentation_pass:dummynet_fragmented	skipped	This test requires dummynet
+sys/netpfil/pf/fragmentation_pass:dummynet_nat	skipped	This test requires dummynet
+sys/netpfil/pf/fragmentation_pass:mtu_diff	passed
+sys/netpfil/pf/fragmentation_pass:no_df	passed
+sys/netpfil/pf/fragmentation_pass:overhole	passed
+sys/netpfil/pf/fragmentation_pass:overindex	passed
+sys/netpfil/pf/fragmentation_pass:overlimit	passed
+sys/netpfil/pf/fragmentation_pass:overreplace	passed
+sys/netpfil/pf/fragmentation_pass:reassemble	passed
 sys/netpfil/pf/fragmentation_pass:reassemble_slowpath	skipped	This test requires ipsec
-sys/netpfil/pf/fragmentation_pass:too_many_fragments	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:v6	skipped	This test requires pf
-sys/netpfil/pf/fragmentation_pass:v6_route_to	skipped	This test requires pf
-sys/netpfil/pf/get_state:many	skipped	This test requires pf
-sys/netpfil/pf/header.py:TestHeader6::test_too_many	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/header.py:TestHeader::test_too_many	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/icmp.py:TestICMP::test_fragmentation_needed	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/icmp.py:TestICMP::test_inner_match	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/icmp.py:TestICMP::test_truncated_opts	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/icmp.py:TestICMP_NAT::test_id_conflict	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/icmp6:nat_nud	skipped	This test requires pf
-sys/netpfil/pf/icmp6:repeat	skipped	This test requires pf
-sys/netpfil/pf/icmp6:ttl_exceeded	skipped	This test requires pf
-sys/netpfil/pf/icmp6:zero_id	skipped	This test requires pf
-sys/netpfil/pf/icmp:cve_2019_5598	skipped	This test requires pf
-sys/netpfil/pf/icmp:ttl_exceeded	skipped	This test requires pf
-sys/netpfil/pf/if_enc:ip4_pfil_in_after_stripping	skipped	This test requires pf
-sys/netpfil/pf/igmp.py:TestIGMP::test_ip_opts	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/ioctl/validation:addaddrs	skipped	pf not loaded
+sys/netpfil/pf/fragmentation_pass:too_many_fragments	passed
+sys/netpfil/pf/fragmentation_pass:v6	passed
+sys/netpfil/pf/fragmentation_pass:v6_route_to	passed
+sys/netpfil/pf/get_state:many	passed
+sys/netpfil/pf/header.py:TestHeader6::test_too_many	passed
+sys/netpfil/pf/header.py:TestHeader::test_too_many	passed
+sys/netpfil/pf/icmp.py:TestICMP::test_fragmentation_needed	passed
+sys/netpfil/pf/icmp.py:TestICMP::test_inner_match	passed
+sys/netpfil/pf/icmp.py:TestICMP::test_truncated_opts	passed
+sys/netpfil/pf/icmp.py:TestICMP_NAT::test_id_conflict	passed
+sys/netpfil/pf/icmp6:nat_nud	passed
+sys/netpfil/pf/icmp6:repeat	passed
+sys/netpfil/pf/icmp6:ttl_exceeded	passed
+sys/netpfil/pf/icmp6:zero_id	passed
+sys/netpfil/pf/icmp:cve_2019_5598	passed
+sys/netpfil/pf/icmp:ttl_exceeded	passed
+sys/netpfil/pf/if_enc:ip4_pfil_in_after_stripping	skipped	This test requires ipsec
+sys/netpfil/pf/igmp.py:TestIGMP::test_ip_opts	passed
+sys/netpfil/pf/ioctl/validation:addaddrs	passed
 sys/netpfil/pf/ioctl/validation:addstate	skipped	Required kmods are not loaded: pfsync.
-sys/netpfil/pf/ioctl/validation:addtables	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:clrastats	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:clrtables	skipped	Required kmods are not loaded: pf.
-sys/netpfil/pf/ioctl/validation:clrtstats	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:commit	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:cxbegin	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:cxrollback	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:deladdrs	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:deltables	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:getaddrs	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:getastats	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:getsrcnodes	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:gettables	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:gettstats	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:igetifaces	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:inadefine	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:natlook	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:rpool_mtx	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:rpool_mtx2	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:setaddrs	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:settflags	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:tag	skipped	pf not loaded
-sys/netpfil/pf/ioctl/validation:tstaddrs	skipped	pf not loaded
-sys/netpfil/pf/killstate:gateway	skipped	This test requires pf
-sys/netpfil/pf/killstate:id	skipped	This test requires pf
-sys/netpfil/pf/killstate:interface	skipped	This test requires pf
-sys/netpfil/pf/killstate:key	skipped	This test requires pf
-sys/netpfil/pf/killstate:label	skipped	This test requires pf
-sys/netpfil/pf/killstate:match	skipped	This test requires pf
-sys/netpfil/pf/killstate:multilabel	skipped	This test requires pf
-sys/netpfil/pf/killstate:nat	skipped	This test requires pf
-sys/netpfil/pf/killstate:v4	skipped	This test requires pf
-sys/netpfil/pf/killstate:v6	skipped	This test requires pf
-sys/netpfil/pf/limits:basic	skipped	This test requires pf
-sys/netpfil/pf/limits:zero	skipped	This test requires pf
-sys/netpfil/pf/loginterface:basic	skipped	This test requires pf
-sys/netpfil/pf/macro:nr	skipped	This test requires pf
-sys/netpfil/pf/match:allow_opts	skipped	This test requires pf
-sys/netpfil/pf/match:double_match	skipped	This test requires pf
-sys/netpfil/pf/match:dummynet	skipped	This test requires pf
-sys/netpfil/pf/match:duplicate_rules	skipped	This test requires pf
-sys/netpfil/pf/match:quick	skipped	This test requires pf
-sys/netpfil/pf/max_pkt_rate:anchor	skipped	This test requires pf
-sys/netpfil/pf/max_pkt_rate:basic	skipped	This test requires pf
-sys/netpfil/pf/max_pkt_size:basic	skipped	This test requires pf
-sys/netpfil/pf/max_pkt_size:match	skipped	This test requires pf
-sys/netpfil/pf/max_states:max_states	skipped	This test requires pf
-sys/netpfil/pf/mbuf:ethernet_in_mbuf_len	skipped	This test requires pf
-sys/netpfil/pf/mbuf:inet6_in_mbuf_len	skipped	This test requires pf
-sys/netpfil/pf/mbuf:inet_in_mbuf_len	skipped	This test requires pf
-sys/netpfil/pf/mld.py:TestMLD::test_router_alert	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/modulate:modulate_v4	skipped	This test requires pf
-sys/netpfil/pf/modulate:modulate_v6	skipped	This test requires pf
-sys/netpfil/pf/names:group	skipped	This test requires pf
-sys/netpfil/pf/names:names	skipped	This test requires pf
-sys/netpfil/pf/names:overlap	skipped	This test requires pf
-sys/netpfil/pf/names:start_number	skipped	This test requires pf
-sys/netpfil/pf/nat44.py:TestNAT44::test_nat_igmp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_address_unreachable	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_bad_len	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_noip6	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_source_addr_icmp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_source_addr_sctp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_source_addr_tcp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_source_addr_udp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_tcp_rst	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_ttl_one	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_ttl_zero	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_udp_checksum	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64.py:TestNAT64::test_udp_port_closed	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat64:dummynet	skipped	This test requires pf
-sys/netpfil/pf/nat64:fragmentation_in	skipped	This test requires pf
-sys/netpfil/pf/nat64:fragmentation_out	skipped	This test requires pf
-sys/netpfil/pf/nat64:gateway6	skipped	This test requires pf
-sys/netpfil/pf/nat64:icmp_echo_in	skipped	This test requires pf
-sys/netpfil/pf/nat64:icmp_echo_out	skipped	This test requires pf
-sys/netpfil/pf/nat64:no_v4	skipped	This test requires pf
-sys/netpfil/pf/nat64:pool	skipped	This test requires pf
-sys/netpfil/pf/nat64:range	skipped	This test requires pf
-sys/netpfil/pf/nat64:reply_to	skipped	This test requires pf
-sys/netpfil/pf/nat64:route_to	skipped	This test requires pf
-sys/netpfil/pf/nat64:scrub_min_ttl	skipped	This test requires pf
-sys/netpfil/pf/nat64:sctp_in	skipped	This test requires pf
-sys/netpfil/pf/nat64:sctp_out	skipped	This test requires pf
-sys/netpfil/pf/nat64:table	skipped	This test requires pf
-sys/netpfil/pf/nat64:table_random	skipped	This test requires pf
-sys/netpfil/pf/nat64:table_range	skipped	This test requires pf
-sys/netpfil/pf/nat64:table_round_robin	skipped	This test requires pf
-sys/netpfil/pf/nat64:tcp_in_floating	skipped	This test requires pf
-sys/netpfil/pf/nat64:tcp_in_if_bound	skipped	This test requires pf
-sys/netpfil/pf/nat64:tcp_out_floating	skipped	This test requires pf
-sys/netpfil/pf/nat64:tcp_out_if_bound	skipped	This test requires pf
-sys/netpfil/pf/nat64:tos	skipped	This test requires pf
-sys/netpfil/pf/nat64:udp_in	skipped	This test requires pf
-sys/netpfil/pf/nat64:udp_out	skipped	This test requires pf
-sys/netpfil/pf/nat64:v6_gateway	skipped	This test requires pf
-sys/netpfil/pf/nat66.py:TestNAT66::test_npt_icmp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat66.py:TestNAT66::test_npt_route_to_icmp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/nat:binat_compat	skipped	This test requires pf
-sys/netpfil/pf/nat:binat_match	skipped	This test requires pf
-sys/netpfil/pf/nat:empty_pool	skipped	This test requires pf
-sys/netpfil/pf/nat:empty_table_random	skipped	This test requires pf
-sys/netpfil/pf/nat:empty_table_source_hash	skipped	This test requires pf
-sys/netpfil/pf/nat:endpoint_independent_compat	skipped	This test requires pf
-sys/netpfil/pf/nat:endpoint_independent_exhaust	skipped	This test requires pf
-sys/netpfil/pf/nat:endpoint_independent_pass	skipped	This test requires pf
-sys/netpfil/pf/nat:endpoint_independent_static_port	skipped	This test requires pf
-sys/netpfil/pf/nat:exhaust	skipped	This test requires pf
-sys/netpfil/pf/nat:first_match	skipped	This test requires pf
-sys/netpfil/pf/nat:first_match_anchor	skipped	This test requires pf
-sys/netpfil/pf/nat:map_e_compat	skipped	This test requires pf
-sys/netpfil/pf/nat:map_e_pass	skipped	This test requires pf
-sys/netpfil/pf/nat:nat6_nolinklocal	skipped	This test requires pf
-sys/netpfil/pf/nat:nat_match	skipped	This test requires pf
-sys/netpfil/pf/nat:nat_pass_in	skipped	This test requires pf
-sys/netpfil/pf/nat:nat_pass_out	skipped	This test requires pf
-sys/netpfil/pf/nat:nested_anchor	skipped	This test requires pf
-sys/netpfil/pf/nat:no_addrs_random	skipped	This test requires pf
-sys/netpfil/pf/nat:no_addrs_source_hash	skipped	This test requires pf
-sys/netpfil/pf/pass_block:addr_range	skipped	This test requires pf
-sys/netpfil/pf/pass_block:any_if	skipped	This test requires pf
-sys/netpfil/pf/pass_block:auto_tables	skipped	This test requires pf
-sys/netpfil/pf/pass_block:enable_disable	skipped	This test requires pf
-sys/netpfil/pf/pass_block:nested_inline	skipped	This test requires pf
-sys/netpfil/pf/pass_block:noalias	skipped	This test requires pf
-sys/netpfil/pf/pass_block:optimize_any	skipped	This test requires pf
-sys/netpfil/pf/pass_block:received_on	skipped	This test requires pf
-sys/netpfil/pf/pass_block:urpf	skipped	This test requires pf
-sys/netpfil/pf/pass_block:v4	skipped	This test requires pf
-sys/netpfil/pf/pass_block:v6	skipped	This test requires pf
-sys/netpfil/pf/pflog:malformed	skipped	This test requires pf
-sys/netpfil/pf/pflog:matches	skipped	This test requires pf
-sys/netpfil/pf/pflog:matches_logif	skipped	This test requires pf
-sys/netpfil/pf/pflog:rdr_action	skipped	This test requires pf
-sys/netpfil/pf/pflog:state_max	skipped	This test requires pf
-sys/netpfil/pf/pflog:unspecified_v4	skipped	This test requires pf
-sys/netpfil/pf/pflog:unspecified_v6	skipped	This test requires pf
-sys/netpfil/pf/pflow:basic	skipped	This test requires pf
-sys/netpfil/pf/pflow:max_entries	skipped	This test requires pf
-sys/netpfil/pf/pflow:nat	skipped	This test requires pf
-sys/netpfil/pf/pflow:obs_dom	skipped	This test requires pf
-sys/netpfil/pf/pflow:rule	skipped	This test requires pf
-sys/netpfil/pf/pflow:state_defaults	skipped	This test requires pf
-sys/netpfil/pf/pflow:v6	skipped	This test requires pf
-sys/netpfil/pf/pfsync:af_to_in_floating	skipped	This test requires pf
-sys/netpfil/pf/pfsync:af_to_in_if_bound	skipped	This test requires pf
-sys/netpfil/pf/pfsync:af_to_out_if_bound	skipped	This test requires pf
-sys/netpfil/pf/pfsync:altq_queues	skipped	This test requires pf
-sys/netpfil/pf/pfsync:basic	skipped	This test requires pf
-sys/netpfil/pf/pfsync:basic_defer	skipped	This test requires pf
-sys/netpfil/pf/pfsync:basic_ipv6	skipped	This test requires pf
-sys/netpfil/pf/pfsync:basic_ipv6_unicast	skipped	This test requires pf
-sys/netpfil/pf/pfsync:bulk	skipped	This test requires pf
-sys/netpfil/pf/pfsync:defer	skipped	This test requires pf
+sys/netpfil/pf/ioctl/validation:addtables	passed
+sys/netpfil/pf/ioctl/validation:clrastats	passed
+sys/netpfil/pf/ioctl/validation:clrtables	passed
+sys/netpfil/pf/ioctl/validation:clrtstats	passed
+sys/netpfil/pf/ioctl/validation:commit	passed
+sys/netpfil/pf/ioctl/validation:cxbegin	passed
+sys/netpfil/pf/ioctl/validation:cxrollback	passed
+sys/netpfil/pf/ioctl/validation:deladdrs	passed
+sys/netpfil/pf/ioctl/validation:deltables	passed
+sys/netpfil/pf/ioctl/validation:getaddrs	passed
+sys/netpfil/pf/ioctl/validation:getastats	passed
+sys/netpfil/pf/ioctl/validation:getsrcnodes	passed
+sys/netpfil/pf/ioctl/validation:gettables	passed
+sys/netpfil/pf/ioctl/validation:gettstats	passed
+sys/netpfil/pf/ioctl/validation:igetifaces	passed
+sys/netpfil/pf/ioctl/validation:inadefine	passed
+sys/netpfil/pf/ioctl/validation:natlook	passed
+sys/netpfil/pf/ioctl/validation:rpool_mtx	passed
+sys/netpfil/pf/ioctl/validation:rpool_mtx2	passed
+sys/netpfil/pf/ioctl/validation:setaddrs	passed
+sys/netpfil/pf/ioctl/validation:settflags	passed
+sys/netpfil/pf/ioctl/validation:tag	passed
+sys/netpfil/pf/ioctl/validation:tstaddrs	passed
+sys/netpfil/pf/killstate:gateway	passed
+sys/netpfil/pf/killstate:id	passed
+sys/netpfil/pf/killstate:interface	passed
+sys/netpfil/pf/killstate:key	passed
+sys/netpfil/pf/killstate:label	passed
+sys/netpfil/pf/killstate:match	passed
+sys/netpfil/pf/killstate:multilabel	passed
+sys/netpfil/pf/killstate:nat	passed
+sys/netpfil/pf/killstate:v4	passed
+sys/netpfil/pf/killstate:v6	passed
+sys/netpfil/pf/limits:basic	passed
+sys/netpfil/pf/limits:zero	passed
+sys/netpfil/pf/loginterface:basic	passed
+sys/netpfil/pf/macro:nr	passed
+sys/netpfil/pf/match:allow_opts	passed
+sys/netpfil/pf/match:double_match	passed
+sys/netpfil/pf/match:dummynet	skipped	This test requires dummynet
+sys/netpfil/pf/match:duplicate_rules	passed
+sys/netpfil/pf/match:quick	passed
+sys/netpfil/pf/max_pkt_rate:anchor	passed
+sys/netpfil/pf/max_pkt_rate:basic	passed
+sys/netpfil/pf/max_pkt_size:basic	passed
+sys/netpfil/pf/max_pkt_size:match	passed
+sys/netpfil/pf/max_states:max_states	passed
+sys/netpfil/pf/mbuf:ethernet_in_mbuf_len	skipped	This test requires dummymbuf
+sys/netpfil/pf/mbuf:inet6_in_mbuf_len	skipped	This test requires dummymbuf
+sys/netpfil/pf/mbuf:inet_in_mbuf_len	skipped	This test requires dummymbuf
+sys/netpfil/pf/mld.py:TestMLD::test_router_alert	passed
+sys/netpfil/pf/modulate:modulate_v4	passed
+sys/netpfil/pf/modulate:modulate_v6	passed
+sys/netpfil/pf/names:group	passed
+sys/netpfil/pf/names:names	passed
+sys/netpfil/pf/names:overlap	passed
+sys/netpfil/pf/names:start_number	passed
+sys/netpfil/pf/nat44.py:TestNAT44::test_nat_igmp	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_address_unreachable	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_bad_len	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_noip6	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_source_addr_icmp	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_source_addr_sctp	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_source_addr_tcp	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_source_addr_udp	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_tcp_rst	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_ttl_one	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_ttl_zero	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_udp_checksum	passed
+sys/netpfil/pf/nat64.py:TestNAT64::test_udp_port_closed	passed
+sys/netpfil/pf/nat64:dummynet	skipped	This test requires dummynet
+sys/netpfil/pf/nat64:fragmentation_in	passed
+sys/netpfil/pf/nat64:fragmentation_out	passed
+sys/netpfil/pf/nat64:gateway6	passed
+sys/netpfil/pf/nat64:icmp_echo_in	passed
+sys/netpfil/pf/nat64:icmp_echo_out	passed
+sys/netpfil/pf/nat64:no_v4	passed
+sys/netpfil/pf/nat64:pool	passed
+sys/netpfil/pf/nat64:range	passed
+sys/netpfil/pf/nat64:reply_to	passed
+sys/netpfil/pf/nat64:route_to	passed
+sys/netpfil/pf/nat64:scrub_min_ttl	passed
+sys/netpfil/pf/nat64:sctp_in	skipped	This test requires SCTP
+sys/netpfil/pf/nat64:sctp_out	skipped	This test requires SCTP
+sys/netpfil/pf/nat64:table	passed
+sys/netpfil/pf/nat64:table_random	passed
+sys/netpfil/pf/nat64:table_range	passed
+sys/netpfil/pf/nat64:table_round_robin	passed
+sys/netpfil/pf/nat64:tcp_in_floating	passed
+sys/netpfil/pf/nat64:tcp_in_if_bound	passed
+sys/netpfil/pf/nat64:tcp_out_floating	passed
+sys/netpfil/pf/nat64:tcp_out_if_bound	passed
+sys/netpfil/pf/nat64:tos	passed
+sys/netpfil/pf/nat64:udp_in	passed
+sys/netpfil/pf/nat64:udp_out	passed
+sys/netpfil/pf/nat64:v6_gateway	passed
+sys/netpfil/pf/nat66.py:TestNAT66::test_npt_icmp	passed
+sys/netpfil/pf/nat66.py:TestNAT66::test_npt_route_to_icmp	passed
+sys/netpfil/pf/nat:binat_compat	passed
+sys/netpfil/pf/nat:binat_match	passed
+sys/netpfil/pf/nat:empty_pool	passed
+sys/netpfil/pf/nat:empty_table_random	passed
+sys/netpfil/pf/nat:empty_table_source_hash	passed
+sys/netpfil/pf/nat:endpoint_independent_compat	passed
+sys/netpfil/pf/nat:endpoint_independent_exhaust	passed
+sys/netpfil/pf/nat:endpoint_independent_pass	passed
+sys/netpfil/pf/nat:endpoint_independent_static_port	passed
+sys/netpfil/pf/nat:exhaust	passed
+sys/netpfil/pf/nat:first_match	passed
+sys/netpfil/pf/nat:first_match_anchor	passed
+sys/netpfil/pf/nat:map_e_compat	passed
+sys/netpfil/pf/nat:map_e_pass	passed
+sys/netpfil/pf/nat:nat6_nolinklocal	passed
+sys/netpfil/pf/nat:nat_match	passed
+sys/netpfil/pf/nat:nat_pass_in	passed
+sys/netpfil/pf/nat:nat_pass_out	passed
+sys/netpfil/pf/nat:nested_anchor	passed
+sys/netpfil/pf/nat:no_addrs_random	passed
+sys/netpfil/pf/nat:no_addrs_source_hash	passed
+sys/netpfil/pf/pass_block:addr_range	passed
+sys/netpfil/pf/pass_block:any_if	passed
+sys/netpfil/pf/pass_block:auto_tables	passed
+sys/netpfil/pf/pass_block:enable_disable	passed
+sys/netpfil/pf/pass_block:nested_inline	passed
+sys/netpfil/pf/pass_block:noalias	passed
+sys/netpfil/pf/pass_block:optimize_any	passed
+sys/netpfil/pf/pass_block:received_on	passed
+sys/netpfil/pf/pass_block:urpf	passed
+sys/netpfil/pf/pass_block:v4	passed
+sys/netpfil/pf/pass_block:v6	passed
+sys/netpfil/pf/pflog:malformed	passed
+sys/netpfil/pf/pflog:matches	passed
+sys/netpfil/pf/pflog:matches_logif	passed
+sys/netpfil/pf/pflog:rdr_action	passed
+sys/netpfil/pf/pflog:state_max	passed
+sys/netpfil/pf/pflog:unspecified_v4	passed
+sys/netpfil/pf/pflog:unspecified_v6	passed
+sys/netpfil/pf/pflow:basic	skipped	This test requires pflow
+sys/netpfil/pf/pflow:max_entries	skipped	This test requires pflow
+sys/netpfil/pf/pflow:nat	skipped	This test requires pflow
+sys/netpfil/pf/pflow:obs_dom	skipped	This test requires pflow
+sys/netpfil/pf/pflow:rule	skipped	This test requires pflow
+sys/netpfil/pf/pflow:state_defaults	skipped	This test requires pflow
+sys/netpfil/pf/pflow:v6	skipped	This test requires pflow
+sys/netpfil/pf/pfsync:af_to_in_floating	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:af_to_in_if_bound	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:af_to_out_if_bound	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:altq_queues	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:basic	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:basic_defer	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:basic_ipv6	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:basic_ipv6_unicast	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:bulk	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:defer	skipped	This test requires pfsync
 sys/netpfil/pf/pfsync:ipsec	skipped	This test requires ipsec
 sys/netpfil/pf/pfsync:pbr	skipped	This test requires carp
 sys/netpfil/pf/pfsync:pfsync_pbr	skipped	This test requires carp
-sys/netpfil/pf/pfsync:route_to_1301	skipped	This test requires pf
-sys/netpfil/pf/pfsync:route_to_1301_bad_rpool	skipped	This test requires pf
-sys/netpfil/pf/pfsync:route_to_1301_bad_ruleset	skipped	This test requires pf
-sys/netpfil/pf/pfsync:route_to_1400_bad_ifname	skipped	This test requires pf
-sys/netpfil/pf/pfsync:route_to_1400_bad_ruleset	skipped	This test requires pf
-sys/netpfil/pf/pfsync:rt_af	skipped	This test requires pf
-sys/netpfil/pf/pfsync:rtable	skipped	This test requires pf
-sys/netpfil/pf/pfsync:tag	skipped	This test requires pf
-sys/netpfil/pf/pfsync:timeout	skipped	This test requires pf
-sys/netpfil/pf/prio:set_prio	skipped	This test requires pf
+sys/netpfil/pf/pfsync:route_to_1301	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:route_to_1301_bad_rpool	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:route_to_1301_bad_ruleset	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:route_to_1400_bad_ifname	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:route_to_1400_bad_ruleset	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:rt_af	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:rtable	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:tag	skipped	This test requires pfsync
+sys/netpfil/pf/pfsync:timeout	passed
+sys/netpfil/pf/prio:set_prio	passed
 sys/netpfil/pf/proxy:ftp	skipped	Required program 'twistd' not found in PATH
-sys/netpfil/pf/rdr:natpass	skipped	This test requires pf
-sys/netpfil/pf/rdr:pr290177	skipped	This test requires pf
-sys/netpfil/pf/rdr:srcport_compat	skipped	This test requires pf
-sys/netpfil/pf/rdr:srcport_pass	skipped	This test requires pf
-sys/netpfil/pf/rdr:tcp_v6_compat	skipped	This test requires pf
-sys/netpfil/pf/rdr:tcp_v6_pass	skipped	This test requires pf
-sys/netpfil/pf/return.py:TestReturn::test_sctp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/return.py:TestReturn::test_tcp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/return.py:TestReturn::test_udp	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/ridentifier:basic	skipped	This test requires pf
+sys/netpfil/pf/rdr:natpass	passed
+sys/netpfil/pf/rdr:pr290177	passed
+sys/netpfil/pf/rdr:srcport_compat	passed
+sys/netpfil/pf/rdr:srcport_pass	passed
+sys/netpfil/pf/rdr:tcp_v6_compat	passed
+sys/netpfil/pf/rdr:tcp_v6_pass	passed
+sys/netpfil/pf/return.py:TestReturn::test_sctp	passed
+sys/netpfil/pf/return.py:TestReturn::test_tcp	passed
+sys/netpfil/pf/return.py:TestReturn::test_udp	passed
+sys/netpfil/pf/ridentifier:basic	passed
 sys/netpfil/pf/route_to:divert_to	skipped	Required kmods are not loaded: ipdivert.
-sys/netpfil/pf/route_to:dummynet	skipped	This test requires pf
-sys/netpfil/pf/route_to:dummynet_double	skipped	This test requires pf
-sys/netpfil/pf/route_to:dummynet_frag	skipped	This test requires pf
-sys/netpfil/pf/route_to:dummynet_in	skipped	This test requires pf
-sys/netpfil/pf/route_to:empty_pool	skipped	This test requires pf
-sys/netpfil/pf/route_to:icmp_nat	skipped	This test requires pf
-sys/netpfil/pf/route_to:ifbound	skipped	This test requires pf
-sys/netpfil/pf/route_to:ifbound_reply_to	skipped	This test requires pf
-sys/netpfil/pf/route_to:ifbound_reply_to_rdr_dummynet	skipped	This test requires pf
-sys/netpfil/pf/route_to:ifbound_reply_to_v6	skipped	This test requires pf
-sys/netpfil/pf/route_to:ifbound_v6	skipped	This test requires pf
-sys/netpfil/pf/route_to:multiwan	skipped	This test requires pf
-sys/netpfil/pf/route_to:multiwanlocal	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv4_random_prefix_ipv4	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv4_random_prefix_ipv6	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv4_random_table_ipv4	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv4_random_table_ipv6	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv6_random_prefix_ipv4	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv6_random_prefix_ipv6	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_mixed_af_random_table_ipv4	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_mixed_af_roundrobin_ipv4	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_mixed_af_roundrobin_ipv6	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_single_ipv4	skipped	This test requires pf
-sys/netpfil/pf/route_to:prefer_ipv6_nexthop_single_ipv6	skipped	This test requires pf
-sys/netpfil/pf/route_to:random_prefix	skipped	This test requires pf
-sys/netpfil/pf/route_to:random_table	skipped	This test requires pf
-sys/netpfil/pf/route_to:roundrobin	skipped	This test requires pf
-sys/netpfil/pf/route_to:sticky	skipped	This test requires pf
-sys/netpfil/pf/route_to:table_loop	skipped	This test requires pf
-sys/netpfil/pf/route_to:ttl	skipped	This test requires pf
-sys/netpfil/pf/route_to:v4	skipped	This test requires pf
-sys/netpfil/pf/route_to:v6	skipped	This test requires pf
-sys/netpfil/pf/rtable:forward_v4	skipped	This test requires pf
-sys/netpfil/pf/rtable:forward_v6	skipped	This test requires pf
-sys/netpfil/pf/rules_counter:4G	skipped	This test requires pf
-sys/netpfil/pf/rules_counter:get_clear	skipped	This test requires pf
-sys/netpfil/pf/rules_counter:keepcounters	skipped	This test requires pf
-sys/netpfil/pf/rules_counter:keepcounters_pool	skipped	This test requires pf
-sys/netpfil/pf/scrub_compat:max_mss_v4	skipped	This test requires pf
-sys/netpfil/pf/scrub_compat:max_mss_v6	skipped	This test requires pf
-sys/netpfil/pf/scrub_compat:min_ttl_v4	skipped	This test requires pf
-sys/netpfil/pf/scrub_compat:min_ttl_v6	skipped	This test requires pf
-sys/netpfil/pf/scrub_compat:no_scrub_v4	skipped	This test requires pf
-sys/netpfil/pf/scrub_compat:no_scrub_v6	skipped	This test requires pf
-sys/netpfil/pf/scrub_compat:set_tos_v4	skipped	This test requires pf
-sys/netpfil/pf/scrub_compat:set_tos_v6	skipped	This test requires pf
-sys/netpfil/pf/scrub_pass:max_mss_v4	skipped	This test requires pf
-sys/netpfil/pf/scrub_pass:max_mss_v6	skipped	This test requires pf
-sys/netpfil/pf/scrub_pass:min_ttl_v4	skipped	This test requires pf
-sys/netpfil/pf/scrub_pass:min_ttl_v6	skipped	This test requires pf
-sys/netpfil/pf/scrub_pass:set_tos_v4	skipped	This test requires pf
-sys/netpfil/pf/scrub_pass:set_tos_v6	skipped	This test requires pf
+sys/netpfil/pf/route_to:dummynet	skipped	This test requires dummynet
+sys/netpfil/pf/route_to:dummynet_double	skipped	This test requires dummynet
+sys/netpfil/pf/route_to:dummynet_frag	skipped	This test requires dummynet
+sys/netpfil/pf/route_to:dummynet_in	skipped	This test requires dummynet
+sys/netpfil/pf/route_to:empty_pool	passed
+sys/netpfil/pf/route_to:icmp_nat	passed
+sys/netpfil/pf/route_to:ifbound	passed
+sys/netpfil/pf/route_to:ifbound_reply_to	passed
+sys/netpfil/pf/route_to:ifbound_reply_to_rdr_dummynet	skipped	This test requires dummynet
+sys/netpfil/pf/route_to:ifbound_reply_to_v6	passed
+sys/netpfil/pf/route_to:ifbound_v6	passed
+sys/netpfil/pf/route_to:multiwan	passed
+sys/netpfil/pf/route_to:multiwanlocal	failed	Redirect from client on one failed:    16384
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv4_random_prefix_ipv4	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv4_random_prefix_ipv6	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv4_random_table_ipv4	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv4_random_table_ipv6	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv6_random_prefix_ipv4	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_ipv6_random_prefix_ipv6	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_mixed_af_random_table_ipv4	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_mixed_af_roundrobin_ipv4	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_mixed_af_roundrobin_ipv6	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_single_ipv4	passed
+sys/netpfil/pf/route_to:prefer_ipv6_nexthop_single_ipv6	passed
+sys/netpfil/pf/route_to:random_prefix	passed
+sys/netpfil/pf/route_to:random_table	passed
+sys/netpfil/pf/route_to:roundrobin	passed
+sys/netpfil/pf/route_to:sticky	passed
+sys/netpfil/pf/route_to:table_loop	passed
+sys/netpfil/pf/route_to:ttl	passed
+sys/netpfil/pf/route_to:v4	passed
+sys/netpfil/pf/route_to:v6	passed
+sys/netpfil/pf/rtable:forward_v4	passed
+sys/netpfil/pf/rtable:forward_v6	passed
+sys/netpfil/pf/rules_counter:4G	passed
+sys/netpfil/pf/rules_counter:get_clear	passed
+sys/netpfil/pf/rules_counter:keepcounters	passed
+sys/netpfil/pf/rules_counter:keepcounters_pool	passed
+sys/netpfil/pf/scrub_compat:max_mss_v4	passed
+sys/netpfil/pf/scrub_compat:max_mss_v6	passed
+sys/netpfil/pf/scrub_compat:min_ttl_v4	passed
+sys/netpfil/pf/scrub_compat:min_ttl_v6	passed
+sys/netpfil/pf/scrub_compat:no_scrub_v4	passed
+sys/netpfil/pf/scrub_compat:no_scrub_v6	passed
+sys/netpfil/pf/scrub_compat:set_tos_v4	passed
+sys/netpfil/pf/scrub_compat:set_tos_v6	passed
+sys/netpfil/pf/scrub_pass:max_mss_v4	passed
+sys/netpfil/pf/scrub_pass:max_mss_v6	passed
+sys/netpfil/pf/scrub_pass:min_ttl_v4	passed
+sys/netpfil/pf/scrub_pass:min_ttl_v6	passed
+sys/netpfil/pf/scrub_pass:set_tos_v4	passed
+sys/netpfil/pf/scrub_pass:set_tos_v6	passed
 sys/netpfil/pf/sctp.py:TestSCTP::test_allow_related	skipped	kernel module 'sctp' not available: No such file or directory
 sys/netpfil/pf/sctp.py:TestSCTP::test_disallow_related	skipped	kernel module 'sctp' not available: No such file or directory
 sys/netpfil/pf/sctp.py:TestSCTP::test_limit_addresses	skipped	kernel module 'sctp' not available: No such file or directory
@@ -9114,62 +9114,62 @@ sys/netpfil/pf/sctp:rdr_v4	skipped	Required kmods are not loaded: sctp.
 sys/netpfil/pf/sctp:related_icmp	skipped	Required kmods are not loaded: sctp.
 sys/netpfil/pf/sctp:reuse	skipped	Required kmods are not loaded: sctp.
 sys/netpfil/pf/sctp:timeout	skipped	Required kmods are not loaded: sctp.
-sys/netpfil/pf/set_skip:pr255852	skipped	This test requires pf
-sys/netpfil/pf/set_skip:set_skip_dynamic	skipped	This test requires pf
-sys/netpfil/pf/set_skip:set_skip_group	skipped	This test requires pf
-sys/netpfil/pf/set_skip:set_skip_group_lo	skipped	This test requires pf
-sys/netpfil/pf/set_skip:unset	skipped	This test requires pf
-sys/netpfil/pf/set_tos:v4	skipped	This test requires pf
-sys/netpfil/pf/set_tos:v6	skipped	This test requires pf
-sys/netpfil/pf/snmp:basic	skipped	This test requires pf
-sys/netpfil/pf/snmp:table	skipped	This test requires pf
-sys/netpfil/pf/src_track:kill	skipped	This test requires pf
-sys/netpfil/pf/src_track:max_src_conn_rule	skipped	This test requires pf
-sys/netpfil/pf/src_track:max_src_states_global	skipped	This test requires pf
-sys/netpfil/pf/src_track:max_src_states_rule	skipped	This test requires pf
-sys/netpfil/pf/src_track:mixed_af	skipped	This test requires pf
-sys/netpfil/pf/src_track:pr298877	skipped	This test requires pf
-sys/netpfil/pf/src_track:sn_types_compat	skipped	This test requires pf
-sys/netpfil/pf/src_track:sn_types_pass	skipped	This test requires pf
-sys/netpfil/pf/src_track:source_track	skipped	This test requires pf
-sys/netpfil/pf/status:basic	skipped	This test requires pf
-sys/netpfil/pf/syncookie:adaptive	skipped	This test requires pf
-sys/netpfil/pf/syncookie:basic	skipped	This test requires pf
-sys/netpfil/pf/syncookie:basic_v6	skipped	This test requires pf
-sys/netpfil/pf/syncookie:forward	skipped	This test requires pf
-sys/netpfil/pf/syncookie:forward_v6	skipped	This test requires pf
-sys/netpfil/pf/syncookie:limits	skipped	This test requires pf
-sys/netpfil/pf/syncookie:loopback	skipped	This test requires pf
-sys/netpfil/pf/syncookie:loopback_v6	skipped	This test requires pf
-sys/netpfil/pf/syncookie:nostate	skipped	This test requires pf
-sys/netpfil/pf/syncookie:nostate_v6	skipped	This test requires pf
-sys/netpfil/pf/syncookie:port_reuse	skipped	This test requires pf
-sys/netpfil/pf/synproxy:local	skipped	This test requires pf
-sys/netpfil/pf/synproxy:local_v6	skipped	This test requires pf
-sys/netpfil/pf/synproxy:synproxy	skipped	This test requires pf
-sys/netpfil/pf/table:anchor	skipped	This test requires pf
-sys/netpfil/pf/table:automatic	skipped	This test requires pf
-sys/netpfil/pf/table:flush	skipped	This test requires pf
-sys/netpfil/pf/table:large	skipped	This test requires pf
-sys/netpfil/pf/table:load	skipped	This test requires pf
-sys/netpfil/pf/table:match_counters	skipped	This test requires pf
-sys/netpfil/pf/table:network	skipped	This test requires pf
-sys/netpfil/pf/table:pr251414	skipped	This test requires pf
-sys/netpfil/pf/table:pr259689	skipped	This test requires pf
-sys/netpfil/pf/table:precreate	skipped	This test requires pf
-sys/netpfil/pf/table:reset_nonzero	skipped	This test requires pf
-sys/netpfil/pf/table:v4_counters	skipped	This test requires pf
-sys/netpfil/pf/table:v6_counters	skipped	This test requires pf
-sys/netpfil/pf/table:zero_all	skipped	This test requires pf
-sys/netpfil/pf/table:zero_one	skipped	This test requires pf
-sys/netpfil/pf/table:zero_twice	skipped	This test requires pf
-sys/netpfil/pf/tcp.py:TestTcp::test_challenge_ack	skipped	kernel module 'pf' not available: No such file or directory
-sys/netpfil/pf/tcp:rst	skipped	This test requires pf
-sys/netpfil/pf/tos:v4	skipped	This test requires pf
-sys/netpfil/pf/tos:v6	skipped	This test requires pf
-sys/netpfil/pf/unmapped_mbuf:dummynet	skipped	This test requires pf
-sys/netpfil/pf/unmapped_mbuf:v4	skipped	This test requires pf
-sys/netpfil/pf/unmapped_mbuf:v6	skipped	This test requires pf
+sys/netpfil/pf/set_skip:pr255852	passed
+sys/netpfil/pf/set_skip:set_skip_dynamic	passed
+sys/netpfil/pf/set_skip:set_skip_group	passed
+sys/netpfil/pf/set_skip:set_skip_group_lo	passed
+sys/netpfil/pf/set_skip:unset	passed
+sys/netpfil/pf/set_tos:v4	passed
+sys/netpfil/pf/set_tos:v6	passed
+sys/netpfil/pf/snmp:basic	passed
+sys/netpfil/pf/snmp:table	passed
+sys/netpfil/pf/src_track:kill	passed
+sys/netpfil/pf/src_track:max_src_conn_rule	passed
+sys/netpfil/pf/src_track:max_src_states_global	passed
+sys/netpfil/pf/src_track:max_src_states_rule	passed
+sys/netpfil/pf/src_track:mixed_af	passed
+sys/netpfil/pf/src_track:pr298877	passed
+sys/netpfil/pf/src_track:sn_types_compat	passed
+sys/netpfil/pf/src_track:sn_types_pass	passed
+sys/netpfil/pf/src_track:source_track	passed
+sys/netpfil/pf/status:basic	passed
+sys/netpfil/pf/syncookie:adaptive	passed
+sys/netpfil/pf/syncookie:basic	passed
+sys/netpfil/pf/syncookie:basic_v6	passed
+sys/netpfil/pf/syncookie:forward	passed
+sys/netpfil/pf/syncookie:forward_v6	passed
+sys/netpfil/pf/syncookie:limits	passed
+sys/netpfil/pf/syncookie:loopback	passed
+sys/netpfil/pf/syncookie:loopback_v6	passed
+sys/netpfil/pf/syncookie:nostate	passed
+sys/netpfil/pf/syncookie:nostate_v6	passed
+sys/netpfil/pf/syncookie:port_reuse	passed
+sys/netpfil/pf/synproxy:local	passed
+sys/netpfil/pf/synproxy:local_v6	passed
+sys/netpfil/pf/synproxy:synproxy	passed
+sys/netpfil/pf/table:anchor	passed
+sys/netpfil/pf/table:automatic	passed
+sys/netpfil/pf/table:flush	passed
+sys/netpfil/pf/table:large	passed
+sys/netpfil/pf/table:load	passed
+sys/netpfil/pf/table:match_counters	passed
+sys/netpfil/pf/table:network	passed
+sys/netpfil/pf/table:pr251414	passed
+sys/netpfil/pf/table:pr259689	passed
+sys/netpfil/pf/table:precreate	passed
+sys/netpfil/pf/table:reset_nonzero	passed
+sys/netpfil/pf/table:v4_counters	passed
+sys/netpfil/pf/table:v6_counters	passed
+sys/netpfil/pf/table:zero_all	passed
+sys/netpfil/pf/table:zero_one	passed
+sys/netpfil/pf/table:zero_twice	passed
+sys/netpfil/pf/tcp.py:TestTcp::test_challenge_ack	passed
+sys/netpfil/pf/tcp:rst	passed
+sys/netpfil/pf/tos:v4	passed
+sys/netpfil/pf/tos:v6	passed
+sys/netpfil/pf/unmapped_mbuf:dummynet	failed	atf-check failed; see the output of the test for details
+sys/netpfil/pf/unmapped_mbuf:v4	failed	atf-check failed; see the output of the test for details
+sys/netpfil/pf/unmapped_mbuf:v6	failed	atf-check failed; see the output of the test for details
 sys/opencrypto/blake2_test:blake2b_vectors	skipped	requires kern.crypto.allow_soft=1, =0
 sys/opencrypto/blake2_test:blake2b_vectors_x86	skipped	requires kern.crypto.allow_soft=1, =0
 sys/opencrypto/blake2_test:blake2s_vectors	skipped	requires kern.crypto.allow_soft=1, =0

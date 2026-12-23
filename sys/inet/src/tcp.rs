@@ -2067,7 +2067,7 @@ fn input(vnet: &Arc<Vnet>, st: &state::State, m: Packet, a: &Arrival) {
             p.and_then(|p| {
                 lp = Some(ListenerPcb {
                     flags: p.flags,
-                    uid: p.uid,
+                    owner: (p.uid, p.gid),
                 });
                 p.socket().map(|s| (s, p.flags & inp::DROPPED != 0))
             })
@@ -2187,7 +2187,7 @@ fn closed_port(vnet: &Arc<Vnet>, st: &state::State, inc: &Inc, t: &Th, tlen: u32
 #[derive(Clone, Copy, Debug)]
 struct ListenerPcb {
     flags: i32,
-    uid: u32,
+    owner: (u32, u32),
 }
 
 /// A segment for a listener: the SYN cache's (a SYN, the handshake's
@@ -2207,12 +2207,16 @@ fn listen_input(
 ) {
     // The table's lock before the socket's, never with it.
     let lp = lp.unwrap_or_else(|| {
-        TCB.lock()
-            .get(lso.id)
-            .map_or(ListenerPcb { flags: 0, uid: 0 }, |p| ListenerPcb {
+        TCB.lock().get(lso.id).map_or(
+            ListenerPcb {
+                flags: 0,
+                owner: (0, 0),
+            },
+            |p| ListenerPcb {
                 flags: p.flags,
-                uid: p.uid,
-            })
+                owner: (p.uid, p.gid),
+            },
+        )
     });
     let autoflow = lp.flags & inp::IN6P_AUTOFLOWLABEL != 0;
     let (l, lflags, lkeep, algo, over, lrcv, lsnd, linger, lip) = {
@@ -2351,9 +2355,10 @@ fn accept_new(
     snd.cc = 0;
     snd.mbcnt = 0;
     snd.cant = false;
-    let (uid, pflags) = (lp.uid, lp.flags);
+    let ((uid, gid), pflags) = (lp.owner, lp.flags);
     let cred = Cred {
         uid,
+        gid,
         ..Cred::default()
     };
     let v6 = e.inc.v6;

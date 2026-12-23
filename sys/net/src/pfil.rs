@@ -109,6 +109,25 @@ pub struct Answering {
     /// Whether one more error, ICMPv6's or not, may be sent now
     /// (`badport_bandlim`).
     pub may_tell: fn(&Arc<Vnet>, bool) -> bool,
+    pub owner: fn(&Arc<Vnet>, &Ends) -> Option<Owner>,
+}
+
+/// Who made a socket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Owner {
+    pub uid: u32,
+    pub gid: u32,
+}
+
+/// A TCP or UDP packet's ends.
+#[derive(Clone, Copy, Debug)]
+pub struct Ends {
+    pub tcp: bool,
+    pub v6: bool,
+    /// The other host's and this one's; an IPv4 address is the first four
+    /// bytes, a port is in the host's order.
+    pub addr: [[u8; 16]; 2],
+    pub port: [u16; 2],
 }
 
 static ANSWERING: sync::Once<Answering> = sync::Once::new();
@@ -136,6 +155,13 @@ pub fn is_whole(m: &Packet, v6: bool, off: usize, len: usize) -> bool {
 #[must_use]
 pub fn may_tell(vnet: &Arc<Vnet>, v6: bool) -> bool {
     ANSWERING.get().is_none_or(|f| (f.may_tell)(vnet, v6))
+}
+
+/// The user and the group whose socket a packet between `e` is of
+/// (`pf_socket_lookup`).
+#[must_use]
+pub fn owner(vnet: &Arc<Vnet>, e: &Ends) -> Option<Owner> {
+    ANSWERING.get().and_then(|f| (f.owner)(vnet, e))
 }
 
 /// A packet filter (`struct pfil_hook`).

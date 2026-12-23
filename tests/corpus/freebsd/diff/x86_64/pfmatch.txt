@@ -1,0 +1,244 @@
+(ping fd95::2: 0)
+(ping 10.95.0.2: 0)
+$ jexec pm2 pfctl -e
+pf enabled
+(exit 0)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet6 proto ipv6-icmp from any to (ext6) no state
+pass in inet6 proto ipv6-icmp all icmp6-type neighbrsol no state
+pass in inet6 proto ipv6-icmp all icmp6-type neighbradv no state
+pass in inet proto icmp from any to (ext6) no state
+pass out all no state
+(ping 10.95.0.2: 0)
+(ping 10.95.1.2: 0)
+(ping 10.95.2.2: 2)
+(ping fd95::2: 0)
+(ping 10.95.2.2: 0)
+No ALTQ support in kernel
+ALTQ related functions disabled
+@0 block drop in all
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Last Active Time: Wed Dec 23 <time> 2026 ]
+@1 pass in inet6 proto ipv6-icmp from any to (ext6:2) no state
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Last Active Time: Wed Dec 23 <time> 2026 ]
+@2 pass in inet6 proto ipv6-icmp all icmp6-type neighbrsol no state
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Last Active Time: N/A ]
+@3 pass in inet6 proto ipv6-icmp all icmp6-type neighbradv no state
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Last Active Time: N/A ]
+@4 pass in inet proto icmp from any to (ext6:3) no state
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Last Active Time: Wed Dec 23 <time> 2026 ]
+@5 pass out all no state
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Last Active Time: Wed Dec 23 <time> 2026 ]
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to (ext6:0) no state
+pass out all no state
+(ping 10.95.0.2: 0)
+(ping 10.95.1.2: 2)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to (ext6:network) no state
+pass out all no state
+(ping 10.95.0.2: 0)
+(ping 10.95.1.2: 0)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to (ext6:broadcast) no state
+pass out all no state
+(ping 10.95.0.2: 2)
+(ping 10.95.1.2: 2)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to ! (ext6) no state
+pass out all no state
+(ping 10.95.0.2: 2)
+(ping 10.95.1.2: 2)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to (self) no state
+pass out all no state
+(ping 10.95.0.2: 0)
+(ping 10.95.1.2: 0)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to (epair) no state
+pass out all no state
+(ping 10.95.0.2: 0)
+(ping 10.95.1.2: 0)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to (nosuch0) no state
+pass out all no state
+(ping 10.95.0.2: 2)
+(ping 10.95.1.2: 2)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to (lo0) no state
+pass out all no state
+(ping 10.95.0.2: 2)
+(ping 10.95.1.2: 2)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to (ext6:network:0) no state
+pass out all no state
+(ping 10.95.0.2: 0)
+(ping 10.95.1.2: 2)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in inet proto icmp from any to (ext6)/24 no state
+pass out all no state
+(ping 10.95.0.2: 0)
+(ping 10.95.1.2: 0)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+pass all no state
+block drop in quick inet from no-route to any
+block drop in quick inet from urpf-failed to any
+(ping -S 10.94.0.1 10.95.0.2: 2)
+(ping -S 10.95.1.7 10.95.0.2: 0)
+(ping -S 10.94.0.1 10.95.0.2: 2)
+(ping -S 10.94.0.1 10.95.0.2: 0)
+No ALTQ support in kernel
+ALTQ related functions disabled
+[ Evaluations: 12 Packets: 8 Bytes: 672 States: 0 ]
+[ Evaluations: 12 Packets: 2 Bytes: 168 States: 0 ]
+[ Evaluations: 6 Packets: 2 Bytes: 168 States: 0 ]
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop all
+match in inet proto icmp from any to 10.95.0.2 tag LAN
+pass in proto icmp all keep state tag SEEN tagged LAN
+pass in inet proto icmp from any to 10.95.1.2 no state
+pass out proto icmp all no state ! tagged SEEN
+(ping 10.95.0.2: 0)
+(ping 10.95.1.2: 0)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block return in proto tcp all
+block return in proto udp all
+pass in proto tcp from any to any port = afs3-prserver group = 65534 no state
+pass in proto tcp from any to any port = afs3-prserver group = 5 no state
+pass in proto tcp from any to any port = afs3-fileserver user = 0 no state
+pass in proto tcp from any to any port = afs3-callback user = 65534 no state
+pass in proto tcp from any to any port = afs3-vlserver user = <addr> no state
+pass in proto tcp from any to any port = afs3-kaserver user != <addr> no state
+pass in proto tcp from any to any port = afs3-volser user >= 60000 no state
+pass out all no state
+(7000: 1)
+(7001: 0)
+(7002: 0)
+(7003: 1)
+(7004: 0)
+(7005: 0)
+==> /var/tmp/diff.pfmatch/got.7000 <==
+
+==> /var/tmp/diff.pfmatch/got.7001 <==
+to 7001
+
+==> /var/tmp/diff.pfmatch/got.7002 <==
+to 7002
+
+==> /var/tmp/diff.pfmatch/got.7003 <==
+
+==> /var/tmp/diff.pfmatch/got.7004 <==
+to 7004
+
+==> /var/tmp/diff.pfmatch/got.7005 <==
+to 7005
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+block drop in all
+pass in proto icmp all max-pkt-rate 5/100 no state
+pass out all no state
+9 packets transmitted, 5 packets received, <p>% packet loss
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+pass in all set ( prio 3 ) no state
+pass out all set ( prio(2, 5) ) no state
+block drop in proto icmp all prio 4
+(ping 10.95.0.2: 0)
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+/var/tmp/diff.pfmatch/pf.conf:1: prio must be 0 - 7
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+pass in all set ( prio 3 ) no state
+pass out all set ( prio(2, 5) ) no state
+block drop in proto icmp all prio 4
+$ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
+(exit 0)
+pass all no state
+block drop in inet proto icmp from any to 10.95.1.2
+$ jexec pm2 pfctl -F info
+pf: statistics cleared
+(exit 0)
+(ping 10.95.0.2: 0)
+(ping 10.95.1.2: 2)
+(ping fd95::2: 0)
+Interface Stats for ext6 IPv4 IPv6
+Bytes In 336 184
+Bytes Out 168 184
+Packets In
+Passed 2 3
+Blocked 2 0
+Packets Out
+Passed 2 3
+Blocked 0 0
+
+No ALTQ support in kernel
+ALTQ related functions disabled
+ext6
+In4/Pass: [ Packets: 2 Bytes: 168 ]
+In4/Block: [ Packets: 2 Bytes: 168 ]
+Out4/Pass: [ Packets: 2 Bytes: 168 ]
+Out4/Block: [ Packets: 0 Bytes: 0 ]
+In6/Pass: [ Packets: 3 Bytes: 184 ]
+In6/Block: [ Packets: 0 Bytes: 0 ]
+Out6/Pass: [ Packets: 3 Bytes: 184 ]
+Out6/Block: [ Packets: 0 Bytes: 0 ]
+No ALTQ support in kernel
+ALTQ related functions disabled
+lo0 (skip)
+In4/Pass: [ Packets: 0 Bytes: 0 ]
+In4/Block: [ Packets: 0 Bytes: 0 ]
+Out4/Pass: [ Packets: 0 Bytes: 0 ]
+Out4/Block: [ Packets: 0 Bytes: 0 ]
+In6/Pass: [ Packets: 0 Bytes: 0 ]
+In6/Block: [ Packets: 0 Bytes: 0 ]
+Out6/Pass: [ Packets: 0 Bytes: 0 ]
+Out6/Block: [ Packets: 0 Bytes: 0 ]
+all
+epair
+ext6
+lo
+lo0
+$ jexec pm2 pfctl -F info
+pf: statistics cleared
+(exit 0)
+Interface Stats for ext6 IPv4 IPv6
+Bytes In 0 0
+Bytes Out 0 0
+Packets In
+Passed 0 0
+Blocked 0 0
+Packets Out
+Passed 0 0
+Blocked 0 0
+
+(kldunload 0)

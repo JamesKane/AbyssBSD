@@ -93,6 +93,20 @@ pub struct PktHdr {
     /// TCP segments merged into this one by receive offload
     /// (`lro_nsegs`); 0 for none.
     pub lro_nsegs: u16,
+    /// The packet filter's tag (`struct pf_mtag`), 0 for none.
+    pub tag: u16,
+    /// The 802.1Q priority it came with and is to be sent with, one higher,
+    /// 0 for none (`MTAG_8021Q_PCP_IN`, `MTAG_8021Q_PCP_OUT`).
+    pub pcp_in: u8,
+    pub pcp_out: u8,
+}
+
+impl PktHdr {
+    /// Forgets what is said of it on this host only
+    /// (`m_tag_delete_nonpersistent`).
+    pub fn untag(&mut self) {
+        (self.tag, self.pcp_in, self.pcp_out) = (0, 0, 0);
+    }
 }
 
 /// A header a packet can be read as: `LEN` bytes, parsed or rejected.

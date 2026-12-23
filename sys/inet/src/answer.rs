@@ -17,7 +17,7 @@ use crate::cksum;
 use crate::in6::{self, is_zoned};
 use crate::ip::proto;
 use crate::state::{self, bandlim};
-use crate::{icmp, icmp6, ip, ip6, tune};
+use crate::{icmp, icmp6, ip, ip6, pcb, tune};
 
 /// `IPTOS_LOWDELAY`.
 const LOW_DELAY: u8 = 0x10;
@@ -46,6 +46,23 @@ pub(crate) fn send(vnet: &Arc<Vnet>, a: Answer) {
 /// error.
 pub(crate) fn may_tell(vnet: &Arc<Vnet>, v6: bool) -> bool {
     v6 || icmp::bandlim(state::of(vnet), bandlim::UNREACH)
+}
+
+/// [`net::pfil::Answering::owner`].
+pub(crate) fn owner(vnet: &Arc<Vnet>, e: &net::pfil::Ends) -> Option<net::pfil::Owner> {
+    let table = if e.tcp { &pcb::TCB } else { &pcb::UDB };
+    let ([from, to], [fport, tport]) = (&e.addr, e.port);
+    let t = table.lock();
+    let p = if e.v6 {
+        t.lookup6(vnet.id, from, fport, to, tport, true)
+    } else {
+        let four = |a: &[u8; 16]| [a[0], a[1], a[2], a[3]];
+        t.lookup4(vnet.id, four(from), fport, four(to), tport, true)
+    };
+    p.map(|p| net::pfil::Owner {
+        uid: p.uid,
+        gid: p.gid,
+    })
 }
 
 /// `pf_check_proto_cksum`. A checksum that the sender left to the interface

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! What `pf` keeps of interfaces and interface groups, by name: so far
-//! `set skip`'s flag. A name may be marked before there is an interface
+//! What `pf` keeps of interfaces and interface groups, by name: `set skip`'s
+//! flag, and since when they are counted; the counts are the interfaces' own. A name may be marked before there is an interface
 //! of it.
 //!
 //! Behavior reference: sys/netpfil/pf/pf_if.c.
@@ -9,6 +9,8 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use net::Vnet;
+use net::ifnet::Stats;
+use net::view;
 
 /// `struct pfi_kif`.
 pub(crate) const RECORD: usize = 216;
@@ -27,6 +29,48 @@ struct Kept {
     flags: u32,
     /// The time of day it was first asked about, or last cleared.
     since: u32,
+}
+
+/// Where [`net::ifnet::Stats::filtered`] has the bytes, after the packets.
+pub(crate) const BYTES: usize = 8;
+
+/// Which of its counters: the family's, the way's, and by whether the packet
+/// passed.
+pub(crate) fn counter(v6: bool, out: bool, pass: bool) -> usize {
+    usize::from(v6) * 4 + usize::from(out) * 2 + usize::from(!pass)
+}
+
+/// The packets and then the bytes that were filtered on the interfaces that
+/// `name`, of one or of a group, means (`pfi_update_status`).
+pub(crate) fn counts(vnet: &Vnet, name: &[u8]) -> [u64; 16] {
+    let mut sum = [0u64; 16];
+    named(vnet, name, |s| {
+        for (i, n) in sum.iter_mut().enumerate() {
+            *n = n.wrapping_add(s.filtered.get(i));
+        }
+    });
+    sum
+}
+
+/// Nothing was filtered yet.
+pub(crate) fn forget_counts(vnet: &Vnet) {
+    named(vnet, ALL, |s| s.filtered.clear());
+}
+
+/// Calls `f` with the statistics of each interface that `name` means.
+fn named(vnet: &Vnet, name: &[u8], mut f: impl FnMut(&Stats)) {
+    if name.is_empty() {
+        return;
+    }
+    let section = view::enter();
+    for i in &vnet.net.view(&section).ifaces {
+        if name == ALL
+            || i.names.name.as_bytes() == name
+            || i.names.groups.iter().any(|g| g.as_bytes() == name)
+        {
+            f(&i.stats);
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -132,6 +176,18 @@ impl Interfaces {
         });
     }
 
+    /// `pfi_update_status` without a status: the counts of those `name` means
+    /// begin again.
+    pub(crate) fn zero(&mut self, vnet: &Vnet, name: &[u8], now: u32) {
+        named(vnet, name, |s| s.filtered.clear());
+        let n = Names::of(vnet);
+        for i in n.0 {
+            if name == ALL || i.name.0 == name || i.groups.iter().any(|g| g.0 == name) {
+                self.0.entry(i.name.0).or_default().since = now;
+            }
+        }
+    }
+
     /// `pfi_get_ifaces`: the records of the first `room` that `filter`
     /// means, by name, and how many there are, or one more than `room`.
     pub(crate) fn list(
@@ -140,14 +196,17 @@ impl Interfaces {
         filter: &[u8],
         room: usize,
         now: u32,
+        named: &BTreeMap<Vec<u8>, u32>,
+        counts: &dyn Fn(&[u8]) -> [u64; 16],
     ) -> (Vec<[u8; RECORD]>, usize) {
         let present = present(n);
-        for name in present.keys() {
+        for name in present.keys().chain(named.keys()) {
             self.0.entry(name.clone()).or_default();
         }
         // One that is gone and marked with nothing is forgotten.
-        self.0
-            .retain(|name, k| k.flags != 0 || present.contains_key(name));
+        self.0.retain(|name, k| {
+            k.flags != 0 || present.contains_key(name) || named.contains_key(name)
+        });
         let mut records = Vec::new();
         let mut found = 0;
         for (name, k) in &mut self.0 {
@@ -165,7 +224,18 @@ impl Interfaces {
             let len = name.len().min(NAME - 1);
             b[..len].copy_from_slice(&name[..len]);
             b[168..172].copy_from_slice(&k.since.to_ne_bytes());
+            if present.get(name) == Some(&Is::Interface) {
+                for (to, n) in b[40..168]
+                    .as_chunks_mut::<8>()
+                    .0
+                    .iter_mut()
+                    .zip(counts(name))
+                {
+                    *to = n.to_ne_bytes();
+                }
+            }
             b[172..176].copy_from_slice(&k.flags.to_ne_bytes());
+            b[192..196].copy_from_slice(&named.get(name).unwrap_or(&0).to_ne_bytes());
             if present.get(name) == Some(&Is::Group) {
                 // Where FreeBSD's structure has a pointer, any but null.
                 b[184..192].copy_from_slice(&0xfeed_c0de_u64.to_ne_bytes());

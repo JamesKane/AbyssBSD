@@ -137,6 +137,7 @@ impl Proto {
 #[derive(Clone, Debug, Default)]
 pub struct Cred {
     pub uid: u32,
+    pub gid: u32,
     /// `PRIV_NETINET_RESERVEDPORT`.
     pub reservedport: bool,
     /// `PRIV_NETINET_REUSEPORT`.
@@ -157,6 +158,7 @@ impl Cred {
     pub const fn root() -> Self {
         Self {
             uid: 0,
+            gid: 0,
             reservedport: true,
             reuseport: true,
             bindany: true,
@@ -328,6 +330,7 @@ pub fn init() {
         send: answer::send,
         whole: answer::is_whole,
         may_tell: answer::may_tell,
+        owner: answer::owner,
     });
     net::set_in6_hooks(net::In6Hooks {
         resolve: nd6::resolve,
@@ -747,7 +750,7 @@ impl Socket {
         });
         table
             .lock()
-            .alloc_with(&so, cred.uid, cred.jail.clone(), init);
+            .alloc_with(&so, (cred.uid, cred.gid), cred.jail.clone(), init);
         so
     }
 

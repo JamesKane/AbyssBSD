@@ -6,10 +6,13 @@ use alloc::vec::Vec;
 
 use abi::errno::Errno;
 use mbuf::{Chain, Packet, PktHdr};
+use net::Family;
+use net::addr::from_v4;
+use net::ifnet::{Gateway, Ifaddr, Route};
 use net::netlink::Msg;
 use net::pfil::{At, Dir, Filter, Point, Verdict};
 
-use crate::eval::{Into, Program, World};
+use crate::eval::{Into, Program, Scene, World};
 use crate::packet::{Head, Reason, describe4, describe6};
 use crate::rule::{Address, End, INET, INET6, Rule, Settings, action, op};
 use crate::rulesets::{AnchorLimits, Which};
@@ -503,15 +506,12 @@ fn what_is_not_there_yet_is_refused() {
         f(&mut s);
         s.check().unwrap_err()
     };
-    let missing: [&dyn Fn(&mut Settings); 8] = [
+    let missing: [&dyn Fn(&mut Settings); 5] = [
         &|s| s.action = 8,
         &|s| s.keep_state = 2,
         &|s| s.route = 1,
         &|s| s.flags = 0x100,
-        &|s| s.src.address.kind = 2,
-        &|s| s.dst.address.kind = 2,
         &|s| s.scrub_flags = 1,
-        &|s| s.users.op = 2,
     ];
     for f in missing {
         assert_eq!(no(f), Errno::EOPNOTSUPP);
@@ -573,7 +573,9 @@ fn skipping_never_changes_an_answer() {
     let mut attach = |name: &str| held.attach(b"", name.as_bytes(), 0, 0).unwrap();
     let tables = [("few", attach("few")), ("most", attach("most"))];
     let section = net::view::enter();
-    let on = p.vnet.net.view(&section).by_index(p.lo0()).unwrap();
+    let view = p.vnet.net.view(&section);
+    let on = view.by_index(p.lo0()).unwrap();
+    let host = crate::tests::host();
     for _ in 0..300 {
         // Few values of each kind, so that neighbors often have the same.
         let mut rules = Vec::new();
@@ -614,8 +616,18 @@ fn skipping_never_changes_an_answer() {
                 describe4(&packet(&ip4(src, B, body.0, &[], &body.1)), out)
             };
             let d = d.unwrap();
+            let scene = Scene {
+                vnet: &p.vnet,
+                view,
+                on,
+                received: None,
+                host: &host,
+                fib: 0,
+                tag: 0,
+                priority: 0,
+            };
             let ask = |g: &World| {
-                let v = g.ask(&d, on, None, || 0).unwrap();
+                let v = g.ask(&d, &scene).unwrap();
                 v.rule.map(|r| r.number)
             };
             assert_eq!(ask(&fast), ask(&plain));
@@ -802,4 +814,172 @@ fn the_last_window_scale_counts() {
     ] {
         assert_eq!(scale(none), 0, "{none:?}");
     }
+}
+
+fn addr4(a: [u8; 4], plen: u8) -> Ifaddr {
+    Ifaddr {
+        family: Family::Inet,
+        addr: from_v4(a),
+        plen,
+        dst: None,
+        broadcast: None,
+        flags6: 0,
+        vltime: u32::MAX,
+        pltime: u32::MAX,
+        vhid: 0,
+        created: 0,
+        updated: 0,
+    }
+}
+
+/// A route to `dst/plen` out of interface `ifindex`.
+fn route4(dst: [u8; 4], plen: u8, ifindex: u16) -> Route {
+    Route {
+        family: Family::Inet,
+        dst: from_v4(dst),
+        plen,
+        gateway: Gateway::Link(ifindex),
+        flags: abi::net::rtf::UP,
+        ifindex,
+        ifa: from_v4(dst),
+        mtu: 0,
+        weight: 1,
+        expire: 0,
+        nhidx: 0,
+        fib: 0,
+    }
+}
+
+/// An address of interface `name`, by `PFI_AFLAG_*`.
+fn of_interface(name: &str, flags: u8) -> End {
+    let mut m = msg();
+    m.string(3, name.as_bytes());
+    m.u8(5, 2);
+    m.u8(6, flags);
+    m.attr(2, &[0xff; 16]);
+    End {
+        address: Address::read(&m.finish()[16..]).unwrap(),
+        ..End::default()
+    }
+}
+
+#[test]
+fn an_interface_stands_for_its_addresses_of_the_moment() {
+    let p = Process::new();
+    let to = |a: [u8; 4]| p.passes(&ip4(A, a, 17, &[], &udp(1, 2)), Dir::In);
+    let add = |a: [u8; 4], plen| {
+        let mut n = p.vnet.net.lock();
+        n.add_addr(b"lo0", addr4(a, plen)).unwrap();
+    };
+    let mut s = quick(pass());
+    s.dst = of_interface("lo0", 0);
+    p.load(&[("", &[(s.clone(), ""), (block(), "")])]);
+    assert!(!to([10, 1, 0, 1]));
+    add([10, 1, 0, 1], 24);
+    add([10, 2, 0, 1], 24);
+    assert!(to([10, 1, 0, 1]) && to([10, 2, 0, 1]) && !to([10, 1, 0, 2]));
+    // `:0`, the first; `:network`, all of its net; `self`; a group.
+    let mut with = |e: End| {
+        s.dst = e;
+        p.load(&[("", &[(s.clone(), ""), (block(), "")])]);
+    };
+    with(of_interface("lo0", 8));
+    assert!(to([10, 1, 0, 1]) && !to([10, 2, 0, 1]));
+    with(of_interface("lo0", 1));
+    assert!(to([10, 1, 0, 9]) && to([10, 2, 0, 9]) && !to([10, 3, 0, 1]));
+    with(of_interface("self", 0));
+    assert!(to([10, 1, 0, 1]) && !to([10, 1, 0, 9]));
+    with(of_interface("lo", 0));
+    assert!(to([10, 2, 0, 1]));
+    let named = p.stacks.of(&p.vnet).rulesets.lock().interfaces();
+    assert_eq!(named.into_iter().collect::<Vec<_>>(), [(b"lo".to_vec(), 1)]);
+    with(of_interface("em7", 0));
+    assert!(!to([10, 2, 0, 1]));
+    // Not any of them.
+    let mut e = of_interface("em7", 0);
+    e.not = 1;
+    with(e);
+    assert!(to([10, 2, 0, 1]));
+}
+
+#[test]
+fn a_source_may_be_asked_for_its_route() {
+    let p = Process::new();
+    let mut s = quick(block());
+    s.src.address.kind = 1;
+    p.load(&[("", &[(s.clone(), ""), (pass(), "")])]);
+    let from = |a: [u8; 4]| p.passes(&ip4(a, B, 17, &[], &udp(1, 2)), Dir::In);
+    assert!(!from([10, 9, 0, 1]));
+    {
+        let other = net::clone::create(&p.vnet, b"lo", &crate::tests::cloner()).unwrap();
+        let mut n = p.vnet.net.lock();
+        let i = n.by_name(b"lo0").unwrap().index;
+        let other = n.by_name(other.as_bytes()).unwrap().index;
+        n.add_route(route4([10, 9, 0, 0], 24, i)).unwrap();
+        n.add_route(route4([10, 8, 0, 0], 24, other)).unwrap();
+    }
+    assert!(from([10, 9, 0, 1]) && from([10, 8, 0, 1]) && !from([10, 7, 0, 1]));
+    // By this interface, too.
+    s.src.address.kind = 4;
+    p.load(&[("", &[(s, ""), (pass(), "")])]);
+    assert!(from([10, 9, 0, 1]) && !from([10, 8, 0, 1]));
+}
+
+#[test]
+fn a_tag_is_given_and_asked_for() {
+    let p = Process::new();
+    let name = |n: &[u8]| {
+        let mut m = msg();
+        m.string(1, n);
+        crate::wire::Value::read(&m.finish()[20..]).unwrap()
+    };
+    let mut gives = pass();
+    (gives.action, gives.tag) = (action::MATCH, name(b"IN\0"));
+    gives.dst = port(op::EQ, 80, 0);
+    let mut asks = quick(pass());
+    asks.tagged = name(b"IN\0");
+    p.load(&[("", &[(gives, ""), (asks.clone(), ""), (block(), "")])]);
+    let to = |n| ip4(A, B, 17, &[], &udp(1, n));
+    assert!(p.passes(&to(80), Dir::In) && !p.passes(&to(81), Dir::In));
+    // `! tagged`.
+    asks.not_tagged = 1;
+    p.load(&[("", &[(asks, ""), (block(), "")])]);
+    assert!(p.passes(&to(81), Dir::In));
+}
+
+#[test]
+fn a_rate_is_kept() {
+    let p = Process::new();
+    let mut s = quick(pass());
+    s.rate = crate::rule::Rate {
+        limit: 3,
+        seconds: 10,
+    };
+    p.load(&[("", &[(s.clone(), ""), (block(), "")])]);
+    let u = ip4(A, B, 17, &[], &udp(1, 2));
+    let n = || (0..9).filter(|_| p.passes(&u, Dir::In)).count();
+    assert_eq!(n(), 3);
+    // With a state, too.
+    p.stacks.of(&p.vnet).start(&p.vnet).unwrap();
+    s.keep_state = 1;
+    p.load(&[("", &[(s, ""), (block(), "")])]);
+    assert_eq!(n(), 3);
+}
+
+#[test]
+fn an_interface_counts_what_is_filtered_on_it() {
+    let p = Process::new();
+    let mut s = block();
+    s.dst = port(op::EQ, 9, 0);
+    p.load(&[("", &[(s, "")])]);
+    let u = |n| ip4(A, B, 17, &[], &udp(1, n));
+    let len = u64::try_from(u(1).len()).unwrap();
+    for n in [1, 1, 9] {
+        p.passes(&u(n), Dir::In);
+    }
+    p.passes(&u(1), Dir::Out);
+    let c = crate::ifaces::counts(&p.vnet, b"lo0");
+    assert_eq!(c[..8], [2, 1, 1, 0, 0, 0, 0, 0]);
+    assert_eq!(c[8..12], [2 * len, len, len, 0]);
+    assert_eq!(crate::ifaces::counts(&p.vnet, b"lo"), c);
 }

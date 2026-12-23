@@ -150,6 +150,11 @@ while read c; do
 	say "$i/$n $c"
 	: > "$out/$f.started"
 	sync
+	# The packet filter's cases skip themselves without it, and others run
+	# as they always have, without it.
+	case "$c" in
+	sbin/pfctl*|sys/netpfil*) kldload -n if_bridge pf pflog ;;
+	esac
 	kyua --logfile=/tmp/kyua.log -v parallelism={CPUS} test -k /usr/tests/Kyuafile \
 	    -r "$out/$f.db" "$c" < /dev/null 2>&1 | tee "$out/$f.out" > /dev/console
 	# kyua itself died: what it was doing, from its log.
@@ -164,6 +169,9 @@ while read c; do
 	    > "$out/$f.failed" 2>&1 < /dev/null
 	mv "$out/$f.tmp" "$out/$f.report"
 	rm "$out/$f.started"
+	case "$c" in
+	sbin/pfctl*|sys/netpfil*) kldunload -f pflog pf if_bridge ;;
+	esac
 	sync
 done < $out/chunks.txt
 date +%s > $out/end

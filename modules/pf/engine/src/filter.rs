@@ -13,6 +13,8 @@ use net::Vnet;
 use net::pfil::{Answer as Reply, At, Dir, Point, Verdict};
 use net::view::{self, IfView};
 
+use crate::eval::Scene;
+use crate::ifaces;
 use crate::packet::{self, Described, Head, Reason, proto};
 use crate::rule::{self, INET6, Rule, action, flag};
 use crate::states::{Acts, Answer, New, Refused, State, States};
@@ -33,7 +35,19 @@ const NOTHING: Acts = Acts {
     options: false,
     table: rule::OWN_TABLE,
     longest: 0,
+    tag: 0,
+    priority: None,
 };
+
+/// `IPTOS_LOWDELAY`.
+const LOW_DELAY: u8 = 0x10;
+
+/// Counts `p` for the interface it is on (`pf_counters_inc`'s first part).
+fn count(on: &IfView, p: &Described, pass: bool) {
+    let i = ifaces::counter(p.family == INET6, p.out, pass);
+    on.stats.filtered.add(i, 1);
+    on.stats.filtered.add(i + ifaces::BYTES, p.total.into());
+}
 
 impl Pf {
     /// `pf_test`.
@@ -65,21 +79,37 @@ impl Pf {
         }
         let now = net::uptime();
         let known = match self.states.get() {
-            Some(states) => match self.known(states, &m, &p, on, now) {
-                Ok(s) => s,
-                Err(why) => return self.dropped(why),
-            },
-            None => None,
+            Some(states) => self.known(states, &m, &p, on, now),
+            None => Ok(None),
         };
-        let mut d = match &known {
-            Some(s) => Decided {
-                pass: true,
-                acts: s.acts,
-            },
-            None => match self.judge(vnet, &section, (&m, &p), on, v.by_index(m.hdr.rcvif), now) {
-                Ok(d) => d,
-                Err(why) => return self.dropped(why),
-            },
+        let decided = known.and_then(|known| {
+            let d = match &known {
+                Some(s) => Decided {
+                    pass: true,
+                    acts: s.acts,
+                },
+                None => {
+                    let scene = Scene {
+                        vnet,
+                        view: v,
+                        on,
+                        received: v.by_index(m.hdr.rcvif),
+                        host: &self.host,
+                        fib: m.hdr.fib,
+                        tag: m.hdr.tag,
+                        priority: m.hdr.pcp_in,
+                    };
+                    self.judge(&section, (&m, &p), &scene, now)?
+                }
+            };
+            Ok((known, d))
+        });
+        let (known, mut d) = match decided {
+            Ok(x) => x,
+            Err(why) => {
+                count(on, &p, false);
+                return self.dropped(why);
+            }
         };
         if d.pass && p.options && !d.acts.options {
             self.reasons.add(Reason::IpOption as usize);
@@ -89,6 +119,7 @@ impl Pf {
             self.reasons.add(Reason::Normalize as usize);
             d.pass = false;
         }
+        count(on, &p, d.pass);
         if !d.pass {
             return Verdict::Dropped;
         }
@@ -98,6 +129,15 @@ impl Pf {
         }
         if let Ok(t) = u16::try_from(d.acts.table) {
             m.hdr.fib = t;
+        }
+        if d.acts.tag != 0 {
+            m.hdr.tag = d.acts.tag;
+        }
+        if let Some(prio) = d.acts.priority {
+            let hurry = p.tos & LOW_DELAY != 0
+                || matches!(p.head, Head::Tcp { segment: s, .. }
+                    if s.flags & ACK != 0 && s.len == 0);
+            m.hdr.pcp_out = prio[usize::from(hurry)] + 1;
         }
         Verdict::Pass(m)
     }
@@ -139,6 +179,11 @@ impl Pf {
             return Ok(None);
         };
         let forward = s.out == p.out;
+        // One too many of a rule's goes by the rules, where that one is no
+        // longer asked.
+        if forward && !s.rule.may(self.host.clock) {
+            return Ok(None);
+        }
         if let Head::Icmp { query: Some(q), .. } = p.head {
             // By a rule about one type, only questions go forth and only
             // answers back.
@@ -250,13 +295,12 @@ impl Pf {
     /// The rules cannot be followed, or there can be no state.
     fn judge(
         &self,
-        vnet: &Arc<Vnet>,
         section: &view::Section,
         (m, p): (&Packet, &Described),
-        on: &IfView,
-        received: Option<&IfView>,
+        at: &Scene<'_>,
         now: u64,
     ) -> Result<Decided, Reason> {
+        let (vnet, on) = (at.vnet, at.on);
         let world = self.world.get(section);
         let mut acts = NOTHING;
         if world.is_empty() {
@@ -264,9 +308,8 @@ impl Pf {
             return Ok(Decided { pass: true, acts });
         }
         // Anchors without end (`PF_TEST_FAIL`).
-        let found = world
-            .ask(p, on, received, self.host.random)
-            .ok_or(Reason::None)?;
+        let found = world.ask(p, at).ok_or(Reason::None)?;
+        acts.tag = found.tag.unwrap_or(0);
         for r in found.matched.iter().copied().chain(found.rule) {
             let s = &r.set;
             acts.options |= s.allow_options != 0;
@@ -275,6 +318,9 @@ impl Pf {
             }
             if s.max_packet_size != 0 {
                 acts.longest = u32::from(s.max_packet_size);
+            }
+            if s.scrub_flags & rule::SET_PRIORITY != 0 {
+                acts.priority = Some([s.set_priority, s.set_priority_reply]);
             }
         }
         self.reasons.add(Reason::Match as usize);
