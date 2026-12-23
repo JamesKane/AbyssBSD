@@ -51,7 +51,7 @@ const MAX_CV: f64 = 0.01;
 const BOOTSTRAP: usize = 2000;
 
 const USAGE: &str = "usage: cargo xtask --remote perf [--suite p2|p3|p4|p5|zfs|p6|p6.thr|p6.event|p6.unix|p6.pty|p7|p7.pf|p7.pfoff|p11[.build|.kbuild|.suj|.swap]|vt|snd|diag] [--runs N] [--prepare] \
-                     [--freebsd-only [--prof] | --abyss-only [--prof [--prof-cpu N]]]\n       \
+                     [--freebsd-only [--prof] | --abyss-only [--prof [--prof-cpu N] [--prof-thread NAME]]]\n       \
                      cargo xtask perf --platform opi6p|x870e --dir DIR [--rev REV]";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -114,10 +114,12 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     // With `--prof`: the functions of one CPU's samples only (ubench runs
     // bound to CPU 1).
     let prof_cpu = args.take_value("--prof-cpu")?;
+    // With `--prof`: the samples of the thread of that name only.
+    let prof_thread = args.take_value("--prof-thread")?;
     args.finish()?;
     if freebsd_only && abyss_only
         || prof && !(abyss_only || freebsd_only)
-        || prof_cpu.is_some() && !(prof && abyss_only)
+        || (prof_cpu.is_some() || prof_thread.is_some()) && !(prof && abyss_only)
     {
         return Err(USAGE.into());
     }
@@ -238,6 +240,10 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         Some(cpu) => format!(" abyss.prof abyss.prof.cpu={cpu}"),
         None if prof => " abyss.prof".to_owned(),
         None => String::new(),
+    };
+    let profiler = match &prof_thread {
+        Some(t) => format!("{profiler} abyss.prof.thread={t}"),
+        None => profiler,
     };
     // `ABYSS_PERF_CMDLINE`: more words for AbyssBSD's command line, to
     // measure a switch (a tunable) against the same run without it.

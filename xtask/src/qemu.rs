@@ -271,6 +271,11 @@ const USB_BBB_DISK_SIZE: u64 = 64 << 20;
 /// Host CPUs per physical core on the build server (P-cores have SMT).
 pub(crate) const PIN_STRIDE: u32 = 2;
 
+/// Where the device threads of a pinned machine with a network run: a physical
+/// core for each way. Left to the scheduler they went to E-cores, or beside a
+/// vCPU or a peer, and a benchmark took twice as long in one run as in another.
+const DEVICE_CPUS: &str = "12,14";
+
 /// A captured run: the verdict and QEMU's exit status, if it exited by
 /// itself.
 #[derive(Debug)]
@@ -506,6 +511,10 @@ impl Vm {
             return Err("cannot load vmm.ko (doas kldload vmm)".into());
         }
         let mut c = Command::new("doas");
+        if self.pin && matches!(self.net, Some(Net::Bridge(_))) {
+            // Its vCPUs' threads leave these again (`-p`, below).
+            c.args(["cpuset", "-l", DEVICE_CPUS]);
+        }
         c.arg("bhyve");
         c.arg("-c").arg(self.smp.to_string());
         c.arg("-m").arg(&self.mem);

@@ -28,10 +28,11 @@ const IPERF3_SHA256: &str = "b8cc467ebe58ff020a95515e0c8eb9d53e3ad0a0cd6c5a232b1
 /// The test bridge's address, where the peers listen.
 const PEER: &str = "10.77.0.1";
 /// The guest's vCPUs: pinned to the server's physical cores 0 to 3
-/// ([`crate::qemu::PIN_STRIDE`]), leaving cores 4 to 7 (host CPUs 8 to 15)
-/// to the peers, so neither side's throughput is the other's bottleneck.
+/// ([`crate::qemu::PIN_STRIDE`]), leaving cores 4 and 5 (host CPUs 8 to 11)
+/// to the peers and 6 and 7 to `bhyve`'s device threads, so neither side's
+/// throughput is the other's bottleneck.
 const SMP: u32 = 4;
-const PEER_CPUS: &str = "8-15";
+const PEER_CPUS: &str = "8-11";
 
 /// What the guest runs once root has logged in, given the peer's address:
 /// the files from the bench disk (`vtbd0`; the root is on NVMe), device
@@ -42,6 +43,7 @@ const PEER_CPUS: &str = "8-15";
 /// operation (1 KiB; a datagram for `udp.*.small`). `tcp.cpu.*` sends at
 /// 1 Gbit/s for 20 s and charges the guest's busy CPU time
 /// (`kern.cp_time`: user, nice, system, interrupt) to the data moved.
+/// `segments` lines say what TCP sent meanwhile, for whoever looks into a result.
 const RUN: &str = r#"#!/bin/sh
 peer=$1
 rm -f /tmp/ubench /tmp/iperf3 /tmp/libiperf.so.0
@@ -58,11 +60,18 @@ export LD_LIBRARY_PATH=/tmp
 rate() {
 	awk '/receiver/ { for (i = 2; i <= NF; i++) if ($i == "Kbits/sec") v = $(i - 1) } END { print v + 0 }'
 }
+segments() {
+	netstat -s -p tcp | awk '/packets? sent$/ && !a { a = $1 } /data packets? \(/ && !d { d = $1 }
+		/ack-only/ { k = $1 } /window update packets?$/ && !w { w = $1 } END { print a + 0, d + 0, k + 0, w + 0 }'
+}
 ip() {
 	name=$1 scale=$2
 	shift 2
+	before=$(segments)
 	/tmp/iperf3 -f k "$@" | rate | awk -v n="$name" -v s="$scale" \
 	    '$1 > 0 { printf "kbench %s %.3f ns/op\n", n, s / $1 }'
+	echo $before $(segments) | awk -v n="$name" \
+	    '{ print "segments", n, "sent", $5 - $1, "data", $6 - $2, "acks", $7 - $3, "windows", $8 - $4 }'
 }
 cpu() {
 	name=$1

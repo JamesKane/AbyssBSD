@@ -265,9 +265,11 @@ multi-user from NVMe (FreeBSD's release image with the network boot cases' `rc.c
 installed root with the same), with a DHCP `vtnet0` on a tap of the build server's test bridge
 (docs/NETWORKING.md §15), logs in as root on the serial console, and runs the bench disk's `run.sh`
 (`xtask/src/perf/p7.rs`). The server is the peer, at `10.77.0.1`: for the whole command it runs
-`iperf3 -s` and `ubench p7.peer 10.77.0.1`, pinned to its physical cores 4 to 7. The VM has
-**4 vCPUs**, pinned to cores 0 to 3, so the guest, the peer, and bhyve's device emulation do not
-share a core and neither end is the other's bottleneck.
+`iperf3 -s` and `ubench p7.peer 10.77.0.1`, pinned to its physical cores 4 and 5. The VM has
+**4 vCPUs**, pinned to cores 0 to 3, and `bhyve`'s device threads run on cores 6 and 7, so the guest,
+the peer, and the device emulation do not share a core and neither end is the other's bottleneck.
+(Until 2026-12-23 the device threads ran anywhere, E-cores included, and `sendfile` and `udp.tx` had
+two speeds, a factor of two apart, on both systems. Results from before do not compare with later ones.)
 
 Suite `p7.pf` is the same with `pf` loaded and a short rule set that keeps state
 (docs/PF.md §8), on both systems. In `p7.pfoff` it is loaded and not enabled.

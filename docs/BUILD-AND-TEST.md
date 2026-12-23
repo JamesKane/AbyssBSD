@@ -111,7 +111,7 @@ Performance comparison against FreeBSD (on the build server; PERFORMANCE.md §6)
 
 ```
 cargo xtask --remote perf [--suite p2|p3|p4|p5|p6|p7|vt|diag] [--runs N] [--prepare]
-                          [--freebsd-only | --abyss-only [--prof [--prof-cpu N]]]
+                          [--freebsd-only | --abyss-only [--prof [--prof-cpu N] [--prof-thread NAME]]]
 cargo xtask --remote fetch-base [--arch <a|all>]   # base.txz, SHA-256 pinned: /rescue image, sysroot
 cargo xtask --remote freebsd-shell                 # the boot-to-shell script against FreeBSD
 cargo xtask --remote freebsd-multiuser             # the multi-user login script against FreeBSD
@@ -129,7 +129,7 @@ until P4.7). `--abyss-only` runs AbyssBSD alone, for investigating; with `--prof
 `abyss.prof`, the kernel's sampling profiler (`kernel/src/prof.rs`), and prints its report for
 each benchmark: the functions sampled most (every CPU every 100 µs), the hottest with their
 callers, and the time spent waiting for the disk, by the waiter's call chain, with each CPU's
-busy samples. `--prof-cpu N` (`abyss.prof.cpu=N`) lists the functions of CPU N's samples only:
+busy samples. `--prof-cpu N` (`abyss.prof.cpu=N`) lists the functions of CPU N's samples only (`--prof-thread NAME`: of that thread's, such as `netisr`):
 `ubench` binds itself to CPU 1, so `--prof-cpu 1` leaves out what other threads do meanwhile. The multi-user suites (`p6`, `p7`) take `--prof` too: the
 installed root boots with `abyss.prof`, and each result line on its console ends a report. Under
 the profiler `ubench` runs each create/rename/unlink storm phase 30 rounds with only that phase
