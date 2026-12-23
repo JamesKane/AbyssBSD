@@ -503,6 +503,38 @@ fn software_vlan_header_for_priority() {
     );
 }
 
+/// IGMP's next `n` fast ticks.
+fn igmp_ticks(v: &Arc<Vnet>, n: usize) {
+    let st = state::of(v);
+    for _ in 0..n {
+        let at = st.igmp.lock().next_tick();
+        if at != u64::MAX {
+            crate::igmp::fasttimo(v, st, at);
+        }
+    }
+}
+
+/// A router's IGMP message `b` to `dst`, with TTL `ttl`, into `h`.
+fn igmp_in(h: &Arc<Vnet>, dst: [u8; 4], ttl: u8, b: &[u8]) {
+    let mut b = b.to_vec();
+    let c = cksum::of(&b);
+    b[2..4].copy_from_slice(&c.to_be_bytes());
+    let len = u16::try_from(20 + b.len()).unwrap();
+    let ip = crate::ip::Ip::new(crate::ip::proto::IGMP, [192, 0, 2, 2], dst, len, ttl, 0);
+    let mut m = mbuf::Packet::for_output(b.len()).unwrap();
+    m.data.extend_from_slice(&b).unwrap();
+    m.prepend(20).unwrap().copy_from_slice(&ip.bytes());
+    m.hdr.rcvif = h
+        .net
+        .lock()
+        .ifaces
+        .iter()
+        .find(|i| i.lladdr.is_some())
+        .unwrap()
+        .index;
+    crate::igmp::input(h, m, &ip);
+}
+
 #[test]
 fn group_joins_and_leaves_are_reported() {
     let _g = crate::tests::setup();
@@ -515,6 +547,7 @@ fn group_joins_and_leaves_are_reported() {
     let s = udp_in(&h1);
     s.setopt(IPPROTO_IP, ipopt::IP_ADD_MEMBERSHIP, &mreq, &Cred::root())
         .unwrap();
+    igmp_ticks(&h1, 1);
     let d = rtr.recv_dgram(100, false).unwrap().data;
     assert_eq!((d[0], d[1], d[8]), (0x46, 0xc0, 1));
     assert_eq!(&d[16..20], &[224, 0, 0, 22]);
@@ -524,29 +557,84 @@ fn group_joins_and_leaves_are_reported() {
     assert_eq!((r[0], &r[6..8], r[8]), (0x22, &[0, 1][..], 4));
     assert_eq!(&r[12..16], &[230, 0, 0, 1]);
     assert_eq!(cksum::of(r), 0);
+    // Said twice, in case the first was lost, and no more.
+    igmp_ticks(&h1, 100);
+    assert_eq!(rtr.recv_dgram(100, false).unwrap().data[24 + 8], 4);
+    assert_eq!(rtr.recv_dgram(100, false).unwrap_err(), Errno::EAGAIN);
     // A second member is not reported; the last to leave is.
     let t = udp_in(&h1);
     t.setopt(IPPROTO_IP, ipopt::IP_ADD_MEMBERSHIP, &mreq, &Cred::root())
         .unwrap();
-    assert_eq!(rtr.recv_dgram(100, false).unwrap_err(), Errno::EAGAIN);
     t.close();
+    igmp_ticks(&h1, 100);
     assert_eq!(rtr.recv_dgram(100, false).unwrap_err(), Errno::EAGAIN);
     s.close();
-    let d = rtr.recv_dgram(100, false).unwrap().data;
-    assert_eq!(d[24 + 8], 3);
-    // IGMPv2: a report to the group, a leave to 224.0.0.2.
-    state::of(&h1)
-        .conf
-        .igmp_version
-        .store(2, core::sync::atomic::Ordering::Relaxed);
+    igmp_ticks(&h1, 100);
+    for _ in 0..2 {
+        let d = rtr.recv_dgram(100, false).unwrap().data;
+        assert_eq!(d[24 + 8], 3);
+    }
+    assert_eq!(rtr.recv_dgram(100, false).unwrap_err(), Errno::EAGAIN);
+    assert!(state::of(&h1).igmp.lock().next_tick() == u64::MAX);
+    rtr.close();
+}
+
+#[test]
+fn igmp_queries_are_answered_in_their_version() {
+    let _g = crate::tests::setup();
+    let (h1, h2, _) = pair(1, 2);
+    let rtr = raw_in(&h2, 2);
+    let mut mreq = [0u8; 8];
+    mreq[..4].copy_from_slice(&[230, 0, 0, 1]);
+    mreq[4..].copy_from_slice(&[192, 0, 2, 1]);
     let s = udp_in(&h1);
     s.setopt(IPPROTO_IP, ipopt::IP_ADD_MEMBERSHIP, &mreq, &Cred::root())
         .unwrap();
-    let d = rtr.recv_dgram(100, false).unwrap().data;
+    igmp_ticks(&h1, 100);
+    let next = || rtr.recv_dgram(100, false).map(|d| d.data);
+    while next().is_ok() {}
+    let all = [224, 0, 0, 1];
+    // IGMPv3's, general and for the group: a current-state record.
+    let general = [0x11, 10, 0, 0, 0, 0, 0, 0, 2, 125, 0, 0];
+    let mut group = general;
+    group[4..8].copy_from_slice(&[230, 0, 0, 1]);
+    for (dst, q) in [(all, general), ([230, 0, 0, 1], group)] {
+        igmp_in(&h1, dst, 1, &q);
+        igmp_ticks(&h1, 100);
+        let d = next().unwrap();
+        assert_eq!((d[24], d[32], &d[36..40]), (0x22, 2, &[230, 0, 0, 1][..]));
+        assert_eq!(next().unwrap_err(), Errno::EAGAIN);
+    }
+    // Not one from beyond the link, to another group, for a group it is not
+    // in, or cut short.
+    let mut other = group;
+    other[7] = 2;
+    igmp_in(&h1, all, 2, &general);
+    igmp_in(&h1, [224, 0, 0, 2], 1, &general);
+    igmp_in(&h1, all, 1, &other);
+    igmp_in(&h1, all, 1, &general[..10]);
+    igmp_ticks(&h1, 100);
+    assert_eq!(next().unwrap_err(), Errno::EAGAIN);
+    // IGMPv2's: from here on it speaks that. A report to the group; and
+    // IGMPv3's queries are not for it.
+    igmp_in(&h1, all, 1, &[0x11, 1, 0, 0, 0, 0, 0, 0]);
+    igmp_in(&h1, all, 1, &general);
+    igmp_ticks(&h1, 100);
+    let d = next().unwrap();
     assert_eq!((&d[16..20], d[24]), (&[230, 0, 0, 1][..], 0x16));
+    assert_eq!(next().unwrap_err(), Errno::EAGAIN);
+    // Another host's report does for ours.
+    igmp_in(&h1, all, 1, &[0x11, 100, 0, 0, 0, 0, 0, 0]);
+    igmp_in(&h1, [230, 0, 0, 1], 1, &[0x16, 0, 0, 0, 230, 0, 0, 1]);
+    igmp_ticks(&h1, 100);
+    assert_eq!(next().unwrap_err(), Errno::EAGAIN);
+    // Ours was the last again: its leave goes to the routers.
+    igmp_in(&h1, all, 1, &[0x11, 1, 0, 0, 0, 0, 0, 0]);
+    igmp_ticks(&h1, 100);
+    assert_eq!(next().unwrap()[24], 0x16);
     s.setopt(IPPROTO_IP, ipopt::IP_DROP_MEMBERSHIP, &mreq, &Cred::root())
         .unwrap();
-    let d = rtr.recv_dgram(100, false).unwrap().data;
+    let d = next().unwrap();
     assert_eq!((&d[16..20], d[24]), (&[224, 0, 0, 2][..], 0x17));
     s.close();
     rtr.close();

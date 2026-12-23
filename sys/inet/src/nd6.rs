@@ -186,8 +186,8 @@ pub fn next_deadline() -> u64 {
     NEXT.load(Ordering::Acquire)
 }
 
-/// Runs every VNET's IPv6 timers that are due at `now` (neighbor
-/// entries, DAD, MLD, `nd6_timer`, reassembly), and returns when they
+/// Runs every VNET's IPv6 timers, and IGMP's, that are due at `now`
+/// (neighbor entries, DAD, MLD, `nd6_timer`, reassembly), and returns when they
 /// next need to run.
 pub fn run_timers(now: u64) -> u64 {
     // Release: the thread's next wait sees the deadline computed here.
@@ -209,6 +209,7 @@ fn run_vnet(vnet: &Arc<Vnet>, now: u64) -> u64 {
     let st = state::of(vnet);
     let mut errors: Vec<(Packet, u16)> = Vec::new();
     let mut next = u64::MAX;
+    next = next.min(crate::igmp::fasttimo(vnet, st, now));
     {
         let mut n = vnet.net.lock();
         llinfo_timers(&mut n, st, now, &mut errors);
@@ -1662,6 +1663,7 @@ pub(crate) fn if_detach(n: &mut Net, ifindex: u16) {
     };
     st.nd6.lock().dad.retain(|d| d.ifindex != ifindex);
     crate::mld6::purge(n, &st, ifindex);
+    crate::igmp::purge(&st, ifindex);
     crate::nd6_rtr::purge(n, &st, ifindex);
 }
 

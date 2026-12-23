@@ -211,7 +211,9 @@ pub(crate) fn ifioctl(
         | sio::SIOCSIFMTU
         | sio::SIOCSIFCAP
         | sio::SIOCSIFFIB
-        | sio::SIOCSIFDESCR => return set(req, arg),
+        | sio::SIOCSIFDESCR
+        | sio::SIOCAIFGROUP
+        | sio::SIOCDIFGROUP => return set(req, arg),
         sio::SIOCGIFMEDIA | sio::SIOCGIFXMEDIA => return media(arg),
         sio::SIOCADDMULTI | sio::SIOCDELMULTI => return multi(req == sio::SIOCADDMULTI, arg),
         sio::SIOCSLANPCP | sio::SIOCGLANPCP => return lanpcp(req, arg),
@@ -609,6 +611,21 @@ fn set(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
                 .lock()
                 .with_iface(&name, |i| i.description = d)
                 .ok_or(Errno::ENXIO)?;
+        }
+        sio::SIOCAIFGROUP | sio::SIOCDIFGROUP => {
+            let add = req == sio::SIOCAIFGROUP;
+            priv_check(if add {
+                Priv::NetAddifgroup
+            } else {
+                Priv::NetDelifgroup
+            })?;
+            let group = arg.get(IFRU..IFRU + IFNAMSIZ).ok_or(Errno::EINVAL)?;
+            let end = group.iter().position(|&b| b == 0).ok_or(Errno::EINVAL)?;
+            let group = core::str::from_utf8(&group[..end]).map_err(|_| Errno::EINVAL)?;
+            let vn = curvnet();
+            let mut n = vn.net.lock();
+            let changed = n.with_iface(&name, |i| if add { i.join(group) } else { i.leave(group) });
+            changed.ok_or(Errno::ENXIO)??;
         }
         _ => return Err(Errno::ENOTTY),
     }

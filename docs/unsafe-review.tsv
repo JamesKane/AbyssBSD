@@ -236,7 +236,7 @@ sys/iicbus/src/acpi_space/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (C
 sys/iicbus/src/iic/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/inet/src/export.rs	6f75493e0808ec01	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/inet/src/pcbhash.rs	6b14c2a5bee489ec	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-sys/inet/src/state.rs	014b27d971f70e5a	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/inet/src/state.rs	10ee11f34e8681d4	2	2ca99f7c+	Claude Opus 5.6
 sys/iommu/src/domain.rs	6dca674c66143778	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/irq/src/lib.rs	494e8f1f4c548045	26	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/mbuf/src/chain.rs	13c52f2c16ada0c0	19	adb9dc3f+	eighth review agent (Claude Sonnet 5.5), two rounds; the second's two points by the lead, tested

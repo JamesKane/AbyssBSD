@@ -324,7 +324,42 @@ impl Default for NdInfo {
     }
 }
 
+/// `IFG_ALL`: the group every interface is in, which [`Ifnet::groups`] does
+/// not name.
+const ALL: &str = "all";
+
 impl Ifnet {
+    /// `if_addgroup`.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for a name that ends in a digit, as interfaces' do, `EEXIST`
+    /// if it is in it.
+    pub fn join(&mut self, group: &str) -> Result<(), Errno> {
+        if group.ends_with(|c: char| c.is_ascii_digit()) {
+            return Err(Errno::EINVAL);
+        }
+        if group == ALL || self.groups.iter().any(|g| g == group) {
+            return Err(Errno::EEXIST);
+        }
+        self.groups.push(String::from(group));
+        Ok(())
+    }
+
+    /// `if_delgroup`.
+    ///
+    /// # Errors
+    ///
+    /// `ENOENT` if it is not in it; `EINVAL` for `all`, which FreeBSD lets go.
+    pub fn leave(&mut self, group: &str) -> Result<(), Errno> {
+        if group == ALL {
+            return Err(Errno::EINVAL);
+        }
+        let at = self.groups.iter().position(|g| g == group);
+        self.groups.remove(at.ok_or(Errno::ENOENT)?);
+        Ok(())
+    }
+
     /// Sets the enabled capabilities and tells the driver
     /// ([`crate::link::Link::caps_changed`]).
     pub fn set_capenable(&mut self, want: u32) {

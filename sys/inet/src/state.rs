@@ -379,10 +379,14 @@ pub struct Conf {
     pub udp_blackhole_local: AtomicI32,
     pub udp_cksum: AtomicI32,
     pub udp_log_in_vain: AtomicI32,
-    /// `net.inet.igmp.default_version`, `sendra`, `sendlocal`.
+    /// `net.inet.igmp.default_version`, `sendra`, `sendlocal`,
+    /// `v1enable`, `v2enable`, `recvifkludge`.
     pub igmp_version: AtomicI32,
     pub igmp_sendra: AtomicI32,
     pub igmp_sendlocal: AtomicI32,
+    pub igmp_v1enable: AtomicI32,
+    pub igmp_v2enable: AtomicI32,
+    pub igmp_recvifkludge: AtomicI32,
     /// `net.route.multipath` (`ROUTE_MPATH`, on as in GENERIC).
     pub route_multipath: AtomicI32,
 }
@@ -416,6 +420,9 @@ impl Conf {
             igmp_version: AtomicI32::new(3),
             igmp_sendra: AtomicI32::new(1),
             igmp_sendlocal: AtomicI32::new(1),
+            igmp_v1enable: AtomicI32::new(1),
+            igmp_v2enable: AtomicI32::new(1),
+            igmp_recvifkludge: AtomicI32::new(1),
             route_multipath: AtomicI32::new(1),
         }
     }
@@ -488,9 +495,8 @@ pub struct State {
     /// `V_ip_id`.
     pub(crate) id: AtomicU32,
     pub(crate) rates: SpinLock<[Rate; bandlim::N]>,
-    /// The IPv4 groups joined on each interface, with their sockets'
-    /// count (`struct in_multi`).
-    pub(crate) groups: SpinLock<Vec<(u16, [u8; 4], u32)>>,
+    /// The IPv4 groups joined on each interface, and IGMP's state.
+    pub(crate) igmp: SpinLock<crate::igmp::Igmp>,
     pub ip6stat: Counters<{ ip6s::N }>,
     pub icmp6stat: Counters<{ icp6s::N }>,
     pub rip6stat: Counters<{ rip6s::N }>,
@@ -527,7 +533,7 @@ const _: fn(State) = |State {
                           reass: _,
                           id: _,
                           rates: _,
-                          groups: _,
+                          igmp: _,
                           ip6stat: _,
                           icmp6stat: _,
                           rip6stat: _,
@@ -557,7 +563,7 @@ fn new_state() -> Arc<State> {
         (&raw mut (*p).reass).write(SpinLock::new(crate::reass::Queues::new()));
         (&raw mut (*p).id).write(AtomicU32::new(crate::random()));
         (&raw mut (*p).rates).write(SpinLock::new([Rate::default(); bandlim::N]));
-        (&raw mut (*p).groups).write(SpinLock::new(Vec::new()));
+        (&raw mut (*p).igmp).write(SpinLock::new(crate::igmp::Igmp::new()));
         (&raw mut (*p).ip6stat).write(Counters::new());
         (&raw mut (*p).icmp6stat).write(Counters::new());
         (&raw mut (*p).rip6stat).write(Counters::new());

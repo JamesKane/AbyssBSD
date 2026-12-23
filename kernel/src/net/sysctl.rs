@@ -1097,17 +1097,31 @@ pub(crate) fn init(s: &Sleepable) {
             "Default version of IGMP to run on each interface",
             |s| &s.conf.igmp_version,
         );
+        vknob(
+            t,
+            igmp,
+            "recvifkludge",
+            "Rewrite IGMPv1/v2 reports from 0.0.0.0 to contain subnet address",
+            |s| &s.conf.igmp_recvifkludge,
+        );
+        vknob(
+            t,
+            igmp,
+            "v1enable",
+            "Enable backwards compatibility with IGMPv1",
+            |s| &s.conf.igmp_v1enable,
+        );
+        vknob(
+            t,
+            igmp,
+            "v2enable",
+            "Enable backwards compatibility with IGMPv2",
+            |s| &s.conf.igmp_v2enable,
+        );
         knobs(
             t,
             igmp,
             &[
-                (
-                    "recvifkludge",
-                    "Rewrite IGMPv1/v2 reports from 0.0.0.0 to contain subnet address",
-                    1,
-                ),
-                ("v1enable", "Enable backwards compatibility with IGMPv1", 1),
-                ("v2enable", "Enable backwards compatibility with IGMPv2", 1),
                 (
                     "legacysupp",
                     "Allow v1/v2 reports to suppress v3 group responses",

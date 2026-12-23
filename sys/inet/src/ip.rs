@@ -479,6 +479,9 @@ pub mod out {
     /// A filter changed where it goes: its header is kept, and it has been
     /// counted and looped back already.
     pub const REROUTED: u32 = 0x40;
+    /// With [`FORWARDING`]: as `ip_tryforward` does it, which does not look
+    /// for the way out again when a filter picks another routing table.
+    pub const FAST: u32 = 0x80;
 }
 
 /// A socket's multicast choices (`struct ip_moptions`).
@@ -1038,7 +1041,8 @@ fn output_full(
         if h.dst != odst && n.is_local4(&h.dst) {
             return to_self(vnet, n, m).map(|()| None);
         }
-        if h.dst != odst || m.hdr.fib != o.fib || h.hl != ip.hl {
+        let other_table = m.hdr.fib != o.fib && o.flags & out::FAST == 0;
+        if h.dst != odst || other_table || h.hl != ip.hl {
             // The way out is chosen again, and the filter not asked again.
             m.hdr.flags |= flags::SKIP_FIREWALL;
             let o = Opts {
@@ -1353,8 +1357,10 @@ fn forward(vnet: &Arc<Vnet>, st: &State, m: Packet, mut ip: Ip) {
         return;
     }
     m.hdr.flags &= !(flags::BCAST | flags::MCAST);
+    // `ip_tryforward` takes what has no options and needs no redirect.
+    let fast = hlen == HDR_LEN && redirect.is_none();
     let o = Opts {
-        flags: out::FORWARDING,
+        flags: out::FORWARDING | if fast { out::FAST } else { 0 },
         mcast: None,
         fib: m.hdr.fib,
         pcp: None,
@@ -1365,9 +1371,7 @@ fn forward(vnet: &Arc<Vnet>, st: &State, m: Packet, mut ip: Ip) {
     match r {
         Ok(()) => {
             st.ipstat.inc(ips::FORWARD);
-            // `ip_tryforward` takes what has no options and needs no
-            // redirect, and counts it fast-forwarded too.
-            if hlen == HDR_LEN && redirect.is_none() {
+            if fast {
                 st.ipstat.inc(ips::FASTFORWARD);
             }
             if let Some(gw) = redirect {
