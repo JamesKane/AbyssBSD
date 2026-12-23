@@ -414,9 +414,8 @@ impl Driver for AcpiCppc {
         cpufreq::add_settings_sysctl(s, Self::NAME, unit, &self.domain.settings());
         let driver: Arc<dyn FreqDriver> = self.domain.clone();
         cpufreq::register(
-            s,
+            cx,
             self.cpu_device,
-            cx.node(),
             self.domain.head,
             alloc::format!("{}{unit}", Self::NAME),
             driver,

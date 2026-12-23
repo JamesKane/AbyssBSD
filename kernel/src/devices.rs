@@ -173,6 +173,8 @@ static TEST_DRIVERS: &[DriverDecl] = &[
     crate::tests::bus_test::TEST_BUS,
     crate::tests::bus_test::TEST_DEV,
     crate::tests::bus_test::PICKY,
+    crate::tests::bus_test::SERVING,
+    crate::tests::bus_test::SERVED,
     crate::tests::bus_test::FALLBACK,
     crate::tests::bus_test::BROKEN,
     crate::tests::bus_test::SLOW,

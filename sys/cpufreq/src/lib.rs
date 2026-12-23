@@ -49,8 +49,9 @@ use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use abi::errno::Errno;
 use abi::sysctl::{ctlflag, ctltype};
-use bus::{AttachCx, AttachError, DeviceId, Driver, DriverDecl, Ident, Ids, StopCx, StopReason};
-use devtree::graph::EdgeKind;
+use bus::{
+    AttachCx, AttachError, DeviceId, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason,
+};
 use hal::CpuId;
 use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
@@ -337,13 +338,13 @@ pub fn set_all(s: &Sleepable, freq: i32, priority: i32) -> Result<(), Errno> {
 }
 
 /// Registers `driver`, the frequency driver `driver_name` (`acpi_cppc0`)
-/// of the device `provider`, for the CPU `cpu`, whose device is
+/// of the device being started, for the CPU `cpu`, whose device is
 /// `cpu_device` (`cpufreq_register`). Adds `cpufreqN` under the CPU, which
-/// attaches once the provider has.
-pub fn register(
-    s: &Sleepable,
+/// attaches once the driver has and goes when it detaches
+/// (`cpufreq_unregister`).
+pub fn register<D: Driver>(
+    cx: &mut StartCx<'_, D>,
     cpu_device: DeviceId,
-    provider: DeviceId,
     cpu: u32,
     driver_name: String,
     driver: Arc<dyn FreqDriver>,
@@ -357,16 +358,13 @@ pub fn register(
         policy: Mutex::new(&POLICY, Policy::default()),
         current: AtomicI32::new(VAL_UNKNOWN),
     });
-    bus::manager().add_child(
-        s,
+    cx.add_child_under(
         cpu_device,
         Ident::Child {
             class: "cpufreq",
             desc: "CPU frequency control",
         },
         Some(cf),
-        Vec::new(),
-        &[(provider, EdgeKind::Required)],
     )
 }
 

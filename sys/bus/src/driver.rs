@@ -1257,6 +1257,23 @@ impl<D: Driver> StartCx<'_, D> {
         self.binding.sources.push(Source::Child(id));
         id
     }
+
+    /// Adds a child of another node that this driver serves (`cpufreq`
+    /// under the CPU whose clock it sets). It attaches once this driver
+    /// has, and goes from the tree when this driver detaches.
+    pub fn add_child_under(
+        &mut self,
+        parent: DeviceId,
+        ident: Ident,
+        bus_data: Option<Arc<dyn Any + Send + Sync>>,
+    ) -> DeviceId {
+        let served = (self.binding.node, devtree::graph::EdgeKind::Required);
+        let id = self
+            .mgr
+            .add_child(self.s, parent, ident, bus_data, Vec::new(), &[served]);
+        self.binding.sources.push(Source::Child(id));
+        id
+    }
 }
 
 impl<D: Driver> StartCx<'_, D> {

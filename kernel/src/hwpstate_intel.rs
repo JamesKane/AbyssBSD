@@ -268,7 +268,7 @@ impl Driver for HwpstateIntel {
             }
         });
         let driver: Arc<dyn FreqDriver> = Arc::new(hwpstate::Info);
-        cpufreq::register(s, self.cpu_device, cx.node(), self.core.cpu, name, driver);
+        cpufreq::register(cx, self.cpu_device, self.core.cpu, name, driver);
         Ok(())
     }
 

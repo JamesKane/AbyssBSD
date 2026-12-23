@@ -281,9 +281,8 @@ impl Driver for HwpstateAmd {
         }
         let driver: Arc<dyn FreqDriver> = Arc::new(hwpstate::Info);
         cpufreq::register(
-            s,
+            cx,
             self.cpu_device,
-            cx.node(),
             self.core.cpu,
             alloc::format!("{}{unit}", Self::NAME),
             driver,

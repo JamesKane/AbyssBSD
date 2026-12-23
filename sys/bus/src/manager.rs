@@ -264,6 +264,24 @@ impl Topology {
         }
     }
 
+    /// The name a detached child still answers to: one its bus added by
+    /// name and with a unit keeps both without a driver (FreeBSD's
+    /// `DF_FIXEDCLASS`), unless another device has the unit now.
+    fn kept_name(&self, id: DeviceId) -> Option<String> {
+        let n = self.node(id)?;
+        if n.unit.is_some() || !matches!(n.state, NodeState::NotPresent | NodeState::Failed(_)) {
+            return None;
+        }
+        let (Ident::Nexus(class) | Ident::Child { class, .. } | Ident::AcpiChild { class, .. }) =
+            n.ident
+        else {
+            return None;
+        };
+        let d = self.drivers.iter().find(|d| d.name == class)?;
+        let unit = (d.unit)(&n.ident, n.bus_data.as_deref())?;
+        (!self.units.in_use(class, unit)).then(|| alloc::format!("{class}{unit}"))
+    }
+
     fn attached(&self, index: u32) -> bool {
         self.nodes
             .get(index as usize)

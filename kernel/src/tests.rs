@@ -2113,6 +2113,45 @@ pub(crate) mod bus_test {
         }
     }
 
+    /// A named child with a unit of its own that serves [`Served`], as a
+    /// frequency driver does the `cpufreq` under its CPU.
+    pub(crate) struct Serving;
+
+    impl Driver for Serving {
+        const NAME: &'static str = "ktserving";
+        const IDS: Ids = Ids::Nexus(&["ktserving"]);
+        fn describe(_: &Ident) -> String {
+            "Serving".into()
+        }
+        fn unit(_: &Ident, _: Option<&(dyn core::any::Any + Send + Sync)>) -> Option<u32> {
+            Some(7)
+        }
+        fn attach(_: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+            Ok(Self)
+        }
+        fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+            let root = bus::manager().root();
+            cx.add_child_under(root, Ident::Nexus("ktserved"), None);
+            Ok(())
+        }
+        fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
+    }
+
+    /// What [`Serving`] adds.
+    pub(crate) struct Served;
+
+    impl Driver for Served {
+        const NAME: &'static str = "ktserved";
+        const IDS: Ids = Ids::Nexus(&["ktserved"]);
+        fn describe(_: &Ident) -> String {
+            "Served".into()
+        }
+        fn attach(_: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+            Ok(Self)
+        }
+        fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
+    }
+
     /// Claims model 4 at a high rank, then declines it.
     pub(crate) struct Picky;
 
@@ -2390,6 +2429,8 @@ pub(crate) mod bus_test {
     pub(crate) const TEST_BUS: DriverDecl = DriverDecl::of::<TestBus>();
     pub(crate) const TEST_DEV: DriverDecl = DriverDecl::of::<TestDev>();
     pub(crate) const PICKY: DriverDecl = DriverDecl::of::<Picky>();
+    pub(crate) const SERVING: DriverDecl = DriverDecl::of::<Serving>();
+    pub(crate) const SERVED: DriverDecl = DriverDecl::of::<Served>();
     pub(crate) const FALLBACK: DriverDecl = DriverDecl::of::<Fallback>();
     pub(crate) const BROKEN: DriverDecl = DriverDecl::of::<Broken>();
 
