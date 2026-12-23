@@ -1165,6 +1165,14 @@ impl Socket {
             };
             ((), f)
         });
+        // The first segment did not go out, a packet filter refusing it for
+        // one: the caller is told (`tcp_usr_connect`), and does not wait. The
+        // connection's timer goes on trying, as there.
+        let mut i = self.inner.lock();
+        if let Some(e) = i.tcp.as_mut().and_then(|t| t.tp.refused.take()) {
+            i.state &= !ss::ISCONNECTING;
+            return Err(e);
+        }
         Ok(())
     }
 

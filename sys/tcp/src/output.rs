@@ -53,6 +53,14 @@ impl Tcpcb {
                 }
             }
         }
+        // `ENOBUFS`, and a path that is gone for now, are not told.
+        let kept = matches!(
+            e,
+            Errno::EHOSTDOWN | Errno::EHOSTUNREACH | Errno::ENETDOWN | Errno::ENETUNREACH
+        ) && self.state.have_rcvd_syn();
+        if e != Errno::ENOBUFS && !kept {
+            self.refused = Some(e);
+        }
         match e {
             Errno::EACCES | Errno::EPERM => self.softerror = Some(e),
             Errno::ENOBUFS => self.snd_cwnd = self.maxseg(),

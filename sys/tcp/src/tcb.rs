@@ -191,6 +191,9 @@ pub struct Tcpcb {
     pub blackhole_exit: u32,
     pub rttmin: u32,
     pub softerror: Option<Errno>,
+    /// What `tcp_output` would have returned the last time a segment could
+    /// not be sent: a connect takes it.
+    pub refused: Option<Errno>,
     pub max_sndwnd: u32,
     pub snd_cwnd_prev: u32,
     pub snd_ssthresh_prev: u32,
@@ -317,6 +320,7 @@ impl Tcpcb {
             blackhole_exit: 0,
             rttmin: rexmit_min,
             softerror: None,
+            refused: None,
             max_sndwnd: 0,
             snd_cwnd_prev: 0,
             snd_ssthresh_prev: 0,
