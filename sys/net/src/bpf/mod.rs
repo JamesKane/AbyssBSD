@@ -31,9 +31,10 @@ use abi::bpf::{BpfInsn, MAXINSNS, bufmode, dir, dlt, ts, wordalign};
 use abi::errno::Errno;
 use abi::net::iff;
 use mbuf::{Packet, flags};
-use sync::{Once, PreemptLock};
+use sync::{Once, PerCpuStats, PreemptLock};
 
 use crate::Vnet;
+use crate::view::{self, Published};
 use filter::{Prefixed, Source};
 
 /// `net.bpf.bufsize`, `net.bpf.maxbufsize` (`BPF_MAXBUFSIZE`), and
@@ -81,12 +82,22 @@ pub struct Tap {
     pub hdrlen: u32,
     /// Its interface: the VNET it is in, and its index there.
     home: PreemptLock<(Weak<Vnet>, u16)>,
-    /// Descriptors set to it, readers and writers alike.
-    /// The readers (`bif_dlist`), under a default mutex as FreeBSD's
-    /// `BPFIF` and `BPFD` locks are: no interrupt handler taps.
+    /// Descriptors set to it, readers and writers alike, under a default
+    /// mutex as FreeBSD's `BPFIF` and `BPFD` locks are: no interrupt
+    /// handler taps.
     descs: PreemptLock<Vec<Arc<Desc>>>,
-    /// How many of them read (`bif_dlist` not empty).
+    /// Those of them that read (`bif_dlist`), as a packet finds them inside
+    /// the network epoch, without a lock: made anew by [`Tap::publish`].
+    list: Published<Vec<Reader>>,
+    /// How many those are (`bif_dlist` not empty).
     readers: AtomicUsize,
+}
+
+/// A reader, with what decides whether a packet is for it.
+struct Reader {
+    desc: Arc<Desc>,
+    filter: Option<Arc<[BpfInsn]>>,
+    direction: u32,
 }
 
 impl core::fmt::Debug for Tap {
@@ -123,6 +134,7 @@ impl Tap {
             hdrlen,
             home: PreemptLock::new((Weak::new(), 0)),
             descs: PreemptLock::new(Vec::new()),
+            list: Published::new(Vec::new()),
             readers: AtomicUsize::new(0),
         })
     }
@@ -168,26 +180,25 @@ impl Tap {
         let mut now: Option<(u64, u64)> = None;
         let mut woke: Vec<Arc<Desc>> = Vec::new();
         {
-            let descs = self.descs.lock();
-            for d in descs.iter() {
-                let mut st = d.st.lock();
-                if st.writer != 0 {
-                    continue;
-                }
+            // As in `bpf_mtap`, most packets are for nobody and take no lock.
+            let section = view::enter();
+            for r in self.list.get(&section) {
                 // `BPF_CHECK_DIRECTION`.
-                if (st.direction == dir::IN && way == Way::Out)
-                    || (st.direction == dir::OUT && way == Way::In)
+                if (r.direction == dir::IN && way == Way::Out)
+                    || (r.direction == dir::OUT && way == Way::In)
                 {
                     continue;
                 }
-                st.rcount += 1;
-                let slen = match &st.rfilter {
+                let d = &r.desc;
+                d.seen.add(0, 1);
+                let slen = match &r.filter {
                     Some(f) => filter::run(f, pkt, pktlen),
                     None => u32::MAX,
                 };
                 if slen == 0 {
                     continue;
                 }
+                let mut st = d.st.lock();
                 st.fcount += 1;
                 // One reading of the clock serves every descriptor.
                 let t = *now.get_or_insert_with(|| CLOCK.get().map_or((0, 0), |f| f()));
@@ -201,11 +212,33 @@ impl Tap {
         }
     }
 
+    /// Shows packets the readers of `descs`, its own while they are locked,
+    /// as they are now.
+    fn publish(&self, descs: &[Arc<Desc>]) {
+        let mut all = Vec::new();
+        for d in descs {
+            let st = d.st.lock();
+            if st.writer == 0 {
+                all.push(Reader {
+                    desc: Arc::clone(d),
+                    filter: st.rfilter.clone(),
+                    direction: st.direction,
+                });
+            }
+        }
+        // Relaxed: a hint; the list says who reads.
+        self.readers.store(all.len(), Ordering::Relaxed);
+        self.list.replace(all);
+    }
+
     /// Detaches every descriptor (`bpf_ifdetach`): the interface is going,
     /// or moving to another VNET. Their readers get `ENXIO`.
     pub fn detach_all(&self) {
-        let descs = core::mem::take(&mut *self.descs.lock());
-        self.readers.store(0, Ordering::Relaxed);
+        let descs = {
+            let mut descs = self.descs.lock();
+            self.publish(&[]);
+            core::mem::take(&mut *descs)
+        };
         for d in descs {
             {
                 let mut st = d.st.lock();
@@ -257,7 +290,6 @@ struct State {
     /// The read timeout in ticks, 0 for none (`bd_rtout`).
     rtout: u64,
     timer: Timer,
-    rcount: u64,
     dcount: u64,
     fcount: u64,
     wcount: u64,
@@ -361,7 +393,6 @@ impl State {
             self.hlen = 0;
         }
         self.slen = 0;
-        self.rcount = 0;
         self.dcount = 0;
         self.fcount = 0;
         self.wcount = 0;
@@ -444,6 +475,8 @@ pub struct Outgoing {
 /// An open `/dev/bpf` (`struct bpf_d`).
 pub struct Desc {
     st: PreemptLock<State>,
+    /// The packets it was shown (`bd_rcount`).
+    seen: PerCpuStats<1>,
     notify: Arc<dyn Notify>,
 }
 
@@ -483,13 +516,13 @@ impl Desc {
                 bufmode: bufmode::BUFFER,
                 rtout: 0,
                 timer: Timer::Idle,
-                rcount: 0,
                 dcount: 0,
                 fcount: 0,
                 wcount: 0,
                 wfcount: 0,
                 wdcount: 0,
             }),
+            seen: PerCpuStats::new(),
             notify,
         })
     }
@@ -507,11 +540,9 @@ impl Desc {
         };
         let promisc = {
             let mut descs = tap.descs.lock();
-            let mut st = self.st.lock();
             descs.retain(|d| !Arc::ptr_eq(d, self));
-            if st.writer == 0 {
-                tap.readers.fetch_sub(1, Ordering::Relaxed);
-            }
+            tap.publish(&descs);
+            let mut st = self.st.lock();
             st.bif = None;
             core::mem::take(&mut st.promisc)
         };
@@ -530,12 +561,18 @@ impl Desc {
         // starts out as a writer.
         if st.writer != 0 {
             st.writer = 2;
-        } else {
-            tap.readers.fetch_add(1, Ordering::Relaxed);
         }
-        descs.push(Arc::clone(self));
-        st.reset();
+        self.reset(&mut st);
         st.wake_timer();
+        drop(st);
+        descs.push(Arc::clone(self));
+        tap.publish(&descs);
+    }
+
+    /// `reset_d`.
+    fn reset(&self, st: &mut State) {
+        st.reset();
+        self.seen.clear_word(0);
     }
 
     /// Whether `BIOCLOCK` forbids request `cmd` now.
@@ -615,7 +652,7 @@ impl Desc {
             _ => None,
         };
         let tap = self.st.lock().bif.clone();
-        let _descs = tap.as_ref().map(|t| t.descs.lock());
+        let descs = tap.as_ref().map(|t| t.descs.lock());
         let mut st = self.st.lock();
         if which == Which::Write {
             st.wfilter = prog;
@@ -637,20 +674,21 @@ impl Desc {
             });
         st.rfilter = prog;
         if which == Which::Read {
-            st.reset();
+            self.reset(&mut st);
         }
         if upgrade {
             st.writer = 0;
-            if let Some(t) = &tap {
-                t.readers.fetch_add(1, Ordering::Relaxed);
-            }
+        }
+        drop(st);
+        if let (Some(t), Some(descs)) = (&tap, &descs) {
+            t.publish(descs);
         }
         Ok(())
     }
 
     /// `BIOCFLUSH`.
     pub fn flush(&self) {
-        self.st.lock().reset();
+        self.reset(&mut self.st.lock());
     }
 
     /// `BIOCSETIF` (`bpf_setif`): sets it to the interface named `name`
@@ -680,7 +718,7 @@ impl Desc {
             .as_ref()
             .is_some_and(|b| Arc::ptr_eq(b, &tap));
         if same {
-            self.st.lock().reset();
+            self.reset(&mut self.st.lock());
         } else {
             self.attach(&tap);
         }
@@ -777,7 +815,7 @@ impl Desc {
     pub fn stats(&self) -> (u32, u32) {
         let st = self.st.lock();
         #[allow(clippy::cast_possible_truncation, reason = "as FreeBSD's u_int")]
-        (st.rcount as u32, st.dcount as u32)
+        (self.seen.get(0) as u32, st.dcount as u32)
     }
 
     /// The counters `net.bpf.stats` reports: received, dropped, filtered
@@ -786,7 +824,12 @@ impl Desc {
     pub fn counters(&self) -> [u64; 6] {
         let st = self.st.lock();
         [
-            st.rcount, st.dcount, st.fcount, st.wcount, st.wfcount, st.wdcount,
+            self.seen.get(0),
+            st.dcount,
+            st.fcount,
+            st.wcount,
+            st.wfcount,
+            st.wdcount,
         ]
     }
 
@@ -817,7 +860,12 @@ impl Desc {
         if !matches!(d, dir::IN | dir::INOUT | dir::OUT) {
             return Err(Errno::EINVAL);
         }
+        let tap = self.st.lock().bif.clone();
+        let descs = tap.as_ref().map(|t| t.descs.lock());
         self.st.lock().direction = d;
+        if let (Some(t), Some(descs)) = (&tap, &descs) {
+            t.publish(descs);
+        }
         Ok(())
     }
 
