@@ -362,9 +362,30 @@ pub(super) fn soak_script() -> &'static str {
     SOAK
 }
 
+/// What suite `p7.pf` does before the benchmarks: loads `pf` with a short
+/// rule set that keeps state. The connection benchmarks leave more states than
+/// the usual limit has room for.
+const PF: &str = "\
+kldload pf
+pfctl -ef - << END || exit 1
+set limit states 2000000
+block in
+pass out
+pass in on lo0
+pass in on vtnet0 inet proto icmp
+pass in on vtnet0 proto { tcp udp } from 10.77.0.1
+END
+pfctl -s rules
+";
+
 /// The bench disk's script.
-pub(super) fn script() -> &'static str {
-    RUN
+pub(super) fn script(suite: &str) -> String {
+    const BEGIN: &str = "echo \"kbench begin";
+    if suite == "p7.pf" {
+        RUN.replace(BEGIN, &format!("{PF}{BEGIN}"))
+    } else {
+        RUN.into()
+    }
 }
 
 /// One run: boots `disk` and runs [`RUN`], which powers the guest off.
