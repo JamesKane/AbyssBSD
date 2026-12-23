@@ -9,9 +9,11 @@ md9txt() {
 	sysctl -n kern.geom.conftxt | awk '/^0 / { on = ($3 == "md9") } on'
 }
 
-# The classes in kern.geom.confxml, in its order.
+# The classes in kern.geom.confxml, in its order. ELI is a module on
+# FreeBSD, there or not; AbyssBSD's kernel has it for an encrypted root.
 classes() {
-	sysctl -n kern.geom.confxml | sed -n 's|^    <name>\(.*\)</name>$|\1|p'
+	sysctl -n kern.geom.confxml |
+	    sed -n 's|^    <name>\(.*\)</name>$|\1|p' | grep -vx ELI
 }
 
 # Every geom of md9's in kern.geom.confxml (one that names it).
