@@ -22,7 +22,7 @@ licence) were deleted on the machine; `acpidump-dt.txt` has only their headers.
 | Item | Measured | AbyssBSD (2026-12-16, main `d03391c3` from the USB stick; blank: not looked at) |
 |---|---|---|
 | Firmware | Dell 1.28.0 (2023-12-13), AMI, UEFI 2.70, SMBIOS 3.1; GOP 1920x1080 | |
-| CPU | Core i3-8100T, 4 cores, no SMT, 3.1 GHz; Speed Shift (`hwpstate_intel`), C1-C3 by `mwait` | `hwpstate_intel` written 2026-12-23 against the registers below; not yet run here |
+| CPU | Core i3-8100T, 4 cores, no SMT, 3.1 GHz; Speed Shift (`hwpstate_intel`), C1-C3 by `mwait` | `hwpstate_intel` (2026-12-23): the registers and `epp` as stock's, on all four cores. No idle states beyond C1 |
 | RAM | 8 GiB, one SK hynix module | |
 | Storage | Intel SATA in **RAID mode**: `8086:2822`, class `01_04_00`, AHCI 1.31; FreeBSD's `ahci0` attaches. One LITEON CV8 128 GB SSD, 512-byte sectors. No NVMe drive fitted | `ahci` matches it by its ID, as FreeBSD's does (class `01_04_00` alone is not enough). Reads 420-450 MB/s; never written |
 | Ethernet | `re0`: RTL8168H (`10ec:8168` rev 0x15, chip rev. 0x54000000), one MSI-X vector | `re` (`drivers/net/re`), written for this revision. DHCP, 118 MB/s in and 117 MB/s out, no errors; recovers from `ifconfig re0 down` and `up` |
@@ -32,7 +32,7 @@ licence) were deleted on the machine; `acpidump-dt.txt` has only their headers.
 | USB | One xHCI, `8086:a36d`. Like the SATA and graphics, it names the power engine `PEPD` in `_DEP` | `xhci`: the stick, a keyboard and a mouse |
 | Serial | `uart0` at port 0x3f8, IRQ 4; `DBG2` names the same port; no `SPCR`. Whether the case has a connector is not known | |
 | IOMMU | VT-d, two units (`DMAR`) | |
-| Other | TPM 2.0 (`tpmtis0`), `ichsmb0`, `pchtherm0` | |
+| Other | TPM 2.0 (`tpmtis0`), `ichsmb0`, `pchtherm0` | `pchtherm` (2026-12-23): stock's nodes and levels, 61-66 °C. No driver for the other two |
 | Not attached in FreeBSD | `8086:1911` (GMM), `a36f` (shared SRAM), `a360` (HECI), `a324` (SPI), `168c:0042` (Wi-Fi) | |
 
 Speed Shift under FreeBSD 15.2 (2026-12-23): CPUID 6 is `27f5 2 9 0`, so there is no package-level

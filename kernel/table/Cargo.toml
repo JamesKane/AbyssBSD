@@ -47,6 +47,7 @@ asmc = { path = "../../platform/apple/mac/smc" }
 amdsbwd = { path = "../../drivers/watchdog/amdsbwd" }
 amdsmn = { path = "../../drivers/monitoring/amdsmn" }
 amdtemp = { path = "../../drivers/monitoring/amdtemp" }
+pchtherm = { path = "../../drivers/monitoring/pchtherm" }
 atrtc = { path = "../../drivers/time/atrtc" }
 ichwd = { path = "../../drivers/watchdog/ichwd" }
 isa = { path = "../../drivers/bus/isa" }
