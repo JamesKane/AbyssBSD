@@ -4941,3 +4941,18 @@ A review agent (Claude Opus 5.6), reading only, twice: the second time after the
   - A module sees the process's credential, else that its thread acts with, else the superuser's.
   - `abyss_current_cred` returns one count, which the caller gives back once.
 - Findings: none.
+
+### arch/x86_64/src/trap.rs (alignment checks)
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A fault in kernel mode resumes only at the fixup listed for its exact instruction; any other alignment check is fatal.
+  - Handlers run with AC clear, and the interrupted value returns with the frame.
+- Findings:
+  - The comment said the wrong reason for the trap. Resolution: corrected.
+
+### arch/x86_64/src/fixup.rs (alignment checks)
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Every instruction that accesses user memory, locked ones too, has an entry.
+  - Each fixup closes user access, leaves the stack as at the fault, and reports failure in the routine's return registers.
+- Findings: none.

@@ -2,8 +2,8 @@
 //! Fault recovery: instructions allowed to fault, and where to resume.
 //!
 //! Assembly that may touch a bad address records `(fault_ip, fixup_ip)` in
-//! the `abyss_extable` section. The trap handler resumes a kernel-mode page
-//! or protection fault at the fixup instead of treating it as fatal. This is
+//! the `abyss_extable` section. The trap handler resumes a kernel-mode page,
+//! protection or alignment fault at the fixup instead of treating it as fatal. This is
 //! the mechanism `copyin`/`copyout` will use; for now it backs [`probe_read`]
 //! and the MSR accesses that may fault ([`rdmsr_safe`], [`wrmsr_safe`]:
 //! FreeBSD's `rdmsr_safe` and `wrmsr_safe`).

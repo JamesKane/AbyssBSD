@@ -47,6 +47,17 @@ main(void)
 	struct _umtx_time abs;
 	long long t0, waited;
 
+	/*
+	 * A lock word across two cache lines: taken, or EFAULT where the
+	 * machine traps such an access (or takes none unaligned).
+	 */
+	_Alignas(64) static char lines[128];
+	if (_umtx_op(lines + 62, UMTX_OP_MUTEX_TRYLOCK, 0, NULL, NULL) != 0 &&
+	    errno != EFAULT) {
+		printf("umtx: split: errno %d\n", errno);
+		return (1);
+	}
+
 	/* The word is not 0: no wait at all, even without a timeout. */
 	if (!expect("mismatch", _umtx_op(&word, UMTX_OP_WAIT_UINT_PRIVATE, 0,
 	    NULL, NULL), 0))

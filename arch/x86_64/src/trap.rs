@@ -542,9 +542,13 @@ fn handle(frame: &mut TrapFrame) {
             return;
         }
     }
+    // The kernel gets no ordinary alignment checks (they are user mode's):
+    // this one is a locked access across two cache lines, where the machine
+    // traps those (split-lock detection). Only the compare-and-swaps on
+    // user memory have a fixup; any other is fatal.
     if matches!(
         trap,
-        Trap::PageFault { .. } | Trap::GeneralProtection { .. }
+        Trap::PageFault { .. } | Trap::GeneralProtection { .. } | Trap::AlignmentCheck
     ) && let Some(fixup) = fixup
     {
         frame.rip = fixup;
