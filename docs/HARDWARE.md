@@ -275,6 +275,18 @@ The AMD64 Tier 1 physical machine. Surveyed read-only from its Fedora 44 install
 - AbyssBSD is installed onto the **second NVMe**, with its own ESP and its own UEFI boot entry,
   selected with `BootNext` (`efibootmgr -n`) from Fedora so a failed boot falls back to Fedora on
   reset.
+- Stock FreeBSD 15.1, the performance baseline, is on the same disk (`fbsdefi`, `fbsdroot`), and is
+  first in the boot order. Its loader is **not the release's** since 2026-12-23. The release's opens
+  every partition of every disk to look for a pool, before it reads any setting, and so stops for
+  the passphrase of the encrypted `abyssroot`; and it cuts each line of `loader.env` at 127
+  characters, too few for `uefi_rootdev` with an NVMe partition's path. The root was therefore named
+  by disk number (`rootdev=disk1p4:`), which a USB stick shifts. The one in place is release/15.1.0's
+  `stand`, built with `MK_LOADER_ZFS=no MK_LOADER_GELI=no` and with `char buf[128]` in
+  `boot_parse_arg` (`sys/kern/subr_boot.c`) made 256. `/EFI/freebsd/loader.env` on `fbsdefi` names
+  the root by the partition's full path, which `LocateDevicePath` needs (`efibootmgr -u` prints a
+  short one that never matches; the loader leaves the start of it in the variable `LoaderDev`).
+  The release's loader is beside it as `/EFI/BOOT/BOOTX64.STOCK`. If the disk moves to another
+  slot, the path changes. The kernel and userland are the release's.
 
 ## 6. Board profile: AMD64 Ryzen 7 9700X / ASRock B650E Taichi Lite
 
