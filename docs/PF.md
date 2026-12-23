@@ -94,8 +94,13 @@ first enabled and not at load. The hash is SipHash under a random key: strangers
 lock of its own, taken after its row's. FreeBSD has a second table by identity; only `pfctl` looks a state up so, and here goes
 over them all. A purge thread goes over a part of the table each pass, by `PFTM_INTERVAL`.
 
-**Tables** need the longest matching prefix. FreeBSD uses its radix tree (`radix.c`, BSD-licensed), which is the
-reference: nothing in `sys/` does this yet, since the routes are a list. The tree is written to serve both.
+**Tables** need the longest matching prefix. Each holds a binary tree of prefixes that shares what did not change with its
+copies, so a new version of a large table costs only the paths to what is new. What packets go by (the rules laid out, and what each table they
+name holds) is one object, published whole: rules and tables of one transaction come into force together, and packets take no lock.
+FreeBSD uses its radix tree (`radix.c`) under the rules' lock.
+
+**Changes take turns.** Whoever changes rules or tables takes a number and sleeps until it is due (`turn.rs`); packets, and requests
+that only look, take none. The long part, as merging two tables of many thousands, is done in that turn but without the lock that masks interrupts.
 
 **Untrusted input** comes from two sides. Packets: every header is read through bounds-checked parsing, and a packet that does not parse is
 dropped with `PFRES_SHORT` or `PFRES_NORM`. The control device: root only, but every count and length is limited before anything is allocated.
@@ -118,7 +123,7 @@ Each ends green on both architectures, committed, with host tests and one boot c
 |---|---|---|
 | **F0** | IPv6 output without the interfaces' lock (§4.1). **Done 2026-12-22** | The IPv6 cases pass as before: 8 packet comparisons and 80 of 80 `netinet6` cases as on FreeBSD |
 | **F1** | `pfil` hooks (**done 2026-12-22** for IPv4 and IPv6; Ethernet and bridges with F5), the netlink registry, `pf.ko` that loads, unloads and answers `pfctl -s info`, `-e`, `-d`, limits and timeouts, and loads a file without rules. **Done 2026-12-22**: `tests/diff/scenarios/pf.sh` and `pfload.sh` as on FreeBSD, `rc.d/pf` included | `service pf onestart` with an empty rule file; a hook that blocks everything stops every path, short cuts included |
-| **F2** | Rules, anchors, tables, states for TCP, UDP, ICMP and others, `return`, `set skip`, counters. **Done 2026-12-22**: rules, anchors, `set skip`, rule counters, and states with their limits, expiry, listing and killing and `block return` (`tests/diff/scenarios/pfrules.sh`, `pfstate.sh` and `pfreturn.sh` as on FreeBSD). A rule that asks for anything not here yet is refused when it is loaded, `set reassemble` and `set syncookies` too, and IPv6 fragments are dropped until F4 puts them together; `log` is taken with a warning until F5. A rule that keeps state drops SCTP (§9). A refused segment whose checksum its sender left to the interface is answered; FreeBSD's `pf` takes the checksum for a wrong one, and so answers nobody on this host or across an `epair`. Left: tables and addresses of interfaces, tags, users, interface counters | `pass_block`, `anchor`, `table`, `match`, `icmp`, `icmp6`, `set_skip`, `killstate`, `counters` |
+| **F2** | Rules, anchors, tables, states for TCP, UDP, ICMP and others, `return`, `set skip`, counters. **Done 2026-12-22**: rules, anchors, `set skip`, rule counters, and states with their limits, expiry, listing and killing, `block return`, and tables (`tests/diff/scenarios/pfrules.sh`, `pfstate.sh`, `pfreturn.sh` and `pftable.sh` as on FreeBSD). A rule out of force lets go of its tables at once when it has no states left; FreeBSD's does within twenty seconds. A rule that asks for anything not here yet is refused when it is loaded, `set reassemble` and `set syncookies` too, and IPv6 fragments are dropped until F4 puts them together; `log` is taken with a warning until F5. A rule that keeps state drops SCTP (§9). A refused segment whose checksum its sender left to the interface is answered; FreeBSD's `pf` takes the checksum for a wrong one, and so answers nobody on this host or across an `epair`. Left: addresses of interfaces, tags, users, interface counters | `pass_block`, `anchor`, `table`, `match`, `icmp`, `icmp6`, `set_skip`, `killstate`, `counters` |
 | **F3** | Translation, for IPv4 and IPv6, with ICMP errors translated, port allocation and pools | `nat`, `rdr`, `nat64`; a VM behind AbyssBSD reaches the network |
 | **F4** | `scrub`, reassembly, `modulate`, `synproxy`, SYN cookies, `route-to`, `reply-to`, source tracking, fingerprints | `scrub*`, `fragmentation*`, `route_to`, `syncookie`, `synproxy`, `src_track` |
 | **F5** | `pflog`, Ethernet rules, bridges, `dup-to`, `pf` in VNET jails | `pflog`, `ether`, `mbuf` |

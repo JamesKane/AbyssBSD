@@ -20,7 +20,8 @@ use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use crypto::siphash::siphash24;
 use sync::SpinLock;
 
-use crate::rule::Rule;
+use crate::eval::World;
+use crate::rule::{Rule, action};
 use crate::track::{self, Fit, Peer, Segment, level};
 use crate::{DEFAULT_LIMITS, TIMEOUTS, Timeout};
 
@@ -195,14 +196,18 @@ impl State {
     }
 
     /// A packet of its passed (`pf_counters_inc`).
-    pub(crate) fn count(&self, live: &mut Live, out: bool, len: u32) {
+    pub(crate) fn count(&self, live: &mut Live, world: &World, out: bool, len: u32) {
         let way = usize::from(out != self.out);
         live.packets[way] += 1;
         live.bytes[way] += u64::from(len);
+        // From who began it, whichever way this one goes.
+        let [a, b] = &self.key.addr;
+        let ends = if self.out { [b, a] } else { [a, b] };
+        let pass = self.rule.set.action == action::PASS;
         for r in self.matched.iter().chain(&self.anchor) {
-            r.did.matched(out, len);
+            world.count(r, ends, self.key.family, (out, pass), len);
         }
-        self.rule.did.matched(out, len);
+        world.count(&self.rule, ends, self.key.family, (out, pass), len);
     }
 }
 

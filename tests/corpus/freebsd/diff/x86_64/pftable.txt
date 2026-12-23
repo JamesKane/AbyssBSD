@@ -1,0 +1,374 @@
+(ping fd96::2: 0)
+$ jexec pt2 pfctl -e
+pf enabled
+(exit 0)
+$ jexec pt2 pfctl -f /var/tmp/diff.pftable/pf.conf
+(exit 0)
+$ jexec pt2 pfctl -s Tables
+bad
+fixed
+listed
+(exit 0)
+No ALTQ support in kernel
+ALTQ related functions disabled
+-pa-r-C bad
+Addresses: 1
+Cleared: <time>
+References: [ Anchors: 0 Rules: 0 ]
+Evaluations: [ NoMatch: 0 Match: 0 ]
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+c-a-r-- fixed
+Addresses: 1
+Cleared: <time>
+References: [ Anchors: 0 Rules: 0 ]
+Evaluations: [ NoMatch: 0 Match: 0 ]
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+-pa---- listed
+Addresses: 0
+Cleared: <time>
+References: [ Anchors: 0 Rules: 0 ]
+Evaluations: [ NoMatch: 0 Match: 0 ]
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+$ jexec pt2 pfctl -t bad -T show
+10.0.0.0/8
+!10.96.0.0/24
+10.96.0.1
+(exit 0)
+$ jexec pt2 pfctl -t listed -T show
+10.96.0.3
+!10.96.1.0/24
+fd96::/64
+(exit 0)
+block drop in inet from <bad> to any
+pass in quick inet proto udp from ! <fixed> to any port = discard no state
+(ping 10.96.0.2: 2)
+(ping -S 10.96.0.3 10.96.0.2: 0)
+No ALTQ support in kernel
+ALTQ related functions disabled
+10.0.0.0/8
+Cleared: <time>
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+!10.96.0.0/24
+Cleared: <time>
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+10.96.0.1
+Cleared: <time>
+In/Block: [ Packets: 2 Bytes: 168 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+No ALTQ support in kernel
+ALTQ related functions disabled
+-pa-r-C bad
+Addresses: 1
+Cleared: <time>
+References: [ Anchors: 0 Rules: 0 ]
+Evaluations: [ NoMatch: 2 Match: 2 ]
+In/Block: [ Packets: 2 Bytes: 168 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+c-a-r-- fixed
+Addresses: 1
+Cleared: <time>
+References: [ Anchors: 0 Rules: 0 ]
+Evaluations: [ NoMatch: 0 Match: 0 ]
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+-pa---- listed
+Addresses: 0
+Cleared: <time>
+References: [ Anchors: 0 Rules: 0 ]
+Evaluations: [ NoMatch: 0 Match: 0 ]
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+$ jexec pt2 pfctl -t bad -T delete 10.96.0.1
+1/1 addresses deleted.
+(exit 0)
+(ping 10.96.0.2: 0)
+$ jexec pt2 pfctl -t bad -T add 10.96.0.1 10.96.0.3 10.96.0.3 172.16.0.0/12
+3/4 addresses added.
+(exit 0)
+$ jexec pt2 pfctl -t bad -T add 10.96.0.1
+0/1 addresses added.
+(exit 0)
+$ jexec pt2 pfctl -vv -t bad -T add !10.96.0.1 10.96.0.9 10.96.0.9 fd96::1
+No ALTQ support in kernel
+ALTQ related functions disabled
+2/4 addresses added.
+!10.96.0.1
+10.96.0.9
+10.96.0.9
+fd96::1
+(exit 0)
+(ping -S 10.96.0.3 10.96.0.2: 2)
+$ jexec pt2 pfctl -t bad -T test 10.96.0.1 10.96.0.8 10.1.1.1
+2/3 addresses match.
+(exit 2)
+$ jexec pt2 pfctl -vv -t bad -T test 10.96.0.1 10.96.0.8 10.1.1.1
+No ALTQ support in kernel
+ALTQ related functions disabled
+2/3 addresses match.
+M 10.96.0.1 10.96.0.1
+10.96.0.8 !10.96.0.0/24
+M 10.1.1.1 10.0.0.0/8
+(exit 2)
+$ jexec pt2 pfctl -n -t bad -T delete 10.0.0.0/8
+1/1 addresses deleted (dummy).
+(exit 0)
+$ jexec pt2 pfctl -vv -t bad -T replace 10.96.0.3 !10.96.0.1 10.96.2.0/24
+No ALTQ support in kernel
+ALTQ related functions disabled
+1 addresses added.
+5 addresses deleted.
+1 addresses changed.
+10.96.0.3
+C !10.96.0.1
+A 10.96.2.0/24
+D fd96::1
+D 172.16.0.0/12
+D 10.96.0.9
+D !10.96.0.0/24
+D 10.0.0.0/8
+(exit 0)
+$ jexec pt2 pfctl -t bad -T show
+!10.96.0.1
+10.96.0.3
+10.96.2.0/24
+(exit 0)
+$ jexec pt2 pfctl -t bad -T zero 10.96.0.3
+1/1 addresses cleared.
+(exit 0)
+$ jexec pt2 pfctl -t bad -T zero
+1 table/stats cleared.
+(exit 0)
+-pa-r-C bad
+Addresses: 1
+Cleared: <time>
+References: [ Anchors: 0 Rules: 0 ]
+Evaluations: [ NoMatch: 0 Match: 0 ]
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+$ jexec pt2 pfctl -t bad -T flush
+3 addresses deleted.
+(exit 0)
+$ jexec pt2 pfctl -t bad -T show
+(exit 0)
+$ jexec pt2 pfctl -t fixed -T add 192.0.2.9
+pfctl: Operation not permitted
+(exit 255)
+$ jexec pt2 pfctl -t none -T show
+pfctl: Table does not exist.
+(exit 255)
+$ jexec pt2 pfctl -t none -T delete 192.0.2.9
+pfctl: Table does not exist.
+(exit 255)
+$ jexec pt2 pfctl -t new -T add 192.0.2.9 0.0.0.0/0 ::/0 fd96::5 fd96::/32
+1 table created.
+5/5 addresses added.
+(exit 0)
+$ jexec pt2 pfctl -t new -T show
+0.0.0.0/0
+192.0.2.9
+::/0
+fd96::/32
+fd96::5
+(exit 0)
+$ jexec pt2 pfctl -t new -T kill
+1 table deleted.
+(exit 0)
+$ jexec pt2 pfctl -s Tables
+bad
+fixed
+listed
+(exit 0)
+$ jexec pt2 pfctl -f /var/tmp/diff.pftable/pf.conf
+(exit 0)
+(ping 10.96.0.2: 0)
+No ALTQ support in kernel
+ALTQ related functions disabled
+10.96.0.1
+Cleared: <time>
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 2 Bytes: 168 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 2 Bytes: 168 ]
+10.96.0.2
+Cleared: <time>
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 2 Bytes: 168 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 2 Bytes: 168 ]
+-pa-r-C who
+Addresses: 2
+Cleared: <time>
+References: [ Anchors: 0 Rules: 0 ]
+Evaluations: [ NoMatch: 0 Match: 2 ]
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 4 Bytes: 336 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 4 Bytes: 336 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+$ jexec pt2 pfctl -f /var/tmp/diff.pftable/pf.conf
+(exit 0)
+(ping fd96::2: 2)
+$ jexec pt2 pfctl -t six -T delete fd96::1
+1/1 addresses deleted.
+(exit 0)
+(ping fd96::2: 0)
+(ping 10.96.0.2: 0)
+$ jexec pt2 pfctl -t six -T add 10.96.0.1
+1/1 addresses added.
+(exit 0)
+(ping 10.96.0.2: 2)
+$ jexec pt2 pfctl -a in -t six -T add 192.0.2.1
+pfctl: warning: table <six> already defined in anchor "/"
+1 table created.
+1/1 addresses added.
+(exit 0)
+(ping 10.96.0.2: 0)
+No ALTQ support in kernel
+ALTQ related functions disabled
+-pa-r-- six in
+Addresses: 1
+Cleared: <time>
+References: [ Anchors: 0 Rules: 0 ]
+Evaluations: [ NoMatch: <n> Match: 2 ]
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+-pa-rh- six
+Addresses: 1
+Cleared: <time>
+References: [ Anchors: 0 Rules: 1 ]
+Evaluations: [ NoMatch: <n> Match: 2 ]
+In/Block: [ Packets: 4 Bytes: 280 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+In/XPass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+Out/XPass: [ Packets: 0 Bytes: 0 ]
+$ jexec pt2 pfctl -a in -F Tables
+1 tables deleted.
+(exit 0)
+(ping 10.96.0.2: 2)
+$ jexec pt2 pfctl -a in -F rules
+rules cleared
+(exit 0)
+$ jexec pt2 pfctl -s Anchors
+in
+(exit 0)
+$ jexec pt2 pfctl -f /var/tmp/diff.pftable/pf.conf
+(exit 0)
+(ping 10.96.0.2: 2)
+$ jexec pt2 pfctl -f /var/tmp/diff.pftable/pf.conf
+(exit 0)
+No ALTQ support in kernel
+ALTQ related functions disabled
+10.96.0.1
+Cleared: <time>
+In/Block: [ Packets: 2 Bytes: 168 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+10.96.0.9
+Cleared: <time>
+In/Block: [ Packets: 0 Bytes: 0 ]
+In/Pass: [ Packets: 0 Bytes: 0 ]
+Out/Block: [ Packets: 0 Bytes: 0 ]
+Out/Pass: [ Packets: 0 Bytes: 0 ]
+$ jexec pt2 pfctl -f /var/tmp/diff.pftable/pf.conf
+(exit 0)
+$ jexec pt2 pfctl -s Tables
+bad
+listed
+six
+who
+(exit 0)
+$ sysctl net.pf.request_maxcount
+net.pf.request_maxcount: 65535
+(exit 0)
+$ sysctl net.pf.request_maxcount=700
+net.pf.request_maxcount: 65535 -> 700
+(exit 0)
+$ jexec pt2 pfctl -t many -T add -f /var/tmp/diff.pftable/many
+1 table created.
+750/750 addresses added.
+(exit 0)
+$ jexec pt2 pfctl -t many -T replace -f /var/tmp/diff.pftable/many
+pfctl: Anchor does not exist.
+(exit 255)
+pfctl: Anchor does not exist.
+<addr>
+$ jexec pt2 pfctl -t many -T test 10.2.249.9
+1/1 addresses match.
+(exit 0)
+$ jexec pt2 pfctl -t many -T test 10.3.0.9
+0/1 addresses match.
+(exit 2)
+$ jexec pt2 pfctl -t many -T delete -f /var/tmp/diff.pftable/many
+750/750 addresses deleted.
+(exit 0)
+$ sysctl net.pf.request_maxcount=65535
+net.pf.request_maxcount: 700 -> 65535
+(exit 0)
+$ jexec pt2 pfctl -t many -T replace -f /var/tmp/diff.pftable/many
+750 addresses added.
+(exit 0)
+$ jexec pt2 pfctl -F Tables
+5 tables deleted.
+(exit 0)
+(busy: 120)
+(many: 750)
+$ jexec pt2 pfctl -t late -T add 192.0.2.1
+pfctl: Operation not supported by device
+(exit 255)
+$ jexec pt2 pfctl -F rules
+pfctl: pfctl_flush_rules: Operation not permitted
+(exit 1)
+$ jexec pt2 pfctl -d
+pfctl: DIOCSTOP: Operation not permitted
+(exit 1)
+$ jexec pt2 pfctl -s rules
+pass all no state
+(exit 0)
+(kldunload 0)

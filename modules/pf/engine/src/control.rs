@@ -6,7 +6,7 @@
 //! `pf_ioctl_*`), pf_syncookies.c.
 
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use abi::errno::Errno;
 use net::genl::{Command, Family, Request, cap};
@@ -19,7 +19,7 @@ use crate::rule::{End, INET, Labels};
 use crate::rulesets::{AnchorLimits, Element, PATH, Part, Which};
 use crate::states::{Live, Lives, State, States};
 use crate::wire::Value as _;
-use crate::{Limit, Pf, Stacks, Syncookies, TABLE_COUNTERS, Timeout, eval, osfp};
+use crate::{Limit, Pf, Stacks, Syncookies, TABLE_COUNTERS, Timeout, eval, now, osfp, tablectl};
 
 /// `FWRITE`: a file opened for writing.
 pub const WRITE: u32 = 0x2;
@@ -28,31 +28,38 @@ pub const WRITE: u32 = 0x2;
 const NAME: usize = 16;
 
 /// The commands (`PFNL_CMD_*`).
-mod cmd {
-    pub(super) const GETSTATES: u8 = 1;
-    pub(super) const GETCREATORS: u8 = 2;
-    pub(super) const START: u8 = 3;
-    pub(super) const STOP: u8 = 4;
-    pub(super) const ADDRULE: u8 = 5;
-    pub(super) const GETRULES: u8 = 6;
-    pub(super) const GETRULE: u8 = 7;
-    pub(super) const CLRSTATES: u8 = 8;
-    pub(super) const KILLSTATES: u8 = 9;
-    pub(super) const SET_STATUSIF: u8 = 10;
-    pub(super) const GET_STATUS: u8 = 11;
-    pub(super) const CLEAR_STATUS: u8 = 12;
-    pub(super) const SET_DEBUG: u8 = 14;
-    pub(super) const SET_TIMEOUT: u8 = 15;
-    pub(super) const GET_TIMEOUT: u8 = 16;
-    pub(super) const SET_LIMIT: u8 = 17;
-    pub(super) const GET_LIMIT: u8 = 18;
-    pub(super) const BEGIN_ADDRS: u8 = 19;
-    pub(super) const ADD_ADDR: u8 = 20;
-    pub(super) const GET_ADDRS: u8 = 21;
-    pub(super) const GET_ADDR: u8 = 22;
-    pub(super) const GET_RULESETS: u8 = 23;
-    pub(super) const GET_RULESET: u8 = 24;
-    pub(super) const CLEAR_TABLES: u8 = 26;
+pub(crate) mod cmd {
+    pub(crate) const GETSTATES: u8 = 1;
+    pub(crate) const GETCREATORS: u8 = 2;
+    pub(crate) const START: u8 = 3;
+    pub(crate) const STOP: u8 = 4;
+    pub(crate) const ADDRULE: u8 = 5;
+    pub(crate) const GETRULES: u8 = 6;
+    pub(crate) const GETRULE: u8 = 7;
+    pub(crate) const CLRSTATES: u8 = 8;
+    pub(crate) const KILLSTATES: u8 = 9;
+    pub(crate) const SET_STATUSIF: u8 = 10;
+    pub(crate) const GET_STATUS: u8 = 11;
+    pub(crate) const CLEAR_STATUS: u8 = 12;
+    pub(crate) const SET_DEBUG: u8 = 14;
+    pub(crate) const SET_TIMEOUT: u8 = 15;
+    pub(crate) const GET_TIMEOUT: u8 = 16;
+    pub(crate) const SET_LIMIT: u8 = 17;
+    pub(crate) const GET_LIMIT: u8 = 18;
+    pub(crate) const BEGIN_ADDRS: u8 = 19;
+    pub(crate) const ADD_ADDR: u8 = 20;
+    pub(crate) const GET_ADDRS: u8 = 21;
+    pub(crate) const GET_ADDR: u8 = 22;
+    pub(crate) const GET_RULESETS: u8 = 23;
+    pub(crate) const GET_RULESET: u8 = 24;
+    pub(crate) const CLEAR_TABLES: u8 = 26;
+    pub(crate) const ADD_TABLE: u8 = 27;
+    pub(crate) const DEL_TABLE: u8 = 28;
+    pub(crate) const GET_TSTATS: u8 = 29;
+    pub(crate) const CLR_TSTATS: u8 = 30;
+    pub(crate) const CLR_ADDRS: u8 = 31;
+    pub(crate) const TABLE_ADD_ADDR: u8 = 32;
+    pub(crate) const TABLE_DEL_ADDR: u8 = 33;
 }
 
 /// A status reply's attributes (`PF_GS_*`), and a counter's in it
@@ -130,6 +137,13 @@ const COMMANDS: &[Command] = &{
         asks(cmd::GET_RULESETS, DUMP),
         asks(cmd::GET_RULESET, DUMP),
         sets(cmd::CLEAR_TABLES, DO),
+        sets(cmd::ADD_TABLE, DO),
+        sets(cmd::DEL_TABLE, DO),
+        asks(cmd::GET_TSTATS, DUMP),
+        asks(cmd::CLR_TSTATS, DO),
+        asks(cmd::CLR_ADDRS, DO),
+        asks(cmd::TABLE_ADD_ADDR, DO),
+        asks(cmd::TABLE_DEL_ADDR, DO),
     ]
 };
 
@@ -201,10 +215,15 @@ impl Family for Stacks {
                     ticket: r.number(4)?,
                 };
                 let nr = r.number(3)?;
-                let rule = pf.rulesets.lock().rule(which, nr)?;
+                let (rule, held) = {
+                    let mut t = pf.rulesets.lock();
+                    let rule = t.rule(which, nr)?;
+                    let held = t.held(&rule);
+                    (rule, held)
+                };
                 let from = &anchor[anchor.iter().take_while(|c| **c == b'/').count()..];
                 let mut m = r.reply();
-                rule.tell(&mut m, from);
+                rule.tell(&mut m, from, held);
                 out.extend(m.finish());
                 if r.byte(5)? != 0 {
                     rule.clear();
@@ -270,15 +289,7 @@ impl Family for Stacks {
                 m.string(3, &name);
                 out.extend(m.finish());
             }
-            cmd::CLEAR_TABLES => {
-                // `PF_T_ANCHOR`; `PF_T_NBR_DELETED`. No tables yet.
-                if !pf.rulesets.lock().has(r.name(1, PATH)?) {
-                    return Err(Errno::ENOENT);
-                }
-                let mut m = r.reply();
-                m.u32(5, 0);
-                out.extend(m.finish());
-            }
+            cmd::CLEAR_TABLES..=cmd::TABLE_DEL_ADDR => pf.table_command(r, out)?,
             _ => return Err(Errno::EOPNOTSUPP),
         }
         Ok(())
@@ -453,7 +464,7 @@ pub trait User {
 }
 
 /// `_IOWR('D', number, size)`.
-const fn iowr(number: u32, size: u32) -> u32 {
+pub(crate) const fn iowr(number: u32, size: u32) -> u32 {
     0xc000_0000 | (size << 16) | (0x44 << 8) | number
 }
 
@@ -482,9 +493,12 @@ const GETETHRULESETS: u32 = iowr(100, 24);
 const GETETHRULESET: u32 = iowr(101, 24);
 const SETREASS: u32 = iowr(102, 4);
 
-/// `pf_ioctl_maxcount`: the most bytes a list may have, or elements an
-/// array.
+/// The most bytes a list may have.
 const MAX_LIST: usize = 65535;
+
+/// `net.pf.request_maxcount`: the most elements an array may have
+/// (`pf_ioctl_maxcount`).
+pub static MAX_COUNT: AtomicUsize = AtomicUsize::new(65535);
 
 /// `struct pfioc_trans_e`: the part, the anchor's path, the ticket.
 const ELEMENT: usize = 4 + PATH + 4;
@@ -517,17 +531,18 @@ impl Stacks {
                 | GETETHRULESETS
                 | GETETHRULESET
         );
-        if secure && !reads && !matches!(req, SETDEBUG | CLRSTATUS | CLRSRCNODES) {
+        // `pfctl` asks at its start whether there is ALTQ, whatever it is to
+        // do: there is not, as in FreeBSD's GENERIC.
+        if altq_question(req) {
+            return Err(Errno::ENODEV);
+        }
+        let reads = reads || tablectl::reads(req);
+        let allowed = matches!(req, SETDEBUG | CLRSTATUS | CLRSRCNODES);
+        if secure && !reads && !allowed && !tablectl::secure(req, arg) {
             return Err(Errno::EPERM);
         }
-        if flags & WRITE == 0 && !reads {
-            // `pfctl` asks at its start, reading, whether there is ALTQ:
-            // there is not, as in FreeBSD's GENERIC.
-            return Err(if altq_question(req) {
-                Errno::ENODEV
-            } else {
-                Errno::EACCES
-            });
+        if flags & WRITE == 0 && !reads && !tablectl::unwritten(req, arg) {
+            return Err(Errno::EACCES);
         }
         let word = |arg: &[u8], i: usize| {
             arg.get(4 * i..4 * i + 4)
@@ -547,7 +562,7 @@ impl Stacks {
             SETLIMIT => answer = Some(pf.set_limit(word(arg, 0)?, word(arg, 1)?)?),
             SETHOSTID => {
                 let id = match word(arg, 0)? {
-                    0 => (self.random)(),
+                    0 => (self.host.random)(),
                     id => id,
                 };
                 pf.settings.lock().hostid = id;
@@ -600,6 +615,22 @@ impl Stacks {
                     .ok_or(Errno::EBADMSG)?;
                 pf.settings.lock().keep_counters = keep;
             }
+            tablectl::CLRTABLES
+            | tablectl::ADDTABLES
+            | tablectl::DELTABLES
+            | tablectl::GETTABLES
+            | tablectl::GETTSTATS
+            | tablectl::CLRTSTATS
+            | tablectl::CLRADDRS
+            | tablectl::ADDADDRS
+            | tablectl::DELADDRS
+            | tablectl::SETADDRS
+            | tablectl::GETADDRS
+            | tablectl::GETASTATS
+            | tablectl::CLRASTATS
+            | tablectl::TSTADDRS
+            | tablectl::SETTFLAGS
+            | tablectl::INADEFINE => pf.table_request(req, arg, user)?,
             _ => return Err(Errno::ENODEV),
         }
         if let (Some(v), Some(to)) = (answer, arg.get_mut(4..8)) {
@@ -625,13 +656,18 @@ fn number(arg: &[u8], i: usize) -> Result<i32, Errno> {
 
 /// How many elements of `size` bytes a caller's array is said to have, its
 /// count and element size being numbers `count` and `each` of `arg`.
-fn elements(arg: &[u8], (count, each): (usize, usize), size: usize) -> Result<usize, Errno> {
+pub(crate) fn elements(
+    arg: &[u8],
+    (count, each): (usize, usize),
+    size: usize,
+) -> Result<usize, Errno> {
     if usize::try_from(number(arg, each)?) != Ok(size) {
         return Err(Errno::ENODEV);
     }
     usize::try_from(number(arg, count)?)
         .ok()
-        .filter(|n| *n <= MAX_LIST)
+        // Relaxed: a setting by itself.
+        .filter(|n| *n <= MAX_COUNT.load(Ordering::Relaxed))
         .ok_or(Errno::EINVAL)
 }
 
@@ -655,14 +691,8 @@ impl Pf {
             ticket: r.number(1)?,
         };
         let limits = self.anchor_limits();
-        self.rulesets.lock().add(
-            which,
-            r.number(2)?,
-            r.name(4, PATH)?,
-            rule,
-            (r.user, r.port),
-            limits,
-        )
+        let (pools, call) = (r.number(2)?, r.name(4, PATH)?);
+        self.prepare(|t| t.add(which, pools, call, rule, (r.user, r.port), limits))
     }
 
     /// `DIOCXBEGIN`, `DIOCXCOMMIT` and `DIOCXROLLBACK`.
@@ -685,7 +715,7 @@ impl Pf {
         match req {
             XBEGIN => {
                 let limits = self.anchor_limits();
-                self.rulesets.lock().begin(&mut all, limits)?;
+                self.prepare(|t| t.begin(&mut all, limits))?;
                 for (i, e) in all.iter().enumerate() {
                     let at = place(i).wrapping_add(4 + PATH as u64);
                     user.copy_out(&e.ticket.to_ne_bytes(), at)?;
@@ -694,16 +724,17 @@ impl Pf {
             }
             XCOMMIT => {
                 let keep = self.settings.lock().keep_counters;
-                let mut r = self.rulesets.lock();
-                let sum = r.commit(&all, keep)?;
-                self.program.replace(r.program());
-                drop(r);
+                let turn = self.turn();
+                // The long part, without the lock.
+                let mut merges = self.rulesets.lock().merges(&all);
+                merges.values_mut().for_each(crate::tables::Merge::run);
+                let sum = turn.change(|t| t.commit(&all, keep, &merges, now()))?;
                 if let Some(sum) = sum {
                     self.settings.lock().checksum = sum;
                 }
                 Ok(())
             }
-            _ => self.rulesets.lock().roll_back(&all),
+            _ => self.prepare(|t| t.roll_back(&all)),
         }
     }
 

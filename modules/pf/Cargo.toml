@@ -21,6 +21,7 @@ net = { path = "../../sys/net" }
 pf-engine = { path = "engine" }
 sched = { path = "../../sys/sched" }
 sync = { path = "../../sys/sync" }
+sysctl = { path = "../../sys/sysctl" }
 vfs = { path = "../../sys/vfs" }
 
 [lints]

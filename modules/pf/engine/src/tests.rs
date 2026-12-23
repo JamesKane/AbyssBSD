@@ -11,12 +11,12 @@ use net::netlink::{Ctx, handle_generic};
 use net::pfil::Point;
 use nv::{NvList, Value};
 
-use crate::{Pf, Stacks, User, WRITE};
+use crate::{Host, Pf, Stacks, User, WRITE};
 
 /// The families are one list for all tests.
-static ONE: Mutex<()> = Mutex::new(());
+pub(crate) static ONE: Mutex<()> = Mutex::new(());
 
-fn ctx(may_pf: bool) -> Ctx {
+pub(crate) fn ctx(may_pf: bool) -> Ctx {
     Ctx {
         port: 9,
         may_pf,
@@ -78,11 +78,28 @@ pub(crate) fn error(r: &[(u16, Vec<u8>)]) -> i32 {
     i32::from_ne_bytes(b[..4].try_into().unwrap())
 }
 
+/// A kernel whose threads wait by trying again.
+pub(crate) fn host() -> Host {
+    Host {
+        random: || 1,
+        kick: || {},
+        wait: |done| {
+            while !done() {
+                std::thread::yield_now();
+            }
+        },
+        wake: || {},
+    }
+}
+
 #[test]
 fn pfctl_finds_the_family_and_talks_to_it() {
     let _one = ONE.lock().unwrap();
     let v = Vnet::new(0);
-    let stacks = Arc::new(Stacks::new(|| 0x0102_0304, || {}));
+    let stacks = Arc::new(Stacks::new(Host {
+        random: || 0x0102_0304,
+        ..host()
+    }));
     let reg = genl::register(stacks.clone()).unwrap();
     assert_eq!(genl::register(stacks.clone()).unwrap_err(), Errno::EEXIST);
     let ask = |c: &Ctx, m: Vec<u8>| split(&handle_generic(c, &v, &m));
@@ -161,7 +178,7 @@ fn pfctl_finds_the_family_and_talks_to_it() {
 
 #[test]
 fn each_stack_has_its_own_and_takes_it_along() {
-    let stacks = Stacks::new(|| 1, || {});
+    let stacks = Stacks::new(host());
     let (a, b) = (Vnet::new(0), Vnet::new(0));
     stacks.of(&a).start(&a).unwrap();
     assert!(a.pfil.hooked(Point::Ip) && !b.pfil.hooked(Point::Ip));
@@ -198,7 +215,7 @@ impl User for Memory {
 #[test]
 fn the_device_answers_what_pfctl_still_asks_it() {
     let v = Vnet::new(0);
-    let stacks = Stacks::new(|| 1, || {});
+    let stacks = Stacks::new(host());
     let user = Memory(Mutex::new(Vec::new()));
     let ask = |req: u32, arg: &mut [u8], how| stacks.ioctl(&v, req, arg, how, &user);
     let read = (1, false);
@@ -276,7 +293,7 @@ fn the_device_answers_what_pfctl_still_asks_it() {
 
 #[test]
 fn defaults_are_freebsds() {
-    let pf = Pf::new(|| 0, || {});
+    let pf = Pf::new(host());
     let s = pf.settings.lock();
     assert_eq!(s.timeouts[crate::Timeout::AdaptiveEnd as usize], 120_000);
     assert_eq!(s.timeouts[crate::Timeout::TsDiff as usize], 30);
@@ -311,9 +328,17 @@ impl Process {
     pub(crate) fn new() -> Self {
         Self {
             vnet: Vnet::new(0),
-            stacks: Stacks::new(|| 1, || {}),
+            stacks: Stacks::new(host()),
             memory: Mutex::new(Vec::new()),
         }
+    }
+
+    pub(crate) fn set_memory(&self, b: Vec<u8>) {
+        *self.memory.lock().unwrap() = b;
+    }
+
+    pub(crate) fn get_memory(&self) -> Vec<u8> {
+        self.memory.lock().unwrap().clone()
     }
 
     pub(crate) fn ioctl(&self, req: u32, arg: &mut [u8]) -> Result<(), Errno> {

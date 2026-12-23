@@ -3,7 +3,8 @@
 //!
 //! A commit makes a whole new [`Program`]: every filter set the main one
 //! reaches, with the anchors it calls found already and the skip steps
-//! worked out. Packets read it inside the network epoch, with no lock.
+//! worked out. Packets read it, with what the tables hold, in one [`World`],
+//! inside the network epoch and with no lock.
 //!
 //! Behavior reference: sys/netpfil/pf/pf.c (`pf_match_rule`,
 //! `pf_step_into_anchor`, `pf_calc_skip_steps`, `pf_match_addr`).
@@ -15,6 +16,7 @@ use net::view::IfView;
 
 use crate::packet::{Described, Head, proto};
 use crate::rule::{Address, End, INET, Rule, action, flag, kind, op};
+use crate::tables::{InUse, Table, Tables};
 
 /// `PF_ANCHOR_STACK_MAX`.
 const DEPTH: usize = 64;
@@ -52,12 +54,103 @@ pub(crate) struct Step {
     pub(crate) into: Into,
     /// Where to go on if this one fails by [`Same`]'s.
     skip: [usize; SAMES],
+    /// Which of the program's tables its source and destination are.
+    tables: [usize; 2],
 }
 
 /// The filter sets, the main one first.
 #[derive(Debug, Default)]
 pub(crate) struct Program {
     sets: Vec<Vec<Step>>,
+    /// Every table a rule names, by its place in memory.
+    tables: Vec<Arc<Table>>,
+}
+
+/// What packets go by: the rules, and what stands for each of their tables,
+/// if anything does.
+#[derive(Debug, Default)]
+pub(crate) struct World {
+    program: Arc<Program>,
+    tables: Vec<Option<InUse>>,
+}
+
+/// Where `t` is in `all`.
+fn place(all: &[Arc<Table>], t: &Arc<Table>) -> Option<usize> {
+    all.binary_search_by_key(&Arc::as_ptr(t), Arc::as_ptr).ok()
+}
+
+impl World {
+    pub(crate) fn new(program: Arc<Program>, tables: &Tables) -> Self {
+        Self {
+            tables: program.tables.iter().map(|t| tables.active(t)).collect(),
+            program,
+        }
+    }
+
+    /// Whether every packet passes unseen.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.program.is_empty()
+    }
+
+    /// Whether `a` is in table number `i` (`pfr_match_addr`).
+    fn has(&self, i: usize, a: &[u8; 16], family: u8) -> bool {
+        let there = self.tables.get(i).and_then(Option::as_ref);
+        let entry = there.and_then(|t| t.content.find(a, family));
+        let found = entry.is_some_and(|(_, e)| !e.not);
+        // By the one that is named, whichever stands for it.
+        if let Some(t) = self.program.tables.get(i) {
+            t.asked(found);
+        }
+        found
+    }
+
+    /// `pf_rule_counters_inc`: rule `r` decided, with others or alone, that a
+    /// packet of `len` bytes from and to `ends` passes or does not.
+    pub(crate) fn count(
+        &self,
+        r: &Rule,
+        ends: [&[u8; 16]; 2],
+        family: u8,
+        (out, pass): (bool, bool),
+        len: u32,
+    ) {
+        r.did.matched(out, len);
+        for ((t, a), e) in r.tables.iter().zip(ends).zip([&r.set.src, &r.set.dst]) {
+            if let Some(t) = t
+                && let Some(i) = place(&self.program.tables, t)
+                && let Some(Some(t)) = self.tables.get(i)
+            {
+                let found = t.content.find(a, family).map(|(_, e)| e);
+                t.table
+                    .used((found, t.counted), e.not != 0, (out, pass), len);
+            }
+        }
+    }
+
+    /// What the rules say of `p`; `None` if they cannot be followed.
+    pub(crate) fn ask(
+        &self,
+        p: &Described,
+        on: &IfView,
+        received: Option<&IfView>,
+        random: fn() -> u32,
+    ) -> Option<Verdict<'_>> {
+        let mut w = Walk {
+            world: self,
+            p,
+            on,
+            received,
+            random,
+            anchor: None,
+            status: Status::Ok,
+            found: Verdict {
+                rule: None,
+                anchor: None,
+                matched: Vec::new(),
+            },
+        };
+        (w.set(0, 0) != Status::Fail).then_some(w.found)
+    }
 }
 
 /// What the rules said.
@@ -81,7 +174,7 @@ enum Status {
 
 /// A packet on its way through a program.
 struct Walk<'p, 'a> {
-    program: &'p Program,
+    world: &'p World,
     p: &'a Described,
     /// Where it is, and where it came in.
     on: &'a IfView,
@@ -93,10 +186,20 @@ struct Walk<'p, 'a> {
 }
 
 impl Program {
-    /// Lays out `sets`: the rules of each with where they lead.
-    pub(crate) fn new(sets: Vec<Vec<(Arc<Rule>, Into)>>) -> Self {
+    /// Lays out `sets`: the rules of each with where they lead. The tables
+    /// of `old` rules, which only have states left, count for those.
+    pub(crate) fn new(sets: Vec<Vec<(Arc<Rule>, Into)>>, old: &[Arc<Rule>]) -> Self {
+        let rules = sets.iter().flatten().map(|(r, _)| r);
+        let mut tables: Vec<Arc<Table>> = rules
+            .chain(old)
+            .flat_map(|r| r.tables.iter().flatten())
+            .cloned()
+            .collect();
+        tables.sort_unstable_by_key(Arc::as_ptr);
+        tables.dedup_by(|a, b| Arc::ptr_eq(a, b));
         Self {
-            sets: sets.into_iter().map(steps).collect(),
+            sets: sets.into_iter().map(|s| steps(s, &tables)).collect(),
+            tables,
         }
     }
 
@@ -115,39 +218,18 @@ impl Program {
     pub(crate) fn is_empty(&self) -> bool {
         self.sets.first().is_none_or(Vec::is_empty)
     }
-
-    /// What the rules say of `p`; `None` if they cannot be followed.
-    pub(crate) fn ask<'p>(
-        &'p self,
-        p: &Described,
-        on: &IfView,
-        received: Option<&IfView>,
-        random: fn() -> u32,
-    ) -> Option<Verdict<'p>> {
-        let mut w = Walk {
-            program: self,
-            p,
-            on,
-            received,
-            random,
-            anchor: None,
-            status: Status::Ok,
-            found: Verdict {
-                rule: None,
-                anchor: None,
-                matched: Vec::new(),
-            },
-        };
-        (w.set(0, 0) != Status::Fail).then_some(w.found)
-    }
 }
 
 /// `pf_calc_skip_steps`.
-fn steps(rules: Vec<(Arc<Rule>, Into)>) -> Vec<Step> {
+fn steps(rules: Vec<(Arc<Rule>, Into)>, tables: &[Arc<Table>]) -> Vec<Step> {
     let end = rules.len();
     let mut out: Vec<Step> = rules
         .into_iter()
         .map(|(rule, into)| Step {
+            tables: [0, 1].map(|i| {
+                let t = rule.tables[i].as_ref();
+                t.and_then(|t| place(tables, t)).unwrap_or(usize::MAX)
+            }),
             rule,
             into,
             skip: [end; SAMES],
@@ -178,8 +260,8 @@ fn steps(rules: Vec<(Arc<Rule>, Into)>) -> Vec<Step> {
 impl<'p> Walk<'p, '_> {
     /// `pf_match_rule`: goes through set number `set`.
     fn set(&mut self, set: usize, depth: usize) -> Status {
-        let program = self.program;
-        let Some(steps) = program.sets.get(set) else {
+        let world = self.world;
+        let Some(steps) = world.program.sets.get(set) else {
             return self.status;
         };
         let mut i = 0;
@@ -256,9 +338,15 @@ impl<'p> Walk<'p, '_> {
         )?;
         need(r.family == 0 || r.family == p.family, to(Same::Family))?;
         need(r.proto == 0 || r.proto == p.proto, to(Same::Proto))?;
-        let end = |e: &End, a: &[u8; 16]| has(&e.address, a, p.family) == (e.not == 0);
-        need(end(&r.src, &p.src), to(Same::Src))?;
-        need(end(&r.dst, &p.dst), to(Same::Dst))?;
+        let end = |i: usize, e: &End, a: &[u8; 16]| {
+            let there = match e.address.kind {
+                kind::TABLE => self.world.has(s.tables[i], a, p.family),
+                _ => has(&e.address, a, p.family),
+            };
+            there == (e.not == 0)
+        };
+        need(end(0, &r.src, &p.src), to(Same::Src))?;
+        need(end(1, &r.dst, &p.dst), to(Same::Dst))?;
         let next = i + 1;
         match p.head {
             Head::Fragment => need(
@@ -314,7 +402,7 @@ fn is_interface(name: &[u8], i: &IfView) -> bool {
 }
 
 /// `PF_MISMATCHAW`, the other way round: whether `a` is among the addresses
-/// of `w`.
+/// of `w`, which is not a table.
 pub(crate) fn has(w: &Address, a: &[u8; 16], family: u8) -> bool {
     // The bytes the family has.
     let n = if family == INET { 4 } else { 16 };

@@ -1178,6 +1178,7 @@ dependencies = [
  "pf-engine",
  "sched",
  "sync",
+ "sysctl",
  "vfs",
 ]
 

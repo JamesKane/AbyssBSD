@@ -22,17 +22,23 @@ mod filter_tests;
 mod ifaces;
 mod osfp;
 mod packet;
+mod prefixes;
 mod rule;
 mod rulesets;
 #[cfg(test)]
 mod state_tests;
 mod states;
 #[cfg(test)]
+mod table_tests;
+mod tablectl;
+mod tables;
+#[cfg(test)]
 mod tests;
 mod track;
+mod turn;
 mod wire;
 
-pub use control::{User, WRITE};
+pub use control::{MAX_COUNT, User, WRITE};
 
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -44,6 +50,11 @@ use net::Vnet;
 use net::pfil::{Answer, At, Filter, Point, Verdict};
 use net::view::Published;
 use sync::{Once, SpinLock};
+
+/// The time of day, in seconds.
+fn now() -> u64 {
+    u64::try_from(net::realtime()).unwrap_or(0)
+}
 
 /// How long things are remembered, in seconds, and when a filling table
 /// shortens that (`PFTM_*`, below `PFTM_MAX`).
@@ -245,19 +256,34 @@ struct Settings {
     checksum: [u8; 16],
 }
 
+/// What the filter needs of the kernel around it.
+#[derive(Clone, Copy, Debug)]
+pub struct Host {
+    /// `arc4random`.
+    pub random: fn() -> u32,
+    /// Tells whoever calls [`Stacks::answer`] that there is something to
+    /// send.
+    pub kick: fn(),
+    /// Sleeps until the condition holds: it is looked at first, and again
+    /// after each `wake`.
+    pub wait: fn(&mut dyn FnMut() -> bool),
+    pub wake: fn(),
+}
+
 /// The packet filter of one network stack.
 pub struct Pf {
     settings: SpinLock<Settings>,
     rulesets: SpinLock<rulesets::Rulesets>,
-    /// The filter rules in force: replaced under `rulesets`.
-    program: Published<eval::Program>,
+    /// The filter rules in force and what their tables hold: replaced under
+    /// `rulesets`.
+    world: Published<eval::World>,
     /// Made when it is first started: they take some megabytes.
     states: Once<states::States>,
-    /// `arc4random`.
-    random: fn() -> u32,
-    /// What is to be sent (`V_pf_sendqueue`), and who to tell.
+    host: Host,
+    /// Whose turn it is to change rules and tables.
+    turns: turn::Turns,
+    /// What is to be sent (`V_pf_sendqueue`).
     answers: SpinLock<Vec<Answer>>,
-    kick: fn(),
     fingerprints: SpinLock<osfp::Fingerprints>,
     interfaces: SpinLock<ifaces::Interfaces>,
     /// Whether any is marked `set skip`.
@@ -277,21 +303,19 @@ impl core::fmt::Debug for Pf {
 const POINTS: [Point; 2] = [Point::Ip, Point::Ip6];
 
 impl Pf {
-    /// `pfattach_vnet`: stopped, with the default settings. `random` is
-    /// `arc4random`; `kick` tells whoever calls [`Stacks::answer`] that there
-    /// is something to send.
+    /// `pfattach_vnet`: stopped, with the default settings.
     #[must_use]
-    pub fn new(random: fn() -> u32, kick: fn()) -> Self {
+    pub fn new(host: Host) -> Self {
         Self {
             answers: SpinLock::new(Vec::new()),
-            kick,
+            turns: turn::Turns::default(),
             settings: SpinLock::new(Settings {
                 running: false,
                 since: 0,
                 // `PF_DEBUG_URGENT`.
                 debug: 1,
                 // What names this host to others.
-                hostid: random(),
+                hostid: (host.random)(),
                 reassemble: 0,
                 keep_counters: false,
                 interface: Vec::new(),
@@ -306,9 +330,9 @@ impl Pf {
                 checksum: [0; 16],
             }),
             rulesets: SpinLock::new(rulesets::Rulesets::new()),
-            program: Published::new(eval::Program::default()),
+            world: Published::new(eval::World::default()),
             states: Once::new(),
-            random,
+            host,
             fingerprints: SpinLock::new(osfp::Fingerprints::new()),
             interfaces: SpinLock::new(ifaces::Interfaces::new()),
             skipping: AtomicBool::new(false),
@@ -326,7 +350,7 @@ impl Pf {
     pub fn start(self: &Arc<Self>, vnet: &Vnet) -> Result<(), Errno> {
         if self.states.get().is_none() {
             // Before the lock; another's, made meanwhile, is as good.
-            let _ = self.states.set(states::States::new(self.random));
+            let _ = self.states.set(states::States::new(self.host.random));
         }
         let mut s = self.settings.lock();
         if s.running {
@@ -382,9 +406,7 @@ impl Filter for Pf {
 /// when something first asks for it.
 pub struct Stacks {
     all: SpinLock<Vec<(Weak<Vnet>, Arc<Pf>)>>,
-    /// `arc4random`.
-    random: fn() -> u32,
-    kick: fn(),
+    host: Host,
 }
 
 impl core::fmt::Debug for Stacks {
@@ -395,11 +417,10 @@ impl core::fmt::Debug for Stacks {
 
 impl Stacks {
     #[must_use]
-    pub const fn new(random: fn() -> u32, kick: fn()) -> Self {
+    pub const fn new(host: Host) -> Self {
         Self {
             all: SpinLock::new(Vec::new()),
-            random,
-            kick,
+            host,
         }
     }
 
@@ -424,7 +445,7 @@ impl Stacks {
     pub fn of(&self, vnet: &Arc<Vnet>) -> Arc<Pf> {
         self.tidy();
         // Made before the lock: at worst for nothing.
-        let fresh = Arc::new(Pf::new(self.random, self.kick));
+        let fresh = Arc::new(Pf::new(self.host));
         let mut all = self.all.lock();
         let me = vnet.weak();
         if let Some((_, pf)) = all.iter().find(|(v, _)| v.ptr_eq(&me)) {
@@ -462,6 +483,13 @@ impl Stacks {
             if let Some(states) = pf.states.get() {
                 let timeouts = pf.settings.lock().timeouts;
                 states.purge(now, timeouts);
+            }
+            // If another is changing them, the next time will do.
+            if pf.rulesets.lock().lingers()
+                && let Some(turn) = pf.try_turn()
+                && turn.prepare(rulesets::Rulesets::settle)
+            {
+                turn.publish();
             }
         }
     }

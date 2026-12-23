@@ -5,6 +5,7 @@
 //! `pf_handle_getrule`), pf_ioctl.c (`pf_ioctl_addrule`, `pf_hash_rule`),
 //! sys/net/pfvar.h (`struct pf_krule`).
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -15,6 +16,7 @@ use sync::PerCpuStats;
 
 use crate::TIMEOUTS;
 use crate::rulesets::{PATH, normal};
+use crate::tables::Table;
 use crate::wire::{Name, Value, attributes};
 
 /// `AF_INET`, `AF_INET6`.
@@ -62,6 +64,8 @@ pub(crate) struct Address {
     pub(crate) kind: u8,
     /// `PFI_AFLAG_*`, for a dynamic one.
     pub(crate) flags: u8,
+    /// How many addresses its table holds, for telling.
+    pub(crate) count: u32,
 }
 
 impl Address {
@@ -94,7 +98,7 @@ impl Address {
             }
             kind::TABLE => {
                 self.table.write(m, 4);
-                m.u32(7, 0);
+                m.u32(7, self.count);
             }
             _ => {}
         }
@@ -521,8 +525,8 @@ impl Settings {
             (
                 [&self.src, &self.dst]
                     .iter()
-                    .any(|e| !matches!(e.address.kind, kind::MASK | kind::RANGE)),
-                "a table, or an address of an interface or a route",
+                    .any(|e| !matches!(e.address.kind, kind::MASK | kind::RANGE | kind::TABLE)),
+                "an address of an interface or a route",
             ),
             (!self.tag.is_empty() || !self.tagged.is_empty(), "tag"),
             (self.users.op | self.groups.op != 0, "user or group"),
@@ -675,6 +679,8 @@ pub(crate) struct Rule {
     /// Its place in its set.
     pub(crate) number: u32,
     pub(crate) call: Option<Call>,
+    /// The tables its source and destination name.
+    pub(crate) tables: [Option<Arc<Table>>; 2],
     /// Who loaded it.
     pub(crate) user: u32,
     pub(crate) port: u32,
@@ -689,6 +695,7 @@ impl Rule {
             set,
             number,
             call,
+            tables: [None, None],
             user: by.0,
             port: by.1,
             did: Tally::default(),
@@ -700,9 +707,12 @@ impl Rule {
         r
     }
 
-    /// `pf_handle_getrule`'s reply, for a rule of the anchor at `from`.
-    pub(crate) fn tell(&self, m: &mut Msg, from: &[u8]) {
-        self.set.write(m);
+    /// `pf_handle_getrule`'s reply, for a rule of the anchor at `from` whose
+    /// tables hold so many addresses, all ones for one that is not there.
+    pub(crate) fn tell(&self, m: &mut Msg, from: &[u8], held: [u32; 2]) {
+        let mut set = self.set.clone();
+        (set.src.address.count, set.dst.address.count) = (held[0], held[1]);
+        set.write(m);
         m.u32(23, self.number);
         m.u32(25, self.user);
         m.u32(26, self.port);

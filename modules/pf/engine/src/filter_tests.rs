@@ -9,7 +9,7 @@ use mbuf::{Chain, Packet, PktHdr};
 use net::netlink::Msg;
 use net::pfil::{At, Dir, Filter, Point, Verdict};
 
-use crate::eval::{Into, Program};
+use crate::eval::{Into, Program, World};
 use crate::packet::{Head, Reason, describe4, describe6};
 use crate::rule::{Address, End, INET, INET6, Rule, Settings, action, op};
 use crate::rulesets::{AnchorLimits, Which};
@@ -317,7 +317,7 @@ fn anchors_are_gone_into() {
         };
         let rule = r.rule(which, nr).unwrap();
         let mut m = msg();
-        rule.tell(&mut m, anchor.as_bytes());
+        rule.tell(&mut m, anchor.as_bytes(), [0; 2]);
         let b = m.finish();
         attributes(&b[16..])
             .into_iter()
@@ -465,7 +465,7 @@ fn a_rule_comes_back_as_it_was_given() {
     let r = Rule::new(s.clone(), 4, None, (1001, 77));
     r.did.matched(true, 100);
     r.did.evaluated();
-    r.tell(&mut m, b"");
+    r.tell(&mut m, b"", [0; 2]);
     let b = m.finish();
     assert_eq!(Settings::read(&b[16..]).unwrap(), s);
     let a = attributes(&b[16..]);
@@ -476,7 +476,7 @@ fn a_rule_comes_back_as_it_was_given() {
     }
     r.clear();
     let mut m = msg();
-    r.tell(&mut m, b"");
+    r.tell(&mut m, b"", [0; 2]);
     let b = m.finish();
     let a = attributes(&b[16..]);
     assert_eq!(a.iter().find(|x| x.0 == 66).unwrap().1, [0; 8]);
@@ -508,7 +508,7 @@ fn what_is_not_there_yet_is_refused() {
         &|s| s.keep_state = 2,
         &|s| s.route = 1,
         &|s| s.flags = 0x100,
-        &|s| s.src.address.kind = 3,
+        &|s| s.src.address.kind = 2,
         &|s| s.dst.address.kind = 2,
         &|s| s.scrub_flags = 1,
         &|s| s.users.op = 2,
@@ -535,7 +535,7 @@ fn counters_go_on_when_asked_to() {
             ticket: r.info(b"", 0).unwrap().1,
         };
         let mut m = msg();
-        r.rule(which, 0).unwrap().tell(&mut m, b"");
+        r.rule(which, 0).unwrap().tell(&mut m, b"", [0; 2]);
         let b = m.finish();
         let a = attributes(&b[16..]);
         let v = &a.iter().find(|x| x.0 == i).unwrap().1;
@@ -562,6 +562,16 @@ fn skipping_never_changes_an_answer() {
         (x >> 16) % n
     };
     let p = Process::new();
+    for (name, all) in [
+        ("few", &["10.0.0.1"][..]),
+        ("most", &["0.0.0.0/0", "!11.0.0.0/8"]),
+    ] {
+        p.fill(name, all);
+    }
+    let pf = p.stacks.of(&p.vnet);
+    let mut held = pf.rulesets.lock();
+    let mut attach = |name: &str| held.attach(b"", name.as_bytes(), 0, 0).unwrap();
+    let tables = [("few", attach("few")), ("most", attach("most"))];
     let section = net::view::enter();
     let on = p.vnet.net.view(&section).by_index(p.lo0()).unwrap();
     for _ in 0..300 {
@@ -574,17 +584,25 @@ fn skipping_never_changes_an_answer() {
             s.family = [0, INET, INET6][pick(3) as usize];
             s.proto = [0, 6, 17][pick(3) as usize];
             s.src = net4([10, 0, 0, 0], [0, 16, 24][pick(3) as usize]);
+            let table = tables.get(pick(4) as usize);
+            if let Some((name, _)) = table {
+                s.src = crate::table_tests::of(name, 0);
+            }
             s.src.not = u8::from(pick(4) == 0);
             if s.proto != 0 {
                 s.dst = port([0, op::EQ, op::GT][pick(3) as usize], 80, 0);
             }
-            rules.push((Arc::new(Rule::new(s, n, None, (0, 0))), ()));
+            let mut rule = Rule::new(s, n, None, (0, 0));
+            rule.tables[0] = table.map(|t| Arc::clone(&t.1));
+            rules.push((Arc::new(rule), ()));
         }
         let sets = || {
             let r = rules.iter().map(|(r, ())| (Arc::clone(r), Into::Nowhere));
             alloc::vec![r.collect::<Vec<_>>()]
         };
-        let (fast, plain) = (Program::new(sets()), Program::new(sets()).plain());
+        let world = |g| World::new(Arc::new(g), &held.tables);
+        let (fast, plain) = (Program::new(sets(), &[]), Program::new(sets(), &[]).plain());
+        let (fast, plain) = (world(fast), world(plain));
         for _ in 0..20 {
             let to = [80, 81][pick(2) as usize];
             let body = [(6, tcp(to, 2)), (17, udp(5, to))][pick(2) as usize].clone();
@@ -596,7 +614,7 @@ fn skipping_never_changes_an_answer() {
                 describe4(&packet(&ip4(src, B, body.0, &[], &body.1)), out)
             };
             let d = d.unwrap();
-            let ask = |g: &Program| {
+            let ask = |g: &World| {
                 let v = g.ask(&d, on, None, || 0).unwrap();
                 v.rule.map(|r| r.number)
             };

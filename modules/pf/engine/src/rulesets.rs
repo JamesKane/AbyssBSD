@@ -6,7 +6,7 @@
 //!
 //! Behavior reference: sys/netpfil/pf/pf_ruleset.c, pf_ioctl.c
 //! (`pf_begin_rules`, `pf_commit_rules`, `pf_begin_eth`, `DIOCXCOMMIT`),
-//! pf_table.c (`pfr_ina_begin`).
+//! pf_table.c (`pfr_ina_begin`, `pfr_ina_commit`).
 
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
@@ -15,8 +15,9 @@ use alloc::vec::Vec;
 use abi::errno::Errno;
 use crypto::md5::Md5;
 
-use crate::eval::{Into, Program};
-use crate::rule::{Call, Rule, Settings};
+use crate::eval::{Into, Program, World};
+use crate::rule::{Call, Rule, Settings, kind};
+use crate::tables::{Id, Merge, Tables};
 
 /// `MAXPATHLEN`, `PF_ANCHOR_NAME_SIZE`, `PF_ANCHOR_MAXPATH`: with the
 /// string's end.
@@ -131,6 +132,11 @@ struct Pair {
 struct Rules {
     sets: [Pair; KINDS],
     tables: Set,
+    /// Those that its open transaction defined. (They are also in it, which
+    /// keeps the anchor.)
+    defined: Vec<Id>,
+    /// How many tables are in it.
+    holds: usize,
     /// Rules that call it (`refcnt`).
     calls: usize,
 }
@@ -144,6 +150,7 @@ trait Node: Default {
 impl Node for Rules {
     fn is_empty(&self) -> bool {
         self.calls == 0
+            && self.holds == 0
             && self.tables.idle()
             && self
                 .sets
@@ -253,6 +260,11 @@ impl<T: Node> Tree<T> {
 pub(crate) struct Rulesets {
     rules: Tree<Rules>,
     ethernet: Tree<Set>,
+    pub(crate) tables: Tables,
+    /// Rules out of force whose states still count for the tables they name.
+    lingering: Vec<Arc<Rule>>,
+    /// The filter rules in force, laid out.
+    program: Arc<Program>,
     /// `V_ticket_pabuf`: the last given for the addresses of a rule's pools.
     pools: u32,
 }
@@ -278,22 +290,101 @@ impl Rulesets {
         Self {
             rules: Tree::new(),
             ethernet: Tree::new(),
+            tables: Tables::default(),
+            lingering: Vec::new(),
+            program: Arc::default(),
             pools: 0,
         }
     }
 
-    /// Rules that are gone: the anchors they called may go too.
+    /// Rules that are gone: the anchors they called and the tables they
+    /// named may go too.
     fn released(&mut self, rules: Vec<Arc<Rule>>) {
-        for path in rules
-            .iter()
-            .filter_map(|r| r.call.as_ref())
-            .map(|c| &c.path)
-        {
-            if let Some(a) = self.rules.find(path) {
-                a.calls = a.calls.saturating_sub(1);
+        for r in &rules {
+            if let Some(c) = &r.call {
+                if let Some(a) = self.rules.find(&c.path) {
+                    a.calls = a.calls.saturating_sub(1);
+                }
+                self.rules.prune(&c.path);
             }
-            self.rules.prune(path);
         }
+        self.released_tables(rules);
+    }
+
+    /// Their tables, but those that states still count for.
+    fn released_tables(&mut self, rules: Vec<Arc<Rule>>) {
+        for r in rules {
+            if r.states() != 0 && r.tables.iter().any(Option::is_some) {
+                self.lingering.push(r);
+                continue;
+            }
+            for t in r.tables.iter().flatten() {
+                self.detach(t);
+            }
+        }
+    }
+
+    /// Whether rules out of force keep tables for their states.
+    pub(crate) fn lingers(&self) -> bool {
+        !self.lingering.is_empty()
+    }
+
+    /// `pf_purge_unlinked_rules`: lets go of the tables of those whose states
+    /// are gone, and says whether there were any.
+    pub(crate) fn settle(&mut self) -> bool {
+        let all = core::mem::take(&mut self.lingering);
+        let before = all.len();
+        self.released_tables(all);
+        self.lingering.len() != before
+    }
+
+    /// A table is in the anchor at `path`, made if it was not there.
+    ///
+    /// # Errors
+    ///
+    /// `ENOMEM` if there cannot be one.
+    pub(crate) fn hold_anchor(&mut self, path: &[u8], limit: u32) -> Result<(), Errno> {
+        self.rules.make(path, limit).ok_or(Errno::ENOMEM)?.holds += 1;
+        Ok(())
+    }
+
+    /// It is gone.
+    pub(crate) fn release_anchor(&mut self, path: &[u8]) {
+        if let Some(a) = self.rules.find(path) {
+            a.holds = a.holds.saturating_sub(1);
+        }
+        self.rules.prune(path);
+    }
+
+    /// The tables that the open transaction of the anchor at `path` defined.
+    pub(crate) fn defined(&self, path: &[u8]) -> &[Id] {
+        self.rules.0.get(normal(path)).map_or(&[], |a| &a.defined)
+    }
+
+    /// The same, which the transaction, over now, no longer has.
+    pub(crate) fn take_defined(&mut self, path: &[u8]) -> Vec<Id> {
+        let a = self.rules.0.get_mut(normal(path));
+        a.map(|a| core::mem::take(&mut a.defined))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn note_defined(&mut self, id: &Id) {
+        if let Some(a) = self.rules.0.get_mut(&id.anchor) {
+            a.defined.push(id.clone());
+        }
+    }
+
+    /// Whether the anchor at `path` has a transaction of tables open under
+    /// `ticket`.
+    pub(crate) fn tables_open(&mut self, path: &[u8], ticket: u32) -> bool {
+        self.rules
+            .find(path)
+            .is_some_and(|a| a.tables.is_open(ticket))
+    }
+
+    /// What packets are to go by now.
+    pub(crate) fn world(&self) -> World {
+        World::new(Arc::clone(&self.program), &self.tables)
     }
 
     /// `DIOCBEGINADDRS`: a ticket for a rule's pools.
@@ -331,10 +422,24 @@ impl Rulesets {
             let called = self.rules.make(&c.path, limits.rules);
             called.ok_or(Errno::EINVAL)?.calls += 1;
         }
+        let mut rule = Rule::new(rule, 0, call, by);
+        for i in 0..rule.tables.len() {
+            let a = &[&rule.set.src, &rule.set.dst][i].address;
+            if a.kind != kind::TABLE {
+                continue;
+            }
+            match self.attach(which.anchor, a.table.bytes(), limits.rules, crate::now()) {
+                Ok(t) => rule.tables[i] = Some(t),
+                Err(e) => {
+                    self.released(alloc::vec![Arc::new(rule)]);
+                    return Err(e);
+                }
+            }
+        }
         let rules = self.rules.find(which.anchor).ok_or(Errno::EINVAL)?;
         let coming = &mut rules.sets[kind as usize].coming;
-        let number = u32::try_from(coming.len()).map_err(|_| Errno::ENOMEM)?;
-        coming.push(Arc::new(Rule::new(rule, number, call, by)));
+        rule.number = u32::try_from(coming.len()).map_err(|_| Errno::ENOMEM)?;
+        coming.push(Arc::new(rule));
         Ok(())
     }
 
@@ -358,8 +463,18 @@ impl Rulesets {
             .ok_or(Errno::EBUSY)
     }
 
+    /// How many addresses the tables that `r` names hold, all ones for one
+    /// that is not there (`pf_tbladdr_copyout`).
+    pub(crate) fn held(&self, r: &Rule) -> [u32; 2] {
+        [0, 1].map(|i| {
+            let t = r.tables[i].as_ref().and_then(|t| self.tables.active(t));
+            t.and_then(|t| u32::try_from(t.content.len()).ok())
+                .unwrap_or(u32::MAX)
+        })
+    }
+
     /// The filter rules in force, laid out for packets.
-    pub(crate) fn program(&self) -> Program {
+    fn laid_out(&self) -> Program {
         // Every anchor has a place, the main one, whose path is empty and so
         // the least, the first.
         let place: BTreeMap<&[u8], usize> = self
@@ -391,6 +506,7 @@ impl Rulesets {
                     rules.iter().map(|r| (Arc::clone(r), into(r))).collect()
                 })
                 .collect(),
+            &self.lingering,
         )
     }
 
@@ -411,12 +527,11 @@ impl Rulesets {
                     self.released(old);
                     ticket
                 }
-                Part::Tables => self
-                    .rules
-                    .make(&e.anchor, limits.rules)
-                    .ok_or(Errno::ENOMEM)?
-                    .tables
-                    .begin(),
+                Part::Tables => {
+                    self.tables_dropped(&e.anchor);
+                    let rules = self.rules.make(&e.anchor, limits.rules);
+                    rules.ok_or(Errno::ENOMEM)?.tables.begin()
+                }
                 Part::Ethernet => self
                     .ethernet
                     .make(&e.anchor, limits.ethernet)
@@ -460,6 +575,9 @@ impl Rulesets {
                     let old = core::mem::take(&mut r.sets[k as usize].coming);
                     self.released(old);
                 }
+                if e.part == Part::Tables {
+                    self.tables_dropped(&e.anchor);
+                }
                 self.prune(e);
             } else if e.part == Part::Ethernet && self.ethernet.find(&e.anchor).is_none() {
                 return Err(Errno::EINVAL);
@@ -470,8 +588,9 @@ impl Rulesets {
 
     /// `DIOCXCOMMIT`: every part is in force, or, if one's ticket is not the
     /// open one's, none. With `keep`, a rule that was there before goes on
-    /// counting. The sum over the main one's new rules, if it has any new
-    /// set (`pf_setup_pfsync_matching`).
+    /// counting; `merges` are [`Rulesets::merges`], run in
+    /// the same turn. The sum over the main
+    /// one's new rules, if it has any new set (`pf_setup_pfsync_matching`).
     ///
     /// # Errors
     ///
@@ -480,6 +599,8 @@ impl Rulesets {
         &mut self,
         all: &[Element],
         keep: bool,
+        merges: &BTreeMap<Id, Merge>,
+        now: u64,
     ) -> Result<Option<[u8; 16]>, Errno> {
         let mut sum = None;
         for e in all {
@@ -521,11 +642,15 @@ impl Rulesets {
                 }
                 self.released(old);
             }
+            if e.part == Part::Tables {
+                self.tables_committed(&e.anchor, merges, now);
+            }
             if let Some(set) = self.open(e) {
                 set.commit();
             }
             self.prune(e);
         }
+        self.program = Arc::new(self.laid_out());
         Ok(sum)
     }
 

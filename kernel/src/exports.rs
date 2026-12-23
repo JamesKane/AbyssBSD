@@ -140,6 +140,7 @@ pub(crate) fn keep() {
         net::genl::Request::attribute,
         net::genl::Request::byte,
         net::genl::Request::name,
+        net::genl::Request::nth,
         net::genl::Request::number,
         net::genl::Request::reply,
         net::genl::Request::part,

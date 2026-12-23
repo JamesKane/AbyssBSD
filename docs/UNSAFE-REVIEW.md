@@ -4904,3 +4904,18 @@ unload leaves behind. The lead made the fixes, tested, not reviewed again.
 - Sites: see docs/unsafe-review.tsv
 - Invariants: `arc_vnet` and `arc_filter` are `drop_slow!` for `Arc<net::Vnet>`, named by its defining path, and `Arc<dyn net::pfil::Filter>`, as the others.
 - Findings: none.
+
+## The packet filter, tables (stage F2)
+
+A review agent (Claude Opus 5.6), reading only. The lead corrected the comments, not reviewed again.
+
+### modules/pf/src/context.rs (tables)
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `wait` is reached only from `/dev/pf`'s ioctls and netlink requests, in threads (those of asynchronous transfers too) that hold no spin lock and are in no epoch. The purge thread never waits for a turn.
+  - Whoever has a turn asks for no other and touches no user memory.
+  - The unload goes on only after every request, and so everyone who waits, has left the module; the `net.pf` settings go before the kernel waits for the sysctl calls under way (`drain_handlers`), and only then is the module unmapped.
+  - Registering the netlink family is the last step of the load that can fail, and only the family can start a filter.
+- Findings:
+  - Two SAFETY comments said less than is true: requests also run in the threads of asynchronous transfers, and `abyss_with_sysctls` changes the kernel's tree. Resolution: corrected.
+  - Outside this file: a netlink request was allowed what the thread that ran it may do, not the socket's maker, and a thread of asynchronous transfers may do anything. Resolution: a commit of its own.

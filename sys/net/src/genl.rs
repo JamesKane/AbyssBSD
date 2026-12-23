@@ -62,6 +62,14 @@ impl Request<'_> {
         find(&self.attributes, ty)
     }
 
+    /// The bytes of number `n` of the attributes `ty`, which a request may
+    /// have many of.
+    #[must_use]
+    pub fn nth(&self, ty: u16, n: usize) -> Option<&[u8]> {
+        let all = self.attributes.iter().filter(|a| a.0 == ty);
+        all.map(|a| a.1).nth(n)
+    }
+
     /// Attribute `ty` as a number, 0 if the request lacks it, as FreeBSD's
     /// parsers leave their structures.
     ///

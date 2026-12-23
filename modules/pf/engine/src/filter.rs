@@ -93,7 +93,8 @@ impl Pf {
             return Verdict::Dropped;
         }
         if let Some(s) = known {
-            s.count(&mut s.live.lock(), out, p.total);
+            let world = self.world.get(&section);
+            s.count(&mut s.live.lock(), world, out, p.total);
         }
         if let Ok(t) = u16::try_from(d.acts.table) {
             m.hdr.fib = t;
@@ -256,15 +257,15 @@ impl Pf {
         received: Option<&IfView>,
         now: u64,
     ) -> Result<Decided, Reason> {
-        let program = self.program.get(section);
+        let world = self.world.get(section);
         let mut acts = NOTHING;
-        if program.is_empty() {
+        if world.is_empty() {
             self.reasons.add(Reason::Match as usize);
             return Ok(Decided { pass: true, acts });
         }
         // Anchors without end (`PF_TEST_FAIL`).
-        let found = program
-            .ask(p, on, received, self.random)
+        let found = world
+            .ask(p, on, received, self.host.random)
             .ok_or(Reason::None)?;
         for r in found.matched.iter().copied().chain(found.rule) {
             let s = &r.set;
@@ -315,7 +316,7 @@ impl Pf {
                 }
             })?;
             if self.fits(p, acts) {
-                s.count(&mut s.live.lock(), p.out, p.total);
+                s.count(&mut s.live.lock(), world, p.out, p.total);
             }
             return Ok(Decided { pass, acts });
         }
@@ -324,7 +325,8 @@ impl Pf {
         if !pass || self.fits(p, acts) {
             let rules = found.matched.iter().copied();
             for r in rules.chain(found.anchor).chain(found.rule) {
-                r.did.matched(p.out, p.total);
+                let ends = [&p.src, &p.dst];
+                world.count(r, ends, p.family, (p.out, pass), p.total);
             }
         }
         Ok(Decided { pass, acts })
@@ -348,7 +350,7 @@ impl Pf {
         if q.len() < most && q.try_reserve(1).is_ok() {
             q.push(a);
             drop(q);
-            (self.kick)();
+            (self.host.kick)();
         }
     }
 
