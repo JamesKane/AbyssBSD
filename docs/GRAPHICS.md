@@ -162,6 +162,11 @@ single type behind GEM handles, dma-bufs, scanout buffers, and GPU allocations.
     tried again (`mmu::retry_fault`, as FreeBSD's `pmap_klookup` check). Nothing that the exception
     entry touches before it has saved its state may be in the direct map: kernel stacks are not, and the
     CPUs' own blocks are in the image.
+  - **Cost** (X870E, 2026-12-23, against the kernel before; `tests/perf/graphics/results/x18-*`): glmark2 at
+    0.999 of the frame rate, geometric mean of 32 tests over three runs, the worst test 0.98. `drmbench`'s
+    times at 1.002 (13 values, two boots a side): making a write-combined buffer takes 0.92 (1 MiB) and
+    0.86 (4 KiB) of the time, an ordinary 1 MiB one 1.03. Compute submission was 5 to 10% slower on one of
+    the two boots and level on the other; why is not known.
 - **Population is at fault time**, under the object lock, never under a fence wait.
 - **Revocation.** `BufferObject::revoke_cpu_mappings()` tears down every user mapping, for eviction,
   for a moving `DeviceLocal` buffer, and for power transitions. The next access faults it back in.

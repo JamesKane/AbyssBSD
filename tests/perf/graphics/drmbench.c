@@ -117,8 +117,10 @@ int main(int argc, char **argv)
 	/* Buffers: create, map, touch every page, unmap, close. */
 	static const struct { const char *name; uint64_t size; int n; uint64_t domains, flags; } bos[] = {
 		{ "drm.bo.create4k", 4096, 2000, 2, 0 }, { "drm.bo.create1m", 1 << 20, 200, 2, 0 },
-		{ "drm.bo.create1m.vram", 1 << 20, 200, 4, 1 << 6 } };
-	for (unsigned k = 0; k < 3; k++) {
+		{ "drm.bo.create1m.vram", 1 << 20, 200, 4, 1 << 6 },
+		/* CPU_GTT_USWC: write-combined for the processor. */
+		{ "drm.bo.create4k.wc", 4096, 2000, 2, 1 << 2 }, { "drm.bo.create1m.wc", 1 << 20, 200, 2, 1 << 2 } };
+	for (unsigned k = 0; k < sizeof bos / sizeof bos[0]; k++) {
 		for (int r = 0; r < rounds; r++) {
 			uint64_t t0 = now();
 			for (int i = 0; i < bos[k].n; i++) {

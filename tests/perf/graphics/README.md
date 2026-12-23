@@ -14,7 +14,8 @@ binaries from the same disk.
   full runs per side. A run takes about five minutes.
 - `compare-glmark2.py`: per test median of each side, the ratios and their geometric mean.
 - `results/`: the raw output: `fbsd-*` (FreeBSD), `abyss-start-*` (AbyssBSD before the work of 16.15), `abyss-wc-*` (with write-combined buffers),
-  `abyss-*` (after).
+  `abyss-*` (after). `x18-before-*` and `x18-after-*`: AbyssBSD on both sides, before and after a frame had one
+  cache type (section 4.2), off the live stick with the desktop session stopped.
 
 ## FreeBSD side
 

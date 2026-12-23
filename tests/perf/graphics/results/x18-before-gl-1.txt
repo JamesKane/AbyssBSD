@@ -1,0 +1,47 @@
+No such file or directory
+=======================================================
+    glmark2 2023.01
+=======================================================
+    OpenGL Information
+    GL_VENDOR:      AMD
+    GL_RENDERER:    AMD Radeon Graphics (radeonsi, raphael_mendocino, ACO, DRM 3.64, 15.2-RELEASE)
+    GL_VERSION:     OpenGL ES 3.2 Mesa 26.2.2
+    Surface Config: buf=32 r=8 g=8 b=8 a=8 depth=32 stencil=0 samples=0
+    Surface Size:   800x600 fullscreen
+=======================================================
+[build] use-vbo=false: FPS: 13548 FrameTime: 0.074 ms
+[build] use-vbo=true: FPS: 20306 FrameTime: 0.049 ms
+[texture] texture-filter=nearest: FPS: 16999 FrameTime: 0.059 ms
+[texture] texture-filter=linear: FPS: 16810 FrameTime: 0.059 ms
+[texture] texture-filter=mipmap: FPS: 16454 FrameTime: 0.061 ms
+[shading] shading=gouraud: FPS: 15895 FrameTime: 0.063 ms
+[shading] shading=blinn-phong-inf: FPS: 14642 FrameTime: 0.068 ms
+[shading] shading=phong: FPS: 11021 FrameTime: 0.091 ms
+[shading] shading=cel: FPS: 10587 FrameTime: 0.094 ms
+[bump] bump-render=high-poly: FPS: 9109 FrameTime: 0.110 ms
+[bump] bump-render=normals: FPS: 20023 FrameTime: 0.050 ms
+[bump] bump-render=height: FPS: 17547 FrameTime: 0.057 ms
+[effect2d] kernel=0,1,0;1,-4,1;0,1,0;: FPS: 5874 FrameTime: 0.170 ms
+[effect2d] kernel=1,1,1,1,1;1,1,1,1,1;1,1,1,1,1;: FPS: 2232 FrameTime: 0.448 ms
+[pulsar] light=false:quads=5:texture=false: FPS: 13607 FrameTime: 0.073 ms
+[desktop] blur-radius=5:effect=blur:passes=1:separable=true:windows=4: FPS: 2560 FrameTime: 0.391 ms
+[desktop] effect=shadow:windows=4: FPS: 6608 FrameTime: 0.151 ms
+[buffer] columns=200:interleave=false:update-dispersion=0.9:update-fraction=0.5:update-method=map: FPS: 3094 FrameTime: 0.323 ms
+[buffer] columns=200:interleave=false:update-dispersion=0.9:update-fraction=0.5:update-method=subdata: FPS: 2648 FrameTime: 0.378 ms
+[buffer] columns=200:interleave=true:update-dispersion=0.9:update-fraction=0.5:update-method=map: FPS: 4904 FrameTime: 0.204 ms
+[ideas] speed=duration: FPS: 9085 FrameTime: 0.110 ms
+[jellyfish] <default>: FPS: 7868 FrameTime: 0.127 ms
+[terrain] <default>: FPS: 445 FrameTime: 2.248 ms
+[shadow] <default>: FPS: 8828 FrameTime: 0.113 ms
+[refract] <default>: FPS: 943 FrameTime: 1.061 ms
+[conditionals] fragment-steps=0:vertex-steps=0: FPS: 17921 FrameTime: 0.056 ms
+[conditionals] fragment-steps=5:vertex-steps=0: FPS: 14404 FrameTime: 0.069 ms
+[conditionals] fragment-steps=0:vertex-steps=5: FPS: 17871 FrameTime: 0.056 ms
+[function] fragment-complexity=low:fragment-steps=5: FPS: 17633 FrameTime: 0.057 ms
+[function] fragment-complexity=medium:fragment-steps=5: FPS: 14415 FrameTime: 0.069 ms
+[loop] fragment-loop=false:fragment-steps=5:vertex-steps=5: FPS: 17649 FrameTime: 0.057 ms
+[loop] fragment-steps=5:fragment-uniform=false:vertex-steps=5: FPS: 17672 FrameTime: 0.057 ms
+[loop] fragment-steps=5:fragment-uniform=true:vertex-steps=5: FPS: 11270 FrameTime: 0.089 ms
+=======================================================
+                                  glmark2 Score: 11528 
+=======================================================

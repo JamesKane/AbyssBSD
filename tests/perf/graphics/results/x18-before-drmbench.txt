@@ -1,0 +1,26 @@
+# drmbench, X870E, 2026-12-23: name and the medians of three runs (ns), a block for each round of runs
+drm.bo.create4k 1655 1698 1664
+drm.bo.create1m 74329 71999 72785
+drm.bo.create1m.vram 355324 353086 350979
+drm.submit.gfx 7009 7026 7031
+drm.submit.gfx.batch 4045 4057 4056
+drm.submit.gfx.cpu 4052 4062 4038
+drm.submit.compute 7241 7265 7267
+drm.submit.compute.batch 3916 3930 3926
+drm.submit.compute.cpu 3901 3919 3912
+drm.fence.signalled 134 127 126
+drm.ioctl.info 187 185 182
+
+drm.bo.create4k 1637 1656 1632
+drm.bo.create1m 72138 73513 71693
+drm.bo.create1m.vram 353800 355724 353637
+drm.bo.create4k.wc 2177 2177 2168
+drm.bo.create1m.wc 185048 184709 184766
+drm.submit.gfx 6943 6973 6971
+drm.submit.gfx.batch 4012 4009 3897
+drm.submit.gfx.cpu 4003 3995 3892
+drm.submit.compute 7247 7247 7246
+drm.submit.compute.batch 3923 3925 3927
+drm.submit.compute.cpu 3909 3908 3908
+drm.fence.signalled 122 126 126
+drm.ioctl.info 182 181 184
