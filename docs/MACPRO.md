@@ -360,7 +360,17 @@ The planned checks:
   load did not try the floor's effect on the fan, only its value.
 - **The floor's return to 790**, by `fanpolicy.enabled=0`, which runs shutdown's `floor_restore`: `F0Mn` read back 790 at once,
   and 2328 again after `enabled=1`. The fan stayed at 2600, the SMC's own choice. The write during a shutdown cannot be read.
-- **Left:** the 30-minute run. A USB device on port 3 fails to enumerate (`Transaction`).
+- **The 30-minute load, from a power-off: not met.** It began 37 s after boot (GPUs 51 °C, `TA0V` 28 °C). The fan followed the
+  floor from 1240 to 2600 rpm in 5.5 minutes, the SMC adding nothing. The temperatures did not level off: after 9 minutes at
+  2600 rpm the GPUs still gained about 0.6 °C a minute. At 14 min 56 s (CPU 82.4 °C, GPUs 73.0 and 73.6 °C) the SMC set its
+  platform limit, and the test's guard ended the load. No freeze.
+- **The limit then held** for at least 18 minutes of idling (`MSLT` 100, `MSTc` 17, `MSLG` 2), with the CPU and GPUs settling near
+  61 °C at 2600 rpm, `TA0V` 40 °C. The fork saw it released at about 58 °C, which a warm machine with undriven GPUs may not reach.
+  The processor's clock was not read; the codes are those the fork saw with PROCHOT and 1.2 GHz.
+- **Left:** the same run again once the GPU driver can put the idle D700s in their low state, to see what their heat costs.
+- **Root port 3 is probably the rear socket that never responded**: it logs three `Transaction` failures at every boot, and again
+  when a Sound Blaster went into that socket. The enclosure is on port 2, at USB 2 speed in either socket; the only cable to
+  hand is suspected.
 - The fork's machine locked up as its GUI installer started (owner; cause never proven). A processor-only load does not
   clear that: the GPU driver's first runs go in steps, with a guard on the temperatures.
 
@@ -479,9 +489,9 @@ Mesa's RADV takes GCN 1 (GFX6) as FreeBSD packages build it is to check before t
 - fsx and then `fsck_ffs` on the stick.
 - The device tree against FreeBSD's `devinfo` from the capture.
 - A 30-minute full CPU load from a power-off, with the fan policy: no freeze, temperatures
-  plateau, the fan follows the curve. (The SMC's PROCHOT latch tripped only under combined CPU and
-  GPU load, about 296 W, which this track cannot produce; the latch and its release are covered by
-  the fake-SMC host tests.)
+  plateau, the fan follows the curve. (The first try, 2026-12-23, was
+  ended by the SMC's platform limit after 15 minutes: see MP4. The fork had seen it only under combined CPU and GPU load. The
+  limit's release is also covered by the fake-SMC host tests.)
 - Correctness only; no performance gate (ADR-0023).
 
 ## 6. Later work (not in the track exit)
