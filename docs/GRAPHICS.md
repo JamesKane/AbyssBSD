@@ -286,7 +286,7 @@ right to finish it:
 | `virtio-gpu`, a fenced command | A `Completer` held with the command; an error answer fails it | Fails with `ETIMEDOUT` after 120 s in which the device answered nothing; what the command holds stays the device's. A thread looks for those who only wait to be told. `stop` resets the device, then drops the rest |
 | `/dev/sw_sync` | A `Completer` on its timeline | Closing the timeline drops them |
 | Radeon, a job | The ring's number in memory, looked at | No progress for 2 s: the ring is reset, its jobs count as finished |
-| Mali (`panthor`), a job | The queue's number in memory, looked at | The firmware's progress timeout fails the group. **Open:** firmware that no longer answers its ping is only logged, and its jobs' fences never finish |
+| Mali (`panthor`), a job | The queue's number in memory, looked at | The firmware's progress timeout fails the group. Firmware that stops, or does not answer, is taken for dead: the GPU is reset, then the jobs of the groups on it finish with an error (§17 step 7) |
 
 The two that look at a number have no right to hand out: the number is the device's to write, and one store
 finishes many jobs. They report no failures through `outcome` yet; a program learns of a lost job from the
@@ -1576,8 +1576,9 @@ hang costs a power cycle):
    Open:
    - **Scheduling.** A group that finds no free slot takes that of one with nothing in flight.
      Time-slicing between groups that all have work, and priorities (07), are owed.
-   - **Not done:** recovery after a hang (07 §7.10): firmware that does not answer its ping is
-     only logged. And the protected-mode paths.
+   - **Not done:** the protected-mode paths. And a time limit for a job (07 §7.10.3): a stream
+     that branches to itself was still running after 10 s, as the firmware's progress timeout
+     does not end it. It holds up its own client only, and ends with it.
 6. The GPU's power, off when it is idle (`bus::powered`, DRIVER-MODEL.md §8.5). **Met
    (2026-12-23).** After 50 ms with no job the driver suspends the groups, halts and stops the
    firmware, and the framework takes the supplies down; the next request that needs the GPU brings
@@ -1613,6 +1614,28 @@ hang costs a power cycle):
      comes back with bit 0 set, which only the driver sets: that register, at least, keeps its
      value. Whether the GPU's own power is cut needs a meter at the board's supply, or a GPU
      register looked at after a cycle without the `gpu_reset` pulse, which clears it either way.
+7. Recovery when the firmware dies (X20). **Met (2026-12-23).**
+   - **What tells of it:** the microcontroller's status changing with nobody having stopped it (an
+     interrupt), a group request or an address-space command not answered, a stream's
+     unrecoverable error, and the ping every 12 s.
+   - **What is done**, on the driver's thread: the GPU is reset first, as until then it may still
+     write what a job was to write. Then the groups that were on the firmware are lost: their jobs
+     finish with an error, and their state reads timed out and innocent. The firmware is loaded
+     again. Groups suspended in memory go on. A submission meanwhile waits.
+   - **A GPU that does not reset** keeps its power, every job fails, and nothing it was ever given
+     is freed. That path has not been run: the GPU has always reset here.
+   - A group whose start was not answered keeps its slot until the reset. Before, it was forgotten,
+     and destroying it freed memory the firmware might have been using.
+   - **What was run** on the board, with `dev.panthor.0.test_hang`, which stops the
+     microcontroller behind the driver's back (`pt_job N hang KIND`): 31 times seen by the
+     interrupt, the job released after 10.9 ms; 3 times left to the ping, 11.6 s; each time a
+     suspended group went on with its registers and a new one worked. Four more under 12
+     `gl_frames`, which all finished. A detach with the firmware stopped and a job in flight.
+     After it all glmark2's jellyfish ran at 5,209 and 5,199 frames a second.
+   - **Why it dies by itself** was found by VectraOS on this board: now and then when the firmware's
+     timer powers the shader cores off, 10 ms after the last work (6 times in 112 passes of its
+     tests, never in 219 with half an hour). We had the 10 ms too; it is half an hour now, and the
+     GPU as a whole goes off after 50 ms (step 6). We have not seen such a death ourselves.
 
 ## 18. Southern Islands on the Mac Pro 2013 (two FirePro D700)
 

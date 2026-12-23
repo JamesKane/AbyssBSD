@@ -12,9 +12,17 @@
  *                                  adds, each later one only adds, by the registers the group
  *                                  kept while it was idle for MS milliseconds. Over 50 the
  *                                  driver has cut the GPU's power in between.
+ *        pt_job rounds hang KIND   the firmware stopped (dev.panthor.0.test_hang = KIND, as root)
+ *                                  under a job that never ends: the job must fail and its
+ *                                  group say why, a group that was suspended in memory must go
+ *                                  on with its registers, and a new one must work.
+ *        pt_job 1 endless MS       a job that never ends, waited for MS milliseconds; then the
+ *                                  program ends with it still running, which must stop it. (A
+ *                                  branch counts as progress: the firmware's timeout does not.)
  */
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/sysctl.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -172,6 +180,111 @@ idle_rounds(uint32_t group, volatile uint64_t *stream, volatile uint64_t *target
 	return (failures);
 }
 
+static int
+group_new(uint32_t vm, const struct drm_panthor_gpu_info *gi, uint32_t *handle)
+{
+	struct drm_panthor_queue_create qc = { .priority = 1, .ringbuf_size = 4096 };
+	struct drm_panthor_group_create gc;
+
+	memset(&gc, 0, sizeof(gc));
+	gc.queues = (struct drm_panthor_obj_array)DRM_PANTHOR_OBJ_ARRAY(1, &qc);
+	gc.max_compute_cores = gc.max_fragment_cores = __builtin_popcountll(gi->shader_present);
+	gc.max_tiler_cores = 1;
+	gc.priority = PANTHOR_GROUP_PRIORITY_MEDIUM;
+	gc.compute_core_mask = gc.fragment_core_mask = gi->shader_present;
+	gc.tiler_core_mask = gi->tiler_present;
+	gc.vm_id = vm;
+	if (x(DRM_IOCTL_PANTHOR_GROUP_CREATE, &gc, "GROUP_CREATE"))
+		return (-1);
+	*handle = gc.group_handle;
+	return (0);
+}
+
+/* One job of `size` bytes at `va`, waited for `ns`: 0, or the wait's error, or 1 if refused. */
+static int
+run(uint32_t group, uint64_t va, uint32_t size, int64_t ns, uint32_t *syncobj)
+{
+	struct drm_syncobj_create sc = { 0 };
+
+	if (x(DRM_IOCTL_SYNCOBJ_CREATE, &sc, "SYNCOBJ_CREATE") ||
+	    submit(group, va, size, sc.handle))
+		return (1);
+	if (syncobj != NULL)
+		*syncobj = sc.handle;
+	return (wait1(sc.handle, ns));
+}
+
+static uint32_t
+state_of(uint32_t group)
+{
+	struct drm_panthor_group_get_state st = { .group_handle = group };
+
+	return (x(DRM_IOCTL_PANTHOR_GROUP_GET_STATE, &st, "GROUP_GET_STATE") ? ~0u : st.state);
+}
+
+static int
+hang_round(uint32_t vm, const struct drm_panthor_gpu_info *gi, volatile uint64_t *stream,
+    volatile uint64_t *target, int kind)
+{
+	uint32_t kept, hung, after, so;
+	uint64_t t;
+	int w, bad = 0;
+
+	target[0] = 0;
+	stream[0] = mov48(0, TARGET_VA);
+	stream[1] = mov48(2, 5);
+	stream[2] = 0x33ULL << 56 | 0ULL << 40 | 2ULL << 32 | 1;
+	stream[8] = stream[2];
+	/* BRANCH, always, to itself: the stream is still running when the firmware is gone. */
+	stream[16] = 0x16ULL << 56 | 6ULL << 28 | 0xffff;
+	__sync_synchronize();
+
+	/* One group with registers of its own, suspended as the GPU loses its power. */
+	if (group_new(vm, gi, &kept) || run(kept, STREAM_VA, 24, 2000000000LL, NULL) != 0)
+		return (1);
+	usleep(200000);
+	/* One with a job that does not end. */
+	if (group_new(vm, gi, &hung))
+		return (1);
+	w = run(hung, STREAM_VA + 128, 8, 300000000LL, &so);
+	if (w == 0 || w == 1) {
+		printf("pt_job: the endless job %s\n", w == 0 ? "ended" : "was refused");
+		return (1);
+	}
+	t = now_us();
+	if (sysctlbyname("dev.panthor.0.test_hang", NULL, NULL, &kind, sizeof(kind)) != 0) {
+		printf("pt_job: test_hang: %s\n", strerror(errno));
+		return (1);
+	}
+	w = wait1(so, 30000000000LL);
+	t = now_us() - t;
+	printf("pt_job: hang %d: the job %s after %llu us, group state %#x\n", kind,
+	    w == 0 ? "was released" : strerror(-w), (unsigned long long)t, state_of(hung));
+	/* TIMEDOUT and INNOCENT: the firmware's fault, not the group's. */
+	bad += w != 0 || state_of(hung) != 5;
+	/* It takes no more work. */
+	struct drm_syncobj_create sc = { 0 };
+	x(DRM_IOCTL_SYNCOBJ_CREATE, &sc, "SYNCOBJ_CREATE");
+	bad += submit(hung, STREAM_VA, 24, sc.handle) == 0;
+	/* The suspended one adds by the registers it had. */
+	w = run(kept, STREAM_VA + 64, 8, 2000000000LL, NULL);
+	printf("pt_job: the suspended group: %s, target reads %llu, state %#x\n",
+	    w == 0 ? "done" : "failed", (unsigned long long)target[0], state_of(kept));
+	bad += w != 0 || target[0] != 10 || state_of(kept) != 0;
+	if (group_new(vm, gi, &after))
+		return (bad + 1);
+	w = run(after, STREAM_VA, 24, 2000000000LL, NULL);
+	printf("pt_job: a new group: %s, target reads %llu\n", w == 0 ? "done" : "failed",
+	    (unsigned long long)target[0]);
+	bad += w != 0 || target[0] != 15;
+	uint32_t all[3] = { kept, hung, after };
+	for (int k = 0; k < 3; k++) {
+		struct drm_panthor_group_destroy gd = { .group_handle = all[k] };
+		bad += x(DRM_IOCTL_PANTHOR_GROUP_DESTROY, &gd, "GROUP_DESTROY") != 0;
+	}
+	return (bad);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -202,6 +315,23 @@ main(int argc, char **argv)
 
 	int failures = 0;
 	for (int r = 0; r < rounds; r++) {
+		if (argc > 3 && strcmp(argv[2], "endless") == 0) {
+			uint32_t g;
+			stream[16] = 0x16ULL << 56 | 6ULL << 28 | 0xffff;
+			__sync_synchronize();
+			if (group_new(vc.id, &gi, &g))
+				return (1);
+			uint64_t t = now_us();
+			int w = run(g, STREAM_VA + 128, 8, atoi(argv[3]) * 1000000LL, NULL);
+			printf("pt_job: the endless job: %s after %llu us, group state %#x\n",
+			    w == 0 ? "released" : strerror(-w),
+			    (unsigned long long)(now_us() - t), state_of(g));
+			break;
+		}
+		if (argc > 3 && strcmp(argv[2], "hang") == 0) {
+			failures += hang_round(vc.id, &gi, stream, target, atoi(argv[3]));
+			continue;
+		}
 		struct drm_syncobj_create sc = { 0 };
 		if (x(DRM_IOCTL_SYNCOBJ_CREATE, &sc, "SYNCOBJ_CREATE"))
 			return (1);

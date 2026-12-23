@@ -71,6 +71,8 @@ pub(crate) const BO_WB_MMAP: u32 = 1 << 1;
 // Group state (10 §10.6.4).
 pub(crate) const STATE_TIMEDOUT: u32 = 1 << 0;
 pub(crate) const STATE_FATAL_FAULT: u32 = 1 << 1;
+/// Beside `STATE_TIMEDOUT`: ended by a reset that was not known to be its doing.
+pub(crate) const STATE_INNOCENT: u32 = 1 << 2;
 
 pub(crate) fn u32_at(b: &[u8], off: usize) -> u32 {
     b.get(off..off + 4)

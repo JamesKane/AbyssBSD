@@ -80,6 +80,13 @@ impl Core {
             clock: 0,
         }
     }
+
+    /// Nothing the GPU was given is ever freed: it could not be stopped.
+    pub(crate) fn keep_forever(&mut self) {
+        self.csg.fill(None);
+        self.as_slots.fill(None);
+        core::mem::forget(core::mem::take(&mut self.files));
+    }
 }
 
 /// One open file's objects.
@@ -176,6 +183,8 @@ pub(crate) struct Group {
     syncs: Arc<Kbo>,
     pub(crate) fatal_queues: u32,
     pub(crate) timedout: bool,
+    /// It was sound when a reset took it (07 §7.12.1).
+    innocent: bool,
 }
 
 /// A job's completion: its queue's sync object reaching its number (07 §7.4.6).
@@ -416,7 +425,10 @@ impl Hw<'_> {
                     pt.unmap(tag, bits, start, size);
                     pt.map_pages(tag, bits, start, &pas, m)
                 })
-                .map_err(|_| Errno::EIO)?;
+                .map_err(|why| {
+                    self.dev.hang(why);
+                    Errno::EIO
+                })?;
                 // A mapping wholly replaced lets its buffer go; one only partly replaced keeps its
                 // reference, since some of its pages are still mapped.
                 vm.mappings
@@ -588,6 +600,7 @@ impl Hw<'_> {
                 syncs: Arc::new(syncs),
                 fatal_queues: 0,
                 timedout: false,
+                innocent: false,
             },
         );
         Ok(handle)
@@ -601,6 +614,7 @@ impl Hw<'_> {
         core: &mut Core,
         file: u64,
         handle: u32,
+        s: &Sleepable,
     ) -> Result<(), Errno> {
         let mut g = core
             .files
@@ -611,6 +625,10 @@ impl Hw<'_> {
         if let Some(slot) = g.slot.take() {
             off_firmware = self.terminate(core, slot, g.queues.len());
             core.csg[slot as usize] = None;
+            if !off_firmware {
+                // Its memory can go once the GPU has been reset, and not before.
+                off_firmware = self.recover(core, s);
+            }
         }
         for (k, q) in g.queues.iter().enumerate() {
             g.syncs.mem.write_at::<u64>(16 * k, q.seq);
@@ -716,7 +734,8 @@ impl Hw<'_> {
 
     /// Rings CSG slot `slot` (its GLB doorbell bit and doorbell 0) and waits up to 100 ms for its
     /// state and the toggles in `mask` to be acknowledged, ringing again (a real edge only) when a
-    /// request seems missed (06 §6.3.8).
+    /// request seems missed (06 §6.3.8). Firmware that does not answer is taken for dead
+    /// (07 §7.11).
     fn ring_and_wait(
         &self,
         sh: &SharedMem<'_>,
@@ -740,7 +759,11 @@ impl Hw<'_> {
             }
             bus::manager().delay_us(10);
         }
-        csf::csg_acked(sh, b, mask)
+        let ok = csf::csg_acked(sh, b, mask);
+        if !ok {
+            self.hang("it did not answer a request");
+        }
+        ok
     }
 
     /// Takes a CSG slot back from the resident group, other than `keep`, that has been unused the
@@ -875,12 +898,43 @@ impl Hw<'_> {
         {
             self.log(format_args!("flush of the suspended groups: {e:?}"));
         }
-        for (slot, held) in core.as_slots.iter_mut().enumerate().skip(1) {
+        for (slot, held) in core.as_slots.iter().enumerate().skip(1) {
+            if held.is_some() {
+                // Off the GPU with its power, if not now.
+                let _ = mmu::disable(self.gpu, &mut Spin, slot);
+            }
+        }
+        self.unbind_all(core);
+    }
+
+    /// The bookkeeping of a GPU that has been reset, whose firmware had not let go of the groups
+    /// on it: those are lost, as are the suspended ones if `kept` says their state may not have
+    /// reached memory. Their jobs are finished with an error, and they say that they timed out.
+    /// How many.
+    pub(crate) fn unseat(&self, core: &mut Core, kept: bool) -> usize {
+        core.csg.fill(None);
+        let mut lost = 0;
+        for g in core.files.values_mut().flat_map(|f| f.groups.values_mut()) {
+            if g.slot.take().is_none() && (kept || !g.suspended) {
+                continue;
+            }
+            g.suspended = false;
+            g.state = GState::Created;
+            g.innocent = !g.timedout && g.fatal_queues == 0;
+            g.timedout = true;
+            finish_queues(g, u32::MAX);
+            lost += 1;
+        }
+        self.unbind_all(core);
+        lost
+    }
+
+    /// No address space but the microcontroller's is on a slot any more.
+    fn unbind_all(&self, core: &mut Core) {
+        for held in core.as_slots.iter_mut().skip(1) {
             let Some((file, vm)) = held.take() else {
                 continue;
             };
-            // Off the GPU with its power, if not now.
-            let _ = mmu::disable(self.gpu, &mut Spin, slot);
             if let Some(v) = core.files.get_mut(&file).and_then(|f| f.vms.get_mut(&vm)) {
                 v.as_slot = None;
                 v.faulted = false;
@@ -955,7 +1009,10 @@ impl Hw<'_> {
                         mmu::memattr(false),
                         mmu::transcfg(bits, false),
                     )
-                    .map_err(|_| Errno::EIO)?;
+                    .map_err(|_| {
+                        self.hang("an address space command did not end");
+                        Errno::EIO
+                    })?;
                     self.mmu_mask
                         .fetch_or(1 << s, core::sync::atomic::Ordering::AcqRel);
                     if let Some(vm) = core
@@ -981,7 +1038,10 @@ impl Hw<'_> {
                         mmu::memattr(false),
                         mmu::transcfg(bits, false),
                     )
-                    .map_err(|_| Errno::EIO)?;
+                    .map_err(|_| {
+                        self.hang("an address space command did not end");
+                        Errno::EIO
+                    })?;
                     self.mmu_mask
                         .fetch_or(1 << s, core::sync::atomic::Ordering::AcqRel);
                     core.as_slots[s] = Some((file, vm_id));
@@ -1050,10 +1110,9 @@ impl Hw<'_> {
             csf::CSG_START
         };
         csf::start_group(&sh, &fw.iface, &b, &cfg, streams, state);
-        if !self.ring_and_wait(&sh, fw, csg_slot, &b, csf::CSG_ENDPOINT_CONFIG) {
-            self.log(format_args!("group did not start on CSG slot {csg_slot}"));
-            return Err(Errno::EIO);
-        }
+        let started = self.ring_and_wait(&sh, fw, csg_slot, &b, csf::CSG_ENDPOINT_CONFIG);
+        // The slot is the group's even if it did not start: the firmware may have it, and its
+        // memory stays until the reset.
         core.csg[csg_slot as usize] = Some((file, handle));
         if let Some(g) = core
             .files
@@ -1064,6 +1123,10 @@ impl Hw<'_> {
             g.csg_priority = csg_priority;
             g.suspended = false;
             g.state = GState::Active;
+        }
+        if !started {
+            self.log(format_args!("group did not start on CSG slot {csg_slot}"));
+            return Err(Errno::EIO);
         }
         Ok(csg_slot)
     }
@@ -1082,8 +1145,12 @@ impl Hw<'_> {
         flush_id: u32,
     ) -> Result<Arc<dyn drm::Fence>, Errno> {
         // Nothing is queued for a GPU the driver has let go of.
-        if self.gone() {
+        if self.gone() || self.failed() {
             return Err(Errno::ENODEV);
+        }
+        // The caller tries again: once the GPU is reset, this group may be one that goes on.
+        if self.hung() {
+            return Err(Errno::EAGAIN);
         }
         {
             let g = core
@@ -1161,6 +1228,9 @@ impl Dev {
         let mut state = 0;
         if g.timedout {
             state |= crate::uapi::STATE_TIMEDOUT;
+        }
+        if g.innocent {
+            state |= crate::uapi::STATE_INNOCENT;
         }
         if g.fatal_queues != 0 {
             state |= crate::uapi::STATE_FATAL_FAULT;
@@ -1285,14 +1355,14 @@ impl Dev {
 
 impl Hw<'_> {
     /// A file closed: its groups, then its VMs.
-    pub(crate) fn file_closed(&self, core: &mut Core, file: u64) {
+    pub(crate) fn file_closed(&self, core: &mut Core, file: u64, s: &Sleepable) {
         let groups: Vec<u32> = core
             .files
             .get(&file)
             .map(|f| f.groups.keys().copied().collect())
             .unwrap_or_default();
         for g in groups {
-            let _ = self.group_destroy(core, file, g);
+            let _ = self.group_destroy(core, file, g, s);
         }
         let vms: Vec<u32> = core
             .files
@@ -1380,6 +1450,9 @@ impl Hw<'_> {
                     csf::CS_FATAL_EVENT | csf::CS_FAULT_EVENT | csf::CS_TILER_OOM,
                 );
                 if e & csf::CS_FATAL_EVENT != 0 {
+                    if sh.read32(c.output + csf::CS_FATAL) & 0xFF == csf::CS_UNRECOVERABLE {
+                        self.hang("a stream's error it cannot recover from");
+                    }
                     self.log(format_args!(
                         "CSG {slot} stream {j}: fatal {:#x} info {:#x}",
                         sh.read32(c.output + csf::CS_FATAL),
@@ -1575,6 +1648,11 @@ impl Hw<'_> {
 fn fail_queues(g: &mut Group, mask: u32) {
     let mask = mask & ((1u32 << g.queues.len()) - 1);
     g.fatal_queues |= mask;
+    finish_queues(g, mask);
+}
+
+/// Every job of the queues in `mask` finished, with an error status.
+fn finish_queues(g: &Group, mask: u32) {
     for (k, q) in g.queues.iter().enumerate() {
         if mask & 1 << k != 0 {
             g.syncs.mem.write_at::<u32>(16 * k + 8, u32::MAX);

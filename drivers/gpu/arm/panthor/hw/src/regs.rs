@@ -79,6 +79,8 @@ pub const MCU_CONTROL: usize = 0x700;
 pub const MCU_STATUS: usize = 0x704;
 /// `MCU_STATUS`: halted at the host's request (05 §5.7.1).
 pub const MCU_HALTED: u32 = 2;
+/// `MCU_STATUS`: running, what it reads for as long as nobody stops it.
+pub const MCU_ENABLED: u32 = 1;
 
 // Interrupt blocks (02 §2.1.1, 2.6, 2.7.1).
 pub const JOB_INT: usize = 0x1000;

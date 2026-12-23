@@ -134,6 +134,11 @@ fn timers_count_in_1024_core_cycles() {
     assert_eq!(csf::timer(10_000, 900_000_000), 8790 | 1 << 31);
     assert_eq!(csf::timer(800, 900_000_000), 704 | 1 << 31);
     assert_eq!(csf::timer(10_000, 0), u32::MAX);
+    // Half an hour still fits the field.
+    assert_eq!(
+        csf::timer(1_800_000_000, 1_000_000_000),
+        1_757_812_500 | 1 << 31
+    );
 }
 
 #[test]

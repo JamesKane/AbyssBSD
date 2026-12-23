@@ -134,7 +134,7 @@ impl DrmDriver for Render {
                 let on = d.wake(cx.sleepable())?;
                 let mut core = d.live(cx.sleepable())?;
                 d.hw(&on)
-                    .group_destroy(&mut core, file, u::u32_at(arg, 0))?;
+                    .group_destroy(&mut core, file, u::u32_at(arg, 0), cx.sleepable())?;
                 Ok(0)
             }
             u::GROUP_SUBMIT => self.group_submit(cx, arg),
