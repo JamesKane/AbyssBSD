@@ -5,6 +5,7 @@
 //! Behavior reference: sys/net/vnet.c (`vnet_alloc`, `vnet_destroy`),
 //! sys/net/if_loop.c (`vnet_loif_init`).
 
+use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -84,6 +85,15 @@ impl Vnet {
     #[must_use]
     pub fn all() -> Vec<Arc<Self>> {
         ALL.lock().iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// Calls `f` with each interface's name and its groups' (`ifg_groups`,
+    /// without `all`, which every interface is in), under the interfaces'
+    /// lock: `f` copies what it wants.
+    pub fn each_interface(&self, f: &mut dyn FnMut(&str, &[String])) {
+        for i in &self.net.lock().ifaces {
+            f(&i.name, &i.groups);
+        }
     }
 
     /// A reference that does not keep it, for a module to hold.

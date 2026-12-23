@@ -133,6 +133,7 @@ pub(crate) fn keep() {
     export::keep!(
         net::genl::register,
         net::genl::Registration::withdraw,
+        net::genl::Request::byte,
         net::genl::Request::name,
         net::genl::Request::number,
         net::genl::Request::reply,
@@ -148,6 +149,7 @@ pub(crate) fn keep() {
         net::realtime,
         net::uptime,
         net::view::reclaim,
+        net::Vnet::each_interface,
         net::Vnet::is_alive,
         net::Vnet::weak,
         core::ptr::drop_in_place::<Vec<u8>>,

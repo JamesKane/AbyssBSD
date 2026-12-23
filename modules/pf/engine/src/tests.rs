@@ -259,3 +259,278 @@ fn defaults_are_freebsds() {
     assert_eq!(s.timeouts[crate::Timeout::SctpClosed as usize], 90);
     assert_eq!(s.limits[crate::Limit::TableEntries as usize], 200_000);
 }
+
+/// A process's memory from 0x1000, and `/dev/pf` open for writing.
+struct Process {
+    vnet: Arc<Vnet>,
+    stacks: Stacks,
+    memory: Mutex<Vec<u8>>,
+}
+
+impl User for Process {
+    fn copy_in(&self, from: u64, to: &mut [u8]) -> Result<(), Errno> {
+        let at = usize::try_from(from.checked_sub(0x1000).ok_or(Errno::EFAULT)?).unwrap();
+        let m = self.memory.lock().unwrap();
+        to.copy_from_slice(m.get(at..at + to.len()).ok_or(Errno::EFAULT)?);
+        Ok(())
+    }
+    fn copy_out(&self, from: &[u8], to: u64) -> Result<(), Errno> {
+        let at = usize::try_from(to.checked_sub(0x1000).ok_or(Errno::EFAULT)?).unwrap();
+        let mut m = self.memory.lock().unwrap();
+        let to = m.get_mut(at..at + from.len()).ok_or(Errno::EFAULT)?;
+        to.copy_from_slice(from);
+        Ok(())
+    }
+}
+
+impl Process {
+    fn new() -> Self {
+        Self {
+            vnet: Vnet::new(0),
+            stacks: Stacks::new(|| 1),
+            memory: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn ioctl(&self, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
+        self.stacks
+            .ioctl(&self.vnet, req, arg, (1 | WRITE, false), self)
+    }
+
+    /// Request `n` (81 begin, 82 commit, 83 roll back) with parts, anchors
+    /// and tickets: the tickets after it.
+    fn transaction(&self, n: u32, all: &[(i32, &str, u32)]) -> Result<Vec<u32>, Errno> {
+        let mut m = Vec::new();
+        for (part, anchor, ticket) in all {
+            m.extend_from_slice(&part.to_ne_bytes());
+            m.extend_from_slice(anchor.as_bytes());
+            m.resize(m.len().next_multiple_of(1032) - 4, 0);
+            m.extend_from_slice(&ticket.to_ne_bytes());
+        }
+        *self.memory.lock().unwrap() = m;
+        let mut arg = Vec::new();
+        arg.extend_from_slice(&i32::try_from(all.len()).unwrap().to_ne_bytes());
+        arg.extend_from_slice(&1032i32.to_ne_bytes());
+        arg.extend_from_slice(&0x1000u64.to_ne_bytes());
+        self.ioctl(0xc010_4400 | n, &mut arg)?;
+        let m = self.memory.lock().unwrap();
+        Ok(m.chunks(1032).map(|e| word(&e[1028..])).collect())
+    }
+
+    fn anchors(&self, path: &str) -> Result<Vec<Vec<u8>>, Errno> {
+        let pf = self.stacks.of(&self.vnet);
+        let mut r = pf.rulesets.lock();
+        (0..r.count(path.as_bytes())?)
+            .map(|i| r.name(path.as_bytes(), i))
+            .collect()
+    }
+}
+
+#[test]
+fn a_transaction_is_whole_or_nothing() {
+    let p = Process::new();
+    let t = p
+        .transaction(81, &[(1, "", 0), (6, "", 0), (7, "", 0)])
+        .unwrap();
+    assert_eq!(t, [1, 1, 1]);
+    // One stale ticket: none of it.
+    let commit = |f, t, e| p.transaction(82, &[(1, "", f), (6, "", t), (7, "", e)]);
+    assert_eq!(commit(1, 9, 1), Err(Errno::EBUSY));
+    assert_eq!(commit(1, 1, 9), Err(Errno::EINVAL));
+    let info = || {
+        let pf = p.stacks.of(&p.vnet);
+        let mut r = pf.rulesets.lock();
+        r.info(b"", 0).unwrap()
+    };
+    assert_eq!(info(), (0, 0));
+    commit(1, 1, 1).unwrap();
+    assert_eq!(info(), (0, 1));
+    // Not twice; and a later beginning replaces the one before.
+    assert_eq!(commit(1, 1, 1), Err(Errno::EBUSY));
+    assert_eq!(p.transaction(81, &[(1, "", 0)]).unwrap(), [2]);
+    assert_eq!(p.transaction(81, &[(1, "", 0)]).unwrap(), [3]);
+    assert_eq!(p.transaction(82, &[(1, "", 2)]), Err(Errno::EBUSY));
+    // Rolling back the wrong one does nothing, the right one closes it.
+    p.transaction(83, &[(1, "", 2)]).unwrap();
+    p.transaction(83, &[(1, "", 3)]).unwrap();
+    assert_eq!(p.transaction(82, &[(1, "", 3)]), Err(Errno::EBUSY));
+    // No such parts; no such size of element; too many; none at all.
+    for part in [5, 8, -1] {
+        assert_eq!(p.transaction(81, &[(part, "", 0)]), Err(Errno::EINVAL));
+    }
+    let mut arg = [0u8; 16];
+    assert_eq!(p.ioctl(0xc010_4451, &mut arg), Err(Errno::ENODEV));
+    arg[4..8].copy_from_slice(&1032i32.to_ne_bytes());
+    p.ioctl(0xc010_4451, &mut arg).unwrap();
+    for n in [-1i32, 65536] {
+        arg[..4].copy_from_slice(&n.to_ne_bytes());
+        assert_eq!(p.ioctl(0xc010_4451, &mut arg), Err(Errno::EINVAL));
+    }
+}
+
+#[test]
+fn anchors_come_with_their_parents_and_go_when_empty() {
+    let p = Process::new();
+    let begin = |a| p.transaction(81, &[(1, a, 0)]);
+    let t = begin("b/c/d").unwrap();
+    begin("/a").unwrap();
+    begin("b/x").unwrap();
+    assert_eq!(p.anchors("").unwrap(), [b"a", b"b"]);
+    assert_eq!(p.anchors("b").unwrap(), [b"c", b"x"]);
+    assert_eq!(p.anchors("/b/c").unwrap(), [b"d"]);
+    assert_eq!(p.anchors("c"), Err(Errno::ENOENT));
+    // Committed with nothing in it: it goes, and `b/c`, but `b` has `x`.
+    p.transaction(82, &[(1, "b/c/d", t[0])]).unwrap();
+    assert_eq!(p.anchors("b").unwrap(), [b"x"]);
+    // Names that cannot be leave nothing behind.
+    let long = std::string::String::from("n/") + &"y".repeat(64);
+    for a in ["q//r", long.as_str()] {
+        assert_eq!(begin(a), Err(Errno::EINVAL), "{a}");
+    }
+    assert_eq!(p.anchors("").unwrap(), [b"a", b"b"]);
+    // `ab` is not in `a`.
+    begin("ab/z").unwrap();
+    assert_eq!(p.anchors("a").unwrap(), [b""; 0]);
+    // No more than the limit, `b/x` being two.
+    let mut limit = [4u32.to_ne_bytes(), 5u32.to_ne_bytes()].concat();
+    p.ioctl(0xc008_4428, &mut limit).unwrap();
+    assert_eq!(begin("one/two"), Err(Errno::EINVAL));
+    assert_eq!(p.anchors("").unwrap().len(), 3);
+    // Ethernet's are others.
+    assert_eq!(p.transaction(83, &[(7, "ab", 0)]), Err(Errno::EINVAL));
+}
+
+#[test]
+fn fingerprints_are_kept_and_told() {
+    let p = Process::new();
+    let print = |window: u16, class: &str| {
+        let mut b = [0u8; 136];
+        b[..8].fill(0xaa);
+        b[8..12].copy_from_slice(&7u32.to_ne_bytes());
+        b[16..16 + class.len()].copy_from_slice(class.as_bytes());
+        b[112] = 3;
+        b[120..122].copy_from_slice(&window.to_ne_bytes());
+        b[130] = 64;
+        b
+    };
+    let add = |mut b: [u8; 136]| p.ioctl(0xc088_444f, &mut b);
+    add(print(1, "One")).unwrap();
+    add(print(2, "Two")).unwrap();
+    add(print(1, "Uno")).unwrap();
+    assert_eq!(add(print(1, "One")), Err(Errno::EEXIST));
+    let get = |n: i32| {
+        let mut b = [0xffu8; 136];
+        b[132..].copy_from_slice(&n.to_ne_bytes());
+        p.ioctl(0xc088_4450, &mut b).map(|()| b)
+    };
+    // Those of one look together, the last first.
+    for (n, (window, class)) in [(1, b"Uno"), (1, b"One"), (2, b"Two")].iter().enumerate() {
+        let b = get(i32::try_from(n).unwrap()).unwrap();
+        assert_eq!(&b[16..19], *class);
+        assert_eq!((b[120], b[130]), (*window, 64));
+        assert_eq!(b[..8], [0; 8], "no pointer comes back");
+    }
+    for n in [3, -1] {
+        assert_eq!(get(n).unwrap_err(), Errno::EBUSY);
+    }
+    p.ioctl(0x2000_444e, &mut []).unwrap();
+    assert_eq!(get(0).unwrap_err(), Errno::EBUSY);
+}
+
+#[test]
+fn interfaces_are_listed_and_marked() {
+    let p = Process::new();
+    let list = |filter: &str, room: usize| {
+        *p.memory.lock().unwrap() = alloc::vec![0; 216 * room];
+        let mut arg = [0u8; 40];
+        arg[..filter.len()].copy_from_slice(filter.as_bytes());
+        arg[16..24].copy_from_slice(&0x1000u64.to_ne_bytes());
+        arg[24..28].copy_from_slice(&216u32.to_ne_bytes());
+        arg[28..32].copy_from_slice(&u32::try_from(room).unwrap().to_ne_bytes());
+        p.ioctl(0xc028_4457, &mut arg).unwrap();
+        let m = p.memory.lock().unwrap();
+        let names: Vec<_> = m
+            .chunks(216)
+            .map(|k| {
+                let name = std::str::from_utf8(&k[..16]).unwrap();
+                let name = std::string::String::from(name.trim_end_matches('\0'));
+                (name, word(&k[172..176]), k[184] != 0)
+            })
+            .collect();
+        (names, word(&arg[28..32]))
+    };
+    let k = |n: &str, f, g| (std::string::String::from(n), f, g);
+    let (names, n) = list("", 3);
+    assert_eq!(
+        names,
+        [k("all", 0, true), k("lo", 0, true), k("lo0", 0, false)]
+    );
+    assert_eq!(n, 3);
+    // Too little room: one more than there is.
+    assert_eq!(list("", 1), (alloc::vec![k("all", 0, true)], 2));
+    let mark = |req: u32, name: &str| {
+        let mut arg = [0u8; 40];
+        arg[..name.len()].copy_from_slice(name.as_bytes());
+        arg[36..].copy_from_slice(&0x100u32.to_ne_bytes());
+        p.ioctl(req, &mut arg).unwrap();
+    };
+    // A group marks its interfaces; a name nothing has yet is kept.
+    mark(0xc028_4459, "lo");
+    mark(0xc028_4459, "em0");
+    let (names, _) = list("", 4);
+    let all = [
+        k("all", 0, true),
+        k("em0", 0x100, false),
+        k("lo", 0x100, true),
+        k("lo0", 0x100, false),
+    ];
+    assert_eq!(names, all);
+    assert_eq!(list("lo", 2).1, 2);
+    // Cleared for all: `em0` is nothing now.
+    mark(0xc028_445a, "");
+    assert_eq!(list("", 3).1, 3);
+    // A wrong size of record.
+    assert_eq!(p.ioctl(0xc028_4457, &mut [0; 40]), Err(Errno::ENODEV));
+}
+
+#[test]
+fn ethernet_anchors_are_told() {
+    let p = Process::new();
+    let t = p.transaction(81, &[(7, "e/f", 0), (7, "g", 0)]).unwrap();
+    assert_eq!(t, [1, 1]);
+    let ask = |n: u32, l: &NvList| {
+        let mut m = l.pack();
+        let len = m.len() as u64;
+        m.resize(1024, 0);
+        *p.memory.lock().unwrap() = m;
+        let mut arg = [0x1000, len, 1024].map(u64::to_ne_bytes).concat();
+        p.ioctl(0xc018_4400 | n, &mut arg)?;
+        let len = u64::from_ne_bytes(arg[8..16].try_into().unwrap());
+        let m = p.memory.lock().unwrap();
+        Ok(NvList::unpack(&m[..usize::try_from(len).unwrap()]).unwrap())
+    };
+    let list = |key: &str, path: &str, nr: Option<u64>| {
+        let mut l = NvList::new();
+        l.add(key, Value::String(path.into()));
+        if let Some(n) = nr {
+            l.add("nr", Value::Number(n));
+        }
+        l
+    };
+    assert_eq!(
+        ask(100, &list("path", "", None)).unwrap().get_number("nr"),
+        Some(2)
+    );
+    let l = ask(101, &list("path", "/e", Some(0))).unwrap();
+    assert_eq!(
+        (l.get_string("name"), l.get_string("path")),
+        (Some("f"), Some("e"))
+    );
+    assert_eq!(ask(101, &list("path", "", Some(2))), Err(Errno::EBUSY));
+    assert_eq!(ask(100, &list("path", "h", None)), Err(Errno::ENOENT));
+    assert_eq!(
+        ask(99, &list("anchor", "", None)).unwrap().get_number("nr"),
+        Some(0)
+    );
+    assert_eq!(ask(99, &list("path", "", None)), Err(Errno::EBADMSG));
+}

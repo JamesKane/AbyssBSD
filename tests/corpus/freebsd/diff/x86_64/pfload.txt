@@ -1,0 +1,253 @@
+$ jexec pf1 pfctl -f /var/tmp/diff.pfload/empty.conf
+(exit 0)
+$ jexec pf1 pfctl -vf /var/tmp/diff.pfload/empty.conf
+No ALTQ support in kernel
+ALTQ related functions disabled
+(exit 0)
+$ jexec pf1 pfctl -s rules
+(exit 0)
+$ jexec pf1 pfctl -s nat
+(exit 0)
+$ jexec pf1 pfctl -s ether
+(exit 0)
+$ jexec pf1 pfctl -vvs Anchors
+No ALTQ support in kernel
+ALTQ related functions disabled
+Ethernet:
+(exit 0)
+$ jexec pf1 pfctl -s states
+(exit 0)
+$ jexec pf1 pfctl -s Anchors
+(exit 0)
+$ jexec pf1 pfctl -s Interfaces
+all
+epair
+ext0
+lo
+lo0
+(exit 0)
+(osfp 0, 371 lines)
+Class Version Subtype(subversion)
+----- ------- -------------------
+AIX
+AIX 4.3
+AIX 4.3 2
+AIX 4.3 2-3
+AIX 4.3 3
+AIX 5.1
+AIX 5.1-5.2
+AIX 5.2
+AIX 5.3
+AIX 5.3 ML1
+Alteon
+Alteon ACEswitch
+AMIGAOS
+AMIGAOS 3.9
+AOL
+AOL web cache
+AXIS
+AXIS 5600
+$ jexec pf1 pfctl -nvf /var/tmp/diff.pfload/options.conf
+set limit states 5000
+set limit frags 100
+set timeout tcp.established 600
+set timeout interval 3
+set timeout interval 0
+set loginterface ext0
+set debug misc
+set hostid <addr>
+set reassemble yes no-df
+set syncookies adaptive (start <p>%, end <p>%)
+set skip on { lo wlan9 }
+(exit 0)
+$ jexec pf1 pfctl -f /var/tmp/diff.pfload/options.conf
+(exit 0)
+$ jexec pf1 pfctl -s memory
+states hard limit 5000
+src-nodes hard limit 10000
+frags hard limit 100
+table-entries hard limit 200000
+anchors hard limit 0
+eth-anchors hard limit 0
+(exit 0)
+$ jexec pf1 pfctl -s timeouts
+tcp.first 120s
+tcp.opening 30s
+tcp.established 600s
+tcp.closing 900s
+tcp.finwait 45s
+tcp.closed 90s
+tcp.tsdiff 30s
+sctp.first 120s
+sctp.opening 30s
+sctp.established 86400s
+sctp.closing 900s
+sctp.closed 90s
+udp.first 60s
+udp.single 30s
+udp.multiple 60s
+icmp.first 20s
+icmp.error 10s
+other.first 60s
+other.single 30s
+other.multiple 60s
+frag 60s
+interval 1s
+adaptive.start 3000 states
+adaptive.end 6000 states
+src.track 0s
+(exit 0)
+Status: Disabled for <time> Debug: Misc
+Hostid: <addr>
+Interface Stats for ext0 IPv4 IPv6
+highwater 20 %
+lowwater 10 %
+Reassemble yes no-df
+$ jexec pf1 pfctl -vs Interfaces
+No ALTQ support in kernel
+ALTQ related functions disabled
+all
+epair
+ext0
+lo (skip)
+lo0 (skip)
+wlan9 (skip)
+(exit 0)
+$ jexec pf1 pfctl -vs Interfaces -i lo
+No ALTQ support in kernel
+ALTQ related functions disabled
+lo (skip)
+lo0 (skip)
+(exit 0)
+$ jexec pf1 pfctl -f /var/tmp/diff.pfload/empty.conf
+(exit 0)
+$ jexec pf1 pfctl -vs Interfaces
+No ALTQ support in kernel
+ALTQ related functions disabled
+all
+epair
+ext0
+lo
+lo0
+(exit 0)
+$ jexec pf1 pfctl -s memory
+states hard limit 100000
+src-nodes hard limit 10000
+frags hard limit 5000
+table-entries hard limit 200000
+anchors hard limit 0
+eth-anchors hard limit 0
+(exit 0)
+$ jexec pf1 pfctl -f /var/tmp/diff.pfload/wrong.conf
+pfctl: Bad pool name.
+/var/tmp/diff.pfload/wrong.conf:2: unable to set limit nonsense 3
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+$ jexec pf1 pfctl -s memory
+states hard limit 100000
+src-nodes hard limit 10000
+frags hard limit 5000
+table-entries hard limit 200000
+anchors hard limit 0
+eth-anchors hard limit 0
+(exit 0)
+$ jexec pf1 pfctl -a one/two -f /var/tmp/diff.pfload/empty.conf
+(exit 0)
+$ jexec pf1 pfctl -s Anchors
+(exit 0)
+$ jexec pf1 pfctl -a one -s rules
+pfctl: Anchor does not exist.
+(exit 0)
+$ jexec pf1 pfctl -a one -F rules
+rules cleared
+(exit 0)
+$ jexec pf1 pfctl -a xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx -f /var/tmp/diff.pfload/empty.conf
+pfctl: pfctl_rules: strlcpy
+(exit 1)
+$ jexec pf1 pfctl -F rules
+rules cleared
+(exit 0)
+$ jexec pf1 pfctl -F nat
+nat cleared
+(exit 0)
+$ jexec pf1 pfctl -F ethernet
+Ethernet rules cleared
+(exit 0)
+$ jexec pf1 pfctl -F states
+0 states cleared
+(exit 0)
+$ jexec pf1 pfctl -F Sources
+source tracking entries cleared
+(exit 0)
+$ jexec pf1 pfctl -F info
+pf: statistics cleared
+(exit 0)
+$ jexec pf1 pfctl -F osfp
+(exit 0)
+$ jexec pf1 pfctl -F Tables
+0 tables deleted.
+(exit 0)
+$ jexec pf1 pfctl -F Reset
+pf: interface flags reset
+(exit 0)
+$ jexec pf1 pfctl -F all
+Ethernet rules cleared
+rules cleared
+nat cleared
+0 tables deleted.
+rules cleared
+0 states cleared
+source tracking entries cleared
+pf: statistics cleared
+pf: interface flags reset
+(exit 0)
+(osfp 0, 0 lines)
+$ jexec pf1 pfctl -a * -F all
+Ethernet rules cleared
+rules cleared
+nat cleared
+Removing:
+/
+0 states cleared
+source tracking entries cleared
+pf: statistics cleared
+pf: interface flags reset
+(exit 0)
+$ jexec pf1 pfctl -e -f /var/tmp/diff.pfload/empty.conf
+pf enabled
+(exit 0)
+$ jexec pf1 pfctl -d -F all
+pf disabled
+Ethernet rules cleared
+rules cleared
+nat cleared
+0 tables deleted.
+rules cleared
+0 states cleared
+source tracking entries cleared
+pf: statistics cleared
+pf: interface flags reset
+(exit 0)
+(kldunload 0)
+$ service pf onestart
+/etc/rc.d/pf: WARNING: /etc/pf.conf is not readable.
+(exit 1)
+$ service pf onestart
+Enabling pf.
+(exit 0)
+$ service pf onecheck
+Checking pf rules.
+(exit 0)
+$ service pf onereload
+Reloading pf rules.
+(exit 0)
+$ service pf onestatus
+Status: Enabled for <time> Debug: Urgent
+(exit 0)
+$ service pf onestop
+Disabling pf.
+(exit 0)
+$ pfctl -s Running
+Disabled
+(exit 1)
+(kldunload 0)

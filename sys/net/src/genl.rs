@@ -66,6 +66,19 @@ impl Request<'_> {
         }
     }
 
+    /// Attribute `ty` as a byte, 0 if the request lacks it.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` if it is longer (`nlattr_get_uint8`).
+    pub fn byte(&self, ty: u16) -> Result<u8, Errno> {
+        match self.attribute(ty) {
+            None => Ok(0),
+            Some([b]) => Ok(*b),
+            Some(_) => Err(Errno::EINVAL),
+        }
+    }
+
     /// Attribute `ty` as a name of at most `max` bytes with its end
     /// (`nlattr_get_chara`), empty if the request lacks it.
     ///

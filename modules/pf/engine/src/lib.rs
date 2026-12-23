@@ -2,8 +2,8 @@
 //! The packet filter `pf` (docs/PF.md): one [`Pf`] for each network stack,
 //! and what `pfctl` asks of it. `modules/pf` is `pf.ko` around it.
 //!
-//! So far it keeps its settings and passes every packet; rules are stage
-//! F2.
+//! So far it keeps its settings and empty rule sets, and passes every
+//! packet; rules are stage F2.
 //!
 //! Behavior reference: sys/netpfil/pf/pf.c, pf_ioctl.c, pf_nl.c and
 //! pf_syncookies.c, sys/netpfil/pf/pf.h, all of release/15.2.0.
@@ -15,6 +15,9 @@ extern crate alloc;
 extern crate std;
 
 mod control;
+mod ifaces;
+mod osfp;
+mod rulesets;
 #[cfg(test)]
 mod tests;
 
@@ -219,6 +222,9 @@ struct Settings {
 #[derive(Debug)]
 pub struct Pf {
     settings: SpinLock<Settings>,
+    rulesets: SpinLock<rulesets::Rulesets>,
+    fingerprints: SpinLock<osfp::Fingerprints>,
+    interfaces: SpinLock<ifaces::Interfaces>,
     reasons: Counters<17>,
     limit_counters: Counters<10>,
     state_counters: Counters<3>,
@@ -252,6 +258,9 @@ impl Pf {
                 cookies_high: 0,
                 cookies_low: 0,
             }),
+            rulesets: SpinLock::new(rulesets::Rulesets::new()),
+            fingerprints: SpinLock::new(osfp::Fingerprints::new()),
+            interfaces: SpinLock::new(ifaces::Interfaces::new()),
             reasons: Counters::new(REASONS),
             limit_counters: Counters::new(LIMIT_COUNTERS),
             state_counters: Counters::new(TABLE_COUNTERS),

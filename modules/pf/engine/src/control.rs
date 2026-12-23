@@ -12,7 +12,9 @@ use net::genl::{Command, Family, Request, cap};
 use net::netlink::Msg;
 use nv::{NvList, Value};
 
-use crate::{Pf, Stacks, Syncookies, Timeout};
+use crate::ifaces::{self, RECORD};
+use crate::rulesets::{AnchorLimits, Element, PATH, Part};
+use crate::{Limit, Pf, Stacks, Syncookies, Timeout, osfp};
 
 /// `FWRITE`: a file opened for writing.
 pub const WRITE: u32 = 0x2;
@@ -24,6 +26,8 @@ const NAME: usize = 16;
 mod cmd {
     pub(super) const START: u8 = 3;
     pub(super) const STOP: u8 = 4;
+    pub(super) const GETRULES: u8 = 6;
+    pub(super) const CLRSTATES: u8 = 8;
     pub(super) const SET_STATUSIF: u8 = 10;
     pub(super) const GET_STATUS: u8 = 11;
     pub(super) const CLEAR_STATUS: u8 = 12;
@@ -32,6 +36,9 @@ mod cmd {
     pub(super) const GET_TIMEOUT: u8 = 16;
     pub(super) const SET_LIMIT: u8 = 17;
     pub(super) const GET_LIMIT: u8 = 18;
+    pub(super) const GET_RULESETS: u8 = 23;
+    pub(super) const GET_RULESET: u8 = 24;
+    pub(super) const CLEAR_TABLES: u8 = 26;
 }
 
 /// A status reply's attributes (`PF_GS_*`), and a counter's in it
@@ -74,6 +81,8 @@ const COMMANDS: &[Command] = &{
     [
         c(cmd::START, DO),
         c(cmd::STOP, DO),
+        c(cmd::GETRULES, DUMP),
+        c(cmd::CLRSTATES, DO | cap::DUMP),
         c(cmd::SET_STATUSIF, DO),
         c(cmd::GET_STATUS, DUMP),
         c(cmd::CLEAR_STATUS, DO),
@@ -82,6 +91,9 @@ const COMMANDS: &[Command] = &{
         c(cmd::GET_TIMEOUT, DUMP),
         c(cmd::SET_LIMIT, DO),
         c(cmd::GET_LIMIT, DUMP),
+        c(cmd::GET_RULESETS, DUMP),
+        c(cmd::GET_RULESET, DUMP),
+        c(cmd::CLEAR_TABLES, DO),
     ]
 };
 
@@ -130,6 +142,46 @@ impl Family for Stacks {
                 let v = pf.limit(r.number(FIRST)?)?;
                 let mut m = r.reply();
                 m.u32(SECOND, v);
+                out.extend(m.finish());
+            }
+            cmd::GETRULES => {
+                // `PF_GR_ANCHOR` and `PF_GR_ACTION`; `PF_GR_NR` and
+                // `PF_GR_TICKET`.
+                let (anchor, action) = (r.name(1, PATH)?, r.byte(2)?);
+                let (nr, ticket) = pf.rulesets.lock().info(anchor, action)?;
+                let mut m = r.reply();
+                m.u32(3, nr);
+                m.u32(4, ticket);
+                out.extend(m.finish());
+            }
+            cmd::CLRSTATES => {
+                // No states yet: `PF_CS_KILLED`.
+                let mut m = r.reply();
+                m.u32(13, 0);
+                out.extend(m.finish());
+            }
+            cmd::GET_RULESETS => {
+                // `PF_RS_PATH`; `PF_RS_NR`.
+                let nr = pf.rulesets.lock().count(r.name(1, PATH)?)?;
+                let mut m = r.reply();
+                m.u32(2, nr);
+                out.extend(m.finish());
+            }
+            cmd::GET_RULESET => {
+                // `PF_RS_PATH` and `PF_RS_NR`; `PF_RS_NAME`.
+                let (path, nr) = (r.name(1, PATH)?, r.number(2)?);
+                let name = pf.rulesets.lock().name(path, nr)?;
+                let mut m = r.reply();
+                m.string(3, &name);
+                out.extend(m.finish());
+            }
+            cmd::CLEAR_TABLES => {
+                // `PF_T_ANCHOR`; `PF_T_NBR_DELETED`. No tables yet.
+                if !pf.rulesets.lock().has(r.name(1, PATH)?) {
+                    return Err(Errno::ENOENT);
+                }
+                let mut m = r.reply();
+                m.u32(5, 0);
                 out.extend(m.finish());
             }
             _ => return Err(Errno::EOPNOTSUPP),
@@ -293,14 +345,31 @@ const SETTIMEOUT: u32 = iowr(29, 8);
 const GETTIMEOUT: u32 = iowr(30, 8);
 const GETLIMIT: u32 = iowr(39, 8);
 const SETLIMIT: u32 = iowr(40, 8);
+const OSFPFLUSH: u32 = 0x2000_0000 | (0x44 << 8) | 78;
+const OSFPADD: u32 = iowr(79, 136);
+const OSFPGET: u32 = iowr(80, 136);
+const XBEGIN: u32 = iowr(81, 16);
+const XCOMMIT: u32 = iowr(82, 16);
+const XROLLBACK: u32 = iowr(83, 16);
+const CLRSRCNODES: u32 = 0x2000_0000 | (0x44 << 8) | 85;
 const SETHOSTID: u32 = iowr(86, 4);
+const IGETIFACES: u32 = iowr(87, 40);
+const SETIFFLAG: u32 = iowr(89, 40);
+const CLRIFFLAG: u32 = iowr(90, 40);
 const GETSYNCOOKIES: u32 = iowr(94, 24);
 const SETSYNCOOKIES: u32 = iowr(95, 24);
 const KEEPCOUNTERS: u32 = iowr(96, 24);
+const GETETHRULES: u32 = iowr(99, 24);
+const GETETHRULESETS: u32 = iowr(100, 24);
+const GETETHRULESET: u32 = iowr(101, 24);
 const SETREASS: u32 = iowr(102, 4);
 
-/// `pf_ioctl_maxcount`: the most bytes a list may have.
+/// `pf_ioctl_maxcount`: the most bytes a list may have, or elements an
+/// array.
 const MAX_LIST: usize = 65535;
+
+/// `struct pfioc_trans_e`: the part, the anchor's path, the ticket.
+const ELEMENT: usize = 4 + PATH + 4;
 
 impl Stacks {
     /// `pfioctl`: request `req` of `/dev/pf`, opened with `flags`, from a
@@ -319,8 +388,18 @@ impl Stacks {
         (flags, secure): (u32, bool),
         user: &dyn User,
     ) -> Result<(), Errno> {
-        let reads = matches!(req, GETTIMEOUT | GETLIMIT | GETSYNCOOKIES);
-        if secure && !reads && !matches!(req, SETDEBUG | CLRSTATUS) {
+        let reads = matches!(
+            req,
+            GETTIMEOUT
+                | GETLIMIT
+                | GETSYNCOOKIES
+                | OSFPGET
+                | IGETIFACES
+                | GETETHRULES
+                | GETETHRULESETS
+                | GETETHRULESET
+        );
+        if secure && !reads && !matches!(req, SETDEBUG | CLRSTATUS | CLRSRCNODES) {
             return Err(Errno::EPERM);
         }
         if flags & WRITE == 0 && !reads {
@@ -361,7 +440,35 @@ impl Stacks {
                 let v = word(arg, 0)? & 0x3;
                 pf.settings.lock().reassemble = if v & 1 == 0 { 0 } else { v };
             }
+            OSFPFLUSH => pf.fingerprints.lock().clear(),
+            OSFPADD => {
+                let b: &[u8; osfp::REQUEST] = (&*arg).try_into().map_err(|_| Errno::EINVAL)?;
+                pf.fingerprints.lock().add(b)?;
+            }
+            OSFPGET => {
+                let b: &mut [u8; osfp::REQUEST] = arg.try_into().map_err(|_| Errno::EINVAL)?;
+                pf.fingerprints.lock().get(b)?;
+                return Ok(());
+            }
+            XBEGIN | XCOMMIT | XROLLBACK => pf.transaction(req, arg, user)?,
+            // No source nodes yet.
+            CLRSRCNODES => {}
+            IGETIFACES => pf.list_interfaces(vnet, arg, user)?,
+            SETIFFLAG | CLRIFFLAG => {
+                let (name, flags) = (iface_name(arg)?, word(arg, 9)?);
+                let n = ifaces::Names::of(vnet);
+                let mut i = pf.interfaces.lock();
+                if req == SETIFFLAG {
+                    i.set(&n, name, flags);
+                } else {
+                    i.clear(&n, name, flags);
+                }
+            }
             GETSYNCOOKIES => list_out(arg, &pf.syncookies(), user)?,
+            GETETHRULES | GETETHRULESETS | GETETHRULESET => {
+                let l = pf.ethernet(req, &list_in(arg, user)?)?;
+                list_out(arg, &l, user)?;
+            }
             SETSYNCOOKIES => pf.set_syncookies(&list_in(arg, user)?)?,
             KEEPCOUNTERS => {
                 let keep = list_in(arg, user)?
@@ -378,17 +485,142 @@ impl Stacks {
     }
 }
 
+/// The name at the start of a `struct pfioc_iface`.
+fn iface_name(arg: &[u8]) -> Result<&[u8], Errno> {
+    let b = arg.get(..ifaces::NAME - 1).ok_or(Errno::EINVAL)?;
+    Ok(b.split(|&c| c == 0).next().unwrap_or(&[]))
+}
+
+/// The number at `arg[4 * i]`.
+fn number(arg: &[u8], i: usize) -> Result<i32, Errno> {
+    arg.get(4 * i..4 * i + 4)
+        .and_then(|b| b.try_into().ok())
+        .map(i32::from_ne_bytes)
+        .ok_or(Errno::EINVAL)
+}
+
+/// How many elements of `size` bytes a caller's array is said to have, its
+/// count and element size being numbers `count` and `each` of `arg`.
+fn elements(arg: &[u8], (count, each): (usize, usize), size: usize) -> Result<usize, Errno> {
+    if usize::try_from(number(arg, each)?) != Ok(size) {
+        return Err(Errno::ENODEV);
+    }
+    usize::try_from(number(arg, count)?)
+        .ok()
+        .filter(|n| *n <= MAX_LIST)
+        .ok_or(Errno::EINVAL)
+}
+
+impl Pf {
+    /// `DIOCXBEGIN`, `DIOCXCOMMIT` and `DIOCXROLLBACK`.
+    fn transaction(&self, req: u32, arg: &[u8], user: &dyn User) -> Result<(), Errno> {
+        // `struct pfioc_trans`: the count, the element's size, the array.
+        let count = elements(arg, (0, 1), ELEMENT)?;
+        let array = list_place(arg.get(8..16).ok_or(Errno::EINVAL)?, 1)?[0];
+        let place = |i: usize| array.wrapping_add((i * ELEMENT) as u64);
+        let mut all = Vec::new();
+        for i in 0..count {
+            let mut b = [0u8; ELEMENT];
+            user.copy_in(place(i), &mut b)?;
+            let path = &b[4..4 + PATH - 1];
+            all.push(Element {
+                part: Part::of_number(number(&b, 0)?)?,
+                anchor: path.split(|&c| c == 0).next().unwrap_or(&[]).to_vec(),
+                ticket: number(&b, 1 + PATH / 4)?.cast_unsigned(),
+            });
+        }
+        match req {
+            XBEGIN => {
+                let limits = {
+                    let l = &self.settings.lock().limits;
+                    AnchorLimits {
+                        rules: l[Limit::Anchors as usize],
+                        ethernet: l[Limit::EthAnchors as usize],
+                    }
+                };
+                self.rulesets.lock().begin(&mut all, limits)?;
+                for (i, e) in all.iter().enumerate() {
+                    let at = place(i).wrapping_add(4 + PATH as u64);
+                    user.copy_out(&e.ticket.to_ne_bytes(), at)?;
+                }
+                Ok(())
+            }
+            XCOMMIT => self.rulesets.lock().commit(&all),
+            _ => self.rulesets.lock().roll_back(&all),
+        }
+    }
+
+    /// `DIOCGETETHRULES`, `DIOCGETETHRULESETS` and `DIOCGETETHRULESET`: about
+    /// the Ethernet rules of an anchor, and the anchors in one.
+    fn ethernet(&self, req: u32, l: &NvList) -> Result<NvList, Errno> {
+        let text = |name| l.get_string(name).ok_or(Errno::EBADMSG);
+        let mut r = self.rulesets.lock();
+        let mut out = NvList::new();
+        match req {
+            GETETHRULES => {
+                let ticket = r.ethernet_ticket(text("anchor")?.as_bytes())?;
+                out.add("ticket", Value::Number(u64::from(ticket)));
+                out.add("nr", Value::Number(0));
+            }
+            GETETHRULESETS => {
+                let nr = r.ethernet_count(text("path")?.as_bytes())?;
+                out.add("nr", Value::Number(nr as u64));
+            }
+            _ => {
+                let path = text("path")?;
+                let nr = l.get_number("nr").ok_or(Errno::EBADMSG)?;
+                let name = r.ethernet_name(path.as_bytes(), nr)?;
+                let name = alloc::string::String::from_utf8_lossy(&name).into_owned();
+                // Counted on past the one found.
+                out.add("nr", Value::Number(nr + 1));
+                out.add("name", Value::String(name));
+                out.add("path", Value::String(path.trim_start_matches('/').into()));
+            }
+        }
+        Ok(out)
+    }
+
+    /// `DIOCIGETIFACES`.
+    fn list_interfaces(
+        &self,
+        vnet: &alloc::sync::Arc<net::Vnet>,
+        arg: &mut [u8],
+        user: &dyn User,
+    ) -> Result<(), Errno> {
+        // `struct pfioc_iface`: the name, the array, the element's size, the
+        // count.
+        let room = elements(arg, (7, 6), RECORD)?;
+        let array = list_place(arg.get(16..24).ok_or(Errno::EINVAL)?, 1)?[0];
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "32 bits in the structure"
+        )]
+        let now = net::realtime() as u32;
+        let n = ifaces::Names::of(vnet);
+        let (records, found) = self.interfaces.lock().list(&n, iface_name(arg)?, room, now);
+        for (i, b) in records.iter().enumerate() {
+            user.copy_out(b, array.wrapping_add((i * RECORD) as u64))?;
+        }
+        if let Some(count) = arg.get_mut(28..32) {
+            count.copy_from_slice(&i32::try_from(found).unwrap_or(i32::MAX).to_ne_bytes());
+        }
+        Ok(())
+    }
+}
+
 /// Whether `req` is one of the `DIOCGETALTQS`, `DIOCGETALTQ` and
 /// `DIOCGETQSTATS` forms, which a file open for reading may make.
 fn altq_question(req: u32) -> bool {
     req >> 8 & 0xff == 0x44 && matches!(req & 0xff, 47 | 48 | 50)
 }
 
-/// `struct pfioc_nv`: where the list is, its length, and the room there.
-fn list_place(arg: &[u8]) -> Result<[u64; 3], Errno> {
+/// The `n` addresses and sizes that are all of `arg`. `struct pfioc_nv` is
+/// three: where a list is, its length, and the room there.
+fn list_place(arg: &[u8], n: usize) -> Result<[u64; 3], Errno> {
     let mut w = [0u64; 3];
     let (words, _) = arg.as_chunks::<8>();
-    if words.len() != w.len() {
+    if words.len() != n {
         return Err(Errno::EINVAL);
     }
     for (w, b) in w.iter_mut().zip(words) {
@@ -399,7 +631,7 @@ fn list_place(arg: &[u8]) -> Result<[u64; 3], Errno> {
 
 /// The caller's name-value list.
 fn list_in(arg: &[u8], user: &dyn User) -> Result<NvList, Errno> {
-    let [data, len, _] = list_place(arg)?;
+    let [data, len, _] = list_place(arg, 3)?;
     let len = usize::try_from(len).map_err(|_| Errno::ENOMEM)?;
     if len > MAX_LIST {
         return Err(Errno::ENOMEM);
@@ -412,7 +644,7 @@ fn list_in(arg: &[u8], user: &dyn User) -> Result<NvList, Errno> {
 /// Gives the caller list `l`: its length always, the list if there is room
 /// (a caller with no room at all only asks how much).
 fn list_out(arg: &mut [u8], l: &NvList, user: &dyn User) -> Result<(), Errno> {
-    let [data, _, room] = list_place(arg)?;
+    let [data, _, room] = list_place(arg, 3)?;
     let b = l.pack();
     if let Some(len) = arg.get_mut(8..16) {
         len.copy_from_slice(&(b.len() as u64).to_ne_bytes());
