@@ -127,7 +127,7 @@ Each ends green on both architectures, committed, with host tests and one boot c
 | **F3** | Translation, for IPv4 and IPv6, with ICMP errors translated, port allocation and pools. **Done 2026-12-23**; two QEMU guests, one behind the other's NAT, reached the Internet by it (DNS, HTTP, HTTPS): `nat`, `rdr` and `binat` rules, `nat-to`, `rdr-to` and `binat-to`, every kind of pool, port ranges and `static-port`, endpoint-independent mapping for UDP (`map-e-portset` too), and lookups for proxies (`tests/diff/scenarios/pfnat.sh` as on FreeBSD); `af-to` both ways, ICMP errors included (`pfaf.sh` as on FreeBSD). `af-to` does better than FreeBSD's in this: two hosts that use the same port to the same place both get through (FreeBSD drops the second); answers to an IPv4 ping sent on as IPv6 are found; errors about a connection that started inside reach the end they are for; congestion marks are kept. | `nat`, `rdr`, `nat64`; a VM behind AbyssBSD reaches the network |
 | **F4** | `scrub`, reassembly, `modulate`, `synproxy`, SYN cookies, `route-to`, `reply-to`, source tracking, fingerprints. **Done 2026-12-23** (`pfscrub.sh`, `pfroute.sh` as on FreeBSD; §7.1). IPv4 packets can go by an IPv6 router (RFC 5549), as `prefer-ipv6-nexthop` wants | `scrub*`, `fragmentation*`, `route_to`, `syncookie`, `synproxy`, `src_track` |
 | **F5** | `pflog`, Ethernet rules, bridges, `dup-to`, `pf` in VNET jails. **Done 2026-12-23** (`pflog.sh`, `pfether.sh` as on FreeBSD; every scenario runs its filters in VNET jails). An interface's Ethernet address can be set | `pflog`, `ether`, `mbuf` |
-| **F6** | FreeBSD's whole `tests/sys/netpfil/pf`, each case passing or listed with a reason; speed. **The suite 2026-12-23**: all that pass on FreeBSD 15.2 do but the listed ones (§9 a; `vlan`; one that expects a defect). The speed is open | §8 |
+| **F6** | FreeBSD's whole `tests/sys/netpfil/pf`, each case passing or listed with a reason; speed. **The suite 2026-12-23**: all that pass on FreeBSD 15.2 do but the listed ones (§9 a; `vlan`; one that expects a defect). **Speed, the same day**: every component passes with `pf` absent, disabled, and keeping state (§8). **Done** | §8 |
 
 F3 is where `pf` becomes useful for what most people want: a firewall that shares one connection.
 
@@ -158,6 +158,27 @@ F3 is where `pf` becomes useful for what most people want: a firewall that share
 - **Speed**: the network component passes with `pf` absent, with it loaded and disabled, and with a short rule set that
   keeps state, the last against stock FreeBSD with the same rules
   ([ADR-0014](adr/0014-performance-parity-per-component.md)).
+
+Measured 2026-12-23 in bhyve on the build server, three runs a side against FreeBSD 15.2; the gate is 1.02, less is faster:
+
+| Suite | `sendfile` | `tcp` | `udp` | All |
+|---|---|---|---|---|
+| `p7`: no `pf` | 0.937 | 0.923 | 0.934 | 0.927 |
+| `p7.pfoff`: loaded, disabled | 0.955 | 0.924 | 0.945 | 0.931 |
+| `p7.pf`: a short rule set that keeps state | 1.002 | 0.950 | 0.976 | 0.960 |
+
+Slower with `pf` on, inside a component that passes: TCP over loopback (1.38 with one stream, 1.67 with four), connecting over
+loopback (1.39) and receiving UDP in bulk (1.13). A loopback segment is filtered as it leaves and as it arrives, with no device to
+wait for, so all that `pf` costs shows there.
+
+What made the difference:
+
+- **A datagram whose connection asks nothing is only counted** (`Pf::in_short`). A state knows when it is made whether anything
+  translates, limits, logs or edits its packets. A test sends the same packets by this way and by the whole one and compares all that
+  is left behind.
+- **A sender must stay ahead of its device.** Once it is slower than that, the device sleeps after each packet, each packet costs a
+  notification (an exit from the virtual machine), and that keeps the sender slow: some 10% more work made sending four times slower.
+- **A full ring is the sender's to know** (`ENOBUFS`, as `ether_output`): UDP lost up to a third of its datagrams in silence.
 
 ## 9. Decided by the owner (2026-12-22, both as proposed)
 
