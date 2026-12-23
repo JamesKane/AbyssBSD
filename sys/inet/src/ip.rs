@@ -24,7 +24,7 @@ use mbuf::{MHLEN, Packet, csum, flags};
 use net::addr::{from_v4, is_loopback4, is_multicast4, prefix_match, router_family, v4_of};
 use net::ifnet::{Gateway, Ifaddr, Ifnet, Net};
 use net::pfil::{At, Dir, Point, Verdict};
-use net::view::{IfView, View};
+use net::view::{IfView, Section, View};
 use net::{Family, Vnet};
 
 use crate::cksum;
@@ -371,7 +371,7 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
             dir: Dir::In,
             ifindex: rcvif,
         };
-        match filtered(vnet, at, m) {
+        match filtered((vnet, &section), at, m) {
             Ok(Some((p, h))) => {
                 m = p;
                 (h, usize::from(h.hl))
@@ -404,7 +404,7 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
                     dir: Dir::Out,
                     ifindex: view.loif(),
                 };
-                match filtered(vnet, at, m) {
+                match filtered((vnet, &section), at, m) {
                     Ok(Some(x)) => x,
                     _ => return,
                 }
@@ -438,8 +438,12 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
 ///
 /// `EACCES` for a packet dropped, `EINVAL` for one passed on without a
 /// header.
-fn filtered(vnet: &Arc<Vnet>, at: At, m: Packet) -> Result<Option<(Packet, Ip)>, Errno> {
-    let mut m = match vnet.pfil.run(vnet, at, m) {
+fn filtered(
+    (vnet, section): (&Arc<Vnet>, &Section),
+    at: At,
+    m: Packet,
+) -> Result<Option<(Packet, Ip)>, Errno> {
+    let mut m = match vnet.pfil.run_in((vnet, section), at, m) {
         Verdict::Pass(m) => m,
         Verdict::Dropped => return Err(Errno::EACCES),
         Verdict::Consumed => return Ok(None),
@@ -457,7 +461,7 @@ fn filtered(vnet: &Arc<Vnet>, at: At, m: Packet) -> Result<Option<(Packet, Ip)>,
 /// kept it, or changed where it goes.
 fn filtered_out(
     vnet: &Arc<Vnet>,
-    n: &net::view::View,
+    (section, n): (&Section, &View),
     mut m: Packet,
     (ip, opts): (&Ip, &[u8]),
     o: &Opts,
@@ -476,7 +480,7 @@ fn filtered_out(
         },
         ifindex,
     };
-    let Some((mut m, h)) = filtered(vnet, at, m)? else {
+    let Some((mut m, h)) = filtered((vnet, section), at, m)? else {
         return Ok(None);
     };
     if h.dst != ip.dst && n.is_local4(&h.dst) {
@@ -783,9 +787,6 @@ fn send(
             net::uptime(),
         )?
     };
-    // As when the guard's release sent it: the device's refusal (a full
-    // ring) is a lost frame, which TCP recovers from, not an error for
-    // the sender (whose `ENOBUFS` handling waits for a timer).
     let Some(d) = direct else {
         return Ok(None);
     };
@@ -794,7 +795,9 @@ fn send(
         link: Arc::clone(&d.link),
         neighbor,
     });
-    let _ = net::ether::output_frame(vnet, i.index, &d.link, d.flags, None, d.m);
+    // The device's refusal, a full ring's `ENOBUFS`, is the sender's to know
+    // (`ether_output`).
+    net::ether::output_frame(vnet, i.index, &d.link, d.flags, None, d.m)?;
     Ok(found)
 }
 
@@ -863,7 +866,8 @@ pub(crate) fn output_cached(
             // `ip_output` keeps the socket's route, and asks on the way.
             let section = net::view::enter();
             let n = vnet.net.view(&section);
-            let Some((p, h)) = filtered_out(vnet, n, m, (&ip, &[]), o, c.ifindex)? else {
+            let Some((p, h)) = filtered_out(vnet, (&section, n), m, (&ip, &[]), o, c.ifindex)?
+            else {
                 return Ok(());
             };
             (m, ip) = (p, h);
@@ -894,8 +898,7 @@ pub(crate) fn output_cached(
         )?;
         // Relaxed: ARP's timer reads it later, under the lock.
         nb.used.store(true, Ordering::Relaxed);
-        let _ = net::ether::output_frame(vnet, c.ifindex, &c.found.link, nb.ifflags, None, m);
-        return Ok(());
+        return net::ether::output_frame(vnet, c.ifindex, &c.found.link, nb.ifflags, None, m);
     }
     let (fib, flowid, dst) = (o.fib, o.flowid, ip.dst);
     match output_full(vnet, m, ip, o) {
@@ -1079,7 +1082,7 @@ fn output_full(
         }
     }
     if vnet.pfil.hooked(Point::Ip) {
-        let Some((p, h)) = filtered_out(vnet, n, m, (&ip, opts), o, p.ifindex)? else {
+        let Some((p, h)) = filtered_out(vnet, (&section, n), m, (&ip, opts), o, p.ifindex)? else {
             return Ok(None);
         };
         (m, ip) = (p, h);

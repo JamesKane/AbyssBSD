@@ -288,13 +288,22 @@ impl Pfil {
     /// `pfil_mbuf_out`, `pfil_mbuf_fwd`), until one does not pass it. One a
     /// filter has already sent another way is not shown again
     /// (`M_SKIP_FIREWALL`).
-    pub fn run(&self, vnet: &Arc<Vnet>, at: At, mut m: Packet) -> Verdict {
+    pub fn run(&self, vnet: &Arc<Vnet>, at: At, m: Packet) -> Verdict {
+        self.run_in((vnet, &view::enter()), at, m)
+    }
+
+    /// [`Self::run`], in a section of the network epoch.
+    pub fn run_in(
+        &self,
+        (vnet, section): (&Arc<Vnet>, &view::Section),
+        at: At,
+        mut m: Packet,
+    ) -> Verdict {
         if m.hdr.flags & flags::SKIP_FIREWALL != 0 {
             return Verdict::Pass(m);
         }
-        let section = view::enter();
-        for f in self.chains[at.point as usize].get(&section) {
-            match f.check(vnet, &section, at, m) {
+        for f in self.chains[at.point as usize].get(section) {
+            match f.check(vnet, section, at, m) {
                 Verdict::Pass(p) => m = p,
                 other => return other,
             }

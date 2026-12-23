@@ -305,6 +305,17 @@ impl Socket {
         } else {
             self.mopts().map_or(0, |m| m.ifindex)
         };
+        if to.is_none()
+            && connected
+            && ctl.src.is_none()
+            && cred.jail.is_none()
+            && let Some((src, dst, pflags)) = self.ends4()
+        {
+            let n = data.len();
+            let r = self.udp_output4(data, &src, &dst, ctl.tos, ipo, pflags, &mut route);
+            self.inner.lock().txroute = route;
+            return r.map(|()| n);
+        }
         let pflags;
         let mut flow = 0;
         let (src, dst, family) = {
@@ -446,6 +457,35 @@ impl Socket {
         }
         self.udp_output6(data, src, dst, connected, flow, &ctl)
             .map(|()| n)
+    }
+
+    /// Both ends and the PCB flags of one that is connected by IPv4 to a
+    /// single host, from an address and a port: nothing is left to choose
+    /// or to check about a datagram of it.
+    fn ends4(&self) -> Option<(Sockaddr, Sockaddr, i32)> {
+        let (src, dst, flags) = {
+            let t = UDB.lock();
+            let p = t.get(self.id)?;
+            if p.vflag & (abi::inet::INP_IPV4 | abi::inet::INP_IPV6) != abi::inet::INP_IPV4 {
+                return None;
+            }
+            (
+                (v4_of(&p.laddr), p.lport),
+                (v4_of(&p.faddr), p.fport),
+                p.flags,
+            )
+        };
+        let one = src.0 != [0; 4]
+            && src.1 != 0
+            && !is_broadcast4(&dst.0)
+            && !crate::addr::is_multicast4(&dst.0);
+        one.then(|| {
+            (
+                Sockaddr::v4(src.0, src.1),
+                Sockaddr::v4(dst.0, dst.1),
+                flags,
+            )
+        })
     }
 
     /// `udp_append` and `rip_append`: queues a datagram from `src` to

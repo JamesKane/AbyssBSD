@@ -1026,8 +1026,7 @@ fn default_mcast_hlim(st: &State) -> u8 {
 ///
 /// A loopback interface takes it at once and says whether it could; an
 /// Ethernet one resolves the next hop under the lock, and the frame goes
-/// with the lock let go. As for IPv4, a frame the device refuses then is
-/// a lost one, not an error.
+/// with the lock let go.
 fn send(
     vnet: &Arc<Vnet>,
     i: &IfView,
@@ -1062,7 +1061,8 @@ fn send(
         )?
     };
     if let Some(d) = direct {
-        let _ = net::ether::output_frame(vnet, i.index, &d.link, d.flags, None, d.m);
+        // The device's refusal is the sender's to know, as in `ip::send`.
+        net::ether::output_frame(vnet, i.index, &d.link, d.flags, None, d.m)?;
     }
     Ok(())
 }
