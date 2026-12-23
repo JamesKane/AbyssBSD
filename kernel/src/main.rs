@@ -57,7 +57,11 @@ mod geom_eli;
 mod geom_kern;
 mod gopkms;
 #[cfg(target_arch = "x86_64")]
+mod hwpstate;
+#[cfg(target_arch = "x86_64")]
 mod hwpstate_amd;
+#[cfg(target_arch = "x86_64")]
+mod hwpstate_intel;
 #[cfg(target_arch = "aarch64")]
 mod idregs;
 mod iic;

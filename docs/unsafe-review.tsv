@@ -83,7 +83,9 @@ kernel/src/fs/ufs.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.
 kernel/src/fs/uio.rs	8308ef68ce5a08ec	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/geom_kern.rs	f8373b2e28c6e0c5	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/gopkms.rs	760ed8a25981eddb	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/hwpstate_amd.rs	188115a9f5c434d3	8	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/hwpstate.rs	21cb9d153ec323b5	2	60aa0d0e+	author's self-review (Claude Opus 5.6)
+kernel/src/hwpstate_amd.rs	7b6ae4fef3660f53	6	60aa0d0e+	author's self-review (Claude Opus 5.6)
+kernel/src/hwpstate_intel.rs	ba73c12ce6694fbd	2	60aa0d0e+	author's self-review (Claude Opus 5.6)
 kernel/src/intc.rs	3c84bfed37bfc6f1	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/its.rs	45c3741db4220eea	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/kinfo/file.rs	349c7863b2dc90cd	28	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

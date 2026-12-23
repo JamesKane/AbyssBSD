@@ -23,11 +23,6 @@ pub const MSR_CAPS_2: u32 = 0xc001_02b2;
 pub const MSR_REQUEST: u32 = 0xc001_02b3;
 /// `MSR_AMD_CPPC_STATUS`.
 pub const MSR_STATUS: u32 = 0xc001_02b4;
-/// The maximum-performance counter, which counts at the TSC's rate while
-/// the core runs.
-pub const MSR_MPERF: u32 = 0xe7;
-/// The actual-performance counter, which counts at the core's own rate.
-pub const MSR_APERF: u32 = 0xe8;
 
 /// The bits of `CPPC_CAPS_1`.
 pub mod caps {
@@ -111,21 +106,6 @@ pub const fn initial_request(held: u64, capabilities: Option<u64>) -> u64 {
     with_field(r, request::DESIRED, highest)
 }
 
-/// A core's clock rate in Hz from two samples of the performance
-/// counters and the time-stamp counter, taken `tsc` ticks apart over a
-/// busy interval (`cpu_est_clockrate`): the TSC rate times the ratio the
-/// core's own counter ran at the reference counter's. `tsc_hz` is the
-/// TSC's frequency. `None` if the reference counter did not move (the
-/// core was halted, or the counters do not exist).
-#[must_use]
-pub fn clock_rate_hz(tsc_hz: u64, mperf: u64, aperf: u64) -> Option<u64> {
-    if mperf == 0 {
-        return None;
-    }
-    let hz = u128::from(tsc_hz) * u128::from(aperf) / u128::from(mperf);
-    u64::try_from(hz).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,18 +150,5 @@ mod tests {
             assert_eq!(field(request::MAX, r), 255, "{caps:?}");
             assert_eq!(field(request::DESIRED, r), 255, "{caps:?}");
         }
-    }
-
-    #[test]
-    fn the_clock_rate_is_the_tsc_rate_scaled_by_the_counters() {
-        // 4.69 GHz TSC; the core ran at 5.4 GHz: the actual counter
-        // counted 1.151 times faster.
-        let hz = clock_rate_hz(4_691_215_700, 4_691_000, 5_400_000).unwrap();
-        assert!((5_400_000_000..=5_401_000_000).contains(&hz), "{hz}");
-        assert_eq!(
-            clock_rate_hz(4_000_000_000, 1000, 1000),
-            Some(4_000_000_000)
-        );
-        assert_eq!(clock_rate_hz(4_000_000_000, 0, 1000), None);
     }
 }

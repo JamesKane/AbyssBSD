@@ -219,6 +219,8 @@ static KERNEL_DRIVERS: &[DriverDecl] = &[
     crate::coretemp::DRIVER,
     #[cfg(target_arch = "x86_64")]
     crate::hwpstate_amd::DRIVER,
+    #[cfg(target_arch = "x86_64")]
+    crate::hwpstate_intel::DRIVER,
 ];
 
 /// The build's drivers (`driver-table`, checked on the host for ties),

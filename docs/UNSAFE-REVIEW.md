@@ -1339,10 +1339,22 @@ FILES: 48 reviewed of 48
     raw pointer and length (volatile writes), as device memory shared with another writer.
     - Resolution: fixed (`vt::Display` holds a `vt::Pixels` object, in the kernel a raw pointer and a length, `console::FramePixels`; no reference to the framebuffer is made once the early console is gone).
 
+### kernel/src/hwpstate.rs
+- Sites: 2
+- Invariants: MPERF/APERF read only after CPUID leaf 6 says they exist, with interrupts off on the
+  core being measured (moved here from `hwpstate_amd.rs`).
+- Findings: none
+
 ### kernel/src/hwpstate_amd.rs
-- Sites: 8
-- Invariants: CPPC MSRs exist per CPUID and change only the core's performance controller;
-  MPERF/APERF read only after CPUID leaf 6 says they exist.
+- Sites: 6
+- Invariants: CPPC MSRs exist per CPUID and change only the core's performance controller.
+- Findings: none
+
+### kernel/src/hwpstate_intel.rs
+- Sites: 2
+- Invariants: the only registers reachable are `cpufreq::intel_hwp::Msr`'s five, which change
+  only the core's performance controller; the fault-tolerant accessors survive one that is
+  missing (`IA32_HWP_REQUEST_PKG` faults on the i3-8100T).
 - Findings: none
 
 ### kernel/src/intc.rs

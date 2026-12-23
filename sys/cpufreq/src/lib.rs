@@ -43,6 +43,8 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 pub mod amd_cppc;
+pub mod intel_hwp;
+pub mod x86_clock;
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use abi::errno::Errno;

@@ -291,6 +291,7 @@ impl acpi::Ops for KernelAcpi {
         &[
             ("coretemp", "CPU On-Die Thermal Sensors"),
             ("hwpstate_amd", "AMD CPU performance control"),
+            ("hwpstate_intel", "Intel Speed Shift"),
         ]
     }
 
