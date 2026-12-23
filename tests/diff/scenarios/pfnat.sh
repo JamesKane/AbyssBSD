@@ -141,14 +141,15 @@ states
 load << EOF
 block log (user)
 EOF
+# Not IPv6: a multicast listener report may come at any moment, and would be counted.
 load << EOF
 block
-pass in on in2
+pass in on in2 inet
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
 pass out on out1 inet proto { tcp icmp } from 10.90.0.2 to any nat-to (out1:0)
 pass out on out1 inet proto tcp from 192.0.2.14
 pass in on out1 inet proto tcp from any to 192.0.2.1 port 80 rdr-to 10.90.0.2 port 8080
-pass out on in2
+pass out on in2 inet
 EOF
 ping1 pn1 192.0.2.2
 ping1 pn1 -S 10.90.0.3 192.0.2.2

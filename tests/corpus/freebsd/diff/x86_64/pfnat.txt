@@ -105,13 +105,13 @@ block drop log (user) all
 $ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
 (exit 0)
 block drop all
-pass in on in2 all flags S/SA keep state
+pass in on in2 inet all flags S/SA keep state
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
 pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
 pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
 pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
 pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
-pass out on in2 all flags S/SA keep state
+pass out on in2 inet all flags S/SA keep state
 (ping pn1 192.0.2.2: 0)
 (ping pn1 -S 10.90.0.3 192.0.2.2: 2)
 (pn1 to 192.0.2.2 7001: from 192.0.2.1 hello back: answer)
@@ -132,7 +132,7 @@ ALTQ related functions disabled
 block drop all
 [ <n> States: 0 ]
 [ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
-pass in on in2 all flags S/SA keep state
+pass in on in2 inet all flags S/SA keep state
 [ <n> States: 3 ]
 [ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
@@ -150,7 +150,7 @@ pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
 pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
 [ Packets: 0 Bytes: 0 States: 0 ]
 [ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
-pass out on in2 all flags S/SA keep state
+pass out on in2 inet all flags S/SA keep state
 [ Packets: 0 Bytes: 0 States: 0 ]
 [ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
 $ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
@@ -158,13 +158,13 @@ $ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
 pfctl: Syntax error in config file: pf rules not loaded
 (exit 1)
 block drop all
-pass in on in2 all flags S/SA keep state
+pass in on in2 inet all flags S/SA keep state
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
 pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
 pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
 pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
 pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
-pass out on in2 all flags S/SA keep state
+pass out on in2 inet all flags S/SA keep state
 8001: from 192.0.2.1 hello back: answer)
 8002: back: )
 8003: back: )
@@ -178,13 +178,13 @@ $ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
 pfctl: Syntax error in config file: pf rules not loaded
 (exit 1)
 block drop all
-pass in on in2 all flags S/SA keep state
+pass in on in2 inet all flags S/SA keep state
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
 pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
 pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
 pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
 pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
-pass out on in2 all flags S/SA keep state
+pass out on in2 inet all flags S/SA keep state
 8001: back: )
 8002: back: )
 8003: back: )
@@ -199,13 +199,13 @@ $ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
 pfctl: Syntax error in config file: pf rules not loaded
 (exit 1)
 block drop all
-pass in on in2 all flags S/SA keep state
+pass in on in2 inet all flags S/SA keep state
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
 pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
 pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
 pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
 pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
-pass out on in2 all flags S/SA keep state
+pass out on in2 inet all flags S/SA keep state
 8001: back: )
 8002: back: )
 8003: back: )
@@ -219,13 +219,13 @@ $ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
 pfctl: Syntax error in config file: pf rules not loaded
 (exit 1)
 block drop all
-pass in on in2 all flags S/SA keep state
+pass in on in2 inet all flags S/SA keep state
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
 pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
 pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
 pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
 pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
-pass out on in2 all flags S/SA keep state
+pass out on in2 inet all flags S/SA keep state
 8001: back: )
 8002: back: )
 8003: back: )
@@ -239,13 +239,13 @@ $ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
 pfctl: Syntax error in config file: pf rules not loaded
 (exit 1)
 block drop all
-pass in on in2 all flags S/SA keep state
+pass in on in2 inet all flags S/SA keep state
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
 pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
 pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
 pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
 pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
-pass out on in2 all flags S/SA keep state
+pass out on in2 inet all flags S/SA keep state
 8001: back: )
 8002: back: )
 8003: back: )
@@ -260,13 +260,13 @@ $ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
 pfctl: Syntax error in config file: pf rules not loaded
 (exit 1)
 block drop all
-pass in on in2 all flags S/SA keep state
+pass in on in2 inet all flags S/SA keep state
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
 pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
 pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
 pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
 pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
-pass out on in2 all flags S/SA keep state
+pass out on in2 inet all flags S/SA keep state
 8001: back: )
 8002: back: )
 8003: back: )
@@ -280,13 +280,13 @@ $ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
 pfctl: Syntax error in config file: pf rules not loaded
 (exit 1)
 block drop all
-pass in on in2 all flags S/SA keep state
+pass in on in2 inet all flags S/SA keep state
 match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
 pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
 pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
 pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
 pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
-pass out on in2 all flags S/SA keep state
+pass out on in2 inet all flags S/SA keep state
 8001: back: )
 8002: back: )
 8003: back: )
