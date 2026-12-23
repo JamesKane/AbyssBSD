@@ -186,6 +186,23 @@ fn handle(frame: &mut TrapFrame) {
         unsafe { crate::abyss_syscall(frame) };
         return;
     }
+    // An access of the kernel's to its own half while the entry that maps it
+    // was being replaced. First: the rest may use what is not mapped yet.
+    // Not an access made with EL0's rights, which finds nothing there where
+    // EL0's view of the kernel half is closed (FEAT_E0PD): that one is the
+    // copy routines' to report.
+    if same_el
+        && let Trap::DataAbort {
+            address,
+            status: FaultStatus::Translation(_),
+            ..
+        } = trap
+        && address >> 63 == 1
+        && (crate::fixup::is_probe(frame.elr) || crate::fixup::lookup(frame.elr).is_none())
+        && crate::mmu::retry_fault(address)
+    {
+        return;
+    }
     let fixup = same_el.then(|| crate::fixup::lookup(frame.elr)).flatten();
     if same_el
         && let Trap::InstructionAbort { address, .. } = trap

@@ -106,7 +106,7 @@ fn set_leaf(
     Ok(replaced)
 }
 
-fn user_page() -> Option<vm::PhysAddr> {
+pub(super) fn user_page() -> Option<vm::PhysAddr> {
     use vm::pageout::AllocClass::{Normal, System};
     if let Some(pa) = alloc_pages_for(Order::ZERO, Normal) {
         if super::pageout::needed() {
@@ -129,6 +129,11 @@ fn user_page() -> Option<vm::PhysAddr> {
             return Some(pa);
         }
     }
+    while super::combining::trim(256) > 0 {
+        if let Some(pa) = alloc_pages_for(Order::ZERO, Normal) {
+            return Some(pa);
+        }
+    }
     // A batch, so the next allocations find pages too.
     while vm::object::reclaim_clean(256) > 0 {
         if let Some(pa) = alloc_pages_for(Order::ZERO, Normal) {
@@ -147,8 +152,8 @@ fn reservation_order() -> Order {
         .expect("a reservation is a buddy block")
 }
 
-/// Frames held unused in reservations: counted free, and given back when
-/// memory is short.
+/// Frames held unused in reservations, and as write-combined ones: counted
+/// free, and given back when memory is short.
 pub(crate) static RESERVED_FRAMES: sync::PerCpuCounter = sync::PerCpuCounter::new();
 
 /// Tables replaced by one large mapping, tries that found the table's
@@ -253,15 +258,32 @@ unsafe impl PageOps for KernelPages {
         free_single_pages_run(first.addr(), count);
     }
 
-    fn uncache(&self, pfn: Pfn) {
-        #[cfg(target_arch = "x86_64")]
-        // SAFETY: a page of RAM, reached through the DMAP; the lines are
-        // written back and dropped.
-        unsafe {
-            crate::arch::cpu::flush_cache_range(Self::page(pfn), PAGE_BYTES);
+    fn alloc_combining(&self, order: u32) -> Option<Pfn> {
+        let first = super::combining::take(order)?;
+        let pages = 1u64 << order;
+        for k in 0..pages {
+            // SAFETY: frames the pool just handed out, in the DMAP, used by
+            // no one.
+            unsafe { core::ptr::write_bytes(Self::page(Pfn(first.0 + k)), 0, PAGE_BYTES) };
         }
-        #[cfg(target_arch = "aarch64")]
-        crate::arch::cache::clean_to_poc(Self::page(pfn) as usize, PAGE_BYTES);
+        // The zeros leave this CPU's combining buffers before anyone else
+        // maps the frames.
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        OBJECT_PAGES.add(
+            i64::try_from(pages).unwrap_or(0),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        Some(first)
+    }
+
+    fn free_combining(&self, pfn: Pfn) {
+        OBJECT_PAGES.add(-1, core::sync::atomic::Ordering::Relaxed);
+        super::mapped::freeing(pfn.addr());
+        super::combining::give(pfn);
+    }
+
+    fn frame_attr(&self, pfn: Pfn) -> Option<MemAttr> {
+        super::combining::holds(pfn).then_some(MemAttr::WriteCombining)
     }
 
     fn alloc_copy(&self, from: Pfn) -> Option<Pfn> {

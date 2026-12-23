@@ -234,6 +234,33 @@ pub enum UnmapError {
     LargePage(VirtAddr),
 }
 
+/// Why the cache type of a range could not be changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetypeError {
+    /// Address or length are not 4 KiB aligned.
+    Misaligned,
+    /// Part of the range is not mapped.
+    NotMapped(VirtAddr),
+    /// A leaf covers the range and more: [`PageTable::next_split`] first.
+    LargePage(VirtAddr),
+    /// No frame for a table.
+    OutOfMemory,
+}
+
+/// A large leaf's replacement: a table that maps the same, filled in and
+/// not yet linked ([`PageTable::next_split`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Split {
+    /// The table the large leaf is in.
+    pub table: PhysAddr,
+    /// Its index there.
+    pub index: usize,
+    /// The entry to put in its place.
+    pub entry: u64,
+    /// The table it points to, the caller's to free if it is not linked.
+    pub made: PhysAddr,
+}
+
 /// What [`PageTable::each_leaf`] comes upon.
 #[derive(Clone, Copy, Debug)]
 enum Visit {
@@ -944,6 +971,125 @@ impl<F: Format> PageTable<F> {
         });
     }
 
+    /// The leaf that maps `va`: the table it is in, its index and level.
+    fn leaf_at(&self, mem: &mut impl Memory, va: VirtAddr) -> Option<(PhysAddr, usize, Level)> {
+        let mut table = self.root;
+        let mut level = Level::ROOT;
+        loop {
+            let i = level.index(va);
+            let e = mem.frame(table)[i];
+            if !F::is_valid(e) {
+                return None;
+            }
+            if level.0 == 1 || !F::is_table(e, level) {
+                return Some((table, i, level));
+            }
+            table = F::address(e, level);
+            level = Level(level.0 - 1);
+        }
+    }
+
+    /// The first leaf that maps part of `[va, va + len)` and memory outside
+    /// it, with a table of the next smaller leaves made to replace it;
+    /// `None` when no leaf reaches outside the range. The caller links it
+    /// ([`Self::link`], or by hand where the memory it maps is in use and
+    /// the architecture wants the old entry gone first) and asks again.
+    ///
+    /// # Errors
+    ///
+    /// `NotMapped`, `Misaligned`, and `OutOfMemory` with nothing changed.
+    pub fn next_split(
+        &self,
+        mem: &mut impl Memory,
+        va: VirtAddr,
+        len: u64,
+    ) -> Result<Option<Split>, RetypeError> {
+        let small = PageSize::Size4K.bytes();
+        if !va.is_aligned(small) || !len.is_multiple_of(small) {
+            return Err(RetypeError::Misaligned);
+        }
+        let mut done = 0;
+        while done < len {
+            let v = va + done;
+            let (table, index, level) = self.leaf_at(mem, v).ok_or(RetypeError::NotMapped(v))?;
+            let span = level.span();
+            if v.is_aligned(span) && len - done >= span {
+                done += span;
+                continue;
+            }
+            let below = Level(level.0 - 1);
+            let size = PageSize::at_level(below).ok_or(RetypeError::Misaligned)?;
+            let e = mem.frame(table)[index];
+            let (base, attrs) = (F::address(e, level), F::attrs(e, level));
+            let next = mem.alloc_frame().ok_or(RetypeError::OutOfMemory)?;
+            for (n, slot) in (0u64..).zip(mem.frame(next).iter_mut()) {
+                *slot = F::leaf(base + n * size.bytes(), size, attrs);
+            }
+            return Ok(Some(Split {
+                table,
+                index,
+                entry: F::table(next),
+                made: next,
+            }));
+        }
+        Ok(None)
+    }
+
+    /// Puts a [`Split`] in its place, where the old and the new translation
+    /// may be in use together. The caller flushes whatever part of the range
+    /// it then changes, before relying on the change.
+    pub fn link(&mut self, mem: &mut impl Memory, split: Split) {
+        // Other CPUs walk the new table as soon as they can see it: its
+        // entries are written first.
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+        mem.frame(split.table)[split.index] = split.entry;
+    }
+
+    /// Changes how the caches treat `[va, va + len)`, which whole leaves
+    /// map ([`Self::next_split`]), and nothing else about it. Nobody may be
+    /// using the range: where the architecture wants it, its entries are
+    /// gone for a moment. The caller flushes the translations, then the
+    /// caches.
+    ///
+    /// # Errors
+    ///
+    /// `NotMapped`, `LargePage`, `Misaligned`; leaves before the failure
+    /// are already changed.
+    pub fn retype(
+        &mut self,
+        mem: &mut impl Memory,
+        va: VirtAddr,
+        len: u64,
+        cache: Cache,
+    ) -> Result<(), RetypeError> {
+        let small = PageSize::Size4K.bytes();
+        if !va.is_aligned(small) || !len.is_multiple_of(small) {
+            return Err(RetypeError::Misaligned);
+        }
+        let mut done = 0;
+        while done < len {
+            let v = va + done;
+            let (table, index, level) = self.leaf_at(mem, v).ok_or(RetypeError::NotMapped(v))?;
+            let span = level.span();
+            if !v.is_aligned(span) || len - done < span {
+                return Err(RetypeError::LargePage(v));
+            }
+            let size = PageSize::at_level(level).ok_or(RetypeError::Misaligned)?;
+            let e = mem.frame(table)[index];
+            let attrs = F::attrs(e, level);
+            if attrs.cache != cache {
+                let new = F::leaf(F::address(e, level), size, Attrs { cache, ..attrs });
+                if F::BREAK_BEFORE_MAKE {
+                    mem.frame(table)[index] = 0;
+                    mem.invalidate_broken(v);
+                }
+                mem.frame(table)[index] = new;
+            }
+            done += span;
+        }
+        Ok(())
+    }
+
     /// Frees the tables below the root entries covering `[va, va + len)`
     /// and clears those entries, and frees the tables set aside. The leaves' pages are the caller's; it
     /// clears them first and flushes the TLB after.
@@ -1505,6 +1651,93 @@ mod tests {
         let t = pt.translate(&mut mem, va).unwrap();
         assert_eq!((t.size, t.attrs), (PageSize::Size2M, Attrs::KERNEL_RW));
         assert!(mem.broken.is_empty());
+    }
+
+    /// Part of the direct map changes its cache type: the large leaves over
+    /// it are split down to it, and everything around it maps as before.
+    fn retypes<F: Format>() {
+        const GIB: u64 = 1 << 30;
+        let mut mem = VecMemory::default();
+        let mut pt = PageTable::<F>::new(&mut mem, PageSize::Size1G).unwrap();
+        let va = VirtAddr::new(0xffff_8000_0000_0000);
+        pt.map(&mut mem, va, PhysAddr::ZERO, 2 * GIB, Attrs::KERNEL_RW)
+            .unwrap();
+        let block = va + 5 * LARGE;
+        let split_all = |pt: &mut PageTable<F>, mem: &mut VecMemory, at, len| {
+            let mut n = 0;
+            while let Some(s) = pt.next_split(mem, at, len).unwrap() {
+                pt.link(mem, s);
+                n += 1;
+            }
+            n
+        };
+        assert_eq!(
+            pt.retype(&mut mem, block, LARGE, Cache::WriteCombining),
+            Err(RetypeError::LargePage(block))
+        );
+        // One split makes 2 MiB leaves; a whole one needs no other.
+        assert_eq!(split_all(&mut pt, &mut mem, block, LARGE), 1);
+        pt.retype(&mut mem, block, LARGE, Cache::WriteCombining)
+            .unwrap();
+        assert_eq!(mem.broken.is_empty(), !F::BREAK_BEFORE_MAKE);
+        let look = |pt: &PageTable<F>, mem: &mut VecMemory, at: VirtAddr| {
+            let t = pt.translate(mem, at).unwrap();
+            assert_eq!(t.pa.get(), at.get() - va.get());
+            assert_eq!(
+                Attrs {
+                    cache: Cache::WriteBack,
+                    ..t.attrs
+                },
+                Attrs::KERNEL_RW
+            );
+            (t.size, t.attrs.cache)
+        };
+        use Cache::{WriteBack, WriteCombining};
+        use PageSize::{Size1G, Size2M, Size4K};
+        assert_eq!(look(&pt, &mut mem, block), (Size2M, WriteCombining));
+        assert_eq!(
+            look(&pt, &mut mem, block + 0x1000),
+            (Size2M, WriteCombining)
+        );
+        assert_eq!(look(&pt, &mut mem, block - 0x1000), (Size2M, WriteBack));
+        assert_eq!(look(&pt, &mut mem, block + LARGE), (Size2M, WriteBack));
+        assert_eq!(look(&pt, &mut mem, va + GIB), (Size1G, WriteBack));
+        // A single page inside another block.
+        let page = va + 9 * LARGE + 0x3000;
+        assert_eq!(split_all(&mut pt, &mut mem, page, 0x1000), 1);
+        pt.retype(&mut mem, page, 0x1000, WriteCombining).unwrap();
+        assert_eq!(look(&pt, &mut mem, page), (Size4K, WriteCombining));
+        assert_eq!(look(&pt, &mut mem, page + 0x1000), (Size4K, WriteBack));
+        // A page of a gigabyte not split yet takes both splits.
+        assert_eq!(split_all(&mut pt, &mut mem, va + GIB, 0x1000), 2);
+        // And back.
+        pt.retype(&mut mem, block, LARGE, WriteBack).unwrap();
+        assert_eq!(look(&pt, &mut mem, block), (Size2M, WriteBack));
+        // No frame: said, with the leaf as it was.
+        pt.map(
+            &mut mem,
+            va + 4 * GIB,
+            PhysAddr::new(4 * GIB),
+            GIB,
+            Attrs::KERNEL_RW,
+        )
+        .unwrap();
+        mem.limit = Some(0);
+        assert_eq!(
+            pt.next_split(&mut mem, va + 4 * GIB, LARGE),
+            Err(RetypeError::OutOfMemory)
+        );
+        assert_eq!(look(&pt, &mut mem, va + 4 * GIB), (Size1G, WriteBack));
+        assert_eq!(
+            pt.next_split(&mut mem, va + 3 * GIB, LARGE),
+            Err(RetypeError::NotMapped(va + 3 * GIB))
+        );
+    }
+
+    #[test]
+    fn retyping_both_formats() {
+        retypes::<x86_64::X86_64>();
+        retypes::<aarch64::Aarch64>();
     }
 
     /// 512 user pages from `va`, frames from `pa`, in their own table.

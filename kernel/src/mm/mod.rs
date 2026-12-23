@@ -15,6 +15,7 @@
 //! nobody has used yet to the buddy allocator, and retires the boot
 //! allocator.
 
+mod combining;
 pub(crate) mod dma;
 mod heap;
 pub(crate) mod kmem;
@@ -909,8 +910,8 @@ pub(crate) fn reservations_from_env() {
     }
 }
 
-/// Frames held unused in reservations: free to whoever needs them, once
-/// asked back.
+/// Frames held unused in reservations and as write-combined ones: free to
+/// whoever needs them, once asked back.
 pub(crate) fn reserved_frames() -> u64 {
     let held = space::RESERVED_FRAMES.sum(core::sync::atomic::Ordering::Relaxed);
     u64::try_from(held).unwrap_or(0)
@@ -1315,6 +1316,114 @@ pub(super) fn copy_kernel_half(root: PhysAddr) {
 #[cfg_attr(not(feature = "ktest"), allow(dead_code))]
 pub(crate) fn translate(va: VirtAddr) -> Option<pt::Translation> {
     KERNEL_MAP.lock().as_ref()?.translate(&mut Frames, va)
+}
+
+/// Changes the cache type of the RAM at `[pa, pa + len)` in the direct map,
+/// on every CPU, with no line of it left in a cache (`pmap_change_attr`).
+/// The frames are the caller's alone, and in no other mapping, but for one
+/// of `/dev/mem` that touched them before: like FreeBSD's, that one is not
+/// looked for, and is its (privileged) user's to answer for. Thread
+/// context, interrupts enabled, no spin locks held.
+///
+/// # Errors
+///
+/// Without memory for a table, before the type of any of it has changed.
+fn set_direct_map_cache(pa: PhysAddr, len: u64, cache: pt::Cache) -> Result<(), pt::RetypeError> {
+    let va = dmap(pa).ok_or(pt::RetypeError::NotMapped(VirtAddr::new(0)))?;
+    #[cfg(target_arch = "aarch64")]
+    let window = split_window().ok_or(pt::RetypeError::OutOfMemory)?;
+    let done = {
+        let mut map = KERNEL_MAP.lock();
+        let table = map.as_mut().expect("kernel map");
+        loop {
+            match table.next_split(&mut Frames, va, len) {
+                // The tables that replace a leaf map the same, and x86 may
+                // hold both translations until the flush below.
+                #[cfg(target_arch = "x86_64")]
+                Ok(Some(split)) => table.link(&mut Frames, split),
+                #[cfg(target_arch = "aarch64")]
+                Ok(Some(split)) => {
+                    if let Err(e) = link_live(table, window, split) {
+                        free_pages(split.made, Order::ZERO);
+                        break Err(e);
+                    }
+                }
+                Ok(None) => {
+                    #[cfg(target_arch = "x86_64")]
+                    break table.retype(&mut Frames, va, len, cache);
+                    #[cfg(target_arch = "aarch64")]
+                    // SAFETY: under the kernel map's lock.
+                    break unsafe {
+                        arch::mmu::while_breaking(|| table.retype(&mut Frames, va, len, cache))
+                    };
+                }
+                Err(e) => break Err(e),
+            }
+        }
+    };
+    crate::smp::shootdown_kernel(va, len);
+    // On x86 a CPU answers before it flushes (`on_call_ipi`). It takes the
+    // next call only when it is done with that one, so once an empty one is
+    // answered nothing can bring a line in under the old type.
+    #[cfg(target_arch = "x86_64")]
+    crate::smp::shootdown_kernel(va, 0);
+    let (at, n) = (va.get(), usize::try_from(len).unwrap_or(0));
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: RAM in the direct map, mapped throughout; its lines are
+    // written back and dropped.
+    unsafe {
+        arch::cpu::flush_cache_range(at as *const u8, n);
+    }
+    #[cfg(target_arch = "aarch64")]
+    arch::cache::invalidate_to_poc(usize::try_from(at).unwrap_or(0), n);
+    done
+}
+
+/// The page of kernel addresses [`link_live`] reaches a table through.
+#[cfg(target_arch = "aarch64")]
+fn split_window() -> Option<VirtAddr> {
+    static WINDOW: AtomicU64 = AtomicU64::new(0);
+    let at = WINDOW.load(Ordering::Acquire);
+    if at != 0 {
+        return Some(VirtAddr::new(at));
+    }
+    let made = KVA.lock().alloc(4096, 4096).ok()?;
+    match WINDOW.compare_exchange(0, made, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => Some(VirtAddr::new(made)),
+        Err(other) => {
+            let _ = KVA.lock().free(made, 4096);
+            Some(VirtAddr::new(other))
+        }
+    }
+}
+
+/// Puts a split of the direct map in its place while other CPUs use the
+/// memory it maps. Arm wants the old entry gone first, and for that moment
+/// the block is not mapped: the table itself may be in it, so it is written
+/// through `window` (`pmap_demote_l1`), and an access from another CPU
+/// faults and is tried again (`mmu::retry_fault`). The kernel map's lock,
+/// which the caller holds, keeps interrupts masked and the window ours.
+#[cfg(target_arch = "aarch64")]
+fn link_live(
+    table: &mut PageTable<Format>,
+    window: VirtAddr,
+    split: pt::Split,
+) -> Result<(), pt::RetypeError> {
+    table
+        .map(&mut Frames, window, split.table, 4096, Attrs::KERNEL_RW)
+        .map_err(|_| pt::RetypeError::OutOfMemory)?;
+    arch::mmu::sync_new_mappings();
+    let entry = (window.get() as *mut u64).wrapping_add(split.index);
+    // SAFETY: the window maps the table the split names, whose entries are
+    // ours under the map's lock, and the new entry maps what the old one
+    // did. This CPU's stack and the kernel's code and statics are in no
+    // block of the direct map.
+    unsafe { arch::mmu::replace_live(entry, split.entry) };
+    table
+        .unmap(&mut Frames, window, 4096, |_| {})
+        .unwrap_or_else(|e| panic!("the split window: {e:?}"));
+    arch::mmu::flush_page(window);
+    Ok(())
 }
 
 /// Calls `f` for every leaf of the live kernel tables, the direct map

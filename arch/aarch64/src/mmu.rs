@@ -2,7 +2,7 @@
 //! Loading page tables and TLB maintenance.
 
 use core::arch::asm;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use addr::PhysAddr;
 
@@ -161,6 +161,99 @@ pub unsafe fn with_tables<R>(root: PhysAddr, f: impl FnOnce() -> R) -> R {
 pub fn flush_all() {
     // SAFETY: TLB invalidation has no effect on memory contents.
     unsafe { asm!("tlbi vmalle1", "dsb ish", "isb", options(nostack)) };
+}
+
+/// Odd while an entry of the kernel's tables that maps memory in use is out
+/// ([`while_breaking`]).
+static BREAKING: AtomicU64 = AtomicU64::new(0);
+
+/// Runs `f`, which replaces entries of the kernel's tables by way of an
+/// invalid one: accesses that fault on them meanwhile are tried again
+/// ([`retry_fault`]).
+///
+/// # Safety
+///
+/// One caller at a time (the kernel map's lock): two would make the count
+/// even while an entry is out, and an access that faults then is fatal.
+pub unsafe fn while_breaking<R>(f: impl FnOnce() -> R) -> R {
+    BREAKING.fetch_add(1, Ordering::SeqCst);
+    let r = f();
+    BREAKING.fetch_add(1, Ordering::SeqCst);
+    r
+}
+
+/// Replaces the live block entry at `entry` by a table that maps the same,
+/// the old translations gone from every CPU in between, as the architecture
+/// wants (`pmap_update_entry`). Until the new entry is in, the CPU touches
+/// `entry` and nothing else.
+///
+/// # Safety
+///
+/// The caller holds the kernel map's lock. `entry` is an entry of its tables,
+/// mapped outside what it maps; `new` maps the same memory the same way; the stack and the
+/// kernel's image are outside it; and interrupts are masked.
+pub unsafe fn replace_live(entry: *mut u64, new: u64) {
+    let replace = || {
+        // SAFETY: by `replace_live`'s contract. Everything is flushed, not one
+        // address: a block may be cached in pieces, and splits are few. The
+        // flush is repeated for the CPUs `finish_broadcast` names.
+        unsafe {
+            asm!(
+                "dsb ish",
+                "str xzr, [{entry}]",
+                "dsb ishst",
+                "tlbi vmalle1is",
+                "dsb ish",
+                "tlbi vmalle1is",
+                "dsb ish",
+                "isb",
+                "str {new}, [{entry}]",
+                "dsb ishst",
+                "isb",
+                entry = in(reg) entry,
+                new = in(reg) new,
+                options(nostack),
+            );
+        }
+    };
+    // SAFETY: the caller may change the kernel's tables, so it holds their
+    // lock.
+    unsafe { while_breaking(replace) };
+}
+
+/// Whether the kernel's access to `address`, which found no translation,
+/// should be tried again: there is one now, the fault having come while an
+/// entry was being replaced. Waits while one still is. Uses the stack and
+/// the kernel's statics alone: this CPU's own data may be in what is not
+/// mapped.
+pub(crate) fn retry_fault(address: u64) -> bool {
+    loop {
+        let before = BREAKING.load(Ordering::SeqCst);
+        let par: u64;
+        // SAFETY: translates an address and accesses nothing; interrupts
+        // are masked, so PAR_EL1 is this CPU's to use.
+        unsafe {
+            asm!(
+                // The count is read before the walk: a load orders later
+                // accesses, but not a translation.
+                "dsb ishld",
+                "isb",
+                "at s1e1r, {address}",
+                "isb",
+                "mrs {par}, par_el1",
+                address = in(reg) address,
+                par = out(reg) par,
+                options(nostack),
+            );
+        }
+        if par & 1 == 0 {
+            return true;
+        }
+        if before.is_multiple_of(2) && BREAKING.load(Ordering::SeqCst) == before {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
 }
 
 /// Makes entries that changed from invalid to valid visible to table

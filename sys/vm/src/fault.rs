@@ -219,7 +219,7 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
             )
         }
     };
-    let attr = object.memattr();
+    let attr = object.attr_of(index, pfn);
     Ok(Outcome::Map(Resolved {
         page,
         pfn,
@@ -276,7 +276,7 @@ pub fn prefault(map: &VmMap, va: VirtAddr, around: u64) -> alloc::vec::Vec<Resol
                 page: addr,
                 pfn,
                 prot,
-                attr: object.memattr(),
+                attr: object.attr_of(entry.index_of(addr), pfn),
             }),
             None => break,
         }
@@ -353,7 +353,7 @@ pub fn resident_run(
                 page: addr,
                 pfn,
                 prot,
-                attr: object.memattr(),
+                attr: object.attr_of(entry.index_of(addr), pfn),
             });
         }
         addr = VirtAddr::new(addr.get() + PAGE_SIZE);

@@ -11,6 +11,7 @@
 //! Behavior reference: sys/x86/x86/mp_x86.c, sys/arm64/arm64/mp_machdep.c,
 //! sys/x86/x86/mp_x86.c (smp_targeted_tlb_shootdown).
 
+#[cfg(target_arch = "x86_64")]
 use alloc::alloc::{Layout, alloc_zeroed};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -36,6 +37,7 @@ static ONLINE: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_C
 /// # Safety
 ///
 /// `T` is not zero-sized, and all-zero bytes are a valid value of it.
+#[cfg(target_arch = "x86_64")]
 unsafe fn leak_zeroed<T>() -> &'static mut T {
     let layout = Layout::new::<T>();
     // SAFETY: `T` is not zero-sized (the caller's contract).
@@ -285,6 +287,52 @@ fn prepare_trampoline(low: addr::PhysAddr) {
     }
 }
 
+/// A started CPU's own block, in the kernel's image and not on the heap: the
+/// exception entry from EL0 reads it before it has saved where it came from,
+/// so a fault there cannot be tried again, and the direct map, where the
+/// heap is, may be without an entry for a moment (`mmu::retry_fault`).
+#[cfg(target_arch = "aarch64")]
+#[repr(align(128))]
+struct BlockSlot {
+    block: core::cell::UnsafeCell<arch::cpu::CpuBlock>,
+    taken: AtomicBool,
+}
+
+// SAFETY: the block is reached only through the one reference `take` gives
+// out.
+#[cfg(target_arch = "aarch64")]
+unsafe impl Sync for BlockSlot {}
+
+#[cfg(target_arch = "aarch64")]
+impl BlockSlot {
+    #[allow(clippy::mut_from_ref, reason = "`taken` lets one caller have it")]
+    fn take(&'static self) -> &'static mut arch::cpu::CpuBlock {
+        assert!(
+            !self.taken.swap(true, Ordering::AcqRel),
+            "a CPU started twice"
+        );
+        // SAFETY: the only reference in use, as `taken` says.
+        unsafe { &mut *self.block.get() }
+    }
+
+    /// Lets the next CPU given this number have the block.
+    ///
+    /// # Safety
+    ///
+    /// The reference `take` gave is not used any more: the CPU never ran.
+    unsafe fn give_back(&self) {
+        self.taken.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+static CPU_BLOCKS: [BlockSlot; hal::MAX_CPUS] = [const {
+    BlockSlot {
+        block: core::cell::UnsafeCell::new(arch::cpu::CpuBlock::new()),
+        taken: AtomicBool::new(false),
+    }
+}; hal::MAX_CPUS];
+
 #[cfg(target_arch = "aarch64")]
 fn arch_start(cpu: CpuId, hw: u64, stack_top: u64) -> bool {
     use arch::smp;
@@ -296,9 +344,7 @@ fn arch_start(cpu: CpuId, hw: u64, stack_top: u64) -> bool {
             info.kernel.size,
         ));
     }
-    // SAFETY: the per-CPU block is not zero-sized, and is made of
-    // integers and raw pointers, of which all zeros are values.
-    let block = unsafe { leak_zeroed::<arch::cpu::CpuBlock>() };
+    let block = CPU_BLOCKS[cpu.index()].take();
     let start = Box::leak(Box::new(smp::ApStart {
         cpu: cpu.0,
         block,
@@ -322,6 +368,9 @@ fn arch_start(cpu: CpuId, hw: u64, stack_top: u64) -> bool {
     let r = unsafe { smp::psci_cpu_on(psci_conduit(), hw, entry, boot_pa.get()) };
     if r != 0 {
         kprintln!("smp: PSCI CPU_ON for {hw:#x} failed: {r}");
+        // SAFETY: the firmware refused, so no CPU was given this block, and
+        // `start`, which is leaked, is not looked at again.
+        unsafe { CPU_BLOCKS[cpu.index()].give_back() };
     }
     r == 0
 }
@@ -368,7 +417,9 @@ enum Targets {
 }
 
 /// Removes the stale kernel translations for `[va, va + len)` from every
-/// CPU, this one included, and waits until the others have. Call with
+/// CPU, this one included, and waits until the others have answered: on x86
+/// each does so just before it flushes (`on_call_ipi`), and runs nothing else
+/// in between. Call with
 /// interrupts enabled and no spin locks held: other initiators must be able
 /// to interrupt the wait.
 ///

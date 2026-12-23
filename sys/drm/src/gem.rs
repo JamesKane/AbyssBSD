@@ -395,15 +395,10 @@ impl Gem {
             .object
             .page_for_write(self.offset + index)
             .map_err(|_| Errno::ENOMEM)?;
-        let wc = self.placement.cache == CacheMode::WriteCombine;
-        if wc {
-            // What the processor's write-combined mappings wrote is in
-            // memory, not in a line of the direct map.
-            self.object.uncache_page(pfn);
-        }
         self.object.access(pfn, f);
-        if wc {
-            self.object.uncache_page(pfn);
+        if self.placement.cache == CacheMode::WriteCombine {
+            // What `f` wrote leaves the processor's combining buffers.
+            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         }
         Ok(())
     }

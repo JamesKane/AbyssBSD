@@ -5001,3 +5001,51 @@ Of drivers, in safe code:
 | `hdac` and `xhci` on ACPI ignored a controller that did not stop | they say `still_running` |
 | `nvidia`: a detach left bus mastering off, and the flush page needs it | registering the page turns it on |
 | `vgapci` turns bus mastering on for its interrupt before `drmn` has reset the GPU | open (backlog X17) |
+
+## The cache type of a frame (backlog X18)
+
+Reviewed by one agent (Claude Opus 5.6), reading only, in two rounds: the change that gives a page frame one cache type in every mapping (GRAPHICS.md §4.2), then the fixes to what the first round found. The second round's fixes (one lock hold in `attr_of`, three comments) were made and tested by the author and have had no review of their own.
+
+### arch/aarch64/src/mmu.rs (addition: `while_breaking`, `replace_live`, `retry_fault`)
+- Invariants:
+  - One caller at a time breaks an entry (the kernel map's lock), so an odd count means that one is out.
+  - The entry is written through a mapping outside what it maps; the stack and the kernel's statics are outside the direct map; interrupts are masked.
+  - `PAR_EL1` has no other user.
+- Findings:
+  - BUG `retry_fault`: nothing ordered the read of the count before the `AT`, so a walk made while the entry was out could be judged by the count after it, and a good access was fatal. Resolution: `dsb ishld; isb` between them.
+  - UNSOUND `while_breaking` was safe, and two callers at once defeat it. Resolution: `unsafe fn`.
+  - UNSOUND, in `trap.rs` (safe code): an access with EL0's rights to a kernel address would have been tried again for ever where FEAT_E0PD hides that half from EL0. Not reachable. Resolution: instructions with a fixup are not retried, but for `probe_read`.
+
+### kernel/src/smp.rs (addition: `BlockSlot`)
+- Invariants: a slot is given out once, unless the firmware refused the start; the block is in the image because the entry from EL0 reads it before it has saved its state.
+- Findings:
+  - BUG: a refused `CPU_ON` left the slot taken, and the next CPU, given the same number, panicked the boot. Resolution: it is given back.
+  - Open: a CPU that checks in after it was given up as lost reads its start block from the heap before its vectors are set. Nothing splits the direct map that early otherwise.
+
+### kernel/src/mm/mod.rs (addition: `set_direct_map_cache`, `link_live`)
+- Invariants:
+  - The frames are the caller's alone.
+  - No type changes until every split is made, so a failure leaves the block as it was.
+  - The cache flush follows the end of every CPU's use of the old translations.
+- Findings:
+  - BUG (x86): a CPU answers a shootdown before it flushes, so the cache flush could run while another CPU still brought lines in. Resolution: an empty second call, which a CPU can answer only once it is done with the first.
+  - UNSOUND: a `/dev/mem` mapping that touched the frames before is not retyped. Resolution: documented; it is privileged, and FreeBSD's does not look either.
+  - UNSOUND (formal), `pt::PageTable::link`: the new table was published with nothing to order its contents before it. Resolution: a release fence. The entry itself is still a plain store.
+
+### kernel/src/mm/combining.rs
+- Invariants (the `unsafe` code is its tests'): the words are of blocks the test allocated, used only as atomics until the workers are joined.
+- Findings: none.
+
+### kernel/src/mm/space.rs (addition: `alloc_combining`)
+- Invariants: frames from the pool are in no object and no page table.
+- Findings: none.
+
+### sys/vm/src/object.rs (addition: write-combined frames)
+- Invariants: a write-combined object holds only frames of `alloc_combining`, and gives each back through `free_combining`; no object takes its pages over.
+- Findings (safe code):
+  - BUG `attr_of` went by the index, and a sharer's copy put there meanwhile gave the frame below the wrong type. Resolution: by the frame.
+  - BUG `attr_of` read the page and the object below under two holds of the lock, and a fold between them hid the page. Resolution: one hold.
+
+### sys/vm/src/map/tests.rs, sys/drm/src/tests.rs (additions)
+- Invariants: the test memories lend no address.
+- Findings: none.

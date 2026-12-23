@@ -141,7 +141,27 @@ single type behind GEM handles, dma-bufs, scanout buffers, and GPU allocations.
   [DRIVER-MODEL.md §9.1](DRIVER-MODEL.md#91-classes)'s `CdevOps::mmap` should be specified the
   same way when the char class is built.
 - Each mapping has a **cache attribute** chosen by the driver per buffer: write-back, write-combined,
-  or uncached. It is fixed while the buffer has any CPU mapping.
+  or uncached. It is fixed for the buffer's life.
+- **The type is the frame's, not the mapping's** (backlog X18; FreeBSD's `pmap_page_set_memattr`). Both
+  architectures leave memory mapped with two cache types undefined, and the kernel's direct map is a
+  mapping. So a write-combined buffer is made of write-combined *frames*:
+  - `PageOps::alloc_combining` takes them from a pool (`vm::typed`, `kernel/src/mm/combining.rs`) of blocks,
+    2 MiB where there is one: a whole leaf of the direct map. Adding a block rewrites its direct map
+    entries, flushes every CPU's translations of it, and then writes its lines back out of the caches.
+    FreeBSD does this for each page; a block at a time, a buffer costs no flush of its own.
+  - Freed frames stay in the pool for the next buffer and count as free. Blocks with none in use are made
+    write-back again and given back when the page daemon or an allocation is short of memory. A drop may
+    happen where the other CPUs cannot be waited for, so it never changes a type.
+  - The kernel reads and writes such a page through the direct map as programs do: reads are slow, and
+    there is no cache maintenance around it.
+  - `/dev/mem` maps a frame with the type it has when it is first touched; a mapping made before the type
+    changed is not looked for. A page a child copied out of a buffer it inherited as a
+    copy is an ordinary one, and the buffer's own pages never move into the child's object.
+  - On Arm, a large leaf in use is split by way of an invalid entry, so for a moment the block is not
+    mapped. The entry is written through another address, and an access from another CPU that faults is
+    tried again (`mmu::retry_fault`, as FreeBSD's `pmap_klookup` check). Nothing that the exception
+    entry touches before it has saved its state may be in the direct map: kernel stacks are not, and the
+    CPUs' own blocks are in the image.
 - **Population is at fault time**, under the object lock, never under a fence wait.
 - **Revocation.** `BufferObject::revoke_cpu_mappings()` tears down every user mapping, for eviction,
   for a moving `DeviceLocal` buffer, and for power transitions. The next access faults it back in.
@@ -1215,9 +1235,8 @@ one word, more when the engine is busy) was behind most of it:
 
 - **Write-combined buffers, read without snooping.** Mesa asks for `AMDGPU_GEM_CREATE_CPU_GTT_USWC` on most
   buffers (346 of 479 requests in a glmark2 run, 794 MiB): the processor only writes them. Such a buffer's
-  pages are now mapped write-combined for the processor (`Placement` write-combine; `Object::set_write_combining`,
-  and each page is written back out of the caches when it is made, `PageOps::uncache`, because the direct map
-  alias is write-back) and read by the engines with the PTE's snoop bit clear, as `drm-kmod` does. `bump
+  pages are now mapped write-combined for the processor (`Placement` write-combine; `Object::set_write_combining`;
+  since X18 the frames themselves are write-combined, direct map included, section 4.2) and read by the engines with the PTE's snoop bit clear, as `drm-kmod` does. `bump
   high-poly` went from 6,904 to 9,080 frames per second (FreeBSD 8,717). A first attempt that cleared the
   snoop bit of every large buffer with the processor's mappings still write-back made the engines read stale
   command buffers: the two sides have to change together.

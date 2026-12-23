@@ -34,6 +34,7 @@ pub mod object;
 pub mod pageout;
 pub mod phys;
 pub mod slab;
+pub mod typed;
 pub mod vmem;
 
 use core::fmt;

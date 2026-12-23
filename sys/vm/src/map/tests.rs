@@ -1306,6 +1306,124 @@ fn a_device_mapping_reaches_the_device_pages_write_combining() {
     assert_eq!(pages.live(), 0);
 }
 
+/// Memory whose write-combined frames are apart (numbers from 1 << 20).
+#[derive(Default)]
+struct Typed {
+    /// The live frames of each kind, and the next of each.
+    plain: Mutex<(u64, std::collections::BTreeSet<u64>)>,
+    combining: Mutex<(u64, std::collections::BTreeSet<u64>)>,
+}
+
+const COMBINING: u64 = 1 << 20;
+
+// SAFETY: no `page_ptr` of its own: the default lends no address.
+unsafe impl PageOps for Typed {
+    fn unmap(&self, _s: &sched::Sleepable, _cut: &[crate::object::Evicted]) {}
+    fn alloc_zeroed(&self) -> Option<Pfn> {
+        let mut s = self.plain.lock().unwrap();
+        s.0 += 1;
+        let n = s.0;
+        s.1.insert(n);
+        Some(Pfn(n))
+    }
+    fn alloc_copy(&self, _: Pfn) -> Option<Pfn> {
+        self.alloc_zeroed()
+    }
+    fn alloc_filled(&self, _: &mut dyn FnMut(&mut [u8])) -> Option<Pfn> {
+        self.alloc_zeroed()
+    }
+    fn free(&self, pfn: Pfn) {
+        assert!(self.plain.lock().unwrap().1.remove(&pfn.0), "{pfn:?}");
+    }
+    fn alloc_combining(&self, order: u32) -> Option<Pfn> {
+        let n = 1u64 << order;
+        let mut s = self.combining.lock().unwrap();
+        let first = COMBINING + s.0.next_multiple_of(n);
+        s.0 = first - COMBINING + n;
+        s.1.extend(first..first + n);
+        Some(Pfn(first))
+    }
+    fn free_combining(&self, pfn: Pfn) {
+        assert!(self.combining.lock().unwrap().1.remove(&pfn.0), "{pfn:?}");
+    }
+    fn frame_attr(&self, pfn: Pfn) -> Option<crate::object::MemAttr> {
+        (pfn.0 >= COMBINING).then_some(crate::object::MemAttr::WriteCombining)
+    }
+    fn access(&self, _: Pfn, _: &mut dyn FnMut(crate::object::PageBytes<'_>)) {}
+}
+
+fn resolved(map: &mut VmMap, page: u64, access: Access) -> crate::fault::Resolved {
+    match resolve(map, va(page), access) {
+        Ok(crate::fault::Outcome::Map(r)) => r,
+        other => panic!("page {page}: {other:?}"),
+    }
+}
+
+/// A child that inherited a graphics buffer's mapping as a copy
+/// (`minherit(INHERIT_COPY)`).
+#[test]
+fn a_private_mapping_maps_each_page_as_the_object_that_holds_it() {
+    use crate::object::MemAttr::{WriteBack, WriteCombining};
+    let ops: &'static Typed = Box::leak(Box::default());
+    let mut map = VmMap::new(VirtAddr::new(BASE)..VirtAddr::new(BASE + (1 << 30)), ops);
+    let buffer = Object::anonymous(ops);
+    buffer.set_write_combining();
+    buffer.set_shared();
+    map.insert(Entry::private(
+        range(0, 4),
+        Prot::RW,
+        Prot::ALL,
+        Arc::clone(&buffer),
+        0,
+    ))
+    .unwrap();
+    for k in 0..4 {
+        buffer.page_for_write(k).unwrap();
+    }
+    assert_eq!(resolved(&mut map, 0, Access::Read).attr, WriteCombining);
+    // The copy a write makes is an ordinary page; the others stay as they are.
+    let copy = resolved(&mut map, 1, Access::Write);
+    assert_eq!((copy.attr, copy.pfn.0 < COMBINING), (WriteBack, true));
+    assert_eq!(resolved(&mut map, 1, Access::Read).attr, WriteBack);
+    assert_eq!(resolved(&mut map, 2, Access::Read).attr, WriteCombining);
+    let around = crate::fault::prefault(&map, va(2), 1);
+    assert_eq!(around.len(), 2);
+    for r in around {
+        let its = if r.page == va(1) {
+            WriteBack
+        } else {
+            WriteCombining
+        };
+        assert_eq!(r.attr, its, "{:?}", r.page);
+    }
+    // A frame looked up before a sharer's copy replaced it keeps its type.
+    let shadow = Arc::clone(map.entry(va(1)).unwrap().object().unwrap());
+    let below = buffer.resident_page(1).unwrap();
+    assert_eq!(shadow.attr_of(1, below), WriteCombining);
+    assert_eq!(shadow.attr_of(1, copy.pfn), WriteBack);
+    drop(shadow);
+    // With the buffer's last other user gone its pages do not move up.
+    drop(buffer);
+    let r = resolved(&mut map, 3, Access::Read);
+    assert_eq!((r.attr, r.pfn.0 >= COMBINING), (WriteCombining, true));
+    drop(map);
+    assert!(ops.plain.lock().unwrap().1.is_empty());
+    assert!(ops.combining.lock().unwrap().1.is_empty());
+}
+
+#[test]
+fn memory_mapped_by_address_has_its_frames_own_type() {
+    use crate::object::MemAttr;
+    let ops: &'static Typed = Box::leak(Box::default());
+    let mut map = VmMap::new(VirtAddr::new(BASE)..VirtAddr::new(BASE + (1 << 30)), ops);
+    let mem = Object::device(ops, Pfn(COMBINING - 1), 2, MemAttr::WriteBack);
+    map.insert(Entry::shared(range(0, 2), Prot::RW, Prot::ALL, mem, 0))
+        .unwrap();
+    let attr = |map: &mut VmMap, k| resolved(map, k, Access::Read).attr;
+    assert_eq!(attr(&mut map, 0), MemAttr::WriteBack);
+    assert_eq!(attr(&mut map, 1), MemAttr::WriteCombining);
+}
+
 /// Pages in [`SGROWSIZ`].
 const GROW: u64 = SGROWSIZ / P;
 

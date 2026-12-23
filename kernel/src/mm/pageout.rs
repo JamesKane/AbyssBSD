@@ -311,6 +311,12 @@ fn daemon(s: &Sleepable) {
                 DFREE.fetch_add(broke, Ordering::Relaxed);
                 WORKED.fetch_add(broke, Ordering::Relaxed);
             }
+            let short = t.shortage(free_count());
+            if short > 0 {
+                let back = super::combining::trim(short);
+                DFREE.fetch_add(back, Ordering::Relaxed);
+                WORKED.fetch_add(back, Ordering::Relaxed);
+            }
         }
         let free = free_count();
         if !t.paging_needed(free) {

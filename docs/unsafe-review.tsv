@@ -10,7 +10,7 @@ arch/aarch64/src/fixup.rs	a0f6626d47fb99fd	7	46646038+	review agents (Claude Fab
 arch/aarch64/src/fpu.rs	7bdbefe1b61ee39a	8	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/gic.rs	4eaa59c7f96b8ff6	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/lib.rs	621906684b6fb365	39	d29594a5	self-review by Claude Sonnet 5.5 (solo, not independent); see UNSAFE-REVIEW.md
-arch/aarch64/src/mmu.rs	5af9656bf5ab31ce	10	67ac21c9+	the change's author (Claude Opus 5.5), reading; tested
+arch/aarch64/src/mmu.rs	f0d7e816bd7451d7	13	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 arch/aarch64/src/smp.rs	0bb736439dc0daa3	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/timer.rs	93a9aa4d9a882db2	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/trap.rs	626559eee95d441d	10	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -96,12 +96,13 @@ kernel/src/ktrace.rs	284e37fdf0590a70	11	46646038+	review agents (Claude Fable 5
 kernel/src/main.rs	8a3682f047fae2d8	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/md.rs	e850ed985553c039	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/memdev.rs	63f958ecb1848239	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/mm/combining.rs	4ec70bb6bc5f8cae	2	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 kernel/src/mm/dma.rs	6b6534a2440c6069	1	92302233+	review agent (Claude Opus 5.5), one round; fixes by the lead, tested
 kernel/src/mm/heap.rs	25779dd838659215	2	c74b0ef7	self-review by Claude Sonnet 5.5 (solo, not independent); see UNSAFE-REVIEW.md
 kernel/src/mm/kmem.rs	71a58d1bfda5a6fa	4	171f7120+	ninth review agent (Claude Sonnet 5.5); its fixes by the lead, tested
-kernel/src/mm/mod.rs	64dd07e42f7c4f80	11	ef863f7a	review agent (Claude Opus 5.5) of Kva::make_room, sound; its two hardening points applied by the lead; the rest as before (two review agents, Claude Sonnet 5.5, at 8519707f+)
+kernel/src/mm/mod.rs	0ebbb512721ce35e	14	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 kernel/src/mm/pageout.rs	1c39a8fcb3417635	3	dcd8712b	review agent (Claude Sonnet 5.5), reading only, two rounds of the uncommitted step; fixes by the lead, tested, not all reviewed again
-kernel/src/mm/space.rs	4f8eface0686a98d	14	8519707f+	two review agents (Claude Sonnet 5.5); since then the whole-block change by the lead, tested, not reviewed
+kernel/src/mm/space.rs	926a004a4d74331d	14	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 kernel/src/net/bpf.rs	941067786e6261cf	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/net/bridge.rs	d4172b7355e57a35	8	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/net/mod.rs	db1256bb21df4411	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -121,7 +122,7 @@ kernel/src/shared_page.rs	7015fc5501c8b3f7	8	46646038+	review agents (Claude Fab
 kernel/src/signal/aarch64.rs	aa2d856e8d786ec4	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/signal/mod.rs	dfe4911992dde256	19	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/signal/x86_64.rs	26638f002d598980	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/smp.rs	8c21fd175931413e	8	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/smp.rs	1ae5607e58f7e8e2	11	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 kernel/src/softclock.rs	2c242e0109d081fa	12	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/sound.rs	7341f8cfa54b979f	1	c5acba43	session lead (Claude Sonnet 5.5), one site
 kernel/src/statclock.rs	c643ac1afdd56f71	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -228,7 +229,7 @@ sys/bus/src/provider.rs	5ce563474f2b27ad	4	46646038+	review agents (Claude Fable
 sys/bus/src/sysctl.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/cpufreq/src/lib.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/crypto/src/lib.rs	a7992c5e78a16461	8	24aa199e+	the change's author (Claude Opus 5.5), reading; tested
-sys/drm/src/tests.rs	6e359c5573760bca	2	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested
+sys/drm/src/tests.rs	906b4ab5afa7369a	2	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 sys/epoch/src/tests.rs	d56c2190a91cc873	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/event/src/kqueue.rs	d0a58614ccd3a53a	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/gpio/src/acpi_space/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -277,8 +278,8 @@ sys/virtio/src/tests.rs	3cb351880d8403c4	1	46646038+	review agents (Claude Fable
 sys/vm/src/dma.rs	2c4f1ef46e94db83	24	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
 sys/vm/src/dma/owner.rs	732fb4a75865fba6	3	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
 sys/vm/src/dma/tests.rs	8bcbbca466573902	15	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
-sys/vm/src/map/tests.rs	8c98477e61eb9621	4	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested
-sys/vm/src/object.rs	0f3c674ade9c2b6e	25	8519707f+	two review agents (Claude Sonnet 5.5); since then the whole-block change by the lead, tested, not reviewed
+sys/vm/src/map/tests.rs	7ba4fcef31bea366	5	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
+sys/vm/src/object.rs	702d13accb86bbbb	25	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 sys/vm/src/object/reserv.rs	f03d3464c43936f3	4	ceb84c49+	review agent (Claude Sonnet 5.5), reading only
 sys/vm/src/object/tests.rs	98861f67034d70d6	3	dcd8712b	review agent (Claude Sonnet 5.5), reading only, two rounds of the uncommitted step; fixes by the lead, tested, not all reviewed again
 sys/vm/src/slab.rs	89609c53c334c021	46	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

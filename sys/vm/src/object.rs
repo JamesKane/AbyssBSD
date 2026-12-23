@@ -291,10 +291,29 @@ pub unsafe trait PageOps: Sync {
     fn alloc_block(&self, _order: u32) -> Option<Pfn> {
         None
     }
-    /// Writes back and drops every cache line of page `pfn`, so that it can
-    /// be mapped write-combined without a stale line of the direct map
-    /// writing over it later. Nothing where the caches are not an issue.
-    fn uncache(&self, _pfn: Pfn) {}
+    /// `2^order` consecutive zeroed pages (as [`Self::alloc_block`]) that are
+    /// write-combined in every mapping of them, the direct map included:
+    /// [`Self::access`] reaches them so too, and no line of them is in a
+    /// cache. Each goes back alone, through [`Self::free_combining`]. The
+    /// default is for memory whose caches are not an issue.
+    fn alloc_combining(&self, order: u32) -> Option<Pfn> {
+        if order == 0 {
+            self.alloc_zeroed()
+        } else {
+            self.alloc_block(order)
+        }
+    }
+    /// Returns a page [`Self::alloc_combining`] made, that no page table
+    /// maps any more. Like [`Self::free`] it neither sleeps nor waits for
+    /// another processor.
+    fn free_combining(&self, pfn: Pfn) {
+        self.free(pfn);
+    }
+    /// The type frame `pfn` has in every mapping, if this memory keeps one
+    /// for it: what a mapping of physical memory by address must use.
+    fn frame_attr(&self, _pfn: Pfn) -> Option<MemAttr> {
+        None
+    }
     /// Calls `f` with page `pfn`'s contents.
     fn access(&self, pfn: Pfn, f: &mut dyn FnMut(PageBytes<'_>));
     /// Where page `pfn`'s bytes lie for as long as it is allocated (a
@@ -748,7 +767,7 @@ impl Evicted {
     /// function is safe, but nothing here checks that, and a frame freed
     /// while mapped is reused under its mapping.
     pub fn free(self) {
-        self.object.pages_ops.free(self.pfn);
+        self.object.free_frame(self.pfn);
     }
 }
 
@@ -930,7 +949,7 @@ pub fn swap_out_done(page: &Evicted, slot: Option<u64>) -> bool {
             if let Some(old) = old {
                 o.give_back_copy(old);
             }
-            o.pages_ops.free(page.pfn);
+            o.free_frame(page.pfn);
             true
         }
         (true, None) => {
@@ -977,7 +996,7 @@ pub fn swap_out_clean(page: &Evicted) -> bool {
     o.kept_n.fetch_sub(1, Ordering::AcqRel);
     o.swapped_n.fetch_add(1, Ordering::AcqRel);
     drop(inner);
-    o.pages_ops.free(page.pfn);
+    o.free_frame(page.pfn);
     true
 }
 
@@ -1203,6 +1222,9 @@ pub struct Object {
     /// before the first page, for a graphics buffer the engines read
     /// without snooping the processor's caches.
     attr: core::sync::atomic::AtomicU8,
+    /// Whether an object below this one is a device's or has frames of
+    /// another type than write-back.
+    over_typed: bool,
     /// Bytes of shared mappings that may be made writable
     /// (`writemappings`), which a write seal must wait out.
     writemappings: AtomicU64,
@@ -2138,6 +2160,7 @@ impl Object {
             ahead: PreemptLock::new(VecDeque::new()),
             device: None,
             attr: core::sync::atomic::AtomicU8::new(0),
+            over_typed: false,
         })
     }
 
@@ -2217,6 +2240,12 @@ impl Object {
         Arc::new(o)
     }
 
+    /// Whether its pages are a device's or not write-back: they are no other
+    /// object's to take.
+    fn is_typed(&self) -> bool {
+        self.device.is_some() || self.combining()
+    }
+
     /// Whether this is a device's memory.
     #[must_use]
     pub fn is_device(&self) -> bool {
@@ -2235,11 +2264,59 @@ impl Object {
         }
     }
 
-    /// Maps the pages of this (anonymous) object write-combined, and makes
-    /// each page uncached in the processor's caches when it is made
-    /// ([`PageOps::uncache`]). Before any page exists.
+    /// Makes the pages of this (anonymous) object of write-combined frames
+    /// ([`PageOps::alloc_combining`]). Before any page exists.
     pub fn set_write_combining(&self) {
+        // Its frames come from the pool of their type, never a reservation.
+        self.color.store(reserv::NEVER, Ordering::Relaxed);
         self.attr.store(1, Ordering::Release);
+    }
+
+    /// Whether its frames are write-combined ones.
+    fn combining(&self) -> bool {
+        self.attr.load(Ordering::Acquire) != 0
+    }
+
+    /// Gives back a frame of this object that nothing maps any more.
+    fn free_frame(&self, pfn: Pfn) {
+        if self.combining() {
+            self.pages_ops.free_combining(pfn);
+        } else {
+            self.pages_ops.free(pfn);
+        }
+    }
+
+    /// How to map page `pfn`, which this object's chain has at `index`: the
+    /// way of the object that holds it, which need not be this one (a
+    /// private mapping of a graphics buffer); for memory mapped by its
+    /// address, the frame's own type if it has one.
+    #[must_use]
+    pub fn attr_of(&self, index: PageIndex, pfn: Pfn) -> MemAttr {
+        if let Some(d) = self.device {
+            return match d.attr {
+                MemAttr::WriteBack => self.pages_ops.frame_attr(pfn).unwrap_or(d.attr),
+                other => other,
+            };
+        }
+        if !self.over_typed {
+            return self.memattr();
+        }
+        // By the frame, not the index: a sharer of this object may have
+        // copied the page into it since the caller looked. And what is below
+        // under the same hold: a fold after it would move the page up here,
+        // past us (the reference then keeps the next one from folding).
+        let below = {
+            let inner = self.inner.lock();
+            if inner.pages.get(&index).is_some_and(|p| p.pfn == pfn) {
+                None
+            } else {
+                inner.backing.as_ref().map(|(b, off)| (Arc::clone(b), *off))
+            }
+        };
+        below.map_or_else(
+            || self.memattr(),
+            |(below, off)| below.attr_of(index + off, pfn),
+        )
     }
 
     /// Makes the pages `first .. first + pages` of this (anonymous) object
@@ -2274,7 +2351,12 @@ impl Object {
             }
             // A smaller block where there is no block of that size.
             let block = loop {
-                if let Some(base) = self.pages_ops.alloc_block(order) {
+                let made = if self.combining() {
+                    self.pages_ops.alloc_combining(order)
+                } else {
+                    self.pages_ops.alloc_block(order)
+                };
+                if let Some(base) = made {
                     break Some(base);
                 }
                 if order == 0 {
@@ -2291,15 +2373,12 @@ impl Object {
             let n = 1u64 << order;
             for k in 0..n {
                 let pfn = Pfn(base.0 + k);
-                if self.attr.load(Ordering::Acquire) != 0 {
-                    self.pages_ops.uncache(pfn);
-                }
                 let held = {
                     let mut inner = self.inner.lock();
                     // A page out on the swap device is not a hole.
                     if inner.is_swapped(at + k) {
                         drop(inner);
-                        self.pages_ops.free(pfn);
+                        self.free_frame(pfn);
                         continue;
                     }
                     match inner.pages.entry(at + k) {
@@ -2311,19 +2390,11 @@ impl Object {
                     }
                 };
                 if held {
-                    self.pages_ops.free(pfn);
+                    self.free_frame(pfn);
                 }
             }
             at += n;
         }
-    }
-
-    /// Takes page `pfn` of this object out of the processor's caches, and
-    /// writes back what they held: before another reader of the page than
-    /// the processor's write-combined mappings looks at it, or after the
-    /// processor wrote it through the direct map.
-    pub fn uncache_page(&self, pfn: Pfn) {
-        self.pages_ops.uncache(pfn);
     }
 
     /// A device object's page `index`.
@@ -2339,6 +2410,7 @@ impl Object {
     #[must_use]
     pub fn shadow(backing: Arc<Self>, offset: PageIndex) -> Arc<Self> {
         let ops = backing.pages_ops;
+        let over_typed = backing.is_typed() || backing.over_typed;
         let o = Arc::new(Self {
             inner: PreemptLock::new(Inner::new(Some((Held::new(backing), offset)))),
             walked: sched::WaitQueue::new(),
@@ -2367,6 +2439,7 @@ impl Object {
             ahead: PreemptLock::new(VecDeque::new()),
             device: None,
             attr: core::sync::atomic::AtomicU8::new(0),
+            over_typed,
         });
         register_anon(&o);
         o
@@ -2408,6 +2481,7 @@ impl Object {
             ahead: PreemptLock::new(VecDeque::new()),
             device: None,
             attr: core::sync::atomic::AtomicU8::new(0),
+            over_typed: false,
         });
         let mut list = PAGED.lock();
         if list.len() >= 64 && list.len().is_power_of_two() {
@@ -2517,7 +2591,7 @@ impl Object {
                 }
             }
             for &(_, pfn) in &batch[..k] {
-                self.pages_ops.free(pfn);
+                self.free_frame(pfn);
             }
             r.freed += k;
             if !more {
@@ -2835,7 +2909,7 @@ impl Object {
             })
             .ok_or(LookupError::OutOfMemory)?;
         if failed {
-            self.pages_ops.free(new);
+            self.free_frame(new);
             // The error is the page's only if that is still where it is.
             return if self.inner.lock().swapped.get(&index) == Some(&out) {
                 Err(LookupError::Io)
@@ -2957,7 +3031,7 @@ impl Object {
             self.swapped_n.fetch_sub(back, Ordering::AcqRel);
             self.release_slots(&slots[..taken]);
             for pfn in lost.into_iter().flatten() {
-                self.pages_ops.free(pfn);
+                self.free_frame(pfn);
             }
         }
     }
@@ -3059,10 +3133,9 @@ impl Object {
                 return Ok(Found::Fill(Arc::clone(self), index));
             }
             let foldable = fold
-                && inner
-                    .backing
-                    .as_ref()
-                    .is_some_and(|(b, _)| Arc::strong_count(b) == 1 && b.pager.is_none());
+                && inner.backing.as_ref().is_some_and(|(b, _)| {
+                    Arc::strong_count(b) == 1 && b.pager.is_none() && !b.is_typed()
+                });
             // What it shadows is read in the same hold as the miss: none
             // for an anonymous page's first fault, which then takes the
             // lock only once more, to insert.
@@ -3352,7 +3425,7 @@ impl Object {
             })
             .ok_or(LookupError::OutOfMemory)?;
         if failed {
-            self.pages_ops.free(new);
+            self.free_frame(new);
             return Err(LookupError::Io);
         }
         match self.insert_filled(index, new, Some(stamp)) {
@@ -3415,7 +3488,7 @@ impl Object {
         });
         if !committed {
             for new in pfns {
-                self.pages_ops.free(new);
+                self.free_frame(new);
             }
             return Ok(None);
         }
@@ -3533,7 +3606,7 @@ impl Object {
         });
         if let Some(why) = refused {
             drop(inner);
-            self.pages_ops.free(new);
+            self.free_frame(new);
             return Err(why);
         }
         // The look and the insert under one hold of the lock.
@@ -3541,7 +3614,7 @@ impl Object {
             Entry::Occupied(held) => {
                 let pfn = held.get().pfn;
                 drop(inner);
-                self.pages_ops.free(new);
+                self.free_frame(new);
                 Ok(pfn)
             }
             Entry::Vacant(slot) => {
@@ -3649,18 +3722,20 @@ impl Object {
     ) -> Option<Pfn> {
         let new = match (frame, below) {
             (Some(pfn), _) => pfn,
-            (None, Some(from)) => self.pages_ops.alloc_copy(from)?,
+            (None, Some(from)) => {
+                debug_assert!(
+                    !self.combining(),
+                    "a write-combined object with one below it"
+                );
+                self.pages_ops.alloc_copy(from)?
+            }
+            (None, None) if self.combining() => self.pages_ops.alloc_combining(0)?,
             (None, None) => self.pages_ops.alloc_zeroed()?,
         };
-        if self.attr.load(Ordering::Acquire) != 0 {
-            // Zeroed through the direct map, in the caches: out before the
-            // page is mapped write-combined.
-            self.pages_ops.uncache(new);
-        }
         let mut inner = self.inner.lock();
         if index >= self.limit() {
             drop(inner);
-            self.pages_ops.free(new);
+            self.free_frame(new);
             return None;
         }
         // The look and the insert under one hold of the lock.
@@ -3669,7 +3744,7 @@ impl Object {
                 let pfn = held.get().pfn;
                 drop(inner);
                 self.forget_copy(index);
-                self.pages_ops.free(new);
+                self.free_frame(new);
                 Some(pfn)
             }
             Entry::Vacant(slot) => {
@@ -3699,6 +3774,13 @@ impl Object {
             self.forget_synced(index);
             return Ok(Filled::Held(pfn));
         }
+        if self.combining() {
+            // A page of the object's type, which the caller writes into.
+            return self
+                .insert_new(index, None)
+                .map(Filled::Held)
+                .ok_or(LookupError::OutOfMemory);
+        }
         let new = self
             .pages_ops
             .alloc_filled(fill)
@@ -3709,7 +3791,7 @@ impl Object {
             // Lost a race (a fill or a fault): the bytes go to the winner.
             self.forget_copy(index);
             self.copy_page(new, pfn);
-            self.pages_ops.free(new);
+            self.free_frame(new);
             return Ok(Filled::New(pfn));
         }
         inner.pages.insert(index, Page::new(new));
@@ -3724,6 +3806,10 @@ impl Object {
     /// A page of this object's kind that `fill` writes all of, not yet in
     /// the object ([`Self::insert_filled_run`] puts it there).
     pub fn alloc_filled(&self, fill: &mut dyn FnMut(&mut [u8])) -> Option<Pfn> {
+        debug_assert!(
+            !self.combining(),
+            "a write-back page for a write-combined object"
+        );
         self.pages_ops.alloc_filled(fill)
     }
 
@@ -3757,7 +3843,7 @@ impl Object {
             // Written: what the swap device holds of it is old now.
             self.forget_copy(index);
             self.copy_page(new, pfn);
-            self.pages_ops.free(new);
+            self.free_frame(new);
         }
     }
 
@@ -3819,7 +3905,7 @@ impl Object {
         // One the page daemon finished writing out meanwhile.
         self.drop_swapped(start, end);
         for page in doomed.into_values() {
-            self.pages_ops.free(page.pfn);
+            self.free_frame(page.pfn);
         }
         true
     }
@@ -4473,7 +4559,7 @@ impl Object {
         drop(inner);
         self.drop_swapped(pages, PageIndex::MAX);
         for page in doomed.into_values() {
-            self.pages_ops.free(page.pfn);
+            self.free_frame(page.pfn);
         }
     }
 
@@ -4801,7 +4887,7 @@ impl Object {
                 held.push_back(orphan);
                 kept += 1;
             } else {
-                self.pages_ops.free(orphan.pfn);
+                self.free_frame(orphan.pfn);
                 gone += 1;
             }
         }
@@ -4879,8 +4965,10 @@ impl Object {
             // it, or take a new reference, since all of those go through
             // an object that holds one.
             // A pager object's absent pages are its pager's, not zeros: it
-            // never folds into a shadow.
-            if Arc::strong_count(&backing) != 1 || backing.pager.is_some() {
+            // never folds into a shadow. Nor does a device's memory, whose
+            // pages are in no list, or one whose frames have a type of
+            // their own, which this object would map and free as its own.
+            if Arc::strong_count(&backing) != 1 || backing.pager.is_some() || backing.is_typed() {
                 inner.backing = Some((backing, offset));
                 return;
             }
@@ -4952,7 +5040,7 @@ impl Object {
             drop(below);
             drop(inner);
             for pfn in freed {
-                self.pages_ops.free(pfn);
+                self.free_frame(pfn);
             }
             // `backing` is empty now and drops here.
         }
@@ -4961,13 +5049,22 @@ impl Object {
 
 impl Drop for Object {
     fn drop(&mut self) {
+        let ops = self.pages_ops;
+        let combining = self.combining();
+        let free = |pfn| {
+            if combining {
+                ops.free_combining(pfn);
+            } else {
+                ops.free(pfn);
+            }
+        };
         let inner = self.inner.get_mut();
         dirty_sub(inner.dirty_n);
         for page in core::mem::take(&mut inner.pages).into_values() {
-            self.pages_ops.free(page.pfn);
+            free(page.pfn);
         }
         for orphan in core::mem::take(&mut inner.orphans) {
-            self.pages_ops.free(orphan.pfn);
+            free(orphan.pfn);
         }
         if let Some(swap) = swap_space() {
             for out in core::mem::take(&mut inner.swapped).into_values() {
