@@ -89,9 +89,10 @@ carrying what that action needs.
 `DIOCXCOMMIT` publishes the whole set at once; readers are inside the epoch. FreeBSD holds a read-mostly lock over each packet instead.
 Skip steps are computed at commit, as FreeBSD's are. Counters are per CPU.
 
-**States** are in two hash tables, by key and by identity, 131,072 rows each as FreeBSD's, one lock to a row, made when the filter is
-first enabled and not at load. The order is FreeBSD's: the identity row's lock is the state's. A purge thread goes over a part of
-the table each pass, by `PFTM_INTERVAL`.
+**States** are in one hash table by key, 131,072 rows as FreeBSD's, one lock to a row, made when the filter is
+first enabled and not at load. The hash is SipHash under a random key: strangers choose the addresses and ports. A state has a
+lock of its own, taken after its row's. FreeBSD has a second table by identity; only `pfctl` looks a state up so, and here goes
+over them all. A purge thread goes over a part of the table each pass, by `PFTM_INTERVAL`.
 
 **Tables** need the longest matching prefix. FreeBSD uses its radix tree (`radix.c`, BSD-licensed), which is the
 reference: nothing in `sys/` does this yet, since the routes are a list. The tree is written to serve both.
@@ -117,7 +118,7 @@ Each ends green on both architectures, committed, with host tests and one boot c
 |---|---|---|
 | **F0** | IPv6 output without the interfaces' lock (§4.1). **Done 2026-12-22** | The IPv6 cases pass as before: 8 packet comparisons and 80 of 80 `netinet6` cases as on FreeBSD |
 | **F1** | `pfil` hooks (**done 2026-12-22** for IPv4 and IPv6; Ethernet and bridges with F5), the netlink registry, `pf.ko` that loads, unloads and answers `pfctl -s info`, `-e`, `-d`, limits and timeouts, and loads a file without rules. **Done 2026-12-22**: `tests/diff/scenarios/pf.sh` and `pfload.sh` as on FreeBSD, `rc.d/pf` included | `service pf onestart` with an empty rule file; a hook that blocks everything stops every path, short cuts included |
-| **F2** | Rules, anchors, tables, states for TCP, UDP, ICMP and others, `return`, `set skip`, counters. **Done 2026-12-22**: rules without states, anchors, `set skip`, rule counters (`tests/diff/scenarios/pfrules.sh` as on FreeBSD). A rule that asks for anything not here yet is refused when it is loaded, `set reassemble` and `set syncookies` too, and IPv6 fragments are dropped until F4 puts them together; `log` is taken with a warning until F5. Left: states, `return`, tables and addresses of interfaces, tags, users, interface counters | `pass_block`, `anchor`, `table`, `match`, `icmp`, `icmp6`, `set_skip`, `killstate`, `counters` |
+| **F2** | Rules, anchors, tables, states for TCP, UDP, ICMP and others, `return`, `set skip`, counters. **Done 2026-12-22**: rules, anchors, `set skip`, rule counters, and states with their limits, expiry, listing and killing (`tests/diff/scenarios/pfrules.sh` and `pfstate.sh` as on FreeBSD). A rule that asks for anything not here yet is refused when it is loaded, `set reassemble` and `set syncookies` too, and IPv6 fragments are dropped until F4 puts them together; `log` is taken with a warning until F5. A rule that keeps state drops SCTP (§9). Left: `return` and the segments states answer with, tables and addresses of interfaces, tags, users, interface counters | `pass_block`, `anchor`, `table`, `match`, `icmp`, `icmp6`, `set_skip`, `killstate`, `counters` |
 | **F3** | Translation, for IPv4 and IPv6, with ICMP errors translated, port allocation and pools | `nat`, `rdr`, `nat64`; a VM behind AbyssBSD reaches the network |
 | **F4** | `scrub`, reassembly, `modulate`, `synproxy`, SYN cookies, `route-to`, `reply-to`, source tracking, fingerprints | `scrub*`, `fragmentation*`, `route_to`, `syncookie`, `synproxy`, `src_track` |
 | **F5** | `pflog`, Ethernet rules, bridges, `dup-to`, `pf` in VNET jails | `pflog`, `ether`, `mbuf` |

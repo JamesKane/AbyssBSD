@@ -2,8 +2,8 @@
 //! The packet filter `pf` (docs/PF.md): one [`Pf`] for each network stack,
 //! and what `pfctl` asks of it. `modules/pf` is `pf.ko` around it.
 //!
-//! So far it filters without states. A rule that asks for anything it does
-//! not do yet is refused when it is loaded (`rule::Settings::check`).
+//! A rule that asks for anything it does not do yet is refused when it is
+//! loaded (`rule::Settings::check`).
 //!
 //! Behavior reference: sys/netpfil/pf/pf.c, pf_ioctl.c, pf_nl.c and
 //! pf_syncookies.c, sys/netpfil/pf/pf.h, all of release/15.2.0.
@@ -16,6 +16,7 @@ extern crate std;
 
 mod control;
 mod eval;
+mod filter;
 #[cfg(test)]
 mod filter_tests;
 mod ifaces;
@@ -24,7 +25,11 @@ mod packet;
 mod rule;
 mod rulesets;
 #[cfg(test)]
+mod state_tests;
+mod states;
+#[cfg(test)]
 mod tests;
+mod track;
 mod wire;
 
 pub use control::{User, WRITE};
@@ -34,11 +39,11 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use abi::errno::Errno;
-use mbuf::{Packet, flags};
+use mbuf::Packet;
 use net::Vnet;
-use net::pfil::{At, Dir, Filter, Point, Verdict};
-use net::view::{self, Published};
-use sync::SpinLock;
+use net::pfil::{At, Filter, Point, Verdict};
+use net::view::Published;
+use sync::{Once, SpinLock};
 
 /// How long things are remembered, in seconds, and when a filling table
 /// shortens that (`PFTM_*`, below `PFTM_MAX`).
@@ -158,6 +163,13 @@ const LIMIT_COUNTERS: [&str; 10] = [
     "syncookies validated",
 ];
 
+/// Which of [`LIMIT_COUNTERS`] (`LCNT_*`).
+#[derive(Clone, Copy, Debug)]
+enum Limited {
+    /// A rule's `max`.
+    States = 0,
+}
+
 /// What the state table and the source node table did (`FCNT_NAMES`,
 /// which names both).
 const TABLE_COUNTERS: [&str; 3] = ["searches", "inserts", "removals"];
@@ -239,6 +251,8 @@ pub struct Pf {
     rulesets: SpinLock<rulesets::Rulesets>,
     /// The filter rules in force: replaced under `rulesets`.
     program: Published<eval::Program>,
+    /// Made when it is first started: they take some megabytes.
+    states: Once<states::States>,
     /// `arc4random`.
     random: fn() -> u32,
     fingerprints: SpinLock<osfp::Fingerprints>,
@@ -247,7 +261,6 @@ pub struct Pf {
     skipping: AtomicBool,
     reasons: Counters<17>,
     limit_counters: Counters<10>,
-    state_counters: Counters<3>,
     node_counters: Counters<3>,
 }
 
@@ -288,13 +301,13 @@ impl Pf {
             }),
             rulesets: SpinLock::new(rulesets::Rulesets::new()),
             program: Published::new(eval::Program::default()),
+            states: Once::new(),
             random,
             fingerprints: SpinLock::new(osfp::Fingerprints::new()),
             interfaces: SpinLock::new(ifaces::Interfaces::new()),
             skipping: AtomicBool::new(false),
             reasons: Counters::new(REASONS),
             limit_counters: Counters::new(LIMIT_COUNTERS),
-            state_counters: Counters::new(TABLE_COUNTERS),
             node_counters: Counters::new(TABLE_COUNTERS),
         }
     }
@@ -305,9 +318,16 @@ impl Pf {
     ///
     /// `EEXIST` if they do already.
     pub fn start(self: &Arc<Self>, vnet: &Vnet) -> Result<(), Errno> {
+        if self.states.get().is_none() {
+            // Before the lock; another's, made meanwhile, is as good.
+            let _ = self.states.set(states::States::new(self.random));
+        }
         let mut s = self.settings.lock();
         if s.running {
             return Err(Errno::EEXIST);
+        }
+        if let Some(t) = self.states.get() {
+            t.set_limit(s.limits[Limit::States as usize]);
         }
         for p in POINTS {
             vnet.pfil.add(p, Arc::clone(self) as Arc<dyn Filter>);
@@ -339,7 +359,7 @@ impl Pf {
 
 impl Pf {
     /// Whether `set skip` is on `i` or a group of its.
-    fn skips(&self, i: &view::IfView) -> bool {
+    fn skips(&self, i: &net::view::IfView) -> bool {
         // Relaxed: in force for packets that start after it.
         self.skipping.load(Ordering::Relaxed)
             && self.interfaces.lock().is_skipped(i.names.name.as_bytes())
@@ -347,96 +367,8 @@ impl Pf {
 }
 
 impl Filter for Pf {
-    /// `pf_test`.
-    fn check(&self, vnet: &Arc<Vnet>, at: At, mut m: Packet) -> Verdict {
-        let section = view::enter();
-        let v = vnet.net.view(&section);
-        // `pf_check6_in`: a looped IPv6 packet arrives on the interface whose
-        // address it is for, so that its scope is known, but the rules see it
-        // on `lo0`, as IPv4's.
-        let looped = at.point == Point::Ip6 && at.dir == Dir::In && m.hdr.flags & flags::LOOP != 0;
-        let index = if looped { v.loif() } else { at.ifindex };
-        let Some(on) = v.by_index(index) else {
-            return Verdict::Dropped;
-        };
-        if self.skips(on) {
-            return Verdict::Pass(m);
-        }
-        let out = at.dir != Dir::In;
-        let described = match at.point {
-            Point::Ip | Point::IpLocal => packet::describe4(&m, out),
-            Point::Ip6 | Point::Ip6Local => packet::describe6(&m, out),
-        };
-        let p = match described {
-            Ok(p) => p,
-            Err(why) => {
-                self.reasons.add(why as usize);
-                return Verdict::Dropped;
-            }
-        };
-        if matches!(p.head, packet::Head::Tcp { .. }) && packet::clean_tcp(&mut m, p.off).is_err() {
-            self.reasons.add(packet::Reason::Memory as usize);
-            return Verdict::Dropped;
-        }
-        let program = self.program.get(&section);
-        let mut pass = true;
-        let mut options = false;
-        let mut too_long = false;
-        if !program.is_empty() {
-            let received = v.by_index(m.hdr.rcvif);
-            // Anchors without end (`PF_TEST_FAIL`).
-            let Some(found) = program.ask(&p, on, received, self.random) else {
-                return Verdict::Dropped;
-            };
-            let rules = found.matched.iter().copied().chain(found.rule);
-            let mut table = rule::OWN_TABLE;
-            let mut most = 0;
-            for r in rules {
-                let s = &r.set;
-                options |= s.allow_options != 0;
-                if s.rtable != rule::OWN_TABLE {
-                    table = s.rtable;
-                }
-                if s.max_packet_size != 0 {
-                    most = u32::from(s.max_packet_size);
-                }
-            }
-            pass = found
-                .rule
-                .is_none_or(|r| r.set.action != rule::action::DROP);
-            if pass && let Ok(t) = u16::try_from(table) {
-                m.hdr.fib = t;
-            }
-            too_long = pass && most != 0 && p.total > most;
-            // `pf_counters_inc`: a rule that passes does not count what was
-            // dropped after all.
-            let dropping = found
-                .rule
-                .is_some_and(|r| r.set.action == rule::action::DROP);
-            if dropping || !(too_long || (p.options && !options)) {
-                let rules = found.matched.iter().copied();
-                for r in rules.chain(found.anchor).chain(found.rule) {
-                    r.did.matched(out, p.total);
-                }
-            }
-        }
-        self.reasons.add(packet::Reason::Match as usize);
-        if !pass && p.head == packet::Head::Fragment {
-            self.reasons.add(packet::Reason::Fragment as usize);
-        }
-        if pass && p.options && !options {
-            self.reasons.add(packet::Reason::IpOption as usize);
-            pass = false;
-        }
-        if too_long {
-            self.reasons.add(packet::Reason::Normalize as usize);
-            pass = false;
-        }
-        if pass {
-            Verdict::Pass(m)
-        } else {
-            Verdict::Dropped
-        }
+    fn check(&self, vnet: &Arc<Vnet>, at: At, m: Packet) -> Verdict {
+        self.test(vnet, at, m)
     }
 }
 
@@ -463,20 +395,51 @@ impl Stacks {
         }
     }
 
+    /// Forgets the filters of stacks that are gone, once their hooks have
+    /// let go. A filter has much to free, so not under the lock.
+    fn tidy(&self) {
+        loop {
+            let dead = {
+                let mut all = self.all.lock();
+                let gone = |(v, pf): &(Weak<Vnet>, Arc<Pf>)| {
+                    !Vnet::is_alive(v) && Arc::strong_count(pf) == 1
+                };
+                all.iter().position(gone).map(|i| all.swap_remove(i))
+            };
+            if dead.is_none() {
+                return;
+            }
+        }
+    }
+
     /// `vnet`'s.
     pub fn of(&self, vnet: &Arc<Vnet>) -> Arc<Pf> {
+        self.tidy();
         // Made before the lock: at worst for nothing.
         let fresh = Arc::new(Pf::new(self.random));
         let mut all = self.all.lock();
-        // A stack that is gone takes its filter with it, once its hooks
-        // have let go.
-        all.retain(|(v, pf)| Vnet::is_alive(v) || Arc::strong_count(pf) > 1);
         let me = vnet.weak();
         if let Some((_, pf)) = all.iter().find(|(v, _)| v.ptr_eq(&me)) {
             return Arc::clone(pf);
         }
         all.push((me, Arc::clone(&fresh)));
         fresh
+    }
+
+    /// `pf_purge_thread`'s work: to be called every tenth of a second.
+    pub fn purge(&self) {
+        self.tidy();
+        let mut all = Vec::new();
+        for (_, pf) in self.all.lock().iter() {
+            all.push(Arc::clone(pf));
+        }
+        let now = net::uptime();
+        for pf in all {
+            if let Some(states) = pf.states.get() {
+                let timeouts = pf.settings.lock().timeouts;
+                states.purge(now, timeouts);
+            }
+        }
     }
 
     /// `pf_unload`'s and `pf_unload_vnet`'s part: stops every filter and

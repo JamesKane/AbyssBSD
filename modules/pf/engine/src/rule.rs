@@ -518,7 +518,6 @@ impl Settings {
             (self.dummynet_pipe | self.dummynet_return != 0, "dnpipe"),
             (self.divert_port != 0, "divert-to"),
             (!self.queue.is_empty(), "queue"),
-            (self.keep_state != 0, "keep state (write \"no state\")"),
             (
                 self.flags & (flag::RETURN | flag::RETURN_RST | flag::RETURN_ICMP) != 0,
                 "block return (write \"block drop\")",
@@ -649,6 +648,16 @@ impl Tally {
         self.counts.add(Count::Evaluations as usize, 1);
     }
 
+    /// It let a connection begin, or one it let begin is forgotten.
+    pub(crate) fn state_made(&self) {
+        self.counts.add(Count::States as usize, 1);
+        self.counts.add(Count::StatesMade as usize, 1);
+    }
+
+    pub(crate) fn state_gone(&self) {
+        self.counts.sub(Count::States as usize, 1);
+    }
+
     /// It decided about a packet of `len` bytes (`pf_rule_counters_inc`).
     pub(crate) fn matched(&self, out: bool, len: u32) {
         let way = usize::from(out);
@@ -728,6 +737,11 @@ impl Rule {
         }
         let name = self.call.as_ref().map(|c| c.name(from));
         m.string(72, name.as_deref().unwrap_or(&[]));
+    }
+
+    /// How many of its states there are.
+    pub(crate) fn states(&self) -> u64 {
+        self.did.counts.get(Count::States as usize)
     }
 
     /// `pf_krule_clear_counters`: all but the states that are there.

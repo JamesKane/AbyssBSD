@@ -1,0 +1,84 @@
+$ jexec ps2 pfctl -e
+pf enabled
+(exit 0)
+$ jexec ps2 pfctl -f /var/tmp/diff.pfstate/pf.conf
+(exit 0)
+$ jexec ps2 pfctl -s rules
+block drop in all
+pass out all flags S/SA keep state
+(exit 0)
+(tcp ps2 7001: hello 7001)
+(tcp ps1 7002: )
+(ping ps2: 0)
+(ping ps1: 2)
+all icmp 10.97.0.2:<id> -> 10.97.0.1:8 0:0
+all tcp 10.97.0.2:4001 -> 10.97.0.1:7001 FIN_WAIT_2:FIN_WAIT_2
+current entries
+inserts 2
+state-mismatch 0
+state-insert 0
+state-limit 0
+$ jexec ps2 pfctl -F states
+2 states cleared
+(exit 0)
+$ jexec ps2 pfctl -f /var/tmp/diff.pfstate/pf.conf
+(exit 0)
+$ jexec ps2 pfctl -s rules
+block drop all
+pass in proto tcp from any to any port = afs3-vlserver flags S/SA keep state (max 1, tcp.finwait 100) label "web"
+pass in proto tcp from any to any port = afs3-kaserver flags any keep state (sloppy)
+pass in on ext2 proto udp from any to any port = afs3-volser keep state (if-bound)
+pass in proto tcp from any to any port = afs3-errors no state
+pass out proto icmp all keep state allow-opts
+(exit 0)
+(tcp ps1 7003: hello 7003)
+(tcp ps1 7003: )
+(tcp ps1 7004: hello 7004)
+(tcp ps1 7006: )
+(ping ps2: 0)
+all tcp 10.97.0.2:7003 <- 10.97.0.1:4003 FIN_WAIT_2:FIN_WAIT_2
+all tcp 10.97.0.2:7004 <- 10.97.0.1:4004 FIN_WAIT_2:FIN_WAIT_2
+age <t>, expires in <t>, 2:2 pkts, 168:168 bytes, rule 5, allow-opts
+age <t>, expires in <t>, <n>, rule 1
+age <t>, expires in <t>, <n>, rule 2, sloppy
+state-mismatch 0
+state-insert 0
+state-limit 2
+No ALTQ support in kernel
+ALTQ related functions disabled
+States: 0
+Creations: 0
+States: 1
+Creations: 1
+States: 1
+Creations: 1
+States: 0
+Creations: 0
+States: 0
+Creations: 0
+States: 1
+Creations: 1
+$ jexec ps2 pfctl -k label -k web
+killed 1 states
+(exit 0)
+$ jexec ps2 pfctl -k 10.97.0.1 -k 10.97.0.2
+killed 0 states from 1 sources and 1 destinations
+(exit 0)
+all tcp 10.97.0.2:7004 <- 10.97.0.1:4004 FIN_WAIT_2:FIN_WAIT_2
+$ jexec ps2 pfctl -k 0.0.0.0/0
+killed 2 states from 1 sources and 0 destinations
+(exit 0)
+$ jexec ps2 pfctl -f /var/tmp/diff.pfstate/pf.conf
+(exit 0)
+all tcp 10.97.0.2:7007 <- 10.97.0.1:4007 ESTABLISHED:ESTABLISHED
+one
+two
+$ jexec ps2 pfctl -F states
+1 states cleared
+(exit 0)
+one
+two
+$ jexec ps2 pfctl -d
+pf disabled
+(exit 0)
+(kldunload 0)

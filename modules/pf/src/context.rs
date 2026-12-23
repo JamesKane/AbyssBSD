@@ -5,13 +5,14 @@
 //! Behavior reference: sys/netpfil/pf/pf_ioctl.c.
 
 use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::errno::Errno;
 use bus::DevNode;
 use net::Vnet;
 use net::genl::{self, Registration};
 use pf_engine::{Stacks, User};
-use sched::Sleepable;
+use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
 use vfs::{CharDevice, Uio};
 
@@ -40,6 +41,21 @@ struct Loaded {
     node: DevNode,
 }
 
+/// The purge thread: that it is to end, that it has, and where it sleeps.
+static STOP: AtomicBool = AtomicBool::new(false);
+static ENDED: AtomicBool = AtomicBool::new(true);
+static IDLE: WaitQueue = WaitQueue::new();
+
+/// `pf_purge_thread`: forgets what has expired, a part of the tables every
+/// tenth of a second.
+fn purge(s: &Sleepable, stacks: &Stacks) {
+    let mut stop = || STOP.load(Ordering::Acquire);
+    while !stop() {
+        sched::wait_for(s, &IDLE, &mut stop, Some(100_000_000), false);
+        stacks.purge();
+    }
+}
+
 static LOADED: SpinLock<Option<Loaded>> = SpinLock::new(None);
 
 pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
@@ -47,9 +63,23 @@ pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
     let control = Arc::new(Control(Arc::clone(&stacks)));
     // `UID_ROOT`, `GID_WHEEL`, 0600.
     let node = DevNode::publish("pf", 0o600, 0, 0, control).ok_or(Errno::EEXIST)?;
+    STOP.store(false, Ordering::Release);
+    ENDED.store(false, Ordering::Release);
+    let table = Arc::clone(&stacks);
+    let thread = sched::spawn("pf purge", sched::Priority::KERNEL, move |s| {
+        purge(s, &table);
+        drop(table);
+        ENDED.store(true, Ordering::Release);
+    });
+    if thread.is_err() {
+        ENDED.store(true, Ordering::Release);
+        node.revoke(s);
+        return Err(Errno::ENOMEM);
+    }
     let family = match genl::register(Arc::clone(&stacks) as Arc<dyn genl::Family>) {
         Ok(f) => f,
         Err(e) => {
+            end_purge();
             node.revoke(s);
             return Err(e);
         }
@@ -62,6 +92,16 @@ pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
     Ok(())
 }
 
+/// Ends the purge thread and waits for it; the unload then waits until it is
+/// off the module's code.
+fn end_purge() {
+    STOP.store(true, Ordering::Release);
+    while !ENDED.load(Ordering::Acquire) {
+        IDLE.wake_all();
+        sched::yield_now();
+    }
+}
+
 /// Nobody can ask for anything first, then the packets are let go by, then
 /// nothing is left. It never refuses, as FreeBSD's does not.
 pub(crate) fn unload(s: &Sleepable) -> Result<(), Errno> {
@@ -71,6 +111,7 @@ pub(crate) fn unload(s: &Sleepable) -> Result<(), Errno> {
     let pause = &mut || sched::yield_now();
     l.node.revoke(s);
     l.family.withdraw(pause);
+    end_purge();
     l.stacks.shut(pause);
     Ok(())
 }

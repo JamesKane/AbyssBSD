@@ -6,7 +6,7 @@
 //! `pf_ioctl_*`), pf_syncookies.c.
 
 use alloc::vec::Vec;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use abi::errno::Errno;
 use net::genl::{Command, Family, Request, cap};
@@ -15,8 +15,11 @@ use nv::{NvList, Value};
 
 use crate::ifaces::{self, RECORD};
 use crate::rule::Settings as RuleSettings;
+use crate::rule::{End, INET, Labels};
 use crate::rulesets::{AnchorLimits, Element, PATH, Part, Which};
-use crate::{Limit, Pf, Stacks, Syncookies, Timeout, osfp};
+use crate::states::{Live, Lives, State, States};
+use crate::wire::Value as _;
+use crate::{Limit, Pf, Stacks, Syncookies, TABLE_COUNTERS, Timeout, eval, osfp};
 
 /// `FWRITE`: a file opened for writing.
 pub const WRITE: u32 = 0x2;
@@ -26,12 +29,15 @@ const NAME: usize = 16;
 
 /// The commands (`PFNL_CMD_*`).
 mod cmd {
+    pub(super) const GETSTATES: u8 = 1;
+    pub(super) const GETCREATORS: u8 = 2;
     pub(super) const START: u8 = 3;
     pub(super) const STOP: u8 = 4;
     pub(super) const ADDRULE: u8 = 5;
     pub(super) const GETRULES: u8 = 6;
     pub(super) const GETRULE: u8 = 7;
     pub(super) const CLRSTATES: u8 = 8;
+    pub(super) const KILLSTATES: u8 = 9;
     pub(super) const SET_STATUSIF: u8 = 10;
     pub(super) const GET_STATUS: u8 = 11;
     pub(super) const CLEAR_STATUS: u8 = 12;
@@ -87,12 +93,15 @@ const COMMANDS: &[Command] = &{
         Command { number, caps }
     }
     [
+        c(cmd::GETSTATES, DO | cap::DUMP),
+        c(cmd::GETCREATORS, DO | cap::DUMP),
         c(cmd::START, DO),
         c(cmd::STOP, DO),
         c(cmd::ADDRULE, DO | cap::DUMP),
         c(cmd::GETRULES, DUMP),
         c(cmd::GETRULE, DUMP),
         c(cmd::CLRSTATES, DO | cap::DUMP),
+        c(cmd::KILLSTATES, DO | cap::DUMP),
         c(cmd::SET_STATUSIF, DO),
         c(cmd::GET_STATUS, DUMP),
         c(cmd::CLEAR_STATUS, DO),
@@ -216,10 +225,21 @@ impl Family for Stacks {
                 out.extend(m.finish());
             }
             cmd::GET_ADDR => return Err(Errno::EBUSY),
-            cmd::CLRSTATES => {
-                // No states yet: `PF_CS_KILLED`.
+            cmd::GETSTATES => pf.tell_states(r, out)?,
+            cmd::GETCREATORS => {
+                // Every state is of this host's making: `PF_ST_CREATORID`.
+                if pf.states.get().is_some_and(|s| s.len() != 0) {
+                    let mut m = r.part();
+                    m.u32(2, pf.settings.lock().hostid);
+                    out.extend(m.finish());
+                }
+                out.extend(r.end());
+            }
+            cmd::CLRSTATES | cmd::KILLSTATES => {
+                // `PF_CS_KILLED`.
+                let n = pf.kill_states(r)?;
                 let mut m = r.reply();
-                m.u32(13, 0);
+                m.u32(13, u32::try_from(n).unwrap_or(u32::MAX));
                 out.extend(m.finish());
             }
             cmd::GET_RULESETS => {
@@ -269,7 +289,9 @@ impl Pf {
         m.u32(gs::SINCE, (net::realtime() - ago) as u32);
         m.u32(gs::DEBUG, s.debug);
         m.u32(gs::HOSTID, u32::from_be(s.hostid));
-        m.u32(gs::STATES, 0);
+        let states = self.states.get();
+        let held = states.map_or(0, States::len);
+        m.u32(gs::STATES, u32::try_from(held).unwrap_or(u32::MAX));
         m.u32(gs::SRC_NODES, 0);
         m.u32(gs::REASSEMBLE, s.reassemble);
         // In the adaptive mode, once there are half-open states to count.
@@ -286,7 +308,14 @@ impl Pf {
         };
         counters(gs::COUNTERS, &mut self.reasons.values());
         counters(gs::LCOUNTERS, &mut self.limit_counters.values());
-        counters(gs::FCOUNTERS, &mut self.state_counters.values());
+        let did = |c: fn(&States) -> &AtomicU64| states.map_or(0, |s| c(s).load(Ordering::Relaxed));
+        let did = [
+            did(|s| &s.searches),
+            did(|s| &s.inserts),
+            did(|s| &s.removals),
+        ];
+        let names = TABLE_COUNTERS.iter().copied();
+        counters(gs::FCOUNTERS, &mut names.zip(did));
         counters(gs::SCOUNTERS, &mut self.node_counters.values());
         // The interface of `set loginterface`: bytes by family and way,
         // packets by family, way and whether they passed.
@@ -303,7 +332,11 @@ impl Pf {
     fn clear_status(&self) {
         self.reasons.clear();
         self.limit_counters.clear();
-        self.state_counters.clear();
+        if let Some(s) = self.states.get() {
+            for c in [&s.searches, &s.inserts, &s.removals] {
+                c.store(0, Ordering::Relaxed);
+            }
+        }
         self.node_counters.clear();
         self.settings.lock().since = net::uptime();
     }
@@ -330,7 +363,13 @@ impl Pf {
     /// `pf_ioctl_set_limit`: the one before; 0 for none.
     fn set_limit(&self, which: u32, limit: u32) -> Result<u32, Errno> {
         let mut s = self.settings.lock();
-        Ok(core::mem::replace(index(&mut s.limits, which)?, limit))
+        let old = core::mem::replace(index(&mut s.limits, which)?, limit);
+        if which as usize == Limit::States as usize
+            && let Some(t) = self.states.get()
+        {
+            t.set_limit(limit);
+        }
+        Ok(old)
     }
 
     fn limit(&self, which: u32) -> Result<u32, Errno> {
@@ -761,4 +800,208 @@ fn list_out(arg: &mut [u8], l: &NvList, user: &dyn User) -> Result<(), Errno> {
         return Err(Errno::ENOSPC);
     }
     user.copy_out(&b, data)
+}
+
+/// `PF_STATE_VERSION`.
+const STATE_VERSION: u64 = 2023_0404;
+
+/// Which states to end (`struct pf_kstate_kill`).
+#[derive(Debug, Default)]
+struct Kill {
+    id: u64,
+    creator: u32,
+    family: u8,
+    proto: u8,
+    src: End,
+    dst: End,
+    route: End,
+    interface: Vec<u8>,
+    label: Vec<u8>,
+    /// Those on this host's other side too.
+    pair: bool,
+}
+
+impl Kill {
+    /// `clear_states_parser`: `PF_CS_*`.
+    fn read(r: &Request<'_>) -> Result<Self, Errno> {
+        let end = |ty| match r.attribute(ty) {
+            Some(b) => End::read(b),
+            None => Ok(End::default()),
+        };
+        Ok(Self {
+            id: long(r.attribute(1))?,
+            creator: r.number(2)?,
+            family: r.byte(4)?,
+            proto: r.byte(5)?,
+            src: end(6)?,
+            dst: end(7)?,
+            route: end(8)?,
+            interface: r.name(9, NAME)?.to_vec(),
+            label: r.name(10, 64)?.to_vec(),
+            pair: r.byte(11)? != 0,
+        })
+    }
+
+    /// `pf_killstates_row`.
+    fn picks(&self, s: &State) -> bool {
+        // From who began it.
+        let (a, b) = if s.out { (1, 0) } else { (0, 1) };
+        let k = &s.key;
+        let end = |e: &End, i: usize| {
+            let there = eval::has(&e.address, &k.addr[i], k.family) == (e.not == 0);
+            there && eval::has_port(e, k.port[i])
+        };
+        let Labels(labels) = &s.rule.set.labels;
+        (self.family == 0 || self.family == k.family)
+            && (self.proto == 0 || self.proto == k.proto)
+            && end(&self.src, a)
+            && end(&self.dst, b)
+            // None is sent another way yet.
+            && eval::has(&self.route.address, &[0; 16], k.family) == (self.route.not == 0)
+            && (self.label.is_empty() || labels.iter().any(|l| l.bytes() == self.label))
+            && (self.interface.is_empty() || self.interface == s.interface)
+    }
+}
+
+/// Eight bytes as a number, 0 for none.
+fn long(b: Option<&[u8]>) -> Result<u64, Errno> {
+    b.map_or(Ok(0), |b| {
+        let b = b.try_into().map_err(|_| Errno::EINVAL)?;
+        Ok(u64::from_ne_bytes(b))
+    })
+}
+
+impl Pf {
+    /// `pf_handle_killclear_states`: how many went.
+    fn kill_states(&self, r: &Request<'_>) -> Result<usize, Errno> {
+        let k = Kill::read(r)?;
+        let Some(states) = self.states.get() else {
+            return Ok(0);
+        };
+        if r.command == cmd::CLRSTATES {
+            let all = k.interface.is_empty();
+            return Ok(states.kill(k.pair, |s, _| all || s.interface == k.interface));
+        }
+        if k.id != 0 {
+            let ours = k.creator == 0 || k.creator == self.settings.lock().hostid;
+            return Ok(states.kill(false, |s, _| ours && s.id.to_be() == k.id));
+        }
+        Ok(states.kill(k.pair, |s, _| k.picks(s)))
+    }
+
+    /// `pf_handle_getstates`: one by its id, or all that the request picks.
+    fn tell_states(&self, r: &Request<'_>, out: &mut Vec<u8>) -> Result<(), Errno> {
+        // `PF_ST_*`.
+        let (id, creator) = (long(r.attribute(1))?, r.number(2)?);
+        let interface = r.name(3, NAME)?;
+        let family = r.byte(19)?;
+        let proto = match r.attribute(21) {
+            Some(b) => u16::read(b)?,
+            None => 0,
+        };
+        let address = |ty| r.attribute(ty).map_or(Ok([0; 16]), <[u8; 16]>::read);
+        let (addr, mask) = (address(29)?, address(30)?);
+        let (host, timeouts) = {
+            let s = self.settings.lock();
+            (s.hostid, s.timeouts)
+        };
+        let among = |a: &[u8; 16], family: u8| {
+            let n = if family == INET { 4 } else { 16 };
+            (0..n).all(|i| (a[i] ^ addr[i]) & mask[i] == 0)
+        };
+        let mut found = false;
+        if let Some(states) = self.states.get() {
+            let l = Lives {
+                timeouts,
+                states: states.len() as u64,
+            };
+            states.each(|s, live| {
+                let k = &s.key;
+                let picked = if id != 0 {
+                    s.id.to_be() == id && creator == host
+                } else {
+                    (creator == 0 || creator == host)
+                        && (interface.is_empty() || interface == shown_interface(s))
+                        && (proto == 0 || proto == u16::from(k.proto))
+                        && (family == 0 || family == k.family)
+                        && k.addr.iter().any(|a| among(a, k.family))
+                };
+                if picked {
+                    found = true;
+                    let mut m = if id != 0 { r.reply() } else { r.part() };
+                    tell_state(&mut m, s, live, &l, host);
+                    out.extend(m.finish());
+                }
+            });
+        }
+        if id == 0 {
+            out.extend(r.end());
+        } else if !found {
+            return Err(Errno::ENOENT);
+        }
+        Ok(())
+    }
+}
+
+/// The interface a state is shown on: `all`, unless it is bound to one.
+fn shown_interface(s: &State) -> &[u8] {
+    if s.bound { &s.interface } else { b"all" }
+}
+
+/// `dump_state`.
+fn tell_state(m: &mut Msg, s: &State, live: &Live, l: &Lives, host: u32) {
+    let k = &s.key;
+    m.attr(28, &STATE_VERSION.to_ne_bytes());
+    let n = if k.family == INET { 4 } else { 16 };
+    // On the wire, and in the stack: the same until there is translation.
+    for ty in [5, 6] {
+        let at = m.nest(ty);
+        m.attr(1, &k.addr[0][..n]);
+        m.attr(2, &k.addr[1][..n]);
+        m.attr(3, &k.port[0].to_be_bytes());
+        m.attr(4, &k.port[1].to_be_bytes());
+        m.u8(5, k.family);
+        m.attr(6, &u16::from(k.proto).to_ne_bytes());
+        m.end_nest(at);
+    }
+    m.u8(21, k.proto);
+    m.u8(19, k.family);
+    m.string(3, shown_interface(s));
+    m.string(4, &s.interface);
+    let now = net::uptime();
+    let word = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+    m.u32(13, word(now.saturating_sub(s.created)));
+    m.u32(14, word(s.expires(live, l).saturating_sub(now)));
+    m.u8(22, if s.out { 2 } else { 1 });
+    m.u8(23, 0);
+    m.u8(24, u8::try_from(live.timeout as usize).unwrap_or(0));
+    // `PFSTATE_ALLOWOPTS`, `PFSTATE_SLOPPY`.
+    let flags = u16::from(s.acts.options) | u16::from(s.sloppy) << 1;
+    m.attr(25, &flags.to_ne_bytes());
+    m.u8(26, 0);
+    m.attr(1, &s.id.to_be_bytes());
+    m.u32(2, u32::from_be(host));
+    m.u32(10, s.rule.number);
+    m.u32(11, s.anchor.as_ref().map_or(u32::MAX, |a| a.number));
+    m.u32(12, u32::MAX);
+    for (ty, v) in [
+        (15, live.packets[0]),
+        (16, live.packets[1]),
+        (17, live.bytes[0]),
+        (18, live.bytes[1]),
+    ] {
+        m.attr(ty, &v.to_ne_bytes());
+    }
+    m.u32(31, s.acts.table);
+    for (ty, p) in [(7, &live.from), (8, &live.to)] {
+        let at = m.nest(ty);
+        m.u32(5, p.next);
+        m.u32(6, p.limit);
+        m.u32(7, 0);
+        m.attr(8, &p.window.to_ne_bytes());
+        m.attr(9, &0u16.to_ne_bytes());
+        m.u8(10, p.level);
+        m.u8(11, p.scale);
+        m.end_nest(at);
+    }
 }

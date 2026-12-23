@@ -11,6 +11,8 @@
 use mbuf::{Packet, csum};
 
 use crate::rule::{INET, INET6};
+use crate::states::Key;
+use crate::track::{ACK, FIN, RST, SCALED, SYN, Segment};
 
 /// Why a packet was dropped: places in `REASONS` (`PFRES_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +24,9 @@ pub(crate) enum Reason {
     Normalize = 4,
     Memory = 5,
     IpOption = 8,
+    BadState = 10,
+    StateInsert = 11,
+    StateLimit = 12,
     /// Not counted: past the last of them (`PFRES_MAX`).
     None = 17,
 }
@@ -46,7 +51,7 @@ pub(crate) mod proto {
 pub(crate) enum Head {
     Tcp {
         ports: [u16; 2],
-        flags: u8,
+        segment: Segment,
     },
     /// UDP or SCTP.
     Udp {
@@ -55,10 +60,22 @@ pub(crate) enum Head {
     Icmp {
         ty: u8,
         code: u8,
+        /// None for an error, which is about another packet.
+        query: Option<Query>,
     },
     /// A fragment that is not put together: no transport header is trusted.
     Fragment,
     Other,
+}
+
+/// An ICMP message that is a question or its answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Query {
+    /// What tells one asker's from another's, where there is such.
+    pub(crate) id: u16,
+    /// The question's type.
+    pub(crate) kind: u16,
+    pub(crate) asks: bool,
 }
 
 /// A packet described.
@@ -82,6 +99,9 @@ pub(crate) struct Described {
     /// IPv4 options, or IPv6 headers that are as suspect: such a packet
     /// passes only by a rule that says `allow-opts`.
     pub(crate) options: bool,
+    /// Who asks whom, by the addresses a state has them by: neighbor
+    /// discovery's are in the message (`pf_state_key_addr_setup`).
+    pub(crate) between: [[u8; 16]; 2],
 }
 
 /// `PF_HDR_LIMIT`.
@@ -170,6 +190,7 @@ pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Reason> {
         off: w.off,
         head,
         options: w.other || w.router_alert,
+        between: [src, dst],
     })
 }
 
@@ -269,6 +290,7 @@ pub(crate) fn describe6(m: &Packet, out: bool) -> Result<Described, Reason> {
         off: w.off,
         head,
         options: w.other || w.router_alert,
+        between: neighbors(m, w.off, &head, src, dst),
     })
 }
 
@@ -427,13 +449,14 @@ fn transport(w: &Walk, m: &Packet, end: usize, family: u8, ttl: u8) -> Result<He
             u16::from_be_bytes([b[2], b[3]]),
         ]
     };
+    let id = |b: &[u8; 8]| u16::from_be_bytes([b[4], b[5]]);
     match (w.proto, family) {
         (proto::TCP, _) => {
             let h: [u8; 20] = pull(m, w.off, end)?;
             legal_tcp(&h)?;
             Ok(Head::Tcp {
                 ports: ports(&h),
-                flags: h[13],
+                segment: segment(m, w.off, end, &h)?,
             })
         }
         (proto::UDP, _) => {
@@ -458,6 +481,7 @@ fn transport(w: &Walk, m: &Packet, end: usize, family: u8, ttl: u8) -> Result<He
             Ok(Head::Icmp {
                 ty: h[0],
                 code: h[1],
+                query: query4(h[0], id(&h)),
             })
         }
         (proto::ICMP6, INET6) => {
@@ -476,6 +500,7 @@ fn transport(w: &Walk, m: &Packet, end: usize, family: u8, ttl: u8) -> Result<He
             Ok(Head::Icmp {
                 ty: h[0],
                 code: h[1],
+                query: query6(h[0], id(&h)),
             })
         }
         // One family's control messages in the other's packet.
@@ -484,11 +509,7 @@ fn transport(w: &Walk, m: &Packet, end: usize, family: u8, ttl: u8) -> Result<He
     }
 }
 
-const FIN: u8 = 0x01;
-const SYN: u8 = 0x02;
-const RST: u8 = 0x04;
 const PUSH: u8 = 0x08;
-const ACK: u8 = 0x10;
 const URG: u8 = 0x20;
 
 /// `pf_normalize_tcp`'s checks: flags no TCP sends together, which are how a
@@ -582,4 +603,276 @@ fn chunks(m: &Packet, mut at: usize, end: usize, no_tag: bool) -> Result<(), Rea
         return Err(Reason::Short);
     }
     Ok(())
+}
+
+/// The segment whose header `h` is at `off`.
+fn segment(m: &Packet, off: usize, end: usize, h: &[u8; 20]) -> Result<Segment, Reason> {
+    let word = |i: usize| u32::from_be_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]);
+    let hlen = usize::from(h[12] >> 4) * 4;
+    // One whose options go on past the packet's end has no length.
+    let len = end.checked_sub(off + hlen).ok_or(Reason::Short)?;
+    let mut s = Segment {
+        seq: word(4),
+        ack: word(8),
+        window: u16::from_be_bytes([h[14], h[15]]),
+        flags: h[13],
+        len: u32::try_from(len).unwrap_or(0),
+        scale: 0,
+    };
+    if h[13] & SYN != 0 && hlen > h.len() {
+        let mut o = [0u8; 40];
+        let o = &mut o[..hlen - h.len()];
+        m.data.copy_out(off + h.len(), o);
+        s.scale = scale(o);
+    }
+    Ok(s)
+}
+
+/// `pf_get_wscale`: the window scale among a SYN's options, marked as there,
+/// or 0: the last, if there are several.
+fn scale(o: &[u8]) -> u8 {
+    let (mut at, mut found) = (0, 0);
+    while let Some(&kind) = o.get(at) {
+        // The end of the options is stepped over like padding, as there.
+        if kind < 2 {
+            at += 1;
+            continue;
+        }
+        let Some(len) = o.get(at + 1).map(|l| usize::from(*l)) else {
+            break;
+        };
+        if len < 2 || at + len > o.len() {
+            break;
+        }
+        if kind == 3 && len >= 3 {
+            // `TCP_MAX_WINSHIFT`.
+            found = o[at + 2].min(14) | SCALED;
+        }
+        at += len;
+    }
+    found
+}
+
+/// `pf_icmp_mapping`, IPv4's: none for the errors.
+fn query4(ty: u8, id: u16) -> Option<Query> {
+    let (id, kind, asks) = match ty {
+        3 | 4 | 5 | 11 | 12 => return None,
+        8 | 13 | 15 | 17 => (id, ty, true),
+        0 => (id, 8, false),
+        14 | 16 | 18 => (id, ty - 1, false),
+        34 | 36 => (0, ty - 1, false),
+        9 => (0, 10, false),
+        _ => (0, ty, true),
+    };
+    Some(Query {
+        id,
+        kind: u16::from(kind),
+        asks,
+    })
+}
+
+/// And IPv6's.
+fn query6(ty: u8, id: u16) -> Option<Query> {
+    let (id, kind, asks) = match ty {
+        1..=4 => return None,
+        128 => (id, 128, true),
+        129 => (id, 128, false),
+        // A listener may report without being asked.
+        130 | 131 => (0, 130, true),
+        200 => (0, 201, false),
+        136 => (0, 135, false),
+        _ => (0, ty, true),
+    };
+    Some(Query {
+        id,
+        kind: u16::from(kind),
+        asks,
+    })
+}
+
+/// `pf_state_key_addr_setup`: a neighbor's question goes to a group, and its
+/// answer comes from the neighbor: both name it inside.
+fn neighbors(m: &Packet, off: usize, head: &Head, src: [u8; 16], dst: [u8; 16]) -> [[u8; 16]; 2] {
+    let mut target = [0; 16];
+    match head {
+        Head::Icmp { ty: 135, .. } => {
+            m.data.copy_out(off + 8, &mut target);
+            [src, target]
+        }
+        Head::Icmp { ty: 136, .. } => {
+            m.data.copy_out(off + 8, &mut target);
+            // To all, if who asked had no address yet.
+            let to = if dst[0] == 0xff { [0; 16] } else { dst };
+            [target, to]
+        }
+        _ => [src, dst],
+    }
+}
+
+/// The two ports of a key: a query's identifier is the asker's.
+fn query_ports(q: Query) -> [u16; 2] {
+    if q.asks {
+        [q.id, q.kind]
+    } else {
+        [q.kind, q.id]
+    }
+}
+
+impl Described {
+    /// What its state is found by; none for what has no state of its own.
+    pub(crate) fn key(&self) -> Option<Key> {
+        let ports = match self.head {
+            Head::Tcp { ports, .. } | Head::Udp { ports } => ports,
+            Head::Icmp { query, .. } => query_ports(query?),
+            Head::Fragment => return None,
+            Head::Other => [0; 2],
+        };
+        let [src, dst] = &self.between;
+        let what = (self.family, self.proto);
+        Some(Key::new(self.out, what, (src, ports[0]), (dst, ports[1])))
+    }
+
+    /// For the answer to a question that may have gone to all nodes on the
+    /// link, by whose address its state then is.
+    pub(crate) fn key_to_all(&self) -> Option<Key> {
+        let Head::Icmp {
+            ty, query: Some(q), ..
+        } = self.head
+        else {
+            return None;
+        };
+        (self.family == INET6 && !q.asks && ty != 136)
+            .then(|| answer_of_all(self.out, q, &self.dst))
+    }
+}
+
+/// The key of the answer to `q`, which `dst` put to all nodes (`ff02::1`).
+fn answer_of_all(out: bool, q: Query, dst: &[u8; 16]) -> Key {
+    let mut all = [0; 16];
+    (all[0], all[1], all[15]) = (0xff, 0x02, 1);
+    let ports = query_ports(q);
+    let what = (INET6, proto::ICMP6);
+    Key::new(out, what, (&all, ports[0]), (dst, ports[1]))
+}
+
+/// The packet an ICMP error is about, as far as the error has it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Inner {
+    pub(crate) key: Key,
+    /// As [`Described::key_to_all`].
+    pub(crate) key_to_all: Option<Key>,
+    /// Of a TCP segment: only its first eight bytes are sure to be there.
+    pub(crate) seq: Option<u32>,
+    /// Of a query: whether it asked.
+    pub(crate) asks: Option<bool>,
+}
+
+/// The packet that the ICMP error `p` is about.
+///
+/// # Errors
+///
+/// It is not all there, or not one this error can be about.
+pub(crate) fn inner(m: &Packet, p: &Described) -> Result<Inner, Reason> {
+    let at = p.off + 8;
+    let end = m.len();
+    let (mut src, mut dst) = ([0; 16], [0; 16]);
+    let mut w = Walk::default();
+    if p.family == INET {
+        let h: [u8; 20] = pull(m, at, end)?;
+        let hlen = usize::from(h[0] & 0xf) * 4;
+        let total = usize::from(u16::from_be_bytes([h[2], h[3]]));
+        // No error is about any piece but the first.
+        if u16::from_be_bytes([h[6], h[7]]) & 0x1fff != 0 {
+            return Err(Reason::Fragment);
+        }
+        if hlen < h.len() || hlen > total {
+            return Err(Reason::Short);
+        }
+        if hlen > h.len() {
+            let mut o = [0u8; 40];
+            let o = &mut o[..hlen - h.len()];
+            if m.data.copy_out(at + h.len(), o) != o.len() {
+                return Err(Reason::Short);
+            }
+            options4(&mut w, o)?;
+        }
+        w.off = at + hlen;
+        w.proto = h[9];
+        authentication4(&mut w, m, at + total)?;
+        src[..4].copy_from_slice(&h[12..16]);
+        dst[..4].copy_from_slice(&h[16..20]);
+    } else {
+        let h: [u8; 40] = pull(m, at, end)?;
+        w.off = at + h.len();
+        w.proto = h[6];
+        src.copy_from_slice(&h[8..24]);
+        dst.copy_from_slice(&h[24..40]);
+        let to = w.off + usize::from(u16::from_be_bytes([h[4], h[5]]));
+        headers6(&mut w, m, to, h[7], &src)?;
+        if w.fragment && w.proto == proto::FRAGMENT {
+            return Err(Reason::Fragment);
+        }
+    }
+    // An error goes to who sent the packet.
+    if src != p.dst {
+        return Err(Reason::BadState);
+    }
+    let first = || pull::<8>(m, w.off, end);
+    let two = |b: &[u8; 8]| {
+        [
+            u16::from_be_bytes([b[0], b[1]]),
+            u16::from_be_bytes([b[2], b[3]]),
+        ]
+    };
+    let (mut seq, mut asks, mut key_to_all) = (None, None, None);
+    let mut between = [src, dst];
+    let ports = match (w.proto, p.family) {
+        (proto::TCP, _) => {
+            let b = first()?;
+            seq = Some(u32::from_be_bytes([b[4], b[5], b[6], b[7]]));
+            two(&b)
+        }
+        (proto::UDP | proto::SCTP, _) => two(&first()?),
+        (proto::ICMP, INET) | (proto::ICMP6, INET6) => {
+            let b = first()?;
+            let id = u16::from_be_bytes([b[4], b[5]]);
+            let q = if p.family == INET {
+                query4(b[0], id)
+            } else {
+                query6(b[0], id)
+            };
+            // An error about an error is about nothing.
+            let q = q.ok_or(Reason::None)?;
+            asks = Some(q.asks);
+            if p.family == INET6 {
+                if matches!(b[0], 135 | 136) {
+                    let _: [u8; 24] = pull(m, w.off, end)?;
+                    let head = Head::Icmp {
+                        ty: b[0],
+                        code: b[1],
+                        query: Some(q),
+                    };
+                    between = neighbors(m, w.off, &head, src, dst);
+                } else if !q.asks {
+                    key_to_all = Some(answer_of_all(!p.out, q, &dst));
+                }
+            }
+            query_ports(q)
+        }
+        (proto::ICMP | proto::ICMP6, _) => return Err(Reason::Normalize),
+        _ => [0; 2],
+    };
+    // It went the other way.
+    let key = Key::new(
+        !p.out,
+        (p.family, w.proto),
+        (&between[0], ports[0]),
+        (&between[1], ports[1]),
+    );
+    Ok(Inner {
+        key,
+        key_to_all,
+        seq,
+        asks,
+    })
 }

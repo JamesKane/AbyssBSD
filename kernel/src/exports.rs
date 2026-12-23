@@ -141,6 +141,8 @@ pub(crate) fn keep() {
         net::genl::Request::name,
         net::genl::Request::number,
         net::genl::Request::reply,
+        net::genl::Request::part,
+        net::genl::Request::end,
         net::netlink::Msg::attr,
         net::netlink::Msg::end_nest,
         net::netlink::Msg::finish,

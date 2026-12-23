@@ -269,8 +269,8 @@ impl<'p> Walk<'p, '_> {
                     && r.icmp_code == 0,
                 next,
             )?,
-            Head::Tcp { ports, flags } => {
-                need(r.tcp_flag_set & flags == r.tcp_flags, next)?;
+            Head::Tcp { ports, segment } => {
+                need(r.tcp_flag_set & segment.flags == r.tcp_flags, next)?;
                 need(has_port(&r.src, ports[0]), to(Same::SrcPort))?;
                 need(has_port(&r.dst, ports[1]), to(Same::DstPort))?;
             }
@@ -278,7 +278,7 @@ impl<'p> Walk<'p, '_> {
                 need(has_port(&r.src, ports[0]), to(Same::SrcPort))?;
                 need(has_port(&r.dst, ports[1]), to(Same::DstPort))?;
             }
-            Head::Icmp { ty, code } => need(
+            Head::Icmp { ty, code, .. } => need(
                 // A rule has them one higher, 0 being any.
                 (r.icmp_type == 0 || r.icmp_type == u16::from(ty) + 1)
                     && (r.icmp_code == 0 || r.icmp_code == u16::from(code) + 1),
@@ -315,7 +315,7 @@ fn is_interface(name: &[u8], i: &IfView) -> bool {
 
 /// `PF_MISMATCHAW`, the other way round: whether `a` is among the addresses
 /// of `w`.
-fn has(w: &Address, a: &[u8; 16], family: u8) -> bool {
+pub(crate) fn has(w: &Address, a: &[u8; 16], family: u8) -> bool {
     // The bytes the family has.
     let n = if family == INET { 4 } else { 16 };
     match w.kind {
@@ -334,7 +334,7 @@ fn has(w: &Address, a: &[u8; 16], family: u8) -> bool {
 }
 
 /// `pf_match_port`.
-fn has_port(e: &End, port: u16) -> bool {
+pub(crate) fn has_port(e: &End, port: u16) -> bool {
     let [a, b] = e.ports.map(u16::from_be);
     match e.op {
         0 => true,

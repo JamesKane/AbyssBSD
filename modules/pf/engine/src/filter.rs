@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! A packet's way through the filter: described, then known by a state or
+//! judged by the rules, then counted.
+//!
+//! Behavior reference: sys/netpfil/pf/pf.c (`pf_test`, `pf_test_rule`,
+//! `pf_test_state`, `pf_test_state_icmp`, `pf_icmp_state_lookup`,
+//! `pf_counters_inc`).
+
+use alloc::sync::Arc;
+
+use mbuf::{Packet, flags};
+use net::Vnet;
+use net::pfil::{At, Dir, Point, Verdict};
+use net::view::{self, IfView};
+
+use crate::packet::{self, Described, Head, Reason, proto};
+use crate::rule::{self, action};
+use crate::states::{Acts, Answer, New, Refused, State, States};
+use crate::track::at_or_after;
+use crate::{Limited, Pf};
+
+/// What is decided about a packet.
+#[derive(Clone, Copy, Debug)]
+struct Decided {
+    pass: bool,
+    acts: Acts,
+}
+
+const NOTHING: Acts = Acts {
+    options: false,
+    table: rule::OWN_TABLE,
+    longest: 0,
+};
+
+impl Pf {
+    /// `pf_test`.
+    pub(crate) fn test(&self, vnet: &Arc<Vnet>, at: At, mut m: Packet) -> Verdict {
+        let section = view::enter();
+        let v = vnet.net.view(&section);
+        // `pf_check6_in`: a looped IPv6 packet arrives on the interface whose
+        // address it is for, so that its scope is known, but the rules see it
+        // on `lo0`, as IPv4's.
+        let looped = at.point == Point::Ip6 && at.dir == Dir::In && m.hdr.flags & flags::LOOP != 0;
+        let index = if looped { v.loif() } else { at.ifindex };
+        let Some(on) = v.by_index(index) else {
+            return Verdict::Dropped;
+        };
+        if self.skips(on) {
+            return Verdict::Pass(m);
+        }
+        let out = at.dir != Dir::In;
+        let described = match at.point {
+            Point::Ip | Point::IpLocal => packet::describe4(&m, out),
+            Point::Ip6 | Point::Ip6Local => packet::describe6(&m, out),
+        };
+        let p = match described {
+            Ok(p) => p,
+            Err(why) => return self.dropped(why),
+        };
+        if matches!(p.head, Head::Tcp { .. }) && packet::clean_tcp(&mut m, p.off).is_err() {
+            return self.dropped(Reason::Memory);
+        }
+        let now = net::uptime();
+        let known = match self.states.get() {
+            Some(states) => match self.known(states, &m, &p, on, now) {
+                Ok(s) => s,
+                Err(why) => return self.dropped(why),
+            },
+            None => None,
+        };
+        let mut d = match &known {
+            Some(s) => Decided {
+                pass: true,
+                acts: s.acts,
+            },
+            None => match self.judge(&section, &p, on, v.by_index(m.hdr.rcvif), now) {
+                Ok(d) => d,
+                Err(why) => return self.dropped(why),
+            },
+        };
+        if d.pass && p.options && !d.acts.options {
+            self.reasons.add(Reason::IpOption as usize);
+            d.pass = false;
+        }
+        if d.acts.longest != 0 && p.total > d.acts.longest {
+            self.reasons.add(Reason::Normalize as usize);
+            d.pass = false;
+        }
+        if !d.pass {
+            return Verdict::Dropped;
+        }
+        if let Some(s) = known {
+            s.count(&mut s.live.lock(), out, p.total);
+        }
+        if let Ok(t) = u16::try_from(d.acts.table) {
+            m.hdr.fib = t;
+        }
+        Verdict::Pass(m)
+    }
+
+    fn dropped(&self, why: Reason) -> Verdict {
+        self.reasons.add(why as usize);
+        Verdict::Dropped
+    }
+
+    /// The state `p` belongs to, moved on by it; none if the rules are to be
+    /// asked.
+    ///
+    /// # Errors
+    ///
+    /// It has one, and does not fit it.
+    fn known(
+        &self,
+        states: &States,
+        m: &Packet,
+        p: &Described,
+        on: &IfView,
+        now: u64,
+    ) -> Result<Option<Arc<State>>, Reason> {
+        let name = on.names.name.as_bytes();
+        let Some(key) = p.key() else {
+            return match p.head {
+                Head::Icmp { .. } => self.about(states, m, p, name),
+                _ => Ok(None),
+            };
+        };
+        let mut found = states.find(&key, name);
+        // The answer to a question put to all nodes.
+        if found.is_none()
+            && let Some(key) = p.key_to_all()
+        {
+            found = states.find(&key, name);
+        }
+        let Some(s) = found else {
+            return Ok(None);
+        };
+        let forward = s.out == p.out;
+        if let Head::Icmp { query: Some(q), .. } = p.head {
+            // By a rule about one type, only questions go forth and only
+            // answers back.
+            if s.rule.set.icmp_type != 0 && !s.sloppy && forward != q.asks {
+                return Ok(None);
+            }
+            let mut live = s.live.lock();
+            if live.is_gone() {
+                return Ok(None);
+            }
+            live.seen = now;
+            live.timeout = crate::Timeout::IcmpErrorReply;
+            drop(live);
+            return Ok(Some(s));
+        }
+        let segment = match &p.head {
+            Head::Tcp { segment, .. } => Some(segment),
+            _ => None,
+        };
+        let answer = {
+            let mut live = s.live.lock();
+            if live.is_gone() {
+                return Ok(None);
+            }
+            live.packet(&s, forward, segment, now)
+        };
+        match answer {
+            Answer::Pass => Ok(Some(s)),
+            Answer::Bad => Err(Reason::BadState),
+            // Dropped without a reason of its own.
+            Answer::Again => Err(Reason::None),
+            Answer::Over => {
+                states.remove(&s);
+                Ok(None)
+            }
+        }
+    }
+
+    /// The state of the packet that `p`, an ICMP error, is about. One that
+    /// cannot be read, or is about none, goes by the rules.
+    ///
+    /// # Errors
+    ///
+    /// The error is about a place in the connection there cannot have been a
+    /// packet at: it is forged.
+    fn about(
+        &self,
+        states: &States,
+        m: &Packet,
+        p: &Described,
+        on: &[u8],
+    ) -> Result<Option<Arc<State>>, Reason> {
+        let inner = match packet::inner(m, p) {
+            Ok(i) => i,
+            Err(why) => {
+                self.reasons.add(why as usize);
+                return Ok(None);
+            }
+        };
+        let found = states
+            .find(&inner.key, on)
+            .or_else(|| states.find(&inner.key_to_all?, on));
+        let Some(s) = found else {
+            return Ok(None);
+        };
+        // Whether the packet it is about went the way of the first.
+        let forward = s.out != p.out;
+        if let Some(asks) = inner.asks
+            && s.rule.set.icmp_type != 0
+            && !s.sloppy
+            && forward != asks
+        {
+            return Ok(None);
+        }
+        let live = *s.live.lock();
+        if live.is_gone() {
+            return Ok(None);
+        }
+        if let Some(seq) = inner.seq
+            && !s.sloppy
+        {
+            let (from, to) = if forward {
+                (live.from, live.to)
+            } else {
+                (live.to, live.from)
+            };
+            if !at_or_after(from.limit, seq) || !at_or_after(seq, from.oldest(&to)) {
+                return Err(Reason::BadState);
+            }
+        }
+        Ok(Some(s))
+    }
+
+    /// `pf_test_rule`: what the rules say, with a state made if they say so.
+    ///
+    /// # Errors
+    ///
+    /// The rules cannot be followed, or there can be no state.
+    fn judge(
+        &self,
+        section: &view::Section,
+        p: &Described,
+        on: &IfView,
+        received: Option<&IfView>,
+        now: u64,
+    ) -> Result<Decided, Reason> {
+        let program = self.program.get(section);
+        let mut acts = NOTHING;
+        if program.is_empty() {
+            self.reasons.add(Reason::Match as usize);
+            return Ok(Decided { pass: true, acts });
+        }
+        // Anchors without end (`PF_TEST_FAIL`).
+        let found = program
+            .ask(p, on, received, self.random)
+            .ok_or(Reason::None)?;
+        for r in found.matched.iter().copied().chain(found.rule) {
+            let s = &r.set;
+            acts.options |= s.allow_options != 0;
+            if s.rtable != rule::OWN_TABLE {
+                acts.table = s.rtable;
+            }
+            if s.max_packet_size != 0 {
+                acts.longest = u32::from(s.max_packet_size);
+            }
+        }
+        self.reasons.add(Reason::Match as usize);
+        let pass = found.rule.is_none_or(|r| r.set.action != action::DROP);
+        let fragment = p.head == Head::Fragment;
+        if !pass && fragment {
+            self.reasons.add(Reason::Fragment as usize);
+        }
+        // An ICMP error has no key: it is about another packet's state.
+        if pass
+            && let Some(r) = found.rule
+            && r.set.keep_state != 0
+            && let Some(key) = p.key()
+        {
+            let new = New {
+                key,
+                out: p.out,
+                interface: on.names.name.as_bytes(),
+                rule: r,
+                anchor: found.anchor,
+                matched: &found.matched,
+                acts,
+                segment: match p.head {
+                    Head::Tcp { segment, .. } => Some(segment),
+                    _ => None,
+                },
+            };
+            let s = self.begin(&new, now)?;
+            if self.fits(p, acts) {
+                s.count(&mut s.live.lock(), p.out, p.total);
+            }
+            return Ok(Decided { pass, acts });
+        }
+        // `pf_counters_inc`: a rule that passes does not count what was
+        // dropped after all.
+        if !pass || self.fits(p, acts) {
+            let rules = found.matched.iter().copied();
+            for r in rules.chain(found.anchor).chain(found.rule) {
+                r.did.matched(p.out, p.total);
+            }
+        }
+        Ok(Decided { pass, acts })
+    }
+
+    /// Whether a packet that passes the rules is not dropped after all.
+    #[allow(clippy::unused_self, reason = "read as a question to the filter")]
+    fn fits(&self, p: &Described, acts: Acts) -> bool {
+        (acts.options || !p.options) && (acts.longest == 0 || p.total <= acts.longest)
+    }
+
+    /// A state for a connection a rule lets begin.
+    ///
+    /// # Errors
+    ///
+    /// Why there can be none; the packet is dropped, as without its state the
+    /// answers to it would be.
+    fn begin(&self, new: &New<'_>, now: u64) -> Result<Arc<State>, Reason> {
+        // Its associations are not followed (docs/PF.md §9): a state made of
+        // the ports alone would let through what FreeBSD's does not.
+        if new.key.proto == proto::SCTP {
+            return Err(Reason::StateInsert);
+        }
+        let states = self.states.get().ok_or(Reason::Memory)?;
+        states.insert(new, now).map_err(|why| match why {
+            Refused::RuleLimit => {
+                self.limit_counters.add(Limited::States as usize);
+                Reason::StateLimit
+            }
+            Refused::Full => Reason::Memory,
+            Refused::Exists => Reason::StateInsert,
+        })
+    }
+}

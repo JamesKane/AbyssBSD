@@ -1,0 +1,571 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! The states: connections that rules let begin, whose further packets, both
+//! ways, pass without asking the rules again.
+//!
+//! They are in one hash table by key. A row's lock guards what is in it; a
+//! state has a lock of its own for what changes with each packet, taken after
+//! the row's if both are. A state that is taken out says so under its own
+//! lock, for whoever found it a moment before.
+//!
+//! Behavior reference: sys/netpfil/pf/pf.c (`pf_state_insert`,
+//! `pf_find_state`, `pf_test_state`, `pf_state_expires`,
+//! `pf_purge_expired_states`), pf_ioctl.c (`pf_killstates_row`,
+//! `pf_clear_states`).
+
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+
+use crypto::siphash::siphash24;
+use sync::SpinLock;
+
+use crate::rule::Rule;
+use crate::track::{self, Fit, Peer, Segment, level};
+use crate::{DEFAULT_LIMITS, TIMEOUTS, Timeout};
+
+/// `PF_HASHSIZ`, and the rows for a host test.
+const ROWS: usize = if cfg!(test) { 64 } else { 131_072 };
+
+/// What two packets of one connection have in common (`struct
+/// pf_state_key_cmp`). A packet's source is first if it comes in and second
+/// if it goes out, so that an answer, which goes the other way, has the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Key {
+    pub(crate) addr: [[u8; 16]; 2],
+    /// In the host's order. An ICMP query has its identifier on the asking
+    /// side and its type on the other.
+    pub(crate) port: [u16; 2],
+    pub(crate) family: u8,
+    pub(crate) proto: u8,
+}
+
+impl Key {
+    /// The key of a packet from `src` to `dst`.
+    pub(crate) fn new(
+        out: bool,
+        (family, proto): (u8, u8),
+        (src, sport): (&[u8; 16], u16),
+        (dst, dport): (&[u8; 16], u16),
+    ) -> Self {
+        let (addr, port) = if out {
+            ([*dst, *src], [dport, sport])
+        } else {
+            ([*src, *dst], [sport, dport])
+        };
+        Self {
+            addr,
+            port,
+            family,
+            proto,
+        }
+    }
+
+    /// The same packet on its way through this host in the other direction
+    /// (`pf_kill_matching_state`).
+    fn through(self) -> Self {
+        let ([a, b], [x, y]) = (self.addr, self.port);
+        Self {
+            addr: [b, a],
+            port: [y, x],
+            ..self
+        }
+    }
+
+    /// Its row, by a hash nobody can aim: strangers choose the addresses and
+    /// ports, and many states in one row would hold a CPU up.
+    fn row(&self, seed: &[u8; 16]) -> usize {
+        let mut b = [0; 38];
+        b[..16].copy_from_slice(&self.addr[0]);
+        b[16..32].copy_from_slice(&self.addr[1]);
+        b[32..34].copy_from_slice(&self.port[0].to_le_bytes());
+        b[34..36].copy_from_slice(&self.port[1].to_le_bytes());
+        (b[36], b[37]) = (self.family, self.proto);
+        usize::try_from(siphash24(seed, &b) & 0xffff_ffff).unwrap_or(0) % ROWS
+    }
+}
+
+/// What changes as packets pass.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Live {
+    /// The end whose packet made the state, and the other.
+    pub(crate) from: Peer,
+    pub(crate) to: Peer,
+    pub(crate) timeout: Timeout,
+    /// The uptime of the last packet that counted.
+    pub(crate) seen: u64,
+    /// The way of the first packet, and back.
+    pub(crate) packets: [u64; 2],
+    pub(crate) bytes: [u64; 2],
+    /// It is out of the table (`PFTM_UNLINKED`).
+    gone: bool,
+}
+
+/// A connection remembered (`struct pf_kstate`).
+#[derive(Debug)]
+pub(crate) struct State {
+    pub(crate) key: Key,
+    pub(crate) id: u64,
+    /// Which way its first packet went.
+    pub(crate) out: bool,
+    /// The interface that was on.
+    pub(crate) interface: Vec<u8>,
+    /// Whether it is good on that one only (`set state-policy if-bound`).
+    pub(crate) bound: bool,
+    /// Its place in the sequence is not checked.
+    pub(crate) sloppy: bool,
+    pub(crate) rule: Arc<Rule>,
+    pub(crate) anchor: Option<Arc<Rule>>,
+    pub(crate) matched: Vec<Arc<Rule>>,
+    /// What those rules said (`struct pf_rule_actions`).
+    pub(crate) acts: Acts,
+    pub(crate) created: u64,
+    pub(crate) live: SpinLock<Live>,
+}
+
+/// What rules say to do with a packet that passes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Acts {
+    pub(crate) options: bool,
+    pub(crate) table: u32,
+    pub(crate) longest: u32,
+}
+
+/// What a new state is made of.
+#[derive(Debug)]
+pub(crate) struct New<'a> {
+    pub(crate) key: Key,
+    pub(crate) out: bool,
+    pub(crate) interface: &'a [u8],
+    pub(crate) rule: &'a Arc<Rule>,
+    pub(crate) anchor: Option<&'a Arc<Rule>>,
+    pub(crate) matched: &'a [&'a Arc<Rule>],
+    pub(crate) acts: Acts,
+    /// Of a TCP connection: its first segment.
+    pub(crate) segment: Option<Segment>,
+}
+
+/// Why there is no new state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// The rule's `max`.
+    RuleLimit,
+    /// `set limit states`.
+    Full,
+    /// Another packet of the connection made it a moment ago.
+    Exists,
+}
+
+/// The settings that say how long a state lasts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lives {
+    pub(crate) timeouts: [u32; TIMEOUTS],
+    /// How many states there are.
+    pub(crate) states: u64,
+}
+
+impl State {
+    /// When it is forgotten (`pf_state_expires`): sooner as a table that has
+    /// a limit fills up.
+    pub(crate) fn expires(&self, live: &Live, l: &Lives) -> u64 {
+        let own = &self.rule.set.timeouts.0;
+        let which = |t: Timeout| (own[t as usize], l.timeouts[t as usize]);
+        let (mine, all) = which(live.timeout);
+        let mut wait = u64::from(if mine != 0 { mine } else { all });
+        let (start, all_start) = which(Timeout::AdaptiveStart);
+        let (end, all_end) = which(Timeout::AdaptiveEnd);
+        let (start, end, states) = if start != 0 {
+            (start, end, self.rule.states())
+        } else {
+            (all_start, all_end, l.states)
+        };
+        let (start, end) = (u64::from(start), u64::from(end));
+        if end != 0 && states > start && start < end {
+            if states >= end {
+                return 0;
+            }
+            wait = wait * (end - states) / (end - start);
+        }
+        live.seen + wait
+    }
+
+    /// Whether packets on `interface` are its.
+    fn is_on(&self, interface: &[u8]) -> bool {
+        !self.bound || self.interface == interface
+    }
+
+    /// A packet of its passed (`pf_counters_inc`).
+    pub(crate) fn count(&self, live: &mut Live, out: bool, len: u32) {
+        let way = usize::from(out != self.out);
+        live.packets[way] += 1;
+        live.bytes[way] += u64::from(len);
+        for r in self.matched.iter().chain(&self.anchor) {
+            r.did.matched(out, len);
+        }
+        self.rule.did.matched(out, len);
+    }
+}
+
+/// What a state says of a packet of its connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Pass,
+    /// Out of place (`PFRES_BADSTATE`).
+    Bad,
+    /// A new connection where one has ended: the state is to go, and the
+    /// rules to be asked.
+    Over,
+    /// A SYN in an open connection: dropped (FreeBSD answers it with an
+    /// acknowledgement, for the two ends to find out).
+    Again,
+}
+
+impl Live {
+    /// Moves it on by a packet at time `now`, `forward` if it goes the first
+    /// one's way (`pf_test_state`).
+    pub(crate) fn packet(
+        &mut self,
+        s: &State,
+        forward: bool,
+        t: Option<&Segment>,
+        now: u64,
+    ) -> Answer {
+        let (from, to) = if forward {
+            (&mut self.from, &mut self.to)
+        } else {
+            (&mut self.to, &mut self.from)
+        };
+        let Some(t) = t else {
+            from.level = from.level.max(level::SINGLE);
+            if to.level == level::SINGLE {
+                to.level = level::MULTIPLE;
+            }
+            let both = from.level == level::MULTIPLE && to.level == level::MULTIPLE;
+            self.timeout = match (s.key.proto, both) {
+                (crate::packet::proto::UDP, false) => Timeout::UdpSingle,
+                (crate::packet::proto::UDP, true) => Timeout::UdpMultiple,
+                (_, false) => Timeout::OtherSingle,
+                (_, true) => Timeout::OtherMultiple,
+            };
+            self.seen = now;
+            return Answer::Pass;
+        };
+        if t.flags & (track::SYN | track::ACK) == track::SYN {
+            let least = from.level.min(to.level);
+            if least >= level::FIN_WAIT_2 {
+                return Answer::Over;
+            }
+            if least >= level::ESTABLISHED {
+                return Answer::Again;
+            }
+        }
+        if s.sloppy {
+            track::sloppy(from, to, t);
+        } else {
+            match track::full(from, to, t) {
+                Fit::In => {}
+                Fit::Near => return Answer::Pass,
+                Fit::Out => return Answer::Bad,
+            }
+        }
+        self.timeout = track::timeout(&self.from, &self.to);
+        self.seen = now;
+        Answer::Pass
+    }
+}
+
+/// One row, alone enough on its cache line that neighbors seldom meet.
+type Row = SpinLock<Vec<Arc<State>>>;
+
+/// A network stack's states.
+pub(crate) struct States {
+    rows: Box<[Row]>,
+    seed: [u8; 16],
+    count: AtomicUsize,
+    /// The last id given; they start with the time, so that none is given
+    /// twice over a restart.
+    id: AtomicU64,
+    /// Where the purge goes on.
+    next: AtomicUsize,
+    limit: AtomicU32,
+    pub(crate) searches: AtomicU64,
+    pub(crate) inserts: AtomicU64,
+    pub(crate) removals: AtomicU64,
+}
+
+impl core::fmt::Debug for States {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("States").finish_non_exhaustive()
+    }
+}
+
+impl States {
+    pub(crate) fn new(random: fn() -> u32) -> Self {
+        let mut seed = [0; 16];
+        for w in seed.as_chunks_mut::<4>().0 {
+            *w = random().to_ne_bytes();
+        }
+        let start = u64::try_from(net::realtime()).unwrap_or(0) << 32;
+        Self {
+            rows: (0..ROWS).map(|_| SpinLock::new(Vec::new())).collect(),
+            seed,
+            count: AtomicUsize::new(0),
+            id: AtomicU64::new(start),
+            next: AtomicUsize::new(0),
+            limit: AtomicU32::new(DEFAULT_LIMITS[crate::Limit::States as usize]),
+            searches: AtomicU64::new(0),
+            inserts: AtomicU64::new(0),
+            removals: AtomicU64::new(0),
+        }
+    }
+
+    // Relaxed below: counts and a limit, none of which guards anything.
+
+    pub(crate) fn len(&self) -> usize {
+        self.count.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_of(&self, k: &Key) -> usize {
+        k.row(&self.seed)
+    }
+
+    /// `set limit states`, 0 for none.
+    pub(crate) fn set_limit(&self, n: u32) {
+        self.limit.store(n, Ordering::Relaxed);
+    }
+
+    /// `pf_find_state`: the state of a packet with `key` on `interface`.
+    pub(crate) fn find(&self, key: &Key, interface: &[u8]) -> Option<Arc<State>> {
+        self.searches.fetch_add(1, Ordering::Relaxed);
+        let row = self.rows[key.row(&self.seed)].lock();
+        // One of this interface alone comes before one of any.
+        let mut found = None;
+        for s in row.iter().filter(|s| s.key == *key && s.is_on(interface)) {
+            if s.bound {
+                return Some(Arc::clone(s));
+            }
+            found.get_or_insert(s);
+        }
+        found.cloned()
+    }
+
+    /// `pf_create_state` and `pf_state_insert`: remembers a connection by its
+    /// first packet, at time `now`.
+    ///
+    /// # Errors
+    ///
+    /// Why not.
+    pub(crate) fn insert(&self, n: &New<'_>, now: u64) -> Result<Arc<State>, Refused> {
+        let set = &n.rule.set;
+        if set.max_states != 0 && n.rule.states() >= u64::from(set.max_states) {
+            return Err(Refused::RuleLimit);
+        }
+        let limit = self.limit.load(Ordering::Relaxed);
+        // Counted first, so that no two CPUs take the last place.
+        let before = self.count.fetch_add(1, Ordering::Relaxed);
+        let full = limit != 0 && before >= usize::try_from(limit).unwrap_or(usize::MAX);
+        let made = if full {
+            Err(Refused::Full)
+        } else {
+            self.put(n, now)
+        };
+        if made.is_err() {
+            self.count.fetch_sub(1, Ordering::Relaxed);
+        }
+        made
+    }
+
+    fn put(&self, n: &New<'_>, now: u64) -> Result<Arc<State>, Refused> {
+        use crate::packet::proto;
+        use crate::rule::flag;
+        let single = Peer {
+            level: level::SINGLE,
+            ..Peer::default()
+        };
+        let (from, to, timeout) = match (&n.segment, n.key.proto) {
+            (Some(s), _) => {
+                let (a, b) = track::first(s);
+                (a, b, Timeout::TcpFirstPacket)
+            }
+            (None, proto::UDP) => (single, Peer::default(), Timeout::UdpFirstPacket),
+            (None, proto::ICMP | proto::ICMP6) => {
+                (Peer::default(), Peer::default(), Timeout::IcmpFirstPacket)
+            }
+            (None, _) => (single, Peer::default(), Timeout::OtherFirstPacket),
+        };
+        // What it takes is asked for first where that may fail: a flood that
+        // uses up memory ends in dropped packets.
+        let room = size_of::<State>() + n.interface.len() + 256;
+        if Vec::<u8>::new().try_reserve_exact(room).is_err() {
+            return Err(Refused::Full);
+        }
+        let s = Arc::new(State {
+            key: n.key,
+            id: self.id.fetch_add(1, Ordering::Relaxed),
+            out: n.out,
+            interface: n.interface.to_vec(),
+            bound: n.rule.set.flags & flag::IF_BOUND != 0,
+            sloppy: n.rule.set.flags & flag::SLOPPY != 0,
+            rule: Arc::clone(n.rule),
+            anchor: n.anchor.cloned(),
+            matched: n.matched.iter().map(|r| Arc::clone(r)).collect(),
+            acts: n.acts,
+            created: now,
+            live: SpinLock::new(Live {
+                from,
+                to,
+                timeout,
+                seen: now,
+                packets: [0; 2],
+                bytes: [0; 2],
+                gone: false,
+            }),
+        });
+        let mut row = self.rows[n.key.row(&self.seed)].lock();
+        let same = |o: &Arc<State>| {
+            o.key == s.key
+                && o.out == s.out
+                && o.bound == s.bound
+                && (!s.bound || o.interface == s.interface)
+        };
+        if let Some(i) = row.iter().position(same) {
+            let over = {
+                let l = row[i].live.lock();
+                n.segment.is_some() && l.from.level.min(l.to.level) >= level::FIN_WAIT_2
+            };
+            if !over {
+                return Err(Refused::Exists);
+            }
+            let old = row.swap_remove(i);
+            self.forget(&old);
+        } else if row.try_reserve(1).is_err() {
+            return Err(Refused::Full);
+        }
+        // Before anyone can find it, and so end it.
+        self.inserts.fetch_add(1, Ordering::Relaxed);
+        for r in s.matched.iter().chain(&s.anchor).chain([&s.rule]) {
+            r.did.state_made();
+        }
+        row.push(Arc::clone(&s));
+        Ok(s)
+    }
+
+    /// `old` is out of its row, whose lock is held.
+    fn forget(&self, old: &State) {
+        old.live.lock().gone = true;
+        self.count.fetch_sub(1, Ordering::Relaxed);
+        self.removals.fetch_add(1, Ordering::Relaxed);
+        for r in old.matched.iter().chain(&old.anchor).chain([&old.rule]) {
+            r.did.state_gone();
+        }
+    }
+
+    /// `pf_remove_state`.
+    pub(crate) fn remove(&self, s: &Arc<State>) {
+        let mut row = self.rows[s.key.row(&self.seed)].lock();
+        if let Some(i) = row.iter().position(|o| Arc::ptr_eq(o, s)) {
+            let old = row.swap_remove(i);
+            self.forget(&old);
+        }
+    }
+
+    /// Takes out what `which` picks of the rows `rows`, and gives each to
+    /// `gone`, with no lock held.
+    fn take(
+        &self,
+        rows: core::ops::Range<usize>,
+        mut which: impl FnMut(&State, &Live) -> bool,
+        mut gone: impl FnMut(Arc<State>),
+    ) {
+        for r in &self.rows[rows] {
+            loop {
+                let mut row = r.lock();
+                let picked = row.iter().position(|s| {
+                    let live = *s.live.lock();
+                    which(s, &live)
+                });
+                let Some(i) = picked else {
+                    break;
+                };
+                let old = row.swap_remove(i);
+                self.forget(&old);
+                let left = if row.is_empty() {
+                    core::mem::take(&mut *row)
+                } else {
+                    Vec::new()
+                };
+                drop(row);
+                drop(left);
+                gone(old);
+            }
+        }
+    }
+
+    /// `pf_purge_expired_states`: one tenth of a second's part of going over
+    /// all of them every `Interval` seconds.
+    pub(crate) fn purge(&self, now: u64, timeouts: [u32; TIMEOUTS]) {
+        let turns = usize::try_from(timeouts[Timeout::Interval as usize].max(1))
+            .unwrap_or(usize::MAX)
+            .saturating_mul(10);
+        let start = self.next.load(Ordering::Relaxed);
+        let end = (start + ROWS / turns + 1).min(ROWS);
+        self.next
+            .store(if end == ROWS { 0 } else { end }, Ordering::Relaxed);
+        let l = Lives {
+            timeouts,
+            states: self.len() as u64,
+        };
+        self.take(start..end, |s, live| s.expires(live, &l) <= now, drop);
+    }
+
+    /// Takes out all that `which` picks, and with `pair` those of the same
+    /// connections on the other side of this host: how many.
+    pub(crate) fn kill(&self, pair: bool, which: impl FnMut(&State, &Live) -> bool) -> usize {
+        let mut n = 0;
+        self.take(0..ROWS, which, |s| {
+            n += 1;
+            if pair && self.remove_through(&s) {
+                n += 1;
+            }
+        });
+        n
+    }
+
+    /// `pf_kill_matching_state`: takes out the state `s`'s connection has on
+    /// this host's other side, if it is plain which one that is.
+    fn remove_through(&self, s: &State) -> bool {
+        let other = s.key.through();
+        let found = {
+            let row = self.rows[other.row(&self.seed)].lock();
+            let mut all = row.iter().filter(|o| o.key == other && o.out != s.out);
+            match (all.next(), all.next()) {
+                (Some(o), None) => Arc::clone(o),
+                _ => return false,
+            }
+        };
+        self.remove(&found);
+        true
+    }
+
+    /// Calls `f` with each.
+    pub(crate) fn each(&self, mut f: impl FnMut(&State, &Live)) {
+        for r in &self.rows {
+            // The states of a row, held so, not its lock.
+            let row: Vec<Arc<State>> = r.lock().iter().map(Arc::clone).collect();
+            for s in row {
+                let live = *s.live.lock();
+                if !live.gone {
+                    f(&s, &live);
+                }
+            }
+        }
+    }
+}
+
+impl Live {
+    /// Whether it was taken out of the table since it was found.
+    pub(crate) fn is_gone(&self) -> bool {
+        self.gone
+    }
+}

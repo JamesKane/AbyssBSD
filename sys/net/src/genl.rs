@@ -19,6 +19,10 @@ const MAX: usize = 20;
 /// The first id a module's family takes, after the controller's 16.
 const FIRST: u16 = 17;
 
+/// `NLM_F_MULTI`, `NLMSG_DONE`.
+const MULTI: u16 = 0x2;
+const DONE: u16 = 3;
+
 /// What a command answers to (`GENL_CMD_CAP_*`).
 pub mod cap {
     pub const DO: u32 = 0x2;
@@ -45,6 +49,8 @@ pub struct Request<'a> {
     /// The sender's port and user.
     pub port: u32,
     pub user: u32,
+    /// Its answer was a dump, whose end stands for the acknowledgement.
+    dumped: core::cell::Cell<bool>,
 }
 
 impl Request<'_> {
@@ -95,6 +101,26 @@ impl Request<'_> {
         } else {
             Err(Errno::EINVAL)
         }
+    }
+
+    /// One of the replies that are its answer together, which
+    /// [`Request::end`] ends.
+    #[must_use]
+    pub fn part(&self) -> Msg {
+        let h = &self.header;
+        let mut m = Msg::new(h.ty, h.flags | MULTI, h.seq, self.port);
+        m.raw(&[self.command, 0, 0, 0]);
+        m
+    }
+
+    /// `nlmsg_end_dump`: the end of such an answer.
+    #[must_use]
+    pub fn end(&self) -> Vec<u8> {
+        self.dumped.set(true);
+        let h = &self.header;
+        let mut m = Msg::new(DONE, h.flags | MULTI, h.seq, self.port);
+        m.raw(&0i32.to_ne_bytes());
+        m.finish()
     }
 
     /// A reply to it (`nlmsg_reply` and the generic header), for its
@@ -183,14 +209,15 @@ pub(crate) fn all() -> Vec<(u16, Arc<Listed>)> {
 }
 
 /// `genl_handle_message`'s part after the controller's: request `msg`, its
-/// header `h`, for the family of its type.
+/// header `h`, for the family of its type. Whether the answer has its own
+/// end.
 pub(crate) fn handle(
     ctx: &Ctx,
     vnet: &Arc<Vnet>,
     h: &Hdr,
     msg: &[u8],
     out: &mut Vec<u8>,
-) -> Result<(), Errno> {
+) -> Result<bool, Errno> {
     let family = usize::from(h.ty)
         .checked_sub(usize::from(FIRST))
         .and_then(|i| FAMILIES.lock().get(i).cloned().flatten())
@@ -210,6 +237,8 @@ pub(crate) fn handle(
         header: *h,
         port: ctx.port,
         user: ctx.uid,
+        dumped: core::cell::Cell::new(false),
     };
-    family.request(&r, out)
+    let answered = family.request(&r, out);
+    answered.map(|()| r.dumped.get())
 }

@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! Connections that rules let begin: what of them passes, and what does not.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use net::pfil::Dir;
+
+use crate::filter_tests::{A, B, block, ip4, ip6, pass, port, quick, udp};
+use crate::packet::Reason;
+use crate::rule::{Settings, flag, op};
+use crate::states::{Key, Live, State, States};
+use crate::tests::Process;
+use crate::track::{ACK, FIN, RST, SYN};
+use crate::{TIMEOUTS, Timeout};
+
+fn keep(s: Settings) -> Settings {
+    Settings { keep_state: 1, ..s }
+}
+
+/// `block in all`, `pass out keep state`, and the filter started.
+fn guarded(more: &[Settings]) -> Process {
+    let p = Process::new();
+    let pf = p.stacks.of(&p.vnet);
+    pf.start(&p.vnet).unwrap();
+    pf.stop(&p.vnet).unwrap();
+    let out = Settings {
+        direction: 2,
+        ..keep(pass())
+    };
+    let mut rules = alloc::vec![(block(), ""), (out, "")];
+    rules.extend(more.iter().map(|s| (s.clone(), "")));
+    p.load(&[("", &rules)]);
+    p
+}
+
+impl Process {
+    fn states<R>(&self, f: impl FnOnce(&States) -> R) -> R {
+        f(self.stacks.of(&self.vnet).states.get().unwrap())
+    }
+
+    fn all(&self) -> Vec<Live> {
+        let mut v = Vec::new();
+        self.states(|s| s.each(|_: &State, l| v.push(*l)));
+        v
+    }
+}
+
+/// A segment from `from` to `to` with `len` bytes.
+fn tcp(
+    from: ([u8; 4], u16),
+    to: ([u8; 4], u16),
+    seq: u32,
+    ack: u32,
+    flags: u8,
+    len: usize,
+) -> Vec<u8> {
+    let mut b = alloc::vec![0u8; 20 + len];
+    b[..2].copy_from_slice(&from.1.to_be_bytes());
+    b[2..4].copy_from_slice(&to.1.to_be_bytes());
+    b[4..8].copy_from_slice(&seq.to_be_bytes());
+    b[8..12].copy_from_slice(&ack.to_be_bytes());
+    b[12] = 0x50;
+    b[13] = flags;
+    b[14..16].copy_from_slice(&8000u16.to_be_bytes());
+    ip4(from.0, to.0, 6, &[], &b)
+}
+
+const ME: ([u8; 4], u16) = (A, 1024);
+const WEB: ([u8; 4], u16) = (B, 80);
+
+/// Opens a connection from here to `WEB`; the next numbers are 101 and 501.
+fn open(p: &Process) {
+    assert!(p.passes(&tcp(ME, WEB, 100, 0, SYN, 0), Dir::Out));
+    assert!(p.passes(&tcp(WEB, ME, 500, 101, SYN | ACK, 0), Dir::In));
+    assert!(p.passes(&tcp(ME, WEB, 101, 501, ACK, 0), Dir::Out));
+}
+
+#[test]
+fn answers_come_in_and_nothing_else_does() {
+    let p = guarded(&[]);
+    // Not before it is asked for.
+    assert!(!p.passes(&tcp(WEB, ME, 500, 101, SYN | ACK, 0), Dir::In));
+    open(&p);
+    assert_eq!(p.states(States::len), 1);
+    assert!(p.passes(&tcp(WEB, ME, 501, 101, ACK, 1000), Dir::In));
+    // Another port or another host is none of it.
+    assert!(!p.passes(&tcp((B, 81), ME, 501, 101, ACK, 0), Dir::In));
+    assert!(!p.passes(&tcp((B, 80), (A, 1025), 501, 101, ACK, 0), Dir::In));
+    assert!(!p.passes(&tcp(([9, 9, 9, 9], 80), ME, 501, 101, ACK, 0), Dir::In));
+    // Someone who knows the ports, but not the numbers: no data, no reset.
+    let bad = p.reason(Reason::BadState);
+    assert!(!p.passes(&tcp(WEB, ME, 900_000, 101, ACK, 10), Dir::In));
+    assert!(!p.passes(&tcp(WEB, ME, 5000, 0, RST, 0), Dir::In));
+    assert_eq!(p.reason(Reason::BadState), bad + 2);
+    let l = p.all()[0];
+    assert_eq!((l.packets, l.timeout), ([2, 2], Timeout::TcpEstablished));
+    // UDP.
+    let q = |from, to, a, b| ip4(a, b, 17, &[], &udp(from, to));
+    assert!(p.passes(&q(5000, 53, A, B), Dir::Out));
+    assert!(p.passes(&q(53, 5000, B, A), Dir::In));
+    assert!(!p.passes(&q(53, 5001, B, A), Dir::In));
+    // A ping, by its identifier.
+    let i = |ty: u8, id: u8, a, b| ip4(a, b, 1, &[], &[ty, 0, 0, 0, 0, id, 0, 0]);
+    assert!(p.passes(&i(8, 7, A, B), Dir::Out));
+    assert!(p.passes(&i(0, 7, B, A), Dir::In));
+    assert!(!p.passes(&i(0, 8, B, A), Dir::In));
+    // Something without ports.
+    assert!(p.passes(&ip4(A, B, 47, &[], &[0; 8]), Dir::Out));
+    assert!(p.passes(&ip4(B, A, 47, &[], &[0; 8]), Dir::In));
+}
+
+#[test]
+fn a_connection_ends_and_another_begins() {
+    let p = guarded(&[]);
+    open(&p);
+    // A second SYN in an open connection.
+    assert!(!p.passes(&tcp(ME, WEB, 70_000, 0, SYN, 0), Dir::Out));
+    assert!(p.passes(&tcp(ME, WEB, 101, 501, FIN | ACK, 0), Dir::Out));
+    assert!(p.passes(&tcp(WEB, ME, 501, 102, FIN | ACK, 0), Dir::In));
+    assert!(p.passes(&tcp(ME, WEB, 102, 502, ACK, 0), Dir::Out));
+    assert_eq!(p.all()[0].timeout, Timeout::TcpClosed);
+    // The same ports again: a new state in the old one's place.
+    assert!(p.passes(&tcp(ME, WEB, 900_000, 0, SYN, 0), Dir::Out));
+    let l = p.all();
+    assert_eq!((l.len(), l[0].timeout), (1, Timeout::TcpFirstPacket));
+}
+
+#[test]
+fn an_error_passes_if_it_is_about_a_connection() {
+    let p = guarded(&[]);
+    open(&p);
+    assert!(p.passes(&ip4(A, B, 17, &[], &udp(5000, 53)), Dir::Out));
+    // From a router on the way, about a packet of ours.
+    let router = [172, 16, 0, 1];
+    let about = |inner: &[u8]| {
+        let mut b = alloc::vec![3u8, 4, 0, 0, 0, 0, 5, 0];
+        b.extend_from_slice(&inner[..28]);
+        ip4(router, A, 1, &[], &b)
+    };
+    assert!(p.passes(&about(&tcp(ME, WEB, 101, 501, ACK, 0)), Dir::In));
+    assert!(p.passes(&about(&ip4(A, B, 17, &[], &udp(5000, 53))), Dir::In));
+    // About a connection there is not, or a place in it nobody was at.
+    assert!(!p.passes(&about(&tcp((A, 1025), WEB, 101, 501, ACK, 0)), Dir::In));
+    assert!(!p.passes(&about(&tcp(ME, WEB, 900_000, 501, ACK, 0)), Dir::In));
+    // About a packet of someone else's, sent to us.
+    assert!(!p.passes(&about(&ip4(B, A, 17, &[], &udp(53, 5000))), Dir::In));
+    // Too short to say, or itself about nothing.
+    let mut cut = about(&tcp(ME, WEB, 101, 501, ACK, 0));
+    cut.truncate(50);
+    cut[3] = 50;
+    assert!(!p.passes(&cut, Dir::In));
+    // An error makes no state of its own.
+    let before = p.states(States::len);
+    assert!(p.passes(&ip4(A, B, 1, &[], &[3, 1, 0, 0, 0, 0, 0, 0]), Dir::Out));
+    assert_eq!(p.states(States::len), before);
+}
+
+#[test]
+fn neighbors_find_each_other() {
+    let p = guarded(&[]);
+    let (me, you) = (0x0b, 0x0c);
+    let host = |last: u8| {
+        let mut a = [0u8; 16];
+        (a[0], a[1], a[15]) = (0xfe, 0x80, last);
+        a
+    };
+    let nd = |ty: u8, target: u8, src: [u8; 16], dst: [u8; 16]| {
+        let mut b = alloc::vec![0u8; 24];
+        b[0] = ty;
+        b[8..24].copy_from_slice(&host(target));
+        let mut p = ip6(58, 255, &b);
+        p[8..24].copy_from_slice(&src);
+        p[24..40].copy_from_slice(&dst);
+        p
+    };
+    // The question goes to a group; the answer comes from the neighbor.
+    let mut group = [0u8; 16];
+    (
+        group[0], group[1], group[11], group[12], group[13], group[15],
+    ) = (0xff, 2, 1, 0xff, 0, you);
+    assert!(!p.passes(&nd(136, you, host(you), host(me)), Dir::In));
+    assert!(p.passes(&nd(135, you, host(me), group), Dir::Out));
+    assert!(p.passes(&nd(136, you, host(you), host(me)), Dir::In));
+    assert!(!p.passes(&nd(136, 0x0d, host(0x0d), host(me)), Dir::In));
+}
+
+#[test]
+fn limits_hold() {
+    let only = |n| Settings {
+        max_states: n,
+        proto: 17,
+        direction: 2,
+        ..quick(keep(pass()))
+    };
+    let p = guarded(&[only(2)]);
+    let q = |from| ip4(A, B, 17, &[], &udp(from, 53));
+    assert!(p.passes(&q(1), Dir::Out) && p.passes(&q(2), Dir::Out));
+    assert!(!p.passes(&q(3), Dir::Out));
+    assert_eq!(p.reason(Reason::StateLimit), 1);
+    assert!(p.passes(&q(1), Dir::Out), "one that has its state goes on");
+    // `set limit states`.
+    let p = guarded(&[]);
+    p.ioctl(0xc008_4428, &mut [0, 0, 0, 0, 1, 0, 0, 0]).unwrap();
+    assert!(p.passes(&q(1), Dir::Out));
+    assert!(!p.passes(&q(2), Dir::Out));
+    assert_eq!((p.reason(Reason::Memory), p.states(States::len)), (1, 1));
+}
+
+#[test]
+fn states_expire_and_sooner_when_there_are_many() {
+    let p = guarded(&[]);
+    let q = |from| ip4(A, B, 17, &[], &udp(from, 53));
+    for i in 1..=10 {
+        assert!(p.passes(&q(i), Dir::Out));
+    }
+    let now = net::uptime();
+    let mut t = [1000u32; TIMEOUTS];
+    t[Timeout::UdpFirstPacket as usize] = 60;
+    t[Timeout::Interval as usize] = 1;
+    (
+        t[Timeout::AdaptiveStart as usize],
+        t[Timeout::AdaptiveEnd as usize],
+    ) = (0, 0);
+    let round = |now, t| (0..11).for_each(|_| p.states(|s| s.purge(now, t)));
+    round(now + 59, t);
+    assert_eq!(p.states(States::len), 10);
+    // Half way from the start to the end, they last half as long.
+    (
+        t[Timeout::AdaptiveStart as usize],
+        t[Timeout::AdaptiveEnd as usize],
+    ) = (5, 15);
+    round(now + 29, t);
+    assert_eq!(p.states(States::len), 10);
+    round(now + 31, t);
+    // As they go there is more room, and the rest stay.
+    let left = p.states(States::len);
+    assert!(left < 10, "{left}");
+    (
+        t[Timeout::AdaptiveStart as usize],
+        t[Timeout::AdaptiveEnd as usize],
+    ) = (0, 0);
+    round(now + 60, t);
+    assert_eq!(p.states(States::len), 0);
+    // And the answer does not pass any more.
+    assert!(!p.passes(&ip4(B, A, 17, &[], &udp(53, 1)), Dir::In));
+}
+
+#[test]
+fn a_state_outlives_its_rule_and_can_be_ended() {
+    let p = guarded(&[]);
+    open(&p);
+    let answer = tcp(WEB, ME, 501, 101, ACK, 1);
+    p.load(&[("", &[(block(), "")])]);
+    assert!(p.passes(&answer, Dir::In));
+    // Those of one connection only, and on both sides of a router.
+    assert_eq!(
+        p.states(|s| s.kill(false, |s, _| s.key.port.contains(&81))),
+        0
+    );
+    assert_eq!(
+        p.states(|s| s.kill(false, |s, _| s.key.port.contains(&80))),
+        1
+    );
+    assert!(!p.passes(&answer, Dir::In));
+    p.load(&[("", &[(keep(pass()), "")])]);
+    let through = ip4(A, B, 17, &[], &udp(7, 8));
+    assert!(p.passes(&through, Dir::In) && p.passes(&through, Dir::Forward));
+    assert_eq!(p.states(States::len), 2);
+    assert_eq!(p.states(|s| s.kill(true, |s, _| !s.out)), 2);
+}
+
+#[test]
+fn sloppy_and_first_flags() {
+    // `flags S/SA`, which `pfctl` gives by itself: only a SYN begins one.
+    let web = Settings {
+        proto: 6,
+        dst: port(op::EQ, 80, 0),
+        tcp_flags: SYN,
+        tcp_flag_set: SYN | ACK,
+        ..keep(pass())
+    };
+    let p = guarded(&[]);
+    p.load(&[("", &[(block(), ""), (web.clone(), "")])]);
+    assert!(!p.passes(&tcp(ME, WEB, 100, 5, ACK, 0), Dir::In));
+    assert!(p.passes(&tcp(ME, WEB, 100, 0, SYN, 0), Dir::In));
+    let sloppy = Settings {
+        flags: flag::SLOPPY,
+        ..web
+    };
+    let p = guarded(&[]);
+    p.load(&[("", &[(block(), ""), (sloppy, "")])]);
+    assert!(p.passes(&tcp(ME, WEB, 100, 0, SYN, 0), Dir::In));
+    assert!(p.passes(&tcp(ME, WEB, 9_000_000, 5, ACK, 10), Dir::In));
+}
+
+#[test]
+fn nobody_can_aim_at_a_row() {
+    // Families of keys that a weaker hash put in one row, whatever its seed:
+    // addresses and ports that undo each other, and an address that is the
+    // hash's own constant.
+    let s = States::new(|| 0x1234_5678);
+    let mut four = Vec::new();
+    let mut six = Vec::new();
+    for i in 0..6400u16 {
+        let [c, d] = i.to_le_bytes();
+        let mut to = [0u8; 16];
+        to[..4].copy_from_slice(&[198, 51, c, d]);
+        four.push(s.row_of(&Key::new(true, (2, 6), (&[1; 16], i ^ 0x5555), (&to, 80))));
+        let mut a = [0u8; 16];
+        (a[0], a[4], a[5]) = (0x20, c, d);
+        a[8..].copy_from_slice(&0xa076_1d64_78bd_642f_u64.to_le_bytes());
+        six.push(s.row_of(&Key::new(false, (28, 6), (&a, i), (&[7; 16], 80))));
+    }
+    for rows in [four, six] {
+        let mut n = [0; 64];
+        rows.iter().for_each(|r| n[*r] += 1);
+        // A hundred each, more or less.
+        assert!(n.iter().all(|n| (50..170).contains(n)), "{n:?}");
+    }
+}
+
+#[test]
+fn many_at_once_agree() {
+    // Four threads open, use and end the same connections while a fifth
+    // forgets them: the counts come out even.
+    let p = Arc::new(guarded(&[]));
+    let work = |p: Arc<Process>, t: u16| {
+        move || {
+            for i in 0..2000u16 {
+                let n = 1 + (i * 7 + t) % 50;
+                // Two that begin one at once: the later packet is dropped.
+                let _ = p.passes(&ip4(A, B, 17, &[], &udp(n, 53)), Dir::Out);
+                if i % 16 == 0 {
+                    p.states(|s| s.kill(false, |s, _| s.key.port.contains(&n)));
+                }
+            }
+        }
+    };
+    let all: Vec<_> = (0..4)
+        .map(|t| std::thread::spawn(work(Arc::clone(&p), t)))
+        .collect();
+    for t in all {
+        t.join().unwrap();
+    }
+    p.states(|s| {
+        assert_eq!(s.len(), p.all().len());
+        s.kill(false, |_, _| true);
+        assert_eq!(s.len(), 0);
+    });
+}

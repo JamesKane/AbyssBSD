@@ -1745,7 +1745,8 @@ fn generic_one(
         return Err(Errno::EINVAL);
     }
     if h.ty != genl::ID_CTRL {
-        return crate::genl::handle(ctx, vnet, h, msg, out);
+        o.done = crate::genl::handle(ctx, vnet, h, msg, out)?;
+        return Ok(());
     }
     if msg[16] != genl::CMD_GETFAMILY {
         return Err(Errno::EOPNOTSUPP);

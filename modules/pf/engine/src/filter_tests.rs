@@ -20,7 +20,7 @@ const LIMITS: AnchorLimits = AnchorLimits {
     ethernet: 512,
 };
 
-fn block() -> Settings {
+pub(crate) fn block() -> Settings {
     Settings {
         action: action::DROP,
         rtable: u32::MAX,
@@ -28,14 +28,14 @@ fn block() -> Settings {
     }
 }
 
-fn pass() -> Settings {
+pub(crate) fn pass() -> Settings {
     Settings {
         action: action::PASS,
         ..block()
     }
 }
 
-fn quick(mut s: Settings) -> Settings {
+pub(crate) fn quick(mut s: Settings) -> Settings {
     s.quick = 1;
     s
 }
@@ -49,7 +49,7 @@ fn net4(a: [u8; 4], bits: u32) -> End {
     e
 }
 
-fn port(o: u8, a: u16, b: u16) -> End {
+pub(crate) fn port(o: u8, a: u16, b: u16) -> End {
     End {
         ports: [a.to_be(), b.to_be()],
         op: o,
@@ -60,7 +60,7 @@ fn port(o: u8, a: u16, b: u16) -> End {
 impl Process {
     /// Loads the filter rules of each anchor, with the anchors they call,
     /// all in one transaction.
-    fn load(&self, sets: &[(&str, &[(Settings, &str)])]) {
+    pub(crate) fn load(&self, sets: &[(&str, &[(Settings, &str)])]) {
         let parts: Vec<_> = sets.iter().map(|(a, _)| (1, *a, 0)).collect();
         let tickets = self.transaction(81, &parts).unwrap();
         let pf = self.stacks.of(&self.vnet);
@@ -87,7 +87,7 @@ impl Process {
     }
 
     /// Whether `b` passes, on `lo0`.
-    fn passes(&self, b: &[u8], dir: Dir) -> bool {
+    pub(crate) fn passes(&self, b: &[u8], dir: Dir) -> bool {
         let point = if b[0] >> 4 == 4 {
             Point::Ip
         } else {
@@ -106,7 +106,7 @@ impl Process {
         self.vnet.net.lock().by_name(b"lo0").unwrap().index
     }
 
-    fn reason(&self, r: Reason) -> u64 {
+    pub(crate) fn reason(&self, r: Reason) -> u64 {
         let pf = self.stacks.of(&self.vnet);
         pf.reasons.values().nth(r as usize).unwrap().1
     }
@@ -120,7 +120,7 @@ fn packet(b: &[u8]) -> Packet {
 }
 
 /// An IPv4 packet with `options` and `body`.
-fn ip4(src: [u8; 4], dst: [u8; 4], proto: u8, options: &[u8], body: &[u8]) -> Vec<u8> {
+pub(crate) fn ip4(src: [u8; 4], dst: [u8; 4], proto: u8, options: &[u8], body: &[u8]) -> Vec<u8> {
     let hlen = 20 + options.len();
     let total = u16::try_from(hlen + body.len()).unwrap().to_be_bytes();
     let first = 0x40 | u8::try_from(hlen / 4).unwrap();
@@ -132,7 +132,7 @@ fn ip4(src: [u8; 4], dst: [u8; 4], proto: u8, options: &[u8], body: &[u8]) -> Ve
     b
 }
 
-fn ip6(proto: u8, hops: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn ip6(proto: u8, hops: u8, body: &[u8]) -> Vec<u8> {
     let len = u16::try_from(body.len()).unwrap().to_be_bytes();
     let mut b = alloc::vec![0x60, 0, 0, 0, len[0], len[1], proto, hops];
     b.extend_from_slice(&[0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
@@ -141,7 +141,7 @@ fn ip6(proto: u8, hops: u8, body: &[u8]) -> Vec<u8> {
     b
 }
 
-fn udp(from: u16, to: u16) -> Vec<u8> {
+pub(crate) fn udp(from: u16, to: u16) -> Vec<u8> {
     let (f, t) = (from.to_be_bytes(), to.to_be_bytes());
     alloc::vec![f[0], f[1], t[0], t[1], 0, 8, 0, 0]
 }
@@ -160,8 +160,8 @@ fn msg() -> Msg {
     Msg::new(0, 0, 0, 0)
 }
 
-const A: [u8; 4] = [10, 0, 0, 1];
-const B: [u8; 4] = [10, 0, 1, 2];
+pub(crate) const A: [u8; 4] = [10, 0, 0, 1];
+pub(crate) const B: [u8; 4] = [10, 0, 1, 2];
 
 #[test]
 fn the_last_match_decides_unless_one_is_quick() {
@@ -505,7 +505,7 @@ fn what_is_not_there_yet_is_refused() {
     };
     let missing: [&dyn Fn(&mut Settings); 8] = [
         &|s| s.action = 8,
-        &|s| s.keep_state = 1,
+        &|s| s.keep_state = 2,
         &|s| s.route = 1,
         &|s| s.flags = 0x8,
         &|s| s.src.address.kind = 3,
@@ -758,5 +758,30 @@ fn an_anchors_name_may_be_written_loosely() {
         assert!(!p.passes(&u, Dir::In), "{name}");
         p.load(&[("guard", &[]), ("", &[])]);
         assert_eq!(p.anchors("").unwrap().len(), 0, "{name}");
+    }
+}
+
+#[test]
+fn the_last_window_scale_counts() {
+    let scale = |o: &[u8]| {
+        let mut t = tcp(80, 2);
+        t.extend_from_slice(o);
+        t[12] = u8::try_from(t.len() / 4).unwrap() << 4;
+        let d = describe4(&packet(&ip4(A, B, 6, &[], &t)), false).unwrap();
+        let Head::Tcp { segment, .. } = d.head else {
+            panic!("{d:?}");
+        };
+        segment.scale
+    };
+    assert_eq!(scale(&[2, 4, 5, 180, 1, 3, 3, 7]), 0x87);
+    assert_eq!(scale(&[3, 3, 2, 1, 3, 3, 0, 0]), 0x80);
+    assert_eq!(scale(&[3, 3, 200, 0]), 0x8e, "no more than 14");
+    for none in [
+        &[1, 1, 1, 1][..],
+        &[3, 0, 0, 0],
+        &[3, 9, 1, 1],
+        &[1, 1, 1, 3],
+    ] {
+        assert_eq!(scale(none), 0, "{none:?}");
     }
 }
