@@ -701,7 +701,7 @@ const COUNTS: usize = Count::StatesMade as usize + 1;
 #[derive(Debug, Default)]
 pub(crate) struct Tally {
     counts: PerCpuStats<COUNTS>,
-    /// The time of day it last matched.
+    /// The uptime when it last matched, and 1; 0 for never.
     last: AtomicU64,
     rated: Rated,
     sources: [AtomicU64; sources::USES],
@@ -769,7 +769,7 @@ impl Tally {
             two(Count::Packets),
             two(Count::Bytes),
             // Relaxed: for display.
-            self.last.load(Ordering::Relaxed),
+            self.last(),
         )
     }
 
@@ -795,16 +795,26 @@ impl Tally {
         self.counts.sub(Count::States as usize, 1);
     }
 
+    /// The time of day it was at the last packet, 0 for none.
+    fn last(&self) -> u64 {
+        // Relaxed: for display.
+        let Some(at) = self.last.load(Ordering::Relaxed).checked_sub(1) else {
+            return 0;
+        };
+        let ago = net::uptime().saturating_sub(at);
+        u64::try_from(net::realtime()).map_or(0, |now| now.saturating_sub(ago))
+    }
+
     /// It decided about a packet of `len` bytes (`pf_rule_counters_inc`).
-    pub(crate) fn matched(&self, out: bool, len: u32) {
+    pub(crate) fn matched(&self, out: bool, len: u32, now: u64) {
         let way = usize::from(out);
         self.counts.add_all([
             (Count::Packets as usize + way, 1),
             (Count::Bytes as usize + way, u64::from(len)),
         ]);
-        let now = u64::try_from(net::realtime()).unwrap_or(0);
         // Relaxed: for display; written only when it changes, as every CPU
         // shares it.
+        let now = now + 1;
         if self.last.load(Ordering::Relaxed) != now {
             self.last.store(now, Ordering::Relaxed);
         }
@@ -926,7 +936,7 @@ impl Rule {
             m.attr(ty, &self.did.counts.get(c).to_ne_bytes());
         }
         // Relaxed: for display.
-        m.attr(68, &self.did.last.load(Ordering::Relaxed).to_ne_bytes());
+        m.attr(68, &self.did.last().to_ne_bytes());
         // Source nodes: all, and by what they are for.
         let [a, b, c] = [For::Limit, For::Nat, For::Route].map(|u| self.did.sources(u));
         for (ty, n) in [(71, a + b + c), (79, a), (80, b), (81, c)] {

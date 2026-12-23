@@ -479,7 +479,7 @@ fn a_rule_comes_back_as_it_was_given() {
     s.icmp_type = 300;
     s.route = 0;
     let r = Rule::new(s.clone(), 4, None, (1001, 77));
-    r.did.matched(true, 100);
+    r.did.matched(true, 100, net::uptime());
     r.did.evaluated();
     r.tell(&mut m, b"", [0; 2]);
     let b = m.finish();

@@ -212,6 +212,30 @@ pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Bad> {
     described4(m, &pull(m, 0, m.len())?, out)
 }
 
+/// The ends of `m` and its length, if it is a UDP datagram in an IPv4 packet
+/// without options, whole, and with nothing wrong: what [`describe4`] would
+/// say of it, in short.
+pub(crate) fn datagram4(m: &Packet, no_df: bool) -> Option<(Ends, u32)> {
+    let mut h = [0u8; 28];
+    if m.data.copy_out(0, &mut h) != h.len() || h[0] != 0x45 || h[9] != proto::UDP {
+        return None;
+    }
+    let two = |at: usize| u16::from_be_bytes([h[at], h[at + 1]]);
+    let (total, len) = (usize::from(two(2)), usize::from(two(24)));
+    // More fragments, an offset, or the bit that is to be 0; and "do not
+    // fragment", if that is to go.
+    let cut = two(6) & if no_df { 0xffff } else { 0xbfff } != 0;
+    let whole = total >= h.len() && total <= m.len();
+    if cut || !whole || len < 8 || len > m.len() - 20 || two(22) == 0 {
+        return None;
+    }
+    let mut addr = [[0; 16]; 2];
+    addr[0][..4].copy_from_slice(&h[12..16]);
+    addr[1][..4].copy_from_slice(&h[16..20]);
+    let port = [two(20), two(22)];
+    Some((Ends { addr, port }, u32::try_from(total).unwrap_or(0)))
+}
+
 /// [`describe4`] of one whose header is `h`.
 pub(crate) fn described4(m: &Packet, h: &[u8; 20], out: bool) -> Result<Described, Bad> {
     let total = usize::from(u16::from_be_bytes([h[2], h[3]]));

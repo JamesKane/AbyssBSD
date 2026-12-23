@@ -4,9 +4,10 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use net::pfil::{Answer, Dir};
+use net::pfil::{Answer, At, Dir, Point, Verdict};
 
-use crate::filter_tests::{A, B, block, ip4, ip6, pass, port, quick, udp};
+use crate::filter::Given;
+use crate::filter_tests::{A, B, block, ip4, ip6, packet, pass, port, quick, udp};
 use crate::packet::Reason;
 use crate::rule::{Settings, flag, op};
 use crate::states::{Key, Live, State, States};
@@ -451,4 +452,96 @@ fn ends_that_disagree_are_told() {
         sent(&p.answers()[0]),
         (A, 1024, B, 80, 900_000, 0, RST, false)
     );
+}
+
+/// What the filter of `p` makes of `b`: by [`crate::Pf::in_short`] if it may,
+/// or never by that.
+fn made(p: &Process, b: &[u8], dir: Dir, short: bool) -> Option<(Vec<u8>, u16, u16)> {
+    let at = At {
+        point: Point::Ip,
+        dir,
+        ifindex: p.lo0(),
+    };
+    let (pf, section) = (p.stacks.of(&p.vnet), net::view::enter());
+    let given = Given::default();
+    let v = if short {
+        pf.test_in((&p.vnet, &section), at, packet(b), given)
+    } else {
+        let v = p.vnet.net.view(&section);
+        pf.test_with((&p.vnet, v, &section), at, packet(b), (given, None))
+    };
+    let Verdict::Pass(m) = v else {
+        return None;
+    };
+    let mut out = alloc::vec![0; m.len()];
+    m.data.copy_out(0, &mut out);
+    Some((out, m.hdr.fib, m.hdr.tag))
+}
+
+#[test]
+fn the_short_way_comes_to_the_same() {
+    let with = |f: &dyn Fn(&mut Settings)| {
+        let mut s = Settings {
+            direction: 2,
+            ..keep(pass())
+        };
+        f(&mut s);
+        s
+    };
+    let rules = [
+        with(&|_| {}),
+        with(&|s| s.min_ttl = 200),
+        with(&|s| s.rtable = 0),
+        with(&|s| s.log = 3),
+        with(&|s| s.flags |= flag::SLOPPY),
+        with(&|s| {
+            s.rate.limit = 3;
+            s.rate.seconds = 1000;
+        }),
+    ];
+    for (i, r) in rules.iter().enumerate() {
+        let [a, b] = [(); 2].map(|()| guarded(core::slice::from_ref(r)));
+        let same = |bytes: &[u8], dir: Dir| {
+            let [x, y] = [(&a, true), (&b, false)].map(|(p, short)| made(p, bytes, dir, short));
+            assert_eq!(x, y, "rule {i}: {bytes:?}");
+        };
+        let there = ip4(A, B, 17, &[], &[&udp(5000, 53)[..], &[7; 9]].concat());
+        let back = ip4(B, A, 17, &[], &udp(53, 5000));
+        for _ in 0..3 {
+            same(&there, Dir::Out);
+            same(&back, Dir::In);
+        }
+        same(&ip4(A, B, 17, &[1, 1, 1, 0], &udp(5000, 53)), Dir::Out);
+        for (whole, dir) in [(&there, Dir::Out), (&back, Dir::In)] {
+            for at in 0..28 {
+                for bit in 0..8 {
+                    let mut m = whole.clone();
+                    m[at] ^= 1 << bit;
+                    same(&m, dir);
+                }
+            }
+            for n in 20..whole.len() {
+                same(&whole[..n], dir);
+            }
+        }
+        let [x, y] = [&a, &b].map(|p| {
+            let pf = p.stacks.of(&p.vnet);
+            let mut live: Vec<_> = p
+                .all()
+                .iter()
+                .map(|l| (l.packets, l.bytes, l.timeout, l.from.level, l.to.level))
+                .collect();
+            live.sort_by_key(|l| (l.0, l.1, l.3, l.4));
+            let why: Vec<u64> = pf.reasons.values().map(|(_, n)| n).collect();
+            (live, why, crate::ifaces::counts(&p.vnet, b"lo0"))
+        });
+        assert_eq!(x, y, "rule {i}");
+        // And it is taken when nothing is asked, by the last of the rules.
+        a.states(|s| {
+            s.each(|s, _| {
+                let nothing = s.rule.number != 2 || i == 0 || i == 4;
+                assert_eq!(s.plain, nothing, "rule {i}");
+            });
+        });
+    }
 }

@@ -73,6 +73,14 @@ enum Next<'a> {
     On(Box<Going<'a>>, Packet),
 }
 
+/// What [`Pf::in_short`] made of a packet.
+enum Short {
+    Pass,
+    /// It is of this one, which asks for more, or of none that is there yet.
+    Found(Option<Arc<State>>),
+    No,
+}
+
 /// What is decided about a packet.
 #[derive(Clone, Debug)]
 struct Decided<'a> {
@@ -222,13 +230,73 @@ impl Pf {
         given: Given,
     ) -> Verdict {
         let v = vnet.net.view(section);
+        let found = match self.in_short(v, section, at, &m) {
+            Short::Pass => return Verdict::Pass(m),
+            Short::Found(s) => Some(s),
+            Short::No => None,
+        };
+        self.test_with((vnet, v, section), at, m, (given, found))
+    }
+
+    /// [`Self::test_in`], with the state that was found, if one was looked
+    /// for.
+    pub(crate) fn test_with(
+        &self,
+        (vnet, v, section): (&Arc<Vnet>, &View, &Section),
+        at: At,
+        m: Packet,
+        (given, found): (Given, Option<Option<Arc<State>>>),
+    ) -> Verdict {
         // What deciding takes of the stack is given back before the packet is
         // sent on, and comes here again.
-        match self.decide((vnet, v, section), at, m, given) {
+        match self.decide((vnet, v, section), at, m, (given, found)) {
             Next::Done(v) => v,
             Next::On(going, m) if going.far.is_some() => self.cross(vnet, v, m, &going),
             Next::On(going, m) => self.go(vnet, v, &going, m),
         }
+    }
+
+    /// [`Self::decide`] about what most packets are, a datagram of a connection
+    /// whose rules ask nothing of it: it is counted. Any other is left to
+    /// that, with the state found.
+    fn in_short(&self, v: &View, section: &Section, at: At, m: &Packet) -> Short {
+        let out = match (at.point, at.dir) {
+            (Point::Ip, Dir::In) => false,
+            (Point::Ip, Dir::Out) => true,
+            _ => return Short::No,
+        };
+        let world = self.world.get(section);
+        // Relaxed: in force for packets that start after it.
+        let no_df = self.reassemble.load(core::sync::atomic::Ordering::Relaxed)
+            & scrub::REASSEMBLE_NO_DF
+            != 0;
+        let (Some((ends, len)), Some(states), Some(on)) = (
+            packet::datagram4(m, no_df),
+            self.states.get(),
+            v.by_index(at.ifindex),
+        ) else {
+            return Short::No;
+        };
+        if world.has_scrubs() || self.skips(on) {
+            return Short::No;
+        }
+        let key = ends.key(out, (INET, proto::UDP));
+        let Some(s) = states.find(&key, out, on.names.name.as_bytes()) else {
+            return Short::Found(None);
+        };
+        if !s.plain || s.is_gone() {
+            return Short::Found(Some(s));
+        }
+        let (now, forward) = (net::uptime(), s.is_forward(out, INET));
+        {
+            let mut live = s.live.lock();
+            // Nothing is wrong with one that is not TCP's.
+            live.packet(&s, forward, None, now);
+            live.count(forward, len);
+        }
+        count(on, (INET, out, true), len);
+        s.count(world, (out, INET), (len, now));
+        Short::Pass
     }
 
     #[inline(never)]
@@ -237,7 +305,7 @@ impl Pf {
         (vnet, v, section): (&Arc<Vnet>, &'v View, &Section),
         at: At,
         mut m: Packet,
-        given: Given,
+        (given, found): (Given, Option<Option<Arc<State>>>),
     ) -> Next<'v> {
         let Given { mut acts, remade } = given;
         // `pf_check6_in`: a looped IPv6 packet arrives on the interface whose
@@ -271,8 +339,8 @@ impl Pf {
             Point::Ip6 | Point::Ip6Local => INET6,
             Point::Link => return Next::Done(Verdict::Pass(m)),
         };
-        let (world, before) = (self.world.get(section), scene(&m.hdr));
-        let p = match self.normalize(&mut m, (family, out), world, &before, &mut acts) {
+        let world = self.world.get(section);
+        let p = match self.normalize(&mut m, (family, out), world, &scene, &mut acts) {
             Ok(Some(x)) => x,
             // Held until the rest of the packet comes.
             Ok(None) => return Next::Done(Verdict::Consumed),
@@ -309,7 +377,7 @@ impl Pf {
             return Next::Done(Verdict::Dropped);
         }
         let mut known = match self.states.get() {
-            Some(states) => self.known(states, &m, &p, on, now),
+            Some(states) => self.known((states, found), &m, &p, on, now),
             None => Ok(None),
         };
         if tcp == ACK
@@ -389,7 +457,7 @@ impl Pf {
                 let forward = s.is_forward(out, p.family);
                 s.live.lock().count(forward, len);
             }
-            s.count(world, (out, p.family), len);
+            s.count(world, (out, p.family), (len, now));
         }
         let (far, change) = match change {
             // Of one that comes in by a rule about those, both sides do.
@@ -603,7 +671,7 @@ impl Pf {
     /// It has one, and does not fit it.
     fn known(
         &self,
-        states: &States,
+        (states, found): (&States, Option<Option<Arc<State>>>),
         m: &Packet,
         p: &Described,
         on: &IfView,
@@ -616,7 +684,7 @@ impl Pf {
                 _ => Ok(None),
             };
         };
-        let mut found = states.find(&key, p.out, name);
+        let mut found = found.unwrap_or_else(|| states.find(&key, p.out, name));
         let change = found.as_ref().and_then(|s| {
             let k = s.beyond(p.out, p.family)?;
             if k.family == p.family {
@@ -979,7 +1047,7 @@ impl Pf {
             if self.fits(p, &decided.acts) {
                 let forward = s.is_forward(p.out, p.family);
                 s.live.lock().count(forward, p.total);
-                s.count(world, (p.out, p.family), p.total);
+                s.count(world, (p.out, p.family), (p.total, now));
             }
             decided.begun = Some(s);
             return Ok((decided, change));
@@ -990,13 +1058,13 @@ impl Pf {
             // What a rule before them all translated they saw so. That rule
             // counts only what has a state.
             let before = found.nat.is_some_and(|n| n.is_translation());
-            let mut now = if before { to } else { p };
+            let mut seen = if before { to } else { p };
             let rules = found.matched.iter().copied();
             for r in rules.chain(found.anchor).chain(found.rule) {
-                let ends = [&now.src, &now.dst];
-                world.count(r, ends, now.family, (p.out, pass), p.total);
+                let ends = [&seen.src, &seen.dst];
+                world.count(r, ends, seen.family, (p.out, pass), (p.total, now));
                 if found.nat.is_some_and(|n| Arc::ptr_eq(n, r)) {
-                    now = to;
+                    seen = to;
                 }
             }
         }
@@ -1326,7 +1394,7 @@ impl Pf {
             let why = self.limited(states, &s, over);
             return Err(No(why, Some(s)));
         }
-        self.known(states, m, p, on, net::uptime())
+        self.known((states, None), m, p, on, net::uptime())
     }
 
     /// Sends `say` about `p`, whose ends beyond this host are `to`, if they

@@ -236,7 +236,7 @@ impl Did {
     const REMOVALS: usize = 2;
 
     fn add(&self, which: usize) {
-        self.0.add(which, 1);
+        self.0.add_all([(which, 1)]);
     }
 
     fn values(&self) -> [u64; 3] {

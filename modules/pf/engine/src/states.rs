@@ -165,6 +165,9 @@ pub(crate) struct State {
     mapping: Option<Mapping>,
     /// What those rules said (`struct pf_rule_actions`).
     pub(crate) acts: Acts,
+    /// Its packets, but TCP's, are only counted: nothing translates or limits
+    /// them, and [`Self::acts`] asks for nothing.
+    pub(crate) plain: bool,
     pub(crate) created: u64,
     /// `reassemble tcp`. Locked while `live` is.
     pub(crate) stamps: Option<Box<SpinLock<Stamps>>>,
@@ -214,6 +217,32 @@ impl Acts {
         log: 0,
         route: None,
     };
+
+    /// Whether a packet that is not TCP's and has no options goes on as it
+    /// is, untold of. Each field is named: a new one is to be thought of.
+    fn asks_nothing(&self) -> bool {
+        let Self {
+            options: _,
+            table,
+            longest,
+            tag,
+            priority,
+            no_df,
+            random_id,
+            timestamps: _,
+            tos,
+            min_ttl,
+            max_mss: _,
+            log,
+            route,
+        } = self;
+        *table == OWN_TABLE
+            && (*longest, *tag, *min_ttl, *log) == (0, 0, 0, 0)
+            && !*no_df
+            && !*random_id
+            && (*priority, *tos) == (None, None)
+            && route.is_none()
+    }
 }
 
 /// What a new state is made of.
@@ -393,7 +422,12 @@ impl State {
 
     /// A packet of its passed (`pf_counters_inc`), of `family`: for its rules
     /// and sources. [`Live::count`] is for itself.
-    pub(crate) fn count(&self, world: &World, (mut out, family): (bool, u8), len: u32) {
+    pub(crate) fn count(
+        &self,
+        world: &World,
+        (mut out, family): (bool, u8),
+        (len, now): (u32, u64),
+    ) {
         let forward = self.is_forward(out, family);
         for h in self.sources.iter().flatten() {
             h.count(out, len);
@@ -408,7 +442,7 @@ impl State {
         let count = |r: &Rule, k: &Key| {
             let [a, b] = &k.addr;
             let ends = if self.out { [b, a] } else { [a, b] };
-            world.count(r, ends, k.family, (out, pass), len);
+            world.count(r, ends, k.family, (out, pass), (len, now));
         };
         // As it was up to the rule that translated it, and then as it became.
         let mut key = before;
@@ -935,6 +969,10 @@ impl States {
             rule: Arc::clone(n.rule),
             anchor: n.anchor.cloned(),
             matched: n.matched.iter().map(|r| Arc::clone(r)).collect(),
+            plain: n.wire == n.stack
+                && n.nat.is_none()
+                && n.rule.set.rate.limit == 0
+                && n.acts.asks_nothing(),
             acts: n.acts,
             created: now,
             stamps: n.stamps,

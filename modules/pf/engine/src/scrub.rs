@@ -13,7 +13,7 @@
 
 use core::sync::atomic::Ordering;
 
-use mbuf::{NoBufs, Packet, csum};
+use mbuf::{NoBufs, Packet, PktHdr, csum};
 
 use crate::eval::{Scene, World};
 use crate::fragments::{self, Of, Piece};
@@ -90,17 +90,24 @@ fn put4(m: &mut Packet, old: &[u8; 20], new: &mut [u8; 20]) -> Result<(), NoBufs
     m.data.copy_in(0, new)
 }
 
+/// Makes what the rules can ask about besides the packet, from its header:
+/// only for rules that are there.
+pub(crate) type Before<'a, 's> = &'a dyn Fn(&PktHdr) -> Scene<'s>;
+
 impl Pf {
     /// What `scrub` rules say of `p`; none if it is to be left alone.
     fn how(
         &self,
         world: &World,
-        p: &Described,
-        scene: &Scene<'_>,
+        (p, hdr): (&Described, &PktHdr),
+        scene: Before<'_, '_>,
         acts: &mut Acts,
         ports: bool,
     ) -> Option<How> {
-        let Some(found) = world.scrub(p, scene, ports) else {
+        let rules = world.has_scrubs();
+        let scene = rules.then(|| scene(hdr));
+        let found = scene.as_ref().and_then(|at| world.scrub(p, at, ports));
+        let Some(found) = found else {
             // Relaxed: in force for packets that start after it.
             let set = self.reassemble.load(Ordering::Relaxed);
             return Some(How {
@@ -109,7 +116,7 @@ impl Pf {
             });
         };
         let r = found?;
-        r.did.matched(p.out, p.total);
+        r.did.matched(p.out, p.total, net::uptime());
         acts.add(&r.set);
         // Of IPv6 it is always done.
         let reassemble = r.set.flags & flag::NOT_REASSEMBLED == 0 || p.family == INET6;
@@ -132,7 +139,7 @@ impl Pf {
         m: &mut Packet,
         (family, out): (u8, bool),
         world: &World,
-        scene: &Scene<'_>,
+        scene: Before<'_, '_>,
         acts: &mut Acts,
     ) -> Result<Option<Described>, Bad> {
         let whole = if family == INET6 {
@@ -145,7 +152,7 @@ impl Pf {
         };
         // The rules are asked in any case: they count, and add to `acts`.
         if let Head::Tcp { tidy, .. } = p.head
-            && self.how(world, &p, scene, acts, true).is_some()
+            && self.how(world, (&p, &m.hdr), scene, acts, true).is_some()
             && !tidy
         {
             packet::legal_tcp(m, p.off)?;
@@ -159,7 +166,7 @@ impl Pf {
         m: &mut Packet,
         out: bool,
         world: &World,
-        scene: &Scene<'_>,
+        scene: Before<'_, '_>,
         acts: &mut Acts,
     ) -> Result<Option<Described>, Bad> {
         let mut h = [0; 20];
@@ -176,7 +183,7 @@ impl Pf {
             return packet::described4(m, &h, out).map(Some);
         }
         let before = packet::before4(&h, out);
-        let Some(how) = self.how(world, &before, scene, acts, false) else {
+        let Some(how) = self.how(world, (&before, &m.hdr), scene, acts, false) else {
             return packet::describe4(m, out).map(Some);
         };
         let (hlen, total) = (usize::from(h[0] & 0xf) * 4, total(&h));
@@ -235,11 +242,11 @@ impl Pf {
         m: &mut Packet,
         out: bool,
         world: &World,
-        scene: &Scene<'_>,
+        scene: Before<'_, '_>,
         acts: &mut Acts,
     ) -> Result<Option<Described>, Bad> {
         let p = packet::describe6(m, out)?;
-        if self.how(world, &p, scene, acts, false).is_none() {
+        if self.how(world, (&p, &m.hdr), scene, acts, false).is_none() {
             return Ok(Some(p));
         }
         let Some((piece, last)) = p.piece else {
@@ -252,7 +259,7 @@ impl Pf {
         let of = Of {
             family: INET6,
             proto: 0,
-            zone: if local { scene.on.index } else { 0 },
+            zone: if local { scene(&m.hdr).on.index } else { 0 },
             id,
             src: p.src,
             dst: p.dst,

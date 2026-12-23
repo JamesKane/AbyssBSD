@@ -166,9 +166,9 @@ impl World {
         ends: [&[u8; 16]; 2],
         family: u8,
         (out, pass): (bool, bool),
-        len: u32,
+        (len, now): (u32, u64),
     ) {
-        r.did.matched(out, len);
+        r.did.matched(out, len, now);
         for ((t, a), e) in r.tables.iter().zip(ends).zip([&r.set.src, &r.set.dst]) {
             if let Some(t) = t
                 && let Some(i) = place(&self.program.tables, t)

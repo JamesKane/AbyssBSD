@@ -541,8 +541,11 @@ impl Pf {
         let Some(r) = w.found else {
             return Verdict::Pass(m);
         };
-        r.did
-            .matched(f.out, u32::try_from(m.len()).unwrap_or(u32::MAX));
+        r.did.matched(
+            f.out,
+            u32::try_from(m.len()).unwrap_or(u32::MAX),
+            net::uptime(),
+        );
         // Only `pass` lets it pass; and there is no dummynet for it to go
         // through.
         if r.set.action != action::PASS || r.set.pipe != 0 {
