@@ -2444,7 +2444,17 @@ one left running.
 step's log line is on the screen before a hang; a first run on bus 2, whose first switch matches the machine's only up
 to the thermal range.
 
-**Nothing here can run yet: AbyssBSD has not booted on the Mac Pro** ([MACPRO.md](MACPRO.md) MP4).
+**On the machine (2026-12-23, `f755f348`), step 1 of 5 so far** ([MACPRO.md](MACPRO.md) MP4), `kldload amdgpu` by hand from a
+cold boot:
+
+- both GPUs attach; the survey agrees with the captures wherever they read the register; both memory engines are stopped, both
+  links at 8 GT/s;
+- the checks alone: bus 2 (`drmn0`) passes, bus 6 (`drmn1`) reports controller 5 with a blank of **461 µs**, then refuses with
+  `DisplaysOn(32)`;
+- **step 1 on bus 2** finished, and 40 of the 41 previewed settings read back. The other is no fault: `0x52c`
+  (`VM_PRT_APERTURE0_LOW_ADDR`) holds 28 bits and the reference writes 32, so it is always listed;
+- the machine idled for a minute after it without trouble, then was powered off.
+
 The stick also needs `tahiti_smc.bin` and `tahiti_mc.bin` (AMD's firmware, not in this repository)
 in `/lib/firmware/amdgpu/`. Heat and the Mac's power limit are watched (18.28). None of that has run on hardware, so **the
 first runs are made on an idle machine.**
@@ -2453,7 +2463,7 @@ first runs are made on an idle machine.**
 saved log buffer and serial port are written as a line is printed, but the screen's terminal draws
 later. (That a line is on the screen by then has not been tested on hardware.) A run that wrote
 logs the attach's reads again at its end: the survey, the golden preview (after step 1 it should
-list none of the 41; anything listed is a finding) and the link. If power management runs, it also
+list `0x52c` alone of the 41; anything else listed is a finding) and the link. If power management runs, it also
 logs the **current power level and temperature** (`0x1e6` bits 4 to 7; `0x1c5` bits 9 to 17, in
 degrees). That is the check of step 5 beyond the messages' answers: at idle, with the first switch
 made, the reference's GPUs read level 0. If the clock registers `set_up` reads differ from the
