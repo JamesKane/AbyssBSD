@@ -361,6 +361,30 @@ impl bus::iommu::RequesterHook for PciChild {
     }
 }
 
+/// A function that may not master the bus sends no more reads or writes of
+/// memory. The read back makes sure of the writes it had sent before: the
+/// completion of a configuration read does not pass the writes ahead of it
+/// (PCIe base specification §2.4.1). A read it had sent may still be
+/// answered, which harms no memory.
+///
+/// Its engines are not stopped, and may still have the old addresses: a
+/// driver turns the mastering on again (`set_bus_master`) only once it has
+/// reset the device. Nor does this cover a device below the function that
+/// uses the function's tag, whose driver must stop what it started.
+impl bus::Quiesce for PciChild {
+    fn quiesce(&self) -> Result<(), bus::StillRunning> {
+        self.set_bus_master(false);
+        match self.read16(COMMAND) {
+            // Gone from the bus, or only from our sight.
+            u16::MAX => Err(bus::StillRunning("the function does not answer")),
+            c if c & CMD_BUS_MASTER != 0 => {
+                Err(bus::StillRunning("the function still masters the bus"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// `pciN`.
 #[derive(Debug)]
 pub struct PciBus {
@@ -456,6 +480,7 @@ impl Driver for PciBus {
             });
             let id = cx.add_child(ident, Some(Arc::clone(&child) as _), res);
             crate::user::add(id, Arc::clone(&child));
+            cx.set_quiesce_hook(id, Arc::clone(&child) as _);
             if let Some(rid) = rid {
                 cx.set_requester_id(id, rid);
                 cx.set_requester_hook(id, child);

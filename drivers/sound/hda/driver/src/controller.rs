@@ -268,8 +268,10 @@ pub(crate) struct Stream {
     pub(crate) tag: u8,
     /// The buffer's length in bytes.
     pub(crate) bytes: usize,
-    _bdl: DmaCoherent<u32>,
-    data: DmaCoherent<u8>,
+    /// Counted so that `drop` can leave both behind if the engine did not
+    /// stop; nothing else shares them.
+    bdl: Arc<DmaCoherent<u32>>,
+    data: Arc<DmaCoherent<u8>>,
 }
 
 impl Stream {
@@ -301,14 +303,22 @@ impl Stream {
         );
     }
 
-    /// Stops the DMA engine.
-    pub(crate) fn stop(&self) {
+    /// Stops the DMA engine, and returns whether it says it has: `RUN` reads
+    /// as set until the engine is idle.
+    fn stop(&self) -> bool {
         let m = &self.ctlr.mmio;
         let ctl = m.read8(self.sd + stream::SD_CTL0);
         m.write8(
             self.sd + stream::SD_CTL0,
             ctl & !(stream::CTL_RUN | stream::CTL_IOCE),
         );
+        for _ in 0..1000 {
+            if m.read8(self.sd + stream::SD_CTL0) & stream::CTL_RUN == 0 {
+                return true;
+            }
+            delay_us(10);
+        }
+        false
     }
 
     /// Copies `data` into the buffer at `offset` (which wraps: the caller splits at the end).
@@ -330,7 +340,15 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        self.stop();
+        if !self.stop() && !self.ctlr.stream_reset(self.sd) {
+            // The engine may still use its memory, so that is never freed,
+            // and the stream stays in use.
+            core::mem::forget((Arc::clone(&self.bdl), Arc::clone(&self.data)));
+            bus::manager().log(format_args!(
+                "hdac: a stream did not stop: its buffer is kept until the next boot"
+            ));
+            return;
+        }
         self.ctlr.busy[self.dir.slot()].store(false, core::sync::atomic::Ordering::Release);
     }
 }
@@ -447,8 +465,8 @@ impl Controller {
             sd,
             tag,
             bytes,
-            _bdl: bdl,
-            data: buf,
+            bdl: Arc::new(bdl),
+            data: Arc::new(buf),
         })
     }
 
@@ -512,6 +530,7 @@ impl Hdac {
         mmio: Regs,
         flavor: Flavor,
         tag: DmaTag,
+        was_reset: impl FnOnce(),
     ) -> Result<Self, AttachError> {
         let caps = Caps::of(mmio.read16(reg::GCAP));
         let corb_size = reg::ring_entries(mmio.read8(reg::CORBSIZE)).unwrap_or(256);
@@ -548,6 +567,9 @@ impl Hdac {
         // read the capabilities and once with the rings allocated.
         ctlr.reset(true).map_err(AttachError::Device)?;
         ctlr.reset(true).map_err(AttachError::Device)?;
+        // Only now may a PCI function master the bus: until its reset it
+        // may have a former driver's addresses.
+        was_reset();
         let m = &ctlr.mmio;
         let s = cx.sleepable();
         let r = ctlr.rings.lock(s);
@@ -705,7 +727,6 @@ impl Driver for Hdac {
         let child = cx.bus_data_arc::<PciChild>().ok_or(AttachError::Decline)?;
         let mmio = cx.mmio_bytes(0)?;
         child.enable_memory();
-        child.set_bus_master(true);
         let caps = Caps::of(mmio.read16(reg::GCAP));
         let tag = cx.dma_tag(DmaConstraints {
             addr_bits: if caps.addr64 { 64 } else { 32 },
@@ -726,7 +747,9 @@ impl Driver for Hdac {
             mmio,
             words_only: false,
         };
-        Self::bring_up(cx, regs, Flavor::Standard, tag)
+        Self::bring_up(cx, regs, Flavor::Standard, tag, || {
+            child.set_bus_master(true)
+        })
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
@@ -734,9 +757,11 @@ impl Driver for Hdac {
         Ok(())
     }
 
-    fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {
+    fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         // Leave the link in reset (`hdac_detach`'s `hdac_reset(sc, false)`).
-        let _ = self.ctlr.reset(false);
+        if let Err(why) = self.ctlr.reset(false) {
+            cx.still_running(why);
+        }
     }
 }
 
@@ -806,7 +831,7 @@ impl Driver for HdacSky1 {
             coherency: Coherency::NonCoherent,
             ..DmaConstraints::UNLIMITED
         })?;
-        let tag = DmaTag::translated(base.memory(), *base.constraints(), Arc::new(SKY1_WINDOW));
+        let tag = base.through(Arc::new(SKY1_WINDOW));
         let model = acpi::properties::string(cx, "cix,model");
         let verbs = model
             .as_deref()
@@ -824,7 +849,7 @@ impl Driver for HdacSky1 {
             words_only: true,
         };
         Ok(Self {
-            hdac: Hdac::bring_up(cx, regs, Flavor::Sky1, tag)?,
+            hdac: Hdac::bring_up(cx, regs, Flavor::Sky1, tag, || ())?,
             verbs,
             _clocks: clocks,
             _reset: reset,
@@ -843,8 +868,10 @@ impl Driver for HdacSky1 {
         Ok(())
     }
 
-    fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {
-        let _ = self.hdac.ctlr.reset(false);
+    fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
+        if let Err(why) = self.hdac.ctlr.reset(false) {
+            cx.still_running(why);
+        }
     }
 }
 

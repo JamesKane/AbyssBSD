@@ -307,7 +307,9 @@ struct Mapped {
 
 impl Drop for Mapped {
     fn drop(&mut self) {
-        self.domain.unmap(&self.mapping);
+        // The pages are a graphics buffer's, which outlives this and is not
+        // told if the IOMMU does not confirm (docs/RELEASE2-BACKLOG.md X17).
+        let _ = self.domain.unmap(&self.mapping);
     }
 }
 

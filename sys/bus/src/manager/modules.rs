@@ -290,9 +290,10 @@ impl Manager {
         self.release_starts(t);
     }
 
-    /// Records that the detach of a device of driver `place` left grants outstanding.
-    pub(super) fn pin_if_leaked(&self, place: usize, leaked: u32, s: &Sleepable) {
-        if leaked == 0 {
+    /// Records that the detach of a device of driver `place` left grants
+    /// outstanding, or its instance.
+    pub(super) fn pin_if_leaked(&self, place: usize, report: &crate::DetachReport, s: &Sleepable) {
+        if report.leaked_grants == 0 && !report.kept {
             return;
         }
         if let Some(Some(owner)) = self.topo.read(s).owners.get(place) {

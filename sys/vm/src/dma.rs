@@ -234,9 +234,9 @@ pub trait IoDomain: Send + Sync {
         c: &DmaConstraints,
     ) -> Result<IoMapping, DmaError>;
     /// Unmaps `m`, invalidates the unit's cached translations, and waits
-    /// for that before the range is reused (strict: when this returns,
-    /// the device can no longer reach the pages).
-    fn unmap(&self, m: &IoMapping);
+    /// for that before the range is reused (strict). Returns whether the
+    /// device can still reach the pages.
+    fn unmap(&self, m: &IoMapping) -> Reach;
     /// The bus address at which the MSI doorbell page holding `pa` is
     /// mapped in this domain, mapping it the first time (§4.8).
     ///
@@ -245,6 +245,18 @@ pub trait IoDomain: Send + Sync {
     /// [`DmaError::NoMemory`], or [`DmaError::Unsatisfiable`] for a
     /// second doorbell page.
     fn doorbell(&self, pa: u64) -> Result<u64, DmaError>;
+}
+
+/// Whether a device can reach memory [`IoDomain::unmap`] took from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "memory the device still reaches must not be used again"]
+pub enum Reach {
+    /// It cannot: the translation is gone, and confirmed to be.
+    Gone,
+    /// The unit did not confirm it: it may.
+    Unconfirmed,
+    /// It can: the domain does not isolate (a [`FixedWindow`]).
+    Remains,
 }
 
 /// A fixed window, the translation devicetree's `dma-ranges` describes:
@@ -335,7 +347,9 @@ impl IoDomain for FixedWindow {
         })
     }
 
-    fn unmap(&self, _: &IoMapping) {}
+    fn unmap(&self, _: &IoMapping) -> Reach {
+        Reach::Remains
+    }
 
     fn doorbell(&self, _: u64) -> Result<u64, DmaError> {
         Err(DmaError::Unsatisfiable)
@@ -428,6 +442,24 @@ pub struct DmaTag {
     linear: (usize, usize),
     /// The domain of an [`Backend::Iommu`] tag.
     domain: Option<Arc<dyn IoDomain>>,
+    /// The binding it is for: decides when memory may be used again.
+    owner: Option<Arc<DmaOwner>>,
+}
+
+/// Takes back memory a device was given and its user is done with. `reach` is
+/// what unmapping it left (`None`: it was not translated). Where the device
+/// can still reach it, the binding's owner knows whether it has stopped;
+/// without an owner the caller vouches for it.
+fn give_back(block: Block, reach: Option<Reach>, owner: Option<&Arc<DmaOwner>>) {
+    match (reach.unwrap_or(Reach::Remains), owner) {
+        (Reach::Unconfirmed, _) => {
+            block.quarantine();
+        }
+        (Reach::Remains, Some(o)) => o.give_back(block),
+        // SAFETY: the device cannot reach it, or, with no owner, is done
+        // with it by the caller's word; and the caller is done with it.
+        (Reach::Gone, _) | (Reach::Remains, None) => unsafe { block.free() },
+    }
 }
 
 impl core::fmt::Debug for DmaTag {
@@ -464,7 +496,24 @@ impl DmaTag {
             mem,
             linear: mem.linear().unwrap_or((0, 0)),
             domain: None,
+            owner: None,
         }
+    }
+
+    /// The tag, for the binding `owner` is of.
+    #[must_use]
+    pub fn owned_by(mut self, owner: Arc<DmaOwner>) -> Self {
+        owner.set_used();
+        self.owner = Some(owner);
+        self
+    }
+
+    /// A tag for the same device, its memory reached through `domain`.
+    #[must_use]
+    pub fn through(&self, domain: Arc<dyn IoDomain>) -> Self {
+        let mut t = Self::translated(self.mem, self.constraints, domain);
+        t.owner.clone_from(&self.owner);
+        t
     }
 
     /// A tag whose buffers `domain` maps (the IOMMU backend): `constraints`
@@ -524,10 +573,12 @@ impl DmaTag {
     #[must_use]
     pub fn derive(&self, constraints: &DmaConstraints, top_of_ram: u64) -> Self {
         let c = self.constraints.intersect(constraints);
-        match &self.domain {
+        let mut t = match &self.domain {
             Some(d) => Self::translated(self.mem, c, Arc::clone(d)),
             None => Self::new(self.mem, c, top_of_ram),
-        }
+        };
+        t.owner.clone_from(&self.owner);
+        t
     }
 
     /// The effective constraints.
@@ -622,6 +673,7 @@ impl DmaTag {
             mem: self.mem,
             non_coherent: self.constraints.coherency == Coherency::NonCoherent,
             mapping,
+            owner: self.owner.clone(),
             _t: PhantomData,
         })
     }
@@ -640,6 +692,7 @@ pub struct DmaCoherent<T: DeviceShared> {
     non_coherent: bool,
     /// The translated mapping, removed before the memory is freed.
     mapping: Option<(Arc<dyn IoDomain>, IoMapping)>,
+    owner: Option<Arc<DmaOwner>>,
     _t: PhantomData<T>,
 }
 
@@ -842,13 +895,14 @@ impl DmaCoherent<u8> {
 
 impl<T: DeviceShared> Drop for DmaCoherent<T> {
     fn drop(&mut self) {
+        let block = Block {
+            mem: self.mem,
+            pa: self.pa,
+            bytes: self.bytes,
+        };
         // Out of the device's reach before the memory goes back.
-        if let Some((d, m)) = self.mapping.take() {
-            d.unmap(&m);
-        }
-        // SAFETY: from `alloc` with these values; the binding (and so the
-        // device's use of it) is over when the owner drops it.
-        unsafe { self.mem.free(self.pa, self.bytes) };
+        let reach = self.mapping.take().map(|(d, m)| d.unmap(&m));
+        give_back(block, reach, self.owner.as_ref());
     }
 }
 
@@ -1001,6 +1055,7 @@ unsafe impl DmaBuf for Vec<u8> {
 struct Bounce {
     pa: u64,
     bytes: u64,
+    owner: Option<Arc<DmaOwner>>,
 }
 
 /// What a mapping needs beyond one segment: more segments, bounce pages,
@@ -1261,7 +1316,8 @@ impl DmaTag {
         } else {
             let m = domain.map(&ranges, D::WRITES, c)?;
             if let Err(e) = self.split(m.addr, total, &mut segments) {
-                domain.unmap(&m);
+                // The device was never told of it.
+                let _ = domain.unmap(&m);
                 return Err(e);
             }
             Some((Arc::clone(domain), m))
@@ -1336,13 +1392,21 @@ impl DmaTag {
         let bus = mapping.as_ref().map_or(pa, |(_, m)| m.addr);
         if let Err(e) = self.split(bus, len, &mut segments) {
             if let Some((d, m)) = &mapping {
-                d.unmap(m);
+                // The device was never told of it.
+                let _ = d.unmap(m);
             }
             // SAFETY: just allocated, unused.
             unsafe { mem.free(pa, alloc) };
             return Err(e);
         }
-        let mut map = self.spill(segments.into_vec(), Some(Bounce { pa, bytes: alloc }));
+        let mut map = self.spill(
+            segments.into_vec(),
+            Some(Bounce {
+                pa,
+                bytes: alloc,
+                owner: self.owner.clone(),
+            }),
+        );
         if let Map::Spill(s) = &mut map {
             s.iommu = mapping;
         }
@@ -1381,10 +1445,10 @@ impl<B: DmaBuf, D: Direction> Mapped<B, D> {
     #[cold]
     fn finish(buf: &mut B, s: Spill) {
         let mem = s.mem;
-        // Strict: out of the device's reach before the CPU looks.
-        if let Some((d, m)) = &s.iommu {
-            d.unmap(m);
-        }
+        // Strict: out of the device's reach before the CPU looks. The
+        // caller's own buffer goes back to it either way: the transfer is
+        // over by its word.
+        let reach = s.iommu.as_ref().map(|(d, m)| d.unmap(m));
         if let Some(b) = s.bounce {
             let bva = mem.virt(b.pa);
             if D::WRITES {
@@ -1401,9 +1465,12 @@ impl<B: DmaBuf, D: Direction> Mapped<B, D> {
                     at += n;
                 }
             }
-            // SAFETY: allocated in `bounce` with these values; the device
-            // is done with them.
-            unsafe { mem.free(b.pa, b.bytes) };
+            let block = Block {
+                mem,
+                pa: b.pa,
+                bytes: b.bytes,
+            };
+            give_back(block, reach, b.owner.as_ref());
         } else if D::WRITES && s.non_coherent {
             for i in 0..buf.ranges() {
                 let (ptr, n) = buf.range(i);
@@ -1517,12 +1584,17 @@ impl DmaPool {
 impl Drop for DmaPool {
     fn drop(&mut self) {
         for &(pa, bytes, mapping) in &self.chunks {
-            if let (Some(d), Some(m)) = (&self.tag.domain, mapping) {
-                d.unmap(&m);
-            }
-            // SAFETY: allocated in `new`; every PoolBuf borrows the pool,
-            // so none outlives it.
-            unsafe { self.tag.mem.free(pa, bytes) };
+            // Every PoolBuf borrows the pool, so none outlives it.
+            let block = Block {
+                mem: self.tag.mem,
+                pa,
+                bytes,
+            };
+            let reach = match (&self.tag.domain, mapping) {
+                (Some(d), Some(m)) => Some(d.unmap(&m)),
+                _ => None,
+            };
+            give_back(block, reach, self.tag.owner.as_ref());
         }
     }
 }
@@ -1556,8 +1628,12 @@ impl Drop for PoolBuf<'_> {
     }
 }
 
+mod owner;
 #[cfg(test)]
 mod tests;
+
+use owner::Block;
+pub use owner::{DmaOwner, quarantined_bytes};
 
 /// What modules import from here that only this crate can name.
 pub(crate) fn exports() {

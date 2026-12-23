@@ -152,7 +152,6 @@ impl Driver for MyDev {
     fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
         let pci = cx.bus_data::<PciChild>().ok_or(AttachError::Decline)?;
         pci.enable_decoding();
-        pci.set_bus_master(true);
 
         let regs = cx.mmio::<Regs>(0)?;
         let (line, msi) = match pci::bus::msi_line(cx) {
@@ -162,7 +161,10 @@ impl Driver for MyDev {
 
         // Reset hardware before returning. If anything below fails with `?`,
         // `regs`, `line`, and `msi` drop automatically and release all grants.
+        // DMA memory waits until the bus has made sure the device stopped.
         regs.write(Regs::CTRL, 0);
+        // Only now: until its reset it may have a former driver's addresses.
+        pci.set_bus_master(true);
 
         Ok(Self {
             regs,

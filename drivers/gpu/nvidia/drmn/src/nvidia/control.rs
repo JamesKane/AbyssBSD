@@ -166,6 +166,8 @@ impl Control {
             gpu.write32(0x0010_0c10, 0);
             return Err(Errno::EIO);
         }
+        // The GPU writes to it, and a detach turned the mastering off.
+        gpu.pci().set_bus_master(true);
         self.log(format_args!("flush page registered"));
         *slot = Some(Flush { page, address });
         Ok(())

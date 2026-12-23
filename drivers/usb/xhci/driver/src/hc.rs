@@ -513,7 +513,14 @@ impl Hc {
     /// 0, and runs it: FreeBSD's `xhci_halt_controller` and
     /// `xhci_start_controller`, which run once the interrupt handler is
     /// installed.
-    pub(crate) fn start_controller(&self, s: &Sleepable) -> Result<(), AttachError> {
+    ///
+    /// `was_reset` runs once the reset is done, before the controller is
+    /// told of any memory: until then it may have a former driver's.
+    pub(crate) fn start_controller(
+        &self,
+        s: &Sleepable,
+        was_reset: impl FnOnce(),
+    ) -> Result<(), AttachError> {
         let regs = &self.regs;
         let cmd = regs.op32(op::USBCMD);
         if cmd & op::cmd::RUN != 0 {
@@ -531,6 +538,7 @@ impl Hc {
         if !reset {
             return Err(AttachError::Device("controller reset timed out"));
         }
+        was_reset();
         regs.set_op32(op::CONFIG, u32::from(self.params.max_slots));
         regs.write64(regs.op + op::DCBAAP, self.dcbaa.bus_addr());
         let (deq, cycle) = self.cmd.lock().dequeue();
@@ -1052,13 +1060,14 @@ impl Hc {
     }
 
     /// Stops the controller: no more DMA; everything outstanding
-    /// completes with `Gone`.
-    pub(crate) fn shutdown(&self, s: &Sleepable) {
+    /// completes with `Gone`. Returns whether the controller said it halted.
+    #[must_use]
+    pub(crate) fn shutdown(&self, s: &Sleepable) -> bool {
         self.stopping.store(true, Ordering::Release);
         let cmd = self.regs.op32(op::USBCMD);
         self.regs
             .set_op32(op::USBCMD, cmd & !(op::cmd::RUN | op::cmd::INTE));
-        poll(s, 100, || self.regs.op32(op::USBSTS) & op::sts::HCH != 0);
+        let halted = poll(s, 100, || self.regs.op32(op::USBSTS) & op::sts::HCH != 0);
         self.regs
             .mmio
             .write32(self.regs.interrupter(rt::IMAN), rt::IMAN_IP);
@@ -1079,6 +1088,7 @@ impl Hc {
         for w in waits {
             w.done.store(true, Ordering::Release);
         }
+        halted
     }
 
     fn endpoint_context(

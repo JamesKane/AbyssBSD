@@ -497,6 +497,10 @@ fn drivers_write_only_device_registers() {
     assert_eq!(child.read16(COMMAND), CMD_MEMORY | CMD_IO);
     child.set_bus_master(false);
     assert_eq!(child.read16(COMMAND), CMD_MEMORY | CMD_IO);
+    // Made sure of: mastering off, and nothing else.
+    child.set_bus_master(true);
+    assert_eq!(::bus::Quiesce::quiesce(&child), Ok(()));
+    assert_eq!(child.read16(COMMAND), CMD_MEMORY | CMD_IO);
     // What firmware turned on stays on.
     child.cfg.write16(addr, COMMAND, CMD_IO);
     child.enable_memory();
@@ -626,7 +630,9 @@ impl vm::dma::IoDomain for FakeDomain {
     ) -> Result<vm::dma::IoMapping, vm::dma::DmaError> {
         unreachable!()
     }
-    fn unmap(&self, _: &vm::dma::IoMapping) {}
+    fn unmap(&self, _: &vm::dma::IoMapping) -> vm::dma::Reach {
+        vm::dma::Reach::Gone
+    }
     fn doorbell(&self, pa: u64) -> Result<u64, vm::dma::DmaError> {
         if self.fail {
             return Err(vm::dma::DmaError::NoMemory);

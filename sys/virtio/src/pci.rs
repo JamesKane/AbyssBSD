@@ -269,6 +269,7 @@ impl VirtioPci {
         // The interrupts it set up for the child are the transport's, as
         // FreeBSD's virtio_pci allocates them (`hw.bus.rman`).
         cx.hold_for_child(child);
+        cx.set_quiesce_hook(child, Arc::clone(&self.dev) as _);
     }
 }
 

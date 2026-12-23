@@ -54,38 +54,48 @@ pub(crate) fn dump_fault() -> DumpFault {
     }
 }
 
-/// Whether the next attach of a controller fails once the controller is
-/// enabled, as one whose identify command fails does.
-static FAIL_ATTACH: AtomicBool = AtomicBool::new(false);
-/// What a failed attach left: bit 63 set, the controller's configuration
-/// register in the low 32 bits and the function's PCI command register
-/// above them.
+/// How an attach is made to fail once the controller is enabled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailAttach {
+    /// It is not.
+    No,
+    /// As one whose identify command fails: the driver turns the
+    /// controller off.
+    TurnedOff,
+    /// As a driver with a mistake does: the controller stays enabled, and
+    /// what it was given is the framework's to look after.
+    LeftOn,
+}
+
+static FAIL_ATTACH: AtomicU32 = AtomicU32::new(FailAttach::No as u32);
+/// What a failed attach left: bit 63 set, and the controller's
+/// configuration register in the low 32 bits.
 static GAVE_UP: AtomicU64 = AtomicU64::new(0);
 
 /// Makes the next attach fail after it has enabled the controller.
-pub fn fail_next_attach() {
+pub fn fail_next_attach(how: FailAttach) {
     GAVE_UP.store(0, Ordering::Relaxed);
-    FAIL_ATTACH.store(true, Ordering::Relaxed);
+    FAIL_ATTACH.store(how as u32, Ordering::Relaxed);
 }
 
-pub(crate) fn take_fail_attach() -> bool {
-    FAIL_ATTACH.swap(false, Ordering::Relaxed)
+pub(crate) fn take_fail_attach() -> FailAttach {
+    match FAIL_ATTACH.swap(FailAttach::No as u32, Ordering::Relaxed) {
+        1 => FailAttach::TurnedOff,
+        2 => FailAttach::LeftOn,
+        _ => FailAttach::No,
+    }
 }
 
-pub(crate) fn record_gave_up(cc: u32, command: u16) {
-    GAVE_UP.store(
-        1 << 63 | u64::from(command) << 32 | u64::from(cc),
-        Ordering::Relaxed,
-    );
+pub(crate) fn record_gave_up(cc: u32) {
+    GAVE_UP.store(1 << 63 | u64::from(cc), Ordering::Relaxed);
 }
 
-/// The controller's configuration register and the function's PCI
-/// command register as the driver last left a controller it turned off
-/// (a failed attach, or a stop), read back from the hardware; `None` if
-/// it turned none off since [`fail_next_attach`].
-pub fn gave_up() -> Option<(u32, u16)> {
+/// The controller's configuration register as the driver last left a
+/// controller it turned off (a failed attach, or a stop), read back from
+/// the hardware; `None` if it turned none off since [`fail_next_attach`].
+pub fn gave_up() -> Option<u32> {
     let v = GAVE_UP.load(Ordering::Relaxed);
-    (v >> 63 != 0).then_some((v as u32, (v >> 32) as u16))
+    (v >> 63 != 0).then_some(v as u32)
 }
 
 /// Makes the controller's interrupt handlers do nothing.

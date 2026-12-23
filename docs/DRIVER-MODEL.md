@@ -622,6 +622,7 @@ pub trait PciDriver: Sized + Send + Sync + 'static {
 
     /// Stop the hardware: no more DMA, interrupts masked at the device. Called by detach,
     /// shutdown, and reset. Must not fail; it is told why (DetachReason) and how long it has.
+    /// A device that does not confirm it is reported with `cx.still_running` (§8.4).
     fn stop(&self, cx: &mut StopCx<'_>, why: StopReason);
 
     /// Asked first on a voluntary detach (devctl detach without -f). Gone, shutdown, and
@@ -669,9 +670,9 @@ impl PciDriver for Nvme {
     fn describe(_: &PciFunction<'_>, _: &PciId) -> Description { Description::lit("Generic NVMe Device") }
 
     fn attach(cx: &mut AttachCx<'_, Pci>) -> Result<Self, AttachError> {
-        cx.enable_bus_master();
         let regs = cx.mmio::<NvmeRegs>(BarIndex(0))?;
         let ctrl = Controller::reset(&regs, cx.sleepable())?;   // typestate: Reset -> Ready
+        cx.enable_bus_master();                                 // only once it is reset (§8.4)
         let dma = cx.dma_tag(DmaConstraints::nvme(&ctrl))?;
         let vectors = cx.msix(cx.cpus().count().min(ctrl.max_queues()))?;
         let admin = AdminQueue::new(&dma, &ctrl)?;
@@ -912,6 +913,43 @@ impl AttachCx<'_, B> {
 - **Pools.** `DmaPool` gives fixed-size, pre-mapped buffers (receive buffers, PRP lists, command
   buffers), so steady-state I/O does no mapping at all. This is the IOMMU lesson from Asterinas
   (S§9), and it also helps the direct backend on non-coherent arm64 devices.
+
+**When the memory may be used again.** Only once the device cannot reach it, and a driver's having
+asked the device to stop is not that. Memory allocated through a binding's tags (`DmaCoherent`,
+pools, bounce pages) therefore goes back through the binding's `vm::dma::DmaOwner`:
+
+| The binding is | Memory given back |
+|---|---|
+| running | is free at once: the driver says the device is done with it |
+| attaching, or in `stop` | is held until the framework has settled whether the device has stopped |
+| settled as stopped | is free, with what was held |
+| settled as not stopped | is quarantined: never used again until the next boot, counted (`vm::dma::quarantined_bytes`) and logged (Q31) |
+
+What settles it, after `stop` and after an attach that failed:
+
+1. An IOMMU, for memory it translates: an unmap whose invalidation is confirmed frees the memory
+   whatever the binding is doing, and one that is not quarantines it (`IoDomain::unmap` says which,
+   as `Reach`).
+2. The bus, through the hook it records on the node (`StartCx::set_quiesce_hook`, `bus::Quiesce`).
+   For a PCI function: bus mastering off, and read back. For a virtio device: a reset that reads
+   back as done; its transport goes on mastering the bus.
+3. The driver, where the bus has no hook (a SoC block): it is taken at its word unless it says
+   otherwise, with `still_running` on `StopCx` or, before an attach fails, on `AttachCx`.
+
+So the driver of a device with a hook may leave `attach` with `?` anywhere after it has given the
+device memory. One without must stop the device first, or say `still_running`.
+
+The PCI hook proves that the function cannot write now, not that its engines are idle: they may
+still have the old addresses. A driver therefore turns bus mastering on only **after it has reset
+the device**, never before.
+
+The count is of what was given back: what a kept instance still holds itself is not in it.
+
+Not covered: a stream buffer (`Mapped`) that an attach which failed drops, or that `stop` gives
+back, returns to its owner at once; a driver that has any then makes sure of the device first, as
+`nvme` does. Nor is memory a child allocates through its parent's tag: it belongs to the parent's
+binding, which is running, so the child's driver stops what it started before it lets go (as
+`ahcich` does, whose first command uses memory of the port's). Graphics buffers mapped by a driver itself are their own objects' to free.
 
 **Rules for DMA-visible memory** (S§12, Thunderclap):
 
@@ -1260,14 +1298,18 @@ Detach runs the same sequence whatever the reason (`DetachReason`: `Requested`, 
    in-flight calls to drain. From here no class, file, or consumer can enter the driver. Pending
    class requests are failed with `ENXIO` by their class, or held for the class to fail.
 4. **Stop the hardware.** Call `stop(why)`. For `Gone`, `stop` is told the device has gone, and its
-   MMIO reads may return all-ones.
+   MMIO reads may return all-ones. Then make sure of it, and settle the binding's DMA memory
+   (§8.4).
 5. **Tear down async sources**, in reverse order of creation. Interrupt handlers are removed
    synchronously (§8.3). Callouts are cancelled and drained. Tasks are drained. Sysctl nodes are
    removed. The binding's registry is the complete list, because a driver has no other way to
    create them (principle 2).
 6. **Drop the driver instance.** Its fields drop in declaration order. MMIO grants unmap. DMA
    buffers unmap and free. IRQ grants return to their domains. A driver's own `Drop` may still touch
-   registers, because its grants are fields of the instance and are still alive.
+   registers, because its grants are fields of the instance and are still alive. If the device may
+   still be running, the instance is **kept** instead, with its grants, its memory and the buffers
+   it has mapped: the device cannot attach again until the next boot, and the driver's module stays
+   loaded.
 7. **Check the ledger.** Every grant the binding issued must have come back. A leak (a grant moved
    somewhere long-lived) is reported with the driver name and grant kind. In verifier mode it is a
    panic in CI.
@@ -1294,7 +1336,8 @@ complex where they are not, until RAS containment exists for it.
 
 ### 10.4 Attach failure
 
-An attach that returns an error drops everything it claimed (ownership), and the node moves to:
+An attach that returns an error drops everything it claimed (ownership). Its DMA memory goes back
+once the device is known to have stopped (§8.4). The node moves to:
 
 - the next-ranked candidate, for `Decline`;
 - `Waiting`, for `Wait(need)`;

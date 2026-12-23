@@ -36,6 +36,7 @@ pub mod mailbox;
 pub mod manager;
 pub mod platform;
 pub mod provider;
+mod quiesce;
 pub mod region;
 pub mod rman;
 mod roothold;
@@ -54,6 +55,7 @@ pub use manager::{
     RemoveError, init, intern, manager, no_hints,
 };
 pub use platform::Platform;
+pub use quiesce::{Quiesce, StillRunning};
 pub use rman::{RmanId, RmanKind, RmanSpec};
 pub use types::{VGA_CHILD_AMD, VGA_CHILD_NVIDIA};
 

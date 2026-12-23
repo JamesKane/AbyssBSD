@@ -97,6 +97,8 @@ struct Node {
     requester: Option<u16>,
     /// Its bus's hook for a translated context of that requester.
     requester_hook: Option<Arc<dyn crate::iommu::RequesterHook>>,
+    /// Its bus's way to make sure its DMA has stopped.
+    quiesce_hook: Option<Arc<dyn crate::Quiesce>>,
 }
 
 /// The providers a node's driver published (DRIVER-MODEL.md §9.3).
@@ -426,6 +428,7 @@ pub fn init(
         translation: None,
         requester: None,
         requester_hook: None,
+        quiesce_hook: None,
     }));
     topo.graph.add_node(0);
     let faults = (o.fault_one_in > 0).then_some(Faults {
@@ -654,6 +657,7 @@ impl Manager {
                 translation: None,
                 requester: None,
                 requester_hook: None,
+                quiesce_hook: None,
             };
             if index as usize == t.nodes.len() {
                 t.nodes.push(Some(node));
@@ -726,6 +730,7 @@ impl Manager {
             translation: None,
             requester: None,
             requester_hook: None,
+            quiesce_hook: None,
         };
         let (index, generation) = match t.free.pop() {
             Some((i, g)) => (i, g),
@@ -885,6 +890,7 @@ impl Manager {
             translation: o.translation,
             requester: o.requester,
             requester_hook: o.requester_hook,
+            quiesce_hook: o.quiesce_hook,
         };
         if index as usize == t.nodes.len() {
             t.nodes.push(Some(node));
@@ -1076,6 +1082,56 @@ impl Manager {
         if let Some(n) = self.topo.write(s).node_mut(id) {
             n.requester_hook = Some(hook);
         }
+    }
+
+    /// Records how `id`'s bus makes sure that its DMA has stopped.
+    pub(crate) fn set_quiesce_hook(
+        &self,
+        s: &Sleepable,
+        id: DeviceId,
+        hook: Arc<dyn crate::Quiesce>,
+    ) {
+        if let Some(n) = self.topo.write(s).node_mut(id) {
+            n.quiesce_hook = Some(hook);
+        }
+    }
+
+    /// Settles what becomes of the DMA memory of `id`, whose driver
+    /// `name``unit` has stopped or failed to attach: it may be used again if
+    /// the device has stopped, by its bus's word, or without a hook by its
+    /// driver's (`said`). Returns whether it has.
+    fn settle_dma(
+        &self,
+        id: DeviceId,
+        (name, unit): (&str, u32),
+        dma: &vm::dma::DmaOwner,
+        said: Option<crate::StillRunning>,
+        s: &Sleepable,
+    ) -> bool {
+        let hook = if dma.used() {
+            let t = self.topo.read(s);
+            t.node(id).and_then(|n| n.quiesce_hook.clone())
+        } else {
+            None
+        };
+        let outcome = match (hook, said) {
+            (Some(h), _) => h.quiesce(),
+            (None, Some(why)) => Err(why),
+            (None, None) => Ok(()),
+        };
+        match outcome {
+            // SAFETY: the bus made sure that the device stopped, or its
+            // driver, which `stop` ran or whose attach failed, vouches for it.
+            Ok(()) => unsafe { dma.stopped() },
+            Err(crate::StillRunning(why)) => {
+                dma.not_stopped();
+                self.platform.log(format_args!(
+                    "{name}{unit}: may still be running ({why}): what it was given is kept \
+                     until the next boot"
+                ));
+            }
+        }
+        outcome.is_ok()
     }
 
     /// Gives `id`'s requester its context on the IOMMU unit that
@@ -1336,6 +1392,7 @@ impl Manager {
             translation: None,
             requester: None,
             requester_hook: None,
+            quiesce_hook: None,
         };
         let (index, generation) = match t.free.pop() {
             Some((i, g)) => (i, g),
@@ -1732,8 +1789,9 @@ impl Manager {
         // fails.
         let node = crate::sysctl::add_device(self, s, unit, strings);
         let ledger = Arc::new(Ledger::default());
+        let dma = Arc::new(vm::dma::DmaOwner::new());
         let mut faults = self.faults.lock().take();
-        let result = {
+        let (result, said) = {
             let mut cx = AttachCx {
                 mgr: self,
                 node: id,
@@ -1744,9 +1802,12 @@ impl Manager {
                 name: decl.name,
                 s,
                 ledger,
+                dma: Arc::clone(&dma),
+                running: None,
                 faults: faults.as_mut(),
             };
-            (decl.attach)(&mut cx)
+            let result = (decl.attach)(&mut cx);
+            (result, cx.running)
         };
         if let Some(f) = faults {
             *self.faults.lock() = Some(f);
@@ -1759,6 +1820,8 @@ impl Manager {
         let binding = match result {
             Ok(b) => b,
             Err(e) => {
+                // The device may have been told of memory the attach dropped.
+                self.settle_dma(id, (decl.name, unit), &dma, said, s);
                 drop_node();
                 self.attach_failed(id, decl_index, e, s);
                 return;
@@ -1819,9 +1882,12 @@ impl Manager {
             self.platform.log(format_args!("{line}"));
         }
         if let Err(e) = binding.start(self, s) {
-            let report = binding.detach(DetachReason::StartFailed, s, &mut || drop_node());
-            self.check_ledger(decl.name, unit, report.leaked_grants);
-            self.pin_if_leaked(decl_index, report.leaked_grants, s);
+            let report = binding.detach(DetachReason::StartFailed, s, &mut |dma, said| {
+                drop_node();
+                self.settle_dma(id, (decl.name, unit), dma, said, s)
+            });
+            self.check_ledger(decl.name, unit, &report);
+            self.pin_if_leaked(decl_index, &report, s);
             self.attach_failed(id, decl_index, e, s);
             return;
         }
@@ -1960,8 +2026,10 @@ impl Manager {
         }
     }
 
-    fn check_ledger(&self, name: &str, unit: u32, leaked: u32) {
-        if leaked != 0 {
+    fn check_ledger(&self, name: &str, unit: u32, report: &crate::DetachReport) {
+        let leaked = report.leaked_grants;
+        // An instance kept on purpose has its grants.
+        if leaked != 0 && !report.kept {
             self.platform.log(format_args!(
                 "{name}{unit}: detach left {leaked} grant(s) outstanding (a driver bug)"
             ));
@@ -2105,14 +2173,15 @@ impl Manager {
             // `device_detach` has `device_sysctl_fini` follow
             // `DEVICE_DETACH` (kern/subr_bus.c). What their handlers
             // hold goes with them, before the ledger is read.
-            let report = b.detach(why, s, &mut || {
+            let report = b.detach(why, s, &mut |dma, said| {
                 if let Some(n) = sysctl.take() {
                     crate::sysctl::remove_device(self, s, n);
                 }
+                self.settle_dma(id, (name, unit), dma, said, s)
             });
-            self.check_ledger(name, unit, report.leaked_grants);
+            self.check_ledger(name, unit, &report);
             if let Some(d) = driver {
-                self.pin_if_leaked(d, report.leaked_grants, s);
+                self.pin_if_leaked(d, &report, s);
             }
         }
         // 8. Release.

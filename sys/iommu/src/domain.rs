@@ -40,7 +40,7 @@ use iommu::{Iova, PAGE};
 use pt::smmu::Smmu;
 use pt::{Cache, Frame, PageTable, PhysAddr, VirtAddr};
 use sync::SpinLock;
-use vm::dma::{DmaConstraints, DmaError, DmaMemory, IoDomain, IoMapping};
+use vm::dma::{DmaConstraints, DmaError, DmaMemory, IoDomain, IoMapping, Reach};
 
 /// The unit could not confirm an invalidation (a sync timed out, or the
 /// command queue stayed full).
@@ -408,13 +408,18 @@ impl Domain {
     }
 
     /// Clears the entries of `[start, end)`, under the table lock.
-    fn remove(&self, start: u64, end: u64) {
+    ///
+    /// # Errors
+    ///
+    /// Some of them may still be there.
+    fn remove(&self, start: u64, end: u64) -> Result<(), Unconfirmed> {
         let _g = self.tables.lock();
         let mut f = self.frames();
         let mut t = PageTable::<Smmu>::from_root(PhysAddr::new(self.root));
         let r = t.unmap(&mut f, VirtAddr::new(start), end - start, |_| {});
         debug_assert!(r.is_ok(), "unmapping {start:#x}-{end:#x}: {r:?}");
         f.flush();
+        r.map(|_| ()).map_err(|_| Unconfirmed)
     }
 
     /// Allocates IOVA space for `r`.
@@ -487,10 +492,16 @@ impl IoDomain for Domain {
         })
     }
 
-    fn unmap(&self, m: &IoMapping) {
-        self.remove(m.start, m.end);
-        let done = self.invalidate(m.start, m.end - m.start);
+    fn unmap(&self, m: &IoMapping) -> Reach {
+        let removed = self.remove(m.start, m.end);
+        let done = self.invalidate(m.start, m.end - m.start).and(removed);
+        let reach = if done.is_ok() {
+            Reach::Gone
+        } else {
+            Reach::Unconfirmed
+        };
         self.release(m.start, m.end, done);
+        reach
     }
 
     fn doorbell(&self, pa: u64) -> Result<u64, DmaError> {

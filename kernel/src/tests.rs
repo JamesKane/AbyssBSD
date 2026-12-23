@@ -2292,6 +2292,97 @@ pub(crate) mod bus_test {
         }
     }
 
+    /// How the stubborn device goes, set before it attaches.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub(crate) struct Manner {
+        /// Its attach fails, with memory the device was given.
+        pub(crate) fails: bool,
+        /// Its bus's word on whether it stopped, if the bus can tell.
+        pub(crate) bus: Option<Result<(), bus::StillRunning>>,
+        /// Its driver says that it did not stop.
+        pub(crate) driver_doubts: bool,
+    }
+
+    pub(crate) static MANNER: sync::SpinLock<Manner> = sync::SpinLock::new(Manner {
+        fails: false,
+        bus: None,
+        driver_doubts: false,
+    });
+    /// Instances of the stubborn device's driver dropped.
+    pub(crate) static STUBBORN_DROPS: AtomicU64 = AtomicU64::new(0);
+
+    /// A bus with one device (model 51) that does DMA.
+    pub(crate) struct StubbornBus;
+
+    struct Word(Result<(), bus::StillRunning>);
+
+    impl bus::Quiesce for Word {
+        fn quiesce(&self) -> Result<(), bus::StillRunning> {
+            self.0
+        }
+    }
+
+    impl Driver for StubbornBus {
+        const NAME: &'static str = "stubbornbus";
+        const IDS: Ids = Ids::Test(&[TestId {
+            model: 50,
+            rank: Rank::DEFAULT,
+        }]);
+        fn describe(_: &Ident) -> String {
+            "Stubborn test bus".into()
+        }
+        fn attach(_: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+            Ok(Self)
+        }
+        fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+            let child = cx.add_child(Ident::Test(TestIdent { model: 51 }), None, vec![]);
+            let word = MANNER.lock().bus;
+            if let Some(word) = word {
+                cx.set_quiesce_hook(child, alloc::sync::Arc::new(Word(word)));
+            }
+            Ok(())
+        }
+        fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
+    }
+
+    pub(crate) struct Stubborn {
+        _ring: vm::dma::DmaCoherent<u64>,
+    }
+
+    impl Driver for Stubborn {
+        const NAME: &'static str = "stubborn";
+        const IDS: Ids = Ids::Test(&[TestId {
+            model: 51,
+            rank: Rank::DEFAULT,
+        }]);
+        fn describe(_: &Ident) -> String {
+            "Stubborn test device".into()
+        }
+        fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+            let ring = cx
+                .dma_tag(vm::dma::DmaConstraints::UNLIMITED)?
+                .coherent::<u64>(512)
+                .map_err(|_| AttachError::NoMemory)?;
+            if MANNER.lock().fails {
+                return Err(AttachError::Device("stubborn on purpose"));
+            }
+            Ok(Self { _ring: ring })
+        }
+        fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
+            if MANNER.lock().driver_doubts {
+                cx.still_running("its driver's word");
+            }
+        }
+    }
+
+    impl Drop for Stubborn {
+        fn drop(&mut self) {
+            STUBBORN_DROPS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) const STUBBORN_BUS: DriverDecl = DriverDecl::of::<StubbornBus>();
+    pub(crate) const STUBBORN: DriverDecl = DriverDecl::of::<Stubborn>();
     pub(crate) const GATE_BUS: DriverDecl = DriverDecl::of::<GateBus>();
     pub(crate) const GATED: DriverDecl = DriverDecl::of::<Gated>();
     pub(crate) const SLOW: DriverDecl = DriverDecl::of::<Slow>();
@@ -3772,6 +3863,48 @@ ktest! {
         for pa in pages {
             crate::mm::free_pages(pa, vm::Order::ZERO);
         }
+    }
+}
+
+ktest! {
+    /// Memory a device was given goes back once the device has stopped, by
+    /// its bus's word before its driver's, and otherwise never does.
+    fn a_device_that_does_not_stop_keeps_its_memory() {
+        use bus::{DetachReason, Ident, NodeState, StillRunning, TestIdent};
+        use bus_test::Manner;
+        use core::sync::atomic::Ordering;
+        let s = cx();
+        let m = bus::manager();
+        // What a device that goes in this manner leaves: the bytes
+        // quarantined, and the instances dropped.
+        let go = |manner: Manner| {
+            *bus_test::MANNER.lock() = manner;
+            let before = vm::dma::quarantined_bytes();
+            let drops = bus_test::STUBBORN_DROPS.load(Ordering::Relaxed);
+            let bus = m.add_child(&s, m.root(), Ident::Test(TestIdent { model: 50 }), None, alloc::vec![], &[]);
+            m.wait_idle(&s);
+            let dev = m.children(bus, &s)[0];
+            assert_eq!(m.state(dev, &s) == Some(NodeState::Attached), !manner.fails);
+            m.detach(bus, DetachReason::Requested, &s).expect("detach");
+            m.wait_idle(&s);
+            (
+                vm::dma::quarantined_bytes() - before,
+                bus_test::STUBBORN_DROPS.load(Ordering::Relaxed) - drops,
+            )
+        };
+        let runs = Some(Err(StillRunning("its bus's word")));
+        let manner = |fails, bus, driver_doubts| Manner { fails, bus, driver_doubts };
+        // An attach that failed: its ring is all there is.
+        assert_eq!(go(manner(true, None, false)), (0, 0));
+        assert_eq!(go(manner(true, Some(Ok(())), false)), (0, 0));
+        assert_eq!(go(manner(true, runs, false)), (4096, 0));
+        // A detach: the instance, with its ring, is dropped or kept.
+        assert_eq!(go(manner(false, None, false)), (0, 1));
+        assert_eq!(go(manner(false, Some(Ok(())), true)), (0, 1));
+        assert_eq!(go(manner(false, None, true)), (0, 0));
+        assert_eq!(go(manner(false, runs, false)), (0, 0));
+        *bus_test::MANNER.lock() = Manner::default();
+        let _ = m.take_events();
     }
 }
 

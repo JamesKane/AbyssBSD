@@ -144,7 +144,9 @@ The third review, of the fixes the lead had written alone, found five more:
 `nvme`'s failed attach has a test: `nvme_failed_attach_turns_the_controller_off` detaches
 `nvme0`, makes the next attach fail after the enable, and reads back the controller's
 configuration register and the function's PCI command register (enable clear, bus mastering
-off); with the fix taken out it fails with `CC 0x460001`. `ptrace`'s second mutable reference
+off); with the fix taken out it fails with `CC 0x460001`. Since 2026-12-23 the bus turns the
+mastering off, for every PCI driver (DRIVER-MODEL.md §8.4), and the test also fails an attach that
+leaves the controller enabled. `ptrace`'s second mutable reference
 to a stopped thread's trap frame, open after the second review, is gone (the frame is copied
 out and back through the pointer).
 

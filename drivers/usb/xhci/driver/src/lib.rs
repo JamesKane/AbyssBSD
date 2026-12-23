@@ -192,6 +192,8 @@ const KNOWN: &[(u16, u16, &str)] = &[
 /// What the instance shares with its handlers and watchdog.
 struct Shared {
     hc: Arc<Hc>,
+    /// Its PCI function, if it is one, to master the bus once it is reset.
+    function: Option<Arc<PciChild>>,
     lines: SpinLock<Vec<IrqLine>>,
     watchdog: SpinLock<Option<Arc<Thread>>>,
     unit: u32,
@@ -212,7 +214,11 @@ impl Shared {
         }
         // As FreeBSD's xhci_pci_attach: the handler first, then the reset
         // and start.
-        self.hc.start_controller(cx.sleepable())?;
+        self.hc.start_controller(cx.sleepable(), || {
+            if let Some(f) = &self.function {
+                f.set_bus_master(true);
+            }
+        })?;
         let hc = Arc::clone(&self.hc);
         let t = sched::Builder::new("xhci watchdog")
             .priority(sched::Priority::KERNEL)
@@ -234,8 +240,11 @@ impl Shared {
         Ok(())
     }
 
-    fn stop(&self, s: &Sleepable) {
-        self.hc.shutdown(s);
+    fn stop(&self, cx: &mut StopCx<'_>) {
+        if !self.hc.shutdown(cx.sleepable()) {
+            cx.still_running("the controller did not halt");
+        }
+        let s = cx.sleepable();
         let t = self.watchdog.lock().take();
         if let Some(t) = t {
             t.join(s);
@@ -316,7 +325,6 @@ impl Driver for XhciPci {
         );
         let mmio = cx.mmio_bytes(0)?;
         child.enable_memory();
-        child.set_bus_master(true);
         let unit = cx.unit();
         let (tag, data_tag) = hc::tags(cx, &mmio)?;
         let hc = Hc::new(
@@ -337,6 +345,7 @@ impl Driver for XhciPci {
         Ok(Self {
             shared: Shared {
                 hc: Arc::new(hc),
+                function: Some(child),
                 lines: SpinLock::new(lines),
                 watchdog: SpinLock::new(None),
                 unit,
@@ -351,7 +360,7 @@ impl Driver for XhciPci {
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
-        self.shared.stop(cx.sleepable());
+        self.shared.stop(cx);
     }
 }
 
@@ -401,6 +410,7 @@ impl Driver for XhciAcpi {
         Ok(Self {
             shared: Shared {
                 hc: Arc::new(hc),
+                function: None,
                 lines: SpinLock::new(alloc::vec![line]),
                 watchdog: SpinLock::new(None),
                 unit,
@@ -414,7 +424,7 @@ impl Driver for XhciAcpi {
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
-        self.shared.stop(cx.sleepable());
+        self.shared.stop(cx);
     }
 }
 

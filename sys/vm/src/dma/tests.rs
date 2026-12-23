@@ -625,3 +625,118 @@ fn a_memory_without_a_floor_refuses_one() {
         "no floor is `alloc`"
     );
 }
+
+/// Memory given back while a binding attaches or stops waits to hear that
+/// the device has stopped, and is freed only then.
+#[test]
+fn memory_waits_for_the_device_to_stop() {
+    let mem = Fake::new(8 * MIB);
+    let owner = Arc::new(DmaOwner::new());
+    assert!(!owner.used());
+    let tag = DmaTag::new(mem, bits(22), 8 * MIB).owned_by(Arc::clone(&owner));
+    assert!(owner.used());
+    let before = mem.pages_used();
+    let ring = || tag.coherent::<Entry>(1024).unwrap();
+    // Attaching: a ring and a pool dropped on the way out are held.
+    drop(ring());
+    drop(DmaPool::new(&tag, 2048, 4).unwrap());
+    assert_eq!(mem.pages_used(), before + 4);
+    // SAFETY: a test\'s owner, with no device.
+    unsafe { owner.stopped() };
+    assert_eq!(mem.pages_used(), before);
+    // Running: at once.
+    drop(ring());
+    assert_eq!(mem.pages_used(), before);
+    // Stopping: held again, a bounced buffer's pages with the rest, also of
+    // a tag derived from the binding's.
+    owner.stopping();
+    drop(ring());
+    let small = tag.derive(&bits(21), 8 * MIB);
+    let far = mem.buf_at(5 * MIB, 4096);
+    let far = small.map::<dir::FromDevice, _>(far).unwrap();
+    assert!(far.bounced());
+    let _ = far.unmap();
+    assert_eq!(mem.pages_used(), before + 3);
+    // SAFETY: a test\'s owner, with no device.
+    unsafe { owner.stopped() };
+    assert_eq!(mem.pages_used(), before);
+}
+
+/// What a device that did not stop was given is never used again, whenever
+/// it is given back.
+#[test]
+fn memory_of_a_device_that_did_not_stop_is_kept() {
+    let mem = Fake::new(8 * MIB);
+    let owner = Arc::new(DmaOwner::new());
+    let tag = DmaTag::new(mem, bits(22), 8 * MIB).owned_by(Arc::clone(&owner));
+    // SAFETY: a test\'s owner, with no device.
+    unsafe { owner.stopped() };
+    let before = mem.pages_used();
+    let (early, late) = (
+        tag.coherent::<Entry>(1024).unwrap(),
+        tag.coherent::<Entry>(1024).unwrap(),
+    );
+    owner.stopping();
+    drop(early);
+    let count = quarantined_bytes();
+    assert_eq!(owner.not_stopped(), 2 * PAGE_SIZE);
+    drop(late);
+    // No later word takes it back.
+    owner.stopping();
+    // SAFETY: a test\'s owner, with no device.
+    unsafe { owner.stopped() };
+    assert_eq!(mem.pages_used(), before + 4);
+    assert!(quarantined_bytes() >= count + 4 * PAGE_SIZE);
+}
+
+/// A domain whose unmapping says `Reach`.
+struct Says(Reach);
+
+impl IoDomain for Says {
+    fn reach(&self) -> u64 {
+        8 * MIB
+    }
+    fn map(
+        &self,
+        ranges: &[(u64, u64)],
+        _: bool,
+        _: &DmaConstraints,
+    ) -> Result<IoMapping, DmaError> {
+        let (addr, len) = ranges[0];
+        Ok(IoMapping {
+            start: addr,
+            end: addr + len,
+            addr,
+            len,
+        })
+    }
+    fn unmap(&self, _: &IoMapping) -> Reach {
+        self.0
+    }
+    fn doorbell(&self, _: u64) -> Result<u64, DmaError> {
+        Err(DmaError::Unsatisfiable)
+    }
+}
+
+/// An IOMMU's word is enough either way; a window that isolates nothing
+/// leaves it to the binding.
+#[test]
+fn a_domain_decides_where_it_isolates() {
+    for (reach, while_attaching, once_stopped) in [
+        (Reach::Gone, 0, 0),
+        (Reach::Unconfirmed, 2, 2),
+        (Reach::Remains, 2, 0),
+    ] {
+        let mem = Fake::new(8 * MIB);
+        let owner = Arc::new(DmaOwner::new());
+        let tag = DmaTag::new(mem, bits(22), 8 * MIB)
+            .owned_by(Arc::clone(&owner))
+            .through(Arc::new(Says(reach)));
+        let before = mem.pages_used();
+        drop(tag.coherent::<Entry>(1024).unwrap());
+        assert_eq!(mem.pages_used(), before + while_attaching, "{reach:?}");
+        // SAFETY: a test\'s owner, with no device.
+        unsafe { owner.stopped() };
+        assert_eq!(mem.pages_used(), before + once_stopped, "{reach:?}");
+    }
+}

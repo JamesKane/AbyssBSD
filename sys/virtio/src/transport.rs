@@ -672,3 +672,17 @@ pub enum QueueError {
 
 /// The common configuration's size, for validating its capability.
 pub(crate) const COMMON_SIZE: usize = common::SIZE;
+
+/// A device that reads as reset has stopped using its queues (virtio 1.2
+/// §2.4.1, §4.1.4.3.2). The transport, which the device's driver does not own,
+/// goes on mastering the bus for the next one.
+impl bus::Quiesce for VirtioDevice {
+    fn quiesce(&self) -> Result<(), bus::StillRunning> {
+        self.reset();
+        if self.status() == 0 {
+            Ok(())
+        } else {
+            Err(bus::StillRunning("the device did not reset"))
+        }
+    }
+}

@@ -26,7 +26,7 @@ use regs::{Bytes, Mmio, RegisterBlock};
 use sched::lock::{LockClass, Mutex};
 use sched::{IrqCx, Sleepable};
 use vfs::CharDevice;
-use vm::dma::{DmaConstraints, DmaTag};
+use vm::dma::{DmaConstraints, DmaOwner, DmaTag};
 
 use crate::devnode::DevNode;
 
@@ -94,7 +94,9 @@ pub trait Driver: Sized + Send + Sync + 'static {
     }
 
     /// Stops the hardware: no more DMA, interrupts masked at the device.
-    /// Must not fail.
+    /// Must not fail; a device that does not answer is reported with
+    /// [`StopCx::still_running`]. The bus then makes sure of it if it can
+    /// ([`crate::Quiesce`]).
     fn stop(&self, cx: &mut StopCx<'_>, why: StopReason);
 
     /// Asked before a voluntary detach.
@@ -156,11 +158,15 @@ impl DriverDecl {
 
 fn attach_erased<D: Driver>(cx: &mut AttachCx<'_>) -> Result<Box<dyn Bound>, AttachError> {
     let d = D::attach(cx)?;
+    // SAFETY: what the attach used and dropped, the driver was done with: it
+    // says so by succeeding.
+    unsafe { cx.dma.stopped() };
     Ok(Box::new(Binding::<D> {
         driver: Some(NonNull::from(Box::leak(Box::new(d)))),
         serializer: Mutex::new(&SERIALIZER, ()),
         sources: Vec::new(),
         ledger: Arc::clone(&cx.ledger),
+        dma: Arc::clone(&cx.dma),
         node: cx.node,
         name: cx.name,
     }))
@@ -420,6 +426,8 @@ pub struct AttachCx<'a> {
     pub(crate) name: &'static str,
     pub(crate) s: &'a Sleepable,
     pub(crate) ledger: Arc<Ledger>,
+    pub(crate) dma: Arc<DmaOwner>,
+    pub(crate) running: Option<crate::StillRunning>,
     pub(crate) faults: Option<&'a mut Faults>,
 }
 
@@ -433,6 +441,13 @@ impl core::fmt::Debug for AttachCx<'_> {
 }
 
 impl<'a> AttachCx<'a> {
+    /// The attach is about to fail with the device perhaps running: as
+    /// [`StopCx::still_running`]. Only a device whose bus cannot make sure
+    /// of it ([`crate::Quiesce`]) needs its driver to say so.
+    pub fn still_running(&mut self, why: &'static str) {
+        self.running.get_or_insert(crate::StillRunning(why));
+    }
+
     /// The device's identity.
     #[must_use]
     pub fn ident(&self) -> &Ident {
@@ -733,10 +748,11 @@ impl<'a> AttachCx<'a> {
             .map_err(ResourceError::Iommu)?;
         let c = c.intersect(&self.mgr.dma_limits(self.s, self.node));
         let p = self.mgr.platform();
-        Ok(match ctx {
+        let tag = match ctx {
             Some(crate::iommu::Context::Translated(d)) => DmaTag::translated(p.dma_memory(), c, d),
             _ => DmaTag::new(p.dma_memory(), c, p.top_of_ram()),
-        })
+        };
+        Ok(tag.owned_by(Arc::clone(&self.dma)))
     }
 
     /// Gives the device's requester its context on the IOMMU unit that
@@ -1271,6 +1287,15 @@ impl<D: Driver> StartCx<'_, D> {
         }
     }
 
+    /// Records how to make sure that a child has stopped its DMA, run once
+    /// its driver has stopped or failed to attach
+    /// ([`crate::Quiesce`]).
+    pub fn set_quiesce_hook(&mut self, child: DeviceId, hook: Arc<dyn crate::Quiesce>) {
+        if self.children_contains(child) {
+            self.mgr.set_quiesce_hook(self.s, child, hook);
+        }
+    }
+
     /// Records a range firmware reads or writes behind the drivers' backs
     /// (an AML operation region; DRIVER-MODEL.md §8.1). A child's driver
     /// is granted an overlapping range only if it asks knowingly. Called
@@ -1442,9 +1467,18 @@ unsafe impl<D: Driver> Send for IrqShim<D> {}
 #[derive(Debug)]
 pub struct StopCx<'a> {
     pub(crate) s: &'a Sleepable,
+    pub(crate) running: Option<crate::StillRunning>,
 }
 
 impl StopCx<'_> {
+    /// The device did not confirm that it stopped, and may still use the
+    /// memory it was given. Unless its bus can make sure of it
+    /// ([`crate::Quiesce`]), the instance and all it holds are then kept
+    /// until the next boot.
+    pub fn still_running(&mut self, why: &'static str) {
+        self.running.get_or_insert(crate::StillRunning(why));
+    }
+
     /// The thread context.
     #[must_use]
     pub fn sleepable(&self) -> &Sleepable {
@@ -1489,6 +1523,7 @@ pub(crate) struct Binding<D: Driver> {
     serializer: Mutex<()>,
     sources: Vec<Source>,
     ledger: Arc<Ledger>,
+    dma: Arc<DmaOwner>,
     node: DeviceId,
     /// What its interrupts are called.
     name: &'static str,
@@ -1500,6 +1535,9 @@ pub struct DetachReport {
     /// Grants the instance did not give back (a driver bug: it moved a
     /// grant somewhere that outlives it).
     pub leaked_grants: u32,
+    /// The device may still be running, so the instance was kept, with its
+    /// grants and its memory.
+    pub kept: bool,
 }
 
 /// A binding, type-erased.
@@ -1510,12 +1548,14 @@ pub(crate) trait Bound: Send + Sync {
     fn children(&self) -> Vec<DeviceId>;
     /// Steps 3 to 7 of the detach protocol. `stopped` runs between the
     /// driver's `stop` and its instance's drop: the framework frees there
-    /// what it holds for the driver that may hold the driver's grants.
+    /// what it holds for the driver that may hold the driver's grants, and
+    /// settles, with what the driver said of it, whether the device has
+    /// stopped.
     fn detach(
         self: Box<Self>,
         why: StopReason,
         s: &Sleepable,
-        stopped: &mut dyn FnMut(),
+        stopped: &mut dyn FnMut(&DmaOwner, Option<crate::StillRunning>) -> bool,
     ) -> DetachReport;
 }
 
@@ -1559,7 +1599,7 @@ impl<D: Driver> Bound for Binding<D> {
         mut self: Box<Self>,
         why: StopReason,
         s: &Sleepable,
-        stopped: &mut dyn FnMut(),
+        stopped: &mut dyn FnMut(&DmaOwner, Option<crate::StillRunning>) -> bool,
     ) -> DetachReport {
         // 3. Revoke publications: the device nodes, newest first. (A class's publications are
         // revoked by the class's own objects, which hold their own gates.)
@@ -1572,12 +1612,15 @@ impl<D: Driver> Bound for Binding<D> {
                 node.revoke(s);
             }
         }
-        // 4. Stop the hardware.
+        // 4. Stop the hardware, and make sure of it: memory the driver
+        // gives back meanwhile waits for that.
+        self.dma.stopping();
+        let mut cx = StopCx { s, running: None };
         if let Some(d) = self.driver {
             // SAFETY: alive until step 6 below.
-            unsafe { d.as_ref() }.stop(&mut StopCx { s }, why);
+            unsafe { d.as_ref() }.stop(&mut cx, why);
         }
-        stopped();
+        let stopped = stopped(&self.dma, cx.running);
         // 5. Tear down async sources, newest first.
         while let Some(src) = self.sources.pop() {
             match src {
@@ -1592,8 +1635,12 @@ impl<D: Driver> Bound for Binding<D> {
                 Source::Child(_) | Source::Dev(_) => {}
             }
         }
-        // 6. Drop the instance: its grants go back as fields drop.
-        if let Some(d) = self.driver.take() {
+        // 6. Drop the instance: its grants go back as fields drop. A device
+        // that may still be running keeps it: what it was given is not only
+        // in DMA memory but in buffers the instance has mapped.
+        if let Some(d) = self.driver.take()
+            && stopped
+        {
             // SAFETY: from `Box::leak`; every handler pointing at it was
             // removed in step 5, and nothing else holds it.
             drop(unsafe { Box::from_raw(d.as_ptr()) });
@@ -1601,6 +1648,7 @@ impl<D: Driver> Bound for Binding<D> {
         // 7. Check the ledger.
         DetachReport {
             leaked_grants: self.ledger.outstanding(),
+            kept: !stopped,
         }
     }
 }

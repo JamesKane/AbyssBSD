@@ -489,10 +489,10 @@ pub(crate) mod ktests {
 
     ktest! {
         /// An attach of the NVMe controller that fails after the
-        /// controller was enabled leaves it disabled and unable to master
-        /// the bus before the queues it was given are freed (FreeBSD's
-        /// `nvme_ctrlr_fail` and `nvme_ctrlr_disable`), and the next
-        /// attach works.
+        /// controller was enabled leaves it unable to master the bus before
+        /// the queues it was given are freed, whether the driver turned it
+        /// off (FreeBSD's `nvme_ctrlr_fail` and `nvme_ctrlr_disable`) or
+        /// forgot to, and the next attach works.
         fn nvme_failed_attach_turns_the_controller_off() {
             let s = cx();
             let m = bus::manager();
@@ -512,13 +512,23 @@ pub(crate) mod ktests {
                 return;
             }
             assert_eq!(m.state(nvme0, &s), Some(bus::NodeState::NotPresent));
-            nvme::fault::fail_next_attach();
-            let _ = ask(DEV_ATTACH, &selector, 0);
-            m.wait_idle(&s);
-            assert_ne!(m.state(nvme0, &s), Some(bus::NodeState::Attached));
-            let (cc, command) = nvme::fault::gave_up().expect("the attach failed where it was told to");
-            assert_eq!(cc & 1, 0, "the controller is still enabled: CC {cc:#x}");
-            assert_eq!(command & 4, 0, "the function can still master the bus: command {command:#x}");
+            let command = || {
+                let (_, list) = pci::user::snapshot();
+                let e = list.iter().find(|e| e.id == nvme0).expect("a PCI function");
+                pci::user::read_config(&e.child, 4, pci::config::Width::Word)
+            };
+            let quarantined = vm::dma::quarantined_bytes();
+            for how in [nvme::fault::FailAttach::TurnedOff, nvme::fault::FailAttach::LeftOn] {
+                nvme::fault::fail_next_attach(how);
+                let _ = ask(DEV_ATTACH, &selector, 0);
+                m.wait_idle(&s);
+                assert_ne!(m.state(nvme0, &s), Some(bus::NodeState::Attached));
+                let off = nvme::fault::gave_up().is_some_and(|cc| cc & 1 == 0);
+                assert_eq!(off, how == nvme::fault::FailAttach::TurnedOff, "{how:?}");
+                let c = command();
+                assert_eq!(c & 4, 0, "{how:?}: the function can still master the bus: command {c:#x}");
+            }
+            assert_eq!(vm::dma::quarantined_bytes(), quarantined);
             // And again, without the fault.
             let _ = ask(DEV_ATTACH, &selector, 0);
             m.wait_idle(&s);

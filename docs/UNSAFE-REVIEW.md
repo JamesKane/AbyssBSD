@@ -4956,3 +4956,48 @@ A review agent (Claude Opus 5.6), reading only, twice: the second time after the
   - Every instruction that accesses user memory, locked ones too, has an entry.
   - Each fixup closes user access, leaves the stack as at the fault, and reports failure in the routine's return registers.
 - Findings: none.
+
+## Memory a device may still reach (backlog X17)
+
+Reviewed by one agent (Claude Opus 5.6), reading only, of the change that holds DMA memory until its device is known to have stopped (DRIVER-MODEL.md §8.4). It found the core sound, with no double free, and a dozen defects at its edges, most of them older than the change. The fixes were made and tested by the author and have had no second review.
+
+### sys/vm/src/dma/owner.rs
+- Invariants:
+  - A `Block` is memory from `DmaMemory::alloc` or `alloc_within` that nothing uses any more, consumed once: by `free`, by `quarantine`, or by waiting in `held`.
+  - `Unsettled` blocks are freed only by `stopped`, whose caller answers for the device; `NotStopped` is final.
+  - Memory is freed or counted outside the phase's spinlock.
+- Findings:
+  - `held.push` could panic for want of memory, in the drop of an attach that failed for want of it. Resolution: the block is quarantined when it cannot be noted.
+  - `stopped` was a safe function that freed on its caller's word. Resolution: `unsafe fn`.
+
+### sys/vm/src/dma.rs (addition: `give_back`)
+- Invariants: memory a domain translated is freed on `Reach::Gone` alone, kept on `Unconfirmed`, and left to the owner on `Remains`. Memory no device was told of (an allocation that fails half way) is freed directly.
+- Findings: none.
+
+### sys/vm/src/dma/tests.rs (addition: owners)
+- Invariants: the owners are the tests' own, with no device.
+- Findings: none.
+
+### sys/iommu/src/domain.rs (`remove`)
+- Findings: a table entry that could not be cleared was reported as gone in a release build. No way to it was found. Resolution: it counts as unconfirmed.
+
+### sys/bus/src/driver.rs (addition: detach and attach)
+- Invariants: an attach that succeeds vouches for the memory it dropped. The instance is dropped only once its device has stopped, and otherwise kept with its grants, its module pinned.
+- Findings: none.
+
+### sys/bus/src/manager.rs
+- Invariants: `DmaOwner::stopped` is called when the bus's `Quiesce` hook returned `Ok`, or, without a hook, when the driver did not say `still_running`.
+- Trusted, though safe to write: `Quiesce::quiesce` (its `Ok` frees memory), implemented by `pci::PciChild` (bus mastering off, read back) and `virtio::VirtioDevice` (a reset that reads back as done).
+- Findings:
+  - An attach that failed on a device without a hook had no way to say that it left the device running. Resolution: `AttachCx::still_running`.
+
+Of drivers, in safe code:
+
+| Defect | Fix |
+|---|---|
+| `ahci`, `igc`, `bge`, `re`, `rge`, `hdac` and `xhci` turned bus mastering on before resetting the device, which could still have the addresses of memory freed since | it is turned on after the reset |
+| `ahcich`: an IDENTIFY that timed out freed its buffer with the command under way | it uses the port's own memory, and the port is stopped |
+| `pcm` on `hdaa` detached with its streams running, and a stream freed its buffer without waiting for the engine | `stop` waits for the thread, the stream for the engine; a buffer whose engine does not stop is kept |
+| `hdac` and `xhci` on ACPI ignored a controller that did not stop | they say `still_running` |
+| `nvidia`: a detach left bus mastering off, and the flush page needs it | registering the page turns it on |
+| `vgapci` turns bus mastering on for its interrupt before `drmn` has reset the GPU | open (backlog X17) |

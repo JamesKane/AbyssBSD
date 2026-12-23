@@ -741,7 +741,6 @@ impl Driver for Bge {
         let child = cx.bus_data_arc::<PciChild>().ok_or(AttachError::Decline)?;
         let mmio = cx.mmio_bytes(0)?;
         child.enable_memory();
-        child.set_bus_master(true);
         let expcap = pci::caps::find(&child.function.caps, pci::caps::id::PCIE)
             .map(|c| u16::from(c.offset))
             .ok_or(AttachError::Device("not PCI Express"))?;
@@ -771,6 +770,8 @@ impl Driver for Bge {
         if let Err(e) = chip.reset() {
             log(format_args!("bge{unit}: {e}"));
         }
+        // Only now: until its reset it may have a former driver's addresses.
+        child.set_bus_master(true);
         chip.chip_init(true);
         let cfg = chip.hw_config().map_err(hw)?;
         if cfg.fiber() {

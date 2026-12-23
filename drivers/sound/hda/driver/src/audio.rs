@@ -426,6 +426,8 @@ fn factory(tag: DmaTag) -> Arc<MemoryFactory> {
 /// `pcmN` of a codec.
 pub(crate) struct HdaPcm {
     dev: Arc<Device>,
+    /// The cycle's thread, from start.
+    thread: sync::SpinLock<Option<Arc<sched::Thread>>>,
 }
 
 impl core::fmt::Debug for HdaPcm {
@@ -563,13 +565,15 @@ impl Driver for HdaPcm {
                 quit: AtomicBool::new(false),
                 wake: WaitQueue::new(),
             }),
+            thread: sync::SpinLock::new(None),
         })
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         let d = Arc::clone(&self.dev);
-        sched::spawn("hda-pcm", sched::Priority::KERNEL, move |s| run(s, &d))
+        let t = sched::spawn("hda-pcm", sched::Priority::KERNEL, move |s| run(s, &d))
             .map_err(|_| AttachError::Device("no thread for the cycle"))?;
+        *self.thread.lock() = Some(t);
         sound::registry::add(cx.sleepable(), Arc::clone(&self.dev.pcm));
         Ok(())
     }
@@ -578,7 +582,11 @@ impl Driver for HdaPcm {
         sound::registry::remove(cx.sleepable(), &self.dev.pcm);
         self.dev.quit.store(true, Ordering::Release);
         self.dev.wake.wake_all();
-        // The thread ends on its own within a period, dropping the streams; `stop` may not sleep.
+        // It ends within a period, and its streams with it.
+        let t = self.thread.lock().take();
+        if let Some(t) = t {
+            t.join(cx.sleepable());
+        }
     }
 }
 

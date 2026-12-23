@@ -809,7 +809,6 @@ impl Driver for Igc {
         let child = cx.bus_data_arc::<PciChild>().ok_or(AttachError::Decline)?;
         let bar = Bar(Arc::new(cx.mmio_bytes(0)?));
         child.enable_memory();
-        child.set_bus_master(true);
         let unit = cx.unit();
         let chip = Chip::new(bar);
         let hw = |e: HwError| {
@@ -820,6 +819,8 @@ impl Driver for Igc {
             })
         };
         chip.reset().map_err(hw)?;
+        // Only now: until its reset it may have a former driver's addresses.
+        child.set_bus_master(true);
         let lladdr = station(chip.mac_address(), unit);
         // Descriptor rings below 4 GiB, 128-byte aligned; buffers anywhere.
         let ring_tag = cx.dma_tag(DmaConstraints {

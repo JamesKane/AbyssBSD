@@ -1401,16 +1401,15 @@ impl Admin {
     }
 }
 
-/// Turns off a controller before the memory its queues are in goes back:
-/// after an attach that failed once it was enabled, and at stop. It is
-/// disabled, waited for, and its bus mastering turned off, so that it
-/// cannot read or write that memory afterwards whatever state it is in.
+/// Turns off a controller: after an attach that failed once it was
+/// enabled, and at stop. It is disabled and waited for. The memory its
+/// queues are in is safe without this: the bus stops the function's
+/// mastering before any of it is used again ([`bus::Quiesce`]).
 /// (FreeBSD's `nvme_ctrlr_disable` waits for a controller that is still
 /// becoming ready before it clears the enable; this clears it at once,
 /// because the caller may be here for a controller that reports a fatal
-/// status and never becomes ready, and bus mastering off covers the
-/// rest.)
-fn give_up(regs: &Regs, child: &PciChild, s: &Sleepable, timeout_ms: u64) {
+/// status and never becomes ready.)
+fn give_up(regs: &Regs, s: &Sleepable, timeout_ms: u64) {
     regs.mmio.write32(reg::INTMS, u32::MAX);
     regs.mmio.write32(reg::CC, 0);
     for _ in 0..timeout_ms.max(1) {
@@ -1420,8 +1419,7 @@ fn give_up(regs: &Regs, child: &PciChild, s: &Sleepable, timeout_ms: u64) {
         }
         sleep_ms(s, 1);
     }
-    child.set_bus_master(false);
-    fault::record_gave_up(regs.mmio.read32(reg::CC), child.read16(4));
+    fault::record_gave_up(regs.mmio.read32(reg::CC));
 }
 
 /// Waits until `CSTS.RDY` is `ready`, for at most CAP.TO (attach).
@@ -1431,7 +1429,9 @@ fn wait_ready(regs: &Regs, s: &Sleepable, ready: bool, timeout_ms: u64) -> Resul
         if csts == GONE {
             return Err(AttachError::Device("controller gone"));
         }
-        if csts & CSTS_CFS != 0 {
+        // A controller being disabled leaves its fatal status behind with
+        // the reset (`nvme_ctrlr_wait_for_ready` does not look at it).
+        if ready && csts & CSTS_CFS != 0 {
             return Err(AttachError::Device("controller fatal status"));
         }
         if (csts & CSTS_RDY != 0) == ready {
@@ -1711,7 +1711,18 @@ impl Driver for Nvme {
         let s = cx.sleepable();
         let mmio = cx.mmio_bytes(0)?;
         child.enable_memory();
-        child.set_bus_master(true);
+        // The tags come first: with one, any failure from here has the bus stop
+        // the function's mastering, in whatever state firmware left it.
+        // Queues and PRP lists: contiguous memory. Data: PRP-shaped
+        // segments, each within one page, dword-aligned.
+        let rings_tag = cx.dma_tag(DmaConstraints::UNLIMITED)?;
+        let tag = cx.dma_tag(DmaConstraints {
+            addr_bits: 64,
+            align: 4,
+            boundary: Some(PAGE as u64),
+            max_segment: PAGE as u64,
+            ..DmaConstraints::UNLIMITED
+        })?;
         // Attach holds the INTx mask until it is done.
         let mut regs = Regs {
             mmio,
@@ -1719,24 +1730,18 @@ impl Driver for Nvme {
             intx: false,
             masks: SpinLock::new(1),
         };
-        // An exit before the controller is ours leaves it unable to
-        // master the bus, in whatever state the firmware left it.
-        let refuse = |why: &'static str| {
-            child.set_bus_master(false);
-            AttachError::Device(why)
-        };
         let cap = regs.read64(reg::CAP);
         if cap == u64::MAX {
-            return Err(refuse("registers read all ones"));
+            return Err(AttachError::Device("registers read all ones"));
         }
         regs.stride = 4 << ((cap >> 32) & 0xf);
         let mqes = (cap & 0xffff) as u16;
         let timeout_ms = ((cap >> 24) & 0xff).max(1) * 500;
         if (cap >> 37) & 1 == 0 {
-            return Err(refuse("no NVM command set"));
+            return Err(AttachError::Device("no NVM command set"));
         }
         if (cap >> 48) & 0xf != 0 {
-            return Err(refuse("4 KiB pages not supported"));
+            return Err(AttachError::Device("4 KiB pages not supported"));
         }
         let version = regs.mmio.read32(reg::VS);
         let (io_period, admin_period) = timeout::periods();
@@ -1744,41 +1749,34 @@ impl Driver for Nvme {
 
         // Reset, then the admin queue.
         regs.mmio.write32(reg::CC, 0);
-        wait_ready(&regs, s, false, timeout_ms).inspect_err(|_| child.set_bus_master(false))?;
-        // Queues and PRP lists: contiguous memory. Data: PRP-shaped
-        // segments, each within one page, dword-aligned.
-        let rings_tag = cx
-            .dma_tag(DmaConstraints::UNLIMITED)
-            .inspect_err(|_| child.set_bus_master(false))?;
-        let tag = cx
-            .dma_tag(DmaConstraints {
-                addr_bits: 64,
-                align: 4,
-                boundary: Some(PAGE as u64),
-                max_segment: PAGE as u64,
-                ..DmaConstraints::UNLIMITED
-            })
-            .inspect_err(|_| child.set_bus_master(false))?;
+        wait_ready(&regs, s, false, timeout_ms)?;
+        // Only now: a controller left enabled, by firmware or by an attach
+        // that failed, still has the addresses of queues that are gone.
+        child.set_bus_master(true);
         let admin_entries = ADMIN_ENTRIES.min(mqes.saturating_add(1));
-        let rings =
-            Rings::new(&rings_tag, admin_entries).inspect_err(|_| child.set_bus_master(false))?;
+        let rings = Rings::new(&rings_tag, admin_entries)?;
         regs.set_admin(&rings);
         // Interrupts stay masked while admin commands are polled.
         regs.mmio.write32(reg::INTMS, u32::MAX);
         regs.mmio.write32(reg::CC, CC_EN | CC_ENTRIES);
-        // From here the controller has the addresses of memory that is
-        // freed when this returns an error: every such return turns the
-        // controller off first (`failed` runs before the locals drop).
+        // From here a return with an error leaves the controller off, as
+        // it was found.
         let failed = |regs: &Regs, e: AttachError| {
-            give_up(regs, &child, s, timeout_ms);
+            give_up(regs, s, timeout_ms);
             e
         };
         wait_ready(&regs, s, true, timeout_ms).map_err(|e| failed(&regs, e))?;
-        if fault::take_fail_attach() {
-            return Err(failed(
-                &regs,
-                AttachError::Device("injected attach failure"),
-            ));
+        match fault::take_fail_attach() {
+            fault::FailAttach::No => {}
+            fault::FailAttach::TurnedOff => {
+                return Err(failed(
+                    &regs,
+                    AttachError::Device("injected attach failure"),
+                ));
+            }
+            fault::FailAttach::LeftOn => {
+                return Err(AttachError::Device("injected attach failure, left on"));
+            }
         }
         let mut admin = Admin { rings, next_cid: 0 };
 
@@ -2126,9 +2124,10 @@ impl Driver for Nvme {
         }
         // Masked first: the controller must not leave its INTx input
         // asserted once our handler is gone.
-        // Disabled, waited for, and unable to master the bus before the
-        // queues' memory goes back with the instance (`give_up`).
-        give_up(regs, &self.pci, s, 1000);
+        // The buffers of what is still in flight go back below, before the
+        // bus has its turn.
+        give_up(regs, s, 1000);
+        self.pci.set_bus_master(false);
         let gone = status::make(0, status::SC_ABORTED_BY_REQUEST, true);
         for q in &self.ctrl.queues {
             let mut r = Reaped::default();

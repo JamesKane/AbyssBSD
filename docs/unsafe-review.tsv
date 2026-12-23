@@ -218,10 +218,11 @@ platform/cix/sky1/clk/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (C
 platform/cix/sky1/reset/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/acpi/src/opregion.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bufcache/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-sys/bus/src/driver.rs	2f79ad99cf12cd5c	14	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/bus/src/driver.rs	5fb50ff4894bc6f5	15	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
 sys/bus/src/gate.rs	4fceea3ee3724352	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/gpio.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/i2c.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/bus/src/manager.rs	3271abaeb5cb0b4b	1	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
 sys/bus/src/platform.rs	71965f02d8a904f4	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/provider.rs	5ce563474f2b27ad	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/sysctl.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -237,7 +238,7 @@ sys/iicbus/src/iic/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude F
 sys/inet/src/export.rs	6f75493e0808ec01	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/inet/src/pcbhash.rs	6b14c2a5bee489ec	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/inet/src/state.rs	10ee11f34e8681d4	2	2ca99f7c+	Claude Opus 5.6
-sys/iommu/src/domain.rs	6dca674c66143778	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/iommu/src/domain.rs	6dca674c66143778	3	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
 sys/irq/src/lib.rs	494e8f1f4c548045	26	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/mbuf/src/chain.rs	13c52f2c16ada0c0	19	adb9dc3f+	eighth review agent (Claude Sonnet 5.5), two rounds; the second's two points by the lead, tested
 sys/mbuf/src/mbuf.rs	c37313755d46ed9b	26	adb9dc3f+	eighth review agent (Claude Sonnet 5.5), two rounds; the second's two points by the lead, tested
@@ -273,8 +274,9 @@ sys/vfs/src/namei.rs	a4ca46e6704b569f	2	46646038+	review agents (Claude Fable 5.
 sys/vfs/src/tests.rs	dde6189e63e9e743	2	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested
 sys/vfs/src/vnode.rs	15980f3edc5925c6	3	29297bed	review agents (Claude Sonnet 5.5), reading only, of Z3 steps 3 to 7 and B5; fixes by the lead, tested
 sys/virtio/src/tests.rs	3cb351880d8403c4	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-sys/vm/src/dma.rs	293ea5c970c06fdd	26	92302233+	review agent (Claude Opus 5.5), one round; fixes by the lead, tested
-sys/vm/src/dma/tests.rs	718db15d4a6e6b9f	10	92302233+	review agent (Claude Opus 5.5), one round; fixes by the lead, tested
+sys/vm/src/dma.rs	2c4f1ef46e94db83	24	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
+sys/vm/src/dma/owner.rs	732fb4a75865fba6	3	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
+sys/vm/src/dma/tests.rs	8bcbbca466573902	15	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
 sys/vm/src/map/tests.rs	8c98477e61eb9621	4	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested
 sys/vm/src/object.rs	0f3c674ade9c2b6e	25	8519707f+	two review agents (Claude Sonnet 5.5); since then the whole-block change by the lead, tested, not reviewed
 sys/vm/src/object/reserv.rs	f03d3464c43936f3	4	ceb84c49+	review agent (Claude Sonnet 5.5), reading only

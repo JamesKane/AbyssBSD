@@ -845,7 +845,6 @@ impl Driver for Re {
             .ok_or(AttachError::Device("no register window"))?;
         let mmio = cx.mmio_bytes(index)?;
         child.enable_memory();
-        child.set_bus_master(true);
         let expcap = pci::caps::find(&child.function.caps, pci::caps::id::PCIE)
             .map(|c| u16::from(c.offset))
             .ok_or(AttachError::Device("not PCI Express"))?;
@@ -883,6 +882,8 @@ impl Driver for Re {
         let mut lladdr = chip
             .wake()
             .map_err(|_| AttachError::Device("reset never completed"))?;
+        // Only now: until its reset it may have a former driver's addresses.
+        child.set_bus_master(true);
         if lladdr == [0; 6] {
             // `ether_gen_addr`.
             let u = unit.to_be_bytes();

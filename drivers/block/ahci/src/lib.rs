@@ -295,6 +295,7 @@ pub struct Drive {
 struct PortState {
     mem: DmaCoherent<u8>,
     /// A TRIM's blocks of ranges: it is not queued, so one at a time.
+    /// Before there is a drive, what IDENTIFY DEVICE returns.
     ranges: DmaCoherent<u8>,
     slots: Vec<Option<InFlight>>,
     /// Slots issued to the hardware.
@@ -471,15 +472,23 @@ impl Port {
         self.write(PX_IE, IE_EVENTS | IS_ERRORS);
         self.start_engine();
 
-        // IDENTIFY DEVICE into a page of its own, polled.
-        let buf = self
-            .tag
-            .coherent::<u8>(512)
-            .map_err(|_| AttachError::NoMemory)?;
+        let drive = self.identify(s);
+        if drive.is_err() {
+            // The command may still be under way.
+            self.stop_all(s);
+            self.write(PX_IE, 0);
+        }
+        drive.map(Some)
+    }
+
+    /// IDENTIFY DEVICE, polled, into the port's own buffer for ranges: a
+    /// drive that answers after the attach has given up writes to memory
+    /// that is still the port's.
+    fn identify(&self, s: &Sleepable) -> Result<Drive, AttachError> {
         {
             let st = self.state.lock(s);
             let seg = vm::dma::Segment {
-                bus: buf.bus_addr(),
+                bus: st.ranges.bus_addr(),
                 len: 512,
             };
             Self::build(&st, 0, &Self::fis(ATA_IDENTIFY, 0, 0, 0, 0), &[seg], false);
@@ -496,7 +505,9 @@ impl Port {
         if !done || self.read(PX_TFD) & TFD_ERR != 0 {
             return Err(AttachError::Device("IDENTIFY DEVICE failed"));
         }
-        let word = |i: usize| u16::from_le_bytes([buf.read(2 * i), buf.read(2 * i + 1)]);
+        let mut ident = Box::new([0u8; 512]);
+        self.state.lock(s).ranges.copy_to_slice(0, &mut ident[..]);
+        let word = |i: usize| u16::from_le_bytes([ident[2 * i], ident[2 * i + 1]]);
         let model = ata_string(&(27..47).map(word).collect::<Vec<u16>>());
         let serial = ata_string(&(10..20).map(word).collect::<Vec<u16>>());
         let wwn = (word(87) & 0xc000 == 0x4000 && word(87) & (1 << 8) != 0).then(|| {
@@ -533,11 +544,7 @@ impl Port {
             (_, 0) => DSM_MAX_BLOCKS,
             (_, n) => n.min(DSM_MAX_BLOCKS),
         };
-        let mut ident = Box::new([0u8; 512]);
-        for (i, b) in ident.iter_mut().enumerate() {
-            *b = buf.read(i);
-        }
-        Ok(Some(Drive {
+        Ok(Drive {
             model,
             serial,
             rotation,
@@ -547,7 +554,7 @@ impl Port {
             ncq,
             ident,
             trim_blocks,
-        }))
+        })
     }
 
     /// In the controller's interrupt thread: completes what finished.
@@ -818,7 +825,6 @@ impl Driver for Ahci {
             .map_or((0, 0), |b| (b.base, b.base + b.size.max(1) - 1));
         let mmio = cx.mmio_bytes(index)?;
         child.enable_memory();
-        child.set_bus_master(true);
         // AHCI mode, then a controller reset.
         mmio.write32(GHC, mmio.read32(GHC) | GHC_AE);
         mmio.write32(GHC, mmio.read32(GHC) | GHC_HR);
@@ -831,6 +837,8 @@ impl Driver for Ahci {
         if mmio.read32(GHC) & GHC_HR != 0 {
             return Err(AttachError::Device("controller reset timeout"));
         }
+        // Only now: until its reset it may have a former driver's addresses.
+        child.set_bus_master(true);
         mmio.write32(GHC, mmio.read32(GHC) | GHC_AE);
         let cap = mmio.read32(CAP);
         let ident = child.function.header.ident;
