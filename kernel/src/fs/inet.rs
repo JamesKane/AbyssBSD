@@ -101,7 +101,8 @@ impl Drop for InetFile {
 /// The caller's privileges as the protocols need them.
 pub(crate) fn cred() -> inet::Cred {
     use crate::cred::Priv;
-    let uid = crate::proc::Process::with_current(|p| p.cred().euid()).unwrap_or(0);
+    let uid = crate::proc::Process::with_current(|p| p.cred().euid())
+        .unwrap_or_else(|| super::cred_arc().euid());
     inet::Cred {
         uid,
         reservedport: super::priv_check(Priv::NetinetReservedport).is_ok(),

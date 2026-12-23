@@ -11,7 +11,8 @@
  * waits, is cancelled, blocks listen, and is cancelled at exit; a pipe,
  * refused without vfs.aio.enable_unsafe and served with it (set for the
  * check and put back); argument errors; the sysctls and sysconf limits;
- * and the messages counted in getrusage. Run as root.
+ * the messages counted in getrusage; and that a request is allowed what
+ * its process is, not the kernel. Run as root.
  *
  * Exits 0 when every check holds; prints each one that fails.
  */
@@ -20,9 +21,14 @@
 #include <sys/event.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+
+#include <net/if.h>
+#include <netlink/netlink.h>
+#include <netlink/netlink_route.h>
 
 #include <aio.h>
 #include <errno.h>
@@ -463,6 +469,112 @@ limits(void)
 	    sysconf(_SC_AIO_MAX));
 }
 
+/*
+ * Asks the netlink socket s for an address on an interface that is not
+ * there: what the answer says is wrong, EPERM before anything else.
+ */
+static int
+ask(int s, int async)
+{
+	struct {
+		struct nlmsghdr hdr;
+		struct ifaddrmsg ifa;
+	} req;
+	struct aiocb cb;
+	char buf[1024];
+	struct nlmsghdr *h = (struct nlmsghdr *)buf;
+	ssize_t n;
+
+	memset(&req, 0, sizeof(req));
+	req.hdr.nlmsg_len = sizeof(req);
+	req.hdr.nlmsg_type = NL_RTM_NEWADDR;
+	req.hdr.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+	req.ifa.ifa_family = AF_INET;
+	req.ifa.ifa_prefixlen = 32;
+	req.ifa.ifa_index = 9999;
+	if (async) {
+		memset(&cb, 0, sizeof(cb));
+		cb.aio_fildes = s;
+		cb.aio_buf = &req;
+		cb.aio_nbytes = sizeof(req);
+		CHECK(aio_write(&cb) == 0, "aio_write to netlink");
+		n = finish(&cb);
+	} else
+		n = write(s, &req, sizeof(req));
+	CHECK(n == sizeof(req), "netlink took %zd", n);
+	n = read(s, buf, sizeof(buf));
+	CHECK(n >= (ssize_t)NLMSG_LENGTH(sizeof(struct nlmsgerr)) &&
+	    h->nlmsg_type == NLMSG_ERROR, "netlink's answer: %zd", n);
+	return (((struct nlmsgerr *)NLMSG_DATA(h))->error);
+}
+
+/* What a request may do is what its process may, or its socket's maker. */
+static void
+credentials(void)
+{
+	char path[] = "/tmp/aiocred.XXXXXX";
+	struct aiocb cb;
+	struct stat st;
+	char data[16];
+	_Alignas(struct cmsghdr) char control[512];
+	struct iovec iov = { data, sizeof(data) };
+	struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1,
+	    .msg_control = control, .msg_controllen = sizeof(control) };
+	struct cmsghdr *c;
+	int e, fd, mine, theirs, sv[2], one = 1;
+
+	fd = mkstemp(path);
+	CHECK(fd >= 0 && fchmod(fd, 04777) == 0, "a set-user-ID file");
+	close(fd);
+	mine = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+	CHECK(seteuid(65534) == 0, "seteuid");
+	theirs = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+	CHECK(mine >= 0 && theirs >= 0, "netlink sockets");
+	e = ask(theirs, 0);
+	CHECK(e == EPERM, "unprivileged: %d", e);
+	e = ask(theirs, 1);
+	CHECK(e == EPERM, "unprivileged, by aio: %d", e);
+	e = ask(mine, 0);
+	CHECK(e != EPERM && e != 0, "on root's socket: %d", e);
+
+	/* Another's write takes the bit away. */
+	fd = open(path, O_RDWR);
+	CHECK(fd >= 0, "open");
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = fd;
+	cb.aio_buf = path;
+	cb.aio_nbytes = 4;
+	CHECK(aio_write(&cb) == 0 && finish(&cb) == 4, "aio_write");
+	CHECK(fstat(fd, &st) == 0 && (st.st_mode & S_ISUID) == 0,
+	    "mode %o", st.st_mode);
+	close(fd);
+
+	/* The receiver is told who sent it. */
+	CHECK(socketpair(PF_UNIX, SOCK_STREAM, 0, sv) == 0 &&
+	    setsockopt(sv[0], SOL_LOCAL, LOCAL_CREDS, &one, sizeof(one)) == 0,
+	    "LOCAL_CREDS");
+	cb.aio_fildes = sv[1];
+	CHECK(aio_write(&cb) == 0 && finish(&cb) == 4, "aio_write to a socket");
+	CHECK(recvmsg(sv[0], &m, 0) == 4, "recvmsg");
+	c = CMSG_FIRSTHDR(&m);
+	CHECK(c != NULL && c->cmsg_type == SCM_CREDS, "no SCM_CREDS");
+	if (c != NULL) {
+		e = (int)((struct sockcred *)CMSG_DATA(c))->sc_euid;
+		CHECK(e == 65534, "the sender's user: %d", e);
+	}
+	close(sv[0]);
+	close(sv[1]);
+
+	CHECK(seteuid(0) == 0, "seteuid back");
+	e = ask(theirs, 0);
+	CHECK(e == EPERM, "root on an unprivileged one's socket: %d", e);
+	e = ask(mine, 1);
+	CHECK(e != EPERM && e != 0, "root, by aio: %d", e);
+	close(mine);
+	close(theirs);
+	unlink(path);
+}
+
 int
 main(void)
 {
@@ -479,6 +591,7 @@ main(void)
 	sockets();
 	errors(fd);
 	limits();
+	credentials();
 	close(fd);
 	return (failures != 0);
 }

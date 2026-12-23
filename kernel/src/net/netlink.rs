@@ -84,9 +84,10 @@ pub(crate) struct Nl {
     /// Its creator's VNET (`so_vnet`), which its requests read and change.
     vnet: Arc<net::Vnet>,
     pub(crate) ty: u32,
-    /// The process that made it (`nl_process_id`), and its user.
+    /// The process that made it (`nl_process_id`), and what that was
+    /// allowed (`so_cred`).
     pid: u32,
-    uid: u32,
+    cred: Arc<crate::cred::Ucred>,
     state: SpinLock<State>,
     rd: Notify,
     wr: Notify,
@@ -153,7 +154,7 @@ impl NetlinkFile {
                 vnet: super::curvnet(),
                 ty,
                 pid,
-                uid,
+                cred: crate::fs::cred_arc(),
                 state: SpinLock::new(State {
                     queue: VecDeque::new(),
                     queued: 0,
@@ -362,26 +363,29 @@ impl Nl {
     /// receive buffer is full (`nl_tx_blocked`): how much of `buf` it did.
     fn process(&self, buf: &[u8]) -> usize {
         use crate::cred::Priv;
+        // `nlp_has_priv`: what the socket's maker may, whoever writes.
+        let may = |p| self.cred.priv_check(p).is_ok();
+        let jail = crate::prison::ipnet_of(&self.cred);
         let ctx = {
             let st = self.state.lock();
             inet::netlink::Ctx {
                 port: st.port,
                 ext_ack: st.ext_ack,
                 cap_ack: st.cap_ack,
-                may_addaddr: crate::fs::priv_check(Priv::NetAddifaddr).is_ok(),
-                may_deladdr: crate::fs::priv_check(Priv::NetDelifaddr).is_ok(),
-                may_route: crate::fs::priv_check(Priv::NetRoute).is_ok(),
-                may_ifcreate: crate::fs::priv_check(Priv::NetIfcreate).is_ok(),
-                may_ifdestroy: crate::fs::priv_check(Priv::NetIfdestroy).is_ok(),
-                may_ifdescr: crate::fs::priv_check(Priv::NetSetifdescr).is_ok(),
-                may_ifflags: crate::fs::priv_check(Priv::NetSetifflags).is_ok(),
-                may_ifmtu: crate::fs::priv_check(Priv::NetSetifmtu).is_ok(),
-                may_pf: crate::fs::priv_check(Priv::NetinetPf).is_ok(),
-                securelevel: crate::fs::cred_arc().securelevel(),
-                uid: self.uid,
+                may_addaddr: may(Priv::NetAddifaddr),
+                may_deladdr: may(Priv::NetDelifaddr),
+                may_route: may(Priv::NetRoute),
+                may_ifcreate: may(Priv::NetIfcreate),
+                may_ifdestroy: may(Priv::NetIfdestroy),
+                may_ifdescr: may(Priv::NetSetifdescr),
+                may_ifflags: may(Priv::NetSetifflags),
+                may_ifmtu: may(Priv::NetSetifmtu),
+                may_pf: may(Priv::NetinetPf),
+                securelevel: self.cred.securelevel(),
+                uid: self.cred.euid(),
                 fib: self.fib.load(Ordering::Relaxed),
-                only4: jail_view(Af::Inet),
-                only6: jail_view(Af::Inet6),
+                only4: jail_view(jail.as_ref(), Af::Inet),
+                only6: jail_view(jail.as_ref(), Af::Inet6),
             }
         };
         let room = {
@@ -401,7 +405,7 @@ impl Nl {
                     &ctx,
                     &inet::netlink::Links {
                         vnet: &self.vnet,
-                        clone: &super::clone_ctx(),
+                        clone: &super::clone_ctx_of(&self.cred),
                     },
                     one,
                     crate::time::now_ns() / 1_000_000_000,
@@ -854,8 +858,8 @@ impl net::announce::Listener for Nl {
 
 use inet::jailnet::Af;
 
-/// The addresses of one family the calling process's jail may see (`None`: all of them).
-fn jail_view(af: Af) -> Option<alloc::sync::Arc<[net::addr::In6]>> {
-    let j = crate::fs::inet::cred().jail?;
+/// The addresses of one family a jail may see (`None`: all of them).
+fn jail_view(jail: Option<&Arc<inet::jailnet::JailNet>>, af: Af) -> Option<Arc<[net::addr::In6]>> {
+    let j = jail?;
     j.restricted(af).then(|| j.addrs(af).into())
 }

@@ -257,7 +257,20 @@ pub(crate) fn listen_for_devd() {
 /// What a clone needs from the creating thread (`ether_gen_addr_byname`'s
 /// host UUID and jail name).
 pub(crate) fn clone_ctx() -> net::clone::Ctx {
-    let pr = crate::prison::current().settings();
+    clone_ctx_of(&crate::fs::cred_arc())
+}
+
+/// The same for whoever has `cred`.
+pub(crate) fn clone_ctx_of(cred: &alloc::sync::Arc<crate::cred::Ucred>) -> net::clone::Ctx {
+    // The credential's own jail: it may be gone from the list of them.
+    let pr = cred
+        .jail
+        .as_ref()
+        .and_then(|j| j.as_any().downcast_ref::<crate::prison::Prison>())
+        .map_or_else(
+            || crate::prison::prison0().settings(),
+            crate::prison::Prison::settings,
+        );
     let mut random = [0u8; 12];
     let _ = crate::random::fill(&mut random);
     net::clone::Ctx {

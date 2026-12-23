@@ -4919,3 +4919,25 @@ A review agent (Claude Opus 5.6), reading only. The lead corrected the comments,
 - Findings:
   - Two SAFETY comments said less than is true: requests also run in the threads of asynchronous transfers, and `abyss_with_sysctls` changes the kernel's tree. Resolution: corrected.
   - Outside this file: a netlink request was allowed what the thread that ran it may do, not the socket's maker, and a thread of asynchronous transfers may do anything. Resolution: a commit of its own.
+
+## Kernel threads that act for a process, and split locks
+
+A review agent (Claude Opus 5.6), reading only, twice: the second time after the first's findings were resolved. The lead corrected a comment and the jail lookup after that, not reviewed again.
+
+### kernel/src/acting.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A thread has at most one entry in `ACTING`, put in and taken out only by its own `run_as`, which never nests (it asserts so).
+  - The entry's count is neither replaced nor dropped while `f` runs, so a borrow made with `f`'s token stays valid.
+  - Code under `run_as` uses only the token `f` was given, or one made beneath it, never that of the thread's loop. This is a convention: a closure could capture the outer one, and the two callers shadow it.
+  - Whatever a job can reach decides by `fs::cred`, `cred_arc` or `priv_check`; no `Process::current()` does not mean the superuser.
+- Findings:
+  - A nested `run_as` would have left the outer job running as the superuser. Resolution: `assert!` in every build.
+  - Over a UNIX socket a job's sender was still said to be the superuser (`fs/socket.rs`), and `aio_mlock` went by the process's credential, not the request's. Resolution: fixed; the first has a test.
+
+### kernel/src/exports.rs (credentials)
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A module sees the process's credential, else that its thread acts with, else the superuser's.
+  - `abyss_current_cred` returns one count, which the caller gives back once.
+- Findings: none.

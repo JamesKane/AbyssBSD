@@ -647,9 +647,9 @@ pub(super) fn mlock(s: &Sleepable, addr: u64, len: u64) -> SysResult {
 }
 
 /// `kern_mlock` for process `p`, from any thread (`aio_mlock`'s worker
-/// too): its credential and limits, its address space.
+/// too): with the caller's credential, its limits and address space.
 pub(crate) fn mlock_in(s: &Sleepable, p: &Process, addr: u64, len: u64) -> Result<(), Errno> {
-    p.priv_check(crate::cred::Priv::VmMlock)?;
+    crate::fs::priv_check(crate::cred::Priv::VmMlock)?;
     let last = addr.checked_add(len).ok_or(Errno::EINVAL)?;
     let start = addr & !(PAGE_SIZE - 1);
     let end = last

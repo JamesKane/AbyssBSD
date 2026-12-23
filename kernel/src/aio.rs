@@ -157,6 +157,8 @@ pub(crate) struct Job {
     id: JobId,
     p: Weak<Process>,
     kaio: Weak<Kaio>,
+    /// What the process was allowed when it asked.
+    cred: Arc<crate::cred::Ucred>,
     /// The address space the transfer is in: the process's when it asked.
     space: Arc<AddressSpace>,
     file: Option<Arc<File>>,
@@ -502,7 +504,7 @@ fn daemon(s: &Sleepable) {
     loop {
         let job = select(&mut DAEMONS.lock());
         if let Some(job) = job {
-            run(s, &job);
+            crate::acting::run_as(s, &job.cred, |s| run(s, &job));
             if let Some(k) = job.kaio.upgrade() {
                 k.st.lock().core.stopped();
                 // A rundown waits for this.
@@ -933,7 +935,7 @@ fn process_side(s: &Sleepable, sa: &Arc<SockAio>, side: Side) {
         if !k.st.lock().core.clear_cancel(job.id) {
             continue;
         }
-        socket_job(s, sa, side, &job, &f);
+        crate::acting::run_as(s, &job.cred, |s| socket_job(s, sa, side, &job, &f));
     }
     // Requests left wait for the socket's wakeup, armed above.
     q.lock().running = false;
@@ -1339,6 +1341,7 @@ fn aqueue_inner(
         id,
         p: Arc::downgrade(p),
         kaio: Arc::downgrade(k),
+        cred: crate::fs::cred_arc(),
         space: p.space(),
         file: file.clone(),
         op,

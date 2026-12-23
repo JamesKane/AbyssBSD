@@ -23,6 +23,7 @@ use arch_x86_64 as arch;
 mod console;
 mod acpi;
 mod acpi_bus;
+mod acting;
 mod aio;
 mod beep;
 #[cfg(not(feature = "ktest"))]

@@ -710,7 +710,7 @@ fn abyss_curvnet() -> Arc<net::Vnet> {
 #[unsafe(no_mangle)]
 fn abyss_securelevel_gt(level: i32) -> bool {
     crate::proc::Process::current()
-        .map_or_else(crate::cred::root_shared, |p| p.cred())
+        .map_or_else(crate::fs::cred_arc, |p| p.cred())
         .securelevel_gt(level)
         .is_err()
 }
@@ -743,11 +743,12 @@ fn abyss_copyinstr(from: u64, to: &mut [u8]) -> Result<usize, bool> {
         .map_err(|e| matches!(e, crate::uaccess::StrError::TooLong))
 }
 
-/// The calling process's credential (the superuser's for a thread of the kernel), with a count
+/// The calling process's credential (for a thread of the kernel, that of the
+/// process it acts for, or the superuser's), with a count
 /// held: a module's C keeps credentials by address, and does not take them apart.
 #[unsafe(no_mangle)]
 fn abyss_current_cred() -> *const security::Cred {
-    let cred = crate::proc::Process::current().map_or_else(crate::cred::root_shared, |p| p.cred());
+    let cred = crate::proc::Process::current().map_or_else(crate::fs::cred_arc, |p| p.cred());
     alloc::sync::Arc::into_raw(cred)
 }
 

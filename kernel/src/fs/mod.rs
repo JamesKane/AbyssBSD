@@ -99,13 +99,16 @@ pub(crate) fn now_coarse() -> Timespec {
 }
 
 /// Whether [`cred`] holds privilege `p` (`priv_check`, `EPERM` if not),
-/// taking no reference to it; kernel threads hold every privilege.
+/// taking no reference to it; kernel threads hold every privilege, unless
+/// they act for a process ([`crate::acting`]).
 pub(crate) fn priv_check(p: crate::cred::Priv) -> Result<(), Errno> {
-    crate::proc::Process::with_current(|me| me.priv_check(p)).unwrap_or(Ok(()))
+    crate::proc::Process::with_current(|me| me.priv_check(p))
+        .unwrap_or_else(|| crate::acting::current().map_or(Ok(()), |c| c.priv_check(p)))
 }
 
 /// The credential file operations run with: the calling thread's own
-/// (`td_ucred`), or the superuser's for kernel threads. Borrowed for no
+/// (`td_ucred`), or for kernel threads that of the process they act for,
+/// or the superuser's. Borrowed for no
 /// longer than the caller's `Sleepable`, which bounds it to the kernel
 /// entry it is taken in (`UserThread::current_cred`); no lock is taken
 /// and no count changes. A thread that changes its process's credential
@@ -115,7 +118,7 @@ pub(crate) fn priv_check(p: crate::cred::Priv) -> Result<(), Errno> {
 pub(crate) fn cred(s: &Sleepable) -> &Ucred {
     match crate::uthread::UserThread::current_cred(s) {
         Some(c) => c,
-        None => crate::cred::root(),
+        None => crate::acting::borrowed(s).unwrap_or_else(|| crate::cred::root()),
     }
 }
 
@@ -123,7 +126,9 @@ pub(crate) fn cred(s: &Sleepable) -> &Ucred {
 /// on the thread's own copy, with no lock.
 #[inline]
 pub(crate) fn cred_arc() -> Arc<Ucred> {
-    crate::uthread::UserThread::current_cred_arc().unwrap_or_else(crate::cred::root_shared)
+    crate::uthread::UserThread::current_cred_arc()
+        .or_else(crate::acting::current)
+        .unwrap_or_else(crate::cred::root_shared)
 }
 
 fn root_info(from: &[u8]) -> MountInfo {

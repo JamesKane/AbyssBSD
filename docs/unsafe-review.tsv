@@ -59,6 +59,7 @@ drivers/time/rx8803/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Cla
 drivers/usb/rts5453/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/acpi.rs	9c382cc18510ed8c	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/acpi_bus.rs	fbba7007b473e695	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/acting.rs	1708095b538d5365	1	efcc6945+	review agent (Claude Opus 5.6), reading only; fixes by the lead, tested
 kernel/src/aio.rs	cf421149e57396e8	5	9b8e6f4f+	fourth and fifth review agents (Claude Fable 5.2); the fifth's fixes by the lead, tested
 kernel/src/beep.rs	d204decf53f83a6f	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/bench.rs	45dbb99eeedf24d6	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -69,7 +70,7 @@ kernel/src/coretemp.rs	6e52be765cfb3fe0	4	46646038+	review agents (Claude Fable 
 kernel/src/devctl.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devices.rs	2b898c05825124d0	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devstat.rs	5f750336c51ed530	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/exports.rs	099d0311b2a27252	35	d4708b1d+	review agent (Claude Opus 5.6), reading only; fixes by the lead, tested
+kernel/src/exports.rs	f8613b360264d834	35	efcc6945+	review agent (Claude Opus 5.6), reading only; fixes by the lead, tested
 kernel/src/firmware.rs	75174a0d5beff87b	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/firmware_call.rs	791857200149bce9	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/fs/cd9660.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

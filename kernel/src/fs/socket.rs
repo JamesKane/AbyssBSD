@@ -294,17 +294,15 @@ fn wait<R>(
     }
 }
 
-/// The caller's credential as messages carry it.
+/// The caller's credential as messages carry it; a kernel thread that acts
+/// for a process has that one's, and no process id.
 pub(crate) fn cred(s: &Sleepable) -> Cred {
-    let Some(p) = crate::proc::Process::current() else {
-        return Cred::default();
-    };
     let c = crate::fs::cred(s);
     let mut groups = Vec::with_capacity(c.groups().len() + 1);
     groups.push(c.egid());
     groups.extend(c.groups().iter().copied().filter(|&g| g != c.egid()));
     Cred {
-        pid: p.pid(),
+        pid: crate::proc::Process::with_current(crate::proc::Process::pid).unwrap_or(0),
         ruid: c.ruid,
         euid: c.euid(),
         rgid: c.rgid,
