@@ -431,7 +431,9 @@ fn stop(passed: bool) -> ! {
     if !crate::boot::flag("abyss.test.poweroff") && !EXPECT_PANIC_RESET.load(Ordering::Relaxed) {
         crate::qemu::exit(passed);
     }
-    if passed {
+    // A board that cannot be powered on again from afar restarts after a pass
+    // too, as `abyss.bench.reboot` has it.
+    if passed && !crate::boot::flag("abyss.test.reboot") {
         crate::power::off()
     }
     let wait = REBOOT_WAIT.load(Ordering::Relaxed);
