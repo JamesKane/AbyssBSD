@@ -120,9 +120,15 @@ pub trait ConfigSpace {
 /// register is ordered after the write, and returns only once the function
 /// has taken it. PCIe makes configuration writes non-posted, so the read
 /// costs one round trip and no more.
+///
+/// The BAR access is not ordered after that read either, until a barrier
+/// makes it wait: on the Orange Pi 6 Plus (Cortex-A720) every first read of
+/// a BAR overtook it, 200 of 200, and none did with the barrier. Such a read
+/// returns all ones and leaves an SError for whoever runs next.
 pub fn write_command(cfg: &dyn ConfigSpace, a: PciAddress, v: u16) {
     cfg.write16(a, crate::header::COMMAND, v);
     let _ = cfg.read16(a, crate::header::COMMAND);
+    hal::dma::read_barrier();
 }
 
 /// An ECAM region (PCIe enhanced configuration access): 4 KiB of
