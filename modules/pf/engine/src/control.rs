@@ -14,8 +14,10 @@ use net::netlink::Msg;
 use nv::{NvList, Value};
 
 use crate::ifaces::{self, RECORD};
+use crate::packet::{Ends, proto};
+use crate::pools::{self, Member};
 use crate::rule::Settings as RuleSettings;
-use crate::rule::{End, INET, Labels};
+use crate::rule::{End, INET, INET6, Labels, Use};
 use crate::rulesets::{AnchorLimits, Element, PATH, Part, Which};
 use crate::states::{Live, Lives, State, States};
 use crate::wire::Value as _;
@@ -41,6 +43,7 @@ pub(crate) mod cmd {
     pub(crate) const SET_STATUSIF: u8 = 10;
     pub(crate) const GET_STATUS: u8 = 11;
     pub(crate) const CLEAR_STATUS: u8 = 12;
+    pub(crate) const NATLOOK: u8 = 13;
     pub(crate) const SET_DEBUG: u8 = 14;
     pub(crate) const SET_TIMEOUT: u8 = 15;
     pub(crate) const GET_TIMEOUT: u8 = 16;
@@ -125,6 +128,7 @@ const COMMANDS: &[Command] = &{
         sets(cmd::SET_STATUSIF, DO),
         asks(cmd::GET_STATUS, DUMP),
         sets(cmd::CLEAR_STATUS, DO),
+        asks(cmd::NATLOOK, DUMP),
         sets(cmd::SET_DEBUG, DO),
         sets(cmd::SET_TIMEOUT, DO),
         asks(cmd::GET_TIMEOUT, DUMP),
@@ -237,27 +241,58 @@ impl Family for Stacks {
                 out.extend(m.finish());
             }
             cmd::ADD_ADDR => {
-                net::log(
-                    4,
-                    "pf: an address to translate or route to is not supported yet",
-                );
-                return Err(Errno::EOPNOTSUPP);
+                let mut m = Member::read(r.attribute(9).unwrap_or(&[]))?;
+                m.family = r.byte(7)?;
+                let (ticket, u) = (r.number(2)?, wanted_use(r)?);
+                pf.rulesets.lock().add_member(ticket, u, m)?;
             }
             cmd::GET_ADDRS => {
-                // `PF_AA_*`: of the rule of a number, an action and an
-                // anchor, how many addresses there are to translate to.
-                let which = Which {
-                    anchor: r.name(8, PATH)?,
-                    action: r.byte(5)?,
-                    ticket: r.number(2)?,
-                };
-                let rule = pf.rulesets.lock().rule(which, r.number(4)?);
-                rule.map_err(|_| Errno::EBUSY)?;
+                let (which, nr) = (pool_of(r)?, r.number(4)?);
+                let n = pf.rulesets.lock().members(which, nr, wanted_use(r)?)?;
                 let mut m = r.reply();
-                m.u32(3, 0);
+                m.u32(3, n);
                 out.extend(m.finish());
             }
-            cmd::GET_ADDR => return Err(Errno::EBUSY),
+            cmd::GET_ADDR => {
+                let (which, nr, i) = (pool_of(r)?, r.number(4)?, r.number(3)?);
+                let (u, action, last) = (wanted_use(r)?, r.number(1)?, r.byte(6)?);
+                let section = net::view::enter();
+                let view = r.vnet.net.view(&section);
+                let found = pf.rulesets.lock().member(which, nr, (u, i), view)?;
+                let mut m = r.reply();
+                m.u32(1, action);
+                m.u32(2, which.ticket);
+                m.u32(3, i);
+                m.u32(4, nr);
+                m.u8(5, which.action);
+                m.u8(6, last);
+                m.u8(7, found.family);
+                m.string(8, which.anchor);
+                found.write(&mut m, 9);
+                out.extend(m.finish());
+            }
+            cmd::NATLOOK => {
+                // `PF_NL_*`.
+                let address = |ty| r.attribute(ty).map_or(Ok([0; 16]), <[u8; 16]>::read);
+                let port = |ty| -> Result<u16, Errno> {
+                    let b = r.attribute(ty).map_or(Ok(0), u16::read)?;
+                    Ok(u16::from_be(b))
+                };
+                let q = Look {
+                    family: r.byte(1)?,
+                    direction: r.byte(2)?,
+                    proto: r.byte(3)?,
+                    addr: [address(4)?, address(5)?],
+                    port: [port(6)?, port(7)?],
+                };
+                let to = pf.look(&q)?;
+                let mut m = r.reply();
+                m.attr(4, &to.addr[0]);
+                m.attr(5, &to.addr[1]);
+                m.attr(6, &to.port[0].to_be_bytes());
+                m.attr(7, &to.port[1].to_be_bytes());
+                out.extend(m.finish());
+            }
             cmd::GETSTATES => pf.tell_states(r, out)?,
             cmd::GETCREATORS => {
                 // Every state is of this host's making: `PF_ST_CREATORID`.
@@ -478,6 +513,7 @@ pub(crate) const fn iowr(number: u32, size: u32) -> u32 {
 }
 
 const CLRSTATUS: u32 = 0x2000_0000 | (0x44 << 8) | 22;
+const NATLOOK: u32 = iowr(23, 76);
 const SETDEBUG: u32 = iowr(24, 4);
 const SETTIMEOUT: u32 = iowr(29, 8);
 const GETTIMEOUT: u32 = iowr(30, 8);
@@ -532,6 +568,7 @@ impl Stacks {
         let reads = matches!(
             req,
             GETTIMEOUT
+                | NATLOOK
                 | GETLIMIT
                 | GETSYNCOOKIES
                 | OSFPGET
@@ -564,6 +601,25 @@ impl Stacks {
         let mut answer = None;
         match req {
             CLRSTATUS => pf.clear_status(vnet),
+            NATLOOK => {
+                // `struct pfioc_natlook`: the four addresses, the four ports,
+                // the family, the protocol, its variant and the direction.
+                let b: &mut [u8; 76] = arg.try_into().map_err(|_| Errno::EINVAL)?;
+                let at = |i: usize| core::array::from_fn(|j| b[16 * i + j]);
+                let port = |i: usize| u16::from_be_bytes([b[64 + 2 * i], b[65 + 2 * i]]);
+                let to = pf.look(&Look {
+                    addr: [at(0), at(1)],
+                    port: [port(0), port(1)],
+                    family: b[72],
+                    proto: b[73],
+                    direction: b[75],
+                })?;
+                b[32..48].copy_from_slice(&to.addr[0]);
+                b[48..64].copy_from_slice(&to.addr[1]);
+                b[68..70].copy_from_slice(&to.port[0].to_be_bytes());
+                b[70..72].copy_from_slice(&to.port[1].to_be_bytes());
+                return Ok(());
+            }
             SETDEBUG => pf.settings.lock().debug = word(arg, 0)?,
             SETTIMEOUT => answer = Some(pf.set_timeout(word(arg, 0)?, word(arg, 1)?)?),
             GETTIMEOUT => answer = Some(pf.timeout(word(arg, 0)?)?),
@@ -685,7 +741,86 @@ pub(crate) fn elements(
         .ok_or(Errno::EINVAL)
 }
 
+/// Which rule's addresses a request is about: `PF_AA_*`.
+fn pool_of<'a>(r: &'a Request<'_>) -> Result<Which<'a>, Errno> {
+    Ok(Which {
+        anchor: r.name(8, PATH)?,
+        action: r.byte(5)?,
+        ticket: r.number(2)?,
+    })
+}
+
+/// And those for what: `PF_RDR`, as older programs mean without saying,
+/// `PF_NAT` or `PF_RT`.
+fn wanted_use(r: &Request<'_>) -> Result<Use, Errno> {
+    match r.number(10)? {
+        0 | 8 => Ok(Use::Rdr),
+        4 => Ok(Use::Nat),
+        14 => Ok(Use::Route),
+        _ => Err(Errno::EINVAL),
+    }
+}
+
+/// A question what the ends of a connection are on the other side of a
+/// translation (`struct pfioc_natlook`).
+#[derive(Clone, Copy, Debug)]
+struct Look {
+    addr: [[u8; 16]; 2],
+    port: [u16; 2],
+    family: u8,
+    proto: u8,
+    /// `PF_INOUT` 0, `PF_IN` 1, `PF_OUT` 2.
+    direction: u8,
+}
+
 impl Pf {
+    /// `pf_ioctl_natlook`.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for a question about nothing, `EAFNOSUPPORT` for a family,
+    /// `ENOENT` for no state and `E2BIG` for several.
+    fn look(&self, q: &Look) -> Result<Ends, Errno> {
+        let n = if q.family == INET { 4 } else { 16 };
+        let none = |a: &[u8; 16]| a[..n].iter().all(|b| *b == 0);
+        let has_ports = matches!(q.proto, proto::TCP | proto::UDP);
+        if q.proto == 0
+            || q.addr.iter().any(none)
+            || has_ports && q.port.contains(&0)
+            || q.direction > 2
+        {
+            return Err(Errno::EINVAL);
+        }
+        if !matches!(q.family, INET | INET6) {
+            return Err(Errno::EAFNOSUPPORT);
+        }
+        // Theirs of one coming in is from here out.
+        let incoming = q.direction == 1;
+        let asked = Ends {
+            addr: q.addr.map(|a| pools::only(a, q.family)),
+            port: q.port,
+        };
+        let key = asked.key(!incoming, (q.family, q.proto));
+        // Its source is the key's first end but for one coming in.
+        let key = if incoming { key } else { key.through() };
+        let ways: &[bool] = match q.direction {
+            0 => &[false, true],
+            1 => &[false],
+            _ => &[true],
+        };
+        let found = self.states.get().and_then(|s| s.find_all(&key, ways));
+        let (s, more) = found.ok_or(Errno::ENOENT)?;
+        if more {
+            return Err(Errno::E2BIG);
+        }
+        let k = if incoming { &s.stack } else { &s.wire };
+        let i = usize::from(incoming);
+        Ok(Ends {
+            addr: [k.addr[i], k.addr[1 - i]],
+            port: [k.port[i], k.port[1 - i]],
+        })
+    }
+
     fn anchor_limits(&self) -> AnchorLimits {
         let l = &self.settings.lock().limits;
         AnchorLimits {
@@ -876,6 +1011,8 @@ struct Kill {
     label: Vec<u8>,
     /// Those on this host's other side too.
     pair: bool,
+    /// The addresses are those that translation makes.
+    translated: bool,
 }
 
 impl Kill {
@@ -896,6 +1033,7 @@ impl Kill {
             interface: r.name(9, NAME)?.to_vec(),
             label: r.name(10, 64)?.to_vec(),
             pair: r.byte(11)? != 0,
+            translated: r.byte(12)? != 0,
         })
     }
 
@@ -903,7 +1041,7 @@ impl Kill {
     fn picks(&self, s: &State) -> bool {
         // From who began it.
         let (a, b) = if s.out { (1, 0) } else { (0, 1) };
-        let k = &s.key;
+        let k = if self.translated { &s.stack } else { &s.wire };
         let end = |e: &End, i: usize| {
             let there = eval::has(&e.address, &k.addr[i], k.family) == (e.not == 0);
             there && eval::has_port(e, k.port[i])
@@ -937,13 +1075,15 @@ impl Pf {
         };
         if r.command == cmd::CLRSTATES {
             let all = k.interface.is_empty();
-            return Ok(states.kill(k.pair, |s, _| all || s.interface == k.interface));
+            return Ok(states.kill((k.pair, k.translated), |s, _| {
+                all || s.interface == k.interface
+            }));
         }
         if k.id != 0 {
             let ours = k.creator == 0 || k.creator == self.settings.lock().hostid;
-            return Ok(states.kill(false, |s, _| ours && s.id.to_be() == k.id));
+            return Ok(states.kill((false, false), |s, _| ours && s.id.to_be() == k.id));
         }
-        Ok(states.kill(k.pair, |s, _| k.picks(s)))
+        Ok(states.kill((k.pair, k.translated), |s, _| k.picks(s)))
     }
 
     /// `pf_handle_getstates`: one by its id, or all that the request picks.
@@ -973,7 +1113,7 @@ impl Pf {
                 states: states.len() as u64,
             };
             states.each(|s, live| {
-                let k = &s.key;
+                let k = &s.wire;
                 let picked = if id != 0 {
                     s.id.to_be() == id && creator == host
                 } else {
@@ -981,7 +1121,9 @@ impl Pf {
                         && (interface.is_empty() || interface == shown_interface(s))
                         && (proto == 0 || proto == u16::from(k.proto))
                         && (family == 0 || family == k.family)
-                        && k.addr.iter().any(|a| among(a, k.family))
+                        && [k, &s.stack]
+                            .iter()
+                            .any(|k| k.addr.iter().any(|a| among(a, k.family)))
                 };
                 if picked {
                     found = true;
@@ -1007,11 +1149,9 @@ fn shown_interface(s: &State) -> &[u8] {
 
 /// `dump_state`.
 fn tell_state(m: &mut Msg, s: &State, live: &Live, l: &Lives, host: u32) {
-    let k = &s.key;
     m.attr(28, &STATE_VERSION.to_ne_bytes());
-    let n = if k.family == INET { 4 } else { 16 };
-    // On the wire, and in the stack: the same until there is translation.
-    for ty in [5, 6] {
+    for (ty, k) in [(5, &s.wire), (6, &s.stack)] {
+        let n = if k.family == INET { 4 } else { 16 };
         let at = m.nest(ty);
         m.attr(1, &k.addr[0][..n]);
         m.attr(2, &k.addr[1][..n]);
@@ -1021,8 +1161,8 @@ fn tell_state(m: &mut Msg, s: &State, live: &Live, l: &Lives, host: u32) {
         m.attr(6, &u16::from(k.proto).to_ne_bytes());
         m.end_nest(at);
     }
-    m.u8(21, k.proto);
-    m.u8(19, k.family);
+    m.u8(21, s.wire.proto);
+    m.u8(19, s.wire.family);
     m.string(3, shown_interface(s));
     m.string(4, &s.interface);
     let now = net::uptime();
@@ -1040,7 +1180,7 @@ fn tell_state(m: &mut Msg, s: &State, live: &Live, l: &Lives, host: u32) {
     m.u32(2, u32::from_be(host));
     m.u32(10, s.rule.number);
     m.u32(11, s.anchor.as_ref().map_or(u32::MAX, |a| a.number));
-    m.u32(12, u32::MAX);
+    m.u32(12, s.nat.as_ref().map_or(u32::MAX, |r| r.number));
     for (ty, v) in [
         (15, live.packets[0]),
         (16, live.packets[1]),

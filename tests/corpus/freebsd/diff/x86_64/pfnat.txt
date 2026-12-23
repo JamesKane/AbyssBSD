@@ -1,0 +1,350 @@
+$ jexec pnr pfctl -e
+pf enabled
+(exit 0)
+(ping pn1 192.0.2.2: 2)
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+(exit 0)
+nat on out1 inet from 10.90.0.0/24 to any -> 192.0.2.1
+pass all flags S/SA keep state
+(ping pn1 192.0.2.2: 0)
+(pn1 to 192.0.2.2 7001: from 192.0.2.1 hello back: answer)
+(pn1 to 192.0.2.2 7001: from 192.0.2.1 hello back: answer)
+all icmp 192.0.2.1:<port> (10.90.0.2:<port>) -> 192.0.2.2:8 0:0
+all icmp 192.0.2.2:8 <- 10.90.0.2:<port> 0:0
+all tcp 192.0.2.1:<port> (10.90.0.2:4101) -> 192.0.2.2:7001 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.1:<port> (10.90.0.3:4102) -> 192.0.2.2:7001 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.2:7001 <- 10.90.0.2:4101 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.2:7001 <- 10.90.0.3:4102 FIN_WAIT_2:FIN_WAIT_2
+No ALTQ support in kernel
+ALTQ related functions disabled
+nat on out1 inet from 10.90.0.0/24 to any -> 192.0.2.1
+[ <n> States: 3 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+(udp: 0)
+1 10.90.0.1
+2 192.0.2.2
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+(exit 0)
+nat on out1 inet proto tcp from any to any port = afs3-callback -> (out1:0) static-port
+nat on out1 inet proto tcp from any to any port = afs3-prserver -> 192.0.2.11 port 6000
+nat on out1 inet proto tcp from any to any port = afs3-vlserver -> 192.0.2.12 port 6000:6001
+no nat on out1 inet proto tcp from any to any port = afs3-kaserver
+nat pass on out1 inet all -> 192.0.2.13
+block drop in on out1 all
+pass on in2 all flags S/SA keep state
+(pn1 to 192.0.2.2 7001: from 192.0.2.1 hello back: answer)
+(pn1 to 192.0.2.2 7002: back: )
+(pn1 to 192.0.2.2 7003: back: )
+(pn1 to 192.0.2.2 7004: back: )
+(pn1 to 192.0.2.2 7005: back: )
+all tcp 192.0.2.1:4001 (10.90.0.2:4001) -> 192.0.2.2:7001 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.2:7001 <- 10.90.0.2:4001 FIN_WAIT_2:FIN_WAIT_2
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+(exit 0)
+nat on out1 inet from 10.90.0.0/24 to any -> (out1:0)
+rdr on out1 inet proto tcp from any to 192.0.2.1 port = http -> 10.90.0.2 port 8080
+rdr on out1 inet proto tcp from any to 192.0.2.1 port 9000:9009 -> 10.90.0.3 port 7000:7009
+rdr pass on out1 inet proto tcp from any to 192.0.2.1 port = 81 -> 127.0.0.1 port 8081
+no rdr on out1 inet proto tcp from any to 192.0.2.1 port = xfer
+rdr on out1 inet proto tcp from any to 192.0.2.1 port 82:83 -> 10.90.0.2
+block drop in on out1 all
+pass in on out1 inet proto tcp from any to 10.90.0.0/24 port = http-alt flags S/SA keep state
+pass in on out1 inet proto tcp from any to 10.90.0.0/24 port = afs3-kaserver flags S/SA keep state
+pass out all flags S/SA keep state
+pass on in2 all flags S/SA keep state
+(pn2 to 192.0.2.1 80: from 192.0.2.2 hello back: answer)
+(pn2 to 192.0.2.1 9004: from 192.0.2.2 hello back: answer)
+(pn2 to 192.0.2.1 81: from 192.0.2.2 hello back: answer)
+(pn2 to 192.0.2.1 82: back: )
+(pn2 to 192.0.2.1 83: back: )
+all tcp 10.90.0.2:8080 (192.0.2.1:80) <- 192.0.2.2:5001 FIN_WAIT_2:FIN_WAIT_2
+all tcp 10.90.0.3:7004 (192.0.2.1:9004) <- 192.0.2.2:5002 FIN_WAIT_2:FIN_WAIT_2
+all tcp 127.0.0.1:8081 (192.0.2.1:81) <- 192.0.2.2:5003 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.2:5001 -> 10.90.0.2:8080 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.2:5002 -> 10.90.0.3:7004 FIN_WAIT_2:FIN_WAIT_2
+No ALTQ support in kernel
+ALTQ related functions disabled
+nat on out1 inet from 10.90.0.0/24 to any -> (out1:0)
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+rdr on out1 inet proto tcp from any to 192.0.2.1 port = http -> 10.90.0.2 port 8080
+[ <n> States: 1 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+rdr on out1 inet proto tcp from any to 192.0.2.1 port 9000:9009 -> 10.90.0.3 port 7000:7009
+[ <n> States: 1 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+rdr pass on out1 inet proto tcp from any to 192.0.2.1 port = 81 -> 127.0.0.1 port 8081
+[ <n> States: 1 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+no rdr on out1 inet proto tcp from any to 192.0.2.1 port = xfer
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+rdr on out1 inet proto tcp from any to 192.0.2.1 port 82:83 -> 10.90.0.2
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+(exit 0)
+binat on out1 inet from 10.90.0.2 to any -> 192.0.2.12
+binat on out1 inet from 10.90.0.3 to 192.0.2.3 -> 192.0.2.13
+pass all flags S/SA keep state
+(pn1 to 192.0.2.2 7001: back: )
+(pn2 to 192.0.2.12 7002: back: )
+(pn1 to 192.0.2.3 7001: from 192.0.2.13 hello back: answer)
+(pn2 to 192.0.2.13 7002: back: )
+(pn2 to 192.0.2.13 7002: from 192.0.2.3 hello back: answer)
+(ping pn2 192.0.2.12: 0)
+all icmp 10.90.0.2:8 (192.0.2.12:8) <- 192.0.2.2:<port> 0:0
+all icmp 192.0.2.2:<port> -> 10.90.0.2:8 0:0
+all tcp 10.90.0.3:7002 (192.0.2.13:7002) <- 192.0.2.3:5001 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.13:4001 (10.90.0.3:4001) -> 192.0.2.3:7001 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.3:5001 -> 10.90.0.3:7002 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.3:7001 <- 10.90.0.3:4001 FIN_WAIT_2:FIN_WAIT_2
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+(exit 0)
+block drop log (user) all
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+(exit 0)
+block drop all
+pass in on in2 all flags S/SA keep state
+match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
+pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
+pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
+pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
+pass out on in2 all flags S/SA keep state
+(ping pn1 192.0.2.2: 0)
+(ping pn1 -S 10.90.0.3 192.0.2.2: 2)
+(pn1 to 192.0.2.2 7001: from 192.0.2.1 hello back: answer)
+(pn1 to 192.0.2.2 7001: back: )
+(pn2 to 192.0.2.1 80: back: )
+all icmp 192.0.2.1:<port> (10.90.0.2:<port>) -> 192.0.2.2:8 0:0
+all icmp 192.0.2.2:8 <- 10.90.0.2:<port> 0:0
+all icmp 192.0.2.2:8 <- 10.90.0.3:<port> 0:0
+all tcp 192.0.2.1:<port> (10.90.0.2:4113) -> 192.0.2.2:7001 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.2:7001 <- 10.90.0.2:4113 FIN_WAIT_2:FIN_WAIT_2
+1 age <t>, expires in <t>, 1:0 pkts, 84:0 bytes, rule 1
+1 age <t>, expires in <t>, 1:1 pkts, 84:84 bytes, rule 1
+1 age <t>, expires in <t>, 1:1 pkts, 84:84 bytes, rule 4
+1 age <t>, expires in <t>, 5:4 pkts, 274:223 bytes, rule 1
+1 age <t>, expires in <t>, 5:4 pkts, 274:223 bytes, rule 3
+No ALTQ support in kernel
+ALTQ related functions disabled
+block drop all
+[ <n> States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass in on in2 all flags S/SA keep state
+[ <n> States: 3 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
+[ <n> States: 1 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
+[ <n> States: 1 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass out on in2 all flags S/SA keep state
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+/var/tmp/diff.pfnat/pf.conf:1: syntax error
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+block drop all
+pass in on in2 all flags S/SA keep state
+match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
+pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
+pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
+pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
+pass out on in2 all flags S/SA keep state
+8001: from 192.0.2.1 hello back: answer)
+8002: back: )
+8003: back: )
+8004: back: )
+8001: from 192.0.2.14 hello back: answer)
+8002: back: )
+8003: back: )
+8004: back: )
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+/var/tmp/diff.pfnat/pf.conf:1: syntax error
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+block drop all
+pass in on in2 all flags S/SA keep state
+match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
+pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
+pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
+pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
+pass out on in2 all flags S/SA keep state
+8001: back: )
+8002: back: )
+8003: back: )
+8004: back: )
+8001: back: )
+8002: back: )
+8003: back: )
+8004: back: )
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+/var/tmp/diff.pfnat/pf.conf:1: syntax error
+/var/tmp/diff.pfnat/pf.conf:2: syntax error
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+block drop all
+pass in on in2 all flags S/SA keep state
+match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
+pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
+pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
+pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
+pass out on in2 all flags S/SA keep state
+8001: back: )
+8002: back: )
+8003: back: )
+8004: back: )
+8001: from 192.0.2.14 hello back: answer)
+8002: back: )
+8003: back: )
+8004: back: )
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+/var/tmp/diff.pfnat/pf.conf:1: syntax error
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+block drop all
+pass in on in2 all flags S/SA keep state
+match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
+pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
+pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
+pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
+pass out on in2 all flags S/SA keep state
+8001: back: )
+8002: back: )
+8003: back: )
+8004: back: )
+8001: back: )
+8002: back: )
+8003: back: )
+8004: back: )
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+/var/tmp/diff.pfnat/pf.conf:1: syntax error
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+block drop all
+pass in on in2 all flags S/SA keep state
+match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
+pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
+pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
+pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
+pass out on in2 all flags S/SA keep state
+8001: back: )
+8002: back: )
+8003: back: )
+8004: back: )
+8001: from 192.0.2.14 hello back: answer)
+8002: back: )
+8003: back: )
+8004: back: )
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+/var/tmp/diff.pfnat/pf.conf:1: syntax error
+/var/tmp/diff.pfnat/pf.conf:2: syntax error
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+block drop all
+pass in on in2 all flags S/SA keep state
+match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
+pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
+pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
+pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
+pass out on in2 all flags S/SA keep state
+8001: back: )
+8002: back: )
+8003: back: )
+8004: back: )
+8001: back: )
+8002: back: )
+8003: back: )
+8004: back: )
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+/var/tmp/diff.pfnat/pf.conf:1: syntax error
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+block drop all
+pass in on in2 all flags S/SA keep state
+match out on out1 inet proto tcp from 10.90.0.3 to any nat-to 192.0.2.14 static-port
+pass out on out1 inet proto tcp from 10.90.0.2 to any flags S/SA keep state nat-to (out1:0)
+pass out on out1 inet proto icmp from 10.90.0.2 to any keep state nat-to (out1:0)
+pass out on out1 inet proto tcp from 192.0.2.14 to any flags S/SA keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 port = http flags S/SA keep state rdr-to 10.90.0.2 port 8080
+pass out on in2 all flags S/SA keep state
+8001: back: )
+8002: back: )
+8003: back: )
+8004: back: )
+8001: from 192.0.2.14 hello back: answer)
+8002: back: )
+8003: back: )
+8004: back: )
+$ jexec pnr pfctl -f -
+stdin:1: r.route.opts must be PF_POOL_ROUNDROBIN
+stdin:1: skipping rule due to errors
+stdin:1: rule expands to no valid combination
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+$ jexec pnr pfctl -f -
+(exit 0)
+(pn1 to 192.0.2.2 7001: back: )
+map-failed 0 0.0/s
+translate 0 0.0/s
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+(exit 0)
+nat on out1 inet6 from fd90::/64 to any -> 2001:db8:90::1
+rdr on out1 inet6 proto tcp from any to 2001:db8:90::1 port = http -> fd90::2 port 8080
+pass all flags S/SA keep state
+(ping pn1 2001:db8:90::2: 0)
+(pn1 to 2001:db8:90::2 7001: back: )
+(pn2 to 2001:db8:90::1 80: back: )
+all tcp 2001:db8:90::1[<port>] (fd90::2[4117]) -> 2001:db8:90::2[7001] TIME_WAIT:TIME_WAIT
+all tcp 2001:db8:90::2[4118] -> fd90::2[8080] TIME_WAIT:TIME_WAIT
+all tcp 2001:db8:90::2[7001] <- fd90::2[4117] TIME_WAIT:TIME_WAIT
+all tcp fd90::2[8080] (2001:db8:90::1[80]) <- 2001:db8:90::2[4118] TIME_WAIT:TIME_WAIT
+$ jexec pnr pfctl -f /var/tmp/diff.pfnat/pf.conf
+(exit 0)
+nat-anchor "a" all
+rdr-anchor "b/*" all
+pass all flags S/SA keep state
+$ jexec pnr pfctl -a a -f -
+(exit 0)
+$ jexec pnr pfctl -a b/c -f -
+(exit 0)
+(pn1 to 192.0.2.2 7001: from 192.0.2.11 hello back: answer)
+(pn2 to 192.0.2.1 80: from 192.0.2.2 hello back: answer)
+$ jexec pnr pfctl -a a -s nat
+nat on out1 inet all -> 192.0.2.11
+(exit 0)
+$ jexec pnr pfctl -k nat -k 192.0.2.11
+killed 0 states from 1 sources and 0 destinations
+(exit 0)
+all tcp 10.90.0.2:8080 (192.0.2.1:80) <- 192.0.2.2:4120 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.11:<port> (10.90.0.2:4119) -> 192.0.2.2:7001 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.2:4120 -> 10.90.0.2:8080 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.2:7001 <- 10.90.0.2:4119 FIN_WAIT_2:FIN_WAIT_2
+$ jexec pnr pfctl -M -k 192.0.2.2
+killed 2 states from 1 sources and 0 destinations
+(exit 0)
+all tcp 192.0.2.11:<port> (10.90.0.2:4119) -> 192.0.2.2:7001 FIN_WAIT_2:FIN_WAIT_2
+all tcp 192.0.2.2:7001 <- 10.90.0.2:4119 FIN_WAIT_2:FIN_WAIT_2
+$ jexec pnr pfctl -d
+pf disabled
+(exit 0)
+(kldunload 0)

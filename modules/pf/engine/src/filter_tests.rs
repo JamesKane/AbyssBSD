@@ -44,7 +44,7 @@ pub(crate) fn quick(mut s: Settings) -> Settings {
 }
 
 /// `a/bits`, IPv4.
-fn net4(a: [u8; 4], bits: u32) -> End {
+pub(crate) fn net4(a: [u8; 4], bits: u32) -> End {
     let mut e = End::default();
     e.address.addr[..4].copy_from_slice(&a);
     let mask = u32::MAX.checked_shl(32 - bits).unwrap_or(0);
@@ -105,7 +105,7 @@ impl Process {
         matches!(pf.check(&self.vnet, at, packet(b)), Verdict::Pass(_))
     }
 
-    fn lo0(&self) -> u16 {
+    pub(crate) fn lo0(&self) -> u16 {
         self.vnet.net.lock().by_name(b"lo0").unwrap().index
     }
 
@@ -115,7 +115,7 @@ impl Process {
     }
 }
 
-fn packet(b: &[u8]) -> Packet {
+pub(crate) fn packet(b: &[u8]) -> Packet {
     Packet {
         hdr: PktHdr::default(),
         data: Chain::from_slice(b).unwrap(),
@@ -507,7 +507,7 @@ fn what_is_not_there_yet_is_refused() {
         s.check().unwrap_err()
     };
     let missing: [&dyn Fn(&mut Settings); 5] = [
-        &|s| s.action = 8,
+        &|s| s.action = action::SCRUB,
         &|s| s.keep_state = 2,
         &|s| s.route = 1,
         &|s| s.flags = 0x100,
@@ -600,10 +600,12 @@ fn skipping_never_changes_an_answer() {
         }
         let sets = || {
             let r = rules.iter().map(|(r, ())| (Arc::clone(r), Into::Nowhere));
-            alloc::vec![r.collect::<Vec<_>>()]
+            let mut all: [crate::eval::Sets; crate::rulesets::KINDS] = Default::default();
+            all[crate::rulesets::Kind::Filter as usize] = alloc::vec![r.collect::<Vec<_>>()];
+            Program::new(all, &[], Rule::fallback())
         };
         let world = |g| World::new(Arc::new(g), &held.tables);
-        let (fast, plain) = (Program::new(sets(), &[]), Program::new(sets(), &[]).plain());
+        let (fast, plain) = (sets(), sets().plain());
         let (fast, plain) = (world(fast), world(plain));
         for _ in 0..20 {
             let to = [80, 81][pick(2) as usize];
@@ -622,6 +624,7 @@ fn skipping_never_changes_an_answer() {
                 on,
                 received: None,
                 host: &host,
+                states: None,
                 fib: 0,
                 tag: 0,
                 priority: 0,

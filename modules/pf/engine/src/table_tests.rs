@@ -506,7 +506,7 @@ fn a_state_counts_for_who_began_it_and_keeps_the_table() {
     p.stacks.purge();
     assert!(referenced() && p.passes(&back, Dir::Out));
     assert_eq!(p.told("", "who").unwrap().2[4], 2);
-    pf.states.get().unwrap().kill(false, |_, _| true);
+    pf.states.get().unwrap().kill((false, false), |_, _| true);
     p.stacks.purge();
     assert!(!referenced());
 }

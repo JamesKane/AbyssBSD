@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! What `pf` keeps of interfaces and interface groups, by name: `set skip`'s
-//! flag, and since when they are counted; the counts are the interfaces' own. A name may be marked before there is an interface
-//! of it.
+//! flag, and since when they are counted; the counts are the interfaces' own.
+//! A name may be marked before there is an interface of it.
 //!
 //! Behavior reference: sys/netpfil/pf/pf_if.c.
 
@@ -145,9 +145,12 @@ impl Interfaces {
         Self(BTreeMap::new())
     }
 
-    /// Whether packets of `name` pass unseen.
-    pub(crate) fn is_skipped(&self, name: &[u8]) -> bool {
-        self.0.get(name).is_some_and(|k| k.flags & SKIP != 0)
+    /// Whether packets of interface `i` pass unseen: it is marked, or a group
+    /// it is in now is (`pfi_kkif_update`, which marks a group's members when
+    /// one joins).
+    pub(crate) fn is_skipped(&self, i: &view::Names) -> bool {
+        let marked = |name: &[u8]| self.0.get(name).is_some_and(|k| k.flags & SKIP != 0);
+        marked(i.name.as_bytes()) || i.groups.iter().any(|g| marked(g.as_bytes()))
     }
 
     /// Whether any's do.
@@ -202,6 +205,12 @@ impl Interfaces {
         let present = present(n);
         for name in present.keys().chain(named.keys()) {
             self.0.entry(name.clone()).or_default();
+        }
+        // What its groups are marked with, an interface is.
+        for i in &n.0 {
+            let of = |g: &Name| self.0.get(&g.0).map_or(0, |k| k.flags);
+            let flags = i.groups.iter().map(of).fold(0, |a, b| a | b);
+            self.0.entry(i.name.0.clone()).or_default().flags |= flags;
         }
         // One that is gone and marked with nothing is forgotten.
         self.0.retain(|name, k| {

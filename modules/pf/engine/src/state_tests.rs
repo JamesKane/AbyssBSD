@@ -255,11 +255,11 @@ fn a_state_outlives_its_rule_and_can_be_ended() {
     assert!(p.passes(&answer, Dir::In));
     // Those of one connection only, and on both sides of a router.
     assert_eq!(
-        p.states(|s| s.kill(false, |s, _| s.key.port.contains(&81))),
+        p.states(|s| s.kill((false, false), |s, _| s.wire.port.contains(&81))),
         0
     );
     assert_eq!(
-        p.states(|s| s.kill(false, |s, _| s.key.port.contains(&80))),
+        p.states(|s| s.kill((false, false), |s, _| s.wire.port.contains(&80))),
         1
     );
     assert!(!p.passes(&answer, Dir::In));
@@ -267,7 +267,7 @@ fn a_state_outlives_its_rule_and_can_be_ended() {
     let through = ip4(A, B, 17, &[], &udp(7, 8));
     assert!(p.passes(&through, Dir::In) && p.passes(&through, Dir::Forward));
     assert_eq!(p.states(States::len), 2);
-    assert_eq!(p.states(|s| s.kill(true, |s, _| !s.out)), 2);
+    assert_eq!(p.states(|s| s.kill((true, false), |s, _| !s.out)), 2);
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn many_at_once_agree() {
                 // Two that begin one at once: the later packet is dropped.
                 let _ = p.passes(&ip4(A, B, 17, &[], &udp(n, 53)), Dir::Out);
                 if i % 16 == 0 {
-                    p.states(|s| s.kill(false, |s, _| s.key.port.contains(&n)));
+                    p.states(|s| s.kill((false, false), |s, _| s.wire.port.contains(&n)));
                 }
             }
         }
@@ -345,7 +345,7 @@ fn many_at_once_agree() {
     }
     p.states(|s| {
         assert_eq!(s.len(), p.all().len());
-        s.kill(false, |_, _| true);
+        s.kill((false, false), |_, _| true);
         assert_eq!(s.len(), 0);
     });
 }

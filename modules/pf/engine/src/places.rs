@@ -126,6 +126,25 @@ pub(crate) fn each(w: &Address, family: u8, v: &View, f: &mut dyn FnMut(Net)) {
     }
 }
 
+/// Those of `family`, or, 0, of both, by address, the narrowest first, as a
+/// table has them.
+pub(crate) fn sorted(w: &Address, family: u8, v: &View) -> Vec<Net> {
+    let mut all = Vec::new();
+    each(w, family, v, &mut |n| {
+        if family == 0 || n.family == family {
+            all.push(n);
+        }
+    });
+    // As numbers, whose comparison every module has.
+    all.sort_unstable_by(|a, b| {
+        let key = |n: &Net| u128::from_be_bytes(n.addr);
+        let by_address = a.family.cmp(&b.family).then(key(a).cmp(&key(b)));
+        by_address.then(b.bits.cmp(&a.bits))
+    });
+    all.dedup();
+    all
+}
+
 /// `pfi_match_addr`: whether `a` is one that `w` stands for.
 pub(crate) fn has(w: &Address, a: &[u8; 16], family: u8, v: &View) -> bool {
     let mut found = false;
@@ -139,12 +158,7 @@ pub(crate) fn has(w: &Address, a: &[u8; 16], family: u8, v: &View) -> bool {
 /// How many `w` stands for, of a rule about `family` or, 0, about both
 /// (`pfi_dynaddr_copyout`).
 pub(crate) fn count(w: &Address, family: u8, v: &View) -> u32 {
-    let mut all = Vec::new();
-    each(w, family, v, &mut |n| {
-        if (family == 0 || n.family == family) && !all.contains(&n) {
-            all.push(n);
-        }
-    });
+    let all = sorted(w, family, v);
     u32::try_from(all.len()).unwrap_or(u32::MAX)
 }
 
@@ -168,8 +182,13 @@ pub(crate) fn is_routable(
     let Some(best) = v.route_in(fib, family, &dst) else {
         return false;
     };
-    // Any of the ways there are to it.
+    // Any of the ways there are to it. This host's own address is by the
+    // interface it is on (`nh_aifp`), though its route is by `lo0`.
     on.is_none_or(|on| {
+        let own = |x: &Ifaddr| x.family == family && plain(family, &x.addr) == *a;
+        if on.addrs.iter().any(own) {
+            return true;
+        }
         v.routes.iter().any(|r| {
             r.ifindex == on.index
                 && (r.family, r.fib, r.plen, r.dst) == (best.family, best.fib, best.plen, best.dst)

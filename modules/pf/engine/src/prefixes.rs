@@ -238,14 +238,22 @@ impl<T> Prefixes<T> {
     /// Calls `f` with each, by address, and those of one address the
     /// narrowest first (as `rn_walktree`).
     pub(crate) fn each(&self, mut f: impl FnMut(&Prefix, &Arc<T>)) {
+        self.first(|p, v| -> Option<()> {
+            f(p, v);
+            None
+        });
+    }
+
+    /// The first thing `f` makes of one, in the same order.
+    pub(crate) fn first<R>(&self, mut f: impl FnMut(&Prefix, &Arc<T>) -> Option<R>) -> Option<R> {
         // Nodes to go into, and nodes whose own value's turn has come: a
         // network's comes after those within it with the same address.
         let mut left: Vec<(&Arc<Node<T>>, bool)> = Vec::new();
         left.extend(self.root.iter().map(|n| (n, false)));
         while let Some((n, own)) = left.pop() {
             if own {
-                if let Some(v) = &n.value {
-                    f(&n.at, v);
+                if let Some(r) = n.value.as_ref().and_then(|v| f(&n.at, v)) {
+                    return Some(r);
                 }
                 continue;
             }
@@ -263,6 +271,7 @@ impl<T> Prefixes<T> {
                 }
             }
         }
+        None
     }
 
     /// Queues `top` and all below it at its address, from `first` down, the

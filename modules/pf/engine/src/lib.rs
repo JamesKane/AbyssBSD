@@ -20,10 +20,15 @@ mod filter;
 #[cfg(test)]
 mod filter_tests;
 mod ifaces;
+mod nat;
+#[cfg(test)]
+mod nat_tests;
 mod osfp;
 mod packet;
 mod places;
+mod pools;
 mod prefixes;
+mod rewrite;
 mod rule;
 mod rulesets;
 #[cfg(test)]
@@ -395,8 +400,7 @@ impl Pf {
     /// Whether `set skip` is on `i` or a group of its.
     fn skips(&self, i: &net::view::IfView) -> bool {
         // Relaxed: in force for packets that start after it.
-        self.skipping.load(Ordering::Relaxed)
-            && self.interfaces.lock().is_skipped(i.names.name.as_bytes())
+        self.skipping.load(Ordering::Relaxed) && self.interfaces.lock().is_skipped(&i.names)
     }
 }
 

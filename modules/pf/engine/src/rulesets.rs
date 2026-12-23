@@ -18,8 +18,9 @@ use net::view::View;
 
 use crate::eval::{Into, Program, World};
 use crate::places;
-use crate::rule::{Call, Rule, Settings, kind};
-use crate::tables::{Id, Merge, Tables};
+use crate::pools::Member;
+use crate::rule::{Address, Call, INET, INET6, Rule, Settings, USES, Use, action, kind};
+use crate::tables::{Id, Merge, Table, Tables};
 use crate::tags::Tags;
 
 /// `MAXPATHLEN`, `PF_ANCHOR_NAME_SIZE`, `PF_ANCHOR_MAXPATH`: with the
@@ -38,18 +39,17 @@ pub(crate) enum Kind {
     Rdr,
 }
 
-const KINDS: usize = Kind::Rdr as usize + 1;
+pub(crate) const KINDS: usize = Kind::Rdr as usize + 1;
 
 impl Kind {
     /// `pf_get_ruleset_number`: the set a rule of `action` is in.
     pub(crate) fn of_action(action: u8) -> Option<Self> {
         Some(match action {
-            // `PF_PASS`, `PF_DROP`, `PF_MATCH`.
-            0 | 1 | 12 => Self::Filter,
-            2 | 3 => Self::Scrub,
-            4 | 5 => Self::Nat,
-            6 | 7 => Self::Binat,
-            8 | 9 => Self::Rdr,
+            action::PASS | action::DROP | action::MATCH => Self::Filter,
+            action::SCRUB | action::NO_SCRUB => Self::Scrub,
+            action::NAT | action::NO_NAT => Self::Nat,
+            action::BINAT | action::NO_BINAT => Self::Binat,
+            action::RDR | action::NO_RDR => Self::Rdr,
             _ => return None,
         })
     }
@@ -267,10 +267,14 @@ pub(crate) struct Rulesets {
     tags: Tags,
     /// Rules out of force whose states still count for the tables they name.
     lingering: Vec<Arc<Rule>>,
-    /// The filter rules in force, laid out.
+    /// The rules in force, laid out.
     program: Arc<Program>,
+    /// What decides about a connection that no rule does.
+    fallback: Arc<Rule>,
     /// `V_ticket_pabuf`: the last given for the addresses of a rule's pools.
     pools: u32,
+    /// `V_pf_pabuf`: those given under it, for the next rule.
+    members: [Vec<Member>; USES],
 }
 
 /// Which rules: an anchor's of one kind, under a ticket.
@@ -298,7 +302,9 @@ impl Rulesets {
             tags: Tags::default(),
             lingering: Vec::new(),
             program: Arc::default(),
+            fallback: Rule::fallback(),
             pools: 0,
+            members: Default::default(),
         }
     }
 
@@ -319,11 +325,11 @@ impl Rulesets {
     /// Their tables, but those that states still count for.
     fn released_tables(&mut self, rules: Vec<Arc<Rule>>) {
         for r in rules {
-            if r.states() != 0 && r.tables.iter().any(Option::is_some) {
+            if r.states() != 0 && r.all_tables().next().is_some() {
                 self.lingering.push(r);
                 continue;
             }
-            for t in r.tables.iter().flatten() {
+            for t in r.all_tables() {
                 self.detach(t);
             }
         }
@@ -394,8 +400,29 @@ impl Rulesets {
 
     /// `DIOCBEGINADDRS`: a ticket for a rule's pools.
     pub(crate) fn begin_pools(&mut self) -> u32 {
+        self.members = Default::default();
         self.pools = self.pools.wrapping_add(1);
         self.pools
+    }
+
+    /// `pf_ioctl_add_addr`: an address for the next rule's use `u`.
+    ///
+    /// # Errors
+    ///
+    /// `EAFNOSUPPORT` for a family and `EINVAL` for a kind of address there
+    /// is not, `EBUSY` for a ticket not the last.
+    pub(crate) fn add_member(&mut self, ticket: u32, u: Use, m: Member) -> Result<(), Errno> {
+        if !matches!(m.family, 0 | INET | INET6) {
+            return Err(Errno::EAFNOSUPPORT);
+        }
+        if !matches!(m.address.kind, kind::MASK | kind::DYNAMIC | kind::TABLE) {
+            return Err(Errno::EINVAL);
+        }
+        if ticket != self.pools {
+            return Err(Errno::EBUSY);
+        }
+        self.members[u as usize].push(m);
+        Ok(())
     }
 
     /// `pf_ioctl_addrule`: adds a rule to a set in the making.
@@ -427,7 +454,19 @@ impl Rulesets {
             let called = self.rules.make(&c.path, limits.rules);
             called.ok_or(Errno::EINVAL)?.calls += 1;
         }
-        let mut rule = Rule::new(rule, 0, call, by);
+        // They are this rule's, or, if it is refused, no one's.
+        let members = core::mem::take(&mut self.members);
+        let mut rule = Rule::pooled(rule, 0, call, by, members);
+        let set = &rule.set;
+        // One that translates has to say to what; and `sticky-address` is
+        // of states.
+        let sticky = [&set.nat, &set.rdr].iter().any(|p| p.is_sticky());
+        if rule.is_translation() && rule.call.is_none() && rule.pools[Use::Rdr as usize].is_empty()
+            || set.action == action::PASS && sticky && set.keep_state == 0
+        {
+            self.released(alloc::vec![Arc::new(rule)]);
+            return Err(Errno::EINVAL);
+        }
         for i in 0..rule.tables.len() {
             let a = &[&rule.set.src, &rule.set.dst][i].address;
             if a.kind != kind::TABLE {
@@ -435,6 +474,22 @@ impl Rulesets {
             }
             match self.attach(which.anchor, a.table.bytes(), limits.rules, crate::now()) {
                 Ok(t) => rule.tables[i] = Some(t),
+                Err(e) => {
+                    self.released(alloc::vec![Arc::new(rule)]);
+                    return Err(e);
+                }
+            }
+        }
+        let of_pools = |r: &Rule| -> Vec<(usize, usize, Vec<u8>)> {
+            let all = r.pools.iter().enumerate();
+            all.flat_map(|(u, c)| c.members.iter().enumerate().map(move |(i, m)| (u, i, m)))
+                .filter(|(_, _, m)| m.address.kind == kind::TABLE)
+                .map(|(u, i, m)| (u, i, m.address.table.bytes().to_vec()))
+                .collect()
+        };
+        for (u, i, name) in of_pools(&rule) {
+            match self.attach(which.anchor, &name, limits.rules, crate::now()) {
+                Ok(t) => rule.pools[u].members[i].table = Some(t),
                 Err(e) => {
                     self.released(alloc::vec![Arc::new(rule)]);
                     return Err(e);
@@ -486,14 +541,55 @@ impl Rulesets {
     /// have.
     pub(crate) fn held(&self, r: &Rule, v: &View) -> [u32; 2] {
         let [src, dst] = &r.tables;
-        [(&r.set.src, src), (&r.set.dst, dst)].map(|(e, t)| {
-            if e.address.kind == kind::DYNAMIC {
-                return places::count(&e.address, r.set.family, v);
-            }
-            let t = t.as_ref().and_then(|t| self.tables.active(t));
-            t.and_then(|t| u32::try_from(t.content.len()).ok())
-                .unwrap_or(u32::MAX)
-        })
+        [(&r.set.src, src), (&r.set.dst, dst)]
+            .map(|(e, t)| self.held_by(&e.address, t.as_ref(), r.set.family, v))
+    }
+
+    /// The same of one address, `a`, with its table.
+    fn held_by(&self, a: &Address, t: Option<&Arc<Table>>, family: u8, v: &View) -> u32 {
+        if a.kind == kind::DYNAMIC {
+            return places::count(a, family, v);
+        }
+        let t = t.and_then(|t| self.tables.active(t));
+        t.and_then(|t| u32::try_from(t.content.len()).ok())
+            .unwrap_or(u32::MAX)
+    }
+
+    /// `pf_ioctl_get_addrs`: how many addresses rule `nr` has for `u`; its
+    /// set's ticket is not looked at.
+    ///
+    /// # Errors
+    ///
+    /// `EBUSY` if there is no such rule.
+    pub(crate) fn members(&mut self, which: Which<'_>, nr: u32, u: Use) -> Result<u32, Errno> {
+        let (_, ticket) = self
+            .info(which.anchor, which.action)
+            .map_err(|_| Errno::EBUSY)?;
+        let rule = self.rule(Which { ticket, ..which }, nr);
+        let rule = rule.map_err(|_| Errno::EBUSY)?;
+        let n = rule.pools[u as usize].members.len();
+        Ok(u32::try_from(n).unwrap_or(u32::MAX))
+    }
+
+    /// `pf_ioctl_get_addr`: number `i` of them, with how many addresses it
+    /// stands for.
+    ///
+    /// # Errors
+    ///
+    /// `EBUSY` if there is no such rule or address.
+    pub(crate) fn member(
+        &mut self,
+        which: Which<'_>,
+        nr: u32,
+        (u, i): (Use, u32),
+        v: &View,
+    ) -> Result<Member, Errno> {
+        let rule = self.rule(which, nr).map_err(|_| Errno::EBUSY)?;
+        let i = usize::try_from(i).map_err(|_| Errno::EBUSY)?;
+        let m = rule.pools[u as usize].members.get(i);
+        let mut m = m.ok_or(Errno::EBUSY)?.clone();
+        m.address.count = self.held_by(&m.address, m.table.as_ref(), m.family, v);
+        Ok(m)
     }
 
     /// How many times rules in force or coming name each interface or group
@@ -509,9 +605,12 @@ impl Rulesets {
         for r in sets.flat_map(|p| p.active.iter().chain(&p.coming)) {
             one(r.set.interface.bytes());
             one(r.set.received_on.bytes());
-            for e in [&r.set.src, &r.set.dst] {
-                if e.address.kind == kind::DYNAMIC {
-                    one(match e.address.interface.bytes() {
+            let members = r.pools.iter().flat_map(|p| &p.members);
+            members.clone().for_each(|m| one(m.interface.bytes()));
+            let ends = [&r.set.src.address, &r.set.dst.address];
+            for a in ends.into_iter().chain(members.map(|m| &m.address)) {
+                if a.kind == kind::DYNAMIC {
+                    one(match a.interface.bytes() {
                         b"self" => b"all",
                         n => n,
                     });
@@ -521,7 +620,7 @@ impl Rulesets {
         all
     }
 
-    /// The filter rules in force, laid out for packets.
+    /// The rules in force, laid out for packets.
     fn laid_out(&self) -> Program {
         // Every anchor has a place, the main one, whose path is empty and so
         // the least, the first.
@@ -545,17 +644,17 @@ impl Rulesets {
             ),
             Some(c) => Into::One(place.get(c.path.as_slice()).copied().unwrap_or(usize::MAX)),
         };
-        Program::new(
-            self.rules
-                .0
-                .values()
-                .map(|r| {
-                    let rules = &r.sets[Kind::Filter as usize].active;
+        let sets = core::array::from_fn(|k| {
+            // Of the `scrub` rules there is no use yet.
+            let of = |r: &Rules| match &r.sets[k].active {
+                rules if k != Kind::Scrub as usize => {
                     rules.iter().map(|r| (Arc::clone(r), into(r))).collect()
-                })
-                .collect(),
-            &self.lingering,
-        )
+                }
+                _ => Vec::new(),
+            };
+            self.rules.0.values().map(of).collect()
+        });
+        Program::new(sets, &self.lingering, Arc::clone(&self.fallback))
     }
 
     /// `DIOCXBEGIN`: opens each part and fills in its ticket. As there, one

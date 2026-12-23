@@ -28,6 +28,9 @@ pub(crate) enum Reason {
     BadState = 10,
     StateInsert = 11,
     StateLimit = 12,
+    MapFailed = 15,
+    /// More than one rule would translate it.
+    Translate = 16,
     /// Not counted: past the last of them (`PFRES_MAX`).
     None = 17,
 }
@@ -719,18 +722,57 @@ fn query_ports(q: Query) -> [u16; 2] {
     }
 }
 
+/// Where a packet comes from and where it goes. Ports are as a [`Key`] has
+/// them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Ends {
+    pub(crate) addr: [[u8; 16]; 2],
+    pub(crate) port: [u16; 2],
+}
+
+impl Ends {
+    /// The key of a packet between them.
+    pub(crate) fn key(&self, out: bool, what: (u8, u8)) -> Key {
+        let ([a, b], [x, y]) = (&self.addr, self.port);
+        Key::new(out, what, (a, x), (b, y))
+    }
+}
+
 impl Described {
     /// What its state is found by; none for what has no state of its own.
     pub(crate) fn key(&self) -> Option<Key> {
-        let ports = match self.head {
-            Head::Tcp { ports, .. } | Head::Udp { ports } => ports,
-            Head::Icmp { query, .. } => query_ports(query?),
-            Head::Fragment => return None,
-            Head::Other => [0; 2],
-        };
-        let [src, dst] = &self.between;
-        let what = (self.family, self.proto);
-        Some(Key::new(self.out, what, (src, ports[0]), (dst, ports[1])))
+        let of_its_own = !matches!(self.head, Head::Fragment | Head::Icmp { query: None, .. });
+        of_its_own.then(|| self.ends().key(self.out, (self.family, self.proto)))
+    }
+
+    pub(crate) fn ends(&self) -> Ends {
+        Ends {
+            addr: self.between,
+            port: match self.head {
+                Head::Tcp { ports, .. } | Head::Udp { ports } => ports,
+                Head::Icmp { query: Some(q), .. } => query_ports(q),
+                Head::Icmp { ty, .. } => [0, u16::from(ty)],
+                Head::Fragment | Head::Other => [0; 2],
+            },
+        }
+    }
+
+    /// The same packet between `to`.
+    pub(crate) fn with(&self, to: &Ends) -> Self {
+        let mut p = self.clone();
+        if to.addr[0] != p.between[0] {
+            p.src = to.addr[0];
+        }
+        if to.addr[1] != p.between[1] {
+            p.dst = to.addr[1];
+        }
+        p.between = to.addr;
+        match &mut p.head {
+            Head::Tcp { ports, .. } | Head::Udp { ports } => *ports = to.port,
+            Head::Icmp { query: Some(q), .. } => q.id = to.port[usize::from(!q.asks)],
+            _ => {}
+        }
+        p
     }
 
     /// For the answer to a question that may have gone to all nodes on the
@@ -760,6 +802,11 @@ fn answer_of_all(out: bool, q: Query, dst: &[u8; 16]) -> Key {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Inner {
     pub(crate) key: Key,
+    pub(crate) ends: Ends,
+    pub(crate) proto: u8,
+    /// Where its header is, and its transport's.
+    pub(crate) at: usize,
+    pub(crate) off: usize,
     /// As [`Described::key_to_all`].
     pub(crate) key_to_all: Option<Key>,
     /// Of a TCP segment: only its first eight bytes are sure to be there.
@@ -863,15 +910,17 @@ pub(crate) fn inner(m: &Packet, p: &Described) -> Result<Inner, Reason> {
         (proto::ICMP | proto::ICMP6, _) => return Err(Reason::Normalize),
         _ => [0; 2],
     };
-    // It went the other way.
-    let key = Key::new(
-        !p.out,
-        (p.family, w.proto),
-        (&between[0], ports[0]),
-        (&between[1], ports[1]),
-    );
+    let ends = Ends {
+        addr: between,
+        port: ports,
+    };
     Ok(Inner {
-        key,
+        // It went the other way.
+        key: ends.key(!p.out, (p.family, w.proto)),
+        ends,
+        proto: w.proto,
+        at,
+        off: w.off,
         key_to_all,
         seq,
         asks,

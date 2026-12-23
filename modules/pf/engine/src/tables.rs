@@ -19,6 +19,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use abi::errno::Errno;
 use sync::PerCpuStats;
 
+use crate::places::Net;
 use crate::prefixes::{Prefix, Prefixes};
 use crate::rule::{INET, INET6};
 use crate::rulesets::{Element, PATH, Part, Rulesets, normal};
@@ -187,6 +188,26 @@ impl Content {
     /// The narrowest network that holds `a`.
     pub(crate) fn find(&self, a: &[u8; 16], family: u8) -> Option<(&Prefix, &Arc<Entry>)> {
         self.of(family).of(a)
+    }
+
+    /// Number `i` of `family`'s networks, exceptions not counted
+    /// (`pfr_kentry_byidx`).
+    pub(crate) fn nth(&self, i: usize, family: u8) -> Option<Net> {
+        let mut left = i;
+        self.of(family).first(|p, e| {
+            if e.not {
+                return None;
+            }
+            if left != 0 {
+                left -= 1;
+                return None;
+            }
+            Some(Net {
+                addr: p.addr,
+                bits: p.bits,
+                family,
+            })
+        })
     }
 
     fn get(&self, a: &Address) -> Option<&Arc<Entry>> {

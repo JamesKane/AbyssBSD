@@ -2,10 +2,16 @@
 //! The states: connections that rules let begin, whose further packets, both
 //! ways, pass without asking the rules again.
 //!
-//! They are in one hash table by key. A row's lock guards what is in it; a
-//! state has a lock of its own for what changes with each packet, taken after
-//! the row's if both are. A state that is taken out says so under its own
-//! lock, for whoever found it a moment before.
+//! A state has two keys: what its packets are on the wire, and what they are
+//! inside this host, which differ if it is translated. A packet that comes in
+//! is looked for by the first and one that goes out by the second. Both are in
+//! one hash table; a state with two is in two of its rows, or once in one.
+//!
+//! A row's lock guards what is in it, and of two rows the earlier is locked
+//! first; a state has a lock of its own for what changes with each packet,
+//! taken after a row's if both are. Who ends a state marks it first: from then
+//! on nobody finds it, and whoever found it a moment before can tell. Then it
+//! is taken out of its rows, one at a time.
 //!
 //! Behavior reference: sys/netpfil/pf/pf.c (`pf_state_insert`,
 //! `pf_find_state`, `pf_test_state`, `pf_state_expires`,
@@ -15,12 +21,14 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crypto::siphash::siphash24;
-use sync::SpinLock;
+use sync::{SpinGuard, SpinLock};
 
 use crate::eval::World;
+use crate::nat::{Mapping, Mappings};
+use crate::packet::Ends;
 use crate::rule::{Rule, action};
 use crate::track::{self, Fit, Peer, Segment, level};
 use crate::{DEFAULT_LIMITS, TIMEOUTS, Timeout};
@@ -64,12 +72,21 @@ impl Key {
 
     /// The same packet on its way through this host in the other direction
     /// (`pf_kill_matching_state`).
-    fn through(self) -> Self {
+    pub(crate) fn through(self) -> Self {
         let ([a, b], [x, y]) = (self.addr, self.port);
         Self {
             addr: [b, a],
             port: [y, x],
             ..self
+        }
+    }
+
+    /// The ends of a packet that has it.
+    pub(crate) fn ends(&self, out: bool) -> Ends {
+        let k = if out { self.through() } else { *self };
+        Ends {
+            addr: k.addr,
+            port: k.port,
         }
     }
 
@@ -98,14 +115,18 @@ pub(crate) struct Live {
     /// The way of the first packet, and back.
     pub(crate) packets: [u64; 2],
     pub(crate) bytes: [u64; 2],
-    /// It is out of the table (`PFTM_UNLINKED`).
-    gone: bool,
 }
 
 /// A connection remembered (`struct pf_kstate`).
 #[derive(Debug)]
 pub(crate) struct State {
-    pub(crate) key: Key,
+    /// What its packets are outside, and what they are in this host.
+    pub(crate) wire: Key,
+    pub(crate) stack: Key,
+    /// Those keys' rows.
+    rows: [usize; 2],
+    /// It is, or will be in a moment, out of the table (`PFTM_UNLINKED`).
+    gone: AtomicBool,
     pub(crate) id: u64,
     /// Which way its first packet went.
     pub(crate) out: bool,
@@ -118,6 +139,11 @@ pub(crate) struct State {
     pub(crate) rule: Arc<Rule>,
     pub(crate) anchor: Option<Arc<Rule>>,
     pub(crate) matched: Vec<Arc<Rule>>,
+    /// The one that translates it.
+    pub(crate) nat: Option<Arc<Rule>>,
+    /// Held while it is there.
+    #[allow(dead_code, reason = "its drop is what it is for")]
+    mapping: Option<Mapping>,
     /// What those rules said (`struct pf_rule_actions`).
     pub(crate) acts: Acts,
     pub(crate) created: u64,
@@ -139,12 +165,15 @@ pub(crate) struct Acts {
 /// What a new state is made of.
 #[derive(Debug)]
 pub(crate) struct New<'a> {
-    pub(crate) key: Key,
+    pub(crate) wire: Key,
+    pub(crate) stack: Key,
     pub(crate) out: bool,
     pub(crate) interface: &'a [u8],
     pub(crate) rule: &'a Arc<Rule>,
     pub(crate) anchor: Option<&'a Arc<Rule>>,
     pub(crate) matched: &'a [&'a Arc<Rule>],
+    pub(crate) nat: Option<&'a Arc<Rule>>,
+    pub(crate) mapping: Option<Mapping>,
     pub(crate) acts: Acts,
     /// Of a TCP connection: its first segment.
     pub(crate) segment: Option<Segment>,
@@ -199,21 +228,89 @@ impl State {
         !self.bound || self.interface == interface
     }
 
+    /// Whether some packet could be of this one or of `o`
+    /// (`pf_state_key_attach`).
+    fn is_like(&self, o: &Self) -> bool {
+        let there = self.bound == o.bound && (!self.bound || self.interface == o.interface);
+        there
+            && [false, true].into_iter().any(|out| {
+                let k = self.key(out);
+                let turned = o.wire.family != o.stack.family && k.family == o.stack.family;
+                k == o.key(out)
+                    && (o.wire.family == k.family && o.out == self.out
+                        || turned && o.out != self.out)
+            })
+    }
+
+    /// The key a packet that goes this way is found by.
+    fn key(&self, out: bool) -> &Key {
+        if out { &self.stack } else { &self.wire }
+    }
+
+    /// What a packet that goes this way becomes, if it is to be another.
+    pub(crate) fn beyond(&self, out: bool) -> Option<&Key> {
+        (self.wire != self.stack).then(|| self.key(!out))
+    }
+
+    /// Whether it has ended.
+    pub(crate) fn is_gone(&self) -> bool {
+        // Acquire: with `end`, whatever its end was for has happened.
+        self.gone.load(Ordering::Acquire)
+    }
+
+    /// Ends it, and whether this did, not another.
+    fn end(&self) -> bool {
+        !self.gone.swap(true, Ordering::AcqRel)
+    }
+
+    /// The rules that count it as theirs.
+    fn rules(&self) -> impl Iterator<Item = &Arc<Rule>> {
+        let own = |r: &&Arc<Rule>| {
+            !Arc::ptr_eq(r, &self.rule) && !self.matched.iter().any(|m| Arc::ptr_eq(m, r))
+        };
+        let nat = self.nat.as_ref().filter(own);
+        let others = self.matched.iter().chain(&self.anchor);
+        others.chain(nat).chain([&self.rule])
+    }
+
     /// A packet of its passed (`pf_counters_inc`).
     pub(crate) fn count(&self, live: &mut Live, world: &World, out: bool, len: u32) {
         let way = usize::from(out != self.out);
         live.packets[way] += 1;
         live.bytes[way] += u64::from(len);
         // From who began it, whichever way this one goes.
-        let [a, b] = &self.key.addr;
-        let ends = if self.out { [b, a] } else { [a, b] };
+        let (before, after) = (self.key(self.out), self.key(!self.out));
         let pass = self.rule.set.action == action::PASS;
-        for r in self.matched.iter().chain(&self.anchor) {
-            world.count(r, ends, self.key.family, (out, pass), len);
+        let count = |r: &Rule, k: &Key| {
+            let [a, b] = &k.addr;
+            let ends = if self.out { [b, a] } else { [a, b] };
+            world.count(r, ends, k.family, (out, pass), len);
+        };
+        // As it was up to the rule that translated it, and then as it became.
+        let mut key = before;
+        let mut counted = false;
+        if let Some(n) = self.nat.as_ref().filter(|n| n.is_translation()) {
+            count(n, key);
+            key = after;
+            counted = Arc::ptr_eq(n, &self.rule);
         }
-        world.count(&self.rule, ends, self.key.family, (out, pass), len);
+        for r in &self.matched {
+            count(r, key);
+            if self.nat.as_ref().is_some_and(|n| Arc::ptr_eq(n, r)) {
+                key = after;
+            }
+        }
+        if let Some(a) = &self.anchor {
+            count(a, key);
+        }
+        if !counted {
+            count(&self.rule, key);
+        }
     }
 }
+
+/// One row, locked.
+type Held<'a> = SpinGuard<'a, Vec<Arc<State>>>;
 
 /// What a state says of a packet of its connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,7 +350,7 @@ impl Live {
                 to.level = level::MULTIPLE;
             }
             let both = from.level == level::MULTIPLE && to.level == level::MULTIPLE;
-            self.timeout = match (s.key.proto, both) {
+            self.timeout = match (s.wire.proto, both) {
                 (crate::packet::proto::UDP, false) => Timeout::UdpSingle,
                 (crate::packet::proto::UDP, true) => Timeout::UdpMultiple,
                 (_, false) => Timeout::OtherSingle,
@@ -301,6 +398,7 @@ pub(crate) struct States {
     /// Where the purge goes on.
     next: AtomicUsize,
     limit: AtomicU32,
+    pub(crate) mappings: Arc<Mappings>,
     pub(crate) searches: AtomicU64,
     pub(crate) inserts: AtomicU64,
     pub(crate) removals: AtomicU64,
@@ -326,6 +424,7 @@ impl States {
             id: AtomicU64::new(start),
             next: AtomicUsize::new(0),
             limit: AtomicU32::new(DEFAULT_LIMITS[crate::Limit::States as usize]),
+            mappings: Arc::default(),
             searches: AtomicU64::new(0),
             inserts: AtomicU64::new(0),
             removals: AtomicU64::new(0),
@@ -349,18 +448,54 @@ impl States {
     }
 
     /// `pf_find_state`: the state of a packet with `key` on `interface`.
-    pub(crate) fn find(&self, key: &Key, interface: &[u8]) -> Option<Arc<State>> {
+    pub(crate) fn find(&self, key: &Key, out: bool, interface: &[u8]) -> Option<Arc<State>> {
         self.searches.fetch_add(1, Ordering::Relaxed);
         let row = self.rows[key.row(&self.seed)].lock();
-        // One of this interface alone comes before one of any.
-        let mut found = None;
-        for s in row.iter().filter(|s| s.key == *key && s.is_on(interface)) {
-            if s.bound {
-                return Some(Arc::clone(s));
+        // One of this interface alone comes before one of any, and last one
+        // between families, both of whose sides are on one side of the host.
+        let mut found: Option<(u8, &Arc<State>)> = None;
+        for s in row.iter().filter(|s| s.is_on(interface) && !s.is_gone()) {
+            let rank = if s.key(out) == key {
+                if s.bound {
+                    return Some(Arc::clone(s));
+                }
+                1
+            } else if s.wire.family != s.stack.family && s.key(!out) == key {
+                2
+            } else {
+                continue;
+            };
+            if found.is_none_or(|(r, _)| rank < r) {
+                found = Some((rank, s));
             }
-            found.get_or_insert(s);
         }
-        found.cloned()
+        found.map(|(_, s)| Arc::clone(s))
+    }
+
+    /// `pf_find_state_all`: the first state that packets with `key` have if
+    /// they go `ways`, and whether there are others.
+    pub(crate) fn find_all(&self, key: &Key, ways: &[bool]) -> Option<(Arc<State>, bool)> {
+        self.searches.fetch_add(1, Ordering::Relaxed);
+        let row = self.rows[key.row(&self.seed)].lock();
+        let mut all = ways
+            .iter()
+            .flat_map(|out| row.iter().filter(|s| s.key(*out) == key && !s.is_gone()));
+        let first = Arc::clone(all.next()?);
+        Some((first, all.next().is_some()))
+    }
+
+    /// `pf_find_state_all_exists`.
+    pub(crate) fn exists(&self, key: &Key, out: bool) -> bool {
+        self.searches.fetch_add(1, Ordering::Relaxed);
+        let row = self.rows[key.row(&self.seed)].lock();
+        row.iter().any(|s| s.key(out) == key && !s.is_gone())
+    }
+
+    /// The rows `at`, locked, the second only if it is another.
+    fn both(&self, at: [usize; 2]) -> (Held<'_>, Option<Held<'_>>) {
+        let [a, b] = at;
+        let first = self.rows[a.min(b)].lock();
+        (first, (a != b).then(|| self.rows[a.max(b)].lock()))
     }
 
     /// `pf_create_state` and `pf_state_insert`: remembers a connection by its
@@ -369,7 +504,7 @@ impl States {
     /// # Errors
     ///
     /// Why not.
-    pub(crate) fn insert(&self, n: &New<'_>, now: u64) -> Result<Arc<State>, Refused> {
+    pub(crate) fn insert(&self, n: New<'_>, now: u64) -> Result<Arc<State>, Refused> {
         let set = &n.rule.set;
         if set.max_states != 0 && n.rule.states() >= u64::from(set.max_states) {
             return Err(Refused::RuleLimit);
@@ -389,14 +524,14 @@ impl States {
         made
     }
 
-    fn put(&self, n: &New<'_>, now: u64) -> Result<Arc<State>, Refused> {
+    fn put(&self, n: New<'_>, now: u64) -> Result<Arc<State>, Refused> {
         use crate::packet::proto;
         use crate::rule::flag;
         let single = Peer {
             level: level::SINGLE,
             ..Peer::default()
         };
-        let (from, to, timeout) = match (&n.segment, n.key.proto) {
+        let (from, to, timeout) = match (&n.segment, n.wire.proto) {
             (Some(s), _) => {
                 let (a, b) = track::first(s);
                 (a, b, Timeout::TcpFirstPacket)
@@ -414,7 +549,12 @@ impl States {
             return Err(Refused::Full);
         }
         let s = Arc::new(State {
-            key: n.key,
+            wire: n.wire,
+            stack: n.stack,
+            rows: [n.wire.row(&self.seed), n.stack.row(&self.seed)],
+            gone: AtomicBool::new(false),
+            nat: n.nat.cloned(),
+            mapping: n.mapping,
             id: self.id.fetch_add(1, Ordering::Relaxed),
             out: n.out,
             interface: n.interface.to_vec(),
@@ -432,85 +572,97 @@ impl States {
                 seen: now,
                 packets: [0; 2],
                 bytes: [0; 2],
-                gone: false,
             }),
         });
-        let mut row = self.rows[n.key.row(&self.seed)].lock();
-        let same = |o: &Arc<State>| {
-            o.key == s.key
-                && o.out == s.out
-                && o.bound == s.bound
-                && (!s.bound || o.interface == s.interface)
-        };
-        if let Some(i) = row.iter().position(same) {
-            let over = {
-                let l = row[i].live.lock();
+        let (mut low, mut high) = self.both(s.rows);
+        // `pf_state_key_attach`: it cannot be told from one on the same
+        // interfaces with one of its keys, but a TCP connection that is over
+        // makes way.
+        let mut over = Vec::new();
+        for o in low.iter().chain(high.iter().flat_map(|r| r.iter())) {
+            if o.is_gone() || !s.is_like(o) {
+                continue;
+            }
+            let ended = {
+                let l = o.live.lock();
                 n.segment.is_some() && l.from.level.min(l.to.level) >= level::FIN_WAIT_2
             };
-            if !over {
+            if !ended {
                 return Err(Refused::Exists);
             }
-            let old = row.swap_remove(i);
-            self.forget(&old);
-        } else if row.try_reserve(1).is_err() {
+            over.push(Arc::clone(o));
+        }
+        if low.try_reserve(1).is_err() || high.as_mut().is_some_and(|r| r.try_reserve(1).is_err()) {
             return Err(Refused::Full);
         }
+        over.retain(|o| o.end());
         // Before anyone can find it, and so end it.
         self.inserts.fetch_add(1, Ordering::Relaxed);
-        for r in s.matched.iter().chain(&s.anchor).chain([&s.rule]) {
-            r.did.state_made();
+        s.rules().for_each(|r| r.did.state_made());
+        low.push(Arc::clone(&s));
+        if let Some(high) = &mut high {
+            high.push(Arc::clone(&s));
         }
-        row.push(Arc::clone(&s));
+        drop((low, high));
+        over.iter().for_each(|o| self.unlink(o));
         Ok(s)
     }
 
-    /// `old` is out of its row, whose lock is held.
-    fn forget(&self, old: &State) {
-        old.live.lock().gone = true;
+    /// Takes `old`, which the caller ended, out of its rows.
+    fn unlink(&self, old: &Arc<State>) {
+        let [a, b] = old.rows;
+        for i in [Some(a), (a != b).then_some(b)].into_iter().flatten() {
+            let mut row = self.rows[i].lock();
+            let at = row.iter().position(|o| Arc::ptr_eq(o, old));
+            // What is freed is, once the lock is not held.
+            let gone = at.map(|at| row.swap_remove(at));
+            let left = if row.is_empty() {
+                core::mem::take(&mut *row)
+            } else {
+                Vec::new()
+            };
+            drop(row);
+            drop((gone, left));
+        }
         self.count.fetch_sub(1, Ordering::Relaxed);
         self.removals.fetch_add(1, Ordering::Relaxed);
-        for r in old.matched.iter().chain(&old.anchor).chain([&old.rule]) {
-            r.did.state_gone();
-        }
+        old.rules().for_each(|r| r.did.state_gone());
     }
 
-    /// `pf_remove_state`.
-    pub(crate) fn remove(&self, s: &Arc<State>) {
-        let mut row = self.rows[s.key.row(&self.seed)].lock();
-        if let Some(i) = row.iter().position(|o| Arc::ptr_eq(o, s)) {
-            let old = row.swap_remove(i);
-            self.forget(&old);
+    /// `pf_remove_state`: whether it was there.
+    pub(crate) fn remove(&self, s: &Arc<State>) -> bool {
+        let mine = s.end();
+        if mine {
+            self.unlink(s);
         }
+        mine
     }
 
     /// Takes out what `which` picks of the rows `rows`, and gives each to
-    /// `gone`, with no lock held.
+    /// `gone`, with no lock held. A state is looked at in its wire key's row.
     fn take(
         &self,
         rows: core::ops::Range<usize>,
         mut which: impl FnMut(&State, &Live) -> bool,
         mut gone: impl FnMut(Arc<State>),
     ) {
-        for r in &self.rows[rows] {
+        for i in rows {
             loop {
-                let mut row = r.lock();
-                let picked = row.iter().position(|s| {
-                    let live = *s.live.lock();
-                    which(s, &live)
-                });
-                let Some(i) = picked else {
+                let picked = {
+                    let row = self.rows[i].lock();
+                    let mut mine = row.iter().filter(|s| s.rows[0] == i && !s.is_gone());
+                    mine.find(|s| {
+                        let live = *s.live.lock();
+                        which(s, &live)
+                    })
+                    .cloned()
+                };
+                let Some(old) = picked else {
                     break;
                 };
-                let old = row.swap_remove(i);
-                self.forget(&old);
-                let left = if row.is_empty() {
-                    core::mem::take(&mut *row)
-                } else {
-                    Vec::new()
-                };
-                drop(row);
-                drop(left);
-                gone(old);
+                if self.remove(&old) {
+                    gone(old);
+                }
             }
         }
     }
@@ -533,12 +685,17 @@ impl States {
     }
 
     /// Takes out all that `which` picks, and with `pair` those of the same
-    /// connections on the other side of this host: how many.
-    pub(crate) fn kill(&self, pair: bool, which: impl FnMut(&State, &Live) -> bool) -> usize {
+    /// connections on the other side of this host, found by their keys there,
+    /// or, `translated`, by those here: how many.
+    pub(crate) fn kill(
+        &self,
+        (pair, translated): (bool, bool),
+        which: impl FnMut(&State, &Live) -> bool,
+    ) -> usize {
         let mut n = 0;
         self.take(0..ROWS, which, |s| {
             n += 1;
-            if pair && self.remove_through(&s) {
+            if pair && self.remove_through(&s, translated) {
                 n += 1;
             }
         });
@@ -547,38 +704,27 @@ impl States {
 
     /// `pf_kill_matching_state`: takes out the state `s`'s connection has on
     /// this host's other side, if it is plain which one that is.
-    fn remove_through(&self, s: &State) -> bool {
-        let other = s.key.through();
-        let found = {
-            let row = self.rows[other.row(&self.seed)].lock();
-            let mut all = row.iter().filter(|o| o.key == other && o.out != s.out);
-            match (all.next(), all.next()) {
-                (Some(o), None) => Arc::clone(o),
-                _ => return false,
-            }
+    fn remove_through(&self, s: &State, translated: bool) -> bool {
+        let key = if s.out != translated {
+            &s.stack
+        } else {
+            &s.wire
         };
-        self.remove(&found);
-        true
+        match self.find_all(&key.through(), &[!s.out]) {
+            Some((o, false)) => self.remove(&o),
+            _ => false,
+        }
     }
 
     /// Calls `f` with each.
     pub(crate) fn each(&self, mut f: impl FnMut(&State, &Live)) {
-        for r in &self.rows {
+        for (i, r) in self.rows.iter().enumerate() {
             // The states of a row, held so, not its lock.
             let row: Vec<Arc<State>> = r.lock().iter().map(Arc::clone).collect();
-            for s in row {
+            for s in row.iter().filter(|s| s.rows[0] == i && !s.is_gone()) {
                 let live = *s.live.lock();
-                if !live.gone {
-                    f(&s, &live);
-                }
+                f(s, &live);
             }
         }
-    }
-}
-
-impl Live {
-    /// Whether it was taken out of the table since it was found.
-    pub(crate) fn is_gone(&self) -> bool {
-        self.gone
     }
 }

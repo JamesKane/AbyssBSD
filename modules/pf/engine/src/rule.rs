@@ -15,6 +15,7 @@ use net::netlink::Msg;
 use sync::PerCpuStats;
 
 use crate::TIMEOUTS;
+use crate::pools::{self, Choice, Member};
 use crate::rulesets::{PATH, normal};
 use crate::tables::Table;
 use crate::tags::Tag;
@@ -28,7 +29,17 @@ pub(crate) const INET6: u8 = 28;
 pub(crate) mod action {
     pub(crate) const PASS: u8 = 0;
     pub(crate) const DROP: u8 = 1;
+    pub(crate) const SCRUB: u8 = 2;
+    pub(crate) const NO_SCRUB: u8 = 3;
+    pub(crate) const NAT: u8 = 4;
+    pub(crate) const NO_NAT: u8 = 5;
+    pub(crate) const BINAT: u8 = 6;
+    pub(crate) const NO_BINAT: u8 = 7;
+    pub(crate) const RDR: u8 = 8;
+    pub(crate) const NO_RDR: u8 = 9;
     pub(crate) const MATCH: u8 = 12;
+    /// The rules that keep others from translating.
+    pub(crate) const NO: [u8; 3] = [NO_NAT, NO_BINAT, NO_RDR];
 }
 
 /// `PFRULE_*` in `rule_flag`.
@@ -233,17 +244,34 @@ impl Value for Rate {
     }
 }
 
-/// How a pool chooses (`struct pf_kpool` without its addresses). Kept and
-/// told; a rule with addresses in a pool is refused until stage F3.
+/// What a rule has addresses for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Use {
+    /// `nat-to`.
+    Nat = 0,
+    /// `rdr-to`, and all that `nat`, `rdr` and `binat` rules do.
+    Rdr = 1,
+    /// `route-to` and its like.
+    Route = 2,
+}
+
+pub(crate) const USES: usize = Use::Route as usize + 1;
+
+/// How a pool chooses (`struct pf_kpool` without its addresses, which are a
+/// [`Choice`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Pool {
-    key: [u8; 16],
-    counter: [u8; 16],
-    index: u32,
-    ports: [u16; 2],
-    options: u8,
-    /// `struct pf_mape_portset`.
-    mape: (u8, u8, u16),
+    pub(crate) key: [u8; 16],
+    pub(crate) counter: [u8; 16],
+    /// The entry of a table it begins after.
+    pub(crate) index: u32,
+    /// In the host's order; 0 and 0 to leave a port as it is.
+    pub(crate) ports: [u16; 2],
+    /// `PF_POOL_*`.
+    pub(crate) options: u8,
+    /// `struct pf_mape_portset`: the offset, and the length and the value of
+    /// this host's own bits.
+    pub(crate) mape: (u8, u8, u16),
 }
 
 impl Value for Pool {
@@ -464,7 +492,21 @@ const MAX_PRIORITY: u8 = 7;
 /// `-1`: the packet's own routing table.
 pub(crate) const OWN_TABLE: u32 = u32::MAX;
 
+impl Pool {
+    pub(crate) fn is_sticky(&self) -> bool {
+        self.options & pools::STICKY != 0
+    }
+}
+
 impl Settings {
+    pub(crate) fn pool(&self, u: Use) -> &Pool {
+        match u {
+            Use::Nat => &self.nat,
+            Use::Rdr => &self.rdr,
+            Use::Route => &self.route_pool,
+        }
+    }
+
     /// `pf_ioctl_addrule`'s checks of a rule by itself. One that asks for
     /// what is not here yet is refused: accepted and not acted on, it would
     /// leave its writer believing in a protection there is not.
@@ -524,8 +566,14 @@ impl Settings {
             | self.max_src_rate_limit;
         [
             (
-                !matches!(self.action, action::PASS | action::DROP | action::MATCH),
-                "a translation or scrub rule",
+                matches!(self.action, action::SCRUB | action::NO_SCRUB),
+                "a scrub rule",
+            ),
+            (
+                [&self.nat, &self.rdr, &self.route_pool]
+                    .iter()
+                    .any(|p| p.is_sticky()),
+                "sticky-address",
             ),
             (self.route != 0, "route-to"),
             (self.flags & !KNOWN != 0, "an option of a rule"),
@@ -719,6 +767,8 @@ pub(crate) struct Rule {
     pub(crate) call: Option<Call>,
     /// The tables its source and destination name.
     pub(crate) tables: [Option<Arc<Table>>; 2],
+    /// The addresses it translates and routes to, by [`Use`].
+    pub(crate) pools: [Choice; USES],
     /// The tag it gives, and the one it asks for.
     pub(crate) tag: Option<Arc<Tag>>,
     pub(crate) tagged: Option<Arc<Tag>>,
@@ -732,7 +782,25 @@ pub(crate) struct Rule {
 
 impl Rule {
     pub(crate) fn new(set: Settings, number: u32, call: Option<Call>, by: (u32, u32)) -> Self {
+        Self::pooled(set, number, call, by, Default::default())
+    }
+
+    /// One with addresses.
+    pub(crate) fn pooled(
+        set: Settings,
+        number: u32,
+        call: Option<Call>,
+        by: (u32, u32),
+        members: [Vec<Member>; USES],
+    ) -> Self {
+        let [nat, rdr, route] = members;
+        let pools = [
+            Choice::new(nat, &set.nat),
+            Choice::new(rdr, &set.rdr),
+            Choice::new(route, &set.route_pool),
+        ];
         let mut r = Self {
+            pools,
             set,
             number,
             call,
@@ -748,6 +816,29 @@ impl Rule {
         r.hash(&mut h);
         r.digest = h.finish();
         r
+    }
+
+    /// The rule for what no other is about, which passes
+    /// (`V_pf_default_rule`).
+    pub(crate) fn fallback() -> Arc<Self> {
+        let set = Settings {
+            rtable: OWN_TABLE,
+            ..Settings::default()
+        };
+        Arc::new(Self::new(set, u32::MAX, None, (0, 0)))
+    }
+
+    /// Every table it names.
+    pub(crate) fn all_tables(&self) -> impl Iterator<Item = &Arc<Table>> {
+        let members = self.pools.iter().flat_map(|p| &p.members);
+        let own = self.tables.iter().flatten();
+        own.chain(members.filter_map(|m| m.table.as_ref()))
+    }
+
+    /// Whether it translates by itself, being of the kinds before the filter
+    /// rules (`nat`, `binat`, `rdr`).
+    pub(crate) fn is_translation(&self) -> bool {
+        matches!(self.set.action, action::NAT | action::BINAT | action::RDR)
     }
 
     /// `pf_handle_getrule`'s reply, for a rule of the anchor at `from` whose
@@ -850,7 +941,13 @@ impl Rule {
         ] {
             h.update(n);
         }
-        for (p, next_hop) in [(&s.nat, 0), (&s.rdr, 0), (&s.route_pool, INET6)] {
+        for (u, next_hop) in [(Use::Nat, 0), (Use::Rdr, 0), (Use::Route, INET6)] {
+            let p = s.pool(u);
+            if let Some(m) = self.pools[u as usize].members.first() {
+                h.update(&m.raw());
+                h.update(m.interface.bytes());
+                h.update(&[m.family]);
+            }
             h.update(&p.key);
             h.update(&p.counter);
             h.update(&[p.mape.0, p.mape.1]);
@@ -950,7 +1047,7 @@ impl Rule {
 }
 
 /// `b` in a field of `N` bytes.
-fn padded<const N: usize>(b: &[u8]) -> [u8; N] {
+pub(crate) fn padded<const N: usize>(b: &[u8]) -> [u8; N] {
     let mut out = [0; N];
     for (o, b) in out.iter_mut().zip(b) {
         *o = *b;

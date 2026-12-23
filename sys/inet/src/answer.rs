@@ -31,12 +31,16 @@ pub(crate) fn send(vnet: &Arc<Vnet>, a: Answer) {
             ty,
             code,
             v6,
+            mtu,
+            filtered,
         } => {
-            m.hdr.flags |= flags::SKIP_FIREWALL;
+            if !filtered {
+                m.hdr.flags |= flags::SKIP_FIREWALL;
+            }
             if v6 {
-                icmp6::error(vnet, m, ty, code, 0);
+                icmp6::error(vnet, m, ty, code, mtu as usize);
             } else {
-                icmp::error(vnet, m, ty, code, [0; 4], 0);
+                icmp::error(vnet, m, ty, code, [0; 4], mtu);
             }
         }
     }

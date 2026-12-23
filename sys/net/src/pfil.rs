@@ -76,6 +76,10 @@ pub enum Answer {
         ty: u8,
         code: u8,
         v6: bool,
+        /// How long a packet may be, for the errors that say so.
+        mtu: u32,
+        /// It goes through the filter, as any that this host sends.
+        filtered: bool,
     },
 }
 
