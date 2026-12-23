@@ -191,7 +191,10 @@ fn classify(s: &Sleepable, p: &Process, report: &crate::arch::TrapReport) -> Opt
         Trap::Undefined => Some(Fault::new(SIGILL, ILL_ILLTRP, f.far, ec)),
         Trap::Other(0x18) => Some(Fault::new(SIGILL, ILL_PRVOPC, pc, ec)),
         Trap::IllegalState => Some(Fault::new(SIGILL, ILL_ILLOPC, pc, ec)),
-        Trap::SError => Some(Fault::new(SIGBUS, BUS_OBJERR, pc, ec)),
+        // A device access that failed after the instruction that made it, most
+        // likely the kernel's: this thread only ran when it was reported
+        // (FreeBSD's `do_serror` panics from either mode).
+        Trap::SError => crate::panic::fatal_trap(report),
         // A trapped floating-point exception: the ISS says which.
         Trap::Other(0x2c) => {
             let iss = u32::try_from(f.esr & 0x9f).unwrap_or(0);
