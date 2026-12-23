@@ -4,6 +4,7 @@
 //!
 //! Behavior reference: sys/netpfil/pf/pf.c (`pf_route`, `pf_route6`).
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 
 use abi::net::iff;
@@ -70,6 +71,10 @@ impl Route {
     }
 }
 
+/// The packet that one across is about, if it is an ICMP error; what it becomes;
+/// and whether both sides do.
+pub(crate) type Across = (Option<Box<Inner>>, Far, bool);
+
 /// What a packet that is about to go on is.
 pub(crate) struct Going<'a> {
     pub(crate) p: Described,
@@ -82,7 +87,7 @@ pub(crate) struct Going<'a> {
     /// If it goes on as a packet of the other IP version: that, or, with the
     /// first, an error about such a one; and whether the rules it leaves by
     /// need not be asked.
-    pub(crate) far: Option<(Option<Inner>, Far, bool)>,
+    pub(crate) far: Option<Across>,
 }
 
 /// What is left of a packet for its routes to decide.

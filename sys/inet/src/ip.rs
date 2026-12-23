@@ -679,7 +679,8 @@ pub(crate) fn mpath_select<'a>(
         return r;
     }
     let mut group: Vec<&net::ifnet::Route> = routes.iter().filter(same).collect();
-    group.sort_by_key(|x| x.nhidx);
+    // In place: a stable sort of many takes 4 KB of the stack.
+    group.sort_unstable_by_key(|x| x.nhidx);
     let gcd = |mut a: u32, mut b: u32| {
         while b != 0 {
             (a, b) = (b, a % b);

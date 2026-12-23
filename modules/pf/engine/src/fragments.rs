@@ -375,6 +375,7 @@ fn join(of: &Of, q: Queue) -> Result<Packet, Reason> {
 /// or if it came in pieces and is of IPv6 each of them that is too long, as it
 /// is to be cut again, for its sender knows of no other. If not even what is in
 /// a piece can go, it is about the whole (`pf_max_frag_size`).
+#[inline(never)]
 pub(crate) fn told_of(mut m: Packet, mtu: u32, mut tell: impl FnMut(Packet)) {
     let Some(c) = m.hdr.pieces.take() else {
         return tell(m);

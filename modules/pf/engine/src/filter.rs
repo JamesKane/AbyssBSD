@@ -18,20 +18,20 @@ use sync::SpinLock;
 use crate::across::{self, Far};
 use crate::cookies::Asked;
 use crate::edit::{self, Edit, Options};
-use crate::eval::{Scene, World};
+use crate::eval::{self, Scene, World};
 use crate::fragments::{pieces_across, told_of};
 use crate::ifaces;
 use crate::log::{NOBODY, Note, asks, user_of};
-use crate::packet::{self, Described, Ends, Head, Inner, Reason, proto};
+use crate::packet::{self, Bad, Described, Ends, Head, Inner, Reason, proto};
 use crate::places;
 use crate::pools::{self, Chosen};
 use crate::rewrite::{Shift, rewrite, rewrite_quoted};
-use crate::route::{Going, Left, Route, how};
+use crate::route::{Across, Going, Left, Route, how};
 use crate::rule::{INET, INET6, Rule, Use, action, flag, keep};
 use crate::scrub;
 use crate::sources::{For, Full, Overload, Wants};
 use crate::stamps::{Seen, Stamps};
-use crate::states::{Acts, Answer, Around, Begin, Holds, New, Refused, Say, State, States};
+use crate::states::{Acts, Answer, Around, Begin, Holds, Key, New, Refused, Say, State, States};
 use crate::track::{ACK, FIN, RST, SCALED, SYN, Segment, at_or_after, level};
 use crate::{Limited, Pf, Timeout};
 
@@ -87,15 +87,16 @@ struct Decided<'a> {
     edit: Option<Edit>,
 }
 
-/// What is to be made of a packet that is translated.
-#[derive(Clone, Copy, Debug)]
+/// What is to be made of a packet that is translated. What few are is boxed:
+/// this is on the stack more than once.
+#[derive(Clone, Debug)]
 pub(crate) enum Change {
     /// It is between others.
     Ends(Ends),
     /// The packet that it, an ICMP error, is about is.
-    Quoted(Inner, Ends),
+    Quoted(Box<Inner>, Ends),
     /// It, or the packet it is about, is of the other IP version.
-    Far(Option<Inner>, Far),
+    Far(Option<Box<Inner>>, Far),
 }
 
 /// The state a packet is of, and what it becomes by it.
@@ -262,21 +263,7 @@ impl Pf {
             // Held until the rest of the packet comes.
             Ok(None) => return Next::Done(Verdict::Consumed),
             Err(bad) => {
-                // A piece that is wrong with the others is gone by now.
-                if !m.is_empty() {
-                    let at = Scene {
-                        packet: Some(&m),
-                        ..scene(&m.hdr)
-                    };
-                    let r = world.fallback();
-                    let note = Note::of(r).end(Some(bad.why));
-                    note.tell(&at, (family, out), r);
-                }
-                if let Some(what) = bad.what
-                    && self.settings.lock().debug >= MISC
-                {
-                    net::log(7, what);
-                }
+                self.malformed(&m, scene(&m.hdr), (family, out), world, &bad);
                 return Next::Done(self.dropped(bad.why));
             }
         };
@@ -317,45 +304,33 @@ impl Pf {
         {
             known = self.remake(vnet, at, (&m, &p), on, size);
         }
-        let decided = known.and_then(|known| {
-            let d = match &known {
-                Some((s, _, edit)) => Decided {
+        let decided = known.and_then(|known| match known {
+            Some((s, change, edit)) => {
+                let d = Decided {
                     judged: None,
                     begun: None,
                     pass: true,
                     same_way: s.out == p.out,
                     acts: s.acts.clone(),
                     by: s.nat.clone(),
-                    edit: *edit,
-                },
-                None => {
-                    let systems = world.asks_systems().then(|| {
-                        let known = self.fingerprints.lock();
-                        known.of(&m, &p)
-                    });
-                    let systems = systems.flatten();
-                    let at = Scene {
-                        systems: systems.as_deref(),
-                        packet: Some(&m),
-                        ..scene(&m.hdr)
-                    };
-                    let (d, change) = self.judge(world, (&m, &p), &at, acts, (now, remade))?;
-                    return Ok((None, change, d));
-                }
-            };
-            let (s, change) = known.map(|(s, change, _)| (s, change)).unzip();
-            Ok((s, change.flatten(), d))
+                    edit,
+                };
+                Ok((Some(s), change, d))
+            }
+            None => {
+                let at = scene(&m.hdr);
+                let by_rule = self.unknown(world, (&m, &p), &at, acts, (now, remade));
+                let (d, change) = by_rule?;
+                Ok((None, change, d))
+            }
         });
         let (known, change, mut d) = match decided {
             Ok(x) => x,
             Err(No(why, s)) => {
                 if let Some(s) = s.filter(|s| s.acts.log != 0) {
-                    let at = Scene {
-                        packet: Some(&m),
-                        ..scene(&m.hdr)
-                    };
                     let end = (s.acts.log, Some(why), false);
-                    ended((&at, &p), None, (By::of(&s), Some(&s)), end);
+                    let by = (By::of(&s), Some(&*s));
+                    ended_of(&m, (scene(&m.hdr), &p), None, by, end);
                 }
                 count(on, (p.family, p.out, false), p.total);
                 let v = self.dropped(why);
@@ -377,14 +352,10 @@ impl Pf {
             d.pass = false;
         }
         if d.acts.log != 0 || wrong.is_some() {
-            let at = Scene {
-                packet: Some(&m),
-                ..scene(&m.hdr)
-            };
             let s = known.as_deref().or(d.begun.as_deref());
             if let Some(by) = d.judged.or(s.map(By::of)) {
                 let end = (d.acts.log, wrong.or(refused), wrong.is_some());
-                ended((&at, &p), change.as_ref(), (by, s), end);
+                ended_of(&m, (scene(&m.hdr), &p), change.as_ref(), (by, s), end);
             }
         }
         // Going out, one for the other IP version is of that.
@@ -400,23 +371,16 @@ impl Pf {
         if let Some(s) = &known {
             s.count(&mut s.live.lock(), world, (out, p.family), len);
         }
-        let far = match change {
+        let (far, change) = match change {
             // Of one that comes in by a rule about those, both sides do.
             Some(Change::Far(inner, to)) => {
-                Some((inner, to, known.as_ref().is_none_or(|s| !s.out)))
+                let both = known.as_ref().is_none_or(|s| !s.out);
+                (Some((inner, to, both)), None)
             }
-            _ => None,
+            near => (None, near),
         };
-        let going = (far.is_some() || d.acts.route.is_some()).then(|| {
-            Box::new(Going {
-                p: p.clone(),
-                on,
-                same_way: d.same_way,
-                acts: d.acts.clone(),
-                state: known,
-                far,
-            })
-        });
+        let going =
+            (far.is_some() || d.acts.route.is_some()).then(|| going(&p, on, &d, (known, far)));
         if let Some(going) = going.as_ref().filter(|g| g.far.is_none()) {
             // While it can still be told about the packet that was sent.
             m = match self.may_go(v, going, m) {
@@ -463,6 +427,48 @@ impl Pf {
             Some(going) => Next::On(going, m),
             None => Next::Done(Verdict::Pass(m)),
         }
+    }
+
+    /// Tells of `m`, which is not even shown to the rules.
+    #[inline(never)]
+    fn malformed(&self, m: &Packet, at: Scene<'_>, way: (u8, bool), world: &World, bad: &Bad) {
+        // A piece that is wrong with the others is gone by now.
+        if !m.is_empty() {
+            let at = Scene {
+                packet: Some(m),
+                ..at
+            };
+            let r = world.fallback();
+            Note::of(r).end(Some(bad.why)).tell(&at, way, r);
+        }
+        if let Some(what) = bad.what
+            && self.settings.lock().debug >= MISC
+        {
+            net::log(7, what);
+        }
+    }
+
+    /// [`Self::judge`], with what is known of the look of the packet.
+    #[inline(never)]
+    fn unknown<'w>(
+        &self,
+        world: &'w World,
+        (m, p): (&Packet, &Described),
+        at: &Scene<'_>,
+        acts: Acts,
+        when: (u64, bool),
+    ) -> Result<(Decided<'w>, Option<Change>), Reason> {
+        let systems = world.asks_systems().then(|| {
+            let known = self.fingerprints.lock();
+            known.of(m, p)
+        });
+        let systems = systems.flatten();
+        let at = Scene {
+            systems: systems.as_deref(),
+            packet: Some(m),
+            ..*at
+        };
+        self.judge(world, (m, p), &at, acts, when)
     }
 
     /// `pf_translate_af` and `pf_route`: sends `m`, which is `p`, on as packet
@@ -519,7 +525,7 @@ impl Pf {
         let pieces = m.hdr.pieces.take().filter(|_| !v6);
         let pieces = pieces.and_then(pieces_across);
         let len = pieces.map_or_else(
-            || across::len(p, inner),
+            || across::len(p, inner.map(|i| &**i)),
             |c| usize::from(c.unfragmentable) + 8 + usize::from(c.most.get() & !7),
         );
         // IPv4 can cut it.
@@ -529,7 +535,7 @@ impl Pf {
         }
         let less = u8::from(!p.out);
         let id = (self.host.random)();
-        match across::rewrite(&mut m, p, inner, to, (less, id)) {
+        match across::rewrite(&mut m, p, inner.map(|i| &**i), to, (less, id)) {
             Ok(true) => {}
             Ok(false) => return Verdict::Dropped,
             Err(_) => return self.dropped(Reason::Memory),
@@ -659,7 +665,7 @@ impl Pf {
             Answer::Pass => Ok(Some((
                 s,
                 change,
-                edit.is_any().then_some(Edit::Segment(edit)),
+                edit.is_any().then(|| Edit::Segment(Box::new(edit))),
             ))),
             Answer::Bad => Err(No(Reason::BadState, Some(s))),
             Answer::BadTimestamp => Err(No(Reason::BadTimestamp, Some(s))),
@@ -783,9 +789,9 @@ impl Pf {
                     proto: k.proto,
                     ends: k.ends(!p.out && s.out),
                 };
-                Some(Change::Far(Some(inner), to))
+                Some(Change::Far(Some(Box::new(inner)), to))
             }
-            k => k.map(|k| Change::Quoted(inner, k.ends(!p.out))),
+            k => k.map(|k| Change::Quoted(Box::new(inner), k.ends(!p.out))),
         };
         Ok(Some((s, change, edit)))
     }
@@ -802,11 +808,9 @@ impl Pf {
         world: &'w World,
         (m, p): (&Packet, &Described),
         at: &Scene<'_>,
-        mut acts: Acts,
+        acts: Acts,
         (now, remade): (u64, bool),
     ) -> Result<(Decided<'w>, Option<Change>), Reason> {
-        let (vnet, on) = (at.vnet, at.on);
-
         if world.is_empty() {
             self.reasons.add(Reason::Match as usize);
             let d = Decided {
@@ -820,9 +824,25 @@ impl Pf {
             };
             return Ok((d, None));
         }
+        // Out of line, each: what follows takes much of the stack, and so does
+        // going through the rules.
+        let mut found = world.ask(p, at)?;
+        self.carry_out(world, (m, p), at, (&mut found, acts), (now, remade))
+    }
+
+    /// Does what the rules said.
+    #[inline(never)]
+    fn carry_out<'w>(
+        &self,
+        world: &'w World,
+        (m, p): (&Packet, &Described),
+        at: &Scene<'_>,
+        (found, mut acts): (&mut eval::Verdict<'w>, Acts),
+        (now, remade): (u64, bool),
+    ) -> Result<(Decided<'w>, Option<Change>), Reason> {
+        let (vnet, on) = (at.vnet, at.on);
         // A `scrub` rule that says so makes a state of any connection.
         let normal = acts.timestamps;
-        let mut found = world.ask(p, at)?;
         if let Some(t) = found.fib {
             acts.table = t.into();
         }
@@ -917,105 +937,13 @@ impl Pf {
         // could not be told otherwise.
         if pass
             && (r.set.keep_state != 0 || found.nat.is_some() || normal)
-            && let (Some(before), Some(mut after)) = (p.key(), to.key())
+            && let (Some(before), Some(after)) = (p.key(), to.key())
         {
-            let mut bound = Some(on.names.name.as_bytes());
-            let route = acts.route.as_deref();
-            match route.map(|r| r.how) {
-                Some(how::TO) if p.out => bound = route.map(|r| r.interface.bytes()),
-                // By its first answer.
-                Some(how::REPLY) => bound = None,
-                _ => {}
-            }
-            if let Some(far) = &found.far {
-                // Its answers come in there.
-                after = far.ends.key(true, (far.family, far.proto));
-                if let Some(r) = route.filter(|r| r.how == how::TO) {
-                    bound = Some(r.interface.bytes());
-                } else if !p.out {
-                    let fib = u16::try_from(acts.table).unwrap_or(m.hdr.fib);
-                    let by = places::way_to(&far.ends.addr[1], far.family, at.view, fib);
-                    bound = by.map(|(i, _)| i.names.name.as_bytes());
-                }
-            }
-            let (wire, stack) = if p.out {
-                (after, before)
-            } else {
-                (before, after)
-            };
-            let segment = match p.head {
-                Head::Tcp { segment, .. } => Some(segment),
-                _ => None,
-            };
-            // One that is to have a state and cannot is told of if its rules
-            // tell of anything.
-            let asks = r.set.log != 0 || found.nat.is_some_and(|n| n.set.log != 0);
-            let failed = |why: &Reason| failed(why, asks || *why == Reason::Memory);
-            let mut start = Start {
-                begin: Begin::Plain,
-                stamps: None,
-                edit: edit::Segment::default(),
-            };
-            if let Some(s) = &segment {
-                let first = self.first((m, p, s), at, r, (acts, remade));
-                start = first.inspect_err(failed)?;
-            }
-            let begin = start.begin;
-            // `set fail-policy return`.
-            let refuse = |why: &Reason| {
-                failed(why);
-                if r.set.flags & flag::RETURN != 0 {
-                    self.refuse(vnet, (m, p), on, r, acts.table);
-                }
-            };
-            let from = |rule, addr| Wants {
-                rule,
-                addr,
-                family: p.family,
-            };
-            // It is remembered as it was before it was translated.
-            let nat = found.nat.zip(found.by);
-            let nat = nat.map(|(n, by)| (from(n, &p.src), by));
-            let sources = self.hold(&from(r, &to.src), routed, nat, now);
-            let new = New {
-                sources: sources.inspect_err(refuse)?,
-                begin,
-                stamps: start.stamps,
-                wire,
-                stack,
-                out: p.out,
-                interface: on.names.name.as_bytes(),
-                bound: bound.filter(|_| r.set.flags & flag::IF_BOUND != 0),
-                rule: r,
-                anchor: found.anchor,
-                matched: &found.matched,
-                nat: found.nat,
-                mapping: found.mapping.take(),
-                acts: Acts {
-                    log: (logs | found.nat.map_or(0, |n| n.set.log)) & asks::ALL,
-                    ..acts.clone()
-                },
-                segment,
-            };
-            let s = self.begin(new, now).inspect_err(refuse)?;
-            if let (Begin::Proxied(seq, size), Some(t)) = (begin, segment) {
-                let say = Say {
-                    back: true,
-                    seq,
-                    ack: t.seq.wrapping_add(1),
-                    flags: SYN | ACK,
-                    window: 0,
-                    size,
-                    free: true,
-                };
-                self.say(p, on, None, &say, acts);
-                let why = Some(Reason::SynProxy);
-                let end = (s.acts.log, why, false);
-                ended((at, p), change.as_ref(), (by, Some(&s)), end);
-                return Err(Reason::SynProxy);
-            }
-            decided.edit = start.edit.is_any().then_some(Edit::Segment(start.edit));
-            if self.fits(p, acts) {
+            let to = (change.as_ref(), [before, after], routed);
+            let begun = self.follow(at, (m, p), (found, by, acts), to, (now, remade));
+            let (s, edit) = begun?;
+            decided.edit = edit;
+            if self.fits(p, &decided.acts) {
                 s.count(&mut s.live.lock(), world, (p.out, p.family), p.total);
             }
             decided.begun = Some(s);
@@ -1038,6 +966,127 @@ impl Pf {
             }
         }
         Ok((decided, change))
+    }
+
+    /// The state of the connection that `m` begins by the rules, and what that
+    /// changes in it. `keys`: as it is, and as it is to be.
+    ///
+    /// # Errors
+    ///
+    /// Why it has none.
+    #[inline(never)]
+    fn follow(
+        &self,
+        at: &Scene<'_>,
+        (m, p): (&Packet, &Described),
+        (found, by, acts): (&mut eval::Verdict<'_>, By<'_>, &Acts),
+        (change, [before, mut after], routed): (Option<&Change>, [Key; 2], Option<Chosen>),
+        (now, remade): (u64, bool),
+    ) -> Result<(Arc<State>, Option<Edit>), Reason> {
+        let (vnet, on, r) = (at.vnet, at.on, by.rule);
+        let src = found.to.as_ref().unwrap_or(p).src;
+        let mut bound = Some(on.names.name.as_bytes());
+        let route = acts.route.as_deref();
+        match route.map(|r| r.how) {
+            Some(how::TO) if p.out => bound = route.map(|r| r.interface.bytes()),
+            // By its first answer.
+            Some(how::REPLY) => bound = None,
+            _ => {}
+        }
+        if let Some(far) = &found.far {
+            // Its answers come in there.
+            after = far.ends.key(true, (far.family, far.proto));
+            if let Some(r) = route.filter(|r| r.how == how::TO) {
+                bound = Some(r.interface.bytes());
+            } else if !p.out {
+                let fib = u16::try_from(acts.table).unwrap_or(m.hdr.fib);
+                let by = places::way_to(&far.ends.addr[1], far.family, at.view, fib);
+                bound = by.map(|(i, _)| i.names.name.as_bytes());
+            }
+        }
+        let (wire, stack) = if p.out {
+            (after, before)
+        } else {
+            (before, after)
+        };
+        let segment = match p.head {
+            Head::Tcp { segment, .. } => Some(segment),
+            _ => None,
+        };
+        // One that is to have a state and cannot is told of if its rules
+        // tell of anything.
+        let asks = r.set.log != 0 || found.nat.is_some_and(|n| n.set.log != 0);
+        let failed = |why: &Reason| {
+            let force = asks || *why == Reason::Memory;
+            let end = (acts.log, Some(*why), force);
+            ended((at, p), change, (by, None), end);
+        };
+        let mut start = Start {
+            begin: Begin::Plain,
+            stamps: None,
+            edit: edit::Segment::default(),
+        };
+        if let Some(s) = &segment {
+            let first = self.first((m, p, s), at, r, (acts, remade));
+            start = first.inspect_err(failed)?;
+        }
+        let begin = start.begin;
+        // `set fail-policy return`.
+        let refuse = |why: &Reason| {
+            failed(why);
+            if r.set.flags & flag::RETURN != 0 {
+                self.refuse(vnet, (m, p), on, r, acts.table);
+            }
+        };
+        let from = |rule, addr| Wants {
+            rule,
+            addr,
+            family: p.family,
+        };
+        // It is remembered as it was before it was translated.
+        let nat = found.nat.zip(found.by);
+        let nat = nat.map(|(n, by)| (from(n, &p.src), by));
+        let sources = self.hold(&from(r, &src), routed, nat, now);
+        let new = New {
+            sources: sources.inspect_err(refuse)?,
+            begin,
+            stamps: start.stamps,
+            wire,
+            stack,
+            out: p.out,
+            interface: on.names.name.as_bytes(),
+            bound: bound.filter(|_| r.set.flags & flag::IF_BOUND != 0),
+            rule: r,
+            anchor: found.anchor,
+            matched: &found.matched,
+            nat: found.nat,
+            mapping: found.mapping.take(),
+            acts: Acts {
+                log: (acts.log | found.nat.map_or(0, |n| n.set.log)) & asks::ALL,
+                ..acts.clone()
+            },
+            segment,
+        };
+        let s = self.begin(new, now).inspect_err(refuse)?;
+        if let (Begin::Proxied(seq, size), Some(t)) = (begin, segment) {
+            let say = Say {
+                back: true,
+                seq,
+                ack: t.seq.wrapping_add(1),
+                flags: SYN | ACK,
+                window: 0,
+                size,
+                free: true,
+            };
+            self.say(p, on, None, &say, acts);
+            let why = Some(Reason::SynProxy);
+            let end = (s.acts.log, why, false);
+            ended((at, p), change, (by, Some(&s)), end);
+            return Err(Reason::SynProxy);
+        }
+        let edit = start.edit;
+        let edit = edit.is_any().then(|| Edit::Segment(Box::new(edit)));
+        Ok((s, edit))
     }
 
     /// Whether a packet that passes the rules is not dropped after all.
@@ -1415,6 +1464,39 @@ impl Pf {
             Refused::Exists => Reason::StateInsert,
         })
     }
+}
+
+#[inline(never)]
+fn going<'a>(
+    p: &Described,
+    on: &'a IfView,
+    d: &Decided<'_>,
+    (state, far): (Option<Arc<State>>, Option<Across>),
+) -> Box<Going<'a>> {
+    Box::new(Going {
+        p: p.clone(),
+        on,
+        same_way: d.same_way,
+        acts: d.acts.clone(),
+        state,
+        far,
+    })
+}
+
+/// [`ended`], of `m`.
+#[inline(never)]
+fn ended_of(
+    m: &Packet,
+    (at, p): (Scene<'_>, &Described),
+    to: Option<&Change>,
+    by: (By<'_>, Option<&State>),
+    end: (u8, Option<Reason>, bool),
+) {
+    let at = Scene {
+        packet: Some(m),
+        ..at
+    };
+    ended((&at, p), to, by, end);
 }
 
 /// Tells what became of a packet, if the rule that decided asks to hear of

@@ -126,6 +126,7 @@ impl Pf {
     /// # Errors
     ///
     /// Why it is dropped.
+    #[inline(never)]
     pub(crate) fn normalize(
         &self,
         m: &mut Packet,

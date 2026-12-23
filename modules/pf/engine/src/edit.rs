@@ -10,6 +10,8 @@
 //! Behavior reference: sys/netpfil/pf/pf.c (`pf_tcp_track_full`,
 //! `pf_modulate_sack`, `pf_test_state_icmp`).
 
+use alloc::boxed::Box;
+
 use mbuf::{NoBufs, Packet};
 
 use crate::packet::{Described, Inner};
@@ -21,9 +23,9 @@ use crate::scrub::{self, option, patch};
 const SACK: u8 = 5;
 
 /// What is to be another in a packet that passes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Edit {
-    Segment(Segment),
+    Segment(Box<Segment>),
     /// The number of the segment that an ICMP error is about.
     Quoted {
         at: usize,

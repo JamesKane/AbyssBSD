@@ -726,7 +726,9 @@ impl Bridge {
 
     /// `bridge_input`: frame `m` (header `eh`) arrived on member
     /// `m.hdr.rcvif`. What this host takes comes back, its receiving
-    /// interface the one it is for; the rest is forwarded here.
+    /// interface the one it is for; the rest is forwarded here. Out of line:
+    /// what it takes of the stack is not to be under a packet for this host.
+    #[inline(never)]
     pub fn input(
         &self,
         vnet: &Arc<Vnet>,

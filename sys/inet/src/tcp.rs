@@ -2156,6 +2156,7 @@ fn input(vnet: &Arc<Vnet>, st: &state::State, m: Packet, a: &Arrival) {
 
 /// `dropwithreset` for a segment no connection takes: a reset, unless
 /// the segment is one or `net.inet.tcp.blackhole` says not to.
+#[inline(never)]
 fn closed_port(vnet: &Arc<Vnet>, st: &state::State, inc: &Inc, t: &Th, tlen: u32, a: &Arrival) {
     let bh = ::tcp::get(&st.tcp.conf.blackhole);
     if (bh == 1 && t.has(th::SYN)) || bh > 1 {
@@ -2192,8 +2193,10 @@ struct ListenerPcb {
 
 /// A segment for a listener: the SYN cache's (a SYN, the handshake's
 /// ACK, a reset), and a new connection when the handshake is done. `lp`:
-/// the listener's PCB as the lookup found it, if it read the table.
+/// the listener's PCB as the lookup found it, if it read the table. Out of
+/// line: what it takes of the stack is not to be under a connection's segment.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn listen_input(
     vnet: &Arc<Vnet>,
     st: &state::State,
@@ -2331,8 +2334,10 @@ fn listen_input(
 
 /// `syncache_socket` and `solisten_enqueue`: the listener's new socket
 /// for a completed handshake, which inherits its options, its first
-/// segment, and its place on the accept queue.
+/// segment, and its place on the accept queue. Out of line, as
+/// [`listen_input`] is.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn accept_new(
     st: &state::State,
     lso: &Arc<Socket>,
