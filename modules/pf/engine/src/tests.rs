@@ -99,6 +99,18 @@ fn pfctl_finds_the_family_and_talks_to_it() {
     assert_eq!(error(&ask(&ctx(false), message(id, 3, &[]))), 1);
     let c = ctx(true);
     assert_eq!(error(&ask(&c, message(id, 200, &[]))), 45);
+    // What `/dev/pf` refuses when secure, netlink does too: to stop it or
+    // change its rules, but not to look.
+    let secure = |securelevel| Ctx {
+        securelevel,
+        ..ctx(true)
+    };
+    for cmd in [3, 4, 5, 8, 9, 10, 12, 14, 15, 17, 26] {
+        let r = ask(&secure(3), message(id, cmd, &[]));
+        assert_eq!(error(&r), Errno::EPERM.get(), "command {cmd}");
+    }
+    assert_eq!(error(&ask(&secure(3), message(id, 11, &[]))), 0);
+    assert_eq!(error(&ask(&secure(2), message(id, 12, &[]))), 0);
     // Start, once; the hooks are there while it runs.
     assert_eq!(error(&ask(&c, message(id, 3, &[]))), 0);
     assert!(v.pfil.hooked(Point::Ip) && v.pfil.hooked(Point::Ip6));

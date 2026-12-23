@@ -287,6 +287,8 @@ pub struct Ctx {
     pub may_ifmtu: bool,
     /// `PRIV_NETINET_PF`, for the packet filter's family.
     pub may_pf: bool,
+    /// The caller's securelevel, which some requests are refused at.
+    pub securelevel: i32,
     /// Whose the socket is (`nlp_get_cred`).
     pub uid: u32,
     /// The socket's routing table (`nlp_get_fib`), for requests that name
@@ -1716,6 +1718,7 @@ fn families(ctx: &Ctx, h: &Hdr, flags: u16, want: impl Fn(u16, &str) -> bool) ->
             &[Command {
                 number: genl::CMD_GETFAMILY,
                 caps: genl::GETFAMILY_FLAGS,
+                secure: 0,
             }],
             &[(genl::NOTIFY_GROUP, b"notify")],
         ));

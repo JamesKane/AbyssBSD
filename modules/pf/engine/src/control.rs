@@ -89,34 +89,47 @@ const SECOND: u16 = 2;
 const COMMANDS: &[Command] = &{
     const DO: u32 = cap::DO | cap::HASPOL;
     const DUMP: u32 = cap::DUMP | cap::HASPOL;
-    const fn c(number: u8, caps: u32) -> Command {
-        Command { number, caps }
+    /// One that changes what is in force: refused from securelevel 3 on.
+    const fn sets(number: u8, caps: u32) -> Command {
+        Command {
+            number,
+            caps,
+            secure: 3,
+        }
+    }
+    /// Any other.
+    const fn asks(number: u8, caps: u32) -> Command {
+        Command {
+            number,
+            caps,
+            secure: 4,
+        }
     }
     [
-        c(cmd::GETSTATES, DO | cap::DUMP),
-        c(cmd::GETCREATORS, DO | cap::DUMP),
-        c(cmd::START, DO),
-        c(cmd::STOP, DO),
-        c(cmd::ADDRULE, DO | cap::DUMP),
-        c(cmd::GETRULES, DUMP),
-        c(cmd::GETRULE, DUMP),
-        c(cmd::CLRSTATES, DO | cap::DUMP),
-        c(cmd::KILLSTATES, DO | cap::DUMP),
-        c(cmd::SET_STATUSIF, DO),
-        c(cmd::GET_STATUS, DUMP),
-        c(cmd::CLEAR_STATUS, DO),
-        c(cmd::SET_DEBUG, DO),
-        c(cmd::SET_TIMEOUT, DO),
-        c(cmd::GET_TIMEOUT, DUMP),
-        c(cmd::SET_LIMIT, DO),
-        c(cmd::GET_LIMIT, DUMP),
-        c(cmd::BEGIN_ADDRS, DO | cap::DUMP),
-        c(cmd::ADD_ADDR, DO),
-        c(cmd::GET_ADDRS, DUMP),
-        c(cmd::GET_ADDR, DUMP),
-        c(cmd::GET_RULESETS, DUMP),
-        c(cmd::GET_RULESET, DUMP),
-        c(cmd::CLEAR_TABLES, DO),
+        asks(cmd::GETSTATES, DO | cap::DUMP),
+        asks(cmd::GETCREATORS, DO | cap::DUMP),
+        sets(cmd::START, DO),
+        sets(cmd::STOP, DO),
+        sets(cmd::ADDRULE, DO | cap::DUMP),
+        asks(cmd::GETRULES, DUMP),
+        asks(cmd::GETRULE, DUMP),
+        sets(cmd::CLRSTATES, DO | cap::DUMP),
+        sets(cmd::KILLSTATES, DO | cap::DUMP),
+        sets(cmd::SET_STATUSIF, DO),
+        asks(cmd::GET_STATUS, DUMP),
+        sets(cmd::CLEAR_STATUS, DO),
+        sets(cmd::SET_DEBUG, DO),
+        sets(cmd::SET_TIMEOUT, DO),
+        asks(cmd::GET_TIMEOUT, DUMP),
+        sets(cmd::SET_LIMIT, DO),
+        asks(cmd::GET_LIMIT, DUMP),
+        asks(cmd::BEGIN_ADDRS, DO | cap::DUMP),
+        asks(cmd::ADD_ADDR, DO),
+        asks(cmd::GET_ADDRS, DUMP),
+        asks(cmd::GET_ADDR, DUMP),
+        asks(cmd::GET_RULESETS, DUMP),
+        asks(cmd::GET_RULESET, DUMP),
+        sets(cmd::CLEAR_TABLES, DO),
     ]
 };
 

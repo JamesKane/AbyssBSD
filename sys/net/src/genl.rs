@@ -37,6 +37,8 @@ pub struct Command {
     pub number: u8,
     /// [`cap`] bits.
     pub caps: u32,
+    /// The securelevel from which on it is refused, 0 for none.
+    pub secure: i32,
 }
 
 /// A request to a family.
@@ -224,10 +226,9 @@ pub(crate) fn handle(
         .ok_or(Errno::EOPNOTSUPP)?;
     let command = msg[16];
     let family = &family.0;
-    if !family.commands().iter().any(|c| c.number == command) {
-        return Err(Errno::EOPNOTSUPP);
-    }
-    if !ctx.may_pf {
+    let known = family.commands().iter().find(|c| c.number == command);
+    let secure = known.ok_or(Errno::EOPNOTSUPP)?.secure;
+    if !ctx.may_pf || (secure > 0 && ctx.securelevel >= secure) {
         return Err(Errno::EPERM);
     }
     let r = Request {

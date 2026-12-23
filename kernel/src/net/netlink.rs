@@ -377,6 +377,7 @@ impl Nl {
                 may_ifflags: crate::fs::priv_check(Priv::NetSetifflags).is_ok(),
                 may_ifmtu: crate::fs::priv_check(Priv::NetSetifmtu).is_ok(),
                 may_pf: crate::fs::priv_check(Priv::NetinetPf).is_ok(),
+                securelevel: crate::fs::cred_arc().securelevel(),
                 uid: self.uid,
                 fib: self.fib.load(Ordering::Relaxed),
                 only4: jail_view(Af::Inet),
