@@ -132,6 +132,45 @@ pub struct PowerDomainLine<N> {
     pub id: u32,
 }
 
+/// One step of bringing a device's supplies up, by the names its driver would
+/// ask for them by. On the way down the steps are undone in reverse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerStep {
+    /// A power domain on; off on the way down.
+    Domain(&'static str),
+    /// A clock enabled; disabled on the way down.
+    Clock {
+        /// Its name.
+        name: &'static str,
+        /// Some firmware leaves it out: then there is no such step.
+        optional: bool,
+    },
+    /// A reset line held for `hold_us` microseconds and released; nothing on
+    /// the way down.
+    Pulse {
+        /// Its name.
+        name: &'static str,
+        /// How long, in microseconds.
+        hold_us: u32,
+        /// As for a clock.
+        optional: bool,
+    },
+    /// Time to settle, in microseconds; nothing on the way down.
+    Settle(u32),
+}
+
+/// The order a device's supplies come up in, where firmware does not see to
+/// it (DRIVER-MODEL.md §8.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PowerSequence<N> {
+    /// The device.
+    pub consumer: N,
+    /// From off to on.
+    pub steps: &'static [PowerStep],
+    /// Where the order is from: the document, or the machine it was seen on.
+    pub why: &'static str,
+}
+
 /// A memory range a device's driver needs that its `_CRS` leaves out (the
 /// Sky1's audio clock controller writes the audio subsystem's RCSU, which no
 /// device lists). The bus appends it to the device's resources, after its
@@ -167,6 +206,8 @@ pub struct Description<N> {
     pub agents: Vec<FirmwareAgent>,
     /// Power-domain lines by consumer, served by those agents.
     pub power_domains: Vec<PowerDomainLine<N>>,
+    /// The order devices' supplies come up in.
+    pub power_sequences: Vec<PowerSequence<N>>,
     /// Memory ranges added to devices' resources.
     pub extra_memory: Vec<ExtraMemory<N>>,
 }
@@ -182,6 +223,7 @@ impl<N> Default for Description<N> {
             shared: Vec::new(),
             agents: Vec::new(),
             power_domains: Vec::new(),
+            power_sequences: Vec::new(),
             extra_memory: Vec::new(),
         }
     }
@@ -199,6 +241,7 @@ impl<N: PartialEq> Description<N> {
             && self.shared.is_empty()
             && self.agents.is_empty()
             && self.power_domains.is_empty()
+            && self.power_sequences.is_empty()
             && self.extra_memory.is_empty()
     }
 

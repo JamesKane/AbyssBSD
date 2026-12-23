@@ -195,6 +195,9 @@ static TEST_DRIVERS: &[DriverDecl] = &[
     crate::tests::bus_test::gpu::BUS,
     #[cfg(target_arch = "aarch64")]
     crate::tests::bus_test::gpu::SUPPLY,
+    crate::tests::bus_test::sleeper::DECLS[0],
+    crate::tests::bus_test::sleeper::DECLS[1],
+    crate::tests::bus_test::sleeper::DECLS[2],
     crate::tests::bus_test::PIN_BUS,
     crate::tests::bus_test::PIN_CONTROLLER,
     crate::tests::bus_test::PIN_USER,

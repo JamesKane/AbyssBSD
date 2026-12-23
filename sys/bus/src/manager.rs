@@ -85,6 +85,8 @@ struct Node {
     /// The clock, reset, and power-domain lines its bus read from
     /// firmware.
     lines: Vec<Line>,
+    /// The order its supplies come up in, if its platform says.
+    power: &'static [devtree::platform::PowerStep],
     /// The providers its driver published.
     provides: Provides,
     /// The DMA limits its bus puts on it and its descendants (ACPI
@@ -423,6 +425,7 @@ pub fn init(
         fixed: None,
         nomatch_sent: false,
         lines: Vec::new(),
+        power: &[],
         provides: Provides::default(),
         dma: None,
         translation: None,
@@ -652,6 +655,7 @@ impl Manager {
                 fixed: None,
                 nomatch_sent: false,
                 lines: Vec::new(),
+                power: &[],
                 provides: Provides::default(),
                 dma: None,
                 translation: None,
@@ -725,6 +729,7 @@ impl Manager {
             fixed: None,
             nomatch_sent: false,
             lines: Vec::new(),
+            power: &[],
             provides: Provides::default(),
             dma: None,
             translation: None,
@@ -885,6 +890,7 @@ impl Manager {
             fixed: None,
             nomatch_sent: false,
             lines: o.lines,
+            power: o.power,
             provides: Provides::default(),
             dma: o.dma,
             translation: o.translation,
@@ -1035,6 +1041,27 @@ impl Manager {
         if let Some(n) = self.topo.write(s).node_mut(id) {
             n.lines = lines;
         }
+    }
+
+    /// Records the order `id`'s supplies come up in.
+    pub(crate) fn set_power_steps(
+        &self,
+        s: &Sleepable,
+        id: DeviceId,
+        steps: &'static [devtree::platform::PowerStep],
+    ) {
+        if let Some(n) = self.topo.write(s).node_mut(id) {
+            n.power = steps;
+        }
+    }
+
+    /// The order `id`'s supplies come up in, empty if no one said.
+    pub(crate) fn power_steps(
+        &self,
+        s: &Sleepable,
+        id: DeviceId,
+    ) -> &'static [devtree::platform::PowerStep] {
+        self.topo.read(s).node(id).map_or(&[], |n| n.power)
     }
 
     /// Records the DMA limits `id`'s bus puts on it.
@@ -1387,6 +1414,7 @@ impl Manager {
             fixed: None,
             nomatch_sent: false,
             lines: Vec::new(),
+            power: &[],
             provides: Provides::default(),
             dma: None,
             translation: None,
@@ -1791,7 +1819,7 @@ impl Manager {
         let ledger = Arc::new(Ledger::default());
         let dma = Arc::new(vm::dma::DmaOwner::new());
         let mut faults = self.faults.lock().take();
-        let (result, said) = {
+        let (result, said, power) = {
             let mut cx = AttachCx {
                 mgr: self,
                 node: id,
@@ -1804,10 +1832,11 @@ impl Manager {
                 ledger,
                 dma: Arc::clone(&dma),
                 running: None,
+                power: Vec::new(),
                 faults: faults.as_mut(),
             };
             let result = (decl.attach)(&mut cx);
-            (result, cx.running)
+            (result, cx.running, cx.power)
         };
         if let Some(f) = faults {
             *self.faults.lock() = Some(f);
@@ -1821,7 +1850,8 @@ impl Manager {
             Ok(b) => b,
             Err(e) => {
                 // The device may have been told of memory the attach dropped.
-                self.settle_dma(id, (decl.name, unit), &dma, said, s);
+                let stopped = self.settle_dma(id, (decl.name, unit), &dma, said, s);
+                crate::powered::end(power, stopped, s);
                 drop_node();
                 self.attach_failed(id, decl_index, e, s);
                 return;

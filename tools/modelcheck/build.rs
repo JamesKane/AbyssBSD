@@ -59,6 +59,30 @@ const FENCE_BUGS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// `bus::holds`' planted bugs.
+const HOLDS_BUGS: &[(&str, &str, &str)] = &[
+    (
+        "holds_drops_relaxed",
+        "self.0.fetch_sub(1, Ordering::Release);",
+        "self.0.fetch_sub(1, Ordering::Relaxed);",
+    ),
+    (
+        "holds_falls_relaxed",
+        "bits(Phase::Falling),\n                Ordering::Acquire,",
+        "bits(Phase::Falling),\n                Ordering::Relaxed,",
+    ),
+    (
+        "holds_takes_relaxed",
+        ".compare_exchange(v, v + 1, Ordering::Acquire,",
+        ".compare_exchange(v, v + 1, Ordering::Relaxed,",
+    ),
+    (
+        "holds_counts_relaxed",
+        "self.0.load(Ordering::Acquire) % PHASE",
+        "self.0.load(Ordering::Relaxed) % PHASE",
+    ),
+];
+
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     let gate = source("sys/bus/src/gate.rs");
@@ -68,6 +92,12 @@ fn main() {
     write("gate", &gate);
     for (name, from, to) in GATE_BUGS {
         write(name, &replace(&gate, from, to));
+    }
+
+    let holds = source("sys/bus/src/holds.rs");
+    write("holds", &holds);
+    for (name, from, to) in HOLDS_BUGS {
+        write(name, &replace(&holds, from, to));
     }
 
     let fence = source("sys/drm/src/fence.rs");

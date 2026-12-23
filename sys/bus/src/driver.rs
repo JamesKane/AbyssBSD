@@ -34,8 +34,8 @@ use crate::gpio::{Gpio, GpioMode, GpioPins, GpioSource, PinMode, Restriction};
 use crate::i2c::{I2c, I2cDevice, I2cSource};
 use crate::manager::{Manager, Provided};
 use crate::provider::{
-    Clock, ClockHandle, ClockSource, DomainSource, PowerDomain, PowerVote, Reset, ResetHandle,
-    ResetSource,
+    Clock, ClockHandle, ClockSource, DomainSource, Micros, PowerDomain, PowerVote, Reset,
+    ResetHandle, ResetSource,
 };
 use crate::space::{AddressSpace, Range, Sharing};
 use crate::types::{
@@ -167,6 +167,7 @@ fn attach_erased<D: Driver>(cx: &mut AttachCx<'_>) -> Result<Box<dyn Bound>, Att
         sources: Vec::new(),
         ledger: Arc::clone(&cx.ledger),
         dma: Arc::clone(&cx.dma),
+        power: core::mem::take(&mut cx.power),
         node: cx.node,
         name: cx.name,
     }))
@@ -428,6 +429,8 @@ pub struct AttachCx<'a> {
     pub(crate) ledger: Arc<Ledger>,
     pub(crate) dma: Arc<DmaOwner>,
     pub(crate) running: Option<crate::StillRunning>,
+    /// The power of a device that may sleep ([`AttachCx::powered`]).
+    pub(crate) power: Vec<Arc<dyn crate::powered::Managed>>,
     pub(crate) faults: Option<&'a mut Faults>,
 }
 
@@ -870,6 +873,61 @@ impl<'a> AttachCx<'a> {
             Provided::Domains(d) => Ok(d.handle(self.s, l.id)),
             _ => Err(ResourceError::NoProvider),
         }
+    }
+
+    /// Puts `regs` behind the power `sequence` brings up: they are reached
+    /// only while the device is on. It starts off, and the first
+    /// [`crate::powered::Powered::hold`] brings it up. Detach (or an attach
+    /// that fails) switches it off and takes `regs` back, whoever still
+    /// refers to it, once the last hold is gone: an attach that fails has
+    /// ended every job it gave a [`crate::powered::Kept`] first, as `stop`
+    /// does not run for it.
+    pub fn powered<T: crate::powered::Runtime>(
+        &mut self,
+        regs: T,
+        sequence: crate::powered::Sequence,
+    ) -> Arc<crate::powered::Powered<T>> {
+        let p = crate::powered::Powered::new(regs, sequence);
+        self.power.push(Arc::clone(&p) as _);
+        p
+    }
+
+    /// The device's supplies, in the order its platform describes
+    /// (DRIVER-MODEL.md §8.5), none of them up: for [`Self::powered`]. The driver may add steps of its own.
+    ///
+    /// # Errors
+    ///
+    /// [`ResourceError::NoSuchLine`] if no order is described, or it names a
+    /// line the device does not have.
+    pub fn power_sequence(&mut self) -> Result<crate::powered::Sequence, ResourceError> {
+        use crate::powered::{Pulse, Sequence, Wait};
+        use devtree::platform::PowerStep;
+        let steps = self.mgr.power_steps(self.s, self.node);
+        if steps.is_empty() {
+            return Err(ResourceError::NoSuchLine);
+        }
+        let mut sequence = Sequence::new(Vec::new());
+        for step in steps {
+            match *step {
+                PowerStep::Domain(name) => {
+                    sequence.push(Box::new(self.power_domain(Some(name))?));
+                }
+                PowerStep::Clock { name, optional } => match self.clock(Some(name)) {
+                    Err(ResourceError::NoSuchLine) if optional => {}
+                    c => sequence.push(Box::new(c?)),
+                },
+                PowerStep::Pulse {
+                    name,
+                    hold_us,
+                    optional,
+                } => match self.reset(Some(name)) {
+                    Err(ResourceError::NoSuchLine) if optional => {}
+                    r => sequence.push(Box::new(Pulse(r?, Micros(hold_us)))),
+                },
+                PowerStep::Settle(us) => sequence.push(Box::new(Wait(Micros(us)))),
+            }
+        }
+        Ok(sequence)
     }
 
     /// The device's `index`th GPIO line whose use `pick` accepts, and its
@@ -1359,6 +1417,35 @@ impl<D: Driver> StartCx<'_, D> {
             .provide(self.s, self.binding.node, Provided::Resets(src));
     }
 
+    /// Lets the device sleep: once no one has held `power` for `after`,
+    /// its supplies are taken down, until the next hold. Detach switches it
+    /// on for [`Driver::stop`].
+    ///
+    /// # Errors
+    ///
+    /// Without a thread to watch it, or if one does already.
+    pub fn sleep_when_idle<T: crate::powered::Runtime>(
+        &mut self,
+        power: &Arc<crate::powered::Powered<T>>,
+        after: Micros,
+    ) -> Result<(), AttachError> {
+        if power.start_watch(after) {
+            Ok(())
+        } else {
+            Err(AttachError::Device("no thread to watch its power"))
+        }
+    }
+
+    /// Records the order child `consumer`'s supplies come up in, as the
+    /// platform describes it.
+    pub fn set_power_steps(
+        &mut self,
+        consumer: DeviceId,
+        steps: &'static [devtree::platform::PowerStep],
+    ) {
+        self.mgr.set_power_steps(self.s, consumer, steps);
+    }
+
     /// Publishes this device as a power-domain provider.
     pub fn provide_power_domains(&mut self, imp: Arc<dyn PowerDomain>) {
         let src = DomainSource::new(imp);
@@ -1524,6 +1611,8 @@ pub(crate) struct Binding<D: Driver> {
     sources: Vec<Source>,
     ledger: Arc<Ledger>,
     dma: Arc<DmaOwner>,
+    /// The power of a device that may sleep ([`AttachCx::powered`]).
+    power: Vec<Arc<dyn crate::powered::Managed>>,
     node: DeviceId,
     /// What its interrupts are called.
     name: &'static str,
@@ -1612,6 +1701,14 @@ impl<D: Driver> Bound for Binding<D> {
                 node.revoke(s);
             }
         }
+        // A device that sleeps is on for its `stop`, and stays on.
+        for p in &self.power {
+            if let Err(e) = p.pin(s)
+                && let Some(m) = crate::manager::try_manager()
+            {
+                m.log(format_args!("{}: stopping without power: {e:?}", self.name));
+            }
+        }
         // 4. Stop the hardware, and make sure of it: memory the driver
         // gives back meanwhile waits for that.
         self.dma.stopping();
@@ -1645,6 +1742,9 @@ impl<D: Driver> Bound for Binding<D> {
             // removed in step 5, and nothing else holds it.
             drop(unsafe { Box::from_raw(d.as_ptr()) });
         }
+        // A device that slept loses its power, and its registers go back
+        // whoever still refers to them. One still running keeps both.
+        crate::powered::end(core::mem::take(&mut self.power), stopped, s);
         // 7. Check the ledger.
         DetachReport {
             leaked_grants: self.ledger.outstanding(),

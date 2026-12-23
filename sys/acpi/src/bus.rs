@@ -70,6 +70,8 @@ pub(crate) struct Found {
     pub(crate) ident: AcpiIdent,
     pub(crate) deps: Vec<ChildDep>,
     pub(crate) lines: Vec<ChildLine>,
+    /// The order its supplies come up in, if the platform says.
+    pub(crate) power: &'static [devtree::platform::PowerStep],
     /// Whether its DMA snoops the CPU's caches (`_CCA`), if firmware says.
     pub(crate) coherent: Option<bool>,
 }
@@ -206,6 +208,7 @@ pub(crate) fn walk(
             ident,
             deps: Vec::new(),
             lines: Vec::new(),
+            power: &[],
             coherent,
         });
     }
@@ -288,6 +291,11 @@ pub(crate) fn walk(
                 l.id,
                 LineDetail::None,
             ));
+        }
+    }
+    for q in &p.power_sequences {
+        if let Some(f) = found.iter_mut().find(|f| f.device.node == q.consumer) {
+            f.power = q.steps;
         }
     }
     // Memory the platform gives a device beyond its `_CRS`: appended as a
@@ -415,6 +423,7 @@ pub(crate) fn walk(
             },
             deps: Vec::new(),
             lines: Vec::new(),
+            power: &[],
             coherent: None,
         });
     }
@@ -897,6 +906,9 @@ impl Driver for AcpiBus {
                         ..vm::dma::DmaConstraints::UNLIMITED
                     },
                 );
+            }
+            if !f.power.is_empty() {
+                cx.set_power_steps(id, f.power);
             }
             added.push((path, id, f.deps, f.lines));
         }

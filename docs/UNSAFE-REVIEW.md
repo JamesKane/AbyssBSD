@@ -5049,3 +5049,29 @@ Reviewed by one agent (Claude Opus 5.6), reading only, in two rounds: the change
 ### sys/vm/src/map/tests.rs, sys/drm/src/tests.rs (additions)
 - Invariants: the test memories lend no address.
 - Findings: none.
+
+## Registers behind a device's power (X21, 2026-12-23)
+
+Reviewed by a review agent (Claude Opus 5.6), reading only, two rounds; the second round's fixes
+are the lead's, tested, not reviewed again.
+
+### sys/bus/src/powered.rs
+- Invariants: `regs` is read by whoever has a hold, or by the one thread that has `change` locked while the phase is rising or falling; it is written only by `close`, once the phase is `Closed` and the last hold is gone. The orderings are `holds.rs`'s, checked in `tools/modelcheck/tests/holds.rs`.
+  `Sync`: the other fields may be shared as they are.
+  Tests: `Sleepable::assume` on a host thread.
+- Findings:
+  - BUG `close` waited for the last hold with `change` locked, and a holder asking for one more hold waited for `close`. Resolution: it waits without the lock; the kernel test does this.
+  - BUG after `Stay` the idle thread could sleep for an hour with the device on. Resolution: it is woken.
+  - BUG the supplies' handles were dropped first to last after a step that did not go down. Resolution: last to first.
+  - BUG several of one driver's were closed oldest first, and a later one may hold an earlier. Resolution: newest first.
+  - UNSOUND the last reference, dropped in an interrupt handler, would have slept to take the power down. Resolution: only `AttachCx::powered` makes one, and the binding (or a failed attach) closes it.
+  - UNSOUND a second `sleep_when_idle` lost the first thread's handle. Resolution: refused.
+
+### sys/vm/src/object/tests.rs (addition: `asking_twice_for_the_spare_page_keeps_it`)
+- Invariants: `Sleepable::assume` on a host thread.
+- Findings: none. The defect it tests: `SparePage::take` built its guard before looking whether the page was its own, and dropping the guard gave away the page the thread was using. Resolution: built only if it is. `ktrace.rs`'s `Entered::new` had the same, and lost the outer record's mark.
+
+### kernel/src/tests.rs (addition: `sleeper`)
+- Invariants: the window is the test's own page; it is freed once both bindings are detached and the ranges they were granted are back.
+- Findings:
+  - COMMENT the driver's mapping and the direct map are of different kinds, which only an emulator is sure to keep in step. Resolution: said at the site.

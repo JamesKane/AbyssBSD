@@ -347,6 +347,7 @@ pub(crate) fn keep() {
         arc_clock,
         arc_domain,
         arc_reset,
+        arc_managed,
         arc_card,
         arc_gem,
         arc_syncobj,
@@ -478,6 +479,7 @@ drop_slow!(arc_gpio, bus::gpio::GpioSource);
 drop_slow!(arc_clock, bus::provider::ClockSource);
 drop_slow!(arc_domain, bus::provider::DomainSource);
 drop_slow!(arc_reset, bus::provider::ResetSource);
+drop_slow!(arc_managed, dyn bus::powered::Managed);
 drop_slow!(arc_card, drm::card::Card);
 drop_slow!(arc_gem, drm::gem::Gem);
 drop_slow!(arc_syncobj, drm::syncobj::SyncObj);

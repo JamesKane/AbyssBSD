@@ -30,11 +30,13 @@ pub mod devnode;
 pub mod driver;
 pub mod gate;
 pub mod gpio;
+mod holds;
 pub mod i2c;
 pub mod iommu;
 pub mod mailbox;
 pub mod manager;
 pub mod platform;
+pub mod powered;
 pub mod provider;
 mod quiesce;
 pub mod region;
@@ -92,6 +94,9 @@ pub fn exports() {
         crate::driver::witness_sources,
         crate::manager::Manager::hold_irq,
         crate::manager::Manager::release_claim,
+        // Every binding's detach, inlined where a module's driver is.
+        crate::manager::try_manager,
+        crate::powered::end,
         crate::sysctl::device_node,
         // A module's inlined lock takes its class's address.
         &raw const crate::driver::SERIALIZER,

@@ -3289,6 +3289,266 @@ pub(crate) mod bus_test {
         pub(crate) const SUPPLY: DriverDecl = DriverDecl::of::<Supply>();
     }
 
+    /// A device that sleeps when idle: a bus, the provider of its power
+    /// domain and clock, and its driver. Its window is RAM that reads
+    /// [`sleeper::LIVE`] only while both are on.
+    pub(crate) mod sleeper {
+        use core::sync::atomic::AtomicU32;
+
+        use bus::powered::{Kept, Phase, PowerError, Powered, Runtime, Stay};
+        use bus::provider::{Clock, Hz, Micros, PerfLevel, PowerDomain, ProviderError};
+        use devtree::platform::PowerStep;
+        use sched::Sleepable;
+
+        use super::*;
+
+        pub(crate) static WINDOW: AtomicU64 = AtomicU64::new(0);
+        pub(crate) const LIVE: u32 = 0x600d_c10c;
+        /// How often the clock came on.
+        pub(crate) static RISES: AtomicU32 = AtomicU32::new(0);
+        /// Things out of order.
+        pub(crate) static WRONG: AtomicU32 = AtomicU32::new(0);
+        static DOMAIN_ON: AtomicBool = AtomicBool::new(false);
+        /// What the driver has, for the test.
+        pub(crate) static POWER: sync::SpinLock<Option<alloc::sync::Arc<Powered<Regs>>>> =
+            sync::SpinLock::new(None);
+        /// Whether `stop` reached the registers.
+        pub(crate) static STOPPED_ON: AtomicBool = AtomicBool::new(false);
+
+        const STEPS: &[PowerStep] = &[
+            PowerStep::Domain("dev"),
+            PowerStep::Settle(20),
+            PowerStep::Clock {
+                name: "core",
+                optional: false,
+            },
+            PowerStep::Clock {
+                name: "left out",
+                optional: true,
+            },
+        ];
+
+        fn expect(ok: bool) {
+            if !ok {
+                WRONG.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        fn window(v: u32) {
+            let pa = addr::PhysAddr::new(WINDOW.load(Ordering::Relaxed));
+            let at = bootproto::layout::dmap(pa).unwrap().get() as *mut u32;
+            // SAFETY: the test's own page, through the direct map. (The
+            // driver's mapping is of another kind, which only an emulator
+            // is sure to keep in step.)
+            unsafe { at.write_volatile(v) };
+        }
+
+        struct Supplies;
+
+        impl PowerDomain for Supplies {
+            fn levels(&self, _: u32) -> Result<u32, ProviderError> {
+                Ok(2)
+            }
+            fn set_level(
+                &self,
+                _: &Sleepable,
+                _: u32,
+                level: PerfLevel,
+            ) -> Result<(), ProviderError> {
+                let on = level != PerfLevel::OFF;
+                DOMAIN_ON.store(on, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        impl Clock for Supplies {
+            fn enable(&self, _: &Sleepable, _: u32) -> Result<(), ProviderError> {
+                expect(DOMAIN_ON.load(Ordering::SeqCst));
+                RISES.fetch_add(1, Ordering::SeqCst);
+                window(LIVE);
+                Ok(())
+            }
+            fn disable(&self, _: &Sleepable, _: u32) -> Result<(), ProviderError> {
+                expect(DOMAIN_ON.load(Ordering::SeqCst));
+                window(0);
+                Ok(())
+            }
+            fn rate(&self, _: &Sleepable, _: u32) -> Result<Hz, ProviderError> {
+                Ok(Hz(24_000_000))
+            }
+            fn round_rate(&self, _: &Sleepable, _: u32, want: Hz) -> Result<Hz, ProviderError> {
+                Ok(want)
+            }
+            fn set_rate(&self, _: &Sleepable, _: u32, _: Hz) -> Result<(), ProviderError> {
+                Ok(())
+            }
+        }
+
+        pub(crate) struct Supply;
+
+        impl Driver for Supply {
+            const NAME: &'static str = "sleepsupply";
+            const IDS: Ids = Ids::Test(&[TestId {
+                model: 61,
+                rank: Rank::DEFAULT,
+            }]);
+            fn describe(_: &Ident) -> String {
+                "Test supplies of a device that sleeps".into()
+            }
+            fn attach(_: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+                Ok(Self)
+            }
+            fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+                cx.provide_clocks(alloc::sync::Arc::new(Supplies));
+                cx.provide_power_domains(alloc::sync::Arc::new(Supplies));
+                Ok(())
+            }
+            fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
+        }
+
+        pub(crate) struct Regs(bus::driver::MmioGrant<regs::Bytes>);
+
+        impl Regs {
+            /// The device is on.
+            pub(crate) fn check(&self) {
+                expect(self.0.read32(0) == LIVE);
+            }
+        }
+
+        impl Runtime for Regs {
+            fn resume(&self, _: &Sleepable) -> Result<(), &'static str> {
+                self.check();
+                Ok(())
+            }
+            fn suspend(&self, _: &Sleepable) -> Result<(), Stay> {
+                self.check();
+                Ok(())
+            }
+        }
+
+        pub(crate) struct Sleeper(alloc::sync::Arc<Powered<Regs>>);
+
+        impl Driver for Sleeper {
+            const NAME: &'static str = "sleeper";
+            const IDS: Ids = Ids::Test(&[TestId {
+                model: 62,
+                rank: Rank::DEFAULT,
+            }]);
+            fn describe(_: &Ident) -> String {
+                "Test device that sleeps".into()
+            }
+            fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+                let sequence = cx.power_sequence()?;
+                let power = {
+                    let regs = Regs(cx.mmio_bytes(0)?);
+                    cx.powered(regs, sequence)
+                };
+                power.hold(cx.sleepable())?.check();
+                Ok(Self(power))
+            }
+            fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+                *POWER.lock() = Some(alloc::sync::Arc::clone(&self.0));
+                cx.sleep_when_idle(&self.0, Micros(500))
+            }
+            fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {
+                if let Some(r) = self.0.try_hold() {
+                    r.check();
+                    STOPPED_ON.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+
+        pub(crate) struct Bus;
+
+        impl Driver for Bus {
+            const NAME: &'static str = "sleepbus";
+            const IDS: Ids = Ids::Test(&[TestId {
+                model: 60,
+                rank: Rank::DEFAULT,
+            }]);
+            fn describe(_: &Ident) -> String {
+                "Test bus of a device that sleeps".into()
+            }
+            fn attach(_: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+                Ok(Self)
+            }
+            fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+                use bus::{Line, LineKind};
+                use devtree::graph::{EdgeKind::Required, Origin::Platform};
+                let dev = cx.add_child(
+                    Ident::Test(TestIdent { model: 62 }),
+                    None,
+                    vec![Resource::Memory {
+                        base: WINDOW.load(Ordering::Relaxed),
+                        len: 4096,
+                        prefetchable: false,
+                    }],
+                );
+                let supply = cx.add_child(Ident::Test(TestIdent { model: 61 }), None, vec![]);
+                cx.add_dependency(dev, supply, Required, Platform);
+                let line = |kind, name: &str| Line {
+                    kind,
+                    name: Some(name.into()),
+                    supplier: supply,
+                    id: 0,
+                    detail: bus::LineDetail::None,
+                };
+                cx.set_lines(
+                    dev,
+                    vec![
+                        line(LineKind::PowerDomain, "dev"),
+                        line(LineKind::Clock, "core"),
+                    ],
+                );
+                cx.set_power_steps(dev, STEPS);
+                Ok(())
+            }
+            fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
+        }
+
+        pub(crate) const DECLS: [DriverDecl; 3] = [
+            DriverDecl::of::<Bus>(),
+            DriverDecl::of::<Supply>(),
+            DriverDecl::of::<Sleeper>(),
+        ];
+
+        /// Waits for the idle thread to switch it off.
+        pub(crate) fn wait_off(s: &Sleepable, p: &Powered<Regs>) {
+            for _ in 0..5000 {
+                if p.phase() == Phase::Off {
+                    return;
+                }
+                bus::manager().sleep_ms(s, 1);
+            }
+            panic!("still {p:?} after 5 s without a hold");
+        }
+
+        /// What the test does with the registers once its driver is gone.
+        pub(crate) fn assert_closed(s: &Sleepable, p: &Powered<Regs>) {
+            assert_eq!(p.phase(), Phase::Closed);
+            assert!(p.try_hold().is_none());
+            assert_eq!(p.hold(s).unwrap_err(), PowerError::Closed);
+        }
+
+        /// A hold let go of by another thread, once the device is closing
+        /// (which waits for it) and it was refused one more.
+        pub(crate) fn let_go_later(
+            p: alloc::sync::Arc<Powered<Regs>>,
+            k: Kept<Regs>,
+        ) -> alloc::sync::Arc<sched::Thread> {
+            sched::Builder::new("sleeper-job")
+                .spawn(move |s| {
+                    while p.phase() != Phase::Closed {
+                        bus::manager().sleep_ms(s, 1);
+                    }
+                    assert_eq!(p.hold(s).unwrap_err(), PowerError::Closed);
+                    k.check();
+                    drop(k);
+                })
+                .expect("a thread")
+        }
+    }
+
     pub(crate) const PIN_BUS: DriverDecl = DriverDecl::of::<PinBus>();
     pub(crate) const PIN_CONTROLLER: DriverDecl = DriverDecl::of::<PinController>();
     pub(crate) const PIN_USER: DriverDecl = DriverDecl::of::<PinUser>();
@@ -3679,6 +3939,91 @@ ktest! {
         assert_eq!(calls, [("unhook", 4), ("release", 4), ("release", 1), ("release", 2)]);
         m.shutdown_under(pb, &s);
         let _ = m.take_events();
+    }
+}
+
+ktest! {
+    /// A device that sleeps when idle (DRIVER-MODEL.md §8.5): threads that
+    /// hold it, and that ask as an interrupt handler does, find it on
+    /// every time; it goes off when they stop, and detach takes its
+    /// registers back though the test still refers to them.
+    fn a_device_sleeps_when_idle() {
+        use bus::{DetachReason, Ident, NodeState, TestIdent};
+        use bus_test::sleeper;
+        let s = cx();
+        let m = bus::manager();
+        let page = crate::mm::alloc_pages(vm::Order::ZERO).expect("a page");
+        sleeper::WINDOW.store(page.get(), Ordering::Relaxed);
+        let claims = m.claims();
+        let top = m.add_child(&s, m.root(), Ident::Test(TestIdent { model: 60 }), None, alloc::vec![], &[]);
+        m.wait_idle(&s);
+        let dev = m
+            .children(top, &s)
+            .into_iter()
+            .find(|&c| m.nameunit(c, &s).is_some_and(|n| n.starts_with("sleeper")))
+            .expect("the device");
+        assert_eq!(m.state(dev, &s), Some(NodeState::Attached));
+        let p = sleeper::POWER.lock().take().expect("its power");
+        sleeper::wait_off(&s, &p);
+
+        let users: alloc::vec::Vec<_> = (0..4u32)
+            .map(|k| {
+                let p = alloc::sync::Arc::clone(&p);
+                sched::Builder::new("sleeper-user")
+                    .spawn(move |s| {
+                        for turn in 0..400u32 {
+                            if k % 2 == 0 {
+                                p.hold(s).expect("a hold").check();
+                            } else {
+                                let irq = hal::irq::disable();
+                                if let Some(r) = p.try_hold() {
+                                    r.check();
+                                }
+                                hal::irq::restore(irq);
+                            }
+                            // Falls come between the uses, not only after.
+                            if k == 1 {
+                                p.fall(s);
+                            }
+                            if turn % 100 == k * 7 {
+                                bus::manager().sleep_ms(s, 2);
+                            }
+                        }
+                    })
+                    .expect("a thread")
+            })
+            .collect();
+        for t in users {
+            t.join(&s);
+        }
+        sleeper::wait_off(&s, &p);
+        let rises = sleeper::RISES.load(Ordering::SeqCst);
+        assert!(rises > 2, "it came on {rises} time(s)");
+
+        // Detached while off, then again below with a job in flight.
+        m.detach(dev, DetachReason::Requested, &s).expect("detach");
+        assert!(sleeper::STOPPED_ON.swap(false, Ordering::SeqCst), "off for `stop`");
+        sleeper::assert_closed(&s, &p);
+        drop(p);
+
+        m.shutdown_under(top, &s);
+        m.delete_child(top, DetachReason::Gone, &s);
+        let top = m.add_child(&s, m.root(), Ident::Test(TestIdent { model: 60 }), None, alloc::vec![], &[]);
+        m.wait_idle(&s);
+        let p = sleeper::POWER.lock().take().expect("its power again");
+        let job = p.hold(&s).expect("a hold").keep(&p);
+        let t = sleeper::let_go_later(p.clone(), job);
+        m.shutdown_under(top, &s);
+        t.join(&s);
+        sleeper::assert_closed(&s, &p);
+        assert_eq!(m.claims(), claims, "registers still granted");
+        assert_eq!(sleeper::WRONG.load(Ordering::SeqCst), 0, "used while off, or out of order");
+        // The bus and its devices go from the tree before their page does.
+        drop(p);
+        m.delete_child(top, DetachReason::Gone, &s);
+        sleeper::WINDOW.store(0, Ordering::Relaxed);
+        let _ = m.take_events();
+        crate::mm::free_pages(page, vm::Order::ZERO);
     }
 }
 

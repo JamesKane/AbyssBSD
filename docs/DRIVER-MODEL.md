@@ -160,7 +160,7 @@ pub enum NodeState {                              // exported as FreeBSD DS_* (�
     NotPresent,                                   // DS_NOTPRESENT: discovered, no driver chosen
     Waiting(WaitReason),                          // DS_NOTPRESENT: matched, suppliers not ready
     Attaching,                                    // DS_ATTACHING
-    Attached(Power),                              // DS_ATTACHED (Power: D0 | Suspended(DState))
+    Attached,                                     // DS_ATTACHED (its power: §8.5, `powered::Phase`)
     Detaching(DetachReason),                      // DS_ATTACHED until the binding is gone
     Failed(AttachFailure),                        // DS_NOTPRESENT, and DF_* reflects disable policy
     Gone,                                         // surprise-removed; awaiting deletion
@@ -1029,10 +1029,43 @@ case of this.
   an OS provider implements the same traits, driven by the platform description.
 - **Runtime power management** is needed from the first GPU, video codec, and NPU drivers, not only
   later: they idle in tens of milliseconds, and suspend is a firmware handshake the driver performs.
-  A driver holds a `PowerRef` guard while the device must stay up (a class may hold one too), and
-  supplies `runtime_suspend` and `runtime_resume`. The framework calls them when the last guard
-  drops and turns the domain off only after `runtime_suspend` returns. Until a driver opts in, its
-  device stays powered while bound (§14).
+  Until a driver opts in, its device stays powered while bound, and it keeps its `MmioGrant` as it
+  is.
+- **Opting in means giving up the bare registers** (`bus::powered`, built 2026-12-23; no driver
+  uses it yet). The driver moves its register windows, and whatever else needs the power, into a
+  type that implements `Runtime` (`resume`, `suspend`), and that into a `Powered<T>`. The windows
+  are reached only through a hold:
+
+  ```rust
+  let sequence = cx.power_sequence()?;                 // the platform's order, all still off
+  let regs = Regs { gpu: cx.mmio_bytes(1)? };
+  let power = cx.powered(regs, sequence);              // still off
+  let regs = power.hold(s)?;                           // sleeps; switches it on, calls `resume`
+  let job = regs.keep(&power);                         // for work that outlives the scope
+  let Some(regs) = power.try_hold() else { .. };       // an interrupt handler: off is "not ours"
+  cx.sleep_when_idle(&power, Micros(50_000))?;         // in `start`
+  ```
+
+  - A hold is for a busy period, not for one access. The device stays on while there is one, and
+    goes off once there has been none for the time given to `sleep_when_idle`: `suspend` first (it
+    masks the interrupts, stops DMA, takes back a program's mapping of the registers, or says
+    `Stay`), then the supplies, backwards. `resume` and `suspend` must not take a hold: they are
+    given the registers, under the lock a hold would wait for.
+  - A threaded handler of a driver whose handlers are serialized uses `try_hold` too: `hold`'s lock
+    is outside the serializer's.
+  - An interrupt handler's hold is counted like any other, so the power cannot fall under it, and
+    nothing has to wait for handlers first.
+  - A mapping of registers in a program is either covered by a `Kept` for as long as it exists, or
+    taken back in `suspend`.
+  - The order of the supplies is data: `PowerStep`s in the platform description
+    (`Description::power_sequences`: domain, clock, reset pulse, time to settle), resolved through
+    the device's lines. A driver appends steps only it can do (`Sequence::push`).
+  - The phases are `Off`, `Rising`, `On`, `Falling`, `Faulted` and `Closed`. A supply that does not
+    come up has those before it taken down again: the device is off, the error names the step, and
+    another try may work. If that fails too, or a step does not go down, the device is `Faulted`
+    with the step, the direction and the provider's error, and refuses every hold until detach.
+  - The count and the phase are one word (`sys/bus/src/holds.rs`), which `tools/modelcheck` checks
+    (`tests/holds.rs`) with a planted bug for each ordering.
 
 ### 8.6 Firmware images
 
@@ -1297,7 +1330,9 @@ Detach runs the same sequence whatever the reason (`DetachReason`: `Requested`, 
 3. **Revoke publications.** Close every gate in reverse order of publication, and wait for
    in-flight calls to drain. From here no class, file, or consumer can enter the driver. Pending
    class requests are failed with `ENXIO` by their class, or held for the class to fail.
-4. **Stop the hardware.** Call `stop(why)`. For `Gone`, `stop` is told the device has gone, and its
+4. **Stop the hardware.** A device that sleeps when idle (§8.5) is switched on first, and stays on;
+   if that fails, the holds `stop` asks for fail, and the driver says `still_running` unless it
+   knows better. Call `stop(why)`. For `Gone`, `stop` is told the device has gone, and its
    MMIO reads may return all-ones. Then make sure of it, and settle the binding's DMA memory
    (§8.4).
 5. **Tear down async sources**, in reverse order of creation. Interrupt handlers are removed
@@ -1310,6 +1345,9 @@ Detach runs the same sequence whatever the reason (`DetachReason`: `Requested`, 
    still be running, the instance is **kept** instead, with its grants, its memory and the buffers
    it has mapped: the device cannot attach again until the next boot, and the driver's module stays
    loaded.
+   Then the registers of a device that sleeps go back: no new holds, the last one waited for, the
+   supplies down, the windows unmapped, whoever still refers to the `Powered`. (Kept, on, if the
+   device may still be running.)
 7. **Check the ledger.** Every grant the binding issued must have come back. A leak (a grant moved
    somewhere long-lived) is reported with the driver name and grant kind. In verifier mode it is a
    panic in CI.

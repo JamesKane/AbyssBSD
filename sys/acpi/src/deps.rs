@@ -609,6 +609,7 @@ fn platform_edges(
         }
     }
     all.power_domains.append(&mut d.power_domains);
+    all.power_sequences.append(&mut d.power_sequences);
     all.extra_memory.append(&mut d.extra_memory);
     out.malformed.extend(x.malformed);
 }
