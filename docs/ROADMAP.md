@@ -111,7 +111,8 @@ passes with no witness violations and with heap, page, and kernel-stack accounti
 Where Phase 2 departs from the plan above:
 
 - **Lock order:** levels are declared per lock class and enforced by the runtime witness on
-  every acquisition, in all builds. Compile-time level tokens are not built yet.
+  every acquisition, in debug builds (`witness::ENABLED` is `cfg!(debug_assertions)`; release builds
+  compile it out). Compile-time level tokens are not built yet.
 - **NUMA:** the allocator keeps per-domain free lists, but domains from the SRAT are not wired
   in yet. Every machine so far is one node.
 - **Interrupt controllers:** the GICv3 ITS and I/O APIC routing come with MSI and devices in
@@ -1046,8 +1047,11 @@ network interfaces, disk encryption, FUSE, and what waits until after) are slott
 
 ## Phase 12: RV64, Day 2 (L)
 
-- `arch/riscv64`: S-mode entry from UEFI, Sv48 paging, traps, SBI (timer, IPI, HSM, SRST), and the
-  AIA interrupt controllers (IMSIC/APLIC), all from ACPI (RHCT, MADT RINTC/IMSIC/APLIC).
+- `arch/riscv64`: S-mode entry from UEFI, Sv39 paging with Sv48 chosen at boot where the machine
+  allows it (as FreeBSD's `pmap_bootstrap` does; the BPI-SM10's firmware requires Sv39, ADR-0017),
+  traps, SBI (timer, IPI, HSM, SRST), and the AIA interrupt controllers (IMSIC/APLIC), all from ACPI
+  (RHCT, MADT RINTC/IMSIC/APLIC). The kernel virtual layout becomes a description per architecture
+  and paging mode, and the QEMU exit runs in both modes.
 - `abi` for FreeBSD riscv64 (struct layouts, signal frames, and the syscall convention:
   `ecall`, `t0` number, `a0..a7` arguments).
 - Boot FreeBSD riscv64 `base.txz` multi-user on QEMU virt (`acpi=on`).

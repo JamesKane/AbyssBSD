@@ -123,8 +123,8 @@ single type behind GEM handles, dma-bufs, scanout buffers, and GPU allocations.
   the core calls the driver's `sync_for_device` before a commit shows one, and `sync_for_cpu`
   before the processor reads what a device wrote. A snooping device (any x86 machine's) is
   coherent and costs nothing. `Placement` (backing, cache mode, coherent) is data the driver gives
-  when a buffer is made; only cached `System` pages are built so far, and the others refuse with
-  `EOPNOTSUPP` until the virtual memory support they need exists.
+  when a buffer is made; only `System` pages, cached or write-combined (§16.15), are built so far, and the
+  others refuse with `EOPNOTSUPP` until the virtual memory support they need exists.
 - **Lifetime.** A buffer is counted, held by GEM handles, dma-buf files, CPU mappings, device
   mappings, and in-flight jobs. It is **not** binding memory: it may outlive the driver that made
   it (DRIVER-MODEL.md §4.1). After the binding goes, its device mappings are gone (§4.3) and CPU
@@ -242,6 +242,9 @@ the code must not:
 - allocate memory with a call that may sleep for reclaim;
 - take a lock that is ever held while allocating that way;
 - wait on another fence that could depend on this one.
+
+**As built:** `FenceSignalCx` does not exist. The rule is kept by each driver's signalling path and
+checked by review, not by a type (§19). What follows is the design.
 
 In Linux this is a lockdep annotation. Here it is a context token: **`FenceSignalCx`**, created when
 a job is armed and consumed when its fence signals. It cannot produce `Sleepable`, and the

@@ -56,3 +56,20 @@ Two facts shape the decision:
 - The SoC's GPU (PowerVR BXM-4-64), video codec (Linlon, same family as Sky1's), and display are
   later work. The GPU's upstream kernel driver and firmware are MIT-usable and fit
   [GRAPHICS.md](../GRAPHICS.md).
+
+## Amendment (2026-12-23): the board requires Sv39
+
+The clean-room specification (`spacemit-k3/14-power-domains.md` §14.3, `20-cpu-dvfs.md`) records that
+this board's OpenSBI traps accesses to the power and clock controller (APMU) and handles them only
+when `satp` is in Sv39 or Bare mode. Under Sv48 or Sv57 the access fails, clock gates included. The
+CPU nodes declare Sv39 only, and the UEFI build caps its MMU there.
+
+- RV64 therefore supports **Sv39, with Sv48 chosen at boot where the machine allows it**, as FreeBSD
+  does (`sys/riscv/riscv/pmap.c`, `pmap_bootstrap`). The roadmap's Phase 12 line and
+  ARCHITECTURE.md §3 say so. This board runs Sv39.
+- The kernel virtual layout (`bootproto::layout`, a 64 TiB direct map) does not fit Sv39's 256 GiB
+  kernel half, so the layout becomes a description per architecture and paging mode.
+- QEMU `virt` passes in Sv48, so the Phase 12 exit runs in Sv39 as well.
+- Open, for the board: whether the ACPI tables reach the APMU by memory access (which the trap
+  covers, whoever makes it) or only through RPMI. Firmware owning the plumbing does not by itself
+  avoid the trap.

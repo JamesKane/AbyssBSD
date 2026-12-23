@@ -117,7 +117,8 @@ early boot and init-only code.
 
 ## 5. Concurrency rules
 
-- Lock ordering is encoded in types ([ARCHITECTURE.md §5.1](ARCHITECTURE.md#51-synchronization-syssync)).
+- Lock ordering is declared per lock class and checked by the runtime witness in debug builds
+  ([ARCHITECTURE.md §5.1](ARCHITECTURE.md#51-synchronization-syssync)). It is not encoded in types.
 - Interrupt-context code cannot sleep. This is enforced by context tokens.
 - Atomics must use the weakest correct `Ordering`, and every non-`SeqCst` choice is commented. All
   concurrent code is reviewed for ARM64's weak memory model; x86 TSO is not an excuse.

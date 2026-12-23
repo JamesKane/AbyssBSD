@@ -52,7 +52,7 @@ AbyssBSD-Rust/
 ├── boot/
 │   ├── bootproto/             # loader→kernel handoff types (no_std, versioned)
 │   └── loader-efi/            # our UEFI application (PE/COFF)
-├── kernel/                    # the kernel binary crate: glue + init order only
+├── kernel/                    # the kernel binary crate: glue, init order, and the process core (MULTIUSER.md)
 ├── arch/
 │   ├── hal/                   # arch-neutral CPU primitives, bound at link time
 │   ├── x86_64/
@@ -142,7 +142,7 @@ pub trait Arch: 'static {
 |---|---|---|---|
 | Firmware handoff | UEFI → our loader | UEFI → our loader. Entry may be at **EL2** (Sky1: VHE-capable): install an EL2 stub, drop to EL1 | UEFI → our loader |
 | Per-CPU pointer | `GS_BASE` / `swapgs` | `TPIDR_EL1` | `tp` + `sscratch` |
-| Paging | 4-level (LA57 later), PCID | 4 KiB granule, 48-bit VA, TTBR0/TTBR1, ASID | Sv48 (Sv57 later), ASID |
+| Paging | 4-level (LA57 later), PCID | 4 KiB granule, 48-bit VA, TTBR0/TTBR1, ASID | Sv39, or Sv48 chosen at boot (Sv57 later), ASID |
 | Syscall entry | `syscall`/`sysret` | `svc #0` → EL1 sync vector | `ecall` → S-mode trap |
 | Interrupt controller | x2APIC/xAPIC + IOAPIC (MADT) | GICv3 + ITS (MADT GICC/GICD/GICR/ITS) | AIA: IMSIC + APLIC (MADT) |
 | Timer | TSC-deadline / LAPIC; HPET for calibration | Generic Timer (GTDT) | SBI timer / Sstc |
@@ -196,7 +196,8 @@ leak: port I/O, `cli`/`sti` semantics, a strongly ordered memory model, and fixe
    attach.
 5. **Mount root** (UFS2 by GPT partition UUID/label, or a memory disk). Then `exec("/sbin/init")`.
 
-The kernel virtual layout is the same on both architectures (`bootproto::layout`): DMAP at
+The kernel virtual layout is the same on both built architectures (`bootproto::layout`; RV64 in Sv39
+has 256 GiB of kernel address space, so it needs a layout of its own, Phase 12): DMAP at
 `0xffff_8000_0000_0000` (64 TiB), kernel virtual memory from `0xffff_c000_0000_0000`, the device
 window at `0xffff_f000_0000_0000`, and the kernel image at `0xffff_ffff_8000_0000` plus the slide.
 

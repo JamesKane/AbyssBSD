@@ -1082,11 +1082,22 @@ impl<T: ?Sized> Gate<T> {
 }
 ```
 
-- **Entry is cheap.** `enter` increments a per-CPU counter (a single uncontended relaxed atomic
-  on the current CPU's cache line) and checks the revoked flag. `GateGuard::drop` decrements the
-  counter on whatever CPU it runs on. Counters are signed, so migration between CPUs is fine. There
-  is no shared cache line on the I/O path, unlike a refcount, and the cost is comparable to FreeBSD's
-  `si_threadcount` increment in `devfs`. The P3 benchmarks measure it.
+- **Entry is cheap.** `enter` increments a per-CPU counter (a single uncontended atomic add on the
+  current CPU's cache line), executes a full barrier, and then checks the revoked flag.
+  `GateGuard::drop` decrements the counter on whatever CPU it runs on. Counters are signed, so
+  migration between CPUs is fine. There is no shared cache line on the I/O path, unlike a refcount,
+  and the cost is comparable to FreeBSD's `si_threadcount` increment in `devfs`. The P3 benchmarks
+  measure it.
+- **Why it is correct** (`sys/bus/src/gate.rs`):
+  - *Ordering.* Entry counts, executes a full barrier, then loads the flag. Revocation stores the
+    flag, executes a full barrier, then sums. With a barrier on both sides, either the entry sees the
+    flag or the revoker sees the count; relaxed operations alone would allow neither on arm64.
+  - *Summing.* The counters are read one at a time. Every entry that succeeds has counted before the
+    revoker's first read, so from then on a slot only falls, except for a refused entry, whose add
+    and subtract go to the same slot (an earlier version subtracted on the current CPU, and the pair
+    could cancel a call still inside; UNSAFE-REVIEW.md). A scan that reads zero therefore means no
+    call is inside.
+  - This argument has not been model-checked.
 - **Revocation** sets the flag and waits until the sum of the counters is zero. Calls that entered
   before the flag was set run to completion. Later calls get `Revoked`, which classes turn into
   `ENXIO` for user operations, or fail with `ENXIO` for queued I/O.
