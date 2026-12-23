@@ -358,7 +358,9 @@ The planned checks:
   fan 2600; the platform limit never set. The fork's run: CPU 76, GPU 68.5. The temperatures were still rising slowly at the end,
   so this says nothing of a plateau; the exit's 30-minute run does. The fan was already at 2600 when the load began, so the
   load did not try the floor's effect on the fan, only its value.
-- **Left:** 790 back at shutdown; the 30-minute run. A USB device on port 3 fails to enumerate (`Transaction`).
+- **The floor's return to 790**, by `fanpolicy.enabled=0`, which runs shutdown's `floor_restore`: `F0Mn` read back 790 at once,
+  and 2328 again after `enabled=1`. The fan stayed at 2600, the SMC's own choice. The write during a shutdown cannot be read.
+- **Left:** the 30-minute run. A USB device on port 3 fails to enumerate (`Transaction`).
 - The fork's machine locked up as its GUI installer started (owner; cause never proven). A processor-only load does not
   clear that: the GPU driver's first runs go in steps, with a guard on the temperatures.
 
