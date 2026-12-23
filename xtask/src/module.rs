@@ -490,6 +490,18 @@ fn tool(name: &str) -> Result<PathBuf> {
         .join(name))
 }
 
+/// What `config`, Cargo's, has rustc tell LLVM when it compiles for `target`.
+fn llvm_args(config: &str, target: &str) -> Vec<String> {
+    let section = format!("[target.{target}]");
+    let lines = config.lines().skip_while(|l| l.trim() != section).skip(1);
+    lines
+        .take_while(|l| !l.starts_with('['))
+        .filter_map(|l| l.split_once("llvm-args=")?.1.split('"').next())
+        .flat_map(str::split_whitespace)
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Links `<name>.ko`. rustc's allocator-shim marker is defined only by rustc's own final links,
 /// and its name carries a hash, so a first link finds it and a second points it at the shim.
 fn link(
@@ -532,6 +544,8 @@ fn link(
         }
     }
     let path = out.join(format!("{}.ko", module.name));
+    let config = fs::read_to_string(util::root().join(".cargo/config.toml"))?;
+    let llvm_args = llvm_args(&config, target);
     let lld = |marker: Option<&str>| {
         let mut c = Command::new(tool("rust-lld")?);
         c.args(["-flavor", "gnu", "-shared", "-Bsymbolic", "--gc-sections"])
@@ -545,6 +559,11 @@ fn link(
             .args(["--hash-style=sysv", "-z", "nostart-stop-gc"])
             .args(["-z", "start-stop-visibility=default"])
             .args(["-u", SET_START, "-u", SET_STOP]);
+        // A release build's libraries are bitcode: the linker makes the code, and knows
+        // nothing of what rustc was told.
+        for a in &llvm_args {
+            c.args(["-mllvm", a]);
+        }
         if let Some(marker) = marker {
             c.arg(format!("--defsym={marker}={MARKER_STAND_IN}"));
         }
@@ -968,6 +987,16 @@ impl<'a> Resolver<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modules_are_linked_with_what_the_kernel_is_compiled_with() {
+        let config = include_str!("../../.cargo/config.toml");
+        assert_eq!(
+            llvm_args(config, "x86_64-unknown-none"),
+            ["-max-store-memcpy=16"]
+        );
+        assert!(llvm_args(config, "aarch64-unknown-none-softfloat").is_empty());
+    }
 
     #[test]
     fn only_raw_vec_grow_one_is_exported_outside_a_table() {
