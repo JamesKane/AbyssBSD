@@ -549,6 +549,7 @@ version = "0.0.0"
 name = "epoch"
 version = "0.0.0"
 dependencies = [
+ "export",
  "hal",
  "sync",
 ]
@@ -909,6 +910,7 @@ dependencies = [
  "drm-fourcc",
  "efi",
  "elf",
+ "epoch",
  "evdev",
  "event",
  "export",
@@ -1066,6 +1068,7 @@ name = "mbuf"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "export",
  "hal",
  "vm",
 ]
@@ -1292,6 +1295,7 @@ name = "pf-engine"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "crypto",
  "mbuf",
  "net",
  "nv",

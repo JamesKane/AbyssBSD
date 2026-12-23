@@ -131,8 +131,12 @@ pub(crate) fn keep() {
     );
     // What pf.ko uses of the network stack (docs/PF.md §5).
     export::keep!(
+        mbuf::Chain::copy_in,
+        mbuf::Chain::copy_out,
+        net::announce::NetLock::view,
         net::genl::register,
         net::genl::Registration::withdraw,
+        net::genl::Request::attribute,
         net::genl::Request::byte,
         net::genl::Request::name,
         net::genl::Request::number,
@@ -146,8 +150,14 @@ pub(crate) fn keep() {
         net::netlink::Msg::u8,
         net::pfil::Pfil::add,
         net::pfil::Pfil::remove,
+        net::log,
+        net::numfibs,
         net::realtime,
         net::uptime,
+        net::view::defer,
+        net::view::enter,
+        net::view::View::by_index,
+        net::view::View::loif,
         net::view::reclaim,
         net::Vnet::each_interface,
         net::Vnet::is_alive,
@@ -353,6 +363,8 @@ pub(crate) fn keep() {
     bus::exports();
     storage::exports();
     sync::exports();
+    epoch::exports();
+    mbuf::exports();
     event::exports();
     vfs::exports();
     security::exports();

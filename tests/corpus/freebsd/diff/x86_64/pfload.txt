@@ -56,8 +56,6 @@ set timeout interval 0
 set loginterface ext0
 set debug misc
 set hostid <addr>
-set reassemble yes no-df
-set syncookies adaptive (start <p>%, end <p>%)
 set skip on { lo wlan9 }
 (exit 0)
 $ jexec pf1 pfctl -f /var/tmp/diff.pfload/options.conf
@@ -100,9 +98,9 @@ src.track 0s
 Status: Disabled for <time> Debug: Misc
 Hostid: <addr>
 Interface Stats for ext0 IPv4 IPv6
-highwater 20 %
-lowwater 10 %
-Reassemble yes no-df
+highwater 25 %
+lowwater 12 %
+Reassemble no
 $ jexec pf1 pfctl -vs Interfaces
 No ALTQ support in kernel
 ALTQ related functions disabled

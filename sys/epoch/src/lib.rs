@@ -98,11 +98,29 @@ impl core::fmt::Debug for Section<'_> {
 }
 
 impl Drop for Section<'_> {
+    // Inlined into a module, which then calls `on_drop`, a function a table
+    // can name.
+    #[inline]
     fn drop(&mut self) {
+        self.on_drop();
+    }
+}
+
+impl Section<'_> {
+    /// What dropping it does, out of line for modules (docs/MODULES.md
+    /// §5.3). Only `drop` calls this.
+    #[inline(never)]
+    fn on_drop(&mut self) {
         // Release: the section's reads happen before a grace period that
         // sees it gone.
         self.epoch.slot().exits[self.phase].fetch_add(1, Ordering::Release);
     }
+}
+
+/// What modules import from this crate that only it can name
+/// (docs/MODULES.md §5.3).
+pub fn exports() {
+    export::keep!(Section::on_drop);
 }
 
 impl Epoch {

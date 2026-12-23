@@ -1,0 +1,891 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! A rule: as `pfctl` gives it and gets it back, and its counters.
+//!
+//! Behavior reference: sys/netpfil/pf/pf_nl.c (`nla_p_rule`,
+//! `pf_handle_getrule`), pf_ioctl.c (`pf_ioctl_addrule`, `pf_hash_rule`),
+//! sys/net/pfvar.h (`struct pf_krule`).
+
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use abi::errno::Errno;
+use crypto::md5::Md5;
+use net::netlink::Msg;
+use sync::PerCpuStats;
+
+use crate::TIMEOUTS;
+use crate::rulesets::{PATH, normal};
+use crate::wire::{Name, Value, attributes};
+
+/// `AF_INET`, `AF_INET6`.
+pub(crate) const INET: u8 = 2;
+pub(crate) const INET6: u8 = 28;
+
+/// `PF_PASS`, `PF_DROP`, `PF_MATCH`.
+pub(crate) mod action {
+    pub(crate) const PASS: u8 = 0;
+    pub(crate) const DROP: u8 = 1;
+    pub(crate) const MATCH: u8 = 12;
+}
+
+/// `PFRULE_*` in `rule_flag`.
+pub(crate) mod flag {
+    pub(crate) const RETURN_RST: u32 = 0x1;
+    pub(crate) const FRAGMENT: u32 = 0x2;
+    pub(crate) const RETURN_ICMP: u32 = 0x4;
+    pub(crate) const RETURN: u32 = 0x8;
+    pub(crate) const NO_SYNC: u32 = 0x10;
+    pub(crate) const IF_BOUND: u32 = 0x1_0000;
+    pub(crate) const SLOPPY: u32 = 0x2_0000;
+    pub(crate) const ALLOW_RELATED: u32 = 0x8_0000;
+}
+
+/// `PF_ADDR_*`, without those there is no use for yet: a source without a
+/// route (1), one by the wrong interface (4), and none at all (6).
+pub(crate) mod kind {
+    pub(crate) const MASK: u8 = 0;
+    pub(crate) const DYNAMIC: u8 = 2;
+    pub(crate) const TABLE: u8 = 3;
+    pub(crate) const RANGE: u8 = 5;
+}
+
+/// An address as a rule names it (`struct pf_addr_wrap`): an IPv4 one is
+/// the first four bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Address {
+    pub(crate) addr: [u8; 16],
+    /// Its mask, or the last of a range.
+    pub(crate) mask: [u8; 16],
+    pub(crate) interface: Name<16>,
+    pub(crate) table: Name<32>,
+    /// `PF_ADDR_*`.
+    pub(crate) kind: u8,
+    /// `PFI_AFLAG_*`, for a dynamic one.
+    pub(crate) flags: u8,
+}
+
+impl Address {
+    pub(crate) fn read(b: &[u8]) -> Result<Self, Errno> {
+        let mut a = Self::default();
+        for (ty, d) in attributes(b) {
+            match ty {
+                1 => a.addr = Value::read(d)?,
+                2 => a.mask = Value::read(d)?,
+                3 => a.interface = Value::read(d)?,
+                4 => a.table = Value::read(d)?,
+                5 => a.kind = Value::read(d)?,
+                6 => a.flags = Value::read(d)?,
+                _ => {}
+            }
+        }
+        Ok(a)
+    }
+
+    pub(crate) fn write(&self, m: &mut Msg, ty: u16) {
+        let at = m.nest(ty);
+        self.addr.write(m, 1);
+        self.mask.write(m, 2);
+        m.u8(5, self.kind);
+        m.u8(6, self.flags);
+        match self.kind {
+            kind::DYNAMIC => {
+                self.interface.write(m, 3);
+                m.u32(8, 0);
+            }
+            kind::TABLE => {
+                self.table.write(m, 4);
+                m.u32(7, 0);
+            }
+            _ => {}
+        }
+        m.end_nest(at);
+    }
+}
+
+/// The addresses and ports at one end (`struct pf_rule_addr`). Ports are in
+/// the network's order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct End {
+    pub(crate) address: Address,
+    pub(crate) ports: [u16; 2],
+    pub(crate) not: u8,
+    /// `PF_OP_*`.
+    pub(crate) op: u8,
+}
+
+impl Value for End {
+    fn read(b: &[u8]) -> Result<Self, Errno> {
+        let mut e = Self::default();
+        for (ty, d) in attributes(b) {
+            match ty {
+                1 => e.address = Address::read(d)?,
+                2 => e.ports[0] = Value::read(d)?,
+                3 => e.ports[1] = Value::read(d)?,
+                4 => e.not = Value::read(d)?,
+                5 => e.op = Value::read(d)?,
+                _ => {}
+            }
+        }
+        Ok(e)
+    }
+
+    fn write(&self, m: &mut Msg, ty: u16) {
+        let at = m.nest(ty);
+        self.address.write(m, 1);
+        self.ports[0].write(m, 2);
+        self.ports[1].write(m, 3);
+        m.u8(4, self.not);
+        m.u8(5, self.op);
+        m.end_nest(at);
+    }
+}
+
+impl End {
+    /// `pf_validate_range`: whether the ports are ones there can be.
+    fn is_valid(&self) -> bool {
+        let [a, b] = self.ports.map(u16::from_be);
+        match self.op {
+            op::IRG => a < b,
+            op::XRG | op::RRG => a <= b,
+            _ => true,
+        }
+    }
+}
+
+/// `PF_OP_*`.
+pub(crate) mod op {
+    pub(crate) const IRG: u8 = 1;
+    pub(crate) const EQ: u8 = 2;
+    pub(crate) const NE: u8 = 3;
+    pub(crate) const LT: u8 = 4;
+    pub(crate) const LE: u8 = 5;
+    pub(crate) const GT: u8 = 6;
+    pub(crate) const GE: u8 = 7;
+    pub(crate) const XRG: u8 = 8;
+    pub(crate) const RRG: u8 = 9;
+}
+
+/// Users or groups (`struct pf_rule_uid`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Ids {
+    pub(crate) low: u32,
+    pub(crate) high: u32,
+    pub(crate) op: u8,
+}
+
+impl Value for Ids {
+    fn read(b: &[u8]) -> Result<Self, Errno> {
+        let mut i = Self::default();
+        for (ty, d) in attributes(b) {
+            match ty {
+                1 => i.low = Value::read(d)?,
+                2 => i.high = Value::read(d)?,
+                3 => i.op = Value::read(d)?,
+                _ => {}
+            }
+        }
+        Ok(i)
+    }
+
+    fn write(&self, m: &mut Msg, ty: u16) {
+        let at = m.nest(ty);
+        m.u32(1, self.low);
+        m.u32(2, self.high);
+        m.u8(3, self.op);
+        m.end_nest(at);
+    }
+}
+
+/// `max-pkt-rate` (`struct pf_kthreshold`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Rate {
+    pub(crate) limit: u32,
+    pub(crate) seconds: u32,
+}
+
+impl Value for Rate {
+    fn read(b: &[u8]) -> Result<Self, Errno> {
+        let mut r = Self::default();
+        for (ty, d) in attributes(b) {
+            match ty {
+                1 => r.limit = Value::read(d)?,
+                2 => r.seconds = Value::read(d)?,
+                _ => {}
+            }
+        }
+        Ok(r)
+    }
+
+    fn write(&self, m: &mut Msg, ty: u16) {
+        let at = m.nest(ty);
+        m.u32(1, self.limit);
+        m.u32(2, self.seconds);
+        m.u32(3, 0);
+        m.end_nest(at);
+    }
+}
+
+/// How a pool chooses (`struct pf_kpool` without its addresses). Kept and
+/// told; a rule with addresses in a pool is refused until stage F3.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Pool {
+    key: [u8; 16],
+    counter: [u8; 16],
+    index: u32,
+    ports: [u16; 2],
+    options: u8,
+    /// `struct pf_mape_portset`.
+    mape: (u8, u8, u16),
+}
+
+impl Value for Pool {
+    fn read(b: &[u8]) -> Result<Self, Errno> {
+        let mut p = Self::default();
+        for (ty, d) in attributes(b) {
+            match ty {
+                1 => p.key = Value::read(d)?,
+                2 => p.counter = Value::read(d)?,
+                3 => p.index = Value::read(d)?,
+                4 => p.ports[0] = Value::read(d)?,
+                5 => p.ports[1] = Value::read(d)?,
+                6 => p.options = Value::read(d)?,
+                7 => {
+                    for (ty, d) in attributes(d) {
+                        match ty {
+                            1 => p.mape.0 = Value::read(d)?,
+                            2 => p.mape.1 = Value::read(d)?,
+                            3 => p.mape.2 = Value::read(d)?,
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(p)
+    }
+
+    fn write(&self, m: &mut Msg, ty: u16) {
+        let at = m.nest(ty);
+        self.key.write(m, 1);
+        self.counter.write(m, 2);
+        m.u32(3, self.index);
+        self.ports[0].write(m, 4);
+        self.ports[1].write(m, 5);
+        m.u8(6, self.options);
+        let mape = m.nest(7);
+        m.u8(1, self.mape.0);
+        m.u8(2, self.mape.1);
+        self.mape.2.write(m, 3);
+        m.end_nest(mape);
+        m.end_nest(at);
+    }
+}
+
+/// `PF_RULE_MAX_LABEL_COUNT`.
+const LABELS: usize = 5;
+
+/// A rule's labels.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Labels(pub(crate) [Name<64>; LABELS]);
+
+impl Value for Labels {
+    fn read(b: &[u8]) -> Result<Self, Errno> {
+        let mut l = Self::default();
+        let mut free = l.0.iter_mut();
+        for (_, d) in attributes(b).filter(|(ty, _)| *ty == 1) {
+            *free.next().ok_or(Errno::E2BIG)? = Value::read(d)?;
+        }
+        Ok(l)
+    }
+
+    fn write(&self, m: &mut Msg, ty: u16) {
+        let at = m.nest(ty);
+        for l in self.0.iter().take_while(|l| !l.is_empty()) {
+            l.write(m, 1);
+        }
+        m.end_nest(at);
+    }
+}
+
+/// A rule's own timeouts, 0 where it has none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Timeouts(pub(crate) [u32; TIMEOUTS]);
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self([0; TIMEOUTS])
+    }
+}
+
+impl Value for Timeouts {
+    fn read(b: &[u8]) -> Result<Self, Errno> {
+        let mut t = Self::default();
+        let mut free = t.0.iter_mut();
+        for (_, d) in attributes(b).filter(|(ty, _)| *ty == 1) {
+            *free.next().ok_or(Errno::E2BIG)? = Value::read(d)?;
+        }
+        Ok(t)
+    }
+
+    fn write(&self, m: &mut Msg, ty: u16) {
+        let at = m.nest(ty);
+        for t in self.0 {
+            m.u32(1, t);
+        }
+        m.end_nest(at);
+    }
+}
+
+/// The settings of a rule: each with its attribute number (`PF_RT_*`) and
+/// what it is. Reading, telling and storing them all follow this list.
+macro_rules! settings {
+    ($($name:ident: $t:ty = $ty:literal,)*) => {
+        /// What `pfctl` says of a rule.
+        #[derive(Clone, Debug, Default, PartialEq, Eq)]
+        pub(crate) struct Settings {
+            $(pub(crate) $name: $t,)*
+        }
+
+        impl Settings {
+            /// `rule_parser`.
+            ///
+            /// # Errors
+            ///
+            /// `EINVAL` for a value of the wrong size, `E2BIG` for too many
+            /// labels or timeouts.
+            pub(crate) fn read(b: &[u8]) -> Result<Self, Errno> {
+                let mut s = Self::default();
+                for (ty, d) in attributes(b) {
+                    match ty {
+                        $($ty => s.$name = Value::read(d)?,)*
+                        // As older programs give them, in a byte.
+                        45 => s.icmp_type = u16::from(<u8 as Value>::read(d)?),
+                        46 => s.icmp_code = u16::from(<u8 as Value>::read(d)?),
+                        _ => {}
+                    }
+                }
+                Ok(s)
+            }
+
+            fn write(&self, m: &mut Msg) {
+                // The bytes first: a reader takes the last it knows.
+                m.u8(45, self.icmp_type.to_le_bytes()[0]);
+                m.u8(46, self.icmp_code.to_le_bytes()[0]);
+                $(self.$name.write(m, $ty);)*
+            }
+        }
+    };
+}
+
+settings! {
+    src: End = 1,
+    dst: End = 2,
+    ridentifier: u32 = 3,
+    labels: Labels = 4,
+    interface: Name<16> = 5,
+    queue: Name<64> = 6,
+    priority_queue: Name<64> = 7,
+    tag: Name<64> = 8,
+    tagged: Name<64> = 9,
+    overload: Name<32> = 10,
+    rdr: Pool = 11,
+    fingerprint: u32 = 12,
+    rtable: u32 = 13,
+    timeouts: Timeouts = 14,
+    max_states: u32 = 15,
+    max_src_nodes: u32 = 16,
+    max_src_states: u32 = 17,
+    max_src_rate_limit: u32 = 18,
+    max_src_rate_seconds: u32 = 19,
+    dummynet_pipe: u16 = 20,
+    dummynet_return: u16 = 21,
+    dummynet_flags: u32 = 22,
+    probability: u32 = 24,
+    return_icmp: u16 = 27,
+    return_icmp6: u16 = 28,
+    max_mss: u16 = 29,
+    scrub_flags: u16 = 30,
+    users: Ids = 31,
+    groups: Ids = 32,
+    flags: u32 = 33,
+    action: u8 = 34,
+    direction: u8 = 35,
+    log: u8 = 36,
+    log_interface: u8 = 37,
+    quick: u8 = 38,
+    not_interface: u8 = 39,
+    not_tagged: u8 = 40,
+    nat_pass: u8 = 41,
+    keep_state: u8 = 42,
+    family: u8 = 43,
+    proto: u8 = 44,
+    tcp_flags: u8 = 47,
+    tcp_flag_set: u8 = 48,
+    min_ttl: u8 = 49,
+    allow_options: u8 = 50,
+    route: u8 = 51,
+    return_ttl: u8 = 52,
+    tos: u8 = 53,
+    set_tos: u8 = 54,
+    flush: u8 = 57,
+    priority: u8 = 58,
+    set_priority: u8 = 59,
+    set_priority_reply: u8 = 60,
+    divert_address: [u8; 16] = 61,
+    divert_port: u16 = 62,
+    received_on: Name<16> = 73,
+    max_src_connections: u32 = 74,
+    nat: Pool = 75,
+    new_family: u8 = 76,
+    route_pool: Pool = 77,
+    not_received_on: u8 = 78,
+    rate: Rate = 82,
+    max_packet_size: u16 = 83,
+    icmp_type: u16 = 84,
+    icmp_code: u16 = 85,
+}
+
+/// The largest ICMP type (`ICMP_MAXTYPE`).
+const MAX_ICMP: u16 = 40;
+
+/// `-1`: the packet's own routing table.
+pub(crate) const OWN_TABLE: u32 = u32::MAX;
+
+impl Settings {
+    /// `pf_ioctl_addrule`'s checks of a rule by itself. One that asks for
+    /// what is not here yet is refused: accepted and not acted on, it would
+    /// leave its writer believing in a protection there is not.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for ports or a type that cannot be, `EPFNOSUPPORT` for a
+    /// family, `EOPNOTSUPP` for something not here.
+    pub(crate) fn check(&self) -> Result<(), Errno> {
+        if self.return_icmp >> 8 > MAX_ICMP {
+            return Err(Errno::EINVAL);
+        }
+        if !matches!(self.family, 0 | INET | INET6) {
+            return Err(Errno::EPFNOSUPPORT);
+        }
+        if !self.src.is_valid() || !self.dst.is_valid() {
+            return Err(Errno::EINVAL);
+        }
+        if self.log != 0 {
+            // It filters as it should: the rest is not refused for this.
+            net::log(4, "pf: log is not supported yet: nothing is logged");
+        }
+        if let Some(what) = self.missing() {
+            net::log(4, &alloc::format!("pf: {what} is not supported yet"));
+            return Err(Errno::EOPNOTSUPP);
+        }
+        if self.rtable != OWN_TABLE && self.rtable > 0 && self.rtable >= net::numfibs() {
+            return Err(Errno::EBUSY);
+        }
+        if self.new_family != 0 {
+            return Err(Errno::EPFNOSUPPORT);
+        }
+        Ok(())
+    }
+
+    /// What it asks for that is not here.
+    fn missing(&self) -> Option<&'static str> {
+        const KNOWN: u32 = flag::RETURN_RST
+            | flag::FRAGMENT
+            | flag::RETURN_ICMP
+            | flag::RETURN
+            | flag::NO_SYNC
+            | flag::IF_BOUND
+            | flag::SLOPPY
+            | flag::ALLOW_RELATED;
+        let source_tracking = self.max_src_nodes
+            | self.max_src_states
+            | self.max_src_connections
+            | self.max_src_rate_limit;
+        [
+            (
+                !matches!(self.action, action::PASS | action::DROP | action::MATCH),
+                "a translation or scrub rule",
+            ),
+            (self.route != 0, "route-to"),
+            (self.flags & !KNOWN != 0, "an option of a rule"),
+            (self.keep_state > 1, "modulate or synproxy state"),
+            (self.scrub_flags != 0 || self.max_mss != 0, "scrub"),
+            (self.min_ttl != 0 || self.set_tos != 0, "scrub"),
+            (self.fingerprint != 0, "os"),
+            (source_tracking != 0, "source tracking"),
+            (!self.overload.is_empty(), "overload"),
+            (self.dummynet_pipe | self.dummynet_return != 0, "dnpipe"),
+            (self.divert_port != 0, "divert-to"),
+            (!self.queue.is_empty(), "queue"),
+            (self.keep_state != 0, "keep state (write \"no state\")"),
+            (
+                self.flags & (flag::RETURN | flag::RETURN_RST | flag::RETURN_ICMP) != 0,
+                "block return (write \"block drop\")",
+            ),
+            (
+                [&self.src, &self.dst]
+                    .iter()
+                    .any(|e| !matches!(e.address.kind, kind::MASK | kind::RANGE)),
+                "a table, or an address of an interface or a route",
+            ),
+            (!self.tag.is_empty() || !self.tagged.is_empty(), "tag"),
+            (self.users.op | self.groups.op != 0, "user or group"),
+            (self.priority != 0, "prio"),
+            (self.rate.limit != 0, "max-pkt-rate"),
+        ]
+        .into_iter()
+        .find_map(|(asked, what)| asked.then_some(what))
+    }
+}
+
+/// A call of an anchor (`pf_kanchor_setup`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Call {
+    /// The anchor's path from the main one.
+    pub(crate) path: Vec<u8>,
+    /// 0 if it was named from the main one; else how many steps up from the
+    /// rule's own, and one.
+    relative: u8,
+    /// All the anchors in it, in turn.
+    pub(crate) each: bool,
+}
+
+impl Call {
+    /// What `name` means in a rule of the anchor at `from`; `None` for a
+    /// rule that calls none.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for a name above the main one, or of it.
+    pub(crate) fn of(name: &[u8], from: &[u8]) -> Result<Option<Self>, Errno> {
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let mut relative = 0;
+        let mut path = Vec::new();
+        if let Some(n) = name.strip_prefix(b"/") {
+            path.extend_from_slice(n);
+        } else {
+            relative = 1u8;
+            let mut name = name;
+            path.extend_from_slice(from);
+            while let Some(n) = name.strip_prefix(b"../") {
+                if path.is_empty() {
+                    return Err(Errno::EINVAL);
+                }
+                path.truncate(path.iter().rposition(|&c| c == b'/').unwrap_or(0));
+                relative = relative.checked_add(1).ok_or(Errno::EINVAL)?;
+                name = n;
+            }
+            if !path.is_empty() {
+                path.push(b'/');
+            }
+            path.extend_from_slice(name);
+        }
+        let each = path.ends_with(b"/*");
+        if each {
+            path.truncate(path.len() - 2);
+        }
+        // As the tree has it, or the call would lead nowhere.
+        let path = normal(&path).to_vec();
+        if path.is_empty() || path.len() >= PATH {
+            return Err(Errno::EINVAL);
+        }
+        Ok(Some(Self {
+            path,
+            relative,
+            each,
+        }))
+    }
+
+    /// `pf_kanchor_copyout`: its name in a rule of the anchor at `from`.
+    fn name(&self, from: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        if self.relative == 0 {
+            out.push(b'/');
+            out.extend_from_slice(&self.path);
+        } else {
+            let mut base = from;
+            for _ in 1..self.relative {
+                base = &base[..base.iter().rposition(|&c| c == b'/').unwrap_or(0)];
+                out.extend_from_slice(b"../");
+            }
+            let skip = if base.is_empty() { 0 } else { base.len() + 1 };
+            out.extend_from_slice(self.path.get(skip..).unwrap_or(&[]));
+        }
+        if self.each {
+            out.extend_from_slice(if out.is_empty() { b"*" } else { b"/*" });
+        }
+        out
+    }
+}
+
+/// What is counted of a rule, by place in [`Tally`].
+#[derive(Clone, Copy, Debug)]
+enum Count {
+    Evaluations = 0,
+    /// In, then out.
+    Packets = 1,
+    Bytes = 3,
+    /// States it made that are there, and all it made.
+    States = 5,
+    StatesMade = 6,
+}
+
+const COUNTS: usize = Count::StatesMade as usize + 1;
+
+/// What a rule did.
+#[derive(Debug, Default)]
+pub(crate) struct Tally {
+    counts: PerCpuStats<COUNTS>,
+    /// The time of day it last matched.
+    last: AtomicU64,
+}
+
+impl Tally {
+    /// A packet was compared with it.
+    pub(crate) fn evaluated(&self) {
+        self.counts.add(Count::Evaluations as usize, 1);
+    }
+
+    /// It decided about a packet of `len` bytes (`pf_rule_counters_inc`).
+    pub(crate) fn matched(&self, out: bool, len: u32) {
+        let way = usize::from(out);
+        self.counts.add(Count::Packets as usize + way, 1);
+        self.counts.add(Count::Bytes as usize + way, u64::from(len));
+        let now = u64::try_from(net::realtime()).unwrap_or(0);
+        // Relaxed: for display; written only when it changes, as every CPU
+        // shares it.
+        if self.last.load(Ordering::Relaxed) != now {
+            self.last.store(now, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A rule in a set (`struct pf_krule`).
+#[derive(Debug)]
+pub(crate) struct Rule {
+    pub(crate) set: Settings,
+    /// Its place in its set.
+    pub(crate) number: u32,
+    pub(crate) call: Option<Call>,
+    /// Who loaded it.
+    pub(crate) user: u32,
+    pub(crate) port: u32,
+    pub(crate) did: Tally,
+    /// What tells it from others, for `set keepcounters`.
+    pub(crate) digest: [u8; 16],
+}
+
+impl Rule {
+    pub(crate) fn new(set: Settings, number: u32, call: Option<Call>, by: (u32, u32)) -> Self {
+        let mut r = Self {
+            set,
+            number,
+            call,
+            user: by.0,
+            port: by.1,
+            did: Tally::default(),
+            digest: [0; 16],
+        };
+        let mut h = Md5::new();
+        r.hash(&mut h);
+        r.digest = h.finish();
+        r
+    }
+
+    /// `pf_handle_getrule`'s reply, for a rule of the anchor at `from`.
+    pub(crate) fn tell(&self, m: &mut Msg, from: &[u8]) {
+        self.set.write(m);
+        m.u32(23, self.number);
+        m.u32(25, self.user);
+        m.u32(26, self.port);
+        let (relative, each) = self
+            .call
+            .as_ref()
+            .map_or((0, false), |c| (c.relative, c.each));
+        m.u8(55, relative);
+        m.u8(56, u8::from(each));
+        // `PF_RT_PACKETS_IN` to `PF_RT_BYTES_OUT`, `PF_RT_EVALUATIONS`,
+        // `PF_RT_STATES_CUR` and `PF_RT_STATES_TOTAL`.
+        for (ty, c) in [
+            (63, 1),
+            (64, 2),
+            (65, 3),
+            (66, 4),
+            (67, 0),
+            (69, 5),
+            (70, 6),
+        ] {
+            m.attr(ty, &self.did.counts.get(c).to_ne_bytes());
+        }
+        // Relaxed: for display.
+        m.attr(68, &self.did.last.load(Ordering::Relaxed).to_ne_bytes());
+        // Source nodes: all, and by what they are for.
+        for ty in [71, 79, 80, 81] {
+            m.attr(ty, &0u64.to_ne_bytes());
+        }
+        let name = self.call.as_ref().map(|c| c.name(from));
+        m.string(72, name.as_deref().unwrap_or(&[]));
+    }
+
+    /// `pf_krule_clear_counters`: all but the states that are there.
+    pub(crate) fn clear(&self) {
+        for i in (0..COUNTS).filter(|i| *i != Count::States as usize) {
+            self.did.counts.clear_word(i);
+        }
+    }
+
+    /// `set keepcounters`: goes on from where `old` was.
+    pub(crate) fn continue_from(&self, old: &Self) {
+        for i in Count::Evaluations as usize..Count::States as usize {
+            self.did.counts.add(i, old.did.counts.get(i));
+        }
+    }
+
+    /// `pf_hash_rule_rolling`: over the very bytes FreeBSD takes, as the sum
+    /// is shown (`Checksum`) and compared between machines.
+    pub(crate) fn hash(&self, h: &mut Md5) {
+        let s = &self.set;
+        for e in [&s.src, &s.dst] {
+            let a = &e.address;
+            h.update(&[a.kind]);
+            match a.kind {
+                kind::DYNAMIC => {
+                    h.update(&padded::<16>(a.interface.bytes()));
+                    h.update(&[a.flags]);
+                }
+                kind::TABLE => h.update(&padded::<32>(a.table.bytes())),
+                kind::MASK | kind::RANGE => {
+                    h.update(&a.addr);
+                    h.update(&a.mask);
+                }
+                _ => {}
+            }
+            h.update(&e.ports[0].to_ne_bytes());
+            h.update(&e.ports[1].to_ne_bytes());
+            h.update(&[e.not, e.op]);
+        }
+        for l in &s.labels.0 {
+            h.update(l.bytes());
+        }
+        h.update(&s.ridentifier.to_be_bytes());
+        for n in [
+            s.interface.bytes(),
+            s.received_on.bytes(),
+            s.queue.bytes(),
+            s.priority_queue.bytes(),
+            s.tag.bytes(),
+            s.tagged.bytes(),
+            s.overload.bytes(),
+        ] {
+            h.update(n);
+        }
+        for (p, next_hop) in [(&s.nat, 0), (&s.rdr, 0), (&s.route_pool, INET6)] {
+            h.update(&p.key);
+            h.update(&p.counter);
+            h.update(&[p.mape.0, p.mape.1]);
+            h.update(&p.mape.2.to_be_bytes());
+            h.update(&p.index.to_be_bytes());
+            h.update(&p.ports[0].to_be_bytes());
+            h.update(&p.ports[1].to_be_bytes());
+            h.update(&[p.options, next_hop]);
+        }
+        for v in [s.rate.limit, s.rate.seconds, s.fingerprint, s.rtable] {
+            h.update(&v.to_be_bytes());
+        }
+        for t in s.timeouts.0 {
+            h.update(&t.to_be_bytes());
+        }
+        for v in [
+            s.max_states,
+            s.max_src_nodes,
+            s.max_src_states,
+            s.max_src_connections,
+            s.max_src_rate_limit,
+            s.max_src_rate_seconds,
+        ] {
+            h.update(&v.to_be_bytes());
+        }
+        // Given to the hash as 32 bits whose first half is this.
+        h.update(&s.max_packet_size.to_be_bytes());
+        // The queues' numbers, without ALTQ.
+        h.update(&[0; 4]);
+        h.update(&s.dummynet_pipe.to_be_bytes());
+        h.update(&s.dummynet_return.to_be_bytes());
+        h.update(&s.dummynet_flags.to_be_bytes());
+        h.update(&s.probability.to_be_bytes());
+        // The tags' numbers are not in it here: they are given out as rules
+        // are loaded, and the names are in it above.
+        for v in [
+            s.return_icmp,
+            s.return_icmp6,
+            s.max_mss,
+            0,
+            0,
+            s.scrub_flags,
+        ] {
+            h.update(&v.to_be_bytes());
+        }
+        for i in [&s.users, &s.groups] {
+            h.update(&[i.op]);
+            h.update(&i.low.to_be_bytes());
+            h.update(&i.high.to_be_bytes());
+        }
+        h.update(&s.flags.to_be_bytes());
+        // Whether anything still refers to it: not yet.
+        h.update(&[0; 4]);
+        let (relative, each) = self
+            .call
+            .as_ref()
+            .map_or((0, false), |c| (c.relative, c.each));
+        h.update(&[
+            s.action,
+            s.direction,
+            s.log,
+            s.log_interface,
+            s.quick,
+            s.not_interface,
+            s.not_tagged,
+            s.nat_pass,
+            s.keep_state,
+            s.family,
+            s.proto,
+        ]);
+        h.update(&s.icmp_type.to_be_bytes());
+        h.update(&s.icmp_code.to_be_bytes());
+        h.update(&[
+            s.tcp_flags,
+            s.tcp_flag_set,
+            s.min_ttl,
+            s.allow_options,
+            s.route,
+            s.return_ttl,
+            s.tos,
+            s.set_tos,
+            relative,
+            u8::from(each),
+            s.flush,
+            s.priority,
+            s.set_priority,
+            s.set_priority_reply,
+            s.new_family,
+            s.not_received_on,
+        ]);
+        h.update(&s.divert_address);
+        h.update(&s.divert_port.to_be_bytes());
+        if let Some(c) = &self.call {
+            h.update(&c.path);
+        }
+    }
+}
+
+/// `b` in a field of `N` bytes.
+fn padded<const N: usize>(b: &[u8]) -> [u8; N] {
+    let mut out = [0; N];
+    for (o, b) in out.iter_mut().zip(b) {
+        *o = *b;
+    }
+    out
+}

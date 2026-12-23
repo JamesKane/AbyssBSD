@@ -64,3 +64,9 @@ impl From<NoBufs> for abi::errno::Errno {
         Self::ENOBUFS
     }
 }
+
+/// What modules import from this crate that only it can name
+/// (docs/MODULES.md §5.3).
+pub fn exports() {
+    export::keep!(crate::chain::Chain::on_drop);
+}

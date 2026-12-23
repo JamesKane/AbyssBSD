@@ -42,7 +42,9 @@ pub struct Request<'a> {
     pub command: u8,
     attributes: Vec<(u16, &'a [u8])>,
     header: Hdr,
-    port: u32,
+    /// The sender's port and user.
+    pub port: u32,
+    pub user: u32,
 }
 
 impl Request<'_> {
@@ -207,6 +209,7 @@ pub(crate) fn handle(
         attributes: attrs(&msg[20..]),
         header: *h,
         port: ctx.port,
+        user: ctx.uid,
     };
     family.request(&r, out)
 }

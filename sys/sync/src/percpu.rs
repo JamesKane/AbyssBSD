@@ -31,6 +31,14 @@ pub fn set_possible(n: usize) {
     POSSIBLE.store(n.clamp(1, MAX_CPUS), Ordering::Relaxed);
 }
 
+/// How many there are, for the code of modules, which reaches functions
+/// only.
+#[inline(never)]
+#[must_use]
+pub(crate) fn possible() -> usize {
+    POSSIBLE.load(Ordering::Relaxed)
+}
+
 /// One CPU's statistics, starting on a cache line of their own.
 #[repr(C, align(64))]
 struct Row<const N: usize>([AtomicU64; N]);
@@ -55,7 +63,7 @@ impl<const N: usize> PerCpuStats<N> {
     /// its interrupt handlers'.
     #[must_use]
     pub fn new() -> Self {
-        let rows = Box::<[Row<N>]>::new_zeroed_slice(2 * POSSIBLE.load(Ordering::Relaxed));
+        let rows = Box::<[Row<N>]>::new_zeroed_slice(2 * possible());
         // SAFETY: a row is atomics only, for which all-zero bytes are
         // valid (zero).
         let rows = unsafe { rows.assume_init() };
@@ -133,6 +141,16 @@ impl<const N: usize> PerCpuStats<N> {
             .iter()
             // Relaxed: a statistic.
             .fold(0u64, |a, r| a.wrapping_add(r.0[i].load(Ordering::Relaxed)))
+    }
+
+    /// Word `i` to zero.
+    pub fn clear_word(&self, i: usize) {
+        if i < N {
+            for r in &*self.rows {
+                // Relaxed: a statistic.
+                r.0[i].store(0, Ordering::Relaxed);
+            }
+        }
     }
 
     /// Every word to zero (`counter_u64_zero`).

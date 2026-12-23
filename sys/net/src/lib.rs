@@ -109,7 +109,7 @@ pub fn set_log(f: fn(i32, &str)) {
 }
 
 /// Logs `msg` at priority `pri`.
-pub(crate) fn log(pri: i32, msg: &str) {
+pub fn log(pri: i32, msg: &str) {
     if let Some(f) = LOG.get() {
         f(pri, msg);
     }

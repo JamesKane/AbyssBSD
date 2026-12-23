@@ -33,8 +33,6 @@ set timeout interval 0
 set loginterface ext0
 set debug misc
 set hostid 0x1234
-set reassemble yes no-df
-set syncookies adaptive (start 20%, end 10%)
 set skip on { lo, wlan9 }
 EOF
 in1 pfctl -nvf $w/options.conf

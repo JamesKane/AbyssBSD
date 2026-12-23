@@ -161,7 +161,9 @@ impl Msg {
         Self { buf: Vec::new() }
     }
 
-    pub(crate) fn new(ty: u16, flags: u16, seq: u32, pid: u32) -> Self {
+    /// One with its header, for its fixed part and attributes.
+    #[must_use]
+    pub fn new(ty: u16, flags: u16, seq: u32, pid: u32) -> Self {
         let mut buf = Vec::with_capacity(256);
         buf.extend_from_slice(&0u32.to_ne_bytes());
         buf.extend_from_slice(&ty.to_ne_bytes());
@@ -285,6 +287,8 @@ pub struct Ctx {
     pub may_ifmtu: bool,
     /// `PRIV_NETINET_PF`, for the packet filter's family.
     pub may_pf: bool,
+    /// Whose the socket is (`nlp_get_cred`).
+    pub uid: u32,
     /// The socket's routing table (`nlp_get_fib`), for requests that name
     /// none.
     pub fib: u16,

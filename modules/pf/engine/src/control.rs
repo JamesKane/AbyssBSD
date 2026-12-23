@@ -6,6 +6,7 @@
 //! `pf_ioctl_*`), pf_syncookies.c.
 
 use alloc::vec::Vec;
+use core::sync::atomic::Ordering;
 
 use abi::errno::Errno;
 use net::genl::{Command, Family, Request, cap};
@@ -13,7 +14,8 @@ use net::netlink::Msg;
 use nv::{NvList, Value};
 
 use crate::ifaces::{self, RECORD};
-use crate::rulesets::{AnchorLimits, Element, PATH, Part};
+use crate::rule::Settings as RuleSettings;
+use crate::rulesets::{AnchorLimits, Element, PATH, Part, Which};
 use crate::{Limit, Pf, Stacks, Syncookies, Timeout, osfp};
 
 /// `FWRITE`: a file opened for writing.
@@ -26,7 +28,9 @@ const NAME: usize = 16;
 mod cmd {
     pub(super) const START: u8 = 3;
     pub(super) const STOP: u8 = 4;
+    pub(super) const ADDRULE: u8 = 5;
     pub(super) const GETRULES: u8 = 6;
+    pub(super) const GETRULE: u8 = 7;
     pub(super) const CLRSTATES: u8 = 8;
     pub(super) const SET_STATUSIF: u8 = 10;
     pub(super) const GET_STATUS: u8 = 11;
@@ -36,6 +40,10 @@ mod cmd {
     pub(super) const GET_TIMEOUT: u8 = 16;
     pub(super) const SET_LIMIT: u8 = 17;
     pub(super) const GET_LIMIT: u8 = 18;
+    pub(super) const BEGIN_ADDRS: u8 = 19;
+    pub(super) const ADD_ADDR: u8 = 20;
+    pub(super) const GET_ADDRS: u8 = 21;
+    pub(super) const GET_ADDR: u8 = 22;
     pub(super) const GET_RULESETS: u8 = 23;
     pub(super) const GET_RULESET: u8 = 24;
     pub(super) const CLEAR_TABLES: u8 = 26;
@@ -81,7 +89,9 @@ const COMMANDS: &[Command] = &{
     [
         c(cmd::START, DO),
         c(cmd::STOP, DO),
+        c(cmd::ADDRULE, DO | cap::DUMP),
         c(cmd::GETRULES, DUMP),
+        c(cmd::GETRULE, DUMP),
         c(cmd::CLRSTATES, DO | cap::DUMP),
         c(cmd::SET_STATUSIF, DO),
         c(cmd::GET_STATUS, DUMP),
@@ -91,6 +101,10 @@ const COMMANDS: &[Command] = &{
         c(cmd::GET_TIMEOUT, DUMP),
         c(cmd::SET_LIMIT, DO),
         c(cmd::GET_LIMIT, DUMP),
+        c(cmd::BEGIN_ADDRS, DO | cap::DUMP),
+        c(cmd::ADD_ADDR, DO),
+        c(cmd::GET_ADDRS, DUMP),
+        c(cmd::GET_ADDR, DUMP),
         c(cmd::GET_RULESETS, DUMP),
         c(cmd::GET_RULESET, DUMP),
         c(cmd::CLEAR_TABLES, DO),
@@ -154,6 +168,54 @@ impl Family for Stacks {
                 m.u32(4, ticket);
                 out.extend(m.finish());
             }
+            cmd::ADDRULE => pf.add_rule(r)?,
+            cmd::GETRULE => {
+                // `PF_GR_*`: the anchor, the action, the number, the ticket,
+                // and whether to clear its counters.
+                let anchor = r.name(1, PATH)?;
+                let which = Which {
+                    anchor,
+                    action: r.byte(2)?,
+                    ticket: r.number(4)?,
+                };
+                let nr = r.number(3)?;
+                let rule = pf.rulesets.lock().rule(which, nr)?;
+                let from = &anchor[anchor.iter().take_while(|c| **c == b'/').count()..];
+                let mut m = r.reply();
+                rule.tell(&mut m, from);
+                out.extend(m.finish());
+                if r.byte(5)? != 0 {
+                    rule.clear();
+                }
+            }
+            cmd::BEGIN_ADDRS => {
+                let ticket = pf.rulesets.lock().begin_pools();
+                let mut m = r.reply();
+                m.u32(1, ticket);
+                out.extend(m.finish());
+            }
+            cmd::ADD_ADDR => {
+                net::log(
+                    4,
+                    "pf: an address to translate or route to is not supported yet",
+                );
+                return Err(Errno::EOPNOTSUPP);
+            }
+            cmd::GET_ADDRS => {
+                // `PF_AA_*`: of the rule of a number, an action and an
+                // anchor, how many addresses there are to translate to.
+                let which = Which {
+                    anchor: r.name(8, PATH)?,
+                    action: r.byte(5)?,
+                    ticket: r.number(2)?,
+                };
+                let rule = pf.rulesets.lock().rule(which, r.number(4)?);
+                rule.map_err(|_| Errno::EBUSY)?;
+                let mut m = r.reply();
+                m.u32(3, 0);
+                out.extend(m.finish());
+            }
+            cmd::GET_ADDR => return Err(Errno::EBUSY),
             cmd::CLRSTATES => {
                 // No states yet: `PF_CS_KILLED`.
                 let mut m = r.reply();
@@ -235,7 +297,7 @@ impl Pf {
             }
             m.end_nest(at);
         }
-        m.attr(gs::CHKSUM, &[0; 16]);
+        m.attr(gs::CHKSUM, &s.checksum);
     }
 
     fn clear_status(&self) {
@@ -303,6 +365,10 @@ impl Pf {
         let low = water("lowwater", s.cookies_low)?;
         if low >= high {
             return Err(Errno::EINVAL);
+        }
+        if enabled {
+            net::log(4, "pf: set syncookies is not supported yet");
+            return Err(Errno::EOPNOTSUPP);
         }
         (s.cookies_high, s.cookies_low) = (high, low);
         s.syncookies = match (enabled, adaptive) {
@@ -434,6 +500,10 @@ impl Stacks {
                 };
                 pf.settings.lock().hostid = id;
             }
+            SETREASS if word(arg, 0)? & 1 != 0 => {
+                net::log(4, "pf: set reassemble is not supported yet");
+                return Err(Errno::EOPNOTSUPP);
+            }
             SETREASS => {
                 // `PF_REASS_ENABLED | PF_REASS_NODF`; the second only with
                 // the first.
@@ -463,6 +533,8 @@ impl Stacks {
                 } else {
                     i.clear(&n, name, flags);
                 }
+                // Relaxed: see `Pf::skips`.
+                pf.skipping.store(i.any_skipped(), Ordering::Relaxed);
             }
             GETSYNCOOKIES => list_out(arg, &pf.syncookies(), user)?,
             GETETHRULES | GETETHRULESETS | GETETHRULESET => {
@@ -512,6 +584,35 @@ fn elements(arg: &[u8], (count, each): (usize, usize), size: usize) -> Result<us
 }
 
 impl Pf {
+    fn anchor_limits(&self) -> AnchorLimits {
+        let l = &self.settings.lock().limits;
+        AnchorLimits {
+            rules: l[Limit::Anchors as usize],
+            ethernet: l[Limit::EthAnchors as usize],
+        }
+    }
+
+    /// `PFNL_CMD_ADDRULE`: `PF_ART_*` are the set's ticket, the pools', the
+    /// anchor, the one the rule calls, and the rule.
+    fn add_rule(&self, r: &Request<'_>) -> Result<(), Errno> {
+        let rule = RuleSettings::read(r.attribute(5).unwrap_or(&[]))?;
+        rule.check()?;
+        let which = Which {
+            anchor: r.name(3, PATH)?,
+            action: rule.action,
+            ticket: r.number(1)?,
+        };
+        let limits = self.anchor_limits();
+        self.rulesets.lock().add(
+            which,
+            r.number(2)?,
+            r.name(4, PATH)?,
+            rule,
+            (r.user, r.port),
+            limits,
+        )
+    }
+
     /// `DIOCXBEGIN`, `DIOCXCOMMIT` and `DIOCXROLLBACK`.
     fn transaction(&self, req: u32, arg: &[u8], user: &dyn User) -> Result<(), Errno> {
         // `struct pfioc_trans`: the count, the element's size, the array.
@@ -531,13 +632,7 @@ impl Pf {
         }
         match req {
             XBEGIN => {
-                let limits = {
-                    let l = &self.settings.lock().limits;
-                    AnchorLimits {
-                        rules: l[Limit::Anchors as usize],
-                        ethernet: l[Limit::EthAnchors as usize],
-                    }
-                };
+                let limits = self.anchor_limits();
                 self.rulesets.lock().begin(&mut all, limits)?;
                 for (i, e) in all.iter().enumerate() {
                     let at = place(i).wrapping_add(4 + PATH as u64);
@@ -545,7 +640,17 @@ impl Pf {
                 }
                 Ok(())
             }
-            XCOMMIT => self.rulesets.lock().commit(&all),
+            XCOMMIT => {
+                let keep = self.settings.lock().keep_counters;
+                let mut r = self.rulesets.lock();
+                let sum = r.commit(&all, keep)?;
+                self.program.replace(r.program());
+                drop(r);
+                if let Some(sum) = sum {
+                    self.settings.lock().checksum = sum;
+                }
+                Ok(())
+            }
             _ => self.rulesets.lock().roll_back(&all),
         }
     }

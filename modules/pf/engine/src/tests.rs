@@ -25,7 +25,7 @@ fn ctx(may_pf: bool) -> Ctx {
 }
 
 /// A request to family `ty`: command `cmd` with number attributes.
-fn message(ty: u16, cmd: u8, attrs: &[(u16, &[u8])]) -> Vec<u8> {
+pub(crate) fn message(ty: u16, cmd: u8, attrs: &[(u16, &[u8])]) -> Vec<u8> {
     let mut m = alloc::vec![0u8; 4];
     m.extend_from_slice(&ty.to_ne_bytes());
     // `NLM_F_REQUEST | NLM_F_ACK`.
@@ -46,7 +46,7 @@ fn message(ty: u16, cmd: u8, attrs: &[(u16, &[u8])]) -> Vec<u8> {
 }
 
 /// The messages of an answer: type and body.
-fn split(mut r: &[u8]) -> Vec<(u16, Vec<u8>)> {
+pub(crate) fn split(mut r: &[u8]) -> Vec<(u16, Vec<u8>)> {
     let mut out = Vec::new();
     while r.len() >= 16 {
         let len = u32::from_ne_bytes(r[..4].try_into().unwrap()) as usize;
@@ -57,7 +57,7 @@ fn split(mut r: &[u8]) -> Vec<(u16, Vec<u8>)> {
 }
 
 /// The attributes in `b`.
-fn attributes(mut b: &[u8]) -> Vec<(u16, Vec<u8>)> {
+pub(crate) fn attributes(mut b: &[u8]) -> Vec<(u16, Vec<u8>)> {
     let mut out = Vec::new();
     while b.len() >= 4 {
         let len = usize::from(u16::from_ne_bytes([b[0], b[1]]));
@@ -67,12 +67,12 @@ fn attributes(mut b: &[u8]) -> Vec<(u16, Vec<u8>)> {
     out
 }
 
-fn word(b: &[u8]) -> u32 {
+pub(crate) fn word(b: &[u8]) -> u32 {
     u32::from_ne_bytes(b.try_into().unwrap())
 }
 
 /// What the error message at the end of `r` says, 0 for an acknowledgement.
-fn error(r: &[(u16, Vec<u8>)]) -> i32 {
+pub(crate) fn error(r: &[(u16, Vec<u8>)]) -> i32 {
     let (ty, b) = r.last().unwrap();
     assert_eq!(*ty, 2, "NLMSG_ERROR");
     i32::from_ne_bytes(b[..4].try_into().unwrap())
@@ -236,10 +236,22 @@ fn the_device_answers_what_pfctl_still_asks_it() {
         *user.0.lock().unwrap() = b;
         place(0x1000, len, len)
     };
-    ask(iowr(95, 24), &mut give(&l), write).unwrap();
-    assert_eq!(stacks.of(&v).syncookies().get_bool("adaptive"), Some(false));
+    assert_eq!(
+        ask(iowr(95, 24), &mut give(&l), write),
+        Err(Errno::EOPNOTSUPP)
+    );
     l.add("lowwater", Value::Number(30_000));
     assert_eq!(ask(iowr(95, 24), &mut give(&l), write), Err(Errno::EINVAL));
+    // Off is what it is; and so is reassembly.
+    let mut l = NvList::new();
+    l.add("enabled", Value::Bool(false));
+    l.add("adaptive", Value::Bool(false));
+    l.add("highwater", Value::Number(25_000));
+    ask(iowr(95, 24), &mut give(&l), write).unwrap();
+    assert_eq!(stacks.of(&v).syncookies().get_bool("enabled"), Some(false));
+    let reassemble = |on: u32| ask(iowr(102, 4), &mut on.to_ne_bytes(), write);
+    assert_eq!(reassemble(1), Err(Errno::EOPNOTSUPP));
+    reassemble(0).unwrap();
     // Too long a list, a bad address, and one that is no list.
     let mut nv = place(0x1000, 1 << 40, 0);
     assert_eq!(ask(iowr(95, 24), &mut nv, write), Err(Errno::ENOMEM));
@@ -252,7 +264,7 @@ fn the_device_answers_what_pfctl_still_asks_it() {
 
 #[test]
 fn defaults_are_freebsds() {
-    let pf = Pf::new(0);
+    let pf = Pf::new(|| 0);
     let s = pf.settings.lock();
     assert_eq!(s.timeouts[crate::Timeout::AdaptiveEnd as usize], 120_000);
     assert_eq!(s.timeouts[crate::Timeout::TsDiff as usize], 30);
@@ -261,9 +273,9 @@ fn defaults_are_freebsds() {
 }
 
 /// A process's memory from 0x1000, and `/dev/pf` open for writing.
-struct Process {
-    vnet: Arc<Vnet>,
-    stacks: Stacks,
+pub(crate) struct Process {
+    pub(crate) vnet: Arc<Vnet>,
+    pub(crate) stacks: Stacks,
     memory: Mutex<Vec<u8>>,
 }
 
@@ -284,7 +296,7 @@ impl User for Process {
 }
 
 impl Process {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             vnet: Vnet::new(0),
             stacks: Stacks::new(|| 1),
@@ -292,14 +304,14 @@ impl Process {
         }
     }
 
-    fn ioctl(&self, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
+    pub(crate) fn ioctl(&self, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
         self.stacks
             .ioctl(&self.vnet, req, arg, (1 | WRITE, false), self)
     }
 
     /// Request `n` (81 begin, 82 commit, 83 roll back) with parts, anchors
     /// and tickets: the tickets after it.
-    fn transaction(&self, n: u32, all: &[(i32, &str, u32)]) -> Result<Vec<u32>, Errno> {
+    pub(crate) fn transaction(&self, n: u32, all: &[(i32, &str, u32)]) -> Result<Vec<u32>, Errno> {
         let mut m = Vec::new();
         for (part, anchor, ticket) in all {
             m.extend_from_slice(&part.to_ne_bytes());
@@ -317,7 +329,7 @@ impl Process {
         Ok(m.chunks(1032).map(|e| word(&e[1028..])).collect())
     }
 
-    fn anchors(&self, path: &str) -> Result<Vec<Vec<u8>>, Errno> {
+    pub(crate) fn anchors(&self, path: &str) -> Result<Vec<Vec<u8>>, Errno> {
         let pf = self.stacks.of(&self.vnet);
         let mut r = pf.rulesets.lock();
         (0..r.count(path.as_bytes())?)

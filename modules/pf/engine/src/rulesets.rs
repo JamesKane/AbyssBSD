@@ -4,16 +4,19 @@
 //! under a ticket, and the commit of all its parts puts them in force at
 //! once or not at all.
 //!
-//! The sets hold no rules yet (docs/PF.md, stage F2).
-//!
 //! Behavior reference: sys/netpfil/pf/pf_ruleset.c, pf_ioctl.c
 //! (`pf_begin_rules`, `pf_commit_rules`, `pf_begin_eth`, `DIOCXCOMMIT`),
 //! pf_table.c (`pfr_ina_begin`).
 
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
+use crypto::md5::Md5;
+
+use crate::eval::{Into, Program};
+use crate::rule::{Call, Rule, Settings};
 
 /// `MAXPATHLEN`, `PF_ANCHOR_NAME_SIZE`, `PF_ANCHOR_MAXPATH`: with the
 /// string's end.
@@ -82,7 +85,7 @@ pub(crate) struct Element {
     pub(crate) ticket: u32,
 }
 
-/// One set, active and in the making.
+/// One set's tickets.
 #[derive(Clone, Copy, Debug, Default)]
 struct Set {
     /// The ticket it was committed under.
@@ -115,11 +118,21 @@ impl Set {
     }
 }
 
+/// The rules of one kind, in force and in the making.
+#[derive(Debug, Default)]
+struct Pair {
+    set: Set,
+    active: Vec<Arc<Rule>>,
+    coming: Vec<Arc<Rule>>,
+}
+
 /// The sets of an anchor (`struct pf_kruleset`).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Debug, Default)]
 struct Rules {
-    sets: [Set; KINDS],
+    sets: [Pair; KINDS],
     tables: Set,
+    /// Rules that call it (`refcnt`).
+    calls: usize,
 }
 
 /// Something every anchor has one of.
@@ -130,7 +143,12 @@ trait Node: Default {
 
 impl Node for Rules {
     fn is_empty(&self) -> bool {
-        self.sets.iter().all(Set::idle) && self.tables.idle()
+        self.calls == 0
+            && self.tables.idle()
+            && self
+                .sets
+                .iter()
+                .all(|p| p.set.idle() && p.active.is_empty() && p.coming.is_empty())
     }
 }
 
@@ -145,6 +163,13 @@ impl Node for Set {
 /// empty.
 #[derive(Debug)]
 struct Tree<T>(BTreeMap<Vec<u8>, T>);
+
+/// `path` as the tree has it: without the slashes before it, and without
+/// one at its end.
+pub(crate) fn normal(path: &[u8]) -> &[u8] {
+    let path = relative(path);
+    path.strip_suffix(b"/").unwrap_or(path)
+}
 
 /// `path` without the slashes before it.
 fn relative(path: &[u8]) -> &[u8] {
@@ -165,9 +190,7 @@ impl<T: Node> Tree<T> {
     /// `pf_find_or_create_kruleset`: with the anchors above it, no more than
     /// `limit` in all.
     fn make(&mut self, path: &[u8], limit: u32) -> Option<&mut T> {
-        let path = relative(path);
-        // One slash at the end is let go.
-        let path = path.strip_suffix(b"/").unwrap_or(path);
+        let path = normal(path);
         if !self.0.contains_key(path) {
             let limit = match limit {
                 0 => usize::MAX,
@@ -230,6 +253,17 @@ impl<T: Node> Tree<T> {
 pub(crate) struct Rulesets {
     rules: Tree<Rules>,
     ethernet: Tree<Set>,
+    /// `V_ticket_pabuf`: the last given for the addresses of a rule's pools.
+    pools: u32,
+}
+
+/// Which rules: an anchor's of one kind, under a ticket.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Which<'a> {
+    pub(crate) anchor: &'a [u8],
+    /// `PF_PASS` and so on.
+    pub(crate) action: u8,
+    pub(crate) ticket: u32,
 }
 
 /// How many anchors there may be, 0 for any number.
@@ -244,7 +278,120 @@ impl Rulesets {
         Self {
             rules: Tree::new(),
             ethernet: Tree::new(),
+            pools: 0,
         }
+    }
+
+    /// Rules that are gone: the anchors they called may go too.
+    fn released(&mut self, rules: Vec<Arc<Rule>>) {
+        for path in rules
+            .iter()
+            .filter_map(|r| r.call.as_ref())
+            .map(|c| &c.path)
+        {
+            if let Some(a) = self.rules.find(path) {
+                a.calls = a.calls.saturating_sub(1);
+            }
+            self.rules.prune(path);
+        }
+    }
+
+    /// `DIOCBEGINADDRS`: a ticket for a rule's pools.
+    pub(crate) fn begin_pools(&mut self) -> u32 {
+        self.pools = self.pools.wrapping_add(1);
+        self.pools
+    }
+
+    /// `pf_ioctl_addrule`: adds a rule to a set in the making.
+    ///
+    /// # Errors
+    ///
+    /// `EBUSY` for a ticket not the last, `EINVAL` for an anchor there is
+    /// not or that cannot be called.
+    pub(crate) fn add(
+        &mut self,
+        which: Which<'_>,
+        pools: u32,
+        call: &[u8],
+        rule: Settings,
+        by: (u32, u32),
+        limits: AnchorLimits,
+    ) -> Result<(), Errno> {
+        let kind = Kind::of_action(which.action).ok_or(Errno::EINVAL)?;
+        let sets = &self.rules.find(which.anchor).ok_or(Errno::EINVAL)?.sets;
+        let set = &sets[kind as usize].set;
+        if set.ticket != which.ticket || pools != self.pools {
+            return Err(Errno::EBUSY);
+        }
+        if !set.open {
+            return Err(Errno::EINVAL);
+        }
+        let call = Call::of(call, relative(which.anchor))?;
+        if let Some(c) = &call {
+            let called = self.rules.make(&c.path, limits.rules);
+            called.ok_or(Errno::EINVAL)?.calls += 1;
+        }
+        let rules = self.rules.find(which.anchor).ok_or(Errno::EINVAL)?;
+        let coming = &mut rules.sets[kind as usize].coming;
+        let number = u32::try_from(coming.len()).map_err(|_| Errno::ENOMEM)?;
+        coming.push(Arc::new(Rule::new(rule, number, call, by)));
+        Ok(())
+    }
+
+    /// `pf_handle_getrule`: number `nr` of the active rules.
+    ///
+    /// # Errors
+    ///
+    /// `ENOENT` for an anchor there is not, `EINVAL` for a kind, `EBUSY`
+    /// for a ticket not the active one's or a number past the last.
+    pub(crate) fn rule(&mut self, which: Which<'_>, nr: u32) -> Result<Arc<Rule>, Errno> {
+        let rules = self.rules.find(which.anchor).ok_or(Errno::ENOENT)?;
+        let kind = Kind::of_action(which.action).ok_or(Errno::EINVAL)?;
+        let p = &rules.sets[kind as usize];
+        if p.set.active != which.ticket {
+            return Err(Errno::EBUSY);
+        }
+        usize::try_from(nr)
+            .ok()
+            .and_then(|n| p.active.get(n))
+            .cloned()
+            .ok_or(Errno::EBUSY)
+    }
+
+    /// The filter rules in force, laid out for packets.
+    pub(crate) fn program(&self) -> Program {
+        // Every anchor has a place, the main one, whose path is empty and so
+        // the least, the first.
+        let place: BTreeMap<&[u8], usize> = self
+            .rules
+            .0
+            .keys()
+            .enumerate()
+            .map(|(i, p)| (p.as_slice(), i))
+            .collect();
+        let into = |r: &Arc<Rule>| match &r.call {
+            None => Into::Nowhere,
+            Some(c) if c.each => Into::Each(
+                self.rules
+                    .children(&c.path)
+                    .filter_map(|name| {
+                        let path = [c.path.as_slice(), b"/", name].concat();
+                        place.get(path.as_slice()).copied()
+                    })
+                    .collect(),
+            ),
+            Some(c) => Into::One(place.get(c.path.as_slice()).copied().unwrap_or(usize::MAX)),
+        };
+        Program::new(
+            self.rules
+                .0
+                .values()
+                .map(|r| {
+                    let rules = &r.sets[Kind::Filter as usize].active;
+                    rules.iter().map(|r| (Arc::clone(r), into(r))).collect()
+                })
+                .collect(),
+        )
     }
 
     /// `DIOCXBEGIN`: opens each part and fills in its ticket. As there, one
@@ -256,12 +403,14 @@ impl Rulesets {
     pub(crate) fn begin(&mut self, all: &mut [Element], limits: AnchorLimits) -> Result<(), Errno> {
         for e in all {
             e.ticket = match e.part {
-                Part::Rules(k) => self
-                    .rules
-                    .make(&e.anchor, limits.rules)
-                    .ok_or(Errno::EINVAL)?
-                    .sets[k as usize]
-                    .begin(),
+                Part::Rules(k) => {
+                    let rules = self.rules.make(&e.anchor, limits.rules);
+                    let p = &mut rules.ok_or(Errno::EINVAL)?.sets[k as usize];
+                    let ticket = p.set.begin();
+                    let old = core::mem::take(&mut p.coming);
+                    self.released(old);
+                    ticket
+                }
                 Part::Tables => self
                     .rules
                     .make(&e.anchor, limits.rules)
@@ -281,7 +430,7 @@ impl Rulesets {
     /// The set `e` is about, if its ticket is the open one's.
     fn open(&mut self, e: &Element) -> Option<&mut Set> {
         let set = match e.part {
-            Part::Rules(k) => &mut self.rules.find(&e.anchor)?.sets[k as usize],
+            Part::Rules(k) => &mut self.rules.find(&e.anchor)?.sets[k as usize].set,
             Part::Tables => &mut self.rules.find(&e.anchor)?.tables,
             Part::Ethernet => self.ethernet.find(&e.anchor)?,
         };
@@ -305,6 +454,12 @@ impl Rulesets {
         for e in all {
             if let Some(set) = self.open(e) {
                 set.open = false;
+                if let Part::Rules(k) = e.part
+                    && let Some(r) = self.rules.find(&e.anchor)
+                {
+                    let old = core::mem::take(&mut r.sets[k as usize].coming);
+                    self.released(old);
+                }
                 self.prune(e);
             } else if e.part == Part::Ethernet && self.ethernet.find(&e.anchor).is_none() {
                 return Err(Errno::EINVAL);
@@ -314,12 +469,19 @@ impl Rulesets {
     }
 
     /// `DIOCXCOMMIT`: every part is in force, or, if one's ticket is not the
-    /// open one's, none.
+    /// open one's, none. With `keep`, a rule that was there before goes on
+    /// counting. The sum over the main one's new rules, if it has any new
+    /// set (`pf_setup_pfsync_matching`).
     ///
     /// # Errors
     ///
     /// `EBUSY` for such a ticket, `EINVAL` for an Ethernet one.
-    pub(crate) fn commit(&mut self, all: &[Element]) -> Result<(), Errno> {
+    pub(crate) fn commit(
+        &mut self,
+        all: &[Element],
+        keep: bool,
+    ) -> Result<Option<[u8; 16]>, Errno> {
+        let mut sum = None;
         for e in all {
             if self.open(e).is_none() {
                 return Err(match e.part {
@@ -331,12 +493,40 @@ impl Rulesets {
         for e in all {
             // Named twice in one transaction, it was committed the first
             // time.
+            if self.open(e).is_none() {
+                continue;
+            }
+            if let Part::Rules(k) = e.part
+                && let Some(r) = self.rules.find(&e.anchor)
+            {
+                if relative(&e.anchor).is_empty() {
+                    let mut h = Md5::new();
+                    // All but `scrub`'s.
+                    for r in r.sets[1..].iter().flat_map(|p| &p.coming) {
+                        r.hash(&mut h);
+                    }
+                    sum = Some(h.finish());
+                }
+                let p = &mut r.sets[k as usize];
+                let coming = core::mem::take(&mut p.coming);
+                let old = core::mem::replace(&mut p.active, coming);
+                if keep {
+                    let by: BTreeMap<[u8; 16], &Arc<Rule>> =
+                        old.iter().rev().map(|o| (o.digest, o)).collect();
+                    for r in &p.active {
+                        if let Some(o) = by.get(&r.digest) {
+                            r.continue_from(o);
+                        }
+                    }
+                }
+                self.released(old);
+            }
             if let Some(set) = self.open(e) {
                 set.commit();
-                self.prune(e);
             }
+            self.prune(e);
         }
-        Ok(())
+        Ok(sum)
     }
 
     /// `pf_ioctl_getrules`: how many rules the active set has, and its
@@ -348,7 +538,9 @@ impl Rulesets {
     pub(crate) fn info(&mut self, anchor: &[u8], action: u8) -> Result<(u32, u32), Errno> {
         let rules = self.rules.find(anchor).ok_or(Errno::EINVAL)?;
         let kind = Kind::of_action(action).ok_or(Errno::EINVAL)?;
-        Ok((0, rules.sets[kind as usize].active))
+        let p = &rules.sets[kind as usize];
+        let nr = u32::try_from(p.active.len()).unwrap_or(u32::MAX);
+        Ok((nr, p.set.active))
     }
 
     /// `pf_ioctl_get_rulesets`: how many anchors are in the one at `path`.

@@ -1,0 +1,106 @@
+(ping 10.98.0.2: 0)
+$ jexec pr2 pfctl -e
+pf enabled
+(exit 0)
+(ping 10.98.0.2: 0)
+$ jexec pr2 pfctl -f /var/tmp/diff.pfrules/pf.conf
+(exit 0)
+(ping 10.98.0.2: 2)
+No ALTQ support in kernel
+ALTQ related functions disabled
+@0 block drop in all
+[ Evaluations: 2 Packets: 2 Bytes: 168 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Inserted: uid 0 pid <pid> State Creations: 0 ]
+[ Last Active Time: <time> ]
+$ jexec pr2 pfctl -f /var/tmp/diff.pfrules/pf.conf
+(exit 0)
+(ping 10.98.0.2: 0)
+(ping -S 10.98.0.3 10.98.0.2: 2)
+(udp 5001: to 5001)
+(udp 5002: )
+No ALTQ support in kernel
+ALTQ related functions disabled
+block drop in all
+[ Evaluations: 8 Packets: 3 Bytes: 204 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Inserted: uid 0 pid <pid> State Creations: 0 ]
+pass in inet proto icmp from 10.98.0.1 to any icmp-type echoreq no state
+[ Evaluations: 6 Packets: 2 Bytes: 168 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Inserted: uid 0 pid <pid> State Creations: 0 ]
+pass in quick inet proto udp from any to any port 5000:5001 no state
+[ Evaluations: 6 Packets: 1 Bytes: 36 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Inserted: uid 0 pid <pid> State Creations: 0 ]
+block drop in log quick inet proto udp from any port 1:65535 to any port = 5000 label "never"
+[ Evaluations: 1 Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+[ Inserted: uid 0 pid <pid> State Creations: 0 ]
+$ jexec pr2 pfctl -s labels
+never 1 0 0 0 0 0 0 0
+(exit 0)
+4
+[ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]
+[ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]
+[ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]
+[ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]
+$ jexec pr2 pfctl -f /var/tmp/diff.pfrules/pf.conf
+(exit 0)
+pass in on ! lo0 inet from ! 10.98.0.3 to 10.98.0.2 no state
+pass in on ! lo0 inet from ! 10.98.0.3 to 10.98.0.9 no state
+block drop in on ext0 inet from 10.98.0.2 - 10.98.0.5 to any
+block drop out on ext0 inet proto tcp all flags S/SA
+pass out on ext0 inet proto tcp from any to any port != ssh no state allow-opts
+pass in proto tcp from any port < 1024 to any port >= 1024 no state
+block drop in inet proto icmp all icmp-type unreach code needfrag
+block drop in inet proto udp all tos <hex> probability <p>%
+(ping 10.98.0.2: 0)
+(ping -S 10.98.0.3 10.98.0.2: 2)
+$ jexec pr2 pfctl -f /var/tmp/diff.pfrules/pf.conf
+(exit 0)
+(ping 10.98.0.2: 2)
+(ping 10.98.0.2: 0)
+(ping -S 10.98.0.3 10.98.0.2: 2)
+(udp 5003: to 5003)
+(udp 5004: to 5004)
+block drop in all
+anchor "ping" inet proto icmp all {
+pass in inet from 10.98.0.1 to any no state
+}
+anchor "set/*" all {
+anchor "one" all {
+pass in proto udp from any to any port = 5004 no state
+}
+}
+anchor all {
+pass in proto udp from any to any port = 5003 no state
+}
+$ jexec pr2 pfctl -s Anchors
+ping
+set
+set/one
+(exit 0)
+$ jexec pr2 pfctl -vs Anchors
+No ALTQ support in kernel
+ALTQ related functions disabled
+_1
+ping
+set
+set/one
+(exit 0)
+$ jexec pr2 pfctl -a ping -F rules
+rules cleared
+(exit 0)
+(ping 10.98.0.2: 2)
+match 32
+ip-option 0
+state-mismatch 0
+$ jexec pr2 pfctl -F rules
+rules cleared
+(exit 0)
+$ jexec pr2 pfctl -d
+pf disabled
+(exit 0)
+(ping 10.98.0.2: 0)
+(kldunload 0)

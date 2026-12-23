@@ -84,8 +84,9 @@ pub(crate) struct Nl {
     /// Its creator's VNET (`so_vnet`), which its requests read and change.
     vnet: Arc<net::Vnet>,
     pub(crate) ty: u32,
-    /// The process that made it (`nl_process_id`).
+    /// The process that made it (`nl_process_id`), and its user.
     pid: u32,
+    uid: u32,
     state: SpinLock<State>,
     rd: Notify,
     wr: Notify,
@@ -152,6 +153,7 @@ impl NetlinkFile {
                 vnet: super::curvnet(),
                 ty,
                 pid,
+                uid,
                 state: SpinLock::new(State {
                     queue: VecDeque::new(),
                     queued: 0,
@@ -375,6 +377,7 @@ impl Nl {
                 may_ifflags: crate::fs::priv_check(Priv::NetSetifflags).is_ok(),
                 may_ifmtu: crate::fs::priv_check(Priv::NetSetifmtu).is_ok(),
                 may_pf: crate::fs::priv_check(Priv::NetinetPf).is_ok(),
+                uid: self.uid,
                 fib: self.fib.load(Ordering::Relaxed),
                 only4: jail_view(Af::Inet),
                 only6: jail_view(Af::Inet6),

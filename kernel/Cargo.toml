@@ -81,6 +81,7 @@ regs = { path = "../lib/base/regs" }
 sched = { path = "../sys/sched" }
 security = { path = "../sys/security" }
 smbios = { path = "../lib/firmware/smbios" }
+epoch = { path = "../sys/epoch" }
 mbuf = { path = "../sys/mbuf" }
 net = { path = "../sys/net" }
 sky1-pd = { path = "../platform/cix/sky1/pd" }

@@ -17,6 +17,9 @@ pub(crate) const NAME: usize = 16;
 /// `IFG_ALL`: the group every interface is in.
 const ALL: &[u8] = b"all";
 
+/// `PFI_IFLAG_SKIP`.
+const SKIP: u32 = 0x100;
+
 /// What is kept of one (`struct pfi_kkif`).
 #[derive(Clone, Copy, Debug, Default)]
 struct Kept {
@@ -96,6 +99,16 @@ fn means(n: &Names, filter: &[u8], name: &[u8]) -> bool {
 impl Interfaces {
     pub(crate) const fn new() -> Self {
         Self(BTreeMap::new())
+    }
+
+    /// Whether packets of `name` pass unseen.
+    pub(crate) fn is_skipped(&self, name: &[u8]) -> bool {
+        self.0.get(name).is_some_and(|k| k.flags & SKIP != 0)
+    }
+
+    /// Whether any's do.
+    pub(crate) fn any_skipped(&self) -> bool {
+        self.0.values().any(|k| k.flags & SKIP != 0)
     }
 
     /// `pfi_set_flags`.

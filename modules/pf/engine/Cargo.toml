@@ -8,6 +8,7 @@ publish.workspace = true
 # What pf.ko decides (docs/PF.md §5): no call to the kernel that a host test could not make.
 [dependencies]
 abi = { path = "../../../lib/base/abi" }
+crypto = { path = "../../../lib/data/crypto" }
 mbuf = { path = "../../../sys/mbuf" }
 net = { path = "../../../sys/net" }
 nv = { path = "../../../lib/data/nv" }

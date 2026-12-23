@@ -612,7 +612,19 @@ impl Chain {
 }
 
 impl Drop for Chain {
+    // Inlined into a module, which then calls `on_drop`, a function a table
+    // can name.
+    #[inline]
     fn drop(&mut self) {
+        self.on_drop();
+    }
+}
+
+impl Chain {
+    /// What dropping it does, out of line for modules (docs/MODULES.md
+    /// §5.3). Only `drop` calls this.
+    #[inline(never)]
+    pub(crate) fn on_drop(&mut self) {
         let mut n = self.head;
         while !n.is_null() {
             // SAFETY: each node is ours; its successor is read before it

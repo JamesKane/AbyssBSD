@@ -13,6 +13,7 @@
 //! sys/netinet/in.c (`in_localip`, `INADDR_HASH`).
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicPtr, Ordering};
@@ -66,6 +67,15 @@ pub struct IfView {
     pub link: LinkRef,
     /// The bridge it is a member of (`if_bridge`).
     pub bridge: Option<Arc<crate::bridge::Bridge>>,
+    pub names: Names,
+}
+
+/// An interface's name and its groups'.
+#[derive(Clone, Debug)]
+pub struct Names {
+    pub name: String,
+    /// Without `all`, which every interface is in.
+    pub groups: Vec<String>,
 }
 
 impl IfView {
@@ -111,6 +121,10 @@ impl View {
                     addrs: i.addrs.clone(),
                     link: LinkRef(i.link.0.clone()),
                     bridge: i.bridge.clone(),
+                    names: Names {
+                        name: i.name.clone(),
+                        groups: i.groups.clone(),
+                    },
                 })
                 .collect(),
             routes: n.routes.clone(),
@@ -153,15 +167,16 @@ impl View {
 /// published: a VNET's view, a hook's filters.
 /// `Sync`, as readers on every CPU share it.
 #[derive(Debug)]
-pub(crate) struct Published<T: Send + Sync + 'static>(AtomicPtr<T>);
+pub struct Published<T: Send + Sync + 'static>(AtomicPtr<T>);
 
 impl<T: Send + Sync + 'static> Published<T> {
-    pub(crate) fn new(v: T) -> Self {
+    #[must_use]
+    pub fn new(v: T) -> Self {
         Self(AtomicPtr::new(Box::into_raw(Box::new(v))))
     }
 
     /// The current one, for as long as the section `_s` lasts.
-    pub(crate) fn get<'s>(&self, _s: &'s Section) -> &'s T {
+    pub fn get<'s>(&self, _s: &'s Section) -> &'s T {
         // Acquire: pairs with the release in `replace`; it was
         // built before it was published.
         let p = self.0.load(Ordering::Acquire);
@@ -174,7 +189,7 @@ impl<T: Send + Sync + 'static> Published<T> {
 
     /// Publishes `v` in place of the current one, which goes once no
     /// section can still see it.
-    pub(crate) fn replace(&self, v: T) {
+    pub fn replace(&self, v: T) {
         // Release: its contents before the pointer.
         let old = self.0.swap(Box::into_raw(Box::new(v)), Ordering::AcqRel);
         retire(old);
@@ -190,7 +205,12 @@ impl<T: Send + Sync + 'static> Drop for Published<T> {
 /// Drops `x` after a grace period (`epoch_call`): for what a reader in a
 /// section may still be looking at when its writer unlinked it.
 pub fn defer_drop<T: Send + 'static>(x: T) {
-    if NET_EPOCH.call(Box::new(move || drop(x))) {
+    defer(Box::new(move || drop(x)));
+}
+
+/// Runs `f` after a grace period (`epoch_call`).
+pub fn defer(f: Box<dyn FnOnce() + Send>) {
+    if NET_EPOCH.call(f) {
         kick_reclaim();
     }
 }
@@ -219,16 +239,13 @@ pub fn pending() -> usize {
 /// Frees `old` after a grace period (`epoch_call`).
 fn retire<T: Send + 'static>(old: *mut T) {
     let old = SendPtr(old);
-    let first = NET_EPOCH.call(Box::new(move || {
+    defer(Box::new(move || {
         let p = old;
         // SAFETY: unpublished before this call was queued, so after the
         // grace period no section can still read it; made by
         // `Box::into_raw`, freed once.
         drop(unsafe { Box::from_raw(p.0) });
     }));
-    if first {
-        kick_reclaim();
-    }
 }
 
 /// A retired one's pointer, carried to the deferred free.
