@@ -18,7 +18,8 @@ use net::Vnet;
 use net::pfil::{Ends, Owner};
 use net::view::{IfView, View};
 
-use crate::nat::{Mapping, Translated, Way, translate};
+use crate::across::Far;
+use crate::nat::{Mapping, Translated, Way, across, translate};
 use crate::packet::{Described, Head, Reason, proto};
 use crate::pools::Around;
 use crate::rule::{Address, End, INET, Ids, Rule, Use, action, flag, kind, op};
@@ -183,6 +184,7 @@ impl World {
                 nat: None,
                 mapping: None,
                 to: None,
+                far: None,
             },
         };
         w.before()?;
@@ -196,7 +198,7 @@ impl World {
                 w.apply(r)?;
             }
         }
-        if w.found.nat.is_some() {
+        if w.found.nat.is_some() && w.found.far.is_none() {
             w.found.to = Some(w.p);
         }
         Ok(w.found)
@@ -237,6 +239,8 @@ pub(crate) struct Verdict<'p> {
     pub(crate) nat: Option<&'p Arc<Rule>>,
     pub(crate) mapping: Option<Mapping>,
     pub(crate) to: Option<Described>,
+    /// What it is in the other IP version, if it goes there.
+    pub(crate) far: Option<Far>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -376,13 +380,17 @@ impl<'p> Walk<'p, '_> {
         Ok(())
     }
 
-    /// Makes the packet what `r` says; whether it is another then.
-    fn change(&mut self, r: &Rule, by: (Way, Use)) -> Result<bool, Reason> {
-        let around = Around {
+    fn around(&self) -> Around<'_> {
+        Around {
             world: self.world,
             view: self.at.view,
             random: self.at.host.random,
-        };
+        }
+    }
+
+    /// Makes the packet what `r` says; whether it is another then.
+    fn change(&mut self, r: &Rule, by: (Way, Use)) -> Result<bool, Reason> {
+        let around = self.around();
         let t = translate(&around, self.at.states, r, by, &self.p)?;
         let changed = t.is_some();
         if let Some(Translated { ends, mapping }) = t {
@@ -392,8 +400,16 @@ impl<'p> Walk<'p, '_> {
         Ok(changed)
     }
 
-    /// `pf_rule_apply_nat`: filter rule `r`'s `nat-to` or `rdr-to`.
+    /// `pf_rule_apply_nat`: filter rule `r`'s `nat-to`, `rdr-to` or `af-to`.
     fn apply(&mut self, r: &'p Arc<Rule>) -> Result<(), Reason> {
+        if r.set.flags & flag::AF_TO != 0 {
+            if self.found.nat.is_some() {
+                return Err(Reason::Translate);
+            }
+            self.found.far = across(&self.around(), self.at.states, r, &self.p)?;
+            self.found.nat = self.found.far.map(|_| r);
+            return Ok(());
+        }
         let by = if !r.pools[Use::Nat as usize].is_empty() {
             (Way::Nat, Use::Nat)
         } else if !r.pools[Use::Rdr as usize].is_empty() {

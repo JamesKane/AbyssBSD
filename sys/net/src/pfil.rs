@@ -103,6 +103,18 @@ pub struct Segment {
     pub unfiltered: bool,
 }
 
+/// A packet that a filter sends on itself, its header whole and its last hop
+/// counted.
+#[derive(Debug)]
+pub struct Onward {
+    pub m: Packet,
+    pub v6: bool,
+    /// The interface it leaves by, and the router there, if it goes to one, as
+    /// the route has it.
+    pub ifindex: u16,
+    pub router: Option<[u8; 16]>,
+}
+
 /// What the protocols do for a filter that answers.
 #[derive(Clone, Copy, Debug)]
 pub struct Answering {
@@ -114,6 +126,8 @@ pub struct Answering {
     /// (`badport_bandlim`).
     pub may_tell: fn(&Arc<Vnet>, bool) -> bool,
     pub owner: fn(&Arc<Vnet>, &Ends) -> Option<Owner>,
+    /// Sends a packet past the filters, cut if it is too long and may be.
+    pub carry: fn(&Arc<Vnet>, Onward),
 }
 
 /// Who made a socket.
@@ -166,6 +180,14 @@ pub fn may_tell(vnet: &Arc<Vnet>, v6: bool) -> bool {
 #[must_use]
 pub fn owner(vnet: &Arc<Vnet>, e: &Ends) -> Option<Owner> {
     ANSWERING.get().and_then(|f| (f.owner)(vnet, e))
+}
+
+/// [`Answering::carry`]: in place of the stack, whose the packet then no longer
+/// is ([`Verdict::Consumed`]).
+pub fn carry(vnet: &Arc<Vnet>, o: Onward) {
+    if let Some(f) = ANSWERING.get() {
+        (f.carry)(vnet, o);
+    }
 }
 
 /// A packet filter (`struct pfil_hook`).

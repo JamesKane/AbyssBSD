@@ -11,7 +11,7 @@ use core::sync::atomic::Ordering;
 use mbuf::{Packet, csum, flags};
 use net::Vnet;
 use net::netisr::Proto;
-use net::pfil::{Answer, Segment};
+use net::pfil::{Answer, Onward, Segment};
 
 use crate::cksum;
 use crate::in6::{self, is_zoned};
@@ -44,6 +44,16 @@ pub(crate) fn send(vnet: &Arc<Vnet>, a: Answer) {
             }
         }
     }
+}
+
+/// [`net::pfil::Answering::carry`]: the end of `pf_route` and `pf_route6`. Who
+/// sent the packet is told of nothing here: it is lost, as on the way.
+pub(crate) fn carry(vnet: &Arc<Vnet>, o: Onward) {
+    let _ = if o.v6 {
+        ip6::carry(vnet, o.m, o.ifindex, o.router)
+    } else {
+        ip::carry(vnet, o.m, o.ifindex, o.router)
+    };
 }
 
 /// [`net::pfil::Answering::may_tell`]. ICMPv6 sees to it as it makes the

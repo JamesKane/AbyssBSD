@@ -52,6 +52,7 @@ pub(crate) mod flag {
     pub(crate) const IF_BOUND: u32 = 0x1_0000;
     pub(crate) const SLOPPY: u32 = 0x2_0000;
     pub(crate) const ALLOW_RELATED: u32 = 0x8_0000;
+    pub(crate) const AF_TO: u32 = 0x20_0000;
 }
 
 /// `PF_ADDR_*`.
@@ -519,8 +520,20 @@ impl Settings {
         if self.return_icmp >> 8 > MAX_ICMP {
             return Err(Errno::EINVAL);
         }
-        if !matches!(self.family, 0 | INET | INET6) {
+        // `pf_rule_checkaf`: from one version to the other.
+        let to = match self.family {
+            INET => INET6,
+            INET6 => INET,
+            0 => 0,
+            _ => return Err(Errno::EPFNOSUPPORT),
+        };
+        let across = self.flags & flag::AF_TO != 0;
+        if across && (to == 0 || self.new_family != to) || !across && self.new_family != 0 {
             return Err(Errno::EPFNOSUPPORT);
+        }
+        // A `match` rule cannot (FreeBSD's kernel stops at one).
+        if across && self.action == action::MATCH {
+            return Err(Errno::EINVAL);
         }
         if !self.src.is_valid() || !self.dst.is_valid() {
             return Err(Errno::EINVAL);
@@ -544,9 +557,6 @@ impl Settings {
         if self.rtable != OWN_TABLE && self.rtable > 0 && self.rtable >= net::numfibs() {
             return Err(Errno::EBUSY);
         }
-        if self.new_family != 0 {
-            return Err(Errno::EPFNOSUPPORT);
-        }
         Ok(())
     }
 
@@ -559,7 +569,8 @@ impl Settings {
             | flag::NO_SYNC
             | flag::IF_BOUND
             | flag::SLOPPY
-            | flag::ALLOW_RELATED;
+            | flag::ALLOW_RELATED
+            | flag::AF_TO;
         let source_tracking = self.max_src_nodes
             | self.max_src_states
             | self.max_src_connections

@@ -132,8 +132,10 @@ pub(crate) struct State {
     pub(crate) out: bool,
     /// The interface that was on.
     pub(crate) interface: Vec<u8>,
-    /// Whether it is good on that one only (`set state-policy if-bound`).
-    pub(crate) bound: bool,
+    /// The one it is good on, besides that (`set state-policy if-bound`): the
+    /// same, but of one between IP versions the one it goes out by. None if
+    /// it is good on any.
+    pub(crate) bound: Option<Vec<u8>>,
     /// Its place in the sequence is not checked.
     pub(crate) sloppy: bool,
     pub(crate) rule: Arc<Rule>,
@@ -169,6 +171,7 @@ pub(crate) struct New<'a> {
     pub(crate) stack: Key,
     pub(crate) out: bool,
     pub(crate) interface: &'a [u8],
+    pub(crate) bound: Option<&'a [u8]>,
     pub(crate) rule: &'a Arc<Rule>,
     pub(crate) anchor: Option<&'a Arc<Rule>>,
     pub(crate) matched: &'a [&'a Arc<Rule>],
@@ -225,17 +228,35 @@ impl State {
 
     /// Whether packets on `interface` are its.
     fn is_on(&self, interface: &[u8]) -> bool {
-        !self.bound || self.interface == interface
+        let other = |b: &Vec<u8>| b != interface && self.interface != interface;
+        !self.bound.as_ref().is_some_and(other)
+    }
+
+    /// Whether `family` is that of its far side, which answers come in on
+    /// too (`PF_REVERSED_KEY`).
+    fn is_turned(&self, family: u8) -> bool {
+        self.is_across() && self.wire.family != family && !self.out
+    }
+
+    /// Whether it is between IP versions.
+    pub(crate) fn is_across(&self) -> bool {
+        self.wire.family != self.stack.family
+    }
+
+    /// Whether a packet of `family` that goes this way is from the end that
+    /// began it.
+    pub(crate) fn is_forward(&self, out: bool, family: u8) -> bool {
+        (self.out == out) != self.is_turned(family)
     }
 
     /// Whether some packet could be of this one or of `o`
     /// (`pf_state_key_attach`).
     fn is_like(&self, o: &Self) -> bool {
-        let there = self.bound == o.bound && (!self.bound || self.interface == o.interface);
+        let there = self.bound == o.bound;
         there
             && [false, true].into_iter().any(|out| {
                 let k = self.key(out);
-                let turned = o.wire.family != o.stack.family && k.family == o.stack.family;
+                let turned = o.is_across() && k.family == o.stack.family;
                 k == o.key(out)
                     && (o.wire.family == k.family && o.out == self.out
                         || turned && o.out != self.out)
@@ -247,9 +268,10 @@ impl State {
         if out { &self.stack } else { &self.wire }
     }
 
-    /// What a packet that goes this way becomes, if it is to be another.
-    pub(crate) fn beyond(&self, out: bool) -> Option<&Key> {
-        (self.wire != self.stack).then(|| self.key(!out))
+    /// What a packet of `family` that goes this way becomes, if it is to be
+    /// another.
+    pub(crate) fn beyond(&self, out: bool, family: u8) -> Option<&Key> {
+        (self.wire != self.stack).then(|| self.key(out == self.is_turned(family)))
     }
 
     /// Whether it has ended.
@@ -273,9 +295,20 @@ impl State {
         others.chain(nat).chain([&self.rule])
     }
 
-    /// A packet of its passed (`pf_counters_inc`).
-    pub(crate) fn count(&self, live: &mut Live, world: &World, out: bool, len: u32) {
-        let way = usize::from(out != self.out);
+    /// A packet of its passed (`pf_counters_inc`), of `family`.
+    pub(crate) fn count(
+        &self,
+        live: &mut Live,
+        world: &World,
+        (mut out, family): (bool, u8),
+        len: u32,
+    ) {
+        let forward = self.is_forward(out, family);
+        // Both sides of this kind come in; it counts as one that goes out.
+        if self.is_across() && !self.out {
+            out = forward;
+        }
+        let way = usize::from(!forward);
         live.packets[way] += 1;
         live.bytes[way] += u64::from(len);
         // From who began it, whichever way this one goes.
@@ -456,11 +489,11 @@ impl States {
         let mut found: Option<(u8, &Arc<State>)> = None;
         for s in row.iter().filter(|s| s.is_on(interface) && !s.is_gone()) {
             let rank = if s.key(out) == key {
-                if s.bound {
+                if s.bound.is_some() {
                     return Some(Arc::clone(s));
                 }
                 1
-            } else if s.wire.family != s.stack.family && s.key(!out) == key {
+            } else if s.is_across() && s.key(!out) == key {
                 2
             } else {
                 continue;
@@ -558,7 +591,7 @@ impl States {
             id: self.id.fetch_add(1, Ordering::Relaxed),
             out: n.out,
             interface: n.interface.to_vec(),
-            bound: n.rule.set.flags & flag::IF_BOUND != 0,
+            bound: n.bound.map(<[u8]>::to_vec),
             sloppy: n.rule.set.flags & flag::SLOPPY != 0,
             rule: Arc::clone(n.rule),
             anchor: n.anchor.cloned(),

@@ -331,6 +331,7 @@ pub fn init() {
         whole: answer::is_whole,
         may_tell: answer::may_tell,
         owner: answer::owner,
+        carry: answer::carry,
     });
     net::set_in6_hooks(net::In6Hooks {
         resolve: nd6::resolve,

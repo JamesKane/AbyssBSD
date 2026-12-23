@@ -95,7 +95,7 @@ impl Process {
         self.transaction(82, &parts).map(|_| ())
     }
 
-    fn started(rules: &[Full]) -> Self {
+    pub(crate) fn started(rules: &[Full]) -> Self {
         let p = Self::new();
         let pf = p.stacks.of(&p.vnet);
         pf.start(&p.vnet).unwrap();

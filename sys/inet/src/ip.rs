@@ -1064,12 +1064,41 @@ fn output_full(
         m.hdr.vlan_tag = u16::from(pcp & 7) << 13;
         m.hdr.flags |= flags::VLANTAG;
     }
+    let nexthop = from_v4(p.gw.unwrap_or(ip.dst));
+    let tso = m.hdr.csum_flags & csum::IP_TSO != 0;
+    let found = transmit(vnet, st, i, m, (&ip, opts), (&nexthop, p.gw.is_some()), mtu)?;
+    // What the next datagram to this address can go by: a plain
+    // unicast one, no options, no segmentation offload.
+    let plain = o.flags == 0
+        && o.mcast.is_none()
+        && !o.router_alert
+        && o.pcp.is_none()
+        && !p.bcast
+        && !tso
+        && opts.is_empty()
+        && !is_multicast4(&ip.dst);
+    Ok(found
+        .filter(|_| plain)
+        .map(|f| (p.ifindex, p.mtu, assist, f)))
+}
+
+/// The end of `ip_output`: `m`, whose header is `ip` with options `opts`, out
+/// of `i` to `nexthop`, a router's or not, whole or in pieces.
+#[inline]
+fn transmit(
+    vnet: &Arc<Vnet>,
+    st: &State,
+    i: &IfView,
+    mut m: Packet,
+    (ip, opts): (&Ip, &[u8]),
+    (nexthop, is_gw): (&[u8; 16], bool),
+    mtu: usize,
+) -> Result<Option<Found>, Errno> {
+    let assist = hwassist(i);
     m.hdr.csum_flags |= csum::IP;
     if m.hdr.csum_flags & (csum::IP_UDP | csum::IP_TCP) & !assist != 0 {
-        delayed_cksum(&mut m, hlen);
+        delayed_cksum(&mut m, usize::from(ip.hl));
     }
-    let nexthop = from_v4(p.gw.unwrap_or(ip.dst));
-    let is_gw = p.gw.is_some();
     // A TSO segment goes whole to a device that cuts it (`ip_output`'s
     // `CSUM_TSO` test); one that cannot would send a frame over its MTU.
     let tso = m.hdr.csum_flags & csum::IP_TSO != 0;
@@ -1082,38 +1111,49 @@ fn output_full(
             m.hdr.csum_flags &= !csum::IP;
         }
         m.data
-            .copy_in(0, &header_bytes(&ip, opts, sum))
+            .copy_in(0, &header_bytes(ip, opts, sum))
             .map_err(|_| Errno::ENOBUFS)?;
-        let found = send(vnet, i, &nexthop, is_gw, m)?;
-        // What the next datagram to this address can go by: a plain
-        // unicast one, no options, no segmentation offload.
-        let plain = o.flags == 0
-            && o.mcast.is_none()
-            && !o.router_alert
-            && o.pcp.is_none()
-            && !p.bcast
-            && !tso
-            && opts.is_empty()
-            && !is_multicast4(&ip.dst);
-        return Ok(found
-            .filter(|_| plain)
-            .map(|f| (p.ifindex, p.mtu, assist, f)));
+        return send(vnet, i, nexthop, is_gw, m);
     }
     if ip.off & DF != 0 {
         st.ipstat.inc(ips::CANTFRAG);
         return Err(Errno::EMSGSIZE);
     }
-    let frags = fragment(st, m, &ip, opts, mtu, assist)?;
+    let frags = fragment(st, m, ip, opts, mtu, assist)?;
     let mut r = Ok(());
     for f in frags {
         if r.is_ok() {
-            r = send(vnet, i, &nexthop, is_gw, f).map(|_| ());
+            r = send(vnet, i, nexthop, is_gw, f).map(|_| ());
         }
     }
     if r.is_ok() {
         st.ipstat.inc(ips::FRAGMENTED);
     }
     r.map(|()| None)
+}
+
+/// Sends `m` out of interface `ifindex`, by `router` if it is not there, for a
+/// filter that chose so ([`net::pfil::Onward`]).
+///
+/// # Errors
+///
+/// `ENXIO` without the interface, `EINVAL` without a header, `EMSGSIZE` for one
+/// too long that may not be cut, and the interface's own.
+pub(crate) fn carry(
+    vnet: &Arc<Vnet>,
+    mut m: Packet,
+    ifindex: u16,
+    router: Option<[u8; 16]>,
+) -> Result<(), Errno> {
+    let section = net::view::enter();
+    let i = vnet.net.view(&section).by_index(ifindex);
+    let i = i.ok_or(Errno::ENXIO)?;
+    let ip = m.header::<Ip>(0).map_err(|_| Errno::EINVAL)?;
+    let mut opts = [0u8; 40];
+    let opts = &mut opts[..usize::from(ip.hl).saturating_sub(HDR_LEN).min(40)];
+    m.data.copy_out(HDR_LEN, opts);
+    let to = (&router.unwrap_or(from_v4(ip.dst)), router.is_some());
+    transmit(vnet, state::of(vnet), i, m, (&ip, opts), to, i.mtu as usize).map(|_| ())
 }
 
 /// A packet on its way out that a filter turned to an address of this

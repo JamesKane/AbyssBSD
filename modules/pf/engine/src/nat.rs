@@ -3,16 +3,18 @@
 //! ports that stay the same whoever is asked (`endpoint-independent`).
 //!
 //! Behavior reference: sys/netpfil/pf/pf_lb.c (`pf_get_transaddr`,
-//! `pf_get_sport`, `pf_get_mape_sport`), pf.c (`pf_udp_mapping_*`).
+//! `pf_get_transaddr_af`, `pf_get_sport`, `pf_get_mape_sport`), pf.c (`pf_udp_mapping_*`).
 
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 
 use sync::SpinLock;
 
-use crate::packet::{Described, Ends, Reason, proto};
+use crate::across::{Far, embed, extract, onto, proto_of};
+use crate::packet::{Described, Ends, Head, Reason, proto};
+use crate::places::bits_of;
 use crate::pools::{Around, Choice, ENDPOINT, by, fixed, mix, only};
-use crate::rule::{INET, Pool, Rule, Use};
+use crate::rule::{Address, INET, INET6, Pool, Rule, Use, kind};
 use crate::states::States;
 
 /// `PF_NAT_PROXY_PORT_LOW`, `_HIGH`.
@@ -126,8 +128,9 @@ pub(crate) struct Translated {
     pub(crate) mapping: Option<Mapping>,
 }
 
-/// What a source becomes.
-type Source = ([u8; 16], u16, Option<Mapping>);
+/// What a source becomes: the address, the port, and which member of the pool
+/// it is by.
+type Source = ([u8; 16], u16, Option<Mapping>, usize);
 
 /// The question for a source port.
 struct Ask<'a> {
@@ -173,7 +176,7 @@ pub(crate) fn translate(
                 ask.source(ports)
             };
             let found = found.ok_or(Reason::MapFailed)?;
-            (ends.addr[0], ends.port[0], mapping) = found;
+            (ends.addr[0], ends.port[0], mapping, _) = found;
         }
         Way::Binat => {
             let (end, to) = if p.out {
@@ -189,6 +192,121 @@ pub(crate) fn translate(
         Way::Rdr => ask.redirect(r, &mut ends).ok_or(Reason::MapFailed)?,
     }
     Ok((ends != ask.from).then_some(Translated { ends, mapping }))
+}
+
+/// `pf_get_transaddr_af`: what `af-to` rule `r` makes of `p` in the other IP
+/// version; none if there is nothing like `p` there, or it can have no state,
+/// without which nothing goes across.
+///
+/// FreeBSD looks for a free port among keys that no state across has, and
+/// gives an IPv4 echo's state a type that its answers do not find.
+///
+/// # Errors
+///
+/// `Translate` if there is no address, or no port that is free.
+pub(crate) fn across(
+    a: &Around<'_>,
+    states: Option<&States>,
+    r: &Rule,
+    p: &Described,
+) -> Result<Option<Far>, Reason> {
+    if p.key().is_none() {
+        return Ok(None);
+    }
+    let mut from = p.ends();
+    if let Head::Icmp { query: Some(q), .. } = p.head {
+        from.port[usize::from(q.asks)] = match (p.family, q.kind) {
+            (INET, 8) => 128,
+            (INET6, 128) => 8,
+            // Neighbor discovery, for one, goes on as it is.
+            (INET6, _) => return Ok(None),
+            _ => return Err(Reason::Translate),
+        };
+    }
+    let (family, proto) = (r.set.new_family, proto_of(p.proto));
+    let nat = &r.pools[Use::Nat as usize];
+    let own = r.set.pool(Use::Nat);
+    let by = nat.pick(own, a, &from.addr[0], family, None);
+    let by = by.ok_or(Reason::Translate)?;
+    let (src, member) = (by.addr, by.member);
+    let mut ends = Ends {
+        addr: [src, [0; 16]],
+        port: from.port,
+    };
+    let there = &from.addr[1];
+    let rdr = &r.pools[Use::Rdr as usize];
+    let dst = if rdr.is_empty() {
+        if family == INET {
+            // The prefix is the rule's destination.
+            let bits = match bits(&r.set.dst.address) {
+                n @ 32.. => n,
+                _ => 96,
+            };
+            extract(there, there, bits)
+        } else {
+            // It is the source's.
+            let own = nat.members.get(member).map_or(96, |m| bits(&m.address));
+            embed(there, &src, own.min(96))
+        }
+    } else {
+        let set = r.set.pool(Use::Rdr);
+        let c = rdr.pick(set, a, &src, family, None);
+        let c = c.ok_or(Reason::Translate)?;
+        if set.ports[0] != 0 && matches!(proto, proto::TCP | proto::UDP) {
+            ends.port[1] = set.ports[0];
+        }
+        let bits = rdr.members.get(c.member).map_or(128, |m| bits(&m.address));
+        if family == INET {
+            Some(onto(there, &c.addr, bits))
+        } else {
+            embed(there, &c.addr, bits)
+        }
+    };
+    ends.addr[1] = dst.ok_or(Reason::Translate)?;
+    // It keeps its port unless that is another host's between the same two.
+    // (FreeBSD finds a free one and forgets to use it, so there the second
+    // host's connection is dropped.)
+    let taken = |e: &Ends| {
+        // Its answers come in, whichever way it went, and are looked for on
+        // either side.
+        let key = e.key(true, (family, proto));
+        states.is_some_and(|s| s.exists(&key, false) || s.exists(&key, true))
+    };
+    let ports = match proto {
+        proto::TCP | proto::UDP => own.ports,
+        proto::ICMP | proto::ICMP6 if matches!(from.port[1], 8 | 128) => [1, u16::MAX],
+        _ => [0; 2],
+    };
+    if ports != [0; 2] && taken(&ends) {
+        let mut free = around(ports, a).map(|port| {
+            let port = [port, ends.port[1]];
+            Ends { port, ..ends }
+        });
+        ends = free.find(|e| !taken(e)).ok_or(Reason::Translate)?;
+    }
+    Ok(Some(Far {
+        family,
+        proto,
+        ends,
+    }))
+}
+
+/// The ports of `low` to `high`, from one at random up, and then down.
+fn around([low, high]: [u16; 2], a: &Around<'_>) -> impl Iterator<Item = u16> {
+    let (low, high) = (low.min(high), low.max(high));
+    let span = u32::from(high - low) + 1;
+    let cut = low + u16::try_from((a.random)() % span).unwrap_or(0);
+    (cut..=high).chain((low..cut).rev())
+}
+
+/// How long the prefix that `a` stands for is; of one that has no mask of its
+/// own, all there is.
+fn bits(a: &Address) -> usize {
+    if a.kind == kind::MASK {
+        bits_of(&a.mask).into()
+    } else {
+        128
+    }
 }
 
 impl Ask<'_> {
@@ -212,20 +330,20 @@ impl Ask<'_> {
         if let Some(m) = mappings
             && let Some((a, port, hold)) = m.find(inside)
         {
-            return Some((a, port, Some(hold)));
+            return Some((a, port, Some(hold), 0));
         }
         let mut first = [0; 16];
         let mut pick = || {
             let from = &self.from.addr[0];
             let c = choice.pick(set, self.around, from, p.family, Some(&mut first));
-            c.map(|c| (c.addr, first))
+            c.map(|c| (c.addr, first, c.member))
         };
-        let (mut addr, _) = pick()?;
+        let (mut addr, _, mut member) = pick()?;
         let echo = if p.family == INET { 8 } else { 128 };
         let icmp = matches!(p.proto, proto::ICMP | proto::ICMP6);
         if icmp && self.from.port[1] != echo {
             // Only an echo has something to tell it by.
-            return Some((addr, self.from.port[0], None));
+            return Some((addr, self.from.port[0], None, member));
         }
         let [low, high] = if icmp { [1, u16::MAX] } else { [low, high] };
         let has_port = matches!(p.proto, proto::TCP | proto::UDP | proto::ICMP);
@@ -237,21 +355,21 @@ impl Ask<'_> {
             };
             let with = |port| -> Option<Source> {
                 match mappings {
-                    None => Some((addr, port, None)),
-                    Some(m) => Some((addr, port, Some(m.insert(inside, (addr, port))?))),
+                    None => Some((addr, port, None, member)),
+                    Some(m) => {
+                        let hold = m.insert(inside, (addr, port))?;
+                        Some((addr, port, Some(hold), member))
+                    }
                 }
             };
             let free = |port| (!self.is_taken(&to(port))).then_some(port);
+            let own = || free(self.from.port[0]).and_then(with);
             let found = if !has_port || (low == 0 && high == 0) {
-                free(self.from.port[0]).and_then(with)
+                own()
             } else if low == high {
                 free(low).and_then(with)
             } else {
-                let (low, high) = (low.min(high), low.max(high));
-                let span = u32::from(high - low) + 1;
-                let cut = low + u16::try_from((self.around.random)() % span).unwrap_or(0);
-                // From one at random up, and then down.
-                (cut..=high).chain((low..cut).rev()).find_map(|port| {
+                around([low, high], self.around).find_map(|port| {
                     if mappings.is_none() {
                         free(port)?;
                     }
@@ -266,7 +384,7 @@ impl Ask<'_> {
             }
             // All of that one's are taken: another, until it comes round.
             let first;
-            (addr, first) = pick()?;
+            (addr, first, member) = pick()?;
             if addr == first {
                 return None;
             }
@@ -321,10 +439,7 @@ impl Ask<'_> {
         if !self.is_taken(ends) {
             return Some(());
         }
-        let [low, high] = PORTS;
-        let span = u32::from(high - low) + 1;
-        let cut = low + u16::try_from((self.around.random)() % span).unwrap_or(0);
-        let ports = (cut..=high).chain((low..cut).rev()).take(TRIES);
+        let ports = around(PORTS, self.around).take(TRIES);
         // Without one, the state's making decides.
         let before = ends.port[0];
         for port in ports {

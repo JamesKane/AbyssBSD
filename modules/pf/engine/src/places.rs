@@ -10,10 +10,10 @@
 
 use alloc::vec::Vec;
 
-use abi::net::iff;
+use abi::net::{iff, rtf};
 use net::Family;
 use net::addr::{In6, is_linklocal6, v4_of};
-use net::ifnet::Ifaddr;
+use net::ifnet::{Gateway, Ifaddr};
 use net::view::{IfView, View};
 
 use crate::eval::is_interface;
@@ -160,6 +160,30 @@ pub(crate) fn has(w: &Address, a: &[u8; 16], family: u8, v: &View) -> bool {
 pub(crate) fn count(w: &Address, family: u8, v: &View) -> u32 {
     let all = sorted(w, family, v);
     u32::try_from(all.len()).unwrap_or(u32::MAX)
+}
+
+/// Where a packet to `a` leaves by table `fib`: the interface, and the router
+/// if there is one, as the route has it. None if it does not.
+pub(crate) fn way_to<'v>(
+    a: &[u8; 16],
+    family: u8,
+    v: &'v View,
+    fib: u16,
+) -> Option<(&'v IfView, Option<[u8; 16]>)> {
+    let (family, dst) = if family == INET {
+        (Family::Inet, net::addr::from_v4([a[0], a[1], a[2], a[3]]))
+    } else {
+        (Family::Inet6, *a)
+    };
+    let r = v.route_in(fib, family, &dst)?;
+    if r.flags & (rtf::REJECT | rtf::BLACKHOLE) != 0 {
+        return None;
+    }
+    let router = match r.gateway {
+        Gateway::Addr(g) if r.flags & rtf::GATEWAY != 0 => Some(g),
+        _ => None,
+    };
+    v.by_index(r.ifindex).map(|i| (i, router))
 }
 
 /// `pf_routable`: whether table `fib` has a route to `a`; with `on`, by that

@@ -171,16 +171,17 @@ impl Array {
         })
     }
 
-    /// The same, with no limit of its own: the filter has only so many.
+    /// The same, with no limit of its own: the filter has only so many, and
+    /// a negative count is more than that.
     fn unlimited(arg: &[u8], each: usize) -> Result<Self, Errno> {
         if usize::try_from(get(arg, Field::Each)?) != Ok(each) {
             return Err(Errno::ENODEV);
         }
-        let count = get(arg, Field::Size)?.cast_signed();
+        let count = get(arg, Field::Size)?;
         let mut a = arg.to_vec();
         put(&mut a, Field::Size, 0);
         Ok(Self {
-            count: usize::try_from(count).map_err(|_| Errno::ENOMEM)?,
+            count: usize::try_from(count).unwrap_or(usize::MAX),
             ..Self::of(&a, each)?
         })
     }

@@ -14,7 +14,7 @@ use crate::rule::INET;
 
 /// By how much a sum over 16-bit words changes (RFC 1624).
 #[derive(Clone, Copy, Debug, Default)]
-struct Shift(u16);
+pub(crate) struct Shift(u16);
 
 fn add(a: u16, b: u16) -> u16 {
     let (n, over) = a.overflowing_add(b);
@@ -23,19 +23,24 @@ fn add(a: u16, b: u16) -> u16 {
 
 impl Shift {
     /// `old` becomes `new`, of the same even length.
-    fn change(&mut self, old: &[u8], new: &[u8]) {
+    pub(crate) fn change(&mut self, old: &[u8], new: &[u8]) {
         for (a, b) in old.as_chunks::<2>().0.iter().zip(new.as_chunks::<2>().0) {
             self.0 = add(self.0, !u16::from_be_bytes(*a));
             self.0 = add(self.0, u16::from_be_bytes(*b));
         }
     }
 
-    fn port(&mut self, old: u16, new: u16) {
+    pub(crate) fn port(&mut self, old: u16, new: u16) {
         self.change(&old.to_be_bytes(), &new.to_be_bytes());
     }
 
+    /// And by as much as `other`.
+    pub(crate) fn add(&mut self, other: Self) {
+        self.0 = add(self.0, other.0);
+    }
+
     /// The checksum that `sum` becomes.
-    fn sum(self, sum: u16) -> u16 {
+    pub(crate) fn sum(self, sum: u16) -> u16 {
         // Nothing changed, and either zero is as good.
         if matches!(self.0, 0 | 0xffff) {
             return sum;
@@ -52,7 +57,7 @@ impl Shift {
     }
 }
 
-fn word(m: &Packet, off: usize) -> u16 {
+pub(crate) fn word(m: &Packet, off: usize) -> u16 {
     let mut b = [0; 2];
     m.data.copy_out(off, &mut b);
     u16::from_be_bytes(b)
@@ -130,7 +135,7 @@ pub(crate) fn rewrite(m: &mut Packet, p: &Described, to: &Ends) -> Result<(), No
         return Ok(());
     } else {
         let mut all = addresses;
-        all.0 = add(all.0, ports.0);
+        all.add(ports);
         all.sum(old)
     };
     let new = if new == 0 && is_udp { 0xffff } else { new };
@@ -193,15 +198,15 @@ pub(crate) fn rewrite_quoted(
     let mut changed = |[old, new]: [u16; 2]| whole.port(old, new);
     if inner.proto == proto::UDP && word(m, inner.off + 6) != 0 {
         let mut all = transport;
-        all.0 = add(all.0, within.0);
+        all.add(within);
         changed(all.put(m, inner.off + 6)?);
     }
     if v4 {
         changed(within.put(m, inner.at + HEADER_SUM)?);
         outer.put(m, HEADER_SUM)?;
     } else {
-        whole.0 = add(whole.0, outer.0);
+        whole.add(outer);
     }
-    whole.0 = add(whole.0, within.0);
+    whole.add(within);
     whole.put(m, p.off + 2).map(|_| ())
 }

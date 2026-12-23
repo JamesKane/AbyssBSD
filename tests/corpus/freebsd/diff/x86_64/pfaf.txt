@@ -1,0 +1,110 @@
+$ jexec par pfctl -e
+pf enabled
+(exit 0)
+(ping pa6 2001:db8::1: 0)
+(ping pa4 192.0.2.1: 0)
+$ jexec par pfctl -f /var/tmp/diff.pfaf/pf.conf
+(exit 0)
+block drop all
+pass inet6 proto ipv6-icmp all icmp6-type neighbrsol keep state
+pass inet6 proto ipv6-icmp all icmp6-type neighbradv keep state
+pass in on in2 inet6 from any to 64:ff9b::/96 flags S/SA keep state af-to inet from (out1) round-robin
+(ping pa6 64:ff9b::192.0.2.2: 0)
+(ping pa6 64:ff9b::192.0.2.1: 2)
+(pa6 to 64:ff9b::192.0.2.2 7001: from 192.0.2.1 hello back: answer)
+all ipv6-icmp 192.0.2.1:<id> (2001:db8::2[<id>]) -> 192.0.2.1:<id> (64:ff9b::c000:201[<id>]) NO_TRAFFIC:NO_TRAFFIC
+all ipv6-icmp 192.0.2.1:<id> (2001:db8::2[<id>]) -> 192.0.2.2:<id> (64:ff9b::c000:202[<id>]) NO_TRAFFIC:NO_TRAFFIC
+all tcp 192.0.2.1:4101 (2001:db8::2[4101]) -> 192.0.2.2:7001 (64:ff9b::c000:202[7001]) FIN_WAIT_2:FIN_WAIT_2
+1 [<seq>] wscale 8 [<seq>] wscale 8
+1 age <t>, expires in <t>, 1:0 pkts, 56:0 bytes, rule 3
+1 age <t>, expires in <t>, 1:1 pkts, 56:36 bytes, rule 3
+1 age <t>, expires in <t>, 5:4 pkts, 374:223 bytes, rule 3
+3 id: <id> creatorid: <id>
+3 origif: in2
+No ALTQ support in kernel
+ALTQ related functions disabled
+block drop all
+[ <n> States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass inet6 proto ipv6-icmp all icmp6-type neighbrsol keep state
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass inet6 proto ipv6-icmp all icmp6-type neighbradv keep state
+[ Packets: 0 Bytes: 0 States: 0 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+pass in on in2 inet6 from any to 64:ff9b::/96 flags S/SA keep state af-to inet from (out1) round-robin
+[ <n> States: 3 ]
+[ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
+(udp: 0)
+(tcp: 1)
+1 2001:db8::1
+2 64:ff9b::c000:202
+0 bad header checksums
+0 discarded for bad checksums
+0 with bad checksum
+0 discarded for bad checksums
+0 bad checksums
+$ jexec par pfctl -f /var/tmp/diff.pfaf/pf.conf
+(exit 0)
+block drop all
+pass inet6 proto ipv6-icmp all icmp6-type neighbrsol keep state (if-bound)
+pass inet6 proto ipv6-icmp all icmp6-type neighbradv keep state (if-bound)
+pass in on in2 inet6 proto tcp from any to 2001:db8:1::/64 port = http flags S/SA keep state (if-bound) af-to inet from 192.0.2.1 to 192.0.2.2 port 8080
+(pa6 to 2001:db8:1::99 80: from 192.0.2.1 hello back: answer)
+[<seq>] wscale 8 [<seq>] wscale 8
+age <t>, expires in <t>, 5:4 pkts, 374:223 bytes, rule 3
+out1 tcp 192.0.2.1:4102 (2001:db8::2[4102]) -> 192.0.2.2:8080 (2001:db8:1::99[80]) FIN_WAIT_2:FIN_WAIT_2
+$ jexec par pfctl -f /var/tmp/diff.pfaf/pf.conf
+(exit 0)
+block drop all
+pass inet6 proto ipv6-icmp all icmp6-type neighbrsol keep state
+pass inet6 proto ipv6-icmp all icmp6-type neighbradv keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 flags S/SA keep state af-to inet6 from 2001:db8::1 to 2001:db8::2
+pass in on out1 inet proto icmp from any to 192.0.2.1 keep state af-to inet6 from 2001:db8::1 to 2001:db8::2
+(pa4 to 192.0.2.1 7001: back: )
+all ipv6-icmp 2001:db8::<id> -> 2001:db8::2[<id>] NO_TRAFFIC:NO_TRAFFIC
+all tcp 2001:db8::1[4103] (192.0.2.2:4103) -> 2001:db8::2[7001] (192.0.2.1:7001) TIME_WAIT:TIME_WAIT
+0 discarded for bad checksums
+$ jexec par pfctl -f -
+stdin:1: must indicate different address family with af-to
+stdin:1: skipping rule due to errors
+stdin:1: rule expands to no valid combination
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+$ jexec par pfctl -f -
+stdin:1: must indicate different address family with af-to
+stdin:1: skipping rule due to errors
+stdin:1: rule expands to no valid combination
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+$ jexec par pfctl -f -
+stdin:1: syntax error
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+$ jexec par pfctl -f -
+stdin:1: af-to is not supported on match rules
+stdin:1: skipping rule due to errors
+stdin:1: rule expands to no valid combination
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+$ jexec par pfctl -f -
+stdin:1: nat-to and rdr-to require keep state
+stdin:1: skipping rule due to errors
+stdin:1: rule expands to no valid combination
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+$ jexec par pfctl -f -
+stdin:1: nat-to and rdr-to require keep state
+stdin:1: skipping rule due to errors
+stdin:1: rule expands to no valid combination
+pfctl: Syntax error in config file: pf rules not loaded
+(exit 1)
+block drop all
+pass inet6 proto ipv6-icmp all icmp6-type neighbrsol keep state
+pass inet6 proto ipv6-icmp all icmp6-type neighbradv keep state
+pass in on out1 inet proto tcp from any to 192.0.2.1 flags S/SA keep state af-to inet6 from 2001:db8::1 to 2001:db8::2
+pass in on out1 inet proto icmp from any to 192.0.2.1 keep state af-to inet6 from 2001:db8::1 to 2001:db8::2
+$ jexec par pfctl -d
+pf disabled
+(exit 0)
+(kldunload 0)

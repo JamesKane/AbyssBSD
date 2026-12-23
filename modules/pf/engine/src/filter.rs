@@ -4,18 +4,20 @@
 //!
 //! Behavior reference: sys/netpfil/pf/pf.c (`pf_test`, `pf_test_rule`,
 //! `pf_test_state`, `pf_test_state_icmp`, `pf_icmp_state_lookup`,
-//! `pf_counters_inc`).
+//! `pf_counters_inc`, `pf_route`, `pf_route6`).
 
 use alloc::sync::Arc;
 
 use mbuf::{Packet, csum, flags};
 use net::Vnet;
-use net::pfil::{Answer as Reply, At, Dir, Point, Verdict};
-use net::view::{self, IfView};
+use net::pfil::{Answer as Reply, At, Dir, Onward, Point, Verdict};
+use net::view::{self, IfView, View};
 
+use crate::across::{self, Far};
 use crate::eval::Scene;
 use crate::ifaces;
 use crate::packet::{self, Described, Ends, Head, Inner, Reason, proto};
+use crate::places;
 use crate::rewrite::{rewrite, rewrite_quoted};
 use crate::rule::{self, INET6, Rule, action, flag};
 use crate::states::{Acts, Answer, New, Refused, State, States};
@@ -38,6 +40,8 @@ enum Change {
     Ends(Ends),
     /// The packet that it, an ICMP error, is about is.
     Quoted(Inner, Ends),
+    /// It, or the packet it is about, is of the other IP version.
+    Far(Option<Inner>, Far),
 }
 
 /// The state a packet is of, and what it becomes by it.
@@ -54,14 +58,28 @@ const NOTHING: Acts = Acts {
     priority: None,
 };
 
+/// `PF_DEBUG_MISC`: `set debug loud` and above.
+const MISC: u32 = 2;
 /// `IPTOS_LOWDELAY`.
 const LOW_DELAY: u8 = 0x10;
 
-/// Counts `p` for the interface it is on (`pf_counters_inc`'s first part).
-fn count(on: &IfView, p: &Described, pass: bool) {
-    let i = ifaces::counter(p.family == INET6, p.out, pass);
+/// Counts a packet of `len` bytes for interface `on` (`pf_counters_inc`'s
+/// first part).
+fn count(on: &IfView, (family, out, pass): (u8, bool, bool), len: u32) {
+    let i = ifaces::counter(family == INET6, out, pass);
     on.stats.filtered.add(i, 1);
-    on.stats.filtered.add(i + ifaces::BYTES, p.total.into());
+    on.stats.filtered.add(i + ifaces::BYTES, len.into());
+}
+
+/// How long `p` counts as: an ICMP error that goes to the other IP version is
+/// as long as its new contents by then.
+fn counted(p: &Described, change: Option<&Change>) -> u32 {
+    let Some(Change::Far(Some(i), _)) = change else {
+        return p.total;
+    };
+    let grown = |len: usize| u32::try_from(len).unwrap_or(0);
+    let (with, without) = (across::len(p, Some(i)), across::len(p, None));
+    (p.total + grown(with)).saturating_sub(grown(without))
 }
 
 /// Whether `m`, which was `p`, is to this host's own `lo0` now.
@@ -117,7 +135,14 @@ impl Pf {
         };
         let p = match described {
             Ok(p) => p,
-            Err(why) => return self.dropped(why),
+            Err(bad) => {
+                if let Some(what) = bad.what
+                    && self.settings.lock().debug >= MISC
+                {
+                    net::log(7, what);
+                }
+                return self.dropped(bad.why);
+            }
         };
         if matches!(p.head, Head::Tcp { .. }) && packet::clean_tcp(&mut m, p.off).is_err() {
             return self.dropped(Reason::Memory);
@@ -162,7 +187,7 @@ impl Pf {
                         priority: m.hdr.pcp_in,
                     };
                     let (d, change) = self.judge(&section, (&m, &p), &scene, now)?;
-                    return Ok((None, change.map(Change::Ends), d));
+                    return Ok((None, change, d));
                 }
             };
             let (s, change) = known.unzip();
@@ -171,7 +196,7 @@ impl Pf {
         let (known, change, mut d) = match decided {
             Ok(x) => x,
             Err(why) => {
-                count(on, &p, false);
+                count(on, (p.family, p.out, false), p.total);
                 return self.dropped(why);
             }
         };
@@ -183,18 +208,29 @@ impl Pf {
             self.reasons.add(Reason::Normalize as usize);
             d.pass = false;
         }
-        count(on, &p, d.pass);
+        // Going out, one for the other IP version is of that.
+        let family = match (&change, out) {
+            (Some(Change::Far(_, to)), true) => to.family,
+            _ => p.family,
+        };
+        let len = counted(&p, change.as_ref());
+        count(on, (family, out, d.pass), len);
         if !d.pass {
             return Verdict::Dropped;
         }
-        if let Some(s) = known {
+        if let Some(s) = &known {
             let world = self.world.get(&section);
-            s.count(&mut s.live.lock(), world, out, p.total);
+            s.count(&mut s.live.lock(), world, (out, p.family), len);
+        }
+        if let Some(Change::Far(inner, to)) = &change {
+            // Of one that comes in by a rule about those, both sides do.
+            let seen = known.is_none_or(|s| !s.out);
+            return self.cross(vnet, v, (m, &p), (inner.as_ref(), to), (seen, d.acts));
         }
         let written = match &change {
             Some(Change::Ends(to)) => rewrite(&mut m, &p, to),
             Some(Change::Quoted(inner, to)) => rewrite_quoted(&mut m, &p, inner, to),
-            None => Ok(()),
+            _ => Ok(()),
         };
         if written.is_err() {
             return self.dropped(Reason::Memory);
@@ -222,6 +258,88 @@ impl Pf {
             m.hdr.pcp_out = prio[usize::from(hurry)] + 1;
         }
         Verdict::Pass(m)
+    }
+
+    /// `pf_translate_af` and `pf_route`: sends `m`, which is `p`, on as packet
+    /// `to` of the other IP version, or, with `inner`, an error about that.
+    /// `seen` if the rules it leaves by need not be asked.
+    fn cross(
+        &self,
+        vnet: &Arc<Vnet>,
+        v: &View,
+        (mut m, p): (Packet, &Described),
+        (inner, to): (Option<&Inner>, &Far),
+        (seen, acts): (bool, Acts),
+    ) -> Verdict {
+        let v6 = p.family == INET6;
+        if let Ok(t) = u16::try_from(acts.table) {
+            m.hdr.fib = t;
+        }
+        // An error, while it can still be told about the packet as it came.
+        let tell = |m: Packet, ty, code, mtu| {
+            self.answer(Reply::Error {
+                m,
+                ty,
+                code,
+                v6,
+                mtu,
+                filtered: false,
+            });
+        };
+        let hops = across::hops(&m, p.family);
+        if hops == 1 {
+            // `ICMP6_TIME_EXCEEDED`, `ICMP_TIMXCEED`.
+            tell(m, if v6 { 3 } else { 11 }, 0, 0);
+            return Verdict::Dropped;
+        }
+        if hops == 0 && v6 && !p.out {
+            return Verdict::Dropped;
+        }
+        let target = if inner.is_some() { 0 } else { 1 };
+        let dst = &to.ends.addr[target];
+        let Some((by, router)) = places::way_to(dst, to.family, v, m.hdr.fib) else {
+            return Verdict::Dropped;
+        };
+        let len = across::len(p, inner);
+        // IPv4 can cut it.
+        if !v6 && len > usize::try_from(by.linkmtu6).unwrap_or(usize::MAX) {
+            tell(m, 3, 4, by.linkmtu6.saturating_sub(20));
+            return Verdict::Consumed;
+        }
+        let less = u8::from(!p.out);
+        let id = (self.host.random)();
+        match across::rewrite(&mut m, p, inner, to, (less, id)) {
+            Ok(true) => {}
+            Ok(false) => return Verdict::Dropped,
+            Err(_) => return self.dropped(Reason::Memory),
+        }
+        if acts.tag != 0 {
+            m.hdr.tag = acts.tag;
+        }
+        m.hdr.flags &= !(flags::BCAST | flags::MCAST);
+        if !p.out {
+            if seen {
+                count(by, (to.family, true, true), p.total);
+            } else {
+                let at = At {
+                    point: if v6 { Point::Ip } else { Point::Ip6 },
+                    dir: Dir::Forward,
+                    ifindex: by.index,
+                };
+                m = match self.test(vnet, at, m) {
+                    Verdict::Pass(m) => m,
+                    other => return other,
+                };
+            }
+        }
+        let onward = Onward {
+            m,
+            v6: !v6,
+            ifindex: by.index,
+            router,
+        };
+        net::pfil::carry(vnet, onward);
+        Verdict::Consumed
     }
 
     fn dropped(&self, why: Reason) -> Verdict {
@@ -252,8 +370,17 @@ impl Pf {
         };
         let mut found = states.find(&key, p.out, name);
         let change = found.as_ref().and_then(|s| {
-            let to = s.beyond(p.out)?.ends(p.out);
-            Some(Change::Ends(to))
+            let k = s.beyond(p.out, p.family)?;
+            if k.family == p.family {
+                return Some(Change::Ends(k.ends(p.out)));
+            }
+            // Of one that came in, the far side has it as going out.
+            let to = Far {
+                family: k.family,
+                proto: k.proto,
+                ends: k.ends(p.out || !s.out),
+            };
+            Some(Change::Far(None, to))
         });
         // The answer to a question put to all nodes.
         if found.is_none()
@@ -264,10 +391,10 @@ impl Pf {
         let Some(s) = found else {
             return Ok(None);
         };
-        let forward = s.out == p.out;
+        let forward = s.is_forward(p.out, p.family);
         // One too many of a rule's goes by the rules, where that one is no
         // longer asked.
-        if forward && !s.rule.may(self.host.clock) {
+        if s.out == p.out && !s.rule.may(self.host.clock) {
             return Ok(None);
         }
         if let Head::Icmp { query: Some(q), .. } = p.head {
@@ -344,7 +471,7 @@ impl Pf {
             return Ok(None);
         };
         // Whether the packet it is about went the way of the first.
-        let forward = s.out != p.out;
+        let forward = !s.is_forward(p.out, p.family);
         if let Some(asks) = inner.asks
             && s.rule.set.icmp_type != 0
             && !s.sloppy
@@ -369,8 +496,21 @@ impl Pf {
             }
         }
         // That one went the other way.
-        let to = s.beyond(p.out).map(|k| k.ends(!p.out));
-        Ok(Some((s, to.map(|to| Change::Quoted(inner, to)))))
+        let change = match s.beyond(p.out, p.family) {
+            Some(k) if k.family != p.family => {
+                if !across::has_like(m, p) {
+                    return Err(Reason::None);
+                }
+                let to = Far {
+                    family: k.family,
+                    proto: k.proto,
+                    ends: k.ends(!p.out && s.out),
+                };
+                Some(Change::Far(Some(inner), to))
+            }
+            k => k.map(|k| Change::Quoted(inner, k.ends(!p.out))),
+        };
+        Ok(Some((s, change)))
     }
 
     /// `pf_test_rule`: what the rules say, with a state made if they say so,
@@ -385,7 +525,7 @@ impl Pf {
         (m, p): (&Packet, &Described),
         at: &Scene<'_>,
         now: u64,
-    ) -> Result<(Decided, Option<Ends>), Reason> {
+    ) -> Result<(Decided, Option<Change>), Reason> {
         let (vnet, on) = (at.vnet, at.on);
         let world = self.world.get(section);
         let mut acts = NOTHING;
@@ -428,7 +568,10 @@ impl Pf {
             self.refuse(vnet, (m, p), on, r, r.set.rtable);
         }
         let to = found.to.as_ref().unwrap_or(p);
-        let change = found.to.as_ref().map(Described::ends);
+        let change = match found.far {
+            Some(far) => Some(Change::Far(None, far)),
+            None => found.to.as_ref().map(|to| Change::Ends(to.ends())),
+        };
         let decided = Decided {
             pass,
             acts,
@@ -440,8 +583,18 @@ impl Pf {
         // could not be told otherwise.
         if pass
             && (r.set.keep_state != 0 || found.nat.is_some())
-            && let (Some(before), Some(after)) = (p.key(), to.key())
+            && let (Some(before), Some(mut after)) = (p.key(), to.key())
         {
+            let mut bound = Some(on.names.name.as_bytes());
+            if let Some(far) = &found.far {
+                // Its answers come in there.
+                after = far.ends.key(true, (far.family, far.proto));
+                if !p.out {
+                    let fib = u16::try_from(acts.table).unwrap_or(m.hdr.fib);
+                    let by = places::way_to(&far.ends.addr[1], far.family, at.view, fib);
+                    bound = by.map(|(i, _)| i.names.name.as_bytes());
+                }
+            }
             let (wire, stack) = if p.out {
                 (after, before)
             } else {
@@ -452,6 +605,7 @@ impl Pf {
                 stack,
                 out: p.out,
                 interface: on.names.name.as_bytes(),
+                bound: bound.filter(|_| r.set.flags & flag::IF_BOUND != 0),
                 rule: r,
                 anchor: found.anchor,
                 matched: &found.matched,
@@ -470,7 +624,7 @@ impl Pf {
                 }
             })?;
             if self.fits(p, acts) {
-                s.count(&mut s.live.lock(), world, p.out, p.total);
+                s.count(&mut s.live.lock(), world, (p.out, p.family), p.total);
             }
             return Ok((decided, change));
         }

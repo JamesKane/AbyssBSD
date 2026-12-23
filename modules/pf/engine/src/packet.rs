@@ -108,6 +108,41 @@ pub(crate) struct Described {
     pub(crate) between: [[u8; 16]; 2],
 }
 
+/// Why a packet is not even shown to the rules, and what FreeBSD logs of it
+/// at debug level `misc`, if anything.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bad {
+    pub(crate) why: Reason,
+    pub(crate) what: Option<&'static str>,
+}
+
+impl From<Reason> for Bad {
+    fn from(why: Reason) -> Self {
+        Self { why, what: None }
+    }
+}
+
+impl From<Bad> for Reason {
+    fn from(bad: Bad) -> Self {
+        bad.why
+    }
+}
+
+impl PartialEq<Reason> for Bad {
+    fn eq(&self, why: &Reason) -> bool {
+        self.why == *why
+    }
+}
+
+impl Reason {
+    fn of(self, what: &'static str) -> Bad {
+        Bad {
+            why: self,
+            what: Some(what),
+        }
+    }
+}
+
 /// `PF_HDR_LIMIT`.
 const HEADERS: usize = 20;
 
@@ -136,15 +171,15 @@ fn pull<const N: usize>(m: &Packet, off: usize, end: usize) -> Result<[u8; N], R
 /// # Errors
 ///
 /// Why it is to be dropped.
-pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Reason> {
+pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Bad> {
     let h: [u8; 20] = pull(m, 0, m.len())?;
     let total = usize::from(u16::from_be_bytes([h[2], h[3]]));
     let hlen = usize::from(h[0] & 0xf) * 4;
     if m.len() < total {
-        return Err(Reason::Short);
+        return Err(Reason::Short.into());
     }
     if hlen < h.len() || hlen > total {
-        return Err(Reason::Normalize);
+        return Err(Reason::Normalize.into());
     }
     // A fragment that may not be one, that is not of whole units, or that
     // ends past what a packet can be.
@@ -153,7 +188,7 @@ pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Reason> {
     if (more || at != 0)
         && (frag & 0x4000 != 0 || (more && (total - hlen) % 8 != 0) || at + total - hlen > 65535)
     {
-        return Err(Reason::Fragment);
+        return Err(Reason::Fragment.into());
     }
     let mut w = Walk {
         off: hlen,
@@ -173,7 +208,7 @@ pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Reason> {
     if w.proto == proto::IGMP {
         // To all hosts a report has a time to live of 1 (RFC 1112).
         if h[8] != 1 && dst[..4] == [224, 0, 0, 1] {
-            return Err(Reason::IpOption);
+            return Err(Reason::IpOption.of("Invalid IGMP"));
         }
         w.router_alert = false;
     }
@@ -199,7 +234,7 @@ pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Reason> {
 }
 
 /// `pf_walk_option`, over the options in `o`.
-fn options4(w: &mut Walk, o: &[u8]) -> Result<(), Reason> {
+fn options4(w: &mut Walk, o: &[u8]) -> Result<(), Bad> {
     let mut at = 0;
     while let Some(&ty) = o.get(at) {
         match ty {
@@ -213,9 +248,14 @@ fn options4(w: &mut Walk, o: &[u8]) -> Result<(), Reason> {
             148 => w.router_alert = true,
             _ => w.other = true,
         }
-        let len = usize::from(*o.get(at + 1).ok_or(Reason::IpOption)?);
+        let len = usize::from(*o.get(at + 1).ok_or(Reason::IpOption.of("IP length opt"))?);
         if len < 2 || at + len > o.len() {
-            return Err(Reason::IpOption);
+            let what = if len < 2 {
+                "IP short opt"
+            } else {
+                "IP long opt"
+            };
+            return Err(Reason::IpOption.of(what));
         }
         at += len;
     }
@@ -227,7 +267,7 @@ fn options4(w: &mut Walk, o: &[u8]) -> Result<(), Reason> {
 }
 
 /// The authentication headers after an IPv4 header.
-fn authentication4(w: &mut Walk, m: &Packet, end: usize) -> Result<(), Reason> {
+fn authentication4(w: &mut Walk, m: &Packet, end: usize) -> Result<(), Bad> {
     for _ in 0..HEADERS {
         if w.proto != proto::AH {
             return Ok(());
@@ -241,13 +281,13 @@ fn authentication4(w: &mut Walk, m: &Packet, end: usize) -> Result<(), Reason> {
             return if w.fragment {
                 Ok(())
             } else {
-                Err(Reason::Short)
+                Err(Reason::Short.of("IP long exthdr"))
             };
         }
         w.off += len;
         w.proto = ah[0];
     }
-    Err(Reason::IpOption)
+    Err(Reason::IpOption.of("IPv4 nested authentication header limit"))
 }
 
 /// Describes `m`, which begins with an IPv6 header.
@@ -255,16 +295,16 @@ fn authentication4(w: &mut Walk, m: &Packet, end: usize) -> Result<(), Reason> {
 /// # Errors
 ///
 /// Why it is to be dropped.
-pub(crate) fn describe6(m: &Packet, out: bool) -> Result<Described, Reason> {
+pub(crate) fn describe6(m: &Packet, out: bool) -> Result<Described, Bad> {
     let h: [u8; 40] = pull(m, 0, m.len())?;
     let plen = usize::from(u16::from_be_bytes([h[4], h[5]]));
     let end = h.len() + plen;
     if m.len() < end {
-        return Err(Reason::Short);
+        return Err(Reason::Short.into());
     }
     // Jumbograms are not looked into; FreeBSD drops them without a reason.
     if plen == 0 {
-        return Err(Reason::None);
+        return Err(Reason::None.into());
     }
     let mut src = [0; 16];
     src.copy_from_slice(&h[8..24]);
@@ -280,7 +320,7 @@ pub(crate) fn describe6(m: &Packet, out: bool) -> Result<Described, Reason> {
     // stage F4) none passes: in pieces, a packet would go by the rules about
     // its ports.
     if w.fragment {
-        return Err(Reason::Fragment);
+        return Err(Reason::Fragment.into());
     }
     let head = transport(&w, m, end, INET6, h[7])?;
     Ok(Described {
@@ -306,7 +346,7 @@ fn headers6(
     end: usize,
     hop_limit: u8,
     src: &[u8; 16],
-) -> Result<(), Reason> {
+) -> Result<(), Bad> {
     // Where the fragment header is, of a packet in more than one.
     let mut fragment_at = None;
     let (mut fragments, mut routings) = (0, 0);
@@ -329,7 +369,7 @@ fn headers6(
             proto::FRAGMENT => {
                 fragments += 1;
                 if fragments > 1 {
-                    return Err(Reason::Fragment);
+                    return Err(Reason::Fragment.of("IPv6 multiple fragment"));
                 }
                 let f: [u8; 8] = pull(m, w.off, end)?;
                 let field = u16::from_be_bytes([f[2], f[3]]);
@@ -349,11 +389,13 @@ fn headers6(
             proto::ROUTING => {
                 routings += 1;
                 if routings > 1 {
-                    return Err(Reason::IpOption);
+                    return Err(Reason::IpOption.of("IPv6 multiple rthdr"));
                 }
                 4
             }
-            proto::HOP_BY_HOP if n > 0 => return Err(Reason::IpOption),
+            proto::HOP_BY_HOP if n > 0 => {
+                return Err(Reason::IpOption.of("IPv6 hopopts not first"));
+            }
             // Cut off, these are an error even in a fragment.
             proto::HOP_BY_HOP | proto::AH | proto::DESTINATION => 0,
             proto::ICMP6 | proto::UDP => 8,
@@ -374,7 +416,7 @@ fn headers6(
                 // stay on the link (RFC 2710).
                 if matches!(i[0], 130..=132 | 143) {
                     if hop_limit != 1 || src[0] != 0xfe || src[1] & 0xc0 != 0x80 {
-                        return Err(Reason::IpOption);
+                        return Err(Reason::IpOption.of("Invalid MLD"));
                     }
                     w.router_alert = false;
                 }
@@ -384,7 +426,7 @@ fn headers6(
                 let r: [u8; 4] = pull(m, w.off, end)?;
                 // Type 0 lets a sender bounce a packet about (RFC 5095).
                 if r[2] == 0 {
-                    return Err(Reason::IpOption);
+                    return Err(Reason::IpOption.of("IPv6 rthdr0"));
                 }
             }
             _ => {}
@@ -398,22 +440,17 @@ fn headers6(
         if end < w.off + len {
             return match fragment_at {
                 Some(at) => cut(w, at),
-                None => Err(Reason::Short),
+                None => Err(Reason::Short.of("IPv6 long exthdr")),
             };
         }
         w.off += len;
         w.proto = e[0];
     }
-    Err(Reason::IpOption)
+    Err(Reason::IpOption.of("IPv6 nested extension header limit"))
 }
 
 /// `pf_walk_option6`, over the hop-by-hop options from `at` to `to`.
-fn options6(
-    w: &mut Walk,
-    m: &Packet,
-    (mut at, to): (usize, usize),
-    end: usize,
-) -> Result<(), Reason> {
+fn options6(w: &mut Walk, m: &Packet, (mut at, to): (usize, usize), end: usize) -> Result<(), Bad> {
     while at < to {
         let [ty]: [u8; 1] = pull(m, at, end)?;
         // `IP6OPT_PAD1`.
@@ -424,14 +461,14 @@ fn options6(
         let o: [u8; 2] = pull(m, at, end)?;
         let next = at + 2 + usize::from(o[1]);
         if next > to {
-            return Err(Reason::IpOption);
+            return Err(Reason::IpOption.of("IPv6 long opt"));
         }
         match ty {
             // `IP6OPT_PADN`.
             1 => {}
             5 => w.router_alert = true,
             // A jumbogram's, in a packet that has a length.
-            0xc2 => return Err(Reason::IpOption),
+            0xc2 => return Err(Reason::IpOption.of("IPv6 bad jumbo plen")),
             _ => w.other = true,
         }
         at = next;

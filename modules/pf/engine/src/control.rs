@@ -522,6 +522,9 @@ const SETLIMIT: u32 = iowr(40, 8);
 const OSFPFLUSH: u32 = 0x2000_0000 | (0x44 << 8) | 78;
 const OSFPADD: u32 = iowr(79, 136);
 const OSFPGET: u32 = iowr(80, 136);
+const GETRULESETS: u32 = iowr(58, 1092);
+const GETRULESET: u32 = iowr(59, 1092);
+const GETSRCNODES: u32 = iowr(84, 16);
 const XBEGIN: u32 = iowr(81, 16);
 const XCOMMIT: u32 = iowr(82, 16);
 const XROLLBACK: u32 = iowr(83, 16);
@@ -573,6 +576,9 @@ impl Stacks {
                 | GETSYNCOOKIES
                 | OSFPGET
                 | IGETIFACES
+                | GETRULESETS
+                | GETRULESET
+                | GETSRCNODES
                 | GETETHRULES
                 | GETETHRULESETS
                 | GETETHRULESET
@@ -603,7 +609,7 @@ impl Stacks {
             CLRSTATUS => pf.clear_status(vnet),
             NATLOOK => {
                 // `struct pfioc_natlook`: the four addresses, the four ports,
-                // the family, the protocol, its variant and the direction.
+                // the family, the protocol and the direction.
                 let b: &mut [u8; 76] = arg.try_into().map_err(|_| Errno::EINVAL)?;
                 let at = |i: usize| core::array::from_fn(|j| b[16 * i + j]);
                 let port = |i: usize| u16::from_be_bytes([b[64 + 2 * i], b[65 + 2 * i]]);
@@ -612,7 +618,7 @@ impl Stacks {
                     port: [port(0), port(1)],
                     family: b[72],
                     proto: b[73],
-                    direction: b[75],
+                    direction: b[74],
                 })?;
                 b[32..48].copy_from_slice(&to.addr[0]);
                 b[48..64].copy_from_slice(&to.addr[1]);
@@ -653,7 +659,30 @@ impl Stacks {
                 return Ok(());
             }
             XBEGIN | XCOMMIT | XROLLBACK => pf.transaction(req, arg, user)?,
+            GETRULESETS | GETRULESET => {
+                // `struct pfioc_ruleset`: a number, the path, a name.
+                let nr = word(arg, 0)?;
+                let (head, name) = arg.split_at_mut_checked(4 + PATH).ok_or(Errno::EINVAL)?;
+                // One that fills its place is cut short.
+                let path = &head[4..4 + PATH - 1];
+                let path = path.split(|&c| c == 0).next().unwrap_or(&[]);
+                let mut r = pf.rulesets.lock();
+                if req == GETRULESETS {
+                    let n = r.count(path)?;
+                    head[..4].copy_from_slice(&n.to_ne_bytes());
+                } else {
+                    let found = r.name(path, nr)?;
+                    name.fill(0);
+                    let to = name.get_mut(..found.len()).ok_or(Errno::EINVAL)?;
+                    to.copy_from_slice(&found);
+                }
+            }
             // No source nodes yet.
+            GETSRCNODES => {
+                if let Some(len) = arg.get_mut(..4) {
+                    len.fill(0);
+                }
+            }
             CLRSRCNODES => {}
             IGETIFACES => pf.list_interfaces(vnet, arg, user)?,
             SETIFFLAG | CLRIFFLAG => {
@@ -1054,7 +1083,7 @@ impl Kill {
             // None is sent another way yet.
             && eval::has(&self.route.address, &[0; 16], k.family) == (self.route.not == 0)
             && (self.label.is_empty() || labels.iter().any(|l| l.bytes() == self.label))
-            && (self.interface.is_empty() || self.interface == s.interface)
+            && (self.interface.is_empty() || self.interface == home(s))
     }
 }
 
@@ -1075,9 +1104,7 @@ impl Pf {
         };
         if r.command == cmd::CLRSTATES {
             let all = k.interface.is_empty();
-            return Ok(states.kill((k.pair, k.translated), |s, _| {
-                all || s.interface == k.interface
-            }));
+            return Ok(states.kill((k.pair, k.translated), |s, _| all || home(s) == k.interface));
         }
         if k.id != 0 {
             let ours = k.creator == 0 || k.creator == self.settings.lock().hostid;
@@ -1142,9 +1169,14 @@ impl Pf {
     }
 }
 
+/// The interface a state is of, for who asks for one's.
+fn home(s: &State) -> &[u8] {
+    s.bound.as_deref().unwrap_or(&s.interface)
+}
+
 /// The interface a state is shown on: `all`, unless it is bound to one.
 fn shown_interface(s: &State) -> &[u8] {
-    if s.bound { &s.interface } else { b"all" }
+    s.bound.as_deref().unwrap_or(b"all")
 }
 
 /// `dump_state`.

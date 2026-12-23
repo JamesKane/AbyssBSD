@@ -1343,6 +1343,34 @@ fn forward_by(vnet: &Arc<Vnet>, st: &State, mut m: Packet, srcrt: bool, again: b
     }
 }
 
+/// Sends `m` out of interface `ifindex`, by `router` if it is not there, for a
+/// filter that chose so ([`net::pfil::Onward`]).
+///
+/// # Errors
+///
+/// `ENXIO` without the interface, `EINVAL` without a header, `EMSGSIZE` for one
+/// too long, and the interface's own.
+pub(crate) fn carry(
+    vnet: &Arc<Vnet>,
+    mut m: Packet,
+    ifindex: u16,
+    router: Option<In6>,
+) -> Result<(), Errno> {
+    let section = net::view::enter();
+    let i = vnet.net.view(&section).by_index(ifindex);
+    let i = i.ok_or(Errno::ENXIO)?;
+    let ip6 = m.header::<Ip6>(0).map_err(|_| Errno::EINVAL)?;
+    if m.len() > i.linkmtu6 as usize {
+        return Err(Errno::EMSGSIZE);
+    }
+    if m.hdr.csum_flags & (csum::IP6_UDP | csum::IP6_TCP) & !hwassist6(i) != 0
+        && let Some((off, _)) = lasthdr(&m)
+    {
+        delayed_cksum(&mut m, off);
+    }
+    send(vnet, i, ifindex, &router.unwrap_or(ip6.dst), m)
+}
+
 /// Counts an ICMPv6 message sent (`icp6s_outhist`).
 pub(crate) fn count_out(st: &State, ty: u8) {
     st.icmp6stat.inc(icp6s::OUTHIST + usize::from(ty));
