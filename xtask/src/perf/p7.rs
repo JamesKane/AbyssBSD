@@ -381,11 +381,13 @@ pfctl -s rules
 /// The bench disk's script.
 pub(super) fn script(suite: &str) -> String {
     const BEGIN: &str = "echo \"kbench begin";
-    if suite == "p7.pf" {
-        RUN.replace(BEGIN, &format!("{PF}{BEGIN}"))
-    } else {
-        RUN.into()
-    }
+    let before = match suite {
+        "p7.pf" => PF,
+        // Loaded, and not enabled: it hooks nothing.
+        "p7.pfoff" => "kldload pf\npfctl -s info | head -1\n",
+        _ => "",
+    };
+    RUN.replace(BEGIN, &format!("{before}{BEGIN}"))
 }
 
 /// One run: boots `disk` and runs [`RUN`], which powers the guest off.

@@ -270,7 +270,7 @@ installed root with the same), with a DHCP `vtnet0` on a tap of the build server
 share a core and neither end is the other's bottleneck.
 
 Suite `p7.pf` is the same with `pf` loaded and a short rule set that keeps state
-(docs/PF.md §8), on both systems.
+(docs/PF.md §8), on both systems. In `p7.pfoff` it is loaded and not enabled.
 
 `iperf3` is FreeBSD's package (3.22, its SHA-256 recorded in `xtask/src/perf/p7.rs`), the same
 build in both guests and on the server; it is not part of base, so the bench disk carries the
