@@ -66,6 +66,78 @@ pub enum Verdict {
     Consumed,
 }
 
+/// What a filter answers a packet with, in place of the host it was for.
+#[derive(Debug)]
+pub enum Answer {
+    Tcp(Segment),
+    /// An ICMP or, with `v6`, ICMPv6 error about `m`.
+    Error {
+        m: Packet,
+        ty: u8,
+        code: u8,
+        v6: bool,
+    },
+}
+
+/// A bare TCP segment to send.
+#[derive(Debug)]
+pub struct Segment {
+    pub v6: bool,
+    /// An IPv4 address is the first four bytes.
+    pub src: [u8; 16],
+    pub dst: [u8; 16],
+    pub ports: [u16; 2],
+    pub seq: u32,
+    pub ack: u32,
+    pub flags: u8,
+    /// 0 for the system's.
+    pub ttl: u8,
+    pub fib: u16,
+    /// The interface that says which link a link-local address is on.
+    pub zone: u16,
+    /// It passes the filter unasked.
+    pub unfiltered: bool,
+}
+
+/// What the protocols do for a filter that answers.
+#[derive(Clone, Copy, Debug)]
+pub struct Answering {
+    pub send: fn(&Arc<Vnet>, Answer),
+    /// Whether the TCP segment at an offset and of a length in a packet, IPv6
+    /// or not, has the checksum it should.
+    pub whole: fn(&Packet, bool, usize, usize) -> bool,
+    /// Whether one more error, ICMPv6's or not, may be sent now
+    /// (`badport_bandlim`).
+    pub may_tell: fn(&Arc<Vnet>, bool) -> bool,
+}
+
+static ANSWERING: sync::Once<Answering> = sync::Once::new();
+
+/// Sets what the protocols do, once.
+pub fn set_answering(a: Answering) {
+    let _ = ANSWERING.set(a);
+}
+
+/// Sends `a` from `vnet`. From a thread, not from a filter's check: the
+/// packet it looks at may come from deep in a sender's calls.
+pub fn answer(vnet: &Arc<Vnet>, a: Answer) {
+    if let Some(f) = ANSWERING.get() {
+        (f.send)(vnet, a);
+    }
+}
+
+/// [`Answering::whole`].
+#[must_use]
+pub fn is_whole(m: &Packet, v6: bool, off: usize, len: usize) -> bool {
+    ANSWERING.get().is_none_or(|f| (f.whole)(m, v6, off, len))
+}
+
+/// [`Answering::may_tell`].
+#[must_use]
+pub fn may_tell(vnet: &Arc<Vnet>, v6: bool) -> bool {
+    ANSWERING.get().is_none_or(|f| (f.may_tell)(vnet, v6))
+}
+
 /// A packet filter (`struct pfil_hook`).
 pub trait Filter: Send + Sync {
     /// Looks at `m`, which is at `at` in `vnet`. A packet it passes must

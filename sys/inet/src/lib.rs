@@ -41,6 +41,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+mod answer;
 pub mod cksum;
 pub mod export;
 pub mod frag6;
@@ -323,6 +324,11 @@ pub fn init() {
     net::netisr::register(net::netisr::Proto::Ip, ip::input);
     net::netisr::register(net::netisr::Proto::Ipv6, ip6::input);
     net::lro::set_forwarding_hook(|v| state::on(&state::of(v).conf.forwarding));
+    net::pfil::set_answering(net::pfil::Answering {
+        send: answer::send,
+        whole: answer::is_whole,
+        may_tell: answer::may_tell,
+    });
     net::set_in6_hooks(net::In6Hooks {
         resolve: nd6::resolve,
         ifa_added: nd6::ifa_added,

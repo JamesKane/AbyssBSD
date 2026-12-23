@@ -24,6 +24,7 @@ pub(crate) enum Reason {
     Normalize = 4,
     Memory = 5,
     IpOption = 8,
+    ProtoChecksum = 9,
     BadState = 10,
     StateInsert = 11,
     StateLimit = 12,

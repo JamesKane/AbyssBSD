@@ -212,12 +212,15 @@ pub(crate) enum Answer {
     Pass,
     /// Out of place (`PFRES_BADSTATE`).
     Bad,
+    /// As that, while the two ends meet: its sender is told.
+    Clash,
     /// A new connection where one has ended: the state is to go, and the
     /// rules to be asked.
     Over,
-    /// A SYN in an open connection: dropped (FreeBSD answers it with an
-    /// acknowledgement, for the two ends to find out).
-    Again,
+    /// A SYN in an open connection, as from an end that was restarted. It is
+    /// answered with where the connection is, the next of the other end and
+    /// of its own, for the two to find out.
+    Again([u32; 2]),
 }
 
 impl Live {
@@ -256,7 +259,7 @@ impl Live {
                 return Answer::Over;
             }
             if least >= level::ESTABLISHED {
-                return Answer::Again;
+                return Answer::Again([to.next, from.next]);
             }
         }
         if s.sloppy {
@@ -266,6 +269,7 @@ impl Live {
                 Fit::In => {}
                 Fit::Near => return Answer::Pass,
                 Fit::Out => return Answer::Bad,
+                Fit::Clash => return Answer::Clash,
             }
         }
         self.timeout = track::timeout(&self.from, &self.to);

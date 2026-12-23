@@ -46,20 +46,41 @@ static STOP: AtomicBool = AtomicBool::new(false);
 static ENDED: AtomicBool = AtomicBool::new(true);
 static IDLE: WaitQueue = WaitQueue::new();
 
-/// `pf_purge_thread`: forgets what has expired, a part of the tables every
-/// tenth of a second.
+/// That there are answers to send.
+static ANSWERS: AtomicBool = AtomicBool::new(false);
+
+/// A filter has something to send. From the packet path: it only wakes.
+fn kick() {
+    if !ANSWERS.swap(true, Ordering::AcqRel) {
+        IDLE.wake_all();
+    }
+}
+
+/// `pf_purge_thread` and `pf_intr`: sends the filters' answers, and forgets
+/// what has expired, a part of the tables every tenth of a second.
 fn purge(s: &Sleepable, stacks: &Stacks) {
-    let mut stop = || STOP.load(Ordering::Acquire);
-    while !stop() {
-        sched::wait_for(s, &IDLE, &mut stop, Some(100_000_000), false);
-        stacks.purge();
+    const TENTH: u64 = 100_000_000;
+    let mut next = sched::now_ns() + TENTH;
+    while !STOP.load(Ordering::Acquire) {
+        let mut due = || STOP.load(Ordering::Acquire) || ANSWERS.load(Ordering::Acquire);
+        let wait = next.saturating_sub(sched::now_ns());
+        if wait != 0 {
+            sched::wait_for(s, &IDLE, &mut due, Some(wait), false);
+        }
+        if ANSWERS.swap(false, Ordering::AcqRel) {
+            stacks.answer();
+        }
+        if sched::now_ns() >= next {
+            stacks.purge();
+            next = sched::now_ns() + TENTH;
+        }
     }
 }
 
 static LOADED: SpinLock<Option<Loaded>> = SpinLock::new(None);
 
 pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
-    let stacks = Arc::new(Stacks::new(random));
+    let stacks = Arc::new(Stacks::new(random, kick));
     let control = Arc::new(Control(Arc::clone(&stacks)));
     // `UID_ROOT`, `GID_WHEEL`, 0600.
     let node = DevNode::publish("pf", 0o600, 0, 0, control).ok_or(Errno::EEXIST)?;

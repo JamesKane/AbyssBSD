@@ -10,13 +10,13 @@ use alloc::sync::Arc;
 
 use mbuf::{Packet, flags};
 use net::Vnet;
-use net::pfil::{At, Dir, Point, Verdict};
+use net::pfil::{Answer as Reply, At, Dir, Point, Verdict};
 use net::view::{self, IfView};
 
 use crate::packet::{self, Described, Head, Reason, proto};
-use crate::rule::{self, action};
+use crate::rule::{self, INET6, Rule, action, flag};
 use crate::states::{Acts, Answer, New, Refused, State, States};
-use crate::track::at_or_after;
+use crate::track::{ACK, FIN, RST, SYN, at_or_after};
 use crate::{Limited, Pf};
 
 /// What is decided about a packet.
@@ -25,6 +25,9 @@ struct Decided {
     pass: bool,
     acts: Acts,
 }
+
+/// How many answers wait at most.
+const ANSWERS: usize = 1024;
 
 const NOTHING: Acts = Acts {
     options: false,
@@ -73,7 +76,7 @@ impl Pf {
                 pass: true,
                 acts: s.acts,
             },
-            None => match self.judge(&section, &p, on, v.by_index(m.hdr.rcvif), now) {
+            None => match self.judge(vnet, &section, (&m, &p), on, v.by_index(m.hdr.rcvif), now) {
                 Ok(d) => d,
                 Err(why) => return self.dropped(why),
             },
@@ -164,8 +167,19 @@ impl Pf {
         match answer {
             Answer::Pass => Ok(Some(s)),
             Answer::Bad => Err(Reason::BadState),
+            Answer::Clash => {
+                if let Head::Tcp { segment, .. } = p.head
+                    && segment.flags & RST == 0
+                {
+                    self.tcp_answer(p, on, &s.rule, s.acts.table, (segment.ack, 0, RST));
+                }
+                Err(Reason::BadState)
+            }
             // Dropped without a reason of its own.
-            Answer::Again => Err(Reason::None),
+            Answer::Again([seq, ack]) => {
+                self.tcp_answer(p, on, &s.rule, s.rule.set.rtable, (seq, ack, ACK));
+                Err(Reason::None)
+            }
             Answer::Over => {
                 states.remove(&s);
                 Ok(None)
@@ -235,8 +249,9 @@ impl Pf {
     /// The rules cannot be followed, or there can be no state.
     fn judge(
         &self,
+        vnet: &Arc<Vnet>,
         section: &view::Section,
-        p: &Described,
+        (m, p): (&Packet, &Described),
         on: &IfView,
         received: Option<&IfView>,
         now: u64,
@@ -267,6 +282,13 @@ impl Pf {
         if !pass && fragment {
             self.reasons.add(Reason::Fragment as usize);
         }
+        if !pass
+            && !fragment
+            && let Some(r) = found.rule
+            && r.set.flags & (flag::RETURN | flag::RETURN_RST | flag::RETURN_ICMP) != 0
+        {
+            self.refuse(vnet, (m, p), on, r, r.set.rtable);
+        }
         // An ICMP error has no key: it is about another packet's state.
         if pass
             && let Some(r) = found.rule
@@ -286,7 +308,12 @@ impl Pf {
                     _ => None,
                 },
             };
-            let s = self.begin(&new, now)?;
+            let s = self.begin(&new, now).inspect_err(|_| {
+                // `set fail-policy return`.
+                if r.set.flags & flag::RETURN != 0 {
+                    self.refuse(vnet, (m, p), on, r, acts.table);
+                }
+            })?;
             if self.fits(p, acts) {
                 s.count(&mut s.live.lock(), p.out, p.total);
             }
@@ -307,6 +334,96 @@ impl Pf {
     #[allow(clippy::unused_self, reason = "read as a question to the filter")]
     fn fits(&self, p: &Described, acts: Acts) -> bool {
         (acts.options || !p.options) && (acts.longest == 0 || p.total <= acts.longest)
+    }
+
+    /// Queues `a`, for the filter's thread to send. When more come than it
+    /// can, the rest go unanswered, the errors sooner: each holds the packet
+    /// it is about.
+    fn answer(&self, a: Reply) {
+        let most = match a {
+            Reply::Tcp(_) => ANSWERS,
+            Reply::Error { .. } => ANSWERS / 4,
+        };
+        let mut q = self.answers.lock();
+        if q.len() < most && q.try_reserve(1).is_ok() {
+            q.push(a);
+            drop(q);
+            (self.kick)();
+        }
+    }
+
+    /// `pf_send_tcp`: a segment back to `p`'s sender, by routing table
+    /// `table`, with the numbers and flags `says`. One that answers for the
+    /// filter itself, a reset, is not filtered.
+    fn tcp_answer(&self, p: &Described, on: &IfView, r: &Rule, table: u32, says: (u32, u32, u8)) {
+        let Head::Tcp {
+            ports: [from, to], ..
+        } = p.head
+        else {
+            return;
+        };
+        let (seq, ack, flags) = says;
+        self.answer(Reply::Tcp(net::pfil::Segment {
+            v6: p.family == INET6,
+            src: p.dst,
+            dst: p.src,
+            ports: [to, from],
+            seq,
+            ack,
+            flags,
+            ttl: r.set.return_ttl,
+            fib: u16::try_from(table).unwrap_or(0),
+            zone: on.index,
+            unfiltered: flags & RST != 0,
+        }));
+    }
+
+    /// `pf_return`: tells the sender of `p` that rule `r` does not let it by,
+    /// by routing table `table`.
+    fn refuse(
+        &self,
+        vnet: &Arc<Vnet>,
+        (m, p): (&Packet, &Described),
+        on: &IfView,
+        r: &Rule,
+        table: u32,
+    ) {
+        let set = &r.set;
+        let v6 = p.family == INET6;
+        if let Head::Tcp { segment: s, .. } = p.head
+            && set.flags & (flag::RETURN | flag::RETURN_RST) != 0
+            && s.flags & RST == 0
+        {
+            let len = usize::try_from(p.total).unwrap_or(0).saturating_sub(p.off);
+            if !net::pfil::is_whole(m, v6, p.off, len) {
+                self.reasons.add(Reason::ProtoChecksum as usize);
+                return;
+            }
+            let more = u32::from(s.flags & SYN != 0) + u32::from(s.flags & FIN != 0);
+            let ack = s.seq.wrapping_add(s.len).wrapping_add(more);
+            self.tcp_answer(p, on, r, table, (s.ack, ack, RST | ACK));
+            return;
+        }
+        // An abort, which SCTP would want, is not made (docs/PF.md §9).
+        if p.proto == proto::SCTP && set.flags & flag::RETURN != 0 {
+            return;
+        }
+        let (own, what) = if v6 {
+            (proto::ICMP6, set.return_icmp6)
+        } else {
+            (proto::ICMP, set.return_icmp)
+        };
+        if p.proto == own || what == 0 || !net::pfil::may_tell(vnet, v6) {
+            return;
+        }
+        let Ok(mut m) = m.copy() else {
+            return;
+        };
+        if let Ok(t) = u16::try_from(table) {
+            m.hdr.fib = t;
+        }
+        let [ty, code] = what.to_be_bytes();
+        self.answer(Reply::Error { m, ty, code, v6 });
     }
 
     /// A state for a connection a rule lets begin.

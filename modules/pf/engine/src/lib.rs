@@ -41,7 +41,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use abi::errno::Errno;
 use mbuf::Packet;
 use net::Vnet;
-use net::pfil::{At, Filter, Point, Verdict};
+use net::pfil::{Answer, At, Filter, Point, Verdict};
 use net::view::Published;
 use sync::{Once, SpinLock};
 
@@ -255,6 +255,9 @@ pub struct Pf {
     states: Once<states::States>,
     /// `arc4random`.
     random: fn() -> u32,
+    /// What is to be sent (`V_pf_sendqueue`), and who to tell.
+    answers: SpinLock<Vec<Answer>>,
+    kick: fn(),
     fingerprints: SpinLock<osfp::Fingerprints>,
     interfaces: SpinLock<ifaces::Interfaces>,
     /// Whether any is marked `set skip`.
@@ -275,10 +278,13 @@ const POINTS: [Point; 2] = [Point::Ip, Point::Ip6];
 
 impl Pf {
     /// `pfattach_vnet`: stopped, with the default settings. `random` is
-    /// `arc4random`.
+    /// `arc4random`; `kick` tells whoever calls [`Stacks::answer`] that there
+    /// is something to send.
     #[must_use]
-    pub fn new(random: fn() -> u32) -> Self {
+    pub fn new(random: fn() -> u32, kick: fn()) -> Self {
         Self {
+            answers: SpinLock::new(Vec::new()),
+            kick,
             settings: SpinLock::new(Settings {
                 running: false,
                 since: 0,
@@ -378,6 +384,7 @@ pub struct Stacks {
     all: SpinLock<Vec<(Weak<Vnet>, Arc<Pf>)>>,
     /// `arc4random`.
     random: fn() -> u32,
+    kick: fn(),
 }
 
 impl core::fmt::Debug for Stacks {
@@ -388,10 +395,11 @@ impl core::fmt::Debug for Stacks {
 
 impl Stacks {
     #[must_use]
-    pub const fn new(random: fn() -> u32) -> Self {
+    pub const fn new(random: fn() -> u32, kick: fn()) -> Self {
         Self {
             all: SpinLock::new(Vec::new()),
             random,
+            kick,
         }
     }
 
@@ -416,7 +424,7 @@ impl Stacks {
     pub fn of(&self, vnet: &Arc<Vnet>) -> Arc<Pf> {
         self.tidy();
         // Made before the lock: at worst for nothing.
-        let fresh = Arc::new(Pf::new(self.random));
+        let fresh = Arc::new(Pf::new(self.random, self.kick));
         let mut all = self.all.lock();
         let me = vnet.weak();
         if let Some((_, pf)) = all.iter().find(|(v, _)| v.ptr_eq(&me)) {
@@ -424,6 +432,22 @@ impl Stacks {
         }
         all.push((me, Arc::clone(&fresh)));
         fresh
+    }
+
+    /// `pf_intr`: sends what the filters answer.
+    pub fn answer(&self) {
+        let mut all = Vec::new();
+        for (v, pf) in self.all.lock().iter() {
+            all.push((v.clone(), Arc::clone(pf)));
+        }
+        for (v, pf) in all {
+            let answers = core::mem::take(&mut *pf.answers.lock());
+            if let Some(v) = v.upgrade() {
+                for a in answers {
+                    net::pfil::answer(&v, a);
+                }
+            }
+        }
     }
 
     /// `pf_purge_thread`'s work: to be called every tenth of a second.

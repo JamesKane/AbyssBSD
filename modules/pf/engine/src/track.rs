@@ -93,6 +93,9 @@ pub(crate) enum Fit {
     Near,
     /// It does not belong: dropped.
     Out,
+    /// Nor does this, from an end that is meeting the other: they disagree
+    /// about where they are, and it is told so.
+    Clash,
 }
 
 /// `SEQ_GEQ`.
@@ -249,6 +252,7 @@ pub(crate) fn full(from: &mut Peer, to: &mut Peer, s: &Segment) -> Fit {
             from.next = 0;
             from.limit = 1;
             from.window = 1;
+            return Fit::Clash;
         }
         return Fit::Out;
     }

@@ -507,7 +507,7 @@ fn what_is_not_there_yet_is_refused() {
         &|s| s.action = 8,
         &|s| s.keep_state = 2,
         &|s| s.route = 1,
-        &|s| s.flags = 0x8,
+        &|s| s.flags = 0x100,
         &|s| s.src.address.kind = 3,
         &|s| s.dst.address.kind = 2,
         &|s| s.scrub_flags = 1,

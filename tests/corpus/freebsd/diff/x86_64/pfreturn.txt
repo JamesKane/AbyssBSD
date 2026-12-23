@@ -1,0 +1,43 @@
+$ jexec pt2 pfctl -e
+pf enabled
+(exit 0)
+$ jexec pt2 pfctl -f /var/tmp/diff.pfreturn/pf.conf
+(exit 0)
+$ jexec pt2 pfctl -s rules
+block return in all
+pass in proto icmp all keep state
+pass in proto ipv6-icmp all keep state
+pass out all flags S/SA keep state
+(exit 0)
+nc: connect to 10.96.0.2 port 7101 failed: Connection refused
+(at once)
+nc: connect to 2001:db8:96::2 port 7101 failed: Connection refused
+(at once)
+nc: connect to 127.0.0.1 port 7108 failed: Connection refused
+(at once)
+(udp 10.96.0.2 7102: told)
+(udp 2001:db8:96::2 7102: told)
+$ jexec pt2 pfctl -f /var/tmp/diff.pfreturn/pf.conf
+(exit 0)
+nc: connect to 10.96.0.2 port 7101 failed: Operation timed out
+(after a while)
+(udp 10.96.0.2 7102: nothing said)
+$ jexec pt2 pfctl -f /var/tmp/diff.pfreturn/pf.conf
+(exit 0)
+$ jexec pt2 pfctl -s rules
+block return in all
+block return-icmp(host-prohib, 3) in proto udp from any to any port = 7103
+block return-rst(ttl 7) in proto tcp from any to any port = 7104
+block drop in proto tcp from any to any port = 7105
+block return out proto tcp from any to any port = 7106
+pass in proto icmp all keep state
+pass in proto ipv6-icmp all keep state
+(exit 0)
+(udp 10.96.0.2 7103: told)
+nc: connect to 10.96.0.2 port 7104 failed: Connection refused
+(at once)
+nc: connect to 10.96.0.2 port 7105 failed: Operation timed out
+(after a while)
+nc: connect to 10.96.0.1 port 7106 failed: Permission denied
+(at once)
+(kldunload 0)

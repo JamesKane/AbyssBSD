@@ -523,6 +523,8 @@ pub(crate) fn error(vnet: &Arc<Vnet>, n: Packet, t: u8, mut c: u8, gw: [u8; 4], 
     };
     m.hdr.fib = n.hdr.fib;
     m.hdr.rcvif = n.hdr.rcvif;
+    // A filter's own error passes it.
+    m.hdr.flags |= n.hdr.flags & flags::SKIP_FIREWALL;
     let mut quote = alloc::vec![0u8; icmplen];
     n.data.copy_out(0, &mut quote);
     if m.data.extend_from_slice(&msg).is_err() || m.data.extend_from_slice(&quote).is_err() {

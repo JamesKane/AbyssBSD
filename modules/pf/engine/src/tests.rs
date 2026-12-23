@@ -82,7 +82,7 @@ pub(crate) fn error(r: &[(u16, Vec<u8>)]) -> i32 {
 fn pfctl_finds_the_family_and_talks_to_it() {
     let _one = ONE.lock().unwrap();
     let v = Vnet::new(0);
-    let stacks = Arc::new(Stacks::new(|| 0x0102_0304));
+    let stacks = Arc::new(Stacks::new(|| 0x0102_0304, || {}));
     let reg = genl::register(stacks.clone()).unwrap();
     assert_eq!(genl::register(stacks.clone()).unwrap_err(), Errno::EEXIST);
     let ask = |c: &Ctx, m: Vec<u8>| split(&handle_generic(c, &v, &m));
@@ -149,7 +149,7 @@ fn pfctl_finds_the_family_and_talks_to_it() {
 
 #[test]
 fn each_stack_has_its_own_and_takes_it_along() {
-    let stacks = Stacks::new(|| 1);
+    let stacks = Stacks::new(|| 1, || {});
     let (a, b) = (Vnet::new(0), Vnet::new(0));
     stacks.of(&a).start(&a).unwrap();
     assert!(a.pfil.hooked(Point::Ip) && !b.pfil.hooked(Point::Ip));
@@ -186,7 +186,7 @@ impl User for Memory {
 #[test]
 fn the_device_answers_what_pfctl_still_asks_it() {
     let v = Vnet::new(0);
-    let stacks = Stacks::new(|| 1);
+    let stacks = Stacks::new(|| 1, || {});
     let user = Memory(Mutex::new(Vec::new()));
     let ask = |req: u32, arg: &mut [u8], how| stacks.ioctl(&v, req, arg, how, &user);
     let read = (1, false);
@@ -264,7 +264,7 @@ fn the_device_answers_what_pfctl_still_asks_it() {
 
 #[test]
 fn defaults_are_freebsds() {
-    let pf = Pf::new(|| 0);
+    let pf = Pf::new(|| 0, || {});
     let s = pf.settings.lock();
     assert_eq!(s.timeouts[crate::Timeout::AdaptiveEnd as usize], 120_000);
     assert_eq!(s.timeouts[crate::Timeout::TsDiff as usize], 30);
@@ -299,7 +299,7 @@ impl Process {
     pub(crate) fn new() -> Self {
         Self {
             vnet: Vnet::new(0),
-            stacks: Stacks::new(|| 1),
+            stacks: Stacks::new(|| 1, || {}),
             memory: Mutex::new(Vec::new()),
         }
     }

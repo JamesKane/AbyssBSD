@@ -519,10 +519,6 @@ impl Settings {
             (self.divert_port != 0, "divert-to"),
             (!self.queue.is_empty(), "queue"),
             (
-                self.flags & (flag::RETURN | flag::RETURN_RST | flag::RETURN_ICMP) != 0,
-                "block return (write \"block drop\")",
-            ),
-            (
                 [&self.src, &self.dst]
                     .iter()
                     .any(|e| !matches!(e.address.kind, kind::MASK | kind::RANGE)),

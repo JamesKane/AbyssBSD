@@ -4,7 +4,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use net::pfil::Dir;
+use net::pfil::{Answer, Dir};
 
 use crate::filter_tests::{A, B, block, ip4, ip6, pass, port, quick, udp};
 use crate::packet::Reason;
@@ -348,4 +348,107 @@ fn many_at_once_agree() {
         s.kill(false, |_, _| true);
         assert_eq!(s.len(), 0);
     });
+}
+
+impl Process {
+    /// What the filter has to send, taken.
+    fn answers(&self) -> Vec<Answer> {
+        core::mem::take(&mut *self.stacks.of(&self.vnet).answers.lock())
+    }
+}
+
+/// A segment to send: from, to, its numbers and flags, and whether it is
+/// filtered.
+fn sent(a: &Answer) -> ([u8; 4], u16, [u8; 4], u16, u32, u32, u8, bool) {
+    let Answer::Tcp(s) = a else {
+        panic!("{a:?}");
+    };
+    let four = |a: &[u8; 16]| [a[0], a[1], a[2], a[3]];
+    let ([from, to], [src, dst]) = (s.ports, [four(&s.src), four(&s.dst)]);
+    (src, from, dst, to, s.seq, s.ack, s.flags, !s.unfiltered)
+}
+
+#[test]
+fn a_refused_packet_is_answered() {
+    let back = Settings {
+        flags: flag::RETURN,
+        return_icmp: 3 << 8 | 3,
+        return_icmp6: 1 << 8 | 4,
+        ..block()
+    };
+    let p = Process::new();
+    p.load(&[("", &[(back.clone(), "")])]);
+    // A SYN counts for one: its reset says so.
+    assert!(!p.passes(&tcp(ME, WEB, 100, 0, SYN, 0), Dir::In));
+    assert_eq!(
+        sent(&p.answers()[0]),
+        (B, 80, A, 1024, 0, 101, RST | ACK, false)
+    );
+    // Data and a FIN.
+    assert!(!p.passes(&tcp(ME, WEB, 100, 7, FIN | ACK, 10), Dir::In));
+    assert_eq!(
+        sent(&p.answers()[0]),
+        (B, 80, A, 1024, 7, 111, RST | ACK, false)
+    );
+    // UDP: port unreachable, of each family; ICMP, none.
+    assert!(!p.passes(&ip4(A, B, 17, &[], &udp(1, 2)), Dir::In));
+    assert!(!p.passes(&ip6(17, 64, &udp(1, 2)), Dir::In));
+    let a = p.answers();
+    assert!(
+        matches!(
+            &a[0],
+            Answer::Error {
+                ty: 3,
+                code: 3,
+                v6: false,
+                ..
+            }
+        ),
+        "{a:?}"
+    );
+    assert!(
+        matches!(
+            &a[1],
+            Answer::Error {
+                ty: 1,
+                code: 4,
+                v6: true,
+                ..
+            }
+        ),
+        "{a:?}"
+    );
+    assert!(!p.passes(&ip4(A, B, 1, &[], &[8, 0, 0, 0, 0, 0, 0, 0]), Dir::In));
+    // Nor a piece of a packet; nor what is dropped, plainly.
+    let mut piece = ip4(A, B, 17, &[], &[0; 16]);
+    piece[6] = 0x20;
+    assert!(!p.passes(&piece, Dir::In));
+    p.load(&[("", &[(block(), "")])]);
+    assert!(!p.passes(&tcp(ME, WEB, 100, 0, SYN, 0), Dir::In));
+    assert_eq!(p.answers().len(), 0);
+    // A flood is not answered without end.
+    p.load(&[("", &[(back, "")])]);
+    for i in 0..3000 {
+        assert!(!p.passes(&tcp(ME, WEB, i, 0, SYN, 0), Dir::In));
+    }
+    assert_eq!(p.answers().len(), 1024);
+}
+
+#[test]
+fn ends_that_disagree_are_told() {
+    let p = guarded(&[]);
+    open(&p);
+    // (No data has moved this end past its SYN.) The other end was restarted, and does not know of the connection: it is
+    // shown where that is, and will end it. This is filtered like any other.
+    assert!(!p.passes(&tcp(ME, WEB, 70_000, 0, SYN, 0), Dir::Out));
+    assert_eq!(sent(&p.answers()[0]), (B, 80, A, 1024, 501, 100, ACK, true));
+    // An answer to another SYN than ours, as the two meet.
+    let p = guarded(&[]);
+    assert!(p.passes(&tcp(ME, WEB, 100, 0, SYN, 0), Dir::Out));
+    assert!(p.passes(&tcp(WEB, ME, 500, 0, SYN, 0), Dir::In));
+    assert!(!p.passes(&tcp(WEB, ME, 500, 900_000, SYN | ACK, 0), Dir::In));
+    assert_eq!(
+        sent(&p.answers()[0]),
+        (A, 1024, B, 80, 900_000, 0, RST, false)
+    );
 }
