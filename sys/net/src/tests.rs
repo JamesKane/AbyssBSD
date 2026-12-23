@@ -184,6 +184,15 @@ fn interfaces_move_between_vnets_and_go_home() {
     assert!(jail.net.lock().ifaces.is_empty());
     assert!(host.net.lock().by_name(b"epair0b").is_some());
     assert!(host.net.lock().by_name(b"epair1a").is_none());
+    // Home even to a name taken there meanwhile: a device's interface must
+    // not be lost. Moving it by hand is refused.
+    let jail = Vnet::new(0);
+    clone::vmove(&host, b"epair0b", &jail).unwrap();
+    host.net.lock().rename(b"epair0a", "epair0b").unwrap();
+    assert_eq!(clone::vmove(&jail, b"epair0b", &host), Err(Errno::EEXIST));
+    clone::shutdown(&jail);
+    let n = host.net.lock();
+    assert_eq!(n.ifaces.iter().filter(|i| i.name == "epair0b").count(), 2);
 }
 
 mod rtsock {

@@ -518,10 +518,18 @@ pub fn output(vnet: &Arc<Vnet>, index: u16, family: Family, m: Packet) -> Result
 /// `ENXIO` if there is no such interface, `EEXIST` if `to` has one of
 /// that name.
 pub fn vmove(from: &Arc<Vnet>, name: &[u8], to: &Arc<Vnet>) -> Result<(), Errno> {
-    let index = from.net.lock().by_name(name).ok_or(Errno::ENXIO)?.index;
+    if from.net.lock().by_name(name).is_none() {
+        return Err(Errno::ENXIO);
+    }
     if to.net.lock().by_name(name).is_some() {
         return Err(Errno::EEXIST);
     }
+    move_to(from, name, to)
+}
+
+/// `if_vmove`: whether or not there is one of its name.
+fn move_to(from: &Arc<Vnet>, name: &[u8], to: &Arc<Vnet>) -> Result<(), Errno> {
+    let index = from.net.lock().by_name(name).ok_or(Errno::ENXIO)?.index;
     let mut i = from.net.lock().detach(index).ok_or(Errno::ENXIO)?;
     untap(&i);
     let was = i.flags;
@@ -554,7 +562,9 @@ pub fn shutdown(vnet: &Arc<Vnet>) {
     for (name, home) in all {
         if home != vnet.id
             && let Some(h) = Vnet::all().into_iter().find(|v| v.id == home)
-            && vmove(vnet, &name, &h).is_ok()
+            // Even to a name taken there meanwhile, as FreeBSD: it may be a
+            // device, which must not be lost.
+            && move_to(vnet, &name, &h).is_ok()
         {
             continue;
         }

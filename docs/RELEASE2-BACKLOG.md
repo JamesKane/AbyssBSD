@@ -307,6 +307,7 @@ None exists yet.
 | N5 | FUSE (`fusefs`) | R2 §10 | L |
 | N6 | kyua cases for each pass or listed with a reason | R2 §10 | M |
 | N7 | `nvme` under INTx: admin timeout and recovery queue (controller without MSI-X) | ROADMAP:511-538 | S |
+| N9 | IP options set by a program (`IP_OPTIONS`, `ping -R`) are accepted and not sent, and a router does not act on record route or timestamps in a packet (`ip_insertoptions`, `ip_dooptions`). Found by `pf`'s comparison, 2026-12-22 | PF.md F2 | S-M |
 | N8 | Deviations to close when a program needs them: accept filters, `SO_REUSEPORT_LB`, SCTP and UDP-Lite absent, kTLS software only, `SIGIO`, `MSG_PEEK` control messages | CD:224-253 | S each |
 
 ## 10. Modules (R2 §14)

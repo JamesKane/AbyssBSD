@@ -192,6 +192,7 @@ pub(crate) fn ifioctl(
             return super::bridge::drvspec(req == sio::SIOCSDRVSPEC, arg);
         }
         sio::SIOCSIFNAME => return rename(arg),
+        sio::SIOCGIFGMEMB => return members(arg),
         _ => {}
     }
     match req {
@@ -425,6 +426,39 @@ fn get(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
             wr32(arg, IFRU, u32::try_from(at).unwrap_or(0));
         }
         _ => return Err(Errno::ENOTTY),
+    }
+    Ok(0)
+}
+
+/// `if_getgroupmembers`: the interfaces in a group, as `struct ifgroupreq`
+/// asks for them: how much room they take, or, with a length, their names.
+fn members(arg: &mut [u8]) -> Result<usize, Errno> {
+    let group = name_of(arg);
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    curvnet().each_interface(&mut |name, groups| {
+        if group == b"all" || groups.iter().any(|g| g.as_bytes() == group) {
+            names.push(name.as_bytes().to_vec());
+        }
+    });
+    if names.is_empty() {
+        return Err(Errno::ENOENT);
+    }
+    let len = rd32(arg, IFRU) as usize;
+    if len == 0 {
+        let need = u32::try_from(names.len() * IFNAMSIZ).unwrap_or(0);
+        wr32(arg, IFRU, need);
+        return Ok(0);
+    }
+    let ptr = u64::from_ne_bytes(arg[IFRU + 8..IFRU + 16].try_into().unwrap_or([0; 8]));
+    for (i, name) in names.iter().enumerate() {
+        let at = i * IFNAMSIZ;
+        if len - at.min(len) < IFNAMSIZ {
+            return Err(Errno::EINVAL);
+        }
+        let mut r = [0u8; IFNAMSIZ];
+        let n = name.len().min(IFNAMSIZ - 1);
+        r[..n].copy_from_slice(&name[..n]);
+        uaccess::copy_out(ptr.wrapping_add(at as u64), &r)?;
     }
     Ok(0)
 }
