@@ -2444,7 +2444,7 @@ one left running.
 step's log line is on the screen before a hang; a first run on bus 2, whose first switch matches the machine's only up
 to the thermal range.
 
-**On the machine (2026-12-23, `f755f348`), step 1 of 5 so far** ([MACPRO.md](MACPRO.md) MP4), `kldload amdgpu` by hand from a
+**On the machine (2026-12-23, `f755f348`), steps 1 to 4 of 5 so far** ([MACPRO.md](MACPRO.md) MP4), `kldload amdgpu` by hand from a
 cold boot:
 
 - both GPUs attach; the survey agrees with the captures wherever they read the register; both memory engines are stopped, both
@@ -2454,6 +2454,10 @@ cold boot:
 - **step 1 on bus 2** finished, and 40 of the 41 previewed settings read back. The other is no fault: `0x52c`
   (`VM_PRT_APERTURE0_LOW_ADDR`) holds 28 bits and the reference writes 32, so it is always listed;
 - the machine idled for a minute after it without trouble, then was powered off.
+- **steps 1 to 4 on bus 2**, on the next cold boot: the memory engine loaded and trained, power management enabled, level 0 and
+  57 °C read from the GPU, and `si_shutdown` ended in `shut down` without a failure. It ran for about ten seconds, too short to
+  say anything of heat. Of the previewed settings `a293` and `23a2` read differently from the boot before, at power on: they are
+  taken for whatever the registers wake up with, and the golden settings write both.
 
 The stick also needs `tahiti_smc.bin` and `tahiti_mc.bin` (AMD's firmware, not in this repository)
 in `/lib/firmware/amdgpu/`. Heat and the Mac's power limit are watched (18.28). None of that has run on hardware, so **the
