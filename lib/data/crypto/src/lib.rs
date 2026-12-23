@@ -32,6 +32,7 @@ pub mod poly1305;
 pub mod sha1;
 pub mod sha256;
 pub mod sha512;
+pub mod siphash;
 pub mod xts;
 
 /// A hash function, for [`hmac`].
