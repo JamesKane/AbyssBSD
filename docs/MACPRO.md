@@ -345,6 +345,28 @@ The planned checks:
 
 ### MP4: First boot, from a USB stick
 
+**Taken up again 2026-12-23** (owner). What differs from the plan below, which was written for a stick and `--root board`:
+
+- **The disk** is a 256 GB NVMe drive in an OWC Express 1M2 enclosure (`1e91:de79`, serial number `260626A80869`), on the Mac's
+  FL1100. Its first alternate setting is Bulk-Only (protocol 80), which `umass` uses, as FreeBSD does; the UAS one is not
+  selected. macOS had it at **USB 2 speed** (480 Mb/s, 500 mA) that day: the cable or the port, to be sorted out for speed and
+  for the drive's power.
+- **The image** is `--root stick`: its labels (`stickefi`, `stickroot`) are nobody else's, so the fork's stick may stay plugged in.
+
+  ```sh
+  ABYSS_ROOT_FREE=16g ABYSS_REMOTE_DIR=abyss/src-macpro cargo xtask --remote image --arch x86_64 --release \
+      --root stick --authorized-key "$(cat ~/.ssh/id_ed25519.pub)" \
+      --cmdline "boot_multicons=YES boot_serial=YES devmatch_blocklist=amdgpu"
+  ```
+- **No GPU driver, now by a setting.** Since the drivers are modules, `devmatch` loads `amdgpu` for any AMD card, the D700s
+  too. The kernel environment's `devmatch_blocklist` keeps it out of the first boots; `kldload amdgpu` still loads it
+  ([GRAPHICS.md §18.27](GRAPHICS.md) for what it then does). Remove it from `EFI/ABYSS/CMDLINE` once the thermal gate is passed.
+- **Writing it**: `tools/stick/write-macos.sh` on the Mac itself, or `tools/stick/write.sh --fixed` with the enclosure on the
+  workstation (such a disk does not say it is removable). Both go by the serial number and read back what they wrote.
+- **Tried in QEMU first**: the image itself, on a fixed USB disk of the drive's size, with 24 Ivy Bridge threads, Apple's SMBIOS
+  strings and `isa-applesmc`: multi-user with `sshd` at SuperSpeed and at USB 2 speed, no GPU driver loaded, and a file written before
+  a shutdown whole after it. The fan, `bge` and the FL1100 are for the machine to show.
+
 Replanned 2026-11-27 to follow the FreeBSD-fork project's way onto this machine. It boots a
 developer live stick through the Startup Manager, runs everything from the stick, and is driven
 over ssh as root by key. Only the stick is ever written: never the internal SSD, macOS, or the
