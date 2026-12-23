@@ -519,7 +519,12 @@ impl<T> Default for Once<T> {
 
 /// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
 pub fn exports() {
-    export::keep!(crate::stuck, crate::percpu::possible);
+    export::keep!(
+        crate::stuck,
+        crate::percpu::possible,
+        crate::percpu::pin,
+        crate::percpu::unpin
+    );
 }
 
 #[cfg(test)]

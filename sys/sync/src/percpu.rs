@@ -39,6 +39,24 @@ pub(crate) fn possible() -> usize {
     POSSIBLE.load(Ordering::Relaxed)
 }
 
+/// Holds the thread on its CPU and says which that is, or nothing in an
+/// interrupt handler. A call of its own: the code of modules would else make
+/// one for each step.
+#[inline(never)]
+pub(crate) fn pin() -> Option<usize> {
+    if !cfg!(target_os = "none") || hal::interrupt::active() {
+        return None;
+    }
+    hal::critical::enter();
+    Some(hal::cpu_id().index())
+}
+
+/// Ends what [`pin`] began.
+#[inline(never)]
+pub(crate) fn unpin() {
+    hal::critical::exit();
+}
+
 /// One CPU's statistics, starting on a cache line of their own.
 #[repr(C, align(64))]
 struct Row<const N: usize>([AtomicU64; N]);
@@ -89,6 +107,21 @@ impl<const N: usize> PerCpuStats<N> {
     /// its bytes.
     #[inline]
     pub fn add_all<const K: usize>(&self, words: [(usize, u64); K]) {
+        if let Some(cpu) = pin() {
+            // One that was started late has no row.
+            let row = self.rows.get(cpu).filter(|_| cpu < self.rows.len() / 2);
+            if let Some(row) = row {
+                for (i, n) in words {
+                    let Some(c) = row.0.get(i) else { continue };
+                    // Relaxed: as in `update`.
+                    let v = c.load(Ordering::Relaxed);
+                    c.store(v.wrapping_add(n), Ordering::Relaxed);
+                }
+                unpin();
+                return;
+            }
+            unpin();
+        }
         self.update(words, false);
     }
 
