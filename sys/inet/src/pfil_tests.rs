@@ -30,7 +30,7 @@ struct Test {
 }
 
 impl Filter for Test {
-    fn check(&self, _vnet: &Arc<Vnet>, at: At, m: Packet) -> Verdict {
+    fn check(&self, _vnet: &Arc<Vnet>, _: &net::view::Section, at: At, m: Packet) -> Verdict {
         let mut b = [0u8; 10];
         m.data.copy_out(0, &mut b);
         let proto = if b[0] >> 4 == 6 { b[6] } else { b[9] };

@@ -452,6 +452,51 @@ fn filtered(vnet: &Arc<Vnet>, at: At, m: Packet) -> Result<Option<(Packet, Ip)>,
     Ok(Some((m, ip)))
 }
 
+/// Asks the filters about `m`, which is to leave by `ifindex` with the
+/// header `ip` and its options. `None` if it went another way: a filter
+/// kept it, or changed where it goes.
+fn filtered_out(
+    vnet: &Arc<Vnet>,
+    n: &net::view::View,
+    mut m: Packet,
+    (ip, opts): (&Ip, &[u8]),
+    o: &Opts,
+    ifindex: u16,
+) -> Result<Option<(Packet, Ip)>, Errno> {
+    m.data
+        .copy_in(0, &header_bytes(ip, opts, false))
+        .map_err(|_| Errno::ENOBUFS)?;
+    m.hdr.fib = o.fib;
+    let at = At {
+        point: Point::Ip,
+        dir: if o.flags & out::FORWARDING != 0 {
+            Dir::Forward
+        } else {
+            Dir::Out
+        },
+        ifindex,
+    };
+    let Some((mut m, h)) = filtered(vnet, at, m)? else {
+        return Ok(None);
+    };
+    if h.dst != ip.dst && n.is_local4(&h.dst) {
+        return to_self(vnet, n, m).map(|()| None);
+    }
+    let other_table = m.hdr.fib != o.fib && o.flags & out::FAST == 0;
+    if h.dst != ip.dst || other_table || h.hl != ip.hl {
+        // The way out is chosen again, and the filter not asked again.
+        m.hdr.flags |= flags::SKIP_FIREWALL;
+        let o = Opts {
+            flags: (o.flags & !(out::SENDONES | out::ROUTETOIF)) | out::REROUTED,
+            fib: m.hdr.fib,
+            router_alert: false,
+            ..*o
+        };
+        return output_full(vnet, m, h, &o).map(|_| None);
+    }
+    Ok(Some((m, h)))
+}
+
 /// To the protocol (`ip_protox`).
 fn deliver(vnet: &Arc<Vnet>, m: Packet, ip: &Ip) {
     match ip.p {
@@ -794,7 +839,6 @@ pub(crate) fn output_cached(
     let st = state::of(vnet);
     if let Some(c) = route.as_ref()
         && o.flags == 0
-        && !vnet.pfil.hooked(Point::Ip)
         && o.mcast.is_none()
         && !o.router_alert
         && o.pcp.is_none()
@@ -815,6 +859,19 @@ pub(crate) fn output_cached(
         fill_id(st, &mut ip);
         st.ipstat.inc(ips::LOCALOUT);
         m.hdr.flags &= !flags::BCAST;
+        if vnet.pfil.hooked(Point::Ip) {
+            // `ip_output` keeps the socket's route, and asks on the way.
+            let section = net::view::enter();
+            let n = vnet.net.view(&section);
+            let Some((p, h)) = filtered_out(vnet, n, m, (&ip, &[]), o, c.ifindex)? else {
+                return Ok(());
+            };
+            (m, ip) = (p, h);
+            if is_loopback4(&ip.src) {
+                st.ipstat.inc(ips::BADADDR);
+                return Err(Errno::EADDRNOTAVAIL);
+            }
+        }
         m.hdr.csum_flags |= csum::IP;
         if m.hdr.csum_flags & (csum::IP_UDP | csum::IP_TCP) & !c.assist != 0 {
             delayed_cksum(&mut m, HDR_LEN);
@@ -1022,40 +1079,10 @@ fn output_full(
         }
     }
     if vnet.pfil.hooked(Point::Ip) {
-        m.data
-            .copy_in(0, &header_bytes(&ip, opts, false))
-            .map_err(|_| Errno::ENOBUFS)?;
-        m.hdr.fib = o.fib;
-        let at = At {
-            point: Point::Ip,
-            dir: if o.flags & out::FORWARDING != 0 {
-                Dir::Forward
-            } else {
-                Dir::Out
-            },
-            ifindex: p.ifindex,
-        };
-        let odst = ip.dst;
-        let Some((p, h)) = filtered(vnet, at, m)? else {
+        let Some((p, h)) = filtered_out(vnet, n, m, (&ip, opts), o, p.ifindex)? else {
             return Ok(None);
         };
-        m = p;
-        if h.dst != odst && n.is_local4(&h.dst) {
-            return to_self(vnet, n, m).map(|()| None);
-        }
-        let other_table = m.hdr.fib != o.fib && o.flags & out::FAST == 0;
-        if h.dst != odst || other_table || h.hl != ip.hl {
-            // The way out is chosen again, and the filter not asked again.
-            m.hdr.flags |= flags::SKIP_FIREWALL;
-            let o = Opts {
-                flags: (o.flags & !(out::SENDONES | out::ROUTETOIF)) | out::REROUTED,
-                fib: m.hdr.fib,
-                router_alert: false,
-                ..*o
-            };
-            return output_full(vnet, m, h, &o);
-        }
-        ip = h;
+        (m, ip) = (p, h);
         m.data.copy_out(HDR_LEN, opts);
     }
     if (is_loopback4(&ip.dst) || is_loopback4(&ip.src)) && ifflags & iff::LOOPBACK == 0 {

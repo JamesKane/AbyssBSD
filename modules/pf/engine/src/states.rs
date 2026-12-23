@@ -26,12 +26,13 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering
 use crypto::siphash::siphash24;
 use sync::{Once, SpinGuard, SpinLock};
 
+use crate::Did;
 use crate::edit;
 use crate::eval::World;
 use crate::nat::{Mapping, Mappings};
 use crate::packet::Ends;
 use crate::route::Route;
-use crate::rule::{OWN_TABLE, Rule, action};
+use crate::rule::{INET, OWN_TABLE, Rule, action};
 use crate::sources::{self, For, Hold};
 use crate::stamps::{Seen, Stamps};
 use crate::track::{self, Fit, Peer, Segment, level};
@@ -97,13 +98,22 @@ impl Key {
     /// Its row, by a hash nobody can aim: strangers choose the addresses and
     /// ports, and many states in one row would hold a CPU up.
     fn row(&self, seed: &[u8; 16]) -> usize {
+        let row = |b: &[u8]| usize::try_from(siphash24(seed, b) & 0xffff_ffff).unwrap_or(0) % ROWS;
+        let [[a, b], [c, d]] = self.port.map(u16::to_le_bytes);
+        let rest = [a, b, c, d, self.family, self.proto];
+        if self.family == INET {
+            // The rest of its addresses is zeros.
+            let mut b = [0; 14];
+            b[..4].copy_from_slice(&self.addr[0][..4]);
+            b[4..8].copy_from_slice(&self.addr[1][..4]);
+            b[8..].copy_from_slice(&rest);
+            return row(&b);
+        }
         let mut b = [0; 38];
         b[..16].copy_from_slice(&self.addr[0]);
         b[16..32].copy_from_slice(&self.addr[1]);
-        b[32..34].copy_from_slice(&self.port[0].to_le_bytes());
-        b[34..36].copy_from_slice(&self.port[1].to_le_bytes());
-        (b[36], b[37]) = (self.family, self.proto);
-        usize::try_from(siphash24(seed, &b) & 0xffff_ffff).unwrap_or(0) % ROWS
+        b[32..].copy_from_slice(&rest);
+        row(&b)
     }
 }
 
@@ -381,14 +391,9 @@ impl State {
         others.chain(nat).chain([&self.rule])
     }
 
-    /// A packet of its passed (`pf_counters_inc`), of `family`.
-    pub(crate) fn count(
-        &self,
-        live: &mut Live,
-        world: &World,
-        (mut out, family): (bool, u8),
-        len: u32,
-    ) {
+    /// A packet of its passed (`pf_counters_inc`), of `family`: for its rules
+    /// and sources. [`Live::count`] is for itself.
+    pub(crate) fn count(&self, world: &World, (mut out, family): (bool, u8), len: u32) {
         let forward = self.is_forward(out, family);
         for h in self.sources.iter().flatten() {
             h.count(out, len);
@@ -397,9 +402,6 @@ impl State {
         if self.is_across() && !self.out {
             out = forward;
         }
-        let way = usize::from(!forward);
-        live.packets[way] += 1;
-        live.bytes[way] += u64::from(len);
         // From who began it, whichever way this one goes.
         let (before, after) = (self.key(self.out), self.key(!self.out));
         let pass = self.rule.set.action == action::PASS;
@@ -491,6 +493,14 @@ pub(crate) struct Around {
 }
 
 impl Live {
+    /// Counts a packet of `len` bytes, `forward` if it goes the first one's
+    /// way.
+    pub(crate) fn count(&mut self, forward: bool, len: u32) {
+        let way = usize::from(!forward);
+        self.packets[way] += 1;
+        self.bytes[way] += u64::from(len);
+    }
+
     /// Moves it on by a packet at time `now`, `forward` if it goes the first
     /// one's way (`pf_test_state`).
     pub(crate) fn packet(
@@ -730,9 +740,7 @@ pub(crate) struct States {
     next: AtomicUsize,
     limit: AtomicU32,
     pub(crate) mappings: Arc<Mappings>,
-    pub(crate) searches: AtomicU64,
-    pub(crate) inserts: AtomicU64,
-    pub(crate) removals: AtomicU64,
+    pub(crate) did: Did,
 }
 
 impl core::fmt::Debug for States {
@@ -758,9 +766,7 @@ impl States {
             next: AtomicUsize::new(0),
             limit: AtomicU32::new(DEFAULT_LIMITS[crate::Limit::States as usize]),
             mappings: Arc::default(),
-            searches: AtomicU64::new(0),
-            inserts: AtomicU64::new(0),
-            removals: AtomicU64::new(0),
+            did: Did::default(),
         }
     }
 
@@ -808,7 +814,7 @@ impl States {
 
     /// `pf_find_state`: the state of a packet with `key` on `interface`.
     pub(crate) fn find(&self, key: &Key, out: bool, interface: &[u8]) -> Option<Arc<State>> {
-        self.searches.fetch_add(1, Ordering::Relaxed);
+        self.did.add(Did::SEARCHES);
         let row = self.rows[key.row(&self.seed)].lock();
         // One of this interface alone comes before one of any, and last one
         // between families, both of whose sides are on one side of the host.
@@ -834,7 +840,7 @@ impl States {
     /// `pf_find_state_all`: the first state that packets with `key` have if
     /// they go `ways`, and whether there are others.
     pub(crate) fn find_all(&self, key: &Key, ways: &[bool]) -> Option<(Arc<State>, bool)> {
-        self.searches.fetch_add(1, Ordering::Relaxed);
+        self.did.add(Did::SEARCHES);
         let row = self.rows[key.row(&self.seed)].lock();
         let mut all = ways
             .iter()
@@ -845,7 +851,7 @@ impl States {
 
     /// `pf_find_state_all_exists`.
     pub(crate) fn exists(&self, key: &Key, out: bool) -> bool {
-        self.searches.fetch_add(1, Ordering::Relaxed);
+        self.did.add(Did::SEARCHES);
         let row = self.rows[key.row(&self.seed)].lock();
         row.iter().any(|s| s.key(out) == key && !s.is_gone())
     }
@@ -972,7 +978,7 @@ impl States {
         if n.segment.is_some() {
             self.half.fetch_add(1, Ordering::Relaxed);
         }
-        self.inserts.fetch_add(1, Ordering::Relaxed);
+        self.did.add(Did::INSERTS);
         s.rules().for_each(|r| r.did.state_made());
         s.sources.iter().flatten().for_each(Hold::keep);
         low.push(Arc::clone(&s));
@@ -1004,7 +1010,7 @@ impl States {
             self.half.fetch_sub(1, Ordering::Relaxed);
         }
         self.count.fetch_sub(1, Ordering::Relaxed);
-        self.removals.fetch_add(1, Ordering::Relaxed);
+        self.did.add(Did::REMOVALS);
         old.rules().for_each(|r| r.did.state_gone());
     }
 

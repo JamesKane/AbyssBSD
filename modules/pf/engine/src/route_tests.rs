@@ -43,7 +43,9 @@ impl Process {
             dir,
             ifindex: self.lo0(),
         };
-        self.stacks.of(&self.vnet).check(&self.vnet, at, packet(b))
+        self.stacks
+            .of(&self.vnet)
+            .check(&self.vnet, &net::view::enter(), at, packet(b))
     }
 
     /// The one packet that was sent another way: how far it may go, and by
@@ -135,7 +137,10 @@ fn a_copy_goes_another_way() {
         dir: Dir::In,
         ifindex: p.lo0(),
     };
-    let v = p.stacks.of(&p.vnet).check(&p.vnet, at, m);
+    let v = p
+        .stacks
+        .of(&p.vnet)
+        .check(&p.vnet, &net::view::enter(), at, m);
     assert!(matches!(v, Verdict::Pass(_)));
     assert_eq!(p.sent(), None);
 }
@@ -174,7 +179,10 @@ fn a_packet_goes_round_only_so_often() {
     };
     let mut m = packet(&udp(HERE, THERE));
     m.hdr.turns = 4;
-    let v = p.stacks.of(&p.vnet).check(&p.vnet, at, m);
+    let v = p
+        .stacks
+        .of(&p.vnet)
+        .check(&p.vnet, &net::view::enter(), at, m);
     assert!(matches!(v, Verdict::Dropped));
 }
 

@@ -82,16 +82,23 @@ impl<const N: usize> PerCpuStats<N> {
     /// Adds `n` to word `i` (`counter_u64_add`).
     #[inline]
     pub fn add(&self, i: usize, n: u64) {
-        self.update(i, n, false);
+        self.update([(i, n)], false);
+    }
+
+    /// [`Self::add`] of several words, by the price of one: a packet and
+    /// its bytes.
+    #[inline]
+    pub fn add_all<const K: usize>(&self, words: [(usize, u64); K]) {
+        self.update(words, false);
     }
 
     /// Takes `n` from word `i`.
     #[inline]
     pub fn sub(&self, i: usize, n: u64) {
-        self.update(i, n, true);
+        self.update([(i, n)], true);
     }
 
-    /// Word `i` plus `n` (less, with `sub`), on this CPU's row. As amd64's
+    /// Each word plus its number (less, with `sub`), on this CPU's row. As amd64's
     /// `counter_u64_add` is one unlocked `add` to the CPU's own copy, a
     /// thread changes its CPU's thread row with a plain load and store,
     /// with no lock prefix (no barrier draining the store buffer), in a
@@ -99,35 +106,38 @@ impl<const N: usize> PerCpuStats<N> {
     /// Interrupt handlers, which could, count in a row of their own with
     /// atomic adds, as does a CPU started after the rows were made.
     #[inline]
-    fn update(&self, i: usize, n: u64, sub: bool) {
-        if i >= N {
-            return;
-        }
+    fn update<const K: usize>(&self, words: [(usize, u64); K], sub: bool) {
         if cfg!(target_os = "none") && !hal::interrupt::active() {
             hal::critical::enter();
             let cpu = hal::cpu_id().index();
             if cpu < self.rows.len() / 2 {
-                let c = &self.rows[cpu].0[i];
-                // Relaxed: a statistic only this CPU's threads write, and
-                // none of them can run until the store is done.
-                let v = c.load(Ordering::Relaxed);
-                let v = if sub {
-                    v.wrapping_sub(n)
-                } else {
-                    v.wrapping_add(n)
-                };
-                c.store(v, Ordering::Relaxed);
+                let row = &self.rows[cpu].0;
+                for (i, n) in words {
+                    let Some(c) = row.get(i) else { continue };
+                    // Relaxed: a statistic only this CPU's threads write, and
+                    // none of them can run until the store is done.
+                    let v = c.load(Ordering::Relaxed);
+                    let v = if sub {
+                        v.wrapping_sub(n)
+                    } else {
+                        v.wrapping_add(n)
+                    };
+                    c.store(v, Ordering::Relaxed);
+                }
                 hal::critical::exit();
                 return;
             }
             hal::critical::exit();
         }
-        let c = &self.interrupt_row().0[i];
-        // Relaxed: a statistic.
-        if sub {
-            c.fetch_sub(n, Ordering::Relaxed);
-        } else {
-            c.fetch_add(n, Ordering::Relaxed);
+        let row = &self.interrupt_row().0;
+        for (i, n) in words {
+            let Some(c) = row.get(i) else { continue };
+            // Relaxed: a statistic.
+            if sub {
+                c.fetch_sub(n, Ordering::Relaxed);
+            } else {
+                c.fetch_add(n, Ordering::Relaxed);
+            }
         }
     }
 
@@ -277,7 +287,8 @@ mod tests {
     #[test]
     fn stats_sum_rows() {
         let s = PerCpuStats::<3>::new();
-        s.add(1, 5);
+        s.add(1, 4);
+        s.add_all([(1, 1), (3, 7)]);
         s.sub(1, 2);
         s.add(7, 1);
         assert_eq!(s.get(1), 3);

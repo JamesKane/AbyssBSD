@@ -211,8 +211,9 @@ pub(crate) fn cut(vnet: &Arc<Vnet>, m: Packet, ifindex: u16) -> Vec<Packet> {
 /// A packet filter (`struct pfil_hook`).
 pub trait Filter: Send + Sync {
     /// Looks at `m`, which is at `at` in `vnet`. A packet it passes must
-    /// still begin with the header of its family.
-    fn check(&self, vnet: &Arc<Vnet>, at: At, m: Packet) -> Verdict;
+    /// still begin with the header of its family. All of it is in `section`
+    /// of the network epoch.
+    fn check(&self, vnet: &Arc<Vnet>, section: &view::Section, at: At, m: Packet) -> Verdict;
 }
 
 /// The filters at one point, in the order they are asked.
@@ -293,7 +294,7 @@ impl Pfil {
         }
         let section = view::enter();
         for f in self.chains[at.point as usize].get(&section) {
-            match f.check(vnet, at, m) {
+            match f.check(vnet, &section, at, m) {
                 Verdict::Pass(p) => m = p,
                 other => return other,
             }

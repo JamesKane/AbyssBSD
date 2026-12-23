@@ -7,7 +7,7 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use abi::errno::Errno;
 use net::genl::{Command, Family, Request, cap};
@@ -157,6 +157,117 @@ const COMMANDS: &[Command] = &{
     ]
 };
 
+impl Pf {
+    /// The requests about rules and their addresses. Out of line, as what they
+    /// take of the stack is not to be under every request.
+    #[inline(never)]
+    fn rule_command(&self, r: &Request<'_>, out: &mut Vec<u8>) -> Result<(), Errno> {
+        match r.command {
+            cmd::GETRULES => {
+                // `PF_GR_ANCHOR` and `PF_GR_ACTION`; `PF_GR_NR` and
+                // `PF_GR_TICKET`.
+                let (anchor, action) = (r.name(1, PATH)?, r.byte(2)?);
+                let (nr, ticket) = self.rulesets.lock().info(anchor, action)?;
+                let mut m = r.reply();
+                m.u32(3, nr);
+                m.u32(4, ticket);
+                out.extend(m.finish());
+            }
+            cmd::ADDRULE => self.add_rule(r)?,
+            cmd::GETRULE => {
+                // `PF_GR_*`: the anchor, the action, the number, the ticket,
+                // and whether to clear its counters.
+                let anchor = r.name(1, PATH)?;
+                let which = Which {
+                    anchor,
+                    action: r.byte(2)?,
+                    ticket: r.number(4)?,
+                };
+                let nr = r.number(3)?;
+                let (rule, held) = {
+                    let mut t = self.rulesets.lock();
+                    let rule = t.rule(which, nr)?;
+                    let section = net::view::enter();
+                    let held = t.held(&rule, r.vnet.net.view(&section));
+                    (rule, held)
+                };
+                let from = &anchor[anchor.iter().take_while(|c| **c == b'/').count()..];
+                let mut m = r.reply();
+                rule.tell(&mut m, from, held);
+                out.extend(m.finish());
+                if r.byte(5)? != 0 {
+                    rule.clear();
+                }
+            }
+            cmd::BEGIN_ADDRS => {
+                let ticket = self.rulesets.lock().begin_pools();
+                let mut m = r.reply();
+                m.u32(1, ticket);
+                out.extend(m.finish());
+            }
+            cmd::ADD_ADDR => {
+                let mut m = Member::read(r.attribute(9).unwrap_or(&[]))?;
+                m.family = r.byte(7)?;
+                let (ticket, u) = (r.number(2)?, wanted_use(r)?);
+                self.rulesets.lock().add_member(ticket, u, m)?;
+            }
+            cmd::GET_ADDRS => {
+                let (which, nr) = (pool_of(r)?, r.number(4)?);
+                let n = self.rulesets.lock().members(which, nr, wanted_use(r)?)?;
+                let mut m = r.reply();
+                m.u32(3, n);
+                out.extend(m.finish());
+            }
+            cmd::GET_ADDR => {
+                let (which, nr, i) = (pool_of(r)?, r.number(4)?, r.number(3)?);
+                let (u, action, last) = (wanted_use(r)?, r.number(1)?, r.byte(6)?);
+                let section = net::view::enter();
+                let view = r.vnet.net.view(&section);
+                let found = self.rulesets.lock().member(which, nr, (u, i), view)?;
+                let mut m = r.reply();
+                m.u32(1, action);
+                m.u32(2, which.ticket);
+                m.u32(3, i);
+                m.u32(4, nr);
+                m.u8(5, which.action);
+                m.u8(6, last);
+                m.u8(7, found.family);
+                m.string(8, which.anchor);
+                found.write(&mut m, 9);
+                out.extend(m.finish());
+            }
+            _ => return Err(Errno::EOPNOTSUPP),
+        }
+        Ok(())
+    }
+
+    /// `pf_handle_natlook`.
+    #[inline(never)]
+    fn look_command(&self, r: &Request<'_>, out: &mut Vec<u8>) -> Result<(), Errno> {
+        // `PF_NL_*`.
+        let address = |ty| r.attribute(ty).map_or(Ok([0; 16]), <[u8; 16]>::read);
+        let port = |ty| -> Result<u16, Errno> {
+            let b = r.attribute(ty).map_or(Ok(0), u16::read)?;
+            Ok(u16::from_be(b))
+        };
+        let q = Look {
+            family: r.byte(1)?,
+            direction: r.byte(2)?,
+            proto: r.byte(3)?,
+            addr: [address(4)?, address(5)?],
+            port: [port(6)?, port(7)?],
+        };
+        let to = self.look(&q)?;
+        let mut m = r.reply();
+        m.attr(4, &to.addr[0]);
+        m.attr(5, &to.addr[1]);
+        m.attr(6, &to.port[0].to_be_bytes());
+        m.attr(7, &to.port[1].to_be_bytes());
+        out.extend(m.finish());
+        Ok(())
+    }
+}
+
 impl Family for Stacks {
     fn name(&self) -> &'static str {
         "pfctl"
@@ -204,101 +315,14 @@ impl Family for Stacks {
                 m.u32(SECOND, v);
                 out.extend(m.finish());
             }
-            cmd::GETRULES => {
-                // `PF_GR_ANCHOR` and `PF_GR_ACTION`; `PF_GR_NR` and
-                // `PF_GR_TICKET`.
-                let (anchor, action) = (r.name(1, PATH)?, r.byte(2)?);
-                let (nr, ticket) = pf.rulesets.lock().info(anchor, action)?;
-                let mut m = r.reply();
-                m.u32(3, nr);
-                m.u32(4, ticket);
-                out.extend(m.finish());
-            }
-            cmd::ADDRULE => pf.add_rule(r)?,
-            cmd::GETRULE => {
-                // `PF_GR_*`: the anchor, the action, the number, the ticket,
-                // and whether to clear its counters.
-                let anchor = r.name(1, PATH)?;
-                let which = Which {
-                    anchor,
-                    action: r.byte(2)?,
-                    ticket: r.number(4)?,
-                };
-                let nr = r.number(3)?;
-                let (rule, held) = {
-                    let mut t = pf.rulesets.lock();
-                    let rule = t.rule(which, nr)?;
-                    let section = net::view::enter();
-                    let held = t.held(&rule, r.vnet.net.view(&section));
-                    (rule, held)
-                };
-                let from = &anchor[anchor.iter().take_while(|c| **c == b'/').count()..];
-                let mut m = r.reply();
-                rule.tell(&mut m, from, held);
-                out.extend(m.finish());
-                if r.byte(5)? != 0 {
-                    rule.clear();
-                }
-            }
-            cmd::BEGIN_ADDRS => {
-                let ticket = pf.rulesets.lock().begin_pools();
-                let mut m = r.reply();
-                m.u32(1, ticket);
-                out.extend(m.finish());
-            }
-            cmd::ADD_ADDR => {
-                let mut m = Member::read(r.attribute(9).unwrap_or(&[]))?;
-                m.family = r.byte(7)?;
-                let (ticket, u) = (r.number(2)?, wanted_use(r)?);
-                pf.rulesets.lock().add_member(ticket, u, m)?;
-            }
-            cmd::GET_ADDRS => {
-                let (which, nr) = (pool_of(r)?, r.number(4)?);
-                let n = pf.rulesets.lock().members(which, nr, wanted_use(r)?)?;
-                let mut m = r.reply();
-                m.u32(3, n);
-                out.extend(m.finish());
-            }
-            cmd::GET_ADDR => {
-                let (which, nr, i) = (pool_of(r)?, r.number(4)?, r.number(3)?);
-                let (u, action, last) = (wanted_use(r)?, r.number(1)?, r.byte(6)?);
-                let section = net::view::enter();
-                let view = r.vnet.net.view(&section);
-                let found = pf.rulesets.lock().member(which, nr, (u, i), view)?;
-                let mut m = r.reply();
-                m.u32(1, action);
-                m.u32(2, which.ticket);
-                m.u32(3, i);
-                m.u32(4, nr);
-                m.u8(5, which.action);
-                m.u8(6, last);
-                m.u8(7, found.family);
-                m.string(8, which.anchor);
-                found.write(&mut m, 9);
-                out.extend(m.finish());
-            }
-            cmd::NATLOOK => {
-                // `PF_NL_*`.
-                let address = |ty| r.attribute(ty).map_or(Ok([0; 16]), <[u8; 16]>::read);
-                let port = |ty| -> Result<u16, Errno> {
-                    let b = r.attribute(ty).map_or(Ok(0), u16::read)?;
-                    Ok(u16::from_be(b))
-                };
-                let q = Look {
-                    family: r.byte(1)?,
-                    direction: r.byte(2)?,
-                    proto: r.byte(3)?,
-                    addr: [address(4)?, address(5)?],
-                    port: [port(6)?, port(7)?],
-                };
-                let to = pf.look(&q)?;
-                let mut m = r.reply();
-                m.attr(4, &to.addr[0]);
-                m.attr(5, &to.addr[1]);
-                m.attr(6, &to.port[0].to_be_bytes());
-                m.attr(7, &to.port[1].to_be_bytes());
-                out.extend(m.finish());
-            }
+            cmd::GETRULES
+            | cmd::ADDRULE
+            | cmd::GETRULE
+            | cmd::BEGIN_ADDRS
+            | cmd::ADD_ADDR
+            | cmd::GET_ADDRS
+            | cmd::GET_ADDR => pf.rule_command(r, out)?,
+            cmd::NATLOOK => pf.look_command(r, out)?,
             cmd::GETSTATES => pf.tell_states(r, out)?,
             cmd::GETCREATORS => {
                 // Every state is of this host's making: `PF_ST_CREATORID`.
@@ -350,6 +374,7 @@ impl Family for Stacks {
 
 impl Pf {
     /// `pf_handle_get_status`'s reply.
+    #[inline(never)]
     fn status(&self, vnet: &net::Vnet, m: &mut Msg) {
         // A copy, so that nothing is allocated under the lock but it.
         let s = self.settings.lock().clone();
@@ -388,17 +413,10 @@ impl Pf {
         };
         counters(gs::COUNTERS, &mut self.reasons.values());
         counters(gs::LCOUNTERS, &mut self.limit_counters.values());
-        let did = |c: fn(&States) -> &AtomicU64| states.map_or(0, |s| c(s).load(Ordering::Relaxed));
-        let did = [
-            did(|s| &s.searches),
-            did(|s| &s.inserts),
-            did(|s| &s.removals),
-        ];
+        let did = states.map_or([0; 3], |s| s.did.values());
         let names = TABLE_COUNTERS.iter().copied();
         counters(gs::FCOUNTERS, &mut names.clone().zip(did));
-        let did = [&sources.searches, &sources.inserts, &sources.removals];
-        let did = did.map(|c| c.load(Ordering::Relaxed));
-        counters(gs::SCOUNTERS, &mut names.zip(did));
+        counters(gs::SCOUNTERS, &mut names.zip(sources.did.values()));
         // The interface of `set loginterface`: bytes by family and way,
         // packets by family, way and whether they passed.
         let counts = ifaces::counts(vnet, &s.interface);
@@ -418,14 +436,9 @@ impl Pf {
         self.reasons.clear();
         self.limit_counters.clear();
         if let Some(s) = self.states.get() {
-            for c in [&s.searches, &s.inserts, &s.removals] {
-                c.store(0, Ordering::Relaxed);
-            }
+            s.did.0.clear();
         }
-        let s = &self.sources;
-        for c in [&s.searches, &s.inserts, &s.removals] {
-            c.store(0, Ordering::Relaxed);
-        }
+        self.sources.did.0.clear();
         let name = {
             let mut s = self.settings.lock();
             s.since = net::uptime();
@@ -915,6 +928,7 @@ impl Pf {
 
     /// `PFNL_CMD_ADDRULE`: `PF_ART_*` are the set's ticket, the pools', the
     /// anchor, the one the rule calls, and the rule.
+    #[inline(never)]
     fn add_rule(&self, r: &Request<'_>) -> Result<(), Errno> {
         let rule = RuleSettings::read(r.attribute(5).unwrap_or(&[]))?;
         rule.check()?;
@@ -929,6 +943,7 @@ impl Pf {
     }
 
     /// `DIOCXBEGIN`, `DIOCXCOMMIT` and `DIOCXROLLBACK`.
+    #[inline(never)]
     fn transaction(&self, req: u32, arg: &[u8], user: &dyn User) -> Result<(), Errno> {
         // `struct pfioc_trans`: the count, the element's size, the array.
         let count = elements(arg, (0, 1), ELEMENT)?;
@@ -972,6 +987,7 @@ impl Pf {
     }
 
     /// `DIOCADDETHRULE`.
+    #[inline(never)]
     fn add_frames(&self, l: &NvList) -> Result<(), Errno> {
         let ticket = l.get_number("ticket").ok_or(Errno::EBADMSG)?;
         let anchor = l.get_string("anchor").unwrap_or("");

@@ -105,7 +105,7 @@ impl Process {
             ifindex: self.lo0(),
         };
         let pf = self.stacks.of(&self.vnet);
-        let Verdict::Pass(m) = pf.check(&self.vnet, at, packet(b)) else {
+        let Verdict::Pass(m) = pf.check(&self.vnet, &net::view::enter(), at, packet(b)) else {
             return None;
         };
         let mut out = alloc::vec![0; m.len()];
@@ -436,7 +436,11 @@ fn rules_change_headers() {
         dir: Dir::Out,
         ifindex: p.lo0(),
     };
-    let Verdict::Pass(m) = p.stacks.of(&p.vnet).check(&p.vnet, at, m) else {
+    let Verdict::Pass(m) = p
+        .stacks
+        .of(&p.vnet)
+        .check(&p.vnet, &net::view::enter(), at, m)
+    else {
         panic!();
     };
     let mut b = [0; 8];

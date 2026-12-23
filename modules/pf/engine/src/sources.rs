@@ -19,6 +19,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering
 use net::netlink::Msg;
 use sync::SpinLock;
 
+use crate::Did;
 use crate::packet::Reason;
 use crate::pools::Chosen;
 use crate::rule::{Rate, Rated, Rule, flag};
@@ -91,9 +92,7 @@ pub(crate) struct Sources {
     limit: AtomicU32,
     /// How many there are over all rules.
     over_all: AtomicU64,
-    pub(crate) searches: AtomicU64,
-    pub(crate) inserts: AtomicU64,
-    pub(crate) removals: AtomicU64,
+    pub(crate) did: Did,
 }
 
 impl Default for Sources {
@@ -103,9 +102,7 @@ impl Default for Sources {
             count: AtomicUsize::new(0),
             limit: AtomicU32::new(crate::DEFAULT_LIMITS[Limit::SrcNodes as usize]),
             over_all: AtomicU64::new(0),
-            searches: AtomicU64::new(0),
-            inserts: AtomicU64::new(0),
-            removals: AtomicU64::new(0),
+            did: Did::default(),
         }
     }
 }
@@ -195,7 +192,7 @@ impl Sources {
 
     /// `pf_map_addr_sn`'s first part: what the same address got before.
     pub(crate) fn before(&self, w: &Wants<'_>, use_: For) -> Option<Chosen> {
-        self.searches.fetch_add(1, Ordering::Relaxed);
+        self.did.add(Did::SEARCHES);
         let k = w.key(use_);
         self.row(&k).lock().get(&k)?.to
     }
@@ -213,7 +210,7 @@ impl Sources {
         to: Option<Chosen>,
         now: u64,
     ) -> Result<Hold, Full> {
-        self.searches.fetch_add(1, Ordering::Relaxed);
+        self.did.add(Did::SEARCHES);
         let (k, set) = (w.key(use_), &w.rule.set);
         let hold = |source: &Arc<Source>| Hold {
             all: Arc::clone(self),
@@ -279,7 +276,7 @@ impl Sources {
                 self.over_all.fetch_add(1, Ordering::Relaxed);
             }
         }
-        self.inserts.fetch_add(1, Ordering::Relaxed);
+        self.did.add(Did::INSERTS);
         let h = hold(&s);
         row.insert(k, s);
         Ok(h)
@@ -295,7 +292,7 @@ impl Sources {
             }
         }
         self.count.fetch_sub(1, Ordering::Relaxed);
-        self.removals.fetch_add(1, Ordering::Relaxed);
+        self.did.add(Did::REMOVALS);
     }
 
     /// Takes out all that `which` picks: how many.

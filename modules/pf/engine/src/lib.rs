@@ -79,7 +79,7 @@ use abi::errno::Errno;
 use mbuf::Packet;
 use net::Vnet;
 use net::pfil::{Answer, At, Filter, Point, Verdict};
-use net::view::Published;
+use net::view::{Published, Section};
 use sync::{Once, SpinLock};
 
 /// The time of day, in seconds.
@@ -224,6 +224,25 @@ enum Limited {
 /// What the state table and the source node table did (`FCNT_NAMES`,
 /// which names both).
 const TABLE_COUNTERS: [&str; 3] = ["searches", "inserts", "removals"];
+
+/// How often a table was searched, added to and taken from (`FCNT_*` and
+/// `SCNT_*`), by CPU: every packet searches.
+#[derive(Debug, Default)]
+struct Did(sync::PerCpuStats<3>);
+
+impl Did {
+    const SEARCHES: usize = 0;
+    const INSERTS: usize = 1;
+    const REMOVALS: usize = 2;
+
+    fn add(&self, which: usize) {
+        self.0.add(which, 1);
+    }
+
+    fn values(&self) -> [u64; 3] {
+        [0, 1, 2].map(|i| self.0.get(i))
+    }
+}
 
 /// Counters with their names.
 #[derive(Debug)]
@@ -486,10 +505,10 @@ impl Pf {
 }
 
 impl Filter for Pf {
-    fn check(&self, vnet: &Arc<Vnet>, at: At, m: Packet) -> Verdict {
+    fn check(&self, vnet: &Arc<Vnet>, section: &Section, at: At, m: Packet) -> Verdict {
         match at.point {
             Point::Link => self.test_frame(vnet, at, m),
-            _ => self.test(vnet, at, m),
+            _ => self.test_in((vnet, section), at, m, filter::Given::default()),
         }
     }
 }
@@ -536,10 +555,24 @@ impl Stacks {
     /// `vnet`'s.
     pub fn of(&self, vnet: &Arc<Vnet>) -> Arc<Pf> {
         self.tidy();
+        let me = vnet.weak();
+        let is = self
+            .all
+            .lock()
+            .iter()
+            .find(|(v, _)| v.ptr_eq(&me))
+            .map(|(_, pf)| Arc::clone(pf));
+        is.unwrap_or_else(|| self.make(vnet))
+    }
+
+    /// `vnet`'s, which has none yet. Out of line: one takes much of the stack
+    /// as it is made.
+    #[inline(never)]
+    fn make(&self, vnet: &Arc<Vnet>) -> Arc<Pf> {
         // Made before the lock: at worst for nothing.
         let fresh = Arc::new(Pf::new(self.host));
-        let mut all = self.all.lock();
         let me = vnet.weak();
+        let mut all = self.all.lock();
         if let Some((_, pf)) = all.iter().find(|(v, _)| v.ptr_eq(&me)) {
             return Arc::clone(pf);
         }

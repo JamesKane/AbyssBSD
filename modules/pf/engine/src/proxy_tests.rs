@@ -71,7 +71,7 @@ impl Process {
             ifindex: self.lo0(),
         };
         let pf = self.stacks.of(&self.vnet);
-        let Verdict::Pass(m) = pf.check(&self.vnet, at, packet(b)) else {
+        let Verdict::Pass(m) = pf.check(&self.vnet, &net::view::enter(), at, packet(b)) else {
             return None;
         };
         let mut out = alloc::vec![0; m.len()];
@@ -166,7 +166,7 @@ fn numbers_are_moved_and_back() {
         ifindex: p.lo0(),
     };
     let pf = p.stacks.of(&p.vnet);
-    let Verdict::Pass(m) = pf.check(&p.vnet, at, packet(&e)) else {
+    let Verdict::Pass(m) = pf.check(&p.vnet, &net::view::enter(), at, packet(&e)) else {
         panic!();
     };
     let mut seq = [0; 4];

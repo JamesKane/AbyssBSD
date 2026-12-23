@@ -60,6 +60,8 @@ pub(crate) enum Head {
     Tcp {
         ports: [u16; 2],
         segment: Segment,
+        /// [`legal_tcp`] and [`clean_tcp`] would find nothing.
+        tidy: bool,
     },
     /// UDP or SCTP.
     Udp {
@@ -207,7 +209,11 @@ pub(crate) fn before4(h: &[u8; 20], out: bool) -> Described {
 ///
 /// Why it is to be dropped.
 pub(crate) fn describe4(m: &Packet, out: bool) -> Result<Described, Bad> {
-    let h: [u8; 20] = pull(m, 0, m.len())?;
+    described4(m, &pull(m, 0, m.len())?, out)
+}
+
+/// [`describe4`] of one whose header is `h`.
+pub(crate) fn described4(m: &Packet, h: &[u8; 20], out: bool) -> Result<Described, Bad> {
     let total = usize::from(u16::from_be_bytes([h[2], h[3]]));
     let hlen = usize::from(h[0] & 0xf) * 4;
     if m.len() < total {
@@ -525,6 +531,7 @@ fn transport(w: &Walk, m: &Packet, end: usize, family: u8, ttl: u8) -> Result<He
             Ok(Head::Tcp {
                 ports: ports(&h),
                 segment: segment(m, w.off, end, &h)?,
+                tidy: is_legal(&h) && cleaned(&h) == h,
             })
         }
         (proto::UDP, _) => {
@@ -588,18 +595,35 @@ const URG: u8 = 0x20;
 ///
 /// It is one of those.
 pub(crate) fn legal_tcp(m: &Packet, off: usize) -> Result<(), Reason> {
-    let mut h = [0; 2];
-    m.data.copy_out(off + 12, &mut h);
-    let f = h[1];
+    let mut h = [0; 20];
+    m.data.copy_out(off, &mut h);
+    if is_legal(&h) {
+        Ok(())
+    } else {
+        Err(Reason::Normalize)
+    }
+}
+
+/// Whether the flags and the length of the TCP header `h` can be.
+fn is_legal(h: &[u8; 20]) -> bool {
+    let f = h[13];
     let legal = if f & SYN != 0 {
         f & (RST | FIN) == 0
     } else {
         f & (ACK | RST) != 0
     };
-    if !legal || (f & ACK == 0 && f & (FIN | PUSH | URG) != 0) || h[0] >> 4 < 5 {
-        return Err(Reason::Normalize);
+    legal && (f & ACK != 0 || f & (FIN | PUSH | URG) == 0) && h[12] >> 4 >= 5
+}
+
+/// The TCP header `h` without the reserved bits, all but that of accurate
+/// congestion notification, and without an urgent pointer that means nothing.
+fn cleaned(h: &[u8; 20]) -> [u8; 20] {
+    let mut n = *h;
+    n[12] &= 0xf1;
+    if h[13] & URG == 0 {
+        n[18..20].fill(0);
     }
-    Ok(())
+    n
 }
 
 /// The rest of `pf_normalize_tcp`: clears the reserved bits, and an urgent
@@ -612,12 +636,7 @@ pub(crate) fn legal_tcp(m: &Packet, off: usize) -> Result<(), Reason> {
 pub(crate) fn clean_tcp(m: &mut Packet, off: usize) -> Result<(), mbuf::NoBufs> {
     let mut h = [0u8; 20];
     m.data.copy_out(off, &mut h);
-    let mut n = h;
-    // All but the accurate congestion bit.
-    n[12] &= 0xf1;
-    if h[13] & URG == 0 {
-        n[18..20].fill(0);
-    }
+    let mut n = cleaned(&h);
     if n == h {
         return Ok(());
     }

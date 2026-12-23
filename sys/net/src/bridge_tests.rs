@@ -722,7 +722,7 @@ struct Watch {
 }
 
 impl Filter for Watch {
-    fn check(&self, _: &Arc<Vnet>, at: At, m: Packet) -> Verdict {
+    fn check(&self, _: &Arc<Vnet>, _: &crate::view::Section, at: At, m: Packet) -> Verdict {
         let mut first = [0u8; 1];
         m.data.copy_out(0, &mut first);
         assert_eq!(first, [0x45], "a packet, not a frame");

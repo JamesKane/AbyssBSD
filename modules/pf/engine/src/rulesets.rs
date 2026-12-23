@@ -8,6 +8,7 @@
 //! (`pf_begin_rules`, `pf_commit_rules`, `pf_begin_eth`, `DIOCXCOMMIT`),
 //! pf_table.c (`pfr_ina_begin`, `pfr_ina_commit`).
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -180,9 +181,9 @@ impl Node for Ethernet {
 }
 
 /// Anchors by path, `a/b/c`; the main one's, which is always there, is
-/// empty.
+/// empty. Boxed, as they are large and a map's are moved over the stack.
 #[derive(Debug)]
-struct Tree<T>(BTreeMap<Vec<u8>, T>);
+struct Tree<T>(BTreeMap<Vec<u8>, Box<T>>);
 
 /// `path` as the tree has it: without the slashes before it, and without
 /// one at its end.
@@ -199,12 +200,12 @@ fn relative(path: &[u8]) -> &[u8] {
 
 impl<T: Node> Tree<T> {
     fn new() -> Self {
-        Self(BTreeMap::from([(Vec::new(), T::default())]))
+        Self(BTreeMap::from([(Vec::new(), Box::default())]))
     }
 
     /// `pf_find_kruleset`.
     fn find(&mut self, path: &[u8]) -> Option<&mut T> {
-        self.0.get_mut(relative(path))
+        self.0.get_mut(relative(path)).map(|n| &mut **n)
     }
 
     /// `pf_find_or_create_kruleset`: with the anchors above it, no more than
@@ -231,13 +232,13 @@ impl<T: Node> Tree<T> {
                     return None;
                 }
                 if missing {
-                    self.0.insert(path[..end].to_vec(), T::default());
+                    self.0.insert(path[..end].to_vec(), Box::default());
                     made.push(&path[..end]);
                 }
                 start = end + 1;
             }
         }
-        self.0.get_mut(path)
+        self.0.get_mut(path).map(|n| &mut **n)
     }
 
     /// `pf_remove_if_empty_kruleset`: the anchor at `path` goes if there is
@@ -245,7 +246,7 @@ impl<T: Node> Tree<T> {
     fn prune(&mut self, path: &[u8]) {
         let mut path = relative(path);
         while !path.is_empty()
-            && self.0.get(path).is_some_and(Node::is_empty)
+            && self.0.get(path).is_some_and(|n| n.is_empty())
             && self.children(path).next().is_none()
         {
             self.0.remove(path);
@@ -683,7 +684,7 @@ impl Rulesets {
                     .map(|r| (Arc::clone(r), into(r.call.as_ref())))
                     .collect()
             };
-            self.rules.0.values().map(of).collect()
+            self.rules.0.values().map(|r| of(r)).collect()
         });
         let last = |p: &Vec<u8>| p.rsplit(|b| *b == b'/').next().unwrap_or(&[]).into();
         let names = self.rules.0.keys().map(last).collect();
@@ -694,7 +695,7 @@ impl Rulesets {
                 .map(|r| (Arc::clone(r), into(r.call.as_ref())))
                 .collect()
         };
-        let ethernet = self.ethernet.0.values().map(of).collect();
+        let ethernet = self.ethernet.0.values().map(|e| of(e)).collect();
         Program::new(sets, ethernet, &self.lingering, Arc::clone(&self.fallback)).named(names)
     }
 

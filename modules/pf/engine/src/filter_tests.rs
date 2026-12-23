@@ -102,7 +102,10 @@ impl Process {
             ifindex: self.lo0(),
         };
         let pf = self.stacks.of(&self.vnet);
-        matches!(pf.check(&self.vnet, at, packet(b)), Verdict::Pass(_))
+        matches!(
+            pf.check(&self.vnet, &net::view::enter(), at, packet(b)),
+            Verdict::Pass(_)
+        )
     }
 
     pub(crate) fn lo0(&self) -> u16 {
@@ -787,7 +790,10 @@ fn a_looped_ipv6_packet_is_on_lo0() {
         ifindex: 999,
     };
     let pf = p.stacks.of(&p.vnet);
-    assert!(matches!(pf.check(&p.vnet, at, m), Verdict::Dropped));
+    assert!(matches!(
+        pf.check(&p.vnet, &net::view::enter(), at, m),
+        Verdict::Dropped
+    ));
     assert_eq!(p.reason(Reason::Match), 1, "by the rule");
 }
 

@@ -798,8 +798,10 @@ impl Tally {
     /// It decided about a packet of `len` bytes (`pf_rule_counters_inc`).
     pub(crate) fn matched(&self, out: bool, len: u32) {
         let way = usize::from(out);
-        self.counts.add(Count::Packets as usize + way, 1);
-        self.counts.add(Count::Bytes as usize + way, u64::from(len));
+        self.counts.add_all([
+            (Count::Packets as usize + way, 1),
+            (Count::Bytes as usize + way, u64::from(len)),
+        ]);
         let now = u64::try_from(net::realtime()).unwrap_or(0);
         // Relaxed: for display; written only when it changes, as every CPU
         // shares it.

@@ -31,7 +31,9 @@ use crate::rule::{INET, INET6, Rule, Use, action, flag, keep};
 use crate::scrub;
 use crate::sources::{For, Full, Overload, Wants};
 use crate::stamps::{Seen, Stamps};
-use crate::states::{Acts, Answer, Around, Begin, Holds, Key, New, Refused, Say, State, States};
+use crate::states::{
+    Acts, Answer, Around, Begin, Holds, Key, Live, New, Refused, Say, State, States,
+};
 use crate::track::{ACK, FIN, RST, SCALED, SYN, Segment, at_or_after, level};
 use crate::{Limited, Pf, Timeout};
 
@@ -99,8 +101,9 @@ pub(crate) enum Change {
     Far(Option<Box<Inner>>, Far),
 }
 
-/// The state a packet is of, and what it becomes by it.
-type Known = (Arc<State>, Option<Change>, Option<Edit>);
+/// The state a packet is of, what it becomes by it, and whether the state has
+/// counted it.
+type Known = (Arc<State>, Option<Change>, Option<Edit>, bool);
 
 /// What is known of a packet before the filter sees it.
 pub(crate) struct Given {
@@ -135,8 +138,9 @@ const LOW_DELAY: u8 = 0x10;
 /// first part).
 pub(crate) fn count(on: &IfView, (family, out, pass): (u8, bool, bool), len: u32) {
     let i = ifaces::counter(family == INET6, out, pass);
-    on.stats.filtered.add(i, 1);
-    on.stats.filtered.add(i + ifaces::BYTES, len.into());
+    on.stats
+        .filtered
+        .add_all([(i, 1), (i + ifaces::BYTES, len.into())]);
 }
 
 /// How long `p` counts as: an ICMP error that goes to the other IP version is
@@ -206,11 +210,21 @@ impl Pf {
 
     /// [`Self::test`], of a packet of which more is known.
     pub(crate) fn test_as(&self, vnet: &Arc<Vnet>, at: At, m: Packet, given: Given) -> Verdict {
-        let section = view::enter();
-        let v = vnet.net.view(&section);
+        self.test_in((vnet, &view::enter()), at, m, given)
+    }
+
+    /// [`Self::test_as`], in a section of the network epoch.
+    pub(crate) fn test_in(
+        &self,
+        (vnet, section): (&Arc<Vnet>, &Section),
+        at: At,
+        m: Packet,
+        given: Given,
+    ) -> Verdict {
+        let v = vnet.net.view(section);
         // What deciding takes of the stack is given back before the packet is
         // sent on, and comes here again.
-        match self.decide((vnet, v, &section), at, m, given) {
+        match self.decide((vnet, v, section), at, m, given) {
             Next::Done(v) => v,
             Next::On(going, m) if going.far.is_some() => self.cross(vnet, v, m, &going),
             Next::On(going, m) => self.go(vnet, v, &going, m),
@@ -304,8 +318,10 @@ impl Pf {
         {
             known = self.remake(vnet, at, (&m, &p), on, size);
         }
+        let mut counted_it = false;
         let decided = known.and_then(|known| match known {
-            Some((s, change, edit)) => {
+            Some((s, change, edit, counted)) => {
+                counted_it = counted;
                 let d = Decided {
                     judged: None,
                     begun: None,
@@ -369,7 +385,11 @@ impl Pf {
             return Next::Done(Verdict::Dropped);
         }
         if let Some(s) = &known {
-            s.count(&mut s.live.lock(), world, (out, p.family), len);
+            if !counted_it {
+                let forward = s.is_forward(out, p.family);
+                s.live.lock().count(forward, len);
+            }
+            s.count(world, (out, p.family), len);
         }
         let (far, change) = match change {
             // Of one that comes in by a rule about those, both sides do.
@@ -638,12 +658,20 @@ impl Pf {
             live.seen = now;
             live.timeout = crate::Timeout::IcmpErrorReply;
             drop(live);
-            return Ok(Some((s, change, None)));
+            return Ok(Some((s, change, None, false)));
         }
         if s.is_gone() {
             return Ok(None);
         }
         let mut edit = edit::Segment::default();
+        // Counted while the state is locked, if nothing can stop it after.
+        // It is no ICMP error here, so it is as long as it says.
+        let fits = self.fits(p, &s.acts);
+        let count = |live: &mut Live, answer: &Answer| {
+            if fits && *answer == Answer::Pass {
+                live.count(forward, p.total);
+            }
+        };
         let answer = if let Head::Tcp { segment, .. } = &p.head {
             let plain = segment.flags & (SYN | ACK | RST) == ACK;
             let around = Around {
@@ -657,15 +685,20 @@ impl Pf {
             }
             let answer = live.packet(&s, forward, Some((segment, &around, &mut edit)), now);
             states.note(&mut live);
+            count(&mut live, &answer);
             answer
         } else {
-            s.live.lock().packet(&s, forward, None, now)
+            let mut live = s.live.lock();
+            let answer = live.packet(&s, forward, None, now);
+            count(&mut live, &answer);
+            answer
         };
         match answer {
             Answer::Pass => Ok(Some((
                 s,
                 change,
                 edit.is_any().then(|| Edit::Segment(Box::new(edit))),
+                fits,
             ))),
             Answer::Bad => Err(No(Reason::BadState, Some(s))),
             Answer::BadTimestamp => Err(No(Reason::BadTimestamp, Some(s))),
@@ -793,7 +826,7 @@ impl Pf {
             }
             k => k.map(|k| Change::Quoted(Box::new(inner), k.ends(!p.out))),
         };
-        Ok(Some((s, change, edit)))
+        Ok(Some((s, change, edit, false)))
     }
 
     /// `pf_test_rule`: what the rules say, with a state made if they say so,
@@ -944,7 +977,9 @@ impl Pf {
             let (s, edit) = begun?;
             decided.edit = edit;
             if self.fits(p, &decided.acts) {
-                s.count(&mut s.live.lock(), world, (p.out, p.family), p.total);
+                let forward = s.is_forward(p.out, p.family);
+                s.live.lock().count(forward, p.total);
+                s.count(world, (p.out, p.family), p.total);
             }
             decided.begun = Some(s);
             return Ok((decided, change));

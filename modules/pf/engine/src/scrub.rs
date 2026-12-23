@@ -143,7 +143,11 @@ impl Pf {
         let Some(p) = whole else {
             return Ok(None);
         };
-        if matches!(p.head, Head::Tcp { .. }) && self.how(world, &p, scene, acts, true).is_some() {
+        // The rules are asked in any case: they count, and add to `acts`.
+        if let Head::Tcp { tidy, .. } = p.head
+            && self.how(world, &p, scene, acts, true).is_some()
+            && !tidy
+        {
             packet::legal_tcp(m, p.off)?;
             packet::clean_tcp(m, p.off).map_err(|_| Reason::Memory)?;
         }
@@ -163,6 +167,14 @@ impl Pf {
         if m.data.copy_out(0, &mut h) != h.len() || m.len() < total(&h) {
             return Err(Reason::Short.into());
         }
+        // Most are whole, with no rule to ask about them.
+        let field = u16::from_be_bytes([h[6], h[7]]);
+        // Relaxed: in force for packets that start after it.
+        let no_df = self.reassemble.load(Ordering::Relaxed) & REASSEMBLE_NO_DF != 0;
+        let clean = field & (MF | OFFSET | RESERVED) == 0 && !(no_df && field & DF != 0);
+        if clean && !world.has_scrubs() {
+            return packet::described4(m, &h, out).map(Some);
+        }
         let before = packet::before4(&h, out);
         let Some(how) = self.how(world, &before, scene, acts, false) else {
             return packet::describe4(m, out).map(Some);
@@ -180,8 +192,10 @@ impl Pf {
         if !fragment {
             field &= !RESERVED;
         }
-        h[6..8].copy_from_slice(&field.to_be_bytes());
-        put4(m, &old, &mut h).map_err(|_| Reason::Memory)?;
+        if field.to_be_bytes() != old[6..8] {
+            h[6..8].copy_from_slice(&field.to_be_bytes());
+            put4(m, &old, &mut h).map_err(|_| Reason::Memory)?;
+        }
         if !fragment {
             return packet::describe4(m, out).map(Some);
         }
@@ -272,7 +286,8 @@ impl Pf {
     ///
     /// No memory to change a packet that is shared.
     pub(crate) fn scrub(&self, m: &mut Packet, p: &Described, acts: &Acts) -> Result<(), NoBufs> {
-        if p.family == INET {
+        let header = acts.min_ttl != 0 || acts.tos.is_some();
+        if p.family == INET && (header || acts.no_df || acts.random_id) {
             let mut h = [0; 20];
             m.data.copy_out(0, &mut h);
             let old = h;
@@ -295,7 +310,7 @@ impl Pf {
                 h[4..6].copy_from_slice(&id);
             }
             put4(m, &old, &mut h)?;
-        } else if acts.min_ttl != 0 || acts.tos.is_some() {
+        } else if p.family == INET6 && header {
             let mut h = [0; 8];
             m.data.copy_out(0, &mut h);
             h[7] = h[7].max(acts.min_ttl);

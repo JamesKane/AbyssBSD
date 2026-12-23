@@ -209,6 +209,12 @@ impl World {
         }
     }
 
+    /// Whether there are `scrub` rules.
+    pub(crate) fn has_scrubs(&self) -> bool {
+        let sets = &self.program.sets[Kind::Scrub as usize];
+        sets.first().is_some_and(|s| !s.is_empty())
+    }
+
     /// The `scrub` rule for `p`, of which there is none that says anything if
     /// it is a `no scrub`; nothing if there are no such rules at all. TCP
     /// segments go by their ports too.
@@ -219,10 +225,10 @@ impl World {
         ports: bool,
     ) -> Option<Option<&Arc<Rule>>> {
         // Only the main set's: `pfctl` takes them out of anchors, as there.
-        let steps = self.program.sets[Kind::Scrub as usize].first()?;
-        if steps.is_empty() {
+        if !self.has_scrubs() {
             return None;
         }
+        let steps = self.program.sets[Kind::Scrub as usize].first()?;
         let w = self.walk(p, at);
         let mut i = 0;
         while let Some(s) = steps.get(i) {
@@ -803,7 +809,7 @@ impl<'p> Walk<'p, '_> {
                     && r.groups.op == 0,
                 next,
             )?,
-            Head::Tcp { ports, segment } => {
+            Head::Tcp { ports, segment, .. } => {
                 need(r.tcp_flag_set & segment.flags == r.tcp_flags, next)?;
                 need(has_port(&r.src, ports[0]), to(Same::SrcPort))?;
                 need(has_port(&r.dst, ports[1]), to(Same::DstPort))?;

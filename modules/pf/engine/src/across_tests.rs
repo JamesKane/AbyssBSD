@@ -154,7 +154,7 @@ impl Process {
             ifindex: self.lo0(),
         };
         let pf = self.stacks.of(&self.vnet);
-        let v = pf.check(&self.vnet, at, packet(b));
+        let v = pf.check(&self.vnet, &net::view::enter(), at, packet(b));
         assert!(matches!(v, Verdict::Consumed), "{v:?}");
         let mut did = self.did();
         let Some(Did::Carried(out, later, _)) = did.pop() else {
@@ -343,7 +343,7 @@ fn a_datagram_without_a_checksum_gets_one() {
         ifindex: p.lo0(),
     };
     let pf = p.stacks.of(&p.vnet);
-    let _ = pf.check(&p.vnet, at, packet(&back));
+    let _ = pf.check(&p.vnet, &net::view::enter(), at, packet(&back));
     let Some(Did::Carried(mut b, later, _)) = p.did().pop() else {
         panic!();
     };

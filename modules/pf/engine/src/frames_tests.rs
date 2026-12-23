@@ -118,7 +118,9 @@ impl Process {
             dir,
             ifindex: self.lo0(),
         };
-        self.stacks.of(&self.vnet).check(&self.vnet, at, packet(b))
+        self.stacks
+            .of(&self.vnet)
+            .check(&self.vnet, &net::view::enter(), at, packet(b))
     }
 
     fn lets(&self, b: &[u8]) -> bool {
