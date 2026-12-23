@@ -13,7 +13,7 @@ use net::pfil::{self, Answer, Answering, At, Dir, Filter, Onward, Point, Verdict
 use crate::across::{embed, extract, onto};
 use crate::filter_tests::{block, net4, packet, pass};
 use crate::packet::{Reason, proto};
-use crate::pools::Member;
+use crate::pools::{self, Member, by};
 use crate::rule::{End, INET, INET6, Pool, Settings, Use, flag};
 use crate::tests::Process;
 use crate::track::{ACK, SYN};
@@ -445,4 +445,29 @@ fn a_rule_goes_from_one_version_to_the_other() {
         };
         assert_eq!(s.check(), Err(abi::errno::Errno::EPFNOSUPPORT));
     }
+}
+
+#[test]
+fn a_host_keeps_its_address_across() {
+    // `af-to inet from 192.0.2.0/29 round-robin sticky-address`. FreeBSD looks
+    // for the host as one of the new version, and so never finds it.
+    let across = |sticky| {
+        let (mut s, mut to) = six_to_four();
+        s.nat.options = by::ROUND_ROBIN | sticky;
+        to[0].1.address = net4([192, 0, 2, 0], 29).address;
+        started(&[(s, to)])
+    };
+    let got = |p: &Process, host, port| {
+        let mut from = ME;
+        from[15] = host;
+        let b = ip(&from, &THERE, (17, 64), &udp(port, 9));
+        <[u8; 4]>::try_from(&p.crosses(&b)[12..16]).unwrap()
+    };
+    let p = across(pools::STICKY);
+    let first = got(&p, 1, 4201);
+    assert_eq!(got(&p, 1, 4202), first);
+    assert_ne!(got(&p, 2, 4203), first);
+    assert_eq!(p.stacks.of(&p.vnet).sources.len(), 2);
+    let p = across(0);
+    assert_ne!(got(&p, 1, 4201), got(&p, 1, 4202));
 }
