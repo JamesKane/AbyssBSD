@@ -606,6 +606,62 @@ netlink(void)
 }
 
 /*
+ * More requests in one write than the receive buffer has room to answer:
+ * the rest wait for the reader, and all are answered, in order. No buffer
+ * is larger than the system's limit.
+ */
+static void
+netlink_full(void)
+{
+	enum { REQUESTS = 64 };
+	static struct {
+		struct nlmsghdr hdr;
+		struct ifinfomsg ifi;
+	} req[REQUESTS];
+	static char buf[65536];
+	int s = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+	int room = 4096, huge = 1 << 30, waiting = 0;
+
+	CHECK(s >= 0, "socket(AF_NETLINK): %s", strerror(errno));
+	if (s < 0)
+		return;
+	FAILS(setsockopt(s, SOL_SOCKET, SO_SNDBUF, &huge, sizeof(huge)),
+	    ENOBUFS);
+	FAILS(setsockopt(s, SOL_SOCKET, SO_RCVBUF, &huge, sizeof(huge)),
+	    ENOBUFS);
+	CHECK(setsockopt(s, SOL_SOCKET, SO_RCVBUF, &room, sizeof(room)) == 0,
+	    "SO_RCVBUF: %s", strerror(errno));
+	for (unsigned i = 0; i < REQUESTS; i++) {
+		req[i].hdr.nlmsg_len = sizeof(req[i]);
+		req[i].hdr.nlmsg_type = NL_RTM_GETLINK;
+		req[i].hdr.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+		req[i].hdr.nlmsg_seq = i;
+	}
+	CHECK(send(s, req, sizeof(req), 0) == sizeof(req), "send: %s",
+	    strerror(errno));
+	unsigned done = 0;
+	while (done < REQUESTS) {
+		CHECK(ioctl(s, FIONREAD, &waiting) == 0, "FIONREAD: %s",
+		    strerror(errno));
+		CHECK(waiting < 32768, "%d bytes wait", waiting);
+		ssize_t n = recv(s, buf, sizeof(buf), 0);
+		CHECK(n > 0, "recv: %s", strerror(errno));
+		if (n <= 0)
+			break;
+		size_t left = (size_t)n;
+		for (struct nlmsghdr *h = (struct nlmsghdr *)buf;
+		    NLMSG_OK(h, left); h = NLMSG_NEXT(h, left)) {
+			CHECK(h->nlmsg_seq == done, "seq %u, not %u",
+			    h->nlmsg_seq, done);
+			if (h->nlmsg_type == NLMSG_DONE)
+				done++;
+		}
+	}
+	CHECK(done == REQUESTS, "%u answered", done);
+	close(s);
+}
+
+/*
  * A connected pair over loopback: *c, connected, and *s, accepted.
  */
 static void
@@ -772,6 +828,7 @@ main(void)
 	lo0();
 	pcblist();
 	netlink();
+	netlink_full();
 	ktls_sendfile();
 	return (failed);
 }

@@ -316,6 +316,8 @@ pub enum Priv {
     NetSetiffib = 419,
     /// `PRIV_NETINET_RESERVEDPORT`: Bind low port number.
     NetinetReservedport = 490,
+    /// `PRIV_NETINET_PF`: Administer pf firewall.
+    NetinetPf = 493,
     /// `PRIV_NETINET_RAW`: Open netinet raw socket.
     NetinetRaw = 497,
     /// `PRIV_NETINET_GETCRED`: Query netinet pcb credentials.

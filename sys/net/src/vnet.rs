@@ -86,6 +86,18 @@ impl Vnet {
         ALL.lock().iter().filter_map(Weak::upgrade).collect()
     }
 
+    /// A reference that does not keep it, for a module to hold.
+    #[must_use]
+    pub fn weak(self: &Arc<Self>) -> Weak<Self> {
+        Arc::downgrade(self)
+    }
+
+    /// Whether what `w` refers to is still there.
+    #[must_use]
+    pub fn is_alive(w: &Weak<Self>) -> bool {
+        w.strong_count() > 0
+    }
+
     /// A new VNET (`vnet_alloc`), with `lo0` down and unaddressed until
     /// configured, as a VNET jail's is.
     #[must_use]

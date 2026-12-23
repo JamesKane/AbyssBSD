@@ -669,17 +669,17 @@ fn generic_netlink_has_its_controller() {
     };
     let ty = |r: &[u8]| u16::from_ne_bytes([r[4], r[5]]);
     // By name: the family, version 2.
-    let r = handle_generic(&Ctx::default(), &req(1, Some(b"nlctrl")));
+    let r = handle_generic(&Ctx::default(), &Vnet::new(0), &req(1, Some(b"nlctrl")));
     assert_eq!((ty(&r), r[16], r[17]), (16, 1, 2));
     // Unknown: ENOENT.
-    let r = handle_generic(&Ctx::default(), &req(1, Some(b"carp")));
+    let r = handle_generic(&Ctx::default(), &Vnet::new(0), &req(1, Some(b"carp")));
     assert_eq!(ty(&r), 2);
     assert_eq!(
         i32::from_ne_bytes([r[16], r[17], r[18], r[19]]),
         Errno::ENOENT.get()
     );
     // A dump: the family, then the end.
-    let r = handle_generic(&Ctx::default(), &req(1 | 0x300, None));
+    let r = handle_generic(&Ctx::default(), &Vnet::new(0), &req(1 | 0x300, None));
     let first = u32::from_ne_bytes([r[0], r[1], r[2], r[3]]) as usize;
     assert_eq!((ty(&r), ty(&r[first.div_ceil(4) * 4..])), (16, 3));
 }
@@ -787,7 +787,7 @@ fn a_netlink_request_may_end_its_datagram_unaligned() {
         request[4..6].copy_from_slice(&1u16.to_ne_bytes());
         request[6..8].copy_from_slice(&5u16.to_ne_bytes());
         assert!(
-            !handle_generic(&Ctx::default(), &request).is_empty(),
+            !handle_generic(&Ctx::default(), &Vnet::new(0), &request).is_empty(),
             "{extra} past"
         );
     }

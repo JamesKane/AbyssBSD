@@ -141,6 +141,8 @@ const NLA_TYPE_MASK: u16 = !((1 << 15) | (1 << 14));
 
 use abi::netlink::NLMSGERR_ATTR_COOKIE;
 
+use crate::genl::Command;
+
 /// `NLMSG_ALIGN`.
 const fn align(n: usize) -> usize {
     (n + 3) & !3
@@ -148,17 +150,18 @@ const fn align(n: usize) -> usize {
 
 /// A message being built (`nl_writer`): a header, a fixed part, and
 /// attributes.
-struct Msg {
+#[derive(Debug)]
+pub struct Msg {
     buf: Vec<u8>,
 }
 
 impl Msg {
     /// Attributes alone, with no header: a nest's or a cookie's contents.
-    fn bare() -> Self {
+    pub(crate) fn bare() -> Self {
         Self { buf: Vec::new() }
     }
 
-    fn new(ty: u16, flags: u16, seq: u32, pid: u32) -> Self {
+    pub(crate) fn new(ty: u16, flags: u16, seq: u32, pid: u32) -> Self {
         let mut buf = Vec::with_capacity(256);
         buf.extend_from_slice(&0u32.to_ne_bytes());
         buf.extend_from_slice(&ty.to_ne_bytes());
@@ -168,44 +171,50 @@ impl Msg {
         Self { buf }
     }
 
-    fn raw(&mut self, b: &[u8]) {
+    pub(crate) fn raw(&mut self, b: &[u8]) {
         self.buf.extend_from_slice(b);
         self.buf.resize(align(self.buf.len()), 0);
     }
 
-    fn attr(&mut self, ty: u16, data: &[u8]) {
+    /// Attribute `ty` with `data` (`nlattr_add`).
+    pub fn attr(&mut self, ty: u16, data: &[u8]) {
         let len = u16::try_from(4 + data.len()).unwrap_or(u16::MAX);
         self.buf.extend_from_slice(&len.to_ne_bytes());
         self.buf.extend_from_slice(&ty.to_ne_bytes());
         self.raw(data);
     }
 
-    fn u32(&mut self, ty: u16, v: u32) {
+    pub fn u32(&mut self, ty: u16, v: u32) {
         self.attr(ty, &v.to_ne_bytes());
     }
 
-    fn u8(&mut self, ty: u16, v: u8) {
+    pub fn u8(&mut self, ty: u16, v: u8) {
         self.attr(ty, &[v]);
     }
 
-    fn string(&mut self, ty: u16, s: &[u8]) {
+    /// A string with its end (`nlattr_add_string`).
+    pub fn string(&mut self, ty: u16, s: &[u8]) {
         let mut v = s.to_vec();
         v.push(0);
         self.attr(ty, &v);
     }
 
-    fn nest(&mut self, ty: u16) -> usize {
+    /// Begins an attribute that holds others (`nlattr_add_nested`), which
+    /// [`Msg::end_nest`] ends, given what this returns.
+    pub fn nest(&mut self, ty: u16) -> usize {
         let at = self.buf.len();
         self.attr(ty, &[]);
         at
     }
 
-    fn end_nest(&mut self, at: usize) {
+    pub fn end_nest(&mut self, at: usize) {
         let len = u16::try_from(self.buf.len() - at).unwrap_or(u16::MAX);
         self.buf[at..at + 2].copy_from_slice(&len.to_ne_bytes());
     }
 
-    fn finish(mut self) -> Vec<u8> {
+    /// Its bytes, the length filled in.
+    #[must_use]
+    pub fn finish(mut self) -> Vec<u8> {
         let len = u32::try_from(self.buf.len()).unwrap_or(u32::MAX);
         self.buf[0..4].copy_from_slice(&len.to_ne_bytes());
         self.buf
@@ -214,11 +223,11 @@ impl Msg {
 
 /// A request's header.
 #[derive(Clone, Copy, Debug)]
-struct Hdr {
+pub(crate) struct Hdr {
     len: usize,
-    ty: u16,
-    flags: u16,
-    seq: u32,
+    pub(crate) ty: u16,
+    pub(crate) flags: u16,
+    pub(crate) seq: u32,
 }
 
 fn rd16(b: &[u8], at: usize) -> u16 {
@@ -227,14 +236,14 @@ fn rd16(b: &[u8], at: usize) -> u16 {
         .map_or(0, u16::from_ne_bytes)
 }
 
-fn rd32(b: &[u8], at: usize) -> u32 {
+pub(crate) fn rd32(b: &[u8], at: usize) -> u32 {
     b.get(at..at + 4)
         .and_then(|x| x.try_into().ok())
         .map_or(0, u32::from_ne_bytes)
 }
 
 /// The attributes after a message's fixed part: (type, data).
-fn attrs(b: &[u8]) -> Vec<(u16, &[u8])> {
+pub(crate) fn attrs(b: &[u8]) -> Vec<(u16, &[u8])> {
     let mut out = Vec::new();
     let mut at = 0;
     while at + 4 <= b.len() {
@@ -249,7 +258,7 @@ fn attrs(b: &[u8]) -> Vec<(u16, &[u8])> {
     out
 }
 
-fn find<'a>(a: &[(u16, &'a [u8])], t: u16) -> Option<&'a [u8]> {
+pub(crate) fn find<'a>(a: &[(u16, &'a [u8])], t: u16) -> Option<&'a [u8]> {
     a.iter().find(|(x, _)| *x == t).map(|(_, d)| *d)
 }
 
@@ -274,6 +283,8 @@ pub struct Ctx {
     pub may_ifdescr: bool,
     pub may_ifflags: bool,
     pub may_ifmtu: bool,
+    /// `PRIV_NETINET_PF`, for the packet filter's family.
+    pub may_pf: bool,
     /// The socket's routing table (`nlp_get_fib`), for requests that name
     /// none.
     pub fib: u16,
@@ -318,6 +329,15 @@ fn requests(packet: &[u8]) -> impl Iterator<Item = (Hdr, &[u8])> {
         at += align(h.len);
         Some((h, msg))
     })
+}
+
+/// The length of the first message in `packet`, padding included: all of
+/// it when that is no message, which ends the buffer.
+#[must_use]
+pub fn first_len(packet: &[u8]) -> usize {
+    requests(packet)
+        .next()
+        .map_or(packet.len(), |(h, _)| align(h.len).min(packet.len()))
 }
 
 /// What making and destroying interfaces takes beyond the tables
@@ -1611,9 +1631,10 @@ pub fn notify(e: &crate::announce::Event, now_s: u64) -> Option<(u32, Vec<u8>)> 
     }
 }
 
-/// The generic controller (`nlctrl`): the one family registered, and its
-/// notification group. Families of modules AbyssBSD does not have
-/// (`carp`, `pfsync`, `wlan`) are absent, as on a kernel without them.
+/// The generic controller (`nlctrl`) and its notification group. The other
+/// families are modules' ([`crate::genl`]); those of modules AbyssBSD does
+/// not have (`carp`, `pfsync`, `wlan`) are absent, as on a kernel without
+/// them.
 mod genl {
     /// `GENL_ID_CTRL`, `CTRL_CMD_NEWFAMILY`, `CTRL_CMD_GETFAMILY`.
     pub(super) const ID_CTRL: u16 = 16;
@@ -1639,33 +1660,78 @@ mod genl {
     pub(super) const NOTIFY_GROUP: u32 = 48;
 }
 
-/// `dump_family` of `nlctrl`.
-fn family_msg(ctx: &Ctx, h: &Hdr, flags: u16) -> Vec<u8> {
+/// `dump_family`: family `id`, with its commands and notification groups.
+fn family_msg(
+    ctx: &Ctx,
+    h: &Hdr,
+    flags: u16,
+    (id, name, version, max): (u16, &str, u32, u32),
+    commands: &[Command],
+    groups: &[(u32, &[u8])],
+) -> Vec<u8> {
     let mut m = Msg::new(genl::ID_CTRL, flags, h.seq, ctx.port);
     m.raw(&[genl::CMD_NEWFAMILY, 2, 0, 0]);
-    m.string(genl::FAMILY_NAME, b"nlctrl");
-    m.attr(genl::FAMILY_ID, &genl::ID_CTRL.to_ne_bytes());
-    m.u32(genl::VERSION, 2);
+    m.string(genl::FAMILY_NAME, name.as_bytes());
+    m.attr(genl::FAMILY_ID, &id.to_ne_bytes());
+    m.u32(genl::VERSION, version);
     m.u32(genl::HDRSIZE, 0);
-    m.u32(genl::MAXATTR, genl::ATTR_MAX);
-    let ops = m.nest(genl::OPS);
-    let op = m.nest(1);
-    m.u32(genl::OP_ID, u32::from(genl::CMD_GETFAMILY));
-    m.u32(genl::OP_FLAGS, genl::GETFAMILY_FLAGS);
-    m.end_nest(op);
-    m.end_nest(ops);
-    let groups = m.nest(genl::MCAST_GROUPS);
-    let g = m.nest(1);
-    m.u32(genl::GRP_ID, genl::NOTIFY_GROUP);
-    m.string(genl::GRP_NAME, b"notify");
-    m.end_nest(g);
-    m.end_nest(groups);
+    m.u32(genl::MAXATTR, max);
+    if !commands.is_empty() {
+        let ops = m.nest(genl::OPS);
+        for (i, c) in (1u16..).zip(commands) {
+            let op = m.nest(i);
+            m.u32(genl::OP_ID, u32::from(c.number));
+            m.u32(genl::OP_FLAGS, c.caps);
+            m.end_nest(op);
+        }
+        m.end_nest(ops);
+    }
+    if !groups.is_empty() {
+        let all = m.nest(genl::MCAST_GROUPS);
+        for (i, (id, name)) in (1u16..).zip(groups) {
+            let g = m.nest(i);
+            m.u32(genl::GRP_ID, *id);
+            m.string(genl::GRP_NAME, name);
+            m.end_nest(g);
+        }
+        m.end_nest(all);
+    }
     m.finish()
+}
+
+/// Every family's description ([`family_msg`]), the controller's first,
+/// of those `want` picks by id and name.
+fn families(ctx: &Ctx, h: &Hdr, flags: u16, want: impl Fn(u16, &str) -> bool) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    if want(genl::ID_CTRL, "nlctrl") {
+        out.push(family_msg(
+            ctx,
+            h,
+            flags,
+            (genl::ID_CTRL, "nlctrl", 2, genl::ATTR_MAX),
+            &[Command {
+                number: genl::CMD_GETFAMILY,
+                caps: genl::GETFAMILY_FLAGS,
+            }],
+            &[(genl::NOTIFY_GROUP, b"notify")],
+        ));
+    }
+    for (id, f) in crate::genl::all() {
+        let f = &f.0;
+        if want(id, f.name()) {
+            let commands = f.commands();
+            let max = commands.iter().map(|c| u32::from(c.number)).max();
+            let what = (id, f.name(), f.version(), max.unwrap_or(0));
+            out.push(family_msg(ctx, h, flags, what, commands, &[]));
+        }
+    }
+    out
 }
 
 /// `genl_handle_message` for one request.
 fn generic_one(
     ctx: &Ctx,
+    vnet: &alloc::sync::Arc<crate::Vnet>,
     h: &Hdr,
     msg: &[u8],
     out: &mut Vec<u8>,
@@ -1674,7 +1740,10 @@ fn generic_one(
     if msg.len() < 20 {
         return Err(Errno::EINVAL);
     }
-    if h.ty != genl::ID_CTRL || msg[16] != genl::CMD_GETFAMILY {
+    if h.ty != genl::ID_CTRL {
+        return crate::genl::handle(ctx, vnet, h, msg, out);
+    }
+    if msg[16] != genl::CMD_GETFAMILY {
         return Err(Errno::EOPNOTSUPP);
     }
     let a = attrs(&msg[20..]);
@@ -1683,26 +1752,28 @@ fn generic_one(
         .filter(|&v| v != 0);
     let name = find(&a, genl::FAMILY_NAME).map(|v| v.split(|&b| b == 0).next().unwrap_or(&[]));
     if id.is_some() || name.is_some() {
-        if id.is_some_and(|i| i != genl::ID_CTRL) || name.is_some_and(|n| n != b"nlctrl") {
-            return Err(Errno::ENOENT);
-        }
-        out.extend(family_msg(ctx, h, h.flags));
+        let found = families(ctx, h, h.flags, |i, n| {
+            id.is_none_or(|x| x == i) && name.is_none_or(|x| x == n.as_bytes())
+        });
+        out.extend(found.into_iter().next().ok_or(Errno::ENOENT)?);
         return Ok(());
     }
-    out.extend(family_msg(ctx, h, h.flags | nlm::MULTI));
+    for m in families(ctx, h, h.flags | nlm::MULTI, |_, _| true) {
+        out.extend(m);
+    }
     done(ctx, h, None, out, o);
     Ok(())
 }
 
 /// Processes one written buffer of `NETLINK_GENERIC` requests.
 #[must_use]
-pub fn handle_generic(ctx: &Ctx, packet: &[u8]) -> Vec<u8> {
+pub fn handle_generic(ctx: &Ctx, vnet: &alloc::sync::Arc<crate::Vnet>, packet: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for (h, msg) in requests(packet) {
         let mut o = Outcome::default();
         if h.flags & nlm::REQUEST != 0
             && h.ty >= ty::MIN_TYPE
-            && let Err(e) = generic_one(ctx, &h, msg, &mut out, &mut o)
+            && let Err(e) = generic_one(ctx, vnet, &h, msg, &mut out, &mut o)
         {
             o.error = Some(e);
         }

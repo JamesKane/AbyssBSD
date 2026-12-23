@@ -344,7 +344,7 @@ const MINCLSIZE: u32 = 169;
 const SB_EFFICIENCY: u32 = 8;
 const SB_MAX: u32 = 8 * 1024 * 1024;
 #[allow(clippy::cast_possible_truncation, reason = "the quotient fits")]
-const SB_MAX_ADJ: u32 = (SB_MAX as u64 * MCLBYTES as u64 / (MSIZE + MCLBYTES) as u64) as u32;
+pub const SB_MAX_ADJ: u32 = (SB_MAX as u64 * MCLBYTES as u64 / (MSIZE + MCLBYTES) as u64) as u32;
 
 /// The memory `len` bytes of data take in mbufs (`m_uiotombuf`'s
 /// clusters, each with its header).

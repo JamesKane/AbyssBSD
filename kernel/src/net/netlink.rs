@@ -7,8 +7,8 @@
 //!
 //! `NETLINK_ROUTE` is served, and its sockets hear the link, address, and
 //! route notifications of the groups they join; `NETLINK_GENERIC` has
-//! its controller (`nlctrl`) and no other family (no `carp`, `pfsync`,
-//! or `wlan` here).
+//! its controller (`nlctrl`) and the families modules add (`net::genl`:
+//! `pf.ko`'s).
 //!
 //! Routing sockets (`PF_ROUTE`, `SOCK_RAW`) are the same machinery with
 //! one message per record: a write is a routing request
@@ -343,14 +343,22 @@ impl Nl {
                 };
                 buf
             };
-            self.process(&buf);
-            self.state.lock().sendq_bytes -= buf.len();
+            let done = self.process(&buf);
+            {
+                let mut st = self.state.lock();
+                st.sendq_bytes -= done;
+                // What the reader has no room for yet waits, first.
+                if let Some(rest) = buf.get(done..).filter(|r| !r.is_empty()) {
+                    st.sendq.push_front(rest.to_vec());
+                }
+            }
             self.wr.notify(0);
         }
     }
 
-    /// Processes requests, queueing the replies.
-    fn process(&self, buf: &[u8]) {
+    /// Processes requests, queueing the replies as one record, until the
+    /// receive buffer is full (`nl_tx_blocked`): how much of `buf` it did.
+    fn process(&self, buf: &[u8]) -> usize {
         use crate::cred::Priv;
         let ctx = {
             let st = self.state.lock();
@@ -366,35 +374,46 @@ impl Nl {
                 may_ifdescr: crate::fs::priv_check(Priv::NetSetifdescr).is_ok(),
                 may_ifflags: crate::fs::priv_check(Priv::NetSetifflags).is_ok(),
                 may_ifmtu: crate::fs::priv_check(Priv::NetSetifmtu).is_ok(),
+                may_pf: crate::fs::priv_check(Priv::NetinetPf).is_ok(),
                 fib: self.fib.load(Ordering::Relaxed),
                 only4: jail_view(Af::Inet),
                 only6: jail_view(Af::Inet6),
             }
         };
-        let replies = if self.proto == NETLINK_ROUTE {
-            inet::netlink::handle(
-                &ctx,
-                &inet::netlink::Links {
-                    vnet: &self.vnet,
-                    clone: &super::clone_ctx(),
-                },
-                buf,
-                crate::time::now_ns() / 1_000_000_000,
-            )
-        } else {
-            inet::netlink::handle_generic(&ctx, buf)
+        let room = {
+            let st = self.state.lock();
+            (st.rcvbuf as usize).saturating_sub(st.queued)
         };
-        if replies.is_empty() {
-            return;
+        let mut replies = Vec::new();
+        let mut done = 0;
+        // There is room when a request is taken up, so its answer goes in
+        // whole.
+        while done < buf.len() && (done == 0 || replies.len() < room) {
+            let rest = &buf[done..];
+            let one = &rest[..inet::netlink::first_len(rest)];
+            done += one.len();
+            replies.extend(if self.proto == NETLINK_ROUTE {
+                inet::netlink::handle(
+                    &ctx,
+                    &inet::netlink::Links {
+                        vnet: &self.vnet,
+                        clone: &super::clone_ctx(),
+                    },
+                    one,
+                    crate::time::now_ns() / 1_000_000_000,
+                )
+            } else {
+                inet::netlink::handle_generic(&ctx, &self.vnet, one)
+            });
         }
-        {
-            // `nl_send`: there was room when the request was taken up,
-            // so its answer goes in whole.
+        if !replies.is_empty() {
             let mut st = self.state.lock();
             st.queued += replies.len();
             st.queue.push_back(replies);
+            drop(st);
+            self.rd.notify(0);
         }
-        self.rd.notify(0);
+        done
     }
 
     /// `rts_send`: one routing request, its reply sent to every routing
@@ -684,6 +703,10 @@ impl Nl {
                 let v = int()?;
                 if v < 1 {
                     return Err(Errno::EINVAL);
+                }
+                // `sbreserve_locked`.
+                if v.cast_unsigned() > inet::SB_MAX_ADJ {
+                    return Err(Errno::ENOBUFS);
                 }
                 if name == SO_RCVBUF {
                     st.rcvbuf = v.cast_unsigned();

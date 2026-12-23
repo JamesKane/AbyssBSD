@@ -26,6 +26,7 @@ mod bridge_tests;
 pub mod clone;
 pub mod defer;
 pub mod ether;
+pub mod genl;
 pub mod ifnet;
 pub mod link;
 #[cfg(test)]
