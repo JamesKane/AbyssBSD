@@ -1325,3 +1325,19 @@ impl Pager for FreesMeanwhile {
         Ok(())
     }
 }
+
+/// A thread that has the page set aside for writing back without memory asks
+/// for it again: it gets nothing, and still has the page.
+#[test]
+fn asking_twice_for_the_spare_page_keeps_it() {
+    // SAFETY: a host test thread may sleep.
+    let s = unsafe { sched::Sleepable::assume() };
+    let page = super::SparePage::take(&s).expect("free");
+    assert!(super::SparePage::take(&s).is_none());
+    assert!(
+        super::SPARE_HOLDER.lock().is_some(),
+        "given back while in use"
+    );
+    drop(page);
+    assert!(super::SPARE_HOLDER.lock().is_none());
+}

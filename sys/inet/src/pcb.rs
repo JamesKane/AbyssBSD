@@ -431,7 +431,7 @@ impl Table {
     pub(crate) fn get_mut(&mut self, id: u64) -> Option<PcbMut<'_>> {
         self.pcbs
             .contains_key(&id)
-            .then_some(PcbMut { table: self, id })
+            .then(|| PcbMut { table: self, id })
     }
 
     /// PCB `id`'s `inp_vflag`, which no index depends on.

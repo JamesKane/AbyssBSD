@@ -1324,7 +1324,8 @@ impl SparePage {
                 Some(t) => t == me,
             }
         });
-        mine.then_some(Self(()))
+        // Made only if it is ours: dropping one gives the page back.
+        mine.then(|| Self(()))
     }
 
     fn bytes(&mut self) -> &mut [u8] {

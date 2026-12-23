@@ -163,7 +163,9 @@ impl Entered {
     /// `ktrace_enter`, unless the current thread is already in.
     fn new() -> Option<Self> {
         let t = UserThread::current()?;
-        (!t.in_ktrace.swap(true, Ordering::Acquire)).then_some(Self(t))
+        // Made only if this entered: dropping one clears the mark, which
+        // is the outer record's.
+        (!t.in_ktrace.swap(true, Ordering::Acquire)).then(|| Self(t))
     }
 
     fn process(&self) -> &Arc<Process> {
