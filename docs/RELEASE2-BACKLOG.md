@@ -93,6 +93,28 @@ New items from these rulings:
 | M8 | Check the archive for Q8B branches that exist only on the Mac (`q8b-upstream`, `radxa-dragon-q8b-dt`, uncommitted `linux/delay.h` and `iopoll.h`); back them up now | S |
 | H10 | Mark ADR-0040 and ONE-REPOSITORY §1 superseded | S |
 
+### 1.4 Ruled by the owner: driver teardown, cache types, model checking (2026-12-23)
+
+From a review of the driver model against a sibling design (documents only). The document corrections it
+found are made (the witness's builds, the gate's ordering argument in DRIVER-MODEL.md §9.2, GRAPHICS.md
+§4.2 and §5.3, Sv39 on RV64 in ADR-0017).
+
+| # | Ruling | Consequence |
+|---|---|---|
+| Q31 | A device that will not confirm it stopped: **its memory is stranded until reboot**, counted and logged | X17. What `panthor` and the IOMMU already do becomes the rule for every driver |
+| Q32 | A cache type per page frame: **yes, if it costs no more than 2%** on the graphics benchmarks | X18, measured against the present scheme before it is committed |
+| Q33 | The in-house model checker the roadmap names: **build it** | X19; X17, X20 and the gate are its first models |
+
+New items from these rulings:
+
+| # | Item | Size |
+|---|---|---|
+| X17 | **Freeing DMA memory needs proof that the device stopped.** `stop` returns an outcome (stopped, with a proof; or unconfirmed, with a reason). The DMA layer frees a binding's memory only against a proof, and otherwise moves the frames to a counted, logged quarantine. The framework supplies the default proof (stream blocked and invalidation confirmed behind an IOMMU; bus mastering off and read back for PCI, which the framework must then own; reset or power domain off for a SoC block), and a failed attach takes the same path. Start with `nvme`, whose failed-attach case exists (HARDENING.md) | M-L |
+| X18 | **The cache type belongs to the page frame**, as FreeBSD's `pmap_page_set_memattr` keeps it (`md.pat_mode`, `md.pv_memattr`): setting it rewrites the page's direct map entry, so no write-back alias of a write-combined page remains. Today it is an attribute of the object and the alias stays (GRAPHICS.md §16.15). A pool of blocks kept out of the direct map only if splitting its large pages shows in the measurement (Q32) | M |
+| X19 | **Model checker** for lock-free code, host only, no external crates: every interleaving of a few threads over modelled atomics, with weak-memory reorderings, and each model must catch a planted bug. First models: `bus::gate` (ordering and the per-CPU sum), then X17's proof rule and X20 | M |
+| X20 | **One fence completer**: the right to complete is a value consumed on use, and dropping it uncompleted fails the fence; every job keeps a deadline. Widens GRAPHICS.md §19.3 item 2 (`virtio-gpu`'s `Completion`, the two `JobFence`s, `sw_sync`, syncobj) | S-M |
+| X21 | **Register access depends on power**, before the first driver opts in to runtime power management: such a driver reaches registers only through a "powered now" guard held for a busy period; device states for rising, falling and a transition that failed part-way; the power sequence as data in the platform description (DRIVER-MODEL.md §8.5) | M |
+
 ## 2. Housekeeping first (documents and branches)
 
 These cost little and stop the next planner being misled.
