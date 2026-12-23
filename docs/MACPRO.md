@@ -347,6 +347,21 @@ The planned checks:
 
 **Taken up again 2026-12-23** (owner). What differs from the plan below, which was written for a stick and `--root board`:
 
+**Booted 2026-12-23** (`f755f348`), from a power-off, no GPU driver loaded:
+
+- `bge0` works: gigabit, DHCP, `ssh`, no interface errors. The first boot's transmit timeouts went with the MSI capability's
+  length (`f755f348`). `bge1` had no cable.
+- `asmc` attaches by MMIO and its floor follows the curve: 1695 rpm at 44 s, 1966 at idle. The SMC itself had the fan at 2600
+  within 8 minutes.
+- **Idle**, 10 minutes: CPU 58-59 °C, GPUs 58 °C, fan 2600.
+- **24 busy threads for 5 minutes**, ambient sensor `TA0V` about 37 °C before it: peaks of CPU 78.2 °C, GPUs 67.7 and 68.5 °C;
+  fan 2600; the platform limit never set. The fork's run: CPU 76, GPU 68.5. The temperatures were still rising slowly at the end,
+  so this says nothing of a plateau; the exit's 30-minute run does. The fan was already at 2600 when the load began, so the
+  load did not try the floor's effect on the fan, only its value.
+- **Left:** 790 back at shutdown; the 30-minute run. A USB device on port 3 fails to enumerate (`Transaction`).
+- The fork's machine locked up as its GUI installer started (owner; cause never proven). A processor-only load does not
+  clear that: the GPU driver's first runs go in steps, with a guard on the temperatures.
+
 - **The disk** is a 256 GB NVMe drive in an OWC Express 1M2 enclosure (`1e91:de79`, serial number `260626A80869`), on the Mac's
   FL1100. Its first alternate setting is Bulk-Only (protocol 80), which `umass` uses, as FreeBSD does; the UAS one is not
   selected. macOS had it at **USB 2 speed** (480 Mb/s, 500 mA) that day: the cable or the port, to be sorted out for speed and
