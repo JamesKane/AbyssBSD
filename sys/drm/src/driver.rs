@@ -118,6 +118,24 @@ impl IoctlCx<'_> {
         crate::env().ok_or(Errno::ENXIO)?.user.copy_out(dst, src)
     }
 
+    /// Maps `len` bytes of `gem` from byte `offset` into the caller's address space, as `mmap`
+    /// at the buffer's own offset would. The address.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for a range outside of the buffer, none at all, or one that begins inside of a
+    /// page, `ENOMEM` without room.
+    pub fn map_gem(&self, gem: &Gem, offset: u64, len: u64) -> Result<u64, Errno> {
+        let end = offset.checked_add(len).ok_or(Errno::EINVAL)?;
+        if !offset.is_multiple_of(addr::PAGE_SIZE) || len == 0 || end > gem.size() {
+            return Err(Errno::EINVAL);
+        }
+        let first = offset / addr::PAGE_SIZE;
+        let (object, page) = gem.mapping(first, len.div_ceil(addr::PAGE_SIZE))?;
+        let user = crate::env().ok_or(Errno::ENXIO)?.user;
+        user.map(self.s, object, page, len)
+    }
+
     /// The buffer `handle` names in this file.
     #[must_use]
     pub fn gem(&self, handle: u32) -> Option<Arc<Gem>> {

@@ -59,6 +59,7 @@ pub(crate) fn keep() {
         drm::driver::IoctlCx::import_sync_file,
         drm::driver::IoctlCx::is_superuser,
         drm::driver::IoctlCx::may_prioritize,
+        drm::driver::IoctlCx::map_gem,
         drm::driver::IoctlCx::new_gem,
         drm::driver::IoctlCx::new_tagged_gem,
         drm::driver::IoctlCx::system_memory,

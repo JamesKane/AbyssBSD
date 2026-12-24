@@ -441,6 +441,39 @@ copies(void)
 	unmake(&b, 4 * PAGE);
 }
 
+/* The older request that maps by itself, as libdrm_intel's users do. */
+static void
+mappings(void)
+{
+	struct buf t = make(4 * PAGE, 0x100000), b = make(PAGE, 0x200000);
+	struct drm_i915_gem_mmap m = { .handle = t.handle, .offset = PAGE,
+	    .size = 2 * PAGE }, bad;
+	uint32_t *w;
+
+	CHECK(req(DRM_IOCTL_I915_GEM_MMAP, &m) == 0, "mapped");
+	w = (uint32_t *)(uintptr_t)m.addr_ptr;
+	store(&b, t.at + 2 * PAGE + 4, 77);
+	CHECK(run(0, &t, &b, 0, NULL, NULL, 0) == 0, "run");
+	CHECK(waitfor(&t, -1) == 0, "wait");
+	CHECK(w[PAGE / 4 + 1] == 77, "%u", w[PAGE / 4 + 1]);
+	w[0] = 5;
+	CHECK(t.map[PAGE / 4] == 5, "%u", t.map[PAGE / 4]);
+	bad = m; bad.offset = 3 * PAGE;
+	CHECK(req(DRM_IOCTL_I915_GEM_MMAP, &bad) == -EINVAL, "past the end");
+	bad = m; bad.offset = 8;
+	CHECK(req(DRM_IOCTL_I915_GEM_MMAP, &bad) == -EINVAL, "in a page");
+	bad = m; bad.offset = -(uint64_t)PAGE;
+	CHECK(req(DRM_IOCTL_I915_GEM_MMAP, &bad) == -EINVAL, "around");
+	bad = m; bad.flags = 2;
+	CHECK(req(DRM_IOCTL_I915_GEM_MMAP, &bad) == -EINVAL, "flags");
+	bad = m; bad.handle = 0x7777;
+	CHECK(req(DRM_IOCTL_I915_GEM_MMAP, &bad) == -ENOENT, "handle");
+	munmap(w, 2 * PAGE);
+	CHECK(t.map[PAGE / 4] == 5, "gone with it");
+	unmake(&t, 4 * PAGE);
+	unmake(&b, PAGE);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -452,6 +485,7 @@ main(int argc, char **argv)
 	nonsense();
 	stores();
 	copies();
+	mappings();
 	relocations();
 	fences();
 	many();

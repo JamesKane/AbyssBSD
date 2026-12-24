@@ -176,8 +176,9 @@ impl Render {
             // For programs that let the driver hold them back; the rings do.
             uapi::THROTTLE if self.gt.is_lost() => Err(Errno::EIO),
             uapi::THROTTLE => Ok(0),
-            // A program's own memory as a buffer, and mappings by address.
-            uapi::USERPTR | uapi::MMAP => Err(Errno::ENODEV),
+            uapi::MMAP => buffers::mmap(cx, arg),
+            // A program's own memory as a buffer.
+            uapi::USERPTR => Err(Errno::ENODEV),
             uapi::PERF_OPEN => Err(Errno::EOPNOTSUPP),
             _ => Err(Errno::ENOTTY),
         }

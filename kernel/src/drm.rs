@@ -16,6 +16,16 @@ impl drm::UserMemory for UserCopies {
     fn copy_out(&self, dst: u64, src: &[u8]) -> Result<(), Errno> {
         crate::uaccess::copy_out(dst, src).map_err(|_| Errno::EFAULT)
     }
+
+    fn map(
+        &self,
+        s: &sched::Sleepable,
+        object: alloc::sync::Arc<vm::object::Object>,
+        page: u64,
+        len: u64,
+    ) -> Result<u64, Errno> {
+        crate::syscall::mem::map_shared(s, object, page, len)
+    }
 }
 
 /// A frame timer: a softclock callout, so its handler runs in thread

@@ -169,6 +169,21 @@ pub(super) fn mmap_offset(cx: &IoctlCx<'_>, arg: &mut [u8]) -> Result<usize, Err
     Ok(0)
 }
 
+/// The older request, which maps by itself (`i915_gem_mmap_ioctl`).
+pub(super) fn mmap(cx: &IoctlCx<'_>, arg: &mut [u8]) -> Result<usize, Errno> {
+    const WRITE_COMBINED: u64 = 1;
+    if u64_at(arg, 32) & !WRITE_COMBINED != 0 {
+        return Err(Errno::EINVAL);
+    }
+    let gem = find(cx, u32_at(arg, 0))?;
+    if let Some(b) = Buffer::of(&gem) {
+        b.mapped.store(true, Ordering::Release);
+    }
+    let at = cx.map_gem(&gem, u64_at(arg, 8), u64_at(arg, 16))?;
+    put_u64(arg, 24, at);
+    Ok(0)
+}
+
 pub(super) fn set_domain(cx: &IoctlCx<'_>, arg: &[u8]) -> Result<usize, Errno> {
     const ENGINES: u32 = 0x3e;
     let (read, write) = (u32_at(arg, 4), u32_at(arg, 8));

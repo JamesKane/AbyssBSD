@@ -63,6 +63,15 @@ pub trait UserMemory: Sync {
     fn copy_in(&self, dst: &mut [u8], src: u64) -> Result<(), Errno>;
     /// Copies `src` to user address `dst`.
     fn copy_out(&self, dst: u64, src: &[u8]) -> Result<(), Errno>;
+    /// Maps `len` bytes of `object` from its page `page` into the caller's address space, shared,
+    /// for reading and writing. The address.
+    fn map(
+        &self,
+        s: &sched::Sleepable,
+        object: alloc::sync::Arc<vm::object::Object>,
+        page: u64,
+        len: u64,
+    ) -> Result<u64, Errno>;
 }
 
 /// A one-shot timer whose handler runs in thread context (the kernel's
