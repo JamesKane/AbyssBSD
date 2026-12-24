@@ -2988,7 +2988,7 @@ own table: built in 18.37). The desktop on bus 6: 98 MiB past the window and 19 
 
 ### 18.37 Started by the driver itself (2026-12-24)
 
-**Built and tested on the host; not yet run on the machine.** Until now a D700 was only identified at attach, and each part was switched on by a sysctl. Loading `amdgpu` now starts it, as the reference's does.
+**Done: ran on the machine on 2026-12-24.** Until now a D700 was only identified at attach, and each part was switched on by a sysctl. Loading `amdgpu` now starts it, as the reference's does.
 
 - **The order (`SiEngines::start`):** the engines (all ten steps), power management (all five), the clock gating, then the card for programs, which replaces the firmware's if this GPU has the picture. It runs in the driver's `start`, one GPU after
   the other, so `kldload` returns when both are done. The log says `engines: started after N ms`, or `NOT started`.
@@ -3008,6 +3008,10 @@ own table: built in 18.37). The desktop on bus 6: 98 MiB past the window and 19 
 - **After a warm restart** the checks decide: a GPU the firmware has not reset is refused as not cold, and the console stays the firmware's. Whether the Mac's firmware resets them is not known.
 - **Buffers copied to system memory by the DMA engine** (`Chip::copy_out`, `Up::place_run`): the last 512 of the driver's own page slots point at the buffer's pages, 2 MiB at a time, and the engine writes there directly. The 1 MiB bounce buffer
   is gone. The slots are emptied after each buffer.
+
+**On the machine (`58b43b56`),** from a cold power-on, with nothing written by hand: `devmatch` loaded the module late in the boot, bus 2's GPU was started in 333 ms and bus 6's in 622 ms, and the console went on without a visible change.
+`amdrender_si`, `amdfar_si` and `gl_still` passed on both. 16 MiB to system memory took 4.4 ms (1.4 s before). The desktop on bus 6: jellyfish 6889 frames a second (6833 before), no fault, no reset, 55 °C at most by the Mac's sensors.
+At the shutdown the machine left the network 4 s after it was asked. Not tried: a start that fails, and a warm restart.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
