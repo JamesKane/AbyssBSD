@@ -312,6 +312,10 @@ ktest! {
         m.shutdown_under(tb, &s);
         assert!(!clock::registered().iter().any(|c| c.0 == rtc_name));
         assert_eq!(m.state(pd, &s), None);
+        // Off the tree too: the next driver added or removed would attach it
+        // again, and its clock, which stands still, would be one of the
+        // system's for the tests after.
+        m.delete_child(tb, bus::DetachReason::Gone, &s);
         let _ = m.take_events();
     }
 }
