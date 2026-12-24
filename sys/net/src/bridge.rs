@@ -504,7 +504,7 @@ impl Bridge {
             Self::iface(view, b.index).is_some_and(|i| i.capenable & ifcap::VLAN_HWTAGGING != 0);
         if m.hdr.flags & flags::VLANTAG != 0 && (!hw || b.vlanproto != ether::ty::VLAN) {
             let tag = m.hdr.vlan_tag;
-            if vlan_encap(&mut m, tag, b.vlanproto).is_err() {
+            if ether::vlan_encap(&mut m, tag, b.vlanproto).is_err() {
                 return None;
             }
             m.hdr.flags &= !flags::VLANTAG;
@@ -719,7 +719,7 @@ impl Bridge {
             d
         };
         if dst.is_some() || !multi {
-            self.tap.mtap(m, Way::In);
+            self.tap.ether_mtap(m, Way::In);
         }
         Some(dst)
     }
@@ -744,7 +744,7 @@ impl Bridge {
         }
         if bif.flags & iff::MONITOR != 0 {
             m.hdr.rcvif = bindex;
-            self.tap.mtap(&m, Way::In);
+            self.tap.ether_mtap(&m, Way::In);
             self.stats.ipackets.add(1);
             self.stats.ibytes.add(m.len() as u64);
             return None;
@@ -775,10 +775,15 @@ impl Bridge {
             if to != bindex
                 && let Some(t) = view.by_index(to).and_then(|i| i.bpf.as_ref())
             {
-                t.mtap(&m, Way::In);
+                t.ether_mtap(&m, Way::In);
             }
-            // Tagged frames are `vlan(4)`'s, and there is none.
+            // A tagged frame is for a `vlan` on the bridge.
             if vlan_of(&m) != VID_NULL {
+                if let Some(i) = view.by_index(bindex)
+                    && let Some(t) = &i.trunk
+                {
+                    crate::vlan::input(vnet, t, &i.stats, m);
+                }
                 return None;
             }
         }
@@ -875,7 +880,7 @@ impl Bridge {
             Some(Some(to)) => {
                 m.hdr.rcvif = to;
                 if to != src {
-                    self.tap.mtap(&m, Way::In);
+                    self.tap.ether_mtap(&m, Way::In);
                     self.stats.ipackets.add(1);
                     self.stats.ibytes.add(m.len() as u64);
                 }
@@ -909,7 +914,7 @@ impl Bridge {
                 Self::rt_find(&st, &eh.dst, vlan_of(&m)).map(|(_, n)| n.member)
             };
             if brun && dst != Some(src) {
-                self.tap.mtap(&m, Way::Out);
+                self.tap.ether_mtap(&m, Way::Out);
             }
             match dst {
                 None => {
@@ -1060,6 +1065,11 @@ impl Bridge {
         let (index, ty, mtu, capenable, lladdr) =
             (ifs.index, ifs.ty, ifs.mtu, ifs.capenable, ifs.lladdr);
         let link = ifs.link.0.clone().ok_or(Errno::EINVAL)?;
+        // A `vlan` on a bridge is for the bridge's host, not a member.
+        let on = crate::vlan::of(ifs).and_then(|v| n.by_index(v.info().0));
+        if on.is_some_and(|p| p.ty == IFT_BRIDGE) {
+            return Err(Errno::EINVAL);
+        }
         if self.st.lock().spans.iter().any(|(i, _)| *i == index) {
             return Err(Errno::EBUSY);
         }
@@ -1160,6 +1170,7 @@ impl Bridge {
             && let Some(ll) = lladdr
         {
             n.with_index(me, |i| i.lladdr = Some(ll));
+            n.tell_address(me);
             self.st.lock().ifaddr = Some(index);
         }
         n.with_index(index, |i| i.bridge = Some(Arc::clone(self)));
@@ -1196,6 +1207,7 @@ impl Bridge {
                 None => Some(self.defaddr),
             };
             n.with_index(me, |i| i.lladdr = ll);
+            n.tell_address(me);
             self.st.lock().ifaddr = next;
         }
         self.linkcheck(n);
@@ -1813,7 +1825,7 @@ impl Link for Bridge {
         _family: Option<Family>,
         m: Packet,
     ) -> Result<(), NoBufs> {
-        self.tap.mtap(&m, Way::Out);
+        self.tap.ether_mtap(&m, Way::Out);
         let Ok(eh) = header(&m) else {
             return Ok(());
         };
@@ -1875,19 +1887,6 @@ fn header(m: &Packet) -> Result<Header, NoBufs> {
     mbuf::Header::parse(&b).ok_or(NoBufs)
 }
 
-/// `ether_vlanencap_proto`: an 802.1Q (or 802.1ad) header with `tag`
-/// after the addresses.
-fn vlan_encap(m: &mut Packet, tag: u16, proto: u16) -> Result<(), NoBufs> {
-    let h = header(m)?;
-    m.data.trim_front(ether::HDR_LEN);
-    let b = m.prepend(ether::HDR_LEN + ether::VLAN_ENCAP_LEN)?;
-    b[..12].copy_from_slice(&h.bytes()[..12]);
-    b[12..14].copy_from_slice(&proto.to_be_bytes());
-    b[14..16].copy_from_slice(&tag.to_be_bytes());
-    b[16..18].copy_from_slice(&h.ty.to_be_bytes());
-    Ok(())
-}
-
 /// `bstp_create`'s flags and `bstp_calc_path_cost`: a port whose link is
 /// down waits for it (`BSTP_PORT_PNDCOST`); one with no speed costs the
 /// default; else 20 Gb/s over its speed.
@@ -1909,11 +1908,12 @@ fn port_cost(link_state: u8, baudrate: u64) -> (u32, u32) {
 /// `bridge_set_ifcap`: interface `index`'s enabled offloads become
 /// `want`, as far as it has them.
 fn set_caps(n: &mut Net, index: u16, want: u32) {
-    n.with_index(index, |i| {
-        if i.capenable != want {
-            i.set_capenable(want & i.capabilities);
-        }
-    });
+    let now = n.by_index(index).map(|i| (i.capabilities, i.capenable));
+    if let Some((has, on)) = now
+        && on != want
+    {
+        n.set_caps(index, want & has);
+    }
 }
 
 fn name_of(n: &Net, index: u16) -> String {
@@ -2057,6 +2057,8 @@ pub(crate) fn create(vnet: &Arc<Vnet>, unit: i32, ctx: &Ctx) -> String {
         link: LinkRef(Some(Arc::clone(&b) as Arc<dyn Link>)),
         bpf: Some(tap),
         pcount: 0,
+        amcount: 0,
+        trunk: None,
         maddrs: Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,

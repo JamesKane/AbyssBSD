@@ -48,6 +48,9 @@ pub mod rtsock;
 mod tests;
 pub mod tuntap;
 pub mod view;
+pub mod vlan;
+#[cfg(test)]
+mod vlan_tests;
 mod vnet;
 
 pub use vnet::{Vnet, vnet0};
@@ -88,17 +91,24 @@ pub fn uptime() -> u64 {
     UPTIME.get().map_or(0, |f| f())
 }
 
-/// Whether little is left of the running thread's stack.
-static STACK_LOW: sync::Once<fn() -> bool> = sync::Once::new();
+/// Whether more than so many quarters of the running thread's stack are used.
+static STACK_USED: sync::Once<fn(usize) -> bool> = sync::Once::new();
 
-/// Sets the test for a stack that is getting short.
-pub fn set_stack_low(f: fn() -> bool) {
-    let _ = STACK_LOW.set(f);
+/// Sets the test for a stack of which more than so many quarters are used.
+pub fn set_stack_used(f: fn(usize) -> bool) {
+    let _ = STACK_USED.set(f);
 }
 
-/// Whether what may go deep is to be left to the `netisr` thread.
+/// Whether what may go deep is to be left to the `netisr` thread. Any packet
+/// that a system call sends is past this.
 pub(crate) fn is_stack_low() -> bool {
-    STACK_LOW.get().is_some_and(|f| f())
+    STACK_USED.get().is_some_and(|f| f(1))
+}
+
+/// Whether the stack may end before what is under way does, which must then
+/// be given up.
+pub(crate) fn is_stack_ending() -> bool {
+    STACK_USED.get().is_some_and(|f| f(3))
 }
 
 /// The time of day in seconds, for interfaces' attach times.

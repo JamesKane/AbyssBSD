@@ -115,6 +115,8 @@ impl Source for Chain {
 /// the program sees as one with them.
 pub struct Prefixed<'a, S: Source + ?Sized> {
     pub head: &'a [u8],
+    /// How many of the packet's own bytes the header stands for.
+    pub skip: usize,
     pub rest: &'a S,
 }
 
@@ -128,7 +130,7 @@ impl<S: Source + ?Sized> core::fmt::Debug for Prefixed<'_, S> {
 
 impl<S: Source + ?Sized> Source for Prefixed<'_, S> {
     fn len(&self) -> usize {
-        self.head.len() + self.rest.len()
+        self.head.len() + self.rest.len().saturating_sub(self.skip)
     }
 
     fn read(&self, off: usize, dst: &mut [u8]) -> bool {
@@ -146,7 +148,7 @@ impl<S: Source + ?Sized> Source for Prefixed<'_, S> {
             at = n;
         }
         if at < dst.len() {
-            let from = off + at - h;
+            let from = off + at - h + self.skip;
             return self.rest.read(from, &mut dst[at..]);
         }
         true
@@ -443,6 +445,7 @@ mod tests {
         assert_eq!(run(&prog, &c, 46), 1500);
         // With the link header given apart.
         let p = Prefixed {
+            skip: 0,
             head: &f[..14],
             rest: &f[14..],
         };

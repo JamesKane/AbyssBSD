@@ -511,13 +511,18 @@ impl Shared {
     }
 
     /// Sends frame `m` on transmit queue `q` (`vtnet_txq_encap`).
-    fn send(&self, q: usize, m: Packet) -> Result<(), NoBufs> {
+    fn send(&self, q: usize, mut m: Packet) -> Result<(), NoBufs> {
+        let mcast = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
+        self.port.tap.ether_mtap(&m, net::bpf::Way::Out);
+        // The tag it is said to insert, the driver does: "This is the only
+        // way to do VLAN tagging" (`vtnet_txq_encap`).
+        if m.hdr.flags & flags::VLANTAG != 0 {
+            net::ether::insert_tag(&mut m)?;
+        }
         let len = m.len();
         if len > MAX_FRAME {
             return Err(NoBufs);
         }
-        let mcast = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
-        self.port.tap.mtap(&m, net::bpf::Way::Out);
         let long = if len > TX_SLOT {
             // The frame gathered into one buffer, not zeroed first.
             let mut buf = Vec::with_capacity(len);

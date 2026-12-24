@@ -10,13 +10,15 @@ use alloc::sync::Arc;
 
 use abi::errno::Errno;
 use abi::net::iff;
-use mbuf::{Packet, flags};
+use mbuf::{NoBufs, Packet, flags};
 
 use crate::Vnet;
 use crate::bpf::Way;
+use crate::ifnet::{Ifnet, PCP_NONE};
 use crate::link::Link;
 use crate::netisr::{self, Proto};
 use crate::pfil::{At, Dir, Point, Verdict};
+use crate::vlan;
 
 /// `ETHER_ADDR_LEN`, `ETHER_HDR_LEN`, `ETHER_VLAN_ENCAP_LEN`.
 pub const ADDR_LEN: usize = 6;
@@ -121,7 +123,7 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
         stats.imcasts.add(1);
     }
     if let Some(t) = tap {
-        t.mtap(&m, Way::In);
+        t.ether_mtap(&m, Way::In);
     }
     // An 802.1Q header the device did not take off, as the device would
     // have: its tag goes in the packet header.
@@ -146,8 +148,10 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
     }
     m.hdr.fib = fib;
     // `BRIDGE_INPUT`: a bridge's member's frame is the bridge's, which
-    // hands back what is this host's, on the interface it is for.
-    if let Some(b) = &i.bridge {
+    // hands back what is this host's, on the interface it is for. One for a
+    // VLAN on the member itself is that VLAN's.
+    let vlan = m.hdr.flags & flags::VLANTAG != 0 && m.hdr.vlan_tag & 0xfff != 0;
+    if let Some(b) = i.bridge.as_ref().filter(|_| !vlan || i.trunk.is_none()) {
         m.hdr.flags &= !flags::PROMISC;
         let Some(back) = b.input(vnet, view, m, &eh) else {
             return;
@@ -177,7 +181,7 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
         };
         m = back;
     }
-    demux(vnet, i.flags, &i.stats, eh.ty, m);
+    demux(vnet, i, eh.ty, m);
 }
 
 /// Whether interfaces of type `ty` carry Ethernet frames: Ethernet
@@ -191,10 +195,14 @@ pub const fn is_ether(ty: u8) -> bool {
 }
 
 /// `ether_demux`: to the protocol for its type, the header off.
-fn demux(vnet: &Arc<Vnet>, ifflags: u32, stats: &crate::ifnet::Stats, ety: u16, mut m: Packet) {
-    // A VLAN other than 0 with no trunk here.
+fn demux(vnet: &Arc<Vnet>, i: &crate::view::IfView, ety: u16, mut m: Packet) {
+    let ifflags = i.flags;
+    // A VLAN other than 0 is `vlan`'s.
     if m.hdr.flags & flags::VLANTAG != 0 && m.hdr.vlan_tag & 0xfff != 0 {
-        stats.noproto.add(1);
+        match &i.trunk {
+            Some(t) => crate::vlan::input(vnet, t, &i.stats, m),
+            None => i.stats.noproto.add(1),
+        }
         return;
     }
     if ifflags & iff::PPROMISC == 0 && m.hdr.flags & flags::PROMISC != 0 {
@@ -245,16 +253,18 @@ pub fn output_frame(
     link.transmit(vnet, index, family, m).map_err(Errno::from)
 }
 
-/// `ether_set_pcp` with `ether_8021q_frame`: frame `m` tagged with
-/// priority `pcp` on VLAN 0, or the priority its packet asked for
-/// (`M_VLANTAG`); left to the device if it inserts tags itself, else an
-/// 802.1Q header after the addresses. A frame already tagged is left
-/// alone.
+/// `ether_do_pcp` and `ether_set_pcp`: frame `m`, out of Ethernet interface
+/// `i`, is tagged with a priority on VLAN 0 if the interface has one, or the
+/// packet asks for one. A frame already tagged is left alone.
 ///
 /// # Errors
 ///
 /// `ENOBUFS` without buffers.
-pub fn set_pcp(m: &mut Packet, pcp: u8, hwtag: bool) -> Result<(), Errno> {
+pub fn prioritize(conf: &vlan::Conf, i: &Ifnet, m: &mut Packet) -> Result<(), Errno> {
+    let asked = m.hdr.flags & flags::VLANTAG != 0 || m.hdr.pcp_out != 0 && conf.keeps_pcp();
+    if i.ty != abi::net::IFT_ETHER || i.pcp == PCP_NONE && !asked {
+        return Ok(());
+    }
     let Ok(h) = m.header::<Header>(0) else {
         return Ok(());
     };
@@ -262,26 +272,37 @@ pub fn set_pcp(m: &mut Packet, pcp: u8, hwtag: bool) -> Result<(), Errno> {
         m.hdr.flags &= !flags::VLANTAG;
         return Ok(());
     }
-    let pcp = if m.hdr.flags & flags::VLANTAG != 0 {
-        u8::try_from(m.hdr.vlan_tag >> 13).unwrap_or(0)
-    } else {
-        pcp
+    let tag = vlan::Tag {
+        vid: 0,
+        proto: ty::VLAN,
+        pcp: i.pcp,
     };
-    // `EVL_MAKETAG(0, pcp, 0)`.
-    let tag = u16::from(pcp & 7) << 13;
-    if hwtag {
-        m.hdr.vlan_tag = tag;
-        m.hdr.flags |= flags::VLANTAG;
-        return Ok(());
-    }
-    // `ether_vlanencap`.
+    Ok(vlan::tag_frame(conf, m, tag, i.ty, i.capenable)?)
+}
+
+/// `ether_vlanencap`: the 802.1Q tag in `m`'s packet header goes into the
+/// frame, for a device that inserts none.
+///
+/// # Errors
+///
+/// `NoBufs` without buffers.
+pub fn insert_tag(m: &mut Packet) -> Result<(), NoBufs> {
+    let tag = m.hdr.vlan_tag;
+    vlan_encap(m, tag, ty::VLAN)?;
+    m.hdr.flags &= !flags::VLANTAG;
+    Ok(())
+}
+
+/// `ether_vlanencap_proto`: an 802.1Q (or 802.1ad) header with `tag` after
+/// the addresses.
+pub(crate) fn vlan_encap(m: &mut Packet, tag: u16, proto: u16) -> Result<(), NoBufs> {
+    let h = m.header::<Header>(0).map_err(|_| NoBufs)?;
     m.data.trim_front(HDR_LEN);
     let b = m.prepend(HDR_LEN + VLAN_ENCAP_LEN)?;
     b[..12].copy_from_slice(&h.bytes()[..12]);
-    b[12..14].copy_from_slice(&ty::VLAN.to_be_bytes());
+    b[12..14].copy_from_slice(&proto.to_be_bytes());
     b[14..16].copy_from_slice(&tag.to_be_bytes());
     b[16..18].copy_from_slice(&h.ty.to_be_bytes());
-    m.hdr.flags &= !flags::VLANTAG;
     Ok(())
 }
 

@@ -255,7 +255,7 @@ impl Drop for NetGuard<'_> {
         let mut tx = Few::new();
         let mut isr = Few::new();
         let mut later6 = Few::new();
-        let (events, vnet) = match self.g.as_mut() {
+        let (events, vnet, jobs) = match self.g.as_mut() {
             Some(g) => {
                 // Drained, not taken: the queues keep their room.
                 let g = &mut **g;
@@ -268,20 +268,17 @@ impl Drop for NetGuard<'_> {
                         .hash_outbound
                         .store(g.hash_outbound, Ordering::Relaxed);
                 }
+                let quiet = g.txq.is_empty() && g.isrq.is_empty() && g.later6.is_empty();
+                let vnet = if quiet { None } else { g.owner.upgrade() };
                 for (index, family, mut m) in g.txq.drain(..) {
                     let Some(i) = g.ifaces.iter().find(|i| i.index == index) else {
                         continue;
                     };
-                    // `ether_output_frame`'s `ether_do_pcp`.
-                    if i.ty == abi::net::IFT_ETHER
-                        && i.bridge.is_none()
-                        && (i.pcp != crate::ifnet::PCP_NONE
-                            || m.hdr.flags & mbuf::flags::VLANTAG != 0)
+                    if i.bridge.is_none()
+                        && let Some(v) = &vnet
+                        && crate::ether::prioritize(&v.vlan, i, &mut m).is_err()
                     {
-                        let hw = i.capenable & abi::net::ifcap::VLAN_HWTAGGING != 0;
-                        if crate::ether::set_pcp(&mut m, i.pcp, hw).is_err() {
-                            continue;
-                        }
+                        continue;
                     }
                     let Some(link) = i.link.0.clone() else {
                         continue;
@@ -296,17 +293,16 @@ impl Drop for NetGuard<'_> {
                 for l in g.later6.drain(..) {
                     later6.push(l);
                 }
-                let vnet = if tx.is_empty() && isr.is_empty() && later6.is_empty() {
-                    None
-                } else {
-                    g.owner.upgrade()
-                };
-                (core::mem::take(&mut g.outbox), vnet)
+                let jobs = core::mem::take(&mut g.jobs);
+                (core::mem::take(&mut g.outbox), vnet, jobs)
             }
-            None => (Vec::new(), None),
+            None => (Vec::new(), None, Vec::new()),
         };
         drop(self.g.take());
         self.owner.deliver(&events);
+        if !jobs.is_empty() {
+            crate::vlan::run(jobs);
+        }
         // Frames queued under the lock go out now, in order.
         if let Some(v) = vnet {
             for (proto, m) in isr.into_iter() {

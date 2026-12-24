@@ -819,6 +819,48 @@ fn bridge_knobs(t: &mut Tree, link: sysctl::NodeId) {
     }
 }
 
+/// `net.link.vlan` (`if_ethersubr.c`): each the current VNET's.
+fn vlan_knobs(t: &mut Tree, link: sysctl::NodeId) {
+    type Field = fn(&net::vlan::Conf) -> &AtomicI32;
+    let number = i32::from(abi::net::IFT_L2VLAN);
+    let vlan = node(t, link, number, "vlan", "IEEE 802.1Q VLAN");
+    node(
+        t,
+        vlan,
+        i32::from(abi::inet::AF_LINK),
+        "link",
+        "for consistency",
+    );
+    let knobs: [(&str, &str, Field); 2] = [
+        ("soft_pad", "pad short frames before tagging", |c| {
+            &c.soft_pad
+        }),
+        (
+            "mtag_pcp",
+            "Retain VLAN PCP information as packets are passed up the stack",
+            |c| &c.mtag_pcp,
+        ),
+    ];
+    for (name, descr, field) in knobs {
+        t.add_writable(
+            vlan,
+            Number::Auto,
+            name,
+            descr,
+            ctlflag::VNET,
+            // Relaxed, both: a setting.
+            Value::Int(Box::new(move || {
+                field(&super::curvnet().vlan).load(Ordering::Relaxed)
+            })),
+            sysctl::int_writer(move |v| {
+                field(&super::curvnet().vlan).store(v, Ordering::Relaxed);
+                Ok(())
+            }),
+        )
+        .expect("a net.link.vlan sysctl");
+    }
+}
+
 fn node(
     t: &mut Tree,
     parent: sysctl::NodeId,
@@ -1620,6 +1662,7 @@ pub(crate) fn init(s: &Sleepable) {
         let lo = node(t, link, 24, "loif", "");
         let _ = lo;
         tuntap_knobs(t, root, link);
+        vlan_knobs(t, link);
         bridge_knobs(t, link);
 
         // `net.routetable` (`PF_ROUTE`): `sysctl_rtsock`.

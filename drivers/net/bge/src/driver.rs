@@ -575,7 +575,7 @@ impl Shared {
             return Err(NoBufs);
         }
         let mcast = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
-        self.port.tap.mtap(&m, net::bpf::Way::Out);
+        self.port.tap.ether_mtap(&m, net::bpf::Way::Out);
         {
             let mut tx = self.tx.lock();
             if self.state() != State::Running || !link_is_up(&self.core_link()) {

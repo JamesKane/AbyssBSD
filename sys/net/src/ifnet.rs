@@ -24,6 +24,7 @@ use abi::net::{IFT_LOOP, LINK_STATE_UP, ifcap, iff, nd6_iff, rtf};
 use crate::Family;
 use crate::addr::{In6, LOOPBACK6, from_v4, is_linklocal6, is_loopback4, prefix_match, v4_of};
 use crate::announce::Event;
+use crate::vlan::Job;
 
 /// `LOMTU`.
 pub const LOMTU: u32 = 16384;
@@ -271,6 +272,8 @@ pub struct Ifnet {
     pub bpf: Option<Arc<crate::bpf::Tap>>,
     /// Promiscuous mode's takers (`if_pcount`).
     pub pcount: u32,
+    /// Those of all multicast frames (`if_amcount`).
+    pub amcount: u32,
     /// Its link-layer multicast memberships (`if_multiaddrs`), each with
     /// its references.
     pub maddrs: Vec<([u8; 6], u32)>,
@@ -279,6 +282,8 @@ pub struct Ifnet {
     pub pcp: u8,
     /// The bridge it is a member of (`if_bridge`).
     pub bridge: Option<Arc<crate::bridge::Bridge>>,
+    /// The VLANs on it (`if_vlantrunk`).
+    pub trunk: Option<Arc<crate::vlan::Trunk>>,
     /// The device's own address, once another was given to the interface
     /// (`if_hw_addr`).
     pub hwaddr: Option<[u8; 6]>,
@@ -480,6 +485,9 @@ pub struct Net {
     /// `net.route.hash_outbound`: flows of this host's packets hashed
     /// over multipath routes, on since the first one.
     pub hash_outbound: bool,
+    /// What `vlan`s and their parents are to be told of each other, once
+    /// the lock is let go.
+    pub(crate) jobs: Vec<Job>,
 }
 
 /// An ICMPv6 message made under the interfaces' lock, for IPv6's output
@@ -601,6 +609,7 @@ impl Net {
             arpstat: crate::arp::Stat::ZERO,
             garp: Vec::new(),
             hash_outbound: false,
+            jobs: Vec::new(),
             outbox: Vec::new(),
             last_nh: 0,
             generation: 0,
@@ -663,6 +672,16 @@ impl Net {
             } else {
                 b.departed(self, index);
             }
+        }
+        // `vlan_ifdetach`: the VLANs on it lose their parent.
+        let trunk = self
+            .ifaces
+            .iter_mut()
+            .find(|i| i.index == index)
+            .and_then(|i| i.trunk.take());
+        for v in trunk.iter().flat_map(|t| t.iter()) {
+            let gone = Job::Gone(Arc::clone(v), self.owner.clone(), index);
+            self.jobs.push(gone);
         }
         let at = self.ifaces.iter().position(|i| i.index == index)?;
         // `if_detach`: IPv6's state for it goes (`in6_ifdetach`), then its
@@ -1366,6 +1385,10 @@ impl Net {
                 up: link,
             });
         }
+        if link_event.is_some() {
+            self.tell_link(index);
+        }
+        self.tell_parent(index);
         if up && !was {
             self.in6_if_up(index);
         }
@@ -1448,8 +1471,77 @@ impl Net {
         // `if_setflag`'s `rt_ifmsg`.
         let snap = ifp.clone();
         self.outbox.push(Event::Info(snap));
+        self.tell_parent(index);
         self.bump();
         Ok(())
+    }
+
+    /// Takes or lets go of the reception of every multicast frame on
+    /// interface `index` (`if_allmulti`).
+    ///
+    /// # Errors
+    ///
+    /// `ENXIO` for no such interface.
+    pub fn allmulti(&mut self, index: u16, on: bool) -> Result<(), Errno> {
+        let ifp = self.ifaces.iter_mut().find(|i| i.index == index);
+        let ifp = ifp.ok_or(Errno::ENXIO)?;
+        let was = ifp.amcount != 0;
+        ifp.amcount = if on {
+            ifp.amcount + 1
+        } else {
+            ifp.amcount.saturating_sub(1)
+        };
+        if was == (ifp.amcount != 0) {
+            return Ok(());
+        }
+        ifp.flags ^= iff::ALLMULTI;
+        ifp.tell_flags();
+        let snap = ifp.clone();
+        self.outbox.push(Event::Info(snap));
+        self.tell_parent(index);
+        self.bump();
+        Ok(())
+    }
+
+    /// Tells interface `index`'s parent, if it is a `vlan`, what it is to
+    /// receive.
+    fn tell_parent(&mut self, index: u16) {
+        let v = self.by_index(index).and_then(crate::vlan::of);
+        if let Some(v) = v.and_then(crate::vlan::Vlan::arc) {
+            self.jobs.push(Job::Parent(v));
+        }
+    }
+
+    /// Tells the VLANs on interface `index` the job `f` makes.
+    pub(crate) fn tell_vlans(&mut self, index: u16, f: impl Fn(Arc<crate::vlan::Vlan>) -> Job) {
+        let trunk = self.by_index(index).and_then(|i| i.trunk.clone());
+        let vlans = trunk.iter().flat_map(|t| t.iter());
+        self.jobs.extend(vlans.map(|v| f(Arc::clone(v))));
+    }
+
+    fn tell_link(&mut self, index: u16) {
+        if let Some((s, b)) = self.by_index(index).map(|i| (i.link_state, i.baudrate)) {
+            self.tell_vlans(index, |v| Job::Link(v, s, b));
+        }
+    }
+
+    /// Interface `index` has another address now (`iflladdr_event`): the
+    /// VLANs on it take it.
+    pub(crate) fn tell_address(&mut self, index: u16) {
+        if let Some(ll) = self.by_index(index).and_then(|i| i.lladdr) {
+            self.tell_vlans(index, |v| Job::Address(v, ll));
+        }
+    }
+
+    /// `SIOCSIFCAP` on interface `index`: `want` of its capabilities are on.
+    /// A `vlan` has those of them its parent has on, too.
+    pub fn set_caps(&mut self, index: u16, want: u32) {
+        self.with_index(index, |i| i.set_capenable(want));
+        let v = self.by_index(index).and_then(crate::vlan::of);
+        if let Some(v) = v.and_then(crate::vlan::Vlan::arc) {
+            self.jobs.push(Job::Caps(v));
+        }
+        self.tell_vlans(index, Job::Caps);
     }
 
     /// Joins link-layer group `ll` on interface `index` (`if_addmulti`):
@@ -1481,6 +1573,7 @@ impl Net {
             let list: Vec<[u8; 6]> = ifp.maddrs.iter().map(|m| m.0).collect();
             l.multicast_changed(&list);
         }
+        self.tell_parent(index);
         self.bump();
         Ok(())
     }
@@ -1510,6 +1603,7 @@ impl Net {
                 let list: Vec<[u8; 6]> = ifp.maddrs.iter().map(|m| m.0).collect();
                 l.multicast_changed(&list);
             }
+            self.tell_parent(index);
         }
         self.bump();
         Ok(())
@@ -1546,6 +1640,7 @@ impl Net {
             ifp: snap,
             up: state == LINK_STATE_UP,
         });
+        self.tell_link(index);
         self.bump();
         if let Some(b) = bridge {
             b.linkcheck(self);
@@ -1566,12 +1661,22 @@ impl Net {
     ///
     /// # Errors
     ///
-    /// `ENXIO` for no such interface.
+    /// `ENXIO` for no such interface, `EINVAL` for more than a `vlan`'s
+    /// parent has.
     pub fn set_mtu(&mut self, name: &[u8], mtu: u32) -> Result<(), Errno> {
-        let ifp = self.by_name_mut(name).ok_or(Errno::ENXIO)?;
-        if ifp.mtu == mtu {
-            return Ok(());
-        }
+        let ifp = self.by_name(name).ok_or(Errno::ENXIO)?;
+        crate::vlan::check_mtu(ifp, mtu)?;
+        let index = ifp.index;
+        self.force_mtu(index, mtu);
+        Ok(())
+    }
+
+    /// [`Net::set_mtu`] of what its device says itself.
+    pub(crate) fn force_mtu(&mut self, index: u16, mtu: u32) {
+        let ifp = self.ifaces.iter_mut().find(|i| i.index == index);
+        let Some(ifp) = ifp.filter(|i| i.mtu != mtu) else {
+            return;
+        };
         ifp.mtu = mtu;
         let snap = ifp.clone();
         // `nhops_update_ifmtu`.
@@ -1584,7 +1689,6 @@ impl Net {
         }
         self.outbox.push(Event::Info(snap));
         self.bump();
-        Ok(())
     }
 
     /// `if_setlladdr`: interface `name` gets the address `ll`, which its
@@ -1611,6 +1715,7 @@ impl Net {
                 e.set_lladdr(ll);
             }
         }
+        self.tell_address(index);
         self.bump();
         Ok(())
     }
@@ -1849,6 +1954,8 @@ pub fn loopback(index: u16, now: i64, stats: Arc<Stats>) -> Ifnet {
         link: crate::link::LinkRef(None),
         bpf: Some(crate::bpf::Tap::null()),
         pcount: 0,
+        amcount: 0,
+        trunk: None,
         maddrs: Vec::new(),
         pcp: PCP_NONE,
         bridge: None,

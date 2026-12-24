@@ -10,7 +10,7 @@
 //! sys/net/if.c (`if_simloop`).
 
 use abi::errno::Errno;
-use abi::net::{IFT_LOOP, IFT_PPP, iff};
+use abi::net::{IFT_L2VLAN, IFT_LOOP, IFT_PPP, iff};
 use mbuf::{Packet, csum, flags};
 
 use crate::Family;
@@ -116,8 +116,8 @@ fn output_in(
     if ifp.flags & (iff::UP | iff::RUNNING) != iff::UP | iff::RUNNING {
         return Err(Errno::ENETDOWN);
     }
-    let (ty, ifflags, lladdr) = (ifp.ty, ifp.flags, ifp.lladdr);
-    match ty {
+    let (ifty, ifflags, lladdr) = (ifp.ty, ifp.flags, ifp.lladdr);
+    match ifty {
         IFT_LOOP => {
             n.txq.push((ifindex, Some(family), m));
             Ok(None)
@@ -195,6 +195,12 @@ fn output_in(
                 n.isrq.push((proto, c));
             }
             ether::encap(&mut m, &Header { dst, src, ty })?;
+            // `vlan_transmit` with its parent down.
+            if ifty == IFT_L2VLAN
+                && let Some(l) = n.by_index(ifindex).and_then(|i| i.link.0.as_ref())
+            {
+                l.ready()?;
+            }
             if direct
                 && m.hdr.flags & flags::VLANTAG == 0
                 && let Some(i) = n.by_index(ifindex)

@@ -174,7 +174,19 @@ pub(crate) fn ifioctl(
         }
         sio::SIOCIFCREATE | sio::SIOCIFCREATE2 => {
             priv_check(Priv::NetIfcreate)?;
-            let name = net::clone::create(&curvnet(), name_of(arg), &super::clone_ctx())?;
+            let vn = curvnet();
+            // `ifr_data`: a `struct vlanreq`, from the cloner that reads one.
+            let data = data_ptr(arg);
+            let vlan = if req == sio::SIOCIFCREATE2
+                && data != 0
+                && net::vlan::is_name(&vn, name_of(arg))
+            {
+                Some(vlanreq(data)?)
+            } else {
+                None
+            };
+            let name =
+                net::clone::create_with(&vn, name_of(arg), vlan.as_ref(), &super::clone_ctx())?;
             // The name it got (`if_clone_create` copies it back).
             arg[..IFNAMSIZ].fill(0);
             let n = name.len().min(IFNAMSIZ - 1);
@@ -220,6 +232,8 @@ pub(crate) fn ifioctl(
         sio::SIOCADDMULTI | sio::SIOCDELMULTI => return multi(req == sio::SIOCADDMULTI, arg),
         sio::SIOCSLANPCP | sio::SIOCGLANPCP => return lanpcp(req, arg),
         sio::SIOCGIFSTATUS => return status(arg),
+        sio::SIOCSETVLAN => return set_vlan(arg),
+        sio::SIOCGETVLAN => return get_vlan(arg),
         // `lo_ioctl` takes none of these.
         sio::SIOCGIFCAPNV | sio::SIOCGTUNFIB => {
             ifp(&curvnet().net.lock(), arg)?;
@@ -236,6 +250,87 @@ pub(crate) fn ifioctl(
             Err(Errno::EOPNOTSUPP)
         }
     }
+}
+
+/// The user address in a request (`ifr_data`).
+fn data_ptr(arg: &[u8]) -> u64 {
+    let b = arg.get(IFRU..IFRU + 8).and_then(|b| b.try_into().ok());
+    b.map_or(0, u64::from_ne_bytes)
+}
+
+/// The `struct vlanreq` at `ptr`: the parent's name, the VLAN, and its
+/// EtherType.
+fn vlanreq(ptr: u64) -> Result<net::vlan::Params, Errno> {
+    let mut r = [0u8; IFNAMSIZ + 4];
+    uaccess::copy_in(&mut r, ptr)?;
+    let half = |at: usize| u16::from_ne_bytes([r[IFNAMSIZ + at], r[IFNAMSIZ + at + 1]]);
+    Ok(net::vlan::Params {
+        parent: name_of(&r).to_vec(),
+        vid: half(0),
+        proto: half(2),
+    })
+}
+
+/// The interface of a `vlan`'s request; `EPERM` in a jail it was given to
+/// (`vlan_ioctl`), `EINVAL` if it is another's.
+fn vlan_at_home<'a>(
+    n: &'a Net,
+    vnet: u32,
+    arg: &[u8],
+) -> Result<(&'a Ifnet, &'a net::vlan::Vlan), Errno> {
+    let i = ifp(n, arg)?;
+    let v = net::vlan::of(i).ok_or(Errno::EINVAL)?;
+    if i.home != vnet {
+        return Err(Errno::EPERM);
+    }
+    Ok((i, v))
+}
+
+/// `SIOCSETVLAN`: which VLAN of what a `vlan` is; of nothing for no name.
+fn set_vlan(arg: &[u8]) -> Result<usize, Errno> {
+    let vn = curvnet();
+    ifp(&vn.net.lock(), arg)?;
+    priv_check(Priv::NetHwioctl)?;
+    vlan_at_home(&vn.net.lock(), vn.id, arg)?;
+    let r = vlanreq(data_ptr(arg))?;
+    if r.parent.is_empty() {
+        let link = {
+            let n = vn.net.lock();
+            vlan_at_home(&n, vn.id, arg)?.0.link.0.clone()
+        };
+        let v = link.as_ref().and_then(|l| l.as_any().downcast_ref());
+        let v: &net::vlan::Vlan = v.ok_or(Errno::EINVAL)?;
+        v.unconfig();
+        return Ok(0);
+    }
+    let mut n = vn.net.lock();
+    let (i, _) = vlan_at_home(&n, vn.id, arg)?;
+    let (index, member) = (i.index, i.bridge.is_some());
+    let p = n.by_name(&r.parent).ok_or(Errno::ENOENT)?;
+    // A `vlan` on a bridge is no bridge's member.
+    if member && p.ty == abi::net::IFT_BRIDGE {
+        return Err(Errno::EINVAL);
+    }
+    let parent = p.index;
+    net::vlan::config(&mut n, index, parent, r.vid, r.proto)?;
+    Ok(0)
+}
+
+/// `SIOCGETVLAN`: all zero without a parent.
+fn get_vlan(arg: &[u8]) -> Result<usize, Errno> {
+    let mut r = [0u8; IFNAMSIZ + 4];
+    {
+        let vn = curvnet();
+        let n = vn.net.lock();
+        if let Some(p) = vlan_at_home(&n, vn.id, arg)?.1.params(&n) {
+            let len = p.parent.len().min(IFNAMSIZ - 1);
+            r[..len].copy_from_slice(&p.parent[..len]);
+            r[IFNAMSIZ..IFNAMSIZ + 2].copy_from_slice(&p.vid.to_ne_bytes());
+            r[IFNAMSIZ + 2..].copy_from_slice(&p.proto.to_ne_bytes());
+        }
+    }
+    uaccess::copy_out(data_ptr(arg), &r)?;
+    Ok(0)
 }
 
 /// `SIOCSIFNAME` (`if_rename`): the new name is at `ifr_data`.
@@ -513,12 +608,29 @@ fn multi(add: bool, arg: &mut [u8]) -> Result<usize, Errno> {
 }
 
 /// `ether_ioctl`'s `SIOCSLANPCP` and `SIOCGLANPCP` (`ifr_lan_pcp`): an
-/// Ethernet interface's priority, 0 to 7 or none; `EINVAL` elsewhere.
+/// Ethernet interface's priority, 0 to 7 or none; and `SIOCSVLANPCP` and
+/// `SIOCGVLANPCP`, the same requests of a `vlan`, which always has one.
+/// `EINVAL` elsewhere.
 fn lanpcp(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
     let name = name_of(arg).to_vec();
     let v = curvnet();
     let mut n = v.net.lock();
     let i = n.by_name(&name).ok_or(Errno::ENXIO)?;
+    if net::vlan::of(i).is_some() {
+        let (_, vlan) = vlan_at_home(&n, v.id, arg)?;
+        if req == sio::SIOCGLANPCP {
+            arg[IFRU] = vlan.pcp();
+            return Ok(0);
+        }
+        priv_check(Priv::NetSetlanpcp)?;
+        let pcp = arg[IFRU];
+        if pcp > net::vlan::PCP_MAX {
+            return Err(Errno::EINVAL);
+        }
+        vlan.set_pcp(pcp);
+        n.with_iface(&name, |i| i.pcp = pcp);
+        return Ok(0);
+    }
     if i.ty != abi::net::IFT_ETHER {
         return Err(Errno::EINVAL);
     }
@@ -593,7 +705,8 @@ fn set(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
             if want & !i.capabilities != 0 {
                 return Err(Errno::EINVAL);
             }
-            n.with_iface(&name, |i| i.set_capenable(want));
+            let index = i.index;
+            n.set_caps(index, want);
         }
         sio::SIOCSIFFIB => {
             priv_check(Priv::NetSetiffib)?;

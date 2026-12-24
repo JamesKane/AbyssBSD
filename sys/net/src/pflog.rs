@@ -132,6 +132,8 @@ pub(crate) fn create(vnet: &Arc<Vnet>, unit: i32, now: i64) -> String {
         baudrate: 0,
         bpf: Some(Arc::clone(&log.tap)),
         pcount: 0,
+        amcount: 0,
+        trunk: None,
         maddrs: Vec::new(),
         pcp: PCP_NONE,
         bridge: None,

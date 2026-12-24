@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use abi::errno::Errno;
 use abi::inet::{AF_INET, AF_INET6, AF_UNSPEC};
-use abi::net::{iff, rtf};
+use abi::net::{IFT_ETHER, IFT_L2VLAN, iff, rtf};
 
 use crate::Family;
 use crate::addr::{In6, from_v4, is_linklocal6, router_family, v4_of};
@@ -104,12 +104,14 @@ mod nda {
 /// Attributes, by their `abi` names.
 mod ifla {
     pub(super) use abi::netlink::{
-        IF_OPER_DOWN as OPER_DOWN, IF_OPER_UP as OPER_UP, IFLA_ADDRESS as ADDRESS,
-        IFLA_BROADCAST as BROADCAST, IFLA_CARRIER as CARRIER, IFLA_FREEBSD as FREEBSD,
-        IFLA_IFALIAS as IFALIAS, IFLA_IFNAME as IFNAME, IFLA_INFO_KIND as INFO_KIND,
+        IF_OPER_DOWN as OPER_DOWN, IF_OPER_UNKNOWN as OPER_UNKNOWN, IF_OPER_UP as OPER_UP,
+        IFLA_ADDRESS as ADDRESS, IFLA_BROADCAST as BROADCAST, IFLA_CARRIER as CARRIER,
+        IFLA_FREEBSD as FREEBSD, IFLA_IFALIAS as IFALIAS, IFLA_IFNAME as IFNAME,
+        IFLA_INFO_DATA as INFO_DATA, IFLA_INFO_KIND as INFO_KIND, IFLA_LINK as LINK,
         IFLA_LINKINFO as LINKINFO, IFLA_MTU as MTU, IFLA_NEW_IFINDEX as NEW_IFINDEX,
         IFLA_OPERSTATE as OPERSTATE, IFLA_PROMISCUITY as PROMISCUITY, IFLA_STATS64 as STATS64,
-        IFLAF_CAPS as CAPS, IFLAF_ORIG_HWADDR as ORIG_HWADDR, NLA_BITSET_MASK as BITSET_MASK,
+        IFLA_VLAN_ID as VLAN_ID, IFLA_VLAN_PROTOCOL as VLAN_PROTOCOL, IFLAF_CAPS as CAPS,
+        IFLAF_ORIG_HWADDR as ORIG_HWADDR, NLA_BITSET_MASK as BITSET_MASK,
         NLA_BITSET_SIZE as BITSET_SIZE, NLA_BITSET_VALUE as BITSET_VALUE,
     };
 }
@@ -467,12 +469,15 @@ fn dispatch(
 fn link_msg(ctx: &Ctx, h: &Hdr, n: &Net, i: &crate::ifnet::Ifnet, multi: bool) -> Vec<u8> {
     let flags = if multi { h.flags | nlm::MULTI } else { h.flags };
     let mut m = Msg::new(ty::NEWLINK, flags, h.seq, ctx.port);
-    // `get_operstate`: an Ethernet interface's from its media, others'
-    // from `IFF_UP`.
-    let up = match i.link.0.as_ref().and_then(|l| l.media()) {
-        Some(md) if i.ty == abi::net::IFT_ETHER => md.status & crate::link::ifm::ACTIVE != 0,
-        _ => i.flags & iff::UP != 0,
+    // `get_operstate`: an Ethernet interface's and a `vlan`'s from the media
+    // (a `vlan` without a parent has none), others' from `IFF_UP`.
+    let media = i.link.0.as_ref().and_then(|l| l.media());
+    let state = match media.map(|md| md.status & crate::link::ifm::ACTIVE != 0) {
+        Some(active) if matches!(i.ty, IFT_ETHER | IFT_L2VLAN) => Some(active),
+        None if i.ty == IFT_L2VLAN => None,
+        _ => Some(i.flags & iff::UP != 0),
     };
+    let up = state == Some(true);
     let mut ifi = [0u8; 16];
     ifi[0] = AF_UNSPEC;
     ifi[2..4].copy_from_slice(&u16::from(i.ty).to_ne_bytes());
@@ -483,7 +488,11 @@ fn link_msg(ctx: &Ctx, h: &Hdr, n: &Net, i: &crate::ifnet::Ifnet, multi: bool) -
     m.string(ifla::IFNAME, i.name.as_bytes());
     m.u8(
         ifla::OPERSTATE,
-        if up { ifla::OPER_UP } else { ifla::OPER_DOWN },
+        match state {
+            Some(true) => ifla::OPER_UP,
+            Some(false) => ifla::OPER_DOWN,
+            None => ifla::OPER_UNKNOWN,
+        },
     );
     m.u8(ifla::CARRIER, u8::from(up));
     if let Some(a) = &i.lladdr {
@@ -527,8 +536,103 @@ fn link_msg(ctx: &Ctx, h: &Hdr, n: &Net, i: &crate::ifnet::Ifnet, multi: bool) -
     }
     m.attr(ifla::STATS64, &sb);
     m.u32(ifla::PROMISCUITY, u32::from(i.flags & iff::PROMISC != 0));
-    let _ = (n, ifla::ADDRESS, ifla::ORIG_HWADDR);
+    let _ = n;
+    clone_attrs(&mut m, i);
     m.finish()
+}
+
+/// `ifc_dump_ifp_nl`: the cloner that made interface `i`, and a `vlan`'s
+/// parent, VLAN and EtherType (`vlan_clone_dump_nl`).
+fn clone_attrs(m: &mut Msg, i: &crate::ifnet::Ifnet) {
+    if !crate::clone::cloners().contains(&i.dname) {
+        return;
+    }
+    let vlan = crate::vlan::of(i).map(crate::vlan::Vlan::info);
+    if let Some((parent, ..)) = vlan.filter(|v| v.0 != 0) {
+        m.u32(ifla::LINK, u32::from(parent));
+    }
+    let info = m.nest(ifla::LINKINFO);
+    m.string(ifla::INFO_KIND, i.dname.as_bytes());
+    if let Some((_, vid, proto)) = vlan {
+        let data = m.nest(ifla::INFO_DATA);
+        m.attr(ifla::VLAN_ID, &vid.to_ne_bytes());
+        m.attr(ifla::VLAN_PROTOCOL, &proto.to_ne_bytes());
+        m.end_nest(data);
+    }
+    m.end_nest(info);
+}
+
+/// `IFLA_VLAN_ID` and `IFLA_VLAN_PROTOCOL` of a request's `IFLA_INFO_DATA`,
+/// `None` without one.
+fn vlan_attrs(a: &[(u16, &[u8])]) -> Option<(Option<u16>, u16)> {
+    let info = attrs(find(a, ifla::LINKINFO)?);
+    let data = attrs(find(&info, ifla::INFO_DATA)?);
+    let get = |t| find(&data, t).filter(|d| d.len() == 2).map(|d| rd16(d, 0));
+    let proto = get(ifla::VLAN_PROTOCOL).unwrap_or(crate::ether::ty::VLAN);
+    Some((get(ifla::VLAN_ID), proto))
+}
+
+/// `vlan_clone_create_nl`: the `vlan` that a request asks for, on the
+/// interface of index `parent`.
+fn vlan_params(
+    n: &Net,
+    parent: u32,
+    a: &[(u16, &[u8])],
+    o: &mut Outcome,
+) -> Result<crate::vlan::Params, Errno> {
+    let Some((vid, proto)) = vlan_attrs(a) else {
+        o.msg = Some(b"vlan id is required, guessing not supported");
+        return Err(Errno::EOPNOTSUPP);
+    };
+    // `DOT1Q_VID_MAX`; `0xFEFE` stands for none given.
+    let vid = vid.unwrap_or(0xfefe);
+    if vid > 4094 {
+        o.text = Some(alloc::format!("Invalid VID: {vid}").into_bytes());
+        return Err(Errno::EINVAL);
+    }
+    if proto != crate::ether::ty::VLAN && proto != crate::ether::ty::QINQ {
+        o.text = Some(alloc::format!("Unsupported ethertype: 0x{proto:04X}").into_bytes());
+        return Err(Errno::EOPNOTSUPP);
+    }
+    let Some(p) = n.ifaces.iter().find(|i| u32::from(i.index) == parent) else {
+        o.text = Some(no_parent(parent));
+        return Err(Errno::ENOENT);
+    };
+    Ok(crate::vlan::Params {
+        parent: p.name.as_bytes().to_vec(),
+        vid,
+        proto,
+    })
+}
+
+fn no_parent(index: u32) -> Vec<u8> {
+    alloc::format!("unable to find parent interface {index}").into_bytes()
+}
+
+/// `vlan_clone_modify_nl`: a request on `vlan` `name` that says which VLAN
+/// of what it is to be (`IFLA_LINK`).
+fn modify_vlan(
+    net: &NetLock,
+    name: &[u8],
+    a: &[(u16, &[u8])],
+    o: &mut Outcome,
+) -> Result<(), Errno> {
+    let mut n = net.lock();
+    let i = n.by_name(name).ok_or(Errno::ENOENT)?;
+    let index = i.index;
+    if crate::vlan::of(i).is_none() {
+        return Ok(());
+    }
+    let Some((vid, proto)) = vlan_attrs(a) else {
+        return Ok(());
+    };
+    let link = find(a, ifla::LINK).map_or(0, |d| rd32(d, 0));
+    let Some(p) = n.ifaces.iter().find(|i| u32::from(i.index) == link) else {
+        o.text = Some(no_parent(link));
+        return Err(Errno::ENOENT);
+    };
+    let p = p.index;
+    crate::vlan::config(&mut n, index, p, vid.unwrap_or(0), proto)
 }
 
 /// `rtnl_handle_getlink`.
@@ -667,7 +771,12 @@ fn newlink(
         }
         // `ifc_create_ifp_nl`: the cloner is the name's, `EINVAL` if it
         // has none.
-        let made = crate::clone::create(links.vnet, name, links.clone)?;
+        let vlan = if crate::vlan::is_name(links.vnet, name) {
+            Some(vlan_params(&net.lock(), index, &a, o)?)
+        } else {
+            None
+        };
+        let made = crate::clone::create_with(links.vnet, name, vlan.as_ref(), links.clone)?;
         let r = modify_link(ctx, net, made.as_bytes(), body, &a, o);
         // `nl_store_ifp_cookie`: the new interface's index and name, for
         // the acknowledgement.
@@ -709,6 +818,7 @@ fn newlink(
         });
         return Err(Errno::ENOENT);
     };
+    modify_vlan(net, found.as_bytes(), &a, o)?;
     modify_link(ctx, net, found.as_bytes(), body, &a, o)
 }
 

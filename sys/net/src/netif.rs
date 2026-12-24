@@ -140,6 +140,8 @@ pub fn attach_ether(e: &Ether, port: &Arc<Port>, link: Arc<dyn Link>) -> String 
         link: LinkRef(Some(link)),
         bpf: Some(Arc::clone(&port.tap)),
         pcount: 0,
+        amcount: 0,
+        trunk: None,
         maddrs: alloc::vec::Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,

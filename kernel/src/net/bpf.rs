@@ -343,9 +343,13 @@ fn send(out: net::bpf::Outgoing) -> Result<(), Errno> {
     let (Some(v), index) = out.tap.home() else {
         return Err(Errno::ENXIO);
     };
+    let mut out = out;
     let (link, flags) = {
         let n = v.net.lock();
         let i = n.by_index(index).ok_or(Errno::ENXIO)?;
+        if out.tap.dlt == abi::bpf::dlt::EN10MB {
+            net::ether::prioritize(&v.vlan, i, &mut out.frame)?;
+        }
         (i.link.0.clone().ok_or(Errno::ENXIO)?, i.flags)
     };
     let back = if out.feedback {
