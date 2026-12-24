@@ -367,10 +367,15 @@ The planned checks:
 - **The limit then held** for at least 18 minutes of idling (`MSLT` 100, `MSTc` 17, `MSLG` 2), with the CPU and GPUs settling near
   61 °C at 2600 rpm, `TA0V` 40 °C. The fork saw it released at about 58 °C, which a warm machine with undriven GPUs may not reach.
   The processor's clock was not read; the codes are those the fork saw with PROCHOT and 1.2 GHz.
-- **Left:** the same run again once the GPU driver can put the idle D700s in their low state, to see what their heat costs.
+- **The same load with bus 2's GPU at its lowest level** (`si_power=5`; bus 6's still undriven, as it has the monitor), begun at
+  the same GPU temperature: the limit came at **21.5 minutes instead of 15**. At 14 minutes the CPU was at 78.4 °C (81.9 before),
+  the GPUs at 67.7 and 69.1 °C (72.2 and 72.7). Still no plateau: the GPUs gained about 0.5 °C a minute when it ended, at CPU
+  82.0 °C, GPUs 71.5 and 72.6 °C. This run idled 6 minutes first and the other 37 seconds, one run each.
+- **Left:** whether macOS, which manages both GPUs, holds this load for 30 minutes on this machine; the machine's air flow (the
+  owner may look); bus 6's GPU.
 - **Root port 3 is probably the rear socket that never responded**: it logs three `Transaction` failures at every boot, and again
-  when a Sound Blaster went into that socket. The enclosure is on port 2, at USB 2 speed in either socket; the only cable to
-  hand is suspected.
+  when a Sound Blaster went into that socket. The enclosure ran at USB 2 speed in two sockets with a USB-C
+  to USB-A cable; with a USB-C to USB-C cable through the hub it runs at 5 Gb/s (142 MB/s read), so the first cable is suspected.
 - The fork's machine locked up as its GUI installer started (owner; cause never proven). A processor-only load does not
   clear that: the GPU driver's first runs go in steps, with a guard on the temperatures.
 
