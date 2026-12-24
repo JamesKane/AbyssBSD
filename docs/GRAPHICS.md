@@ -2965,7 +2965,7 @@ drew it, 3 again. So the memory's clock changed under the picture several times;
 
 ### 18.36 Video memory past the processor's window (2026-12-24)
 
-**Built, not yet run on the machine.** Programs had what was left of the 256 MiB window: 184 MiB on bus 2, 136 on bus 6, of which one desktop took 118. They now have the other 5.75 GiB of each GPU too. The reference is
+**Done: ran on the machine on 2026-12-24.** Programs had what was left of the 256 MiB window: 184 MiB on bus 2, 136 on bus 6, of which one desktop took 118. They now have the other 5.75 GiB of each GPU too. The reference is
 `amdgpu_object.c` (`amdgpu_bo_placement_from_domain`, `amdgpu_bo_fault_reserve_notify`). Neither video BIOS keeps any of the memory for itself (`VRAM_UsageByFirmware`: 0 KiB).
 
 - **Two pools (`drmn/src/amd/vram.rs`, `VideoMemory`):** *near*, in the window, and *far*, from 256 MiB to the end. The radeonsi driver says of every tiled texture that the processor will never touch it: those go far, or near if
@@ -2981,6 +2981,10 @@ drew it, 3 again. So the memory's clock changed under the picture several times;
 - **`tests/graphics/amdfar_si.c`:** what is above, by raw requests, with one of 1 GiB.
 - **Limits:** a buffer is one run of memory, at most a quarter of its pool; nothing is moved out for another's sake: when a pool is full, new buffers go elsewhere. The page tables (24 MiB) reach about 8 GiB of mappings, for all
   programs together.
+
+**On the machine (`0ab52778`),** both GPUs in one cold boot, both managed and idle beside each other: `amdfar_si` passed on each, with 6,064 and 6,016 MiB told of. 16 MiB moved into the window in 1 to 3 ms, and twenty times beside
+8.7 million jobs of another thread; 1 GiB was cleared in 40 ms. 16 MiB to system memory, the window being full, took 1.4 s: the processor reads the bounce buffer a word at a time (a DMA engine could write to system memory itself, through the driver's
+own table; **to do**). The desktop on bus 6: 98 MiB past the window and 19 of the 136 MiB in it, where it had 116 of them; jellyfish 6833 frames a second (6822 before); no fault, no reset, 58.1 °C at most by the Mac's sensors.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
