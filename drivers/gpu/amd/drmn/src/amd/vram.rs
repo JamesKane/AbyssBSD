@@ -7,6 +7,8 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use sync::SpinLock;
 
 const PAGE: u64 = 4096;
@@ -24,6 +26,9 @@ pub(crate) struct VramBlock {
     pool: Arc<VramPool>,
     first: u64,
     pages: u64,
+    /// Whether a job or a program may have written to it since it was
+    /// cleared.
+    used: AtomicBool,
 }
 
 impl VramPool {
@@ -63,6 +68,7 @@ impl VramPool {
             pool: Arc::clone(self),
             first,
             pages,
+            used: AtomicBool::new(false),
         }))
     }
 
@@ -83,6 +89,14 @@ impl VramPool {
 }
 
 impl VramBlock {
+    pub(crate) fn mark_used(&self) {
+        self.used.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_used(&self) -> bool {
+        self.used.load(Ordering::Acquire)
+    }
+
     /// Its first byte, as an offset in video memory.
     pub(crate) fn offset(&self) -> u64 {
         self.first * PAGE

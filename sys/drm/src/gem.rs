@@ -260,6 +260,19 @@ impl Gem {
         drop(old);
     }
 
+    /// Whether a program has its pages in its address space.
+    #[must_use]
+    pub fn is_mapped(&self) -> bool {
+        self.object.is_mapped()
+    }
+
+    /// Whether another may know it by more than the one handle: it has two,
+    /// or a name.
+    #[must_use]
+    pub fn is_known_elsewhere(&self) -> bool {
+        self.handles.load(Ordering::Relaxed) > 1 || self.name.load(Ordering::Relaxed) != 0
+    }
+
     /// Whether any file has a handle of it.
     #[must_use]
     pub fn has_handle(&self) -> bool {
@@ -484,6 +497,30 @@ impl HandleTable {
             self.slots.pop();
         }
         g
+    }
+
+    /// Has `handle` name `new` if it still names `old`. What it no longer
+    /// names, to be dropped without a lock.
+    ///
+    /// # Errors
+    ///
+    /// `new` back, if it names something else by now.
+    pub fn replace(
+        &mut self,
+        handle: u32,
+        old: &Arc<Gem>,
+        new: Arc<Gem>,
+    ) -> Result<Arc<Gem>, Arc<Gem>> {
+        let slot = usize::try_from(handle)
+            .ok()
+            .and_then(|h| self.slots.get_mut(h.checked_sub(1)?)?.as_mut())
+            .filter(|g| Arc::ptr_eq(g, old));
+        let Some(slot) = slot else {
+            return Err(new);
+        };
+        old.handles.fetch_sub(1, Ordering::Relaxed);
+        new.handles.fetch_add(1, Ordering::Relaxed);
+        Ok(core::mem::replace(slot, new))
     }
 
     /// The handle that names `gem` in this file, if any: importing a

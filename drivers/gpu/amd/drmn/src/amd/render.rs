@@ -22,7 +22,7 @@ use drm::IoctlCx;
 use sync::{PreemptLock, SpinLock};
 use vgapci::Aperture;
 
-use super::vram::VramPool;
+use super::vram::{VramBlock, VramPool};
 
 /// The largest buffer: 1 GiB.
 const MAX_BO: u64 = 1 << 30;
@@ -228,6 +228,11 @@ pub(crate) trait Chip: Send + Sync + Sized + 'static {
     /// How long a job may go without the engine finishing anything before
     /// the ring is reset.
     const HANG_NS: u64;
+    /// Whether its video memory is a card's own: it is given to every buffer
+    /// it is asked for, one that is shared leaves it, and the processor is
+    /// who reads that one. If not, the engines and the display read system
+    /// memory as well, and a buffer that may be shared starts there.
+    const DISCRETE: bool;
 
     fn log(&self, args: core::fmt::Arguments<'_>);
     /// Work on the hardware, which the driver's stop waits for; `None` once
@@ -333,6 +338,9 @@ struct Mapping {
     va: u64,
     pages: u64,
     gem: Arc<drm::gem::Gem>,
+    /// The first page of the buffer that it maps, and `AMDGPU_VM_PAGE_*`.
+    first: usize,
+    flags: u32,
 }
 
 /// A mapping its client removed while jobs of its address space could still
@@ -343,6 +351,25 @@ struct Retired {
     mapping: Mapping,
     /// The last job of the address space on each engine when it was removed.
     after: [u32; ENGINES],
+}
+
+/// The video memory a buffer is in, if it is in the pool.
+fn block_of(gem: &drm::gem::Gem) -> Option<&VramBlock> {
+    gem.tag().and_then(|t| (**t).downcast_ref())
+}
+
+/// Copies what a buffer holds to another, of system memory, by the
+/// processor: slowly, for each word is read across the bus.
+fn copy_out_of_video(gpu: &Aperture, block: &VramBlock, to: &drm::gem::Gem) -> Result<(), Errno> {
+    let mut page = [0u8; 4096];
+    for n in 0..to.pages() {
+        let first = usize::try_from(block.offset() + n * 4096).map_err(|_| Errno::EINVAL)?;
+        for (at, word) in (first..).step_by(4).zip(page.as_chunks_mut::<4>().0) {
+            *word = gpu.vram_read32(at).ok_or(Errno::EIO)?.to_le_bytes();
+        }
+        to.with_page(n, &mut |p| p.write(&page))?;
+    }
+    Ok(())
 }
 
 /// Whether every engine that ran a job of `after` (0: none) has finished it,
@@ -445,6 +472,8 @@ pub(crate) struct Render<C: Chip> {
     /// how many asked for it, and how many of those could be shared.
     vram: Arc<VramPool>,
     vram_made: AtomicU64,
+    /// Buffers that left it to be shared.
+    moved: AtomicU64,
     vram_asked: AtomicU64,
     vram_asked_shared: AtomicU64,
     /// What buffer requests asked: all, with the write-combined flag, local
@@ -500,6 +529,7 @@ impl<C: Chip> Render<C> {
             pages_mapped: AtomicU64::new(0),
             pages_fragmented: AtomicU64::new(0),
             vram_made: AtomicU64::new(0),
+            moved: AtomicU64::new(0),
             vram_asked: AtomicU64::new(0),
             vram_asked_shared: AtomicU64::new(0),
             asks: AtomicU64::new(0),
@@ -514,7 +544,7 @@ impl<C: Chip> Render<C> {
         alloc::format!(
             "{} submissions ({} switched address space, {} did not), {} with a buffer list, {} with inline buffer handles, {} ring resets, {} deadline hints; \
              {} dependencies on other engines ({} not yet finished); \
-             {} pages mapped, {} in fragments; buffer requests: {} ({} write-combined, {} MiB of them; {} local); {} asked for video memory ({} that could be shared), {} made there, {} KiB of {} KiB in use",
+             {} pages mapped, {} in fragments; buffer requests: {} ({} write-combined, {} MiB of them; {} local); {} asked for video memory ({} that could be shared), {} made there, {} moved to be shared, {} KiB of {} KiB in use",
             self.cs_count.load(Ordering::Relaxed),
             self.vm_flushed.load(Ordering::Relaxed),
             self.vm_skipped.load(Ordering::Relaxed),
@@ -533,6 +563,7 @@ impl<C: Chip> Render<C> {
             self.vram_asked.load(Ordering::Relaxed),
             self.vram_asked_shared.load(Ordering::Relaxed),
             self.vram_made.load(Ordering::Relaxed),
+            self.moved.load(Ordering::Relaxed),
             self.vram.used() >> 10,
             self.vram.total() >> 10,
         )
@@ -663,7 +694,9 @@ impl<C: Chip> Render<C> {
                 while i < fs.retired.len() {
                     if all_passed(&fs.retired[i].after, &finished) {
                         let r = fs.retired.swap_remove(i);
-                        chip.unmap(&mut fs.space, r.mapping.va, r.mapping.pages);
+                        if r.mapping.pages != 0 {
+                            chip.unmap(&mut fs.space, r.mapping.va, r.mapping.pages);
+                        }
                         self.vm_changed();
                         gone.push(r);
                     } else {
@@ -896,7 +929,7 @@ impl<C: Chip> Render<C> {
         }
         // (Only where the processor's window onto video memory reaches.)
         let window = chip.aperture()?.vram_len().unwrap_or(0) as u64;
-        let block = if asked && local && size <= self.vram.total() / 4 {
+        let block = if asked && (local || C::DISCRETE) && size <= self.vram.total() / 4 {
             self.vram
                 .alloc(size)
                 .filter(|b| b.offset() + size <= window)
@@ -918,13 +951,16 @@ impl<C: Chip> Render<C> {
             // Write-combined when the client says it only writes the buffer
             // from the processor (what Mesa does for most): the engines read
             // such memory without snooping the processor's caches.
-            None if r.flags & uapi::gem_flag::CPU_GTT_USWC != 0 => cx.new_gem(
-                size,
-                drm::gem::Placement {
-                    cache: drm::gem::CacheMode::WriteCombine,
-                    ..drm::gem::Placement::SYSTEM_COHERENT
-                },
-            )?,
+            // On a card, one that was to be in video memory may be shared, for
+            // the processor to read.
+            None if r.flags & uapi::gem_flag::CPU_GTT_USWC != 0 && !(C::DISCRETE && asked) => cx
+                .new_gem(
+                    size,
+                    drm::gem::Placement {
+                        cache: drm::gem::CacheMode::WriteCombine,
+                        ..drm::gem::Placement::SYSTEM_COHERENT
+                    },
+                )?,
             None => cx.new_gem(size, drm::gem::Placement::SYSTEM_COHERENT)?,
         };
         self.with_file(&chip, cx.file_id(), |_, c| {
@@ -998,6 +1034,8 @@ impl<C: Chip> Render<C> {
                         va: r.va_address,
                         pages,
                         gem,
+                        first,
+                        flags: r.flags,
                     });
                     self.vm_changed();
                     Ok(())
@@ -1021,6 +1059,107 @@ impl<C: Chip> Render<C> {
                 done
             }
             _ => Err(Errno::EINVAL),
+        }
+    }
+
+    /// A buffer of system memory in place of `gem`, which is in video memory
+    /// and is to be shared: with the same contents, and at the same addresses
+    /// for the engines. Programs share a buffer before they use it, so there
+    /// is mostly nothing to copy.
+    pub(crate) fn move_to_share(
+        &self,
+        cx: &IoctlCx<'_>,
+        gem: &Arc<drm::gem::Gem>,
+    ) -> Result<Arc<drm::gem::Gem>, Errno> {
+        let chip = self.chip()?;
+        let _inside = chip.enter().ok_or(Errno::ENODEV)?;
+        chip.ready(cx.sleepable())?;
+        let block = block_of(gem).ok_or(Errno::EOPNOTSUPP)?;
+        // What the processor has mapped would go on being the old one.
+        if gem.is_mapped() || gem.is_known_elsewhere() {
+            chip.log(format_args!("render: a buffer to be shared is in use"));
+            return Err(Errno::EBUSY);
+        }
+        let new = cx.unnamed_gem(gem.size(), drm::gem::Placement::SYSTEM_COHERENT)?;
+        new.set_metadata(gem.metadata());
+        new.populate_runs(0, new.pages());
+        let frames = new.frames()?;
+        let file = cx.file_id();
+        loop {
+            // Until no job of the program's runs: one could be writing to it.
+            self.wait_idle(cx, &chip, file)?;
+            let used = block.is_used();
+            if used {
+                chip.log(format_args!(
+                    "render: {} KiB in use are copied to be shared",
+                    gem.size() >> 10
+                ));
+                copy_out_of_video(&*chip.aperture()?, block, &new)?;
+            }
+            let moved = self.with_file(&chip, file, |fs, _| {
+                let finished = Self::finished(&chip);
+                if !all_passed(&fs.last, &finished) || block.is_used() != used {
+                    return Ok(false);
+                }
+                let after = fs.last;
+                let FileState {
+                    space,
+                    maps,
+                    retired,
+                    ..
+                } = fs;
+                for m in maps.iter_mut().filter(|m| Arc::ptr_eq(&m.gem, gem)) {
+                    let pages = usize::try_from(m.pages).unwrap_or(0);
+                    let frames = frames.get(m.first..m.first + pages).ok_or(Errno::EINVAL)?;
+                    chip.unmap(space, m.va, m.pages);
+                    let range = Range {
+                        va: m.va,
+                        gem: &new,
+                        frames,
+                        flags: m.flags,
+                    };
+                    // Its tables are there: this takes no memory.
+                    chip.map(space, &range)?;
+                    let old = core::mem::replace(&mut m.gem, Arc::clone(&new));
+                    // The old memory is kept as an unmapped buffer's is, for a
+                    // job that another thread has on its way.
+                    retired.push(Retired {
+                        mapping: Mapping {
+                            va: m.va,
+                            pages: 0,
+                            gem: old,
+                            first: 0,
+                            flags: 0,
+                        },
+                        after,
+                    });
+                    self.retire(&after);
+                }
+                self.vm_changed();
+                Ok(true)
+            })?;
+            if moved {
+                self.moved.fetch_add(1, Ordering::Relaxed);
+                self.reap(&chip);
+                return Ok(new);
+            }
+        }
+    }
+
+    /// Waits until every job of `file`'s is done.
+    fn wait_idle(&self, cx: &IoctlCx<'_>, chip: &C, file: u64) -> Result<(), Errno> {
+        loop {
+            let last = self.with_file(chip, file, |fs, _| Ok(fs.last))?;
+            if all_passed(&last, &Self::finished(chip)) {
+                return Ok(());
+            }
+            if sched::current().is_interrupted() {
+                return Err(Errno::EINTR);
+            }
+            for e in Engine::all() {
+                self.hang_check(chip, e);
+            }
+            bus::manager().sleep_ms(cx.sleepable(), 1);
         }
     }
 
@@ -1197,6 +1336,9 @@ impl<C: Chip> Render<C> {
         .into_iter()
         .filter_map(|h| cx.gem(h))
         .collect();
+        bos.iter()
+            .filter_map(|b| block_of(b))
+            .for_each(VramBlock::mark_used);
         // A point that does not follow the last is refused before the job
         // runs, not after.
         for (h, point) in &out_syncobjs {
@@ -1255,6 +1397,8 @@ impl<C: Chip> Render<C> {
                             va,
                             pages: 1,
                             gem: Arc::clone(gem),
+                            first: 0,
+                            flags: 0,
                         });
                     }
                     Some(at + offset)
@@ -1414,6 +1558,9 @@ impl<C: Chip> Render<C> {
             cmd::GEM_MMAP => {
                 let h = uapi::gem_mmap_handle(arg).map_err(|_| Errno::EINVAL)?;
                 let gem = cx.gem(h).ok_or(Errno::ENOENT)?;
+                if let Some(block) = block_of(&gem) {
+                    block.mark_used();
+                }
                 uapi::gem_mmap_answer(arg, gem.mmap_offset());
                 Ok(0)
             }

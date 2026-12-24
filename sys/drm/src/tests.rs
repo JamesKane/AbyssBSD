@@ -2554,6 +2554,67 @@ fn a_buffer_has_one_name_for_as_long_as_somebody_has_a_handle() {
     c.unregister(&s());
 }
 
+/// A card with memory of its own, which it can take a buffer out of or not.
+#[derive(Debug)]
+struct OwnMemory(bool);
+
+impl DrmDriver for OwnMemory {
+    fn info(&self) -> DriverInfo {
+        FirmwareCard.info()
+    }
+    fn ioctl_cx(&self, cx: &crate::IoctlCx<'_>, _: u8, arg: &mut [u8]) -> Result<usize, Errno> {
+        let (handle, _) = cx.new_device_gem(8192, vm::Pfn(0x12_3456), Arc::new(()))?;
+        arg[..4].copy_from_slice(&handle.to_ne_bytes());
+        Ok(0)
+    }
+    fn move_to_share(
+        &self,
+        cx: &crate::IoctlCx<'_>,
+        gem: &Arc<crate::gem::Gem>,
+    ) -> Result<Arc<crate::gem::Gem>, Errno> {
+        if !self.0 {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        cx.unnamed_gem(gem.size(), crate::gem::Placement::SYSTEM_COHERENT)
+    }
+}
+
+/// A buffer in a card's own memory leaves it when it is shared, and keeps its
+/// handle; the memory is given back.
+#[test]
+fn a_buffer_leaves_the_cards_memory_to_be_shared() {
+    setup();
+    // `_IOWR('d', 0x41, 8 bytes)`: a request of the driver's own.
+    const MAKE: u32 = 0xc008_6441;
+    for can in [true, false] {
+        let c = crate::register(Arc::new(OwnMemory(can))).unwrap();
+        let f = open(&c);
+        let mut a = [0u8; 8];
+        call(&f, MAKE, &mut a).unwrap();
+        let handle = u32_of(&a, 0);
+        let own = f.gem(handle).unwrap();
+        assert!(own.is_device());
+        let got = prime(&f, DRM_IOCTL_PRIME_HANDLE_TO_FD, handle, 0, -1);
+        let now = f.gem(handle).unwrap();
+        if can {
+            let fd = got.unwrap().fd;
+            assert!(!now.is_device() && now.size() == own.size());
+            assert!(now.has_handle() && !own.has_handle());
+            // Only this test has the old one still.
+            assert_eq!(Arc::strong_count(&own), 1);
+            // The descriptor is the new one's, and so is the next.
+            let back = prime(&f, DRM_IOCTL_PRIME_FD_TO_HANDLE, 0, 0, fd).unwrap();
+            assert_eq!(back.handle, handle);
+            prime(&f, DRM_IOCTL_PRIME_HANDLE_TO_FD, handle, 0, -1).unwrap();
+            assert!(Arc::ptr_eq(&now, &f.gem(handle).unwrap()));
+        } else {
+            assert_eq!(got.err(), Some(Errno::EOPNOTSUPP));
+            assert!(Arc::ptr_eq(&now, &own));
+        }
+        c.unregister(&s());
+    }
+}
+
 #[test]
 fn prime_refuses_what_it_cannot_do() {
     let c = card(true, true);

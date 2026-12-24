@@ -471,12 +471,25 @@ fn prime_handle_to_fd(f: &Open, s: &Sleepable, a: &mut DrmPrimeHandle) -> Result
     if a.flags & !(DRM_CLOEXEC | DRM_RDWR) != 0 {
         return Err(Errno::EINVAL);
     }
-    let gem = f.gem(a.handle).ok_or(Errno::ENOENT)?;
+    let mut gem = f.gem(a.handle).ok_or(Errno::ENOENT)?;
     // A buffer in the device's own memory has no pages another device or
-    // the display could read (it would have to move to system memory first;
-    // the drivers make shareable buffers there to begin with).
-    if gem.is_device() {
-        return Err(Errno::EOPNOTSUPP);
+    // the display could read: it moves to system memory first.
+    while gem.is_device() {
+        let cx = crate::IoctlCx {
+            file: f,
+            s,
+            nonblock: false,
+        };
+        let moved = f.card.driver().move_to_share(&cx, &gem)?;
+        if moved.is_device() {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        let done = f.handles.lock().replace(a.handle, &gem, Arc::clone(&moved));
+        gem = match done {
+            Ok(_) => moved,
+            // Another thread was faster, with the same handle.
+            Err(_) => f.gem(a.handle).ok_or(Errno::ENOENT)?,
+        };
     }
     let buf = crate::DmaBuf::new(gem);
     a.fd = (env.export_dmabuf)(s, buf, a.flags & DRM_CLOEXEC != 0, a.flags & DRM_RDWR != 0)?;

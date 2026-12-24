@@ -170,6 +170,21 @@ impl IoctlCx<'_> {
         Ok((handle, gem))
     }
 
+    /// As [`IoctlCx::new_gem`], with no handle yet
+    /// ([`DrmDriver::move_to_share`]).
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for size 0, `ENOMEM`.
+    pub fn unnamed_gem(&self, size: u64, placement: Placement) -> Result<Arc<Gem>, Errno> {
+        let env = crate::env().ok_or(Errno::ENXIO)?;
+        let offset = self
+            .file
+            .card
+            .alloc_offset(size.div_ceil(addr::PAGE_SIZE))?;
+        Gem::new(env.pages, size, offset, placement)
+    }
+
     /// Makes a buffer of at least `size` bytes in the device's own memory,
     /// from physical page `base` (see [`Gem::new_device`]); `range` is
     /// dropped with the buffer. Names it in this file.
@@ -399,6 +414,21 @@ pub trait DrmDriver: Send + Sync {
     ) -> Option<Result<Arc<vm::object::Object>, Errno>> {
         let _ = (file, page, pages);
         None
+    }
+
+    /// `gem`, which is in the device's own memory, is to be shared through a
+    /// descriptor, and other devices and the processor cannot read it there:
+    /// the driver makes a buffer of system memory with what it holds, and has
+    /// its own page tables lead there. The file's handle names that one from
+    /// then on.
+    ///
+    /// # Errors
+    ///
+    /// `EOPNOTSUPP` (the default) from a driver that cannot, and what it says
+    /// of one that this time could not.
+    fn move_to_share(&self, cx: &IoctlCx<'_>, gem: &Arc<Gem>) -> Result<Arc<Gem>, Errno> {
+        let _ = (cx, gem);
+        Err(Errno::EOPNOTSUPP)
     }
 
     /// `file` let go of its handle for `gem`: a driver that maps buffers by itself, not when

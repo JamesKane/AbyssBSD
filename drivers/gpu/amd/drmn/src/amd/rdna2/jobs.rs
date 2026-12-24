@@ -387,6 +387,7 @@ impl Chip for Amd {
     const VA_END: u64 = VA_MAX;
     /// 10 section 1.
     const HANG_NS: u64 = 2_000_000_000;
+    const DISCRETE: bool = false;
 
     fn log(&self, args: core::fmt::Arguments<'_>) {
         Amd::log(self, args);

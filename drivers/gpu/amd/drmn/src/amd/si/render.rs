@@ -282,6 +282,7 @@ impl Chip for SiRender {
     const VA_END: u64 = device::END;
     /// The reference's limit: a wrong guess costs a power off.
     const HANG_NS: u64 = 10_000_000_000;
+    const DISCRETE: bool = true;
 
     fn log(&self, args: core::fmt::Arguments<'_>) {
         bus::manager().log(format_args!("{}: {args}", self.name));
@@ -533,6 +534,10 @@ impl DrmDriver for RenderCard {
 
     fn ioctl_cx(&self, cx: &IoctlCx<'_>, nr: u8, arg: &mut [u8]) -> Result<usize, Errno> {
         self.0.ioctl(cx, nr, arg)
+    }
+
+    fn move_to_share(&self, cx: &IoctlCx<'_>, gem: &Arc<Gem>) -> Result<Arc<Gem>, Errno> {
+        self.0.move_to_share(cx, gem)
     }
 
     fn file_closed(&self, file: u64) {

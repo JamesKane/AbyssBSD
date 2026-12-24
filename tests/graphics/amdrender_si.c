@@ -2,7 +2,8 @@
 /* What amdrender does, for a Southern Islands GPU (docs/GRAPHICS.md 18.31): each of its five
  * rings writes a word for a program, in system memory and in video memory, and the program waits
  * for the job and looks. Two processes do so at once, at the same addresses in their own address
- * spaces, and each must find only its own words.
+ * spaces, and each must find only its own words. Then a buffer the GPU wrote to in video memory
+ * is shared through a descriptor: what it held must be there, and what the GPU writes next.
  *
  * cc -O2 -o amdrender_si amdrender_si.c
  * usage: amdrender_si [node [rounds]]   (default /dev/dri/renderD128, 1) */
@@ -24,9 +25,11 @@ struct gem_va { uint32_t handle, pad, op, flags; uint64_t va, off, size; };
 struct cs { uint32_t ctx, list, nchunks, flags; uint64_t chunks; };
 struct chunk { uint32_t id, len; uint64_t data; };
 struct ib { uint32_t pad, flags; uint64_t va; uint32_t bytes, ip, inst, ring; };
+struct prime { uint32_t handle, flags; int32_t fd; };
 struct wait { uint64_t handle, timeout; uint32_t ip, inst, ring, ctx; };
 
 #define CMD(n, t) _IOWR('d', 0x40 + (n), t)
+#define EXPORT _IOWR('d', 0x2d, struct prime)
 #define COMMANDS 0x100000ull
 #define SYSTEM 0x200000ull
 #define VIDEO 0x300000ull
@@ -45,20 +48,35 @@ need(int ok, const char *what)
 	exit(1);
 }
 
-static volatile uint32_t *
-buffer(int fd, uint64_t va, uint64_t domain, uint32_t flags)
+static uint32_t
+make(int fd, uint64_t va, uint64_t domain, uint32_t flags)
 {
 	struct gem_create g = { .size = 4096, .align = 4096, .domains = domain, .flags = 1 };
 
 	need(ioctl(fd, CMD(0x00, struct gem_create), &g) == 0, "GEM_CREATE");
 	uint32_t handle = (uint32_t)g.size; /* the answer is in the first word */
+	struct gem_va v = { .handle = handle, .op = 1, .flags = flags, .va = va, .size = 4096 };
+	need(ioctl(fd, CMD(0x08, struct gem_va), &v) == 0, "GEM_VA");
+	return (handle);
+}
+
+static volatile uint32_t *
+map(int fd, uint32_t handle)
+{
 	struct gem_mmap m = { .offset = handle };
+
 	need(ioctl(fd, CMD(0x01, struct gem_mmap), &m) == 0, "GEM_MMAP");
 	void *p = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)m.offset);
 	need(p != MAP_FAILED, "mmap");
-	memset(p, 0, 4096);
-	struct gem_va v = { .handle = handle, .op = 1, .flags = flags, .va = va, .size = 4096 };
-	need(ioctl(fd, CMD(0x08, struct gem_va), &v) == 0, "GEM_VA");
+	return (p);
+}
+
+static volatile uint32_t *
+buffer(int fd, uint64_t va, uint64_t domain, uint32_t flags)
+{
+	volatile uint32_t *p = map(fd, make(fd, va, domain, flags));
+
+	memset((void *)(uintptr_t)p, 0, 4096);
 	return (p);
 }
 
@@ -127,6 +145,54 @@ client(const char *node, uint32_t who, int rounds)
 	return (bad);
 }
 
+/* Has the graphics ring write `value` to `to`, and waits; the buffers of the job are listed, as
+ * Mesa lists them, by `handles`. */
+static void
+one_job(int fd, uint32_t ctx, volatile uint32_t *commands, const uint32_t handles[2], uint64_t to,
+    uint32_t value)
+{
+	uint32_t n = write_word(commands, 0, to, value);
+
+	while (n % 8 != 0)
+		commands[n++] = 0x80000000;
+	struct ib ib = { .va = COMMANDS, .bytes = n * 4 };
+	struct { uint32_t handle, priority; } entries[2] = { { handles[0], 0 }, { handles[1], 0 } };
+	struct { uint32_t op, list, count, size; uint64_t at; } bos = { ~0u, ~0u, 2,
+	    sizeof entries[0], (uintptr_t)entries };
+	struct chunk ck[2] = { { 1, sizeof ib / 4, (uintptr_t)&ib },
+	    { 6, sizeof bos / 4, (uintptr_t)&bos } };
+	uint64_t chunks[2] = { (uintptr_t)&ck[0], (uintptr_t)&ck[1] };
+	struct cs cs = { .ctx = ctx, .nchunks = 2, .chunks = (uintptr_t)chunks };
+	need(ioctl(fd, CMD(0x04, struct cs), &cs) == 0, "CS with buffers");
+	struct wait w = { .timeout = INT64_MAX, .ctx = ctx };
+	memcpy(&w.handle, &cs, sizeof w.handle);
+	need(ioctl(fd, CMD(0x09, struct wait), &w) == 0 && w.handle == 0, "WAIT_CS");
+}
+
+static int
+share(const char *node)
+{
+	int fd = open(node, O_RDWR);
+
+	need(fd >= 0, node);
+	struct ctx c = { .op = 1 };
+	need(ioctl(fd, CMD(0x02, struct ctx), &c) == 0, "CTX");
+	uint32_t handles[2] = { make(fd, COMMANDS, 2, 0xa), make(fd, VIDEO, 4, 0x6) };
+	volatile uint32_t *commands = map(fd, handles[0]);
+	one_job(fd, c.op, commands, handles, VIDEO + 0x40, 0xbeef0001);
+	struct prime p = { .handle = handles[1], .flags = 2 /* DRM_RDWR */, .fd = -1 };
+	need(ioctl(fd, EXPORT, &p) == 0, "PRIME_HANDLE_TO_FD");
+	volatile uint32_t *seen = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, p.fd, 0);
+	need(seen != MAP_FAILED, "mmap of the descriptor");
+	uint32_t before = seen[0x10];
+	one_job(fd, c.op, commands, handles, VIDEO + 0x44, 0xbeef0002);
+	uint32_t after = seen[0x11];
+	int ok = before == 0xbeef0001 && after == 0xbeef0002;
+	printf("%s: shared: held %#x, then written %#x, want 0xbeef0001 0xbeef0002\n",
+	    ok ? "ok" : "FAIL", before, after);
+	return (!ok);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -152,6 +218,7 @@ main(int argc, char **argv)
 	}
 	while (wait(&status) > 0)
 		bad |= status;
+	bad |= share(node);
 	printf("amdrender_si: %s\n", bad ? "FAIL" : "PASS");
 	return (bad != 0);
 }
