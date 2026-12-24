@@ -168,14 +168,16 @@ fn a_sync_ends_when_the_hardware_has_played_the_last_sound() {
     let (d, _) = open(&p, false, true);
     assert_eq!(d.sync_begin(), None, "nothing queued, nothing to wait for");
     d.write(&[1u8; 4096]).unwrap();
-    // 1024 frames, and the driver's 1728 ahead of the hardware: 57.3 ms.
-    assert_eq!(d.sync_begin().map(|ns| ns / 100_000), Some(573));
+    // 1024 frames, the driver's 1728 ahead of the hardware, and the margin: 82.3 ms.
+    assert_eq!(d.sync_begin().map(|ns| ns / 100_000), Some(823));
     let mut out = alloc::vec![0i32; 2048 * 2];
     p.cycle(1024, &mut out, None);
     assert!(!d.drained(), "taken from the ring, not yet played");
     p.cycle(1000, &mut out, None);
     assert!(!d.drained());
     p.cycle(728, &mut out, None);
+    assert!(!d.drained(), "the driver may be further ahead than it said");
+    p.cycle(1200, &mut out, None);
     assert!(d.drained());
     let mut a = [0u8; 64];
     ioctl::dsp_node(&d, sc::SNDCTL_DSP_GETERROR, &mut a).unwrap();

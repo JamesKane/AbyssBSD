@@ -482,6 +482,7 @@ comparing them with stock 15.2 on the same machine found five faults, all fixed:
 - Closing a sound device dropped what was queued. It plays first, as `chn_flush` does; `x86_64-audio-file` and
   `aarch64-audio-file` end their tone with a plain close to keep it so.
 - `SNDCTL_DSP_SYNC` returned when the queue was empty, up to 40 ms before the hardware had played it.
+  It and the close now wait for the driver's lead and 25 ms more; a 10-second tone takes 10.03 to 10.06 s (stock 10.03).
 - The end of every playback counted as an underrun, and `SNDCTL_DSP_GETERROR` did not clear the counts.
 
 Left out on purpose: FreeBSD's main branch (not 15.2) writes undocumented coefficients to the ALC255, which its comment

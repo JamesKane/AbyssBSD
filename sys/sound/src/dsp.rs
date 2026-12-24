@@ -19,6 +19,12 @@ use sync::SpinLock;
 use crate::pcm::{MAX_BUFFER, Pcm, PcmConfig, Waker};
 use crate::ring::Ring;
 
+/// How much longer than [`Pcm::output_latency_us`] a drain waits. That figure is the usual lead of
+/// the driver over its hardware, not the longest (a High Definition Audio stream may be 4 ms
+/// further ahead), and a codec holds some frames after the link has delivered them. `chn_sync`
+/// queues up to a hardware buffer of silence more for the same reason.
+const DRAIN_MARGIN_US: u64 = 25_000;
+
 /// Bytes a channel peeks from its ring at a time.
 const CHUNK: usize = 16384;
 /// `vpc` level that is 0 dB (`hw.snd.vpc_0db`).
@@ -457,7 +463,7 @@ impl Dsp {
     /// `None` if nothing is queued.
     pub fn sync_begin(&self) -> Option<u64> {
         self.kick();
-        let latency = u64::from(self.pcm.output_latency_us());
+        let latency = u64::from(self.pcm.output_latency_us()) + DRAIN_MARGIN_US;
         let mut st = self.st.lock();
         let c = st.play.as_mut()?;
         if c.mapped || !c.running || c.ring.used() < c.frame_bytes() {
