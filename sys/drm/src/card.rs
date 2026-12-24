@@ -918,9 +918,18 @@ impl CharDevice for Open {
         if let Some(r) = self.card.driver.mmap_special(self.id, page, pages) {
             return r;
         }
-        let h = self.handles.lock();
-        let gem = h.by_offset(page).ok_or(Errno::EINVAL)?;
-        gem.map_range(page, pages)
+        let mine = self.handles.lock().by_offset(page).cloned();
+        if let Some(gem) = mine {
+            return gem.map_range(page, pages);
+        }
+        // Another file's buffer is refused by another name (`drm_gem_mmap`).
+        let has = |f: &Arc<Self>| f.handles.lock().by_offset(page).is_some();
+        let others = self.card.open_files();
+        Err(if others.iter().any(has) {
+            Errno::EACCES
+        } else {
+            Errno::EINVAL
+        })
     }
 
     fn ioctl_file(

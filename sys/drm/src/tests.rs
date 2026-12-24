@@ -615,6 +615,8 @@ fn dumb_buffers_have_handles_offsets_and_mappings() {
     );
     assert_eq!(f.mmap(page - 1, 1).err(), Some(Errno::EINVAL));
     assert_eq!(f.mmap(0, 1).err(), Some(Errno::EINVAL));
+    // Another file's buffer is there, but not for this one.
+    assert_eq!(open(&c).mmap(page, 1).err(), Some(Errno::EACCES));
 
     // The kernel can fill it through the handle.
     let gem = f.gem(handle).unwrap();

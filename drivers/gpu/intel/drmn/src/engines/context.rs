@@ -396,6 +396,14 @@ impl Context {
         self.holds.store(false, Ordering::Release);
     }
 
+    /// What its held jobs wait for is as important as they are.
+    pub(super) fn pass_on(&self, s: &Sleepable, priority: i32) {
+        let ring = self.state.lock(s);
+        let all = ring.held.iter().flat_map(|h| &h.waits_for);
+        all.filter(|f| !f.signaled())
+            .for_each(|f| f.raise(priority));
+    }
+
     fn write(
         &self,
         r: &mut Ring,

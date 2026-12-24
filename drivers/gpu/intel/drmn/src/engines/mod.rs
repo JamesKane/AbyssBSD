@@ -162,6 +162,8 @@ pub(crate) struct Gt {
     limits: Limits,
     /// Chooses their clock, where there is a choice.
     governor: Option<SpinLock<Governor>>,
+    /// A job became more important.
+    raised: AtomicBool,
     /// Somebody waits for a job that has not begun.
     hurry: AtomicBool,
     /// A job ended.
@@ -273,6 +275,7 @@ impl Gt {
                 job: AtomicU32::new(JOB_MS),
             },
             governor,
+            raised: AtomicBool::new(false),
             hurry: AtomicBool::new(false),
             done: WaitQueue::new(),
             wakers: SpinLock::new(Vec::new()),
@@ -439,7 +442,6 @@ impl Gt {
         if !others.is_empty() {
             let slot = c.slot.load(Ordering::Relaxed);
             let priority = self.unit(c.engine).state.lock().queue.priority(slot);
-            // Those that wait themselves do not pass it on.
             others.iter().for_each(|f| f.raise(priority.unwrap_or(0)));
         }
         let fence = c.add(s, self, work, waits_for, patient, |job| {
@@ -487,6 +489,14 @@ impl Gt {
         for c in &held {
             c.release(s, |job| self.publish(c, job));
         }
+        // Each round takes it one job further, and it only ever goes up.
+        while self.raised.swap(false, Ordering::AcqRel) {
+            for c in held.iter().filter(|c| c.holds.load(Ordering::Acquire)) {
+                let slot = c.slot.load(Ordering::Relaxed);
+                let priority = self.unit(c.engine).state.lock().queue.priority(slot);
+                c.pass_on(s, priority.unwrap_or(i32::MIN));
+            }
+        }
         // One that holds again meanwhile stays, or is put back.
         let holds = |c: &Arc<Context>| c.holds.load(Ordering::Acquire);
         self.held.lock().retain(holds);
@@ -511,8 +521,14 @@ impl Gt {
                 .map(|(slot, _)| slot);
             drop(all);
             if let Some(slot) = slot {
-                state.queue.raise(slot, number, priority);
+                let news = state.queue.raise(slot, number, priority);
                 self.kick(u, &mut state);
+                drop(state);
+                if news {
+                    // It may wait itself: the thread passes it on.
+                    self.raised.store(true, Ordering::Release);
+                    self.ring_bell();
+                }
                 return;
             }
         }

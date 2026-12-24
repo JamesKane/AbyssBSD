@@ -210,13 +210,24 @@ impl<C: Progress> Queue<C> {
     }
 
     /// Somebody of `priority` waits for job `number` of the context, which until then is as
-    /// important.
-    pub fn raise(&mut self, slot: Slot, number: u32, priority: i32) {
-        if let Some(e) = self.entry(slot)
-            && priority > e.rank()
-        {
-            e.raised = Some((number, priority));
+    /// important. Whether that is news.
+    pub fn raise(&mut self, slot: Slot, number: u32, priority: i32) -> bool {
+        let Some(e) = self.entry(slot).filter(|e| priority > e.priority) else {
+            return false;
+        };
+        let stored = e.context.stored();
+        if done(stored, number) {
+            return false;
         }
+        // For two at once, up to the later one and as high as the higher: a ring keeps its order.
+        let wish = match e.raised {
+            Some((job, p)) if !done(stored, job) => {
+                let last = if done(job, number) { job } else { number };
+                (last, p.max(priority))
+            }
+            _ => (number, priority),
+        };
+        e.raised.replace(wish) != Some(wish)
     }
 
     /// The engine is to leave the context, for good. It does once it is given another.
@@ -437,12 +448,17 @@ mod tests {
         let (mut q, c) = queue(&[-5, 0]);
         q.fill(0, 1, 100, 108);
         q.fill(1, 1, 100, 108);
-        q.raise(0, 1, 9);
+        assert!(q.raise(0, 1, 9));
         // Not lowered by one that matters less.
-        q.raise(0, 1, 3);
+        assert!(!q.raise(0, 1, 3));
+        // A later job keeps it after the first is done.
+        q.fill(0, 2, 200, 208);
+        assert!(q.raise(0, 2, 9));
         assert_eq!(q.priority(0), Some(9));
         assert_eq!(slots(q.next_list()), [Some(0), Some(1)]);
         c[0].0.set(1);
+        assert_eq!(q.priority(0), Some(9));
+        c[0].0.set(2);
         assert_eq!(q.priority(0), Some(-5));
     }
 
