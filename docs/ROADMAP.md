@@ -112,7 +112,7 @@ Where Phase 2 departs from the plan above:
 
 - **Lock order:** levels are declared per lock class and enforced by the runtime witness on
   every acquisition, in debug builds (`witness::ENABLED` is `cfg!(debug_assertions)`; release builds
-  compile it out). Compile-time level tokens are not built yet.
+  compile it out). Compile-time level tokens will not be built (ARCHITECTURE.md §5.1).
 - **NUMA:** the allocator keeps per-domain free lists, but domains from the SRAT are not wired
   in yet. Every machine so far is one node.
 - **Interrupt controllers:** the GICv3 ITS and I/O APIC routing come with MSI and devices in
