@@ -152,17 +152,19 @@ impl Amd {
         // 1. The engines' state goes: nothing the driver holds of them is
         //    valid after the reset (the rings' memory is, but the queues are
         //    not mapped).
-        *self.gfx.lock() = None;
-        *self.sdma.lock() = None;
+        let (gfx, sdma) = (self.gfx.lock().take(), self.sdma.lock().take());
         // The security processor's ring and zone given back first, so it can
         // be built again afterwards (03 section 9).
         if let Some(b) = self.psp.lock().take() {
             crate::amd::rdna2::psp::tear_down(&gpu, b, &|a| self.log(a));
         }
-        // 2. The flag, the configuration space saved, bus mastering off.
+        // 2. The flag, bus mastering off, the configuration space saved with
+        //    it off: it stays off until the translation hubs are set up. Only
+        //    now do the engines' fences go, which they could still write.
         w.write32(SCRATCH_3, w.read32(SCRATCH_3) | GUI_HUNG);
+        self.hubs_down(&gpu);
+        drop((gfx, sdma));
         let saved = gpu.pci().save_state();
-        gpu.pci().set_bus_master(false);
         // 3. The reset: message 10, mode 2. The answer may not come (the
         //    chip is going); the wait afterwards is for the chip.
         let sent = smu::send(&w, smu::message::GFX_DEVICE_RESET, 2, 2_000_000, &pause);
@@ -204,12 +206,13 @@ impl Amd {
         //    handler, in the order of 10 section 8.
         self.hdp_ready
             .store(false, core::sync::atomic::Ordering::Release);
-        if self.gmc(amdgpu::rdna2::gmc::Hub::Gfx).is_err()
-            || self.gmc(amdgpu::rdna2::gmc::Hub::Mm).is_err()
-        {
+        if self.hubs_up().is_err() {
             self.log(format_args!(
                 "chip reset: the translation hubs did not come up"
             ));
+            self.gfx_state
+                .store(3, core::sync::atomic::Ordering::Release);
+            return Err(Errno::EIO);
         }
         if !self
             .hdp_ready

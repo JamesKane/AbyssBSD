@@ -33,6 +33,13 @@ pub fn quarantined_bytes() -> u64 {
     QUARANTINED.load(Ordering::Relaxed)
 }
 
+/// Counts a buffer of `bytes` that its device may still use.
+#[inline(never)]
+pub(super) fn kept(bytes: usize) {
+    // Relaxed: a statistic.
+    QUARANTINED.fetch_add(u64::try_from(bytes).unwrap_or(0), Ordering::Relaxed);
+}
+
 /// Memory from [`DmaMemory::alloc`], given back.
 pub(super) struct Block {
     pub(super) mem: &'static dyn DmaMemory,

@@ -190,6 +190,15 @@ impl Data {
             Data::Write(d) => d.unmap(),
         }
     }
+
+    /// Leaves the buffer to the port, which may still use it.
+    fn keep(self) {
+        match self {
+            Data::None => {}
+            Data::Read(d) => d.keep(),
+            Data::Write(d) => d.keep(),
+        }
+    }
 }
 
 /// How a command ended, for its sender.
@@ -210,6 +219,8 @@ impl Ended {
 impl InFlight {
     /// Ends it: a bio with `r`; a pass-through command with the task
     /// file `tfd`, the received D2H register FIS, and the bytes moved.
+    /// Its buffer goes back, so the command ended or the port has stopped,
+    /// or it was given up ([`Self::keep_buffer`]).
     fn end(self, r: Result<(), BioError>, tfd: u32, rfis: [u8; 20], bytecount: u32) -> Ended {
         let Self { req, data } = self;
         match req {
@@ -229,6 +240,13 @@ impl InFlight {
                     buf: data.unmap(),
                 },
             ),
+        }
+    }
+
+    /// Ends without its buffer, unless the port has `stopped`.
+    fn keep_buffer(&mut self, stopped: bool) {
+        if !stopped {
+            core::mem::replace(&mut self.data, Data::None).keep();
         }
     }
 
@@ -348,16 +366,18 @@ impl Port {
         self.read(PX_CMD) & mask == 0
     }
 
-    /// Stops the command engine and FIS reception.
-    fn stop_engine(&self, s: &Sleepable) {
+    /// Stops the command engine; whether it did. Then the port uses no
+    /// command's buffer any more (AHCI 1.3.1, 10.3.2).
+    fn stop_engine(&self, s: &Sleepable) -> bool {
         self.write(PX_CMD, self.read(PX_CMD) & !CMD_ST);
-        self.wait_cmd_clear(s, CMD_CR, 500);
+        self.wait_cmd_clear(s, CMD_CR, 500)
     }
 
-    fn stop_all(&self, s: &Sleepable) {
-        self.stop_engine(s);
+    /// Stops the command engine and FIS reception; whether both did.
+    fn stop_all(&self, s: &Sleepable) -> bool {
+        let engine = self.stop_engine(s);
         self.write(PX_CMD, self.read(PX_CMD) & !CMD_FRE);
-        self.wait_cmd_clear(s, CMD_FR, 500);
+        self.wait_cmd_clear(s, CMD_FR, 500) && engine
     }
 
     fn start_engine(&self) {
@@ -568,14 +588,15 @@ impl Port {
                 // Fail everything outstanding and restart the port; a
                 // pass-through command gets the task file it ended with.
                 let (tfd, rfis) = (self.read(PX_TFD), Self::rfis(&st));
+                let stopped = self.stop_engine(s);
                 for i in 0..SLOTS {
-                    if let Some(f) = st.slots[i].take() {
+                    if let Some(mut f) = st.slots[i].take() {
+                        f.keep_buffer(stopped);
                         let n = Self::bytecount(&st.mem, i);
                         done.push(f.end(Err(BioError::Io), tfd, rfis, n));
                     }
                 }
                 st.issued = 0;
-                self.stop_engine(s);
                 self.start_engine();
             } else {
                 let active = self.read(PX_CI) | self.read(PX_SACT);
@@ -1075,15 +1096,20 @@ impl Driver for AhciCh {
         if let Some(disk) = disk {
             storage::withdraw(s, &disk);
         }
-        self.port.stop_all(s);
-        self.port.write(PX_IE, 0);
-        let held: Vec<InFlight> = {
+        let (ended, held): (bool, Vec<InFlight>) = {
+            // Held across the stop, which clears the issued commands: the
+            // interrupt thread must not take them for finished.
             let mut st = self.port.state.lock(s);
+            let ended = self.port.stop_all(s);
+            self.port.write(PX_IE, 0);
             st.issued = 0;
             st.drive = None;
-            st.slots.iter_mut().filter_map(Option::take).collect()
+            let held = st.slots.iter_mut().filter_map(Option::take).collect();
+            (ended, held)
         };
-        for f in held {
+        let stopped = cx.has_stopped(ended, "its port did not stop");
+        for mut f in held {
+            f.keep_buffer(stopped);
             f.end(Err(BioError::Gone), 0, [0; 20], 0).deliver();
         }
     }

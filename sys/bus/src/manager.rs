@@ -101,6 +101,10 @@ struct Node {
     requester_hook: Option<Arc<dyn crate::iommu::RequesterHook>>,
     /// Its bus's way to make sure its DMA has stopped.
     quiesce_hook: Option<Arc<dyn crate::Quiesce>>,
+    /// Since it attached, the instance of a device that depends on it was
+    /// kept ([`crate::DetachReport::kept`]), with whatever of this one's
+    /// grants it holds.
+    lent_to_kept: bool,
 }
 
 /// The providers a node's driver published (DRIVER-MODEL.md §9.3).
@@ -240,6 +244,29 @@ impl Topology {
             index,
             generation: n.generation,
         })
+    }
+
+    /// Records that the instance of `kept` was kept: with its ancestors and
+    /// suppliers, theirs too, whose grants it may hold.
+    fn lent_to_kept(&mut self, kept: DeviceId) {
+        let mut seen = alloc::vec![kept.index];
+        let mut at = 0;
+        while let Some(&i) = seen.get(at) {
+            at += 1;
+            let above = self.nodes.get(i as usize).and_then(Option::as_ref);
+            let above = above.and_then(|n| n.parent);
+            for up in above
+                .into_iter()
+                .chain(self.graph.suppliers(i).map(|e| e.supplier))
+            {
+                if let Some(Some(n)) = self.nodes.get_mut(up as usize)
+                    && !seen.contains(&up)
+                {
+                    n.lent_to_kept = true;
+                    seen.push(up);
+                }
+            }
+        }
     }
 
     /// Node `index`'s `dv_handle` (0 if there is none): its slot and
@@ -432,6 +459,7 @@ pub fn init(
         requester: None,
         requester_hook: None,
         quiesce_hook: None,
+        lent_to_kept: false,
     }));
     topo.graph.add_node(0);
     let faults = (o.fault_one_in > 0).then_some(Faults {
@@ -662,6 +690,7 @@ impl Manager {
                 requester: None,
                 requester_hook: None,
                 quiesce_hook: None,
+                lent_to_kept: false,
             };
             if index as usize == t.nodes.len() {
                 t.nodes.push(Some(node));
@@ -736,6 +765,7 @@ impl Manager {
             requester: None,
             requester_hook: None,
             quiesce_hook: None,
+            lent_to_kept: false,
         };
         let (index, generation) = match t.free.pop() {
             Some((i, g)) => (i, g),
@@ -897,6 +927,7 @@ impl Manager {
             requester: o.requester,
             requester_hook: o.requester_hook,
             quiesce_hook: o.quiesce_hook,
+            lent_to_kept: o.lent_to_kept,
         };
         if index as usize == t.nodes.len() {
             t.nodes.push(Some(node));
@@ -1123,6 +1154,11 @@ impl Manager {
         }
     }
 
+    fn quiesce_hook(&self, id: DeviceId, s: &Sleepable) -> Option<Arc<dyn crate::Quiesce>> {
+        let t = self.topo.read(s);
+        t.node(id).and_then(|n| n.quiesce_hook.clone())
+    }
+
     /// Settles what becomes of the DMA memory of `id`, whose driver
     /// `name``unit` has stopped or failed to attach: it may be used again if
     /// the device has stopped, by its bus's word, or without a hook by its
@@ -1136,8 +1172,7 @@ impl Manager {
         s: &Sleepable,
     ) -> bool {
         let hook = if dma.used() {
-            let t = self.topo.read(s);
-            t.node(id).and_then(|n| n.quiesce_hook.clone())
+            self.quiesce_hook(id, s)
         } else {
             None
         };
@@ -1421,6 +1456,7 @@ impl Manager {
             requester: None,
             requester_hook: None,
             quiesce_hook: None,
+            lent_to_kept: false,
         };
         let (index, generation) = match t.free.pop() {
             Some((i, g)) => (i, g),
@@ -1863,6 +1899,7 @@ impl Manager {
             return;
         };
         n.start = StartPhase::Parked(binding, node);
+        n.lent_to_kept = false;
         self.busy.fetch_add(1, Ordering::AcqRel);
         self.release_starts(&mut t);
     }
@@ -1912,11 +1949,17 @@ impl Manager {
             self.platform.log(format_args!("{line}"));
         }
         if let Err(e) = binding.start(self, s) {
-            let report = binding.detach(DetachReason::StartFailed, s, &mut |dma, said| {
-                drop_node();
-                self.settle_dma(id, (decl.name, unit), dma, said, s)
-            });
-            self.check_ledger(decl.name, unit, &report);
+            let hook = self.quiesce_hook(id, s);
+            let report = binding.detach(
+                DetachReason::StartFailed,
+                s,
+                hook.as_deref(),
+                &mut |dma, said| {
+                    drop_node();
+                    self.settle_dma(id, (decl.name, unit), dma, said, s)
+                },
+            );
+            self.check_ledger(id, (decl.name, unit), &report, s);
             self.pin_if_leaked(decl_index, &report, s);
             self.attach_failed(id, decl_index, e, s);
             return;
@@ -2056,15 +2099,35 @@ impl Manager {
         }
     }
 
-    fn check_ledger(&self, name: &str, unit: u32, report: &crate::DetachReport) {
-        let leaked = report.leaked_grants;
-        // An instance kept on purpose has its grants.
-        if leaked != 0 && !report.kept {
-            self.platform.log(format_args!(
-                "{name}{unit}: detach left {leaked} grant(s) outstanding (a driver bug)"
-            ));
-            debug_assert_eq!(leaked, 0, "{name}{unit} leaked grants");
+    /// Reads what the detach of `id`, `name``unit`, left behind.
+    fn check_ledger(
+        &self,
+        id: DeviceId,
+        (name, unit): (&str, u32),
+        report: &crate::DetachReport,
+        s: &Sleepable,
+    ) {
+        // An instance kept on purpose has its grants, and may have those of
+        // the devices it depends on, which detach after it.
+        if report.kept {
+            self.topo.write(s).lent_to_kept(id);
+            return;
         }
+        let leaked = report.leaked_grants;
+        if leaked == 0 {
+            return;
+        }
+        if self.topo.read(s).node(id).is_some_and(|n| n.lent_to_kept) {
+            self.platform.log(format_args!(
+                "{name}{unit}: {leaked} grant(s) stay with a device below it that may still be \
+                 running"
+            ));
+            return;
+        }
+        self.platform.log(format_args!(
+            "{name}{unit}: detach left {leaked} grant(s) outstanding (a driver bug)"
+        ));
+        debug_assert_eq!(leaked, 0, "{name}{unit} leaked grants");
     }
 
     /// Sets verifier-mode fault injection: one grant in `one_in` fails
@@ -2203,13 +2266,14 @@ impl Manager {
             // `device_detach` has `device_sysctl_fini` follow
             // `DEVICE_DETACH` (kern/subr_bus.c). What their handlers
             // hold goes with them, before the ledger is read.
-            let report = b.detach(why, s, &mut |dma, said| {
+            let hook = self.quiesce_hook(id, s);
+            let report = b.detach(why, s, hook.as_deref(), &mut |dma, said| {
                 if let Some(n) = sysctl.take() {
                     crate::sysctl::remove_device(self, s, n);
                 }
                 self.settle_dma(id, (name, unit), dma, said, s)
             });
-            self.check_ledger(name, unit, &report);
+            self.check_ledger(id, (name, unit), &report, s);
             if let Some(d) = driver {
                 self.pin_if_leaked(d, &report, s);
             }

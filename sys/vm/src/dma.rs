@@ -42,6 +42,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
+use core::mem::ManuallyDrop;
 use core::ptr::NonNull;
 
 use regs::DeviceShared;
@@ -1081,9 +1082,12 @@ enum Map {
 }
 
 /// A buffer the device owns, for transfers in direction `D`, from
-/// [`DmaTag::map`]. The CPU gets it back from [`Mapped::unmap`].
+/// [`DmaTag::map`]. The CPU gets it back from [`Mapped::unmap`], and only
+/// from it: dropped instead, by an attach that fails or a driver that
+/// forgets, the buffer is never used again, since nobody said that the
+/// device is through with it ([`Mapped::keep`]).
 pub struct Mapped<B: DmaBuf, D: Direction> {
-    buf: B,
+    buf: ManuallyDrop<B>,
     map: Map,
     _dir: PhantomData<D>,
 }
@@ -1106,7 +1110,7 @@ impl DmaTag {
     pub fn map<D: Direction, B: DmaBuf>(&self, buf: B) -> Result<Mapped<B, D>, (B, DmaError)> {
         match self.build::<D, B>(&buf) {
             Ok(map) => Ok(Mapped {
-                buf,
+                buf: ManuallyDrop::new(buf),
                 map,
                 _dir: PhantomData,
             }),
@@ -1432,14 +1436,24 @@ impl<B: DmaBuf, D: Direction> Mapped<B, D> {
 
     /// Takes the buffer back after the transfer: copies bounced data in
     /// (if the device wrote), does the post-transfer sync, and frees the
-    /// bounce pages.
+    /// bounce pages. The device is through with it: the transfer ended, or
+    /// the device is known to have stopped (`StopCx::has_stopped`).
     #[inline]
     pub fn unmap(self) -> B {
-        let Self { mut buf, map, .. } = self;
+        let Self { buf, map, .. } = self;
+        let mut buf = ManuallyDrop::into_inner(buf);
         if let Map::Spill(s) = map {
             Self::finish(&mut buf, *s);
         }
         buf
+    }
+
+    /// Gives the buffer up: the device did not confirm that it stopped, and
+    /// may still use it, so nothing else does until the next boot
+    /// ([`quarantined_bytes`]).
+    #[cold]
+    pub fn keep(self) {
+        owner::kept(self.buf.total());
     }
 
     #[cold]
@@ -1646,6 +1660,7 @@ pub(crate) fn exports() {
         Lent::take_back,
         <Lent as core::fmt::Debug>::fmt,
         give_back,
+        owner::kept,
         alloc::vec::Vec::<u64>::push,
         core::ptr::drop_in_place::<alloc::sync::Arc<dyn IoDomain>>,
     );

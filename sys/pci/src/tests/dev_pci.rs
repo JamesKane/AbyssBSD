@@ -247,6 +247,7 @@ fn conf_reports_the_function_and_its_driver() {
             intx: Vec::new(),
             depth: 0,
             upstream: crate::requester::Upstream::Host,
+            port: None,
         }),
     };
     let c = user::conf(&child, Some(("pcib", 1)));

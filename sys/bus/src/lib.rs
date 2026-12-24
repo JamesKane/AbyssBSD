@@ -90,6 +90,7 @@ pub fn exports() {
     export::keep!(
         core::ptr::drop_in_place::<alloc::sync::Arc<crate::driver::Ledger>>,
         crate::devnode::DevNode::revoke,
+        crate::driver::StopCx::has_stopped,
         crate::driver::StopCx::still_running,
         crate::driver::publish_source,
         crate::driver::witness_sources,

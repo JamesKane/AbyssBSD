@@ -102,8 +102,6 @@ impl Driver for Drmn {
                 ) =>
             {
                 amd::si::identify(&aperture, chip, &log)?;
-                // A detach turns it off.
-                aperture.pci().set_bus_master(true);
                 let power = amd::si::power::SiPower::new(name, registers.0.clone());
                 Ok(Self {
                     backend: Backend::SouthernIslands {
@@ -113,8 +111,6 @@ impl Driver for Drmn {
             }
             VENDOR_AMD => match amd::rdna2::identify(&aperture) {
                 Some(id) => {
-                    // A detach turns it off.
-                    aperture.pci().set_bus_master(true);
                     log(format_args!(
                         "AMD GPU 1002:{:04x} (revision {:02x}), {} MiB of video memory, \
                          platform security processor {}; no driver beyond this yet",

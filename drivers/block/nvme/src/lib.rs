@@ -430,9 +430,25 @@ impl Data {
             Data::Write(d) => d.unmap(),
         }
     }
+
+    /// Leaves the buffer to the controller, which may still use it.
+    fn keep(self) {
+        match self {
+            Data::None => {}
+            Data::Read(d) => d.keep(),
+            Data::Write(d) => d.keep(),
+        }
+    }
 }
 
 impl InFlight {
+    /// Ends without its buffer, unless the controller has `stopped`.
+    fn keep_buffer(&mut self, stopped: bool) {
+        if !stopped {
+            core::mem::replace(&mut self.data, Data::None).keep();
+        }
+    }
+
     /// Ends it: a bio with `r`, a pass-through command with its
     /// completion (`status`, dword 0) from queue `sqid`.
     fn end(
@@ -588,6 +604,8 @@ pub struct Controller {
     unit: u32,
     /// Its place in the device tree.
     node: bus::DeviceId,
+    /// Its PCI function.
+    pci: Arc<PciChild>,
     queues: Vec<Mutex<IoQueue>>,
     /// The queue pair the controller granted beyond the I/O queues, kept for dumps (docs/DUMP.md
     /// §5): its ID, 0 if there is none.
@@ -1109,6 +1127,9 @@ impl Controller {
     /// `EIO`, and its namespaces are withdrawn.
     fn fail(&self, s: &Sleepable) {
         self.failed.store(true, Ordering::Release);
+        // It did not reset, so it may still write to what it was given: no
+        // command is sent to it again, and none of its writes gets out.
+        let stopped = bus::Quiesce::quiesce(&*self.pci).is_ok();
         let dead = Cpl {
             cid: 0,
             status: status::make(0, status::SC_ABORTED_BY_REQUEST, true),
@@ -1121,9 +1142,10 @@ impl Controller {
                 let mut io = self.queues[q].lock(s);
                 let sqid = io.id;
                 for i in 0..io.slots.len() {
-                    let Some(f) = io.slots[i].take() else {
+                    let Some(mut f) = io.slots[i].take() else {
                         continue;
                     };
+                    f.keep_buffer(stopped);
                     if r.done.is_empty() && r.passed.is_empty() {
                         r.notes.push("failing outstanding i/o".into());
                     }
@@ -1973,6 +1995,7 @@ impl Driver for Nvme {
                 rings_tag,
                 unit,
                 node: cx.node(),
+                pci: Arc::clone(&child),
                 queues,
                 spare: AtomicU16::new(spare),
                 dump: SpinLock::new(None),
@@ -2124,10 +2147,11 @@ impl Driver for Nvme {
         }
         // Masked first: the controller must not leave its INTx input
         // asserted once our handler is gone.
-        // The buffers of what is still in flight go back below, before the
-        // bus has its turn.
         give_up(regs, s, 1000);
-        self.pci.set_bus_master(false);
+        let csts = regs.csts();
+        let disabled = csts != GONE && csts & CSTS_RDY == 0;
+        let stopped = cx.has_stopped(disabled, "the controller did not say it is disabled");
+        let s = cx.sleepable();
         let gone = status::make(0, status::SC_ABORTED_BY_REQUEST, true);
         for q in &self.ctrl.queues {
             let mut r = Reaped::default();
@@ -2141,7 +2165,8 @@ impl Driver for Nvme {
                     .collect();
                 (io.id, held)
             };
-            for (i, f) in held {
+            for (i, mut f) in held {
+                f.keep_buffer(stopped);
                 f.end(&mut r, Err(BioError::Gone), gone, 0, sqid, i as u16);
             }
             for (bio, res) in r.done {

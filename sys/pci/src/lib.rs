@@ -39,6 +39,7 @@ pub mod header;
 pub mod hostb;
 pub mod msi;
 pub mod requester;
+pub mod slot;
 pub mod user;
 pub mod vpd;
 
@@ -57,6 +58,7 @@ pub fn exports() {
         crate::bus::msi_line,
         crate::bus::Messages::on_drop,
         crate::bus::PciChild::enable_memory,
+        crate::bus::PciChild::is_bus_master,
         crate::bus::PciChild::set_bus_master,
     );
 }

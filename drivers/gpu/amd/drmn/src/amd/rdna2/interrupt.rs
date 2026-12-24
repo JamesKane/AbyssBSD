@@ -306,7 +306,8 @@ impl Irq {
     /// # Errors
     ///
     /// `ENXIO` with no aperture or video memory window, `ENODEV` with no
-    /// vector, `EBUSY` if a sink is registered already, `EINVAL` for a ring
+    /// vector, or if the function may not master the bus to send its message
+    /// (the translation hubs did not come up), `EBUSY` if a sink is registered already, `EINVAL` for a ring
     /// the hardware does not take.
     pub(crate) fn start(self: &Arc<Self>) -> Result<(), abi::errno::Errno> {
         use abi::errno::Errno;
@@ -314,7 +315,7 @@ impl Irq {
         if gpu.vram_len().is_none() {
             return Err(Errno::ENXIO);
         }
-        if !gpu.has_interrupt() {
+        if !gpu.has_interrupt() || !gpu.pci().is_bus_master() {
             return Err(Errno::ENODEV);
         }
         if self.active() {

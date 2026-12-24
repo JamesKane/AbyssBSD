@@ -4977,6 +4977,7 @@ Reviewed by one agent (Claude Opus 5.6), reading only, of the change that holds 
 ### sys/vm/src/dma/tests.rs (addition: owners)
 - Invariants: the owners are the tests' own, with no device.
 - Findings: none.
+- Addition (`Counted`): it hands on the ranges of its `FakeBuf`, which are in the leaked arena, so moving or leaking the value moves nothing. Findings: none.
 
 ### sys/iommu/src/domain.rs (`remove`)
 - Findings: a table entry that could not be cleared was reported as gone in a release build. No way to it was found. Resolution: it counts as unconfirmed.
@@ -4987,7 +4988,8 @@ Reviewed by one agent (Claude Opus 5.6), reading only, of the change that holds 
 
 ### sys/bus/src/manager.rs
 - Invariants: `DmaOwner::stopped` is called when the bus's `Quiesce` hook returned `Ok`, or, without a hook, when the driver did not say `still_running`.
-- Trusted, though safe to write: `Quiesce::quiesce` (its `Ok` frees memory), implemented by `pci::PciChild` (bus mastering off, read back) and `virtio::VirtioDevice` (a reset that reads back as done).
+- Trusted, though safe to write: `Quiesce::quiesce` (its `Ok` frees memory), implemented by `pci::PciChild` (bus mastering off, read back) and `virtio::VirtioDevice` (a reset that reads back as done). For a function that does not answer, `pci::slot` decides, from the registers of the port above.
+- Trusted too, by drivers that hold lent buffers: `StopCx::has_stopped`, after which `Mapped::unmap` returns them. A `Mapped` dropped or given up (`keep`) never returns its buffer.
 - Findings:
   - An attach that failed on a device without a hook had no way to say that it left the device running. Resolution: `AttachCx::still_running`.
 

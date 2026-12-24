@@ -31,8 +31,8 @@ use sync::SpinLock;
 use vm::object::IoBuf;
 
 use crate::{
-    CAP_SNCQ, CMD_ST, Data, Drive, InFlight, MAX_TRANSFER, PRDS, PX_CI, PX_CMD, PX_SACT, PX_SSTS,
-    Port, Req, TFD_ERR, sleep_ms,
+    CAP_SNCQ, Data, Drive, InFlight, MAX_TRANSFER, PRDS, PX_CI, PX_SACT, PX_SSTS, Port, Req,
+    TFD_ERR, sleep_ms,
 };
 
 /// CAP.SPM: port multipliers.
@@ -210,15 +210,18 @@ impl Port {
                 let mut st = self.state.lock(s);
                 let held =
                     st.slots[0].take_if(|f| matches!(&f.req, Req::Pass(p) if Arc::ptr_eq(p, &w)));
+                let mut stopped = false;
                 if held.is_some() {
-                    self.write(PX_CMD, self.read(PX_CMD) & !CMD_ST);
-                    self.wait_cmd_clear(s, crate::CMD_CR, 500);
+                    stopped = self.stop_engine(s);
                     st.issued = 0;
                     self.start_engine();
                 }
                 drop(st);
                 match held {
-                    Some(f) => io.data = f.data.unmap().into_vec(),
+                    Some(mut f) => {
+                        f.keep_buffer(stopped);
+                        io.data = f.data.unmap().into_vec();
+                    }
                     // It ended as it was taken.
                     None => {
                         if let Some(d) = w.done.lock().take() {

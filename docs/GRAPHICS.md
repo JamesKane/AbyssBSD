@@ -860,7 +860,7 @@ Mesa's `radeonsi` on a render node, and runs Sway with hardware rendering. The N
 
 ### 16.3 Interrupts, translation hubs, doorbells
 
-- **Interrupts.** `vgapci` enables one MSI message (`hw.vgapci.msi`, on by default), turns bus mastering on and
+- **Interrupts.** `vgapci` enables one MSI message (`hw.vgapci.msi`, on by default) and
   calls the sink the GPU driver registers (`vgapci::InterruptSink`). The interrupt handler's ring (64 KiB,
   2,048 entries, write-back slot after it) is in video memory at BAR0 offset 128 MiB, addressed by its GPU
   address and not snooped; this works with both hubs' contexts off. `drivers/gpu/amd/amdgpu/src/rdna2/ih.rs` has the bring-up,

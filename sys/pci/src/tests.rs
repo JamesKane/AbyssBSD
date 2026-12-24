@@ -459,6 +459,7 @@ fn drivers_write_only_device_registers() {
             intx: Vec::new(),
             depth: 0,
             upstream: crate::requester::Upstream::Host,
+            port: None,
         }),
     };
     // The header: command, BARs, bus numbers, the interrupt line.
@@ -744,6 +745,7 @@ fn msix_function(last: u32, table: u32, bars: Vec<Bar>) -> crate::bus::PciChild 
             intx: Vec::new(),
             depth: 0,
             upstream: crate::requester::Upstream::Host,
+            port: None,
         }),
     }
 }
@@ -869,6 +871,7 @@ fn an_msix_table_is_found_by_its_bars_register() {
 
 mod dev_pci;
 mod ordering;
+mod slot;
 
 /// A bridge's windows as FreeBSD's `pcib_probe_windows` reads them: QEMU's
 /// root port (I/O implemented but closed, a 32-bit memory window, a
@@ -993,6 +996,7 @@ fn a_functions_configuration_space_is_saved_and_put_back_after_a_reset() {
             intx: Vec::new(),
             depth: 0,
             upstream: crate::requester::Upstream::Host,
+            port: None,
         }),
     };
     {

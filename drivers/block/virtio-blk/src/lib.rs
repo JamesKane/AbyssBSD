@@ -93,6 +93,16 @@ struct InFlight {
 }
 
 impl InFlight {
+    /// The request without its buffer, which the device may still use.
+    fn keep(self) -> Bio {
+        match self.data {
+            Data::None => {}
+            Data::Read(d) => d.keep(),
+            Data::Write(d) => d.keep(),
+        }
+        self.bio
+    }
+
     /// The request, with its buffer back.
     fn finish(self) -> Bio {
         let Self { mut bio, data } = self;
@@ -496,7 +506,9 @@ impl Driver for VtBlk {
             storage::withdraw(s, &disk);
         }
         self.dev.reset();
-        // The device let go of everything: fail what it held.
+        let stopped = cx.has_stopped(self.dev.status() == 0, "its reset did not finish");
+        let s = cx.sleepable();
+        // Fail what it held.
         let held: Vec<InFlight> = self
             .shared
             .queue
@@ -506,7 +518,8 @@ impl Driver for VtBlk {
             .filter_map(Option::take)
             .collect();
         for f in held {
-            f.finish().complete(Err(BioError::Gone));
+            let bio = if stopped { f.finish() } else { f.keep() };
+            bio.complete(Err(BioError::Gone));
         }
     }
 }

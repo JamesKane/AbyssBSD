@@ -365,6 +365,54 @@ fn gathered_ranges_join_when_adjacent() {
     assert_eq!(m.unmap().total(), 2 * PAGE_SIZE as usize + 512);
 }
 
+/// A buffer that counts its drops.
+struct Counted(FakeBuf, std::sync::Arc<core::sync::atomic::AtomicUsize>);
+
+// SAFETY: the inner buffer's.
+unsafe impl DmaBuf for Counted {
+    fn ranges(&self) -> usize {
+        self.0.ranges()
+    }
+    fn range(&self, i: usize) -> (*mut u8, usize) {
+        self.0.range(i)
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.1.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Only `unmap` gives a buffer back: one the device may still use, or that
+/// was dropped with whatever held it, is never used again.
+#[test]
+fn a_mapped_buffer_goes_back_only_by_unmap() {
+    let mem = Fake::new(8 * MIB);
+    let drops = std::sync::Arc::new(core::sync::atomic::AtomicUsize::new(0));
+    let count = || drops.load(core::sync::atomic::Ordering::Relaxed);
+    // In place, and bounced.
+    for reach in [32, 22] {
+        let tag = DmaTag::new(mem, bits(reach), 8 * MIB);
+        let map = || {
+            let buf = Counted(mem.buf_at(5 * MIB, 512), std::sync::Arc::clone(&drops));
+            tag.map::<dir::FromDevice, _>(buf).ok().unwrap()
+        };
+        let (before, used) = (count(), mem.pages_used());
+        drop(map());
+        assert_eq!(count(), before);
+        let quarantined = quarantined_bytes();
+        map().keep();
+        assert_eq!(count(), before);
+        assert!(quarantined_bytes() >= quarantined + 512);
+        let bounces = usize::from(reach == 22);
+        assert_eq!(mem.pages_used(), used + 2 * bounces);
+        drop(map().unmap());
+        assert_eq!(count(), before + 1);
+        assert_eq!(mem.pages_used(), used + 2 * bounces);
+    }
+}
+
 #[test]
 fn gathered_ranges_bounce_in_order() {
     let mem = Fake::new(8 * MIB);

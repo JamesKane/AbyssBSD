@@ -2311,8 +2311,11 @@ pub(crate) mod bus_test {
     /// Instances of the stubborn device's driver dropped.
     pub(crate) static STUBBORN_DROPS: AtomicU64 = AtomicU64::new(0);
 
-    /// A bus with one device (model 51) that does DMA.
-    pub(crate) struct StubbornBus;
+    /// A bus with one device (model 51) that does DMA, and holds the bus's
+    /// registers if it has any, as a transport's device does.
+    pub(crate) struct StubbornBus {
+        regs: Option<alloc::sync::Arc<MmioGrant<regs::Bytes>>>,
+    }
 
     struct Word(Result<(), bus::StillRunning>);
 
@@ -2331,11 +2334,17 @@ pub(crate) mod bus_test {
         fn describe(_: &Ident) -> String {
             "Stubborn test bus".into()
         }
-        fn attach(_: &mut AttachCx<'_>) -> Result<Self, AttachError> {
-            Ok(Self)
+        fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+            let regs = if cx.resources().is_empty() {
+                None
+            } else {
+                Some(alloc::sync::Arc::new(cx.mmio_bytes(0)?))
+            };
+            Ok(Self { regs })
         }
         fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
-            let child = cx.add_child(Ident::Test(TestIdent { model: 51 }), None, vec![]);
+            let regs = self.regs.clone().map(|r| r as _);
+            let child = cx.add_child(Ident::Test(TestIdent { model: 51 }), regs, vec![]);
             let word = MANNER.lock().bus;
             if let Some(word) = word {
                 cx.set_quiesce_hook(child, alloc::sync::Arc::new(Word(word)));
@@ -2347,7 +2356,12 @@ pub(crate) mod bus_test {
 
     pub(crate) struct Stubborn {
         _ring: vm::dma::DmaCoherent<u64>,
+        _regs: Option<alloc::sync::Arc<MmioGrant<regs::Bytes>>>,
+        /// A buffer of someone else's, lent to the device.
+        lent: sync::SpinLock<Option<Lent>>,
     }
+
+    type Lent = vm::dma::Mapped<alloc::vec::Vec<u8>, vm::dma::dir::FromDevice>;
 
     impl Driver for Stubborn {
         const NAME: &'static str = "stubborn";
@@ -2359,18 +2373,26 @@ pub(crate) mod bus_test {
             "Stubborn test device".into()
         }
         fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
-            let ring = cx
-                .dma_tag(vm::dma::DmaConstraints::UNLIMITED)?
+            let tag = cx.dma_tag(vm::dma::DmaConstraints::UNLIMITED)?;
+            let ring = tag
                 .coherent::<u64>(512)
                 .map_err(|_| AttachError::NoMemory)?;
             if MANNER.lock().fails {
                 return Err(AttachError::Device("stubborn on purpose"));
             }
-            Ok(Self { _ring: ring })
+            Ok(Self {
+                _ring: ring,
+                _regs: cx.bus_data_arc(),
+                lent: sync::SpinLock::new(tag.map(vec![0; 512]).ok()),
+            })
         }
         fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
-            if MANNER.lock().driver_doubts {
-                cx.still_running("its driver's word");
+            let confirmed = !MANNER.lock().driver_doubts;
+            let stopped = cx.has_stopped(confirmed, "its driver's word");
+            match self.lent.lock().take() {
+                Some(m) if stopped => drop(m.unmap()),
+                Some(m) => m.keep(),
+                None => {}
             }
         }
     }
@@ -4340,11 +4362,46 @@ ktest! {
         assert_eq!(go(manner(true, None, false)), (0, 0));
         assert_eq!(go(manner(true, Some(Ok(())), false)), (0, 0));
         assert_eq!(go(manner(true, runs, false)), (4096, 0));
-        // A detach: the instance, with its ring, is dropped or kept.
+        // A detach: the instance, with its ring, is dropped or kept, and the
+        // buffer lent to the device goes back or is given up.
         assert_eq!(go(manner(false, None, false)), (0, 1));
         assert_eq!(go(manner(false, Some(Ok(())), true)), (0, 1));
-        assert_eq!(go(manner(false, None, true)), (0, 0));
-        assert_eq!(go(manner(false, runs, false)), (0, 0));
+        assert_eq!(go(manner(false, None, true)), (512, 0));
+        assert_eq!(go(manner(false, runs, false)), (512, 0));
+        *bus_test::MANNER.lock() = Manner::default();
+        let _ = m.take_events();
+    }
+}
+
+ktest! {
+    /// A device that is kept, because it may still be running, keeps the
+    /// grants its bus lent it: no bug of the bus's driver, whose detach
+    /// would fail an assertion for one.
+    fn a_kept_device_keeps_its_bus_grants() {
+        use bus::{DetachReason, Ident, NodeState, Resource, StillRunning, TestIdent};
+        use bus_test::Manner;
+        let s = cx();
+        let m = bus::manager();
+        for keeps in [false, true] {
+            *bus_test::MANNER.lock() = Manner {
+                bus: keeps.then_some(Err(StillRunning("its bus's word"))),
+                ..Manner::default()
+            };
+            let page = crate::mm::alloc_pages(vm::Order::ZERO).expect("page");
+            let regs = Resource::Memory { base: page.get(), len: 4096, prefetchable: false };
+            let claims = m.claims();
+            let bus = m.add_child(&s, m.root(), Ident::Test(TestIdent { model: 50 }), None, alloc::vec![regs], &[]);
+            m.wait_idle(&s);
+            assert_eq!(m.state(m.children(bus, &s)[0], &s), Some(NodeState::Attached));
+            assert_eq!(m.claims(), claims + 1);
+            m.detach(bus, DetachReason::Requested, &s).expect("detach");
+            assert_eq!(m.claims(), claims + usize::from(keeps));
+            m.delete_child(bus, DetachReason::Gone, &s);
+            // A kept device's registers stay its own.
+            if !keeps {
+                crate::mm::free_pages(page, vm::Order::ZERO);
+            }
+        }
         *bus_test::MANNER.lock() = Manner::default();
         let _ = m.take_events();
     }

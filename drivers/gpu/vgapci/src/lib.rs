@@ -511,7 +511,8 @@ impl Driver for VgaPci {
         }
         // One message-signalled interrupt for an AMD GPU the driver is
         // wanted for (05 section 9: the reference asks for exactly one). The
-        // function must be able to write the message.
+        // function sends it once its driver lets it master the bus, which is
+        // not before the last driver's addresses are out of it.
         let mut line = None;
         let mut messages = None;
         if let (Some(a), true) = (
@@ -520,7 +521,6 @@ impl Driver for VgaPci {
         ) {
             match pci::bus::msi_line(cx) {
                 Ok((l, m)) => {
-                    child.set_bus_master(true);
                     a.has_irq.store(true, Ordering::Release);
                     line = Some(l);
                     messages = Some(m);
