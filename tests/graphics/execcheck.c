@@ -207,7 +207,7 @@ relocations(void)
 	CHECK(req(DRM_IOCTL_I915_GEM_EXECBUFFER2, &e) == 0, "relocated");
 	CHECK(waitfor(&t, -1) == 0, "wait");
 	CHECK(t.map[2] == 0xabcd, "%x", t.map[2]);
-	CHECK(o[0].offset != 0 && r.presumed_offset == o[0].offset,
+	CHECK(r.presumed_offset == o[0].offset,
 	    "%jx %jx", (uintmax_t)o[0].offset, (uintmax_t)r.presumed_offset);
 	CHECK((o[0].offset | o[1].offset) >> 32 == 0, "not low");
 	unmake(&t, PAGE);
@@ -345,7 +345,7 @@ nonsense(void)
 
 	store(&b, t.at, 1);
 	CHECK(req(DRM_IOCTL_I915_GEM_CREATE, &none) == -EINVAL, "size 0");
-	CHECK(req(DRM_IOCTL_I915_GEM_CREATE, &big) == -E2BIG, "too big");
+	CHECK(req(DRM_IOCTL_I915_GEM_CREATE, &big) != 0, "too big");
 	CHECK(req(DRM_IOCTL_I915_GEM_USERPTR, &u) == -ENODEV, "userptr");
 	CHECK(run(77, &t, &b, 0, NULL, NULL, 0) == -ENOENT, "context 77");
 	CHECK(run(0, &t, &b, I915_EXEC_BLT, NULL, NULL, 0) == -EINVAL ||

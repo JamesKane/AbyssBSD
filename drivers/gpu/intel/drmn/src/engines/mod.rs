@@ -21,6 +21,7 @@ use i915::context::Words;
 use i915::engine::{self, Engine, status};
 use i915::interrupt::{self, Word};
 use i915::queue::Queue;
+use i915::speed::{self, Governor};
 use i915::workarounds::{self, Shape};
 use i915::{commands, first_state, wake};
 use sched::lock::{LockClass, Mutex};
@@ -81,6 +82,9 @@ struct State {
     read: u8,
     /// When it was given contexts it has not taken yet.
     given_ns: u64,
+    /// How long it has worked in all, and since when it does now.
+    busy_ns: u64,
+    since_ns: Option<u64>,
     /// When the last turn ended.
     turn_ns: u64,
     /// It is being reset: hands off.
@@ -88,6 +92,26 @@ struct State {
     /// It needs a reset: the error it told of, 0 for events that made no
     /// sense, or all ones for a job that took too long.
     broken: Option<u32>,
+}
+
+impl State {
+    /// Notes that it has work now, or has none any more.
+    fn tally(&mut self, now: impl Fn() -> u64) {
+        match (self.since_ns, self.queue.is_idle()) {
+            (None, false) => self.since_ns = Some(now()),
+            (Some(since), true) => {
+                self.busy_ns += now().saturating_sub(since);
+                self.since_ns = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// How long it has worked by `now`, and whether it does.
+    fn worked(&self, now: u64) -> (u64, bool) {
+        let more = self.since_ns.map(|t| now.saturating_sub(t));
+        (self.busy_ns + more.unwrap_or(0), more.is_some())
+    }
 }
 
 #[derive(Debug)]
@@ -124,6 +148,10 @@ pub(crate) struct Gt {
     lost: AtomicBool,
     full_resets: AtomicU32,
     limits: Limits,
+    /// Chooses their clock, where there is a choice.
+    governor: Option<SpinLock<Governor>>,
+    /// Somebody waits for a job that has not begun.
+    hurry: AtomicBool,
     /// A job ended.
     done: WaitQueue,
     wakers: SpinLock<Vec<Arc<dyn Wake>>>,
@@ -201,6 +229,15 @@ impl Gt {
             })
         };
         let shared = page()?;
+        let pause = |us| io.0.delay_us(us);
+        let governor = speed::Limits::read(io, &pause).map(|l| {
+            if let Err(e) = speed::set_ring(io, &l, &pause) {
+                io.0.log(format_args!("the ring to memory keeps its speed: {e:?}"));
+            }
+            speed::enable(io, &l);
+            speed::ask(io, l.slowest);
+            SpinLock::new(Governor::new(l))
+        });
         let at_switch = commands::at_each_switch(shared.address() + SCRATCH);
         shared.put_all(0, &at_switch.0);
         Ok(Self {
@@ -226,6 +263,8 @@ impl Gt {
                 pulse: AtomicU32::new(PULSE_MS),
                 job: AtomicU32::new(JOB_MS),
             },
+            governor,
+            hurry: AtomicBool::new(false),
             done: WaitQueue::new(),
             wakers: SpinLock::new(Vec::new()),
             held: SpinLock::new(Vec::new()),
@@ -503,9 +542,13 @@ impl Gt {
 
     /// Gives the engine what it should run, if that is something else.
     fn kick(&self, u: &Unit, state: &mut State) {
-        if state.stopped {
-            return;
+        if !state.stopped {
+            self.give(u, state);
         }
+        state.tally(|| self.io.0.now_ns());
+    }
+
+    fn give(&self, u: &Unit, state: &mut State) {
         let Some(list) = state.queue.next_list() else {
             return;
         };
@@ -627,6 +670,9 @@ impl Gt {
                 if !gt.reap(s) {
                     wait = wait.min(REAP_NS);
                 }
+                if let Some(soon) = gt.set_speed() {
+                    wait = wait.min(soon);
+                }
                 gt.sleeps_ns.store(wait, Ordering::Relaxed);
                 let works = |u: &Unit| {
                     let state = u.state.lock();
@@ -640,6 +686,27 @@ impl Gt {
         spawned.map(|_| ()).map_err(|_| {
             self.gone.store(true, Ordering::Release);
         })
+    }
+
+    /// Has the clock follow the load. When to look again, if there is any.
+    fn set_speed(&self) -> Option<u64> {
+        let mut governor = self.governor.as_ref()?.lock();
+        let now = self.io.0.now_ns();
+        let each = self.units.each_ref().map(|u| u.state.lock().worked(now));
+        let works = each.iter().any(|(_, works)| *works);
+        let hurry = self.hurry.swap(false, Ordering::Relaxed);
+        let busy = each.map(|(ns, _)| ns);
+        if let Some(speed) = governor.look(now, busy, works, hurry) {
+            speed::ask(&self.io, speed);
+        }
+        governor.wait_ns(now)
+    }
+
+    /// Somebody waits for `job`: if it has not begun, the clock goes up now.
+    fn hurry(&self, job: &JobFence) {
+        if !job.signaled() && !job.has_begun() && !self.hurry.swap(true, Ordering::Relaxed) {
+            self.ring_bell();
+        }
     }
 
     /// One look at an engine, `past` after the last. When to look again.
@@ -942,6 +1009,17 @@ impl Gt {
                 ""
             }
         );
+        if let Some(g) = &self.governor {
+            let l = *g.lock().limits();
+            let _ = writeln!(
+                out,
+                "clock: {} MHz, of {} to {} MHz, {} MHz the most efficient",
+                speed::actual(&self.io).map_or(0, speed::mhz),
+                speed::mhz(l.slowest),
+                speed::mhz(l.fastest),
+                speed::mhz(l.efficient),
+            );
+        }
         for u in &self.units {
             let (contexts, idle) = {
                 let state = u.state.lock();

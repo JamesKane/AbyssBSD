@@ -57,7 +57,7 @@ impl JobFence {
         self.error.store(why.get(), Ordering::Release);
     }
 
-    fn has_begun(&self) -> bool {
+    pub(super) fn has_begun(&self) -> bool {
         self.seat.stored() == self.number.wrapping_sub(1)
     }
 }
@@ -80,7 +80,10 @@ impl Fence for JobFence {
 
     fn wait(&self, s: &Sleepable, ns: u64) -> bool {
         match self.gt.upgrade() {
-            Some(gt) => bus::manager().wait_timeout(s, &gt.done, &mut || self.signaled(), ns),
+            Some(gt) => {
+                gt.hurry(self);
+                bus::manager().wait_timeout(s, &gt.done, &mut || self.signaled(), ns)
+            }
             None => self.signaled(),
         }
     }

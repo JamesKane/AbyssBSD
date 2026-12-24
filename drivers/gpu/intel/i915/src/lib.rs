@@ -34,6 +34,7 @@ pub mod pll;
 pub mod queue;
 pub mod regs;
 pub mod space;
+pub mod speed;
 pub mod vbt;
 pub mod wake;
 pub mod watermark;
