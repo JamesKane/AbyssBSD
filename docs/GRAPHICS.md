@@ -2660,7 +2660,7 @@ it draws can be copied to the card `gop-kms` already makes. S3, the display of t
 | **S4b** (done, 18.30) | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
 | **S4c** (done, 18.30) | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
 | **S4d** (done, 18.31) | The render node, for `radeonsi` | Its requests by host tests; then a frame drawn on the machine |
-| **S4e** (ran, 18.32; the monitor's picture to be confirmed) | The frame shown on the monitor, through `gop-kms` | The same scene as the processor drew on 2026-12-24, faster |
+| **S4e** (done, 18.32) | The frame shown on the monitor, through `gop-kms` | The same scene as the processor drew on 2026-12-24, faster |
 
 **What S4a rests on.** The third capture (18.24) logs all of the reference's engine setup on both GPUs, up
 to the DMA engines' ring tests. `si::engine_tests` makes the same accesses in the same order with the same values,
@@ -2824,7 +2824,8 @@ memory when its program shares it with the compositor on the same GPU.
 | D700, `radeonsi` | 565 over 20 s; 580 to 589 later |
 | Processor, `llvmpipe` | 212 |
 
-- 103,546 jobs, no fault, no ring reset. The GPUs were at 50 °C at most, the processor at 56 °C; nothing throttled.
+- 103,546 jobs, no fault, no ring reset. The GPUs were at 50 °C at most, the processor at 56 °C; nothing throttled;
+- the owner saw the terminal and the jellyfish as they should be on the monitor, and the console back after each stage. That meets S4e's exit.
 
 **Two things the test set by hand, to be made unnecessary:**
 
