@@ -141,6 +141,18 @@ pub(crate) fn log_sensors(gpu: &Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)
     ));
 }
 
+/// The level the controller runs, counting from 0, and the temperature. Reads
+/// only.
+fn sensors(gpu: &Aperture) -> alloc::string::String {
+    let registers = Registers(gpu);
+    let read = |r: u32| registers.read32(r as usize * 4);
+    alloc::format!(
+        ", level {}, {} C",
+        survey::current_level(read(survey::CURRENT_LEVEL)),
+        survey::temperature_c(read(survey::TEMPERATURE)),
+    )
+}
+
 /// Logs the registers power management starts from, and what it would make
 /// of them.
 fn log_survey(bus: u8, registers: &Registers<'_>, log: &dyn Fn(core::fmt::Arguments<'_>)) {
@@ -205,6 +217,13 @@ fn log_scanout(gpu: &Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)) {
             let _ = write!(line, " {register:x}={value:08x}");
         }
         log(format_args!("display {controller}:{line}"));
+        line.clear();
+        for (register, value) in scanout::competing(&registers, controller) {
+            let _ = write!(line, " {register:x}={value:08x}");
+        }
+        log(format_args!(
+            "display {controller}'s share of memory:{line}"
+        ));
     }
     match Map::read(&registers) {
         Some(map) => log(format_args!(

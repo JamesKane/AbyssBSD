@@ -128,6 +128,28 @@ pub fn describe(
         .map(|r| (r, registers.read32(r as usize * 4)))
 }
 
+/// How the display's reads of memory compete with the engines': the line
+/// buffer's split, the two priority marks, and the watermarks' selection and
+/// values (`dce_v6_0_program_watermarks`), then the buffers it was given.
+/// They stay as the firmware set them, for the clocks it set.
+const COMPETING: [u32; 5] = [0x1ac3, 0x1ac6, 0x1ac7, 0x1b32, 0x1b33];
+const BUFFERS_GIVEN: u32 = 0x328;
+
+/// Those registers of controller `controller`, as (dword index, value).
+/// Reads only.
+pub fn competing(
+    registers: &dyn Window,
+    controller: usize,
+) -> impl Iterator<Item = (u32, u32)> + '_ {
+    let pipe = controller % DISPLAY_OFFSETS.len();
+    let given = (0..).step_by(8).nth(pipe).map(|at| BUFFERS_GIVEN + at);
+    COMPETING
+        .into_iter()
+        .map(move |r| r + DISPLAY_OFFSETS[pipe])
+        .chain(given)
+        .map(|r| (r, registers.read32(r as usize * 4)))
+}
+
 /// What the one controller that is on shows, if it can be taken over. Reads
 /// only.
 ///

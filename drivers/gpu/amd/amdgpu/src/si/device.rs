@@ -48,11 +48,13 @@ pub struct Found {
     /// The PCI function's revision, and the chip's.
     pub pci_revision: u8,
     pub revision: u32,
-    /// In kHz: the counter's clock, and the clocks the engines and the
-    /// memory run at.
+    /// In kHz: the counter's clock, then the highest clocks the engines and
+    /// the memory run at, and the lowest: the same without power management.
     pub counter: u32,
     pub engine: u32,
     pub memory: u32,
+    pub lowest_engine: u32,
+    pub lowest_memory: u32,
     /// The link's generation.
     pub link: u32,
     pub prefetch: Version,
@@ -112,8 +114,8 @@ pub fn tahiti(config: &Config, found: &Found, vram: u64, visible: u64, gtt: u64)
         gpu_counter_freq: found.counter,
         max_engine_clock: found.engine.into(),
         max_memory_clock: found.memory.into(),
-        min_engine_clock: found.engine.into(),
-        min_memory_clock: found.memory.into(),
+        min_engine_clock: found.lowest_engine.into(),
+        min_memory_clock: found.lowest_memory.into(),
         cu_active_number: config.compute_unit_count(),
         cu_bitmap: units,
         enabled_rb_pipes_mask: config.backends,
@@ -196,8 +198,10 @@ mod tests {
             pci_revision: 0,
             revision: 1,
             counter: 27_000,
-            engine: 300_000,
-            memory: 150_000,
+            engine: 850_000,
+            memory: 1_370_000,
+            lowest_engine: 300_000,
+            lowest_memory: 150_000,
             link: 3,
             prefetch: (0x54, 1),
             micro: (0x91, 2),

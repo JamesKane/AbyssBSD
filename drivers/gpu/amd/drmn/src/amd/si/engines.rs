@@ -8,8 +8,9 @@
 //! - `dev.drmn.N.si_engines` (write): 0 makes the checks only, which only
 //!   read; 1 to 10 makes the checks and then the steps up to that one, and
 //!   turns everything off again unless that was the last. One run that
-//!   writes per boot, and none after power management has run (nor the
-//!   other way round): each refuses a GPU that is not as it was at power on.
+//!   writes per boot, and none after power management has run: it refuses a
+//!   GPU that is not as it was at power on. Power management may be started
+//!   on engines that are up ([`super::power`]).
 //! - `dev.drmn.N.si_engines_try` (write): 1 has each ring move or write
 //!   memory in a process's address space and checks the result; 2 has one
 //!   fault on purpose first. A failure turns everything off.
@@ -30,6 +31,7 @@ use crate::amd::render::Render;
 use abi::errno::Errno;
 use amd_kms::AmdKms;
 use amdgpu::regs::Window;
+use amdgpu::si::bring_up::LevelClocks;
 use amdgpu::si::device::Found;
 use amdgpu::si::engines::{
     Area, Engines, Event, Files, Interrupts, Machine, Memory, SYSTEM_BYTES, Step, VIDEO_BYTES,
@@ -48,7 +50,7 @@ use vgapci::{Aperture, InterruptSink};
 use vm::dma::DmaCoherent;
 
 use super::display::{self, Taken};
-use super::power::{BEFORE_A_STEP_NS, FIRMWARE_DIRECTORY};
+use super::power::{BEFORE_A_STEP_NS, FIRMWARE_DIRECTORY, SiPower};
 use super::render::{Pools, RenderCard, SiRender};
 use super::{Turn, Writing, sleep};
 
@@ -185,6 +187,8 @@ pub(crate) struct SiEngines {
     aperture: Weak<Aperture>,
     name: String,
     turn: Arc<Turn>,
+    /// The GPU's power management, which goes before the engines do.
+    power: Arc<SiPower>,
     /// Whoever has the turn has it out.
     state: SpinLock<Engines>,
     /// The state in words, as it was last put back.
@@ -218,7 +222,12 @@ impl core::fmt::Debug for SiEngines {
 }
 
 impl SiEngines {
-    pub(crate) fn new(name: String, aperture: Weak<Aperture>, turn: Arc<Turn>) -> Self {
+    pub(crate) fn new(
+        name: String,
+        aperture: Weak<Aperture>,
+        turn: Arc<Turn>,
+        power: Arc<SiPower>,
+    ) -> Self {
         let picture = aperture
             .upgrade()
             .is_some_and(|gpu| display::has_picture(&gpu));
@@ -226,6 +235,7 @@ impl SiEngines {
             aperture,
             name,
             turn,
+            power,
             state: SpinLock::new(Engines::default()),
             words: SpinLock::new(describe(&Engines::default()).into()),
             shared: SpinLock::new(None),
@@ -372,7 +382,9 @@ impl SiEngines {
             Err(refusal) => self.log(format_args!("refused: {refusal:x?}")),
         }
         self.log(format_args!("interrupts: {:?}", shared.interrupts.counts()));
-        if !matches!(engines, Engines::Up(_)) {
+        if matches!(engines, Engines::Up(_)) {
+            self.power.engines_up(s, true);
+        } else {
             drop(shared);
             self.unshare(&gpu);
         }
@@ -395,6 +407,7 @@ impl SiEngines {
             drop(shared);
             self.unshare(&gpu);
             self.log(format_args!("{}", describe(engines)));
+            self.power.engines_up(s, false);
         }
     }
 
@@ -408,14 +421,22 @@ impl SiEngines {
             .and_then(|image| BootDefaults::read(&image).ok())?;
         let speed = super::link_status(gpu).and_then(amdgpu::si::pcie_speed_from_status);
         let versions = *self.versions.lock();
+        // Without power management they stay as the firmware set them.
+        let started = LevelClocks {
+            engine: boot.engine,
+            memory: boot.memory,
+        };
+        let [lowest, highest] = self.power.clocks().unwrap_or([started; 2]);
         Some(Found {
             device: ident.device,
             pci_revision: ident.revision,
             revision: survey::revision(registers.read32(survey::REVISION_STRAP as usize * 4))
                 .into(),
             counter: u32::from(boot.reference) * 10,
-            engine: boot.engine * 10,
-            memory: boot.memory * 10,
+            engine: highest.engine * 10,
+            memory: highest.memory * 10,
+            lowest_engine: lowest.engine * 10,
+            lowest_memory: lowest.memory * 10,
             link: speed.map_or(1, |s| u32::from(s) + 1),
             prefetch: versions.prefetch,
             micro: versions.micro,
@@ -453,6 +474,7 @@ impl SiEngines {
             found,
             screen.is_some(),
         );
+        self.power.runs_beside(Arc::downgrade(&chip));
         let interface = Render::new(Arc::downgrade(&chip), Arc::clone(&self.pools.buffers));
         let (kick, queue) = (interface.kick(), interface.queue());
         *shared.waker.lock() = Some(Box::new(move || {
@@ -538,6 +560,7 @@ impl SiEngines {
         if !matches!(engines, Engines::Up(_)) {
             return;
         }
+        self.power.engines_up(s, false);
         let shared = self.shared.lock().clone();
         if let Some(shared) = shared {
             self.with_machine(s, &shared, |machine| engines.stop(machine));

@@ -215,6 +215,13 @@ pub struct Running {
     fan: Option<FanDefaults>,
 }
 
+impl Running {
+    /// The levels it was last switched to, the lowest first.
+    pub(super) fn levels(&self) -> Option<&[Level<Millivolts>]> {
+        self.current.as_deref()
+    }
+}
+
 /// The displays scanning out. A controller counts only with a mode set,
 /// which gives it a blank to measure (and the reference its line time).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -262,6 +269,10 @@ pub struct Hardware<'a, B: atom::Io> {
     /// window).
     pub bios: &'a B,
     pub delay_us: &'a dyn Fn(u64),
+    /// Waits until the jobs the engines have been given so far are done, or
+    /// for as long as that is worth: called before anything is changed, as
+    /// the reference does (`amdgpu_dpm_compute_clocks`).
+    pub settle: &'a dyn Fn(),
 }
 
 impl<B: atom::Io> core::fmt::Debug for Hardware<'_, B> {
@@ -797,6 +808,7 @@ impl<'a> Design<'a> {
         let (heads, heat) = (running.heads, running.heat);
         // Planned first, so a plan that cannot be made sends nothing.
         let plan = policy::plan(self.power, steps, heads.displays(), heat)?;
+        (hw.settle)();
         self.tell_displays(hw, heads)?;
         self.apply(hw, running, &plan, heads)
     }

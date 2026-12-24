@@ -11,6 +11,11 @@
 //! GPU that is not as it was at power on. So after a failure, a stop partway
 //! or a shutdown, only a power cycle starts again.
 //!
+//! It starts from power on ([`From::PowerOn`]) or, as the reference does, on
+//! engines that [`super::engines`] has brought up ([`From::Engines`]): those
+//! have made the first two steps. It is then to be shut down before they are
+//! turned off.
+//!
 //! While power management runs, [`Power::supervise`] is to be called every
 //! so often, and when the Mac's power limit changes.
 
@@ -25,7 +30,7 @@ use super::firmware_info::BootDefaults;
 use super::golden;
 use super::leakage_access::{self, LeakageOnly};
 use super::memory_engine;
-use super::powerplay::PowerPlay;
+use super::powerplay::{Level, PowerPlay};
 use super::smc::Controller;
 use super::state::{self, Board};
 use super::survey::{self, Engines};
@@ -82,6 +87,25 @@ impl Step {
     }
 }
 
+/// What a run starts from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum From {
+    /// The GPU as the firmware leaves it: every step is made.
+    #[default]
+    PowerOn,
+    /// The engines are up, and have made the steps before [`Step::SetUp`].
+    Engines,
+}
+
+impl From {
+    fn first(self) -> Step {
+        match self {
+            Self::PowerOn => Step::Golden,
+            Self::Engines => Step::SetUp,
+        }
+    }
+}
+
 /// Why a GPU was left alone. Nothing but the controller's index register was
 /// written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +119,10 @@ pub enum Refusal {
         memory_engine: bool,
         run_list: bool,
     },
+    /// The engines were to be up, and a part of them is not.
+    EnginesNotUp(Engines),
+    /// The engines, being up, have made this step.
+    Made(Step),
     /// A register the checks need reads all ones.
     Silent,
     /// The firmware did not initialise it.
@@ -168,6 +196,8 @@ pub struct Machine<'a, B: atom::Io> {
     pub delay_us: &'a dyn Fn(u64),
     /// A clock that only goes forward, in microseconds.
     pub now_us: &'a dyn Fn() -> u64,
+    /// See [`Hardware::settle`].
+    pub settle: &'a dyn Fn(),
     pub report: &'a dyn Fn(Event),
 }
 
@@ -183,6 +213,7 @@ impl<'a, B: atom::Io> Machine<'a, B> {
             registers: self.registers,
             bios: self.bios,
             delay_us: self.delay_us,
+            settle: self.settle,
         }
     }
 
@@ -247,6 +278,13 @@ pub enum StepError {
     VideoBios,
 }
 
+/// A level's clocks, in tens of kHz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LevelClocks {
+    pub engine: u32,
+    pub memory: u32,
+}
+
 /// Running power management and what it runs on.
 #[derive(Debug)]
 pub struct Controlled {
@@ -296,14 +334,18 @@ impl Power {
         files: Files,
         last: Option<Step>,
         pictures: Pictures,
+        from: From,
     ) -> Result<bool, Refusal> {
         if !matches!(self, Self::Untouched) {
             return Err(Refusal::AlreadyRun);
         }
-        let (facts, smc, mc) = check(machine, files, pictures)?;
+        if let Some(last) = last.filter(|last| *last < from.first()) {
+            return Err(Refusal::Made(last));
+        }
+        let (facts, smc, mc) = check(machine, files, pictures, from)?;
         (machine.report)(Event::Checked);
         if let Some(last) = last {
-            *self = run(machine, facts, &smc, &mc, last);
+            *self = run(machine, facts, &smc, &mc, last, from);
         }
         // A refused call returned above: whatever this finds, it began.
         let watched = matches!(self, Self::Running(controlled) if controlled.watch.is_some());
@@ -350,6 +392,21 @@ impl Power {
         Some(looked)
     }
 
+    /// The clocks of the lowest and the highest level it runs, for programs;
+    /// `None` if it does not run or has not switched yet.
+    #[must_use]
+    pub fn clocks(&self) -> Option<[LevelClocks; 2]> {
+        let Self::Running(controlled) = self else {
+            return None;
+        };
+        let levels = controlled.running.levels()?;
+        let of = |l: &Level<Millivolts>| LevelClocks {
+            engine: l.engine.0,
+            memory: l.memory.0,
+        };
+        Some([of(levels.first()?), of(levels.last()?)])
+    }
+
     /// Shuts power management down if it runs; any other state is left as
     /// it is. This never touches a controller a run here did not start.
     pub fn shut_down<B: atom::Io>(&mut self, machine: &Machine<'_, B>) {
@@ -357,6 +414,8 @@ impl Power {
             && let Self::Running(controlled) = core::mem::take(self)
         {
             let Controlled { facts, running, .. } = *controlled;
+            // The clocks change here too.
+            (machine.settle)();
             let outcome = match Clocks::new(&facts.image) {
                 Ok(clocks) => facts
                     .design(&clocks)
@@ -373,6 +432,7 @@ fn check<B: atom::Io>(
     machine: &Machine<'_, B>,
     files: Files,
     pictures: Pictures,
+    from: From,
 ) -> Result<(Facts, Vec<u8>, Vec<u8>), Refusal> {
     match super::presence(machine.registers) {
         Presence::Silent => return Err(Refusal::Silent),
@@ -393,14 +453,29 @@ fn check<B: atom::Io>(
         machine.read(survey::INTERRUPT_RING_CONTROL),
     )
     .ok_or(Refusal::Silent)?;
-    if engines.memory || engines.run_list {
-        return Err(Refusal::NotCold {
-            memory_engine: engines.memory,
-            run_list: engines.run_list,
-        });
-    }
-    if engines.interrupt_ring || machine.answer(reg::INTERRUPT_CONTROL)? & 1 != 0 {
-        return Err(Refusal::InterruptsOn);
+    let interrupts = machine.answer(reg::INTERRUPT_CONTROL)? & 1 != 0;
+    match from {
+        From::PowerOn => {
+            if engines.memory || engines.run_list {
+                return Err(Refusal::NotCold {
+                    memory_engine: engines.memory,
+                    run_list: engines.run_list,
+                });
+            }
+            if engines.interrupt_ring || interrupts {
+                return Err(Refusal::InterruptsOn);
+            }
+        }
+        From::Engines => {
+            let up = engines.memory
+                && engines.memory_trained
+                && engines.run_list
+                && engines.interrupt_ring
+                && interrupts;
+            if !up {
+                return Err(Refusal::EnginesNotUp(engines));
+            }
+        }
     }
     let heads = display::probe(machine.registers, machine.delay_us, machine.now_us)
         .map_err(|display::Silent| Refusal::Silent)?;
@@ -410,7 +485,9 @@ fn check<B: atom::Io>(
             return Err(Refusal::DisplaysOn(heads.controllers));
         }
     }
-    memory_engine::check(machine.registers).map_err(Refusal::MemoryEngine)?;
+    if from == From::PowerOn {
+        memory_engine::check(machine.registers).map_err(Refusal::MemoryEngine)?;
+    }
     if Controller::new(machine.registers, machine.delay_us).is_running() {
         return Err(Refusal::ControllerRunning);
     }
@@ -474,6 +551,7 @@ fn run<B: atom::Io>(
     controller: &[u8],
     memory: &[u8],
     last: Step,
+    from: From,
 ) -> Power {
     let failed = |step, error| {
         Power::Failed(Failure {
@@ -485,24 +563,26 @@ fn run<B: atom::Io>(
     let before = |step| (machine.report)(Event::Before(step));
     let hw = machine.hardware();
 
-    before(Step::Golden);
-    golden::apply(machine.registers, golden::tahiti());
-    if last == Step::Golden {
-        return Power::Stopped(last);
-    }
+    if from == From::PowerOn {
+        before(Step::Golden);
+        golden::apply(machine.registers, golden::tahiti());
+        if last == Step::Golden {
+            return Power::Stopped(last);
+        }
 
-    before(Step::MemoryEngine);
-    let loaded = firmware::MemoryController::parse(memory)
-        .map_err(|_| StepError::VideoBios)
-        .and_then(|f| {
-            memory_engine::load(machine.registers, machine.delay_us, &f)
-                .map_err(StepError::MemoryEngine)
-        });
-    if let Err(e) = loaded {
-        return failed(Step::MemoryEngine, e);
-    }
-    if last == Step::MemoryEngine {
-        return Power::Stopped(last);
+        before(Step::MemoryEngine);
+        let loaded = firmware::MemoryController::parse(memory)
+            .map_err(|_| StepError::VideoBios)
+            .and_then(|f| {
+                memory_engine::load(machine.registers, machine.delay_us, &f)
+                    .map_err(StepError::MemoryEngine)
+            });
+        if let Err(e) = loaded {
+            return failed(Step::MemoryEngine, e);
+        }
+        if last == Step::MemoryEngine {
+            return Power::Stopped(last);
+        }
     }
 
     before(Step::SetUp);

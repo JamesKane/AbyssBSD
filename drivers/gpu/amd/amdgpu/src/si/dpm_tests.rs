@@ -164,6 +164,7 @@ pub(super) fn on_model(
         registers: &model,
         bios: &bios,
         delay_us: &delay,
+        settle: &|| {},
     };
     test(&mac, &design, &model, &hw);
 }

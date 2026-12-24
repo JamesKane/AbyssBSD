@@ -129,6 +129,7 @@ fn disable(
         registers: &recorder,
         bios: hw.bios,
         delay_us: hw.delay_us,
+        settle: &|| {},
     };
     let outcome = design.disable(&recorded, running);
     let steps = recorder.steps.take();
@@ -391,6 +392,7 @@ fn the_fans_steps_go_with_the_fan() {
         registers: &model,
         bios: &bios,
         delay_us: &delay,
+        settle: &|| {},
     };
     model.write32(FAN_DUTY * 4, 0xff);
     let running = start(&design, &mac, &hw).unwrap();

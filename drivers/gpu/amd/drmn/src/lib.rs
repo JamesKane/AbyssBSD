@@ -117,20 +117,21 @@ impl Driver for Drmn {
                 amd::si::identify(&aperture, chip, &log)?;
                 keep_off_the_bus(&aperture, &log);
                 let turn = Arc::new(amd::si::Turn::default());
+                let power = Arc::new(amd::si::power::SiPower::new(
+                    name.clone(),
+                    registers.0.clone(),
+                    Arc::clone(&turn),
+                ));
                 let engines = amd::si::engines::SiEngines::new(
                     name.clone(),
                     registers.0.clone(),
                     Arc::clone(&turn),
+                    Arc::clone(&power),
                 );
-                let display = amd::si::display::SiDisplay::new(
-                    name.clone(),
-                    registers.0.clone(),
-                    Arc::clone(&turn),
-                );
-                let power = amd::si::power::SiPower::new(name, registers.0.clone(), turn);
+                let display = amd::si::display::SiDisplay::new(name, registers.0.clone(), turn);
                 Ok(Self {
                     backend: Backend::SouthernIslands {
-                        power: Arc::new(power),
+                        power,
                         engines: Arc::new(engines),
                         display: Arc::new(display),
                     },
@@ -201,8 +202,9 @@ impl Driver for Drmn {
                     !matches!(why, StopReason::Shutdown | StopReason::Reset),
                 );
                 // Whatever the reason: each acts only on what a trigger
-                // started. Power management goes last: the GPU then has no
-                // more turns.
+                // started. The engines shut power management down before
+                // they go, if it runs on them; its own stop goes last, and
+                // lets nothing start again.
                 engines.stop(cx.sleepable());
                 power.stop(cx.sleepable());
             }

@@ -5,14 +5,20 @@
 //! step before making it, so that a hang names the last one. The order, the
 //! checks and the lifecycle are `amdgpu::si::bring_up`'s.
 //!
+//! It is started from power on, or on engines that `si_engines` has brought
+//! up, before `si_render` gives them to programs. It then runs beside the
+//! programs' jobs, and is shut down before the engines are turned off.
+//!
 //! - `dev.drmn.N.si_power` (write): 0 makes the checks only, which write
 //!   nothing but the power controller's index register; 1 to 5 makes the
 //!   checks and then the steps up to that one (golden settings, memory
-//!   engine, set up, enable, first switch). One run that writes per boot.
+//!   engine, set up, enable, first switch; the first two are made already
+//!   if the engines are up). One run that writes per boot.
 //! - `dev.drmn.N.si_allow_display` (write 1 or 0): whether a run may be made
 //!   on a GPU that shows a picture; 0 unless written.
 //! - `dev.drmn.N.si_shutdown` (write 1): shut power management down.
-//! - `dev.drmn.N.si_state` (read-only): where this GPU's has got to.
+//! - `dev.drmn.N.si_state` (read-only): where this GPU's has got to, and the
+//!   level it runs and its temperature now.
 //!
 //! While power management runs, a thread of its own watches the GPU's
 //! temperature every second, and the Mac's power limit as soon as `asmc` says
@@ -26,13 +32,14 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::errno::Errno;
-use amdgpu::si::bring_up::{self, Event, Files, Machine, Pictures, Power, Step};
+use amdgpu::si::bring_up::{self, Event, Files, From, LevelClocks, Machine, Pictures, Power, Step};
 use amdgpu::si::dpm::RegisterIo;
 use amdgpu::si::firmware::file;
 use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
 use vgapci::Aperture;
 
+use super::render::SiRender;
 use super::{Turn, Writing, sleep};
 
 /// The wait after a step's line is logged, so that it reaches the screen (the
@@ -51,9 +58,19 @@ pub(super) const FIRMWARE_DIRECTORY: &str = "amdgpu";
 pub(crate) struct SiPower {
     aperture: Weak<Aperture>,
     name: String,
-    /// Whoever has the turn has the state out.
-    turn: Arc<Turn>,
+    /// The GPU's, which a run needs too: the engines are neither started nor
+    /// stopped under it, and no program has them.
+    gpu: Arc<Turn>,
+    /// Whoever has this one has the state out. It is power management's own,
+    /// so that it is watched over while programs have the engines.
+    turn: Turn,
     state: SpinLock<Power>,
+    /// The engines are up.
+    on_engines: AtomicBool,
+    /// Whose jobs a switch of the clocks waits for.
+    jobs: SpinLock<Weak<SiRender>>,
+    /// The lowest and the highest level's clocks, as the state last was.
+    clocks: SpinLock<Option<[LevelClocks; 2]>>,
     /// The state in words, as it was last put back.
     words: SpinLock<Arc<str>>,
     /// Runs on a GPU with a picture are allowed.
@@ -76,12 +93,16 @@ impl core::fmt::Debug for SiPower {
 }
 
 impl SiPower {
-    pub(crate) fn new(name: String, aperture: Weak<Aperture>, turn: Arc<Turn>) -> Self {
+    pub(crate) fn new(name: String, aperture: Weak<Aperture>, gpu: Arc<Turn>) -> Self {
         Self {
             aperture,
             name,
-            turn,
+            gpu,
+            turn: Turn::default(),
             state: SpinLock::new(Power::default()),
+            on_engines: AtomicBool::new(false),
+            jobs: SpinLock::new(Weak::new()),
+            clocks: SpinLock::new(None),
             words: SpinLock::new(describe(&Power::default()).into()),
             allow_display: AtomicBool::new(false),
             watching: AtomicBool::new(false),
@@ -113,6 +134,7 @@ impl SiPower {
         // Put into words before the locks: that allocates.
         let words: Arc<str> = describe(&power).into();
         *self.words.lock() = words;
+        *self.clocks.lock() = power.clocks();
         *self.state.lock() = power;
         self.turn.give();
     }
@@ -134,12 +156,20 @@ impl SiPower {
                 sleep(s, BEFORE_A_STEP_NS);
             }
         };
+        // The lock is not held while waiting.
+        let settle = || {
+            let jobs = self.jobs.lock().upgrade();
+            if let Some(jobs) = jobs {
+                jobs.settle(s);
+            }
+        };
         work(&Machine {
             registers: &registers,
             bios: &bios,
             link_status: crate::amd::si::link_status(gpu),
             delay_us: &delay,
             now_us: &now,
+            settle: &settle,
             report: &report,
         });
     }
@@ -171,7 +201,15 @@ impl SiPower {
         let Some(files) = self.files(s, &gpu) else {
             return false;
         };
-        self.log(format_args!("power: checking, then steps up to {last:?}"));
+        // Under the GPU's turn: it does not change meanwhile.
+        let from = if self.on_engines.load(Ordering::Acquire) {
+            From::Engines
+        } else {
+            From::PowerOn
+        };
+        self.log(format_args!(
+            "power: checking, then steps up to {last:?}, from {from:?}"
+        ));
         // Relaxed: a setting, read once for the run.
         let pictures = if self.allow_display.load(Ordering::Relaxed) {
             Pictures::Allowed
@@ -181,7 +219,7 @@ impl SiPower {
         let mut wrote = false;
         let mut watched = false;
         self.with_machine(s, &gpu, |machine| {
-            match power.start(machine, files, last, pictures) {
+            match power.start(machine, files, last, pictures, from) {
                 Ok(to_watch) => {
                     watched = to_watch;
                     wrote = last.is_some();
@@ -207,8 +245,21 @@ impl SiPower {
             0 => None,
             n => Some(Step::from_number(n).ok_or(Errno::EINVAL)?),
         };
-        let power = self.take().ok_or(Errno::EBUSY)?;
-        self.on_a_thread(power, move |me, s, power| me.run(s, power, last))
+        if !self.gpu.take() {
+            return Err(Errno::EBUSY);
+        }
+        let started = self.take().ok_or(Errno::EBUSY).and_then(|power| {
+            self.on_a_thread(power, move |me, s, power| {
+                let watch = me.run(s, power, last);
+                me.gpu.give();
+                watch
+            })
+        });
+        // A thread that did not start did not give it.
+        if started.is_err() {
+            self.gpu.give();
+        }
+        started
     }
 
     /// Does `work` on a new kernel thread with the state taken. If it says
@@ -321,6 +372,31 @@ impl SiPower {
         self.log(format_args!("power: {}", describe(power)));
     }
 
+    /// The engines are up, or are to go: they go after power management, which
+    /// this then shuts down, as the reference does.
+    pub(crate) fn engines_up(&self, s: &Sleepable, up: bool) {
+        if !up {
+            match self.take_waiting(s) {
+                Some(mut power) => {
+                    self.shut_down_taken(s, &mut power);
+                    self.put(power);
+                }
+                None => self.log(format_args!("power: still busy; not shut down")),
+            }
+        }
+        self.on_engines.store(up, Ordering::Release);
+    }
+
+    /// Whose jobs a switch of the clocks is to wait for from now on.
+    pub(crate) fn runs_beside(&self, jobs: Weak<SiRender>) {
+        *self.jobs.lock() = jobs;
+    }
+
+    /// The lowest and the highest level's clocks, if it runs.
+    pub(crate) fn clocks(&self) -> Option<[LevelClocks; 2]> {
+        *self.clocks.lock()
+    }
+
     /// The driver's stop, at a shutdown, a reboot or a detach: ends the
     /// watching, waits for whoever has the state, and shuts down only what a
     /// run here started.
@@ -384,6 +460,12 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, power: &Arc<Si
                 out.push_str("busy; last: ");
             }
             out.push_str(&p.state());
+            // As it is now, which the words are not.
+            if p.clocks().is_some()
+                && let Some(gpu) = p.aperture.upgrade()
+            {
+                out.push_str(&crate::amd::si::sensors(&gpu));
+            }
         })),
     );
     if !crate::debug_enabled() {

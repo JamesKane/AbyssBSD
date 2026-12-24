@@ -509,6 +509,7 @@ fn power_management_replays_the_machines_trace() {
             registers: &replay,
             bios: &table,
             delay_us: &delay,
+            settle: &|| {},
         };
 
         // Past the reference's probe of the memory (an exception): this

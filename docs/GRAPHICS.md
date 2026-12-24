@@ -2910,6 +2910,25 @@ use, so the window of 256 MiB is nearly spent by one desktop.
 stock FreeBSD on this machine (owner, 2026-12-24) waits for full clocks: same monitor, window, Sway, Mesa and glmark2, and more scenes than this one, which at such rates
 measures the driver's overhead as much as the GPU.
 
+### 18.35 Power management on running engines (2026-12-24)
+
+**Built, and not yet run on the machine.** `si_power` may now be asked for after `si_engines=10` and before `si_render=1`. It then makes steps 3 to 5 only:
+the engines have made the golden settings and loaded the memory engine. From power on, without the engines, it works as before.
+
+- **The order is the reference's.** Its trace of both GPUs (18.22) has the engines up before power management starts, so 18.22's order from `radeon`,
+  the only one this driver had run, is no longer the only one vouched for. A test replays the start on running engines against the trace of bus 6: the same accesses,
+  and none before the setting up. All of the memory engine, its training, the run list controller, the interrupt ring and the interrupts must be on, or it is refused.
+- **Before a switch, the jobs given so far are waited for** (`amdgpu_dpm_compute_clocks` does the same), for 10 s at most, and before power management is shut down. Later jobs are not held back,
+  as the reference's are not.
+- **Whose turn it is.** Programs' work holds the GPU's turn for as long as there is a render node, so power management has a turn of its own for its state, and
+  heat and the Mac's limit are watched meanwhile. Starting it takes both, so it does not start under programs or while the engines change.
+- **It stops first.** Turning the engines off, a failed trial and the driver's stop shut it down before the engines go.
+- **Programs are told the range of clocks** (300 to 850 MHz, memory 150 to 1370) rather than the start-up ones, if it runs when `si_render` is written.
+
+**Open.** The thermal interrupts now reach the interrupt ring, where they are only counted; heat is still looked at every second. The display's priorities at the memory
+(line buffer, marks, watermarks) stay as the firmware set them for its slow clocks; the reference sets them anew at each change. They are logged
+now, and are the first suspect if the picture breaks up under load. They belong to S3c.
+
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
 Method: every path this document names was checked against the tree, every crate's dependencies and size

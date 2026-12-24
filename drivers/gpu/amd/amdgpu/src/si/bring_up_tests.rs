@@ -11,7 +11,9 @@ use core::cell::{Cell, RefCell};
 use std::boxed::Box;
 use std::vec::Vec;
 
-use super::bring_up::{Event, Failure, Files, Machine, Pictures, Power, Refusal, Step, StepError};
+use super::bring_up::{
+    Event, Failure, Files, From, LevelClocks, Machine, Pictures, Power, Refusal, Step, StepError,
+};
 use super::dpm::{self, Heads};
 use super::dpm_tests::{Mac, Registers};
 use super::early_tests::{self, Line};
@@ -57,6 +59,17 @@ fn gpu() -> Model {
     model
 }
 
+/// What running engines leave in the registers the checks read: the memory
+/// engine, its training, the run list controller, the interrupt ring and the
+/// interrupts.
+const UP: [(usize, u32); 5] = [
+    (0xa32, 1),
+    (0xa3a, 0xc000_00e0),
+    (0x30c0, 1),
+    (0xf80, 0x0001_011d),
+    (0xf86, 0x0108_0011),
+];
+
 /// The model, noting what is written to it.
 struct Watched<'a> {
     model: &'a Model,
@@ -84,6 +97,9 @@ struct Bench<'a> {
     /// Advances only as it is waited on.
     now: Cell<u64>,
     pictures: Cell<Pictures>,
+    from: Cell<From>,
+    /// How often the jobs were waited for.
+    settled: Cell<u32>,
     /// What each start that was not refused said of watching.
     to_watch: RefCell<Vec<bool>>,
 }
@@ -100,6 +116,8 @@ impl<'a> Bench<'a> {
             events: RefCell::default(),
             now: Cell::new(0),
             pictures: Cell::new(Pictures::Refused),
+            from: Cell::default(),
+            settled: Cell::new(0),
             to_watch: RefCell::default(),
         }
     }
@@ -114,13 +132,14 @@ impl<'a> Bench<'a> {
             link_status: self.link.get(),
             delay_us: &delay,
             now_us: &now,
+            settle: &|| self.settled.set(self.settled.get() + 1),
             report: &report,
         })
     }
 
     fn start(&self, power: &mut Power, files: Files, last: Option<Step>) -> Result<(), Refusal> {
         let pictures = self.pictures.get();
-        let watched = self.with(|m| power.start(m, files, last, pictures))?;
+        let watched = self.with(|m| power.start(m, files, last, pictures, self.from.get()))?;
         self.to_watch.borrow_mut().push(watched);
         Ok(())
     }
@@ -418,6 +437,17 @@ impl Window for Logged<'_> {
 /// later. Its display, which was on, is presented to the checks as off.)
 #[test]
 fn the_function_makes_the_machines_accesses_in_order() {
+    in_order(From::PowerOn);
+}
+
+/// And on engines that are up, which is how the reference made them: the
+/// same accesses from the setting up on, and none before.
+#[test]
+fn on_engines_that_are_up_the_accesses_are_the_machines_too() {
+    in_order(From::Engines);
+}
+
+fn in_order(from: From) {
     let (Ok(capture), Some(mut files), Some(mac)) =
         (std::env::var("AMDGPU_SI_CAPTURE_DIR"), files(), Mac::read())
     else {
@@ -446,6 +476,11 @@ fn the_function_makes_the_machines_accesses_in_order() {
     for (register, value) in [(0x5d, 0x2d12), (0xf86, 0x0108_0000), (0x4a9c, 0x0040_0310)] {
         checks.write32(register * 4, value);
     }
+    if from == From::Engines {
+        for (register, value) in UP {
+            checks.write32(register * 4, value);
+        }
+    }
     let logged = Logged {
         step: Cell::new(None),
         checks,
@@ -468,18 +503,27 @@ fn the_function_makes_the_machines_accesses_in_order() {
         link_status: Some(LINK),
         delay_us: &delay,
         now_us: &now,
+        settle: &|| {},
         report: &report,
     };
     let mut state = Power::default();
-    let watched = state.start(&machine, files, Some(Step::FirstSwitch), Pictures::Refused);
+    let watched = state.start(
+        &machine,
+        files,
+        Some(Step::FirstSwitch),
+        Pictures::Refused,
+        from,
+    );
     assert_eq!(watched, Ok(true));
     assert!(matches!(state, Power::Running(_)), "{state:?}");
     // Each step used its part of the logs to the end: what follows the
     // golden settings is the memory block reading the memory's kind, what
     // follows the load is its address translation, and what follows the
     // first switch's thermal range is the next display update.
-    assert!(matches!(logged.golden.peek(), Line::Read(0xa80, _)));
-    assert!(matches!(logged.loader.peek(), Line::Write(0x819, _)));
+    if from == From::PowerOn {
+        assert!(matches!(logged.golden.peek(), Line::Read(0xa80, _)));
+        assert!(matches!(logged.loader.peek(), Line::Write(0x819, _)));
+    }
     assert!(power.next_reads(0x20a));
 }
 
@@ -524,12 +568,19 @@ fn clocks_that_change_before_set_up_are_said_and_used() {
             link_status: Some(LINK),
             delay_us: &delay,
             now_us: &now,
+            settle: &|| {},
             report: &report,
         };
         let mut power = Power::default();
         let all = Some(Step::FirstSwitch);
         power
-            .start(&machine, files().unwrap(), all, Pictures::Refused)
+            .start(
+                &machine,
+                files().unwrap(),
+                all,
+                Pictures::Refused,
+                From::PowerOn,
+            )
             .unwrap();
         assert!(matches!(power, Power::Running(_)), "{power:?}");
         // The state table the controller was given, whose levels carry the
@@ -685,4 +736,77 @@ fn a_run_stopped_before_the_first_switch_is_not_watched() {
     sent(&model);
     assert_eq!(bench.with(|m| power.supervise(m, true)), None);
     assert_eq!(sent(&model), []);
+}
+
+#[test]
+fn on_engines_that_are_up_only_the_steps_left_are_made() {
+    let Some(_) = files() else {
+        return;
+    };
+    let all = Some(Step::FirstSwitch);
+    let model = gpu();
+    for (register, value) in UP {
+        model.write32(register * 4, value);
+    }
+    let bench = Bench::new(&model);
+    let mut power = Power::default();
+    // From power on, they are a reason to refuse.
+    let refused = bench.start(&mut power, files().unwrap(), all);
+    assert!(matches!(refused, Err(Refusal::NotCold { .. })));
+    bench.from.set(From::Engines);
+    for made in [Step::Golden, Step::MemoryEngine] {
+        let refused = bench.start(&mut power, files().unwrap(), Some(made));
+        assert_eq!(refused, Err(Refusal::Made(made)));
+    }
+    assert_eq!(*bench.watched.writes.borrow(), []);
+    assert_eq!(power.clocks(), None);
+    assert_eq!(bench.start(&mut power, files().unwrap(), all), Ok(()));
+    assert_eq!(
+        *bench.events.borrow(),
+        [
+            Event::Checked,
+            Event::Before(Step::SetUp),
+            Event::Before(Step::Enable),
+            Event::Before(Step::FirstSwitch),
+        ]
+    );
+    // The machine's range: 300 and 150 MHz, to 850 and 1370.
+    let clocks = |engine, memory| LevelClocks { engine, memory };
+    let range = [clocks(30_000, 15_000), clocks(85_000, 137_000)];
+    assert_eq!(power.clocks(), Some(range));
+    // A look that changes nothing waits for no job; a switch does.
+    let before = bench.settled.get();
+    bench.with(|m| power.supervise(m, false)).unwrap().unwrap();
+    assert_eq!(bench.settled.get(), before);
+    bench.with(|m| power.supervise(m, true)).unwrap().unwrap();
+    assert!(bench.settled.get() > before);
+    // So does shutting down, whose clocks change too.
+    let before = bench.settled.get();
+    bench.with(|m| power.shut_down(m));
+    assert!(matches!(power, Power::ShutDown(Ok(()))));
+    assert!(bench.settled.get() > before);
+    assert_eq!(power.clocks(), None);
+}
+
+#[test]
+fn engines_that_are_not_all_up_are_refused() {
+    let Some(_) = files() else {
+        return;
+    };
+    for (missing, _) in UP {
+        let model = gpu();
+        for (register, value) in UP {
+            let value = if register == missing { 0 } else { value };
+            model.write32(register * 4, value);
+        }
+        let bench = Bench::new(&model);
+        bench.from.set(From::Engines);
+        let mut power = Power::default();
+        let refused = bench.start(&mut power, files().unwrap(), Some(Step::FirstSwitch));
+        assert!(
+            matches!(refused, Err(Refusal::EnginesNotUp(_))),
+            "{missing:x}: {refused:?}"
+        );
+        assert_eq!(*bench.watched.writes.borrow(), []);
+    }
 }

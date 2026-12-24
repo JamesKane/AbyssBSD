@@ -239,6 +239,36 @@ impl SiRender {
         None
     }
 
+    /// How long [`SiRender::settle`] waits, in milliseconds: past it, a ring
+    /// hangs, and is found out elsewhere.
+    const SETTLE_MS: u32 = 10_000;
+
+    /// Waits for the jobs given so far, not for later ones.
+    pub(crate) fn settle(&self, s: &Sleepable) {
+        let last = {
+            let up = self.up.lock();
+            let Some(up) = &*up else {
+                return;
+            };
+            Queue::ALL.map(|q| (q, up.last(q)))
+        };
+        let done = || {
+            !self.alive()
+                || last
+                    .iter()
+                    .all(|(q, n)| passed(*n, Up::finished(&*self.shared, *q)))
+        };
+        for _ in 0..Self::SETTLE_MS {
+            if done() {
+                return;
+            }
+            bus::manager().sleep_ms(s, 1);
+        }
+        self.log(format_args!(
+            "render: jobs did not end before a switch of the clocks"
+        ));
+    }
+
     /// Keeps a GPU that hangs off the bus.
     fn give_up(&self) {
         // Before the jobs count as done, and their memory is given to others.
