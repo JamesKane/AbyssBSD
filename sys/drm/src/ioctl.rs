@@ -142,6 +142,8 @@ const TABLE: &[Def] = &[
         no_leases
     ),
     def!(DRM_IOCTL_GEM_CLOSE, "GEM_CLOSE", DrmGemClose, gem_close),
+    def!(DRM_IOCTL_GEM_FLINK, "GEM_FLINK", DrmGemFlink, gem_flink),
+    def!(DRM_IOCTL_GEM_OPEN, "GEM_OPEN", DrmGemOpen, gem_open),
     def!(DRM_IOCTL_GET_CAP, "GET_CAP", DrmGetCap, get_cap),
     def!(
         DRM_IOCTL_SET_CLIENT_CAP,
@@ -343,6 +345,7 @@ pub(crate) fn dispatch(
     s: &Sleepable,
     req: u32,
     arg: &mut [u8],
+    nonblock: bool,
 ) -> Result<usize, Errno> {
     if !is_drm_ioctl(req) {
         return Err(Errno::ENOTTY);
@@ -358,10 +361,8 @@ pub(crate) fn dispatch(
         return r;
     }
     if (DRM_COMMAND_BASE..DRM_COMMAND_END).contains(&n) {
-        return file
-            .card
-            .driver()
-            .ioctl_cx(&crate::driver::IoctlCx { file, s }, n, arg);
+        let cx = crate::driver::IoctlCx { file, s, nonblock };
+        return file.card.driver().ioctl_cx(&cx, n, arg);
     }
     let Some(def) = TABLE.iter().find(|d| d.nr == n) else {
         if let Some(env) = crate::env() {
@@ -506,6 +507,30 @@ fn gem_close(f: &Open, a: &mut DrmGemClose) -> Result<usize, Errno> {
     let gone = f.handles.lock().remove(a.handle);
     let gem = gone.ok_or(Errno::EINVAL)?;
     f.card.driver().handle_closed(f.id(), &gem);
+    Ok(0)
+}
+
+/// Gives a buffer a name that others may open it by.
+fn gem_flink(f: &Open, a: &mut DrmGemFlink) -> Result<usize, Errno> {
+    if !f.is_authenticated() {
+        return Err(Errno::EACCES);
+    }
+    let gem = f.gem(a.handle).ok_or(Errno::ENOENT)?;
+    a.name = f.card.names.lock().name(&gem)?;
+    Ok(0)
+}
+
+fn gem_open(f: &Open, a: &mut DrmGemOpen) -> Result<usize, Errno> {
+    if !f.is_authenticated() {
+        return Err(Errno::EACCES);
+    }
+    let gem = f.card.names.lock().find(a.name).ok_or(Errno::ENOENT)?;
+    if !gem.has_handle() {
+        return Err(Errno::ENOENT);
+    }
+    a.size = gem.size();
+    // A new handle each time, as `drm-kmod` does.
+    a.handle = f.handles.lock().insert(Arc::clone(&gem))?;
     Ok(0)
 }
 

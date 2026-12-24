@@ -114,6 +114,8 @@ pub struct Card {
     /// authenticates them.
     magics: SpinLock<alloc::collections::BTreeMap<u32, alloc::sync::Weak<Open>>>,
     next_magic: AtomicU32,
+    /// Buffers any authenticated client may open.
+    pub(crate) names: SpinLock<crate::gem::Names>,
     /// Whether `hw.dri.<unit>` and its nodes' sysctls are published.
     published: AtomicBool,
     /// Last, so that it counts until the driver is dropped.
@@ -151,6 +153,7 @@ pub fn register(driver: Arc<dyn DrmDriver>) -> Result<Arc<Card>, Errno> {
         files: SpinLock::new(Vec::new()),
         path: Once::new(),
         render_path: Once::new(),
+        names: SpinLock::new(crate::gem::Names::new()),
         magics: SpinLock::new(alloc::collections::BTreeMap::new()),
         next_magic: AtomicU32::new(1),
         next_group: AtomicU32::new(1),
@@ -919,9 +922,10 @@ impl CharDevice for Open {
         s: &Sleepable,
         req: u32,
         arg: &mut [u8],
-        _fflag: u32,
+        fflag: u32,
     ) -> Result<usize, Errno> {
-        crate::ioctl::dispatch(self, s, req, arg)
+        let nonblock = fflag & abi::fcntl::O_NONBLOCK != 0;
+        crate::ioctl::dispatch(self, s, req, arg, nonblock)
     }
 
     fn revoke(&self, _s: &Sleepable) {

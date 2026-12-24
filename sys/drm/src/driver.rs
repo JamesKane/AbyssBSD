@@ -57,6 +57,8 @@ impl Default for DumbLimits {
 pub struct IoctlCx<'a> {
     pub(crate) file: &'a Open,
     pub(crate) s: &'a Sleepable,
+    /// The file is one whose requests do not wait for room (`O_NONBLOCK`).
+    pub nonblock: bool,
 }
 
 impl core::fmt::Debug for IoctlCx<'_> {

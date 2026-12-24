@@ -2489,6 +2489,55 @@ fn a_buffer_crosses_to_another_file_through_a_descriptor() {
     c.unregister(&s());
 }
 
+/// A small buffer's handle.
+fn dumb_buffer(f: &Arc<crate::Open>) -> u32 {
+    let mut d = create_dumb_arg(64, 64, 32);
+    call(f, DRM_IOCTL_MODE_CREATE_DUMB, &mut d).unwrap();
+    u32_of(&d, 16)
+}
+
+#[test]
+fn a_buffer_has_one_name_for_as_long_as_somebody_has_a_handle() {
+    let c = card(true, true);
+    let (a, b) = (open(&c), open(&c));
+    let handle = dumb_buffer(&a);
+    let flink = |f: &Arc<crate::Open>, handle: u32| {
+        let mut arg = [handle.to_ne_bytes(), [0; 4]].concat();
+        call(f, DRM_IOCTL_GEM_FLINK, &mut arg)
+            .map(|_| u32::from_ne_bytes(arg[4..].try_into().unwrap()))
+    };
+    let open_name = |f: &Arc<crate::Open>, name: u32| {
+        let mut arg = [0; 16];
+        arg[..4].copy_from_slice(&name.to_ne_bytes());
+        call(f, DRM_IOCTL_GEM_OPEN, &mut arg)
+            .map(|_| u32::from_ne_bytes(arg[4..8].try_into().unwrap()))
+    };
+    let close = |f: &Arc<crate::Open>, handle: u32| {
+        let mut arg = [handle.to_ne_bytes(), [0; 4]].concat();
+        call(f, DRM_IOCTL_GEM_CLOSE, &mut arg).unwrap();
+    };
+    assert_eq!(flink(&a, 99), Err(Errno::ENOENT));
+    let name = flink(&a, handle).unwrap();
+    assert_eq!(flink(&a, handle), Ok(name));
+    assert_eq!(open_name(&b, name + 1), Err(Errno::ENOENT));
+    let (one, two) = (open_name(&b, name).unwrap(), open_name(&b, name).unwrap());
+    assert_ne!(one, two);
+    let gem = a.gem(handle).unwrap();
+    assert!(Arc::ptr_eq(&gem, &b.gem(two).unwrap()));
+    close(&a, handle);
+    close(&b, one);
+    // The last one goes with its file, and the buffer itself is still there.
+    assert!(gem.has_handle());
+    drop(b);
+    assert!(!gem.has_handle());
+    assert_eq!(open_name(&a, name), Err(Errno::ENOENT));
+    drop(gem);
+    // The number is free again.
+    let other = dumb_buffer(&a);
+    assert_eq!(flink(&a, other), Ok(name));
+    c.unregister(&s());
+}
+
 #[test]
 fn prime_refuses_what_it_cannot_do() {
     let c = card(true, true);
