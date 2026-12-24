@@ -2838,6 +2838,33 @@ memory when its program shares it with the compositor on the same GPU.
 **Also open:** glmark2 draws into its window's buffers before it shares them, so 2 MiB each are copied by the processor, slowly; a DMA engine
 should. The information requests that are refused are Mesa's questions about video engines, which are not driven.
 
+### 18.33 S3a: the monitor's GPU as a graphics card, in the firmware's mode (2026-12-24)
+
+**Built, and not yet run on the machine.** Until now the GPU at bus 6 was only read. The display comes in three steps, so that the
+first ones cannot lose the link to the monitor:
+
+| Step | What | What it writes |
+|---|---|---|
+| **S3a** | The firmware's picture taken over in its mode, and frames copied to video memory shown in its place | The surface's address, pitch and layout, at the vertical blank |
+| **S3b** | The engines of the same GPU, so that Sway draws and shows on one card, with no copy and in tiles | The above, and what S4 writes |
+| **S3c** | Setting modes: the pixel clock, the DisplayPort link and hot plug, through the video BIOS's tables | Clocks, timing and the link |
+
+S3b makes both hand settings of 18.32 unnecessary.
+
+- **`si::scanout`** (from `dce_v6_0_page_flip` and `dce_v6_0_crtc_do_set_base`). `adopt` only reads. It takes the picture over if one controller
+  alone is on, it shows rows of 32-bit pixels from their corner, unscaled, and the surface is wholly in video memory. `Scanout::show` puts another
+  surface in its place, in rows or in the tiles a buffer's flags say; `restore` puts everything back, with no wait and no lock.
+- **`drmn`**, `dev.drmn.N.si_card`: 1 makes the card in place of `gop-kms`'s, 0 takes it away and shows the firmware's picture. It is refused unless the
+  console draws on the very surface the controller shows. While there is a card nothing else has a turn at the GPU. Nothing happens at attach.
+- **Attach logs the surface's registers** and whether they could be taken over, which reads only. They have not been read on the machine: the
+  tests' values are what a picture of 2560 by 1440 at the console's address needs, not a capture.
+- **Outputs.** Both video BIOSes list the same six, all DisplayPort, each wired to a link of its own with no router: connectors 1 to 6
+  on hot plug pins 1 to 6, and auxiliary channels `0x92`, `0x93`, `0x90`, `0x91`, `0x94`, `0x95`. The boot display is macOS's port 5, so
+  presumably the sixth. The HDMI of 18.7 is thus behind a DisplayPort output of bus 2's GPU.
+
+**First run, to be asked for:** a boot that only logs; then, if the picture can be taken over, `si_card=1`, a still picture, the
+terminal and jellyfish, and `si_card=0`. If the screen goes wrong, `si_card=0` or a power-off puts it back.
+
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
 Method: every path this document names was checked against the tree, every crate's dependencies and size

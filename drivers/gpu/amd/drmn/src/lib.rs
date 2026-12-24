@@ -70,6 +70,7 @@ enum Backend {
     SouthernIslands {
         power: Arc<amd::si::power::SiPower>,
         engines: Arc<amd::si::engines::SiEngines>,
+        display: Arc<amd::si::display::SiDisplay>,
     },
 }
 
@@ -121,11 +122,17 @@ impl Driver for Drmn {
                     registers.0.clone(),
                     Arc::clone(&turn),
                 );
+                let display = amd::si::display::SiDisplay::new(
+                    name.clone(),
+                    registers.0.clone(),
+                    Arc::clone(&turn),
+                );
                 let power = amd::si::power::SiPower::new(name, registers.0.clone(), turn);
                 Ok(Self {
                     backend: Backend::SouthernIslands {
                         power: Arc::new(power),
                         engines: Arc::new(engines),
+                        display: Arc::new(display),
                     },
                 })
             }
@@ -168,7 +175,12 @@ impl Driver for Drmn {
             };
             match &self.backend {
                 Backend::Amd(a) => amd::rdna2::publish(t, node, a),
-                Backend::SouthernIslands { power, engines } => {
+                Backend::SouthernIslands {
+                    power,
+                    engines,
+                    display,
+                } => {
+                    amd::si::display::publish(t, node, display);
                     amd::si::power::publish(t, node, power);
                     amd::si::engines::publish(t, node, engines);
                 }
@@ -179,7 +191,15 @@ impl Driver for Drmn {
 
     fn stop(&self, cx: &mut StopCx<'_>, why: StopReason) {
         match &self.backend {
-            Backend::SouthernIslands { power, engines } => {
+            Backend::SouthernIslands {
+                power,
+                engines,
+                display,
+            } => {
+                display.stop(
+                    cx.sleepable(),
+                    !matches!(why, StopReason::Shutdown | StopReason::Reset),
+                );
                 // Whatever the reason: each acts only on what a trigger
                 // started. Power management goes last: the GPU then has no
                 // more turns.

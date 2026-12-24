@@ -5,20 +5,25 @@
 //! Attach only reads: no register is written, bus mastering is off (in the
 //! function's PCI command register, where firmware leaves it on) and the
 //! GPU is not told to interrupt, so the firmware's display (which `gop-kms`
-//! shows) is left as it is. Starting the engines or power management is asked
-//! for later, by the sysctls of [`engines`] and [`power`]. The hardware knowledge is in `amdgpu::si`.
+//! shows) is left as it is. Starting the engines or power management, or
+//! taking the display over, is asked for later, by the sysctls of [`engines`],
+//! [`power`] and [`display`]. The hardware knowledge is in `amdgpu::si`.
 
+pub(crate) mod display;
 pub(crate) mod engines;
 pub(crate) mod power;
 pub(crate) mod render;
 
 use alloc::vec::Vec;
 
+use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use amdgpu::regs::Window;
+use amdgpu::si::display as controllers;
+use amdgpu::si::memory_hub::Map;
 use amdgpu::si::powerplay::PowerPlay;
-use amdgpu::si::{Chip, Presence, golden, survey};
+use amdgpu::si::{Chip, Presence, golden, scanout, survey};
 use amdgpu::vbios::{self, Image};
 use bus::AttachError;
 use sched::{Sleepable, WaitQueue};
@@ -119,6 +124,7 @@ pub(crate) fn log_registers(gpu: &Aperture, log: &dyn Fn(core::fmt::Arguments<'_
     log_survey(bus, &registers, log);
     log_golden(bus, &registers, log);
     log_link(gpu, log);
+    log_scanout(gpu, log);
 }
 
 /// Logs the power level the controller runs and the GPU's temperature. Reads
@@ -180,6 +186,35 @@ fn log_golden(bus: u8, registers: &Registers<'_>, log: &dyn Fn(core::fmt::Argume
     ));
     for d in differences {
         log(format_args!("{}", golden::line(bus, &d)));
+    }
+}
+
+/// Logs what the display controllers that are on show, and whether it could
+/// be taken over. Reads only.
+fn log_scanout(gpu: &Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)) {
+    let registers = Registers(gpu);
+    let on = match controllers::controllers(&registers) {
+        Ok(0) => return,
+        Ok(on) => on,
+        Err(e) => return log(format_args!("display: {e:?}")),
+    };
+    for controller in (0..survey::DISPLAY_OFFSETS.len()).filter(|c| on & (1 << c) != 0) {
+        let mut line = alloc::string::String::new();
+        for (register, value) in scanout::describe(&registers, controller) {
+            // Writing to a string does not fail.
+            let _ = write!(line, " {register:x}={value:08x}");
+        }
+        log(format_args!("display {controller}:{line}"));
+    }
+    match Map::read(&registers) {
+        Some(map) => log(format_args!(
+            "display: {:x?}, video memory at {:#x}, aperture at {:x?}, console at {:x?}",
+            scanout::adopt(&registers, &map),
+            map.vram,
+            gpu.vram_phys(),
+            bus::manager().console_framebuffer(),
+        )),
+        None => log(format_args!("display: where video memory is was not read")),
     }
 }
 
