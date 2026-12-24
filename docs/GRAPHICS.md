@@ -2797,6 +2797,21 @@ model; only its arithmetic and its split of video memory have tests. The hang pa
 That meets S4d's exit, but for a host test of a whole request (above), which the machine has now done instead. **Open:** five information
 requests were refused (`EINVAL`) without the log saying which; Mesa went on. It says which from now on.
 
+### 18.32 S4e: frames for another card's display (2026-12-24)
+
+**Built, and not yet run on the machine.** Sway draws on the render node of bus 2's GPU and shows its frames on the card `gop-kms` makes:
+wlroots shares each frame's buffer with that card, whose commit waits for the job that draws it, and the processor copies it to the screen.
+
+- **Where buffers are.** Mesa marks a buffer "never shared" only for later generations, so on the first frame (18.31) nothing was in video
+  memory. On a card (`Chip::DISCRETE`) every buffer now goes where Mesa asks.
+- **Sharing one** (`DrmDriver::move_to_share`, from `PRIME_HANDLE_TO_FD`) moves it to system memory: a new buffer behind the same handle, at
+  the same addresses for the engines. It is copied only if a job or the processor has used it; that copy is slow, and logged. One that is
+  still mapped by the processor, or has a second handle or a name, is refused with `EBUSY`.
+- **The new buffer is cached,** though Mesa asks for write-combined: the processor reads every frame, and `gop-kms` cannot otherwise.
+
+**Differs from the reference,** which moves a buffer when another device attaches, not at export: here a window's buffer, too, leaves video
+memory when its program shares it with the compositor on the same GPU. To be measured first.
+
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
 Method: every path this document names was checked against the tree, every crate's dependencies and size
