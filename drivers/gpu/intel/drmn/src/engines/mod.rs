@@ -230,14 +230,8 @@ impl Gt {
         };
         let shared = page()?;
         let pause = |us| io.0.delay_us(us);
-        let governor = speed::Limits::read(io, &pause).map(|l| {
-            if let Err(e) = speed::set_ring(io, &l, &pause) {
-                io.0.log(format_args!("the ring to memory keeps its speed: {e:?}"));
-            }
-            speed::enable(io, &l);
-            speed::ask(io, l.slowest);
-            SpinLock::new(Governor::new(l))
-        });
+        let limits = speed::Limits::read(io, &pause);
+        let governor = limits.map(|l| SpinLock::new(Governor::new(l)));
         let at_switch = commands::at_each_switch(shared.address() + SCRATCH);
         shared.put_all(0, &at_switch.0);
         Ok(Self {
@@ -296,6 +290,13 @@ impl Gt {
         {
             let _one = self.resetting.lock(s);
             self.full_reset(&[]).map_err(|_| "they cannot be reset")?;
+        }
+        // Not before the reset, which it would not outlive.
+        if let Some(g) = &self.governor {
+            let limits = *g.lock().limits();
+            if let Err(e) = speed::set_ring(&self.io, &limits, &|us| self.io.0.delay_us(us)) {
+                self.log(format_args!("the ring to memory keeps its speed: {e:?}"));
+            }
         }
         for u in &self.units {
             let name = u.engine.name();
@@ -839,6 +840,11 @@ impl Gt {
             ));
         }
         interrupt::listen_engines(&self.io, true);
+        if let Some(g) = &self.governor {
+            let g = g.lock();
+            speed::enable(&self.io, g.limits());
+            speed::ask(&self.io, g.asked());
+        }
         if blame.is_empty() {
             self.units.iter().for_each(|u| self.begin(u));
         }

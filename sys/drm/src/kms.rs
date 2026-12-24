@@ -203,9 +203,14 @@ pub trait PlaneHw: Send + Sync {
     fn release(&self) {}
     /// Pixel formats it scans out.
     fn formats(&self) -> &[Fourcc];
-    /// Modifiers it accepts, for every format.
+    /// Modifiers it accepts, each for the formats [`PlaneHw::shows`] says.
     fn modifiers(&self) -> &[Modifier] {
         &[MOD_LINEAR]
+    }
+    /// Whether it shows `format` laid out as `modifier`, which are of its lists.
+    fn shows(&self, format: Fourcc, modifier: Modifier) -> bool {
+        let _ = (format, modifier);
+        true
     }
     /// Scale limits (source over destination, 16.16), `None` for 1:1.
     fn scale(&self) -> Option<(u32, u32)> {

@@ -145,6 +145,16 @@ impl Governor {
         &self.limits
     }
 
+    /// What it last asked for.
+    #[must_use]
+    pub const fn asked(&self) -> u8 {
+        if self.awake {
+            self.speed
+        } else {
+            self.limits.slowest
+        }
+    }
+
     /// How long until it wants to look again; `None` while there is no work.
     #[must_use]
     pub fn wait_ns(&self, now: u64) -> Option<u64> {
@@ -293,6 +303,7 @@ mod tests {
         let mut busy = [0; 4];
         assert_eq!(g.look(now, busy, true, false), Some(21));
         assert_eq!(g.wait_ns(now), Some(MS));
+        assert_eq!(g.asked(), 21);
         // Not before its time.
         assert_eq!(g.look(now + MS / 2, busy, true, false), None);
         let mut run = |g: &mut Governor, now: &mut u64, percent: u64| {
@@ -313,7 +324,9 @@ mod tests {
         // No work at all: the slowest, and later on from about there.
         assert_eq!(run(&mut g, &mut now, 0), Some(21));
         assert_eq!(g.wait_ns(now), None);
+        assert_eq!(g.asked(), 21);
         assert_eq!(g.look(now, busy, true, false), Some(59));
+        assert_eq!(g.asked(), 59);
         assert_eq!(g.look(now, busy, true, true), Some(66));
         assert_eq!(g.look(now, busy, true, true), None);
     }

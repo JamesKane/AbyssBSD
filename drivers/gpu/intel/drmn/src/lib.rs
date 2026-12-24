@@ -48,7 +48,7 @@ use abi::errno::Errno;
 use bus::{AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason};
 use drm::DrmDriver;
 use i915::gtt::{self, Target};
-use i915::{Chip, Registers, display, plane, regs, vbt, watermark};
+use i915::{Chip, Registers, display, plane, regs, vbt, watermark, workarounds};
 use sched::Sleepable;
 use sync::SpinLock;
 use vgapci::Aperture;
@@ -230,6 +230,7 @@ impl Drmn {
                 .map_err(|e| alloc::format!("memory's latencies: {e:?}"))?;
         self.log(format_args!("memory latencies {latency:?} microseconds"));
 
+        workarounds::display(io);
         let irq = Arc::new(Irq::new(
             io.clone(),
             self.gpu.outputs.iter().map(|o| o.port).collect(),

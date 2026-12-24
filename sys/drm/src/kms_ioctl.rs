@@ -385,6 +385,7 @@ pub(crate) fn add_fb2(f: &Open, a: &mut DrmModeFbCmd2) -> Result<usize, Errno> {
         let known = k.planes.iter().any(|p| {
             p.hw.formats().iter().any(|f| f.0 == a.pixel_format)
                 && p.hw.modifiers().contains(&Modifier(m))
+                && p.hw.shows(Fourcc(a.pixel_format), Modifier(m))
         });
         if !known
             || a.modifier
@@ -399,7 +400,10 @@ pub(crate) fn add_fb2(f: &Open, a: &mut DrmModeFbCmd2) -> Result<usize, Errno> {
         if a.modifier.iter().any(|m| *m != 0) {
             return Err(Errno::EINVAL);
         }
-        MOD_LINEAR
+        match f.gem(a.handles[0]) {
+            Some(g) => f.card.driver().layout(&g, a.pitches[0])?,
+            None => MOD_LINEAR,
+        }
     };
     let format = Fourcc(a.pixel_format);
     // Pitch and offset rules, for the buffers' format.

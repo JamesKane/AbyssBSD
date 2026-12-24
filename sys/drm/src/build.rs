@@ -301,7 +301,7 @@ impl KmsBuilder {
         let mut blobs = BTreeMap::new();
         let mut in_formats = Vec::new();
         for p in &planes {
-            let data = in_formats_blob(p.hw.formats(), p.hw.modifiers());
+            let data = in_formats_blob(p.hw.formats(), p.hw.modifiers(), &|f, m| p.hw.shows(f, m));
             let id = take();
             blobs.insert(id, Arc::new(Blob { id, data, owner: 0 }));
             in_formats.push(id);
@@ -336,9 +336,13 @@ impl KmsBuilder {
 
 /// An `IN_FORMATS` blob: the header, the format list, and one entry per
 /// modifier with a bitmask of the formats (from a window of 64) it
-/// applies to. Every modifier applies to every format here.
+/// applies to, as `shows` tells.
 #[must_use]
-pub fn in_formats_blob(formats: &[Fourcc], modifiers: &[Modifier]) -> Vec<u8> {
+pub fn in_formats_blob(
+    formats: &[Fourcc],
+    modifiers: &[Modifier],
+    shows: &dyn Fn(Fourcc, Modifier) -> bool,
+) -> Vec<u8> {
     const HEADER: usize = 24;
     let formats_len = formats.len() * 4;
     let mods_at = (HEADER + formats_len).next_multiple_of(8);
@@ -361,8 +365,10 @@ pub fn in_formats_blob(formats: &[Fourcc], modifiers: &[Modifier]) -> Vec<u8> {
     let mut at = mods_at;
     for m in modifiers {
         for w in 0..windows {
-            let n = (formats.len() - w * 64).min(64);
-            let mask = if n == 64 { u64::MAX } else { (1u64 << n) - 1 };
+            let window = formats.iter().skip(w * 64).take(64).enumerate();
+            let mask = window
+                .filter(|(_, f)| shows(**f, *m))
+                .fold(0, |all, (n, _)| all | 1u64 << n);
             DrmFormatModifier {
                 formats: mask,
                 offset: u32::try_from(w * 64).unwrap_or(0),

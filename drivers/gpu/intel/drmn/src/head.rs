@@ -18,7 +18,7 @@ use drm::kms::Fb;
 use i915::display::{self, Pipe};
 use i915::modeset::{self, Setup};
 use i915::plane::{self, Cursor, Picture};
-use i915::watermark::{self, Latency, Load, Share, Shares, Timing};
+use i915::watermark::{self, Latency, Load, Share, Shares, Tiling, Timing};
 use i915::{clock, dp, mailbox};
 use kms_check::Mode;
 use sched::Sleepable;
@@ -141,24 +141,36 @@ impl Part {
         self.blocks.start < other.blocks.end && other.blocks.start < self.blocks.end
     }
 
-    /// Its shares in `mode`, for a plane that fills the pipe and this cursor.
-    /// The plane's is that of the deepest pixels, so that it does not change
-    /// while the cursor reads its own.
+    /// Its shares in `mode`, for a plane that fills the pipe and this cursor:
+    /// one for each [`Tiling`], empty where memory is too slow for it, all of
+    /// the same blocks. The plane's is that of the deepest pixels, so that it
+    /// does not change while the cursor reads its own.
     pub(crate) fn shares(
         &self,
         mode: &Mode,
         latency: &Latency,
         cursor: Option<Load>,
     ) -> Option<Shares> {
-        let whole = Load {
-            width: u32::from(mode.hdisplay),
-            height: u32::from(mode.vdisplay),
-            bytes_per_pixel: 4,
-            tiling: Picture::TILING,
-        };
-        let blocks = self.blocks.clone();
         let timing = timing(mode);
-        watermark::share(blocks, self.alone, &timing, latency, &[Some(whole)], cursor)
+        let mut each = Tiling::ALL.into_iter().map(|tiling| {
+            let whole = Load {
+                width: u32::from(mode.hdisplay),
+                height: u32::from(mode.vdisplay),
+                bytes_per_pixel: 4,
+                tiling,
+            };
+            let blocks = self.blocks.clone();
+            watermark::share(blocks, self.alone, &timing, latency, &[Some(whole)], cursor)
+        });
+        // The console and the cursor are linear.
+        let mut all = each.next()??;
+        for s in each {
+            let s = s.filter(|s| s.cursor == all.cursor);
+            all.memory_clock_may_change &= s.as_ref().is_none_or(|s| s.memory_clock_may_change);
+            let share = s.and_then(|s| s.planes.into_iter().next());
+            all.planes.push(share.unwrap_or_default());
+        }
+        Some(all)
     }
 }
 
@@ -236,6 +248,19 @@ impl Head {
             .is_none_or(|m| part.shares(&m, &self.latency, Some(load)).is_some())
     }
 
+    /// Whether memory is fast enough for a picture laid out so.
+    pub(crate) fn takes(&self, tiling: Tiling) -> bool {
+        let part = self.now.lock().part.clone();
+        let mode = self.mode();
+        let shares = mode.map(|m| part.shares(&m, &self.latency, None));
+        shares.is_none_or(|s| {
+            s.is_some_and(|s| {
+                let share = s.planes.get(tiling.index());
+                share.is_some_and(|s| !s.blocks.is_empty())
+            })
+        })
+    }
+
     /// Notes that something was programmed.
     pub(crate) fn touched(&self) {
         // Release: whoever sees this count has the writes behind it.
@@ -299,8 +324,9 @@ impl Head {
             Turn::Client => now.picture.as_ref(),
             Turn::Console => self.console.as_ref().map(|c| &c.picture),
         };
-        match (picture, now.shares.planes.first()) {
-            (Some(p), Some(share)) => {
+        let share = picture.and_then(|p| now.shares.planes.get(p.tiling.index()));
+        match (picture, share) {
+            (Some(p), Some(share)) if !share.blocks.is_empty() => {
                 let p = Picture {
                     limited: running.limited(),
                     ..*p
@@ -864,6 +890,6 @@ pub(crate) fn cursor_load(size: plane::CursorSize, height: u32) -> Load {
         width: size.width(),
         height,
         bytes_per_pixel: 4,
-        tiling: Picture::TILING,
+        tiling: Tiling::Linear,
     }
 }

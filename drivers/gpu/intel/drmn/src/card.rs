@@ -24,12 +24,14 @@ use drm::kms::{
     PlaneUpdate,
 };
 use drm::{DriverInfo, DrmDriver, DumbLimits, IoctlCx, KmsBuilder};
-use drm_fourcc::{Fourcc, format};
+use drm_fourcc::{
+    Fourcc, MOD_INTEL_X, MOD_INTEL_Y, MOD_INTEL_Y_COMPRESSED, MOD_LINEAR, Modifier, format,
+};
 use i915::display::{self, Pipe};
 use i915::modeset::{self, Setup};
 use i915::plane::{self, Colour, Cursor, CursorSize, Format, Picture};
 use i915::vbt::{Output, Port};
-use i915::watermark::Latency;
+use i915::watermark::{Latency, Tiling};
 use kms_check::Mode;
 use sched::Sleepable;
 use sync::Once;
@@ -44,6 +46,8 @@ use crate::worker::Bell;
 
 /// The largest picture a plane shows.
 const MAX_WIDTH: u32 = 5120;
+/// And of Y tiles.
+const MAX_WIDTH_Y: u32 = 4096;
 const MAX_HEIGHT: u32 = 4096;
 
 const FORMATS: [Fourcc; 7] = [
@@ -55,6 +59,19 @@ const FORMATS: [Fourcc; 7] = [
     format::XBGR2101010,
     format::RGB565,
 ];
+
+/// The best first; programs may take the first one they know.
+const MODIFIERS: [Modifier; 4] = [MOD_INTEL_Y_COMPRESSED, MOD_INTEL_Y, MOD_INTEL_X, MOD_LINEAR];
+
+fn tiling(m: Modifier) -> Option<Tiling> {
+    Some(match m {
+        MOD_LINEAR => Tiling::Linear,
+        MOD_INTEL_X => Tiling::X,
+        MOD_INTEL_Y => Tiling::Y { compressed: false },
+        MOD_INTEL_Y_COMPRESSED => Tiling::Y { compressed: true },
+        _ => return None,
+    })
+}
 
 fn pixel(f: Fourcc) -> Option<Format> {
     let (colour, red_first, alpha) = match f {
@@ -176,6 +193,16 @@ impl PlaneHw for Primary {
         &FORMATS
     }
 
+    fn modifiers(&self) -> &[Modifier] {
+        // Pipe C cannot decompress.
+        &MODIFIERS[usize::from(self.0.pipe == Pipe::C)..]
+    }
+
+    fn shows(&self, format: Fourcc, modifier: Modifier) -> bool {
+        let compressed = modifier == MOD_INTEL_Y_COMPRESSED;
+        !compressed || pixel(format).is_some_and(|f| f.colour == Colour::Rgb888)
+    }
+
     fn check(&self, u: &PlaneUpdate<'_>) -> Result<(), Errno> {
         let (Some(fb), true) = (u.fb, u.visible.shown) else {
             return Ok(());
@@ -183,13 +210,33 @@ impl PlaneHw for Primary {
         let format = pixel(fb.format).ok_or(Errno::EINVAL)?;
         let (pitch, bytes) = (fb.pitches[0], format.bytes_per_pixel());
         let v = u.visible;
+        let tiling = tiling(fb.modifier).ok_or(Errno::EINVAL)?;
+        let max_width = match tiling {
+            Tiling::Y { .. } => MAX_WIDTH_Y,
+            _ => MAX_WIDTH,
+        };
+        // Tiles go from where the surface starts. Decompressing past 3840
+        // pixels, the hardware wants four at a time.
+        let laid_out = match tiling {
+            Tiling::Linear => true,
+            Tiling::Y { compressed: true } if fb.width > 3840 => {
+                fb.offsets[0] == 0 && pitch.is_multiple_of(512)
+            }
+            _ => fb.offsets[0] == 0,
+        } && (tiling == Tiling::Linear || self.0.takes(tiling))
+            // Both planes are of one buffer.
+            && fb.gems[1].as_ref().is_none_or(|second| {
+                let first = fb.gems[0].as_ref();
+                first.is_some_and(|first| Arc::ptr_eq(first, second))
+            });
         let fits = pitch.is_multiple_of(plane::PITCH_ALIGN)
             && pitch <= plane::MAX_PITCH.min(plane::MAX_PITCH_PIXELS * bytes)
             && fb.offsets[0].is_multiple_of(bytes)
+            && laid_out
             // Whole pixels, and no scaling.
             && (v.src.x | v.src.y | v.src.w | v.src.h) & 0xffff == 0
             && (v.src.w >> 16, v.src.h >> 16) == (v.dst.w, v.dst.h)
-            && v.dst.w <= MAX_WIDTH
+            && v.dst.w <= max_width
             && v.dst.h <= MAX_HEIGHT;
         fits.then_some(()).ok_or(Errno::EINVAL)
     }
@@ -210,14 +257,18 @@ impl Primary {
         let format = pixel(fb.format)?;
         let map = map(&self.0.shown[0], &self.0.global, fb)?;
         let (src, dst) = (u.visible.src, u.visible.dst);
-        let line = (src.y >> 16).checked_mul(fb.pitches[0])?;
+        // A linear surface may start anywhere in its buffer.
+        let offset = (fb.offsets[0] / fb.pitches[0], fb.offsets[0] % fb.pitches[0]);
         let picture = Picture {
             format,
+            tiling: tiling(fb.modifier)?,
             address: map.address,
             pitch: fb.pitches[0],
-            offset: line
-                .checked_add((src.x >> 16) * format.bytes_per_pixel())?
-                .checked_add(fb.offsets[0])?,
+            from: (
+                (src.x >> 16) + offset.1 / format.bytes_per_pixel(),
+                (src.y >> 16).checked_add(offset.0)?,
+            ),
+            aux: (fb.offsets[1], fb.pitches[1]),
             width: dst.w,
             height: dst.h,
             x: u32::try_from(dst.x).ok()?,
@@ -461,8 +512,10 @@ pub(crate) fn firmware(state: &display::State) -> Result<Firmware, Refused> {
                 alpha: false,
             },
             address: p.surface,
+            tiling: Tiling::Linear,
             pitch: p.pitch,
-            offset: 0,
+            from: (0, 0),
+            aux: (0, 0),
             width: p.width,
             height: p.height,
             x: 0,
@@ -794,6 +847,14 @@ impl DrmDriver for Card {
             pitch_align: plane::PITCH_ALIGN,
             ..DumbLimits::default()
         })
+    }
+
+    fn layout(&self, gem: &Gem, pitch: u32) -> Result<Modifier, Errno> {
+        match Buffer::tiling(gem) {
+            (0, _) => Ok(MOD_LINEAR),
+            (1, stride) if stride == pitch => Ok(MOD_INTEL_X),
+            _ => Err(Errno::EINVAL),
+        }
     }
 
     fn dumb_placement(&self) -> Placement {

@@ -24,7 +24,7 @@ const fn fix(register: u32, clear: u32, set: u32) -> Fix {
 }
 
 /// For the whole chip. The steering register comes first, by [`Shape`].
-const CHIP: [Fix; 4] = [
+const CHIP: [Fix; 5] = [
     // WaCompressedResourceSamplerPbeMediaNewHashMode
     fix(0x4ddc, 0, 1 << 31 | 1 << 27),
     // WaDisableHDCInvalidation
@@ -33,6 +33,20 @@ const CHIP: [Fix; 4] = [
     fix(0x940c, 0, 1 << 14),
     // WaInPlaceDecompressionHang
     fix(0x4ab0, 0, 1 << 18),
+    // WAC6entrylatency
+    fix(0x9044, 0, 1 << 30),
+];
+
+/// For the display engine (`intel_clock_gating.c`), less what is about
+/// compressing the picture on its way, which the driver does not do.
+const DISPLAY: [Fix; 3] = [
+    // WaCompressedResourceDisplayNewHashMode, or it reads the engines'
+    // compressed pictures wrong; and number 828.
+    fix(0x4_2080, 0, 1 << 15 | 1 << 3),
+    // WaEnableChickenDCPR
+    fix(0x4_6430, 0, 1 << 13),
+    // WaSouthDisplayDisablePWMCGEGating
+    fix(0xc_2020, 0, 1 << 13),
 ];
 
 /// For the render engine, whose upper halves say which bits are meant.
@@ -144,6 +158,14 @@ pub struct Shape {
     pub units: [[u8; SUBSLICES]; SLICES],
 }
 
+/// Applies the display engine's.
+pub fn display(w: &(impl Registers + Write)) {
+    for f in &DISPLAY {
+        let old = w.read(f.register).unwrap_or(0);
+        w.write(f.register, old & !f.clear | f.set);
+    }
+}
+
 impl Shape {
     /// `None` when the GPU is gone or has none.
     pub fn read(r: &impl Registers) -> Option<Self> {
@@ -211,6 +233,9 @@ mod tests {
         assert_eq!((m.get(0x40e0), m.get(0x40e4)), (0x0003_0907, 0x3b2b_1b0b));
         m.set(0xb118, 1 << 22 | 5);
         m.set(0x20e0, 0);
+        m.set(0x4_2080, 1);
+        display(&m);
+        assert_eq!(m.get(0x4_2080), 0x8009);
         // The model keeps what is written, the upper half too.
         assert_eq!(render(&m), None);
         assert_eq!(m.get(0xb118), 1 << 21 | 5);

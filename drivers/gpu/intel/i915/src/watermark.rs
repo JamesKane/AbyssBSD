@@ -37,6 +37,25 @@ pub enum Tiling {
     },
 }
 
+impl Tiling {
+    /// All there are, by [`Tiling::index`].
+    pub const ALL: [Self; 4] = [
+        Self::Linear,
+        Self::X,
+        Self::Y { compressed: false },
+        Self::Y { compressed: true },
+    ];
+
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Linear => 0,
+            Self::X => 1,
+            Self::Y { compressed } => 2 + compressed as usize,
+        }
+    }
+}
+
 /// What a plane reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Load {

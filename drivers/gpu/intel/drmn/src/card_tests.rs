@@ -490,6 +490,20 @@ fn what_the_planes_refuse() {
     assert_eq!(primary(&r.fb(format::RGB565, 100, 8, 16448)), bad);
     assert_eq!(primary(&r.fb(format::XRGB8888, 6000, 8, 24000)), bad);
 
+    // Every layout, where the pipe has it.
+    r.client();
+    for (n, m) in MODIFIERS.into_iter().enumerate() {
+        let mut fb = Arc::try_unwrap(r.full_hd()).unwrap();
+        fb.modifier = m;
+        let fb = Arc::new(fb);
+        assert_eq!(primary(&fb), Ok(()), "{m:?}");
+        flip(&r.primary, Some(&fb));
+        let state = display::read(&Io(r.model.clone())).unwrap();
+        let tiled = [0x9000, 0x1000, 0x400, 0][n];
+        assert_eq!(state.active[0].planes[0].control & 0x9c00, tiled);
+    }
+    assert!(!r.primary.shows(format::RGB565, MOD_INTEL_Y_COMPRESSED));
+
     let cursor = |fb: &Arc<Fb>, at| with(Some(fb), at, |u| r.cursor.check(u));
     let argb = |w, h, pitch| r.fb(format::ARGB8888, w, h, pitch);
     assert_eq!(cursor(&argb(64, 64, 256), (-10, 5)), Ok(()));

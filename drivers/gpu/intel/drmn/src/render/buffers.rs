@@ -59,6 +59,13 @@ impl Buffer {
         }
     }
 
+    /// How `gem` was last said to be tiled, 0 for not at all, and its stride.
+    pub(crate) fn tiling(gem: &Gem) -> (u32, u32) {
+        let both = Self::of(gem).map_or(0, |b| b.tiling.load(Ordering::Relaxed));
+        let [a, b, c, d, stride @ ..] = both.to_le_bytes();
+        (u32::from_le_bytes([a, b, c, d]), u32::from_le_bytes(stride))
+    }
+
     /// The display is about to have `gem`. Whether it is to be written back.
     pub(crate) fn show(gem: &Gem) -> bool {
         let Some(b) = Self::of(gem) else {

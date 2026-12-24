@@ -61,7 +61,8 @@ impl Global {
     /// `ENOMEM` when its pages or addresses for them cannot be had, `EINVAL`
     /// for a buffer that is not in memory the GPU reaches.
     pub(crate) fn map(self: &Arc<Self>, gem: &Arc<Gem>) -> Result<Mapping, Errno> {
-        let align = u64::from(plane::SURFACE_ALIGN) / gtt::PAGE;
+        // Any tiling's, for a buffer may be shown as more than one.
+        let align = u64::from(plane::Y_ALIGN) / gtt::PAGE;
         let place = self.place(&gem.phys_pages()?, align)?;
         Ok(Mapping {
             address: place.address,

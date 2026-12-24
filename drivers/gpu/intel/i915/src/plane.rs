@@ -24,8 +24,13 @@ pub const MAX_PITCH: u32 = 32 << 10;
 pub const MAX_PITCH_PIXELS: u32 = 8192;
 /// Pitches are in units of this.
 pub const PITCH_ALIGN: u32 = 64;
-/// Surfaces start at a multiple of this.
+/// Surfaces start at a multiple of this, and Y-tiled ones at one of
+/// [`Y_ALIGN`].
 pub const SURFACE_ALIGN: u32 = 256 << 10;
+pub const Y_ALIGN: u32 = 1 << 20;
+
+/// Bytes to a line of a Y tile.
+const Y_TILE: u32 = 128;
 
 /// The colours of a pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,11 +78,15 @@ impl Format {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Picture {
     pub format: Format,
-    /// The address of the surface's first byte, [`SURFACE_ALIGN`]ed.
+    pub tiling: Tiling,
+    /// The address of the surface's first byte, aligned as its tiling asks.
     pub address: u32,
     pub pitch: u32,
-    /// The bytes from there to the first pixel shown.
-    pub offset: u32,
+    /// The first pixel shown.
+    pub from: (u32, u32),
+    /// Of a compressed surface, the bytes from its address to the plane that
+    /// tells what is compressed, whole pages, and that plane's pitch.
+    pub aux: (u32, u32),
     pub width: u32,
     pub height: u32,
     /// Where it goes in the pipe's picture.
@@ -88,16 +97,30 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// The tiling its load on the display buffer goes by.
-    pub const TILING: Tiling = Tiling::Linear;
-
     /// The surface register, and the pixels from there to the first shown.
     fn start(&self) -> (u32, u32) {
-        let down = self.offset / SURFACE_ALIGN * SURFACE_ALIGN;
-        let rest = self.offset - down;
+        let (x, y) = self.from;
+        if self.tiling != Tiling::Linear {
+            // The hardware counts pixels as far as a surface may go.
+            return (self.address, y << 16 | x);
+        }
+        let offset = y * self.pitch + x * self.format.bytes_per_pixel();
+        let down = offset / SURFACE_ALIGN * SURFACE_ALIGN;
+        let rest = offset - down;
         let pitch = self.pitch.max(1);
         let x = rest % pitch / self.format.bytes_per_pixel();
         (self.address + down, (rest / pitch) << 16 | x)
+    }
+
+    /// Bits of the control register, and what the pitch is counted in.
+    const fn layout(&self) -> (u32, u32) {
+        const DECOMPRESS: u32 = 1 << 15;
+        match self.tiling {
+            Tiling::Linear => (0, PITCH_ALIGN),
+            Tiling::X => (1 << 10, 512),
+            Tiling::Y { compressed: false } => (4 << 10, Y_TILE),
+            Tiling::Y { compressed: true } => (DECOMPRESS | (4 << 10), Y_TILE),
+        }
     }
 }
 
@@ -118,7 +141,8 @@ fn write_share(w: &impl Write, share: &Share, marks: u32, transition: u32, block
 pub fn show(w: &impl Write, pipe: Pipe, index: u8, picture: &Picture, share: &Share) {
     let at = |register| at(pipe, index, register);
     let (surface, offset) = picture.start();
-    w.write(at(plane::STRIDE), picture.pitch / PITCH_ALIGN);
+    let (tiled, unit) = picture.layout();
+    w.write(at(plane::STRIDE), picture.pitch / unit);
     w.write(at(plane::POS), picture.y << 16 | picture.x);
     w.write(
         at(plane::SIZE),
@@ -131,21 +155,22 @@ pub fn show(w: &impl Write, pipe: Pipe, index: u8, picture: &Picture, share: &Sh
         at(plane::WM_TRANS),
         at(plane::BUF_CFG),
     );
-    for register in [
-        plane::KEY_VALUE,
-        plane::KEY_MASK,
-        plane::KEY_MAX,
-        plane::AUX_DISTANCE,
-        plane::AUX_OFFSET,
-    ] {
+    for register in [plane::KEY_VALUE, plane::KEY_MASK, plane::KEY_MAX] {
         w.write(at(register), 0);
     }
+    let (aux, aux_offset) = if picture.tiling == (Tiling::Y { compressed: true }) {
+        (picture.aux.0 | (picture.aux.1 / Y_TILE), offset)
+    } else {
+        (0, 0)
+    };
+    w.write(at(plane::AUX_DISTANCE), aux);
+    w.write(at(plane::AUX_OFFSET), aux_offset);
     w.write(at(plane::OFFSET), offset);
     let matrix = if picture.limited { 1 << 23 } else { 0 };
     // On a plane that was off, this takes effect by itself.
     w.write(
         at(plane::CTL),
-        ENABLE | GAMMA_OFF | matrix | picture.format.control(),
+        ENABLE | GAMMA_OFF | matrix | tiled | picture.format.control(),
     );
     w.write(at(plane::SURF), surface);
 }
@@ -307,9 +332,11 @@ mod tests {
     };
     const PICTURE: Picture = Picture {
         format: RGB,
+        tiling: Tiling::Linear,
         address: 0x100_0000,
         pitch: 7680,
-        offset: 0,
+        from: (0, 0),
+        aux: (0, 0),
         width: 1920,
         height: 1080,
         x: 0,
@@ -343,13 +370,41 @@ mod tests {
     fn a_part_of_a_surface() {
         // Line 100 and pixel 10, which is past the first 256 KiB.
         let p = Picture {
-            offset: 100 * 7680 + 40,
+            from: (10, 100),
             ..PICTURE
         };
         let (surface, offset) = p.start();
         assert_eq!(surface, 0x100_0000 + 2 * SURFACE_ALIGN);
         let (y, x) = (offset >> 16, offset & 0xffff);
-        assert_eq!(2 * SURFACE_ALIGN + y * 7680 + x * 4, p.offset);
+        assert_eq!(2 * SURFACE_ALIGN + y * 7680 + x * 4, 100 * 7680 + 40);
+    }
+
+    #[test]
+    fn tiles() {
+        let m = Model::default();
+        let mut p = Picture {
+            tiling: Tiling::X,
+            from: (3, 500),
+            aux: (0x7f_8000, 256),
+            ..PICTURE
+        };
+        let share = Share::default();
+        let control = |p: &Picture| {
+            show(&m, Pipe::A, 0, p, &share);
+            let get = |r| m.get(r);
+            assert_eq!(get(plane::SURF), 0x100_0000);
+            assert_eq!(get(plane::OFFSET), 500 << 16 | 3);
+            let aux = (get(plane::AUX_DISTANCE), get(plane::AUX_OFFSET));
+            (get(plane::CTL) & 0x9c00, get(plane::STRIDE), aux)
+        };
+        assert_eq!(control(&p), (0x400, 15, (0, 0)));
+        p.tiling = Tiling::Y { compressed: false };
+        assert_eq!(control(&p), (0x1000, 60, (0, 0)));
+        p.tiling = Tiling::Y { compressed: true };
+        assert_eq!(control(&p), (0x9000, 60, (0x7f_8002, 500 << 16 | 3)));
+        for (n, t) in Tiling::ALL.into_iter().enumerate() {
+            assert_eq!(t.index(), n);
+        }
     }
 
     #[test]

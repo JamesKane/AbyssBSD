@@ -4,6 +4,7 @@
 use alloc::sync::Arc;
 
 use abi::errno::Errno;
+use drm_fourcc::{MOD_LINEAR, Modifier};
 use sched::Sleepable;
 
 use crate::card::Open;
@@ -240,6 +241,17 @@ impl IoctlCx<'_> {
 pub trait DrmDriver: Send + Sync {
     /// Its identity.
     fn info(&self) -> DriverInfo;
+
+    /// How `gem`, with `pitch` bytes to a line, is laid out for a framebuffer whose program does
+    /// not say so.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for a layout that only a modifier may name.
+    fn layout(&self, gem: &Gem, pitch: u32) -> Result<Modifier, Errno> {
+        let _ = (gem, pitch);
+        Ok(MOD_LINEAR)
+    }
 
     /// Its display (kernel mode setting: the ioctls that set display modes), if it has one.
     fn kms(&self) -> Option<&crate::kms::Kms> {

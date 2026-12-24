@@ -323,7 +323,7 @@ impl Kms {
             let vis = check_plane(&caps, &st, crtc).map_err(invalid)?;
             if let Some(f) = &fb
                 && vis.shown
-                && !hw.modifiers().contains(&f.modifier)
+                && !(hw.modifiers().contains(&f.modifier) && hw.shows(f.format, f.modifier))
             {
                 return Err(Errno::EINVAL);
             }
