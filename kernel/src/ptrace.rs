@@ -119,6 +119,17 @@ pub(crate) mod tdb {
     pub(crate) const INREMOTEREQ: u32 = 0x0008_0000;
 }
 
+/// How a process is as its tracing starts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// Running, until an event (`PT_TRACE_ME`).
+    Running,
+    /// Its first thread stops before it runs (a followed fork).
+    StopToCome,
+    /// Stopped with this signal, no thread reporting it (`PT_ATTACH`).
+    Stopped(u32),
+}
+
 /// A process's tracing (`P_TRACED` and the fields that go with it).
 #[derive(Default)]
 pub(crate) struct Tracing {
@@ -126,7 +137,7 @@ pub(crate) struct Tracing {
     pub(crate) oppid: i32,
     /// The events the debugger stops for (`p_ptevents`).
     pub(crate) events: u32,
-    /// The attach's stop is still to come (`P2_PTRACE_FSTP`).
+    /// The first stop is still to come (`P2_PTRACE_FSTP`).
     pub(crate) first_stop: bool,
     /// The thread whose stop the debugger sees (`p_xthread`).
     pub(crate) xthread: Option<i32>,
@@ -286,7 +297,8 @@ fn traced_now() -> bool {
 /// debugger lets it; a signal the debugger hands it then is sent (to the
 /// thread that takes it). Returns that signal.
 pub(crate) fn stop(s: &Sleepable, t: &UserThread, sig: u32) -> u32 {
-    let xsig = stop_for(s, t, sig);
+    // An event no debugger is there for any more is nobody's.
+    let xsig = stop_for(s, t, sig).unwrap_or(0);
     if xsig != 0 {
         let _ = inject(t.process(), xsig);
     }
@@ -294,14 +306,21 @@ pub(crate) fn stop(s: &Sleepable, t: &UserThread, sig: u32) -> u32 {
 }
 
 /// The stop of [`stop`], without sending the signal: the debugger's
-/// choice of signal, or 0.
-fn stop_for(s: &Sleepable, t: &UserThread, sig: u32) -> u32 {
+/// choice of signal, or 0; or none, if the debugger went away before.
+fn stop_for(s: &Sleepable, t: &UserThread, sig: u32) -> Option<u32> {
     let p = t.process();
     if t.dbg.has(tdb::INREMOTEREQ) {
-        return 0;
+        return Some(0);
     }
-    t.dbg.state.lock().xsig = sig;
-    t.dbg.set(tdb::XSIG);
+    {
+        // Before the debugger goes, which clears both, or not at all.
+        let _tracing = p.trace.lock();
+        if !p.is_traced() {
+            return None;
+        }
+        t.dbg.state.lock().xsig = sig;
+        t.dbg.set(tdb::XSIG);
+    }
     loop {
         if !p.is_traced() || !t.dbg.has(tdb::XSIG) {
             break;
@@ -316,7 +335,7 @@ fn stop_for(s: &Sleepable, t: &UserThread, sig: u32) -> u32 {
         if p.exiting_single() && !t.dbg.has(tdb::EXIT) {
             // The process is exiting: only thread exits still stop.
             t.dbg.clear(tdb::XSIG);
-            return 0;
+            return Some(0);
         }
         first_stop(p, Some(t), sig);
         t.dbg.clear(tdb::STOPATFORK);
@@ -345,26 +364,29 @@ fn stop_for(s: &Sleepable, t: &UserThread, sig: u32) -> u32 {
             continue;
         }
     }
-    t.dbg.state.lock().xsig
+    Some(t.dbg.state.lock().xsig)
 }
 
-/// `sig_handle_first_stop`: thread `t` (or none, for an attach that stops
-/// the process directly) reports the stop with `sig`, unless another has
-/// it or the attach's stop is someone else's to report; the others stop
-/// too.
+/// `sig_handle_first_stop`: thread `t` (or none, for a stop signal that
+/// stops the process directly) reports the stop with `sig`, unless another
+/// has it, the first stop is someone else's to report, or the debugger is
+/// gone, who would have to end it; the others stop too.
 fn first_stop(p: &Process, t: Option<&UserThread>, sig: u32) {
     {
         let mut tr = p.trace.lock();
-        if t.is_some_and(|t| !t.dbg.has(tdb::FSTP)) && (tr.first_stop || tr.xthread.is_some()) {
+        if !p.is_traced()
+            || t.is_some_and(|t| !t.dbg.has(tdb::FSTP)) && (tr.first_stop || tr.xthread.is_some())
+        {
             return;
         }
         tr.xthread = t.map(UserThread::tid);
         tr.first_stop = false;
+        p.set_trace_stop(sig);
     }
     if let Some(t) = t {
         t.dbg.clear(tdb::FSTP);
     }
-    p.begin_trace_stop(t, sig);
+    p.tell_trace_stop(t);
 }
 
 /// Sends `sig`, which the debugger handed on, to the thread that takes it
@@ -381,7 +403,8 @@ fn inject(p: &Arc<Process>, sig: u32) -> Option<Arc<UserThread>> {
 pub(crate) fn signal_stop(s: &Sleepable, t: &UserThread, sig: u32, info: Siginfo) {
     let p = t.process();
     t.dbg.state.lock().si = info;
-    let new = stop_for(s, t, sig);
+    // With the debugger gone it is an ordinary signal again.
+    let new = stop_for(s, t, sig).unwrap_or(sig);
     t.dbg.state.lock().si.si_signo = 0;
     if new == 0 {
         // Discarded.
@@ -532,7 +555,7 @@ pub(crate) fn forked(
     t.dbg.state.lock().forked = child.pid();
     child_thread.dbg.set(tdb::STOPATFORK);
     let debugger = parent.ppid_tree();
-    child.set_traced(parent.pid(), true);
+    child.set_traced(parent.pid(), Start::StopToCome);
     crate::proc::reparent_traced(child, debugger);
 }
 
@@ -962,23 +985,19 @@ fn request(
 ) -> Result<u64, Errno> {
     match req {
         PT_TRACE_ME => {
-            p.set_traced(p.ppid_tree(), false);
+            p.set_traced(p.ppid_tree(), Start::Running);
             if p.vforked() {
                 p.trace.lock().pptrace = true;
             }
             Ok(0)
         }
         PT_ATTACH => {
-            p.set_traced(p.ppid_tree(), true);
-            crate::proc::reparent_traced(p, me.pid());
             // A stop from a signal becomes the attach's in place: its
             // threads stay parked (FreeBSD ends the one and starts the
             // other under the process lock). Ended first, a thread could
             // run on, to `_exit`, before the attach's stop began.
-            let _ = crate::signal::post(
-                p,
-                crate::signal::user_info(SIGSTOP, 0, abi::signal::code::SI_USER),
-            );
+            crate::proc::attach(p, me.pid());
+            crate::event::signal_sent(p, SIGSTOP);
             Ok(0)
         }
         PT_CLEARSTEP => {

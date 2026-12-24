@@ -251,6 +251,9 @@ looking(void)
 	    "%ld failures: %s", odd, strerror(error));
 	kill(pid, SIGKILL);
 	OK(waitpid(pid, &status, 0));
+	/* It lived until now, whatever was done to it. */
+	CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL,
+	    "ended on its own: %#x", status);
 }
 
 static void
@@ -286,6 +289,9 @@ attaching(void)
 	CHECK(attached > 0, "never attached");
 	kill(pid, SIGKILL);
 	OK(waitpid(pid, &status, 0));
+	/* It lived until now, whatever was done to it. */
+	CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL,
+	    "ended on its own: %#x", status);
 }
 
 int
