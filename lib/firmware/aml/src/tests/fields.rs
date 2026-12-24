@@ -347,6 +347,34 @@ fn lock_rule_takes_the_global_lock() {
     assert_eq!((h.gl_acquires, h.gl_releases), (2, 2));
 }
 
+/// The global lock's sync level is 0, but a field's lock rule takes it
+/// under a mutex of any level: Dell's firmware does so in its system
+/// management calls.
+#[test]
+fn lock_rule_ignores_the_sync_level() {
+    let aml = cat(&[
+        &cat(&[&[0x5b, 0x01], &name("MTX"), &[1]]),
+        &region("REG", 0, 0x1000, 0x10),
+        &field("REG", BYTE | LOCK, &[F::Named("LK", 8)]),
+        &method(
+            "HLD",
+            0,
+            &cat(&[
+                &[0x5b, 0x23],
+                &name("MTX"),
+                &[0xff, 0xff],
+                &store(&name("LK"), &[0x60]),
+                &[0x5b, 0x27],
+                &name("MTX"),
+                &ret(&[0x60]),
+            ]),
+        ),
+    ]);
+    let (mut i, mut h) = load(&aml);
+    eval(&mut i, &mut h, "\\HLD", Vec::new());
+    assert_eq!((h.gl_acquires, h.gl_releases), (1, 1));
+}
+
 #[test]
 fn region_limits() {
     let aml = cat(&[

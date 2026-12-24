@@ -362,6 +362,76 @@ fn arguments_and_locals() {
     );
 }
 
+/// A method writes into its caller's buffer or package through its
+/// argument, however far down (Dell's firmware counts its WMI blocks so);
+/// storing over the argument leaves the caller's alone.
+#[test]
+fn arguments_are_the_callers_objects() {
+    let buf = |b: &[u8]| {
+        let n = u8::try_from(b.len()).unwrap();
+        cat(&[&[0x11, 3 + n, 0x0a, n], b])
+    };
+    let index = |of: &[u8], i: u64| cat(&[&[0x88], of, &int(i), NULL]);
+    let first = |of: &[u8]| cat(&[&[0x83], &index(of, 0)]);
+    let call = |m: &str, a: &[u8]| cat(&[&name(m), a]);
+    let (a0, l1): (&[u8], &[u8]) = (&[ARG0], &[LOCAL0 + 1]);
+    let aml = cat(&[
+        &cat(&[&[0x08], &name("BUF"), &buf(&[1, 2])]),
+        &cat(&[&[0x08], &name("PKG"), &[0x12, 4, 1, 0x0a, 1]]),
+        // CreateByteField (Arg0, 0, FLD); FLD = 7
+        &method(
+            "FILL",
+            1,
+            &cat(&[
+                &[0x8c],
+                a0,
+                &int(0),
+                &name("FLD"),
+                &store(&int(7), &name("FLD")),
+            ]),
+        ),
+        &method("DEEP", 1, &call("FILL", a0)),
+        &method("ELEM", 1, &store(&int(8), &index(a0, 0))),
+        // Arg0 = a new buffer, and then into that.
+        &method(
+            "OVER",
+            1,
+            &cat(&[&store(&buf(&[5, 5]), a0), &store(&int(9), &index(a0, 0))]),
+        ),
+        &method(
+            "NAMD",
+            0,
+            &cat(&[&call("DEEP", &name("BUF")), &ret(&first(&name("BUF")))]),
+        ),
+        &method(
+            "LOCL",
+            0,
+            &cat(&[
+                &store(&name("BUF"), L0),
+                &store(L0, l1),
+                &call("ELEM", L0),
+                // The local's own, and no copy of it.
+                &ret(&add(&first(L0), &first(l1), NULL)),
+            ]),
+        ),
+        &method(
+            "PACK",
+            0,
+            &cat(&[&call("ELEM", &name("PKG")), &ret(&first(&name("PKG")))]),
+        ),
+        &method(
+            "KEPT",
+            0,
+            &cat(&[&call("OVER", &name("BUF")), &ret(&first(&name("BUF")))]),
+        ),
+    ]);
+    let (mut i, mut h) = load(&aml);
+    assert_eq!(eval_int(&mut i, &mut h, "\\KEPT"), 1);
+    assert_eq!(eval_int(&mut i, &mut h, "\\LOCL"), 8 + 1);
+    assert_eq!(eval_int(&mut i, &mut h, "\\NAMD"), 7);
+    assert_eq!(eval_int(&mut i, &mut h, "\\PACK"), 8);
+}
+
 #[test]
 fn host_hooks() {
     let aml = cat(&[
@@ -411,7 +481,14 @@ fn mutexes() {
         // Acquiring a lower sync level while holding a higher one.
         &method("ORD", 0, &cat(&[&acquire("MHI"), &acquire("MLO")])),
         &method("UNO", 0, &release("MLO")),
-        // Left held: released when the method returns.
+        // A method acquires for its caller, and another releases.
+        &method(
+            "PAIR",
+            0,
+            &cat(&[&name("LEAK"), &name("DROP"), &acquire("MLO"), &ret(&int(1))]),
+        ),
+        &method("DROP", 0, &release("MHI")),
+        // Left held: released when the outermost method returns.
         &method("LEAK", 0, &acquire("MHI")),
         &method("GL", 0, &cat(&[&acquire("\\_GL"), &release("\\_GL")])),
         // A serialized method at sync level 4 cannot take MLO (level 3).
@@ -430,6 +507,7 @@ fn mutexes() {
     // ORD's error released MHI on the way out, so LEAK can take it twice.
     eval(&mut i, &mut h, "\\LEAK", Vec::new());
     eval(&mut i, &mut h, "\\LEAK", Vec::new());
+    assert_eq!(eval_int(&mut i, &mut h, "\\PAIR"), 1);
     eval(&mut i, &mut h, "\\GL", Vec::new());
     assert_eq!((h.gl_acquires, h.gl_releases), (1, 1));
     assert_eq!(
