@@ -986,6 +986,20 @@ fn the_dells_headphone_jack_takes_over_from_its_line_out() {
 }
 
 #[test]
+fn the_pin_with_a_monitor_is_found() {
+    let pin = |n: usize| {
+        let c = Config::build(&inputs_from(&FIXTURES[n]));
+        let assoc = c.pcms[0].play.unwrap();
+        let channel = c.assocs[assoc].chans[0];
+        c.monitor_pin(assoc, c.chans[channel].converters[0])
+    };
+    let dell = |n: &usize| FIXTURES[*n].codec_id == 0x8086_280b;
+    assert_eq!((0..6).find(dell).map(pin), Some(Some(3)));
+    // Headphones are none.
+    assert_eq!(pin(5), None);
+}
+
+#[test]
 fn a_newly_plugged_in_input_becomes_the_recording_source() {
     let mut c = Config::build(&inputs_from_dump());
     let sense: Vec<_> = c.jack_sense_candidates();

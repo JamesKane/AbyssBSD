@@ -49,6 +49,7 @@ fn setup() -> Setup {
             caps: Caps::parse(&CAPS).unwrap(),
             fastest: Rate::Hbr3,
         }),
+        sound: None,
     }
 }
 

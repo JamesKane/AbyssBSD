@@ -19,7 +19,7 @@ use i915::display::{self, Pipe};
 use i915::modeset::{self, Setup};
 use i915::plane::{self, Cursor, Picture};
 use i915::watermark::{self, Latency, Load, Share, Shares, Tiling, Timing};
-use i915::{clock, dp, mailbox};
+use i915::{clock, dp, mailbox, sound};
 use kms_check::Mode;
 use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
@@ -436,9 +436,29 @@ impl Head {
         modeset::enable(&self.io, self.pipe, &setup, &|us| self.pause(s, us))
             .map_err(Refused::Hardware)?;
         plane::checksums(&self.io, self.pipe, true);
+        self.start_sound(s, &setup);
         self.now.lock().running = Some(wanted);
         self.irq.errors(self.pipe, true);
         Ok(())
+    }
+
+    /// Tells the codec of the monitor, if that takes sound.
+    fn start_sound(&self, s: &Sleepable, setup: &Setup) {
+        if let Some(data) = &setup.sound {
+            let frame = || self.next_frame(s);
+            let _ = sound::on(&self.io, self.pipe, setup.carrier(), data, &frame);
+        }
+    }
+
+    fn next_frame(&self, s: &Sleepable) {
+        const LIMIT_MS: u32 = 100;
+        let now = self.frames();
+        for _ in 0..LIMIT_MS {
+            if self.frames() != now {
+                return;
+            }
+            self.io.0.sleep_ms(s, 1);
+        }
     }
 
     /// Turns the pipe off. Firmware's own link could not be brought back: only
@@ -457,6 +477,10 @@ impl Head {
         };
         self.irq.errors(self.pipe, false);
         let pause = |us| self.pause(s, us);
+        if was.sound.is_some() {
+            let frame = || self.next_frame(s);
+            sound::off(&self.io, self.pipe, was.carrier(), &frame);
+        }
         // While it still hears.
         if let Some(sink) = was.sink {
             dp::wake(&self.io, &sink, false, &pause);
@@ -623,7 +647,7 @@ impl Display {
     }
 
     fn run_beside(&self, s: &Sleepable, head: &Head, wanted: Running) -> Result<(), Refused> {
-        self.set_clock(s, head, wanted.mode.clock_khz);
+        self.set_clock(s, head, wanted.display_khz());
         let part = self
             .balance(s, Some((head, &wanted.mode)))
             .ok_or(Refused::Watermarks)?;
@@ -658,7 +682,7 @@ impl Display {
             .collect();
         let khz = others
             .iter()
-            .map(|(_, r)| r.mode.clock_khz)
+            .map(|(_, r)| r.display_khz())
             .fold(khz, u32::max);
         let (Some(now), Some(wanted)) = (display::cdclk(&self.io), clock::enough(&self.io, khz))
         else {
@@ -784,9 +808,11 @@ impl Display {
         if let Some(setup) = &c.running.setup {
             let on = |h: &Head| modeset::is_on(&self.io, h.pipe);
             for other in self.others(main).filter(|h| on(h)) {
+                sound::off(&self.io, other.pipe, setup.carrier(), &|| ());
                 modeset::disable(&self.io, other.pipe, &spin);
             }
             if !modeset::runs(&self.io, main.pipe, setup) {
+                sound::off(&self.io, main.pipe, setup.carrier(), &|| ());
                 modeset::disable(&self.io, main.pipe, &spin);
                 if display::cdclk(&self.io).is_some_and(|k| k < c.running.mode.clock_khz)
                     && let Some(khz) = clock::enough(&self.io, c.running.mode.clock_khz)
@@ -817,6 +843,19 @@ impl Display {
         drop(now);
         main.program();
         self.settled_errors(main);
+    }
+
+    /// Lets sound through the link firmware left up. Whether there is any.
+    pub(crate) fn start_sound(&self, s: &Sleepable) -> bool {
+        let guard = self.modes.lock(s);
+        let main = self.main();
+        let setup = main.running().and_then(|r| r.setup);
+        let setup = setup.filter(|s| s.sound.is_some());
+        if let Some(setup) = &setup {
+            main.start_sound(s, setup);
+        }
+        drop(guard);
+        setup.is_some()
     }
 
     fn settled_errors(&self, head: &Head) {
@@ -857,6 +896,12 @@ impl Display {
 }
 
 impl Running {
+    /// The slowest display clock it runs with.
+    fn display_khz(&self) -> u32 {
+        let link = self.setup.map_or(0, |s| s.display_khz());
+        self.mode.clock_khz.max(link)
+    }
+
     fn limited(&self) -> bool {
         self.setup.is_some_and(|s| s.limited)
     }

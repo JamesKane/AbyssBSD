@@ -118,6 +118,17 @@ impl Gpu {
         Some(out)
     }
 
+    /// The registers for sound, likewise.
+    fn sound(&self) -> Option<String> {
+        // They are in the same part.
+        display::read(&self.io)?.power_well_2.then_some(())?;
+        let mut out = String::new();
+        for offset in i915::sound::registers() {
+            let _ = writeln!(out, "{offset:#07x} {:#010x}", self.io.read(offset)?);
+        }
+        Some(out)
+    }
+
     /// The global page table's runs. It reads the whole table, uncached.
     fn ggtt(&self) -> Option<String> {
         /// Enough for firmware's table, and an end to a fragmented one.
@@ -282,6 +293,9 @@ impl Drmn {
             }
         };
         card.set_unit(node.unit());
+        if card.start_sound(s) {
+            self.log(format_args!("sound goes to the monitor"));
+        }
         if !worker::start(&card) {
             self.log(format_args!(
                 "no worker: monitors that come or go go unnoticed"
@@ -451,7 +465,7 @@ impl Driver for Drmn {
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         type Report = fn(&Gpu) -> Option<String>;
-        const REPORTS: [(&str, &str, Report); 7] = [
+        const REPORTS: [(&str, &str, Report); 8] = [
             ("display", "What the display engine shows", Gpu::display),
             (
                 "registers",
@@ -467,6 +481,7 @@ impl Driver for Drmn {
             ("monitors", "What the monitors say they are", Gpu::monitors),
             ("checksum", "Of the last frame on each pipe", Gpu::checksum),
             ("engines", "What the engines did", Gpu::engines),
+            ("sound", "The registers for sound", Gpu::sound),
         ];
         let unit = cx.unit();
         self.gpu.identify(cx.sleepable());

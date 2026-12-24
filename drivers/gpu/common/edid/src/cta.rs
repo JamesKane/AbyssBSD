@@ -18,6 +18,8 @@ use crate::{BLOCK, detailed};
 
 /// The extension tag of a CTA-861 block.
 pub(crate) const TAG: u8 = 0x02;
+/// The number of HDMI's makers, lowest byte first.
+const HDMI: [u8; 3] = [0x03, 0x0c, 0x00];
 
 /// One standard video timing (the progressive ones that matter here).
 struct Vic {
@@ -128,8 +130,6 @@ pub struct Hdmi {
 
 /// HDMI's vendor block (tag 3) in one CTA-861 block.
 pub(crate) fn hdmi(b: &[u8; BLOCK]) -> Option<Hdmi> {
-    /// The number of HDMI's makers, lowest byte first.
-    const HDMI: [u8; 3] = [0x03, 0x0c, 0x00];
     let dtd = usize::from(b[2]);
     let sum = b.iter().fold(0u8, |a, x| a.wrapping_add(*x));
     if b[0] != TAG || sum != 0 || b[1] < 3 || !(4..BLOCK).contains(&dtd) {
@@ -300,5 +300,47 @@ mod tests {
         for (i, a) in VICS.iter().enumerate() {
             assert!(VICS[i + 1..].iter().all(|b| b.code != a.code));
         }
+    }
+}
+
+/// What the extensions say of sound, in their order.
+#[derive(Debug, Default)]
+pub(crate) struct Sound {
+    /// Of the first extension.
+    pub(crate) revision: u8,
+    pub(crate) basic: bool,
+    pub(crate) descriptors: Vec<[u8; 3]>,
+    pub(crate) speakers: u8,
+    /// HDMI's block says it takes ISRC packets (`Supports_AI`).
+    pub(crate) isrc: bool,
+}
+
+/// Adds what the CTA-861 block `b` says to `to`.
+pub(crate) fn sound(b: &[u8; BLOCK], to: &mut Sound) {
+    if b[0] != TAG || b.iter().fold(0u8, |a, x| a.wrapping_add(*x)) != 0 {
+        return;
+    }
+    if to.revision == 0 {
+        to.revision = b[1];
+    }
+    to.basic |= b[1] >= 2 && b[3] & 0x40 != 0;
+    let dtd = usize::from(b[2]);
+    if b[1] < 3 || !(4..BLOCK).contains(&dtd) {
+        return;
+    }
+    let mut blocks = &b[4..dtd];
+    while let Some((head, rest)) = blocks.split_first() {
+        let Some((block, after)) = rest.split_at_checked(usize::from(head & 0x1f)) else {
+            return;
+        };
+        match head >> 5 {
+            1 => to.descriptors.extend(block.as_chunks::<3>().0),
+            4 if !block.is_empty() => to.speakers = block[0],
+            3 if block.starts_with(&HDMI) => {
+                to.isrc |= block.get(5).is_some_and(|b| b & 0x80 != 0);
+            }
+            _ => {}
+        }
+        blocks = after;
     }
 }

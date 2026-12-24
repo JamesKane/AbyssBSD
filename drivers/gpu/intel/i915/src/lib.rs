@@ -35,6 +35,7 @@ pub mod pll;
 pub mod queue;
 pub mod regs;
 pub mod rest;
+pub mod sound;
 pub mod space;
 pub mod speed;
 pub mod vbt;

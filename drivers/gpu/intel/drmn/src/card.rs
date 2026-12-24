@@ -680,6 +680,11 @@ impl Card {
         &self.display.bell
     }
 
+    /// Lets sound through the link firmware left up. Whether there is any.
+    pub(crate) fn start_sound(&self, s: &Sleepable) -> bool {
+        self.display.start_sound(s)
+    }
+
     pub(crate) fn set_unit(&self, unit: u32) {
         self.unit.store(unit, Ordering::Release);
     }

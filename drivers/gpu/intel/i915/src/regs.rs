@@ -72,6 +72,9 @@ pub const MATRIX_MODE_A: u32 = 0x4_9028;
 /// Pipe A's colour table's kind; 0x800 on for each of the others.
 pub const GAMMA_MODE_A: u32 = 0x4_a480;
 
+/// Which transcoders have a monitor for the codec, and data of it that hold.
+pub const SOUND_MONITORS: u32 = 0x6_50c0;
+
 /// The distance between a register of pipe or transcoder A and B's.
 pub const PIPE_STRIDE: u32 = 0x1000;
 /// The internal panel's transcoder, counted from transcoder A.
@@ -101,6 +104,14 @@ pub mod transcoder {
     /// A vendor's own, HDMI's here.
     pub const VENDOR_PACKET: u32 = 0x6_0260;
     pub const DDI_FUNC_CTL: u32 = 0x6_0400;
+    /// Sound: the clock it comes with, what the hardware makes of it, and the
+    /// data the codec shows of the monitor, a word at a time.
+    pub const SOUND_CLOCK: u32 = 0x6_5000;
+    pub const SOUND_M: u32 = 0x6_5028;
+    pub const SOUND_DATA: u32 = 0x6_5050;
+    pub const SOUND_DATA_CTL: u32 = 0x6_50b4;
+    /// From transcoder A's to B's, of these.
+    pub const SOUND_STRIDE: u32 = 0x100;
     pub const CONF: u32 = 0x7_0008;
 }
 

@@ -195,7 +195,12 @@ On the Dell it is on and quiet: nobody has pulled a cable yet, so that it tells 
 
 Left in U2, for somebody at the Dell: a DisplayPort monitor, a second real one, an adaptor, and a cable pulled and put back.
 
-HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`) and waits for sound over the other GPUs' outputs (R2 A4).
+HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`). `i915::sound` tells the codec what the
+monitor takes, made from its identification (`edid::eld`), and gives the sound its clock, each time a pipe comes on
+and over firmware's own link at attach; it ends before the pipe goes off. The data go through the hardware's buffer,
+where `hdaa` reads them; the present `i915` of Linux and OpenBSD no longer fills it. `dev.drmn.N.sound` shows the
+registers. On the OptiPlex 3060 (2026-12-24) sound goes out over HDMI at 1080p and 720p and comes back after the screen
+was off, by the registers. DisplayPort sound is written and not tried: the Dell has had no DisplayPort monitor yet.
 
 **U3, as it is.** All four engines take jobs, so far the driver's own. The pure half is in `i915`: `engine` (start, submit, reset), `context`
 (the image), `commands` (a job in the ring), `space` (page tables), `workarounds`, and `queue`, which decides what an engine runs and is tested
