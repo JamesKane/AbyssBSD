@@ -6,7 +6,7 @@
 
 use core::cell::{Cell, RefCell};
 use std::boxed::Box;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::vec::Vec;
 
 use super::engines::{
@@ -71,6 +71,8 @@ struct Card {
     unflushed: Cell<bool>,
     broken: Cell<Broken>,
     writes: Cell<usize>,
+    /// The registers written.
+    touched: RefCell<BTreeSet<u32>>,
     /// Each context's directory as of its last invalidation.
     directories: RefCell<BTreeMap<u32, u64>>,
     /// How far each ring is run, in words.
@@ -104,6 +106,7 @@ impl Card {
             unflushed: Cell::new(false),
             broken: Cell::default(),
             writes: Cell::new(0),
+            touched: RefCell::default(),
             directories: RefCell::default(),
             run: Cell::default(),
             events: RefCell::default(),
@@ -450,6 +453,7 @@ impl Window for Card {
         self.writes.set(self.writes.get() + 1);
         let register = u32::try_from(offset / 4).unwrap();
         self.set(register, value);
+        self.touched.borrow_mut().insert(register);
         match register {
             0x1520 => self.unflushed.set(false),
             TRANSLATION | RUN_LIST if value & 1 != 0 => assert!(!self.unflushed.get()),
@@ -579,6 +583,38 @@ fn a_stop_after_any_step_turns_all_off() {
             card.start(&mut engines, Some(last)),
             Err(Refusal::AlreadyRun)
         );
+    }
+}
+
+/// The picture's controller is not written, whether the engines come up, are
+/// stopped or fail: only the golden settings reach the display's block, as
+/// the reference's do under a picture.
+#[test]
+fn a_picture_is_left_as_it_is() {
+    let golden: BTreeSet<u32> = super::golden::tahiti()
+        .map(|entry| u32::try_from(entry.offset() / 4).unwrap())
+        .collect();
+    for broken in [Broken::Nothing, Broken::Stuck] {
+        let card = Card::new();
+        card.set(0x1b9c + 0x2f00, 0x1021_3001);
+        card.broken.set(broken);
+        let mut engines = Engines::default();
+        let last = Some(Step::DmaRings);
+        let started = card.with(AREA, |m| engines.start(m, &files(), last, true));
+        assert_eq!(started, Ok(()));
+        assert_eq!(matches!(engines, Engines::Up(_)), broken == Broken::Nothing);
+        card.with(AREA, |m| engines.stop(m));
+        card.all_off();
+        // The display's block: clocks, links, and the six controllers.
+        let display: Vec<u32> = card
+            .touched
+            .borrow()
+            .iter()
+            .copied()
+            .filter(|r| (0x1600..0x2000).contains(r) || (0x4000..0x5000).contains(r))
+            .collect();
+        assert_eq!(display, [0x16ec, 0x16f0, 0x17bc, 0x1c0c]);
+        assert!(display.iter().all(|r| golden.contains(r)));
     }
 }
 

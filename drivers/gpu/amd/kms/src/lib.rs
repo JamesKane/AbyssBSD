@@ -94,6 +94,17 @@ pub trait Display: Send + Sync {
         let _ = (pages, slot);
         Err(Errno::ENOTSUP)
     }
+    /// Whether the display can show `picture`: directly, or, if it is in
+    /// system memory, by a copy of its rows.
+    fn accepts(&self, picture: &Picture<'_>) -> bool {
+        !picture.gem.is_device()
+    }
+    /// Shows `picture`, which is in the device's own memory, where it is from
+    /// the next vertical update. Whether it does.
+    fn show_device(&self, picture: &Picture<'_>) -> bool {
+        let _ = picture;
+        false
+    }
     /// The connector the display is on, `DRM_MODE_CONNECTOR_*`: the output's
     /// name in every program that lists it. The same for the card's life.
     fn connector(&self) -> u32 {
@@ -116,6 +127,17 @@ pub trait Display: Send + Sync {
         let _ = (s, mode);
         Ok(())
     }
+}
+
+/// A client's buffer as a picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Picture<'a> {
+    /// The buffer.
+    pub gem: &'a Arc<drm::gem::Gem>,
+    /// Where the picture starts in it, in bytes.
+    pub offset: u32,
+    /// From one line to the next, in bytes.
+    pub pitch: u32,
 }
 
 /// The size of the firmware's picture.
@@ -276,6 +298,19 @@ impl Screen {
         gem: &Arc<drm::gem::Gem>,
         v: &kms_check::Visible,
     ) -> bool {
+        if gem.is_device() {
+            let picture = Picture {
+                gem,
+                offset: fb.offsets[0],
+                pitch: fb.pitches[0],
+            };
+            if (v.src.x, v.src.y) != (0, 0) || !self.display.show_device(&picture) {
+                return false;
+            }
+            *self.held.lock() = Some(Arc::clone(gem));
+            *front = Front::Client(0);
+            return true;
+        }
         let pitch = u64::from(v.dst.w) * 4;
         if !in_place_fits(fb.pitches[0], fb.offsets[0], v, gem.size()) {
             return false;
@@ -445,6 +480,20 @@ impl PlaneHw for Plane {
             if (d.x, d.y) != (0, 0) || !sized {
                 return Err(Errno::EINVAL);
             }
+            // One the display would show as something else, or not at all.
+            if let Some(fb) = u.fb
+                && let Some(gem) = fb.gems[0].as_ref()
+            {
+                let picture = Picture {
+                    gem,
+                    offset: fb.offsets[0],
+                    pitch: fb.pitches[0],
+                };
+                let corner = (u.visible.src.x, u.visible.src.y) == (0, 0);
+                if gem.is_device() && !corner || !self.0.display.accepts(&picture) {
+                    return Err(Errno::EINVAL);
+                }
+            }
         }
         Ok(())
     }
@@ -539,6 +588,11 @@ pub trait Render: Send + Sync {
 
     /// A file closed: free what it kept.
     fn file_closed(&self, file: u64);
+
+    /// [`DrmDriver::shares_in_place`].
+    fn shares_in_place(&self) -> bool {
+        false
+    }
 }
 
 impl core::fmt::Debug for AmdKms {
@@ -672,6 +726,10 @@ impl DrmDriver for AmdKms {
         if let Some(r) = self.render.get() {
             r.file_closed(file);
         }
+    }
+
+    fn shares_in_place(&self) -> bool {
+        self.render.get().is_some_and(|r| r.shares_in_place())
     }
 
     fn kms(&self) -> Option<&Kms> {

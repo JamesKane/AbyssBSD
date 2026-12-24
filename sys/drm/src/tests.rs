@@ -2554,9 +2554,52 @@ fn a_buffer_has_one_name_for_as_long_as_somebody_has_a_handle() {
     c.unregister(&s());
 }
 
-/// A card with memory of its own, which it can take a buffer out of or not.
+/// A card with memory of its own, which it can take a buffer out of or not,
+/// or shares it in.
 #[derive(Debug)]
 struct OwnMemory(bool);
+
+#[derive(Debug)]
+struct SharedMemory;
+
+impl DrmDriver for SharedMemory {
+    fn info(&self) -> DriverInfo {
+        FirmwareCard.info()
+    }
+    fn ioctl_cx(&self, cx: &crate::IoctlCx<'_>, nr: u8, arg: &mut [u8]) -> Result<usize, Errno> {
+        OwnMemory(false).ioctl_cx(cx, nr, arg)
+    }
+    fn shares_in_place(&self) -> bool {
+        true
+    }
+}
+
+/// One that draws and shows on its own keeps a shared buffer in its memory;
+/// no other card can open that.
+#[test]
+fn a_buffer_shared_in_place_opens_on_its_card_alone() {
+    setup();
+    const MAKE: u32 = 0xc008_6441;
+    let c = crate::register(Arc::new(SharedMemory)).unwrap();
+    let other = crate::register(Arc::new(SharedMemory)).unwrap();
+    let (f, g, o) = (open(&c), open(&c), open(&other));
+    let mut a = [0u8; 8];
+    call(&f, MAKE, &mut a).unwrap();
+    let handle = u32_of(&a, 0);
+    let gem = f.gem(handle).unwrap();
+    let fd = prime(&f, DRM_IOCTL_PRIME_HANDLE_TO_FD, handle, 0, -1)
+        .unwrap()
+        .fd;
+    let got = prime(&g, DRM_IOCTL_PRIME_FD_TO_HANDLE, 0, 0, fd).unwrap();
+    let same = g.gem(got.handle).unwrap();
+    assert!(same.is_device() && Arc::ptr_eq(&gem, &same));
+    assert_eq!(
+        prime(&o, DRM_IOCTL_PRIME_FD_TO_HANDLE, 0, 0, fd).err(),
+        Some(Errno::EOPNOTSUPP)
+    );
+    c.unregister(&s());
+    other.unregister(&s());
+}
 
 impl DrmDriver for OwnMemory {
     fn info(&self) -> DriverInfo {

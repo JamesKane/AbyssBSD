@@ -15,15 +15,41 @@ use alloc::sync::{Arc, Weak};
 use core::sync::atomic::{self, AtomicBool, Ordering};
 
 use abi::errno::Errno;
-use amd_kms::{AmdKms, Display, Geometry};
+use amd_kms::{AmdKms, Display, Geometry, Picture};
+use amdgpu::si::display::controllers;
 use amdgpu::si::memory_hub::{self, Map};
-use amdgpu::si::scanout::{Layout, NotAdoptable, Scanout, adopt};
+use amdgpu::si::scanout::{Layout, NotAdoptable, Scanout, Tiling, adopt};
 use sched::Sleepable;
 use sync::SpinLock;
 use vgapci::Aperture;
 
-use super::engines::VIDEO_AT;
 use super::{Registers, Turn, Writing};
+use crate::amd::render::block_of;
+
+/// Past the firmware's picture and the two surfaces that frames of system
+/// memory are copied to. Buffers in video memory start here.
+pub(crate) const SURFACES_END: u64 = 64 << 20;
+
+/// Whether the GPU shows one. Reads only.
+pub(crate) fn has_picture(gpu: &Aperture) -> bool {
+    controllers(&Registers(gpu)) != Ok(0)
+}
+
+/// How a buffer's pixels are laid out, from what the program that made it
+/// said (`drm_amdgpu_gem_metadata`: flags, then the tiling word). `None` for
+/// a layout the display cannot show.
+fn layout(metadata: &[u8]) -> Option<Layout> {
+    let Some(word) = metadata.get(8..16) else {
+        // Nothing said.
+        return Some(Layout::Rows);
+    };
+    let word = u64::from_le_bytes(word.try_into().ok()?);
+    match Tiling::from_flags(word) {
+        Ok(Some(tiling)) => Some(Layout::Tiles(tiling)),
+        Ok(None) => Some(Layout::Rows),
+        Err(_) => None,
+    }
+}
 
 /// The controller, as the card drives it. The card's offsets are from the
 /// firmware's picture, which is not at the start of video memory.
@@ -32,6 +58,18 @@ struct Screen {
     scanout: Scanout,
     /// Where the firmware's picture is in the processor's window.
     console: usize,
+}
+
+impl Screen {
+    /// Where a picture in video memory starts, its pitch in pixels and its
+    /// layout, if it can be shown there.
+    fn place(&self, picture: &Picture<'_>) -> Option<(u64, u32, Layout)> {
+        let layout = layout(&picture.gem.metadata())?;
+        let at = block_of(picture.gem)?.offset() + u64::from(picture.offset);
+        let pitch = picture.pitch / 4;
+        let whole = picture.pitch.is_multiple_of(4);
+        (whole && self.scanout.check(at, pitch).is_ok()).then_some((at, pitch, layout))
+    }
 }
 
 impl Display for Screen {
@@ -77,6 +115,26 @@ impl Display for Screen {
         );
     }
 
+    /// A copy is of rows.
+    fn accepts(&self, picture: &Picture<'_>) -> bool {
+        if picture.gem.is_device() {
+            self.place(picture).is_some()
+        } else {
+            layout(&picture.gem.metadata()) == Some(Layout::Rows)
+        }
+    }
+
+    fn show_device(&self, picture: &Picture<'_>) -> bool {
+        let (Some(gpu), Some((at, pitch, layout))) = (self.gpu.upgrade(), self.place(picture))
+        else {
+            return false;
+        };
+        // What the processor drew of it is in memory first.
+        atomic::fence(Ordering::SeqCst);
+        memory_hub::flush_host_writes(&Writing(&gpu));
+        self.scanout.show(&Writing(&gpu), at, pitch, layout).is_ok()
+    }
+
     fn show_console_at_once(&self) {
         self.show(0);
     }
@@ -94,7 +152,7 @@ impl Display for Screen {
     fn usable(&self) -> usize {
         let window = self.gpu.upgrade().and_then(|g| g.vram_len()).unwrap_or(0);
         window
-            .min(usize::try_from(VIDEO_AT).unwrap_or(0))
+            .min(usize::try_from(SURFACES_END).unwrap_or(0))
             .saturating_sub(self.console)
     }
 
@@ -110,7 +168,7 @@ impl Display for Screen {
     dead_code,
     reason = "the variants' data is shown through Debug in the log"
 )]
-enum Refused {
+pub(crate) enum Refused {
     NoGpu,
     /// Where video memory is was not read.
     NoMap,
@@ -120,6 +178,52 @@ enum Refused {
     NotTheConsole(Option<(u64, u64)>, u64),
     Size,
     Register(Errno),
+}
+
+/// What [`take_over`] found.
+pub(crate) enum Taken {
+    /// No controller is on.
+    NoPicture,
+    /// The console's picture, as a card's driver.
+    Screen(Arc<AmdKms>),
+}
+
+/// Takes the GPU's picture over, reading only, and makes the driver of a card
+/// for it.
+///
+/// # Errors
+///
+/// [`Refused`]: there is one, and it is not the console's or not known.
+pub(crate) fn take_over(gpu: &Arc<Aperture>) -> Result<Taken, Refused> {
+    if !has_picture(gpu) {
+        return Ok(Taken::NoPicture);
+    }
+    let registers = Registers(gpu);
+    let map = Map::read(&registers).ok_or(Refused::NoMap)?;
+    let adopted = adopt(&registers, &map).map_err(Refused::NotAdoptable)?;
+    let picture = gpu
+        .vram_phys()
+        .and_then(|base| base.checked_add(adopted.offset))
+        .ok_or(Refused::NoGpu)?;
+    let bytes = u64::from(adopted.pitch_pixels) * u64::from(adopted.height) * 4;
+    let console = bus::manager().console_framebuffer();
+    if !console.is_some_and(|(base, len)| base == picture && len >= bytes) {
+        return Err(Refused::NotTheConsole(console, picture));
+    }
+    let geometry = Geometry {
+        width: adopted.width,
+        height: adopted.height,
+    };
+    let screen = amd_kms::create(
+        geometry,
+        Arc::new(Screen {
+            gpu: Arc::downgrade(gpu),
+            scanout: Scanout::new(adopted, map),
+            console: usize::try_from(adopted.offset).map_err(|_| Refused::Size)?,
+        }),
+    )
+    .map_err(|_| Refused::Size)?;
+    Ok(Taken::Screen(screen))
 }
 
 struct Held {
@@ -160,39 +264,11 @@ impl SiDisplay {
         bus::manager().log(format_args!("{}: display: {args}", self.name));
     }
 
-    /// Takes the picture over, reading only, and makes the card's driver.
-    fn take_over(&self, gpu: &Arc<Aperture>) -> Result<Arc<AmdKms>, Refused> {
-        let registers = Registers(gpu);
-        let map = Map::read(&registers).ok_or(Refused::NoMap)?;
-        let adopted = adopt(&registers, &map).map_err(Refused::NotAdoptable)?;
-        let picture = gpu
-            .vram_phys()
-            .and_then(|base| base.checked_add(adopted.offset))
-            .ok_or(Refused::NoGpu)?;
-        let bytes = u64::from(adopted.pitch_pixels) * u64::from(adopted.height) * 4;
-        let console = bus::manager().console_framebuffer();
-        if !console.is_some_and(|(base, len)| base == picture && len >= bytes) {
-            return Err(Refused::NotTheConsole(console, picture));
-        }
-        let geometry = Geometry {
-            width: adopted.width,
-            height: adopted.height,
-        };
-        self.log(format_args!("taking over {adopted:x?}"));
-        amd_kms::create(
-            geometry,
-            Arc::new(Screen {
-                gpu: Arc::downgrade(gpu),
-                scanout: Scanout::new(adopted, map),
-                console: usize::try_from(adopted.offset).map_err(|_| Refused::Size)?,
-            }),
-        )
-        .map_err(|_| Refused::Size)
-    }
-
     fn make(&self, s: &Sleepable) -> Result<(), Refused> {
         let gpu = self.aperture.upgrade().ok_or(Refused::NoGpu)?;
-        let kms = self.take_over(&gpu)?;
+        let Taken::Screen(kms) = take_over(&gpu)? else {
+            return Err(Refused::NotAdoptable(NotAdoptable::Controllers(0)));
+        };
         let driver: Arc<dyn drm::DrmDriver> = Arc::clone(&kms) as _;
         let card = drm::register(driver).map_err(Refused::Register)?;
         let at = gpu.pci().function.addr;
@@ -287,4 +363,24 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, display: &Arc<
             _ => Err(Errno::EINVAL),
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_buffers_layout_is_what_its_program_said() {
+        assert_eq!(layout(&[]), Some(Layout::Rows));
+        let said = |word: u64| {
+            let mut m = [0u8; 280];
+            m[..8].fill(0xff);
+            m[8..16].copy_from_slice(&word.to_le_bytes());
+            layout(&m)
+        };
+        assert_eq!(said(0), Some(Layout::Rows));
+        let tiles = Tiling::from_flags(4 | 12 << 4).unwrap().unwrap();
+        assert_eq!(said(4 | 12 << 4), Some(Layout::Tiles(tiles)));
+        assert_eq!(said(7), None);
+    }
 }

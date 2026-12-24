@@ -52,7 +52,7 @@ impl Entry {
         (now & !self.clear) | self.set
     }
 
-    fn offset(self) -> usize {
+    pub(super) fn offset(self) -> usize {
         self.register as usize * 4
     }
 }

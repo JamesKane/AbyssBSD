@@ -28,6 +28,7 @@ use core::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
 
 use crate::amd::render::Render;
 use abi::errno::Errno;
+use amd_kms::AmdKms;
 use amdgpu::regs::Window;
 use amdgpu::si::device::Found;
 use amdgpu::si::engines::{
@@ -46,6 +47,7 @@ use sync::SpinLock;
 use vgapci::{Aperture, InterruptSink};
 use vm::dma::DmaCoherent;
 
+use super::display::{self, Taken};
 use super::power::{BEFORE_A_STEP_NS, FIRMWARE_DIRECTORY};
 use super::render::{Pools, RenderCard, SiRender};
 use super::{Turn, Writing, sleep};
@@ -203,6 +205,8 @@ struct Rendering {
     chip: Arc<SiRender>,
     interface: Arc<Render<SiRender>>,
     card: Arc<drm::Card>,
+    /// The display, if the GPU has a picture: the card is both.
+    screen: Option<Arc<AmdKms>>,
 }
 
 impl core::fmt::Debug for SiEngines {
@@ -215,6 +219,9 @@ impl core::fmt::Debug for SiEngines {
 
 impl SiEngines {
     pub(crate) fn new(name: String, aperture: Weak<Aperture>, turn: Arc<Turn>) -> Self {
+        let picture = aperture
+            .upgrade()
+            .is_some_and(|gpu| display::has_picture(&gpu));
         Self {
             aperture,
             name,
@@ -224,7 +231,7 @@ impl SiEngines {
             shared: SpinLock::new(None),
             versions: SpinLock::new(Versions::default()),
             render: SpinLock::new(None),
-            pools: Pools::default(),
+            pools: Pools::new(picture),
             stopping: AtomicBool::new(false),
         }
     }
@@ -350,8 +357,15 @@ impl SiEngines {
             VIDEO_BYTES,
             shared.system.bus_addr(),
         ));
+        // A picture stays as it is, if it is one that is known: the reference
+        // starts the engines under it too.
+        let taken = display::take_over(&gpu);
+        let pictures = matches!(taken, Ok(Taken::Screen(_)));
+        if let Err(why) = taken {
+            self.log(format_args!("the GPU's picture is not known: {why:x?}"));
+        }
         let started = self.with_machine(s, &shared, |machine| {
-            engines.start(machine, &files, last, false)
+            engines.start(machine, &files, last, pictures)
         });
         match started {
             Ok(()) => self.log(format_args!("finished: {}", describe(engines))),
@@ -423,12 +437,21 @@ impl SiEngines {
             self.log(format_args!("no render node: the video BIOS was not read"));
             return false;
         };
+        let screen = match display::take_over(&gpu) {
+            Ok(Taken::Screen(screen)) => Some(screen),
+            Ok(Taken::NoPicture) => None,
+            Err(why) => {
+                self.log(format_args!("no render node: the GPU's picture: {why:x?}"));
+                return false;
+            }
+        };
         let chip = SiRender::new(
             self.name.clone(),
             Arc::clone(&shared),
             Arc::clone(&self.pools.tables),
             up.clone(),
             found,
+            screen.is_some(),
         );
         let interface = Render::new(Arc::downgrade(&chip), Arc::clone(&self.pools.buffers));
         let (kick, queue) = (interface.kick(), interface.queue());
@@ -436,7 +459,14 @@ impl SiEngines {
             kick.fetch_add(1, Ordering::AcqRel);
             queue.wake_all();
         }));
-        let card = match drm::register(Arc::new(RenderCard(Arc::clone(&interface)))) {
+        let driver: Arc<dyn drm::DrmDriver> = match &screen {
+            Some(screen) => {
+                screen.set_render(Arc::clone(&interface) as _);
+                Arc::clone(screen) as _
+            }
+            None => Arc::new(RenderCard(Arc::clone(&interface))),
+        };
+        let card = match drm::register(driver) {
             Ok(card) => card,
             Err(e) => {
                 let waker = shared.waker.lock().take();
@@ -453,7 +483,14 @@ impl SiEngines {
             at.slot,
             at.function
         );
-        card.publish_bus_info(s, &busid, false);
+        card.publish_bus_info(s, &busid, screen.is_some());
+        if screen.is_some() {
+            let gone = drm::retire_firmware_cards(s);
+            self.log(format_args!(
+                "the display is dri/card{}, in place of {gone} of the firmware's",
+                card.unit()
+            ));
+        }
         self.log(format_args!("render node dri/renderD{}", 128 + card.unit()));
         // Before the node can be taken away, which puts them back as they are
         // then.
@@ -462,6 +499,7 @@ impl SiEngines {
             chip,
             interface,
             card,
+            screen,
         });
         true
     }
@@ -472,7 +510,12 @@ impl SiEngines {
         let Some(rendering) = self.render.lock().take() else {
             return;
         };
+        // Before the buffers on show can go, and again for a frame shown while
+        // the card went.
+        let restore = || rendering.screen.iter().for_each(|screen| screen.restore());
+        restore();
         rendering.card.unregister(s);
+        restore();
         let up = rendering.chip.end(s);
         let shared = self.shared.lock().clone();
         if let Some(shared) = shared {

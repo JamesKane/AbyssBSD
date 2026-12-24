@@ -52,10 +52,17 @@ pub(crate) struct Pools {
     pub(crate) tables: Arc<VramPool>,
 }
 
-impl Default for Pools {
-    fn default() -> Self {
+impl Pools {
+    /// `picture`: the GPU shows the firmware's, which is before the buffers,
+    /// with the surfaces the card copies to.
+    pub(crate) fn new(picture: bool) -> Self {
+        let start = if picture {
+            super::display::SURFACES_END
+        } else {
+            BUFFERS.start
+        };
         Self {
-            buffers: VramPool::new(BUFFERS.start, BUFFERS.end),
+            buffers: VramPool::new(start, BUFFERS.end),
             tables: VramPool::new(TABLES.start, TABLES.end),
         }
     }
@@ -133,6 +140,8 @@ pub(crate) struct SiRender {
     /// Until the engines are taken back.
     up: SpinLock<Option<Up>>,
     found: Found,
+    /// The card has the GPU's display too.
+    shows: bool,
     tables: Arc<VramPool>,
     words: SpinLock<Vec<Option<Word>>>,
     /// Those let go of, to be dropped where no lock is held: that may free
@@ -178,6 +187,7 @@ impl SiRender {
         tables: Arc<VramPool>,
         up: Up,
         found: Found,
+        shows: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             name,
@@ -185,6 +195,7 @@ impl SiRender {
             gate: Gate::default(),
             up: SpinLock::new(Some(up)),
             found,
+            shows,
             tables,
             words: SpinLock::new(Vec::new()),
             gone: SpinLock::new(Vec::new()),
@@ -283,6 +294,10 @@ impl Chip for SiRender {
     /// The reference's limit: a wrong guess costs a power off.
     const HANG_NS: u64 = 10_000_000_000;
     const DISCRETE: bool = true;
+
+    fn shows(&self) -> bool {
+        self.shows
+    }
 
     fn log(&self, args: core::fmt::Arguments<'_>) {
         bus::manager().log(format_args!("{}: {args}", self.name));
@@ -564,7 +579,7 @@ mod tests {
 
     #[test]
     fn a_later_node_does_not_give_away_a_kept_buffer() {
-        let pools = Pools::default();
+        let pools = Pools::new(false);
         let kept = Arc::clone(&pools.buffers).alloc(PAGE).unwrap();
         // What a later start of the node is given: the same pool.
         let later = Arc::clone(&pools.buffers).alloc(PAGE).unwrap();

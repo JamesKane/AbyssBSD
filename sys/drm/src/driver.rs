@@ -431,6 +431,14 @@ pub trait DrmDriver: Send + Sync {
         Err(Errno::EOPNOTSUPP)
     }
 
+    /// Whether a buffer in the device's own memory stays there when it is
+    /// shared, for a card that draws and shows on its own: its descriptor
+    /// opens on this card alone, and [`DrmDriver::move_to_share`] is not
+    /// asked.
+    fn shares_in_place(&self) -> bool {
+        false
+    }
+
     /// `file` let go of its handle for `gem`: a driver that maps buffers by itself, not when
     /// told, unmaps it from what is the file's.
     fn handle_closed(&self, file: u64, gem: &Arc<Gem>) {

@@ -2871,6 +2871,27 @@ Jellyfish by `llvmpipe` was at 121 to 124 frames a second. Every frame is copied
 That run wrote 2 to `GRPH_CONTROL` for rows, as the reference does. The firmware has `0x0a10800a`: aligned rows, with fields for tiles left set. Since then rows are
 shown with the firmware's own value, so that a flip does not change the layout; that has not run on the machine.
 
+### 18.34 S3b: one card that draws and shows (2026-12-24)
+
+**Built, and not yet run on the machine.** `si_engines=10` and `si_render=1` on the GPU with the monitor now make one card with a render node,
+in place of `gop-kms`'s. `si_card` stays, for the display alone.
+
+- **The engines come up under the picture, as the reference's do.** Its trace of bus 6 (`freebsd3`, 18.22) reads controller 5 on, then loads the memory
+  engine and trains the memory with no write to a display controller logged in between; both channels were trained by the second read. What the monitor
+  showed at that moment was not recorded: a flash is possible. A run needs a picture that `scanout::adopt` takes; any other is refused as before.
+  A model test holds that a start, a stop and a failure write nothing of the display's block but four golden settings, which the
+  reference makes too.
+- **A shared buffer stays in video memory** (`DrmDriver::shares_in_place`): programs share each frame with the compositor, and the compositor its own with
+  the display. Its descriptor opens on this card alone; another card gets `EOPNOTSUPP`. The D700 without a display still moves
+  what is shared to system memory, for `gop-kms`.
+- **Frames are shown where they are**, in rows or in the tiles their tiling word says (18.33), with no copy. A buffer of system memory is still copied, if
+  it is in rows. One the display would show wrongly is refused when it is checked, not drawn as noise.
+- **Video memory.** Buffers start at the alignment asked for, which tiles need. On this GPU they are from 64 to 200 MiB: the firmware's picture and the two
+  surfaces for copies are before them. A picture of more than 16 MiB (3840 by 2160) has no room for those surfaces and makes no card yet.
+
+**Not tested here:** showing a buffer in video memory from the card down to the registers, since no emulator has this GPU. The parts are: the sharing
+(`sys/drm`), the layout, the place in memory and the register writes (`scanout`).
+
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
 Method: every path this document names was checked against the tree, every crate's dependencies and size

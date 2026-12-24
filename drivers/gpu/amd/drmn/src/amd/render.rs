@@ -233,6 +233,11 @@ pub(crate) trait Chip: Send + Sync + Sized + 'static {
     /// who reads that one. If not, the engines and the display read system
     /// memory as well, and a buffer that may be shared starts there.
     const DISCRETE: bool;
+    /// Whether this one also has the display, which shows buffers where they
+    /// are: a shared one then stays in video memory, for this card alone.
+    fn shows(&self) -> bool {
+        false
+    }
 
     fn log(&self, args: core::fmt::Arguments<'_>);
     /// Work on the hardware, which the driver's stop waits for; `None` once
@@ -354,7 +359,7 @@ struct Retired {
 }
 
 /// The video memory a buffer is in, if it is in the pool.
-fn block_of(gem: &drm::gem::Gem) -> Option<&VramBlock> {
+pub(crate) fn block_of(gem: &drm::gem::Gem) -> Option<&VramBlock> {
     gem.tag().and_then(|t| (**t).downcast_ref())
 }
 
@@ -931,7 +936,7 @@ impl<C: Chip> Render<C> {
         let window = chip.aperture()?.vram_len().unwrap_or(0) as u64;
         let block = if asked && (local || C::DISCRETE) && size <= self.vram.total() / 4 {
             self.vram
-                .alloc(size)
+                .alloc_at(size, r.alignment)
                 .filter(|b| b.offset() + size <= window)
         } else {
             None
@@ -1733,6 +1738,10 @@ impl<C: Chip> RenderApi for Render<C> {
             }
         }
         r
+    }
+
+    fn shares_in_place(&self) -> bool {
+        self.chip().is_ok_and(|c| c.shows())
     }
 
     fn file_closed(&self, file: u64) {

@@ -9,11 +9,12 @@
 //!
 //! Behavior reference: `docs/GRAPHICS.md` §4.4.
 
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 
 use abi::errno::Errno;
 use vm::object::{Object, PageIndex};
 
+use crate::card::Card;
 use crate::gem::Gem;
 
 /// What a dma-buf descriptor holds: a reference to the buffer. The
@@ -22,13 +23,30 @@ use crate::gem::Gem;
 #[derive(Debug)]
 pub struct DmaBuf {
     gem: Arc<Gem>,
+    /// The card whose own memory the buffer is in, if it is in one's.
+    home: Option<Weak<Card>>,
 }
 
 impl DmaBuf {
     /// A dma-buf of `gem`.
     #[must_use]
     pub fn new(gem: Arc<Gem>) -> Arc<Self> {
-        Arc::new(Self { gem })
+        Arc::new(Self { gem, home: None })
+    }
+
+    /// A dma-buf of `gem`, which is in `card`'s own memory.
+    pub(crate) fn at_home(gem: Arc<Gem>, card: &Arc<Card>) -> Arc<Self> {
+        Arc::new(Self {
+            gem,
+            home: Some(Arc::downgrade(card)),
+        })
+    }
+
+    /// Whether `card` can use the buffer where it is.
+    pub(crate) fn opens_on(&self, card: &Arc<Card>) -> bool {
+        self.home
+            .as_ref()
+            .is_none_or(|home| core::ptr::eq(home.as_ptr(), Arc::as_ptr(card)))
     }
 
     /// The buffer it names.

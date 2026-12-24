@@ -271,19 +271,12 @@ impl Scanout {
         &self.adopted
     }
 
-    /// Shows the surface at byte `offset` of video memory from the next
-    /// vertical blank.
+    /// Whether a surface could be shown. Nothing is read or written.
     ///
     /// # Errors
     ///
     /// [`ShowError`].
-    pub fn show(
-        &self,
-        registers: &dyn Window,
-        offset: u64,
-        pitch_pixels: u32,
-        layout: Layout,
-    ) -> Result<(), ShowError> {
+    pub fn check(&self, offset: u64, pitch_pixels: u32) -> Result<(), ShowError> {
         if !offset.is_multiple_of(256) {
             return Err(ShowError::Alignment);
         }
@@ -297,6 +290,23 @@ impl Scanout {
         {
             return Err(ShowError::Outside);
         }
+        Ok(())
+    }
+
+    /// Shows the surface at byte `offset` of video memory from the next
+    /// vertical blank.
+    ///
+    /// # Errors
+    ///
+    /// [`ShowError`].
+    pub fn show(
+        &self,
+        registers: &dyn Window,
+        offset: u64,
+        pitch_pixels: u32,
+        layout: Layout,
+    ) -> Result<(), ShowError> {
+        self.check(offset, pitch_pixels)?;
         let control = match layout {
             // As the firmware had them, which this display has shown.
             Layout::Rows => self.adopted.control,

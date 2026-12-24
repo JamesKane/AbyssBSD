@@ -55,14 +55,36 @@ impl VramPool {
     /// A run of `bytes` (rounded up to pages), or `None` if no free run is
     /// that long.
     pub(crate) fn alloc(self: &Arc<Self>, bytes: u64) -> Option<Arc<VramBlock>> {
+        self.alloc_at(bytes, PAGE)
+    }
+
+    /// The same, starting at a multiple of `alignment` bytes, in whole pages.
+    pub(crate) fn alloc_at(self: &Arc<Self>, bytes: u64, alignment: u64) -> Option<Arc<VramBlock>> {
         let pages = bytes.div_ceil(PAGE).max(1);
+        let step = alignment.div_ceil(PAGE).max(1);
+        // Pages passed over at the start of the free run.
+        let skip = |r: &(u64, u64)| {
+            let start = r.0.checked_next_multiple_of(step)?;
+            Some(start - r.0).filter(|skip| r.1.checked_sub(*skip).is_some_and(|n| n >= pages))
+        };
         let mut free = self.free.lock();
-        let i = free.iter().position(|r| r.1 >= pages)?;
-        let (first, len) = free[i];
-        if len == pages {
-            free.remove(i);
-        } else {
-            free[i] = (first + pages, len - pages);
+        let (i, skip) = free
+            .iter()
+            .enumerate()
+            .find_map(|(i, r)| Some((i, skip(r)?)))?;
+        let (start, len) = free[i];
+        let first = start + skip;
+        let after = len - skip - pages;
+        match (skip, after) {
+            (0, 0) => {
+                free.remove(i);
+            }
+            (0, _) => free[i] = (first + pages, after),
+            (_, 0) => free[i] = (start, skip),
+            _ => {
+                free[i] = (start, skip);
+                free.insert(i + 1, (first + pages, after));
+            }
         }
         Some(Arc::new(VramBlock {
             pool: Arc::clone(self),
@@ -130,6 +152,23 @@ mod tests {
         assert_eq!(pool.alloc(2 * MIB).unwrap().offset(), 16 * MIB);
         drop(b);
         assert_eq!(pool.used(), 0);
+    }
+
+    #[test]
+    fn a_run_starts_where_it_must_and_what_is_passed_over_stays_free() {
+        let pool = VramPool::new(16 * MIB, 32 * MIB);
+        let a = pool.alloc(PAGE).unwrap();
+        let b = pool.alloc_at(MIB, 256 << 10).unwrap();
+        assert_eq!(b.offset(), 16 * MIB + (256 << 10));
+        assert_eq!(pool.used(), MIB + PAGE);
+        // The gap is used, and one that fits nowhere is refused.
+        assert_eq!(pool.alloc(PAGE).unwrap().offset(), 16 * MIB + PAGE);
+        assert!(pool.alloc_at(PAGE, 64 * MIB).is_none());
+        // Up to the very end.
+        let c = pool.alloc_at(8 * MIB, 8 * MIB).unwrap();
+        assert_eq!(c.offset(), 24 * MIB);
+        drop((a, b, c));
+        assert_eq!(pool.alloc(16 * MIB).unwrap().offset(), 16 * MIB);
     }
 
     #[test]

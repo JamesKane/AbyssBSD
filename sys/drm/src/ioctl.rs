@@ -473,8 +473,10 @@ fn prime_handle_to_fd(f: &Open, s: &Sleepable, a: &mut DrmPrimeHandle) -> Result
     }
     let mut gem = f.gem(a.handle).ok_or(Errno::ENOENT)?;
     // A buffer in the device's own memory has no pages another device or
-    // the display could read: it moves to system memory first.
-    while gem.is_device() {
+    // the display could read: it moves to system memory first, unless this
+    // card is to use it where it is.
+    let stays = f.card.driver().shares_in_place();
+    while gem.is_device() && !stays {
         let cx = crate::IoctlCx {
             file: f,
             s,
@@ -491,7 +493,11 @@ fn prime_handle_to_fd(f: &Open, s: &Sleepable, a: &mut DrmPrimeHandle) -> Result
             Err(_) => f.gem(a.handle).ok_or(Errno::ENOENT)?,
         };
     }
-    let buf = crate::DmaBuf::new(gem);
+    let buf = if gem.is_device() {
+        crate::DmaBuf::at_home(gem, &f.card)
+    } else {
+        crate::DmaBuf::new(gem)
+    };
     a.fd = (env.export_dmabuf)(s, buf, a.flags & DRM_CLOEXEC != 0, a.flags & DRM_RDWR != 0)?;
     Ok(0)
 }
@@ -507,6 +513,9 @@ fn prime_fd_to_handle(f: &Open, s: &Sleepable, a: &mut DrmPrimeHandle) -> Result
         return Err(Errno::EINVAL);
     }
     let buf = (env.import_dmabuf)(s, a.fd)?;
+    if !buf.opens_on(&f.card) {
+        return Err(Errno::EOPNOTSUPP);
+    }
     let mut h = f.handles.lock();
     a.handle = match h.find(buf.gem()) {
         Some(existing) => existing,
