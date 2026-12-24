@@ -112,6 +112,9 @@ fn find(cx: &IoctlCx<'_>, handle: u32) -> Result<Arc<Gem>, Errno> {
 
 /// `size` bytes: the handle and the size it has.
 fn new(cx: &IoctlCx<'_>, size: u64) -> Result<(u32, u64), Errno> {
+    if size.checked_next_multiple_of(4096).is_none() {
+        return Err(Errno::EINVAL);
+    }
     if size > cx.system_memory() {
         return Err(Errno::E2BIG);
     }

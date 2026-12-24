@@ -336,7 +336,7 @@ impl Render {
             address = space.place_copy(s, &self.gt, &mut bound, copy, &mut taken)?;
             places.push(address);
         }
-        let job = engine.submit_after(s, &Work::Batch { address }, waits)?;
+        let job = engine.submit_after(s, &Work::Batch { address }, waits, !cx.nonblock)?;
         bound.used(&places, number, &job);
         let fence: Arc<dyn Fence> = job;
         for o in &all {
@@ -362,7 +362,7 @@ impl Render {
         for (at, value) in told {
             let _ = cx.copy_out(at, &value.to_le_bytes());
         }
-        if flags & exec::NO_RELOC == 0 {
+        if moved {
             let list = u64_at(arg, 0);
             for (n, o) in (0u64..).zip(&all) {
                 let at = canonical(o.at);
@@ -402,14 +402,11 @@ impl Render {
                 let low = o.flags & object::HIGH == 0;
                 let biased = !pinned && n == batch && !o.relocations.is_empty();
                 let wish = Wish {
-                    address: pinned.then(|| plain(o.offset)).flatten(),
+                    address: plain(o.offset).filter(|_| pinned),
+                    hint: plain(o.offset),
                     bytes: o.gem.size().max(o.pad),
                     alignment: o.alignment,
-                    first: match (pinned, biased) {
-                        (true, _) => 0,
-                        (false, true) => BIAS,
-                        (false, false) => 4096,
-                    },
+                    first: if biased { BIAS } else { 0 },
                     end: if low { LOW_END } else { END },
                     cached: Buffer::cached(&o.gem),
                 };

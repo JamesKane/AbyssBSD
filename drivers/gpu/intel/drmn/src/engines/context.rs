@@ -332,6 +332,7 @@ impl Context {
         gt: &Arc<Gt>,
         work: &Work,
         waits_for: Vec<Arc<dyn Fence>>,
+        patient: bool,
         publish: impl FnOnce(End),
     ) -> Result<Arc<JobFence>, Errno> {
         /// Seconds; a hang is over by then.
@@ -358,6 +359,9 @@ impl Context {
                     self.holds.store(true, Ordering::Release);
                 }
                 return Ok(fence);
+            }
+            if !patient {
+                return Err(Errno::EAGAIN);
             }
             let first = ring.jobs.front().map(|r| Arc::clone(&r.fence));
             drop(ring);
@@ -464,15 +468,35 @@ impl Context {
         hung
     }
 
-    /// The engine does not come back: every job ends, undone.
+    /// All engines were reset, to have done with all jobs: each ends, undone.
+    pub(super) fn drop_jobs(&self, s: &Sleepable, gt: &Gt) {
+        let mut ring = self.state.lock(s);
+        ring.forget_done(self.stored());
+        for r in &ring.jobs {
+            self.blank(r.work.clone());
+            r.fence.fail(Errno::EIO);
+        }
+        for h in &mut ring.held {
+            h.waits_for.clear();
+        }
+        self.renew(gt, true);
+        let head = ring.jobs.front().map_or(ring.tail, |r| r.start);
+        context::rewind(&self.image, head);
+    }
+
+    /// The engine does not come back, or not to this one: every job ends, undone.
     pub(super) fn give_up(&self, s: &Sleepable) {
         let mut ring = self.state.lock(s);
         self.banned.store(true, Ordering::Release);
         ring.forget_done(self.stored());
-        for r in &ring.jobs {
+        for r in ring.jobs.drain(..) {
             r.fence.fail(Errno::EIO);
         }
+        let held = core::mem::take(&mut ring.held);
+        self.holds.store(false, Ordering::Release);
         self.seat.0.put(0, ring.last);
+        drop(ring);
+        drop(held);
     }
 
     /// The worker sees the engine at it, for `ns` more. How long it has been
@@ -503,21 +527,22 @@ impl Handle {
     /// `EIO` when it has hung the engine too often or the engine is lost,
     /// `EINVAL` for one that is too long.
     pub(crate) fn submit(&self, s: &Sleepable, work: &Work) -> Result<Arc<JobFence>, Errno> {
-        self.gt.submit(s, &self.context, work, Vec::new())
+        self.gt.submit(s, &self.context, work, Vec::new(), true)
     }
 
     /// As [`Handle::submit`], after all it `waits_for`.
     ///
     /// # Errors
     ///
-    /// As there.
+    /// As there; `EAGAIN` when there is no room for it now, if not `patient`.
     pub(crate) fn submit_after(
         &self,
         s: &Sleepable,
         work: &Work,
         waits_for: Vec<Arc<dyn Fence>>,
+        patient: bool,
     ) -> Result<Arc<JobFence>, Errno> {
-        self.gt.submit(s, &self.context, work, waits_for)
+        self.gt.submit(s, &self.context, work, waits_for, patient)
     }
 
     pub(crate) fn engine(&self) -> Engine {

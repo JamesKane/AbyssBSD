@@ -65,6 +65,8 @@ struct Limits {
 const LEAVE_MS: u32 = 640;
 const PULSE_MS: u32 = 2500;
 const JOB_MS: u32 = 20_000;
+/// How long the engine has to leave a context whose program is gone.
+const CUT_NS: u64 = 10 * MS;
 /// How often to look for the end of others' work, at least.
 const HELD_NS: u64 = 4 * MS;
 /// How long after a try to unmap closed buffers to try again.
@@ -155,6 +157,8 @@ pub(crate) struct Gt {
     resetting: Mutex<()>,
     lost: AtomicBool,
     full_resets: AtomicU32,
+    /// How often somebody had all jobs ended.
+    drops: AtomicU32,
     limits: Limits,
     /// Chooses their clock, where there is a choice.
     governor: Option<SpinLock<Governor>>,
@@ -262,6 +266,7 @@ impl Gt {
             resetting: Mutex::new(&RESET_LOCK, ()),
             lost: AtomicBool::new(false),
             full_resets: AtomicU32::new(0),
+            drops: AtomicU32::new(0),
             limits: Limits {
                 leave: AtomicU32::new(LEAVE_MS),
                 pulse: AtomicU32::new(PULSE_MS),
@@ -423,6 +428,7 @@ impl Gt {
         c: &Arc<Context>,
         work: &Work,
         mut waits_for: Vec<Arc<dyn Fence>>,
+        patient: bool,
     ) -> Result<Arc<JobFence>, Errno> {
         if self.lost.load(Ordering::Acquire) {
             return Err(Errno::EIO);
@@ -430,7 +436,9 @@ impl Gt {
         let ring = c.ring_number();
         waits_for.retain(|f| !f.signaled() && !f.is_ordered_in(ring));
         let others = waits_for.clone();
-        let fence = c.add(s, self, work, waits_for, |job| self.publish(c, job))?;
+        let fence = c.add(s, self, work, waits_for, patient, |job| {
+            self.publish(c, job)
+        })?;
         self.unit(c.engine).jobs.fetch_add(1, Ordering::Relaxed);
         if !others.is_empty() {
             {
@@ -756,8 +764,21 @@ impl Gt {
 
     /// One look at an engine, `past` after the last. When to look again.
     fn look(self: &Arc<Self>, s: &Sleepable, u: &Unit, past: u64) -> u64 {
-        while let Some(gone) = Self::left_behind(u) {
-            drop(gone);
+        if Self::bar_unwanted(u)
+            && let Some(p) = u.pulse.get()
+        {
+            // The engine leaves a context only for another one.
+            let _ = self.submit(s, p, &Work::Nothing, Vec::new(), true);
+        }
+        let mut cut = false;
+        while let Some((gone, barred)) = Self::left_behind(u) {
+            if barred {
+                gone.give_up(s);
+                cut = true;
+            }
+        }
+        if cut {
+            self.wake();
         }
         let leave = limit_ns(&self.limits.leave);
         let pulse = limit_ns(&self.limits.pulse);
@@ -780,21 +801,22 @@ impl Gt {
                 say = Some(u32::MAX);
             }
             let running = state.queue.running();
+            let leaves = running.is_some_and(|n| state.queue.is_barred(n));
+            if leaves && state.queue.is_given() && now.saturating_sub(state.given_ns) > CUT_NS {
+                say = Some(u32::MAX);
+            }
             let running = running.and_then(|n| state.queue.context(n));
             if let Some(c) = running.filter(|c| own.is_none_or(|o| !Arc::ptr_eq(o, c))) {
                 let ran = c.ran(past);
-                let limit = if c.is_unwanted() {
-                    leave
-                } else {
-                    limit_ns(&self.limits.job)
-                };
-                if ran > limit {
+                if ran > limit_ns(&self.limits.job) {
                     say = Some(u32::MAX);
                 }
                 // As often as it has been at it for so long.
                 ask = pulse != 0 && ran / pulse != (ran - past.min(ran)) / pulse;
             }
-            if state.queue.is_shared() {
+            if leaves {
+                next = MS;
+            } else if state.queue.is_shared() {
                 if now.saturating_sub(state.turn_ns) >= TURN_NS && state.queue.turn_over() {
                     state.turn_ns = now;
                     self.kick(u, &mut state);
@@ -810,25 +832,46 @@ impl Gt {
         }
         if ask && let Some(p) = u.pulse.get() {
             // If the engine takes it, all is well; if not, it hangs.
-            let _ = self.submit(s, p, &Work::Nothing, Vec::new());
+            let _ = self.submit(s, p, &Work::Nothing, Vec::new(), true);
         }
         next
     }
 
-    /// Takes out a context nobody will add to, with nothing left to do.
-    fn left_behind(u: &Unit) -> Option<Arc<Context>> {
+    /// Bars contexts whose jobs are not to be done, now that their program is gone. Whether the
+    /// engine still has one that was not barred before.
+    fn bar_unwanted(u: &Unit) -> bool {
+        let mut state = u.state.lock();
+        let q = &mut state.queue;
+        let mut there = false;
+        loop {
+            let mut all = q.contexts();
+            let next = all.find(|(n, c)| c.is_unwanted() && !q.is_barred(*n));
+            let Some((n, _)) = next else { break };
+            drop(all);
+            there |= q.has(n) && q.waits(n);
+            q.bar(n);
+        }
+        there
+    }
+
+    /// Takes out a context nobody will add to, with nothing left to do, or barred from doing it.
+    fn left_behind(u: &Unit) -> Option<(Arc<Context>, bool)> {
         let mut state = u.state.lock();
         let q = &state.queue;
         let over = |slot: usize, c: &Context| {
             c.closed.load(Ordering::Acquire)
-                && !c.holds.load(Ordering::Acquire)
                 && !q.has(slot)
-                && !q.waits(slot)
+                && (q.is_barred(slot) || !c.holds.load(Ordering::Acquire) && !q.waits(slot))
         };
         let slot = q.contexts().find(|(n, c)| over(*n, c))?.0;
+        let barred = q.is_barred(slot);
         let entry = state.queue.remove(slot);
+        if let Some(e) = &entry {
+            // A job it holds is not to land in the next one's place.
+            e.context.slot.store(usize::MAX, Ordering::Relaxed);
+        }
         drop(state);
-        entry.map(|e| e.context)
+        entry.map(|e| (e.context, barred))
     }
 
     /// Stops an engine and reads what it still told. What it ran.
@@ -949,6 +992,60 @@ impl Gt {
         self.units.iter().for_each(|u| self.begin(u));
     }
 
+    /// Every engine's contexts, one after the other, without a lock.
+    fn each_context(u: &Unit, mut f: impl FnMut(&Context)) {
+        let mut n = 0;
+        loop {
+            let c = {
+                let state = u.state.lock();
+                let mut all = state.queue.contexts();
+                all.find(|(slot, _)| *slot >= n)
+                    .map(|(slot, c)| (slot, Arc::clone(c)))
+            };
+            let Some((slot, c)) = c else { break };
+            f(&c);
+            n = slot + 1;
+        }
+    }
+
+    /// Ends the jobs there are, whosever they are, after a while for them to end by themselves.
+    fn drop_all(&self, s: &Sleepable) {
+        const WHILE_MS: u32 = 200;
+        let idle = || self.units.iter().all(|u| !u.state.lock().queue.has_work());
+        for _ in 0..WHILE_MS {
+            if idle() {
+                return;
+            }
+            self.io.0.sleep_ms(s, 1);
+        }
+        let _one = self.resetting.lock(s);
+        if self.is_lost() {
+            return;
+        }
+        let _up = self.awake.up(Parts::ALL);
+        if self.full_reset(&Engine::ALL).is_err() {
+            self.give_up(s);
+            return;
+        }
+        for u in &self.units {
+            Self::each_context(u, |c| c.drop_jobs(s, self));
+        }
+        self.units.iter().for_each(|u| self.begin(u));
+        self.release_held(s);
+        self.wake();
+    }
+
+    /// Has a thread end the jobs there are: for tests, which leave some that never end.
+    pub(crate) fn drop_jobs(self: &Arc<Self>) -> Result<(), Errno> {
+        let gt = Arc::clone(self);
+        let run = move |s: &Sleepable| {
+            gt.drop_all(s);
+            gt.drops.fetch_add(1, Ordering::Release);
+        };
+        let spawned = sched::spawn("i915 drop", sched::Priority::KERNEL, run);
+        spawned.map(|_| ()).map_err(|_| Errno::ENOMEM)
+    }
+
     /// They do not come back: nobody is to wait for them any more.
     fn give_up(&self, s: &Sleepable) {
         self.lost.store(true, Ordering::Release);
@@ -957,18 +1054,7 @@ impl Gt {
         ));
         for u in &self.units {
             u.state.lock().stopped = true;
-            let mut n = 0;
-            loop {
-                let c = {
-                    let state = u.state.lock();
-                    let mut all = state.queue.contexts();
-                    all.find(|(slot, _)| *slot >= n)
-                        .map(|(slot, c)| (slot, Arc::clone(c)))
-                };
-                let Some((slot, c)) = c else { break };
-                c.give_up(s);
-                n = slot + 1;
-            }
+            Self::each_context(u, |c| c.give_up(s));
         }
         self.wake();
     }
@@ -1052,9 +1138,10 @@ impl Gt {
         let mut out = String::new();
         let _ = writeln!(
             out,
-            "{} execution units; {} resets of everything{}",
+            "{} execution units; {} resets of everything; jobs dropped {} times{}",
             self.shape.count(),
             self.full_resets.load(Ordering::Relaxed),
+            self.drops.load(Ordering::Acquire),
             if self.lost.load(Ordering::Acquire) {
                 "; lost"
             } else {

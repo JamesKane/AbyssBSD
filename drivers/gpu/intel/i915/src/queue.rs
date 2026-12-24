@@ -52,12 +52,16 @@ pub struct Entry<C> {
     told: Option<u32>,
     /// Lower is earlier.
     turn: u64,
+    /// It is not to run any more, whatever it has.
+    barred: bool,
 }
 
 impl<C: Progress> Entry<C> {
     fn has_work(&self) -> bool {
-        self.filled
-            .is_some_and(|f| !done(self.context.stored(), f.number))
+        !self.barred
+            && self
+                .filled
+                .is_some_and(|f| !done(self.context.stored(), f.number))
     }
 
     /// Whether the engine knows of all of it.
@@ -136,6 +140,7 @@ impl<C: Progress> Queue<C> {
             filled: None,
             told: None,
             turn: 0,
+            barred: false,
         });
         if let Some(n) = self.entries.iter().position(Option::is_none) {
             self.entries[n] = entry;
@@ -187,6 +192,19 @@ impl<C: Progress> Queue<C> {
         if let Some(e) = self.entry(slot) {
             e.priority = priority;
         }
+    }
+
+    /// The engine is to leave the context, for good. It does once it is given another.
+    pub fn bar(&mut self, slot: Slot) {
+        if let Some(e) = self.entry(slot) {
+            e.barred = true;
+        }
+    }
+
+    #[must_use]
+    pub fn is_barred(&self, slot: Slot) -> bool {
+        let entry = self.entries.get(slot).and_then(Option::as_ref);
+        entry.is_some_and(|e| e.barred)
     }
 
     /// The context's ring has job `number`, up to `end`, and the spare bytes
@@ -387,6 +405,22 @@ mod tests {
 
     fn slots(list: Option<[Option<Told>; 2]>) -> [Option<Slot>; 2] {
         list.unwrap().map(|t| t.map(|t| t.slot))
+    }
+
+    #[test]
+    fn a_barred_context_makes_way() {
+        let (mut q, _c) = queue(&[0, 9]);
+        q.fill(0, 1, 100, 108);
+        assert_eq!(slots(q.next_list()), [Some(0), None]);
+        q.event(FROM_IDLE).unwrap();
+        q.bar(0);
+        assert!(q.is_barred(0) && !q.is_barred(1));
+        // It has it until there is something else to do.
+        assert!(!q.has_work() && q.next_list().is_none() && q.has(0));
+        q.fill(1, 1, 100, 108);
+        assert_eq!(slots(q.next_list()), [Some(1), None]);
+        q.event(TAKEN).unwrap();
+        assert!(!q.has(0) && q.remove(0).is_some());
     }
 
     #[test]

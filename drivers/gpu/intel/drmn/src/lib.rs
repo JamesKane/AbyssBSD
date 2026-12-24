@@ -493,6 +493,14 @@ impl Driver for Drmn {
                 let hangs = u32::try_from(n).map_err(|_| Errno::EINVAL)?;
                 gpu.gt().ok_or(Errno::ENXIO)?.check(hangs)
             });
+            let gpu = Arc::clone(&self.gpu);
+            let help = "Write 1 to end all jobs that do not end by themselves in 200 ms";
+            sysctl::add_trigger_with(t, node, "drop_jobs", help, move |n| {
+                if n != 1 {
+                    return Err(Errno::EINVAL);
+                }
+                gpu.gt().ok_or(Errno::ENXIO)?.drop_jobs()
+            });
         });
         match self.take_over(cx.sleepable()) {
             Ok(r) => *self.running.lock() = Some(r),

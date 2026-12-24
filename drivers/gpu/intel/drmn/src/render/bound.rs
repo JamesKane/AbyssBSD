@@ -98,6 +98,8 @@ pub(crate) struct Bound {
 pub(crate) struct Wish {
     /// There and nowhere else.
     pub(crate) address: Option<u64>,
+    /// There if nothing else is.
+    pub(crate) hint: Option<u64>,
     /// With the room it is to have after it.
     pub(crate) bytes: u64,
     /// A power of two, or 0.
@@ -129,7 +131,8 @@ impl Wish {
     /// The lowest place between what is there, `(address, bytes)` in order.
     fn gap(&self, there: impl Iterator<Item = (u64, u64)>) -> Option<u64> {
         let align = self.alignment.max(PAGE);
-        let mut at = self.first.checked_next_multiple_of(align)?;
+        // The first page is only for who asks for it.
+        let mut at = self.first.max(PAGE).checked_next_multiple_of(align)?;
         for (start, bytes) in there {
             if at.checked_add(self.bytes)? <= start {
                 break;
@@ -239,6 +242,11 @@ impl AddressSpace {
                 return Err(Errno::EINVAL);
             }
             at
+        } else if let Some(at) = wish
+            .hint
+            .filter(|at| wish.allows(*at) && b.within(*at, wish.bytes).is_empty())
+        {
+            at
         } else {
             let there = |b: &Bound| wish.gap(b.at.iter().map(|(a, b)| (*a, b.bytes)));
             match there(b) {
@@ -312,6 +320,7 @@ impl AddressSpace {
         b.copies.push(Arc::clone(&pages));
         let wish = Wish {
             address: None,
+            hint: None,
             bytes: pages.words() as u64 * 4,
             alignment: 0,
             first: PAGE,
@@ -376,6 +385,7 @@ mod tests {
 
     const WISH: Wish = Wish {
         address: None,
+        hint: None,
         bytes: 2 * PAGE,
         alignment: 0,
         first: 0x1_0000,
