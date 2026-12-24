@@ -66,7 +66,7 @@ impl Render {
             46 => Ok(shape.slices),
             47 => Ok(shape.subslices),
             50 => Ok(Engine::ALL.into_iter().map(|e| 1 << class(e)).sum()),
-            51 => i915::engine::clock_hz(self.gt.io()).ok_or(Errno::EIO),
+            51 => self.gt.clock_hz().ok_or(Errno::EIO),
             // The aperture sees what the engines wrote.
             52 => Ok(1),
             // What the first interface had, and protected content.

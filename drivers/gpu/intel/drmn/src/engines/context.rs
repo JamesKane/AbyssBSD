@@ -39,6 +39,11 @@ impl Seat {
     fn stored(&self) -> u32 {
         self.0.get(0)
     }
+
+    /// The number of the ring for [`Fence::is_ordered_in`]: where this is, for its fences keep it.
+    fn ring(self: &Arc<Self>) -> usize {
+        Arc::as_ptr(self).addr()
+    }
 }
 
 /// A job's end.
@@ -63,6 +68,10 @@ impl JobFence {
 }
 
 impl Fence for JobFence {
+    fn is_ordered_in(&self, ring: usize) -> bool {
+        self.seat.ring() == ring
+    }
+
     fn signaled(&self) -> bool {
         let done = done(self.seat.stored(), self.number);
         // What the job wrote is read after this.
@@ -290,6 +299,11 @@ impl Context {
                 .map(|n| self.image.get(n))
                 .collect()
         })
+    }
+
+    /// The fences of its jobs are ordered in this.
+    pub(super) fn ring_number(&self) -> usize {
+        self.seat.ring()
     }
 
     pub(super) fn set_tail(&self, tail: u32) {

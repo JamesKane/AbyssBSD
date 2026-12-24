@@ -113,6 +113,15 @@ impl UserMemory for Arena {
             .copy_from_slice(src);
         Ok(())
     }
+    fn map(
+        &self,
+        _: &Sleepable,
+        _: Arc<vm::object::Object>,
+        page: u64,
+        _: u64,
+    ) -> Result<u64, Errno> {
+        Ok(page * addr::PAGE_SIZE)
+    }
 }
 
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -3496,6 +3505,30 @@ fn a_sync_file_is_readable_once_its_fence_finishes_and_wakes_the_poller() {
     assert_eq!(sf.poll(POLLIN | POLLRDNORM, None), POLLIN | POLLRDNORM);
     // A sync file of nothing is done.
     assert!(crate::SyncFile::new(Vec::new()).signaled());
+}
+
+#[test]
+fn a_merged_fence_is_ordered_in_a_ring_when_all_unfinished_ones_are() {
+    struct Job(usize);
+    impl crate::Fence for Job {
+        fn signaled(&self) -> bool {
+            false
+        }
+        fn is_ordered_in(&self, ring: usize) -> bool {
+            self.0 == ring
+        }
+    }
+    let gate = Arc::new(Gate::default());
+    let all = crate::SyncFile::new(std::vec![
+        Arc::new(Job(1)) as Arc<dyn crate::Fence>,
+        Arc::new(Job(1)) as Arc<dyn crate::Fence>,
+        gate.clone() as Arc<dyn crate::Fence>,
+    ])
+    .fence();
+    assert!(!all.is_ordered_in(1));
+    gate.finish();
+    assert!(all.is_ordered_in(1));
+    assert!(!all.is_ordered_in(2));
 }
 
 #[test]

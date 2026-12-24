@@ -4,6 +4,7 @@
 //! over the next contexts by itself; a thread ends turns, looks for hangs and
 //! frees what is left behind.
 
+mod awake;
 mod check;
 mod context;
 mod memory;
@@ -22,6 +23,7 @@ use i915::engine::{self, Engine, status};
 use i915::interrupt::{self, Word};
 use i915::queue::Queue;
 use i915::speed::{self, Governor};
+use i915::wake::Parts;
 use i915::workarounds::{self, Shape};
 use i915::{commands, first_state, wake};
 use sched::lock::{LockClass, Mutex};
@@ -30,6 +32,7 @@ use sync::{Once, SpinLock};
 use vfs::event::Wake;
 use vm::dma::DmaTag;
 
+use self::awake::{Awake, Up};
 use self::context::{Context, End};
 pub(crate) use self::context::{Handle, JobFence, Record};
 pub(crate) use self::memory::{AddressSpace, PAGE_WORDS, Pages};
@@ -87,6 +90,8 @@ struct State {
     since_ns: Option<u64>,
     /// When the last turn ended.
     turn_ns: u64,
+    /// Its registers are kept awake for it, as long as it has work.
+    up: bool,
     /// It is being reset: hands off.
     stopped: bool,
     /// It needs a reset: the error it told of, 0 for events that made no
@@ -138,6 +143,9 @@ pub(crate) struct Gt {
     tag: DmaTag,
     global: Arc<Global>,
     shape: Shape,
+    /// How fast their clock counts, in Hz.
+    clock_hz: Option<u32>,
+    awake: Awake,
     void: Arc<Void>,
     units: [Unit; 4],
     /// What the render engine runs at each switch, and its scratch.
@@ -202,7 +210,7 @@ impl Gt {
     ) -> Result<Arc<Self>, String> {
         let pause = |us| io.0.delay_us(us);
         wake::hold(io, &pause).map_err(|_| "they do not wake up")?;
-        let made = Self::make(io, tag, global).inspect_err(|_| wake::release(io))?;
+        let made = Self::make(io, tag, global).inspect_err(|_| wake::release(io, Parts::ALL))?;
         let gt = Arc::new(made);
         connect(&gt);
         if let Err(e) = gt.first_start(s) {
@@ -239,6 +247,8 @@ impl Gt {
             tag: tag.clone(),
             global: Arc::clone(global),
             shape,
+            clock_hz: engine::clock_hz(io),
+            awake: Awake::new(io),
             void: Arc::new(Void::new(tag).ok_or("no memory")?),
             units: [
                 unit(Engine::Render)?,
@@ -286,6 +296,7 @@ impl Gt {
     /// Resets whatever firmware left, and gives every engine its first job,
     /// whose context is the pattern for all others.
     fn first_start(self: &Arc<Self>, s: &Sleepable) -> Result<(), String> {
+        let _up = self.awake.up(Parts::ALL);
         self.spawn().map_err(|()| "no thread")?;
         {
             let _one = self.resetting.lock(s);
@@ -342,6 +353,9 @@ impl Gt {
                 .add_context(u.engine, own, i32::MAX, Arc::default())
                 .map_err(fail)?;
             let _ = u.pulse.set(pulse);
+        }
+        if !self.awake.allow_rest() {
+            self.log(format_args!("the engines cannot sleep"));
         }
         Ok(())
     }
@@ -413,7 +427,8 @@ impl Gt {
         if self.lost.load(Ordering::Acquire) {
             return Err(Errno::EIO);
         }
-        waits_for.retain(|f| !f.signaled());
+        let ring = c.ring_number();
+        waits_for.retain(|f| !f.signaled() && !f.is_ordered_in(ring));
         let others = waits_for.clone();
         let fence = c.add(s, self, work, waits_for, |job| self.publish(c, job))?;
         self.unit(c.engine).jobs.fetch_add(1, Ordering::Relaxed);
@@ -504,6 +519,7 @@ impl Gt {
     /// The render engine's clock, as programs read it.
     pub(crate) fn timestamp(&self) -> Option<u64> {
         const AT: u32 = 0x2358;
+        let _up = self.up(Parts::of(Engine::Render));
         let high = || self.io.0.read(AT + 4);
         let mut before = high()?;
         loop {
@@ -524,8 +540,20 @@ impl Gt {
         self.lost.load(Ordering::Acquire)
     }
 
-    pub(crate) fn io(&self) -> &Io {
-        &self.io
+    /// How fast [`Gt::timestamp`] counts, in Hz.
+    pub(crate) fn clock_hz(&self) -> Option<u32> {
+        self.clock_hz
+    }
+
+    /// Keeps registers awake while the result lives, and has the thread let
+    /// them sleep some time after.
+    fn up(&self, parts: Parts) -> Up<'_> {
+        let up = self.awake.up(parts);
+        // Relaxed: at worst they sleep later.
+        if self.sleeps_ns.load(Ordering::Relaxed) == NEVER {
+            self.ring_bell();
+        }
+        up
     }
 
     /// All resets since the start.
@@ -536,6 +564,7 @@ impl Gt {
 
     /// Has the engines forget page tables, while jobs run.
     pub(crate) fn forget_translations(&self) {
+        let _up = self.up(Parts::ALL);
         for e in Engine::ALL {
             engine::forget_translations(&self.io, e, &|us| self.io.0.delay_us(us));
         }
@@ -547,6 +576,10 @@ impl Gt {
             self.give(u, state);
         }
         state.tally(|| self.io.0.now_ns());
+        if state.up && state.queue.is_idle() {
+            state.up = false;
+            self.awake.put(Parts::of(u.engine));
+        }
     }
 
     fn give(&self, u: &Unit, state: &mut State) {
@@ -561,6 +594,10 @@ impl Gt {
             })
             .unwrap_or(0)
         });
+        if !state.up {
+            state.up = true;
+            self.awake.take(Parts::of(u.engine));
+        }
         hal::dma::doorbell_barrier();
         engine::submit(&self.io, u.engine, lists);
         state.given_ns = self.io.0.now_ns();
@@ -597,6 +634,7 @@ impl Gt {
                 continue;
             }
             if w.error {
+                let _up = self.awake.up(Parts::of(u.engine));
                 let error = engine::take_error(&self.io, u.engine);
                 if error != 0 {
                     state.broken = Some(error);
@@ -671,7 +709,12 @@ impl Gt {
                 if !gt.reap(s) {
                     wait = wait.min(REAP_NS);
                 }
-                if let Some(soon) = gt.set_speed() {
+                let soon = gt.set_speed();
+                // The clock first: it changes only while they are awake.
+                let rest = (!gt.is_lost())
+                    .then(|| gt.awake.look(soon.is_some()))
+                    .flatten();
+                for soon in [soon, rest].into_iter().flatten() {
                     wait = wait.min(soon);
                 }
                 gt.sleeps_ns.store(wait, Ordering::Relaxed);
@@ -698,6 +741,7 @@ impl Gt {
         let hurry = self.hurry.swap(false, Ordering::Relaxed);
         let busy = each.map(|(ns, _)| ns);
         if let Some(speed) = governor.look(now, busy, works, hurry) {
+            let _up = self.awake.up(Parts::ALL);
             speed::ask(&self.io, speed);
         }
         governor.wait_ns(now)
@@ -833,7 +877,7 @@ impl Gt {
         });
         let ran = ran.collect();
         engine::reset(&self.io, &Engine::ALL, true, &pause)?;
-        wake::hold(&self.io, &pause).map_err(|_| engine::Stuck)?;
+        self.awake.again().map_err(|_| engine::Stuck)?;
         if let Some(lost) = workarounds::chip(&self.io, &self.shape) {
             self.log(format_args!(
                 "register {lost:#x} does not take its workaround"
@@ -857,6 +901,7 @@ impl Gt {
         if self.lost.load(Ordering::Acquire) {
             return;
         }
+        let _up = self.awake.up(Parts::ALL);
         let name = u.engine.name();
         let resets = u.resets.fetch_add(1, Ordering::Relaxed) + 1;
         let ran = self.halt(u);
@@ -932,6 +977,7 @@ impl Gt {
     fn stop_hard(&self, s: &Sleepable) -> bool {
         let _one = self.resetting.lock(s);
         self.lost.store(true, Ordering::Release);
+        let _up = self.awake.up(Parts::ALL);
         for u in &self.units {
             let _ = self.halt(u);
         }
@@ -952,7 +998,7 @@ impl Gt {
         let stopped = self.stop_hard(s);
         if stopped {
             self.let_go(s);
-            wake::release(&self.io);
+            self.awake.end();
         } else {
             self.give_up(s);
         }
@@ -1017,6 +1063,8 @@ impl Gt {
         );
         if let Some(g) = &self.governor {
             let l = *g.lock().limits();
+            let slept = self.awake.slept();
+            let _up = self.up(Parts::ALL);
             let _ = writeln!(
                 out,
                 "clock: {} MHz, of {} to {} MHz, {} MHz the most efficient",
@@ -1025,6 +1073,10 @@ impl Gt {
                 speed::mhz(l.fastest),
                 speed::mhz(l.efficient),
             );
+            let _ = match slept {
+                Some((ms, times)) => writeln!(out, "asleep {times} times, for {ms} ms"),
+                None => writeln!(out, "never asleep"),
+            };
         }
         for u in &self.units {
             let (contexts, idle, worked) = {

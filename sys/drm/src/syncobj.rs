@@ -89,6 +89,14 @@ pub trait Fence: Send + Sync {
         self.signaled()
     }
 
+    /// Whether it ends before any later job of the ring `ring` begins, so that those need not
+    /// wait for it. Drivers choose the numbers, and no two rings of any may share one while a
+    /// fence of either lives.
+    fn is_ordered_in(&self, ring: usize) -> bool {
+        let _ = ring;
+        false
+    }
+
     /// Tells it that someone needs it finished by `ns` (nanoseconds of
     /// uptime, as the wait's timeout is), so a driver may raise the clock
     /// of what runs it. The default does nothing.
@@ -165,6 +173,10 @@ impl Fence for All {
         self.0
             .iter()
             .all(|f| f.signaled() || f.wait(s, end.saturating_sub(now())))
+    }
+
+    fn is_ordered_in(&self, ring: usize) -> bool {
+        self.0.iter().all(|f| f.signaled() || f.is_ordered_in(ring))
     }
 
     fn set_deadline(&self, ns: u64) {

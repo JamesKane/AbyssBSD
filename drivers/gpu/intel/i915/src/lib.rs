@@ -34,6 +34,7 @@ pub mod plane;
 pub mod pll;
 pub mod queue;
 pub mod regs;
+pub mod rest;
 pub mod space;
 pub mod speed;
 pub mod vbt;
