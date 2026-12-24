@@ -58,6 +58,17 @@ impl Reservation {
         });
     }
 
+    /// Whose unfinished fences it has: the owner of each, and whether it
+    /// writes.
+    #[must_use]
+    pub fn users(&self) -> Vec<(u32, bool)> {
+        self.entries
+            .iter()
+            .filter(|e| !e.fence.signaled())
+            .map(|e| (e.owner, e.write))
+            .collect()
+    }
+
     /// The unfinished fences someone who will read (`write` false) or write
     /// (`write` true) the buffer has to wait for; those of ring `except`
     /// are left out when it is a job on that ring that waits (the ring

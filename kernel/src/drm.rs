@@ -55,6 +55,7 @@ pub(crate) fn init() {
         import_eventfd: crate::syscall::dmabuf::import_eventfd,
         sysctl: |s, f| crate::sysctl::with(s, |t| f(t)),
         firmware: crate::firmware_files::read,
+        memory: || crate::vmmeter::pages().0 * 4096,
         tunable: |name| crate::boot::value(name).and_then(|v| v.parse().ok()),
     });
 }

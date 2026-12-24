@@ -76,7 +76,20 @@ impl IoctlCx<'_> {
     /// holds the driver privilege (what Linux's panthor asks of `CAP_SYS_NICE`).
     #[must_use]
     pub fn may_prioritize(&self) -> bool {
-        self.file.is_master() || crate::env().is_some_and(|e| (e.caller)().superuser)
+        self.file.is_master() || self.is_superuser()
+    }
+
+    /// Whether the caller holds the driver privilege (what the drivers ask of `CAP_SYS_NICE`
+    /// and `CAP_SYS_ADMIN`).
+    #[must_use]
+    pub fn is_superuser(&self) -> bool {
+        crate::env().is_some_and(|e| (e.caller)().superuser)
+    }
+
+    /// The system's memory, in bytes.
+    #[must_use]
+    pub fn system_memory(&self) -> u64 {
+        crate::env().map_or(0, |e| (e.memory)())
     }
 
     /// The requesting thread, which may sleep on a fence.
@@ -343,6 +356,12 @@ pub trait DrmDriver: Send + Sync {
     ) -> Option<Result<Arc<vm::object::Object>, Errno>> {
         let _ = (file, page, pages);
         None
+    }
+
+    /// `file` let go of its handle for `gem`: a driver that maps buffers by itself, not when
+    /// told, unmaps it from what is the file's.
+    fn handle_closed(&self, file: u64, gem: &Arc<Gem>) {
+        let _ = (file, gem);
     }
 
     /// A file of this card closed (its last reference went): the driver

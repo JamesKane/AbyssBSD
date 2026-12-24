@@ -9,6 +9,7 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use abi::errno::Errno;
+use drm::Fence;
 use i915::commands::{Job, Work};
 use i915::context::{self, STATE, Start, Words};
 use i915::engine::Engine;
@@ -61,7 +62,7 @@ impl JobFence {
     }
 }
 
-impl drm::Fence for JobFence {
+impl Fence for JobFence {
     fn signaled(&self) -> bool {
         let done = done(self.seat.stored(), self.number);
         // What the job wrote is read after this.
@@ -95,13 +96,58 @@ impl drm::Fence for JobFence {
     }
 }
 
+/// What a program is told of its context's hangs, and what it chose.
+#[derive(Debug)]
+pub(crate) struct Record {
+    /// Jobs of it that hung, and jobs that others' hangs took.
+    pub(crate) hung: AtomicU32,
+    pub(crate) harmed: AtomicU32,
+    /// It goes on after a hang; else the first one is its last.
+    pub(crate) recovers: AtomicBool,
+    /// Too many hangs are its end.
+    pub(crate) bannable: AtomicBool,
+    /// Its jobs are to be done though their program is gone.
+    pub(crate) persists: AtomicBool,
+}
+
+impl Default for Record {
+    fn default() -> Self {
+        Self {
+            hung: AtomicU32::new(0),
+            harmed: AtomicU32::new(0),
+            recovers: AtomicBool::new(true),
+            bannable: AtomicBool::new(true),
+            persists: AtomicBool::new(true),
+        }
+    }
+}
+
 /// A job in the ring; the numbers are bytes there.
 #[derive(Debug)]
-struct Record {
+struct Entry {
     fence: Arc<JobFence>,
     start: u32,
     work: Range<u32>,
     end: u32,
+}
+
+struct Held {
+    waits_for: Vec<Arc<dyn Fence>>,
+    end: End,
+}
+
+impl core::fmt::Debug for Held {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Held({:?} for {})", self.end, self.waits_for.len())
+    }
+}
+
+/// Where a job ends in the ring, for the engine's queue.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct End {
+    pub(super) number: u32,
+    pub(super) end: u32,
+    pub(super) spare: u32,
 }
 
 #[derive(Debug)]
@@ -113,7 +159,10 @@ struct Ring {
     /// The last job's number. They go by twos, for a job stores the one
     /// before its own when it begins.
     last: u32,
-    jobs: VecDeque<Record>,
+    jobs: VecDeque<Entry>,
+    /// Of those, the ones the engine does not know of, for each waits for
+    /// others' work or comes after one that does.
+    held: VecDeque<Held>,
     /// When it hung.
     hangs: Vec<u64>,
 }
@@ -155,6 +204,9 @@ pub(crate) struct Context {
     space: Arc<AddressSpace>,
     state: Mutex<Ring>,
     pub(super) banned: AtomicBool,
+    pub(crate) record: Arc<Record>,
+    /// A job is held back.
+    pub(super) holds: AtomicBool,
     /// Nobody will add to it.
     pub(super) closed: AtomicBool,
     /// The number stored when the worker last looked, and for how long the
@@ -169,20 +221,13 @@ impl Progress for Context {
     }
 }
 
-/// A job's place in the ring, for the engine's queue.
-pub(super) struct Added {
-    pub(super) fence: Arc<JobFence>,
-    pub(super) number: u32,
-    pub(super) end: u32,
-    pub(super) spare: u32,
-}
-
 impl Context {
     pub(super) fn new(
         gt: &Gt,
         engine: Engine,
         number: u32,
         space: Arc<AddressSpace>,
+        record: Arc<Record>,
     ) -> Result<Arc<Self>, Errno> {
         let shared = |pages| Shared::new(&gt.tag, &gt.global, pages);
         let c = Self {
@@ -200,10 +245,13 @@ impl Context {
                     through: 0,
                     last: 0,
                     jobs: VecDeque::new(),
+                    held: VecDeque::new(),
                     hangs: Vec::new(),
                 },
             ),
             banned: AtomicBool::new(false),
+            record,
+            holds: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             seen: AtomicU32::new(0),
             ran_ns: AtomicU64::new(0),
@@ -249,9 +297,19 @@ impl Context {
         context::descriptor(self.image.address(), self.number, reload)
     }
 
-    /// Puts a job into the ring, when there is room.
-    pub(super) fn add(&self, s: &Sleepable, gt: &Arc<Gt>, work: &Work) -> Result<Added, Errno> {
-        loop {
+    /// Puts a job into the ring, when there is room, and gives it to `publish`,
+    /// or holds it until all it `waits_for` is done.
+    pub(super) fn add(
+        &self,
+        s: &Sleepable,
+        gt: &Arc<Gt>,
+        work: &Work,
+        waits_for: Vec<Arc<dyn Fence>>,
+        publish: impl FnOnce(End),
+    ) -> Result<Arc<JobFence>, Errno> {
+        /// Seconds; a hang is over by then.
+        const PATIENCE: u32 = 30;
+        for _ in 0..PATIENCE {
             let mut ring = self.state.lock(s);
             if self.banned.load(Ordering::Acquire) {
                 return Err(Errno::EIO);
@@ -264,17 +322,50 @@ impl Context {
                 return Err(Errno::EINVAL);
             }
             if let Some(start) = ring.room(bytes) {
-                return Ok(self.write(&mut ring, gt, &job, start, number));
+                let (fence, end) = self.write(&mut ring, gt, &job, start, number);
+                // In the ring's order, so under its lock.
+                if waits_for.is_empty() && ring.held.is_empty() {
+                    publish(end);
+                } else {
+                    ring.held.push_back(Held { waits_for, end });
+                    self.holds.store(true, Ordering::Release);
+                }
+                return Ok(fence);
             }
             let first = ring.jobs.front().map(|r| Arc::clone(&r.fence));
             drop(ring);
             if let Some(f) = first {
-                drm::Fence::wait(&*f, s, 1_000_000_000);
+                f.wait(s, 1_000_000_000);
             }
         }
+        Err(Errno::EBUSY)
     }
 
-    fn write(&self, r: &mut Ring, gt: &Arc<Gt>, job: &Job, start: u32, number: u32) -> Added {
+    /// Gives `publish` the held jobs that need not wait any more. What they
+    /// wait for ends by itself, if by a time limit, so a closed context's jobs
+    /// are done too.
+    pub(super) fn release(&self, s: &Sleepable, mut publish: impl FnMut(End)) {
+        let mut ring = self.state.lock(s);
+        let ring = &mut *ring;
+        while let Some(h) = ring.held.front_mut() {
+            h.waits_for.retain(|f| !f.signaled());
+            if !h.waits_for.is_empty() {
+                return;
+            }
+            publish(h.end);
+            ring.held.pop_front();
+        }
+        self.holds.store(false, Ordering::Release);
+    }
+
+    fn write(
+        &self,
+        r: &mut Ring,
+        gt: &Arc<Gt>,
+        job: &Job,
+        start: u32,
+        number: u32,
+    ) -> (Arc<JobFence>, End) {
         if start != r.tail {
             self.blank(r.tail..RING_BYTES);
         }
@@ -286,7 +377,7 @@ impl Context {
             gt: Arc::downgrade(gt),
         });
         let end = start + job.end;
-        r.jobs.push_back(Record {
+        r.jobs.push_back(Entry {
             fence: Arc::clone(&fence),
             start,
             work: start + job.work.start..start + job.work.end,
@@ -294,12 +385,13 @@ impl Context {
         });
         r.last = number;
         r.tail = (end + i915::commands::SPARE) % RING_BYTES;
-        Added {
-            fence,
-            number,
-            end,
-            spare: r.tail,
-        }
+        let spare = r.tail;
+        (fence, End { number, end, spare })
+    }
+
+    /// Nobody waits for its jobs, and they are not to be done for nobody.
+    pub(super) fn is_unwanted(&self) -> bool {
+        self.closed.load(Ordering::Acquire) && !self.record.persists.load(Ordering::Relaxed)
     }
 
     /// Has the engine do nothing there.
@@ -320,7 +412,11 @@ impl Context {
             let now = gt.io.0.now_ns();
             ring.hangs.retain(|t| now.saturating_sub(*t) < HANGS_NS);
             ring.hangs.push(now);
-            let ban = ring.hangs.len() >= HANGS;
+            self.record.hung.fetch_add(1, Ordering::Relaxed);
+            let often = ring.hangs.len() >= HANGS;
+            let ban = (often && self.record.bannable.load(Ordering::Relaxed))
+                || !self.record.recovers.load(Ordering::Relaxed)
+                || self.is_unwanted();
             if ban {
                 self.banned.store(true, Ordering::Release);
             }
@@ -329,6 +425,9 @@ impl Context {
                 self.blank(r.work.clone());
                 r.fence.fail(Errno::EIO);
             }
+        }
+        if !at_fault && !ring.jobs.is_empty() {
+            self.record.harmed.fetch_add(1, Ordering::Relaxed);
         }
         // What it had set up went with the job.
         self.renew(gt, hung);
@@ -376,7 +475,34 @@ impl Handle {
     /// `EIO` when it has hung the engine too often or the engine is lost,
     /// `EINVAL` for one that is too long.
     pub(crate) fn submit(&self, s: &Sleepable, work: &Work) -> Result<Arc<JobFence>, Errno> {
-        self.gt.submit(s, &self.context, work)
+        self.gt.submit(s, &self.context, work, Vec::new())
+    }
+
+    /// As [`Handle::submit`], after all it `waits_for`.
+    ///
+    /// # Errors
+    ///
+    /// As there.
+    pub(crate) fn submit_after(
+        &self,
+        s: &Sleepable,
+        work: &Work,
+        waits_for: Vec<Arc<dyn Fence>>,
+    ) -> Result<Arc<JobFence>, Errno> {
+        self.gt.submit(s, &self.context, work, waits_for)
+    }
+
+    pub(crate) fn engine(&self) -> Engine {
+        self.context.engine
+    }
+
+    /// Tells its context from all others of the card.
+    pub(crate) fn number(&self) -> u32 {
+        self.context.number
+    }
+
+    pub(crate) fn set_priority(&self, priority: i32) {
+        self.gt.set_priority(&self.context, priority);
     }
 
     pub(crate) fn is_banned(&self) -> bool {
@@ -402,6 +528,7 @@ mod tests {
             through: 0,
             last: 0,
             jobs: VecDeque::new(),
+            held: VecDeque::new(),
             hangs: Vec::new(),
         };
         assert_eq!(r.room(RING_BYTES - GAP), Some(0));

@@ -4,8 +4,8 @@
 //!
 //! It takes the display over as firmware left it, makes it a graphics card
 //! that shows buffers where they are, and sets the modes HDMI monitors take. A display it
-//! does not understand stays firmware's. The engines that draw take jobs, so
-//! far only the driver's own. On request, under `dev.drmn.N`:
+//! does not understand stays firmware's. Programs draw with its engines, as on
+//! `drm-kmod`'s `i915`. On request, under `dev.drmn.N`:
 //!
 //! - `display`: the display's state, read again;
 //! - `registers`: the registers that state is in, as numbers;
@@ -33,6 +33,7 @@ mod head;
 mod irq;
 mod machine;
 mod monitor;
+mod render;
 mod worker;
 
 use alloc::boxed::Box;
@@ -58,6 +59,7 @@ use crate::global::Global;
 use crate::irq::{Irq, Sink};
 use crate::machine::Io;
 use crate::monitor::Monitors;
+use crate::render::Render;
 
 /// `drmnN` on an Intel GPU.
 #[derive(Debug)]
@@ -259,9 +261,20 @@ impl Drmn {
             pci.set_bus_master(true);
             irq.start();
         }
+        if let Some(gt) = self.start_engines(s, &aperture, &global, &irq) {
+            let ident = pci.function.header.ident;
+            let bytes = u64::from(self.gpu.entries) * gtt::PAGE;
+            let _ = card
+                .render
+                .set(Render::new(gt, ident.device, ident.revision, bytes));
+        }
         let node = match drm::register(card.clone()) {
             Ok(n) => n,
             Err(e) => {
+                let gt = irq.engines.lock().take();
+                if let Some(gt) = gt.filter(|gt| !gt.stop(s)) {
+                    core::mem::forget(gt);
+                }
                 irq.stop(state.power_well_2);
                 aperture.clear_sink();
                 return Err(alloc::format!("not registered: {e:?}"));
@@ -293,7 +306,6 @@ impl Drmn {
         ));
         drm::retire_firmware_cards(s);
         *self.gpu.irq.lock() = Some(Arc::clone(&irq));
-        self.start_engines(s, &aperture, &global, &irq);
         Ok(Running {
             card,
             node,
@@ -305,21 +317,31 @@ impl Drmn {
 
 impl Drmn {
     /// Without them there is a display still.
-    fn start_engines(&self, s: &Sleepable, a: &Aperture, global: &Arc<Global>, irq: &Arc<Irq>) {
+    fn start_engines(
+        &self,
+        s: &Sleepable,
+        a: &Aperture,
+        global: &Arc<Global>,
+        irq: &Arc<Irq>,
+    ) -> Option<Arc<Gt>> {
         let Some(tag) = a.dma_tag().filter(|_| irq.active()) else {
             self.log(format_args!("no interrupt, so no drawing"));
-            return;
+            return None;
         };
         let connect = |gt: &Arc<Gt>| *irq.engines.lock() = Some(Arc::clone(gt));
         match Gt::start(s, &self.gpu.io, tag, global, connect) {
-            Ok(gt) => self.log(format_args!(
-                "render, copy, video and video enhancement engines started; {} execution units",
-                gt.units()
-            )),
+            Ok(gt) => {
+                self.log(format_args!(
+                    "render, copy, video and video enhancement engines started; {} execution units",
+                    gt.units()
+                ));
+                Some(gt)
+            }
             Err(why) => {
                 let gt = irq.engines.lock().take();
                 drop(gt);
                 self.log(format_args!("no drawing: {why}"));
+                None
             }
         }
     }

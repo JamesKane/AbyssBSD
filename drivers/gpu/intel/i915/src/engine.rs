@@ -222,6 +222,31 @@ pub fn take_fault(w: &(impl Registers + Write)) -> Option<Fault> {
     })
 }
 
+/// How fast the engines' clock counts, in Hz (`gen9_read_clock_frequency`).
+pub fn clock_hz(r: &impl Registers) -> Option<u32> {
+    const CRYSTAL: u32 = 24_000_000;
+    let mode = r.read(0xa26c)?;
+    if mode & 1 == 0 {
+        return Some(CRYSTAL >> (3 - ((mode >> 1) & 3)));
+    }
+    let set = r.read(0x4_4074)?;
+    let whole = ((set & 0x3ff) + 1) * 1_000_000;
+    Some(whole + 1_000_000 / (((set >> 12) & 0xf) + 1))
+}
+
+/// Has `e` forget what it knows of page tables, for memory that goes while a job runs
+/// (`mmu_invalidate_full`). Each job begins with that anyway.
+pub fn forget_translations(w: &(impl Registers + Write), e: Engine, pause_us: &dyn Fn(u32)) {
+    let at = match e {
+        Engine::Render => 0x4260,
+        Engine::Video => 0x4264,
+        Engine::Copy => 0x426c,
+        Engine::Enhance => 0x4270,
+    };
+    w.write(at, 1);
+    let _ = wait(w, at, 1, 0, 4000, pause_us);
+}
+
 /// The engine or the GPU does not come back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stuck;

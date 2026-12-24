@@ -176,7 +176,7 @@ impl InterruptSink for Sink {
     fn thread(&self, s: &Sleepable) {
         let engines = self.irq.engines.lock().clone();
         if let Some(gt) = engines {
-            gt.wake();
+            gt.job_done(s);
         }
         let Some(card) = self.card.upgrade() else {
             return;

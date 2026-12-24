@@ -504,7 +504,9 @@ fn prime_fd_to_handle(f: &Open, s: &Sleepable, a: &mut DrmPrimeHandle) -> Result
 fn gem_close(f: &Open, a: &mut DrmGemClose) -> Result<usize, Errno> {
     // The buffer may be the last holder: free it outside the lock.
     let gone = f.handles.lock().remove(a.handle);
-    gone.map(|_| 0).ok_or(Errno::EINVAL)
+    let gem = gone.ok_or(Errno::EINVAL)?;
+    f.card.driver().handle_closed(f.id(), &gem);
+    Ok(0)
 }
 
 fn get_cap(f: &Open, a: &mut DrmGetCap) -> Result<usize, Errno> {

@@ -23,7 +23,7 @@ use drm::kms::{
     Connection, ConnectorHw, CrtcHw, CrtcUpdate, EncoderHw, Fb, Kms, KmsLimits, PlaneHw, PlaneKind,
     PlaneUpdate,
 };
-use drm::{DriverInfo, DrmDriver, DumbLimits, KmsBuilder};
+use drm::{DriverInfo, DrmDriver, DumbLimits, IoctlCx, KmsBuilder};
 use drm_fourcc::{Fourcc, format};
 use i915::display::{self, Pipe};
 use i915::modeset::{self, Setup};
@@ -32,12 +32,14 @@ use i915::vbt::{Output, Port};
 use i915::watermark::Latency;
 use kms_check::Mode;
 use sched::Sleepable;
+use sync::Once;
 
 use crate::global::{Global, Mapping};
 use crate::head::{Console, Display, Head, Part, Running, Shown, cursor_load};
 use crate::irq::Irq;
 use crate::machine::Io;
 use crate::monitor::{Monitors, Way, Wires};
+use crate::render::{Buffer, Render};
 use crate::worker::Bell;
 
 /// The largest picture a plane shows.
@@ -490,6 +492,8 @@ pub(crate) struct Card {
     ways: Vec<Way>,
     /// Its number, once it has one.
     unit: AtomicU32,
+    /// What draws, set before the card is registered.
+    pub(crate) render: Once<Render>,
 }
 
 /// What the worker knows of a port.
@@ -614,6 +618,7 @@ pub(crate) fn create(
         display,
         ways,
         unit: AtomicU32::new(0),
+        render: Once::new(),
     }))
 }
 
@@ -738,14 +743,45 @@ impl Card {
 
 impl DrmDriver for Card {
     fn info(&self) -> DriverInfo {
-        // Not yet the reference's name, by which Mesa looks for engines.
+        // By the reference's name Mesa looks for engines.
+        if self.render.get().is_none() {
+            return DriverInfo {
+                name: "intel-display",
+                desc: "Intel display",
+                date: "20261223",
+                major: 1,
+                minor: 0,
+                patch: 0,
+            };
+        }
         DriverInfo {
-            name: "intel-display",
-            desc: "Intel display",
-            date: "20261223",
+            name: "i915",
+            desc: "Intel Graphics",
+            date: "20230929",
             major: 1,
-            minor: 0,
+            minor: 6,
             patch: 0,
+        }
+    }
+
+    fn render(&self) -> bool {
+        self.render.get().is_some()
+    }
+
+    fn ioctl_cx(&self, cx: &IoctlCx<'_>, nr: u8, arg: &mut [u8]) -> Result<usize, Errno> {
+        let render = self.render.get().ok_or(Errno::ENODEV)?;
+        render.ioctl(cx, nr, arg)
+    }
+
+    fn handle_closed(&self, file: u64, gem: &Arc<Gem>) {
+        if let Some(r) = self.render.get() {
+            r.handle_closed(file, gem);
+        }
+    }
+
+    fn file_closed(&self, file: u64) {
+        if let Some(r) = self.render.get() {
+            r.file_closed(file);
         }
     }
 
@@ -766,6 +802,9 @@ impl DrmDriver for Card {
     }
 
     fn sync_for_device(&self, gem: &Gem, range: core::ops::Range<u64>) {
+        if !Buffer::show(gem) {
+            return;
+        }
         let Ok(pages) = gem.phys_pages() else { return };
         let page = i915::gtt::PAGE;
         for (n, pa) in (0u64..).zip(pages) {

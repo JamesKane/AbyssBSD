@@ -220,6 +220,7 @@ fn setup() {
             },
             sysctl: |_, f| f(&mut SYSCTLS.lock().unwrap()),
             firmware: |_, _| Err(Errno::ENOENT),
+            memory: || 1 << 30,
             tunable: |_| None,
             import_dmabuf: |_, fd| {
                 let t = DESCRIPTORS.lock().unwrap();

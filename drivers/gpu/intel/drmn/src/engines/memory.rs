@@ -6,13 +6,16 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
+use drm::gem::Gem;
 use i915::context::Words;
 use i915::space::{Access, Nowhere, Space, Table};
 use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
+use sync::SpinLock;
 use vm::dma::{DmaCoherent, DmaTag};
 
 use crate::global::{Global, Place};
+use crate::render::bound::Bound;
 
 /// A page in 32-bit words.
 pub(crate) const PAGE_WORDS: usize = 1024;
@@ -145,6 +148,8 @@ impl Void {
 /// Taken by itself, or before a ring's lock.
 static SPACE_LOCK: LockClass = LockClass::new("i915 address space", 411);
 
+/// Held while a job's buffers are mapped and the job is given to the engine.
+static BOUND_LOCK: LockClass = LockClass::new("i915 bound buffers", 409);
 static KEPT_LOCK: LockClass = LockClass::new("i915 mapped pages", 413);
 
 /// A context's address space; several contexts may share one.
@@ -153,8 +158,12 @@ pub(crate) struct AddressSpace {
     tag: DmaTag,
     root: u64,
     tables: Mutex<Space<TablePage>>,
-    /// What is mapped, for as long as a context may use it.
+    /// The driver's own pages in it, for as long as a context may use them.
     kept: Mutex<Vec<Arc<Pages>>>,
+    /// Programs' buffers in it.
+    pub(crate) bound: Mutex<Bound>,
+    /// Those that are to go.
+    pub(crate) trash: SpinLock<Vec<Arc<Gem>>>,
     #[allow(dead_code, reason = "held for the hardware")]
     void: Arc<Void>,
 }
@@ -167,6 +176,8 @@ impl AddressSpace {
             root: space.root(),
             tables: Mutex::new(&SPACE_LOCK, space),
             kept: Mutex::new(&KEPT_LOCK, Vec::new()),
+            bound: Mutex::new(&BOUND_LOCK, Bound::default()),
+            trash: SpinLock::new(Vec::new()),
             void: Arc::clone(void),
         }))
     }
@@ -183,16 +194,32 @@ impl AddressSpace {
         pages: &Arc<Pages>,
         access: Access,
     ) -> Result<(), Errno> {
-        let frames = pages.addresses();
+        self.kept.lock(s).push(Arc::clone(pages));
+        self.map_frames(s, address, &pages.addresses(), access)
+    }
+
+    /// Maps the pages at `frames`; the caller sees to it that they stay.
+    pub(crate) fn map_frames(
+        &self,
+        s: &Sleepable,
+        address: u64,
+        frames: &[u64],
+        access: Access,
+    ) -> Result<(), Errno> {
         let end = address.checked_add(frames.len() as u64 * i915::gtt::PAGE);
         if end.is_none_or(|e| e > i915::space::END) {
             return Err(Errno::EINVAL);
         }
         let make = || TablePage::new(&self.tag);
-        self.kept.lock(s).push(Arc::clone(pages));
         let mut tables = self.tables.lock(s);
         tables
-            .map(address, &frames, access, make)
+            .map(address, frames, access, make)
             .map_err(|_| Errno::ENOMEM)
+    }
+
+    /// Has nothing at `address` any more, for so many bytes.
+    pub(crate) fn unmap(&self, s: &Sleepable, address: u64, bytes: u64) {
+        let pages = bytes.div_ceil(i915::gtt::PAGE);
+        self.tables.lock(s).unmap(address, pages);
     }
 }

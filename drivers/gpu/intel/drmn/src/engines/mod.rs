@@ -15,6 +15,7 @@ use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use abi::errno::Errno;
+use drm::Fence;
 use i915::commands::{Commands, Work};
 use i915::context::Words;
 use i915::engine::{self, Engine, status};
@@ -28,8 +29,10 @@ use sync::{Once, SpinLock};
 use vfs::event::Wake;
 use vm::dma::DmaTag;
 
-use self::context::{Context, Handle, JobFence};
-use self::memory::{AddressSpace, Shared, Void};
+use self::context::{Context, End};
+pub(crate) use self::context::{Handle, JobFence, Record};
+pub(crate) use self::memory::AddressSpace;
+use self::memory::{Shared, Void};
 use crate::global::Global;
 use crate::machine::Io;
 
@@ -58,6 +61,10 @@ struct Limits {
 const LEAVE_MS: u32 = 640;
 const PULSE_MS: u32 = 2500;
 const JOB_MS: u32 = 20_000;
+/// How often to look for the end of others' work, at least.
+const HELD_NS: u64 = 4 * MS;
+/// How long after a try to unmap closed buffers to try again.
+const REAP_NS: u64 = 100 * MS;
 /// A context's turn while others wait.
 const TURN_NS: u64 = MS;
 
@@ -120,6 +127,10 @@ pub(crate) struct Gt {
     /// A job ended.
     done: WaitQueue,
     wakers: SpinLock<Vec<Arc<dyn Wake>>>,
+    /// Address spaces with buffers to unmap.
+    littered: SpinLock<Vec<Weak<AddressSpace>>>,
+    /// Contexts with a job that waits for others' work.
+    held: SpinLock<Vec<Arc<Context>>>,
     bell: WaitQueue,
     /// How long the thread sleeps if nobody rings.
     sleeps_ns: AtomicU64,
@@ -133,6 +144,17 @@ impl core::fmt::Debug for Gt {
         f.debug_struct("Gt")
             .field("units", &self.units)
             .finish_non_exhaustive()
+    }
+}
+
+/// Rings when others' work is done.
+struct Bell(Weak<Gt>);
+
+impl Wake for Bell {
+    fn wake(&self) {
+        if let Some(gt) = self.0.upgrade() {
+            gt.ring_bell();
+        }
     }
 }
 
@@ -206,6 +228,8 @@ impl Gt {
             },
             done: WaitQueue::new(),
             wakers: SpinLock::new(Vec::new()),
+            held: SpinLock::new(Vec::new()),
+            littered: SpinLock::new(Vec::new()),
             bell: WaitQueue::new(),
             sleeps_ns: AtomicU64::new(NEVER),
             rung: AtomicBool::new(false),
@@ -255,8 +279,8 @@ impl Gt {
                 fences.push(first.submit(s, w).map_err(fail)?);
             }
             for f in fences {
-                let done = drm::Fence::wait(&*f, s, 2_000 * MS);
-                let well = drm::Fence::outcome(&*f) == Some(Ok(()));
+                let done = f.wait(s, 2_000 * MS);
+                let well = f.outcome() == Some(Ok(()));
                 if !done || !well {
                     // The batch must not go before the engine is stopped.
                     let _ = self.stop_hard(s);
@@ -274,7 +298,9 @@ impl Gt {
             let image = saved.ok_or_else(|| alloc::format!("the {name} engine saved nothing"))?;
             let _ = u.default.set(image);
             // Without a handle, which would hold the engines.
-            let pulse = self.add_context(u.engine, own, i32::MAX).map_err(fail)?;
+            let pulse = self
+                .add_context(u.engine, own, i32::MAX, Arc::default())
+                .map_err(fail)?;
             let _ = u.pulse.set(pulse);
         }
         Ok(())
@@ -287,8 +313,22 @@ impl Gt {
         space: Arc<AddressSpace>,
         priority: i32,
     ) -> Result<Handle, Errno> {
+        self.recorded_context(e, space, priority, Arc::default())
+    }
+
+    /// As [`Gt::context`], with hangs written into `record`.
+    pub(crate) fn recorded_context(
+        self: &Arc<Self>,
+        e: Engine,
+        space: Arc<AddressSpace>,
+        priority: i32,
+        record: Arc<Record>,
+    ) -> Result<Handle, Errno> {
+        if self.lost.load(Ordering::Acquire) {
+            return Err(Errno::EIO);
+        }
         Ok(Handle {
-            context: self.add_context(e, space, priority)?,
+            context: self.add_context(e, space, priority, record)?,
             gt: Arc::clone(self),
         })
     }
@@ -298,10 +338,11 @@ impl Gt {
         e: Engine,
         space: Arc<AddressSpace>,
         priority: i32,
+        record: Arc<Record>,
     ) -> Result<Arc<Context>, Errno> {
         // 20 bits, and never 0.
         let n = self.numbers.fetch_add(1, Ordering::Relaxed) % 0xf_ffff + 1;
-        let mut c = Context::new(self, e, n, space)?;
+        let mut c = Context::new(self, e, n, space, record)?;
         let u = self.unit(e);
         loop {
             let wants = u.state.lock().queue.wants_room();
@@ -327,17 +368,37 @@ impl Gt {
         s: &Sleepable,
         c: &Arc<Context>,
         work: &Work,
+        mut waits_for: Vec<Arc<dyn Fence>>,
     ) -> Result<Arc<JobFence>, Errno> {
         if self.lost.load(Ordering::Acquire) {
             return Err(Errno::EIO);
         }
-        let added = c.add(s, self, work)?;
+        waits_for.retain(|f| !f.signaled());
+        let others = waits_for.clone();
+        let fence = c.add(s, self, work, waits_for, |job| self.publish(c, job))?;
+        self.unit(c.engine).jobs.fetch_add(1, Ordering::Relaxed);
+        if !others.is_empty() {
+            {
+                let mut held = self.held.lock();
+                if !held.iter().any(|h| Arc::ptr_eq(h, c)) {
+                    held.push(Arc::clone(c));
+                }
+            }
+            let bell: Arc<dyn Wake> = Arc::new(Bell(Arc::downgrade(self)));
+            // One that is done by now rings at once.
+            others.iter().for_each(|f| f.register(&bell));
+            self.ring_bell();
+        }
+        Ok(fence)
+    }
+
+    /// Shows the engine a job, in the ring's order.
+    fn publish(&self, c: &Context, job: End) {
         let u = self.unit(c.engine);
-        u.jobs.fetch_add(1, Ordering::Relaxed);
         let shared = {
             let mut state = u.state.lock();
             let slot = c.slot.load(Ordering::Relaxed);
-            state.queue.fill(slot, added.number, added.end, added.spare);
+            state.queue.fill(slot, job.number, job.end, job.spare);
             self.kick(u, &mut state);
             state.queue.is_shared()
         };
@@ -346,7 +407,98 @@ impl Gt {
         if sleeps == NEVER || (shared && sleeps > TURN_NS) {
             self.ring_bell();
         }
-        Ok(added.fence)
+    }
+
+    /// Goes on with the jobs that waited for others' work.
+    fn release_held(&self, s: &Sleepable) {
+        let held = self.held.lock().clone();
+        if held.is_empty() {
+            return;
+        }
+        for c in &held {
+            c.release(s, |job| self.publish(c, job));
+        }
+        // One that holds again meanwhile stays, or is put back.
+        let holds = |c: &Arc<Context>| c.holds.load(Ordering::Acquire);
+        self.held.lock().retain(holds);
+    }
+
+    fn set_priority(&self, c: &Context, priority: i32) {
+        let u = self.unit(c.engine);
+        let mut state = u.state.lock();
+        state
+            .queue
+            .set_priority(c.slot.load(Ordering::Relaxed), priority);
+        self.kick(u, &mut state);
+    }
+
+    /// An address space with nothing in it.
+    pub(crate) fn space(&self) -> Result<Arc<AddressSpace>, Errno> {
+        AddressSpace::new(&self.tag, &self.void)
+    }
+
+    /// Has the thread unmap what was thrown away in `space` once no job uses it.
+    pub(crate) fn clean_up(&self, space: &Arc<AddressSpace>) {
+        let space = Arc::downgrade(space);
+        {
+            let mut all = self.littered.lock();
+            if !all.iter().any(|w| w.ptr_eq(&space)) {
+                all.push(space);
+            }
+        }
+        self.ring_bell();
+    }
+
+    /// Unmaps what was thrown away; whether that was all.
+    fn reap(&self, s: &Sleepable) -> bool {
+        let all = core::mem::take(&mut *self.littered.lock());
+        for w in all {
+            let Some(space) = w.upgrade() else { continue };
+            if !space.reap(s, self) {
+                self.littered.lock().push(w);
+            }
+        }
+        self.littered.lock().is_empty()
+    }
+
+    /// The render engine's clock, as programs read it.
+    pub(crate) fn timestamp(&self) -> Option<u64> {
+        const AT: u32 = 0x2358;
+        let high = || self.io.0.read(AT + 4);
+        let mut before = high()?;
+        loop {
+            let low = self.io.0.read(AT)?;
+            let after = high()?;
+            if after == before {
+                return Some(u64::from(after) << 32 | u64::from(low));
+            }
+            before = after;
+        }
+    }
+
+    pub(crate) fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
+    pub(crate) fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn io(&self) -> &Io {
+        &self.io
+    }
+
+    /// All resets since the start.
+    pub(crate) fn resets(&self) -> u32 {
+        let each = self.units.iter().map(|u| u.resets.load(Ordering::Relaxed));
+        each.sum()
+    }
+
+    /// Has the engines forget page tables, while jobs run.
+    pub(crate) fn forget_translations(&self) {
+        for e in Engine::ALL {
+            engine::forget_translations(&self.io, e, &|us| self.io.0.delay_us(us));
+        }
     }
 
     /// Gives the engine what it should run, if that is something else.
@@ -417,6 +569,12 @@ impl Gt {
         wake
     }
 
+    /// Goes on with what waited for a job.
+    pub(crate) fn job_done(&self, s: &Sleepable) {
+        self.release_held(s);
+        self.wake();
+    }
+
     /// Tells whoever waits for a job to look again.
     pub(crate) fn wake(&self) {
         self.done.wake_all();
@@ -455,12 +613,20 @@ impl Gt {
                     gt.gone.store(true, Ordering::Release);
                     return;
                 }
+                gt.release_held(s);
                 let now = gt.io.0.now_ns();
                 // It does not count what it slept through.
                 let past = now.saturating_sub(last).min(wait);
                 last = now;
                 let next = gt.units.iter().map(|u| gt.look(s, u, past)).min();
                 wait = next.unwrap_or(NEVER);
+                // A fence wakes those who asked once, done or not.
+                if !gt.held.lock().is_empty() {
+                    wait = wait.min(HELD_NS);
+                }
+                if !gt.reap(s) {
+                    wait = wait.min(REAP_NS);
+                }
                 gt.sleeps_ns.store(wait, Ordering::Relaxed);
                 let works = |u: &Unit| {
                     let state = u.state.lock();
@@ -505,7 +671,12 @@ impl Gt {
             let running = running.and_then(|n| state.queue.context(n));
             if let Some(c) = running.filter(|c| own.is_none_or(|o| !Arc::ptr_eq(o, c))) {
                 let ran = c.ran(past);
-                if ran > limit_ns(&self.limits.job) {
+                let limit = if c.is_unwanted() {
+                    leave
+                } else {
+                    limit_ns(&self.limits.job)
+                };
+                if ran > limit {
                     say = Some(u32::MAX);
                 }
                 // As often as it has been at it for so long.
@@ -527,7 +698,7 @@ impl Gt {
         }
         if ask && let Some(p) = u.pulse.get() {
             // If the engine takes it, all is well; if not, it hangs.
-            let _ = self.submit(s, p, &Work::Nothing);
+            let _ = self.submit(s, p, &Work::Nothing, Vec::new());
         }
         next
     }
@@ -537,7 +708,10 @@ impl Gt {
         let mut state = u.state.lock();
         let q = &state.queue;
         let over = |slot: usize, c: &Context| {
-            c.closed.load(Ordering::Acquire) && !q.has(slot) && !q.waits(slot)
+            c.closed.load(Ordering::Acquire)
+                && !c.holds.load(Ordering::Acquire)
+                && !q.has(slot)
+                && !q.waits(slot)
         };
         let slot = q.contexts().find(|(n, c)| over(*n, c))?.0;
         let entry = state.queue.remove(slot);

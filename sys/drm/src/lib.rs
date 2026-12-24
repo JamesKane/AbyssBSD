@@ -131,6 +131,8 @@ pub struct Env {
     /// The whole firmware file at `path`, read from the root file system by
     /// the calling thread.
     pub firmware: fn(&sched::Sleepable, &str) -> Result<alloc::vec::Vec<u8>, Errno>,
+    /// The system's memory, in bytes.
+    pub memory: fn() -> u64,
     /// The integer value of a loader tunable, if it is set.
     pub tunable: fn(&str) -> Option<i32>,
 }
