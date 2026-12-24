@@ -12,8 +12,6 @@
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use addr::PhysAddr;
-
 /// The end of the user half: 47-bit addresses below the canonical hole.
 pub const USER_END: u64 = 0x0000_8000_0000_0000;
 
@@ -337,32 +335,6 @@ pub unsafe fn enter_user(frame: &crate::trap::TrapFrame) -> ! {
             options(noreturn),
         );
     }
-}
-
-/// Loads the user tables rooted at `root`, whose upper half is the
-/// kernel's. Non-global TLB entries go with the old tables.
-///
-/// # Safety
-///
-/// `root` must map the kernel exactly as the current tables do.
-pub unsafe fn activate(root: PhysAddr) {
-    // SAFETY: per the caller's contract, only the lower half changes.
-    unsafe { asm!("mov cr3, {}", in(reg) root.get(), options(nostack)) };
-}
-
-/// Drops all of this CPU's user TLB entries. Reloading CR3 leaves the
-/// kernel's global entries alone, and a hypervisor with nested paging
-/// does not trap it (it traps a CR4.PGE toggle, which flushes those too).
-pub fn flush_user() {
-    let root = crate::cpu::cr3();
-    // SAFETY: reloading the current root changes no mapping.
-    unsafe { asm!("mov cr3, {}", in(reg) root, options(nostack)) };
-}
-
-/// Drops this CPU's TLB entry for user page `va`.
-pub fn flush_page(va: u64) {
-    // SAFETY: INVLPG only drops a cached translation.
-    unsafe { asm!("invlpg [{}]", in(reg) va, options(nostack)) };
 }
 
 // The copy between user and kernel memory: rdi = dst, rsi = src, rdx =

@@ -503,6 +503,19 @@ no driver until Southern Islands comes under M-G (§6).
 - glmark2 on llvmpipe, then **vkmark on lavapipe**: `mesa-dri` is built with `swrast_vk`. That is
   M-G.1's acceptance on a physical amd64 machine, as `tests/graphics/` takes it in QEMU, with
   vkmark added. Its screenshot goes with the run.
+- **Sway and glmark2 ran 2026-12-24**, in the open, no GPU driver loaded, kernel of the same day (with `drmn`'s bus mastering
+  change, `5dc249a0`). Packages from FreeBSD 15's repository, installed over `bge0`. Three runs, each
+  sampled every 3 s with the load test's stops, all full length, nothing from the kernel but `first use` lines, the console back each time:
+
+  | Run | CPU at most | GPUs at most | Fan at most |
+  |---|---|---|---|
+  | Sway alone, 3 min | 49.9 °C | 48.5, 49.0 °C | 1135 rpm |
+  | and foot with fastfetch, 3 min | 50.1 °C | 48.6, 49.1 °C | 1153 rpm |
+  | and glmark2's jellyfish on llvmpipe, 10 min | 59.0 °C | 52.5, 53.1 °C | 1515 rpm |
+
+  2560x1440, wlroots' pixman renderer, the jellyfish (800x600) at about 170 frames a second. The USB mouse and keyboard worked
+  (owner). Capture: `tests/graphics/accept-x86_64-macpro-gop-kms.png`. Left of MP6: vkmark on lavapipe. This does not clear the
+  fork's lock-up at its GUI installer: that machine had the FreeBSD GPU driver loaded in some of the freezes, and this run had none.
 - Watch: the one-off PAM failure after the first large `pkg install` in the graphics dev loop.
   It was not reproduced afterwards.
 

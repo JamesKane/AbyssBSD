@@ -360,7 +360,7 @@ fn cache_flush() -> (usize, bool) {
 /// # Safety
 ///
 /// The range must be mapped and readable.
-pub unsafe fn flush_cache_range(start: *const u8, len: usize) {
+pub(crate) unsafe fn flush_cache_range(start: *const u8, len: usize) {
     let (line, unordered) = cache_flush();
     let mut at = start as usize & !(line - 1);
     let end = start as usize + len;

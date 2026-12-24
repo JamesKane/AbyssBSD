@@ -8,14 +8,17 @@
 //! host, where `sys/*` crates run their unit tests, the hooks are inert:
 //! one CPU, interrupts always "off".
 //!
-//! Richer per-architecture interfaces (page tables, trap frames, context
-//! switching) are reached by the kernel crate through the concrete arch
-//! crate; this crate holds only what lower layers must share.
+//! What the kernel crate alone needs, it reaches through the concrete arch
+//! crate. Page tables, the TLB and the caches have a contract here that
+//! each of them implements ([`mmu::Paging`]); trap frames and user state
+//! have none yet (docs/ISA-SEAM.md).
 
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::fmt;
+
+pub mod mmu;
 
 /// A logical CPU number, dense from 0 (the boot CPU).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

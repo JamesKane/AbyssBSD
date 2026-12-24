@@ -6416,7 +6416,11 @@ fn exercise_disk(s: &sched::Sleepable, disk: &alloc::sync::Arc<storage::Disk>) {
             );
         }
     }
-    disk.flush(s).expect("flush");
+    // One with no volatile write cache (bhyve's NVMe) refuses, having nothing to flush.
+    match disk.flush(s) {
+        Ok(()) | Err(storage::BioError::NotSupported) => {}
+        Err(e) => panic!("{}: flush: {e:?}", disk.name()),
+    }
     let threads: alloc::vec::Vec<_> = (0..4u64)
         .map(|t| {
             let d = alloc::sync::Arc::clone(disk);

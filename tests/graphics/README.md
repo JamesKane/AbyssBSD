@@ -23,6 +23,8 @@ Stock Wayland and Sway from FreeBSD 15.1 packages, unmodified, on the card under
 - `accept-x86_64-amd-display.png`: the same on the X870E, on the Radeon 610M's display (`amd-display`,
   `drivers/gpu/amd/kms` through `drivers/gpu/amd/drmn`) at 1920x1080, Sway 1.12, Mesa 26.2.2 llvmpipe, the jellyfish at
   about 549 frames a second. fastfetch lists both the GeForce RTX 4070 and the AMD Raphael.
+- `accept-x86_64-macpro-gop-kms.png`: the same on the Mac Pro (2013), on the firmware's framebuffer (`gop-kms`) at 2560x1440, no
+  GPU driver, the jellyfish on llvmpipe at about 170 frames a second (docs/MACPRO.md MP6).
 - `kmsflip.c`: a client with raw ioctls and no libdrm that sets the mode and flips between two buffers on a card
   (`kmsflip [node [hold-seconds]]`).
 - `kmscheck.c`: checks flips, cache write-back and the cursor by the display's own checksum of each frame, with nobody

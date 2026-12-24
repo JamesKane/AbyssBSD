@@ -17,9 +17,12 @@ use core::fmt::{self, Write};
 use bootproto::{BootInfo, PixelFormat, Serial};
 use bus::Resource;
 use fb_console::PixelLayout;
+use hal::mmu::Paging as _;
 use regs::{AccessWidth, Mmio, StridedMmio};
 use sched::Sleepable;
 use sync::{Once, SpinLock};
+
+use crate::arch::mmu::Mmu;
 
 /// A 16550 in x86 port space.
 #[cfg(target_arch = "x86_64")]
@@ -1064,7 +1067,7 @@ pub(crate) fn flush_log() {
     if base != 0 && len != 0 {
         // SAFETY: the ring is RAM in the DMAP, mapped for the kernel's
         // lifetime (`init`).
-        unsafe { crate::arch::cpu::flush_cache_range(base as *const u8, len) };
+        unsafe { Mmu::clean_and_drop(base as *const u8, len) };
     }
 }
 

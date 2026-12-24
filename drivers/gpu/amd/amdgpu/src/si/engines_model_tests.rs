@@ -1,0 +1,818 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The AbyssBSD Project
+//! The engines' start on request, against a model GPU that finds its rings
+//! through the driver's table, runs the packets they hold, and interrupts.
+//! (`engine_tests` holds the register accesses against the machine's.)
+
+use core::cell::{Cell, RefCell};
+use std::boxed::Box;
+use std::collections::BTreeMap;
+use std::vec::Vec;
+
+use super::engines::{
+    Area, Counts, Engines, Event, Files, Interrupts, Machine, Memory, QUEUES, Queue, Refusal,
+    SYSTEM_BYTES, Step, StepError, Up, VIDEO_BYTES,
+};
+use super::firmware::tests::file;
+use super::memory_hub::{Fault, INVALIDATE_REQUEST, Map, PROCESS_CONTEXTS, base_register};
+use super::trial::Trial;
+use crate::regs::Window;
+
+const VRAM: u64 = 0xf4_0000_0000;
+const GART: u64 = 0xff_0000_0000;
+const AREA: Area = Area {
+    video: 16 << 20,
+    window: 256 << 20,
+    system: 0x1_2345_0000,
+};
+
+const COMMANDS: u32 = 0x21b6;
+const TABLE: u32 = 0x54f;
+const TRANSLATION: u32 = 0x504;
+const RUN_LIST: u32 = 0x30c0;
+const RING: u32 = 0xf80;
+const DMA: [u32; 2] = [0x3400, 0x3600];
+/// The command rings' first registers, and their write pointers.
+const RINGS: [(u32, u32); 3] = [(0x3040, 0x3045), (0x3060, 0x3064), (0x3065, 0x3069)];
+
+/// What is wrong with a model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Broken {
+    #[default]
+    Nothing,
+    /// The rings are never run.
+    Stuck,
+    /// Video memory cannot be reached by the processor.
+    Window,
+    /// The process's tables are not looked at again when they change.
+    Stale,
+    /// Faults are not told of.
+    Quiet,
+    /// Something faults beside work that is right.
+    Faulty,
+    /// The DMA engines' copies are wrong by a byte.
+    Copies,
+    /// Fences are lost, or interrupts are.
+    Fences,
+    Interrupts,
+}
+
+struct Card {
+    registers: RefCell<BTreeMap<u32, u32>>,
+    video: RefCell<Vec<u32>>,
+    system: RefCell<Vec<u32>>,
+    interrupts: Interrupts,
+    faults: RefCell<Vec<Fault>>,
+    bus_master: Cell<bool>,
+    /// Video memory was written and the write is not flushed.
+    unflushed: Cell<bool>,
+    broken: Cell<Broken>,
+    writes: Cell<usize>,
+    /// Each context's directory as of its last invalidation.
+    directories: RefCell<BTreeMap<u32, u64>>,
+    /// How far each ring is run, in words.
+    run: Cell<[u32; QUEUES]>,
+    events: RefCell<Vec<Event>>,
+}
+
+impl Card {
+    fn new() -> Self {
+        let words = |bytes: u64| usize::try_from(bytes / 4).unwrap();
+        Self {
+            registers: RefCell::new(BTreeMap::from([
+                (0x150a, 0x1800),
+                (0xa80, 0x5000_66aa),
+                (0x9d8, 0x262),
+                (0xa3a, 0xc000_00e0),
+                (0x809, 0xf57f_f400),
+                (0xf86, 0x0108_0000),
+                // The run list controller's block, clocked and quiet.
+                (0x30d3, 0b0110),
+                (0x3103, 0b0110),
+                // What earlier users of video memory leave in a context.
+                (TRANSLATION, 0),
+            ])),
+            // Not zeroes: nothing says video memory is.
+            video: RefCell::new(std::vec![0xffff_ffff; words(VIDEO_BYTES)]),
+            system: RefCell::new(std::vec![0; words(u64::from(SYSTEM_BYTES))]),
+            interrupts: Interrupts::default(),
+            faults: RefCell::default(),
+            bus_master: Cell::new(false),
+            unflushed: Cell::new(false),
+            broken: Cell::default(),
+            writes: Cell::new(0),
+            directories: RefCell::default(),
+            run: Cell::default(),
+            events: RefCell::default(),
+        }
+    }
+
+    fn at(&self, register: u32) -> u32 {
+        self.registers.borrow().get(&register).copied().unwrap_or(0)
+    }
+
+    fn set(&self, register: u32, value: u32) {
+        self.registers.borrow_mut().insert(register, value);
+    }
+
+    fn video_word(at: u64) -> usize {
+        usize::try_from(at.checked_sub(AREA.video).unwrap() / 4).unwrap()
+    }
+
+    fn entry(&self, offset: u64) -> u64 {
+        assert!(!self.unflushed.get(), "a table not flushed is read");
+        let at = Self::video_word(offset);
+        let video = self.video.borrow();
+        u64::from(video[at]) | u64::from(video[at + 1]) << 32
+    }
+
+    /// The entry of a page: in the driver's flat table for context 0, which
+    /// has its window, else by the context's directory.
+    fn walk(&self, context: u32, address: u64) -> u64 {
+        assert_eq!(self.at(TRANSLATION) & 1, 1, "{address:#x} untranslated");
+        if context == 0 {
+            let page = address.checked_sub(GART).unwrap() >> 12;
+            return self.entry((u64::from(self.at(TABLE)) << 12) - VRAM + page * 8);
+        }
+        let directories = self.directories.borrow();
+        let Some(directory) = directories.get(&context) else {
+            return 0;
+        };
+        let table = self.entry(directory - VRAM + (address >> 22) * 8);
+        if table & 1 == 0 {
+            return 0;
+        }
+        self.entry((table & 0xff_ffff_f000) - VRAM + (address >> 12 & 0x3ff) * 8)
+    }
+
+    /// The word at `address`, changed to `value` if there is one. An access
+    /// with no translation is told of, and reaches nothing.
+    fn access(&self, context: u32, address: u64, value: Option<u32>) -> u32 {
+        assert!(self.bus_master.get(), "{address:#x} with no bus mastering");
+        assert!(address.is_multiple_of(4));
+        let entry = self.walk(context, address);
+        let allowed = if value.is_some() { 1 << 6 } else { 1 << 5 };
+        if entry & 1 == 0 || entry & allowed == 0 {
+            assert_ne!(context, 0, "{address:#x}: {entry:#x}");
+            if self.broken.get() != Broken::Quiet {
+                self.set(0x53f, u32::try_from(address >> 12).unwrap());
+                self.set(0x537, context << 25 | u32::from(value.is_some()) << 24 | 1);
+                self.raise(146, 0);
+            }
+            return 0;
+        }
+        let place = (entry & 0xff_ffff_f000) | (address & 0xfff);
+        let (memory, at) = if entry & 2 == 0 {
+            (&self.video, Self::video_word(place))
+        } else {
+            // System memory is always snooped.
+            assert_ne!(entry & 4, 0);
+            let at = (place - AREA.system) / 4;
+            (&self.system, usize::try_from(at).unwrap())
+        };
+        let word = &mut memory.borrow_mut()[at];
+        if let Some(value) = value {
+            *word = value;
+        }
+        *word
+    }
+
+    fn load(&self, address: u64) -> u32 {
+        self.access(0, address, None)
+    }
+
+    fn store(&self, address: u64, value: u32) {
+        self.access(0, address, Some(value));
+    }
+
+    /// A register written by a ring.
+    fn ring_write(&self, register: u32, value: u32) {
+        self.set(register, value);
+        if register != INVALIDATE_REQUEST || self.broken.get() == Broken::Stale {
+            return;
+        }
+        for context in PROCESS_CONTEXTS.filter(|c| value & 1 << c != 0) {
+            let directory = u64::from(self.at(base_register(context))) << 12;
+            self.directories.borrow_mut().insert(context, directory);
+        }
+    }
+
+    /// Puts an entry in the interrupt ring and interrupts.
+    fn raise(&self, source: u32, ring: u32) {
+        if self.broken.get() == Broken::Interrupts
+            || self.at(RING) & 1 == 0
+            || self.at(RING + 6) & 1 == 0
+        {
+            return;
+        }
+        let base = u64::from(self.at(RING + 1)) << 8;
+        let bytes = 4 << (self.at(RING) >> 1 & 0x1f);
+        let write = self.at(RING + 3);
+        for (n, word) in (0..).zip([source, 0, ring, 0]) {
+            self.store(base + u64::from(write) + n * 4, word);
+        }
+        let write = (write + 16) % bytes;
+        self.set(RING + 3, write);
+        let copy = u64::from(self.at(RING + 5)) | u64::from(self.at(RING + 4)) << 32;
+        self.store(copy, write);
+        self.handle();
+    }
+
+    /// The kernel's handler.
+    fn handle(&self) -> bool {
+        let mut fault = |f| self.faults.borrow_mut().push(f);
+        self.interrupts.take(self, self, &mut fault)
+    }
+
+    /// What a ring holds, from where it was run to up to `write`, in words.
+    fn fetch(&self, queue: usize, base: u64, words: u32, write: u32) -> Vec<u32> {
+        let mut run = self.run.get();
+        let mut out = Vec::new();
+        while run[queue] != write {
+            out.push(self.load(base + u64::from(run[queue]) * 4));
+            run[queue] = (run[queue] + 1) % words;
+        }
+        self.run.set(run);
+        out
+    }
+
+    fn run_commands(&self) {
+        if self.at(COMMANDS) != 0 || self.broken.get() == Broken::Stuck {
+            return;
+        }
+        for (n, (first, write)) in (0u32..).zip(RINGS) {
+            let base = u64::from(self.at(first)) << 8;
+            if base == 0 {
+                continue;
+            }
+            let queue = n as usize;
+            let words = 2 << (self.at(first + 1) & 0x3f);
+            let packets = self.fetch(queue, base, words, self.at(write));
+            self.commands(n, 0, &packets);
+            let (low, high) = (self.at(first + 2 + u32::from(n == 0)), 0xff);
+            self.store(u64::from(low) | high << 32, self.run.get()[queue]);
+        }
+    }
+
+    /// Command ring `n`'s packets, by a context's addresses.
+    fn commands(&self, n: u32, context: u32, packets: &[u32]) {
+        let mut rest = packets;
+        while let [header, after @ ..] = rest {
+            if *header == 0x8000_0000 {
+                rest = after;
+                continue;
+            }
+            if header >> 30 != 3 {
+                // Not a packet: the engine hangs.
+                self.broken.set(Broken::Stuck);
+            }
+            if self.broken.get() == Broken::Stuck {
+                return;
+            }
+            let (body, after) = after.split_at((header >> 16 & 0x3fff) as usize + 1);
+            rest = after;
+            let address =
+                |at: usize, mask| u64::from(body[at]) | u64::from(body[at + 1] & mask) << 32;
+            match header >> 8 & 0xff {
+                // Of the configuration registers, the ring test's.
+                0x68 => self.set(0x2000 + body[0], body[1]),
+                0x37 if body[0] >> 8 & 0xf == 0 => {
+                    assert_eq!(context, 0, "a process writes a register");
+                    self.ring_write(body[1], body[3]);
+                }
+                0x37 => {
+                    assert_eq!(body[0] >> 8 & 0xf, 1);
+                    for (at, word) in (address(1, 0xff)..).step_by(4).zip(&body[3..]) {
+                        self.access(context, at, Some(*word));
+                    }
+                }
+                0x3f => {
+                    assert_eq!(context, 0, "a buffer in a buffer");
+                    let context = body[2] >> 24 & 0xf;
+                    let words = self.buffer(context, address(0, 0xff), body[2] & 0xf_ffff);
+                    self.commands(n, context, &words);
+                }
+                0x47 if self.broken.get() != Broken::Fences => {
+                    if self.broken.get() == Broken::Faulty {
+                        self.set(0x53f, 7);
+                        self.raise(147, 0);
+                    }
+                    self.access(context, address(1, 0xff), Some(body[3]));
+                    if body[2] >> 24 & 3 == 2 && self.at(0x306a + n) & 1 << 26 != 0 {
+                        self.raise(181, n);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn buffer(&self, context: u32, address: u64, words: u32) -> Vec<u32> {
+        (0..u64::from(words))
+            .map(|n| self.access(context, address + n * 4, None))
+            .collect()
+    }
+
+    fn run_dma(&self, n: usize) {
+        let first = DMA[n];
+        let control = self.at(first);
+        if control & 1 == 0 || self.broken.get() == Broken::Stuck {
+            return;
+        }
+        let base = u64::from(self.at(first + 1)) << 8;
+        let words = 1 << (control >> 1 & 0x1f);
+        let packets = self.fetch(3 + n, base, words, self.at(first + 3) / 4);
+        self.dma(n, 0, &packets);
+        let copy = u64::from(self.at(first + 8)) | u64::from(self.at(first + 7)) << 32;
+        self.store(copy, self.run.get()[3 + n] * 4);
+    }
+
+    /// DMA engine `n`'s packets, by a context's addresses.
+    fn dma(&self, n: usize, context: u32, packets: &[u32]) {
+        let mut words = packets.iter().copied().enumerate();
+        while let Some((at, header)) = words.next() {
+            let mut next = || words.next().unwrap().1;
+            let count = header & 0xf_ffff;
+            let wide = |low: u32, high: u32| u64::from(low) | u64::from(high & 0xff) << 32;
+            match header >> 28 {
+                2 => {
+                    let address = wide(next(), next());
+                    for n in 0..u64::from(count) {
+                        self.access(context, address + n * 4, Some(next()));
+                    }
+                }
+                3 => {
+                    assert_eq!(header >> 26 & 3, 1, "counted in bytes");
+                    let (to, from) = (next(), next());
+                    let (to, from) = (wide(to, next()), wide(from, next()));
+                    let wrong = u32::from(self.broken.get() == Broken::Copies);
+                    for at in (0..u64::from(count)).step_by(4) {
+                        let word = self.access(context, from + at, None);
+                        self.access(context, to + at, Some(word ^ wrong));
+                    }
+                }
+                4 => {
+                    assert_eq!(context, 0, "a buffer in a buffer");
+                    assert_eq!(at % 8, 5, "the packet has to end on 8 words");
+                    let context = header >> 20 & 0xf;
+                    let (low, high) = (next(), next());
+                    let words = self.buffer(context, wide(low, high), high >> 12);
+                    self.dma(n, context, &words);
+                }
+                6 => {
+                    let address = wide(next(), next());
+                    let value = next();
+                    if self.broken.get() != Broken::Fences {
+                        self.access(context, address, Some(value));
+                    }
+                }
+                7 if self.at(DMA[n] + 0xb) & 1 != 0 => self.raise([224, 244][n], 0),
+                7 | 15 => {}
+                9 => {
+                    assert_eq!(context, 0, "a process writes a register");
+                    let register = next();
+                    assert_eq!(register >> 16, 0xf);
+                    self.ring_write(register & 0xffff, next());
+                }
+                13 => {
+                    let (low, value) = (next(), next());
+                    let to = wide(low, next() >> 16);
+                    for at in 0..u64::from(count) {
+                        self.access(context, to + at * 4, Some(value));
+                    }
+                }
+                // A wait: whatever it is for is done.
+                14 => (0..5).for_each(|_| _ = next()),
+                op => panic!("DMA packet {op}"),
+            }
+        }
+    }
+
+    /// With the machine as a caller has it.
+    fn with<T>(&self, area: Area, run: impl FnOnce(&Machine<'_>) -> T) -> T {
+        run(&Machine {
+            registers: self,
+            memory: self,
+            area,
+            interrupts: &self.interrupts,
+            bus_master: &|on| self.bus_master.set(on),
+            delay_us: &|_| {},
+            report: &|e| self.events.borrow_mut().push(e),
+        })
+    }
+
+    fn start(&self, engines: &mut Engines, last: Option<Step>) -> Result<(), Refusal> {
+        self.with(AREA, |m| engines.start(m, &files(), last, false))
+    }
+
+    fn all_off(&self) {
+        assert!(!self.bus_master.get());
+        assert_ne!(self.at(COMMANDS), 0, "the command processor runs");
+        assert_eq!(self.at(RUN_LIST) & 1, 0);
+        assert_eq!(self.at(TRANSLATION) & 1, 0);
+        assert_eq!((self.at(RING) | self.at(RING + 6)) & 1, 0);
+        for dma in DMA {
+            assert_eq!(self.at(dma) & 1, 0);
+        }
+    }
+}
+
+impl Window for Card {
+    fn read32(&self, offset: usize) -> u32 {
+        self.at(u32::try_from(offset / 4).unwrap())
+    }
+
+    fn write32(&self, offset: usize, value: u32) {
+        self.writes.set(self.writes.get() + 1);
+        let register = u32::try_from(offset / 4).unwrap();
+        self.set(register, value);
+        match register {
+            0x1520 => self.unflushed.set(false),
+            TRANSLATION | RUN_LIST if value & 1 != 0 => assert!(!self.unflushed.get()),
+            COMMANDS => self.run_commands(),
+            0x3403 => self.run_dma(0),
+            0x3603 => self.run_dma(1),
+            r if RINGS.iter().any(|(_, write)| *write == r) => {
+                if value == 0 && self.at(r - 1) == 0 {
+                    // Being set up.
+                    return;
+                }
+                self.run_commands();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Memory for Card {
+    fn write_video(&self, at: u64, words: &[u32]) {
+        self.unflushed.set(true);
+        let at = Self::video_word(at);
+        if self.broken.get() != Broken::Window {
+            self.video.borrow_mut()[at..at + words.len()].copy_from_slice(words);
+        }
+    }
+    fn read_video(&self, at: u64) -> u32 {
+        assert!(!self.unflushed.get());
+        self.video.borrow()[Self::video_word(at)]
+    }
+    fn write_system(&self, at: u32, words: &[u32]) {
+        let at = at as usize / 4;
+        self.system.borrow_mut()[at..at + words.len()].copy_from_slice(words);
+    }
+    fn read_system(&self, at: u32) -> u32 {
+        self.system.borrow()[at as usize / 4]
+    }
+}
+
+fn files() -> Files {
+    let image = || file([0, 0], &[], &[1, 0, 0, 0, 2, 0, 0, 0]);
+    Files {
+        memory: file([8, 0x40], &[0x9f, 0, 0, 0, 1, 0, 0, 0], &[0; 8]),
+        run_list: image(),
+        prefetch: image(),
+        constant: image(),
+        micro: image(),
+    }
+}
+
+fn up(engines: &mut Engines) -> &mut Up {
+    match engines {
+        Engines::Up(up) => up,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_whole_run_has_every_ring_work_and_a_stop_turns_all_off() {
+    let card = Card::new();
+    let mut engines = Engines::default();
+    assert_eq!(card.start(&mut engines, None), Ok(()));
+    assert!(matches!(engines, Engines::Untouched));
+    assert_eq!(card.writes.get(), 0, "checks alone");
+    let map = Map {
+        vram: VRAM,
+        vram_bytes: 6 << 30,
+        gart: GART,
+    };
+    assert_eq!(card.events.take(), [Event::Checked(map)]);
+
+    assert_eq!(card.start(&mut engines, Some(Step::DmaRings)), Ok(()));
+    assert_eq!(up(&mut engines).map(), map);
+    let mut expected = std::vec![Event::Checked(map)];
+    for step in Step::ALL {
+        expected.push(Event::Before(step));
+        expected.extend(
+            match step {
+                Step::GraphicsRing => &Queue::ALL[..1],
+                Step::ComputeRings => &Queue::ALL[1..3],
+                Step::DmaRings => &Queue::ALL[3..],
+                _ => &[],
+            }
+            .iter()
+            .map(|q| Event::Works(*q)),
+        );
+    }
+    assert_eq!(card.events.take(), expected);
+    let one_each = Counts {
+        fences: [1; QUEUES],
+        ..Counts::default()
+    };
+    assert_eq!(card.interrupts.counts(), one_each);
+
+    // Far enough to go round every ring, the interrupts' included.
+    for n in 2..=1200u32 {
+        for queue in Queue::ALL {
+            let fence = card.with(AREA, |m| up(&mut engines).submit(m, queue, |_| {}));
+            assert_eq!(fence, Ok(n));
+            assert_eq!(Up::finished(&card, queue), n);
+            // Told of at once, wherever in its ring the interrupt is.
+            assert_eq!(card.interrupts.counts().fences[queue.index()], n);
+        }
+    }
+    let counts = card.interrupts.counts();
+    assert_eq!(counts.fences, [1200; QUEUES]);
+    assert_eq!((counts.others, counts.overflows), (0, 0));
+
+    card.with(AREA, |m| engines.stop(m));
+    assert!(matches!(engines, Engines::Down));
+    card.all_off();
+    assert_eq!(
+        card.start(&mut engines, Some(Step::DmaRings)),
+        Err(Refusal::AlreadyRun)
+    );
+}
+
+#[test]
+fn a_stop_after_any_step_turns_all_off() {
+    for last in Step::ALL.into_iter().filter(|s| *s != Step::DmaRings) {
+        let card = Card::new();
+        let mut engines = Engines::default();
+        assert_eq!(card.start(&mut engines, Some(last)), Ok(()));
+        assert!(matches!(engines, Engines::Stopped(s) if s == last));
+        card.all_off();
+        assert_eq!(
+            card.start(&mut engines, Some(last)),
+            Err(Refusal::AlreadyRun)
+        );
+    }
+}
+
+#[test]
+fn a_step_that_fails_turns_all_off() {
+    let graphics = Queue::ALL[0];
+    for (broken, step, error) in [
+        (
+            Broken::Window,
+            Step::Translation,
+            StepError::VideoMemory(u32::MAX),
+        ),
+        (Broken::Stuck, Step::GraphicsRing, StepError::Test(graphics)),
+        (
+            Broken::Fences,
+            Step::GraphicsRing,
+            StepError::Fence(graphics),
+        ),
+        (
+            Broken::Interrupts,
+            Step::GraphicsRing,
+            StepError::Interrupt(graphics),
+        ),
+    ] {
+        let card = Card::new();
+        card.broken.set(broken);
+        let mut engines = Engines::default();
+        assert_eq!(card.start(&mut engines, Some(Step::DmaRings)), Ok(()));
+        match engines {
+            Engines::Failed(s, e) => assert_eq!((s, e), (step, error), "{broken:?}"),
+            other => panic!("{broken:?}: {other:?}"),
+        }
+        let events = card.events.take();
+        let [
+            ..,
+            Event::Before(s),
+            Event::Failing(e, registers),
+            Event::TakingDown,
+        ] = events.as_slice()
+        else {
+            panic!("{broken:?}: {events:?}");
+        };
+        assert_eq!((*s, *e), (step, error));
+        // As it was before it was all turned off: the ring's write pointer.
+        let written = registers.iter().find(|(r, _)| *r == 0x3045).unwrap().1;
+        assert_eq!(written != 0, step == Step::GraphicsRing, "{broken:?}");
+        card.all_off();
+    }
+}
+
+#[test]
+fn a_refused_gpu_is_not_written() {
+    type Break = Box<dyn Fn(&Card)>;
+    let set = |r: u32, v: u32| -> Break { Box::new(move |c: &Card| c.set(r, v)) };
+    for (change, refusal) in [
+        (set(0x150a, u32::MAX), Refusal::Silent),
+        (set(0x150a, 0), Refusal::NotPosted),
+        (set(0xa80, 0xb000_0000), Refusal::NotGddr5),
+        (set(0xa32, 1), Refusal::NotCold),
+        (set(RUN_LIST, 1), Refusal::NotCold),
+        (set(RING, 1), Refusal::NotCold),
+        (set(0xf86, 1), Refusal::NotCold),
+        (set(0x9d8, 0x2a2), Refusal::MemoryShape(0x2a2)),
+        (set(0x1b9c + 0x2f00, 1), Refusal::DisplaysOn(1 << 5)),
+        (set(0x809, 0xffff), Refusal::Map),
+    ] {
+        let card = Card::new();
+        change(&card);
+        let mut engines = Engines::default();
+        assert_eq!(card.start(&mut engines, Some(Step::DmaRings)), Err(refusal));
+        assert!(matches!(engines, Engines::Untouched));
+        assert_eq!(card.writes.get(), 0, "{refusal:?}");
+    }
+    let card = Card::new();
+    let last = Some(Step::DmaRings);
+    for area in [
+        // Not all in the processor's window, not of pages, too high.
+        Area {
+            video: AREA.window - 0x1000,
+            ..AREA
+        },
+        Area {
+            video: AREA.video + 256,
+            ..AREA
+        },
+        Area {
+            video: u64::MAX,
+            ..AREA
+        },
+        Area {
+            system: AREA.system + 256,
+            ..AREA
+        },
+        Area {
+            system: (1 << 40) - 0x1000,
+            ..AREA
+        },
+    ] {
+        let refused = card.with(area, |m| Engines::default().start(m, &files(), last, false));
+        assert_eq!(refused, Err(Refusal::Area), "{area:x?}");
+    }
+    for (n, name) in [
+        "tahiti_mc.bin",
+        "tahiti_rlc.bin",
+        "tahiti_pfp.bin",
+        "tahiti_ce.bin",
+        "tahiti_me.bin",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut files = files();
+        let Files {
+            memory,
+            run_list,
+            prefetch,
+            constant,
+            micro,
+        } = &mut files;
+        [memory, run_list, prefetch, constant, micro][n].pop();
+        let refused = card.with(AREA, |m| Engines::default().start(m, &files, last, false));
+        assert!(
+            matches!(refused, Err(Refusal::Firmware(f)) if f.ends_with(name)),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(card.writes.get(), 0);
+}
+
+#[test]
+fn a_stuck_ring_fills_and_is_not_overrun() {
+    let card = Card::new();
+    let mut engines = Engines::default();
+    card.start(&mut engines, Some(Step::DmaRings)).unwrap();
+    card.broken.set(Broken::Stuck);
+    for queue in Queue::ALL {
+        let mut last = Ok(0);
+        let mut given = 0;
+        while given < 10_000 {
+            last = card.with(AREA, |m| up(&mut engines).submit(m, queue, |_| {}));
+            if last.is_err() {
+                break;
+            }
+            given += 1;
+        }
+        assert_eq!(last, Err(StepError::Full(queue)));
+        assert!(given > 20, "{queue:?} took {given}");
+        assert_eq!(Up::finished(&card, queue), 1);
+    }
+    // What was given is all there, and runs once the rings do.
+    card.broken.set(Broken::Nothing);
+    for queue in Queue::ALL {
+        let index = queue.index();
+        match index {
+            0..3 => card.run_commands(),
+            _ => card.run_dma(index - 3),
+        }
+        let next = card.with(AREA, |m| up(&mut engines).submit(m, queue, |_| {}));
+        assert_eq!(Ok(Up::finished(&card, queue)), next);
+    }
+}
+
+#[test]
+fn interrupts_are_counted_by_what_they_are_and_a_fault_is_told() {
+    let card = Card::new();
+    let mut engines = Engines::default();
+    card.start(&mut engines, Some(Step::DmaRings)).unwrap();
+    card.set(0x53f, 0x1234);
+    card.set(0x537, 3 << 25 | 1 << 24 | 0x45 << 12 | 8);
+    card.raise(146, 0);
+    card.raise(184, 0);
+    card.raise(185, 0);
+    card.raise(233, 0);
+    let counts = card.interrupts.counts();
+    assert_eq!((counts.faults, counts.refused, counts.others), (1, 2, 1));
+    let faults = card.faults.take();
+    assert_eq!(
+        faults,
+        [Fault {
+            page: 0x1234,
+            context: 3,
+            write: true,
+            protections: 8,
+            client: 0x45,
+        }]
+    );
+    // Nothing new.
+    assert!(!card.handle());
+    // An overflow, told of once though its mark stays in memory.
+    let copy = u64::from(card.at(RING + 5)) | u64::from(card.at(RING + 4)) << 32;
+    card.store(copy, card.load(copy) | 1);
+    assert!(card.handle());
+    assert!(!card.handle());
+    assert_eq!(card.interrupts.counts().overflows, 1);
+}
+
+fn started() -> (Card, Engines) {
+    let card = Card::new();
+    let mut engines = Engines::default();
+    card.start(&mut engines, Some(Step::DmaRings)).unwrap();
+    up(&mut engines);
+    card.events.take();
+    (card, engines)
+}
+
+#[test]
+fn a_process_has_every_ring_do_its_work_and_a_fault_does_no_harm() {
+    let (card, mut engines) = started();
+    for _ in 0..3 {
+        assert!(card.with(AREA, |m| engines.try_out(m, Trial::Process)));
+    }
+    assert_eq!(card.interrupts.counts().faults, 0);
+    assert_eq!(card.interrupts.last_fault(), None);
+    assert!(card.with(AREA, |m| engines.try_out(m, Trial::Fault)));
+    assert_eq!(card.interrupts.counts().faults, 1);
+    let fault = card.faults.take()[0];
+    assert_eq!((fault.page, fault.context), (0x51_2345, 1));
+    assert!(fault.write);
+    let process = [Event::Trying(Trial::Process), Event::Passed(Trial::Process)];
+    let mut expected = process.repeat(3);
+    expected.extend([Event::Trying(Trial::Fault), Event::Passed(Trial::Fault)]);
+    assert_eq!(card.events.take(), expected);
+    up(&mut engines);
+}
+
+#[test]
+fn a_trial_that_fails_turns_all_off() {
+    let dma = Queue::ALL[3];
+    let graphics = Queue::ALL[0];
+    for (broken, trial, wanted) in [
+        (Broken::Stuck, Trial::Process, StepError::Fence(graphics)),
+        (Broken::Quiet, Trial::Fault, StepError::Fault(None)),
+        (
+            Broken::Faulty,
+            Trial::Process,
+            StepError::Fault(Some((7, 0))),
+        ),
+        // Two copies, of a wrong bit each, are right again at the target:
+        // video memory tells.
+        (Broken::Copies, Trial::Process, StepError::Data(dma, 0, 0)),
+        // Its commands are not where they were: the ring hangs.
+        (Broken::Stale, Trial::Process, StepError::Fence(graphics)),
+    ] {
+        let (card, mut engines) = started();
+        card.broken.set(broken);
+        assert!(card.with(AREA, |m| engines.try_out(m, trial)));
+        match engines {
+            Engines::Broken(t, e) => {
+                let same = match (e, wanted) {
+                    (StepError::Data(q, ..), StepError::Data(w, ..)) => q == w,
+                    _ => e == wanted,
+                };
+                assert!(t == trial && same, "{broken:?}: {e:?}");
+            }
+            ref other => panic!("{broken:?}: {other:?}"),
+        }
+        card.all_off();
+        // Nothing to try any more.
+        assert!(!card.with(AREA, |m| engines.try_out(m, trial)));
+    }
+}

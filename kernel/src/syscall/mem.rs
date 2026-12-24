@@ -14,11 +14,13 @@ use alloc::sync::Arc;
 use abi::errno::Errno;
 use abi::mman::*;
 use addr::VirtAddr;
+use hal::mmu::Paging as _;
 use sched::Sleepable;
 use vm::PAGE_SIZE;
 use vm::map::{Inherit, MapError, Prot};
 
 use super::{SysResult, int};
+use crate::arch::mmu::Mmu;
 use crate::mm::space::{AddressSpace, Anon, AnonKind, Prefault, SpaceError, USER_END, USER_START};
 use crate::proc::Process;
 
@@ -582,14 +584,11 @@ pub(super) fn mincore(s: &Sleepable, addr: u64, len: u64, vec: u64) -> SysResult
 
 /// What `mincore` says of a mapped page (`pmap_mincore`).
 fn mincore_bits(t: pt::Translation) -> u8 {
-    // The leaf's index among the page sizes: amd64's 2 MiB and 1 GiB are
-    // 1 and 2, arm64's 2 and 3 (a contiguous 4 KiB run there is 1).
+    // The leaf's index among the page sizes.
     let psind: u8 = match t.size {
         pt::PageSize::Size4K => 0,
-        pt::PageSize::Size2M if cfg!(target_arch = "x86_64") => 1,
-        pt::PageSize::Size2M => 2,
-        pt::PageSize::Size1G if cfg!(target_arch = "x86_64") => 2,
-        pt::PageSize::Size1G => 3,
+        pt::PageSize::Size2M => Mmu::LARGE_PAGE_INDEX,
+        pt::PageSize::Size1G => Mmu::LARGE_PAGE_INDEX + 1,
     };
     // Leaves are made accessed and, on amd64, dirty: writable is modified.
     let mut v = MINCORE_INCORE

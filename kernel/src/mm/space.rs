@@ -9,11 +9,12 @@
 //! lock, held only while entries are edited; TLB shootdowns happen after
 //! it is released.
 //!
-//! On x86_64 the tables' upper half is the kernel's (its root entries are
-//! copied in, and all of them exist from boot), and TLB entries of other
-//! CPUs are shot down with an IPI to the CPUs the space is loaded on. On
-//! aarch64 the kernel lives in TTBR1, user tables in TTBR0 tagged with an
-//! ASID, and invalidation broadcasts by ASID.
+//! What differs by architecture is `hal::mmu::Paging`'s to say. On x86_64
+//! the tables' upper half is the kernel's (its root entries are copied in,
+//! and all of them exist from boot), and TLB entries of other CPUs are shot
+//! down with an IPI to the CPUs the space is loaded on. On aarch64 the
+//! kernel lives in TTBR1, user tables in TTBR0 tagged with an ASID, and
+//! invalidation broadcasts by ASID.
 
 // Processes (P4.3) create address spaces; until then only the kernel tests
 // do.
@@ -44,6 +45,8 @@ use super::{
 const PAGE_BYTES: usize = 4096;
 const _: () = assert!(PAGE_BYTES as u64 == PAGE_SIZE);
 use crate::arch;
+use arch::mmu::Mmu;
+use hal::mmu::{Paging as _, SpaceTag};
 
 /// Taken in the page-fault path, which `copyout` can enter with other
 /// sleepable locks held (sysctl's, for one): it ranks above all of them.
@@ -53,7 +56,7 @@ static MAP_LOCK: LockClass = LockClass::new("vm map", 900);
 /// `security.bsd.map_at_zero=0`).
 pub(crate) const USER_START: u64 = PAGE_SIZE;
 /// The end of the user half.
-pub(crate) const USER_END: u64 = arch::user::USER_END;
+pub(crate) const USER_END: u64 = Mmu::USER_END;
 
 /// The kernel's physical pages, as `vm` objects use them.
 pub(crate) struct KernelPages;
@@ -367,37 +370,36 @@ pub(crate) fn page_ops() -> &'static dyn PageOps {
 
 /// The page-table attributes for a mapping with rights `prot`.
 /// Makes the code pages among `pages`, about to be mapped in `map`'s space,
-/// visible to instruction fetch (aarch64; x86 keeps the caches coherent),
+/// visible to instruction fetch (where `Paging::CODE_NEEDS_SYNC`),
 /// as one batch, which past 32 KiB invalidates the instruction cache once
 /// rather than line by line. Called with the map's lock held and not the
 /// tables' (a spin lock, which masks interrupts): the map's lock keeps the
 /// mappings as they were looked at. A file's page synced since it last
 /// changed is not synced again (ARCHITECTURE.md §5.2): every exec maps the
 /// same text.
-#[cfg_attr(not(target_arch = "aarch64"), allow(unused_variables))]
 fn sync_code<'a>(map: &VmMap, pages: impl Iterator<Item = &'a fault::Resolved>) {
-    #[cfg(target_arch = "aarch64")]
-    {
-        let code =
-            |x: &fault::Resolved| x.prot.contains(Prot::EXEC) && x.attr == MemAttr::WriteBack;
-        let mut kva = alloc::vec::Vec::new();
-        let mut synced = alloc::vec::Vec::new();
-        for x in pages.filter(|x| code(x)) {
-            let origin = map
-                .entry(x.page)
-                .and_then(|e| e.object().and_then(|o| o.code_page(e.index_of(x.page))));
-            if let Some((object, index)) = origin {
-                if object.icache_synced(index, x.pfn) {
-                    continue;
-                }
-                synced.push((object, index, x.pfn));
+    if !Mmu::CODE_NEEDS_SYNC {
+        return;
+    }
+    let code = |x: &fault::Resolved| x.prot.contains(Prot::EXEC) && x.attr == MemAttr::WriteBack;
+    let mut kva = alloc::vec::Vec::new();
+    let mut synced = alloc::vec::Vec::new();
+    for x in pages.filter(|x| code(x)) {
+        let origin = map
+            .entry(x.page)
+            .and_then(|e| e.object().and_then(|o| o.code_page(e.index_of(x.page))));
+        if let Some((object, index)) = origin {
+            if object.icache_synced(index, x.pfn) {
+                continue;
             }
-            kva.push(KernelPages::page(x.pfn) as usize);
+            synced.push((object, index, x.pfn));
         }
-        arch::cache::sync_icache_ranges(&kva, PAGE_BYTES);
-        for (object, index, pfn) in synced {
-            object.set_icache_synced(index, pfn);
-        }
+        kva.push(KernelPages::page(x.pfn) as usize);
+    }
+    // SAFETY: the pages are RAM, in the direct map.
+    unsafe { Mmu::sync_code(&kva, PAGE_BYTES) };
+    for (object, index, pfn) in synced {
+        object.set_icache_synced(index, pfn);
     }
 }
 
@@ -415,31 +417,41 @@ const fn attrs(prot: Prot, attr: MemAttr) -> Attrs {
     }
 }
 
-/// ASIDs in use (aarch64). ASID 0 is the fallback when all are taken:
-/// spaces that share it flush it each time one is loaded.
-#[cfg(target_arch = "aarch64")]
-static ASIDS: SpinLock<[u64; arch::user::ASIDS as usize / 64]> =
-    SpinLock::new([1; arch::user::ASIDS as usize / 64]);
+const _: () = assert!(
+    !Mmu::CACHES_INVALID,
+    "faults on entries that have become valid are not flushed and tried again"
+);
 
-#[cfg(target_arch = "aarch64")]
-fn alloc_asid() -> u16 {
-    let mut words = ASIDS.lock();
+/// Address space tags in use. [`SpaceTag::SHARED`] is the fallback when all
+/// are taken: spaces that share it flush it each time one is loaded.
+static TAGS: SpinLock<[u64; Mmu::TAGS as usize / 64]> = SpinLock::new([1; Mmu::TAGS as usize / 64]);
+const _: () = assert!(
+    Mmu::BROADCASTS || Mmu::TAGS == 0,
+    "a CPU that left a space is not told of its flushes, so it must hold nothing of it"
+);
+
+fn alloc_tag() -> SpaceTag {
+    if Mmu::TAGS == 0 {
+        return SpaceTag::SHARED;
+    }
+    let mut words = TAGS.lock();
     for (i, w) in words.iter_mut().enumerate() {
         if *w != u64::MAX {
-            let bit = w.trailing_ones();
+            let bit = w.trailing_ones() as usize;
             *w |= 1 << bit;
-            return u16::try_from(i * 64).unwrap_or(0) + u16::try_from(bit).unwrap_or(0);
+            return u16::try_from(i * 64 + bit).map_or(SpaceTag::SHARED, SpaceTag);
         }
     }
-    0
+    SpaceTag::SHARED
 }
 
-#[cfg(target_arch = "aarch64")]
-fn free_asid(asid: u16) {
-    if asid != 0 {
-        // No CPU may keep translations tagged with it for the next owner.
-        arch::user::flush_asid(asid);
-        ASIDS.lock()[usize::from(asid / 64)] &= !(1 << (asid % 64));
+fn free_tag(tag: SpaceTag) {
+    if tag != SpaceTag::SHARED {
+        // No CPU may keep translations under it for the next owner.
+        Mmu::flush_space(tag);
+        if let Some(w) = TAGS.lock().get_mut(usize::from(tag.0 / 64)) {
+            *w &= !(1 << (tag.0 % 64));
+        }
     }
 }
 
@@ -577,10 +589,10 @@ static RETIRED_ANY: AtomicBool = AtomicBool::new(false);
 pub(crate) struct AddressSpace {
     map: Mutex<VmMap>,
     tables: SpinLock<PageTable<Format>>,
-    /// CPUs this space is loaded on, for shootdowns (x86_64).
+    /// CPUs this space is loaded on, for shootdowns.
     loaded_on: AtomicU64,
-    #[cfg(target_arch = "aarch64")]
-    asid: u16,
+    /// What marks its translations in the TLB.
+    tag: SpaceTag,
     /// The System V shared memory segments attached (FreeBSD's
     /// `vm_shm`).
     pub(crate) sysv_shm: sync::PreemptLock<crate::sysv::Attached>,
@@ -919,15 +931,15 @@ impl AddressSpace {
         let mut frames = Frames;
         let table = PageTable::<Format>::new(&mut frames, pt::PageSize::Size4K)
             .map_err(|_| SpaceError::OutOfMemory)?;
-        #[cfg(target_arch = "x86_64")]
-        // The kernel's half: the same root entries, so the same tables.
-        super::copy_kernel_half(table.root());
+        if Mmu::ROOT_HOLDS_KERNEL {
+            // The kernel's half: the same root entries, so the same tables.
+            super::copy_kernel_half(table.root());
+        }
         let space = Arc::new(Self {
             map: Mutex::new(&MAP_LOCK, map),
             tables: SpinLock::new(table),
             loaded_on: AtomicU64::new(0),
-            #[cfg(target_arch = "aarch64")]
-            asid: alloc_asid(),
+            tag: alloc_tag(),
             sysv_shm: sync::PreemptLock::new(alloc::vec::Vec::new()),
             wxorx: core::sync::atomic::AtomicBool::new(false),
             wired: SpinLock::new(Wired::default()),
@@ -1052,7 +1064,6 @@ impl AddressSpace {
         let mut hot = alloc::vec![false; victims.len()];
         for space in Self::live_spaces() {
             space.each_mapping(s, victims, |tables, va, i, v| {
-                let _ = v;
                 // A wired page stays (`mlock`): taken as in use.
                 if space.wiring.load(Ordering::Relaxed)
                     && space
@@ -1063,17 +1074,15 @@ impl AddressSpace {
                     hot[i] = true;
                     return false;
                 }
-                #[cfg(target_arch = "x86_64")]
-                if tables
-                    .translate(&mut Frames, va)
-                    .is_some_and(|t| t.pa == v.pfn.addr())
+                if Mmu::TRACKS_REFERENCES
+                    && tables
+                        .translate(&mut Frames, va)
+                        .is_some_and(|t| t.pa == v.pfn.addr())
                 {
                     tables.age(&mut Frames, va, PAGE_SIZE, |_, _, referenced| {
                         hot[i] |= referenced;
                     });
                 }
-                #[cfg(target_arch = "aarch64")]
-                let _ = tables;
                 false
             });
         }
@@ -1141,49 +1150,44 @@ impl AddressSpace {
         drop(map);
     }
 
+    /// Runs `here`, which drops this CPU's stale translations for (some
+    /// of) `[va, va + len)`, and has every other CPU that may hold them drop
+    /// them too. Call with the tables' lock released and interrupts enabled.
+    fn flush_with(&self, va: VirtAddr, len: u64, here: impl FnOnce()) {
+        if Mmu::BROADCASTS {
+            here();
+            return;
+        }
+        // The CPU flushed here is the one the shootdown leaves out.
+        let pinned = sched::preempt_disable();
+        let me = 1u64 << hal::cpu_id().0;
+        // The table stores just made must be visible before the CPUs that
+        // load this space are read: a CPU that sets its bit after this read
+        // then walks the new tables. x86 lets a load pass an earlier store,
+        // so without the fence that CPU could cache an old entry and be
+        // skipped (`Paging::activate` is a full barrier on its side, and the
+        // bit is set before it).
+        core::sync::atomic::fence(Ordering::SeqCst);
+        let loaded = self.loaded_on.load(Ordering::SeqCst);
+        if loaded & me != 0 {
+            here();
+        }
+        if loaded & !me != 0 {
+            crate::smp::shootdown_cpus(&pinned, va, len, loaded & !me);
+        }
+    }
+
     /// Removes the stale translations for `[va, va + len)` everywhere.
     /// Call with the tables' lock released and interrupts enabled.
     fn flush(&self, va: VirtAddr, len: u64) {
-        #[cfg(target_arch = "x86_64")]
-        {
-            // The CPU flushed here is the one the shootdown leaves out.
-            let pinned = sched::preempt_disable();
-            let me = 1u64 << hal::cpu_id().0;
-            // The table stores just made must be visible before the CPUs
-            // that load this space are read: a CPU that sets its bit after
-            // this read then walks the new tables. x86 lets a load pass an
-            // earlier store, so without the fence that CPU could cache an
-            // old entry and be skipped (`activate` sets its bit with a
-            // locked instruction, a full barrier on its side).
-            core::sync::atomic::fence(Ordering::SeqCst);
-            let loaded = self.loaded_on.load(Ordering::SeqCst);
-            if loaded & me != 0 {
-                if len > 64 * PAGE_SIZE {
-                    arch::user::flush_user();
-                } else {
-                    let mut off = 0;
-                    while off < len {
-                        arch::user::flush_page(va.get() + off);
-                        off += PAGE_SIZE;
-                    }
-                }
-            }
-            if loaded & !me != 0 {
-                crate::smp::shootdown_cpus(&pinned, va, len, loaded & !me);
-            }
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
+        self.flush_with(va, len, || {
             if len > 64 * PAGE_SIZE {
-                arch::user::flush_asid(self.asid);
+                Mmu::flush_space(self.tag);
             } else {
-                let mut off = 0;
-                while off < len {
-                    arch::user::flush_page(va.get() + off, self.asid);
-                    off += PAGE_SIZE;
-                }
+                let pages = (0..len.div_ceil(PAGE_SIZE)).map(|n| va + n * PAGE_SIZE);
+                Mmu::flush_user(pages, self.tag);
             }
-        }
+        });
     }
 
     /// [`Self::flush`] for a few scattered pages: one barrier and one
@@ -1192,30 +1196,10 @@ impl AddressSpace {
         let (Some(first), Some(last)) = (pages.iter().min(), pages.iter().max()) else {
             return;
         };
-        #[cfg(target_arch = "x86_64")]
-        {
-            // As in `flush`.
-            let pinned = sched::preempt_disable();
-            let me = 1u64 << hal::cpu_id().0;
-            core::sync::atomic::fence(Ordering::SeqCst);
-            let loaded = self.loaded_on.load(Ordering::SeqCst);
-            if loaded & me != 0 {
-                for va in pages {
-                    arch::user::flush_page(va.get());
-                }
-            }
-            if loaded & !me != 0 {
-                let len = last.get() - first.get() + PAGE_SIZE;
-                crate::smp::shootdown_cpus(&pinned, *first, len, loaded & !me);
-            }
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            let _ = (first, last);
-            for va in pages {
-                arch::user::flush_page(va.get(), self.asid);
-            }
-        }
+        let len = last.get() - first.get() + PAGE_SIZE;
+        self.flush_with(*first, len, || {
+            Mmu::flush_user(pages.iter().copied(), self.tag);
+        });
     }
 
     /// Maps anonymous memory: at `fixed` (replacing what was there), or
@@ -1983,11 +1967,10 @@ impl AddressSpace {
                 if let Ok(Some(_)) = replaced {
                     self.flush(r.page, PAGE_SIZE);
                 }
-                #[cfg(target_arch = "aarch64")]
-                {
-                    // SAFETY: as above.
-                    let kva = unsafe { KernelPages::page(r.pfn).add(in_page) };
-                    arch::cache::sync_icache(kva as usize, n);
+                // SAFETY: as above.
+                unsafe {
+                    let kva = KernelPages::page(r.pfn).add(in_page);
+                    Mmu::sync_code(&[kva as usize], n);
                 }
             }
             drop(map);
@@ -2105,20 +2088,13 @@ impl sched::AddressSpace for AddressSpace {
         let root = self.tables.lock().root();
         self.loaded_on
             .fetch_or(1 << hal::cpu_id().0, Ordering::AcqRel);
-        #[cfg(target_arch = "x86_64")]
-        // SAFETY: the root's upper half is the kernel's (copied at
-        // creation; the kernel's root entries never change).
-        unsafe {
-            arch::user::activate(root);
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            // SAFETY: a lower-half hierarchy; an ASID of our own carries no
-            // other space's entries, and ASID 0 is flushed when shared.
-            unsafe { arch::user::activate(root, self.asid) };
-            if self.asid == 0 {
-                arch::user::flush_asid(0);
-            }
+        // SAFETY: the root has the kernel's upper half where it needs one
+        // (copied at creation; the kernel's root entries never change). A
+        // tag of our own carries no other space's entries, and the shared
+        // one is flushed next.
+        unsafe { Mmu::activate(root, self.tag) };
+        if Mmu::TAGS != 0 && self.tag == SpaceTag::SHARED {
+            Mmu::flush_space(self.tag);
         }
     }
 
@@ -2137,7 +2113,7 @@ impl Drop for AddressSpace {
         let mut frames = Frames;
         let table = self.tables.get_mut();
         // No CPU has it loaded (the scheduler holds a reference while one
-        // does), so no TLB holds its entries but under its ASID. The leaf
+        // does), so no TLB holds its entries but under its tag. The leaf
         // entries need no clearing: the tables holding them go, and the
         // pages they map belong to the map's objects.
         #[cfg(feature = "ktest")]
@@ -2151,8 +2127,7 @@ impl Drop for AddressSpace {
         }
         table.free_tables(&mut frames, VirtAddr::ZERO, USER_END);
         pt::Memory::free_frame(&mut frames, table.root());
-        #[cfg(target_arch = "aarch64")]
-        free_asid(self.asid);
+        free_tag(self.tag);
         // Its System V segments are detached (`shmexit`).
         crate::sysv::shm_exited(core::mem::take(self.sysv_shm.get_mut()));
         // Test kernels: the page daemon, which cannot revoke the mappings
@@ -2186,28 +2161,20 @@ pub(crate) fn unload() {
 
 /// Points the MMU at tables with no user half. Interrupts are masked.
 pub(crate) fn load_kernel_tables() {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: the kernel's own tables map the kernel as every user root
-    // does.
-    unsafe {
-        arch::user::activate(super::kernel_root());
-    }
-    #[cfg(target_arch = "aarch64")]
-    // SAFETY: the kernel keeps nothing in the lower half.
-    unsafe {
-        arch::mmu::disable_lower_half();
-    }
+    // SAFETY: the kernel keeps nothing in the lower half, and its own
+    // tables map it as every user root does.
+    unsafe { Mmu::deactivate(super::kernel_root) };
 }
 
 /// The page sizes user memory may have (`pagesizes`, the vector `AT_PAGESIZES`
-/// points at, `hw.pagesizes`): the base page, then on amd64 2 MiB when
-/// superpages are on (`vm.pmap.pg_ps_enabled`, which `pmap_init` reads), the
-/// rest zero. arm64 would list 64 KiB between (its contiguous bit, which
-/// the tables here do not use) and is left at the base page.
+/// points at, `hw.pagesizes`): the base page, then 2 MiB when superpages are
+/// on (`mm::reservations_from_env`), the rest zero.
+/// arm64 would list 64 KiB between (its contiguous bit, which the tables
+/// here do not use) and is left at the base page.
 pub(crate) fn page_sizes() -> [u64; abi::exec::MAXPAGESIZES] {
     let mut sizes = [0u64; abi::exec::MAXPAGESIZES];
     sizes[0] = PAGE_SIZE;
-    if cfg!(target_arch = "x86_64") && reserv::enabled() {
+    if Mmu::LARGE_PAGE_INDEX == 1 && reserv::enabled() {
         sizes[1] = LARGE;
     }
     sizes
@@ -2337,11 +2304,11 @@ pub(crate) fn page_fault(f: &arch::PageFault) -> bool {
     };
     // Resolving may sleep (the map lock): only in a thread that could.
     if !f.interrupts_enabled || hal::interrupt::active() || hal::critical::depth() != 0 {
-        // arm64 breaks before it makes: a promotion or demotion leaves
-        // nothing mapped for a moment, under the tables' lock. An access
-        // that may not fault looks again once that is over (FreeBSD's
-        // `pmap_fault`).
-        return cfg!(target_arch = "aarch64")
+        // Where the format breaks before it makes (arm64), a promotion or
+        // demotion leaves nothing mapped for a moment, under the tables'
+        // lock. An access that may not fault looks again once that is over
+        // (FreeBSD's `pmap_fault`).
+        return Mmu::STALE_FAULTS
             && AddressSpace::with_current(|space| {
                 space.maps_now(VirtAddr::new(f.address), access)
             })

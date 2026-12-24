@@ -23,17 +23,26 @@ pub mod activity;
 pub mod arbitration;
 pub mod bring_up;
 pub mod clocks;
+pub mod command_ring;
 pub mod display;
+pub mod dma_engine;
 pub mod dpm;
+pub mod engines;
 pub mod estimation;
 pub mod firmware;
 pub mod firmware_info;
 pub mod fixed;
 pub mod golden;
 mod golden_tables;
+pub mod graphics;
+mod graphics_tables;
+pub mod interrupt_ring;
 pub mod leakage_access;
 pub mod memory_engine;
+pub mod memory_hub;
 pub mod memory_registers;
+pub mod packets;
+pub mod page_table;
 pub mod policy;
 pub mod powerplay;
 pub mod smc;
@@ -41,6 +50,7 @@ pub mod state;
 pub mod survey;
 pub mod tables;
 pub mod thermal;
+pub mod trial;
 pub mod voltage;
 pub mod voltage_objects;
 
@@ -56,6 +66,10 @@ mod disable_tests;
 mod dpm_tests;
 #[cfg(test)]
 mod early_tests;
+#[cfg(test)]
+mod engine_tests;
+#[cfg(test)]
+mod engines_model_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
