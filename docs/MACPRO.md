@@ -383,8 +383,13 @@ The planned checks:
   GPUs about 3 °C cooler, after 43 minutes of uptime. One run.
 - So the shelf, most likely by returning the warm exhaust to the intake, was behind macOS's limit, and probably had a part in ours:
   every AbyssBSD run above was made in it. None of them can be used to judge the 30-minute exit.
-- **Left:** the 30-minute load under AbyssBSD in the open, from a power-off. It will also show whether our GPUs level off there. The
-  limit that latches is still to explain, and bus 6's GPU to manage.
+- **The 30-minute load in the open, from a power-off, no GPU driver: met.** Begun with the GPUs at 49 and 50 °C after 16 minutes of
+  uptime. No freeze, and the platform limit stayed 0. The fan followed the floor from 1152 to 1785 rpm in 5 minutes and stayed there. The
+  temperatures levelled off within about 6 minutes: CPU 66-67 °C, GPUs 56 and 57 °C, `TA0V` 25-26 °C. In the shelf the same load
+  had the GPUs at 72 and 73 °C, still climbing, when the limit came. One run. The CPU ran about 14 °C cooler than under macOS in the
+  open, with the fan about 600 rpm faster; the processor's power was not read here, so the two are not a strict comparison.
+- So the GPUs that never levelled off belonged to the shelf too.
+- **Left:** the limit that latches (not seen in the open, where it was never set); bus 6's GPU; the GPU stages.
 - **Root port 3 is probably the rear socket that never responded**: it logs three `Transaction` failures at every boot, and again
   when a Sound Blaster went into that socket. The enclosure ran at USB 2 speed in two sockets with a USB-C
   to USB-A cable; with a USB-C to USB-C cable through the hub it runs at 5 Gb/s (142 MB/s read), so the first cable is suspected.
@@ -506,7 +511,7 @@ Mesa's RADV takes GCN 1 (GFX6) as FreeBSD packages build it is to check before t
 - fsx and then `fsck_ffs` on the stick.
 - The device tree against FreeBSD's `devinfo` from the capture.
 - A 30-minute full CPU load from a power-off, with the fan policy: no freeze, temperatures
-  plateau, the fan follows the curve. (The first try, 2026-12-23, was
+  plateau, the fan follows the curve. **Met 2026-12-23**, with the Mac in the open (MP4). (The first try, in a shelf, was
   ended by the SMC's platform limit after 15 minutes: see MP4. The fork had seen it only under combined CPU and GPU load. The
   limit's release is also covered by the fake-SMC host tests.)
 - Correctness only; no performance gate (ADR-0023).
