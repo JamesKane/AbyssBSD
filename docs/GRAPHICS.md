@@ -2948,6 +2948,16 @@ second and third captures). Under power management without engines (18.27) bus 2
 **The clearest difference found, not shown to be the cause:** the reference ends its start by turning on the clock gating of the graphics block and the DMA engines
 (`amdgpu_device_set_cg_state`; `gfx_v6_0_enable_mgcg`, `si_dma_set_clockgating_state`), which this driver does not do. No capture covers it.
 
+**The gating is now set, not yet run on the machine.** Reading the third capture for it gave a better reason than a missing step: the golden settings turn on the
+gating of the *whole* graphics block's clock (`RLC_CGCG_CGLS_CTRL`, `0x3101`, written `0x20003f`), which the reference does not support on this chip
+(`AMD_CG_SUPPORT_GFX_CGCG` is commented out in `si.c`) and turns off again with that last step (`0x20003c`). So this driver has run in a state the reference
+leaves before any program draws. That this is what keeps the level up is still a guess.
+
+- `Up::gate_clocks` does as `gfx_v6_0_set_clockgating_state` and `si_dma_set_clockgating_state` do: gating unit by unit on, that of the whole block off.
+- `si_render=1` makes it, once, so after power management as in the reference, and before any program's work. The level read just before and just after it, idle, tests the guess on one GPU.
+- It reads the run list controller's status, which after a fault reset the Mac (18.30), so it is left out if there has been a fault. For the same reason it is not undone when the engines stop, as the
+  reference would: they do not start again before a power off.
+
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
 Method: every path this document names was checked against the tree, every crate's dependencies and size

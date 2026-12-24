@@ -586,6 +586,56 @@ fn a_stop_after_any_step_turns_all_off() {
     }
 }
 
+/// The engines' clocks stop unit by unit and not as a whole, which the
+/// golden settings turn on and the reference turns off again.
+#[test]
+fn the_clock_gating_ends_as_the_references_does_and_is_set_once() {
+    const COARSE: u32 = 0x3101;
+    let card = Card::new();
+    card.set(0x342f, 0x180);
+    let mut engines = Engines::default();
+    assert_eq!(card.start(&mut engines, Some(Step::DmaRings)), Ok(()));
+    assert_eq!(card.at(COARSE), 0x0020_003f);
+    assert_eq!(card.at(0x3100), 0xffff_fffc);
+
+    card.touched.borrow_mut().clear();
+    assert!(card.with(AREA, |m| up(&mut engines).gate_clocks(m)));
+    assert_eq!(card.at(COARSE), 0x0020_003c);
+    assert_eq!(card.at(0x3100), 0xffff_ffc0);
+    assert_eq!(card.at(0x342f), 0x80);
+    assert_eq!((card.at(0x3430), card.at(0x3630)), (0x100, 0x100));
+    // The run list controller runs again, and is told of idleness.
+    assert_eq!(card.at(RUN_LIST), 1);
+    assert_eq!(card.at(0x306a) & 0x18_0000, 0x18_0000);
+    // What the golden settings had right already is not written.
+    let written: Vec<u32> = card.touched.borrow().iter().copied().collect();
+    assert_eq!(
+        written,
+        [
+            0x306a, RUN_LIST, 0x3100, COARSE, 0x3115, 0x3116, 0x3117, 0x342f, 0x3430, 0x3630
+        ]
+    );
+
+    // Once is enough, and the engines still work.
+    card.touched.borrow_mut().clear();
+    assert!(!card.with(AREA, |m| up(&mut engines).gate_clocks(m)));
+    assert!(card.touched.borrow().is_empty());
+    assert!(card.with(AREA, |m| engines.try_out(m, Trial::Process)));
+    assert!(matches!(engines, Engines::Up(_)));
+}
+
+/// After a fault, what it reads would hang the machine.
+#[test]
+fn after_a_fault_the_clock_gating_is_left_alone() {
+    let card = Card::new();
+    let mut engines = Engines::default();
+    assert_eq!(card.start(&mut engines, Some(Step::DmaRings)), Ok(()));
+    assert!(card.with(AREA, |m| engines.try_out(m, Trial::Fault)));
+    card.touched.borrow_mut().clear();
+    assert!(!card.with(AREA, |m| up(&mut engines).gate_clocks(m)));
+    assert!(card.touched.borrow().is_empty());
+}
+
 /// The picture's controller is not written, whether the engines come up, are
 /// stopped or fail: only the golden settings reach the display's block, as
 /// the reference's do under a picture.

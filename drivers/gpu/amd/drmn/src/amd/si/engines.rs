@@ -449,10 +449,16 @@ impl SiEngines {
     /// [`SiEngines::end_render`]. Whether it did.
     fn begin_render(&self, s: &Sleepable, engines: &mut Engines) -> bool {
         let shared = self.shared.lock().clone();
-        let (Engines::Up(up), Some(shared)) = (&*engines, shared) else {
+        let (Engines::Up(up), Some(shared)) = (&mut *engines, shared) else {
             self.log(format_args!("not up: {}", describe(engines)));
             return false;
         };
+        // After power management, if it was to be started, and before any
+        // program's work.
+        let gated = shared.with(&|_| {}, |machine| up.gate_clocks(machine));
+        if gated {
+            self.log(format_args!("clock gating as the reference leaves it"));
+        }
         let gpu = Arc::clone(shared.gpu());
         let Some(found) = self.found(&gpu) else {
             self.log(format_args!("no render node: the video BIOS was not read"));

@@ -43,6 +43,16 @@ mod reg {
     pub(super) const UCODE_DATA: u32 = 0x30cc;
     pub(super) const RUN_LIST_STATUS: u32 = 0x30d3;
     pub(super) const SERDES_BUSY: [u32; 2] = [0x3119, 0x311a];
+    /// Which units, by two masks, and what they are told.
+    pub(super) const SERDES_MASKS: [u32; 2] = [0x3115, 0x3116];
+    pub(super) const SERDES_WRITE: u32 = 0x3117;
+    /// `CGTS_SM_CTRL_REG`, `CP_MEM_SLP_CNTL`, `RLC_CGTT_MGCG_OVERRIDE`,
+    /// `RLC_CGCG_CGLS_CTRL` and `CB_CGTT_SCLK_CTRL`.
+    pub(super) const SHADER_GATING: u32 = 0x2454;
+    pub(super) const COMMAND_SLEEP: u32 = 0x3079;
+    pub(super) const FINE_OVERRIDE: u32 = 0x3100;
+    pub(super) const COARSE: u32 = 0x3101;
+    pub(super) const COLOR_GATING: u32 = 0x2698;
 }
 
 /// The chip's shape: shader engines, arrays in each, and what each array
@@ -303,6 +313,51 @@ pub fn stop_run_list(registers: &dyn Window, delay_us: &dyn Fn(u64)) -> bool {
     let quiet = idle_interrupts(registers, delay_us, false);
     let [first, second] = reg::SERDES_BUSY.map(|r| wait_zero(registers, delay_us, r));
     quiet && first && second
+}
+
+/// Sets the block's clock gating as the reference leaves it
+/// (`gfx_v6_0_set_clockgating_state`): each unit's clock stops when it has
+/// no work, and the whole block's does not. The golden settings turn the
+/// second on, which the reference does not support on this chip.
+///
+/// This reads the run list controller's status, which after a translation
+/// fault is not to be done.
+pub(super) fn gate_clocks(registers: &dyn Window, delay_us: &dyn Fn(u64)) {
+    const RUNS: u32 = 1;
+    const COARSE_ON: u32 = 0b11;
+    let read = |r: u32| registers.read32(r as usize * 4);
+    let write = |r: u32, v: u32| registers.write32(r as usize * 4, v);
+    let change = |r: u32, to: &dyn Fn(u32) -> u32| {
+        let held = read(r);
+        if to(held) != held {
+            write(r, to(held));
+        }
+    };
+
+    idle_interrupts(registers, delay_us, false);
+    change(reg::SHADER_GATING, &|_| 0x9694_0200);
+    change(reg::COMMAND_SLEEP, &|v| v | 1);
+    change(reg::FINE_OVERRIDE, &|v| v & !0x3f);
+    // The units are told with the controller halted.
+    let control = read(RUN_LIST_CONTROL);
+    if control & RUNS != 0 {
+        write(RUN_LIST_CONTROL, control & !RUNS);
+        for r in reg::SERDES_BUSY {
+            wait_zero(registers, delay_us, r);
+        }
+    }
+    for mask in reg::SERDES_MASKS {
+        write(mask, u32::MAX);
+    }
+    write(reg::SERDES_WRITE, 0x00d0_00ff);
+    change(RUN_LIST_CONTROL, &|_| control);
+
+    idle_interrupts(registers, delay_us, false);
+    for _ in 0..4 {
+        read(reg::COLOR_GATING);
+    }
+    change(reg::COARSE, &|v| v & !COARSE_ON);
+    idle_interrupts(registers, delay_us, true);
 }
 
 /// Loads the run list controller and starts it (`gfx_v6_0_rlc_resume`).

@@ -17,6 +17,8 @@ mod reg {
     pub(super) const BUFFER_CNTL: u32 = 0x3409;
     pub(super) const CNTL: u32 = 0x340b;
     pub(super) const SEMAPHORE_TIMERS: [u32; 2] = [0x3411, 0x3412];
+    pub(super) const POWER_CNTL: u32 = 0x342f;
+    pub(super) const CLOCK_CNTL: u32 = 0x3430;
 }
 
 const RING_ENABLE: u32 = 1 << 0;
@@ -81,6 +83,18 @@ pub fn start(registers: &dyn Window, engine: Engine, place: &Place) -> bool {
 pub fn stop(registers: &dyn Window, engine: Engine) {
     let at = engine.at(reg::RING_CNTL);
     registers.write32(at, registers.read32(at) & !RING_ENABLE);
+}
+
+/// Lets an engine's clocks stop, and its memory sleep, when it has no work
+/// (`si_dma_set_clockgating_state`).
+pub(super) fn gate_clocks(registers: &dyn Window, engine: Engine) {
+    const MEMORY_STAYS_ON: u32 = 1 << 8;
+    let at = engine.at(reg::POWER_CNTL);
+    let held = registers.read32(at);
+    if held & MEMORY_STAYS_ON != 0 {
+        registers.write32(at, held & !MEMORY_STAYS_ON);
+    }
+    registers.write32(engine.at(reg::CLOCK_CNTL), 0x100);
 }
 
 /// Tells an engine how far its ring is written, in words from its start.

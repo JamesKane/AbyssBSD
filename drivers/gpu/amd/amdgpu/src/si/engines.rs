@@ -571,6 +571,8 @@ pub struct Up {
     map: Map,
     config: Config,
     written: [Written; QUEUES],
+    /// [`Up::gate_clocks`] was called.
+    gated: bool,
 }
 
 /// One GPU's engines since power on.
@@ -639,6 +641,7 @@ impl Engines {
                 map,
                 config,
                 written: run.written,
+                gated: false,
             }),
             _ => {
                 take_down(machine);
@@ -685,6 +688,23 @@ impl Up {
     #[must_use]
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// The last of the reference's start, made once the rest is done, power
+    /// management's included (`amdgpu_device_set_cg_state`): the clock gating
+    /// it leaves the engines with. Once, and not after a fault, when what it
+    /// reads would hang the machine. It is not undone: the engines are not
+    /// started again before a power off. Whether it was made now.
+    pub fn gate_clocks(&mut self, machine: &Machine<'_>) -> bool {
+        if self.gated || machine.interrupts.counts().faults != 0 {
+            return false;
+        }
+        self.gated = true;
+        graphics::gate_clocks(machine.registers, machine.delay_us);
+        for engine in Engine::ALL {
+            dma_engine::gate_clocks(machine.registers, engine);
+        }
+        true
     }
 
     /// Gives `queue` the packets `write` appends, with a fence after
