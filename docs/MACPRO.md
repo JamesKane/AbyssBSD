@@ -377,9 +377,14 @@ The planned checks:
   83-84 °C and the GPUs at 71 and 72 °C, with the processor at a steady 100 W and the machine near 187 W. `TA0V` rose from 25.5 to
   37 °C over the last 12 minutes, as the fan sped up; the limit came with nothing else recorded still rising. `MSLT` was 0 again
   10 seconds after the load and stayed 0, where ours went to 100 within 2 minutes. One run.
-- So this machine meets its limit under this load whoever manages the GPUs, and the 30-minute exit cannot be judged on it until its
-  cooling has been looked at. Ours to explain still: the GPUs that never level off, and the limit that latches.
-- **Left:** the machine's air flow (the owner may look), then the macOS run again; bus 6's GPU.
+- **Out of its shelf, macOS holds the same load for the full 30 minutes** (the owner moved the Mac to an open area; nothing else about
+  it was changed): `MSLT` stayed 0 throughout. The CPU levelled off at 80-82 °C and the GPUs at 67 and 68 °C, the fan stayed below
+  1210 rpm where the shelf took it to 2600, and `TA0V` stayed at 27-28 °C. The processor drew the same 100 W. The load began with the
+  GPUs about 3 °C cooler, after 43 minutes of uptime. One run.
+- So the shelf, most likely by returning the warm exhaust to the intake, was behind macOS's limit, and probably had a part in ours:
+  every AbyssBSD run above was made in it. None of them can be used to judge the 30-minute exit.
+- **Left:** the 30-minute load under AbyssBSD in the open, from a power-off. It will also show whether our GPUs level off there. The
+  limit that latches is still to explain, and bus 6's GPU to manage.
 - **Root port 3 is probably the rear socket that never responded**: it logs three `Transaction` failures at every boot, and again
   when a Sound Blaster went into that socket. The enclosure ran at USB 2 speed in two sockets with a USB-C
   to USB-A cable; with a USB-C to USB-C cable through the hub it runs at 5 Gb/s (142 MB/s read), so the first cable is suspected.
