@@ -2703,7 +2703,8 @@ Nothing runs at attach.
 
 **All up or all off.** A run that stops before step 10, as asked or by a failure, and a trial that fails, turn everything off
 again: DMA engines, command processor, run list controller, interrupts, translation, and last the PCI function's
-bus mastering, which is on only from step 5. A failure first logs 28 status registers as they were.
+bus mastering, which is on only from step 5. A failure is logged first, then the status of each part. Each part is named, and waited
+on for a second, before it is read and before it is turned off.
 
 **One run that writes per power-on, and either the engines or power management, not both yet.** Each refuses a GPU that is not as
 it was at power on, and the other leaves the memory engine running. Until that is joined up, the engines run at
@@ -2722,17 +2723,29 @@ packets, walks a process's directory and interrupts through the real handler:
 
 The model found one fault in the handler: an interrupt whose entry ended exactly at the ring's end was not seen until the next.
 
-**Not checked anywhere:** `drmn`'s half, and everything only silicon can say: that video memory is reached through BAR 0 before the
-graphics block is configured, that this GPU's message interrupts arrive, that the rings run with no power management.
+**On the machine (2026-12-24, `8f1d2639`),** bus 2's GPU from a cold boot, `kldload amdgpu` by hand:
 
-**The first run,** on the GPU at bus 2 from a cold boot, the machine idle, `kldload amdgpu` by hand. It needs `tahiti_pfp.bin`,
-`tahiti_me.bin`, `tahiti_ce.bin` and `tahiti_rlc.bin` beside the two files power management takes (18.27).
+- the checks: bus 2 passes with the reference's memory map; bus 6 refuses with `DisplaysOn(20)`, its picture undisturbed;
+- **all ten steps at the first try:** each of the five rings passed its test, wrote its fence and interrupted once; 32 compute units;
+  no fault;
+- **`si_engines_try=1` passed:** every ring worked in a process's address space;
+- **`si_engines_try=2`, the fault on purpose, ended in a machine check** that reset the Mac within seconds. It then started macOS, whose
+  report of the firmware's error record names two reads that were never answered: `0xa070c340`, in this GPU's register window the 64 bytes
+  from dword `0x30d0`, where `RLC_STAT` (`0x30d3`) is, and `0xa0760040`, the same card's sound function. So the whole card had
+  stopped answering.
 
-1. `sysctl dev.drmn.0.si_engines=0` passes; `dev.drmn.1` refuses with `DisplaysOn(20)`. Anything else stops here.
-2. `sysctl dev.drmn.0.si_engines=10`. A stop short of it gains nothing: each step is named before it is made, and a failure turns
-   everything off.
-3. `si_engines_try=1`, then `=2`.
-4. `si_engines_stop=1`; save the messages; **power off**.
+Nothing reads `RLC_STAT` in that trial but what follows a failure: the status registers, which then included it, or turning the run list
+controller off. Neither had run on the machine before, and the log of the trial was only fetched at its end. So **two
+explanations are open:** the trial failed in some smaller way and what followed hung the card, or the fault did. Since then the status
+registers are those the reference lets a process read at any time, and the log names each part before it is touched.
+
+**The next runs,** each from a power-off, with the log followed over the network as it is written:
+
+1. `si_engines=10`, `si_engines_try=1`, `si_engines_stop=1`: turning off engines that are well. Power off.
+2. `si_engines=10`, `si_engines_try=2`: the last line says what hung, if it does. Power off.
+
+The files needed are `tahiti_pfp.bin`, `tahiti_me.bin`, `tahiti_ce.bin` and `tahiti_rlc.bin`, beside the two power management
+takes (18.27).
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

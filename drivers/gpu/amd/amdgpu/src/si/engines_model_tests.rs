@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::vec::Vec;
 
 use super::engines::{
-    Area, Counts, Engines, Event, Files, Interrupts, Machine, Memory, QUEUES, Queue, Refusal,
-    SYSTEM_BYTES, Step, StepError, Up, VIDEO_BYTES,
+    Area, Block, Counts, Engines, Event, Files, Interrupts, Machine, Memory, Part, QUEUES, Queue,
+    Refusal, SYSTEM_BYTES, Step, StepError, Up, VIDEO_BYTES,
 };
 use super::firmware::tests::file;
 use super::memory_hub::{Fault, INVALIDATE_REQUEST, Map, PROCESS_CONTEXTS, base_register};
@@ -558,6 +558,41 @@ fn a_stop_after_any_step_turns_all_off() {
     }
 }
 
+/// After a failure each part is named before it is read, all before
+/// anything is turned off, and then before it is turned off.
+fn told_then_off(events: &[Event]) {
+    let off = [
+        Part::Dma,
+        Part::CommandProcessor,
+        Part::RunList,
+        Part::Interrupts,
+        Part::Translation,
+        Part::BusMastering,
+    ];
+    let (read, turned) = events.split_at(events.len() - off.len() - 1);
+    assert_eq!(turned[..off.len()], off.map(Event::TurningOff));
+    assert_eq!(turned[off.len()], Event::Off);
+    assert_eq!(read[0], Event::Reading(Block::Memory));
+    let mut blocks = Vec::new();
+    for event in read {
+        match event {
+            Event::Reading(block) => blocks.push(*block),
+            // `RLC_STAT` once reset the machine.
+            Event::Status(register, _) => assert_ne!(*register, 0x30d3),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        blocks,
+        [
+            Block::Memory,
+            Block::Interrupts,
+            Block::Dma,
+            Block::Graphics
+        ]
+    );
+}
+
 #[test]
 fn a_step_that_fails_turns_all_off() {
     let graphics = Queue::ALL[0];
@@ -588,19 +623,13 @@ fn a_step_that_fails_turns_all_off() {
             other => panic!("{broken:?}: {other:?}"),
         }
         let events = card.events.take();
-        let [
-            ..,
-            Event::Before(s),
-            Event::Failing(e, registers),
-            Event::TakingDown,
-        ] = events.as_slice()
-        else {
-            panic!("{broken:?}: {events:?}");
-        };
-        assert_eq!((*s, *e), (step, error));
-        // As it was before it was all turned off: the ring's write pointer.
-        let written = registers.iter().find(|(r, _)| *r == 0x3045).unwrap().1;
-        assert_eq!(written != 0, step == Step::GraphicsRing, "{broken:?}");
+        let failing = events
+            .iter()
+            .position(|e| matches!(e, Event::Failing(_)))
+            .unwrap();
+        assert_eq!(events[failing - 1], Event::Before(step));
+        assert_eq!(events[failing], Event::Failing(error));
+        told_then_off(&events[failing + 1..]);
         card.all_off();
     }
 }
@@ -775,7 +804,11 @@ fn a_process_has_every_ring_do_its_work_and_a_fault_does_no_harm() {
     assert!(fault.write);
     let process = [Event::Trying(Trial::Process), Event::Passed(Trial::Process)];
     let mut expected = process.repeat(3);
-    expected.extend([Event::Trying(Trial::Fault), Event::Passed(Trial::Fault)]);
+    expected.extend([
+        Event::Trying(Trial::Fault),
+        Event::Faulted(Some((0x51_2345, 1))),
+        Event::Passed(Trial::Fault),
+    ]);
     assert_eq!(card.events.take(), expected);
     up(&mut engines);
 }

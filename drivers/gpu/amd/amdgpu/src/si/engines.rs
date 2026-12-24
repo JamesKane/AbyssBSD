@@ -34,20 +34,52 @@ mod reg {
     pub(super) const MEMORY_SHAPE: u32 = 0x9d8;
     /// `IH_CNTL`, whose bit 0 lets the GPU raise interrupts.
     pub(super) const INTERRUPT_CONTROL: u32 = 0xf86;
-    /// `GRBM_STATUS`, `GRBM_STATUS2`, those of the two shader engines,
-    /// `SRBM_STATUS`, `SRBM_STATUS2`; `CP_STAT`, `CP_BUSY_STAT`, the three
-    /// `CP_STALLED_STAT`s; each command ring's read and write pointers;
-    /// `RLC_STAT`; the interrupt ring's pointers; each DMA engine's status
-    /// and pointers; the last fault's address and status.
-    pub(super) const SNAPSHOT: [u32; super::SNAPSHOT] = [
-        0x2004, 0x2002, 0x2005, 0x2006, 0x394, 0x393, 0x21a0, 0x219f, 0x219d, 0x219e, 0x219c,
-        0x21c0, 0x3045, 0x21bf, 0x3064, 0x21be, 0x3069, 0x30d3, 0xf82, 0xf83, 0x340d, 0x3402,
-        0x3403, 0x360d, 0x3602, 0x3603, 0x53f, 0x537,
-    ];
 }
 
-/// How many registers [`Event::Failing`] tells of.
-pub const SNAPSHOT: usize = 28;
+/// A part of the GPU whose status is read after a failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Block {
+    Memory,
+    Interrupts,
+    Dma,
+    Graphics,
+}
+
+/// What is read of each, the least likely to hang the GPU first: a read that
+/// is never answered resets the whole machine, as one of the run list
+/// controller's status (`RLC_STAT`) did on 2026-12-24. So of the graphics
+/// block only what the reference lets a process read at any time
+/// (`si_allowed_read_registers`) is.
+const STATUS: [(Block, &[u32]); 4] = [
+    // `SRBM_STATUS`, `SRBM_STATUS2`; the last fault's address and status.
+    (Block::Memory, &[0x394, 0x393, 0x53f, 0x537]),
+    // The ring's read and write pointers.
+    (Block::Interrupts, &[0xf82, 0xf83]),
+    // Each engine's status and pointers.
+    (
+        Block::Dma,
+        &[0x340d, 0x3402, 0x3403, 0x360d, 0x3602, 0x3603],
+    ),
+    // `GRBM_STATUS`, `GRBM_STATUS2`, those of the shader engines, `CP_STAT`
+    // and the three `CP_STALLED_STAT`s.
+    (
+        Block::Graphics,
+        &[
+            0x2004, 0x2002, 0x2005, 0x2006, 0x21a0, 0x219d, 0x219e, 0x219c,
+        ],
+    ),
+];
+
+/// A part that is turned off, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Dma,
+    CommandProcessor,
+    RunList,
+    Interrupts,
+    Translation,
+    BusMastering,
+}
 
 /// Where the driver's own things are in its part of video memory, from
 /// [`Area::video`].
@@ -445,10 +477,6 @@ impl Files {
 }
 
 /// What a run goes through, for the caller's log.
-#[allow(
-    clippy::large_enum_variant,
-    reason = "one is made at a time, on the stack of a thread that has room"
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// Every check passed.
@@ -460,13 +488,21 @@ pub enum Event {
     MemoryBusy,
     /// A ring passed its test, wrote its fence and interrupted.
     Works(Queue),
-    /// A step or a trial failed: how the GPU was, before anything is turned off. Each
-    /// register's dword index and value.
-    Failing(StepError, [(u32, u32); SNAPSHOT]),
+    /// A step or a trial failed. Nothing has been read since.
+    Failing(StepError),
+    /// The status of a part is about to be read, before anything is turned
+    /// off; then a register's dword index and value.
+    Reading(Block),
+    Status(u32, u32),
+    /// The fault made on purpose was told of, or was not in time: the last
+    /// one's page and context.
+    Faulted(Option<(u32, u8)>),
     Trying(Trial),
     Passed(Trial),
-    /// Everything is being turned off again.
-    TakingDown,
+    /// A part is about to be turned off.
+    TurningOff(Part),
+    /// Everything is off.
+    Off,
 }
 
 /// The GPU as a run reaches it.
@@ -1011,9 +1047,16 @@ impl Run<'_> {
     }
 }
 
+/// Says what failed, then how the GPU is, a part at a time.
 fn tell_failing(machine: &Machine<'_>, error: StepError) {
-    let registers = reg::SNAPSHOT.map(|r| (r, machine.registers.read32(r as usize * 4)));
-    (machine.report)(Event::Failing(error, registers));
+    (machine.report)(Event::Failing(error));
+    for (block, registers) in STATUS {
+        (machine.report)(Event::Reading(block));
+        for r in registers {
+            let value = machine.registers.read32(*r as usize * 4);
+            (machine.report)(Event::Status(*r, value));
+        }
+    }
 }
 
 /// Turns everything off, in the reverse order, however far a run got; the
@@ -1024,19 +1067,26 @@ fn take_down(machine: &Machine<'_>) {
         delay_us,
         ..
     } = *machine;
-    (machine.report)(Event::TakingDown);
+    let turning = |part| (machine.report)(Event::TurningOff(part));
+    turning(Part::Dma);
     for engine in Engine::ALL {
         dma_engine::trap_interrupts(registers, engine, false);
         dma_engine::stop(registers, engine);
     }
+    turning(Part::CommandProcessor);
     for ring in Ring::ALL {
         command_ring::fence_interrupts(registers, ring, false);
     }
     command_ring::halt(registers, delay_us);
+    turning(Part::RunList);
     graphics::stop_run_list(registers, delay_us);
+    turning(Part::Interrupts);
+    memory_hub::fault_interrupts(registers, false);
     interrupt_ring::disable(registers);
     delay_us(1000);
-    memory_hub::fault_interrupts(registers, false);
+    turning(Part::Translation);
     memory_hub::disable(registers);
+    turning(Part::BusMastering);
     (machine.bus_master)(false);
+    (machine.report)(Event::Off);
 }

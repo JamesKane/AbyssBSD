@@ -9,7 +9,7 @@
 use alloc::vec::Vec;
 
 use super::command_ring::Ring;
-use super::engines::{Area, Machine, Queue, StepError, Up, wait};
+use super::engines::{Area, Event, Machine, Queue, StepError, Up, wait};
 use super::engines::{system, video};
 use super::memory_hub::{self, Map};
 use super::packets::{command, dma};
@@ -278,7 +278,11 @@ impl<'a> Process<'a> {
         self.finish(up, Queue::ALL[3], commands)?;
         wait(self.machine, || interrupts.counts().faults != before);
         let page = u32::try_from(NOWHERE / page_table::PAGE).unwrap_or(0);
-        match interrupts.last_fault() {
+        let seen = (interrupts.counts().faults != before)
+            .then(|| interrupts.last_fault())
+            .flatten();
+        (self.machine.report)(Event::Faulted(seen));
+        match seen {
             Some((p, c)) if p == page && u32::from(c) == CONTEXT => Ok(()),
             other => Err(StepError::Fault(other)),
         }
