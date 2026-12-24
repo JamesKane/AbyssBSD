@@ -371,8 +371,15 @@ The planned checks:
   the same GPU temperature: the limit came at **21.5 minutes instead of 15**. At 14 minutes the CPU was at 78.4 °C (81.9 before),
   the GPUs at 67.7 and 69.1 °C (72.2 and 72.7). Still no plateau: the GPUs gained about 0.5 °C a minute when it ended, at CPU
   82.0 °C, GPUs 71.5 and 72.6 °C. This run idled 6 minutes first and the other 37 seconds, one run each.
-- **Left:** whether macOS, which manages both GPUs, holds this load for 30 minutes on this machine; the machine's air flow (the
-  owner may look); bus 6's GPU.
+- **macOS 12.7.6 does not hold the load for 30 minutes either**: `MSLT` left 0 (reading 5) at **18.7 minutes**, begun at the same
+  GPU temperature after 8 minutes of idling, and the guard ended it. The fan's minimum stayed at 790: the SMC alone raised the
+  fan, from 4 minutes on, reaching 2600 at 15. The temperatures did level off, unlike ours: from 8 minutes the CPU stayed at
+  83-84 °C and the GPUs at 71 and 72 °C, with the processor at a steady 100 W and the machine near 187 W. `TA0V` rose from 25.5 to
+  37 °C over the last 12 minutes, as the fan sped up; the limit came with nothing else recorded still rising. `MSLT` was 0 again
+  10 seconds after the load and stayed 0, where ours went to 100 within 2 minutes. One run.
+- So this machine meets its limit under this load whoever manages the GPUs, and the 30-minute exit cannot be judged on it until its
+  cooling has been looked at. Ours to explain still: the GPUs that never level off, and the limit that latches.
+- **Left:** the machine's air flow (the owner may look), then the macOS run again; bus 6's GPU.
 - **Root port 3 is probably the rear socket that never responded**: it logs three `Transaction` failures at every boot, and again
   when a Sound Blaster went into that socket. The enclosure ran at USB 2 speed in two sockets with a USB-C
   to USB-A cable; with a USB-C to USB-C cable through the hub it runs at 5 Gb/s (142 MB/s read), so the first cable is suspected.
