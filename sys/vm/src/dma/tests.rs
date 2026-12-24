@@ -740,3 +740,29 @@ fn a_domain_decides_where_it_isolates() {
         assert_eq!(mem.pages_used(), before + once_stopped, "{reach:?}");
     }
 }
+
+/// A graphics buffer's pages are let go when the device cannot reach them,
+/// and not when the IOMMU does not say so.
+#[test]
+fn lent_pages_are_kept_if_the_domain_does_not_confirm() {
+    for (reach, holders) in [
+        (Reach::Gone, 1),
+        (Reach::Remains, 1),
+        (Reach::Unconfirmed, 2),
+    ] {
+        let domain: Arc<dyn IoDomain> = Arc::new(Says(reach));
+        let pages = Arc::new(());
+        let lent = Lent::new(
+            &domain,
+            &[(MIB, PAGE_SIZE)],
+            false,
+            &DmaConstraints::UNLIMITED,
+            Arc::clone(&pages) as _,
+        )
+        .unwrap();
+        assert_eq!(lent.addr(), MIB);
+        assert_eq!(Arc::strong_count(&pages), 2);
+        drop(lent);
+        assert_eq!(Arc::strong_count(&pages), holders, "{reach:?}");
+    }
+}

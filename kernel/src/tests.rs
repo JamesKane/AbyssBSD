@@ -4157,6 +4157,93 @@ ktest! {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+ktest! {
+    /// A Mali GPU that does not reset, and so may be in the middle of an
+    /// access, is not let go of: its driver says so when it is detached,
+    /// and the framework keeps the instance with its registers. The window
+    /// is RAM, as above; here the reset never reads back as completed.
+    fn a_gpu_that_does_not_stop_is_kept() {
+        use bus::{DetachReason, Ident, NodeState, TestIdent};
+        let s = cx();
+        let m = bus::manager();
+        let rcsu = crate::mm::alloc_pages(vm::Order::ZERO).expect("a page");
+        let order = vm::Order::for_bytes(bus_test::gpu::GPU_LEN).expect("an order");
+        let gpu = crate::mm::alloc_pages(order).expect("the window");
+        let at = |pa: addr::PhysAddr| bootproto::layout::dmap(pa).unwrap().get() as *mut u8;
+        // SAFETY: the pages just allocated, through the direct map.
+        unsafe {
+            at(rcsu).write_bytes(0, 4096);
+            at(gpu).write_bytes(0, usize::try_from(bus_test::gpu::GPU_LEN).unwrap());
+        }
+        let reg = |off: usize, v: u32| {
+            // SAFETY: within the window's RAM, aligned.
+            unsafe { at(gpu).add(off).cast::<u32>().write_volatile(v) }
+        };
+        let read = |off: usize| {
+            // SAFETY: as `reg`.
+            unsafe { at(gpu).add(off).cast::<u32>().read_volatile() }
+        };
+        for (off, v) in [
+            (0x000, 0xa867_0000),
+            (0x014, 0x2830),
+            (0x018, 0xff),
+            (0x020, 1 << 8),
+            (0x100, 0xf),
+            (0x110, 1),
+            (0x120, 1),
+        ] {
+            reg(off, v);
+        }
+        bus_test::gpu::WINDOWS[0].store(rcsu.get(), Ordering::Relaxed);
+        bus_test::gpu::WINDOWS[1].store(gpu.get(), Ordering::Relaxed);
+        let claims = m.claims();
+        let mut drivers = m.add_drivers(&s, &[panthor_driver::POWER_DRIVER, panthor_driver::DRIVER]);
+        let gb = m.add_child(&s, m.root(), Ident::Test(TestIdent { model: 42 }), None, alloc::vec![], &[]);
+        m.wait_idle(&s);
+        let dev = m
+            .children(gb, &s)
+            .into_iter()
+            .find(|&c| m.nameunit(c, &s).is_some_and(|n| n.starts_with("panthor")))
+            .expect("the Mali driver took the device");
+        // The reset fails from here. Idle, the driver soon wants to switch
+        // the GPU off, for which it resets it. If it had done so already
+        // (the GPU block is masked), the device is attached again.
+        for _ in 0..20 {
+            reg(0x020, 0);
+            if read(0x020 + 8) != 0 {
+                break;
+            }
+            reg(0x020, 1 << 8);
+            m.detach(dev, DetachReason::Requested, &s).expect("detach");
+            m.probe_and_attach(dev, &s).expect("attach");
+            m.wait_idle(&s);
+        }
+        assert_ne!(read(0x020 + 8), 0, "it sleeps before it can be stopped from it");
+        // It masks the block when it goes to sleep, and then polls for the
+        // reset for 100 ms.
+        for _ in 0..500 {
+            if read(0x020 + 8) == 0 {
+                break;
+            }
+            m.sleep_ms(&s, 10);
+        }
+        assert_eq!(read(0x020 + 8), 0, "it never went to sleep");
+        m.sleep_ms(&s, 300);
+        m.detach(dev, DetachReason::Requested, &s).expect("detach");
+        assert_eq!(m.state(dev, &s), Some(NodeState::NotPresent));
+        assert!(m.claims() > claims, "the registers of a GPU that did not stop were given back");
+        m.shutdown_under(gb, &s);
+        m.delete_child(gb, DetachReason::Gone, &s);
+        let _ = m.remove_drivers(&s, &mut drivers, false);
+        for w in &bus_test::gpu::WINDOWS {
+            w.store(0, Ordering::Relaxed);
+        }
+        let _ = m.take_events();
+        // The window's pages stay the kept instance's.
+    }
+}
+
 ktest! {
     fn companion_dependencies_hold_the_node() {
         use bus::{Ident, NodeState, TestIdent};
@@ -8251,7 +8338,9 @@ mod user_memory {
                 if mount /dev/md7 /mnt/b 2>/dev/null; then exit 7; fi; \
                 if mount -o ro /dev/md7 /mnt/b 2>/dev/null; then exit 8; fi; \
                 exec 4< /mnt/a/f; umount -f /mnt/a || exit 9; \
-                mount /dev/md7 /mnt/b || exit 10; [ \"$(cat /mnt/b/f)\" = hello ] || exit 11; \
+                mount /dev/md7 /mnt/b || exit 10; r=$(cat /mnt/b/f); \
+                if [ \"$r\" != hello ]; then echo \"read [$r], cat again:\"; cat /mnt/b/f; \
+                    ls -lis /mnt/b/f; md5 /mnt/b/f; md5 /dev/fd/4; exit 11; fi; \
                 exec 4<&-; umount /mnt/b || exit 12; \
                 fsck_ffs -f -n /dev/md7 > /dev/null 2>&1 || exit 13; \
                 mdconfig -d -u 7 || exit 14; exit 0";

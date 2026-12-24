@@ -176,6 +176,10 @@ pub(crate) struct Dev {
     hung: SpinLock<Option<&'static str>>,
     /// How often it was, and the GPU reset for it.
     resets: AtomicU64,
+    /// Held while pending interrupt bits are read, cleared and acted on without the core lock, and
+    /// across a reset, whose poll for the firmware's signal reads the same bits. Taken alone, or
+    /// inside the core lock.
+    events: Mutex<()>,
     /// Woken when jobs may have finished; and the waiters that asked to be told.
     pub(crate) done: WaitQueue,
     pub(crate) wakers: SpinLock<Vec<Arc<dyn vfs::event::Wake>>>,
@@ -186,6 +190,7 @@ pub(crate) struct Dev {
 }
 
 static CORE_LOCK: LockClass = LockClass::new("panthor core", 410);
+static EVENTS_LOCK: LockClass = LockClass::new("panthor events", 420);
 
 /// The GPU-control events the interrupt takes (03 §3.8.4, without the cache-flush completion,
 /// which the flushes poll for).
@@ -262,7 +267,7 @@ impl Dev {
         if self.boot_failed.lock().is_some() {
             return Err(Errno::ENODEV);
         }
-        let booted = image.and_then(|image| {
+        let booted = image.map_err(|why| (why, None)).and_then(|image| {
             mcu::boot(s, &on.gpu, &self.tag, &self.info, self.core_hz, image, &log)
         });
         match booted {
@@ -278,8 +283,12 @@ impl Dev {
                 control::unmask_block(&on.gpu, panthor::regs::JOB_INT, u32::MAX);
                 Ok(())
             }
-            Err(why) => {
+            Err((why, running)) => {
                 self.log(format_args!("MCU boot failed: {why}"));
+                if let Some(b) = running {
+                    self.stuck.store(true, Ordering::Relaxed);
+                    core.keep(b);
+                }
                 *self.boot_failed.lock() = Some(why);
                 Err(Errno::ENODEV)
             }
@@ -353,6 +362,7 @@ impl Hw<'_> {
             self.gpu.read32(panthor::regs::MCU_STATUS),
             panthor::csf::halt_status(&mcu::SharedMem(&fw.sections[fw.shared]), &fw.iface)
         ));
+        let events = self.events.lock(s);
         self.resets.fetch_add(1, Ordering::AcqRel);
         for block in BLOCKS {
             control::mask_block(self.gpu, block);
@@ -364,6 +374,10 @@ impl Hw<'_> {
             self.abandon(core, "it did not reset");
             return false;
         }
+        // What was pending is of address spaces and groups that are gone.
+        for block in BLOCKS {
+            self.gpu.write32(block + panthor::regs::INT_CLEAR, u32::MAX);
+        }
         let lost = self.unseat(core, kept);
         let log = |a: core::fmt::Arguments<'_>| self.log(a);
         let again = match &core.fw {
@@ -372,6 +386,7 @@ impl Hw<'_> {
                 .map_err(|why| (why, fw.stop(s, self.gpu, &log))),
             None => Ok(()),
         };
+        drop(events);
         match again {
             Ok(()) => {
                 control::unmask_block(self.gpu, panthor::regs::JOB_INT, u32::MAX);
@@ -404,8 +419,13 @@ impl Hw<'_> {
         {
             if let Err(why) = fw.restart(s, self.gpu, &self.info, self.core_hz, &log) {
                 // Unusable from here on (05 §5.7.3).
-                fw.stop(s, self.gpu, &log);
-                self.lost(&mut core, why);
+                if fw.stop(s, self.gpu, &log) {
+                    self.lost(&mut core, why);
+                } else {
+                    // Its supplies stay up, as it may be in the middle of an access.
+                    self.abandon(&mut core, why);
+                    return Ok(());
+                }
                 return Err(why);
             }
             control::unmask_block(self.gpu, panthor::regs::JOB_INT, u32::MAX);
@@ -462,7 +482,7 @@ impl Dev {
     fn abandon(&self, core: &mut work::Core, why: &'static str) {
         self.stuck.store(true, Ordering::Relaxed);
         self.lost(core, why);
-        core.keep_forever();
+        core.keep_all();
     }
 
     /// The firmware is taken for dead: the driver's thread resets the GPU ([`Hw::recover`]).
@@ -507,7 +527,11 @@ fn worker(d: &Arc<Dev>, s: &Sleepable) {
                     d.hw(&on).recover(&mut core, s);
                 }
                 // Without power nothing hangs, and with it the firmware starts afresh.
-                Err(_) => *d.hung.lock() = None,
+                // Under the core lock, for one that has just said so and is about to recover.
+                Err(_) => {
+                    let _core = d.core.lock(s);
+                    *d.hung.lock() = None;
+                }
             }
         }
         let closed: Vec<u64> = core::mem::take(&mut *d.closed.lock());
@@ -565,6 +589,7 @@ fn irq_thread(p: &Panthor, line: usize, s: &Sleepable) {
         _ => GPU_EVENTS,
     };
     loop {
+        let events = d.events.lock(s);
         let resets = d.resets.load(Ordering::Acquire);
         let bits = d.gpu.read32(block + panthor::regs::INT_RAWSTAT) & enabled();
         if bits == 0 {
@@ -577,6 +602,7 @@ fn irq_thread(p: &Panthor, line: usize, s: &Sleepable) {
             d.mmu_mask.fetch_and(!(bits & 0xFFFF), Ordering::AcqRel);
             d.stop_faulted(bits);
         }
+        drop(events);
         let mut core = d.core.lock(s);
         // Events of the firmware before a reset mean nothing to the one after it.
         if d.resets.load(Ordering::Acquire) != resets {
@@ -718,6 +744,7 @@ impl Driver for Panthor {
             gone: AtomicBool::new(false),
             queue: WaitQueue::new(),
             core: Mutex::new(&CORE_LOCK, work::Core::new(info.as_present)),
+            events: Mutex::new(&EVENTS_LOCK, ()),
             boot_failed: SpinLock::new(None),
             status: SpinLock::new("MCU not started".into()),
             stuck: AtomicBool::new(false),
@@ -869,28 +896,30 @@ impl Driver for Panthor {
         let on = d.power.try_hold();
         let mut core = d.core.lock(s);
         d.gone.store(true, Ordering::Release);
-        // No job finishes from here on: each one's fence is signaled, with an error status, so
-        // nothing waits for a GPU that is not there.
-        d.fail_all(&mut core);
-        let fw = core.fw.take();
-        match &on {
+        let stopped = match &on {
             Some(on) => {
-                if let Some(b) = fw {
-                    b.shut_down(s, &on.gpu, &|a| d.log(a));
-                }
+                let stopped = match &core.fw {
+                    Some(fw) => fw.stop(s, &on.gpu, &|a| d.log(a)),
+                    None => control::soft_reset(&on.gpu, &mut Spin).is_ok(),
+                };
                 // The handlers are still there: the framework removes them next.
                 for block in BLOCKS {
                     on.gpu.write32(block + panthor::regs::INT_MASK, 0);
                 }
+                stopped
             }
             // Its power failed part-way: whether the MCU still runs is not known.
-            None if fw.is_some() => {
-                d.log(format_args!(
-                    "no power to stop with: the firmware's memory is kept"
-                ));
-                core::mem::forget(fw);
-            }
-            None => {}
+            None => core.fw.is_none() && !d.stuck.load(Ordering::Relaxed),
+        };
+        // No job finishes from here on: each one's fence is signaled, with an error status, so
+        // nothing waits for a GPU that is not there. Not before it has stopped: whoever waited may
+        // use the job's buffers again.
+        d.fail_all(&mut core);
+        if !stopped {
+            // The memory stays where it is, in the instance, which the framework keeps.
+            cx.still_running("the GPU did not stop");
+        } else if core.fw.take().is_some() {
+            d.log(format_args!("MCU stopped, slot 0 unbound"));
         }
         drop(core);
         d.wake_all();

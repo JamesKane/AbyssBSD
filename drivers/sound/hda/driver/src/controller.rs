@@ -134,6 +134,9 @@ impl Regs {
 /// One controller: its registers and rings. The codecs' drivers reach it
 /// through [`Link`]s that hold it weakly, so detaching the controller
 /// never waits on them.
+/// A stream's descriptor list and data.
+type Buffer = (Arc<DmaCoherent<u32>>, Arc<DmaCoherent<u8>>);
+
 pub(crate) struct Controller {
     mmio: Regs,
     flavor: Flavor,
@@ -143,6 +146,9 @@ pub(crate) struct Controller {
     tag: DmaTag,
     /// The first output stream and the first input stream are in use.
     busy: [core::sync::atomic::AtomicBool; 2],
+    /// Buffers of streams that did not stop. They go with this, once the
+    /// controller has stopped, or never (DRIVER-MODEL.md §8.4).
+    stuck: sync::SpinLock<Vec<Buffer>>,
 }
 
 impl core::fmt::Debug for Controller {
@@ -341,11 +347,14 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         if !self.stop() && !self.ctlr.stream_reset(self.sd) {
-            // The engine may still use its memory, so that is never freed,
-            // and the stream stays in use.
-            core::mem::forget((Arc::clone(&self.bdl), Arc::clone(&self.data)));
+            // The engine may still use its memory, which stays the
+            // controller's, and the stream stays in use.
+            self.ctlr
+                .stuck
+                .lock()
+                .push((Arc::clone(&self.bdl), Arc::clone(&self.data)));
             bus::manager().log(format_args!(
-                "hdac: a stream did not stop: its buffer is kept until the next boot"
+                "hdac: a stream did not stop: its buffer is kept while the driver is attached"
             ));
             return;
         }
@@ -550,6 +559,7 @@ impl Hdac {
                 core::sync::atomic::AtomicBool::new(false),
                 core::sync::atomic::AtomicBool::new(false),
             ],
+            stuck: sync::SpinLock::new(Vec::new()),
             rings: Mutex::new(
                 &RING_LOCK,
                 Rings {

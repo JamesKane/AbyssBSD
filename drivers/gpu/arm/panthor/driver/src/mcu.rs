@@ -12,6 +12,7 @@
 //! again from its image when the power is back ([`Booted::restart`], 05 §5.7.3's full reload).
 //! Its address space stays as it is in memory, with the host's own objects in it.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -101,6 +102,8 @@ pub(crate) struct Booted {
     /// MCU ranges given back.
     pub(crate) free_va: Vec<(u64, u64)>,
     pub(crate) git_sha: String,
+    /// Buffers that could not be unmapped: the firmware may still see them.
+    pub(crate) stale: Vec<crate::mem::Kbo>,
 }
 
 /// The MCU's firmware image as read from the filesystem, not yet checked.
@@ -131,13 +134,45 @@ pub(crate) fn read_image(
     Ok(Image { path, file })
 }
 
-/// Boots the MCU with `image`. `log` writes one line.
+/// Boots the MCU with `image`. `log` writes one line. A boot that failed gives back what a GPU
+/// that then did not stop may still use.
 pub(crate) fn boot(
     s: &Sleepable,
     gpu: &Mmio,
     tag: &DmaTag,
     info: &panthor::id::Info,
     core_hz: u64,
+    image: Image,
+    log: &dyn Fn(core::fmt::Arguments<'_>),
+) -> Result<Booted, (&'static str, Option<Box<Booted>>)> {
+    let mut b = load(tag, info, image, log).map_err(|why| (why, None))?;
+    // From here the GPU may use the memory: a failure stops it before the memory goes.
+    match b.bring_up(s, gpu, info, core_hz, log) {
+        Ok(iface) => {
+            log(format_args!(
+                "CSF FW using interface v{}, Features {:#x} Instrumentation features {:#x}",
+                iface.version, iface.features, iface.instr_features
+            ));
+            log(format_args!(
+                "{} command-stream groups of {} streams, {} work registers",
+                iface.groups,
+                iface.streams,
+                iface.work_registers()
+            ));
+            b.iface = iface;
+            Ok(b)
+        }
+        Err(why) => {
+            let stopped = b.stop(s, gpu, log);
+            Err((why, (!stopped).then(|| Box::new(b))))
+        }
+    }
+}
+
+/// The image in memory and mapped, before the GPU is told of it.
+fn load(
+    tag: &DmaTag,
+    info: &panthor::id::Info,
     image: Image,
     log: &dyn Fn(core::fmt::Arguments<'_>),
 ) -> Result<Booted, &'static str> {
@@ -202,7 +237,7 @@ pub(crate) fn boot(
         "MCU address space: {} table pages, root {root:#x}",
         t.pages.len()
     ));
-    let mut b = Booted {
+    Ok(Booted {
         iface: Iface::default(),
         tables: t.pages,
         root,
@@ -213,28 +248,8 @@ pub(crate) fn boot(
         free_va: Vec::new(),
         sections,
         git_sha,
-    };
-    // From here the GPU may use the memory: a failure stops it before the memory goes.
-    match b.bring_up(s, gpu, info, core_hz, log) {
-        Ok(iface) => {
-            log(format_args!(
-                "CSF FW using interface v{}, Features {:#x} Instrumentation features {:#x}",
-                iface.version, iface.features, iface.instr_features
-            ));
-            log(format_args!(
-                "{} command-stream groups of {} streams, {} work registers",
-                iface.groups,
-                iface.streams,
-                iface.work_registers()
-            ));
-            b.iface = iface;
-            Ok(b)
-        }
-        Err(why) => {
-            b.shut_down(s, gpu, log);
-            Err(why)
-        }
-    }
+        stale: Vec::new(),
+    })
 }
 
 /// Starts the MCU on the bound address space and brings its interface up (05 §5.5 steps 4 to 9).
@@ -353,8 +368,9 @@ impl Booted {
 
     /// Stops the MCU, in the order 05 §5.7.1, §5.7.2 and §5.7.4 give: halted at its own pace, the
     /// JOB block masked, disabled and seen disabled, the caches flushed and slot 0 unbound
-    /// (04 §4.3.2), the L2 down. Whether the GPU has let go of the memory; one that does not
-    /// is reset, which ends it too (03 §3.3).
+    /// (04 §4.3.2), the L2 down. Then the GPU is reset in any case: only that ends what the
+    /// shader cores do for a group still on the firmware, through the other address spaces
+    /// (07 §7.12.1). Whether it was, and so has let go of all the memory it was given.
     pub(crate) fn stop(
         &self,
         s: &Sleepable,
@@ -382,33 +398,13 @@ impl Booted {
             && mmu::disable(gpu, &mut Spin, 0).is_ok();
         if !clean {
             log(format_args!(
-                "the MCU did not stop (MCU_STATUS {}): resetting the GPU",
+                "the MCU did not stop (MCU_STATUS {})",
                 gpu.read32(r::MCU_STATUS)
             ));
-            return control::soft_reset(gpu, &mut Spin).is_ok();
-        }
-        if let Err(e) = control::l2_power_down(gpu, &mut Spin) {
+        } else if let Err(e) = control::l2_power_down(gpu, &mut Spin) {
             log(format_args!("L2 power-down: {e:?}"));
         }
-        true
-    }
-
-    /// Stops the MCU for good and frees its memory, or keeps that forever rather than free it
-    /// under a GPU that may still use it.
-    pub(crate) fn shut_down(
-        self,
-        s: &Sleepable,
-        gpu: &Mmio,
-        log: &dyn Fn(core::fmt::Arguments<'_>),
-    ) {
-        if self.stop(s, gpu, log) {
-            log(format_args!("MCU stopped, slot 0 unbound"));
-        } else {
-            log(format_args!(
-                "the GPU did not reset: its firmware's memory is kept"
-            ));
-            core::mem::forget(self);
-        }
+        control::soft_reset(gpu, &mut Spin).is_ok()
     }
 }
 

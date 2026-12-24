@@ -1633,7 +1633,7 @@ mod owner;
 mod tests;
 
 use owner::Block;
-pub use owner::{DmaOwner, quarantined_bytes};
+pub use owner::{DmaOwner, Lent, quarantined_bytes};
 
 /// What modules import from here that only this crate can name.
 pub(crate) fn exports() {
@@ -1642,6 +1642,9 @@ pub(crate) fn exports() {
         DmaTag::floor,
         DmaOwner::stopped,
         DmaOwner::stopping,
+        Lent::new,
+        Lent::take_back,
+        <Lent as core::fmt::Debug>::fmt,
         give_back,
         alloc::vec::Vec::<u64>::push,
         core::ptr::drop_in_place::<alloc::sync::Arc<dyn IoDomain>>,

@@ -18,9 +18,11 @@
 //! rotated on a tick (07 §7.6's mid-slice rotation is not built), and the priorities are not
 //! applied.
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use core::any::Any;
 
 use abi::errno::Errno;
 use drm::gem::Gem;
@@ -67,6 +69,10 @@ pub(crate) struct Core {
     as_slots: Vec<Option<(u64, u32)>>,
     /// Counts submissions, to tell which resident group was used longest ago.
     clock: u64,
+    /// What the GPU may still use although its owner is done with it: something did not answer or
+    /// did not stop. It goes with this, once the driver has stopped the GPU, or never
+    /// (DRIVER-MODEL.md §8.4).
+    kept: Vec<Box<dyn Any + Send>>,
 }
 
 impl Core {
@@ -78,14 +84,21 @@ impl Core {
             csg: Vec::new(),
             as_slots: alloc::vec![None; n.max(1)],
             clock: 0,
+            kept: Vec::new(),
         }
     }
 
-    /// Nothing the GPU was given is ever freed: it could not be stopped.
-    pub(crate) fn keep_forever(&mut self) {
+    /// Keeps `x` from being freed while the GPU may use it.
+    pub(crate) fn keep(&mut self, x: Box<dyn Any + Send>) {
+        self.kept.push(x);
+    }
+
+    /// Nothing the GPU was given is freed: it could not be stopped.
+    pub(crate) fn keep_all(&mut self) {
         self.csg.fill(None);
         self.as_slots.fill(None);
-        core::mem::forget(core::mem::take(&mut self.files));
+        let files = core::mem::take(&mut self.files);
+        self.keep(Box::new(files));
     }
 }
 
@@ -132,6 +145,8 @@ pub(crate) struct Vm {
     heaps: Option<HeapPool>,
     /// Kernel buffers no longer used, kept until the VM goes (the GPU may have read them).
     retired: Vec<Kbo>,
+    /// The same of groups' sync objects, which jobs' fences may hold longer still.
+    retired_syncs: Vec<Arc<Kbo>>,
     /// Groups using it.
     users: u32,
     /// Its handle was destroyed; it goes when its last group does.
@@ -231,7 +246,7 @@ impl Booted {
             free: core::mem::take(&mut self.free_va),
         };
         let r = mem::kbo(
-            d.gpu,
+            d,
             &d.tag,
             &mut pt,
             Some(0),
@@ -239,6 +254,7 @@ impl Booted {
             &mut range,
             size,
             m,
+            &mut self.stale,
         );
         self.tables = pt.pages;
         self.next_va = range.next;
@@ -256,7 +272,7 @@ impl Booted {
             root: self.root,
         };
         let (va, len) = (k.va, k.len());
-        let ok = mem::update(d.gpu, Some(0), va, va + len, || {
+        let ok = mem::update(d, Some(0), va, va + len, || {
             pt.unmap(&d.tag, d.info.va_bits(), va, len)
         })
         .is_ok();
@@ -265,8 +281,7 @@ impl Booted {
             self.free_va.push((va, len));
             drop(k);
         } else {
-            // The firmware may still see it: kept.
-            core::mem::forget(k);
+            self.stale.push(k);
         }
     }
 }
@@ -331,6 +346,7 @@ impl Dev {
                 unusable: false,
                 heaps: None,
                 retired: Vec::new(),
+                retired_syncs: Vec::new(),
                 users: 0,
                 destroyed: false,
                 faulted: false,
@@ -356,6 +372,19 @@ impl Hw<'_> {
         Ok(())
     }
 
+    /// Takes an address space off MMU slot `slot`, what the caches hold of it written first.
+    /// Whether the GPU did both, and so lets go of its memory. One that did not is reset, which
+    /// takes every address space off its slot.
+    fn vacate(&self, slot: usize) -> bool {
+        let flushed =
+            panthor::control::flush(self.gpu, &mut Spin, panthor::control::Flush::PAGE_TABLES);
+        let ok = mmu::disable(self.gpu, &mut Spin, slot).is_ok() && flushed.is_ok();
+        if !ok {
+            self.hang("an address space did not leave its slot");
+        }
+        ok
+    }
+
     /// Frees a VM nothing uses: its MMU slot first.
     fn drop_vm(&self, core: &mut Core, file: u64, id: u32) {
         let Some(f) = core.files.get_mut(&file) else {
@@ -365,10 +394,8 @@ impl Hw<'_> {
             return;
         };
         if let Some(slot) = vm.as_slot {
-            let _ =
-                panthor::control::flush(self.gpu, &mut Spin, panthor::control::Flush::PAGE_TABLES);
-            if mmu::disable(self.gpu, &mut Spin, slot).is_err() {
-                core::mem::forget(vm);
+            if !self.vacate(slot) {
+                core.keep(Box::new(vm));
                 return;
             }
             core.as_slots[slot] = None;
@@ -397,6 +424,10 @@ impl Hw<'_> {
         if (va | size) & 0xFFF != 0 || va.checked_add(size).is_none_or(|e| e > vm.user_end) {
             return Err(Errno::EINVAL);
         }
+        // An empty range has nothing to change, and no region to lock.
+        if size == 0 {
+            return Ok(());
+        }
         let (start, end) = (va, va + size);
         let slot = vm.as_slot;
         match flags & crate::uapi::OP_TYPE_MASK {
@@ -421,36 +452,38 @@ impl Hw<'_> {
                 };
                 let (tag, bits) = (&self.tag, vm.va_bits);
                 let pt = &mut vm.pt;
-                let r = mem::update(self.gpu, slot, start, end, || {
+                let r = mem::update(*self, slot, start, end, || {
                     pt.unmap(tag, bits, start, size);
                     pt.map_pages(tag, bits, start, &pas, m)
-                })
-                .map_err(|why| {
-                    self.dev.hang(why);
-                    Errno::EIO
-                })?;
-                // A mapping wholly replaced lets its buffer go; one only partly replaced keeps its
-                // reference, since some of its pages are still mapped.
-                vm.mappings
-                    .retain(|x| !(x.va >= start && x.va + x.len <= end));
-                if r.is_err() {
-                    vm.unusable = true;
-                    return Err(Errno::ENOMEM);
-                }
+                });
+                // Before the outcome is looked at: however far it got, the tables may lead to the
+                // buffer from here on.
                 vm.mappings.push(Mapping {
                     va,
                     len: size,
                     _gem: Some(gem),
                 });
+                let r = r.map_err(|_| {
+                    vm.unusable = true;
+                    Errno::EIO
+                })?;
+                // A mapping wholly replaced lets its buffer go; one only partly replaced keeps its
+                // reference, since some of its pages are still mapped.
+                let new = vm.mappings.pop();
+                vm.mappings
+                    .retain(|x| !(x.va >= start && x.va + x.len <= end));
+                vm.mappings.extend(new);
+                if r.is_err() {
+                    vm.unusable = true;
+                    return Err(Errno::ENOMEM);
+                }
                 Ok(())
             }
             crate::uapi::OP_UNMAP => {
                 let (tag, bits) = (&self.tag, vm.va_bits);
                 let pt = &mut vm.pt;
-                mem::update(self.gpu, slot, start, end, || {
-                    pt.unmap(tag, bits, start, size)
-                })
-                .map_err(|_| Errno::EIO)?;
+                mem::update(*self, slot, start, end, || pt.unmap(tag, bits, start, size))
+                    .map_err(|_| Errno::EIO)?;
                 vm.mappings
                     .retain(|x| !(x.va >= start && x.va + x.len <= end));
                 Ok(())
@@ -522,7 +555,7 @@ impl Hw<'_> {
             .filter(|v| !v.destroyed)
             .ok_or(Errno::EINVAL)?;
         let syncs = mem::kbo(
-            self.gpu,
+            *self,
             &self.tag,
             &mut vm.pt,
             vm.as_slot,
@@ -530,11 +563,12 @@ impl Hw<'_> {
             &mut vm.krange,
             16 * queues.len() as u64,
             VM_NC,
+            &mut vm.retired,
         );
         let mut rings = Vec::new();
         for &(_, size) in queues {
             match mem::kbo(
-                self.gpu,
+                *self,
                 &self.tag,
                 &mut vm.pt,
                 vm.as_slot,
@@ -542,6 +576,7 @@ impl Hw<'_> {
                 &mut vm.krange,
                 u64::from(size),
                 VM_NC,
+                &mut vm.retired,
             ) {
                 Ok(r) => rings.push(r),
                 Err(_) => break,
@@ -626,7 +661,9 @@ impl Hw<'_> {
             off_firmware = self.terminate(core, slot, g.queues.len());
             core.csg[slot as usize] = None;
             if !off_firmware {
-                // Its memory can go once the GPU has been reset, and not before.
+                // Its memory can go once the GPU has been reset, and not before. Said again, as
+                // whoever saw to an earlier word of it did not know of this one.
+                self.hang("a group did not leave it");
                 off_firmware = self.recover(core, s);
             }
         }
@@ -637,11 +674,11 @@ impl Hw<'_> {
         self.wake_all();
         let vm_id = g.vm;
         let Some(fw) = core.fw.as_mut() else {
-            core::mem::forget(g);
+            core.keep(Box::new(g));
             return Ok(());
         };
         if !off_firmware {
-            core::mem::forget(g);
+            core.keep(Box::new(g));
             return Ok(());
         }
         let Group {
@@ -665,21 +702,14 @@ impl Hw<'_> {
             .and_then(|f| f.vms.get_mut(&vm_id))
         {
             vm.retired.extend(rings);
-            if let Ok(s) = Arc::try_unwrap(syncs) {
-                vm.retired.push(s);
-            }
+            vm.retired_syncs.push(syncs);
             vm.users -= 1;
             if vm.users == 0 {
                 if vm.destroyed {
                     drop_vm = true;
                 } else if let Some(slot) = vm.as_slot.take() {
                     // No group uses its MMU slot any more: it goes back.
-                    let _ = panthor::control::flush(
-                        self.gpu,
-                        &mut Spin,
-                        panthor::control::Flush::PAGE_TABLES,
-                    );
-                    if mmu::disable(self.gpu, &mut Spin, slot).is_ok() {
+                    if self.vacate(slot) {
                         core.as_slots[slot] = None;
                     } else {
                         vm.as_slot = Some(slot);
@@ -836,15 +866,12 @@ impl Hw<'_> {
                 .get_mut(&file)
                 .and_then(|f| f.vms.get_mut(&vm_id))
             && let Some(mslot) = vm.as_slot
+            && self.vacate(mslot)
         {
-            let _ =
-                panthor::control::flush(self.gpu, &mut Spin, panthor::control::Flush::PAGE_TABLES);
-            if mmu::disable(self.gpu, &mut Spin, mslot).is_ok() {
-                vm.as_slot = None;
-                self.mmu_mask
-                    .fetch_and(!(1 << mslot), core::sync::atomic::Ordering::AcqRel);
-                core.as_slots[mslot] = None;
-            }
+            vm.as_slot = None;
+            self.mmu_mask
+                .fetch_and(!(1 << mslot), core::sync::atomic::Ordering::AcqRel);
+            core.as_slots[mslot] = None;
         }
         true
     }
@@ -893,18 +920,22 @@ impl Hw<'_> {
             }
         }
         // The suspend buffers reach memory before the L2 goes.
-        if let Err(e) =
-            panthor::control::flush(self.gpu, &mut Spin, panthor::control::Flush::SUSPEND)
-        {
-            self.log(format_args!("flush of the suspended groups: {e:?}"));
-        }
+        let flushed =
+            panthor::control::flush(self.gpu, &mut Spin, panthor::control::Flush::SUSPEND);
         for (slot, held) in core.as_slots.iter().enumerate().skip(1) {
             if held.is_some() {
                 // Off the GPU with its power, if not now.
                 let _ = mmu::disable(self.gpu, &mut Spin, slot);
             }
         }
-        self.unbind_all(core);
+        if let Err(e) = flushed {
+            let lost = self.unseat(core, false);
+            self.log(format_args!(
+                "flush of the suspended groups: {e:?}; {lost} group(s) lost"
+            ));
+        } else {
+            self.unbind_all(core);
+        }
     }
 
     /// The bookkeeping of a GPU that has been reset, whose firmware had not let go of the groups
@@ -1030,6 +1061,16 @@ impl Hw<'_> {
                         .find(|&s| present & (1 << s) != 0 && core.as_slots[s].is_none())
                         .ok_or(Errno::EBUSY)?;
                     let (root, bits) = (vm.pt.root, vm.va_bits);
+                    // The slot is the VM's even if the command does not end: its tables then
+                    // stay until the slot is known to be off them.
+                    core.as_slots[s] = Some((file, vm_id));
+                    if let Some(vm) = core
+                        .files
+                        .get_mut(&file)
+                        .and_then(|f| f.vms.get_mut(&vm_id))
+                    {
+                        vm.as_slot = Some(s);
+                    }
                     mmu::enable(
                         self.gpu,
                         &mut Spin,
@@ -1044,14 +1085,6 @@ impl Hw<'_> {
                     })?;
                     self.mmu_mask
                         .fetch_or(1 << s, core::sync::atomic::Ordering::AcqRel);
-                    core.as_slots[s] = Some((file, vm_id));
-                    if let Some(vm) = core
-                        .files
-                        .get_mut(&file)
-                        .and_then(|f| f.vms.get_mut(&vm_id))
-                    {
-                        vm.as_slot = Some(s);
-                    }
                     s
                 }
             }
@@ -1164,6 +1197,10 @@ impl Hw<'_> {
             if q >= g.queues.len() {
                 return Err(Errno::EINVAL);
             }
+            // Its address space is not what the program asked for: a binding failed part-way.
+            if core.files[&file].vms.get(&g.vm).is_some_and(|v| v.unusable) {
+                return Err(Errno::EINVAL);
+            }
             if size == 0 {
                 return Ok(g.queues[q]
                     .last
@@ -1267,7 +1304,7 @@ impl Hw<'_> {
         let stride = 32u64.max(1 << self.info.l2_line_log2());
         if vm.heaps.is_none() {
             let pool = mem::kbo(
-                self.gpu,
+                *self,
                 &self.tag,
                 &mut vm.pt,
                 vm.as_slot,
@@ -1275,6 +1312,7 @@ impl Hw<'_> {
                 &mut vm.krange,
                 MAX_HEAPS as u64 * stride,
                 VM_CACHED,
+                &mut vm.retired,
             )
             .map_err(|_| Errno::ENOMEM)?;
             vm.heaps = Some(HeapPool {
@@ -1290,7 +1328,7 @@ impl Hw<'_> {
         let mut chunks: Vec<Kbo> = Vec::new();
         for _ in 0..initial {
             let c = match mem::kbo(
-                self.gpu,
+                *self,
                 &self.tag,
                 &mut vm.pt,
                 vm.as_slot,
@@ -1298,6 +1336,7 @@ impl Hw<'_> {
                 &mut vm.krange,
                 u64::from(chunk_size),
                 VM_CACHED,
+                &mut vm.retired,
             ) {
                 Ok(c) => c,
                 Err(_) => {
@@ -1538,8 +1577,9 @@ impl Hw<'_> {
         if let Some(vm) =
             vm_id.and_then(|v| core.files.get_mut(&file).and_then(|f| f.vms.get_mut(&v)))
         {
-            let (regs, tag) = (self.gpu, &self.dev.tag);
+            let tag = &self.dev.tag;
             let (pt, slot_as, bits, krange) = (&mut vm.pt, vm.as_slot, vm.va_bits, &mut vm.krange);
+            let retired = &mut vm.retired;
             match vm.heaps.as_mut() {
                 Some(pool) if addr >= pool.pool.va => {
                     let idx = ((addr - pool.pool.va) / stride) as usize;
@@ -1549,7 +1589,7 @@ impl Hw<'_> {
                             if in_flight <= heap.target_in_flight
                                 && (heap.chunks.len() as u32) < heap.max_chunks
                                 && let Ok(k) = mem::kbo(
-                                    regs,
+                                    *self,
                                     tag,
                                     pt,
                                     slot_as,
@@ -1557,6 +1597,7 @@ impl Hw<'_> {
                                     krange,
                                     heap.chunk_size,
                                     VM_CACHED,
+                                    retired,
                                 )
                             {
                                 reply = k.va | heap.chunk_size >> 12;

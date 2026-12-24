@@ -29,7 +29,7 @@ use drm::gem::Gem;
 use regs::Bytes;
 use sched::Sleepable;
 use sync::SpinLock;
-use vm::dma::{Coherency, DmaConstraints, DmaTag, IoMapping};
+use vm::dma::{Coherency, DmaConstraints, DmaTag, Lent};
 
 use crate::card::{Card, ConsoleBuffer, Mapped, Output, Platform, create};
 use crate::discover::{self, Delay};
@@ -58,26 +58,6 @@ struct KernelDelay;
 impl Delay for KernelDelay {
     fn delay_us(&self, us: u64) {
         bus::manager().delay_us(us);
-    }
-}
-
-/// A mapping in the unit's translation domain, undone on drop.
-struct DomainMapping {
-    domain: Arc<dyn vm::dma::IoDomain>,
-    mapping: IoMapping,
-}
-
-impl Drop for DomainMapping {
-    fn drop(&mut self) {
-        // The pages are a graphics buffer's, which outlives this and is not
-        // told if the IOMMU does not confirm (docs/RELEASE2-BACKLOG.md X17).
-        let _ = self.domain.unmap(&self.mapping);
-    }
-}
-
-impl core::fmt::Debug for DomainMapping {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "DomainMapping({:#x})", self.mapping.addr)
     }
 }
 
@@ -121,18 +101,17 @@ impl Platform for Machine {
         match self.tag.domain() {
             // Through the unit's translation: any pages will do.
             Some(d) => {
-                let mapping = d
-                    .map(&ranges, false, self.tag.constraints())
+                // The pages, not the buffer: they are what must stay if the
+                // unit does not confirm that the display lost them.
+                let pages = gem.held_pages();
+                let lent = Lent::new(d, &ranges, false, self.tag.constraints(), pages)
                     .map_err(|_| Errno::ENOMEM)?;
                 Ok(Mapped {
-                    addr: mapping.addr,
+                    addr: lent.addr(),
                     // The addresses are the unit's, not the display
                     // processor's own translation (section 01 §1.5).
                     translated: false,
-                    keep: Box::new(DomainMapping {
-                        domain: Arc::clone(d),
-                        mapping,
-                    }),
+                    keep: Box::new(lent),
                 })
             }
             // Without one, the buffer must be one run of memory.
@@ -481,6 +460,10 @@ impl Driver for Komeda {
             if let Some(c) = aclk {
                 c.leave_enabled(s);
             }
+        } else {
+            // A pipeline did not latch that it is to read nothing: it keeps
+            // its clocks, and what it was given.
+            cx.still_running("a pipeline did not let go of its buffers");
         }
         self.card.dpu().mask();
     }

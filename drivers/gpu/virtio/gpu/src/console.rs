@@ -40,8 +40,8 @@ pub(crate) struct Console {
     /// Physical address of the first pixel.
     phys: u64,
     /// The framebuffer, which the console maps for good and the device
-    /// reads until reset: never freed (a resize leaves the old one).
-    _memory: DmaCoherent<u32>,
+    /// reads until it has answered that it let go of the resource.
+    memory: Arc<DmaCoherent<u32>>,
 }
 
 /// What shows the console: the framebuffer now in use (a resize makes a
@@ -161,7 +161,12 @@ impl Console {
             return None;
         }
         // Zeroed by the allocation: black.
-        let memory = host.pixels(usize::try_from(bytes / 4).ok()?)?;
+        // The old one again if it is large enough: one the kernel's console took is never freed
+        // ([`Console::taken`]), so each new one is lost memory.
+        let memory = match other {
+            Some(o) if o.memory.size_bytes() >= bytes => Arc::clone(&o.memory),
+            _ => Arc::new(host.pixels(usize::try_from(bytes / 4).ok()?)?),
+        };
         let bus = memory.bus_addr();
         let pages: Vec<u64> = (0..memory.size_bytes() / 4096)
             .map(|i| bus + i * 4096)
@@ -198,6 +203,8 @@ impl Console {
             None,
         );
         if !sent {
+            // The device may have its pages by now.
+            host.send(Command::Unref { resource }, Vec::new(), Some(memory));
             return None;
         }
         let phys = memory.phys_addr();
@@ -215,7 +222,7 @@ impl Console {
                     resource: o.resource,
                 },
                 Vec::new(),
-                None,
+                Some(Arc::clone(&o.memory) as _),
             );
         }
         Some(Arc::new(Self {
@@ -224,8 +231,14 @@ impl Console {
             width,
             height,
             phys,
-            _memory: memory,
+            memory,
         }))
+    }
+
+    /// The kernel's console draws on it, and has it mapped for good, as may programs that map the
+    /// console: it is never freed, not even when the driver goes.
+    pub(crate) fn taken(&self) {
+        core::mem::forget(Arc::clone(&self.memory));
     }
 
     /// Physical address, width and height of the framebuffer.

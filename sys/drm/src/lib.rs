@@ -194,5 +194,8 @@ pub fn page_object(
 
 /// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
 pub fn exports() {
-    export::keep!(core::ptr::drop_in_place::<alloc::sync::Arc<dyn crate::syncobj::Fence>>);
+    export::keep!(
+        core::ptr::drop_in_place::<alloc::sync::Arc<dyn crate::syncobj::Fence>>,
+        crate::gem::Gem::held_pages,
+    );
 }

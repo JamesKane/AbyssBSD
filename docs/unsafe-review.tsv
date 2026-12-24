@@ -146,7 +146,7 @@ kernel/src/syscall/socket.rs	3e52f774f6b2e133	1	46646038+	review agents (Claude 
 kernel/src/syscall/thr.rs	36366ff12b190a2a	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/time.rs	f41a319cdece141f	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/timers.rs	b8fc3210d104fa11	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/tests.rs	a2befc2e7fe0e1a6	52	c7bf758a+	review agent (Claude Opus 5.6), reading only, two rounds of the X21 change; the second's fixes by the lead, tested, not reviewed again
+kernel/src/tests.rs	a1488f19fca73799	55	c7e31061+	review agent (Claude Opus 5.6), reading only, of the X17 tail's a_gpu_that_does_not_stop_is_kept
 kernel/src/threads.rs	cf5b8e31f2d18c1b	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/time.rs	39106e985aa2de00	19	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/timers.rs	17f74f90381a0cf5	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

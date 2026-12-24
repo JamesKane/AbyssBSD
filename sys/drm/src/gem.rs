@@ -324,6 +324,15 @@ impl Gem {
         Ok((Arc::clone(&self.object), self.offset + page))
     }
 
+    /// What keeps its pages from any other use, without the buffer itself: a buffer may carry the
+    /// thing that holds this. Made here for modules, which cannot name how an object goes
+    /// (docs/MODULES.md §5.3).
+    #[must_use]
+    #[inline(never)]
+    pub fn held_pages(&self) -> Arc<dyn core::any::Any + Send + Sync> {
+        Arc::clone(&self.object) as _
+    }
+
     /// Makes the pages of `first_page .. first_page + pages` of the buffer
     /// now, as aligned runs of consecutive frames up to 2 MiB, so a device
     /// that takes large pages can map them as such (see

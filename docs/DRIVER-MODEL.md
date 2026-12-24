@@ -936,6 +936,17 @@ What settles it, after `stop` and after an attach that failed:
 3. The driver, where the bus has no hook (a SoC block): it is taken at its word unless it says
    otherwise, with `still_running` on `StopCx` or, before an attach fails, on `AttachCx`.
 
+There is no hook for SoC blocks, and none is planned. Four drivers give such a block memory
+(`xhci` and `hdac` on ACPI, `panthor`, `linlondp`), and each reads back from its device that it
+stopped. A hook could only act where that fails, by holding the block in reset or taking its power
+away in the middle of an access. Either can hang the interconnect and with it the machine, which is
+worse than some memory lost until the next boot. Nor would it prove more: a register of the Sky1's
+GPU was seen to keep its value through "off" (GRAPHICS.md §17 step 6).
+
+A driver has no rule of its own for memory a device may still use while the driver runs (a stream
+that did not stop, an answer given up on). It keeps such memory in its instance, and the table
+above decides when the instance goes.
+
 So the driver of a device with a hook may leave `attach` with `?` anywhere after it has given the
 device memory. One without must stop the device first, or say `still_running`.
 
@@ -949,7 +960,9 @@ Not covered: a stream buffer (`Mapped`) that an attach which failed drops, or th
 back, returns to its owner at once; a driver that has any then makes sure of the device first, as
 `nvme` does. Nor is memory a child allocates through its parent's tag: it belongs to the parent's
 binding, which is running, so the child's driver stops what it started before it lets go (as
-`ahcich` does, whose first command uses memory of the port's). Graphics buffers mapped by a driver itself are their own objects' to free.
+`ahcich` does, whose first command uses memory of the port's). Graphics buffers are their own objects' to free. One mapped through an IOMMU is a
+`vm::dma::Lent`: if the unit does not confirm the unmapping, its pages are kept until the next boot,
+whatever becomes of the buffer.
 
 **Rules for DMA-visible memory** (S§12, Thunderclap):
 

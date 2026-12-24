@@ -1433,8 +1433,8 @@ hang costs a power cycle):
    The interrupts and the ping came with step 4, halt and suspend with step 6.
    Detach (and shutdown) stops a running MCU before its memory goes: the JOB block masked, the
    firmware asked to halt, `MCU_CONTROL` 0 and seen 0, the caches flushed and slot 0 unbound, the
-   L2 down; an MCU that does not stop that way gets a soft reset, and if that fails too the memory
-   is kept rather than freed under it. A failed boot after slot 0 is bound does the same.
+   L2 down; then a soft reset in any case, and if that fails the memory is kept rather than freed
+   under it (step 6). A failed boot after slot 0 is bound does the same.
 
    Open:
    - **A crash leaves the MCU running.** A panic or a watchdog reset skips detach, so slot 0
@@ -1622,8 +1622,13 @@ hang costs a power cycle):
      write what a job was to write. Then the groups that were on the firmware are lost: their jobs
      finish with an error, and their state reads timed out and innocent. The firmware is loaded
      again. Groups suspended in memory go on. A submission meanwhile waits.
-   - **A GPU that does not reset** keeps its power, every job fails, and nothing it was ever given
-     is freed. That path has not been run: the GPU has always reset here.
+   - **A GPU that does not reset** keeps its power, every job fails, and nothing it was given is
+     freed while the driver is attached. Detaching tries again, and if the GPU still does not stop,
+     the framework keeps the instance (DRIVER-MODEL.md §8.4). The real GPU has always reset; a
+     kernel test runs the path with registers that are RAM (`a_gpu_that_does_not_stop_is_kept`).
+   - **Stopping always ends in a reset**, at detach and before the supplies go. The microcontroller
+     being off and its address space unbound does not end what the shader cores do for a group
+     still on the firmware, through that group's own address space.
    - A group whose start was not answered keeps its slot until the reset. Before, it was forgotten,
      and destroying it freed memory the firmware might have been using.
    - **What was run** on the board, with `dev.panthor.0.test_hang`, which stops the

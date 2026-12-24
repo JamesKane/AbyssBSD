@@ -419,7 +419,9 @@ impl VtGpu {
                 console::Console::new(&self.host, screen.number, w, h, old.as_deref())
         {
             let (phys, cw, ch) = console.frame();
-            let _ = bus::manager().console_retarget(s, phys, cw, ch, cw);
+            if bus::manager().console_retarget(s, phys, cw, ch, cw) {
+                console.taken();
+            }
             screen.console.set(console);
         }
         // What drm-kmod sends (`drm_sysfs_connector_hotplug_event`).
@@ -572,6 +574,9 @@ impl Driver for VtGpu {
                 };
                 let (phys, w, h) = console.frame();
                 let moved = bus::manager().console_retarget(cx.sleepable(), phys, w, h, w);
+                if moved {
+                    console.taken();
+                }
                 bus::manager().log(format_args!(
                     "vtgpu{}: the console {} on this display{}",
                     self.unit,
@@ -612,11 +617,14 @@ impl Driver for VtGpu {
         if let Some(card) = card {
             card.unregister(cx.sleepable());
         }
-        // The device lets go of every buffer, and answers nothing more.
+        // The device lets go of every buffer, and answers nothing more. If it
+        // does not say so, its transport tells the framework (DRIVER-MODEL.md
+        // §8.4), and the queues keep what it has.
         self.dev.reset();
-        self.host.shut();
+        let stopped = self.dev.status() == 0;
+        self.host.shut(stopped);
         if let Some(c) = &self.cursor {
-            c.shut();
+            c.shut(stopped);
         }
     }
 }
