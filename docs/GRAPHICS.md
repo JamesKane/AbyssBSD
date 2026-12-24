@@ -2659,7 +2659,7 @@ it draws can be copied to the card `gop-kms` already makes. S3, the display of t
 | **S4a** (done) | The hardware's half, in `amdgpu::si`: address space, page tables, interrupt ring, graphics block, run list controller, command rings, DMA engines, packets | The machine's trace, in lockstep |
 | **S4b** (done, 18.30) | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
 | **S4c** (done, 18.30) | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
-| **S4d** (built, not yet run: 18.31) | The render node, for `radeonsi` | Its requests by host tests; then a frame drawn on the machine |
+| **S4d** (done, 18.31) | The render node, for `radeonsi` | Its requests by host tests; then a frame drawn on the machine |
 | **S4e** | The frame shown on the monitor, through `gop-kms` | The same scene as the processor drew on 2026-12-24, faster |
 
 **What S4a rests on.** The third capture (18.24) logs all of the reference's engine setup on both GPUs, up
@@ -2757,7 +2757,7 @@ takes (18.27).
 
 ### 18.31 S4d: the render node (2026-12-24)
 
-**Built, and not yet run on the machine.** Programs get the same interface as on the Radeon 610M: `amdgpu` 3.64, which Mesa's
+**It drew its first frame on the machine on 2026-12-24.** Programs get the same interface as on the Radeon 610M: `amdgpu` 3.64, which Mesa's
 `radeonsi` uses.
 
 - **`drmn`'s `amd/render.rs`** is the interface itself (buffers, contexts, submissions, waits), for any chip behind the trait
@@ -2785,9 +2785,17 @@ reaches only its own, and is told in its own page. Mistakes made on purpose in t
 fence waited for each fail it. **Not checked:** a whole request through the kernel's half (`si/render.rs` over `sys/drm`), which has no
 model; only its arithmetic and its split of video memory have tests. The hang path has not run at all.
 
-**On the machine, next:** a cold boot, `si_engines=10` and `si_render=1` on bus 2's GPU; `tests/graphics/amdrender_si.c`, which has
-every ring write words for two programs at once; then `tests/graphics/gl_still.c`, in which Mesa draws a triangle off screen and
-the processor checks its pixels (it passes on a workstation's Radeon under Linux).
+**On the machine (2026-12-24, `239ee67d`),** bus 2's GPU from a cold boot, all in one power-on and at the first try:
+
+- `si_engines=10`, `si_engines_try=1`, `si_render=1`: up, with a render node at `dri/renderD129`;
+- **`tests/graphics/amdrender_si.c`:** two programs at once, at the same addresses, had every ring write words in system and in video
+  memory, 201 rounds. Each found only its own: 2,010 jobs, 2,005 of which switched address space;
+- **`tests/graphics/gl_still.c`:** Mesa 26.2.2's `radeonsi` ("tahiti", ACO) drew a shaded triangle off screen, and all six pixels the
+  processor checks were right (the same picture as a workstation's Radeon draws under Linux);
+- `si_render=0`, `si_engines_stop=1`: the node went and everything was turned off. No fault, no ring reset.
+
+That meets S4d's exit, but for a host test of a whole request (above), which the machine has now done instead. **Open:** five information
+requests were refused (`EINVAL`) without the log saying which; Mesa went on. It says which from now on.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

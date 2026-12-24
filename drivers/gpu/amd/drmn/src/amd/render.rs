@@ -858,7 +858,10 @@ impl<C: Chip> Render<C> {
             gtt_used: bytes.saturating_sub(vram_used),
         };
         let device = chip.device(self.vram.total(), GTT_BYTES);
-        let answer = info::answer(&device, &live, &req).map_err(|_| Errno::EINVAL)?;
+        let answer = info::answer(&device, &live, &req).map_err(|_| {
+            chip.log(format_args!("render: not answered: {req:x?}"));
+            Errno::EINVAL
+        })?;
         let out = uapi::truncated(&answer, req.return_size);
         cx.copy_out(req.return_pointer, out)?;
         Ok(0)
