@@ -132,3 +132,45 @@ pub fn open(
     Stream::new(key, nonce, &[]).crypt(data);
     true
 }
+
+/// XChaCha20-Poly1305: ChaCha20-Poly1305 with a nonce so long that it can be
+/// random (draft-irtf-cfrg-xchacha §2.3).
+pub mod x {
+    use super::{NONCE as SHORT, TAG};
+    use crate::chacha20::subkey;
+
+    /// Bytes in a nonce.
+    pub const NONCE: usize = 24;
+
+    fn split(key: &[u8; 32], nonce: &[u8; NONCE]) -> ([u8; 32], [u8; SHORT]) {
+        let (mut first, mut rest) = ([0; 16], [0; SHORT]);
+        first.copy_from_slice(&nonce[..16]);
+        rest[4..].copy_from_slice(&nonce[16..]);
+        (subkey(key, &first), rest)
+    }
+
+    /// Encrypts `data` in place; returns the tag.
+    #[must_use]
+    pub fn seal(key: &[u8; 32], nonce: &[u8; NONCE], aad: &[u8], data: &mut [u8]) -> [u8; TAG] {
+        let (mut k, n) = split(key, nonce);
+        let tag = super::seal(&k, &n, aad, data);
+        crate::wipe(&mut k);
+        tag
+    }
+
+    /// Checks `tag` and decrypts `data` in place; `false` (and `data`
+    /// untouched) if the tag is wrong.
+    #[must_use]
+    pub fn open(
+        key: &[u8; 32],
+        nonce: &[u8; NONCE],
+        aad: &[u8],
+        data: &mut [u8],
+        tag: &[u8; TAG],
+    ) -> bool {
+        let (mut k, n) = split(key, nonce);
+        let good = super::open(&k, &n, aad, data, tag);
+        crate::wipe(&mut k);
+        good
+    }
+}

@@ -21,9 +21,8 @@ fn quarter(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     s[b] = (s[b] ^ s[c]).rotate_left(7);
 }
 
-/// The block function: 64 bytes of keystream for `key` at `counter`.
-#[must_use]
-pub fn block(key: &[u8; 32], counter: u128) -> [u8; BLOCK] {
+/// The state for `key` at `counter`, before and after the rounds.
+fn rounds(key: &[u8; 32], counter: u128) -> ([u32; 16], [u32; 16]) {
     let mut init = [0u32; 16];
     init[..4].copy_from_slice(&SIGMA);
     for (i, w) in init[4..12].iter_mut().enumerate() {
@@ -43,9 +42,29 @@ pub fn block(key: &[u8; 32], counter: u128) -> [u8; BLOCK] {
         quarter(&mut s, 2, 7, 8, 13);
         quarter(&mut s, 3, 4, 9, 14);
     }
+    (init, s)
+}
+
+/// The block function: 64 bytes of keystream for `key` at `counter`.
+#[must_use]
+pub fn block(key: &[u8; 32], counter: u128) -> [u8; BLOCK] {
+    let (init, s) = rounds(key, counter);
     let mut out = [0u8; BLOCK];
     for i in 0..16 {
         out[4 * i..4 * i + 4].copy_from_slice(&s[i].wrapping_add(init[i]).to_le_bytes());
+    }
+    out
+}
+
+/// `HChaCha20`: the key that `key` and the first 16 bytes of a long nonce
+/// make, for XChaCha20 (draft-irtf-cfrg-xchacha §2.2).
+#[must_use]
+pub fn subkey(key: &[u8; 32], nonce: &[u8; 16]) -> [u8; 32] {
+    let (_, s) = rounds(key, u128::from_le_bytes(*nonce));
+    let mut out = [0u8; 32];
+    let words = s[..4].iter().chain(&s[12..]);
+    for (b, w) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *b = w.to_le_bytes();
     }
     out
 }
