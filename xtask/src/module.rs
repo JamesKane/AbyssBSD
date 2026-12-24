@@ -843,12 +843,13 @@ fn is_grow_one(name: &str) -> bool {
     name.starts_with("<alloc::raw_vec::RawVec<") && name.ends_with(">::grow_one")
 }
 
-/// The call and jump relocations of `machine`, its pc-relative ones, and the distance from the
+/// The call and jump relocations of `machine`, by way of a table of addresses too, its pc-relative ones, and the distance from the
 /// word those patch to the address the instruction counts from.
 fn relocation_kinds(machine: elf::Machine) -> (&'static [u32], &'static [u32], i64) {
     match machine {
-        // PLT32; PC32, PLT32, GOTPCREL, GOTPCRELX, REX_GOTPCRELX.
-        elf::Machine::X86_64 => (&[4], &[2, 4, 9, 41, 42], 4),
+        // PLT32, GOTPCREL, GOTPCRELX, REX_GOTPCRELX; those and PC32. An address may be taken from
+        // the table for something else than a call, so a caller looks what is there.
+        elf::Machine::X86_64 => (&[4, 9, 41, 42], &[2, 4, 9, 41, 42], 4),
         // JUMP26, CALL26. aarch64's addends need no bias.
         _ => (&[282, 283], &[], 0),
     }
@@ -933,7 +934,9 @@ impl<'a> Resolver<'a> {
             let Some(wanted) = s.name.strip_prefix(export::WITNESS.as_bytes()) else {
                 continue;
             };
-            let targets = calls_in(s)?;
+            let mut targets = calls_in(s)?;
+            // A build with checks calls what panics as well.
+            targets.retain(|t| functions.get(t).is_some_and(|n| is_grow_one(&demangled(n))));
             witnessed.insert(String::from_utf8_lossy(wanted).into_owned(), targets);
         }
         Ok(Self {
