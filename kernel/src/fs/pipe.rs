@@ -371,7 +371,7 @@ impl End {
             return Ok(0);
         }
         loop {
-            {
+            let gone = {
                 let mut r = ch.ring.lock(s);
                 if r.len > 0 {
                     let early = r.len.min(uio.resid()) >= EARLY_WAKE;
@@ -398,8 +398,13 @@ impl End {
                 if !nonblock {
                     ch.want_read.store(true, Ordering::SeqCst);
                 }
-            }
-            if ch.writer_gone.load(Ordering::Acquire) {
+                // Asked with the lock still held (`pipe_read` tests
+                // `PIPE_EOF` so): once it is let go, the last writer may
+                // write and close, and its bytes would be left behind an
+                // end of file.
+                ch.writer_gone.load(Ordering::Acquire)
+            };
+            if gone {
                 return Ok(0);
             }
             if nonblock {
@@ -651,8 +656,10 @@ impl PipeRead {
     /// has come to since it opened.
     pub(crate) fn check(&self, note: &mut Note, eof_counts: bool) -> bool {
         let ch = self.ch();
+        // Before the length: with the writer gone, that is the last of it.
+        let gone = ch.writer_gone.load(Ordering::Acquire);
         note.kev.data = i64::try_from(ch.len.load(Ordering::Acquire)).unwrap_or(i64::MAX);
-        if ch.writer_gone.load(Ordering::Acquire) && eof_counts {
+        if gone && eof_counts {
             note.kev.flags |= EV_EOF;
             return true;
         }

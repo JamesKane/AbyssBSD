@@ -8323,6 +8323,50 @@ mod user_memory {
     }
 
     ktest! {
+        /// A writer that writes and closes its end while the other is being
+        /// read: the reader gets the bytes, never an end of file ahead of
+        /// them.
+        fn a_pipes_last_bytes_come_before_its_end() {
+            const ROUNDS: u32 = 100_000;
+            let s = cx();
+            if sched::online_cpus() < 2 {
+                return;
+            }
+            let slot = Arc::new(sync::SpinLock::new(None::<crate::fs::pipe::End>));
+            let theirs = Arc::clone(&slot);
+            let writer = sched::spawn("pipewriter", sched::Priority::KERNEL, move |s| {
+                for i in 0..ROUNDS {
+                    let end = loop {
+                        if let Some(end) = theirs.lock().take() {
+                            break end;
+                        }
+                        sched::yield_now();
+                    };
+                    // At every moment of the read, in turn.
+                    for _ in 0..i % 64 {
+                        core::hint::spin_loop();
+                    }
+                    let n = end.write(s, &mut vfs::WriteBuf::new(b"hello\n"), false);
+                    assert_eq!(n, Ok(6));
+                }
+            })
+            .unwrap();
+            let mut lost = 0;
+            for _ in 0..ROUNDS {
+                let (rx, tx) = crate::fs::pipe::pair().unwrap();
+                *slot.lock() = Some(tx);
+                let mut buf = [0; 16];
+                let n = rx.read(&s, &mut vfs::ReadBuf::new(&mut buf), false).unwrap();
+                if n != 6 {
+                    lost += 1;
+                }
+            }
+            writer.join(&s);
+            assert_eq!(lost, 0, "reads that gave an end of file and left the bytes, of {ROUNDS}");
+        }
+    }
+
+    ktest! {
         /// A mounted UFS2 disk cannot be mounted a second time; forced
         /// off with a file in use, it mounts again at once and checks
         /// clean afterwards.
