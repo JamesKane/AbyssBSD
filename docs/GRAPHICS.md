@@ -1778,7 +1778,8 @@ does not publish its ACPI tables.
   ones: no answer; zero: not initialised by firmware) and the leakage register, and decodes its
   BIOS from `VFCT` without running a table. It writes no register of the GPU, but turns bus mastering off
   in its PCI command register, which Apple's firmware leaves on (both GPUs, found 2026-12-24). `gop-kms`
-  keeps the display.
+  keeps the display. To check at the next GPU session: that the picture does not change at that moment
+  (nobody watched the screen in the run of 2026-12-24).
   The first boot on the machine will therefore log each GPU's leakage value. Tested by a register
   model (`amdgpu::si`); the `vgapci` and `drmn` glue has no model and has not run on the GPUs.
 
