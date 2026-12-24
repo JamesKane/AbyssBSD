@@ -389,7 +389,11 @@ The planned checks:
   had the GPUs at 72 and 73 °C, still climbing, when the limit came. One run. The CPU ran about 14 °C cooler than under macOS in the
   open, with the fan about 600 rpm faster; the processor's power was not read here, so the two are not a strict comparison.
 - So the GPUs that never levelled off belonged to the shelf too.
-- **Left:** the limit that latches (not seen in the open, where it was never set); bus 6's GPU; the GPU stages.
+- **The same with bus 2's GPU managed** (2026-12-24, `si_power=5` 40 s after a cold boot; the kernel is a day newer, and its `drmn`
+  turns off the bus mastering that firmware left on): 30 minutes of load, no limit. The GPU stayed `running` for the 48 minutes
+  sampled, with nothing logged after the watching began. Means over the load's second half, against the run without the driver:
+  the managed GPU 54.1 °C (55.7), the other 55.6 (56.4), CPU 65.7 (66.2), the fan 1785 rpm in both. It began about 1 °C cooler. One run each.
+- **Left:** the limit that latches (not seen in the open, where it was never set); bus 6's GPU, which has the monitor; anything that draws.
 - **Root port 3 is probably the rear socket that never responded**: it logs three `Transaction` failures at every boot, and again
   when a Sound Blaster went into that socket. The enclosure ran at USB 2 speed in two sockets with a USB-C
   to USB-A cable; with a USB-C to USB-C cable through the hub it runs at 5 Gb/s (142 MB/s read), so the first cable is suspected.
