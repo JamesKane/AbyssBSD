@@ -101,6 +101,7 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
     // The fences the new buffers wait for (`IN_FENCE_FD` of the planes).
     let mut waits = Vec::new();
     let mut fenced = 0;
+    let mut named = 0;
     for (obj, count) in objs.iter().zip(&counts) {
         let end = at + usize::try_from(*count).map_err(|_| Errno::EINVAL)?;
         for j in at..end {
@@ -123,6 +124,11 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
             if !has.is_some_and(|ids| ids.contains(&PropId(props[j]))) {
                 return Err(Errno::ENOENT);
             }
+            if PropId(props[j]) == k.std.fb_id
+                && let Some(plane @ 0..64) = k.plane_index(ObjId(*obj))
+            {
+                named |= 1 << plane;
+            }
             k.set_prop(&mut new, ObjId(*obj), PropId(props[j]), values[j])?;
         }
         at = end;
@@ -141,6 +147,8 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
         s,
         &new,
         Flags {
+            cursor: None,
+            kept: !named,
             test_only: a.flags & DRM_MODE_ATOMIC_TEST_ONLY != 0,
             nonblock: a.flags & DRM_MODE_ATOMIC_NONBLOCK != 0,
             allow_modeset: a.flags & DRM_MODE_ATOMIC_ALLOW_MODESET != 0,

@@ -16,8 +16,14 @@ extern crate std;
 
 pub mod display;
 pub mod gtt;
+pub mod interrupt;
+pub mod mailbox;
+#[cfg(test)]
+mod model;
+pub mod plane;
 pub mod regs;
 pub mod vbt;
+pub mod watermark;
 
 /// Intel's PCI vendor ID.
 pub const VENDOR: u16 = 0x8086;
@@ -56,4 +62,11 @@ impl Chip {
 pub trait Registers {
     /// The 32-bit register at byte `offset`, `None` outside the window.
     fn read(&self, offset: u32) -> Option<u32>;
+}
+
+/// Writes to it.
+pub trait Write {
+    /// Sets the 32-bit register at byte `offset`; one outside the window is
+    /// not written.
+    fn write(&self, offset: u32, value: u32);
 }

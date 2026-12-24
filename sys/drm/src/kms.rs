@@ -12,7 +12,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicU64};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use abi::drm::*;
 use abi::errno::Errno;
@@ -223,6 +223,13 @@ pub trait PlaneHw: Send + Sync {
     fn check(&self, update: &PlaneUpdate<'_>) -> Result<(), Errno> {
         let _ = update;
         Ok(())
+    }
+    /// Whether the older cursor calls may change it at any time, a flip that
+    /// waits for its frame included, any number of times in a frame, with no
+    /// commit of its controller after it. Such a plane keeps each framebuffer
+    /// until the display has left it, for nobody waits for that.
+    fn immediate(&self) -> bool {
+        false
     }
     /// Programs the layer.
     fn commit(&self, update: &PlaneUpdate<'_>) {
@@ -443,6 +450,9 @@ pub struct Kms {
     /// The framebuffer each plane shows, kept while the device has
     /// forgotten it (removed, but still on screen).
     pub(crate) shown: SpinLock<Vec<Option<Arc<Fb>>>>,
+    /// The planes, a bit each by index, that show what a file now closed
+    /// put there; the next commit takes them off.
+    pub(crate) orphans: AtomicU64,
     /// The card's unit, for the timer's callback to find it again.
     pub(crate) unit: AtomicU32,
     pub(crate) next_id: SpinLock<u32>,
@@ -629,7 +639,11 @@ impl Kms {
         }
     }
 
-    /// A closing file takes its framebuffers and blobs with it.
+    /// A closing file takes its framebuffers and blobs with it, and what its
+    /// cursors and overlays show (`drm_fb_release`): the next commit takes
+    /// those planes off, or a later program's picture would have a dead one's
+    /// cursor on it. The main plane keeps its picture until another comes,
+    /// so that a hand-over does not go through black.
     pub(crate) fn release_file(&self, owner: u64) {
         let gone: Vec<_> = {
             let mut fbs = self.fbs.lock();
@@ -641,6 +655,14 @@ impl Kms {
             ids.into_iter().filter_map(|i| fbs.remove(&i)).collect()
         };
         drop(gone);
+        let mut left = 0;
+        for (i, fb) in self.shown.lock().iter().enumerate().take(64) {
+            let its = fb.as_ref().is_some_and(|fb| fb.owner == owner);
+            if its && self.planes[i].kind != PlaneKind::Primary {
+                left |= 1 << i;
+            }
+        }
+        self.orphans.fetch_or(left, Ordering::AcqRel);
         self.blobs.lock().retain(|_, b| b.owner != owner);
     }
 

@@ -2602,6 +2602,7 @@ Ranked by how many drivers repeat them and how little differs:
    the Radeon's `vram.rs` and `nvgpu`'s `mem::Region` hand out ranges first fit and coalesce. A page-granular
    `RangeAlloc` in `sys/vm::dma` (or `sys/drm`) with the host-visible one's tests serves all four; the Radeon's and
    panthor's keep their extra policy (alignment, per-VM state) on top.
+   **Begun 2026-12-23**: `drivers/gpu/common/range-alloc`, used by the Intel driver; the four have yet to move to it.
 5. **Ioctl argument access.** Every render driver (`virtio-gpu`, `panthor`, `amdgpu`'s `uapi.rs`, `nvgpu`) has
    its own `u32_at`/`u64_at`/`put_u32` over a byte slice. A small `drm::uapi::Args` reader/writer in
    `sys/drm` ends that, and is where bounds checks (no panics on user input) are done once.

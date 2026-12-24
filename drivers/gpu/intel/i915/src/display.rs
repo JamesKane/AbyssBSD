@@ -36,7 +36,7 @@ impl Pipe {
         }
     }
 
-    const fn offset(self) -> u32 {
+    pub(crate) const fn offset(self) -> u32 {
         self as u32 * regs::PIPE_STRIDE
     }
 }
@@ -98,6 +98,8 @@ pub struct Active {
     pub mode: Mode,
     pub horizontal: Span,
     pub vertical: Span,
+    /// Whether the horizontal and the vertical sync pulses are high.
+    pub sync_high: (bool, bool),
     pub bits_per_component: u8,
     pub pll: Option<u8>,
     /// The clock of the port, in kHz; for HDMI at 8 bits, the pixel clock.
@@ -221,6 +223,7 @@ fn read_pipe(r: &impl Registers, p: Pipe) -> Option<Option<Active>> {
         mode,
         horizontal: Span::from_registers(at(transcoder::HTOTAL)?, at(transcoder::HSYNC)?),
         vertical: Span::from_registers(at(transcoder::VTOTAL)?, at(transcoder::VSYNC)?),
+        sync_high: (function & (1 << 16) != 0, function & (1 << 17) != 0),
         bits_per_component,
         pll,
         clock_khz,

@@ -3,6 +3,9 @@
 // Copyright (c) 2026 The AbyssBSD Project
 //! Register offsets in BAR 0, with the reference's names.
 
+/// PCI configuration: the command register, and its bus master bit.
+pub const COMMAND: u16 = 0x04;
+pub const COMMAND_MASTER: u16 = 1 << 2;
 /// PCI configuration: the sizes of stolen memory and of the global table.
 pub const GMCH_CTRL: u16 = 0x50;
 /// PCI configuration: the base of stolen memory.
@@ -13,6 +16,11 @@ pub const ASLS: u16 = 0xfc;
 pub const SKL_FUSE_STATUS: u32 = 0x4_2000;
 pub const FUSE_STRAP: u32 = 0x4_2014;
 pub const FPGA_DBG: u32 = 0x4_2300;
+/// Written after the global page table changed.
+pub const GFX_FLSH_CNTL: u32 = 0x10_1008;
+/// The memory controller's description of the modules on its channels.
+pub const MAD_DIMM_CH0: u32 = 0x14_500c;
+pub const MAD_DIMM_CH1: u32 = 0x14_5010;
 pub const DISP_ARB_CTL: u32 = 0x4_5000;
 pub const DBUF_CTL: u32 = 0x4_5008;
 /// Power well requests and states: the firmware's register, then the driver's.
@@ -61,11 +69,22 @@ pub mod transcoder {
 /// Registers of pipe A.
 pub mod pipe {
     pub const SRC: u32 = 0x6_001c;
+    /// The checksum of each frame's picture: its control, and the first of
+    /// its five results.
+    pub const CHECKSUM_CTL: u32 = 0x6_0050;
+    pub const CHECKSUM: u32 = 0x6_0060;
     /// The line being scanned out.
     pub const DSL: u32 = 0x7_0000;
     pub const MISC: u32 = 0x7_0030;
     pub const FRAME_COUNT: u32 = 0x7_0040;
     pub const CURSOR_CTL: u32 = 0x7_0080;
+    pub const CURSOR_BASE: u32 = 0x7_0084;
+    pub const CURSOR_POS: u32 = 0x7_0088;
+    /// How many lines of the cursor are shown, if not all.
+    pub const CURSOR_PART: u32 = 0x7_00a0;
+    /// Watermark level 0; four bytes on for each of the eight levels.
+    pub const CURSOR_WM: u32 = 0x7_0140;
+    pub const CURSOR_WM_TRANS: u32 = 0x7_0168;
     pub const CURSOR_BUF_CFG: u32 = 0x7_017c;
 }
 
@@ -76,9 +95,15 @@ pub mod plane {
     pub const STRIDE: u32 = 0x7_0188;
     pub const POS: u32 = 0x7_018c;
     pub const SIZE: u32 = 0x7_0190;
+    pub const KEY_VALUE: u32 = 0x7_0194;
+    pub const KEY_MASK: u32 = 0x7_0198;
     pub const SURF: u32 = 0x7_019c;
+    pub const KEY_MAX: u32 = 0x7_01a0;
     pub const OFFSET: u32 = 0x7_01a4;
     pub const SURF_LIVE: u32 = 0x7_01ac;
+    /// The second surface of a compressed or two-plane picture.
+    pub const AUX_DISTANCE: u32 = 0x7_01c0;
+    pub const AUX_OFFSET: u32 = 0x7_01c4;
     /// Watermark level 0; four bytes on for each of the eight levels.
     pub const WM: u32 = 0x7_0240;
     pub const WM_TRANS: u32 = 0x7_0268;

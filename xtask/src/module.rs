@@ -55,7 +55,7 @@ pub(crate) const MODULES: &[Module] = &[
     Module {
         name: "i915kms",
         package: "module-i915kms",
-        own: &["module_i915kms", "drmn_intel", "i915"],
+        own: &["module_i915kms", "drmn_intel", "i915", "range_alloc"],
         arches: &[Arch::X86_64],
         test: false,
         c: None,

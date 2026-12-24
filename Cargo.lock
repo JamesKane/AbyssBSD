@@ -507,10 +507,19 @@ dependencies = [
 name = "drmn-intel"
 version = "0.0.0"
 dependencies = [
+ "abi",
  "bus",
+ "drm",
+ "drm-fourcc",
  "i915",
+ "irq",
+ "kms-check",
+ "range-alloc",
+ "sched",
+ "sync",
  "sysctl",
  "vgapci",
+ "vm",
 ]
 
 [[package]]
@@ -1392,6 +1401,10 @@ dependencies = [
  "hal",
  "sync",
 ]
+
+[[package]]
+name = "range-alloc"
+version = "0.0.0"
 
 [[package]]
 name = "re"

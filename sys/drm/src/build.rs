@@ -327,6 +327,7 @@ impl KmsBuilder {
             done: sched::WaitQueue::new(),
             commit_lock: Mutex::new(&COMMIT, ()),
             commit_id: core::sync::atomic::AtomicU64::new(1),
+            orphans: core::sync::atomic::AtomicU64::new(0),
             unit: core::sync::atomic::AtomicU32::new(0),
             next_id: SpinLock::new(next),
         })

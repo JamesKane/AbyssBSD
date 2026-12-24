@@ -25,6 +25,8 @@ Stock Wayland and Sway from FreeBSD 15.1 packages, unmodified, on the card under
   about 549 frames a second. fastfetch lists both the GeForce RTX 4070 and the AMD Raphael.
 - `kmsflip.c`: a client with raw ioctls and no libdrm that sets the mode and flips between two buffers on a card
   (`kmsflip [node [hold-seconds]]`).
+- `kmscheck.c`: checks flips, cache write-back and the cursor by the display's own checksum of each frame, with nobody
+  looking (the Intel driver's `dev.drmn.0.checksum`). It fills the screen with noise, on purpose.
 
 ## Running it
 

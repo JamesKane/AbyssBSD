@@ -86,7 +86,7 @@ pub struct Aperture {
     has_irq: AtomicBool,
 }
 
-/// Whether an AMD GPU gets a message-signalled interrupt (`hw.vgapci.msi`,
+/// Whether an AMD or Intel GPU gets a message-signalled interrupt (`hw.vgapci.msi`,
 /// on unless set to 0): the display's vertical blanking comes from it. It is
 /// set up only for a function a native driver is wanted for.
 static MSI: AtomicBool = AtomicBool::new(true);
@@ -127,6 +127,17 @@ impl Aperture {
             return false;
         }
         self.mmio.write32(offset, value);
+        true
+    }
+
+    /// Writes the 64-bit word at byte `offset` of the register aperture (an
+    /// Intel GPU's page-table entries) with one 8-byte store; `false` (and
+    /// no write) if it is not aligned or lies outside.
+    pub fn write64(&self, offset: usize, value: u64) -> bool {
+        if !offset.is_multiple_of(8) || offset.checked_add(8).is_none_or(|e| e > self.len) {
+            return false;
+        }
+        self.mmio.write64(offset, value);
         true
     }
 
@@ -428,15 +439,22 @@ fn si_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Apert
     }
 }
 
-/// An Intel GPU's BAR 0: its registers and global page table. Its driver so
-/// far only reads, so it gets nothing else, and the function is not written
-/// to (firmware drives this display, so memory decoding is on).
+/// An Intel GPU's BAR 0: its registers and global page table. Firmware drives
+/// this display, so memory decoding is on. Its page tables hold addresses of
+/// 39 bits.
 fn intel_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Aperture>> {
     if !matches!(cx.resources().first(), Some(Resource::Memory { len, .. }) if *len == i915::BAR0_LEN)
     {
         bus::manager().log(format_args!("vgapci: Intel GPU: no register window (BAR0)"));
         return None;
     }
+    let tag = cx
+        .dma_tag(DmaConstraints {
+            addr_bits: 39,
+            align: 4096,
+            ..DmaConstraints::UNLIMITED
+        })
+        .ok();
     match cx.mmio_bytes(0) {
         Ok(mmio) => Some(Arc::new(Aperture {
             mmio,
@@ -444,7 +462,7 @@ fn intel_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Ap
             vram: None,
             doorbells: None,
             pci: Arc::clone(child),
-            tag: None,
+            tag,
             sink: SpinLock::new(None),
             has_irq: AtomicBool::new(false),
         })),
@@ -546,24 +564,28 @@ impl Driver for VgaPci {
         } else if vendor == VENDOR_AMD {
             aperture = amd_aperture(cx, &child);
         }
-        // One message-signalled interrupt for an AMD GPU the driver is
+        // One message-signalled interrupt for an AMD or Intel GPU the driver is
         // wanted for (05 section 9: the reference asks for exactly one). The
         // function must be able to write the message.
         let mut line = None;
         let mut messages = None;
         if let (Some(a), true) = (
             &aperture,
-            vendor == VENDOR_AMD && !southern_islands && MSI.load(Ordering::Relaxed),
+            (vendor == VENDOR_INTEL || vendor == VENDOR_AMD && !southern_islands)
+                && MSI.load(Ordering::Relaxed),
         ) {
             match pci::bus::msi_line(cx) {
                 Ok((l, m)) => {
-                    child.set_bus_master(true);
+                    // The Intel driver does it when it is ready for them.
+                    if vendor == VENDOR_AMD {
+                        child.set_bus_master(true);
+                    }
                     a.has_irq.store(true, Ordering::Release);
                     line = Some(l);
                     messages = Some(m);
                 }
                 Err(e) => bus::manager().log(format_args!(
-                    "vgapci: AMD GPU: no message-signalled interrupt ({e:?})"
+                    "vgapci: no message-signalled interrupt ({e:?})"
                 )),
             }
         }

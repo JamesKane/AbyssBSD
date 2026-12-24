@@ -5087,3 +5087,15 @@ are the lead's, tested, not reviewed again.
 - Invariants: the window is the test's own page; it is freed once both bindings are detached and the ranges they were granted are back.
 - Findings:
   - COMMENT the driver's mapping and the direct map are of different kinds, which only an emulator is sure to keep in step. Resolution: said at the site.
+
+## The Intel display takes over (2026-12-23)
+
+The author's self-review (Claude Opus 5.6).
+
+### arch/x86_64/src/cpu.rs (`flush_cache_range`)
+- Invariants: as before, the caller's range is mapped and readable. `CLFLUSHOPT` is used only where CPUID leaf 7 reports it; it is ordered with earlier stores to other lines only by a fence, so there is one before and one after.
+- Findings: none.
+
+### drivers/gpu/intel/drmn/src/card_tests.rs
+- Invariants: host tests may block (`Sleepable::assume`); `HeapPages` lends no address (the default `page_ptr`), and has no page tables to unmap from.
+- Findings: none.

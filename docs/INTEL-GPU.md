@@ -1,6 +1,6 @@
 # Intel UHD Graphics 630: a driver for the Dell OptiPlex 3060
 
-Status: **accepted** by the owner on 2026-12-23 as recommended in §10, to stage U4. **U0 is done**; next U1. The general design is
+Status: **accepted** by the owner on 2026-12-23 as recommended in §10, to stage U4. **U0 and U1 are done**; next U2. The general design is
 [GRAPHICS.md](GRAPHICS.md); this is what this GPU adds. Machine facts are in
 [`tests/corpus/opt3060/`](../tests/corpus/opt3060/README.md).
 
@@ -142,12 +142,29 @@ Each stage leaves the machine better than before, is committed when green, and c
 | Stage | Work | Exit | Size |
 |---|---|---|---|
 | **U0. Look** | Attach and map; parse the Video BIOS Table; read-only dump of the display, page table and engine state; capture it for the corpus | **Done 2026-12-23.** Host: the table parses to §2's ports. Dell: the mode, clocks, PLL and buffer blocks read as `drm-kmod` reads them; the picture is untouched (by its registers; nobody looked at the screen); five unloads and loads | S |
-| **U1. Take over** | Global page table, the card on firmware's mode, flips in place, cursor, vertical-blank interrupt, console handover and back | Sway (software drawing) with page flips; unloading or a panic brings the console back | M |
+| **U1. Take over** | Global page table, the card on firmware's mode, flips in place, cursor, vertical-blank interrupt, console handover and back | Sway (software drawing) with page flips; unloading or a panic brings the console back. **Done 2026-12-23** (below) | M |
 | **U2. Modes** | The shared DisplayPort library; EDID; display clock, power wells, PLLs, HDMI and DisplayPort links; watermarks; hot-plug; two monitors | Every mode the monitor lists comes up; unplug and replug; `modetest` answers as on FreeBSD | L |
 | **U3. Engines** | Contexts, address spaces, submission, fences, resets, workarounds; render and copy engines, driver-internal jobs only | A copy and a fill checked byte by byte on both engines; 1,000 deliberate hangs recovered | L |
 | **U4. OpenGL** | The render node and the requests `iris` makes; the copy engine's checker; igt's submission subset | **GRAPHICS.md §14's acceptance capture**: Sway and jellyfish on `iris`, stock packages | L |
 | **U5. Vulkan and video** | What `anv` needs beyond it; the video engines for `libva` | Sway on Vulkan over `anv`; one H.264 clip decoded as on FreeBSD | M |
 | **U6. Speed and power** | Clock scaling, RC6; the comparison with `drm-kmod` (GRAPHICS.md §12) | Within ADR-0014's 2% | M |
+
+**U1, as it is.** The card replaces firmware's (`gop-kms`) and shows the mode firmware set, with one plane and the
+cursor. The scratch page is the page of stolen memory after firmware's picture. A mapping lives as long as a plane holds its
+buffer, and a replaced buffer goes two frames later. Checked on the Dell with `tests/graphics/kmscheck.c`, which compares the pipe's checksum
+(`dev.drmn.0.checksum`): 600 flips at 60.00 Hz, the longest 16.68 ms; 100 fresh buffers of noise, each reaching the display whole; the cursor
+against the same cursor drawn into the picture, at six places; no underrun. The desktop and stock Sway (pixman) flip on it;
+five unloads and loads, one unload under a running client; a panic under Sway restarted the machine by itself. That the console is
+back on the *screen* after a panic is known from the host tests only: no checksum can be read then.
+
+What it turned up in the shared code, for every display driver:
+
+- A program that died left its cursor in the committed state, and the next program's first flip put it on the screen again. A closing file's cursors and overlays
+  now go with the next commit (`Kms::release_file`).
+- Every commit wrote all shown buffers back from the processor's caches, a cursor move the whole screen: 2.9 ms. Now only those the
+  request names, with `CLFLUSHOPT`: 6 µs for a move, 0.5 ms for a 1920x1080 flip.
+- The older cursor calls waited for a frame each. A plane that says so (`PlaneHw::immediate`) now changes at once, as in FreeBSD.
+- The dirty-framebuffer call did not write the caches back.
 
 HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`) and waits for sound over the other GPUs' outputs (R2 A4).
 

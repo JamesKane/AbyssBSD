@@ -1918,8 +1918,11 @@ fn a_flip_whose_file_closed_is_dropped_quietly() {
 }
 
 /// A cursor plane that says what it is told, with the hot spot properties.
-struct MockCursor(Calls);
+struct MockCursor(Calls, bool);
 impl PlaneHw for MockCursor {
+    fn immediate(&self) -> bool {
+        self.1
+    }
     fn commit(&self, u: &crate::kms::PlaneUpdate<'_>) {
         let fb = u.fb.map_or(0, |f| f.id.0);
         self.0.lock().unwrap().push(std::format!(
@@ -1956,10 +1959,10 @@ impl PlaneHw for MockCursor {
     }
 }
 
-#[test]
-fn the_older_cursor_calls_use_the_cursor_plane() {
+fn cursor_card(immediate: bool) -> (Arc<crate::Card>, Calls, Arc<Mutex<Vec<u64>>>) {
     setup();
     let calls = Calls::default();
+    let cleaned = Arc::<Mutex<Vec<u64>>>::default();
     let mut b = KmsBuilder::new(KmsLimits {
         min_width: 16,
         max_width: 4096,
@@ -1973,7 +1976,7 @@ fn the_older_cursor_calls_use_the_cursor_plane() {
         1 << crtc,
     );
     b.plane(
-        Arc::new(MockCursor(calls.clone())),
+        Arc::new(MockCursor(calls.clone(), immediate)),
         PlaneKind::Cursor,
         1 << crtc,
     );
@@ -1982,10 +1985,88 @@ fn the_older_cursor_calls_use_the_cursor_plane() {
     let c = crate::register(Arc::new(Mock {
         dumb: Some(DumbLimits::default()),
         kms: Some(b.build().unwrap()),
-        placement: crate::gem::Placement::SYSTEM_COHERENT,
-        cleaned: Arc::default(),
+        placement: crate::gem::Placement::SYSTEM_NONCOHERENT,
+        cleaned: cleaned.clone(),
     }))
     .unwrap();
+    (c, calls, cleaned)
+}
+
+/// Shows a cursor made from a new buffer of `f`.
+fn show_cursor(f: &Arc<crate::Open>, crtc: u32, x: i32) {
+    let mut d = create_dumb_arg(64, 64, 32);
+    call(f, DRM_IOCTL_MODE_CREATE_DUMB, &mut d).unwrap();
+    let set = DrmModeCursor {
+        flags: DRM_MODE_CURSOR_BO | DRM_MODE_CURSOR_MOVE,
+        crtc_id: crtc,
+        x,
+        y: 0,
+        width: 64,
+        height: 64,
+        handle: u32_of(&d, 16),
+    };
+    ctl(f, DRM_IOCTL_MODE_CURSOR, &set).unwrap();
+}
+
+#[test]
+fn a_dead_programs_cursor_is_not_on_the_next_ones_picture() {
+    let (c, calls, _) = cursor_card(false);
+    let cursors = |t: &[String]| -> Vec<bool> {
+        let t = t.iter().filter(|l| l.starts_with("cursor"));
+        t.map(|l| !l.starts_with("cursor fb=0 ")).collect()
+    };
+    let f = open(&c);
+    let i = ids(&f);
+    let fb = make_fb(&f, 1920, 1080);
+    set_crtc(&f, &i, fb).unwrap();
+    show_cursor(&f, i.crtc, 5);
+    drop(f);
+    take(&calls);
+    let g = open(&c);
+    let fb = make_fb(&g, 1920, 1080);
+    set_crtc(&g, &i, fb).unwrap();
+    assert_eq!(cursors(&take(&calls)), [false]);
+    set_crtc(&g, &i, fb).unwrap();
+    assert!(!cursors(&take(&calls)).contains(&true));
+    // One the next program puts there itself stays.
+    show_cursor(&g, i.crtc, 5);
+    drop(g);
+    let h = open(&c);
+    take(&calls);
+    show_cursor(&h, i.crtc, 6);
+    assert_eq!(cursors(&take(&calls)), [true]);
+    let fb = make_fb(&h, 1920, 1080);
+    set_crtc(&h, &i, fb).unwrap();
+    assert!(!cursors(&take(&calls)).contains(&false));
+    drop(h);
+    c.unregister(&s());
+}
+
+#[test]
+fn a_cursor_that_can_changes_at_once() {
+    let (c, calls, _) = cursor_card(true);
+    let f = open(&c);
+    let i = ids(&f);
+    let fb = make_fb(&f, 1920, 1080);
+    set_crtc(&f, &i, fb).unwrap();
+    take(&calls);
+    let k = c.driver().kms().unwrap();
+    let frames = k.frames(0);
+    for x in 0..10 {
+        show_cursor(&f, i.crtc, x);
+    }
+    // No frame went by, and the controller was not touched.
+    assert_eq!(k.frames(0), frames);
+    let t = take(&calls);
+    assert_eq!(t.len(), 10, "{t:?}");
+    assert!(t.iter().all(|l| l.starts_with("cursor fb=")), "{t:?}");
+    drop(f);
+    c.unregister(&s());
+}
+
+#[test]
+fn the_older_cursor_calls_use_the_cursor_plane() {
+    let (c, calls, _) = cursor_card(false);
     let f = open(&c);
     let i = ids(&f);
     // The hot spot is for a client that asks, and the ask is for atomic
@@ -2470,6 +2551,36 @@ fn a_buffer_a_device_does_not_snoop_is_cleaned_before_it_is_shown() {
     let size = 1920u64 * 4 * 1080;
     assert_eq!(*cleaned.lock().unwrap(), [size.next_multiple_of(PAGE_SIZE)]);
     c.unregister(&s());
+}
+
+#[test]
+fn a_cursor_call_cleans_the_cursor_alone() {
+    for immediate in [false, true] {
+        let (c, _, cleaned) = cursor_card(immediate);
+        let f = open(&c);
+        let i = ids(&f);
+        let fb = make_fb(&f, 1920, 1080);
+        set_crtc(&f, &i, fb).unwrap();
+        cleaned.lock().unwrap().clear();
+        show_cursor(&f, i.crtc, 1);
+        let mv = DrmModeCursor {
+            flags: DRM_MODE_CURSOR_MOVE,
+            crtc_id: i.crtc,
+            ..Default::default()
+        };
+        ctl(&f, DRM_IOCTL_MODE_CURSOR, &mv).unwrap();
+        assert_eq!(*cleaned.lock().unwrap(), [64 * 64 * 4; 2]);
+        // Setting the picture again hands it over again.
+        set_crtc(&f, &i, fb).unwrap();
+        assert!(
+            cleaned
+                .lock()
+                .unwrap()
+                .contains(&(1920 * 4 * 1080_u64).next_multiple_of(PAGE_SIZE))
+        );
+        drop(f);
+        c.unregister(&s());
+    }
 }
 
 #[test]

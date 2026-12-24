@@ -6,10 +6,19 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+abi = { path = "../../../../lib/base/abi" }
 bus = { path = "../../../../sys/bus" }
+drm = { path = "../../../../sys/drm" }
+drm-fourcc = { path = "../../common/drm-fourcc" }
 i915 = { path = "../i915" }
+irq = { path = "../../../../sys/irq" }
+kms-check = { path = "../../common/kms-check" }
+range-alloc = { path = "../../common/range-alloc" }
+sched = { path = "../../../../sys/sched" }
+sync = { path = "../../../../sys/sync" }
 sysctl = { path = "../../../../sys/sysctl" }
 vgapci = { path = "../../vgapci" }
+vm = { path = "../../../../sys/vm" }
 
 [lints]
 workspace = true

@@ -538,6 +538,11 @@ pub(crate) fn dirty_fb(f: &Open, s: &Sleepable, a: &mut DrmModeFbDirtyCmd) -> Re
         return Err(Errno::EINVAL);
     }
     let fb = k.fb(ObjId(a.fb_id)).ok_or(Errno::ENOENT)?;
+    // What was drawn is written back for a display that does not look in the
+    // processor's caches, as before a commit.
+    for g in fb.gems.iter().flatten().filter(|g| !g.placement().coherent) {
+        f.card.driver().sync_for_device(g, 0..g.size());
+    }
     k.refresh(s, fb.id);
     Ok(0)
 }

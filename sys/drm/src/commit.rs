@@ -43,6 +43,13 @@ pub(crate) struct Flags {
     /// A controller a commit reaches even if no state of it changes (a
     /// page flip to the framebuffer already shown still owes its event).
     pub force: Option<usize>,
+    /// The plane the older cursor calls change: at once, if it can
+    /// ([`crate::kms::PlaneHw::immediate`]).
+    pub cursor: Option<usize>,
+    /// The planes (a bit each, by index) that the request gives no buffer:
+    /// what they show was handed over before, and is not written back from
+    /// the processor's caches again (`drm_atomic_state` has no such plane).
+    pub kept: u64,
     /// The planes (a bit each, by index) whose fence the caller gave
     /// (`IN_FENCE_FD`) and has waited for: their buffers' own do not count.
     pub fenced: u64,
@@ -419,11 +426,17 @@ impl Kms {
         let touched = loop {
             let guard = self.commit_lock.lock(s);
             let old = self.state.lock().clone();
+            let orphans = self.orphans.load(Ordering::Acquire);
+            let new = &without(orphans, &old, new);
             let (planes, modeset) = self.validate(&old, new, &flags)?;
             if flags.test_only {
                 return Ok(());
             }
-            let touched = self.touched(&old, new, &modeset, flags.force);
+            let at_once = flags.cursor.filter(|p| self.at_once(*p, &old, new));
+            let mut touched = self.touched(&old, new, &modeset, flags.force);
+            if at_once.is_some() {
+                touched.clear();
+            }
             if touched
                 .iter()
                 .any(|i| !self.rt[*i].lock().pending.is_empty())
@@ -486,14 +499,22 @@ impl Kms {
             // Buffers a device reads without snooping the processor's
             // caches are cleaned before it looks (the producer's part of
             // the hand-off, GRAPHICS.md §4.4).
-            for (_, fb) in &planes {
+            for (i, (_, fb)) in planes.iter().enumerate() {
+                if i < 64 && flags.kept & (1 << i) != 0 {
+                    continue;
+                }
                 for g in fb.iter().flat_map(|f| f.gems.iter().flatten()) {
                     if !g.placement().coherent {
                         file.card.driver().sync_for_device(g, 0..g.size());
                     }
                 }
             }
-            self.program(s, &old, new, &planes, &modeset, flags.force);
+            if let Some(i) = at_once {
+                self.program_plane(i, &old, new, &planes);
+            } else {
+                self.program(s, &old, new, &planes, &modeset, flags.force);
+            }
+            self.orphans.fetch_and(!orphans, Ordering::AcqRel);
             *self.state.lock() = new.clone();
             {
                 let mut shown = self.shown.lock();
@@ -520,6 +541,26 @@ impl Kms {
             self.wait(s, || !self.is_pending(id, &touched))?;
         }
         Ok(())
+    }
+
+    /// Whether the change from `old` to `new` is one of cursor plane `p`
+    /// alone, on the controller it is on, that need not wait for a frame
+    /// (`legacy_cursor_update`, `intel_legacy_cursor_update`).
+    fn at_once(&self, p: usize, old: &State, new: &State) -> bool {
+        let crtc = new.planes[p].crtc.or(old.planes[p].crtc);
+        let others = |s: &State| {
+            let mut planes = s.planes.clone();
+            planes.swap_remove(p);
+            planes
+        };
+        self.planes[p].hw.immediate()
+            && old.planes[p].crtc.is_none_or(|c| Some(c) == crtc)
+            && crtc
+                .and_then(|c| self.crtc_index(c))
+                .is_some_and(|c| new.crtcs[c].active)
+            && old.crtcs == new.crtcs
+            && old.conns == new.conns
+            && others(old) == others(new)
     }
 
     /// The controllers a change reaches: its own, and those whose planes
@@ -598,14 +639,7 @@ impl Kms {
             // that must be told to read it again.
             let forced = force.is_some() && force == crtc_of(p.crtc);
             if *p != old.planes[i] || touches_modeset || forced {
-                self.planes[i].hw.commit(&PlaneUpdate {
-                    index: i,
-                    crtc: crtc_of(p.crtc),
-                    fb: planes[i].1.as_ref(),
-                    visible: planes[i].0,
-                    old: &old.planes[i],
-                    new: p,
-                });
+                self.program_plane(i, old, new, planes);
             }
         }
         for (i, c) in new.crtcs.iter().enumerate() {
@@ -633,6 +667,24 @@ impl Kms {
                 e.hw.enable(s, c, m);
             }
         }
+    }
+
+    /// Programs plane `i`.
+    fn program_plane(
+        &self,
+        i: usize,
+        old: &State,
+        new: &State,
+        planes: &[(Visible, Option<Arc<crate::kms::Fb>>)],
+    ) {
+        self.planes[i].hw.commit(&PlaneUpdate {
+            index: i,
+            crtc: new.planes[i].crtc.and_then(|id| self.crtc_index(id)),
+            fb: planes[i].1.as_ref(),
+            visible: planes[i].0,
+            old: &old.planes[i],
+            new: &new.planes[i],
+        });
     }
 
     fn touched_by_planes(&self, old: &State, new: &State, crtc: usize) -> bool {
@@ -841,6 +893,7 @@ impl Kms {
             return;
         }
         *self.state.lock() = self.initial.clone();
+        self.orphans.store(0, Ordering::Release);
         for p in &self.planes {
             p.hw.release();
         }
@@ -866,6 +919,21 @@ impl Kms {
         }
         self.done.wake_all();
     }
+}
+
+/// `new` with the planes in `orphans`, a bit each, off, but for those that
+/// it changes itself.
+fn without(orphans: u64, old: &State, new: &State) -> State {
+    let mut new = new.clone();
+    for (i, (p, was)) in new.planes.iter_mut().zip(&old.planes).enumerate().take(64) {
+        if orphans & (1 << i) != 0 && p == was {
+            *p = crate::kms::PlaneSt {
+                extra: core::mem::take(&mut p.extra),
+                ..Default::default()
+            };
+        }
+    }
+    new
 }
 
 /// Fills in the time, count and controller of a wait event built in
