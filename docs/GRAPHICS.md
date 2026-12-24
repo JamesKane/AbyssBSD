@@ -729,6 +729,14 @@ succeed. The hardware facts the driver now follows, each learned on the board:
     A size at a rate already given is not added twice; only the base block's first timing is preferred; a
     malformed extension gives no modes. The 4K monitor's connector offers 15 modes (2160p at 60, 50, 30, 25, 24
     Hz; 1080p at 120, 60, 50, 30, 24 Hz; 720p60/50; 576p, 480p, 640x480).
+12. **A lit unit keeps its clock.** `aclk` also runs the unit's translation (TBU) in front of the SMMU. Gated
+    while the unit scans out, it never answers an invalidation, and every `CMD_SYNC` on `smmu1` times out, for
+    the other units too, until the clock runs again. The driver did this at each boot: it switched the clock on,
+    found the transmitter not attached yet, and backed out. In 1 of 12 boots another unit made its context just
+    then (`smmu1: Failed to sync`, `komeda1` not attached). Since 2026-12-24 it asks for the transmitter before
+    it touches the hardware, and an attach that fails later leaves the clock on unless the unit is dark. Measured:
+    the queue stood still for 54 s before the fix; after it, 13 million mappings made and removed (two syncs
+    each) had none late, while two dark units had their clock switched 43,752 times and their reset 29,924 times.
 
 Verified on hardware: EDID read on three monitors; the first mode firmware never ran (1680x1050, an older
 Acer) is stable; the 4K monitor steps through 2160p60 (`Hbr2 x4`), 1080p60 (`Rbr x4`), 1080p120 (`Hbr x4`),

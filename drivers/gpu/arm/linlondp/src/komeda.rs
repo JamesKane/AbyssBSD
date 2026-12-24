@@ -260,29 +260,18 @@ fn optional(r: Result<ClockHandle, bus::ResourceError>) -> Option<ClockHandle> {
     r.ok()
 }
 
-impl Driver for Komeda {
-    const NAME: &'static str = "komeda";
-    const IDS: Ids = Ids::Acpi(&[AcpiId::new(HID)]);
-
-    fn describe(_: &Ident) -> String {
-        "Arm China Linlon display controller (CIX Sky1)".into()
-    }
-
-    fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+impl Komeda {
+    /// The rest of [`Driver::attach`], with the main clock running at
+    /// `aclk_hz`: everything but that clock, which the caller puts in.
+    /// `dark` is set once the unit is known to show nothing.
+    fn take_over(
+        cx: &mut AttachCx<'_>,
+        unit: u32,
+        aclk_hz: u64,
+        out: sky1_dp::outputs::Output,
+        dark: &mut bool,
+    ) -> Result<Self, AttachError> {
         let s = cx.sleepable();
-        let unit: u32 = match cx.ident() {
-            Ident::Acpi(i, _) => i.uid.as_deref().and_then(|u| u.parse().ok()),
-            _ => None,
-        }
-        .ok_or(AttachError::Device("no unit number"))?;
-        let mut aclk = cx.clock(Some("aclk"))?;
-        // The main clock is pinned (section 08 §8.3); its register access
-        // needs it running.
-        let fixed = acpi::properties::integer(cx, "aclk_freq_fixed").unwrap_or(800_000_000);
-        aclk.set_rate(s, Hz(fixed))
-            .map_err(|_| AttachError::Device("aclk rate"))?;
-        aclk.enable(s)
-            .map_err(|_| AttachError::Device("aclk enable"))?;
         let (px0, px1) = (
             optional(cx.clock(Some("pipeline@0"))),
             optional(cx.clock(Some("pipeline@1"))),
@@ -316,6 +305,7 @@ impl Driver for Komeda {
             .map(|p| words.read(p.bs.offset + bs::CONTROL) & bs::CTRL_EN != 0)
             .collect();
         let any_lit = lit.iter().any(|l| *l);
+        *dark = !any_lit;
         let constraints = DmaConstraints {
             addr_bits: 40,
             align: 1,
@@ -330,13 +320,6 @@ impl Driver for Komeda {
         // streams switch from bypass (docs/IOMMU.md §4.9), so a display
         // scanning it out keeps scanning.
         let tag = cx.dma_tag(constraints)?;
-        // The transmitter of the same number gives the output; until it
-        // has attached there is nothing to build the card for.
-        let Some(out) = sky1_dp::outputs::lookup(unit) else {
-            return Err(AttachError::Wait(Need::Firmware(alloc::format!(
-                "\\_SB_.DP0{unit}"
-            ))));
-        };
         if !any_lit {
             discover::soft_reset(&*words, &*delay)
                 .map_err(|_| AttachError::Device("soft reset"))?;
@@ -350,7 +333,7 @@ impl Driver for Komeda {
         }
         let machine = Arc::new(Machine {
             tag,
-            aclk_khz: fixed / 1000,
+            aclk_khz: aclk_hz / 1000,
             pixel: [SpinLock::new(px0), SpinLock::new(px1)],
         });
         let connector = out.connector.clone();
@@ -370,9 +353,60 @@ impl Driver for Komeda {
             connector,
             unit,
             irq: SpinLock::new(Some(irq)),
-            aclk: SpinLock::new(Some(aclk)),
+            aclk: SpinLock::new(None),
             machine,
         })
+    }
+}
+
+impl Driver for Komeda {
+    const NAME: &'static str = "komeda";
+    const IDS: Ids = Ids::Acpi(&[AcpiId::new(HID)]);
+
+    fn describe(_: &Ident) -> String {
+        "Arm China Linlon display controller (CIX Sky1)".into()
+    }
+
+    fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+        let s = cx.sleepable();
+        let unit: u32 = match cx.ident() {
+            Ident::Acpi(i, _) => i.uid.as_deref().and_then(|u| u.parse().ok()),
+            _ => None,
+        }
+        .ok_or(AttachError::Device("no unit number"))?;
+        // The transmitter of the same number gives the output; until it
+        // has attached there is nothing to build the card for. Asked before
+        // the hardware is touched: what a waiting attach switched on goes
+        // off again, and firmware may have this unit scanning out.
+        let Some(out) = sky1_dp::outputs::lookup(unit) else {
+            return Err(AttachError::Wait(Need::Firmware(alloc::format!(
+                "\\_SB_.DP0{unit}"
+            ))));
+        };
+        let mut aclk = cx.clock(Some("aclk"))?;
+        // The main clock is pinned (section 08 §8.3); its register access
+        // needs it running.
+        let fixed = acpi::properties::integer(cx, "aclk_freq_fixed").unwrap_or(800_000_000);
+        aclk.set_rate(s, Hz(fixed))
+            .map_err(|_| AttachError::Device("aclk rate"))?;
+        aclk.enable(s)
+            .map_err(|_| AttachError::Device("aclk enable"))?;
+        let mut dark = false;
+        match Self::take_over(cx, unit, fixed, out, &mut dark) {
+            Ok(d) => {
+                *d.aclk.lock() = Some(aclk);
+                Ok(d)
+            }
+            Err(e) => {
+                // A unit that scans out without its clock never answers the
+                // IOMMU, whose every sync then times out, for the other
+                // units too (seen on the board, 2026-12-24).
+                if !dark {
+                    aclk.leave_enabled(s);
+                }
+                Err(e)
+            }
+        }
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
