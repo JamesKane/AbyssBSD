@@ -956,6 +956,8 @@ pub fn create(vnet: &Arc<Vnet>, kind: Kind, unit: Option<i32>, ctx: &Ctx) -> Res
         link: LinkRef(Some(Arc::clone(&tun) as Arc<dyn Link>)),
         bpf: Some(tap),
         pcount: 0,
+        amcount: 0,
+        trunk: None,
         maddrs: Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,

@@ -164,11 +164,34 @@ impl Tap {
         }
     }
 
+    /// Offers frame `m`, its tag, if it is in the packet header, where it is
+    /// on the wire (`ETHER_BPF_MTAP`, `ether_vlan_mtap`).
+    pub fn ether_mtap(&self, m: &Packet, way: Way) {
+        const TAGGED: usize = ETHER_HDR_LEN + 4;
+        if m.hdr.flags & flags::VLANTAG == 0 || !self.peers() {
+            return self.mtap(m, way);
+        }
+        let mut head = [0u8; TAGGED];
+        if m.data.copy_out(0, &mut head[..ETHER_HDR_LEN]) != ETHER_HDR_LEN {
+            return;
+        }
+        head.copy_within(12..14, 16);
+        head[12..14].copy_from_slice(&crate::ether::ty::VLAN.to_be_bytes());
+        head[14..16].copy_from_slice(&m.hdr.vlan_tag.to_be_bytes());
+        let p = Prefixed {
+            head: &head,
+            skip: ETHER_HDR_LEN,
+            rest: &m.data,
+        };
+        self.offer(&p, m.len() + 4, way);
+    }
+
     /// Offers `m` behind link header `head` (`bpf_mtap2`).
     pub fn mtap2(&self, head: &[u8], m: &Packet, way: Way) {
         if self.peers() {
             let p = Prefixed {
                 head,
+                skip: 0,
                 rest: &m.data,
             };
             self.offer(&p, head.len() + m.len(), way);
@@ -1107,10 +1130,10 @@ impl Desc {
     }
 
     fn movein(&self, data: &[u8]) -> Result<Option<Outgoing>, Errno> {
-        let (tap, wfilter, hdrcmplt, feedback) = {
+        let (tap, wfilter, hdrcmplt, feedback, pcp) = {
             let st = self.st.lock();
             let tap = st.bif.clone().ok_or(Errno::ENXIO)?;
-            (tap, st.wfilter.clone(), st.hdrcmplt, st.feedback)
+            (tap, st.wfilter.clone(), st.hdrcmplt, st.feedback, st.pcp)
         };
         let (Some(v), index) = tap.home() else {
             return Err(Errno::ENXIO);
@@ -1160,6 +1183,10 @@ impl Desc {
             m.data.extend_from_slice(&data[ETHER_HDR_LEN..])?;
         } else {
             m.data.extend_from_slice(data)?;
+        }
+        // `vlan_set_pcp`; 0 is as none.
+        if let Some(p) = u8::try_from(pcp).ok().filter(|p| *p != 0) {
+            m.hdr.pcp_out = p + 1;
         }
         Ok(Some(Outgoing {
             tap,

@@ -39,6 +39,8 @@ pub struct Vnet {
     pub logs: crate::pflog::Logs,
     /// Its `net.link.bridge` settings.
     pub bridge: crate::bridge::Conf,
+    /// Its `net.link.vlan` settings.
+    pub vlan: crate::vlan::Conf,
     /// The internet protocols' state in it (their `VNET_DEFINE`s), made
     /// by them on first use.
     pub inet: Once<Arc<dyn core::any::Any + Send + Sync>>,
@@ -75,6 +77,7 @@ impl Vnet {
                 pfil: crate::pfil::Pfil::new(),
                 logs: crate::pflog::Logs::new(),
                 bridge: crate::bridge::Conf::new(),
+                vlan: crate::vlan::Conf::default(),
                 inet: Once::new(),
             }
         });

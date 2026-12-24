@@ -511,6 +511,11 @@ pub mod sio {
     pub const SIOCDELMULTI: u32 = ioc(IN, b'i', 50, IFREQ);
     pub const SIOCGIFMTU: u32 = ioc(INOUT, b'i', 51, IFREQ);
     pub const SIOCSIFMTU: u32 = ioc(IN, b'i', 52, IFREQ);
+    pub const SIOCSIFGENERIC: u32 = ioc(IN, b'i', 57, IFREQ);
+    pub const SIOCGIFGENERIC: u32 = ioc(INOUT, b'i', 58, IFREQ);
+    /// `vlan`'s requests (`net/if_vlan_var.h`), by their other names.
+    pub const SIOCSETVLAN: u32 = SIOCSIFGENERIC;
+    pub const SIOCGETVLAN: u32 = SIOCGIFGENERIC;
     pub const SIOCGIFPHYS: u32 = ioc(INOUT, b'i', 53, IFREQ);
     pub const SIOCSIFLLADDR: u32 = ioc(IN, b'i', 60, IFREQ);
     pub const SIOCGHWADDR: u32 = ioc(INOUT, b'i', 62, IFREQ);
@@ -763,6 +768,10 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("SIOCDELMULTI", "sys/sockio.h", sio::SIOCDELMULTI as i64),
     c("SIOCGIFMTU", "sys/sockio.h", sio::SIOCGIFMTU as i64),
     c("SIOCSIFMTU", "sys/sockio.h", sio::SIOCSIFMTU as i64),
+    c("SIOCSIFGENERIC", "sys/sockio.h", sio::SIOCSIFGENERIC as i64),
+    c("SIOCGIFGENERIC", "sys/sockio.h", sio::SIOCGIFGENERIC as i64),
+    c("SIOCSETVLAN", "net/if_vlan_var.h", sio::SIOCSETVLAN as i64),
+    c("SIOCGETVLAN", "net/if_vlan_var.h", sio::SIOCGETVLAN as i64),
     c("SIOCGIFPHYS", "sys/sockio.h", sio::SIOCGIFPHYS as i64),
     c("SIOCSIFLLADDR", "sys/sockio.h", sio::SIOCSIFLLADDR as i64),
     c("SIOCGHWADDR", "sys/sockio.h", sio::SIOCGHWADDR as i64),

@@ -591,7 +591,7 @@ impl Shared {
             return Err(NoBufs);
         }
         let mcast = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
-        self.port.tap.mtap(&m, net::bpf::Way::Out);
+        self.port.tap.ether_mtap(&m, net::bpf::Way::Out);
         let mut tx = self.tx.lock();
         // Nothing reaches a chip that is not running.
         if self.state() != State::Running {

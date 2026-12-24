@@ -26,6 +26,7 @@ use crate::ifnet::{self, Ifnet, Stats};
 use crate::link::{self, Link, LinkRef, Media, ifm};
 use crate::netisr::Proto;
 use crate::pflog;
+use crate::vlan;
 use crate::{Family, Vnet};
 
 /// `ETHERMTU`.
@@ -35,8 +36,17 @@ const MAXUNIT: i32 = 0x7fff;
 
 /// The cloners, as `SIOCIFGCLONERS` lists them (most recently attached
 /// first: `if_bridge` and `if_epair` are modules loaded after the
-/// kernel's own, `lo` and `tuntap`'s three).
-const CLONERS: [&str; 7] = [pflog::NAME, "bridge", "epair", "lo", "vmnet", "tap", "tun"];
+/// kernel's own, `vlan`, `tuntap`'s three and `lo`).
+const CLONERS: [&str; 8] = [
+    pflog::NAME,
+    "bridge",
+    "epair",
+    vlan::NAME,
+    "vmnet",
+    "tap",
+    "tun",
+    "lo",
+];
 
 /// Those there are now: `pflog`'s comes and goes with its module.
 #[must_use]
@@ -83,7 +93,7 @@ pub fn name2unit(name: &[u8]) -> Result<Option<i32>, Errno> {
 
 /// Whether `name` is `prefix` with nothing or digits after it
 /// (`ifc_simple_match`, and `epair_clone_match`).
-fn matches(prefix: &str, name: &[u8]) -> bool {
+pub(crate) fn matches(prefix: &str, name: &[u8]) -> bool {
     name.strip_prefix(prefix.as_bytes())
         .is_some_and(|rest| rest.iter().all(u8::is_ascii_digit))
 }
@@ -295,6 +305,8 @@ fn epair_ifnet(
         baudrate: 10_000_000_000,
         bpf: Some(Arc::clone(&link.tap)),
         pcount: 0,
+        amcount: 0,
+        trunk: None,
         maddrs: Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,
@@ -335,7 +347,7 @@ impl Vnet {
         Ok(u)
     }
 
-    fn free_unit(&self, dname: &'static str, unit: i32) {
+    pub(crate) fn free_unit(&self, dname: &'static str, unit: i32) {
         self.units.lock().retain(|x| *x != (dname, unit));
     }
 }
@@ -348,8 +360,27 @@ impl Vnet {
 /// `EEXIST` if it exists, `EINVAL` for no cloner of that name or a bad
 /// unit, `ENOSPC` for no unit left.
 pub fn create(vnet: &Arc<Vnet>, name: &[u8], ctx: &Ctx) -> Result<String, Errno> {
+    create_with(vnet, name, None, ctx)
+}
+
+/// [`create`], of a `vlan` as `params` says.
+///
+/// # Errors
+///
+/// As [`create`]; and `vlan`'s: `ENXIO` for no such parent, `EINVAL` for a
+/// VLAN that cannot be, `EEXIST` if the parent has it, `EPROTONOSUPPORT` if
+/// the parent can have none.
+pub fn create_with(
+    vnet: &Arc<Vnet>,
+    name: &[u8],
+    params: Option<&vlan::Params>,
+    ctx: &Ctx,
+) -> Result<String, Errno> {
     if vnet.net.lock().by_name(name).is_some() {
         return Err(Errno::EEXIST);
+    }
+    if vlan::is_name(vnet, name) {
+        return vlan::create(vnet, name, params, ctx);
     }
     let unit = name2unit(name)?;
     if matches("epair", name) {
@@ -461,6 +492,15 @@ pub(crate) fn remove(vnet: &Arc<Vnet>, name: &[u8]) -> Result<Vec<(Arc<Vnet>, If
     if !CLONERS.contains(&dname) || dname == "lo" && dunit == 0 {
         return Err(Errno::EINVAL);
     }
+    let vlan = {
+        let n = vnet.net.lock();
+        let i = n.by_name(name);
+        // One with VLANs on it stays (`vlan_clone_destroy`).
+        if i.is_some_and(|i| dname == vlan::NAME && i.trunk.is_some()) {
+            return Err(Errno::EBUSY);
+        }
+        link.0.clone().filter(|_| dname == vlan::NAME)
+    };
     let mut gone = Vec::new();
     if let Some(e) = link
         .0
@@ -501,8 +541,13 @@ pub(crate) fn remove(vnet: &Arc<Vnet>, name: &[u8]) -> Result<Vec<(Arc<Vnet>, If
             v.logs.remove(dunit);
         }
     }
-    if let Some(i) = vnet.net.lock().detach(index) {
+    // Let go of the lock before what follows, which takes others.
+    let i = vnet.net.lock().detach(index);
+    if let Some(i) = i {
         untap(&i);
+        if let Some(v) = vlan.and_then(|_| vlan::of(&i)) {
+            v.unconfig();
+        }
         ifnet::Net::free_index(index);
         gone.insert(0, (Arc::clone(vnet), i));
     }
@@ -595,13 +640,18 @@ pub fn shutdown(vnet: &Arc<Vnet>) {
             continue;
         }
         if destroy(vnet, &name).is_err() {
-            // `lo0`: goes with the VNET.
-            let index = vnet.net.lock().by_name(&name).map(|i| i.index);
-            if let Some(index) = index
-                && let Some(i) = vnet.net.lock().detach(index)
-            {
+            // `lo0`, and a vlan with VLANs on it: they go with the VNET.
+            let gone = {
+                let mut n = vnet.net.lock();
+                let index = n.by_name(&name).map(|i| i.index);
+                index.and_then(|index| n.detach(index))
+            };
+            if let Some(i) = gone {
                 untap(&i);
-                ifnet::Net::free_index(index);
+                if let Some(v) = vlan::of(&i) {
+                    v.unconfig();
+                }
+                ifnet::Net::free_index(i.index);
             }
         }
     }

@@ -1,0 +1,304 @@
+bridge
+epair
+vlan
+vmnet
+tap
+tun
+lo
+$ sysctl net.link.vlan
+net.link.vlan.mtag_pcp: 0
+net.link.vlan.soft_pad: 0
+(exit 0)
+$ jexec v1 ifconfig wire up
+(exit 0)
+$ jexec v2 ifconfig wire up
+(exit 0)
+$ jexec v1 ifconfig vlan create vlandev wire vlan 42
+vlan0
+(exit 0)
+$ jexec v1 ifconfig vlan0
+vlan0: flags=1008842<BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=0
+ether <mac>
+groups: vlan
+vlan: 42 vlanproto: 802.1q vlanpcp: 0 parent interface: wire
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v1 ifconfig vlan0 inet 10.0.0.1/24 up
+(exit 0)
+$ jexec v2 ifconfig vlan create
+vlan0
+(exit 0)
+$ jexec v2 ifconfig vlan0
+vlan0: flags=8002<BROADCAST,MULTICAST> metric 0 mtu 1500
+options=0
+ether <mac>
+groups: vlan
+vlan: 0 vlanproto: <hex> vlanpcp: 0 parent interface: <none>
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v2 ifconfig vlan0 mtu 1400
+ifconfig: ioctl SIOCSIFMTU (set mtu): Invalid argument
+(exit 1)
+$ jexec v2 ifconfig vlan0 inet 10.0.0.2/24 up
+(exit 0)
+(10.0.0.1: 0 packets received)
+$ jexec v2 ifconfig vlan0 vlan 42 vlandev wire
+(exit 0)
+$ jexec v2 ifconfig vlan0
+vlan0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=0
+ether <mac>
+inet 10.0.0.2 netmask <addr> broadcast 10.0.0.255
+groups: vlan
+vlan: 42 vlanproto: 802.1q vlanpcp: 0 parent interface: wire
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+(10.0.0.1: 1 packets received)
+$ jexec v2 ifconfig vlan0 vlan 43 vlandev wire
+(exit 0)
+(10.0.0.1: 0 packets received)
+$ jexec v2 ifconfig vlan0 vlan 42 vlandev wire
+(exit 0)
+(10.0.0.1: 1 packets received)
+$ jexec v2 ifconfig -g vlan
+vlan0
+(exit 0)
+$ jexec v1 ifconfig wire.7 create
+(exit 0)
+$ jexec v1 ifconfig wire.7 inet 10.0.7.1/24 up
+(exit 0)
+$ jexec v2 ifconfig wire.7 create inet 10.0.7.2/24 up
+(exit 0)
+(10.0.7.1: 1 packets received)
+$ jexec v2 ifconfig wire.7
+wire.7: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=0
+ether <mac>
+inet 10.0.7.2 netmask <addr> broadcast 10.0.7.255
+groups: vlan
+vlan: 7 vlanproto: 802.1q vlanpcp: 0 parent interface: wire
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+(10.6.42.1: 1 packets received)
+$ jexec v1 ifconfig vlan6
+vlan6: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1496
+options=0
+ether <mac>
+groups: vlan
+vlan: 6 vlanproto: 802.1ad vlanpcp: 0 parent interface: vlan5
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v1 ifconfig vlan6.42
+vlan6.42: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1492
+options=0
+ether <mac>
+inet 10.6.42.1 netmask <addr> broadcast 10.6.42.255
+groups: vlan
+vlan: 42 vlanproto: 802.1q vlanpcp: 0 parent interface: vlan6
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v1 ifconfig vlan5 destroy
+ifconfig: SIOCIFDESTROY: Device busy
+(exit 1)
+$ jexec v1 ifconfig vlan6.42 promisc
+(exit 0)
+$ jexec v1 ifconfig wire
+wire: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v1 ifconfig vlan6.42 -promisc
+(exit 0)
+$ jexec v1 ifconfig wire
+wire: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v1 ifconfig vlan create vlandev wire vlan 42
+ifconfig: interface vlan already exists
+(exit 1)
+$ jexec v1 ifconfig vlan create vlandev wire vlan 4095
+ifconfig: SIOCIFCREATE2 (vlan): Invalid argument
+(exit 1)
+$ jexec v1 ifconfig vlan create vlandev wire vlan 0
+ifconfig: SIOCIFCREATE2 (vlan): Invalid argument
+(exit 1)
+$ jexec v1 ifconfig vlan create vlandev nonesuch0 vlan 9
+ifconfig: SIOCIFCREATE2 (vlan): Device not configured
+(exit 1)
+$ jexec v1 ifconfig vlan create vlandev lo0 vlan 9
+ifconfig: SIOCIFCREATE2 (vlan): Protocol not supported
+(exit 1)
+$ jexec v1 ifconfig nonesuch0.9 create
+ifconfig: SIOCIFCREATE2 (nonesuch0.9): Invalid argument
+(exit 1)
+$ jexec v1 ifconfig wire.9 create vlandev vlan0 vlan 9
+ifconfig: ambiguous vlan specification
+(exit 1)
+$ jexec v1 ifconfig vlan0 vlan 7
+ifconfig: SIOCSETVLAN: File exists
+(exit 1)
+$ jexec v1 ifconfig vlan0 vlan 9 vlandev vlan5
+ifconfig: SIOCSETVLAN: Device busy
+(exit 1)
+$ jexec v1 ifconfig vlan0 mtu 1501
+ifconfig: ioctl SIOCSIFMTU (set mtu): Invalid argument
+(exit 1)
+$ jexec v1 ifconfig vlan0 vlanpcp 8
+ifconfig: value for vlanpcp out of range
+(exit 1)
+$ jexec v1 ifconfig wire vlan 9
+ifconfig: both vlan and vlandev must be specified
+(exit 1)
+$ jexec v1 ifconfig vlan0 vlanpcp 5
+(exit 0)
+$ jexec v1 ifconfig vlan0
+vlan0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=0
+ether <mac>
+inet 10.0.0.1 netmask <addr> broadcast 10.0.0.255
+groups: vlan
+vlan: 9 vlanproto: 802.1q vlanpcp: 5 parent interface: wire
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+(10.0.0.1: 0 packets received)
+$ jexec v1 ifconfig wire mtu 9000
+(exit 0)
+$ jexec v1 ifconfig vlan0 mtu 9000
+(exit 0)
+$ jexec v1 ifconfig wire ether <mac>
+(exit 0)
+$ jexec v1 ifconfig vlan0
+vlan0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 9000
+options=0
+ether <time>:<time>
+inet 10.0.0.1 netmask <addr> broadcast 10.0.0.255
+groups: vlan
+vlan: 9 vlanproto: 802.1q vlanpcp: 5 parent interface: wire
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v1 ifconfig vlan6.42
+vlan6.42: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1492
+options=0
+ether <time>:<time>
+inet 10.6.42.1 netmask <addr> broadcast 10.6.42.255
+groups: vlan
+vlan: 42 vlanproto: 802.1q vlanpcp: 0 parent interface: vlan6
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v1 ifconfig wire down
+(exit 0)
+$ jexec v1 ping -q -n -c 1 -W 500 10.0.0.2
+PING 10.0.0.2 (10.0.0.2): 56 data bytes
+ping: sendto: Network is down
+
+--- 10.0.0.2 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+$ jexec v1 ifconfig wire up
+(exit 0)
+$ jexec v1 ifconfig vlan0 -vlandev
+(exit 0)
+$ jexec v1 ifconfig vlan0
+vlan0: flags=8803<UP,BROADCAST,SIMPLEX,MULTICAST> metric 0 mtu 1500
+options=0
+ether <mac>
+inet 10.0.0.1 netmask <addr> broadcast 10.0.0.255
+groups: vlan
+vlan: 0 vlanproto: <hex> vlanpcp: 5 parent interface: <none>
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v1 ifconfig vlan0 destroy
+(exit 0)
+$ jexec v1 ifconfig wire.7 destroy
+(exit 0)
+$ jexec v2 ifconfig vlan0
+vlan0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=0
+ether <mac>
+inet 10.0.0.2 netmask <addr> broadcast 10.0.0.255
+groups: vlan
+vlan: 42 vlanproto: 802.1q vlanpcp: 0 parent interface: other
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v2 ifconfig bridge0 create addm wire up
+(exit 0)
+$ jexec v2 ifconfig vlan8 create vlandev bridge0 vlan 8 inet 10.0.8.2/24 up
+(exit 0)
+$ jexec v1 ifconfig vlan8 create vlandev wire vlan 8 inet 10.0.8.1/24 up
+(exit 0)
+(10.0.8.1: 0 packets received)
+$ jexec v2 ifconfig bridge0 addm vlan8
+ifconfig: BRDGADD vlan8: Invalid argument
+(exit 1)
+$ jexec v2 ifconfig vlan0 inet 10.0.0.2/24 -alias
+(exit 0)
+$ jexec v2 ifconfig bridge0 addm vlan0
+(exit 0)
+$ jexec v2 ifconfig vlan0
+vlan0: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=0
+ether <mac>
+groups: vlan
+vlan: 42 vlanproto: 802.1q vlanpcp: 0 parent interface: wire
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v2 ifconfig bridge0 destroy
+(exit 0)
+$ jexec v2 ifconfig vlan8
+vlan8: flags=8803<UP,BROADCAST,SIMPLEX,MULTICAST> metric 0 mtu 1500
+options=0
+ether <mac>
+inet 10.0.8.2 netmask <addr> broadcast 10.0.8.255
+groups: vlan
+vlan: 0 vlanproto: <hex> vlanpcp: 0 parent interface: <none>
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec v1 ifconfig vlan9 create vlandev wire vlan 9 inet 10.0.9.1/24 up
+(exit 0)
+$ jexec v1 ifconfig vlan9 vlanpcp 3
+(exit 0)
+$ jexec v2 ifconfig vlan9 create vlandev wire vlan 9 inet 10.0.9.2/24 up
+(exit 0)
+(10.0.9.1: 1 packets received)
+<mac> > <mac>, ethertype 802.1Q (<hex>), length 102: vlan 9, p 3, ethertype IPv4 (<hex>), 10.0.9.1 > 10.0.9.2: ICMP echo request, id <n>, seq 0, length 64
+$ jexec v2 ifconfig vlan9
+vlan9: flags=8803<UP,BROADCAST,SIMPLEX,MULTICAST> metric 0 mtu 1500
+options=0
+ether <mac>
+inet 10.0.9.2 netmask <addr> broadcast 10.0.9.255
+groups: vlan
+vlan: 0 vlanproto: <hex> vlanpcp: 0 parent interface: <none>
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+v2: removed
+v1: removed

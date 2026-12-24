@@ -786,7 +786,7 @@ impl Shared {
             return Err(NoBufs);
         }
         let mcast = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
-        self.port.tap.mtap(&m, net::bpf::Way::Out);
+        self.port.tap.ether_mtap(&m, net::bpf::Way::Out);
         if tso {
             self.send_tso(m)?;
         } else if len <= SLOT {

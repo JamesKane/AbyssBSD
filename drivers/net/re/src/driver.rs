@@ -681,7 +681,7 @@ impl Shared {
         if len > MAX_FRAME {
             return Err(NoBufs);
         }
-        self.port.tap.mtap(m, net::bpf::Way::Out);
+        self.port.tap.ether_mtap(m, net::bpf::Way::Out);
         let vlan = (m.hdr.flags & flags::VLANTAG != 0).then_some(m.hdr.vlan_tag);
         let ctl = ring::tx_ctl(m.hdr.csum_flags, vlan);
         {

@@ -48,7 +48,7 @@ follows them; where it departs from them, FreeBSD's behavior is the target.
 - Pseudo-interfaces other than `lo`, `epair`, and those `rc` creates by default: `bridge`,
   `vlan`, `lagg`, `gif`, `gre`, `stf`, `tun`, `tap`, `wg`, `ovpn`, `geneve`. kyua's tests for them
   are left out until the phase that brings them, as `ktls_test` was in P6. (`tun`, `tap`, and
-  `bridge` came in P9, §5.5.)
+  `bridge` came in P9, §5.5; `vlan` in Release 2, [NET-INTERFACES.md](NET-INTERFACES.md).)
 - TCP stacks other than the default (`net.inet.tcp.functions_default` is `freebsd`): RACK and BBR,
   TCP offload engines, TCP Fast Open (off by default in 15.1), and the `tcp_log` black box.
   Congestion control is NewReno and CUBIC (15.1's default; `net.inet.tcp.cc.available` lists

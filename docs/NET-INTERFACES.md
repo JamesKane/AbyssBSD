@@ -1,0 +1,55 @@
+# Interfaces on other interfaces: `vlan`, `wg`, `lagg`, `gif`
+
+Backlog item N2 (`RELEASE2-BACKLOG.md`): the cloned interfaces that FreeBSD has and AbyssBSD had not. Each sends what
+it is given through something else: another interface (`vlan`, `lagg`), or a packet of its own (`gif`, `wg`). The
+network stack they stand on is described in `NETWORKING.md`; bridges, `epair`, `tun` and `tap` are in its §5.
+
+| Interface | What is under it | Reference (FreeBSD 15.2) | State |
+|---|---|---|---|
+| `vlan` | an Ethernet interface, a bridge, or a `vlan` | `sys/net/if_vlan.c` | done (§2) |
+| `wg` | UDP, to peers that are found by key | `sys/dev/wg/if_wg.c` (ISC), `crypto/` there | next |
+| `lagg` | several Ethernet interfaces | `sys/net/if_lagg.c`, `ieee8023ad_lacp.c` | then: failover, load balance, LACP |
+| `gif` | IPv4 or IPv6, protocols 4 and 41, 97 for Ethernet | `sys/net/if_gif.c`, `in_gif.c`, `in6_gif.c` | last |
+
+## 1. What they share
+
+- **An interface is an `Ifnet` with a `Link`.** The new kind is a `Link`; everything else that has to do with
+  interfaces (addresses, routes, `bpf`, `pf`, netlink) needs to know nothing about it.
+- **The packet paths take no interface lock.** They see interfaces in the VNET's view, a copy made when something
+  changes. What an interface has on it (a parent's VLANs, a `lagg` port's `lagg`) is part of that copy.
+- **Two VNETs' locks are never held together.** An interface can be given to a jail while what is under it stays
+  outside. So neither end changes the other under its own lock: it leaves a *job*, done as the lock is let go, that
+  takes the other's (`vlan::Job`). FreeBSD has one lock for all `vlan`s, and tasks, for the same purpose. Jobs are done
+  one at a time, by whoever is at it; those that a job leads to wait their turn. That keeps the stack flat for
+  interfaces on interfaces, however many. A caller finds its change made when it returns, unless another CPU was at
+  the jobs in that moment: then it is made just after.
+- **What one asks of another is counted.** Promiscuous mode, all multicast frames, and each multicast group are
+  references. The upper interface remembers which it holds, and a job makes the lower one's match what the upper one
+  now wants. Run twice, it changes nothing.
+- **Depth is bounded by the stack that is left.** A frame that arrives goes on by way of `netisr` once a quarter of the
+  stack is used (`is_stack_low`), which every send from a system call is past. So one that is sent goes on, and is
+  dropped and counted only with three quarters used (`is_stack_ending`). `vlan`s on `vlan`s carry a ping 8 deep, and not
+  16 deep; 60 deep, nothing worse happens (bhyve, 2026-12-24).
+
+`wg` and `gif` are not on an interface but on a socket's worth of UDP or an IP protocol. They need the first two
+points, a hook in IP's input, and a guard against sending their own packets into themselves (`if_tunnel_check_nesting`).
+
+## 2. `vlan`
+
+`sys/net/src/vlan.rs`. The parent's `Ifnet` has a `Trunk`: its VLANs by number, never changed but replaced. A tagged
+frame, its tag taken into the packet header by the device or by `ether::input`, goes from `ether::demux` to
+`vlan::input`, which finds the interface in the trunk and hands it the frame as `ether::input` had from a device. The
+next tag, of a VLAN on that VLAN, is then the first in the frame. Sending, the tag goes in the packet header if the
+parent's device inserts tags, else (and always for 802.1ad) in the frame.
+
+A bridge's member with a trunk keeps its tagged frames; those for the bridge's own host go to the bridge's trunk.
+
+A `vlan` cannot be put on itself, or on one that is on it: `EINVAL`.
+
+Not there: TCP offload engines, rate limits and kernel TLS on the device (`IFCAP_TOE`, `TXRTLMT`, `TXTLS`), which no
+driver here has; and hardware filters by VLAN (`IFCAP_VLAN_HWFILTER`), which none turns on.
+
+## 3. Tests
+
+Each has host tests beside it (`vlan_tests.rs`), a scenario whose output is compared with FreeBSD 15.2's
+(`tests/diff/scenarios/vlan.sh`), and FreeBSD's own (`tests/sys/net/if_vlan.sh`).

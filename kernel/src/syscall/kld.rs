@@ -28,7 +28,7 @@ fn files() -> &'static SxLock<kld::files::Files<Loaded>> {
 
 /// Modules built into the kernel, by the names `kldload` takes: the
 /// tunnel devices' module and its two aliases (`if_tuntap`, `if_tun`,
-/// `if_tap`), the bridge, `epair`, and `md`.
+/// `if_tap`), the bridge, `epair`, `vlan`, and `md`.
 const BUILT_IN: &[&[u8]] = &[
     b"geom_md",
     b"if_epair",
@@ -36,6 +36,7 @@ const BUILT_IN: &[&[u8]] = &[
     b"if_tuntap",
     b"if_tun",
     b"if_tap",
+    b"if_vlan",
 ];
 
 /// Whether `name` is a module built into the kernel, loaded or not.
@@ -265,6 +266,7 @@ const MODULES: &[&[u8]] = &[
     b"mem",
     b"null",
     b"if_lo",
+    b"if_vlan",
     b"if_epair",
     b"if_tuntap",
     b"if_tun",

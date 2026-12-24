@@ -68,18 +68,10 @@ sys/netinet/so_reuseport_lb_test:basic_ipv6      # SO_REUSEPORT_LB groups (NETWO
 sys/netinet/so_reuseport_lb_test:connect_bound   # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
 sys/netinet/so_reuseport_lb_test:connect_not_bound # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
 sys/netinet/udp_bindings:gethostname_jailed      # a jail with ip4.addr: AF_INET jails, P7.8
-sys/net/if_bridge_test:bridge_svi_in_bridge # vlan(4) interfaces at the bridge's ends (not planned, ROADMAP P9)
 sys/net/if_bridge_test:gif # a gif(4) member (not planned, ROADMAP P9)
-sys/net/if_bridge_test:member_ifaddrs_vlan # vlan(4) interfaces at the bridge's ends (not planned, ROADMAP P9)
 sys/net/if_bridge_test:mtu # a gif(4) member (not planned, ROADMAP P9)
 sys/net/if_bridge_test:stp # the spanning tree, which no member joins (compat-deviations)
 sys/net/if_bridge_test:stp_vlan # the spanning tree, which no member joins (compat-deviations)
-sys/net/if_bridge_test:vlan # vlan(4) interfaces at the bridge's ends (not planned, ROADMAP P9)
-sys/net/if_bridge_test:vlan_filtering # vlan(4) interfaces at the bridge's ends (not planned, ROADMAP P9)
-sys/net/if_bridge_test:vlan_pvid_1q # vlan(4) interfaces at the bridge's ends (not planned, ROADMAP P9)
-sys/net/if_bridge_test:vlan_pvid_tagged # vlan(4) interfaces at the bridge's ends (not planned, ROADMAP P9)
-sys/net/if_bridge_test:vlan_qinq # vlan(4) interfaces at the bridge's ends (not planned, ROADMAP P9)
-sys/net/if_bridge_test:vlan_svi # vlan(4) interfaces at the bridge's ends (not planned, ROADMAP P9)
 sys/net/if_gif:4in4 # gif(4), a P7 non-goal
 sys/net/if_gif:4in6 # gif(4), a P7 non-goal
 sys/net/if_gif:6in4 # gif(4), a P7 non-goal
@@ -89,15 +81,6 @@ sys/net/if_gif:etherip6 # gif(4), a P7 non-goal
 sys/net/if_lagg_test:create # lagg(4), a P7 non-goal
 sys/net/if_lagg_test:set_ether # lagg(4), a P7 non-goal
 sys/net/if_lagg_test:updown # lagg(4), a P7 non-goal
-sys/net/if_vlan:basic # vlan(4), a P7 non-goal
-sys/net/if_vlan:bpf_pcp # vlan(4), a P7 non-goal
-sys/net/if_vlan:bridge_vlandev # vlan(4), a P7 non-goal
-sys/net/if_vlan:conflict_id # vlan(4), a P7 non-goal
-sys/net/if_vlan:qinq_deep # vlan(4), a P7 non-goal
-sys/net/if_vlan:qinq_dot # vlan(4), a P7 non-goal
-sys/net/if_vlan:qinq_legacy # vlan(4), a P7 non-goal
-sys/net/if_vlan:qinq_setflags # vlan(4), a P7 non-goal
-sys/net/if_vlan:qinq_simple # vlan(4), a P7 non-goal
 sys/net/if_wg:wg_allowedip_incremental # wg(4), a P7 non-goal
 sys/net/if_wg:wg_allowedip_incremental_inet6 # wg(4), a P7 non-goal
 sys/net/if_wg:wg_allowedip_incremental_stealing # wg(4), a P7 non-goal
@@ -139,7 +122,6 @@ sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_addr=addr-ipv
 sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_local=addr-ip6_dst_outside_128] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
 sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_local=addr-ipv4_dst_inside_30] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
 sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_local=addr-ipv4_dst_outside_32] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_iface.py:TestRtNlIface::test_create_vlan_plain # a vlan(4) interface (not planned, ROADMAP P9)
 
 # The Orange Pi 6 Plus's run (P11.6, 2026-12-03)
 lib/libarchive/functional_test:test_archive_string_conversion_fail_c       # FreeBSD 15.1's userland fails it the same way (the amd64 baseline); the board's baseline runs 16-CURRENT's
@@ -165,9 +147,4 @@ sys/net/wg/if_wg_nojail:wg_bad_decrypt                  # wg(4), a P7 non-goal
 sys/posixshm/posixshm_test:largepage_truncate           # no superpage objects (compat-deviations: POSIX shared memory)
 sys/vfs/lookup_cap_dotdot:lookup_cap_dotdot__union      # unionfs: not implemented
 # The packet filter's run (2026-12-23)
-sys/netpfil/pf/prio:set_prio                            # needs vlan(4), RELEASE2-BACKLOG N2
 sys/netpfil/pf/src_track:mixed_af                       # expects FreeBSD's sticky-address with af-to, which its own comment calls broken (compat-deviations: pf)
-sbin/pfctl/pfctl_test:pf1057                          # names a vlan(4) interface, RELEASE2-BACKLOG N2
-sbin/pfctl/pfctl_test:pf1058                          # names a vlan(4) interface, RELEASE2-BACKLOG N2
-sbin/pfctl/pfctl_test:pf1061                          # names a vlan(4) interface, RELEASE2-BACKLOG N2
-sbin/pfctl/pfctl_test:pf1062                          # names a vlan(4) interface, RELEASE2-BACKLOG N2

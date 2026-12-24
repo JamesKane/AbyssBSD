@@ -151,6 +151,40 @@ fn udp_crosses_the_wire_after_arp() {
     }
 }
 
+/// Address resolution and IP over VLAN 42 of the wire, then over one on it.
+#[test]
+fn udp_crosses_a_vlan() {
+    let _g = crate::tests::setup();
+    let (h1, h2, base) = pair(1, 2);
+    let vlan = |v: &Arc<Vnet>, parent: &str, vid: u16, a: [u8; 4]| {
+        let on = net::vlan::Params {
+            parent: parent.as_bytes().to_vec(),
+            vid,
+            proto: 0,
+        };
+        let name = clone::create_with(v, b"vlan", Some(&on), &ctx()).unwrap();
+        addr(v, name.as_bytes(), a);
+        name
+    };
+    let mut on = (alloc::format!("{base}a"), alloc::format!("{base}b"));
+    for (vid, net, port) in [(42, 42, 31011), (7, 7, 31012)] {
+        on = (
+            vlan(&h1, &on.0, vid, [10, 0, net, 1]),
+            vlan(&h2, &on.1, vid, [10, 0, net, 2]),
+        );
+        let r = udp_in(&h2);
+        r.bind(&sockaddr_in([0; 4], port), &Cred::root()).unwrap();
+        let s = udp_in(&h1);
+        let to = sockaddr_in([10, 0, net, 2], port);
+        s.send_dgram(b"tagged", Some(&to), &Cred::root()).unwrap();
+        let got = r.recv_dgram(100, false).unwrap();
+        assert_eq!(got.data, b"tagged");
+        assert_eq!(got.meta.unwrap().ifindex, index(&h2, on.1.as_bytes()));
+        r.close();
+        s.close();
+    }
+}
+
 #[test]
 fn raw_icmp_echo_and_the_reply() {
     let _g = crate::tests::setup();
@@ -492,7 +526,9 @@ fn software_vlan_header_for_priority() {
         ])
         .unwrap(),
     };
-    net::ether::set_pcp(&mut m, 3, false).unwrap();
+    m.hdr.vlan_tag = 3 << 13;
+    m.hdr.flags |= mbuf::flags::VLANTAG;
+    net::ether::insert_tag(&mut m).unwrap();
     let mut b = [0u8; 20];
     m.data.copy_out(0, &mut b);
     assert_eq!(

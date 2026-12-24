@@ -292,6 +292,8 @@ pub enum Priv {
     NetAddmulti = 405,
     /// `PRIV_NET_DELMULTI`: Delete multicast addr. from ifnet.
     NetDelmulti = 406,
+    /// `PRIV_NET_HWIOCTL`: Issue hardware ioctl on ifnet.
+    NetHwioctl = 407,
     /// `PRIV_NET_SETLLADDR`: Set interface link-level address.
     NetSetlladdr = 408,
     /// `PRIV_NET_ADDIFGROUP`: Add new interface group.

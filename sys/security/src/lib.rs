@@ -419,6 +419,7 @@ impl Cred {
                     | Priv::NetSetlanpcp
                     | Priv::NetAddmulti
                     | Priv::NetDelmulti
+                    | Priv::NetHwioctl
                     | Priv::NetAddifgroup
                     | Priv::NetDelifgroup
                     | Priv::NetIfcreate

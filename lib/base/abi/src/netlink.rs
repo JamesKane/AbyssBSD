@@ -126,6 +126,7 @@ pub const IFLA_ADDRESS: u16 = 1;
 pub const IFLA_BROADCAST: u16 = 2;
 pub const IFLA_IFNAME: u16 = 3;
 pub const IFLA_MTU: u16 = 4;
+pub const IFLA_LINK: u16 = 5;
 pub const IFLA_OPERSTATE: u16 = 16;
 pub const IFLA_LINKINFO: u16 = 18;
 pub const IFLA_IFALIAS: u16 = 20;
@@ -133,12 +134,17 @@ pub const IFLA_IFALIAS: u16 = 20;
 pub const IFLA_NEW_IFINDEX: u16 = 49;
 /// In `IFLA_LINKINFO`: the cloner's name ("lo", "vlan").
 pub const IFLA_INFO_KIND: u16 = 1;
+pub const IFLA_INFO_DATA: u16 = 2;
+/// In `IFLA_INFO_DATA` of a `vlan`.
+pub const IFLA_VLAN_ID: u16 = 1;
+pub const IFLA_VLAN_PROTOCOL: u16 = 5;
 pub const IFLA_STATS64: u16 = 23;
 pub const IFLA_PROMISCUITY: u16 = 30;
 pub const IFLA_CARRIER: u16 = 33;
 pub const IFLA_FREEBSD: u16 = 64;
 pub const IFLAF_ORIG_HWADDR: u16 = 2;
 pub const IFLAF_CAPS: u16 = 3;
+pub const IF_OPER_UNKNOWN: u8 = 0;
 pub const IF_OPER_DOWN: u8 = 2;
 pub const IF_OPER_UP: u8 = 6;
 pub const NLA_BITSET_SIZE: u16 = 2;
@@ -227,6 +233,7 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("IFLA_FREEBSD", IFLA_FREEBSD as i64),
     c("IFLAF_ORIG_HWADDR", IFLAF_ORIG_HWADDR as i64),
     c("IFLAF_CAPS", IFLAF_CAPS as i64),
+    c("IF_OPER_UNKNOWN", IF_OPER_UNKNOWN as i64),
     c("IF_OPER_DOWN", IF_OPER_DOWN as i64),
     c("IF_OPER_UP", IF_OPER_UP as i64),
     c("NLA_BITSET_SIZE", NLA_BITSET_SIZE as i64),

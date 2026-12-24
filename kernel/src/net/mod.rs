@@ -216,7 +216,7 @@ impl net::announce::Listener for Devd {
             Event::Announce { ifp, arrival } => {
                 let kind = if *arrival { "ATTACH" } else { "DETACH" };
                 m.notify("IFNET", &ifp.name, kind, None);
-                if *arrival && ifp.ty == abi::net::IFT_ETHER {
+                if *arrival && net::ether::is_ether(ifp.ty) {
                     m.notify("ETHERNET", &ifp.name, "IFATTACH", None);
                 }
                 // The UUID generator's node (`ether_ifattach`'s
@@ -293,7 +293,7 @@ pub(crate) fn init(s: &Sleepable) {
         net::set_numfibs(n);
     }
     net::set_uptime(uptime_s);
-    net::set_stack_low(sched::is_stack_low);
+    net::set_stack_used(sched::is_stack_used);
     net::set_log(|pri, msg| crate::klog::log(pri, format_args!("{msg}")));
     net::set_realtime(now_s);
     net::init();

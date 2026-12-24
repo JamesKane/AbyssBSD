@@ -67,6 +67,8 @@ pub struct IfView {
     pub link: LinkRef,
     /// The bridge it is a member of (`if_bridge`).
     pub bridge: Option<Arc<crate::bridge::Bridge>>,
+    /// The VLANs on it (`if_vlantrunk`).
+    pub trunk: Option<Arc<crate::vlan::Trunk>>,
     pub names: Names,
 }
 
@@ -121,6 +123,7 @@ impl View {
                     addrs: i.addrs.clone(),
                     link: LinkRef(i.link.0.clone()),
                     bridge: i.bridge.clone(),
+                    trunk: i.trunk.clone(),
                     names: Names {
                         name: i.name.clone(),
                         groups: i.groups.clone(),
