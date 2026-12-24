@@ -991,6 +991,100 @@ fn a_lent_page_alone_is_held() {
     assert!(o.page_here(3).is_none());
 }
 
+/// A pager whose started writes last until the test lets go of them.
+#[derive(Default)]
+struct Slow(Mutex<std::vec::Vec<IoBuf>>);
+
+impl Pager for Slow {
+    fn size(&self) -> PageIndex {
+        1 << 30
+    }
+
+    fn fill(&self, _index: PageIndex, _page: &mut [u8]) -> Result<(), PagerError> {
+        Ok(())
+    }
+
+    fn writes_back(&self) -> bool {
+        true
+    }
+
+    fn write_back(&self, _index: PageIndex, _page: &[u8]) -> Result<(), PagerError> {
+        Ok(())
+    }
+
+    fn start_write_back_run(
+        &self,
+        _index: PageIndex,
+        buf: IoBuf,
+        _object: Weak<Object>,
+    ) -> Result<(), IoBuf> {
+        self.0.lock().unwrap().push(buf);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_write_under_way_holds_its_own_pages_alone() {
+    let pager = Arc::new(Slow::default());
+    let o = Object::with_pager(Frames::leak(true), Arc::clone(&pager) as Arc<dyn Pager>);
+    for i in 0..32 {
+        o.page_for_overwrite(i).unwrap();
+    }
+    // Two writes, the later one of earlier pages.
+    for i in [20, 21, 22, 4, 5] {
+        o.mark_dirty(i);
+    }
+    o.start_sync(16, 32);
+    o.start_sync(0, 16);
+    assert_eq!(pager.0.lock().unwrap().len(), 2);
+    // The page daemon takes every other page.
+    assert_eq!(o.drop_clean(100), 27);
+    for i in 0..32 {
+        assert_eq!(o.page_here(i).is_some(), [4, 5, 20, 21, 22].contains(&i));
+    }
+    // A range is not freed under a write.
+    o.free_range(0, 32);
+    assert_eq!(o.resident(), 5);
+    // One is over but for a part of it, which holds all its pages.
+    let part = {
+        let mut writes = pager.0.lock().unwrap();
+        let first = writes.remove(0);
+        first.slice(0, 4096)
+    };
+    assert_eq!(o.drop_clean(100), 0);
+    drop(part);
+    assert_eq!(o.drop_clean(100), 3);
+    assert!(o.page_here(4).is_some() && o.page_here(5).is_some());
+    pager.0.lock().unwrap().clear();
+    o.free_range(0, 32);
+    assert_eq!(o.resident(), 0);
+}
+
+#[test]
+fn a_writer_waiting_for_memory_holds_the_pages_it_needs_alone() {
+    let pager = Recorder::new(8, 1, None);
+    let o = Object::with_pager(Frames::leak(true), pager as Arc<dyn Pager>);
+    for i in 0..32 {
+        o.page_for_overwrite(i).unwrap();
+    }
+    o.mark_dirty(3);
+    let io = o.io();
+    // At work: the daemon leaves it all, and is told what it left.
+    let r = o.drop_clean_counted(100);
+    assert_eq!((r.freed, r.scanned, r.busy), (0, 0, 31));
+    io.while_holding(10..12, || {
+        let r = o.drop_clean_counted(100);
+        assert_eq!((r.freed, r.busy), (29, 0));
+        // Nor is a page freed that it may be using.
+        o.free_range(0, 32);
+        assert_eq!(o.resident(), 3);
+    });
+    assert!([3, 10, 11].iter().all(|&i| o.page_here(i).is_some()));
+    assert_eq!(o.drop_clean(100), 0, "the guard holds it all again");
+    drop(io);
+    assert_eq!(o.drop_clean(100), 2);
+}
+
 /// Where [`Memory`]'s blocks are numbered from.
 const BLOCKS: u64 = 1 << 40;
 

@@ -8196,6 +8196,8 @@ mod user_memory {
         /// and checked. The clean page cache must give way to new pages
         /// and to the kernel's own allocations (`vm::pageout`): the page
         /// daemon frees it, and an allocation short of pages reclaims it.
+        /// Last, a process with more memory of its own than there is, beside
+        /// a writer of such a file: with no swap it is killed, and it alone.
         fn page_cache_larger_than_memory() {
             use crate::proc::Process;
             let s = cx();
@@ -8234,6 +8236,10 @@ mod user_memory {
                  dd if=/dev/zero of=/mnt/big bs=1m count={big} 2>/dev/null || exit 8; \
                  sync; dd if=/mnt/big of=/dev/null bs=128k || exit 9; \
                  stats \"one large file read\"; rm /mnt/big; \
+                 dd if=/dev/zero of=/mnt/big bs=1m count={big} 2>/dev/null & \
+                 dd if=/dev/zero of=/dev/null bs={big}m count=1; \
+                 [ $? -eq 137 ] || exit 10; wait $! || exit 11; \
+                 stats \"out of memory\"; rm /mnt/big; \
                  umount /mnt || exit 6; exit 7",
                 dev = disk.name(),
                 // One file alone larger than memory: all there is to free while it is read.

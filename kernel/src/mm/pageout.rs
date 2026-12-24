@@ -340,7 +340,9 @@ fn daemon(s: &Sleepable) {
         DFREE.fetch_add(r.freed as u64, Ordering::Relaxed);
         let mut freed = r.freed;
         let mut aged = 0;
-        let mut waiting = 0;
+        // Pages to be had soon: those whose file a transfer holds, and those on their way to
+        // the disk.
+        let mut waiting = r.busy;
         if freed < want {
             // Dirty pages of files that are short of memory go to the disk
             // first, to be freed on a later pass (the laundry).
@@ -348,8 +350,8 @@ fn daemon(s: &Sleepable) {
             let washed = vm::object::launder(want - freed);
             LAUNDERED.fetch_add(washed.started as u64, Ordering::Relaxed);
             WORKED.fetch_add(washed.started as u64, Ordering::Relaxed);
-            waiting = washed.waiting;
-            if waiting > 0 {
+            waiting = waiting.saturating_add(washed.waiting);
+            if washed.waiting > 0 {
                 let ask = (want - freed) as u64;
                 if LAUNDRY_WANTED.swap(ask, Ordering::SeqCst) == 0 {
                     LAUNDRY.wake_one();
@@ -383,8 +385,8 @@ fn daemon(s: &Sleepable) {
         // No swap left and short: aging memory that has nowhere to go is no work, and a pass that
         // frees little of what it needs is as stuck as one that frees none (`vm_pageout_oom`'s
         // caller counts passes that make no headway).
-        // Nor is a pass stuck while as much as it lacks is being written back, as long as that goes
-        // on: an eighth of the shortage freed (not written: a page may be dirtied again for ever) starts the time allowed again.
+        // Nor is a pass stuck while as much as it lacks is being written back, or is clean in files
+        // being read or written this moment (whose thread may be waiting for a slow disk), as long as that goes on: an eighth of the shortage freed (not written: a page may be dirtied again for ever) starts the time allowed again.
         let gained = freed as u64 + LAUNDRY_FREED.swap(0, Ordering::Relaxed);
         washed += gained;
         let now = crate::time::now_ns();
