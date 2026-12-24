@@ -30,8 +30,9 @@ licence) were deleted on the machine; `acpidump-dt.txt` has only their headers.
 | Graphics | Intel UHD Graphics 630, `8086:3e91`; DisplayPort and HDMI | No Intel driver: the firmware's framebuffer |
 | Sound | `8086:a348`: Realtek ALC255 at address 0, Intel HDMI/DP (`8086:280b`) at address 2 | |
 | USB | One xHCI, `8086:a36d`. Like the SATA and graphics, it names the power engine `PEPD` in `_DEP` | `xhci`: the stick, a keyboard and a mouse |
-| Serial | `uart0` at port 0x3f8, IRQ 4; `DBG2` names the same port; no `SPCR`. Whether the case has a connector is not known | |
+| Serial | `uart0` at port 0x3f8, IRQ 4; `DBG2` names the same port; no `SPCR`. Whether the case has a connector is not known | `uart0` (`uart2` until 2026-12-23, when its `_STA` failed: one method acquires the Super I/O's mutex and another releases it) |
 | IOMMU | VT-d, two units (`DMAR`) | |
+| WMI | `acpi_wmi0` to `4` (`freebsd/wmistat.txt`: the blocks each lists, and its description's length and checksum) | The same (2026-12-23). Two lists come from system management calls. No method was called and no block but the descriptions read |
 | Other | TPM 2.0 (`tpmtis0`), `ichsmb0`, `pchtherm0` | `pchtherm` (2026-12-23): stock's nodes and levels, 61-66 °C. `ichsmb` (2026-12-23): byte, word and block reads of the memory module's EEPROM (address `0xa4`) answer as on stock, errors included; no write was tried. `tpmtis` (2026-12-23): a Nuvoton NPCT75x, firmware 7.2, polled; properties and PCRs as on stock (PCR 4 measures the boot loader, so it differs), 3.1 ms for 16 random bytes against 3.0; after our shutdown the next start is orderly. No command that changes the TPM was tried |
 | Not attached in FreeBSD | `8086:1911` (GMM), `a36f` (shared SRAM), `a360` (HECI), `a324` (SPI), `168c:0042` (Wi-Fi) | |
 

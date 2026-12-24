@@ -19,6 +19,7 @@ pci = { path = "../pci" }
 sched = { path = "../sched" }
 sync = { path = "../sync" }
 sysctl = { path = "../sysctl" }
+vfs = { path = "../vfs" }
 vm = { path = "../vm" }
 
 [dev-dependencies]

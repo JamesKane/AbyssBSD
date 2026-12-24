@@ -315,6 +315,7 @@ fn the_tables_share_the_common_drivers() {
     assert_eq!(
         only_x,
         [
+            "acpi_wmi",
             "isab",
             "isa",
             "atrtc",

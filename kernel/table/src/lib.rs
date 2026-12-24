@@ -89,6 +89,7 @@ macro_rules! drivers {
 pub static X86_64: &[DriverDecl] = drivers![
     acpi::PCIB,
     acpi::PCI_PCI_BRIDGE,
+    acpi::WMI,
     isa::ISAB,
     isa::ISA,
     atrtc::DRIVER,

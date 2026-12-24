@@ -46,6 +46,7 @@ pub mod ranges;
 mod ranges_corpus;
 pub mod service;
 pub mod thermal;
+pub mod wmi;
 
 pub use aei::GPIO_AEI;
 pub use bus::{AcpiBus, AcpiDevice, DRIVER, companion};
@@ -59,6 +60,7 @@ pub use pcib::{
 };
 pub use service::{LoadSummary, init, service};
 pub use thermal::THERMAL;
+pub use wmi::WMI;
 
 use alloc::vec::Vec;
 

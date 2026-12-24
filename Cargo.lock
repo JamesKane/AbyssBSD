@@ -24,6 +24,7 @@ dependencies = [
  "sched",
  "sync",
  "sysctl",
+ "vfs",
  "vm",
 ]
 
