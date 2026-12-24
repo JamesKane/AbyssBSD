@@ -191,9 +191,11 @@ went on and off 40 times beside the first, which missed no frame, had no underru
 
 **Hot-plug** comes by interrupt, for the 300 series of chipsets. A port's first word stops all of them until the worker has looked, so a line that
 chatters cannot take the machine; the lines are still looked at every ten seconds, and each second while a monitor is waited for.
-On the Dell it is on and quiet: nobody has pulled a cable yet, so that it tells of one is known from host tests only.
+On the Dell the HDMI cable was pulled for ten seconds under the desktop with a tone playing (2026-12-24): the pipe and
+its sound went off within half a second and came back on within a second of the cable, picture and tone both, with no
+underrun or fault. A pull shorter than that was not tried.
 
-Left in U2, for somebody at the Dell: a DisplayPort monitor, a second real one, an adaptor, and a cable pulled and put back.
+Left in U2, for somebody at the Dell: a DisplayPort monitor, a second real one and an adaptor.
 
 HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`). `i915::sound` tells the codec what the
 monitor takes, made from its identification (`edid::eld`), and gives the sound its clock, each time a pipe comes on
