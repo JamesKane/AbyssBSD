@@ -218,14 +218,16 @@ Every hang was found, told to the job at fault alone, and its context went on. B
 module goes while hangs are under way, and comes back.
 
 **U4, as far as it is.** Stock `iris` (Mesa 26.2.2) draws on the render node: Sway and glmark2 run, windowed and full screen, with tiled and
-compressed buffers on the display (`tilecheck` finds the same checksum for all four layouts). Left: the rest of igt's
-submission subset, and the acceptance capture.
+compressed buffers on the display (`tilecheck` finds the same checksum for all four layouts). The acceptance
+capture is `tests/graphics/accept-x86_64-intel-iris-sway.png`. Left: the rest of igt's submission subset.
 
 - **igt** (`tests/graphics/igt/intel.sh`, 673 subtests, 10 s each; `reopen.c` stands in for what FreeBSD and we do not have). On `drm-kmod`: 287 pass, 221 are skipped,
-  65 fail, 100 run out of time. Of ours about 210 have been compared. The 16 differences looked into are fixed and pass on the Dell: contexts
-  that outlive their program, buffer names, new addresses that were not told, one fault in the virtual memory. Known to differ: `gem_busy/semaphore` is skipped (we use none and say so).
-  A later run left the Dell without `ssh`, most likely because the out-of-memory killer did not count
-  graphics buffers and ignored `protect(1)`. Both are corrected; the full run is still to be repeated.
+  65 fail, 100 run out of time. Ours (2026-12-24): 540 ran before the Dell was needed elsewhere, 469 with the same result. Most of the rest pass
+  or run here and fail or are skipped there. What a run found and is fixed: priority goes along a whole chain of waiting jobs, a checked batch does not
+  wait for a job that waits for it, buffers marked as not needed are refused, the request for a display controller's pipe, errors of queries and mappings.
+  Known to differ: `gem_busy/semaphore` is skipped (we use none and say so); user memory is refused; `gem_mmap_offset/{clear,ptrace,bad-extensions}` and
+  `gem_exec_schedule/semaphore-noskip` ask for what igt's port or `reopen.c` does not have.
+  Left: the last 133 subtests, and `gem_exec_parallel/{contexts,fds}`, which `drm-kmod` ends within 10 s and we did not.
 
 - Refused, because Mesa does without: user memory as a buffer, mappings through the aperture, secure batches, protected content, performance streams.
 - The copy engine lets a batch write any register, so its batches are read first (`i915::checker`) and what runs is a copy that the engines can
@@ -238,10 +240,15 @@ submission subset, and the acceptance capture.
 
 **U5, as far as it is.** Stock `anv` runs `vkmark` without a display on the Dell within 2% of `drm-kmod` in most scenes, some faster: cube 11,820 (11,949),
 desktop 2,021 (1,925), effect2d blur 1,690 (1,723). A job of a ring used to wait for the one before it
-in the same ring, which cost 16%. The i965 driver for VA-API decodes 10 s of H.264 at 1920x1080: all 300 frames equal the processor's own. Left: Sway on Vulkan.
+in the same ring, which cost 16%. The i965 driver for VA-API decodes 10 s of H.264 at 1920x1080: all 300 frames equal the processor's own.
+Sway draws with Vulkan (`tests/graphics/accept-x86_64-intel-anv-sway.png`).
 
 **U6, as far as it is.** Idle engines go to sleep after 2 ms (`i915::rest`): over 10 s without work the hardware counted 10.0 s asleep. Generation 9 can spoil
 its saved state, so sleep is entered by hand when nothing is left to do, and the state is checked at waking. Left: the comparison repeated with sleep on.
+
+**Other machines.** On 2026-12-24 this branch together with `main` ran on the Orange Pi 6 Plus: every device attached as before, each group of cores
+reached the clocks asked for, and the Mali GPU ran jobs, faults, 40 power cycles and Sway at the old speed (jellyfish 5,130 to 5,440 frames a second). The X870E has not
+booted it yet.
 
 ## 8. Testing
 
