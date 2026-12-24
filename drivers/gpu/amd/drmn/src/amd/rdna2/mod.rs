@@ -34,12 +34,11 @@ mod gcload;
 mod gcring;
 mod hotplug;
 mod interrupt;
+mod jobs;
 mod kms;
 mod psp;
-mod render;
 mod reset;
 mod sink;
-mod vram;
 
 use amdgpu::rdna2::discovery::{Discovery, hw};
 use amdgpu::rdna2::{display, regs};
@@ -124,9 +123,11 @@ pub(crate) struct Amd {
     /// A chip reset leaves out the video BIOS's initialisation (a test of
     /// what it changes).
     skip_asic_init: core::sync::atomic::AtomicBool,
+    /// The jobs clients gave the engines.
+    jobs: jobs::Jobs,
     /// The render interface, once the card has one (a reset completes its
     /// jobs).
-    render: SpinLock<Option<Weak<crate::amd::rdna2::render::Render>>>,
+    render: SpinLock<Option<Weak<crate::amd::render::Render<Amd>>>>,
     /// What the monitor's EDID said, if it was read (stage R3.5).
     pub(crate) sink: SpinLock<Option<edid::Edid>>,
     /// A monitor is connected (the hot-plug line, debounced).
@@ -211,6 +212,7 @@ impl Amd {
         Self {
             name,
             gate: gate::Gate::default(),
+            jobs: jobs::Jobs::default(),
             table: SpinLock::new(None),
             hdp_ready: core::sync::atomic::AtomicBool::new(false),
             gfx_state: core::sync::atomic::AtomicU8::new(0),
@@ -346,7 +348,7 @@ impl Amd {
                 return;
             }
         };
-        let render = crate::amd::rdna2::render::Render::new(self.me.clone());
+        let render = crate::amd::render::Render::new(self.me.clone());
         // A fence's interrupt wakes whoever waits for a job.
         *self.render.lock() = Some(Arc::downgrade(&render));
         let queue = render.queue();
@@ -658,11 +660,6 @@ impl Amd {
             },
         )
         .ok()
-    }
-
-    /// The aperture, for the render interface.
-    pub(crate) fn gpu_arc(&self) -> Result<Arc<Aperture>, abi::errno::Errno> {
-        self.gpu()
     }
 
     /// At a frame's start: lets the display take the flip that waits for this

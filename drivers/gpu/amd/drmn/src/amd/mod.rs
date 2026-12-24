@@ -4,4 +4,6 @@
 //! share nothing here; what they share is in `amdgpu`.
 
 pub(crate) mod rdna2;
+pub(crate) mod render;
 pub(crate) mod si;
+pub(crate) mod vram;

@@ -1525,13 +1525,13 @@ mod tests {
             ("system DMA engine", SDMA_AT, 0x1_1000),
             (
                 "address-space tables",
-                crate::amd::rdna2::render::POOLS_AT,
-                7 * crate::amd::rdna2::render::POOL_BYTES,
+                crate::amd::rdna2::jobs::POOLS_AT,
+                7 * crate::amd::rdna2::jobs::POOL_BYTES,
             ),
             (
                 "fence packet pages",
-                crate::amd::rdna2::render::FENCE_IB_AT,
-                7 * crate::amd::rdna2::render::FENCE_IB_FILE_BYTES,
+                crate::amd::rdna2::jobs::FENCE_IB_AT,
+                7 * crate::amd::rdna2::jobs::FENCE_IB_FILE_BYTES,
             ),
             // The address-space test's tables, and its buffer and data page.
             (

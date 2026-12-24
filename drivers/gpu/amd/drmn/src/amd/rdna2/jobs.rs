@@ -1,0 +1,690 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! RDNA2's half of the render interface ([`crate::amd::render`], stages R4.5
+//! to R4.7 of docs/GRAPHICS.md §16, specification 09): four-level page tables
+//! in video memory for each client (a VMID of its own), and a job's frame on
+//! the graphics ring, a compute queue or the system DMA engine. On this APU
+//! the "video memory" is carved from system memory, so most buffers are
+//! system pages the GPU reaches through snooped entries.
+
+use alloc::sync::Arc;
+
+use abi::errno::Errno;
+use amdgpu::info::Device;
+use amdgpu::rdna2::pm4::Packets;
+use amdgpu::rdna2::vm::{Error, Flags, MemoryType, Space, Tables};
+use core::sync::atomic::{AtomicU32, Ordering};
+use vgapci::Aperture;
+
+use super::Amd;
+use super::gcring::{VramTables, tables_written};
+use crate::amd::render::{
+    COMPUTE_QUEUES, Chip, Engine, Held, Job, Range, Submitted, Switches, VA_MAX, compute_handle,
+};
+
+/// The first video memory offset of the page-table pools: one pool of 1 MiB
+/// (256 tables) a VMID, VMIDs 1 to 7 (06 section 5).
+pub(crate) const POOLS_AT: u64 = 176 << 20;
+const POOL_TABLES: usize = 256;
+/// A file's pool of tables, in bytes.
+pub(crate) const POOL_BYTES: u64 = 1 << 20;
+/// How long a submission waits for room in the ring.
+const RING_WAIT_MS: u32 = 200;
+/// Where the pool of buffers starts and ends in video memory, in bytes: after
+/// the driver's own areas (the last, the fence pages, end below 200 MiB) and
+/// at the end of the window the processor has onto video memory (the card's
+/// first BAR is 256 MiB; the security processor's trusted memory zone is at
+/// 480 MiB, past it).
+const POOL: core::ops::Range<u64> = 224 << 20..256 << 20;
+/// `AMDGPU_VM_PAGE_*` of a mapping.
+const VM_READABLE: u32 = 1 << 1;
+const VM_WRITEABLE: u32 = 1 << 2;
+const VM_EXECUTABLE: u32 = 1 << 3;
+/// The start of the top 4 MiB of the address space, which the device
+/// information leaves to the kernel.
+const KERNEL_VA: u64 = VA_MAX - (4 << 20);
+/// The top 1 MiB of it: the pages of small buffers the kernel writes for a
+/// job (the packet that writes a client's fence word), mapped from video
+/// memory. The engine writes a client's fence word with the job's own address
+/// space, so the packet runs from a buffer there, not in the ring (whose
+/// packets use the kernel's).
+const FENCE_IB_VA: u64 = VA_MAX - (1 << 20);
+/// Pages of those a file has: a set for each engine (a job's page in its set
+/// is its number modulo `FENCE_IB_SLOTS`).
+const FENCE_IB_PAGES: u64 = 160;
+const FENCE_IB_SLOTS: u64 = 16;
+const FENCE_IB_SLOTS_U32: u32 = 16;
+// The fence words' buffers come first, then the fence packet pages, inside
+// the top 4 MiB the device information leaves to the kernel; a file's fence
+// pages fit in its share of video memory and in the mapped range.
+const _: () = assert!(KERNEL_VA < FENCE_IB_VA);
+const _: () = assert!(FENCE_IB_VA + (1 << 20) == VA_MAX);
+const _: () = assert!(KERNEL_VA + (4 << 20) == VA_MAX);
+const _: () = assert!(FENCE_IB_PAGES * 4096 <= FENCE_IB_FILE_BYTES);
+const _: () = assert!(FENCE_IB_PAGES * 4096 <= 1 << 20);
+/// Where they are in video memory: 1 MiB for each file, from here.
+pub(crate) const FENCE_IB_AT: u64 = 192 << 20;
+/// What each file takes of it.
+pub(crate) const FENCE_IB_FILE_BYTES: u64 = 1 << 20;
+
+/// The jobs there were.
+#[derive(Debug, Default)]
+pub(crate) struct Jobs {
+    /// The last job's sequence number.
+    seq: AtomicU32,
+    /// The same for the DMA engine's jobs.
+    dma_seq: AtomicU32,
+    /// And the compute rings'.
+    comp_seq: [AtomicU32; COMPUTE_QUEUES],
+    /// The context of the last job (a job from another one loads the
+    /// context's state).
+    last_ctx: AtomicU32,
+    switches: Switches,
+}
+
+/// A client's address space.
+pub(crate) struct ClientSpace {
+    /// Which pool (and VMID `slot + 1`).
+    slot: usize,
+    space: Space<VramTables>,
+    /// Where the next buffer the kernel maps for itself (a fence word) goes,
+    /// in the top 4 MiB the device information reserves.
+    kernel_next: u64,
+}
+
+/// What a job needs of it: its slot, and the root table's address.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Place {
+    slot: usize,
+    root: u64,
+}
+
+/// Which set of fence-packet pages the engine's jobs use.
+fn page_set(engine: Engine) -> u64 {
+    match engine {
+        Engine::Gfx => 0,
+        Engine::Dma(_) => 1,
+        Engine::Compute(r) => 2 + u64::from(r),
+    }
+}
+
+/// The page-table flags of a mapping request's `AMDGPU_VM_PAGE_*` bits: every
+/// buffer is system memory, snooped.
+fn gpu_flags(request: u32) -> Flags {
+    Flags {
+        readable: request & VM_READABLE != 0,
+        writeable: request & VM_WRITEABLE != 0,
+        executable: request & VM_EXECUTABLE != 0,
+        system: true,
+        snooped: true,
+        memory_type: memory_type(request),
+    }
+}
+
+/// The memory type a map request names (bits 8:5: the client's choice, 05
+/// section "MTYPE on GC 10.3"). What it does not name, or names with no
+/// encoding here, is non-coherent.
+fn memory_type(request: u32) -> MemoryType {
+    match (request >> 5) & 0xf {
+        2 => MemoryType::Wc,
+        3 => MemoryType::Cc,
+        4 => MemoryType::Uc,
+        _ => MemoryType::Nc,
+    }
+}
+
+/// The address as the engine's packets carry it: the high half of the 48-bit
+/// space (bit 47 set) has the top 16 bits set too; the hardware refuses an
+/// address that does not repeat bit 47 there.
+fn extended(va: u64) -> u64 {
+    if va & (1 << 47) != 0 {
+        va | (0xffff << 48)
+    } else {
+        va
+    }
+}
+
+/// Why a ring took no job.
+fn held(e: Errno) -> Held {
+    if e == Errno::EAGAIN {
+        Held::Full
+    } else {
+        Held::Failed(e)
+    }
+}
+
+fn mapping_error(e: Error) -> Errno {
+    match e {
+        Error::Busy => Errno::EBUSY,
+        Error::NoMemory => Errno::ENOMEM,
+        Error::Range => Errno::EINVAL,
+    }
+}
+
+impl Amd {
+    fn submit_graphics(
+        &self,
+        gpu: &Arc<Aperture>,
+        job: &Job<'_, Place>,
+    ) -> Result<Submitted, Held> {
+        let (vmid, slot, root) = named(job);
+        let mut g = self.gfx_lock();
+        let gfx = g.as_mut().ok_or(Held::Failed(Errno::ENXIO))?;
+        let seq = self.jobs.seq.load(Ordering::Acquire).wrapping_add(1).max(1);
+        // The page for this job's fence packet is free once the job that
+        // used it before has finished.
+        let page = page_set(job.engine) * FENCE_IB_SLOTS + u64::from(seq) % FENCE_IB_SLOTS;
+        let before = seq.wrapping_sub(FENCE_IB_SLOTS_U32);
+        if job.tell.is_some() && gfx.finished(gpu).wrapping_sub(before) >= 0x8000_0000 {
+            return Err(Held::Later);
+        }
+        // The reference's frame (06 section 10.4): the previous job's
+        // fence, the address space, the state loads (all of them when the
+        // context changed), the frame, its fences, the switch.
+        let mut p = Packets::new();
+        p.wait_mem(
+            3,
+            gfx.seq_address(),
+            self.jobs.seq.load(Ordering::Acquire),
+            0xffff_ffff,
+            4,
+            true,
+        );
+        let flush = self.jobs.switches.needed(job.engine, vmid, job.epoch);
+        if flush {
+            tables_written(gpu);
+            p.0.extend(amdgpu::rdna2::gmc::ring_vm_flush(vmid, root, false, 0).0);
+        } else {
+            // The flush ends with this; a job without one needs it
+            // too. Without it a second client starting beside a
+            // running one usually hung the ring (X870E).
+            p.pfp_sync_me();
+        }
+        let switched = self.jobs.last_ctx.load(Ordering::Acquire) != job.context;
+        p.context_control(if switched { 0x0101_8003 } else { 0 });
+        p.frame_control(false);
+        for ib in job.commands {
+            p.indirect_buffer(extended(ib.va_start), ib.ib_bytes / 4, vmid, false);
+        }
+        p.frame_control(true);
+        if let Some(va) = job.tell {
+            let mut f = Packets::new();
+            f.fence(extended(va), u64::from(seq), true, false);
+            let off = FENCE_IB_AT + slot as u64 * FENCE_IB_FILE_BYTES + page * 4096;
+            for (i, d) in f.0.iter().enumerate() {
+                gpu.vram_write32(usize::try_from(off).unwrap_or(0) + 4 * i, *d);
+            }
+            // No read back here: the ring's flush after its packets
+            // (a read across the bus) completes these writes too.
+            p.indirect_buffer(
+                extended(FENCE_IB_VA + page * 4096),
+                u32::try_from(f.0.len()).unwrap_or(0),
+                vmid,
+                false,
+            );
+        }
+        p.fence(gfx.seq_address(), u64::from(seq), false, true);
+        p.switch_buffer();
+        // The reference pads every commit to 256 dwords.
+        p.pad(256);
+        gfx.run(gpu, &p.0, RING_WAIT_MS).map_err(held)?;
+        self.jobs.seq.store(seq, Ordering::Release);
+        self.jobs.last_ctx.store(job.context, Ordering::Release);
+        if flush {
+            self.jobs.switches.made(job.engine, vmid, job.epoch);
+        }
+        Ok(Submitted {
+            seq,
+            switched: flush,
+        })
+    }
+
+    fn submit_dma(&self, gpu: &Arc<Aperture>, job: &Job<'_, Place>) -> Result<Submitted, Held> {
+        let (vmid, slot, root) = named(job);
+        let mut g = self.sdma_lock();
+        let sdma = g.as_mut().ok_or(Held::Failed(Errno::ENXIO))?;
+        let seq = self
+            .jobs
+            .dma_seq
+            .load(Ordering::Acquire)
+            .wrapping_add(1)
+            .max(1);
+        // The page for this job's fence packets, in the DMA set.
+        let page = page_set(job.engine) * FENCE_IB_SLOTS + u64::from(seq) % FENCE_IB_SLOTS;
+        let before = seq.wrapping_sub(FENCE_IB_SLOTS_U32);
+        if job.tell.is_some() && sdma.finished(gpu).wrapping_sub(before) >= 0x8000_0000 {
+            return Err(Held::Later);
+        }
+        // The frame of 07 section 7.5: the previous job's fence, the
+        // address space, the buffers, the fences.
+        let start = sdma.position();
+        let mut p = amdgpu::rdna2::sdma::Packets::new();
+        p.poll_mem(
+            sdma.seq_address(),
+            self.jobs.dma_seq.load(Ordering::Acquire),
+            0xffff_ffff,
+            4,
+            0xfff,
+        );
+        let [(lo_reg, hi_reg), _, _] = amdgpu::rdna2::gmc::Hub::Gfx.context_table(vmid as usize);
+        p.vm_flush(
+            vmid,
+            u32::try_from(lo_reg / 4).unwrap_or(0),
+            u32::try_from(hi_reg / 4).unwrap_or(0),
+            amdgpu::rdna2::vm::pde(root, false),
+            amdgpu::rdna2::gmc::invalidate_request(vmid),
+            amdgpu::rdna2::sdma::INVALIDATION_ENGINE,
+        );
+        for ib in job.commands {
+            p.pad_for_indirect(start);
+            p.indirect(extended(ib.va_start), ib.ib_bytes / 4, vmid);
+        }
+        if let Some(va) = job.tell {
+            // As for the graphics ring: the client's fence word is
+            // written by a buffer run in the job's address space.
+            let mut f = amdgpu::rdna2::sdma::Packets::new();
+            f.fence64(extended(va), u64::from(seq));
+            f.pad8();
+            let off = FENCE_IB_AT + slot as u64 * FENCE_IB_FILE_BYTES + page * 4096;
+            for (i, d) in f.0.iter().enumerate() {
+                gpu.vram_write32(usize::try_from(off).unwrap_or(0) + 4 * i, *d);
+            }
+            // No read back here: the ring's flush after its packets
+            // (a read across the bus) completes these writes too.
+            p.pad_for_indirect(start);
+            p.indirect(
+                extended(FENCE_IB_VA + page * 4096),
+                u32::try_from(f.0.len()).unwrap_or(0),
+                vmid,
+            );
+        }
+        p.fence(sdma.seq_address(), seq);
+        p.trap(0);
+        sdma.run(gpu, &p.0, RING_WAIT_MS).map_err(held)?;
+        self.jobs.dma_seq.store(seq, Ordering::Release);
+        Ok(Submitted {
+            seq,
+            switched: true,
+        })
+    }
+
+    fn submit_compute(
+        &self,
+        gpu: &Arc<Aperture>,
+        job: &Job<'_, Place>,
+        ring: u8,
+    ) -> Result<Submitted, Held> {
+        let (vmid, slot, root) = named(job);
+        let r = usize::from(ring);
+        let mut g = self.gfx_lock();
+        let gfx = g.as_mut().ok_or(Held::Failed(Errno::ENXIO))?;
+        let last = self.jobs.comp_seq[r].load(Ordering::Acquire);
+        let seq = last.wrapping_add(1).max(1);
+        let page = page_set(job.engine) * FENCE_IB_SLOTS + u64::from(seq) % FENCE_IB_SLOTS;
+        let before = seq.wrapping_sub(FENCE_IB_SLOTS_U32);
+        if job.tell.is_some() && gfx.compute_finished(gpu, r).wrapping_sub(before) >= 0x8000_0000 {
+            return Err(Held::Later);
+        }
+        // The graphics frame without its parser-only items (06
+        // section 10.4): the previous fence, the address space (on
+        // the ring's own invalidation engine), the buffers (with the
+        // valid bit), the fences.
+        let mut p = Packets::new();
+        // Only if the previous job is still running (the processor
+        // sees its fence word in a few nanoseconds; the engine polls
+        // it across the bus).
+        if gfx.compute_finished(gpu, r).wrapping_sub(last) >= 0x8000_0000 {
+            p.wait_mem(3, gfx.compute_seq_address(r), last, 0xffff_ffff, 4, false);
+        }
+        let flush = self.jobs.switches.needed(job.engine, vmid, job.epoch);
+        if flush {
+            tables_written(gpu);
+            p.0.extend(amdgpu::rdna2::gmc::ring_vm_flush_on(vmid, root, false, 4 + r, false).0);
+        }
+        for ib in job.commands {
+            p.indirect_buffer(extended(ib.va_start), ib.ib_bytes / 4, vmid, true);
+        }
+        if let Some(va) = job.tell {
+            let mut f = Packets::new();
+            f.fence(extended(va), compute_handle(ring, seq), true, false);
+            f.mark_compute();
+            let off = FENCE_IB_AT + slot as u64 * FENCE_IB_FILE_BYTES + page * 4096;
+            for (i, d) in f.0.iter().enumerate() {
+                gpu.vram_write32(usize::try_from(off).unwrap_or(0) + 4 * i, *d);
+            }
+            // No read back here: the ring's flush after its packets
+            // (a read across the bus) completes these writes too.
+            p.indirect_buffer(
+                extended(FENCE_IB_VA + page * 4096),
+                u32::try_from(f.0.len()).unwrap_or(0),
+                vmid,
+                true,
+            );
+        }
+        p.fence(gfx.compute_seq_address(r), u64::from(seq), false, true);
+        gfx.compute_run(gpu, r, &p.0, RING_WAIT_MS).map_err(held)?;
+        self.jobs.comp_seq[r].store(seq, Ordering::Release);
+        if flush {
+            self.jobs.switches.made(job.engine, vmid, job.epoch);
+        }
+        Ok(Submitted {
+            seq,
+            switched: flush,
+        })
+    }
+}
+
+/// The job's VMID, slot and root table.
+fn named(job: &Job<'_, Place>) -> (u32, usize, u64) {
+    let Place { slot, root } = job.place;
+    (u32::try_from(slot).unwrap_or(0) + 1, slot, root)
+}
+
+impl Chip for Amd {
+    type Space = ClientSpace;
+    type Place = Place;
+    /// The VMIDs a graphics job may use.
+    const SPACES: usize = 7;
+    const VA_END: u64 = VA_MAX;
+    const POOL: core::ops::Range<u64> = POOL;
+
+    fn log(&self, args: core::fmt::Arguments<'_>) {
+        Amd::log(self, args);
+    }
+
+    fn enter(&self) -> Option<impl Sized + '_> {
+        self.gate.enter()
+    }
+
+    fn ready(&self, s: &sched::Sleepable) -> Result<(), Errno> {
+        self.ensure_gfx(s)
+    }
+
+    fn offers(&self, engine: Engine) -> bool {
+        match engine {
+            Engine::Gfx => true,
+            Engine::Dma(n) => n == 0 && self.sdma_ready(),
+            Engine::Compute(q) => usize::from(q) < self.compute_rings(),
+        }
+    }
+
+    fn compute_queues(&self) -> usize {
+        self.compute_rings()
+    }
+
+    fn last(&self, engine: Engine) -> u32 {
+        let seq = match engine {
+            Engine::Gfx => &self.jobs.seq,
+            Engine::Dma(_) => &self.jobs.dma_seq,
+            Engine::Compute(q) => &self.jobs.comp_seq[usize::from(q)],
+        };
+        seq.load(Ordering::Acquire)
+    }
+
+    fn finished(&self, engine: Engine) -> Option<u32> {
+        let gpu = self.gpu().ok()?;
+        match engine {
+            Engine::Gfx => self.gfx_lock().as_ref().map(|g| g.finished(&gpu)),
+            Engine::Dma(0) => self.sdma_lock().as_ref().map(|d| d.finished(&gpu)),
+            Engine::Dma(_) => None,
+            Engine::Compute(q) => self
+                .gfx_lock()
+                .as_ref()
+                .filter(|g| usize::from(q) < g.compute_rings())
+                .map(|g| g.compute_finished(&gpu, usize::from(q))),
+        }
+    }
+
+    fn complete(&self, engine: Engine) {
+        let Ok(gpu) = self.gpu() else {
+            return;
+        };
+        let last = self.last(engine);
+        match engine {
+            Engine::Gfx => {
+                if let Some(g) = self.gfx_lock().as_ref() {
+                    g.complete_gfx(&gpu, last);
+                }
+            }
+            Engine::Dma(0) => {
+                if let Some(d) = self.sdma_lock().as_ref() {
+                    d.complete(&gpu, last);
+                }
+            }
+            Engine::Dma(_) => {}
+            Engine::Compute(q) => {
+                if let Some(g) = self.gfx_lock().as_ref() {
+                    g.complete_compute(&gpu, usize::from(q), last);
+                }
+            }
+        }
+    }
+
+    fn reset(&self, engine: Engine) -> bool {
+        let Ok(gpu) = self.gpu() else {
+            return false;
+        };
+        let last = self.last(engine);
+        let log = |args: core::fmt::Arguments<'_>| self.log(args);
+        match engine {
+            Engine::Gfx => self.gfx_lock().as_mut().is_some_and(|g| {
+                let ok = g.reset_gfx(&gpu, &log).is_ok();
+                g.complete_gfx(&gpu, last);
+                ok
+            }),
+            Engine::Dma(0) => self.sdma_lock().as_mut().is_some_and(|d| {
+                let ok = d.reset(&gpu, &log).is_ok();
+                d.complete(&gpu, last);
+                ok
+            }),
+            Engine::Dma(_) => false,
+            Engine::Compute(q) => self.gfx_lock().as_mut().is_some_and(|g| {
+                let ok = g.reset_compute(&gpu, usize::from(q), &log).is_ok();
+                g.complete_compute(&gpu, usize::from(q), last);
+                ok
+            }),
+        }
+    }
+
+    fn reset_chip(&self) -> Result<(), Errno> {
+        self.chip_reset_trigger()
+    }
+
+    fn aperture(&self) -> Result<Arc<Aperture>, Errno> {
+        self.gpu()
+    }
+
+    fn space(&self, slot: usize) -> Result<ClientSpace, Errno> {
+        let phys = self.vram_phys()?;
+        let at = POOLS_AT + slot as u64 * POOL_BYTES;
+        let tables = VramTables::new(self.gpu()?, phys, at, POOL_TABLES);
+        let mut space = Space::new(tables).map_err(|_| Errno::ENOMEM)?;
+        let pages = phys + FENCE_IB_AT + slot as u64 * FENCE_IB_FILE_BYTES;
+        let flags = Flags {
+            executable: true,
+            ..Flags::VRAM_RW
+        };
+        space
+            .map(FENCE_IB_VA, FENCE_IB_PAGES, flags, |n| pages + n * 4096)
+            .map_err(|_| Errno::ENOMEM)?;
+        Ok(ClientSpace {
+            slot,
+            space,
+            kernel_next: KERNEL_VA,
+        })
+    }
+
+    fn place(&self, client: &ClientSpace) -> Place {
+        let space = &client.space;
+        Place {
+            slot: client.slot,
+            root: space.tables().address(space.root()).0,
+        }
+    }
+
+    fn map(&self, client: &mut ClientSpace, range: &Range<'_>) -> Result<u64, Errno> {
+        let mut flags = gpu_flags(range.flags);
+        // Write-combined system memory is read without snooping.
+        if range.gem.placement().cache == drm::gem::CacheMode::WriteCombine {
+            flags.snooped = false;
+        }
+        // A buffer in the device's own memory: the engines address it as video
+        // memory (the processor's window onto it, taken away and the start of
+        // video memory in the GPU's space put in its place).
+        let base = if range.gem.is_device() {
+            flags.system = false;
+            flags.snooped = false;
+            let window = self.gpu()?.vram_phys().ok_or(Errno::ENXIO)?;
+            Some((self.vram_phys()?, window))
+        } else {
+            None
+        };
+        let space = &mut client.space;
+        let before = space.fragmented_pages();
+        space
+            .map(range.va, range.frames.len() as u64, flags, |n| {
+                let at = usize::try_from(n)
+                    .ok()
+                    .and_then(|n| range.frames.get(n))
+                    .map_or(0, |p| p.0 * 4096);
+                match base {
+                    Some((gpu_base, window)) => gpu_base + (at - window),
+                    None => at,
+                }
+            })
+            .map_err(mapping_error)?;
+        Ok(space.fragmented_pages() - before)
+    }
+
+    fn unmap(&self, client: &mut ClientSpace, va: u64, pages: u64) {
+        let _ = client.space.unmap(va, pages);
+    }
+
+    /// The engine writes the word through the job's own address space, so the
+    /// page is mapped there, once, if the client did not map it itself.
+    fn tell(
+        &self,
+        client: &mut ClientSpace,
+        _: &Arc<drm::gem::Gem>,
+        frame: vm::Pfn,
+        known: Option<u64>,
+    ) -> Result<(u64, Option<u64>), Errno> {
+        if let Some(va) = known {
+            return Ok((va, None));
+        }
+        let va = client.kernel_next;
+        if va + 4096 > FENCE_IB_VA {
+            return Err(Errno::ENOMEM);
+        }
+        client
+            .space
+            .map(va, 1, Flags::SYSTEM_RW, |_| frame.0 * 4096)
+            .map_err(|_| Errno::ENOMEM)?;
+        client.kernel_next += 4096;
+        Ok((va, Some(va)))
+    }
+
+    fn submit(&self, job: &Job<'_, Place>) -> Result<Submitted, Held> {
+        let gpu = self.gpu().map_err(Held::Failed)?;
+        match job.engine {
+            Engine::Gfx => self.submit_graphics(&gpu, job),
+            Engine::Dma(_) => self.submit_dma(&gpu, job),
+            Engine::Compute(ring) => self.submit_compute(&gpu, job, ring),
+        }
+    }
+
+    fn device(&self, vram: u64, gtt: u64) -> Device {
+        // The graphics ring always; the others when they started.
+        let device = Device::raphael(vram, gtt);
+        match (self.sdma_ready(), self.compute_rings() > 0) {
+            (true, true) => device,
+            (true, false) => device.without_compute(),
+            (false, true) => device.without_dma(),
+            (false, false) => device.graphics_only(),
+        }
+    }
+
+    fn timestamp(&self) -> u64 {
+        // The GPU's counter ticks at 100 MHz: a tick every 10 ns.
+        sched::now_ns() / 10
+    }
+
+    fn read_register(&self, index: u32) -> Option<u32> {
+        use amdgpu::regs::Window;
+        let gpu = self.gpu().ok()?;
+        Some(super::Bar5(&gpu).read32(usize::try_from(index).ok()? * 4))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::*;
+    use crate::amd::render::canonical;
+
+    #[test]
+    fn a_packets_address_is_the_clients_with_bit_47_repeated() {
+        assert_eq!(extended(0x8001_0001_0000), 0xffff_8001_0001_0000);
+        assert_eq!(extended(0x1000), 0x1000);
+        for va in [
+            0x10000u64,
+            0x7fff_ffff_f000,
+            0x8000_0000_0000,
+            0xffff_ffc0_0000,
+        ] {
+            assert_eq!(canonical(extended(va)), Some(va));
+        }
+    }
+
+    #[test]
+    fn a_mapping_has_the_memory_type_the_client_names() {
+        // What Mesa sends for memory the processor and the engines both use.
+        assert_eq!(gpu_flags(0x8e).memory_type, MemoryType::Uc);
+        assert_eq!(gpu_flags(0xe).memory_type, MemoryType::Nc);
+        assert_eq!(memory_type(1 << 5), MemoryType::Nc);
+        assert_eq!(memory_type(2 << 5), MemoryType::Wc);
+        assert_eq!(memory_type(3 << 5), MemoryType::Cc);
+        assert_eq!(memory_type(5 << 5), MemoryType::Nc);
+    }
+
+    #[test]
+    fn the_kernels_reserved_top_of_the_address_space_is_ordered() {
+        // The reservations are checked where the constants are; what is left
+        // to see at run time is that the extended form of the reserved
+        // addresses is one the hardware accepts.
+        assert!(canonical(extended(KERNEL_VA)).is_some());
+        assert!(canonical(extended(FENCE_IB_VA)).is_some());
+        assert_eq!(FENCE_IB_PAGES, 10 * FENCE_IB_SLOTS);
+    }
+
+    #[test]
+    fn each_engine_has_its_own_set_of_fence_pages() {
+        let sets: Vec<u64> = [
+            Engine::Gfx,
+            Engine::Dma(0),
+            Engine::Compute(0),
+            Engine::Compute(1),
+            Engine::Compute(2),
+            Engine::Compute(3),
+            Engine::Compute(4),
+            Engine::Compute(5),
+            Engine::Compute(6),
+            Engine::Compute(7),
+        ]
+        .iter()
+        .map(|e| page_set(*e))
+        .collect();
+        assert_eq!(sets, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn mapping_bits_become_page_table_flags() {
+        let f = gpu_flags(VM_READABLE | VM_EXECUTABLE);
+        assert!(f.readable && !f.writeable && f.executable);
+        // Always system memory, snooped.
+        assert!(f.system && f.snooped);
+        let none = gpu_flags(0);
+        assert!(!none.readable && !none.writeable && !none.executable);
+        assert!(gpu_flags(VM_WRITEABLE).writeable);
+    }
+}
