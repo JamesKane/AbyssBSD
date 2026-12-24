@@ -18,9 +18,11 @@ extern crate alloc;
 extern crate std;
 
 mod cta;
+mod eld;
 mod listed;
 
 pub use cta::{Audio, FORMATS, Hdmi};
+pub use eld::eld;
 pub use listed::listed;
 
 use alloc::string::String;

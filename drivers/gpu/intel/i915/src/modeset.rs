@@ -9,12 +9,14 @@
 //! The planes are the caller's: they go on after the pipe. The waits are a
 //! function of the caller's too, for a panic can spin but not sleep.
 
+use displayport::dpcd::Rate;
 use displayport::link::Link;
 
 use crate::display::{self, Pipe, Span};
 use crate::dp::{self, Sink};
 use crate::packet::Packet;
 use crate::regs::{self, pipe, transcoder};
+use crate::sound::{Carrier, Sound};
 use crate::vbt::Port;
 use crate::watermark::Share;
 use crate::{Registers, Write, plane, pll};
@@ -83,6 +85,9 @@ pub struct Setup {
     pub vendor: Option<Packet>,
     /// The sink, if the link is DisplayPort. No packets then.
     pub sink: Option<Sink>,
+    /// What the codec is told of the monitor, if that takes sound. The caller
+    /// turns it on ([`crate::sound::on`]) once the pipe runs.
+    pub sound: Option<Sound>,
 }
 
 /// Why a mode was not set. The pipe is off then.
@@ -175,6 +180,32 @@ pub fn limited(r: &impl Registers, pipe: Pipe) -> bool {
 }
 
 impl Setup {
+    /// What would carry the sound.
+    #[must_use]
+    pub fn carrier(&self) -> Carrier {
+        match self.sink {
+            Some(_) => Carrier::DisplayPort,
+            None => Carrier::Hdmi(self.pixel_khz),
+        }
+    }
+
+    /// The slowest display clock it runs with. Beside sound over the widest
+    /// and fastest DisplayPort link that is more than the pixels need
+    /// (workaround 1144); all it ever is, is enough for the codec's.
+    #[must_use]
+    pub fn display_khz(&self) -> u32 {
+        const WITH_SOUND: u32 = 432_000;
+        let widest = self.sink.is_some_and(|s| {
+            let l = s.limits(self.to.port);
+            l.max_lanes == 4 && l.max_rate >= Rate::Hbr2
+        });
+        if widest && self.sound.is_some() {
+            self.pixel_khz.max(WITH_SOUND)
+        } else {
+            self.pixel_khz
+        }
+    }
+
     /// Whether the two are the same timings on the same port, whatever is
     /// said of the colours.
     #[must_use]

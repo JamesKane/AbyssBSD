@@ -19,6 +19,7 @@ use i915::dp::{Side, Sink};
 use i915::gmbus;
 use i915::modeset::{self, Setup, Transmitter};
 use i915::packet::{Packet, Shape};
+use i915::sound::Sound;
 use i915::vbt::{Output, Port};
 use kms_check::Mode;
 use sched::Sleepable;
@@ -51,6 +52,8 @@ pub(crate) struct Monitor {
     adaptor_khz: Option<u32>,
     /// The DisplayPort sink it is, or is behind.
     sink: Option<Sink>,
+    /// What the codec is told of it, if it takes sound.
+    sound: Option<Sound>,
 }
 
 impl Monitor {
@@ -62,6 +65,7 @@ impl Monitor {
         Some(Self {
             size_mm: e.size_mm,
             hdmi: edid::hdmi(&id),
+            sound: edid::eld(&id, sink.is_some()).and_then(|d| Sound::new(&d)),
             modes,
             name: e.name,
             id,
@@ -285,15 +289,26 @@ impl Way {
         let monitor = self.monitor();
         match self.wires {
             Wires::Hdmi => {
-                let hdmi = monitor.is_some_and(|m| m.hdmi.is_some());
-                setup(self.transmitter(), mode, hdmi)
+                let hdmi = monitor.as_ref().is_some_and(|m| m.hdmi.is_some());
+                self.with_sound(setup(self.transmitter(), mode, hdmi)?)
             }
             Wires::DisplayPort => {
-                let sink = monitor?.sink?;
+                let sink = monitor.as_ref()?.sink?;
                 pick_link(mode.clock_khz, 48, sink.limits(self.port()))?;
-                setup_dp(self.transmitter(), mode, sink)
+                self.with_sound(setup_dp(self.transmitter(), mode, sink)?)
             }
         }
+    }
+
+    /// `setup` with sound, if it is not DVI and the monitor takes some.
+    #[expect(clippy::unnecessary_wraps, reason = "the end of what may fail")]
+    fn with_sound(&self, setup: Setup) -> Option<Setup> {
+        let can = setup.sink.is_some() || setup.picture.is_some();
+        let sound = self.monitor().and_then(|m| m.sound);
+        Some(Setup {
+            sound: sound.filter(|_| can),
+            ..setup
+        })
     }
 
     fn transmitter(&self) -> Transmitter {
@@ -317,7 +332,7 @@ impl Way {
     /// As firmware set the port up: with these timings, and no more known.
     pub(crate) fn firmwares(&self, mode: &Mode, hdmi: bool) -> Option<Setup> {
         let s = match self.wires {
-            Wires::Hdmi => setup(self.transmitter(), mode, hdmi)?,
+            Wires::Hdmi => self.with_sound(setup(self.transmitter(), mode, hdmi)?)?,
             Wires::DisplayPort => self.setup_anyway(mode)?,
         };
         let picture = s.picture.map(|_| Packet::picture(0, Shape::Unknown, false));
@@ -414,5 +429,6 @@ fn timings(to: Transmitter, mode: &Mode) -> Option<Setup> {
         picture: None,
         vendor: None,
         sink: None,
+        sound: None,
     })
 }

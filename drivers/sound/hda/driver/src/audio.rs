@@ -18,6 +18,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bus::{AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason};
@@ -35,6 +36,7 @@ use crate::controller::{Dir, Stream};
 /// The rate, sample size and channels of the streams.
 const RATE: u32 = 48_000;
 const FRAME_BYTES: usize = 4;
+const CHANNELS: u8 = 2;
 /// Each stream's buffer: 4096 frames (85 ms) in four fragments.
 const BUFFER_BYTES: usize = 4096 * FRAME_BYTES;
 const FRAGMENTS: usize = 4;
@@ -52,6 +54,10 @@ const IDLE_NS: u64 = 10_000_000;
 struct Side {
     converter: u8,
     digital: bool,
+    /// It takes more than two channels, and is told how many come.
+    many: bool,
+    /// The HDMI or DisplayPort pin it feeds.
+    monitor: Option<u8>,
 }
 
 /// What the hook leaves for the thread: a level per control, and which changed.
@@ -129,6 +135,85 @@ impl Device {
             let _ = link.command(s, stream::set_digital_converter(cad, conv, stream::DIGEN));
         }
         let _ = link.command(s, stream::set_stream_channel(cad, conv, tag, 0));
+        if side.many {
+            let _ = link.command(s, stream::set_channel_count(cad, conv, CHANNELS - 1));
+        }
+        if let Some(pin) = side.monitor {
+            self.monitor_up(s, pin);
+            if bus::bootverbose() {
+                self.report(s, conv, pin);
+            }
+        }
+    }
+
+    /// Logs what the codec has of a converter and its monitor's pin.
+    fn report(&self, s: &Sleepable, conv: u8, pin: u8) {
+        let link = self.link();
+        let cad = link.cad;
+        let ask = |verb| link.command(s, verb).unwrap_or(u32::MAX);
+        let name = self.pcm.nameunit();
+        bus::manager().log(format_args!(
+            "{name}: converter {conv}: format {:#x}, stream and channel {:#x}, digital {:#x}, power {:#x}",
+            ask(stream::get_converter_format(cad, conv)),
+            ask(stream::get_stream_channel(cad, conv)),
+            ask(stream::get_digital_converter(cad, conv)),
+            ask(stream::get_power_state(cad, conv)),
+        ));
+        bus::manager().log(format_args!(
+            "{name}: pin {pin}: control {:#x}, power {:#x}, amplifier {:#x} {:#x}, packets {:#x}, sense {:#x}",
+            ask(stream::get_pin_control(cad, pin)),
+            ask(stream::get_power_state(cad, pin)),
+            ask(stream::get_output_amp(cad, pin, true)),
+            ask(stream::get_output_amp(cad, pin, false)),
+            ask(stream::get_hdmi_dip_xmit(cad, pin)),
+            ask(stream::get_pin_sense(cad, pin)),
+        ));
+        let mut data = String::new();
+        for at in 0..84 {
+            let Some(b) = stream::eld_byte(ask(stream::get_eld(cad, pin, at))) else {
+                break;
+            };
+            let _ = write!(data, "{b:02x}");
+        }
+        bus::manager().log(format_args!("{name}: pin {pin}: monitor {data}"));
+    }
+
+    /// Tells the monitor behind `pin` what comes: the front left and right.
+    fn monitor_up(&self, s: &Sleepable, pin: u8) {
+        const SLOTS: u8 = 8;
+        const NONE: u8 = 15;
+        const PACKET_BYTES: usize = 32;
+        const EVERY_FRAME: u8 = 0xc0;
+        const CONNECTION: u8 = 5;
+        let link = self.link();
+        let cad = link.cad;
+        let send = |verb| link.command(s, verb);
+        for slot in 0..SLOTS {
+            let channel = if slot < CHANNELS { slot } else { NONE };
+            send(stream::set_hdmi_channel_slot(cad, pin, channel, slot));
+        }
+        let display_port = send(stream::get_pin_sense(cad, pin))
+            .filter(|sense| sense & stream::SENSE_ELD_VALID != 0)
+            .and_then(|_| send(stream::get_eld(cad, pin, CONNECTION)))
+            .and_then(stream::eld_byte)
+            .is_some_and(stream::eld_is_display_port);
+        let packet = if display_port {
+            stream::audio_infoframe_dp(CHANNELS)
+        } else {
+            stream::audio_infoframe(CHANNELS)
+        };
+        send(stream::set_hdmi_dip_index(cad, pin, 0));
+        send(stream::set_hdmi_dip_xmit(cad, pin, 0));
+        send(stream::set_hdmi_dip_index(cad, pin, 0));
+        for _ in 0..PACKET_BYTES {
+            send(stream::set_hdmi_dip_data(cad, pin, 0));
+        }
+        send(stream::set_hdmi_dip_index(cad, pin, 0));
+        for byte in packet {
+            send(stream::set_hdmi_dip_data(cad, pin, byte));
+        }
+        send(stream::set_hdmi_dip_index(cad, pin, 0));
+        send(stream::set_hdmi_dip_xmit(cad, pin, EVERY_FRAME));
     }
 
     /// Lets the converter go (`hdaa_channel_stop`).
@@ -492,8 +577,13 @@ impl Driver for HdaPcm {
                 let a = &c.assocs[assoc?];
                 let ch = c.chans.get(*a.chans.first()?)?;
                 let converter = *ch.converters.first()?;
-                let digital = c.widget(converter).is_some_and(hda::afg::Widget::digital);
-                Some(Side { converter, digital })
+                let w = c.widget(converter);
+                Some(Side {
+                    converter,
+                    digital: w.is_some_and(hda::afg::Widget::digital),
+                    many: w.is_some_and(|w| w.channel_count_field() > 1),
+                    monitor: c.monitor_pin(assoc?, converter),
+                })
             };
             let pins = |assoc: Option<usize>| assoc.map(|a| pin_list(c.assocs[a].pin_nids()));
             let at = match (pins(p.play), pins(p.rec)) {

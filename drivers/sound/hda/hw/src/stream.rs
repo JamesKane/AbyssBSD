@@ -316,11 +316,11 @@ pub const fn set_channel_count(cad: u8, nid: u8, count: u8) -> u32 {
     crate::verb::verb12(cad, nid, 0x72d, count)
 }
 
-/// Set HDMI channel slot: pins map stream channel `channel` to slot
-/// `slot` (the speaker position the sink hears it at).
+/// Set HDMI channel slot: pins map stream channel `channel` (15 for none) to
+/// slot `slot` (the speaker position the sink hears it at).
 #[must_use]
 pub const fn set_hdmi_channel_slot(cad: u8, nid: u8, channel: u8, slot: u8) -> u32 {
-    crate::verb::verb12(cad, nid, 0x734, slot << 4 | (channel & 0xf))
+    crate::verb::verb12(cad, nid, 0x734, channel << 4 | (slot & 0xf))
 }
 
 /// The audio infoframe's bytes for `channels` of stereo-or-more linear PCM
@@ -341,6 +341,53 @@ pub fn audio_infoframe(channels: u8) -> Vec<u8> {
     let mut v = Vec::new();
     v.extend_from_slice(&[0x84, 0x01, 0x0a, sum, n - 1, 0, 0, ca]);
     v
+}
+
+/// The same for a DisplayPort sink, whose packet has another header and no
+/// checksum.
+#[must_use]
+pub fn audio_infoframe_dp(channels: u8) -> Vec<u8> {
+    let mut v = audio_infoframe(channels);
+    // The checksum goes; the header is as long without it.
+    v.remove(3);
+    v[..3].copy_from_slice(&[0x84, 0x1b, 0x44]);
+    v
+}
+
+/// Get Amplifier Gain/Mute of the output amplifier's left channel, or its
+/// right: bit 7 is the mute, the rest the gain.
+#[must_use]
+pub const fn get_output_amp(cad: u8, nid: u8, left: bool) -> u32 {
+    crate::verb::verb4(cad, nid, 0xb, 0x8000 | (left as u16) << 13)
+}
+
+/// Get the data island packet transmit control ([`set_hdmi_dip_xmit`]).
+#[must_use]
+pub const fn get_hdmi_dip_xmit(cad: u8, nid: u8) -> u32 {
+    crate::verb::verb12(cad, nid, 0xf32, 0)
+}
+
+/// Get byte `at` of what the display driver said of the monitor (its
+/// "EDID-like data"); [`eld_byte`] reads the answer.
+#[must_use]
+pub const fn get_eld(cad: u8, nid: u8, at: u8) -> u32 {
+    crate::verb::verb12(cad, nid, 0xf2f, at)
+}
+
+/// The byte in an answer to [`get_eld`], if it holds.
+#[must_use]
+pub const fn eld_byte(answer: u32) -> Option<u8> {
+    if answer & 1 << 31 != 0 {
+        Some(answer as u8)
+    } else {
+        None
+    }
+}
+
+/// Whether byte 5 of the data says the monitor is on DisplayPort.
+#[must_use]
+pub const fn eld_is_display_port(byte5: u8) -> bool {
+    (byte5 >> 2) & 3 == 1
 }
 
 /// One period of a 1 kHz sine at 48 kHz, 48 samples, peak 8,000 of 32,767
@@ -431,6 +478,13 @@ mod tests {
     #[test]
     fn the_stereo_audio_infoframe_matches_hdaa() {
         // hdaa: header 0x84 0x01 0x0a, checksum, channels-1, 0, 0, allocation.
+        assert_eq!(
+            audio_infoframe_dp(2),
+            [0x84, 0x1b, 0x44, 0x01, 0x00, 0x00, 0x00]
+        );
+        assert_eq!(set_hdmi_channel_slot(0, 3, 15, 2), 0x0037_34f2);
+        assert_eq!(eld_byte(0x8000_0014).map(eld_is_display_port), Some(true));
+        assert_eq!(eld_byte(0x14), None);
         let f = audio_infoframe(2);
         assert_eq!(f, [0x84, 0x01, 0x0a, 0x70, 0x01, 0, 0, 0x00]);
         // The bytes sum to zero modulo 256 once the checksum is in place.

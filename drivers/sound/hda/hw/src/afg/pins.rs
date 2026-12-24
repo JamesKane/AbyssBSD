@@ -42,6 +42,20 @@ pub struct JackSense {
 }
 
 impl Config {
+    /// The HDMI or DisplayPort pin that `converter` feeds in association
+    /// `assoc`, if it does feed one (`hdaa_audio_setup`).
+    #[must_use]
+    pub fn monitor_pin(&self, assoc: usize, converter: Nid) -> Option<Nid> {
+        let a = self.assocs.get(assoc)?;
+        let fed = |&(n, _): &(usize, &Nid)| a.dacs.iter().any(|d| d[n] == converter);
+        let digital = |nid: Nid| {
+            let w = self.widgets.iter().find(|w| w.nid == nid)?;
+            Some(w.pin?.cap & (pincap::HDMI | pincap::DISPLAY_PORT) != 0)
+        };
+        let mut pins = a.pins.iter().enumerate().filter(fed).map(|p| *p.1);
+        pins.find(|nid| digital(*nid) == Some(true))
+    }
+
     /// `hdaa_audio_prepare_pin_ctrl`: input pins listen (with a reference
     /// voltage if a quirk says so), output pins drive (headphone pins with
     /// the headphone amplifier), the beep input listens, the rest stay as
