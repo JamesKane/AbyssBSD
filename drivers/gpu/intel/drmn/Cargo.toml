@@ -10,6 +10,7 @@ abi = { path = "../../../../lib/base/abi" }
 bus = { path = "../../../../sys/bus" }
 drm = { path = "../../../../sys/drm" }
 drm-fourcc = { path = "../../common/drm-fourcc" }
+edid = { path = "../../common/edid" }
 i915 = { path = "../i915" }
 irq = { path = "../../../../sys/irq" }
 kms-check = { path = "../../common/kms-check" }

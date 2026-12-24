@@ -15,12 +15,14 @@ extern crate alloc;
 extern crate std;
 
 pub mod display;
+pub mod gmbus;
 pub mod gtt;
 pub mod interrupt;
 pub mod mailbox;
 #[cfg(test)]
 mod model;
 pub mod plane;
+pub mod pll;
 pub mod regs;
 pub mod vbt;
 pub mod watermark;

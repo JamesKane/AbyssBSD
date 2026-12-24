@@ -11,6 +11,7 @@
 //! - `registers`: the registers that state is in, as numbers;
 //! - `ggtt`: what the global page table maps;
 //! - `events`: what the pipes have told by interrupt;
+//! - `monitors`: what they say they are, decoded and as sent;
 //! - `checksum`: of the last frame each pipe composed, so that a program can
 //!   tell what is on the screen with nobody looking.
 
@@ -30,6 +31,7 @@ mod machine;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
 use core::fmt::Write;
 use core::ops::Range;
 use core::sync::atomic::Ordering;
@@ -37,7 +39,7 @@ use core::sync::atomic::Ordering;
 use bus::{AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason};
 use drm::DrmDriver;
 use i915::gtt::{self, Target};
-use i915::{Chip, Registers, display, plane, regs, vbt, watermark};
+use i915::{Chip, Registers, display, gmbus, plane, regs, vbt, watermark};
 use sched::Sleepable;
 use sync::SpinLock;
 use vgapci::Aperture;
@@ -82,6 +84,9 @@ struct Gpu {
     io: Io,
     /// Entries in the global page table.
     entries: u32,
+    outputs: Vec<vbt::Output>,
+    /// The identification of the monitor on each port that has one.
+    monitors: SpinLock<Vec<(vbt::Port, Vec<u8>)>>,
     irq: SpinLock<Option<Arc<Irq>>>,
 }
 
@@ -120,6 +125,52 @@ impl Gpu {
         }
         if !all {
             out.push_str("and more\n");
+        }
+        Some(out)
+    }
+
+    /// Reads the identification of each monitor over its I2C wires. Not of
+    /// one on DisplayPort: that has none.
+    fn identify(&self, s: &Sleepable) {
+        let mut found = Vec::new();
+        for o in self.outputs.iter().filter(|o| o.hdmi && !o.internal) {
+            let bus = gmbus::Bus {
+                registers: &self.io,
+                pins: o.ddc_pin,
+                pause_us: &|us| self.io.0.sleep_ms(s, us.div_ceil(1000)),
+            };
+            if let Ok(id) = bus.identification() {
+                found.push((o.port, id));
+            }
+        }
+        *self.monitors.lock() = found;
+    }
+
+    /// The monitors, by what they say of themselves.
+    fn monitors(&self) -> Option<String> {
+        let monitors = self.monitors.lock().clone();
+        let mut out = String::new();
+        for (port, id) in monitors {
+            let _ = write!(out, "port {}: ", port.letter());
+            match edid::parse(&id) {
+                Ok(e) => {
+                    let name = e.name.as_deref().unwrap_or("no name");
+                    let _ = writeln!(out, "{name}, {}x{} mm", e.size_mm.0, e.size_mm.1);
+                    for m in &e.modes {
+                        let _ = writeln!(out, "  {m:?}");
+                    }
+                }
+                Err(e) => {
+                    let _ = writeln!(out, "{e:?}");
+                }
+            }
+            for line in id.chunks(32) {
+                out.push_str("  ");
+                for b in line {
+                    let _ = write!(out, "{b:02x}");
+                }
+                out.push('\n');
+            }
         }
         Some(out)
     }
@@ -242,8 +293,8 @@ impl Drmn {
     }
 }
 
-/// Logs the ports the board's maker wired, from the OpRegion at `address`.
-fn report_ports(address: u32, log: &dyn Fn(core::fmt::Arguments<'_>)) {
+/// The ports the board's maker wired, from the OpRegion at `address`, logged.
+fn wired_ports(address: u32, log: &dyn Fn(core::fmt::Arguments<'_>)) -> Vec<vbt::Output> {
     let table = bus::manager()
         .firmware_memory(u64::from(address), vbt::OPREGION_LEN)
         .ok_or("its memory is not the firmware's")
@@ -259,7 +310,7 @@ fn report_ports(address: u32, log: &dyn Fn(core::fmt::Arguments<'_>)) {
         Ok(t) => t,
         Err(why) => {
             log(format_args!("no Video BIOS Table at {address:#x}: {why}"));
-            return;
+            return Vec::new();
         }
     };
     let mut ports = String::new();
@@ -278,6 +329,7 @@ fn report_ports(address: u32, log: &dyn Fn(core::fmt::Arguments<'_>)) {
         "Video BIOS Table version {}: ports {ports}",
         table.version
     ));
+    table.outputs
 }
 
 impl Driver for Drmn {
@@ -321,11 +373,13 @@ impl Driver for Drmn {
             pci.read32(regs::BSM) & 0xfff0_0000,
             (u64::from(entries) * gtt::PAGE) >> 20,
         ));
-        report_ports(pci.read32(regs::ASLS), &log);
+        let outputs = wired_ports(pci.read32(regs::ASLS), &log);
         let gpu = Gpu {
             aperture: registers.0.clone(),
             io: Io(Arc::new(machine::Gpu(registers.0.clone()))),
             entries,
+            outputs,
+            monitors: SpinLock::new(Vec::new()),
             irq: SpinLock::new(None),
         };
         let base = u64::from(pci.read32(regs::BSM) & 0xfff0_0000);
@@ -342,7 +396,7 @@ impl Driver for Drmn {
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         type Report = fn(&Gpu) -> Option<String>;
-        const REPORTS: [(&str, &str, Report); 5] = [
+        const REPORTS: [(&str, &str, Report); 6] = [
             ("display", "What the display engine shows", Gpu::display),
             (
                 "registers",
@@ -355,9 +409,11 @@ impl Driver for Drmn {
                 "What the pipes have told by interrupt",
                 Gpu::events,
             ),
+            ("monitors", "What the monitors say they are", Gpu::monitors),
             ("checksum", "Of the last frame on each pipe", Gpu::checksum),
         ];
         let unit = cx.unit();
+        self.gpu.identify(cx.sleepable());
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {
                 return;
