@@ -440,7 +440,10 @@ fn syncer(s: &Sleepable) {
         };
         let before = crate::time::now_ns().saturating_sub(SYNC_DELAY_NS);
         for m in ns.mounts() {
-            if !m.read_only() {
+            // One being unmounted writes itself out (`sync_fsync`'s `vfs_busy`).
+            if !m.read_only()
+                && let Some(_busy) = m.try_busy()
+            {
                 m.fs().sync_aged(s, before);
             }
         }
@@ -486,7 +489,9 @@ fn vnlru(s: &Sleepable) {
         let excess = total - max * 9 / 10;
         for m in &mounts {
             let share = (excess * m.vnodes()).div_ceil(total);
-            m.prune(s, share);
+            if let Some(_busy) = m.try_busy() {
+                m.prune(s, share);
+            }
         }
     }
 }

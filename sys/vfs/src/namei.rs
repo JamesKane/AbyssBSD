@@ -274,7 +274,7 @@ impl Namespace {
     /// use, something is mounted on it, or another unmount of it is under
     /// way, unless `force`, which dooms its files.
     pub fn unmount(&self, s: &Sleepable, m: &Arc<Mount>, force: bool) -> Result<(), Errno> {
-        if !m.begin_unmount() {
+        if !m.begin_unmount(s) {
             return Err(Errno::EBUSY);
         }
         let r = self.unmount_marked(s, m, force);
@@ -342,6 +342,7 @@ impl Namespace {
             }
         }
         let root = &mounts[0];
+        root.begin_unmount(s);
         let done = root.fs().sync(s, true).and_then(|()| {
             cache::purge_fs(root.id);
             for v in root.all_vnodes() {

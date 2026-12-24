@@ -49,7 +49,7 @@ use abi::errno::Errno;
 use abi::time::Timespec;
 
 pub use event;
-pub use mount::{Carried, FileSystem, FsStats, Mount, MountInfo, Rename, type_num};
+pub use mount::{Busy, Carried, FileSystem, FsStats, Mount, MountInfo, Rename, type_num};
 pub use node::{
     Attr, CharDevice, Create, D_DISK, D_TTY, Device, DeviceNode, DirEntry, DirectoryNode, IoFlags,
     Kind, Made, NewNode, Node, NodeOps, RegularNode, SetAttr, SymlinkNode,
