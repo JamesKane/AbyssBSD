@@ -5135,3 +5135,37 @@ The author's self-review (Claude Opus 5.6).
 ### kernel/src/exports.rs (addition: `arc_commits`)
 - Invariants: `arc_commits` is `drop_slow!` for `Arc<drm::later::Worker>`, named by its defining path, as the others.
 - Findings: none.
+
+## Slabs mapped from single pages (X25, 2026-12-24)
+
+A review agent (Claude Opus 5.6), reading only, one round of the uncommitted change. The fixes are the author's,
+tested, not reviewed again.
+
+### sys/vm/src/slab.rs, kernel/src/mm/heap.rs, kernel/src/mm/kmem.rs
+- Invariants: a slab is a block of the class's size, aligned to it, wherever it came from; a mapped one is made with no
+  lock of the heap's held (`map_slab`) and may be freed under a class's lock, in any context (`free_mapped` links it and
+  wakes the `kmem` thread). An object may lie outside the direct map, and across two pages that are not neighbors.
+- Findings:
+  - UNSOUND `unmap_and_free` grew a `Vec` under the kernel map's lock, which a mapped slab for it would take again: a
+    deadlock for blocks over 256 KiB. Resolution: the frames are noted on the stack, in pieces, as `free_module` does.
+  - COMMENT `PageSource`'s contract did not name the mapped functions, though the heap relies on their memory and calls
+    `free_mapped` with its locks held; nor did the implementation's reason. Resolution: said.
+  - COMMENT "large blocks are aligned to their size" is not so for mapped ones. Resolution: said.
+  - NOTE the depots were drained before a slab was mapped, at every new slab while memory is scattered. Resolution:
+    mapped first.
+  - NOTE tests counted pages and addresses without the heap's mapped blocks. Resolution: `heap_stats_settled`,
+    `kva_allocated` without the heap's.
+  - NOTE `/dev/kmem` reads the direct map only, so not such an object. Not changed: documented there.
+
+### sys/vm/src/dma.rs (`heap_range`)
+- Invariants: a range never crosses a page of mapped heap memory, wherever the buffer begins and however short it is.
+- Findings: none.
+
+### sys/sched/src/lib.rs (`finish_switch`, `load_space`)
+- Invariants: the address space loaded before is dropped after the outgoing thread's `on_cpu` is cleared.
+- Findings:
+  - UNSOUND (there before, narrow) dropped earlier, its memory could wake the `kmem` thread while that was the one
+    switching out, and the waker waits for `on_cpu`. Resolution: the order above.
+
+After the review: a slab's mapped pages come from the kernel zone while it has any (`map_fresh_slab`), as taken from the
+objects' zone they starved processes when every slab was mapped. The same `map_frames`, another source of frames.

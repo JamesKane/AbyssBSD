@@ -113,12 +113,15 @@ impl Cache {
     }
 }
 
-/// Bytes of kernel virtual memory in use, cached stacks aside (they are
-/// free in all but name).
+/// Bytes of kernel virtual memory in use but by the heap, whose blocks come
+/// and go with everyone's allocations, cached stacks aside (they are free in
+/// all but name).
 #[cfg_attr(not(feature = "ktest"), allow(dead_code))]
 pub(crate) fn kva_allocated() -> u64 {
     let cached = CACHE.lock().len as u64 * (CACHED_PAGES + 1) * 4096;
-    KVA.lock().allocated().saturating_sub(cached)
+    KVA.lock()
+        .allocated()
+        .saturating_sub(cached + super::kmem::pages_held() * 4096)
 }
 
 /// Pages held by cached stacks, for leak checks to count as free.

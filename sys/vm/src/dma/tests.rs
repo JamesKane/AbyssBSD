@@ -814,3 +814,38 @@ fn lent_pages_are_kept_if_the_domain_does_not_confirm() {
         assert_eq!(Arc::strong_count(&pages), holders, "{reach:?}");
     }
 }
+
+#[test]
+fn few_mapped_bytes_across_a_page_boundary_are_two_ranges() {
+    // Addresses only: "mapped" memory whose pages lie elsewhere, in no order.
+    const MAPPED: usize = 0x7000_0000_0000;
+    fn alias(p: *const u8) -> Option<*mut u8> {
+        let at = p.addr().checked_sub(MAPPED).filter(|&at| at < 8 * 4096)?;
+        let page = [5, 2, 7, 0, 3, 1, 6, 4][at / 4096];
+        Some(core::ptr::without_provenance_mut(
+            0x10_0000 + page * 4096 + at % 4096,
+        ))
+    }
+    super::set_mapped_alias(alias);
+    let at = |off: usize| core::ptr::without_provenance::<u8>(MAPPED + off);
+    let ranges = |p, len| -> std::vec::Vec<(usize, usize)> {
+        (0..super::heap_ranges(p, len))
+            .map(|i| super::heap_range(p, len, i))
+            .map(|(p, n)| (p.addr(), n))
+            .collect()
+    };
+    // The third 1536-byte object of a slab begins 512 bytes before a page's end.
+    assert_eq!(
+        ranges(at(3584), 1536),
+        [
+            (0x10_0000 + 5 * 4096 + 3584, 512),
+            (0x10_0000 + 2 * 4096, 1024)
+        ]
+    );
+    // Within a page, and to its very end: one, translated by its own address.
+    assert_eq!(ranges(at(4096), 4096), [(MAPPED + 4096, 4096)]);
+    assert_eq!(ranges(at(100), 200), [(MAPPED + 100, 200)]);
+    // Memory in the direct map is in a row wherever it begins.
+    let plain = core::ptr::without_provenance::<u8>(0x2_0E00);
+    assert_eq!(ranges(plain, 1536), [(0x2_0E00, 1536)]);
+}

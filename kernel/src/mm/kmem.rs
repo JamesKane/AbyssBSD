@@ -36,6 +36,8 @@ struct Node {
 static PENDING: AtomicPtr<Node> = AtomicPtr::new(core::ptr::null_mut());
 /// Pages freed and not yet unmapped: on the list, or in the thread's hands.
 static LIMBO: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// Pages mapped here in all.
+static HELD: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 /// Where the `kmem` thread waits.
 static QUEUE: sched::WaitQueue = sched::WaitQueue::new();
 
@@ -144,21 +146,50 @@ pub(crate) fn alloc(bytes: usize) -> Option<NonNull<u8>> {
     if let Some(p) = reuse(bytes) {
         return Some(p);
     }
+    map(bytes, 4096, |va, span| {
+        super::map_fresh(va, span, Attrs::KERNEL_RW)
+    })
+}
+
+/// As [`alloc`], aligned to `bytes`, a power of two: a slab. (Not one of the
+/// kept blocks, which lie at any page.)
+pub(crate) fn alloc_aligned(bytes: usize) -> Option<NonNull<u8>> {
+    if !READY.load(Ordering::Acquire) {
+        return None;
+    }
+    map(bytes, bytes as u64, super::map_fresh_slab)
+}
+
+/// `bytes` of addresses aligned to `align`, with the fresh pages `fill` maps there.
+fn map(
+    bytes: usize,
+    align: u64,
+    fill: impl Fn(VirtAddr, u64) -> Result<(), pt::MapError>,
+) -> Option<NonNull<u8>> {
     let span = bytes as u64;
-    let va = VirtAddr::new(KVA.lock().alloc(span, 4096).ok()?);
-    if super::map_fresh(va, span, Attrs::KERNEL_RW).is_err() {
+    let va = VirtAddr::new(KVA.lock().alloc(span, align).ok()?);
+    if fill(va, span).is_err() {
         // Cannot fail: the range was just allocated.
         let _ = KVA.lock().free(va.get(), span);
         return None;
     }
+    // Relaxed: a statistic.
+    HELD.fetch_add(bytes / 4096, Ordering::Relaxed);
     NonNull::new(va.get() as *mut u8)
+}
+
+/// Pages of addresses its blocks take, in use or not yet unmapped (for the
+/// tests that count addresses).
+#[cfg_attr(not(feature = "ktest"), allow(dead_code))]
+pub(crate) fn pages_held() -> u64 {
+    HELD.load(Ordering::Relaxed) as u64
 }
 
 /// Gives the block back: kept for reuse, or to be unmapped soon.
 ///
 /// # Safety
 ///
-/// `p` came from [`alloc`] with `bytes`, and is not used afterwards.
+/// `p` came from [`alloc`] or [`alloc_aligned`] with `bytes`, and is not used afterwards.
 pub(crate) unsafe fn free(p: NonNull<u8>, bytes: usize) {
     if !keep(p, bytes) {
         // SAFETY: per the caller's contract.
@@ -207,23 +238,15 @@ pub(crate) fn drain() {
         // SAFETY: a block `unmap_later` linked; nothing else uses it.
         let Node { next, bytes } = unsafe { node.read() };
         let va = VirtAddr::new(node as u64);
-        // In pieces: the list of frames an unmap collects is a heap block of
-        // its own, which must stay small.
-        let mut done = 0;
-        while done < bytes {
-            let n = (bytes - done).min(PIECE);
-            super::unmap_and_free(va + done as u64, n as u64);
-            done += n;
-        }
+        super::unmap_and_free(va, bytes as u64);
         let _ = KVA.lock().free(va.get(), bytes as u64);
+        // Relaxed: a statistic.
+        HELD.fetch_sub(bytes / 4096, Ordering::Relaxed);
         // Out of limbo once its pages and its addresses are both back.
         LIMBO.fetch_sub(bytes / 4096, Ordering::Relaxed);
         node = next;
     }
 }
-
-/// The most unmapped at a time.
-const PIECE: usize = 1 << 20;
 
 /// The `kmem` thread's work: frees as blocks come.
 fn thread(s: &Sleepable) {
@@ -245,6 +268,11 @@ pub(crate) fn start() {
     }
     vm::dma::set_mapped_alias(dmap_alias);
     READY.store(true, Ordering::Release);
+    #[cfg(feature = "ktest")]
+    if crate::boot::flag("abyss.test.mapped_slabs") {
+        kprintln!("kmem: every slab of several pages mapped");
+        super::heap::NO_BLOCKS.store(true, Ordering::Relaxed);
+    }
 }
 
 /// The direct-map address of the page at `p`, for a device's mapping of a

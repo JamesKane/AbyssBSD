@@ -1672,7 +1672,9 @@ fn steal(c: &PerCpu) -> Option<Arc<Thread>> {
 /// to other CPUs and disposes of it if it died.
 fn finish_switch() {
     let c = this_cpu();
-    load_space(c);
+    // Goes last, once `prev` is released: freeing it may wake a thread, and a
+    // waker waits for a thread still switching out, which may be `prev`.
+    let _unloaded = load_space(c);
     let prev = c.prev.replace(ptr::null());
     let outgoing = c.outgoing.replace(Outgoing::Queued);
     if prev.is_null() {
@@ -1703,16 +1705,17 @@ fn finish_switch() {
 }
 
 /// Loads the current thread's address space into the MMU, unless it has
-/// none or it is loaded already. Interrupts are masked.
-fn load_space(c: &PerCpu) {
+/// none or it is loaded already. Interrupts are masked. Returns the space
+/// loaded before, for the caller to drop: if that was its last reference it
+/// goes there; its owner tore its mappings down already, so little is left.
+#[must_use]
+fn load_space(c: &PerCpu) -> Option<Arc<dyn AddressSpace>> {
     let t = current_ref();
     // SAFETY: only the thread itself writes its `space` and `tls`, and it
     // is the current thread here (or its previous CPU's writes are ordered
     // before this by the `on_cpu` handoff).
     let (want, tls) = unsafe { (&*t.space.get(), *t.tls.get()) };
-    let Some(want) = want else {
-        return;
-    };
+    let want = want.as_ref()?;
     // A user thread: traps from user mode land on its stack, and its
     // thread registers are back (those that differ from what is loaded).
     let loaded = c.user_tls.get();
@@ -1746,16 +1749,14 @@ fn load_space(c: &PerCpu) {
     let loaded = c.space.take();
     if loaded.as_ref().is_some_and(|l| Arc::ptr_eq(l, want)) {
         c.space.set(loaded);
-        return;
+        return None;
     }
     if let Some(l) = &loaded {
         l.deactivate();
     }
     want.activate();
     c.space.set(Some(Arc::clone(want)));
-    // The previously loaded space, if this was its last reference, goes
-    // here; its owner tore its mappings down already, so little is left.
-    drop(loaded);
+    loaded
 }
 
 /// Sets the running thread's hardware debug state (or removes it) and loads it on this CPU at
@@ -1837,8 +1838,9 @@ pub unsafe fn set_address_space(
         t.space_at.store(at.cast_mut(), Ordering::Relaxed);
         core::mem::replace(&mut *t.space.get(), space)
     };
-    load_space(c);
+    let unloaded = load_space(c);
     hal::irq::restore(irq);
+    drop(unloaded);
     old
 }
 

@@ -334,3 +334,9 @@ What this says to build, in order:
   for memory holds only those it still needs (`IoGuard::while_holding`); and clean pages the daemon was refused
   (`Reclaimed::busy`) count as on their way, within the time limit the laundry has. Still coarser than FreeBSD: a reader or a
   writer at work holds its whole file.
+- **Slabs without pages in a row (2026-12-24).** Blocks over 8 KiB have been mapped from single pages since §6.1; slabs
+  of 4 and 8 pages (objects over 512 bytes) still needed a block, and had none once memory was scattered. They are now
+  mapped too when there is no block (`Heap::map_slab`), and so are requests of 4 to 8 KiB. So a heap object may lie
+  outside the direct map, and past 512 bytes may cross into a page that lies elsewhere: its address is translated page by
+  page (`vm::dma::heap_range`). What runs under the kernel map's lock must not allocate (`unmap_and_free`,
+  `free_module` note their frames on the stack).

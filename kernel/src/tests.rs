@@ -7028,12 +7028,12 @@ fn detach_stress(node_name: &str, disk: &'static str, cycles: u32) {
     // the work comes to it: the pages outside the heap (free, or the
     // heap's own), and what the heap's callers hold.
     let measure = || {
-        crate::mm::kmem::flush();
-        let h = crate::mm::heap_stats();
+        let h = crate::mm::heap_stats_settled();
+        let large = h.large_pages + h.mapped_pages;
         (
-            crate::mm::phys_stats().free + h.slab_pages + h.magazine_pages + h.large_pages,
+            crate::mm::phys_stats().free + h.slab_pages + h.magazine_pages + large,
             h.live_objects,
-            h.large_pages,
+            large,
         )
     };
     let mut baseline = None;
@@ -7135,13 +7135,12 @@ mod user_memory {
     /// for the map's nodes) or by cached kernel stacks: a page leaked by
     /// the VM drops this.
     fn free_pages() -> Pages {
-        crate::mm::kmem::flush();
-        let h = crate::mm::heap_stats();
+        let h = crate::mm::heap_stats_settled();
         Pages {
             free: crate::mm::phys_stats().free + crate::mm::reserved_frames(),
             slab: h.slab_pages,
             magazine: h.magazine_pages,
-            large: h.large_pages,
+            large: h.large_pages + h.mapped_pages,
             stacks: crate::mm::kstack::cached_pages(),
             kva: crate::mm::kstack::kva_allocated() / 4096,
             objects: crate::mm::space::OBJECT_PAGES.sum(core::sync::atomic::Ordering::Relaxed),
