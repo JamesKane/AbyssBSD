@@ -156,6 +156,30 @@ fn an_empty_channel_underruns_into_silence() {
     ioctl::dsp_node(&d, sc::SNDCTL_DSP_GETERROR, &mut a).unwrap();
     assert_eq!(i32::from_ne_bytes(a[0..4].try_into().unwrap()), 1);
     assert!(out.iter().all(|&s| s == 0));
+    // Reading the count clears it.
+    ioctl::dsp_node(&d, sc::SNDCTL_DSP_GETERROR, &mut a).unwrap();
+    assert_eq!(i32::from_ne_bytes(a[0..4].try_into().unwrap()), 0);
+}
+
+#[test]
+fn a_sync_ends_when_the_hardware_has_played_the_last_sound() {
+    let p = device();
+    p.set_output_latency(1728);
+    let (d, _) = open(&p, false, true);
+    assert_eq!(d.sync_begin(), None, "nothing queued, nothing to wait for");
+    d.write(&[1u8; 4096]).unwrap();
+    // 1024 frames, and the driver's 1728 ahead of the hardware: 57.3 ms.
+    assert_eq!(d.sync_begin().map(|ns| ns / 100_000), Some(573));
+    let mut out = alloc::vec![0i32; 2048 * 2];
+    p.cycle(1024, &mut out, None);
+    assert!(!d.drained(), "taken from the ring, not yet played");
+    p.cycle(1000, &mut out, None);
+    assert!(!d.drained());
+    p.cycle(728, &mut out, None);
+    assert!(d.drained());
+    let mut a = [0u8; 64];
+    ioctl::dsp_node(&d, sc::SNDCTL_DSP_GETERROR, &mut a).unwrap();
+    assert_eq!(i32::from_ne_bytes(a[0..4].try_into().unwrap()), 0);
 }
 
 #[test]

@@ -750,13 +750,18 @@ pub fn dsp_node(d: &Arc<Dsp>, req: u32, arg: &mut [u8]) -> Result<Outcome, Errno
         }
         sc::SNDCTL_DSP_SYNC => {
             drop(st);
-            d.kick();
+            let _ = d.sync_begin();
             return Ok(Outcome::Sync);
         }
         sc::SNDCTL_DSP_GETERROR => {
+            // Reading the counts clears them.
             let (pu, ro) = (
-                st.play.as_ref().map_or(0, |c| c.underruns),
-                st.rec.as_ref().map_or(0, |c| c.overruns),
+                st.play
+                    .as_mut()
+                    .map_or(0, |c| core::mem::take(&mut c.underruns)),
+                st.rec
+                    .as_mut()
+                    .map_or(0, |c| core::mem::take(&mut c.overruns)),
             );
             puti(arg, offset_of!(sc::AudioErrinfo, play_underruns), pu as i32);
             puti(arg, offset_of!(sc::AudioErrinfo, rec_overruns), ro as i32);

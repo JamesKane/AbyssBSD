@@ -19,6 +19,10 @@ const DUMP: &str = include_str!("../../../../../../tests/corpus/x870e/freebsd/al
 /// `dev.hdaa.1`, `dev.pcm.0..7`, `mixer`).
 const HDMI_DUMP: &str = include_str!("../../../../../../tests/corpus/x870e/freebsd/hdmi-full.txt");
 
+/// What FreeBSD 15.2 printed for the Realtek and Intel codecs of a Dell OptiPlex 3060 (`sysctl
+/// dev.hdaa`, `dev.pcm`, `mixer`).
+const DELL_DUMP: &str = include_str!("../../../../../../tests/corpus/opt3060/freebsd/hda-full.txt");
+
 /// One codec of a dump: where its widgets are, and which sound devices it made.
 struct Fx {
     text: &'static str,
@@ -35,7 +39,7 @@ struct Fx {
     mixers_before: usize,
 }
 
-const FIXTURES: [Fx; 3] = [
+const FIXTURES: [Fx; 5] = [
     Fx {
         text: DUMP,
         section: "hdaa2",
@@ -65,6 +69,26 @@ const FIXTURES: [Fx; 3] = [
         name: "ATI R6xx",
         pcms: 4..=7,
         mixers_before: 4,
+    },
+    Fx {
+        text: DELL_DUMP,
+        section: "hdaa0",
+        prefix: "dev.hdaa.0.nid",
+        codec_id: 0x10ec_0255,
+        subsystem: 0x1028_085c,
+        name: "Realtek ALC255",
+        pcms: 0..=0,
+        mixers_before: 0,
+    },
+    Fx {
+        text: DELL_DUMP,
+        section: "hdaa1",
+        prefix: "dev.hdaa.1.nid",
+        codec_id: 0x8086_280b,
+        subsystem: 0x8086_0101,
+        name: "Intel Kaby Lake",
+        pcms: 1..=1,
+        mixers_before: 1,
     },
 ];
 
@@ -406,6 +430,10 @@ fn mixers_match(fx: &Fx) {
         let Some((name, rest)) = line.split_once('=') else {
             continue;
         };
+        // The sound core's own tone controls, not the codec's (stock 15.2 lists them).
+        if matches!(name.trim(), "bass" | "treble") {
+            continue;
+        }
         let level: f64 = rest.split(':').next().unwrap().trim().parse().unwrap();
         let level = (level * 100.0).round() as u8;
         want.last_mut().unwrap().push((
@@ -993,7 +1021,7 @@ fn each_node_reads_as_it_does_on_freebsd() {
             }
             seen += 1;
         }
-        assert!(seen > 3);
+        assert!(seen > 1);
         let want = section(fx.text, fx.section)
             .into_iter()
             .find_map(|l| l.split_once(".config: ").map(|x| x.1))

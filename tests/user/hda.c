@@ -6,7 +6,8 @@
  * which only the QEMU audio cases have. Plays a known signal on /dev/dsp0, which QEMU writes to a
  * file that `cargo xtask test` checks afterwards: 8
  * marker frames (left 20000, right -20000), then 0.8 s of a 1 kHz sine on the left (amplitude
- * 16000) and a 2 kHz sine on the right (amplitude 8000), then silence. Then it opens /dev/dsp0
+ * 16000) and a 2 kHz sine on the right (amplitude 8000), and closes the device at once: the close
+ * must let the end of the tone play. Then it opens /dev/dsp0
  * for capture, configures it, and reads a quarter of a second of frames from the codec's input.
  *
  * Exits 0 on success; prints what failed otherwise.
@@ -52,7 +53,6 @@ static const int16_t tone[48] = {
 #define	RATE		48000
 #define	TONE_FRAMES	38400
 #define	GAP_FRAMES	9600
-#define	TAIL_FRAMES	9600
 
 static int
 is_hda(void)
@@ -116,7 +116,7 @@ wait_ms(int ms)
 static void
 play(void)
 {
-	static int16_t buf[(TONE_FRAMES + GAP_FRAMES + 8 + TAIL_FRAMES) * 2];
+	static int16_t buf[(TONE_FRAMES + GAP_FRAMES + 8) * 2];
 	size_t n = 0, i;
 	int fd, mixer, v;
 
@@ -154,8 +154,6 @@ play(void)
 		buf[n] = 2 * tone[i % 48];
 		buf[n + 1] = tone[(2 * i) % 48];
 	}
-	for (i = 0; i < TAIL_FRAMES; i++, n += 2)
-		buf[n] = buf[n + 1] = 0;
 
 	{
 		const char *p = (const char *)buf;
@@ -167,13 +165,16 @@ play(void)
 			CHECK(w > 0, "write");
 			if (w <= 0)
 				break;
+			/* A sync in the silence before the marker; the channel starts again after it. */
+			if (left == n * sizeof(int16_t))
+				CHECK(ioctl(fd, SNDCTL_DSP_SYNC, 0) == 0, "sync");
 			p += w;
 			left -= (size_t)w;
 		}
 	}
-	CHECK(ioctl(fd, SNDCTL_DSP_SYNC, 0) == 0, "sync");
+	/* No sync: the close plays what is queued. */
 	close(fd);
-	/* The codec's buffer drains after the close. */
+	/* QEMU's own buffer empties into the file. */
 	wait_ms(300);
 }
 

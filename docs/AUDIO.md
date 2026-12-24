@@ -472,6 +472,21 @@ box (four on each codec) all read "disconnected": nothing is plugged into the an
 feeders convert), and the channel matrix FreeBSD only reports is not. (5) Idle power waits for runtime power
 management (v1.0 deferred it) and the digital outputs over the RDNA2 driver wait for M-G.6.
 
+**The OptiPlex 3060 (2026-12-24).** The Dell's Realtek ALC255 and Intel HDMI codec sit on one controller, and
+comparing them with stock 15.2 on the same machine found five faults, all fixed:
+
+- `disable_crossas` cut the inputs of the shared beep mixer (FreeBSD allows any input to it), which lost the
+  `speaker` and `igain` controls and left `vol` at 85 where FreeBSD has 71. Both codecs are host-test fixtures now.
+- Every device of a controller used its first output stream, so only one could play at a time. Streams are allocated as
+  `hdac_stream_alloc` does, bidirectional ones included.
+- Closing a sound device dropped what was queued. It plays first, as `chn_flush` does; `x86_64-audio-file` and
+  `aarch64-audio-file` end their tone with a plain close to keep it so.
+- `SNDCTL_DSP_SYNC` returned when the queue was empty, up to 40 ms before the hardware had played it.
+- The end of every playback counted as an underrun, and `SNDCTL_DSP_GETERROR` did not clear the counts.
+
+Left out on purpose: FreeBSD's main branch (not 15.2) writes undocumented coefficients to the ALC255, which its comment
+says come from Linux. Left: listening to the output, and sound over HDMI, which waits for `i915kms`.
+
 **A1 is done (2026-12-10).** `lib/pcm`, `lib/data/nv`, `sys/sound`, `kernel/src/sound.rs` (the nodes, `sndstat`, sysctls, events), and `drivers/sound/dummy`
 (`snd_dummy`, loaded by name with `kldload` as `hidraw` is). The requests match the recordings (`soundreq` and `soundflow` run on AbyssBSD diff clean but for
 fresh mixer levels and a `system()` step the boot shell cannot run); `tests/user/sound.c` passes on both instruction sets; the `sound` differential scenario

@@ -312,10 +312,6 @@ impl Config {
             if !w.enabled || w.conns.len() <= 1 || w.kind == WidgetKind::Mixer {
                 continue;
             }
-            // Allow any -> mix.
-            if w.bind == Bind::Any {
-                continue;
-            }
             for j in 0..self.widgets[i].conns.len() {
                 let w = &self.widgets[i];
                 if !w.conns[j].enabled {
@@ -348,10 +344,14 @@ impl Config {
         }
     }
 
-    /// The four exceptions and the common-sequence rule that keep a
+    /// The five exceptions and the common-sequence rule that keep a
     /// connection from widget `w` to its child `cw`.
     fn cross_allowed(&self, w: usize, cw: usize) -> bool {
         let (w, cw) = (&self.widgets[w], &self.widgets[cw]);
+        // Allow any -> mix.
+        if w.bind == Bind::Any {
+            return true;
+        }
         // Allow mix -> out.
         if cw.bind == Bind::Any
             && w.bind

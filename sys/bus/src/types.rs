@@ -113,6 +113,20 @@ pub enum Ident {
         /// devices' is empty).
         pnpinfo: String,
     },
+    /// A codec on a High Definition Audio link, a child with a fixed class (`hdacc`) whose
+    /// location is its address there (`cad=0`, FreeBSD's `hdac_child_location`).
+    Codec {
+        /// The class (the driver's name).
+        class: &'static str,
+        /// The codec's address on the link.
+        cad: u8,
+        /// Vendor ID.
+        vendor: u16,
+        /// Device ID.
+        device: u16,
+        /// Revision and stepping, as the codec's revision parameter ends with them.
+        revision: (u8, u8),
+    },
     /// A named child of a GPIO bus at some of its pins (`gpioc` at every
     /// pin, `gpio_aei` at its events'), claimed by class as a [`Self::Child`]
     /// is. Its location is `pins=` and the pins (FreeBSD's
@@ -206,6 +220,7 @@ impl Ids {
                 Ident::Nexus(n)
                 | Ident::Channel { class: n, .. }
                 | Ident::Nids { class: n, .. }
+                | Ident::Codec { class: n, .. }
                 | Ident::Child { class: n, .. }
                 | Ident::AcpiChild { class: n, .. }
                 | Ident::Pins { class: n, .. },
@@ -541,6 +556,17 @@ impl Ident {
                 None => Ok(()),
             },
             Self::Nids { pnpinfo, .. } => fmt::Write::write_str(out, pnpinfo),
+            Self::Codec {
+                vendor,
+                device,
+                revision: (revision, stepping),
+                ..
+            } => fmt::Write::write_fmt(
+                out,
+                format_args!(
+                    "vendor={vendor:#06x} device={device:#06x} revision={revision:#04x} stepping={stepping:#04x}"
+                ),
+            ),
             Self::AcpiChild { .. } => fmt::Write::write_str(out, "unknown"),
             Self::Acpi(i, _) => strings::acpi_pnpinfo(out, i),
             Self::Pci(i, _, _) => strings::pci_pnpinfo(out, i),
@@ -579,6 +605,7 @@ impl Ident {
                 fmt::Write::write_fmt(out, format_args!("channel={channel}"))
             }
             Self::Nids { nids, .. } => fmt::Write::write_fmt(out, format_args!("nid={nids}")),
+            Self::Codec { cad, .. } => fmt::Write::write_fmt(out, format_args!("cad={cad}")),
             Self::Usb(i, p) => strings::usb_location(out, i, p),
             Self::Hid(i, _) => strings::hid_location(out, i),
             Self::Iic(IicIdent { addr, acpi }) => {

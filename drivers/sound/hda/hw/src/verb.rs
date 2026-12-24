@@ -94,6 +94,12 @@ pub const fn device_of(r: u32) -> u16 {
     r as u16
 }
 
+/// A `REVISION_ID` response: the revision and the stepping.
+#[must_use]
+pub const fn revision_of(r: u32) -> (u8, u8) {
+    ((r >> 8) as u8, r as u8)
+}
+
 /// A `FCT_GRP_TYPE` response: the node type.
 #[must_use]
 pub const fn fct_grp_type(r: u32) -> u8 {
@@ -197,6 +203,7 @@ mod tests {
         assert_eq!(sub_node_total(0x0001_0002), 2);
         assert_eq!(vendor_of(0x1af4_0022), 0x1af4);
         assert_eq!(device_of(0x1af4_0022), 0x0022);
+        assert_eq!(revision_of(0x0010_0002), (0, 2));
         // Bit 8 (unsolicited capable) is not part of the type.
         assert_eq!(fct_grp_type(0x0000_0101), FCT_GRP_AUDIO);
     }

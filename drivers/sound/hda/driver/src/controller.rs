@@ -144,8 +144,8 @@ pub(crate) struct Controller {
     rings: Mutex<Rings>,
     /// For the stream buffers.
     tag: DmaTag,
-    /// The first output stream and the first input stream are in use.
-    busy: [core::sync::atomic::AtomicBool; 2],
+    /// Which stream descriptors are in use, a bit each.
+    busy: core::sync::atomic::AtomicU64,
     /// Buffers of streams that did not stop. They go with this, once the
     /// controller has stopped, or never (DRIVER-MODEL.md §8.4).
     stuck: sync::SpinLock<Vec<Buffer>>,
@@ -254,21 +254,12 @@ pub(crate) enum Dir {
     In,
 }
 
-impl Dir {
-    fn slot(self) -> usize {
-        match self {
-            Self::Out => 0,
-            Self::In => 1,
-        }
-    }
-}
-
 /// A stream: its buffer and descriptor list in DMA memory, and which descriptor and stream number
 /// it runs on. Dropping it stops the stream.
 pub(crate) struct Stream {
     ctlr: Arc<Controller>,
-    dir: Dir,
-    /// The stream descriptor's byte offset.
+    /// Which stream descriptor it is, and that one's byte offset.
+    index: usize,
     sd: usize,
     /// The stream number the converters listen for.
     pub(crate) tag: u8,
@@ -358,7 +349,7 @@ impl Drop for Stream {
             ));
             return;
         }
-        self.ctlr.busy[self.dir.slot()].store(false, core::sync::atomic::Ordering::Release);
+        self.ctlr.release(self.index);
     }
 }
 
@@ -393,7 +384,13 @@ impl Controller {
         false
     }
 
-    /// Opens the first stream of direction `dir`: a buffer of `bytes` (a multiple of `fragments`
+    /// Stream descriptor `index` is free again.
+    fn release(&self, index: usize) {
+        self.busy
+            .fetch_and(!(1 << index), core::sync::atomic::Ordering::Release);
+    }
+
+    /// Opens a free stream of direction `dir`: a buffer of `bytes` (a multiple of `fragments`
     /// 128-byte units) round and round, in `fragments` equal descriptors, carrying `format`. The
     /// stream is stopped; no interrupt is enabled.
     pub(crate) fn open_stream(
@@ -408,14 +405,15 @@ impl Controller {
         {
             return Err("the buffer is not a whole number of 128-byte units per fragment");
         }
-        let index = match dir {
-            Dir::Out => stream::output_index(self.caps, 0),
-            Dir::In => stream::input_index(self.caps, 0),
-        }
-        .ok_or("no such stream")?;
-        if self.busy[dir.slot()].swap(true, Ordering::AcqRel) {
-            return Err("the stream is in use");
-        }
+        // The tag is the stream number, which the converters listen for.
+        let mut found = None;
+        let _ = self
+            .busy
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |busy| {
+                found = stream::allocate(self.caps, dir == Dir::Out, busy);
+                found.map(|(i, _)| busy | 1 << i)
+            });
+        let (index, tag) = found.ok_or("every stream is in use")?;
         let built = (|| {
             let bdl = self
                 .tag
@@ -430,7 +428,7 @@ impl Controller {
         let (bdl, buf) = match built {
             Ok(b) => b,
             Err(e) => {
-                self.busy[dir.slot()].store(false, Ordering::Release);
+                self.release(index);
                 return Err(e);
             }
         };
@@ -448,14 +446,9 @@ impl Controller {
             }
         }
         if !self.stream_reset(sd) {
-            self.busy[dir.slot()].store(false, Ordering::Release);
+            self.release(index);
             return Err("the stream will not reset");
         }
-        // One stream number per direction: the converters listen for theirs.
-        let tag = match dir {
-            Dir::Out => 1u8,
-            Dir::In => 2u8,
-        };
         let m = &self.mmio;
         m.write32(sd + stream::SD_CBL, u32::try_from(bytes).unwrap_or(0));
         m.write16(
@@ -465,12 +458,16 @@ impl Controller {
         let b = bdl.bus_addr();
         m.write32(sd + stream::SD_BDPL, low(b));
         m.write32(sd + stream::SD_BDPU, low(b >> 32));
-        // The stream number, direction bit (input streams have it set), no striping.
-        m.write8(sd + stream::SD_CTL2, tag << stream::CTL2_STREAM_SHIFT);
+        // The stream number, the direction (which only a bidirectional stream heeds), no striping.
+        let output = if dir == Dir::Out { stream::CTL2_DIR } else { 0 };
+        m.write8(
+            sd + stream::SD_CTL2,
+            tag << stream::CTL2_STREAM_SHIFT | output,
+        );
         m.write16(sd + stream::SD_FMT, format);
         Ok(Stream {
             ctlr: Arc::clone(self),
-            dir,
+            index,
             sd,
             tag,
             bytes,
@@ -502,6 +499,8 @@ pub(crate) struct Link {
     pub(crate) vendor: u16,
     /// Device ID.
     pub(crate) device: u16,
+    /// Revision and stepping.
+    pub(crate) revision: (u8, u8),
 }
 
 impl Link {
@@ -555,10 +554,7 @@ impl Hdac {
             flavor,
             caps,
             tag,
-            busy: [
-                core::sync::atomic::AtomicBool::new(false),
-                core::sync::atomic::AtomicBool::new(false),
-            ],
+            busy: core::sync::atomic::AtomicU64::new(0),
             stuck: sync::SpinLock::new(Vec::new()),
             rings: Mutex::new(
                 &RING_LOCK,
@@ -658,13 +654,16 @@ impl Hdac {
                 cad,
                 vendor: verb::vendor_of(v),
                 device: verb::device_of(v),
+                revision: verb::revision_of(r),
             });
         }
         for link in codecs {
-            let ident = Ident::Channel {
+            let ident = Ident::Codec {
                 class: "hdacc",
-                channel: u32::from(link.cad),
-                pci: None,
+                cad: link.cad,
+                vendor: link.vendor,
+                device: link.device,
+                revision: link.revision,
             };
             cx.add_child(ident, Some(Arc::new(link) as _), Vec::<Resource>::new());
         }

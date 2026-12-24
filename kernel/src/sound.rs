@@ -28,6 +28,9 @@ use vfs::{CharDevice, Uio};
 /// `FWRITE`.
 const FWRITE: u32 = 2;
 
+/// How much longer than its sound lasts a close waits for a device that does not play it.
+const STALL_NS: u64 = 1_000_000_000;
+
 // ---------------------------------------------------------------------------------------------
 // Open files
 
@@ -66,6 +69,21 @@ struct DspOpen {
 
 impl Drop for DspOpen {
     fn drop(&mut self) {
+        // What is queued plays first (`chn_flush`), unless a signal ends the wait or the device
+        // stops taking it.
+        if self.alive().is_ok()
+            && let Some(ns) = self.dsp.sync_begin()
+        {
+            // SAFETY: an open file goes when its last descriptor closes, in a thread that holds
+            // no spin lock, as a FIFO's and a terminal's do.
+            let s = unsafe { Sleepable::assume() };
+            let _ = crate::time::wait_interruptible(
+                &s,
+                &self.state.queue,
+                || self.dsp.drained() || self.alive().is_err(),
+                Some(ns + STALL_NS),
+            );
+        }
         self.dsp.close();
         self.state.notify.drain();
     }
@@ -208,7 +226,6 @@ impl CharDevice for DspOpen {
         match ioctl::dsp_node(&self.dsp, req, arg)? {
             Outcome::Done => {}
             Outcome::Sync => {
-                self.dsp.kick();
                 let r = self
                     .state
                     .queue

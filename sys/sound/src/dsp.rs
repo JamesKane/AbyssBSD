@@ -55,6 +55,12 @@ pub struct Chan {
     pub underruns: u32,
     pub overruns: u32,
     pub lasterror: i32,
+    /// A program waits for what it wrote to play (`SNDCTL_DSP_SYNC`, or the close): running dry is
+    /// then no underrun.
+    syncing: bool,
+    /// Mix frames of silence to go after the last sound before the hardware, which the driver
+    /// keeps the engine ahead of, has played it.
+    tail: u64,
     sweep_frac: u64,
     buf: Vec<u8>,
 }
@@ -80,6 +86,8 @@ impl Chan {
             underruns: 0,
             overruns: 0,
             lasterror: 0,
+            syncing: false,
+            tail: 0,
             sweep_frac: 0,
             buf: alloc::vec![0; CHUNK],
         };
@@ -137,6 +145,8 @@ impl Chan {
         self.running = false;
         self.started = false;
         self.user_trigger = false;
+        self.syncing = false;
+        self.tail = 0;
         self.ring.clear();
         self.sweep_frac = 0;
     }
@@ -267,7 +277,11 @@ impl Dsp {
                 }
             }
             if made < frames && c.started && c.ring.used() < c.frame_bytes() {
-                c.underruns = c.underruns.wrapping_add(1);
+                if c.syncing {
+                    c.tail = c.tail.saturating_sub((frames - made) as u64);
+                } else {
+                    c.underruns = c.underruns.wrapping_add(1);
+                }
             }
         }
         c.conv = Some(conv);
@@ -428,13 +442,31 @@ impl Dsp {
         (c.ring.used() >= c.blksz.min(c.ring.size())).then(|| c.ring.used())
     }
 
-    /// Nothing queued for playback: `SNDCTL_DSP_SYNC` is done waiting.
+    /// Nothing queued for playback, and the hardware has played it: `SNDCTL_DSP_SYNC` is done
+    /// waiting.
     #[must_use]
     pub fn drained(&self) -> bool {
         let st = self.st.lock();
         st.play
             .as_ref()
-            .is_none_or(|c| c.ring.used() < c.frame_bytes() || !c.running)
+            .is_none_or(|c| c.ring.used() < c.frame_bytes() && c.tail == 0 || !c.running)
+    }
+
+    /// `SNDCTL_DSP_SYNC` and the close begin (`chn_sync`): what is queued starts, if it has not,
+    /// and [`Self::drained`] says when it has played. Returns how long that takes in nanoseconds,
+    /// `None` if nothing is queued.
+    pub fn sync_begin(&self) -> Option<u64> {
+        self.kick();
+        let latency = u64::from(self.pcm.output_latency_us());
+        let mut st = self.st.lock();
+        let c = st.play.as_mut()?;
+        if c.mapped || !c.running || c.ring.used() < c.frame_bytes() {
+            return None;
+        }
+        c.syncing = true;
+        c.tail = latency * u64::from(self.pcm.config().mix_rate) / 1_000_000;
+        let queued = (c.ring.used() / c.frame_bytes()) as u64;
+        Some(queued * 1_000_000_000 / u64::from(c.rate.max(1)) + latency * 1000)
     }
 
     /// Starts playback of what is queued (`SYNC` and `POST`), unless the program disabled it.
@@ -456,6 +488,8 @@ impl Dsp {
         if let Some(c) = st.play.as_mut() {
             c.started = false;
             c.running = false;
+            c.syncing = false;
+            c.tail = 0;
             c.ring.clear();
         }
     }

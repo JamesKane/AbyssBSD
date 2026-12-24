@@ -3833,9 +3833,11 @@ allocator's lock, private to `kernel/src/mm/mod.rs`, is held over no call into a
 Read by the session's lead (Claude Sonnet 5.5), one site, not a separate agent review.
 
 ### kernel/src/sound.rs
-- Sites: 1
-- Invariants: `Sleepable::assume` in the writer of `kern.abyss.snd_aggregate`, as sys/cpufreq/src/lib.rs: the kernel calls a sysctl writer from the system call, after dropping the tree's lock, in a thread with no spin lock held; the writer makes and destroys device nodes, which may sleep.
-- Findings: none
+- Sites: 2
+- Invariants:
+  - `Sleepable::assume` in the writer of `kern.abyss.snd_aggregate`, as sys/cpufreq/src/lib.rs: the kernel calls a sysctl writer from the system call, after dropping the tree's lock, in a thread with no spin lock held; the writer makes and destroys device nodes, which may sleep.
+  - `Sleepable::assume` in `DspOpen`'s drop (2026-12-24, read by the session's lead, Claude Opus 5.6, not a separate agent review): the last reference to an open file goes in a thread that may sleep, as `FifoFile`'s drop relies on. Read for it: `close`, `close_range`, `dup2` and `exec` take the slot out of the descriptor table and drop it after the table's lock; exit drops the table's files with no lock held; a Unix socket's descriptors in flight are taken out of its buffers first (`dispose`) and dropped after.
+- Findings: none. The wait has a limit (the sound's length and a second) and a signal ends it, so a device that stopped cannot hold a process.
 
 ## The review of the module loader (2026-12-12)
 

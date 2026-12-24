@@ -53,6 +53,8 @@ pub const STS_FIFOE: u8 = 1 << 3;
 pub const STS_DESE: u8 = 1 << 4;
 /// `SD_STS`: the FIFO is ready.
 pub const STS_FIFORDY: u8 = 1 << 5;
+/// `SD_CTL2`: a bidirectional stream carries output.
+pub const CTL2_DIR: u8 = 1 << 3;
 /// `SD_CTL2`: the stream number's shift.
 pub const CTL2_STREAM_SHIFT: u8 = 4;
 
@@ -63,26 +65,30 @@ pub const fn descriptor(index: usize) -> usize {
     SD_BASE + index * SD_STEP
 }
 
-/// The index of output stream `n`: output descriptors follow the input
-/// ones. `None` if the controller has no such output stream.
+/// Which descriptor a new stream runs on, and its stream number, given the descriptors in use
+/// (bit `n` of `busy` for descriptor `n`): the first free one of its direction, or of the
+/// bidirectional ones when those are taken (`hdac_find_stream`, `hdac_stream_alloc`). Input
+/// descriptors come first, then output, then bidirectional ones, which number their streams from
+/// 15 down so as not to meet the others'. `None` if every one that could serve is in use.
 #[must_use]
-pub const fn output_index(caps: Caps, n: usize) -> Option<usize> {
-    if n < caps.output_streams as usize {
-        Some(caps.input_streams as usize + n)
+pub fn allocate(caps: Caps, output: bool, busy: u64) -> Option<(usize, u8)> {
+    let inputs = usize::from(caps.input_streams);
+    let outputs = usize::from(caps.output_streams);
+    let free = |i: &usize| busy & (1 << i) == 0;
+    let own = if output {
+        inputs..inputs + outputs
     } else {
-        None
+        0..inputs
+    };
+    let first = own.start;
+    if let Some(i) = own.into_iter().find(free) {
+        return Some((i, (i - first + 1) as u8));
     }
-}
-
-/// The index of input stream `n`: input descriptors come first. `None` if the controller has no
-/// such input stream.
-#[must_use]
-pub const fn input_index(caps: Caps, n: usize) -> Option<usize> {
-    if n < caps.input_streams as usize {
-        Some(n)
-    } else {
-        None
-    }
+    let both = inputs + outputs;
+    // Stream number 0 means none, so 15 bidirectional streams at most have one.
+    (both..caps.streams().min(both + 15))
+        .find(free)
+        .map(|i| (i, (15 - (i - both)) as u8))
 }
 
 /// A buffer descriptor list entry: 16 bytes (address, length, and the
@@ -384,9 +390,20 @@ mod tests {
     #[test]
     fn descriptors_follow_the_input_streams() {
         let caps = Caps::of(0x4401); // four output streams, four input streams
-        assert_eq!(output_index(caps, 0), Some(4));
-        assert_eq!(output_index(caps, 3), Some(7));
-        assert_eq!(output_index(caps, 4), None);
+        // Each direction takes its own descriptors in order, numbered from 1.
+        assert_eq!(allocate(caps, true, 0), Some((4, 1)));
+        assert_eq!(allocate(caps, true, 1 << 4), Some((5, 2)));
+        assert_eq!(allocate(caps, false, 1 << 4), Some((0, 1)));
+        assert_eq!(allocate(caps, true, 0b1101 << 4), Some((5, 2)), "a gap");
+        assert_eq!(allocate(caps, true, 0b1111 << 4), None);
+        // Then the bidirectional ones, numbered from 15 down, for either direction.
+        let caps = Caps {
+            bidirectional_streams: 2,
+            ..caps
+        };
+        assert_eq!(allocate(caps, true, 0xf << 4), Some((8, 15)));
+        assert_eq!(allocate(caps, false, 0x10f), Some((9, 14)));
+        assert_eq!(allocate(caps, false, 0x30f), None);
         assert_eq!(descriptor(4), 0x80 + 4 * 0x20);
     }
 
