@@ -19,9 +19,6 @@ use crate::kms::{Kms, PlaneKind, PlaneSt, PropId, State};
 /// The most objects, and properties in all, one atomic call may carry.
 const MAX_OBJS: u32 = 1024;
 const MAX_PROPS: u64 = 16384;
-/// How long a commit waits for a plane's fence: a job that does not finish
-/// in this time is a hung one (the driver resets its ring after 2 s).
-const IN_FENCE_WAIT_NS: u64 = 10_000_000_000;
 
 fn kms_of(f: &Open) -> Result<&Kms, Errno> {
     f.card.driver().kms().ok_or(Errno::ENOTTY)
@@ -133,16 +130,7 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
         }
         at = end;
     }
-    // The renderers' work on the buffers finishes before they are shown
-    // (a test does not wait: it shows nothing).
-    if a.flags & DRM_MODE_ATOMIC_TEST_ONLY == 0 {
-        for fence in &waits {
-            if !fence.wait(s, IN_FENCE_WAIT_NS) {
-                return Err(Errno::ETIMEDOUT);
-            }
-        }
-    }
-    k.commit(
+    k.commit_after(
         f,
         s,
         &new,
@@ -157,6 +145,7 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
             force: None,
             fenced,
         },
+        waits,
     )?;
     Ok(0)
 }

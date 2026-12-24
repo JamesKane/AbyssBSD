@@ -25,6 +25,7 @@ use sync::SpinLock;
 use crate::Ticker;
 use crate::card::Open;
 use crate::gem::Gem;
+use crate::later::{Outstanding, Worker};
 
 /// The lock one commit holds while it programs the hardware. It sleeps,
 /// because the hardware may: clocks and resets are asked of firmware, and
@@ -435,6 +436,8 @@ pub(crate) struct CrtcRt {
     pub armed: bool,
     pub seq: u64,
     pub pending: Vec<Pending>,
+    /// A commit waits for its pictures ([`crate::later`]): the planes it changes, a bit each.
+    pub late: Option<u64>,
     pub ticker: Option<Box<dyn Ticker>>,
 }
 
@@ -462,6 +465,9 @@ pub struct Kms {
     /// what it is held over may sleep.
     pub(crate) commit_lock: Mutex<()>,
     pub(crate) commit_id: AtomicU64,
+    /// One for each display controller.
+    pub(crate) workers: Vec<Arc<Worker>>,
+    pub(crate) outstanding: SpinLock<Outstanding>,
     /// The framebuffer each plane shows, kept while the device has
     /// forgotten it (removed, but still on screen).
     pub(crate) shown: SpinLock<Vec<Option<Arc<Fb>>>>,

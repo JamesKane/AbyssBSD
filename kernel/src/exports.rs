@@ -326,6 +326,7 @@ pub(crate) fn keep() {
         arc_crtc,
         arc_encoder,
         arc_plane,
+        arc_commits,
         arc_aperture,
         witness_vec_pair,
         witness_vec_u32,
@@ -582,6 +583,7 @@ drop_slow!(arc_connector, dyn drm::kms::ConnectorHw);
 drop_slow!(arc_crtc, dyn drm::kms::CrtcHw);
 drop_slow!(arc_encoder, dyn drm::kms::EncoderHw);
 drop_slow!(arc_plane, dyn drm::kms::PlaneHw);
+drop_slow!(arc_commits, drm::later::Worker);
 drop_slow!(arc_aperture, vgapci::Aperture);
 drop_slow!(arc_vnet, net::Vnet, "net::vnet::Vnet");
 drop_slow!(arc_filter, dyn net::pfil::Filter);

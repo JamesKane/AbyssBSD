@@ -352,9 +352,14 @@ order), and the KMS device is revoked through its gate.
   and modifier support, scaling limits, bandwidth when the driver gives a model) on the host. The
   driver's `check` adds hardware limits.
 - Commits may be **nonblocking**. They wait on their buffers' fences (`IN_FENCE_FD`), program the
-  hardware at the next vblank, and signal `OUT_FENCE_PTR` and page-flip events.
+  hardware at the next vblank, and signal `OUT_FENCE_PTR` and page-flip events. The wait is not the
+  caller's: a thread per controller has it (`sys/drm/src/later.rs`), the new state counts at once, and
+  another commit to the controller gets `EBUSY` until the frame shows. While the caller waited itself,
+  a program could not begin its next frame before the last was drawn, and the engine of the UHD 630
+  stood idle 6% of the time.
 - **Events** (vblank, flip complete, `CRTC_SEQUENCE`) are read from the DRM file, as on Linux.
-- **The commit sleeps.** The hardware is programmed on the committing thread under a sleeping lock
+- **The commit sleeps.** The hardware is programmed on the committing thread, or on the one that
+  waited for the drawing, under a sleeping lock
   (`drm commit`, level 240), so a controller or an encoder may ask firmware for clocks and resets:
   `EncoderHw::enable` and `disable` take the thread's `Sleepable`, and `CrtcUpdate` carries it.
   No spin lock is held over either. The vertical blanking handler never takes the commit lock.

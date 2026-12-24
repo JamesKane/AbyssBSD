@@ -5099,3 +5099,11 @@ The author's self-review (Claude Opus 5.6).
 ### drivers/gpu/intel/drmn/src/card_tests.rs
 - Invariants: host tests may block (`Sleepable::assume`); `HeapPages` lends no address (the default `page_ptr`), and has no page tables to unmap from.
 - Findings: none.
+
+## Commits that wait for their drawing (2026-12-24)
+
+The author's self-review (Claude Opus 5.6).
+
+### kernel/src/exports.rs (addition: `arc_commits`)
+- Invariants: `arc_commits` is `drop_slow!` for `Arc<drm::later::Worker>`, named by its defining path, as the others.
+- Findings: none.

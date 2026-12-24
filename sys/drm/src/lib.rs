@@ -32,6 +32,7 @@ pub mod gem;
 mod ioctl;
 pub mod kms;
 mod kms_ioctl;
+pub mod later;
 mod live;
 pub mod resv;
 mod sw_sync;
@@ -83,6 +84,10 @@ pub struct Caller {
     pub superuser: bool,
 }
 
+/// [`Env::wait_timeout`].
+pub type WaitTimeout =
+    fn(&sched::Sleepable, &sched::WaitQueue, &mut dyn FnMut() -> bool, u64) -> bool;
+
 /// What the kernel gives the core, once.
 #[allow(
     missing_debug_implementations,
@@ -99,6 +104,9 @@ pub struct Env {
     /// Nanoseconds of uptime, on the clock programs read as
     /// `CLOCK_MONOTONIC`: event time stamps and absolute timeouts use it.
     pub now_ns: fn() -> u64,
+    /// Sleeps on the queue until the condition holds, or that many nanoseconds have passed;
+    /// whether it holds.
+    pub wait_timeout: WaitTimeout,
     /// A new timer.
     pub ticker: fn() -> alloc::boxed::Box<dyn Ticker>,
     /// Gives the calling process a descriptor for a dma-buf: close on

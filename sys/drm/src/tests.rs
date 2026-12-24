@@ -187,6 +187,7 @@ fn setup() {
             pages,
             log: |a| LOG.lock().unwrap().push(std::format!("{a}")),
             now_ns: || 5_000_000_000,
+            wait_timeout: |_, _, cond, _| cond(),
             ticker: || Box::new(TestTicker(Mutex::new(None))),
             export_dmabuf: |_, buf, cloexec, rdwr| {
                 let mut t = DESCRIPTORS.lock().unwrap();
@@ -231,6 +232,11 @@ fn setup() {
         vfs::devices::set_registry(Box::leak(Box::new(TestDevfs)));
         USER.set(arena).ok();
     });
+}
+
+std::thread_local! {
+    /// How often a [`Mock`] was told that its last client went.
+    static CLOSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 static USER: std::sync::OnceLock<&'static Arena> = std::sync::OnceLock::new();
@@ -285,8 +291,21 @@ fn fire(unit: u32) {
     }
 }
 
+/// Does what the threads of card `unit` would: the commits that wait for their pictures.
+fn draw(unit: u32) {
+    let Some(card) = crate::card::card_by_unit(unit) else {
+        return;
+    };
+    let Some(k) = card.driver().kms() else { return };
+    for c in 0.. {
+        let Some(w) = k.workers.get(c) else { return };
+        while w.next(&s()) {}
+    }
+}
+
 /// A blocking commit waits for its frame: here it gets one.
 pub(crate) fn idle(unit: u32) {
+    draw(unit);
     fire(unit);
 }
 
@@ -311,6 +330,9 @@ impl DrmDriver for Mock {
     }
     fn kms(&self) -> Option<&crate::kms::Kms> {
         self.kms.as_ref()
+    }
+    fn last_close(&self) {
+        CLOSES.set(CLOSES.get() + 1);
     }
     fn dumb(&self) -> Option<DumbLimits> {
         self.dumb
@@ -4208,6 +4230,11 @@ fn a_buffer_is_shown_only_when_the_job_that_draws_it_has_finished() {
     let job = draws(2, true);
     let reader = draws(2, false);
     flip(next).unwrap();
+    // The program goes on; nothing is shown yet.
+    assert!(job.waited.lock().unwrap().is_empty());
+    assert!(take(&calls).is_empty());
+    assert_eq!(flip(fb).err(), Some(Errno::EBUSY), "one at a time");
+    draw(c.unit());
     // Once, and before anything was programmed.
     assert_eq!(*job.waited.lock().unwrap(), [0]);
     assert!(!take(&calls).is_empty(), "then the flip went through");
@@ -4219,7 +4246,57 @@ fn a_buffer_is_shown_only_when_the_job_that_draws_it_has_finished() {
     assert!(early.waited.lock().unwrap().is_empty());
     fire(c.unit());
     flip(fb).unwrap();
+    // A blocking commit has the late one's frame before its own.
+    set_crtc(&f, &i, next).unwrap();
     assert_eq!(*early.waited.lock().unwrap(), [0]);
+    // A card that goes away carries out what it has taken on.
+    let last = draws(1, true);
+    flip(fb).unwrap();
+    c.unregister(&s());
+    assert_eq!(last.waited.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_console_comes_back_after_the_last_picture() {
+    let (c, calls) = card_logged();
+    // A client that leaves while its last picture is still being drawn.
+    let leave = || {
+        let f = open(&c);
+        let i = ids(&f);
+        let (fb, next) = (make_fb(&f, 1920, 1080), make_fb(&f, 1920, 1080));
+        set_crtc(&f, &i, fb).unwrap();
+        let g = f.gem(2).unwrap();
+        g.reservation().lock().add(
+            Arc::new(Drawing {
+                calls: calls.clone(),
+                done: std::sync::atomic::AtomicBool::default(),
+                waited: Mutex::default(),
+            }),
+            true,
+            0,
+        );
+        let a = DrmModeCrtcPageFlip {
+            crtc_id: i.crtc,
+            fb_id: next,
+            ..Default::default()
+        };
+        ctl(&f, DRM_IOCTL_MODE_PAGE_FLIP, &a).unwrap();
+        CLOSES.set(0);
+        drop(g);
+        drop(f);
+        assert_eq!(CLOSES.get(), 0);
+    };
+    leave();
+    draw(c.unit());
+    assert_eq!(CLOSES.get(), 1);
+    fire(c.unit());
+    // The next one has the display before that: it keeps it.
+    leave();
+    let f = open(&c);
+    draw(c.unit());
+    assert_eq!(CLOSES.get(), 0);
+    drop(f);
+    assert_eq!(CLOSES.get(), 1);
     c.unregister(&s());
 }
 

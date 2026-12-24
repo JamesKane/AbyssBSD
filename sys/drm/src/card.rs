@@ -250,6 +250,9 @@ impl Card {
             return;
         }
         if let Some(k) = self.driver.kms() {
+            if !k.settle(s) {
+                return;
+            }
             k.release_display(s, || self.driver.release_display(s));
         }
     }
@@ -275,6 +278,7 @@ impl Card {
         }
         *self.master.lock() = None;
         if let Some(k) = self.driver.kms() {
+            k.dismiss(s);
             k.shutdown();
         }
         CARDS.lock().remove(&self.unit);
@@ -456,7 +460,20 @@ impl Card {
             return;
         }
         if self.driven.swap(false, Ordering::AcqRel) {
-            self.driver.last_close();
+            self.close();
+        }
+    }
+
+    /// Whether a client has the display.
+    pub(crate) fn is_driven(&self) -> bool {
+        self.driven.load(Ordering::Acquire)
+    }
+
+    /// Has the driver bring the console back.
+    fn close(&self) {
+        match self.driver.kms() {
+            Some(k) => k.close_after(self.driver.as_ref()),
+            None => self.driver.last_close(),
         }
     }
 
@@ -577,7 +594,7 @@ impl Drop for Open {
             let others = self.card.open_files().iter().any(|f| !f.render);
             if !others {
                 self.card.driven.store(false, Ordering::Release);
-                self.card.driver().last_close();
+                self.card.close();
             }
         }
     }

@@ -105,6 +105,35 @@ pub trait Fence: Send + Sync {
     }
 }
 
+/// The threads asleep in [`wait_for_word`].
+struct Sleepers(sched::WaitQueue);
+
+impl Wake for Sleepers {
+    fn wake(&self) {
+        self.0.wake_all();
+    }
+}
+
+fn sleepers() -> Option<&'static Arc<Sleepers>> {
+    static SLEEPERS: sync::Once<Arc<Sleepers>> = sync::Once::new();
+    if SLEEPERS.get().is_none() {
+        // Another may have been first.
+        let _ = SLEEPERS.set(Arc::new(Sleepers(sched::WaitQueue::new())));
+    }
+    SLEEPERS.get()
+}
+
+/// [`Fence::wait`] for a fence whose only word of its end is [`Fence::register`]'s.
+pub(crate) fn wait_for_word(f: &dyn Fence, s: &sched::Sleepable, ns: u64) -> bool {
+    let (Some(env), Some(sleepers)) = (crate::env(), sleepers()) else {
+        sched::yield_now();
+        return f.signaled();
+    };
+    let w: Arc<dyn Wake> = Arc::<Sleepers>::clone(sleepers);
+    f.register(&w);
+    (env.wait_timeout)(s, &sleepers.0, &mut || f.signaled(), ns)
+}
+
 /// A fence that has already finished.
 #[derive(Debug)]
 pub struct Done;
@@ -130,15 +159,12 @@ impl Fence for All {
     }
 
     fn wait(&self, s: &sched::Sleepable, ns: u64) -> bool {
-        // The first unfinished one gets the time; the rest are asked
-        // after.
-        match self.0.iter().find(|f| !f.signaled()) {
-            Some(f) => {
-                let _ = f.wait(s, ns);
-                self.signaled()
-            }
-            None => true,
-        }
+        // One after the other, in the same time.
+        let now = || crate::env().map_or(0, |env| (env.now_ns)());
+        let end = now().saturating_add(ns);
+        self.0
+            .iter()
+            .all(|f| f.signaled() || f.wait(s, end.saturating_sub(now())))
     }
 
     fn set_deadline(&self, ns: u64) {

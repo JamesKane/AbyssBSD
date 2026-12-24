@@ -45,6 +45,7 @@ pub(crate) fn init() {
         // `clock_gettime(CLOCK_MONOTONIC)`'s clock: event stamps and the
         // absolute timeouts programs pass are read against it.
         now_ns: crate::timers::now,
+        wait_timeout: |s, q, cond, ns| crate::time::wait_timeout(s, q, cond, ns),
         ticker: || alloc::boxed::Box::new(FrameTimer(crate::softclock::Callout::new())),
         export_dmabuf: crate::syscall::dmabuf::export,
         import_dmabuf: crate::syscall::dmabuf::import,

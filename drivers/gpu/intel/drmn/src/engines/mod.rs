@@ -1027,15 +1027,21 @@ impl Gt {
             );
         }
         for u in &self.units {
-            let (contexts, idle) = {
+            let (contexts, idle, worked) = {
                 let state = u.state.lock();
-                (state.queue.contexts().count(), state.queue.is_idle())
+                let (worked, _) = state.worked(self.io.0.now_ns());
+                (
+                    state.queue.contexts().count(),
+                    state.queue.is_idle(),
+                    worked,
+                )
             };
             let _ = writeln!(
                 out,
-                "{}: {} jobs, {contexts} contexts, {} resets, {}",
+                "{}: {} jobs in {} ms, {contexts} contexts, {} resets, {}",
                 u.engine.name(),
                 u.jobs.load(Ordering::Relaxed),
+                worked / MS,
                 u.resets.load(Ordering::Relaxed),
                 if idle { "idle" } else { "at work" }
             );
