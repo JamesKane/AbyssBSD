@@ -19,9 +19,6 @@ use crate::kms::{Kms, PlaneKind, PlaneSt, PropId, State};
 /// The most objects, and properties in all, one atomic call may carry.
 const MAX_OBJS: u32 = 1024;
 const MAX_PROPS: u64 = 16384;
-/// How long a commit waits for a plane's fence: a job that does not finish
-/// in this time is a hung one (the driver resets its ring after 2 s).
-const IN_FENCE_WAIT_NS: u64 = 10_000_000_000;
 
 fn kms_of(f: &Open) -> Result<&Kms, Errno> {
     f.card.driver().kms().ok_or(Errno::ENOTTY)
@@ -101,6 +98,7 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
     // The fences the new buffers wait for (`IN_FENCE_FD` of the planes).
     let mut waits = Vec::new();
     let mut fenced = 0;
+    let mut named = 0;
     for (obj, count) in objs.iter().zip(&counts) {
         let end = at + usize::try_from(*count).map_err(|_| Errno::EINVAL)?;
         for j in at..end {
@@ -123,24 +121,22 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
             if !has.is_some_and(|ids| ids.contains(&PropId(props[j]))) {
                 return Err(Errno::ENOENT);
             }
+            if PropId(props[j]) == k.std.fb_id
+                && let Some(plane @ 0..64) = k.plane_index(ObjId(*obj))
+            {
+                named |= 1 << plane;
+            }
             k.set_prop(&mut new, ObjId(*obj), PropId(props[j]), values[j])?;
         }
         at = end;
     }
-    // The renderers' work on the buffers finishes before they are shown
-    // (a test does not wait: it shows nothing).
-    if a.flags & DRM_MODE_ATOMIC_TEST_ONLY == 0 {
-        for fence in &waits {
-            if !fence.wait(s, IN_FENCE_WAIT_NS) {
-                return Err(Errno::ETIMEDOUT);
-            }
-        }
-    }
-    k.commit(
+    k.commit_after(
         f,
         s,
         &new,
         Flags {
+            cursor: None,
+            kept: !named,
             test_only: a.flags & DRM_MODE_ATOMIC_TEST_ONLY != 0,
             nonblock: a.flags & DRM_MODE_ATOMIC_NONBLOCK != 0,
             allow_modeset: a.flags & DRM_MODE_ATOMIC_ALLOW_MODESET != 0,
@@ -149,6 +145,7 @@ pub(crate) fn atomic(f: &Open, s: &Sleepable, a: &mut DrmModeAtomic) -> Result<u
             force: None,
             fenced,
         },
+        waits,
     )?;
     Ok(0)
 }
@@ -265,6 +262,14 @@ pub(crate) fn set_crtc_with(
                 } else {
                     c.crtc
                 };
+            }
+            // A controller whose last connector went to this one goes off
+            // (`update_output_state`).
+            for other in (0..k.crtcs.len()).filter(|i| *i != ci) {
+                let id = Some(k.crtcs[other].id);
+                if new.crtcs[other].active && !new.conns.iter().any(|c| c.crtc == id) {
+                    switch_off(k, &mut new, other);
+                }
             }
         }
     }

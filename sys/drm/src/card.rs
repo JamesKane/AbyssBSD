@@ -114,6 +114,8 @@ pub struct Card {
     /// authenticates them.
     magics: SpinLock<alloc::collections::BTreeMap<u32, alloc::sync::Weak<Open>>>,
     next_magic: AtomicU32,
+    /// Buffers any authenticated client may open.
+    pub(crate) names: SpinLock<crate::gem::Names>,
     /// Whether `hw.dri.<unit>` and its nodes' sysctls are published.
     published: AtomicBool,
     /// Last, so that it counts until the driver is dropped.
@@ -151,6 +153,7 @@ pub fn register(driver: Arc<dyn DrmDriver>) -> Result<Arc<Card>, Errno> {
         files: SpinLock::new(Vec::new()),
         path: Once::new(),
         render_path: Once::new(),
+        names: SpinLock::new(crate::gem::Names::new()),
         magics: SpinLock::new(alloc::collections::BTreeMap::new()),
         next_magic: AtomicU32::new(1),
         next_group: AtomicU32::new(1),
@@ -250,6 +253,9 @@ impl Card {
             return;
         }
         if let Some(k) = self.driver.kms() {
+            if !k.settle(s) {
+                return;
+            }
             k.release_display(s, || self.driver.release_display(s));
         }
     }
@@ -275,6 +281,7 @@ impl Card {
         }
         *self.master.lock() = None;
         if let Some(k) = self.driver.kms() {
+            k.dismiss(s);
             k.shutdown();
         }
         CARDS.lock().remove(&self.unit);
@@ -456,7 +463,20 @@ impl Card {
             return;
         }
         if self.driven.swap(false, Ordering::AcqRel) {
-            self.driver.last_close();
+            self.close();
+        }
+    }
+
+    /// Whether a client has the display.
+    pub(crate) fn is_driven(&self) -> bool {
+        self.driven.load(Ordering::Acquire)
+    }
+
+    /// Has the driver bring the console back.
+    fn close(&self) {
+        match self.driver.kms() {
+            Some(k) => k.close_after(self.driver.as_ref()),
+            None => self.driver.last_close(),
         }
     }
 
@@ -577,7 +597,7 @@ impl Drop for Open {
             let others = self.card.open_files().iter().any(|f| !f.render);
             if !others {
                 self.card.driven.store(false, Ordering::Release);
-                self.card.driver().last_close();
+                self.card.close();
             }
         }
     }
@@ -810,6 +830,12 @@ impl vfs::event::Filter for ReadFilter {
 /// The per-open view of an [`Open`] that devfs holds: `Arc<Open>` itself
 /// implements the device operations.
 impl CharDevice for Open {
+    /// Its buffers' pages; of a buffer that several files have, its part.
+    fn held_pages(&self) -> u64 {
+        // A thread with the lock may wait for the very memory this is asked for.
+        self.handles.try_lock().map_or(0, |h| h.held_pages())
+    }
+
     fn read(
         &self,
         s: &Sleepable,
@@ -892,9 +918,18 @@ impl CharDevice for Open {
         if let Some(r) = self.card.driver.mmap_special(self.id, page, pages) {
             return r;
         }
-        let h = self.handles.lock();
-        let gem = h.by_offset(page).ok_or(Errno::EINVAL)?;
-        gem.map_range(page, pages)
+        let mine = self.handles.lock().by_offset(page).cloned();
+        if let Some(gem) = mine {
+            return gem.map_range(page, pages);
+        }
+        // Another file's buffer is refused by another name (`drm_gem_mmap`).
+        let has = |f: &Arc<Self>| f.handles.lock().by_offset(page).is_some();
+        let others = self.card.open_files();
+        Err(if others.iter().any(has) {
+            Errno::EACCES
+        } else {
+            Errno::EINVAL
+        })
     }
 
     fn ioctl_file(
@@ -902,9 +937,10 @@ impl CharDevice for Open {
         s: &Sleepable,
         req: u32,
         arg: &mut [u8],
-        _fflag: u32,
+        fflag: u32,
     ) -> Result<usize, Errno> {
-        crate::ioctl::dispatch(self, s, req, arg)
+        let nonblock = fflag & abi::fcntl::O_NONBLOCK != 0;
+        crate::ioctl::dispatch(self, s, req, arg, nonblock)
     }
 
     fn revoke(&self, _s: &Sleepable) {

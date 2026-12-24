@@ -1,0 +1,12 @@
+[package]
+name = "i915"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+displayport = { path = "../../common/displayport" }
+
+[lints]
+workspace = true

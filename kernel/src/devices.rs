@@ -2,6 +2,7 @@
 //! The device manager's kernel side: the platform services `sys/bus`
 //! needs, the build's driver table, and start-up.
 
+use acpi_tables::PhysMem;
 use addr::{PhysAddr, VirtAddr};
 use bus::{DriverDecl, Platform};
 use sched::Sleepable;
@@ -143,6 +144,10 @@ unsafe impl Platform for KernelPlatform {
         crate::acpi::find(sig).map(|t| t.bytes().to_vec())
     }
 
+    fn firmware_memory(&self, pa: u64, len: usize) -> Option<alloc::vec::Vec<u8>> {
+        crate::acpi::DmapMem.bytes(pa, len).map(<[u8]>::to_vec)
+    }
+
     fn delay_us(&self, us: u64) {
         let ticks = u128::from(us) * u128::from(crate::time::frequency()) / 1_000_000;
         let start = crate::time::counter();
@@ -173,6 +178,8 @@ static TEST_DRIVERS: &[DriverDecl] = &[
     crate::tests::bus_test::TEST_BUS,
     crate::tests::bus_test::TEST_DEV,
     crate::tests::bus_test::PICKY,
+    crate::tests::bus_test::SERVING,
+    crate::tests::bus_test::SERVED,
     crate::tests::bus_test::FALLBACK,
     crate::tests::bus_test::BROKEN,
     crate::tests::bus_test::SLOW,
@@ -219,6 +226,8 @@ static KERNEL_DRIVERS: &[DriverDecl] = &[
     crate::coretemp::DRIVER,
     #[cfg(target_arch = "x86_64")]
     crate::hwpstate_amd::DRIVER,
+    #[cfg(target_arch = "x86_64")]
+    crate::hwpstate_intel::DRIVER,
 ];
 
 /// The build's drivers (`driver-table`, checked on the host for ties),
@@ -391,6 +400,9 @@ pub(crate) fn init(s: &Sleepable) {
     // before the buses attach.
     if crate::boot::value("hidraw_load").is_some_and(|v| v.eq_ignore_ascii_case("yes")) {
         hidbus::set_hidraw(s, true);
+    }
+    if crate::boot::value("smb_load").is_some_and(|v| v.eq_ignore_ascii_case("yes")) {
+        smbus::set_loaded(s, true);
     }
     evdev::init(
         s,

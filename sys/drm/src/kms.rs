@@ -12,7 +12,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicU64};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use abi::drm::*;
 use abi::errno::Errno;
@@ -25,6 +25,7 @@ use sync::SpinLock;
 use crate::Ticker;
 use crate::card::Open;
 use crate::gem::Gem;
+use crate::later::{Outstanding, Worker};
 
 /// The lock one commit holds while it programs the hardware. It sleeps,
 /// because the hardware may: clocks and resets are asked of firmware, and
@@ -203,9 +204,14 @@ pub trait PlaneHw: Send + Sync {
     fn release(&self) {}
     /// Pixel formats it scans out.
     fn formats(&self) -> &[Fourcc];
-    /// Modifiers it accepts, for every format.
+    /// Modifiers it accepts, each for the formats [`PlaneHw::shows`] says.
     fn modifiers(&self) -> &[Modifier] {
         &[MOD_LINEAR]
+    }
+    /// Whether it shows `format` laid out as `modifier`, which are of its lists.
+    fn shows(&self, format: Fourcc, modifier: Modifier) -> bool {
+        let _ = (format, modifier);
+        true
     }
     /// Scale limits (source over destination, 16.16), `None` for 1:1.
     fn scale(&self) -> Option<(u32, u32)> {
@@ -224,6 +230,13 @@ pub trait PlaneHw: Send + Sync {
         let _ = update;
         Ok(())
     }
+    /// Whether the older cursor calls may change it at any time, a flip that
+    /// waits for its frame included, any number of times in a frame, with no
+    /// commit of its controller after it. Such a plane keeps each framebuffer
+    /// until the display has left it, for nobody waits for that.
+    fn immediate(&self) -> bool {
+        false
+    }
     /// Programs the layer.
     fn commit(&self, update: &PlaneUpdate<'_>) {
         let _ = update;
@@ -235,6 +248,16 @@ pub trait PlaneHw: Send + Sync {
 pub trait EncoderHw: Send + Sync {
     /// `DRM_MODE_ENCODER_*`.
     fn kind(&self) -> u32;
+    /// Whether it can send `mode` to its connector. Asked before a commit that
+    /// has it do so.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` if it cannot.
+    fn check(&self, mode: &Mode) -> Result<(), Errno> {
+        let _ = mode;
+        Ok(())
+    }
     /// Starts sending display controller `crtc`'s output in `mode`. Called
     /// on the committing thread, which may sleep on `s`.
     fn enable(&self, s: &Sleepable, crtc: usize, mode: &Mode) {
@@ -413,6 +436,8 @@ pub(crate) struct CrtcRt {
     pub armed: bool,
     pub seq: u64,
     pub pending: Vec<Pending>,
+    /// A commit waits for its pictures ([`crate::later`]): the planes it changes, a bit each.
+    pub late: Option<u64>,
     pub ticker: Option<Box<dyn Ticker>>,
 }
 
@@ -440,9 +465,15 @@ pub struct Kms {
     /// what it is held over may sleep.
     pub(crate) commit_lock: Mutex<()>,
     pub(crate) commit_id: AtomicU64,
+    /// One for each display controller.
+    pub(crate) workers: Vec<Arc<Worker>>,
+    pub(crate) outstanding: SpinLock<Outstanding>,
     /// The framebuffer each plane shows, kept while the device has
     /// forgotten it (removed, but still on screen).
     pub(crate) shown: SpinLock<Vec<Option<Arc<Fb>>>>,
+    /// The planes, a bit each by index, that show what a file now closed
+    /// put there; the next commit takes them off.
+    pub(crate) orphans: AtomicU64,
     /// The card's unit, for the timer's callback to find it again.
     pub(crate) unit: AtomicU32,
     pub(crate) next_id: SpinLock<u32>,
@@ -629,7 +660,11 @@ impl Kms {
         }
     }
 
-    /// A closing file takes its framebuffers and blobs with it.
+    /// A closing file takes its framebuffers and blobs with it, and what its
+    /// cursors and overlays show (`drm_fb_release`): the next commit takes
+    /// those planes off, or a later program's picture would have a dead one's
+    /// cursor on it. The main plane keeps its picture until another comes,
+    /// so that a hand-over does not go through black.
     pub(crate) fn release_file(&self, owner: u64) {
         let gone: Vec<_> = {
             let mut fbs = self.fbs.lock();
@@ -641,6 +676,14 @@ impl Kms {
             ids.into_iter().filter_map(|i| fbs.remove(&i)).collect()
         };
         drop(gone);
+        let mut left = 0;
+        for (i, fb) in self.shown.lock().iter().enumerate().take(64) {
+            let its = fb.as_ref().is_some_and(|fb| fb.owner == owner);
+            if its && self.planes[i].kind != PlaneKind::Primary {
+                left |= 1 << i;
+            }
+        }
+        self.orphans.fetch_or(left, Ordering::AcqRel);
         self.blobs.lock().retain(|_, b| b.owner != owner);
     }
 

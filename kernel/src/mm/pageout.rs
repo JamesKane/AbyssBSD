@@ -704,8 +704,10 @@ fn swap_has_room() -> bool {
 }
 
 /// Kills the process using the most memory (`vm_pageout_oom`): the pages it has on swap and the
-/// ones resident. Not init, not a zombie, not a process with nothing mapped. A process whose map
-/// is busy is counted by its resident pages alone, as FreeBSD skips one it cannot lock.
+/// ones resident, and what devices hold for its open files, such as buffers for graphics, which it
+/// need not have mapped (FreeBSD does not count those). Not init, not a zombie, not one that
+/// `protect(1)` marked, not a process with nothing mapped. A process whose map is busy is counted
+/// by its resident pages alone, as FreeBSD skips one it cannot lock.
 fn oom_kill() {
     use abi::signal::{SIGKILL, Siginfo, code::SI_KERNEL};
     /// The last process killed, and when.
@@ -731,11 +733,14 @@ fn oom_kill() {
     }
     let mut worst: Option<(u64, alloc::sync::Arc<crate::proc::Process>)> = None;
     for p in crate::proc::all() {
-        if p.pid() <= crate::proc::INIT || p.is_zombie() || dying == Some(p.pid()) {
+        let protected = p.flag2.load(Ordering::Relaxed) & crate::proc::p2::PROTECTED != 0;
+        if p.pid() <= crate::proc::INIT || protected || p.is_zombie() || dying == Some(p.pid()) {
             continue;
         }
         let pages = p.space().resident(range.clone());
         let pages = pages + p.space().swapped().unwrap_or(0);
+        // Not waited for: who has the table may wait for memory.
+        let pages = pages + p.files.try_lock().map_or(0, |f| f.held_pages());
         if pages > 0 && worst.as_ref().is_none_or(|(w, _)| pages > *w) {
             worst = Some((pages, p));
         }

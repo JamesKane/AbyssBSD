@@ -207,7 +207,7 @@ impl Manager {
     }
 
     /// The device `name` names (`find_device`): an exact name with unit,
-    /// else a bus's locator, a PCI selector (`pci0:0:3:0`) or an absolute
+    /// a detached child's own name, else a bus's locator, a PCI selector (`pci0:0:3:0`) or an absolute
     /// ACPI path (`\_SB_.PCI0`).
     #[must_use]
     pub fn lookup(&self, name: &str, s: &Sleepable) -> Option<DeviceId> {
@@ -216,6 +216,9 @@ impl Manager {
         if let Some(id) =
             all().find(|id| !name.is_empty() && t.nameunit(&t.drivers, id.index) == name)
         {
+            return Some(id);
+        }
+        if let Some(id) = all().find(|&id| t.kept_name(id).is_some_and(|n| n == name)) {
             return Some(id);
         }
         if let Some(a) = devtree::devctl::pci_selector(name) {

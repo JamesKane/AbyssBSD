@@ -18,8 +18,10 @@ extern crate alloc;
 extern crate std;
 
 mod cta;
+mod listed;
 
-pub use cta::{Audio, FORMATS};
+pub use cta::{Audio, FORMATS, Hdmi};
+pub use listed::listed;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -164,6 +166,47 @@ pub fn parse(data: &[u8]) -> Result<Edid, Error> {
 #[must_use]
 pub fn mode_for_vic(vic: u8) -> Option<Mode> {
     cta::mode_of(vic)
+}
+
+/// The code of `mode`, if it is one of those, and whether its picture is
+/// wide. The same mode at 1000/1001 of its rate has the same code.
+#[must_use]
+pub fn vic_of(mode: &Mode) -> Option<(u8, bool)> {
+    cta::code_of(mode)
+}
+
+/// `mode` at the other of its two rates: those of a television's modes with 24,
+/// 30 or 60 frames a second come at 1000/1001 of it too
+/// (`cea_mode_alternate_clock`).
+#[must_use]
+pub fn other_rate(mode: &Mode) -> Option<Mode> {
+    let (code, _) = vic_of(mode)?;
+    let listed = mode_for_vic(code)?;
+    if !listed.refresh_hz().is_multiple_of(6) {
+        return None;
+    }
+    // The 480-line modes are listed at either; the two are told apart by the
+    // whole rate.
+    let khz = u64::from(mode.clock_khz);
+    let whole = u64::from(mode.htotal) * u64::from(mode.vtotal) * u64::from(mode.refresh_hz());
+    let khz = if khz * 1000 >= whole {
+        (khz * 1000 + 500) / 1001
+    } else {
+        (khz * 1001 + 500) / 1000
+    };
+    Some(Mode {
+        clock_khz: u32::try_from(khz).ok()?,
+        kind: DRM_MODE_TYPE_DRIVER,
+        ..*mode
+    })
+}
+
+/// What the extensions in `data` say of HDMI: `None` for a monitor that takes
+/// DVI only.
+#[must_use]
+pub fn hdmi(data: &[u8]) -> Option<Hdmi> {
+    let extensions = data.get(BLOCK..)?.as_chunks::<BLOCK>().0;
+    extensions.iter().find_map(cta::hdmi)
 }
 
 /// A detailed timing descriptor (EDID 1.3 §3.10.2). `None` for one whose

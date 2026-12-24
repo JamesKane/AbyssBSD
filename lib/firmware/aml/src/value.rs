@@ -5,7 +5,9 @@
 //!
 //! Values have copy semantics: storing a package copies it. References to
 //! storage (`RefOf`, `Index`) name a location rather than sharing an
-//! object, which keeps every value plain owned data.
+//! object, which keeps every value plain owned data. A buffer, string, or
+//! package passed to a method is a location too ([`Passed`]): what the
+//! method writes into it, the caller sees.
 //!
 //! Behavior reference: `sys/contrib/dev/acpica/components/executer/exconvrt.c`
 //! (observable conversion results: string forms of integers and buffers).
@@ -81,6 +83,16 @@ pub(crate) enum Location {
     Temp(alloc::boxed::Box<Value>),
     /// The Debug object.
     Debug,
+}
+
+/// An argument as a method gets it.
+#[derive(Clone, Debug)]
+pub(crate) enum Passed {
+    /// A value of its own.
+    Value(Value),
+    /// The caller's named object, local, or argument, itself. It is never
+    /// an argument that is in turn someone else's.
+    Object(Location),
 }
 
 /// A reference to a storage location, made by `RefOf`, `CondRefOf`, or

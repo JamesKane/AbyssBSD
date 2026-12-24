@@ -4,6 +4,7 @@
 use alloc::sync::Arc;
 
 use abi::errno::Errno;
+use drm_fourcc::{MOD_LINEAR, Modifier};
 use sched::Sleepable;
 
 use crate::card::Open;
@@ -56,6 +57,8 @@ impl Default for DumbLimits {
 pub struct IoctlCx<'a> {
     pub(crate) file: &'a Open,
     pub(crate) s: &'a Sleepable,
+    /// The file is one whose requests do not wait for room (`O_NONBLOCK`).
+    pub nonblock: bool,
 }
 
 impl core::fmt::Debug for IoctlCx<'_> {
@@ -76,7 +79,20 @@ impl IoctlCx<'_> {
     /// holds the driver privilege (what Linux's panthor asks of `CAP_SYS_NICE`).
     #[must_use]
     pub fn may_prioritize(&self) -> bool {
-        self.file.is_master() || crate::env().is_some_and(|e| (e.caller)().superuser)
+        self.file.is_master() || self.is_superuser()
+    }
+
+    /// Whether the caller holds the driver privilege (what the drivers ask of `CAP_SYS_NICE`
+    /// and `CAP_SYS_ADMIN`).
+    #[must_use]
+    pub fn is_superuser(&self) -> bool {
+        crate::env().is_some_and(|e| (e.caller)().superuser)
+    }
+
+    /// The system's memory, in bytes.
+    #[must_use]
+    pub fn system_memory(&self) -> u64 {
+        crate::env().map_or(0, |e| (e.memory)())
     }
 
     /// The requesting thread, which may sleep on a fence.
@@ -102,6 +118,35 @@ impl IoctlCx<'_> {
     /// As [`IoctlCx::copy_in`].
     pub fn copy_out(&self, dst: u64, src: &[u8]) -> Result<(), Errno> {
         crate::env().ok_or(Errno::ENXIO)?.user.copy_out(dst, src)
+    }
+
+    /// Maps `len` bytes of `gem` from byte `offset` into the caller's address space, as `mmap`
+    /// at the buffer's own offset would. The address.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for a range outside of the buffer, none at all, or one that begins inside of a
+    /// page, `ENOMEM` without room.
+    pub fn map_gem(&self, gem: &Gem, offset: u64, len: u64) -> Result<u64, Errno> {
+        let end = offset.checked_add(len).ok_or(Errno::EINVAL)?;
+        if !offset.is_multiple_of(addr::PAGE_SIZE) || len == 0 || end > gem.size() {
+            return Err(Errno::EINVAL);
+        }
+        let first = offset / addr::PAGE_SIZE;
+        let (object, page) = gem.mapping(first, len.div_ceil(addr::PAGE_SIZE))?;
+        let user = crate::env().ok_or(Errno::ENXIO)?.user;
+        user.map(self.s, object, page, len)
+    }
+
+    /// The place of display controller `id` among the card's; `None` for no such one, and on a
+    /// render node.
+    #[must_use]
+    pub fn crtc_place(&self, id: u32) -> Option<u32> {
+        if self.file.render {
+            return None;
+        }
+        let all = self.file.card.driver().kms()?.crtc_ids();
+        u32::try_from(all.iter().position(|c| *c == id)?).ok()
     }
 
     /// The buffer `handle` names in this file.
@@ -228,6 +273,17 @@ pub trait DrmDriver: Send + Sync {
     /// Its identity.
     fn info(&self) -> DriverInfo;
 
+    /// How `gem`, with `pitch` bytes to a line, is laid out for a framebuffer whose program does
+    /// not say so.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for a layout that only a modifier may name.
+    fn layout(&self, gem: &Gem, pitch: u32) -> Result<Modifier, Errno> {
+        let _ = (gem, pitch);
+        Ok(MOD_LINEAR)
+    }
+
     /// Its display (kernel mode setting: the ioctls that set display modes), if it has one.
     fn kms(&self) -> Option<&crate::kms::Kms> {
         None
@@ -343,6 +399,12 @@ pub trait DrmDriver: Send + Sync {
     ) -> Option<Result<Arc<vm::object::Object>, Errno>> {
         let _ = (file, page, pages);
         None
+    }
+
+    /// `file` let go of its handle for `gem`: a driver that maps buffers by itself, not when
+    /// told, unmaps it from what is the file's.
+    fn handle_closed(&self, file: u64, gem: &Arc<Gem>) {
+        let _ = (file, gem);
     }
 
     /// A file of this card closed (its last reference went): the driver

@@ -102,6 +102,53 @@ pub(crate) fn mode_of(code: u8) -> Option<Mode> {
     })
 }
 
+/// The code of `m`, and whether it is 16 to 9 (`drm_match_cea_mode`). The
+/// first of two with the same timings.
+pub(crate) fn code_of(m: &Mode) -> Option<(u8, bool)> {
+    let plain = |m: &Mode| Mode {
+        clock_khz: 0,
+        kind: 0,
+        ..*m
+    };
+    let t = VICS.iter().find(|t| {
+        let times = |a: u64, b| u32::try_from(u64::from(t.clock_khz) * a / b).unwrap_or(0);
+        let near = |khz: u32| m.clock_khz.abs_diff(khz) <= 10;
+        (near(t.clock_khz) || near(times(1000, 1001)) || near(times(1001, 1000)))
+            && mode_of(t.code).is_some_and(|o| plain(&o) == plain(m))
+    })?;
+    Some((t.code, !matches!(t.code, 1 | 2 | 17)))
+}
+
+/// What an HDMI monitor says of itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hdmi {
+    /// The fastest clock it takes, in kHz, if it says.
+    pub max_khz: Option<u32>,
+}
+
+/// HDMI's vendor block (tag 3) in one CTA-861 block.
+pub(crate) fn hdmi(b: &[u8; BLOCK]) -> Option<Hdmi> {
+    /// The number of HDMI's makers, lowest byte first.
+    const HDMI: [u8; 3] = [0x03, 0x0c, 0x00];
+    let dtd = usize::from(b[2]);
+    let sum = b.iter().fold(0u8, |a, x| a.wrapping_add(*x));
+    if b[0] != TAG || sum != 0 || b[1] < 3 || !(4..BLOCK).contains(&dtd) {
+        return None;
+    }
+    let mut blocks = &b[4..dtd];
+    while let Some((head, rest)) = blocks.split_first() {
+        let (block, after) = rest.split_at_checked(usize::from(head & 0x1f))?;
+        if head >> 5 == 3 && block.starts_with(&HDMI) {
+            let max = block.get(6).filter(|m| **m != 0);
+            return Some(Hdmi {
+                max_khz: max.map(|m| u32::from(*m) * 5000),
+            });
+        }
+        blocks = after;
+    }
+    None
+}
+
 /// The modes one CTA-861 block gives: the video data block's codes, then
 /// the detailed timings after the data blocks. Empty for a block that is not
 /// CTA-861, does not sum to zero, or is malformed.

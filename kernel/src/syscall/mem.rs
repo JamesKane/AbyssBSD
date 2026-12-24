@@ -327,6 +327,36 @@ pub(super) fn mmap(
         }
         object
     };
+    place(s, addr, len, (prot, max_prot), flags, pageoff, object)
+}
+
+/// Maps `len` bytes of `object` from its page `page` where there is room, shared, for reading and
+/// writing: a driver's request that maps for the program (FreeBSD's `vm_mmap_object`).
+pub(crate) fn map_shared(
+    s: &Sleepable,
+    object: Arc<vm::object::Object>,
+    page: u64,
+    len: u64,
+) -> SysResult {
+    if len == 0 {
+        return Err(Errno::EINVAL);
+    }
+    let object = Backing::Object(object, page, false, None, Prefault::None);
+    place(s, 0, len, (Prot::RW, Prot::RW), MAP_SHARED, 0, object)
+}
+
+/// Finds the place for a mapping, within the process's limits, and makes it. `flags` were checked.
+fn place(
+    s: &Sleepable,
+    addr: u64,
+    len: u64,
+    (prot, max_prot): (Prot, Prot),
+    flags: u32,
+    pageoff: u64,
+    object: Backing,
+) -> SysResult {
+    let guard = flags & MAP_GUARD != 0;
+    let stack = flags & MAP_STACK != 0;
     let len = len.checked_add(pageoff).ok_or(Errno::ENOMEM)?;
     let addr = if flags & MAP_FIXED != 0 {
         addr.wrapping_sub(pageoff)

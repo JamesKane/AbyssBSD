@@ -16,6 +16,16 @@ impl drm::UserMemory for UserCopies {
     fn copy_out(&self, dst: u64, src: &[u8]) -> Result<(), Errno> {
         crate::uaccess::copy_out(dst, src).map_err(|_| Errno::EFAULT)
     }
+
+    fn map(
+        &self,
+        s: &sched::Sleepable,
+        object: alloc::sync::Arc<vm::object::Object>,
+        page: u64,
+        len: u64,
+    ) -> Result<u64, Errno> {
+        crate::syscall::mem::map_shared(s, object, page, len)
+    }
 }
 
 /// A frame timer: a softclock callout, so its handler runs in thread
@@ -45,6 +55,17 @@ pub(crate) fn init() {
         // `clock_gettime(CLOCK_MONOTONIC)`'s clock: event stamps and the
         // absolute timeouts programs pass are read against it.
         now_ns: crate::timers::now,
+        wait_timeout: |s, q, cond, ns| crate::time::wait_timeout(s, q, cond, ns),
+        wait_interruptible: |s, q, cond, ns| match crate::time::wait_interruptible(
+            s,
+            q,
+            cond,
+            Some(ns),
+        ) {
+            crate::time::Wait::Done => Ok(true),
+            crate::time::Wait::TimedOut => Ok(false),
+            crate::time::Wait::Interrupted => Err(sched::Interrupted),
+        },
         ticker: || alloc::boxed::Box::new(FrameTimer(crate::softclock::Callout::new())),
         export_dmabuf: crate::syscall::dmabuf::export,
         import_dmabuf: crate::syscall::dmabuf::import,
@@ -55,6 +76,7 @@ pub(crate) fn init() {
         import_eventfd: crate::syscall::dmabuf::import_eventfd,
         sysctl: |s, f| crate::sysctl::with(s, |t| f(t)),
         firmware: crate::firmware_files::read,
+        memory: || crate::vmmeter::pages().0 * 4096,
         tunable: |name| crate::boot::value(name).and_then(|v| v.parse().ok()),
     });
 }

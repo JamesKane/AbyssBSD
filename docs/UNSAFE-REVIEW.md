@@ -1339,10 +1339,22 @@ FILES: 48 reviewed of 48
     raw pointer and length (volatile writes), as device memory shared with another writer.
     - Resolution: fixed (`vt::Display` holds a `vt::Pixels` object, in the kernel a raw pointer and a length, `console::FramePixels`; no reference to the framebuffer is made once the early console is gone).
 
+### kernel/src/hwpstate.rs
+- Sites: 2
+- Invariants: MPERF/APERF read only after CPUID leaf 6 says they exist, with interrupts off on the
+  core being measured (moved here from `hwpstate_amd.rs`).
+- Findings: none
+
 ### kernel/src/hwpstate_amd.rs
-- Sites: 8
-- Invariants: CPPC MSRs exist per CPUID and change only the core's performance controller;
-  MPERF/APERF read only after CPUID leaf 6 says they exist.
+- Sites: 6
+- Invariants: CPPC MSRs exist per CPUID and change only the core's performance controller.
+- Findings: none
+
+### kernel/src/hwpstate_intel.rs
+- Sites: 2
+- Invariants: the only registers reachable are `cpufreq::intel_hwp::Msr`'s five, which change
+  only the core's performance controller; the fault-tolerant accessors survive one that is
+  missing (`IA32_HWP_REQUEST_PKG` faults on the i3-8100T).
 - Findings: none
 
 ### kernel/src/intc.rs
@@ -5102,4 +5114,24 @@ constant.
 
 ### kernel/src/mm/mod.rs, mm/space.rs, mm/dma.rs, smp.rs, firmware.rs, console.rs (callers)
 - Invariants: unchanged. Two assertions at compile time: tags only where flushes are broadcast, and break-before-make only there.
+- Findings: none.
+
+## The Intel display takes over (2026-12-23)
+
+The author's self-review (Claude Opus 5.6).
+
+### arch/x86_64/src/cpu.rs (`flush_cache_range`)
+- Invariants: as before, the caller's range is mapped and readable. `CLFLUSHOPT` is used only where CPUID leaf 7 reports it; it is ordered with earlier stores to other lines only by a fence, so there is one before and one after.
+- Findings: none.
+
+### drivers/gpu/intel/drmn/src/card_tests.rs
+- Invariants: host tests may block (`Sleepable::assume`); `HeapPages` lends no address (the default `page_ptr`), and has no page tables to unmap from.
+- Findings: none.
+
+## Commits that wait for their drawing (2026-12-24)
+
+The author's self-review (Claude Opus 5.6).
+
+### kernel/src/exports.rs (addition: `arc_commits`)
+- Invariants: `arc_commits` is `drop_slow!` for `Arc<drm::later::Worker>`, named by its defining path, as the others.
 - Findings: none.

@@ -184,6 +184,12 @@ impl FdTable {
         self.slots.len()
     }
 
+    /// The memory devices hold for its open files, in pages.
+    pub(crate) fn held_pages(&self) -> u64 {
+        let all = self.slots.iter().flatten();
+        all.map(|s| s.file.held_pages()).sum()
+    }
+
     /// How many descriptors are open (`filedesc_nfiles`).
     pub(crate) fn count(&self) -> usize {
         self.slots.iter().filter(|s| s.is_some()).count()

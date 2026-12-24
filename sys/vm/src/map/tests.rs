@@ -385,6 +385,27 @@ fn inheritance_share_zero_and_none() {
 }
 
 #[test]
+fn a_child_reads_shared_memory_that_only_allows_writes() {
+    let pages = Pages::new();
+    let mut parent = Proc::new(pages);
+    parent.mmap(0, 2);
+    parent.mmap(2, 1);
+    parent.map.set_inherit(range(0, 2), Inherit::Share).unwrap();
+    parent.mprotect(0, 3, Prot::WRITE).unwrap();
+    parent.write(0, 9).unwrap();
+    parent.write(2, 9).unwrap();
+    let mut child = parent.fork();
+    assert_eq!(child.read(0), Ok(9));
+    // Nobody wrote this one, and that one is not shared.
+    assert_eq!(child.read(1), Err(FaultError::Protection));
+    assert_eq!(child.read(2), Err(FaultError::Protection));
+    assert_eq!(
+        child.access(0, Access::Execute),
+        Err(FaultError::Protection)
+    );
+}
+
+#[test]
 fn sharing_a_copy_on_write_entry_shares_a_private_copy() {
     let pages = Pages::new();
     let mut a = Proc::new(pages);

@@ -102,6 +102,7 @@ fn main() {
 
     let fence = source("sys/drm/src/fence.rs");
     let fence = replace(&fence, "use abi::", "use crate::abi::");
+    let fence = replace(&fence, "use sched::", "use crate::sched::");
     let fence = replace(&fence, "use sync::", "use crate::sync::");
     let fence = replace(&fence, "use vfs::", "use crate::vfs::");
     write("fence", &fence);

@@ -1,0 +1,18 @@
+[package]
+name = "ichsmb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bus = { path = "../../../../sys/bus" }
+devtree = { path = "../../../../lib/firmware/devtree" }
+irq = { path = "../../../../sys/irq" }
+pci = { path = "../../../../sys/pci" }
+sched = { path = "../../../../sys/sched" }
+smbus = { path = "../../../../sys/smbus" }
+sync = { path = "../../../../sys/sync" }
+
+[lints]
+workspace = true

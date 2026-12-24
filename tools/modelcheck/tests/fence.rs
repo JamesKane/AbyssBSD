@@ -41,6 +41,11 @@ mod vfs {
     }
 }
 
+mod sched {
+    pub(crate) struct Interrupted;
+    pub(crate) struct Sleepable;
+}
+
 mod syncobj {
     use crate::abi::errno::Errno;
     use crate::vfs::event::Wake;
@@ -50,6 +55,27 @@ mod syncobj {
         fn signaled(&self) -> bool;
         fn outcome(&self) -> Option<Result<(), Errno>>;
         fn register(&self, w: &Arc<dyn Wake>);
+        #[expect(dead_code, reason = "fence.rs implements it")]
+        fn wait(&self, s: &crate::sched::Sleepable, ns: u64) -> bool;
+        #[expect(dead_code, reason = "fence.rs implements it")]
+        fn wait_interruptible(
+            &self,
+            s: &crate::sched::Sleepable,
+            ns: u64,
+        ) -> Result<bool, crate::sched::Interrupted>;
+    }
+
+    /// Asleep in the kernel; the checker's waiters look for themselves.
+    pub(crate) fn wait_for_word(f: &dyn Fence, _: &crate::sched::Sleepable, _: u64) -> bool {
+        f.signaled()
+    }
+
+    pub(crate) fn wait_for_word_or_signal(
+        f: &dyn Fence,
+        _: &crate::sched::Sleepable,
+        _: u64,
+    ) -> Result<bool, crate::sched::Interrupted> {
+        Ok(f.signaled())
     }
 }
 

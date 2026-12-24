@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "lib/base/export",
     "modules/amdgpu",
+    "modules/i915kms",
     "modules/ktest-edu",
     "modules/ktest-fs",
     "modules/linlondp",
@@ -33,6 +34,9 @@ members = [
     "drivers/misc/edu",
     "drivers/monitoring/amdsmn",
     "drivers/monitoring/amdtemp",
+    "drivers/monitoring/pchtherm",
+    "drivers/bus/smbus/ichsmb",
+    "drivers/misc/tpm",
     "platform/apple/mac/smc",
     "drivers/net/bge",
     "drivers/time/atrtc",
@@ -53,6 +57,7 @@ members = [
     "drivers/watchdog/ichwd",
     "drivers/net/igc",
     "drivers/gpu/amd/drmn",
+    "drivers/gpu/intel/drmn",
     "drivers/gpu/nvidia/drmn",
     "drivers/block/nvme",
     "drivers/net/re",
@@ -102,6 +107,7 @@ members = [
     "drivers/gpu/common/drm-fourcc",
     "drivers/gpu/common/edid",
     "drivers/sound/hda/hw",
+    "drivers/gpu/intel/i915",
     "drivers/gpu/nvidia/nvgpu",
     "drivers/gpu/arm/panthor/hw",
     "lib/data/elf",
@@ -120,6 +126,8 @@ members = [
     "lib/base/radix",
     "lib/cpu/iommu",
     "drivers/gpu/common/kms-check",
+    "drivers/gpu/common/displayport",
+    "drivers/gpu/common/range-alloc",
     "lib/base/ktest",
     "lib/base/logring",
     "lib/base/textdump",
@@ -151,6 +159,7 @@ members = [
     "sys/gpio",
     "sys/hid",
     "sys/iicbus",
+    "sys/smbus",
     "sys/iommu",
     "sys/inet",
     "sys/kld",
@@ -201,6 +210,9 @@ default-members = [
     "drivers/misc/edu",
     "drivers/monitoring/amdsmn",
     "drivers/monitoring/amdtemp",
+    "drivers/monitoring/pchtherm",
+    "drivers/bus/smbus/ichsmb",
+    "drivers/misc/tpm",
     "platform/apple/mac/smc",
     "drivers/net/bge",
     "drivers/time/atrtc",
@@ -220,6 +232,7 @@ default-members = [
     "drivers/watchdog/ichwd",
     "drivers/net/igc",
     "drivers/gpu/amd/drmn",
+    "drivers/gpu/intel/drmn",
     "drivers/gpu/nvidia/drmn",
     "drivers/block/nvme",
     "drivers/net/re",
@@ -267,6 +280,7 @@ default-members = [
     "drivers/gpu/common/drm-fourcc",
     "drivers/gpu/common/edid",
     "drivers/sound/hda/hw",
+    "drivers/gpu/intel/i915",
     "drivers/gpu/nvidia/nvgpu",
     "drivers/gpu/arm/panthor/hw",
     "lib/data/elf",
@@ -284,6 +298,8 @@ default-members = [
     "lib/base/radix",
     "lib/cpu/iommu",
     "drivers/gpu/common/kms-check",
+    "drivers/gpu/common/displayport",
+    "drivers/gpu/common/range-alloc",
     "lib/base/ktest",
     "lib/base/logring",
     "lib/base/textdump",
@@ -315,6 +331,7 @@ default-members = [
     "sys/gpio",
     "sys/hid",
     "sys/iicbus",
+    "sys/smbus",
     "sys/iommu",
     "sys/inet",
     "sys/kld",
@@ -395,6 +412,15 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.nvgpu]
+opt-level = 2
+
+[profile.dev.package.module-i915kms]
+opt-level = 2
+
+[profile.dev.package.drmn-intel]
+opt-level = 2
+
+[profile.dev.package.i915]
 opt-level = 2
 
 [profile.dev.package.module-linlondp]

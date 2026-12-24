@@ -488,6 +488,41 @@ pub(crate) mod ktests {
     }
 
     ktest! {
+        /// A child added by name keeps the name while detached, so it can
+        /// be attached by it again, and what its driver added elsewhere in
+        /// the tree goes and comes back with it, once.
+        fn devctl_detached_named_child_keeps_its_name() {
+            let s = cx();
+            let m = bus::manager();
+            let d2 = open(&s, b"devctl2").unwrap();
+            let ask = |req: u32, name: &str| d2.ioctl(&s, req, &mut devreq(name, 0));
+            let served = || {
+                m.wait_idle(&s);
+                m.snapshot(&s).iter().filter(|n| n.2.starts_with("ktserved")).count()
+            };
+            let nodes = || m.snapshot(&s).len();
+            let before = nodes();
+            let id = m.add_child(&s, m.root(), bus::Ident::Nexus("ktserving"), None, alloc::vec![], &[]);
+            assert_eq!(served(), 1);
+            assert_eq!(nodes(), before + 2);
+            for _ in 0..2 {
+                assert_eq!(ask(DEV_DETACH, "ktserving7"), Ok(()));
+                assert_eq!(served(), 0);
+                assert_eq!(nodes(), before + 1, "what it added is gone");
+                assert_eq!(ask(DEV_DETACH, "ktserving7"), Err(Errno::ENXIO));
+                assert_eq!(m.lookup("ktserving7", &s), Some(id));
+                assert_eq!(m.lookup("ktserving0", &s), None);
+                assert_eq!(ask(DEV_ATTACH, "ktserving7"), Ok(()));
+                assert_eq!(served(), 1);
+            }
+            m.delete_child(id, bus::DetachReason::Gone, &s);
+            assert_eq!(nodes(), before);
+            assert_eq!(ask(DEV_ATTACH, "ktserving7"), Err(Errno::ENOENT));
+            let _ = m.take_events();
+        }
+    }
+
+    ktest! {
         /// An attach of the NVMe controller that fails after the
         /// controller was enabled leaves it unable to master the bus before
         /// the queues it was given are freed, whether the driver turned it

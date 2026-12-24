@@ -324,6 +324,30 @@ pub fn prefetch_write<T>(p: *const T) {
     unsafe { asm!("prefetchw [{}]", in(reg) p, options(nostack, preserves_flags)) };
 }
 
+/// The bytes a `CLFLUSH` covers, and whether the CPU has `CLFLUSHOPT`: the
+/// same, but lines need not wait for each other, which makes a picture's
+/// worth several times faster (`pmap_invalidate_cache_range_clflushopt`).
+fn cache_flush() -> (usize, bool) {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    /// Asked once: under a hypervisor each `CPUID` is an exit. The line in
+    /// bytes, plus 1 with `CLFLUSHOPT`; 0 before that.
+    static KNOWN: AtomicU32 = AtomicU32::new(0);
+    let mut known = KNOWN.load(Ordering::Relaxed);
+    if known == 0 {
+        // CPUID.1:EBX[15:8] is the CLFLUSH line size in quadwords;
+        // CPUID.7.0:EBX[23] is CLFLUSHOPT.
+        known = match (core::arch::x86_64::__cpuid(1).ebx >> 8) & 0xff {
+            0 => 64,
+            q => q * 8,
+        };
+        if core::arch::x86_64::__cpuid(0).eax >= 7 {
+            known |= (core::arch::x86_64::__cpuid_count(7, 0).ebx >> 23) & 1;
+        }
+        KNOWN.store(known, Ordering::Relaxed);
+    }
+    ((known & !1) as usize, known & 1 != 0)
+}
+
 /// Writes the cache lines of `[start, start + len)` back to memory and
 /// evicts them from every cache in the system (`CLFLUSH`, which acts on all
 /// cores' caches, where `WBINVD` acts on this core's alone), before a reset:
@@ -337,13 +361,18 @@ pub fn prefetch_write<T>(p: *const T) {
 ///
 /// The range must be mapped and readable.
 pub(crate) unsafe fn flush_cache_range(start: *const u8, len: usize) {
-    // CPUID.1:EBX[15:8] is the CLFLUSH line size in quadwords.
-    let line = match (core::arch::x86_64::__cpuid(1).ebx >> 8) & 0xff {
-        0 => 64,
-        q => q as usize * 8,
-    };
+    let (line, unordered) = cache_flush();
     let mut at = start as usize & !(line - 1);
     let end = start as usize + len;
+    // SAFETY: a fence; no memory is touched. CLFLUSHOPT is ordered with the
+    // stores before it to other lines only by one.
+    unsafe { asm!("mfence", options(nostack, preserves_flags)) };
+    while unordered && at < end {
+        // SAFETY: the caller guarantees the range is mapped, and the CPU has
+        // the instruction; it changes no data.
+        unsafe { asm!("clflushopt [{}]", in(reg) at, options(nostack, preserves_flags)) };
+        at += line;
+    }
     while at < end {
         // SAFETY: the caller guarantees the range is mapped; CLFLUSH
         // changes no data.

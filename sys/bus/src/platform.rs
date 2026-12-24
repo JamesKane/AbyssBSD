@@ -87,6 +87,12 @@ pub unsafe trait Platform: Sync {
         let _ = sig;
         None
     }
+    /// A copy of `len` bytes at `pa`, if they are RAM the firmware keeps for
+    /// itself: what it left for a driver outside any table.
+    fn firmware_memory(&self, pa: u64, len: usize) -> Option<alloc::vec::Vec<u8>> {
+        let _ = (pa, len);
+        None
+    }
     /// A console line (attach messages, diagnostics).
     fn log(&self, args: core::fmt::Arguments<'_>);
 }

@@ -378,3 +378,56 @@ fn a_real_monitors_edid_gives_its_name_modes_and_audio() {
     assert_eq!(d.audio.speakers, 1);
     assert!(d.audio.basic);
 }
+
+#[test]
+fn a_real_monitors_older_timings_and_hdmi() {
+    let data = dell();
+    let d = parse(&data).unwrap();
+    let names: Vec<_> = listed(&data, &d)
+        .iter()
+        .map(|m| (m.hdisplay, m.vdisplay, m.refresh_hz()))
+        .collect();
+    // 640x480 and 1920x1080 at 60 are in the list of codes.
+    let want = [
+        (800, 600, 60),
+        (640, 480, 75),
+        (720, 400, 70),
+        (1280, 1024, 75),
+        (1024, 768, 75),
+        (1024, 768, 60),
+        (800, 600, 75),
+        (1152, 864, 75),
+        (1280, 1024, 60),
+    ];
+    assert_eq!(names, want);
+    assert_eq!(hdmi(&data), Some(Hdmi { max_khz: None }));
+    assert_eq!(hdmi(&data[..BLOCK]), None);
+    let codes: Vec<_> = d
+        .modes
+        .iter()
+        .map(|m| vic_of(m).map_or(0, |c| c.0))
+        .collect();
+    assert_eq!(codes, [16, 4, 2, 1, 31, 17, 19, 0]);
+    let mut slower = d.modes[0];
+    slower.clock_khz = 148_352;
+    assert_eq!(vic_of(&slower), Some((16, true)));
+    // What drm-kmod gives for this monitor, in kHz.
+    let clocks: Vec<_> = d
+        .modes
+        .iter()
+        .map(|m| other_rate(m).map(|o| o.clock_khz))
+        .collect();
+    let want = [148_352, 74_176, 27_027, 25_175].map(Some);
+    assert_eq!(clocks[..4], want);
+    assert_eq!(clocks[4..], [None; 4]);
+    assert_eq!(other_rate(&slower).unwrap().clock_khz, 148_500);
+    // No cut or changed byte panics.
+    for n in 0..data.len() {
+        let _ = (hdmi(&data[..n]), listed(&data[..n], &d));
+        let mut b = data.clone();
+        for v in [0, 0x7f, 0xff] {
+            b[n] = v;
+            let _ = (hdmi(&b), listed(&b, &d));
+        }
+    }
+}

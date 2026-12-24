@@ -699,6 +699,8 @@ While working on a feature, four environment variables shorten the loop (and pas
   the server and the kernel's discipline to be locked (`TIME_OK`, `STA_PLL`).
 - `ABYSS_ATF_TIMEOUT=30`: each case's limit instead of kyua's 300 seconds, so that a hang costs
   little.
+- `ABYSS_SWTPM=/path/to/swtpm`: the software TPM for the `x86_64-tpm` and `aarch64-tpm` cases,
+  which are skipped if neither it nor `swtpm` on the path runs.
 - `ABYSS_TEST_ONLY=kernel::tests::user_memory::cd9660_reads_as_freebsd_reads_it,...`: the boot
   cases run only those kernel tests (the kernel's `abyss.test.only`), each name a prefix of the
   tests' paths.
@@ -707,7 +709,7 @@ While working on a feature, four environment variables shorten the loop (and pas
 - `ABYSS_REMOTE_DIR=abyss/src-other`: the server mirror to use instead of `abyss/src`, for a second
   worktree whose remote runs would otherwise overwrite the first's.
 
-None of them is for a milestone's runs.
+None of them but `ABYSS_SWTPM` is for a milestone's runs.
 
 ### Rules
 

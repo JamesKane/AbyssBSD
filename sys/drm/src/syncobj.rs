@@ -89,6 +89,38 @@ pub trait Fence: Send + Sync {
         self.signaled()
     }
 
+    /// Whether it ends before any later job of the ring `ring` begins, so that those need not
+    /// wait for it. Drivers choose the numbers, and no two rings of any may share one while a
+    /// fence of either lives.
+    fn is_ordered_in(&self, ring: usize) -> bool {
+        let _ = ring;
+        false
+    }
+
+    /// Work of `priority` waits for it: what it stands for is to be as important, where the
+    /// driver has priorities.
+    fn raise(&self, priority: i32) {
+        let _ = priority;
+    }
+
+    /// [`Fence::wait`] for a program, which a signal ends. The default looks for one now and
+    /// then.
+    ///
+    /// # Errors
+    ///
+    /// [`sched::Interrupted`] for the signal.
+    fn wait_interruptible(
+        &self,
+        s: &sched::Sleepable,
+        ns: u64,
+    ) -> Result<bool, sched::Interrupted> {
+        #[cfg(not(test))]
+        if sched::current().is_interrupted() {
+            return Err(sched::Interrupted);
+        }
+        Ok(self.wait(s, ns.min(20_000_000)))
+    }
+
     /// Tells it that someone needs it finished by `ns` (nanoseconds of
     /// uptime, as the wait's timeout is), so a driver may raise the clock
     /// of what runs it. The default does nothing.
@@ -103,6 +135,49 @@ pub trait Fence: Send + Sync {
     fn register(&self, w: &Arc<dyn Wake>) {
         let _ = w;
     }
+}
+
+/// The threads asleep in [`wait_for_word`].
+struct Sleepers(sched::WaitQueue);
+
+impl Wake for Sleepers {
+    fn wake(&self) {
+        self.0.wake_all();
+    }
+}
+
+fn sleepers() -> Option<&'static Arc<Sleepers>> {
+    static SLEEPERS: sync::Once<Arc<Sleepers>> = sync::Once::new();
+    if SLEEPERS.get().is_none() {
+        // Another may have been first.
+        let _ = SLEEPERS.set(Arc::new(Sleepers(sched::WaitQueue::new())));
+    }
+    SLEEPERS.get()
+}
+
+/// [`Fence::wait`] for a fence whose only word of its end is [`Fence::register`]'s.
+pub(crate) fn wait_for_word(f: &dyn Fence, s: &sched::Sleepable, ns: u64) -> bool {
+    let (Some(env), Some(sleepers)) = (crate::env(), sleepers()) else {
+        sched::yield_now();
+        return f.signaled();
+    };
+    let w: Arc<dyn Wake> = Arc::<Sleepers>::clone(sleepers);
+    f.register(&w);
+    (env.wait_timeout)(s, &sleepers.0, &mut || f.signaled(), ns)
+}
+
+/// [`wait_for_word`], ended by a signal too.
+pub(crate) fn wait_for_word_or_signal(
+    f: &dyn Fence,
+    s: &sched::Sleepable,
+    ns: u64,
+) -> Result<bool, sched::Interrupted> {
+    let Some(sleepers) = sleepers() else {
+        return Ok(f.signaled());
+    };
+    let w: Arc<dyn Wake> = Arc::<Sleepers>::clone(sleepers);
+    f.register(&w);
+    crate::wait_interruptible(s, &sleepers.0, &mut || f.signaled(), ns)
 }
 
 /// A fence that has already finished.
@@ -130,15 +205,23 @@ impl Fence for All {
     }
 
     fn wait(&self, s: &sched::Sleepable, ns: u64) -> bool {
-        // The first unfinished one gets the time; the rest are asked
-        // after.
-        match self.0.iter().find(|f| !f.signaled()) {
-            Some(f) => {
-                let _ = f.wait(s, ns);
-                self.signaled()
-            }
-            None => true,
-        }
+        // One after the other, in the same time.
+        let now = || crate::env().map_or(0, |env| (env.now_ns)());
+        let end = now().saturating_add(ns);
+        self.0
+            .iter()
+            .all(|f| f.signaled() || f.wait(s, end.saturating_sub(now())))
+    }
+
+    fn raise(&self, priority: i32) {
+        self.0
+            .iter()
+            .filter(|f| !f.signaled())
+            .for_each(|f| f.raise(priority));
+    }
+
+    fn is_ordered_in(&self, ring: usize) -> bool {
+        self.0.iter().all(|f| f.signaled() || f.is_ordered_in(ring))
     }
 
     fn set_deadline(&self, ns: u64) {

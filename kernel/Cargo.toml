@@ -56,11 +56,13 @@ acpi-platform = { path = "../lib/firmware/acpi-platform" }
 aml = { path = "../lib/firmware/aml" }
 driver-table = { path = "table" }
 iicbus = { path = "../sys/iicbus" }
+smbus = { path = "../sys/smbus" }
 cam = { path = "../sys/cam" }
 random = { path = "../sys/random" }
 storage = { path = "../sys/storage" }
 textdump = { path = "../lib/base/textdump" }
 ufs = { path = "../lib/fs/ufs" }
+tpm = { path = "../drivers/misc/tpm" }
 virtio-random = { path = "../drivers/char/virtio-random" }
 watchdog = { path = "../sys/watchdog" }
 demangle = { path = "../lib/data/demangle" }

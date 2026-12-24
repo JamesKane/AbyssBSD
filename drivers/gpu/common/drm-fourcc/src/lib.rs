@@ -191,6 +191,35 @@ pub fn lookup(format: Fourcc) -> Option<&'static FormatInfo> {
     FORMATS.iter().find(|f| f.format == format)
 }
 
+/// The description of `format` in the layout `modifier`, which may add planes:
+/// Intel's compression has a second one, with a byte for 8 by 16 pixels
+/// (`skl_ccs_formats`).
+#[must_use]
+pub fn lookup_in(format: Fourcc, modifier: Modifier) -> Option<FormatInfo> {
+    let info = *lookup(format)?;
+    if modifier != MOD_INTEL_Y_COMPRESSED {
+        return Some(info);
+    }
+    (info.planes == 1 && info.cpp[0] == 4 && !info.is_yuv).then_some(FormatInfo {
+        planes: 2,
+        cpp: [4, 1, 0],
+        hsub: 8,
+        vsub: 16,
+        ..info
+    })
+}
+
+/// A tile of `modifier`: bytes to its line, and lines. `None` for a layout
+/// without any, or one this table lacks.
+#[must_use]
+pub const fn tile(modifier: Modifier) -> Option<(u32, u32)> {
+    match modifier {
+        MOD_INTEL_X => Some((512, 8)),
+        MOD_INTEL_Y | MOD_INTEL_Y_COMPRESSED => Some((128, 32)),
+        _ => None,
+    }
+}
+
 impl FormatInfo {
     /// Width in pixels of plane `plane` for a framebuffer `width` wide.
     #[must_use]
@@ -248,6 +277,13 @@ pub const MOD_LINEAR: Modifier = Modifier(0);
 /// `DRM_FORMAT_MOD_INVALID`: "no modifier given", never valid in a
 /// framebuffer that sets `DRM_MODE_FB_MODIFIERS`.
 pub const MOD_INVALID: Modifier = Modifier::new(VENDOR_NONE, (1 << 56) - 1);
+/// `I915_FORMAT_MOD_X_TILED`.
+pub const MOD_INTEL_X: Modifier = Modifier::new(VENDOR_INTEL, 1);
+/// `I915_FORMAT_MOD_Y_TILED`.
+pub const MOD_INTEL_Y: Modifier = Modifier::new(VENDOR_INTEL, 2);
+/// `I915_FORMAT_MOD_Y_TILED_CCS`: Y tiles, and a plane that tells which are
+/// compressed.
+pub const MOD_INTEL_Y_COMPRESSED: Modifier = Modifier::new(VENDOR_INTEL, 4);
 pub const VENDOR_NONE: u8 = 0;
 pub const VENDOR_INTEL: u8 = 0x01;
 pub const VENDOR_AMD: u8 = 0x02;
@@ -280,7 +316,8 @@ pub enum FbError {
     /// The offset and the plane's bytes overflow, or the pitch is not
     /// aligned to the format's pixel size.
     Overflow,
-    /// A linear framebuffer's pitch must be a multiple of its `cpp`.
+    /// A linear framebuffer's pitch must be a multiple of its `cpp`, a tiled
+    /// one's pitches and offsets one of its tiles.
     PitchUnaligned,
 }
 
@@ -292,7 +329,8 @@ pub enum FbError {
 ///
 /// An [`FbError`] naming the first rule it breaks.
 pub fn check_fb(req: &FbRequest, max_width: u32, max_height: u32) -> Result<[u64; 3], FbError> {
-    let info = lookup(req.format).ok_or(FbError::UnknownFormat)?;
+    let info = lookup_in(req.format, req.modifier).ok_or(FbError::UnknownFormat)?;
+    let tile = tile(req.modifier);
     if req.width == 0 || req.height == 0 || req.width > max_width || req.height > max_height {
         return Err(FbError::ZeroSize);
     }
@@ -318,7 +356,16 @@ pub fn check_fb(req: &FbRequest, max_width: u32, max_height: u32) -> Result<[u64
         {
             return Err(FbError::PitchUnaligned);
         }
-        let lines = u64::from(info.plane_height(plane, req.height));
+        let mut lines = u64::from(info.plane_height(plane, req.height));
+        if let Some((width, height)) = tile {
+            // Whole tiles, from the start of one.
+            if !req.pitches[plane].is_multiple_of(width)
+                || !req.offsets[plane].is_multiple_of(width * height)
+            {
+                return Err(FbError::PitchUnaligned);
+            }
+            lines = lines.next_multiple_of(u64::from(height));
+        }
         let bytes = lines
             .checked_mul(u64::from(req.pitches[plane]))
             .and_then(|b| b.checked_add(u64::from(req.offsets[plane])))
@@ -354,6 +401,26 @@ mod tests {
             }
             assert!(!a.name.is_empty());
         }
+    }
+
+    #[test]
+    fn tiled() {
+        let mut r = rq(format::XRGB8888, 1920, 1080);
+        r.modifier = MOD_INTEL_Y_COMPRESSED;
+        (r.handles, r.pitches) = ([1, 1, 0, 0], [7680, 256, 0, 0]);
+        r.offsets[1] = 7680 * 1088;
+        let sizes = [7680 * 1088, 7680 * 1088 + 256 * 96, 0];
+        assert_eq!(check_fb(&r, 8192, 8192), Ok(sizes));
+        for (pitch, offset) in [(128, 4096), (300, 4096), (256, 512)] {
+            (r.pitches[1], r.offsets[1]) = (pitch, offset);
+            assert!(check_fb(&r, 8192, 8192).is_err());
+        }
+        r.format = format::RGB565;
+        assert_eq!(check_fb(&r, 8192, 8192), Err(FbError::UnknownFormat));
+        let mut r = rq(format::RGB565, 100, 9);
+        r.modifier = MOD_INTEL_X;
+        (r.handles[0], r.pitches[0]) = (1, 512);
+        assert_eq!(check_fb(&r, 8192, 8192), Ok([8192, 0, 0]));
     }
 
     fn rq(format: Fourcc, w: u32, h: u32) -> FbRequest {

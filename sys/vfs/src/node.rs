@@ -641,6 +641,11 @@ pub trait CharDevice: Send + Sync {
         let _ = (page, pages);
         Err(Errno::ENODEV)
     }
+    /// The pages of memory it holds for this open file, which no address space need map: who has
+    /// it open answers for them when memory runs out.
+    fn held_pages(&self) -> u64 {
+        0
+    }
     /// Its kind, as `FIODTYPE` reports it (FreeBSD's `d_flags &
     /// D_TYPEMASK`): [`D_DISK`], [`D_TTY`], or 0.
     fn dtype(&self) -> u32 {

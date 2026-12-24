@@ -59,6 +59,7 @@ macro_rules! drivers {
             hda_driver::HDAPCM,
             snd_dummy::DRIVER,
             virtio_random::DRIVER,
+            tpm::DRIVER,
             virtio_input::DRIVER,
             virtio_gpu::DRIVER,
             xhci_driver::PCI,
@@ -88,6 +89,7 @@ macro_rules! drivers {
 pub static X86_64: &[DriverDecl] = drivers![
     acpi::PCIB,
     acpi::PCI_PCI_BRIDGE,
+    acpi::WMI,
     isa::ISAB,
     isa::ISA,
     atrtc::DRIVER,
@@ -98,6 +100,10 @@ pub static X86_64: &[DriverDecl] = drivers![
     amdsbwd::DRIVER,
     amdsmn::DRIVER,
     amdtemp::DRIVER,
+    pchtherm::DRIVER,
+    ichsmb::DRIVER,
+    smbus::SMBUS,
+    smbus::SMB,
     asmc::DRIVER,
 ];
 

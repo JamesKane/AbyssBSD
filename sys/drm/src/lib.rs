@@ -32,6 +32,7 @@ pub mod gem;
 mod ioctl;
 pub mod kms;
 mod kms_ioctl;
+pub mod later;
 mod live;
 pub mod resv;
 mod sw_sync;
@@ -62,6 +63,15 @@ pub trait UserMemory: Sync {
     fn copy_in(&self, dst: &mut [u8], src: u64) -> Result<(), Errno>;
     /// Copies `src` to user address `dst`.
     fn copy_out(&self, dst: u64, src: &[u8]) -> Result<(), Errno>;
+    /// Maps `len` bytes of `object` from its page `page` into the caller's address space, shared,
+    /// for reading and writing. The address.
+    fn map(
+        &self,
+        s: &sched::Sleepable,
+        object: alloc::sync::Arc<vm::object::Object>,
+        page: u64,
+        len: u64,
+    ) -> Result<u64, Errno>;
 }
 
 /// A one-shot timer whose handler runs in thread context (the kernel's
@@ -83,6 +93,36 @@ pub struct Caller {
     pub superuser: bool,
 }
 
+/// [`Env::wait_timeout`].
+pub type WaitTimeout =
+    fn(&sched::Sleepable, &sched::WaitQueue, &mut dyn FnMut() -> bool, u64) -> bool;
+
+/// [`Env::wait_interruptible`].
+pub type WaitInterruptible = fn(
+    &sched::Sleepable,
+    &sched::WaitQueue,
+    &mut dyn FnMut() -> bool,
+    u64,
+) -> Result<bool, sched::Interrupted>;
+
+/// Sleeps on `q` until `cond` holds, `ns` nanoseconds have passed, or the thread gets a signal;
+/// whether it holds. For drivers' requests.
+///
+/// # Errors
+///
+/// [`sched::Interrupted`] for the signal.
+pub fn wait_interruptible(
+    s: &sched::Sleepable,
+    q: &sched::WaitQueue,
+    cond: &mut dyn FnMut() -> bool,
+    ns: u64,
+) -> Result<bool, sched::Interrupted> {
+    match env() {
+        Some(env) => (env.wait_interruptible)(s, q, cond, ns),
+        None => Ok(cond()),
+    }
+}
+
 /// What the kernel gives the core, once.
 #[allow(
     missing_debug_implementations,
@@ -99,6 +139,11 @@ pub struct Env {
     /// Nanoseconds of uptime, on the clock programs read as
     /// `CLOCK_MONOTONIC`: event time stamps and absolute timeouts use it.
     pub now_ns: fn() -> u64,
+    /// Sleeps on the queue until the condition holds, or that many nanoseconds have passed;
+    /// whether it holds.
+    pub wait_timeout: WaitTimeout,
+    /// The same, ended by a signal too.
+    pub wait_interruptible: WaitInterruptible,
     /// A new timer.
     pub ticker: fn() -> alloc::boxed::Box<dyn Ticker>,
     /// Gives the calling process a descriptor for a dma-buf: close on
@@ -131,6 +176,8 @@ pub struct Env {
     /// The whole firmware file at `path`, read from the root file system by
     /// the calling thread.
     pub firmware: fn(&sched::Sleepable, &str) -> Result<alloc::vec::Vec<u8>, Errno>,
+    /// The system's memory, in bytes.
+    pub memory: fn() -> u64,
     /// The integer value of a loader tunable, if it is set.
     pub tunable: fn(&str) -> Option<i32>,
 }

@@ -151,6 +151,8 @@ pub struct IicIdent {
 pub const VGA_CHILD_AMD: (&str, u16) = ("drmn-amd", 0x1002);
 /// [`VGA_CHILD_AMD`] for an NVIDIA card.
 pub const VGA_CHILD_NVIDIA: (&str, u16) = ("drmn-nvidia", 0x10de);
+/// [`VGA_CHILD_AMD`] for Intel graphics.
+pub const VGA_CHILD_INTEL: (&str, u16) = ("drmn-intel", 0x8086);
 
 /// A driver's match table, for the bus it attaches to.
 #[derive(Clone, Copy, Debug)]

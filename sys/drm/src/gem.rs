@@ -4,8 +4,10 @@
 //!
 //! Behavior reference: `docs/GRAPHICS.md` §4.1, §4.2.
 
-use alloc::sync::Arc;
+use alloc::collections::BTreeMap;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use addr::PAGE_SIZE;
@@ -97,6 +99,10 @@ pub struct Gem {
     range: Option<Arc<dyn core::any::Any + Send + Sync>>,
     /// What its clients say about its contents ([`Gem::metadata`]).
     metadata: sync::SpinLock<Vec<u8>>,
+    /// How many handles name it, in all files.
+    handles: AtomicU32,
+    /// Its number in the card's [`Names`], or 0.
+    name: AtomicU32,
     _live: Live,
 }
 
@@ -143,6 +149,8 @@ impl Gem {
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: None,
             metadata: sync::SpinLock::new(Vec::new()),
+            handles: AtomicU32::new(0),
+            name: AtomicU32::new(0),
             _live: Live::new(),
         }))
     }
@@ -211,6 +219,8 @@ impl Gem {
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: Some(range),
             metadata: sync::SpinLock::new(Vec::new()),
+            handles: AtomicU32::new(0),
+            name: AtomicU32::new(0),
             _live: Live::new(),
         }))
     }
@@ -248,6 +258,12 @@ impl Gem {
     pub fn set_metadata(&self, m: Vec<u8>) {
         let old = core::mem::replace(&mut *self.metadata.lock(), m);
         drop(old);
+    }
+
+    /// Whether any file has a handle of it.
+    #[must_use]
+    pub fn has_handle(&self) -> bool {
+        self.handles.load(Ordering::Relaxed) != 0
     }
 
     /// What the driver tagged it with (the memory range a device buffer
@@ -444,6 +460,8 @@ impl HandleTable {
                 self.slots.len() - 1
             }
         };
+        // Relaxed, here and below: only a count.
+        gem.handles.fetch_add(1, Ordering::Relaxed);
         self.slots[i] = Some(gem);
         u32::try_from(i + 1).map_err(|_| Errno::ENOSPC)
     }
@@ -459,6 +477,9 @@ impl HandleTable {
     pub fn remove(&mut self, handle: u32) -> Option<Arc<Gem>> {
         let i = usize::try_from(handle).ok()?.checked_sub(1)?;
         let g = self.slots.get_mut(i)?.take();
+        if let Some(g) = &g {
+            g.handles.fetch_sub(1, Ordering::Relaxed);
+        }
         while self.slots.last().is_some_and(Option::is_none) {
             self.slots.pop();
         }
@@ -491,10 +512,68 @@ impl HandleTable {
         self.slots.iter().flatten().count()
     }
 
+    /// The pages of all its buffers, a shared one's divided among its handles.
+    #[must_use]
+    pub fn held_pages(&self) -> u64 {
+        let part = |g: &Arc<Gem>| {
+            if g.is_device() {
+                return 0;
+            }
+            let handles = g.handles.load(Ordering::Relaxed).max(1);
+            g.object.resident() as u64 / u64::from(handles)
+        };
+        self.slots.iter().flatten().map(part).sum()
+    }
+
     /// Whether no handle is in use.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+impl Drop for HandleTable {
+    fn drop(&mut self) {
+        for g in self.slots.iter().flatten() {
+            g.handles.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Numbers by which clients of a card share buffers (`GEM_FLINK`, `GEM_OPEN`): the way of older
+/// X clients, before descriptors. A name lasts as long as any file has a handle.
+#[derive(Debug, Default)]
+pub struct Names(BTreeMap<u32, Weak<Gem>>);
+
+impl Names {
+    /// None.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    /// The name of `gem`, which gets one if it has none.
+    ///
+    /// # Errors
+    ///
+    /// `ENOSPC` when all are taken.
+    pub fn name(&mut self, gem: &Arc<Gem>) -> Result<u32, Errno> {
+        let now = gem.name.load(Ordering::Relaxed);
+        if now != 0 {
+            return Ok(now);
+        }
+        self.0.retain(|_, g| g.strong_count() != 0);
+        let taken = self.0.keys().zip(1..).take_while(|(k, n)| *k == n).count();
+        let free = u32::try_from(taken + 1).map_err(|_| Errno::ENOSPC)?;
+        self.0.insert(free, Arc::downgrade(gem));
+        gem.name.store(free, Ordering::Relaxed);
+        Ok(free)
+    }
+
+    /// The buffer called `name`; one without a handle ([`Gem::has_handle`]) is not to be had.
+    #[must_use]
+    pub fn find(&self, name: u32) -> Option<Arc<Gem>> {
+        self.0.get(&name)?.upgrade()
     }
 }
 

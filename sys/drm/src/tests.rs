@@ -113,6 +113,15 @@ impl UserMemory for Arena {
             .copy_from_slice(src);
         Ok(())
     }
+    fn map(
+        &self,
+        _: &Sleepable,
+        _: Arc<vm::object::Object>,
+        page: u64,
+        _: u64,
+    ) -> Result<u64, Errno> {
+        Ok(page * addr::PAGE_SIZE)
+    }
 }
 
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -187,6 +196,8 @@ fn setup() {
             pages,
             log: |a| LOG.lock().unwrap().push(std::format!("{a}")),
             now_ns: || 5_000_000_000,
+            wait_timeout: |_, _, cond, _| cond(),
+            wait_interruptible: |_, _, cond, _| Ok(cond()),
             ticker: || Box::new(TestTicker(Mutex::new(None))),
             export_dmabuf: |_, buf, cloexec, rdwr| {
                 let mut t = DESCRIPTORS.lock().unwrap();
@@ -220,6 +231,7 @@ fn setup() {
             },
             sysctl: |_, f| f(&mut SYSCTLS.lock().unwrap()),
             firmware: |_, _| Err(Errno::ENOENT),
+            memory: || 1 << 30,
             tunable: |_| None,
             import_dmabuf: |_, fd| {
                 let t = DESCRIPTORS.lock().unwrap();
@@ -230,6 +242,11 @@ fn setup() {
         vfs::devices::set_registry(Box::leak(Box::new(TestDevfs)));
         USER.set(arena).ok();
     });
+}
+
+std::thread_local! {
+    /// How often a [`Mock`] was told that its last client went.
+    static CLOSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 static USER: std::sync::OnceLock<&'static Arena> = std::sync::OnceLock::new();
@@ -284,8 +301,21 @@ fn fire(unit: u32) {
     }
 }
 
+/// Does what the threads of card `unit` would: the commits that wait for their pictures.
+fn draw(unit: u32) {
+    let Some(card) = crate::card::card_by_unit(unit) else {
+        return;
+    };
+    let Some(k) = card.driver().kms() else { return };
+    for c in 0.. {
+        let Some(w) = k.workers.get(c) else { return };
+        while w.next(&s()) {}
+    }
+}
+
 /// A blocking commit waits for its frame: here it gets one.
 pub(crate) fn idle(unit: u32) {
+    draw(unit);
     fire(unit);
 }
 
@@ -310,6 +340,9 @@ impl DrmDriver for Mock {
     }
     fn kms(&self) -> Option<&crate::kms::Kms> {
         self.kms.as_ref()
+    }
+    fn last_close(&self) {
+        CLOSES.set(CLOSES.get() + 1);
     }
     fn dumb(&self) -> Option<DumbLimits> {
         self.dumb
@@ -582,6 +615,8 @@ fn dumb_buffers_have_handles_offsets_and_mappings() {
     );
     assert_eq!(f.mmap(page - 1, 1).err(), Some(Errno::EINVAL));
     assert_eq!(f.mmap(0, 1).err(), Some(Errno::EINVAL));
+    // Another file's buffer is there, but not for this one.
+    assert_eq!(open(&c).mmap(page, 1).err(), Some(Errno::EACCES));
 
     // The kernel can fill it through the handle.
     let gem = f.gem(handle).unwrap();
@@ -808,6 +843,9 @@ struct MockEncoder(Calls);
 impl EncoderHw for MockEncoder {
     fn kind(&self) -> u32 {
         DRM_MODE_ENCODER_TMDS
+    }
+    fn check(&self, m: &Mode) -> Result<(), Errno> {
+        (m.clock_khz <= 400_000).then_some(()).ok_or(Errno::EINVAL)
     }
     fn enable(&self, _: &Sleepable, crtc: usize, m: &Mode) {
         self.0.lock().unwrap().push(std::format!(
@@ -1594,6 +1632,83 @@ fn set_crtc_programs_the_hardware_in_order_and_off_again() {
 }
 
 #[test]
+fn an_encoder_can_refuse_a_mode() {
+    let (c, calls) = card_logged();
+    let f = open(&c);
+    let i = ids(&f);
+    let fb = make_fb(&f, 1920, 1080);
+    put(0xd000, &i.conn.to_ne_bytes());
+    let mut mode = mode1080();
+    mode.clock = 500_000;
+    let a = DrmModeCrtc {
+        set_connectors_ptr: BASE + 0xd000,
+        count_connectors: 1,
+        crtc_id: i.crtc,
+        fb_id: fb,
+        mode_valid: 1,
+        mode,
+        ..Default::default()
+    };
+    let e = ctl(&f, DRM_IOCTL_MODE_SETCRTC, &a).unwrap_err();
+    assert_eq!((e, take(&calls)), (Errno::EINVAL, Vec::new()));
+    // Another is still welcome.
+    set_crtc(&f, &i, fb).unwrap();
+    c.unregister(&s());
+}
+
+#[test]
+fn a_connector_moves_to_another_controller() {
+    setup();
+    let calls = Calls::default();
+    let mut b = KmsBuilder::new(KmsLimits {
+        min_width: 16,
+        max_width: 4096,
+        min_height: 16,
+        max_height: 4096,
+    });
+    for _ in 0..2 {
+        let c = b.crtc(Arc::new(MockCrtc(calls.clone())));
+        let plane = Arc::new(MockPlane(calls.clone()));
+        b.plane(plane, PlaneKind::Primary, 1 << c);
+    }
+    let e = b.encoder(Arc::new(MockEncoder(calls.clone())), 3, 0);
+    b.connector(Arc::new(MockConnector), &[e]);
+    let c = crate::register(Arc::new(Mock {
+        dumb: Some(DumbLimits::default()),
+        kms: Some(b.build().unwrap()),
+        placement: crate::gem::Placement::SYSTEM_NONCOHERENT,
+        cleaned: Arc::default(),
+    }))
+    .unwrap();
+    let f = open(&c);
+    let first = ids(&f);
+    ctl(
+        &f,
+        DRM_IOCTL_MODE_GETRESOURCES,
+        &DrmModeCardRes {
+            crtc_id_ptr: BASE + 0x4000,
+            count_crtcs: 2,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let second = ids_at(0x4000, 2)[1];
+    let fb = make_fb(&f, 1920, 1080);
+    set_crtc(&f, &first, fb).unwrap();
+    take(&calls);
+    let to = Ids {
+        crtc: second,
+        ..ids_copy(&first)
+    };
+    set_crtc(&f, &to, fb).unwrap();
+    let calls = take(&calls);
+    assert_eq!(calls[0], "disable");
+    assert!(calls.contains(&"crtc0 active=false".into()), "{calls:?}");
+    assert_eq!(calls.last().unwrap(), "enable crtc1 1920x1080");
+    c.unregister(&s());
+}
+
+#[test]
 fn a_refused_commit_touches_nothing() {
     let (c, calls) = card_logged();
     let f = open(&c);
@@ -1918,8 +2033,11 @@ fn a_flip_whose_file_closed_is_dropped_quietly() {
 }
 
 /// A cursor plane that says what it is told, with the hot spot properties.
-struct MockCursor(Calls);
+struct MockCursor(Calls, bool);
 impl PlaneHw for MockCursor {
+    fn immediate(&self) -> bool {
+        self.1
+    }
     fn commit(&self, u: &crate::kms::PlaneUpdate<'_>) {
         let fb = u.fb.map_or(0, |f| f.id.0);
         self.0.lock().unwrap().push(std::format!(
@@ -1956,10 +2074,10 @@ impl PlaneHw for MockCursor {
     }
 }
 
-#[test]
-fn the_older_cursor_calls_use_the_cursor_plane() {
+fn cursor_card(immediate: bool) -> (Arc<crate::Card>, Calls, Arc<Mutex<Vec<u64>>>) {
     setup();
     let calls = Calls::default();
+    let cleaned = Arc::<Mutex<Vec<u64>>>::default();
     let mut b = KmsBuilder::new(KmsLimits {
         min_width: 16,
         max_width: 4096,
@@ -1973,7 +2091,7 @@ fn the_older_cursor_calls_use_the_cursor_plane() {
         1 << crtc,
     );
     b.plane(
-        Arc::new(MockCursor(calls.clone())),
+        Arc::new(MockCursor(calls.clone(), immediate)),
         PlaneKind::Cursor,
         1 << crtc,
     );
@@ -1982,10 +2100,88 @@ fn the_older_cursor_calls_use_the_cursor_plane() {
     let c = crate::register(Arc::new(Mock {
         dumb: Some(DumbLimits::default()),
         kms: Some(b.build().unwrap()),
-        placement: crate::gem::Placement::SYSTEM_COHERENT,
-        cleaned: Arc::default(),
+        placement: crate::gem::Placement::SYSTEM_NONCOHERENT,
+        cleaned: cleaned.clone(),
     }))
     .unwrap();
+    (c, calls, cleaned)
+}
+
+/// Shows a cursor made from a new buffer of `f`.
+fn show_cursor(f: &Arc<crate::Open>, crtc: u32, x: i32) {
+    let mut d = create_dumb_arg(64, 64, 32);
+    call(f, DRM_IOCTL_MODE_CREATE_DUMB, &mut d).unwrap();
+    let set = DrmModeCursor {
+        flags: DRM_MODE_CURSOR_BO | DRM_MODE_CURSOR_MOVE,
+        crtc_id: crtc,
+        x,
+        y: 0,
+        width: 64,
+        height: 64,
+        handle: u32_of(&d, 16),
+    };
+    ctl(f, DRM_IOCTL_MODE_CURSOR, &set).unwrap();
+}
+
+#[test]
+fn a_dead_programs_cursor_is_not_on_the_next_ones_picture() {
+    let (c, calls, _) = cursor_card(false);
+    let cursors = |t: &[String]| -> Vec<bool> {
+        let t = t.iter().filter(|l| l.starts_with("cursor"));
+        t.map(|l| !l.starts_with("cursor fb=0 ")).collect()
+    };
+    let f = open(&c);
+    let i = ids(&f);
+    let fb = make_fb(&f, 1920, 1080);
+    set_crtc(&f, &i, fb).unwrap();
+    show_cursor(&f, i.crtc, 5);
+    drop(f);
+    take(&calls);
+    let g = open(&c);
+    let fb = make_fb(&g, 1920, 1080);
+    set_crtc(&g, &i, fb).unwrap();
+    assert_eq!(cursors(&take(&calls)), [false]);
+    set_crtc(&g, &i, fb).unwrap();
+    assert!(!cursors(&take(&calls)).contains(&true));
+    // One the next program puts there itself stays.
+    show_cursor(&g, i.crtc, 5);
+    drop(g);
+    let h = open(&c);
+    take(&calls);
+    show_cursor(&h, i.crtc, 6);
+    assert_eq!(cursors(&take(&calls)), [true]);
+    let fb = make_fb(&h, 1920, 1080);
+    set_crtc(&h, &i, fb).unwrap();
+    assert!(!cursors(&take(&calls)).contains(&false));
+    drop(h);
+    c.unregister(&s());
+}
+
+#[test]
+fn a_cursor_that_can_changes_at_once() {
+    let (c, calls, _) = cursor_card(true);
+    let f = open(&c);
+    let i = ids(&f);
+    let fb = make_fb(&f, 1920, 1080);
+    set_crtc(&f, &i, fb).unwrap();
+    take(&calls);
+    let k = c.driver().kms().unwrap();
+    let frames = k.frames(0);
+    for x in 0..10 {
+        show_cursor(&f, i.crtc, x);
+    }
+    // No frame went by, and the controller was not touched.
+    assert_eq!(k.frames(0), frames);
+    let t = take(&calls);
+    assert_eq!(t.len(), 10, "{t:?}");
+    assert!(t.iter().all(|l| l.starts_with("cursor fb=")), "{t:?}");
+    drop(f);
+    c.unregister(&s());
+}
+
+#[test]
+fn the_older_cursor_calls_use_the_cursor_plane() {
+    let (c, calls, _) = cursor_card(false);
     let f = open(&c);
     let i = ids(&f);
     // The hot spot is for a client that asks, and the ask is for atomic
@@ -2296,6 +2492,69 @@ fn a_buffer_crosses_to_another_file_through_a_descriptor() {
 }
 
 #[test]
+fn a_file_answers_for_its_buffers() {
+    let c = card(true, true);
+    let (a, b) = (open(&c), open(&c));
+    let handle = dumb_buffer(&a);
+    // Nothing touched it yet.
+    assert_eq!(a.held_pages(), 0);
+    let gem = Arc::clone(a.handles.lock().get(handle).unwrap());
+    gem.phys_pages().unwrap();
+    assert_eq!(a.held_pages(), 4);
+    b.handles.lock().insert(gem).unwrap();
+    assert_eq!((a.held_pages(), b.held_pages()), (2, 2));
+}
+
+/// A small buffer's handle.
+fn dumb_buffer(f: &Arc<crate::Open>) -> u32 {
+    let mut d = create_dumb_arg(64, 64, 32);
+    call(f, DRM_IOCTL_MODE_CREATE_DUMB, &mut d).unwrap();
+    u32_of(&d, 16)
+}
+
+#[test]
+fn a_buffer_has_one_name_for_as_long_as_somebody_has_a_handle() {
+    let c = card(true, true);
+    let (a, b) = (open(&c), open(&c));
+    let handle = dumb_buffer(&a);
+    let flink = |f: &Arc<crate::Open>, handle: u32| {
+        let mut arg = [handle.to_ne_bytes(), [0; 4]].concat();
+        call(f, DRM_IOCTL_GEM_FLINK, &mut arg)
+            .map(|_| u32::from_ne_bytes(arg[4..].try_into().unwrap()))
+    };
+    let open_name = |f: &Arc<crate::Open>, name: u32| {
+        let mut arg = [0; 16];
+        arg[..4].copy_from_slice(&name.to_ne_bytes());
+        call(f, DRM_IOCTL_GEM_OPEN, &mut arg)
+            .map(|_| u32::from_ne_bytes(arg[4..8].try_into().unwrap()))
+    };
+    let close = |f: &Arc<crate::Open>, handle: u32| {
+        let mut arg = [handle.to_ne_bytes(), [0; 4]].concat();
+        call(f, DRM_IOCTL_GEM_CLOSE, &mut arg).unwrap();
+    };
+    assert_eq!(flink(&a, 99), Err(Errno::ENOENT));
+    let name = flink(&a, handle).unwrap();
+    assert_eq!(flink(&a, handle), Ok(name));
+    assert_eq!(open_name(&b, name + 1), Err(Errno::ENOENT));
+    let (one, two) = (open_name(&b, name).unwrap(), open_name(&b, name).unwrap());
+    assert_ne!(one, two);
+    let gem = a.gem(handle).unwrap();
+    assert!(Arc::ptr_eq(&gem, &b.gem(two).unwrap()));
+    close(&a, handle);
+    close(&b, one);
+    // The last one goes with its file, and the buffer itself is still there.
+    assert!(gem.has_handle());
+    drop(b);
+    assert!(!gem.has_handle());
+    assert_eq!(open_name(&a, name), Err(Errno::ENOENT));
+    drop(gem);
+    // The number is free again.
+    let other = dumb_buffer(&a);
+    assert_eq!(flink(&a, other), Ok(name));
+    c.unregister(&s());
+}
+
+#[test]
 fn prime_refuses_what_it_cannot_do() {
     let c = card(true, true);
     let f = open(&c);
@@ -2470,6 +2729,36 @@ fn a_buffer_a_device_does_not_snoop_is_cleaned_before_it_is_shown() {
     let size = 1920u64 * 4 * 1080;
     assert_eq!(*cleaned.lock().unwrap(), [size.next_multiple_of(PAGE_SIZE)]);
     c.unregister(&s());
+}
+
+#[test]
+fn a_cursor_call_cleans_the_cursor_alone() {
+    for immediate in [false, true] {
+        let (c, _, cleaned) = cursor_card(immediate);
+        let f = open(&c);
+        let i = ids(&f);
+        let fb = make_fb(&f, 1920, 1080);
+        set_crtc(&f, &i, fb).unwrap();
+        cleaned.lock().unwrap().clear();
+        show_cursor(&f, i.crtc, 1);
+        let mv = DrmModeCursor {
+            flags: DRM_MODE_CURSOR_MOVE,
+            crtc_id: i.crtc,
+            ..Default::default()
+        };
+        ctl(&f, DRM_IOCTL_MODE_CURSOR, &mv).unwrap();
+        assert_eq!(*cleaned.lock().unwrap(), [64 * 64 * 4; 2]);
+        // Setting the picture again hands it over again.
+        set_crtc(&f, &i, fb).unwrap();
+        assert!(
+            cleaned
+                .lock()
+                .unwrap()
+                .contains(&(1920 * 4 * 1080_u64).next_multiple_of(PAGE_SIZE))
+        );
+        drop(f);
+        c.unregister(&s());
+    }
 }
 
 #[test]
@@ -3285,6 +3574,30 @@ fn a_sync_file_is_readable_once_its_fence_finishes_and_wakes_the_poller() {
 }
 
 #[test]
+fn a_merged_fence_is_ordered_in_a_ring_when_all_unfinished_ones_are() {
+    struct Job(usize);
+    impl crate::Fence for Job {
+        fn signaled(&self) -> bool {
+            false
+        }
+        fn is_ordered_in(&self, ring: usize) -> bool {
+            self.0 == ring
+        }
+    }
+    let gate = Arc::new(Gate::default());
+    let all = crate::SyncFile::new(std::vec![
+        Arc::new(Job(1)) as Arc<dyn crate::Fence>,
+        Arc::new(Job(1)) as Arc<dyn crate::Fence>,
+        gate.clone() as Arc<dyn crate::Fence>,
+    ])
+    .fence();
+    assert!(!all.is_ordered_in(1));
+    gate.finish();
+    assert!(all.is_ordered_in(1));
+    assert!(!all.is_ordered_in(2));
+}
+
+#[test]
 fn a_merged_sync_file_waits_for_every_fence_and_drops_repeats() {
     use abi::event::POLLIN;
     let (g1, g2) = (Arc::new(Gate::default()), Arc::new(Gate::default()));
@@ -4016,6 +4329,11 @@ fn a_buffer_is_shown_only_when_the_job_that_draws_it_has_finished() {
     let job = draws(2, true);
     let reader = draws(2, false);
     flip(next).unwrap();
+    // The program goes on; nothing is shown yet.
+    assert!(job.waited.lock().unwrap().is_empty());
+    assert!(take(&calls).is_empty());
+    assert_eq!(flip(fb).err(), Some(Errno::EBUSY), "one at a time");
+    draw(c.unit());
     // Once, and before anything was programmed.
     assert_eq!(*job.waited.lock().unwrap(), [0]);
     assert!(!take(&calls).is_empty(), "then the flip went through");
@@ -4027,7 +4345,57 @@ fn a_buffer_is_shown_only_when_the_job_that_draws_it_has_finished() {
     assert!(early.waited.lock().unwrap().is_empty());
     fire(c.unit());
     flip(fb).unwrap();
+    // A blocking commit has the late one's frame before its own.
+    set_crtc(&f, &i, next).unwrap();
     assert_eq!(*early.waited.lock().unwrap(), [0]);
+    // A card that goes away carries out what it has taken on.
+    let last = draws(1, true);
+    flip(fb).unwrap();
+    c.unregister(&s());
+    assert_eq!(last.waited.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_console_comes_back_after_the_last_picture() {
+    let (c, calls) = card_logged();
+    // A client that leaves while its last picture is still being drawn.
+    let leave = || {
+        let f = open(&c);
+        let i = ids(&f);
+        let (fb, next) = (make_fb(&f, 1920, 1080), make_fb(&f, 1920, 1080));
+        set_crtc(&f, &i, fb).unwrap();
+        let g = f.gem(2).unwrap();
+        g.reservation().lock().add(
+            Arc::new(Drawing {
+                calls: calls.clone(),
+                done: std::sync::atomic::AtomicBool::default(),
+                waited: Mutex::default(),
+            }),
+            true,
+            0,
+        );
+        let a = DrmModeCrtcPageFlip {
+            crtc_id: i.crtc,
+            fb_id: next,
+            ..Default::default()
+        };
+        ctl(&f, DRM_IOCTL_MODE_PAGE_FLIP, &a).unwrap();
+        CLOSES.set(0);
+        drop(g);
+        drop(f);
+        assert_eq!(CLOSES.get(), 0);
+    };
+    leave();
+    draw(c.unit());
+    assert_eq!(CLOSES.get(), 1);
+    fire(c.unit());
+    // The next one has the display before that: it keeps it.
+    leave();
+    let f = open(&c);
+    draw(c.unit());
+    assert_eq!(CLOSES.get(), 0);
+    drop(f);
+    assert_eq!(CLOSES.get(), 1);
     c.unregister(&s());
 }
 

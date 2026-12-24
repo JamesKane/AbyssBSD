@@ -734,6 +734,14 @@ impl File {
         }
     }
 
+    /// The memory a device holds for it, in pages.
+    pub(crate) fn held_pages(&self) -> u64 {
+        match &self.kind {
+            FileKind::Vnode(f) => f.device.as_ref().map_or(0, |d| d.ops.held_pages()),
+            _ => 0,
+        }
+    }
+
     /// The `poll` events of `events` that hold now (`fo_poll`). With a
     /// poller, it is registered first with what it would wait on, so a
     /// change after the look wakes it.

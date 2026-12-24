@@ -6,3 +6,4 @@
 .vscode/
 /.claude/worktrees/
 /tests/corpus/x870e/vbios.bin
+/tests/corpus/opt3060/freebsd/opregion.bin

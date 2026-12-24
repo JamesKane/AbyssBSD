@@ -24,6 +24,7 @@ dependencies = [
  "sched",
  "sync",
  "sysctl",
+ "vfs",
  "vm",
 ]
 
@@ -385,6 +386,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "displayport"
+version = "0.0.0"
+
+[[package]]
 name = "driver-table"
 version = "0.0.0"
 dependencies = [
@@ -418,6 +423,7 @@ dependencies = [
  "hkbd",
  "hms",
  "hsctrl",
+ "ichsmb",
  "ichwd",
  "igc",
  "iicbus",
@@ -425,6 +431,7 @@ dependencies = [
  "linlondp",
  "nvme",
  "panthor-driver",
+ "pchtherm",
  "pci",
  "re",
  "rge",
@@ -440,9 +447,11 @@ dependencies = [
  "sky1-reset",
  "sky1-syscon",
  "sky1-usbdp-phy",
+ "smbus",
  "smmu",
  "snd-dummy",
  "timers",
+ "tpm",
  "uart",
  "uaudio",
  "umass",
@@ -490,6 +499,29 @@ dependencies = [
  "edid",
  "irq",
  "kms-check",
+ "sched",
+ "sync",
+ "sysctl",
+ "vfs",
+ "vgapci",
+ "vm",
+]
+
+[[package]]
+name = "drmn-intel"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "displayport",
+ "drm",
+ "drm-fourcc",
+ "edid",
+ "hal",
+ "i915",
+ "irq",
+ "kms-check",
+ "range-alloc",
  "sched",
  "sync",
  "sysctl",
@@ -755,6 +787,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "i915"
+version = "0.0.0"
+dependencies = [
+ "displayport",
+]
+
+[[package]]
+name = "ichsmb"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "devtree",
+ "irq",
+ "pci",
+ "sched",
+ "smbus",
+ "sync",
+]
+
+[[package]]
 name = "ichwd"
 version = "0.0.0"
 dependencies = [
@@ -955,6 +1007,7 @@ dependencies = [
  "security",
  "sky1-pd",
  "smbios",
+ "smbus",
  "smmu",
  "snd-dummy",
  "socket",
@@ -964,6 +1017,7 @@ dependencies = [
  "sysctl",
  "tcp",
  "textdump",
+ "tpm",
  "tty",
  "uart",
  "uart-16550",
@@ -1099,6 +1153,15 @@ version = "0.0.0"
 dependencies = [
  "bus",
  "drmn-amd",
+ "module",
+]
+
+[[package]]
+name = "module-i915kms"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "drmn-intel",
  "module",
 ]
 
@@ -1290,6 +1353,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pchtherm"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "devtree",
+ "pci",
+ "regs",
+ "sysctl",
+]
+
+[[package]]
 name = "pci"
 version = "0.0.0"
 dependencies = [
@@ -1340,6 +1415,10 @@ dependencies = [
  "hal",
  "sync",
 ]
+
+[[package]]
+name = "range-alloc"
+version = "0.0.0"
 
 [[package]]
 name = "re"
@@ -1495,6 +1574,7 @@ name = "sky1-dp-tx"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "displayport",
  "kms-check",
  "sync",
 ]
@@ -1583,6 +1663,17 @@ dependencies = [
 [[package]]
 name = "smbios"
 version = "0.0.0"
+
+[[package]]
+name = "smbus"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "sched",
+ "sync",
+ "vfs",
+]
 
 [[package]]
 name = "smmu"
@@ -1693,6 +1784,19 @@ version = "0.0.0"
 dependencies = [
  "bus",
  "devtree",
+]
+
+[[package]]
+name = "tpm"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "devtree",
+ "regs",
+ "sched",
+ "sync",
+ "vfs",
 ]
 
 [[package]]
@@ -1822,6 +1926,7 @@ dependencies = [
  "amdgpu",
  "bus",
  "devtree",
+ "i915",
  "irq",
  "pci",
  "regs",

@@ -352,9 +352,14 @@ order), and the KMS device is revoked through its gate.
   and modifier support, scaling limits, bandwidth when the driver gives a model) on the host. The
   driver's `check` adds hardware limits.
 - Commits may be **nonblocking**. They wait on their buffers' fences (`IN_FENCE_FD`), program the
-  hardware at the next vblank, and signal `OUT_FENCE_PTR` and page-flip events.
+  hardware at the next vblank, and signal `OUT_FENCE_PTR` and page-flip events. The wait is not the
+  caller's: a thread per controller has it (`sys/drm/src/later.rs`), the new state counts at once, and
+  another commit to the controller gets `EBUSY` until the frame shows. While the caller waited itself,
+  a program could not begin its next frame before the last was drawn, and the engine of the UHD 630
+  stood idle 6% of the time.
 - **Events** (vblank, flip complete, `CRTC_SEQUENCE`) are read from the DRM file, as on Linux.
-- **The commit sleeps.** The hardware is programmed on the committing thread under a sleeping lock
+- **The commit sleeps.** The hardware is programmed on the committing thread, or on the one that
+  waited for the drawing, under a sleeping lock
   (`drm commit`, level 240), so a controller or an encoder may ask firmware for clocks and resets:
   `EncoderHw::enable` and `disable` take the thread's `Sleepable`, and `CrtcUpdate` carries it.
   No spin lock is held over either. The vertical blanking handler never takes the commit lock.
@@ -1778,8 +1783,8 @@ does not publish its ACPI tables.
   ones: no answer; zero: not initialised by firmware) and the leakage register, and decodes its
   BIOS from `VFCT` without running a table. It writes no register of the GPU, but turns bus mastering off
   in its PCI command register, which Apple's firmware leaves on (both GPUs, found 2026-12-24). `gop-kms`
-  keeps the display. To check at the next GPU session: that the picture does not change at that moment
-  (nobody watched the screen in the run of 2026-12-24).
+  keeps the display. The console's picture was there and normal after it (owner, 2026-12-24; looked at afterwards, not
+  at that moment).
   The first boot on the machine will therefore log each GPU's leakage value. Tested by a register
   model (`amdgpu::si`); the `vgapci` and `drmn` glue has no model and has not run on the GPUs.
 
@@ -2691,6 +2696,7 @@ Ranked by how many drivers repeat them and how little differs:
    the Radeon's `vram.rs` and `nvgpu`'s `mem::Region` hand out ranges first fit and coalesce. A page-granular
    `RangeAlloc` in `sys/vm::dma` (or `sys/drm`) with the host-visible one's tests serves all four; the Radeon's and
    panthor's keep their extra policy (alignment, per-VM state) on top.
+   **Begun 2026-12-23**: `drivers/gpu/common/range-alloc`, used by the Intel driver; the four have yet to move to it.
 5. **Ioctl argument access.** Every render driver (`virtio-gpu`, `panthor`, `amdgpu`'s `uapi.rs`, `nvgpu`) has
    its own `u32_at`/`u64_at`/`put_u32` over a byte slice. A small `drm::uapi::Args` reader/writer in
    `sys/drm` ends that, and is where bounds checks (no panics on user input) are done once.

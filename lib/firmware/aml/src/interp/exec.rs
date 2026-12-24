@@ -22,7 +22,7 @@ use crate::namespace::{
     UpdateRule,
 };
 use crate::stream::Cursor;
-use crate::value::{Location, ObjectType, Reference, Value, string_from_bytes};
+use crate::value::{Location, ObjectType, Passed, Reference, Value, string_from_bytes};
 
 /// AML opcodes (ACPI 6.5 §20.3).
 pub(crate) mod op {
@@ -1017,6 +1017,7 @@ impl Interpreter {
                 let loc = self.parse_super_name(h, cur, scope, false)?;
                 let timeout = cur.u16()?;
                 let node = self.location_node(&loc)?;
+                self.check_mutex_order(node)?;
                 let ok = self.acquire(h, node, timeout)?;
                 self.bool_value(!ok)
             }
@@ -1068,12 +1069,12 @@ impl Interpreter {
     #[inline(never)]
     fn op_local_arg(&self, opc: u8) -> Result<Value, Error> {
         let f = self.frames.last().ok_or(Error::Internal)?;
-        let v = if opc <= op::LOCAL7 {
-            f.locals.get(usize::from(opc - op::LOCAL0))
+        let loc = if opc <= op::LOCAL7 {
+            Location::Local(f.id, opc - op::LOCAL0)
         } else {
-            f.args.get(usize::from(opc - op::ARG0))
+            Location::Arg(f.id, opc - op::ARG0)
         };
-        self.uninit_check(v.ok_or(Error::Internal)?.clone())
+        self.uninit_check(self.slot(&loc)?.clone())
     }
 
     fn uninit_check(&self, v: Value) -> Result<Value, Error> {
@@ -1125,14 +1126,62 @@ impl Interpreter {
         cur: &mut Cursor,
         scope: NodeId,
         n: u8,
-    ) -> Result<Vec<Value>, Error> {
+    ) -> Result<Vec<Passed>, Error> {
         let mut args = Vec::new();
         args.try_reserve_exact(usize::from(n))
             .map_err(|_| Error::NoMemory)?;
         for _ in 0..n {
-            args.push(self.eval_term_arg(h, cur, scope)?);
+            args.push(match self.passed_object(cur, scope)? {
+                Some(l) => Passed::Object(l),
+                None => Passed::Value(self.eval_term_arg(h, cur, scope)?),
+            });
         }
         Ok(args)
+    }
+
+    /// An argument that is a named buffer, string, or package, or one in a
+    /// local or an argument: the callee gets the object, not a copy
+    /// (`AcpiDsMethodDataInitArgs`: "Do not copy the arg in order to
+    /// implement call by reference"), and firmware has methods fill in
+    /// their callers' buffers. Reads nothing if it is not one.
+    #[inline(never)]
+    fn passed_object(&self, cur: &mut Cursor, scope: NodeId) -> Result<Option<Location>, Error> {
+        let start = cur.pos;
+        let loc = match cur.peek() {
+            Some(c @ op::LOCAL0..=op::LOCAL7) => {
+                cur.u8()?;
+                Some(Location::Local(self.frame_id()?, c - op::LOCAL0))
+            }
+            Some(c @ op::ARG0..=op::ARG6) => {
+                cur.u8()?;
+                let n = c - op::ARG0;
+                let f = self.frames.last().ok_or(Error::Internal)?;
+                Some(match f.passed.get(usize::from(n)) {
+                    Some(Some(l)) => l.clone(),
+                    _ => Location::Arg(f.id, n),
+                })
+            }
+            Some(c) if starts_name_string(c) => {
+                let name = cur.name_string()?;
+                self.ns
+                    .resolve(scope, &name)
+                    .filter(|&n| matches!(self.ns.object(n), Some(Object::Name(_))))
+                    .map(Location::Node)
+            }
+            _ => None,
+        };
+        // What holds a reference is passed as the reference.
+        if let Some(loc) = loc {
+            let v = match loc {
+                Location::Node(_) => self.storage(&loc)?,
+                _ => self.slot(&loc)?,
+            };
+            if matches!(v, Value::Buffer(_) | Value::String(_) | Value::Package(_)) {
+                return Ok(Some(loc));
+            }
+        }
+        cur.pos = start;
+        Ok(None)
     }
 
     /// Invokes a method (or a native method) with arguments.
@@ -1141,13 +1190,20 @@ impl Interpreter {
         &mut self,
         h: &mut dyn Host,
         node: NodeId,
-        args: Vec<Value>,
+        args: Vec<Passed>,
     ) -> Result<Value, Error> {
         let obj = self.ns.object(node).ok_or(Error::Internal)?;
         let m = match obj {
             Object::Method(m) => m.clone(),
             Object::Native(n, _) => {
                 let n = *n;
+                let args = args
+                    .into_iter()
+                    .map(|a| match a {
+                        Passed::Value(v) => Ok(v),
+                        Passed::Object(l) => self.storage(&l).cloned(),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 return self.invoke_native(n, &args);
             }
             Object::External(..) => {
@@ -1162,36 +1218,50 @@ impl Interpreter {
             return Err(Error::MutexOrder);
         }
         self.enter()?;
-        let id = self.alloc_frame_id();
-        let mut frame = super::Frame::new(id, true, self.held.len());
-        frame.sync_level = m.serialized.then_some(m.sync_level);
-        for (slot, a) in frame
-            .args
-            .iter_mut()
-            .zip(args.into_iter().take(usize::from(m.args)))
-        {
-            *slot = a;
-        }
-        self.frames.push(frame);
+        self.push_frame(&m, args);
         let saved_loading = core::mem::replace(&mut self.loading, false);
         let mut cur = Cursor::new(m.data.clone(), m.start, m.end);
         let r = self.exec_list(h, &mut cur, node);
         self.loading = saved_loading;
-        let frame = self.frames.pop();
+        let implicit = self.pop_frame(h);
         self.leave();
-        let Some(frame) = frame else {
-            return Err(Error::Internal);
+        match r? {
+            Flow::Return(v) => Ok(v),
+            Flow::Normal if self.config.slack => Ok(implicit),
+            Flow::Normal => Ok(Value::Uninitialized),
+            Flow::Break | Flow::Continue => Err(Error::InvalidOpcode(u16::from(op::BREAK))),
+        }
+    }
+
+    /// Starts a method's frame. A frame is large: this and
+    /// [`Interpreter::pop_frame`] keep it off the stack of nested calls.
+    #[inline(never)]
+    fn push_frame(&mut self, m: &Method, args: Vec<Passed>) {
+        let id = self.alloc_frame_id();
+        let mut frame = super::Frame::new(id, true);
+        frame.sync_level = m.serialized.then_some(m.sync_level);
+        let slots = frame.args.iter_mut().zip(&mut frame.passed);
+        for ((value, passed), a) in slots.zip(args.into_iter().take(usize::from(m.args))) {
+            match a {
+                Passed::Value(v) => *value = v,
+                Passed::Object(l) => *passed = Some(l),
+            }
+        }
+        self.frames.push(frame);
+    }
+
+    /// Ends the running method's frame: what it created goes, and after the
+    /// outermost one, what is still held. Returns the last value it computed.
+    #[inline(never)]
+    fn pop_frame(&mut self, h: &mut dyn Host) -> Value {
+        let Some(frame) = self.frames.pop() else {
+            return Value::Uninitialized;
         };
         for t in frame.temps.iter().rev() {
             self.ns.remove(*t);
         }
-        self.release_held_from(h, frame.held_base);
-        match r? {
-            Flow::Return(v) => Ok(v),
-            Flow::Normal if self.config.slack => Ok(frame.implicit),
-            Flow::Normal => Ok(Value::Uninitialized),
-            Flow::Break | Flow::Continue => Err(Error::InvalidOpcode(u16::from(op::BREAK))),
-        }
+        self.release_held(h);
+        frame.implicit
     }
 
     fn invoke_native(
@@ -1216,16 +1286,12 @@ impl Interpreter {
         node: NodeId,
         timeout: u16,
     ) -> Result<bool, Error> {
-        let current = self.current_sync_level();
         let Some(Object::Mutex(m)) = self.ns.get_mut(node).map(|n| &mut n.object) else {
             return Err(Error::TypeMismatch);
         };
         if m.depth > 0 {
             m.depth += 1;
             return Ok(true);
-        }
-        if m.sync_level < current {
-            return Err(Error::MutexOrder);
         }
         let global = m.global;
         if global && !h.acquire_global_lock(timeout) {
@@ -1237,6 +1303,18 @@ impl Interpreter {
         self.held.try_reserve(1).map_err(|_| Error::NoMemory)?;
         self.held.push(node);
         Ok(true)
+    }
+
+    /// Refuses a mutex of a lower sync level than one held. This is for
+    /// AML's own `Acquire`: a field's lock rule takes the global lock
+    /// (level 0) whatever is held, and firmware counts on it.
+    fn check_mutex_order(&self, node: NodeId) -> Result<(), Error> {
+        match self.ns.object(node) {
+            Some(Object::Mutex(m)) if m.depth == 0 && m.sync_level < self.current_sync_level() => {
+                Err(Error::MutexOrder)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The highest sync level among held mutexes and running serialized
@@ -1270,13 +1348,15 @@ impl Interpreter {
         Ok(())
     }
 
-    /// Releases mutexes acquired since `base` (a method that returns,
-    /// normally or by error, gives up what it still holds).
-    pub(crate) fn release_held_from(&mut self, h: &mut dyn Host, base: usize) {
-        while self.held.len() > base {
-            let Some(node) = self.held.pop() else {
-                break;
-            };
+    /// Releases what is still held once the outermost method returned,
+    /// normally or by error. Not before: firmware has one method acquire a
+    /// mutex and another, called after it, release it
+    /// (`AcpiExReleaseAllMutexes`).
+    pub(crate) fn release_held(&mut self, h: &mut dyn Host) {
+        if !self.frames.is_empty() {
+            return;
+        }
+        while let Some(node) = self.held.pop() {
             if let Some(Object::Mutex(m)) = self.ns.get_mut(node).map(|n| &mut n.object) {
                 m.depth = 0;
                 if m.global {

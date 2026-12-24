@@ -7,7 +7,7 @@
 use core::ffi::c_void;
 use core::ptr;
 
-use bus::{Ids, VGA_CHILD_AMD, VGA_CHILD_NVIDIA};
+use bus::{Ids, VGA_CHILD_AMD, VGA_CHILD_INTEL, VGA_CHILD_NVIDIA};
 
 /// A record of the module's name.
 pub const MDT_MODULE: i32 = 2;
@@ -168,7 +168,7 @@ pub const fn vga<const N: usize>(drivers: &[Ids]) -> (usize, [PciEntry; N]) {
         if let Ids::Nexus(classes) = drivers[i] {
             let mut j = 0;
             while j < classes.len() {
-                let known = [VGA_CHILD_AMD, VGA_CHILD_NVIDIA];
+                let known = [VGA_CHILD_AMD, VGA_CHILD_INTEL, VGA_CHILD_NVIDIA];
                 let mut k = 0;
                 while k < known.len() {
                     if same(classes[j], known[k].0) {
@@ -361,6 +361,8 @@ mod tests {
                 device: ANY
             }
         );
+        let (_, table) = vga::<1>(&[Ids::Nexus(&["drmn-intel"])]);
+        assert_eq!(table[0].vendor, 0x8086);
         assert_eq!(vga::<0>(&[Ids::Nexus(&["edu"])]).0, 0);
     }
 

@@ -124,7 +124,14 @@ fn cursor(
         new.planes[pi].dst.x = a.x;
         new.planes[pi].dst.y = a.y;
     }
-    if let Err(e) = k.commit(f, s, &new, Flags::default()) {
+    let flags = Flags {
+        cursor: Some(pi),
+        kept: !1u64
+            .checked_shl(u32::try_from(pi).unwrap_or(64))
+            .unwrap_or(0),
+        ..Flags::default()
+    };
+    if let Err(e) = k.commit(f, s, &new, flags) {
         if let Some(id) = made {
             let _ = k.remove_fb(id, f.id);
         }

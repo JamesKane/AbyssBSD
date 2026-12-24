@@ -81,7 +81,26 @@ impl Interpreter {
             .ok_or(Error::DanglingReference)
     }
 
-    fn slot(&self, loc: &Location) -> Result<&Value, Error> {
+    /// The value of a local or an argument: of the caller's object, for an
+    /// argument that is one.
+    pub(crate) fn slot(&self, loc: &Location) -> Result<&Value, Error> {
+        match self.passed(loc)? {
+            Some(l @ Location::Node(_)) => self.storage(l),
+            Some(l) => self.own_slot(l),
+            None => self.own_slot(loc),
+        }
+    }
+
+    /// The caller's object an argument is, if it is one.
+    fn passed(&self, loc: &Location) -> Result<Option<&Location>, Error> {
+        let Location::Arg(f, n) = *loc else {
+            return Ok(None);
+        };
+        let f = &self.frames[self.frame_index(f)?];
+        Ok(f.passed.get(usize::from(n)).and_then(Option::as_ref))
+    }
+
+    fn own_slot(&self, loc: &Location) -> Result<&Value, Error> {
         match *loc {
             Location::Local(f, n) => {
                 let i = self.frame_index(f)?;
@@ -101,6 +120,8 @@ impl Interpreter {
         }
     }
 
+    /// A local's or an argument's own storage, to put a value in: an
+    /// argument stops being the caller's object.
     fn slot_mut(&mut self, loc: &Location) -> Result<&mut Value, Error> {
         match *loc {
             Location::Local(f, n) => {
@@ -112,10 +133,9 @@ impl Interpreter {
             }
             Location::Arg(f, n) => {
                 let i = self.frame_index(f)?;
-                self.frames[i]
-                    .args
-                    .get_mut(usize::from(n))
-                    .ok_or(Error::Internal)
+                let (f, n) = (&mut self.frames[i], usize::from(n));
+                *f.passed.get_mut(n).ok_or(Error::Internal)? = None;
+                f.args.get_mut(n).ok_or(Error::Internal)
             }
             _ => Err(Error::Internal),
         }
@@ -185,7 +205,10 @@ impl Interpreter {
                     let inner = r.0.clone();
                     return self.storage_mut_at(&inner, depth + 1);
                 }
-                self.slot_mut(loc)
+                match self.passed(loc)?.cloned() {
+                    Some(l) => self.storage_mut_at(&l, depth + 1),
+                    None => self.slot_mut(loc),
+                }
             }
             Location::Index(base, i) => match self.storage_mut_at(base, depth + 1)? {
                 Value::Package(p) => p.get_mut(*i).ok_or(Error::IndexOutOfBounds),

@@ -1,8 +1,14 @@
 # Installing AbyssBSD
 
-This puts AbyssBSD on a disk of its own: the FreeBSD 15.1 base system as FreeBSD's installer leaves
-it, with AbyssBSD's loader and kernel in place of FreeBSD's. The graphical installer is the AbyssBSD
-monorepo's, and is not yet realigned to this kernel ([ADR-0039](adr/0039-installer-from-the-monorepo.md)).
+This puts AbyssBSD on a disk of its own: the FreeBSD 15.2 base system as FreeBSD's installer leaves
+it, with AbyssBSD's loader and kernel in place of FreeBSD's.
+
+There are two ways:
+
+- **The graphical installer**, on a medium that boots the machine to be installed. It works
+  ([INSTALLER.md](INSTALLER.md) §5), but there is no medium to download yet: it comes with Release 2.
+  [Section 10](#10-the-graphical-installer) says what it does and how a developer makes the medium.
+- **By hand**, from a running FreeBSD system: sections 1 to 9. This gives a UFS root and no desktop.
 
 `cargo xtask --remote install-test` runs the commands in the blocks marked `sh install` below, in
 order, against an empty disk, and then boots it. A change to a step here is a change to what is
@@ -13,7 +19,7 @@ tested.
 - **A machine to install on:** 64-bit x86 or Arm with UEFI and ACPI, and no BIOS compatibility
   mode. Turn Secure Boot off. See [SUPPORTED-HARDWARE.md](SUPPORTED-HARDWARE.md).
 - **A disk you can erase.** Everything on it is lost.
-- **A running FreeBSD 15.1 system** to build and install from, as root, with the target disk
+- **A running FreeBSD 15.2 system** to build and install from, as root, with the target disk
   attached. It can be on the target machine (installing to a second disk) or on another (installing
   to a disk in a USB enclosure).
 
@@ -30,7 +36,7 @@ Then as your own user (`sh` or `bash`; the tree pins its own toolchain):
 ```sh
 rustup-init -y --default-toolchain none
 . "$HOME/.cargo/env"
-git clone https://github.com/JamesKane/AbyssBSD-Rust.git abyss
+git clone https://github.com/JamesKane/AbyssBSD.git abyss
 cd abyss
 cargo xtask image --arch x86_64 --release --root release
 ```
@@ -161,11 +167,13 @@ Log in as root. `uname -s` says `FreeBSD`, so that FreeBSD's software runs; `una
 
 ## 8. After installing
 
-- **Packages:** `pkg` works as on FreeBSD 15.1, against FreeBSD's repositories.
+- **Packages:** `pkg` works as on FreeBSD 15.2, against FreeBSD's repositories.
 - **Boot options** are one line in `/boot/efi/EFI/ABYSS/CMDLINE`. The image's is
   `boot_multicons=YES boot_serial=YES` (the screen and the first serial port).
-- **A new kernel** goes to `/boot/kernel/kernel`. Keep the old one beside it. There is no boot
-  menu yet: to go back, mount the root from another system and copy it into place.
+- **A new kernel** and its modules go in a directory of their own, such as `/boot/kernel.test`.
+  `nextboot -k kernel.test` tries it once, and the reset after that starts `/boot/kernel` again
+  ([BUILD-AND-TEST.md](BUILD-AND-TEST.md)). There is no boot menu yet: if `/boot/kernel` itself does not
+  start, mount the root from another system and put the old one back.
 - **Where AbyssBSD differs from FreeBSD:** [compat-deviations.md](compat-deviations.md).
 
 ## 9. When it does not boot
@@ -174,6 +182,25 @@ Log in as root. `uname -s` says `FreeBSD`, so that FreeBSD's software runs; `una
   `EFI/ABYSS/PREVLOG.TXT` on the EFI partition. Read it from the other system.
 - **A black screen or a reset on a machine with a recent Radeon card:** add
   `hw.drmn.kms=0 hw.drmn.debug=0` to the command line. The display driver was written for one
-  integrated Radeon only.
+  integrated Radeon (the 610M) only.
 - **The root is not found:** the kernel mounts what `/etc/fstab` on the root names for `/`. Check
   that the label there matches the partition's (`gpart show -l`).
+
+## 10. The graphical installer
+
+The medium boots to a live session with the installer open. It asks for a disk, a desktop
+(Otorongo or none; Sway is not on the medium yet), a layout (UFS, ZFS, or encrypted ZFS) and an account,
+shows what will be erased, and installs without a network. The account is the administrator: root has no
+password, and `doas` takes its place. With encrypted ZFS the account's password also unlocks the disk
+at each start.
+
+It is tested in QEMU on both architectures, and all three layouts were installed and booted on the X870E on 2026-12-21.
+
+Making the medium needs the build server ([BUILD-AND-TEST.md](BUILD-AND-TEST.md)) with Otorongo's packages built on it:
+
+```sh
+installer/tools/medium-inputs amd64            # the installer and its offline packages, on the server
+cargo xtask --remote image --arch x86_64 --release --root medium
+```
+
+For an Arm machine, use `aarch64` in both.

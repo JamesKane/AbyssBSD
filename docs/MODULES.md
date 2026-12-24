@@ -586,7 +586,8 @@ needs one.
 - **`devmatch`** (S6): the multi-user boot, both ISAs, has QEMU's `edu` device and the test
   module among the installed ones; stock `devmatch` loads it, names `amdgpu` and `nvgpu` for
   their cards, and stock `kldxref` writes the same `linker.hints`. On the X870E, with nothing
-  configured, `amdgpu` and `nvgpu` load at boot.
+  configured, `amdgpu` and `nvgpu` load at boot. `i915kms` (2026-12-23) is chosen the same way, for any Intel graphics;
+  `vgapci` gives it only the chips it knows.
 - **Negative**: a module from another build (`ENOEXEC`), a tampered relocation (`ENOEXEC`), an
   unknown import, an unaligned RELRO, a missing dependency (`ENOENT`), load above securelevel 0 (`EPERM`).
 - **Differential**: `kldload`/`kldstat`/`kldunload`/`devmatch -p` transcripts against FreeBSD

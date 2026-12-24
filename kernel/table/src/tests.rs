@@ -272,11 +272,11 @@ fn no_driver_table_has_ties() {
     assert!(n == 0, "{n} unresolved tie(s) in the driver tables");
 }
 
-/// The Dell OptiPlex 3060's network and disk controllers have drivers: the
+/// The Dell OptiPlex 3060's functions have drivers: the
 /// RTL8168H, and an AHCI controller its firmware has in RAID mode, whose
 /// class does not say AHCI.
 #[test]
-fn the_optiplexs_network_and_disk_have_drivers() {
+fn the_optiplexs_functions_have_drivers() {
     let functions = pci_in(include_str!(
         "../../../tests/corpus/opt3060/freebsd/pciconf-lvbc.txt"
     ));
@@ -295,6 +295,12 @@ fn the_optiplexs_network_and_disk_have_drivers() {
     };
     assert_eq!(driver(0x10ec, 0x8168), (0x02_00_00, Vec::from(["re"])));
     assert_eq!(driver(0x8086, 0x2822), (0x01_04_00, Vec::from(["ahci"])));
+    // The chipset's thermal sensor.
+    assert_eq!(
+        driver(0x8086, 0xa379),
+        (0x11_80_00, Vec::from(["pchtherm"]))
+    );
+    assert_eq!(driver(0x8086, 0xa323), (0x0c_05_00, Vec::from(["ichsmb"])));
 }
 
 /// The tables differ only by each ISA's own drivers: everything in one
@@ -309,6 +315,7 @@ fn the_tables_share_the_common_drivers() {
     assert_eq!(
         only_x,
         [
+            "acpi_wmi",
             "isab",
             "isa",
             "atrtc",
@@ -319,6 +326,10 @@ fn the_tables_share_the_common_drivers() {
             "amdsbwd",
             "amdsmn",
             "amdtemp",
+            "pchtherm",
+            "ichsmb",
+            "smbus",
+            "smb",
             "asmc"
         ]
     );
@@ -567,8 +578,13 @@ fn nothing_with_a_driver_waits_forever() {
     ];
     // The Orange Pi 6 Plus: the DisplayPort transmitter of unit 2 (the
     // eDP port) waits for its panel (`CIXH5040`), whose driver is not
-    // built (docs/GRAPHICS.md §15.3).
-    let opi6p = alloc::vec![pair("\\_SB_.DP02", &["\\_SB_.EDP0"])];
+    // built (docs/GRAPHICS.md §15.3). And the TPM on its SPI bus, which has
+    // no driver; its firmware gives no `TPM2` table, so `tpmtis` would
+    // decline it, as FreeBSD's drivers do.
+    let opi6p = alloc::vec![
+        pair("\\_SB_.DP02", &["\\_SB_.EDP0"]),
+        pair("\\_SB_.DTPM", &["\\_SB_.SPI0"]),
+    ];
     for (name, _) in acpi_corpus::machines() {
         let want = match name {
             "opi6p" => opi6p.clone(),

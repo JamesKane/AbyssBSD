@@ -117,6 +117,13 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
                 );
                 continue;
             }
+            if is_tpm(case) && !tpm_host() {
+                println!(
+                    "== boot tests ({}): skipped, needs swtpm (or ABYSS_SWTPM)",
+                    case.name
+                );
+                continue;
+            }
             println!("== boot tests ({}, {:?})", case.name, case.vmm);
             match boot(case, release, verbose, usb)? {
                 Ok(()) => println!("{}: PASS", case.name),
@@ -513,6 +520,78 @@ fn venus_host() -> bool {
             .args(["-device", "virtio-gpu-gl-pci,help"])
             .output()
             .is_ok_and(|o| o.status.success())
+}
+
+/// A case with a TPM: its name ends in `-tpm`.
+fn is_tpm(case: &BootCase) -> bool {
+    case.name.ends_with("-tpm")
+}
+
+/// The software TPM: `$ABYSS_SWTPM`, or `swtpm` on the path.
+fn swtpm() -> std::process::Command {
+    std::process::Command::new(std::env::var_os("ABYSS_SWTPM").unwrap_or_else(|| "swtpm".into()))
+}
+
+/// Whether this host can run a TPM case.
+fn tpm_host() -> bool {
+    swtpm()
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// A software TPM 2.0 for one machine, new each time, stopped when
+/// dropped. QEMU speaks to it on a socket.
+struct Swtpm {
+    child: std::process::Child,
+    dir: std::path::PathBuf,
+}
+
+impl Swtpm {
+    fn start(case: &str) -> Result<Self> {
+        // The socket's path has to be short (`sun_path`), so not under a
+        // deep checkout.
+        let dir = std::env::temp_dir().join(format!("abyss-tpm-{}-{case}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let child = swtpm()
+            .args(["socket", "--tpm2", "--tpmstate"])
+            .arg(format!("dir={}", dir.display()))
+            .arg("--ctrl")
+            .arg(format!("type=unixio,path={}", dir.join("s").display()))
+            .spawn()
+            .map_err(|e| format!("cannot start swtpm: {e}"))?;
+        let tpm = Self { child, dir };
+        for _ in 0..100 {
+            if tpm.socket().exists() {
+                return Ok(tpm);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err("swtpm made no socket".into())
+    }
+
+    fn socket(&self) -> std::path::PathBuf {
+        self.dir.join("s")
+    }
+
+    /// QEMU's arguments for the back end `tpm0`.
+    fn args(&self) -> [String; 4] {
+        [
+            "-chardev".into(),
+            format!("socket,id=chrtpm,path={}", self.socket().display()),
+            "-tpmdev".into(),
+            "emulator,id=tpm0,chardev=chrtpm".into(),
+        ]
+    }
+}
+
+impl Drop for Swtpm {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 /// The low-memory cases' RAM.
@@ -1395,6 +1474,44 @@ const BOOT_CASES: &[BootCase] = &[
         // Apple's SMC on the port window (QEMU describes it as APP0001):
         // `asmc` attaches through the port back end.
         devices: &["isa-applesmc"],
+    },
+    BootCase {
+        name: "x86_64-tpm",
+        vmm: Vmm::Qemu,
+        arch: Arch::X86_64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        cmdline: "",
+        pass_status: 33,
+        // A TPM 2.0 with the FIFO interface; the software TPM behind it is
+        // `swtpm`'s ([`Swtpm`]).
+        expect: &["tpmtis0: <Trusted Platform Module 2.0, FIFO mode>"],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &["tpm-tis,tpmdev=tpm0"],
+    },
+    BootCase {
+        name: "aarch64-tpm",
+        vmm: Vmm::Qemu,
+        arch: Arch::Aarch64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        cmdline: "",
+        pass_status: 0,
+        expect: &["tpmtis0: <Trusted Platform Module 2.0, FIFO mode>"],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &["tpm-tis-device,tpmdev=tpm0"],
     },
     BootCase {
         name: "x86_64-virtio-gpu",
@@ -2383,6 +2500,11 @@ fn boot(
                 "virtio-blk-pci,drive=fat0".into(),
             ]),
         }
+    }
+    // Runs until the machine has ended.
+    let tpm = is_tpm(case).then(|| Swtpm::start(case.name)).transpose()?;
+    if let Some(t) = &tpm {
+        devices.extend(t.args());
     }
     if case.vmm == Vmm::Qemu {
         for d in case.devices {

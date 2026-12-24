@@ -39,7 +39,7 @@ use crate::host::Host;
 use crate::name::{AmlPath, NameSeg, NameString};
 use crate::namespace::{FieldKind, MutexObj, Namespace, Native, NodeId, Object};
 use crate::stream::Cursor;
-use crate::value::{IntWidth, ObjectType, Value};
+use crate::value::{IntWidth, Location, ObjectType, Passed, Value};
 
 /// The `_OSI` strings FreeBSD's ACPICA answers true to by default
 /// (`utosi.c`): every Windows version string and the one mandatory feature
@@ -197,6 +197,9 @@ pub(crate) enum Flow {
 pub(crate) struct Frame {
     pub(crate) id: u32,
     pub(crate) args: [Value; 7],
+    /// The caller's object an argument is, until the method stores over
+    /// the argument; the entry of `args` is unused.
+    pub(crate) passed: [Option<Location>; 7],
     pub(crate) locals: [Value; 8],
     /// Objects created by the method, deleted when it returns.
     pub(crate) temps: Vec<NodeId>,
@@ -204,22 +207,20 @@ pub(crate) struct Frame {
     pub(crate) implicit: Value,
     /// True for a method; false for a table's module-level code.
     pub(crate) method: bool,
-    /// Mutexes held when the frame started.
-    pub(crate) held_base: usize,
     /// The sync level of a serialized method.
     pub(crate) sync_level: Option<u8>,
 }
 
 impl Frame {
-    fn new(id: u32, method: bool, held_base: usize) -> Self {
+    fn new(id: u32, method: bool) -> Self {
         Self {
             id,
             args: Default::default(),
+            passed: Default::default(),
             locals: Default::default(),
             temps: Vec::new(),
             implicit: Value::Uninitialized,
             method,
-            held_base,
             sync_level: None,
         }
     }
@@ -444,7 +445,7 @@ impl Interpreter {
         host: &mut dyn Host,
     ) -> Result<LoadReport, Error> {
         let id = self.alloc_frame_id();
-        self.frames.push(Frame::new(id, false, self.held.len()));
+        self.frames.push(Frame::new(id, false));
         let saved_loading = core::mem::replace(&mut self.loading, true);
         let saved_warnings = core::mem::take(&mut self.warnings);
         let saved_depth = self.depth;
@@ -452,9 +453,8 @@ impl Interpreter {
         self.depth = saved_depth;
         self.loading = saved_loading;
         let warnings = core::mem::replace(&mut self.warnings, saved_warnings);
-        if let Some(frame) = self.frames.pop() {
-            self.release_held_from(host, frame.held_base);
-        }
+        self.frames.pop();
+        self.release_held(host);
         match r {
             Ok(_) => Ok(LoadReport { warnings }),
             Err(e) => {
@@ -734,6 +734,7 @@ impl Interpreter {
             if args.len() > 7 {
                 return Err(Error::TooManyArgs);
             }
+            let args = args.into_iter().map(Passed::Value).collect();
             self.invoke(host, node, args)
         } else {
             self.read_node(host, node)

@@ -385,6 +385,7 @@ pub(crate) fn add_fb2(f: &Open, a: &mut DrmModeFbCmd2) -> Result<usize, Errno> {
         let known = k.planes.iter().any(|p| {
             p.hw.formats().iter().any(|f| f.0 == a.pixel_format)
                 && p.hw.modifiers().contains(&Modifier(m))
+                && p.hw.shows(Fourcc(a.pixel_format), Modifier(m))
         });
         if !known
             || a.modifier
@@ -399,7 +400,10 @@ pub(crate) fn add_fb2(f: &Open, a: &mut DrmModeFbCmd2) -> Result<usize, Errno> {
         if a.modifier.iter().any(|m| *m != 0) {
             return Err(Errno::EINVAL);
         }
-        MOD_LINEAR
+        match f.gem(a.handles[0]) {
+            Some(g) => f.card.driver().layout(&g, a.pitches[0])?,
+            None => MOD_LINEAR,
+        }
     };
     let format = Fourcc(a.pixel_format);
     // Pitch and offset rules, for the buffers' format.
@@ -538,6 +542,11 @@ pub(crate) fn dirty_fb(f: &Open, s: &Sleepable, a: &mut DrmModeFbDirtyCmd) -> Re
         return Err(Errno::EINVAL);
     }
     let fb = k.fb(ObjId(a.fb_id)).ok_or(Errno::ENOENT)?;
+    // What was drawn is written back for a display that does not look in the
+    // processor's caches, as before a commit.
+    for g in fb.gems.iter().flatten().filter(|g| !g.placement().coherent) {
+        f.card.driver().sync_for_device(g, 0..g.size());
+    }
     k.refresh(s, fb.id);
     Ok(0)
 }

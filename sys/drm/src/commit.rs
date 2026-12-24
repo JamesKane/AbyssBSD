@@ -27,6 +27,7 @@ use sched::Sleepable;
 
 use crate::card::Open;
 use crate::kms::{CrtcUpdate, Kms, Pending, PlaneUpdate, PropId, PropKind, State};
+use crate::later::Later;
 
 /// How a commit is to be carried out.
 #[derive(Clone, Copy, Debug, Default)]
@@ -43,6 +44,13 @@ pub(crate) struct Flags {
     /// A controller a commit reaches even if no state of it changes (a
     /// page flip to the framebuffer already shown still owes its event).
     pub force: Option<usize>,
+    /// The plane the older cursor calls change: at once, if it can
+    /// ([`crate::kms::PlaneHw::immediate`]).
+    pub cursor: Option<usize>,
+    /// The planes (a bit each, by index) that the request gives no buffer:
+    /// what they show was handed over before, and is not written back from
+    /// the processor's caches again (`drm_atomic_state` has no such plane).
+    pub kept: u64,
     /// The planes (a bit each, by index) whose fence the caller gave
     /// (`IN_FENCE_FD`) and has waited for: their buffers' own do not count.
     pub fenced: u64,
@@ -51,13 +59,37 @@ pub(crate) struct Flags {
 /// How long a commit waits for the jobs that draw its buffers. A hung one
 /// is reset by its driver long before; then the buffer is shown as it is,
 /// so that a renderer's fault does not take the display.
-const DRAWN_WAIT_NS: u64 = 10_000_000_000;
+pub(crate) const DRAWN_WAIT_NS: u64 = 10_000_000_000;
 
 /// An event is one `drm_event_vblank`.
 const EVENT_LEN: usize = 32;
 
 /// The refresh interval of a controller with no mode: 60 hertz.
 const DEFAULT_FRAME_NS: u64 = 16_666_667;
+
+/// An event to send, its room reserved, and the file it goes to.
+type Event = Option<(alloc::sync::Weak<Open>, Vec<u8>)>;
+
+/// A commit that has been checked: all there is to carry it out.
+pub(crate) struct Work {
+    pub(crate) id: u64,
+    old: State,
+    pub(crate) new: State,
+    planes: Vec<(Visible, Option<Arc<crate::kms::Fb>>)>,
+    modeset: Vec<bool>,
+    /// The controllers it reaches, and an event for each.
+    pub(crate) touched: Vec<usize>,
+    pub(crate) events: Vec<Event>,
+    /// The one plane it changes, at once.
+    at_once: Option<usize>,
+    force: Option<usize>,
+    kept: u64,
+}
+
+/// Plane `i` in a set of planes; those past the 64th share the last bit.
+fn plane_bit(i: usize) -> u64 {
+    1 << i.min(63)
+}
 
 /// The unfinished jobs that write the buffers `new` puts on a plane.
 fn drawing(
@@ -316,7 +348,7 @@ impl Kms {
             let vis = check_plane(&caps, &st, crtc).map_err(invalid)?;
             if let Some(f) = &fb
                 && vis.shown
-                && !hw.modifiers().contains(&f.modifier)
+                && !(hw.modifiers().contains(&f.modifier) && hw.shows(f.format, f.modifier))
             {
                 return Err(Errno::EINVAL);
             }
@@ -349,6 +381,15 @@ impl Kms {
                 modeset: modeset[i],
                 s: None,
             })?;
+            let (true, Some(mode)) = (c.active && modeset[i], &c.mode) else {
+                continue;
+            };
+            let id = Some(self.crtcs[i].id);
+            for (k, _) in new.conns.iter().enumerate().filter(|(_, n)| n.crtc == id) {
+                if let Some(e) = self.connectors[k].encoders.first() {
+                    self.encoders[*e].hw.check(mode)?;
+                }
+            }
         }
         for (i, p) in new.planes.iter().enumerate() {
             let (vis, fb) = &planes[i];
@@ -414,49 +455,79 @@ impl Kms {
         new: &State,
         flags: Flags,
     ) -> Result<(), Errno> {
+        self.commit_after(file, s, new, flags, Vec::new())
+    }
+
+    /// As [`Kms::commit`], after all it `waits` for, which the caller was given for its
+    /// buffers.
+    ///
+    /// # Errors
+    ///
+    /// As there, and `ETIMEDOUT` when what a blocking commit waits for takes too long.
+    pub(crate) fn commit_after(
+        &self,
+        file: &Open,
+        s: &Sleepable,
+        new: &State,
+        flags: Flags,
+        waits: Vec<Arc<dyn crate::Fence>>,
+    ) -> Result<(), Errno> {
         let id = self.commit_id.fetch_add(1, Ordering::Relaxed);
         let mut drawn = false;
         let touched = loop {
             let guard = self.commit_lock.lock(s);
             let old = self.state.lock().clone();
+            let orphans = self.orphans.load(Ordering::Acquire);
+            let new = &without(orphans, &old, new);
             let (planes, modeset) = self.validate(&old, new, &flags)?;
             if flags.test_only {
                 return Ok(());
             }
-            let touched = self.touched(&old, new, &modeset, flags.force);
-            if touched
-                .iter()
-                .any(|i| !self.rt[*i].lock().pending.is_empty())
-            {
+            let at_once = flags.cursor.filter(|p| self.at_once(*p, &old, new));
+            let mut touched = self.touched(&old, new, &modeset, flags.force);
+            if at_once.is_some() {
+                touched.clear();
+            }
+            if self.is_busy(&touched) {
                 drop(guard);
                 if flags.nonblock {
                     return Err(Errno::EBUSY);
                 }
                 // The frame of the commit before ours.
-                self.wait(s, || {
-                    touched
-                        .iter()
-                        .all(|i| self.rt[*i].lock().pending.is_empty())
-                })?;
+                self.wait(s, || !self.is_busy(&touched))?;
                 continue;
             }
             // What draws a new buffer finishes before it is shown (implicit
             // synchronisation: `drm_gem_plane_helper_prepare_fb`). Once: a
             // job that comes after the commit is the caller's affair.
+            let mut later = None;
             if !drawn {
                 drawn = true;
-                let fences = drawing(&old, new, &planes, &flags);
-                if !fences.is_empty() {
-                    drop(guard);
-                    for f in fences {
-                        let _ = f.wait(s, DRAWN_WAIT_NS);
+                let mut fences = drawing(&old, new, &planes, &flags);
+                let given = waits.iter().any(|f| !f.signaled());
+                if given || !fences.is_empty() {
+                    // The caller need not wait for either, if a thread does.
+                    let first = touched.first().filter(|_| {
+                        flags.nonblock && at_once.is_none() && !modeset.contains(&true)
+                    });
+                    if let Some(worker) = first.and_then(|c| self.worker(*c)) {
+                        fences.extend(waits.iter().map(Arc::clone));
+                        later = Some((worker, fences));
+                    } else {
+                        drop(guard);
+                        if !waits.iter().all(|f| f.wait(s, DRAWN_WAIT_NS)) {
+                            return Err(Errno::ETIMEDOUT);
+                        }
+                        for f in fences {
+                            let _ = f.wait(s, DRAWN_WAIT_NS);
+                        }
+                        continue;
                     }
-                    continue;
                 }
             }
             // Room for each event first: a refusal leaves everything as
             // it was.
-            let mut events: Vec<Option<(alloc::sync::Weak<Open>, Vec<u8>)>> = Vec::new();
+            let mut events: Vec<Event> = Vec::new();
             for i in &touched {
                 if flags.event && new.crtcs[*i].active {
                     if let Err(e) = file.reserve_event(EVENT_LEN) {
@@ -483,43 +554,135 @@ impl Kms {
                     events.push(None);
                 }
             }
-            // Buffers a device reads without snooping the processor's
-            // caches are cleaned before it looks (the producer's part of
-            // the hand-off, GRAPHICS.md §4.4).
-            for (_, fb) in &planes {
-                for g in fb.iter().flat_map(|f| f.gems.iter().flatten()) {
-                    if !g.placement().coherent {
-                        file.card.driver().sync_for_device(g, 0..g.size());
-                    }
-                }
+            let mut work = Work {
+                id,
+                old,
+                new: new.clone(),
+                planes,
+                modeset,
+                touched,
+                events,
+                at_once,
+                force: flags.force,
+                kept: flags.kept,
+            };
+            if later.is_none() {
+                self.carry_out(file.card.driver().as_ref(), s, &work);
             }
-            self.program(s, &old, new, &planes, &modeset, flags.force);
+            self.orphans.fetch_and(!orphans, Ordering::AcqRel);
             *self.state.lock() = new.clone();
-            {
+            let before: Vec<_> = {
                 let mut shown = self.shown.lock();
-                for (i, (_, fb)) in planes.iter().enumerate() {
-                    shown[i].clone_from(fb);
-                }
+                let new = work.planes.iter().map(|(_, fb)| fb.clone());
+                shown
+                    .iter_mut()
+                    .zip(new)
+                    .map(|(s, fb)| core::mem::replace(s, fb))
+                    .collect()
+            };
+            if let Some((worker, waits)) = later {
+                let card = Arc::clone(&file.card);
+                self.put_off(
+                    &worker,
+                    Later {
+                        card,
+                        work,
+                        waits,
+                        before,
+                    },
+                );
+                return Ok(());
             }
-            for (i, event) in touched.iter().zip(events) {
-                if new.crtcs[*i].active {
-                    self.rt[*i].lock().pending.push(Pending { id, event });
-                }
-            }
+            let events = core::mem::take(&mut work.events);
+            self.await_frame(new, id, &work.touched, events);
             drop(guard);
-            break touched;
+            break work.touched;
         };
-        for i in &touched {
+        self.listen(&touched);
+        if !flags.nonblock {
+            self.wait(s, || !self.is_pending(id, &touched))?;
+        }
+        Ok(())
+    }
+
+    /// The planes `w` changes.
+    pub(crate) fn planes_of(w: &Work) -> u64 {
+        let planes = w.old.planes.iter().zip(&w.new.planes).enumerate();
+        planes
+            .filter(|(_, (a, b))| a != b)
+            .fold(0, |set, (i, _)| set | plane_bit(i))
+    }
+
+    /// Whether a commit to one of `crtcs` has not been shown.
+    fn is_busy(&self, crtcs: &[usize]) -> bool {
+        crtcs.iter().any(|i| {
+            let r = self.rt[*i].lock();
+            r.late.is_some() || !r.pending.is_empty()
+        })
+    }
+
+    /// Hands the buffers over and programs the display. The caller has the commit lock.
+    pub(crate) fn carry_out(&self, driver: &dyn crate::DrmDriver, s: &Sleepable, w: &Work) {
+        // Buffers a device reads without snooping the processor's caches are
+        // cleaned before it looks (the producer's part of the hand-off,
+        // GRAPHICS.md §4.4).
+        for (i, (_, fb)) in w.planes.iter().enumerate() {
+            if i < 64 && w.kept & (1 << i) != 0 {
+                continue;
+            }
+            for g in fb.iter().flat_map(|f| f.gems.iter().flatten()) {
+                if !g.placement().coherent {
+                    driver.sync_for_device(g, 0..g.size());
+                }
+            }
+        }
+        if let Some(i) = w.at_once {
+            self.program_plane(i, &w.old, &w.new, &w.planes);
+        } else {
+            self.program(s, &w.old, &w.new, &w.planes, &w.modeset, w.force);
+        }
+    }
+
+    /// Commit `id` was programmed: the next frame of each controller in `touched` completes it.
+    pub(crate) fn await_frame(&self, new: &State, id: u64, touched: &[usize], events: Vec<Event>) {
+        for (i, event) in touched.iter().zip(events) {
+            if new.crtcs[*i].active {
+                self.rt[*i].lock().pending.push(Pending { id, event });
+            }
+        }
+    }
+
+    /// Has the frames of `crtcs` tell of themselves.
+    pub(crate) fn listen(&self, crtcs: &[usize]) {
+        for i in crtcs {
             if self.crtcs[*i].hw.vblank_interrupt() {
                 self.crtcs[*i].hw.vblank_enable(true);
             } else {
                 self.arm_timer(*i);
             }
         }
-        if !flags.nonblock {
-            self.wait(s, || !self.is_pending(id, &touched))?;
-        }
-        Ok(())
+    }
+
+    /// Whether the change from `old` to `new` is one of cursor plane `p`
+    /// alone, on the controller it is on, that need not wait for a frame
+    /// (`legacy_cursor_update`, `intel_legacy_cursor_update`).
+    fn at_once(&self, p: usize, old: &State, new: &State) -> bool {
+        let crtc = new.planes[p].crtc.or(old.planes[p].crtc);
+        let others = |s: &State| {
+            let mut planes = s.planes.clone();
+            planes.swap_remove(p);
+            planes
+        };
+        self.planes[p].hw.immediate()
+            && old.planes[p].crtc.is_none_or(|c| Some(c) == crtc)
+            && crtc.and_then(|c| self.crtc_index(c)).is_some_and(|c| {
+                // One still to come that changes it too would undo this.
+                let late = self.rt[c].lock().late.unwrap_or(0);
+                new.crtcs[c].active && late & plane_bit(p) == 0
+            })
+            && old.crtcs == new.crtcs
+            && old.conns == new.conns
+            && others(old) == others(new)
     }
 
     /// The controllers a change reaches: its own, and those whose planes
@@ -598,14 +761,7 @@ impl Kms {
             // that must be told to read it again.
             let forced = force.is_some() && force == crtc_of(p.crtc);
             if *p != old.planes[i] || touches_modeset || forced {
-                self.planes[i].hw.commit(&PlaneUpdate {
-                    index: i,
-                    crtc: crtc_of(p.crtc),
-                    fb: planes[i].1.as_ref(),
-                    visible: planes[i].0,
-                    old: &old.planes[i],
-                    new: p,
-                });
+                self.program_plane(i, old, new, planes);
             }
         }
         for (i, c) in new.crtcs.iter().enumerate() {
@@ -633,6 +789,24 @@ impl Kms {
                 e.hw.enable(s, c, m);
             }
         }
+    }
+
+    /// Programs plane `i`.
+    fn program_plane(
+        &self,
+        i: usize,
+        old: &State,
+        new: &State,
+        planes: &[(Visible, Option<Arc<crate::kms::Fb>>)],
+    ) {
+        self.planes[i].hw.commit(&PlaneUpdate {
+            index: i,
+            crtc: new.planes[i].crtc.and_then(|id| self.crtc_index(id)),
+            fb: planes[i].1.as_ref(),
+            visible: planes[i].0,
+            old: &old.planes[i],
+            new: &new.planes[i],
+        });
     }
 
     fn touched_by_planes(&self, old: &State, new: &State, crtc: usize) -> bool {
@@ -758,7 +932,18 @@ impl Kms {
     /// changed (the dirty-framebuffer call: for hardware that does not
     /// scan the buffer by itself, this is when it reads it).
     pub(crate) fn refresh(&self, s: &Sleepable, fb: ObjId) {
-        let _guard = self.commit_lock.lock(s);
+        // A commit still to come is to read the buffer first.
+        let settled = || self.rt.iter().all(|r| r.lock().late.is_none());
+        let _guard = loop {
+            let guard = self.commit_lock.lock(s);
+            if settled() {
+                break guard;
+            }
+            drop(guard);
+            if self.wait(s, settled).is_err() {
+                return;
+            }
+        };
         let st = self.state.lock().clone();
         let shown = self.shown.lock().clone();
         for (i, p) in st.planes.iter().enumerate() {
@@ -841,6 +1026,7 @@ impl Kms {
             return;
         }
         *self.state.lock() = self.initial.clone();
+        self.orphans.store(0, Ordering::Release);
         for p in &self.planes {
             p.hw.release();
         }
@@ -866,6 +1052,21 @@ impl Kms {
         }
         self.done.wake_all();
     }
+}
+
+/// `new` with the planes in `orphans`, a bit each, off, but for those that
+/// it changes itself.
+fn without(orphans: u64, old: &State, new: &State) -> State {
+    let mut new = new.clone();
+    for (i, (p, was)) in new.planes.iter_mut().zip(&old.planes).enumerate().take(64) {
+        if orphans & (1 << i) != 0 && p == was {
+            *p = crate::kms::PlaneSt {
+                extra: core::mem::take(&mut p.extra),
+                ..Default::default()
+            };
+        }
+    }
+    new
 }
 
 /// Fills in the time, count and controller of a wait event built in

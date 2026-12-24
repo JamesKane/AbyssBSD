@@ -2113,6 +2113,45 @@ pub(crate) mod bus_test {
         }
     }
 
+    /// A named child with a unit of its own that serves [`Served`], as a
+    /// frequency driver does the `cpufreq` under its CPU.
+    pub(crate) struct Serving;
+
+    impl Driver for Serving {
+        const NAME: &'static str = "ktserving";
+        const IDS: Ids = Ids::Nexus(&["ktserving"]);
+        fn describe(_: &Ident) -> String {
+            "Serving".into()
+        }
+        fn unit(_: &Ident, _: Option<&(dyn core::any::Any + Send + Sync)>) -> Option<u32> {
+            Some(7)
+        }
+        fn attach(_: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+            Ok(Self)
+        }
+        fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+            let root = bus::manager().root();
+            cx.add_child_under(root, Ident::Nexus("ktserved"), None);
+            Ok(())
+        }
+        fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
+    }
+
+    /// What [`Serving`] adds.
+    pub(crate) struct Served;
+
+    impl Driver for Served {
+        const NAME: &'static str = "ktserved";
+        const IDS: Ids = Ids::Nexus(&["ktserved"]);
+        fn describe(_: &Ident) -> String {
+            "Served".into()
+        }
+        fn attach(_: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+            Ok(Self)
+        }
+        fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
+    }
+
     /// Claims model 4 at a high rank, then declines it.
     pub(crate) struct Picky;
 
@@ -2412,6 +2451,8 @@ pub(crate) mod bus_test {
     pub(crate) const TEST_BUS: DriverDecl = DriverDecl::of::<TestBus>();
     pub(crate) const TEST_DEV: DriverDecl = DriverDecl::of::<TestDev>();
     pub(crate) const PICKY: DriverDecl = DriverDecl::of::<Picky>();
+    pub(crate) const SERVING: DriverDecl = DriverDecl::of::<Serving>();
+    pub(crate) const SERVED: DriverDecl = DriverDecl::of::<Served>();
     pub(crate) const FALLBACK: DriverDecl = DriverDecl::of::<Fallback>();
     pub(crate) const BROKEN: DriverDecl = DriverDecl::of::<Broken>();
 
@@ -3923,6 +3964,100 @@ ktest! {
         m.shutdown_under(tb, &s);
         assert_eq!(m.state(iic, &s), None);
         assert_eq!(m.state(dev, &s), None);
+        let _ = m.take_events();
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+ktest! {
+    /// The chipset's SMBus controller (q35's is an ICH9's): `ichsmb0` with
+    /// `smbus0`, which gets `smb0` once `smb` is loaded; then
+    /// `tests/user/smb.c` and FreeBSD's `smbmsg(8)` on the memory modules'
+    /// EEPROMs; and detach and attach, with `smb` loaded and not.
+    fn ichsmb_and_smb_on_the_chipset() {
+        use bus::NodeState;
+        let s = cx();
+        let m = bus::manager();
+        let Some(ctl) = m.lookup("ichsmb0", &s) else {
+            kprintln!("ichsmb: no such controller in this machine");
+            return;
+        };
+        let bus_of = |ctl| {
+            let kids = m.children(ctl, &s);
+            assert_eq!(kids.len(), 1);
+            assert_eq!(m.state(kids[0], &s), Some(NodeState::Attached));
+            kids[0]
+        };
+        let smbus = bus_of(ctl);
+        assert_eq!(m.nameunit(smbus, &s).as_deref(), Some("smbus0"));
+        assert_eq!(m.description(smbus, &s).as_deref(), Some("System Management Bus"));
+        assert!(m.children(smbus, &s).is_empty(), "smb is not loaded");
+        let run = || {
+            let prog: &[u8] = b"/usr/tests/abyss/smb";
+            if crate::md::archive().is_some() {
+                let p = crate::proc::Process::spawn(&s, prog, &[b"smb", b"/dev/smb0"], &[], None)
+                    .expect("spawn smb");
+                assert_eq!(p.wait(&s), crate::proc::Exit::Code(0), "tests/user/smb.c");
+            }
+        };
+        run();
+        assert!(m.children(smbus, &s).is_empty(), "smb was unloaded");
+        for loaded in [true, false] {
+            assert_eq!(smbus::set_loaded(&s, loaded), !loaded);
+            m.devctl_detach(ctl, false, &s).expect("detach");
+            assert_eq!(m.children(ctl, &s).len(), 0);
+            m.devctl_attach(ctl, &s).expect("attach");
+            m.wait_idle(&s);
+            let smb = m.children(bus_of(ctl), &s);
+            assert_eq!(smb.len(), usize::from(loaded));
+            if let Some(&c) = smb.first() {
+                assert_eq!(m.nameunit(c, &s).as_deref(), Some("smb0"));
+                assert_eq!(m.description(c, &s).as_deref(), Some("SMBus generic I/O"));
+            }
+        }
+        run();
+        let _ = m.take_events();
+    }
+}
+
+ktest! {
+    /// A TPM (the `-tpm` cases): `tests/user/tpm.c` on `/dev/tpm0`, the
+    /// entropy source, and both gone after a detach and back after an
+    /// attach.
+    fn tpm_answers_and_gives_entropy() {
+        let s = cx();
+        let m = bus::manager();
+        let Some(dev) = m.lookup("tpmtis0", &s) else {
+            kprintln!("tpm: no TPM in this machine");
+            return;
+        };
+        let entropy = || {
+            // The harvester may have the TPM just then.
+            for _ in 0..200 {
+                let mut b = [0u8; 16];
+                if tpm::read(&s, &mut b) == b.len() {
+                    return b;
+                }
+                crate::time::sleep_ns(&s, 5_000_000);
+            }
+            panic!("no entropy from the TPM");
+        };
+        for _ in 0..2 {
+            assert!(tpm::present());
+            if crate::md::archive().is_some() {
+                let prog: &[u8] = b"/usr/tests/abyss/tpm";
+                let p = crate::proc::Process::spawn(&s, prog, &[b"tpm", b"/dev/tpm0"], &[], None)
+                    .expect("spawn tpm");
+                assert_eq!(p.wait(&s), crate::proc::Exit::Code(0), "tests/user/tpm.c");
+                // Which has started it.
+                assert_ne!(entropy(), entropy());
+            }
+            m.devctl_detach(dev, false, &s).expect("detach");
+            assert!(!tpm::present());
+            assert_eq!(tpm::read(&s, &mut [0u8; 16]), 0);
+            m.devctl_attach(dev, &s).expect("attach");
+            m.wait_idle(&s);
+        }
         let _ = m.take_events();
     }
 }

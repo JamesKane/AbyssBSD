@@ -62,6 +62,7 @@ pub mod procdesc;
 pub mod ptrace;
 pub mod resource;
 pub mod signal;
+pub mod smb;
 pub mod sndstat;
 pub mod socket;
 pub mod soundcard;

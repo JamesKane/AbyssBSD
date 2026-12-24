@@ -41,6 +41,7 @@ pub(crate) fn keep() {
         bus::driver::AttachCx::power_sequence,
         bus::driver::AttachCx::reset,
         bus::driver::Ledger::outstanding,
+        bus::driver::StopCx::still_running,
         bus::gpio::GpioPins::release,
         bus::manager::Manager::delay_us,
         bus::manager::Manager::log,
@@ -54,9 +55,16 @@ pub(crate) fn keep() {
         drm::card::Card::unregister,
         drm::driver::IoctlCx::copy_in,
         drm::driver::IoctlCx::copy_out,
+        drm::driver::IoctlCx::crtc_place,
+        drm::driver::IoctlCx::export_sync_file,
         drm::driver::IoctlCx::gem,
+        drm::driver::IoctlCx::import_sync_file,
+        drm::driver::IoctlCx::is_superuser,
         drm::driver::IoctlCx::may_prioritize,
+        drm::driver::IoctlCx::map_gem,
         drm::driver::IoctlCx::new_gem,
+        drm::driver::IoctlCx::new_tagged_gem,
+        drm::driver::IoctlCx::system_memory,
         drm::driver::IoctlCx::syncobj,
         drm::gem::Gem::phys_pages,
         drm::syncobj::SyncObj::add_point,
@@ -77,6 +85,7 @@ pub(crate) fn keep() {
         bus::manager::manager,
         drm::card::register,
         drm::page_object,
+        drm::wait_interruptible,
         irq::install,
         sched::now_ns,
         sched::yield_now,
@@ -191,6 +200,7 @@ pub(crate) fn keep() {
         asmc::on_platform_limit,
         asmc::platform_limit,
         bus::manager::Manager::acpi_table,
+        bus::manager::Manager::firmware_memory,
         sched::Thread::stack_bounds,
         bus::manager::Manager::console_framebuffer,
         drm::driver::IoctlCx::new_device_gem,
@@ -201,7 +211,9 @@ pub(crate) fn keep() {
         drm::gem::Gem::populate_runs,
         drm::gem::Gem::reservation,
         drm::gem::Gem::size,
+        drm::gem::Gem::with_page,
         drm::resv::Reservation::blocking,
+        drm::resv::Reservation::users,
         drm::read_firmware,
         drm::tunable,
         <sync::SpinGuard<'static, drm::resv::Reservation> as core::ops::Deref>::deref,
@@ -279,6 +291,7 @@ pub(crate) fn keep() {
         vgapci::Aperture::vram_write32,
         vgapci::Aperture::vram_write64,
         vgapci::Aperture::write32,
+        vgapci::Aperture::write64,
         vm::dma::DmaTag::memory,
         arc_limit,
         arc_from_slice,
@@ -305,6 +318,7 @@ pub(crate) fn keep() {
         gop_kms::copy_region,
         <gop_kms::GemPixels<'static> as gop_kms::Pixels>::chunk,
         pci::bus::PciChild::read16,
+        pci::bus::PciChild::read32,
         pci::bus::PciChild::restore_state,
         pci::bus::PciChild::save_state,
         sched::online_cpus,
@@ -316,6 +330,7 @@ pub(crate) fn keep() {
         arc_crtc,
         arc_encoder,
         arc_plane,
+        arc_commits,
         arc_aperture,
         witness_vec_pair,
         witness_vec_u32,
@@ -575,6 +590,7 @@ drop_slow!(arc_connector, dyn drm::kms::ConnectorHw);
 drop_slow!(arc_crtc, dyn drm::kms::CrtcHw);
 drop_slow!(arc_encoder, dyn drm::kms::EncoderHw);
 drop_slow!(arc_plane, dyn drm::kms::PlaneHw);
+drop_slow!(arc_commits, drm::later::Worker);
 drop_slow!(arc_aperture, vgapci::Aperture);
 drop_slow!(arc_vnet, net::Vnet, "net::vnet::Vnet");
 drop_slow!(arc_filter, dyn net::pfil::Filter);

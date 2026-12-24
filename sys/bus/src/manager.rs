@@ -291,6 +291,24 @@ impl Topology {
         }
     }
 
+    /// The name a detached child still answers to: one its bus added by
+    /// name and with a unit keeps both without a driver (FreeBSD's
+    /// `DF_FIXEDCLASS`), unless another device has the unit now.
+    fn kept_name(&self, id: DeviceId) -> Option<String> {
+        let n = self.node(id)?;
+        if n.unit.is_some() || !matches!(n.state, NodeState::NotPresent | NodeState::Failed(_)) {
+            return None;
+        }
+        let (Ident::Nexus(class) | Ident::Child { class, .. } | Ident::AcpiChild { class, .. }) =
+            n.ident
+        else {
+            return None;
+        };
+        let d = self.drivers.iter().find(|d| d.name == class)?;
+        let unit = (d.unit)(&n.ident, n.bus_data.as_deref())?;
+        (!self.units.in_use(class, unit)).then(|| alloc::format!("{class}{unit}"))
+    }
+
     fn attached(&self, index: u32) -> bool {
         self.nodes
             .get(index as usize)
@@ -532,6 +550,13 @@ impl Manager {
     /// [`Platform::acpi_table`]).
     pub fn acpi_table(&self, sig: [u8; 4]) -> Option<alloc::vec::Vec<u8>> {
         self.platform.acpi_table(sig)
+    }
+
+    /// A copy of `len` bytes at `pa`, if they are RAM the firmware keeps for
+    /// itself (a graphics function's OpRegion).
+    #[must_use]
+    pub fn firmware_memory(&self, pa: u64, len: usize) -> Option<alloc::vec::Vec<u8>> {
+        self.platform.firmware_memory(pa, len)
     }
 
     /// Busy-waits for `us` microseconds (FreeBSD's `DELAY`): a register
