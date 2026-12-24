@@ -215,6 +215,17 @@ impl<'a> Replay<'a> {
         }
     }
 
+    /// Passes over the next access.
+    pub(super) fn skip(&self) {
+        self.next();
+    }
+
+    /// Whether the next line is `mark`.
+    pub(super) fn at_mark(&self, mark: &str) -> bool {
+        matches!(&self.lines[self.at.get()].1, Line::Mark(m) if m == mark)
+    }
+
+    /// The next access, left there.
     pub(super) fn peek(&self) -> &Line {
         let at = self.at.get();
         &self.lines[at..]
@@ -320,7 +331,7 @@ fn loading_the_memory_engine_replays_the_machine() {
 /// (`0x220`) and length (`0x7a00`) its header gives.
 const PROGRAM_SUM: (usize, u32, u32) = (7808, 1_535_629_486, 4_281_167_755);
 
-fn checksum(words: &[u32]) -> (usize, u32, u32) {
+pub(super) fn checksum(words: &[u32]) -> (usize, u32, u32) {
     let (a, b) = words.iter().fold((0u32, 0u32), |(a, b), w| {
         let a = a.wrapping_add(*w);
         (a, b.wrapping_add(a))
