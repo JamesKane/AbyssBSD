@@ -2840,7 +2840,7 @@ should. The information requests that are refused are Mesa's questions about vid
 
 ### 18.33 S3a: the monitor's GPU as a graphics card, in the firmware's mode (2026-12-24)
 
-**Built, and not yet run on the machine.** Until now the GPU at bus 6 was only read. The display comes in three steps, so that the
+**Done: ran on the machine on 2026-12-24.** Until now the GPU at bus 6 was only read. The display comes in three steps, so that the
 first ones cannot lose the link to the monitor:
 
 | Step | What | What it writes |
@@ -2856,14 +2856,19 @@ S3b makes both hand settings of 18.32 unnecessary.
   surface in its place, in rows or in the tiles a buffer's flags say; `restore` puts everything back, with no wait and no lock.
 - **`drmn`**, `dev.drmn.N.si_card`: 1 makes the card in place of `gop-kms`'s, 0 takes it away and shows the firmware's picture. It is refused unless the
   console draws on the very surface the controller shows. While there is a card nothing else has a turn at the GPU. Nothing happens at attach.
-- **Attach logs the surface's registers** and whether they could be taken over, which reads only. They have not been read on the machine: the
-  tests' values are what a picture of 2560 by 1440 at the console's address needs, not a capture.
+- **Attach logs the surface's registers** and whether they could be taken over, which reads only. The tests
+  use what the machine's read.
 - **Outputs.** Both video BIOSes list the same six, all DisplayPort, each wired to a link of its own with no router: connectors 1 to 6
   on hot plug pins 1 to 6, and auxiliary channels `0x92`, `0x93`, `0x90`, `0x91`, `0x94`, `0x95`. The boot display is macOS's port 5, so
   presumably the sixth. The HDMI of 18.7 is thus behind a DisplayPort output of bus 2's GPU.
 
-**First run, to be asked for:** a boot that only logs; then, if the picture can be taken over, `si_card=1`, a still picture, the
-terminal and jellyfish, and `si_card=0`. If the screen goes wrong, `si_card=0` or a power-off puts it back.
+**On the machine (`474c2150`).** The log first: controller 5, 2560 by 1440 in rows, `0x180000` into video memory, which is where the console
+draws. Then `si_card=1` made `card1` in place of `gop-kms`'s, and Sway ran on it, drawn by the processor (pixman): an empty desktop, a terminal,
+and three minutes of jellyfish, each to its full time, with no error; then `si_card=0`. The owner saw the desktop, the terminal and the jellyfish moving on the monitor.
+Jellyfish by `llvmpipe` was at 121 to 124 frames a second. Every frame is copied whole by the processor, which S3b ends.
+
+That run wrote 2 to `GRPH_CONTROL` for rows, as the reference does. The firmware has `0x0a10800a`: aligned rows, with fields for tiles left set. Since then rows are
+shown with the firmware's own value, so that a flip does not change the layout; that has not run on the machine.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

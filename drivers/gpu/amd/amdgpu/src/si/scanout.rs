@@ -298,7 +298,8 @@ impl Scanout {
             return Err(ShowError::Outside);
         }
         let control = match layout {
-            Layout::Rows => DEPTH_32,
+            // As the firmware had them, which this display has shown.
+            Layout::Rows => self.adopted.control,
             Layout::Tiles(Tiling(bits)) => DEPTH_32 | bits,
         };
         self.write(registers, offset, pitch_pixels, control);
@@ -366,20 +367,20 @@ mod tests {
 
     const SIXTH: u32 = DISPLAY_OFFSETS[5];
     const VRAM: u64 = 0xf4_0000_0000;
+    /// Rows, with fields for tiles left set.
+    const MAC_CONTROL: u32 = 0x0a10_800a;
 
     fn map() -> Map {
         Map::new(VRAM, 6 << 30).unwrap()
     }
 
     /// The Mac's picture: 2560 by 1440 on controller 5, 0x180000 into video
-    /// memory (its framebuffer's address less the aperture's). The surface's
-    /// own registers have not been read on the machine: these are what that
-    /// picture needs.
+    /// memory, as the machine's registers read on 2026-12-24.
     fn mac() -> Model {
         let registers = BTreeMap::from([
             (0x1b9c + SIXTH, 0x1021_3001),
             (reg::ENABLE + SIXTH, 1),
-            (reg::CONTROL + SIXTH, 2),
+            (reg::CONTROL + SIXTH, MAC_CONTROL),
             (reg::ADDRESS + SIXTH, 0x0018_0000),
             (reg::ADDRESS_HIGH + SIXTH, 0xf4),
             (reg::PITCH + SIXTH, 2560),
@@ -426,7 +427,7 @@ mod tests {
         }
         assert_eq!(
             refused(reg::SWAP + SIXTH, 0x220),
-            NotAdoptable::Format(2, 0x220)
+            NotAdoptable::Format(MAC_CONTROL, 0x220)
         );
         for (r, v) in [
             (reg::PITCH, 2559),
