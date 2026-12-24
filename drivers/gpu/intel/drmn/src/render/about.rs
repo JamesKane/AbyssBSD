@@ -11,21 +11,21 @@ use i915::engine::Engine;
 use i915::workarounds::Shape;
 
 use super::uapi::{array, put_u16, put_u32, put_u64, u32_at, u64_at};
-use super::{Render, class, offered};
+use super::{Render, class};
 
 impl Render {
     /// Parameter `n` (`I915_PARAM_*`).
     fn parameter(&self, n: u32) -> Result<u32, Errno> {
         let shape = self.gt.shape();
-        let has = |e| Ok(u32::from(offered(e)));
         match n {
             4 => Ok(u32::from(self.device)),
             32 => Ok(u32::from(self.revision)),
             // Fences of the global address space, which no program uses here.
             6 => Ok(32),
-            10 => has(Engine::Video),
-            11 => has(Engine::Copy),
-            22 => has(Engine::Enhance),
+            // The video, copy and enhancement engines.
+            10 | 11 | 22 => Ok(1),
+            // How the copy engine's batches are checked.
+            28 => Ok(10),
             // Shares the processor's last cache.
             17 => Ok(1),
             // An address space for each context, of 48 bits.
@@ -50,10 +50,10 @@ impl Render {
             | 49
             | 55 => Ok(1),
             // No overlay, semaphores, privileged batches, write-through
-            // memory, command checker, second video engine, resource streamer,
+            // memory, second video engine, resource streamer,
             // pooled units, fences on a job's start, or probes of a program's
             // own memory.
-            7 | 20 | 23 | 27 | 28 | 31 | 36 | 38 | 39 | 53 | 56 => Ok(0),
+            7 | 20 | 23 | 27 | 31 | 36 | 38 | 39 | 53 | 56 => Ok(0),
             33 => Ok(shape.slices.count_ones() * shape.subslices.count_ones()),
             34 => Ok(shape.count()),
             // Each engine by itself.
@@ -65,11 +65,7 @@ impl Render {
             42 => Err(Errno::EOPNOTSUPP),
             46 => Ok(shape.slices),
             47 => Ok(shape.subslices),
-            50 => Ok(Engine::ALL
-                .into_iter()
-                .filter(|e| offered(*e))
-                .map(|e| 1 << class(e))
-                .sum()),
+            50 => Ok(Engine::ALL.into_iter().map(|e| 1 << class(e)).sum()),
             51 => i915::engine::clock_hz(self.gt.io()).ok_or(Errno::EIO),
             // The aperture sees what the engines wrote.
             52 => Ok(1),
@@ -171,7 +167,7 @@ fn engines() -> Vec<u8> {
     const SCALER: u64 = 2;
     let mut out = alloc::vec![0; HEAD];
     let mut count = 0;
-    for e in Engine::ALL.into_iter().filter(|e| offered(*e)) {
+    for e in Engine::ALL {
         let mut info = [0; EACH];
         put_u16(&mut info, 0, class(e));
         // It has a logical number, 0.

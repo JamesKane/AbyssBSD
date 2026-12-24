@@ -32,7 +32,7 @@ use vm::dma::DmaTag;
 
 use self::context::{Context, End};
 pub(crate) use self::context::{Handle, JobFence, Record};
-pub(crate) use self::memory::AddressSpace;
+pub(crate) use self::memory::{AddressSpace, PAGE_WORDS, Pages};
 use self::memory::{Shared, Void};
 use crate::global::Global;
 use crate::machine::Io;

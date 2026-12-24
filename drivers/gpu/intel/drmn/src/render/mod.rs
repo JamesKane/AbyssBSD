@@ -25,12 +25,6 @@ use self::contexts::Entry;
 use self::uapi::{put_u64, u64_at};
 use crate::engines::{AddressSpace, Gt, Handle};
 
-/// Whether programs may have the engine. The copy engine reads the global
-/// address space if a job says so, and nobody looks at the jobs yet.
-fn offered(e: Engine) -> bool {
-    e != Engine::Copy
-}
-
 /// The interface's number for an engine's kind.
 fn class(e: Engine) -> u16 {
     match e {
@@ -42,8 +36,8 @@ fn class(e: Engine) -> u16 {
 }
 
 fn engine_of(kind: u16, instance: u16) -> Option<Engine> {
-    let all = Engine::ALL.into_iter().filter(|e| offered(*e));
-    all.filter(|_| instance == 0).find(|e| class(*e) == kind)
+    let mut all = Engine::ALL.into_iter().filter(|_| instance == 0);
+    all.find(|e| class(*e) == kind)
 }
 
 /// Where the engine's kind is in the owner of a fence; the context's number,
@@ -221,6 +215,7 @@ mod tests {
     #[test]
     fn engines_by_their_numbers() {
         assert_eq!(engine_of(0, 0), Some(Engine::Render));
+        assert_eq!(engine_of(1, 0), Some(Engine::Copy));
         assert_eq!(engine_of(2, 0), Some(Engine::Video));
         assert_eq!(engine_of(2, 1), None);
         assert_eq!(engine_of(4, 0), None);

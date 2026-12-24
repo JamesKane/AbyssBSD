@@ -13,10 +13,13 @@ use abi::errno::Errno;
 use drm::gem::Gem;
 use drm::syncobj::SyncObj;
 use drm::{Fence, IoctlCx};
+use i915::checker::{self, Checked, Refusal};
 use i915::commands::Work;
+use i915::engine::Engine;
 use i915::space::END;
+use sched::Sleepable;
 
-use super::bound::{LOW_END, Wish, canonical, plain};
+use super::bound::{LOW_END, Thing, Wish, canonical, plain};
 use super::buffers::{Buffer, users, wait};
 use super::uapi::{
     FENCE_SIGNAL, FENCE_WAIT, array, exec, extensions, object, put_u64, u32_at, u64_at,
@@ -237,6 +240,40 @@ fn relocate(
     Ok(told)
 }
 
+/// A batch of `length` bytes from `start` on, or up to the buffer's end if 0, as
+/// the copy engine may have it.
+fn checked(s: &Sleepable, batch: &Object, start: u32, length: u32) -> Result<Checked, Errno> {
+    const PAGE: usize = 4096;
+    wait(s, &users(&batch.gem, false), None);
+    let mut at = u64::from(start);
+    let end = match length {
+        0 => batch.gem.size(),
+        n => at + u64::from(n),
+    };
+    let words = u32::try_from((end - at) / 4).map_err(|_| Errno::EINVAL)?;
+    let from = canonical(batch.at + at);
+    let more = |to: &mut Vec<u32>| {
+        let first = (at % 4096) as usize;
+        let left = usize::try_from(end - at).unwrap_or(PAGE);
+        let count = left.min(PAGE - first);
+        let mut bytes = [0; PAGE];
+        let part = &mut bytes[..count];
+        let read = &mut |p: vm::object::PageBytes<'_>| p.sub(first, count).read(part);
+        if batch.gem.with_page(at / 4096, read).is_err() {
+            return false;
+        }
+        let (each, _) = part.as_chunks();
+        to.extend(each.iter().map(|w| u32::from_le_bytes(*w)));
+        at += count as u64;
+        true
+    };
+    checker::check(words as usize, from, more).map_err(|why| match why {
+        Refusal::Broken => Errno::EINVAL,
+        Refusal::Forbidden => Errno::EACCES,
+        Refusal::Unreadable => Errno::EFAULT,
+    })
+}
+
 impl Render {
     pub(super) fn execute(
         &self,
@@ -275,7 +312,7 @@ impl Render {
         let s = cx.sleepable();
         let space = &context.space;
         let mut bound = space.bound.lock(s);
-        self.place(cx, &context.space, &mut bound, &mut all, batch)?;
+        let mut taken = self.place(cx, &context.space, &mut bound, &mut all, batch)?;
         let moved = all.iter().any(|o| canonical(o.at) != o.offset);
         let told = if flags & exec::NO_RELOC == 0 || moved {
             relocate(cx, &mut all, flags & exec::HANDLE_LUT != 0)?
@@ -292,9 +329,14 @@ impl Render {
         if let Some(last) = &context.last {
             waits.extend(last.lock().clone());
         }
-        let address = all[batch].at + u64::from(start);
+        let mut address = all[batch].at + u64::from(start);
+        let mut places: Vec<u64> = all.iter().map(|o| o.at).collect();
+        if engine.engine() == Engine::Copy {
+            let copy = checked(s, &all[batch], start, length)?;
+            address = space.place_copy(s, &self.gt, &mut bound, copy, &mut taken)?;
+            places.push(address);
+        }
         let job = engine.submit_after(s, &Work::Batch { address }, waits)?;
-        let places: Vec<u64> = all.iter().map(|o| o.at).collect();
         bound.used(&places, number, &job);
         let fence: Arc<dyn Fence> = job;
         for o in &all {
@@ -334,6 +376,7 @@ impl Render {
     }
 
     /// Puts all buffers into the space: first those that have to be somewhere.
+    /// Where they are.
     fn place(
         &self,
         cx: &IoctlCx<'_>,
@@ -341,7 +384,7 @@ impl Render {
         bound: &mut super::bound::Bound,
         all: &mut [Object],
         batch: usize,
-    ) -> Result<(), Errno> {
+    ) -> Result<BTreeSet<u64>, Errno> {
         /// A batch with relocations may have ones that point before a buffer.
         const BIAS: u64 = 256 << 10;
         let mut taken = BTreeSet::new();
@@ -371,10 +414,11 @@ impl Render {
                     cached: Buffer::cached(&o.gem),
                 };
                 let s = cx.sleepable();
-                o.at = space.place(s, &self.gt, bound, &o.gem, &wish, &mut taken)?;
+                let thing = Thing::Buffer(Arc::clone(&o.gem));
+                o.at = space.place(s, &self.gt, bound, &thing, &wish, &mut taken)?;
                 seen.insert(o.handle, o.at);
             }
         }
-        Ok(())
+        Ok(taken)
     }
 }

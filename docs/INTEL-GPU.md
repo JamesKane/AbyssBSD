@@ -216,10 +216,13 @@ Every hang was found, told to the job at fault alone, and its context went on. B
 module goes while hangs are under way, and comes back.
 
 **U4, as far as it is.** Stock `iris` (Mesa 26.2.2) draws on the render node: Sway and glmark2 run, windowed and full screen, with tiled and
-compressed buffers on the display (`tilecheck` finds the same checksum for all four layouts). Left: the copy engine's command checker, without
-which that engine is not offered, igt's submission subset, and the acceptance capture.
+compressed buffers on the display (`tilecheck` finds the same checksum for all four layouts). Left: igt's
+submission subset, and the acceptance capture.
 
 - Refused, because Mesa does without: user memory as a buffer, mappings through the aperture, secure batches, protected content, performance streams.
+- The copy engine lets a batch write any register, so its batches are read first (`i915::checker`) and what runs is a copy that the engines can
+  not write. The reference takes the length of an unknown command from its lowest byte; here such a command is refused, as is a length
+  other than the only right one. A checked job costs 3.6 microseconds.
 - The engines' clock follows their load (`i915::speed`, part of U6): 350 MHz idle, 1,100 MHz busy.
 - On the Dell, full screen at 1920x1080, frames a second (2026-12-24), `drm-kmod` in brackets: build 1,336 (1,130), texture 1,302 (1,137),
   phong 1,033 (1,057), terrain 79 (78), refract 133 (132), desktop 329 (343), jellyfish 316 (326); score 646 (599).

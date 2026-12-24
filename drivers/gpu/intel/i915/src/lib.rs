@@ -14,6 +14,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod checker;
 pub mod clock;
 pub mod commands;
 pub mod context;

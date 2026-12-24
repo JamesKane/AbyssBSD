@@ -186,6 +186,11 @@ impl AddressSpace {
         self.root
     }
 
+    /// Pages the engines may be shown in it.
+    pub(crate) fn pages(&self, count: usize) -> Result<Pages, Errno> {
+        Pages::new(&self.tag, count)
+    }
+
     /// Maps `pages` from `address` on, for as long as the space is.
     pub(crate) fn map(
         &self,

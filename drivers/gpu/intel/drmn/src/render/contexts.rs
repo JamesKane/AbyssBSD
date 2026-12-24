@@ -94,7 +94,7 @@ impl Context {
             4 => Engine::Enhance,
             _ => return None,
         };
-        super::offered(e).then_some((e as usize, e))
+        Some((e as usize, e))
     }
 
     /// The right to give the engine that `flags` name jobs.

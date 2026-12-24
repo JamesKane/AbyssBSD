@@ -9,11 +9,13 @@ use alloc::vec::Vec;
 use abi::errno::Errno;
 use drm::Fence;
 use drm::gem::Gem;
+use i915::checker::Checked;
+use i915::context::Words;
 use i915::gtt::PAGE;
 use i915::space::{Access, END};
 use sched::Sleepable;
 
-use crate::engines::{AddressSpace, Gt, JobFence};
+use crate::engines::{AddressSpace, Gt, JobFence, PAGE_WORDS, Pages};
 
 /// The last job of each context that uses something: earlier ones end before.
 #[derive(Debug, Default)]
@@ -38,9 +40,40 @@ impl Users {
     }
 }
 
+/// What can be in a space for a job.
+#[derive(Clone, Debug)]
+pub(crate) enum Thing {
+    Buffer(Arc<Gem>),
+    /// The driver's copy of a batch, which the engines can not write.
+    Copy(Arc<Pages>),
+}
+
+impl Thing {
+    fn key(&self) -> usize {
+        match self {
+            Self::Buffer(gem) => key(gem),
+            Self::Copy(pages) => Arc::as_ptr(pages) as usize,
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        match self {
+            Self::Buffer(gem) => gem.size(),
+            Self::Copy(pages) => pages.words() as u64 * 4,
+        }
+    }
+
+    fn frames(&self) -> Result<Vec<u64>, Errno> {
+        match self {
+            Self::Buffer(gem) => gem.phys_pages(),
+            Self::Copy(pages) => Ok(pages.addresses()),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Binding {
-    gem: Arc<Gem>,
+    thing: Thing,
     bytes: u64,
     cached: bool,
     users: Users,
@@ -54,6 +87,8 @@ pub(crate) struct Bound {
     of: BTreeMap<usize, u64>,
     /// Of the space.
     users: Users,
+    /// Copies of batches, for other batches once their jobs are done.
+    copies: Vec<Arc<Pages>>,
 }
 
 /// Where a program would have a buffer.
@@ -112,6 +147,12 @@ impl Bound {
         before.into_iter().chain(inside).map(|(a, _)| *a).collect()
     }
 
+    /// Whether a job may still use it.
+    fn is_used(&self, thing: &Thing) -> bool {
+        let there = self.of.get(&thing.key()).and_then(|at| self.at.get(at));
+        there.is_some_and(|b| !b.users.is_empty())
+    }
+
     /// A job uses the buffers at `places`.
     pub(crate) fn used(&mut self, places: &[u64], context: u32, job: &Arc<JobFence>) {
         for a in places {
@@ -126,11 +167,11 @@ impl Bound {
 impl AddressSpace {
     /// Takes out what is at `address`, which no job uses any more. The caller
     /// drops it once the engines have forgotten the address.
-    fn take_out(&self, s: &Sleepable, b: &mut Bound, address: u64) -> Option<Arc<Gem>> {
+    fn take_out(&self, s: &Sleepable, b: &mut Bound, address: u64) -> Option<Thing> {
         let old = b.at.remove(&address)?;
-        b.of.remove(&key(&old.gem));
-        self.unmap(s, address, old.gem.size());
-        Some(old.gem)
+        b.of.remove(&old.thing.key());
+        self.unmap(s, address, old.thing.bytes());
+        Some(old.thing)
     }
 
     /// Takes out all of `addresses`, once their jobs are done.
@@ -147,7 +188,7 @@ impl AddressSpace {
         }
     }
 
-    /// Has `gem` in the space as `wish` says; `taken` is what the same job has
+    /// Has `thing` in the space as `wish` says; `taken` is what the same job has
     /// placed already, which stays. Its address.
     ///
     /// # Errors
@@ -159,19 +200,19 @@ impl AddressSpace {
         s: &Sleepable,
         gt: &Gt,
         b: &mut Bound,
-        gem: &Arc<Gem>,
+        thing: &Thing,
         wish: &Wish,
         taken: &mut BTreeSet<u64>,
     ) -> Result<u64, Errno> {
         let cached = wish.cached;
-        let now = b.of.get(&key(gem)).copied();
+        let now = b.of.get(&thing.key()).copied();
         if let Some(at) = now {
             if let Some(there) = b.at.get_mut(&at)
                 && wish.allows(at)
                 && there.bytes >= wish.bytes
             {
                 if there.cached != cached {
-                    self.map_gem(s, at, gem, cached)?;
+                    self.map_thing(s, at, thing, cached)?;
                     there.cached = cached;
                 }
                 taken.insert(at);
@@ -204,25 +245,72 @@ impl AddressSpace {
             return Err(Errno::ENOSPC);
         }
         self.evict(s, gt, b, &others);
-        self.map_gem(s, at, gem, cached)?;
+        self.map_thing(s, at, thing, cached)?;
         let binding = Binding {
-            gem: Arc::clone(gem),
+            thing: thing.clone(),
             bytes: wish.bytes,
             cached,
             users: Users::default(),
         };
         b.at.insert(at, binding);
-        b.of.insert(key(gem), at);
+        b.of.insert(thing.key(), at);
         taken.insert(at);
         Ok(at)
     }
 
-    fn map_gem(&self, s: &Sleepable, at: u64, gem: &Gem, cached: bool) -> Result<(), Errno> {
+    fn map_thing(&self, s: &Sleepable, at: u64, t: &Thing, cached: bool) -> Result<(), Errno> {
         let access = Access {
-            writable: true,
+            writable: matches!(t, Thing::Buffer(_)),
             cached,
         };
-        self.map_frames(s, at, &gem.phys_pages()?, access)
+        self.map_frames(s, at, &t.frames()?, access)
+    }
+
+    /// Puts a copy of a checked batch into the space, for one job. Its address.
+    ///
+    /// # Errors
+    ///
+    /// As [`AddressSpace::place`].
+    pub(crate) fn place_copy(
+        &self,
+        s: &Sleepable,
+        gt: &Gt,
+        b: &mut Bound,
+        batch: Checked,
+        taken: &mut BTreeSet<u64>,
+    ) -> Result<u64, Errno> {
+        /// More are not kept.
+        const KEPT: usize = 8;
+        let count = batch.bytes().div_ceil(4 * PAGE_WORDS);
+        let idle = |c: &Arc<Pages>| !b.is_used(&Thing::Copy(Arc::clone(c)));
+        let fits = |c: &Arc<Pages>| c.words() >= count * PAGE_WORDS;
+        let found = b.copies.iter().position(|c| fits(c) && idle(c));
+        let pages = if let Some(n) = found {
+            b.copies.swap_remove(n)
+        } else {
+            if b.copies.len() >= KEPT {
+                // Too small, or its job is not done: then that is waited for.
+                let old = Thing::Copy(b.copies.remove(0));
+                if let Some(at) = b.of.get(&old.key()).copied() {
+                    self.evict(s, gt, b, &[at]);
+                }
+            }
+            Arc::new(self.pages(count)?)
+        };
+        b.copies.push(Arc::clone(&pages));
+        let wish = Wish {
+            address: None,
+            bytes: pages.words() as u64 * 4,
+            alignment: 0,
+            first: PAGE,
+            end: END,
+            cached: true,
+        };
+        let at = self.place(s, gt, b, &Thing::Copy(Arc::clone(&pages)), &wish, taken)?;
+        for (n, w) in batch.settle(canonical(at)).into_iter().enumerate() {
+            pages.put(n, w);
+        }
+        Ok(at)
     }
 
     /// `gem` is not wanted in the space any more.

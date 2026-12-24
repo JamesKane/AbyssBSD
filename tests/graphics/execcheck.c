@@ -348,8 +348,6 @@ nonsense(void)
 	CHECK(req(DRM_IOCTL_I915_GEM_CREATE, &big) != 0, "too big");
 	CHECK(req(DRM_IOCTL_I915_GEM_USERPTR, &u) == -ENODEV, "userptr");
 	CHECK(run(77, &t, &b, 0, NULL, NULL, 0) == -ENOENT, "context 77");
-	CHECK(run(0, &t, &b, I915_EXEC_BLT, NULL, NULL, 0) == -EINVAL ||
-	    waitfor(&t, -1) == 0, "copy engine");
 	CHECK(run(0, &t, &b, 9, NULL, NULL, 0) == -EINVAL, "engine 9");
 	CHECK(run(0, &t, &b, I915_EXEC_SECURE, NULL, NULL, 0) == -EPERM,
 	    "secure");
@@ -371,6 +369,78 @@ nonsense(void)
 	unmake(&b, PAGE);
 }
 
+/* The copy engine, whose batches the driver reads before they run. */
+static void
+copies(void)
+{
+	enum { W = 1024, H = 256, BYTES = 4 * W * H, N = 2000 };
+	const uint32_t numbers = 0x22600, forbidden = 0x2209c;
+	struct buf t = make(BYTES, 0x1000000), f = make(BYTES, 0x2000000),
+	    b = make(4 * PAGE, 0x300000);
+	double t0;
+
+	for (unsigned n = 0; n < W * H; n++)
+		f.map[n] = n * 2654435761u;
+	for (unsigned where = 0; where < 4 * PAGE; where += 2 * PAGE + 4072) {
+		uint32_t *w = b.map + where / 4;
+		uint32_t blit[] = { 2 << 29 | 0x53 << 22 | 3 << 20 | 8,
+		    3 << 24 | 0xcc << 16 | 4 * W, 0, H << 16 | W,
+		    t.at, t.at >> 32, 0, 4 * W, f.at, f.at >> 32, END, 0 };
+
+		/* Skips to the place: over the end of a page, too. */
+		memset(b.map, 0, 4 * PAGE);
+		memcpy(w, blit, sizeof(blit));
+		memset(t.map, 0, BYTES);
+		struct drm_i915_gem_exec_object2 o[] = {
+			{ .handle = t.handle, .offset = t.at,
+			  .flags = HIGH | EXEC_OBJECT_WRITE },
+			{ .handle = f.handle, .offset = f.at, .flags = HIGH },
+			{ .handle = b.handle, .offset = b.at, .flags = HIGH },
+		};
+		struct drm_i915_gem_execbuffer2 e = {
+			.buffers_ptr = (uintptr_t)o, .buffer_count = 3,
+			.flags = I915_EXEC_BLT | I915_EXEC_NO_RELOC };
+		CHECK(req(DRM_IOCTL_I915_GEM_EXECBUFFER2, &e) == 0, "copy");
+		CHECK(waitfor(&t, 1000000000) == 0, "copy");
+		CHECK(memcmp(t.map, f.map, BYTES) == 0, "copied at %u", where);
+	}
+	uint32_t load[] = { 0x22 << 23 | 1, numbers, 0x1234, 0x24 << 23 | 2,
+	    numbers, t.at + 8, t.at >> 32, END };
+	memcpy(b.map, load, sizeof(load));
+	CHECK(run(0, &t, &b, I915_EXEC_BLT, NULL, NULL, 0) == 0, "numbers");
+	CHECK(waitfor(&t, 1000000000) == 0 && t.map[2] == 0x1234, "%x",
+	    t.map[2]);
+	b.map[1] = forbidden;
+	CHECK(run(0, &t, &b, I915_EXEC_BLT, NULL, NULL, 0) == -EACCES,
+	    "a register of the ring's");
+	b.map[0] = JUMP;
+	b.map[1] = 0;
+	CHECK(run(0, &t, &b, I915_EXEC_BLT, NULL, NULL, 0) == -EINVAL,
+	    "a jump away");
+	b.map[0] = 3u << 29;
+	CHECK(run(0, &t, &b, I915_EXEC_BLT, NULL, NULL, 0) == -EINVAL,
+	    "another engine's");
+	memset(b.map, 0, 4 * PAGE);
+	CHECK(run(0, &t, &b, I915_EXEC_BLT, NULL, NULL, 0) == -EINVAL,
+	    "no end");
+	/* Changed as soon as it was handed in: the copy is what runs. */
+	for (unsigned n = 1; n <= N; n++) {
+		store(&b, t.at, n);
+		if (n == 1)
+			t0 = now();
+		CHECK(run(0, &t, &b, I915_EXEC_BLT, NULL, NULL, 0) == 0, "%u", n);
+		b.map[3] = 0xdead;
+		if (n % 64 == 0 || n == N) {
+			CHECK(waitfor(&t, -1) == 0, "%u", n);
+			CHECK(t.map[0] == n, "%u: %x", n, t.map[0]);
+		}
+	}
+	printf("%d checked jobs, %.2f us each\n", N, (now() - t0) / N * 1e6);
+	unmake(&t, BYTES);
+	unmake(&f, BYTES);
+	unmake(&b, 4 * PAGE);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -381,6 +451,7 @@ main(int argc, char **argv)
 	}
 	nonsense();
 	stores();
+	copies();
 	relocations();
 	fences();
 	many();
