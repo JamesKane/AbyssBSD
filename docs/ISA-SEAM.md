@@ -1,7 +1,8 @@
 # What `kernel/` uses of the architecture crates
 
-- Status: **the list (backlog X22, step 1); no code changed.** Section 5 proposes step 2, which is not decided.
-- Date: 2026-12-24, at commit e7e6af37
+- Status: **the list (backlog X22, step 1), and the first contract of step 2, the page tables.** Contracts 2 to 6
+  are proposed, not decided.
+- Date: 2026-12-24. Sections 1 to 4 describe commit e7e6af37, before the contract; section 7 says what it changed.
 - Touches: [ARCHITECTURE.md](ARCHITECTURE.md) §3, [ADR-0017](adr/0017-rv64-reference-board-bpi-sm10.md),
   RELEASE2-BACKLOG.md X22
 
@@ -148,7 +149,7 @@ Left alone: the I/O ports, model registers, `coretemp` and `hwpstate_amd` belong
 arm64. `hal` already covers CPU control; the four duplicates in `cpu` can go to `hal::irq` along the way.
 
 With each contract, its share of the 32 silent answers becomes a value the architecture must give. Contract 1 shows
-whether the rest is worth it: if it finds no difference and saves no condition, stop there.
+whether the rest is worth it: if it finds no difference and saves no condition, stop there. It did both (section 7).
 
 ## 6. How the list was made
 
@@ -160,3 +161,34 @@ its place, whatever the alias or import. It does not see:
 - `target_arch` conditions and `core::arch` calls, which were searched as text;
 - the few other crates with `target_arch` conditions (10 files under `sys/` and `drivers/`, and `lib/base/abi`), which
   are outside this list. The loader also uses `arch-aarch64`, for its cache maintenance.
+
+## 7. Contract 1 as built: `hal::mmu::Paging`
+
+A trait in `arch/hal/src/mmu.rs`, implemented by both crates on `mmu::Mmu`, a type without data. The kernel names
+that type; every call is direct.
+
+**What it settled.**
+- The address space number is a `SpaceTag`, which x86-64 takes and ignores (`TAGS` is 0). `activate`, the user
+  flushes and the allocator are the same code on both.
+- What differed is now a constant to be given: `TAGS`, `BROADCASTS` (do flushes reach every CPU), `ROOT_HOLDS_KERNEL`,
+  `STALE_FAULTS`, `CACHES_INVALID`, `TRACKS_REFERENCES`, `CODE_NEEDS_SYNC`, `LARGE_PAGE_INDEX`.
+- `sync_code` and break-before-make exist on both; on x86-64 they do nothing or are compiled out.
+
+**What it saved.** 48 of the 406 lines of `kernel/src` that name `target_arch` (tests included), 8 of the 23 with
+`cfg!`. The silent answers of section 4 for `mincore`, for faults on fresh mappings and for `sync_code` are gone. The
+tunable's name in `mm/mod.rs` now names both architectures, so a third has to add its own. In `mm/`, what is left
+is that name and the two helpers for starting CPUs (contract 6).
+
+**What it changed.** On aarch64 a flush of several pages has one barrier before and one wait after, as FreeBSD's
+`pmap_s1_invalidate_strided`, where each page had its own pair. Its speed is not measured (that needs the Orange Pi).
+
+**What it costs.** Nothing that can be measured on amd64 (bhyve on the build server, 10 runs a side, against c9be556d):
+page faults +0.2% (anonymous) and +0.5% (copy on write), `mmap` +0.3%, `fork` +0.2%, a context switch +0.2% (across
+CPUs +1.6%, noisy), a TLB shootdown +0.3%; suite `p4` -0.1% overall, `p2` +0.9%, that from contended locks and other noisy ones it does not touch.
+
+**What it found for RV64**, in the review of the contract's text:
+- Its TLB may keep invalid entries (without Svvptc). FreeBSD's `pmap_fault` flushes and tries again, for kernel
+  addresses too; the kernel here does not yet. `CACHES_INVALID = true` stops the build with that message.
+- Tags without broadcast flushes do not work here: a CPU that has left a space is not called to flush it. RV64
+  starts with `TAGS` 0, or the kernel learns to track that. Also stopped at build time.
+- `activate` has to be a full barrier there, and to drop the last space's translations itself.

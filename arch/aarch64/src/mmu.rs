@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Loading page tables and TLB maintenance.
+//! Loading page tables, and TLB and cache maintenance.
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use addr::PhysAddr;
+use addr::{PhysAddr, VirtAddr};
+use hal::mmu::{Paging, SpaceTag};
 
-/// The table format this architecture uses.
-pub type Format = pt::aarch64::Aarch64;
+/// The memory management unit of an Arm CPU, with a 4 KiB granule and 48-bit
+/// addresses.
+#[derive(Debug)]
+pub enum Mmu {}
 
 /// `TCR_EL1.EPD0`: no TTBR0 walks.
 const TCR_EPD0: u64 = 1 << 7;
@@ -39,48 +42,13 @@ pub(crate) fn finish_broadcast() {
     unsafe { asm!("dsb ish", "isb", options(nostack)) };
 }
 
-/// Largest leaf the MMU supports with a 4 KiB granule.
-pub fn max_leaf() -> pt::PageSize {
-    pt::PageSize::Size1G
-}
-
-/// Switches the upper half to the kernel tables rooted at `root`, disables
-/// the lower half (dropping the loader's identity map), and flushes the
-/// TLB.
-///
-/// # Safety
-///
-/// `root` must map the running code, stack, and all data in use at the same
-/// virtual addresses.
-pub unsafe fn install_kernel_tables(root: PhysAddr) {
-    // SAFETY: per the caller's contract; nothing in use lives in the lower
-    // half once the kernel runs at its linked address.
-    unsafe {
-        asm!(
-            "dsb ishst",
-            "msr ttbr1_el1, {root}",
-            "mrs {tcr}, tcr_el1",
-            "orr {tcr}, {tcr}, {epd0}",
-            "msr tcr_el1, {tcr}",
-            "isb",
-            "tlbi vmalle1",
-            "dsb ish",
-            "isb",
-            root = in(reg) root.get(),
-            epd0 = in(reg) TCR_EPD0,
-            tcr = out(reg) _,
-            options(nostack),
-        );
-    }
-}
-
 /// Stops lower-half walks (a starting CPU's identity map) and flushes this
 /// CPU's TLB.
 ///
 /// # Safety
 ///
 /// Nothing in use may live in the lower half.
-pub unsafe fn disable_lower_half() {
+pub(crate) unsafe fn disable_lower_half() {
     // SAFETY: per the caller's contract.
     unsafe {
         asm!(
@@ -98,128 +66,9 @@ pub unsafe fn disable_lower_half() {
     }
 }
 
-/// Runs `f` with `root` as the lower-half table, then puts back the lower
-/// half as it was: a user thread's tables (TTBR0 with its ASID, walks
-/// enabled), or none (walks disabled). Used for UEFI runtime calls, whose
-/// table maps the runtime regions 1:1; the calls are made from system
-/// calls (`/dev/efi`), so the caller's user tables must come back.
-///
-/// # Safety
-///
-/// Nothing the caller relies on may live in the lower half while `f` runs.
-/// Interrupts must be disabled.
-pub unsafe fn with_tables<R>(root: PhysAddr, f: impl FnOnce() -> R) -> R {
-    let (ttbr0, tcr): (u64, u64);
-    // SAFETY: only the lower half changes, and the caller keeps nothing
-    // there while `f` runs. The firmware table is tagged ASID 0, and every
-    // entry cached for it or for the old tables is dropped on this CPU.
-    unsafe {
-        asm!(
-            "mrs {ttbr0}, ttbr0_el1",
-            "mrs {tcr}, tcr_el1",
-            "dsb ishst",
-            "msr ttbr0_el1, {root}",
-            "bic {tmp}, {tcr}, {epd0}",
-            "msr tcr_el1, {tmp}",
-            "isb",
-            "tlbi vmalle1",
-            "dsb ish",
-            "isb",
-            root = in(reg) root.get(),
-            epd0 = in(reg) TCR_EPD0,
-            ttbr0 = out(reg) ttbr0,
-            tcr = out(reg) tcr,
-            tmp = out(reg) _,
-            options(nostack),
-        );
-    }
-    // The firmware may use SP_EL0, which holds the running thread
-    // (`cpu::current_thread`): kept across the call.
-    let sp_el0 = crate::cpu::read_sp_el0();
-    let r = f();
-    // SAFETY: puts back what it held, the running thread.
-    unsafe { asm!("msr sp_el0, {}", in(reg) sp_el0, options(nomem, nostack)) };
-    // SAFETY: restores the lower half that was live on entry; the
-    // firmware table's entries are dropped from this CPU's TLB.
-    unsafe {
-        asm!(
-            "msr ttbr0_el1, {ttbr0}",
-            "msr tcr_el1, {tcr}",
-            "isb",
-            "tlbi vmalle1",
-            "dsb ish",
-            "isb",
-            ttbr0 = in(reg) ttbr0,
-            tcr = in(reg) tcr,
-            options(nostack),
-        );
-    }
-    r
-}
-
-/// Flushes every TLB entry for this CPU's EL1&0 regime.
-pub fn flush_all() {
-    // SAFETY: TLB invalidation has no effect on memory contents.
-    unsafe { asm!("tlbi vmalle1", "dsb ish", "isb", options(nostack)) };
-}
-
 /// Odd while an entry of the kernel's tables that maps memory in use is out
-/// ([`while_breaking`]).
+/// ([`Paging::while_breaking`]).
 static BREAKING: AtomicU64 = AtomicU64::new(0);
-
-/// Runs `f`, which replaces entries of the kernel's tables by way of an
-/// invalid one: accesses that fault on them meanwhile are tried again
-/// ([`retry_fault`]).
-///
-/// # Safety
-///
-/// One caller at a time (the kernel map's lock): two would make the count
-/// even while an entry is out, and an access that faults then is fatal.
-pub unsafe fn while_breaking<R>(f: impl FnOnce() -> R) -> R {
-    BREAKING.fetch_add(1, Ordering::SeqCst);
-    let r = f();
-    BREAKING.fetch_add(1, Ordering::SeqCst);
-    r
-}
-
-/// Replaces the live block entry at `entry` by a table that maps the same,
-/// the old translations gone from every CPU in between, as the architecture
-/// wants (`pmap_update_entry`). Until the new entry is in, the CPU touches
-/// `entry` and nothing else.
-///
-/// # Safety
-///
-/// The caller holds the kernel map's lock. `entry` is an entry of its tables,
-/// mapped outside what it maps; `new` maps the same memory the same way; the stack and the
-/// kernel's image are outside it; and interrupts are masked.
-pub unsafe fn replace_live(entry: *mut u64, new: u64) {
-    let replace = || {
-        // SAFETY: by `replace_live`'s contract. Everything is flushed, not one
-        // address: a block may be cached in pieces, and splits are few. The
-        // flush is repeated for the CPUs `finish_broadcast` names.
-        unsafe {
-            asm!(
-                "dsb ish",
-                "str xzr, [{entry}]",
-                "dsb ishst",
-                "tlbi vmalle1is",
-                "dsb ish",
-                "tlbi vmalle1is",
-                "dsb ish",
-                "isb",
-                "str {new}, [{entry}]",
-                "dsb ishst",
-                "isb",
-                entry = in(reg) entry,
-                new = in(reg) new,
-                options(nostack),
-            );
-        }
-    };
-    // SAFETY: the caller may change the kernel's tables, so it holds their
-    // lock.
-    unsafe { while_breaking(replace) };
-}
 
 /// Whether the kernel's access to `address`, which found no translation,
 /// should be tried again: there is one now, the fault having come while an
@@ -256,36 +105,249 @@ pub(crate) fn retry_fault(address: u64) -> bool {
     }
 }
 
-/// Makes entries that changed from invalid to valid visible to table
-/// walks: the stores must complete before a walk can observe them.
-pub fn sync_new_mappings() {
-    // SAFETY: barriers only.
-    unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+/// `page`'s number, as the operand of a TLB invalidation by address.
+#[inline]
+fn operand(page: VirtAddr) -> u64 {
+    (page.get() >> 12) & ((1 << 44) - 1)
 }
 
-/// [`flush_page`] for every page of `[va, va + len)`, between one barrier
-/// and the next.
-pub fn flush_range(va: addr::VirtAddr, len: u64) {
-    // SAFETY: a barrier only.
-    unsafe { asm!("dsb ishst", options(nostack)) };
-    for page in (va.get() >> 12)..((va.get() + len) >> 12) {
+/// The operand's address space field.
+#[inline]
+fn asid(tag: SpaceTag) -> u64 {
+    u64::from(tag.0) << 48
+}
+
+impl Paging for Mmu {
+    type Format = pt::aarch64::Aarch64;
+
+    /// TTBR0's 48-bit range.
+    const USER_END: u64 = crate::user::USER_END;
+    /// The 8-bit ASIDs `TCR_EL1.AS = 0` selects. The firmware's table runs
+    /// under ASID 0 ([`Self::with_tables`]).
+    const TAGS: u16 = 256;
+    /// The inner-shareable forms of TLBI.
+    const BROADCASTS: bool = true;
+    const ROOT_HOLDS_KERNEL: bool = false;
+    /// Break-before-make: an entry is invalid for a moment.
+    const STALE_FAULTS: bool = true;
+    /// An entry that would give a translation fault is not cached.
+    const CACHES_INVALID: bool = false;
+    /// Not without the hardware's update of the access flag, which is not
+    /// turned on: entries are made with it set.
+    const TRACKS_REFERENCES: bool = false;
+    const CODE_NEEDS_SYNC: bool = true;
+    /// After 64 KiB, a run with the contiguous bit.
+    const LARGE_PAGE_INDEX: u8 = 2;
+
+    fn max_leaf() -> pt::PageSize {
+        pt::PageSize::Size1G
+    }
+
+    /// Walks of the lower half are turned off.
+    unsafe fn install_kernel_tables(root: PhysAddr) {
+        // SAFETY: per the caller's contract; nothing in use lives in the lower
+        // half once the kernel runs at its linked address.
+        unsafe {
+            asm!(
+                "dsb ishst",
+                "msr ttbr1_el1, {root}",
+                "mrs {tcr}, tcr_el1",
+                "orr {tcr}, {tcr}, {epd0}",
+                "msr tcr_el1, {tcr}",
+                "isb",
+                "tlbi vmalle1",
+                "dsb ish",
+                "isb",
+                root = in(reg) root.get(),
+                epd0 = in(reg) TCR_EPD0,
+                tcr = out(reg) _,
+                options(nostack),
+            );
+        }
+    }
+
+    /// A user thread's tables come back with their ASID, or walks stay off
+    /// if they were.
+    unsafe fn with_tables<R>(root: PhysAddr, f: impl FnOnce() -> R) -> R {
+        let (ttbr0, tcr): (u64, u64);
+        // SAFETY: only the lower half changes, and the caller keeps nothing
+        // there while `f` runs. The firmware table is tagged ASID 0, and every
+        // entry cached for it or for the old tables is dropped on this CPU.
+        unsafe {
+            asm!(
+                "mrs {ttbr0}, ttbr0_el1",
+                "mrs {tcr}, tcr_el1",
+                "dsb ishst",
+                "msr ttbr0_el1, {root}",
+                "bic {tmp}, {tcr}, {epd0}",
+                "msr tcr_el1, {tmp}",
+                "isb",
+                "tlbi vmalle1",
+                "dsb ish",
+                "isb",
+                root = in(reg) root.get(),
+                epd0 = in(reg) TCR_EPD0,
+                ttbr0 = out(reg) ttbr0,
+                tcr = out(reg) tcr,
+                tmp = out(reg) _,
+                options(nostack),
+            );
+        }
+        // The firmware may use SP_EL0, which holds the running thread
+        // (`cpu::current_thread`): kept across the call.
+        let sp_el0 = crate::cpu::read_sp_el0();
+        let r = f();
+        // SAFETY: puts back what it held, the running thread.
+        unsafe { asm!("msr sp_el0, {}", in(reg) sp_el0, options(nomem, nostack)) };
+        // SAFETY: restores the lower half that was live on entry; the
+        // firmware table's entries are dropped from this CPU's TLB.
+        unsafe {
+            asm!(
+                "msr ttbr0_el1, {ttbr0}",
+                "msr tcr_el1, {tcr}",
+                "isb",
+                "tlbi vmalle1",
+                "dsb ish",
+                "isb",
+                ttbr0 = in(reg) ttbr0,
+                tcr = in(reg) tcr,
+                options(nostack),
+            );
+        }
+        r
+    }
+
+    /// The stores must complete before a walk can observe them.
+    #[inline]
+    fn sync_new_mappings() {
+        // SAFETY: barriers only.
+        unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    }
+
+    fn flush_all() {
         // SAFETY: TLB invalidation has no effect on memory contents.
-        unsafe { asm!("tlbi vaae1is, {}", in(reg) page & ((1 << 44) - 1), options(nostack)) };
+        unsafe { asm!("tlbi vmalle1", "dsb ish", "isb", options(nostack)) };
     }
-    finish_broadcast();
-}
 
-/// Invalidates the TLB entries for the page at `va` on every CPU in the
-/// inner-shareable domain (the broadcast form of TLBI).
-pub fn flush_page(va: addr::VirtAddr) {
-    // SAFETY: TLB invalidation has no effect on memory contents.
-    unsafe {
-        asm!(
-            "dsb ishst",
-            "tlbi vaae1is, {}",
-            in(reg) (va.get() >> 12) & ((1 << 44) - 1),
-            options(nostack),
-        );
+    /// Of every address space, the kernel's entries being in all.
+    #[inline]
+    fn flush_page(va: VirtAddr) {
+        Self::flush_range(va, 4096);
     }
-    finish_broadcast();
+
+    /// One barrier before all of them, and one wait after
+    /// (`pmap_s1_invalidate_strided`).
+    #[inline]
+    fn flush_range(va: VirtAddr, len: u64) {
+        // SAFETY: a barrier only.
+        unsafe { asm!("dsb ishst", options(nostack)) };
+        for n in 0..len.div_ceil(4096) {
+            // SAFETY: TLB invalidation has no effect on memory contents.
+            unsafe { asm!("tlbi vaae1is, {}", in(reg) operand(va + n * 4096), options(nostack)) };
+        }
+        finish_broadcast();
+    }
+
+    /// Turns walks of the lower half on.
+    #[inline]
+    unsafe fn activate(root: PhysAddr, tag: SpaceTag) {
+        // SAFETY: per the caller's contract; only the lower half changes.
+        unsafe {
+            asm!(
+                "msr ttbr0_el1, {ttbr}",
+                "mrs {tcr}, tcr_el1",
+                "bic {tcr}, {tcr}, {epd0}",
+                "msr tcr_el1, {tcr}",
+                "isb",
+                ttbr = in(reg) root.get() | asid(tag),
+                tcr = out(reg) _,
+                epd0 = in(reg) TCR_EPD0,
+                options(nostack),
+            );
+        }
+    }
+
+    unsafe fn deactivate(_: impl FnOnce() -> PhysAddr) {
+        // SAFETY: per the caller's contract.
+        unsafe { disable_lower_half() };
+    }
+
+    /// Between one barrier and one wait, as [`Self::flush_range`].
+    #[inline]
+    fn flush_user(pages: impl Iterator<Item = VirtAddr>, tag: SpaceTag) {
+        // SAFETY: a barrier only.
+        unsafe { asm!("dsb ishst", options(nostack)) };
+        for page in pages {
+            // SAFETY: TLB invalidation has no effect on memory contents.
+            unsafe { asm!("tlbi vae1is, {}", in(reg) operand(page) | asid(tag), options(nostack)) };
+        }
+        finish_broadcast();
+    }
+
+    fn flush_space(tag: SpaceTag) {
+        // SAFETY: TLB invalidation has no effect on memory contents.
+        unsafe {
+            asm!(
+                "dsb ishst",
+                "tlbi aside1is, {}",
+                in(reg) asid(tag),
+                options(nostack),
+            );
+        }
+        finish_broadcast();
+    }
+
+    /// The old translations are gone from every CPU before the new entry
+    /// is in (`pmap_update_entry`).
+    unsafe fn replace_live(entry: *mut u64, new: u64) {
+        let replace = || {
+            // SAFETY: by this function's contract. Everything is flushed, not one
+            // address: a block may be cached in pieces, and splits are few. The
+            // flush is repeated for the CPUs `finish_broadcast` names.
+            unsafe {
+                asm!(
+                    "dsb ish",
+                    "str xzr, [{entry}]",
+                    "dsb ishst",
+                    "tlbi vmalle1is",
+                    "dsb ish",
+                    "tlbi vmalle1is",
+                    "dsb ish",
+                    "isb",
+                    "str {new}, [{entry}]",
+                    "dsb ishst",
+                    "isb",
+                    entry = in(reg) entry,
+                    new = in(reg) new,
+                    options(nostack),
+                );
+            }
+        };
+        // SAFETY: the caller may change the kernel's tables, so it holds their
+        // lock.
+        unsafe { Self::while_breaking(replace) };
+    }
+
+    /// The retry is [`retry_fault`]'s. Two callers would make the count even
+    /// while an entry is out, and an access that faults then is fatal.
+    unsafe fn while_breaking<R>(f: impl FnOnce() -> R) -> R {
+        BREAKING.fetch_add(1, Ordering::SeqCst);
+        let r = f();
+        BREAKING.fetch_add(1, Ordering::SeqCst);
+        r
+    }
+
+    unsafe fn sync_code(starts: &[usize], len: usize) {
+        crate::cache::sync_icache_ranges(starts, len);
+    }
+
+    /// To the point of coherency.
+    unsafe fn clean(start: *const u8, len: usize) {
+        crate::cache::clean_to_poc(start as usize, len);
+    }
+
+    /// To the point of coherency.
+    unsafe fn clean_and_drop(start: *const u8, len: usize) {
+        crate::cache::invalidate_to_poc(start as usize, len);
+    }
 }

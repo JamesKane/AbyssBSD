@@ -267,7 +267,7 @@ pub(crate) fn prepare_context(frame: &mut TrapFrame, mc: &McontextX86) -> Result
 }
 
 fn canonical(a: u64) -> bool {
-    a < crate::arch::user::USER_END
+    a < crate::mm::space::USER_END
 }
 
 /// The FPU state `mc` describes, checked so the CPU loads it without

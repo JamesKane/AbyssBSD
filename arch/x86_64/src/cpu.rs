@@ -336,7 +336,7 @@ pub fn prefetch_write<T>(p: *const T) {
 /// # Safety
 ///
 /// The range must be mapped and readable.
-pub unsafe fn flush_cache_range(start: *const u8, len: usize) {
+pub(crate) unsafe fn flush_cache_range(start: *const u8, len: usize) {
     // CPUID.1:EBX[15:8] is the CLFLUSH line size in quadwords.
     let line = match (core::arch::x86_64::__cpuid(1).ebx >> 8) & 0xff {
         0 => 64,

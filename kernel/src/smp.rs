@@ -20,9 +20,10 @@ use sched::PreemptGuard;
 
 use acpi_tables::madt::HwId;
 use addr::VirtAddr;
+use hal::mmu::{Paging as _, SpaceTag};
 use hal::{CpuId, MAX_CPUS};
 
-use crate::arch;
+use crate::arch::{self, mmu::Mmu};
 use crate::mm::kstack::KernelStack;
 
 /// How long to wait for a started CPU to check in.
@@ -358,7 +359,8 @@ fn arch_start(cpu: CpuId, hw: u64, stack_top: u64) -> bool {
     }));
     let boot_va = core::ptr::from_mut(boot) as usize;
     // The CPU reads this with its caches off.
-    arch::cache::clean_to_poc(boot_va, size_of::<smp::ApBoot>());
+    // SAFETY: the leaked block, mapped.
+    unsafe { Mmu::clean(boot_va as *const u8, size_of::<smp::ApBoot>()) };
     let boot_pa =
         bootproto::layout::dmap_to_phys(VirtAddr::new(boot_va as u64)).expect("heap in the DMAP");
     let entry = info.kernel.phys.get() + (smp::entry_point() - info.kernel.virt.get());
@@ -423,11 +425,11 @@ enum Targets {
 /// interrupts enabled and no spin locks held: other initiators must be able
 /// to interrupt the wait.
 ///
-/// On aarch64 this CPU's TLBI instructions broadcast, so there is no call.
+/// Where this CPU's flushes broadcast (aarch64), there is no call.
 pub(crate) fn shootdown_kernel(va: VirtAddr, len: u64) {
     let pinned = sched::preempt_disable();
-    crate::mm::flush_range(va, len);
-    if cfg!(target_arch = "aarch64") || sched::online_cpus() <= 1 {
+    Mmu::flush_range(va, len);
+    if Mmu::BROADCASTS || sched::online_cpus() <= 1 {
         return;
     }
     cross_call(&pinned, va, len, Targets::AllOthers);
@@ -436,10 +438,9 @@ pub(crate) fn shootdown_kernel(va: VirtAddr, len: u64) {
 /// Removes the translations for `[va, va + len)` from the CPUs in `mask`
 /// (one bit per CPU; this CPU's is ignored): those a user address space is
 /// loaded on. The caller flushes its own CPU under the same `pinned`.
-#[cfg_attr(target_arch = "aarch64", allow(dead_code))] // TLBI broadcasts there
 pub(crate) fn shootdown_cpus(pinned: &PreemptGuard, va: VirtAddr, len: u64, mask: u64) {
     let mask = mask & !(1 << hal::cpu_id().0);
-    if cfg!(target_arch = "aarch64") || mask == 0 {
+    if Mmu::BROADCASTS || mask == 0 {
         return;
     }
     cross_call(pinned, va, len, Targets::Mask(mask));
@@ -608,17 +609,15 @@ pub(crate) fn on_call_ipi() {
         .0
         .store(generation, Ordering::Release);
     if len > 64 * 4096 {
-        // A user range needs only the user entries gone.
-        #[cfg(target_arch = "x86_64")]
+        // A user range needs only the user entries gone: they have no tags
+        // where CPUs are called to flush (asserted in `mm::space`).
         if va.get() < crate::mm::space::USER_END {
-            arch::user::flush_user();
+            Mmu::flush_space(SpaceTag::SHARED);
         } else {
-            arch::mmu::flush_all();
+            Mmu::flush_all();
         }
-        #[cfg(target_arch = "aarch64")]
-        arch::mmu::flush_all();
     } else if len > 0 {
-        crate::mm::flush_range(va, len);
+        Mmu::flush_range(va, len);
     }
 }
 

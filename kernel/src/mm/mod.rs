@@ -39,6 +39,8 @@ use vm::vmem::{Span, Vmem, VmemError};
 use vm::{Order, Pfn};
 
 use crate::arch;
+use arch::mmu::Mmu;
+use hal::mmu::Paging as _;
 
 #[cfg(feature = "ktest")]
 pub(crate) use heap::NO_ALLOC;
@@ -46,7 +48,7 @@ pub(crate) use heap::{
     alloc_contiguous, heap_reclaim, heap_stats, heap_trim, start_heap_trim, zone_stats,
 };
 
-type Format = arch::mmu::Format;
+type Format = <Mmu as hal::mmu::Paging>::Format;
 
 /// Frames below this are left alone (x86 real-mode trampolines later).
 pub(crate) const LOW_RESERVE: u64 = 1 << 20;
@@ -591,9 +593,16 @@ impl pt::Memory for Frames {
         unsafe { &mut *(va.get() as *mut Frame) }
     }
 
-    #[cfg(target_arch = "aarch64")]
     fn invalidate_broken_range(&mut self, va: VirtAddr, len: u64) {
-        arch::mmu::flush_range(va, len);
+        // Every CPU's, and every address space's, so the table's own need
+        // not be known.
+        const {
+            assert!(
+                Mmu::BROADCASTS || !<Format as pt::Format>::BREAK_BEFORE_MAKE,
+                "a broken entry's translations must go from every CPU here"
+            );
+        }
+        Mmu::flush_range(va, len);
     }
 
     fn demoted(&mut self) {
@@ -605,12 +614,7 @@ impl pt::Memory for Frames {
     }
 
     fn invalidate_broken(&mut self, va: VirtAddr) {
-        #[cfg(target_arch = "aarch64")]
-        // Every address space's, so the table's own need not be known.
-        arch::mmu::flush_page(va);
-        // x86 replaces entries without this.
-        #[cfg(target_arch = "x86_64")]
-        let _ = va;
+        pt::Memory::invalidate_broken_range(self, va, vm::PAGE_SIZE);
     }
 }
 
@@ -674,8 +678,7 @@ pub(crate) fn init(info: &BootInfo) -> Tables {
     );
 
     let mut mem = Frames;
-    let mut kernel =
-        PageTable::<Format>::new(&mut mem, arch::mmu::max_leaf()).expect("kernel root");
+    let mut kernel = PageTable::<Format>::new(&mut mem, Mmu::max_leaf()).expect("kernel root");
     let mut map_or_die = |t: &mut PageTable<Format>, va: VirtAddr, pa: PhysAddr, len, a| {
         t.map(&mut mem, va, pa, len, a)
             .unwrap_or_else(|e| panic!("mapping {va:?} -> {pa:?} ({len:#x}): {e:?}"));
@@ -738,7 +741,7 @@ pub(crate) fn init(info: &BootInfo) -> Tables {
     // SAFETY: the new table maps the image (code, data, the boot stack),
     // the DMAP (boot info, page tables), and the console devices at the
     // addresses in use now.
-    unsafe { arch::mmu::install_kernel_tables(kernel.root()) };
+    unsafe { Mmu::install_kernel_tables(kernel.root()) };
     *KERNEL_MAP.lock() = Some(kernel);
     let used = FRAMES.lock().used;
     kprintln!("page tables: {} KiB in {used} frames", used * 4);
@@ -887,11 +890,10 @@ pub(crate) fn reservation_table() -> Option<&'static reserv::Table> {
 /// sets FreeBSD's tunable for large user mappings to 0 (on is its default
 /// there too), and makes their table; a test kernel makes it in any case.
 pub(crate) fn reservations_from_env() {
-    let name: &[u8] = if cfg!(target_arch = "x86_64") {
-        b"vm.pmap.pg_ps_enabled"
-    } else {
-        b"vm.pmap.superpages_enabled"
-    };
+    #[cfg(target_arch = "x86_64")]
+    let name: &[u8] = b"vm.pmap.pg_ps_enabled";
+    #[cfg(target_arch = "aarch64")]
+    let name: &[u8] = b"vm.pmap.superpages_enabled";
     let on = crate::kenv::get(name).is_none_or(|v| v != b"0");
     if !on && !cfg!(feature = "ktest") {
         return;
@@ -945,7 +947,7 @@ pub(crate) fn map_fresh(va: VirtAddr, len: u64, attrs: Attrs) -> Result<(), pt::
         }
         done += 4096;
     }
-    arch::mmu::sync_new_mappings();
+    Mmu::sync_new_mappings();
     Ok(())
 }
 
@@ -1002,13 +1004,12 @@ pub(crate) fn map_module(
             }
         }
     }
-    arch::mmu::sync_new_mappings();
-    // x86-64 keeps the instruction cache coherent with what was written.
-    #[cfg(target_arch = "aarch64")]
+    Mmu::sync_new_mappings();
     for r in regions.iter().filter(|r| r.access == Access::ReadExecute) {
         // The text was written as data, through another address.
         let at = usize::try_from((va + r.start).get()).expect("address");
-        arch::cache::sync_icache(at, usize::try_from(r.len).expect("length"));
+        // SAFETY: mapped above.
+        unsafe { Mmu::sync_code(&[at], usize::try_from(r.len).expect("length")) };
     }
     Ok(())
 }
@@ -1177,7 +1178,7 @@ fn map_device_with(pa: PhysAddr, len: u64, attrs: Attrs) -> Result<VirtAddr, Dev
         // address range is leaked with them rather than reused.
         return Err(DeviceMapError::Map(e));
     }
-    arch::mmu::sync_new_mappings();
+    Mmu::sync_new_mappings();
     Ok(va + off)
 }
 
@@ -1224,17 +1225,7 @@ fn unmap_locked(table: &mut PageTable<Format>, va: VirtAddr, len: u64) {
     table
         .unmap(&mut Frames, va, len, |pa| free_pages(pa, Order::ZERO))
         .unwrap_or_else(|e| panic!("unmapping {va:?}+{len:#x}: {e:?}"));
-    flush_range(va, len);
-}
-
-/// Drops this CPU's translations for `[va, va + len)` (every CPU's on
-/// aarch64, where TLBI broadcasts).
-pub(crate) fn flush_range(va: VirtAddr, len: u64) {
-    let mut off = 0;
-    while off < len {
-        arch::mmu::flush_page(va + off);
-        off += 4096;
-    }
+    Mmu::flush_range(va, len);
 }
 
 /// The kernel page table's root, for loading on other CPUs.
@@ -1246,8 +1237,7 @@ pub(crate) fn kernel_root() -> PhysAddr {
 /// turning their MMU on. Built from buddy frames; never freed.
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn identity_table(pa: PhysAddr, len: u64) -> PhysAddr {
-    let mut t =
-        PageTable::<Format>::new(&mut Frames, arch::mmu::max_leaf()).expect("identity root");
+    let mut t = PageTable::<Format>::new(&mut Frames, Mmu::max_leaf()).expect("identity root");
     let start = pa.align_down(2 << 20);
     let end = addr::align_up(pa.get() + len, 2 << 20).expect("identity range");
     t.map(
@@ -1293,9 +1283,7 @@ impl Frames {
 
 /// Copies the kernel's half of the live kernel root (entries 256 to 511)
 /// into `root`, the root of a table being built, so that the new table
-/// shares the kernel's tables (x86_64; aarch64 has a root of its own for
-/// the upper half).
-#[cfg(target_arch = "x86_64")]
+/// shares the kernel's tables (where `Paging::ROOT_HOLDS_KERNEL`).
 pub(super) fn copy_kernel_half(root: PhysAddr) {
     let from = dmap(kernel_root()).expect("kernel root outside the DMAP");
     let to = dmap(root).expect("page-table frame outside the DMAP");
@@ -1330,31 +1318,29 @@ pub(crate) fn translate(va: VirtAddr) -> Option<pt::Translation> {
 /// Without memory for a table, before the type of any of it has changed.
 fn set_direct_map_cache(pa: PhysAddr, len: u64, cache: pt::Cache) -> Result<(), pt::RetypeError> {
     let va = dmap(pa).ok_or(pt::RetypeError::NotMapped(VirtAddr::new(0)))?;
-    #[cfg(target_arch = "aarch64")]
-    let window = split_window().ok_or(pt::RetypeError::OutOfMemory)?;
+    let window = split_window()?;
     let done = {
         let mut map = KERNEL_MAP.lock();
         let table = map.as_mut().expect("kernel map");
         loop {
             match table.next_split(&mut Frames, va, len) {
-                // The tables that replace a leaf map the same, and x86 may
-                // hold both translations until the flush below.
-                #[cfg(target_arch = "x86_64")]
-                Ok(Some(split)) => table.link(&mut Frames, split),
-                #[cfg(target_arch = "aarch64")]
                 Ok(Some(split)) => {
+                    let Some(window) = window else {
+                        // The tables that replace a leaf map the same, and
+                        // a CPU may hold both translations until the flush
+                        // below.
+                        table.link(&mut Frames, split);
+                        continue;
+                    };
                     if let Err(e) = link_live(table, window, split) {
                         free_pages(split.made, Order::ZERO);
                         break Err(e);
                     }
                 }
                 Ok(None) => {
-                    #[cfg(target_arch = "x86_64")]
-                    break table.retype(&mut Frames, va, len, cache);
-                    #[cfg(target_arch = "aarch64")]
                     // SAFETY: under the kernel map's lock.
                     break unsafe {
-                        arch::mmu::while_breaking(|| table.retype(&mut Frames, va, len, cache))
+                        Mmu::while_breaking(|| table.retype(&mut Frames, va, len, cache))
                     };
                 }
                 Err(e) => break Err(e),
@@ -1362,37 +1348,37 @@ fn set_direct_map_cache(pa: PhysAddr, len: u64, cache: pt::Cache) -> Result<(), 
         }
     };
     crate::smp::shootdown_kernel(va, len);
-    // On x86 a CPU answers before it flushes (`on_call_ipi`). It takes the
-    // next call only when it is done with that one, so once an empty one is
-    // answered nothing can bring a line in under the old type.
-    #[cfg(target_arch = "x86_64")]
-    crate::smp::shootdown_kernel(va, 0);
-    let (at, n) = (va.get(), usize::try_from(len).unwrap_or(0));
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: RAM in the direct map, mapped throughout; its lines are
-    // written back and dropped.
-    unsafe {
-        arch::cpu::flush_cache_range(at as *const u8, n);
+    // A CPU that is called answers before it flushes (`on_call_ipi`). It
+    // takes the next call only when it is done with that one, so once an
+    // empty one is answered nothing can bring a line in under the old type.
+    if !Mmu::BROADCASTS {
+        crate::smp::shootdown_kernel(va, 0);
     }
-    #[cfg(target_arch = "aarch64")]
-    arch::cache::invalidate_to_poc(usize::try_from(at).unwrap_or(0), n);
+    // SAFETY: RAM in the direct map, mapped throughout.
+    unsafe { Mmu::clean_and_drop(va.get() as *const u8, usize::try_from(len).unwrap_or(0)) };
     done
 }
 
-/// The page of kernel addresses [`link_live`] reaches a table through.
-#[cfg(target_arch = "aarch64")]
-fn split_window() -> Option<VirtAddr> {
+/// The page of kernel addresses [`link_live`] reaches a table through, or
+/// `None` where a live leaf may be replaced in one store.
+fn split_window() -> Result<Option<VirtAddr>, pt::RetypeError> {
     static WINDOW: AtomicU64 = AtomicU64::new(0);
+    if !<Format as pt::Format>::BREAK_BEFORE_MAKE {
+        return Ok(None);
+    }
     let at = WINDOW.load(Ordering::Acquire);
     if at != 0 {
-        return Some(VirtAddr::new(at));
+        return Ok(Some(VirtAddr::new(at)));
     }
-    let made = KVA.lock().alloc(4096, 4096).ok()?;
+    let made = KVA
+        .lock()
+        .alloc(4096, 4096)
+        .map_err(|_| pt::RetypeError::OutOfMemory)?;
     match WINDOW.compare_exchange(0, made, Ordering::AcqRel, Ordering::Acquire) {
-        Ok(_) => Some(VirtAddr::new(made)),
+        Ok(_) => Ok(Some(VirtAddr::new(made))),
         Err(other) => {
             let _ = KVA.lock().free(made, 4096);
-            Some(VirtAddr::new(other))
+            Ok(Some(VirtAddr::new(other)))
         }
     }
 }
@@ -1403,7 +1389,6 @@ fn split_window() -> Option<VirtAddr> {
 /// through `window` (`pmap_demote_l1`), and an access from another CPU
 /// faults and is tried again (`mmu::retry_fault`). The kernel map's lock,
 /// which the caller holds, keeps interrupts masked and the window ours.
-#[cfg(target_arch = "aarch64")]
 fn link_live(
     table: &mut PageTable<Format>,
     window: VirtAddr,
@@ -1412,17 +1397,17 @@ fn link_live(
     table
         .map(&mut Frames, window, split.table, 4096, Attrs::KERNEL_RW)
         .map_err(|_| pt::RetypeError::OutOfMemory)?;
-    arch::mmu::sync_new_mappings();
+    Mmu::sync_new_mappings();
     let entry = (window.get() as *mut u64).wrapping_add(split.index);
     // SAFETY: the window maps the table the split names, whose entries are
     // ours under the map's lock, and the new entry maps what the old one
     // did. This CPU's stack and the kernel's code and statics are in no
     // block of the direct map.
-    unsafe { arch::mmu::replace_live(entry, split.entry) };
+    unsafe { Mmu::replace_live(entry, split.entry) };
     table
         .unmap(&mut Frames, window, 4096, |_| {})
         .unwrap_or_else(|e| panic!("the split window: {e:?}"));
-    arch::mmu::flush_page(window);
+    Mmu::flush_page(window);
     Ok(())
 }
 
@@ -1462,12 +1447,11 @@ fn ram_ranges(map: &[MemoryRegion]) -> impl Iterator<Item = (PhysAddr, PhysAddr)
 
 /// The table UEFI runtime calls run under: the runtime regions (and the
 /// MMIO firmware needs at runtime) mapped 1:1, sharing the kernel's upper
-/// half. On x86_64 that means copying the kernel's upper PML4 entries into
-/// a second root; on aarch64 the upper half is TTBR1 and needs nothing.
+/// half: its entries are copied into this root if one root maps both.
 fn firmware_table(mem: &mut Frames, kernel: &PageTable<Format>, map: &[MemoryRegion]) -> PhysAddr {
     use pt::Memory;
-    let mut t = PageTable::<Format>::new(mem, arch::mmu::max_leaf()).expect("firmware root");
-    if cfg!(target_arch = "x86_64") {
+    let mut t = PageTable::<Format>::new(mem, Mmu::max_leaf()).expect("firmware root");
+    if Mmu::ROOT_HOLDS_KERNEL {
         let upper: Frame = *mem.frame(kernel.root());
         mem.frame(t.root())[256..].copy_from_slice(&upper[256..]);
     }

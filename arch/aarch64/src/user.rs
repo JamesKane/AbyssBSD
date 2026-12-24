@@ -16,8 +16,6 @@
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use addr::PhysAddr;
-
 /// `sigreturn`'s and `exit`'s system-call numbers, which the trampoline
 /// makes.
 pub const SYS_SIGRETURN: u64 = 417;
@@ -67,16 +65,10 @@ pub fn sigcode() -> &'static [u8] {
 /// The end of the user half: TTBR0's 48-bit range.
 pub const USER_END: u64 = 0x0001_0000_0000_0000;
 
-/// ASIDs available with the 8-bit ASIDs `TCR_EL1.AS = 0` selects; ASID 0
-/// is left to the kernel.
-pub const ASIDS: u16 = 256;
-
 /// A user access that faulted and could not be resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fault;
 
-/// `TCR_EL1.EPD0`.
-const TCR_EPD0: u64 = 1 << 7;
 /// `TCR_EL1.E0PD1`: EL0 accesses to the TTBR1 half fault without a walk.
 const TCR_E0PD1: u64 = 1 << 56;
 
@@ -285,60 +277,6 @@ pub unsafe fn enter_user(frame: &crate::trap::TrapFrame) -> ! {
             options(noreturn),
         );
     }
-}
-
-/// Loads the user tables rooted at `root`, tagged `asid`, and enables
-/// lower-half walks.
-///
-/// # Safety
-///
-/// `root` must be a valid table hierarchy for the lower half, and no
-/// stale entries may be cached under `asid` for other tables.
-pub unsafe fn activate(root: PhysAddr, asid: u16) {
-    // SAFETY: per the caller's contract; only the lower half changes.
-    unsafe {
-        asm!(
-            "msr ttbr0_el1, {ttbr}",
-            "mrs {tcr}, tcr_el1",
-            "bic {tcr}, {tcr}, {epd0}",
-            "msr tcr_el1, {tcr}",
-            "isb",
-            ttbr = in(reg) root.get() | (u64::from(asid) << 48),
-            tcr = out(reg) _,
-            epd0 = in(reg) TCR_EPD0,
-            options(nostack),
-        );
-    }
-}
-
-/// Drops every CPU's TLB entry for user page `va` under `asid` (the
-/// broadcast form; no IPIs needed).
-pub fn flush_page(va: u64, asid: u16) {
-    let arg = ((va >> 12) & ((1 << 44) - 1)) | (u64::from(asid) << 48);
-    // SAFETY: TLB invalidation has no effect on memory contents.
-    unsafe {
-        asm!(
-            "dsb ishst",
-            "tlbi vae1is, {}",
-            in(reg) arg,
-            options(nostack),
-        );
-    }
-    crate::mmu::finish_broadcast();
-}
-
-/// Drops every CPU's TLB entries tagged `asid`, before the ASID is reused.
-pub fn flush_asid(asid: u16) {
-    // SAFETY: TLB invalidation has no effect on memory contents.
-    unsafe {
-        asm!(
-            "dsb ishst",
-            "tlbi aside1is, {}",
-            in(reg) u64::from(asid) << 48,
-            options(nostack),
-        );
-    }
-    crate::mmu::finish_broadcast();
 }
 
 global_asm!(

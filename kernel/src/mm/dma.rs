@@ -7,10 +7,12 @@ use core::ptr::NonNull;
 
 use addr::{PhysAddr, VirtAddr};
 use bootproto::layout::{dmap, dmap_to_phys};
+use hal::mmu::Paging as _;
 use vm::dma::DmaMemory;
 use vm::{Order, Pfn};
 
 use super::PHYS;
+use crate::arch::mmu::Mmu;
 
 /// The kernel's [`DmaMemory`].
 #[cfg_attr(not(feature = "ktest"), allow(dead_code))]
@@ -86,28 +88,18 @@ unsafe impl DmaMemory for KernelDma {
     }
 
     fn clean(&self, va: *const u8, len: usize) {
-        #[cfg(target_arch = "aarch64")]
-        crate::arch::cache::clean_to_poc(va as usize, len);
-        #[cfg(target_arch = "x86_64")]
         // SAFETY: the caller passes a mapped range (a direct map address
-        // of DMA memory); the cache lines are written back and dropped.
-        unsafe {
-            crate::arch::cpu::flush_cache_range(va, len);
-        }
+        // of DMA memory).
+        unsafe { Mmu::clean(va, len) };
     }
 
     fn invalidate(&self, va: *const u8, len: usize) {
-        #[cfg(target_arch = "aarch64")]
-        crate::arch::cache::invalidate_to_poc(va as usize, len);
-        #[cfg(target_arch = "x86_64")]
-        // SAFETY: as in `clean`. CLFLUSH writes a dirty line back and drops
-        // it: right for the memory a device that does not snoop (a HD Audio
+        // SAFETY: as in `clean`. A dirty line is written back and dropped:
+        // right for the memory a device that does not snoop (a HD Audio
         // controller with its no-snoop bit set) wrote, where the CPU's
         // cached copy is stale. The CPU cleans after each write it makes
         // to such memory, so nothing dirty is lost.
-        unsafe {
-            crate::arch::cpu::flush_cache_range(va, len);
-        }
+        unsafe { Mmu::clean_and_drop(va, len) };
     }
 }
 

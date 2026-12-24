@@ -652,7 +652,9 @@ version = "0.0.0"
 name = "hal"
 version = "0.0.0"
 dependencies = [
+ "addr",
  "export",
+ "pt",
 ]
 
 [[package]]

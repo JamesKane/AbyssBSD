@@ -77,7 +77,7 @@ A change of comments or of safe code does not make a file stale.
   - COMMENT arch/aarch64/src/cache.rs:48 (also :67, :89, :106, :124): the SAFETY comments say only
     that contents do not change; they omit that the by-address operations take a translation fault
     on an unmapped address (fatal data abort in the kernel). The twin `cpu::flush_cache_range`
-    (cpu.rs:62) is an `unsafe fn` for exactly this reason, while `sync_icache`, `prepare_code`,
+    (cpu.rs:62; gone since X22) is an `unsafe fn` for exactly this reason, while `sync_icache`, `prepare_code`,
     `clean_to_poc`, `invalidate_to_poc` are safe and take any `usize`. No memory unsafety (a
     panic), but state the "range is mapped" condition or make them agree.
     - Resolution: comment corrected.
@@ -5077,3 +5077,29 @@ are the lead's, tested, not reviewed again.
 - Invariants: the window is the test's own page; it is freed once both bindings are detached and the ranges they were granted are back.
 - Findings:
   - COMMENT the driver's mapping and the direct map are of different kinds, which only an emulator is sure to keep in step. Resolution: said at the site.
+
+## The page table contract (X22, 2026-12-24)
+
+Reviewed by a review agent (Claude Opus 5.6), reading only, one round, against the code it replaces.
+It found no change of behaviour but the intended one (an aarch64 flush of several pages has one
+barrier before and one wait after, as `pmap_s1_invalidate_strided`), and no fault in the assembly.
+The fixes are the author's, tested, not reviewed again; they are to the contract's text, and one
+constant.
+
+### arch/hal/src/mmu.rs
+- Invariants: declarations only. Each `unsafe fn`'s contract is what the kernel upholds and both implementations rely on.
+- Findings (all in what the text would have led a third architecture to do):
+  - UNSOUND `activate` allowed stale translations under the shared tag, "which the caller flushes next", but where there are no tags the caller does not. Resolution: there `activate` drops every user translation itself, and says so.
+  - UNSOUND `deactivate` did not say the space's translations must be gone, though its tables may be freed next. Resolution: said; the same for `with_tables`.
+  - UNSOUND a TLB that keeps invalid entries was covered by `STALE_FAULTS`, whose second look flushes nothing, and faults on the kernel's own new mappings are fatal. Resolution: `CACHES_INVALID`, which the kernel refuses to build with.
+  - UNSOUND the shootdown's proof used x86's locked instruction. Resolution: `activate` is a full barrier where flushes are not broadcast.
+  - COMMENT `flush_page` and `flush_range` promised kernel addresses only and serve user ones too; the flushes of one CPU did not say that the caller must stay on it; `sync_code` did not say from where it may be called. Resolution: said.
+
+### arch/x86_64/src/mmu.rs, arch/aarch64/src/mmu.rs (as implementations of `Paging`)
+- Invariants: as before the move. On x86-64, `flush_space` and `flush_all` read a control register and write it back, so the caller must not be preempted: every caller is pinned or has interrupts masked.
+- Findings:
+  - COMMENT x86-64's reason for `STALE_FAULTS` was not one the manuals give. Resolution: only the true one is left.
+
+### kernel/src/mm/mod.rs, mm/space.rs, mm/dma.rs, smp.rs, firmware.rs, console.rs (callers)
+- Invariants: unchanged. Two assertions at compile time: tags only where flushes are broadcast, and break-before-make only there.
+- Findings: none.

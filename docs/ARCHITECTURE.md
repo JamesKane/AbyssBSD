@@ -114,11 +114,18 @@ dispatch) and costs nothing at runtime.
 `hal`). They cover what arch-neutral crates need today: interrupt masking, the CPU number, the
 kernel's per-CPU pointer, context creation and switching (`hal::Context`, 16 words),
 waiting for an interrupt, and FP/SIMD save areas (`hal::fpu`). On the host the hooks are inert,
-so `sys/*` crates still run their unit tests. The kernel crate reaches everything else (page
-tables, trap frames, interrupt controllers, timers, SMP start-up) through the concrete arch
-crate's modules, which `arch-x86_64` and `arch-aarch64` mirror name for name. The trait sketch
-below remains the shape the seam grows into as more of it is shared. [ISA-SEAM.md](ISA-SEAM.md) lists
-what the kernel crate uses, by concern, and proposes small contracts in place of that one trait.
+so `sys/*` crates still run their unit tests.
+
+**Page tables, the TLB and the caches** have a contract: the trait `hal::mmu::Paging`, which each
+arch crate implements on a type without data (`mmu::Mmu`). The kernel calls it by that name, so the
+calls are direct. What differs is a constant of the trait (are flushes broadcast, does one root map
+both halves, must new code be synced), and a new architecture does not compile until it has given
+each.
+
+The kernel crate reaches everything else (trap frames, interrupt controllers, timers, SMP start-up)
+through the concrete arch crate's modules, which `arch-x86_64` and `arch-aarch64` mirror name for
+name. [ISA-SEAM.md](ISA-SEAM.md) lists what it uses, by concern, and proposes one small contract for
+each, like `Paging`, in place of the single trait first sketched here:
 
 ```rust
 pub trait Arch: 'static {

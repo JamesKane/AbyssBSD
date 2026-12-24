@@ -18,9 +18,10 @@ use addr::PhysAddr;
 use bootproto::{BootInfo, MemoryKind};
 use efi::raw::{RawGuid, RuntimeServices, Time, TimeCapabilities};
 use efi::{ResetKind, Status};
+use hal::mmu::Paging as _;
 use sync::SpinLock;
 
-use crate::arch;
+use crate::arch::{self, mmu::Mmu};
 
 #[derive(Clone, Copy, Debug)]
 struct Runtime {
@@ -101,7 +102,7 @@ unsafe fn call<R>(f: impl FnOnce(&RuntimeServices) -> R) -> Result<R, Errno> {
     // address is valid under that table, as are the function pointers in
     // it. The caller vouches for the arguments.
     let r = unsafe {
-        arch::mmu::with_tables(rt.table, || {
+        Mmu::with_tables(rt.table, || {
             let services = &*(rt.services.get() as *const RuntimeServices);
             f(services)
         })
@@ -345,7 +346,7 @@ pub(crate) fn reset(kind: ResetKind) -> ! {
         // The services table lives in runtime data, so its physical address
         // is valid under that table, as is the function pointer in it.
         unsafe {
-            arch::mmu::with_tables(rt.table, || {
+            Mmu::with_tables(rt.table, || {
                 let services = &*(rt.services.get() as *const RuntimeServices);
                 (services.reset_system)(kind as u32, Status::SUCCESS, 0, core::ptr::null())
             })
