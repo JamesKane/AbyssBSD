@@ -117,7 +117,8 @@ waiting for an interrupt, and FP/SIMD save areas (`hal::fpu`). On the host the h
 so `sys/*` crates still run their unit tests. The kernel crate reaches everything else (page
 tables, trap frames, interrupt controllers, timers, SMP start-up) through the concrete arch
 crate's modules, which `arch-x86_64` and `arch-aarch64` mirror name for name. The trait sketch
-below remains the shape the seam grows into as more of it is shared.
+below remains the shape the seam grows into as more of it is shared. [ISA-SEAM.md](ISA-SEAM.md) lists
+what the kernel crate uses, by concern, and proposes small contracts in place of that one trait.
 
 ```rust
 pub trait Arch: 'static {

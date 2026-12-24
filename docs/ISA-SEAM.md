@@ -1,0 +1,162 @@
+# What `kernel/` uses of the architecture crates
+
+- Status: **the list (backlog X22, step 1); no code changed.** Section 5 proposes step 2, which is not decided.
+- Date: 2026-12-24, at commit e7e6af37
+- Touches: [ARCHITECTURE.md](ARCHITECTURE.md) §3, [ADR-0017](adr/0017-rv64-reference-board-bpi-sm10.md),
+  RELEASE2-BACKLOG.md X22
+
+## 1. Summary
+
+- The kernel names **274 items** of `arch-x86_64` and `arch-aarch64` (functions, types, constants, fields, enum
+  variants), from 46 of its 161 source files. **63 exist on both.** 34 files use `arch/hal`.
+- The page table, trap entry, user memory and CPU control functions really are mirrored: of 36 functions, constants
+  and type aliases that both sides have and the kernel uses on both, only three differ in type (section 3).
+- **Interrupt controllers and timers share nothing** at the level of the `arch` crates. Their common interface
+  exists already, one level up, in `kernel/src/intc.rs` and `time.rs`.
+- **The trap frame is what ties processes to an architecture.** Six files outside the per-architecture ones read or write its
+  registers by name (section 4). X22's step 3, moving the process core out, has to settle that first.
+- The kernel also has **360 `target_arch` conditions** in 43 files. **32 of them have an "otherwise" that is
+  arm64's or x86's answer**, so a third architecture would compile and get it without a word (section 4).
+
+## 2. By concern
+
+Counted without the in-kernel tests, `bench.rs` and `stress.rs`. "Sites" are places in the source; `hal` items are
+included.
+
+| Concern | On both | x86 only | arm64 only | Sites | Files | Mostly in |
+|---|---:|---:|---:|---:|---:|---|
+| Page tables, TLB, caches | 11 | 2 | 10 | 48 | 8 | `mm/mod.rs`, `mm/space.rs`, `smp.rs`, `mm/dma.rs` |
+| Traps, faults, backtraces | 25 | 21 | 26 | 116 | 10 | `signal/trap.rs`, `mm/space.rs`, `panic.rs` |
+| User state: registers, FP, TLS, copies | 23 | 27 | 17 | 419 | 19 | `ptrace.rs`, `syscall/`, `signal/`, `proc.rs` |
+| Interrupt controllers | 0 | 19 | 18 | 59 | 4 | `intc.rs`, `its.rs` |
+| Timers and counters | 0 | 9 | 8 | 22 | 4 | `intc.rs`, `time.rs`, `timecounter.rs` |
+| CPU start, power calls | 4 | 14 | 16 | 46 | 4 | `smp.rs` |
+| CPU control: masking, idle, CPU number | 25 | 2 | 1 | 320 | 35 | everywhere; nearly all `hal` |
+| CPU identity, features, model registers | 2 | 8 | 5 | 40 | 11 | `hwpstate_amd.rs`, `coretemp.rs`, `idregs.rs` |
+| I/O ports | 0 | 10 | 0 | 47 | 8 | `pciio.rs`, `beep.rs`, `console.rs` |
+
+(`semihosting_exit`, for ending a run in QEMU, is the one item in no group.)
+
+The items, leaving out fields and variants:
+
+**Page tables, TLB, caches.**
+Both: `mmu::{Format, flush_all, flush_page, install_kernel_tables, max_leaf, sync_new_mappings, with_tables}`,
+`user::{USER_END, activate, flush_page}`, `cpu::flush_cache_range`.
+x86: `user::flush_user`, `cpu::phys_addr_bits`.
+arm64: `mmu::{disable_lower_half, flush_range, replace_live, while_breaking}`, `user::{ASIDS, flush_asid}`,
+`cache::{clean_to_poc, invalidate_to_poc, sync_icache, sync_icache_ranges}`.
+
+**Traps, faults, backtraces.**
+Both: `kernel_hooks!`, `TrapReport`, `Interrupt`, `PageFault`, `FaultAccess`, `trap::Trap` (the same name for two
+different enums), `backtrace::{here, walk, walk_within}`, `cpu::frame_pointer`.
+x86: `trap::{PageFaultCause, set_device_not_available}` in place of arm64's `trap::FaultStatus`.
+arm64: `user::sync_step`.
+
+**User state.**
+Both: `trap::TrapFrame` (two different structs), `user::{init_cpu, enter_user, user_frame, sigcode, copy_from_user,
+copy_to_user, load_u32, load_u64, store_u32, cas_u32, cas_u64}`, `fpu::{area_size, describe, init_cpu}`, `hal::fpu`,
+`hal::user`.
+x86: `trap::SYSCALL_VECTOR`, `user::{USER_CS, USER_DS, SIGF_UC, sigcode_pushed}`.
+arm64: `user::debug_features`, `fpu::{set_started, start_sve, status_offsets, stop_sve, sve_started, vector_length,
+vector_length_matches, vreg_offset}`.
+
+**Interrupt controllers.** x86: `apic` (local APIC set-up, end of interrupt, inter-processor interrupts, `IoApic`).
+arm64: `gic` (distributor, redistributor, shared and private interrupts, LPIs), `cpu::write_barrier`.
+
+**Timers and counters.** x86: `apic::{calibrate_timer, configure_timer, set_deadline, timer_frequency,
+uses_tsc_deadline, TIMER_VECTOR}`, `cpu::{timestamp, tsc_invariant, apic_timer_always_running}`. arm64:
+`timer::{counter, counter_unordered, frequency, set_deadline, cancel_deadline}`, the activity counters in `cpu`.
+
+**CPU start, power calls.** Both: `smp::ApStart` with its three fields. x86: the trampoline and its data offsets,
+`apic::{send_init, send_startup}`, `CpuBlock`. arm64: `smp::{ApBoot, Conduit, entry_point, psci_*}`,
+`cpu::CpuBlock`, `booted_at_el2`.
+
+**CPU control.** Both: `cpu::{disable_interrupts, enable_interrupts, save_disable_interrupts, interrupts_enabled,
+halt_forever, wake_idle}` and `hal`'s `irq`, `critical`, `interrupt`, `cpu_id`, `CpuId`, `MAX_CPUS`, `mem`. The
+first four of `cpu` do what `hal::irq` does; the kernel uses either. x86: `cpu::{idle_method, set_idle_halt}`.
+
+**CPU identity, features, model registers.** Both: `NAME`, `cpu::hardware_random`. x86: `cpu::{rdmsr, has_sse42,
+crc32c_sse42}`, `fixup::{rdmsr_safe, wrmsr_safe}`, `context::{flush_rsb_ctxsw, set_flush_rsb_ctxsw}`, `user::has_smep`,
+and `core::arch`'s `__cpuid`, called directly in five files. arm64: `cpu::{midr, mpidr, mpidr_el1, revidr,
+id_register}`.
+
+**I/O ports.** x86: `cpu::{inb, inw, inl, outb, outw, outl, PortBlock}`.
+
+## 3. Where the mirror is not one
+
+| Item | x86_64 | aarch64 |
+|---|---|---|
+| `user::activate` | `(root)` | `(root, asid)` |
+| `user::flush_page` | `(va)` | `(va, asid)` |
+| `fpu::describe` | `-> (&str, u64)` | `-> (&str, usize)` |
+
+`USER_END` and `mmu::Format` differ in value, as they should. Nothing checks any of this: a function that is missing
+or differs is found when the kernel is built for that architecture, at the place that calls it.
+
+## 4. What a third architecture would meet
+
+**Silent answers.** 13 conditions say `not(target_arch = "x86_64")` and 19 are `cfg!(...)`, which always has an
+"otherwise". On RV64 each would take the existing answer. Some of those are right (aligned user words; the superpage
+sysctl, whose name FreeBSD's riscv shares with arm64). These are not, going by FreeBSD's `sys/riscv`:
+
+- `sysctl.rs:22`, `:28`: `hw.machine` and `hw.machine_arch` would say `arm64` and `aarch64`, not `riscv` and
+  `riscv64`.
+- `pciio.rs:198`: mappings would use arm64's memory attribute numbers; riscv's differ (`vm.h`).
+- `syscall/mem.rs:559`, `:561`: `mincore` would report a 2 MiB page as size 2; it is 1 on riscv, as on amd64.
+- `mm/space.rs:2344`: a fault on a mapping that has just become valid is looked at again on arm64 only.
+  FreeBSD does so on riscv too (`pmap_fault`).
+
+**Silent gaps.** A block for arm64 alone, with nothing for x86, is also skipped without an error. `sync_code`
+(`mm/space.rs:378`) is the one that matters: it makes new code visible to instruction fetch on arm64, x86 needs
+nothing, and RV64 needs `fence.i` on every CPU
+(`pmap_sync_icache`).
+
+The other way round, `smp.rs:430` and `:442` skip TLB shootdown calls on arm64 only. RV64, which has no broadcast,
+would get x86's calls, which is right.
+
+**Registers by name.** Outside the per-architecture code (`signal/{x86_64,aarch64}.rs`, `ptrace.rs`'s two
+`machdep` modules, `signal/trap.rs`, `idregs.rs`), these files use fields of `TrapFrame`:
+
+| File | What for |
+|---|---|
+| `syscall/mod.rs` | the number, the arguments, the return values, the restart |
+| `proc.rs`, `syscall/proc.rs` | what a child sees from `fork`, the second return value |
+| `syscall/thr.rs` | a new thread's entry, stack and argument |
+| `syscall/sig.rs` | the stack pointer |
+| `signal/mod.rs` | single stepping (arm64's `spsr`) |
+
+About ten operations would cover them: get and set the program counter and the stack pointer, the system call's
+number and arguments, set its result or its error, back up to restart it, prepare a child's frame, prepare a thread's
+frame, single step.
+
+## 5. Proposal for step 2
+
+One small trait for each concern, declared in `arch/hal` and implemented by both crates on a type without data. The
+calls stay direct and inlined, so nothing is paid on a hot path, but benchmarks have to confirm that for the system
+call and fault paths. ARCHITECTURE.md §3's single `Arch` trait goes. In this order:
+
+| # | Contract | Why here | Size |
+|---|---|---|---|
+| 1 | **Page tables** | The best mirrored, 48 sites in 8 files, and what RV64 needs first. Settles the address space number (`asid`), and gives `sync_code` and `flush_range` an x86 half that does nothing, so that RV64 must answer | S-M |
+| 2 | **Trap frame** | The ten operations above; the `TrapFrame` fields become private to the per-architecture code. Needed for step 3 | M |
+| 3 | **Traps** | Mostly `signal/trap.rs`: each architecture classifies its own trap into the signal, code and address, as FreeBSD's `trap.c` does per machine | S |
+| 4 | **User memory and FP** | Already the same on both; only `fpu::describe` to settle | S |
+| 5 | **Interrupts and timers** | Not in `arch`: declare what `intc.rs` and `time.rs` already offer the rest of the kernel (set up, send a call or a reschedule, the interrupt domain, read the counter, set a deadline), and split `intc.rs` by architecture | M |
+| 6 | **CPU start** | `smp.rs`'s `arch_start` is the contract; its two versions move to files of their own | S |
+
+Left alone: the I/O ports, model registers, `coretemp` and `hwpstate_amd` belong to x86, and `idregs` and `its` to
+arm64. `hal` already covers CPU control; the four duplicates in `cpu` can go to `hal::irq` along the way.
+
+With each contract, its share of the 32 silent answers becomes a value the architecture must give. Contract 1 shows
+whether the rest is worth it: if it finds no difference and saves no condition, stop there.
+
+## 6. How the list was made
+
+Every public item of `arch/hal`, `arch/x86_64` and `arch/aarch64` was marked `#[deprecated]` in a throwaway
+worktree, and the kernel compiled for both targets, with and without `ktest`. The compiler then reports each use with
+its place, whatever the alias or import. It does not see:
+
+- a type that is used but never named, nor its fields if they are in a tuple struct;
+- `target_arch` conditions and `core::arch` calls, which were searched as text;
+- the few other crates with `target_arch` conditions (10 files under `sys/` and `drivers/`, and `lib/base/abi`), which
+  are outside this list. The loader also uses `arch-aarch64`, for its cache maintenance.
