@@ -28,6 +28,8 @@ pub(crate) struct Buffer {
     dirty: AtomicBool,
     /// A program may write it at any time.
     mapped: AtomicBool,
+    /// The program said that it does not need what is in it.
+    unwanted: AtomicBool,
     /// How it is tiled, and above 32 bits its stride. For programs, which
     /// ask each other this way.
     tiling: AtomicU64,
@@ -50,6 +52,11 @@ impl Buffer {
             b.dirty.store(true, Ordering::Release);
         }
         cached
+    }
+
+    /// Whether `gem` may be used: not while its program says that it does not need it.
+    pub(super) fn usable(gem: &Gem) -> bool {
+        Self::of(gem).is_none_or(|b| !b.unwanted.load(Ordering::Acquire))
     }
 
     /// The processor writes it.
@@ -217,7 +224,10 @@ pub(super) fn madvise(cx: &IoctlCx<'_>, arg: &mut [u8]) -> Result<usize, Errno> 
     if u32_at(arg, 4) > 1 {
         return Err(Errno::EINVAL);
     }
-    find(cx, u32_at(arg, 0))?;
+    let gem = find(cx, u32_at(arg, 0))?;
+    if let Some(b) = Buffer::of(&gem) {
+        b.unwanted.store(u32_at(arg, 4) == 1, Ordering::Release);
+    }
     put_u32(arg, 8, 1);
     Ok(0)
 }
@@ -322,6 +332,9 @@ pub(super) fn copy(cx: &IoctlCx<'_>, arg: &[u8], write: bool) -> Result<usize, E
     let end = at.checked_add(size).filter(|e| *e <= gem.size());
     let place = |at: u64| usize::try_from(at).map_err(|_| Errno::EINVAL);
     let (mut at, end) = (place(at)?, place(end.ok_or(Errno::EINVAL)?)?);
+    if !Buffer::usable(&gem) {
+        return Err(Errno::EFAULT);
+    }
     wait(cx.sleepable(), &users(&gem, write), None)?;
     let mut page = [0; PAGE];
     while at < end {

@@ -87,6 +87,9 @@ fn objects(cx: &IoctlCx<'_>, count: u32, at: u64) -> Result<Vec<Object>, Errno> 
     let one = |o: &[u8]| {
         let (handle, flags, offset) = (u32_at(o, 0), u64_at(o, 32), u64_at(o, 24));
         let gem = cx.gem(handle).ok_or(Errno::ENOENT)?;
+        if !Buffer::usable(&gem) {
+            return Err(Errno::EFAULT);
+        }
         let alignment = u64_at(o, 16);
         let pad = if flags & object::PAD != 0 {
             u64_at(o, 40)

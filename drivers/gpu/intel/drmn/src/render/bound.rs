@@ -298,7 +298,7 @@ impl AddressSpace {
         batch: Checked,
         taken: &mut BTreeSet<u64>,
     ) -> Result<u64, Errno> {
-        /// More are not kept.
+        /// More are not kept than the jobs under way need.
         const KEPT: usize = 8;
         let count = batch.bytes().div_ceil(4 * PAGE_WORDS);
         let idle = |c: &Arc<Pages>| !b.is_used(&Thing::Copy(Arc::clone(c)));
@@ -307,13 +307,17 @@ impl AddressSpace {
         let pages = if let Some(n) = found {
             b.copies.swap_remove(n)
         } else {
-            if b.copies.len() >= KEPT {
-                // Too small, or its job is not done: then that is waited for.
-                let old = Thing::Copy(Arc::clone(&b.copies[0]));
+            // Not waited for: a job may wait for the very one that is being made.
+            while b.copies.len() >= KEPT
+                && let Some(n) = b
+                    .copies
+                    .iter()
+                    .position(|c| !b.is_used(&Thing::Copy(Arc::clone(c))))
+            {
+                let old = Thing::Copy(b.copies.swap_remove(n));
                 if let Some(at) = b.of.get(&old.key()).copied() {
                     self.evict(s, gt, b, &[at])?;
                 }
-                b.copies.remove(0);
             }
             Arc::new(self.pages(count)?)
         };

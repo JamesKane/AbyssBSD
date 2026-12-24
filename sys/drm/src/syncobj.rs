@@ -97,6 +97,12 @@ pub trait Fence: Send + Sync {
         false
     }
 
+    /// Work of `priority` waits for it: what it stands for is to be as important, where the
+    /// driver has priorities.
+    fn raise(&self, priority: i32) {
+        let _ = priority;
+    }
+
     /// [`Fence::wait`] for a program, which a signal ends. The default looks for one now and
     /// then.
     ///
@@ -205,6 +211,13 @@ impl Fence for All {
         self.0
             .iter()
             .all(|f| f.signaled() || f.wait(s, end.saturating_sub(now())))
+    }
+
+    fn raise(&self, priority: i32) {
+        self.0
+            .iter()
+            .filter(|f| !f.signaled())
+            .for_each(|f| f.raise(priority));
     }
 
     fn is_ordered_in(&self, ring: usize) -> bool {

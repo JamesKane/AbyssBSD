@@ -23,6 +23,7 @@ pub(super) const SET_TILING: u8 = 0x61;
 pub(super) const GET_TILING: u8 = 0x62;
 pub(super) const GET_APERTURE: u8 = 0x63;
 pub(super) const MMAP_OFFSET: u8 = 0x64;
+pub(super) const PIPE_OF_CRTC: u8 = 0x65;
 pub(super) const MADVISE: u8 = 0x66;
 pub(super) const WAIT: u8 = 0x6c;
 pub(super) const CONTEXT_CREATE: u8 = 0x6d;

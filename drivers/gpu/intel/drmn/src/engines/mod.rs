@@ -436,6 +436,12 @@ impl Gt {
         let ring = c.ring_number();
         waits_for.retain(|f| !f.signaled() && !f.is_ordered_in(ring));
         let others = waits_for.clone();
+        if !others.is_empty() {
+            let slot = c.slot.load(Ordering::Relaxed);
+            let priority = self.unit(c.engine).state.lock().queue.priority(slot);
+            // Those that wait themselves do not pass it on.
+            others.iter().for_each(|f| f.raise(priority.unwrap_or(0)));
+        }
         let fence = c.add(s, self, work, waits_for, patient, |job| {
             self.publish(c, job)
         })?;
@@ -493,6 +499,23 @@ impl Gt {
             .queue
             .set_priority(c.slot.load(Ordering::Relaxed), priority);
         self.kick(u, &mut state);
+    }
+
+    /// Work of `priority` waits for job `number` in `ring`.
+    fn raise(&self, ring: usize, number: u32, priority: i32) {
+        for u in &self.units {
+            let mut state = u.state.lock();
+            let mut all = state.queue.contexts();
+            let slot = all
+                .find(|(_, c)| c.ring_number() == ring)
+                .map(|(slot, _)| slot);
+            drop(all);
+            if let Some(slot) = slot {
+                state.queue.raise(slot, number, priority);
+                self.kick(u, &mut state);
+                return;
+            }
+        }
     }
 
     /// An address space with nothing in it.

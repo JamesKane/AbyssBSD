@@ -54,6 +54,7 @@ pub(crate) fn keep() {
         drm::card::Card::unregister,
         drm::driver::IoctlCx::copy_in,
         drm::driver::IoctlCx::copy_out,
+        drm::driver::IoctlCx::crtc_place,
         drm::driver::IoctlCx::export_sync_file,
         drm::driver::IoctlCx::gem,
         drm::driver::IoctlCx::import_sync_file,

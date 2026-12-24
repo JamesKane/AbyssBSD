@@ -138,6 +138,17 @@ impl IoctlCx<'_> {
         user.map(self.s, object, page, len)
     }
 
+    /// The place of display controller `id` among the card's; `None` for no such one, and on a
+    /// render node.
+    #[must_use]
+    pub fn crtc_place(&self, id: u32) -> Option<u32> {
+        if self.file.render {
+            return None;
+        }
+        let all = self.file.card.driver().kms()?.crtc_ids();
+        u32::try_from(all.iter().position(|c| *c == id)?).ok()
+    }
+
     /// The buffer `handle` names in this file.
     #[must_use]
     pub fn gem(&self, handle: u32) -> Option<Arc<Gem>> {

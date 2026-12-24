@@ -22,7 +22,7 @@ use sync::SpinLock;
 
 pub(crate) use self::buffers::Buffer;
 use self::contexts::Entry;
-use self::uapi::{put_u64, u64_at};
+use self::uapi::{put_u32, put_u64, u32_at, u64_at};
 use crate::engines::{AddressSpace, Gt, Handle};
 
 /// The interface's number for an engine's kind.
@@ -158,6 +158,11 @@ impl Render {
             uapi::SET_DOMAIN => buffers::set_domain(cx, arg),
             uapi::SW_FINISH => buffers::exists(cx, arg),
             uapi::MADVISE => buffers::madvise(cx, arg),
+            uapi::PIPE_OF_CRTC => {
+                let pipe = cx.crtc_place(u32_at(arg, 0)).ok_or(Errno::ENOENT)?;
+                put_u32(arg, 4, pipe);
+                Ok(0)
+            }
             uapi::BUSY => buffers::busy(cx, arg),
             uapi::WAIT => buffers::wait_for(cx, arg),
             uapi::SET_TILING => buffers::set_tiling(cx, arg),

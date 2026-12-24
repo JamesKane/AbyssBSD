@@ -54,6 +54,8 @@ pub struct Entry<C> {
     turn: u64,
     /// It is not to run any more, whatever it has.
     barred: bool,
+    /// Up to this job it has this priority, if that is higher: somebody of it waits for the job.
+    raised: Option<(u32, i32)>,
 }
 
 impl<C: Progress> Entry<C> {
@@ -62,6 +64,13 @@ impl<C: Progress> Entry<C> {
             && self
                 .filled
                 .is_some_and(|f| !done(self.context.stored(), f.number))
+    }
+
+    fn rank(&self) -> i32 {
+        match self.raised {
+            Some((job, p)) if !done(self.context.stored(), job) => self.priority.max(p),
+            _ => self.priority,
+        }
     }
 
     /// Whether the engine knows of all of it.
@@ -141,6 +150,7 @@ impl<C: Progress> Queue<C> {
             told: None,
             turn: 0,
             barred: false,
+            raised: None,
         });
         if let Some(n) = self.entries.iter().position(Option::is_none) {
             self.entries[n] = entry;
@@ -194,6 +204,21 @@ impl<C: Progress> Queue<C> {
         }
     }
 
+    #[must_use]
+    pub fn priority(&self, slot: Slot) -> Option<i32> {
+        self.entries.get(slot)?.as_ref().map(Entry::rank)
+    }
+
+    /// Somebody of `priority` waits for job `number` of the context, which until then is as
+    /// important.
+    pub fn raise(&mut self, slot: Slot, number: u32, priority: i32) {
+        if let Some(e) = self.entry(slot)
+            && priority > e.rank()
+        {
+            e.raised = Some((number, priority));
+        }
+    }
+
     /// The engine is to leave the context, for good. It does once it is given another.
     pub fn bar(&mut self, slot: Slot) {
         if let Some(e) = self.entry(slot) {
@@ -241,7 +266,7 @@ impl<C: Progress> Queue<C> {
         let mut best = [None; 2];
         let key = |n: Slot| {
             let e = self.entries[n].as_ref();
-            e.map(|e| (core::cmp::Reverse(e.priority), e.turn))
+            e.map(|e| (core::cmp::Reverse(e.rank()), e.turn))
         };
         for (n, e) in self.entries.iter().enumerate() {
             if !e.as_ref().is_some_and(Entry::has_work) {
@@ -317,7 +342,7 @@ impl<C: Progress> Queue<C> {
             let mut all = self.entries.iter().enumerate();
             all.any(|(n, e)| {
                 e.as_ref()
-                    .is_some_and(|e| n != s && e.priority >= r.priority && e.has_work())
+                    .is_some_and(|e| n != s && e.rank() >= r.rank() && e.has_work())
             })
         })
     }
@@ -325,7 +350,7 @@ impl<C: Progress> Queue<C> {
     /// Whether contexts have to take turns, as soon as the engine has them.
     #[must_use]
     pub fn is_shared(&self) -> bool {
-        let priority = |s: Option<Slot>| self.entries[s?].as_ref().map(|e| e.priority);
+        let priority = |s: Option<Slot>| self.entries[s?].as_ref().map(Entry::rank);
         let [first, second] = self.best().map(priority);
         first.is_some() && first == second
     }
@@ -405,6 +430,20 @@ mod tests {
 
     fn slots(list: Option<[Option<Told>; 2]>) -> [Option<Slot>; 2] {
         list.unwrap().map(|t| t.map(|t| t.slot))
+    }
+
+    #[test]
+    fn a_context_is_as_important_as_who_waits_for_it() {
+        let (mut q, c) = queue(&[-5, 0]);
+        q.fill(0, 1, 100, 108);
+        q.fill(1, 1, 100, 108);
+        q.raise(0, 1, 9);
+        // Not lowered by one that matters less.
+        q.raise(0, 1, 3);
+        assert_eq!(q.priority(0), Some(9));
+        assert_eq!(slots(q.next_list()), [Some(0), Some(1)]);
+        c[0].0.set(1);
+        assert_eq!(q.priority(0), Some(-5));
     }
 
     #[test]

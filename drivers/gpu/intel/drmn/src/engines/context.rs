@@ -72,6 +72,12 @@ impl Fence for JobFence {
         self.seat.ring() == ring
     }
 
+    fn raise(&self, priority: i32) {
+        if let Some(gt) = self.gt.upgrade() {
+            gt.raise(self.seat.ring(), self.number, priority);
+        }
+    }
+
     fn signaled(&self) -> bool {
         let done = done(self.seat.stored(), self.number);
         // What the job wrote is read after this.

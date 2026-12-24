@@ -108,10 +108,18 @@ impl Render {
             }
             let put = |answer: Vec<u8>| {
                 let bytes = u32::try_from(answer.len()).map_err(|_| Errno::EINVAL)?;
-                if flags != 0 || (length != 0 && length.cast_signed() < bytes.cast_signed()) {
+                if flags != 0 || (length != 0 && length < bytes) {
                     return Err(Errno::EINVAL);
                 }
                 if length != 0 {
+                    // The answer's head says what the program wants more, which is nothing yet.
+                    let mut head = [0; 16];
+                    let head = &mut head[..answer.len().min(16)];
+                    cx.copy_in(head, u64_at(item, 16))?;
+                    // The topology's is not looked at.
+                    if id != 1 && head.iter().any(|b| *b != 0) {
+                        return Err(Errno::EINVAL);
+                    }
                     cx.copy_out(u64_at(item, 16), &answer)?;
                 }
                 Ok(bytes)
