@@ -577,8 +577,13 @@ fn nothing_with_a_driver_waits_forever() {
     ];
     // The Orange Pi 6 Plus: the DisplayPort transmitter of unit 2 (the
     // eDP port) waits for its panel (`CIXH5040`), whose driver is not
-    // built (docs/GRAPHICS.md §15.3).
-    let opi6p = alloc::vec![pair("\\_SB_.DP02", &["\\_SB_.EDP0"])];
+    // built (docs/GRAPHICS.md §15.3). And the TPM on its SPI bus, which has
+    // no driver; its firmware gives no `TPM2` table, so `tpmtis` would
+    // decline it, as FreeBSD's drivers do.
+    let opi6p = alloc::vec![
+        pair("\\_SB_.DP02", &["\\_SB_.EDP0"]),
+        pair("\\_SB_.DTPM", &["\\_SB_.SPI0"]),
+    ];
     for (name, _) in acpi_corpus::machines() {
         let want = match name {
             "opi6p" => opi6p.clone(),

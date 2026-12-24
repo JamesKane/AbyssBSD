@@ -3989,6 +3989,48 @@ ktest! {
 }
 
 ktest! {
+    /// A TPM (the `-tpm` cases): `tests/user/tpm.c` on `/dev/tpm0`, the
+    /// entropy source, and both gone after a detach and back after an
+    /// attach.
+    fn tpm_answers_and_gives_entropy() {
+        let s = cx();
+        let m = bus::manager();
+        let Some(dev) = m.lookup("tpmtis0", &s) else {
+            kprintln!("tpm: no TPM in this machine");
+            return;
+        };
+        let entropy = || {
+            // The harvester may have the TPM just then.
+            for _ in 0..200 {
+                let mut b = [0u8; 16];
+                if tpm::read(&s, &mut b) == b.len() {
+                    return b;
+                }
+                crate::time::sleep_ns(&s, 5_000_000);
+            }
+            panic!("no entropy from the TPM");
+        };
+        for _ in 0..2 {
+            assert!(tpm::present());
+            if crate::md::archive().is_some() {
+                let prog: &[u8] = b"/usr/tests/abyss/tpm";
+                let p = crate::proc::Process::spawn(&s, prog, &[b"tpm", b"/dev/tpm0"], &[], None)
+                    .expect("spawn tpm");
+                assert_eq!(p.wait(&s), crate::proc::Exit::Code(0), "tests/user/tpm.c");
+                // Which has started it.
+                assert_ne!(entropy(), entropy());
+            }
+            m.devctl_detach(dev, false, &s).expect("detach");
+            assert!(!tpm::present());
+            assert_eq!(tpm::read(&s, &mut [0u8; 16]), 0);
+            m.devctl_attach(dev, &s).expect("attach");
+            m.wait_idle(&s);
+        }
+        let _ = m.take_events();
+    }
+}
+
+ktest! {
     fn gpio_and_i2c_consumers_reach_their_controller() {
         use bus::{DetachReason, Ident, NodeState, TestIdent};
         let s = cx();

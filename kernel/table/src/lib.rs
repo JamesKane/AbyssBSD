@@ -59,6 +59,7 @@ macro_rules! drivers {
             hda_driver::HDAPCM,
             snd_dummy::DRIVER,
             virtio_random::DRIVER,
+            tpm::DRIVER,
             virtio_input::DRIVER,
             virtio_gpu::DRIVER,
             xhci_driver::PCI,

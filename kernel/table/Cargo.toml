@@ -39,6 +39,7 @@ virtio-blk = { path = "../../drivers/block/virtio-blk" }
 virtio-net = { path = "../../drivers/net/virtio-net" }
 virtio-gpu = { path = "../../drivers/gpu/virtio/gpu" }
 virtio-input = { path = "../../drivers/input/virtio-input" }
+tpm = { path = "../../drivers/misc/tpm" }
 virtio-random = { path = "../../drivers/char/virtio-random" }
 xhci-driver = { path = "../../drivers/usb/xhci/driver" }
 

@@ -446,6 +446,7 @@ dependencies = [
  "smmu",
  "snd-dummy",
  "timers",
+ "tpm",
  "uart",
  "uaudio",
  "umass",
@@ -979,6 +980,7 @@ dependencies = [
  "sysctl",
  "tcp",
  "textdump",
+ "tpm",
  "tty",
  "uart",
  "uart-16550",
@@ -1730,6 +1732,19 @@ version = "0.0.0"
 dependencies = [
  "bus",
  "devtree",
+]
+
+[[package]]
+name = "tpm"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "devtree",
+ "regs",
+ "sched",
+ "sync",
+ "vfs",
 ]
 
 [[package]]
