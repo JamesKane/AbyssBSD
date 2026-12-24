@@ -348,11 +348,18 @@ pub struct Virtqueue {
     ring: Ring,
     dev: Arc<VirtioDevice>,
     index: u16,
+    /// Where the device is told of new buffers ([`VirtioDevice::notify`]).
+    notify_off: usize,
 }
 
 impl Virtqueue {
-    pub(crate) fn new(ring: Ring, dev: Arc<VirtioDevice>, index: u16) -> Self {
-        Self { ring, dev, index }
+    pub(crate) fn new(ring: Ring, dev: Arc<VirtioDevice>, index: u16, notify_off: usize) -> Self {
+        Self {
+            ring,
+            dev,
+            index,
+            notify_off,
+        }
     }
 
     /// The queue's number on its device.
@@ -375,7 +382,7 @@ impl Virtqueue {
     /// Tells the device about buffers pushed, unless it said not to.
     pub fn kick(&mut self) {
         if self.ring.needs_notify() {
-            self.dev.notify(self.index);
+            self.dev.notify(self.index, self.notify_off);
         }
     }
 
