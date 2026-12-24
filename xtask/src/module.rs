@@ -55,7 +55,13 @@ pub(crate) const MODULES: &[Module] = &[
     Module {
         name: "i915kms",
         package: "module-i915kms",
-        own: &["module_i915kms", "drmn_intel", "i915", "range_alloc"],
+        own: &[
+            "module_i915kms",
+            "drmn_intel",
+            "i915",
+            "displayport",
+            "range_alloc",
+        ],
         arches: &[Arch::X86_64],
         test: false,
         c: None,
@@ -68,6 +74,7 @@ pub(crate) const MODULES: &[Module] = &[
             "linlondp",
             "sky1_dp",
             "sky1_dp_tx",
+            "displayport",
             "sky1_usbdp_phy",
         ],
         arches: &[Arch::Aarch64],

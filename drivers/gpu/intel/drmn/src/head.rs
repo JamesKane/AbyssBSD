@@ -15,10 +15,10 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use drm::kms::Fb;
 use i915::display::Pipe;
-use i915::mailbox;
 use i915::modeset::{self, Setup};
 use i915::plane::{self, Cursor, Picture};
 use i915::watermark::{self, Latency, Load, Share, Shares, Timing};
+use i915::{dp, mailbox};
 use kms_check::Mode;
 use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
@@ -384,8 +384,47 @@ impl Head {
         Ok(())
     }
 
-    fn off(&self, s: &Sleepable) {
+    /// Runs `f` while no mode is set, and so nobody else uses the side
+    /// channels.
+    pub(crate) fn between_modes<R>(&self, s: &Sleepable, f: impl FnOnce() -> R) -> R {
+        let guard = self.modes.lock(s);
+        let r = f();
+        drop(guard);
+        r
+    }
+
+    /// Sets the mode anew if a DisplayPort sink has lost its link: it was
+    /// unplugged for a moment, or switched off.
+    pub(crate) fn mend_link(&self, s: &Sleepable) {
+        let guard = self.modes.lock(s);
+        let (running, turn) = {
+            let now = self.now.lock();
+            (now.running, now.turn)
+        };
+        let link = running.and_then(|r| Some((r, r.setup?, r.setup?.sink?)));
+        if let Some((running, setup, sink)) = link
+            && dp::holds(&self.io, setup.to.port, &sink, &|us| self.pause(s, us)) == Some(false)
         {
+            let done = self.run(s, running);
+            self.io
+                .0
+                .log(format_args!("the link was lost; anew: {done:?}"));
+            match turn {
+                Turn::Client => {
+                    let now = self.now.lock();
+                    self.program_picture(&now);
+                    self.program_cursor(&now);
+                }
+                Turn::Console if done.is_ok() => self.show_console(),
+                Turn::Console => {}
+            }
+            self.touched();
+        }
+        drop(guard);
+    }
+
+    fn off(&self, s: &Sleepable) {
+        let was = {
             let mut now = self.now.lock();
             if now.running.is_none() {
                 return;
@@ -396,10 +435,15 @@ impl Head {
                 plane::hide_cursor(&self.io, self.pipe, &now.shares.cursor);
                 return;
             }
-            now.running = None;
-        }
+            now.running.take()
+        };
         self.irq.errors(self.pipe, false);
-        if modeset::disable(&self.io, self.pipe, &|us| self.pause(s, us)) {
+        let pause = |us| self.pause(s, us);
+        // While it still hears.
+        if let Some(sink) = was.and_then(|r| r.setup?.sink) {
+            dp::wake(&self.io, &sink, false, &pause);
+        }
+        if modeset::disable(&self.io, self.pipe, &pause) {
             for shown in &self.shown {
                 shown.stopped();
             }

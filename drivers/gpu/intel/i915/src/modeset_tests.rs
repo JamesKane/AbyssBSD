@@ -33,6 +33,7 @@ fn full_hd() -> Setup {
         limited: false,
         picture: Some(Packet::picture(0, Shape::Wide, false)),
         vendor: None,
+        sink: None,
     }
 }
 

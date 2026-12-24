@@ -15,6 +15,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod display;
+pub mod dp;
 pub mod gmbus;
 pub mod gtt;
 pub mod interrupt;

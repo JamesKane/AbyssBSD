@@ -356,6 +356,15 @@ impl Kms {
                 modeset: modeset[i],
                 s: None,
             })?;
+            let (true, Some(mode)) = (c.active && modeset[i], &c.mode) else {
+                continue;
+            };
+            let id = Some(self.crtcs[i].id);
+            for (k, _) in new.conns.iter().enumerate().filter(|(_, n)| n.crtc == id) {
+                if let Some(e) = self.connectors[k].encoders.first() {
+                    self.encoders[*e].hw.check(mode)?;
+                }
+            }
         }
         for (i, p) in new.planes.iter().enumerate() {
             let (vis, fb) = &planes[i];

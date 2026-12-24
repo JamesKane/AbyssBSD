@@ -216,10 +216,7 @@ fn read_pipe(r: &impl Registers, p: Pipe) -> Option<Option<Active>> {
         Some(port) => port_pll(r.read(regs::DPLL_CTRL2)?, port),
         None => None,
     };
-    let clock_khz = match pll {
-        Some(id) => pll_clock(r, id)?,
-        None => None,
-    };
+    let clock_khz = port.and_then(|port| pixel_clock(r, p, port));
     let mut planes = Vec::new();
     for index in 0..3u8 {
         planes.extend(read_plane(r, p, index)?);
@@ -247,8 +244,21 @@ fn port_pll(control: u32, port: Port) -> Option<u8> {
 }
 
 /// The clock `port` gets, in kHz.
-pub(crate) fn port_clock(r: &impl Registers, port: Port) -> Option<u32> {
+fn port_clock(r: &impl Registers, port: Port) -> Option<u32> {
     pll_clock(r, port_pll(r.read(regs::DPLL_CTRL2)?, port)?)?
+}
+
+/// The clock of the pixels `pipe` sends to `port`, in kHz. Over DisplayPort it
+/// is a part of the link's.
+pub(crate) fn pixel_clock(r: &impl Registers, pipe: Pipe, port: Port) -> Option<u32> {
+    let khz = port_clock(r, port)?;
+    let at = |reg: u32| r.read(reg + pipe.offset());
+    if !matches!((at(transcoder::DDI_FUNC_CTL)? >> 24) & 7, 2 | 3) {
+        return Some(khz);
+    }
+    let (m, n) = (at(transcoder::LINK_M)?, at(transcoder::LINK_N)?);
+    let khz = (u64::from(khz) * u64::from(m) + u64::from(n) / 2).checked_div(u64::from(n))?;
+    u32::try_from(khz).ok()
 }
 
 /// PLL `id`'s output for a port in kHz: `None` inside for settings with no

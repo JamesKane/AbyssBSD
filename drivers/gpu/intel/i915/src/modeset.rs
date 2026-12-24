@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2006-2024 Intel Corporation
 // Copyright (c) 2026 The AbyssBSD Project
-//! Turning a pipe on and off over HDMI or DVI (`hsw_crtc_enable`,
+//! Turning a pipe on and off over HDMI, DVI or DisplayPort (`hsw_crtc_enable`,
 //! `hsw_crtc_disable`, `intel_ddi.c`): a PLL makes the pixel clock, the port
 //! and the transcoder take it from there, the transcoder makes the timings,
 //! and the port's buffer drives the wires. Off is the same backwards.
@@ -9,7 +9,10 @@
 //! The planes are the caller's: they go on after the pipe. The waits are a
 //! function of the caller's too, for a panic can spin but not sleep.
 
+use displayport::link::Link;
+
 use crate::display::{self, Pipe, Span};
+use crate::dp::{self, Sink};
 use crate::packet::Packet;
 use crate::regs::{self, pipe, transcoder};
 use crate::vbt::Port;
@@ -28,6 +31,11 @@ const BOTTOM_MATRIX: u32 = 1 << 30;
 const FUNCTION_PORT: u32 = 7 << 28;
 const FUNCTION_MODE: u32 = 7 << 24;
 const FUNCTION_DVI: u32 = 1 << 24;
+const FUNCTION_DISPLAY_PORT: u32 = 2 << 24;
+/// A DisplayPort link's lanes, less one.
+const FUNCTION_WIDTH: u32 = 7 << 1;
+/// What of a function says nothing of the picture.
+const FUNCTION_ANY: u32 = FUNCTION_DVI | FUNCTION_WIDTH;
 
 /// The transmitter's settings for HDMI, by signal level (`_skl_trans_hdmi`),
 /// each with the boost it wants.
@@ -73,6 +81,8 @@ pub struct Setup {
     pub picture: Option<Packet>,
     /// More of the same, for the modes the first cannot name.
     pub vendor: Option<Packet>,
+    /// The sink, if the link is DisplayPort. No packets then.
+    pub sink: Option<Sink>,
 }
 
 /// Why a mode was not set. The pipe is off then.
@@ -88,14 +98,23 @@ pub enum Error {
     NotLocked,
     /// The port got no power.
     NoPower,
+    /// The DisplayPort sink does not answer.
+    NoSink,
+    /// It got no link that carries the mode.
+    NotTrained,
 }
 
 /// The slowest and the fastest pixel clock over HDMI, in kHz.
 pub const SLOWEST_KHZ: u32 = 25_000;
 pub const FASTEST_KHZ: u32 = 300_000;
+/// The same over DisplayPort. The fastest is what a pipe makes of the fastest
+/// display clock.
+pub const DP_SLOWEST_KHZ: u32 = 10_000;
+pub const DP_FASTEST_KHZ: u32 = 675_000;
 
-const fn port_at(base: u32, port: Port) -> u32 {
-    base + port.index() * 0x100
+/// A port's buffer: what drives its wires.
+pub(crate) const fn buffer(port: Port) -> u32 {
+    regs::DDI_BUF_CTL_A + port.index() * 0x100
 }
 
 /// The register that turns PLL `id` on.
@@ -107,7 +126,7 @@ const fn pll_control(id: u32) -> u32 {
     }
 }
 
-fn change(w: &(impl Registers + Write), at: u32, clear: u32, set: u32) -> Option<()> {
+pub(crate) fn change(w: &(impl Registers + Write), at: u32, clear: u32, set: u32) -> Option<()> {
     w.write(at, w.read(at)? & !clear | set);
     Some(())
 }
@@ -132,12 +151,12 @@ pub fn runs(r: &impl Registers, pipe: Pipe, setup: &Setup) -> bool {
     at(transcoder::CONF).is_some_and(|c| c & ENABLE != 0)
         // HDMI or DVI: the picture is the same.
         && at(transcoder::DDI_FUNC_CTL)
-            .is_some_and(|f| (f ^ setup.function()) & !FUNCTION_DVI == 0)
+            .is_some_and(|f| (f ^ setup.function(1)) & !FUNCTION_ANY == 0)
         && setup
             .timings()
             .into_iter()
             .all(|(reg, value)| at(reg) == Some(value))
-        && display::port_clock(r, setup.to.port).is_some_and(|khz| setup.near(khz))
+        && display::pixel_clock(r, pipe, setup.to.port).is_some_and(|khz| setup.near(khz))
 }
 
 /// Whether `pipe`'s planes are to go through its matrix, as the last mode set
@@ -153,7 +172,7 @@ impl Setup {
     /// said of the colours.
     #[must_use]
     pub fn same_timings(&self, other: &Self) -> bool {
-        (self.function() ^ other.function()) & !FUNCTION_DVI == 0
+        (self.function(1) ^ other.function(1)) & !FUNCTION_ANY == 0
             && self.timings() == other.timings()
             && self.near(other.pixel_khz)
     }
@@ -164,14 +183,14 @@ impl Setup {
     }
 
     /// The transcoder's function: the port, the kind of link and the sync
-    /// pulses, at 8 bits a colour.
-    fn function(&self) -> u32 {
+    /// pulses, at 8 bits a colour, and the lanes of a DisplayPort link.
+    fn function(&self, lanes: u8) -> u32 {
         ENABLE
             | self.to.port.index() << 28
-            | if self.picture.is_none() {
-                FUNCTION_DVI
-            } else {
-                0
+            | match (self.sink, self.picture) {
+                (Some(_), _) => FUNCTION_DISPLAY_PORT | u32::from(lanes - 1) << 1,
+                (None, None) => FUNCTION_DVI,
+                (None, Some(_)) => 0,
             }
             | u32::from(self.sync_high.1) << 17
             | u32::from(self.sync_high.0) << 16
@@ -198,7 +217,11 @@ impl Setup {
                 && s.sync_end <= s.total
                 && s.total <= most
         };
-        (SLOWEST_KHZ..=FASTEST_KHZ).contains(&self.pixel_khz)
+        let clock = match self.sink {
+            None => SLOWEST_KHZ..=FASTEST_KHZ,
+            Some(_) => DP_SLOWEST_KHZ..=DP_FASTEST_KHZ,
+        };
+        clock.contains(&self.pixel_khz)
             && span(&self.horizontal, 8192)
             && span(&self.vertical, 8192)
     }
@@ -218,21 +241,43 @@ pub fn enable(
     if !setup.valid() {
         return Err(Error::Clock);
     }
-    let dividers = pll::hdmi(setup.pixel_khz).ok_or(Error::Clock)?;
+    let port = setup.to.port;
     let id = free_pll(w)?;
-    let done = start_pll(w, id, dividers, pause_us)
-        .and_then(|()| start_port_clock(w, setup.to.port, id, pause_us));
-    if let Err(e) = done {
-        stop_clocks(w, setup.to.port, Some(id));
-        return Err(e);
-    }
-    configure(w, pipe, setup).ok_or(Error::Gone)?;
+    let done = match &setup.sink {
+        // The link first: the pipe goes into one that is up.
+        Some(sink) => dp::connect(w, setup.to, sink, id, setup.pixel_khz, pause_us).map(Some),
+        None => pll::hdmi(setup.pixel_khz)
+            .ok_or(Error::Clock)
+            .and_then(|dividers| start_pll(w, id, Output::Pixels(dividers), pause_us))
+            .and_then(|()| start_port_clock(w, port, id, pause_us))
+            .map(|()| None),
+    };
+    let link = match done {
+        Ok(link) => link,
+        Err(e) => {
+            stop_clocks(w, port, Some(id));
+            return Err(e);
+        }
+    };
+    configure(w, pipe, setup, link).ok_or(Error::Gone)?;
 
     let at = |reg: u32| reg + pipe.offset();
-    w.write(at(transcoder::DDI_FUNC_CTL), setup.function());
+    let lanes = link.map_or(1, |l| l.lanes);
+    w.write(at(transcoder::DDI_FUNC_CTL), setup.function(lanes));
     w.write(at(transcoder::CONF), ENABLE);
     let _ = w.read(at(transcoder::CONF));
-    start_port(w, &setup.to, pause_us).ok_or(Error::Gone)
+    if link.is_none() {
+        start_port(w, &setup.to, pause_us).ok_or(Error::Gone)?;
+    }
+    Ok(())
+}
+
+/// What a PLL is to make.
+pub(crate) enum Output {
+    /// A pixel clock.
+    Pixels(pll::Dividers),
+    /// A DisplayPort link's, by the hardware's number.
+    Link(u32),
 }
 
 /// The first PLL that is off, of those that are not the display clock's.
@@ -246,28 +291,34 @@ fn free_pll(r: &impl Registers) -> Result<u32, Error> {
 }
 
 /// `skl_ddi_pll_enable`.
-fn start_pll(
+pub(crate) fn start_pll(
     w: &(impl Registers + Write),
     id: u32,
-    dividers: pll::Dividers,
+    output: Output,
     pause_us: &dyn Fn(u32),
 ) -> Result<(), Error> {
     const LOCK_US: u32 = 5000;
     /// Settings of its own, and dividers of its own.
     const OVERRIDE: u32 = 1 << 0;
     const HDMI: u32 = 1 << 5;
+    let kind = match output {
+        Output::Pixels(_) => HDMI,
+        Output::Link(rate) => rate << 1,
+    };
     change(
         w,
         regs::DPLL_CTRL1,
         0x3f << (id * 6),
-        (OVERRIDE | HDMI) << (id * 6),
+        (OVERRIDE | kind) << (id * 6),
     )
     .ok_or(Error::Gone)?;
     let _ = w.read(regs::DPLL_CTRL1);
-    let at = (id - 1) * 8;
-    w.write(regs::DPLL1_CFGCR1 + at, dividers.first);
-    w.write(regs::DPLL1_CFGCR2 + at, dividers.second);
-    let _ = w.read(regs::DPLL1_CFGCR2 + at);
+    if let Output::Pixels(dividers) = output {
+        let at = (id - 1) * 8;
+        w.write(regs::DPLL1_CFGCR1 + at, dividers.first);
+        w.write(regs::DPLL1_CFGCR2 + at, dividers.second);
+        let _ = w.read(regs::DPLL1_CFGCR2 + at);
+    }
     change(w, pll_control(id), 0, ENABLE).ok_or(Error::Gone)?;
     let locked = || Some(w.read(regs::DPLL_STATUS)? & 1 << (id * 8) != 0);
     if wait(LOCK_US, 50, pause_us, locked) {
@@ -289,7 +340,7 @@ const fn port_power(port: Port) -> u32 {
 }
 
 /// Feeds `port` from PLL `id`, and gives its wires power.
-fn start_port_clock(
+pub(crate) fn start_port_clock(
     w: &(impl Registers + Write),
     port: Port,
     id: u32,
@@ -315,7 +366,12 @@ fn start_port_clock(
 }
 
 /// All that must be right before the pipe runs.
-fn configure(w: &(impl Registers + Write), pipe: Pipe, setup: &Setup) -> Option<()> {
+fn configure(
+    w: &(impl Registers + Write),
+    pipe: Pipe,
+    setup: &Setup,
+    link: Option<Link>,
+) -> Option<()> {
     let n = pipe as u32;
     let at = |reg: u32| reg + pipe.offset();
     w.write(
@@ -342,6 +398,18 @@ fn configure(w: &(impl Registers + Write), pipe: Pipe, setup: &Setup) -> Option<
             w.write(reg, word);
         }
         change(w, packets, 0, on)?;
+    }
+
+    if let Some(link) = link {
+        /// The two clocks are one; 8 bits a colour; and a television's range.
+        const ONE_CLOCK: u32 = 1 << 0;
+        const EIGHT_BITS: u32 = 1 << 5;
+        const LIMITED: u32 = 1 << 3;
+        let range = if setup.limited { LIMITED } else { 0 };
+        w.write(at(transcoder::DP_COLOURS), ONE_CLOCK | EIGHT_BITS | range);
+        for (reg, value) in dp::ratios(setup.pixel_khz, link) {
+            w.write(at(reg), value);
+        }
     }
 
     // 8 bits a colour, no dithering.
@@ -394,6 +462,18 @@ fn colours(w: &impl Write, pipe: Pipe, limited: bool) {
     w.write(regs::MATRIX_MODE_A + n * 0x100, 0);
 }
 
+/// Sets the current of `port`'s wires.
+pub(crate) fn boost(w: &(impl Registers + Write), port: Port, boost: u8) -> Option<()> {
+    let n = port.index();
+    let (field, none) = (8 + 3 * n, 1 << (23 + n));
+    let value = if boost == 0 {
+        none
+    } else {
+        u32::from(boost) << field
+    };
+    change(w, regs::TX_BOOST, 7 << field | none, value)
+}
+
 /// Sets the transmitter and turns it on (`intel_enable_ddi_hdmi`).
 fn start_port(
     w: &(impl Registers + Write),
@@ -407,14 +487,7 @@ fn start_port(
     let boosted = if to.boost.is_some() { ENABLE } else { 0 };
     w.write(at, first | boosted);
     w.write(at + 4, second);
-    let boost = u32::from(to.boost.unwrap_or(own));
-    let (field, none) = (8 + 3 * n, 1 << (23 + n));
-    change(
-        w,
-        regs::TX_BOOST,
-        7 << field | none,
-        if boost == 0 { none } else { boost << field },
-    )?;
+    boost(w, to.port, to.boost.unwrap_or(own))?;
 
     // Workaround 1143: the bits are in the register of a transcoder, but
     // are the port's.
@@ -432,7 +505,7 @@ fn start_port(
     change(w, chicken, bits, 0)?;
 
     // What firmware says of the lanes' order stays.
-    change(w, port_at(regs::DDI_BUF_CTL_A, to.port), 0, ENABLE)?;
+    change(w, buffer(to.port), 0, ENABLE)?;
     // It tells nothing of when it is on.
     pause_us(600);
     Some(())
@@ -467,10 +540,11 @@ pub fn disable(w: &(impl Registers + Write), pipe: Pipe, pause_us: &dyn Fn(u32))
         .into_iter()
         .find(|p| function & ENABLE != 0 && p.index() == (function >> 28) & 7);
     if let Some(port) = port {
-        const IDLE: u32 = 1 << 7;
-        let buffer = port_at(regs::DDI_BUF_CTL_A, port);
-        let _ = change(w, buffer, ENABLE, 0);
-        wait(16, 1, pause_us, || Some(w.read(buffer)? & IDLE != 0));
+        if function & FUNCTION_MODE == FUNCTION_DISPLAY_PORT {
+            dp::stop(w, port, pause_us);
+        } else {
+            stop_buffer(w, port, pause_us, || ());
+        }
         let id = w
             .read(regs::DPLL_CTRL2)
             .map(|c| (c >> (port.index() * 3 + 1)) & 3);
@@ -479,9 +553,22 @@ pub fn disable(w: &(impl Registers + Write), pipe: Pipe, pause_us: &dyn Fn(u32))
     stopped
 }
 
+/// Stops `port`'s wires, `then` what else feeds them, and waits for the end.
+pub(crate) fn stop_buffer(
+    w: &(impl Registers + Write),
+    port: Port,
+    pause_us: &dyn Fn(u32),
+    then: impl FnOnce(),
+) {
+    const IDLE: u32 = 1 << 7;
+    let _ = change(w, buffer(port), ENABLE, 0);
+    then();
+    wait(16, 1, pause_us, || Some(w.read(buffer(port))? & IDLE != 0));
+}
+
 /// Takes the power and the clock from `port`, and stops PLL `id` unless it
 /// is the display clock's or another port's too.
-fn stop_clocks(w: &(impl Registers + Write), port: Port, id: Option<u32>) {
+pub(crate) fn stop_clocks(w: &(impl Registers + Write), port: Port, id: Option<u32>) {
     let _ = change(w, regs::HSW_PWR_WELL_CTL2, port_power(port), 0);
     let _ = change(w, regs::DPLL_CTRL2, 0, 1 << (port.index() + 15));
     let (Some(id), Some(clocks)) = (id.filter(|id| *id != 0), w.read(regs::DPLL_CTRL2)) else {
@@ -492,8 +579,7 @@ fn stop_clocks(w: &(impl Registers + Write), port: Port, id: Option<u32>) {
         // Its clock is on, and from there, and it is on itself.
         clocks & 1 << (n + 15) == 0
             && (clocks >> (n * 3 + 1)) & 3 == id
-            && w.read(port_at(regs::DDI_BUF_CTL_A, p))
-                .is_some_and(|b| b & ENABLE != 0)
+            && w.read(buffer(p)).is_some_and(|b| b & ENABLE != 0)
     });
     if !others {
         let _ = change(w, pll_control(id), ENABLE, 0);

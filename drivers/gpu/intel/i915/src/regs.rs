@@ -50,6 +50,10 @@ pub const SFUSE_STRAP: u32 = 0xc_2014;
 pub const PCH_RAWCLK_FREQ: u32 = 0xc_6204;
 
 /// The current boost of the ports' transmitters.
+/// The first port's DisplayPort side channel; its data follow.
+pub const AUX_CTL_A: u32 = 0x6_4010;
+/// What the first port sends over DisplayPort.
+pub const DP_TP_CTL_A: u32 = 0x6_4040;
 pub const TX_BOOST: u32 = 0x6_c00c;
 /// The first signal level of port A; [`LEVELS_STRIDE`] on for each of the
 /// others. Two registers to a level.
@@ -83,6 +87,13 @@ pub mod transcoder {
     pub const VSYNC: u32 = 0x6_0014;
     pub const VSYNC_SHIFT: u32 = 0x6_0028;
     pub const MULTIPLIER: u32 = 0x6_002c;
+    /// How the picture's clock and a DisplayPort link's relate.
+    pub const DATA_M: u32 = 0x6_0030;
+    pub const DATA_N: u32 = 0x6_0034;
+    pub const LINK_M: u32 = 0x6_0040;
+    pub const LINK_N: u32 = 0x6_0044;
+    /// What a DisplayPort sink is told of the colours.
+    pub const DP_COLOURS: u32 = 0x6_0410;
     /// Which of the packets below are sent.
     pub const PACKETS: u32 = 0x6_0200;
     /// What the picture is (the AVI info frame).

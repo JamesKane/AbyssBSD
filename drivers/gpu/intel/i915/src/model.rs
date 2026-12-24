@@ -21,6 +21,10 @@ pub(crate) struct Model {
     log: RefCell<Vec<(u32, u32)>>,
     /// No PLL locks or stops.
     pub(crate) stuck: Cell<bool>,
+    /// The DisplayPort sink on port D's side channel, by its data.
+    pub(crate) sink: RefCell<Option<Vec<u8>>>,
+    /// The next this many messages to it are lost.
+    pub(crate) lost: Cell<u32>,
 }
 
 impl Model {
@@ -77,8 +81,42 @@ impl Model {
                 let status = self.get(PLL_STATUS) & !(1 << (id * 8));
                 self.set(PLL_STATUS, status | on << (id * 8));
             }
+            0x6_4310 if on != 0 => self.sink_answers(value),
             _ => {}
         }
+    }
+
+    /// Port D's side channel, with a sink that is content with any link.
+    fn sink_answers(&self, control: u32) {
+        const DATA: u32 = 0x6_4314;
+        let free = control & 0x03ff_ffff & !(0x1f << 20) & !(1 << 25);
+        let mut sink = self.sink.borrow_mut();
+        let Some(sink) = sink.as_mut().filter(|_| self.lost.get() == 0) else {
+            self.lost.set(self.lost.get().saturating_sub(1));
+            self.set(0x6_4310, free | 1 << 28);
+            return;
+        };
+        let message: Vec<u8> = (0..5)
+            .flat_map(|n| self.get(DATA + n * 4).to_be_bytes())
+            .collect();
+        let at = usize::from(message[1]) << 8 | usize::from(message[2]);
+        let len = usize::from(message[3]) + 1;
+        let whole = |n: usize| u32::try_from(n).unwrap();
+        let mut answer = std::vec![0];
+        match message[0] >> 4 {
+            8 => {
+                assert_eq!((control >> 20) & 0x1f, whole(len) + 4);
+                sink[at..at + len].copy_from_slice(&message[4..4 + len]);
+            }
+            9 => answer.extend(&sink[at..at + len]),
+            _ => answer[0] = 0x40,
+        }
+        for (n, part) in answer.chunks(4).enumerate() {
+            let mut word = [0; 4];
+            word[..part.len()].copy_from_slice(part);
+            self.set(DATA + whole(n) * 4, u32::from_be_bytes(word));
+        }
+        self.set(0x6_4310, free | 1 << 30 | whole(answer.len()) << 20);
     }
 
     /// The writes since the last call.

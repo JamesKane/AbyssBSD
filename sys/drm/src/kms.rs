@@ -242,6 +242,16 @@ pub trait PlaneHw: Send + Sync {
 pub trait EncoderHw: Send + Sync {
     /// `DRM_MODE_ENCODER_*`.
     fn kind(&self) -> u32;
+    /// Whether it can send `mode` to its connector. Asked before a commit that
+    /// has it do so.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` if it cannot.
+    fn check(&self, mode: &Mode) -> Result<(), Errno> {
+        let _ = mode;
+        Ok(())
+    }
     /// Starts sending display controller `crtc`'s output in `mode`. Called
     /// on the committing thread, which may sleep on `s`.
     fn enable(&self, s: &Sleepable, crtc: usize, mode: &Mode) {

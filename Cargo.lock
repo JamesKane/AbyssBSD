@@ -386,6 +386,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "displayport"
+version = "0.0.0"
+
+[[package]]
 name = "driver-table"
 version = "0.0.0"
 dependencies = [
@@ -509,6 +513,7 @@ version = "0.0.0"
 dependencies = [
  "abi",
  "bus",
+ "displayport",
  "drm",
  "drm-fourcc",
  "edid",
@@ -780,6 +785,9 @@ dependencies = [
 [[package]]
 name = "i915"
 version = "0.0.0"
+dependencies = [
+ "displayport",
+]
 
 [[package]]
 name = "ichsmb"
@@ -1561,6 +1569,7 @@ name = "sky1-dp-tx"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "displayport",
  "kms-check",
  "sync",
 ]

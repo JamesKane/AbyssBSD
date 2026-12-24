@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The monitors on the ports: what they say of themselves over their I2C
-//! wires, and what a mode has to be sent to them as.
+//! wires or DisplayPort's side channel, and what a mode has to be sent to them as.
 
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -10,7 +10,12 @@ use core::fmt::Write;
 use abi::drm::{
     DRM_MODE_FLAG_NHSYNC, DRM_MODE_FLAG_NVSYNC, DRM_MODE_FLAG_PHSYNC, DRM_MODE_FLAG_PVSYNC,
 };
+use displayport::aux::Aux;
+use displayport::dpcd::{self, Caps};
+use displayport::link::pick_link;
+use displayport::train;
 use i915::display::{self, Span};
+use i915::dp::{Side, Sink};
 use i915::gmbus;
 use i915::modeset::{self, Setup, Transmitter};
 use i915::packet::{Packet, Shape};
@@ -24,6 +29,14 @@ use crate::machine::Io;
 /// The fastest clock through a plain adaptor in a DisplayPort connector.
 const ADAPTOR_KHZ: u32 = 165_000;
 
+/// The two ways a port sends a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wires {
+    /// HDMI, or DVI.
+    Hdmi,
+    DisplayPort,
+}
+
 /// A monitor that has said what it is.
 #[derive(Debug)]
 pub(crate) struct Monitor {
@@ -34,10 +47,14 @@ pub(crate) struct Monitor {
     /// All it lists, its preferred one first.
     modes: Vec<Mode>,
     hdmi: Option<edid::Hdmi>,
+    /// The fastest clock through what is between, if something is.
+    adaptor_khz: Option<u32>,
+    /// The DisplayPort sink it is, or is behind.
+    sink: Option<Sink>,
 }
 
 impl Monitor {
-    fn new(id: Vec<u8>) -> Option<Self> {
+    fn new(id: Vec<u8>, sink: Option<Sink>, adaptor_khz: Option<u32>) -> Option<Self> {
         let e = edid::parse(&id).ok()?;
         let mut modes = e.modes.clone();
         modes.extend(e.modes.iter().filter_map(edid::other_rate));
@@ -48,8 +65,74 @@ impl Monitor {
             modes,
             name: e.name,
             id,
+            adaptor_khz,
+            sink,
         })
     }
+
+    pub(crate) fn wires(&self) -> Wires {
+        match self.sink {
+            Some(_) => Wires::DisplayPort,
+            None => Wires::Hdmi,
+        }
+    }
+}
+
+/// Asks the sink on `output`'s side channel for its monitor.
+fn over_side_channel(io: &Io, output: &Output, pause_us: &dyn Fn(u32)) -> Option<Monitor> {
+    /// Its first sixteen bytes say what it is. In the sixth, that there are
+    /// other connectors behind it; those are described from here on.
+    const BEHIND: usize = 5;
+    const BEHIND_AT: u32 = 0x80;
+    let side = Side {
+        registers: io,
+        channel: output.aux?,
+        pause_us,
+    };
+    let aux = Aux(&side);
+    let mut b = [0; 16];
+    aux.read(dpcd::REV, &mut b).ok()?;
+    let sink = Sink {
+        channel: output.aux?,
+        caps: Caps::parse(&b).ok()?,
+        fastest: output.dp_rate,
+    };
+    // It may sleep, and its monitor with it.
+    let _ = train::wake(&aux, true);
+    let mut adaptor_khz = None;
+    if b[BEHIND] & 1 != 0 {
+        let mut port = [0; 4];
+        if b[BEHIND] & 1 << 4 != 0 && aux.read(BEHIND_AT, &mut port).is_ok() {
+            // Of VGA by 8 MHz, of DVI and HDMI by 2.5 (`drm_dp_downstream_max_dotclock`,
+            // `drm_dp_downstream_max_tmds_clock`).
+            adaptor_khz = match port[0] & 7 {
+                1 => Some(u32::from(port[1]) * 8000),
+                2 | 3 => Some(u32::from(port[1]) * 2500),
+                _ => None,
+            }
+            .filter(|khz| *khz != 0);
+        }
+    }
+    let id = gmbus::identification(displayport::aux::Error::NoAnswer, |d, segment, at, into| {
+        aux.i2c_read(d, segment, at, into)
+    });
+    Monitor::new(id.ok()?, Some(sink), adaptor_khz)
+}
+
+/// Asks the monitor on `output`'s I2C wires.
+fn over_i2c(io: &Io, output: &Output, pause_us: &dyn Fn(u32)) -> Option<Monitor> {
+    let bus = gmbus::Bus {
+        registers: io,
+        pins: output.ddc_pin?,
+        pause_us,
+    };
+    let id = bus.identification().ok()?;
+    // On a connector that is DisplayPort's too something is between, whether
+    // it says so or not.
+    let adaptor = output
+        .display_port
+        .then(|| bus.adaptor().unwrap_or(ADAPTOR_KHZ));
+    Monitor::new(id, None, adaptor)
 }
 
 /// What is on each port. The hot-plug lines are asked anew each time, the
@@ -82,17 +165,16 @@ impl Monitors {
     }
 
     /// Asks the monitor on `output`'s port what it is; whether one said so.
-    /// One on DisplayPort does not: it has no such wires.
     pub(crate) fn read(&self, io: &Io, s: &Sleepable, output: &Output) -> bool {
-        let id = output.ddc_pin.and_then(|pins| {
-            let bus = gmbus::Bus {
-                registers: io,
-                pins,
-                pause_us: &|us| io.0.sleep_ms(s, us.div_ceil(1000)),
-            };
-            bus.identification().ok()
-        });
-        let monitor = id.and_then(Monitor::new);
+        let pause = |us: u32| {
+            if us >= 1000 {
+                io.0.sleep_ms(s, us.div_ceil(1000));
+            } else {
+                io.0.delay_us(us);
+            }
+        };
+        let monitor = over_side_channel(io, output, &pause)
+            .or_else(|| over_i2c(io, output, &pause).filter(|_| output.hdmi));
         let there = monitor.is_some();
         self.set(output.port, monitor);
         there
@@ -113,8 +195,25 @@ impl Monitors {
                 port.letter(),
                 m.size_mm.0,
                 m.size_mm.1,
-                if m.hdmi.is_some() { "HDMI" } else { "DVI" }
+                match (&m.sink, &m.hdmi) {
+                    (Some(_), _) => "DisplayPort",
+                    (None, Some(_)) => "HDMI",
+                    (None, None) => "DVI",
+                }
             );
+            if let Some(k) = &m.sink {
+                let _ = writeln!(
+                    out,
+                    "  sink {}.{}: {} lanes at {} kHz",
+                    k.caps.revision >> 4,
+                    k.caps.revision & 0xf,
+                    k.caps.max_lanes,
+                    k.caps.max_rate.khz()
+                );
+            }
+            if let Some(khz) = m.adaptor_khz {
+                let _ = writeln!(out, "  through an adaptor for {khz} kHz");
+            }
             for m in &m.modes {
                 let _ = writeln!(
                     out,
@@ -138,20 +237,24 @@ impl Monitors {
     }
 }
 
-/// A port that sends HDMI, and what is on it.
+/// A port, one of its ways to send, and what is on it.
 #[derive(Clone, Debug)]
-pub(crate) struct HdmiPort {
+pub(crate) struct Way {
     pub(crate) output: Output,
+    pub(crate) wires: Wires,
     pub(crate) monitors: Arc<Monitors>,
 }
 
-impl HdmiPort {
+impl Way {
     pub(crate) fn port(&self) -> Port {
         self.output.port
     }
 
+    /// The monitor that is reached this way.
     pub(crate) fn monitor(&self) -> Option<Arc<Monitor>> {
-        self.monitors.get(self.port())
+        self.monitors
+            .get(self.port())
+            .filter(|m| m.wires() == self.wires)
     }
 
     /// Whether something is plugged in, by the hot-plug line.
@@ -160,40 +263,47 @@ impl HdmiPort {
     }
 
     /// How `mode` is sent, or `None` if this port or its monitor cannot take
-    /// it (`intel_hdmi_mode_valid`, `intel_hdmi_compute_config`).
+    /// it (`intel_hdmi_mode_valid`, `intel_hdmi_compute_config`,
+    /// `intel_dp_mode_valid`).
     pub(crate) fn setup(&self, mode: &Mode) -> Option<Setup> {
         let monitor = self.monitor();
-        let hdmi = match &monitor {
-            Some(m) => m.hdmi,
-            // Nobody to ask: the least that every monitor understands.
-            None => None,
+        let hdmi = monitor.as_ref().and_then(|m| m.hdmi);
+        // Nobody to ask: the least that every monitor understands.
+        let own = match (self.wires, hdmi) {
+            (Wires::DisplayPort, _) => modeset::DP_FASTEST_KHZ,
+            (Wires::Hdmi, Some(h)) => h.max_khz.unwrap_or(modeset::FASTEST_KHZ),
+            (Wires::Hdmi, None) => ADAPTOR_KHZ,
         };
-        let limit = hdmi
-            .and_then(|h| h.max_khz)
-            .unwrap_or(modeset::FASTEST_KHZ)
-            .min(if self.output.display_port || hdmi.is_none() {
-                ADAPTOR_KHZ
-            } else {
-                modeset::FASTEST_KHZ
-            });
-        if mode.clock_khz > limit {
-            return None;
-        }
-        setup(self.transmitter(), mode, hdmi.is_some())
+        let between = monitor.and_then(|m| m.adaptor_khz).unwrap_or(u32::MAX);
+        let setup = self.setup_anyway(mode)?;
+        (mode.clock_khz <= own.min(between)).then_some(setup)
     }
 
     /// How `mode` is sent to a monitor that did not list it: whoever sets it
     /// knows better.
     pub(crate) fn setup_anyway(&self, mode: &Mode) -> Option<Setup> {
-        let hdmi = self.monitor().is_some_and(|m| m.hdmi.is_some());
-        setup(self.transmitter(), mode, hdmi)
+        let monitor = self.monitor();
+        match self.wires {
+            Wires::Hdmi => {
+                let hdmi = monitor.is_some_and(|m| m.hdmi.is_some());
+                setup(self.transmitter(), mode, hdmi)
+            }
+            Wires::DisplayPort => {
+                let sink = monitor?.sink?;
+                pick_link(mode.clock_khz, 48, sink.limits(self.port()))?;
+                setup_dp(self.transmitter(), mode, sink)
+            }
+        }
     }
 
     fn transmitter(&self) -> Transmitter {
         Transmitter {
             port: self.output.port,
             level: self.output.hdmi_level,
-            boost: self.output.hdmi_boost,
+            boost: match self.wires {
+                Wires::Hdmi => self.output.hdmi_boost,
+                Wires::DisplayPort => self.output.dp_boost,
+            },
         }
     }
 
@@ -206,7 +316,10 @@ impl HdmiPort {
 
     /// As firmware set the port up: with these timings, and no more known.
     pub(crate) fn firmwares(&self, mode: &Mode, hdmi: bool) -> Option<Setup> {
-        let s = setup(self.transmitter(), mode, hdmi)?;
+        let s = match self.wires {
+            Wires::Hdmi => setup(self.transmitter(), mode, hdmi)?,
+            Wires::DisplayPort => self.setup_anyway(mode)?,
+        };
         let picture = s.picture.map(|_| Packet::picture(0, Shape::Unknown, false));
         Some(Setup {
             limited: false,
@@ -217,22 +330,26 @@ impl HdmiPort {
     }
 }
 
+/// How `mode` is sent to the DisplayPort `sink`.
+fn setup_dp(to: Transmitter, mode: &Mode, sink: Sink) -> Option<Setup> {
+    if !(modeset::DP_SLOWEST_KHZ..=modeset::DP_FASTEST_KHZ).contains(&mode.clock_khz) {
+        return None;
+    }
+    // A television's modes have a television's colours here too.
+    let s = timings(to, mode)?;
+    Some(Setup {
+        limited: edid::vic_of(mode).is_some_and(|(c, _)| c > 1),
+        sink: Some(sink),
+        ..s
+    })
+}
+
 /// How `mode` is sent to a monitor that takes HDMI, or only DVI. `None` if
 /// the hardware cannot make it.
 pub(crate) fn setup(to: Transmitter, mode: &Mode, hdmi: bool) -> Option<Setup> {
-    const KNOWN: u32 =
-        DRM_MODE_FLAG_PHSYNC | DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_PVSYNC | DRM_MODE_FLAG_NVSYNC;
-    mode.validate().ok()?;
-    let n = u32::from;
-    // `intel_cpu_transcoder_mode_valid`.
-    let fits = mode.flags & !KNOWN == 0
-        && (modeset::SLOWEST_KHZ..=modeset::FASTEST_KHZ).contains(&mode.clock_khz)
-        && mode.hdisplay >= 64
-        && mode.htotal - mode.hdisplay >= 32
-        && mode.vtotal - mode.vdisplay >= 5
-        && mode.hsync_start != mode.hdisplay
-        && i915::pll::hdmi(mode.clock_khz).is_some();
-    if !fits {
+    if !(modeset::SLOWEST_KHZ..=modeset::FASTEST_KHZ).contains(&mode.clock_khz)
+        || i915::pll::hdmi(mode.clock_khz).is_none()
+    {
         return None;
     }
     let code = edid::vic_of(mode);
@@ -253,7 +370,28 @@ pub(crate) fn setup(to: Transmitter, mode: &Mode, hdmi: bool) -> Option<Setup> {
         .map_or(0, |(code, _)| code);
     // A television's modes have a television's colours, all but 640x480.
     let limited = hdmi && code.is_some_and(|(c, _)| c > 1);
+    let s = timings(to, mode)?;
     Some(Setup {
+        limited,
+        picture: hdmi.then(|| Packet::picture(number, shape, limited)),
+        vendor: own_code.filter(|_| hdmi).map(Packet::vendor),
+        ..s
+    })
+}
+
+/// `mode`'s timings with nothing said of the colours, if a pipe can make them
+/// (`intel_cpu_transcoder_mode_valid`).
+fn timings(to: Transmitter, mode: &Mode) -> Option<Setup> {
+    const KNOWN: u32 =
+        DRM_MODE_FLAG_PHSYNC | DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_PVSYNC | DRM_MODE_FLAG_NVSYNC;
+    mode.validate().ok()?;
+    let n = u32::from;
+    let fits = mode.flags & !KNOWN == 0
+        && mode.hdisplay >= 64
+        && mode.htotal - mode.hdisplay >= 32
+        && mode.vtotal - mode.vdisplay >= 5
+        && mode.hsync_start != mode.hdisplay;
+    fits.then(|| Setup {
         to,
         pixel_khz: mode.clock_khz,
         horizontal: Span {
@@ -272,8 +410,9 @@ pub(crate) fn setup(to: Transmitter, mode: &Mode, hdmi: bool) -> Option<Setup> {
             mode.flags & DRM_MODE_FLAG_PHSYNC != 0,
             mode.flags & DRM_MODE_FLAG_PVSYNC != 0,
         ),
-        limited,
-        picture: hdmi.then(|| Packet::picture(number, shape, limited)),
-        vendor: own_code.filter(|_| hdmi).map(Packet::vendor),
+        limited: false,
+        picture: None,
+        vendor: None,
+        sink: None,
     })
 }

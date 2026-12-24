@@ -6,6 +6,7 @@
 //! Everything in it is checked against the length of what was read.
 
 use alloc::vec::Vec;
+use displayport::dpcd::Rate;
 
 /// The size of the OpRegion up to the end of mailbox 4.
 pub const OPREGION_LEN: usize = 0x2000;
@@ -76,8 +77,11 @@ pub struct Output {
     pub aux: Option<Port>,
     /// The transmitter's signal level for HDMI, by the table's numbers.
     pub hdmi_level: Option<u8>,
-    /// Extra current for HDMI.
+    /// Extra current for HDMI, and for DisplayPort.
     pub hdmi_boost: Option<u8>,
+    pub dp_boost: Option<u8>,
+    /// The fastest DisplayPort link the board takes.
+    pub dp_rate: Rate,
 }
 
 /// The table, as far as it is used.
@@ -179,6 +183,9 @@ fn output(e: &[u8], version: u16) -> Option<Output> {
     /// The versions that brought the signal level, and the boost.
     const LEVEL_SINCE: u16 = 158;
     const BOOST_SINCE: u16 = 196;
+    /// The versions that brought the fastest link, and numbered it anew.
+    const RATE_SINCE: u16 = 216;
+    const RATE_ANEW: u16 = 230;
     let kind = u16_at(e, 2).filter(|&k| k != 0)?;
     let port = match e[16] {
         1 | 7 => Port::B,
@@ -195,6 +202,13 @@ fn output(e: &[u8], version: u16) -> Option<Output> {
         0x30 => Some(Port::D),
         _ => None,
     };
+    // The current is by a list of three (`translate_iboost`).
+    let boost = |shift: u32| {
+        e.get(37)
+            .filter(|_| version >= BOOST_SINCE && e[23] & BOOST != 0)
+            .and_then(|b| [1, 3, 7].get(usize::from(b >> shift & 0xf)).copied())
+    };
+    let rate = e.get(38).map_or(0, |b| b & 7);
     Some(Output {
         port,
         hdmi: kind & TMDS != 0 && kind & NOT_HDMI == 0,
@@ -210,11 +224,14 @@ fn output(e: &[u8], version: u16) -> Option<Output> {
         },
         aux: aux.filter(|_| kind & DISPLAY_PORT != 0),
         hdmi_level: (version >= LEVEL_SINCE).then_some(e[7] & 0x1f),
-        // The current is by a list of three (`translate_iboost`).
-        hdmi_boost: e
-            .get(37)
-            .filter(|_| version >= BOOST_SINCE && e[23] & BOOST != 0)
-            .and_then(|b| [1, 3, 7].get(usize::from(b >> 4)).copied()),
+        hdmi_boost: boost(4),
+        dp_boost: boost(0),
+        dp_rate: match (version, rate) {
+            (RATE_SINCE..RATE_ANEW, 3) | (RATE_ANEW.., 1) => Rate::Rbr,
+            (RATE_SINCE.., 2) => Rate::Hbr,
+            (RATE_SINCE..RATE_ANEW, 1) | (RATE_ANEW.., 3) => Rate::Hbr2,
+            _ => Rate::Hbr3,
+        },
     })
 }
 
@@ -291,6 +308,7 @@ mod tests {
         for o in v.outputs.iter().filter(|o| o.hdmi) {
             let boost = (o.port == Port::D).then_some(7);
             assert_eq!((o.hdmi_level, o.hdmi_boost), (Some(8), boost));
+            assert_eq!((o.dp_boost, o.dp_rate), (boost.map(|_| 1), Rate::Hbr3));
         }
     }
 

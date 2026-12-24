@@ -2,6 +2,7 @@
 //! The card over a model of the display's registers and page table, set up as
 //! firmware leaves the `OptiPlex` 3060, with buffers in host memory.
 
+use displayport::dpcd::Rate;
 use std::boxed::Box;
 use std::collections::BTreeMap;
 use std::prelude::rust_2024::*;
@@ -205,6 +206,8 @@ const OUTPUTS: [Output; 1] = [Output {
     aux: None,
     hdmi_level: Some(8),
     hdmi_boost: None,
+    dp_boost: None,
+    dp_rate: Rate::Hbr3,
 }];
 
 fn rig() -> Rig {
@@ -226,7 +229,7 @@ fn rig() -> Rig {
         crtc: Crtc(Arc::clone(&head)),
         link: Link {
             connector: DRM_MODE_CONNECTOR_HDMIA,
-            port: card.ports.first().cloned(),
+            port: card.ways.first().cloned(),
             head,
         },
         scratch: plan.scratch,
@@ -462,9 +465,16 @@ fn what_the_planes_refuse() {
     assert_eq!(mode(&|m| m.kind = 0), Ok(()));
     assert_eq!(mode(&|m| m.clock_khz = 148_352), Ok(()));
     assert_eq!(mode(&|m| m.clock_khz = 74_250), Ok(()));
-    assert_eq!(mode(&|m| m.clock_khz = 24_000), bad);
-    assert_eq!(mode(&|m| m.clock_khz = 594_000), bad);
-    assert_eq!(mode(&|m| m.vtotal = 1082), bad);
+    assert_eq!(mode(&|m| m.clock_khz = 675_001), bad);
+    let over_hdmi = |khz| {
+        r.link.check(&Mode {
+            clock_khz: khz,
+            ..HD
+        })
+    };
+    assert_eq!((over_hdmi(74_250), over_hdmi(24_000)), (Ok(()), bad));
+    assert_eq!(over_hdmi(594_000), bad);
+    assert_eq!(r.link.check(&Mode { vtotal: 724, ..HD }), bad);
 }
 
 #[test]
@@ -614,13 +624,15 @@ fn a_line_that_goes_down_and_up() {
 
 #[test]
 fn a_link_that_is_not_ours_keeps_its_mode() {
-    // DisplayPort, as far as the function goes.
+    // DisplayPort, on a port the table says is HDMI's only.
     let model = Arc::new(Model::new());
     model.write(0x6_0400, 0x9203_0000);
+    model.write(0x6_0040, 0x8_0000);
+    model.write(0x6_0044, 0x8_0000);
     let io = Io(model.clone());
     let state = display::read(&io).unwrap();
     let fw = firmware(&state).unwrap();
-    assert_eq!(fw.port, None);
+    assert_eq!(fw.port, Some((Port::B, Wires::DisplayPort, false)));
     let plan = gtt::handover(state.active[0].planes.iter(), STOLEN, |n| model.entry(n)).unwrap();
     let global = Arc::new(Global::take_over(io.clone(), ENTRIES, &plan).unwrap());
     let irq = Arc::new(Irq::new(io.clone(), true));

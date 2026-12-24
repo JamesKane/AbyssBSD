@@ -16,8 +16,9 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub use displayport::dpcd;
+
 pub mod aux;
-pub mod dpcd;
 pub mod dptx;
 pub mod link;
 pub mod regs;

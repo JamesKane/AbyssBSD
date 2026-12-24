@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The display as a graphics card: the pipe firmware left running, with its
-//! first plane and its cursor, and the ports that send HDMI, one at a time. Buffers are shown where
-//! they are, through the global address space.
+//! first plane and its cursor, and the ports, one at a time. Buffers are shown
+//! where they are, through the global address space.
 //!
 //! The display takes what is programmed at the next vertical blanking, and
 //! reads a replaced buffer until then. Each pipe counts its frames, so a
@@ -26,7 +26,7 @@ use drm::kms::{
 use drm::{DriverInfo, DrmDriver, DumbLimits, KmsBuilder};
 use drm_fourcc::{Fourcc, format};
 use i915::display::{self, Pipe};
-use i915::modeset;
+use i915::modeset::{self, Setup};
 use i915::plane::{self, Colour, Cursor, CursorSize, Format, Picture};
 use i915::vbt::{Output, Port};
 use i915::watermark::Latency;
@@ -37,7 +37,7 @@ use crate::global::{Global, Mapping};
 use crate::head::{self, Console, Head, Running, Shown, cursor_load};
 use crate::irq::Irq;
 use crate::machine::Io;
-use crate::monitor::{self, HdmiPort, Monitors};
+use crate::monitor::{Monitors, Way, Wires};
 
 /// The largest picture a plane shows.
 const MAX_WIDTH: u32 = 5120;
@@ -133,10 +133,8 @@ impl CrtcHw for Crtc {
         };
         let console = &self.0.console.running;
         let can = match &console.setup {
-            // Any port will do: they differ in nothing that is checked here.
-            Some(setup) => {
-                monitor::setup(setup.to, m, true).is_some() && self.0.shares(m, None).is_some()
-            }
+            // What the link must carry is the connector's to say; it lists.
+            Some(_) => m.clock_khz <= modeset::DP_FASTEST_KHZ && self.0.shares(m, None).is_some(),
             None => same_mode(m, &console.mode),
         };
         can.then_some(()).ok_or(Errno::EINVAL)
@@ -309,14 +307,18 @@ struct Link {
     head: Arc<Head>,
     connector: u32,
     /// `None` for firmware's link when only firmware can set it up.
-    port: Option<HdmiPort>,
+    port: Option<Way>,
 }
 
 impl Link {
     /// Whether firmware showed its picture here.
     fn is_firmwares(&self) -> bool {
         let setup = &self.head.console.running.setup;
-        self.port.as_ref().map(HdmiPort::port) == setup.map(|s| s.to.port)
+        let wires = |s: Setup| match s.sink {
+            Some(_) => Wires::DisplayPort,
+            None => Wires::Hdmi,
+        };
+        self.port.as_ref().map(|p| (p.port(), p.wires)) == setup.map(|s| (s.to.port, wires(s)))
     }
 }
 
@@ -325,11 +327,19 @@ impl EncoderHw for Link {
         DRM_MODE_ENCODER_TMDS
     }
 
+    fn check(&self, mode: &Mode) -> Result<(), Errno> {
+        let can = self
+            .port
+            .as_ref()
+            .is_none_or(|p| p.setup_anyway(mode).is_some());
+        can.then_some(()).ok_or(Errno::EINVAL)
+    }
+
     fn enable(&self, s: &Sleepable, _: usize, mode: &Mode) {
         let wanted = match &self.port {
             Some(p) => Running {
                 mode: *mode,
-                setup: p.setup(mode).or_else(|| p.setup_anyway(mode)),
+                setup: p.setup_anyway(mode),
             },
             None => self.head.console.running,
         };
@@ -365,7 +375,7 @@ impl ConnectorHw for Link {
     }
 
     fn modes(&self) -> Vec<Mode> {
-        let mut modes = self.port.as_ref().map_or_else(Vec::new, HdmiPort::modes);
+        let mut modes = self.port.as_ref().map_or_else(Vec::new, Way::modes);
         modes.retain(|m| self.head.shares(m, None).is_some());
         if modes.is_empty() && self.is_firmwares() {
             modes.push(self.head.console.running.mode);
@@ -378,7 +388,7 @@ impl ConnectorHw for Link {
     }
 
     fn size_mm(&self) -> (u32, u32) {
-        let monitor = self.port.as_ref().and_then(HdmiPort::monitor);
+        let monitor = self.port.as_ref().and_then(Way::monitor);
         monitor.map_or((0, 0), |m| m.size_mm)
     }
 }
@@ -404,9 +414,8 @@ pub(crate) struct Firmware {
     mode: Mode,
     console: Picture,
     connector: u32,
-    /// The port, and whether it takes HDMI's packets, if it is not a
-    /// DisplayPort link.
-    port: Option<(Port, bool)>,
+    /// The port, how it sends, and whether HDMI's packets are sent too.
+    port: Option<(Port, Wires, bool)>,
 }
 
 impl Firmware {
@@ -456,8 +465,9 @@ pub(crate) fn firmware(state: &display::State) -> Result<Firmware, Refused> {
             _ => DRM_MODE_CONNECTOR_HDMIA,
         },
         port: match a.mode {
-            display::Mode::Hdmi => a.port.map(|p| (p, true)),
-            display::Mode::Dvi => a.port.map(|p| (p, false)),
+            display::Mode::Hdmi => a.port.map(|p| (p, Wires::Hdmi, true)),
+            display::Mode::Dvi => a.port.map(|p| (p, Wires::Hdmi, false)),
+            display::Mode::DisplayPort => a.port.map(|p| (p, Wires::DisplayPort, false)),
             _ => None,
         },
     })
@@ -467,7 +477,8 @@ pub(crate) fn firmware(state: &display::State) -> Result<Firmware, Refused> {
 pub(crate) struct Card {
     kms: Kms,
     head: Arc<Head>,
-    ports: Vec<HdmiPort>,
+    /// The connectors, in the core's order, but for a link that is firmware's.
+    ways: Vec<Way>,
     /// Its number, once it has one.
     unit: AtomicU32,
 }
@@ -501,22 +512,32 @@ pub(crate) fn create(
     monitors: &Arc<Monitors>,
 ) -> Result<Arc<Card>, Refused> {
     let shares = head::shares(&fw.mode, &latency, None).ok_or(Refused::Watermarks)?;
-    let mut ports: Vec<_> = outputs
+    let mut ways: Vec<_> = outputs
         .iter()
-        .filter(|o| o.hdmi && !o.internal)
-        .map(|o| HdmiPort {
-            output: *o,
-            monitors: Arc::clone(monitors),
+        .filter(|o| !o.internal)
+        .flat_map(|o| {
+            // In the order `drm-kmod` has them.
+            [
+                (o.display_port && o.aux.is_some(), Wires::DisplayPort),
+                (o.hdmi, Wires::Hdmi),
+            ]
+            .into_iter()
+            .filter(|&(has, _wires)| has)
+            .map(|(_has, wires)| Way {
+                output: *o,
+                wires,
+                monitors: Arc::clone(monitors),
+            })
         })
         .collect();
     // Its mode can be set again only if this driver would set it the same.
-    let setup = fw.port.and_then(|(port, hdmi)| {
-        let p = ports.iter().find(|p| p.port() == port)?;
-        p.firmwares(&fw.mode, hdmi)
+    let setup = fw.port.and_then(|(port, wires, hdmi)| {
+        let w = ways.iter().find(|w| (w.port(), w.wires) == (port, wires))?;
+        w.firmwares(&fw.mode, hdmi)
             .filter(|s| modeset::runs(&io, fw.pipe, s))
     });
     if setup.is_none() {
-        ports.clear();
+        ways.clear();
         io.0.log(format_args!(
             "firmware's link is not one to set anew: its mode only"
         ));
@@ -542,9 +563,15 @@ pub(crate) fn create(
     b.plane(Arc::new(primary), PlaneKind::Primary, 1 << c);
     let cursor = CursorPlane(Arc::clone(&head));
     b.plane(Arc::new(cursor), PlaneKind::Cursor, 1 << c);
-    let mut links: Vec<_> = ports
+    let mut links: Vec<_> = ways
         .iter()
-        .map(|p| (DRM_MODE_CONNECTOR_HDMIA, Some(p.clone())))
+        .map(|w| {
+            let connector = match w.wires {
+                Wires::Hdmi => DRM_MODE_CONNECTOR_HDMIA,
+                Wires::DisplayPort => DRM_MODE_CONNECTOR_DISPLAYPORT,
+            };
+            (connector, Some(w.clone()))
+        })
         .collect();
     if links.is_empty() {
         links.push((fw.connector, None));
@@ -565,7 +592,7 @@ pub(crate) fn create(
     Ok(Arc::new(Card {
         kms,
         head,
-        ports,
+        ways,
         unit: AtomicU32::new(0),
     }))
 }
@@ -586,36 +613,48 @@ impl Card {
         }
     }
 
+    /// A way for each port.
+    fn ports(&self) -> impl Iterator<Item = &Way> {
+        self.ways
+            .chunk_by(|a, b| a.port() == b.port())
+            .filter_map(<[Way]>::first)
+    }
+
     /// The ports as they are now, for [`Card::round`].
     pub(crate) fn watch(&self) -> Vec<Watched> {
-        let watched = |p: &HdmiPort| Watched {
+        let watched = |p: &Way| Watched {
             line: p.line(&self.head.io),
             tries: 2,
         };
-        self.ports.iter().map(watched).collect()
+        self.ports().map(watched).collect()
     }
 
     /// The worker's round: a frame for whoever waits for one of a pipe that
-    /// is off, the console's mode, and the monitors that came or went.
+    /// is off, the console's mode, the monitors that came or went, and a link
+    /// that did.
     pub(crate) fn round(&self, s: &Sleepable, watch: &mut [Watched]) {
         if self.head.take_starved() {
             self.kms.vblank(s, 0, self.head.io.0.now_ns());
         }
         self.head.restore_console(s);
-        for (n, (port, seen)) in self.ports.iter().zip(watch).enumerate() {
-            if self.look(s, port, seen) {
-                let id = self.kms.connector_ids().get(n).copied().unwrap_or(0);
-                let unit = self.unit.load(Ordering::Acquire);
-                self.head
-                    .io
-                    .0
-                    .notify_hotplug(&alloc::format!("cdev=dri/card{unit} connector={id}"));
-            }
+        for (port, seen) in self.ports().zip(watch) {
+            let Some(wires) = self.look(s, port, seen) else {
+                continue;
+            };
+            let changed = |w: &Way| w.port() == port.port() && w.wires == wires;
+            let ids = self.kms.connector_ids();
+            let id = self.ways.iter().position(changed).and_then(|n| ids.get(n));
+            let (unit, id) = (self.unit.load(Ordering::Acquire), id.copied().unwrap_or(0));
+            self.head
+                .io
+                .0
+                .notify_hotplug(&alloc::format!("cdev=dri/card{unit} connector={id}"));
         }
+        self.head.mend_link(s);
     }
 
-    /// Whether `port`'s monitor came or went.
-    fn look(&self, s: &Sleepable, port: &HdmiPort, seen: &mut Watched) -> bool {
+    /// The connector whose monitor came or went.
+    fn look(&self, s: &Sleepable, port: &Way, seen: &mut Watched) -> Option<Wires> {
         /// A line that is down for less is a monitor that asks for notice, or
         /// a plug being pushed in.
         const SETTLE_MS: u32 = 300;
@@ -623,31 +662,32 @@ impl Card {
         const TRIES: u8 = 8;
         let io = &self.head.io;
         let letter = port.port().letter();
+        let monitor = || port.monitors.get(port.port()).map(|m| m.wires());
         let line = port.line(io);
         if line != seen.line {
             io.0.sleep_ms(s, SETTLE_MS);
             if port.line(io) != line {
-                return false;
+                return None;
             }
             *seen = Watched { line, tries: TRIES };
         }
         if !line {
-            let had = port.monitor().is_some();
-            if had {
+            let had = monitor();
+            if had.is_some() {
                 port.monitors.forget(port.port());
                 io.0.log(format_args!("port {letter}: the monitor is gone"));
             }
             return had;
         }
-        if seen.tries == 0 || port.monitor().is_some() {
-            return false;
+        if seen.tries == 0 || monitor().is_some() {
+            return None;
         }
         seen.tries -= 1;
-        let came = port.monitors.read(io, s, &port.output);
-        if came {
+        let read = || port.monitors.read(io, s, &port.output);
+        if self.head.between_modes(s, read) {
             io.0.log(format_args!("port {letter}: a monitor"));
         }
-        came
+        monitor()
     }
 
     /// Lets the display go, as firmware would have it.

@@ -101,32 +101,28 @@ impl<W: Registers + Write> Bus<'_, W> {
     ///
     /// [`Error`] if the first block cannot be read.
     pub fn identification(&self) -> Result<Vec<u8>, Error> {
-        const MONITOR: u8 = 0x50;
-        const BLOCK: usize = 128;
-        /// Of more a monitor tells in a way of its own (HF-EEODB).
-        const BLOCKS: u8 = 4;
-        // A block that does not add up is read again: wires are long.
-        const TRIES: usize = 4;
-        let block = |n: u8| {
-            let mut last = Err(Error::Corrupt);
-            for _ in 0..TRIES {
-                let mut b = [0; BLOCK];
-                let segment = (n >= 2).then_some(n / 2);
-                match self.read(MONITOR, segment, (n % 2) * 128, &mut b) {
-                    Ok(()) if b.iter().fold(0u8, |a, b| a.wrapping_add(*b)) == 0 => return Ok(b),
-                    Ok(()) => last = Err(Error::Corrupt),
-                    Err(e) => return Err(e),
-                }
-            }
-            last
-        };
-        let first = block(0)?;
-        let mut all = Vec::from(first);
-        for n in 1..=first[126].min(BLOCKS - 1) {
-            let Ok(b) = block(n) else { break };
-            all.extend_from_slice(&b);
+        identification(Error::Corrupt, |device, segment, offset, into| {
+            self.read(device, segment, offset, into)
+        })
+    }
+
+    /// The fastest clock through the adaptor in a DisplayPort connector, in
+    /// kHz (`drm_dp_dual_mode_detect`); `None` if nothing says it is one.
+    pub fn adaptor(&self) -> Option<u32> {
+        const ADAPTOR: u8 = 0x40;
+        /// Of its second kind, which says how fast it is.
+        const SECOND: u8 = 0xa0;
+        const SLOWEST_KHZ: u32 = 165_000;
+        // Some know no offsets: always from the start.
+        let mut b = [0; 0x1e];
+        self.read(ADAPTOR, None, 0, &mut b[..0x11]).ok()?;
+        if b[0x10] != SECOND || self.read(ADAPTOR, None, 0, &mut b).is_err() {
+            return Some(SLOWEST_KHZ);
         }
-        Ok(all)
+        Some(match b[0x1d] {
+            0 | 0xff => SLOWEST_KHZ,
+            n => u32::from(n) * 2500,
+        })
     }
 
     /// Writes `bytes` to the device at `address`.
@@ -240,6 +236,48 @@ impl<W: Registers + Write> Bus<'_, W> {
         }
         Err(Error::TimedOut)
     }
+}
+
+/// The identification (EDID) of a monitor whose I2C device `read` reads, by
+/// device, segment and offset: its first block and those that follow, as many
+/// as are read whole. `corrupt` is the error for one that does not add up.
+///
+/// # Errors
+///
+/// `read`'s, or `corrupt`, if the first block cannot be read.
+pub fn identification<E>(
+    corrupt: E,
+    read: impl Fn(u8, Option<u8>, u8, &mut [u8]) -> Result<(), E>,
+) -> Result<Vec<u8>, E>
+where
+    E: Copy,
+{
+    const MONITOR: u8 = 0x50;
+    const BLOCK: usize = 128;
+    /// Of more a monitor tells in a way of its own (HF-EEODB).
+    const BLOCKS: u8 = 4;
+    // A block that does not add up is read again: wires are long.
+    const TRIES: usize = 4;
+    let block = |n: u8| {
+        let mut last = Err(corrupt);
+        for _ in 0..TRIES {
+            let mut b = [0; BLOCK];
+            let segment = (n >= 2).then_some(n / 2);
+            match read(MONITOR, segment, (n % 2) * 128, &mut b) {
+                Ok(()) if b.iter().fold(0u8, |a, b| a.wrapping_add(*b)) == 0 => return Ok(b),
+                Ok(()) => last = Err(corrupt),
+                Err(e) => return Err(e),
+            }
+        }
+        last
+    };
+    let first = block(0)?;
+    let mut all = Vec::from(first);
+    for n in 1..=first[126].min(BLOCKS - 1) {
+        let Ok(b) = block(n) else { break };
+        all.extend_from_slice(&b);
+    }
+    Ok(all)
 }
 
 fn word(bytes: &[u8]) -> u32 {

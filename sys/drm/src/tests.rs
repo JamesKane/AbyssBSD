@@ -809,6 +809,9 @@ impl EncoderHw for MockEncoder {
     fn kind(&self) -> u32 {
         DRM_MODE_ENCODER_TMDS
     }
+    fn check(&self, m: &Mode) -> Result<(), Errno> {
+        (m.clock_khz <= 400_000).then_some(()).ok_or(Errno::EINVAL)
+    }
     fn enable(&self, _: &Sleepable, crtc: usize, m: &Mode) {
         self.0.lock().unwrap().push(std::format!(
             "enable crtc{crtc} {}x{}",
@@ -1590,6 +1593,31 @@ fn set_crtc_programs_the_hardware_in_order_and_off_again() {
     )
     .unwrap();
     assert_eq!(now.mode_valid, 0);
+    c.unregister(&s());
+}
+
+#[test]
+fn an_encoder_can_refuse_a_mode() {
+    let (c, calls) = card_logged();
+    let f = open(&c);
+    let i = ids(&f);
+    let fb = make_fb(&f, 1920, 1080);
+    put(0xd000, &i.conn.to_ne_bytes());
+    let mut mode = mode1080();
+    mode.clock = 500_000;
+    let a = DrmModeCrtc {
+        set_connectors_ptr: BASE + 0xd000,
+        count_connectors: 1,
+        crtc_id: i.crtc,
+        fb_id: fb,
+        mode_valid: 1,
+        mode,
+        ..Default::default()
+    };
+    let e = ctl(&f, DRM_IOCTL_MODE_SETCRTC, &a).unwrap_err();
+    assert_eq!((e, take(&calls)), (Errno::EINVAL, Vec::new()));
+    // Another is still welcome.
+    set_crtc(&f, &i, fb).unwrap();
     c.unregister(&s());
 }
 

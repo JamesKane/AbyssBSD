@@ -133,10 +133,9 @@ impl Gpu {
         Some(out)
     }
 
-    /// Asks each monitor over its I2C wires what it is. Not one on
-    /// DisplayPort: that has none.
+    /// Asks each monitor what it is.
     fn identify(&self, s: &Sleepable) {
-        for o in self.outputs.iter().filter(|o| o.hdmi && !o.internal) {
+        for o in self.outputs.iter().filter(|o| !o.internal) {
             self.monitors.read(&self.io, s, o);
         }
     }
