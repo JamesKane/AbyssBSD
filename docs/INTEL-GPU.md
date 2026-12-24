@@ -1,0 +1,176 @@
+# Intel UHD Graphics 630: a driver for the Dell OptiPlex 3060
+
+Status: **proposal**, 2026-12-23, for the owner's decisions in §10. Nothing is built. The general design is
+[GRAPHICS.md](GRAPHICS.md); this is what this GPU adds. Machine facts are in
+[`tests/corpus/opt3060/`](../tests/corpus/opt3060/README.md).
+
+**In short:** a native `i915` in Rust, in seven stages. The first keeps the firmware's picture and only looks;
+the display comes next, then OpenGL and Vulkan with FreeBSD's own Mesa packages. This is a simpler GPU to start
+than either Radeon: no firmware files, no video memory of its own, and caches it shares with the processor.
+The two hard parts are the display's memory settings (watermarks) and recovering an engine that hangs.
+
+## 1. Why
+
+- The Dell shows only the firmware's framebuffer: one mode, one monitor, no page flips, all drawing by the processor.
+- It is the only Intel graphics in the lab. The same generation ("9.5", with 9 close by) is in most Intel
+  desktops and laptops sold from 2015 to 2020, which [ADR-0023](adr/0023-hardware-scope-consumer-decade.md) puts in
+  scope.
+- FreeBSD drives this GPU with `drm-kmod`, so every stage has something to be compared with.
+
+## 2. The machine
+
+| | Measured | Source |
+|---|---|---|
+| GPU | `8086:3e91` rev 0, Coffee Lake-S GT2, display and graphics generation 9.5; chipset H370 (`8086:a304`, "Cannon Point") | `pciconf` |
+| Registers | BAR 0, 16 MiB at `0xd0000000`: registers in the lower half, the global page table in the upper | `pciconf`; the reference for the split |
+| Aperture | BAR 2, 256 MiB at `0xc0000000`: a window through the global page table | `pciconf` |
+| Memory taken by firmware | 32 MiB at `0xbd800000` ("stolen"), outside the memory map's usable ranges; the global page table is 8 MiB, which maps 4 GiB | configuration registers `0x50` and `0x5c` |
+| Interrupt | One MSI message | `pciconf` |
+| Firmware's display | 1920x1080. Which output it is on is not known yet (stage U0 tells) | `dmesg` |
+| Reset | PCI function-level reset, and the engines' own | `pciconf`; the reference |
+
+**Outputs**, from the firmware's Video BIOS Table (version 212), read on 2026-12-23 from the graphics OpRegion
+(8 KiB at `0xb9ff3018`).
+The table is Intel's copyright, so the capture stays out of git, as the other GPUs' video BIOSes do
+(`freebsd/opregion.bin`, ignored); host tests use the entries below:
+
+| Port | What | DDC pin | AUX channel |
+|---|---|---|---|
+| B | HDMI only | 1 | none |
+| C | DisplayPort, which can also carry HDMI | 2 | C |
+| D | DisplayPort, which can also carry HDMI | 3 in the table; pin 4 on this chipset | D |
+| A | An internal panel (eDP). The case has none, so this is expected to be a leftover that answers nothing | 3 | A |
+
+The survey lists DisplayPort and HDMI sockets. Whether both C and D are wired is for U0 to find out.
+
+## 3. Reference and licence
+
+- **The reference is `drm-kmod`'s `i915`**, read directly as the D700's is (GRAPHICS.md §18.1): our mirror
+  `~/Projects/OS/forks/drm-kmod.git` at `e90c912900`. CLAUDE.md allows MIT sources. Our files derived from it are
+  MIT, with Intel's notice first.
+- **Checked on 2026-12-23:** a header search over all 747 files under `drivers/gpu/drm/i915` finds 13 with no MIT
+  notice. Six of those say GPL (`.gitignore` and five self-test headers). **None of the 13 is read**; two of them
+  touch our path, and we do without: `display/intel_acpi.c` and `intel_freebsd.c`. A file outside `i915` (the DRM core and
+  its helpers) is checked on its own before it is opened.
+- Intel's public Programmer's Reference Manuals for this generation are the second source, for what registers mean.
+- The user interface is `include/uapi/drm/i915_drm.h` (MIT) and what Mesa uses of it.
+
+The reference is 331,566 lines for every generation since 2004, self-tests aside. We write generation 9.5 only, with the
+differences between chips as data, so that generation 9 (Skylake) and the other 9.5 chips are later additions and not a rewrite.
+
+## 4. How it differs from the GPUs we have
+
+| | Radeon (§16) | Mali and Linlon (§15, §17) | This one |
+|---|---|---|---|
+| Firmware files | Many, through a security processor | One, required | **None required.** The reference leaves the GuC and HuC off before generation 12. The display's `DMC` only allows deeper idle states |
+| Memory | Carved out | The system's | The system's |
+| Caches | Snoops | Does not snoop | **The engines share the processor's last-level cache; the display does not look in it** |
+| Who schedules | Rings and firmware | Firmware | The driver: two contexts at a time per engine ("execlists") |
+| Page tables | Two hubs | Per address space | One global table for the display and the driver, and a four-level one per context |
+| Display and engines | Two blocks, one device | Two devices | Two blocks, one device |
+
+Three consequences:
+
+1. **Buffers to be scanned out are uncached for the GPU and flushed after the processor writes them.** The core has
+   the hook (`sync_for_device`), and `Placement::SYSTEM_NONCOHERENT`. The need is per buffer: the others stay cached and coherent.
+   Forgetting it gives thin wrong lines on the screen, not a crash, so a test looks for it (§8).
+2. **Scan-out is in place, always.** Any buffer is mapped in the global table and flipped to. There is no copy, unlike
+   `amd/kms`, so the card implements `CrtcHw`, `PlaneHw`, `EncoderHw` and `ConnectorHw` directly, as `linlondp` does.
+3. **The driver is the scheduler**, so hangs, time slices and preemption are ours to handle.
+
+## 5. Structure
+
+| Crate | Contents |
+|---|---|
+| `drivers/gpu/intel/i915` | The hardware, with no kernel in it, host-tested: registers, Video BIOS Table, clocks and PLLs, watermarks, link sequences, page-table entries, context images, ring commands, workaround lists, the command checker |
+| `drivers/gpu/intel/drmn` | The kernel half: attach under `vgapci`, interrupts, the card, engines, the render node |
+| `modules/i915kms` | The module, with FreeBSD's name. Its load conditions are those of `amdgpu` |
+| `drivers/gpu/common/dp` | **Moved** out of `sky1-dp-tx`: DisplayPort's AUX messages, receiver registers and link training, over a trait for the transmitter. This is the second user that GRAPHICS.md §19.1 waits for. Sky1's own simulator tests guard the move |
+
+- `vgapci` learns Intel's vendor ID: it maps BAR 0 (registers uncached, the page-table half write-combined) and adds `drmn`,
+  as it does for AMD. The driver names itself `i915` to userland, because Mesa selects on it.
+- `drivers/gpu` stays free of `unsafe`. Flushing buffer pages from the processor's cache is a kernel service; x86 has
+  the instruction in `arch/x86_64`, and the DMA layer gets a call for it if it has none.
+- Buffer objects, dma-buf, syncobjs, timelines, sync files, events and the atomic core are used as they are. The first two items of
+  GRAPHICS.md §19.3 that this driver would otherwise copy a fifth time (publishing the DRM identity, the range allocator) are done
+  first.
+- It builds for `aarch64` with the rest of the tree as a library; the module is x86 only.
+
+## 6. The parts that need care
+
+**Taking over the display.** The firmware's surface is in stolen memory, mapped by the global table. The driver reads the
+table before writing any of it, keeps the surface's entries, and fills only free ones. The console keeps drawing where it does. Stolen memory's first
+page is never used (a documented erratum).
+
+**Watermarks.** Each plane gets a share of one 892-block buffer and up to eight levels that say how early to refill it. Wrong
+values give flicker or a black screen under load. They are a pure function of modes, planes, memory latencies (asked of the
+power controller) and the display clock, so they are written as one and tested on the host. Planes shrink before others grow, one
+frame apart.
+
+**Links.** HDMI to 300 MHz here, so 4K at 30 Hz; DisplayPort at up to 5.4 Gbit/s on four lanes, so 4K at 60 Hz. The
+port's drive levels are tables. A DisplayPort monitor that goes away and comes back (a KVM switch does this) needs its link trained again, so
+hot-plug handling belongs to mode setting and not to a later polish.
+
+**Submission.** Each engine (render, copy, video, video enhancement) has a queue in priority order. The driver gives the
+engine up to two contexts, and gets an interrupt with a status buffer when one switches. A job's fence is a number the
+engine writes in memory, as the Radeon's is, so GRAPHICS.md §5.3's rules for such fences apply. Waiting for other fences happens before a
+job enters the queue.
+
+**Hangs.** A heartbeat job at rising priority goes to a busy engine. If it does not finish, the engine alone is reset, the guilty
+context is marked and its later jobs fail with `EIO`, and the others go on. If the engine does not come back, the whole GPU is
+reset. This is built with submission and tested with deliberate hangs, before Sway runs on it.
+
+**Safety from programs.** Each context has its own page tables, so a program reaches only its own buffers. One known hole is in
+the hardware: on generation 9 the copy engine lets an unprivileged program write registers. The reference
+checks every copy batch against a list and runs a shadow copy that the program cannot change. We do the same **before** the copy engine is
+offered to programs. The render engine's list of registers a program may write is the reference's.
+
+**Workarounds.** The errata for this chip are data in three lists (chip, engine, context), applied after every reset and read
+back. A list that does not read back is logged at attach.
+
+**Sleep states.** The render engines' deep idle state (RC6) and clock scaling save power and give the top clock. They come last (U6), but until
+clock scaling is on the GPU stays at whatever clock firmware left, so no speed is compared before then.
+
+## 7. Stages
+
+Each stage leaves the machine better than before, is committed when green, and can be the last one.
+
+| Stage | Work | Exit | Size |
+|---|---|---|---|
+| **U0. Look** | Attach and map; parse the Video BIOS Table; read-only dump of the display, page table and engine state; capture it for the corpus | Host: the table parses to §2's ports. Dell: the picture is untouched, and the dump says which output and mode firmware runs | S |
+| **U1. Take over** | Global page table, the card on firmware's mode, flips in place, cursor, vertical-blank interrupt, console handover and back | Sway (software drawing) with page flips; unloading or a panic brings the console back | M |
+| **U2. Modes** | The shared DisplayPort library; EDID; display clock, power wells, PLLs, HDMI and DisplayPort links; watermarks; hot-plug; two monitors | Every mode the monitor lists comes up; unplug and replug; `modetest` answers as on FreeBSD | L |
+| **U3. Engines** | Contexts, address spaces, submission, fences, resets, workarounds; render and copy engines, driver-internal jobs only | A copy and a fill checked byte by byte on both engines; 1,000 deliberate hangs recovered | L |
+| **U4. OpenGL** | The render node and the requests `iris` makes; the copy engine's checker; igt's submission subset | **GRAPHICS.md §14's acceptance capture**: Sway and jellyfish on `iris`, stock packages | L |
+| **U5. Vulkan and video** | What `anv` needs beyond it; the video engines for `libva` | Sway on Vulkan over `anv`; one H.264 clip decoded as on FreeBSD | M |
+| **U6. Speed and power** | Clock scaling, RC6; the comparison with `drm-kmod` (GRAPHICS.md §12) | Within ADR-0014's 2% | M |
+
+HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`) and waits for sound over the other GPUs' outputs (R2 A4).
+
+## 8. Testing
+
+- **Host tests first.** QEMU has no such GPU. The hardware crate runs against a register model, the Dell's captures, and
+  values computed by hand from the manuals: PLL dividers for every standard mode, watermarks for one to three monitors, context
+  images, page-table entries, the command checker (fuzzed, since programs feed it).
+- **On the Dell**, through the stick, one boot per try as with the other drivers. A dark screen is not a
+  lost machine: `ssh` still works, and a plain restart returns to FreeBSD. Its internal disk is never written from AbyssBSD.
+- **Flushes:** the driver reads back the display's own checksum of each frame (it has one per pipe) and compares it for the same picture
+  drawn through cached and uncached mappings. The same checksum lets igt's display tests run with nobody looking.
+- **Against FreeBSD:** `modetest`, igt and the benchmarks on `drm-kmod` on the same machine.
+- **Detach under load**, as GRAPHICS.md §11 asks.
+
+## 9. Not planned
+
+Panel features (self refresh, backlight), frame-buffer compression, DisplayPort daisy chains, copy protection, virtual GPUs,
+translation by the IOMMU (we have no VT-d driver), the GuC and HuC, graphics
+older than generation 9 or newer than 9.5, and Xorg's old `intel` driver (Xorg's `modesetting` driver works through U4).
+Fence registers and mappings through the aperture are left out too: Mesa does not need them for this generation as far as its source shows, which U4 confirms.
+
+## 10. Decisions for the owner
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | **Order: modes before acceleration?** The other way gives a fast desktop sooner, at firmware's one mode | **Modes first (as in §7).** Without U2 a monitor that is switched away can come back dark, and that would spoil every later test |
+| 2 | **How far?** U0 to U2 give a proper display; U4 the accelerated desktop; U5 and U6 the rest | **Commit to U4**, and decide on U5 and U6 then |
+| 3 | **May `drm-612-kmod`, Mesa, Sway and igt be installed on the Dell's own FreeBSD?** They write its internal disk, from FreeBSD | **Yes.** Without it there is no baseline, and register values from a working driver are the best help with a dark screen |
+| 4 | **Is this the next work, against the rest of Release 2?** AMD's Vulkan capture and parity (G6) are still open on the X870E | The owner's call. U0 is small and read-only, so it can go ahead either way |
