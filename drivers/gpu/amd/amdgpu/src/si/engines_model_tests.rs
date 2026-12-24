@@ -220,7 +220,13 @@ impl Card {
 
     /// The kernel's handler.
     fn handle(&self) -> bool {
-        let mut fault = |f| self.faults.borrow_mut().push(f);
+        let before = self.interrupts.counts().faults;
+        let mut fault = |f: Fault| {
+            // Whoever sees the count has to find the particulars.
+            assert_eq!(self.interrupts.counts().faults, before);
+            assert_eq!(self.interrupts.last_fault(), Some((f.page, f.context)));
+            self.faults.borrow_mut().push(f);
+        };
         self.interrupts.take(self, self, &mut fault)
     }
 
@@ -408,7 +414,6 @@ impl Card {
     fn all_off(&self) {
         assert!(!self.bus_master.get());
         assert_ne!(self.at(COMMANDS), 0, "the command processor runs");
-        assert_eq!(self.at(RUN_LIST) & 1, 0);
         assert_eq!(self.at(TRANSLATION) & 1, 0);
         assert_eq!((self.at(RING) | self.at(RING + 6)) & 1, 0);
         for dma in DMA {
@@ -564,7 +569,6 @@ fn told_then_off(events: &[Event]) {
     let off = [
         Part::Dma,
         Part::CommandProcessor,
-        Part::RunList,
         Part::Interrupts,
         Part::Translation,
         Part::BusMastering,

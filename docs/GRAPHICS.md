@@ -2702,7 +2702,7 @@ Nothing runs at attach.
 | `si_engines_state` (read) | where they have got to, and the interrupts by kind |
 
 **All up or all off.** A run that stops before step 10, as asked or by a failure, and a trial that fails, turn everything off
-again: DMA engines, command processor, run list controller, interrupts, translation, and last the PCI function's
+again: DMA engines, command processor, interrupts, translation, and last the PCI function's
 bus mastering, which is on only from step 5. A failure is logged first, then the status of each part. Each part is named, and waited
 on for a second, before it is read and before it is turned off.
 
@@ -2734,15 +2734,21 @@ The model found one fault in the handler: an interrupt whose entry ended exactly
   from dword `0x30d0`, where `RLC_STAT` (`0x30d3`) is, and `0xa0760040`, the same card's sound function. So the whole card had
   stopped answering.
 
-Nothing reads `RLC_STAT` in that trial but what follows a failure: the status registers, which then included it, or turning the run list
-controller off. Neither had run on the machine before, and the log of the trial was only fetched at its end. So **two
-explanations are open:** the trial failed in some smaller way and what followed hung the card, or the fault did. Since then the status
-registers are those the reference lets a process read at any time, and the log names each part before it is touched.
+Nothing reads `RLC_STAT` in that trial but what follows a failure. With `6ba5a88e`, whose log names each part before it is touched and was
+followed over the network, two more runs:
 
-**The next runs,** each from a power-off, with the log followed over the network as it is written:
+- **bring-up, trial 1, `si_engines_stop=1`: all passed,** the run list controller stopped and its status read included;
+- **bring-up, trial 2: the fault itself did no harm.** It was told of with the right page (`0x512345`), context (1) and direction, the DMA
+  engine went on and wrote its fence, and the status registers read afterwards were in order. **The trial was wrong:** the
+  handler counted the fault before it stored the particulars, and the trial looked in between. It then turned everything
+  off, and the machine was reset at `TurningOff(RunList)`.
 
-1. `si_engines=10`, `si_engines_try=1`, `si_engines_stop=1`: turning off engines that are well. Power off.
-2. `si_engines=10`, `si_engines_try=2`: the last line says what hung, if it does. Power off.
+So the hang needs a fault before it and comes with stopping the run list controller, or reading its status. **Why is not known.** Since then a
+fault's particulars are stored before it is counted, and turning off leaves the run list controller running: it works in video memory
+alone, the GPU no longer masters the bus, and a power-off follows. A process's fault never turns anything off: only a
+failed step or trial, or the driver's stop, does.
+
+**The next run,** from a power-off: `si_engines=10`, `si_engines_try=2`, `=1`, `si_engines_stop=1`. Power off.
 
 The files needed are `tahiti_pfp.bin`, `tahiti_me.bin`, `tahiti_ce.bin` and `tahiti_rlc.bin`, beside the two power management
 takes (18.27).

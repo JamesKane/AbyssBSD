@@ -75,7 +75,6 @@ const STATUS: [(Block, &[u32]); 4] = [
 pub enum Part {
     Dma,
     CommandProcessor,
-    RunList,
     Interrupts,
     Translation,
     BusMastering,
@@ -281,7 +280,7 @@ impl Interrupts {
         if write == u32::MAX || seen {
             return false;
         }
-        let mut faulted = false;
+        let mut faults = 0;
         let drained = interrupt_ring::drain(
             system::INTERRUPT_BYTES,
             read,
@@ -291,8 +290,8 @@ impl Interrupts {
                 let counter = match (Queue::of(&entry), entry.source) {
                     (Some(queue), _) => &self.fences[queue.index()],
                     (None, s) if source::FAULT.contains(&s) => {
-                        faulted = true;
-                        &self.faults
+                        faults += 1;
+                        return;
                     }
                     (None, source::PRIVILEGED_REGISTER | source::PRIVILEGED_INSTRUCTION) => {
                         &self.refused
@@ -305,13 +304,17 @@ impl Interrupts {
         if drained.read == read && !drained.overflowed {
             return false;
         }
-        if faulted && let Some(first) = memory_hub::take_fault(registers) {
+        if faults != 0
+            && let Some(first) = memory_hub::take_fault(registers)
+        {
             self.fault_page.store(first.page, Ordering::Relaxed);
             let context = u32::from(first.context) | 1 << 8;
             // Release: with it, the page is there to be read.
             self.fault_context.store(context, Ordering::Release);
             fault(first);
         }
+        // Counted last: whoever sees the count finds the particulars.
+        self.faults.fetch_add(faults, Ordering::Release);
         self.read.store(drained.read, Ordering::Relaxed);
         let mark = if drained.overflowed { write } else { 0 };
         self.overflow.store(mark, Ordering::Relaxed);
@@ -335,7 +338,7 @@ impl Interrupts {
         let get = |c: &AtomicU32| c.load(Ordering::Relaxed);
         Counts {
             fences: self.fences.each_ref().map(get),
-            faults: get(&self.faults),
+            faults: self.faults.load(Ordering::Acquire),
             refused: get(&self.refused),
             others: get(&self.others),
             overflows: get(&self.overflows),
@@ -1061,6 +1064,11 @@ fn tell_failing(machine: &Machine<'_>, error: StepError) {
 
 /// Turns everything off, in the reverse order, however far a run got; the
 /// GPU does not master the bus after it.
+///
+/// Everything but the run list controller, which works in video memory alone.
+/// The reference stops it here, but on the Mac Pro, after a translation
+/// fault, a read of its status that follows was never answered and the machine
+/// was reset, twice (2026-12-24). With no fault before, it can be stopped.
 fn take_down(machine: &Machine<'_>) {
     let Machine {
         registers,
@@ -1078,8 +1086,6 @@ fn take_down(machine: &Machine<'_>) {
         command_ring::fence_interrupts(registers, ring, false);
     }
     command_ring::halt(registers, delay_us);
-    turning(Part::RunList);
-    graphics::stop_run_list(registers, delay_us);
     turning(Part::Interrupts);
     memory_hub::fault_interrupts(registers, false);
     interrupt_ring::disable(registers);
