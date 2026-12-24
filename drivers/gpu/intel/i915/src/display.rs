@@ -167,14 +167,19 @@ fn power_well(r: &impl Registers, index: u32) -> Option<bool> {
     Some(r.read(regs::HSW_PWR_WELL_CTL2)? & (1 << (index * 2)) != 0)
 }
 
-/// The display clock (`skl_get_cdclk`).
-fn cdclk(r: &impl Registers) -> Option<u32> {
+/// Whether the display clock's PLL runs at 8640 MHz, for the link rates 1080
+/// and 2160, and not at 8100.
+pub(crate) fn fast_clock_pll(r: &impl Registers) -> Option<bool> {
+    Some(matches!((r.read(regs::DPLL_CTRL1)? >> 1) & 7, 4 | 5))
+}
+
+/// The display clock in kHz (`skl_get_cdclk`).
+pub fn cdclk(r: &impl Registers) -> Option<u32> {
     const ENABLED_AND_LOCKED: u32 = 3 << 30;
     if r.read(regs::LCPLL1_CTL)? & ENABLED_AND_LOCKED != ENABLED_AND_LOCKED {
         return Some(REFERENCE_KHZ);
     }
-    // PLL 0 runs at 8640 MHz for the link rates 1080 and 2160, else at 8100.
-    let fast = matches!((r.read(regs::DPLL_CTRL1)? >> 1) & 7, 4 | 5);
+    let fast = fast_clock_pll(r)?;
     Some(match ((r.read(regs::CDCLK_CTL)? >> 26) & 3, fast) {
         (0, false) => 450_000,
         (0, true) => 432_000,

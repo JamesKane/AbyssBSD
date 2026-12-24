@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The display as a graphics card: the pipe firmware left running, with its
-//! first plane and its cursor, and the ports, one at a time. Buffers are shown
-//! where they are, through the global address space.
+//! The display as a graphics card: the pipes, each with its first plane and its
+//! cursor, and the ports. Buffers are shown where they are, through the global
+//! address space.
 //!
 //! The display takes what is programmed at the next vertical blanking, and
 //! reads a replaced buffer until then. Each pipe counts its frames, so a
@@ -10,7 +10,7 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use abi::drm::{
     DRM_MODE_CONNECTOR_DISPLAYPORT, DRM_MODE_CONNECTOR_HDMIA, DRM_MODE_ENCODER_TMDS,
@@ -34,10 +34,11 @@ use kms_check::Mode;
 use sched::Sleepable;
 
 use crate::global::{Global, Mapping};
-use crate::head::{self, Console, Head, Running, Shown, cursor_load};
+use crate::head::{Console, Display, Head, Part, Running, Shown, cursor_load};
 use crate::irq::Irq;
 use crate::machine::Io;
 use crate::monitor::{Monitors, Way, Wires};
+use crate::worker::Bell;
 
 /// The largest picture a plane shows.
 const MAX_WIDTH: u32 = 5120;
@@ -112,29 +113,32 @@ fn same_mode(a: &Mode, b: &Mode) -> bool {
 }
 
 #[derive(Debug)]
-struct Crtc(Arc<Head>);
+struct Crtc {
+    display: Arc<Display>,
+    head: Arc<Head>,
+}
 
 impl CrtcHw for Crtc {
     fn vblank_enable(&self, on: bool) {
-        self.0.wait_for_frames(on);
+        self.head.wait_for_frames(on);
     }
 
     fn vblank_interrupt(&self) -> bool {
-        self.0.irq.active()
+        self.head.irq.active()
     }
 
     fn taken(&self) -> bool {
-        self.0.taken()
+        self.head.taken()
     }
 
     fn check(&self, u: &CrtcUpdate<'_>) -> Result<(), Errno> {
         let (true, Some(m)) = (u.new.active, u.new.mode.as_ref()) else {
             return Ok(());
         };
-        let console = &self.0.console.running;
+        let console = &self.display.console.running;
         let can = match &console.setup {
             // What the link must carry is the connector's to say; it lists.
-            Some(_) => m.clock_khz <= modeset::DP_FASTEST_KHZ && self.0.shares(m, None).is_some(),
+            Some(_) => self.display.takes(m),
             None => same_mode(m, &console.mode),
         };
         can.then_some(()).ok_or(Errno::EINVAL)
@@ -145,16 +149,16 @@ impl CrtcHw for Crtc {
         // but for a mode set, which the encoder does. The core knows nothing
         // of the console's turns: after one, the client's mode is set anew.
         if let (true, false, Some(s)) = (u.new.active, u.modeset, u.s)
-            && !self.0.is_clients()
-            && let Err(e) = self.0.run_client(s, None)
+            && !self.head.is_clients()
+            && let Err(e) = self.display.run_client(s, &self.head, None)
         {
-            self.0
+            self.head
                 .io
                 .0
                 .log(format_args!("the mode does not run: {e:?}"));
         }
-        self.0.irq.errors(self.0.pipe, true);
-        self.0.touched();
+        self.head.irq.errors(self.head.pipe, true);
+        self.head.touched();
     }
 }
 
@@ -263,12 +267,7 @@ impl PlaneHw for CursorPlane {
             && (src.x, src.y) == (0, 0)
             && (src.w, src.h) == (dst.w << 16, dst.h << 16)
             && (8..=dst.w).contains(&dst.h);
-        if !fits
-            || self
-                .0
-                .shares(&self.0.mode(), Some(cursor_load(size, dst.h)))
-                .is_none()
-        {
+        if !fits || !self.0.takes_cursor(cursor_load(size, dst.h)) {
             return Err(Errno::EINVAL);
         }
         Ok(())
@@ -304,7 +303,9 @@ impl CursorPlane {
 /// A connector and the port behind it.
 #[derive(Debug)]
 struct Link {
-    head: Arc<Head>,
+    display: Arc<Display>,
+    /// The pipe it was last given, by number.
+    head: AtomicUsize,
     connector: u32,
     /// `None` for firmware's link when only firmware can set it up.
     port: Option<Way>,
@@ -313,7 +314,7 @@ struct Link {
 impl Link {
     /// Whether firmware showed its picture here.
     fn is_firmwares(&self) -> bool {
-        let setup = &self.head.console.running.setup;
+        let setup = &self.display.console.running.setup;
         let wires = |s: Setup| match s.sink {
             Some(_) => Wires::DisplayPort,
             None => Wires::Hdmi,
@@ -335,16 +336,21 @@ impl EncoderHw for Link {
         can.then_some(()).ok_or(Errno::EINVAL)
     }
 
-    fn enable(&self, s: &Sleepable, _: usize, mode: &Mode) {
+    fn enable(&self, s: &Sleepable, crtc: usize, mode: &Mode) {
         let wanted = match &self.port {
             Some(p) => Running {
                 mode: *mode,
                 setup: p.setup_anyway(mode),
             },
-            None => self.head.console.running,
+            None => self.display.console.running,
         };
-        if let Err(e) = self.head.run_client(s, Some(wanted)) {
-            self.head.io.0.log(format_args!(
+        let Some(head) = self.display.heads.get(crtc) else {
+            return;
+        };
+        // Relaxed: the core has one commit at a time.
+        self.head.store(crtc, Ordering::Relaxed);
+        if let Err(e) = self.display.run_client(s, head, Some(wanted)) {
+            self.display.io.0.log(format_args!(
                 "{}x{} at {} kHz does not run: {e:?}",
                 mode.hdisplay, mode.vdisplay, mode.clock_khz
             ));
@@ -352,7 +358,10 @@ impl EncoderHw for Link {
     }
 
     fn disable(&self, s: &Sleepable) {
-        self.head.stop_client(s);
+        let head = self.head.load(Ordering::Relaxed);
+        if let Some(head) = self.display.heads.get(head) {
+            self.display.stop_client(s, head);
+        }
     }
 }
 
@@ -365,7 +374,7 @@ impl ConnectorHw for Link {
         // A line that is up is not yet a monitor: some machines have one up
         // with nothing there. Firmware saw one on its own.
         let there = self.port.as_ref().is_none_or(|p| {
-            p.line(&self.head.io) && (p.monitor().is_some() || self.is_firmwares())
+            p.line(&self.display.io) && (p.monitor().is_some() || self.is_firmwares())
         });
         if there {
             Connection::Connected
@@ -376,9 +385,9 @@ impl ConnectorHw for Link {
 
     fn modes(&self) -> Vec<Mode> {
         let mut modes = self.port.as_ref().map_or_else(Vec::new, Way::modes);
-        modes.retain(|m| self.head.shares(m, None).is_some());
+        modes.retain(|m| self.display.takes(m));
         if modes.is_empty() && self.is_firmwares() {
-            modes.push(self.head.console.running.mode);
+            modes.push(self.display.console.running.mode);
         }
         modes
     }
@@ -476,7 +485,7 @@ pub(crate) fn firmware(state: &display::State) -> Result<Firmware, Refused> {
 /// The card.
 pub(crate) struct Card {
     kms: Kms,
-    head: Arc<Head>,
+    display: Arc<Display>,
     /// The connectors, in the core's order, but for a link that is firmware's.
     ways: Vec<Way>,
     /// Its number, once it has one.
@@ -494,7 +503,7 @@ pub(crate) struct Watched {
 impl core::fmt::Debug for Card {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Card")
-            .field("head", &self.head)
+            .field("display", &self.display)
             .finish_non_exhaustive()
     }
 }
@@ -511,7 +520,9 @@ pub(crate) fn create(
     outputs: &[Output],
     monitors: &Arc<Monitors>,
 ) -> Result<Arc<Card>, Refused> {
-    let shares = head::shares(&fw.mode, &latency, None).ok_or(Refused::Watermarks)?;
+    let shares = Part::WHOLE
+        .shares(&fw.mode, &latency, None)
+        .ok_or(Refused::Watermarks)?;
     let mut ways: Vec<_> = outputs
         .iter()
         .filter(|o| !o.internal)
@@ -550,7 +561,7 @@ pub(crate) fn create(
         picture: fw.console,
         shares,
     };
-    let head = Arc::new(Head::new(io, global, irq, fw.pipe, latency, console));
+    let display = Arc::new(Display::new(io, &global, &irq, fw.pipe, latency, console));
 
     let mut b = KmsBuilder::new(KmsLimits {
         min_width: 1,
@@ -558,11 +569,21 @@ pub(crate) fn create(
         min_height: 1,
         max_height: plane::MAX_PITCH_PIXELS,
     });
-    let c = b.crtc(Arc::new(Crtc(Arc::clone(&head))));
-    let primary = Primary(Arc::clone(&head));
-    b.plane(Arc::new(primary), PlaneKind::Primary, 1 << c);
-    let cursor = CursorPlane(Arc::clone(&head));
-    b.plane(Arc::new(cursor), PlaneKind::Cursor, 1 << c);
+    let mut crtcs = 0;
+    for head in &display.heads {
+        let c = b.crtc(Arc::new(Crtc {
+            display: Arc::clone(&display),
+            head: Arc::clone(head),
+        }));
+        crtcs |= 1 << c;
+        b.plane(
+            Arc::new(Primary(Arc::clone(head))),
+            PlaneKind::Primary,
+            1 << c,
+        );
+        let cursor = Arc::new(CursorPlane(Arc::clone(head)));
+        b.plane(cursor, PlaneKind::Cursor, 1 << c);
+    }
     let mut links: Vec<_> = ways
         .iter()
         .map(|w| {
@@ -578,28 +599,27 @@ pub(crate) fn create(
     }
     for (connector, port) in links {
         let link = Arc::new(Link {
-            head: Arc::clone(&head),
+            display: Arc::clone(&display),
+            head: AtomicUsize::new(0),
             connector,
             port,
         });
-        let e = b.encoder(Arc::clone(&link) as _, 1 << c, 0);
+        let e = b.encoder(Arc::clone(&link) as _, crtcs, 0);
         b.connector(link, &[e]);
     }
     let kms = b.build().map_err(Refused::Core)?;
-    head.show_console();
-    head.irq.errors(head.pipe, true);
-    plane::checksums(&head.io, head.pipe, true);
+    display.take_over();
     Ok(Arc::new(Card {
         kms,
-        head,
+        display,
         ways,
         unit: AtomicU32::new(0),
     }))
 }
 
 impl Card {
-    pub(crate) fn head(&self) -> &Arc<Head> {
-        &self.head
+    pub(crate) fn bell(&self) -> &Arc<Bell> {
+        &self.display.bell
     }
 
     pub(crate) fn set_unit(&self, unit: u32) {
@@ -608,8 +628,8 @@ impl Card {
 
     /// A frame began on `pipe` at `now_ns`.
     pub(crate) fn frame(&self, s: &Sleepable, pipe: Pipe, now_ns: u64) {
-        if pipe == self.head.pipe {
-            self.kms.vblank(s, 0, now_ns);
+        if let Some(n) = self.display.heads.iter().position(|h| h.pipe == pipe) {
+            self.kms.vblank(s, n, now_ns);
         }
     }
 
@@ -623,7 +643,7 @@ impl Card {
     /// The ports as they are now, for [`Card::round`].
     pub(crate) fn watch(&self) -> Vec<Watched> {
         let watched = |p: &Way| Watched {
-            line: p.line(&self.head.io),
+            line: p.line(&self.display.io),
             tries: 2,
         };
         self.ports().map(watched).collect()
@@ -633,10 +653,12 @@ impl Card {
     /// is off, the console's mode, the monitors that came or went, and a link
     /// that did.
     pub(crate) fn round(&self, s: &Sleepable, watch: &mut [Watched]) {
-        if self.head.take_starved() {
-            self.kms.vblank(s, 0, self.head.io.0.now_ns());
+        for (n, head) in self.display.heads.iter().enumerate() {
+            if head.take_starved() {
+                self.kms.vblank(s, n, self.display.io.0.now_ns());
+            }
         }
-        self.head.restore_console(s);
+        self.display.restore_console(s);
         for (port, seen) in self.ports().zip(watch) {
             let Some(wires) = self.look(s, port, seen) else {
                 continue;
@@ -645,12 +667,12 @@ impl Card {
             let ids = self.kms.connector_ids();
             let id = self.ways.iter().position(changed).and_then(|n| ids.get(n));
             let (unit, id) = (self.unit.load(Ordering::Acquire), id.copied().unwrap_or(0));
-            self.head
+            self.display
                 .io
                 .0
                 .notify_hotplug(&alloc::format!("cdev=dri/card{unit} connector={id}"));
         }
-        self.head.mend_link(s);
+        self.display.mend_links(s);
     }
 
     /// The connector whose monitor came or went.
@@ -660,7 +682,7 @@ impl Card {
         const SETTLE_MS: u32 = 300;
         /// Some take seconds to answer after they are plugged in.
         const TRIES: u8 = 8;
-        let io = &self.head.io;
+        let io = &self.display.io;
         let letter = port.port().letter();
         let monitor = || port.monitors.get(port.port()).map(|m| m.wires());
         let line = port.line(io);
@@ -684,7 +706,7 @@ impl Card {
         }
         seen.tries -= 1;
         let read = || port.monitors.read(io, s, &port.output);
-        if self.head.between_modes(s, read) {
+        if self.display.between_modes(s, read) {
             io.0.log(format_args!("port {letter}: a monitor"));
         }
         monitor()
@@ -692,19 +714,9 @@ impl Card {
 
     /// Lets the display go, as firmware would have it.
     pub(crate) fn let_go(&self) {
-        plane::checksums(&self.head.io, self.head.pipe, false);
-    }
-
-    /// Waits for the display to take what was programmed; whether it did.
-    fn settle(&self, s: &Sleepable) -> bool {
-        const LIMIT_MS: u32 = 100;
-        for _ in 0..LIMIT_MS {
-            if self.head.taken() {
-                return true;
-            }
-            self.head.io.0.sleep_ms(s, 1);
+        for head in &self.display.heads {
+            plane::checksums(&self.display.io, head.pipe, false);
         }
-        false
     }
 }
 
@@ -742,7 +754,7 @@ impl DrmDriver for Card {
         let page = i915::gtt::PAGE;
         for (n, pa) in (0u64..).zip(pages) {
             if n * page < range.end && (n + 1) * page > range.start {
-                self.head.io.0.clean_page(pa);
+                self.display.io.0.clean_page(pa);
             }
         }
     }
@@ -751,20 +763,24 @@ impl DrmDriver for Card {
         // The console is shown again, by the worker if it takes a mode set.
         // What the client showed is held until the display is seen to have
         // left it.
-        self.head.return_console();
-        for s in &self.head.shown {
-            s.replace(None, self.head.frames());
+        self.display.return_console();
+        for head in &self.display.heads {
+            for shown in &head.shown {
+                shown.replace(None, head.frames());
+            }
         }
     }
 
     fn release_display(&self, s: &Sleepable) -> bool {
-        self.head.return_console();
-        self.head.restore_console(s);
-        self.settle(s)
+        self.display.return_console();
+        self.display.restore_console(s);
+        // Each is waited for, whatever the first says.
+        let late = self.display.heads.iter().filter(|h| !h.settle(s)).count();
+        late == 0
     }
 
     fn panic_restore(&self) {
-        self.head.panic();
+        self.display.panic();
     }
 }
 

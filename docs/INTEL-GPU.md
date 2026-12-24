@@ -166,7 +166,7 @@ What it turned up in the shared code, for every display driver:
 - The older cursor calls waited for a frame each. A plane that says so (`PlaneHw::immediate`) now changes at once, as in FreeBSD.
 - The dirty-framebuffer call did not write the caches back.
 
-**U2, as far as it is.** One pipe and any one of the HDMI ports, in every mode the monitor lists up to 300 MHz (on a port that could
+**U2, as far as it is.** Three pipes, each into any HDMI port, in every mode the monitor lists up to 300 MHz (on a port that could
 also be DisplayPort, what the dual-mode adaptor says it takes, or 165 MHz). The colour range and the packets follow `drm-kmod`: a television's
 modes, 640x480 aside, are sent in the limited range and say so. So the first client's mode set is a real one, even at firmware's mode.
 Checked on the Dell with `tests/graphics/modescheck.c`: all 20 progressive modes of its DELL ST2421L, each at its own rate, slept
@@ -184,7 +184,13 @@ board is free to test others. One link, one monitor: no daisy chains. 8 bits a c
 The display core can now ask an encoder whether it can send a mode (`EncoderHw::check`), so a mode that a connector cannot carry is refused
 before anything is switched off.
 
-Left in U2: a DisplayPort monitor on the real port, the display clock, hot-plug by interrupt, two monitors.
+**Several pipes** share the display buffer by width, as in `drm-kmod`: a pipe's part moves only when what it moves to is free, one frame at a time.
+The console has one pipe; a client that takes that pipe's port for another makes it give way. The display clock is the slowest that
+the modes allow (337.5 MHz on the Dell for all of HDMI; firmware ran it at 675), and changes while every pipe is off. On the Dell a second pipe into an empty HDMI port
+went on and off 40 times beside the first, which missed no frame, had no underrun and kept its checksum.
+
+Left in U2: a DisplayPort monitor and a second real one on the Dell's ports, a cable pulled and put back, and hot-plug by interrupt instead of by
+looking once a second.
 
 HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`) and waits for sound over the other GPUs' outputs (R2 A4).
 

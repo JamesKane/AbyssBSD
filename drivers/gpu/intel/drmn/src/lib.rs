@@ -428,7 +428,7 @@ impl Driver for Drmn {
             return;
         };
         let s = cx.sleepable();
-        r.card.head().bell.dismiss(s);
+        r.card.bell().dismiss(s);
         r.node.unregister(s);
         // The console's picture, which is firmware's memory, stays on the
         // screen for whoever comes next.

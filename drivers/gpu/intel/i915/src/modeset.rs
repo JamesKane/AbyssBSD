@@ -159,6 +159,13 @@ pub fn runs(r: &impl Registers, pipe: Pipe, setup: &Setup) -> bool {
         && display::pixel_clock(r, pipe, setup.to.port).is_some_and(|khz| setup.near(khz))
 }
 
+/// Whether `pipe` is on.
+#[must_use]
+pub fn is_on(r: &impl Registers, pipe: Pipe) -> bool {
+    r.read(transcoder::CONF + pipe.offset())
+        .is_some_and(|c| c & ENABLE != 0)
+}
+
 /// Whether `pipe`'s planes are to go through its matrix, as the last mode set
 /// left it.
 #[must_use]

@@ -148,7 +148,7 @@ impl Share {
 }
 
 /// A pipe's shares.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shares {
     /// One for each plane asked for, in order; an empty one for `None`.
     pub planes: Vec<Share>,

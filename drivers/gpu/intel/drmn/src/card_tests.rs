@@ -66,9 +66,42 @@ impl Model {
         self.registers.lock().unwrap()[&offset]
     }
 
-    /// A frame begins.
+    /// A frame begins, on every pipe.
     fn tick(&self) {
-        *self.registers.lock().unwrap().entry(FRAMES).or_default() += 1;
+        let mut r = self.registers.lock().unwrap();
+        for pipe in 0..3 {
+            *r.entry(FRAMES + pipe * 0x1000).or_default() += 1;
+        }
+    }
+
+    /// The first plane's blocks, by pipe, for those that are on.
+    fn blocks(&self) -> Vec<(u32, u32, u32)> {
+        let r = self.registers.lock().unwrap();
+        let at = |o: u32| r.get(&o).copied().unwrap_or(0);
+        let on = (0..3).filter(|p| at(0x7_0180 + p * 0x1000) >> 31 != 0);
+        on.map(|p| at(0x7_027c + p * 0x1000))
+            .zip(0..)
+            .map(|(b, n)| (n, b & 0x3ff, b >> 16))
+            .collect()
+    }
+
+    /// Fails when a plane that is armed gets blocks another pipe's has.
+    fn no_block_is_two_pipes(&self, offset: u32, value: u32) {
+        let pipe = (offset >> 12) & 0xf;
+        if offset & 0xf_0fff != SURFACE || pipe > 2 {
+            return;
+        }
+        let r = self.registers.lock().unwrap();
+        let at = |o: u32, p: u32| r.get(&(o + p * 0x1000)).copied().unwrap_or(0);
+        let mine = at(0x7_027c, pipe);
+        for other in (0..3).filter(|p| *p != pipe && at(0x7_0180, *p) >> 31 != 0) {
+            let theirs = at(0x7_027c, other);
+            let apart = mine >> 16 < theirs & 0x3ff || theirs >> 16 < mine & 0x3ff;
+            assert!(
+                apart,
+                "{value:#x}: {mine:#x} of {pipe}, {theirs:#x} of {other}"
+            );
+        }
     }
 
     /// What the display reads at `address`.
@@ -89,13 +122,14 @@ impl Machine for Model {
         )
     }
     fn write(&self, offset: u32, value: u32) {
+        self.no_block_is_two_pipes(offset, value);
         let mut r = self.registers.lock().unwrap();
         r.insert(offset, value);
         let on = value >> 31;
         // The parts that answer: a pipe that runs, a port that is idle, a
         // PLL that locks, and power that comes.
         match offset {
-            0x7_0008 => {
+            0x7_0008 | 0x7_1008 | 0x7_2008 => {
                 r.insert(offset, value & !(1 << 30) | on << 30);
             }
             0x6_4100 | 0x6_4200 | 0x6_4300 => {
@@ -104,13 +138,19 @@ impl Machine for Model {
             0x4_5404 => {
                 r.insert(offset, value | (value & 0xaaaa_aaaa) >> 1);
             }
-            0x4_6014 if self.locks.load(Ordering::Relaxed) => {
-                let status = r[&0x6_c060] & !(1 << 8) | on << 8;
+            0x4_6014 | 0x4_6040 | 0x4_6060 if self.locks.load(Ordering::Relaxed) => {
+                let bit = match offset {
+                    0x4_6014 => 8,
+                    0x4_6040 => 16,
+                    _ => 24,
+                };
+                let status = r[&0x6_c060] & !(1 << bit) | on << bit;
                 r.insert(0x6_c060, status);
             }
-            // The mailbox's answer: refused.
+            // The mailbox's answer: yes to everything.
             0x13_8124 => {
-                r.insert(offset, 1);
+                r.insert(offset, 0);
+                r.insert(0x13_8128, 1);
             }
             _ => {}
         }
@@ -197,7 +237,15 @@ struct Rig {
 }
 
 /// The machine's port with a monitor.
-const OUTPUTS: [Output; 1] = [Output {
+const OUTPUTS: [Output; 2] = [
+    B,
+    Output {
+        port: Port::C,
+        ddc_pin: Some(2),
+        ..B
+    },
+];
+const B: Output = Output {
     port: Port::B,
     hdmi: true,
     display_port: false,
@@ -208,7 +256,7 @@ const OUTPUTS: [Output; 1] = [Output {
     hdmi_boost: None,
     dp_boost: None,
     dp_rate: Rate::Hbr3,
-}];
+};
 
 fn rig() -> Rig {
     let model = Arc::new(Model::new());
@@ -221,16 +269,21 @@ fn rig() -> Rig {
     let latency = [2, 19, 28, 32, 63, 77, 83, 99];
     let monitors = Arc::default();
     let card = create(io, global, irq, &fw, latency, &OUTPUTS, &monitors).unwrap();
-    let head = Arc::clone(&card.head);
+    let head = Arc::clone(card.display.main());
+    let display = Arc::clone(&card.display);
     Rig {
         pages: Box::leak(Box::default()),
         primary: Primary(Arc::clone(&head)),
         cursor: CursorPlane(Arc::clone(&head)),
-        crtc: Crtc(Arc::clone(&head)),
+        crtc: Crtc {
+            display: Arc::clone(&display),
+            head: Arc::clone(&head),
+        },
         link: Link {
             connector: DRM_MODE_CONNECTOR_HDMIA,
             port: card.ways.first().cloned(),
-            head,
+            display,
+            head: AtomicUsize::new(0),
         },
         scratch: plan.scratch,
         model,
@@ -241,7 +294,7 @@ fn rig() -> Rig {
 impl Rig {
     /// A client's turn, in firmware's mode.
     fn client(&self) {
-        let mode = self.card.head.console.running.mode;
+        let mode = self.card.display.console.running.mode;
         self.link.enable(&sleepable(), 0, &mode);
     }
 
@@ -331,8 +384,8 @@ fn the_console_stays_and_the_garbage_goes() {
     }
     drop(e);
     let m = r.card.kms().unwrap();
-    assert_eq!(m.connector_ids().len(), 1);
-    assert!(r.card.head.console.running.setup.is_some());
+    assert_eq!(m.connector_ids().len(), 2);
+    assert!(r.card.display.console.running.setup.is_some());
     // The whole display buffer: the plane's part, then the cursor's.
     assert_eq!(r.model.get(0x7_027c), 859 << 16);
     assert_eq!(r.model.get(0x7_017c), 891 << 16 | 860);
@@ -352,7 +405,7 @@ fn a_replaced_buffer_stays_until_the_display_has_left_it() {
     // Back again: no new mapping.
     flip(&r.primary, Some(&a));
     assert_eq!(r.model.get(SURFACE), at_a);
-    assert_eq!(r.card.head.shown[0].len(), 2);
+    assert_eq!(r.card.display.heads[0].shown[0].len(), 2);
     // Any number of flips within a frame lets nothing go; the pages of a
     // framebuffer its client dropped stay too.
     let live = r.live_pages();
@@ -403,7 +456,7 @@ fn closing_and_leaving_bring_the_console_back() {
     assert_eq!((r.model.get(SURFACE), r.model.get(CURSOR_BASE)), (0, 0));
     assert_eq!(r.model.get(0x7_0188), 7680 / 64);
     // Still held: the frame that reads it may not be over.
-    assert_eq!(r.card.head.shown[0].len(), 1);
+    assert_eq!(r.card.display.heads[0].shown[0].len(), 1);
     drop((fb, cursor));
     assert!(r.live_pages() > live);
 
@@ -447,7 +500,7 @@ fn what_the_planes_refuse() {
     assert_eq!(cursor(&argb(64, 64, 512), (0, 0)), bad);
 
     let mode = |f: &dyn Fn(&mut Mode)| {
-        let mut m = r.card.head.console.running.mode;
+        let mut m = r.card.display.console.running.mode;
         f(&mut m);
         let st = |active| CrtcSt {
             active,
@@ -566,7 +619,7 @@ fn a_panic_in_another_mode_sets_the_consoles() {
     // The same timings at half the clock are another mode.
     let half = Mode {
         clock_khz: 74_250,
-        ..r.card.head.console.running.mode
+        ..r.card.display.console.running.mode
     };
     let r = rig();
     r.link.enable(&sleepable(), 0, &half);
@@ -591,7 +644,7 @@ fn a_mode_that_fails_leaves_no_one_waiting() {
     assert_eq!(r.model.said.lock().unwrap().len(), 1);
     // No frame will come: the worker makes one up.
     r.crtc.vblank_enable(true);
-    assert!(r.crtc.taken() && r.card.head.take_starved());
+    assert!(r.crtc.taken() && r.card.display.heads[0].take_starved());
     // The console's fails too, and is tried again for the next client only.
     r.card.last_close();
     r.card.round(&s, &mut []);
@@ -639,7 +692,8 @@ fn a_link_that_is_not_ours_keeps_its_mode() {
     let latency = [2, 19, 28, 32, 63, 77, 83, 99];
     let card = create(io, global, irq, &fw, latency, &OUTPUTS, &Arc::default()).unwrap();
     let link = Link {
-        head: Arc::clone(&card.head),
+        display: Arc::clone(&card.display),
+        head: AtomicUsize::new(0),
         connector: fw.connector,
         port: None,
     };
@@ -660,7 +714,9 @@ fn a_link_that_is_not_ours_keeps_its_mode() {
         ..CrtcSt::default()
     };
     let check = |m| {
-        Crtc(Arc::clone(&card.head)).check(&CrtcUpdate {
+        let display = Arc::clone(&card.display);
+        let head = Arc::clone(display.main());
+        Crtc { display, head }.check(&CrtcUpdate {
             index: 0,
             old: &CrtcSt::default(),
             new: &st(m),
@@ -669,4 +725,142 @@ fn a_link_that_is_not_ours_keeps_its_mode() {
         })
     };
     assert_eq!((check(mode), check(HD)), (Ok(()), Err(Errno::EINVAL)));
+}
+
+/// The second pipe's parts, for the second port.
+fn second(r: &Rig) -> (Primary, Crtc, Link) {
+    let display = Arc::clone(&r.card.display);
+    let head = Arc::clone(&display.heads[1]);
+    let link = Link {
+        connector: DRM_MODE_CONNECTOR_HDMIA,
+        port: r.card.ways.last().cloned(),
+        display: Arc::clone(&display),
+        head: AtomicUsize::new(0),
+    };
+    let primary = Primary(Arc::clone(&head));
+    (primary, Crtc { display, head }, link)
+}
+
+fn commit(c: &Crtc, mode: Mode) {
+    let st = CrtcSt {
+        active: true,
+        mode: Some(mode),
+        ..CrtcSt::default()
+    };
+    c.commit(&CrtcUpdate {
+        index: 0,
+        old: &st,
+        new: &st,
+        modeset: false,
+        s: Some(&sleepable()),
+    });
+}
+
+#[test]
+fn two_monitors() {
+    let r = rig();
+    let s = sleepable();
+    let (primary, crtc, link) = second(&r);
+    r.client();
+    let (a, b) = (r.full_hd(), r.fb(format::XRGB8888, 1280, 720, 5120));
+    flip(&r.primary, Some(&a));
+    // The buffer is shared by width, and the first pipe shrinks first.
+    flip(&primary, Some(&b));
+    link.enable(&s, 1, &HD);
+    let state = display::read(&Io(r.model.clone())).unwrap();
+    let ports: Vec<_> = state.active.iter().map(|a| a.port).collect();
+    assert_eq!(ports, [Some(Port::B), Some(Port::C)]);
+    let blocks = r.model.blocks();
+    assert_eq!((blocks[0].1, blocks[1].1), (0, 535));
+    assert!(r.shows(r.model.get(SURFACE + 0x1000), &b));
+    assert!(r.shows(r.model.get(SURFACE), &a));
+
+    // The same port twice is refused, and nobody else notices.
+    r.crtc.head.touched();
+    let clash = Link {
+        connector: DRM_MODE_CONNECTOR_HDMIA,
+        port: r.card.ways.first().cloned(),
+        display: Arc::clone(&r.card.display),
+        head: AtomicUsize::new(0),
+    };
+    clash.enable(&s, 2, &HD);
+    assert_eq!(r.model.said.lock().unwrap().len(), 1);
+    assert_eq!(display::read(&Io(r.model.clone())).unwrap().active.len(), 2);
+
+    // One sleeps, and the other has the whole again.
+    r.link.disable(&s);
+    assert_eq!(r.model.get(0x7_127c), 859 << 16);
+    r.link.enable(&s, 0, &HD);
+    assert_eq!(r.model.blocks()[1].1, 446);
+
+    // Both go; the console is on the first alone.
+    r.card.last_close();
+    r.card.round(&s, &mut []);
+    let state = display::read(&Io(r.model.clone())).unwrap();
+    assert_eq!((state.active.len(), r.size()), (1, Some((1920, 1080))));
+    assert_eq!(
+        (r.model.get(SURFACE), r.model.get(0x7_027c)),
+        (0, 859 << 16)
+    );
+    // The next client's flips, on the pipes the core still has on.
+    flip(&primary, Some(&b));
+    commit(&crtc, HD);
+    flip(&r.primary, Some(&b));
+    commit(&r.crtc, HD);
+    assert_eq!(display::read(&Io(r.model.clone())).unwrap().active.len(), 2);
+}
+
+#[test]
+fn the_consoles_monitor_on_another_pipe() {
+    let r = rig();
+    let s = sleepable();
+    let (primary, ..) = second(&r);
+    let link = Link {
+        connector: DRM_MODE_CONNECTOR_HDMIA,
+        port: r.card.ways.first().cloned(),
+        display: Arc::clone(&r.card.display),
+        head: AtomicUsize::new(0),
+    };
+    let fb = r.fb(format::XRGB8888, 1280, 720, 5120);
+    flip(&primary, Some(&fb));
+    link.enable(&s, 1, &HD);
+    let on = || {
+        let state = display::read(&Io(r.model.clone())).unwrap();
+        let pipes = state.active.iter().map(|a| (a.pipe, a.horizontal.active));
+        pipes.collect::<Vec<_>>()
+    };
+    assert_eq!(on(), [(Pipe::B, 1280)]);
+    r.card.panic_restore();
+    assert_eq!(on(), [(Pipe::A, 1920)]);
+    assert_eq!(r.model.get(SURFACE), 0);
+}
+
+#[test]
+fn the_clock_follows_the_pixels() {
+    let r = rig();
+    let s = sleepable();
+    let khz = || display::cdclk(&Io(r.model.clone())).unwrap();
+    assert_eq!(khz(), 675_000);
+    r.link.enable(&s, 0, &HD);
+    assert_eq!(khz(), 337_500);
+    // A faster one than HDMI has would raise it, the other pipe's break for it
+    // included.
+    let display = &r.card.display;
+    let fast = Mode {
+        clock_khz: 400_000,
+        ..HD
+    };
+    let wanted = Running {
+        mode: fast,
+        setup: Some(r.card.ways[1].setup_anyway(&HD).unwrap()),
+    };
+    display
+        .run_client(&s, &display.heads[1], Some(wanted))
+        .unwrap();
+    assert_eq!(khz(), 450_000);
+    assert_eq!(display::read(&Io(r.model.clone())).unwrap().active.len(), 2);
+    // Never slower while another runs.
+    r.link.disable(&s);
+    r.link.enable(&s, 0, &HD);
+    assert_eq!(khz(), 450_000);
 }

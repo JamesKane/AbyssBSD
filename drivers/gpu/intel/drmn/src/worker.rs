@@ -51,15 +51,14 @@ impl Bell {
 
 /// Starts the worker for `card`; whether it did.
 pub(crate) fn start(card: &Arc<Card>) -> bool {
-    let bell = || &card.head().bell;
-    bell().gone.store(false, Ordering::Release);
+    let bell = card.bell();
+    bell.gone.store(false, Ordering::Release);
     let me: Weak<Card> = Arc::downgrade(card);
     let mut watch = card.watch();
     let spawned = sched::spawn("i915 display", sched::Priority::KERNEL, move |s| {
         while let Some(card) = me.upgrade() {
-            let head = Arc::clone(card.head());
+            let bell = Arc::clone(card.bell());
             drop(card);
-            let bell = &head.bell;
             let rung = || bell.rung.load(Ordering::Acquire);
             let _ = bus::manager().wait_timeout(s, &bell.queue, &mut { rung }, PERIOD_NS);
             bell.rung.store(false, Ordering::Release);
@@ -74,7 +73,7 @@ pub(crate) fn start(card: &Arc<Card>) -> bool {
         }
     });
     if spawned.is_err() {
-        bell().gone.store(true, Ordering::Release);
+        bell.gone.store(true, Ordering::Release);
     }
     spawned.is_ok()
 }

@@ -5,7 +5,9 @@
  *    (dev.drmn.0.events);
  *  - two pictures have two checksums, and the first has its own again after the display
  *    slept;
- *  - a display that sleeps has no pipe on.
+ *  - a display that sleeps has no pipe on;
+ *  - a second pipe, into an HDMI port with nothing on it, runs beside the first, and goes
+ *    on and off without the first missing a frame.
  * cc -o modescheck modescheck.c -I/usr/local/include -I/usr/local/include/libdrm -L/usr/local/lib -ldrm
  * Usage: modescheck /dev/dri/card1 [seconds to show each mode, 0] */
 #include <sys/types.h>
@@ -94,6 +96,40 @@ static double now(void) {
 
 static void complain(const char *what) { printf("  BAD: %s\n", what); bad++; }
 
+/* Connector `one` shows its first mode, `two` (empty) the same on the second pipe. */
+static void beside(drmModeRes *r, drmModeConnector *one, drmModeConnector *two) {
+	drmModeModeInfo *mode = &one->modes[0];
+	double hz = mode->clock * 1000.0 / mode->htotal / mode->vtotal;
+	uint32_t p = r->crtcs[0], q = r->crtcs[1];
+	struct buf a, b;
+	drawn(&a, mode->hdisplay, mode->vdisplay, 0); drawn(&b, mode->hdisplay, mode->vdisplay, 0x202020);
+	if (drmModeSetCrtc(fd, p, a.fb, 0, 0, &one->connector_id, 1, mode)) err(1, "the first pipe");
+	flip(p, a.fb); flip(p, a.fb);
+	char *alone = strndup(checksum(), strcspn(checksum(), "\n"));
+	long dry = underruns();
+	double longest = 0;
+	for (int n = 0; n < 40; n++) {
+		if (drmModeSetCrtc(fd, q, b.fb, 0, 0, &two->connector_id, 1, mode)) err(1, "the second pipe");
+		if (!n && !strstr(text("dev.drmn.0.display"), "pipe B")) complain("no second pipe");
+		for (int k = 0; k < 4; k++) {
+			double t = now();
+			flip(p, a.fb);
+			t = now() - t;
+			if (t > longest) longest = t;
+			flip(q, k & 1 ? a.fb : b.fb);
+		}
+		if (strncmp(checksum(), alone, strlen(alone))) { complain("the first pipe's picture changed"); break; }
+		drmModeSetCrtc(fd, q, 0, 0, 0, 0, 0, 0);
+		flip(p, a.fb);
+	}
+	dry = underruns() - dry;
+	if (dry) complain("underruns");
+	if (longest > 2.1 / hz) complain("the first pipe waited");
+	printf("a second pipe on and off 40 times: longest flip %.1f ms, %ld underruns\n", longest * 1e3, dry);
+	drmModeSetCrtc(fd, p, 0, 0, 0, 0, 0, 0);
+	drop(&a); drop(&b);
+}
+
 int main(int argc, char **argv) {
 	setvbuf(stdout, 0, _IOLBF, 0);
 	fd = open(argc > 1 ? argv[1] : "/dev/dri/card0", O_RDWR);
@@ -102,6 +138,7 @@ int main(int argc, char **argv) {
 	drmModeRes *r = drmModeGetResources(fd);
 	if (!r || !r->count_crtcs) err(1, "resources");
 	uint32_t crtc = r->crtcs[0];
+	drmModeConnector *lit = 0, *empty = 0;
 	for (int i = 0; i < r->count_connectors; i++) {
 		drmModeConnector *c = drmModeGetConnector(fd, r->connectors[i]);
 		printf("connector %u (type %u): %s, %ux%u mm, %d modes\n", c->connector_id, c->connector_type,
@@ -142,8 +179,10 @@ int main(int argc, char **argv) {
 			    w, h, hz, mode->clock, (t1 - t0) * 1e3, rate, dry);
 			drop(&a); drop(&b);
 		}
-		drmModeFreeConnector(c);
+		if (c->connection == DRM_MODE_CONNECTED) lit = c;
+		else if (c->connector_type == DRM_MODE_CONNECTOR_HDMIA) empty = c;
 	}
+	if (lit && empty && r->count_crtcs > 1) beside(r, lit, empty);
 	printf(bad ? "%d bad\n" : "all good\n", bad);
 	return bad != 0;
 }
