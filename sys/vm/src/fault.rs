@@ -29,7 +29,7 @@
 
 use alloc::sync::Arc;
 
-use crate::map::{Prot, Role, VmMap};
+use crate::map::{Entry, Inherit, Prot, Role, VmMap};
 use crate::object::{Evicted, Found, Held, LookupError, MemAttr, Object, PageIndex};
 use crate::{PAGE_SIZE, Pfn, VirtAddr};
 
@@ -111,6 +111,19 @@ fn not_inserted(object: &Object, index: PageIndex) -> FaultError {
     }
 }
 
+/// Whether `page` may be read though `entry` only allows writing: a shared page that is there.
+/// FreeBSD copies the mappings of shared memory in a fork, and with them what the parent could
+/// read by having written; here the child finds its pages by faults.
+fn is_shared_and_there(entry: &Entry, page: VirtAddr) -> bool {
+    entry.prot.contains(Prot::WRITE)
+        && entry.inherit() == Inherit::Share
+        && !entry.needs_copy
+        && entry
+            .object
+            .as_ref()
+            .is_some_and(|o| held_within(o, entry.index_of(page)).is_some())
+}
+
 /// Resolves a fault at `va` for `access`.
 pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome, FaultError> {
     let pages = map.pages;
@@ -123,8 +136,13 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
         map.grow_stack(page).map_err(|_| FaultError::Protection)?;
     }
     let entry = map.entry_mut(page).ok_or(FaultError::NotMapped)?;
+    let mut access = access;
     if !entry.prot.contains(access.needs()) {
-        return Err(FaultError::Protection);
+        if access != Access::Read || !is_shared_and_there(entry, page) {
+            return Err(FaultError::Protection);
+        }
+        // What may be written can be read, on this hardware, so it is mapped to be.
+        access = Access::Write;
     }
     // A debugger writes only where a write could ever go, or into a
     // copy-on-write mapping (`vm_map_lookup`'s `VM_PROT_COPY` test).
