@@ -2660,7 +2660,7 @@ it draws can be copied to the card `gop-kms` already makes. S3, the display of t
 | **S4b** (done, 18.30) | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
 | **S4c** (done, 18.30) | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
 | **S4d** (done, 18.31) | The render node, for `radeonsi` | Its requests by host tests; then a frame drawn on the machine |
-| **S4e** | The frame shown on the monitor, through `gop-kms` | The same scene as the processor drew on 2026-12-24, faster |
+| **S4e** (ran, 18.32; the monitor's picture to be confirmed) | The frame shown on the monitor, through `gop-kms` | The same scene as the processor drew on 2026-12-24, faster |
 
 **What S4a rests on.** The third capture (18.24) logs all of the reference's engine setup on both GPUs, up
 to the DMA engines' ring tests. `si::engine_tests` makes the same accesses in the same order with the same values,
@@ -2795,11 +2795,11 @@ model; only its arithmetic and its split of video memory have tests. The hang pa
 - `si_render=0`, `si_engines_stop=1`: the node went and everything was turned off. No fault, no ring reset.
 
 That meets S4d's exit, but for a host test of a whole request (above), which the machine has now done instead. **Open:** five information
-requests were refused (`EINVAL`) without the log saying which; Mesa went on. It says which from now on.
+requests were refused (`EINVAL`) without the log saying which; Mesa went on. (18.32: they ask about video engines.)
 
 ### 18.32 S4e: frames for another card's display (2026-12-24)
 
-**Built, and not yet run on the machine.** Sway draws on the render node of bus 2's GPU and shows its frames on the card `gop-kms` makes:
+**Ran on the machine on 2026-12-24.** Sway draws on the render node of bus 2's GPU and shows its frames on the card `gop-kms` makes:
 wlroots shares each frame's buffer with that card, whose commit waits for the job that draws it, and the processor copies it to the screen.
 
 - **Where buffers are.** Mesa marks a buffer "never shared" only for later generations, so on the first frame (18.31) nothing was in video
@@ -2810,7 +2810,32 @@ wlroots shares each frame's buffer with that card, whose commit waits for the jo
 - **The new buffer is cached,** though Mesa asks for write-combined: the processor reads every frame, and `gop-kms` cannot otherwise.
 
 **Differs from the reference,** which moves a buffer when another device attaches, not at export: here a window's buffer, too, leaves video
-memory when its program shares it with the compositor on the same GPU. To be measured first.
+memory when its program shares it with the compositor on the same GPU.
+
+**On the machine (2026-12-24, `03dce448`),** 2560x1440, from a cold boot, all in one power-on:
+
+- the tests of 18.31 again, now with every buffer that was to be in video memory there, and one the GPU had written to that was shared:
+  it kept its contents, and the GPU's next write showed;
+- Sway with an empty desktop, a terminal, and glmark2's jellyfish (800x600, a window) for three minutes
+  (`tests/graphics/accept-x86_64-macpro-radeonsi-sway.png`):
+
+| jellyfish, in the same session | Frames a second |
+|---|---|
+| D700, `radeonsi` | 565 over 20 s; 580 to 589 later |
+| Processor, `llvmpipe` | 212 |
+
+- 103,546 jobs, no fault, no ring reset. The GPUs were at 50 °C at most, the processor at 56 °C; nothing throttled.
+
+**Two things the test set by hand, to be made unnecessary:**
+
+1. **A link `renderD128` to `renderD129` in `/dev/dri`.** wlroots allocates frames on the display card's own render node, and libdrm takes its
+   name from the card's number; `gop-kms` has none.
+2. **`AMD_DEBUG=notiling` for Sway.** This generation has no format modifiers, so nothing tells Mesa that the display wants rows; it is
+   expected to choose tiles, which `gop-kms` would copy as they are. (Not seen: the first, empty desktop ran without it, and one
+   colour looks the same either way.)
+
+**Also open:** glmark2 draws into its window's buffers before it shares them, so 2 MiB each are copied by the processor, slowly; a DMA engine
+should. The information requests that are refused are Mesa's questions about video engines, which are not driven.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
