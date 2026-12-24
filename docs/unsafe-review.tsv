@@ -21,7 +21,7 @@ arch/x86_64/mem/src/lib.rs	721ff427e70e3261	16	46646038+	review agents (Claude F
 arch/x86_64/src/apic.rs	0e24233e141e6ac0	19	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/x86_64/src/backtrace.rs	053198a8e742344b	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/x86_64/src/context.rs	3eba74798f3f42b5	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-arch/x86_64/src/cpu.rs	5cd757d7c5db9d35	32	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+arch/x86_64/src/cpu.rs	b94ee807d1cf46ee	32	2f999399	author's self-review (Claude Opus 5.6)
 arch/x86_64/src/crypto.rs	c506e13e29a9496f	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/x86_64/src/entry.rs	957044997bb5d69c	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/x86_64/src/fixup.rs	94b3eaf49d18f6dd	10	efcc6945+	review agent (Claude Opus 5.6), reading only; fixes by the lead, tested
@@ -54,6 +54,7 @@ drivers/bus/i2c/cdnc-i2c/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents
 drivers/gpio/cdns-gpio/src/tests.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/gpu/arm/linlondp/src/card_tests.rs	1ad1eb300fbddb7a	2	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested
 drivers/gpu/cix/sky1-usbdp-phy/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+drivers/gpu/intel/drmn/src/card_tests.rs	ec2b0e3bc648e529	2	2f999399	author's self-review (Claude Opus 5.6)
 drivers/iommu/smmu/src/tests_dma.rs	fce53988cb20490d	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/time/rx8803/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/usb/rts5453/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
