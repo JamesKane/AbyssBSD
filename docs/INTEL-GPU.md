@@ -207,7 +207,9 @@ against a simulated engine with 200,000 random steps. The kernel half is `drmn/s
   Other contexts lose nothing. If four resets of an engine bring no job to its end, all engines are reset; if that does not help, there is
   no more drawing, every job ends with `EIO`, and the display goes on.
 - What nobody mapped reads as zero, and writes there are lost.
-- The engines are kept awake all the time until U6.
+- The engines sleep when idle (U6).
+- A context that is not to outlive its program is cut off as soon as it closes: the engine has 10 ms to leave it, then it is reset.
+- `dev.drmn.0.drop_jobs=1` ends all jobs that do not end by themselves in 200 ms, for tests that leave endless ones.
 
 `dev.drmn.0.engines` tells what they did, and `dev.drmn.0.check_engines=N` checks them with N hangs. On the Dell: copies and fills compared
 word by word on all four engines, from the ring and from a program's batch, and whole pages on the copy engine; a job beside an endless one waits
@@ -216,16 +218,30 @@ Every hang was found, told to the job at fault alone, and its context went on. B
 module goes while hangs are under way, and comes back.
 
 **U4, as far as it is.** Stock `iris` (Mesa 26.2.2) draws on the render node: Sway and glmark2 run, windowed and full screen, with tiled and
-compressed buffers on the display (`tilecheck` finds the same checksum for all four layouts). Left: igt's
+compressed buffers on the display (`tilecheck` finds the same checksum for all four layouts). Left: the rest of igt's
 submission subset, and the acceptance capture.
+
+- **igt** (`tests/graphics/igt/intel.sh`, 673 subtests, 10 s each; `reopen.c` stands in for what FreeBSD and we do not have). On `drm-kmod`: 287 pass, 221 are skipped,
+  65 fail, 100 run out of time. Of ours about 210 have been compared. The 16 differences looked into are fixed and pass on the Dell: contexts
+  that outlive their program, buffer names, new addresses that were not told, one fault in the virtual memory. Known to differ: `gem_busy/semaphore` is skipped (we use none and say so).
+  A later run left the Dell without `ssh`, most likely because the out-of-memory killer did not count
+  graphics buffers and ignored `protect(1)`. Both are corrected; the full run is still to be repeated.
 
 - Refused, because Mesa does without: user memory as a buffer, mappings through the aperture, secure batches, protected content, performance streams.
 - The copy engine lets a batch write any register, so its batches are read first (`i915::checker`) and what runs is a copy that the engines can
   not write. The reference takes the length of an unknown command from its lowest byte; here such a command is refused, as is a length
   other than the only right one. A checked job costs 3.6 microseconds.
+- When memory runs out, buffers a program marked as not needed are not taken back (`madvise`); `drm-kmod` does that.
 - The engines' clock follows their load (`i915::speed`, part of U6): 350 MHz idle, 1,100 MHz busy.
 - On the Dell, full screen at 1920x1080, frames a second (2026-12-24), `drm-kmod` in brackets: build 1,336 (1,130), texture 1,302 (1,137),
   phong 1,033 (1,057), terrain 79 (78), refract 133 (132), desktop 329 (343), jellyfish 316 (326); score 646 (599).
+
+**U5, as far as it is.** Stock `anv` runs `vkmark` without a display on the Dell within 2% of `drm-kmod` in most scenes, some faster: cube 11,820 (11,949),
+desktop 2,021 (1,925), effect2d blur 1,690 (1,723). A job of a ring used to wait for the one before it
+in the same ring, which cost 16%. The i965 driver for VA-API decodes 10 s of H.264 at 1920x1080: all 300 frames equal the processor's own. Left: Sway on Vulkan.
+
+**U6, as far as it is.** Idle engines go to sleep after 2 ms (`i915::rest`): over 10 s without work the hardware counted 10.0 s asleep. Generation 9 can spoil
+its saved state, so sleep is entered by hand when nothing is left to do, and the state is checked at waking. Left: the comparison repeated with sleep on.
 
 ## 8. Testing
 
@@ -247,7 +263,7 @@ submission subset, and the acceptance capture.
 Panel features (self refresh, backlight), frame-buffer compression, DisplayPort daisy chains, copy protection, virtual GPUs,
 translation by the IOMMU (we have no VT-d driver), the GuC and HuC, graphics
 older than generation 9 or newer than 9.5, and Xorg's old `intel` driver (Xorg's `modesetting` driver works through U4).
-Fence registers and mappings through the aperture are left out too: Mesa does not need them for this generation as far as its source shows, which U4 confirms.
+Fence registers and mappings through the aperture are left out too: Mesa does not need them for this generation as its source shows and U4 confirmed.
 
 ## 10. Decisions (owner, 2026-12-23: all as recommended)
 
