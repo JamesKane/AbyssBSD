@@ -35,7 +35,8 @@
 //! widget tweaks of `hdaa_patch` for codecs the project has no hardware
 //! for (AD1983, AD1986A, AD1981HD, ALC269, CX2058x, VT1708S); the
 //! board-specific quirk rows (GPIO and enable lines for named laptops and
-//! boards); device hints (`hdaa_local_patch`); and `hdaa_patch_direct`,
+//! boards) and pin patches but for the machines in `parse::pin_groups`;
+//! device hints (`hdaa_local_patch`); and `hdaa_patch_direct`,
 //! which pokes vendor registers. None of them applies to Realtek ALC1220
 //! with subsystem 0x1458a0c3, the codec this model is proven against.
 

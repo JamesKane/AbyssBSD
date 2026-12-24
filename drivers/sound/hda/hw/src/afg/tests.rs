@@ -23,6 +23,11 @@ const HDMI_DUMP: &str = include_str!("../../../../../../tests/corpus/x870e/freeb
 /// dev.hdaa`, `dev.pcm`, `mixer`).
 const DELL_DUMP: &str = include_str!("../../../../../../tests/corpus/opt3060/freebsd/hda-full.txt");
 
+/// The same machine's Realtek codec after `sysctl dev.hdaa.0.nid33_config="as=2 seq=15"` and
+/// `dev.hdaa.0.reconfig=1`, with headphones plugged into that jack: what `pin_groups` does.
+const DELL_HEADPHONES_DUMP: &str =
+    include_str!("../../../../../../tests/corpus/opt3060/freebsd/hda-headphones.txt");
+
 /// One codec of a dump: where its widgets are, and which sound devices it made.
 struct Fx {
     text: &'static str,
@@ -39,7 +44,7 @@ struct Fx {
     mixers_before: usize,
 }
 
-const FIXTURES: [Fx; 5] = [
+const FIXTURES: [Fx; 6] = [
     Fx {
         text: DUMP,
         section: "hdaa2",
@@ -75,7 +80,8 @@ const FIXTURES: [Fx; 5] = [
         section: "hdaa0",
         prefix: "dev.hdaa.0.nid",
         codec_id: 0x10ec_0255,
-        subsystem: 0x1028_085c,
+        // Not the machine's own, 0x1028085c: its pins as the firmware groups them.
+        subsystem: 0,
         name: "Realtek ALC255",
         pcms: 0..=0,
         mixers_before: 0,
@@ -89,6 +95,16 @@ const FIXTURES: [Fx; 5] = [
         name: "Intel Kaby Lake",
         pcms: 1..=1,
         mixers_before: 1,
+    },
+    Fx {
+        text: DELL_HEADPHONES_DUMP,
+        section: "hdaa0",
+        prefix: "dev.hdaa.0.nid",
+        codec_id: 0x10ec_0255,
+        subsystem: 0x1028_085c,
+        name: "Realtek ALC255",
+        pcms: 0..=0,
+        mixers_before: 0,
     },
 ];
 
@@ -950,6 +966,23 @@ fn headphones_in_silence_the_other_pins_of_their_association() {
     assert_eq!(cfg.presence(5, true), None);
     cfg.presence(5, false).unwrap();
     assert_eq!(ctrl(&cfg, 4) & OUT, OUT);
+}
+
+#[test]
+fn the_dells_headphone_jack_takes_over_from_its_line_out() {
+    let mut c = Config::build(&inputs_from(&FIXTURES[5]));
+    // Both pins' output amplifiers can mute, and no pin's output is turned off.
+    let muted = |c: &Config, nid| {
+        c.amp_settings()
+            .iter()
+            .find(|a| a.nid == nid && !a.register.input)
+            .map(|a| a.mute_left && a.mute_right)
+            .unwrap()
+    };
+    assert!(c.presence(33, false).unwrap().redirects);
+    assert!(muted(&c, 33) && !muted(&c, 27));
+    c.presence(33, true).unwrap();
+    assert!(!muted(&c, 33) && muted(&c, 27));
 }
 
 #[test]

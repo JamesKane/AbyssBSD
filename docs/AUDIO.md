@@ -485,7 +485,10 @@ comparing them with stock 15.2 on the same machine found five faults, all fixed:
 - The end of every playback counted as an underrun, and `SNDCTL_DSP_GETERROR` did not clear the counts.
 
 Left out on purpose: FreeBSD's main branch (not 15.2) writes undocumented coefficients to the ALC255, which its comment
-says come from Linux. Left: listening to the output, and sound over HDMI, which waits for `i915kms`.
+says come from Linux. The front headphone jack is a deliberate difference: the firmware groups it with the internal speaker, whose only
+converter the line-out has, so stock drops both and the jack is silent. `pin_groups` puts it with the line-out, as
+`hdac_pin_patch` does for other machines, and the tone was heard on it. Left: the line-out by ear, switching between the
+two on unplug, and sound over HDMI, which waits for `i915kms`.
 
 **A1 is done (2026-12-10).** `lib/pcm`, `lib/data/nv`, `sys/sound`, `kernel/src/sound.rs` (the nodes, `sndstat`, sysctls, events), and `drivers/sound/dummy`
 (`snd_dummy`, loaded by name with `kldload` as `hidraw` is). The requests match the recordings (`soundreq` and `soundflow` run on AbyssBSD diff clean but for

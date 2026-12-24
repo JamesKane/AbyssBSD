@@ -95,6 +95,16 @@ impl Config {
                 w.caps &= !(1 << 9);
             }
         }
+        // hdac_pin_patch: `nidN_original` keeps what the firmware said.
+        for &(nid, group) in pin_groups(inp.codec_id, inp.subsystem) {
+            for pin in widgets
+                .iter_mut()
+                .filter(|w| w.nid == nid)
+                .filter_map(|w| w.pin.as_mut())
+            {
+                pin.config = pin.config & !0xff | u32::from(group);
+            }
+        }
         // hdaa_audio_postprocess: the type follows the patched capabilities.
         for w in &mut widgets {
             w.kind = WidgetKind::of(w.caps);
@@ -115,6 +125,20 @@ impl Config {
             afg_pcm_size_rate: inp.pcm_size_rate,
             steps: 0,
         }
+    }
+}
+
+/// Machines whose firmware groups the pins so that a jack stays silent, with the group each pin
+/// belongs in: the association in bits 7:4 and the sequence in bits 3:0 of its configuration.
+/// FreeBSD's `hdac_pin_patch` has such rows for other machines.
+fn pin_groups(codec_id: u32, subsystem: u32) -> &'static [(u8, u8)] {
+    match (codec_id, subsystem) {
+        // Dell OptiPlex 3060 Micro, Realtek ALC255. The firmware groups the headphone jack (33)
+        // with the internal speaker (20), whose only converter the line-out (27) has, so FreeBSD
+        // drops both. As the line-out's headphones (association 2, sequence 15) the jack plays,
+        // and takes over from the line-out while something is plugged in.
+        (0x10ec_0255, 0x1028_085c) => &[(33, 0x2f)],
+        _ => &[],
     }
 }
 
