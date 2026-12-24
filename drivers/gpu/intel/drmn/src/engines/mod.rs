@@ -33,7 +33,7 @@ use vfs::event::Wake;
 use vm::dma::DmaTag;
 
 use self::awake::{Awake, Up};
-use self::context::{Context, End};
+use self::context::{Context, End, Seat};
 pub(crate) use self::context::{Handle, JobFence, Record};
 pub(crate) use self::memory::{AddressSpace, PAGE_WORDS, Pages};
 use self::memory::{Shared, Void};
@@ -417,7 +417,7 @@ impl Gt {
             match state.queue.add(Arc::clone(&c), priority) {
                 Ok(slot) => {
                     // Relaxed: nobody else has it yet.
-                    c.slot.store(slot, Ordering::Relaxed);
+                    c.seat.slot.store(slot, Ordering::Relaxed);
                     return Ok(c);
                 }
                 Err(back) => c = back,
@@ -440,7 +440,7 @@ impl Gt {
         waits_for.retain(|f| !f.signaled() && !f.is_ordered_in(ring));
         let others = waits_for.clone();
         if !others.is_empty() {
-            let slot = c.slot.load(Ordering::Relaxed);
+            let slot = c.seat.slot.load(Ordering::Relaxed);
             let priority = self.unit(c.engine).state.lock().queue.priority(slot);
             others.iter().for_each(|f| f.raise(priority.unwrap_or(0)));
         }
@@ -468,7 +468,7 @@ impl Gt {
         let u = self.unit(c.engine);
         let shared = {
             let mut state = u.state.lock();
-            let slot = c.slot.load(Ordering::Relaxed);
+            let slot = c.seat.slot.load(Ordering::Relaxed);
             state.queue.fill(slot, job.number, job.end, job.spare);
             self.kick(u, &mut state);
             state.queue.is_shared()
@@ -492,7 +492,7 @@ impl Gt {
         // Each round takes it one job further, and it only ever goes up.
         while self.raised.swap(false, Ordering::AcqRel) {
             for c in held.iter().filter(|c| c.holds.load(Ordering::Acquire)) {
-                let slot = c.slot.load(Ordering::Relaxed);
+                let slot = c.seat.slot.load(Ordering::Relaxed);
                 let priority = self.unit(c.engine).state.lock().queue.priority(slot);
                 c.pass_on(s, priority.unwrap_or(i32::MIN));
             }
@@ -507,31 +507,25 @@ impl Gt {
         let mut state = u.state.lock();
         state
             .queue
-            .set_priority(c.slot.load(Ordering::Relaxed), priority);
+            .set_priority(c.seat.slot.load(Ordering::Relaxed), priority);
         self.kick(u, &mut state);
     }
 
-    /// Work of `priority` waits for job `number` in `ring`.
-    fn raise(&self, ring: usize, number: u32, priority: i32) {
-        for u in &self.units {
+    /// Work of `priority` waits for job `number` of the context at `seat`.
+    fn raise(&self, seat: &Seat, number: u32, priority: i32) {
+        let u = self.unit(seat.engine);
+        {
             let mut state = u.state.lock();
-            let mut all = state.queue.contexts();
-            let slot = all
-                .find(|(_, c)| c.ring_number() == ring)
-                .map(|(slot, _)| slot);
-            drop(all);
-            if let Some(slot) = slot {
-                let news = state.queue.raise(slot, number, priority);
-                self.kick(u, &mut state);
-                drop(state);
-                if news {
-                    // It may wait itself: the thread passes it on.
-                    self.raised.store(true, Ordering::Release);
-                    self.ring_bell();
-                }
+            // Under the lock: the place is this context's, or none.
+            let slot = seat.slot.load(Ordering::Relaxed);
+            if !state.queue.raise(slot, number, priority) {
                 return;
             }
+            self.kick(u, &mut state);
         }
+        // It may wait itself: the thread passes it on.
+        self.raised.store(true, Ordering::Release);
+        self.ring_bell();
     }
 
     /// An address space with nothing in it.
@@ -907,7 +901,7 @@ impl Gt {
         let entry = state.queue.remove(slot);
         if let Some(e) = &entry {
             // A job it holds is not to land in the next one's place.
-            e.context.slot.store(usize::MAX, Ordering::Relaxed);
+            e.context.seat.slot.store(usize::MAX, Ordering::Relaxed);
         }
         drop(state);
         entry.map(|e| (e.context, barred))

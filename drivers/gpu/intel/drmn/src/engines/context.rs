@@ -31,13 +31,19 @@ const GAP: u32 = 64;
 const HANGS: usize = 3;
 const HANGS_NS: u64 = 120_000_000_000;
 
-/// The page with the number of the context's last job done, in word 0.
+/// What a context's jobs keep of it.
 #[derive(Debug)]
-pub(super) struct Seat(pub(super) Shared);
+pub(super) struct Seat {
+    /// The page with the number of its last job done, in word 0.
+    page: Shared,
+    pub(super) engine: Engine,
+    /// Its place in the engine's queue, changed under the lock of the engine's state.
+    pub(super) slot: AtomicUsize,
+}
 
 impl Seat {
     fn stored(&self) -> u32 {
-        self.0.get(0)
+        self.page.get(0)
     }
 
     /// The number of the ring for [`Fence::is_ordered_in`]: where this is, for its fences keep it.
@@ -74,7 +80,7 @@ impl Fence for JobFence {
 
     fn raise(&self, priority: i32) {
         if let Some(gt) = self.gt.upgrade() {
-            gt.raise(self.seat.ring(), self.number, priority);
+            gt.raise(&self.seat, self.number, priority);
         }
     }
 
@@ -225,10 +231,9 @@ pub(crate) struct Context {
     pub(super) engine: Engine,
     /// For the engine, to tell contexts apart.
     number: u32,
-    pub(super) slot: AtomicUsize,
     image: Shared,
     ring: Shared,
-    seat: Arc<Seat>,
+    pub(super) seat: Arc<Seat>,
     space: Arc<AddressSpace>,
     state: Mutex<Ring>,
     pub(super) banned: AtomicBool,
@@ -261,10 +266,13 @@ impl Context {
         let c = Self {
             engine,
             number,
-            slot: AtomicUsize::new(usize::MAX),
             image: shared(engine.image_pages())?,
             ring: shared(RING_PAGES)?,
-            seat: Arc::new(Seat(shared(1)?)),
+            seat: Arc::new(Seat {
+                page: shared(1)?,
+                engine,
+                slot: AtomicUsize::new(usize::MAX),
+            }),
             space,
             state: Mutex::new(
                 &RING_LOCK,
@@ -350,7 +358,7 @@ impl Context {
             }
             ring.forget_done(self.stored());
             let number = ring.last.wrapping_add(2);
-            let job = i915::commands::job(self.engine, work, self.seat.0.address(), number);
+            let job = i915::commands::job(self.engine, work, self.seat.page.address(), number);
             let bytes = u32::try_from(job.words.len() * 4).map_err(|_| Errno::EINVAL)?;
             if bytes > RING_BYTES / 2 {
                 return Err(Errno::EINVAL);
@@ -508,7 +516,7 @@ impl Context {
         }
         let held = core::mem::take(&mut ring.held);
         self.holds.store(false, Ordering::Release);
-        self.seat.0.put(0, ring.last);
+        self.seat.page.put(0, ring.last);
         drop(ring);
         drop(held);
     }
