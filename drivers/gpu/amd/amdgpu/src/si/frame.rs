@@ -144,6 +144,33 @@ pub fn write(out: &mut Vec<u32>, queue: Queue, job: &Job, commands: &[Commands])
     }
 }
 
+/// Work of the driver's own on a DMA engine, by the memory controller's
+/// addresses: whole pages (`amdgpu_fill_buffer`, `amdgpu_copy_buffer`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// Zeros.
+    Clear {
+        to: u64,
+        bytes: u64,
+    },
+    Copy {
+        from: u64,
+        to: u64,
+        bytes: u64,
+    },
+}
+
+/// Appends `work` to a DMA engine's `out`. The processor's writes are seen by
+/// it, and its own by the processor afterwards.
+pub fn write_work(out: &mut Vec<u32>, work: Work) {
+    dma::flush_host_writes(out);
+    match work {
+        Work::Clear { to, bytes } => dma::fill(out, to, 0, bytes),
+        Work::Copy { from, to, bytes } => dma::copy(out, from, to, bytes),
+    }
+    dma::invalidate_host_reads(out);
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::dma_engine::Engine;
@@ -261,6 +288,49 @@ mod tests {
             assert_eq!(out.contains(&0x40_0018), job.tell.is_some());
             assert_eq!(out.contains(&0x40_001c), job.tell.is_some());
         }
+    }
+
+    /// Every byte once, past 4 GiB too, and nothing else.
+    #[test]
+    fn the_drivers_own_work_covers_its_range() {
+        const TO: u64 = 0xf4_ffff_f000;
+        const FROM: u64 = 0xf5_4000_0000;
+        const BYTES: u64 = (2 << 20) + 4096;
+        let halves = |a: u64| [a & 0xffff_ffff, a >> 32].map(|h| u32::try_from(h).unwrap());
+        let mut out = Vec::new();
+        write_work(
+            &mut out,
+            Work::Clear {
+                to: TO,
+                bytes: BYTES,
+            },
+        );
+        let mut at = TO;
+        for p in out[3..out.len() - 3].as_chunks::<4>().0 {
+            assert_eq!(p[0] >> 28, 0xd);
+            let [low, high] = halves(at);
+            assert_eq!(p[1..], [low, 0, high << 16]);
+            at += u64::from(p[0] & 0xf_ffff) * 4;
+        }
+        assert_eq!(at, TO + BYTES);
+
+        out.clear();
+        let work = Work::Copy {
+            from: FROM,
+            to: TO,
+            bytes: BYTES,
+        };
+        write_work(&mut out, work);
+        let mut done = 0;
+        for p in out[3..out.len() - 3].as_chunks::<5>().0 {
+            assert_eq!(p[0] >> 26, 0x3 << 2 | 1);
+            assert_eq!([p[1], p[3]], halves(TO + done));
+            assert_eq!([p[2], p[4]], halves(FROM + done));
+            done += u64::from(p[0] & 0xf_ffff);
+        }
+        assert_eq!(done, BYTES);
+        // The window's writes before it, and its reads after.
+        assert_eq!((out[0] >> 28, out[out.len() - 3] >> 28), (9, 9));
     }
 
     #[test]

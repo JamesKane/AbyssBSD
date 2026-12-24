@@ -17,12 +17,12 @@ use abi::errno::Errno;
 use amd_kms::Render as RenderApi;
 use amdgpu::info::{self, Device, Live};
 use amdgpu::uapi::{self, InfoRequest, cmd};
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use drm::IoctlCx;
 use sync::{PreemptLock, SpinLock};
 use vgapci::Aperture;
 
-use super::vram::{VramBlock, VramPool};
+use super::vram::{Reach, VideoMemory, VramBlock};
 
 /// The largest buffer: 1 GiB.
 const MAX_BO: u64 = 1 << 30;
@@ -205,6 +205,13 @@ impl Switches {
     }
 }
 
+/// Work of the driver's own on video memory, by offsets in it: whole pages.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum VideoWork {
+    Clear { to: u64, bytes: u64 },
+    Copy { from: u64, to: u64, bytes: u64 },
+}
+
 /// What a client asks to have mapped.
 pub(crate) struct Range<'a> {
     pub(crate) va: u64,
@@ -314,9 +321,20 @@ pub(crate) trait Chip: Send + Sync + Sized + 'static {
     /// [`Held`]: nothing was put there.
     fn submit(&self, job: &Job<'_, Self::Place>) -> Result<Submitted, Held>;
 
+    /// Puts `work` on a DMA engine: which, and the job's number. Only a chip
+    /// with memory past the processor's window is asked to.
+    ///
+    /// # Errors
+    ///
+    /// [`Held`]: nothing was put there.
+    fn video_work(&self, _: VideoWork) -> Result<(Engine, u32), Held> {
+        Err(Held::Failed(Errno::EOPNOTSUPP))
+    }
+
     /// What clients are told of the GPU, with `vram` bytes for them of its
-    /// own memory and `gtt` of the system's.
-    fn device(&self, vram: u64, gtt: u64) -> Device;
+    /// own memory, `visible` of those in the processor's window, and `gtt` of
+    /// the system's.
+    fn device(&self, vram: u64, visible: u64, gtt: u64) -> Device;
     /// The GPU's counter.
     fn timestamp(&self) -> u64;
     /// A register clients may read ([`info::Registers::live`]).
@@ -363,12 +381,17 @@ pub(crate) fn block_of(gem: &drm::gem::Gem) -> Option<&VramBlock> {
     gem.tag().and_then(|t| (**t).downcast_ref())
 }
 
-/// Copies what a buffer holds to another, of system memory, by the
-/// processor: slowly, for each word is read across the bus.
-fn copy_out_of_video(gpu: &Aperture, block: &VramBlock, to: &drm::gem::Gem) -> Result<(), Errno> {
+/// Copies video memory from `at` on to `pages` of a buffer of system memory,
+/// by the processor: slowly, for each word is read across the bus.
+fn copy_out_of_video(
+    gpu: &Aperture,
+    at: u64,
+    to: &drm::gem::Gem,
+    pages: core::ops::Range<u64>,
+) -> Result<(), Errno> {
     let mut page = [0u8; 4096];
-    for n in 0..to.pages() {
-        let first = usize::try_from(block.offset() + n * 4096).map_err(|_| Errno::EINVAL)?;
+    for (n, at) in pages.zip((at..).step_by(4096)) {
+        let first = usize::try_from(at).map_err(|_| Errno::EINVAL)?;
         for (at, word) in (first..).step_by(4).zip(page.as_chunks_mut::<4>().0) {
             *word = gpu.vram_read32(at).ok_or(Errno::EIO)?.to_le_bytes();
         }
@@ -403,6 +426,38 @@ struct FileState<C: Chip> {
     queues: BTreeMap<(u32, u8), u8>,
     /// The buffer lists: an id and the buffer handles in it.
     lists: BTreeMap<u32, Vec<u32>>,
+    /// Jobs on their way to a ring, not in `last` yet.
+    submitting: u32,
+    /// A buffer is being moved: new jobs wait.
+    moving: bool,
+}
+
+/// Holds a file's new jobs back while it lives.
+struct Still<'a, C: Chip> {
+    render: &'a Render<C>,
+    file: u64,
+}
+
+impl<C: Chip> Drop for Still<'_, C> {
+    fn drop(&mut self) {
+        if let Some(fs) = self.render.state.lock().files.get_mut(&self.file) {
+            fs.moving = false;
+        }
+    }
+}
+
+/// A job of a file's is on its way to a ring.
+struct Submitting<'a, C: Chip> {
+    render: &'a Render<C>,
+    file: u64,
+}
+
+impl<C: Chip> Drop for Submitting<'_, C> {
+    fn drop(&mut self) {
+        if let Some(fs) = self.render.state.lock().files.get_mut(&self.file) {
+            fs.submitting -= 1;
+        }
+    }
 }
 
 /// Numbers the interface hands out and counts.
@@ -475,7 +530,15 @@ pub(crate) struct Render<C: Chip> {
     pages_fragmented: AtomicU64,
     /// The pool of video memory for buffers, and how many were made there,
     /// how many asked for it, and how many of those could be shared.
-    vram: Arc<VramPool>,
+    vram: VideoMemory,
+    /// Where what is past the processor's window is copied to be read, a part
+    /// at a time and for one at a time.
+    bounce: Option<Arc<VramBlock>>,
+    bounce_taken: AtomicBool,
+    /// Buffers made past the window, and those that left it because the
+    /// processor was to use them.
+    far_made: AtomicU64,
+    brought: AtomicU64,
     vram_made: AtomicU64,
     /// Buffers that left it to be shared.
     moved: AtomicU64,
@@ -495,8 +558,14 @@ impl<C: Chip> core::fmt::Debug for Render<C> {
     }
 }
 
+/// The bytes of [`Render::bounce`].
+const BOUNCE: u64 = 1 << 20;
+
 impl<C: Chip> Render<C> {
-    pub(crate) fn new(chip: Weak<C>, vram: Arc<VramPool>) -> Arc<Self> {
+    pub(crate) fn new(chip: Weak<C>, vram: VideoMemory) -> Arc<Self> {
+        let bounce = (vram.far.total() != 0)
+            .then(|| vram.near.alloc(BOUNCE))
+            .flatten();
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             watch: SpinLock::new([None; ENGINES]),
@@ -526,6 +595,10 @@ impl<C: Chip> Render<C> {
                 },
             }),
             vram,
+            bounce,
+            bounce_taken: AtomicBool::new(false),
+            far_made: AtomicU64::new(0),
+            brought: AtomicU64::new(0),
             vm_epoch: AtomicU64::new(1),
             deps_seen: AtomicU32::new(0),
             deps_late: AtomicU32::new(0),
@@ -549,7 +622,8 @@ impl<C: Chip> Render<C> {
         alloc::format!(
             "{} submissions ({} switched address space, {} did not), {} with a buffer list, {} with inline buffer handles, {} ring resets, {} deadline hints; \
              {} dependencies on other engines ({} not yet finished); \
-             {} pages mapped, {} in fragments; buffer requests: {} ({} write-combined, {} MiB of them; {} local); {} asked for video memory ({} that could be shared), {} made there, {} moved to be shared, {} KiB of {} KiB in use",
+             {} pages mapped, {} in fragments; buffer requests: {} ({} write-combined, {} MiB of them; {} local); {} asked for video memory ({} that could be shared), {} made there, {} moved to be shared, {} KiB of {} KiB in use; \
+             past the processor's window: {} made, {} left it for the processor, {} KiB of {} KiB in use",
             self.cs_count.load(Ordering::Relaxed),
             self.vm_flushed.load(Ordering::Relaxed),
             self.vm_skipped.load(Ordering::Relaxed),
@@ -569,8 +643,12 @@ impl<C: Chip> Render<C> {
             self.vram_asked_shared.load(Ordering::Relaxed),
             self.vram_made.load(Ordering::Relaxed),
             self.moved.load(Ordering::Relaxed),
-            self.vram.used() >> 10,
-            self.vram.total() >> 10,
+            self.vram.near.used() >> 10,
+            self.vram.near.total() >> 10,
+            self.far_made.load(Ordering::Relaxed),
+            self.brought.load(Ordering::Relaxed),
+            self.vram.far.used() >> 10,
+            self.vram.far.total() >> 10,
         )
     }
 
@@ -877,6 +955,8 @@ impl<C: Chip> Render<C> {
                     contexts: BTreeMap::new(),
                     queues: BTreeMap::new(),
                     lists: BTreeMap::new(),
+                    submitting: 0,
+                    moving: false,
                 },
             );
             self.vm_changed();
@@ -893,9 +973,10 @@ impl<C: Chip> Render<C> {
         let live = LiveState {
             chip,
             vram_used,
+            visible_used: self.vram.near.used(),
             gtt_used: bytes.saturating_sub(vram_used),
         };
-        let device = chip.device(self.vram.total(), GTT_BYTES);
+        let device = chip.device(self.vram.total(), self.vram.near.total(), GTT_BYTES);
         let answer = info::answer(&device, &live, &req).map_err(|_| {
             chip.log(format_args!("render: not answered: {req:x?}"));
             Errno::EINVAL
@@ -932,26 +1013,52 @@ impl<C: Chip> Render<C> {
                 self.vram_asked_shared.fetch_add(1, Ordering::Relaxed);
             }
         }
-        // (Only where the processor's window onto video memory reaches.)
+        let reach = if r.flags & uapi::gem_flag::NO_CPU_ACCESS != 0 {
+            Reach::Never
+        } else if r.flags & uapi::gem_flag::CPU_ACCESS_REQUIRED != 0 {
+            Reach::Needed
+        } else {
+            Reach::Unsaid { movable: local }
+        };
         let window = chip.aperture()?.vram_len().unwrap_or(0) as u64;
-        let block = if asked && (local || C::DISCRETE) && size <= self.vram.total() / 4 {
+        let block = if asked && (local || C::DISCRETE) {
             self.vram
-                .alloc_at(size, r.alignment)
-                .filter(|b| b.offset() + size <= window)
+                .take(size, r.alignment, reach)
+                .filter(|b| self.vram.is_far(b) || b.offset() + size <= window)
         } else {
             None
         };
+        if let Some(block) = &block {
+            if local {
+                // No job names it in its list.
+                block.mark_used();
+            }
+            if C::DISCRETE && reach == Reach::Never {
+                block.close();
+            }
+        }
         let (handle, gem) = match block {
             Some(block) => {
                 let gpu = chip.aperture()?;
                 let bar = gpu.vram_phys().ok_or(Errno::ENXIO)?;
+                let frame = vm::Pfn((bar + block.offset()) >> 12);
                 // What an earlier buffer left there must not be read.
-                for at in (block.offset()..block.offset() + size).step_by(8) {
-                    gpu.vram_write64(usize::try_from(at).unwrap_or(0), 0);
+                if self.vram.is_far(&block) {
+                    let work = VideoWork::Clear {
+                        to: block.offset(),
+                        bytes: size,
+                    };
+                    self.on_video(cx.sleepable(), &chip, work)?;
+                    self.far_made.fetch_add(1, Ordering::Relaxed);
+                    self.vram_made.fetch_add(1, Ordering::Relaxed);
+                    cx.new_hidden_gem(size, frame, block)?
+                } else {
+                    for at in (block.offset()..block.offset() + size).step_by(8) {
+                        gpu.vram_write64(usize::try_from(at).unwrap_or(0), 0);
+                    }
+                    self.vram_made.fetch_add(1, Ordering::Relaxed);
+                    cx.new_device_gem(size, frame, block)?
                 }
-                let made = cx.new_device_gem(size, vm::Pfn((bar + block.offset()) >> 12), block)?;
-                self.vram_made.fetch_add(1, Ordering::Relaxed);
-                made
             }
             // Write-combined when the client says it only writes the buffer
             // from the processor (what Mesa does for most): the engines read
@@ -1079,7 +1186,6 @@ impl<C: Chip> Render<C> {
         let chip = self.chip()?;
         let _inside = chip.enter().ok_or(Errno::ENODEV)?;
         chip.ready(cx.sleepable())?;
-        let block = block_of(gem).ok_or(Errno::EOPNOTSUPP)?;
         // What the processor has mapped would go on being the old one.
         if gem.is_mapped() || gem.is_known_elsewhere() {
             chip.log(format_args!("render: a buffer to be shared is in use"));
@@ -1088,22 +1194,213 @@ impl<C: Chip> Render<C> {
         let new = cx.unnamed_gem(gem.size(), drm::gem::Placement::SYSTEM_COHERENT)?;
         new.set_metadata(gem.metadata());
         new.populate_runs(0, new.pages());
+        if block_of(gem).is_some_and(VramBlock::is_used) {
+            chip.log(format_args!(
+                "render: {} KiB in use are copied to be shared",
+                gem.size() >> 10
+            ));
+        }
+        self.relocate(cx, &chip, gem, &new)?;
+        self.moved.fetch_add(1, Ordering::Relaxed);
+        Ok(new)
+    }
+
+    /// Gives the processor a buffer that is past its window, which `handle`
+    /// names: it moves into the window if there is room, else to system
+    /// memory, as at the reference's page fault
+    /// (`amdgpu_bo_fault_reserve_notify`). The buffer the handle names now.
+    fn bring(
+        &self,
+        cx: &IoctlCx<'_>,
+        chip: &C,
+        handle: u32,
+        gem: &Arc<drm::gem::Gem>,
+    ) -> Result<Arc<drm::gem::Gem>, Errno> {
+        // Its other users' translations would be left as they are.
+        if gem.is_known_elsewhere() {
+            return Err(Errno::EBUSY);
+        }
+        let size = gem.size();
+        let near = &self.vram.near;
+        let block = (size <= near.total() / 4)
+            .then(|| near.alloc_at(size, 64 << 10))
+            .flatten();
+        let new = match block {
+            Some(block) => {
+                // It is written whole: what was there needs no clearing.
+                block.mark_used();
+                let bar = chip.aperture()?.vram_phys().ok_or(Errno::ENXIO)?;
+                cx.unnamed_device_gem(size, vm::Pfn((bar + block.offset()) >> 12), block)?
+            }
+            None => {
+                let new = cx.unnamed_gem(size, drm::gem::Placement::SYSTEM_COHERENT)?;
+                new.populate_runs(0, new.pages());
+                new
+            }
+        };
+        new.set_metadata(gem.metadata());
+        self.relocate(cx, chip, gem, &new)?;
+        self.brought.fetch_add(1, Ordering::Relaxed);
+        cx.replace_gem(handle, gem, new)
+    }
+
+    /// Runs `work` on a DMA engine, to its end: not even a signal ends the
+    /// wait, for the memory would be given to others with work still on it.
+    fn on_video(&self, s: &sched::Sleepable, chip: &C, work: VideoWork) -> Result<(), Errno> {
+        // A ring holds many of these.
+        const PIECE: u64 = 64 << 20;
+        let (VideoWork::Clear { bytes, .. } | VideoWork::Copy { bytes, .. }) = work;
+        let mut last = None;
+        let mut result = Ok(());
+        let mut done = 0;
+        while done < bytes {
+            let part = PIECE.min(bytes - done);
+            let piece = match work {
+                VideoWork::Clear { to, .. } => VideoWork::Clear {
+                    to: to + done,
+                    bytes: part,
+                },
+                VideoWork::Copy { from, to, .. } => VideoWork::Copy {
+                    from: from + done,
+                    to: to + done,
+                    bytes: part,
+                },
+            };
+            match chip.video_work(piece) {
+                Ok((engine, seq)) => {
+                    // No context's.
+                    self.last_ctx_of.lock()[engine.index()] = 0;
+                    last = Some((engine, seq));
+                    done += part;
+                }
+                Err(Held::Later | Held::Full) => {
+                    for e in Engine::all() {
+                        self.hang_check(chip, e);
+                    }
+                    bus::manager().sleep_ms(s, 1);
+                }
+                Err(Held::Failed(e)) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+        }
+        if let Some((engine, seq)) = last {
+            while !finished_at(chip, engine, seq) {
+                self.hang_check(chip, engine);
+                self.sleep_for(s, chip, engine, seq, 50_000_000);
+            }
+        }
+        // Jobs of a GPU that hangs count as finished.
+        result.and_then(|()| chip.ready(s))
+    }
+
+    /// Copies what `from` holds to `to`, which has its size.
+    fn copy(
+        &self,
+        cx: &IoctlCx<'_>,
+        chip: &C,
+        from: &VramBlock,
+        to: &drm::gem::Gem,
+    ) -> Result<(), Errno> {
+        let s = cx.sleepable();
+        if let Some(to_block) = block_of(to) {
+            let work = VideoWork::Copy {
+                from: from.offset(),
+                to: to_block.offset(),
+                bytes: to.size(),
+            };
+            return self.on_video(s, chip, work);
+        }
+        let gpu = chip.aperture()?;
+        if !self.vram.is_far(from) {
+            return copy_out_of_video(&gpu, from.offset(), to, 0..to.pages());
+        }
+        let bounce = self.bounce.as_ref().ok_or(Errno::ENOMEM)?.offset();
+        while self.bounce_taken.swap(true, Ordering::Acquire) {
+            bus::manager().sleep_ms(s, 1);
+        }
+        let part = |at: u64| {
+            let bytes = BOUNCE.min(to.size() - at);
+            let work = VideoWork::Copy {
+                from: from.offset() + at,
+                to: bounce,
+                bytes,
+            };
+            self.on_video(s, chip, work)?;
+            copy_out_of_video(&gpu, bounce, to, at / 4096..(at + bytes) / 4096)
+        };
+        let result = (0..to.size())
+            .step_by(usize::try_from(BOUNCE).unwrap_or(usize::MAX))
+            .try_for_each(part);
+        self.bounce_taken.store(false, Ordering::Release);
+        result
+    }
+
+    /// Holds `file`'s new jobs back, and waits for those half way to a ring.
+    fn hold(&self, cx: &IoctlCx<'_>, chip: &C, file: u64) -> Result<Still<'_, C>, Errno> {
+        let wait = || {
+            if sched::current().is_interrupted() {
+                return Err(Errno::EINTR);
+            }
+            bus::manager().sleep_ms(cx.sleepable(), 1);
+            Ok(())
+        };
+        // One buffer at a time.
+        while self.with_file(chip, file, |fs, _| {
+            Ok(core::mem::replace(&mut fs.moving, true))
+        })? {
+            wait()?;
+        }
+        let still = Still { render: self, file };
+        while self.with_file(chip, file, |fs, _| Ok(fs.submitting != 0))? {
+            wait()?;
+        }
+        Ok(still)
+    }
+
+    /// Lets a job of `file`'s on its way to a ring, once no buffer is moved.
+    fn submitting(
+        &self,
+        cx: &IoctlCx<'_>,
+        chip: &C,
+        file: u64,
+    ) -> Result<Submitting<'_, C>, Errno> {
+        while !self.with_file(chip, file, |fs, _| {
+            fs.submitting += u32::from(!fs.moving);
+            Ok(!fs.moving)
+        })? {
+            if sched::current().is_interrupted() {
+                return Err(Errno::EINTR);
+            }
+            bus::manager().sleep_ms(cx.sleepable(), 1);
+        }
+        Ok(Submitting { render: self, file })
+    }
+
+    /// Puts `new` where `gem`, which is in video memory, is mapped for the
+    /// engines, with the same contents. `gem` is only this file's.
+    fn relocate(
+        &self,
+        cx: &IoctlCx<'_>,
+        chip: &C,
+        gem: &Arc<drm::gem::Gem>,
+        new: &Arc<drm::gem::Gem>,
+    ) -> Result<(), Errno> {
+        let block = block_of(gem).ok_or(Errno::EOPNOTSUPP)?;
         let frames = new.frames()?;
         let file = cx.file_id();
+        let _still = self.hold(cx, chip, file)?;
         loop {
             // Until no job of the program's runs: one could be writing to it.
-            self.wait_idle(cx, &chip, file)?;
-            let used = block.is_used();
+            self.wait_idle(cx, chip, file)?;
+            // Memory of the window's is not cleared for what comes to it.
+            let used = block.is_used() || new.is_device();
             if used {
-                chip.log(format_args!(
-                    "render: {} KiB in use are copied to be shared",
-                    gem.size() >> 10
-                ));
-                copy_out_of_video(&*chip.aperture()?, block, &new)?;
+                self.copy(cx, chip, block, new)?;
             }
-            let moved = self.with_file(&chip, file, |fs, _| {
-                let finished = Self::finished(&chip);
-                if !all_passed(&fs.last, &finished) || block.is_used() != used {
+            let moved = self.with_file(chip, file, |fs, _| {
+                if block.is_used() && !used {
                     return Ok(false);
                 }
                 let after = fs.last;
@@ -1119,13 +1416,13 @@ impl<C: Chip> Render<C> {
                     chip.unmap(space, m.va, m.pages);
                     let range = Range {
                         va: m.va,
-                        gem: &new,
+                        gem: new,
                         frames,
                         flags: m.flags,
                     };
                     // Its tables are there: this takes no memory.
                     chip.map(space, &range)?;
-                    let old = core::mem::replace(&mut m.gem, Arc::clone(&new));
+                    let old = core::mem::replace(&mut m.gem, Arc::clone(new));
                     // The old memory is kept as an unmapped buffer's is, for a
                     // job that another thread has on its way.
                     retired.push(Retired {
@@ -1144,9 +1441,8 @@ impl<C: Chip> Render<C> {
                 Ok(true)
             })?;
             if moved {
-                self.moved.fetch_add(1, Ordering::Relaxed);
-                self.reap(&chip);
-                return Ok(new);
+                self.reap(chip);
+                return Ok(());
             }
         }
     }
@@ -1383,6 +1679,7 @@ impl<C: Chip> Render<C> {
             }
         }
         wait_dependencies(cx, &in_syncobjs, &bos, engine)?;
+        let on_its_way = self.submitting(cx, &chip, cx.file_id())?;
         // The address space and where the client's fence word is, under the
         // state lock; the job itself under the ring's.
         let fence_frame = match &user_fence_gem {
@@ -1456,6 +1753,7 @@ impl<C: Chip> Render<C> {
             fs.last[engine.index()] = seq;
             Ok(())
         })?;
+        drop(on_its_way);
         for (h, point) in out_syncobjs {
             let slot = cx.syncobj(h).ok_or(Errno::ENOENT)?;
             // The point was checked; the handle may have been destroyed or
@@ -1562,9 +1860,16 @@ impl<C: Chip> Render<C> {
             cmd::GEM_CREATE => self.gem_create(cx, arg),
             cmd::GEM_MMAP => {
                 let h = uapi::gem_mmap_handle(arg).map_err(|_| Errno::EINVAL)?;
-                let gem = cx.gem(h).ok_or(Errno::ENOENT)?;
-                if let Some(block) = block_of(&gem) {
-                    block.mark_used();
+                let mut gem = cx.gem(h).ok_or(Errno::ENOENT)?;
+                while let Some(block) = block_of(&gem) {
+                    if block.is_closed() {
+                        return Err(Errno::EPERM);
+                    }
+                    if !self.vram.is_far(block) {
+                        block.mark_used();
+                        break;
+                    }
+                    gem = self.bring(cx, &chip, h, &gem)?;
                 }
                 uapi::gem_mmap_answer(arg, gem.mmap_offset());
                 Ok(0)
@@ -1704,7 +2009,14 @@ impl<C: Chip> Render<C> {
                         let mut info = [0u8; 32];
                         info[0..8].copy_from_slice(&gem.size().to_le_bytes());
                         info[8..16].copy_from_slice(&4096u64.to_le_bytes());
-                        info[16..24].copy_from_slice(&uapi::domain::GTT.to_le_bytes());
+                        // On a card, as it was asked for.
+                        let block = block_of(&gem).filter(|_| C::DISCRETE);
+                        let domain = block.map_or(uapi::domain::GTT, |_| uapi::domain::VRAM);
+                        info[16..24].copy_from_slice(&domain.to_le_bytes());
+                        if block.is_some_and(VramBlock::is_closed) {
+                            info[24..32]
+                                .copy_from_slice(&uapi::gem_flag::NO_CPU_ACCESS.to_le_bytes());
+                        }
                         cx.copy_out(user, &info)?;
                         Ok(0)
                     }
@@ -1828,12 +2140,17 @@ fn unbind<C: Chip>(fs: &mut FileState<C>, c: &mut Counters, ctx: Option<u32>) {
 struct LiveState<'a, C: Chip> {
     chip: &'a C,
     vram_used: u64,
+    visible_used: u64,
     gtt_used: u64,
 }
 
 impl<C: Chip> Live for LiveState<'_, C> {
     fn vram_usage(&self) -> u64 {
         self.vram_used
+    }
+
+    fn visible_usage(&self) -> u64 {
+        self.visible_used
     }
 
     fn gtt_usage(&self) -> u64 {

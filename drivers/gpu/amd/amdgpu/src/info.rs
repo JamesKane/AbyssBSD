@@ -110,6 +110,10 @@ pub struct IpEntry {
 pub trait Live {
     /// Bytes of video memory in use.
     fn vram_usage(&self) -> u64;
+    /// Bytes in use of the part the processor's window reaches.
+    fn visible_usage(&self) -> u64 {
+        self.vram_usage()
+    }
     /// Bytes of system memory mapped for the GPU in use.
     fn gtt_usage(&self) -> u64;
     /// The GPU's free-running counter.
@@ -247,7 +251,7 @@ impl Device {
         let vis = Heap {
             total: self.vram_visible,
             usable: visible,
-            usage: live.vram_usage().min(visible),
+            usage: live.visible_usage().min(visible),
             max_allocation: visible / 4 * 3,
         };
         let gtt = Heap {
@@ -364,7 +368,7 @@ pub fn answer(dev: &Device, live: &dyn Live, req: &InfoRequest) -> Result<Vec<u8
         }
         query::NUM_BYTES_MOVED | query::NUM_EVICTIONS | query::NUM_VRAM_CPU_PAGE_FAULTS => le64(0),
         query::VRAM_USAGE => le64(live.vram_usage()),
-        query::VIS_VRAM_USAGE => le64(live.vram_usage().min(dev.vram_visible)),
+        query::VIS_VRAM_USAGE => le64(live.visible_usage().min(dev.vram_visible)),
         query::GTT_USAGE => le64(live.gtt_usage()),
         query::GDS_CONFIG => alloc::vec![0u8; 32],
         query::VRAM_GTT => {

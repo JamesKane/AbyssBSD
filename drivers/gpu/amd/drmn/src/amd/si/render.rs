@@ -36,11 +36,14 @@ use vgapci::Aperture;
 use super::Writing;
 use super::engines::Shared;
 use crate::amd::gate::Gate;
-use crate::amd::render::{Chip, Engine, Held, Job, Range, Render, Submitted, Switches, handle};
-use crate::amd::vram::{VramBlock, VramPool};
+use crate::amd::render::{
+    Chip, Engine, Held, Job, Range, Render, Submitted, Switches, VideoWork, handle,
+};
+use crate::amd::vram::{VideoMemory, VramBlock, VramPool};
 
 /// Video memory for clients' buffers, and for their page tables; the
-/// driver's own part follows. All of it is in the processor's window.
+/// driver's own part follows. All of it is in the processor's window, and
+/// buffers have what is past the window too.
 const BUFFERS: Bytes<u64> = 16 << 20..200 << 20;
 const TABLES: Bytes<u64> = 200 << 20..super::engines::VIDEO_AT;
 
@@ -48,21 +51,26 @@ const TABLES: Bytes<u64> = 200 << 20..super::engines::VIDEO_AT;
 /// may still have a buffer of a render node that is gone, and a later node
 /// must not give its memory to another.
 pub(crate) struct Pools {
-    pub(crate) buffers: Arc<VramPool>,
+    pub(crate) buffers: VideoMemory,
     pub(crate) tables: Arc<VramPool>,
 }
 
 impl Pools {
     /// `picture`: the GPU shows the firmware's, which is before the buffers,
-    /// with the surfaces the card copies to.
-    pub(crate) fn new(picture: bool) -> Self {
+    /// with the surfaces the card copies to. `past`: the video memory past the
+    /// processor's window. Neither of the D700s' video BIOSes keeps any of it
+    /// (their `VRAM_UsageByFirmware`), nor does the reference.
+    pub(crate) fn new(picture: bool, past: Bytes<u64>) -> Self {
         let start = if picture {
             super::display::SURFACES_END
         } else {
             BUFFERS.start
         };
         Self {
-            buffers: VramPool::new(start, BUFFERS.end),
+            buffers: VideoMemory {
+                near: VramPool::new(start, BUFFERS.end),
+                far: VramPool::new(past.start, past.end),
+            },
             tables: VramPool::new(TABLES.start, TABLES.end),
         }
     }
@@ -544,10 +552,44 @@ impl Chip for SiRender {
         })
     }
 
-    fn device(&self, vram: u64, gtt: u64) -> Device {
+    /// On the engine the reference has for this.
+    fn video_work(&self, work: VideoWork) -> Result<(Engine, u32), Held> {
+        const ENGINE: Engine = Engine::Dma(0);
+        let queue = queue(ENGINE).ok_or(Held::Failed(Errno::ENODEV))?;
+        let mut up = self.up.lock();
+        if !self.takes_work() {
+            return Err(Held::Failed(Errno::ENODEV));
+        }
+        let up = up.as_mut().ok_or(Held::Failed(Errno::ENODEV))?;
+        let map = up.map();
+        // The whole range is there: [`Pools`].
+        let work = match work {
+            VideoWork::Clear { to, bytes } => frame::Work::Clear {
+                to: map.vram + to,
+                bytes,
+            },
+            VideoWork::Copy { from, to, bytes } => frame::Work::Copy {
+                from: map.vram + from,
+                to: map.vram + to,
+                bytes,
+            },
+        };
+        let seq = self
+            .shared
+            .with(&|_| {}, |m| {
+                up.submit(m, queue, |out| frame::write_work(out, work))
+            })
+            .map_err(|e| match e {
+                StepError::Full(_) => Held::Later,
+                _ => Held::Failed(Errno::EIO),
+            })?;
+        Ok((ENGINE, seq))
+    }
+
+    fn device(&self, vram: u64, visible: u64, gtt: u64) -> Device {
         let up = self.up.lock();
         match &*up {
-            Some(up) => device::tahiti(up.config(), &self.found, vram, vram, gtt),
+            Some(up) => device::tahiti(up.config(), &self.found, vram, visible, gtt),
             // The engines are being turned off.
             None => Device::raphael(0, 0).graphics_only(),
         }
@@ -593,6 +635,7 @@ impl DrmDriver for RenderCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::amd::vram::Reach;
 
     #[test]
     fn every_ring_has_an_engine_of_its_own() {
@@ -609,12 +652,15 @@ mod tests {
 
     #[test]
     fn a_later_node_does_not_give_away_a_kept_buffer() {
-        let pools = Pools::new(false);
-        let kept = Arc::clone(&pools.buffers).alloc(PAGE).unwrap();
-        // What a later start of the node is given: the same pool.
-        let later = Arc::clone(&pools.buffers).alloc(PAGE).unwrap();
-        assert_ne!(kept.offset(), later.offset());
-        assert!(BUFFERS.contains(&kept.offset()) && BUFFERS.contains(&later.offset()));
+        const PAST: Bytes<u64> = 256 << 20..6 << 30;
+        let pools = Pools::new(false, PAST);
+        for (reach, place) in [(Reach::Needed, BUFFERS), (Reach::Never, PAST)] {
+            let kept = pools.buffers.take(PAGE, PAGE, reach).unwrap();
+            // What a later start of the node is given: the same pools.
+            let later = pools.buffers.clone().take(PAGE, PAGE, reach).unwrap();
+            assert_ne!(kept.offset(), later.offset());
+            assert!(place.contains(&kept.offset()) && place.contains(&later.offset()));
+        }
     }
 
     #[test]

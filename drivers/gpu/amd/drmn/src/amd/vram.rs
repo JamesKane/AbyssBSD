@@ -29,15 +29,88 @@ pub(crate) struct VramBlock {
     /// Whether a job or a program may have written to it since it was
     /// cleared.
     used: AtomicBool,
+    /// Whether the client gave up the processor's use of it.
+    closed: AtomicBool,
+}
+
+/// What a client says of the processor's use of a buffer it asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// It never will.
+    Never,
+    /// It will.
+    Needed,
+    /// Nothing. `movable`: the buffer is its client's alone, so it can be
+    /// moved if the processor is to use it after all.
+    Unsaid { movable: bool },
+}
+
+/// The memory for buffers: `near`, in the processor's window, and `far`,
+/// past it, which only the engines reach (empty if the window has it all).
+#[derive(Clone, Debug)]
+pub(crate) struct VideoMemory {
+    pub(crate) near: Arc<VramPool>,
+    pub(crate) far: Arc<VramPool>,
+}
+
+impl VideoMemory {
+    /// All of it in the window.
+    pub(crate) fn near_only(near: Arc<VramPool>) -> Self {
+        Self {
+            near,
+            far: VramPool::new(0, 0),
+        }
+    }
+
+    pub(crate) fn total(&self) -> u64 {
+        self.near.total() + self.far.total()
+    }
+
+    pub(crate) fn used(&self) -> u64 {
+        self.near.used() + self.far.used()
+    }
+
+    /// Memory for a buffer, or `None`: it goes to system memory. What the
+    /// processor does not use goes far, as in the reference
+    /// (`amdgpu_bo_placement_from_domain`), and so does what is large for
+    /// the window: programs copy to those rather than map them. The small
+    /// ones nothing is said of are near, unlike there: a program mostly maps
+    /// them, and each would have to be moved.
+    pub(crate) fn take(&self, bytes: u64, alignment: u64, reach: Reach) -> Option<Arc<VramBlock>> {
+        let large = bytes > self.near.total() / 16;
+        let (first, second) = match reach {
+            Reach::Never => (&self.far, Some(&self.near)),
+            Reach::Unsaid { movable: true } if large => (&self.far, Some(&self.near)),
+            Reach::Unsaid { movable: true } => (&self.near, Some(&self.far)),
+            Reach::Needed | Reach::Unsaid { movable: false } => (&self.near, None),
+        };
+        // No buffer takes most of a pool.
+        let from = |pool: &Arc<VramPool>| {
+            (bytes <= pool.total() / 4)
+                .then(|| pool.alloc_at(bytes, alignment))
+                .flatten()
+        };
+        from(first).or_else(|| second.and_then(from))
+    }
+
+    /// Whether the processor cannot reach `block`.
+    pub(crate) fn is_far(&self, block: &VramBlock) -> bool {
+        Arc::ptr_eq(&block.pool, &self.far)
+    }
 }
 
 impl VramPool {
     /// A pool of the pages `start..end` (byte offsets in video memory).
     pub(crate) fn new(start: u64, end: u64) -> Arc<Self> {
         let first = start / PAGE;
-        let pages = (end - start) / PAGE;
+        let pages = end.saturating_sub(start) / PAGE;
+        let free = if pages == 0 {
+            Vec::new()
+        } else {
+            alloc::vec![(first, pages)]
+        };
         Arc::new(Self {
-            free: SpinLock::new(alloc::vec![(first, pages)]),
+            free: SpinLock::new(free),
             total: pages * PAGE,
         })
     }
@@ -91,6 +164,7 @@ impl VramPool {
             first,
             pages,
             used: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
         }))
     }
 
@@ -119,6 +193,15 @@ impl VramBlock {
         self.used.load(Ordering::Acquire)
     }
 
+    /// The processor is not to use it.
+    pub(crate) fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
     /// Its first byte, as an offset in video memory.
     pub(crate) fn offset(&self) -> u64 {
         self.first * PAGE
@@ -136,6 +219,43 @@ mod tests {
     use super::*;
 
     const MIB: u64 = 1 << 20;
+
+    #[test]
+    fn what_the_processor_uses_is_where_it_reaches() {
+        let memory = VideoMemory {
+            near: VramPool::new(64 * MIB, 192 * MIB),
+            far: VramPool::new(256 * MIB, 1280 * MIB),
+        };
+        let far = |bytes, reach| memory.take(bytes, PAGE, reach).map(|b| memory.is_far(&b));
+        let own = Reach::Unsaid { movable: true };
+        let shared = Reach::Unsaid { movable: false };
+        assert_eq!(far(MIB, Reach::Never), Some(true));
+        assert_eq!(far(MIB, own), Some(false));
+        assert_eq!(far(9 * MIB, own), Some(true));
+        for reach in [Reach::Needed, shared] {
+            assert_eq!(far(9 * MIB, reach), Some(false));
+            assert_eq!(far(33 * MIB, reach), None);
+        }
+        assert_eq!(far(257 * MIB, Reach::Never), None);
+        // The window is full.
+        let held: Vec<_> = (0..4).map(|_| memory.near.alloc(32 * MIB)).collect();
+        assert_eq!(far(MIB, own), Some(true));
+        assert_eq!(far(MIB, Reach::Needed), None);
+        assert_eq!(memory.used(), 128 * MIB);
+        drop(held);
+        // What is past the window is.
+        let _held: Vec<_> = (0..4).map(|_| memory.far.alloc(256 * MIB)).collect();
+        assert_eq!(far(MIB, Reach::Never), Some(false));
+    }
+
+    #[test]
+    fn a_window_with_it_all_has_nothing_past_it() {
+        let memory = VideoMemory::near_only(VramPool::new(0, 32 * MIB));
+        let block = memory.take(8 * MIB, PAGE, Reach::Never).unwrap();
+        assert!(!memory.is_far(&block));
+        assert_eq!((memory.total(), memory.used()), (32 * MIB, 8 * MIB));
+        assert!(memory.take(9 * MIB, PAGE, Reach::Never).is_none());
+    }
 
     #[test]
     fn runs_are_handed_out_first_fit_and_taken_back_whole() {

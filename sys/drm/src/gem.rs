@@ -97,6 +97,8 @@ pub struct Gem {
     /// when the buffer goes.
     #[allow(dead_code, reason = "held for its drop")]
     range: Option<Arc<dyn core::any::Any + Send + Sync>>,
+    /// The device's window does not reach it: it is never mapped.
+    hidden: bool,
     /// What its clients say about its contents ([`Gem::metadata`]).
     metadata: sync::SpinLock<Vec<u8>>,
     /// How many handles name it, in all files.
@@ -148,6 +150,7 @@ impl Gem {
             offset,
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: None,
+            hidden: false,
             metadata: sync::SpinLock::new(Vec::new()),
             handles: AtomicU32::new(0),
             name: AtomicU32::new(0),
@@ -218,11 +221,32 @@ impl Gem {
             offset,
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: Some(range),
+            hidden: false,
             metadata: sync::SpinLock::new(Vec::new()),
             handles: AtomicU32::new(0),
             name: AtomicU32::new(0),
             _live: Live::new(),
         }))
+    }
+
+    /// As [`Gem::new_device`], for memory past the device's window. `base` is where it would be if
+    /// the window went on, which is another device's or nothing: no program can map the buffer, and
+    /// its frames are only for the driver to count from.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for a zero size.
+    pub fn new_hidden(
+        pages: &'static dyn PageOps,
+        size: u64,
+        offset: PageIndex,
+        base: vm::Pfn,
+        range: Arc<dyn core::any::Any + Send + Sync>,
+    ) -> Result<Arc<Self>, Errno> {
+        let g = Self::new_device(pages, size, offset, base, range)?;
+        let mut g = Arc::into_inner(g).unwrap_or_else(|| unreachable!("a new buffer"));
+        g.hidden = true;
+        Ok(Arc::new(g))
     }
 
     /// A buffer of system memory that a driver tags with something of its
@@ -329,11 +353,15 @@ impl Gem {
     ///
     /// # Errors
     ///
-    /// `EINVAL` when the range leaves the buffer.
+    /// `EINVAL` when the range leaves the buffer, `EPERM` if the processor
+    /// cannot reach it.
     pub fn map_range(&self, page: PageIndex, pages: u64) -> Result<Arc<Object>, Errno> {
         let end = page.checked_add(pages).ok_or(Errno::EINVAL)?;
         if page < self.offset || end > self.offset + self.pages() {
             return Err(Errno::EINVAL);
+        }
+        if self.hidden {
+            return Err(Errno::EPERM);
         }
         Ok(Arc::clone(&self.object))
     }
@@ -344,11 +372,15 @@ impl Gem {
     ///
     /// # Errors
     ///
-    /// `EINVAL` when the range leaves the buffer.
+    /// `EINVAL` when the range leaves the buffer, `EPERM` if the processor
+    /// cannot reach it.
     pub fn mapping(&self, page: u64, pages: u64) -> Result<(Arc<Object>, PageIndex), Errno> {
         let end = page.checked_add(pages).ok_or(Errno::EINVAL)?;
         if end > self.pages() {
             return Err(Errno::EINVAL);
+        }
+        if self.hidden {
+            return Err(Errno::EPERM);
         }
         Ok((Arc::clone(&self.object), self.offset + page))
     }

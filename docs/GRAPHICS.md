@@ -2767,7 +2767,7 @@ takes (18.27).
 - **Each program has its own address space:** 15 at a time, 256 GiB each, page tables in video memory. A job switches the ring to it if the
   ring last ran another's, or if any mapping changed.
 - **Memory:** buffers in video memory come from 16 to 200 MiB, page tables from 200 to 224 MiB; the driver's own part follows. All of it is in the
-  processor's 256 MiB window. The rest of the 6 GiB is not used yet: it has to be cleared by a DMA engine first.
+  processor's 256 MiB window. The rest of the 6 GiB came later (§18.36).
 - **A program is told that a job is done** by a word in its own page, which the ring writes through the driver's table (4,096 slots).
 
 | sysctl `dev.drmn.N.` | |
@@ -2962,6 +2962,25 @@ leaves before any program draws.
 was not separated. Bus 2 cooled from 57 to 54 °C in half a minute. Then the desktop on bus 6, the level sampled every 3 s: 0 throughout the empty desktop and the terminal; 3 under jellyfish by the GPU, 0 or 1 while the processor
 drew it, 3 again. So the memory's clock changed under the picture several times; the owner saw no flicker, with the mouse moved too. Jellyfish 6822 frames a second (20 s), as before the fix; 1,018,674 jobs, no fault, no reset;
 58.0 °C at most for the GPU by the Mac's sensors, 49.5 °C with the empty desktop (56.2 before the fix).
+
+### 18.36 Video memory past the processor's window (2026-12-24)
+
+**Built, not yet run on the machine.** Programs had what was left of the 256 MiB window: 184 MiB on bus 2, 136 on bus 6, of which one desktop took 118. They now have the other 5.75 GiB of each GPU too. The reference is
+`amdgpu_object.c` (`amdgpu_bo_placement_from_domain`, `amdgpu_bo_fault_reserve_notify`). Neither video BIOS keeps any of the memory for itself (`VRAM_UsageByFirmware`: 0 KiB).
+
+- **Two pools (`drmn/src/amd/vram.rs`, `VideoMemory`):** *near*, in the window, and *far*, from 256 MiB to the end. The radeonsi driver says of every tiled texture that the processor will never touch it: those go far, or near if
+  far is full. What the processor needs goes near, or to system memory. For what nothing is said of, and what is its program's alone, small buffers go near and large ones (over a sixteenth of near) far; the reference puts all of those far,
+  and moves each back at the first page fault. A buffer nothing is said of that can be shared stays near.
+- **A far buffer cannot be mapped (`drm::gem::Gem::new_hidden`).** Past the window, the address it would have is another device's. The mapping requests answer `EPERM`, for the card's file and for a shared descriptor alike.
+- **It moves when it is to be mapped** (the `GEM_MMAP` request, where the reference waits for the fault): into near if there is room, else to system memory, through 1 MiB of near kept for that. The engines find it at the same address.
+  A buffer said never to be touched is refused, as in the reference.
+- **While a buffer moves, its program's new jobs wait.** Before, a move for sharing began again whenever another thread had given work, and could have gone on for ever. A buffer that is its program's alone counts as used from the start:
+  no job lists it, so its contents would have been left behind.
+- **Cleared by a DMA engine:** the first, as in the reference, by packets on the ring itself in the driver's own address space; the maker waits for it, and not even a signal ends that wait.
+- **What programs are told:** all video memory, and near as the visible part. Mesa then copies to large buffers rather than map them. An imported buffer's domain and flags are now told as they are.
+- **`tests/graphics/amdfar_si.c`:** what is above, by raw requests, with one of 1 GiB.
+- **Limits:** a buffer is one run of memory, at most a quarter of its pool; nothing is moved out for another's sake: when a pool is full, new buffers go elsewhere. The page tables (24 MiB) reach about 8 GiB of mappings, for all
+  programs together.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

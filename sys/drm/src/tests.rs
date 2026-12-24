@@ -2622,6 +2622,45 @@ impl DrmDriver for OwnMemory {
     }
 }
 
+/// Memory past a card's window has no address of the processor's, whatever the
+/// range asked for; when the driver has moved it, its handle names the new one.
+#[test]
+fn a_buffer_past_the_window_is_not_mapped() {
+    setup();
+    #[derive(Debug)]
+    struct Past;
+    impl DrmDriver for Past {
+        fn info(&self) -> DriverInfo {
+            FirmwareCard.info()
+        }
+        fn ioctl_cx(&self, cx: &crate::IoctlCx<'_>, _: u8, arg: &mut [u8]) -> Result<usize, Errno> {
+            let at = vm::Pfn(0x12_3456);
+            let (handle, old) = cx.new_hidden_gem(8192, at, Arc::new(()))?;
+            assert!(old.is_device());
+            assert_eq!(old.frames()?, [at, vm::Pfn(at.0 + 1)]);
+            for pages in 1..=2 {
+                assert_eq!(old.mapping(0, pages).err(), Some(Errno::EPERM));
+                let first = old.mmap_offset() / PAGE_SIZE;
+                assert_eq!(old.map_range(first, pages).err(), Some(Errno::EPERM));
+            }
+            let new = cx.unnamed_device_gem(8192, at, Arc::new(()))?;
+            let now = cx.replace_gem(handle, &old, Arc::clone(&new))?;
+            assert!(Arc::ptr_eq(&now, &new) && now.has_handle() && !old.has_handle());
+            assert!(now.mapping(0, 2).is_ok());
+            // Too late: it names another by now.
+            let late = cx.unnamed_device_gem(8192, at, Arc::new(()))?;
+            assert!(Arc::ptr_eq(&cx.replace_gem(handle, &old, late)?, &new));
+            assert_eq!(cx.replace_gem(99, &old, now).err(), Some(Errno::ENOENT));
+            arg[..4].copy_from_slice(&handle.to_ne_bytes());
+            Ok(0)
+        }
+    }
+    let c = crate::register(Arc::new(Past)).unwrap();
+    let f = open(&c);
+    call(&f, 0xc008_6441, &mut [0u8; 8]).unwrap();
+    c.unregister(&s());
+}
+
 /// A buffer in a card's own memory leaves it when it is shared, and keeps its
 /// handle; the memory is given back.
 #[test]

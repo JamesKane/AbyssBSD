@@ -81,6 +81,10 @@ pub mod gem_flag {
     /// The processor only writes the buffer, through write-combined mappings
     /// (`AMDGPU_GEM_CREATE_CPU_GTT_USWC`).
     pub const CPU_GTT_USWC: u64 = 1 << 2;
+    /// The processor will map it (`AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED`),
+    /// or never will (`AMDGPU_GEM_CREATE_NO_CPU_ACCESS`).
+    pub const CPU_ACCESS_REQUIRED: u64 = 1 << 0;
+    pub const NO_CPU_ACCESS: u64 = 1 << 1;
 }
 
 /// Hardware IP types (`AMDGPU_HW_IP_*`).

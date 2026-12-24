@@ -206,6 +206,59 @@ impl IoctlCx<'_> {
         Ok((handle, gem))
     }
 
+    /// As [`IoctlCx::new_device_gem`], for memory past the device's window ([`Gem::new_hidden`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`IoctlCx::new_device_gem`].
+    pub fn new_hidden_gem(
+        &self,
+        size: u64,
+        base: vm::Pfn,
+        range: Arc<dyn core::any::Any + Send + Sync>,
+    ) -> Result<(u32, Arc<Gem>), Errno> {
+        let env = crate::env().ok_or(Errno::ENXIO)?;
+        let pages = size.div_ceil(addr::PAGE_SIZE);
+        let offset = self.file.card.alloc_offset(pages)?;
+        let gem = Gem::new_hidden(env.pages, size, offset, base, range)?;
+        let handle = self.file.handles.lock().insert(Arc::clone(&gem))?;
+        Ok((handle, gem))
+    }
+
+    /// As [`IoctlCx::new_device_gem`], with no handle yet ([`IoctlCx::replace_gem`]).
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for size 0, `ENOMEM`.
+    pub fn unnamed_device_gem(
+        &self,
+        size: u64,
+        base: vm::Pfn,
+        range: Arc<dyn core::any::Any + Send + Sync>,
+    ) -> Result<Arc<Gem>, Errno> {
+        let env = crate::env().ok_or(Errno::ENXIO)?;
+        let pages = size.div_ceil(addr::PAGE_SIZE);
+        let offset = self.file.card.alloc_offset(pages)?;
+        Gem::new_device(env.pages, size, offset, base, range)
+    }
+
+    /// Has `handle` name `new` if it still names `old`. The buffer it names now.
+    ///
+    /// # Errors
+    ///
+    /// `ENOENT` if it names none.
+    pub fn replace_gem(
+        &self,
+        handle: u32,
+        old: &Arc<Gem>,
+        new: Arc<Gem>,
+    ) -> Result<Arc<Gem>, Errno> {
+        // What is no longer named is dropped with no lock held.
+        let gone = self.file.handles.lock().replace(handle, old, new);
+        drop(gone);
+        self.file.gem(handle).ok_or(Errno::ENOENT)
+    }
+
     /// As [`IoctlCx::new_device_gem`], cached as `attr` says.
     ///
     /// # Errors

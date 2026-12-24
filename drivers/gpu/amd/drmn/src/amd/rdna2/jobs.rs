@@ -594,7 +594,7 @@ impl Chip for Amd {
         }
     }
 
-    fn device(&self, vram: u64, gtt: u64) -> Device {
+    fn device(&self, vram: u64, _: u64, gtt: u64) -> Device {
         // The graphics ring always; the others when they started.
         let device = Device::raphael(vram, gtt);
         match (self.sdma_ready(), self.compute_rings() > 0) {

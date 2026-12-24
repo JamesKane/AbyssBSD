@@ -39,7 +39,7 @@ use amdgpu::si::engines::{
 };
 use amdgpu::si::firmware::file;
 use amdgpu::si::firmware_info::BootDefaults;
-use amdgpu::si::memory_hub::Fault;
+use amdgpu::si::memory_hub::{Fault, Map};
 use amdgpu::si::survey;
 use amdgpu::si::trial::Trial;
 use amdgpu::vbios::Image;
@@ -52,7 +52,7 @@ use vm::dma::DmaCoherent;
 use super::display::{self, Taken};
 use super::power::{BEFORE_A_STEP_NS, FIRMWARE_DIRECTORY, SiPower};
 use super::render::{Pools, RenderCard, SiRender};
-use super::{Turn, Writing, sleep};
+use super::{Registers, Turn, Writing, sleep};
 
 /// Where the driver's part of video memory is: past any picture firmware
 /// shows, and in the processor's window of 256 MiB.
@@ -228,9 +228,14 @@ impl SiEngines {
         turn: Arc<Turn>,
         power: Arc<SiPower>,
     ) -> Self {
-        let picture = aperture
-            .upgrade()
-            .is_some_and(|gpu| display::has_picture(&gpu));
+        let gpu = aperture.upgrade();
+        let picture = gpu.as_ref().is_some_and(|gpu| display::has_picture(gpu));
+        // Nothing past the window if it is not known how much there is.
+        let past = gpu.map_or(0..0, |gpu| {
+            let window = gpu.vram_len().unwrap_or(0) as u64;
+            let end = Map::read(&Registers(&gpu)).map_or(0, |map| map.vram_bytes);
+            window.max(VIDEO_AT + (32 << 20))..end
+        });
         Self {
             aperture,
             name,
@@ -241,7 +246,7 @@ impl SiEngines {
             shared: SpinLock::new(None),
             versions: SpinLock::new(Versions::default()),
             render: SpinLock::new(None),
-            pools: Pools::new(picture),
+            pools: Pools::new(picture, past),
             stopping: AtomicBool::new(false),
         }
     }
@@ -481,7 +486,7 @@ impl SiEngines {
             screen.is_some(),
         );
         self.power.runs_beside(Arc::downgrade(&chip));
-        let interface = Render::new(Arc::downgrade(&chip), Arc::clone(&self.pools.buffers));
+        let interface = Render::new(Arc::downgrade(&chip), self.pools.buffers.clone());
         let (kick, queue) = (interface.kick(), interface.queue());
         *shared.waker.lock() = Some(Box::new(move || {
             kick.fetch_add(1, Ordering::AcqRel);

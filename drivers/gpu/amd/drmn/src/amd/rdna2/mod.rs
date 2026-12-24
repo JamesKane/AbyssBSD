@@ -348,7 +348,10 @@ impl Amd {
             }
         };
         let pool = crate::amd::vram::VramPool::new(jobs::POOL.start, jobs::POOL.end);
-        let render = crate::amd::render::Render::new(self.me.clone(), pool);
+        let render = crate::amd::render::Render::new(
+            self.me.clone(),
+            crate::amd::vram::VideoMemory::near_only(pool),
+        );
         // A fence's interrupt wakes whoever waits for a job.
         *self.render.lock() = Some(Arc::downgrade(&render));
         let queue = render.queue();
