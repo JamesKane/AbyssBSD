@@ -2657,8 +2657,8 @@ it draws can be copied to the card `gop-kms` already makes. S3, the display of t
 | Part | Work | Exit |
 |---|---|---|
 | **S4a** (done) | The hardware's half, in `amdgpu::si`: address space, page tables, interrupt ring, graphics block, run list controller, command rings, DMA engines, packets | The machine's trace, in lockstep |
-| **S4b** (host tests done) | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
-| **S4c** (host tests done) | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
+| **S4b** (done, 18.30) | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
+| **S4c** (done, 18.30) | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
 | **S4d** | The render node, for `radeonsi` | Its requests by host tests; then a frame drawn on the machine |
 | **S4e** | The frame shown on the monitor, through `gop-kms` | The same scene as the processor drew on 2026-12-24, faster |
 
@@ -2748,7 +2748,9 @@ fault's particulars are stored before it is counted, and turning off leaves the 
 alone, the GPU no longer masters the bus, and a power-off follows. A process's fault never turns anything off: only a
 failed step or trial, or the driver's stop, does.
 
-**The next run,** from a power-off: `si_engines=10`, `si_engines_try=2`, `=1`, `si_engines_stop=1`. Power off.
+**With `02566029` everything passed in one power-on:** `si_engines=10`, `si_engines_try=2` (the fault told of once, as page `0x512345` of
+context 1, and every ring at work after it), `si_engines_try=1`, `si_engines_stop=1`. That meets S4b's and S4c's exits.
+**Still open:** why stopping the run list controller after a fault hangs the card. It matters to resetting a hung GPU.
 
 The files needed are `tahiti_pfp.bin`, `tahiti_me.bin`, `tahiti_ce.bin` and `tahiti_rlc.bin`, beside the two power management
 takes (18.27).
