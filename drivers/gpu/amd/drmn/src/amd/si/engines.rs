@@ -213,19 +213,21 @@ impl SiEngines {
         work: impl FnOnce(&Machine<'_>) -> T,
     ) -> T {
         let report = |event| match event {
-            Event::Failing(error, registers) => {
-                self.log(format_args!("failed: {error:x?}; before turning off:"));
-                for some in registers.chunks(6) {
-                    let mut line = String::new();
-                    for (register, value) in some {
-                        line.push_str(&alloc::format!(" {register:x}={value:08x}"));
-                    }
-                    self.log(format_args!("{line}"));
-                }
+            Event::Status(register, value) => {
+                self.log(format_args!("  {register:x}={value:08x}"));
             }
             event => {
                 self.log(format_args!("{event:x?}"));
-                if matches!(event, Event::Before(_) | Event::Trying(_)) {
+                // Before anything that has not been seen to be harmless.
+                if matches!(
+                    event,
+                    Event::Before(_)
+                        | Event::Trying(_)
+                        | Event::Faulted(_)
+                        | Event::Failing(_)
+                        | Event::Reading(_)
+                        | Event::TurningOff(_)
+                ) {
                     sleep(s, BEFORE_A_STEP_NS);
                 }
             }

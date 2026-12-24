@@ -2657,8 +2657,8 @@ it draws can be copied to the card `gop-kms` already makes. S3, the display of t
 | Part | Work | Exit |
 |---|---|---|
 | **S4a** (done) | The hardware's half, in `amdgpu::si`: address space, page tables, interrupt ring, graphics block, run list controller, command rings, DMA engines, packets | The machine's trace, in lockstep |
-| **S4b** (host tests done) | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
-| **S4c** (host tests done) | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
+| **S4b** (done, 18.30) | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
+| **S4c** (done, 18.30) | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
 | **S4d** | The render node, for `radeonsi` | Its requests by host tests; then a frame drawn on the machine |
 | **S4e** | The frame shown on the monitor, through `gop-kms` | The same scene as the processor drew on 2026-12-24, faster |
 
@@ -2702,8 +2702,9 @@ Nothing runs at attach.
 | `si_engines_state` (read) | where they have got to, and the interrupts by kind |
 
 **All up or all off.** A run that stops before step 10, as asked or by a failure, and a trial that fails, turn everything off
-again: DMA engines, command processor, run list controller, interrupts, translation, and last the PCI function's
-bus mastering, which is on only from step 5. A failure first logs 28 status registers as they were.
+again: DMA engines, command processor, interrupts, translation, and last the PCI function's
+bus mastering, which is on only from step 5. A failure is logged first, then the status of each part. Each part is named, and waited
+on for a second, before it is read and before it is turned off.
 
 **One run that writes per power-on, and either the engines or power management, not both yet.** Each refuses a GPU that is not as
 it was at power on, and the other leaves the memory engine running. Until that is joined up, the engines run at
@@ -2722,17 +2723,37 @@ packets, walks a process's directory and interrupts through the real handler:
 
 The model found one fault in the handler: an interrupt whose entry ended exactly at the ring's end was not seen until the next.
 
-**Not checked anywhere:** `drmn`'s half, and everything only silicon can say: that video memory is reached through BAR 0 before the
-graphics block is configured, that this GPU's message interrupts arrive, that the rings run with no power management.
+**On the machine (2026-12-24, `8f1d2639`),** bus 2's GPU from a cold boot, `kldload amdgpu` by hand:
 
-**The first run,** on the GPU at bus 2 from a cold boot, the machine idle, `kldload amdgpu` by hand. It needs `tahiti_pfp.bin`,
-`tahiti_me.bin`, `tahiti_ce.bin` and `tahiti_rlc.bin` beside the two files power management takes (18.27).
+- the checks: bus 2 passes with the reference's memory map; bus 6 refuses with `DisplaysOn(20)`, its picture undisturbed;
+- **all ten steps at the first try:** each of the five rings passed its test, wrote its fence and interrupted once; 32 compute units;
+  no fault;
+- **`si_engines_try=1` passed:** every ring worked in a process's address space;
+- **`si_engines_try=2`, the fault on purpose, ended in a machine check** that reset the Mac within seconds. It then started macOS, whose
+  report of the firmware's error record names two reads that were never answered: `0xa070c340`, in this GPU's register window the 64 bytes
+  from dword `0x30d0`, where `RLC_STAT` (`0x30d3`) is, and `0xa0760040`, the same card's sound function. So the whole card had
+  stopped answering.
 
-1. `sysctl dev.drmn.0.si_engines=0` passes; `dev.drmn.1` refuses with `DisplaysOn(20)`. Anything else stops here.
-2. `sysctl dev.drmn.0.si_engines=10`. A stop short of it gains nothing: each step is named before it is made, and a failure turns
-   everything off.
-3. `si_engines_try=1`, then `=2`.
-4. `si_engines_stop=1`; save the messages; **power off**.
+Nothing reads `RLC_STAT` in that trial but what follows a failure. With `6ba5a88e`, whose log names each part before it is touched and was
+followed over the network, two more runs:
+
+- **bring-up, trial 1, `si_engines_stop=1`: all passed,** the run list controller stopped and its status read included;
+- **bring-up, trial 2: the fault itself did no harm.** It was told of with the right page (`0x512345`), context (1) and direction, the DMA
+  engine went on and wrote its fence, and the status registers read afterwards were in order. **The trial was wrong:** the
+  handler counted the fault before it stored the particulars, and the trial looked in between. It then turned everything
+  off, and the machine was reset at `TurningOff(RunList)`.
+
+So the hang needs a fault before it and comes with stopping the run list controller, or reading its status. **Why is not known.** Since then a
+fault's particulars are stored before it is counted, and turning off leaves the run list controller running: it works in video memory
+alone, the GPU no longer masters the bus, and a power-off follows. A process's fault never turns anything off: only a
+failed step or trial, or the driver's stop, does.
+
+**With `02566029` everything passed in one power-on:** `si_engines=10`, `si_engines_try=2` (the fault told of once, as page `0x512345` of
+context 1, and every ring at work after it), `si_engines_try=1`, `si_engines_stop=1`. That meets S4b's and S4c's exits.
+**Still open:** why stopping the run list controller after a fault hangs the card. It matters to resetting a hung GPU.
+
+The files needed are `tahiti_pfp.bin`, `tahiti_me.bin`, `tahiti_ce.bin` and `tahiti_rlc.bin`, beside the two power management
+takes (18.27).
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
