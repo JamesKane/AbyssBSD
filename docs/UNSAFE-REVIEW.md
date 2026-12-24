@@ -5002,7 +5002,7 @@ Of drivers, in safe code:
 | `pcm` on `hdaa` detached with its streams running, and a stream freed its buffer without waiting for the engine | `stop` waits for the thread, the stream for the engine; a buffer whose engine does not stop is kept |
 | `hdac` and `xhci` on ACPI ignored a controller that did not stop | they say `still_running` |
 | `nvidia`: a detach left bus mastering off, and the flush page needs it | registering the page turns it on |
-| `vgapci` turns bus mastering on for its interrupt before `drmn` has reset the GPU | open (backlog X17) |
+| `vgapci` turns bus mastering on for its interrupt before `drmn` has reset the GPU | fixed: `drmn` turns it on once the translation hubs are set up, and at attach turns off what firmware left on |
 
 ## The cache type of a frame (backlog X18)
 

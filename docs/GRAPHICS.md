@@ -1776,7 +1776,9 @@ does not publish its ACPI tables.
 - **Attach.** `vgapci` maps a Southern Islands GPU's BAR 2 and nothing else: no video memory, DMA,
   interrupt or bus mastering. `drmn` takes it before the RDNA2 path, reads the memory size (all
   ones: no answer; zero: not initialised by firmware) and the leakage register, and decodes its
-  BIOS from `VFCT` without running a table. It writes no register. `gop-kms` keeps the display.
+  BIOS from `VFCT` without running a table. It writes no register of the GPU, but turns bus mastering off
+  in its PCI command register, which Apple's firmware leaves on (both GPUs, found 2026-12-24). `gop-kms`
+  keeps the display.
   The first boot on the machine will therefore log each GPU's leakage value. Tested by a register
   model (`amdgpu::si`); the `vgapci` and `drmn` glue has no model and has not run on the GPUs.
 
