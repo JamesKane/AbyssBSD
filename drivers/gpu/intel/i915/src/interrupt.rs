@@ -83,6 +83,11 @@ pub fn forget_vblank(w: &impl Write, p: Pipe) {
     w.write(pipe(p) + EVENTS, VBLANK);
 }
 
+/// Forgets errors recorded meanwhile: a pipe that starts or stops has some.
+pub fn forget_errors(w: &impl Write, p: Pipe) {
+    w.write(pipe(p) + EVENTS, UNDERRUN | FAULT);
+}
+
 /// What happened on a pipe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Events {

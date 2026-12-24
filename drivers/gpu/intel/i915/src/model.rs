@@ -4,7 +4,7 @@
 //! A register window for tests: it holds what is written, and stands in for
 //! the parts of the chip that answer.
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
@@ -19,6 +19,8 @@ pub(crate) struct Model {
     /// The mailbox's answers, by command and data; a missing one is refused.
     answers: RefCell<BTreeMap<(u32, u32), u32>>,
     log: RefCell<Vec<(u32, u32)>>,
+    /// No PLL locks or stops.
+    pub(crate) stuck: Cell<bool>,
 }
 
 impl Model {
@@ -50,6 +52,35 @@ impl Model {
         self.answers.borrow_mut().retain(|k, _| k.0 != command);
     }
 
+    /// The parts of the display engine that answer a write.
+    fn display(&self, offset: u32, value: u32) {
+        const WELLS: u32 = 0x4_5404;
+        const FIRMWARES_WELLS: u32 = 0x4_5400;
+        const PLL_STATUS: u32 = 0x6_c060;
+        let on = value >> 31;
+        match offset {
+            // A pipe runs.
+            0x7_0008 | 0x7_1008 | 0x7_2008 => self.set(offset, value & !(1 << 30) | on << 30),
+            // A port's buffer is idle.
+            0x6_4000 | 0x6_4100 | 0x6_4200 | 0x6_4300 | 0x6_4400 => {
+                self.set(offset, value & !(1 << 7) | (on ^ 1) << 7);
+            }
+            WELLS => {
+                let asked = (value | self.get(FIRMWARES_WELLS)) & 0xaaaa_aaaa;
+                self.set(offset, value & 0xaaaa_aaaa | asked >> 1);
+            }
+            0x4_6010 | 0x4_6014 | 0x4_6040 | 0x4_6060 if !self.stuck.get() => {
+                let id = [0x4_6010, 0x4_6014, 0x4_6040, 0x4_6060]
+                    .iter()
+                    .position(|o| *o == offset)
+                    .unwrap();
+                let status = self.get(PLL_STATUS) & !(1 << (id * 8));
+                self.set(PLL_STATUS, status | on << (id * 8));
+            }
+            _ => {}
+        }
+    }
+
     /// The writes since the last call.
     pub(crate) fn take_log(&self) -> Vec<(u32, u32)> {
         self.log.take()
@@ -72,6 +103,7 @@ impl Write for Model {
             return;
         }
         self.set(offset, value);
+        self.display(offset, value);
         if offset == MAILBOX && value >> 31 != 0 {
             let key = (value & 0xff, self.get(MAILBOX_DATA));
             let answer = self.answers.borrow().get(&key).copied();

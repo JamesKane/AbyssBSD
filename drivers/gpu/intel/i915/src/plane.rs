@@ -83,6 +83,8 @@ pub struct Picture {
     /// Where it goes in the pipe's picture.
     pub x: u32,
     pub y: u32,
+    /// Through the pipe's matrix, as [`crate::modeset::Setup::limited`] says.
+    pub limited: bool,
 }
 
 impl Picture {
@@ -139,10 +141,11 @@ pub fn show(w: &impl Write, pipe: Pipe, index: u8, picture: &Picture, share: &Sh
         w.write(at(register), 0);
     }
     w.write(at(plane::OFFSET), offset);
+    let matrix = if picture.limited { 1 << 23 } else { 0 };
     // On a plane that was off, this takes effect by itself.
     w.write(
         at(plane::CTL),
-        ENABLE | GAMMA_OFF | picture.format.control(),
+        ENABLE | GAMMA_OFF | matrix | picture.format.control(),
     );
     w.write(at(plane::SURF), surface);
 }
@@ -171,6 +174,8 @@ pub struct Cursor {
     /// Its corner, which may be outside the picture.
     pub x: i32,
     pub y: i32,
+    /// As [`Picture::limited`].
+    pub limited: bool,
 }
 
 /// The widths a cursor may have.
@@ -231,7 +236,8 @@ pub fn show_cursor(w: &impl Write, pipe: Pipe, cursor: &Cursor, share: &Share) {
         ENABLE | (cursor.height - 1)
     };
     w.write(at(pipe::CURSOR_PART), part);
-    w.write(at(pipe::CURSOR_CTL), cursor.size.control());
+    let matrix = if cursor.limited { 1 << 24 } else { 0 };
+    w.write(at(pipe::CURSOR_CTL), matrix | cursor.size.control());
     w.write(
         at(pipe::CURSOR_POS),
         coordinate(cursor.y) << 16 | coordinate(cursor.x),
@@ -308,6 +314,7 @@ mod tests {
         height: 1080,
         x: 0,
         y: 0,
+        limited: false,
     };
 
     #[test]
@@ -385,6 +392,7 @@ mod tests {
             height: 64,
             x: -5,
             y: 7,
+            limited: false,
         };
         show_cursor(&m, Pipe::B, &c, &share);
         assert_eq!(m.get(0x7_1080), 0x27);

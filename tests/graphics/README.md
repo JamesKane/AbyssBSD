@@ -27,6 +27,8 @@ Stock Wayland and Sway from FreeBSD 15.1 packages, unmodified, on the card under
   (`kmsflip [node [hold-seconds]]`).
 - `kmscheck.c`: checks flips, cache write-back and the cursor by the display's own checksum of each frame, with nobody
   looking (the Intel driver's `dev.drmn.0.checksum`). It fills the screen with noise, on purpose.
+- `modescheck.c`: sets every mode of every connected monitor and checks the rate, the checksums, a sleep and a wake
+  (the same driver). `modescheck /dev/dri/card1 5` shows each for five seconds, for someone who does look.
 
 ## Running it
 

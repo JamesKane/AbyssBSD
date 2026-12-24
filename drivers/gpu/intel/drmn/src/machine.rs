@@ -23,6 +23,9 @@ pub(crate) trait Machine: Send + Sync {
     fn delay_us(&self, us: u32);
     fn sleep_ms(&self, s: &Sleepable, ms: u32);
     fn now_ns(&self) -> u64;
+    fn log(&self, args: core::fmt::Arguments<'_>);
+    /// Tells user space that a monitor came or went.
+    fn notify_hotplug(&self, data: &str);
 }
 
 /// A machine as a register window.
@@ -102,5 +105,16 @@ impl Machine for Gpu {
 
     fn now_ns(&self) -> u64 {
         sched::now_ns()
+    }
+
+    fn log(&self, args: core::fmt::Arguments<'_>) {
+        bus::manager().log(format_args!("i915: {args}"));
+    }
+
+    fn notify_hotplug(&self, data: &str) {
+        // As drm-kmod says it (`drm_sysfs_connector_hotplug_event`):
+        // libudev-devd makes the "change" event of it that compositors wait
+        // for.
+        bus::manager().notify("DRM", "CONNECTOR", "HOTPLUG", Some(data));
     }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The display as a graphics card: the pipe firmware left running, in the
-//! mode it runs, with its first plane and its cursor. Buffers are shown where
+//! The display as a graphics card: the pipe firmware left running, with its
+//! first plane and its cursor, and the ports that send HDMI, one at a time. Buffers are shown where
 //! they are, through the global address space.
 //!
 //! The display takes what is programmed at the next vertical blanking, and
@@ -25,16 +25,19 @@ use drm::kms::{
 };
 use drm::{DriverInfo, DrmDriver, DumbLimits, KmsBuilder};
 use drm_fourcc::{Fourcc, format};
-use i915::display::{self, Active, Pipe};
+use i915::display::{self, Pipe};
+use i915::modeset;
 use i915::plane::{self, Colour, Cursor, CursorSize, Format, Picture};
-use i915::watermark::{self, Latency, Load, Shares, Timing};
+use i915::vbt::{Output, Port};
+use i915::watermark::Latency;
 use kms_check::Mode;
 use sched::Sleepable;
-use sync::SpinLock;
 
 use crate::global::{Global, Mapping};
+use crate::head::{self, Console, Head, Running, Shown, cursor_load};
 use crate::irq::Irq;
 use crate::machine::Io;
+use crate::monitor::{self, HdmiPort, Monitors};
 
 /// The largest picture a plane shows.
 const MAX_WIDTH: u32 = 5120;
@@ -69,7 +72,7 @@ fn pixel(f: Fourcc) -> Option<Format> {
 }
 
 /// The mode a pipe runs, as the interface has it.
-fn mode_of(a: &Active) -> Option<Mode> {
+fn mode_of(a: &display::Active) -> Option<Mode> {
     let n = |v: u32| u16::try_from(v).ok();
     let (h, v) = (a.horizontal, a.vertical);
     let flags = if a.sync_high.0 {
@@ -108,136 +111,12 @@ fn same_mode(a: &Mode, b: &Mode) -> bool {
     plain(a) == plain(b) && a.clock_khz.abs_diff(b.clock_khz) <= b.clock_khz / 200
 }
 
-/// What the display engine and its planes share.
-#[derive(Debug)]
-struct Head {
-    io: Io,
-    global: Arc<Global>,
-    irq: Arc<Irq>,
-    pipe: Pipe,
-    mode: Mode,
-    timing: Timing,
-    latency: Latency,
-    /// Firmware's surface, which the console draws on, and its share of the
-    /// buffer: kept ready, for a panic can neither compute nor wait.
-    console: Picture,
-    console_shares: Shares,
-    /// The frame count when something was last programmed.
-    programmed: AtomicU32,
-}
-
-impl Head {
-    fn frames(&self) -> u32 {
-        // A GPU that is gone reads nothing any more.
-        plane::frames(&self.io, self.pipe).unwrap_or(0)
-    }
-
-    /// The shares with these on the pipe. The first plane's is always that of
-    /// a whole picture of the deepest pixels, so that it does not change
-    /// while the cursor reads its own.
-    fn shares(&self, cursor: Option<Load>) -> Option<Shares> {
-        shares(&self.mode, &self.timing, &self.latency, cursor)
-    }
-
-    /// Shows the console: register writes, and nothing that waits.
-    fn show_console(&self) {
-        plane::hide_cursor(&self.io, self.pipe, &self.console_shares.cursor);
-        if let Some(share) = self.console_shares.planes.first() {
-            plane::show(&self.io, self.pipe, 0, &self.console, share);
-        }
-        self.touched();
-    }
-
-    /// Notes that something was programmed.
-    fn touched(&self) {
-        // Release: whoever sees this count has the writes behind it.
-        self.programmed.store(self.frames(), Ordering::Release);
-    }
-
-    /// Whether the display has taken what was programmed.
-    fn taken(&self) -> bool {
-        self.frames() != self.programmed.load(Ordering::Acquire)
-    }
-}
-
-fn shares(mode: &Mode, timing: &Timing, latency: &Latency, cursor: Option<Load>) -> Option<Shares> {
-    let whole = Load {
-        width: u32::from(mode.hdisplay),
-        height: u32::from(mode.vdisplay),
-        bytes_per_pixel: 4,
-        tiling: Picture::TILING,
-    };
-    let all = 0..watermark::BLOCKS;
-    watermark::share(all, true, timing, latency, &[Some(whole)], cursor)
-}
-
-/// A framebuffer the display reads, or did.
-#[derive(Debug)]
-struct Held {
-    fb: Arc<Fb>,
-    map: Arc<Mapping>,
-    /// The frame count when another took its place.
-    replaced: Option<u32>,
-}
-
-/// The framebuffers of a plane: at most one shown, and those it may still
-/// read.
-#[derive(Debug)]
-struct Shown(SpinLock<Vec<Held>>);
-
-impl Shown {
-    fn new() -> Self {
-        Self(SpinLock::new(Vec::new()))
-    }
-
-    /// The mapping of `fb`, if it is among them.
-    fn find(&self, fb: &Arc<Fb>) -> Option<Arc<Mapping>> {
-        let held = self.0.lock();
-        let h = held.iter().find(|h| Arc::ptr_eq(&h.fb, fb))?;
-        Some(Arc::clone(&h.map))
-    }
-
-    /// Notes that `new` is shown from the next frame on, instead of what was;
-    /// `frame` is the count now. Buffers replaced long enough ago go.
-    fn replace(&self, new: Option<(Arc<Fb>, Arc<Mapping>)>, frame: u32) {
-        /// What was replaced during a frame is read to its end; one more, for
-        /// a count read just before it changed.
-        const FRAMES: u32 = 2;
-        // Room made before the lock is taken; what goes, goes after it.
-        let mut keep = Vec::with_capacity(8);
-        let mut all;
-        {
-            let mut held = self.0.lock();
-            all = core::mem::take(&mut *held);
-            for h in &mut all {
-                h.replaced.get_or_insert(frame);
-            }
-            let again = |h: &Held| new.as_ref().is_some_and(|(fb, _)| Arc::ptr_eq(&h.fb, fb));
-            let read = |h: &Held| h.replaced.is_none_or(|at| frame.wrapping_sub(at) < FRAMES);
-            keep.extend(all.extract_if(.., |h| read(h) && !again(h)));
-            keep.extend(new.map(|(fb, map)| Held {
-                fb,
-                map,
-                replaced: None,
-            }));
-            *held = keep;
-        }
-        drop(all);
-    }
-
-    /// Lets go of all: the display reads none.
-    fn clear(&self) {
-        let gone = core::mem::take(&mut *self.0.lock());
-        drop(gone);
-    }
-}
-
 #[derive(Debug)]
 struct Crtc(Arc<Head>);
 
 impl CrtcHw for Crtc {
     fn vblank_enable(&self, on: bool) {
-        self.0.irq.vblank(self.0.pipe, on);
+        self.0.wait_for_frames(on);
     }
 
     fn vblank_interrupt(&self) -> bool {
@@ -249,30 +128,44 @@ impl CrtcHw for Crtc {
     }
 
     fn check(&self, u: &CrtcUpdate<'_>) -> Result<(), Errno> {
-        // Firmware's mode only, until the driver sets modes itself.
-        match (u.new.active, u.new.mode.as_ref()) {
-            (true, Some(m)) if !same_mode(m, &self.0.mode) => Err(Errno::EINVAL),
-            _ => Ok(()),
-        }
+        let (true, Some(m)) = (u.new.active, u.new.mode.as_ref()) else {
+            return Ok(());
+        };
+        let console = &self.0.console.running;
+        let can = match &console.setup {
+            // Any port will do: they differ in nothing that is checked here.
+            Some(setup) => {
+                monitor::setup(setup.to, m, true).is_some() && self.0.shares(m, None).is_some()
+            }
+            None => same_mode(m, &console.mode),
+        };
+        can.then_some(()).ok_or(Errno::EINVAL)
     }
 
-    fn commit(&self, _: &CrtcUpdate<'_>) {
-        // The planes took effect by themselves; this is the last of a commit.
-        // A pipe that is off is black: the link stays up.
+    fn commit(&self, u: &CrtcUpdate<'_>) {
+        // The planes took effect by themselves; this is the last of a commit,
+        // but for a mode set, which the encoder does. The core knows nothing
+        // of the console's turns: after one, the client's mode is set anew.
+        if let (true, false, Some(s)) = (u.new.active, u.modeset, u.s)
+            && !self.0.is_clients()
+            && let Err(e) = self.0.run_client(s, None)
+        {
+            self.0
+                .io
+                .0
+                .log(format_args!("the mode does not run: {e:?}"));
+        }
         self.0.irq.errors(self.0.pipe, true);
         self.0.touched();
     }
 }
 
 #[derive(Debug)]
-struct Primary {
-    head: Arc<Head>,
-    shown: Arc<Shown>,
-}
+struct Primary(Arc<Head>);
 
 impl PlaneHw for Primary {
     fn release(&self) {
-        self.shown.clear();
+        self.0.shown[0].clear();
     }
 
     fn formats(&self) -> &[Fourcc] {
@@ -298,23 +191,20 @@ impl PlaneHw for Primary {
     }
 
     fn commit(&self, u: &PlaneUpdate<'_>) {
-        let h = &self.head;
-        let shown =
+        let wanted =
             u.fb.filter(|_| u.visible.shown && u.crtc.is_some())
-                .and_then(|fb| self.show(fb, u));
-        if shown.is_none() {
-            plane::hide(&h.io, h.pipe, 0);
-        }
-        self.shown.replace(shown, h.frames());
+                .and_then(|fb| self.picture(fb, u));
+        let (picture, held) = wanted.unzip();
+        self.0.set_picture(picture);
+        self.0.shown[0].replace(held, self.0.frames());
     }
 }
 
 impl Primary {
-    /// Shows it, or `None` if it cannot be mapped.
-    fn show(&self, fb: &Arc<Fb>, u: &PlaneUpdate<'_>) -> Option<(Arc<Fb>, Arc<Mapping>)> {
-        let h = &self.head;
+    /// The picture and what holds it, or `None` if it cannot be mapped.
+    fn picture(&self, fb: &Arc<Fb>, u: &PlaneUpdate<'_>) -> Option<(Picture, Hold)> {
         let format = pixel(fb.format)?;
-        let map = map(&self.shown, &h.global, fb)?;
+        let map = map(&self.0.shown[0], &self.0.global, fb)?;
         let (src, dst) = (u.visible.src, u.visible.dst);
         let line = (src.y >> 16).checked_mul(fb.pitches[0])?;
         let picture = Picture {
@@ -328,11 +218,14 @@ impl Primary {
             height: dst.h,
             x: u32::try_from(dst.x).ok()?,
             y: u32::try_from(dst.y).ok()?,
+            limited: false,
         };
-        plane::show(&h.io, h.pipe, 0, &picture, h.console_shares.planes.first()?);
-        Some((Arc::clone(fb), map))
+        Some((picture, (Arc::clone(fb), map)))
     }
 }
+
+/// A framebuffer that is shown, and where.
+type Hold = (Arc<Fb>, Arc<Mapping>);
 
 /// `fb`'s mapping: the one it has, or a new one.
 fn map(shown: &Shown, global: &Arc<Global>, fb: &Arc<Fb>) -> Option<Arc<Mapping>> {
@@ -343,24 +236,11 @@ fn map(shown: &Shown, global: &Arc<Global>, fb: &Arc<Fb>) -> Option<Arc<Mapping>
 }
 
 #[derive(Debug)]
-struct CursorPlane {
-    head: Arc<Head>,
-    shown: Arc<Shown>,
-}
-
-/// The cursor's load on the buffer.
-fn cursor_load(size: CursorSize, height: u32) -> Load {
-    Load {
-        width: size.width(),
-        height,
-        bytes_per_pixel: 4,
-        tiling: Picture::TILING,
-    }
-}
+struct CursorPlane(Arc<Head>);
 
 impl PlaneHw for CursorPlane {
     fn release(&self) {
-        self.shown.clear();
+        self.0.shown[1].clear();
     }
 
     fn formats(&self) -> &[Fourcc] {
@@ -385,54 +265,84 @@ impl PlaneHw for CursorPlane {
             && (src.x, src.y) == (0, 0)
             && (src.w, src.h) == (dst.w << 16, dst.h << 16)
             && (8..=dst.w).contains(&dst.h);
-        if !fits || self.head.shares(Some(cursor_load(size, dst.h))).is_none() {
+        if !fits
+            || self
+                .0
+                .shares(&self.0.mode(), Some(cursor_load(size, dst.h)))
+                .is_none()
+        {
             return Err(Errno::EINVAL);
         }
         Ok(())
     }
 
     fn commit(&self, u: &PlaneUpdate<'_>) {
-        let h = &self.head;
-        let shown =
+        let wanted =
             u.fb.filter(|_| u.visible.shown && u.crtc.is_some())
-                .and_then(|fb| self.show(fb, u));
-        if shown.is_none() {
-            plane::hide_cursor(&h.io, h.pipe, &h.console_shares.cursor);
-        }
-        self.shown.replace(shown, h.frames());
+                .and_then(|fb| self.cursor(fb, u));
+        let (cursor, held) = wanted.unzip();
+        self.0.set_cursor(cursor);
+        self.0.shown[1].replace(held, self.0.frames());
     }
 }
 
 impl CursorPlane {
-    fn show(&self, fb: &Arc<Fb>, u: &PlaneUpdate<'_>) -> Option<(Arc<Fb>, Arc<Mapping>)> {
-        let h = &self.head;
+    fn cursor(&self, fb: &Arc<Fb>, u: &PlaneUpdate<'_>) -> Option<(Cursor, Hold)> {
         let dst = u.new.dst;
-        let size = CursorSize::from_width(dst.w)?;
-        let shares = h.shares(Some(cursor_load(size, dst.h)))?;
-        let map = map(&self.shown, &h.global, fb)?;
+        let map = map(&self.0.shown[1], &self.0.global, fb)?;
         let cursor = Cursor {
             address: map.address,
-            size,
+            size: CursorSize::from_width(dst.w)?,
             height: dst.h,
             // Not clipped: the hardware does that.
             x: dst.x,
             y: dst.y,
+            limited: false,
         };
-        plane::show_cursor(&h.io, h.pipe, &cursor, &shares.cursor);
-        Some((Arc::clone(fb), map))
+        Some((cursor, (Arc::clone(fb), map)))
     }
 }
 
-/// The link firmware set up, left as it is.
+/// A connector and the port behind it.
 #[derive(Debug)]
 struct Link {
+    head: Arc<Head>,
     connector: u32,
-    mode: Mode,
+    /// `None` for firmware's link when only firmware can set it up.
+    port: Option<HdmiPort>,
+}
+
+impl Link {
+    /// Whether firmware showed its picture here.
+    fn is_firmwares(&self) -> bool {
+        let setup = &self.head.console.running.setup;
+        self.port.as_ref().map(HdmiPort::port) == setup.map(|s| s.to.port)
+    }
 }
 
 impl EncoderHw for Link {
     fn kind(&self) -> u32 {
         DRM_MODE_ENCODER_TMDS
+    }
+
+    fn enable(&self, s: &Sleepable, _: usize, mode: &Mode) {
+        let wanted = match &self.port {
+            Some(p) => Running {
+                mode: *mode,
+                setup: p.setup(mode).or_else(|| p.setup_anyway(mode)),
+            },
+            None => self.head.console.running,
+        };
+        if let Err(e) = self.head.run_client(s, Some(wanted)) {
+            self.head.io.0.log(format_args!(
+                "{}x{} at {} kHz does not run: {e:?}",
+                mode.hdisplay, mode.vdisplay, mode.clock_khz
+            ));
+        }
+    }
+
+    fn disable(&self, s: &Sleepable) {
+        self.head.stop_client(s);
     }
 }
 
@@ -442,11 +352,34 @@ impl ConnectorHw for Link {
     }
 
     fn detect(&self) -> Connection {
-        Connection::Connected
+        // A line that is up is not yet a monitor: some machines have one up
+        // with nothing there. Firmware saw one on its own.
+        let there = self.port.as_ref().is_none_or(|p| {
+            p.line(&self.head.io) && (p.monitor().is_some() || self.is_firmwares())
+        });
+        if there {
+            Connection::Connected
+        } else {
+            Connection::Disconnected
+        }
     }
 
     fn modes(&self) -> Vec<Mode> {
-        alloc::vec![self.mode]
+        let mut modes = self.port.as_ref().map_or_else(Vec::new, HdmiPort::modes);
+        modes.retain(|m| self.head.shares(m, None).is_some());
+        if modes.is_empty() && self.is_firmwares() {
+            modes.push(self.head.console.running.mode);
+        }
+        modes
+    }
+
+    fn edid(&self) -> Option<Vec<u8>> {
+        Some(self.port.as_ref()?.monitor()?.id.clone())
+    }
+
+    fn size_mm(&self) -> (u32, u32) {
+        let monitor = self.port.as_ref().and_then(HdmiPort::monitor);
+        monitor.map_or((0, 0), |m| m.size_mm)
     }
 }
 
@@ -469,9 +402,11 @@ pub(crate) enum Refused {
 pub(crate) struct Firmware {
     pipe: Pipe,
     mode: Mode,
-    timing: Timing,
     console: Picture,
     connector: u32,
+    /// The port, and whether it takes HDMI's packets, if it is not a
+    /// DisplayPort link.
+    port: Option<(Port, bool)>,
 }
 
 impl Firmware {
@@ -499,11 +434,6 @@ pub(crate) fn firmware(state: &display::State) -> Result<Firmware, Refused> {
     Ok(Firmware {
         pipe: a.pipe,
         mode,
-        timing: Timing {
-            pixel_khz: mode.clock_khz,
-            htotal: a.horizontal.total,
-            vblank: a.vertical.total - a.vertical.active,
-        },
         console: Picture {
             format: Format {
                 colour: Colour::Rgb888,
@@ -517,12 +447,18 @@ pub(crate) fn firmware(state: &display::State) -> Result<Firmware, Refused> {
             height: p.height,
             x: 0,
             y: 0,
+            limited: false,
         },
         connector: match a.mode {
             display::Mode::DisplayPort | display::Mode::DisplayPortMultiStream => {
                 DRM_MODE_CONNECTOR_DISPLAYPORT
             }
             _ => DRM_MODE_CONNECTOR_HDMIA,
+        },
+        port: match a.mode {
+            display::Mode::Hdmi => a.port.map(|p| (p, true)),
+            display::Mode::Dvi => a.port.map(|p| (p, false)),
+            _ => None,
         },
     })
 }
@@ -531,7 +467,17 @@ pub(crate) fn firmware(state: &display::State) -> Result<Firmware, Refused> {
 pub(crate) struct Card {
     kms: Kms,
     head: Arc<Head>,
-    shown: [Arc<Shown>; 2],
+    ports: Vec<HdmiPort>,
+    /// Its number, once it has one.
+    unit: AtomicU32,
+}
+
+/// What the worker knows of a port.
+#[derive(Debug)]
+pub(crate) struct Watched {
+    line: bool,
+    /// How often a monitor that does not answer is still asked.
+    tries: u8,
 }
 
 impl core::fmt::Debug for Card {
@@ -543,28 +489,48 @@ impl core::fmt::Debug for Card {
 }
 
 /// Makes the card over what firmware left, and gives its picture the whole
-/// display buffer.
+/// display buffer. `outputs` are the ports the board has, with what is known
+/// of their monitors.
 pub(crate) fn create(
     io: Io,
     global: Arc<Global>,
     irq: Arc<Irq>,
     fw: &Firmware,
     latency: Latency,
+    outputs: &[Output],
+    monitors: &Arc<Monitors>,
 ) -> Result<Arc<Card>, Refused> {
-    let console_shares = shares(&fw.mode, &fw.timing, &latency, None).ok_or(Refused::Watermarks)?;
-    let head = Arc::new(Head {
-        io,
-        global,
-        irq,
-        pipe: fw.pipe,
-        mode: fw.mode,
-        timing: fw.timing,
-        latency,
-        console: fw.console,
-        console_shares,
-        programmed: AtomicU32::new(0),
+    let shares = head::shares(&fw.mode, &latency, None).ok_or(Refused::Watermarks)?;
+    let mut ports: Vec<_> = outputs
+        .iter()
+        .filter(|o| o.hdmi && !o.internal)
+        .map(|o| HdmiPort {
+            output: *o,
+            monitors: Arc::clone(monitors),
+        })
+        .collect();
+    // Its mode can be set again only if this driver would set it the same.
+    let setup = fw.port.and_then(|(port, hdmi)| {
+        let p = ports.iter().find(|p| p.port() == port)?;
+        p.firmwares(&fw.mode, hdmi)
+            .filter(|s| modeset::runs(&io, fw.pipe, s))
     });
-    let shown = [(); 2].map(|()| Arc::new(Shown::new()));
+    if setup.is_none() {
+        ports.clear();
+        io.0.log(format_args!(
+            "firmware's link is not one to set anew: its mode only"
+        ));
+    }
+    let console = Console {
+        running: Running {
+            mode: fw.mode,
+            setup,
+        },
+        picture: fw.console,
+        shares,
+    };
+    let head = Arc::new(Head::new(io, global, irq, fw.pipe, latency, console));
+
     let mut b = KmsBuilder::new(KmsLimits {
         min_width: 1,
         max_width: plane::MAX_PITCH_PIXELS,
@@ -572,35 +538,116 @@ pub(crate) fn create(
         max_height: plane::MAX_PITCH_PIXELS,
     });
     let c = b.crtc(Arc::new(Crtc(Arc::clone(&head))));
-    let primary = Primary {
-        head: Arc::clone(&head),
-        shown: Arc::clone(&shown[0]),
-    };
+    let primary = Primary(Arc::clone(&head));
     b.plane(Arc::new(primary), PlaneKind::Primary, 1 << c);
-    let cursor = CursorPlane {
-        head: Arc::clone(&head),
-        shown: Arc::clone(&shown[1]),
-    };
+    let cursor = CursorPlane(Arc::clone(&head));
     b.plane(Arc::new(cursor), PlaneKind::Cursor, 1 << c);
-    let link = Arc::new(Link {
-        connector: fw.connector,
-        mode: fw.mode,
-    });
-    let e = b.encoder(Arc::clone(&link) as _, 1 << c, 0);
-    b.connector(link, &[e]);
+    let mut links: Vec<_> = ports
+        .iter()
+        .map(|p| (DRM_MODE_CONNECTOR_HDMIA, Some(p.clone())))
+        .collect();
+    if links.is_empty() {
+        links.push((fw.connector, None));
+    }
+    for (connector, port) in links {
+        let link = Arc::new(Link {
+            head: Arc::clone(&head),
+            connector,
+            port,
+        });
+        let e = b.encoder(Arc::clone(&link) as _, 1 << c, 0);
+        b.connector(link, &[e]);
+    }
     let kms = b.build().map_err(Refused::Core)?;
     head.show_console();
     head.irq.errors(head.pipe, true);
     plane::checksums(&head.io, head.pipe, true);
-    Ok(Arc::new(Card { kms, head, shown }))
+    Ok(Arc::new(Card {
+        kms,
+        head,
+        ports,
+        unit: AtomicU32::new(0),
+    }))
 }
 
 impl Card {
+    pub(crate) fn head(&self) -> &Arc<Head> {
+        &self.head
+    }
+
+    pub(crate) fn set_unit(&self, unit: u32) {
+        self.unit.store(unit, Ordering::Release);
+    }
+
     /// A frame began on `pipe` at `now_ns`.
     pub(crate) fn frame(&self, s: &Sleepable, pipe: Pipe, now_ns: u64) {
         if pipe == self.head.pipe {
             self.kms.vblank(s, 0, now_ns);
         }
+    }
+
+    /// The ports as they are now, for [`Card::round`].
+    pub(crate) fn watch(&self) -> Vec<Watched> {
+        let watched = |p: &HdmiPort| Watched {
+            line: p.line(&self.head.io),
+            tries: 2,
+        };
+        self.ports.iter().map(watched).collect()
+    }
+
+    /// The worker's round: a frame for whoever waits for one of a pipe that
+    /// is off, the console's mode, and the monitors that came or went.
+    pub(crate) fn round(&self, s: &Sleepable, watch: &mut [Watched]) {
+        if self.head.take_starved() {
+            self.kms.vblank(s, 0, self.head.io.0.now_ns());
+        }
+        self.head.restore_console(s);
+        for (n, (port, seen)) in self.ports.iter().zip(watch).enumerate() {
+            if self.look(s, port, seen) {
+                let id = self.kms.connector_ids().get(n).copied().unwrap_or(0);
+                let unit = self.unit.load(Ordering::Acquire);
+                self.head
+                    .io
+                    .0
+                    .notify_hotplug(&alloc::format!("cdev=dri/card{unit} connector={id}"));
+            }
+        }
+    }
+
+    /// Whether `port`'s monitor came or went.
+    fn look(&self, s: &Sleepable, port: &HdmiPort, seen: &mut Watched) -> bool {
+        /// A line that is down for less is a monitor that asks for notice, or
+        /// a plug being pushed in.
+        const SETTLE_MS: u32 = 300;
+        /// Some take seconds to answer after they are plugged in.
+        const TRIES: u8 = 8;
+        let io = &self.head.io;
+        let letter = port.port().letter();
+        let line = port.line(io);
+        if line != seen.line {
+            io.0.sleep_ms(s, SETTLE_MS);
+            if port.line(io) != line {
+                return false;
+            }
+            *seen = Watched { line, tries: TRIES };
+        }
+        if !line {
+            let had = port.monitor().is_some();
+            if had {
+                port.monitors.forget(port.port());
+                io.0.log(format_args!("port {letter}: the monitor is gone"));
+            }
+            return had;
+        }
+        if seen.tries == 0 || port.monitor().is_some() {
+            return false;
+        }
+        seen.tries -= 1;
+        let came = port.monitors.read(io, s, &port.output);
+        if came {
+            io.0.log(format_args!("port {letter}: a monitor"));
+        }
+        came
     }
 
     /// Lets the display go, as firmware would have it.
@@ -661,21 +708,23 @@ impl DrmDriver for Card {
     }
 
     fn last_close(&self) {
-        // The console is shown again. What the client showed is held until
-        // the display is seen to have left it.
-        self.head.show_console();
-        for s in &self.shown {
+        // The console is shown again, by the worker if it takes a mode set.
+        // What the client showed is held until the display is seen to have
+        // left it.
+        self.head.return_console();
+        for s in &self.head.shown {
             s.replace(None, self.head.frames());
         }
     }
 
     fn release_display(&self, s: &Sleepable) -> bool {
-        self.head.show_console();
+        self.head.return_console();
+        self.head.restore_console(s);
         self.settle(s)
     }
 
     fn panic_restore(&self) {
-        self.head.show_console();
+        self.head.panic();
     }
 }
 

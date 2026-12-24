@@ -62,6 +62,33 @@ pub fn read(
     Err(Error::TimedOut)
 }
 
+/// Lets memory's clock change with load, or has it stay (`skl_sagv_enable`,
+/// `skl_sagv_disable`).
+///
+/// # Errors
+///
+/// [`Error`].
+pub fn memory_clock_may_change(
+    w: &(impl Registers + Write),
+    may: bool,
+    pause_us: &dyn Fn(u32),
+) -> Result<(), Error> {
+    const STAY: u32 = 0;
+    const CHANGE: u32 = 3;
+    const STAYS: u32 = 1 << 0;
+    if may {
+        return read(w, MEMORY_CLOCK, CHANGE, pause_us).map(|_| ());
+    }
+    // It answers at once, and says when it is so.
+    for _ in 0..30 {
+        if read(w, MEMORY_CLOCK, STAY, pause_us)? & STAYS != 0 {
+            return Ok(());
+        }
+        pause_us(100);
+    }
+    Err(Error::TimedOut)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +101,19 @@ mod tests {
         assert_eq!(read(&m, MEMORY_LATENCY, 1, &|_| ()), Ok(77));
         m.refuse(MEMORY_LATENCY);
         assert_eq!(read(&m, MEMORY_LATENCY, 1, &|_| ()), Err(Error::Refused(1)));
+        assert_eq!(
+            memory_clock_may_change(&m, false, &|_| ()),
+            Err(Error::Refused(1))
+        );
+        m.answer(MEMORY_CLOCK, 0, 0);
+        m.answer(MEMORY_CLOCK, 3, 0);
+        assert_eq!(memory_clock_may_change(&m, true, &|_| ()), Ok(()));
+        assert_eq!(
+            memory_clock_may_change(&m, false, &|_| ()),
+            Err(Error::TimedOut)
+        );
+        m.answer(MEMORY_CLOCK, 0, 1);
+        assert_eq!(memory_clock_may_change(&m, false, &|_| ()), Ok(()));
         m.set(MAILBOX, BUSY);
         assert_eq!(read(&m, MEMORY_LATENCY, 1, &|_| ()), Err(Error::Busy));
     }

@@ -49,6 +49,25 @@ pub const PCH_PORT_HOTPLUG: u32 = 0xc_4030;
 pub const SFUSE_STRAP: u32 = 0xc_2014;
 pub const PCH_RAWCLK_FREQ: u32 = 0xc_6204;
 
+/// The current boost of the ports' transmitters.
+pub const TX_BOOST: u32 = 0x6_c00c;
+/// The first signal level of port A; [`LEVELS_STRIDE`] on for each of the
+/// others. Two registers to a level.
+pub const SIGNAL_LEVELS_A: u32 = 0x6_4e00;
+pub const LEVELS_STRIDE: u32 = 0x60;
+/// The level HDMI uses, of ten.
+pub const HDMI_LEVEL: u32 = 9;
+/// Workaround bits of transcoder A; four bytes on for B, C and the panel's.
+pub const CHICKEN_TRANS_A: u32 = 0x4_20c0;
+/// How long a line takes on pipe A; four bytes on for each of the others.
+pub const LINE_TIME_A: u32 = 0x4_5270;
+/// Pipe A's colour matrix, 0x100 on for each of the others: nine
+/// coefficients in six registers, the mode, and the offsets before and after.
+pub const MATRIX_A: u32 = 0x4_9010;
+pub const MATRIX_MODE_A: u32 = 0x4_9028;
+/// Pipe A's colour table's kind; 0x800 on for each of the others.
+pub const GAMMA_MODE_A: u32 = 0x4_a480;
+
 /// The distance between a register of pipe or transcoder A and B's.
 pub const PIPE_STRIDE: u32 = 0x1000;
 /// The internal panel's transcoder, counted from transcoder A.
@@ -62,6 +81,14 @@ pub mod transcoder {
     pub const VTOTAL: u32 = 0x6_000c;
     pub const VBLANK: u32 = 0x6_0010;
     pub const VSYNC: u32 = 0x6_0014;
+    pub const VSYNC_SHIFT: u32 = 0x6_0028;
+    pub const MULTIPLIER: u32 = 0x6_002c;
+    /// Which of the packets below are sent.
+    pub const PACKETS: u32 = 0x6_0200;
+    /// What the picture is (the AVI info frame).
+    pub const PICTURE_PACKET: u32 = 0x6_0220;
+    /// A vendor's own, HDMI's here.
+    pub const VENDOR_PACKET: u32 = 0x6_0260;
     pub const DDI_FUNC_CTL: u32 = 0x6_0400;
     pub const CONF: u32 = 0x7_0008;
 }
@@ -76,6 +103,7 @@ pub mod pipe {
     /// The line being scanned out.
     pub const DSL: u32 = 0x7_0000;
     pub const MISC: u32 = 0x7_0030;
+    pub const BOTTOM_COLOUR: u32 = 0x7_0034;
     pub const FRAME_COUNT: u32 = 0x7_0040;
     pub const CURSOR_CTL: u32 = 0x7_0080;
     pub const CURSOR_BASE: u32 = 0x7_0084;

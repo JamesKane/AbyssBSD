@@ -85,7 +85,12 @@ impl Irq {
 
     /// Has `p` tell of its next error, or no more.
     pub(crate) fn errors(&self, p: Pipe, on: bool) {
-        self.change(p, |w| w.errors = on);
+        self.change(p, |w| {
+            if on && !w.errors {
+                interrupt::forget_errors(&self.io, p);
+            }
+            w.errors = on;
+        });
     }
 }
 

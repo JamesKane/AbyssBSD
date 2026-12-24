@@ -2,8 +2,8 @@
 //! `drmn` for Intel graphics, as `drmn0` under `vgapci0`
 //! (docs/INTEL-GPU.md). It is loaded as `i915kms.ko`, FreeBSD's name for it.
 //!
-//! It takes the display over as firmware left it, in the mode it runs, and
-//! makes it a graphics card that shows buffers where they are. A display it
+//! It takes the display over as firmware left it, makes it a graphics card
+//! that shows buffers where they are, and sets the modes HDMI monitors take. A display it
 //! does not understand stays firmware's. The engines that draw are asleep
 //! still. On request, under `dev.drmn.N`:
 //!
@@ -25,8 +25,11 @@ extern crate std;
 
 mod card;
 mod global;
+mod head;
 mod irq;
 mod machine;
+mod monitor;
+mod worker;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -39,7 +42,7 @@ use core::sync::atomic::Ordering;
 use bus::{AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason};
 use drm::DrmDriver;
 use i915::gtt::{self, Target};
-use i915::{Chip, Registers, display, gmbus, plane, regs, vbt, watermark};
+use i915::{Chip, Registers, display, plane, regs, vbt, watermark};
 use sched::Sleepable;
 use sync::SpinLock;
 use vgapci::Aperture;
@@ -48,6 +51,7 @@ use crate::card::Card;
 use crate::global::Global;
 use crate::irq::{Irq, Sink};
 use crate::machine::Io;
+use crate::monitor::Monitors;
 
 /// `drmnN` on an Intel GPU.
 #[derive(Debug)]
@@ -85,8 +89,8 @@ struct Gpu {
     /// Entries in the global page table.
     entries: u32,
     outputs: Vec<vbt::Output>,
-    /// The identification of the monitor on each port that has one.
-    monitors: SpinLock<Vec<(vbt::Port, Vec<u8>)>>,
+    /// The monitor on each port that has one.
+    monitors: Arc<Monitors>,
     irq: SpinLock<Option<Arc<Irq>>>,
 }
 
@@ -129,50 +133,17 @@ impl Gpu {
         Some(out)
     }
 
-    /// Reads the identification of each monitor over its I2C wires. Not of
-    /// one on DisplayPort: that has none.
+    /// Asks each monitor over its I2C wires what it is. Not one on
+    /// DisplayPort: that has none.
     fn identify(&self, s: &Sleepable) {
-        let mut found = Vec::new();
         for o in self.outputs.iter().filter(|o| o.hdmi && !o.internal) {
-            let bus = gmbus::Bus {
-                registers: &self.io,
-                pins: o.ddc_pin,
-                pause_us: &|us| self.io.0.sleep_ms(s, us.div_ceil(1000)),
-            };
-            if let Ok(id) = bus.identification() {
-                found.push((o.port, id));
-            }
+            self.monitors.read(&self.io, s, o);
         }
-        *self.monitors.lock() = found;
     }
 
     /// The monitors, by what they say of themselves.
     fn monitors(&self) -> Option<String> {
-        let monitors = self.monitors.lock().clone();
-        let mut out = String::new();
-        for (port, id) in monitors {
-            let _ = write!(out, "port {}: ", port.letter());
-            match edid::parse(&id) {
-                Ok(e) => {
-                    let name = e.name.as_deref().unwrap_or("no name");
-                    let _ = writeln!(out, "{name}, {}x{} mm", e.size_mm.0, e.size_mm.1);
-                    for m in &e.modes {
-                        let _ = writeln!(out, "  {m:?}");
-                    }
-                }
-                Err(e) => {
-                    let _ = writeln!(out, "{e:?}");
-                }
-            }
-            for line in id.chunks(32) {
-                out.push_str("  ");
-                for b in line {
-                    let _ = write!(out, "{b:02x}");
-                }
-                out.push('\n');
-            }
-        }
-        Some(out)
+        Some(self.monitors.describe())
     }
 
     /// Each running pipe's frame count and that frame's checksum.
@@ -241,8 +212,16 @@ impl Drmn {
         let irq = Arc::new(Irq::new(io.clone(), state.power_well_2));
         let global = Global::take_over(io.clone(), self.gpu.entries, &plan)
             .ok_or("the page table: no scratch page")?;
-        let card = card::create(io.clone(), Arc::new(global), Arc::clone(&irq), &fw, latency)
-            .map_err(|e| alloc::format!("{e:?}"))?;
+        let card = card::create(
+            io.clone(),
+            Arc::new(global),
+            Arc::clone(&irq),
+            &fw,
+            latency,
+            &self.gpu.outputs,
+            &self.gpu.monitors,
+        )
+        .map_err(|e| alloc::format!("{e:?}"))?;
 
         // The interrupt first: a client may ask for a frame at once.
         let pci = aperture.pci();
@@ -264,6 +243,12 @@ impl Drmn {
                 return Err(alloc::format!("not registered: {e:?}"));
             }
         };
+        card.set_unit(node.unit());
+        if !worker::start(&card) {
+            self.log(format_args!(
+                "no worker: monitors that come or go go unnoticed"
+            ));
+        }
         let at = pci.function.addr;
         let busid = alloc::format!(
             "pci:{:04x}:{:02x}:{:02x}.{}",
@@ -379,7 +364,7 @@ impl Driver for Drmn {
             io: Io(Arc::new(machine::Gpu(registers.0.clone()))),
             entries,
             outputs,
-            monitors: SpinLock::new(Vec::new()),
+            monitors: Arc::default(),
             irq: SpinLock::new(None),
         };
         let base = u64::from(pci.read32(regs::BSM) & 0xfff0_0000);
@@ -444,6 +429,7 @@ impl Driver for Drmn {
             return;
         };
         let s = cx.sleepable();
+        r.card.head().bell.dismiss(s);
         r.node.unregister(s);
         // The console's picture, which is firmware's memory, stays on the
         // screen for whoever comes next.

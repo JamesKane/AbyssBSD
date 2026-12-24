@@ -144,6 +144,13 @@ pub fn read(r: &impl Registers) -> Option<State> {
     })
 }
 
+/// Whether something is plugged into `port`, by its hot-plug line.
+pub fn plugged(r: &impl Registers, port: Port) -> Option<bool> {
+    let lines = r.read(regs::SDEISR)?;
+    // All ones: the device is gone.
+    Some(lines != u32::MAX && lines & hotplug_bit(port) != 0)
+}
+
 /// The port's bit in the south display's interrupt registers.
 const fn hotplug_bit(p: Port) -> u32 {
     match p {
@@ -237,6 +244,11 @@ fn port_pll(control: u32, port: Port) -> Option<u8> {
     let n = port.index();
     (control & (1 << (n + 15)) == 0)
         .then(|| u8::try_from((control >> (n * 3 + 1)) & 3).unwrap_or(0))
+}
+
+/// The clock `port` gets, in kHz.
+pub(crate) fn port_clock(r: &impl Registers, port: Port) -> Option<u32> {
+    pll_clock(r, port_pll(r.read(regs::DPLL_CTRL2)?, port)?)?
 }
 
 /// PLL `id`'s output for a port in kHz: `None` inside for settings with no
@@ -442,6 +454,34 @@ pub fn registers(power_well_2: bool) -> impl Iterator<Item = u32> {
         .chain(dividers)
         .chain(ports)
         .chain(clocks)
+        .chain(pipes)
+        .chain(link_registers(power_well_2))
+}
+
+/// What a port sends besides the picture, and how strongly.
+fn link_registers(power_well_2: bool) -> impl Iterator<Item = u32> {
+    let level =
+        |port: u32| regs::SIGNAL_LEVELS_A + port * regs::LEVELS_STRIDE + regs::HDMI_LEVEL * 8;
+    let levels = (0..5).flat_map(move |p| [level(p), level(p) + 4]);
+    let chicken = (0..4).map(|n| regs::CHICKEN_TRANS_A + n * 4);
+    let lines = (0..3).map(|n| regs::LINE_TIME_A + n * 4);
+    let pipes = (0..3).filter(move |_| power_well_2).flat_map(|n| {
+        let matrix = [0, 4, 8, 12, 16, 20, 24, 32, 36, 40, 48, 52, 56]
+            .into_iter()
+            .map(move |at| regs::MATRIX_A + at + n * 0x100);
+        let packet = (0..8).map(|w| transcoder::PICTURE_PACKET + w * 4);
+        let own = [transcoder::MULTIPLIER, transcoder::PACKETS]
+            .into_iter()
+            .chain(packet)
+            .chain([pipe::BOTTOM_COLOUR])
+            .map(move |reg| reg + n * regs::PIPE_STRIDE);
+        matrix.chain([regs::GAMMA_MODE_A + n * 0x800]).chain(own)
+    });
+    [regs::TX_BOOST]
+        .into_iter()
+        .chain(levels)
+        .chain(chicken)
+        .chain(lines)
         .chain(pipes)
 }
 

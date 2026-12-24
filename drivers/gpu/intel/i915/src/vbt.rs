@@ -69,10 +69,15 @@ pub struct Output {
     pub display_port: bool,
     /// A panel inside the machine.
     pub internal: bool,
-    /// The table's number for the wires of the monitor's EDID.
-    pub ddc_pin: u8,
+    /// The wires of the monitor's EDID, as the I2C controller numbers them.
+    /// `None` for a number the table's own list does not have.
+    pub ddc_pin: Option<u8>,
     /// The port whose DisplayPort side channel it uses.
     pub aux: Option<Port>,
+    /// The transmitter's signal level for HDMI, by the table's numbers.
+    pub hdmi_level: Option<u8>,
+    /// Extra current for HDMI.
+    pub hdmi_boost: Option<u8>,
 }
 
 /// The table, as far as it is used.
@@ -130,7 +135,7 @@ pub fn parse(b: &[u8]) -> Result<Vbt, Error> {
     let ports = block(b, header, GENERAL_DEFINITIONS)?.ok_or(Error::NoPorts)?;
     Ok(Vbt {
         version,
-        outputs: outputs(ports)?,
+        outputs: outputs(ports, version)?,
     })
 }
 
@@ -150,7 +155,7 @@ fn block(b: &[u8], mut at: usize, id: u8) -> Result<Option<&[u8]>, Error> {
 
 /// The ports in the general definitions: a header of five bytes, whose last
 /// is the size of an entry, and the entries.
-fn outputs(b: &[u8]) -> Result<Vec<Output>, Error> {
+fn outputs(b: &[u8], version: u16) -> Result<Vec<Output>, Error> {
     const HEADER: usize = 5;
     /// Up to the side channel's byte.
     const ENTRY_MIN: usize = 26;
@@ -158,15 +163,22 @@ fn outputs(b: &[u8]) -> Result<Vec<Output>, Error> {
     if entry < ENTRY_MIN {
         return Err(Error::NoPorts);
     }
-    Ok(b[HEADER..].chunks_exact(entry).filter_map(output).collect())
+    Ok(b[HEADER..]
+        .chunks_exact(entry)
+        .filter_map(|e| output(e, version))
+        .collect())
 }
 
 /// One entry, if it is in use and for a port this display engine has.
-fn output(e: &[u8]) -> Option<Output> {
+fn output(e: &[u8], version: u16) -> Option<Output> {
     const INTERNAL: u16 = 1 << 12;
     const NOT_HDMI: u16 = 1 << 11;
     const TMDS: u16 = 1 << 4;
     const DISPLAY_PORT: u16 = 1 << 2;
+    const BOOST: u8 = 1 << 3;
+    /// The versions that brought the signal level, and the boost.
+    const LEVEL_SINCE: u16 = 158;
+    const BOOST_SINCE: u16 = 196;
     let kind = u16_at(e, 2).filter(|&k| k != 0)?;
     let port = match e[16] {
         1 | 7 => Port::B,
@@ -188,8 +200,21 @@ fn output(e: &[u8]) -> Option<Output> {
         hdmi: kind & TMDS != 0 && kind & NOT_HDMI == 0,
         display_port: kind & DISPLAY_PORT != 0,
         internal: kind & INTERNAL != 0,
-        ddc_pin: e[19],
+        // The controllers of this chipset are 1, 2 and 4 (`cnp_ddc_pin_map`).
+        ddc_pin: match e[19] {
+            1 => Some(1),
+            2 => Some(2),
+            3 => Some(4),
+            4 => Some(3),
+            _ => None,
+        },
         aux: aux.filter(|_| kind & DISPLAY_PORT != 0),
+        hdmi_level: (version >= LEVEL_SINCE).then_some(e[7] & 0x1f),
+        // The current is by a list of three (`translate_iboost`).
+        hdmi_boost: e
+            .get(37)
+            .filter(|_| version >= BOOST_SINCE && e[23] & BOOST != 0)
+            .and_then(|b| [1, 3, 7].get(usize::from(b >> 4)).copied()),
     })
 }
 
@@ -207,6 +232,9 @@ mod tests {
         e[16] = port;
         e[19] = pin;
         e[25] = aux;
+        e[7] = 8;
+        e[37] = 0x20;
+        e[23] = if port == 9 { 8 } else { 0 };
         e
     }
 
@@ -252,14 +280,18 @@ mod tests {
             .map(|o| (o.port, o.hdmi, o.display_port, o.internal, o.ddc_pin, o.aux))
             .collect();
         for want in [
-            (Port::A, false, true, true, 3, Some(Port::A)),
-            (Port::B, true, false, false, 1, None),
-            (Port::C, true, true, false, 2, Some(Port::C)),
-            (Port::D, true, true, false, 3, Some(Port::D)),
+            (Port::A, false, true, true, Some(4), Some(Port::A)),
+            (Port::B, true, false, false, Some(1), None),
+            (Port::C, true, true, false, Some(2), Some(Port::C)),
+            (Port::D, true, true, false, Some(4), Some(Port::D)),
         ] {
             assert!(seen.contains(&want), "{want:?} not in {seen:?}");
         }
         assert_eq!(seen.len(), 4);
+        for o in v.outputs.iter().filter(|o| o.hdmi) {
+            let boost = (o.port == Port::D).then_some(7);
+            assert_eq!((o.hdmi_level, o.hdmi_boost), (Some(8), boost));
+        }
     }
 
     #[test]

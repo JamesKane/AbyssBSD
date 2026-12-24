@@ -1,6 +1,6 @@
 # Intel UHD Graphics 630: a driver for the Dell OptiPlex 3060
 
-Status: **accepted** by the owner on 2026-12-23 as recommended in §10, to stage U4. **U0 and U1 are done**; next U2. The general design is
+Status: **accepted** by the owner on 2026-12-23 as recommended in §10, to stage U4. **U0 and U1 are done**, and of U2 the HDMI part; next the rest of U2. The general design is
 [GRAPHICS.md](GRAPHICS.md); this is what this GPU adds. Machine facts are in
 [`tests/corpus/opt3060/`](../tests/corpus/opt3060/README.md).
 
@@ -165,6 +165,18 @@ What it turned up in the shared code, for every display driver:
   request names, with `CLFLUSHOPT`: 6 µs for a move, 0.5 ms for a 1920x1080 flip.
 - The older cursor calls waited for a frame each. A plane that says so (`PlaneHw::immediate`) now changes at once, as in FreeBSD.
 - The dirty-framebuffer call did not write the caches back.
+
+**U2, as far as it is.** One pipe and any one of the HDMI ports, in every mode the monitor lists up to 300 MHz (165 MHz on a port that could
+also be DisplayPort, until dual-mode adaptors are asked what they take). The colour range and the packets follow `drm-kmod`: a television's
+modes, 640x480 aside, are sent in the limited range and say so. So the first client's mode set is a real one, even at firmware's mode.
+Checked on the Dell with `tests/graphics/modescheck.c`: all 16 progressive modes of its DELL ST2421L, each at its own rate, slept
+and woken with the same checksum, no underrun; set in 16 to 35 ms. After a client that is killed in another mode, a worker thread sets the
+console's; a panic in 1280x720 saved its log and restarted the machine. The mode list has what `drm-kmod` lists for the same monitor (rates at
+1000/1001 included, added after that run), but for the interlaced modes, which the display core refuses.
+A monitor that comes or goes is noticed within a second by looking at the lines, not by interrupt, and announced as in FreeBSD; only
+the host tests have seen that, for nobody has pulled the cable yet.
+
+Left in U2: DisplayPort (the shared library), dual-mode adaptors, the display clock, hot-plug by interrupt, two monitors.
 
 HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`) and waits for sound over the other GPUs' outputs (R2 A4).
 

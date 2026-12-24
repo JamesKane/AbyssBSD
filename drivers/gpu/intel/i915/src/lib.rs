@@ -21,6 +21,8 @@ pub mod interrupt;
 pub mod mailbox;
 #[cfg(test)]
 mod model;
+pub mod modeset;
+pub mod packet;
 pub mod plane;
 pub mod pll;
 pub mod regs;
