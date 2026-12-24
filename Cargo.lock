@@ -2068,6 +2068,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wg"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "crypto",
+ "sync",
+]
+
+[[package]]
 name = "xhci"
 version = "0.0.0"
 

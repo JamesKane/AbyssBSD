@@ -7,7 +7,7 @@ network stack they stand on is described in `NETWORKING.md`; bridges, `epair`, `
 | Interface | What is under it | Reference (FreeBSD 15.2) | State |
 |---|---|---|---|
 | `vlan` | an Ethernet interface, a bridge, or a `vlan` | `sys/net/if_vlan.c` | done (§2) |
-| `wg` | UDP, to peers that are found by key | `sys/dev/wg/if_wg.c` (ISC), `crypto/` there | next |
+| `wg` | UDP, to peers that are found by key | `sys/dev/wg/` (ISC and MIT) | protocol written, interface next (§3) |
 | `lagg` | several Ethernet interfaces | `sys/net/if_lagg.c`, `ieee8023ad_lacp.c` | then: failover, load balance, LACP |
 | `gif` | IPv4 or IPv6, protocols 4 and 41, 97 for Ethernet | `sys/net/if_gif.c`, `in_gif.c`, `in6_gif.c` | last |
 
@@ -49,7 +49,30 @@ A `vlan` cannot be put on itself, or on one that is on it: `EINVAL`.
 Not there: TCP offload engines, rate limits and kernel TLS on the device (`IFCAP_TOE`, `TXRTLMT`, `TXTLS`), which no
 driver here has; and hardware filters by VLAN (`IFCAP_VLAN_HWFILTER`), which none turns on.
 
-## 3. Tests
+## 3. `wg`
+
+WireGuard, from FreeBSD's kernel sources, whose licences (ISC, MIT) allow it; the files here that follow them keep their
+notices. `wg(8)` and what else is in `contrib/wireguard-tools` is under the GPL and is not consulted.
+
+| Stage | What | State |
+|---|---|---|
+| 1 | `lib/data/crypto`: BLAKE2s, X25519, XChaCha20-Poly1305 | done 2026-12-24 |
+| 2 | `sys/wg`: the handshake, pairs of keys, the window of nonces (`noise.rs`), cookies and the limit on handshakes (`cookie.rs`) | done 2026-12-24, host tests only |
+| 3 | The interface: messages, peers, their allowed addresses, timers, the UDP sockets, `SIOCSWG` and `SIOCGWG` | next |
+| 4 | Against FreeBSD 15.2 in a VM, both ways; FreeBSD's tests; speed | |
+
+- **`sys/wg` knows no socket, clock or source of random bytes.** Time and randomness come with each call (`Env`), so
+  two sides can be tested against each other on the host.
+- **Diffie-Hellman steps run with no lock held**, and count only if the handshake they were for is still there. FreeBSD
+  holds the peer's lock meanwhile, which the packet paths do not need, but its timers and `wg show` do.
+- **What a peer shares with this side's key is worked out when first needed**, not for every peer as the key is set.
+- **Indexes are in 64 parts by their low bits**, each with a lock held for a lookup. FreeBSD's table is read in the
+  network epoch; either way the pair's reference count is written for each packet.
+- Keys are overwritten when dropped.
+
+The two sides agreeing with each other does not show that they agree with anyone else: that is stage 4's.
+
+## 4. Tests
 
 Each has host tests beside it (`vlan_tests.rs`), a scenario whose output is compared with FreeBSD 15.2's
 (`tests/diff/scenarios/vlan.sh`), and FreeBSD's own (`tests/sys/net/if_vlan.sh`).
