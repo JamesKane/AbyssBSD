@@ -5,7 +5,9 @@
 //! device, a master register that says which part has something, and four
 //! registers for each part: state, mask, events and enables.
 
-use crate::display::Pipe;
+use crate::display::{Pipe, hotplug_bit};
+use crate::regs::PCH_PORT_HOTPLUG;
+use crate::vbt::Port;
 use crate::{Registers, Write};
 
 const MASTER: u32 = 0x4_4200;
@@ -19,6 +21,16 @@ const MISC: u32 = 0x4_4460;
 const POWER: u32 = 0x4_44e0;
 /// The south display, in the chipset.
 const SOUTH: u32 = 0xc_4000;
+
+/// The master's bit for it.
+const FROM_SOUTH: u32 = 1 << 23;
+/// Port E's part of [`PCH_PORT_HOTPLUG`].
+const PCH_PORT_HOTPLUG2: u32 = 0xc_403c;
+/// How long a line must be down to count, and the count for half a
+/// millisecond.
+const FILTER: u32 = 0xc_4038;
+const HALF_MS: u32 = 0x1d9;
+const SOUTH_CHICKEN1: u32 = 0xc_2000;
 
 const MASK: u32 = 4;
 const EVENTS: u32 = 8;
@@ -88,6 +100,56 @@ pub fn forget_errors(w: &impl Write, p: Pipe) {
     w.write(pipe(p) + EVENTS, UNDERRUN | FAULT);
 }
 
+/// Where a port tells how its hot-plug line moved: the register, and the
+/// shift to its bits: a short pulse, a long one, and, two on, the enable.
+const fn pulse(p: Port) -> (u32, u32) {
+    match p {
+        Port::A => (PCH_PORT_HOTPLUG, 24),
+        Port::B => (PCH_PORT_HOTPLUG, 0),
+        Port::C => (PCH_PORT_HOTPLUG, 8),
+        Port::D => (PCH_PORT_HOTPLUG, 16),
+        Port::E => (PCH_PORT_HOTPLUG2, 0),
+    }
+}
+
+/// Has the ports tell of what is plugged in or out, from now on
+/// (`spt_hpd_irq_setup`, for the 300 series of chipsets).
+pub fn watch_ports(w: &(impl Registers + Write), ports: &[Port]) {
+    let bits = ports.iter().fold(0, |b, p| b | hotplug_bit(*p));
+    w.write(FILTER, HALF_MS);
+    w.write(SOUTH + ENABLES, bits);
+    listen(w, ports);
+    // Display workaround 1179: the machine hangs otherwise.
+    let chicken = w.read(SOUTH_CHICKEN1).unwrap_or(0);
+    w.write(SOUTH_CHICKEN1, chicken | 0xf << 8);
+    for register in [PCH_PORT_HOTPLUG, PCH_PORT_HOTPLUG2] {
+        let mine = ports.iter().map(|p| pulse(*p)).filter(|p| p.0 == register);
+        let on = mine.fold(0, |b, (_, shift)| b | 1 << (shift + 4));
+        // What it recorded goes as it is written back.
+        let was = w.read(register).unwrap_or(0);
+        w.write(register, was | on);
+    }
+}
+
+/// Listens to `ports` again: [`take`] stops that with the first word from any,
+/// so that a line that chatters costs no more than the looks at it.
+pub fn listen(w: &(impl Registers + Write), ports: &[Port]) {
+    let bits = ports.iter().fold(0, |b, p| b | hotplug_bit(*p));
+    w.write(SOUTH + MASK, !bits);
+    let _ = w.read(SOUTH + MASK);
+}
+
+/// What happened, on the pipes and at the ports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Taken {
+    pub pipes: [Events; 3],
+    /// A port's line moved; nobody listens until [`listen`].
+    pub ports: bool,
+    /// The ports, by number, whose line was down for long: something was
+    /// plugged in or out. A short pulse is a `DisplayPort` monitor's call.
+    pub plugged: u32,
+}
+
 /// What happened on a pipe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Events {
@@ -98,17 +160,17 @@ pub struct Events {
     pub fault: bool,
 }
 
-/// Takes what happened, by pipe; `None` when it was not this device. The
+/// Takes what happened; `None` when it was not this device. The
 /// message is sent on a change, so the master is off meanwhile: what comes
 /// then sends another.
-pub fn take(w: &(impl Registers + Write)) -> Option<[Events; 3]> {
+pub fn take(w: &(impl Registers + Write)) -> Option<Taken> {
     w.write(MASTER, 0);
     let master = w.read(MASTER)? & !MASTER_ENABLE;
-    let mut out = [Events::default(); 3];
+    let mut taken = Taken::default();
     // All ones: the device is gone.
     let present = master != 0 && master != !MASTER_ENABLE;
     if present {
-        for (p, out) in Pipe::ALL.into_iter().zip(&mut out) {
+        for (p, out) in Pipe::ALL.into_iter().zip(&mut taken.pipes) {
             if master & 1 << (16 + p as u32) == 0 {
                 continue;
             }
@@ -122,8 +184,25 @@ pub fn take(w: &(impl Registers + Write)) -> Option<[Events; 3]> {
             };
         }
     }
+    if present && master & FROM_SOUTH != 0 {
+        let events = w.read(SOUTH + EVENTS)?;
+        w.write(SOUTH + EVENTS, events);
+        w.write(SOUTH + MASK, u32::MAX);
+        taken.ports = events != 0;
+        let how = [PCH_PORT_HOTPLUG, PCH_PORT_HOTPLUG2].map(|r| (r, w.read(r).unwrap_or(0)));
+        for (register, value) in how {
+            w.write(register, value);
+        }
+        for p in Port::ALL {
+            let (register, shift) = pulse(p);
+            let long = |(r, v): &(u32, u32)| *r == register && v >> shift & 2 != 0;
+            if events & hotplug_bit(p) != 0 && how.iter().any(long) {
+                taken.plugged |= 1 << p as u32;
+            }
+        }
+    }
     w.write(MASTER, MASTER_ENABLE);
-    present.then_some(out)
+    present.then_some(taken)
 }
 
 #[cfg(test)]
@@ -164,13 +243,13 @@ mod tests {
             }
             take(&Raised(&m))
         };
-        let e = raise(VBLANK | 1 << 1).unwrap();
+        let e = raise(VBLANK | 1 << 1).unwrap().pipes;
         assert!(e[1].vblank && !e[1].underrun);
         assert_eq!(e[0], Events::default());
         // Acknowledged, and the master is on again.
         assert_eq!(m.get(pipe(Pipe::B) + EVENTS), 0);
         assert_eq!(m.get(MASTER), MASTER_ENABLE);
-        let e = raise(UNDERRUN | 1 << 7).unwrap();
+        let e = raise(UNDERRUN | 1 << 7).unwrap().pipes;
         assert!(!e[1].vblank && e[1].underrun && e[1].fault);
         // Masked: taken, but not told.
         want(
@@ -181,7 +260,45 @@ mod tests {
                 errors: false,
             },
         );
-        assert_eq!(raise(VBLANK | UNDERRUN), Some([Events::default(); 3]));
+        assert_eq!(raise(VBLANK | UNDERRUN), Some(Taken::default()));
+    }
+
+    #[test]
+    fn a_plug() {
+        let m = Model::default();
+        m.set(PCH_PORT_HOTPLUG, 0x10_1010);
+        let ports = [Port::B, Port::D, Port::E];
+        watch_ports(&m, &ports);
+        let lines = 1 << 21 | 1 << 23 | 1 << 25;
+        assert_eq!(m.get(SOUTH + ENABLES), lines);
+        assert_eq!(m.get(SOUTH + MASK), !lines);
+        assert_eq!(m.get(PCH_PORT_HOTPLUG2), 1 << 4);
+        assert_eq!(m.get(SOUTH_CHICKEN1), 0xf00);
+        // A long pulse at D, a short one at B.
+        m.set(MASTER, FROM_SOUTH);
+        m.set(SOUTH + EVENTS, 1 << 21 | 1 << 23);
+        m.set(PCH_PORT_HOTPLUG, 0x12_1011);
+        let taken = Taken {
+            ports: true,
+            plugged: 1 << Port::D as u32,
+            ..Taken::default()
+        };
+        // The model's master takes what is written to it.
+        struct Raised<'a>(&'a Model);
+        impl Registers for Raised<'_> {
+            fn read(&self, o: u32) -> Option<u32> {
+                Some(self.0.get(o) | if o == MASTER { FROM_SOUTH } else { 0 })
+            }
+        }
+        impl Write for Raised<'_> {
+            fn write(&self, o: u32, v: u32) {
+                self.0.write(o, v);
+            }
+        }
+        assert_eq!(take(&Raised(&m)), Some(taken));
+        assert_eq!(m.get(SOUTH + MASK), u32::MAX);
+        listen(&m, &ports);
+        assert_eq!(m.get(SOUTH + MASK), !lines);
     }
 
     #[test]

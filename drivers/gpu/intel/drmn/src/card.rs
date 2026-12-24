@@ -651,16 +651,22 @@ impl Card {
 
     /// The worker's round: a frame for whoever waits for one of a pipe that
     /// is off, the console's mode, the monitors that came or went, and a link
-    /// that did.
-    pub(crate) fn round(&self, s: &Sleepable, watch: &mut [Watched]) {
+    /// that did. Whether to look again soon.
+    pub(crate) fn round(&self, s: &Sleepable, watch: &mut [Watched]) -> bool {
         for (n, head) in self.display.heads.iter().enumerate() {
             if head.take_starved() {
                 self.kms.vblank(s, n, self.display.io.0.now_ns());
             }
         }
         self.display.restore_console(s);
+        let irq = &self.display.main().irq;
+        let plugged = irq.plugged();
+        let mut soon = !irq.active();
         for (port, seen) in self.ports().zip(watch) {
-            let Some(wires) = self.look(s, port, seen) else {
+            let again = plugged & 1 << port.port() as u32 != 0;
+            let change = self.look(s, port, seen, again);
+            soon |= seen.tries != 0 && seen.line && port.monitors.get(port.port()).is_none();
+            let Some(wires) = change else {
                 continue;
             };
             let changed = |w: &Way| w.port() == port.port() && w.wires == wires;
@@ -673,10 +679,12 @@ impl Card {
                 .notify_hotplug(&alloc::format!("cdev=dri/card{unit} connector={id}"));
         }
         self.display.mend_links(s);
+        soon
     }
 
-    /// The connector whose monitor came or went.
-    fn look(&self, s: &Sleepable, port: &Way, seen: &mut Watched) -> Option<Wires> {
+    /// The connector whose monitor came or went. `again`: something was plugged
+    /// in or out, even if the line is as before.
+    fn look(&self, s: &Sleepable, port: &Way, seen: &mut Watched, again: bool) -> Option<Wires> {
         /// A line that is down for less is a monitor that asks for notice, or
         /// a plug being pushed in.
         const SETTLE_MS: u32 = 300;
@@ -684,32 +692,40 @@ impl Card {
         const TRIES: u8 = 8;
         let io = &self.display.io;
         let letter = port.port().letter();
-        let monitor = || port.monitors.get(port.port()).map(|m| m.wires());
         let line = port.line(io);
-        if line != seen.line {
+        let moved = again || line != seen.line;
+        if moved {
             io.0.sleep_ms(s, SETTLE_MS);
             if port.line(io) != line {
                 return None;
             }
             *seen = Watched { line, tries: TRIES };
         }
+        let had = port.monitors.get(port.port());
         if !line {
-            let had = monitor();
-            if had.is_some() {
-                port.monitors.forget(port.port());
-                io.0.log(format_args!("port {letter}: the monitor is gone"));
-            }
-            return had;
+            let had = had?;
+            port.monitors.forget(port.port());
+            io.0.log(format_args!("port {letter}: the monitor is gone"));
+            return Some(had.wires());
         }
-        if seen.tries == 0 || monitor().is_some() {
+        if seen.tries == 0 || (had.is_some() && !moved) {
             return None;
         }
         seen.tries -= 1;
         let read = || port.monitors.read(io, s, &port.output);
-        if self.display.between_modes(s, read) {
-            io.0.log(format_args!("port {letter}: a monitor"));
+        self.display.between_modes(s, read);
+        match (had, port.monitors.get(port.port())) {
+            (Some(a), Some(b)) if a.id == b.id && a.wires() == b.wires() => None,
+            (_, Some(now)) => {
+                io.0.log(format_args!("port {letter}: a monitor"));
+                Some(now.wires())
+            }
+            (Some(had), None) => {
+                io.0.log(format_args!("port {letter}: the monitor is gone"));
+                Some(had.wires())
+            }
+            (None, None) => None,
         }
-        monitor()
     }
 
     /// Lets the display go, as firmware would have it.

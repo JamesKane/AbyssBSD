@@ -10,8 +10,11 @@ use sched::{Sleepable, WaitQueue};
 
 use crate::card::Card;
 
-/// How often the hot-plug lines are looked at.
-const PERIOD_NS: u64 = 1_000_000_000;
+/// How often the ports are looked at while one is waited for, or none of them
+/// can tell by itself.
+const SOON_NS: u64 = 1_000_000_000;
+/// And how often otherwise, should a word from one be lost.
+const LATE_NS: u64 = 10_000_000_000;
 
 /// What wakes the worker.
 #[derive(Debug)]
@@ -55,17 +58,22 @@ pub(crate) fn start(card: &Arc<Card>) -> bool {
     bell.gone.store(false, Ordering::Release);
     let me: Weak<Card> = Arc::downgrade(card);
     let mut watch = card.watch();
+    let mut period = SOON_NS;
     let spawned = sched::spawn("i915 display", sched::Priority::KERNEL, move |s| {
         while let Some(card) = me.upgrade() {
             let bell = Arc::clone(card.bell());
             drop(card);
             let rung = || bell.rung.load(Ordering::Acquire);
-            let _ = bus::manager().wait_timeout(s, &bell.queue, &mut { rung }, PERIOD_NS);
+            let _ = bus::manager().wait_timeout(s, &bell.queue, &mut { rung }, period);
             bell.rung.store(false, Ordering::Release);
             if !bell.leave.load(Ordering::Acquire)
                 && let Some(card) = me.upgrade()
             {
-                card.round(s, &mut watch);
+                period = if card.round(s, &mut watch) {
+                    SOON_NS
+                } else {
+                    LATE_NS
+                };
                 continue;
             }
             bell.gone.store(true, Ordering::Release);

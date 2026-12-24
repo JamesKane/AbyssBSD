@@ -265,7 +265,7 @@ fn rig() -> Rig {
     let fw = firmware(&state).unwrap();
     let plan = gtt::handover(state.active[0].planes.iter(), STOLEN, |n| model.entry(n)).unwrap();
     let global = Arc::new(Global::take_over(io.clone(), ENTRIES, &plan).unwrap());
-    let irq = Arc::new(Irq::new(io.clone(), true));
+    let irq = Arc::new(Irq::new(io.clone(), std::vec![Port::B, Port::C], true));
     let latency = [2, 19, 28, 32, 63, 77, 83, 99];
     let monitors = Arc::default();
     let card = create(io, global, irq, &fw, latency, &OUTPUTS, &monitors).unwrap();
@@ -665,13 +665,18 @@ fn a_line_that_goes_down_and_up() {
     let mut watch = r.card.watch();
     let lines = r.model.get(0xc_4000);
     r.model.write(0xc_4000, lines & !(1 << 21));
-    r.card.round(&s, &mut watch);
+    // Its interrupt is not on: look again soon.
+    assert!(r.card.round(&s, &mut watch));
     assert_eq!(r.link.detect(), Connection::Disconnected);
     assert!(!watch[0].line);
     r.model.write(0xc_4000, lines);
-    for _ in 0..20 {
-        r.card.round(&s, &mut watch);
-    }
+    let irq = &r.card.display.main().irq;
+    irq.start();
+    // Soon while a monitor may still answer, then at leisure.
+    let soon = (0..20).filter(|_| r.card.round(&s, &mut watch)).count();
+    assert_eq!(soon, 7);
+    // It listens again after each round.
+    assert_eq!(r.model.get(0xc_4004), !(3 << 21));
     assert_eq!((watch[0].line, watch[0].tries), (true, 0));
 }
 
@@ -688,7 +693,7 @@ fn a_link_that_is_not_ours_keeps_its_mode() {
     assert_eq!(fw.port, Some((Port::B, Wires::DisplayPort, false)));
     let plan = gtt::handover(state.active[0].planes.iter(), STOLEN, |n| model.entry(n)).unwrap();
     let global = Arc::new(Global::take_over(io.clone(), ENTRIES, &plan).unwrap());
-    let irq = Arc::new(Irq::new(io.clone(), true));
+    let irq = Arc::new(Irq::new(io.clone(), std::vec![Port::B, Port::C], true));
     let latency = [2, 19, 28, 32, 63, 77, 83, 99];
     let card = create(io, global, irq, &fw, latency, &OUTPUTS, &Arc::default()).unwrap();
     let link = Link {

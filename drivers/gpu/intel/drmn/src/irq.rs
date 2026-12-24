@@ -2,10 +2,12 @@
 //! The GPU's interrupt: `vgapci` owns the message, this says what it was.
 
 use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use i915::display::Pipe;
 use i915::interrupt::{self, Wanted};
+use i915::vbt::Port;
 use irq::Filter;
 use sched::{IrqCx, Sleepable};
 use sync::SpinLock;
@@ -34,23 +36,36 @@ pub(crate) struct Irq {
     wanted: SpinLock<[Wanted; 3]>,
     active: AtomicBool,
     pub(crate) counts: [Counts; 3],
+    /// The ports that have a connector.
+    ports: Vec<Port>,
+    /// Ports, by number, plugged in or out since the worker last asked.
+    plugged: AtomicU32,
+    /// A port's line moved, and the worker does not know.
+    moved: AtomicBool,
+    /// Times one did.
+    pub(crate) moves: AtomicU32,
 }
 
 impl Irq {
     /// With everything off but the pipes' errors. Nothing is sent until
     /// [`Irq::start`].
-    pub(crate) fn new(io: Io, power_well_2: bool) -> Self {
+    pub(crate) fn new(io: Io, ports: Vec<Port>, power_well_2: bool) -> Self {
         interrupt::reset(&io, power_well_2);
         Self {
             io,
             wanted: SpinLock::new([Wanted::default(); 3]),
             active: AtomicBool::new(false),
             counts: Default::default(),
+            ports,
+            plugged: AtomicU32::new(0),
+            moved: AtomicBool::new(false),
+            moves: AtomicU32::new(0),
         }
     }
 
     pub(crate) fn start(&self) {
         self.active.store(true, Ordering::Release);
+        interrupt::watch_ports(&self.io, &self.ports);
         interrupt::enable(&self.io);
     }
 
@@ -64,6 +79,16 @@ impl Irq {
         self.active.store(false, Ordering::Release);
         *self.wanted.lock() = [Wanted::default(); 3];
         interrupt::reset(&self.io, power_well_2);
+    }
+
+    /// The ports, by number, plugged in or out since this was last asked. What
+    /// moves from now on is told anew, so look at the lines after this.
+    pub(crate) fn plugged(&self) -> u32 {
+        if self.active() {
+            interrupt::listen(&self.io, &self.ports);
+        }
+        // Acquire: pairs with the filter's release.
+        self.plugged.swap(0, Ordering::Acquire)
     }
 
     fn change(&self, p: Pipe, f: impl FnOnce(&mut Wanted)) {
@@ -108,8 +133,13 @@ impl InterruptSink for Sink {
         let Some(events) = interrupt::take(&irq.io) else {
             return Filter::Stray;
         };
-        let mut wake = false;
-        for ((p, e), c) in Pipe::ALL.into_iter().zip(events).zip(&irq.counts) {
+        let mut wake = events.ports;
+        if events.ports {
+            irq.moves.fetch_add(1, Ordering::Relaxed);
+            irq.plugged.fetch_or(events.plugged, Ordering::Release);
+            irq.moved.store(true, Ordering::Release);
+        }
+        for ((p, e), c) in Pipe::ALL.into_iter().zip(events.pipes).zip(&irq.counts) {
             if e.underrun || e.fault {
                 // Relaxed: counts, for people.
                 c.underruns
@@ -138,6 +168,9 @@ impl InterruptSink for Sink {
         let Some(card) = self.card.upgrade() else {
             return;
         };
+        if self.irq.moved.swap(false, Ordering::Acquire) {
+            card.bell().ring();
+        }
         for (p, c) in Pipe::ALL.into_iter().zip(&self.irq.counts) {
             // Acquire: pairs with the filter's release.
             for _ in 0..c.due.swap(0, Ordering::Acquire) {

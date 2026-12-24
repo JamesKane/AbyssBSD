@@ -175,6 +175,11 @@ impl Gpu {
                 c.faults.load(Ordering::Relaxed),
             );
         }
+        let _ = writeln!(
+            out,
+            "hot-plug lines moved {} times",
+            irq.moves.load(Ordering::Relaxed)
+        );
         Some(out)
     }
 }
@@ -208,7 +213,11 @@ impl Drmn {
                 .map_err(|e| alloc::format!("memory's latencies: {e:?}"))?;
         self.log(format_args!("memory latencies {latency:?} microseconds"));
 
-        let irq = Arc::new(Irq::new(io.clone(), state.power_well_2));
+        let irq = Arc::new(Irq::new(
+            io.clone(),
+            self.gpu.outputs.iter().map(|o| o.port).collect(),
+            state.power_well_2,
+        ));
         let global = Global::take_over(io.clone(), self.gpu.entries, &plan)
             .ok_or("the page table: no scratch page")?;
         let card = card::create(

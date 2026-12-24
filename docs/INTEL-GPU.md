@@ -189,8 +189,11 @@ The console has one pipe; a client that takes that pipe's port for another makes
 the modes allow (337.5 MHz on the Dell for all of HDMI; firmware ran it at 675), and changes while every pipe is off. On the Dell a second pipe into an empty HDMI port
 went on and off 40 times beside the first, which missed no frame, had no underrun and kept its checksum.
 
-Left in U2: a DisplayPort monitor and a second real one on the Dell's ports, a cable pulled and put back, and hot-plug by interrupt instead of by
-looking once a second.
+**Hot-plug** comes by interrupt, for the 300 series of chipsets. A port's first word stops all of them until the worker has looked, so a line that
+chatters cannot take the machine; the lines are still looked at every ten seconds, and each second while a monitor is waited for.
+On the Dell it is on and quiet: nobody has pulled a cable yet, so that it tells of one is known from host tests only.
+
+Left in U2, for somebody at the Dell: a DisplayPort monitor, a second real one, an adaptor, and a cable pulled and put back.
 
 HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`) and waits for sound over the other GPUs' outputs (R2 A4).
 

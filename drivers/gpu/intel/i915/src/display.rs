@@ -152,7 +152,7 @@ pub fn plugged(r: &impl Registers, port: Port) -> Option<bool> {
 }
 
 /// The port's bit in the south display's interrupt registers.
-const fn hotplug_bit(p: Port) -> u32 {
+pub(crate) const fn hotplug_bit(p: Port) -> u32 {
     match p {
         Port::A => 1 << 24,
         Port::B => 1 << 21,
