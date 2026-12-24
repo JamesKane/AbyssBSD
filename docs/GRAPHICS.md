@@ -2785,7 +2785,9 @@ reaches only its own, and is told in its own page. Mistakes made on purpose in t
 fence waited for each fail it. **Not checked:** a whole request through the kernel's half (`si/render.rs` over `sys/drm`), which has no
 model; only its arithmetic and its split of video memory have tests. The hang path has not run at all.
 
-**On the machine, next:** a cold boot, `si_engines=10` and `si_render=1` on bus 2's GPU, then a frame drawn off screen and read back.
+**On the machine, next:** a cold boot, `si_engines=10` and `si_render=1` on bus 2's GPU; `tests/graphics/amdrender_si.c`, which has
+every ring write words for two programs at once; then `tests/graphics/gl_still.c`, in which Mesa draws a triangle off screen and
+the processor checks its pixels (it passes on a workstation's Radeon under Linux).
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
