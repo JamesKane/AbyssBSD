@@ -45,7 +45,8 @@ use hal::mmu::Paging as _;
 #[cfg(feature = "ktest")]
 pub(crate) use heap::NO_ALLOC;
 pub(crate) use heap::{
-    alloc_contiguous, heap_reclaim, heap_stats, heap_trim, start_heap_trim, zone_stats,
+    alloc_contiguous, heap_reclaim, heap_stats, heap_stats_settled, heap_trim, start_heap_trim,
+    zone_stats,
 };
 
 type Format = <Mmu as hal::mmu::Paging>::Format;
@@ -927,12 +928,30 @@ pub(crate) fn free_frames() -> u64 {
 /// Maps `[va, va + len)` to fresh frames in the kernel table, zeroed. On
 /// failure nothing stays mapped.
 pub(crate) fn map_fresh(va: VirtAddr, len: u64, attrs: Attrs) -> Result<(), pt::MapError> {
+    map_frames(va, len, attrs, || alloc_pages(Order::ZERO))
+}
+
+/// [`map_fresh`] with the kernel zone's pages while it has any: for a slab
+/// that found no block. What that zone has left then is too scattered for
+/// anything else, and the objects' zone has other uses for its own.
+pub(super) fn map_fresh_slab(va: VirtAddr, len: u64) -> Result<(), pt::MapError> {
+    map_frames(va, len, Attrs::KERNEL_RW, || {
+        alloc_locked(Order::ZERO, AllocClass::System)
+    })
+}
+
+fn map_frames(
+    va: VirtAddr,
+    len: u64,
+    attrs: Attrs,
+    frame: impl Fn() -> Option<PhysAddr>,
+) -> Result<(), pt::MapError> {
     let mut map = KERNEL_MAP.lock();
     let table = map.as_mut().expect("kernel map");
     let mut done = 0;
     while done < len {
-        let r = Frames
-            .alloc_frame_checked()
+        let r = frame()
+            .inspect(|&pa| pt::Memory::frame(&mut Frames, pa).fill(0))
             .ok_or(pt::MapError::OutOfMemory)
             .and_then(|pa| {
                 table
@@ -1205,17 +1224,30 @@ pub(crate) fn unmap_device(va: VirtAddr, len: u64) {
 }
 
 pub(crate) fn unmap_and_free(va: VirtAddr, len: u64) {
-    let mut freed = alloc::vec::Vec::new();
-    {
-        let mut map = KERNEL_MAP.lock();
-        map.as_mut()
-            .expect("kernel map")
-            .unmap(&mut Frames, va, len, |pa| freed.push(pa))
-            .unwrap_or_else(|e| panic!("unmapping {va:?}+{len:#x}: {e:?}"));
-    }
-    crate::smp::shootdown_kernel(va, len);
-    for pa in freed {
-        free_pages(pa, Order::ZERO);
+    // The frames of a piece are noted on the stack: a heap block allocated
+    // under the map's lock may itself need mapping, which takes that lock.
+    // Large enough that one shootdown serves many pages.
+    const PIECE: usize = 256;
+    let mut at = 0;
+    while at < len {
+        let n = (len - at).min(PIECE as u64 * 4096);
+        let mut freed = [PhysAddr::new(0); PIECE];
+        let mut k = 0;
+        {
+            let mut map = KERNEL_MAP.lock();
+            map.as_mut()
+                .expect("kernel map")
+                .unmap(&mut Frames, va + at, n, |pa| {
+                    freed[k] = pa;
+                    k += 1;
+                })
+                .unwrap_or_else(|e| panic!("unmapping {va:?}+{len:#x}: {e:?}"));
+        }
+        crate::smp::shootdown_kernel(va + at, n);
+        for &pa in &freed[..k] {
+            free_pages(pa, Order::ZERO);
+        }
+        at += n;
     }
 }
 

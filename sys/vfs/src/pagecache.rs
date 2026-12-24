@@ -112,16 +112,20 @@ fn wait_for_memory(s: &Sleepable) -> bool {
 /// file's own clean pages behind `index` (an open file's pages are held by
 /// the write in progress, which the page daemon leaves alone, and a file
 /// bigger than memory is all of that), then waits for the page daemon, and
-/// gives up after [`WAITS`] waits that free nothing.
+/// gives up after [`WAITS`] waits that free nothing. While it waits the
+/// daemon may have every clean page of the file but the `needed` from
+/// `index` on, which the caller has looked up or relies on.
 fn make_room<T>(
     s: &Sleepable,
     object: &Arc<Object>,
     writing: &IoGuard<'_>,
     mut written: Option<&mut Written<'_>>,
     index: PageIndex,
+    needed: u64,
     mut alloc: impl FnMut() -> Option<T>,
 ) -> Option<T> {
     let mut idle = 0;
+    let wait = || writing.while_holding(index..index.saturating_add(needed), || wait_for_memory(s));
     loop {
         // Short of the first mark, a writer holds back until the daemon
         // has caught up, as FreeBSD's does, instead of taking the pages
@@ -131,7 +135,7 @@ fn make_room<T>(
                 w.flush();
             }
             object.drop_clean_behind(writing, index, BEHIND);
-            wait_for_memory(s);
+            wait();
         }
         if let Some(t) = alloc() {
             return Some(t);
@@ -146,7 +150,7 @@ fn make_room<T>(
         if let Some(t) = alloc() {
             return Some(t);
         }
-        if wait_for_memory(s) {
+        if wait() {
             idle = 0;
         } else {
             idle += 1;
@@ -171,7 +175,7 @@ pub fn room<'a, T>(
 ) -> Option<(T, IoGuard<'a>)> {
     // The one guard `drop_clean_behind` takes for the writer's.
     let io = object.io();
-    make_room(s, object, &io, None, index, alloc).map(|t| (t, io))
+    make_room(s, object, &io, None, index, u64::MAX, alloc).map(|t| (t, io))
 }
 
 /// `object.page_here_or_swapped(index)`, waiting for the page daemon as a fault does when
@@ -391,10 +395,11 @@ pub fn write_fresh(
                         let got = *r.as_ref().unwrap_or(&0);
                         p[got..].fill(0);
                     };
-                    let new = make_room(s, object, &io, Some(&mut dirty), index, || {
-                        object.alloc_filled(&mut fill)
-                    })
-                    .ok_or(Errno::ENOMEM)?;
+                    let new =
+                        make_room(s, object, &io, Some(&mut dirty), index, RUN as u64, || {
+                            object.alloc_filled(&mut fill)
+                        })
+                        .ok_or(Errno::ENOMEM)?;
                     // In the object with the run's others, whatever the
                     // copy came to.
                     dirty.made(index + k, new);
@@ -418,7 +423,7 @@ pub fn write_fresh(
             }
         };
         let mut failed = None;
-        let pfn = make_room(s, object, &io, Some(&mut dirty), index, || {
+        let pfn = make_room(s, object, &io, Some(&mut dirty), index, 1, || {
             match page(object) {
                 Ok(pfn) => {
                     // An earlier try that found no memory is no failure now.

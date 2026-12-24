@@ -100,8 +100,8 @@ pub(crate) fn run(cx: &Sleepable, seconds: u64) -> bool {
         );
     }
     settle(cx);
-    crate::mm::kmem::flush();
-    let heap0 = crate::mm::heap_stats();
+    let large = |h: &vm::slab::HeapStats| h.large_pages + h.mapped_pages;
+    let heap0 = crate::mm::heap_stats_settled();
     let free0 = crate::mm::phys_stats().free
         + crate::mm::reserved_frames()
         + crate::mm::kstack::cached_pages();
@@ -114,17 +114,16 @@ pub(crate) fn run(cx: &Sleepable, seconds: u64) -> bool {
         fpu_errors,
     } = phase(cx, seconds, true);
     settle(cx);
-    crate::mm::kmem::flush();
 
     // The callout that ended the last sleep may still be freeing its
     // closure on another CPU after waking us; a leak never balances.
-    let mut heap1 = crate::mm::heap_stats();
+    let mut heap1 = crate::mm::heap_stats_settled();
     for _ in 0..20 {
-        if heap1.live_objects == heap0.live_objects && heap1.large_pages == heap0.large_pages {
+        if heap1.live_objects == heap0.live_objects && large(&heap1) == large(&heap0) {
             break;
         }
         crate::time::sleep_ns(cx, 10_000_000);
-        heap1 = crate::mm::heap_stats();
+        heap1 = crate::mm::heap_stats_settled();
     }
     let free1 = crate::mm::phys_stats().free
         + crate::mm::reserved_frames()
@@ -137,8 +136,8 @@ pub(crate) fn run(cx: &Sleepable, seconds: u64) -> bool {
          short sleeps {sleep_errors}, FP/SIMD mismatches {fpu_errors}, stalled threads {stalled:?}",
         heap0.live_objects,
         heap1.live_objects,
-        heap0.large_pages,
-        heap1.large_pages
+        large(&heap0),
+        large(&heap1)
     );
     let mut ok = true;
     let mut fail = |what: &str| {
@@ -154,7 +153,7 @@ pub(crate) fn run(cx: &Sleepable, seconds: u64) -> bool {
     if sleep_errors != 0 || warm.sleep_errors != 0 {
         fail("sleeps ended early");
     }
-    if heap1.live_objects != heap0.live_objects || heap1.large_pages != heap0.large_pages {
+    if heap1.live_objects != heap0.live_objects || large(&heap1) != large(&heap0) {
         fail("heap accounting does not balance");
     }
     if fpu_errors != 0 || warm.fpu_errors != 0 {

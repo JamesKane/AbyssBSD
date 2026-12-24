@@ -14,9 +14,21 @@ pub(crate) struct KernelPages;
 
 // SAFETY: buddy blocks are exclusively the caller's until freed, are RAM
 // mapped read/write in the DMAP, and are aligned to their size physically;
-// the DMAP base is 1 GiB aligned, so they are virtually too.
+// the DMAP base is 1 GiB aligned, so they are virtually too. Mapped blocks
+// (`kmem`) are fresh frames at fresh addresses, read/write, at a page or, for
+// an aligned one, at a multiple of its size, no one else's until freed there;
+// they lie in the arena, which the DMAP does not overlap (`is_mapped`). Their
+// free links the block through its own first bytes and wakes a thread; it takes
+// no lock under which anything allocates.
 unsafe impl PageSource for KernelPages {
     fn alloc_pages(&self, order: Order) -> Option<NonNull<u8>> {
+        #[cfg(feature = "ktest")]
+        if NO_BLOCKS.load(core::sync::atomic::Ordering::Relaxed)
+            && (2..=3).contains(&order.get())
+            && !hal::interrupt::active()
+        {
+            return None;
+        }
         let pa = super::alloc_pages(order)?;
         let va = dmap(pa)?;
         NonNull::new(va.get() as *mut u8)
@@ -30,6 +42,10 @@ unsafe impl PageSource for KernelPages {
 
     fn alloc_mapped(&self, bytes: usize) -> Option<NonNull<u8>> {
         super::kmem::alloc(bytes)
+    }
+
+    fn alloc_mapped_aligned(&self, bytes: usize) -> Option<NonNull<u8>> {
+        super::kmem::alloc_aligned(bytes)
     }
 
     fn is_mapped(&self, p: NonNull<u8>) -> bool {
@@ -60,6 +76,13 @@ unsafe impl PageSource for KernelPages {
         freed > 0 || super::pageout::wait_for_heap()
     }
 }
+
+/// While set, the heap finds no block of a slab's size, so that every slab of
+/// several pages is mapped: memory at its most scattered
+/// (`abyss.test.mapped_slabs`).
+#[cfg(feature = "ktest")]
+pub(crate) static NO_BLOCKS: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 /// Pages the heap reclaims at a time when the buddy allocator is out of
 /// the block it needs.
@@ -159,5 +182,14 @@ pub(crate) fn heap_stats_now() -> HeapStats {
 /// Heap occupancy, after returning this CPU's cached objects.
 pub(crate) fn heap_stats() -> HeapStats {
     HEAP.drain_this_cpu();
+    HEAP.stats()
+}
+
+/// [`heap_stats`] with every freed block unmapped, for counting pages: what
+/// the drain gives back may be mapped slabs, so that comes first.
+#[cfg_attr(not(feature = "ktest"), allow(dead_code))]
+pub(crate) fn heap_stats_settled() -> HeapStats {
+    HEAP.drain_this_cpu();
+    super::kmem::flush();
     HEAP.stats()
 }

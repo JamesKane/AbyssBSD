@@ -55,13 +55,18 @@ const _: () = assert!(PAGE as u64 == crate::PAGE_SIZE);
 ///
 /// [`PageSource::alloc_pages`] must return memory that is exclusively the
 /// caller's until passed back to [`PageSource::free_pages`], readable and
-/// writable, and aligned to its size (`PAGE_SIZE << order`).
+/// writable, and aligned to its size (`PAGE_SIZE << order`). So must
+/// [`PageSource::alloc_mapped`], until [`PageSource::free_mapped`], aligned
+/// to a page, and [`PageSource::alloc_mapped_aligned`], aligned to its size.
+/// [`PageSource::is_mapped`] tells those two's memory from the first's.
 ///
-/// [`PageSource::alloc_pages`] and [`PageSource::free_pages`] must not
+/// [`PageSource::alloc_pages`], [`PageSource::free_pages`],
+/// [`PageSource::is_mapped`] and [`PageSource::free_mapped`] must not
 /// allocate from or free to the heap they serve (no `Vec` that grows, no
-/// formatting into a `String`): the heap calls them while it holds the
-/// calling CPU's magazines exclusively, and coming back in would make a
-/// second exclusive reference to them.
+/// formatting into a `String`), nor wait for a lock whose holder may: the
+/// heap calls them while it holds the calling CPU's magazines exclusively
+/// and a class's lock, and coming back in would make a second exclusive
+/// reference to the one and wait for the other for ever.
 pub unsafe trait PageSource {
     /// A block of `2^order` pages, or `None` when out of memory.
     fn alloc_pages(&self, order: Order) -> Option<NonNull<u8>>;
@@ -91,18 +96,26 @@ pub unsafe trait PageSource {
         None
     }
 
-    /// Whether `p` came from [`Self::alloc_mapped`].
+    /// As [`Self::alloc_mapped`], aligned to `bytes`, a power of two: for a
+    /// slab, whose header is found from an object's address.
+    fn alloc_mapped_aligned(&self, _bytes: usize) -> Option<NonNull<u8>> {
+        None
+    }
+
+    /// Whether `p` came from [`Self::alloc_mapped`] or
+    /// [`Self::alloc_mapped_aligned`].
     fn is_mapped(&self, _p: NonNull<u8>) -> bool {
         false
     }
 
-    /// Returns memory from [`Self::alloc_mapped`]. May only note it, to be
+    /// Returns memory from those two. May only note it, to be
     /// unmapped later where that can wait for other CPUs: a free comes
     /// from contexts that may not.
     ///
     /// # Safety
     ///
-    /// `p` came from `alloc_mapped(bytes)` and is not used afterwards.
+    /// `p` came from `alloc_mapped(bytes)` or `alloc_mapped_aligned(bytes)`
+    /// and is not used afterwards.
     unsafe fn free_mapped(&self, _p: NonNull<u8>, _bytes: usize) {}
 }
 
@@ -620,20 +633,47 @@ impl<S: PageSource, const CPUS: usize> Heap<S, CPUS> {
         if hal::interrupt::active() {
             return ptr::null_mut();
         }
-        let order = match self.class_of(layout) {
+        let class = self.class_of(layout);
+        let order = match class {
             Some(c) => self.spec(c).order,
             None => match Order::for_bytes(layout.size().max(layout.align()) as u64) {
                 Some(o) => o,
                 None => return ptr::null_mut(),
             },
         };
-        self.reclaim();
+        let mut drained = false;
         loop {
+            // Freeing pages one by one seldom makes a block, and nobody
+            // counts memory short while they are many: so a slab of several
+            // is mapped from single ones, as every such slab of FreeBSD's is
+            // (`page_alloc`, `kmem_malloc`). Before anything is drained, as
+            // no memory is short then, only blocks.
+            let mapped = class.is_some_and(|c| self.map_slab(c));
+            if !mapped && !drained {
+                drained = true;
+                self.reclaim();
+            }
             let p = self.try_allocate(layout);
-            if !p.is_null() || !self.source.reclaim(order) {
+            if !p.is_null() || (!mapped && !self.source.reclaim(order)) {
                 return p;
             }
         }
+    }
+
+    /// Gives class `c`, whose slabs are of several pages, one of single
+    /// pages mapped in a row; whether there was one to be had. With no lock
+    /// of the heap's held, as mapping takes the kernel map's.
+    fn map_slab(&self, c: usize) -> bool {
+        let spec = self.spec(c);
+        if spec.order == Order::ZERO {
+            return false;
+        }
+        let Some(slab) = self.source.alloc_mapped_aligned(spec.slab_bytes()) else {
+            return false;
+        };
+        // SAFETY: the block is ours alone, of a slab's size and alignment.
+        unsafe { self.classes[c].lock().add(slab) };
+        true
     }
 
     /// Frees memory from [`Heap::allocate`].
@@ -937,6 +977,18 @@ impl<S: PageSource, const CPUS: usize> Heap<S, CPUS> {
                 }
                 p.as_ptr()
             }
+            // No two pages in a row: mapped after all.
+            None if layout.align() <= 4096 && !hal::interrupt::active() => {
+                let bytes = layout.size().next_multiple_of(4096);
+                self.source
+                    .alloc_mapped(bytes)
+                    .map_or(ptr::null_mut(), |p| {
+                        // Relaxed: a statistic.
+                        self.mapped_pages
+                            .fetch_add((bytes / 4096) as u64, Ordering::Relaxed);
+                        p.as_ptr()
+                    })
+            }
             None => ptr::null_mut(),
         }
     }
@@ -1024,26 +1076,38 @@ impl<S: PageSource, const CPUS: usize> Heap<S, CPUS> {
 }
 
 impl ClassState {
+    /// Makes `page` a slab with nothing in use.
+    ///
+    /// # Safety
+    ///
+    /// It is a block of the class's slab size, aligned to it, that is no
+    /// one else's until [`Self::free`] returns it to the source.
+    unsafe fn add(&mut self, page: NonNull<u8>) {
+        let slab = page.as_ptr().cast::<SlabHeader>();
+        // SAFETY: per the contract; the header fits at its (page-aligned)
+        // start, and the slab is on no list.
+        unsafe {
+            slab.write(SlabHeader {
+                next: ptr::null_mut(),
+                prev: ptr::null_mut(),
+                free: ptr::null_mut(),
+                fresh: 0,
+                inuse: 0,
+            });
+            self.push(slab);
+        }
+        self.slabs += 1;
+        self.empty += 1;
+    }
+
     fn alloc(&mut self, spec: &ClassSpec, source: &impl PageSource) -> *mut u8 {
         if self.available.is_null() {
             let Some(page) = source.alloc_pages(spec.order) else {
                 return ptr::null_mut();
             };
-            let slab = page.as_ptr().cast::<SlabHeader>();
-            // SAFETY: the source gave us the block exclusively; the header
-            // fits at its (page-aligned) start.
-            unsafe {
-                slab.write(SlabHeader {
-                    next: ptr::null_mut(),
-                    prev: ptr::null_mut(),
-                    free: ptr::null_mut(),
-                    fresh: 0,
-                    inuse: 0,
-                });
-            }
-            self.available = slab;
-            self.slabs += 1;
-            self.empty += 1;
+            // SAFETY: the source gave us the block exclusively, of a slab's
+            // size and aligned to it.
+            unsafe { self.add(page) };
         }
         let slab = self.available;
         // SAFETY: slabs on the available list are live and ours (lock
@@ -1093,7 +1157,12 @@ impl ClassState {
                 if self.empty >= 1 {
                     self.unlink(slab);
                     self.slabs -= 1;
-                    source.free_pages(NonNull::new_unchecked(slab.cast()), spec.order);
+                    let page = NonNull::new_unchecked(slab.cast::<u8>());
+                    if source.is_mapped(page) {
+                        source.free_mapped(page, spec.slab_bytes());
+                    } else {
+                        source.free_pages(page, spec.order);
+                    }
                 } else {
                     self.empty += 1;
                 }
@@ -1139,7 +1208,8 @@ impl ClassState {
 
 // SAFETY: `allocate` returns memory valid for `layout` (slab objects are at
 // least `layout.size()` and aligned to `layout.align()` by class choice;
-// large blocks are aligned to their size, which is at least the alignment),
+// large blocks are aligned to their size, which is at least the alignment,
+// or mapped and aligned to a page, only where that is enough),
 // and `deallocate` takes it back.
 unsafe impl<S: PageSource + Sync, const CPUS: usize> GlobalAlloc for Heap<S, CPUS> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -1227,6 +1297,91 @@ mod tests {
             self.pages.out.fetch_sub(self.step, Ordering::Relaxed);
             true
         }
+    }
+
+    /// Free memory with no two pages in a row: single pages, and what is
+    /// mapped from them.
+    #[derive(Default)]
+    struct Scattered {
+        pages: HostPages,
+        mapped: std::sync::Mutex<std::collections::BTreeMap<usize, Layout>>,
+    }
+
+    impl Scattered {
+        fn map(&self, bytes: usize, align: usize) -> Option<NonNull<u8>> {
+            let layout = Layout::from_size_align(bytes, align).unwrap();
+            // SAFETY: nonzero size.
+            let p = NonNull::new(unsafe { std::alloc::alloc(layout) })?;
+            self.mapped.lock().unwrap().insert(p.addr().get(), layout);
+            Some(p)
+        }
+    }
+
+    // SAFETY: the host's memory, exclusive and aligned as asked. Nothing
+    // here is served by the heap under test.
+    unsafe impl PageSource for Scattered {
+        fn alloc_pages(&self, order: Order) -> Option<NonNull<u8>> {
+            (order == Order::ZERO)
+                .then(|| self.pages.alloc_pages(order))
+                .flatten()
+        }
+
+        unsafe fn free_pages(&self, p: NonNull<u8>, order: Order) {
+            assert_eq!(order, Order::ZERO, "a mapped slab freed as a block");
+            // SAFETY: the caller's contract.
+            unsafe { self.pages.free_pages(p, order) }
+        }
+
+        fn alloc_mapped(&self, bytes: usize) -> Option<NonNull<u8>> {
+            self.map(bytes, PAGE)
+        }
+
+        fn alloc_mapped_aligned(&self, bytes: usize) -> Option<NonNull<u8>> {
+            self.map(bytes, bytes)
+        }
+
+        fn is_mapped(&self, p: NonNull<u8>) -> bool {
+            self.mapped.lock().unwrap().contains_key(&p.addr().get())
+        }
+
+        unsafe fn free_mapped(&self, p: NonNull<u8>, bytes: usize) {
+            let layout = self.mapped.lock().unwrap().remove(&p.addr().get()).unwrap();
+            assert_eq!(layout.size(), bytes);
+            // SAFETY: from `map`, once.
+            unsafe { std::alloc::dealloc(p.as_ptr(), layout) };
+        }
+    }
+
+    #[test]
+    fn scattered_pages_serve_every_size() {
+        let heap: Heap<Scattered, 1> = Heap::new(Scattered::default());
+        for size in [16, 512, 513, 768, 1500, 2048, 4096, 4097, 8192, 20000] {
+            let l = layout(size, 8);
+            let mut got = Vec::new();
+            // More than one slab of each.
+            for i in 0..40u8 {
+                // SAFETY: a nonzero size.
+                let p = unsafe { heap.alloc(l) };
+                assert!(!p.is_null(), "{size} bytes, with pages free");
+                // SAFETY: `size` bytes, just allocated.
+                unsafe { p.write_bytes(i, size) };
+                got.push(p);
+            }
+            for (i, p) in got.into_iter().enumerate() {
+                // SAFETY: as written above; freed once.
+                unsafe {
+                    assert_eq!(usize::from(*p), i, "{size} bytes");
+                    assert_eq!(usize::from(*p.add(size - 1)), i, "{size} bytes");
+                    heap.dealloc(p, l);
+                }
+            }
+        }
+        // All but the slab each class keeps goes back.
+        heap.drain_this_cpu();
+        heap.reclaim();
+        assert!(heap.source().mapped.lock().unwrap().len() <= NCLASSES);
+        assert_eq!(heap.stats().live_objects, 0);
+        assert_eq!(heap.stats().mapped_pages, 0);
     }
 
     #[test]

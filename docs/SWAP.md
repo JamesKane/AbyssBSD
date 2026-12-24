@@ -326,3 +326,17 @@ What this says to build, in order:
   frees under an eighth of what it needs, short of memory with no swap room, now counts, and two of them kill
   (`OOM_PASSES` 2). The same run now ends with `out of swap space; killed (265492 pages)` (resident plus swapped
   pages: the ranking), swap given back, no panic.
+- **A busy file is not lost memory (2026-12-24).** The rule above killed a `dd` writing one file larger than memory on a
+  guest with no swap, whenever the disk was slow (`x86_64-lowmem`, whose disk is now held to 20 MB/s): 19,000 of 25,000 pages were clean pages of that file,
+  and the daemon looked at none of them, because one transfer held the whole object. Two passes 100 ms apart then
+  counted as out of memory. FreeBSD holds pages, not objects (`vm_page_sbusy`), so three things changed in
+  `sys/vm/src/object.rs`: a write nobody waits for holds only the pages it writes (`Inner::flights`); a writer waiting
+  for memory holds only those it still needs (`IoGuard::while_holding`); and clean pages the daemon was refused
+  (`Reclaimed::busy`) count as on their way, within the time limit the laundry has. Still coarser than FreeBSD: a reader or a
+  writer at work holds its whole file.
+- **Slabs without pages in a row (2026-12-24).** Blocks over 8 KiB have been mapped from single pages since §6.1; slabs
+  of 4 and 8 pages (objects over 512 bytes) still needed a block, and had none once memory was scattered. They are now
+  mapped too when there is no block (`Heap::map_slab`), and so are requests of 4 to 8 KiB. So a heap object may lie
+  outside the direct map, and past 512 bytes may cross into a page that lies elsewhere: its address is translated page by
+  page (`vm::dma::heap_range`). What runs under the kernel map's lock must not allocate (`unmap_and_free`,
+  `free_module` note their frames on the stack).

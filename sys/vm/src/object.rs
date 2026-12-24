@@ -665,6 +665,10 @@ pub struct Reclaimed {
     pub freed: usize,
     /// Pages looked at (`v_pdpages`'s count), freed or not.
     pub scanned: usize,
+    /// Clean pages not looked at, since a transfer held their whole object:
+    /// to be had once it is over. As many as were wanted where another
+    /// thread had the object's lock, which keeps them from being counted.
+    pub busy: usize,
 }
 
 /// Frees up to `want` clean pages of pager objects nothing maps (only
@@ -703,6 +707,7 @@ pub fn reclaim_clean_counted(want: usize) -> Reclaimed {
             let d = o.drop_clean_counted(want - r.freed);
             r.freed += d.freed;
             r.scanned += d.scanned;
+            r.busy = r.busy.saturating_add(d.busy);
         }
     }
     r
@@ -843,6 +848,7 @@ pub fn take_chosen(chosen: Vec<Evicted>) -> Vec<Evicted> {
                 && e.object.only_walks(&inner, 0)
                 && !inner.walked_now(e.index)
                 && !held(&inner.lent, e.index)
+                && !Flying::new(&inner.flights).has(e.index)
                 && inner
                     .pages
                     .get(&e.index)
@@ -1201,8 +1207,12 @@ pub struct Object {
     one_mapping: AtomicBool,
     pager: Option<Arc<dyn Pager>>,
     /// Page-cache transfers and write-backs under way, which hold page
-    /// frames outside the lock: reclaiming leaves the object alone.
+    /// frames outside the lock: reclaiming leaves the object alone, but for
+    /// the walks, which say what they hold ([`Object::only_walks`]).
     io: AtomicUsize,
+    /// Transfers under way that hold only their own pages
+    /// ([`Inner::flights`]), each part of a split write counted.
+    writes: AtomicUsize,
     /// Frames in [`Inner::orphans`].
     orphaned: AtomicUsize,
     /// A pager object's file system still holds its reference (see
@@ -1367,11 +1377,35 @@ impl Drop for IoGuard<'_> {
     }
 }
 
+impl IoGuard<'_> {
+    /// Runs `wait`, a wait for memory, with only pages `needed` held of all
+    /// those this guard holds: the page daemon may free the others
+    /// meanwhile, which may be all the memory there is to free. With no
+    /// memory to say which are held, all of them stay so.
+    pub fn while_holding<T>(
+        &self,
+        needed: core::ops::Range<PageIndex>,
+        wait: impl FnOnce() -> T,
+    ) -> T {
+        let object = self.0;
+        let Some(hold) = object.list_flight(needed) else {
+            return wait();
+        };
+        // Counted one way before it is no longer counted the other
+        // ([`Object::transfers`]).
+        object.writes.fetch_add(1, Ordering::SeqCst);
+        object.io.fetch_sub(1, Ordering::SeqCst);
+        let r = wait();
+        object.io.fetch_add(1, Ordering::SeqCst);
+        object.writes.fetch_sub(1, Ordering::SeqCst);
+        drop(hold);
+        r
+    }
+}
+
 /// An object's pages lent for a transfer without copying them (FreeBSD's
 /// buffer over its pages, `vfs_busy_pages`): while it lasts the object is
-/// held, and either it is counted as under I/O, so none of its pages is
-/// freed, or (for one page lent for as long as a socket likes,
-/// [`Object::lend_page`], FreeBSD's wired page) that page alone is held.
+/// held, and so are the pages lent, no others ([`Hold`]).
 /// A page cut off an object while it is lent, or while another transfer
 /// may be reading it, keeps its frame (an orphan, no longer a page of the
 /// object) at least that long ([`Inner::orphans`]). A page written meanwhile goes out as it is
@@ -1379,9 +1413,21 @@ impl Drop for IoGuard<'_> {
 pub struct PageRun {
     ranges: Vec<(core::ptr::NonNull<u8>, usize)>,
     object: Arc<Object>,
-    /// One page's hold ([`Inner::lent`]); `None` for a run counted in
-    /// the object's transfers.
-    hold: Option<Arc<()>>,
+    hold: Hold,
+}
+
+/// What keeps the pages of a [`PageRun`] from being freed. A hold ends with
+/// its last holder, taking no lock.
+#[derive(Clone, Debug)]
+enum Hold {
+    /// One page lent for as long as a socket likes ([`Inner::lent`],
+    /// FreeBSD's wired page).
+    Page(#[expect(dead_code, reason = "held, not read")] Arc<()>),
+    /// The pages of a write ([`Inner::flights`]).
+    Write(#[expect(dead_code, reason = "held, not read")] Arc<()>),
+    /// The whole object, as one of its transfers: a write there was no
+    /// memory to list.
+    Object,
 }
 
 // SAFETY: the ranges are pages of `object`, which the run holds; they are
@@ -1421,12 +1467,7 @@ impl PageRun {
     #[must_use]
     pub fn slice(&self, from: usize, len: usize) -> Self {
         let ranges = slice_ranges(&self.ranges, from, len);
-        if self.hold.is_none() {
-            self.object.io.fetch_add(1, Ordering::SeqCst);
-            self.object
-                .flying
-                .fetch_add(ranges.len(), Ordering::Relaxed);
-        }
+        self.object.took(&self.hold, ranges.len());
         Self {
             ranges,
             object: Arc::clone(&self.object),
@@ -1486,13 +1527,16 @@ impl Drop for PageRun {
     fn drop(&mut self) {
         // A page's hold goes with its field, taking no lock: a run may be
         // dropped as a socket's buffer is, with its locks held.
-        if self.hold.is_none() {
-            let object = &self.object;
-            object
-                .flying
-                .fetch_sub(self.ranges.len(), Ordering::Relaxed);
-            object.io.fetch_sub(1, Ordering::SeqCst);
-        }
+        let object = &self.object;
+        let count = match self.hold {
+            Hold::Page(_) => return,
+            Hold::Write(_) => &object.writes,
+            Hold::Object => &object.io,
+        };
+        object
+            .flying
+            .fetch_sub(self.ranges.len(), Ordering::Relaxed);
+        count.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -1506,6 +1550,51 @@ struct Walk {
     /// What it is writing now: of all the object's pages, those it needs
     /// held in place (the pages FreeBSD's `vm_pageout_flush` has busy).
     piece: core::ops::Range<PageIndex>,
+}
+
+/// A transfer that holds the pages it needs and no other page of the object: a
+/// write nobody waits for, until it is over (`vm_page_sbusy` of each page in
+/// `vnode_pager_putpages`), or a writer that waits for memory
+/// ([`IoGuard::while_holding`]).
+#[derive(Debug)]
+struct Flight {
+    pages: core::ops::Range<PageIndex>,
+    /// The transfer has the others.
+    hold: Arc<()>,
+}
+
+/// Which pages are being written, asked of ascending ones: each flight is
+/// looked at once, however many pages there are.
+struct Flying<'a> {
+    /// Those that begin past the last page asked about.
+    rest: &'a [Flight],
+    /// The furthest end of those before.
+    end: PageIndex,
+}
+
+impl<'a> Flying<'a> {
+    /// `flights` in order of their first pages, with their object's lock
+    /// held, under which alone one begins.
+    fn new(flights: &'a [Flight]) -> Self {
+        Self {
+            rest: flights,
+            end: 0,
+        }
+    }
+
+    /// Whether page `index`, not below the last one asked about, is being
+    /// written.
+    fn has(&mut self, index: PageIndex) -> bool {
+        while let [first, rest @ ..] = self.rest
+            && first.pages.start <= index
+        {
+            if first.pages.end > self.end && !loan_over(&first.hold) {
+                self.end = first.pages.end;
+            }
+            self.rest = rest;
+        }
+        index < self.end
+    }
 }
 
 /// Whether page `index` is lent ([`Object::lend_page`]) to someone still
@@ -1910,12 +1999,15 @@ struct Inner {
     /// reclaimed, swapped out nor freed. An entry nobody else holds stays
     /// for the next loan, until its page goes.
     lent: alloc::collections::BTreeMap<PageIndex, Arc<()>>,
+    /// The transfers that hold only some pages, by the first of them: those over are taken off when it is next looked
+    /// through or full.
+    flights: Vec<Flight>,
     /// Frames of pages cut out of the object while something may still
     /// have been reading them (a loan's hold with each such page): no
     /// longer pages of it. Looked at again when the last guard of a
     /// transfer on the object goes, and freed then if no loan holds them;
-    /// all of them go with the object. (A loan's end alone, or a run counted
-    /// in `io`, frees none by itself.)
+    /// all of them go with the object. (A loan's end alone, or a write's,
+    /// frees none by itself.)
     orphans: LinkedList<Orphan>,
 }
 
@@ -1960,6 +2052,7 @@ impl Inner {
             swapped: alloc::collections::BTreeMap::new(),
             kept: alloc::collections::BTreeMap::new(),
             lent: alloc::collections::BTreeMap::new(),
+            flights: Vec::new(),
             orphans: LinkedList::new(),
         }
     }
@@ -2141,6 +2234,7 @@ impl Object {
             writemappings: AtomicU64::new(0),
             refused: AtomicBool::new(false),
             flying: AtomicUsize::new(0),
+            writes: AtomicUsize::new(0),
             color: AtomicU64::new(reserv::NEVER),
             reserver: AtomicU64::new(0),
             limit: AtomicU64::new(u64::MAX),
@@ -2420,6 +2514,7 @@ impl Object {
             writemappings: AtomicU64::new(0),
             refused: AtomicBool::new(false),
             flying: AtomicUsize::new(0),
+            writes: AtomicUsize::new(0),
             color: AtomicU64::new(reserv::UNSET),
             reserver: AtomicU64::new(0),
             limit: AtomicU64::new(u64::MAX),
@@ -2462,6 +2557,7 @@ impl Object {
             writemappings: AtomicU64::new(0),
             refused: AtomicBool::new(false),
             flying: AtomicUsize::new(0),
+            writes: AtomicUsize::new(0),
             color: AtomicU64::new(reserv::NEVER),
             reserver: AtomicU64::new(0),
             limit: AtomicU64::new(u64::MAX),
@@ -2498,6 +2594,26 @@ impl Object {
     pub fn io(&self) -> IoGuard<'_> {
         self.io.fetch_add(1, Ordering::SeqCst);
         IoGuard(self)
+    }
+
+    /// Counts a run of `pages` pages held by `hold`.
+    fn took(&self, hold: &Hold, pages: usize) {
+        let count = match hold {
+            Hold::Page(_) => return,
+            Hold::Write(_) => &self.writes,
+            Hold::Object => &self.io,
+        };
+        count.fetch_add(1, Ordering::SeqCst);
+        self.flying.fetch_add(pages, Ordering::Relaxed);
+    }
+
+    /// Transfers under way, writes that hold only their own pages among
+    /// them: what may be reading a page that is cut out of the object.
+    fn transfers(&self) -> usize {
+        // In this order: a write is counted before the guard it began under
+        // goes ([`Self::start_sync_paced`]), so it is seen in one or both.
+        let io = self.io.load(Ordering::SeqCst);
+        io + self.writes.load(Ordering::SeqCst)
     }
 
     /// The file system lets go of its reference (it drops it next): any
@@ -2555,24 +2671,37 @@ impl Object {
             let mut more = false;
             {
                 let Some(mut inner) = self.inner.try_lock() else {
+                    // Not to be counted: it may be all of them.
+                    r.busy = want - r.freed;
                     break;
                 };
                 // No map entry or shadow reaches it, and a new one finds the
                 // pages gone when it looks (under this lock). A transfer
                 // takes its guard before it looks.
-                if self.is_mapped() || !self.only_walks(&inner, io_held) {
+                if self.is_mapped() {
+                    break;
+                }
+                if !self.only_walks(&inner, io_held) {
+                    r.busy = inner.pages.len().saturating_sub(inner.dirty_n);
                     break;
                 }
                 let Inner {
                     pages,
                     lent,
                     cleaning,
+                    flights,
                     ..
                 } = &mut *inner;
+                flights.retain(|f| !loan_over(&f.hold));
+                let mut flying = Flying::new(flights);
                 let room = DROP_BATCH.min(want - r.freed);
                 for (i, &Page { pfn, dirty, .. }) in pages.range(from..below) {
                     r.scanned += 1;
-                    if !dirty && !held(lent, i) && !cleaning.iter().any(|w| w.piece.contains(&i)) {
+                    if !flying.has(i)
+                        && !dirty
+                        && !held(lent, i)
+                        && !cleaning.iter().any(|w| w.piece.contains(&i))
+                    {
                         batch[k] = (i, pfn);
                         k += 1;
                     }
@@ -2602,7 +2731,8 @@ impl Object {
         r
     }
 
-    /// Whether no transfer is under way but `others` of the caller's and
+    /// Whether no transfer is under way but `others` of the caller's, writes
+    /// that hold their own pages ([`Inner::flights`]), and
     /// walks writing pages back, which need only [`Walk::piece`] kept: a
     /// walk of a whole file would otherwise keep every page of it until the
     /// last is written. Asked with the object's lock held, as `inner` shows:
@@ -2648,6 +2778,7 @@ impl Object {
         let mut picked = Vec::new();
         // From where the last pass stopped to the end, then from the start.
         for range in [from..PageIndex::MAX, 0..from] {
+            let mut flying = Flying::new(&inner.flights);
             for (i, p) in inner.pages.range(range) {
                 if picked.len() == want {
                     break;
@@ -2657,7 +2788,8 @@ impl Object {
                     Pick::Aged => p.aged,
                     Pick::Fresh => !p.aged,
                 };
-                if wanted
+                if !flying.has(i)
+                    && wanted
                     && !p.dirty
                     && !p.mapped_writable
                     && !held(&inner.lent, i)
@@ -2699,7 +2831,7 @@ impl Object {
         let Some(mut inner) = self.inner.try_lock() else {
             return;
         };
-        if self.io.load(Ordering::SeqCst) != 0 {
+        if self.transfers() != 0 {
             return;
         }
         // Each look goes on from where its own last one ended: pages are
@@ -3861,7 +3993,7 @@ impl Object {
     /// is under way.
     fn try_free_range(&self, start: PageIndex, end: PageIndex) -> bool {
         // Pages lent to a transfer stay; they go with the object.
-        if self.io.load(Ordering::SeqCst) != 0 {
+        if self.transfers() != 0 {
             return false;
         }
         self.drop_swapped(start, end);
@@ -3870,7 +4002,7 @@ impl Object {
         // transfer takes its guard before it looks its pages up under this
         // lock, so one that began since the test above is seen here, and a
         // later one finds the pages gone.
-        if self.io.load(Ordering::SeqCst) != 0 {
+        if self.transfers() != 0 {
             return false;
         }
         let tail = inner.pages.split_off(&start);
@@ -4469,13 +4601,44 @@ impl Object {
             .iter()
             .map(|&(_, pfn)| self.pages_ops.page_ptr(pfn).map(|p| (p, PAGE_BYTES)))
             .collect::<Option<Vec<_>>>()?;
-        self.io.fetch_add(1, Ordering::SeqCst);
-        self.flying.fetch_add(ranges.len(), Ordering::Relaxed);
+        let hold = self.list_write(run).map_or(Hold::Object, Hold::Write);
+        self.took(&hold, ranges.len());
         Some(IoBuf::Lent(PageRun {
             ranges,
             object: Arc::clone(self),
-            hold: None,
+            hold,
         }))
+    }
+
+    /// Lists a write of `run`, consecutive pages which a guard of the
+    /// caller's still holds in place, so that they alone are held from now
+    /// for as long as the hold it returns: a slow disk always has some write
+    /// of a large file under way, and the rest of the file would never be
+    /// freed. `None` without memory for that.
+    fn list_write(&self, run: &[(PageIndex, Pfn)]) -> Option<Arc<()>> {
+        self.list_flight(run.first()?.0..run.last()?.0.saturating_add(1))
+    }
+
+    /// Lists `pages`, which a guard of the caller's holds, as held by
+    /// themselves for as long as the hold returned.
+    fn list_flight(&self, pages: core::ops::Range<PageIndex>) -> Option<Arc<()>> {
+        let hold = Arc::new(());
+        let mut inner = self.inner.lock();
+        let flights = &mut inner.flights;
+        if flights.len() == flights.capacity() {
+            flights.retain(|f| !loan_over(&f.hold));
+            // Twice what is left, so that this look is seldom.
+            flights.try_reserve(flights.len().max(4)).ok()?;
+        }
+        let at = flights.partition_point(|f| f.pages.start <= pages.start);
+        flights.insert(
+            at,
+            Flight {
+                pages,
+                hold: Arc::clone(&hold),
+            },
+        );
+        Some(hold)
     }
 
     /// Page `index` held in place and lent by address (what FreeBSD's
@@ -4527,7 +4690,7 @@ impl Object {
             return Ok(Some(PageRun {
                 ranges: alloc::vec![(p, PAGE_BYTES)],
                 object: Arc::clone(self),
-                hold: Some(hold),
+                hold: Hold::Page(hold),
             }));
         }
     }
@@ -4544,7 +4707,7 @@ impl Object {
     pub fn truncate(self: &Arc<Self>, s: &Sleepable, pages: PageIndex) {
         let mut inner = self.inner.lock();
         // A transfer needs no reference of its own to be reading a page.
-        if Arc::strong_count(self) > 1 || self.io.load(Ordering::SeqCst) != 0 {
+        if Arc::strong_count(self) > 1 || self.transfers() != 0 {
             drop(inner);
             self.cut(s, pages, PageIndex::MAX, false);
             return;
@@ -4799,7 +4962,7 @@ impl Object {
                 let mut inner = self.inner.lock();
                 // Looked at under the lock: a transfer takes its guard
                 // before it looks its pages up under it.
-                let busy = self.io.load(Ordering::SeqCst) > 1;
+                let busy = self.transfers() > 1;
                 let mut at = [0; DROP_BATCH];
                 let mut n = 0;
                 for (i, p) in inner.pages.range(from..end) {
@@ -4876,7 +5039,7 @@ impl Object {
     fn reap_orphans(&self) {
         let list = {
             let mut inner = self.inner.lock();
-            if self.io.load(Ordering::SeqCst) != 0 {
+            if self.transfers() != 0 {
                 return;
             }
             core::mem::take(&mut inner.orphans)

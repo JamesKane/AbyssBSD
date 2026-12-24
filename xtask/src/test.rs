@@ -2480,9 +2480,16 @@ fn boot(
     if case.lowmem {
         let img = disk.with_file_name(format!("lowmem-{}.img", case.name));
         std::fs::File::create(&img)?.set_len(LOWMEM_DISK)?;
+        // Slow for the page cache's test, so that some write is always under way: what that holds
+        // must not keep the page daemon from the rest of a file, on however fast a host.
+        let slow = if case.cmdline.contains("page_cache_larger_than_memory") {
+            ",throttling.bps-write=20971520"
+        } else {
+            ""
+        };
         devices.extend([
             "-drive".into(),
-            format!("if=none,id=lowmem,format=raw,file={}", img.display()),
+            format!("if=none,id=lowmem,format=raw{slow},file={}", img.display()),
             "-device".into(),
             "virtio-blk-pci,drive=lowmem".into(),
         ]);

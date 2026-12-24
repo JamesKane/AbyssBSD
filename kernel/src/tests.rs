@@ -7028,12 +7028,12 @@ fn detach_stress(node_name: &str, disk: &'static str, cycles: u32) {
     // the work comes to it: the pages outside the heap (free, or the
     // heap's own), and what the heap's callers hold.
     let measure = || {
-        crate::mm::kmem::flush();
-        let h = crate::mm::heap_stats();
+        let h = crate::mm::heap_stats_settled();
+        let large = h.large_pages + h.mapped_pages;
         (
-            crate::mm::phys_stats().free + h.slab_pages + h.magazine_pages + h.large_pages,
+            crate::mm::phys_stats().free + h.slab_pages + h.magazine_pages + large,
             h.live_objects,
-            h.large_pages,
+            large,
         )
     };
     let mut baseline = None;
@@ -7135,13 +7135,12 @@ mod user_memory {
     /// for the map's nodes) or by cached kernel stacks: a page leaked by
     /// the VM drops this.
     fn free_pages() -> Pages {
-        crate::mm::kmem::flush();
-        let h = crate::mm::heap_stats();
+        let h = crate::mm::heap_stats_settled();
         Pages {
             free: crate::mm::phys_stats().free + crate::mm::reserved_frames(),
             slab: h.slab_pages,
             magazine: h.magazine_pages,
-            large: h.large_pages,
+            large: h.large_pages + h.mapped_pages,
             stacks: crate::mm::kstack::cached_pages(),
             kva: crate::mm::kstack::kva_allocated() / 4096,
             objects: crate::mm::space::OBJECT_PAGES.sum(core::sync::atomic::Ordering::Relaxed),
@@ -8196,6 +8195,8 @@ mod user_memory {
         /// and checked. The clean page cache must give way to new pages
         /// and to the kernel's own allocations (`vm::pageout`): the page
         /// daemon frees it, and an allocation short of pages reclaims it.
+        /// Last, a process with more memory of its own than there is, beside
+        /// a writer of such a file: with no swap it is killed, and it alone.
         fn page_cache_larger_than_memory() {
             use crate::proc::Process;
             let s = cx();
@@ -8234,6 +8235,10 @@ mod user_memory {
                  dd if=/dev/zero of=/mnt/big bs=1m count={big} 2>/dev/null || exit 8; \
                  sync; dd if=/mnt/big of=/dev/null bs=128k || exit 9; \
                  stats \"one large file read\"; rm /mnt/big; \
+                 dd if=/dev/zero of=/mnt/big bs=1m count={big} 2>/dev/null & \
+                 dd if=/dev/zero of=/dev/null bs={big}m count=1; \
+                 [ $? -eq 137 ] || exit 10; wait $! || exit 11; \
+                 stats \"out of memory\"; rm /mnt/big; \
                  umount /mnt || exit 6; exit 7",
                 dev = disk.name(),
                 // One file alone larger than memory: all there is to free while it is read.

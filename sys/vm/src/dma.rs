@@ -995,11 +995,18 @@ fn mapped_alias(p: *const u8) -> Option<*mut u8> {
     f(p)
 }
 
+/// Whether `len` bytes at `ptr` go past the end of the page they begin in:
+/// even few may, in a slab of mapped pages.
+#[inline]
+fn crosses_page(ptr: *const u8, len: usize) -> bool {
+    ptr.addr() % 4096 + len > 4096
+}
+
 /// How many ranges `len` bytes at `ptr` are in: one, or a page each for
 /// mapped heap pages.
 #[inline]
 fn heap_ranges(ptr: *const u8, len: usize) -> usize {
-    if len > 4096 && mapped_alias(ptr).is_some() {
+    if crosses_page(ptr, len) && mapped_alias(ptr).is_some() {
         (ptr.addr() % 4096 + len).div_ceil(4096)
     } else {
         1
@@ -1011,11 +1018,10 @@ fn heap_ranges(ptr: *const u8, len: usize) -> usize {
 /// Each range of a mapped heap block is translated by its first byte,
 /// and the direct-map page after it is not the block's next page, so no
 /// range crosses a page boundary: the ranges are cut at the boundaries,
-/// wherever `ptr` lies in its page (the heap's mapped allocator gives
-/// out whole pages, so the first one is a whole page too).
+/// wherever `ptr` lies in its page (a slab's object may begin anywhere).
 #[inline]
 fn heap_range(ptr: *const u8, len: usize, i: usize) -> (*mut u8, usize) {
-    if len > 4096
+    if crosses_page(ptr, len)
         && let Some(_) = mapped_alias(ptr)
     {
         let lead = ptr.addr() % 4096;
