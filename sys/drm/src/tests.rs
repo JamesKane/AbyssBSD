@@ -197,6 +197,7 @@ fn setup() {
             log: |a| LOG.lock().unwrap().push(std::format!("{a}")),
             now_ns: || 5_000_000_000,
             wait_timeout: |_, _, cond, _| cond(),
+            wait_interruptible: |_, _, cond, _| Ok(cond()),
             ticker: || Box::new(TestTicker(Mutex::new(None))),
             export_dmabuf: |_, buf, cloexec, rdwr| {
                 let mut t = DESCRIPTORS.lock().unwrap();

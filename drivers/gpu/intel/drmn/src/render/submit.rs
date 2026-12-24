@@ -221,7 +221,7 @@ fn relocate(
                 return Err(Errno::EINVAL);
             }
             if !waited {
-                wait(cx.sleepable(), &users(&o.gem, true), None);
+                wait(cx.sleepable(), &users(&o.gem, true), None)?;
                 o.flags &= !object::ASYNC;
                 Buffer::written(&o.gem);
                 waited = true;
@@ -244,7 +244,7 @@ fn relocate(
 /// the copy engine may have it.
 fn checked(s: &Sleepable, batch: &Object, start: u32, length: u32) -> Result<Checked, Errno> {
     const PAGE: usize = 4096;
-    wait(s, &users(&batch.gem, false), None);
+    wait(s, &users(&batch.gem, false), None)?;
     let mut at = u64::from(start);
     let end = match length {
         0 => batch.gem.size(),

@@ -78,19 +78,27 @@ impl Buffer {
 
 /// Waits for `fences`, for `ns` in all if that is not without end. Whether all
 /// are done.
-pub(super) fn wait(s: &Sleepable, fences: &[Arc<dyn Fence>], ns: Option<u64>) -> bool {
+///
+/// # Errors
+///
+/// `EINTR` when the program gets a signal: it may wait for what only it can end.
+pub(super) fn wait(
+    s: &Sleepable,
+    fences: &[Arc<dyn Fence>],
+    ns: Option<u64>,
+) -> Result<bool, Errno> {
     const SECOND: u64 = 1_000_000_000;
     let until = ns.map(|ns| sched::now_ns().saturating_add(ns));
     for f in fences {
         while !f.signaled() {
             let left = until.map_or(SECOND, |u| u.saturating_sub(sched::now_ns()).min(SECOND));
             if left == 0 {
-                return false;
+                return Ok(false);
             }
-            f.wait(s, left);
+            f.wait_interruptible(s, left).map_err(|_| Errno::EINTR)?;
         }
     }
-    true
+    Ok(true)
 }
 
 /// What one who will read or write `gem` waits for.
@@ -192,7 +200,7 @@ pub(super) fn set_domain(cx: &IoctlCx<'_>, arg: &[u8]) -> Result<usize, Errno> {
     }
     if read != 0 {
         let gem = find(cx, u32_at(arg, 0))?;
-        wait(cx.sleepable(), &users(&gem, write != 0), None);
+        wait(cx.sleepable(), &users(&gem, write != 0), None)?;
     }
     Ok(0)
 }
@@ -236,7 +244,7 @@ pub(super) fn wait_for(cx: &IoctlCx<'_>, arg: &mut [u8]) -> Result<usize, Errno>
     // Without end when negative.
     let ns = u64::try_from(u64_at(arg, 8).cast_signed()).ok();
     let began = sched::now_ns();
-    let done = wait(cx.sleepable(), &users(&gem, true), ns);
+    let done = wait(cx.sleepable(), &users(&gem, true), ns)?;
     if let Some(ns) = ns {
         let past = sched::now_ns().saturating_sub(began);
         let left = if done { ns.saturating_sub(past) } else { 0 };
@@ -288,7 +296,7 @@ pub(super) fn set_caching(cx: &IoctlCx<'_>, arg: &[u8]) -> Result<usize, Errno> 
     };
     let gem = find(cx, u32_at(arg, 0))?;
     let b = Buffer::of(&gem).ok_or(Errno::ENXIO)?;
-    wait(cx.sleepable(), &users(&gem, true), None);
+    wait(cx.sleepable(), &users(&gem, true), None)?;
     b.shown.store(shown, Ordering::Release);
     Ok(0)
 }
@@ -311,7 +319,7 @@ pub(super) fn copy(cx: &IoctlCx<'_>, arg: &[u8], write: bool) -> Result<usize, E
     let end = at.checked_add(size).filter(|e| *e <= gem.size());
     let place = |at: u64| usize::try_from(at).map_err(|_| Errno::EINVAL);
     let (mut at, end) = (place(at)?, place(end.ok_or(Errno::EINVAL)?)?);
-    wait(cx.sleepable(), &users(&gem, write), None);
+    wait(cx.sleepable(), &users(&gem, write), None)?;
     let mut page = [0; PAGE];
     while at < end {
         let first = at % PAGE;

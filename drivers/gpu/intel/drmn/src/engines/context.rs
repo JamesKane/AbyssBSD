@@ -97,6 +97,16 @@ impl Fence for JobFence {
         }
     }
 
+    fn wait_interruptible(&self, s: &Sleepable, ns: u64) -> Result<bool, sched::Interrupted> {
+        match self.gt.upgrade() {
+            Some(gt) => {
+                gt.hurry(self);
+                drm::wait_interruptible(s, &gt.done, &mut || self.signaled(), ns)
+            }
+            None => Ok(self.signaled()),
+        }
+    }
+
     fn register(&self, w: &Arc<dyn Wake>) {
         if let Some(gt) = self.gt.upgrade() {
             gt.wakers.lock().push(Arc::clone(w));
@@ -352,7 +362,8 @@ impl Context {
             let first = ring.jobs.front().map(|r| Arc::clone(&r.fence));
             drop(ring);
             if let Some(f) = first {
-                f.wait(s, 1_000_000_000);
+                f.wait_interruptible(s, 1_000_000_000)
+                    .map_err(|_| Errno::EINTR)?;
             }
         }
         Err(Errno::EBUSY)

@@ -83,6 +83,7 @@ pub(crate) fn keep() {
         bus::manager::manager,
         drm::card::register,
         drm::page_object,
+        drm::wait_interruptible,
         irq::install,
         sched::now_ns,
         sched::yield_now,

@@ -15,11 +15,11 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicI32, Ordering};
 
 use abi::errno::Errno;
-use sched::Sleepable;
+use sched::{Interrupted, Sleepable};
 use sync::SpinLock;
 use vfs::event::Wake;
 
-use crate::syncobj::{Fence, wait_for_word};
+use crate::syncobj::{Fence, wait_for_word, wait_for_word_or_signal};
 
 /// [`Completion::state`]: not finished. A failure is its error, negative.
 const PENDING: i32 = 0;
@@ -113,6 +113,10 @@ impl Fence for Completion {
 
     fn wait(&self, s: &Sleepable, ns: u64) -> bool {
         wait_for_word(self, s, ns)
+    }
+
+    fn wait_interruptible(&self, s: &Sleepable, ns: u64) -> Result<bool, Interrupted> {
+        wait_for_word_or_signal(self, s, ns)
     }
 
     fn register(&self, w: &Arc<dyn Wake>) {

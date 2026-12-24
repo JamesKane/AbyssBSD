@@ -97,6 +97,32 @@ pub struct Caller {
 pub type WaitTimeout =
     fn(&sched::Sleepable, &sched::WaitQueue, &mut dyn FnMut() -> bool, u64) -> bool;
 
+/// [`Env::wait_interruptible`].
+pub type WaitInterruptible = fn(
+    &sched::Sleepable,
+    &sched::WaitQueue,
+    &mut dyn FnMut() -> bool,
+    u64,
+) -> Result<bool, sched::Interrupted>;
+
+/// Sleeps on `q` until `cond` holds, `ns` nanoseconds have passed, or the thread gets a signal;
+/// whether it holds. For drivers' requests.
+///
+/// # Errors
+///
+/// [`sched::Interrupted`] for the signal.
+pub fn wait_interruptible(
+    s: &sched::Sleepable,
+    q: &sched::WaitQueue,
+    cond: &mut dyn FnMut() -> bool,
+    ns: u64,
+) -> Result<bool, sched::Interrupted> {
+    match env() {
+        Some(env) => (env.wait_interruptible)(s, q, cond, ns),
+        None => Ok(cond()),
+    }
+}
+
 /// What the kernel gives the core, once.
 #[allow(
     missing_debug_implementations,
@@ -116,6 +142,8 @@ pub struct Env {
     /// Sleeps on the queue until the condition holds, or that many nanoseconds have passed;
     /// whether it holds.
     pub wait_timeout: WaitTimeout,
+    /// The same, ended by a signal too.
+    pub wait_interruptible: WaitInterruptible,
     /// A new timer.
     pub ticker: fn() -> alloc::boxed::Box<dyn Ticker>,
     /// Gives the calling process a descriptor for a dma-buf: close on

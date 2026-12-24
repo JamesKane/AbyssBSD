@@ -97,6 +97,24 @@ pub trait Fence: Send + Sync {
         false
     }
 
+    /// [`Fence::wait`] for a program, which a signal ends. The default looks for one now and
+    /// then.
+    ///
+    /// # Errors
+    ///
+    /// [`sched::Interrupted`] for the signal.
+    fn wait_interruptible(
+        &self,
+        s: &sched::Sleepable,
+        ns: u64,
+    ) -> Result<bool, sched::Interrupted> {
+        #[cfg(not(test))]
+        if sched::current().is_interrupted() {
+            return Err(sched::Interrupted);
+        }
+        Ok(self.wait(s, ns.min(20_000_000)))
+    }
+
     /// Tells it that someone needs it finished by `ns` (nanoseconds of
     /// uptime, as the wait's timeout is), so a driver may raise the clock
     /// of what runs it. The default does nothing.
@@ -140,6 +158,20 @@ pub(crate) fn wait_for_word(f: &dyn Fence, s: &sched::Sleepable, ns: u64) -> boo
     let w: Arc<dyn Wake> = Arc::<Sleepers>::clone(sleepers);
     f.register(&w);
     (env.wait_timeout)(s, &sleepers.0, &mut || f.signaled(), ns)
+}
+
+/// [`wait_for_word`], ended by a signal too.
+pub(crate) fn wait_for_word_or_signal(
+    f: &dyn Fence,
+    s: &sched::Sleepable,
+    ns: u64,
+) -> Result<bool, sched::Interrupted> {
+    let Some(sleepers) = sleepers() else {
+        return Ok(f.signaled());
+    };
+    let w: Arc<dyn Wake> = Arc::<Sleepers>::clone(sleepers);
+    f.register(&w);
+    crate::wait_interruptible(s, &sleepers.0, &mut || f.signaled(), ns)
 }
 
 /// A fence that has already finished.

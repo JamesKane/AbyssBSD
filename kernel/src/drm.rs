@@ -56,6 +56,16 @@ pub(crate) fn init() {
         // absolute timeouts programs pass are read against it.
         now_ns: crate::timers::now,
         wait_timeout: |s, q, cond, ns| crate::time::wait_timeout(s, q, cond, ns),
+        wait_interruptible: |s, q, cond, ns| match crate::time::wait_interruptible(
+            s,
+            q,
+            cond,
+            Some(ns),
+        ) {
+            crate::time::Wait::Done => Ok(true),
+            crate::time::Wait::TimedOut => Ok(false),
+            crate::time::Wait::Interrupted => Err(sched::Interrupted),
+        },
         ticker: || alloc::boxed::Box::new(FrameTimer(crate::softclock::Callout::new())),
         export_dmabuf: crate::syscall::dmabuf::export,
         import_dmabuf: crate::syscall::dmabuf::import,

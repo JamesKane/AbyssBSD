@@ -31,12 +31,14 @@ impl Users {
         self.0.iter().all(|(_, f)| f.signaled())
     }
 
-    fn wait(&self, s: &Sleepable) {
+    fn wait(&self, s: &Sleepable) -> Result<(), Errno> {
         for (_, f) in &self.0 {
             while !f.signaled() {
-                f.wait(s, 1_000_000_000);
+                f.wait_interruptible(s, 1_000_000_000)
+                    .map_err(|_| Errno::EINTR)?;
             }
         }
+        Ok(())
     }
 }
 
@@ -175,17 +177,26 @@ impl AddressSpace {
     }
 
     /// Takes out all of `addresses`, once their jobs are done.
-    fn evict(&self, s: &Sleepable, gt: &Gt, b: &mut Bound, addresses: &[u64]) {
+    ///
+    /// # Errors
+    ///
+    /// `EINTR` for a signal; some may still be there.
+    fn evict(&self, s: &Sleepable, gt: &Gt, b: &mut Bound, addresses: &[u64]) -> Result<(), Errno> {
         let mut gone = Vec::new();
+        let mut done = Ok(());
         for a in addresses {
             if let Some(b) = b.at.get(a) {
-                b.users.wait(s);
+                done = b.users.wait(s);
+            }
+            if done.is_err() {
+                break;
             }
             gone.extend(self.take_out(s, b, *a));
         }
         if !gone.is_empty() && !b.users.is_empty() {
             gt.forget_translations();
         }
+        done
     }
 
     /// Has `thing` in the space as `wish` says; `taken` is what the same job has
@@ -221,7 +232,7 @@ impl AddressSpace {
             if taken.contains(&at) {
                 return Err(Errno::EINVAL);
             }
-            self.evict(s, gt, b, &[at]);
+            self.evict(s, gt, b, &[at])?;
         }
         let at = if let Some(at) = wish.address {
             if !wish.allows(at) {
@@ -235,7 +246,7 @@ impl AddressSpace {
                 None => {
                     let others = b.at.keys().filter(|a| !taken.contains(a));
                     let others: Vec<u64> = others.copied().collect();
-                    self.evict(s, gt, b, &others);
+                    self.evict(s, gt, b, &others)?;
                     there(b).ok_or(Errno::ENOSPC)?
                 }
             }
@@ -244,7 +255,7 @@ impl AddressSpace {
         if others.iter().any(|a| taken.contains(a)) {
             return Err(Errno::ENOSPC);
         }
-        self.evict(s, gt, b, &others);
+        self.evict(s, gt, b, &others)?;
         self.map_thing(s, at, thing, cached)?;
         let binding = Binding {
             thing: thing.clone(),
@@ -290,10 +301,11 @@ impl AddressSpace {
         } else {
             if b.copies.len() >= KEPT {
                 // Too small, or its job is not done: then that is waited for.
-                let old = Thing::Copy(b.copies.remove(0));
+                let old = Thing::Copy(Arc::clone(&b.copies[0]));
                 if let Some(at) = b.of.get(&old.key()).copied() {
-                    self.evict(s, gt, b, &[at]);
+                    self.evict(s, gt, b, &[at])?;
                 }
+                b.copies.remove(0);
             }
             Arc::new(self.pages(count)?)
         };
