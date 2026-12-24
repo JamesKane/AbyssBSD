@@ -2912,7 +2912,7 @@ measures the driver's overhead as much as the GPU.
 
 ### 18.35 Power management on running engines (2026-12-24)
 
-**Built, and not yet run on the machine.** `si_power` may now be asked for after `si_engines=10` and before `si_render=1`. It then makes steps 3 to 5 only:
+**Ran on the machine on 2026-12-24, but for one defect: an idle GPU stays at its highest level (below).** `si_power` may now be asked for after `si_engines=10` and before `si_render=1`. It then makes steps 3 to 5 only:
 the engines have made the golden settings and loaded the memory engine. From power on, without the engines, it works as before.
 
 - **The order is the reference's.** Its trace of both GPUs (18.22) has the engines up before power management starts, so 18.22's order from `radeon`,
@@ -2928,6 +2928,25 @@ the engines have made the golden settings and loaded the memory engine. From pow
 **Open.** The thermal interrupts now reach the interrupt ring, where they are only counted; heat is still looked at every second. The display's priorities at the memory
 (line buffer, marks, watermarks) stay as the firmware set them for its slow clocks; the reference sets them anew at each change. They are logged
 now, and are the first suspect if the picture breaks up under load. They belong to S3c.
+
+**On the machine (`e7f3a2fb`),** one cold boot: bus 2 first (engines, a trial, power management, the trial again, the tests of 18.31 and 18.32, then off), then the same on bus 6 under
+its picture, and the three desktop stages of 18.34. The owner saw no flicker at the change of clocks nor under load, sharp text, no tearing, and the console back.
+
+| jellyfish (800x600, a window), bus 6 | Frames a second |
+|---|---|
+| Full clocks, 20 s | 6811 |
+| Full clocks, to the end, with the scene's own counter shown | 6242 to 6275 |
+| Start-up clocks (18.34), 20 s | 2628 |
+| Processor (`llvmpipe`), same session | 212 |
+
+1,016,990 jobs, no fault, no reset. Highest by the Mac's sensors: 60.5 °C for the GPU and 58.6 °C for the processor; 65 °C by the GPU's own; no throttling. Both GPUs shut down without a failure,
+power management before the engines. The firmware's display priorities (both marks 0, the watermark register `0x7fff`) did for this load.
+
+**Defect: idle at the highest level.** Level 0 was read right after the first switch, and level 3 from the next readings, seconds later, on, on both GPUs, with nothing drawn. On bus 2, idle, `GRBM_STATUS` read
+`0x3028` in 1,000 of 1,000 reads: the graphics block is not active. The GPU warmed to 59 °C, 5 °C over the other by the Mac's sensors. Stock's idle GPUs, engines up, read level 0 (`post-load-state.txt`,
+second and third captures). Under power management without engines (18.27) bus 2 stayed slightly cooler than bus 6, so it is taken to have idled at a low level; the level was not read then.
+**The clearest difference found, not shown to be the cause:** the reference ends its start by turning on the clock gating of the graphics block and the DMA engines
+(`amdgpu_device_set_cg_state`; `gfx_v6_0_enable_mgcg`, `si_dma_set_clockgating_state`), which this driver does not do. No capture covers it.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
