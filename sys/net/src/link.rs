@@ -107,6 +107,37 @@ pub trait Link: Send + Sync {
         Ok(())
     }
 
+    /// Whether packet `m` of `family` may go out, for a tunnel, which has
+    /// places to send only some to. One that may not is given to
+    /// [`Link::transmit`] all the same, which tells its source, but its
+    /// sender has the error too.
+    ///
+    /// # Errors
+    ///
+    /// Why it may not.
+    fn admit(&self, _index: u16, _family: Family, _m: &Packet) -> Result<(), abi::errno::Errno> {
+        self.ready()
+    }
+
+    /// Whether [`Link::settle`] is to be called, and going up is left to it:
+    /// `IFF_DRV_RUNNING` is the device's, and an address does not bring it up.
+    fn settles(&self) -> bool {
+        false
+    }
+
+    /// The most its interface's MTU may be.
+    fn max_mtu(&self) -> u32 {
+        u32::MAX
+    }
+
+    /// Its interface's flags were set, or it moved: called with no lock held,
+    /// one at a time in the system, some time after.
+    fn settle(&self) {}
+
+    /// Its interface is destroyed, and nothing sends by it any more. Called
+    /// with no lock held.
+    fn gone(&self) {}
+
     /// The status text `SIOCGIFSTATUS` returns, if the driver has one
     /// (`tunifioctl`'s "Opened by PID").
     fn status(&self) -> Option<alloc::string::String> {

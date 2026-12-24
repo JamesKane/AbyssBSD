@@ -335,11 +335,16 @@ impl<P> Local<P> {
     }
 
     /// `noise_local_private`: `private` is its key from now on. Handshakes
-    /// under way end, and what is sent next needs a new one.
+    /// under way end, and what is sent next needs a new one. One of zeros is
+    /// none.
     pub fn set_private(&self, private: &Key) {
-        let private = Secret(x25519::clamp(*private));
-        let public = x25519::public(&private.0);
-        *self.identity.lock() = Some(Arc::new(Identity { private, public }));
+        let id = (!crypto::ct_eq(private, &[0; 32])).then(|| {
+            let private = Secret(x25519::clamp(*private));
+            let public = x25519::public(&private.0);
+            Arc::new(Identity { private, public })
+        });
+        let old = core::mem::replace(&mut *self.identity.lock(), id);
+        drop(old);
         let all: Vec<_> = self.remotes.lock().values().cloned().collect();
         for r in all {
             r.expire_current(self);

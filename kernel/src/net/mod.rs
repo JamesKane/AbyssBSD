@@ -17,6 +17,7 @@ pub(crate) mod netlink;
 pub(crate) mod splice;
 mod sysctl;
 pub(crate) mod tuntap;
+pub(crate) mod wg;
 
 use sched::Sleepable;
 

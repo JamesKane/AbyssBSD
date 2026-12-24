@@ -109,6 +109,33 @@ pub struct PktHdr {
     /// `PF_MTAG_FLAG_DUPLICATED`).
     pub turns: u8,
     pub copied: bool,
+    /// The tunnels it is inside of on this host.
+    pub nest: Nest,
+}
+
+/// The tunnels that a packet went into on its way out, which end one that
+/// goes round (`if_tunnel_check_nesting`'s tags).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Nest {
+    /// How many.
+    pub depth: u8,
+    /// The index of the last one's interface.
+    pub last: u16,
+}
+
+impl Nest {
+    /// It, inside interface `index` too; `None` if it came from there, or
+    /// went into `most` already.
+    #[must_use]
+    pub const fn within(self, index: u16, most: u8) -> Option<Self> {
+        if self.depth >= most || self.depth > 0 && self.last == index {
+            return None;
+        }
+        Some(Self {
+            depth: self.depth + 1,
+            last: index,
+        })
+    }
 }
 
 /// The fragments that an IPv6 packet was in (`struct pf_fragment_tag`).
@@ -128,6 +155,7 @@ impl PktHdr {
         (self.tag, self.pcp_in, self.pcp_out) = (0, 0, 0);
         self.pieces = None;
         (self.turns, self.copied) = (0, false);
+        self.nest = Nest::default();
     }
 }
 

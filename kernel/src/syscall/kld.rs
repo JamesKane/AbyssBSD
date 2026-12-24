@@ -182,6 +182,13 @@ const LOADABLE: &[Loadable] = &[
         loaded: smbus::loaded,
         set: smbus::set_loaded,
     },
+    Loadable {
+        name: b"if_wg",
+        file: 5,
+        module: b"if_wg",
+        loaded: crate::net::wg::loaded,
+        set: crate::net::wg::set_loaded,
+    },
 ];
 
 /// The loadable file with id `id`, if loaded.

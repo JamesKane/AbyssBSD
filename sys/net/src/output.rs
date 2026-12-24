@@ -10,7 +10,7 @@
 //! sys/net/if.c (`if_simloop`).
 
 use abi::errno::Errno;
-use abi::net::{IFT_L2VLAN, IFT_LOOP, IFT_PPP, iff};
+use abi::net::{IFT_L2VLAN, IFT_LOOP, IFT_PPP, IFT_WIREGUARD, iff};
 use mbuf::{Packet, csum, flags};
 
 use crate::Family;
@@ -130,6 +130,14 @@ fn output_in(
             }
             n.txq.push((ifindex, Some(family), m));
             Ok(None)
+        }
+        // A tunnel (`wg_output`), which tells the source of a packet that it
+        // cannot take, as well as its sender.
+        IFT_WIREGUARD => {
+            let l = ifp.link.0.as_ref().ok_or(Errno::ENXIO)?;
+            let r = l.admit(ifindex, family, &m);
+            n.txq.push((ifindex, Some(family), m));
+            r.map(|()| None)
         }
         t if ether::is_ether(t) => {
             let src = lladdr.ok_or(Errno::EAFNOSUPPORT)?;

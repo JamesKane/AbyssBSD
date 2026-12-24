@@ -20,6 +20,7 @@ ktest = ["arch-x86_64/ktest", "dep:panthor-driver"]
 panthor-driver = { path = "../drivers/gpu/arm/panthor/driver", optional = true }
 export = { path = "../lib/base/export" }
 crc = { path = "../lib/data/crc" }
+crypto = { path = "../lib/data/crypto" }
 bufcache = { path = "../sys/bufcache" }
 cd9660 = { path = "../lib/fs/cd9660" }
 fat = { path = "../lib/fs/fat" }
@@ -96,6 +97,7 @@ nvme = { path = "../drivers/block/nvme" }
 rge = { path = "../drivers/net/rge" }
 socket = { path = "../sys/socket" }
 inet = { path = "../sys/inet" }
+wg = { path = "../sys/wg" }
 tcp = { path = "../sys/tcp" }
 sync = { path = "../sys/sync" }
 sysctl = { path = "../sys/sysctl" }

@@ -87,6 +87,8 @@ pub const IFT_PPP: u8 = 0x17;
 pub const IFT_L2VLAN: u8 = 0x87;
 pub const IFT_BRIDGE: u8 = 0xd1;
 pub const IFT_GIF: u8 = 0xf0;
+/// `IFT_WIREGUARD`.
+pub const IFT_WIREGUARD: u8 = 0xf8;
 /// `IFT_PFLOG`.
 pub const IFT_PFLOG: u8 = 0xf6;
 pub const LINK_STATE_UNKNOWN: u8 = 0;
@@ -528,6 +530,10 @@ pub mod sio {
     pub const SIOCGIFFIB: u32 = ioc(INOUT, b'i', 92, IFREQ);
     pub const SIOCSIFFIB: u32 = ioc(IN, b'i', 93, IFREQ);
     pub const SIOCGTUNFIB: u32 = ioc(INOUT, b'i', 94, IFREQ);
+    pub const SIOCSTUNFIB: u32 = ioc(IN, b'i', 95, IFREQ);
+    /// `struct wg_data_io`: a name, a pointer and a size.
+    pub const SIOCSWG: u32 = ioc(INOUT, b'i', 210, 32);
+    pub const SIOCGWG: u32 = ioc(INOUT, b'i', 211, 32);
     pub const SIOCSIFVNET: u32 = ioc(INOUT, b'i', 90, IFREQ);
     pub const SIOCSIFRVNET: u32 = ioc(INOUT, b'i', 91, IFREQ);
     pub const SIOCIFCREATE: u32 = ioc(INOUT, b'i', 122, IFREQ);
@@ -623,6 +629,7 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("IFT_L2VLAN", "net/if_types.h", IFT_L2VLAN as i64),
     c("IFT_BRIDGE", "net/if_types.h", IFT_BRIDGE as i64),
     c("IFT_GIF", "net/if_types.h", IFT_GIF as i64),
+    c("IFT_WIREGUARD", "net/if_types.h", IFT_WIREGUARD as i64),
     c("IFT_PFLOG", "net/if_types.h", IFT_PFLOG as i64),
     c("IFCAP_MEXTPG", "net/if.h", ifcap::MEXTPG as i64),
     c("IFCAP_TOE4", "net/if.h", ifcap::TOE4 as i64),
@@ -791,6 +798,9 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("SIOCGIFFIB", "sys/sockio.h", sio::SIOCGIFFIB as i64),
     c("SIOCSIFFIB", "sys/sockio.h", sio::SIOCSIFFIB as i64),
     c("SIOCGTUNFIB", "sys/sockio.h", sio::SIOCGTUNFIB as i64),
+    c("SIOCSTUNFIB", "sys/sockio.h", sio::SIOCSTUNFIB as i64),
+    c("SIOCSWG", "dev/wg/if_wg.h", sio::SIOCSWG as i64),
+    c("SIOCGWG", "dev/wg/if_wg.h", sio::SIOCGWG as i64),
     c("SIOCSIFVNET", "sys/sockio.h", sio::SIOCSIFVNET as i64),
     c("SIOCSIFRVNET", "sys/sockio.h", sio::SIOCSIFRVNET as i64),
     c("SIOCIFCREATE", "sys/sockio.h", sio::SIOCIFCREATE as i64),

@@ -105,7 +105,7 @@ fn name_of(arg: &[u8]) -> &[u8] {
     &n[..end]
 }
 
-fn ifp<'a>(n: &'a Net, arg: &[u8]) -> Result<&'a Ifnet, Errno> {
+pub(super) fn ifp<'a>(n: &'a Net, arg: &[u8]) -> Result<&'a Ifnet, Errno> {
     n.by_name(name_of(arg)).ok_or(Errno::ENXIO)
 }
 
@@ -234,8 +234,11 @@ pub(crate) fn ifioctl(
         sio::SIOCGIFSTATUS => return status(arg),
         sio::SIOCSETVLAN => return set_vlan(arg),
         sio::SIOCGETVLAN => return get_vlan(arg),
-        // `lo_ioctl` takes none of these.
-        sio::SIOCGIFCAPNV | sio::SIOCGTUNFIB => {
+        // Another interface's `if_ioctl` takes none of them.
+        sio::SIOCSWG | sio::SIOCGWG | sio::SIOCGTUNFIB | sio::SIOCSTUNFIB => {
+            return super::wg::ioctl(req, arg);
+        }
+        sio::SIOCGIFCAPNV => {
             ifp(&curvnet().net.lock(), arg)?;
             return Err(Errno::EINVAL);
         }

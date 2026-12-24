@@ -957,6 +957,7 @@ dependencies = [
  "clock",
  "cpufreq",
  "crc",
+ "crypto",
  "demangle",
  "devtree",
  "driver-table",
@@ -1032,6 +1033,7 @@ dependencies = [
  "vm",
  "vt",
  "watchdog",
+ "wg",
 ]
 
 [[package]]
@@ -2073,6 +2075,10 @@ version = "0.0.0"
 dependencies = [
  "abi",
  "crypto",
+ "inet",
+ "mbuf",
+ "net",
+ "nv",
  "sync",
 ]
 

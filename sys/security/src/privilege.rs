@@ -316,6 +316,8 @@ pub enum Priv {
     NetSetifdescr = 418,
     /// `PRIV_NET_SETIFFIB`: Set interface fib.
     NetSetiffib = 419,
+    /// `PRIV_NET_WG`: Administer WireGuard interface.
+    NetWg = 424,
     /// `PRIV_NETINET_RESERVEDPORT`: Bind low port number.
     NetinetReservedport = 490,
     /// `PRIV_NETINET_PF`: Administer pf firewall.

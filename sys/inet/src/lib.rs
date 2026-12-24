@@ -93,7 +93,7 @@ pub use net::{Family, Vnet, addr, ifnet, netlink, rtmsg};
 pub use addr::Sockaddr;
 pub use poll::filter;
 pub use tcp::{Tstate, Vtcp, hostcache_list};
-pub use udp::{Meta, Received, SendCtl, want};
+pub use udp::{Meta, Received, SendCtl, Tunnel, want};
 
 /// A socket's protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,6 +317,28 @@ pub(crate) fn hostname() -> alloc::string::String {
 
 pub(crate) fn timer_kick() {
     (hooks().timer_kick)();
+}
+
+/// Tells the source of packet `m` that a tunnel has no way to its
+/// destination (`xmit_err` of `wg(4)`).
+pub fn unreachable(vnet: &Arc<Vnet>, family: Family, m: mbuf::Packet) {
+    match family {
+        Family::Inet => icmp::error(
+            vnet,
+            m,
+            icmp::ty::UNREACH,
+            icmp::code::UNREACH_HOST,
+            [0; 4],
+            0,
+        ),
+        Family::Inet6 => icmp6::error(
+            vnet,
+            m,
+            icmp6::ty::DST_UNREACH,
+            icmp6::code::DST_UNREACH_NOROUTE,
+            0,
+        ),
+    }
 }
 
 /// Registers IPv4's and IPv6's input with `netisr`, and IPv6's hooks
@@ -580,6 +602,8 @@ pub struct Socket {
     pub(crate) wake_owed: core::sync::atomic::AtomicU8,
     /// Its sending TLS session; taken before [`Socket::inner`].
     pub(crate) tls_tx: sync::PreemptLock<Option<::ktls::Tx>>,
+    /// What takes a tunnel's datagrams (`u_tun_func`).
+    pub(crate) tunnel: sync::Once<alloc::boxed::Box<dyn udp::Tunnel>>,
 }
 
 impl core::fmt::Debug for Socket {
@@ -748,6 +772,7 @@ impl Socket {
             timer_node: core::sync::atomic::AtomicU32::new(wheel::NONE),
             wake_owed: core::sync::atomic::AtomicU8::new(0),
             tls_tx: sync::PreemptLock::new(None),
+            tunnel: sync::Once::new(),
         });
         table
             .lock()

@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `wg(4)`, WireGuard: the protocol, without its interface and its sockets
-//! (docs/NET-INTERFACES.md §3). [`noise`] has the handshake and the keys it
-//! leaves, [`cookie`] what keeps a flood of handshakes off.
+//! `wg(4)`, WireGuard (docs/NET-INTERFACES.md §3).
 //!
-//! What time it is and random bytes come from the caller, as an [`Env`].
+//! The protocol knows no interface, socket or clock: [`noise`] has the
+//! handshake and the keys it leaves, [`cookie`] what keeps a flood of
+//! handshakes off. What time it is and random bytes come from the caller, as
+//! an [`Env`]. The interface is in [`device`], a packet's way through it,
+//! [`conf`], what is set of it, [`timers`], and [`mod@work`], what is done
+//! on other threads.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+mod allowed;
+pub mod conf;
 pub mod cookie;
+pub mod device;
 pub mod noise;
+pub mod timers;
+pub mod work;
 
 /// A key: public, secret, or shared.
 pub type Key = [u8; 32];
@@ -68,5 +76,7 @@ impl<const N: usize> core::fmt::Debug for Secret<N> {
     }
 }
 
+#[cfg(test)]
+mod device_tests;
 #[cfg(test)]
 mod tests;
