@@ -2,7 +2,7 @@
 
 - Status: **Scope ruled** ([ADR-0033](adr/0033-release-2-scope.md), 2026-12-08), and §13's decisions.
   Order and exits are proposals
-- Date: 2026-12-08
+- Date: 2026-12-08; states brought up to date 2026-12-24
 - **Amended 2026-12-18** by [ADR-0041](adr/0041-otorongo-is-the-desktop.md): the desktop is Otorongo
   (ADE is deprecated, Scoria deferred), the installer is built in this repository, and the owner ruled
   Q1 to Q30 of [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md), which lists the pending work. Where this
@@ -37,14 +37,15 @@ Windows games (Wine and the NT personality) are Release 3 or later.
 of Sway from stock packages. Much was built alongside v1.0; no step is recorded here as closed that
 has not been checked against its exit.
 
-| Step | State on 2026-12-08 | Left |
+| Step | State (2026-12-08, or as dated) | Left |
 |---|---|---|
 | M-G.1: the core, `gop-kms` | Built. Captures on `gop-kms` for both architectures (`tests/graphics/`) | Check the exit's list: both reference machines |
 | M-G.2: fences, buffer sharing, `virtio-gpu` 2D | Synchronization objects, sync files and dma-buf are in `sys/drm`. The `virtio-gpu` driver shows Sway in QEMU on x86_64 and arm64 (captures in `tests/graphics/`), with the console, resizes, the hardware cursor, and buffers behind an IOMMU. igt's driver-independent tests pass on it, including the fence cases on `/dev/sw_sync`, apart from seven Linux-only or FreeBSD-refused cases | Nothing that QEMU can show |
 | M-G.3: `virtio-gpu` 3D | Under way 2026-12-09, x86_64. The driver serves Venus: a render node, fenced submissions, host-visible blobs, `EXECBUFFER` with sync files and timeline syncobjs, PRIME of blobs, and the classic 3D resources of `virgl`. In QEMU 11.1.3 (`cargo xtask run --venus`) `vulkaninfo` lists the host's devices, a compute shader runs on RADV and llvmpipe through it, **Sway runs on wlroots' Vulkan renderer over Venus** (GBM on Zink; classic resources cannot cross to the Venus context because QEMU gives virglrenderer an external EGL display and so no GBM device), and `vkcube --wsi wayland` and glmark2's jellyfish on Zink over Venus draw under it (`tests/graphics/accept-x86_64-venus-sway.png`). Stock 15.1 has no Venus: tests use Mesa 26.2.2's driver built in the guest (`tests/graphics/venus/guest-mesa.sh`, one FreeBSD thread-identifier fix). The Vulkan CTS 1.4.7.1 (built from source on the build server) runs on Venus over RADV with no failures in about 55,000 passed cases across 15 groups (`tests/graphics/README.md`); it found and fixed one driver bug (fence-only `EXECBUFFER`). The same holds on aarch64 (emulated `virt`; driver and CTS built on the Orange Pi): `vulkaninfo`, Sway on the Vulkan renderer, `vkcube` and Zink draw, and 4,000 CTS cases pass (`accept-aarch64-venus-sway.png`). The CTS also ran `synchronization.*` and `synchronization2.*` in full, `memory.mapping`, `object_management` and `pipeline.monolithic` (242,507 passed; 2 calibrated-timestamp cases fail on FreeBSD's missing `CLOCK_MONOTONIC_RAW`, a Mesa portability matter) and found four more driver bugs (fence-only submissions, a full host-visible region, the control queue's size, dropped fences), all fixed. Explicit sync works in Sway once wlroots' Linux-only check is patched for FreeBSD (`tests/graphics/venus/guest-wlroots.sh`; the port needs the patch, the kernel needed none). The boot tier has `x86_64-virtio-gpu-venus` (the Venus capability set, the 512 MiB shared region and the console; skipped on a host without a Vulkan driver file or QEMU's GL device). Left: a run on KVM hardware | Hardware (Orange Pi) |
 | M-G.4: the Orange Pi's display | Mode setting runs; Sway at 4K60. **Hotplug works** (2026-12-09, Acer 1680x1050): unplugging and replugging the cable sends the `DRM` `CONNECTOR` `HOTPLUG` notification, the transmitter gets its link and stream back (the console shows again), and Sway re-enables the output on the event | Backlight: skipped on this board, which has no panel (the firmware lists an eDP panel, `CIXH5040`, and a backlight, `CIXH5041`, but nothing is attached; decided 2026-12-09). A link the sink lost without the plug line moving is relit from the sink's lane status and attention pulse (as VectraOS does), but a cable pulled by hand always showed the line low, so that path has not been seen to run. After a Sway restart the display read an unmapped address twice (IOMMU translation faults) and recovered. Needs the board |
 | M-G.5: the Orange Pi's GPU (`panthor`) | Sway draws with OpenGL ES on it, using a test build of `libdrm` | **Not met with stock packages**: FreeBSD's `libdrm` does not find a GPU that is not on PCI. No Vulkan driver for it in 15.1's Mesa package, but Mesa 26.2.2's `panvk` builds on the board (one include fixed for FreeBSD) and runs on `panthor`: `vkmark` headless scores about 8,400 ([MICROKERNEL-REASSESSMENT.md](MICROKERNEL-REASSESSMENT.md) 7.3). **Sharing the GPU** (2026-12-09): with more clients than the 8 command-stream group slots or 7 address spaces, a group with nothing in flight is suspended and the next client's takes its place (resumed later from its suspend buffer), and when all are busy the submission waits; ten concurrent clients all finish (five failed to start before), and 60 pixel-checked probes pass beside Sway. Priorities: high and realtime for the display master or the driver privilege, each resident group with its own CSG priority; under eight flooding clients a high client takes 0.93 s for 1,000 frames and a medium one 1.5 to 4.3 s. Not built: rotating a busy group on the 10 ms tick (07 §7.6's mid-slice rotation), so a long job holds its slot, and a low-priority client is starved by a busy medium flood (strict priority). Still open: a possible AbyssBSD reboot under Sway. Needs the board |
-| M-G.6: AMD RDNA2 | On the X870E's Radeon 610M: display, video modes, and Sway with OpenGL ES | The Vulkan capture; parity with FreeBSD's `drm-kmod`; the Z690-A's card |
+| M-G.6: AMD RDNA2 | On the X870E's Radeon 610M: display, video modes, and Sway with OpenGL ES; glmark2 1.08 times as fast as `drm-kmod`'s (GRAPHICS.md §16.15) | The Vulkan capture; the Z690-A's card |
+| Intel UHD 630 (the OptiPlex 3060, §9; not one of M-G's steps) | Done 2026-12-24: display, OpenGL, Vulkan, video decoding ([INTEL-GPU.md](INTEL-GPU.md)) | Checks by hand, DisplayPort among them |
 
 The desktop (§3) depends on M-G.1 for software rendering, and on M-G.6 or M-G.5 for acceleration on
 a machine.
@@ -58,6 +59,8 @@ in Rust, and stock `zpool` and `zfs`.
   CDDL-licensed code into the tree, under `contrib/`, built as `zfs.ko` (§14).
 - **The loader must read ZFS too**, for a ZFS root: the kernel and its environments are read from
   the pool ([INSTALLER.md](INSTALLER.md) §9 decision 1, step I.2).
+- **State (2026-12-21):** `zfs.ko` is upstream OpenZFS 2.4.4. Pools, volumes, encryption and a ZFS root work; the component's geometric
+  mean against FreeBSD is 1.017 (gate 1.02), which the phase-end run is to confirm. Open items: [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) §4.
 - **Exit (proposed):** the ZFS tests in FreeBSD's kyua suite are triaged as v1.0's were; a pool
   written by FreeBSD 15.1 imports and the reverse; a ZFS root boots; and a ZFS component joins the
   performance suite under [ADR-0014](adr/0014-performance-parity-per-component.md).
@@ -74,8 +77,8 @@ wlroots, a shell (menu bar, Dock, file manager), settings panes, and a foreign-a
 GTK, Qt and Firefox. It lives in `desktop/otorongo/` with its own build (SwiftPM) and `CLAUDE.md`.
 Its state and the work it needs are in [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) §6.
 
-**Today:** feature complete through its Phase 7 except what needs the owner, built and tested on Linux
-and in a FreeBSD 15.x jail. **It has not run on this kernel**, and its aarch64 build is not recorded.
+**State (2026-12-22):** runs on this kernel on both architectures: in QEMU, on the Orange Pi 6 Plus, and installed on the
+X870E, with its login window, settings and applications. The Swift runtime is a package of our own on both.
 
 **Needs for Release 2 (rulings, 2026-12-18):** Swift 6 and a runtime package that does not depend on
 `lang/swift6`, on amd64 **and** aarch64; its own login window and greeter (not `ly`); the WindowServer
@@ -124,8 +127,9 @@ differences are listed.
 [AUDIO.md](AUDIO.md) designs one sound engine in the kernel with two faces, FreeBSD's `sound(4)` and
 a native stream interface. All of its stages are in Release 2. §11 there has each stage's exit.
 
-**Today:** an HD Audio controller driver attaches, reads the codec, and plays a test tone (in QEMU,
-and through the X870E's HDMI). There is no sound engine, no `/dev/dsp`, no mixer, and no recording.
+**State (2026-12-20):** the engine, `/dev/dsp`, mixers and the native interface are built (A0 to A3). HD Audio plays and
+records on the X870E (A4, but for the Z690-A and the digital outputs), USB audio is done (A5), and the Orange Pi's
+analog codec plays (A6; left: DisplayPort sound, jack sensing, raw MIDI).
 
 | Stage | Work | Needs besides the stage before |
 |---|---|---|
@@ -153,9 +157,13 @@ The design restarts from [INSTALLER.md](INSTALLER.md), keeping the lessons of AD
 [RELEASE2-BACKLOG.md](RELEASE2-BACKLOG.md) §7 (the plan as a value, the safety predicate, a test that
 installs and boots what it installed).
 
+**State (2026-12-21):** built ([INSTALLER.md](INSTALLER.md) §5). The medium boots to a live session with the installer's window and installs
+offline. All three layouts pass in QEMU on both architectures and were installed and booted on the X870E. The medium carries
+Otorongo's packages and none for Sway. The rest waits for the release candidate (owner).
+
 - **A live medium** built from this kernel and loader, on **both architectures** (ruling Q3). Read-only
   root over a memory file system; a development-only `sshd` that is absent by default.
-- **Layouts:** UFS first, then ZFS once M-Z allows, then encrypted (`geom_eli`, not yet written).
+- **Layouts:** UFS first, then ZFS once M-Z allows, then encrypted (`geom_eli`).
 - **The same result as the guide:** FreeBSD's own layout and configuration, so FreeBSD's tools
   manage what it made.
 - **Tested like the guide:** a scripted install onto an empty disk that then boots, as the
@@ -227,13 +235,13 @@ AbyssBSD's kernel, in QEMU on both architectures.
 
 ## 9. Three more machines
 
-Planned for Release 2. None has booted AbyssBSD.
+State on 2026-12-24: the Mac Pro and the OptiPlex run AbyssBSD from USB media, and the Radxa has not booted it.
 
 | Machine | Where it stands | What it needs |
 |---|---|---|
 | **Radxa Dragon Q8B** (arm64, Qualcomm SC8280XP) | FreeBSD runs on it under ACPI in the sibling project, whose board notes are the ground truth (read `lessons.md` first). The SoC's specifications are written ([HARDWARE.md](HARDWARE.md) §2, §3) | Its serial port, pins, firmware calls, power and clock votes, CPU frequency and sensors, in place of Windows' power driver; the SMMUv2 that Qualcomm's hypervisor polices, which v1.0 deferred; its 2.5 GbE (`tc956x`). Display and GPU are further drivers (`msm`), not yet in §1 |
-| **Mac Pro (Late 2013)** (amd64) | **Parked** on 2026-11-27 before its first boot ([MACPRO.md](MACPRO.md)). Done in QEMU and host tests: the firmware checks, `_OSI` for Darwin, the watchdog, CPU temperature and the fan controller (`asmc`) | The machine's own capture (MP0), the network driver (`bge`), then the first boot from a USB stick and the thermal gate. The driver for its two FirePro D700 cards is begun and not finished ([GRAPHICS.md](GRAPHICS.md) §18); until it is, the machine draws in software |
-| **Dell OptiPlex 3060 Micro** (amd64, Intel) | In hand since 2026-12-08. Surveyed on 2026-12-16 from FreeBSD 15.2 on its SSD: the ground truth and the hardware list are in [`tests/corpus/opt3060/`](../tests/corpus/opt3060/README.md) | Boots to multi-user from the USB stick since 2026-12-16, with its Ethernet (an RTL8168H: `re`) at full speed and its SSD (SATA in RAID mode, class `01_04_00`, which `ahci` matches by ID) read but not written. Left: an install. Its Intel graphics (UHD 630) have no driver, so it draws on the firmware's framebuffer. AbyssBSD takes over the SSD from FreeBSD once the OpenZFS work is done (owner, 2026-12-16) |
+| **Mac Pro (Late 2013)** (amd64) | Runs multi-user from a USB disk since 2026-12-23, with its network (`bge`) and the fan policy (`asmc`). A 30-minute full processor load passes with the machine in the open; in a shelf the platform limit ended it. Power management of one of its two FirePro D700 cards works ([MACPRO.md](MACPRO.md), [GRAPHICS.md](GRAPHICS.md) §18) | Display and drawing on the D700s; until then it draws in software. The second card. The rest of the track's exit |
+| **Dell OptiPlex 3060 Micro** (amd64, Intel) | Runs multi-user from the USB stick since 2026-12-16; ground truth in [`tests/corpus/opt3060/`](../tests/corpus/opt3060/README.md). Drivers for its Ethernet (`re`), SSD (SATA in RAID mode; read, never written), processor clock, temperature sensor, SMBus, TPM and WMI. Its UHD 630 has a native driver since 2026-12-24, as fast as `drm-kmod` ([INTEL-GPU.md](INTEL-GPU.md)) | By hand at the machine: a DisplayPort monitor, a second monitor, an adaptor, a cable pulled and put back. An install, which the owner has not approved (ruling Q20), and with it writing to the SSD; `fsx`, `fsck_ffs` and the `devinfo` comparison |
 
 **Best effort on all three** (owner, 2026-12-08): none of them holds back the release. The aim for
 each is the Mac Pro track's: multi-user from its console, `fsx` and `fsck_ffs`, and the device tree
@@ -242,17 +250,17 @@ against FreeBSD's `devinfo`. Correctness only, no performance gate (Tier 2,
 
 ## 10. Missing features
 
-None of these exists today (checked 2026-12-08). The split between releases is the owner's
+None of these existed on 2026-12-08; what has been done since is marked. The split between releases is the owner's
 (2026-12-08).
 
 ### In Release 2
 
 | Feature | Why now | Notes |
 |---|---|---|
-| **`pf`, with NAT** | An installed machine on a real network wants a firewall; jails and virtual machines want NAT | FreeBSD's `pfctl` unmodified. The largest item here |
+| ~~**`pf`, with NAT**~~ **Done 2026-12-23** ([PF.md](PF.md)) | An installed machine on a real network wants a firewall; jails and virtual machines want NAT | FreeBSD's `pfctl` unmodified. The largest item here |
 | **`vlan`, `lagg`, `gif`, `wg`** | Ordinary network setups; `wg` is the VPN people use | Each a cloned interface that `ifconfig` already knows |
 | **Bridge spanning tree** | Small, and `bridge` is there | |
-| **GELI** | The installer's encrypted layout (§5) needs it | Before that layout; the loader must unlock it too |
+| ~~**GELI**~~ **Done 2026-12-20** for the installer (left: INSTALLER.md §3.4) | The installer's encrypted layout (§5) needs it | Before that layout; the loader must unlock it too |
 | **FUSE** (`fusefs`) | Some desktop software and removable-media file systems use it | |
 | Sound (§4) and kernel dumps (§7) | In their own sections | |
 
@@ -294,7 +302,7 @@ not wait for graphics until A4's digital outputs.
 
 ## 12. Hardware it depends on
 
-- **Orange Pi 6 Plus:** M-G.4's and M-G.5's exits, sound's A6, and the last stage of kernel dumps. It is lent to another project.
+- **Orange Pi 6 Plus:** M-G.4's and M-G.5's exits, and the rest of sound's A6. The owner is asked before each use.
 - **Z690-A:** M-G.6's second card, and sound's A4. It is also the build server, so running AbyssBSD on it stops CI.
 - **Banana Pi BPI-SM10:** RV64's board, not yet arrived.
 - **Radxa Dragon Q8B, Mac Pro, OptiPlex 3060:** §9. The Mac Pro is shared with the sibling
@@ -313,14 +321,14 @@ The owner, 2026-12-08.
 5. **Scoria:** deferred indefinitely (ADR-0041). The Sway profile serves that user class.
 6. **FreeBSD:** be able to install and upgrade 15.x and 16.0, and gate on whichever is released when
    §5 starts. ([ADR-0004](adr/0004-abi-target.md) holds the ABI at 15.x until 16.0-RELEASE.)
-   15.2 is out; moving to it is scoped in [BASELINE-15.2.md](BASELINE-15.2.md).
+   The baseline is 15.2 since 2026-12-17 ([BASELINE-15.2.md](BASELINE-15.2.md)); its performance runs are left.
 7. **The three machines (§9):** best effort on all.
 8. **Missing features:** §10's split.
 
 ## 14. Loadable modules
 
 Ruled 2026-12-12 ([ADR-0036](adr/0036-release-2-loadable-modules.md)). The GPU drivers, OpenZFS and
-`pf` are in memory only where they are used ([MODULES.md](MODULES.md) §10):
+`pf` are in memory only where they are used ([MODULES.md](MODULES.md) §10). All three are modules since 2026-12-23:
 
 - §2: OpenZFS is `zfs.ko`, and the loader preloads it for a ZFS root.
 - §10: `pf` is written as a module.

@@ -86,7 +86,7 @@ to install it, see [docs/INSTALL.md](docs/INSTALL.md).
 | Installer | A live medium installs offline with UFS, ZFS, or encrypted ZFS. All three layouts were installed and booted on the X870E | The rest waits for the release candidate |
 | ZFS | Pools, volumes, encryption, and ZFS as root; the ZFS benchmarks average within 2% of FreeBSD's | Single operations that are still slower ([ZFS-Z5.md](docs/ZFS-Z5.md)) |
 | Networking | `pf`, driven by stock `pfctl`, passes its speed gate | `vlan`, `lagg`, `gif`, `wg`, bridge spanning tree |
-| Sound | HD Audio and USB audio, played and recorded on the X870E | HDMI and DisplayPort sound; the Orange Pi's |
+| Sound | HD Audio and USB audio, played and recorded on the X870E; the Orange Pi's analog output plays | HDMI and DisplayPort sound, raw MIDI |
 | Modules | GPU drivers, ZFS and `pf` load as modules | |
 | Not started | | The packaged base system (`pkgbase`), FUSE, RV64 |
 
