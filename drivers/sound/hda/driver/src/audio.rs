@@ -18,6 +18,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bus::{AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason};
@@ -139,7 +140,42 @@ impl Device {
         }
         if let Some(pin) = side.monitor {
             self.monitor_up(s, pin);
+            if bus::bootverbose() {
+                self.report(s, conv, pin);
+            }
         }
+    }
+
+    /// Logs what the codec has of a converter and its monitor's pin.
+    fn report(&self, s: &Sleepable, conv: u8, pin: u8) {
+        let link = self.link();
+        let cad = link.cad;
+        let ask = |verb| link.command(s, verb).unwrap_or(u32::MAX);
+        let name = self.pcm.nameunit();
+        bus::manager().log(format_args!(
+            "{name}: converter {conv}: format {:#x}, stream and channel {:#x}, digital {:#x}, power {:#x}",
+            ask(stream::get_converter_format(cad, conv)),
+            ask(stream::get_stream_channel(cad, conv)),
+            ask(stream::get_digital_converter(cad, conv)),
+            ask(stream::get_power_state(cad, conv)),
+        ));
+        bus::manager().log(format_args!(
+            "{name}: pin {pin}: control {:#x}, power {:#x}, amplifier {:#x} {:#x}, packets {:#x}, sense {:#x}",
+            ask(stream::get_pin_control(cad, pin)),
+            ask(stream::get_power_state(cad, pin)),
+            ask(stream::get_output_amp(cad, pin, true)),
+            ask(stream::get_output_amp(cad, pin, false)),
+            ask(stream::get_hdmi_dip_xmit(cad, pin)),
+            ask(stream::get_pin_sense(cad, pin)),
+        ));
+        let mut data = String::new();
+        for at in 0..84 {
+            let Some(b) = stream::eld_byte(ask(stream::get_eld(cad, pin, at))) else {
+                break;
+            };
+            let _ = write!(data, "{b:02x}");
+        }
+        bus::manager().log(format_args!("{name}: pin {pin}: monitor {data}"));
     }
 
     /// Tells the monitor behind `pin` what comes: the front left and right.

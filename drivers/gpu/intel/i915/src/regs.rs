@@ -74,6 +74,8 @@ pub const GAMMA_MODE_A: u32 = 0x4_a480;
 
 /// Which transcoders have a monitor for the codec, and data of it that hold.
 pub const SOUND_MONITORS: u32 = 0x6_50c0;
+/// The clock of the link between the codec and its controller.
+pub const SOUND_LINK_CLOCK: u32 = 0x6_5900;
 
 /// The distance between a register of pipe or transcoder A and B's.
 pub const PIPE_STRIDE: u32 = 0x1000;

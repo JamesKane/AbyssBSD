@@ -7,7 +7,7 @@
 
 use crate::display::Pipe;
 use crate::modeset::change;
-use crate::regs::{SOUND_MONITORS, transcoder};
+use crate::regs::{SOUND_LINK_CLOCK, SOUND_MONITORS, transcoder};
 use crate::{Registers, Write};
 
 /// The most a transcoder holds for the codec to read, in words.
@@ -132,7 +132,7 @@ pub fn registers() -> impl Iterator<Item = u32> {
         ]
         .map(|r| r + p as u32 * transcoder::SOUND_STRIDE)
     });
-    core::iter::once(SOUND_MONITORS).chain(each)
+    [SOUND_MONITORS, SOUND_LINK_CLOCK].into_iter().chain(each)
 }
 
 #[cfg(test)]

@@ -354,6 +354,19 @@ pub fn audio_infoframe_dp(channels: u8) -> Vec<u8> {
     v
 }
 
+/// Get Amplifier Gain/Mute of the output amplifier's left channel, or its
+/// right: bit 7 is the mute, the rest the gain.
+#[must_use]
+pub const fn get_output_amp(cad: u8, nid: u8, left: bool) -> u32 {
+    crate::verb::verb4(cad, nid, 0xb, 0x8000 | (left as u16) << 13)
+}
+
+/// Get the data island packet transmit control ([`set_hdmi_dip_xmit`]).
+#[must_use]
+pub const fn get_hdmi_dip_xmit(cad: u8, nid: u8) -> u32 {
+    crate::verb::verb12(cad, nid, 0xf32, 0)
+}
+
 /// Get byte `at` of what the display driver said of the monitor (its
 /// "EDID-like data"); [`eld_byte`] reads the answer.
 #[must_use]

@@ -200,7 +200,9 @@ monitor takes, made from its identification (`edid::eld`), and gives the sound i
 and over firmware's own link at attach; it ends before the pipe goes off. The data go through the hardware's buffer,
 where `hdaa` reads them; the present `i915` of Linux and OpenBSD no longer fills it. `dev.drmn.N.sound` shows the
 registers. On the OptiPlex 3060 (2026-12-24) sound goes out over HDMI at 1080p and 720p and comes back after the screen
-was off, by the registers. DisplayPort sound is written and not tried: the Dell has had no DisplayPort monitor yet.
+was off, by the registers. With `debug.bootverbose=1`, `pcm` logs at each start what the codec has: the pin is
+unmuted and powered, its packets go out and it holds the monitor's data. Nobody has heard it yet: the ST2421L's
+audio output was silent, with stock 15.2 and `drm-612-kmod` on the same machine too. DisplayPort sound is written and not tried: the Dell has had no DisplayPort monitor yet.
 
 **U3, as it is.** All four engines take jobs, so far the driver's own. The pure half is in `i915`: `engine` (start, submit, reset), `context`
 (the image), `commands` (a job in the ring), `space` (page tables), `workarounds`, and `queue`, which decides what an engine runs and is tested
