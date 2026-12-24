@@ -12,6 +12,7 @@ displayport = { path = "../../common/displayport" }
 drm = { path = "../../../../sys/drm" }
 drm-fourcc = { path = "../../common/drm-fourcc" }
 edid = { path = "../../common/edid" }
+hal = { path = "../../../../arch/hal" }
 i915 = { path = "../i915" }
 irq = { path = "../../../../sys/irq" }
 kms-check = { path = "../../common/kms-check" }
@@ -19,6 +20,7 @@ range-alloc = { path = "../../common/range-alloc" }
 sched = { path = "../../../../sys/sched" }
 sync = { path = "../../../../sys/sync" }
 sysctl = { path = "../../../../sys/sysctl" }
+vfs = { path = "../../../../sys/vfs" }
 vgapci = { path = "../../vgapci" }
 vm = { path = "../../../../sys/vm" }
 

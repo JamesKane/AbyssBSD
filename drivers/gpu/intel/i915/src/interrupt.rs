@@ -6,6 +6,7 @@
 //! registers for each part: state, mask, events and enables.
 
 use crate::display::{Pipe, hotplug_bit};
+use crate::engine::Engine;
 use crate::regs::PCH_PORT_HOTPLUG;
 use crate::vbt::Port;
 use crate::{Registers, Write};
@@ -71,6 +72,62 @@ pub fn reset(w: &(impl Registers + Write), power_well_2: bool) {
 pub fn enable(w: &(impl Registers + Write)) {
     w.write(MASTER, MASTER_ENABLE);
     let _ = w.read(MASTER);
+}
+
+/// What an engine tells: a job's number is stored; it met a command that is
+/// none; there are events in its status page.
+const JOB: u32 = 1 << 0;
+const ERROR: u32 = 1 << 3;
+const LISTS: u32 = 1 << 8;
+
+/// Which of [`ENGINES`] an engine is told by, the shift there, and its bit in
+/// the master.
+const fn part(e: Engine) -> (usize, u32, u32) {
+    match e {
+        Engine::Render => (0, 0, 1 << 0),
+        Engine::Copy => (0, 16, 1 << 1),
+        Engine::Video => (1, 0, 1 << 2),
+        Engine::Enhance => (3, 0, 1 << 6),
+    }
+}
+
+/// What `e` is to tell the device's registers of, as its own mask has it.
+pub(crate) const fn own_mask(e: Engine) -> u32 {
+    !((JOB | ERROR | LISTS) << part(e).1)
+}
+
+/// Has the engines tell of what they do, from now on, or no more.
+pub fn listen_engines(w: &(impl Registers + Write), on: bool) {
+    let mut bits = [0; ENGINES.len()];
+    for e in Engine::ALL.into_iter().filter(|_| on) {
+        let (n, shift, _) = part(e);
+        bits[n] |= (JOB | ERROR | LISTS) << shift;
+    }
+    for (register, bits) in ENGINES.into_iter().zip(bits) {
+        w.write(register + MASK, u32::MAX);
+        for _ in 0..2 {
+            w.write(register + EVENTS, u32::MAX);
+            let _ = w.read(register + EVENTS);
+        }
+        w.write(register + ENABLES, bits);
+        w.write(register + MASK, !bits);
+        let _ = w.read(register + MASK);
+    }
+}
+
+/// What an engine told.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Word {
+    pub job: bool,
+    pub error: bool,
+    pub lists: bool,
+}
+
+impl Word {
+    #[must_use]
+    pub const fn any(self) -> bool {
+        self.job || self.error || self.lists
+    }
 }
 
 /// What a pipe should tell of.
@@ -148,6 +205,8 @@ pub struct Taken {
     /// The ports, by number, whose line was down for long: something was
     /// plugged in or out. A short pulse is a `DisplayPort` monitor's call.
     pub plugged: u32,
+    /// By [`Engine`].
+    pub engines: [Word; 4],
 }
 
 /// What happened on a pipe.
@@ -181,6 +240,27 @@ pub fn take(w: &(impl Registers + Write)) -> Option<Taken> {
                 vblank: wanted & VBLANK != 0,
                 underrun: wanted & UNDERRUN != 0,
                 fault: wanted & FAULT != 0,
+            };
+        }
+    }
+    if present {
+        // Two engines share a register, and events go as they are read.
+        let mut read = [None; ENGINES.len()];
+        for (e, out) in Engine::ALL.into_iter().zip(&mut taken.engines) {
+            let (n, shift, bit) = part(e);
+            if master & bit == 0 {
+                continue;
+            }
+            if read[n].is_none() {
+                let events = w.read(ENGINES[n] + EVENTS)?;
+                w.write(ENGINES[n] + EVENTS, events);
+                read[n] = Some(events);
+            }
+            let events = read[n].unwrap_or(0) >> shift;
+            *out = Word {
+                job: events & JOB != 0,
+                error: events & ERROR != 0,
+                lists: events & LISTS != 0,
             };
         }
     }

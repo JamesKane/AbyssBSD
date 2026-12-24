@@ -15,8 +15,12 @@ extern crate alloc;
 extern crate std;
 
 pub mod clock;
+pub mod commands;
+pub mod context;
 pub mod display;
 pub mod dp;
+pub mod engine;
+pub mod first_state;
 pub mod gmbus;
 pub mod gtt;
 pub mod interrupt;
@@ -27,9 +31,13 @@ pub mod modeset;
 pub mod packet;
 pub mod plane;
 pub mod pll;
+pub mod queue;
 pub mod regs;
+pub mod space;
 pub mod vbt;
+pub mod wake;
 pub mod watermark;
+pub mod workarounds;
 
 /// Intel's PCI vendor ID.
 pub const VENDOR: u16 = 0x8086;

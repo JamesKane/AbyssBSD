@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The global address space: the table taken over from firmware, and the
-//! buffers mapped in it for the display.
+//! buffers mapped in it for the display, and what the engines and the driver
+//! share.
 
 use alloc::sync::Arc;
 use core::ops::Range;
@@ -61,25 +62,37 @@ impl Global {
     /// for a buffer that is not in memory the GPU reaches.
     pub(crate) fn map(self: &Arc<Self>, gem: &Arc<Gem>) -> Result<Mapping, Errno> {
         let align = u64::from(plane::SURFACE_ALIGN) / gtt::PAGE;
-        let frames = gem.phys_pages()?;
+        let place = self.place(&gem.phys_pages()?, align)?;
+        Ok(Mapping {
+            address: place.address,
+            place,
+            gem: Arc::clone(gem),
+        })
+    }
+
+    /// Maps the pages at `frames`, `align` pages aligned.
+    ///
+    /// # Errors
+    ///
+    /// As [`Global::map`].
+    pub(crate) fn place(self: &Arc<Self>, frames: &[u64], align: u64) -> Result<Place, Errno> {
         if frames.iter().any(|pa| gtt::entry(*pa).is_none()) {
             return Err(Errno::EINVAL);
         }
-        let taken = self.free.lock().take(gem.pages(), align);
+        let taken = self.free.lock().take(frames.len() as u64, align);
         let pages = taken.ok_or(Errno::ENOMEM)?;
-        let mapping = Mapping {
+        let place = Place {
             address: u32::try_from(pages.start * gtt::PAGE).map_err(|_| Errno::ENOMEM)?,
             global: Arc::clone(self),
             pages: pages.clone(),
-            gem: Arc::clone(gem),
         };
         for (n, pa) in pages.zip(frames) {
-            if let (Ok(n), Some(entry)) = (u32::try_from(n), gtt::entry(pa)) {
+            if let (Ok(n), Some(entry)) = (u32::try_from(n), gtt::entry(*pa)) {
                 self.io.0.set_entry(n, entry);
             }
         }
         flush(&self.io);
-        Ok(mapping)
+        Ok(place)
     }
 }
 
@@ -93,13 +106,22 @@ fn flush(io: &Io) {
 #[derive(Debug)]
 pub(crate) struct Mapping {
     pub(crate) address: u32,
-    global: Arc<Global>,
-    pages: Range<u64>,
+    // Before the buffer, for fields are dropped in order.
+    #[allow(dead_code, reason = "held so that it stays mapped")]
+    place: Place,
     #[allow(dead_code, reason = "held so that its pages stay")]
     gem: Arc<Gem>,
 }
 
-impl Drop for Mapping {
+/// Pages mapped in the global address space. Whoever has it keeps the pages.
+#[derive(Debug)]
+pub(crate) struct Place {
+    pub(crate) address: u32,
+    global: Arc<Global>,
+    pages: Range<u64>,
+}
+
+impl Drop for Place {
     fn drop(&mut self) {
         let g = &self.global;
         for n in self.pages.clone().filter_map(|n| u32::try_from(n).ok()) {

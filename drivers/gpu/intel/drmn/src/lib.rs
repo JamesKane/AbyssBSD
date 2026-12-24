@@ -4,8 +4,8 @@
 //!
 //! It takes the display over as firmware left it, makes it a graphics card
 //! that shows buffers where they are, and sets the modes HDMI monitors take. A display it
-//! does not understand stays firmware's. The engines that draw are asleep
-//! still. On request, under `dev.drmn.N`:
+//! does not understand stays firmware's. The engines that draw take jobs, so
+//! far only the driver's own. On request, under `dev.drmn.N`:
 //!
 //! - `display`: the display's state, read again;
 //! - `registers`: the registers that state is in, as numbers;
@@ -13,7 +13,10 @@
 //! - `events`: what the pipes have told by interrupt;
 //! - `monitors`: what they say they are, decoded and as sent;
 //! - `checksum`: of the last frame each pipe composed, so that a program can
-//!   tell what is on the screen with nobody looking.
+//!   tell what is on the screen with nobody looking;
+//! - `engines`: what the engines did;
+//! - `check_engines`: with a number written, has them copy and fill, and
+//!   recovers from so many hangs.
 
 #![no_std]
 #![cfg_attr(not(test), forbid(unsafe_code))]
@@ -24,6 +27,7 @@ extern crate alloc;
 extern crate std;
 
 mod card;
+mod engines;
 mod global;
 mod head;
 mod irq;
@@ -39,6 +43,7 @@ use core::fmt::Write;
 use core::ops::Range;
 use core::sync::atomic::Ordering;
 
+use abi::errno::Errno;
 use bus::{AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason};
 use drm::DrmDriver;
 use i915::gtt::{self, Target};
@@ -48,6 +53,7 @@ use sync::SpinLock;
 use vgapci::Aperture;
 
 use crate::card::Card;
+use crate::engines::Gt;
 use crate::global::Global;
 use crate::irq::{Irq, Sink};
 use crate::machine::Io;
@@ -161,6 +167,15 @@ impl Gpu {
         Some(out)
     }
 
+    fn gt(&self) -> Option<Arc<Gt>> {
+        let irq = self.irq.lock().clone()?;
+        irq.engines.lock().clone()
+    }
+
+    fn engines(&self) -> Option<String> {
+        Some(self.gt()?.describe())
+    }
+
     /// What each pipe has told.
     fn events(&self) -> Option<String> {
         let irq = self.irq.lock().clone()?;
@@ -220,9 +235,10 @@ impl Drmn {
         ));
         let global = Global::take_over(io.clone(), self.gpu.entries, &plan)
             .ok_or("the page table: no scratch page")?;
+        let global = Arc::new(global);
         let card = card::create(
             io.clone(),
-            Arc::new(global),
+            Arc::clone(&global),
             Arc::clone(&irq),
             &fw,
             latency,
@@ -277,12 +293,35 @@ impl Drmn {
         ));
         drm::retire_firmware_cards(s);
         *self.gpu.irq.lock() = Some(Arc::clone(&irq));
+        self.start_engines(s, &aperture, &global, &irq);
         Ok(Running {
             card,
             node,
             irq,
             was_master,
         })
+    }
+}
+
+impl Drmn {
+    /// Without them there is a display still.
+    fn start_engines(&self, s: &Sleepable, a: &Aperture, global: &Arc<Global>, irq: &Arc<Irq>) {
+        let Some(tag) = a.dma_tag().filter(|_| irq.active()) else {
+            self.log(format_args!("no interrupt, so no drawing"));
+            return;
+        };
+        let connect = |gt: &Arc<Gt>| *irq.engines.lock() = Some(Arc::clone(gt));
+        match Gt::start(s, &self.gpu.io, tag, global, connect) {
+            Ok(gt) => self.log(format_args!(
+                "render, copy, video and video enhancement engines started; {} execution units",
+                gt.units()
+            )),
+            Err(why) => {
+                let gt = irq.engines.lock().take();
+                drop(gt);
+                self.log(format_args!("no drawing: {why}"));
+            }
+        }
     }
 }
 
@@ -389,7 +428,7 @@ impl Driver for Drmn {
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         type Report = fn(&Gpu) -> Option<String>;
-        const REPORTS: [(&str, &str, Report); 6] = [
+        const REPORTS: [(&str, &str, Report); 7] = [
             ("display", "What the display engine shows", Gpu::display),
             (
                 "registers",
@@ -404,6 +443,7 @@ impl Driver for Drmn {
             ),
             ("monitors", "What the monitors say they are", Gpu::monitors),
             ("checksum", "Of the last frame on each pipe", Gpu::checksum),
+            ("engines", "What the engines did", Gpu::engines),
         ];
         let unit = cx.unit();
         self.gpu.identify(cx.sleepable());
@@ -424,6 +464,12 @@ impl Driver for Drmn {
                     sysctl::Value::Str(value),
                 );
             }
+            let gpu = Arc::clone(&self.gpu);
+            let help = "Write a number to check the engines, with so many hangs";
+            sysctl::add_trigger_with(t, node, "check_engines", help, move |n| {
+                let hangs = u32::try_from(n).map_err(|_| Errno::EINVAL)?;
+                gpu.gt().ok_or(Errno::ENXIO)?.check(hangs)
+            });
         });
         match self.take_over(cx.sleepable()) {
             Ok(r) => *self.running.lock() = Some(r),
@@ -439,6 +485,9 @@ impl Driver for Drmn {
         let s = cx.sleepable();
         r.card.bell().dismiss(s);
         r.node.unregister(s);
+        let gt = r.irq.engines.lock().clone();
+        let quiet = gt.as_ref().is_none_or(|gt| gt.stop(s));
+        let gt = r.irq.engines.lock().take().and(gt);
         // The console's picture, which is firmware's memory, stays on the
         // screen for whoever comes next.
         let left = r.card.release_display(s);
@@ -450,6 +499,10 @@ impl Driver for Drmn {
             if !r.was_master {
                 a.pci().set_bus_master(false);
             }
+        }
+        if !quiet {
+            cx.still_running("an engine may still use its memory");
+            core::mem::forget(gt);
         }
         if !left {
             cx.still_running("the display may still read a program's picture");

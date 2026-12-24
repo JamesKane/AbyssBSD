@@ -1,0 +1,787 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! The engines at work (docs/INTEL-GPU.md, U3): contexts get jobs, the engine
+//! gets contexts, and one that hangs is reset. The interrupt handler hands
+//! over the next contexts by itself; a thread ends turns, looks for hangs and
+//! frees what is left behind.
+
+mod check;
+mod context;
+mod memory;
+
+use alloc::string::String;
+use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
+use core::fmt::Write as _;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+use abi::errno::Errno;
+use i915::commands::{Commands, Work};
+use i915::context::Words;
+use i915::engine::{self, Engine, status};
+use i915::interrupt::{self, Word};
+use i915::queue::Queue;
+use i915::workarounds::{self, Shape};
+use i915::{commands, first_state, wake};
+use sched::lock::{LockClass, Mutex};
+use sched::{Sleepable, WaitQueue};
+use sync::{Once, SpinLock};
+use vfs::event::Wake;
+use vm::dma::DmaTag;
+
+use self::context::{Context, Handle, JobFence};
+use self::memory::{AddressSpace, Shared, Void};
+use crate::global::Global;
+use crate::machine::Io;
+
+/// Where in the page of [`Gt::shared`] the render engine's workarounds keep
+/// something, in bytes.
+const SCRATCH: u32 = 0xf00;
+/// Resets in a row that no job came after, before all engines are reset, and
+/// before they are given up.
+const TRIES: u32 = 4;
+const NEVER: u64 = 10_000_000_000;
+const MS: u64 = 1_000_000;
+
+/// How long things may take, in milliseconds. The defaults are stock's
+/// (`Kconfig.profile`).
+#[derive(Debug)]
+struct Limits {
+    /// Until an engine has taken the contexts it was given: after that it is
+    /// stuck in one it cannot leave.
+    leave: AtomicU32,
+    /// With one job until it is seen whether the engine can still leave it.
+    pulse: AtomicU32,
+    /// With one job at all.
+    job: AtomicU32,
+}
+
+const LEAVE_MS: u32 = 640;
+const PULSE_MS: u32 = 2500;
+const JOB_MS: u32 = 20_000;
+/// A context's turn while others wait.
+const TURN_NS: u64 = MS;
+
+fn limit_ns(limit: &AtomicU32) -> u64 {
+    // Relaxed: a number.
+    u64::from(limit.load(Ordering::Relaxed)) * MS
+}
+
+/// What is known of an engine, by the handler too.
+#[derive(Debug, Default)]
+struct State {
+    queue: Queue<Arc<Context>>,
+    /// The last of its events that was read.
+    read: u8,
+    /// When it was given contexts it has not taken yet.
+    given_ns: u64,
+    /// When the last turn ended.
+    turn_ns: u64,
+    /// It is being reset: hands off.
+    stopped: bool,
+    /// It needs a reset: the error it told of, 0 for events that made no
+    /// sense, or all ones for a job that took too long.
+    broken: Option<u32>,
+}
+
+#[derive(Debug)]
+struct Unit {
+    engine: Engine,
+    /// The engine writes its events there.
+    status: Shared,
+    state: SpinLock<State>,
+    /// The image every context starts from.
+    default: Once<Vec<u32>>,
+    /// The driver's own context, more important than any.
+    pulse: Once<Arc<Context>>,
+    jobs: AtomicU64,
+    resets: AtomicU32,
+    /// Resets since a job was last done.
+    in_vain: AtomicU32,
+}
+
+/// Before the rings' locks and an engine's state.
+static RESET_LOCK: LockClass = LockClass::new("i915 reset", 410);
+
+pub(crate) struct Gt {
+    io: Io,
+    tag: DmaTag,
+    global: Arc<Global>,
+    shape: Shape,
+    void: Arc<Void>,
+    units: [Unit; 4],
+    /// What the render engine runs at each switch, and its scratch.
+    shared: Shared,
+    switch_bytes: u32,
+    numbers: AtomicU32,
+    resetting: Mutex<()>,
+    lost: AtomicBool,
+    full_resets: AtomicU32,
+    limits: Limits,
+    /// A job ended.
+    done: WaitQueue,
+    wakers: SpinLock<Vec<Arc<dyn Wake>>>,
+    bell: WaitQueue,
+    /// How long the thread sleeps if nobody rings.
+    sleeps_ns: AtomicU64,
+    rung: AtomicBool,
+    leave: AtomicBool,
+    gone: AtomicBool,
+}
+
+impl core::fmt::Debug for Gt {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Gt")
+            .field("units", &self.units)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Gt {
+    /// Starts the engines. The device's interrupt must reach
+    /// [`Gt::interrupt`] from then on, by way of `connect`.
+    ///
+    /// # Errors
+    ///
+    /// Why not; they are asleep then, and nothing is left of it.
+    pub(crate) fn start(
+        s: &Sleepable,
+        io: &Io,
+        tag: &DmaTag,
+        global: &Arc<Global>,
+        connect: impl FnOnce(&Arc<Self>),
+    ) -> Result<Arc<Self>, String> {
+        let pause = |us| io.0.delay_us(us);
+        wake::hold(io, &pause).map_err(|_| "they do not wake up")?;
+        let made = Self::make(io, tag, global).inspect_err(|_| wake::release(io))?;
+        let gt = Arc::new(made);
+        connect(&gt);
+        if let Err(e) = gt.first_start(s) {
+            let _ = gt.stop(s);
+            return Err(e);
+        }
+        Ok(gt)
+    }
+
+    fn make(io: &Io, tag: &DmaTag, global: &Arc<Global>) -> Result<Self, String> {
+        let no_memory = |_| "no memory";
+        let shape = Shape::read(io).ok_or("no execution units")?;
+        let page = || Shared::new(tag, global, 1).map_err(no_memory);
+        let unit = |engine| {
+            Ok::<_, String>(Unit {
+                engine,
+                status: page()?,
+                state: SpinLock::new(State::default()),
+                default: Once::new(),
+                pulse: Once::new(),
+                jobs: AtomicU64::new(0),
+                resets: AtomicU32::new(0),
+                in_vain: AtomicU32::new(0),
+            })
+        };
+        let shared = page()?;
+        let at_switch = commands::at_each_switch(shared.address() + SCRATCH);
+        shared.put_all(0, &at_switch.0);
+        Ok(Self {
+            io: io.clone(),
+            tag: tag.clone(),
+            global: Arc::clone(global),
+            shape,
+            void: Arc::new(Void::new(tag).ok_or("no memory")?),
+            units: [
+                unit(Engine::Render)?,
+                unit(Engine::Copy)?,
+                unit(Engine::Video)?,
+                unit(Engine::Enhance)?,
+            ],
+            shared,
+            switch_bytes: u32::try_from(at_switch.0.len() * 4).map_err(|_| "too long")?,
+            numbers: AtomicU32::new(1),
+            resetting: Mutex::new(&RESET_LOCK, ()),
+            lost: AtomicBool::new(false),
+            full_resets: AtomicU32::new(0),
+            limits: Limits {
+                leave: AtomicU32::new(LEAVE_MS),
+                pulse: AtomicU32::new(PULSE_MS),
+                job: AtomicU32::new(JOB_MS),
+            },
+            done: WaitQueue::new(),
+            wakers: SpinLock::new(Vec::new()),
+            bell: WaitQueue::new(),
+            sleeps_ns: AtomicU64::new(NEVER),
+            rung: AtomicBool::new(false),
+            leave: AtomicBool::new(false),
+            gone: AtomicBool::new(true),
+        })
+    }
+
+    fn log(&self, args: core::fmt::Arguments<'_>) {
+        self.io.0.log(args);
+    }
+
+    fn unit(&self, e: Engine) -> &Unit {
+        &self.units[e as usize]
+    }
+
+    fn at_each_switch(&self) -> (u32, u32) {
+        (self.shared.address(), self.switch_bytes)
+    }
+
+    /// Resets whatever firmware left, and gives every engine its first job,
+    /// whose context is the pattern for all others.
+    fn first_start(self: &Arc<Self>, s: &Sleepable) -> Result<(), String> {
+        self.spawn().map_err(|()| "no thread")?;
+        {
+            let _one = self.resetting.lock(s);
+            self.full_reset(&[]).map_err(|_| "they cannot be reset")?;
+        }
+        for u in &self.units {
+            let name = u.engine.name();
+            let fail = |e: Errno| alloc::format!("the {name} engine's first context: {e:?}");
+            let own = AddressSpace::new(&self.tag, &self.void).map_err(fail)?;
+            let first = self.context(u.engine, Arc::clone(&own), 0).map_err(fail)?;
+            let mut jobs = Vec::new();
+            let state = Shared::new(&self.tag, &self.global, 1).map_err(fail)?;
+            if u.engine == Engine::Render {
+                jobs.push(Work::Commands(workarounds::context()));
+                let batch = first_state::batch(state.address());
+                state.put_all(0, &batch);
+                let address = state.address();
+                jobs.push(Work::Trusted { address });
+            } else {
+                jobs.push(Work::Commands(Commands::default()));
+            }
+            let mut fences = Vec::new();
+            for w in &jobs {
+                fences.push(first.submit(s, w).map_err(fail)?);
+            }
+            for f in fences {
+                let done = drm::Fence::wait(&*f, s, 2_000 * MS);
+                let well = drm::Fence::outcome(&*f) == Some(Ok(()));
+                if !done || !well {
+                    // The batch must not go before the engine is stopped.
+                    let _ = self.stop_hard(s);
+                    return Err(alloc::format!("the {name} engine did not do its first job"));
+                }
+            }
+            // The engine saves the context as it runs out of work.
+            let saved = (0..100).find_map(|_| {
+                let image = u.state.lock().queue.is_idle();
+                if !image {
+                    self.io.0.sleep_ms(s, 1);
+                }
+                image.then(|| first.context.saved()).flatten()
+            });
+            let image = saved.ok_or_else(|| alloc::format!("the {name} engine saved nothing"))?;
+            let _ = u.default.set(image);
+            // Without a handle, which would hold the engines.
+            let pulse = self.add_context(u.engine, own, i32::MAX).map_err(fail)?;
+            let _ = u.pulse.set(pulse);
+        }
+        Ok(())
+    }
+
+    /// A context on `e` in `space`. Of two the one of higher `priority` runs.
+    pub(crate) fn context(
+        self: &Arc<Self>,
+        e: Engine,
+        space: Arc<AddressSpace>,
+        priority: i32,
+    ) -> Result<Handle, Errno> {
+        Ok(Handle {
+            context: self.add_context(e, space, priority)?,
+            gt: Arc::clone(self),
+        })
+    }
+
+    fn add_context(
+        &self,
+        e: Engine,
+        space: Arc<AddressSpace>,
+        priority: i32,
+    ) -> Result<Arc<Context>, Errno> {
+        // 20 bits, and never 0.
+        let n = self.numbers.fetch_add(1, Ordering::Relaxed) % 0xf_ffff + 1;
+        let mut c = Context::new(self, e, n, space)?;
+        let u = self.unit(e);
+        loop {
+            let wants = u.state.lock().queue.wants_room();
+            if let Some(n) = wants {
+                let room = Vec::with_capacity(n);
+                let old = u.state.lock().queue.swap_room(room);
+                drop(old);
+            }
+            let mut state = u.state.lock();
+            match state.queue.add(Arc::clone(&c), priority) {
+                Ok(slot) => {
+                    // Relaxed: nobody else has it yet.
+                    c.slot.store(slot, Ordering::Relaxed);
+                    return Ok(c);
+                }
+                Err(back) => c = back,
+            }
+        }
+    }
+
+    fn submit(
+        self: &Arc<Self>,
+        s: &Sleepable,
+        c: &Arc<Context>,
+        work: &Work,
+    ) -> Result<Arc<JobFence>, Errno> {
+        if self.lost.load(Ordering::Acquire) {
+            return Err(Errno::EIO);
+        }
+        let added = c.add(s, self, work)?;
+        let u = self.unit(c.engine);
+        u.jobs.fetch_add(1, Ordering::Relaxed);
+        let shared = {
+            let mut state = u.state.lock();
+            let slot = c.slot.load(Ordering::Relaxed);
+            state.queue.fill(slot, added.number, added.end, added.spare);
+            self.kick(u, &mut state);
+            state.queue.is_shared()
+        };
+        // After the state's lock: the thread sees the work, or this its sleep.
+        let sleeps = self.sleeps_ns.load(Ordering::Relaxed);
+        if sleeps == NEVER || (shared && sleeps > TURN_NS) {
+            self.ring_bell();
+        }
+        Ok(added.fence)
+    }
+
+    /// Gives the engine what it should run, if that is something else.
+    fn kick(&self, u: &Unit, state: &mut State) {
+        if state.stopped {
+            return;
+        }
+        let Some(list) = state.queue.next_list() else {
+            return;
+        };
+        let lists = list.map(|t| {
+            t.and_then(|t| {
+                let c = state.queue.context(t.slot)?;
+                c.set_tail(t.tail);
+                Some(c.descriptor(t.reload))
+            })
+            .unwrap_or(0)
+        });
+        hal::dma::doorbell_barrier();
+        engine::submit(&self.io, u.engine, lists);
+        state.given_ns = self.io.0.now_ns();
+    }
+
+    /// Reads the engine's events.
+    fn drain(u: &Unit, state: &mut State) {
+        let last = u.status.get(status::WRITTEN / 4) & 0xff;
+        let Some(last) = u8::try_from(last).ok().filter(|n| *n < status::COUNT) else {
+            return;
+        };
+        hal::dma::read_barrier();
+        while state.read != last {
+            state.read = (state.read + 1) % status::COUNT;
+            let event = u
+                .status
+                .get(status::EVENTS / 4 + 2 * usize::from(state.read));
+            if state.queue.event(event).is_err() {
+                state.broken = Some(0);
+            }
+        }
+    }
+
+    /// The device's interrupt said this of the engines. Whether
+    /// [`Gt::wake`] is to follow, from a thread.
+    pub(crate) fn interrupt(&self, words: &[Word; 4]) -> bool {
+        let mut wake = false;
+        for (u, w) in self.units.iter().zip(words) {
+            if !w.any() {
+                continue;
+            }
+            let mut state = u.state.lock();
+            if state.stopped {
+                continue;
+            }
+            if w.error {
+                let error = engine::take_error(&self.io, u.engine);
+                if error != 0 {
+                    state.broken = Some(error);
+                }
+            }
+            Self::drain(u, &mut state);
+            self.kick(u, &mut state);
+            wake |= w.job || state.broken.is_some();
+            drop(state);
+            if w.job {
+                u.in_vain.store(0, Ordering::Relaxed);
+            }
+        }
+        wake
+    }
+
+    /// Tells whoever waits for a job to look again.
+    pub(crate) fn wake(&self) {
+        self.done.wake_all();
+        let wakers = core::mem::take(&mut *self.wakers.lock());
+        for w in wakers {
+            w.wake();
+        }
+        let look = |u: &Unit| {
+            let state = u.state.lock();
+            let mut all = state.queue.contexts();
+            state.broken.is_some() || all.any(|(_, c)| c.closed.load(Ordering::Acquire))
+        };
+        if self.units.iter().any(look) {
+            self.ring_bell();
+        }
+    }
+
+    fn ring_bell(&self) {
+        // Release: the thread sees what it was rung for. One ring is enough.
+        if !self.rung.swap(true, Ordering::AcqRel) {
+            self.bell.wake_all();
+        }
+    }
+
+    fn spawn(self: &Arc<Self>) -> Result<(), ()> {
+        let me: Weak<Self> = Arc::downgrade(self);
+        self.gone.store(false, Ordering::Release);
+        let spawned = sched::spawn("i915 engines", sched::Priority::KERNEL, move |s| {
+            let mut wait = NEVER;
+            let mut last = 0;
+            while let Some(gt) = me.upgrade() {
+                let rung = &mut || gt.rung.load(Ordering::Acquire);
+                let _ = bus::manager().wait_timeout(s, &gt.bell, rung, wait);
+                gt.rung.store(false, Ordering::Release);
+                if gt.leave.load(Ordering::Acquire) {
+                    gt.gone.store(true, Ordering::Release);
+                    return;
+                }
+                let now = gt.io.0.now_ns();
+                // It does not count what it slept through.
+                let past = now.saturating_sub(last).min(wait);
+                last = now;
+                let next = gt.units.iter().map(|u| gt.look(s, u, past)).min();
+                wait = next.unwrap_or(NEVER);
+                gt.sleeps_ns.store(wait, Ordering::Relaxed);
+                let works = |u: &Unit| {
+                    let state = u.state.lock();
+                    !state.stopped && state.queue.has_work()
+                };
+                if wait == NEVER && gt.units.iter().any(works) {
+                    wait = MS;
+                }
+            }
+        });
+        spawned.map(|_| ()).map_err(|_| {
+            self.gone.store(true, Ordering::Release);
+        })
+    }
+
+    /// One look at an engine, `past` after the last. When to look again.
+    fn look(self: &Arc<Self>, s: &Sleepable, u: &Unit, past: u64) -> u64 {
+        while let Some(gone) = Self::left_behind(u) {
+            drop(gone);
+        }
+        let leave = limit_ns(&self.limits.leave);
+        let pulse = limit_ns(&self.limits.pulse);
+        let own = u.pulse.get();
+        let mut say = None;
+        let mut ask = false;
+        let mut next = NEVER;
+        {
+            let mut state = u.state.lock();
+            if state.stopped {
+                return NEVER;
+            }
+            // An interrupt may have been lost.
+            Self::drain(u, &mut state);
+            self.kick(u, &mut state);
+            let now = self.io.0.now_ns();
+            if state.broken.is_some() {
+                say = state.broken;
+            } else if state.queue.is_given() && now.saturating_sub(state.given_ns) > leave {
+                say = Some(u32::MAX);
+            }
+            let running = state.queue.running();
+            let running = running.and_then(|n| state.queue.context(n));
+            if let Some(c) = running.filter(|c| own.is_none_or(|o| !Arc::ptr_eq(o, c))) {
+                let ran = c.ran(past);
+                if ran > limit_ns(&self.limits.job) {
+                    say = Some(u32::MAX);
+                }
+                // As often as it has been at it for so long.
+                ask = pulse != 0 && ran / pulse != (ran - past.min(ran)) / pulse;
+            }
+            if state.queue.is_shared() {
+                if now.saturating_sub(state.turn_ns) >= TURN_NS && state.queue.turn_over() {
+                    state.turn_ns = now;
+                    self.kick(u, &mut state);
+                }
+                next = TURN_NS;
+            } else if state.queue.has_work() || !state.queue.is_idle() {
+                next = (leave.min(pulse) / 4).clamp(MS, 100 * MS);
+            }
+        }
+        if let Some(why) = say {
+            self.recover(s, u, why);
+            return MS;
+        }
+        if ask && let Some(p) = u.pulse.get() {
+            // If the engine takes it, all is well; if not, it hangs.
+            let _ = self.submit(s, p, &Work::Nothing);
+        }
+        next
+    }
+
+    /// Takes out a context nobody will add to, with nothing left to do.
+    fn left_behind(u: &Unit) -> Option<Arc<Context>> {
+        let mut state = u.state.lock();
+        let q = &state.queue;
+        let over = |slot: usize, c: &Context| {
+            c.closed.load(Ordering::Acquire) && !q.has(slot) && !q.waits(slot)
+        };
+        let slot = q.contexts().find(|(n, c)| over(*n, c))?.0;
+        let entry = state.queue.remove(slot);
+        drop(state);
+        entry.map(|e| e.context)
+    }
+
+    /// Stops an engine and reads what it still told. What it ran.
+    fn halt(&self, u: &Unit) -> Option<Arc<Context>> {
+        u.state.lock().stopped = true;
+        engine::stop(&self.io, u.engine, &|us| self.io.0.delay_us(us));
+        let mut state = u.state.lock();
+        Self::drain(u, &mut state);
+        let running = state.queue.running()?;
+        state.queue.context(running).map(Arc::clone)
+    }
+
+    /// Starts an engine after a reset.
+    fn begin(&self, u: &Unit) {
+        let last = u32::from(status::COUNT) - 1;
+        u.status.put(status::WRITTEN / 4, last);
+        hal::dma::write_barrier();
+        engine::start(&self.io, u.engine, u.status.address());
+        let programs_may: &[u32] = match u.engine {
+            Engine::Render => &workarounds::PROGRAMS_MAY,
+            _ => &[],
+        };
+        if u.engine == Engine::Render
+            && let Some(lost) = workarounds::render(&self.io)
+        {
+            self.log(format_args!(
+                "register {lost:#x} does not take its workaround"
+            ));
+        }
+        engine::allow(&self.io, u.engine, programs_may);
+        let mut state = u.state.lock();
+        state.read = status::COUNT - 1;
+        state.queue.forget();
+        state.broken = None;
+        state.stopped = false;
+        self.kick(u, &mut state);
+    }
+
+    /// Resets all engines. `blame`: those at fault. The caller has
+    /// [`Gt::resetting`].
+    fn full_reset(&self, blame: &[Engine]) -> Result<Vec<(Arc<Context>, bool)>, engine::Stuck> {
+        let pause = |us| self.io.0.delay_us(us);
+        let ran = self.units.iter().filter_map(|u| {
+            let c = self.halt(u)?;
+            Some((c, blame.contains(&u.engine)))
+        });
+        let ran = ran.collect();
+        engine::reset(&self.io, &Engine::ALL, true, &pause)?;
+        wake::hold(&self.io, &pause).map_err(|_| engine::Stuck)?;
+        if let Some(lost) = workarounds::chip(&self.io, &self.shape) {
+            self.log(format_args!(
+                "register {lost:#x} does not take its workaround"
+            ));
+        }
+        interrupt::listen_engines(&self.io, true);
+        if blame.is_empty() {
+            self.units.iter().for_each(|u| self.begin(u));
+        }
+        Ok(ran)
+    }
+
+    /// Has an engine that hangs go on without the job it hangs in.
+    fn recover(&self, s: &Sleepable, u: &Unit, why: u32) {
+        let _one = self.resetting.lock(s);
+        if self.lost.load(Ordering::Acquire) {
+            return;
+        }
+        let name = u.engine.name();
+        let resets = u.resets.fetch_add(1, Ordering::Relaxed) + 1;
+        let ran = self.halt(u);
+        // People read the first ones.
+        if resets <= 8 || resets.is_multiple_of(100) {
+            let at = self.io.0.read(u.engine.base() + 0x74).unwrap_or(0);
+            let command = self.io.0.read(u.engine.base() + 0x68).unwrap_or(0);
+            let why = match why {
+                0 => "is out of step",
+                u32::MAX => "hangs",
+                _ => "met a bad command",
+            };
+            self.log(format_args!(
+                "the {name} engine {why} at {at:#x}, command {command:#010x}: reset {resets}"
+            ));
+        }
+        if let Some(f) = engine::take_fault(&self.io) {
+            self.log(format_args!(
+                "an engine used an address nobody mapped: {f:?}"
+            ));
+        }
+        let pause = |us| self.io.0.delay_us(us);
+        let vain = u.in_vain.fetch_add(1, Ordering::Relaxed);
+        if vain < TRIES && engine::reset(&self.io, &[u.engine], false, &pause).is_ok() {
+            if let Some(c) = ran {
+                c.reset(s, self, true);
+            }
+            self.begin(u);
+            return;
+        }
+        self.full_resets.fetch_add(1, Ordering::Relaxed);
+        self.log(format_args!("the {name} engine is stuck: all are reset"));
+        let all = if vain < 2 * TRIES {
+            self.full_reset(&[u.engine])
+        } else {
+            Err(engine::Stuck)
+        };
+        let Ok(all) = all else {
+            self.give_up(s);
+            return;
+        };
+        for (c, at_fault) in all {
+            c.reset(s, self, at_fault);
+        }
+        self.units.iter().for_each(|u| self.begin(u));
+    }
+
+    /// They do not come back: nobody is to wait for them any more.
+    fn give_up(&self, s: &Sleepable) {
+        self.lost.store(true, Ordering::Release);
+        self.log(format_args!(
+            "the engines do not come back; there is no more drawing"
+        ));
+        for u in &self.units {
+            u.state.lock().stopped = true;
+            let mut n = 0;
+            loop {
+                let c = {
+                    let state = u.state.lock();
+                    let mut all = state.queue.contexts();
+                    all.find(|(slot, _)| *slot >= n)
+                        .map(|(slot, c)| (slot, Arc::clone(c)))
+                };
+                let Some((slot, c)) = c else { break };
+                c.give_up(s);
+                n = slot + 1;
+            }
+        }
+        self.wake();
+    }
+
+    /// Stops the engines whatever they do; whether they did.
+    fn stop_hard(&self, s: &Sleepable) -> bool {
+        let _one = self.resetting.lock(s);
+        self.lost.store(true, Ordering::Release);
+        for u in &self.units {
+            let _ = self.halt(u);
+        }
+        let pause = |us| self.io.0.delay_us(us);
+        engine::reset(&self.io, &Engine::ALL, true, &pause).is_ok()
+    }
+
+    /// Ends it all before the driver goes: no engine uses any memory after
+    /// it, if it says so.
+    pub(crate) fn stop(&self, s: &Sleepable) -> bool {
+        self.leave.store(true, Ordering::Release);
+        self.ring_bell();
+        while !self.gone.load(Ordering::Acquire) {
+            self.bell.wake_all();
+            self.io.0.sleep_ms(s, 1);
+        }
+        interrupt::listen_engines(&self.io, false);
+        let stopped = self.stop_hard(s);
+        if stopped {
+            self.let_go(s);
+            wake::release(&self.io);
+        } else {
+            self.give_up(s);
+        }
+        stopped
+    }
+
+    /// Ends every job and lets go of the contexts, which hold the engines.
+    fn let_go(&self, s: &Sleepable) {
+        for u in &self.units {
+            loop {
+                let slot = u.state.lock().queue.contexts().next().map(|(n, _)| n);
+                let Some(slot) = slot else { break };
+                let entry = {
+                    let mut state = u.state.lock();
+                    state.queue.forget();
+                    state.queue.remove(slot)
+                };
+                if let Some(e) = entry {
+                    e.context.give_up(s);
+                }
+            }
+        }
+        self.wake();
+    }
+
+    /// How many execution units it has.
+    pub(crate) fn units(&self) -> u32 {
+        self.shape.count()
+    }
+
+    /// Runs the checks on a thread of their own, with `hangs` hangs; the log
+    /// says how it went.
+    pub(crate) fn check(self: &Arc<Self>, hangs: u32) -> Result<(), Errno> {
+        let gt = Arc::clone(self);
+        let run = move |s: &Sleepable| {
+            let r = check::run(&gt, s, hangs);
+            gt.log(format_args!(
+                "checks of the engines: {}",
+                match &r {
+                    Ok(()) => "all good",
+                    Err(why) => why,
+                }
+            ));
+        };
+        let spawned = sched::spawn("i915 checks", sched::Priority::KERNEL, run);
+        spawned.map(|_| ()).map_err(|_| Errno::ENOMEM)
+    }
+
+    /// The engines, for people.
+    pub(crate) fn describe(&self) -> String {
+        let mut out = String::new();
+        let _ = writeln!(
+            out,
+            "{} execution units; {} resets of everything{}",
+            self.shape.count(),
+            self.full_resets.load(Ordering::Relaxed),
+            if self.lost.load(Ordering::Acquire) {
+                "; lost"
+            } else {
+                ""
+            }
+        );
+        for u in &self.units {
+            let (contexts, idle) = {
+                let state = u.state.lock();
+                (state.queue.contexts().count(), state.queue.is_idle())
+            };
+            let _ = writeln!(
+                out,
+                "{}: {} jobs, {contexts} contexts, {} resets, {}",
+                u.engine.name(),
+                u.jobs.load(Ordering::Relaxed),
+                u.resets.load(Ordering::Relaxed),
+                if idle { "idle" } else { "at work" }
+            );
+        }
+        out
+    }
+}

@@ -14,6 +14,7 @@ use sync::SpinLock;
 use vgapci::InterruptSink;
 
 use crate::card::Card;
+use crate::engines::Gt;
 use crate::machine::Io;
 
 /// What one pipe has told.
@@ -44,6 +45,8 @@ pub(crate) struct Irq {
     moved: AtomicBool,
     /// Times one did.
     pub(crate) moves: AtomicU32,
+    /// Those who draw, once they do.
+    pub(crate) engines: SpinLock<Option<Arc<Gt>>>,
 }
 
 impl Irq {
@@ -60,6 +63,7 @@ impl Irq {
             plugged: AtomicU32::new(0),
             moved: AtomicBool::new(false),
             moves: AtomicU32::new(0),
+            engines: SpinLock::new(None),
         }
     }
 
@@ -134,6 +138,11 @@ impl InterruptSink for Sink {
             return Filter::Stray;
         };
         let mut wake = events.ports;
+        if events.engines.iter().any(|w| w.any())
+            && let Some(gt) = &*irq.engines.lock()
+        {
+            wake |= gt.interrupt(&events.engines);
+        }
         if events.ports {
             irq.moves.fetch_add(1, Ordering::Relaxed);
             irq.plugged.fetch_or(events.plugged, Ordering::Release);
@@ -165,6 +174,10 @@ impl InterruptSink for Sink {
     }
 
     fn thread(&self, s: &Sleepable) {
+        let engines = self.irq.engines.lock().clone();
+        if let Some(gt) = engines {
+            gt.wake();
+        }
         let Some(card) = self.card.upgrade() else {
             return;
         };

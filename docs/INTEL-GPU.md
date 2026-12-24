@@ -144,7 +144,7 @@ Each stage leaves the machine better than before, is committed when green, and c
 | **U0. Look** | Attach and map; parse the Video BIOS Table; read-only dump of the display, page table and engine state; capture it for the corpus | **Done 2026-12-23.** Host: the table parses to §2's ports. Dell: the mode, clocks, PLL and buffer blocks read as `drm-kmod` reads them; the picture is untouched (by its registers; nobody looked at the screen); five unloads and loads | S |
 | **U1. Take over** | Global page table, the card on firmware's mode, flips in place, cursor, vertical-blank interrupt, console handover and back | Sway (software drawing) with page flips; unloading or a panic brings the console back. **Done 2026-12-23** (below) | M |
 | **U2. Modes** | The shared DisplayPort library; EDID; display clock, power wells, PLLs, HDMI and DisplayPort links; watermarks; hot-plug; two monitors | Every mode the monitor lists comes up; unplug and replug; `modetest` answers as on FreeBSD | L |
-| **U3. Engines** | Contexts, address spaces, submission, fences, resets, workarounds; render and copy engines, driver-internal jobs only | A copy and a fill checked byte by byte on both engines; 1,000 deliberate hangs recovered | L |
+| **U3. Engines** | Contexts, address spaces, submission, fences, resets, workarounds; render and copy engines, driver-internal jobs only | A copy and a fill checked byte by byte on both engines; 1,000 deliberate hangs recovered. **Done 2026-12-23** (below) | L |
 | **U4. OpenGL** | The render node and the requests `iris` makes; the copy engine's checker; igt's submission subset | **GRAPHICS.md §14's acceptance capture**: Sway and jellyfish on `iris`, stock packages | L |
 | **U5. Vulkan and video** | What `anv` needs beyond it; the video engines for `libva` | Sway on Vulkan over `anv`; one H.264 clip decoded as on FreeBSD | M |
 | **U6. Speed and power** | Clock scaling, RC6; the comparison with `drm-kmod` (GRAPHICS.md §12) | Within ADR-0014's 2% | M |
@@ -173,8 +173,7 @@ Checked on the Dell with `tests/graphics/modescheck.c`: all 20 progressive modes
 and woken with the same checksum, no underrun; set in 16 to 38 ms. After a client that is killed in another mode, a worker thread sets the
 console's; a panic in 1280x720 saved its log and restarted the machine. The mode list has what `drm-kmod` lists for the same monitor (rates at
 1000/1001 included), but for the interlaced modes, which the display core refuses. The connectors are the same five, in the same order.
-A monitor that comes or goes is noticed within a second by looking at the lines, not by interrupt, and announced as in FreeBSD; only
-the host tests have seen that, for nobody has pulled the cable yet.
+A monitor that comes or goes is announced as in FreeBSD.
 
 **DisplayPort has run on the host only:** nobody has plugged such a monitor into the Dell yet, and dual-mode adaptors are in the same state. What is the
 same for every transmitter (a sink's own data, messages on the side channel, the choice of a link, training) is in
@@ -196,6 +195,25 @@ On the Dell it is on and quiet: nobody has pulled a cable yet, so that it tells 
 Left in U2, for somebody at the Dell: a DisplayPort monitor, a second real one, an adaptor, and a cable pulled and put back.
 
 HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`) and waits for sound over the other GPUs' outputs (R2 A4).
+
+**U3, as it is.** All four engines take jobs, so far the driver's own. The pure half is in `i915`: `engine` (start, submit, reset), `context`
+(the image), `commands` (a job in the ring), `space` (page tables), `workarounds`, and `queue`, which decides what an engine runs and is tested
+against a simulated engine with 200,000 random steps. The kernel half is `drmn/src/engines`.
+
+- The interrupt handler gives the engine its next contexts by itself. A thread ends turns (1 ms, while contexts of equal priority wait),
+  sends the pulse, and frees contexts that were left behind.
+- The limits are `drm-kmod`'s: 640 ms for an engine to leave a context, a pulse after 2.5 s with one job, 20 s for one job at all.
+- After a hang the job at fault ends with `EIO` and its context goes on from the default image; three hangs in two minutes shut it out.
+  Other contexts lose nothing. If four resets of an engine bring no job to its end, all engines are reset; if that does not help, there is
+  no more drawing, every job ends with `EIO`, and the display goes on.
+- What nobody mapped reads as zero, and writes there are lost.
+- The engines are kept awake all the time until U6.
+
+`dev.drmn.0.engines` tells what they did, and `dev.drmn.0.check_engines=N` checks them with N hangs. On the Dell: copies and fills compared
+word by word on all four engines, from the ring and from a program's batch, and whole pages on the copy engine; a job beside an endless one waits
+1.0 to 1.3 ms; 1,000 hangs in 33 s (with shortened limits), a fifth of them bad commands, a third with nobody waiting, 40 of them made to reset everything.
+Every hang was found, told to the job at fault alone, and its context went on. Beside 600 more hangs `kmscheck` drew at 60 Hz with no underrun, the longest flip 23 ms instead of 16.4. The
+module goes while hangs are under way, and comes back.
 
 ## 8. Testing
 
