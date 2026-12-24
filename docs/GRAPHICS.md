@@ -2864,7 +2864,8 @@ S3b makes both hand settings of 18.32 unnecessary.
 
 **On the machine (`474c2150`).** The log first: controller 5, 2560 by 1440 in rows, `0x180000` into video memory, which is where the console
 draws. Then `si_card=1` made `card1` in place of `gop-kms`'s, and Sway ran on it, drawn by the processor (pixman): an empty desktop, a terminal,
-and three minutes of jellyfish, each to its full time, with no error; then `si_card=0`. The owner saw the desktop, the terminal and the jellyfish moving on the monitor.
+and three minutes of jellyfish, each to its full time, with no error; then `si_card=0`. The owner saw the desktop, the terminal and the jellyfish
+moving on the monitor, without flicker or tearing, and the console back after each stage.
 Jellyfish by `llvmpipe` was at 121 to 124 frames a second. Every frame is copied whole by the processor, which S3b ends.
 
 That run wrote 2 to `GRPH_CONTROL` for rows, as the reference does. The firmware has `0x0a10800a`: aligned rows, with fields for tiles left set. Since then rows are
