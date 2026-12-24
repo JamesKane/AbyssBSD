@@ -117,7 +117,8 @@ waiting for an interrupt, and FP/SIMD save areas (`hal::fpu`). On the host the h
 so `sys/*` crates still run their unit tests. The kernel crate reaches everything else (page
 tables, trap frames, interrupt controllers, timers, SMP start-up) through the concrete arch
 crate's modules, which `arch-x86_64` and `arch-aarch64` mirror name for name. The trait sketch
-below remains the shape the seam grows into as more of it is shared.
+below remains the shape the seam grows into as more of it is shared. [ISA-SEAM.md](ISA-SEAM.md) lists
+what the kernel crate uses, by concern, and proposes small contracts in place of that one trait.
 
 ```rust
 pub trait Arch: 'static {
@@ -209,7 +210,8 @@ independently and the kernel can reject handoffs it does not understand.
 
 ### 5.1 Synchronization (`sys/sync`)
 
-Modeled on FreeBSD's lock classes, with Rust guards and lock ordering checked in the type system:
+Modeled on FreeBSD's lock classes, with Rust guards. Lock ordering is checked at runtime by a witness, not by
+the type system:
 
 | Primitive | FreeBSD analogue | Notes |
 |---|---|---|
@@ -230,13 +232,13 @@ sleep at runtime in debug builds (release builds compile it out, as FreeBSD's `G
 Contended waiters spin while the owner runs and sleep otherwise. A release wakes the sleepers to
 compete, as FreeBSD does; it doesn't hand the lock to one of them. Context tokens are built
 (P3.1): everything that can block takes a `sched::Sleepable`, which each thread's entry function
-receives, while timer callbacks get a `sched::IrqCx` that cannot produce one. The compile-time
-level tokens below are not built yet.
+receives, while timer callbacks get a `sched::IrqCx` that cannot produce one.
 
-- **Lock levels as types.** Each lock is declared with a level (`Mutex<L3, T>`). Acquiring a lock
-  requires a token proving that only lower levels are held. Most ordering bugs fail at compile time.
-- **Runtime witness** (`WITNESS` equivalent) in debug builds catches what the types cannot, such as
-  dynamically chosen locks and sleeping with a spinlock held.
+- **Runtime witness** (`WITNESS` equivalent), in debug builds: lock order, and sleeping with a
+  spinlock held.
+- **No lock levels in types** (decided 2026-12-24). Tokens proving which levels are held would run
+  through the signature of every function that takes a lock, and could not cover locks chosen at run
+  time. FreeBSD relies on `WITNESS` too.
 - **Context typing.** Functions that may sleep take a `&Sleepable` context token. Interrupt
   handlers receive an `IrqContext` that cannot produce one.
 
