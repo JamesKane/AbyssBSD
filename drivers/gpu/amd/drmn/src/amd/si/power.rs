@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The triggers that start and stop a D700's power management
-//! (docs/GRAPHICS.md section 18.27). Nothing here runs at attach: each run
-//! is asked for by a sysctl, is made on its own kernel thread, and logs each
-//! step before making it, so that a hang names the last one. The order, the
+//! (docs/GRAPHICS.md section 18.27). The driver starts it by itself
+//! ([`SiPower::start`]) unless `hw.drmn.kms` is 0; each run asked for by a
+//! sysctl is made on its own kernel thread, and waits after it logs a step
+//! and before it makes it, so that a hang names the last one. The order, the
 //! checks and the lifecycle are `amdgpu::si::bring_up`'s.
 //!
 //! It is started from power on, or on engines that `si_engines` has brought
@@ -73,6 +74,8 @@ pub(crate) struct SiPower {
     clocks: SpinLock<Option<[LevelClocks; 2]>>,
     /// The state in words, as it was last put back.
     words: SpinLock<Arc<str>>,
+    /// The driver started it by itself: no wait before a step.
+    by_itself: AtomicBool,
     /// Runs on a GPU with a picture are allowed.
     allow_display: AtomicBool,
     /// A thread is watching: there is never a second.
@@ -104,6 +107,7 @@ impl SiPower {
             jobs: SpinLock::new(Weak::new()),
             clocks: SpinLock::new(None),
             words: SpinLock::new(describe(&Power::default()).into()),
+            by_itself: AtomicBool::new(false),
             allow_display: AtomicBool::new(false),
             watching: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
@@ -152,7 +156,8 @@ impl SiPower {
         let bios = bring_up::bios_registers(&registers, &delay);
         let report = |event| {
             self.log(format_args!("power: {event:?}"));
-            if matches!(event, Event::Before(_)) {
+            // Relaxed: set before the only runs it is for.
+            if matches!(event, Event::Before(_)) && !self.by_itself.load(Ordering::Relaxed) {
                 sleep(s, BEFORE_A_STEP_NS);
             }
         };
@@ -229,7 +234,7 @@ impl SiPower {
             }
         });
         // What the run left, to compare with what attach found.
-        if wrote {
+        if wrote && !self.by_itself.load(Ordering::Relaxed) {
             let log = |args: core::fmt::Arguments<'_>| self.log(args);
             crate::amd::si::log_registers(&gpu, &log);
             if matches!(power, Power::Running(_)) {
@@ -237,6 +242,35 @@ impl SiPower {
             }
         }
         watched
+    }
+
+    /// The driver's own start, on engines that are up and under the turn the
+    /// caller has at the GPU. Whether the GPU can be used: refused before
+    /// anything was written, it stays at the clocks the firmware set; after a
+    /// failure it is not to be used.
+    pub(crate) fn start(self: &Arc<Self>, s: &Sleepable) -> bool {
+        let Some(mut power) = self.take() else {
+            return false;
+        };
+        // Relaxed: the run below is this thread's.
+        self.by_itself.store(true, Ordering::Relaxed);
+        self.allow_display.store(true, Ordering::Relaxed);
+        let watch = self.run(s, &mut power, Some(Step::FirstSwitch));
+        let refused = matches!(power, Power::Untouched);
+        self.put(power);
+        if !watch {
+            return refused;
+        }
+        let me = Arc::clone(self);
+        let watching = sched::spawn("si-power", sched::Priority::KERNEL, move |s| me.watch(s));
+        // Not unwatched.
+        if watching.is_err()
+            && let Some(mut power) = self.take_waiting(s)
+        {
+            self.shut_down_taken(s, &mut power);
+            self.put(power);
+        }
+        watching.is_ok()
     }
 
     /// `si_power`'s write: a run on its own thread.

@@ -740,21 +740,39 @@ impl Up {
     /// jobs use outside their buffers. The caller sees to it that no job
     /// still uses what was in it. `None` if there is no such slot or page.
     pub fn place(&self, machine: &Machine<'_>, slot: u32, bus: Option<u64>) -> Option<u64> {
+        self.place_run(machine, slot, &[bus])
+    }
+
+    /// The same for a run of slots from `first`: the first page's address.
+    /// None of them is changed if one cannot be.
+    pub fn place_run(
+        &self,
+        machine: &Machine<'_>,
+        first: u32,
+        pages: &[Option<u64>],
+    ) -> Option<u64> {
         let Machine {
             registers,
             memory,
             area,
             ..
         } = *machine;
-        if slot >= SLOTS || bus.is_some_and(|b| !b.is_multiple_of(PAGE) || b >= 1 << 40) {
+        let end = u64::from(first) + pages.len() as u64;
+        let bad = |b: &u64| !b.is_multiple_of(PAGE) || *b >= 1 << 40;
+        if pages.is_empty() || end > u64::from(SLOTS) || pages.iter().flatten().any(bad) {
             return None;
         }
-        let page = u64::from(SYSTEM_BYTES) / PAGE + u64::from(slot);
-        let entry = bus.map_or(0, |bus| {
-            page_entry(page_table::Memory::System(bus), Access::READ_WRITE, 0)
-        });
-        #[allow(clippy::cast_possible_truncation, reason = "the halves")]
-        let words = [entry as u32, (entry >> 32) as u32];
+        let page = u64::from(SYSTEM_BYTES) / PAGE + u64::from(first);
+        let words: Vec<u32> = pages
+            .iter()
+            .flat_map(|bus| {
+                let entry = bus.map_or(0, |bus| {
+                    page_entry(page_table::Memory::System(bus), Access::READ_WRITE, 0)
+                });
+                #[allow(clippy::cast_possible_truncation, reason = "the halves")]
+                [entry as u32, (entry >> 32) as u32]
+            })
+            .collect();
         memory.write_video(area.video + video::TABLE + page * 8, &words);
         memory_hub::flush_host_writes(registers);
         memory_hub::invalidate(registers, 0);

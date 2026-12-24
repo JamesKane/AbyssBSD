@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Southern Islands under `drmn` (docs/GRAPHICS.md section 18): for now, the
-//! GPU is identified and what its power management will start from is logged,
-//! with a survey of its registers to compare with the reference's reads.
-//! Attach only reads: no register is written, bus mastering is off (in the
-//! function's PCI command register, where firmware leaves it on) and the
-//! GPU is not told to interrupt, so the firmware's display (which `gop-kms`
-//! shows) is left as it is. Starting the engines or power management, or
-//! taking the display over, is asked for later, by the sysctls of [`engines`],
-//! [`power`] and [`display`]. The hardware knowledge is in `amdgpu::si`.
+//! Southern Islands under `drmn` (docs/GRAPHICS.md section 18). Attach only
+//! reads: no register is written, bus mastering is off (in the function's PCI
+//! command register, where firmware leaves it on) and the GPU is not told to
+//! interrupt. The start then brings up the engines and power management and
+//! makes the card ([`engines::SiEngines::start`]). With `hw.drmn.kms` 0 it does
+//! not: the firmware's display (which `gop-kms` shows) is left as it is, a
+//! survey of the registers is logged to compare with the reference's reads,
+//! and each part is asked for by the sysctls of [`engines`], [`power`] and
+//! [`display`]. The hardware knowledge is in `amdgpu::si`.
 
 pub(crate) mod display;
 pub(crate) mod engines;
@@ -260,7 +260,7 @@ fn log_link(gpu: &Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)) {
     }
 }
 
-/// Identifies the GPU.
+/// Identifies the GPU, and logs its registers if `survey` says so.
 ///
 /// # Errors
 ///
@@ -268,6 +268,7 @@ fn log_link(gpu: &Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)) {
 pub(crate) fn identify(
     gpu: &Aperture,
     chip: Chip,
+    survey: bool,
     log: &dyn Fn(core::fmt::Arguments<'_>),
 ) -> Result<(), AttachError> {
     let registers = Registers(gpu);
@@ -285,11 +286,10 @@ pub(crate) fn identify(
     // The leakage value picks the voltages of the BIOS's virtual voltage IDs.
     let leakage = amdgpu::si::leakage_value(registers.read32(amdgpu::si::LEAKAGE));
     log(format_args!(
-        "AMD {chip:?} 1002:{:04x} (revision {:02x}), {posted}, leakage value {leakage}; no \
-         driver beyond this yet",
+        "AMD {chip:?} 1002:{:04x} (revision {:02x}), {posted}, leakage value {leakage}",
         ident.device, ident.revision,
     ));
-    if powered {
+    if powered && survey {
         log_registers(gpu, log);
     }
     // The BIOS is only decoded: running its tables waits for the driver.

@@ -2984,7 +2984,30 @@ drew it, 3 again. So the memory's clock changed under the picture several times;
 
 **On the machine (`0ab52778`),** both GPUs in one cold boot, both managed and idle beside each other: `amdfar_si` passed on each, with 6,064 and 6,016 MiB told of. 16 MiB moved into the window in 1 to 3 ms, and twenty times beside
 8.7 million jobs of another thread; 1 GiB was cleared in 40 ms. 16 MiB to system memory, the window being full, took 1.4 s: the processor reads the bounce buffer a word at a time (a DMA engine could write to system memory itself, through the driver's
-own table; **to do**). The desktop on bus 6: 98 MiB past the window and 19 of the 136 MiB in it, where it had 116 of them; jellyfish 6833 frames a second (6822 before); no fault, no reset, 58.1 °C at most by the Mac's sensors.
+own table: built in 18.37). The desktop on bus 6: 98 MiB past the window and 19 of the 136 MiB in it, where it had 116 of them; jellyfish 6833 frames a second (6822 before); no fault, no reset, 58.1 °C at most by the Mac's sensors.
+
+### 18.37 Started by the driver itself (2026-12-24)
+
+**Built and tested on the host; not yet run on the machine.** Until now a D700 was only identified at attach, and each part was switched on by a sysctl. Loading `amdgpu` now starts it, as the reference's does.
+
+- **The order (`SiEngines::start`):** the engines (all ten steps), power management (all five), the clock gating, then the card for programs, which replaces the firmware's if this GPU has the picture. It runs in the driver's `start`, one GPU after
+  the other, so `kldload` returns when both are done. The log says `engines: started after N ms`, or `NOT started`.
+- **No waits.** A run by hand still pauses a second before each step, so that a hang has its step on the screen; the driver's own start does not, nor does turning off what it started. It does not log the register survey either.
+- **What cannot be started leaves the console.** The firmware's card is only retired once the new one is registered:
+
+  | What goes wrong | What is left |
+  |---|---|
+  | A check refuses (not as at power on, a picture that is not known), or a firmware file is missing | Nothing was written: the firmware's picture |
+  | A step of the engines fails | They are turned off; the firmware's picture |
+  | Power management refuses before it writes | The GPU is used at the firmware's clocks |
+  | Power management fails after it began | It is shut down, the engines are turned off, and no program gets the GPU; the firmware's picture |
+  | No card can be made | Both are turned off; the firmware's picture |
+
+- **If the machine hangs instead**, the module must not be loaded: `hw.drmn.kms=0` on the command line has the driver only identify the GPU, as before (the triggers of 18.27 to 18.36 are for that case), and `devmatch_blocklist=amdgpu` or FreeBSD's
+  `boot_safe=YES` keeps `devmatch` from loading it. To try a start for one boot only, with the block in place for every other: `nextboot -k kernel.test -e devmatch_blocklist=none`.
+- **After a warm restart** the checks decide: a GPU the firmware has not reset is refused as not cold, and the console stays the firmware's. Whether the Mac's firmware resets them is not known.
+- **Buffers copied to system memory by the DMA engine** (`Chip::copy_out`, `Up::place_run`): the last 512 of the driver's own page slots point at the buffer's pages, 2 MiB at a time, and the engine writes there directly. The 1 MiB bounce buffer
+  is gone. The slots are emptied after each buffer.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

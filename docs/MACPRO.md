@@ -413,7 +413,8 @@ The planned checks:
   ```
 - **No GPU driver, now by a setting.** Since the drivers are modules, `devmatch` loads `amdgpu` for any AMD card, the D700s
   too. The kernel environment's `devmatch_blocklist` keeps it out of the first boots; `kldload amdgpu` still loads it
-  ([GRAPHICS.md §18.27](GRAPHICS.md) for what it then does). Remove it from `EFI/ABYSS/CMDLINE` once the thermal gate is passed.
+  and, since 2026-12-24, starts both GPUs ([GRAPHICS.md §18.37](GRAPHICS.md), with the ways out). Remove it from
+  `EFI/ABYSS/CMDLINE` once that start has passed on the machine.
 - **Writing it**: `tools/stick/write-macos.sh` on the Mac itself, or `tools/stick/write.sh --fixed` with the enclosure on the
   workstation (such a disk does not say it is removable). Both go by the serial number and read back what they wrote.
 - **Tried in QEMU first**: the image itself, on a fixed USB disk of the drive's size, with 24 Ivy Bridge threads, Apple's SMBIOS

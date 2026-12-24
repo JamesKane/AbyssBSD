@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The triggers that bring a D700's engines up and down (docs/GRAPHICS.md
 //! section 18.30), and the kernel's half of what they need: memory, the
-//! interrupt. Like [`super::power`]'s, nothing runs at attach, and each step
-//! is logged before it is made. The order, the checks and the lifecycle are
-//! `amdgpu::si::engines`'.
+//! interrupt. The driver starts them by itself ([`SiEngines::start`]) unless
+//! `hw.drmn.kms` is 0, and the triggers are then for looking and for turning
+//! them off. Each step is logged before it is made. The order, the checks and
+//! the lifecycle are `amdgpu::si::engines`'.
 //!
 //! - `dev.drmn.N.si_engines` (write): 0 makes the checks only, which only
 //!   read; 1 to 10 makes the checks and then the steps up to that one, and
@@ -202,6 +203,8 @@ pub(crate) struct SiEngines {
     pools: Pools,
     /// The driver is stopping: no more runs.
     stopping: AtomicBool,
+    /// The driver started them by itself: no wait before a step.
+    by_itself: AtomicBool,
 }
 
 /// A render node, and what is behind it.
@@ -248,6 +251,7 @@ impl SiEngines {
             render: SpinLock::new(None),
             pools: Pools::new(picture, past),
             stopping: AtomicBool::new(false),
+            by_itself: AtomicBool::new(false),
         }
     }
 
@@ -318,6 +322,7 @@ impl SiEngines {
             event => {
                 self.log(format_args!("{event:x?}"));
                 // Before anything that has not been seen to be harmless.
+                // Relaxed: set before the only run it is for.
                 if matches!(
                     event,
                     Event::Before(_)
@@ -326,7 +331,8 @@ impl SiEngines {
                         | Event::Failing(_)
                         | Event::Reading(_)
                         | Event::TurningOff(_)
-                ) {
+                ) && !self.by_itself.load(Ordering::Relaxed)
+                {
                     sleep(s, BEFORE_A_STEP_NS);
                 }
             }
@@ -393,9 +399,37 @@ impl SiEngines {
             drop(shared);
             self.unshare(&gpu);
         }
-        if last.is_some() && started.is_ok() {
+        if last.is_some() && started.is_ok() && !self.by_itself.load(Ordering::Relaxed) {
             super::log_registers(&gpu, &|args: core::fmt::Arguments<'_>| self.log(args));
         }
+    }
+
+    /// The driver's own start: the engines, power management, and the card
+    /// for programs. What cannot be started leaves what was there: the
+    /// firmware's picture, with the console on it, and a GPU at the
+    /// firmware's clocks.
+    pub(crate) fn start(&self, s: &Sleepable) {
+        if !self.turn.take() {
+            return;
+        }
+        let began = sched::now_ns();
+        // Relaxed: the runs below are this thread's.
+        self.by_itself.store(true, Ordering::Relaxed);
+        let mut engines = core::mem::take(&mut *self.state.lock());
+        self.run(s, &mut engines, Some(Step::DmaRings));
+        let given = matches!(engines, Engines::Up(_))
+            && self.power.start(s)
+            && self.begin_render(s, &mut engines);
+        if !given {
+            self.turn_off(s, &mut engines);
+            self.put(engines);
+            self.turn.give();
+        }
+        self.log(format_args!(
+            "{} after {} ms",
+            if given { "started" } else { "NOT started" },
+            sched::now_ns().saturating_sub(began) / 1_000_000
+        ));
     }
 
     /// Tries the engines out, if they are up.

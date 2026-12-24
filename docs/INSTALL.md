@@ -182,7 +182,7 @@ Log in as root. `uname -s` says `FreeBSD`, so that FreeBSD's software runs; `una
   `EFI/ABYSS/PREVLOG.TXT` on the EFI partition. Read it from the other system.
 - **A black screen or a reset on a machine with a recent Radeon card:** add
   `hw.drmn.kms=0 hw.drmn.debug=0` to the command line. The display driver was written for one
-  integrated Radeon (the 610M) only.
+  integrated Radeon (the 610M) and the 2013 Mac Pro's FirePro D700s only.
 - **The root is not found:** the kernel mounts what `/etc/fstab` on the root names for `/`. Check
   that the label there matches the partition's (`gpart show -l`).
 

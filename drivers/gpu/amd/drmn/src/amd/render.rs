@@ -331,6 +331,24 @@ pub(crate) trait Chip: Send + Sync + Sized + 'static {
         Err(Held::Failed(Errno::EOPNOTSUPP))
     }
 
+    /// How many pages [`Chip::copy_out`] takes at a time; none, and the
+    /// processor copies.
+    const COPY_PAGES: usize = 0;
+
+    /// Has a DMA engine copy video memory from offset `from` on to pages of
+    /// system memory, which are the driver's to reach until
+    /// [`Chip::end_copy`]: which engine, and the job's number. One caller at
+    /// a time, who has waited for the last.
+    ///
+    /// # Errors
+    ///
+    /// [`Held`]: nothing was put there.
+    fn copy_out(&self, _from: u64, _to: &[vm::Pfn]) -> Result<(Engine, u32), Held> {
+        Err(Held::Failed(Errno::EOPNOTSUPP))
+    }
+
+    fn end_copy(&self) {}
+
     /// What clients are told of the GPU, with `vram` bytes for them of its
     /// own memory, `visible` of those in the processor's window, and `gtt` of
     /// the system's.
@@ -381,16 +399,11 @@ pub(crate) fn block_of(gem: &drm::gem::Gem) -> Option<&VramBlock> {
     gem.tag().and_then(|t| (**t).downcast_ref())
 }
 
-/// Copies video memory from `at` on to `pages` of a buffer of system memory,
-/// by the processor: slowly, for each word is read across the bus.
-fn copy_out_of_video(
-    gpu: &Aperture,
-    at: u64,
-    to: &drm::gem::Gem,
-    pages: core::ops::Range<u64>,
-) -> Result<(), Errno> {
+/// Copies video memory from `at` on to a buffer of system memory, by the
+/// processor: slowly, for each word is read across the bus.
+fn copy_out_of_video(gpu: &Aperture, at: u64, to: &drm::gem::Gem) -> Result<(), Errno> {
     let mut page = [0u8; 4096];
-    for (n, at) in pages.zip((at..).step_by(4096)) {
+    for (n, at) in (0..to.pages()).zip((at..).step_by(4096)) {
         let first = usize::try_from(at).map_err(|_| Errno::EINVAL)?;
         for (at, word) in (first..).step_by(4).zip(page.as_chunks_mut::<4>().0) {
             *word = gpu.vram_read32(at).ok_or(Errno::EIO)?.to_le_bytes();
@@ -531,10 +544,8 @@ pub(crate) struct Render<C: Chip> {
     /// The pool of video memory for buffers, and how many were made there,
     /// how many asked for it, and how many of those could be shared.
     vram: VideoMemory,
-    /// Where what is past the processor's window is copied to be read, a part
-    /// at a time and for one at a time.
-    bounce: Option<Arc<VramBlock>>,
-    bounce_taken: AtomicBool,
+    /// Someone copies by [`Chip::copy_out`].
+    copying: AtomicBool,
     /// Buffers made past the window, and those that left it because the
     /// processor was to use them.
     far_made: AtomicU64,
@@ -558,14 +569,8 @@ impl<C: Chip> core::fmt::Debug for Render<C> {
     }
 }
 
-/// The bytes of [`Render::bounce`].
-const BOUNCE: u64 = 1 << 20;
-
 impl<C: Chip> Render<C> {
     pub(crate) fn new(chip: Weak<C>, vram: VideoMemory) -> Arc<Self> {
-        let bounce = (vram.far.total() != 0)
-            .then(|| vram.near.alloc(BOUNCE))
-            .flatten();
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             watch: SpinLock::new([None; ENGINES]),
@@ -595,8 +600,7 @@ impl<C: Chip> Render<C> {
                 },
             }),
             vram,
-            bounce,
-            bounce_taken: AtomicBool::new(false),
+            copying: AtomicBool::new(false),
             far_made: AtomicU64::new(0),
             brought: AtomicU64::new(0),
             vm_epoch: AtomicU64::new(1),
@@ -1244,17 +1248,13 @@ impl<C: Chip> Render<C> {
         cx.replace_gem(handle, gem, new)
     }
 
-    /// Runs `work` on a DMA engine, to its end: not even a signal ends the
-    /// wait, for the memory would be given to others with work still on it.
+    /// Runs `work` on a DMA engine, to its end.
     fn on_video(&self, s: &sched::Sleepable, chip: &C, work: VideoWork) -> Result<(), Errno> {
         // A ring holds many of these.
-        const PIECE: u64 = 64 << 20;
+        const PIECE: usize = 64 << 20;
         let (VideoWork::Clear { bytes, .. } | VideoWork::Copy { bytes, .. }) = work;
-        let mut last = None;
-        let mut result = Ok(());
-        let mut done = 0;
-        while done < bytes {
-            let part = PIECE.min(bytes - done);
+        (0..bytes).step_by(PIECE).try_for_each(|done| {
+            let part = (PIECE as u64).min(bytes - done);
             let piece = match work {
                 VideoWork::Clear { to, .. } => VideoWork::Clear {
                     to: to + done,
@@ -1266,33 +1266,39 @@ impl<C: Chip> Render<C> {
                     bytes: part,
                 },
             };
-            match chip.video_work(piece) {
-                Ok((engine, seq)) => {
-                    // No context's.
-                    self.last_ctx_of.lock()[engine.index()] = 0;
-                    last = Some((engine, seq));
-                    done += part;
-                }
+            self.to_its_end(s, chip, || chip.video_work(piece))
+        })
+    }
+
+    /// Gives an engine the driver's own work, and waits for it: not even a
+    /// signal ends the wait, for the memory would be given to others with
+    /// work still on it.
+    fn to_its_end(
+        &self,
+        s: &sched::Sleepable,
+        chip: &C,
+        submit: impl Fn() -> Result<(Engine, u32), Held>,
+    ) -> Result<(), Errno> {
+        let (engine, seq) = loop {
+            match submit() {
+                Ok(job) => break job,
                 Err(Held::Later | Held::Full) => {
                     for e in Engine::all() {
                         self.hang_check(chip, e);
                     }
                     bus::manager().sleep_ms(s, 1);
                 }
-                Err(Held::Failed(e)) => {
-                    result = Err(e);
-                    break;
-                }
+                Err(Held::Failed(e)) => return Err(e),
             }
-        }
-        if let Some((engine, seq)) = last {
-            while !finished_at(chip, engine, seq) {
-                self.hang_check(chip, engine);
-                self.sleep_for(s, chip, engine, seq, 50_000_000);
-            }
+        };
+        // No context's.
+        self.last_ctx_of.lock()[engine.index()] = 0;
+        while !finished_at(chip, engine, seq) {
+            self.hang_check(chip, engine);
+            self.sleep_for(s, chip, engine, seq, 50_000_000);
         }
         // Jobs of a GPU that hangs count as finished.
-        result.and_then(|()| chip.ready(s))
+        chip.ready(s)
     }
 
     /// Copies what `from` holds to `to`, which has its size.
@@ -1312,28 +1318,19 @@ impl<C: Chip> Render<C> {
             };
             return self.on_video(s, chip, work);
         }
-        let gpu = chip.aperture()?;
-        if !self.vram.is_far(from) {
-            return copy_out_of_video(&gpu, from.offset(), to, 0..to.pages());
+        if C::COPY_PAGES == 0 {
+            return copy_out_of_video(&*chip.aperture()?, from.offset(), to);
         }
-        let bounce = self.bounce.as_ref().ok_or(Errno::ENOMEM)?.offset();
-        while self.bounce_taken.swap(true, Ordering::Acquire) {
+        let frames = to.frames()?;
+        while self.copying.swap(true, Ordering::Acquire) {
             bus::manager().sleep_ms(s, 1);
         }
-        let part = |at: u64| {
-            let bytes = BOUNCE.min(to.size() - at);
-            let work = VideoWork::Copy {
-                from: from.offset() + at,
-                to: bounce,
-                bytes,
-            };
-            self.on_video(s, chip, work)?;
-            copy_out_of_video(&gpu, bounce, to, at / 4096..(at + bytes) / 4096)
-        };
-        let result = (0..to.size())
-            .step_by(usize::try_from(BOUNCE).unwrap_or(usize::MAX))
-            .try_for_each(part);
-        self.bounce_taken.store(false, Ordering::Release);
+        let result = frames
+            .chunks(C::COPY_PAGES)
+            .zip((from.offset()..).step_by(C::COPY_PAGES * 4096))
+            .try_for_each(|(pages, at)| self.to_its_end(s, chip, || chip.copy_out(at, pages)));
+        chip.end_copy();
+        self.copying.store(false, Ordering::Release);
         result
     }
 

@@ -35,7 +35,7 @@ use vgapci::Registers;
 const VENDOR_AMD: u16 = 0x1002;
 
 /// Whether a Radeon's display becomes a graphics card (`hw.drmn.kms`, on
-/// unless set to 0). It does only if the firmware's display is running and
+/// unless set to 0). A Southern Islands GPU is not started at all without it. It does only if the firmware's display is running and
 /// is the console's (`amd::rdna2::kms::card`), so the setting is for turning a working
 /// card off.
 static KMS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
@@ -66,7 +66,7 @@ fn read_tunables() {
 #[derive(Debug)]
 enum Backend {
     Amd(Arc<amd::rdna2::Amd>),
-    /// A Southern Islands part: identified, the rest on request.
+    /// A Southern Islands part.
     SouthernIslands {
         power: Arc<amd::si::power::SiPower>,
         engines: Arc<amd::si::engines::SiEngines>,
@@ -114,7 +114,8 @@ impl Driver for Drmn {
                     aperture.pci().function.header.ident.device,
                 ) =>
             {
-                amd::si::identify(&aperture, chip, &log)?;
+                let by_hand = !KMS.load(core::sync::atomic::Ordering::Relaxed);
+                amd::si::identify(&aperture, chip, by_hand, &log)?;
                 keep_off_the_bus(&aperture, &log);
                 let turn = Arc::new(amd::si::Turn::default());
                 let power = Arc::new(amd::si::power::SiPower::new(
@@ -165,10 +166,11 @@ impl Driver for Drmn {
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         let unit = cx.unit();
-        if let Backend::Amd(a) = &self.backend
-            && KMS.load(core::sync::atomic::Ordering::Relaxed)
-        {
-            a.register_kms(cx.sleepable());
+        if KMS.load(core::sync::atomic::Ordering::Relaxed) {
+            match &self.backend {
+                Backend::Amd(a) => a.register_kms(cx.sleepable()),
+                Backend::SouthernIslands { engines, .. } => engines.start(cx.sleepable()),
+            }
         }
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {

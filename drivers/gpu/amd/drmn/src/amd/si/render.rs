@@ -23,9 +23,9 @@ use amdgpu::regs::Window;
 use amdgpu::si::command_ring::Ring;
 use amdgpu::si::device::{self, Found};
 use amdgpu::si::dma_engine;
-use amdgpu::si::engines::{QUEUES, Queue, StepError, Up};
+use amdgpu::si::engines::{QUEUES, Queue, SLOTS, StepError, Up};
 use amdgpu::si::frame::{self, Commands};
-use amdgpu::si::memory_hub;
+use amdgpu::si::memory_hub::{self, Map};
 use amdgpu::si::page_table::{Access, Error, Memory, PAGE, Space, Tables};
 use drm::gem::{CacheMode, Gem};
 use drm::{DriverInfo, DrmDriver, IoctlCx};
@@ -75,6 +75,11 @@ impl Pools {
         }
     }
 }
+
+/// The last of the driver's own [`SLOTS`] are where a DMA engine finds the
+/// system memory it copies to (2 MiB); programs' words have the others.
+const COPY_SLOTS: u32 = 512;
+const WORD_SLOTS: u32 = SLOTS - COPY_SLOTS;
 
 /// `AMDGPU_VM_PAGE_*` of a mapping. The hardware has no bit for running
 /// shaders from a page.
@@ -287,6 +292,31 @@ impl SiRender {
         ));
     }
 
+    /// Puts work of the driver's own on the engine the reference has for it.
+    fn own_work(
+        &self,
+        work: impl FnOnce(&Up, Map) -> Option<frame::Work>,
+    ) -> Result<(Engine, u32), Held> {
+        const ENGINE: Engine = Engine::Dma(0);
+        let queue = queue(ENGINE).ok_or(Held::Failed(Errno::ENODEV))?;
+        let mut up = self.up.lock();
+        if !self.takes_work() {
+            return Err(Held::Failed(Errno::ENODEV));
+        }
+        let up = up.as_mut().ok_or(Held::Failed(Errno::ENODEV))?;
+        let work = work(up, up.map()).ok_or(Held::Failed(Errno::EINVAL))?;
+        let seq = self
+            .shared
+            .with(&|_| {}, |m| {
+                up.submit(m, queue, |out| frame::write_work(out, work))
+            })
+            .map_err(|e| match e {
+                StepError::Full(_) => Held::Later,
+                _ => Held::Failed(Errno::EIO),
+            })?;
+        Ok((ENGINE, seq))
+    }
+
     fn takes_work(&self) -> bool {
         self.alive() && !self.ending.load(Ordering::Acquire)
     }
@@ -469,9 +499,12 @@ impl Chip for SiRender {
             words.len() - 1
         });
         let number = u32::try_from(slot).map_err(|_| Errno::ENOMEM)?;
-        let address = self
-            .shared
-            .with(&|_| {}, |m| up.place(m, number, Some(frame.0 * PAGE)));
+        let address = (number < WORD_SLOTS)
+            .then(|| {
+                self.shared
+                    .with(&|_| {}, |m| up.place(m, number, Some(frame.0 * PAGE)))
+            })
+            .flatten();
         let Some(address) = address else {
             // Past the last slot.
             words.truncate(slot);
@@ -552,38 +585,45 @@ impl Chip for SiRender {
         })
     }
 
-    /// On the engine the reference has for this.
     fn video_work(&self, work: VideoWork) -> Result<(Engine, u32), Held> {
-        const ENGINE: Engine = Engine::Dma(0);
-        let queue = queue(ENGINE).ok_or(Held::Failed(Errno::ENODEV))?;
-        let mut up = self.up.lock();
-        if !self.takes_work() {
-            return Err(Held::Failed(Errno::ENODEV));
-        }
-        let up = up.as_mut().ok_or(Held::Failed(Errno::ENODEV))?;
-        let map = up.map();
-        // The whole range is there: [`Pools`].
-        let work = match work {
-            VideoWork::Clear { to, bytes } => frame::Work::Clear {
-                to: map.vram + to,
-                bytes,
-            },
-            VideoWork::Copy { from, to, bytes } => frame::Work::Copy {
-                from: map.vram + from,
-                to: map.vram + to,
-                bytes,
-            },
-        };
-        let seq = self
-            .shared
-            .with(&|_| {}, |m| {
-                up.submit(m, queue, |out| frame::write_work(out, work))
+        self.own_work(|_, map| {
+            // The whole range is there: [`Pools`].
+            Some(match work {
+                VideoWork::Clear { to, bytes } => frame::Work::Clear {
+                    to: map.vram + to,
+                    bytes,
+                },
+                VideoWork::Copy { from, to, bytes } => frame::Work::Copy {
+                    from: map.vram + from,
+                    to: map.vram + to,
+                    bytes,
+                },
             })
-            .map_err(|e| match e {
-                StepError::Full(_) => Held::Later,
-                _ => Held::Failed(Errno::EIO),
-            })?;
-        Ok((ENGINE, seq))
+        })
+    }
+
+    const COPY_PAGES: usize = COPY_SLOTS as usize;
+
+    fn copy_out(&self, from: u64, to: &[vm::Pfn]) -> Result<(Engine, u32), Held> {
+        let pages: Vec<_> = to.iter().map(|f| Some(f.0 * PAGE)).collect();
+        self.own_work(|up, map| {
+            Some(frame::Work::Copy {
+                from: map.vram + from,
+                to: self
+                    .shared
+                    .with(&|_| {}, |m| up.place_run(m, WORD_SLOTS, &pages))?,
+                bytes: pages.len() as u64 * PAGE,
+            })
+        })
+    }
+
+    fn end_copy(&self) {
+        let up = self.up.lock();
+        if let Some(up) = up.as_ref().filter(|_| self.alive()) {
+            let none = [None; COPY_SLOTS as usize];
+            self.shared
+                .with(&|_| {}, |m| up.place_run(m, WORD_SLOTS, &none));
+        }
     }
 
     fn device(&self, vram: u64, visible: u64, gtt: u64) -> Device {

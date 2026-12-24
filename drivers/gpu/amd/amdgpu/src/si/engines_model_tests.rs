@@ -1077,4 +1077,11 @@ fn programs_jobs_reach_their_own_memory_and_tell_them() {
     assert_eq!(place(1, Some(0x1001)), None);
     assert_eq!(place(1, Some(1 << 40)), None);
     assert!(place(SLOTS - 1, None).is_some());
+    let run = |first, pages: &[Option<u64>]| card.with(AREA, |m| up.place_run(m, first, pages));
+    let pages = [Some(0x5000), None, Some(0x9000)];
+    assert_eq!(run(4, &pages), place(4, Some(0x5000)));
+    assert_eq!(run(SLOTS - 2, &pages), None);
+    assert_eq!(run(4, &[Some(0x5000), Some(0x9001)]), None);
+    assert_eq!(run(4, &[]), None);
+    assert!(run(SLOTS - 3, &pages).is_some());
 }
