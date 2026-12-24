@@ -503,6 +503,19 @@ impl HandleTable {
         self.slots.iter().flatten().count()
     }
 
+    /// The pages of all its buffers, a shared one's divided among its handles.
+    #[must_use]
+    pub fn held_pages(&self) -> u64 {
+        let part = |g: &Arc<Gem>| {
+            if g.is_device() {
+                return 0;
+            }
+            let handles = g.handles.load(Ordering::Relaxed).max(1);
+            g.object.resident() as u64 / u64::from(handles)
+        };
+        self.slots.iter().flatten().map(part).sum()
+    }
+
     /// Whether no handle is in use.
     #[must_use]
     pub fn is_empty(&self) -> bool {

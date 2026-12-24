@@ -830,6 +830,12 @@ impl vfs::event::Filter for ReadFilter {
 /// The per-open view of an [`Open`] that devfs holds: `Arc<Open>` itself
 /// implements the device operations.
 impl CharDevice for Open {
+    /// Its buffers' pages; of a buffer that several files have, its part.
+    fn held_pages(&self) -> u64 {
+        // A thread with the lock may wait for the very memory this is asked for.
+        self.handles.try_lock().map_or(0, |h| h.held_pages())
+    }
+
     fn read(
         &self,
         s: &Sleepable,

@@ -2489,6 +2489,20 @@ fn a_buffer_crosses_to_another_file_through_a_descriptor() {
     c.unregister(&s());
 }
 
+#[test]
+fn a_file_answers_for_its_buffers() {
+    let c = card(true, true);
+    let (a, b) = (open(&c), open(&c));
+    let handle = dumb_buffer(&a);
+    // Nothing touched it yet.
+    assert_eq!(a.held_pages(), 0);
+    let gem = Arc::clone(a.handles.lock().get(handle).unwrap());
+    gem.phys_pages().unwrap();
+    assert_eq!(a.held_pages(), 4);
+    b.handles.lock().insert(gem).unwrap();
+    assert_eq!((a.held_pages(), b.held_pages()), (2, 2));
+}
+
 /// A small buffer's handle.
 fn dumb_buffer(f: &Arc<crate::Open>) -> u32 {
     let mut d = create_dumb_arg(64, 64, 32);
