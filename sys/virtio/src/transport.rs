@@ -501,8 +501,10 @@ impl VirtioDevice {
         let mut ring = Ring::new(tag, size).map_err(|_| QueueError::NoMemory)?;
         ring.set_event_idx(self.event_idx.load(core::sync::atomic::Ordering::Relaxed));
         let vector = self.queue_vector(q);
-        match &self.regs {
-            Regs::Modern { .. } => {
+        let notify_off = match &self.regs {
+            Regs::Modern {
+                notify_multiplier, ..
+            } => {
                 // Selected by `queue_max`.
                 self.common_write16(common::QUEUE_SIZE, size);
                 if vector != NO_VECTOR {
@@ -515,6 +517,8 @@ impl VirtioDevice {
                 self.common_write64(common::QUEUE_DRIVER, ring.avail_addr());
                 self.common_write64(common::QUEUE_DEVICE, ring.used_addr());
                 self.common_write16(common::QUEUE_ENABLE, 1);
+                usize::from(self.common_read16(common::QUEUE_NOTIFY_OFF))
+                    * *notify_multiplier as usize
             }
             Regs::Legacy { io, msix } => {
                 if *msix && vector != NO_VECTOR {
@@ -526,22 +530,19 @@ impl VirtioDevice {
                 let pfn =
                     u32::try_from(ring.desc_addr() >> 12).map_err(|_| QueueError::NoMemory)?;
                 io.write32(legacy::QUEUE_PFN, pfn);
+                0
             }
-        }
-        Ok(Virtqueue::new(ring, Arc::clone(self), q))
+        };
+        Ok(Virtqueue::new(ring, Arc::clone(self), q, notify_off))
     }
 
-    /// Tells the device queue `q` has new buffers.
-    pub fn notify(&self, q: u16) {
+    /// Tells the device queue `q` has new buffers. `off` is where in the
+    /// notification structure the queue's register is, read as the queue was
+    /// set up (`vq_notify_offset`): queues are kicked at once from several
+    /// CPUs, and the register that selects one is common to all of them.
+    pub(crate) fn notify(&self, q: u16, off: usize) {
         match &self.regs {
-            Regs::Modern {
-                notify,
-                notify_multiplier,
-                ..
-            } => {
-                self.common_write16(common::QUEUE_SELECT, q);
-                let off = usize::from(self.common_read16(common::QUEUE_NOTIFY_OFF))
-                    * *notify_multiplier as usize;
+            Regs::Modern { notify, .. } => {
                 // An offset outside the structure is the device's bug; it
                 // gets no notification.
                 if let Some(g) = self.mmio(*notify, off, 2) {
