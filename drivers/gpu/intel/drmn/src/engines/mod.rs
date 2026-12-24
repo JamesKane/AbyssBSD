@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::fmt::Write as _;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use abi::errno::Errno;
 use drm::Fence;
@@ -71,6 +71,8 @@ const CUT_NS: u64 = 10 * MS;
 const HELD_NS: u64 = 4 * MS;
 /// How long after a try to unmap closed buffers to try again.
 const REAP_NS: u64 = 100 * MS;
+/// How many contexts to look at before others may have the engine's lock.
+const STEP: usize = 256;
 /// A context's turn while others wait.
 const TURN_NS: u64 = MS;
 
@@ -131,6 +133,8 @@ struct Unit {
     default: Once<Vec<u32>>,
     /// The driver's own context, more important than any.
     pulse: Once<Arc<Context>>,
+    /// How many of its contexts are closed and still in the queue.
+    closing: AtomicUsize,
     jobs: AtomicU64,
     resets: AtomicU32,
     /// Resets since a job was last done.
@@ -237,6 +241,7 @@ impl Gt {
                 state: SpinLock::new(State::default()),
                 default: Once::new(),
                 pulse: Once::new(),
+                closing: AtomicUsize::new(0),
                 jobs: AtomicU64::new(0),
                 resets: AtomicU32::new(0),
                 in_vain: AtomicU32::new(0),
@@ -705,11 +710,8 @@ impl Gt {
         for w in wakers {
             w.wake();
         }
-        let look = |u: &Unit| {
-            let state = u.state.lock();
-            let mut all = state.queue.contexts();
-            state.broken.is_some() || all.any(|(_, c)| c.closed.load(Ordering::Acquire))
-        };
+        let look =
+            |u: &Unit| u.closing.load(Ordering::Acquire) != 0 || u.state.lock().broken.is_some();
         if self.units.iter().any(look) {
             self.ring_bell();
         }
@@ -804,8 +806,12 @@ impl Gt {
             let _ = self.submit(s, p, &Work::Nothing, Vec::new(), true);
         }
         let mut cut = false;
-        while let Some((gone, barred)) = Self::left_behind(u) {
-            if barred {
+        let closing = u.closing.load(Ordering::Acquire) != 0;
+        let mut at = closing.then_some(0);
+        while let Some(from) = at {
+            let gone;
+            (gone, at) = Self::left_behind(u, from);
+            if let Some((gone, true)) = gone {
                 gone.give_up(s);
                 cut = true;
             }
@@ -873,22 +879,34 @@ impl Gt {
     /// Bars contexts whose jobs are not to be done, now that their program is gone. Whether the
     /// engine still has one that was not barred before.
     fn bar_unwanted(u: &Unit) -> bool {
-        let mut state = u.state.lock();
-        let q = &mut state.queue;
         let mut there = false;
-        loop {
-            let mut all = q.contexts();
-            let next = all.find(|(n, c)| c.is_unwanted() && !q.is_barred(*n));
-            let Some((n, _)) = next else { break };
-            drop(all);
-            there |= q.has(n) && q.waits(n);
-            q.bar(n);
+        let mut from = 0;
+        while u.closing.load(Ordering::Acquire) != 0 {
+            let mut state = u.state.lock();
+            let q = &mut state.queue;
+            let mut last = None;
+            let mut next = None;
+            for (n, c) in q.contexts_from(from).take(STEP) {
+                last = Some(n);
+                if c.is_unwanted() && !q.is_barred(n) {
+                    next = last;
+                    break;
+                }
+            }
+            let Some(last) = last else { break };
+            from = last + 1;
+            if let Some(n) = next {
+                there |= q.has(n) && q.waits(n);
+                q.bar(n);
+            }
         }
         there
     }
 
-    /// Takes out a context nobody will add to, with nothing left to do, or barred from doing it.
-    fn left_behind(u: &Unit) -> Option<(Arc<Context>, bool)> {
+    /// Takes out a context nobody will add to, with nothing left to do, or barred from doing it,
+    /// from place `from` on. The context, whether it was barred, and where to go on, until all
+    /// were looked at.
+    fn left_behind(u: &Unit, from: usize) -> (Option<(Arc<Context>, bool)>, Option<usize>) {
         let mut state = u.state.lock();
         let q = &state.queue;
         let over = |slot: usize, c: &Context| {
@@ -896,15 +914,23 @@ impl Gt {
                 && !q.has(slot)
                 && (q.is_barred(slot) || !c.holds.load(Ordering::Acquire) && !q.waits(slot))
         };
-        let slot = q.contexts().find(|(n, c)| over(*n, c))?.0;
-        let barred = q.is_barred(slot);
-        let entry = state.queue.remove(slot);
-        if let Some(e) = &entry {
+        let mut last = None;
+        let mut found = None;
+        for (n, c) in q.contexts_from(from).take(STEP) {
+            last = Some(n + 1);
+            if over(n, c) {
+                found = Some((n, q.is_barred(n)));
+                break;
+            }
+        }
+        let gone = found.and_then(|(slot, barred)| {
+            let e = state.queue.remove(slot)?;
             // A job it holds is not to land in the next one's place.
             e.context.seat.slot.store(usize::MAX, Ordering::Relaxed);
-        }
-        drop(state);
-        entry.map(|e| (e.context, barred))
+            u.closing.fetch_sub(1, Ordering::AcqRel);
+            Some((e.context, barred))
+        });
+        (gone, last)
     }
 
     /// Stops an engine and reads what it still told. What it ran.
@@ -1031,9 +1057,8 @@ impl Gt {
         loop {
             let c = {
                 let state = u.state.lock();
-                let mut all = state.queue.contexts();
-                all.find(|(slot, _)| *slot >= n)
-                    .map(|(slot, c)| (slot, Arc::clone(c)))
+                let mut all = state.queue.contexts_from(n);
+                all.next().map(|(slot, c)| (slot, Arc::clone(c)))
             };
             let Some((slot, c)) = c else { break };
             f(&c);

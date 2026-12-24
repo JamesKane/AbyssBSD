@@ -587,6 +587,9 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
+        // First, or the thread would not look for it.
+        let u = self.gt.unit(self.context.engine);
+        u.closing.fetch_add(1, Ordering::AcqRel);
         self.context.closed.store(true, Ordering::Release);
         self.gt.ring_bell();
     }

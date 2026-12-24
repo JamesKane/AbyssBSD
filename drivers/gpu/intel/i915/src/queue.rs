@@ -56,6 +56,9 @@ pub struct Entry<C> {
     barred: bool,
     /// Up to this job it has this priority, if that is higher: somebody of it waits for the job.
     raised: Option<(u32, i32)>,
+    /// Whether it is in the queue's list of those with work, and who comes after it there.
+    listed: bool,
+    next: Option<Slot>,
 }
 
 impl<C: Progress> Entry<C> {
@@ -98,6 +101,12 @@ pub struct OutOfStep;
 #[derive(Debug)]
 pub struct Queue<C> {
     entries: Vec<Option<Entry<C>>>,
+    /// How many there are, and a place before which none is free.
+    count: usize,
+    free: Slot,
+    /// The first of those with work, in no order; some may be done by now. There can be tens of
+    /// thousands without.
+    busy: Option<Slot>,
     /// What the engine runs, and what comes after.
     running: [Option<Slot>; 2],
     /// A list it has not taken yet.
@@ -109,6 +118,9 @@ impl<C> Default for Queue<C> {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            count: 0,
+            free: 0,
+            busy: None,
             running: [None; 2],
             given: None,
             clock: 0,
@@ -121,8 +133,7 @@ impl<C: Progress> Queue<C> {
     /// context can be added; `None` if there is room.
     #[must_use]
     pub fn wants_room(&self) -> Option<usize> {
-        let full = self.entries.len() == self.entries.capacity()
-            && self.entries.iter().all(Option::is_some);
+        let full = self.count == self.entries.capacity();
         full.then(|| (self.entries.len() * 2).max(16))
     }
 
@@ -151,16 +162,22 @@ impl<C: Progress> Queue<C> {
             turn: 0,
             barred: false,
             raised: None,
+            listed: false,
+            next: None,
         });
-        if let Some(n) = self.entries.iter().position(Option::is_none) {
-            self.entries[n] = entry;
-            return Ok(n);
-        }
-        if self.entries.len() < self.entries.capacity() {
+        let after = self.entries.iter().skip(self.free);
+        let n = self.free + after.take_while(|e| e.is_some()).count();
+        self.free = n;
+        if let Some(e) = self.entries.get_mut(n) {
+            *e = entry;
+        } else if self.entries.len() < self.entries.capacity() {
             self.entries.push(entry);
-            return Ok(self.entries.len() - 1);
+        } else {
+            return entry.map_or(Ok(0), |e| Err(e.context));
         }
-        entry.map_or(Ok(0), |e| Err(e.context))
+        self.count += 1;
+        self.free += 1;
+        Ok(n)
     }
 
     /// Takes a context out, unless the engine has it still. The caller drops
@@ -169,7 +186,42 @@ impl<C: Progress> Queue<C> {
         if self.has(slot) {
             return None;
         }
-        self.entries.get_mut(slot)?.take()
+        if self.entry(slot)?.listed {
+            self.sort_out(|n, e| n != slot && e.has_work());
+        }
+        let entry = self.entries.get_mut(slot)?.take()?;
+        self.count -= 1;
+        self.free = self.free.min(slot);
+        while let Some(None) = self.entries.last() {
+            self.entries.pop();
+        }
+        Some(entry)
+    }
+
+    /// Those that may have work.
+    fn busy(&self) -> impl Iterator<Item = (Slot, &Entry<C>)> {
+        let mut at = self.busy;
+        core::iter::from_fn(move || {
+            let slot = at?;
+            let e = self.entries.get(slot)?.as_ref()?;
+            at = e.next;
+            Some((slot, e))
+        })
+    }
+
+    /// Leaves in that list whom `stays` says.
+    fn sort_out(&mut self, stays: impl Fn(Slot, &Entry<C>) -> bool) {
+        let mut at = self.busy.take();
+        while let Some(slot) = at {
+            let first = self.busy;
+            let Some(e) = self.entry(slot) else { break };
+            at = e.next.take();
+            e.listed = stays(slot, e);
+            if e.listed {
+                e.next = first;
+                self.busy = Some(slot);
+            }
+        }
     }
 
     /// Whether the engine has the context, or was given it.
@@ -185,7 +237,12 @@ impl<C: Progress> Queue<C> {
     }
 
     pub fn contexts(&self) -> impl Iterator<Item = (Slot, &C)> {
-        let all = self.entries.iter().enumerate();
+        self.contexts_from(0)
+    }
+
+    /// Those at `first` and after it.
+    pub fn contexts_from(&self, first: Slot) -> impl Iterator<Item = (Slot, &C)> {
+        let all = self.entries.iter().enumerate().skip(first);
         all.filter_map(|(n, e)| Some((n, &e.as_ref()?.context)))
     }
 
@@ -247,11 +304,16 @@ impl<C: Progress> Queue<C> {
     /// after it up to `spare`.
     pub fn fill(&mut self, slot: Slot, number: u32, end: u32, spare: u32) {
         let turn = self.later();
-        if let Some(e) = self.entry(slot) {
-            if !e.has_work() {
-                e.turn = turn;
-            }
-            e.filled = Some(Filled { number, end, spare });
+        let first = self.busy;
+        let Some(e) = self.entry(slot) else { return };
+        if !e.has_work() {
+            e.turn = turn;
+        }
+        e.filled = Some(Filled { number, end, spare });
+        if !e.listed {
+            e.listed = true;
+            e.next = first;
+            self.busy = Some(slot);
         }
     }
 
@@ -279,10 +341,7 @@ impl<C: Progress> Queue<C> {
             let e = self.entries[n].as_ref();
             e.map(|e| (core::cmp::Reverse(e.rank()), e.turn))
         };
-        for (n, e) in self.entries.iter().enumerate() {
-            if !e.as_ref().is_some_and(Entry::has_work) {
-                continue;
-            }
+        for (n, _) in self.busy().filter(|(_, e)| e.has_work()) {
             let before = |other: Option<Slot>| other.is_none_or(|o| key(n) < key(o));
             if before(best[0]) {
                 best = [Some(n), best[0]];
@@ -300,6 +359,7 @@ impl<C: Progress> Queue<C> {
         if self.given.is_some() {
             return None;
         }
+        self.sort_out(|_, e| e.has_work());
         let best = self.best();
         best[0]?;
         let has_work = |s: &Slot| self.entries[*s].as_ref().is_some_and(Entry::has_work);
@@ -350,11 +410,8 @@ impl<C: Progress> Queue<C> {
     pub fn others_wait(&self) -> bool {
         let running = self.running[0].and_then(|s| self.entries[s].as_ref().map(|e| (s, e)));
         running.is_some_and(|(s, r)| {
-            let mut all = self.entries.iter().enumerate();
-            all.any(|(n, e)| {
-                e.as_ref()
-                    .is_some_and(|e| n != s && e.rank() >= r.rank() && e.has_work())
-            })
+            self.busy()
+                .any(|(n, e)| n != s && e.rank() >= r.rank() && e.has_work())
         })
     }
 
@@ -394,7 +451,7 @@ impl<C: Progress> Queue<C> {
     /// Whether any context has work.
     #[must_use]
     pub fn has_work(&self) -> bool {
-        self.entries.iter().flatten().any(Entry::has_work)
+        self.busy().any(|(_, e)| e.has_work())
     }
 
     /// The engine was reset: it has nothing, and knows nothing.
@@ -567,6 +624,35 @@ mod tests {
         q.event(FINISHED).unwrap();
         assert!(q.remove(3).is_some());
         assert_eq!(q.add(Context::default(), 0).ok(), Some(3));
+    }
+
+    #[test]
+    fn many_come_and_go() {
+        let (mut q, c) = queue(&[0; 4]);
+        q.fill(1, 1, 100, 108);
+        q.fill(3, 1, 100, 108);
+        while q.count < 1000 {
+            if let Some(n) = q.wants_room() {
+                drop(q.swap_room(Vec::with_capacity(n)));
+            }
+            q.add(Context::default(), 0).unwrap();
+        }
+        // One with work goes, and one without.
+        assert!(q.remove(3).is_some() && q.remove(2).is_some() && q.remove(2).is_none());
+        assert_eq!(q.busy().map(|(n, _)| n).collect::<Vec<_>>(), [1]);
+        for n in 4..1000 {
+            assert!(q.remove(n).is_some());
+        }
+        // Nothing is left of them, and the free places are found again.
+        assert_eq!((q.entries.len(), q.count), (2, 2));
+        assert_eq!(q.contexts_from(1).count(), 1);
+        for n in 2..5 {
+            assert_eq!(q.add(Context::default(), 0).ok(), Some(n));
+        }
+        c[1].0.set(1);
+        assert!(!q.has_work() && q.next_list().is_none() && q.busy.is_none());
+        q.fill(4, 1, 100, 108);
+        assert_eq!(slots(q.next_list()), [Some(4), None]);
     }
 
     /// An engine that runs contexts by the lists alone, against numbers from a
