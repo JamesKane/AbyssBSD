@@ -63,6 +63,8 @@ fn words(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
 pub struct Image<'a> {
     /// The firmware's version, which userspace may ask for.
     pub version: u32,
+    /// The version of what it can do.
+    pub feature: u32,
     code: &'a [u8],
 }
 
@@ -83,6 +85,7 @@ impl<'a> Image<'a> {
         }
         Ok(Self {
             version: le32(file, 0x10)?,
+            feature: le32(file, 0x20)?,
             code: h.payload,
         })
     }

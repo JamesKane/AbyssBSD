@@ -512,6 +512,16 @@ pub struct AmdKms {
     render: Once<Arc<dyn Render>>,
 }
 
+/// What a card with a render side calls itself.
+pub const RENDER_DRIVER: DriverInfo = DriverInfo {
+    name: "amdgpu",
+    desc: "AMD GPU",
+    date: "20261124",
+    major: 3,
+    minor: 64,
+    patch: 0,
+};
+
 /// The render side of the card: the driver's own requests (`amdgpu`'s
 /// command range), which the render node takes.
 pub trait Render: Send + Sync {
@@ -618,14 +628,7 @@ impl DrmDriver for AmdKms {
         // "amdgpu" 3.x is what the rendering libraries look for; without a
         // render side the card is only a display (GRAPHICS.md §16.2).
         if self.render.get().is_some() {
-            return DriverInfo {
-                name: "amdgpu",
-                desc: "AMD GPU",
-                date: "20261124",
-                major: 3,
-                minor: 64,
-                patch: 0,
-            };
+            return RENDER_DRIVER;
         }
         DriverInfo {
             name: "amd-display",

@@ -29,7 +29,6 @@ use alloc::vec::Vec;
 mod debug;
 mod dmcub;
 mod gart;
-mod gate;
 mod gcload;
 mod gcring;
 mod hotplug;
@@ -72,7 +71,7 @@ pub(crate) struct Identity {
 pub(crate) struct Amd {
     name: String,
     /// What `stop` closes before it takes the hardware apart.
-    gate: gate::Gate,
+    gate: crate::amd::gate::Gate,
     gpu: Weak<Aperture>,
     /// Held across every index/data sequence and the table cache.
     table: SpinLock<Option<Discovery>>,
@@ -211,7 +210,7 @@ impl Amd {
     pub(crate) fn new(name: String, gpu: Weak<Aperture>, me: Weak<Amd>) -> Self {
         Self {
             name,
-            gate: gate::Gate::default(),
+            gate: crate::amd::gate::Gate::default(),
             jobs: jobs::Jobs::default(),
             table: SpinLock::new(None),
             hdp_ready: core::sync::atomic::AtomicBool::new(false),
@@ -348,7 +347,8 @@ impl Amd {
                 return;
             }
         };
-        let render = crate::amd::render::Render::new(self.me.clone());
+        let pool = crate::amd::vram::VramPool::new(jobs::POOL.start, jobs::POOL.end);
+        let render = crate::amd::render::Render::new(self.me.clone(), pool);
         // A fence's interrupt wakes whoever waits for a job.
         *self.render.lock() = Some(Arc::downgrade(&render));
         let queue = render.queue();

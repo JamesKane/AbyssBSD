@@ -34,7 +34,7 @@ const RING_WAIT_MS: u32 = 200;
 /// at the end of the window the processor has onto video memory (the card's
 /// first BAR is 256 MiB; the security processor's trusted memory zone is at
 /// 480 MiB, past it).
-const POOL: core::ops::Range<u64> = 224 << 20..256 << 20;
+pub(crate) const POOL: core::ops::Range<u64> = 224 << 20..256 << 20;
 /// `AMDGPU_VM_PAGE_*` of a mapping.
 const VM_READABLE: u32 = 1 << 1;
 const VM_WRITEABLE: u32 = 1 << 2;
@@ -385,7 +385,8 @@ impl Chip for Amd {
     /// The VMIDs a graphics job may use.
     const SPACES: usize = 7;
     const VA_END: u64 = VA_MAX;
-    const POOL: core::ops::Range<u64> = POOL;
+    /// 10 section 1.
+    const HANG_NS: u64 = 2_000_000_000;
 
     fn log(&self, args: core::fmt::Arguments<'_>) {
         Amd::log(self, args);

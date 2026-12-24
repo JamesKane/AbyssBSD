@@ -11,10 +11,13 @@ use std::vec::Vec;
 
 use super::engines::{
     Area, Block, Counts, Engines, Event, Files, Interrupts, Machine, Memory, Part, QUEUES, Queue,
-    Refusal, SYSTEM_BYTES, Step, StepError, Up, VIDEO_BYTES,
+    Refusal, SLOTS, SYSTEM_BYTES, Step, StepError, Up, VIDEO_BYTES,
 };
 use super::firmware::tests::file;
+use super::frame::{self, Commands, Job};
 use super::memory_hub::{Fault, INVALIDATE_REQUEST, Map, PROCESS_CONTEXTS, base_register};
+use super::packets::{command, dma};
+use super::page_table::{Access, Memory as Place, PAGE, Space, Tables};
 use super::trial::Trial;
 use crate::regs::Window;
 
@@ -286,6 +289,11 @@ impl Card {
                     assert_eq!(context, 0, "a process writes a register");
                     self.ring_write(body[1], body[3]);
                 }
+                // The word is already what is waited for, or never will be.
+                0x3c if body[0] >> 4 & 1 == 1 => {
+                    let word = self.access(context, address(1, 0xff), None);
+                    assert_eq!(word, body[3], "waits for ever");
+                }
                 0x37 => {
                     assert_eq!(body[0] >> 8 & 0xf, 1);
                     for (at, word) in (address(1, 0xff)..).step_by(4).zip(&body[3..]) {
@@ -304,6 +312,11 @@ impl Card {
                         self.raise(147, 0);
                     }
                     self.access(context, address(1, 0xff), Some(body[3]));
+                    match body[2] >> 29 {
+                        1 => {}
+                        2 => _ = self.access(context, address(1, 0xff) + 4, Some(body[4])),
+                        what => panic!("a fence of kind {what}"),
+                    }
                     if body[2] >> 24 & 3 == 2 && self.at(0x306a + n) & 1 << 26 != 0 {
                         self.raise(181, n);
                     }
@@ -387,7 +400,13 @@ impl Card {
                         self.access(context, to + at * 4, Some(value));
                     }
                 }
-                // A wait: whatever it is for is done.
+                14 if header >> 27 & 1 == 1 => {
+                    let word = self.access(context, wide(next(), next()), None);
+                    next();
+                    assert_eq!(word, next(), "waits for ever");
+                    next();
+                }
+                // Any other wait: whatever it is for is done.
                 14 => (0..5).for_each(|_| _ = next()),
                 op => panic!("DMA packet {op}"),
             }
@@ -852,4 +871,124 @@ fn a_trial_that_fails_turns_all_off() {
         // Nothing to try any more.
         assert!(!card.with(AREA, |m| engines.try_out(m, trial)));
     }
+}
+
+/// A program's tables in video memory, from an offset up.
+struct Tabled<'a> {
+    card: &'a Card,
+    next: u64,
+}
+
+impl Tables for Tabled<'_> {
+    fn allocate(&mut self, bytes: u64) -> Option<u64> {
+        let at = self.next;
+        self.next += bytes;
+        let zeroes = std::vec![0; usize::try_from(bytes / 4).unwrap()];
+        self.card.write_video(at, &zeroes);
+        Some(VRAM + at)
+    }
+    fn write(&mut self, table: u64, index: u32, entry: u64) {
+        let words = [entry & 0xffff_ffff, entry >> 32].map(|w| u32::try_from(w).unwrap());
+        self.card
+            .write_video(table - VRAM + u64::from(index) * 8, &words);
+    }
+    fn free(&mut self, _: u64, _: u64) {}
+}
+
+/// Two programs, whose addresses are the same and whose memory is not, on
+/// every ring in turn.
+#[test]
+fn programs_jobs_reach_their_own_memory_and_tell_them() {
+    const HERE: u64 = 0x1_0000;
+    /// Pages of the shared memory past what the driver uses.
+    const FIRST: u32 = SYSTEM_BYTES;
+    let (card, mut engines) = started();
+    card.system
+        .borrow_mut()
+        .resize(SYSTEM_BYTES as usize / 4 + 6 * 1024, 0);
+    card.video
+        .borrow_mut()
+        .resize(usize::try_from(VIDEO_BYTES / 4).unwrap() + (2 << 20) / 4, 0);
+    let page = |client: u32, n: u32| FIRST + (client * 3 + n) * 0x1000;
+    let bus = |at: u32| AREA.system + u64::from(at);
+    let programs = [0u32, 1].map(|client| {
+        let mut space = Space::new(Tabled {
+            card: &card,
+            next: AREA.video + VIDEO_BYTES + (u64::from(client) << 20),
+        })
+        .unwrap();
+        // Its commands, and what they write, the wrong way round in memory.
+        space
+            .map_pages(HERE, 2 * PAGE, Access::READ_WRITE, |n| {
+                Place::System(bus(page(client, 1 - n)))
+            })
+            .unwrap();
+        space
+    });
+    // The page a program is told in, by the driver's own addresses.
+    let tells = [0u32, 1].map(|client| {
+        let up = up(&mut engines);
+        let at = card.with(AREA, |m| {
+            up.place(m, client * 7, Some(bus(page(client, 2))))
+        });
+        at.unwrap()
+    });
+    for (round, queue) in (0u32..).zip(Queue::ALL.into_iter().cycle().take(15)) {
+        for client in [0u32, 1] {
+            let value = round << 8 | client | 0x55_0000;
+            let mut commands = Vec::new();
+            match queue {
+                Queue::Command(_) => {
+                    command::write_memory(&mut commands, HERE + PAGE + 0x40, &[value]);
+                    command::pad(&mut commands, 8);
+                }
+                Queue::Dma(_) => {
+                    dma::write(&mut commands, HERE + PAGE + 0x40, &[value]);
+                    dma::pad(&mut commands, dma::BUFFER_ALIGN);
+                }
+            }
+            card.write_system(page(client, 1), &commands);
+            let commands = [Commands {
+                address: HERE,
+                bytes: u32::try_from(commands.len() * 4).unwrap(),
+                constant: false,
+            }];
+            commands[0].check(queue).unwrap();
+            let up = up(&mut engines);
+            let job = Job {
+                context: 3 + client,
+                // Known to the GPU after the first time on any ring.
+                directory: (round == 0).then_some(programs[client as usize].directory()),
+                switched: true,
+                read_again: false,
+                last: (up.fence_address(queue), up.last(queue)),
+                tell: Some((tells[client as usize] + 8, u64::from(value) << 32 | 9)),
+            };
+            let number = card
+                .with(AREA, |m| {
+                    super::memory_hub::flush_host_writes(&card);
+                    up.submit(m, queue, |out| frame::write(out, queue, &job, &commands))
+                })
+                .unwrap();
+            assert_eq!(Up::finished(&card, queue), number);
+            assert_eq!(up.last(queue), number);
+            assert_eq!(card.read_system(page(client, 0) + 0x40), value);
+            assert_eq!(card.read_system(page(client, 2) + 8), 9);
+            assert_eq!(card.read_system(page(client, 2) + 12), value);
+            // The other's is as it was.
+            let other = card.read_system(page(1 - client, 0) + 0x40);
+            assert_ne!(other, value);
+        }
+    }
+    // Every job was told of through the driver's own pages, which the
+    // programs' are not in the place of.
+    let counts = card.interrupts.counts();
+    assert_eq!((counts.fences, counts.faults), ([7; QUEUES], 0));
+    // No slot past the last, and no page the GPU cannot reach.
+    let up = up(&mut engines);
+    let place = |slot, bus| card.with(AREA, |m| up.place(m, slot, bus));
+    assert_eq!(place(SLOTS, None), None);
+    assert_eq!(place(1, Some(0x1001)), None);
+    assert_eq!(place(1, Some(1 << 40)), None);
+    assert!(place(SLOTS - 1, None).is_some());
 }

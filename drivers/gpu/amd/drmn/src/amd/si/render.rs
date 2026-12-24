@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! A D700's half of the render interface ([`crate::amd::render`]; docs/GRAPHICS.md
+//! section 18.31), over engines that a trigger of [`super::engines`] brought
+//! up: page tables and buffers in video memory, and jobs on its five rings.
+//! The packets and the checks are `amdgpu::si::frame`'s.
+//!
+//! A ring that hangs is not reset: that is not built. The GPU is kept off
+//! the bus instead, so that it writes to nothing that is given to others,
+//! every job counts as done, and new ones are refused until a power off.
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use core::ops::Range as Bytes;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+use abi::errno::Errno;
+use amd_kms::Render as _;
+use amdgpu::info::Device;
+use amdgpu::regs::Window;
+use amdgpu::si::command_ring::Ring;
+use amdgpu::si::device::{self, Found};
+use amdgpu::si::dma_engine;
+use amdgpu::si::engines::{QUEUES, Queue, StepError, Up};
+use amdgpu::si::frame::{self, Commands};
+use amdgpu::si::memory_hub;
+use amdgpu::si::page_table::{Access, Error, Memory, PAGE, Space, Tables};
+use drm::gem::{CacheMode, Gem};
+use drm::{DriverInfo, DrmDriver, IoctlCx};
+use sched::Sleepable;
+use sync::SpinLock;
+use vgapci::Aperture;
+
+use super::Writing;
+use super::engines::Shared;
+use crate::amd::gate::Gate;
+use crate::amd::render::{Chip, Engine, Held, Job, Range, Render, Submitted, Switches, handle};
+use crate::amd::vram::{VramBlock, VramPool};
+
+/// Video memory for clients' buffers, and for their page tables; the
+/// driver's own part follows. All of it is in the processor's window.
+const BUFFERS: Bytes<u64> = 16 << 20..200 << 20;
+const TABLES: Bytes<u64> = 200 << 20..super::engines::VIDEO_AT;
+
+/// Who has which part of them. There is one for the driver's life: a program
+/// may still have a buffer of a render node that is gone, and a later node
+/// must not give its memory to another.
+pub(crate) struct Pools {
+    pub(crate) buffers: Arc<VramPool>,
+    pub(crate) tables: Arc<VramPool>,
+}
+
+impl Default for Pools {
+    fn default() -> Self {
+        Self {
+            buffers: VramPool::new(BUFFERS.start, BUFFERS.end),
+            tables: VramPool::new(TABLES.start, TABLES.end),
+        }
+    }
+}
+
+/// `AMDGPU_VM_PAGE_*` of a mapping. The hardware has no bit for running
+/// shaders from a page.
+const READABLE: u32 = 1 << 1;
+const WRITEABLE: u32 = 1 << 2;
+/// `AMDGPU_IB_FLAG_CE` and `AMDGPU_IB_FLAG_EMIT_MEM_SYNC`.
+const CONSTANT: u32 = 1 << 0;
+const READ_AGAIN: u32 = 1 << 6;
+
+/// Clients' page tables, in video memory.
+pub(crate) struct PoolTables {
+    gpu: Arc<Aperture>,
+    /// Where video memory starts, to the memory controller.
+    vram: u64,
+    pool: Arc<VramPool>,
+    /// By the memory controller's address.
+    blocks: BTreeMap<u64, Arc<VramBlock>>,
+}
+
+impl Tables for PoolTables {
+    fn allocate(&mut self, bytes: u64) -> Option<u64> {
+        let block = self.pool.alloc(bytes)?;
+        let first = usize::try_from(block.offset()).ok()?;
+        for at in (first..first + usize::try_from(bytes).ok()?).step_by(8) {
+            self.gpu.vram_write64(at, 0);
+        }
+        let address = self.vram + block.offset();
+        self.blocks.insert(address, block);
+        Some(address)
+    }
+
+    fn write(&mut self, table: u64, index: u32, entry: u64) {
+        // One store: the engines walk the tables while they are written.
+        if let Ok(at) = usize::try_from(table - self.vram + u64::from(index) * 8) {
+            self.gpu.vram_write64(at, entry);
+        }
+    }
+
+    fn free(&mut self, table: u64, _: u64) {
+        self.blocks.remove(&table);
+    }
+}
+
+pub(crate) struct ClientSpace {
+    context: u32,
+    space: Space<PoolTables>,
+}
+
+/// What a job needs of a client's address space.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Place {
+    context: u32,
+    directory: u64,
+}
+
+/// A page that clients are told in when their jobs are done.
+struct Word {
+    gem: Arc<Gem>,
+    /// Its address in the driver's address space.
+    address: u64,
+    /// The last jobs there were when its client had let go of it: past them,
+    /// nothing writes to it.
+    after: Option<[u32; QUEUES]>,
+}
+
+/// One D700 with a render node.
+pub(crate) struct SiRender {
+    name: String,
+    shared: Arc<Shared>,
+    gate: Gate,
+    /// Until the engines are taken back.
+    up: SpinLock<Option<Up>>,
+    found: Found,
+    tables: Arc<VramPool>,
+    words: SpinLock<Vec<Option<Word>>>,
+    /// Those let go of, to be dropped where no lock is held: that may free
+    /// their pages.
+    gone: SpinLock<Vec<Word>>,
+    switches: Switches,
+    /// The client's context that each ring last ran a job of.
+    contexts: [AtomicU32; QUEUES],
+    /// The engines are being taken back: no more jobs.
+    ending: AtomicBool,
+    /// A ring hung. Nothing of the GPU is touched any more.
+    dead: AtomicBool,
+}
+
+fn queue(engine: Engine) -> Option<Queue> {
+    Some(match engine {
+        Engine::Gfx => Queue::Command(Ring::Graphics),
+        Engine::Compute(0) => Queue::Command(Ring::Compute0),
+        Engine::Compute(1) => Queue::Command(Ring::Compute1),
+        Engine::Dma(0) => Queue::Dma(dma_engine::Engine::First),
+        Engine::Dma(1) => Queue::Dma(dma_engine::Engine::Second),
+        Engine::Compute(_) | Engine::Dma(_) => return None,
+    })
+}
+
+/// Whether job `number` is done when `finished` is the last that was.
+fn passed(number: u32, finished: u32) -> bool {
+    finished.wrapping_sub(number) < 1 << 31
+}
+
+fn mapping_error(e: Error) -> Errno {
+    match e {
+        Error::Range => Errno::EINVAL,
+        Error::Busy => Errno::EBUSY,
+        Error::NoMemory => Errno::ENOMEM,
+    }
+}
+
+impl SiRender {
+    pub(crate) fn new(
+        name: String,
+        shared: Arc<Shared>,
+        tables: Arc<VramPool>,
+        up: Up,
+        found: Found,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            shared,
+            gate: Gate::default(),
+            up: SpinLock::new(Some(up)),
+            found,
+            tables,
+            words: SpinLock::new(Vec::new()),
+            gone: SpinLock::new(Vec::new()),
+            switches: Switches::default(),
+            contexts: [const { AtomicU32::new(0) }; QUEUES],
+            ending: AtomicBool::new(false),
+            dead: AtomicBool::new(false),
+        })
+    }
+
+    /// How long [`SiRender::end`] waits for the jobs there are, in
+    /// milliseconds.
+    const END_MS: u32 = 10_000;
+
+    /// Ends all work: takes no more, waits for what there is, and gives the
+    /// engines back. `None` if they hang; the GPU is then off the bus. Only
+    /// after this may the memory jobs use be freed.
+    pub(crate) fn end(&self, s: &Sleepable) -> Option<Up> {
+        self.gate.close(s);
+        // With the lock: no submission is half way.
+        let up = {
+            let up = self.up.lock();
+            self.ending.store(true, Ordering::Release);
+            up.clone()?
+        };
+        let idle = || {
+            Queue::ALL
+                .into_iter()
+                .all(|q| passed(up.last(q), Up::finished(&*self.shared, q)))
+        };
+        for _ in 0..Self::END_MS {
+            if !self.alive() {
+                return None;
+            }
+            if idle() {
+                return self.up.lock().take();
+            }
+            bus::manager().sleep_ms(s, 1);
+        }
+        self.give_up();
+        None
+    }
+
+    /// Keeps a GPU that hangs off the bus.
+    fn give_up(&self) {
+        // Before the jobs count as done, and their memory is given to others.
+        self.shared.gpu().pci().set_bus_master(false);
+        self.dead.store(true, Ordering::Release);
+        self.log(format_args!(
+            "render: a ring hung; the GPU is off the bus. Power off to use it again"
+        ));
+    }
+
+    fn takes_work(&self) -> bool {
+        self.alive() && !self.ending.load(Ordering::Acquire)
+    }
+
+    fn alive(&self) -> bool {
+        !self.dead.load(Ordering::Acquire)
+    }
+
+    fn registers(&self) -> Writing<'_> {
+        Writing(self.shared.gpu())
+    }
+
+    /// Lets go of the pages no client has any more and no job writes to.
+    /// They are answered, to be dropped with no lock held.
+    fn sweep(&self, words: &mut [Option<Word>], up: &Up) -> Vec<Word> {
+        let mut gone = Vec::new();
+        for (slot, word) in (0..).zip(words) {
+            let Some(w) = word else {
+                continue;
+            };
+            let done = w.after.is_some_and(|after| {
+                Queue::ALL
+                    .into_iter()
+                    .zip(after)
+                    .all(|(q, n)| passed(n, Up::finished(&*self.shared, q)))
+            });
+            if done {
+                self.shared.with(&|_| {}, |m| up.place(m, slot, None));
+                gone.extend(word.take());
+            } else if w.after.is_none() && Arc::strong_count(&w.gem) == 1 {
+                w.after = Some(Queue::ALL.map(|q| up.last(q)));
+            }
+        }
+        gone
+    }
+}
+
+impl Chip for SiRender {
+    type Space = ClientSpace;
+    type Place = Place;
+    const SPACES: usize = 15;
+    const VA_END: u64 = device::END;
+    /// The reference's limit: a wrong guess costs a power off.
+    const HANG_NS: u64 = 10_000_000_000;
+
+    fn log(&self, args: core::fmt::Arguments<'_>) {
+        bus::manager().log(format_args!("{}: {args}", self.name));
+    }
+
+    fn enter(&self) -> Option<impl Sized + '_> {
+        self.gate.enter()
+    }
+
+    fn ready(&self, _: &Sleepable) -> Result<(), Errno> {
+        if self.takes_work() {
+            Ok(())
+        } else {
+            Err(Errno::ENODEV)
+        }
+    }
+
+    fn offers(&self, engine: Engine) -> bool {
+        queue(engine).is_some()
+    }
+
+    fn compute_queues(&self) -> usize {
+        2
+    }
+
+    fn last(&self, engine: Engine) -> u32 {
+        let up = self.up.lock();
+        match (&*up, queue(engine)) {
+            (Some(up), Some(queue)) => up.last(queue),
+            _ => 0,
+        }
+    }
+
+    fn finished(&self, engine: Engine) -> Option<u32> {
+        let queue = queue(engine)?;
+        self.alive().then(|| Up::finished(&*self.shared, queue))
+    }
+
+    /// Nothing makes a ring again.
+    fn complete(&self, _: Engine) {}
+
+    fn reset(&self, _: Engine) -> bool {
+        self.give_up();
+        false
+    }
+
+    fn reset_chip(&self) -> Result<(), Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+
+    fn aperture(&self) -> Result<Arc<Aperture>, Errno> {
+        Ok(Arc::clone(self.shared.gpu()))
+    }
+
+    fn space(&self, slot: usize) -> Result<ClientSpace, Errno> {
+        let vram = {
+            let up = self.up.lock();
+            up.as_ref().ok_or(Errno::ENODEV)?.map().vram
+        };
+        let tables = PoolTables {
+            gpu: Arc::clone(self.shared.gpu()),
+            vram,
+            pool: Arc::clone(&self.tables),
+            blocks: BTreeMap::new(),
+        };
+        Ok(ClientSpace {
+            context: u32::try_from(slot).map_err(|_| Errno::EMFILE)? + 1,
+            space: Space::new(tables).map_err(mapping_error)?,
+        })
+    }
+
+    fn place(&self, client: &ClientSpace) -> Place {
+        Place {
+            context: client.context,
+            directory: client.space.directory(),
+        }
+    }
+
+    fn map(&self, client: &mut ClientSpace, range: &Range<'_>) -> Result<u64, Errno> {
+        let window = if range.gem.is_device() {
+            Some(self.shared.gpu().vram_phys().ok_or(Errno::ENXIO)?)
+        } else {
+            None
+        };
+        let uncached = range.gem.placement().cache == CacheMode::WriteCombine;
+        let frame = |n: u32| {
+            let at = range.frames.get(n as usize).map_or(0, |f| f.0 * PAGE);
+            match window {
+                Some(window) => Memory::Video(at - window),
+                None if uncached => Memory::Uncached(at),
+                None => Memory::System(at),
+            }
+        };
+        let access = Access {
+            read: range.flags & READABLE != 0,
+            write: range.flags & WRITEABLE != 0,
+        };
+        let bytes = range.frames.len() as u64 * PAGE;
+        client
+            .space
+            .map_pages(range.va, bytes, access, frame)
+            .map_err(mapping_error)
+    }
+
+    fn unmap(&self, client: &mut ClientSpace, va: u64, pages: u64) {
+        let _ = client.space.unmap(va, pages * PAGE);
+    }
+
+    /// The rings write the word outside the client's commands, and so by the
+    /// driver's own addresses, as the reference does.
+    fn tell(
+        &self,
+        _: &mut ClientSpace,
+        gem: &Arc<Gem>,
+        frame: vm::Pfn,
+        _: Option<u64>,
+    ) -> Result<(u64, Option<u64>), Errno> {
+        let mut words = self.words.lock();
+        if let Some(word) = words.iter().flatten().find(|w| Arc::ptr_eq(&w.gem, gem)) {
+            return Ok((word.address, None));
+        }
+        let up = self.up.lock();
+        let up = up
+            .as_ref()
+            .filter(|_| self.takes_work())
+            .ok_or(Errno::ENODEV)?;
+        let gone = self.sweep(&mut words, up);
+        let free = words.iter().position(Option::is_none);
+        let slot = free.unwrap_or_else(|| {
+            words.push(None);
+            words.len() - 1
+        });
+        let number = u32::try_from(slot).map_err(|_| Errno::ENOMEM)?;
+        let address = self
+            .shared
+            .with(&|_| {}, |m| up.place(m, number, Some(frame.0 * PAGE)));
+        let Some(address) = address else {
+            // Past the last slot.
+            words.truncate(slot);
+            return Err(Errno::ENOMEM);
+        };
+        words[slot] = Some(Word {
+            gem: Arc::clone(gem),
+            address,
+            after: None,
+        });
+        self.gone.lock().extend(gone);
+        Ok((address, None))
+    }
+
+    fn submit(&self, job: &Job<'_, Place>) -> Result<Submitted, Held> {
+        let queue = queue(job.engine).ok_or(Held::Failed(Errno::ENODEV))?;
+        let mut commands = Vec::with_capacity(job.commands.len());
+        for c in job.commands {
+            let c = Commands {
+                address: c.va_start,
+                bytes: c.ib_bytes,
+                constant: c.flags & CONSTANT != 0,
+            };
+            if c.check(queue).is_err() {
+                return Err(Held::Failed(Errno::EINVAL));
+            }
+            commands.push(c);
+        }
+        let gone = core::mem::take(&mut *self.gone.lock());
+        drop(gone);
+        let Place { context, directory } = job.place;
+        let last_context = &self.contexts[queue.index()];
+        let mut up = self.up.lock();
+        if !self.takes_work() {
+            return Err(Held::Failed(Errno::ENODEV));
+        }
+        let up = up.as_mut().ok_or(Held::Failed(Errno::ENODEV))?;
+        let change = self.switches.needed(job.engine, context, job.epoch);
+        let last = up.last(queue);
+        let framed = frame::Job {
+            context,
+            directory: change.then_some(directory),
+            // Relaxed: written with the lock held.
+            switched: last_context.load(Ordering::Relaxed) != job.context,
+            read_again: job
+                .commands
+                .first()
+                .is_some_and(|c| c.flags & READ_AGAIN != 0),
+            last: (up.fence_address(queue), last),
+            tell: job
+                .tell
+                .map(|at| (at, handle(job.engine, last.wrapping_add(1)))),
+        };
+        if change {
+            // The page tables, before the ring has them looked at again.
+            memory_hub::flush_host_writes(&self.registers());
+        }
+        let seq = self
+            .shared
+            .with(&|_| {}, |m| {
+                up.submit(m, queue, |out| {
+                    frame::write(out, queue, &framed, &commands);
+                })
+            })
+            .map_err(|e| match e {
+                // There is room when the jobs before it have run.
+                StepError::Full(_) => Held::Later,
+                _ => Held::Failed(Errno::EIO),
+            })?;
+        if change {
+            self.switches.made(job.engine, context, job.epoch);
+        }
+        // Relaxed: read with the lock held.
+        last_context.store(job.context, Ordering::Relaxed);
+        Ok(Submitted {
+            seq,
+            switched: change,
+        })
+    }
+
+    fn device(&self, vram: u64, gtt: u64) -> Device {
+        let up = self.up.lock();
+        match &*up {
+            Some(up) => device::tahiti(up.config(), &self.found, vram, vram, gtt),
+            // The engines are being turned off.
+            None => Device::raphael(0, 0).graphics_only(),
+        }
+    }
+
+    fn timestamp(&self) -> u64 {
+        // The counter itself is behind the run list controller.
+        let khz = u128::from(self.found.counter);
+        u64::try_from(u128::from(sched::now_ns()) * khz / 1_000_000).unwrap_or(0)
+    }
+
+    fn read_register(&self, index: u32) -> Option<u32> {
+        let at = usize::try_from(index).ok()? * 4;
+        self.alive().then(|| self.registers().read32(at))
+    }
+}
+
+/// The card: a render node and no display.
+pub(crate) struct RenderCard(pub(crate) Arc<Render<SiRender>>);
+
+impl DrmDriver for RenderCard {
+    fn info(&self) -> DriverInfo {
+        amd_kms::RENDER_DRIVER
+    }
+
+    fn render(&self) -> bool {
+        true
+    }
+
+    fn ioctl_cx(&self, cx: &IoctlCx<'_>, nr: u8, arg: &mut [u8]) -> Result<usize, Errno> {
+        self.0.ioctl(cx, nr, arg)
+    }
+
+    fn file_closed(&self, file: u64) {
+        self.0.file_closed(file);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_ring_has_an_engine_of_its_own() {
+        let mut queues: Vec<_> = Engine::all().filter_map(queue).map(Queue::index).collect();
+        queues.sort_unstable();
+        assert_eq!(queues, [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_job_is_done_when_its_number_is_reached_round_the_end_too() {
+        assert!(passed(5, 5) && passed(5, 6) && passed(u32::MAX, 1));
+        assert!(!passed(6, 5) && !passed(1, u32::MAX));
+    }
+
+    #[test]
+    fn a_later_node_does_not_give_away_a_kept_buffer() {
+        let pools = Pools::default();
+        let kept = Arc::clone(&pools.buffers).alloc(PAGE).unwrap();
+        // What a later start of the node is given: the same pool.
+        let later = Arc::clone(&pools.buffers).alloc(PAGE).unwrap();
+        assert_ne!(kept.offset(), later.offset());
+        assert!(BUFFERS.contains(&kept.offset()) && BUFFERS.contains(&later.offset()));
+    }
+
+    #[test]
+    fn the_parts_of_video_memory_are_apart() {
+        assert_eq!(BUFFERS.end, TABLES.start);
+        assert_eq!(TABLES.end, super::super::engines::VIDEO_AT);
+        // Room for every client's directory, and 4 GiB of tables beside.
+        let directories = SiRender::SPACES as u64 * amdgpu::si::page_table::DIRECTORY_BYTES;
+        let tables = 1024 * amdgpu::si::page_table::TABLE_BYTES;
+        assert!(directories + tables <= TABLES.end - TABLES.start);
+    }
+}

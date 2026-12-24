@@ -14,6 +14,8 @@
 //!   memory in a process's address space and checks the result; 2 has one
 //!   fault on purpose first. A failure turns everything off.
 //! - `dev.drmn.N.si_engines_stop` (write 1): turn them off.
+//! - `dev.drmn.N.si_render` (write 1): give programs a render node on them
+//!   ([`super::render`]); 0 takes it away again and leaves them up.
 //! - `dev.drmn.N.si_engines_state` (read-only): where they have got to, and
 //!   the interrupts there were.
 
@@ -22,15 +24,22 @@ use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
-use core::sync::atomic::{self, AtomicBool, Ordering};
+use core::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
 
+use crate::amd::render::Render;
 use abi::errno::Errno;
+use amdgpu::regs::Window;
+use amdgpu::si::device::Found;
 use amdgpu::si::engines::{
     Area, Engines, Event, Files, Interrupts, Machine, Memory, SYSTEM_BYTES, Step, VIDEO_BYTES,
+    Versions,
 };
 use amdgpu::si::firmware::file;
+use amdgpu::si::firmware_info::BootDefaults;
 use amdgpu::si::memory_hub::Fault;
+use amdgpu::si::survey;
 use amdgpu::si::trial::Trial;
+use amdgpu::vbios::Image;
 use irq::Filter;
 use sched::{IrqCx, Sleepable};
 use sync::SpinLock;
@@ -38,21 +47,59 @@ use vgapci::{Aperture, InterruptSink};
 use vm::dma::DmaCoherent;
 
 use super::power::{BEFORE_A_STEP_NS, FIRMWARE_DIRECTORY};
+use super::render::{Pools, RenderCard, SiRender};
 use super::{Turn, Writing, sleep};
 
 /// Where the driver's part of video memory is: past any picture firmware
 /// shows, and in the processor's window of 256 MiB.
-const VIDEO_AT: u64 = 224 << 20;
+pub(crate) const VIDEO_AT: u64 = 224 << 20;
 
 /// The memory a run shares with the GPU, and the interrupts it raises. The
 /// GPU does not master the bus before this is made nor after it goes.
-struct Shared {
+pub(crate) struct Shared {
     name: String,
     gpu: Arc<Aperture>,
     system: DmaCoherent<u8>,
     interrupts: Interrupts,
     /// The first fault the thread has not yet told of.
     fault: SpinLock<Option<Fault>>,
+    /// How many faults were told of.
+    told: AtomicU32,
+    /// Called at every interrupt, for those who wait for a job.
+    waker: SpinLock<Option<Waker>>,
+}
+
+type Waker = Box<dyn Fn() + Send + Sync>;
+
+impl Shared {
+    /// A program that faults does so many times: this many are logged.
+    const TOLD: u32 = 32;
+
+    pub(crate) fn gpu(&self) -> &Arc<Aperture> {
+        &self.gpu
+    }
+
+    /// Runs `work` with the machine over this GPU.
+    pub(crate) fn with<T>(
+        &self,
+        report: &dyn Fn(Event),
+        work: impl FnOnce(&Machine<'_>) -> T,
+    ) -> T {
+        let gpu = &self.gpu;
+        work(&Machine {
+            registers: &Writing(gpu),
+            memory: self,
+            area: Area {
+                video: VIDEO_AT,
+                window: gpu.vram_len().unwrap_or(0) as u64,
+                system: self.system.bus_addr(),
+            },
+            interrupts: &self.interrupts,
+            bus_master: &|on| gpu.pci().set_bus_master(on),
+            delay_us: &|us| bus::manager().delay_us(us),
+            report,
+        })
+    }
 }
 
 impl Memory for Shared {
@@ -103,6 +150,9 @@ impl InterruptSink for Sink {
                 shared.fault.lock().get_or_insert(f);
                 told = true;
             });
+        if any && let Some(wake) = &*shared.waker.lock() {
+            wake();
+        }
         match (any, told) {
             (_, true) => Filter::Schedule,
             (true, false) => Filter::Handled,
@@ -113,7 +163,17 @@ impl InterruptSink for Sink {
     fn thread(&self, _: &Sleepable) {
         let fault = self.0.fault.lock().take();
         if let Some(fault) = fault {
-            bus::manager().log(format_args!("{}: engines: {fault:x?}", self.0.name));
+            let name = &self.0.name;
+            // Relaxed: only the thread counts.
+            match self.0.told.fetch_add(1, Ordering::Relaxed) {
+                n if n < Shared::TOLD => {
+                    bus::manager().log(format_args!("{name}: engines: {fault:x?}"));
+                }
+                Shared::TOLD => {
+                    bus::manager().log(format_args!("{name}: engines: no more faults are told of"));
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -129,8 +189,20 @@ pub(crate) struct SiEngines {
     words: SpinLock<Arc<str>>,
     /// What a run shares with the GPU, from its start until it is turned off.
     shared: SpinLock<Option<Arc<Shared>>>,
+    /// The microcode the engines were given.
+    versions: SpinLock<Versions>,
+    /// The render node, whose work has the engines and the turn.
+    render: SpinLock<Option<Rendering>>,
+    pools: Pools,
     /// The driver is stopping: no more runs.
     stopping: AtomicBool,
+}
+
+/// A render node, and what is behind it.
+struct Rendering {
+    chip: Arc<SiRender>,
+    interface: Arc<Render<SiRender>>,
+    card: Arc<drm::Card>,
 }
 
 impl core::fmt::Debug for SiEngines {
@@ -150,6 +222,9 @@ impl SiEngines {
             state: SpinLock::new(Engines::default()),
             words: SpinLock::new(describe(&Engines::default()).into()),
             shared: SpinLock::new(None),
+            versions: SpinLock::new(Versions::default()),
+            render: SpinLock::new(None),
+            pools: Pools::default(),
             stopping: AtomicBool::new(false),
         }
     }
@@ -188,6 +263,8 @@ impl SiEngines {
             system,
             interrupts: Interrupts::default(),
             fault: SpinLock::new(None),
+            told: AtomicU32::new(0),
+            waker: SpinLock::new(None),
         });
         if !gpu.set_sink(Arc::new(Sink(Arc::clone(&shared)))) {
             self.log(format_args!("the interrupt is taken"));
@@ -232,20 +309,7 @@ impl SiEngines {
                 }
             }
         };
-        let gpu = &shared.gpu;
-        work(&Machine {
-            registers: &Writing(gpu),
-            memory: shared,
-            area: Area {
-                video: VIDEO_AT,
-                window: gpu.vram_len().unwrap_or(0) as u64,
-                system: shared.system.bus_addr(),
-            },
-            interrupts: &shared.interrupts,
-            bus_master: &|on| gpu.pci().set_bus_master(on),
-            delay_us: &|us| bus::manager().delay_us(us),
-            report: &report,
-        })
+        shared.with(&report, work)
     }
 
     fn files(&self, s: &Sleepable) -> Option<Files> {
@@ -276,6 +340,7 @@ impl SiEngines {
         let Some(files) = self.files(s) else {
             return;
         };
+        *self.versions.lock() = files.versions().unwrap_or_default();
         let Some(shared) = self.share(&gpu) else {
             return;
         };
@@ -319,6 +384,112 @@ impl SiEngines {
         }
     }
 
+    /// What programs are told of this GPU, beside its configuration.
+    fn found(&self, gpu: &Aperture) -> Option<Found> {
+        let registers = Writing(gpu);
+        let ident = gpu.pci().function.header.ident;
+        let rom = super::vbios_image(gpu)?;
+        let boot = Image::parse(rom)
+            .ok()
+            .and_then(|image| BootDefaults::read(&image).ok())?;
+        let speed = super::link_status(gpu).and_then(amdgpu::si::pcie_speed_from_status);
+        let versions = *self.versions.lock();
+        Some(Found {
+            device: ident.device,
+            pci_revision: ident.revision,
+            revision: survey::revision(registers.read32(survey::REVISION_STRAP as usize * 4))
+                .into(),
+            counter: u32::from(boot.reference) * 10,
+            engine: boot.engine * 10,
+            memory: boot.memory * 10,
+            link: speed.map_or(1, |s| u32::from(s) + 1),
+            prefetch: versions.prefetch,
+            micro: versions.micro,
+            constant: versions.constant,
+            run_list: versions.run_list,
+        })
+    }
+
+    /// Gives programs a render node on the engines, which it has until
+    /// [`SiEngines::end_render`]. Whether it did.
+    fn begin_render(&self, s: &Sleepable, engines: &mut Engines) -> bool {
+        let shared = self.shared.lock().clone();
+        let (Engines::Up(up), Some(shared)) = (&*engines, shared) else {
+            self.log(format_args!("not up: {}", describe(engines)));
+            return false;
+        };
+        let gpu = Arc::clone(shared.gpu());
+        let Some(found) = self.found(&gpu) else {
+            self.log(format_args!("no render node: the video BIOS was not read"));
+            return false;
+        };
+        let chip = SiRender::new(
+            self.name.clone(),
+            Arc::clone(&shared),
+            Arc::clone(&self.pools.tables),
+            up.clone(),
+            found,
+        );
+        let interface = Render::new(Arc::downgrade(&chip), Arc::clone(&self.pools.buffers));
+        let (kick, queue) = (interface.kick(), interface.queue());
+        *shared.waker.lock() = Some(Box::new(move || {
+            kick.fetch_add(1, Ordering::AcqRel);
+            queue.wake_all();
+        }));
+        let card = match drm::register(Arc::new(RenderCard(Arc::clone(&interface)))) {
+            Ok(card) => card,
+            Err(e) => {
+                let waker = shared.waker.lock().take();
+                drop(waker);
+                self.log(format_args!("no render node: {e:?}"));
+                return false;
+            }
+        };
+        let at = gpu.pci().function.addr;
+        let busid = alloc::format!(
+            "pci:{:04x}:{:02x}:{:02x}.{}",
+            at.domain,
+            at.bus,
+            at.slot,
+            at.function
+        );
+        card.publish_bus_info(s, &busid, false);
+        self.log(format_args!("render node dri/renderD{}", 128 + card.unit()));
+        // Before the node can be taken away, which puts them back as they are
+        // then.
+        self.put(core::mem::take(engines));
+        *self.render.lock() = Some(Rendering {
+            chip,
+            interface,
+            card,
+        });
+        true
+    }
+
+    /// Takes the render node away, if there is one, and puts the engines
+    /// back; whoever has the turn for it gives it.
+    fn end_render(&self, s: &Sleepable) {
+        let Some(rendering) = self.render.lock().take() else {
+            return;
+        };
+        rendering.card.unregister(s);
+        let up = rendering.chip.end(s);
+        let shared = self.shared.lock().clone();
+        if let Some(shared) = shared {
+            // Dropped with the lock let go: it holds the queue.
+            let waker = shared.waker.lock().take();
+            drop(waker);
+        }
+        // One that hangs is off the bus, and is not touched any more.
+        if up.is_none() {
+            let gpu = self.aperture.upgrade();
+            gpu.inspect(|gpu| self.unshare(gpu));
+        }
+        self.put(up.map_or(Engines::Down, Engines::Up));
+        self.log(format_args!("render node gone"));
+        self.turn.give();
+    }
+
     /// Turns the engines off if a run left them up.
     fn turn_off(&self, s: &Sleepable, engines: &mut Engines) {
         if !matches!(engines, Engines::Up(_)) {
@@ -335,10 +506,11 @@ impl SiEngines {
     }
 
     /// Does `work` on a new kernel thread, when it is this GPU's turn: now,
-    /// or not at all.
+    /// or not at all. It answers whether to keep
+    /// the turn; if so it has put the engines back itself.
     fn on_a_thread(
         self: &Arc<Self>,
-        work: impl FnOnce(&Self, &Sleepable, &mut Engines) + Send + 'static,
+        work: impl FnOnce(&Self, &Sleepable, &mut Engines) -> bool + Send + 'static,
     ) -> Result<(), Errno> {
         if !self.turn.take() {
             return Err(Errno::EBUSY);
@@ -350,9 +522,14 @@ impl SiEngines {
         let me = Arc::clone(self);
         sched::spawn("si-engines", sched::Priority::KERNEL, move |s| {
             let mut engines = core::mem::take(&mut *me.state.lock());
-            work(&me, s, &mut engines);
-            me.put(engines);
-            me.turn.give();
+            let keep = work(&me, s, &mut engines);
+            if !keep {
+                me.put(engines);
+                me.turn.give();
+            } else if me.stopping.load(Ordering::Acquire) {
+                // The stop came before there was anything to end.
+                me.end_render(s);
+            }
         })
         .map(|_| ())
         .map_err(|_| {
@@ -365,6 +542,7 @@ impl SiEngines {
     /// a run here left up.
     pub(crate) fn stop(&self, s: &Sleepable) {
         self.stopping.store(true, Ordering::Release);
+        self.end_render(s);
         if self.turn.wait(s) {
             let mut engines = core::mem::take(&mut *self.state.lock());
             self.turn_off(s, &mut engines);
@@ -406,7 +584,12 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, engines: &Arc<
         "si_engines_state",
         "Where this GPU's engines have got to, and their interrupts",
         sysctl::Value::Str(Box::new(move |out| {
-            if e.turn.taken() {
+            let rendering = e.render.lock().as_ref().map(|r| Arc::clone(&r.interface));
+            if let Some(interface) = rendering {
+                out.push_str("render node: ");
+                out.push_str(&interface.summary());
+                out.push_str("; ");
+            } else if e.turn.taken() {
                 out.push_str("busy; last: ");
             }
             let words = Arc::clone(&e.words.lock());
@@ -431,7 +614,10 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, engines: &Arc<
                 0 => None,
                 n => Some(Step::from_number(n).ok_or(Errno::EINVAL)?),
             };
-            e.on_a_thread(move |me, s, engines| me.run(s, engines, last))
+            e.on_a_thread(move |me, s, engines| {
+                me.run(s, engines, last);
+                false
+            })
         },
     );
     let e = Arc::clone(engines);
@@ -442,7 +628,10 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, engines: &Arc<
         "Write 1 to have each ring work for a process, or 2 to have one fault first",
         move |n| {
             let trial = Trial::from_number(n).ok_or(Errno::EINVAL)?;
-            e.on_a_thread(move |me, s, engines| me.try_out(s, engines, trial))
+            e.on_a_thread(move |me, s, engines| {
+                me.try_out(s, engines, trial);
+                false
+            })
         },
     );
     let e = Arc::clone(engines);
@@ -451,6 +640,30 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, engines: &Arc<
         node,
         "si_engines_stop",
         "Write 1 to turn this GPU's engines off",
-        move || e.on_a_thread(SiEngines::turn_off),
+        move || {
+            e.on_a_thread(|me, s, engines| {
+                me.turn_off(s, engines);
+                false
+            })
+        },
+    );
+    let e = Arc::clone(engines);
+    sysctl::add_trigger_with(
+        t,
+        node,
+        "si_render",
+        "Write 1 to give programs a render node on the engines, 0 to take it away",
+        move |n| match n {
+            0 => {
+                let me = Arc::clone(&e);
+                sched::spawn("si-render", sched::Priority::KERNEL, move |s| {
+                    me.end_render(s);
+                })
+                .map(|_| ())
+                .map_err(|_| Errno::EAGAIN)
+            }
+            1 => e.on_a_thread(SiEngines::begin_render),
+            _ => Err(Errno::EINVAL),
+        },
     );
 }

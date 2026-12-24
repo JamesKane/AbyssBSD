@@ -2659,7 +2659,7 @@ it draws can be copied to the card `gop-kms` already makes. S3, the display of t
 | **S4a** (done) | The hardware's half, in `amdgpu::si`: address space, page tables, interrupt ring, graphics block, run list controller, command rings, DMA engines, packets | The machine's trace, in lockstep |
 | **S4b** (done, 18.30) | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
 | **S4c** (done, 18.30) | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
-| **S4d** | The render node, for `radeonsi` | Its requests by host tests; then a frame drawn on the machine |
+| **S4d** (built, not yet run: 18.31) | The render node, for `radeonsi` | Its requests by host tests; then a frame drawn on the machine |
 | **S4e** | The frame shown on the monitor, through `gop-kms` | The same scene as the processor drew on 2026-12-24, faster |
 
 **What S4a rests on.** The third capture (18.24) logs all of the reference's engine setup on both GPUs, up
@@ -2754,6 +2754,38 @@ context 1, and every ring at work after it), `si_engines_try=1`, `si_engines_sto
 
 The files needed are `tahiti_pfp.bin`, `tahiti_me.bin`, `tahiti_ce.bin` and `tahiti_rlc.bin`, beside the two power management
 takes (18.27).
+
+### 18.31 S4d: the render node (2026-12-24)
+
+**Built, and not yet run on the machine.** Programs get the same interface as on the Radeon 610M: `amdgpu` 3.64, which Mesa's
+`radeonsi` uses.
+
+- **`drmn`'s `amd/render.rs`** is the interface itself (buffers, contexts, submissions, waits), for any chip behind the trait
+  `Chip`. RDNA2's half is `rdna2/jobs.rs`, the D700's `si/render.rs`. **The split has not been run on the X870E.**
+- **`amdgpu::si::frame`** writes a job around a program's commands and checks their addresses and lengths first;
+  **`si::device`** is what the program is told of the GPU.
+- **Each program has its own address space:** 15 at a time, 256 GiB each, page tables in video memory. A job switches the ring to it if the
+  ring last ran another's, or if any mapping changed.
+- **Memory:** buffers in video memory come from 16 to 200 MiB, page tables from 200 to 224 MiB; the driver's own part follows. All of it is in the
+  processor's 256 MiB window. The rest of the 6 GiB is not used yet: it has to be cleared by a DMA engine first.
+- **A program is told that a job is done** by a word in its own page, which the ring writes through the driver's table (4,096 slots).
+
+| sysctl `dev.drmn.N.` | |
+|---|---|
+| `si_render` (write) | `1`: a render node on engines that `si_engines=10` brought up. `0`: takes it away once its jobs are done, and leaves the engines up |
+
+While there is a node the engines' other triggers answer `EBUSY`. The driver's stop takes the node away first.
+
+**A ring that hangs is not reset** (18.30: stopping the run list controller after a fault hangs the card). After ten seconds, the
+reference's limit, the GPU is taken off the bus, its jobs count as done, new ones are refused, and the log asks for a power-off.
+A program's fault alone stops nothing; the first 32 are logged.
+
+**Checked on the host.** The model GPU of 18.30 runs two programs with the same addresses and different memory on every ring in turn: each
+reaches only its own, and is told in its own page. Mistakes made on purpose in the context's number, the slot of that page and the
+fence waited for each fail it. **Not checked:** a whole request through the kernel's half (`si/render.rs` over `sys/drm`), which has no
+model; only its arithmetic and its split of video memory have tests. The hang path has not run at all.
+
+**On the machine, next:** a cold boot, `si_engines=10` and `si_render=1` on bus 2's GPU, then a frame drawn off screen and read back.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

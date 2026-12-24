@@ -3,6 +3,7 @@
 //! Radeon) and [`si`] (Southern Islands: the Mac Pro's FirePro D700s). They
 //! share nothing here; what they share is in `amdgpu`.
 
+pub(crate) mod gate;
 pub(crate) mod rdna2;
 pub(crate) mod render;
 pub(crate) mod si;

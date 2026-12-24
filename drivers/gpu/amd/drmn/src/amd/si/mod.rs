@@ -10,6 +10,7 @@
 
 pub(crate) mod engines;
 pub(crate) mod power;
+pub(crate) mod render;
 
 use alloc::vec::Vec;
 

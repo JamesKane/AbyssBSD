@@ -13,8 +13,8 @@
 //! video memory, or a page of system memory by its bus address.
 
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::vec;
-use alloc::vec::Vec;
 
 /// A page's size.
 pub const PAGE: u64 = 4096;
@@ -47,6 +47,25 @@ pub enum Memory {
     Video(u64),
     /// System memory, by bus address. The processor's caches are snooped.
     System(u64),
+    /// The same, which the processor does not keep in its caches.
+    Uncached(u64),
+}
+
+impl Memory {
+    const fn start(self) -> u64 {
+        match self {
+            Self::Video(start) | Self::System(start) | Self::Uncached(start) => start,
+        }
+    }
+
+    /// The memory `bytes` on from it.
+    const fn after(self, bytes: u64) -> Self {
+        match self {
+            Self::Video(start) => Self::Video(start + bytes),
+            Self::System(start) => Self::System(start + bytes),
+            Self::Uncached(start) => Self::Uncached(start + bytes),
+        }
+    }
 }
 
 /// What may be done with a page.
@@ -69,6 +88,7 @@ pub fn page_entry(memory: Memory, access: Access, fragment: u32) -> u64 {
     let place = match memory {
         Memory::Video(offset) => offset & ADDRESS,
         Memory::System(address) => (address & ADDRESS) | SYSTEM | SNOOPED,
+        Memory::Uncached(address) => (address & ADDRESS) | SYSTEM,
     };
     let mut entry = place | VALID | u64::from(fragment & 0x1f) << FRAGMENT_SHIFT;
     if access.read {
@@ -121,7 +141,8 @@ struct Table {
 pub struct Space<T: Tables> {
     tables: T,
     directory: u64,
-    blocks: Vec<Option<Table>>,
+    /// By the number of their entry in the directory.
+    blocks: BTreeMap<u32, Table>,
 }
 
 /// The pages from `address`, or why not.
@@ -138,11 +159,8 @@ fn pages(address: u64, bytes: u64) -> Result<core::ops::Range<u32>, Error> {
     Ok(first..last)
 }
 
-const fn split(page: u32) -> (usize, usize) {
-    (
-        (page >> BLOCK_BITS) as usize,
-        (page & (TABLE_PAGES - 1)) as usize,
-    )
+const fn split(page: u32) -> (u32, usize) {
+    (page >> BLOCK_BITS, (page & (TABLE_PAGES - 1)) as usize)
 }
 
 /// The fragment of a page: the largest run it is in, aligned both in the
@@ -174,12 +192,10 @@ impl<T: Tables> Space<T> {
     /// [`Error::NoMemory`].
     pub fn new(mut tables: T) -> Result<Self, Error> {
         let directory = tables.allocate(DIRECTORY_BYTES).ok_or(Error::NoMemory)?;
-        let mut blocks = Vec::new();
-        blocks.resize_with((SPACE_PAGES >> BLOCK_BITS) as usize, || None);
         Ok(Self {
             tables,
             directory,
-            blocks,
+            blocks: BTreeMap::new(),
         })
     }
 
@@ -200,8 +216,12 @@ impl<T: Tables> Space<T> {
         let Ok(range) = pages(address & !(PAGE - 1), PAGE) else {
             return 0;
         };
-        let (block, index) = split(range.start);
-        self.blocks[block].as_ref().map_or(0, |t| t.entries[index])
+        self.at(range.start)
+    }
+
+    fn at(&self, page: u32) -> u64 {
+        let (block, index) = split(page);
+        self.blocks.get(&block).map_or(0, |t| t.entries[index])
     }
 
     /// Maps `bytes` from `address` to one run of memory from `memory`. The
@@ -217,45 +237,64 @@ impl<T: Tables> Space<T> {
         memory: Memory,
         access: Access,
     ) -> Result<(), Error> {
+        self.map_pages(address, bytes, access, |n| {
+            memory.after(u64::from(n) * PAGE)
+        })
+        .map(|_| ())
+    }
+
+    /// The same for pages anywhere in memory: `page` says where the `n`th
+    /// is. The answer is how many are in runs of more than one, which the
+    /// caches can hold as one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`]; what was there is as it was.
+    pub fn map_pages(
+        &mut self,
+        address: u64,
+        bytes: u64,
+        access: Access,
+        page: impl Fn(u32) -> Memory,
+    ) -> Result<u64, Error> {
         let range = pages(address, bytes)?;
-        let start = match memory {
-            Memory::Video(start) | Memory::System(start) => start,
-        };
-        if !start.is_multiple_of(PAGE) || start.checked_add(bytes).is_none_or(|e| e > 1 << 40) {
-            return Err(Error::Range);
-        }
-        for page in range.clone() {
-            let (block, index) = split(page);
-            if self.blocks[block]
-                .as_ref()
-                .is_some_and(|t| t.entries[index] != 0)
-            {
-                return Err(Error::Busy);
+        let count = range.end - range.start;
+        for n in 0..count {
+            let start = page(n).start();
+            if !start.is_multiple_of(PAGE) || start.checked_add(PAGE).is_none_or(|e| e > 1 << 40) {
+                return Err(Error::Range);
             }
+        }
+        if range.clone().any(|page| self.at(page) != 0) {
+            return Err(Error::Busy);
         }
         for block in split(range.start).0..=split(range.end - 1).0 {
-            if self.blocks[block].is_none() {
+            if !self.blocks.contains_key(&block) {
                 let address = self.tables.allocate(TABLE_BYTES).ok_or(Error::NoMemory)?;
-                let index = u32::try_from(block).map_err(|_| Error::Range)?;
                 self.tables
-                    .write(self.directory, index, directory_entry(address));
-                self.blocks[block] = Some(Table {
-                    address,
-                    entries: vec![0; TABLE_PAGES as usize].into(),
-                });
+                    .write(self.directory, block, directory_entry(address));
+                let entries = vec![0; TABLE_PAGES as usize].into();
+                self.blocks.insert(block, Table { address, entries });
             }
         }
-        let count = range.end - range.start;
-        for page in range.clone() {
-            let offset = u64::from(page - range.start) * PAGE;
-            let place = match memory {
-                Memory::Video(start) => Memory::Video(start + offset),
-                Memory::System(start) => Memory::System(start + offset),
-            };
-            let run = fragment(page, &range, count, (start + offset) / PAGE);
-            self.set(page, page_entry(place, access, run));
+        let mut in_runs = 0;
+        let mut first = 0;
+        while first < count {
+            // As far as the pages follow each other in memory.
+            let start = page(first);
+            let end = (first + 1..count)
+                .find(|n| page(*n) != start.after(u64::from(n - first) * PAGE))
+                .unwrap_or(count);
+            let run = range.start + first..range.start + end;
+            for (n, place) in (first..end).zip(run.clone()) {
+                let memory = page(n);
+                let bits = fragment(place, &run, end - first, memory.start() / PAGE);
+                in_runs += u64::from(bits != 0);
+                self.set(place, page_entry(memory, access, bits));
+            }
+            first = end;
         }
-        Ok(())
+        Ok(in_runs)
     }
 
     /// Unmaps `bytes` from `address`; pages that are not mapped are passed
@@ -274,8 +313,7 @@ impl<T: Tables> Space<T> {
         let first = range.start & !(largest - 1);
         let last = range.end.next_multiple_of(largest);
         for page in (first..range.start).chain(range.end..last) {
-            let (block, index) = split(page);
-            let entry = self.blocks[block].as_ref().map_or(0, |t| t.entries[index]);
+            let entry = self.at(page);
             let bits = u32::try_from(entry >> FRAGMENT_SHIFT & 0x1f).unwrap_or(0);
             let run = page & !((1 << bits) - 1);
             if entry == 0 || run >= range.end || run + (1 << bits) <= range.start {
@@ -294,11 +332,7 @@ impl<T: Tables> Space<T> {
             self.set(page, cleared | u64::from(left) << FRAGMENT_SHIFT);
         }
         for page in range {
-            let (block, index) = split(page);
-            if self.blocks[block]
-                .as_ref()
-                .is_some_and(|t| t.entries[index] != 0)
-            {
+            if self.at(page) != 0 {
                 self.set(page, 0);
             }
         }
@@ -307,7 +341,7 @@ impl<T: Tables> Space<T> {
 
     fn set(&mut self, page: u32, entry: u64) {
         let (block, index) = split(page);
-        if let Some(table) = &mut self.blocks[block] {
+        if let Some(table) = self.blocks.get_mut(&block) {
             table.entries[index] = entry;
             self.tables
                 .write(table.address, page & (TABLE_PAGES - 1), entry);
@@ -317,7 +351,7 @@ impl<T: Tables> Space<T> {
 
 impl<T: Tables> Drop for Space<T> {
     fn drop(&mut self) {
-        for table in self.blocks.iter().flatten() {
+        for table in self.blocks.values() {
             self.tables.free(table.address, TABLE_BYTES);
         }
         self.tables.free(self.directory, DIRECTORY_BYTES);
@@ -329,6 +363,7 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::rc::Rc;
+    use std::vec::Vec;
 
     use super::*;
 
@@ -394,6 +429,41 @@ mod tests {
 
     fn fragment_of(entry: u64) -> u64 {
         entry >> 7 & 0x1f
+    }
+
+    #[test]
+    fn scattered_pages_are_mapped_where_they_are_in_the_runs_they_make() {
+        let mut space = Space::new(Model::new(9)).unwrap();
+        // Two pages that follow each other, one elsewhere, then one that
+        // follows by number but is of another kind.
+        let places = [
+            Memory::System(0x20_0000),
+            Memory::System(0x20_1000),
+            Memory::System(0x9_9000),
+            Memory::Uncached(0x9_a000),
+        ];
+        let map = |space: &mut Space<Model>, at| {
+            space.map_pages(at, 4 * PAGE, Access::READ_WRITE, |n| places[n as usize])
+        };
+        assert_eq!(map(&mut space, 0x10_0000), Ok(2));
+        for (n, (place, run)) in places.into_iter().zip([1, 1, 0, 0]).enumerate() {
+            assert_eq!(
+                space.entry(0x10_0000 + n as u64 * PAGE),
+                page_entry(place, Access::READ_WRITE, run)
+            );
+        }
+        // One page in the way: nothing of the rest is mapped.
+        assert_eq!(map(&mut space, 0x10_3000), Err(Error::Busy));
+        assert_eq!(space.entry(0x10_4000), 0);
+        // One page the GPU cannot reach.
+        let far = |n: u32| Memory::System(if n == 1 { 1 << 40 } else { 0 });
+        assert_eq!(
+            space.map_pages(0x30_0000, 2 * PAGE, Access::READ_WRITE, far),
+            Err(Error::Range)
+        );
+        assert_eq!(space.entry(0x30_0000), 0);
+        let uncached = page_entry(Memory::Uncached(0x5000), Access::READ_WRITE, 0);
+        assert_eq!(uncached, 0x5000 | 1 << 6 | 1 << 5 | 1 << 1 | 1);
     }
 
     #[test]

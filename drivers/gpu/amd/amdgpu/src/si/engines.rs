@@ -127,6 +127,10 @@ pub(super) mod system {
 /// How much system memory the driver shares with the GPU, in one run.
 pub const SYSTEM_BYTES: u32 = system::TARGET + system::DATA_BYTES;
 
+/// How many pages of programs' [`Up::place`] has room for.
+pub const SLOTS: u32 = 4096;
+const _: () = assert!((SLOTS as u64) * PAGE + (SYSTEM_BYTES as u64) < GART_BYTES);
+
 /// How long a fence may take, in microseconds.
 const FENCE_US: u32 = 100_000;
 
@@ -462,7 +466,33 @@ struct Firmware<'a> {
     microcode: Microcode<'a>,
 }
 
+/// The microcode's version and feature version, by engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Versions {
+    pub run_list: (u32, u32),
+    pub prefetch: (u32, u32),
+    pub constant: (u32, u32),
+    pub micro: (u32, u32),
+}
+
 impl Files {
+    /// The versions, if the files can be read.
+    #[must_use]
+    pub fn versions(&self) -> Option<Versions> {
+        let Firmware {
+            run_list,
+            microcode,
+            ..
+        } = self.read().ok()?;
+        let of = |image: Image<'_>| (image.version, image.feature);
+        Some(Versions {
+            run_list: of(run_list),
+            prefetch: of(microcode.prefetch),
+            constant: of(microcode.constant),
+            micro: of(microcode.micro),
+        })
+    }
+
     fn read(&self) -> Result<Firmware<'_>, Refusal> {
         use firmware::file;
         let image = |name, bytes| Image::parse(bytes).map_err(|_| Refusal::Firmware(name));
@@ -670,6 +700,45 @@ impl Up {
         write: impl FnOnce(&mut Vec<u32>),
     ) -> Result<u32, StepError> {
         submit(machine, self.map, &mut self.written, queue, write)
+    }
+
+    /// The number of the last job `queue` was given.
+    #[must_use]
+    pub fn last(&self, queue: Queue) -> u32 {
+        self.written[queue.index()].fence
+    }
+
+    /// Where `queue`'s jobs write their numbers, by the memory controller's
+    /// address.
+    #[must_use]
+    pub fn fence_address(&self, queue: Queue) -> u64 {
+        self.map.gart + u64::from(queue.fence())
+    }
+
+    /// Puts the page of system memory at `bus`, or nothing, in one of the
+    /// driver's own address space's [`SLOTS`]: the page's address there, which
+    /// jobs use outside their buffers. The caller sees to it that no job
+    /// still uses what was in it. `None` if there is no such slot or page.
+    pub fn place(&self, machine: &Machine<'_>, slot: u32, bus: Option<u64>) -> Option<u64> {
+        let Machine {
+            registers,
+            memory,
+            area,
+            ..
+        } = *machine;
+        if slot >= SLOTS || bus.is_some_and(|b| !b.is_multiple_of(PAGE) || b >= 1 << 40) {
+            return None;
+        }
+        let page = u64::from(SYSTEM_BYTES) / PAGE + u64::from(slot);
+        let entry = bus.map_or(0, |bus| {
+            page_entry(page_table::Memory::System(bus), Access::READ_WRITE, 0)
+        });
+        #[allow(clippy::cast_possible_truncation, reason = "the halves")]
+        let words = [entry as u32, (entry >> 32) as u32];
+        memory.write_video(area.video + video::TABLE + page * 8, &words);
+        memory_hub::flush_host_writes(registers);
+        memory_hub::invalidate(registers, 0);
+        Some(self.map.gart + page * PAGE)
     }
 
     /// The last fence `queue` has written.

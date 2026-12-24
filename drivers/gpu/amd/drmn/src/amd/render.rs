@@ -44,9 +44,6 @@ pub(crate) enum Engine {
     Compute(u8),
 }
 
-/// How long a job may go without the engine finishing anything (10 section
-/// 1: two seconds) before the ring is reset.
-const HANG_NS: u64 = 2_000_000_000;
 /// How many DMA engines a chip may have.
 const DMA_ENGINES: u8 = 2;
 /// How many engines have state of their own (graphics, DMA, the compute
@@ -228,8 +225,9 @@ pub(crate) trait Chip: Send + Sync + Sized + 'static {
     const SPACES: usize;
     /// Past the last address of one.
     const VA_END: u64;
-    /// The part of video memory for clients' buffers.
-    const POOL: core::ops::Range<u64>;
+    /// How long a job may go without the engine finishing anything before
+    /// the ring is reset.
+    const HANG_NS: u64;
 
     fn log(&self, args: core::fmt::Arguments<'_>);
     /// Work on the hardware, which the driver's stop waits for; `None` once
@@ -464,7 +462,7 @@ impl<C: Chip> core::fmt::Debug for Render<C> {
 }
 
 impl<C: Chip> Render<C> {
-    pub(crate) fn new(chip: Weak<C>) -> Arc<Self> {
+    pub(crate) fn new(chip: Weak<C>, vram: Arc<VramPool>) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             watch: SpinLock::new([None; ENGINES]),
@@ -493,7 +491,7 @@ impl<C: Chip> Render<C> {
                     bound: [0; COMPUTE_QUEUES],
                 },
             }),
-            vram: VramPool::new(C::POOL.start, C::POOL.end),
+            vram,
             vm_epoch: AtomicU64::new(1),
             deps_seen: AtomicU32::new(0),
             deps_late: AtomicU32::new(0),
@@ -759,7 +757,7 @@ impl<C: Chip> Render<C> {
                 w[i] = Some((finished, now));
                 return false;
             }
-            if w[i].is_some_and(|(_, since)| now.saturating_sub(since) < HANG_NS) {
+            if w[i].is_some_and(|(_, since)| now.saturating_sub(since) < C::HANG_NS) {
                 return false;
             }
             w[i] = None;
@@ -771,7 +769,8 @@ impl<C: Chip> Render<C> {
     fn recover(&self, chip: &C, engine: Engine, last: u32) -> bool {
         let log = |args: core::fmt::Arguments<'_>| chip.log(args);
         log(format_args!(
-            "render: {engine:?}: job {last} did not finish in two seconds; resetting the ring"
+            "render: {engine:?}: job {last} did not finish in {} s; resetting the ring",
+            C::HANG_NS / 1_000_000_000
         ));
         let done = chip.reset(engine);
         // The context that made the last job is the guilty one; every
