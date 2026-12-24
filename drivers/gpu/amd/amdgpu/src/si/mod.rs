@@ -27,6 +27,7 @@ pub mod command_ring;
 pub mod display;
 pub mod dma_engine;
 pub mod dpm;
+pub mod engines;
 pub mod estimation;
 pub mod firmware;
 pub mod firmware_info;
@@ -49,6 +50,7 @@ pub mod state;
 pub mod survey;
 pub mod tables;
 pub mod thermal;
+pub mod trial;
 pub mod voltage;
 pub mod voltage_objects;
 
@@ -66,6 +68,8 @@ mod dpm_tests;
 mod early_tests;
 #[cfg(test)]
 mod engine_tests;
+#[cfg(test)]
+mod engines_model_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]

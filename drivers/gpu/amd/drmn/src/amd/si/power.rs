@@ -26,7 +26,6 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::errno::Errno;
-use amdgpu::regs::Window;
 use amdgpu::si::bring_up::{self, Event, Files, Machine, Pictures, Power, Step};
 use amdgpu::si::dpm::RegisterIo;
 use amdgpu::si::firmware::file;
@@ -34,42 +33,26 @@ use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
 use vgapci::Aperture;
 
+use super::{Turn, Writing, sleep};
+
 /// The wait after a step's line is logged, so that it reaches the screen (the
 /// terminal draws later than the line is printed) and any listener before
 /// the step is made: a hang then has its step named.
-const BEFORE_A_STEP_NS: u64 = 1_000_000_000;
+pub(super) const BEFORE_A_STEP_NS: u64 = 1_000_000_000;
 
 /// How often the watching looks at the temperature.
 const WATCH_EVERY_NS: u64 = 1_000_000_000;
-/// How long a shutdown waits for whoever has the state, in waits of
-/// [`WAIT_NS`]: longer than a whole run with its pauses.
-const WAITS: u32 = 3_000;
-const WAIT_NS: u64 = 10_000_000;
 
 /// The directory of the controller's and the memory engine's firmware, in
 /// the images' names (`drm::read_firmware`).
-const FIRMWARE_DIRECTORY: &str = "amdgpu";
-
-/// The register window, written as well as read: [`crate::amd::si`]'s attach
-/// uses one that drops writes.
-struct Writing<'a>(&'a Aperture);
-
-impl Window for Writing<'_> {
-    fn read32(&self, offset: usize) -> u32 {
-        self.0.read32(offset).unwrap_or(u32::MAX)
-    }
-
-    fn write32(&self, offset: usize, value: u32) {
-        self.0.write32(offset, value);
-    }
-}
+pub(super) const FIRMWARE_DIRECTORY: &str = "amdgpu";
 
 /// One D700's power management.
 pub(crate) struct SiPower {
     aperture: Weak<Aperture>,
     name: String,
-    /// A run, a look or a shutdown has the state out.
-    busy: AtomicBool,
+    /// Whoever has the turn has the state out.
+    turn: Arc<Turn>,
     state: SpinLock<Power>,
     /// The state in words, as it was last put back.
     words: SpinLock<Arc<str>>,
@@ -93,11 +76,11 @@ impl core::fmt::Debug for SiPower {
 }
 
 impl SiPower {
-    pub(crate) fn new(name: String, aperture: Weak<Aperture>) -> Self {
+    pub(crate) fn new(name: String, aperture: Weak<Aperture>, turn: Arc<Turn>) -> Self {
         Self {
             aperture,
             name,
-            busy: AtomicBool::new(false),
+            turn,
             state: SpinLock::new(Power::default()),
             words: SpinLock::new(describe(&Power::default()).into()),
             allow_display: AtomicBool::new(false),
@@ -114,21 +97,16 @@ impl SiPower {
 
     /// Takes the state to work on it, if no one else has it.
     fn take(&self) -> Option<Power> {
-        self.busy
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .ok()?;
-        Some(core::mem::take(&mut *self.state.lock()))
+        self.turn
+            .take()
+            .then(|| core::mem::take(&mut *self.state.lock()))
     }
 
     /// [`SiPower::take`], waiting for whoever has it, for a bounded time.
     fn take_waiting(&self, s: &Sleepable) -> Option<Power> {
-        for _ in 0..WAITS {
-            if let Some(power) = self.take() {
-                return Some(power);
-            }
-            self.sleep(s, WAIT_NS);
-        }
-        self.take()
+        self.turn
+            .wait(s)
+            .then(|| core::mem::take(&mut *self.state.lock()))
     }
 
     fn put(&self, power: Power) {
@@ -136,12 +114,7 @@ impl SiPower {
         let words: Arc<str> = describe(&power).into();
         *self.words.lock() = words;
         *self.state.lock() = power;
-        self.busy.store(false, Ordering::Release);
-    }
-
-    fn sleep(&self, s: &Sleepable, ns: u64) {
-        let queue = WaitQueue::new();
-        bus::manager().wait_timeout(s, &queue, &mut || false, ns);
+        self.turn.give();
     }
 
     /// Runs `work` with the machine over this GPU's registers.
@@ -158,7 +131,7 @@ impl SiPower {
         let report = |event| {
             self.log(format_args!("power: {event:?}"));
             if matches!(event, Event::Before(_)) {
-                self.sleep(s, BEFORE_A_STEP_NS);
+                sleep(s, BEFORE_A_STEP_NS);
             }
         };
         work(&Machine {
@@ -407,7 +380,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, power: &Arc<Si
         "si_state",
         "Where this GPU's power management has got to",
         sysctl::Value::Str(Box::new(move |out| {
-            if p.busy.load(Ordering::Acquire) {
+            if p.turn.taken() {
                 out.push_str("busy; last: ");
             }
             out.push_str(&p.state());

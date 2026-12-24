@@ -114,6 +114,13 @@ fn arrays() -> impl Iterator<Item = (usize, usize, u32)> {
     })
 }
 
+/// Whether the tiling table is for memory of this `MC_ARB_RAMCFG`: rows of
+/// 2 KiB.
+#[must_use]
+pub fn takes_memory(shape: u32) -> bool {
+    shape >> 6 & 3 == 1
+}
+
 /// Configures the block (`gfx_v6_0_constants_init`).
 ///
 /// # Errors
@@ -131,7 +138,7 @@ pub fn configure(registers: &dyn Window, delay_us: &dyn Fn(u64)) -> Result<Confi
     write(0x1524, 3);
 
     let memory_shape = read(reg::MEMORY_SHAPE);
-    if memory_shape >> 6 & 3 != 1 {
+    if !takes_memory(memory_shape) {
         return Err(Error::MemoryShape(memory_shape));
     }
     let address_config = ADDRESS_CONFIG | 1 << 28;

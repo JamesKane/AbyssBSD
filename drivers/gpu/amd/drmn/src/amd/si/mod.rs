@@ -3,21 +3,82 @@
 //! GPU is identified and what its power management will start from is logged,
 //! with a survey of its registers to compare with the reference's reads.
 //! Attach only reads: no register is written, bus mastering is off (in the
-//! function's PCI command register, where firmware leaves it on) and no
-//! interrupt is asked for, so the firmware's display (which `gop-kms` shows)
-//! is left as it is. Starting power management is asked for later, by the
-//! sysctls of [`power`]. The hardware knowledge is in `amdgpu::si`.
+//! function's PCI command register, where firmware leaves it on) and the
+//! GPU is not told to interrupt, so the firmware's display (which `gop-kms`
+//! shows) is left as it is. Starting the engines or power management is asked
+//! for later, by the sysctls of [`engines`] and [`power`]. The hardware knowledge is in `amdgpu::si`.
 
+pub(crate) mod engines;
 pub(crate) mod power;
 
 use alloc::vec::Vec;
+
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use amdgpu::regs::Window;
 use amdgpu::si::powerplay::PowerPlay;
 use amdgpu::si::{Chip, Presence, golden, survey};
 use amdgpu::vbios::{self, Image};
 use bus::AttachError;
+use sched::{Sleepable, WaitQueue};
 use vgapci::Aperture;
+
+/// Whose turn it is at a GPU: a run of either kind, a look or a shutdown has
+/// it alone.
+#[derive(Debug, Default)]
+pub(crate) struct Turn(AtomicBool);
+
+impl Turn {
+    /// How long [`Turn::wait`] waits, in waits of [`Turn::WAIT_NS`]: longer
+    /// than a whole run with its pauses.
+    const WAITS: u32 = 3_000;
+    const WAIT_NS: u64 = 10_000_000;
+
+    /// Takes the turn if no one has it.
+    fn take(&self) -> bool {
+        self.0
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+    }
+
+    /// Takes it when whoever has it is done, or gives up after a bounded
+    /// time.
+    fn wait(&self, s: &Sleepable) -> bool {
+        (0..Self::WAITS).any(|_| {
+            self.take() || {
+                sleep(s, Self::WAIT_NS);
+                false
+            }
+        }) || self.take()
+    }
+
+    fn give(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    fn taken(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+fn sleep(s: &Sleepable, ns: u64) {
+    let queue = WaitQueue::new();
+    bus::manager().wait_timeout(s, &queue, &mut || false, ns);
+}
+
+/// The register window, written as well as read: attach uses
+/// [`Registers`], which drops writes.
+struct Writing<'a>(&'a Aperture);
+
+impl Window for Writing<'_> {
+    fn read32(&self, offset: usize) -> u32 {
+        self.0.read32(offset).unwrap_or(u32::MAX)
+    }
+
+    fn write32(&self, offset: usize, value: u32) {
+        self.0.write32(offset, value);
+    }
+}
 
 /// The register window. A read outside it answers all ones, as a read of
 /// nothing does; nothing here writes.

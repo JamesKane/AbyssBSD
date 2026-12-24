@@ -201,7 +201,7 @@ impl<'a> Smc<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use alloc::vec::Vec;
 
@@ -210,7 +210,7 @@ mod tests {
     }
 
     /// A version 1 file: a 0x40-byte header area, `registers`, then `code`.
-    fn file(extra: [u32; 2], registers: &[u8], code: &[u8]) -> Vec<u8> {
+    pub(in crate::si) fn file(extra: [u32; 2], registers: &[u8], code: &[u8]) -> Vec<u8> {
         let mut f = alloc::vec![0u8; 0x40];
         f.extend_from_slice(registers);
         let at = u32::try_from(f.len()).unwrap();

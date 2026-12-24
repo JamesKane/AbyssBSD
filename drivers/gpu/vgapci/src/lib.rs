@@ -63,9 +63,35 @@ const NVIDIA_BAR0_LEN: u64 = 0x100_0000;
 const VENDOR_INTEL: u16 = i915::VENDOR;
 /// AMD's PCI vendor ID.
 const VENDOR_AMD: u16 = 0x1002;
-/// The register window (BAR5) of the AMD GPUs is 512 KiB (Raphael) or
-/// 1 MiB (Navi 22); anything smaller is not one.
-const AMD_BAR5_MIN: u64 = 0x8_0000;
+
+/// Where a generation of AMD GPUs has its windows, and what it reaches.
+struct AmdLayout {
+    /// The BAR of the register window, and the least it can be.
+    registers: u8,
+    registers_min: u64,
+    /// The BAR of the doorbells, if it has them.
+    doorbells: Option<u8>,
+    /// How many bits of address it reaches system memory with.
+    addr_bits: u8,
+}
+
+/// RDNA2: the window is 512 KiB (Raphael) or 1 MiB (Navi 22). An APU reaches
+/// 44 bits (the reference's DMA mask).
+const RDNA2: AmdLayout = AmdLayout {
+    registers: 5,
+    registers_min: 0x8_0000,
+    doorbells: Some(2),
+    addr_bits: 44,
+};
+
+/// Southern Islands: the registers where the later parts have their
+/// doorbells, which these do not have.
+const SOUTHERN_ISLANDS: AmdLayout = AmdLayout {
+    registers: amdgpu::si::REGISTER_BAR,
+    registers_min: amdgpu::si::REGISTER_WINDOW_MIN,
+    doorbells: None,
+    addr_bits: 40,
+};
 
 /// What `vgapci` holds of a GPU for its native driver: the register
 /// aperture, the PCI function (bus mastering is the driver's to turn on),
@@ -292,18 +318,26 @@ impl Aperture {
 #[derive(Debug)]
 pub struct Registers(pub Weak<Aperture>, pub u16);
 
-/// An AMD GPU's register window (BAR5), found by its BAR number among the
-/// memory resources, or `None` (and a log line saying why).
-fn amd_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Aperture>> {
+/// An AMD GPU's windows, found by their BAR numbers among the memory
+/// resources, and its DMA tag. `None` (and a log line saying why) without
+/// its registers. Nothing here writes to the GPU.
+fn amd_aperture(
+    cx: &mut AttachCx<'_>,
+    child: &Arc<PciChild>,
+    layout: &AmdLayout,
+) -> Option<Arc<Aperture>> {
     let log = |msg: &str| bus::manager().log(format_args!("vgapci: AMD GPU: {msg}"));
     let Some(index) = child
         .function
         .bars
         .iter()
         .filter(|b| b.kind != BarKind::Io)
-        .position(|b| b.index == 5)
+        .position(|b| b.index == layout.registers)
     else {
-        log("no register window (BAR5)");
+        log(&alloc::format!(
+            "no register window (BAR{})",
+            layout.registers
+        ));
         return None;
     };
     // `mmio_bytes` counts the memory resources only; the list also holds
@@ -317,7 +351,7 @@ fn amd_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Aper
         })
         .nth(index)
         .unwrap_or(0);
-    if len < AMD_BAR5_MIN {
+    if len < layout.registers_min {
         log(&alloc::format!(
             "the register window is too small: memory resource {index} is {len:#x} bytes"
         ));
@@ -343,31 +377,30 @@ fn amd_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Aper
                 }
             }
         });
-    // The doorbell aperture is BAR2, a plain mapping (writes only).
-    let doorbells = child
-        .function
-        .bars
-        .iter()
-        .filter(|b| b.kind != BarKind::Io)
-        .position(|b| b.index == 2)
-        .and_then(|i| {
-            let size = child.function.bars.iter().find(|b| b.index == 2)?.size;
-            match cx.mmio_bytes(i) {
-                Ok(m) => Some((m, usize::try_from(size).ok()?)),
-                Err(e) => {
-                    log(&alloc::format!(
-                        "the doorbell aperture (BAR2) was refused: {e:?}"
-                    ));
-                    None
-                }
+    // The doorbell aperture is a plain mapping (writes only).
+    let doorbells = layout.doorbells.and_then(|bar| {
+        let i = child
+            .function
+            .bars
+            .iter()
+            .filter(|b| b.kind != BarKind::Io)
+            .position(|b| b.index == bar)?;
+        let size = child.function.bars.iter().find(|b| b.index == bar)?.size;
+        match cx.mmio_bytes(i) {
+            Ok(m) => Some((m, usize::try_from(size).ok()?)),
+            Err(e) => {
+                log(&alloc::format!(
+                    "the doorbell aperture (BAR{bar}) was refused: {e:?}"
+                ));
+                None
             }
-        });
-    // What the GPU reaches in system memory: 44 bits on an APU (the
-    // reference's DMA mask), pages aligned. A tag the broker will not make
+        }
+    });
+    // What the GPU reaches in system memory, pages aligned. A tag the broker will not make
     // leaves the driver without system memory for the GPU, as before.
     let tag = cx
         .dma_tag(DmaConstraints {
-            addr_bits: 44,
+            addr_bits: layout.addr_bits,
             align: 4096,
             ..DmaConstraints::UNLIMITED
         })
@@ -380,55 +413,6 @@ fn amd_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Aper
             doorbells,
             pci: Arc::clone(child),
             tag,
-            sink: SpinLock::new(None),
-            has_irq: AtomicBool::new(false),
-        })),
-        Err(e) => {
-            log(&alloc::format!("the register window was refused: {e:?}"));
-            None
-        }
-    }
-}
-
-/// A Southern Islands GPU's register window, BAR2, and nothing else: its
-/// driver so far only reads, so no video memory, no DMA and (see `attach`) no
-/// interrupt or bus mastering.
-fn si_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Aperture>> {
-    let log = |msg: &str| bus::manager().log(format_args!("vgapci: AMD GPU: {msg}"));
-    // The memory resources are in the order of the function's memory BARs.
-    let Some(index) = child
-        .function
-        .bars
-        .iter()
-        .filter(|b| b.kind != BarKind::Io)
-        .position(|b| b.index == amdgpu::si::REGISTER_BAR)
-    else {
-        log("no register window (BAR2)");
-        return None;
-    };
-    let len = cx
-        .resources()
-        .iter()
-        .filter_map(|r| match r {
-            Resource::Memory { len, .. } => Some(*len),
-            _ => None,
-        })
-        .nth(index)
-        .unwrap_or(0);
-    if len < amdgpu::si::REGISTER_WINDOW_MIN {
-        log(&alloc::format!(
-            "the register window is too small: memory resource {index} is {len:#x} bytes"
-        ));
-        return None;
-    }
-    match cx.mmio_bytes(index) {
-        Ok(mmio) => Some(Arc::new(Aperture {
-            mmio,
-            len: usize::try_from(len).unwrap_or(0),
-            vram: None,
-            doorbells: None,
-            pci: Arc::clone(child),
-            tag: None,
             sink: SpinLock::new(None),
             has_irq: AtomicBool::new(false),
         })),
@@ -560,9 +544,9 @@ impl Driver for VgaPci {
             child.enable_memory();
         }
         if southern_islands {
-            aperture = si_aperture(cx, &child);
+            aperture = amd_aperture(cx, &child, &SOUTHERN_ISLANDS);
         } else if vendor == VENDOR_AMD {
-            aperture = amd_aperture(cx, &child);
+            aperture = amd_aperture(cx, &child, &RDNA2);
         }
         // One message-signalled interrupt for an AMD or Intel GPU the driver is
         // wanted for (05 section 9: the reference asks for exactly one). The
@@ -572,8 +556,7 @@ impl Driver for VgaPci {
         let mut messages = None;
         if let (Some(a), true) = (
             &aperture,
-            (vendor == VENDOR_INTEL || vendor == VENDOR_AMD && !southern_islands)
-                && MSI.load(Ordering::Relaxed),
+            (vendor == VENDOR_INTEL || vendor == VENDOR_AMD) && MSI.load(Ordering::Relaxed),
         ) {
             match pci::bus::msi_line(cx) {
                 Ok((l, m)) => {

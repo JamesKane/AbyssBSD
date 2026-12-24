@@ -134,6 +134,19 @@ pub mod command {
         packet(out, op::WRITE_DATA, &[prefetch << 30, register, 0, value]);
     }
 
+    /// Writes `words` to `address`, by the micro engine, and waits until
+    /// they are there.
+    pub fn write_memory(out: &mut Vec<u32>, address: u64, words: &[u32]) {
+        /// Through the graphics block's own bus: the reference's name for it
+        /// is "memory (sync - via GRBM)".
+        const MEMORY: u32 = 1 << 8;
+        const CONFIRM: u32 = 1 << 20;
+        let mut body = Vec::with_capacity(3 + words.len());
+        body.extend([MEMORY | CONFIRM, low(address) & !3, high(address)]);
+        body.extend_from_slice(words);
+        packet(out, op::WRITE_DATA, &body);
+    }
+
     fn switch_buffer(out: &mut Vec<u32>) {
         packet(out, op::SWITCH_BUFFER, &[0]);
     }

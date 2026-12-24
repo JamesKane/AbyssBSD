@@ -2657,8 +2657,8 @@ it draws can be copied to the card `gop-kms` already makes. S3, the display of t
 | Part | Work | Exit |
 |---|---|---|
 | **S4a** (done) | The hardware's half, in `amdgpu::si`: address space, page tables, interrupt ring, graphics block, run list controller, command rings, DMA engines, packets | The machine's trace, in lockstep |
-| **S4b** | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
-| **S4c** | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
+| **S4b** (host tests done) | The kernel's half: video memory, the driver's table, the rings in memory, interrupts; behind a trigger | Host tests; then the ring tests pass on the GPU at bus 2 |
+| **S4c** (host tests done) | Work in a process's address space: indirect buffers, fences, faults reported | A copy and a fill on the GPU at bus 2, checked by the processor |
 | **S4d** | The render node, for `radeonsi` | Its requests by host tests; then a frame drawn on the machine |
 | **S4e** | The frame shown on the monitor, through `gop-kms` | The same scene as the processor drew on 2026-12-24, faster |
 
@@ -2684,8 +2684,55 @@ fails. The microcode's words, which the log left out, are checked against sums m
 second once the run list controller runs (100,000 reads of the same busy value), on both GPUs, and the
 reference goes on. So does this; `idle_interrupts` says which it was.
 
-**Order on the machine.** The reference brings the engines up before power management. `si_power` so far runs
-without them; S4b's trigger comes first in a run that uses both.
+**Order on the machine.** The reference brings the engines up before power management. So far a run does one or the
+other (18.30).
+
+### 18.30 S4b and S4c: the engines' triggers (2026-12-24)
+
+**`si::engines`** holds the bring-up as `si::bring_up` holds power management's: the checks, ten steps in the reference's
+order, each ring's test, a fence and its interrupt, and turning everything off. **`si::trial`** then tries what the machine's trace could
+not cover: page tables, indirect buffers and faults. `drmn` (its `amd/si/engines.rs`) adds the memory, the interrupt and the triggers.
+Nothing runs at attach.
+
+| sysctl `dev.drmn.N.` | |
+|---|---|
+| `si_engines` (write; needs `hw.drmn.debug`, on by default) | `0`: the checks alone, which only read. `1` to `10`: the steps up to that one: golden settings, address space, memory engine, translation, interrupts, graphics block, run list controller, graphics ring, compute rings, DMA rings |
+| `si_engines_try` (write) | `1`: each ring moves or writes memory in a process's address space, and the processor checks the result. `2`: a DMA engine first writes where nothing is mapped, which must be told of with its page and context; then as `1` |
+| `si_engines_stop` (write 1) | everything off |
+| `si_engines_state` (read) | where they have got to, and the interrupts by kind |
+
+**All up or all off.** A run that stops before step 10, as asked or by a failure, and a trial that fails, turn everything off
+again: DMA engines, command processor, run list controller, interrupts, translation, and last the PCI function's
+bus mastering, which is on only from step 5. A failure first logs 28 status registers as they were.
+
+**One run that writes per power-on, and either the engines or power management, not both yet.** Each refuses a GPU that is not as
+it was at power on, and the other leaves the memory engine running. Until that is joined up, the engines run at
+the clocks the video BIOS set. The two never work at once: they share one turn per GPU.
+
+**What `vgapci` now gives a Southern Islands GPU:** its window on video memory (BAR 0, 256 MiB), a DMA tag of 40 bits and one
+message-signalled interrupt, set up at attach and unused until a run.
+
+**Checked on the host** by a model GPU (`si::engines_model_tests`) that finds the rings through the driver's own table, runs the
+packets, walks a process's directory and interrupts through the real handler:
+
+- a whole run; 1,200 fences on each ring, round every ring; each stop point; each refusal, with nothing written;
+- a dead ring, lost fences, lost interrupts, unreachable video memory: each fails at its step and leaves everything off;
+- a full ring refuses work, is never overrun, and goes on once it moves;
+- the trials, and failing ones: stale translations, a wrong copy, a fault not told of, a fault beside right work.
+
+The model found one fault in the handler: an interrupt whose entry ended exactly at the ring's end was not seen until the next.
+
+**Not checked anywhere:** `drmn`'s half, and everything only silicon can say: that video memory is reached through BAR 0 before the
+graphics block is configured, that this GPU's message interrupts arrive, that the rings run with no power management.
+
+**The first run,** on the GPU at bus 2 from a cold boot, the machine idle, `kldload amdgpu` by hand. It needs `tahiti_pfp.bin`,
+`tahiti_me.bin`, `tahiti_ce.bin` and `tahiti_rlc.bin` beside the two files power management takes (18.27).
+
+1. `sysctl dev.drmn.0.si_engines=0` passes; `dev.drmn.1` refuses with `DisplaysOn(20)`. Anything else stops here.
+2. `sysctl dev.drmn.0.si_engines=10`. A stop short of it gains nothing: each step is named before it is made, and a failure turns
+   everything off.
+3. `si_engines_try=1`, then `=2`.
+4. `si_engines_stop=1`; save the messages; **power off**.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

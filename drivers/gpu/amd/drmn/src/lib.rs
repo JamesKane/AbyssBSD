@@ -66,9 +66,10 @@ fn read_tunables() {
 #[derive(Debug)]
 enum Backend {
     Amd(Arc<amd::rdna2::Amd>),
-    /// A Southern Islands part: identified, nothing more yet.
+    /// A Southern Islands part: identified, the rest on request.
     SouthernIslands {
         power: Arc<amd::si::power::SiPower>,
+        engines: Arc<amd::si::engines::SiEngines>,
     },
 }
 
@@ -80,7 +81,7 @@ pub struct Drmn {
 
 /// Ends the bus mastering firmware may have left on (Apple's does on both of
 /// the Mac Pro's GPUs): the GPU reaches system memory only once its backend
-/// says so, which Southern Islands never does. The display firmware set up
+/// says so. The display firmware set up
 /// reads video memory, which needs none.
 fn keep_off_the_bus(gpu: &vgapci::Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)) {
     if gpu.pci().is_bus_master() {
@@ -114,10 +115,17 @@ impl Driver for Drmn {
             {
                 amd::si::identify(&aperture, chip, &log)?;
                 keep_off_the_bus(&aperture, &log);
-                let power = amd::si::power::SiPower::new(name, registers.0.clone());
+                let turn = Arc::new(amd::si::Turn::default());
+                let engines = amd::si::engines::SiEngines::new(
+                    name.clone(),
+                    registers.0.clone(),
+                    Arc::clone(&turn),
+                );
+                let power = amd::si::power::SiPower::new(name, registers.0.clone(), turn);
                 Ok(Self {
                     backend: Backend::SouthernIslands {
                         power: Arc::new(power),
+                        engines: Arc::new(engines),
                     },
                 })
             }
@@ -160,7 +168,10 @@ impl Driver for Drmn {
             };
             match &self.backend {
                 Backend::Amd(a) => amd::rdna2::publish(t, node, a),
-                Backend::SouthernIslands { power } => amd::si::power::publish(t, node, power),
+                Backend::SouthernIslands { power, engines } => {
+                    amd::si::power::publish(t, node, power);
+                    amd::si::engines::publish(t, node, engines);
+                }
             }
         });
         Ok(())
@@ -168,8 +179,11 @@ impl Driver for Drmn {
 
     fn stop(&self, cx: &mut StopCx<'_>, why: StopReason) {
         match &self.backend {
-            Backend::SouthernIslands { power } => {
-                // Whatever the reason: it acts only on what a trigger started.
+            Backend::SouthernIslands { power, engines } => {
+                // Whatever the reason: each acts only on what a trigger
+                // started. Power management goes last: the GPU then has no
+                // more turns.
+                engines.stop(cx.sleepable());
                 power.stop(cx.sleepable());
             }
             Backend::Amd(a) => a.stop(
