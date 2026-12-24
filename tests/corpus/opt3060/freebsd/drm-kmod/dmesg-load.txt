@@ -1,0 +1,732 @@
+lindebugfs registered
+[drm] Got Intel graphics stolen memory base 0xbd800000, size 0x2000000
+drmn0: <drmn> on vgapci0
+vgapci0: child drmn0 requested pci_enable_io
+drmn0: [drm] Found COFFEELAKE (device ID 3e91) display version 9.00 stepping N/A
+drmn0: intel_pch_type: Found Cannon Lake PCH (CNP)
+drmn0: __intel_display_device_info_runtime_init: rawclk rate: 24000 kHz
+vgapci0: attempting to allocate 1 MSI vectors (1 supported)
+msi: routing MSI IRQ 132 to local APIC 4 vector 51
+vgapci0: using IRQ 132 for MSI
+drmn0: intel_opregion_setup: Found valid VBT in ACPI OpRegion (Mailbox #4)
+drmn0: skl_get_dram_info: DRAM type: DDR4
+drmn0: skl_dram_get_dimm_info: CH0 DIMM L size: 0 Gb, width: X0, ranks: 0, 16Gb DIMMs: no
+drmn0: skl_dram_get_dimm_info: CH0 DIMM S size: 0 Gb, width: X0, ranks: 0, 16Gb DIMMs: no
+drmn0: skl_dram_get_channel_info: CH0 not populated
+drmn0: skl_dram_get_dimm_info: CH1 DIMM L size: 64 Gb, width: X8, ranks: 1, 16Gb DIMMs: no
+drmn0: skl_dram_get_dimm_info: CH1 DIMM S size: 0 Gb, width: X0, ranks: 0, 16Gb DIMMs: no
+drmn0: skl_dram_get_channel_info: CH1 ranks: 1, 16Gb DIMMs: no
+drmn0: skl_dram_get_channels_info: Memory configuration is symmetric? no
+drmn0: intel_dram_detect: Num qgv points 0
+drmn0: intel_dram_detect: DRAM channels: 1
+drmn0: intel_dram_detect: Watermark level 0 adjustment needed: no
+drmn0: init_vbt_defaults: Set default to SSC at 120000 kHz
+drmn0: intel_bios_init: VBT signature "$VBT SKYLAKE        ", BDB version 212
+drmn0: init_bdb_block: Found BDB block 1 (size 5, min size 7)
+drmn0: init_bdb_block: Found BDB block 2 (size 309, min size 5)
+drmn0: init_bdb_block: Found BDB block 9 (size 96, min size 100)
+drmn0: init_bdb_block: Found BDB block 12 (size 19, min size 19)
+drmn0: init_bdb_block: Found BDB block 27 (size 748, min size 848)
+drmn0: init_bdb_block: Found BDB block 40 (size 26, min size 34)
+drmn0: init_bdb_block: Found BDB block 41 (size 148, min size 148)
+drmn0: init_bdb_block: Found BDB block 42 (size 1298, min size 1366)
+drmn0: init_bdb_block: Found BDB block 43 (size 129, min size 305)
+drmn0: init_bdb_block: Found BDB block 44 (size 22, min size 136)
+drmn0: parse_general_features: BDB_GENERAL_FEATURES int_tv_support 0 int_crt_support 0 lvds_use_ssc 0 lvds_ssc_freq 120000 display_clock_mode 0 fdi_rx_polarity_inverted 0
+drmn0: parse_general_definitions: crt_ddc_bus_pin: 2
+drmn0: parse_general_definitions: Found VBT child device with type 0x1806
+drmn0: parse_general_definitions: Found VBT child device with type 0x60d2
+drmn0: parse_general_definitions: Found VBT child device with type 0x60d6
+drmn0: parse_sdvo_device_mapping: Skipping SDVO device mapping
+drmn0: print_ddi_port: Port A VBT info: CRT:0 DVI:0 HDMI:0 DP:1 eDP:1 DSI:0 DP++:0 LSPCON:0 USB-Type-C:0 TBT:0 DSC:0
+drmn0: print_ddi_port: Port A VBT HDMI level shift: 0
+drmn0: print_ddi_port: Port B VBT info: CRT:0 DVI:1 HDMI:1 DP:0 eDP:0 DSI:0 DP++:0 LSPCON:0 USB-Type-C:0 TBT:0 DSC:0
+drmn0: print_ddi_port: Port B VBT HDMI level shift: 8
+drmn0: print_ddi_port: Port C VBT info: CRT:0 DVI:1 HDMI:1 DP:1 eDP:0 DSI:0 DP++:1 LSPCON:0 USB-Type-C:0 TBT:0 DSC:0
+drmn0: print_ddi_port: Port C VBT HDMI level shift: 8
+drmn0: print_ddi_port: Port D VBT info: CRT:0 DVI:1 HDMI:1 DP:1 eDP:0 DSI:0 DP++:1 LSPCON:0 USB-Type-C:0 TBT:0 DSC:0
+drmn0: print_ddi_port: Port D VBT HDMI level shift: 8
+drmn0: print_ddi_port: Port D VBT (e)DP boost level: 1
+drmn0: print_ddi_port: Port D VBT HDMI boost level: 7
+drmn0: get_allowed_dc_mask: Allowed DC state mask 02
+drmn0: gen9_set_dc_state: Setting DC state from 00 to 00
+drmn0: intel_power_well_enable: enabling PW_1
+drmn0: intel_power_well_enable: enabling MISC_IO
+drmn0: intel_cdclk_dump_config: Current CDCLK 675000 kHz, VCO 8100000 kHz, ref 24000 kHz, bypass 24000 kHz, voltage level 3
+drmn0: gen9_dbuf_slices_update: Updating dbuf slices to 0x1
+drmn0: intel_power_well_enable: enabling always-on
+drmn0: intel_power_well_enable: enabling DC_off
+drmn0: gen9_set_dc_state: Setting DC state from 00 to 00
+drmn0: intel_power_well_enable: enabling PW_2
+drmn0: intel_power_well_enable: enabling DDI_IO_A_E
+drmn0: intel_power_well_enable: enabling DDI_IO_B
+drmn0: intel_power_well_enable: enabling DDI_IO_C
+drmn0: intel_power_well_enable: enabling DDI_IO_D
+drmn0: intel_dmc_init: Loading i915/kbl_dmc_ver1_04.bin
+i915/kbl_dmc_ver1_04.bin: could not load firmware image, error 2
+Trying to load binary firmware from /boot/firmware/i915/kbl_dmc_ver1_04.bin
+i915/kbl_dmc_ver1_04.bin: could not load binary firmware /boot/firmware/i915/kbl_dmc_ver1_04.bin either
+kbl_dmc_ver1_04.bin: could not load firmware image, error 2
+Trying to load binary firmware from /boot/firmware/kbl_dmc_ver1_04.bin
+kbl_dmc_ver1_04.bin: could not load binary firmware /boot/firmware/kbl_dmc_ver1_04.bin either
+i915_kbl_dmc_ver1_04.bin: could not load firmware image, error 2
+Trying to load binary firmware from /boot/firmware/i915_kbl_dmc_ver1_04.bin
+i915_kbl_dmc_ver1_04.bin: could not load binary firmware /boot/firmware/i915_kbl_dmc_ver1_04.bin either
+firmware: 'i915_kbl_dmc_ver1_04_bin' version 0: 8840 bytes loaded at PTR
+drmn0: successfully loaded firmware image 'i915/kbl_dmc_ver1_04.bin'
+drmn0: parse_dmc_fw_header: DMC 0:
+drmn0: parse_dmc_fw_header:  mmio[0]: 0x8f074 = 0x2fc0
+drmn0: parse_dmc_fw_header:  mmio[1]: 0x8f004 = 0xb40068 (EVT_HTP)
+drmn0: parse_dmc_fw_header:  mmio[2]: 0x8f034 = 0xc003b400 (EVT_CTL)
+drmn0: [drm] Finished loading DMC firmware i915/kbl_dmc_ver1_04.bin (v1.4)
+drmn0: intel_fbc_init: Sanitized enable_fbc value: 1
+drmn0: skl_sagv_disable: Disabling SAGV
+drmn0: intel_sagv_init: SAGV supported: yes, original SAGV block time: 30 us
+drmn0: intel_print_wm_latency: Gen9 Plane WM0 latency 2 (2.0 usec)
+drmn0: intel_print_wm_latency: Gen9 Plane WM1 latency 19 (19.0 usec)
+drmn0: intel_print_wm_latency: Gen9 Plane WM2 latency 28 (28.0 usec)
+drmn0: intel_print_wm_latency: Gen9 Plane WM3 latency 32 (32.0 usec)
+drmn0: intel_print_wm_latency: Gen9 Plane WM4 latency 63 (63.0 usec)
+drmn0: intel_print_wm_latency: Gen9 Plane WM5 latency 77 (77.0 usec)
+drmn0: intel_print_wm_latency: Gen9 Plane WM6 latency 83 (83.0 usec)
+drmn0: intel_print_wm_latency: Gen9 Plane WM7 latency 99 (99.0 usec)
+drmn0: Adding i2c adapter i915 gmbus dpb
+lkpi_iic0: <LinuxKPI I2C> on drmn0
+iicbus0: <Philips I2C bus> on lkpi_iic0
+iic0: <I2C generic I/O> on iicbus0
+drmn0: Adding i2c adapter i915 gmbus dpc
+lkpi_iic1: <LinuxKPI I2C> on drmn0
+iicbus1: <Philips I2C bus> on lkpi_iic1
+iic1: <I2C generic I/O> on iicbus1
+drmn0: Adding i2c adapter i915 gmbus misc
+lkpi_iic2: <LinuxKPI I2C> on drmn0
+iicbus2: <Philips I2C bus> on lkpi_iic2
+iic2: <I2C generic I/O> on iicbus2
+drmn0: Adding i2c adapter i915 gmbus dpd
+lkpi_iic3: <LinuxKPI I2C> on drmn0
+iicbus3: <Philips I2C bus> on lkpi_iic3
+iic3: <I2C generic I/O> on iicbus3
+drmn0: intel_display_driver_probe_nogem: 3 display pipes available.
+drmn0: intel_cdclk_dump_config: Current CDCLK 675000 kHz, VCO 8100000 kHz, ref 24000 kHz, bypass 24000 kHz, voltage level 3
+drmn0: intel_dp_aux_ch: [ENCODER:98:DDI A/PHY A] Using AUX CH A (VBT)
+drmn0: intel_dp_init_connector: Adding eDP connector on [ENCODER:98:DDI A/PHY A]
+[drm] Connector eDP-1: get mode from tunables:
+[drm]  - kern.vt.fb.modes.eDP-1
+[drm]  - kern.vt.fb.default_mode
+drmn0: intel_opregion_get_panel_type: Ignoring OpRegion panel type (0)
+drmn0: get_panel_type: Panel type (VBT): 2
+drmn0: get_panel_type: Selected panel type (VBT): 2
+drmn0: parse_panel_options: DRRS supported mode is static
+drmn0: parse_lfp_panel_dtd: Found panel mode in BIOS VBT legacy lfp table: "1024x768": 60 65000 1024 1048 1184 1344 768 771 777 806 0x8 0xa
+drmn0: parse_lfp_panel_dtd: VBT initial LVDS value 300
+drmn0: [drm] Panel PTRVdrmn0: parse_lfp_data: Panel name: LFP_PanelName
+drmn0: parse_lfp_data: Seamless DRRS min refresh rate: 0 Hz
+drmn0: parse_lfp_backlight: VBT backlight PWM modulation frequency 200 Hz, active high, min brightness 0, level 255, controller 0
+drmn0: parse_panel_driver_features: DRRS State Enabled:0
+drmn0: pps_initial_setup: [ENCODER:98:DDI A/PHY A] initial power sequencer: PPS 0
+drmn0: intel_pps_dump_state: bios t1_t3 0 t8 0 t9 0 t10 0 t11_t12 0
+drmn0: intel_pps_dump_state: vbt t1_t3 2000 t8 10 t9 2000 t10 500 t11_t12 6000
+drmn0: intel_pps_dump_state: spec t1_t3 2100 t8 500 t9 500 t10 5000 t11_t12 6100
+drmn0: pps_init_delays: panel power up delay 200, power down delay 50, power cycle delay 600
+drmn0: pps_init_delays: backlight on delay 1, off delay 200
+drmn0: pps_init_registers: panel power sequencer register settings: PP_ON 0x7d00001, PP_OFF 0x1f40001, PP_DIV 0x60
+drmn0: pps_vdd_init: [ENCODER:98:DDI A/PHY A] PPS 0 VDD left on by BIOS, adjusting state tracking
+drmn0: drm_dp_dpcd_access: AUX A/DDI A/PHY A: Too many retries, giving up. First error: -60
+drmn0: drm_dp_dump_access: AUX A/DDI A/PHY A: 0x00000 AUX -> (ret=-60)
+drmn0: drm_dp_dpcd_access: AUX A/DDI A/PHY A: Too many retries, giving up. First error: -60
+drmn0: drm_dp_dump_access: AUX A/DDI A/PHY A: 0x00000 AUX -> (ret=-60)
+drmn0: [drm] [ENCODER:98:DDI A/PHY A] failed to retrieve link info, disabling eDP
+drmn0: intel_pps_vdd_off_sync_unlocked: [ENCODER:98:DDI A/PHY A] PPS 0 turning VDD off
+drmn0: intel_pps_vdd_off_sync_unlocked: [ENCODER:98:DDI A/PHY A] PPS 0 PP_STATUS: 0x00000000 PP_CONTROL: 0x00000060
+drmn0: intel_hdmi_init_connector: Adding HDMI connector on [ENCODER:98:DDI B/PHY B]
+drmn0: intel_hdmi_ddc_pin: [ENCODER:98:DDI B/PHY B] Using DDC pin 0x1 (VBT)
+[drm] Connector HDMI-A-1: get mode from tunables:
+[drm]  - kern.vt.fb.modes.HDMI-A-1
+[drm]  - kern.vt.fb.default_mode
+drmn0: intel_dp_aux_ch: [ENCODER:107:DDI C/PHY C] Using AUX CH C (VBT)
+drmn0: intel_dp_init_connector: Adding DP connector on [ENCODER:107:DDI C/PHY C]
+[drm] Connector DP-1: get mode from tunables:
+[drm]  - kern.vt.fb.modes.DP-1
+[drm]  - kern.vt.fb.default_mode
+drmn0: intel_psr_init: PSR condition failed: Port not supported
+drmn0: intel_hdmi_init_connector: Adding HDMI connector on [ENCODER:107:DDI C/PHY C]
+drmn0: intel_hdmi_ddc_pin: [ENCODER:107:DDI C/PHY C] Using DDC pin 0x2 (VBT)
+[drm] Connector HDMI-A-2: get mode from tunables:
+[drm]  - kern.vt.fb.modes.HDMI-A-2
+[drm]  - kern.vt.fb.default_mode
+drmn0: intel_dp_aux_ch: [ENCODER:118:DDI D/PHY D] Using AUX CH D (VBT)
+drmn0: intel_dp_init_connector: Adding DP connector on [ENCODER:118:DDI D/PHY D]
+[drm] Connector DP-2: get mode from tunables:
+[drm]  - kern.vt.fb.modes.DP-2
+[drm]  - kern.vt.fb.default_mode
+drmn0: intel_psr_init: PSR condition failed: Port not supported
+drmn0: intel_hdmi_init_connector: Adding HDMI connector on [ENCODER:118:DDI D/PHY D]
+drmn0: intel_hdmi_ddc_pin: [ENCODER:118:DDI D/PHY D] Using DDC pin 0x4 (VBT)
+[drm] Connector HDMI-A-3: get mode from tunables:
+[drm]  - kern.vt.fb.modes.HDMI-A-3
+[drm]  - kern.vt.fb.default_mode
+drmn0: intel_modeset_readout_hw_state: [CRTC:53:pipe A] hw state readout: enabled
+drmn0: intel_modeset_readout_hw_state: [CRTC:75:pipe B] hw state readout: disabled
+drmn0: intel_modeset_readout_hw_state: [CRTC:97:pipe C] hw state readout: disabled
+drmn0: readout_plane_state: [PLANE:32:plane 1A] hw state readout: enabled, pipe A
+drmn0: readout_plane_state: [PLANE:40:plane 2A] hw state readout: disabled, pipe A
+drmn0: readout_plane_state: [PLANE:48:cursor A] hw state readout: disabled, pipe A
+drmn0: readout_plane_state: [PLANE:54:plane 1B] hw state readout: disabled, pipe B
+drmn0: readout_plane_state: [PLANE:62:plane 2B] hw state readout: disabled, pipe B
+drmn0: readout_plane_state: [PLANE:70:cursor B] hw state readout: disabled, pipe B
+drmn0: readout_plane_state: [PLANE:76:plane 1C] hw state readout: disabled, pipe C
+drmn0: readout_plane_state: [PLANE:84:plane 2C] hw state readout: disabled, pipe C
+drmn0: readout_plane_state: [PLANE:92:cursor C] hw state readout: disabled, pipe C
+drmn0: intel_modeset_readout_hw_state: [ENCODER:98:DDI B/PHY B] hw state readout: enabled, pipe A
+drmn0: intel_modeset_readout_hw_state: [ENCODER:107:DDI C/PHY C] hw state readout: disabled, pipe A
+drmn0: intel_modeset_readout_hw_state: [ENCODER:109:DP-MST A] hw state readout: disabled, pipe A
+drmn0: intel_modeset_readout_hw_state: [ENCODER:110:DP-MST B] hw state readout: disabled, pipe B
+drmn0: intel_modeset_readout_hw_state: [ENCODER:111:DP-MST C] hw state readout: disabled, pipe C
+drmn0: intel_modeset_readout_hw_state: [ENCODER:118:DDI D/PHY D] hw state readout: disabled, pipe A
+drmn0: intel_modeset_readout_hw_state: [ENCODER:120:DP-MST A] hw state readout: disabled, pipe A
+drmn0: intel_modeset_readout_hw_state: [ENCODER:121:DP-MST B] hw state readout: disabled, pipe B
+drmn0: intel_modeset_readout_hw_state: [ENCODER:122:DP-MST C] hw state readout: disabled, pipe C
+drmn0: readout_dpll_hw_state: DPLL 0 hw state readout: pipe_mask 0x0, on 1
+drmn0: intel_reference_shared_dpll_crtc: [CRTC:53:pipe A] reserving DPLL 1
+drmn0: readout_dpll_hw_state: DPLL 1 hw state readout: pipe_mask 0x1, on 1
+drmn0: readout_dpll_hw_state: DPLL 2 hw state readout: pipe_mask 0x0, on 0
+drmn0: readout_dpll_hw_state: DPLL 3 hw state readout: pipe_mask 0x0, on 0
+drmn0: intel_modeset_readout_hw_state: [CONNECTOR:99:HDMI-A-1] hw state readout: enabled
+drmn0: intel_modeset_readout_hw_state: [CONNECTOR:108:DP-1] hw state readout: disabled
+drmn0: intel_modeset_readout_hw_state: [CONNECTOR:115:HDMI-A-2] hw state readout: disabled
+drmn0: intel_modeset_readout_hw_state: [CONNECTOR:119:DP-2] hw state readout: disabled
+drmn0: intel_modeset_readout_hw_state: [CONNECTOR:125:HDMI-A-3] hw state readout: disabled
+drmn0: drm_atomic_set_mode_for_crtc: Set [MODE:1920x1080] for [CRTC:53:pipe A] state PTR
+drmn0: intel_modeset_readout_hw_state: [PLANE:32:plane 1A] min_cdclk 148500 kHz
+drmn0: intel_modeset_readout_hw_state: [PLANE:40:plane 2A] min_cdclk 0 kHz
+drmn0: intel_modeset_readout_hw_state: [PLANE:48:cursor A] min_cdclk 0 kHz
+drmn0: intel_bw_crtc_update: pipe A data rate 594000 num active planes 1
+drmn0: intel_modeset_readout_hw_state: [PLANE:54:plane 1B] min_cdclk 0 kHz
+drmn0: intel_modeset_readout_hw_state: [PLANE:62:plane 2B] min_cdclk 0 kHz
+drmn0: intel_modeset_readout_hw_state: [PLANE:70:cursor B] min_cdclk 0 kHz
+drmn0: intel_bw_crtc_update: pipe B data rate 0 num active planes 0
+drmn0: intel_modeset_readout_hw_state: [PLANE:76:plane 1C] min_cdclk 0 kHz
+drmn0: intel_modeset_readout_hw_state: [PLANE:84:plane 2C] min_cdclk 0 kHz
+drmn0: intel_modeset_readout_hw_state: [PLANE:92:cursor C] min_cdclk 0 kHz
+drmn0: intel_bw_crtc_update: pipe C data rate 0 num active planes 0
+drmn0: drm_crtc_vblank_on_config: crtc 0, vblank enabled 0, inmodeset 1
+drmn0: intel_ddi_sanitize_encoder_pll_mapping: [ENCODER:107:DDI C/PHY C] is disabled/in DSI mode with an ungated DDI clock, gate it
+drmn0: intel_ddi_sanitize_encoder_pll_mapping: [ENCODER:118:DDI D/PHY D] is disabled/in DSI mode with an ungated DDI clock, gate it
+drmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: HDMI infoframe: Auxiliary Video Information (AVI), version 2, length 13
+drmn0:     colorspace: RGB
+drmn0:     scan mode: No Data
+drmn0:     colorimetry: No Data
+drmn0:     picture aspect: No Data
+drmn0:     active aspect: 14:9 Top
+drmn0:     itc: No Data
+drmn0:     extended colorimetry: xvYCC 601
+drmn0:     quantization range: Default
+drmn0:     nups: Unknown Non-uniform Scaling
+drmn0:     video code: 0
+drmn0:     ycc quantization range: Limited
+drmn0:     hdmi content type: Graphics
+drmn0:     pixel repeat: 0
+drmn0:     bar top 0, bottom 0, left 0, right 0
+drmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: sanitize_dpll_state: DPLL 0 enabled but not in use, disabling
+drmn0: skl_wm_get_hw_state: [CRTC:53:pipe A] dbuf slices 0x1, ddb (0 - 446), active pipes 0x1, mbus joined: no
+drmn0: skl_wm_get_hw_state: [CRTC:75:pipe B] dbuf slices 0x0, ddb (0 - 0), active pipes 0x1, mbus joined: no
+drmn0: skl_wm_get_hw_state: [CRTC:97:pipe C] dbuf slices 0x0, ddb (0 - 0), active pipes 0x1, mbus joined: no
+drmn0: skl_get_initial_plane_config: pipe A/plane 1A with fb: size=1920x1080@32, offset=0, pitch 7680, size 0x7e9000
+drmn0: initial_plane_vma: Initial plane fb bound to 0x0 in the ggtt (original 0x0)
+drmn0: drm_atomic_state_init: Allocated atomic state PTR
+drmn0: drm_atomic_get_crtc_state: Added [CRTC:53:pipe A] PTR state to PTR
+drmn0: drm_atomic_add_affected_planes: Adding all current planes for [CRTC:53:pipe A] to PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:32:plane 1A] PTR state to PTR
+drmn0: drm_atomic_get_crtc_state: Added [CRTC:75:pipe B] PTR state to PTR
+drmn0: drm_atomic_get_crtc_state: Added [CRTC:97:pipe C] PTR state to PTR
+drmn0: drm_atomic_check_only: checking PTR
+drmn0: intel_plane_atomic_calc_changes: [CRTC:53:pipe A] with [PLANE:32:plane 1A] visible 1 -> 1, off 0, on 0, ms 0
+drmn0: intel_atomic_get_global_obj_state: Added new global object PTR state PTR to PTR
+drmn0: skl_crtc_allocate_ddb: [CRTC:53:pipe A] dbuf slices 0x1 -> 0x1, ddb (0 - 446) -> (0 - 892), active pipes 0x1 -> 0x1
+drmn0: drm_atomic_get_plane_state: Added [PLANE:48:cursor A] PTR state to PTR
+drmn0: intel_atomic_get_global_obj_state: Added new global object PTR state PTR to PTR
+drmn0: skl_print_wm_changes: [PLANE:32:plane 1A] ddb (   0 -  446) -> (   0 -  860), size  446 ->  860
+drmn0: skl_print_wm_changes: [PLANE:48:cursor A] ddb (   0 -    0) -> ( 860 -  892), size    0 ->   32
+drmn0: skl_print_wm_changes: [PLANE:32:plane 1A]   level *wm0, wm1, wm2, wm3, wm4, wm5, wm6, wm7, twm, swm, stwm -> *wm0,*wm1,*wm2,*wm3,*wm4,*wm5,*wm6,*wm7, twm, swm, stwm
+drmn0: skl_print_wm_changes: [PLANE:32:plane 1A]   lines    1,   1,   1,   1,   1,   1,   1,   1,   1,   0,    0 ->    0,   2,   2,   3,   5,   6,   6,   7,   0,   0,    0
+drmn0: skl_print_wm_changes: [PLANE:32:plane 1A]  blocks    4,   7,   7,   7,   7,   7,   7,   7,   7,   0,    0 ->    4,  25,  34,  40,  76,  92,  98, 114,   0,   0,    0
+drmn0: skl_print_wm_changes: [PLANE:32:plane 1A] min_ddb    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0 ->    5,  26,  35,  41,  77,  93,  99, 115,   0,   0,    0
+drmn0: intel_atomic_get_global_obj_state: Added new global object PTR state PTR to PTR
+drmn0: intel_bw_calc_min_cdclk: new bandwidth min cdclk (9282 kHz) > old min cdclk (0 kHz)
+drmn0: intel_modeset_pipe: [CRTC:53:pipe A] Full modeset due to CDCLK change
+drmn0: drm_atomic_add_affected_connectors: Adding all current connectors for [CRTC:53:pipe A] to PTR
+drmn0: drm_atomic_get_connector_state: Added [CONNECTOR:99:HDMI-A-1] PTR state to PTR
+drmn0: intel_modeset_calc_cdclk: Modeset required for cdclk change
+drmn0: intel_modeset_calc_cdclk: New cdclk calculated to be logical 337500 kHz, actual 337500 kHz
+drmn0: intel_modeset_calc_cdclk: New voltage level calculated to be logical 0, actual 0
+drmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: HDMI infoframe: Auxiliary Video Information (AVI), version 2, length 13
+drmn0:     colorspace: RGB
+drmn0:     scan mode: No Data
+drmn0:     colorimetry: No Data
+drmn0:     picture aspect: No Data
+drmn0:     active aspect: 14:9 Top
+drmn0:     itc: No Data
+drmn0:     extended colorimetry: xvYCC 601
+drmn0:     quantization range: Default
+drmn0:     nups: Unknown Non-uniform Scaling
+drmn0:     video code: 0
+drmn0:     ycc quantization range: Limited
+drmn0:     hdmi content type: Graphics
+drmn0:     pixel repeat: 0
+drmn0:     bar top 0, bottom 0, left 0, right 0
+drmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: drm_atomic_commit: committing PTR
+drmn0: drm_crtc_vblank_off: crtc 0, vblank enabled 0, inmodeset 0
+drmn0: intel_disable_transcoder: disabling pipe A
+drmn0: intel_disable_shared_dpll: disable DPLL 1 (active 0x1, on? 1) for [CRTC:53:pipe A]
+drmn0: intel_disable_shared_dpll: disabling DPLL 1
+drmn0: intel_cdclk_dump_config: Pre changing CDCLK to 337500 kHz, VCO 8100000 kHz, ref 24000 kHz, bypass 24000 kHz, voltage level 0
+drmn0: verify_encoder_state: [ENCODER:98:DDI B/PHY B]
+drmn0: verify_encoder_state: [ENCODER:107:DDI C/PHY C]
+drmn0: verify_encoder_state: [ENCODER:109:DP-MST A]
+drmn0: verify_encoder_state: [ENCODER:110:DP-MST B]
+drmn0: verify_encoder_state: [ENCODER:111:DP-MST C]
+drmn0: verify_encoder_state: [ENCODER:118:DDI D/PHY D]
+drmn0: verify_encoder_state: [ENCODER:120:DP-MST A]
+drmn0: verify_encoder_state: [ENCODER:121:DP-MST B]
+drmn0: verify_encoder_state: [ENCODER:122:DP-MST C]
+drmn0: intel_enable_shared_dpll: enable DPLL 1 (active 0x1, on? 0) for [CRTC:53:pipe A]
+drmn0: intel_enable_shared_dpll: enabling DPLL 1
+drmn0: intel_enable_transcoder: enabling pipe A
+drmn0: drm_crtc_vblank_on_config: crtc 0, vblank enabled 0, inmodeset 1
+drmn0: intel_fbc_alloc_cfb: reserved 16588800 bytes of contiguous stolen space for FBC, limit: 1
+drmn0: __intel_fbc_enable: Enabling FBC on [PLANE:32:plane 1A]
+drmn0: drm_vblank_restore: missed 0 vblanks in 36632 ns, frame duration=16666666 ns, hw_diff=0
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=2, diff=0, hw=118274 hw_last=118274
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=2, diff=1, hw=118275 hw_last=118274
+drmn0: intel_connector_verify_state: [CONNECTOR:99:HDMI-A-1]
+drmn0: verify_crtc_state: [CRTC:53:pipe A]
+drmn0: skl_sagv_enable: Enabling SAGV
+drmn0: drm_atomic_state_default_clear: Clearing atomic state PTR
+drmn0: __drm_atomic_state_free: Freeing atomic state PTR
+sysctl_add_oid: can't re-use a leaf (hw.dri.debug)!
+drmn0: drm_sysfs_connector_hotplug_event: [CONNECTOR:99:HDMI-A-1] generating connector hotplug event
+drmn0: intel_dp_connector_register: registering AUX C/DDI C/PHY C bus for card0-DP-1
+drm2: Adding i2c adapter AUX C/DDI C/PHY C
+lkpi_iic4: <LinuxKPI I2C> on drm2
+iicbus4: <Philips I2C bus> on lkpi_iic4
+iic4: <I2C generic I/O> on iicbus4
+drmn0: drm_sysfs_connector_hotplug_event: [CONNECTOR:108:DP-1] generating connector hotplug event
+drmn0: drm_sysfs_connector_hotplug_event: [CONNECTOR:115:HDMI-A-2] generating connector hotplug event
+drmn0: intel_dp_connector_register: registering AUX D/DDI D/PHY D bus for card0-DP-2
+drm4: Adding i2c adapter AUX D/DDI D/PHY D
+lkpi_iic5: <LinuxKPI I2C> on drm4
+iicbus5: <Philips I2C bus> on lkpi_iic5
+iic5: <I2C generic I/O> on iicbus5
+drmn0: drm_sysfs_connector_hotplug_event: [CONNECTOR:119:DP-2] generating connector hotplug event
+drmn0: drm_sysfs_connector_hotplug_event: [CONNECTOR:125:HDMI-A-3] generating connector hotplug event
+[drm] Initialized i915 1.6.0 for drmn0 on minor 0
+drmn0: intel_didl_outputs: 5 outputs detected
+drmn0: intel_fbdev_init_bios: drmn0: found possible fb from [PLANE:32:plane 1A]
+intel_hdmi_detect: drmn0: [CONNECTOR:99:HDMI-A-1]
+intel_fbdev_init_bios: [CRTC:75:pipe B] not active, skipping
+drmn0: intel_fbdev_init_bios: [CRTC:97:pipe C] not active, skipping
+drmn0: intel_fbdev_init_bios: checking [PLANE:32:plane 1A] for BIOS fb
+drmn0: intel_fbdev_init_bios: [CRTC:53:pipe A] area: 1920x1080, bpp: 32, size: 8294400
+drmn0: intel_fbdev_init_bios: fb big enough [PLANE:32:plane 1A] (8294400 >= 8294400)
+drmn0: intel_fbdev_init_bios: [CRTC:75:pipe B] not active, skipping
+drmn0: intel_fbdev_init_bios: [CRTC:97:pipe C] not active, skipping
+drmn0: intel_fbdev_init_bios: using BIOS fb for initial console
+drmn0: drm_client_modeset_probe: 
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=3, diff=1, hw=118276 hw_last=118275
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=4, diff=0, hw=118276 hw_last=118276
+drmn0: drm_parse_hdmi_vsdb_video: [CONNECTOR:99:HDMI-A-1] HDMI: DVI dual 0, max TMDS clock 0 kHz
+drmn0: drm_edid_to_eld: [CONNECTOR:99:HDMI-A-1] ELD monitor DELL ST2421L
+drmn0: drm_parse_hdmi_vsdb_audio: [CONNECTOR:99:HDMI-A-1] HDMI: latency present 0 0, video latency 0 0, audio latency 0 0
+drmn0: drm_edid_to_eld: [CONNECTOR:99:HDMI-A-1] ELD size 36, SAD count 1
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpb] NAK for addr: 0040 w(1)
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpb] NAK on first message, retry
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpb] NAK for addr: 0040 w(1)
+drmn0: drm_dp_dual_mode_detect: DP dual mode HDMI ID: PTRE (err -6)
+drmn0: intel_hotplug_detect_connector: [CONNECTOR:99:HDMI-A-1] status updated from unknown to connected (epoch counter 0->1)
+drmn0: intel_dp_detect: [CONNECTOR:108:DP-1]
+drmn0: intel_hotplug_detect_connector: [CONNECTOR:108:DP-1] status updated from unknown to disconnected (epoch counter 0->1)
+drmn0: intel_hdmi_detect: [CONNECTOR:115:HDMI-A-2]
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpc] NAK for addr: 0050 w(1)
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpc] NAK on first message, retry
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpc] NAK for addr: 0050 w(1)
+[drm] drm_do_probe_ddc_edid: drm: skipping non-existent adapter i915 gmbus dpc
+drmn0: intel_hdmi_set_edid: HDMI GMBUS EDID read failed, retry using GPIO bit-banging
+drmn0: intel_gmbus_force_bit: enabling bit-banging on i915 gmbus dpc. force bit now 1
+drmn0: intel_gmbus_force_bit: disabling bit-banging on i915 gmbus dpc. force bit now 0
+drmn0: intel_hotplug_detect_connector: [CONNECTOR:115:HDMI-A-2] status updated from unknown to disconnected (epoch counter 0->1)
+drmn0: intel_dp_detect: [CONNECTOR:119:DP-2]
+drmn0: drm_dp_dpcd_access: AUX D/DDI D/PHY D: Too many retries, giving up. First error: -60
+drmn0: drm_dp_dump_access: AUX D/DDI D/PHY D: 0x00000 AUX -> (ret=-60)
+drmn0: intel_hotplug_detect_connector: [CONNECTOR:119:DP-2] status updated from unknown to disconnected (epoch counter 0->1)
+drmn0: intel_hdmi_detect: [CONNECTOR:125:HDMI-A-3]
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpd] NAK for addr: 0050 w(1)
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpd] NAK on first message, retry
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpd] NAK for addr: 0050 w(1)
+[drm] drm_do_probe_ddc_edid: drm: skipping non-existent adapter i915 gmbus dpd
+drmn0: intel_hdmi_set_edid: HDMI GMBUS EDID read failed, retry using GPIO bit-banging
+drmn0: intel_gmbus_force_bit: enabling bit-banging on i915 gmbus dpd. force bit now 1
+drmn0: intel_gmbus_force_bit: disabling bit-banging on i915 gmbus dpd. force bit now 0
+drmn0: intel_hotplug_detect_connector: [CONNECTOR:125:HDMI-A-3] status updated from unknown to disconnected (epoch counter 0->1)
+drmn0: drm_sysfs_hotplug_event: drmn0: generating hotplug event
+drm_helper_probe_single_connector_modes: [CONNECTOR:99:HDMI-A-1]
+drmn0: intel_hdmi_detect: [CONNECTOR:99:HDMI-A-1]
+drmn0: drm_parse_hdmi_vsdb_video: [CONNECTOR:99:HDMI-A-1] HDMI: DVI dual 0, max TMDS clock 0 kHz
+drmn0: drm_edid_to_eld: [CONNECTOR:99:HDMI-A-1] ELD monitor DELL ST2421L
+drmn0: drm_parse_hdmi_vsdb_audio: [CONNECTOR:99:HDMI-A-1] HDMI: latency present 0 0, video latency 0 0, audio latency 0 0
+drmn0: drm_edid_to_eld: [CONNECTOR:99:HDMI-A-1] ELD size 36, SAD count 1
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpb] NAK for addr: 0040 w(1)
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpb] NAK on first message, retry
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpb] NAK for addr: 0040 w(1)
+drmn0: drm_dp_dual_mode_detect: DP dual mode HDMI ID: PTRE (err -6)
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:99:HDMI-A-1] probed modes:
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080": 60 148500 1920 2008 2052 2200 1080 1084 1089 1125 0x48 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080": 60 148500 1920 2008 2052 2200 1080 1084 1089 1125 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080": 60 148352 1920 2008 2052 2200 1080 1084 1089 1125 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080i": 60 74250 1920 2008 2052 2200 1080 1084 1094 1125 0x40 0x15
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080i": 60 74176 1920 2008 2052 2200 1080 1084 1094 1125 0x40 0x15
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080": 50 148500 1920 2448 2492 2640 1080 1084 1089 1125 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080i": 50 74250 1920 2448 2492 2640 1080 1084 1094 1125 0x40 0x15
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x1024": 75 135000 1280 1296 1440 1688 1024 1025 1028 1066 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x1024": 60 108000 1280 1328 1440 1688 1024 1025 1028 1066 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1152x864": 75 108000 1152 1216 1344 1600 864 865 868 900 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x720": 60 74250 1280 1390 1430 1650 720 725 730 750 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x720": 60 74176 1280 1390 1430 1650 720 725 730 750 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x720": 50 74250 1280 1720 1760 1980 720 725 730 750 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1024x768": 75 78750 1024 1040 1136 1312 768 769 772 800 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1024x768": 60 65000 1024 1048 1184 1344 768 771 777 806 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "800x600": 75 49500 800 816 896 1056 600 601 604 625 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "800x600": 60 40000 800 840 968 1056 600 601 605 628 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x576": 50 27000 720 732 796 864 576 581 586 625 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x576i": 50 13500 720 732 795 864 576 580 586 625 0x40 0x101a
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x480": 60 27027 720 736 798 858 480 489 495 525 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x480": 60 27000 720 736 798 858 480 489 495 525 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x480i": 60 13514 720 739 801 858 480 488 494 525 0x40 0x101a
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x480i": 60 13500 720 739 801 858 480 488 494 525 0x40 0x101a
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "640x480": 75 31500 640 656 720 840 480 481 484 500 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "640x480": 60 25200 640 656 752 800 480 490 492 525 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "640x480": 60 25175 640 656 752 800 480 490 492 525 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x400": 70 28320 720 738 846 900 400 412 414 449 0x40 0x6
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:108:DP-1]
+drmn0: intel_dp_detect: [CONNECTOR:108:DP-1]
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:108:DP-1] disconnected
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:115:HDMI-A-2]
+drmn0: intel_hdmi_detect: [CONNECTOR:115:HDMI-A-2]
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpc] NAK for addr: 0050 w(1)
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpc] NAK on first message, retry
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpc] NAK for addr: 0050 w(1)
+[drm] drm_do_probe_ddc_edid: drm: skipping non-existent adapter i915 gmbus dpc
+drmn0: intel_hdmi_set_edid: HDMI GMBUS EDID read failed, retry using GPIO bit-banging
+drmn0: intel_gmbus_force_bit: enabling bit-banging on i915 gmbus dpc. force bit now 1
+drmn0: intel_gmbus_force_bit: disabling bit-banging on i915 gmbus dpc. force bit now 0
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:115:HDMI-A-2] disconnected
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:119:DP-2]
+drmn0: intel_dp_detect: [CONNECTOR:119:DP-2]
+drmn0: drm_dp_dpcd_access: AUX D/DDI D/PHY D: Too many retries, giving up. First error: -60
+drmn0: drm_dp_dump_access: AUX D/DDI D/PHY D: 0x00000 AUX -> (ret=-60)
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:119:DP-2] disconnected
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:125:HDMI-A-3]
+drmn0: intel_hdmi_detect: [CONNECTOR:125:HDMI-A-3]
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpd] NAK for addr: 0050 w(1)
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpd] NAK on first message, retry
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpd] NAK for addr: 0050 w(1)
+[drm] drm_do_probe_ddc_edid: drm: skipping non-existent adapter i915 gmbus dpd
+drmn0: intel_hdmi_set_edid: HDMI GMBUS EDID read failed, retry using GPIO bit-banging
+drmn0: intel_gmbus_force_bit: enabling bit-banging on i915 gmbus dpd. force bit now 1
+drmn0: intel_gmbus_force_bit: disabling bit-banging on i915 gmbus dpd. force bit now 0
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:125:HDMI-A-3] disconnected
+drmn0: drm_client_connectors_enabled: [CONNECTOR:99:HDMI-A-1] enabled? yes
+drmn0: drm_client_connectors_enabled: [CONNECTOR:108:DP-1] enabled? no
+drmn0: drm_client_connectors_enabled: [CONNECTOR:115:HDMI-A-2] enabled? no
+drmn0: drm_client_connectors_enabled: [CONNECTOR:119:DP-2] enabled? no
+drmn0: drm_client_connectors_enabled: [CONNECTOR:125:HDMI-A-3] enabled? no
+drmn0: drm_client_firmware_config: Not using firmware configuration
+drmn0: drm_client_target_preferred: [CONNECTOR:99:HDMI-A-1] looking for cmdline mode
+drmn0: drm_client_target_preferred: [CONNECTOR:99:HDMI-A-1] looking for preferred mode, tile 0
+drmn0: drm_client_target_preferred: [CONNECTOR:99:HDMI-A-1] Found mode 1920x1080
+drmn0: drm_client_modeset_probe: picking CRTCs for 16384x16384 config
+drmn0: drm_client_modeset_probe: [CRTC:53:pipe A] desired mode 1920x1080 set (0,0)
+drmn0: __drm_fb_helper_find_sizes: test CRTC 0 primary plane
+drmn0: intelfb_create: re-using BIOS fb
+drmn0: intelfb_create: allocated 1920x1080 fb: 0x00000000
+VT: Replacing driver "efifb" with new "drmfb".
+drmn0: drm_atomic_state_init: Allocated atomic state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:32:plane 1A] PTR state to PTR
+drmn0: drm_atomic_get_crtc_state: Added [CRTC:53:pipe A] PTR state to PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:40:plane 2A] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:40:plane 2A] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:48:cursor A] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:48:cursor A] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:54:plane 1B] PTR state to PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:62:plane 2B] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:62:plane 2B] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:70:cursor B] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:70:cursor B] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:76:plane 1C] PTR state to PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:84:plane 2C] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:84:plane 2C] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:92:cursor C] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:92:cursor C] state PTR
+drmn0: drm_atomic_set_mode_for_crtc: Set [MODE:1920x1080] for [CRTC:53:pipe A] state PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [FB:129] for [PLANE:32:plane 1A] state PTR
+drmn0: drm_atomic_add_affected_connectors: Adding all current connectors for [CRTC:53:pipe A] to PTR
+drmn0: drm_atomic_get_connector_state: Added [CONNECTOR:99:HDMI-A-1] PTR state to PTR
+drmn0: drm_atomic_set_crtc_for_connector: Link [CONNECTOR:99:HDMI-A-1] state PTR to [NOCRTC]
+drmn0: drm_atomic_set_crtc_for_connector: Link [CONNECTOR:99:HDMI-A-1] state PTR to [CRTC:53:pipe A]
+drmn0: drm_atomic_get_crtc_state: Added [CRTC:75:pipe B] PTR state to PTR
+drmn0: drm_atomic_set_mode_for_crtc: Set [NOMODE] for [CRTC:75:pipe B] state PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:54:plane 1B] state PTR
+drmn0: drm_atomic_add_affected_connectors: Adding all current connectors for [CRTC:75:pipe B] to PTR
+drmn0: drm_atomic_get_crtc_state: Added [CRTC:97:pipe C] PTR state to PTR
+drmn0: drm_atomic_set_mode_for_crtc: Set [NOMODE] for [CRTC:97:pipe C] state PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:76:plane 1C] state PTR
+drmn0: drm_atomic_add_affected_connectors: Adding all current connectors for [CRTC:97:pipe C] to PTR
+drmn0: drm_atomic_check_only: checking PTR
+drmn0: update_connector_routing: Updating routing for [CONNECTOR:99:HDMI-A-1]
+drmn0: update_connector_routing: [CONNECTOR:99:HDMI-A-1] keeps [ENCODER:98:DDI B/PHY B], now on [CRTC:53:pipe A]
+drmn0: drm_atomic_helper_check_modeset: [CRTC:53:pipe A] needs all connectors, enable: y, active: y
+drmn0: drm_atomic_add_affected_connectors: Adding all current connectors for [CRTC:53:pipe A] to PTR
+drmn0: drm_atomic_add_affected_planes: Adding all current planes for [CRTC:53:pipe A] to PTR
+drmn0: drm_atomic_add_encoder_bridges: Adding all bridges for [encoder:98:DDI B/PHY B] to PTR
+drmn0: compute_sink_pipe_bpp: [CONNECTOR:99:HDMI-A-1] Limiting display bpp to 24 (EDID bpp 24, max requested bpp 36, max platform bpp 36)
+drmn0: intel_hdmi_compute_clock: picking 8 bpc for HDMI output (pipe bpp: 24)
+drmn0: intel_modeset_pipe_config: [CRTC:53:pipe A] hw max bpp: 24, pipe bpp: 24, dithering: 0
+drmn0: intel_ddi_compute_config_late: [ENCODER:98:DDI B/PHY B] [CRTC:53:pipe A]
+drmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: HDMI infoframe: Auxiliary Video Information (AVI), version 2, length 13
+drmn0:     colorspace: RGB
+drmn0:     scan mode: No Data
+drmn0:     colorimetry: No Data
+drmn0:     picture aspect: No Data
+drmn0:     active aspect: 14:9 Top
+drmn0:     itc: No Data
+drmn0:     extended colorimetry: xvYCC 601
+drmn0:     quantization range: Default
+drmn0:     nups: Unknown Non-uniform Scaling
+drmn0:     video code: 0
+drmn0:     ycc quantization range: Limited
+drmn0:     hdmi content type: Graphics
+drmn0:     pixel repeat: 0
+drmn0:     bar top 0, bottom 0, left 0, right 0
+drmn0: [drm] PTRVdrmn0: HDMI infoframe: Auxiliary Video Information (AVI), version 2, length 13
+drmn0:     colorspace: RGB
+drmn0:     scan mode: Underscan
+drmn0:     colorimetry: No Data
+drmn0:     picture aspect: 16:9
+drmn0:     active aspect: Same as Picture
+drmn0:     itc: No Data
+drmn0:     extended colorimetry: xvYCC 601
+drmn0:     quantization range: Limited
+drmn0:     nups: Unknown Non-uniform Scaling
+drmn0:     video code: 16
+drmn0:     ycc quantization range: Limited
+drmn0:     hdmi content type: Graphics
+drmn0:     pixel repeat: 0
+drmn0:     bar top 0, bottom 0, left 0, right 0
+drmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: HDMI infoframe: Source Product Description (SPD), version 1, length 25
+drmn0:     vendor: Intel
+drmn0:     product: Integrated gfx
+drmn0:     source device information: PC General (0x9)
+drmn0: intel_crtc_check_fastset: [CRTC:53:pipe A] fastset requirement not met, forcing full modeset
+drmn0: intel_unreference_shared_dpll_crtc: [CRTC:53:pipe A] releasing DPLL 1
+drmn0: intel_plane_atomic_calc_changes: [CRTC:53:pipe A] with [PLANE:32:plane 1A] visible 1 -> 1, off 1, on 1, ms 1
+drmn0: intel_atomic_get_global_obj_state: Added new global object PTR state PTR to PTR
+drmn0: skl_print_wm_changes: [PLANE:40:plane 2A]   level  wm0, wm1, wm2, wm3, wm4, wm5, wm6, wm7, twm, swm, stwm ->  wm0, wm1, wm2, wm3, wm4, wm5, wm6, wm7, twm, swm, stwm
+drmn0: skl_print_wm_changes: [PLANE:40:plane 2A]   lines    1,   1,   1,   1,   1,   1,   1,   1,   1,   0,    0 ->    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0
+drmn0: skl_print_wm_changes: [PLANE:40:plane 2A]  blocks    7,   7,   7,   7,   7,   7,   7,   7,   7,   0,    0 ->    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0
+drmn0: skl_print_wm_changes: [PLANE:40:plane 2A] min_ddb    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0 ->    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0
+drmn0: skl_print_wm_changes: [PLANE:48:cursor A]   level  wm0, wm1, wm2, wm3, wm4, wm5, wm6, wm7, twm, swm, stwm ->  wm0, wm1, wm2, wm3, wm4, wm5, wm6, wm7, twm, swm, stwm
+drmn0: skl_print_wm_changes: [PLANE:48:cursor A]   lines    1,   1,   1,   1,   1,   1,   1,   1,   1,   0,    0 ->    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0
+drmn0: skl_print_wm_changes: [PLANE:48:cursor A]  blocks    7,   7,   7,   7,   7,   7,   7,   7,   7,   0,    0 ->    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0
+drmn0: skl_print_wm_changes: [PLANE:48:cursor A] min_ddb    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0 ->    0,   0,   0,   0,   0,   0,   0,   0,   0,   0,    0
+drmn0: intel_atomic_get_global_obj_state: Added new global object PTR state PTR to PTR
+drmn0: intel_find_shared_dpll: [CRTC:53:pipe A] allocated DPLL 1
+drmn0: intel_reference_shared_dpll_crtc: [CRTC:53:pipe A] reserving DPLL 1
+drmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: HDMI infoframe: Auxiliary Video Information (AVI), version 2, length 13
+drmn0:     colorspace: RGB
+drmn0:     scan mode: Underscan
+drmn0:     colorimetry: No Data
+drmn0:     picture aspect: 16:9
+drmn0:     active aspect: Same as Picture
+drmn0:     itc: No Data
+drmn0:     extended colorimetry: xvYCC 601
+drmn0:     quantization range: Limited
+drmn0:     nups: Unknown Non-uniform Scaling
+drmn0:     video code: 16
+drmn0:     ycc quantization range: Limited
+drmn0:     hdmi content type: Graphics
+drmn0:     pixel repeat: 0
+drmn0:     bar top 0, bottom 0, left 0, right 0
+drmn0: HDMI infoframe: Source Product Description (SPD), version 1, length 25
+drmn0:     vendor: Intel
+drmn0:     product: Integrated gfx
+drmn0:     source device information: PC General (0x9)
+ ELD:  10 00 08 00 6c 10 00 01 00 00 00 00 00 00 00 00
+ ELD:  10 ac 70 a0 44 45 4c 4c 20 53 54 32 34 32 31 4c
+ ELD:  09 07 07 00drmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: [drm] PTRVdrmn0: drm_atomic_commit: committing PTR
+drmn0: drm_crtc_vblank_off: crtc 0, vblank enabled 0, inmodeset 0
+drmn0: intel_disable_transcoder: disabling pipe A
+drmn0: intel_disable_shared_dpll: disable DPLL 1 (active 0x1, on? 1) for [CRTC:53:pipe A]
+drmn0: intel_disable_shared_dpll: disabling DPLL 1
+drmn0: __intel_fbc_disable: Disabling FBC on [PLANE:32:plane 1A]
+drmn0: verify_encoder_state: [ENCODER:98:DDI B/PHY B]
+drmn0: verify_encoder_state: [ENCODER:107:DDI C/PHY C]
+drmn0: verify_encoder_state: [ENCODER:109:DP-MST A]
+drmn0: verify_encoder_state: [ENCODER:110:DP-MST B]
+drmn0: verify_encoder_state: [ENCODER:111:DP-MST C]
+drmn0: verify_encoder_state: [ENCODER:118:DDI D/PHY D]
+drmn0: verify_encoder_state: [ENCODER:120:DP-MST A]
+drmn0: verify_encoder_state: [ENCODER:121:DP-MST B]
+drmn0: verify_encoder_state: [ENCODER:122:DP-MST C]
+drmn0: intel_enable_shared_dpll: enable DPLL 1 (active 0x1, on? 0) for [CRTC:53:pipe A]
+drmn0: intel_enable_shared_dpll: enabling DPLL 1
+drmn0: intel_enable_transcoder: enabling pipe A
+drmn0: drm_crtc_vblank_on_config: crtc 0, vblank enabled 0, inmodeset 1
+drmn0: intel_fbc_alloc_cfb: reserved 16588800 bytes of contiguous stolen space for FBC, limit: 1
+drmn0: __intel_fbc_enable: Enabling FBC on [PLANE:32:plane 1A]
+drmn0: drm_vblank_restore: missed 0 vblanks in 52096 ns, frame duration=16666666 ns, hw_diff=0
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=5, diff=0, hw=118324 hw_last=118324
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=5, diff=1, hw=118325 hw_last=118324
+drmn0: intel_audio_codec_enable: [CONNECTOR:99:HDMI-A-1][ENCODER:98:DDI B/PHY B] Enable audio codec on [CRTC:53:pipe A], 36 bytes ELD
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=6, diff=1, hw=118326 hw_last=118325
+drmn0: audio_config_hdmi_pixel_clock: Configuring HDMI audio for pixel clock 148500 (0x00090000)
+drmn0: hsw_hdmi_audio_config_update: using automatic N
+drmn0: intel_connector_verify_state: [CONNECTOR:99:HDMI-A-1]
+drmn0: verify_crtc_state: [CRTC:53:pipe A]
+drmn0: drm_atomic_state_default_clear: Clearing atomic state PTR
+drmn0: __drm_atomic_state_free: Freeing atomic state PTR
+start FB_INFO:
+height=1080 width=1920 depth=32
+pbase=0xc0000000 vbase=PTR
+name=drmn0 id=i915drmfb flags=0x0 stride=7680
+end FB_INFO
+drmn0: [drm] i915 display info: PTRVpcm1: Playback channel matrix is: unknown, assuming 7.1 (connected)
+drmn0: drm_fb_helper_hotplug_event: hdaa1: Pin sense: nid=3 sense=0x80000000 (connected)
+
+drmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: drmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: [drm] i915 display info: PTRVdrmn0: intel_power_well_disable: disabling DDI_IO_D
+drmn0: intel_power_well_disable: disabling DDI_IO_C
+drmn0: intel_power_well_disable: disabling DDI_IO_A_E
+drmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrmn0: [drm] device info: PTRVdrm_client_modeset_probe: 
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:99:HDMI-A-1]
+drmn0: intel_hdmi_detect: [CONNECTOR:99:HDMI-A-1]
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=7, diff=1, hw=118327 hw_last=118326
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=8, diff=0, hw=118327 hw_last=118327
+drmn0: drm_parse_hdmi_vsdb_video: [CONNECTOR:99:HDMI-A-1] HDMI: DVI dual 0, max TMDS clock 0 kHz
+drmn0: drm_edid_to_eld: [CONNECTOR:99:HDMI-A-1] ELD monitor DELL ST2421L
+drmn0: drm_parse_hdmi_vsdb_audio: [CONNECTOR:99:HDMI-A-1] HDMI: latency present 0 0, video latency 0 0, audio latency 0 0
+drmn0: drm_edid_to_eld: [CONNECTOR:99:HDMI-A-1] ELD size 36, SAD count 1
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpb] NAK for addr: 0040 w(1)
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpb] NAK on first message, retry
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpb] NAK for addr: 0040 w(1)
+drmn0: drm_dp_dual_mode_detect: DP dual mode HDMI ID: PTRE (err -6)
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:99:HDMI-A-1] probed modes:
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080": 60 148500 1920 2008 2052 2200 1080 1084 1089 1125 0x48 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080": 60 148500 1920 2008 2052 2200 1080 1084 1089 1125 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080": 60 148352 1920 2008 2052 2200 1080 1084 1089 1125 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080i": 60 74250 1920 2008 2052 2200 1080 1084 1094 1125 0x40 0x15
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080i": 60 74176 1920 2008 2052 2200 1080 1084 1094 1125 0x40 0x15
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080": 50 148500 1920 2448 2492 2640 1080 1084 1089 1125 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1920x1080i": 50 74250 1920 2448 2492 2640 1080 1084 1094 1125 0x40 0x15
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x1024": 75 135000 1280 1296 1440 1688 1024 1025 1028 1066 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x1024": 60 108000 1280 1328 1440 1688 1024 1025 1028 1066 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1152x864": 75 108000 1152 1216 1344 1600 864 865 868 900 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x720": 60 74250 1280 1390 1430 1650 720 725 730 750 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x720": 60 74176 1280 1390 1430 1650 720 725 730 750 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1280x720": 50 74250 1280 1720 1760 1980 720 725 730 750 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1024x768": 75 78750 1024 1040 1136 1312 768 769 772 800 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "1024x768": 60 65000 1024 1048 1184 1344 768 771 777 806 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "800x600": 75 49500 800 816 896 1056 600 601 604 625 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "800x600": 60 40000 800 840 968 1056 600 601 605 628 0x40 0x5
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x576": 50 27000 720 732 796 864 576 581 586 625 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x576i": 50 13500 720 732 795 864 576 580 586 625 0x40 0x101a
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x480": 60 27027 720 736 798 858 480 489 495 525 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x480": 60 27000 720 736 798 858 480 489 495 525 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x480i": 60 13514 720 739 801 858 480 488 494 525 0x40 0x101a
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x480i": 60 13500 720 739 801 858 480 488 494 525 0x40 0x101a
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "640x480": 75 31500 640 656 720 840 480 481 484 500 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "640x480": 60 25200 640 656 752 800 480 490 492 525 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "640x480": 60 25175 640 656 752 800 480 490 492 525 0x40 0xa
+drmn0: drm_helper_probe_single_connector_modes: Probed mode: "720x400": 70 28320 720 738 846 900 400 412 414 449 0x40 0x6
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:108:DP-1]
+drmn0: intel_dp_detect: [CONNECTOR:108:DP-1]
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:108:DP-1] disconnected
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:115:HDMI-A-2]
+drmn0: intel_hdmi_detect: [CONNECTOR:115:HDMI-A-2]
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpc] NAK for addr: 0050 w(1)
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpc] NAK on first message, retry
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpc] NAK for addr: 0050 w(1)
+[drm] drm_do_probe_ddc_edid: drm: skipping non-existent adapter i915 gmbus dpc
+drmn0: intel_hdmi_set_edid: HDMI GMBUS EDID read failed, retry using GPIO bit-banging
+drmn0: intel_gmbus_force_bit: enabling bit-banging on i915 gmbus dpc. force bit now 1
+drmn0: intel_gmbus_force_bit: disabling bit-banging on i915 gmbus dpc. force bit now 0
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:115:HDMI-A-2] disconnected
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:119:DP-2]
+drmn0: intel_dp_detect: [CONNECTOR:119:DP-2]
+drmn0: drm_dp_dpcd_access: AUX D/DDI D/PHY D: Too many retries, giving up. First error: -60
+drmn0: drm_dp_dump_access: AUX D/DDI D/PHY D: 0x00000 AUX -> (ret=-60)
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:119:DP-2] disconnected
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:125:HDMI-A-3]
+drmn0: intel_hdmi_detect: [CONNECTOR:125:HDMI-A-3]
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpd] NAK for addr: 0050 w(1)
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpd] NAK on first message, retry
+drmn0: do_gmbus_xfer: GMBUS [i915 gmbus dpd] NAK for addr: 0050 w(1)
+[drm] drm_do_probe_ddc_edid: drm: skipping non-existent adapter i915 gmbus dpd
+drmn0: intel_hdmi_set_edid: HDMI GMBUS EDID read failed, retry using GPIO bit-banging
+drmn0: intel_gmbus_force_bit: enabling bit-banging on i915 gmbus dpd. force bit now 1
+drmn0: intel_gmbus_force_bit: disabling bit-banging on i915 gmbus dpd. force bit now 0
+drmn0: drm_helper_probe_single_connector_modes: [CONNECTOR:125:HDMI-A-3] disconnected
+drmn0: drm_client_connectors_enabled: [CONNECTOR:99:HDMI-A-1] enabled? yes
+drmn0: drm_client_connectors_enabled: [CONNECTOR:108:DP-1] enabled? no
+drmn0: drm_client_connectors_enabled: [CONNECTOR:115:HDMI-A-2] enabled? no
+drmn0: drm_client_connectors_enabled: [CONNECTOR:119:DP-2] enabled? no
+drmn0: drm_client_connectors_enabled: [CONNECTOR:125:HDMI-A-3] enabled? no
+drmn0: drm_client_firmware_config: Not using firmware configuration
+drmn0: drm_client_target_preferred: [CONNECTOR:99:HDMI-A-1] looking for cmdline mode
+drmn0: drm_client_target_preferred: [CONNECTOR:99:HDMI-A-1] looking for preferred mode, tile 0
+drmn0: drm_client_target_preferred: [CONNECTOR:99:HDMI-A-1] Found mode 1920x1080
+drmn0: drm_client_modeset_probe: picking CRTCs for 1920x1080 config
+drmn0: drm_client_modeset_probe: [CRTC:53:pipe A] desired mode 1920x1080 set (0,0)
+drmn0: drm_atomic_state_init: Allocated atomic state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:32:plane 1A] PTR state to PTR
+drmn0: drm_atomic_get_crtc_state: Added [CRTC:53:pipe A] PTR state to PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:40:plane 2A] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:40:plane 2A] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:48:cursor A] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:48:cursor A] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:54:plane 1B] PTR state to PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:62:plane 2B] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:62:plane 2B] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:70:cursor B] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:70:cursor B] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:76:plane 1C] PTR state to PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:84:plane 2C] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:84:plane 2C] state PTR
+drmn0: drm_atomic_get_plane_state: Added [PLANE:92:cursor C] PTR state to PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:92:cursor C] state PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [FB:129] for [PLANE:32:plane 1A] state PTR
+drmn0: drm_atomic_add_affected_connectors: Adding all current connectors for [CRTC:53:pipe A] to PTR
+drmn0: drm_atomic_get_connector_state: Added [CONNECTOR:99:HDMI-A-1] PTR state to PTR
+drmn0: drm_atomic_set_crtc_for_connector: Link [CONNECTOR:99:HDMI-A-1] state PTR to [NOCRTC]
+drmn0: drm_atomic_set_crtc_for_connector: Link [CONNECTOR:99:HDMI-A-1] state PTR to [CRTC:53:pipe A]
+drmn0: drm_atomic_get_crtc_state: Added [CRTC:75:pipe B] PTR state to PTR
+drmn0: drm_atomic_set_mode_for_crtc: Set [NOMODE] for [CRTC:75:pipe B] state PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:54:plane 1B] state PTR
+drmn0: drm_atomic_add_affected_connectors: Adding all current connectors for [CRTC:75:pipe B] to PTR
+drmn0: drm_atomic_get_crtc_state: Added [CRTC:97:pipe C] PTR state to PTR
+drmn0: drm_atomic_set_mode_for_crtc: Set [NOMODE] for [CRTC:97:pipe C] state PTR
+drmn0: drm_atomic_set_fb_for_plane: Set [NOFB] for [PLANE:76:plane 1C] state PTR
+drmn0: drm_atomic_add_affected_connectors: Adding all current connectors for [CRTC:97:pipe C] to PTR
+drmn0: drm_atomic_check_only: checking PTR
+drmn0: update_connector_routing: Updating routing for [CONNECTOR:99:HDMI-A-1]
+drmn0: update_connector_routing: [CONNECTOR:99:HDMI-A-1] keeps [ENCODER:98:DDI B/PHY B], now on [CRTC:53:pipe A]
+drmn0: drm_atomic_add_encoder_bridges: Adding all bridges for [encoder:98:DDI B/PHY B] to PTR
+drmn0: intel_plane_atomic_calc_changes: [CRTC:53:pipe A] with [PLANE:32:plane 1A] visible 1 -> 1, off 0, on 0, ms 0
+drmn0: intel_atomic_get_global_obj_state: Added new global object PTR state PTR to PTR
+drmn0: drm_atomic_commit: committing PTR
+drmn0: drm_vblank_restore: missed 21 vblanks in 350194181 ns, frame duration=16666666 ns, hw_diff=21
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=8, diff=21, hw=118348 hw_last=118327
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=29, diff=0, hw=118348 hw_last=118348
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=29, diff=1, hw=118349 hw_last=118348
+drmn0: drm_client_dev_hotplug: drmn0: intel-fbdev: ret=0
+drm_atomic_state_default_clear: Clearing atomic state PTR
+drmn0: __drm_atomic_state_free: Freeing atomic state PTR
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=30, diff=1, hw=118350 hw_last=118349
+drmn0: drm_update_vblank_count: updating vblank count on crtc 0: current=31, diff=0, hw=118350 hw_last=118350

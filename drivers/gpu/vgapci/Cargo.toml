@@ -9,6 +9,7 @@ publish.workspace = true
 amdgpu = { path = "../amd/amdgpu" }
 bus = { path = "../../../sys/bus" }
 devtree = { path = "../../../lib/firmware/devtree" }
+i915 = { path = "../intel/i915" }
 irq = { path = "../../../sys/irq" }
 pci = { path = "../../../sys/pci" }
 regs = { path = "../../../lib/base/regs" }

@@ -504,6 +504,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "drmn-intel"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "i915",
+ "sysctl",
+ "vgapci",
+]
+
+[[package]]
 name = "drmn-nvidia"
 version = "0.0.0"
 dependencies = [
@@ -756,6 +766,10 @@ dependencies = [
  "hid",
  "hidbus",
 ]
+
+[[package]]
+name = "i915"
+version = "0.0.0"
 
 [[package]]
 name = "ichsmb"
@@ -1117,6 +1131,15 @@ version = "0.0.0"
 dependencies = [
  "bus",
  "drmn-amd",
+ "module",
+]
+
+[[package]]
+name = "module-i915kms"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "drmn-intel",
  "module",
 ]
 
@@ -1875,6 +1898,7 @@ dependencies = [
  "amdgpu",
  "bus",
  "devtree",
+ "i915",
  "irq",
  "pci",
  "regs",

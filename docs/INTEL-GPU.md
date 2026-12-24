@@ -1,6 +1,6 @@
 # Intel UHD Graphics 630: a driver for the Dell OptiPlex 3060
 
-Status: **proposal**, 2026-12-23, for the owner's decisions in §10. Nothing is built. The general design is
+Status: **accepted** by the owner on 2026-12-23 as recommended in §10, to stage U4. **U0 is done**; next U1. The general design is
 [GRAPHICS.md](GRAPHICS.md); this is what this GPU adds. Machine facts are in
 [`tests/corpus/opt3060/`](../tests/corpus/opt3060/README.md).
 
@@ -26,7 +26,7 @@ The two hard parts are the display's memory settings (watermarks) and recovering
 | Aperture | BAR 2, 256 MiB at `0xc0000000`: a window through the global page table | `pciconf` |
 | Memory taken by firmware | 32 MiB at `0xbd800000` ("stolen"), outside the memory map's usable ranges; the global page table is 8 MiB, which maps 4 GiB | configuration registers `0x50` and `0x5c` |
 | Interrupt | One MSI message | `pciconf` |
-| Firmware's display | 1920x1080. Which output it is on is not known yet (stage U0 tells) | `dmesg` |
+| Firmware's display | 1920x1080 at 60 Hz over **HDMI, port B**: pipe A, plane 1, PLL 1 at 148.5 MHz, display clock 675 MHz, the surface at address 0. The monitor is a Dell ST2421L | U0 and `drm-kmod`, which agree |
 | Reset | PCI function-level reset, and the engines' own | `pciconf`; the reference |
 
 **Outputs**, from the firmware's Video BIOS Table (version 212), read on 2026-12-23 from the graphics OpRegion
@@ -41,7 +41,9 @@ The table is Intel's copyright, so the capture stays out of git, as the other GP
 | D | DisplayPort, which can also carry HDMI | 3 in the table; pin 4 on this chipset | D |
 | A | An internal panel (eDP). The case has none, so this is expected to be a leftover that answers nothing | 3 | A |
 
-The survey lists DisplayPort and HDMI sockets. Whether both C and D are wired is for U0 to find out.
+The survey lists DisplayPort and HDMI sockets. Port D's hot-plug line is up although nothing answers on it, to us or to
+FreeBSD's driver (every AUX request times out). So a hot-plug line is a hint, and only an answer is a monitor. Port A answers nothing
+either, as expected.
 
 ## 3. Reference and licence
 
@@ -98,9 +100,11 @@ Three consequences:
 
 ## 6. The parts that need care
 
-**Taking over the display.** The firmware's surface is in stolen memory, mapped by the global table. The driver reads the
-table before writing any of it, keeps the surface's entries, and fills only free ones. The console keeps drawing where it does. Stolen memory's first
-page is never used (a documented erratum).
+**Taking over the display.** The firmware's surface is in stolen memory, mapped by the global table. **The rest of the table is
+not empty but garbage:** firmware fills the first 32 MiB (stolen memory, in order), and after that U0 found whatever the memory held at power-on, with
+many entries marked valid that point at random addresses. So before the driver uses the table it keeps the entries of the live surface and
+points all others at one scratch page, as the reference does. Nothing may be trusted because it is "valid". The console keeps drawing where it does. The
+driver hands out no first page of stolen memory (a documented erratum), though firmware's surface starts there.
 
 **Watermarks.** Each plane gets a share of one 892-block buffer and up to eight levels that say how early to refill it. Wrong
 values give flicker or a black screen under load. They are a pure function of modes, planes, memory latencies (asked of the
@@ -137,7 +141,7 @@ Each stage leaves the machine better than before, is committed when green, and c
 
 | Stage | Work | Exit | Size |
 |---|---|---|---|
-| **U0. Look** | Attach and map; parse the Video BIOS Table; read-only dump of the display, page table and engine state; capture it for the corpus | Host: the table parses to §2's ports. Dell: the picture is untouched, and the dump says which output and mode firmware runs | S |
+| **U0. Look** | Attach and map; parse the Video BIOS Table; read-only dump of the display, page table and engine state; capture it for the corpus | **Done 2026-12-23.** Host: the table parses to §2's ports. Dell: the mode, clocks, PLL and buffer blocks read as `drm-kmod` reads them; the picture is untouched (by its registers; nobody looked at the screen); five unloads and loads | S |
 | **U1. Take over** | Global page table, the card on firmware's mode, flips in place, cursor, vertical-blank interrupt, console handover and back | Sway (software drawing) with page flips; unloading or a panic brings the console back | M |
 | **U2. Modes** | The shared DisplayPort library; EDID; display clock, power wells, PLLs, HDMI and DisplayPort links; watermarks; hot-plug; two monitors | Every mode the monitor lists comes up; unplug and replug; `modetest` answers as on FreeBSD | L |
 | **U3. Engines** | Contexts, address spaces, submission, fences, resets, workarounds; render and copy engines, driver-internal jobs only | A copy and a fill checked byte by byte on both engines; 1,000 deliberate hangs recovered | L |
@@ -156,6 +160,9 @@ HDMI and DisplayPort sound goes through `hdaa` (the GPU's codec is `8086:280b`) 
   lost machine: `ssh` still works, and a plain restart returns to FreeBSD. Its internal disk is never written from AbyssBSD.
 - **Flushes:** the driver reads back the display's own checksum of each frame (it has one per pipe) and compares it for the same picture
   drawn through cached and uncached mappings. The same checksum lets igt's display tests run with nobody looking.
+- **The baseline** (2026-12-23): `drm-612-kmod` 6.12.110, Mesa 26.2.2, Sway 1.12 and igt 1.26 are on the Dell's own FreeBSD, loaded by hand
+  and not at boot. Its verbose log of taking the display over is `freebsd/drm-kmod/dmesg-load.txt`. igt's `intel_reg` does not work there (it wants a
+  debug file system), so register values come from our `dev.drmn.0.registers` (`abyssbsd/i915-registers.txt`).
 - **Against FreeBSD:** `modetest`, igt and the benchmarks on `drm-kmod` on the same machine.
 - **Detach under load**, as GRAPHICS.md §11 asks.
 
@@ -166,9 +173,9 @@ translation by the IOMMU (we have no VT-d driver), the GuC and HuC, graphics
 older than generation 9 or newer than 9.5, and Xorg's old `intel` driver (Xorg's `modesetting` driver works through U4).
 Fence registers and mappings through the aperture are left out too: Mesa does not need them for this generation as far as its source shows, which U4 confirms.
 
-## 10. Decisions for the owner
+## 10. Decisions (owner, 2026-12-23: all as recommended)
 
-| # | Question | Recommendation |
+| # | Question | Recommendation, accepted |
 |---|---|---|
 | 1 | **Order: modes before acceleration?** The other way gives a fast desktop sooner, at firmware's one mode | **Modes first (as in §7).** Without U2 a monitor that is switched away can come back dark, and that would spoil every later test |
 | 2 | **How far?** U0 to U2 give a proper display; U4 the accelerated desktop; U5 and U6 the rest | **Commit to U4**, and decide on U5 and U6 then |

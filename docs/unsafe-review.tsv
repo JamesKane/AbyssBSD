@@ -68,7 +68,7 @@ kernel/src/capsicum.rs	4d4db245f11738b9	1	46646038+	review agents (Claude Fable 
 kernel/src/console.rs	547239d2e020e2d3	16	c74b0ef7	self-review by Claude Sonnet 5.5 (solo, not independent); see UNSAFE-REVIEW.md
 kernel/src/coretemp.rs	6e52be765cfb3fe0	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devctl.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/devices.rs	2b898c05825124d0	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/devices.rs	41086e461030b810	1	57d7a437+	author's self-review (Claude Opus 5.6)
 kernel/src/devstat.rs	5f750336c51ed530	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/exports.rs	f8613b360264d834	35	efcc6945+	review agent (Claude Opus 5.6), reading only; fixes by the lead, tested
 kernel/src/firmware.rs	75174a0d5beff87b	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -226,7 +226,7 @@ sys/bus/src/gate.rs	4fceea3ee3724352	3	46646038+	review agents (Claude Fable 5.2
 sys/bus/src/gpio.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/i2c.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/manager.rs	3271abaeb5cb0b4b	1	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
-sys/bus/src/platform.rs	71965f02d8a904f4	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/bus/src/platform.rs	64eadb7303599f36	1	57d7a437+	author's self-review (Claude Opus 5.6)
 sys/bus/src/powered.rs	d8e141425682a6f7	5	c7bf758a+	review agent (Claude Opus 5.6), reading only, two rounds of the X21 change; the second's fixes by the lead, tested, not reviewed again
 sys/bus/src/provider.rs	5ce563474f2b27ad	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/sysctl.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

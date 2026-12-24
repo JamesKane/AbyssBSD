@@ -18,8 +18,8 @@
 //!
 //! FreeBSD lets any display driver claim a `vgapci` child by its PCI IDs;
 //! here `vgapci` adds the `drmn` child itself for the vendors that have a
-//! native driver (NVIDIA's and AMD's), maps the register aperture for it
-//! (BAR0 on NVIDIA; on AMD, BAR5, or BAR2 on a Southern Islands part), and
+//! native driver (NVIDIA's, AMD's and Intel's), maps the register aperture for
+//! it (BAR0 on NVIDIA and Intel; on AMD, BAR5, or BAR2 on a Southern Islands part), and
 //! hands the child a weak reference so that this driver's detach is never
 //! held up.
 //!
@@ -40,6 +40,7 @@ use bus::{
     StopCx, StopReason,
 };
 use devtree::ids::PciId;
+use i915::Chip;
 use irq::Filter;
 use pci::BarKind;
 use pci::bus::{Messages, PciChild};
@@ -58,6 +59,8 @@ const OLD_VGA: PciId = PciId::subclass(0x00, 0x01);
 const VENDOR_NVIDIA: u16 = 0x10de;
 /// The register aperture's size on the NVIDIA GPUs (BAR0: 16 MiB).
 const NVIDIA_BAR0_LEN: u64 = 0x100_0000;
+/// Intel's PCI vendor ID.
+const VENDOR_INTEL: u16 = i915::VENDOR;
 /// AMD's PCI vendor ID.
 const VENDOR_AMD: u16 = 0x1002;
 /// The register window (BAR5) of the AMD GPUs is 512 KiB (Raphael) or
@@ -425,6 +428,35 @@ fn si_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Apert
     }
 }
 
+/// An Intel GPU's BAR 0: its registers and global page table. Its driver so
+/// far only reads, so it gets nothing else, and the function is not written
+/// to (firmware drives this display, so memory decoding is on).
+fn intel_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Aperture>> {
+    if !matches!(cx.resources().first(), Some(Resource::Memory { len, .. }) if *len == i915::BAR0_LEN)
+    {
+        bus::manager().log(format_args!("vgapci: Intel GPU: no register window (BAR0)"));
+        return None;
+    }
+    match cx.mmio_bytes(0) {
+        Ok(mmio) => Some(Arc::new(Aperture {
+            mmio,
+            len: usize::try_from(i915::BAR0_LEN).unwrap_or(0),
+            vram: None,
+            doorbells: None,
+            pci: Arc::clone(child),
+            tag: None,
+            sink: SpinLock::new(None),
+            has_irq: AtomicBool::new(false),
+        })),
+        Err(e) => {
+            bus::manager().log(format_args!(
+                "vgapci: Intel GPU: the register window was refused: {e:?}"
+            ));
+            None
+        }
+    }
+}
+
 /// `vgapciN`.
 #[derive(Debug)]
 pub struct VgaPci {
@@ -495,6 +527,11 @@ impl Driver for VgaPci {
                 }));
             }
         }
+        if vendor == VENDOR_INTEL
+            && Chip::from_device_id(child.function.header.ident.device).is_some()
+        {
+            aperture = intel_aperture(cx, &child);
+        }
         // Southern Islands has its registers elsewhere than the later parts.
         let southern_islands = vendor == VENDOR_AMD
             && amdgpu::si::Chip::from_device_id(child.function.header.ident.device).is_some();
@@ -549,10 +586,10 @@ impl Driver for VgaPci {
         if let Some(a) = &self.aperture {
             let ident = Ident::Channel {
                 // Each vendor's driver matches its own (both are named `drmn`).
-                class: if self.vendor == VENDOR_NVIDIA {
-                    bus::VGA_CHILD_NVIDIA.0
-                } else {
-                    bus::VGA_CHILD_AMD.0
+                class: match self.vendor {
+                    VENDOR_NVIDIA => bus::VGA_CHILD_NVIDIA.0,
+                    VENDOR_INTEL => bus::VGA_CHILD_INTEL.0,
+                    _ => bus::VGA_CHILD_AMD.0,
                 },
                 channel: 0,
                 pci: Some(a.pci().function.header.ident),

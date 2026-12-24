@@ -2,6 +2,7 @@
 //! The device manager's kernel side: the platform services `sys/bus`
 //! needs, the build's driver table, and start-up.
 
+use acpi_tables::PhysMem;
 use addr::{PhysAddr, VirtAddr};
 use bus::{DriverDecl, Platform};
 use sched::Sleepable;
@@ -141,6 +142,10 @@ unsafe impl Platform for KernelPlatform {
 
     fn acpi_table(&self, sig: [u8; 4]) -> Option<alloc::vec::Vec<u8>> {
         crate::acpi::find(sig).map(|t| t.bytes().to_vec())
+    }
+
+    fn firmware_memory(&self, pa: u64, len: usize) -> Option<alloc::vec::Vec<u8>> {
+        crate::acpi::DmapMem.bytes(pa, len).map(<[u8]>::to_vec)
     }
 
     fn delay_us(&self, us: u64) {

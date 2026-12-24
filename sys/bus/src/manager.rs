@@ -524,6 +524,13 @@ impl Manager {
         self.platform.acpi_table(sig)
     }
 
+    /// A copy of `len` bytes at `pa`, if they are RAM the firmware keeps for
+    /// itself (a graphics function's OpRegion).
+    #[must_use]
+    pub fn firmware_memory(&self, pa: u64, len: usize) -> Option<alloc::vec::Vec<u8>> {
+        self.platform.firmware_memory(pa, len)
+    }
+
     /// Busy-waits for `us` microseconds (FreeBSD's `DELAY`): a register
     /// protocol's short polled wait, in any context.
     pub fn delay_us(&self, us: u64) {

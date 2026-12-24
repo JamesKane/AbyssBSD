@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "lib/base/export",
     "modules/amdgpu",
+    "modules/i915kms",
     "modules/ktest-edu",
     "modules/ktest-fs",
     "modules/linlondp",
@@ -56,6 +57,7 @@ members = [
     "drivers/watchdog/ichwd",
     "drivers/net/igc",
     "drivers/gpu/amd/drmn",
+    "drivers/gpu/intel/drmn",
     "drivers/gpu/nvidia/drmn",
     "drivers/block/nvme",
     "drivers/net/re",
@@ -105,6 +107,7 @@ members = [
     "drivers/gpu/common/drm-fourcc",
     "drivers/gpu/common/edid",
     "drivers/sound/hda/hw",
+    "drivers/gpu/intel/i915",
     "drivers/gpu/nvidia/nvgpu",
     "drivers/gpu/arm/panthor/hw",
     "lib/data/elf",
@@ -227,6 +230,7 @@ default-members = [
     "drivers/watchdog/ichwd",
     "drivers/net/igc",
     "drivers/gpu/amd/drmn",
+    "drivers/gpu/intel/drmn",
     "drivers/gpu/nvidia/drmn",
     "drivers/block/nvme",
     "drivers/net/re",
@@ -274,6 +278,7 @@ default-members = [
     "drivers/gpu/common/drm-fourcc",
     "drivers/gpu/common/edid",
     "drivers/sound/hda/hw",
+    "drivers/gpu/intel/i915",
     "drivers/gpu/nvidia/nvgpu",
     "drivers/gpu/arm/panthor/hw",
     "lib/data/elf",
@@ -403,6 +408,15 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.nvgpu]
+opt-level = 2
+
+[profile.dev.package.module-i915kms]
+opt-level = 2
+
+[profile.dev.package.drmn-intel]
+opt-level = 2
+
+[profile.dev.package.i915]
 opt-level = 2
 
 [profile.dev.package.module-linlondp]

@@ -45,7 +45,7 @@ The kernel and Otorongo build separately: there is no shared build file.
 | [docs/NETWORKING.md](docs/NETWORKING.md) | Phase 7 design: mbufs, interfaces, IPv4/IPv6, TCP, UDP, netlink, kernel TLS, and virtio-net |
 | [docs/IOMMU.md](docs/IOMMU.md) | The IOMMU framework and the SMMUv3 driver |
 | [docs/GRAPHICS.md](docs/GRAPHICS.md) | Graphics design (DRM interface, `gop-kms`, Sky1 display stack) and board findings |
-| [docs/INTEL-GPU.md](docs/INTEL-GPU.md) | Proposed design: the Intel UHD 630 driver for the OptiPlex 3060 |
+| [docs/INTEL-GPU.md](docs/INTEL-GPU.md) | The Intel UHD 630 driver for the OptiPlex 3060 |
 | [docs/MODULES.md](docs/MODULES.md) | Driver selection and modules |
 | [docs/DRIVER-MODEL-SURVEY.md](docs/DRIVER-MODEL-SURVEY.md) | How current operating systems structure drivers: the evidence behind the driver model |
 | [docs/DESKTOP.md](docs/DESKTOP.md), [docs/INSTALLER.md](docs/INSTALLER.md) | Draft designs: Scoria, the desktop, and the graphical loader, live medium, and installer |

@@ -1,0 +1,15 @@
+[package]
+name = "drmn-intel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bus = { path = "../../../../sys/bus" }
+i915 = { path = "../i915" }
+sysctl = { path = "../../../../sys/sysctl" }
+vgapci = { path = "../../vgapci" }
+
+[lints]
+workspace = true
