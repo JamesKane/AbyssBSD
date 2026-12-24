@@ -1622,6 +1622,58 @@ fn an_encoder_can_refuse_a_mode() {
 }
 
 #[test]
+fn a_connector_moves_to_another_controller() {
+    setup();
+    let calls = Calls::default();
+    let mut b = KmsBuilder::new(KmsLimits {
+        min_width: 16,
+        max_width: 4096,
+        min_height: 16,
+        max_height: 4096,
+    });
+    for _ in 0..2 {
+        let c = b.crtc(Arc::new(MockCrtc(calls.clone())));
+        let plane = Arc::new(MockPlane(calls.clone()));
+        b.plane(plane, PlaneKind::Primary, 1 << c);
+    }
+    let e = b.encoder(Arc::new(MockEncoder(calls.clone())), 3, 0);
+    b.connector(Arc::new(MockConnector), &[e]);
+    let c = crate::register(Arc::new(Mock {
+        dumb: Some(DumbLimits::default()),
+        kms: Some(b.build().unwrap()),
+        placement: crate::gem::Placement::SYSTEM_NONCOHERENT,
+        cleaned: Arc::default(),
+    }))
+    .unwrap();
+    let f = open(&c);
+    let first = ids(&f);
+    ctl(
+        &f,
+        DRM_IOCTL_MODE_GETRESOURCES,
+        &DrmModeCardRes {
+            crtc_id_ptr: BASE + 0x4000,
+            count_crtcs: 2,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let second = ids_at(0x4000, 2)[1];
+    let fb = make_fb(&f, 1920, 1080);
+    set_crtc(&f, &first, fb).unwrap();
+    take(&calls);
+    let to = Ids {
+        crtc: second,
+        ..ids_copy(&first)
+    };
+    set_crtc(&f, &to, fb).unwrap();
+    let calls = take(&calls);
+    assert_eq!(calls[0], "disable");
+    assert!(calls.contains(&"crtc0 active=false".into()), "{calls:?}");
+    assert_eq!(calls.last().unwrap(), "enable crtc1 1920x1080");
+    c.unregister(&s());
+}
+
+#[test]
 fn a_refused_commit_touches_nothing() {
     let (c, calls) = card_logged();
     let f = open(&c);

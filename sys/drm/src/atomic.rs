@@ -274,6 +274,14 @@ pub(crate) fn set_crtc_with(
                     c.crtc
                 };
             }
+            // A controller whose last connector went to this one goes off
+            // (`update_output_state`).
+            for other in (0..k.crtcs.len()).filter(|i| *i != ci) {
+                let id = Some(k.crtcs[other].id);
+                if new.crtcs[other].active && !new.conns.iter().any(|c| c.crtc == id) {
+                    switch_off(k, &mut new, other);
+                }
+            }
         }
     }
     k.commit(
