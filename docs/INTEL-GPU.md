@@ -1,6 +1,7 @@
 # Intel UHD Graphics 630: a driver for the Dell OptiPlex 3060
 
-Status: **accepted** by the owner on 2026-12-23 as recommended in §10, to stage U4. **U0 and U1 are done**, and of U2 HDMI and, on the host only, DisplayPort; next the rest of U2. The general design is
+Status: **accepted** by the owner on 2026-12-23 as recommended in §10, to stage U4, and built to U6. **All stages are done** (2026-12-24) but for U2's checks
+that need somebody at the Dell (§7): DisplayPort has run on the host only. The general design is
 [GRAPHICS.md](GRAPHICS.md); this is what this GPU adds. Machine facts are in
 [`tests/corpus/opt3060/`](../tests/corpus/opt3060/README.md).
 
@@ -145,9 +146,9 @@ Each stage leaves the machine better than before, is committed when green, and c
 | **U1. Take over** | Global page table, the card on firmware's mode, flips in place, cursor, vertical-blank interrupt, console handover and back | Sway (software drawing) with page flips; unloading or a panic brings the console back. **Done 2026-12-23** (below) | M |
 | **U2. Modes** | The shared DisplayPort library; EDID; display clock, power wells, PLLs, HDMI and DisplayPort links; watermarks; hot-plug; two monitors | Every mode the monitor lists comes up; unplug and replug; `modetest` answers as on FreeBSD | L |
 | **U3. Engines** | Contexts, address spaces, submission, fences, resets, workarounds; render and copy engines, driver-internal jobs only | A copy and a fill checked byte by byte on both engines; 1,000 deliberate hangs recovered. **Done 2026-12-23** (below) | L |
-| **U4. OpenGL** | The render node and the requests `iris` makes; the copy engine's checker; igt's submission subset | **GRAPHICS.md §14's acceptance capture**: Sway and jellyfish on `iris`, stock packages | L |
-| **U5. Vulkan and video** | What `anv` needs beyond it; the video engines for `libva` | Sway on Vulkan over `anv`; one H.264 clip decoded as on FreeBSD | M |
-| **U6. Speed and power** | Clock scaling, RC6; the comparison with `drm-kmod` (GRAPHICS.md §12) | Within ADR-0014's 2% | M |
+| **U4. OpenGL** | The render node and the requests `iris` makes; the copy engine's checker; igt's submission subset | **GRAPHICS.md §14's acceptance capture**: Sway and jellyfish on `iris`, stock packages. **Done 2026-12-24** (below) | L |
+| **U5. Vulkan and video** | What `anv` needs beyond it; the video engines for `libva` | Sway on Vulkan over `anv`; one H.264 clip decoded as on FreeBSD. **Done 2026-12-24** (below) | M |
+| **U6. Speed and power** | Clock scaling, RC6; the comparison with `drm-kmod` (GRAPHICS.md §12) | Within ADR-0014's 2%. **Done 2026-12-24** (below) | M |
 
 **U1, as it is.** The card replaces firmware's (`gop-kms`) and shows the mode firmware set, with one plane and the
 cursor. The scratch page is the page of stolen memory after firmware's picture. A mapping lives as long as a plane holds its
@@ -217,17 +218,26 @@ word by word on all four engines, from the ring and from a program's batch, and 
 Every hang was found, told to the job at fault alone, and its context went on. Beside 600 more hangs `kmscheck` drew at 60 Hz with no underrun, the longest flip 23 ms instead of 16.4. The
 module goes while hangs are under way, and comes back.
 
-**U4, as far as it is.** Stock `iris` (Mesa 26.2.2) draws on the render node: Sway and glmark2 run, windowed and full screen, with tiled and
+**U4, as it is.** Stock `iris` (Mesa 26.2.2) draws on the render node: Sway and glmark2 run, windowed and full screen, with tiled and
 compressed buffers on the display (`tilecheck` finds the same checksum for all four layouts). The acceptance
-capture is `tests/graphics/accept-x86_64-intel-iris-sway.png`. Left: the rest of igt's submission subset.
+capture is `tests/graphics/accept-x86_64-intel-iris-sway.png`.
 
 - **igt** (`tests/graphics/igt/intel.sh`, 673 subtests, 10 s each; `reopen.c` stands in for what FreeBSD and we do not have). On `drm-kmod`: 287 pass, 221 are skipped,
-  65 fail, 100 run out of time. Ours (2026-12-24): 540 ran before the Dell was needed elsewhere, 469 with the same result. Most of the rest pass
-  or run here and fail or are skipped there. What a run found and is fixed: priority goes along a whole chain of waiting jobs, a checked batch does not
-  wait for a job that waits for it, buffers marked as not needed are refused, the request for a display controller's pipe, errors of queries and mappings.
-  Known to differ: `gem_busy/semaphore` is skipped (we use none and say so); user memory is refused; `gem_mmap_offset/{clear,ptrace,bad-extensions}` and
-  `gem_exec_schedule/semaphore-noskip` ask for what igt's port or `reopen.c` does not have.
-  Left: the last 133 subtests, and `gem_exec_parallel/{contexts,fds}`, which `drm-kmod` ends within 10 s and we did not.
+  65 fail, 100 run out of time. Ours (2026-12-24, all of them): 328 pass, 177 are skipped, 58 fail, 110 run out of time; 602 have the same result.
+  What the runs found and is fixed: priority goes along a whole chain of waiting jobs; a checked batch does not wait for a job that waits
+  for it; buffers marked as not needed are refused; the request for a display controller's pipe; errors of queries and mappings; and the
+  engine's queue walked every place it ever had with interrupts off, so a program with tens of thousands of contexts slowed down
+  all jobs after it, and probably the network card's interrupt with them (its once-a-second check found frames waiting; not seen since).
+  Known to differ:
+  - `drm-kmod` passes, we do not: `gem_busy/semaphore` and `gem_exec_fence/{submit,submit3,submit67}` are skipped (we use no semaphores and
+    no submit fences, and say so); `gem_ctx_persistence/hostile` passes in about 12 s, over the limit of 10.
+  - User memory is refused. `gem_mmap_offset/{clear,ptrace,bad-extensions}` and `gem_exec_schedule/semaphore-noskip` ask for what
+    igt's port or `reopen.c` does not have.
+  - Not looked into: tests that `drm-kmod` skips or fails and that run out of time here, `gem_evict_alignment/minor-{interruptible,hang}` (which use up the
+    memory), `gem_mmap_offset/{close-race,open-flood}`, `gem_exec_schedule/{smoketest,smoketest-all,preemptive-hang}`,
+    `gem_wait/wait` and `gem_exec_fence/syncobj-channel`.
+- `glmark2-drm` says "Failed to restore original CRTC: -2" as it ends, which it does not on `drm-kmod`: a display controller tells the number of
+  its last framebuffer after the program that made it has gone. The console comes back by itself.
 
 - Refused, because Mesa does without: user memory as a buffer, mappings through the aperture, secure batches, protected content, performance streams.
 - The copy engine lets a batch write any register, so its batches are read first (`i915::checker`) and what runs is a copy that the engines can
@@ -235,16 +245,18 @@ capture is `tests/graphics/accept-x86_64-intel-iris-sway.png`. Left: the rest of
   other than the only right one. A checked job costs 3.6 microseconds.
 - When memory runs out, buffers a program marked as not needed are not taken back (`madvise`); `drm-kmod` does that.
 - The engines' clock follows their load (`i915::speed`, part of U6): 350 MHz idle, 1,100 MHz busy.
-- On the Dell, full screen at 1920x1080, frames a second (2026-12-24), `drm-kmod` in brackets: build 1,336 (1,130), texture 1,302 (1,137),
-  phong 1,033 (1,057), terrain 79 (78), refract 133 (132), desktop 329 (343), jellyfish 316 (326); score 646 (599).
+- On the Dell, full screen at 1920x1080, frames a second, `drm-kmod` on the same day in brackets (2026-12-24, means of two runs): build 1,384 (1,129),
+  texture 1,339 (1,136), phong 1,050 (1,055), terrain 78 (78), refract 131 (132), desktop 324 (344), jellyfish 318 (327); score 659 (599).
 
-**U5, as far as it is.** Stock `anv` runs `vkmark` without a display on the Dell within 2% of `drm-kmod` in most scenes, some faster: cube 11,820 (11,949),
-desktop 2,021 (1,925), effect2d blur 1,690 (1,723). A job of a ring used to wait for the one before it
+**U5, as it is.** Stock `anv` runs `vkmark` without a display on the Dell within 2% of `drm-kmod` in every scene, some faster: cube 11,806 (11,868),
+desktop 1,966 (1,916), effect2d blur 1,691 (1,716); score 7,065 (7,026). A job of a ring used to wait for the one before it
 in the same ring, which cost 16%. The i965 driver for VA-API decodes 10 s of H.264 at 1920x1080: all 300 frames equal the processor's own.
 Sway draws with Vulkan (`tests/graphics/accept-x86_64-intel-anv-sway.png`).
 
-**U6, as far as it is.** Idle engines go to sleep after 2 ms (`i915::rest`): over 10 s without work the hardware counted 10.0 s asleep. Generation 9 can spoil
-its saved state, so sleep is entered by hand when nothing is left to do, and the state is checked at waking. Left: the comparison repeated with sleep on.
+**U6, as it is.** Idle engines go to sleep after 2 ms (`i915::rest`): over 10 s without work the hardware counted 10.0 s asleep. Generation 9 can spoil
+its saved state, so sleep is entered by hand when nothing is left to do, and the state is checked at waking. 
+Against `drm-kmod` with sleep on, the geometric mean of the frame times is 0.962 for glmark2 and 0.995 for vkmark, so the 2% are met.
+The scenes furthest behind are glmark2's desktop (1.06) and jellyfish (1.03).
 
 **Other machines.** On 2026-12-24 this branch together with `main` ran on the Orange Pi 6 Plus: every device attached as before, each group of cores
 reached the clocks asked for, and the Mali GPU ran jobs, faults, 40 power cycles and Sway at the old speed (jellyfish 5,130 to 5,440 frames a second). The merged
