@@ -2873,12 +2873,12 @@ shown with the firmware's own value, so that a flip does not change the layout; 
 
 ### 18.34 S3b: one card that draws and shows (2026-12-24)
 
-**Built, and not yet run on the machine.** `si_engines=10` and `si_render=1` on the GPU with the monitor now make one card with a render node,
+**Done: ran on the machine on 2026-12-24.** `si_engines=10` and `si_render=1` on the GPU with the monitor now make one card with a render node,
 in place of `gop-kms`'s. `si_card` stays, for the display alone.
 
 - **The engines come up under the picture, as the reference's do.** Its trace of bus 6 (`freebsd3`, 18.22) reads controller 5 on, then loads the memory
-  engine and trains the memory with no write to a display controller logged in between; both channels were trained by the second read. What the monitor
-  showed at that moment was not recorded: a flash is possible. A run needs a picture that `scanout::adopt` takes; any other is refused as before.
+  engine and trains the memory with no write to a display controller logged in between; both channels were trained by the second read. Here too nothing was seen on
+  the monitor (owner, 2026-12-24). A run needs a picture that `scanout::adopt` takes; any other is refused as before.
   A model test holds that a start, a stop and a failure write nothing of the display's block but four golden settings, which the
   reference makes too.
 - **A shared buffer stays in video memory** (`DrmDriver::shares_in_place`): programs share each frame with the compositor, and the compositor its own with
@@ -2889,8 +2889,26 @@ in place of `gop-kms`'s. `si_card` stays, for the display alone.
 - **Video memory.** Buffers start at the alignment asked for, which tiles need. On this GPU they are from 64 to 200 MiB: the firmware's picture and the two
   surfaces for copies are before them. A picture of more than 16 MiB (3840 by 2160) has no room for those surfaces and makes no card yet.
 
-**Not tested here:** showing a buffer in video memory from the card down to the registers, since no emulator has this GPU. The parts are: the sharing
+**No host test:** showing a buffer in video memory from the card down to the registers, since no emulator has this GPU. The parts are: the sharing
 (`sys/drm`), the layout, the place in memory and the register writes (`scanout`).
+
+**On the machine (`2675b8a5`),** 2560x1440, from a cold boot, all first time: the ten steps, the trial, the tests of 18.31 and 18.32, then Sway with an
+empty desktop, a terminal and three minutes of jellyfish (`tests/graphics/accept-x86_64-macpro-one-card-sway.png`), with neither hand setting of 18.32.
+The owner saw no flash, sharp text, smooth movement without tearing, and the console back.
+
+| jellyfish (800x600, a window) | Frames a second |
+|---|---|
+| This card, 20 s | 2628 |
+| This card, to the end | up to 2653 |
+| Processor (`llvmpipe`), same session | 213 |
+| Bus 2's D700 through `gop-kms`, the same day (18.32) | 565 |
+
+431,836 jobs, no fault, no ring reset, no buffer moved out of video memory. The GPUs were at 52 °C at most, the processor at 56 °C. 118 of the 136 MiB for buffers were in
+use, so the window of 256 MiB is nearly spent by one desktop.
+
+**These are the start-up clocks** (450 MHz and 150 MHz, of 850 and 1370), since the engines and power management still exclude each other. The comparison with
+stock FreeBSD on this machine (owner, 2026-12-24) waits for full clocks: same monitor, window, Sway, Mesa and glmark2, and more scenes than this one, which at such rates
+measures the driver's overhead as much as the GPU.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
