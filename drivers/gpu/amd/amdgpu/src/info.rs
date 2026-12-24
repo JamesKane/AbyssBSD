@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The `INFO` queries a graphics client makes of the Raphael device
-//! (specification 09 section 3): what each returns, with the values the
-//! specification measured, over [`crate::rdna2::uapi`]'s structures.
+//! The `INFO` queries a graphics client makes of a device (specification 09
+//! section 3): what each returns, over [`crate::uapi`]'s structures, with
+//! the values the specification measured for Raphael.
 //!
-//! The device's fixed description is [`Device::raphael`]; what changes while
+//! A device's fixed description is a [`Device`] ([`Device::raphael`],
+//! [`crate::si::device::tahiti`]); what changes while
 //! it runs (memory in use, the clock, a register's value) comes in through
 //! [`Live`].
 
 use alloc::vec::Vec;
 
-use crate::rdna2::uapi::{self, DeviceInfo, Heap, HwIpInfo, InfoRequest, ip, query};
+use crate::uapi::{self, DeviceInfo, Heap, HwIpInfo, InfoRequest, ip, query};
 
 /// Why a query was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +35,60 @@ pub struct Device {
     pub firmware: Vec<(u32, u32, u32, u32)>,
     /// The hardware IPs.
     pub ips: Vec<IpEntry>,
+    pub registers: Registers,
+}
+
+/// The registers a client may read.
+#[derive(Clone, Debug, Default)]
+pub struct Registers {
+    /// Those whose value is read when asked for, by dword index.
+    pub live: &'static [u32],
+    /// Those answered with what the driver found or set.
+    pub kept: Vec<Kept>,
+}
+
+/// One of [`Registers::kept`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub index: u32,
+    /// The shader engine and array it is for, if each has its own.
+    pub place: Option<(u32, u32)>,
+    pub value: u32,
+}
+
+impl Registers {
+    /// The most shader engines and arrays in each that may be named.
+    const ENGINES: u32 = 4;
+    const ARRAYS: u32 = 2;
+    /// Named for all of them at once; the first then answers.
+    const ALL: u32 = 0xff;
+
+    /// The engine and array that the request's instance word names.
+    fn place(instance: u32) -> Result<(u32, u32), Error> {
+        let named = |n: u32, most: u32| match n {
+            Self::ALL => Ok(0),
+            n if n < most => Ok(n),
+            _ => Err(Error::Invalid),
+        };
+        Ok((
+            named(instance & 0xff, Self::ENGINES)?,
+            named(instance >> 8 & 0xff, Self::ARRAYS)?,
+        ))
+    }
+
+    fn read(&self, live: &dyn Live, index: u32, place: (u32, u32)) -> Result<u32, Error> {
+        if let Some(k) = self
+            .kept
+            .iter()
+            .find(|k| k.index == index && k.place.is_none_or(|p| p == place))
+        {
+            return Ok(k.value);
+        }
+        if !self.live.contains(&index) {
+            return Err(Error::Invalid);
+        }
+        live.read_register(index).ok_or(Error::Invalid)
+    }
 }
 
 /// One hardware IP type (09 section 3.2).
@@ -145,6 +200,14 @@ impl Device {
                 ip_entry(ip::COMPUTE, 10, 0, 0x000a_0306, 0xf, 32, 32),
                 ip_entry(ip::DMA, 5, 2, 0x0005_0206, 0x1, 256, 4),
             ],
+            registers: Registers {
+                live: &MMR_ALLOW,
+                kept: alloc::vec![Kept {
+                    index: GB_ADDR_CONFIG_INDEX,
+                    place: None,
+                    value: GB_ADDR_CONFIG_VALUE,
+                }],
+            },
         }
     }
 
@@ -197,7 +260,7 @@ impl Device {
     }
 }
 
-fn ip_entry(
+pub(crate) fn ip_entry(
     kind: u32,
     major: u32,
     minor: u32,
@@ -220,9 +283,9 @@ fn ip_entry(
 
 /// The registers `READ_MMR_REG` may read (dword indices on Raphael, 09
 /// section 3.6).
-pub const MMR_ALLOW: [u32; 18] = [
+pub const MMR_ALLOW: [u32; 17] = [
     0x2004, 0x2002, 0x2005, 0x2006, 0x200e, 0x200f, 0x1285, 0x21a0, 0x219d, 0x219e, 0x219c, 0x2087,
-    0x2088, 0x2089, 0x2084, 0x2085, 0x2086, 0x263e,
+    0x2088, 0x2089, 0x2084, 0x2085, 0x2086,
 ];
 
 /// The configured `GB_ADDR_CONFIG` the interface returns instead of a read.
@@ -329,17 +392,11 @@ pub fn answer(dev: &Device, live: &dyn Live, req: &InfoRequest) -> Result<Vec<u8
             if count == 0 || count > 128 {
                 return Err(Error::Invalid);
             }
+            let place = Registers::place(req.arg2)?;
             let mut out = Vec::with_capacity(4 * count as usize);
             for i in 0..count {
                 let r = index.checked_add(i).ok_or(Error::Invalid)?;
-                if !MMR_ALLOW.contains(&r) {
-                    return Err(Error::Invalid);
-                }
-                let v = if r == GB_ADDR_CONFIG_INDEX {
-                    GB_ADDR_CONFIG_VALUE
-                } else {
-                    live.read_register(r).ok_or(Error::Invalid)?
-                };
+                let v = dev.registers.read(live, r, place)?;
                 out.extend_from_slice(&v.to_le_bytes());
             }
             out

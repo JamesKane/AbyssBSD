@@ -632,6 +632,7 @@ pub(crate) mod tests {
             vddc: Millivolts(950),
             vddci: Millivolts(900),
             mvdd: Millivolts(1500),
+            reference: 2700,
         }
     }
 

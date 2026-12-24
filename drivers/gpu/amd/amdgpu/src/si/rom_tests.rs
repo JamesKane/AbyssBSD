@@ -170,6 +170,7 @@ fn each_d700s_limits_boot_values_and_voltage_control() {
                 vddc: Millivolts(881),
                 vddci: Millivolts(800),
                 mvdd: Millivolts(1350),
+                reference: 2700,
             },
             "{name}"
         );

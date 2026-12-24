@@ -14,10 +14,10 @@ use alloc::vec::Vec;
 
 use abi::errno::Errno;
 use amd_kms::Render as RenderApi;
-use amdgpu::rdna2::info::{self, Device, Live};
+use amdgpu::info::{self, Device, Live};
 use amdgpu::rdna2::pm4::Packets;
-use amdgpu::rdna2::uapi::{self, InfoRequest, cmd};
 use amdgpu::rdna2::vm::{Flags, MemoryType, Space, Tables};
+use amdgpu::uapi::{self, InfoRequest, cmd};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use drm::IoctlCx;
 use sync::{PreemptLock, SpinLock};

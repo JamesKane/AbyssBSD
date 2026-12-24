@@ -81,6 +81,9 @@ pub struct Config {
     pub address_config: u32,
     /// The render backends there are, 2 bits for each array.
     pub backends: u32,
+    /// The registers each array's come from: those fused off, and those a
+    /// driver turned off.
+    pub backends_off: [[[u32; 2]; ARRAYS]; ENGINES],
     /// `PA_SC_RASTER_CONFIG` read back from each array.
     pub raster_config: [[u32; ARRAYS]; ENGINES],
     /// The compute units there are in each array.
@@ -162,10 +165,10 @@ pub fn configure(registers: &dyn Window, delay_us: &dyn Fn(u64)) -> Result<Confi
     }
     write(reg::RASTER_CONFIG, RASTER_CONFIG);
     let mut raster_config = [[0; ARRAYS]; ENGINES];
+    let mut backends_off = [[[0; 2]; ARRAYS]; ENGINES];
     for (engine, array, select) in arrays() {
         write(reg::SELECT, select);
-        // The reference reads these again here, to keep them.
-        let _ = reg::BACKENDS_OFF.map(read);
+        backends_off[engine][array] = reg::BACKENDS_OFF.map(read);
         raster_config[engine][array] = read(reg::RASTER_CONFIG);
     }
     write(reg::SELECT, ALL);
@@ -219,6 +222,7 @@ pub fn configure(registers: &dyn Window, delay_us: &dyn Fn(u64)) -> Result<Confi
         memory_shape,
         address_config,
         backends,
+        backends_off,
         raster_config,
         compute_units,
     })
