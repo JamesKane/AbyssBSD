@@ -260,10 +260,15 @@ impl Tx {
     }
 
     /// Frees every frame and empties the ring (`rge_stop_locked`,
-    /// `rge_tx_list_init`), the controller stopped.
-    fn reset(&mut self) {
+    /// `rge_tx_list_init`). A controller that has not `stopped` keeps the
+    /// frames it was given.
+    fn reset(&mut self, stopped: bool) {
         for m in self.sent.iter_mut().filter_map(Option::take) {
-            drop(m.unmap());
+            if stopped {
+                drop(m.unmap());
+            } else {
+                m.keep();
+            }
         }
         self.ring.init(&self.descs);
         self.wd.clear();
@@ -402,7 +407,7 @@ impl Shared {
         let r = self
             .chip
             .init_locked(self.lladdr, self.rx_bus, self.tx_bus, true, || {
-                self.tx.lock().reset();
+                self.tx.lock().reset(true);
                 self.rx.lock().reset();
             });
         if let Err(e) = r {
@@ -597,8 +602,8 @@ impl Shared {
             self.gone();
             return;
         }
-        let _ = self.chip.stop();
-        self.tx.lock().reset();
+        let stopped = self.chip.stop().is_ok();
+        self.tx.lock().reset(stopped);
         self.rx.lock().asm.clear();
     }
 
@@ -1144,7 +1149,7 @@ impl Driver for Rge {
         // reinitialization does.
         chip.init_locked(lladdr, rx_bus, tx_bus, true, || {
             rx.reset();
-            tx.reset();
+            tx.reset(true);
         })
         .map_err(hw)?;
         chip.set_filter(false, [0; 2]);
@@ -1273,10 +1278,9 @@ impl Driver for Rge {
         net::netif::detach(&sh.port);
         // The interrupt thread done with the chip.
         let _core = sh.core.lock(s);
-        if was != State::Gone {
-            let _ = sh.chip.stop();
-        }
-        sh.tx.lock().reset();
+        let reset = was != State::Gone && sh.chip.stop().is_ok();
+        let stopped = cx.has_stopped(reset, "the controller did not reset");
+        sh.tx.lock().reset(stopped);
         sh.rx.lock().asm.clear();
     }
 }

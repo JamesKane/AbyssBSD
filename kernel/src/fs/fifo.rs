@@ -404,12 +404,13 @@ impl Filter for FifoFilter {
 
     fn event(&self, _kn: &Knote, note: &mut Note, _hint: u64) -> bool {
         let f = &self.fifo;
+        // Before the length: with the writers gone, that is the last of it.
+        let eof = f.eof.load(Ordering::Acquire);
         let (len, room) = f
             .pipe
             .lock()
             .as_ref()
             .map_or((0, PIPE_BUF), |p| (p.len(0), p.room(0)));
-        let eof = f.eof.load(Ordering::Acquire);
         if self.write {
             note.kev.data = i64::try_from(room).unwrap_or(i64::MAX);
             if eof {

@@ -241,9 +241,9 @@ impl Shared {
     }
 
     fn stop(&self, cx: &mut StopCx<'_>) {
-        if !self.hc.shutdown(cx.sleepable()) {
-            cx.still_running("the controller did not halt");
-        }
+        let halted = self.hc.halt(cx.sleepable());
+        let stopped = cx.has_stopped(halted, "the controller did not halt");
+        self.hc.fail_all(stopped);
         let s = cx.sleepable();
         let t = self.watchdog.lock().take();
         if let Some(t) = t {

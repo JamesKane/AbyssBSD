@@ -94,6 +94,7 @@ Kernel command-line words understood so far:
 | `abyss.test.orderly_reset=1` | With `warm_reset`, the first boot shuts its devices down before resetting |
 | `abyss.test.skip=P[,P]` | Test kernels leave out the tests whose names start with any `P` |
 | `abyss.test.only=P[,P]` | Test kernels run only the tests whose names start with any `P` (and are not skipped) |
+| `abyss.test.reboot` | A test kernel that passed restarts, after `kern.panic_reboot_wait_time`, instead of switching the machine off: for a board (with `abyss.test.only`, as most tests expect QEMU) |
 | `abyss.stress=S` | Run the Phase 2 stress test for S seconds, then report and power off |
 | `abyss.test.gpart.dump=1` | The `gpart` test prints the vnode disk it leaves (`gpart-dump: SECTOR HEX`, nonzero sectors), for FreeBSD's `gpart` and `fsck_ffs` to read on the build server |
 

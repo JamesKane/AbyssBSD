@@ -932,24 +932,57 @@ What settles it, after `stop` and after an attach that failed:
    as `Reach`).
 2. The bus, through the hook it records on the node (`StartCx::set_quiesce_hook`, `bus::Quiesce`).
    For a PCI function: bus mastering off, and read back. For a virtio device: a reset that reads
-   back as done; its transport goes on mastering the bus.
+   back as done; its transport goes on mastering the bus. A PCI function that no longer answers
+   (all ones) has stopped if the nearest port above it that does answer says that it is cut off
+   (`pci::slot`): the data link is down, which resets what is at its far end, or, where the port does
+   not report its link, the hot-plug slot is empty. FreeBSD's `pcib_hotplug_present` reads the same
+   two bits. Otherwise the function may be
+   there and only hide, and counts as running.
 3. The driver, where the bus has no hook (a SoC block): it is taken at its word unless it says
    otherwise, with `still_running` on `StopCx` or, before an attach fails, on `AttachCx`.
+
+There is no hook for SoC blocks, and none is planned. Four drivers give such a block memory
+(`xhci` and `hdac` on ACPI, `panthor`, `linlondp`), and each reads back from its device that it
+stopped. A hook could only act where that fails, by holding the block in reset or taking its power
+away in the middle of an access. Either can hang the interconnect and with it the machine, which is
+worse than some memory lost until the next boot. Nor would it prove more: a register of the Sky1's
+GPU was seen to keep its value through "off" (GRAPHICS.md §17 step 6).
+
+A driver has no rule of its own for memory a device may still use while the driver runs (a stream
+that did not stop, an answer given up on). It keeps such memory in its instance, and the table
+above decides when the instance goes.
 
 So the driver of a device with a hook may leave `attach` with `?` anywhere after it has given the
 device memory. One without must stop the device first, or say `still_running`.
 
 The PCI hook proves that the function cannot write now, not that its engines are idle: they may
 still have the old addresses. A driver therefore turns bus mastering on only **after it has reset
-the device**, never before.
+the device**, never before. A graphics card whose reset is its firmware's to do is made harmless
+another way: `drmn` turns mastering on once both translation hubs are set up, when an address leads
+to memory only through the table it has just made. `vgapci`, which owns the function and its
+interrupt, never does.
 
 The count is of what was given back: what a kept instance still holds itself is not in it.
 
-Not covered: a stream buffer (`Mapped`) that an attach which failed drops, or that `stop` gives
-back, returns to its owner at once; a driver that has any then makes sure of the device first, as
-`nvme` does. Nor is memory a child allocates through its parent's tag: it belongs to the parent's
+**A buffer lent for one transfer** (`Mapped`) is someone else's: a file's page, a caller's request.
+Only `unmap` gives it back, once the transfer has ended or the device has stopped. In `stop` a
+driver asks `StopCx::has_stopped`, which runs the bus's hook there and then, or takes the driver's
+word where there is none. If the answer is no, the driver gives the buffer up (`Mapped::keep`,
+counted with the quarantined memory) and completes the request all the same, with an error and an
+empty buffer. A `Mapped` that is dropped instead, by an attach that fails, keeps its buffer from use
+too, uncounted. A driver that gives up on one command while it runs follows the same rule (`ahci`
+when its port does not stop, `nvme` for an administrative command that never completes, `xhci` when
+the controller does not answer a stop). No reference count is taken for each transfer, so the
+ordinary path costs nothing.
+
+A device that is kept keeps what its bus lent it, so the bus's detach finds grants still out. That
+is logged as what it is, and is no error of the bus's driver.
+
+Not covered: memory a child allocates through its parent's tag. It belongs to the parent's
 binding, which is running, so the child's driver stops what it started before it lets go (as
-`ahcich` does, whose first command uses memory of the port's). Graphics buffers mapped by a driver itself are their own objects' to free.
+`ahcich` does, whose first command uses memory of the port's). Graphics buffers are their own objects' to free. One mapped through an IOMMU is a
+`vm::dma::Lent`: if the unit does not confirm the unmapping, its pages are kept until the next boot,
+whatever becomes of the buffer.
 
 **Rules for DMA-visible memory** (S§12, Thunderclap):
 
@@ -1031,8 +1064,8 @@ case of this.
   later: they idle in tens of milliseconds, and suspend is a firmware handshake the driver performs.
   Until a driver opts in, its device stays powered while bound, and it keeps its `MmioGrant` as it
   is.
-- **Opting in means giving up the bare registers** (`bus::powered`, built 2026-12-23; no driver
-  uses it yet). The driver moves its register windows, and whatever else needs the power, into a
+- **Opting in means giving up the bare registers** (`bus::powered`, built 2026-12-23;
+  `panthor` is the first to use it, GRAPHICS.md §17 step 6). The driver moves its register windows, and whatever else needs the power, into a
   type that implements `Runtime` (`resume`, `suspend`), and that into a `Powered<T>`. The windows
   are reached only through a hold:
 

@@ -628,6 +628,7 @@ impl DrmDriver for Card {
         // be shown, else nothing at all, and latched.
         let console = self.show_console(true);
         let dpu = &self.inner.dpu;
+        let mut latched = true;
         for p in usize::from(console)..dpu.layout().pipes.len() {
             if dpu.active_size(p).is_none() {
                 continue;
@@ -635,9 +636,11 @@ impl DrmDriver for Card {
             for l in 0..dpu.layout().pipes[p].layers.len() {
                 dpu.hide(p, l);
             }
-            if dpu.flush_wait(p).is_err() {
-                return false;
-            }
+            // The others are still hidden if one does not.
+            latched &= dpu.flush_wait(p).is_ok();
+        }
+        if !latched {
+            return false;
         }
         let mut shown = self.inner.shown.lock();
         *shown = [[None; 4]; 2];

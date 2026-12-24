@@ -16,7 +16,7 @@ use drm::fence::{Completer, Completion, completion};
 use sync::SpinLock;
 use vfs::event::Wake;
 use virtio::Virtqueue;
-use vm::dma::{DmaCoherent, DmaTag};
+use vm::dma::{DmaCoherent, DmaTag, Lent};
 
 use crate::display::Host;
 use crate::proto::{self, Command};
@@ -194,6 +194,14 @@ pub(crate) struct Control {
     watched: AtomicBool,
     /// Where the watcher sleeps.
     watcher: sched::WaitQueue,
+    /// Answers given up on, which the device may yet write: they go with
+    /// this, once the binding's device has stopped (DRIVER-MODEL.md §8.4).
+    late: SpinLock<Vec<DmaCoherent<u8>>>,
+    /// What commands that could not be queued held: the device was not told
+    /// to let go of it. Until [`Control::shut`] says that it has.
+    unsent: SpinLock<Vec<Arc<dyn Any + Send + Sync>>>,
+    /// The device has let go of everything. Set with `unsent` locked.
+    let_go: AtomicBool,
 }
 
 impl core::fmt::Debug for Control {
@@ -218,6 +226,9 @@ impl Control {
             closed: AtomicBool::new(false),
             watched: AtomicBool::new(false),
             watcher: sched::WaitQueue::new(),
+            late: SpinLock::new(Vec::new()),
+            unsent: SpinLock::new(Vec::new()),
+            let_go: AtomicBool::new(false),
             ring: SpinLock::new(Ring {
                 vq,
                 slots,
@@ -254,6 +265,8 @@ impl Control {
             let head = {
                 let mut r = self.ring.lock();
                 if self.closed.load(Ordering::Acquire) {
+                    drop(r);
+                    self.not_sent(keep);
                     return None;
                 }
                 r.collect(&mut done);
@@ -301,7 +314,25 @@ impl Control {
             }
             bus::manager().delay_us(STEP_US);
         }
+        self.not_sent(keep);
         None
+    }
+
+    /// A command that held `keep` was not queued.
+    fn not_sent(&self, keep: Option<Arc<dyn Any + Send + Sync>>) {
+        let Some(keep) = keep else {
+            return;
+        };
+        let mut unsent = self.unsent.lock();
+        if self.let_go.load(Ordering::Acquire) {
+            // Dropped outside the lock.
+            drop(unsent);
+        } else {
+            // One tried again and again is held once.
+            if !unsent.iter().any(|k| Arc::ptr_eq(k, &keep)) {
+                unsent.push(keep);
+            }
+        }
     }
 
     /// Sends `cmd` and waits for its answer, `len` bytes or fewer: for the
@@ -339,26 +370,10 @@ impl Control {
             }
             bus::manager().delay_us(STEP_US);
         }
-        // The device may still write the answer: its memory stays its.
-        core::mem::forget(answer);
+        // The device may still write the answer: its memory stays its, until
+        // it is reset.
+        self.late.lock().push(answer);
         None
-    }
-}
-
-/// A buffer's pages in the device's translation, unmapped when dropped.
-struct Mapped {
-    domain: Arc<dyn vm::dma::IoDomain>,
-    mapping: vm::dma::IoMapping,
-    /// The buffer's pages (not the buffer: a buffer may carry the thing
-    /// that holds this).
-    _pages: Arc<vm::object::Object>,
-}
-
-impl Drop for Mapped {
-    fn drop(&mut self) {
-        // The pages are a graphics buffer's, which outlives this and is not
-        // told if the IOMMU does not confirm (docs/RELEASE2-BACKLOG.md X17).
-        let _ = self.domain.unmap(&self.mapping);
     }
 }
 
@@ -370,9 +385,9 @@ impl Control {
         &self,
         gem: &Arc<drm::gem::Gem>,
     ) -> Option<(Vec<u64>, Arc<dyn Any + Send + Sync>)> {
-        let (object, _) = gem.mapping(0, gem.pages()).ok()?;
+        let pages_held = gem.held_pages();
         let Some(domain) = self.tag.domain() else {
-            return Some((gem.phys_pages().ok()?, object as _));
+            return Some((gem.phys_pages().ok()?, pages_held));
         };
         let frames = gem.frames().ok()?;
         let mut runs: Vec<(u64, u64)> = Vec::new();
@@ -383,16 +398,13 @@ impl Control {
                 _ => runs.push((pa, 4096)),
             }
         }
-        let mapping = domain.map(&runs, false, self.tag.constraints()).ok()?;
+        // The pages, not the buffer: a buffer may carry the thing that holds
+        // this.
+        let lent = Lent::new(domain, &runs, false, self.tag.constraints(), pages_held).ok()?;
         let pages = (0..frames.len() as u64)
-            .map(|i| mapping.addr + i * 4096)
+            .map(|i| lent.addr() + i * 4096)
             .collect();
-        let keep = Mapped {
-            domain: Arc::clone(domain),
-            mapping,
-            _pages: object,
-        };
-        Some((pages, Arc::new(keep)))
+        Some((pages, Arc::new(lent)))
     }
 
     /// Memory for `n` pixels, zeroed, that the device may read.
@@ -547,16 +559,34 @@ impl Control {
             .any(|p| p.fence.is_some())
     }
 
-    /// The device has been reset: what it was never to answer is given back,
-    /// its fences fail, and nothing more is queued.
-    pub(crate) fn shut(&self) {
-        let left: Vec<Pending> = {
+    /// Nothing more is queued, and the fences of what the device has not
+    /// answered fail. If it has been reset (`stopped`), what it held is given
+    /// back; otherwise that stays here, as the device may still use it.
+    pub(crate) fn shut(&self, stopped: bool) {
+        let (left, fences): (Vec<Pending>, Vec<Completer>) = {
             let mut r = self.ring.lock();
             self.closed.store(true, Ordering::Release);
-            r.pending.iter_mut().filter_map(Option::take).collect()
+            if stopped {
+                (
+                    r.pending.iter_mut().filter_map(Option::take).collect(),
+                    Vec::new(),
+                )
+            } else {
+                let fences = r.pending.iter_mut().flatten();
+                (Vec::new(), fences.filter_map(|p| p.fence.take()).collect())
+            }
         };
-        // Dropped outside the lock: a buffer let go of sends commands.
-        drop(left);
+        let unsent = {
+            let mut u = self.unsent.lock();
+            if stopped {
+                self.let_go.store(true, Ordering::Release);
+                core::mem::take(&mut *u)
+            } else {
+                Vec::new()
+            }
+        };
+        // Dropped outside the locks: a buffer let go of sends commands.
+        drop((left, fences, unsent));
         self.answers.wake_all();
         self.watcher.wake_all();
     }

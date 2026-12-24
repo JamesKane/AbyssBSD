@@ -692,7 +692,10 @@ pub(super) fn fsync(s: &Sleepable, fd: u64) -> SysResult {
 /// `sync()`: starts writing every file system's dirty data.
 pub(super) fn sync(s: &Sleepable) -> SysResult {
     for m in crate::fs::namespace().mounts() {
-        let _ = m.fs().sync(s, false);
+        // One being unmounted writes itself out (`kern_sync`'s `vfs_busy`).
+        if let Some(_busy) = m.try_busy() {
+            let _ = m.fs().sync(s, false);
+        }
     }
     Ok(0)
 }

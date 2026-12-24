@@ -12,10 +12,12 @@
 //! ([`DmaOwner::not_stopped`]): what a device may still write is lost until
 //! the next boot rather than given to someone else.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use super::DmaMemory;
+use super::{DmaConstraints, DmaError, DmaMemory, IoDomain, IoMapping, Reach};
 
 /// Bytes kept from use since the machine started, because a device may
 /// still reach them.
@@ -29,6 +31,13 @@ static QUARANTINED: AtomicU64 = AtomicU64::new(0);
 pub fn quarantined_bytes() -> u64 {
     // Relaxed: a statistic.
     QUARANTINED.load(Ordering::Relaxed)
+}
+
+/// Counts a buffer of `bytes` that its device may still use.
+#[inline(never)]
+pub(super) fn kept(bytes: usize) {
+    // Relaxed: a statistic.
+    QUARANTINED.fetch_add(u64::try_from(bytes).unwrap_or(0), Ordering::Relaxed);
 }
 
 /// Memory from [`DmaMemory::alloc`], given back.
@@ -53,6 +62,73 @@ impl Block {
         // Relaxed: a statistic.
         QUARANTINED.fetch_add(self.bytes, Ordering::Relaxed);
         self.bytes
+    }
+}
+
+/// Pages that belong to someone else (a graphics buffer's), readable by a
+/// device through its translation until this is dropped. An IOMMU that does
+/// not confirm then that the device lost them has them kept until the next
+/// boot, whatever becomes of the buffer.
+pub struct Lent {
+    domain: Arc<dyn IoDomain>,
+    mapping: IoMapping,
+    /// What keeps the pages from use by anyone else.
+    pages: Option<Arc<dyn Any + Send + Sync>>,
+}
+
+impl core::fmt::Debug for Lent {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Lent({:#x}, {} bytes)",
+            self.mapping.addr, self.mapping.len
+        )
+    }
+}
+
+impl Lent {
+    /// Maps the physical `ranges` through `domain`. They stay their owner's
+    /// for as long as `pages` is held.
+    ///
+    /// # Errors
+    ///
+    /// The domain's.
+    pub fn new(
+        domain: &Arc<dyn IoDomain>,
+        ranges: &[(u64, u64)],
+        write: bool,
+        c: &DmaConstraints,
+        pages: Arc<dyn Any + Send + Sync>,
+    ) -> Result<Self, DmaError> {
+        let mapping = domain.map(ranges, write, c)?;
+        Ok(Self {
+            domain: Arc::clone(domain),
+            mapping,
+            pages: Some(pages),
+        })
+    }
+
+    /// The device's address of the first byte.
+    #[must_use]
+    pub fn addr(&self) -> u64 {
+        self.mapping.addr
+    }
+
+    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    #[inline(never)]
+    pub(super) fn take_back(&mut self) {
+        if self.domain.unmap(&self.mapping) == Reach::Unconfirmed {
+            // Relaxed: a statistic.
+            QUARANTINED.fetch_add(self.mapping.len, Ordering::Relaxed);
+            core::mem::forget(self.pages.take());
+        }
+    }
+}
+
+impl Drop for Lent {
+    #[inline]
+    fn drop(&mut self) {
+        self.take_back();
     }
 }
 

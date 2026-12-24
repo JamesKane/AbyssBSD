@@ -339,6 +339,15 @@ pub fn init<W: Window + ?Sized>(w: &W, hub: Hub, s: &Setup) -> Result<(), SetupE
     w.write32(start_hi, hi(s.gart_start >> 12));
     w.write32(end_lo, lo(s.gart_end >> 12));
     w.write32(end_hi, hi(s.gart_end >> 12));
+    // The user contexts have no table until a job brings its own
+    // (`ring_vm_flush`): the last driver's may lead to memory that is someone
+    // else's now. A root is a directory entry, and 0 is not a valid one. The
+    // caches forget theirs below.
+    for n in 1..CONTEXTS {
+        let [(base_lo, base_hi), _, _] = hub.context_table(n);
+        w.write32(base_lo, 0);
+        w.write32(base_hi, 0);
+    }
     // 2. The system aperture stays as the firmware set it (it covers video
     //    memory); the AGP aperture is disabled by a bottom above its top.
     w.write32(hub.reg(Reg::AgpBot), 0x00ff_ffff);
@@ -785,6 +794,27 @@ mod tests {
         // 0x20000 from the firmware plus bit 18; bit 19 only for the graphics hub.
         assert_eq!(m.reg(Hub::Mm.reg(Reg::FaultCntl2)), 0x0006_0000);
         assert!(m.log.borrow().iter().all(|w| !GFX_IDENTITY.contains(&w.0)));
+    }
+
+    #[test]
+    fn the_last_drivers_page_tables_are_forgotten() {
+        for hub in [Hub::Gfx, Hub::Mm] {
+            let m = Model::new(hub);
+            for n in 0..CONTEXTS {
+                let [(lo, hi), _, _] = hub.context_table(n);
+                m.regs.borrow_mut().insert(lo, 0x1234_5001);
+                m.regs.borrow_mut().insert(hi, 1);
+            }
+            init(&m, hub, &SETUP).unwrap();
+            let log = m.log.borrow();
+            let pos = |at: usize| log.iter().rposition(|w| w.0 == at).unwrap();
+            let caches = pos(hub.reg(Reg::L2Cntl2));
+            for n in 1..CONTEXTS {
+                let [(lo, hi), _, _] = hub.context_table(n);
+                assert_eq!((m.reg(lo), m.reg(hi)), (0, 0), "{hub:?} context {n}");
+                assert!(pos(lo) < caches && pos(hi) < caches);
+            }
+        }
     }
 
     #[test]

@@ -7,7 +7,12 @@
 //! It runs on the driver's own thread when `dev.panthor.N.mcu_boot` is set, never at attach, so
 //! a boot that stops the machine cannot keep the installed kernel from booting. Each step is
 //! logged before it runs.
+//!
+//! When the GPU loses its power the firmware is halted and stopped ([`Booted::stop`]), and loaded
+//! again from its image when the power is back ([`Booted::restart`], 05 §5.7.3's full reload).
+//! Its address space stays as it is in memory, with the host's own objects in it.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -19,7 +24,7 @@ use panthor::{control, sky1};
 use sched::Sleepable;
 use vm::dma::{DmaCoherent, DmaTag};
 
-use crate::{Spin, Window};
+use crate::{Mmio, Spin};
 
 /// The most sections an image may have.
 const SECTIONS: usize = 16;
@@ -86,6 +91,9 @@ pub(crate) struct Booted {
     pub(crate) sections: Vec<DmaCoherent<u8>>,
     /// The MCU address space's root table.
     pub(crate) root: u64,
+    /// The image, and where in it each of `sections` comes from.
+    file: Vec<u8>,
+    layout: Vec<Section>,
     /// Which of `sections` is the interface section.
     pub(crate) shared: usize,
     /// The next free MCU address for the host's own objects (05 §5.3.1: from the window at
@@ -94,6 +102,8 @@ pub(crate) struct Booted {
     /// MCU ranges given back.
     pub(crate) free_va: Vec<(u64, u64)>,
     pub(crate) git_sha: String,
+    /// Buffers that could not be unmapped: the firmware may still see them.
+    pub(crate) stale: Vec<crate::mem::Kbo>,
 }
 
 /// The MCU's firmware image as read from the filesystem, not yet checked.
@@ -124,31 +134,51 @@ pub(crate) fn read_image(
     Ok(Image { path, file })
 }
 
-/// Boots the MCU with `image`. `log` writes one line.
+/// Boots the MCU with `image`. `log` writes one line. A boot that failed gives back what a GPU
+/// that then did not stop may still use.
 pub(crate) fn boot(
     s: &Sleepable,
-    gpu: &Window,
+    gpu: &Mmio,
     tag: &DmaTag,
     info: &panthor::id::Info,
     core_hz: u64,
-    image: &Image,
+    image: Image,
+    log: &dyn Fn(core::fmt::Arguments<'_>),
+) -> Result<Booted, (&'static str, Option<Box<Booted>>)> {
+    let mut b = load(tag, info, image, log).map_err(|why| (why, None))?;
+    // From here the GPU may use the memory: a failure stops it before the memory goes.
+    match b.bring_up(s, gpu, info, core_hz, log) {
+        Ok(iface) => {
+            log(format_args!(
+                "CSF FW using interface v{}, Features {:#x} Instrumentation features {:#x}",
+                iface.version, iface.features, iface.instr_features
+            ));
+            log(format_args!(
+                "{} command-stream groups of {} streams, {} work registers",
+                iface.groups,
+                iface.streams,
+                iface.work_registers()
+            ));
+            b.iface = iface;
+            Ok(b)
+        }
+        Err(why) => {
+            let stopped = b.stop(s, gpu, log);
+            Err((why, (!stopped).then(|| Box::new(b))))
+        }
+    }
+}
+
+/// The image in memory and mapped, before the GPU is told of it.
+fn load(
+    tag: &DmaTag,
+    info: &panthor::id::Info,
+    image: Image,
     log: &dyn Fn(core::fmt::Arguments<'_>),
 ) -> Result<Booted, &'static str> {
-    // 1. The L2, after the coherency protocol and the system-cache allocation.
-    let proto = sky1::coherency_protocol(info);
-    log(format_args!(
-        "L2: system cache, coherency protocol {proto:#x}, power up"
-    ));
-    sky1::program_system_cache(gpu);
-    control::l2_power_up(gpu, &mut Spin, proto).map_err(|e| {
-        log(format_args!("L2 power-up: {e:?}"));
-        "L2 power-up failed"
-    })?;
-    log(format_args!("L2 ready {:#x}", gpu.read64(r::L2_READY)));
-
-    // 2. The image.
+    // 1. The image.
     let Image { path, file } = image;
-    let img = fw::parse::<SECTIONS>(file).map_err(|e| {
+    let img = fw::parse::<SECTIONS>(&file).map_err(|e| {
         log(format_args!("firmware image refused: {e:?}"));
         "firmware image refused"
     })?;
@@ -163,7 +193,7 @@ pub(crate) fn boot(
         img.count, img.skipped_protected
     ));
 
-    // 3. The MCU's address space: every section at its address.
+    // 2. The MCU's address space: every section at its address.
     let va_bits = info.va_bits();
     let mut t = TableMem {
         tag,
@@ -171,9 +201,13 @@ pub(crate) fn boot(
     };
     let root = t.alloc().ok_or("no memory for the page tables")?;
     let mut sections = Vec::new();
+    let mut layout = Vec::new();
     let mut shared_index = None;
     for sec in img.sections.iter().flatten() {
-        let mem = load(tag, file, sec)?;
+        let mem = tag
+            .coherent::<u8>(sec.size() as usize)
+            .map_err(|_| "no memory for a firmware section")?;
+        fill(&mem, &file, sec)?;
         let m = Map {
             read_only: !sec.writable(),
             no_exec: !sec.executable(),
@@ -196,57 +230,32 @@ pub(crate) fn boot(
             shared_index = Some(sections.len());
         }
         sections.push(mem);
+        layout.push(*sec);
     }
-    shared_index.ok_or("no interface section")?;
+    let shared = shared_index.ok_or("no interface section")?;
     log(format_args!(
-        "MCU address space: {} table pages, root {root:#x}; binding slot 0",
+        "MCU address space: {} table pages, root {root:#x}",
         t.pages.len()
     ));
-    mmu::enable(
-        gpu,
-        &mut Spin,
-        0,
+    Ok(Booted {
+        iface: Iface::default(),
+        tables: t.pages,
         root,
-        mmu::memattr(false),
-        mmu::transcfg(va_bits, false),
-    )
-    .map_err(|e| {
-        log(format_args!("slot 0: {e:?}"));
-        "binding the MCU's address space failed"
-    })?;
-    // From here the GPU may use the memory: a failure stops it before the memory goes.
-    match start(s, gpu, &sections, shared_index, info, core_hz, log) {
-        Ok(iface) => Ok(Booted {
-            iface,
-            tables: t.pages,
-            root,
-            shared: shared_index.unwrap_or(0),
-            next_va: MCU_HOST_VA,
-            free_va: Vec::new(),
-            sections,
-            git_sha,
-        }),
-        Err(why) => {
-            let held = Booted {
-                iface: Iface::default(),
-                tables: t.pages,
-                root,
-                shared: 0,
-                next_va: MCU_HOST_VA,
-                free_va: Vec::new(),
-                sections,
-                git_sha,
-            };
-            held.shut_down(gpu, log);
-            Err(why)
-        }
-    }
+        file,
+        layout,
+        shared,
+        next_va: MCU_HOST_VA,
+        free_va: Vec::new(),
+        sections,
+        git_sha,
+        stale: Vec::new(),
+    })
 }
 
 /// Starts the MCU on the bound address space and brings its interface up (05 §5.5 steps 4 to 9).
 fn start(
     s: &Sleepable,
-    gpu: &Window,
+    gpu: &Mmio,
     sections: &[DmaCoherent<u8>],
     shared_index: Option<usize>,
     info: &panthor::id::Info,
@@ -254,18 +263,13 @@ fn start(
     log: &dyn Fn(core::fmt::Arguments<'_>),
 ) -> Result<Iface, &'static str> {
     let shared = &sections[shared_index.ok_or("no interface section")?];
-    // 4. Start it and wait for the global interface's signal (polled: no handler yet).
+    // Start it and wait for the global interface's signal, polled: the JOB block is masked.
     gpu.write32(r::JOB_INT + r::INT_CLEAR, u32::MAX);
-    log(format_args!("MCU_CONTROL = auto; waiting for the firmware"));
     gpu.write32(r::MCU_CONTROL, 2);
-    let mut booted = false;
-    for _ in 0..1000 {
-        if gpu.read32(r::JOB_INT + r::INT_RAWSTAT) & JOB_GLOBAL != 0 {
-            booted = true;
-            break;
-        }
-        bus::manager().sleep_ms(s, 1);
-    }
+    // Under a millisecond as a rule: watched closely at first, as a frame may be waiting.
+    let booted = soon(s, 1000, || {
+        gpu.read32(r::JOB_INT + r::INT_RAWSTAT) & JOB_GLOBAL != 0
+    });
     let status = gpu.read32(r::MCU_STATUS);
     if !booted {
         log(format_args!(
@@ -278,33 +282,15 @@ fn start(
     }
     gpu.write32(r::JOB_INT + r::INT_CLEAR, u32::MAX);
 
-    // 5. The interface, the configuration, a ping.
+    // The interface, the configuration, a ping.
     let sh = SharedMem(shared);
     let iface = csf::discover(&sh).map_err(|e| {
         log(format_args!("interface: {e:?}"));
         "interface not found"
     })?;
-    log(format_args!(
-        "CSF FW using interface v{}, Features {:#x} Instrumentation features {:#x}",
-        iface.version, iface.features, iface.instr_features
-    ));
-    log(format_args!(
-        "{} command-stream groups of {} streams, {} work registers, MCU_STATUS {status}",
-        iface.groups,
-        iface.streams,
-        iface.work_registers()
-    ));
     csf::configure(&sh, &iface, info.shader_present, core_hz);
     ring(gpu);
-    let acked = |bits| {
-        for _ in 0..100 {
-            if csf::acked(&sh, &iface, bits) {
-                return true;
-            }
-            bus::manager().sleep_ms(s, 1);
-        }
-        csf::acked(&sh, &iface, bits)
-    };
+    let acked = |bits| soon(s, 100, || csf::acked(&sh, &iface, bits));
     if !acked(csf::CONFIG_BITS) {
         log(format_args!(
             "the global configuration was not acknowledged"
@@ -317,58 +303,148 @@ fn start(
         log(format_args!("the ping was not answered"));
         return Err("ping not answered");
     }
-    log(format_args!("firmware configured and answering"));
     Ok(iface)
 }
 
 impl Booted {
-    /// Stops the MCU and frees its memory, in the order 05 §5.7.2 and §5.7.4 give: the JOB
-    /// block masked, the MCU disabled and seen disabled, the caches flushed and slot 0 unbound
-    /// (04 §4.3.2), the L2 down. If the MCU does not stop, or the slot does not unbind, the
-    /// memory is kept forever rather than freed under a GPU that may still use it.
-    pub(crate) fn shut_down(self, gpu: &Window, log: &dyn Fn(core::fmt::Arguments<'_>)) {
+    /// From powered and reset to answering: the L2, the address space on slot 0, the MCU.
+    fn bring_up(
+        &self,
+        s: &Sleepable,
+        gpu: &Mmio,
+        info: &panthor::id::Info,
+        core_hz: u64,
+        log: &dyn Fn(core::fmt::Arguments<'_>),
+    ) -> Result<Iface, &'static str> {
+        // The L2, after the coherency protocol and the system-cache allocation.
+        sky1::program_system_cache(gpu);
+        control::l2_power_up(gpu, &mut Spin, sky1::coherency_protocol(info)).map_err(|e| {
+            log(format_args!("L2 power-up: {e:?}"));
+            "L2 power-up failed"
+        })?;
+        mmu::enable(
+            gpu,
+            &mut Spin,
+            0,
+            self.root,
+            mmu::memattr(false),
+            mmu::transcfg(info.va_bits(), false),
+        )
+        .map_err(|e| {
+            log(format_args!("slot 0: {e:?}"));
+            "binding the MCU's address space failed"
+        })?;
+        start(
+            s,
+            gpu,
+            &self.sections,
+            Some(self.shared),
+            info,
+            core_hz,
+            log,
+        )
+    }
+
+    /// Brings the firmware back on a GPU that has lost its power: every section as the image has
+    /// it (05 §5.7.3, the full reload: right whether or not the halt before it succeeded), then as
+    /// at the first boot.
+    pub(crate) fn restart(
+        &self,
+        s: &Sleepable,
+        gpu: &Mmio,
+        info: &panthor::id::Info,
+        core_hz: u64,
+        log: &dyn Fn(core::fmt::Arguments<'_>),
+    ) -> Result<(), &'static str> {
+        for (mem, sec) in self.sections.iter().zip(&self.layout) {
+            fill(mem, &self.file, sec)?;
+        }
+        if self.bring_up(s, gpu, info, core_hz, log)? == self.iface {
+            Ok(())
+        } else {
+            Err("the firmware came back with another interface")
+        }
+    }
+
+    /// Stops the MCU, in the order 05 §5.7.1, §5.7.2 and §5.7.4 give: halted at its own pace, the
+    /// JOB block masked, disabled and seen disabled, the caches flushed and slot 0 unbound
+    /// (04 §4.3.2), the L2 down. Then the GPU is reset in any case: only that ends what the
+    /// shader cores do for a group still on the firmware, through the other address spaces
+    /// (07 §7.12.1). Whether it was, and so has let go of all the memory it was given.
+    pub(crate) fn stop(
+        &self,
+        s: &Sleepable,
+        gpu: &Mmio,
+        log: &dyn Fn(core::fmt::Arguments<'_>),
+    ) -> bool {
+        // An interface never found is one nothing answers at.
+        if self.iface.groups != 0 {
+            let sh = SharedMem(&self.sections[self.shared]);
+            csf::request_halt(&sh, &self.iface);
+            ring(gpu);
+            if !soon(s, 1000, || {
+                csf::halted(&sh, &self.iface, gpu.read32(r::MCU_STATUS))
+            }) {
+                log(format_args!(
+                    "the firmware did not halt (MCU_STATUS {})",
+                    gpu.read32(r::MCU_STATUS)
+                ));
+            }
+        }
         gpu.write32(r::JOB_INT + r::INT_MASK, 0);
         gpu.write32(r::MCU_CONTROL, 0);
-        let mut stopped = false;
-        for _ in 0..10_000 {
-            if gpu.read32(r::MCU_STATUS) == 0 {
-                stopped = true;
-                break;
-            }
-            bus::manager().delay_us(10);
-        }
-        let unbound = stopped
+        let clean = soon(s, 100, || gpu.read32(r::MCU_STATUS) == 0)
             && control::flush(gpu, &mut Spin, control::Flush::PAGE_TABLES).is_ok()
             && mmu::disable(gpu, &mut Spin, 0).is_ok();
-        if !unbound {
+        if !clean {
             log(format_args!(
-                "the MCU did not stop (MCU_STATUS {}): its memory is kept",
+                "the MCU did not stop (MCU_STATUS {})",
                 gpu.read32(r::MCU_STATUS)
             ));
-            core::mem::forget(self);
-            return;
-        }
-        if let Err(e) = control::l2_power_down(gpu, &mut Spin) {
+        } else if let Err(e) = control::l2_power_down(gpu, &mut Spin) {
             log(format_args!("L2 power-down: {e:?}"));
         }
-        log(format_args!("MCU stopped, slot 0 unbound"));
+        control::soft_reset(gpu, &mut Spin).is_ok()
     }
 }
 
+/// Waits for `done`: 2 ms without letting the processor go, then `ms` more a millisecond at a
+/// time.
+fn soon(s: &Sleepable, ms: u32, mut done: impl FnMut() -> bool) -> bool {
+    for _ in 0..200 {
+        if done() {
+            return true;
+        }
+        bus::manager().delay_us(10);
+    }
+    for _ in 0..ms {
+        if done() {
+            return true;
+        }
+        bus::manager().sleep_ms(s, 1);
+    }
+    done()
+}
+
 /// Rings doorbell 0, after the shared memory's writes (05 §5.6.3 step 4).
-pub(crate) fn ring(gpu: &Window) {
+pub(crate) fn ring(gpu: &Mmio) {
     hal::dma::doorbell_barrier();
     gpu.write32(DOORBELL_GLOBAL, 1);
 }
 
-/// One section's memory, with its initial contents (05 §5.3.4); the rest is zero.
-fn load(tag: &DmaTag, file: &[u8], sec: &Section) -> Result<DmaCoherent<u8>, &'static str> {
-    let mem = tag
-        .coherent::<u8>(sec.size() as usize)
-        .map_err(|_| "no memory for a firmware section")?;
+/// Puts a section's initial contents in `mem` (05 §5.3.4); the rest is zero.
+fn fill(mem: &DmaCoherent<u8>, file: &[u8], sec: &Section) -> Result<(), &'static str> {
+    const ZEROS: [u8; 4096] = [0; 4096];
     let data = file
         .get(sec.data_start as usize..sec.data_end as usize)
+        .filter(|d| d.len() <= mem.len())
         .ok_or("section data outside the file")?;
     mem.copy_from_slice(0, data);
-    Ok(mem)
+    let mut at = data.len();
+    while at < mem.len() {
+        let n = (mem.len() - at).min(ZEROS.len());
+        mem.copy_from_slice(at, &ZEROS[..n]);
+        at += n;
+    }
+    Ok(())
 }

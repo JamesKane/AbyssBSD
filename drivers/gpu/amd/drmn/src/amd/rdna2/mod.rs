@@ -91,6 +91,8 @@ pub(crate) struct Amd {
     /// The page the hubs send faults and aperture misses to, while the
     /// hubs are set up.
     dummy: SpinLock<Option<vm::dma::DmaCoherent<u8>>>,
+    /// The hubs that are set up ([`hub_bit`]).
+    hubs: core::sync::atomic::AtomicU8,
     /// The security processor's ring, once made.
     psp: SpinLock<Option<crate::amd::rdna2::psp::Brought>>,
     /// Whether the audio side of HDMI is prepared (stage R3.4).
@@ -162,6 +164,14 @@ impl core::fmt::Debug for Amd {
     }
 }
 
+/// A hub's bit in [`Amd::hubs`].
+fn hub_bit(hub: amdgpu::rdna2::gmc::Hub) -> u8 {
+    match hub {
+        amdgpu::rdna2::gmc::Hub::Gfx => 1,
+        amdgpu::rdna2::gmc::Hub::Mm => 2,
+    }
+}
+
 /// Reads the identity (two plain reads); `None` if the device does not
 /// answer.
 pub(crate) fn identify(gpu: &Aperture) -> Option<Identity> {
@@ -209,6 +219,7 @@ impl Amd {
             gpu,
             kms: SpinLock::new(None),
             dummy: SpinLock::new(None),
+            hubs: core::sync::atomic::AtomicU8::new(0),
             psp: SpinLock::new(None),
             hdmi_prepared: core::sync::atomic::AtomicBool::new(false),
             clock_khz: core::sync::atomic::AtomicU32::new(0),
@@ -392,10 +403,7 @@ impl Amd {
         }));
         // The interrupt ring is in system memory, which the engine reaches
         // through the GART: the translation hubs first.
-        if self.dummy.lock().is_none() {
-            let _ = self.gmc(amdgpu::rdna2::gmc::Hub::Gfx);
-            let _ = self.gmc(amdgpu::rdna2::gmc::Hub::Mm);
-        }
+        let _ = self.hubs_up();
         if self.irq.start().is_ok() {
             self.log(format_args!(
                 "vertical blanking from the display's interrupt"
@@ -426,10 +434,7 @@ impl Amd {
     /// Makes the interrupt handler's ring and turns the frame-start interrupt
     /// on (stage R2.1).
     pub(crate) fn start_interrupts(&self) -> Result<(), abi::errno::Errno> {
-        if self.dummy.lock().is_none() {
-            let _ = self.gmc(amdgpu::rdna2::gmc::Hub::Gfx);
-            let _ = self.gmc(amdgpu::rdna2::gmc::Hub::Mm);
-        }
+        let _ = self.hubs_up();
         let r = self.irq.start();
         match &r {
             Ok(()) => self.log(format_args!("interrupts on")),
@@ -549,7 +554,45 @@ impl Amd {
             w.read32(hub.reg(Reg::L2Cntl)),
             w.read32(hub.reg(Reg::L1Tlb)),
         ));
-        done.map_err(|_| Errno::EIO)
+        done.map_err(|_| Errno::EIO)?;
+        // With both hubs set up, an address leads to memory only through the
+        // table made here, whatever an engine still runs of the last driver's
+        // work: the function may master the bus.
+        self.hubs
+            .fetch_or(hub_bit(hub), core::sync::atomic::Ordering::AcqRel);
+        if self.are_hubs_up() {
+            gpu.pci().set_bus_master(true);
+        }
+        Ok(())
+    }
+
+    fn are_hubs_up(&self) -> bool {
+        use amdgpu::rdna2::gmc::Hub;
+        self.hubs.load(core::sync::atomic::Ordering::Acquire)
+            == hub_bit(Hub::Gfx) | hub_bit(Hub::Mm)
+    }
+
+    /// Sets both translation hubs up, unless they are, and so lets the
+    /// function master the bus.
+    ///
+    /// # Errors
+    ///
+    /// A hub that did not come up: the function reaches no system memory and
+    /// sends no interrupt.
+    pub(crate) fn hubs_up(&self) -> Result<(), abi::errno::Errno> {
+        use amdgpu::rdna2::gmc::Hub;
+        if self.are_hubs_up() {
+            return Ok(());
+        }
+        self.gmc(Hub::Gfx)?;
+        self.gmc(Hub::Mm)
+    }
+
+    /// Keeps the function off the bus until the hubs are set up again: a
+    /// reset of the chip is next.
+    pub(crate) fn hubs_down(&self, gpu: &Aperture) {
+        gpu.pci().set_bus_master(false);
+        self.hubs.store(0, core::sync::atomic::Ordering::Release);
     }
 
     /// Brings the security processor up as far as the trusted memory zone
@@ -558,7 +601,6 @@ impl Amd {
     /// (the specification: the PSP's addresses go through them).
     pub(crate) fn psp_bring_up(&self, s: &sched::Sleepable) {
         use amdgpu::rdna2::flip;
-        use amdgpu::rdna2::gmc::Hub;
         let Ok(gpu) = self.gpu() else {
             return;
         };
@@ -576,10 +618,7 @@ impl Amd {
                 return;
             }
         };
-        if self.dummy.lock().is_none() {
-            let _ = self.gmc(Hub::Gfx);
-            let _ = self.gmc(Hub::Mm);
-        }
+        let _ = self.hubs_up();
         // The flush registers are set up for the table's write.
         if !self
             .hdp_ready
@@ -1300,10 +1339,7 @@ impl Amd {
         use amdgpu::rdna2::gmc::{Hub, Reg};
         use amdgpu::regs::Window;
         use core::sync::atomic::Ordering::AcqRel;
-        if self.dummy.lock().is_none() {
-            self.gmc(Hub::Gfx)?;
-            self.gmc(Hub::Mm)?;
-        }
+        self.hubs_up()?;
         if self.display_vm.load(core::sync::atomic::Ordering::Acquire) {
             return Ok(());
         }

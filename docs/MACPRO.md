@@ -367,10 +367,32 @@ The planned checks:
 - **The limit then held** for at least 18 minutes of idling (`MSLT` 100, `MSTc` 17, `MSLG` 2), with the CPU and GPUs settling near
   61 °C at 2600 rpm, `TA0V` 40 °C. The fork saw it released at about 58 °C, which a warm machine with undriven GPUs may not reach.
   The processor's clock was not read; the codes are those the fork saw with PROCHOT and 1.2 GHz.
-- **Left:** the same run again once the GPU driver can put the idle D700s in their low state, to see what their heat costs.
+- **The same load with bus 2's GPU at its lowest level** (`si_power=5`; bus 6's still undriven, as it has the monitor), begun at
+  the same GPU temperature: the limit came at **21.5 minutes instead of 15**. At 14 minutes the CPU was at 78.4 °C (81.9 before),
+  the GPUs at 67.7 and 69.1 °C (72.2 and 72.7). Still no plateau: the GPUs gained about 0.5 °C a minute when it ended, at CPU
+  82.0 °C, GPUs 71.5 and 72.6 °C. This run idled 6 minutes first and the other 37 seconds, one run each.
+- **macOS 12.7.6 does not hold the load for 30 minutes either**: `MSLT` left 0 (reading 5) at **18.7 minutes**, begun at the same
+  GPU temperature after 8 minutes of idling, and the guard ended it. The fan's minimum stayed at 790: the SMC alone raised the
+  fan, from 4 minutes on, reaching 2600 at 15. The temperatures did level off, unlike ours: from 8 minutes the CPU stayed at
+  83-84 °C and the GPUs at 71 and 72 °C, with the processor at a steady 100 W and the machine near 187 W. `TA0V` rose from 25.5 to
+  37 °C over the last 12 minutes, as the fan sped up; the limit came with nothing else recorded still rising. `MSLT` was 0 again
+  10 seconds after the load and stayed 0, where ours went to 100 within 2 minutes. One run.
+- **Out of its shelf, macOS holds the same load for the full 30 minutes** (the owner moved the Mac to an open area; nothing else about
+  it was changed): `MSLT` stayed 0 throughout. The CPU levelled off at 80-82 °C and the GPUs at 67 and 68 °C, the fan stayed below
+  1210 rpm where the shelf took it to 2600, and `TA0V` stayed at 27-28 °C. The processor drew the same 100 W. The load began with the
+  GPUs about 3 °C cooler, after 43 minutes of uptime. One run.
+- So the shelf, most likely by returning the warm exhaust to the intake, was behind macOS's limit, and probably had a part in ours:
+  every AbyssBSD run above was made in it. None of them can be used to judge the 30-minute exit.
+- **The 30-minute load in the open, from a power-off, no GPU driver: met.** Begun with the GPUs at 49 and 50 °C after 16 minutes of
+  uptime. No freeze, and the platform limit stayed 0. The fan followed the floor from 1152 to 1785 rpm in 5 minutes and stayed there. The
+  temperatures levelled off within about 6 minutes: CPU 66-67 °C, GPUs 56 and 57 °C, `TA0V` 25-26 °C. In the shelf the same load
+  had the GPUs at 72 and 73 °C, still climbing, when the limit came. One run. The CPU ran about 14 °C cooler than under macOS in the
+  open, with the fan about 600 rpm faster; the processor's power was not read here, so the two are not a strict comparison.
+- So the GPUs that never levelled off belonged to the shelf too.
+- **Left:** the limit that latches (not seen in the open, where it was never set); bus 6's GPU; the GPU stages.
 - **Root port 3 is probably the rear socket that never responded**: it logs three `Transaction` failures at every boot, and again
-  when a Sound Blaster went into that socket. The enclosure is on port 2, at USB 2 speed in either socket; the only cable to
-  hand is suspected.
+  when a Sound Blaster went into that socket. The enclosure ran at USB 2 speed in two sockets with a USB-C
+  to USB-A cable; with a USB-C to USB-C cable through the hub it runs at 5 Gb/s (142 MB/s read), so the first cable is suspected.
 - The fork's machine locked up as its GUI installer started (owner; cause never proven). A processor-only load does not
   clear that: the GPU driver's first runs go in steps, with a guard on the temperatures.
 
@@ -489,7 +511,7 @@ Mesa's RADV takes GCN 1 (GFX6) as FreeBSD packages build it is to check before t
 - fsx and then `fsck_ffs` on the stick.
 - The device tree against FreeBSD's `devinfo` from the capture.
 - A 30-minute full CPU load from a power-off, with the fan policy: no freeze, temperatures
-  plateau, the fan follows the curve. (The first try, 2026-12-23, was
+  plateau, the fan follows the curve. **Met 2026-12-23**, with the Mac in the open (MP4). (The first try, in a shelf, was
   ended by the SMC's platform limit after 15 minutes: see MP4. The fork had seen it only under combined CPU and GPU load. The
   limit's release is also covered by the fake-SMC host tests.)
 - Correctness only; no performance gate (ADR-0023).

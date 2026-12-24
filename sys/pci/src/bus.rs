@@ -34,6 +34,8 @@ pub struct PciBusData {
     pub depth: u8,
     /// What is above the bus, for its functions' requester IDs.
     pub upstream: crate::requester::Upstream,
+    /// The bridge it is behind (none behind a host bridge).
+    pub port: Option<crate::slot::Port>,
 }
 
 impl core::fmt::Debug for PciBusData {
@@ -282,6 +284,13 @@ impl PciChild {
             self.set_command(0, CMD_BUS_MASTER);
         }
     }
+
+    /// Whether the function may master the bus.
+    #[must_use]
+    pub fn is_bus_master(&self) -> bool {
+        let c = self.read16(COMMAND);
+        c != u16::MAX && c & CMD_BUS_MASTER != 0
+    }
 }
 
 /// A function's message-signalled vectors, owned by its driver: dropping
@@ -426,7 +435,9 @@ impl bus::Quiesce for PciChild {
     fn quiesce(&self) -> Result<(), bus::StillRunning> {
         self.set_bus_master(false);
         match self.read16(COMMAND) {
-            // Gone from the bus, or only from our sight.
+            // Gone from the bus, by the word of the port above, or only from
+            // our sight.
+            u16::MAX if crate::slot::is_cut_off(&self.bus) => Ok(()),
             u16::MAX => Err(bus::StillRunning("the function does not answer")),
             c if c & CMD_BUS_MASTER != 0 => {
                 Err(bus::StillRunning("the function still masters the bus"))

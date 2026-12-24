@@ -2,7 +2,8 @@
 //! Southern Islands under `drmn` (docs/GRAPHICS.md section 18): for now, the
 //! GPU is identified and what its power management will start from is logged,
 //! with a survey of its registers to compare with the reference's reads.
-//! Attach only reads: no register is written, bus mastering stays off and no
+//! Attach only reads: no register is written, bus mastering is off (in the
+//! function's PCI command register, where firmware leaves it on) and no
 //! interrupt is asked for, so the firmware's display (which `gop-kms` shows)
 //! is left as it is. Starting power management is asked for later, by the
 //! sysctls of [`power`]. The hardware knowledge is in `amdgpu::si`.

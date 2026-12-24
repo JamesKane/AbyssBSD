@@ -118,6 +118,17 @@ enum Data {
     Out(Mapped<IoBuf, dir::ToDevice>),
 }
 
+impl Data {
+    /// Leaves the buffer to the controller, which may still use it.
+    fn keep(self) {
+        match self {
+            Data::None => {}
+            Data::In(m) => m.keep(),
+            Data::Out(m) => m.keep(),
+        }
+    }
+}
+
 /// A transfer on a ring.
 struct InFlight {
     t: Transfer,
@@ -196,6 +207,20 @@ impl InFlight {
             .get(k)
             .map_or(0, |&l| u64::from(l.saturating_sub(residue)));
         usize::try_from(before + this).unwrap_or(usize::MAX)
+    }
+
+    /// Finishes without its buffer, unless the controller has `stopped`.
+    fn keep_buffer(&mut self, stopped: bool) {
+        if stopped {
+            return;
+        }
+        let data = match &self.iso {
+            Some((shared, _)) => shared.inner.lock().data.take(),
+            None => Some(core::mem::replace(&mut self.data, Data::None)),
+        };
+        if let Some(d) = data {
+            d.keep();
+        }
     }
 
     fn finish(self, r: Result<usize, UsbError>) {
@@ -747,7 +772,39 @@ impl Hc {
             }
         }
         let r = w.result.lock().take().ok_or(UsbError::TimedOut)?;
-        Ok(r)
+        match r.0 {
+            // Aborted for want of an answer: nobody knows how far it got.
+            CompletionCode::CommandAborted | CompletionCode::CommandRingStopped => {
+                Err(UsbError::TimedOut)
+            }
+            _ => Ok(r),
+        }
+    }
+
+    /// Whether the controller, asked to stop an endpoint or to disable a
+    /// slot, is out of its rings: it did, or there was nothing running.
+    fn is_out(r: Result<(CompletionCode, u8), UsbError>) -> bool {
+        use CompletionCode::{ContextState, EndpointNotEnabled, SlotNotEnabled, Success};
+        matches!(
+            r,
+            Ok((
+                Success | ContextState | EndpointNotEnabled | SlotNotEnabled,
+                _
+            ))
+        )
+    }
+
+    /// Runs a command that gives the controller `new` rings. They come back
+    /// for use, or if it refused; if it did not answer, it may have them.
+    fn exec_with<T>(&self, s: &Sleepable, t: Trb, new: T) -> Result<T, UsbError> {
+        match self.exec(s, t) {
+            Ok((CompletionCode::Success, _)) => Ok(new),
+            Ok((c, _)) => Err(error(c)),
+            Err(e) => {
+                core::mem::forget(new);
+                Err(e)
+            }
+        }
     }
 
     /// Bring-up diagnostics for a command that got no completion: the
@@ -968,9 +1025,11 @@ impl Hc {
         stop: bool,
         only: Option<u16>,
     ) {
+        let mut stopped = true;
         if stop {
             self.stops_asked.fetch_add(1, Ordering::AcqRel);
-            let _ = self.exec(s, command::stop_endpoint(slot, dci.get()));
+            // Without an answer, the controller may still be in the rings.
+            stopped = Self::is_out(self.exec(s, command::stop_endpoint(slot, dci.get())));
             self.stops_asked.fetch_sub(1, Ordering::AcqRel);
         }
         let mut dropped = Vec::new();
@@ -1001,7 +1060,8 @@ impl Hc {
                 })
                 .collect()
         };
-        for f in dropped {
+        for mut f in dropped {
+            f.keep_buffer(stopped);
             let r = if f.expired { UsbError::TimedOut } else { why };
             f.finish(Err(r));
         }
@@ -1059,10 +1119,9 @@ impl Hc {
         self.stopping.load(Ordering::Acquire)
     }
 
-    /// Stops the controller: no more DMA; everything outstanding
-    /// completes with `Gone`. Returns whether the controller said it halted.
+    /// Stops the controller: no more DMA. Returns whether it said it halted.
     #[must_use]
-    pub(crate) fn shutdown(&self, s: &Sleepable) -> bool {
+    pub(crate) fn halt(&self, s: &Sleepable) -> bool {
         self.stopping.store(true, Ordering::Release);
         let cmd = self.regs.op32(op::USBCMD);
         self.regs
@@ -1071,6 +1130,12 @@ impl Hc {
         self.regs
             .mmio
             .write32(self.regs.interrupter(rt::IMAN), rt::IMAN_IP);
+        halted
+    }
+
+    /// Completes everything outstanding with `Gone`, after [`Self::halt`].
+    /// A controller that has not `stopped` keeps the buffers.
+    pub(crate) fn fail_all(&self, stopped: bool) {
         let mut gone = Vec::new();
         for cell in &self.slots {
             if let Some(mut sl) = cell.lock().take() {
@@ -1081,14 +1146,14 @@ impl Hc {
                 }
             }
         }
-        for f in gone {
+        for mut f in gone {
+            f.keep_buffer(stopped);
             f.finish(Err(UsbError::Gone));
         }
         let waits: Vec<Arc<CmdWait>> = self.cmd.lock().drain().collect();
         for w in waits {
             w.done.store(true, Ordering::Release);
         }
-        halted
     }
 
     fn endpoint_context(
@@ -1295,9 +1360,14 @@ impl HostController for Hc {
         }
         let r = self.address(s, slot, d);
         if r.is_err() {
-            let _ = self.exec(s, command::disable_slot(slot));
-            if let Some(c) = self.slots.get(usize::from(slot)) {
-                *c.lock() = None;
+            let stopped = Self::is_out(self.exec(s, command::disable_slot(slot)));
+            let made = self
+                .slots
+                .get(usize::from(slot))
+                .and_then(|c| c.lock().take());
+            if !stopped {
+                // The controller may still use its contexts and rings.
+                core::mem::forget(made);
             }
             self.dcbaa.write(usize::from(slot), 0);
         }
@@ -1392,7 +1462,7 @@ impl HostController for Hc {
             Self::write_ctx(&sl.input, self.csz.input_slot(), sc.encode());
             sl.input.bus_addr()
         };
-        self.exec_ok(s, command::configure_endpoint(slot.0, input_addr))?;
+        let rings = self.exec_with(s, command::configure_endpoint(slot.0, input_addr), rings)?;
         let mut g = self
             .slots
             .get(usize::from(slot.0))
@@ -1479,7 +1549,7 @@ impl HostController for Hc {
             Self::write_ctx(&sl.input, self.csz.input_slot(), sc.encode());
             sl.input.bus_addr()
         };
-        self.exec_ok(s, command::configure_endpoint(slot.0, input_addr))?;
+        let rings = self.exec_with(s, command::configure_endpoint(slot.0, input_addr), rings)?;
         let mut g = self
             .slots
             .get(usize::from(slot.0))
@@ -1573,7 +1643,7 @@ impl HostController for Hc {
             Self::write_ctx(&sl.input, self.csz.input_slot(), sc.encode());
             sl.input.bus_addr()
         };
-        self.exec_ok(s, command::configure_endpoint(slot.0, input_addr))?;
+        let built = self.exec_with(s, command::configure_endpoint(slot.0, input_addr), built)?;
         let mut g = self
             .slots
             .get(usize::from(slot.0))
@@ -1592,7 +1662,8 @@ impl HostController for Hc {
     }
 
     fn disable_device(&self, s: &Sleepable, slot: SlotId) {
-        let _ = self.exec(s, command::disable_slot(slot.0));
+        // Without an answer, the controller may still be in its rings.
+        let stopped = Self::is_out(self.exec(s, command::disable_slot(slot.0)));
         let sl = self
             .slots
             .get(usize::from(slot.0))
@@ -1605,7 +1676,12 @@ impl HostController for Hc {
                     gone.extend(r.drain());
                 }
             }
-            for f in gone {
+            if !stopped {
+                // Nor do its contexts and rings go back.
+                core::mem::forget(sl);
+            }
+            for mut f in gone {
+                f.keep_buffer(stopped);
                 f.finish(Err(UsbError::Gone));
             }
         }
@@ -1767,12 +1843,14 @@ impl HostController for Hc {
 
     fn reset_endpoint(&self, s: &Sleepable, slot: SlotId, endpoint: u8) -> Result<(), UsbError> {
         let dci = Self::dci(endpoint).ok_or(UsbError::Invalid)?;
-        match self.exec(s, command::reset_endpoint(slot.0, dci.get()))? {
-            // Not halted: nothing to reset.
-            (CompletionCode::Success | CompletionCode::ContextState, _) => {}
+        let running = match self.exec(s, command::reset_endpoint(slot.0, dci.get()))? {
+            // It was halted, and is stopped now.
+            (CompletionCode::Success, _) => false,
+            // Not halted: nothing to reset, but it may be running.
+            (CompletionCode::ContextState, _) => true,
             (c, _) => return Err(error(c)),
-        }
-        self.cancel(s, slot.0, dci, UsbError::Cancelled, false, None);
+        };
+        self.cancel(s, slot.0, dci, UsbError::Cancelled, running, None);
         Ok(())
     }
 

@@ -10,7 +10,7 @@ use panthor::mmu::{self, Map};
 use vm::dma::{DmaCoherent, DmaTag};
 
 use crate::mcu::TableMem;
-use crate::{Spin, Window};
+use crate::{Hw, Spin};
 
 /// An address space's page tables.
 pub(crate) struct PageTables {
@@ -94,9 +94,9 @@ impl PageTables {
 
 /// Runs `f` (which changes the tables of the address space on `slot`, if it is bound) inside the
 /// update sequence (04 §4.4.1). With no slot, the tables are changed alone: the next bind makes
-/// the GPU see them.
+/// the GPU see them. A command that does not end has the GPU reset.
 pub(crate) fn update<T>(
-    gpu: &Window,
+    d: Hw<'_>,
     slot: Option<usize>,
     start: u64,
     end: u64,
@@ -105,12 +105,18 @@ pub(crate) fn update<T>(
     let Some(slot) = slot else {
         return Ok(f());
     };
-    mmu::lock(gpu, &mut Spin, slot, start, end).map_err(|_| "address space lock")?;
+    let gpu = d.gpu;
+    let hung = |why| {
+        d.hang(why);
+        why
+    };
+    mmu::lock(gpu, &mut Spin, slot, start, end).map_err(|_| hung("address space lock"))?;
     let out = f();
     let flushed = control::flush(gpu, &mut Spin, control::Flush::PAGE_TABLES);
     // Unlocked whatever happened: a region left locked stalls every access to it.
-    mmu::command(gpu, &mut Spin, slot, mmu::CMD_UNLOCK).map_err(|_| "address space unlock")?;
-    flushed.map_err(|_| "cache flush")?;
+    mmu::command(gpu, &mut Spin, slot, mmu::CMD_UNLOCK)
+        .map_err(|_| hung("address space unlock"))?;
+    flushed.map_err(|_| hung("cache flush"))?;
     Ok(out)
 }
 
@@ -156,13 +162,14 @@ impl VaRange {
 }
 
 /// Allocates `size` bytes of kernel buffer and maps it in the address space `pt` (bound to
-/// `slot`, if it is), from `range`.
+/// `slot`, if it is), from `range`. One that could not be mapped whole goes to `kept`, as part of
+/// it may be mapped.
 #[allow(
     clippy::too_many_arguments,
     reason = "an address space's parts, borrowed apart"
 )]
 pub(crate) fn kbo(
-    gpu: &Window,
+    d: Hw<'_>,
     tag: &DmaTag,
     pt: &mut PageTables,
     slot: Option<usize>,
@@ -170,6 +177,7 @@ pub(crate) fn kbo(
     range: &mut VaRange,
     size: u64,
     m: Map,
+    kept: &mut Vec<Kbo>,
 ) -> Result<Kbo, &'static str> {
     let size = size.next_multiple_of(0x1000);
     let mem = tag
@@ -177,8 +185,15 @@ pub(crate) fn kbo(
         .map_err(|_| "no memory for a kernel buffer")?;
     let va = range.take(size).ok_or("address space full")?;
     let pa = mem.bus_addr();
-    update(gpu, slot, va, va + size, || {
+    let k = Kbo { mem, va };
+    let r = update(d, slot, va, va + size, || {
         pt.map(tag, va_bits, va, pa, size, m)
-    })??;
-    Ok(Kbo { mem, va })
+    });
+    match r.and_then(|r| r) {
+        Ok(()) => Ok(k),
+        Err(why) => {
+            kept.push(k);
+            Err(why)
+        }
+    }
 }

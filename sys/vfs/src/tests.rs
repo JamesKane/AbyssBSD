@@ -1852,6 +1852,29 @@ fn nullfs_mounts_a_file_over_a_file_and_shares_its_counts() {
     ns.unmount(&s, &m, false).unwrap();
 }
 
+/// Nobody starts work on the whole of a mount that is being unmounted; one whose unmount failed
+/// takes it again.
+#[test]
+fn a_mount_being_unmounted_is_not_busied() {
+    let ns = tmp();
+    let s = s();
+    mk(&ns, b"/d", NewNode::Directory).unwrap();
+    let m = tmpfs_mount(heap_pages());
+    ns.mount(&s, lookup(&ns, b"/d", true).unwrap(), Arc::clone(&m), b"/d")
+        .unwrap();
+    let (a, b) = (m.try_busy(), m.try_busy());
+    assert!(a.is_some() && b.is_some());
+    drop((a, b));
+    // Returns at once: both guards are gone.
+    assert!(m.begin_unmount(&s));
+    assert!(m.try_busy().is_none());
+    assert!(!m.begin_unmount(&s));
+    m.end_unmount();
+    assert!(m.try_busy().is_some());
+    // The refused one is not counted either.
+    ns.unmount(&s, &m, false).unwrap();
+}
+
 /// A tmpfs that counts the steps of its unmount.
 struct Counted {
     fs: tmpfs::TmpFs,

@@ -177,7 +177,7 @@ impl Controller {
     }
 
     /// An admin command, polled.
-    fn admin_pass(&self, s: &Sleepable, c: &NvmeCommand, data: Data) -> Outcome {
+    fn admin_pass(&self, s: &Sleepable, c: &NvmeCommand, mut data: Data) -> Outcome {
         let mut cmd = command(c);
         let mut admin = self.admin.lock(s);
         let segs: &[vm::dma::Segment] = match &data {
@@ -191,8 +191,13 @@ impl Controller {
         let (status, dw0) = match r {
             Ok(dw0) => (0, dw0),
             // Never completed: as the reset that follows a timeout
-            // would end it.
-            Err(ADMIN_FAILED) => (status::make(0, status::SC_ABORTED_BY_REQUEST, true), 0),
+            // would end it. Without one, the controller may yet carry it
+            // out, so it keeps the buffer.
+            Err(ADMIN_FAILED) => {
+                data.keep();
+                data = Data::None;
+                (status::make(0, status::SC_ABORTED_BY_REQUEST, true), 0)
+            }
             Err(st) => (st, 0),
         };
         Outcome {

@@ -187,7 +187,12 @@ const GLB_PWROFF_TIMER: usize = 0x14;
 const GLB_ALLOC_EN: usize = 0x18;
 const GLB_IDLE_TIMER: usize = 0x80;
 const GLB_ACK: usize = 0x00;
+const GLB_HALT_STATUS: usize = 0x10;
 
+/// Halt, before interface 4.1; from there the state field, whose value 1 is a halt (05 §5.7.1).
+const REQ_HALT: u32 = 1;
+const REQ_STATE_MASK: u32 = 7 << 12;
+const REQ_STATE_HALT: u32 = 1 << 12;
 const REQ_CFG_PROGRESS_TIMER: u32 = 1 << 1;
 const REQ_CFG_ALLOC_EN: u32 = 1 << 2;
 const REQ_CFG_PWROFF_TIMER: u32 = 1 << 3;
@@ -205,13 +210,19 @@ pub fn timer(us: u64, core_hz: u64) -> u32 {
     (v as u32) | 1 << 31
 }
 
+/// How long the shader cores stay powered with nothing to run, in microseconds. The generic order
+/// has 10 ms (05 §5.6.2), at whose end this firmware now and then dies on the Sky1: `MCU_STATUS`
+/// fatal, six times in 112 passes of VectraOS's tests on the same board, and never in 219 with
+/// half an hour. The whole GPU loses its power long before that, when it is idle.
+const SHADERS_OFF_US: u64 = 30 * 60 * 1_000_000;
+
 /// Writes the initial global configuration (05 §5.6.3); the caller then rings doorbell 0.
 pub fn configure(s: &dyn Shared, i: &Iface, shader_present: u64, core_hz: u64) {
     let input = i.glb_input;
     let ack = s.read32(i.glb_output + GLB_ACK);
     s.write32(input + GLB_ALLOC_EN, (shader_present & 0xFFFF_FFFF) as u32);
     s.write32(input + GLB_ALLOC_EN + 4, (shader_present >> 32) as u32);
-    s.write32(input + GLB_PWROFF_TIMER, timer(10_000, core_hz));
+    s.write32(input + GLB_PWROFF_TIMER, timer(SHADERS_OFF_US, core_hz));
     s.write32(input + GLB_PROGRESS_TIMER, 2_560_000);
     s.write32(input + GLB_IDLE_TIMER, timer(800, core_hz));
     let mask = if i.version.has_state_field() {
@@ -231,6 +242,28 @@ pub fn ping(s: &dyn Shared, i: &Iface) {
     let ack = s.read32(i.glb_output + GLB_ACK);
     let req = s.read32(i.glb_input + GLB_REQ);
     s.write32(i.glb_input + GLB_REQ, req & !REQ_PING | !ack & REQ_PING);
+}
+
+/// Why the firmware halted by itself, if it did (05 §5.8): 0x4e a panic, 0x4f its own watchdog.
+pub fn halt_status(s: &dyn Shared, i: &Iface) -> u32 {
+    s.read32(i.glb_output + GLB_HALT_STATUS)
+}
+
+/// Asks the firmware to halt (05 §5.7.1); the caller rings doorbell 0 and waits for [`halted`].
+pub fn request_halt(s: &dyn Shared, i: &Iface) {
+    if i.version.has_state_field() {
+        set_field(s, i.glb_input + GLB_REQ, REQ_STATE_MASK, REQ_STATE_HALT);
+    } else {
+        set_field(s, i.glb_input + GLB_REQ, REQ_HALT, REQ_HALT);
+    }
+}
+
+/// Whether the halt is complete, `mcu_status` being what `MCU_STATUS` reads. Only an interface
+/// with the state field acknowledges it as well.
+pub fn halted(s: &dyn Shared, i: &Iface, mcu_status: u32) -> bool {
+    mcu_status == crate::regs::MCU_HALTED
+        && (!i.version.has_state_field()
+            || s.read32(i.glb_output + GLB_ACK) & REQ_STATE_MASK == REQ_STATE_HALT)
 }
 
 /// Whether the firmware has acknowledged the requests in `bits` (request and acknowledge equal).
@@ -379,6 +412,8 @@ pub const CS_HEAP_ADDRESS: usize = 0xD0;
 /// CS events (06 §6.6.2).
 pub const CS_TILER_OOM: u32 = 1 << 26;
 pub const CS_FATAL_EVENT: u32 = 1 << 30;
+/// `CS_FATAL`'s exception type after which the firmware is not to be trusted (07 §7.10.1).
+pub const CS_UNRECOVERABLE: u32 = 0x41;
 pub const CS_FAULT_EVENT: u32 = 1 << 31;
 
 /// Writes a 64-bit field, low word first.

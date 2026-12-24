@@ -381,6 +381,21 @@ pub(crate) fn reparent_traced(child: &Arc<Process>, debugger: i32) {
     TREE.lock().reparent(child, debugger);
 }
 
+/// `debugger` attaches to `child` (`PT_ATTACH`): it is traced, its
+/// debugger's child, and stopped for it, all at once, as FreeBSD's process
+/// lock makes it. A thread that saw it traced and not yet stopped would
+/// find no stop to report its own event in, park in the attach's, and
+/// still have the event's `SIGTRAP` after a detach, to die of it.
+pub(crate) fn attach(child: &Arc<Process>, debugger: i32) {
+    {
+        let mut tree = TREE.lock();
+        let oppid = tree.parent.get(&child.pid).copied().unwrap_or(0);
+        child.set_traced(oppid, crate::ptrace::Start::Stopped(abi::signal::SIGSTOP));
+        tree.reparent(child, debugger);
+    }
+    child.tell_trace_stop(None);
+}
+
 /// `proc_realparent`: the real parent of traced `child` if it is still
 /// there, else its reaper.
 fn real_parent(tree: &Tree, child: &Process) -> i32 {
@@ -1730,15 +1745,18 @@ impl Process {
     }
 
     /// Starts its tracing (`proc_set_traced`): `oppid` its real parent,
-    /// the default events, and with `first_stop` the attach's stop to
-    /// come.
-    pub(crate) fn set_traced(&self, oppid: i32, first_stop: bool) {
-        {
-            let mut tr = self.trace.lock();
-            tr.oppid = oppid;
-            tr.events = abi::ptrace::PTRACE_DEFAULT;
-            tr.first_stop = first_stop;
-            tr.killed = false;
+    /// the default events, and `start`. If that is stopped,
+    /// [`Self::tell_trace_stop`] is next.
+    pub(crate) fn set_traced(&self, oppid: i32, start: crate::ptrace::Start) {
+        use crate::ptrace::Start;
+        let mut tr = self.trace.lock();
+        tr.oppid = oppid;
+        tr.events = abi::ptrace::PTRACE_DEFAULT;
+        tr.first_stop = start == Start::StopToCome;
+        tr.killed = false;
+        if let Start::Stopped(sig) = start {
+            tr.xthread = None;
+            self.set_trace_stop(sig);
         }
         self.traced.store(true, Ordering::Release);
     }
@@ -1746,8 +1764,11 @@ impl Process {
     /// Ends its tracing (`P_TRACED` cleared); the reporting thread
     /// stays for the resuming request to hand its signal.
     pub(crate) fn clear_traced(&self) {
+        // Under the lock: a thread about to stop for the debugger has, or
+        // finds it gone.
+        let mut tr = self.trace.lock();
         self.traced.store(false, Ordering::Release);
-        self.trace.lock().pptrace = false;
+        tr.pptrace = false;
     }
 
     /// Where `ptrace` requests on it wait.
@@ -2679,20 +2700,23 @@ impl Process {
         }
     }
 
-    /// Starts a stop for the debugger with `sig` (`P_STOPPED_TRACE`):
-    /// every thread but `t` (the reporting one, which parks itself) is
-    /// told to park. With no thread reporting (a transparent attach),
-    /// every thread parks; asleep, in place.
-    pub(crate) fn begin_trace_stop(&self, t: Option<&UserThread>, sig: u32) {
-        {
-            let mut job = self.job.lock();
-            self.suspending.store(true, Ordering::Relaxed);
-            job.stopped = sig;
-            job.trace = true;
-            job.stop_report = true;
-            job.cont_report = false;
-            job.stop_told = false;
-        }
+    /// Marks a stop for the debugger with `sig` (`P_STOPPED_TRACE`), its
+    /// tracing locked; [`Self::tell_trace_stop`] follows, with nothing
+    /// locked.
+    pub(crate) fn set_trace_stop(&self, sig: u32) {
+        let mut job = self.job.lock();
+        self.suspending.store(true, Ordering::Relaxed);
+        job.stopped = sig;
+        job.trace = true;
+        job.stop_report = true;
+        job.cont_report = false;
+        job.stop_told = false;
+    }
+
+    /// Tells every thread but `t` (the reporting one, which parks itself)
+    /// to park for a debugger's stop. With no thread reporting (an
+    /// attach), every thread parks; asleep, in place.
+    pub(crate) fn tell_trace_stop(&self, t: Option<&UserThread>) {
         self.each_thread(|o| {
             if t.is_none_or(|t| o.tid() != t.tid()) {
                 o.interrupt(crate::signal::AST_SUSPEND);

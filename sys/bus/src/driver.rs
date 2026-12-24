@@ -1568,13 +1568,41 @@ impl<D: Driver> StartCx<'_, D> {
 unsafe impl<D: Driver> Send for IrqShim<D> {}
 
 /// What `stop` works with: thread context for bounded waits.
-#[derive(Debug)]
 pub struct StopCx<'a> {
     pub(crate) s: &'a Sleepable,
     pub(crate) running: Option<crate::StillRunning>,
+    /// The bus's way to make sure of it, if it has one.
+    pub(crate) hook: Option<&'a dyn crate::Quiesce>,
+}
+
+impl core::fmt::Debug for StopCx<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("StopCx")
+            .field("running", &self.running)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StopCx<'_> {
+    /// Whether the device has stopped, for a driver that holds buffers lent
+    /// to it ([`vm::dma::Mapped`]): it takes them back if so, and gives them
+    /// up if not. The bus makes sure of it if it can, and the device does
+    /// no DMA after that; otherwise `confirmed` says whether the device
+    /// told the driver so, and `why` what it did not do. Asked once the
+    /// driver has stopped the device; [`Self::still_running`] need not be
+    /// called besides.
+    pub fn has_stopped(&mut self, confirmed: bool, why: &'static str) -> bool {
+        let outcome = match self.hook {
+            Some(h) => h.quiesce(),
+            None if confirmed => Ok(()),
+            None => Err(crate::StillRunning(why)),
+        };
+        if let Err(crate::StillRunning(why)) = outcome {
+            self.still_running(why);
+        }
+        outcome.is_ok()
+    }
+
     /// The device did not confirm that it stopped, and may still use the
     /// memory it was given. Unless its bus can make sure of it
     /// ([`crate::Quiesce`]), the instance and all it holds are then kept
@@ -1656,11 +1684,12 @@ pub(crate) trait Bound: Send + Sync {
     /// driver's `stop` and its instance's drop: the framework frees there
     /// what it holds for the driver that may hold the driver's grants, and
     /// settles, with what the driver said of it, whether the device has
-    /// stopped.
+    /// stopped. `hook` is the bus's way to make sure of that.
     fn detach(
         self: Box<Self>,
         why: StopReason,
         s: &Sleepable,
+        hook: Option<&dyn crate::Quiesce>,
         stopped: &mut dyn FnMut(&DmaOwner, Option<crate::StillRunning>) -> bool,
     ) -> DetachReport;
 }
@@ -1705,6 +1734,7 @@ impl<D: Driver> Bound for Binding<D> {
         mut self: Box<Self>,
         why: StopReason,
         s: &Sleepable,
+        hook: Option<&dyn crate::Quiesce>,
         stopped: &mut dyn FnMut(&DmaOwner, Option<crate::StillRunning>) -> bool,
     ) -> DetachReport {
         // 3. Revoke publications: the device nodes, newest first. (A class's publications are
@@ -1729,7 +1759,11 @@ impl<D: Driver> Bound for Binding<D> {
         // 4. Stop the hardware, and make sure of it: memory the driver
         // gives back meanwhile waits for that.
         self.dma.stopping();
-        let mut cx = StopCx { s, running: None };
+        let mut cx = StopCx {
+            s,
+            running: None,
+            hook,
+        };
         if let Some(d) = self.driver {
             // SAFETY: alive until step 6 below.
             unsafe { d.as_ref() }.stop(&mut cx, why);

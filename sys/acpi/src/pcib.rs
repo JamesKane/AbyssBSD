@@ -340,6 +340,7 @@ impl HostBridge {
                 intx,
                 depth: 0,
                 upstream: pci::requester::Upstream::Host,
+                port: None,
             }),
             segment: found.segment,
             bus: found.bus,

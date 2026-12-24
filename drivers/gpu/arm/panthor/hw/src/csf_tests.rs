@@ -134,6 +134,11 @@ fn timers_count_in_1024_core_cycles() {
     assert_eq!(csf::timer(10_000, 900_000_000), 8790 | 1 << 31);
     assert_eq!(csf::timer(800, 900_000_000), 704 | 1 << 31);
     assert_eq!(csf::timer(10_000, 0), u32::MAX);
+    // Half an hour still fits the field.
+    assert_eq!(
+        csf::timer(1_800_000_000, 1_000_000_000),
+        1_757_812_500 | 1 << 31
+    );
 }
 
 #[test]
@@ -252,4 +257,24 @@ fn a_group_is_programmed_and_started() {
     s.set(g.output, s.read32(g.input));
     assert!(csf::csg_acked(&s, &g, csf::CSG_ENDPOINT_CONFIG));
     assert_eq!(csf::csg_state(&s, &g), csf::CSG_START);
+}
+
+/// The halt request before the state field, and with it.
+#[test]
+fn a_halt_is_asked_for_and_seen() {
+    let s = board(8, 8);
+    let mut i = csf::discover(&s).unwrap();
+    s.set(i.glb_input, 0x480);
+    csf::request_halt(&s, &i);
+    assert_eq!(s.read32(i.glb_input), 0x481);
+    assert!(!csf::halted(&s, &i, 1), "still running");
+    assert!(csf::halted(&s, &i, 2));
+    i.version.major = 4;
+    i.version.minor = 1;
+    s.set(i.glb_input, 0x2480);
+    csf::request_halt(&s, &i);
+    assert_eq!(s.read32(i.glb_input), 0x1480);
+    assert!(!csf::halted(&s, &i, 2), "not acknowledged");
+    s.set(i.glb_output, 0x1000);
+    assert!(csf::halted(&s, &i, 2));
 }

@@ -117,15 +117,19 @@ impl Cursor {
             None,
         );
         if !ok {
-            c.send(Command::Unref { resource: id }, Vec::new(), None);
+            c.send(Command::Unref { resource: id }, Vec::new(), Some(keep));
             return None;
         }
         // The two queues are not ordered with each other: the image is
         // there before the cursor queue is told to show it.
-        c.ask(Command::Flush {
+        let shown = c.ask(Command::Flush {
             resource: id,
             rect: full,
-        })?;
+        });
+        if shown.is_none() {
+            c.send(Command::Unref { resource: id }, Vec::new(), Some(keep));
+            return None;
+        }
         Some((id, keep))
     }
 

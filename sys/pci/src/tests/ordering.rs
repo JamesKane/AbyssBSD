@@ -79,6 +79,7 @@ fn command_writes_are_in_effect_on_return() {
             intx: Vec::new(),
             depth: 0,
             upstream: crate::requester::Upstream::Host,
+            port: None,
         }),
     };
     // A driver's enables: one write each, read back, nothing after.

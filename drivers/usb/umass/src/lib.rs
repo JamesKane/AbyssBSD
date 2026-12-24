@@ -337,6 +337,7 @@ impl Inner {
     /// One try at `bio` on `unit`.
     fn attempt(&self, s: &Sleepable, lane: u16, unit: &Unit, cdb: &Cdb, bio: &mut Bio) -> Try {
         let buf = core::mem::take(&mut bio.buf);
+        let len = buf.len();
         let data = match bio.op {
             BioOp::Flush => Data::None,
             BioOp::Read => Data::In(buf),
@@ -346,6 +347,14 @@ impl Inner {
         let (b, r) = self.t.command(s, lane, unit.lun, cdb, data);
         if bio.op != BioOp::Flush {
             bio.buf = b;
+            // The host controller did not let go of the buffer and keeps it
+            // (`vm::dma::Mapped::keep`): there is nothing to try again with.
+            if bio.buf.len() != len {
+                return Try::Done(Err(match r {
+                    Err(CmdError::Gone) => BioError::Gone,
+                    _ => BioError::Io,
+                }));
+            }
         }
         let sense = match r {
             Ok(0) => return Try::Done(Ok(())),

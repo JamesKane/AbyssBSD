@@ -967,14 +967,17 @@ impl Driver for VtNet {
         Ok(())
     }
 
-    fn stop(&self, _cx: &mut StopCx<'_>, _: StopReason) {
+    fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         net::netif::detach(&self.shared.port);
         self.shared.dev.reset();
+        let stopped = cx.has_stopped(self.shared.dev.status() == 0, "its reset did not finish");
         for t in &self.shared.tx {
             let mut t = t.lock();
             for i in 0..t.sent.len() {
-                if let Some(s) = t.sent[i].take() {
-                    t.done(s);
+                match t.sent[i].take() {
+                    Some(Sent::Buffer(data)) if !stopped => data.keep(),
+                    Some(s) => t.done(s),
+                    None => {}
                 }
             }
         }

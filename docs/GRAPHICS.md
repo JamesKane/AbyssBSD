@@ -286,7 +286,7 @@ right to finish it:
 | `virtio-gpu`, a fenced command | A `Completer` held with the command; an error answer fails it | Fails with `ETIMEDOUT` after 120 s in which the device answered nothing; what the command holds stays the device's. A thread looks for those who only wait to be told. `stop` resets the device, then drops the rest |
 | `/dev/sw_sync` | A `Completer` on its timeline | Closing the timeline drops them |
 | Radeon, a job | The ring's number in memory, looked at | No progress for 2 s: the ring is reset, its jobs count as finished |
-| Mali (`panthor`), a job | The queue's number in memory, looked at | The firmware's progress timeout fails the group. **Open:** firmware that no longer answers its ping is only logged, and its jobs' fences never finish |
+| Mali (`panthor`), a job | The queue's number in memory, looked at | The firmware's progress timeout fails the group. Firmware that stops, or does not answer, is taken for dead: the GPU is reset, then the jobs of the groups on it finish with an error (§17 step 7) |
 
 The two that look at a number have no right to hand out: the number is the device's to write, and one store
 finishes many jobs. They report no failures through `outcome` yet; a program learns of a lost job from the
@@ -734,6 +734,14 @@ succeed. The hardware facts the driver now follows, each learned on the board:
     A size at a rate already given is not added twice; only the base block's first timing is preferred; a
     malformed extension gives no modes. The 4K monitor's connector offers 15 modes (2160p at 60, 50, 30, 25, 24
     Hz; 1080p at 120, 60, 50, 30, 24 Hz; 720p60/50; 576p, 480p, 640x480).
+12. **A lit unit keeps its clock.** `aclk` also runs the unit's translation (TBU) in front of the SMMU. Gated
+    while the unit scans out, it never answers an invalidation, and every `CMD_SYNC` on `smmu1` times out, for
+    the other units too, until the clock runs again. The driver did this at each boot: it switched the clock on,
+    found the transmitter not attached yet, and backed out. In 1 of 12 boots another unit made its context just
+    then (`smmu1: Failed to sync`, `komeda1` not attached). Since 2026-12-24 it asks for the transmitter before
+    it touches the hardware, and an attach that fails later leaves the clock on unless the unit is dark. Measured:
+    the queue stood still for 54 s before the fix; after it, 13 million mappings made and removed (two syncs
+    each) had none late, while two dark units had their clock switched 43,752 times and their reset 29,924 times.
 
 Verified on hardware: EDID read on three monitors; the first mode firmware never ran (1680x1050, an older
 Acer) is stable; the 4K monitor steps through 2160p60 (`Hbr2 x4`), 1080p60 (`Rbr x4`), 1080p120 (`Hbr x4`),
@@ -865,7 +873,7 @@ Mesa's `radeonsi` on a render node, and runs Sway with hardware rendering. The N
 
 ### 16.3 Interrupts, translation hubs, doorbells
 
-- **Interrupts.** `vgapci` enables one MSI message (`hw.vgapci.msi`, on by default), turns bus mastering on and
+- **Interrupts.** `vgapci` enables one MSI message (`hw.vgapci.msi`, on by default) and
   calls the sink the GPU driver registers (`vgapci::InterruptSink`). The interrupt handler's ring (64 KiB,
   2,048 entries, write-back slot after it) is in video memory at BAR0 offset 128 MiB, addressed by its GPU
   address and not snooped; this works with both hubs' contexts off. `drivers/gpu/amd/amdgpu/src/rdna2/ih.rs` has the bring-up,
@@ -1409,11 +1417,12 @@ hang costs a power cycle):
      reports 22 domains, the running display's DPU4 on and the others off, and the GPU's domain
      already on at boot;
    - `sky1_gpupwr0` for `GPUP`, so the GPU's power edge to it is served (the framework brings it
-     to D0; its `_STA` already said on, so its `_ON` did not run). The GPU's kbase-only
+     to D0; its `_STA` already said on, so its `_ON` did not run until step 6). The GPU's kbase-only
      references (`protected-memory-allocator`, `physical-memory-group-manager`, `tzgt`) became
      optional edges: nothing serves the two managers;
    - the order: domain, clocks, `gpu_reset` pulsed 20 µs, `PGCTRL` bit 0 (`0x3e77000` to
      `0x3e77001`), then the GPU. The RCSU is mapped shared with firmware (`GPUP`'s AML uses it).
+     Step 6 puts `GPUP` between the clocks and the reset.
    Interrupts are not claimed yet; nothing has unmasked them.
 3. Address space 0, the firmware image (`arm/mali/arch12.8/mali_csffw.bin`, installed on the
    board, never committed), and the MCU boot. Exit: interface 3.13.0 read back. **Met
@@ -1434,17 +1443,13 @@ hang costs a power cycle):
      `/boot/firmware/arm/mali/arch12.8/` (FreeBSD's place for it), through the kernel's firmware
      reader. To install it on the board's AbyssBSD root: copy it from the board's FreeBSD (same
      path) — it is Arm's, redistributable, and not in this repository.
-   Not yet: the JOB, MMU and GPU interrupts; the watchdog ping; halt, suspend and recovery.
-   Detach (and shutdown) stops a running MCU before its memory goes: the JOB block masked,
-   `MCU_CONTROL` 0 and seen 0, the caches flushed and slot 0 unbound, the L2 down; if the MCU does
-   not stop, the memory is kept rather than freed under it. A failed boot after slot 0 is bound
-   does the same.
+   The interrupts and the ping came with step 4, halt and suspend with step 6.
+   Detach (and shutdown) stops a running MCU before its memory goes: the JOB block masked, the
+   firmware asked to halt, `MCU_CONTROL` 0 and seen 0, the caches flushed and slot 0 unbound, the
+   L2 down; then a soft reset in any case, and if that fails the memory is kept rather than freed
+   under it (step 6). A failed boot after slot 0 is bound does the same.
 
    Open:
-   - **`GPUP`'s order against the domain.** On this board the firmware leaves both the domain and
-     `GPUP`'s power resource on, so `_ON` has never run here. Were `_STA` to read off,
-     `sky1_gpupwr0` would run `_ON` (power gates and the memory repair) before panthor votes the
-     domain on: whether that order is right is not established (a question for the wall).
    - **A crash leaves the MCU running.** A panic or a watchdog reset skips detach, so slot 0
      stays bound across a warm reset into the next system (FreeBSD by default). Whether FreeBSD's
      driver then initialises the GPU has not been tried.
@@ -1468,8 +1473,8 @@ hang costs a power cycle):
      - the firmware's watchdog ping every 12 s;
      - per-file VMs with their own address-space slots and kernel ranges, binds through the 04
        §4.4 lock, flush, unlock sequence;
-     - groups made resident on a free group slot until destroyed (no time-slicing yet: `EBUSY`
-       when all eight are taken);
+     - groups made resident on a free group slot when they first have work (since then: a group
+       with nothing in flight gives its slot up to one that needs it);
      - each queue's sync object as the job's fence;
      - tiler heaps and their out-of-memory growth (08);
      - files' cleanup deferred to the driver's thread.
@@ -1582,10 +1587,73 @@ hang costs a power cycle):
      kernel. One run each; neither side was tuned.
 
    Open:
-   - **Scheduling.** Groups stay resident until destroyed; with more than eight groups, creation
-     fails with `EBUSY`. Time-slicing, priorities and suspend and resume (07) are owed.
-   - **Not done:** halt, suspend and resume, recovery after a hang (07 §7.10), and the
-     protected-mode paths.
+   - **Scheduling.** A group that finds no free slot takes that of one with nothing in flight.
+     Time-slicing between groups that all have work, and priorities (07), are owed.
+   - **Not done:** the protected-mode paths. And a time limit for a job (07 §7.10.3): a stream
+     that branches to itself was still running after 10 s, as the firmware's progress timeout
+     does not end it. It holds up its own client only, and ends with it.
+6. The GPU's power, off when it is idle (`bus::powered`, DRIVER-MODEL.md §8.5). **Met
+   (2026-12-23).** After 50 ms with no job the driver suspends the groups, halts and stops the
+   firmware, and the framework takes the supplies down; the next request that needs the GPU brings
+   them up, resets the GPU and loads the firmware again. `dev.panthor.0.power` says whether it is
+   on and how often it was switched off.
+   - **The order**, data in the Sky1 description: the SCMI power domain, the four clocks, `GPUP`'s
+     power resource, `gpu_reset` for 20 µs. Off is the reverse. VectraOS, on this same board, had
+     cycled everything but the domain; the domain going off was tried here first, after a run
+     without that step.
+   - **`GPUP`'s `_STA` is not to be believed.** The firmware leaves it reading on with `_ON` never
+     run: `PGCTRL` read `0x3e77000` at our first access, and `0x3e77ffc` once `_ON` has run. So the
+     sequence runs `_ON` whatever `_STA` says, and checks `_STA` after.
+   - **`gpu_rcsu_reset` is never pulsed.** It clears what `_ON` set, and the GPU's next access
+     ends in an SError (VectraOS's finding, not repeated here).
+   - **What was run**, each with the domain cycling and without: `pt_job N idle MS`, one group
+     whose later jobs use registers the first one loaded, 70 power cuts, every sum right; 12
+     concurrent `gl_frames`; faulting streams; Sway with glmark2's jellyfish.
+
+     | A job after | took (mean of 49) | at most |
+     |---|---|---|
+     | 0 ms idle | 20 µs | 24 µs |
+     | 20 ms idle | 23 µs | 27 µs |
+     | 150 ms idle: the GPU was off | 1,300 µs | 1,462 µs |
+
+     Frames under load are as before: `gl_frames` 0.068 ms (0.067), jellyfish 5,093 and 5,297
+     frames a second in one run each (5,056 and 5,226).
+   - **Detach**, with the GPU asleep and a file of the render node open, and under a rendering
+     client: both returned with no grant left, and the driver attached again and ran its jobs.
+   - **Open: what it saves is not known.** No power sensor of the board is known to us, and the
+     temperatures do not show a difference: the mean of the 13 zones, four minutes each, was
+     46.0 °C kept on, 46.3 asleep, 46.3 kept on, 46.2 asleep. (The job that kept the GPU on ended
+     some 15 s before each reading did.) The firmware reports both supplies off, but `PGCTRL`
+     comes back with bit 0 set, which only the driver sets: that register, at least, keeps its
+     value. Whether the GPU's own power is cut needs a meter at the board's supply, or a GPU
+     register looked at after a cycle without the `gpu_reset` pulse, which clears it either way.
+7. Recovery when the firmware dies (X20). **Met (2026-12-23).**
+   - **What tells of it:** the microcontroller's status changing with nobody having stopped it (an
+     interrupt), a group request or an address-space command not answered, a stream's
+     unrecoverable error, and the ping every 12 s.
+   - **What is done**, on the driver's thread: the GPU is reset first, as until then it may still
+     write what a job was to write. Then the groups that were on the firmware are lost: their jobs
+     finish with an error, and their state reads timed out and innocent. The firmware is loaded
+     again. Groups suspended in memory go on. A submission meanwhile waits.
+   - **A GPU that does not reset** keeps its power, every job fails, and nothing it was given is
+     freed while the driver is attached. Detaching tries again, and if the GPU still does not stop,
+     the framework keeps the instance (DRIVER-MODEL.md §8.4). The real GPU has always reset; a
+     kernel test runs the path with registers that are RAM (`a_gpu_that_does_not_stop_is_kept`).
+   - **Stopping always ends in a reset**, at detach and before the supplies go. The microcontroller
+     being off and its address space unbound does not end what the shader cores do for a group
+     still on the firmware, through that group's own address space.
+   - A group whose start was not answered keeps its slot until the reset. Before, it was forgotten,
+     and destroying it freed memory the firmware might have been using.
+   - **What was run** on the board, with `dev.panthor.0.test_hang`, which stops the
+     microcontroller behind the driver's back (`pt_job N hang KIND`): 31 times seen by the
+     interrupt, the job released after 10.9 ms; 3 times left to the ping, 11.6 s; each time a
+     suspended group went on with its registers and a new one worked. Four more under 12
+     `gl_frames`, which all finished. A detach with the firmware stopped and a job in flight.
+     After it all glmark2's jellyfish ran at 5,209 and 5,199 frames a second.
+   - **Why it dies by itself** was found by VectraOS on this board: now and then when the firmware's
+     timer powers the shader cores off, 10 ms after the last work (6 times in 112 passes of its
+     tests, never in 219 with half an hour). We had the 10 ms too; it is half an hour now, and the
+     GPU as a whole goes off after 50 ms (step 6). We have not seen such a death ourselves.
 
 ## 18. Southern Islands on the Mac Pro 2013 (two FirePro D700)
 
@@ -1713,7 +1781,10 @@ does not publish its ACPI tables.
 - **Attach.** `vgapci` maps a Southern Islands GPU's BAR 2 and nothing else: no video memory, DMA,
   interrupt or bus mastering. `drmn` takes it before the RDNA2 path, reads the memory size (all
   ones: no answer; zero: not initialised by firmware) and the leakage register, and decodes its
-  BIOS from `VFCT` without running a table. It writes no register. `gop-kms` keeps the display.
+  BIOS from `VFCT` without running a table. It writes no register of the GPU, but turns bus mastering off
+  in its PCI command register, which Apple's firmware leaves on (both GPUs, found 2026-12-24). `gop-kms`
+  keeps the display. To check at the next GPU session: that the picture does not change at that moment
+  (nobody watched the screen in the run of 2026-12-24).
   The first boot on the machine will therefore log each GPU's leakage value. Tested by a register
   model (`amdgpu::si`); the `vgapci` and `drmn` glue has no model and has not run on the GPUs.
 
@@ -2449,7 +2520,25 @@ one left running.
 step's log line is on the screen before a hang; a first run on bus 2, whose first switch matches the machine's only up
 to the thermal range.
 
-**Nothing here can run yet: AbyssBSD has not booted on the Mac Pro** ([MACPRO.md](MACPRO.md) MP4).
+**On the machine (2026-12-23, `f755f348`), all five steps on bus 2** ([MACPRO.md](MACPRO.md) MP4), `kldload amdgpu` by hand from a
+cold boot:
+
+- both GPUs attach; the survey agrees with the captures wherever they read the register; both memory engines are stopped, both
+  links at 8 GT/s;
+- the checks alone: bus 2 (`drmn0`) passes, bus 6 (`drmn1`) reports controller 5 with a blank of **461 µs**, then refuses with
+  `DisplaysOn(32)`;
+- **step 1 on bus 2** finished, and 40 of the 41 previewed settings read back. The other is no fault: `0x52c`
+  (`VM_PRT_APERTURE0_LOW_ADDR`) holds 28 bits and the reference writes 32, so it is always listed;
+- the machine idled for a minute after it without trouble, then was powered off.
+- **steps 1 to 4 on bus 2**, on the next cold boot: the memory engine loaded and trained, power management enabled, level 0 and
+  57 °C read from the GPU, and `si_shutdown` ended in `shut down` without a failure. It ran for about ten seconds, too short to
+  say anything of heat. Of the previewed settings `a293` and `23a2` read differently from the boot before, at power on: they are
+  taken for whatever the registers wake up with, and the golden settings write both.
+- **all five steps on bus 2**, on the third cold boot: level 0, 49 °C, and the watching began. 25 minutes later, under a
+  processor load, `asmc` reported the Mac's power limit, and the watching switched to the low state (`state: 4, low_only`), back
+  when it lifted for half a minute, and to the low state again. Every switch succeeded. What it did for the machine's heat is in
+  MACPRO.md MP4.
+
 The stick also needs `tahiti_smc.bin` and `tahiti_mc.bin` (AMD's firmware, not in this repository)
 in `/lib/firmware/amdgpu/`. Heat and the Mac's power limit are watched (18.28). None of that has run on hardware, so **the
 first runs are made on an idle machine.**
@@ -2458,7 +2547,7 @@ first runs are made on an idle machine.**
 saved log buffer and serial port are written as a line is printed, but the screen's terminal draws
 later. (That a line is on the screen by then has not been tested on hardware.) A run that wrote
 logs the attach's reads again at its end: the survey, the golden preview (after step 1 it should
-list none of the 41; anything listed is a finding) and the link. If power management runs, it also
+list `0x52c` alone of the 41; anything else listed is a finding) and the link. If power management runs, it also
 logs the **current power level and temperature** (`0x1e6` bits 4 to 7; `0x1c5` bits 9 to 17, in
 degrees). That is the check of step 5 beyond the messages' answers: at idle, with the first switch
 made, the reference's GPUs read level 0. If the clock registers `set_up` reads differ from the

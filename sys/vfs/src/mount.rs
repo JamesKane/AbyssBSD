@@ -15,7 +15,7 @@ use alloc::boxed::Box;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::any::Any;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use abi::errno::Errno;
 use sched::lock::{LockClass, Mutex};
@@ -442,6 +442,10 @@ pub struct Mount {
     root: Once<Weak<Vnode>>,
     /// An unmount is under way (`MNTK_UNMOUNT`).
     unmounting: AtomicBool,
+    /// Those at work on the whole of it ([`Mount::try_busy`], `mnt_lockref`), and the unmount
+    /// that waits for them.
+    busy: AtomicUsize,
+    idle: WaitQueue,
     /// The mounts layered on this one (nullfs's, `mnt_uppers`): told of
     /// files that go, and keeping this one mounted.
     uppers: PreemptLock<Vec<(u64, Weak<Mount>)>>,
@@ -574,6 +578,18 @@ impl FileSystem for DeadFs {
     }
 }
 
+/// A mount that is not unmounted meanwhile ([`Mount::try_busy`]).
+#[derive(Debug)]
+pub struct Busy<'a>(&'a Mount);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        if self.0.busy.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.idle.wake_all();
+        }
+    }
+}
+
 impl core::fmt::Debug for Mount {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Mount({:#x}, {})", self.id, self.info.type_name)
@@ -664,6 +680,8 @@ impl Mount {
             covered: PreemptLock::new(None),
             root: Once::new(),
             unmounting: AtomicBool::new(false),
+            busy: AtomicUsize::new(0),
+            idle: WaitQueue::new(),
             uppers: PreemptLock::new(Vec::new()),
             has_uppers: AtomicBool::new(false),
         })
@@ -778,9 +796,27 @@ impl Mount {
         self.unmounting.load(Ordering::Acquire)
     }
 
-    /// Marks an unmount under way: `false` if one already is.
-    pub(crate) fn begin_unmount(&self) -> bool {
-        !self.unmounting.swap(true, Ordering::AcqRel)
+    /// Keeps it from being unmounted while the caller works on all of it, such as writing out what
+    /// is dirty: `None` if an unmount is under way, which does that itself (`vfs_busy` with
+    /// `MBF_NOWAIT`). An unmount waits for the guard to go, so its holder does not unmount.
+    #[must_use]
+    pub fn try_busy(&self) -> Option<Busy<'_>> {
+        // Counted before the flag is read, as the unmount sets the flag before it reads the
+        // count: one of the two sees the other.
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        let held = Busy(self);
+        (!self.unmounting.load(Ordering::SeqCst)).then_some(held)
+    }
+
+    /// Marks an unmount under way, once nobody works on the whole mount any more: `false` if one
+    /// already is.
+    pub(crate) fn begin_unmount(&self, s: &Sleepable) -> bool {
+        if self.unmounting.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        self.idle
+            .wait_until(s, || self.busy.load(Ordering::SeqCst) == 0);
+        true
     }
 
     /// An unmount failed: another may try.

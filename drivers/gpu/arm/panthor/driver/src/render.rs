@@ -63,8 +63,9 @@ impl DrmDriver for Render {
                 if u::u32_at(arg, 4) != 0 {
                     return Err(Errno::EINVAL);
                 }
+                let on = d.wake(cx.sleepable())?;
                 let mut core = d.live(cx.sleepable())?;
-                d.vm_destroy(&mut core, file, u::u32_at(arg, 0))?;
+                d.hw(&on).vm_destroy(&mut core, file, u::u32_at(arg, 0))?;
                 Ok(0)
             }
             u::VM_BIND => self.vm_bind(cx, arg),
@@ -130,8 +131,10 @@ impl DrmDriver for Render {
                 if u::u32_at(arg, 4) != 0 {
                     return Err(Errno::EINVAL);
                 }
+                let on = d.wake(cx.sleepable())?;
                 let mut core = d.live(cx.sleepable())?;
-                d.group_destroy(&mut core, file, u::u32_at(arg, 0))?;
+                d.hw(&on)
+                    .group_destroy(&mut core, file, u::u32_at(arg, 0), cx.sleepable())?;
                 Ok(0)
             }
             u::GROUP_SUBMIT => self.group_submit(cx, arg),
@@ -147,8 +150,9 @@ impl DrmDriver for Render {
                 Ok(0)
             }
             u::TILER_HEAP_CREATE => {
+                let on = d.wake(cx.sleepable())?;
                 let mut core = d.live(cx.sleepable())?;
-                let (h, ctx, first) = d.heap_create(
+                let (h, ctx, first) = d.hw(&on).heap_create(
                     &mut core,
                     file,
                     u::u32_at(arg, 0),
@@ -248,6 +252,8 @@ impl Render {
         for sops in &all {
             d.wait_syncs(cx, sops)?;
         }
+        // After the waits: a program may wait long.
+        let on = d.wake(cx.sleepable())?;
         for (k, e) in elems.iter().enumerate() {
             let (op, handle, off, va, size) = (
                 u::u32_at(e, 0),
@@ -272,7 +278,8 @@ impl Render {
                     } else {
                         let gem = cx.gem(handle).ok_or(Errno::EINVAL)?;
                         let mut core = d.live(cx.sleepable())?;
-                        d.vm_map(&mut core, file, vm_id, op, va, size, Some((gem, off)))
+                        d.hw(&on)
+                            .vm_map(&mut core, file, vm_id, op, va, size, Some((gem, off)))
                     }
                 }
                 u::OP_UNMAP => {
@@ -280,7 +287,7 @@ impl Render {
                         Err(Errno::EINVAL)
                     } else {
                         let mut core = d.live(cx.sleepable())?;
-                        d.vm_map(&mut core, file, vm_id, op, va, size, None)
+                        d.hw(&on).vm_map(&mut core, file, vm_id, op, va, size, None)
                     }
                 }
                 _ => Err(Errno::EINVAL),
@@ -292,6 +299,7 @@ impl Render {
                 return Err(e);
             }
         }
+        drop(on);
         // The binds are done: their signals carry finished fences.
         for sops in &all {
             d.signal_syncs(
@@ -351,8 +359,9 @@ impl Render {
             }
             queues.push((p, size));
         }
+        let on = d.wake(cx.sleepable())?;
         let mut core = d.live(cx.sleepable())?;
-        let h = d.group_create(
+        let h = d.hw(&on).group_create(
             &mut core,
             cx.file_id(),
             u::u32_at(arg, 48),
@@ -399,10 +408,17 @@ impl Render {
             d.wait_syncs(cx, sops)?;
             let mut tries = 0;
             let fence = loop {
+                // A hold for the submission alone: with the job in flight the GPU stays on by
+                // itself ([`crate::Hw::suspend`]).
+                let on = d.wake(cx.sleepable())?;
                 let mut core = d.live(cx.sleepable())?;
-                match d.submit(&mut core, cx.file_id(), handle, *q, *addr, *size, *flush) {
+                match d
+                    .hw(&on)
+                    .submit(&mut core, cx.file_id(), handle, *q, *addr, *size, *flush)
+                {
                     Err(Errno::EAGAIN) if tries < 5000 => {
                         drop(core);
+                        drop(on);
                         tries += 1;
                         bus::manager().sleep_ms(cx.sleepable(), 1);
                     }
@@ -459,7 +475,7 @@ impl Dev {
         Ok(())
     }
 
-    fn dev_query(&self, cx: &IoctlCx<'_>, arg: &mut [u8]) -> Result<usize, Errno> {
+    fn dev_query(self: &Arc<Self>, cx: &IoctlCx<'_>, arg: &mut [u8]) -> Result<usize, Errno> {
         let (ty, size, ptr) = (
             u::u32_at(arg, 0),
             u::u32_at(arg, 4) as usize,
@@ -508,13 +524,10 @@ impl Dev {
                 if flags & !0xFF != 0 || (flags >> 1 & 7) > 2 {
                     return Err(Errno::EINVAL);
                 }
+                let on = self.wake(cx.sleepable())?;
                 let t0 = sched::now_ns();
                 if flags & 1 != 0 {
-                    u::put_u64(
-                        &mut out,
-                        8,
-                        self.regs.read_counter(panthor::regs::TIMESTAMP),
-                    );
+                    u::put_u64(&mut out, 8, on.gpu.read_counter(panthor::regs::TIMESTAMP));
                 }
                 if flags >> 1 & 7 != 0 {
                     let ns = sched::now_ns();
@@ -525,15 +538,11 @@ impl Dev {
                     u::put_u64(
                         &mut out,
                         32,
-                        self.regs.read_counter(panthor::regs::CYCLE_COUNT),
+                        on.gpu.read_counter(panthor::regs::CYCLE_COUNT),
                     );
                 }
                 if flags & 1 << 4 != 0 {
-                    u::put_u64(
-                        &mut out,
-                        16,
-                        self.regs.read64(panthor::regs::TIMESTAMP_OFFSET),
-                    );
+                    u::put_u64(&mut out, 16, on.gpu.read64(panthor::regs::TIMESTAMP_OFFSET));
                 }
                 if flags & 1 << 6 != 0 {
                     u::put_u64(&mut out, 0, self.timer_hz);

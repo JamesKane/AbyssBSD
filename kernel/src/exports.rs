@@ -38,6 +38,7 @@ pub(crate) fn keep() {
         bus::driver::AttachCx::mmio_bytes,
         bus::driver::AttachCx::mmio_bytes_shared,
         bus::driver::AttachCx::power_domain,
+        bus::driver::AttachCx::power_sequence,
         bus::driver::AttachCx::reset,
         bus::driver::Ledger::outstanding,
         bus::driver::StopCx::still_running,
@@ -340,9 +341,10 @@ pub(crate) fn keep() {
     // What the modules' inlined atomics read (`hal::atomic::cas`, `fetch_add_acquire`).
     #[cfg(target_arch = "aarch64")]
     export::keep!(&raw const hal::atomic::LSE);
-    // The Sky1 display's.
+    // The Sky1 display's, and its GPU's supply.
     #[cfg(target_arch = "aarch64")]
     export::keep!(
+        acpi::power::resources,
         acpi::properties::integer,
         bus::driver::AttachCx::region,
         bus::manager::Manager::console_retarget,
@@ -361,6 +363,7 @@ pub(crate) fn keep() {
         arc_gpio,
         arc_clock,
         arc_domain,
+        arc_power_domain,
         arc_reset,
         arc_managed,
         arc_card,
@@ -493,6 +496,7 @@ drop_slow!(arc_ledger, bus::driver::Ledger);
 drop_slow!(arc_gpio, bus::gpio::GpioSource);
 drop_slow!(arc_clock, bus::provider::ClockSource);
 drop_slow!(arc_domain, bus::provider::DomainSource);
+drop_slow!(arc_power_domain, dyn bus::provider::PowerDomain);
 drop_slow!(arc_reset, bus::provider::ResetSource);
 drop_slow!(arc_managed, dyn bus::powered::Managed);
 drop_slow!(arc_card, drm::card::Card);

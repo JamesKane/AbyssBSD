@@ -89,6 +89,7 @@ pub fn secondary(
             intx,
             depth: f.depth + 1,
             upstream: child.bus.upstream.behind(f.addr, express),
+            port: Some(crate::slot::Port::new(f.addr, &f.caps, &child.bus)),
         },
     ))
 }

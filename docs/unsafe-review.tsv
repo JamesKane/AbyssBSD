@@ -149,7 +149,7 @@ kernel/src/syscall/socket.rs	3e52f774f6b2e133	1	46646038+	review agents (Claude 
 kernel/src/syscall/thr.rs	36366ff12b190a2a	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/time.rs	f41a319cdece141f	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/timers.rs	b8fc3210d104fa11	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/tests.rs	a2befc2e7fe0e1a6	52	c7bf758a+	review agent (Claude Opus 5.6), reading only, two rounds of the X21 change; the second's fixes by the lead, tested, not reviewed again
+kernel/src/tests.rs	a1488f19fca73799	55	c7e31061+	review agent (Claude Opus 5.6), reading only, of the X17 tail's a_gpu_that_does_not_stop_is_kept
 kernel/src/threads.rs	cf5b8e31f2d18c1b	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/time.rs	39106e985aa2de00	19	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/timers.rs	17f74f90381a0cf5	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -281,7 +281,7 @@ sys/vfs/src/vnode.rs	15980f3edc5925c6	3	29297bed	review agents (Claude Sonnet 5.
 sys/virtio/src/tests.rs	3cb351880d8403c4	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/vm/src/dma.rs	2c4f1ef46e94db83	24	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
 sys/vm/src/dma/owner.rs	732fb4a75865fba6	3	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
-sys/vm/src/dma/tests.rs	8bcbbca466573902	15	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
+sys/vm/src/dma/tests.rs	22fbd58eb33c43d6	16	7c6d1021+	review agent (Claude Opus 5.6), reading only, one round
 sys/vm/src/map/tests.rs	7ba4fcef31bea366	5	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 sys/vm/src/object.rs	702d13accb86bbbb	25	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 sys/vm/src/object/reserv.rs	f03d3464c43936f3	4	ceb84c49+	review agent (Claude Sonnet 5.5), reading only

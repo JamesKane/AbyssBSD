@@ -90,6 +90,8 @@ pub fn exports() {
     export::keep!(
         core::ptr::drop_in_place::<alloc::sync::Arc<crate::driver::Ledger>>,
         crate::devnode::DevNode::revoke,
+        crate::driver::StopCx::has_stopped,
+        crate::driver::StopCx::still_running,
         crate::driver::publish_source,
         crate::driver::witness_sources,
         crate::manager::Manager::hold_irq,
@@ -97,10 +99,13 @@ pub fn exports() {
         // Every binding's detach, inlined where a module's driver is.
         crate::manager::try_manager,
         crate::powered::end,
+        crate::manager::Manager::provide,
+        crate::manager::try_sleep_ms,
         crate::sysctl::device_node,
         // A module's inlined lock takes its class's address.
         &raw const crate::driver::SERIALIZER,
     );
     provider::exports();
+    powered::exports();
     gpio::exports();
 }

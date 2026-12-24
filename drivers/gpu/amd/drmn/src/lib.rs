@@ -78,6 +78,17 @@ pub struct Drmn {
     backend: Backend,
 }
 
+/// Ends the bus mastering firmware may have left on (Apple's does on both of
+/// the Mac Pro's GPUs): the GPU reaches system memory only once its backend
+/// says so, which Southern Islands never does. The display firmware set up
+/// reads video memory, which needs none.
+fn keep_off_the_bus(gpu: &vgapci::Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)) {
+    if gpu.pci().is_bus_master() {
+        gpu.pci().set_bus_master(false);
+        log(format_args!("firmware left bus mastering on; now off"));
+    }
+}
+
 impl Driver for Drmn {
     const NAME: &'static str = "drmn";
     const IDS: Ids = Ids::Nexus(&["drmn-amd"]);
@@ -102,8 +113,7 @@ impl Driver for Drmn {
                 ) =>
             {
                 amd::si::identify(&aperture, chip, &log)?;
-                // A detach turns it off.
-                aperture.pci().set_bus_master(true);
+                keep_off_the_bus(&aperture, &log);
                 let power = amd::si::power::SiPower::new(name, registers.0.clone());
                 Ok(Self {
                     backend: Backend::SouthernIslands {
@@ -113,8 +123,6 @@ impl Driver for Drmn {
             }
             VENDOR_AMD => match amd::rdna2::identify(&aperture) {
                 Some(id) => {
-                    // A detach turns it off.
-                    aperture.pci().set_bus_master(true);
                     log(format_args!(
                         "AMD GPU 1002:{:04x} (revision {:02x}), {} MiB of video memory, \
                          platform security processor {}; no driver beyond this yet",
@@ -123,6 +131,7 @@ impl Driver for Drmn {
                         id.vram_mib,
                         if id.psp_ready { "ready" } else { "not ready" },
                     ));
+                    keep_off_the_bus(&aperture, &log);
                     Ok(Self {
                         backend: Backend::Amd(Arc::new_cyclic(|me| {
                             amd::rdna2::Amd::new(name, registers.0.clone(), me.clone())

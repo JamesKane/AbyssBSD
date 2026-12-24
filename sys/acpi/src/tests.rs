@@ -201,6 +201,40 @@ mod hand {
         assert_eq!(crate::power::consumers(node(&i, "\\PRB")), 1);
     }
 
+    /// A supply one consumer switches: `_ON` runs though `_STA` says on already, and one that does
+    /// not read as asked afterwards is a failure.
+    #[test]
+    fn a_supply_is_switched_whatever_it_says_first() {
+        let pr = |n: &str, on: &[u8]| {
+            power_resource(
+                n,
+                0,
+                0,
+                &cat(&[
+                    &name_op("STAT", &int(1)),
+                    &method("_STA", 0, &ret(&name("STAT"))),
+                    &method("_ON", 0, on),
+                    &method("_OFF", 0, &store(&[0x00], &name("STAT"))),
+                ]),
+            )
+        };
+        let good = cat(&[&store(&[0x01], &name("STAT")), &count("\\ONS")]);
+        let body = cat(&[
+            &name_op("ONS", &[0x00]),
+            &pr("PRA", &good),
+            &pr("PRB", &count("\\ONS")),
+        ]);
+        let mut i = load(&dsdt(&body));
+        let all = [node(&i, "\\PRA"), node(&i, "\\PRB")];
+        assert!(crate::power::switch(&mut i, &all, true, &mut Quiet));
+        assert_eq!(eval_int(&mut i, "\\ONS"), 2);
+        assert!(crate::power::switch(&mut i, &all, false, &mut Quiet));
+        assert_eq!(eval_int(&mut i, "\\PRA.STAT"), 0);
+        // PRB's `_ON` leaves it off.
+        assert!(!crate::power::switch(&mut i, &all, true, &mut Quiet));
+        assert_eq!(eval_int(&mut i, "\\PRA.STAT"), 1);
+    }
+
     /// Kernel services for tests: one 32-bit memory register.
     struct TestOps;
 
