@@ -247,8 +247,9 @@ Sway draws with Vulkan (`tests/graphics/accept-x86_64-intel-anv-sway.png`).
 its saved state, so sleep is entered by hand when nothing is left to do, and the state is checked at waking. Left: the comparison repeated with sleep on.
 
 **Other machines.** On 2026-12-24 this branch together with `main` ran on the Orange Pi 6 Plus: every device attached as before, each group of cores
-reached the clocks asked for, and the Mali GPU ran jobs, faults, 40 power cycles and Sway at the old speed (jellyfish 5,130 to 5,440 frames a second). The X870E has not
-booted it yet.
+reached the clocks asked for, and the Mali GPU ran jobs, faults, 40 power cycles and Sway at the old speed (jellyfish 5,130 to 5,440 frames a second). The merged
+branch (4e0b76ff) ran on the X870E the same day: its log differs from `main`'s only by the new `acpi_wmi`, all 24 CPUs have `hwpstate_amd`, the Radeon draws at the old
+speed (7,802 frames a second, 7,762 after a forced chip reset), and the network card came back from three detaches.
 
 ## 8. Testing
 
