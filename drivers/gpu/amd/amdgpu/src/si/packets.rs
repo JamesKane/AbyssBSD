@@ -9,7 +9,7 @@
 use alloc::vec::Vec;
 
 use super::graphics_tables::CLEAR_STATE;
-use super::memory_hub::{INVALIDATE_REQUEST, base_register};
+use super::memory_hub::{HOST_READS, HOST_WRITES, INVALIDATE_REQUEST, base_register};
 
 fn low(v: u64) -> u32 {
     (v & 0xffff_ffff) as u32
@@ -22,7 +22,9 @@ fn high(v: u64) -> u32 {
 
 /// Packets for the command processor.
 pub mod command {
-    use super::{CLEAR_STATE, INVALIDATE_REQUEST, Vec, base_register, high, low};
+    use super::{
+        CLEAR_STATE, HOST_READS, HOST_WRITES, INVALIDATE_REQUEST, Vec, base_register, high, low,
+    };
 
     /// Opcodes.
     mod op {
@@ -184,6 +186,17 @@ pub mod command {
         }
     }
 
+    /// Makes what the processor wrote through its window on video memory
+    /// visible to what follows.
+    pub fn flush_host_writes(out: &mut Vec<u32>, kind: Kind) {
+        write_register(out, kind, HOST_WRITES, 1);
+    }
+
+    /// Has the processor read video memory again after this.
+    pub fn invalidate_host_reads(out: &mut Vec<u32>, kind: Kind) {
+        write_register(out, kind, HOST_READS, 1);
+    }
+
     /// Before a process's commands on the graphics ring: `switched` if the
     /// last were another's.
     pub fn context_control(out: &mut Vec<u32>, switched: bool) {
@@ -253,7 +266,7 @@ pub mod command {
 
 /// Packets for the DMA engines.
 pub mod dma {
-    use super::{INVALIDATE_REQUEST, Vec, base_register, high, low};
+    use super::{HOST_READS, HOST_WRITES, INVALIDATE_REQUEST, Vec, base_register, high, low};
 
     /// Opcodes.
     mod op {
@@ -350,6 +363,17 @@ pub mod dma {
             0,
             0x20,
         ]);
+    }
+
+    /// Makes what the processor wrote through its window on video memory
+    /// visible to what follows.
+    pub fn flush_host_writes(out: &mut Vec<u32>) {
+        write_register(out, HOST_WRITES, 1);
+    }
+
+    /// Has the processor read video memory again after this.
+    pub fn invalidate_host_reads(out: &mut Vec<u32>) {
+        write_register(out, HOST_READS, 1);
     }
 
     /// Runs `words` of commands at `address` (of 32 bytes' alignment) in

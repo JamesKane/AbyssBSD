@@ -18,6 +18,8 @@ pub struct BootDefaults {
     pub engine: u32,
     /// Memory clock, 10 kHz.
     pub memory: u32,
+    /// The crystal the engine clock is made from, 10 kHz.
+    pub reference: u16,
     pub vddc: Millivolts,
     pub vddci: Millivolts,
     pub mvdd: Millivolts,
@@ -58,6 +60,7 @@ impl BootDefaults {
         Ok(Self {
             engine: u32_at(8)?,
             memory: u32_at(12)?,
+            reference: u16_at(82)?,
             vddc: Millivolts(u16_at(46)?),
             vddci: Millivolts(u16_at(78)?),
             mvdd: Millivolts(u16_at(92)?),

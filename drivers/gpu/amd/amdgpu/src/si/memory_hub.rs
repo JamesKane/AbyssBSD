@@ -58,6 +58,11 @@ mod reg {
 /// `VM_INVALIDATE_REQUEST`, a bit for each context: a ring writes it too.
 pub const INVALIDATE_REQUEST: u32 = 0x51e;
 
+/// The registers behind [`flush_host_writes`] and [`invalidate_host_reads`],
+/// which a ring writes too.
+pub const HOST_WRITES: u32 = reg::HDP_MEM_FLUSH;
+pub const HOST_READS: u32 = reg::HDP_DEBUG0;
+
 /// What the address space's registers count in.
 const PAGE_SHIFT: u32 = 12;
 /// `SRBM_STATUS`: the memory controllers or the translation cache are busy.

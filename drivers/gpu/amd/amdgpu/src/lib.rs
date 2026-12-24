@@ -28,7 +28,9 @@ extern crate std;
 
 pub mod atom;
 pub mod gcfw;
+pub mod info;
 pub mod rdna2;
 pub mod regs;
 pub mod si;
+pub mod uapi;
 pub mod vbios;
