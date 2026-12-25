@@ -3289,7 +3289,7 @@ impl Process {
         };
         loop {
             let generation = self.child_gen.load(Ordering::Acquire);
-            {
+            let leaving = {
                 let mut tree = TREE.lock();
                 let kids = tree.children.entry(self.pid).or_default();
                 if !kids.iter().any(|c| selects(c)) {
@@ -3358,9 +3358,23 @@ impl Process {
                     }
                     return Ok(Some(w));
                 }
-            }
+                kids.iter()
+                    .find(|c| {
+                        options & WEXITED != 0 && selects(c) && c.exited.load(Ordering::Acquire)
+                    })
+                    .cloned()
+            };
             if options & WNOHANG != 0 {
-                return Ok(None);
+                let Some(c) = leaving else {
+                    return Ok(None);
+                };
+                // Its exit is being told, so the caller may be here for its `SIGCHLD`, and nothing
+                // would tell it again. FreeBSD's exiting process holds its parent's lock from
+                // the signal until it is a zombie. (For `NOTE_EXIT` FreeBSD promises no such
+                // thing.)
+                c.waiters
+                    .wait_until(s, || c.collectable.load(Ordering::Acquire));
+                continue;
             }
             let _w = sched::wait_message("wait");
             crate::signal::sleep(
