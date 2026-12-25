@@ -43,7 +43,7 @@ const GPUS: [(&str, u32, [u16; 2]); 2] = [
     ("vbios-gpu1.rom", 0x2d12, [881, 1043]),
 ];
 
-fn rom(name: &str) -> Option<Image> {
+pub(super) fn rom(name: &str) -> Option<Image> {
     let dir = std::env::var("AMDGPU_SI_VBIOS_DIR").ok()?;
     let bytes = std::fs::read(format!("{dir}/{name}")).expect("the ROM the variable promises");
     Some(Image::parse(bytes).expect("an AtomBIOS image"))

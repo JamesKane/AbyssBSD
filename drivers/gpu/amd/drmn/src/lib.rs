@@ -169,7 +169,12 @@ impl Driver for Drmn {
         if KMS.load(core::sync::atomic::Ordering::Relaxed) {
             match &self.backend {
                 Backend::Amd(a) => a.register_kms(cx.sleepable()),
-                Backend::SouthernIslands { engines, .. } => engines.start(cx.sleepable()),
+                Backend::SouthernIslands {
+                    engines, display, ..
+                } => {
+                    engines.start(cx.sleepable());
+                    display.look();
+                }
             }
         }
         bus::manager().sysctl(cx.sleepable(), &mut |t| {

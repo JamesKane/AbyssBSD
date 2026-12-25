@@ -8,17 +8,24 @@
 //!   firmware framebuffer's; 0 shows the firmware's picture again and takes
 //!   the card away. (`gop-kms`'s card does not come back before the next
 //!   boot.) Nothing else has a turn at the GPU while there is one.
+//! - `dev.drmn.N.si_monitors` (read-only): what is plugged in, as it was last
+//!   looked at: at the start, and when `si_look` is written 1.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 
+use core::fmt::Write;
 use core::sync::atomic::{self, AtomicBool, Ordering};
 
 use abi::errno::Errno;
 use amd_kms::{AmdKms, Display, Geometry, Picture};
+use amdgpu::si::bring_up::bios_registers;
 use amdgpu::si::display::controllers;
 use amdgpu::si::memory_hub::{self, Map};
+use amdgpu::si::outputs::{self, Monitor, SideChannel};
 use amdgpu::si::scanout::{Layout, NotAdoptable, Scanout, Tiling, adopt};
+use amdgpu::vbios::Image;
 use sched::Sleepable;
 use sync::SpinLock;
 use vgapci::Aperture;
@@ -239,6 +246,10 @@ pub(crate) struct SiDisplay {
     /// The card, which has the turn.
     held: SpinLock<Option<Held>>,
     stopping: AtomicBool,
+    /// Whoever asks the monitors: the side channels are used by one at a time.
+    asking: Turn,
+    /// What the last look found.
+    monitors: SpinLock<Arc<str>>,
 }
 
 impl core::fmt::Debug for SiDisplay {
@@ -257,11 +268,30 @@ impl SiDisplay {
             turn,
             held: SpinLock::new(None),
             stopping: AtomicBool::new(false),
+            asking: Turn::default(),
+            monitors: SpinLock::new("not looked at".into()),
         }
     }
 
     fn log(&self, args: core::fmt::Arguments<'_>) {
         bus::manager().log(format_args!("{}: display: {args}", self.name));
+    }
+
+    /// Looks what is plugged in and asks it what it is. The picture is not
+    /// touched.
+    pub(crate) fn look(&self) {
+        let Some(gpu) = self.aperture.upgrade() else {
+            return;
+        };
+        if !self.asking.take() {
+            return;
+        }
+        let words = monitors(&gpu);
+        for line in words.lines() {
+            self.log(format_args!("{line}"));
+        }
+        *self.monitors.lock() = words.into();
+        self.asking.give();
     }
 
     fn make(&self, s: &Sleepable) -> Result<(), Refused> {
@@ -341,11 +371,107 @@ impl SiDisplay {
     }
 }
 
-/// The sysctl for `display`, under `node`.
+/// What is plugged into the GPU's outputs, in words, a line each.
+fn monitors(gpu: &Aperture) -> String {
+    let Some(Ok(image)) = super::vbios_image(gpu).map(Image::parse) else {
+        return "the video BIOS was not read".into();
+    };
+    let registers = Writing(gpu);
+    let delay = |us| bus::manager().delay_us(us);
+    let bios = bios_registers(&registers, &delay);
+    let mut words = String::new();
+    // Writing to a string does not fail.
+    for (number, output) in (1..).zip(outputs::outputs(&image)) {
+        if !output.plugged(&registers) {
+            continue;
+        }
+        if !words.is_empty() {
+            words.push('\n');
+        }
+        let _ = write!(words, "output {number}: ");
+        let channel = SideChannel {
+            image: &image,
+            bios: &bios,
+            output,
+        };
+        match outputs::ask(&channel) {
+            Ok(monitor) => describe(&mut words, &monitor),
+            Err(e) => {
+                let _ = write!(words, "plugged in, but gave no answer: {e:?}");
+            }
+        }
+    }
+    if words.is_empty() {
+        words.push_str("nothing plugged in");
+    }
+    words
+}
+
+fn describe(words: &mut String, monitor: &Monitor) {
+    let (rate, lanes) = monitor.link;
+    match edid::parse(&monitor.identification) {
+        Ok(edid) => {
+            let _ = write!(
+                words,
+                "{}, {}x{} mm, {} modes:",
+                edid.name.as_deref().unwrap_or("unnamed"),
+                edid.size_mm.0,
+                edid.size_mm.1,
+                edid.modes.len(),
+            );
+            for m in &edid.modes {
+                let _ = write!(
+                    words,
+                    " {}x{} at {} kHz ({}x{})",
+                    m.hdisplay, m.vdisplay, m.clock_khz, m.htotal, m.vtotal
+                );
+            }
+        }
+        Err(e) => {
+            let _ = write!(words, "identification refused: {e:?}");
+        }
+    }
+    let _ = write!(
+        words,
+        "; link rate {rate:#x} on {lanes} lanes, {}; {:?}",
+        if monitor.holds {
+            "holds"
+        } else {
+            "does NOT hold"
+        },
+        monitor.receiver,
+    );
+}
+
+/// The sysctls for `display`, under `node`.
 pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, display: &Arc<SiDisplay>) {
+    let d = Arc::clone(display);
+    let _ = t.add_value(
+        node,
+        sysctl::Number::Auto,
+        "si_monitors",
+        "What is plugged into this GPU, as last looked at",
+        sysctl::Value::Str(Box::new(move |out| {
+            let words = Arc::clone(&d.monitors.lock());
+            out.push_str(&words);
+        })),
+    );
     if !crate::debug_enabled() {
         return;
     }
+    let d = Arc::clone(display);
+    sysctl::add_trigger(
+        t,
+        node,
+        "si_look",
+        "Write 1 to look again what is plugged into this GPU",
+        move || {
+            let me = Arc::clone(&d);
+            sched::spawn("si-look", sched::Priority::KERNEL, move |_| me.look())
+                .map(|_| ())
+                .map_err(|_| Errno::EAGAIN)
+        },
+    );
     let d = Arc::clone(display);
     sysctl::add_trigger_with(
         t,

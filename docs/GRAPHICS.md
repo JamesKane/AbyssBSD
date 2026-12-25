@@ -3013,6 +3013,23 @@ own table: built in 18.37). The desktop on bus 6: 98 MiB past the window and 19 
 `amdrender_si`, `amdfar_si` and `gl_still` passed on both. 16 MiB to system memory took 4.4 ms (1.4 s before). The desktop on bus 6: jellyfish 6889 frames a second (6833 before), no fault, no reset, 55 °C at most by the Mac's sensors.
 At the shutdown the machine left the network 4 s after it was asked. Not tried: a start that fails, and a warm restart.
 
+### 18.38 S3c: modes and hot plug, in parts (begun 2026-12-24)
+
+Each part can be run on the machine without the next. The picture stays the firmware's until part 3.
+
+| Part | What | What it writes | State |
+|---|---|---|---|
+| 1 | The outputs, whether something is plugged in, and what the monitor says it is | The side channel's registers and its pad | Built; not yet run on the machine |
+| 2 | The connector's state and the monitor's modes given to programs; the plug interrupt; the real vertical blank interrupt | The plug pins' and the blank's interrupt registers | To do |
+| 3 | Setting a mode: the pixel clock, the timing, the link's training, all but the training's order by the video BIOS's tables | Clocks, timing and the link | To do |
+| 4 | The display's watermarks and priority for the mode and the clocks | The line buffer's and arbiter's registers | To do |
+
+**Part 1 (`si::outputs`).** The list of outputs is the video BIOS's: six `DisplayPort` ones on each GPU, with their encoders, plug pins and side channels. A message on a side channel is the command table `ProcessAuxChannelTransaction`, under the shared
+`displayport` library's protocol, which the Intel driver uses too. The driver reads the receiver's abilities, the link as the firmware set it up and whether it holds, and the identification with up to three extensions; it writes nothing to the monitor but
+the I2C offset. It does so once at the start, after the card is made, and logs a line for each monitor; `dev.drmn.N.si_monitors` has it, and `si_look=1` looks again. A monitor that does not answer changes nothing else.
+
+Tested on the host with both GPUs' own video BIOSes: their tables, run over a model of the channel's registers with a monitor behind it, read identifications of one to four blocks. (Those tests run only where the BIOSes are, `AMDGPU_SI_VBIOS_DIR`.)
+
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
 Method: every path this document names was checked against the tree, every crate's dependencies and size

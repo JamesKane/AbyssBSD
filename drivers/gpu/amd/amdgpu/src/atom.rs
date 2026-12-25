@@ -157,6 +157,12 @@ impl<'a, I: Io> Interpreter<'a, I> {
         }
     }
 
+    /// The scratch area, where some tables take and leave more than their
+    /// parameters hold.
+    pub fn scratch(&mut self) -> &mut [u8] {
+        &mut self.fb
+    }
+
     /// Runs command table `index` with the parameter space `ps`.
     ///
     /// # Errors
