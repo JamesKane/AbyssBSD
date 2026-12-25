@@ -393,23 +393,26 @@ fn learned_entries_age_out_at_the_prune() {
 fn member_requests_check_what_freebsd_checks() {
     let l = lan();
     let b = the_bridge(&l.br, &l.bname);
-    let n = l.br.net.lock();
+    let mut n = l.br.net.lock();
     let m = l.b0.as_bytes();
-    assert_eq!(b.set_member_flags(&n, m, ifbif::SPAN), Err(Errno::EINVAL));
-    b.set_member_flags(&n, m, ifbif::LEARNING | ifbif::PRIVATE)
+    assert_eq!(
+        b.set_member_flags(&mut n, m, ifbif::SPAN),
+        Err(Errno::EINVAL)
+    );
+    b.set_member_flags(&mut n, m, ifbif::LEARNING | ifbif::PRIVATE)
         .unwrap();
     assert_eq!(
         b.member(&n, m).unwrap().ifbr_ifsflags,
         ifbif::LEARNING | ifbif::PRIVATE
     );
-    b.set_port_priority(&n, m, 77).unwrap();
+    b.set_port_priority(&mut n, m, 77).unwrap();
     assert_eq!(b.member(&n, m).unwrap().ifbr_priority, 64);
-    assert_eq!(b.set_port_priority(&n, m, 241), Err(Errno::EINVAL));
-    b.set_path_cost(&n, m, 1234).unwrap();
+    assert_eq!(b.set_port_priority(&mut n, m, 241), Err(Errno::EINVAL));
+    b.set_path_cost(&mut n, m, 1234).unwrap();
     let r = b.member(&n, m).unwrap();
     assert_eq!(r.ifbr_path_cost, 1234);
     assert_ne!(r.ifbr_ifsflags & ifbif::BSTP_ADMCOST, 0);
-    b.set_path_cost(&n, m, 0).unwrap();
+    b.set_path_cost(&mut n, m, 0).unwrap();
     assert_eq!(b.member(&n, m).unwrap().ifbr_path_cost, 2000);
     assert_eq!(b.set_pvid(&n, m, 4095), Err(Errno::EINVAL));
     b.set_pvid(&n, m, 10).unwrap();
@@ -428,14 +431,14 @@ fn member_requests_check_what_freebsd_checks() {
     assert!(!b.vlans(&n, m).unwrap().test(20));
     assert_eq!(b.set_vlanproto(&n, m, 0x0800), Err(Errno::EINVAL));
     // STP's parameters, as `bstp_set_*` limit them.
-    assert_eq!(b.set_hellotime(1), Err(Errno::EPERM));
-    b.set_protocol(0).unwrap();
-    b.set_hellotime(1).unwrap();
-    assert_eq!(b.set_maxage(41), Err(Errno::EINVAL));
-    b.set_priority(4097).unwrap();
+    assert_eq!(b.set_hellotime(&mut n, 1), Err(Errno::EPERM));
+    b.set_protocol(&mut n, 0).unwrap();
+    b.set_hellotime(&mut n, 1).unwrap();
+    assert_eq!(b.set_maxage(&mut n, 41), Err(Errno::EINVAL));
+    b.set_priority(&mut n, 4097).unwrap();
     assert_eq!(b.priority(), 4096);
     assert_eq!(b.params().ifbop_bridgeid, 4096 << 48);
-    assert_eq!(b.set_protocol(1), Err(Errno::EINVAL));
+    assert_eq!(b.set_protocol(&mut n, 1), Err(Errno::EINVAL));
 }
 
 #[test]
@@ -802,4 +805,77 @@ fn filters_see_what_crosses_a_bridge() {
     let mut bad = framed(h1, h2);
     bad.data.copy_in(14 + 8, &[1]).unwrap();
     assert_eq!(crossed(b0, bad, None), (alloc::vec![], 0));
+}
+
+/// Two bridges, in a VNET each, with two `epair`s between them: a loop.
+#[test]
+fn bridges_in_a_loop_leave_one_way_open() {
+    crate::init();
+    crate::set_uptime(clock);
+    let (v, w) = (Vnet::new(0), Vnet::new(0));
+    let mut ports = Vec::new();
+    for _ in 0..2 {
+        let a = clone::create(&v, b"epair", &ctx()).unwrap();
+        let b = alloc::format!("{}b", &a[..a.len() - 1]);
+        clone::vmove(&v, b.as_bytes(), &w).unwrap();
+        ports.push((a, b));
+    }
+    let bridges = [&v, &w].map(|v| {
+        let name = clone::create(v, b"bridge", &ctx()).unwrap();
+        the_bridge(v, &name)
+    });
+    for (a, b) in &ports {
+        for (v, br, m) in [(&v, &bridges[0], a), (&w, &bridges[1], b)] {
+            up(v, m.as_bytes());
+            let n = &mut v.net.lock();
+            br.add(v, n, m.as_bytes()).unwrap();
+            let f = br.member(n, m.as_bytes()).unwrap().ifbr_ifsflags;
+            br.set_member_flags(n, m.as_bytes(), f | ifbif::STP)
+                .unwrap();
+        }
+    }
+    // An address brings one up as well as its flags do.
+    for (k, v) in [&v, &w].into_iter().enumerate() {
+        v4(v, bridge_name(v).as_bytes(), 1 + u8::from(k == 1));
+    }
+    settle(&[&v, &w]);
+    for _ in 0..6 {
+        for b in &bridges {
+            bridge::tick_one(b, clock());
+        }
+        settle(&[&v, &w]);
+    }
+    let states = [(&v, 0), (&w, 1)].map(|(v, k)| {
+        let all = bridges[k].members(&v.net.lock());
+        all.iter().map(|r| r.ifbr_state).collect::<Vec<_>>()
+    });
+    let all: Vec<u8> = states.concat();
+    assert_eq!(all.iter().filter(|s| **s == 5).count(), 1, "{states:?}");
+    assert_eq!(all.iter().filter(|s| **s == 3).count(), 3, "{states:?}");
+    assert_eq!(bridges[0].stp_members().len(), 2);
+    // Both know the same root, and one of them is it.
+    let [p, q] = [0, 1].map(|k| bridges[k].params());
+    assert_eq!(p.ifbop_designated_root, q.ifbop_designated_root);
+    assert_ne!(p.ifbop_root_port == 0, q.ifbop_root_port == 0);
+    // A broadcast comes to an end.
+    let sent = || bridges.iter().map(|b| b.sent()).sum::<u64>();
+    let before = sent();
+    let mut f = alloc::vec![0xffu8; 6];
+    f.extend_from_slice(&[2, 0, 0, 0, 9, 9, 0x08, 0]);
+    f.resize(60, 0);
+    let index = index(&v, &bridge_name(&v));
+    let mut hdr = mbuf::PktHdr::default();
+    hdr.flags |= mbuf::flags::BCAST;
+    let data = Chain::from_slice(&f).unwrap();
+    bridges[0]
+        .transmit(&v, index, None, Packet { hdr, data })
+        .unwrap();
+    settle(&[&v, &w]);
+    assert!((1..=4).contains(&(sent() - before)));
+}
+
+fn bridge_name(v: &Vnet) -> alloc::string::String {
+    let n = v.net.lock();
+    let i = n.ifaces.iter().find(|i| i.ty == IFT_BRIDGE).unwrap();
+    i.name.clone()
 }

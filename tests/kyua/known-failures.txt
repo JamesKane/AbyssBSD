@@ -68,8 +68,6 @@ sys/netinet/so_reuseport_lb_test:basic_ipv6      # SO_REUSEPORT_LB groups (NETWO
 sys/netinet/so_reuseport_lb_test:connect_bound   # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
 sys/netinet/so_reuseport_lb_test:connect_not_bound # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
 sys/netinet/udp_bindings:gethostname_jailed      # a jail with ip4.addr: AF_INET jails, P7.8
-sys/net/if_bridge_test:stp # the spanning tree, which no member joins (compat-deviations)
-sys/net/if_bridge_test:stp_vlan # the spanning tree, which no member joins (compat-deviations)
 sys/net/if_wg:wg_basic_netmap # netmap(4): not in AbyssBSD
 sys/kern/pdrfork:efault # timing: the child, returning 0, fails the check and races the parent to the results file as on FreeBSD 15.1; whichever write lands last decides, and at parallelism 12 on the Orange Pi 6 Plus it was the child's abort
 sys/kern/mqueue_test:mqueue # mqueuefs: not in AbyssBSD, as not in GENERIC (ROADMAP P9); the Orange Pi 6 Plus's FreeBSD loads mqueuefs.ko, so its baseline runs it; it skips here as on GENERIC

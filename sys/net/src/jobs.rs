@@ -13,6 +13,7 @@ use abi::net::iff;
 use sync::SpinLock;
 
 use crate::Vnet;
+use crate::bridge::Bridge;
 use crate::ifnet::{Ifnet, Net};
 use crate::lagg::{self, Lagg, Port};
 use crate::link::LinkRef;
@@ -124,6 +125,8 @@ pub(crate) enum Job {
     LaggMtu(Arc<Lagg>, u32),
     /// A port left (`lagg_port_ifdetach`).
     LaggGone(Arc<Port>),
+    /// A bridge's spanning tree has something to do.
+    Bridge(Arc<Bridge>),
     /// Its interface goes up or down, or moved
     /// ([`Link::settle`](crate::link::Link::settle)).
     Settle(LinkRef),
@@ -151,6 +154,7 @@ impl Job {
             Self::LaggWant(l, want) => l.want(want),
             Self::LaggMtu(l, old) => l.new_mtu(old),
             Self::LaggGone(p) => p.gone(),
+            Self::Bridge(b) => b.stp_work(),
             Self::Settle(l) => {
                 if let Some(l) = l.0 {
                     l.settle();

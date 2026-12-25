@@ -196,9 +196,12 @@ their device and request sides in `kernel/src/net/tuntap.rs` and `bridge.rs`):
   (2000) and timeout (1200 s, pruned every 300 s), static and sticky entries, per-member
   limits, and VLANs; VLAN filtering (`vlanfilter`, untagged and tagged VLANs, Q-in-Q) and span
   ports are FreeBSD's. Every `BRDG*` request `ifconfig` sends (`SIOCGDRVSPEC`, `SIOCSDRVSPEC`)
-  is answered, with `bridge_ioctl`'s size and privilege checks. The spanning tree's parameters
-  are kept and reported as `bridgestp` reports them with no port taking part; ports cannot take
-  part (compat-deviations), and BPDUs are dropped. `net.link.bridge.*` is each VNET's.
+  is answered, with `bridge_ioctl`'s size and privilege checks. Members may take part in
+  the spanning tree, rapid or legacy (`ifconfig bridge0 stp em0`). `stp.rs` is the protocol
+  alone, as `lacp.rs` is: it is told of seconds, links and messages, and says what is to be done.
+  It runs under the bridge's lock; messages to send and interfaces to look at wait for the locks
+  to go (`Bridge::stp_work`), as FreeBSD leaves the latter to a task. A member that is discarding
+  carries nothing but what is for this host. `net.link.bridge.*` is each VNET's.
 - **Around them:** `SIOCSIFNAME` (`if_rename`, announced as a departure and arrival and to
   `devd` as `RENAME`), `SIOCGIFSTATUS` from the driver, point-to-point addresses' routes (a host
   route to the other end, the address through `lo0`), `EDESTADDRREQ` without the other end, and

@@ -185,7 +185,7 @@ fn command(vn: &Arc<net::Vnet>, b: &Arc<Bridge>, c: u64, buf: &mut [u8]) -> Resu
         }
         cmd::SIFFLGS => {
             let r: Ifbreq = arg(buf);
-            b.set_member_flags(&vn.net.lock(), name(&r.ifbr_ifsname), r.ifbr_ifsflags)
+            b.set_member_flags(&mut vn.net.lock(), name(&r.ifbr_ifsname), r.ifbr_ifsflags)
         }
         cmd::SCACHE => {
             b.set_cache(param(buf).ifbrp_ifbrpu);
@@ -266,11 +266,11 @@ fn command(vn: &Arc<net::Vnet>, b: &Arc<Bridge>, c: u64, buf: &mut [u8]) -> Resu
             put(buf, &p);
             Ok(())
         }
-        cmd::SPRI => b.set_priority(param(buf).int16()),
-        cmd::SHT => b.set_hellotime(param(buf).int8()),
-        cmd::SFD => b.set_fwddelay(param(buf).int8()),
-        cmd::SMA => b.set_maxage(param(buf).int8()),
-        cmd::SPROTO => b.set_protocol(param(buf).int8()),
+        cmd::SPRI => b.set_priority(&mut vn.net.lock(), param(buf).int16()),
+        cmd::SHT => b.set_hellotime(&mut vn.net.lock(), param(buf).int8()),
+        cmd::SFD => b.set_fwddelay(&mut vn.net.lock(), param(buf).int8()),
+        cmd::SMA => b.set_maxage(&mut vn.net.lock(), param(buf).int8()),
+        cmd::SPROTO => b.set_protocol(&mut vn.net.lock(), param(buf).int8()),
         cmd::STXHC => b.set_holdcount(param(buf).int8()),
         cmd::SFLAGS => {
             b.set_flags(param(buf).ifbrp_ifbrpu);
@@ -279,11 +279,11 @@ fn command(vn: &Arc<net::Vnet>, b: &Arc<Bridge>, c: u64, buf: &mut [u8]) -> Resu
         cmd::SDEFPVID => b.set_defpvid(param(buf).int16()),
         cmd::SIFPRIO | cmd::SIFCOST | cmd::SIFAMAX | cmd::SIFPVID | cmd::SIFVLANPROTO => {
             let r: Ifbreq = arg(buf);
-            let n = vn.net.lock();
+            let mut n = vn.net.lock();
             let m = name(&r.ifbr_ifsname);
             match c {
-                cmd::SIFPRIO => b.set_port_priority(&n, m, r.ifbr_priority),
-                cmd::SIFCOST => b.set_path_cost(&n, m, r.ifbr_path_cost),
+                cmd::SIFPRIO => b.set_port_priority(&mut n, m, r.ifbr_priority),
+                cmd::SIFCOST => b.set_path_cost(&mut n, m, r.ifbr_path_cost),
                 cmd::SIFAMAX => b.set_addrmax(&n, m, r.ifbr_addrmax),
                 cmd::SIFPVID => b.set_pvid(&n, m, r.ifbr_pvid),
                 _ => b.set_vlanproto(&n, m, r.ifbr_vlanproto),
@@ -303,9 +303,13 @@ fn command(vn: &Arc<net::Vnet>, b: &Arc<Bridge>, c: u64, buf: &mut [u8]) -> Resu
             Ok(())
         }
         cmd::GIFSSTP => {
-            // No port takes part in the spanning tree.
             let mut c: Ifbconf = arg(buf);
-            c.len = 0;
+            let all = b.stp_members();
+            if c.len == 0 {
+                c.len = u32::try_from(all.len() * size_of::<Ifbpstpreq>()).unwrap_or(u32::MAX);
+            } else {
+                copy_records(&mut c, &all)?;
+            }
             put(buf, &c);
             Ok(())
         }

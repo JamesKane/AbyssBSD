@@ -1281,12 +1281,17 @@ impl Net {
         // But not one whose `SIOCSIFADDR` does nothing (`wg_ioctl`).
         let own = ifp.link.0.as_ref().is_some_and(|l| l.settles());
         let was = own || ifp.flags & iff::UP != 0;
+        let before = ifp.flags;
         if !own {
             ifp.flags |= iff::UP;
             // A tunnel that depends on an address is seen to below.
             if ifp.link.0.as_ref().is_none_or(|l| l.tunnel() == Tunnel::No) {
                 ifp.flags |= iff::RUNNING;
             }
+        }
+        // `SIOCSIFADDR`, on which `ether_ioctl` has the driver start.
+        if ifp.flags != before {
+            ifp.tell_flags();
         }
         let snap = ifp.clone();
         if !was {
@@ -1779,6 +1784,10 @@ impl Net {
     /// Tells interface `index`, if it is a `lagg`, that it went up or down.
     fn tell_flags(&mut self, index: u16) {
         self.jobs.extend(self.lagg_at(index).map(Job::LaggFlags));
+        let b = self.by_index(index).and_then(crate::bridge::of);
+        if let Some(b) = b.and_then(crate::bridge::Bridge::arc) {
+            b.flags_set(self);
+        }
     }
 
     /// Tells interface `index`'s parent, if it is a `vlan`, or ports, if it
@@ -1954,7 +1963,7 @@ impl Net {
         self.tell_link(index);
         self.bump();
         if let Some(b) = bridge {
-            b.linkcheck(self);
+            b.member_link(self, index);
         }
     }
 

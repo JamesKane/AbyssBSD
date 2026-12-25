@@ -51,6 +51,9 @@ pub mod pfil;
 pub mod pflog;
 pub mod rtmsg;
 pub mod rtsock;
+mod stp;
+#[cfg(test)]
+mod stp_tests;
 #[cfg(test)]
 mod tests;
 pub mod tuntap;

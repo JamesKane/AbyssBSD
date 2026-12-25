@@ -258,10 +258,18 @@ pub mod bstp {
     pub const MAX_PATH_COST: u32 = 200_000_000;
     pub const PROTO_STP: u8 = 0;
     pub const PROTO_RSTP: u8 = 2;
+    pub const IFSTATE_LEARNING: u8 = 2;
+    pub const IFSTATE_FORWARDING: u8 = 3;
     pub const IFSTATE_DISCARDING: u8 = 5;
     pub const ROLE_DISABLED: u8 = 0;
-    /// `BSTP_PORT_AUTOEDGE`, `BSTP_PORT_AUTOPTP`, `BSTP_PORT_PNDCOST`,
-    /// `BSTP_PORT_ADMCOST`.
+    pub const ROLE_ROOT: u8 = 1;
+    pub const ROLE_DESIGNATED: u8 = 2;
+    pub const ROLE_ALTERNATE: u8 = 3;
+    pub const ROLE_BACKUP: u8 = 4;
+    /// `BSTP_PORT_*`, which `ifbr_stpflags` shows.
+    pub const PORT_CANMIGRATE: u32 = 0x0001;
+    pub const PORT_NEWINFO: u32 = 0x0002;
+    pub const PORT_ADMEDGE: u32 = 0x0040;
     pub const PORT_AUTOEDGE: u32 = 0x0010;
     pub const PORT_AUTOPTP: u32 = 0x0020;
     pub const PORT_PNDCOST: u32 = 0x0080;

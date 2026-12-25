@@ -11,14 +11,16 @@
 //! in promiscuous mode, their offloads cut to what all share; the
 //! forwarding table with its size and timeout, static and sticky
 //! entries, per-member address limits, private and span ports, and VLAN
-//! filtering (untagged and tagged VLANs per member, Q-in-Q). The spanning
-//! tree's parameters are kept and reported as `bridgestp` reports them
-//! with no port taking part; ports do not take part (`stp` is refused),
-//! and BPDUs are dropped, as a bridge without STP ports drops them.
+//! filtering (untagged and tagged VLANs per member, Q-in-Q). Members may
+//! take part in the spanning tree, whose protocol is [`crate::stp`]'s: one
+//! that is discarding carries nothing but what is for this host.
 //!
-//! Behavior reference: sys/net/if_bridge.c, sys/net/bridgestp.c
-//! (`bstp_attach`, `bstp_create`, `bstp_calc_path_cost`, `bstp_reinit`,
-//! the `bstp_set_*` checks).
+//! The protocol runs under the bridge's lock. What it leaves to do (messages
+//! to send, interfaces to look at, states to log) needs the VNET's lock or
+//! none, and is done by [`Bridge::stp_work`] once that is let go.
+//!
+//! Behavior reference: sys/net/if_bridge.c, sys/net/bridgestp.c (the
+//! `bstp_set_*` checks).
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -28,11 +30,13 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicI32, Ordering};
 
-use abi::bridge::{IFBF_FLUSHALL, Ifbareq, Ifbreq, Ifbropreq, bstp, ifbaf, ifbif, ifbrf};
+use abi::bridge::{
+    IFBF_FLUSHALL, Ifbareq, Ifbpstpreq, Ifbreq, Ifbropreq, bstp, ifbaf, ifbif, ifbrf,
+};
 use abi::errno::Errno;
 use abi::net::{IFT_BRIDGE, IFT_ETHER, IFT_GIF, IFT_L2VLAN, LINK_STATE_DOWN, LINK_STATE_UNKNOWN};
 use abi::net::{LINK_STATE_UP, ifcap, iff, nd6_iff};
-use mbuf::{NoBufs, Packet, flags};
+use mbuf::{Chain, NoBufs, Packet, PktHdr, flags};
 use sync::PreemptLock;
 
 use crate::bpf::{Tap, Way};
@@ -40,8 +44,10 @@ use crate::bridge_filter;
 use crate::clone::Ctx;
 use crate::ether::{self, Header};
 use crate::ifnet::{Ifnet, Net, Stats};
-use crate::link::{self, Link, LinkRef};
+use crate::jobs::Job;
+use crate::link::{self, Link, LinkRef, ifm};
 use crate::pfil::Dir;
+use crate::stp::{self, Stp};
 use crate::view::View;
 use crate::{Family, Vnet};
 
@@ -131,7 +137,7 @@ impl VlanSet {
     }
 }
 
-/// A member (`struct bridge_iflist` with its `bstp_port`).
+/// A member (`struct bridge_iflist`); its `bstp_port` is [`State::stp`]'s.
 struct Member {
     index: u16,
     /// `bif_flags`.
@@ -143,10 +149,6 @@ struct Member {
     pvid: u16,
     vlans: VlanSet,
     vlanproto: u16,
-    /// Its port's priority, path cost, and `BSTP_PORT_*` flags.
-    priority: u8,
-    path_cost: u32,
-    stp_flags: u32,
     /// Its device (`bif_ifp->if_transmit`).
     link: Arc<dyn Link>,
 }
@@ -182,16 +184,11 @@ struct State {
     /// It runs (`IFF_DRV_RUNNING`), and prunes its table next then.
     running: bool,
     next_prune: u64,
-    /// The spanning tree's parameters (`struct bstp_state`): times in
-    /// seconds; the identifiers are set when it first starts.
-    priority: u16,
-    htime: u8,
-    fdelay: u8,
-    maxage: u8,
-    holdcount: u8,
-    protover: u8,
-    reinit: bool,
-    last_tc: (i64, i64),
+    /// Every member is a port of it, though only those with `STP` in their
+    /// flags take part.
+    stp: Stp,
+    /// `stp` is to follow whether the bridge runs.
+    stp_follows: bool,
     /// `log_mac_flap`'s rate limit (`ppsratecheck`).
     log_sec: u64,
     log_count: u32,
@@ -239,6 +236,8 @@ struct Pass<'a> {
     /// `held` for the lock to go: a filter may send packets of its own.
     filters: bool,
     held: Option<Packet>,
+    /// Whether it leaves work to the spanning tree.
+    stp_work: bool,
 }
 
 /// A note to log once the lock is let go (`log_mac_flap`).
@@ -258,11 +257,57 @@ struct Iface {
     lladdr: Option<[u8; 6]>,
 }
 
+impl State {
+    /// Whether member `b` is in the spanning tree, and in state `s` there.
+    fn is_in(&self, b: &Member, s: stp::State) -> bool {
+        b.flags & ifbif::STP != 0 && self.stp.port(b.index).is_some_and(|p| p.state == s)
+    }
+
+    /// Whether the spanning tree has member `b` carry nothing.
+    fn is_blocked(&self, b: &Member) -> bool {
+        self.is_in(b, stp::State::Discarding)
+    }
+
+    /// `bstp_reinit`'s search: the least address of the members, by which
+    /// the bridge is known to others.
+    fn least_address(&self, n: &Net) -> Option<[u8; 6]> {
+        let members = self.members.iter().filter_map(|b| n.by_index(b.index));
+        members
+            .filter(|i| matches!(i.ty, IFT_ETHER | IFT_L2VLAN))
+            .filter_map(|i| i.lladdr)
+            .filter(|ll| *ll != [0; 6])
+            .min()
+    }
+
+    /// `bridge_rtable_expire` for what `stp` leaves to be forgotten: call
+    /// after each change of it.
+    fn stp_forget(&mut self) {
+        for (index, age) in self.stp.take_flushes() {
+            if age == 0 {
+                Bridge::rt_retain(self, |r| r.member != index || !Bridge::dynamic(r));
+                continue;
+            }
+            let last = crate::uptime() + age;
+            for r in self.rt.values_mut() {
+                if r.member == index && Bridge::dynamic(r) {
+                    r.expire = r.expire.min(last);
+                }
+            }
+        }
+    }
+}
+
 impl Bridge {
     /// Its interface's VNET and index.
     #[must_use]
     pub fn home(&self) -> (Option<Arc<Vnet>>, u16) {
         self.tap.home()
+    }
+
+    /// Packets it sent out of its members.
+    #[cfg(test)]
+    pub(crate) fn sent(&self) -> u64 {
+        self.stats.opackets.get()
     }
 
     /// Itself, shared.
@@ -423,10 +468,18 @@ impl Bridge {
     /// `bridge_timer`'s pruning, once a prune period has passed since the
     /// bridge started (call every second).
     fn tick(&self, now: u64) {
-        let mut st = self.st.lock();
-        if st.running && now >= st.next_prune {
-            Self::rt_age(&mut st, now);
-            st.next_prune = now + PRUNE_PERIOD;
+        let work = {
+            let mut st = self.st.lock();
+            if st.running && now >= st.next_prune {
+                Self::rt_age(&mut st, now);
+                st.next_prune = now + PRUNE_PERIOD;
+            }
+            st.stp.tick();
+            st.stp_forget();
+            st.stp.has_work()
+        };
+        if work {
+            self.stp_work();
         }
     }
 
@@ -565,6 +618,7 @@ impl Bridge {
             .iter()
             .filter(move |b| Some(b.index) != src)
             .filter(move |b| sflags.is_none_or(|f| f & b.flags & ifbif::PRIVATE == 0))
+            .filter(|b| !st.is_blocked(b))
             .filter(move |b| b.flags & ifbif::DISCOVER != 0 || mcast)
             .filter(|b| Self::running(view, b.index))
     }
@@ -678,7 +732,7 @@ impl Bridge {
         }
         let flags = st.members.iter().find(|b| b.index == src)?.flags;
         let b = st.members.iter().find(|b| b.index == d)?;
-        (flags & b.flags & ifbif::PRIVATE == 0).then_some(b)
+        (flags & b.flags & ifbif::PRIVATE == 0 && !st.is_blocked(b)).then_some(b)
     }
 
     /// What frame `m` from member `src` teaches, and where it is to go: out of
@@ -696,11 +750,18 @@ impl Bridge {
         self.stats.ibytes.add(m.len() as u64);
         let vlan = vlan_of(m);
         let sb = st.members.iter().find(|b| b.index == src)?;
+        if st.is_blocked(sb) {
+            return None;
+        }
+        let only_learns = st.is_in(sb, stp::State::Learning);
         let (sflags, addrmax) = (sb.flags, sb.addrmax);
         if sflags & ifbif::LEARNING != 0
             && Self::rt_update(st, &eh.src, vlan, src, None, now, flap).is_err()
             && addrmax != 0
         {
+            return None;
+        }
+        if only_learns {
             return None;
         }
         let multi = m.hdr.flags & (flags::BCAST | flags::MCAST) != 0;
@@ -757,6 +818,7 @@ impl Bridge {
             flap: None,
             filters: bridge_filter::is_on(vnet),
             held: None,
+            stp_work: false,
         };
         let ret = self.claim(&mut p, src, bindex, bif.lladdr, conf, m, eh);
         if let Some(m) = p.held.take() {
@@ -764,6 +826,9 @@ impl Bridge {
         }
         self.send(vnet, p.outs);
         self.log_flap(vnet, p.flap);
+        if p.stp_work {
+            self.stp_work();
+        }
         let (mut m, up) = ret?;
         let to = m.hdr.rcvif;
         if to != src {
@@ -816,10 +881,21 @@ impl Bridge {
         let vlan = vlan_of(&m);
         Self::span(&st, view, &m, &mut p.outs);
         if m.hdr.flags & (flags::BCAST | flags::MCAST) != 0 {
-            // BPDUs go to the spanning tree, which no port takes part in
-            // (`bstp_input` of an inactive port).
+            // The spanning tree's go no further.
             if eh.dst == BSTP_ADDR {
+                let mut b = [0u8; stp::MAX_PDU];
+                let n = m.data.copy_out(ether::HDR_LEN, &mut b);
+                st.stp.input(src, eh.ty, &b[..n]);
+                st.stp_forget();
+                p.stp_work = st.stp.has_work();
                 return None;
+            }
+            if st
+                .members
+                .iter()
+                .any(|b| b.index == src && st.is_blocked(b))
+            {
+                return Some((m, None));
             }
             if let Ok(c) = m.copy() {
                 self.forward(&mut st, p, src, c, eh);
@@ -831,6 +907,13 @@ impl Bridge {
                 c
             });
             return Some((m, up));
+        }
+        if st
+            .members
+            .iter()
+            .any(|b| b.index == src && st.is_blocked(b))
+        {
+            return Some((m, None));
         }
         // `GRAB_OUR_PACKETS`: for this interface's address (learning
         // where it came from), or from it (a frame of ours come back).
@@ -923,6 +1006,7 @@ impl Bridge {
                         .members
                         .iter()
                         .filter(|b| view.by_index(b.index).is_none_or(|i| i.ty != IFT_GIF))
+                        .filter(|b| b.index == src || !st.is_blocked(b))
                         .filter(|b| Self::running(view, b.index))
                         .collect();
                     let mut m = Some(m);
@@ -1128,14 +1212,13 @@ impl Bridge {
                 n.set_mtu(name, bmtu)?;
             }
         }
-        let (stp_flags, path_cost) = {
-            let ifp = n.by_index(index);
-            let state = ifp.map_or(LINK_STATE_UNKNOWN, |i| i.link_state);
-            let baud = ifp.map_or(0, |i| i.baudrate);
-            port_cost(state, baud)
-        };
         {
             let mut st = self.st.lock();
+            let reports = n
+                .by_index(index)
+                .is_some_and(|i| i.capabilities & ifcap::LINKSTATE != 0);
+            st.stp.create(index, reports, speed(n, index));
+            st.stp_forget();
             let flags = ifbif::LEARNING
                 | ifbif::DISCOVER
                 | if st.flags & ifbrf::DEFQINQ != 0 {
@@ -1156,9 +1239,6 @@ impl Bridge {
                     pvid,
                     vlans: VlanSet::EMPTY,
                     vlanproto: ether::ty::VLAN,
-                    priority: bstp::DEFAULT_PORT_PRIORITY,
-                    path_cost,
-                    stp_flags,
                     link,
                 },
             );
@@ -1193,6 +1273,16 @@ impl Bridge {
         let (_, me) = self.home();
         let Some(b) = ({
             let mut st = self.st.lock();
+            if st
+                .members
+                .iter()
+                .any(|b| b.index == index && b.flags & ifbif::STP != 0)
+            {
+                let mac = st.least_address(n);
+                st.stp.disable(index, mac);
+            }
+            st.stp.destroy(index);
+            self.stp_changed(&mut st, n);
             let at = st.members.iter().position(|b| b.index == index);
             at.map(|at| st.members.remove(at))
         }) else {
@@ -1323,26 +1413,29 @@ impl Bridge {
     }
 
     /// A member's record (`bridge_ioctl_gifflags`).
-    fn member_req(b: &Member, name: &str) -> Ifbreq {
+    fn member_req(st: &State, b: &Member, name: &str) -> Ifbreq {
         let mut r = Ifbreq::default();
         put_name(&mut r.ifbr_ifsname, name);
         r.ifbr_ifsflags = b.flags;
-        if b.stp_flags & bstp::PORT_AUTOEDGE != 0 {
-            r.ifbr_ifsflags |= ifbif::BSTP_AUTOEDGE;
-        }
-        if b.stp_flags & bstp::PORT_AUTOPTP != 0 {
-            r.ifbr_ifsflags |= ifbif::BSTP_AUTOPTP;
-        }
-        if b.stp_flags & bstp::PORT_ADMCOST != 0 {
-            r.ifbr_ifsflags |= ifbif::BSTP_ADMCOST;
-        }
-        r.ifbr_state = bstp::IFSTATE_DISCARDING;
-        r.ifbr_priority = b.priority;
-        r.ifbr_path_cost = b.path_cost;
         r.ifbr_portno = u8::try_from(b.index & 0xfff).unwrap_or(0);
-        r.ifbr_proto = bstp::PROTO_RSTP;
-        r.ifbr_role = bstp::ROLE_DISABLED;
-        r.ifbr_stpflags = b.stp_flags;
+        if let Some(p) = st.stp.port(b.index) {
+            for (on, f) in [
+                (p.operedge, ifbif::BSTP_EDGE),
+                (p.flags & bstp::PORT_AUTOEDGE != 0, ifbif::BSTP_AUTOEDGE),
+                (p.point_to_point, ifbif::BSTP_PTP),
+                (p.flags & bstp::PORT_AUTOPTP != 0, ifbif::BSTP_AUTOPTP),
+                (p.flags & bstp::PORT_ADMEDGE != 0, ifbif::BSTP_ADMEDGE),
+                (p.flags & bstp::PORT_ADMCOST != 0, ifbif::BSTP_ADMCOST),
+            ] {
+                r.ifbr_ifsflags |= if on { f } else { 0 };
+            }
+            r.ifbr_state = p.state.number();
+            r.ifbr_priority = p.priority;
+            r.ifbr_path_cost = p.cost;
+            r.ifbr_proto = p.protocol;
+            r.ifbr_role = p.role.number();
+            r.ifbr_stpflags = p.flags;
+        }
         r.ifbr_addrcnt = b.addrcnt;
         r.ifbr_addrmax = b.addrmax;
         r.ifbr_addrexceeded = b.addrexceeded;
@@ -1364,7 +1457,7 @@ impl Bridge {
             .iter()
             .find(|b| b.index == i)
             .ok_or(Errno::ENOENT)?;
-        Ok(Self::member_req(b, &name_of(n, i)))
+        Ok(Self::member_req(&st, b, &name_of(n, i)))
     }
 
     /// `BRDGGIFS`: every member's record, then every span port's.
@@ -1374,7 +1467,7 @@ impl Bridge {
         let mut out: Vec<Ifbreq> = st
             .members
             .iter()
-            .map(|b| Self::member_req(b, &name_of(n, b.index)))
+            .map(|b| Self::member_req(&st, b, &name_of(n, b.index)))
             .collect();
         for (i, _) in &st.spans {
             let mut r = Ifbreq::default();
@@ -1390,32 +1483,44 @@ impl Bridge {
     ///
     /// # Errors
     ///
-    /// `ENOENT` if it is not a member, `EINVAL` to set `SPAN`,
-    /// `EOPNOTSUPP` to turn the spanning tree on, which is not here.
-    pub fn set_member_flags(&self, n: &Net, name: &[u8], f: u32) -> Result<(), Errno> {
+    /// `ENOENT` if it is not a member, `EINVAL` to set `SPAN`, or to have one
+    /// that is not Ethernet in the spanning tree.
+    pub fn set_member_flags(&self, n: &mut Net, name: &[u8], f: u32) -> Result<(), Errno> {
         let i = self.lookup(n, name)?;
         if f & ifbif::SPAN != 0 {
             return Err(Errno::EINVAL);
         }
-        if f & ifbif::STP != 0 {
-            return Err(Errno::EOPNOTSUPP);
-        }
+        let ty = n.by_index(i).map(|i| i.ty);
         let mut st = self.st.lock();
-        let b = Self::member_mut(&mut st, i).ok_or(Errno::ENOENT)?;
-        // `bstp_set_autoedge` and `bstp_set_autoptp`.
-        b.stp_flags &= !(bstp::PORT_AUTOEDGE | bstp::PORT_AUTOPTP);
-        if f & ifbif::BSTP_AUTOEDGE != 0 {
-            b.stp_flags |= bstp::PORT_AUTOEDGE;
+        let was = Self::member_mut(&mut st, i).ok_or(Errno::ENOENT)?.flags;
+        let mac = st.least_address(n);
+        match (f & ifbif::STP != 0, was & ifbif::STP != 0) {
+            (true, false) => {
+                if !matches!(ty, Some(IFT_ETHER | IFT_L2VLAN)) {
+                    return Err(Errno::EINVAL);
+                }
+                st.stp.enable(i, mac);
+            }
+            (false, true) => st.stp.disable(i, mac),
+            _ => {}
         }
-        if f & ifbif::BSTP_AUTOPTP != 0 {
-            b.stp_flags |= bstp::PORT_AUTOPTP;
+        st.stp.set_kind(
+            i,
+            stp::LinkKind {
+                edge: f & ifbif::BSTP_EDGE != 0,
+                auto_edge: f & ifbif::BSTP_AUTOEDGE != 0,
+                point_to_point: f & ifbif::BSTP_PTP != 0,
+                auto_point_to_point: f & ifbif::BSTP_AUTOPTP != 0,
+            },
+        );
+        if let Some(b) = Self::member_mut(&mut st, i) {
+            b.flags = f & ifbif::MASK;
         }
-        b.flags = f & ifbif::MASK;
+        self.stp_changed(&mut st, n);
         Ok(())
     }
 
-    /// The member's record, changed by `f` (`BRDGSIFPRIO`, `BRDGSIFCOST`,
-    /// `BRDGSIFAMAX`, `BRDGSIFPVID`, `BRDGSIFVLANSET`,
+    /// The member's record, changed by `f` (`BRDGSIFAMAX`, `BRDGSIFPVID`, `BRDGSIFVLANSET`,
     /// `BRDGSIFVLANPROTO`).
     fn with_member<R>(
         &self,
@@ -1433,14 +1538,13 @@ impl Bridge {
     /// # Errors
     ///
     /// `ENOENT` if it is not a member, `EINVAL` past the limit.
-    pub fn set_port_priority(&self, n: &Net, name: &[u8], pri: u8) -> Result<(), Errno> {
+    pub fn set_port_priority(&self, n: &mut Net, name: &[u8], pri: u8) -> Result<(), Errno> {
+        let i = self.lookup(n, name)?;
         if pri > bstp::MAX_PORT_PRIORITY {
             return Err(Errno::EINVAL);
         }
-        self.with_member(n, name, |b| {
-            b.priority = pri - pri % 16;
-            Ok(())
-        })
+        self.with_stp(n, |s, mac| s.set_port_priority(i, pri - pri % 16, mac));
+        Ok(())
     }
 
     /// `BRDGSIFCOST` (`bstp_set_path_cost`): 0 for the computed one.
@@ -1448,26 +1552,14 @@ impl Bridge {
     /// # Errors
     ///
     /// `ENOENT` if it is not a member, `EINVAL` past the limit.
-    pub fn set_path_cost(&self, n: &Net, name: &[u8], cost: u32) -> Result<(), Errno> {
+    pub fn set_path_cost(&self, n: &mut Net, name: &[u8], cost: u32) -> Result<(), Errno> {
+        let i = self.lookup(n, name)?;
         if cost > bstp::MAX_PATH_COST {
             return Err(Errno::EINVAL);
         }
-        let i = self.lookup(n, name)?;
-        let (state, baud) = n
-            .by_index(i)
-            .map_or((LINK_STATE_UNKNOWN, 0), |x| (x.link_state, x.baudrate));
-        self.with_member(n, name, |b| {
-            if cost == 0 {
-                b.stp_flags &= !bstp::PORT_ADMCOST;
-                let (f, c) = port_cost(state, baud);
-                b.stp_flags |= f & bstp::PORT_PNDCOST;
-                b.path_cost = c;
-            } else {
-                b.path_cost = cost;
-                b.stp_flags |= bstp::PORT_ADMCOST;
-            }
-            Ok(())
-        })
+        let speed = speed(n, i);
+        self.with_stp(n, |s, mac| s.set_cost(i, cost, speed, mac));
+        Ok(())
     }
 
     /// `BRDGSIFAMAX`.
@@ -1671,58 +1763,177 @@ impl Bridge {
         Ok(())
     }
 
-    // ---- The spanning tree's parameters ----
+    // ---- The spanning tree ----
 
-    /// `BRDGPARAM` (`bridge_ioctl_gbparam`): with no port taking part,
-    /// the bridge and root identifiers are its priority alone once it
-    /// has started, zero before (`bstp_reinit`).
+    /// `f` on the spanning tree, with the address the bridge is known by.
+    fn with_stp(&self, n: &mut Net, f: impl FnOnce(&mut Stp, Option<[u8; 6]>)) {
+        let mut st = self.st.lock();
+        let mac = st.least_address(n);
+        f(&mut st.stp, mac);
+        self.stp_changed(&mut st, n);
+    }
+
+    /// The spanning tree was changed under the interfaces' lock: what it
+    /// leaves to do is done as that is let go.
+    fn stp_changed(&self, st: &mut State, n: &mut Net) {
+        st.stp_forget();
+        if st.stp.has_work() || st.stp_follows {
+            n.jobs.extend(self.arc().map(Job::Bridge));
+        }
+    }
+
+    /// Its interface's flags were set: the spanning tree runs while it does.
+    pub(crate) fn flags_set(&self, n: &mut Net) {
+        self.stp_changed(&mut self.st.lock(), n);
+    }
+
+    /// The link of member `index` changed (`bridge_linkstate`).
+    pub(crate) fn member_link(&self, n: &mut Net, index: u16) {
+        self.linkcheck(n);
+        let mut st = self.st.lock();
+        st.stp.link_changed(index);
+        self.stp_changed(&mut st, n);
+    }
+
+    /// Does what the spanning tree has left to do: call with no lock held.
+    pub(crate) fn stp_work(&self) {
+        let (Some(vnet), me) = self.home() else {
+            return;
+        };
+        self.stp_follow(&vnet);
+        let looks = self.st.lock().stp.looks();
+        for index in looks {
+            let seen = see(&vnet, index);
+            let mut st = self.st.lock();
+            st.stp.saw(index, seen);
+            st.stp_forget();
+        }
+        let (frames, told) = {
+            let mut st = self.st.lock();
+            (st.stp.take_frames(), st.stp.take_told())
+        };
+        let section = crate::view::enter();
+        let view = vnet.net.view(&section);
+        for (index, pdu) in frames {
+            self.stp_send(&vnet, view, index, &pdu);
+        }
+        if !Conf::get(&vnet.bridge.log_stp) {
+            return;
+        }
+        let name = |i: u16| view.by_index(i).map_or("", |i| i.names.name.as_str());
+        for (index, s) in told {
+            let (b, m, s) = (name(me), name(index), s.name());
+            crate::log(5, &format!("{b}: state changed to {s} on {m}\n"));
+        }
+    }
+
+    /// `bstp_init` and `bstp_stop`, as the bridge began to run or stopped.
+    fn stp_follow(&self, vnet: &Arc<Vnet>) {
+        if !self.st.lock().stp_follows {
+            return;
+        }
+        let n = vnet.net.lock();
+        let mut st = self.st.lock();
+        if core::mem::take(&mut st.stp_follows) {
+            if st.running {
+                let mac = st.least_address(&n);
+                st.stp.start(mac);
+            } else {
+                st.stp.stop();
+            }
+            st.stp_forget();
+        }
+    }
+
+    /// `bstp_send_bpdu`: `pdu` out of member `index`, if that runs and is one
+    /// still. The bridge does not count it.
+    fn stp_send(&self, vnet: &Arc<Vnet>, view: &View, index: u16, pdu: &[u8]) {
+        let Some(i) = Self::iface(view, index).filter(|i| i.flags & iff::RUNNING != 0) else {
+            return;
+        };
+        let link = {
+            let st = self.st.lock();
+            let b = st.members.iter().find(|b| b.index == index);
+            b.map(|b| Arc::clone(&b.link))
+        };
+        let (Some(link), Some(ll)) = (link, i.lladdr) else {
+            return;
+        };
+        let mut f = Vec::with_capacity(ether::HDR_LEN + pdu.len());
+        f.extend_from_slice(&BSTP_ADDR);
+        f.extend_from_slice(&ll);
+        f.extend_from_slice(&u16::try_from(pdu.len()).unwrap_or(0).to_be_bytes());
+        f.extend_from_slice(pdu);
+        if let Ok(data) = Chain::from_slice(&f) {
+            let mut hdr = PktHdr::default();
+            hdr.flags |= flags::MCAST;
+            let _ = link.transmit(vnet, index, None, Packet { hdr, data });
+        }
+    }
+
+    /// `BRDGPARAM` (`bridge_ioctl_gbparam`).
     #[must_use]
     pub fn params(&self) -> Ifbropreq {
         let st = self.st.lock();
-        let id = if st.reinit {
-            u64::from(st.priority) << 48
-        } else {
-            0
-        };
+        let s = &st.stp;
         Ifbropreq {
-            ifbop_holdcount: st.holdcount,
-            ifbop_maxage: st.maxage,
-            ifbop_hellotime: st.htime,
-            ifbop_fwddelay: st.fdelay,
-            ifbop_protocol: st.protover,
-            ifbop_priority: st.priority,
-            ifbop_root_port: 0,
-            ifbop_root_path_cost: 0,
-            ifbop_bridgeid: id,
-            ifbop_designated_root: id,
-            ifbop_designated_bridge: id,
+            ifbop_holdcount: s.hold,
+            ifbop_maxage: s.max_age(),
+            ifbop_hellotime: s.hello(),
+            ifbop_fwddelay: s.delay(),
+            ifbop_protocol: s.protocol,
+            ifbop_priority: s.priority,
+            ifbop_root_port: s.root_port.unwrap_or(0),
+            ifbop_root_path_cost: s.root.cost,
+            ifbop_bridgeid: s.bridge.bridge,
+            ifbop_designated_root: s.root.root,
+            ifbop_designated_bridge: s.root.bridge,
             ifbop_last_tc_time: abi::time::Timeval {
-                tv_sec: st.last_tc.0,
-                tv_usec: st.last_tc.1,
+                tv_sec: s.last_change,
+                tv_usec: 0,
             },
             ..Ifbropreq::default()
         }
     }
 
+    /// `BRDGGIFSSTP`: every member's record that is in the spanning tree.
+    #[must_use]
+    pub fn stp_members(&self) -> Vec<Ifbpstpreq> {
+        let st = self.st.lock();
+        let members = st.members.iter().filter(|b| b.flags & ifbif::STP != 0);
+        members
+            .filter_map(|b| st.stp.port(b.index))
+            .map(|p| Ifbpstpreq {
+                ifbp_portno: u8::try_from(p.id & 0xff).unwrap_or(0),
+                ifbp_fwd_trans: p.forwarded,
+                ifbp_design_cost: p.designated.cost,
+                ifbp_design_port: u32::from(p.designated.port),
+                ifbp_design_bridge: p.designated.bridge,
+                ifbp_design_root: p.designated.root,
+                ..Ifbpstpreq::default()
+            })
+            .collect()
+    }
+
     /// `BRDGGPRI`, `BRDGGHT`, `BRDGGFD`, `BRDGGMA`.
     #[must_use]
     pub fn priority(&self) -> u16 {
-        self.st.lock().priority
+        self.st.lock().stp.priority
     }
 
     #[must_use]
     pub fn hellotime(&self) -> u8 {
-        self.st.lock().htime
+        self.st.lock().stp.hello()
     }
 
     #[must_use]
     pub fn fwddelay(&self) -> u8 {
-        self.st.lock().fdelay
+        self.st.lock().stp.delay()
     }
 
     #[must_use]
     pub fn maxage(&self) -> u8 {
-        self.st.lock().maxage
+        self.st.lock().stp.max_age()
     }
 
     /// `BRDGSPRI` (`bstp_set_priority`): in steps of 4096.
@@ -1730,13 +1941,11 @@ impl Bridge {
     /// # Errors
     ///
     /// `EINVAL` past the limit.
-    pub fn set_priority(&self, pri: u16) -> Result<(), Errno> {
+    pub fn set_priority(&self, n: &mut Net, pri: u16) -> Result<(), Errno> {
         if pri > bstp::MAX_PRIORITY {
             return Err(Errno::EINVAL);
         }
-        let mut st = self.st.lock();
-        st.priority = pri - pri % 4096;
-        st.reinit = true;
+        self.with_stp(n, |s, mac| s.set_priority(pri - pri % 4096, mac));
         Ok(())
     }
 
@@ -1745,16 +1954,14 @@ impl Bridge {
     /// # Errors
     ///
     /// `EPERM` in RSTP mode, `EINVAL` out of range.
-    pub fn set_hellotime(&self, t: u8) -> Result<(), Errno> {
-        let mut st = self.st.lock();
-        if st.protover != bstp::PROTO_STP {
+    pub fn set_hellotime(&self, n: &mut Net, t: u8) -> Result<(), Errno> {
+        if self.st.lock().stp.protocol != bstp::PROTO_STP {
             return Err(Errno::EPERM);
         }
         if !(bstp::MIN_HELLO_TIME..=bstp::MAX_HELLO_TIME).contains(&t) {
             return Err(Errno::EINVAL);
         }
-        st.htime = t;
-        st.reinit = true;
+        self.with_stp(n, |s, mac| s.set_hello(t, mac));
         Ok(())
     }
 
@@ -1763,13 +1970,11 @@ impl Bridge {
     /// # Errors
     ///
     /// `EINVAL` out of range.
-    pub fn set_fwddelay(&self, t: u8) -> Result<(), Errno> {
+    pub fn set_fwddelay(&self, n: &mut Net, t: u8) -> Result<(), Errno> {
         if !(bstp::MIN_FORWARD_DELAY..=bstp::MAX_FORWARD_DELAY).contains(&t) {
             return Err(Errno::EINVAL);
         }
-        let mut st = self.st.lock();
-        st.fdelay = t;
-        st.reinit = true;
+        self.with_stp(n, |s, mac| s.set_delay(t, mac));
         Ok(())
     }
 
@@ -1778,13 +1983,11 @@ impl Bridge {
     /// # Errors
     ///
     /// `EINVAL` out of range.
-    pub fn set_maxage(&self, t: u8) -> Result<(), Errno> {
+    pub fn set_maxage(&self, n: &mut Net, t: u8) -> Result<(), Errno> {
         if !(bstp::MIN_MAX_AGE..=bstp::MAX_MAX_AGE).contains(&t) {
             return Err(Errno::EINVAL);
         }
-        let mut st = self.st.lock();
-        st.maxage = t;
-        st.reinit = true;
+        self.with_stp(n, |s, mac| s.set_max_age(t, mac));
         Ok(())
     }
 
@@ -1797,7 +2000,7 @@ impl Bridge {
         if !(bstp::MIN_HOLD_COUNT..=bstp::MAX_HOLD_COUNT).contains(&c) {
             return Err(Errno::EINVAL);
         }
-        self.st.lock().holdcount = c;
+        self.st.lock().stp.set_hold(c);
         Ok(())
     }
 
@@ -1807,14 +2010,11 @@ impl Bridge {
     /// # Errors
     ///
     /// `EINVAL` for another.
-    pub fn set_protocol(&self, p: u8) -> Result<(), Errno> {
+    pub fn set_protocol(&self, n: &mut Net, p: u8) -> Result<(), Errno> {
         if p != bstp::PROTO_STP && p != bstp::PROTO_RSTP {
             return Err(Errno::EINVAL);
         }
-        let mut st = self.st.lock();
-        st.protover = p;
-        st.htime = bstp::DEFAULT_HELLO_TIME;
-        st.reinit = true;
+        self.with_stp(n, |s, mac| s.set_protocol(p, mac));
         Ok(())
     }
 }
@@ -1869,10 +2069,10 @@ impl Link for Bridge {
         if run && !st.running {
             st.running = true;
             st.next_prune = crate::uptime() + PRUNE_PERIOD;
-            // `bstp_init`.
-            st.reinit = true;
+            st.stp_follows = true;
         } else if !run && st.running {
             st.running = false;
+            st.stp_follows = true;
             Self::rt_retain(&mut st, |r| !Self::dynamic(r));
         }
     }
@@ -1891,22 +2091,28 @@ fn header(m: &Packet) -> Result<Header, NoBufs> {
     mbuf::Header::parse(&b).ok_or(NoBufs)
 }
 
-/// `bstp_create`'s flags and `bstp_calc_path_cost`: a port whose link is
-/// down waits for it (`BSTP_PORT_PNDCOST`); one with no speed costs the
-/// default; else 20 Gb/s over its speed.
-fn port_cost(link_state: u8, baudrate: u64) -> (u32, u32) {
-    let auto = bstp::PORT_AUTOEDGE | bstp::PORT_AUTOPTP;
-    if link_state == LINK_STATE_DOWN {
-        return (auto | bstp::PORT_PNDCOST, bstp::DEFAULT_PATH_COST);
+/// What the path cost of interface `index` comes of.
+fn speed(n: &Net, index: u16) -> stp::Speed {
+    let i = n.by_index(index);
+    stp::Speed {
+        down: i.is_some_and(|i| i.link_state == LINK_STATE_DOWN),
+        baudrate: i.map_or(0, |i| i.baudrate),
     }
-    if baudrate < 1000 {
-        return (auto, bstp::DEFAULT_PATH_COST);
+}
+
+/// `bstp_ifupdstatus`' look at interface `index`. Holding no lock: its
+/// device may ask others for its media.
+fn see(vnet: &Vnet, index: u16) -> stp::Seen {
+    let (link, speed) = {
+        let n = vnet.net.lock();
+        let up = n.by_index(index).filter(|i| i.flags & iff::UP != 0);
+        (up.and_then(|i| i.link.0.clone()), speed(&n, index))
+    };
+    let media = link.and_then(|l| l.media());
+    stp::Seen {
+        media: media.map(|m| (m.status & ifm::ACTIVE != 0, m.active & ifm::FDX != 0)),
+        speed,
     }
-    let c = 20_000_000_000u64 / (baudrate / 1000);
-    (
-        auto,
-        u32::try_from(c.min(u64::from(bstp::MAX_PATH_COST))).unwrap_or(bstp::MAX_PATH_COST),
-    )
 }
 
 /// `bridge_set_ifcap`: interface `index`'s enabled offloads become
@@ -2013,14 +2219,8 @@ pub(crate) fn create(vnet: &Arc<Vnet>, unit: i32, ctx: &Ctx) -> String {
             ifaddr: None,
             running: false,
             next_prune: 0,
-            priority: bstp::DEFAULT_BRIDGE_PRIORITY,
-            htime: bstp::DEFAULT_HELLO_TIME,
-            fdelay: bstp::DEFAULT_FORWARD_DELAY,
-            maxage: bstp::DEFAULT_MAX_AGE,
-            holdcount: bstp::DEFAULT_HOLD_COUNT,
-            protover: bstp::PROTO_RSTP,
-            reinit: false,
-            last_tc: (ctx.now, 0),
+            stp: Stp::new(ctx.now),
+            stp_follows: false,
             log_sec: 0,
             log_count: 0,
         }),
@@ -2082,11 +2282,18 @@ pub fn of(i: &Ifnet) -> Option<&Bridge> {
         .and_then(|l| l.as_any().downcast_ref::<Bridge>())
 }
 
-/// Prunes every bridge's table as its period comes (`bridge_timer`):
+/// Prunes every bridge's table as its period comes (`bridge_timer`), and has
+/// its spanning tree know that a second passed (`bstp_tick`):
 /// call once a second with the uptime.
 pub fn tick(now: u64) {
     let all: Vec<Arc<Bridge>> = ALL.lock().iter().filter_map(Weak::upgrade).collect();
     for b in all {
         b.tick(now);
     }
+}
+
+/// [`tick`] of bridge `b` alone.
+#[cfg(test)]
+pub(crate) fn tick_one(b: &Bridge, now: u64) {
+    b.tick(now);
 }

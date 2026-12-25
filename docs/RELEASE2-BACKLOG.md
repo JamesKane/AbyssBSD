@@ -27,7 +27,7 @@
     the toolchain.
   - The installer (not started in v2) hangs on three open rulings: login screen, installer toolkit, and the aarch64
     question.
-  - ZFS is nearly closed; of the networking set, the spanning tree and FUSE are left; pkgbase and RV64 have
+  - ZFS is nearly closed; of the networking set, FUSE is left; pkgbase and RV64 have
     not started.
 
 ## 1. Decisions
@@ -325,7 +325,7 @@ None exists yet.
 |---|---|---|---|
 | N1 | `pf` with NAT as a **loadable module** (module context S7), stock `pfctl`, `rc.d/pf` loads it; the network gate with and without it. **Design accepted 2026-12-22: [PF.md](PF.md)**: F0 to F3, then N2 and N3, then F4 to F6 | R2 §10, §14 | L |
 | N2 | `vlan`, `lagg`, `gif`, `wg` cloned interfaces (`wg` is the large one). **Done 2026-12-24** ([NET-INTERFACES.md](NET-INTERFACES.md)), in virtual machines; `wg` under overload is open there, and a run on hardware | R2 §10 | M each |
-| N3 | Bridge spanning tree (`IFBIF_STP` returns `EOPNOTSUPP`) | CD:251 | S-M |
+| N3 | Bridge spanning tree. **Done 2026-12-25**, rapid and legacy ([NETWORKING.md](NETWORKING.md) §5.5), in x86_64 virtual machines; a run on hardware against another maker's switch is open | CD:251 | S-M |
 | N4 | **GELI** (`geom_eli`, crypto(9)) with loader unlock, before an encrypted installer layout. **Done 2026-12-20** for the installer: AES-XTS version 7 providers, the loader's one prompt and key handover, boot attach, `attach`/`detach`/`onetime`, encrypted swap, the CPU's AES instructions; what is left is in INSTALLER.md §3.4 | R2 §10, §5 | L |
 | N5 | FUSE (`fusefs`) | R2 §10 | L |
 | N6 | kyua cases for each pass or listed with a reason | R2 §10 | M |
