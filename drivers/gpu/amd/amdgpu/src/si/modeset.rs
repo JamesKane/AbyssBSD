@@ -54,6 +54,63 @@ pub fn clocking(
         .map(|r| (r, registers.read32(r as usize * 4)))
 }
 
+/// The controller's colour path, in the order the reference writes it, with
+/// the value that leaves a pixel as it is (`dce_v6_0_crtc_load_lut`): no
+/// conversion before the table, the table's setting and range, and after
+/// [`LUT_COLOUR`], nothing to its gamma, gamut or to another colour space.
+const COLOUR_BEFORE: [(u32, u32); 14] = [
+    (0x1a35, 0),
+    (0x1a2d, 1 << 4),
+    (0x1a31, 1 << 4),
+    (0x1a10, 0),
+    (0x1a80, 0),
+    (0x1a81, 0),
+    (0x1a82, 0),
+    (0x1a83, 0),
+    (0x1a84, 0xffff),
+    (0x1a85, 0xffff),
+    (0x1a86, 0xffff),
+    (0x1a78, 0),
+    (0x1a7e, 7),
+    (0x1a79, 0),
+];
+/// Each write is the table's next entry, ten bits a colour.
+const LUT_COLOUR: u32 = 0x1a7c;
+const COLOUR_AFTER: [(u32, u32); 5] = [
+    (0x1a58, 0),
+    (0x1a59, 0),
+    (0x1aa0, 0),
+    // `OUTPUT_CSC_CONTROL`: the firmware may send another colour space than
+    // the encoder's table says the wires carry.
+    (0x1a3c, 0),
+    (0x1a50, 0),
+];
+/// `DP_PIXEL_FORMAT`: what an encoder says of the pixels it sends.
+const PIXEL_FORMAT: u32 = 0x1cc1;
+
+/// Has controller at `offset` show pixels as they are.
+fn plain_colours(registers: &dyn Window, offset: u32) {
+    let put = |register: u32, value| registers.write32((register + offset) as usize * 4, value);
+    COLOUR_BEFORE.into_iter().for_each(|(r, v)| put(r, v));
+    for level in 0..256u32 {
+        // Eight bits spread over ten.
+        let ten = level << 2 | level >> 6;
+        put(LUT_COLOUR, ten << 20 | ten << 10 | ten);
+    }
+    COLOUR_AFTER.into_iter().for_each(|(r, v)| put(r, v));
+}
+
+/// What controller `controller` does to colours, and what each encoder says
+/// it sends, as (dword index, value). Reads only.
+pub fn colours(registers: &dyn Window, controller: usize) -> impl Iterator<Item = (u32, u32)> + '_ {
+    let offset = DISPLAY_OFFSETS[controller % DISPLAY_OFFSETS.len()];
+    (COLOUR_BEFORE[..4].iter())
+        .chain(&COLOUR_AFTER)
+        .map(move |(r, _)| r + offset)
+        .chain(DISPLAY_OFFSETS.iter().map(|o| PIXEL_FORMAT + o))
+        .map(|r| (r, registers.read32(r as usize * 4)))
+}
+
 /// A command table: where it is in the list, and the version whose parameters
 /// this knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,6 +428,7 @@ impl<B: atom::Io> Path<'_, B> {
         )?;
         self.run(TIMING, &timing(mode, c))?;
         surface();
+        plain_colours(self.registers, *offset);
         self.run(OVERSCAN, &[0, 0, word(c, 0, 0, 0)])?;
         self.switch(SCALER, 0)?;
 

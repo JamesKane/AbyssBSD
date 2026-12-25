@@ -230,6 +230,11 @@ fn log_scanout(gpu: &Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)) {
             let _ = write!(line, " {register:x}={value:08x}");
         }
         log(format_args!("display {controller}'s clocks:{line}"));
+        line.clear();
+        for (register, value) in modeset::colours(&registers, controller) {
+            let _ = write!(line, " {register:x}={value:08x}");
+        }
+        log(format_args!("display {controller}'s colours:{line}"));
     }
     match Map::read(&registers) {
         Some(map) => log(format_args!(
@@ -297,6 +302,9 @@ pub(crate) fn identify(
     ));
     if powered && survey {
         log_registers(gpu, log);
+    } else if powered {
+        // As the firmware left them: the first mode set changes them.
+        log_scanout(gpu, log);
     }
     // The BIOS is only decoded: running its tables waits for the driver.
     match vbios_image(gpu).map(Image::parse) {

@@ -166,6 +166,11 @@ fn a_mode_gives_the_controller_the_timing_and_the_monitor_a_link() {
             (full_hd(), (2199, 1124), 0x0029_0461),
         ] {
             let shown = Cell::new(0);
+            // As from firmware that sends another colour space.
+            let conversions = [0x1a35, 0x1a58, 0x1a59, 0x1aa0, 0x1a3c, 0x1a50];
+            for r in conversions {
+                atom::Io::write(bench, r + SIXTH, 0x33);
+            }
             let link = path.set(&mode, &|| shown.set(shown.get() + 1)).unwrap();
             assert_eq!(shown.get(), 1);
             let get = |r: u32| bench.at(r + SIXTH);
@@ -173,6 +178,8 @@ fn a_mode_gives_the_controller_the_timing_and_the_monitor_a_link() {
             assert_eq!(get(VERTICAL_BLANK), blank, "{:x}", get(VERTICAL_BLANK));
             assert_eq!(get(CONTROL) & 1, 1);
             assert_eq!(get(DEPTH), 0x11);
+            assert_eq!(conversions.map(get), [0; 6]);
+            assert_eq!(get(0x1a7c), 0x3fff_ffff, "white last");
             // The ratio's one half is the pixel clock, five times in hertz;
             // the wires' clock is the generator's (0x200: an external one).
             let clocking: BTreeMap<_, _> = clocking(bench, 5).collect();
