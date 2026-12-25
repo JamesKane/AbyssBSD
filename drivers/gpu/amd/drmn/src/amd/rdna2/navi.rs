@@ -9,7 +9,8 @@
 use alloc::sync::Arc;
 
 use abi::errno::Errno;
-use amdgpu::navi::{power, secure_os};
+use amdgpu::navi::{power, secure_os, training};
+use amdgpu::rdna2::psp::C2PMSG_64;
 use amdgpu::rdna2::{gmc, smu};
 use amdgpu::regs::Window;
 use vgapci::Aperture;
@@ -43,35 +44,22 @@ fn pause(us: u32) {
     bus::manager().delay_us(u64::from(us));
 }
 
-/// Starts the secure OS unless it runs, then brings the security processor
-/// up, with the power firmware loaded before the trusted memory zone.
-pub(super) fn security_start(
-    gpu: &Arc<Aperture>,
-    s: &sched::Sleepable,
-    log: &dyn Fn(core::fmt::Arguments<'_>),
-) -> Result<Brought, Stopped> {
-    let read = |path| drm::read_firmware(s, path).map_err(|_| Stopped::NotRead(path));
-    let (os_file, power_file) = (read(SECURE_OS)?, read(POWER)?);
-    let parts = secure_os::parts(&os_file).map_err(|_| Stopped::File(SECURE_OS))?;
-    let firmware = power::firmware(&power_file).map_err(|_| Stopped::File(POWER))?;
-    let base = video_memory(gpu);
-    let mem = psp::vram_memory(gpu, base);
-    let staging = base + psp::STAGING_AT as u64;
-    let started = secure_os::start(&Bar5(gpu), &mem, &parts, staging, BOOT_WAIT, &pause)
-        .map_err(Stopped::SecureOs)?;
-    log(format_args!(
-        "PSP: secure OS {}",
-        if started { "started" } else { "runs already" }
-    ));
-    psp::bring_up(
-        gpu,
-        parts.contents,
-        &mut |p, mem| {
-            let image = ("power firmware", power::FIRMWARE_KIND, firmware);
-            psp::load_firmware(gpu, p, mem, image, log)
-        },
-        log,
-    )
+/// Video memory by offset, for the training.
+struct Memory<'a>(&'a Aperture);
+
+impl training::VideoMemory for Memory<'_> {
+    fn read(&self, at: u64) -> u32 {
+        let at = usize::try_from(at).unwrap_or(usize::MAX);
+        self.0.vram_read32(at).unwrap_or(u32::MAX)
+    }
+    fn write(&self, at: u64, value: u32) {
+        self.0
+            .vram_write32(usize::try_from(at).unwrap_or(usize::MAX), value);
+    }
+    fn flush(&self) {
+        let _ = self.0.vram_read32(0);
+        amdgpu::rdna2::flip::hdp_flush(&Bar5(self.0));
+    }
 }
 
 /// The negotiated PCI Express link: its speed and lane numbers.
@@ -83,6 +71,98 @@ fn link(gpu: &Aperture) -> Option<power::Link> {
 }
 
 impl Amd {
+    /// Has the memory trained if the board needs it.
+    fn train_memory(&self, gpu: &Aperture) -> Result<(), Stopped> {
+        let w = Bar5(gpu);
+        let bytes = u64::from(w.read32(amdgpu::rdna2::regs::RCC_CONFIG_MEMSIZE)) << 20;
+        let memory = Memory(gpu);
+        let place = self
+            .vbios_image()
+            .and_then(|rom| amdgpu::vbios::Image::parse(rom).ok())
+            .and_then(|image| training::place(&image, &memory, bytes));
+        let Some(place) = place else {
+            self.log(format_args!("memory: no training asked for"));
+            return Ok(());
+        };
+        // Taken out: it is long, and nothing else has it.
+        let mut kept = self.training.lock().take();
+        let r = training::train(&w, &memory, place, &mut kept, &pause);
+        *self.training.lock() = kept;
+        self.log(format_args!("memory: training {r:?}, {place:x?}"));
+        r.map(|_| ()).map_err(Stopped::Training)
+    }
+
+    /// Starts the secure OS unless it runs, then brings the security
+    /// processor up, with the power firmware loaded before the trusted memory
+    /// zone.
+    pub(super) fn security_start(
+        &self,
+        gpu: &Arc<Aperture>,
+        s: &sched::Sleepable,
+    ) -> Result<Brought, Stopped> {
+        let log = |args: core::fmt::Arguments<'_>| self.log(args);
+        let read = |path| drm::read_firmware(s, path).map_err(|_| Stopped::NotRead(path));
+        let (os_file, power_file) = (read(SECURE_OS)?, read(POWER)?);
+        let parts = secure_os::parts(&os_file).map_err(|_| Stopped::File(SECURE_OS))?;
+        let firmware = power::firmware(&power_file).map_err(|_| Stopped::File(POWER))?;
+        self.train_memory(gpu)?;
+        let base = video_memory(gpu);
+        let mem = psp::vram_memory(gpu, base);
+        let staging = base + psp::STAGING_AT as u64;
+        let started = secure_os::start(&Bar5(gpu), &mem, &parts, staging, BOOT_WAIT, &pause)
+            .map_err(Stopped::SecureOs)?;
+        self.log(format_args!(
+            "PSP: secure OS {}",
+            if started { "started" } else { "runs already" }
+        ));
+        psp::bring_up(
+            gpu,
+            parts.contents,
+            &mut |p, mem| {
+                let image = ("power firmware", power::FIRMWARE_KIND, firmware);
+                psp::load_firmware(gpu, p, mem, image, &log)
+            },
+            &log,
+        )
+    }
+
+    /// Resets the whole chip, its memory's contents included ("mode 1"): by
+    /// the power firmware, or if that does not answer by the security
+    /// processor. Whether one of them took it.
+    pub(super) fn reset_all(&self, gpu: &Aperture) -> bool {
+        /// The security processor's command for it.
+        const RESET: u32 = 0x7_0000;
+        let w = Bar5(gpu);
+        let by_power = secure_os::running(&w)
+            && power::send(&w, power::message::RESET_CHIP, 0, power::POLLS, &pause)
+                .inspect_err(|e| self.log(format_args!("chip reset: by the SMU: {e:?}")))
+                .is_ok();
+        if !by_power {
+            let state = w.read32(C2PMSG_64);
+            if state & 0x8000_ffff != 1 << 31 {
+                self.log(format_args!(
+                    "chip reset: the security processor is not ready: {state:#010x}"
+                ));
+                return false;
+            }
+            w.write32(C2PMSG_64, RESET);
+        }
+        pause(500_000);
+        true
+    }
+
+    /// Waits for the bootloader, which a reset by [`Self::reset_all`] starts.
+    pub(super) fn is_bootloader_back(&self, gpu: &Aperture) -> bool {
+        let w = Bar5(gpu);
+        (0..BOOT_WAIT.polls).any(|_| {
+            let back = w.read32(secure_os::C2PMSG_35) & 0x8000_ffff == 1 << 31;
+            if !back {
+                pause(BOOT_WAIT.pause_us);
+            }
+            back
+        })
+    }
+
     /// Gives the power firmware its table and lets it manage the clocks.
     pub(super) fn start_power_management(&self, gpu: &Arc<Aperture>) -> Result<(), Unmanaged> {
         let w = Bar5(gpu);

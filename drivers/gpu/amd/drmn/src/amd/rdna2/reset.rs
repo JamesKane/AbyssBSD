@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The full chip reset (specification 10 sections 3, 5 and 8): for a chip
 //! whose rings cannot be reset one by one. The power management firmware is
-//! asked for a "mode 2" reset of the graphics block; the configuration space
+//! asked for a "mode 2" reset of the graphics block, or on a chip with memory
+//! of its own for a "mode 1" reset of all of it; the configuration space
 //! the reset clears is put back; the video BIOS's initialisation table runs;
 //! then everything the driver built on the chip is built again in the
 //! order the specification gives: the translation hubs and the interrupt
@@ -14,11 +15,12 @@ use core::sync::atomic::Ordering;
 
 use abi::errno::Errno;
 use amdgpu::atom;
+use amdgpu::rdna2::part::Part;
 use amdgpu::rdna2::smu;
 use amdgpu::regs::Window;
 use amdgpu::vbios::Image;
 
-use super::{Amd, Bar5, GFX_STARTING};
+use super::{Amd, Bar5, GFX_STARTING, part};
 
 /// `BIOS_SCRATCH_3` (BAR5 byte `0x13c`): bit 29 says the graphics engine is
 /// hung while a reset runs (10 section 3.1).
@@ -31,16 +33,21 @@ const CONFIG_MEMSIZE: usize = 0xde3 * 4;
 const RESET_WAIT_US: u32 = 5_000_000;
 /// The register window's size in bytes: registers beyond it are reached
 /// through the index/data pair.
-const WINDOW_BYTES: u64 = 0x8_0000;
+const fn window_bytes(part: Part) -> u64 {
+    match part {
+        Part::Raphael => 0x8_0000,
+        Part::Navi22 => amdgpu::navi::WINDOW_BYTES as u64,
+    }
+}
 
 /// The register access the interpreter uses: direct inside the window,
 /// through the pair beyond it.
-struct AtomIo<'a>(&'a Bar5<'a>);
+struct AtomIo<'a>(&'a Bar5<'a>, u64);
 
 impl atom::Io for AtomIo<'_> {
     fn read(&self, index: u32) -> u32 {
         let byte = u64::from(index) * 4;
-        if byte < WINDOW_BYTES {
+        if byte < self.1 {
             self.0.read32(usize::try_from(byte).unwrap_or(0))
         } else {
             smu::read(self.0, u32::try_from(byte).unwrap_or(0))
@@ -49,7 +56,7 @@ impl atom::Io for AtomIo<'_> {
 
     fn write(&self, index: u32, value: u32) {
         let byte = u64::from(index) * 4;
-        if byte < WINDOW_BYTES {
+        if byte < self.1 {
             self.0.write32(usize::try_from(byte).unwrap_or(0), value);
         } else {
             smu::write(self.0, u32::try_from(byte).unwrap_or(0), value);
@@ -88,7 +95,7 @@ impl Amd {
             return Ok(());
         }
         let w = Bar5(&gpu);
-        let io = AtomIo(&w);
+        let io = AtomIo(&w, window_bytes(part(&gpu)));
         let mut ps = [0u32; 16];
         ps[0] = engine;
         ps[1] = memory;
@@ -137,13 +144,16 @@ impl Amd {
             self.log(format_args!("chip reset: no video BIOS; not resetting"));
             return Err(Errno::ENXIO);
         }
-        if !smu::running(&w) {
+        // The security processor can reset the other one without it.
+        if part(&gpu) == Part::Raphael && !smu::running(&w) {
             self.log(format_args!(
                 "chip reset: the power firmware is not running"
             ));
             return Err(Errno::ENXIO);
         }
         self.log(format_args!("chip reset: starting"));
+        let part = part(&gpu);
+        let interrupts = self.irq.active();
         // What the system firmware told the graphics hub about the machine's
         // memory goes with the reset and nothing else sets it: kept from the
         // first reset on, since a failed one leaves it cleared.
@@ -183,10 +193,21 @@ impl Amd {
         let saved = gpu.pci().save_state();
         // 3. The reset: message 10, mode 2. The answer may not come (the
         //    chip is going); the wait afterwards is for the chip.
-        let sent = smu::send(&w, smu::message::GFX_DEVICE_RESET, 2, 2_000_000, &pause);
-        self.log(format_args!("chip reset: the reset message: {sent:?}"));
+        let taken = match part {
+            Part::Raphael => {
+                let sent = smu::send(&w, smu::message::GFX_DEVICE_RESET, 2, 2_000_000, &pause);
+                self.log(format_args!("chip reset: the reset message: {sent:?}"));
+                true
+            }
+            Part::Navi22 => self.reset_all(&gpu),
+        };
         // 4. The configuration space put back, and the wait for the chip.
         gpu.pci().restore_state(&saved);
+        if !taken || (part == Part::Navi22 && !self.is_bootloader_back(&gpu)) {
+            self.log(format_args!("chip reset: it did not happen"));
+            self.gfx_state.store(3, Ordering::Release);
+            return Err(Errno::EIO);
+        }
         let mut back = false;
         for _ in 0..RESET_WAIT_US / 100 {
             let v = w.read32(CONFIG_MEMSIZE);
@@ -215,8 +236,16 @@ impl Amd {
         // 5. The video BIOS's initialisation.
         if self.skip_asic_init.load(Ordering::Acquire) {
             self.log(format_args!("chip reset: ASIC init left out"));
-        } else {
-            let _ = self.asic_init();
+        } else if let Err(e) = self.asic_init()
+            && part == Part::Navi22
+        {
+            // Its memory does not work without.
+            self.gfx_state.store(3, Ordering::Release);
+            return Err(e);
+        }
+        if part == Part::Navi22 {
+            // The table sets these too: the last word is what was there.
+            amdgpu::rdna2::gmc::set_memory_layout(&w, &layout);
         }
         // 6. The translation hubs, the host data path and the interrupt
         //    handler, in the order of 10 section 8.
@@ -236,9 +265,12 @@ impl Amd {
         {
             amdgpu::rdna2::flip::hdp_init(&w);
         }
-        match self.irq.restart() {
-            Ok(()) => self.log(format_args!("chip reset: interrupts on again")),
-            Err(e) => self.log(format_args!("chip reset: interrupts: {e:?}")),
+        // On the Radeon 610M always; the other one may run without.
+        if interrupts || part == Part::Raphael {
+            match self.irq.restart() {
+                Ok(()) => self.log(format_args!("chip reset: interrupts on again")),
+                Err(e) => self.log(format_args!("chip reset: interrupts: {e:?}")),
+            }
         }
         // 7. The security processor, then every engine's firmware.
         *self.psp.lock() = None;

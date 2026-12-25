@@ -22,6 +22,7 @@ pub mod graphics;
 pub mod power;
 pub mod registers;
 pub mod secure_os;
+pub mod training;
 
 /// The PCI device IDs of Navi 22 (the reference's `CHIP_NAVY_FLOUNDER`).
 pub const DEVICE_IDS: [u16; 7] = [0x73c3, 0x73da, 0x73db, 0x73dc, 0x73dd, 0x73de, 0x73df];
