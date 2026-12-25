@@ -34,7 +34,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::errno::Errno;
 use amdgpu::si::bring_up::{self, Event, Files, From, LevelClocks, Machine, Pictures, Power, Step};
-use amdgpu::si::dpm::RegisterIo;
+use amdgpu::si::dpm::{Change, Heads, RegisterIo};
 use amdgpu::si::firmware::file;
 use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
@@ -424,6 +424,28 @@ impl SiPower {
     /// Whose jobs a switch of the clocks is to wait for from now on.
     pub(crate) fn runs_beside(&self, jobs: Weak<SiRender>) {
         *self.jobs.lock() = jobs;
+    }
+
+    /// The displays are now `heads`. Whether the GPU's levels suit them: a
+    /// power management that does not run has none that change.
+    pub(crate) fn displays(&self, s: &Sleepable, heads: Heads) -> bool {
+        let Some(gpu) = self.aperture.upgrade() else {
+            return false;
+        };
+        let Some(mut power) = self.take_waiting(s) else {
+            self.log(format_args!("power: still busy; not told of {heads:?}"));
+            return false;
+        };
+        let mut changed = None;
+        self.with_machine(s, &gpu, |machine| {
+            changed = power.displays_changed(machine, heads);
+        });
+        self.put(power);
+        match changed {
+            None | Some(Ok(Change::Unchanged)) => {}
+            Some(change) => self.log(format_args!("power: {heads:?}: {change:?}")),
+        }
+        !matches!(changed, Some(Err(_)))
     }
 
     /// The lowest and the highest level's clocks, if it runs.

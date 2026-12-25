@@ -29,27 +29,32 @@ fn size(m: &Mode) -> (u32, u32) {
 }
 
 /// The vertical blank, in nanoseconds.
-fn blank_ns(m: &Mode) -> u64 {
+pub(crate) fn blank_ns(m: &Mode) -> u64 {
     let lines = u64::from(m.vtotal.saturating_sub(m.vdisplay));
     lines * u64::from(m.htotal) * 1_000_000 / u64::from(m.clock_khz.max(1))
 }
 
 /// Which of a monitor's `modes` are offered, the one to run first and
-/// preferred: those that ask no more of the display than `firmware`'s mode
-/// did. Its clock and its share of memory are still as the firmware set them
-/// for that one, and the memory's clock is changed in the blank.
+/// preferred: those no bigger than `firmware`'s mode, whose picture the
+/// console's is. `fastest` is the highest pixel clock, if power management can
+/// be told of a mode; else none may ask more of the display than the
+/// firmware's did, for the memory's clock is changed in a blank as long.
 pub(crate) fn offered(
     modes: &[Mode],
     firmware: &Mode,
+    fastest: Option<u32>,
     carries: impl Fn(&Mode) -> bool,
 ) -> Vec<Mode> {
     let mut all: Vec<Mode> = modes
         .iter()
         .filter(|m| {
-            m.clock_khz <= firmware.clock_khz
+            let paced = match fastest {
+                Some(fastest) => m.clock_khz <= fastest,
+                None => m.clock_khz <= firmware.clock_khz && blank_ns(m) >= blank_ns(firmware),
+            };
+            paced
                 && m.hdisplay <= firmware.hdisplay
                 && m.vdisplay <= firmware.vdisplay
-                && blank_ns(m) >= blank_ns(firmware)
                 && carries(m)
         })
         .copied()
@@ -112,6 +117,10 @@ impl Modes {
 
     pub(crate) fn firmware(&self) -> &Mode {
         &self.firmware
+    }
+
+    pub(crate) fn running(&self) -> Option<Mode> {
+        self.running
     }
 
     /// A program set `mode`, or turned the display off.
@@ -219,16 +228,24 @@ mod tests {
         let wide = mode(3440, 1000, 200_000, 60);
         let odd = mode(720, 480, 27_000, 45);
         let all = [fast, full(), short, wide, odd, quad()];
-        let some = offered(&all, &quad(), |m| m.hdisplay != 720);
+        let some = offered(&all, &quad(), None, |m| m.hdisplay != 720);
         assert_eq!(some.len(), 2);
         assert!(same(&some[0], &quad()) && same(&some[1], &full()));
         assert_ne!(some[0].kind & DRM_MODE_TYPE_PREFERRED, 0);
         assert_eq!(some[1].kind & DRM_MODE_TYPE_PREFERRED, 0);
         // A monitor without it, and one with none that will do.
-        let some = offered(&[fast, full()], &quad(), |_| true);
+        let some = offered(&[fast, full()], &quad(), None, |_| true);
         assert!(some.len() == 1 && same(&some[0], &full()));
         assert_ne!(some[0].kind & DRM_MODE_TYPE_PREFERRED, 0);
-        assert!(offered(&[fast], &quad(), |_| true).is_empty());
+        assert!(offered(&[fast], &quad(), None, |_| true).is_empty());
+
+        // Where power management is told, all but the wide one, and the
+        // firmware's is still first.
+        let some = offered(&all, &quad(), Some(600_000), |_| true);
+        assert_eq!(some.len(), 5);
+        assert!(same(&some[0], &quad()));
+        assert!(some.iter().any(|m| same(m, &fast)));
+        assert_eq!(offered(&all, &quad(), Some(500_000), |_| true).len(), 4);
     }
 
     #[test]

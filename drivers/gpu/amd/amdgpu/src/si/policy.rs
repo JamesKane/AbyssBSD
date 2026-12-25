@@ -11,9 +11,10 @@
 //! (the fork's `e90c912900`).
 //!
 //! The reference is `drm-kmod` with the fork's changes for the Mac Pro:
-//! - no display-clock voltage floor (`3aadfdfe05`). The reference's floor used
-//!   the video BIOS's default display clock, never the one in use, and raised
-//!   every level of both D700s to 900 mV or more;
+//! - no voltage floor from a display clock that is not in use (`3aadfdfe05`).
+//!   The reference's floor used the video BIOS's default display clock and
+//!   raised every level of both D700s to 900 mV or more. Here there is one
+//!   while a mode has the display clock raised, and only then;
 //! - while the machine's power limit is on, the thermal state is asked for
 //!   and only its lowest level allowed (`6730343fad`). The D700's BIOS has no
 //!   thermal state, so this lands on its 300 MHz battery state.
@@ -48,18 +49,46 @@ const SHORTEST_BLANK_US: u32 = 450;
 pub enum Displays {
     /// None is scanning out.
     Off,
-    /// This many are, the first with this vertical blank.
-    On { count: u32, blank_us: u32 },
+    /// This many are, the first with this vertical blank, and the display
+    /// engine at `clock` (10 kHz; 0 as the firmware set it).
+    On {
+        count: u32,
+        blank_us: u32,
+        clock: u32,
+    },
     /// Nobody has looked: assume the memory clock must not change.
     Unknown,
 }
 
+/// The core voltage the display engine needs up to a clock, in 10 kHz
+/// (`vddc_dependency_on_dispclk`).
+const DISPLAY_VOLTAGES: [(u32, Millivolts); 3] = [
+    (36_000, Millivolts(720)),
+    (54_000, Millivolts(810)),
+    (72_000, Millivolts(900)),
+];
+
 impl Displays {
+    /// The least core voltage any level may have.
+    fn floor(self) -> Millivolts {
+        let clock = match self {
+            Self::On { clock, .. } => clock,
+            Self::Off | Self::Unknown => 0,
+        };
+        if clock == 0 {
+            return Millivolts(0);
+        }
+        let row = DISPLAY_VOLTAGES.iter().find(|(most, _)| clock <= *most);
+        row.map_or(Millivolts(u16::MAX), |(_, v)| *v)
+    }
+
     /// Whether the memory clock must stay as it is.
     fn memory_switching_off(self) -> bool {
         match self {
             Self::Off => false,
-            Self::On { count, blank_us } => count > 1 || blank_us < SHORTEST_BLANK_US,
+            Self::On {
+                count, blank_us, ..
+            } => count > 1 || blank_us < SHORTEST_BLANK_US,
             Self::Unknown => true,
         }
     }
@@ -255,11 +284,11 @@ fn adjust(
                 l.memory.0 = (engine - ENGINE_OVER_MEMORY).min(most.memory.0);
             }
         }
-        // The voltages each clock needs. (Here the reference also applies a
-        // floor from the display clock: see the module's note.)
+        // The voltages each clock needs.
         at_least(&table.vddc_on_engine, l.engine.0, most.vddc, &mut l.vddc);
         at_least(&table.vddci_on_memory, l.memory.0, most.vddci, &mut l.vddci);
         at_least(&table.vddc_on_memory, l.memory.0, most.vddc, &mut l.vddc);
+        l.vddc = l.vddc.max(displays.floor().min(most.vddc));
     }
     // The two voltages stay within the gap of each other.
     for l in levels.iter_mut() {

@@ -24,7 +24,7 @@ use alloc::vec::Vec;
 
 use super::clocks::{ClockRegisters, Clocks};
 use super::display;
-use super::dpm::{self, Design, Hardware, Heads, RegisterIo, Running};
+use super::dpm::{self, Change, Design, Hardware, Heads, RegisterIo, Running};
 use super::firmware;
 use super::firmware_info::BootDefaults;
 use super::golden;
@@ -384,12 +384,46 @@ impl Power {
             Err(e) => Err(dpm::Error::Clocks(e)),
         };
         if let Err(error) = looked {
-            self.shut_down(machine);
-            if let Self::ShutDown(shutdown) = core::mem::take(self) {
-                *self = Self::Abandoned { error, shutdown };
-            }
+            self.abandon(machine, error);
         }
         Some(looked)
+    }
+
+    /// After a switch that failed.
+    fn abandon<B: atom::Io>(&mut self, machine: &Machine<'_, B>, error: dpm::Error) {
+        self.shut_down(machine);
+        if let Self::ShutDown(shutdown) = core::mem::take(self) {
+            *self = Self::Abandoned { error, shutdown };
+        }
+    }
+
+    /// Tells power management what the displays are now. `None` if it does
+    /// not run or has not made its first switch. A failure ends as
+    /// [`Power::supervise`]'s.
+    pub fn displays_changed<B: atom::Io>(
+        &mut self,
+        machine: &Machine<'_, B>,
+        heads: Heads,
+    ) -> Option<Result<Change, dpm::Error>> {
+        let Self::Running(controlled) = self else {
+            return None;
+        };
+        let Controlled {
+            facts,
+            running,
+            watch,
+        } = controlled.as_mut();
+        watch.as_ref()?;
+        let changed = match Clocks::new(&facts.image) {
+            Ok(clocks) => {
+                (facts.design(&clocks)).displays_changed(&machine.hardware(), running, heads)
+            }
+            Err(e) => Err(dpm::Error::Clocks(e)),
+        };
+        if let Err(error) = changed {
+            self.abandon(machine, error);
+        }
+        Some(changed)
     }
 
     /// The clocks of the lowest and the highest level it runs, for programs;

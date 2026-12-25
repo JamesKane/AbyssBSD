@@ -225,6 +225,7 @@ fn the_slow_clock_moves_only_off_a_dark_controller() {
             let heads = Heads {
                 controllers,
                 blank_us: 461,
+                clock: 0,
             };
             design.displays_changed(hw, &mut running, heads).unwrap();
         };
@@ -292,6 +293,7 @@ fn a_switch_with_a_display_names_its_controller() {
         let heads = Heads {
             controllers: 0b10_0100,
             blank_us: 461,
+            clock: 0,
         };
         design.displays_changed(hw, &mut running, heads).unwrap();
         // Hot, the levels are the same: nothing is switched.
@@ -356,12 +358,14 @@ fn only_a_change_of_levels_switches() {
         let long = Heads {
             controllers: 1,
             blank_us: 450,
+            clock: 0,
         };
         let notice = std::vec![Message::HasDisplay as u32];
         assert_eq!(step(Say::Displays(long)), (Change::Unchanged, notice));
         // With a shorter one the memory clock may not change: new levels.
         let short = Heads {
             blank_us: 449,
+            clock: 0,
             ..long
         };
         assert!(switched(step(Say::Displays(short)).0));
@@ -397,6 +401,7 @@ fn one_change_does_not_lift_what_another_said() {
         let display = Heads {
             controllers: 1,
             blank_us: 461,
+            clock: 0,
         };
         for what in [
             Say::Displays(display),

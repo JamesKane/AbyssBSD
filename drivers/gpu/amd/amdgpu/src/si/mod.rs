@@ -21,6 +21,7 @@
 
 pub mod activity;
 pub mod arbitration;
+pub mod bandwidth;
 pub mod bring_up;
 pub mod clocks;
 pub mod command_ring;

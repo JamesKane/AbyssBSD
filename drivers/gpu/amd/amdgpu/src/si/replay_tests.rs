@@ -548,6 +548,7 @@ fn power_management_replays_the_machines_trace() {
         let monitor = Heads {
             controllers: 1,
             blank_us: 461,
+            clock: 0,
         };
         let mut gpu = Gpu {
             bus,

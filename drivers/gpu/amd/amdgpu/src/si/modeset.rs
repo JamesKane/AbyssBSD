@@ -11,9 +11,14 @@
 //!
 //! Only what a D700's video BIOS has is done: one version of each table, and
 //! no external clock for the links. All take theirs from one generator, which
-//! runs the display engine too: it stays as the firmware set it, spread or
-//! not, and a pixel clock is a ratio of it. So the table for the pixel clock
-//! wants no dividers, and the reference's, which it works out, are not used.
+//! runs the display engine too, and a pixel clock is a ratio of it. So the
+//! table for the pixel clock wants no dividers, and the reference's, which it
+//! works out, are not used.
+//!
+//! The same table sets the display engine's clock, and starts the generator
+//! anew for it: with the controller stopped and the wires off, only for a mode
+//! that needs another than runs ([`display_clock`]). The reference does it
+//! once, before it sets any.
 
 use displayport::aux::Aux;
 use displayport::dpcd::{Caps, Drive, Rate};
@@ -38,8 +43,30 @@ const WIRES_SOURCE: u32 = 0x1987;
 /// `ATOM_PPLL0`, `ENCODER_REFCLK_SRC_DCPLL`: the generator.
 const GENERATOR: u8 = 2;
 
+/// The generator's: `PLL_CNTL`, `PLL_POST_DIV` and `PLL_DISPCLK_DTO_CNTL`, of
+/// which the last two differ from one display clock to another.
+const GENERATOR_STATE: [u32; 3] = [0x1707, 0x1702, 0x170e];
+
+/// The video BIOS's own clock for the display engine, in kHz, and the most the
+/// reference sets.
+const LOWER: u32 = 500_000;
+/// Also the highest pixel clock: the engine shows one pixel a tick.
+pub const HIGHEST: u32 = 600_000;
+
+/// The display engine's clock for a pixel clock, both in kHz: the lower of
+/// the two if it leaves 15 per cent, as `dce60_update_clocks` has it.
+#[must_use]
+pub fn display_clock(pixel_khz: u32) -> u32 {
+    if u64::from(pixel_khz) * 115 <= u64::from(LOWER) * 100 {
+        LOWER
+    } else {
+        HIGHEST
+    }
+}
+
 /// The pixel clock's ratio for controller `controller`, and where each
-/// output's wires take their clock from, as (dword index, value). Reads only.
+/// output's wires take their clock from, and the generator, as (dword index,
+/// value). Reads only.
 pub fn clocking(
     registers: &dyn Window,
     controller: usize,
@@ -51,6 +78,7 @@ pub fn clocking(
     rate.into_iter()
         .flatten()
         .chain((WIRES_SOURCE..).step_by(16).take(6))
+        .chain(GENERATOR_STATE)
         .map(|r| (r, registers.read32(r as usize * 4)))
 }
 
@@ -335,7 +363,8 @@ impl<B: atom::Io> Path<'_, B> {
         }
     }
 
-    /// Sets `mode`: the picture goes, `surface` is called while the controller
+    /// Sets `mode`, and the display engine's clock to `engine_khz` if that is to
+    /// change: the picture goes, `surface` is called while the controller
     /// is off to say what it is to show, and the picture comes back when the
     /// link is trained. The link that carries it.
     ///
@@ -344,11 +373,16 @@ impl<B: atom::Io> Path<'_, B> {
     /// [`Error`]. For [`Error::Mode`] and [`Error::Encoder`] nothing was
     /// written. After [`Error::Link`] the controller runs the mode, and the
     /// monitor shows nothing.
-    pub fn set(&self, mode: &Mode, surface: &dyn Fn()) -> Result<Link, Error> {
+    pub fn set(
+        &self,
+        mode: &Mode,
+        engine_khz: Option<u32>,
+        surface: &dyn Fn(),
+    ) -> Result<Link, Error> {
         let block = self.block()?;
         let link = self.link_for(mode).ok_or(Error::Mode)?;
         let wires = self.transmitter(block, mode.clock_khz, link);
-        let controlled = self.run_controller(mode, &wires, surface);
+        let controlled = self.run_controller(mode, &wires, engine_khz, surface);
         // Not left held, whatever it shows.
         let let_go = self.switch(HOLD, 0);
         controlled.and(let_go)?;
@@ -389,6 +423,7 @@ impl<B: atom::Io> Path<'_, B> {
         &self,
         mode: &Mode,
         wires: &Transmitter<'_, '_, B>,
+        engine_khz: Option<u32>,
         surface: &dyn Fn(),
     ) -> Result<(), Error> {
         /// `ASIC_INT_DIG1_ENCODER_ID` and the others'.
@@ -417,6 +452,11 @@ impl<B: atom::Io> Path<'_, B> {
         self.switch(BLANK, 1)?;
         self.switch(ENABLE, 0)?;
 
+        if let Some(khz) = engine_khz {
+            // Nothing runs from the generator while it starts.
+            wires.turn_off();
+            self.run(PIXEL_CLOCK, &[khz / 10, 0, word(GENERATOR, 0, 0, 0), 0])?;
+        }
         self.run(
             PIXEL_CLOCK,
             &[
@@ -432,7 +472,9 @@ impl<B: atom::Io> Path<'_, B> {
         self.run(OVERSCAN, &[0, 0, word(c, 0, 0, 0)])?;
         self.switch(SCALER, 0)?;
 
-        wires.turn_off();
+        if engine_khz.is_none() {
+            wires.turn_off();
+        }
 
         self.switch(ENABLE, 1)?;
         self.switch(BLANK, 0)

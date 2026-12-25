@@ -118,6 +118,27 @@ fn with_no_display_the_levels_keep_their_own_voltages() {
 }
 
 #[test]
+fn a_raised_display_clock_raises_the_levels_below_what_it_needs() {
+    let vddc = |clock| {
+        let displays = Displays::On {
+            count: 1,
+            blank_us: 464,
+            clock,
+        };
+        let p = plan(&table(), steps(), displays, Heat::default()).unwrap();
+        voltages(&p).iter().map(|v| v.2).collect::<Vec<_>>()
+    };
+    let own = [825, 881, 893, 1062];
+    assert_eq!(vddc(0), own);
+    // 500 MHz needs 810 mV, 600 MHz 900.
+    assert_eq!(vddc(50_000), own);
+    assert_eq!(vddc(60_000), [900, 900, 900, 1062]);
+    // More than any is known for: the most there is.
+    let most = vddc(80_000);
+    assert!(most.iter().all(|v| *v == most[0] && *v >= 1062));
+}
+
+#[test]
 fn either_heat_lands_on_the_battery_state_and_its_lowest_level() {
     for heat in [
         Heat {
@@ -161,10 +182,12 @@ fn a_short_blank_two_displays_or_not_knowing_fixes_the_memory_clock() {
         Displays::On {
             count: 1,
             blank_us: 449,
+            clock: 0,
         },
         Displays::On {
             count: 2,
             blank_us: 5000,
+            clock: 0,
         },
         Displays::Unknown,
     ] {
@@ -181,7 +204,11 @@ fn a_short_blank_two_displays_or_not_knowing_fixes_the_memory_clock() {
     }
     // The Mac Pro's monitor, at 461, is long enough too.
     for blank_us in [450, 461] {
-        let one = Displays::On { count: 1, blank_us };
+        let one = Displays::On {
+            count: 1,
+            blank_us,
+            clock: 0,
+        };
         let p = plan(&table(), steps(), one, Heat::default()).unwrap();
         assert_eq!(p.levels[0].memory.0, 15_000);
     }
@@ -198,6 +225,7 @@ fn a_state_for_one_display_is_passed_over_with_two() {
     let two = Displays::On {
         count: 2,
         blank_us: 5000,
+        clock: 0,
     };
     assert_eq!(plan(&t, steps(), two, Heat::default()).unwrap().state, 2);
 }

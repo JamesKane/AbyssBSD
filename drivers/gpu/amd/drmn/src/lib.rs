@@ -127,6 +127,7 @@ impl Driver for Drmn {
                     name.clone(),
                     registers.0.clone(),
                     Arc::clone(&turn),
+                    Arc::clone(&power),
                 ));
                 let engines = amd::si::engines::SiEngines::new(
                     name,

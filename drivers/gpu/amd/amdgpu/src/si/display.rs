@@ -95,6 +95,7 @@ pub fn probe(
     Ok(Heads {
         controllers: on,
         blank_us: timer.blank_us().unwrap_or(0),
+        clock: 0,
     })
 }
 
@@ -254,6 +255,7 @@ mod tests {
             Heads {
                 controllers: 1 << 5,
                 blank_us: 461,
+                clock: 0,
             }
         );
     }

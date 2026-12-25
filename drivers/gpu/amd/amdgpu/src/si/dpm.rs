@@ -230,6 +230,9 @@ pub struct Heads {
     pub controllers: u32,
     /// The first of those' vertical blank, in microseconds.
     pub blank_us: u32,
+    /// The display engine's clock, in 10 kHz; 0 while it is as the firmware
+    /// set it, which the boot voltage carries.
+    pub clock: u32,
 }
 
 impl Heads {
@@ -246,6 +249,7 @@ impl Heads {
             count => Displays::On {
                 count,
                 blank_us: self.blank_us,
+                clock: self.clock,
             },
         }
     }

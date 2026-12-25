@@ -171,7 +171,9 @@ fn a_mode_gives_the_controller_the_timing_and_the_monitor_a_link() {
             for r in conversions {
                 atom::Io::write(bench, r + SIXTH, 0x33);
             }
-            let link = path.set(&mode, &|| shown.set(shown.get() + 1)).unwrap();
+            let link = path
+                .set(&mode, None, &|| shown.set(shown.get() + 1))
+                .unwrap();
             assert_eq!(shown.get(), 1);
             let get = |r: u32| bench.at(r + SIXTH);
             assert_eq!((get(HORIZONTAL_TOTAL), get(VERTICAL_TOTAL)), totals);
@@ -202,14 +204,14 @@ fn a_link_that_does_not_train_is_told_and_the_controller_runs() {
     on_each(|bench, path| {
         bench.desk.trained.set(0);
         assert_eq!(
-            path.set(&full_hd(), &|| {}),
+            path.set(&full_hd(), None, &|| {}),
             Err(Error::Link(train::Error::Clock))
         );
         assert_eq!(bench.at(CONTROL + SIXTH) & 1, 1);
         assert_eq!(bench.desk.patterns.borrow().last(), Some(&0));
         // And the next time it does.
         bench.desk.trained.set(0x77);
-        assert!(path.set(&full_hd(), &|| {}).is_ok());
+        assert!(path.set(&full_hd(), None, &|| {}).is_ok());
     });
 }
 
@@ -220,7 +222,7 @@ fn what_cannot_be_set_writes_nothing() {
             let mut mode = full_hd();
             change(&mut mode);
             assert!(!path.carries(&mode));
-            path.set(&mode, &|| panic!("shown"))
+            path.set(&mode, None, &|| panic!("shown"))
         };
         let refused = Err(Error::Mode);
         assert_eq!(set(|m| m.clock_khz = 0), refused);
@@ -239,9 +241,42 @@ fn what_cannot_be_set_writes_nothing() {
 #[test]
 fn an_output_turned_off_sends_its_monitor_to_sleep() {
     on_each(|bench, path| {
-        let link = path.set(&macs(), &|| {}).unwrap();
+        let link = path.set(&macs(), None, &|| {}).unwrap();
         assert!(link.rate <= Rate::Hbr2);
         path.turn_off(&macs()).unwrap();
         assert_eq!(bench.desk.receiver.borrow()[0x600], 2);
+    });
+}
+
+#[test]
+fn a_fast_mode_has_the_display_engine_run_faster() {
+    for (pixel, engine) in [
+        (241_500, 500_000),
+        (402_560, 500_000),
+        (434_782, 500_000),
+        (434_783, 600_000),
+        (592_000, 600_000),
+    ] {
+        assert_eq!(display_clock(pixel), engine, "{pixel}");
+    }
+    on_each(|bench, path| {
+        let fast = Mode {
+            clock_khz: 592_000,
+            htotal: 2666,
+            vtotal: 1543,
+            ..macs()
+        };
+        let generator = || [0x1702, 0x170e].map(|r| bench.at(r));
+        // What the firmware left there is not touched for a mode like its own.
+        path.set(&macs(), None, &|| {}).unwrap();
+        assert_eq!(generator(), [0, 0]);
+        let link = path.set(&fast, Some(HIGHEST), &|| {}).unwrap();
+        assert_eq!((link.rate, link.lanes), (Rate::Hbr2, 4));
+        assert_eq!(generator(), [0xa_0082, 0x2a04_01cc]);
+        assert_eq!(bench.at(0x155), 592_000 * 5_000);
+        assert_eq!(bench.at(CONTROL + SIXTH) & 1, 1);
+        assert_eq!(bench.desk.receiver.borrow()[0x600], 1, "awake");
+        path.set(&macs(), Some(500_000), &|| {}).unwrap();
+        assert_eq!(generator()[1], 0x2a04_0100);
     });
 }

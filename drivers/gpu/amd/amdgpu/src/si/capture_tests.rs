@@ -333,6 +333,7 @@ fn the_first_switchs_levels_are_what_this_code_plans_and_writes() {
             Displays::On {
                 count: 1,
                 blank_us: lines * across * 1000 / 241_500,
+                clock: 0,
             }
         } else {
             Displays::Off
@@ -544,6 +545,7 @@ fn the_whole_first_driver_state_is_what_the_machine_wrote() {
             Displays::On {
                 count: 1,
                 blank_us: 461,
+                clock: 0,
             }
         } else {
             Displays::Off
@@ -677,6 +679,7 @@ fn the_memory_timing_sets_are_what_the_machine_wrote() {
             Displays::On {
                 count: 1,
                 blank_us: 461,
+                clock: 0,
             }
         } else {
             Displays::Off
@@ -878,6 +881,7 @@ fn the_memory_register_table_is_what_the_machine_wrote() {
             Displays::On {
                 count: 1,
                 blank_us: 461,
+                clock: 0,
             }
         } else {
             Displays::Off

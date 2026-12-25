@@ -208,6 +208,7 @@ fn every_refusal_comes_before_any_write() {
             Refusal::DisplaysOn(controllers) => std::vec![Event::Displays(Heads {
                 controllers,
                 blank_us: 0,
+                clock: 0,
             })],
             _ => Vec::new(),
         };
@@ -632,6 +633,7 @@ fn a_picture_is_run_on_only_when_asked_and_is_said_after_the_first_switch() {
     let found = Heads {
         controllers: 1,
         blank_us: 0,
+        clock: 0,
     };
     assert_eq!(bench.events.borrow()[0], Event::Displays(found));
     // No display at the first switch, then the one there is; its blank is
@@ -721,6 +723,43 @@ fn a_switch_that_fails_while_watching_shuts_down() {
     assert!(!bench.running());
     // Nothing more is watched.
     assert_eq!(bench.with(|m| power.supervise(m, false)), None);
+}
+
+#[test]
+fn a_display_set_anew_is_told_and_switches_only_for_other_levels() {
+    let Some(_) = files() else {
+        return;
+    };
+    let model = gpu();
+    let bench = Bench::new(&model);
+    let mut power = Power::default();
+    let heads = |clock| Heads {
+        controllers: 1 << 5,
+        blank_us: 464,
+        clock,
+    };
+    assert_eq!(
+        bench.with(|m| power.displays_changed(m, heads(0))),
+        None,
+        "not running"
+    );
+    let all = Some(Step::FirstSwitch);
+    assert_eq!(bench.start(&mut power, files().unwrap(), all), Ok(()));
+    let mut told = |clock| bench.with(|m| power.displays_changed(m, heads(clock)));
+    assert_eq!(told(50_000), Some(Ok(dpm::Change::Unchanged)));
+    // The lower levels get the voltage 600 MHz needs, and lose it again.
+    for clock in [60_000, 50_000] {
+        let changed = told(clock);
+        assert!(
+            matches!(changed, Some(Ok(dpm::Change::Switched { .. }))),
+            "{clock}: {changed:?}"
+        );
+    }
+    model
+        .refuse
+        .set(Some(Message::SwitchToSoftwareState as u32));
+    assert!(matches!(told(60_000), Some(Err(_))));
+    assert!(matches!(power, Power::Abandoned { .. }), "{power:?}");
 }
 
 #[test]

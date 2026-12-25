@@ -22,9 +22,11 @@ use core::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
 use abi::errno::Errno;
 use amd_kms::{AmdKms, Display, Geometry, Picture};
 use amdgpu::regs::Window;
+use amdgpu::si::bandwidth;
 use amdgpu::si::bring_up::bios_registers;
 use amdgpu::si::display::controllers;
-use amdgpu::si::dpm::RegisterIo;
+use amdgpu::si::dpm::{Heads, RegisterIo};
+use amdgpu::si::firmware_info::BootDefaults;
 use amdgpu::si::heads;
 use amdgpu::si::memory_hub::{self, Map};
 use amdgpu::si::modeset::{self, Path};
@@ -39,7 +41,8 @@ use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
 use vgapci::Aperture;
 
-use super::modes::{Modes, Surface, offered, same};
+use super::modes::{Modes, Surface, blank_ns, offered, same};
+use super::power::SiPower;
 use super::{Registers, Turn, Writing, sleep};
 use crate::amd::render::block_of;
 
@@ -72,6 +75,9 @@ fn layout(metadata: &[u8]) -> Option<Layout> {
 /// or something is plugged in.
 const TRIES: u32 = 4;
 
+/// No clock the display engine is set to, and with the voltage of the highest.
+const ENGINE_UNSURE: u32 = modeset::HIGHEST + 10;
+
 /// The controller, as the card drives it. The card's offsets are from the
 /// firmware's picture, which is not at the start of video memory.
 pub(crate) struct Screen {
@@ -83,6 +89,9 @@ pub(crate) struct Screen {
     monitor: SpinLock<Option<Arc<Known>>>,
     /// The mode and what is shown, if modes can be set.
     modes: Option<SpinLock<Modes>>,
+    /// The display engine's clock in kHz, once a mode had it set; 0 as the
+    /// firmware set it.
+    engine_khz: AtomicU32,
     /// Who follows them, and whose turn it is at the side channels.
     display: Weak<SiDisplay>,
     /// Frames are told of.
@@ -170,11 +179,12 @@ impl Known {
         }))
     }
 
-    /// Offers the modes that ask no more than `firmware`'s.
-    fn offer(&mut self, gpu: &Aperture, controller: u8, firmware: &Mode) {
+    /// Offers its modes, the fast ones too if `paced`: power management runs.
+    fn offer(&mut self, gpu: &Aperture, controller: u8, firmware: &Mode, paced: bool) {
+        let fastest = paced.then_some(modeset::HIGHEST);
         let modes = edid::parse(&self.identification).map_or_else(|_| Vec::new(), |e| e.modes);
         if let Some(all) = self.with_path(gpu, controller, |path| {
-            offered(&modes, firmware, |m| path.carries(m))
+            offered(&modes, firmware, fastest, |m| path.carries(m))
         }) {
             self.modes = all;
         }
@@ -264,14 +274,45 @@ impl Screen {
         if !display.asking.wait(s) {
             return Err(Errno::EBUSY);
         }
-        let result = self.set(&display, &gpu, modes, again);
+        let result = self.set(s, &display, &gpu, modes, again);
         display.asking.give();
         result
+    }
+
+    /// The display engine's clock for `mode`, if it is to be set.
+    fn engine_clock(&self, mode: &Mode, firmware: &Mode) -> Option<u32> {
+        let now = self.engine_khz.load(Ordering::Acquire);
+        if now == 0 && mode.clock_khz <= firmware.clock_khz {
+            // It ran one as fast with what it has.
+            return None;
+        }
+        Some(modeset::display_clock(mode.clock_khz)).filter(|khz| *khz != now)
+    }
+
+    /// Tells power management what the one controller runs: the shortest blank
+    /// of `modes`, and the display engine's clock.
+    fn tell_power(
+        &self,
+        s: &Sleepable,
+        power: &SiPower,
+        modes: [Option<&Mode>; 2],
+        engine_khz: u32,
+    ) -> bool {
+        let blank_ns = modes.into_iter().flatten().map(blank_ns).min();
+        power.displays(
+            s,
+            Heads {
+                controllers: 1 << self.controller(),
+                blank_us: u32::try_from(blank_ns.unwrap_or(0) / 1_000).unwrap_or(u32::MAX),
+                clock: engine_khz / 10,
+            },
+        )
     }
 
     /// [`Screen::follow`], with the turn at the side channels.
     fn set(
         &self,
+        s: &Sleepable,
         display: &SiDisplay,
         gpu: &Aperture,
         modes: &SpinLock<Modes>,
@@ -282,7 +323,7 @@ impl Screen {
             return Err(Errno::ENXIO);
         }
         let monitor = self.monitor().ok_or(Errno::ENXIO)?;
-        let mode = {
+        let (mode, before, firmware) = {
             let mut modes = modes.lock();
             let due = if again {
                 modes.target(&monitor.modes)
@@ -293,9 +334,24 @@ impl Screen {
             let Some(mode) = due else {
                 return Ok(());
             };
+            let before = modes.running();
             modes.begin();
-            mode
+            (mode, before, *modes.firmware())
         };
+        // What both modes can do with, before the change; and after it what
+        // the new one needs.
+        let engine_was = self.engine_khz.load(Ordering::Acquire);
+        let engine_khz = self.engine_clock(&mode, &firmware);
+        let engine_is = engine_khz.unwrap_or(engine_was);
+        let both = [before.as_ref(), Some(&mode)];
+        if !self.tell_power(s, &display.power, both, engine_was.max(engine_is)) {
+            if let Some(before) = before {
+                modes.lock().end(&before);
+            }
+            self.dark.fetch_add(1, Ordering::AcqRel);
+            return Err(Errno::EIO);
+        }
+        let (high, low) = level_clocks(gpu, &display.power);
         let registers = Writing(gpu);
         let size = (u32::from(mode.hdisplay), u32::from(mode.vdisplay));
         let show = |modes: &Modes| {
@@ -305,8 +361,10 @@ impl Screen {
         };
         let began = sched::now_ns();
         let set = monitor.with_path(gpu, self.controller(), |path| {
-            path.set(&mode, &|| {
+            path.set(&mode, engine_khz, &|| {
                 self.scanout.resize(&registers, size);
+                let delay = |us| bus::manager().delay_us(us);
+                bandwidth::give(&registers, &delay, self.controller(), &mode, high, low);
                 show(&modes.lock());
             })
         });
@@ -316,13 +374,21 @@ impl Screen {
             modes.end(&mode);
             // A frame that came meanwhile.
             show(&modes);
+        } else if engine_khz.is_some() {
+            // It may run at either: the next mode sets it, whichever it needs.
+            self.engine_khz.store(ENGINE_UNSURE, Ordering::Release);
+        }
+        if runs {
+            self.engine_khz.store(engine_is, Ordering::Release);
+            // Logged if it fails: the GPU has then the clocks it was left with.
+            let _ = self.tell_power(s, &display.power, [Some(&mode), None], engine_is);
         }
         if self.frames.load(Ordering::Acquire) {
             heads::tell_frames(&registers, self.controller(), true);
         }
         let took = sched::now_ns().saturating_sub(began) / 1_000_000;
         display.log(format_args!(
-            "{}x{} at {} kHz on output {:#x} in {took} ms: {set:x?}",
+            "{}x{} at {} kHz on output {:#x}, display clock {engine_khz:?}, in {took} ms: {set:x?}",
             size.0, size.1, mode.clock_khz, monitor.output.connector
         ));
         if matches!(set, Some(Ok(_))) {
@@ -374,7 +440,8 @@ impl Screen {
         let Some(mut now) = Known::new(output, monitor) else {
             return true;
         };
-        now.offer(&gpu, self.controller(), &firmware);
+        let paced = (self.display.upgrade()).is_some_and(|d| d.power.clocks().is_some());
+        now.offer(&gpu, self.controller(), &firmware, paced);
         if output != before.output
             && let Some(mode) = before.modes.first()
             && let Some(display) = self.display.upgrade()
@@ -390,6 +457,23 @@ impl Screen {
         let _ = self.follow(s, true);
         true
     }
+}
+
+/// The highest and the lowest level's clocks; without power management both as
+/// the GPU booted.
+fn level_clocks(gpu: &Aperture, power: &SiPower) -> (bandwidth::Clocks, bandwidth::Clocks) {
+    let khz = |engine: u32, memory: u32| bandwidth::Clocks {
+        engine: engine * 10,
+        memory: memory * 10,
+    };
+    if let Some([low, high]) = power.clocks() {
+        return (khz(high.engine, high.memory), khz(low.engine, low.memory));
+    }
+    let boot = super::vbios_image(gpu)
+        .and_then(|rom| Image::parse(rom).ok())
+        .and_then(|image| BootDefaults::read(&image).ok());
+    let boot = boot.map_or(khz(0, 0), |b| khz(b.engine, b.memory));
+    (boot, boot)
 }
 
 impl Display for Screen {
@@ -614,9 +698,10 @@ pub(crate) fn take_over(
         }
         known == Some(Ok(()))
     });
-    if let (Some(monitor), Some((_, firmware))) = (&mut monitor, &settable) {
+    if let (Some(monitor), Some(((display, _), firmware))) = (&mut monitor, &settable) {
         let controller = u8::try_from(adopted.controller).unwrap_or(0);
-        monitor.offer(gpu, controller, firmware);
+        let paced = display.power.clocks().is_some();
+        monitor.offer(gpu, controller, firmware, paced);
         // Which it runs, whatever this thinks of it.
         if !monitor.modes.iter().any(|m| same(m, firmware)) {
             monitor.modes.insert(0, *firmware);
@@ -628,6 +713,7 @@ pub(crate) fn take_over(
         console: usize::try_from(adopted.offset).map_err(|_| Refused::Size)?,
         monitor: SpinLock::new(monitor.map(Arc::new)),
         modes: settable.map(|(_, firmware)| SpinLock::new(Modes::new(firmware))),
+        engine_khz: AtomicU32::new(0),
         display: monitors.map_or_else(Weak::new, |(display, _)| Arc::downgrade(display)),
         frames: AtomicBool::new(false),
         dark: AtomicU32::new(0),
@@ -647,6 +733,8 @@ pub(crate) struct SiDisplay {
     aperture: Weak<Aperture>,
     name: String,
     turn: Arc<Turn>,
+    /// Told of the modes set.
+    power: Arc<SiPower>,
     /// The card, which has the turn.
     held: SpinLock<Option<Held>>,
     stopping: AtomicBool,
@@ -689,11 +777,17 @@ impl core::fmt::Debug for SiDisplay {
 }
 
 impl SiDisplay {
-    pub(crate) fn new(name: String, aperture: Weak<Aperture>, turn: Arc<Turn>) -> Self {
+    pub(crate) fn new(
+        name: String,
+        aperture: Weak<Aperture>,
+        turn: Arc<Turn>,
+        power: Arc<SiPower>,
+    ) -> Self {
         Self {
             aperture,
             name,
             turn,
+            power,
             held: SpinLock::new(None),
             stopping: AtomicBool::new(false),
             asking: Turn::default(),
