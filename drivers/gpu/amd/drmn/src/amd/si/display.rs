@@ -411,11 +411,14 @@ impl Screen {
     }
 
     /// Tells power management what the one controller runs: the shortest blank
-    /// of `modes`, and the display engine's clock.
+    /// of `modes`, and the display engine's clock. With `on` false it runs
+    /// nothing yet: told otherwise, power management would wait for a blank
+    /// that does not come.
     fn tell_power(
         &self,
         s: &Sleepable,
         power: &SiPower,
+        on: bool,
         modes: [Option<&Mode>; 2],
         engine_khz: u32,
     ) -> bool {
@@ -423,7 +426,7 @@ impl Screen {
         power.displays(
             s,
             Heads {
-                controllers: 1 << self.controller(),
+                controllers: u32::from(on) << self.controller(),
                 blank_us: u32::try_from(blank_ns.unwrap_or(0) / 1_000).unwrap_or(u32::MAX),
                 clock: engine_khz / 10,
             },
@@ -461,7 +464,13 @@ impl Screen {
         let engine_khz = self.engine_clock(&mode, &firmware);
         let engine_is = engine_khz.unwrap_or(engine_was);
         let both = [before.as_ref(), Some(&mode)];
-        if !self.tell_power(s, &display.power, both, engine_was.max(engine_is)) {
+        if !self.tell_power(
+            s,
+            &display.power,
+            before.is_some(),
+            both,
+            engine_was.max(engine_is),
+        ) {
             if let Some(before) = before {
                 modes.lock().end(&before);
             }
@@ -498,7 +507,7 @@ impl Screen {
         if runs {
             self.engine_khz.store(engine_is, Ordering::Release);
             // Logged if it fails: the GPU has then the clocks it was left with.
-            let _ = self.tell_power(s, &display.power, [Some(&mode), None], engine_is);
+            let _ = self.tell_power(s, &display.power, true, [Some(&mode), None], engine_is);
         }
         if self.frames.load(Ordering::Acquire) {
             heads::tell_frames(&registers, self.controller(), true);

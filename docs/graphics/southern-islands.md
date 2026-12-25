@@ -68,7 +68,7 @@ Check each file's licence first. Of 2,375 files in `amd/`, 2,364 are MIT. `GPL-2
 
 One call per thing that changes: `Design::displays_changed`, `platform_limit_changed`, `gpu_heat_changed`. The library keeps the last displays and heat, so one does not clear another. On each change: plan (an impossible plan sends nothing), tell the controller of the displays, send nothing more if the planned levels equal the running ones, else switch and allow all levels, or only the lowest when hot. After a failed switch the running levels count as unknown. The first update after `enable` always switches.
 
-`Heads` is the controllers on (a bit each) and the first one's blank; a controller belongs only with a mode set. With displays on, only the first controller's index is written (the reference's watermark write is skipped by its own bug, followed as it behaves).
+`Heads` is the controllers on (a bit each), the first one's blank and the display engine's clock; a controller belongs only with a mode set. Said to be on when it is not, it stops the power controller, which waits for a blank to change the memory's clock in, and power management is given up. Where nothing runs yet, as after a reset, the clock alone is said first, for its voltage, and the controller once it is on. With displays on, only the first controller's index is written (the reference's watermark write is skipped by its own bug, followed as it behaves).
 
 Order after `enable`: displays (first switch), a limit already on, then `renew_thermal_range` once.
 
@@ -258,7 +258,7 @@ Geometric mean 1.23, nothing over 1% behind (the heavy mix, one minute, 22.78 th
 
 ## 17. Not built and open
 
-- Recovery in another mode than the firmware's has not been run.
+- Recovery at 144 Hz: the desktop comes back in that mode, but on the Mac power management was given up, for the reason in §7. The order there has not been run since.
 - If Mesa's shader-upload context itself has unfinished work at a reset, it ends, and the upload after it is lost as described in §14. The reference has the same gap.
 - Video decoder (UVD 3.1) and encoder; planning for the video state.
 - The thermal interrupts reach the ring but are only counted.

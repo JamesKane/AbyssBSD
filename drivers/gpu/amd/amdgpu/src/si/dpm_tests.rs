@@ -387,6 +387,38 @@ fn only_a_change_of_levels_switches() {
 }
 
 #[test]
+fn a_mode_about_to_be_set_has_its_voltage_and_no_blank_to_wait_for() {
+    on_model(1, |mac, design, model, hw| {
+        let mut running = start(design, mac, hw).unwrap();
+        let mut step = |heads| {
+            model.trace.borrow_mut().clear();
+            let change = design.displays_changed(hw, &mut running, heads).unwrap();
+            let lowest = running.levels().unwrap()[0].vddc;
+            (change, messages(model), lowest)
+        };
+        let (_, _, idle) = step(Heads::default());
+        // All is switched before the controller is on.
+        let ahead = Heads {
+            clock: 60_000,
+            ..Heads::default()
+        };
+        let (change, sent, floor) = step(ahead);
+        assert!(matches!(change, Change::Switched { .. }));
+        assert_eq!(sent[0], Message::NoDisplay as u32);
+        assert!(!sent.contains(&(Message::HasDisplay as u32)));
+        assert!(idle < floor && floor >= Millivolts(900));
+        // Once it is, there is nothing left but to say so.
+        let on = Heads {
+            controllers: 1 << 4,
+            blank_us: 463,
+            ..ahead
+        };
+        let notice = std::vec![Message::HasDisplay as u32];
+        assert_eq!(step(on), (Change::Unchanged, notice, floor));
+    });
+}
+
+#[test]
 fn one_change_does_not_lift_what_another_said() {
     on_model(1, |mac, design, model, hw| {
         let mut running = start(design, mac, hw).unwrap();
