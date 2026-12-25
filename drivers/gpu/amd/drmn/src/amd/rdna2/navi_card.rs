@@ -1,0 +1,589 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! Navi 22 as a graphics card with a screen (docs/graphics/radeon.md §13): one
+//! `DisplayPort` monitor on the first pipe, in the modes it has, showing the
+//! buffers programs draw where they are. A thread watches the plugs and has
+//! the hardware follow what is wanted ([`Modes`], as on the D700).
+//!
+//! The display reads rows only, which is what the card's plane tells programs.
+
+use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
+use core::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
+
+use abi::errno::Errno;
+use amd_kms::{AmdKms, Display, Geometry, Picture};
+use amdgpu::navi::outputs::Output;
+use amdgpu::navi::pipe::{self, Found};
+use amdgpu::rdna2::flip;
+use amdgpu::si::outputs::Monitor;
+use amdgpu::si::scanout::Layout;
+use displayport::dpcd::Caps;
+use displayport::link::pick_link;
+use drm::DrmDriver as _;
+use kms_check::Mode;
+use sched::Sleepable;
+use sync::SpinLock;
+use vgapci::Aperture;
+
+use super::jobs::SURFACES_END;
+use super::navi_display::{BITS, Failed, limits};
+use super::{Amd, Bar5, bus_id, video_memory};
+use crate::amd::render::block_of;
+use crate::amd::si::modes::{Modes, Surface, offered, same};
+
+/// How often a mode is tried that does not come up, until a program sets one
+/// or something is plugged in.
+const TRIES: u32 = 4;
+
+/// Why the card has no screen.
+#[derive(Debug)]
+#[allow(dead_code, reason = "the data is shown through Debug in the log")]
+pub(crate) enum Refused {
+    /// The engines.
+    Engines(Errno),
+    /// Another step has the display.
+    Busy,
+    Display(Failed),
+    /// The console does not draw on the picture the pipe shows.
+    NotTheConsole,
+    /// The surfaces have no room.
+    Size,
+    Register(Errno),
+}
+
+/// The monitor that shows the picture.
+struct Known {
+    output: Output,
+    caps: Caps,
+    /// Those offered, the one to run first.
+    modes: Vec<Mode>,
+    size_mm: (u32, u32),
+    identification: Vec<u8>,
+}
+
+impl Known {
+    /// `fastest` is the pipe's highest pixel clock.
+    fn new(output: Output, monitor: &Monitor, firmware: &Mode, fastest: u32) -> Option<Self> {
+        let caps = monitor.receiver.ok()?;
+        let edid = edid::parse(&monitor.identification).ok()?;
+        Some(Self {
+            output,
+            caps,
+            modes: offered(&edid.modes, firmware, Some(fastest), |m| {
+                carries(output, &caps, m)
+            }),
+            size_mm: edid.size_mm,
+            identification: monitor.identification.clone(),
+        })
+    }
+}
+
+/// Whether the link carries `mode`, and copies of its size can be shown.
+fn carries(output: Output, caps: &Caps, mode: &Mode) -> bool {
+    pick_link(mode.clock_khz, 2 * BITS, limits(output, caps)).is_some()
+        && (4 * u32::from(mode.hdisplay)).is_multiple_of(pipe::ROW_BYTES)
+}
+
+/// The pipe and the monitor on it, as the card drives them.
+pub(crate) struct Screen {
+    amd: Weak<Amd>,
+    gpu: Weak<Aperture>,
+    /// The GPU address of the first byte of video memory, where the console's
+    /// picture is.
+    base: u64,
+    found: Found,
+    fastest: u32,
+    known: SpinLock<Option<Arc<Known>>>,
+    modes: SpinLock<Modes>,
+    /// The pipe counts frames.
+    counts: AtomicBool,
+    /// How often the mode was tried in vain; 0 if it runs.
+    dark: AtomicU32,
+    /// Another mode is wanted than the one that runs.
+    asked: AtomicBool,
+}
+
+impl core::fmt::Debug for Screen {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Screen").finish_non_exhaustive()
+    }
+}
+
+impl Screen {
+    fn monitor(&self) -> Option<Arc<Known>> {
+        self.known.lock().clone()
+    }
+
+    /// Has the pipe show `surface`.
+    fn put(&self, gpu: &Aperture, surface: Surface) {
+        let w = Bar5(gpu);
+        match surface {
+            Surface::Console => pipe::present_console(&w, &self.found, self.base),
+            Surface::Frame { at, pitch, .. } => pipe::present(&w, self.base + at, pitch),
+        }
+    }
+
+    /// Shows `surface` from the next frame, or when its mode is set.
+    fn present(&self, gpu: &Aperture, surface: Surface) {
+        {
+            let mut modes = self.modes.lock();
+            // Under the lock: a mode being set shows the last asked for.
+            if modes.show(surface) {
+                self.put(gpu, surface);
+            }
+        }
+        if surface == Surface::Console {
+            // Whatever a program's mode came to.
+            self.dark.store(0, Ordering::Release);
+        }
+        if self.due().is_some() {
+            self.ask_to_follow();
+        }
+    }
+
+    /// Has the thread that watches the plugs set the mode that is wanted.
+    fn ask_to_follow(&self) {
+        self.asked.store(true, Ordering::Release);
+        if let Some(amd) = self.amd.upgrade() {
+            amd.irq.hpd_queue().wake_all();
+        }
+    }
+
+    /// The mode to set, if another runs than is wanted, and it was not tried
+    /// too often.
+    fn due(&self) -> Option<Mode> {
+        if self.dark.load(Ordering::Acquire) >= TRIES {
+            return None;
+        }
+        let monitor = self.monitor()?;
+        self.modes.lock().due(&monitor.modes)
+    }
+
+    /// Has the hardware run the mode that is wanted: if it does not, or, with
+    /// `again`, whatever it does.
+    pub(super) fn follow(&self, s: &Sleepable, again: bool) -> Result<(), Errno> {
+        if !again && self.due().is_none() {
+            return Ok(());
+        }
+        let amd = self.amd.upgrade().ok_or(Errno::ENXIO)?;
+        let gpu = self.gpu.upgrade().ok_or(Errno::ENXIO)?;
+        if !amd.take_turn(s) {
+            return Err(Errno::EBUSY);
+        }
+        let r = self.set(&amd, &gpu, again);
+        amd.give_turn();
+        r
+    }
+
+    /// [`Screen::follow`], with the turn at the display.
+    fn set(&self, amd: &Amd, gpu: &Arc<Aperture>, again: bool) -> Result<(), Errno> {
+        let monitor = self.monitor().ok_or(Errno::ENXIO)?;
+        let mode = {
+            let mut modes = self.modes.lock();
+            let due = if again {
+                modes.target(&monitor.modes)
+            } else {
+                modes.due(&monitor.modes)
+            };
+            // Whoever had the turn may have set it.
+            let Some(mode) = due else {
+                return Ok(());
+            };
+            modes.begin();
+            mode
+        };
+        let show = |modes: &Modes| {
+            if modes.suits(&mode) {
+                self.put(gpu, modes.surface());
+            }
+        };
+        let began = sched::now_ns();
+        self.counts.store(false, Ordering::Release);
+        let set = amd.ready_transmitters(gpu).and_then(|()| {
+            let to = (monitor.output, &monitor.caps);
+            amd.show_mode(gpu, &self.found, to, &mode, &|| show(&self.modes.lock()))
+        });
+        // Without a link too the frames go on.
+        let runs = matches!(set, Ok(_) | Err(Failed::Link(_) | Failed::NoStream));
+        if runs {
+            let mut modes = self.modes.lock();
+            modes.end(&mode);
+            // A frame that came meanwhile.
+            show(&modes);
+        }
+        self.counts.store(runs, Ordering::Release);
+        if runs {
+            // Always on: the handler writes the register back as it reads it,
+            // and would undo a change that came between.
+            amd.irq.tell_frames();
+        }
+        let took = sched::now_ns().saturating_sub(began) / 1_000_000;
+        amd.log(format_args!(
+            "display: {}x{} at {} kHz on output {}, in {took} ms: {set:x?}",
+            mode.hdisplay, mode.vdisplay, mode.clock_khz, monitor.output.block
+        ));
+        if set.is_ok() {
+            self.dark.store(0, Ordering::Release);
+            return Ok(());
+        }
+        self.dark.fetch_add(1, Ordering::AcqRel);
+        Err(Errno::EIO)
+    }
+
+    /// What is plugged in may have changed: has the picture on a monitor again
+    /// if it is on none. Whether programs are to look too.
+    fn plugs_changed(&self, s: &Sleepable, amd: &Amd, gpu: &Arc<Aperture>) -> bool {
+        if !amd.take_turn(s) {
+            return true;
+        }
+        let found = amd.monitors(gpu);
+        amd.give_turn();
+        let Some(before) = self.monitor() else {
+            return true;
+        };
+        // Where it was, or else anywhere.
+        let Some((output, monitor)) = found
+            .iter()
+            .find(|(output, _)| *output == before.output)
+            .or_else(|| found.first())
+        else {
+            return true;
+        };
+        let known = *output == before.output && monitor.identification == before.identification;
+        if known && monitor.holds {
+            // It only said something.
+            return false;
+        }
+        let firmware = *self.modes.lock().firmware();
+        let Some(now) = Known::new(*output, monitor, &firmware, self.fastest) else {
+            return true;
+        };
+        if *output != before.output && amd.take_turn(s) {
+            amd.output_off(gpu, before.output);
+            amd.give_turn();
+        }
+        // What was there goes with the lock let go.
+        let old = self.known.lock().replace(Arc::new(now));
+        drop(old);
+        self.dark.store(0, Ordering::Release);
+        let _ = self.follow(s, true);
+        true
+    }
+
+    fn place(&self, picture: &Picture<'_>) -> Option<(u64, u32)> {
+        let at = block_of(picture.gem)?.offset() + u64::from(picture.offset);
+        (pipe::is_rows(&picture.gem.metadata()) && pipe::fits(at, picture.pitch, picture.size.0))
+            .then_some((at, picture.pitch / 4))
+    }
+}
+
+impl Display for Screen {
+    fn write(&self, offset: usize, data: &[u8]) {
+        let Some(gpu) = self.gpu.upgrade() else {
+            return;
+        };
+        let (pairs, rest) = data.as_chunks::<8>();
+        for (i, pair) in pairs.iter().enumerate() {
+            gpu.vram_write64(offset + 8 * i, u64::from_le_bytes(*pair));
+        }
+        let at = offset + 8 * pairs.len();
+        for (i, word) in rest.as_chunks::<4>().0.iter().enumerate() {
+            gpu.vram_write32(at + 4 * i, u32::from_le_bytes(*word));
+        }
+    }
+
+    fn flush(&self) {
+        if let Some(gpu) = self.gpu.upgrade() {
+            // The window combines writes: they are out, then in the GPU, then
+            // in its memory.
+            atomic::fence(Ordering::SeqCst);
+            let _ = gpu.vram_read32(0);
+            flip::hdp_flush(&Bar5(&gpu));
+        }
+    }
+
+    fn show(&self, offset: usize, size: (u32, u32)) {
+        let Some(gpu) = self.gpu.upgrade() else {
+            return;
+        };
+        let surface = if offset == 0 {
+            Surface::Console
+        } else {
+            Surface::Frame {
+                at: offset as u64,
+                pitch: size.0,
+                size,
+                layout: Layout::Rows,
+            }
+        };
+        self.present(&gpu, surface);
+    }
+
+    fn accepts(&self, picture: &Picture<'_>) -> bool {
+        if picture.gem.is_device() {
+            self.place(picture).is_some()
+        } else {
+            pipe::is_rows(&picture.gem.metadata())
+        }
+    }
+
+    fn show_device(&self, picture: &Picture<'_>) -> bool {
+        let (Some(gpu), Some((at, pitch))) = (self.gpu.upgrade(), self.place(picture)) else {
+            return false;
+        };
+        // What the processor drew of it is in memory first.
+        self.flush();
+        self.present(
+            &gpu,
+            Surface::Frame {
+                at,
+                pitch,
+                size: picture.size,
+                layout: Layout::Rows,
+            },
+        );
+        true
+    }
+
+    /// In a smaller mode, its corner.
+    fn show_console_at_once(&self) {
+        if let Some(gpu) = self.gpu.upgrade() {
+            self.put(&gpu, Surface::Console);
+        }
+    }
+
+    fn pending(&self) -> bool {
+        // A pipe that stands takes no surface.
+        self.counts.load(Ordering::Acquire)
+            && (self.gpu.upgrade()).is_some_and(|gpu| flip::pending(&Bar5(&gpu)))
+    }
+
+    fn delay_us(&self, us: u32) {
+        bus::manager().delay_us(u64::from(us));
+    }
+
+    fn vblank_interrupt(&self) -> bool {
+        self.counts.load(Ordering::Acquire) && self.amd.upgrade().is_some_and(|a| a.irq.active())
+    }
+
+    fn modes(&self) -> Vec<Mode> {
+        self.monitor().map_or_else(Vec::new, |m| m.modes.clone())
+    }
+
+    fn set_mode(&self, s: Option<&Sleepable>, mode: Option<&Mode>) -> Result<(), Errno> {
+        self.modes.lock().want(mode);
+        self.dark.store(0, Ordering::Release);
+        match s {
+            Some(s) => self.follow(s, false),
+            None => {
+                self.ask_to_follow();
+                Ok(())
+            }
+        }
+    }
+
+    fn identification(&self) -> Option<Vec<u8>> {
+        self.monitor().map(|m| m.identification.clone())
+    }
+
+    fn size_mm(&self) -> (u32, u32) {
+        self.monitor().map_or((0, 0), |m| m.size_mm)
+    }
+
+    fn connected(&self) -> bool {
+        match (self.monitor(), self.amd.upgrade(), self.gpu.upgrade()) {
+            (Some(m), Some(amd), Some(gpu)) => amd.plugs(&gpu, &[m.output]) != 0,
+            _ => true,
+        }
+    }
+
+    fn usable(&self) -> usize {
+        let window = self.gpu.upgrade().and_then(|g| g.vram_len()).unwrap_or(0);
+        window.min(usize::try_from(SURFACES_END).unwrap_or(0))
+    }
+
+    fn connector(&self) -> u32 {
+        abi::drm::DRM_MODE_CONNECTOR_DISPLAYPORT
+    }
+}
+
+impl Amd {
+    /// Starts the engines and the display and makes them one graphics card, in
+    /// place of the firmware framebuffer's. If only the display fails, there
+    /// is a render node without it.
+    pub(crate) fn graphics_card(&self, s: &Sleepable) -> Result<(), Refused> {
+        let (gpu, render) = self.start_render(s).map_err(Refused::Engines)?;
+        match self.make_screen(s, &gpu) {
+            Ok((kms, screen)) => {
+                kms.set_render(render);
+                self.register_card(s, &gpu, kms, screen)
+            }
+            Err(e) => {
+                let node = self.register_node(s, &gpu, render);
+                self.log(format_args!("a render node alone: {node:?}"));
+                Err(e)
+            }
+        }
+    }
+
+    /// Starts the display in the firmware's mode, with the console on it.
+    fn make_screen(
+        &self,
+        s: &Sleepable,
+        gpu: &Arc<Aperture>,
+    ) -> Result<(Arc<AmdKms>, Arc<Screen>), Refused> {
+        if !self.dmcub_up.load(Ordering::Acquire) {
+            self.dmcub_load(s);
+        }
+        if !self.take_turn(s) {
+            return Err(Refused::Busy);
+        }
+        let made = self.start_screen(gpu);
+        self.give_turn();
+        let screen = made?;
+        let (width, height, ..) = screen.found.size;
+        let geometry = Geometry { width, height };
+        let kms = amd_kms::create(geometry, Arc::clone(&screen) as _).map_err(|_| Refused::Size)?;
+        Ok((kms, screen))
+    }
+
+    fn start_screen(&self, gpu: &Arc<Aperture>) -> Result<Arc<Screen>, Refused> {
+        self.remember_display(gpu);
+        let (found, output) = self.display_found().map_err(Refused::Display)?;
+        let (width, height, ..) = found.size;
+        let bytes = u64::from(width) * u64::from(height) * 4;
+        let console = bus::manager().console_framebuffer();
+        if !console.is_some_and(|(at, len)| Some(at) == gpu.vram_phys() && len >= bytes) {
+            return Err(Refused::NotTheConsole);
+        }
+        let clocks = self.display_clocks(gpu).map_err(Refused::Display)?;
+        let fastest = clocks.pixel_khz();
+        let (monitor, firmware) = self
+            .display_mode(gpu, &found, output)
+            .map_err(Refused::Display)?;
+        let mut known = Known::new(output, &monitor, &firmware, fastest)
+            .ok_or(Refused::Display(Failed::Receiver))?;
+        // Which it ran, whatever this thinks of it.
+        if !known.modes.iter().any(|m| same(m, &firmware)) {
+            known.modes.insert(0, firmware);
+        }
+        let screen = Arc::new(Screen {
+            amd: self.me.clone(),
+            gpu: Arc::downgrade(gpu),
+            base: video_memory(gpu),
+            found,
+            fastest,
+            known: SpinLock::new(Some(Arc::new(known))),
+            modes: SpinLock::new(Modes::new(firmware)),
+            counts: AtomicBool::new(false),
+            dark: AtomicU32::new(0),
+            asked: AtomicBool::new(false),
+        });
+        // Whatever runs: a link that does not come up is tried again later.
+        let _ = screen.set(self, gpu, true);
+        Ok(screen)
+    }
+
+    fn register_card(
+        &self,
+        s: &Sleepable,
+        gpu: &Arc<Aperture>,
+        kms: Arc<AmdKms>,
+        screen: Arc<Screen>,
+    ) -> Result<(), Refused> {
+        // Before programs share buffers: they stay in video memory.
+        *self.screen.lock() = Some(Arc::clone(&screen));
+        let card = match drm::register(Arc::clone(&kms) as _) {
+            Ok(card) => card,
+            Err(e) => {
+                let screen = self.screen.lock().take();
+                drop(screen);
+                return Err(Refused::Register(e));
+            }
+        };
+        let unit = card.unit();
+        self.dri_unit
+            .store(i32::try_from(unit).unwrap_or(-1), Ordering::Release);
+        card.publish_bus_info(s, &bus_id(gpu), true);
+        let gone = drm::retire_firmware_cards(s);
+        self.log(format_args!(
+            "graphics card dri/card{unit}, in place of {gone} of the firmware's"
+        ));
+        self.give_frames(&kms);
+        *self.kms.lock() = Some((kms, card));
+        self.watch_plugs(&screen);
+        Ok(())
+    }
+
+    /// Has the plugs tell of themselves, and a thread look at what they do and
+    /// set the modes that are wanted, for as long as there is the screen.
+    fn watch_plugs(&self, screen: &Arc<Screen>) {
+        /// How long a plug may bounce, and how often to look without an
+        /// interrupt.
+        const SETTLE_MS: u64 = 300;
+        const LOOK_EVERY_NS: u64 = 1_000_000_000;
+        let ports = self.ports();
+        for output in &ports {
+            self.irq.hpd_arm(output.pin.into());
+        }
+        let (me, screen) = (self.me.clone(), Arc::downgrade(screen));
+        let (irq, queue) = (Arc::clone(&self.irq), self.irq.hpd_queue());
+        let thread = sched::spawn("amd-plugs", sched::Priority::KERNEL, move |s| {
+            let mut before = None;
+            loop {
+                let asked = || {
+                    screen
+                        .upgrade()
+                        .is_none_or(|screen| screen.asked.load(Ordering::Acquire))
+                };
+                let _ = bus::manager().wait_timeout(
+                    s,
+                    &queue,
+                    &mut || irq.hpd_pending() || asked(),
+                    LOOK_EVERY_NS,
+                );
+                let (Some(amd), Some(screen)) = (me.upgrade(), screen.upgrade()) else {
+                    return;
+                };
+                // The driver's stop ends the watch.
+                let (Some(_pass), Ok(gpu)) = (amd.gate.enter(), amd.gpu()) else {
+                    return;
+                };
+                screen.asked.store(false, Ordering::Release);
+                // Logged if it fails; the next round tries again, a few times.
+                let _ = screen.follow(s, false);
+                if (1..TRIES).contains(&screen.dark.load(Ordering::Acquire)) && screen.connected() {
+                    let _ = screen.follow(s, true);
+                }
+                let there = amd.plugs(&gpu, &ports);
+                let told = irq.take_hpd_events() != 0;
+                let was = before.replace(there);
+                if was.is_none() || !told && was == Some(there) {
+                    continue;
+                }
+                bus::manager().sleep_ms(s, SETTLE_MS);
+                before = Some(amd.plugs(&gpu, &ports));
+                amd.log(format_args!("display: plugs {there:#x}, told: {told}"));
+                if screen.plugs_changed(s, &amd, &gpu) {
+                    amd.tell_programs();
+                }
+            }
+        });
+        if thread.is_err() {
+            self.log(format_args!("no thread: plugs are not watched"));
+        }
+    }
+
+    /// The monitor came or went: as FreeBSD's `drm-kmod` says it
+    /// (`drm_sysfs_connector_hotplug_event`), for the programs that wait for
+    /// it to ask again.
+    fn tell_programs(&self) {
+        let unit = self.dri_unit.load(Ordering::Acquire);
+        let id = (self.kms.lock().as_ref())
+            .and_then(|(card, _)| card.kms()?.connector_ids().first().copied());
+        if let Some(id) = id {
+            let data = alloc::format!("cdev=dri/card{unit} connector={id}");
+            bus::manager().notify("DRM", "CONNECTOR", "HOTPLUG", Some(&data));
+        }
+    }
+}

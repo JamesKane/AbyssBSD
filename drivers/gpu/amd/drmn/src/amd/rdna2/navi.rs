@@ -17,6 +17,7 @@ use vgapci::Aperture;
 
 use crate::amd::rdna2::psp::{self, Brought, Stopped};
 use crate::amd::rdna2::{Amd, Bar5, video_memory};
+use crate::amd::render::{Render, RenderCard};
 
 /// The secure OS, with the table of contents, and the power firmware.
 const SECURE_OS: &str = "amdgpu/navy_flounder_sos.bin";
@@ -280,7 +281,17 @@ impl Amd {
 
     /// Starts the engines and registers a render node, without a display.
     pub(crate) fn render_node(&self, s: &sched::Sleepable) -> Result<(), Errno> {
-        if self.node.lock().is_some() {
+        let (gpu, render) = self.start_render(s)?;
+        self.register_node(s, &gpu, render)
+    }
+
+    /// Starts the engines, and all that they need. `EBUSY` if programs can
+    /// use them already.
+    pub(super) fn start_render(
+        &self,
+        s: &sched::Sleepable,
+    ) -> Result<(Arc<Aperture>, Arc<Render<Self>>), Errno> {
+        if self.node.lock().is_some() || self.kms.lock().is_some() {
             return Err(Errno::EBUSY);
         }
         let gpu = self.gpu()?;
@@ -290,12 +301,22 @@ impl Amd {
             self.irq.start()?;
         }
         self.ensure_gfx(s)?;
-        let card = drm::register(Arc::new(crate::amd::render::RenderCard(render)))?;
+        Ok((gpu, render))
+    }
+
+    /// The card without a display.
+    pub(super) fn register_node(
+        &self,
+        s: &sched::Sleepable,
+        gpu: &Arc<Aperture>,
+        render: Arc<Render<Self>>,
+    ) -> Result<(), Errno> {
+        let card = drm::register(Arc::new(RenderCard(render)))?;
         self.dri_unit.store(
             i32::try_from(card.unit()).unwrap_or(-1),
             core::sync::atomic::Ordering::Release,
         );
-        card.publish_bus_info(s, &super::bus_id(&gpu), false);
+        card.publish_bus_info(s, &super::bus_id(gpu), false);
         self.log(format_args!("render node dri/renderD{}", 128 + card.unit()));
         *self.node.lock() = Some(card);
         Ok(())
