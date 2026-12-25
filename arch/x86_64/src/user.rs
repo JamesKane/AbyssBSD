@@ -12,12 +12,10 @@
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use hal::uaccess::{Fault, UserMemory};
+
 /// The end of the user half: 47-bit addresses below the canonical hole.
 pub const USER_END: u64 = 0x0000_8000_0000_0000;
-
-/// A user access that faulted and could not be resolved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fault;
 
 /// Whether SMAP is on (so the copy routines must open user access).
 pub(crate) static SMAP: AtomicBool = AtomicBool::new(false);
@@ -484,28 +482,6 @@ unsafe fn copy(dst: *mut u8, src: *const u8, len: usize) -> Result<(), Fault> {
     if faulted == 0 { Ok(()) } else { Err(Fault) }
 }
 
-/// Copies `len` bytes from user address `src` to `dst`.
-///
-/// # Safety
-///
-/// `dst` must be valid for writes of `len` bytes, and `[src, src + len)`
-/// must lie below [`USER_END`].
-pub unsafe fn copy_from_user(dst: *mut u8, src: u64, len: usize) -> Result<(), Fault> {
-    // SAFETY: per the caller's contract.
-    unsafe { copy(dst, src as *const u8, len) }
-}
-
-/// Copies `len` bytes from `src` to user address `dst`.
-///
-/// # Safety
-///
-/// `src` must be valid for reads of `len` bytes, and `[dst, dst + len)`
-/// must lie below [`USER_END`].
-pub unsafe fn copy_to_user(dst: u64, src: *const u8, len: usize) -> Result<(), Fault> {
-    // SAFETY: per the caller's contract.
-    unsafe { copy(dst as *mut u8, src, len) }
-}
-
 // Single-word user accesses for `_umtx_op`: each one instruction, so
 // atomic, unlike the copy routines' `rep movsb`. Each returns the value
 // (or the word's previous value) in rax and 1 in rdx on a fault. The
@@ -660,91 +636,92 @@ fn word32(w: Word) -> Result<u32, Fault> {
     word(w).map(|v| v as u32)
 }
 
-/// Reads the aligned 32-bit word at user address `addr` atomically.
-///
-/// # Safety
-///
-/// `[addr, addr + 4)` must lie below [`USER_END`].
-pub unsafe fn load_u32(addr: u64) -> Result<u32, Fault> {
-    // SAFETY: the one user access has a fixup.
-    let w = unsafe {
-        if SMAP.load(Ordering::Relaxed) {
-            abyss_user_load32_smap(addr)
-        } else {
-            abyss_user_load32(addr)
-        }
-    };
-    word32(w)
-}
+/// The kernel's accesses to user memory ([`UserMemory`]), all through the
+/// routines above.
+#[derive(Debug)]
+pub struct Memory;
 
-/// Reads the aligned 64-bit word at user address `addr` atomically.
-///
-/// # Safety
-///
-/// `[addr, addr + 8)` must lie below [`USER_END`].
-pub unsafe fn load_u64(addr: u64) -> Result<u64, Fault> {
-    // SAFETY: the one user access has a fixup.
-    let w = unsafe {
-        if SMAP.load(Ordering::Relaxed) {
-            abyss_user_load64_smap(addr)
-        } else {
-            abyss_user_load64(addr)
-        }
-    };
-    word(w)
-}
+impl UserMemory for Memory {
+    /// `copyin` and `copyout` look at the address first.
+    const CHECKS_EMPTY: bool = true;
 
-/// Writes the aligned 32-bit word at user address `addr` atomically.
-///
-/// # Safety
-///
-/// `[addr, addr + 4)` must lie below [`USER_END`].
-pub unsafe fn store_u32(addr: u64, v: u32) -> Result<(), Fault> {
-    // SAFETY: the one user access has a fixup.
-    let w = unsafe {
-        if SMAP.load(Ordering::Relaxed) {
-            abyss_user_store32_smap(addr, u64::from(v))
-        } else {
-            abyss_user_store32(addr, u64::from(v))
-        }
-    };
-    word(w).map(|_| ())
-}
+    /// Every bit counts: linear address masking (LAM) is not turned on.
+    #[inline]
+    fn address(addr: u64) -> u64 {
+        addr
+    }
 
-/// Replaces the aligned 32-bit word at user address `addr` with `new` if
-/// it holds `old`, atomically (a full barrier). Returns what it held:
-/// `old` exactly when the swap happened.
-///
-/// # Safety
-///
-/// `[addr, addr + 4)` must lie below [`USER_END`].
-pub unsafe fn cas_u32(addr: u64, old: u32, new: u32) -> Result<u32, Fault> {
-    // SAFETY: the one user access has a fixup.
-    let w = unsafe {
-        if SMAP.load(Ordering::Relaxed) {
-            abyss_user_cas32_smap(addr, u64::from(old), u64::from(new))
-        } else {
-            abyss_user_cas32(addr, u64::from(old), u64::from(new))
-        }
-    };
-    word32(w)
-}
+    const MARKS_SINCE: Option<i32> = None;
 
-/// [`cas_u32`] for a 64-bit word.
-///
-/// # Safety
-///
-/// `[addr, addr + 8)` must lie below [`USER_END`].
-pub unsafe fn cas_u64(addr: u64, old: u64, new: u64) -> Result<u64, Fault> {
-    // SAFETY: the one user access has a fixup.
-    let w = unsafe {
-        if SMAP.load(Ordering::Relaxed) {
-            abyss_user_cas64_smap(addr, old, new)
-        } else {
-            abyss_user_cas64(addr, old, new)
-        }
-    };
-    word(w)
+    unsafe fn copy_in(dst: *mut u8, src: u64, len: usize) -> Result<(), Fault> {
+        // SAFETY: per the caller's contract.
+        unsafe { copy(dst, src as *const u8, len) }
+    }
+
+    unsafe fn copy_out(dst: u64, src: *const u8, len: usize) -> Result<(), Fault> {
+        // SAFETY: per the caller's contract.
+        unsafe { copy(dst as *mut u8, src, len) }
+    }
+
+    unsafe fn load_u32(addr: u64) -> Result<u32, Fault> {
+        // SAFETY: the one user access has a fixup.
+        let w = unsafe {
+            if SMAP.load(Ordering::Relaxed) {
+                abyss_user_load32_smap(addr)
+            } else {
+                abyss_user_load32(addr)
+            }
+        };
+        word32(w)
+    }
+
+    unsafe fn load_u64(addr: u64) -> Result<u64, Fault> {
+        // SAFETY: the one user access has a fixup.
+        let w = unsafe {
+            if SMAP.load(Ordering::Relaxed) {
+                abyss_user_load64_smap(addr)
+            } else {
+                abyss_user_load64(addr)
+            }
+        };
+        word(w)
+    }
+
+    unsafe fn store_u32(addr: u64, v: u32) -> Result<(), Fault> {
+        // SAFETY: the one user access has a fixup.
+        let w = unsafe {
+            if SMAP.load(Ordering::Relaxed) {
+                abyss_user_store32_smap(addr, u64::from(v))
+            } else {
+                abyss_user_store32(addr, u64::from(v))
+            }
+        };
+        word(w).map(|_| ())
+    }
+
+    unsafe fn cas_u32(addr: u64, old: u32, new: u32) -> Result<u32, Fault> {
+        // SAFETY: the one user access has a fixup.
+        let w = unsafe {
+            if SMAP.load(Ordering::Relaxed) {
+                abyss_user_cas32_smap(addr, u64::from(old), u64::from(new))
+            } else {
+                abyss_user_cas32(addr, u64::from(old), u64::from(new))
+            }
+        };
+        word32(w)
+    }
+
+    unsafe fn cas_u64(addr: u64, old: u64, new: u64) -> Result<u64, Fault> {
+        // SAFETY: the one user access has a fixup.
+        let w = unsafe {
+            if SMAP.load(Ordering::Relaxed) {
+                abyss_user_cas64_smap(addr, old, new)
+            } else {
+                abyss_user_cas64(addr, old, new)
+            }
+        };
+        word(w)
+    }
 }
 
 // A user program for the kernel's tests (no libc): `write(1, "hello\n", 6)`,

@@ -25,11 +25,13 @@ use abi::ucontext::{Mcontext, Ucontext};
 use sched::Sleepable;
 
 use super::{SysResult, int, process, thread};
+use crate::arch::fpu::Fpu;
 use crate::arch::trap::TrapFrame;
 use crate::cred::Priv;
 use crate::proc::{NewThread, Process};
 use crate::uaccess::{Plain, UserPtr};
 use crate::uthread::{MAX_PER_PROC, Name, UserThread};
+use hal::fpstate::FpUnit as _;
 use hal::frame::UserFrame;
 
 // SAFETY: two `u16`s, no padding.
@@ -235,8 +237,7 @@ fn create(
         tls,
         tls_base,
         sig: me.sig.lock().created(),
-        // amd64 copies the creator's FP state; arm64 starts afresh.
-        fork_fpu: cfg!(target_arch = "x86_64"),
+        fork_fpu: Fpu::THREADS_INHERIT,
         cpus: me.affinity(),
         rtprio,
         context,
@@ -287,13 +288,9 @@ pub(super) fn thr_new(s: &sched::Sleepable, frame: &TrapFrame, param: u64, size:
         Some(UserPtr::<Rtprio>::new(tp.rtp).read()?)
     };
     crate::ktrace::structure_of(s, "thrparam", &tp);
-    if tp.tls_base >= crate::mm::space::USER_END {
-        return Err(Errno::EINVAL);
-    }
-    // amd64 records the TLS base for `AMD64_GET_TLSBASE` only for the C
-    // runtime's threads (`PCB_TLSBASE`).
-    let tls_base =
-        (cfg!(target_arch = "x86_64") && tp.flags & THR_C_RUNTIME != 0).then_some(tp.tls_base);
+    // Recorded only for the C runtime's threads (`PCB_TLSBASE`); amd64's
+    // `AMD64_GET_TLSBASE` asks for it.
+    let tls_base = (tp.flags & THR_C_RUNTIME != 0).then_some(tp.tls_base);
     // The creator's GS base comes along (its PCB is copied).
     let tls = [tp.tls_base, hal::user::tls2()];
     create(frame, rtp, tls, tls_base, None, |t, f| {
@@ -305,7 +302,13 @@ pub(super) fn thr_new(s: &sched::Sleepable, frame: &TrapFrame, param: u64, size:
         if tp.parent_tid != 0 {
             store_tid(tp.parent_tid, t.tid())?;
         }
-        upcall(f, tp.start_func, tp.arg, tp.stack_base, tp.stack_size)
+        upcall(f, tp.start_func, tp.arg, tp.stack_base, tp.stack_size)?;
+        // Last, the identifiers stored (`cpu_set_user_tls`).
+        if tp.tls_base >= crate::mm::space::USER_END {
+            return Err(Errno::EINVAL);
+        }
+        f.set_thread_pointer(tp.tls_base);
+        Ok(())
     })
 }
 
@@ -313,7 +316,7 @@ pub(super) fn thr_new(s: &sched::Sleepable, frame: &TrapFrame, param: u64, size:
 pub(super) fn thr_create(frame: &TrapFrame, ctx: u64, id: u64, _flags: u64) -> SysResult {
     let uc = UserPtr::<Ucontext<Mcontext>>::new(ctx).read()?;
     let mut f = *frame;
-    let ready = crate::signal::prepare_context(&mut f, &uc.uc_mcontext)?;
+    let ready = crate::signal::prepare_context(&mut f, &uc.uc_mcontext, true)?;
     let tls = [
         ready.tls().unwrap_or_else(hal::user::tls),
         ready.tls2().unwrap_or_else(hal::user::tls2),

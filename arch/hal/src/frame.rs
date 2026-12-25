@@ -38,9 +38,7 @@ pub trait UserFrame: Copy + Default {
 
     /// A frame that starts user code at `entry` with stack `sp` and `arg` as
     /// its first argument: interrupts on, every other register zero, no
-    /// single step. (The thread pointer is not this trait's:
-    /// `hal::user::set_tls` sets it. Where it is a register of the frame, as
-    /// RISC-V's `tp` is, that has to change first.)
+    /// single step.
     #[must_use]
     fn user(entry: u64, sp: u64, arg: u64) -> Self;
 
@@ -99,6 +97,13 @@ pub trait UserFrame: Copy + Default {
     /// address this returns, if any (a return address).
     #[must_use]
     fn start_thread(&mut self, entry: u64, arg: u64, top: u64) -> Option<u64>;
+
+    /// Makes `base` the thread pointer of the new thread this frame is for,
+    /// if that is a register of the frame (RISC-V's `tp`, which points 16
+    /// bytes past it: `TP_OFFSET`). It is not on the others, where
+    /// `hal::user::set_tls` sets it as the thread starts, and which leave
+    /// the frame alone; that and `tls` then do nothing on RISC-V.
+    fn set_thread_pointer(&mut self, base: u64);
 
     /// Turns single stepping (a debugger's, of user code) on or off. On, the
     /// thread traps after its next instruction, a system call too. Whether

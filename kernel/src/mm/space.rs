@@ -46,7 +46,9 @@ const PAGE_BYTES: usize = 4096;
 const _: () = assert!(PAGE_BYTES as u64 == PAGE_SIZE);
 use crate::arch;
 use arch::mmu::Mmu;
+use arch::user::Memory;
 use hal::mmu::{Paging as _, SpaceTag};
+use hal::uaccess::UserMemory as _;
 
 /// Taken in the page-fault path, which `copyout` can enter with other
 /// sleepable locks held (sysctl's, for one): it ranks above all of them.
@@ -607,6 +609,10 @@ pub(crate) struct AddressSpace {
     pub(crate) sysv_shm: sync::PreemptLock<crate::sysv::Attached>,
     /// Writable and executable mappings are refused (`MAP_WXORX`).
     wxorx: core::sync::atomic::AtomicBool,
+    /// The program may keep marks in its addresses, which the CPU ignores
+    /// ([`Self::place`]; FreeBSD's `md_tcr`). Set before the space is first
+    /// loaded.
+    marks: core::sync::atomic::AtomicBool,
     /// The pages `mlock` wired (`MAP_ENTRY_USER_WIRED`).
     wired: SpinLock<Wired>,
     /// Set once `wired` has held anything; see [`Self::wires`].
@@ -769,6 +775,25 @@ impl AddressSpace {
     /// (`MAP_WXORX`).
     pub(crate) fn wxorx(&self) -> bool {
         self.wxorx.load(core::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_marks(&self, on: bool) {
+        self.marks.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether marks in a program's addresses are ignored.
+    pub(crate) fn marks(&self) -> bool {
+        self.marks.load(Ordering::Relaxed)
+    }
+
+    /// Where a program's `address` is in this space, as the CPU sees it:
+    /// without its marks if they are ignored here, and nowhere if it has
+    /// some and they are not. (FreeBSD's main branch does so in `data_abort`,
+    /// for the program's own faults: `fault_va`. The kernel's, for a page
+    /// that is not there yet, are `EFAULT` there and resolved here.)
+    pub(crate) fn place(&self, address: u64) -> Option<VirtAddr> {
+        let at = Memory::address(address);
+        (at == address || self.marks()).then(|| VirtAddr::new(at))
     }
 
     pub(crate) fn set_wxorx(&self, on: bool) {
@@ -951,6 +976,7 @@ impl AddressSpace {
             tag: alloc_tag(),
             sysv_shm: sync::PreemptLock::new(alloc::vec::Vec::new()),
             wxorx: core::sync::atomic::AtomicBool::new(false),
+            marks: core::sync::atomic::AtomicBool::new(false),
             wired: SpinLock::new(Wired::default()),
             wiring: core::sync::atomic::AtomicBool::new(false),
             data: SpinLock::new((0, 0)),
@@ -1583,6 +1609,7 @@ impl AddressSpace {
         }
         drop(map);
         child.set_wxorx(self.wxorx());
+        child.set_marks(self.marks());
         *child.data.lock() = *self.data.lock();
         // The child shares the segments attached (`shmfork`).
         let attached = self.sysv_shm.lock().clone();
@@ -2061,6 +2088,7 @@ impl AddressSpace {
         start: u64,
         len: usize,
     ) -> Result<Option<super::held::HeldPages>, FaultError> {
+        let start = self.place(start).ok_or(FaultError::NotMapped)?.get();
         let end = start
             .checked_add(len as u64)
             .filter(|&e| e <= USER_END)
@@ -2164,7 +2192,7 @@ impl sched::AddressSpace for AddressSpace {
         // (copied at creation; the kernel's root entries never change). A
         // tag of our own carries no other space's entries, and the shared
         // one is flushed next.
-        unsafe { Mmu::activate(root, self.tag) };
+        unsafe { Mmu::activate(root, self.tag, self.marks()) };
         if Mmu::TAGS != 0 && self.tag == SpaceTag::SHARED {
             Mmu::flush_space(self.tag);
         }
@@ -2366,7 +2394,7 @@ pub(crate) fn report_mappers(pa: u64) {
 /// The page-fault hook: resolves faults on user addresses from user mode,
 /// or from the kernel's copy routines, in the current thread's space.
 pub(crate) fn page_fault(f: &arch::PageFault) -> bool {
-    if f.address >= USER_END || !(f.user || f.in_copy) {
+    if !(f.user || f.in_copy) || Memory::address(f.address) >= USER_END {
         return false;
     }
     let access = match f.access {
@@ -2382,11 +2410,16 @@ pub(crate) fn page_fault(f: &arch::PageFault) -> bool {
         // (FreeBSD's `pmap_fault`).
         return Mmu::STALE_FAULTS
             && AddressSpace::with_current(|space| {
-                space.maps_now(VirtAddr::new(f.address), access)
+                space
+                    .place(f.address)
+                    .is_some_and(|va| space.maps_now(va, access))
             })
             .unwrap_or(false);
     }
     AddressSpace::with_current(|space| {
+        let Some(va) = space.place(f.address) else {
+            return false;
+        };
         hal::irq::enable();
         // SAFETY: the fault came from a thread (interrupts were enabled,
         // outside interrupt handlers and critical sections), which may
@@ -2412,7 +2445,7 @@ pub(crate) fn page_fault(f: &arch::PageFault) -> bool {
             };
             crate::ktrace::fault(f.address, prot);
         }
-        let r = space.fault(&s, VirtAddr::new(f.address), access);
+        let r = space.fault(&s, va, access);
         if traced {
             crate::ktrace::fault_end(match r {
                 Ok(()) => 0,

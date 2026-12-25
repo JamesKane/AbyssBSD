@@ -491,11 +491,21 @@ pub(super) fn munmap(s: &Sleepable, addr: u64, len: u64) -> SysResult {
 /// `mprotect(addr, len, prot)`.
 pub(super) fn mprotect(s: &Sleepable, addr: u64, len: u64, prot: u64) -> SysResult {
     let (prot, max) = prots(prot)?;
-    if len == 0 {
+    // The length may wrap to nothing, as FreeBSD's does; the range may not.
+    let first = addr & !(PAGE_SIZE - 1);
+    let size = len.wrapping_add(addr - first).wrapping_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    let end = first.checked_add(size).ok_or(Errno::EINVAL)?;
+    if size == 0 {
         return Ok(0);
     }
-    let (start, end) = pages(addr, len)?;
     AddressSpace::with_current(|space| wx_check(space, prot)).ok_or(Errno::EINVAL)??;
+    // What is outside the user half has no mappings to change, and is no
+    // error (`VM_MAP_RANGE_CHECK`).
+    let (start, end) = (first.max(USER_START), end.min(USER_END));
+    if start >= end {
+        return Ok(0);
+    }
+    let (start, end) = (VirtAddr::new(start), VirtAddr::new(end));
     // Swap for memory made writable that is refused is `KERN_RESOURCE_SHORTAGE`, `ENOMEM`.
     let done = AddressSpace::with_current(|space| space.protect(s, start..end, prot, max))
         .ok_or(Errno::EINVAL)?;

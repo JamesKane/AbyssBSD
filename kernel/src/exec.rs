@@ -52,6 +52,9 @@ use sched::Sleepable;
 use vm::PAGE_SIZE;
 use vm::map::{ProcStack, Prot, SGROWSIZ};
 
+use hal::uaccess::UserMemory as _;
+
+use crate::arch::user::Memory;
 use crate::mm::space::{AddressSpace, AnonKind, SpaceError, USER_END, USER_START};
 
 /// The top of what a program may map (FreeBSD's `USRSTACK`, which is
@@ -383,6 +386,7 @@ pub(crate) fn load(
         fctl0,
         aslr,
     };
+    space.set_marks(Memory::MARKS_SINCE.is_some_and(|since| osrel >= since));
     // W^X: only when asked (`kern.elf64.allow_wx` is 1).
     space.set_wxorx(flag2 & p2::WXORX_ENABLE_EXEC != 0);
     let aux = Aux {

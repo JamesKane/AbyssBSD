@@ -98,7 +98,7 @@ impl Paging for Mmu {
 
     /// Loading CR3 serializes, and drops all that is not global.
     #[inline]
-    unsafe fn activate(root: PhysAddr, _: SpaceTag) {
+    unsafe fn activate(root: PhysAddr, _: SpaceTag, _: bool) {
         // SAFETY: per the caller's contract, only the lower half changes.
         unsafe { load(root.get()) };
     }

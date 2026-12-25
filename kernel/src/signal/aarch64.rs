@@ -202,13 +202,20 @@ pub(crate) fn get_context(
 
 /// Checks `mc` and loads it into `frame` and the FPU (`sigreturn`,
 /// `setcontext`). On an error nothing has changed.
-pub(crate) fn prepare_context(frame: &mut TrapFrame, mc: &McontextArm) -> Result<Prepared, Errno> {
+pub(crate) fn prepare_context(
+    frame: &mut TrapFrame,
+    mc: &McontextArm,
+    new_thread: bool,
+) -> Result<Prepared, Errno> {
+    // A new thread has not started SVE, whatever its creator did
+    // (`vfp_new_thread`).
+    let started = !new_thread && crate::arch::fpu::sve_started();
     let gp = &mc.mc_gpregs;
     if gp.gp_spsr & (SPSR_M | SPSR_AARCH32) != 0 || gp.gp_spsr & SPSR_DAIF != frame.spsr & SPSR_DAIF
     {
         return Err(Errno::EINVAL);
     }
-    let sve = sve_context(mc.mc_ptr)?;
+    let sve = sve_context(mc.mc_ptr, started)?;
     let fp_valid = mc.mc_flags & MC_FP_VALID != 0;
     let fpu = if fp_valid || sve.is_some() {
         // An SVE context alone leaves the V registers and the status as
@@ -254,7 +261,7 @@ pub(crate) fn prepare_context(frame: &mut TrapFrame, mc: &McontextArm) -> Result
         }
         // Loading the image does not change whether the thread has
         // started SVE.
-        crate::arch::fpu::set_started(img.bytes_mut(), crate::arch::fpu::sve_started());
+        crate::arch::fpu::set_started(img.bytes_mut(), started);
         Some(img)
     } else {
         None
@@ -280,7 +287,7 @@ pub(crate) fn prepare_context(frame: &mut TrapFrame, mc: &McontextArm) -> Result
 /// `set_mcontext` does: each 4-byte aligned, at most one SVE context (of
 /// this CPU's size, and only where there is SVE), then the end marker.
 /// Returns where the SVE context's data is, if one was given.
-fn sve_context(mut ptr: u64) -> Result<Option<u64>, Errno> {
+fn sve_context(mut ptr: u64, started: bool) -> Result<Option<u64>, Errno> {
     if ptr == 0 {
         return Ok(None);
     }
@@ -296,10 +303,7 @@ fn sve_context(mut ptr: u64) -> Result<Option<u64>, Errno> {
                 let vl = crate::arch::fpu::vector_length();
                 // Only a thread that has started SVE may load one
                 // (`pcb_svesaved == NULL` is `EINVAL`).
-                if sve.is_some()
-                    || !crate::arch::fpu::sve_started()
-                    || size as usize != sve_ctx_size(vl)
-                {
+                if sve.is_some() || !started || size as usize != sve_ctx_size(vl) {
                     return Err(Errno::EINVAL);
                 }
                 sve = Some(ptr.wrapping_add(SVE_HEADER as u64));

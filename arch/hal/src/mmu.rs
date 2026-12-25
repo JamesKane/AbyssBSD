@@ -135,7 +135,11 @@ pub trait Paging {
     /// [`Self::deactivate`]. No stale translation may be cached under `tag`;
     /// for [`SpaceTag::SHARED`], where there are tags, the caller flushes it
     /// next, before any user address is used.
-    unsafe fn activate(root: PhysAddr, tag: SpaceTag);
+    ///
+    /// `ignore_marks` has the CPU take a program's address without the bits
+    /// `uaccess::UserMemory::address` removes; otherwise such an address
+    /// faults. It stays the same for as long as `tag` is the space's.
+    unsafe fn activate(root: PhysAddr, tag: SpaceTag, ignore_marks: bool);
 
     /// Leaves this CPU (it alone) with no user half, and with none of its
     /// translations, those of the tables themselves included: the tables may

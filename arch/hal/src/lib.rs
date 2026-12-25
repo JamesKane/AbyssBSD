@@ -18,8 +18,10 @@
 
 use core::fmt;
 
+pub mod fpstate;
 pub mod frame;
 pub mod mmu;
+pub mod uaccess;
 
 /// A logical CPU number, dense from 0 (the boot CPU).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -414,8 +416,12 @@ pub mod fpu {
 
     /// Whether the registers load lazily: a thread whose state is not in
     /// them runs with the CPU set to trap its first FP/SIMD instruction
-    /// ([`set_ts`]; FreeBSD's `fpudna`). amd64 only.
-    pub const LAZY: bool = cfg!(target_arch = "x86_64");
+    /// ([`set_ts`]; FreeBSD's `fpudna`). Not on arm64, where they are
+    /// loaded at every switch in.
+    #[cfg(target_arch = "x86_64")]
+    pub const LAZY: bool = true;
+    #[cfg(target_arch = "aarch64")]
+    pub const LAZY: bool = false;
 
     /// Sets or clears the trap on the next FP/SIMD instruction; a save or
     /// restore needs it clear. Nothing without [`LAZY`].
@@ -439,6 +445,23 @@ pub mod fpu {
         // SAFETY: per the contract.
         unsafe {
             super::abyss_hal_fpu_init(area);
+        }
+        #[cfg(not(target_os = "none"))]
+        let _ = area;
+    }
+
+    /// Makes a copy of a parent's state its forked child's: what a system
+    /// call may drop does not come along (arm64's having started SVE,
+    /// `vfp_new_thread`).
+    ///
+    /// # Safety
+    ///
+    /// As for [`init`]; `area` holds a state from [`init`] or [`save`].
+    pub unsafe fn fork(area: *mut u8) {
+        #[cfg(target_os = "none")]
+        // SAFETY: per the contract.
+        unsafe {
+            super::abyss_hal_fpu_fork(area);
         }
         #[cfg(not(target_os = "none"))]
         let _ = area;
@@ -613,7 +636,9 @@ pub mod user {
         let _ = top;
     }
 
-    /// This CPU's user thread pointer (`FS` base; `TPIDR_EL0`).
+    /// This CPU's user thread pointer (`FS` base; `TPIDR_EL0`). 0 where it
+    /// is a register of the trap frame
+    /// (`frame::UserFrame::set_thread_pointer`), and setting it does nothing.
     #[must_use]
     pub fn tls() -> u64 {
         #[cfg(target_os = "none")]
@@ -709,7 +734,7 @@ pub type CryptoAvailableFn = fn() -> bool;
 
 /// Signature of `abyss_hal_fpu_size`.
 pub type FpuSizeFn = fn() -> usize;
-/// Signature of `abyss_hal_fpu_init`, `abyss_hal_fpu_save`.
+/// Signature of `abyss_hal_fpu_init`, `abyss_hal_fpu_fork`, `abyss_hal_fpu_save`.
 pub type FpuAreaFn = unsafe fn(*mut u8);
 /// Signature of `abyss_hal_fpu_restore`.
 pub type FpuRestoreFn = unsafe fn(*const u8);
@@ -774,6 +799,7 @@ unsafe extern "Rust" {
     fn abyss_hal_set_current_thread(p: *const ());
     fn abyss_hal_fpu_size() -> usize;
     fn abyss_hal_fpu_init(area: *mut u8);
+    fn abyss_hal_fpu_fork(area: *mut u8);
     fn abyss_hal_fpu_save(area: *mut u8);
     fn abyss_hal_fpu_restore(area: *const u8);
     fn abyss_hal_fpu_ts(on: bool);
@@ -1293,6 +1319,7 @@ pub fn exports() {
         abyss_hal_set_current_thread,
         abyss_hal_fpu_size,
         abyss_hal_fpu_init,
+        abyss_hal_fpu_fork,
         abyss_hal_fpu_save,
         abyss_hal_fpu_restore,
         abyss_hal_fpu_ts,

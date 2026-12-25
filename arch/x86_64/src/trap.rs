@@ -149,6 +149,10 @@ impl hal::frame::UserFrame for TrapFrame {
         Some(self.rsp)
     }
 
+    /// It is the FS base.
+    #[inline]
+    fn set_thread_pointer(&mut self, _: u64) {}
+
     fn set_step(&mut self, on: bool) -> bool {
         let was = self.rflags & RFLAGS_TRAP != 0;
         if on {
@@ -538,7 +542,7 @@ static NM_HANDLER: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicU
 /// Sets the handler for #NM, which FreeBSD calls `fpudna`: with CR0.TS set
 /// for a thread whose FP/SIMD registers are not loaded, its first such
 /// instruction traps here, from user mode or the kernel.
-pub fn set_device_not_available(handler: fn() -> bool) {
+pub(crate) fn set_device_not_available(handler: fn() -> bool) {
     NM_HANDLER.store(handler as usize, core::sync::atomic::Ordering::Release);
 }
 
