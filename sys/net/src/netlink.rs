@@ -521,14 +521,14 @@ fn link_msg(ctx: &Ctx, h: &Hdr, n: &Net, i: &crate::ifnet::Ifnet, multi: bool) -
     // `rtnl_link_stats64`: 24 counters.
     let mut st = [0u64; 24];
     {
-        let s = &i.stats;
-        st[0] = s.ipackets.get();
-        st[1] = s.opackets.get();
-        st[2] = s.ibytes.get();
-        st[3] = s.obytes.get();
-        st[6] = s.iqdrops.get();
-        st[8] = s.imcasts.get();
-        st[23] = s.noproto.get();
+        let s = i.counters();
+        st[0] = s.ipackets;
+        st[1] = s.opackets;
+        st[2] = s.ibytes;
+        st[3] = s.obytes;
+        st[6] = s.iqdrops;
+        st[8] = s.imcasts;
+        st[23] = s.noproto;
     }
     let mut sb = Vec::with_capacity(24 * 8);
     for v in st {
@@ -720,6 +720,7 @@ fn modify_link(
             o.msg = Some(b"Not enough privileges to set mtu");
             return Err(Errno::EPERM);
         }
+        let lagg = crate::lagg::named(&n, name);
         let set = (|| {
             if !MTU_RANGE.contains(&mtu) {
                 return Err(Errno::EINVAL);
@@ -732,6 +733,11 @@ fn modify_link(
             }
             if let Some(b) = crate::bridge::of(i).and_then(crate::bridge::Bridge::arc) {
                 b.set_mtu(&mut n, mtu)?;
+            }
+            // A `lagg`'s is its ports' too, which may be in other VNETs.
+            if let Some(l) = lagg {
+                drop(n);
+                return l.set_mtu(mtu);
             }
             n.set_mtu(name, mtu)
         })();

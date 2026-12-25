@@ -12,6 +12,7 @@ pub(crate) mod bridge;
 pub(crate) mod ioctl;
 #[cfg(feature = "ktest")]
 mod ktests;
+mod lagg;
 pub(crate) mod memstat;
 pub(crate) mod netlink;
 pub(crate) mod splice;

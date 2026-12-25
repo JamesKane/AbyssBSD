@@ -16,7 +16,7 @@ use crate::ether::{self, Header, ty};
 use crate::vlan::{self, Conf, Params, Tag, Vlan};
 use crate::{Vnet, netisr};
 
-fn ctx() -> Ctx {
+pub(crate) fn ctx() -> Ctx {
     Ctx {
         now: 0,
         hostuuid: "6b0c3f6e-1111-2222-3333-444455556666".into(),
@@ -25,7 +25,7 @@ fn ctx() -> Ctx {
     }
 }
 
-fn params(parent: &str, vid: u16, proto: u16) -> Params {
+pub(crate) fn params(parent: &str, vid: u16, proto: u16) -> Params {
     Params {
         parent: parent.as_bytes().to_vec(),
         vid,
@@ -33,21 +33,21 @@ fn params(parent: &str, vid: u16, proto: u16) -> Params {
     }
 }
 
-fn make(v: &Arc<Vnet>, name: &str, on: Option<Params>) -> Result<String, Errno> {
+pub(crate) fn make(v: &Arc<Vnet>, name: &str, on: Option<Params>) -> Result<String, Errno> {
     clone::create_with(v, name.as_bytes(), on.as_ref(), &ctx())
 }
 
-fn up(v: &Vnet, name: &str) {
+pub(crate) fn up(v: &Vnet, name: &str) {
     let mut n = v.net.lock();
     let f = n.by_name(name.as_bytes()).unwrap().flags;
     n.set_flags(name.as_bytes(), f | iff::UP).unwrap();
 }
 
-fn index(v: &Vnet, name: &str) -> u16 {
+pub(crate) fn index(v: &Vnet, name: &str) -> u16 {
     v.net.lock().by_name(name.as_bytes()).unwrap().index
 }
 
-fn get<R>(v: &Vnet, name: &str, f: impl FnOnce(&crate::ifnet::Ifnet) -> R) -> R {
+pub(crate) fn get<R>(v: &Vnet, name: &str, f: impl FnOnce(&crate::ifnet::Ifnet) -> R) -> R {
     f(v.net.lock().by_name(name.as_bytes()).unwrap())
 }
 
@@ -66,7 +66,7 @@ fn unconfig(v: &Vnet, name: &str) {
 /// at it, which another test's thread could be.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn alone() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -82,7 +82,7 @@ fn wire() -> (Arc<Vnet>, Arc<Vnet>) {
     (a, b)
 }
 
-fn frame(dst: [u8; 6], ty: u16, data: &[u8]) -> Packet {
+pub(crate) fn frame(dst: [u8; 6], ty: u16, data: &[u8]) -> Packet {
     let h = Header {
         dst,
         src: [2, 0, 0, 0, 0, 9],
@@ -103,14 +103,14 @@ fn bytes(m: &Packet) -> Vec<u8> {
 }
 
 /// Sends a frame out of `name` of `v`, and lets `to` take what arrives.
-fn send(v: &Arc<Vnet>, name: &str, to: &Arc<Vnet>) -> Result<(), Errno> {
+pub(crate) fn send(v: &Arc<Vnet>, name: &str, to: &Arc<Vnet>) -> Result<(), Errno> {
     let (i, f, l) = get(v, name, |i| (i.index, i.flags, i.link.0.clone().unwrap()));
     let r = ether::output_frame(v, i, &l, f, None, frame([0xff; 6], 0x1234, &[1; 60]));
     while netisr::drain(to) > 0 {}
     r
 }
 
-fn received(v: &Vnet, name: &str) -> u64 {
+pub(crate) fn received(v: &Vnet, name: &str) -> u64 {
     get(v, name, |i| i.stats.ipackets.get())
 }
 

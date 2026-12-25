@@ -29,6 +29,10 @@ pub mod defer;
 pub mod ether;
 pub mod genl;
 pub mod ifnet;
+mod jobs;
+pub mod lagg;
+#[cfg(test)]
+mod lagg_tests;
 pub mod link;
 #[cfg(test)]
 mod link_tests;

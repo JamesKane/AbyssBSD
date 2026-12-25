@@ -5189,3 +5189,12 @@ not reviewed again.
 ### kernel/src/mm/space.rs (`AddressSpace::hold`, `KernelPages::free`)
 - Invariants: the pages pushed are translations of the locked table, for an entry whose objects are ordinary.
 - Findings: none unsound. A page mapped for writing alone was refused; the table decides now, as FreeBSD's does.
+
+## `lagg`'s requests (2026-12-24)
+
+The author's own reading, no independent review.
+
+### kernel/src/uaccess.rs (`Plain` for `abi::lagg`)
+- Invariants: the five structures are integers and byte arrays, every pad C leaves is a field, and their sizes and offsets
+  are in the layouts `abi-check` compares with FreeBSD's.
+- Findings: none.

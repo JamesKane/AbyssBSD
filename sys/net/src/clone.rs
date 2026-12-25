@@ -3,7 +3,7 @@
 //! further loopback interfaces; `epair`, pairs of Ethernet interfaces
 //! whose frames come out of each other, either end of which can be moved
 //! into a VNET jail; and `tun`, `tap`, `vmnet` ([`crate::tuntap`]),
-//! `bridge` ([`crate::bridge`]) and, from its own crate, `wg`.
+//! `bridge` ([`crate::bridge`]), `lagg` ([`crate::lagg`]) and, from its own crate, `wg`.
 //!
 //! Behavior reference: sys/net/if_clone.c (`ifc_name2unit`,
 //! `ifc_alloc_unit`, `if_clone_create`, `if_clone_destroy`), sys/net/if_loop.c
@@ -24,6 +24,7 @@ use mbuf::{NoBufs, Packet};
 use sync::{PreemptLock, SpinLock};
 
 use crate::ifnet::{self, Ifnet, Stats};
+use crate::lagg::{self, Lagg};
 use crate::link::{self, Link, LinkRef, Media, ifm};
 use crate::netisr::Proto;
 use crate::pflog;
@@ -36,11 +37,12 @@ pub const ETHERMTU: u32 = 1500;
 const MAXUNIT: i32 = 0x7fff;
 
 /// The cloners, as `SIOCIFGCLONERS` lists them (most recently attached
-/// first: `if_bridge` and `if_epair` are modules loaded after the
+/// first: `if_lagg`, `if_bridge` and `if_epair` are modules loaded after the
 /// kernel's own, `vlan`, `tuntap`'s three and `lo`).
-const CLONERS: [&str; 9] = [
+const CLONERS: [&str; 10] = [
     pflog::NAME,
     WG,
+    lagg::NAME,
     "bridge",
     "epair",
     vlan::NAME,
@@ -338,6 +340,7 @@ fn epair_ifnet(
         pcount: 0,
         amcount: 0,
         trunk: None,
+        lagg: None,
         maddrs: Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,
@@ -423,6 +426,10 @@ pub fn create_with(
     if matches("bridge", name) {
         let u = self::unit(vnet, "bridge", unit)?;
         return Ok(crate::bridge::create(vnet, u, ctx));
+    }
+    if matches(lagg::NAME, name) {
+        let u = self::unit(vnet, lagg::NAME, unit)?;
+        return Ok(lagg::create(vnet, u, ctx));
     }
     if pflog::is_attached() && matches(pflog::NAME, name) {
         let u = self::unit(vnet, pflog::NAME, unit)?;
@@ -576,6 +583,13 @@ pub(crate) fn remove(vnet: &Arc<Vnet>, name: &[u8]) -> Result<Vec<(Arc<Vnet>, If
         if dname == pflog::NAME {
             v.logs.remove(dunit);
         }
+    }
+    if let Some(l) = link
+        .0
+        .as_ref()
+        .and_then(|l| l.as_any().downcast_ref::<Lagg>())
+    {
+        l.dissolve();
     }
     // Let go of the lock before what follows, which takes others.
     let i = vnet.net.lock().detach(index);

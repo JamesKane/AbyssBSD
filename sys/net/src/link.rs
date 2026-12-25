@@ -144,6 +144,11 @@ pub trait Link: Send + Sync {
         None
     }
 
+    /// Its interface's counters (`if_get_counter`), which counted `own`.
+    fn counters(&self, own: crate::ifnet::Counters) -> crate::ifnet::Counters {
+        own
+    }
+
     fn as_any(&self) -> &dyn Any;
 }
 

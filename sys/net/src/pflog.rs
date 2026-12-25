@@ -134,6 +134,7 @@ pub(crate) fn create(vnet: &Arc<Vnet>, unit: i32, now: i64) -> String {
         pcount: 0,
         amcount: 0,
         trunk: None,
+        lagg: None,
         maddrs: Vec::new(),
         pcp: PCP_NONE,
         bridge: None,

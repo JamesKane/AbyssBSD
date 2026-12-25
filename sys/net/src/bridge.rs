@@ -2059,6 +2059,7 @@ pub(crate) fn create(vnet: &Arc<Vnet>, unit: i32, ctx: &Ctx) -> String {
         pcount: 0,
         amcount: 0,
         trunk: None,
+        lagg: None,
         maddrs: Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,

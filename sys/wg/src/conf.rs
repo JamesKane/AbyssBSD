@@ -149,6 +149,7 @@ pub fn create(vnet: &Arc<Vnet>, unit: i32, ctx: &Ctx, cred: Cred) -> Result<Stri
         pcount: 0,
         amcount: 0,
         trunk: None,
+        lagg: None,
         maddrs: Vec::new(),
         pcp: PCP_NONE,
         bridge: None,

@@ -69,6 +69,9 @@ pub struct IfView {
     pub bridge: Option<Arc<crate::bridge::Bridge>>,
     /// The VLANs on it (`if_vlantrunk`).
     pub trunk: Option<Arc<crate::vlan::Trunk>>,
+    /// The `lagg` it is a port of (`if_lagg`).
+    pub lagg: Option<Arc<crate::lagg::Port>>,
+    pub link_state: u8,
     pub names: Names,
 }
 
@@ -124,6 +127,8 @@ impl View {
                     link: LinkRef(i.link.0.clone()),
                     bridge: i.bridge.clone(),
                     trunk: i.trunk.clone(),
+                    lagg: i.lagg.clone(),
+                    link_state: i.link_state,
                     names: Names {
                         name: i.name.clone(),
                         groups: i.groups.clone(),

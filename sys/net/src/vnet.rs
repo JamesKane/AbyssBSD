@@ -43,6 +43,8 @@ pub struct Vnet {
     pub bridge: crate::bridge::Conf,
     /// Its `net.link.vlan` settings.
     pub vlan: crate::vlan::Conf,
+    /// Its `net.link.lagg` settings.
+    pub lagg: crate::lagg::Conf,
     /// The internet protocols' state in it (their `VNET_DEFINE`s), made
     /// by them on first use.
     pub inet: Once<Arc<dyn core::any::Any + Send + Sync>>,
@@ -81,6 +83,7 @@ impl Vnet {
                 logs: crate::pflog::Logs::new(),
                 bridge: crate::bridge::Conf::new(),
                 vlan: crate::vlan::Conf::default(),
+                lagg: crate::lagg::Conf::default(),
                 inet: Once::new(),
             }
         });

@@ -158,7 +158,7 @@ kernel/src/timers.rs	17f74f90381a0cf5	6	46646038+	review agents (Claude Fable 5.
 kernel/src/tty/info.rs	f8373b2e28c6e0c5	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/tty/mod.rs	be33ef47c06982db	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/tty/pts.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/uaccess.rs	acd7a158c80b4faa	41	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
+kernel/src/uaccess.rs	0e305576f9139056	46	88c9cb5a+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead (abi::lagg's marks: own reading only)
 kernel/src/uthread.rs	97c7b99dbc75b6b7	15	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/vmmeter.rs	c59492be7f1032bd	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/vtcons.rs	acb2cb69a26c0911	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

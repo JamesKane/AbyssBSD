@@ -46,6 +46,7 @@ pub mod kerneldump;
 pub mod kinfo;
 pub mod ktls;
 pub mod ktrace;
+pub mod lagg;
 pub mod layout;
 pub mod linker;
 pub mod md;

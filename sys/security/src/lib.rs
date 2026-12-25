@@ -426,6 +426,7 @@ impl Cred {
                     | Priv::NetIfdestroy
                     | Priv::NetAddifaddr
                     | Priv::NetDelifaddr
+                    | Priv::NetLagg
                     | Priv::NetSetifvnet
                     | Priv::NetSetiffib
                     | Priv::NetWg

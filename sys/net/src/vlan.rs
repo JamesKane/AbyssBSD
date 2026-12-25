@@ -9,12 +9,11 @@
 //! has the [`Trunk`] of the VLANs on it, which the packet paths see in the
 //! VNET's view. The two may be in different VNETs, whose locks are never
 //! held together: what one end tells the other is a [`Job`], done as the
-//! lock it was noticed under is let go.
+//! lock it was noticed under is let go ([`crate::jobs`]).
 //!
 //! Behavior reference: sys/net/if_vlan.c, sys/net/if_ethersubr.c
 //! (`ether_8021q_frame`), sys/net/if_vlan_var.h.
 
-use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -30,6 +29,7 @@ use crate::bpf::{Tap, Way};
 use crate::clone::{self, Ctx, ETHERMTU};
 use crate::ether::{self, HDR_LEN, VLAN_ENCAP_LEN};
 use crate::ifnet::{Ifnet, Net, Stats};
+use crate::jobs::{Held, Job, Place, same, stands_on};
 use crate::link::{Link, LinkRef, Media};
 use crate::netisr::Proto;
 use crate::{Family, Vnet};
@@ -115,22 +115,6 @@ impl Trunk {
     fn or_none(self) -> Option<Arc<Self>> {
         (!self.0.is_empty()).then(|| Arc::new(self))
     }
-}
-
-/// Where an interface is: its VNET, and its index there.
-type Place = (Weak<Vnet>, u16);
-
-fn same(a: &Place, b: &Place) -> bool {
-    a.1 == b.1 && Weak::ptr_eq(&a.0, &b.0)
-}
-
-/// What a `vlan` has of its parent on its interface's behalf (`ifv_pflags`,
-/// `vlan_mc_listhead`): each is let go once.
-#[derive(Debug, Default)]
-struct Held {
-    promisc: bool,
-    allmulti: bool,
-    groups: Vec<[u8; 6]>,
 }
 
 #[derive(Debug)]
@@ -272,7 +256,7 @@ impl Vlan {
     }
 
     /// `f` on its interface, wherever that is.
-    fn at_home(&self, f: impl FnOnce(&mut Net, u16)) {
+    pub(crate) fn at_home(&self, f: impl FnOnce(&mut Net, u16)) {
         if let (Some(v), index) = self.home() {
             let mut n = v.net.lock();
             let n = &mut *n;
@@ -283,7 +267,7 @@ impl Vlan {
     /// `vlan_setflags` and `vlan_setmulti`: the parent receives what this
     /// interface is to, by references that are taken and let go as that
     /// changes.
-    fn tell_parent(&self) {
+    pub(crate) fn tell_parent(&self) {
         let (Some(v), index) = self.home() else {
             return;
         };
@@ -291,11 +275,7 @@ impl Vlan {
             let n = v.net.lock();
             let i = n.by_index(index);
             i.filter(|i| of(i).is_some_and(|v| core::ptr::eq(v, self)))
-                .map(|i| Held {
-                    promisc: i.flags & iff::PROMISC != 0,
-                    allmulti: i.flags & iff::ALLMULTI != 0,
-                    groups: i.maddrs.iter().map(|m| m.0).collect(),
-                })
+                .map(Held::wanted)
         };
         let (Some(now), Some((pv, pi))) = (now, self.parent()) else {
             return;
@@ -309,21 +289,10 @@ impl Vlan {
         self.hold(&mut p, pi, now);
     }
 
-    /// Takes what `now` has and what it holds of parent `pi` has not, and
-    /// lets go of the rest.
-    fn hold(&self, p: &mut Net, pi: u16, mut now: Held) {
+    /// Holds what `now` has of parent `pi`, and no more.
+    fn hold(&self, p: &mut Net, pi: u16, now: Held) {
         let had = core::mem::take(&mut self.st.lock().held);
-        if now.promisc != had.promisc && p.promisc(pi, now.promisc).is_err() {
-            now.promisc = had.promisc;
-        }
-        if now.allmulti != had.allmulti && p.allmulti(pi, now.allmulti).is_err() {
-            now.allmulti = had.allmulti;
-        }
-        for g in had.groups.iter().filter(|g| !now.groups.contains(g)) {
-            let _ = p.del_multi(pi, *g);
-        }
-        now.groups
-            .retain(|g| had.groups.contains(g) || p.add_multi(pi, *g, false).is_ok());
+        let now = had.change(p, pi, now);
         self.st.lock().held = now;
     }
 
@@ -336,7 +305,7 @@ impl Vlan {
     }
 
     /// Leaves parent `was`, if that is its parent still.
-    fn leave(&self, was: &Place) {
+    pub(crate) fn leave(&self, was: &Place) {
         // Under its parent's lock, so that it is not made this one's again
         // meanwhile; a VNET that is gone took its interfaces along.
         let left = |p: Option<&mut Net>| {
@@ -387,7 +356,7 @@ impl Vlan {
 
     /// `vlan_capabilities`: what the parent does for tagged frames too, and
     /// its user wants, this interface does.
-    fn capabilities(&self) {
+    pub(crate) fn capabilities(&self) {
         let Some((pv, pi)) = self.parent() else {
             return;
         };
@@ -409,7 +378,7 @@ impl Vlan {
                 n.with_index(index, |i| {
                     (i.capabilities, i.capenable, i.hwassist) = (cap, ena, assist);
                 });
-                n.tell_vlans(index, Job::Caps);
+                n.tell_caps(index);
             }
         });
     }
@@ -541,9 +510,7 @@ impl Link for Vlan {
 /// The device of interface `i`, if it is a `vlan`.
 #[must_use]
 pub fn of(i: &Ifnet) -> Option<&Vlan> {
-    if i.ty != IFT_L2VLAN {
-        return None;
-    }
+    // Not by its type: a `lagg`'s port has another.
     let l = i.link.0.as_ref()?;
     l.as_any().downcast_ref::<Vlan>()
 }
@@ -708,24 +675,10 @@ fn ifnet(name: String, unit: i32, index: u16, home: u32, now: i64, v: Arc<Vlan>)
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,
         trunk: None,
+        lagg: None,
         hwaddr: None,
         link: LinkRef(Some(v)),
     }
-}
-
-/// Whether `vlan` `index` is `on`, or one of those that `on` is on.
-fn is_under(n: &Net, index: u16, mut on: u16) -> bool {
-    // As many steps as there are interfaces go round any circle.
-    for _ in 0..=n.ifaces.len() {
-        if on == index {
-            return true;
-        }
-        match n.by_index(on).and_then(of) {
-            Some(v) => on = v.info().0,
-            None => return false,
-        }
-    }
-    true
 }
 
 /// `vlan_config`: `vlan` `index` is VLAN `vid`, of EtherType `proto` (0 for
@@ -745,7 +698,7 @@ pub fn config(n: &mut Net, index: u16, parent: u16, vid: u16, proto: u16) -> Res
     if !ether && p.capenable & ifcap::VLAN_HWTAGGING == 0 || p.flags & IFFLAGS != IFFLAGS {
         return Err(Errno::EPROTONOSUPPORT);
     }
-    if vid == 0 || vid >= 0xfff || is_under(n, index, parent) {
+    if vid == 0 || vid >= 0xfff || stands_on(n, parent, index) {
         return Err(Errno::EINVAL);
     }
     let here: Place = (n.owner.clone(), parent);
@@ -815,74 +768,4 @@ pub(crate) fn check_mtu(i: &Ifnet, mtu: u32) -> Result<(), Errno> {
         return Err(Errno::EINVAL);
     }
     Ok(())
-}
-
-/// What a `vlan` or its parent is told of the other, or a device of its
-/// interface, once the lock is let go that the change was made under.
-#[derive(Clone, Debug)]
-pub enum Job {
-    /// Its interface is to receive more, or less, than it did.
-    Parent(Arc<Vlan>),
-    /// Its parent's link state and speed (`vlan_link_state`).
-    Link(Arc<Vlan>, u8, u64),
-    /// Its parent's address (`vlan_iflladdr`).
-    Address(Arc<Vlan>, [u8; 6]),
-    /// Its parent's capabilities, or those its user wants, changed
-    /// (`vlan_trunk_capabilities`).
-    Caps(Arc<Vlan>),
-    /// Its parent left (`vlan_ifdetach`), which was there.
-    Gone(Arc<Vlan>, Weak<Vnet>, u16),
-    /// Its interface goes up or down, or moved ([`Link::settle`]).
-    Settle(LinkRef),
-}
-
-impl Job {
-    fn run(self) {
-        match self {
-            Self::Parent(v) => v.tell_parent(),
-            Self::Link(v, state, baudrate) => v.at_home(|n, index| {
-                n.with_index(index, |i| i.baudrate = baudrate);
-                n.link_state_change(index, state);
-            }),
-            Self::Address(v, ll) => v.at_home(|n, index| {
-                let name = n.by_index(index).map(|i| i.name.clone());
-                let _ = n.set_lladdr(name.unwrap_or_default().as_bytes(), ll);
-            }),
-            Self::Caps(v) => v.capabilities(),
-            Self::Gone(v, vnet, index) => v.leave(&(vnet, index)),
-            Self::Settle(l) => {
-                if let Some(l) = l.0 {
-                    l.settle();
-                }
-            }
-        }
-    }
-}
-
-/// Jobs to do, and whether someone is at them.
-static JOBS: SpinLock<(VecDeque<Job>, bool)> = SpinLock::new((VecDeque::new(), false));
-
-/// Does `jobs`, holding no lock. One at a time in the system: those that a
-/// job leads to, and other CPUs' meanwhile, are done by whoever is at it, so
-/// that VLANs on VLANs take no more stack than one does.
-pub(crate) fn run(jobs: Vec<Job>) {
-    {
-        let mut q = JOBS.lock();
-        q.0.extend(jobs);
-        if core::mem::replace(&mut q.1, true) {
-            return;
-        }
-    }
-    loop {
-        let job = {
-            let mut q = JOBS.lock();
-            let job = q.0.pop_front();
-            q.1 = job.is_some();
-            job
-        };
-        match job {
-            Some(j) => j.run(),
-            None => return,
-        }
-    }
 }

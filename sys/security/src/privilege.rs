@@ -308,6 +308,8 @@ pub enum Priv {
     NetAddifaddr = 413,
     /// `PRIV_NET_DELIFADDR`: Delete protocol addr on interface.
     NetDelifaddr = 414,
+    /// `PRIV_NET_LAGG`: Administer lagg interface.
+    NetLagg = 415,
     /// `PRIV_NET_SETIFVNET`: Move interface to vnet.
     NetSetifvnet = 417,
     /// `PRIV_NET_SETLANPCP`: Set LAN priority.

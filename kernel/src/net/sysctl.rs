@@ -861,6 +861,52 @@ fn vlan_knobs(t: &mut Tree, link: sysctl::NodeId) {
     }
 }
 
+/// `net.link.lagg` (`if_lagg.c`): each the current VNET's.
+fn lagg_knobs(t: &mut Tree, link: sysctl::NodeId) {
+    type Field = fn(&net::lagg::Conf) -> &AtomicI32;
+    let lagg = t
+        .add_node(link, Number::Auto, "lagg", "Link Aggregation")
+        .expect("net.link.lagg");
+    let knobs: [(&str, &str, Field); 4] = [
+        (
+            "failover_rx_all",
+            "Accept input from any interface in a failover lagg",
+            |c| &c.failover_rx_all,
+        ),
+        (
+            "default_use_flowid",
+            "Default setting for using flow id for load sharing",
+            |c| &c.default_use_flowid,
+        ),
+        ("default_use_numa", "Use numa to steer flows", |c| {
+            &c.default_use_numa
+        }),
+        (
+            "default_flowid_shift",
+            "Default setting for flowid shift for load sharing",
+            |c| &c.default_flowid_shift,
+        ),
+    ];
+    for (name, descr, field) in knobs {
+        t.add_writable(
+            lagg,
+            Number::Auto,
+            name,
+            descr,
+            ctlflag::VNET,
+            // Relaxed, both: a setting.
+            Value::Int(Box::new(move || {
+                field(&super::curvnet().lagg).load(Ordering::Relaxed)
+            })),
+            sysctl::int_writer(move |v| {
+                field(&super::curvnet().lagg).store(v, Ordering::Relaxed);
+                Ok(())
+            }),
+        )
+        .expect("a net.link.lagg sysctl");
+    }
+}
+
 fn node(
     t: &mut Tree,
     parent: sysctl::NodeId,
@@ -1663,6 +1709,7 @@ pub(crate) fn init(s: &Sleepable) {
         let _ = lo;
         tuntap_knobs(t, root, link);
         vlan_knobs(t, link);
+        lagg_knobs(t, link);
         bridge_knobs(t, link);
 
         // `net.routetable` (`PF_ROUTE`): `sysctl_rtsock`.

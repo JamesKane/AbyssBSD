@@ -10,7 +10,7 @@
 //! sys/net/if.c (`if_simloop`).
 
 use abi::errno::Errno;
-use abi::net::{IFT_L2VLAN, IFT_LOOP, IFT_PPP, IFT_WIREGUARD, iff};
+use abi::net::{IFT_IEEE8023ADLAG, IFT_L2VLAN, IFT_LOOP, IFT_PPP, IFT_WIREGUARD, iff};
 use mbuf::{Packet, csum, flags};
 
 use crate::Family;
@@ -203,9 +203,11 @@ fn output_in(
                 n.isrq.push((proto, c));
             }
             ether::encap(&mut m, &Header { dst, src, ty })?;
-            // `vlan_transmit` with its parent down.
-            if ifty == IFT_L2VLAN
-                && let Some(l) = n.by_index(ifindex).and_then(|i| i.link.0.as_ref())
+            // `vlan_transmit` with its parent down, and a `lagg` with no
+            // port that is up.
+            if let Some(i) = n.by_index(ifindex)
+                && (ifty == IFT_L2VLAN || i.dname == crate::lagg::NAME)
+                && let Some(l) = &i.link.0
             {
                 l.ready()?;
             }
@@ -226,6 +228,8 @@ fn output_in(
             n.txq.push((ifindex, None, m));
             Ok(None)
         }
+        // `lagg_port_output`.
+        IFT_IEEE8023ADLAG => Err(Errno::ENETDOWN),
         _ => Err(Errno::EAFNOSUPPORT),
     }
 }

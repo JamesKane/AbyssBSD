@@ -84,6 +84,16 @@ unsafe impl Plain for abi::pciio::PciListVpdIo {}
 unsafe impl Plain for abi::pciio::PciBarMmap {}
 // SAFETY: as above.
 unsafe impl Plain for abi::pciio::PciBarIoreq {}
+// SAFETY: as above.
+unsafe impl Plain for abi::lagg::Iflaggparam {}
+// SAFETY: as above.
+unsafe impl Plain for abi::lagg::LaggReqport {}
+// SAFETY: as above.
+unsafe impl Plain for abi::lagg::LaggReqall {}
+// SAFETY: as above.
+unsafe impl Plain for abi::lagg::LaggReqflags {}
+// SAFETY: as above.
+unsafe impl Plain for abi::lagg::LaggReqopts {}
 
 /// The bytes of a [`Plain`] value (for replies built in the kernel).
 pub(crate) fn bytes_of<T: Plain>(v: &T) -> &[u8] {

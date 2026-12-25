@@ -65,8 +65,7 @@ pub(crate) fn mask_of(family: Family, plen: u8) -> Vec<u8> {
 /// `if_data_copy`.
 #[must_use]
 pub fn if_data(ifp: &Ifnet) -> IfData {
-    let s = &ifp.stats;
-    let c = |a: &sync::PerCpuU64| a.get();
+    let s = ifp.counters();
     IfData {
         ifi_type: ifp.ty,
         ifi_physical: 0,
@@ -79,18 +78,18 @@ pub fn if_data(ifp: &Ifnet) -> IfData {
         ifi_mtu: ifp.mtu,
         ifi_metric: ifp.metric,
         ifi_baudrate: ifp.baudrate,
-        ifi_ipackets: c(&s.ipackets),
-        ifi_ierrors: c(&s.ierrors),
-        ifi_opackets: c(&s.opackets),
-        ifi_oerrors: 0,
+        ifi_ipackets: s.ipackets,
+        ifi_ierrors: s.ierrors,
+        ifi_opackets: s.opackets,
+        ifi_oerrors: s.oerrors,
         ifi_collisions: 0,
-        ifi_ibytes: c(&s.ibytes),
-        ifi_obytes: c(&s.obytes),
-        ifi_imcasts: c(&s.imcasts),
-        ifi_omcasts: c(&s.omcasts),
-        ifi_iqdrops: c(&s.iqdrops),
-        ifi_oqdrops: c(&s.oqdrops),
-        ifi_noproto: c(&s.noproto),
+        ifi_ibytes: s.ibytes,
+        ifi_obytes: s.obytes,
+        ifi_imcasts: s.imcasts,
+        ifi_omcasts: s.omcasts,
+        ifi_iqdrops: s.iqdrops,
+        ifi_oqdrops: s.oqdrops,
+        ifi_noproto: s.noproto,
         // `LO_CSUM_FEATURES | LO_CSUM_FEATURES6`.
         ifi_hwassist: 0x0000_0e1e,
         ifi_epoch: ifp.epoch,

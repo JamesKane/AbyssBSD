@@ -301,7 +301,7 @@ impl Drop for NetGuard<'_> {
         drop(self.g.take());
         self.owner.deliver(&events);
         if !jobs.is_empty() {
-            crate::vlan::run(jobs);
+            crate::jobs::run(jobs);
         }
         // Frames queued under the lock go out now, in order.
         if let Some(v) = vnet {

@@ -87,6 +87,8 @@ pub const IFT_PPP: u8 = 0x17;
 pub const IFT_L2VLAN: u8 = 0x87;
 pub const IFT_BRIDGE: u8 = 0xd1;
 pub const IFT_GIF: u8 = 0xf0;
+/// `IFT_IEEE8023ADLAG`: a `lagg`'s port.
+pub const IFT_IEEE8023ADLAG: u8 = 0xa1;
 /// `IFT_WIREGUARD`.
 pub const IFT_WIREGUARD: u8 = 0xf8;
 /// `IFT_PFLOG`.
@@ -484,6 +486,7 @@ pub mod sio {
         In6Aliasreq, In6Ndifreq, In6Ndireq, OUT, ioc,
     };
     use crate::bridge::Ifdrv;
+    use crate::lagg::{LaggReqall, LaggReqflags, LaggReqopts, LaggReqport};
     pub const SIOCSDRVSPEC: u32 = ioc(IN, b'i', 123, size_of::<Ifdrv>());
     pub const SIOCGDRVSPEC: u32 = ioc(INOUT, b'i', 123, size_of::<Ifdrv>());
     pub const SIOCATMARK: u32 = ioc(OUT, b's', 7, 4);
@@ -531,6 +534,15 @@ pub mod sio {
     pub const SIOCSIFFIB: u32 = ioc(IN, b'i', 93, IFREQ);
     pub const SIOCGTUNFIB: u32 = ioc(INOUT, b'i', 94, IFREQ);
     pub const SIOCSTUNFIB: u32 = ioc(IN, b'i', 95, IFREQ);
+    pub const SIOCGLAGGPORT: u32 = ioc(INOUT, b'i', 140, size_of::<LaggReqport>());
+    pub const SIOCSLAGGPORT: u32 = ioc(IN, b'i', 141, size_of::<LaggReqport>());
+    pub const SIOCSLAGGDELPORT: u32 = ioc(IN, b'i', 142, size_of::<LaggReqport>());
+    pub const SIOCGLAGG: u32 = ioc(INOUT, b'i', 143, size_of::<LaggReqall>());
+    pub const SIOCSLAGG: u32 = ioc(IN, b'i', 144, size_of::<LaggReqall>());
+    pub const SIOCGLAGGFLAGS: u32 = ioc(INOUT, b'i', 145, size_of::<LaggReqflags>());
+    pub const SIOCSLAGGHASH: u32 = ioc(IN, b'i', 146, size_of::<LaggReqflags>());
+    pub const SIOCGLAGGOPTS: u32 = ioc(INOUT, b'i', 152, size_of::<LaggReqopts>());
+    pub const SIOCSLAGGOPTS: u32 = ioc(IN, b'i', 153, size_of::<LaggReqopts>());
     /// `struct wg_data_io`: a name, a pointer and a size.
     pub const SIOCSWG: u32 = ioc(INOUT, b'i', 210, 32);
     pub const SIOCGWG: u32 = ioc(INOUT, b'i', 211, 32);
@@ -629,6 +641,11 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("IFT_L2VLAN", "net/if_types.h", IFT_L2VLAN as i64),
     c("IFT_BRIDGE", "net/if_types.h", IFT_BRIDGE as i64),
     c("IFT_GIF", "net/if_types.h", IFT_GIF as i64),
+    c(
+        "IFT_IEEE8023ADLAG",
+        "net/if_types.h",
+        IFT_IEEE8023ADLAG as i64,
+    ),
     c("IFT_WIREGUARD", "net/if_types.h", IFT_WIREGUARD as i64),
     c("IFT_PFLOG", "net/if_types.h", IFT_PFLOG as i64),
     c("IFCAP_MEXTPG", "net/if.h", ifcap::MEXTPG as i64),

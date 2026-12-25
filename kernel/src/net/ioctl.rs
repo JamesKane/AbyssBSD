@@ -99,7 +99,7 @@ pub(crate) fn policies(out: &mut Vec<u8>) {
 }
 
 /// The interface name at the start of a request (`ifr_name`).
-fn name_of(arg: &[u8]) -> &[u8] {
+pub(super) fn name_of(arg: &[u8]) -> &[u8] {
     let n = &arg[..IFNAMSIZ.min(arg.len())];
     let end = n.iter().position(|&b| b == 0).unwrap_or(n.len());
     &n[..end]
@@ -177,6 +177,9 @@ pub(crate) fn ifioctl(
             let vn = curvnet();
             // `ifr_data`: a `struct vlanreq`, from the cloner that reads one.
             let data = data_ptr(arg);
+            if req == sio::SIOCIFCREATE2 && data != 0 && net::lagg::is_name(name_of(arg)) {
+                super::lagg::check_params(data)?;
+            }
             let vlan = if req == sio::SIOCIFCREATE2
                 && data != 0
                 && net::vlan::is_name(&vn, name_of(arg))
@@ -234,6 +237,15 @@ pub(crate) fn ifioctl(
         sio::SIOCGIFSTATUS => return status(arg),
         sio::SIOCSETVLAN => return set_vlan(arg),
         sio::SIOCGETVLAN => return get_vlan(arg),
+        sio::SIOCGLAGG
+        | sio::SIOCSLAGG
+        | sio::SIOCGLAGGPORT
+        | sio::SIOCSLAGGPORT
+        | sio::SIOCSLAGGDELPORT
+        | sio::SIOCGLAGGFLAGS
+        | sio::SIOCSLAGGHASH
+        | sio::SIOCGLAGGOPTS
+        | sio::SIOCSLAGGOPTS => return super::lagg::ioctl(req, arg),
         // Another interface's `if_ioctl` takes none of them.
         sio::SIOCSWG | sio::SIOCGWG | sio::SIOCGTUNFIB | sio::SIOCSTUNFIB => {
             return super::wg::ioctl(req, arg);
@@ -476,7 +488,8 @@ fn get(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
         // `if_gethwaddr`: `sa_data`.
         sio::SIOCGHWADDR => {
             let own = i.hwaddr.or(i.lladdr);
-            let own = own.filter(|_| i.ty == abi::net::IFT_ETHER);
+            let own =
+                own.filter(|_| matches!(i.ty, abi::net::IFT_ETHER | abi::net::IFT_IEEE8023ADLAG));
             arg[IFRU + 2..IFRU + 8].copy_from_slice(&own.ok_or(Errno::ENODEV)?);
         }
         sio::SIOCGIFCAP => {
@@ -687,6 +700,12 @@ fn set(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
             if let Some(b) = net::bridge::of(i).and_then(net::bridge::Bridge::arc) {
                 b.set_mtu(&mut n, v)?;
             }
+            // A `lagg`'s is its ports' too, which may be in other VNETs.
+            if let Some(l) = net::lagg::named(&n, &name) {
+                drop(n);
+                l.set_mtu(v)?;
+                return Ok(0);
+            }
             n.set_mtu(&name, v)?;
         }
         sio::SIOCSIFLLADDR => {
@@ -697,7 +716,7 @@ fn set(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
             // `ifr_addr.sa_len`: the length cannot change.
             let ll = arg[IFRU + 2..IFRU + 8].try_into();
             let ll = ll.ok().filter(|_| arg[IFRU] == 6);
-            n.set_lladdr(&name, ll.ok_or(Errno::EINVAL)?)?;
+            n.change_lladdr(&name, ll.ok_or(Errno::EINVAL)?)?;
         }
         sio::SIOCSIFCAP => {
             priv_check(Priv::NetSetifcap)?;

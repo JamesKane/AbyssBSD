@@ -103,14 +103,14 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
     // reference (`ether_input` runs in a `NET_EPOCH` section).
     let section = crate::view::enter();
     let view = vnet.net.view(&section);
-    let Some(mut i) = view.by_index(index) else {
+    let Some(i) = view.by_index(index) else {
         return;
     };
-    let (ifflags, tap, fib, stats) = (i.flags, &i.bpf, i.fib, &*i.stats);
+    let (ifflags, tap, stats) = (i.flags, &i.bpf, &*i.stats);
     if ifflags & iff::UP == 0 {
         return;
     }
-    let Ok(mut eh) = m.header::<Header>(0) else {
+    let Ok(eh) = m.header::<Header>(0) else {
         stats.ierrors.add(1);
         return;
     };
@@ -125,6 +125,25 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
     if let Some(t) = tap {
         t.ether_mtap(&m, Way::In);
     }
+    // A `lagg`'s port's frame is the `lagg`'s from here on.
+    if let Some(p) = &i.lagg {
+        if let Some((home, m)) = crate::lagg::input(vnet, p, m) {
+            received(&home, &section, m, eh);
+        }
+        return;
+    }
+    received(vnet, &section, m, eh);
+}
+
+/// The rest of [`input`]: frame `m`, with header `eh`, is for interface
+/// `m.hdr.rcvif` of `vnet` to take.
+fn received(vnet: &Arc<Vnet>, section: &crate::view::Section, mut m: Packet, mut eh: Header) {
+    let index = m.hdr.rcvif;
+    let view = vnet.net.view(section);
+    let Some(mut i) = view.by_index(index) else {
+        return;
+    };
+    let (fib, stats) = (i.fib, &*i.stats);
     // An 802.1Q header the device did not take off, as the device would
     // have: its tag goes in the packet header.
     if m.hdr.flags & flags::VLANTAG == 0 && (eh.ty == ty::VLAN || eh.ty == ty::QINQ) {

@@ -24,7 +24,7 @@ use abi::net::{IFT_LOOP, LINK_STATE_UP, ifcap, iff, nd6_iff, rtf};
 use crate::Family;
 use crate::addr::{In6, LOOPBACK6, from_v4, is_linklocal6, is_loopback4, prefix_match, v4_of};
 use crate::announce::Event;
-use crate::vlan::Job;
+use crate::jobs::Job;
 
 /// `LOMTU`.
 pub const LOMTU: u32 = 16384;
@@ -176,6 +176,24 @@ impl Stats {
             .collect()
     }
 
+    /// What they are now.
+    #[must_use]
+    pub fn read(&self) -> Counters {
+        Counters {
+            ipackets: self.ipackets.get(),
+            opackets: self.opackets.get(),
+            ibytes: self.ibytes.get(),
+            obytes: self.obytes.get(),
+            imcasts: self.imcasts.get(),
+            omcasts: self.omcasts.get(),
+            iqdrops: self.iqdrops.get(),
+            oqdrops: self.oqdrops.get(),
+            noproto: self.noproto.get(),
+            oerrors: self.oerrors.get(),
+            ierrors: self.ierrors.get(),
+        }
+    }
+
     /// One packet of `bytes` looped back: out and in again
     /// (`if_simloop`).
     pub fn looped(&self, bytes: usize) {
@@ -185,6 +203,42 @@ impl Stats {
         self.ipackets.add(1);
         self.obytes.add(b);
         self.ibytes.add(b);
+    }
+}
+
+/// An interface's counters at one moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counters {
+    pub ipackets: u64,
+    pub opackets: u64,
+    pub ibytes: u64,
+    pub obytes: u64,
+    pub imcasts: u64,
+    pub omcasts: u64,
+    pub iqdrops: u64,
+    pub oqdrops: u64,
+    pub noproto: u64,
+    pub oerrors: u64,
+    pub ierrors: u64,
+}
+
+impl Counters {
+    /// `f` of each and the same of `o`.
+    #[must_use]
+    pub fn zip(&self, o: &Self, f: impl Fn(u64, u64) -> u64) -> Self {
+        Self {
+            ipackets: f(self.ipackets, o.ipackets),
+            opackets: f(self.opackets, o.opackets),
+            ibytes: f(self.ibytes, o.ibytes),
+            obytes: f(self.obytes, o.obytes),
+            imcasts: f(self.imcasts, o.imcasts),
+            omcasts: f(self.omcasts, o.omcasts),
+            iqdrops: f(self.iqdrops, o.iqdrops),
+            oqdrops: f(self.oqdrops, o.oqdrops),
+            noproto: f(self.noproto, o.noproto),
+            oerrors: f(self.oerrors, o.oerrors),
+            ierrors: f(self.ierrors, o.ierrors),
+        }
     }
 }
 
@@ -284,6 +338,8 @@ pub struct Ifnet {
     pub bridge: Option<Arc<crate::bridge::Bridge>>,
     /// The VLANs on it (`if_vlantrunk`).
     pub trunk: Option<Arc<crate::vlan::Trunk>>,
+    /// The `lagg` it is a port of (`if_lagg`).
+    pub lagg: Option<Arc<crate::lagg::Port>>,
     /// The device's own address, once another was given to the interface
     /// (`if_hw_addr`).
     pub hwaddr: Option<[u8; 6]>,
@@ -344,6 +400,13 @@ impl Ifnet {
         if let Some(l) = &self.link.0 {
             l.flags_changed(self.flags | if foreign { iff::PROMISC } else { 0 });
         }
+    }
+
+    /// Its counters (`if_get_counter`).
+    #[must_use]
+    pub fn counters(&self) -> Counters {
+        let own = self.stats.read();
+        self.link.0.as_ref().map_or(own, |l| l.counters(own))
     }
 
     /// `ifaof_ifpforaddr`: which of its addresses a route to `to`, or by
@@ -683,6 +746,15 @@ impl Net {
             let gone = Job::Gone(Arc::clone(v), self.owner.clone(), index);
             self.jobs.push(gone);
         }
+        // `lagg_port_ifdetach`: a `lagg` loses its port.
+        if let Some(p) = self.by_index(index).and_then(|i| i.lagg.clone()) {
+            p.let_go(self);
+            self.with_index(index, |i| {
+                i.lagg = None;
+                i.ty = p.own_type();
+            });
+            self.jobs.push(Job::LaggGone(p));
+        }
         let at = self.ifaces.iter().position(|i| i.index == index)?;
         // `if_detach`: IPv6's state for it goes (`in6_ifdetach`), then its
         // addresses and routes, announced.
@@ -716,6 +788,25 @@ impl Net {
         });
         self.generation += 1;
         Some(i)
+    }
+
+    /// `in6_ifdetach` of interface `index`, if it has a link-local address:
+    /// its IPv6 addresses go, and what else IPv6 has of it. Whether it had.
+    pub(crate) fn detach6(&mut self, index: u16) -> bool {
+        let six: Vec<In6> = self.by_index(index).map_or(Vec::new(), |i| {
+            let six = i.addrs.iter().filter(|a| a.family == Family::Inet6);
+            six.map(|a| a.addr).collect()
+        });
+        if !six.iter().any(|a| is_linklocal6(a) && a[0] == 0xfe) {
+            return false;
+        }
+        if let Some(h) = crate::in6_hooks() {
+            (h.if_detach)(self, index);
+        }
+        for a in six {
+            let _ = self.delete_addr_at(index, Family::Inet6, &a);
+        }
+        true
     }
 
     /// The interface with `index`.
@@ -1154,6 +1245,7 @@ impl Net {
             let _ = self.add_route(r);
         }
         if !was {
+            self.tell_flags(index);
             self.in6_if_up(index);
         }
         // `arp_ifinit` and `nd6_add_ifa_lle`: an Ethernet interface's
@@ -1393,6 +1485,7 @@ impl Net {
         if link_event.is_some() {
             self.tell_link(index);
         }
+        self.tell_flags(index);
         self.tell_parent(index);
         if up && !was {
             self.in6_if_up(index);
@@ -1508,9 +1601,27 @@ impl Net {
         Ok(())
     }
 
-    /// Tells interface `index`'s parent, if it is a `vlan`, what it is to
-    /// receive.
+    /// The `lagg` that interface `index` is, if it is one.
+    fn lagg_at(&self, index: u16) -> Option<Arc<crate::lagg::Lagg>> {
+        let l = self.by_index(index).and_then(crate::lagg::of);
+        l.and_then(crate::lagg::Lagg::arc)
+    }
+
+    /// The `lagg` that interface `index` is a port of.
+    fn lagg_over(&self, index: u16) -> Option<Arc<crate::lagg::Lagg>> {
+        let p = self.by_index(index).and_then(|i| i.lagg.as_ref());
+        p.and_then(|p| p.lagg())
+    }
+
+    /// Tells interface `index`, if it is a `lagg`, that it went up or down.
+    fn tell_flags(&mut self, index: u16) {
+        self.jobs.extend(self.lagg_at(index).map(Job::LaggFlags));
+    }
+
+    /// Tells interface `index`'s parent, if it is a `vlan`, or ports, if it
+    /// is a `lagg`, what it is to receive.
     fn tell_parent(&mut self, index: u16) {
+        self.jobs.extend(self.lagg_at(index).map(Job::LaggFilter));
         let v = self.by_index(index).and_then(crate::vlan::of);
         if let Some(v) = v.and_then(crate::vlan::Vlan::arc) {
             self.jobs.push(Job::Parent(v));
@@ -1528,6 +1639,7 @@ impl Net {
         if let Some((s, b)) = self.by_index(index).map(|i| (i.link_state, i.baudrate)) {
             self.tell_vlans(index, |v| Job::Link(v, s, b));
         }
+        self.jobs.extend(self.lagg_over(index).map(Job::LaggLink));
     }
 
     /// Interface `index` has another address now (`iflladdr_event`): the
@@ -1538,15 +1650,37 @@ impl Net {
         }
     }
 
+    /// The capabilities of interface `index` are others now: the VLANs on it
+    /// and the `lagg` it is of look at them.
+    pub(crate) fn tell_caps(&mut self, index: u16) {
+        self.tell_vlans(index, Job::Caps);
+        self.jobs.extend(self.lagg_over(index).map(Job::LaggCaps));
+    }
+
+    /// `SIOCSIFLLADDR`: [`Net::set_lladdr`], and a `lagg`'s ports take it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Net::set_lladdr`].
+    pub fn change_lladdr(&mut self, name: &[u8], ll: [u8; 6]) -> Result<(), Errno> {
+        self.set_lladdr(name, ll)?;
+        let index = self.by_name(name).map_or(0, |i| i.index);
+        self.jobs.extend(self.lagg_at(index).map(Job::LaggAddress));
+        Ok(())
+    }
+
     /// `SIOCSIFCAP` on interface `index`: `want` of its capabilities are on.
-    /// A `vlan` has those of them its parent has on, too.
+    /// A `vlan` has those of them its parent has on, too; a `lagg`, those all
+    /// its ports have.
     pub fn set_caps(&mut self, index: u16, want: u32) {
         self.with_index(index, |i| i.set_capenable(want));
         let v = self.by_index(index).and_then(crate::vlan::of);
         if let Some(v) = v.and_then(crate::vlan::Vlan::arc) {
             self.jobs.push(Job::Caps(v));
         }
-        self.tell_vlans(index, Job::Caps);
+        let l = self.lagg_at(index);
+        self.jobs.extend(l.map(|l| Job::LaggWant(l, want)));
+        self.tell_caps(index);
     }
 
     /// Joins link-layer group `ll` on interface `index` (`if_addmulti`):
@@ -1676,14 +1810,28 @@ impl Net {
     /// # Errors
     ///
     /// `ENXIO` for no such interface, `EINVAL` for more than its device can,
-    /// or a `vlan`'s parent has.
+    /// or a `vlan`'s parent has, or for a `lagg`'s port. What a `lagg`'s
+    /// ports say to it, [`Lagg::set_mtu`](crate::lagg::Lagg::set_mtu) tells.
     pub fn set_mtu(&mut self, name: &[u8], mtu: u32) -> Result<(), Errno> {
         let ifp = self.by_name(name).ok_or(Errno::ENXIO)?;
+        if ifp.lagg.is_some() {
+            return Err(Errno::EINVAL);
+        }
+        let (index, old) = (ifp.index, ifp.mtu);
+        self.port_mtu(index, mtu)?;
+        let l = self.lagg_at(index);
+        self.jobs.extend(l.map(|l| Job::LaggMtu(l, old)));
+        Ok(())
+    }
+
+    /// [`Net::set_mtu`] of interface `index`, though it be a port, whose
+    /// `lagg` asks.
+    pub(crate) fn port_mtu(&mut self, index: u16, mtu: u32) -> Result<(), Errno> {
+        let ifp = self.by_index(index).ok_or(Errno::ENXIO)?;
         crate::vlan::check_mtu(ifp, mtu)?;
         if ifp.link.0.as_ref().is_some_and(|l| mtu > l.max_mtu()) {
             return Err(Errno::EINVAL);
         }
-        let index = ifp.index;
         self.force_mtu(index, mtu);
         Ok(())
     }
@@ -1718,7 +1866,7 @@ impl Net {
     pub fn set_lladdr(&mut self, name: &[u8], ll: [u8; 6]) -> Result<(), Errno> {
         let ifp = self.by_name_mut(name).ok_or(Errno::ENXIO)?;
         let was = ifp.lladdr.ok_or(Errno::EINVAL)?;
-        if !crate::ether::is_ether(ifp.ty) {
+        if !crate::ether::is_ether(ifp.ty) && ifp.lagg.is_none() {
             return Err(Errno::ENODEV);
         }
         ifp.lladdr = Some(ll);
@@ -1975,6 +2123,7 @@ pub fn loopback(index: u16, now: i64, stats: Arc<Stats>) -> Ifnet {
         pcount: 0,
         amcount: 0,
         trunk: None,
+        lagg: None,
         maddrs: Vec::new(),
         pcp: PCP_NONE,
         bridge: None,

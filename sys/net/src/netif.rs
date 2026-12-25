@@ -142,6 +142,7 @@ pub fn attach_ether(e: &Ether, port: &Arc<Port>, link: Arc<dyn Link>) -> String 
         pcount: 0,
         amcount: 0,
         trunk: None,
+        lagg: None,
         maddrs: alloc::vec::Vec::new(),
         pcp: crate::ifnet::PCP_NONE,
         bridge: None,
