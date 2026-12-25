@@ -30,13 +30,15 @@ log() { echo "$(date +%T) $*" >&2; }
 # has had.
 { fb 'camcontrol identify nda1'; ab 'camcontrol identify nda1'; } | grep -qiE 'serial number:? +24413C804394' ||
 	{ echo "$0: $B is not the X870E (or $S lacks its host keys)" >&2; exit 1; }
+. "$(dirname "$0")/boot-entries.sh" || exit 1
 which_os() {
 	[ "$(T=15 fb 'sysctl -n kern.ident')" = GENERIC ] && { echo freebsd; return; }
 	[ "$(T=15 ab 'sysctl -n kern.ident')" = ABYSSBSD ] && { echo abyss; return; }
 	echo down
 }
 boot_to() {
-	local want=$1 os tries=0
+	local want=$1 kind=abyss os tries=0
+	[ "$want" = abyss ] || kind=stock
 	while :; do
 		os=$(which_os)
 		[ "$os" = "$want" ] && return 0
@@ -44,17 +46,17 @@ boot_to() {
 		[ $tries -gt 60 ] && { log "board not in $want after 60 tries (last: $os)"; exit 1; }
 		case $os in
 		down) sleep 20; continue ;;
-		freebsd) fb "efibootmgr -n -b 0003 >/dev/null && shutdown -r now" >/dev/null ;;
-		abyss) ab "efibootmgr -n -b 0002 >/dev/null && shutdown -r now" >/dev/null ;;
+		freebsd) find_entry fb "$kind" || exit 1; fb "efibootmgr -n -b $ENTRY >/dev/null && shutdown -r now" >/dev/null ;;
+		abyss) find_entry ab "$kind" || exit 1; ab "efibootmgr -n -b $ENTRY >/dev/null && shutdown -r now" >/dev/null ;;
 		esac
 		sleep 45
 	done
 }
 restore() {
 	case $(which_os) in
-	freebsd) fb 'efibootmgr -B -b 0004 >/dev/null 2>&1; efibootmgr -o 0001,0003,0002 >/dev/null' ;;
-	abyss) ab 'efibootmgr -B -b 0004 >/dev/null 2>&1; efibootmgr -o 0001,0003,0002 >/dev/null' ;;
-	*) log "WARNING: the board is down: efibootmgr -o 0001,0003,0002" ;;
+	freebsd) restore_order fb ;;
+	abyss) restore_order ab ;;
+	*) log "the machine is down"; order_warning ;;
 	esac
 }
 trap restore EXIT
@@ -64,8 +66,10 @@ if [ -n "$KERNEL" ]; then
 	scp -q $SSHOPT -o UserKnownHostsFile=$S/freebsd_known_hosts "$KERNEL" root@$B:/root/kernel.new || { log "scp failed"; exit 1; }
 	fb '[ "$(geom disk list nda1 | awk "/ident:/{print \$2}")" = 24413C804394 ] && mkdir -p /mnt/aroot && mount /dev/gpt/abyssroot /mnt/aroot && cp -p /mnt/aroot/boot/kernel/kernel /mnt/aroot/boot/kernel/kernel.prev && cp /root/kernel.new /mnt/aroot/boot/kernel/kernel.new && chmod 755 /mnt/aroot/boot/kernel/kernel.new && mv /mnt/aroot/boot/kernel/kernel.new /mnt/aroot/boot/kernel/kernel; r=$?; sync; umount /mnt/aroot; exit $r' || { log "installing the kernel failed"; exit 1; }
 fi
-fb "mount -t msdosfs /dev/gpt/fbsdefi /mnt && printf %s 'boot_multicons=YES boot_serial=YES abyss.bench=$SUITE abyss.bench.reboot abyss.bench.cpus=$CPUS ${EXTRA:-}' > /mnt/EFI/ABYSS/CMDLINE; r=\$?; efibootmgr | grep -q Boot0004 || efibootmgr -c -a -L 'AbyssBSD bench' -l /mnt/EFI/ABYSS/LOADER.EFI >/dev/null; umount /mnt; exit \$r" || { log "bench setup failed"; exit 1; }
-fb 'efibootmgr -o 0003,0004,0002,0001 >/dev/null; efibootmgr | grep -q Boot0004 && efibootmgr -n -b 0004 >/dev/null && shutdown -r now' >/dev/null || { log "no bench boot entry"; exit 1; }
+fb "mount -t msdosfs /dev/gpt/fbsdefi /mnt && printf %s 'boot_multicons=YES boot_serial=YES abyss.bench=$SUITE abyss.bench.reboot abyss.bench.cpus=$CPUS ${EXTRA:-}' > /mnt/EFI/ABYSS/CMDLINE; r=\$?; umount /mnt; exit \$r" || { log "bench setup failed"; exit 1; }
+bench_setup || { log "no bench boot entry"; exit 1; }
+fb "efibootmgr -n -b $ENTRY >/dev/null" || { log "could not set the bench boot"; exit 1; }
+fb "shutdown -r now" >/dev/null
 sleep 90
 up=
 for i in $(seq 360); do

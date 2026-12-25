@@ -8,15 +8,15 @@
 # no serial console, so the suite's output comes from the log AbyssBSD's
 # loader saves (EFI/ABYSS/PREVLOG.TXT on its ESP) at the next boot:
 #
-#   - the bench boot is its own boot entry (Boot0004: a copy of the loader
+#   - the bench boot is its own boot entry (a copy of the loader
 #     and a command line of its own on stock FreeBSD's ESP, so AbyssBSD's
 #     normal command line is never changed);
 #   - the reset after the suite goes to the first entry of BootOrder,
-#     which for the runs is AbyssBSD's own (Boot0003): it saves the log and
+#     which for the runs is AbyssBSD's own: it saves the log and
 #     boots to a login, where ssh finds it.
 #
-# BootOrder is set for the runs (AbyssBSD, stock, Fedora) and put back to
-# Fedora, AbyssBSD, stock at the end. Each run's output goes to
+# BootOrder is set for the runs (AbyssBSD first) and put back at the end as
+# it was, the bench entry deleted (boot-entries.sh). Each run's output goes to
 # WORKDIR/<side>-<run>.log, in perf-board.sh's form, so
 # `cargo xtask perf --platform x870e --dir WORKDIR` makes the report.
 # Rerun with the same WORKDIR to resume: runs with a complete log are kept.
@@ -54,6 +54,8 @@ log() { echo "$(date +%T) $*"; }
 { fb 'camcontrol identify nda1'; ab 'camcontrol identify nda1'; } | grep -qiE 'serial number:? +24413C804394' ||
 	{ echo "$0: $B is not the X870E (or $S lacks its host keys)" >&2; exit 1; }
 
+. "$(dirname "$0")/boot-entries.sh" || exit 1
+
 # freebsd, abyss, or down.
 which_os() {
 	case $(T=15 fb 'sysctl -n kern.ident') in
@@ -65,7 +67,8 @@ which_os() {
 # Brings the board up in `want`, rebooting as needed (BootNext does the
 # choosing; a boot of the other side sets it).
 boot_to() {
-	local want=$1 os tries=0
+	local want=$1 kind=abyss os tries=0
+	[ "$want" = abyss ] || kind=stock
 	while :; do
 		os=$(which_os)
 		[ "$os" = "$want" ] && return 0
@@ -73,22 +76,19 @@ boot_to() {
 		[ $tries -gt 60 ] && { log "board not in $want after 60 tries (last: $os)"; exit 1; }
 		case $os in
 		down) sleep 20; continue ;;
-		freebsd) fb "efibootmgr -n -b $([ "$want" = abyss ] && echo 0003 || echo 0002) >/dev/null && shutdown -r now" >/dev/null ;;
-		abyss) ab "efibootmgr -n -b $([ "$want" = freebsd ] && echo 0002 || echo 0003) >/dev/null && shutdown -r now" >/dev/null ;;
+		freebsd) find_entry fb "$kind" || exit 1; fb "efibootmgr -n -b $ENTRY >/dev/null && shutdown -r now" >/dev/null ;;
+		abyss) find_entry ab "$kind" || exit 1; ab "efibootmgr -n -b $ENTRY >/dev/null && shutdown -r now" >/dev/null ;;
 		esac
 		sleep 45
 	done
 }
 
 restore() {
-	if [ "$(which_os)" != down ]; then
-		case $(which_os) in
-		freebsd) fb 'efibootmgr -B -b 0004 >/dev/null 2>&1; efibootmgr -o 0001,0003,0002 >/dev/null' ;;
-		abyss) ab 'efibootmgr -B -b 0004 >/dev/null 2>&1; efibootmgr -o 0001,0003,0002 >/dev/null' ;;
-		esac && log "BootOrder put back: Fedora, AbyssBSD, stock"
-	else
-		log "WARNING: the board is down: put BootOrder back to 0001,0003,0002 (efibootmgr -o)"
-	fi
+	case $(which_os) in
+	freebsd) restore_order fb ;;
+	abyss) restore_order ab ;;
+	*) log "the machine is down"; order_warning ;;
+	esac
 }
 trap restore EXIT
 
@@ -97,15 +97,6 @@ fb "mkdir -p /root/perf"
 for f in kbench-run.sh; do scp -q $SSHOPT -o UserKnownHostsFile=$S/freebsd_known_hosts "$HERE/$f" root@$B:/root/perf/; done
 [ -n "${KBENCH_KO:-}" ] && scp -q $SSHOPT -o UserKnownHostsFile=$S/freebsd_known_hosts "$KBENCH_KO" root@$B:/root/perf/kbench.ko
 fb 'test -f /root/perf/kbench.ko' || { log "no kbench.ko on the board: set KBENCH_KO"; exit 1; }
-# After a suite AbyssBSD resets: its own entry first.
-# The firmware drops a boot option that is not in BootOrder, so the bench
-# entry (Boot0004) stays in it, behind AbyssBSD's own; ensure_bench_entry
-# makes it again if it is gone.
-ORDER=0003,0004,0002,0001
-ensure_bench_entry() {
-	fb "efibootmgr | grep -q 'Boot0004' || { mount -t msdosfs /dev/gpt/fbsdefi /mnt && efibootmgr -c -a -L 'AbyssBSD bench' -l /mnt/EFI/ABYSS/LOADER.EFI >/dev/null; umount /mnt; }; efibootmgr -o $ORDER >/dev/null; efibootmgr | grep -q 'Boot0004'"
-}
-
 complete() { [ -f "$1" ] && [ "$(grep -c "^kbench end $SUITE\$" "$1")" -eq 1 ]; }
 
 for run in $(seq 0 $((RUNS - 1))); do
@@ -123,8 +114,9 @@ for run in $(seq 0 $((RUNS - 1))); do
 		else
 			fb "mount -t msdosfs /dev/gpt/fbsdefi /mnt && printf %s 'boot_multicons=YES boot_serial=YES abyss.bench=$SUITE abyss.bench.reboot abyss.bench.cpus=$CPUS abyss.bench.nvme=$NVME${P2_PIN_PERF:+ abyss.bench.pin_perf=$P2_PIN_PERF}' > /mnt/EFI/ABYSS/CMDLINE; r=\$?; umount /mnt; exit \$r" ||
 			    { log "could not set the bench command line"; exit 1; }
-			ensure_bench_entry || { log "no bench boot entry"; exit 1; }
-			fb 'efibootmgr -n -b 0004 >/dev/null && shutdown -r now' > /dev/null
+			bench_setup || { log "no bench boot entry"; exit 1; }
+			fb "efibootmgr -n -b $ENTRY >/dev/null" || { log "could not set the bench boot"; exit 1; }
+			fb "shutdown -r now" >/dev/null
 			sleep 90
 			# The suite, then the reset into AbyssBSD's own entry: up to
 			# two hours.
