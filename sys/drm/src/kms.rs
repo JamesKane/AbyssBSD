@@ -457,6 +457,8 @@ pub struct Kms {
     pub(crate) fbs: SpinLock<BTreeMap<ObjId, Arc<Fb>>>,
     /// Each plane's `IN_FORMATS` blob.
     pub(crate) in_formats: Vec<ObjId>,
+    /// Each connector's `EDID` blob, as of when it was last probed.
+    pub(crate) edids: SpinLock<Vec<Option<ObjId>>>,
     /// Per display controller: frames and pending completions.
     pub(crate) rt: Vec<SpinLock<CrtcRt>>,
     /// Woken when a completion is sent.
@@ -607,6 +609,21 @@ impl Kms {
         Ok(id)
     }
 
+    /// Has connector `i`'s `EDID` property say `data`, the identification of
+    /// the display it was just found to have. Without memory it says nothing.
+    pub(crate) fn set_edid(&self, i: usize, data: Option<&[u8]>) {
+        let held = self.edids.lock()[i];
+        let same = held.and_then(|id| self.blob(id));
+        if same.as_ref().map(|b| b.data.as_slice()) == data {
+            return;
+        }
+        let new = data.and_then(|d| self.create_blob(d, 0).ok());
+        let old = core::mem::replace(&mut self.edids.lock()[i], new);
+        // The blob's memory goes with the lock let go.
+        let gone = old.and_then(|id| self.blobs.lock().remove(&id));
+        drop(gone);
+    }
+
     /// Destroys blob `id`, which `owner` made.
     ///
     /// # Errors
@@ -726,7 +743,7 @@ impl Kms {
             return Some(match prop {
                 x if x == s.conn_crtc_id => u64::from(c.crtc.map_or(0, |o| o.0)),
                 x if x == s.dpms => c.dpms,
-                x if x == s.edid => 0,
+                x if x == s.edid => u64::from(self.edids.lock()[i].map_or(0, |b| b.0)),
                 _ => return self.extra_value(&self.connectors[i].props, &c.extra, prop),
             });
         }

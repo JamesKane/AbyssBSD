@@ -297,6 +297,7 @@ impl KmsBuilder {
             });
         }
 
+        let nconnectors = connectors.len();
         // Each plane's format list is a blob the device owns.
         let mut blobs = BTreeMap::new();
         let mut in_formats = Vec::new();
@@ -320,6 +321,7 @@ impl KmsBuilder {
             blobs: SpinLock::new(blobs),
             fbs: SpinLock::new(BTreeMap::new()),
             in_formats,
+            edids: SpinLock::new(alloc::vec![None; nconnectors]),
             rt: (0..ncrtc)
                 .map(|_| SpinLock::new(CrtcRt::default()))
                 .collect(),

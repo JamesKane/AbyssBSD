@@ -888,17 +888,19 @@ impl Kms {
 
     /// The hardware of controller `crtc` took the commits pending on it
     /// at `now_ns` (platform clock, as for [`Kms::vblank`]): their events
-    /// go, with the frame count of the last vertical blank.
+    /// go, with the frame count of the last vertical blank. An interrupt that
+    /// comes late, for a commit already completed, completes none that the
+    /// hardware has yet to take ([`CrtcHw::taken`](crate::kms::CrtcHw::taken)).
     pub fn flip_done(&self, _thread: &Sleepable, crtc: usize, now_ns: u64) {
         let Some(rt) = self.rt.get(crtc) else { return };
         let now_ns = uptime_of(now_ns);
         let (seq, pending) = {
             let mut r = rt.lock();
+            if r.pending.is_empty() || !self.crtcs[crtc].hw.taken() {
+                return;
+            }
             (r.seq, core::mem::take(&mut r.pending))
         };
-        if pending.is_empty() {
-            return;
-        }
         self.send_flips(crtc, now_ns, seq, pending);
         self.done.wake_all();
     }

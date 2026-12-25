@@ -18,6 +18,8 @@ mod reg {
     pub(super) const VERTICAL_TOTAL: u32 = 0x1b87;
     pub(super) const BLANK_MASK: u32 = 0x1ad0;
     pub(super) const BLANK_STATUS: u32 = 0x1aef;
+    pub(super) const FLIP_STATUS: u32 = 0x1a16;
+    pub(super) const FLIP_MASK: u32 = 0x1a17;
     pub(super) const PLUG_STATUS: u32 = 0x1807;
     pub(super) const PLUG_INTERRUPT: u32 = 0x1808;
     pub(super) const PLUG_CONTROL: u32 = 0x1809;
@@ -26,6 +28,8 @@ mod reg {
 const TOTAL: u32 = 0x1fff;
 const BLANK_INTERRUPT: u32 = 1 << 0;
 const BLANK_ACKNOWLEDGE: u32 = 1 << 4;
+const FLIP_INTERRUPT: u32 = 1 << 0;
+const FLIP_ACKNOWLEDGE: u32 = 1 << 8;
 const PLUG_SENSE: u32 = 1 << 1;
 const PLUG_ENABLE: u32 = 1 << 28;
 /// Of the interrupt: acknowledged, told when plugged in (else when pulled
@@ -42,6 +46,9 @@ pub const PLUGS: u8 = 6;
 pub enum Told {
     /// A controller's vertical blank began.
     Blank(u8),
+    /// A controller took the surface it was last given. It does so after the
+    /// blank's interrupt: then the surface still waits.
+    Flip(u8),
     /// Something was plugged in at a pin, or pulled out.
     Plug(u8),
 }
@@ -53,6 +60,7 @@ impl Told {
         const PLUG: u8 = 42;
         match (entry.source, entry.data) {
             (source @ 1..=6, 0) => Some(Self::Blank(source - 1)),
+            (8 | 10 | 12 | 14 | 16 | 18, _) => Some(Self::Flip((entry.source - 8) / 2)),
             (PLUG, pin @ 0..=5) => Some(Self::Plug(pin.to_le_bytes()[0])),
             _ => None,
         }
@@ -65,6 +73,10 @@ impl Told {
                 let register = reg::BLANK_STATUS + offset(controller);
                 registers.write32(register as usize * 4, BLANK_ACKNOWLEDGE);
             }
+            Self::Flip(controller) => {
+                let register = reg::FLIP_STATUS + offset(controller);
+                registers.write32(register as usize * 4, FLIP_ACKNOWLEDGE);
+            }
             Self::Plug(pin) => arm(registers, pin),
         }
     }
@@ -74,15 +86,22 @@ fn offset(controller: u8) -> u32 {
     DISPLAY_OFFSETS[usize::from(controller) % DISPLAY_OFFSETS.len()]
 }
 
-/// Has a controller tell of each vertical blank, or not.
-pub fn tell_blanks(registers: &dyn Window, controller: u8, on: bool) {
-    let at = (reg::BLANK_MASK + offset(controller)) as usize * 4;
-    let others = registers.read32(at) & !BLANK_INTERRUPT;
+/// Has a controller tell of each vertical blank and each surface it takes, or
+/// not.
+pub fn tell_frames(registers: &dyn Window, controller: u8, on: bool) {
     if on {
         // Not of one long gone.
         Told::Blank(controller).acknowledge(registers);
+        Told::Flip(controller).acknowledge(registers);
     }
-    registers.write32(at, if on { others | BLANK_INTERRUPT } else { others });
+    for (mask, bit) in [
+        (reg::BLANK_MASK, BLANK_INTERRUPT),
+        (reg::FLIP_MASK, FLIP_INTERRUPT),
+    ] {
+        let at = (mask + offset(controller)) as usize * 4;
+        let others = registers.read32(at) & !bit;
+        registers.write32(at, if on { others | bit } else { others });
+    }
 }
 
 fn plug_register(register: u32, pin: u8) -> usize {
@@ -178,21 +197,27 @@ mod tests {
         };
         assert_eq!(Told::of(&entry(6, 0)), Some(Told::Blank(5)));
         assert_eq!(Told::of(&entry(42, 5)), Some(Told::Plug(5)));
-        // A line's, a pin that is none, a wake, a flip, a fence.
-        for (source, data) in [(6, 1), (42, 6), (42, 7), (8, 0), (181, 0), (0, 0)] {
+        assert_eq!(Told::of(&entry(8, 0)), Some(Told::Flip(0)));
+        assert_eq!(Told::of(&entry(18, 0)), Some(Told::Flip(5)));
+        // A line's, a pin that is none, a wake, between flips, a fence.
+        for (source, data) in [(6, 1), (42, 6), (42, 7), (9, 0), (20, 0), (181, 0), (0, 0)] {
             assert_eq!(Told::of(&entry(source, data)), None);
         }
     }
 
     #[test]
-    fn blanks_are_told_of_and_no_more() {
+    fn frames_are_told_of_and_no_more() {
         let m = Model::default();
         m.set(0x1ad0 + SIXTH, 0x10);
-        tell_blanks(&m, 5, true);
+        m.set(0x1a17 + SIXTH, 0x100);
+        tell_frames(&m, 5, true);
         assert_eq!(m.get(0x1ad0 + SIXTH), 0x11);
         assert_eq!(m.get(0x1aef + SIXTH), 0x10);
-        tell_blanks(&m, 5, false);
+        assert_eq!(m.get(0x1a17 + SIXTH), 0x101);
+        assert_eq!(m.get(0x1a16 + SIXTH), 0x100);
+        tell_frames(&m, 5, false);
         assert_eq!(m.get(0x1ad0 + SIXTH), 0x10);
+        assert_eq!(m.get(0x1a17 + SIXTH), 0x100);
     }
 
     #[test]

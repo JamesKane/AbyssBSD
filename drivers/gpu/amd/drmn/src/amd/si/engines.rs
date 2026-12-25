@@ -76,6 +76,8 @@ pub(crate) struct Shared {
     waker: SpinLock<Option<Waker>>,
     /// When the last frame began that the thread has not yet told of, or 0.
     frame: AtomicU64,
+    /// The same, of when the last commit was taken.
+    flip: AtomicU64,
     /// The card that is told of frames.
     shown: SpinLock<Option<Arc<Shown>>>,
     display: Arc<SiDisplay>,
@@ -170,6 +172,10 @@ impl InterruptSink for Sink {
                     shared.frame.store(sched::now_ns(), Ordering::Release);
                     framed.set(true);
                 }
+                Told::Flip(_) => {
+                    shared.flip.store(sched::now_ns(), Ordering::Release);
+                    framed.set(true);
+                }
                 Told::Plug(_) => shared.display.plug(),
             },
         );
@@ -186,10 +192,16 @@ impl InterruptSink for Sink {
 
     fn thread(&self, s: &Sleepable) {
         let frame = self.0.frame.swap(0, Ordering::AcqRel);
-        if frame != 0 {
+        let flip = self.0.flip.swap(0, Ordering::AcqRel);
+        if frame != 0 || flip != 0 {
             let shown = self.0.shown.lock().clone();
             if let Some(shown) = shown {
-                shown.frame(s, frame);
+                if frame != 0 {
+                    shown.frame(s, frame);
+                }
+                if flip != 0 {
+                    shown.flipped(s, flip);
+                }
             }
         }
         let fault = self.0.fault.lock().take();
@@ -321,6 +333,7 @@ impl SiEngines {
             told: AtomicU32::new(0),
             waker: SpinLock::new(None),
             frame: AtomicU64::new(0),
+            flip: AtomicU64::new(0),
             shown: SpinLock::new(None),
             display: Arc::clone(&self.display),
         });

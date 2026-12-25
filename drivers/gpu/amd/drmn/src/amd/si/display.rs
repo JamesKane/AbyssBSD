@@ -216,7 +216,7 @@ impl Display for Screen {
         if let Some(gpu) = self.gpu.upgrade()
             && let Ok(controller) = u8::try_from(self.scanout.adopted().controller)
         {
-            heads::tell_blanks(&Writing(&gpu), controller, on);
+            heads::tell_frames(&Writing(&gpu), controller, on);
         }
     }
 
@@ -602,6 +602,13 @@ impl Shown {
     fn free_waiters(&self, s: &Sleepable) {
         if !self.kms.frames_are_told() {
             self.frame(s, sched::now_ns());
+        }
+    }
+
+    /// The controller took the last commit.
+    pub(crate) fn flipped(&self, s: &Sleepable, now_ns: u64) {
+        if let Some(kms) = self.kms.kms() {
+            kms.flip_done(s, 0, now_ns);
         }
     }
 

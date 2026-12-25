@@ -882,6 +882,9 @@ impl ConnectorHw for MockConnector {
             ..Mode::default()
         }]
     }
+    fn edid(&self) -> Option<Vec<u8>> {
+        Some(std::vec![0x5a; 128])
+    }
     fn size_mm(&self) -> (u32, u32) {
         (344, 194)
     }
@@ -4385,10 +4388,41 @@ fn a_flip_that_came_after_the_update_completes_a_frame_later() {
     let k = c.driver().kms().unwrap();
     k.vblank(&s(), 0, 0);
     assert!(read_event(&f).is_none(), "the old buffer is still read");
+    // Word of an earlier flip, come late.
+    k.flip_done(&s(), 0, 0);
+    assert!(read_event(&f).is_none(), "it is still read");
     assert_eq!(flip(fb, 8).err(), Some(Errno::EBUSY));
     take(&calls);
     k.vblank(&s(), 0, 0);
     assert_eq!(read_event(&f).unwrap().user_data, 7);
+    c.unregister(&s());
+}
+
+#[test]
+fn a_probed_connector_has_its_displays_identification() {
+    let (c, _) = card_logged();
+    let f = open(&c);
+    let i = ids(&f);
+    let blob = || {
+        let all = props_of(&f, i.conn, DRM_MODE_OBJECT_CONNECTOR);
+        u32::try_from(all.iter().find(|(_, _, n)| n == "EDID").unwrap().1).unwrap()
+    };
+    let probe = || {
+        let ask = DrmModeGetConnector {
+            connector_id: i.conn,
+            ..Default::default()
+        };
+        ctl(&f, DRM_IOCTL_MODE_GETCONNECTOR, &ask).unwrap();
+        blob()
+    };
+    assert_eq!(blob(), 0, "nobody has looked");
+    let first = probe();
+    let k = c.driver().kms().unwrap();
+    let data = |id| k.blob(kms_check::ObjId(id)).map(|b| b.data.clone());
+    assert_eq!(data(first), Some(std::vec![0x5a; 128]));
+    assert_eq!(probe(), first, "the same display keeps its blob");
+    k.set_edid(0, None);
+    assert_eq!((blob(), data(first)), (0, None));
     c.unregister(&s());
 }
 

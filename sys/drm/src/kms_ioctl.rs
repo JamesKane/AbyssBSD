@@ -191,6 +191,8 @@ pub(crate) fn get_connector(f: &Open, a: &mut DrmModeGetConnector) -> Result<usi
     } else {
         Vec::new()
     };
+    let edid = (connection == Connection::Connected).then(|| c.hw.edid());
+    k.set_edid(i, edid.flatten().as_deref());
     a.connection = connection.wire_value();
     a.connector_type = c.hw.kind();
     a.connector_type_id = count(
