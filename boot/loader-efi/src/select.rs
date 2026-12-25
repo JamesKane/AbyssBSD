@@ -25,8 +25,12 @@ use crate::zfs;
 
 const KERNEL: &str = "kernel";
 /// Where the kernel is, in the order to look: its own directory, and that of installs made
-/// before it had one, which is FreeBSD's kernel's.
-const KERNEL_DIRS: [&str; 2] = [KERNEL_DIR, "/boot/kernel"];
+/// before it had one, which is FreeBSD's kernel's; then what an upgrade or `deploy` kept.
+const KERNEL_DIRS: [&str; 3] = [KERNEL_DIR, "/boot/kernel", "/boot/kernel.old"];
+/// There while the kernel's package replaces the files of its directory, one after another: the
+/// name of a directory in `/boot` with a whole kernel (`tools/package/kernel-pre-install.sh`).
+const UPGRADING: &str = "/boot/abyss/upgrading";
+const UPGRADING_MAX: usize = 256;
 const MD_FILE: &str = "/boot/abyss/md";
 const NEXTBOOT: &str = "/boot/nextboot.conf";
 /// The longest `nextboot.conf` read; `nextboot` writes a few lines.
@@ -79,11 +83,27 @@ pub(crate) fn from_ufs(
 
 /// The kernel in the first of [`KERNEL_DIRS`] that has one this loader can start, and that
 /// directory. One it cannot is passed over, and why is said: FreeBSD's is in `/boot/kernel`.
+///
+/// The directory [`UPGRADING`] names comes before them: an upgrade that was cut short can have
+/// left a kernel and modules of different builds in the kernel's own.
 fn normal(
     load: impl Fn(&str) -> Option<Loaded>,
+    read: impl Fn(&str, usize) -> Option<Vec<u8>>,
     con: &mut Console<'_>,
-) -> Option<(Loaded, String, &'static str)> {
-    KERNEL_DIRS.iter().find_map(|&dir| {
+) -> Option<(Loaded, String, String)> {
+    let whole = read(UPGRADING, UPGRADING_MAX).and_then(|text| {
+        let name = core::str::from_utf8(&text).ok()?.trim();
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+        (!name.is_empty() && name.bytes().all(plain)).then(|| format!("/boot/{name}"))
+    });
+    if let Some(dir) = &whole {
+        let _ = writeln!(
+            con,
+            "loader: an upgrade of the kernel was cut short: looking in {dir} first"
+        );
+    }
+    let dirs = whole.into_iter().chain(KERNEL_DIRS.map(String::from));
+    dirs.into_iter().find_map(|dir| {
         let file = format!("{dir}/{KERNEL}");
         let loaded = load(&file)?;
         match kernel::examine(&loaded) {
@@ -103,8 +123,8 @@ fn from(fs: &FileSystem<'_>, settings: &Settings, con: &mut Console<'_>) -> Opti
         let name = vars.iter().rev().find(|(n, _)| n == KERNEL);
         let Some((_, name)) = name else {
             // Settings alone, for the normal kernel.
-            let (kernel, file, dir) = normal(|f| fs.load(f), con)?;
-            settings.set_kernel(&file, Some(dir));
+            let (kernel, file, dir) = normal(|f| fs.load(f), |f, max| fs.read(f, max), con)?;
+            settings.set_kernel(&file, Some(&dir));
             return Some((kernel, settings));
         };
         let kernel = load(fs, name, &mut settings);
@@ -120,8 +140,8 @@ fn from(fs: &FileSystem<'_>, settings: &Settings, con: &mut Console<'_>) -> Opti
         Some(k) => k,
         None => {
             let mut settings = settings.clone();
-            let (kernel, file, dir) = normal(|f| fs.load(f), con)?;
-            settings.set_kernel(&file, Some(dir));
+            let (kernel, file, dir) = normal(|f| fs.load(f), |f, max| fs.read(f, max), con)?;
+            settings.set_kernel(&file, Some(&dir));
             (kernel, settings)
         }
     };
@@ -180,7 +200,8 @@ pub(crate) fn from_zfs(
                 continue;
             }
         };
-        let Some((kernel, file, dir)) = normal(|f| zfs::load(st, &fs, f), con) else {
+        let load = |f: &str| zfs::load(st, &fs, f);
+        let Some((kernel, file, dir)) = normal(load, |f, max| zfs::read(&fs, f, max), con) else {
             let _ = writeln!(con, "loader: {be}: no kernel");
             continue;
         };
@@ -196,7 +217,7 @@ pub(crate) fn from_zfs(
             }
         }
         settings.apply(&vars);
-        settings.set_kernel(&file, Some(dir));
+        settings.set_kernel(&file, Some(&dir));
         let _ = writeln!(
             con,
             "loader: kernel {file} from ZFS {be} ({})",

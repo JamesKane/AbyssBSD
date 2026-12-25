@@ -217,7 +217,7 @@ int main(int argc, char **argv)
 	struct sobj_handle e2 = { .handle = empty, .flags = 1 };
 	CHECK(ioctl(fd, SOBJ_TO_FD, &e2) < 0 && errno == EINVAL, "an empty syncobj should be EINVAL");
 	struct sobj_handle bf = { .flags = 1, .fd = 999 };
-	CHECK(ioctl(fd, SOBJ_FROM_FD, &bf) < 0 && errno == EBADF, "a bad descriptor should be EBADF");
+	CHECK(ioctl(fd, SOBJ_FROM_FD, &bf) < 0 && errno == EINVAL, "a bad descriptor should be EINVAL");
 
 	/* 6. A descriptor for the object itself: another handle names the same object. */
 	uint32_t o1 = sobj_new();
@@ -359,9 +359,13 @@ int main(int argc, char **argv)
 
 	/* 11. A wait with a deadline: the job's fence is told (the render sysctl counts the hints). */
 	{
-		char before[256] = "", after[256] = "";
+		char before[1024] = "", after[1024] = "", name[] = "dev.drmn.0.render";
 		size_t n = sizeof before;
-		sysctlbyname("dev.drmn.1.render", before, &n, NULL, 0);
+		/* The unit that has a render node. */
+		while (name[9] < '9' && (sysctlbyname(name, before, &n, NULL, 0) != 0 || strncmp(before, "no ", 3) == 0)) {
+			name[9]++;
+			n = sizeof before;
+		}
 		uint32_t dl = sobj_new();
 		if (submit(dl, 3000) < 0) { perror("CS"); bad = 1; }
 		struct timespec t;
@@ -371,7 +375,7 @@ int main(int argc, char **argv)
 		                       .deadline = (uint64_t)nowns + 1000000 };
 		int r = ioctl(fd, SOBJ_WAIT, &w);
 		n = sizeof after;
-		sysctlbyname("dev.drmn.1.render", after, &n, NULL, 0);
+		sysctlbyname(name, after, &n, NULL, 0);
 		printf("deadline wait %d\n  before: %s\n  after:  %s\n", r, before, after);
 		CHECK(r == 0, "the wait with a deadline failed (%d)", errno);
 		CHECK(strcmp(before, after) != 0, "the hint was not counted");

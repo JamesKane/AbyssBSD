@@ -318,7 +318,8 @@ fn keep(t: &Target, digest: &str) -> Result<()> {
          for f in *; do ln -f $f ../{own}/$f.new; done; sync; \
          for f in *; do test $f = kernel || mv -f ../{own}/$f.new ../{own}/$f; done; \
          mv -f ../{own}/kernel.new ../{own}/kernel; \
-         cd ../{own}; for f in *; do test -e ../{TRIAL}/$f || rm -rf $f; done; sync; {of_kernel}"
+         cd ../{own}; for f in *; do test -e ../{TRIAL}/$f || rm -rf $f; done; sync; \
+         rm -f /boot/abyss/upgrading; {of_kernel}"
     ))?;
     if kept.trim() != digest {
         return Err(format!(

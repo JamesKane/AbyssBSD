@@ -1550,6 +1550,11 @@ mod tests {
                 ),
                 ("interrupt ring", 128 << 20, 1 << 20),
                 ("firmware on its way", 160 << 20, 2 << 20),
+                (
+                    "display microcontroller",
+                    crate::amd::rdna2::dmcub::VBIOS_AT as u64,
+                    4 << 20,
+                ),
                 ("address-space tables", layout.tables, 7 * layout.pool),
                 (
                     "fence packet pages",

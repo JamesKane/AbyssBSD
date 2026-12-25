@@ -45,13 +45,15 @@ to the firmware after 10 seconds, so the boot manager tries the next option.
 
 | Order | Source | Kernel | Root |
 |---|---|---|---|
-| 1 | UFS2 (Unix File System) partition on the loader's disk | `/boot/kernel.ABYSSBSD/kernel`, else `/boot/kernel/kernel`; memory disk `/boot/abyss/md` | The one `vfs.root.mountfrom` names (by GPT label or GUID) first, else the first with a kernel |
-| 2 | ZFS pool on the loader's disk | the same two, in the boot environment | `zfs:DATASET` |
+| 1 | UFS2 (Unix File System) partition on the loader's disk | `/boot/kernel.ABYSSBSD/kernel`, else `/boot/kernel/kernel`, else `/boot/kernel.old/kernel`; memory disk `/boot/abyss/md` | The one `vfs.root.mountfrom` names (by GPT label or GUID) first, else the first with a kernel |
+| 2 | ZFS pool on the loader's disk | the same three, in the boot environment | `zfs:DATASET` |
 | 3 | The EFI partition | `EFI/ABYSS/KERNEL`, memory disk `EFI/ABYSS/MD` | from the command line |
 
 - `/boot/kernel` belongs to FreeBSD's kernel package and `freebsd-update`; installs made before our kernel had a directory
   of its own keep ours there. A kernel says whose it is and which handoff it takes in an ELF note
   (`bootproto::KernelNote`). The loader passes over one it cannot start, says why, and tries the next.
+- While the kernel's package is being upgraded, `/boot/abyss/upgrading` names a directory with a whole kernel, and that comes
+  first ([pkgbase](../designs/pkgbase.md) §3.3).
 - With `vfs.root.mountfrom=zfs:…` the pool is tried before UFS. The installer appends the root to
   `EFI/ABYSS/CMDLINE`, because a disk may carry another FreeBSD whose UFS root would otherwise be found first.
 - The command line is the text of `EFI/ABYSS/CMDLINE`. Boot flags (`-s`, `-v`, `-m`, `-h`, `-D` and the

@@ -157,23 +157,34 @@ pub struct Space<T: Tables> {
     root: usize,
     /// The tables made, to free them.
     made: Vec<usize>,
+    /// Page tables that large entries took the place of, empty.
+    spare: Vec<usize>,
+    /// Whether 2 MiB of video memory in one run have one entry, in the
+    /// directory, and no page table.
+    large: bool,
     /// Pages mapped in fragments (a count, for the driver's statistics).
     fragmented: u64,
 }
 
 /// Where the entry's fragment field starts (bits 11:7).
 const FRAGMENT_SHIFT: u32 = 7;
-/// The largest fragment: 2 MiB, a whole page table.
+/// The largest fragment of single pages' entries: 2 MiB, a whole page table.
 const MAX_FRAGMENT: u64 = 9;
+/// The pages one page table maps.
+const TABLE_PAGES: u64 = 1 << MAX_FRAGMENT;
+/// The largest run of video memory mapped as one: 8 MiB, as a power of two of
+/// pages. The reference has no limit but the buffer's place; the caches of the
+/// first level hold few runs, of any size.
+pub const LARGEST_RUN: u64 = 11;
 
 /// The fragment for entry `n` of a mapping of `pages` pages from `va`: the
 /// largest `f` such that the entry starts a run of `2^f` pages that is
 /// aligned in the address space and in memory, lies within the mapping, and is
 /// contiguous in memory (the hardware treats the run as one page, so each
 /// of its pages must be where the first one says). 0 for a lone page.
-fn fragment_at(va: u64, pages: u64, n: u64, addr: &impl Fn(u64) -> u64) -> u64 {
+fn fragment_at(va: u64, pages: u64, n: u64, largest: u64, addr: &impl Fn(u64) -> u64) -> u64 {
     let first = addr(n);
-    for f in (1..=MAX_FRAGMENT).rev() {
+    for f in (1..=largest).rev() {
         let run = 1u64 << f;
         let bytes = run * PAGE;
         if n + run > pages || !(va + n * PAGE).is_multiple_of(bytes) || !first.is_multiple_of(bytes)
@@ -204,7 +215,21 @@ impl<T: Tables> Space<T> {
             tables,
             root,
             made: alloc::vec![root],
+            spare: Vec::new(),
+            large: false,
             fragmented: 0,
+        })
+    }
+
+    /// The same, with large entries for video memory.
+    ///
+    /// # Errors
+    ///
+    /// As [`Space::new`].
+    pub fn with_large_entries(tables: T) -> Result<Self, Error> {
+        Ok(Self {
+            large: true,
+            ..Self::new(tables)?
         })
     }
 
@@ -227,16 +252,23 @@ impl<T: Tables> Space<T> {
     }
 
     /// The page table (level 0) that holds `va`'s entry, made if `create`.
+    /// [`Error::Busy`] if a large entry is there instead.
     fn leaf(&mut self, va: u64, create: bool) -> Result<Option<usize>, Error> {
+        self.table(va, 0, create)
+    }
+
+    /// The table of `level` on the way to `va`, made if `create`.
+    fn table(&mut self, va: u64, level: u32, create: bool) -> Result<Option<usize>, Error> {
         let mut table = self.root;
-        for level in (1..4).rev() {
+        for level in (level + 1..4).rev() {
             let i = index(va, level);
             let e = self.tables.read(table, i);
-            table = if e & bit::VALID != 0 {
+            table = if e & bit::PDE_IS_PTE != 0 {
+                return Err(Error::Busy);
+            } else if e & bit::VALID != 0 {
                 self.tables.table_at(e).ok_or(Error::Range)?
             } else if create {
-                let t = self.tables.alloc().ok_or(Error::NoMemory)?;
-                self.made.push(t);
+                let t = self.new_table()?;
                 let (addr, system) = self.tables.address(t);
                 self.tables.write(table, i, pde(addr, system));
                 t
@@ -245,6 +277,76 @@ impl<T: Tables> Space<T> {
             };
         }
         Ok(Some(table))
+    }
+
+    /// An empty table.
+    fn new_table(&mut self) -> Result<usize, Error> {
+        if let Some(t) = self.spare.pop() {
+            return Ok(t);
+        }
+        let t = self.tables.alloc().ok_or(Error::NoMemory)?;
+        self.made.push(t);
+        Ok(t)
+    }
+
+    /// Puts `entry` in the directory for the 2 MiB from `va`.
+    fn map_large(&mut self, va: u64, entry: u64) -> Result<(), Error> {
+        let directory = self.table(va, 1, true)?.ok_or(Error::NoMemory)?;
+        let i = index(va, 1);
+        let old = self.tables.read(directory, i);
+        if old & bit::PDE_IS_PTE != 0 {
+            return Err(Error::Busy);
+        }
+        if old & bit::VALID != 0 {
+            let t = self.tables.table_at(old).ok_or(Error::Range)?;
+            if (0..ENTRIES).any(|i| self.tables.read(t, i) != 0) {
+                return Err(Error::Busy);
+            }
+            self.spare.push(t);
+        }
+        self.tables.write(directory, i, entry | bit::PDE_IS_PTE);
+        Ok(())
+    }
+
+    /// The directory, and the index in it, of the large entry that maps `va`.
+    fn large_at(&mut self, va: u64) -> Option<(usize, usize)> {
+        let directory = self.table(va, 1, false).ok()??;
+        let i = index(va, 1);
+        (self.tables.read(directory, i) & bit::PDE_IS_PTE != 0).then_some((directory, i))
+    }
+
+    /// Cuts the runs that `va` is in the middle of: what is before it and
+    /// what is after are no longer mapped as one.
+    fn cut(&mut self, va: u64) -> Result<(), Error> {
+        let Some((directory, i)) = self.large_at(va) else {
+            return Ok(());
+        };
+        let entry = self.tables.read(directory, i);
+        // The run's other entries say no more than their own 2 MiB.
+        let run = PAGE << (entry >> FRAGMENT_SHIFT & 0x1f);
+        let first = va & !(run - 1);
+        if first == va {
+            return Ok(());
+        }
+        let own = |e: u64| e & !(0x1f << FRAGMENT_SHIFT) | MAX_FRAGMENT << FRAGMENT_SHIFT;
+        for at in (first..first + run).step_by(1 << 21) {
+            if let Some((directory, i)) = self.large_at(at) {
+                let e = self.tables.read(directory, i);
+                self.tables.write(directory, i, own(e));
+            }
+        }
+        if va.is_multiple_of(TABLE_PAGES * PAGE) {
+            return Ok(());
+        }
+        // A page table in its place, each page for itself.
+        let t = self.new_table()?;
+        let page = entry & !(bit::PDE_IS_PTE | 0x1f << FRAGMENT_SHIFT);
+        for (n, i) in (0u64..).zip(0..ENTRIES) {
+            self.tables.write(t, i, page + n * PAGE);
+        }
+        let (addr, system) = self.tables.address(t);
+        self.tables.write(directory, i, pde(addr, system));
+        Ok(())
     }
 
     /// Maps `pages` pages from `va`; page `n`'s address is `addr(n)`.
@@ -271,13 +373,28 @@ impl<T: Tables> Space<T> {
         // The fragment of the run the next entries are in (log2 of its
         // pages) and how many of them are left.
         let (mut fragment, mut left) = (0u64, 0u64);
-        for n in 0..pages {
+        let largest = if self.large && !flags.system {
+            LARGEST_RUN
+        } else {
+            MAX_FRAGMENT
+        };
+        let mut next = 0;
+        while next < pages {
+            let n = next;
             let v = va + n * PAGE;
             if left == 0 {
-                fragment = fragment_at(va, pages, n, &addr);
+                fragment = fragment_at(va, pages, n, largest, &addr);
                 left = 1 << fragment;
             }
+            if self.large && !flags.system && fragment >= MAX_FRAGMENT {
+                self.map_large(v, pte(addr(n), flags) | fragment << FRAGMENT_SHIFT)?;
+                self.fragmented += TABLE_PAGES;
+                left -= TABLE_PAGES;
+                next += TABLE_PAGES;
+                continue;
+            }
             left -= 1;
+            next += 1;
             let leaf = self.leaf(v, true)?.ok_or(Error::NoMemory)?;
             let i = index(v, 0);
             if self.tables.read(leaf, i) & bit::VALID != 0 {
@@ -303,7 +420,9 @@ impl<T: Tables> Space<T> {
     ///
     /// # Errors
     ///
-    /// [`Error::Range`] for an unaligned or out-of-space range.
+    /// [`Error::Range`] for an unaligned or out-of-space range,
+    /// [`Error::NoMemory`] if a large entry is to be cut and there is no table
+    /// for its rest: nothing was cleared then.
     pub fn unmap(&mut self, va: u64, pages: u64) -> Result<(), Error> {
         let end = pages
             .checked_mul(PAGE)
@@ -312,11 +431,23 @@ impl<T: Tables> Space<T> {
         if !va.is_multiple_of(PAGE) || end > 1 << VA_BITS {
             return Err(Error::Range);
         }
-        for n in 0..pages {
-            let v = va + n * PAGE;
+        if self.large {
+            self.cut(va)?;
+            self.cut(end)?;
+        }
+        let mut v = va;
+        while v < end {
+            if self.large
+                && let Some((directory, i)) = self.large_at(v)
+            {
+                self.tables.write(directory, i, 0);
+                v += TABLE_PAGES * PAGE;
+                continue;
+            }
             if let Some(leaf) = self.leaf(v, false)? {
                 self.tables.write(leaf, index(v, 0), 0);
             }
+            v += PAGE;
         }
         Ok(())
     }
@@ -324,6 +455,10 @@ impl<T: Tables> Space<T> {
     /// The entry that maps `va`, if any: a walk as the hardware does.
     #[must_use]
     pub fn translate(&mut self, va: u64) -> Option<u64> {
+        if let Some((directory, i)) = self.large_at(va) {
+            let within = va & ((TABLE_PAGES - 1) * PAGE);
+            return Some((self.tables.read(directory, i) & !bit::PDE_IS_PTE) + within);
+        }
         let leaf = self.leaf(va, false).ok()??;
         let e = self.tables.read(leaf, index(va, 0));
         (e & bit::VALID != 0).then_some(e)
@@ -392,6 +527,65 @@ mod tests {
         // A directory entry: valid, plus system if the table is.
         assert_eq!(pde(0x5000, false), 0x5001);
         assert_eq!(pde(0x5000, true), 0x5003);
+    }
+
+    const MIB: u64 = 1 << 20;
+
+    #[test]
+    fn long_runs_have_one_entry_for_two_mebibytes() {
+        let mut s = Space::with_large_entries(Model::new(false)).unwrap();
+        let (va, at) = (0x1_0000_0000, 0x4000_0000);
+        // 17 MiB: two runs of 8 MiB and a rest of single pages.
+        s.map(va, 17 * MIB / PAGE, Flags::VRAM_RW, |n| at + n * PAGE)
+            .unwrap();
+        // The root, two directories and the rest's table.
+        assert_eq!(s.made().len(), 4);
+        for (off, run) in [(0, 11), (15 * MIB, 11), (16 * MIB, 8), (17 * MIB - PAGE, 8)] {
+            let e = s.translate(va + off).unwrap();
+            assert_eq!(e, pte(at + off, Flags::VRAM_RW) | run << FRAGMENT_SHIFT);
+        }
+        assert_eq!(s.translate(va + 17 * MIB), None);
+        // It is there already, by a large entry or by single ones.
+        let again = |n| at + n * PAGE;
+        assert_eq!(s.map(va, 1, Flags::VRAM_RW, again), Err(Error::Busy));
+        assert_eq!(s.map(va, 512, Flags::VRAM_RW, again), Err(Error::Busy));
+        let rest = va + 16 * MIB;
+        assert_eq!(s.map(rest, 512, Flags::VRAM_RW, again), Err(Error::Busy));
+        s.unmap(va, 17 * MIB / PAGE).unwrap();
+        assert_eq!(s.translate(va), None);
+        assert_eq!(s.translate(rest), None);
+        // The empty table gives way to a large entry, and is used again.
+        s.map(rest, 512, Flags::VRAM_RW, again).unwrap();
+        assert_eq!(s.translate(rest + PAGE).unwrap() & ADDRESS, at + PAGE);
+        s.map(va, 1, Flags::VRAM_RW, again).unwrap();
+        assert_eq!(s.made().len(), 4);
+        // System memory has its page tables.
+        s.map(va + 32 * MIB, 512, Flags::SYSTEM_RW, again).unwrap();
+        assert_eq!(s.made().len(), 5);
+    }
+
+    #[test]
+    fn a_large_entry_is_cut_where_a_part_goes() {
+        let (va, at) = (0x1_0000_0000, 0x4000_0000);
+        let pages = 8 * MIB / PAGE;
+        for (from, count) in [(0, 1), (700, 900), (512, 512), (pages - 1, 1), (0, pages)] {
+            let mut s = Space::with_large_entries(Model::new(false)).unwrap();
+            s.map(va, 2 * pages, Flags::VRAM_RW, |n| at + n * PAGE)
+                .unwrap();
+            s.unmap(va + from * PAGE, count).unwrap();
+            for n in 0..2 * pages {
+                let e = s.translate(va + n * PAGE);
+                let gone = (from..from + count).contains(&n);
+                assert_eq!(e.map(|e| e & ADDRESS), (!gone).then_some(at + n * PAGE));
+                // No run has a page in it that is not there.
+                let run = 1 << (e.unwrap_or(0) >> FRAGMENT_SHIFT & 0x1f);
+                let first = n & !(run - 1);
+                assert!(gone || first + run <= from || first >= from + count);
+            }
+            // The run beside it is whole.
+            let beside = s.translate(va + 8 * MIB).unwrap();
+            assert_eq!(beside >> FRAGMENT_SHIFT & 0x1f, LARGEST_RUN);
+        }
     }
 
     #[test]

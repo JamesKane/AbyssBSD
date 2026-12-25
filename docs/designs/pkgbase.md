@@ -1,6 +1,6 @@
 # The packaged base system (`pkgbase`)
 
-Status: partly built (§2)
+Status: partly built (§2, §3, the fetching of §4)
 
 How AbyssBSD lives with a base system that `pkg` or `freebsd-update` replaces under it: its kernel in a directory of its
 own, its kernel and loader as packages, and images and installs made from FreeBSD's packages. The behavior reference is
@@ -86,9 +86,11 @@ They come from a repository of our own, `AbyssBSD-base`, with its own key (the o
 FreeBSD release they are for
 (`FreeBSD:15:amd64`). No package of ours has a `FreeBSD-` name or a file of FreeBSD's.
 
-`cargo xtask package` stages the files and writes the manifest; `pkg create` and `pkg repo` run where there is a
-FreeBSD,
-as `makefs` does.
+`cargo xtask package [--arch A] [--version V] [--key FILE]` stages the files under `build/<arch>/packages`, with a
+manifest and a file list for each package, and `create.sh`, which makes the packages and the repository with `pkg`. On
+FreeBSD the command runs it; elsewhere the directory is copied to a FreeBSD of any architecture. The version is the
+FreeBSD release and the time in minutes, so a later build is a later version. The packaged kernel keeps its symbol table;
+its debug information is in `-dbg`, in `/usr/lib/debug`.
 
 ### 3.2 Loader and kernel together
 
@@ -102,23 +104,42 @@ started by a newer loader, the machine would not boot. So:
   new for
   the loader is refused with a message, and the next choice is tried.
 
-The copy to the EFI partition is written beside the old file, checked, and renamed over it, with the old one kept as
-`BOOTX64.OLD`. If the partition is not mounted on `/boot/efi`, or the entry is another system's, the script changes
-nothing and says what to do.
+`/boot/abyss/install-loader` copies the loader to the EFI partition, after each upgrade or by hand. It replaces a file
+only if that is AbyssBSD's loader, writes and checks the new one beside it first, and keeps the old one as
+`BOOTX64.OLD`. If no EFI partition is mounted on `/boot/efi`, or no loader there is ours, it changes nothing and says
+what to do. FAT cannot replace a file in one step, so for a moment only the copies are there: a power cut then needs the
+firmware's boot menu or a stick.
 
-### 3.3 The previous kernel
+A power cut while the partition is written leaves it dirty, and `fsck_msdosfs -p` reports failure the first time even when
+it repairs everything, which stops FreeBSD's boot. The `fstab` of images and installs therefore has `failok` on
+`/boot/efi`.
 
-`pkg` keeps no old kernel. Before an upgrade the package's script links the running kernel's directory to
-`/boot/kernel.old`, as `freebsd-update` does, if that is the directory in use. Choosing it at boot needs the menu
-designed
-in [installer](../system/installer.md) §2.7. Until then the loader starts it when the new one does not load.
+### 3.3 The previous kernel, and an upgrade cut short
 
-On a ZFS root, an upgrade into a new boot environment is the better way back.
+`pkg` keeps no old kernel, and replaces files one after another: each is unlinked, then the new one renamed to its place.
+Cut short, that leaves a kernel and modules of different builds. So the kernel's package has two scripts:
+
+- **Before:** it links the running kernel's directory to `/boot/kernel.old` (or moves it, on the first install over files no
+  package owns), then writes that name to `/boot/abyss/upgrading`. If it cannot, `pkg` stops with nothing changed.
+- **After:** it removes `/boot/abyss/upgrading`.
+
+The loader looks first in the directory that `/boot/abyss/upgrading` names, on UFS and ZFS. Running the upgrade again
+finishes it. A second upgrade without a restart between keeps `/boot/kernel.old`, as that is the kernel that runs. The
+scripts do nothing in a jail, under another root (`pkg -r`, `pkg -c`) or under another kernel.
+
+The loader's last choice is `/boot/kernel.old`, when the others do not load. Choosing it at boot needs the menu designed
+in [installer](../system/installer.md) §2.7. On a ZFS root, an upgrade into a new boot environment is the better way back.
 
 ## 4. Images and installs from packages
 
-- `cargo xtask fetch-base --packages` fetches the sets, checks the repository's signature against FreeBSD's key in the
-  tree and each package's digest against the catalogue, and unpacks them. Packages are `tar` archives under `zstd`.
+- `cargo xtask fetch-base --packages` fetches a set and what it depends on (`FreeBSD-set-base`: 212 packages and 177 MiB
+  on amd64, 208 and 167 MiB on aarch64), on any host. It checks the catalogue's signature against the fingerprints of
+  FreeBSD's two keys, that the catalogue is of this architecture and release, and each package against the catalogue.
+  It keeps a mirror that `pkg` can use, the unpacked files, and an `mtree` specification with their owners, modes and
+  flags for `makefs`. The signature is an RSA one of the catalogue's SHA-256 written as hexadecimal text.
+- `FreeBSD-set-base` against `base.txz` on amd64: the files both have are the same, byte for byte, with the same owners,
+  modes and flags. The packages lack what is made at an install (`/etc/passwd` and the password databases, the links in
+  `/etc/ssl/certs`), `etcupdate`'s copy of `/etc`, 404 files of `FreeBSD-tests` and 3 of the 32-bit libraries.
 - The staged root needs `/var/db/pkg/local.sqlite`, which only `pkg` writes. So the root is made by `pkg --rootdir` on a
   FreeBSD host, as `bsdinstall` does, and is then an input to `makefs`. A root unpacked without it serves tests that
   do not ask `pkg` anything.
@@ -148,7 +169,7 @@ The first four rows on both architectures are the Release 2 exit ([roadmap](../o
 
 1. The kernel's directory, and the ELF note the loader chooses by (built).
 2. The loader's older handoff versions, when there is a second one.
-3. `cargo xtask package`, the two packages, the EFI partition script, upgrade tests.
+3. `cargo xtask package`, the packages, their scripts and the EFI partition script (built); upgrade tests in `xtask`.
 4. Roots from packages in `xtask`, then the installer.
 5. The exit runs, and a trial against 16.0's packages.
 

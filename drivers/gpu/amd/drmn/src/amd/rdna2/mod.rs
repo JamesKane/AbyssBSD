@@ -36,6 +36,7 @@ mod interrupt;
 mod jobs;
 mod kms;
 mod navi;
+mod navi_display;
 mod psp;
 mod reset;
 mod sink;
@@ -152,6 +153,8 @@ pub(crate) struct Amd {
     /// The result of the memory's training, for the one after a reset (a chip
     /// with memory of its own).
     training: SpinLock<Option<Vec<u32>>>,
+    /// The display of a card with memory of its own.
+    outputs: SpinLock<navi_display::State>,
     /// The jobs clients gave the engines.
     jobs: jobs::Jobs,
     /// The render interface, once the card has one (a reset completes its
@@ -250,6 +253,7 @@ impl Amd {
             name,
             gate: crate::amd::gate::Gate::default(),
             jobs: jobs::Jobs::default(),
+            outputs: SpinLock::new(navi_display::State::default()),
             table: SpinLock::new(None),
             hdp_ready: core::sync::atomic::AtomicBool::new(false),
             gfx_state: core::sync::atomic::AtomicU8::new(0),
@@ -906,10 +910,19 @@ impl Amd {
             self.log(format_args!("DMCUB: no security processor"));
             return;
         };
-        match drm::read_firmware(s, crate::amd::rdna2::dmcub::PATH) {
+        let part = part(&gpu);
+        let (path, _) = crate::amd::rdna2::dmcub::unit(part);
+        self.forget_transmitters();
+        // Raphael's is in video memory, where its platform put it.
+        let vbios = match part {
+            Part::Raphael => None,
+            Part::Navi22 => self.vbios_image(),
+        };
+        match drm::read_firmware(s, path) {
             Ok(file) => {
                 let log = |args: core::fmt::Arguments<'_>| self.log(args);
-                match crate::amd::rdna2::dmcub::load(&gpu, &mut brought.psp, &file, &log) {
+                let psp = &mut brought.psp;
+                match crate::amd::rdna2::dmcub::load(&gpu, psp, &file, vbios.as_deref(), &log) {
                     Ok(()) => {
                         self.dmcub_up
                             .store(true, core::sync::atomic::Ordering::Release);
@@ -918,10 +931,7 @@ impl Amd {
                     Err(e) => self.log(format_args!("DMCUB: stopped: {e:?}")),
                 }
             }
-            Err(e) => self.log(format_args!(
-                "DMCUB: {} not read: {e:?}",
-                crate::amd::rdna2::dmcub::PATH
-            )),
+            Err(e) => self.log(format_args!("DMCUB: {path} not read: {e:?}")),
         }
         *self.psp.lock() = Some(brought);
     }
@@ -1555,6 +1565,32 @@ impl Amd {
     }
 }
 
+/// The sysctls of what the interrupts and the programs that draw have done.
+pub(crate) fn publish_work(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
+    let r = Arc::clone(a);
+    let _ = t.add_value(
+        node,
+        sysctl::Number::Auto,
+        "irq",
+        "What the interrupts have done",
+        sysctl::Value::Str(Box::new(move |out| out.push_str(&r.irq.summary()))),
+    );
+    let r = Arc::clone(a);
+    let _ = t.add_value(
+        node,
+        sysctl::Number::Auto,
+        "render",
+        "What the render node's submissions looked like",
+        sysctl::Value::Str(Box::new(move |out| {
+            let render = r.render.lock().as_ref().and_then(Weak::upgrade);
+            match render {
+                Some(render) => out.push_str(&render.summary()),
+                None => out.push_str("no render node"),
+            }
+        })),
+    );
+}
+
 /// The sysctls for `a`, under `node`: what the card is (the IP blocks it
 /// has, what its interrupts did) and, unless `hw.drmn.debug` is 0, the
 /// bring-up and probe triggers of [`debug`].
@@ -1579,14 +1615,6 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
     let _ = t.add_value(
         node,
         sysctl::Number::Auto,
-        "irq",
-        "What the interrupts have done",
-        sysctl::Value::Str(Box::new(move |out| out.push_str(&r.irq.summary()))),
-    );
-    let r = Arc::clone(a);
-    let _ = t.add_value(
-        node,
-        sysctl::Number::Auto,
         "scanout",
         "How many pictures were shown in place from system memory, not copied",
         sysctl::Value::Str(Box::new(move |out| {
@@ -1600,20 +1628,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             );
         })),
     );
-    let r = Arc::clone(a);
-    let _ = t.add_value(
-        node,
-        sysctl::Number::Auto,
-        "render",
-        "What the render node's submissions looked like",
-        sysctl::Value::Str(Box::new(move |out| {
-            let render = r.render.lock().as_ref().and_then(Weak::upgrade);
-            match render {
-                Some(render) => out.push_str(&render.summary()),
-                None => out.push_str("no render node"),
-            }
-        })),
-    );
+    publish_work(t, node, a);
     if crate::debug_enabled() {
         debug::publish(t, node, a);
     }

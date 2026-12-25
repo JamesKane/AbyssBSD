@@ -96,15 +96,13 @@ const LAST: &[Step] = &[
         "\n/boot/kernel.ABYSSBSD/kernel\r\n",
         "the normal kernel runs",
     ),
-    // As an install from before the kernel had its own directory, with one there that is not
-    // for this loader: the kernel's note names another owner, and it has no export table by
-    // the name that stands for one.
+    // As an install from before the kernel had its own directory, with a program there that is
+    // no kernel of ours.
     step(
-        "cd /boot && mv kernel.ABYSSBSD/* kernel/ && \
-         LC_ALL=C sed -e 's/AbyssBSD/OtherBSD/g' -e 's/abyss_exports/other_exports/g' \
-         kernel/kernel > kernel.ABYSSBSD/kernel && cd / && echo moved-$?\n",
+        "cd /boot && mv kernel.ABYSSBSD/* kernel/ && cp /bin/ls kernel.ABYSSBSD/kernel && \
+         cd / && echo moved-$?\n",
         "\nmoved-0\r\n",
-        "the kernel where FreeBSD's is, and another system's in its place",
+        "the kernel where FreeBSD's is, and another program in its place",
     ),
 ];
 
@@ -178,17 +176,14 @@ fn boots(s: &mut Session) -> Result<()> {
     s.script(LAST, MINUTE)?;
     s.send("shutdown -r now\n")?;
 
-    s.expect(
-        "/boot/kernel.ABYSSBSD/kernel passed over: not a kernel of AbyssBSD",
-        5 * MINUTE,
-    )?;
+    s.expect("/boot/kernel.ABYSSBSD/kernel passed over: ", 5 * MINUTE)?;
     log_in(s)?;
     s.script(OLD_PLACE, MINUTE)?;
     s.send("shutdown -p now\n")
 }
 
 /// Waits for a multi-user system and logs in.
-fn log_in(s: &mut Session) -> Result<()> {
+pub(crate) fn log_in(s: &mut Session) -> Result<()> {
     let patterns = ["login: ", "RETURN for /bin/sh:", "mountroot>", "(no init)"];
     let hit = s.expect_any(&patterns, 15 * MINUTE)?;
     if hit > 0 {

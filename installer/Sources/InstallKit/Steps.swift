@@ -487,7 +487,7 @@ private func zfsSystem(payload: Payload, vdev: String) -> [Step] {
         // The image's table names a UFS root; the pool's datasets mount themselves.
         Step(.write(path: "\(t)/etc/fstab",
                     contents: "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n"
-                        + "/dev/gpt/\(systemLabels.esp)\t/boot/efi\tmsdosfs\trw\t2\t2\n"),
+                        + "/dev/gpt/\(systemLabels.esp)\t/boot/efi\tmsdosfs\trw,failok\t2\t2\n"),
              "write the file system table"),
         Step(.append(path: "\(t)/boot/loader.conf", contents: "zfs_load=\"YES\"\n"), "load ZFS at boot"),
     ]

@@ -652,7 +652,12 @@ impl Chip for Amd {
         let at = layout.tables + slot as u64 * layout.pool;
         let count = usize::try_from(layout.pool / 4096).map_err(|_| Errno::ENOMEM)?;
         let tables = VramTables::new(gpu, phys, at, count);
-        let mut space = Space::new(tables).map_err(|_| Errno::ENOMEM)?;
+        let space = if self.is_navi() {
+            Space::with_large_entries(tables)
+        } else {
+            Space::new(tables)
+        };
+        let mut space = space.map_err(|_| Errno::ENOMEM)?;
         let pages = phys + FENCE_IB_AT + slot as u64 * FENCE_IB_FILE_BYTES;
         let flags = Flags {
             executable: true,

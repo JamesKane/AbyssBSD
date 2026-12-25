@@ -1,0 +1,48 @@
+drmn0: memory: training Ok(Long), Place { from_chip: 2feff8000, to_chip: 2fec00000 }
+drmn0: display: pipe 0's control 0x00001300 after the training
+drmn0: PSP: secure OS started
+drmn0: display: pipe 0's control 0x00001300 after the secure OS's start
+drmn0: PSP: secure OS 0x3383dff, boot firmware NOT initialised, version register 0x22100c
+drmn0: PSP: ring created at 0x800a000000
+drmn0: PSP: table of contents loaded: status 0x0, trusted memory zone 0xa00000 bytes
+drmn0: PSP: power firmware (type 18, 242176 bytes): status 0x0
+drmn0: PSP: trusted memory zone set up at 0x801e000000 (physical 0x1e000000): status 0x0
+drmn0: PSP: up; trusted memory zone 0xa00000 bytes
+drmn0: SMU: firmware 65.63.0, power table from the video BIOS, Link { generation: 3, width: 6 }
+drmn0: SMU: manages the clocks; features 0x3463a32f7dff
+drmn0: display: pipe 0's control 0x00001300 after the power management's start
+drmn0: GC: autoload finished: CP_STAT 0x0, RLC_RLCS_BOOTLOAD_STATUS 0xc0000001
+drmn0: GC: KIQ test: the word written through it reads 0x4b495121 (seen), its read pointer 5 of 5
+drmn0: GC: graphics queue mapping (Ok(())): CP_GFX_MQD_BASE_ADDR 0x80:0x0aa12000, CP_GFX_HQD_ACTIVE 0x1, CP_GFX_HQD_BASE 0x0:0x800aa000
+drmn0: GC: fence word in system memory: 0x05e90001 (seen)
+drmn0: GC: compute queues mapping (Ok(())): 8 queues
+drmn0: GC: compute queues: 8 of 8 answered their test
+drmn0: SDMA: ring test: word 0x5d4a0001 (seen), fence 1 (seen); STATUS 0x46deed57, F32_CNTL 0x0
+drmn0: SDMA: write pointer 9 dwords, read pointer 9 (reported), 9 (register), last finished job 1, STATUS 0x46deed57
+drmn0: GC: Found { device: 73df, pci_revision: c0, shape: Shape { units: [[3ff, 3ff], [3ff, 3ff]], backends: ff, cache_off: 0, address_config: 344, revision: 0 }, clocks: Clocks { graphics: (1f4, b41), memory: (61, 465) }, link: (4, 10), firmware: [(4, 0, 40, 2c), (5, 0, 6d, 2c), (6, 0, 25, 2c), (7, 0, 4a, 1), (8, 0, 86, 2c), (8, 1, 86, 2c), (b, 0, 50, 34), (a, 0, 413f00, 0)] }
+drmn0: render node dri/renderD129
+
+amdrender: every job's word written: graphics, DMA, compute rings 0 and 3
+amdfar: PASS (video memory 12036 MiB, 92 of it in the window; 1 GiB made and cleared in 24.1 ms)
+gl_still: PASS, AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64), OpenGL ES 3.2 Mesa 26.2.2
+
+glrate, 2560x1440, with page runs of at most 2 MiB:
+fill          168.768 Gpixel/s
+blend          84.754 Gpixel/s of 8 bytes
+arithmetic  12120.024 GFLOP/s
+samples       403.408 Gsample/s
+scatter64       6.651 Gfetch/s of 16 bytes in 64 MiB
+scatter256      2.071 Gfetch/s of 16 bytes in 256 MiB
+copy          638.184 GB/s read, and as much written
+geometry     4528.418 Mtriangle/s
+draws          10.210 Mdraw/s
+heavy          30.502 frame/s
+
+at rest: Metrics { graphics_mhz: 500, soc_mhz: 533, memory_mhz: 96, graphics_activity: 0, power_w: 19, edge: 50, hot_spot: 53, fan_rpm: 1061, throttled: 0 }
+arithmetic: Metrics { graphics_mhz: 2530, soc_mhz: 533, memory_mhz: 96, graphics_activity: 99, power_w: 207, edge: 57, hot_spot: 105, fan_rpm: 1640, throttled: 20 }
+scatter256: Metrics { graphics_mhz: 2685, soc_mhz: 1200, memory_mhz: 1124, graphics_activity: 99, power_w: 180, edge: 59, hot_spot: 77, fan_rpm: 1247, throttled: 17 }
+scatter256: Metrics { graphics_mhz: 2685, soc_mhz: 1200, memory_mhz: 1124, graphics_activity: 99, power_w: 182, edge: 59, hot_spot: 79, fan_rpm: 1290, throttled: 0 }
+scatter64: Metrics { graphics_mhz: 2685, soc_mhz: 1066, memory_mhz: 96, graphics_activity: 99, power_w: 190, edge: 61, hot_spot: 92, fan_rpm: 1526, throttled: 30 }
+scatter64: Metrics { graphics_mhz: 2685, soc_mhz: 1066, memory_mhz: 96, graphics_activity: 99, power_w: 191, edge: 62, hot_spot: 93, fan_rpm: 1591, throttled: 71 }
+blend: Metrics { graphics_mhz: 2685, soc_mhz: 533, memory_mhz: 456, graphics_activity: 99, power_w: 135, edge: 58, hot_spot: 81, fan_rpm: 1752, throttled: 28 }
+blend: Metrics { graphics_mhz: 2685, soc_mhz: 533, memory_mhz: 456, graphics_activity: 99, power_w: 135, edge: 58, hot_spot: 80, fan_rpm: 1752, throttled: 0 }

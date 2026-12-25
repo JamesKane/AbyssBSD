@@ -13,6 +13,7 @@ use alloc::sync::Arc;
 
 use amdgpu::rdna2::dmcub::{self, Layout};
 use amdgpu::rdna2::flip;
+use amdgpu::rdna2::part::Part;
 use amdgpu::rdna2::psp::{self, Command};
 use amdgpu::regs::Window;
 use vgapci::Aperture;
@@ -20,15 +21,21 @@ use vgapci::Aperture;
 use crate::amd::rdna2::Bar5;
 use crate::amd::rdna2::psp::STAGING_AT;
 
-/// The display firmware's image (`drm::read_firmware`'s name).
-pub(crate) const PATH: &str = "amdgpu/dcn_3_1_5_dmcub.bin";
+/// The display firmware's image (`drm::read_firmware`'s name), and how the
+/// unit is reset.
+pub(crate) const fn unit(part: Part) -> (&'static str, dmcub::Reset) {
+    match part {
+        Part::Raphael => ("amdgpu/dcn_3_1_5_dmcub.bin", dmcub::RAPHAEL),
+        Part::Navi22 => ("amdgpu/navy_flounder_dmcub.bin", dmcub::NAVI22),
+    }
+}
 /// The file's header: 256 bytes before the instruction region (02 section 6).
 const FILE_HEADER: usize = 0x100;
 /// Where the instruction region's size is, in the file's header.
 const SIZE_AT: usize = 0x20;
 /// The windows' places in video memory (BAR0 offsets, 1 MiB each, after the
 /// security processor's staging buffer at 161 MiB).
-const VBIOS_AT: usize = 162 << 20;
+pub(crate) const VBIOS_AT: usize = 162 << 20;
 pub(crate) const MAILBOXES_AT: usize = 163 << 20;
 const TRACE_AT: usize = 164 << 20;
 const STATE_AT: usize = 165 << 20;
@@ -91,7 +98,21 @@ fn copy_vbios(gpu: &Aperture, w: &Bar5<'_>) -> Option<(u32, u8)> {
     Some((bytes, sum))
 }
 
-/// Runs the whole sequence. `file` is the firmware file; `psp` the ring
+/// [`copy_vbios`] for a card, whose image is the driver's.
+fn put_vbios(gpu: &Aperture, image: &[u8]) -> Option<(u32, u8)> {
+    let bytes = u32::try_from(image.len()).ok()?;
+    (bytes <= VBIOS_ROOM && image.starts_with(&[0x55, 0xaa])).then_some(())?;
+    for (at, c) in (VBIOS_AT..).step_by(4).zip(image.chunks(4)) {
+        let mut b = [0u8; 4];
+        b[..c.len()].copy_from_slice(c);
+        gpu.vram_write32(at, u32::from_le_bytes(b));
+    }
+    let sum = image.iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
+    Some((bytes, sum))
+}
+
+/// Runs the whole sequence. `vbios` is a card's video BIOS; without one the
+/// platform's copy in video memory is used. `file` is the firmware file; `psp` the ring
 /// from the security processor's bring-up.
 ///
 /// # Errors
@@ -101,9 +122,11 @@ pub(crate) fn load(
     gpu: &Arc<Aperture>,
     psp: &mut psp::Psp,
     file: &[u8],
+    vbios: Option<&[u8]>,
     log: &dyn Fn(core::fmt::Arguments<'_>),
 ) -> Result<(), Stopped> {
     let w = Bar5(gpu);
+    let (_, reset) = unit(crate::amd::rdna2::part(gpu));
     let pause = |us: u32| bus::manager().delay_us(u64::from(us));
     let size = file
         .get(SIZE_AT..SIZE_AT + 4)
@@ -130,7 +153,7 @@ pub(crate) fn load(
             w.read32(dmcub::CNTL),
             w.read32(dmcub::CNTL2),
             w.read32(dmcub::SCRATCH0),
-            w.read32(dmcub::MMHUBBUB_SOFT_RESET),
+            w.read32(reset.interface),
             flip::frame_count(&w),
         ));
     };
@@ -138,13 +161,16 @@ pub(crate) fn load(
     // The windows' memory and the image, written and flushed before the
     // unit or the security processor sees them.
     zero(gpu, VBIOS_AT, VBIOS_ROOM as usize);
-    let vbios = copy_vbios(gpu, &w);
+    let vbios = match vbios {
+        Some(image) => put_vbios(gpu, image),
+        None => copy_vbios(gpu, &w),
+    };
     match vbios {
         Some((n, sum)) => log(format_args!(
-            "DMCUB: the platform's video BIOS ({n} bytes, byte sum {sum:#04x}) copied into window 3"
+            "DMCUB: the video BIOS ({n} bytes, byte sum {sum:#04x}) copied into window 3"
         )),
         None => log(format_args!(
-            "DMCUB: no valid video BIOS at the platform's copy: window 3 left zero"
+            "DMCUB: no valid video BIOS: window 3 left zero"
         )),
     }
     zero(gpu, MAILBOXES_AT, 0x4000);
@@ -158,7 +184,7 @@ pub(crate) fn load(
     let _ = gpu.vram_read32(0);
     flip::hdp_flush(&w);
 
-    let stopped = dmcub::stop(&w, STOP_POLLS, 1000, &pause);
+    let stopped = dmcub::stop(&w, &reset, STOP_POLLS, 1000, &pause);
     log(format_args!(
         "DMCUB: the platform's firmware {} the stop request",
         if stopped {
@@ -167,7 +193,7 @@ pub(crate) fn load(
             "did not answer"
         }
     ));
-    dmcub::hold(&w);
+    dmcub::hold(&w, &reset);
     dmcub::clean(&w);
     state("held");
 
@@ -214,7 +240,7 @@ pub(crate) fn load(
     };
     dmcub::configure(&w, &layout);
     state("configured");
-    dmcub::release(&w, w.read32(psp::C2PMSG_58));
+    dmcub::release(&w, &reset, w.read32(psp::C2PMSG_58));
     state("released");
     match dmcub::wait_running(&w, BOOT_POLLS, 1000, &pause) {
         Ok(v) => {

@@ -208,7 +208,7 @@ fn fstab(efi: &str, root: &str) -> String {
     format!(
         "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n\
          /dev/gpt/{root}\t/\t\tufs\trw\t1\t1\n\
-         /dev/gpt/{efi}\t/boot/efi\tmsdosfs\trw\t2\t2\n"
+         /dev/gpt/{efi}\t/boot/efi\tmsdosfs\trw,failok\t2\t2\n"
     )
 }
 
@@ -482,6 +482,16 @@ pub(crate) fn build_installed_root(
     ufs_root(arch, opts, cmdline, Root::Installed, None)
 }
 
+/// As [`build_installed_root`], with `pkg` and a repository of our own packages
+/// ([`Root::Packages`]).
+pub(crate) fn build_packages_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::Packages, None)
+}
+
 /// The multi-user boot test's root ([`Root::Multiuser`]).
 pub(crate) fn build_multiuser_root(
     arch: Arch,
@@ -590,6 +600,9 @@ enum Root {
     /// The installed root of the multi-user boot test: with the test
     /// driver's module in the kernel's directory for `devmatch` to load.
     Multiuser,
+    /// The installed root with `pkg-static` and, in `/repo`, the packages of
+    /// [`crate::package::repository`].
+    Packages,
     /// [`Root::Stick`] carrying the installer: [`Root::Release`]'s disk,
     /// cut into its ESP and root, `abyss-install`, and the offline packages
     /// (docs/system/installer.md §4.7).
@@ -633,6 +646,7 @@ fn ufs_root(
         Root::Stick => "stickroot",
         Root::Machine => "machineroot",
         Root::Multiuser => "multiuserroot",
+        Root::Packages => "packagesroot",
         Root::Medium => "mediumroot",
     };
     let tests = !matches!(
@@ -682,12 +696,12 @@ fn ufs_root(
         // the ESP read-only, the writable directories in memory ([`stage_live`]).
         table = table
             .replace("\tufs\trw\t", "\tufs\tro\t")
-            .replace("\tmsdosfs\trw\t", "\tmsdosfs\tro\t");
+            .replace("\tmsdosfs\trw,", "\tmsdosfs\tro,");
     }
     if zfs {
         // The root comes from the pool, not from the table.
         table = format!(
-            "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/{efi_label}\t/boot/efi\tmsdosfs\trw\t2\t2\n"
+            "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/{efi_label}\t/boot/efi\tmsdosfs\trw,failok\t2\t2\n"
         );
         // A ZFS root needs its module and the pool's cache-free import (docs/storage/zfs.md).
         fs::write(stage.join("boot/loader.conf"), "zfs_load=\"YES\"\n")?;
@@ -720,6 +734,15 @@ fn ufs_root(
     }
     if tests {
         stage_tests(arch, root, &dir, name, &stage)?;
+    }
+    if root == Root::Packages {
+        util::run(
+            std::process::Command::new("cp")
+                .arg("-R")
+                .arg(crate::package::repository(arch, opts)?)
+                .arg(stage.join("repo")),
+        )?;
+        stage_pkg(&inputs_dir(arch)?.join("packages"), &stage)?;
     }
     if root == Root::Medium {
         stage_installer(arch, &dir.join("disk-release.img"), &stage)?;
@@ -801,6 +824,7 @@ fn ufs_root(
         | Root::Stick
         | Root::Machine
         | Root::Multiuser
+        | Root::Packages
         | Root::Medium => cmdline.to_owned(),
     };
     let disk = make_disk(
@@ -826,6 +850,7 @@ fn ufs_root(
         Root::Stick => "disk-stick.img",
         Root::Machine => "disk-machine.img",
         Root::Multiuser => "disk-multiuser-root.img",
+        Root::Packages => "disk-packages.img",
         Root::Medium => "disk-medium.img",
     });
     fs::write(&path, &disk)?;
@@ -834,11 +859,16 @@ fn ufs_root(
 
 /// Where the medium's inputs are made (`installer/tools/medium-inputs`),
 /// on the build server.
-fn installer_inputs(arch: Arch) -> Result<PathBuf> {
+fn inputs_dir(arch: Arch) -> Result<PathBuf> {
     let home = std::env::var("HOME").map_err(|_| "no HOME")?;
-    let dir = PathBuf::from(home)
+    Ok(PathBuf::from(home)
         .join("abyss/installer-inputs")
-        .join(arch.freebsd_name());
+        .join(arch.freebsd_name()))
+}
+
+/// [`inputs_dir`], with all the medium needs in it.
+fn installer_inputs(arch: Arch) -> Result<PathBuf> {
+    let dir = inputs_dir(arch)?;
     if !dir.join("bundle/abyss-install").is_file()
         || !dir.join("packages/packagesite.pkg").is_file()
         || !dir.join("firmware").is_file()
@@ -938,7 +968,12 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
     if carries("otorongo-")? {
         fs::write(share.join("desktops/otorongo"), "otorongo\n")?;
     }
-    let pkg = fs::read_dir(share.join("packages/All/Hashed"))?
+    stage_pkg(&share.join("packages"), stage)
+}
+
+/// `pkg-static` from the `pkg` of repository `packages`: `pkg(7)`, base's bootstrap, would fetch it.
+fn stage_pkg(packages: &std::path::Path, stage: &std::path::Path) -> Result<()> {
+    let pkg = fs::read_dir(packages.join("All/Hashed"))?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .find(|p| {
@@ -946,7 +981,7 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.starts_with("pkg-"))
         })
-        .ok_or("the medium's packages have no pkg")?;
+        .ok_or("the installer's packages have no pkg")?;
     util::run(
         std::process::Command::new("tar")
             .arg("-xf")
@@ -1405,7 +1440,7 @@ fn add_spec(
 /// `mtree -c` does): a space, a `#`, a backslash, and any byte that is not a
 /// printable ASCII character becomes `\ooo`, so a name such as
 /// `Activity Monitor.app` stays one word.
-fn mtree_name(bytes: &[u8]) -> String {
+pub(crate) fn mtree_name(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     for &b in bytes {
         if b.is_ascii_graphic() && b != b'#' && b != b'\\' {
