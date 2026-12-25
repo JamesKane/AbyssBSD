@@ -8,8 +8,8 @@ network stack they stand on is described in `NETWORKING.md`; bridges, `epair`, `
 |---|---|---|---|
 | `vlan` | an Ethernet interface, a bridge, or a `vlan` | `sys/net/if_vlan.c` | done (§2) |
 | `wg` | UDP, to peers that are found by key | `sys/dev/wg/` (ISC and MIT) | done, speed open under overload (§3) |
-| `lagg` | several Ethernet interfaces | `sys/net/if_lagg.c`, `ieee8023ad_lacp.c` | written, LACP too; to be compared with FreeBSD (§4) |
-| `gif` | IPv4 or IPv6, protocols 4 and 41, 97 for Ethernet | `sys/net/if_gif.c`, `in_gif.c`, `in6_gif.c` | written; to be compared with FreeBSD (§5) |
+| `lagg` | several Ethernet interfaces | `sys/net/if_lagg.c`, `ieee8023ad_lacp.c` | done, with LACP; not yet on hardware (§4) |
+| `gif` | IPv4 or IPv6, protocols 4 and 41, 97 for Ethernet | `sys/net/if_gif.c`, `in_gif.c`, `in6_gif.c` | done; not yet on hardware (§5) |
 
 ## 1. What they share
 
@@ -150,5 +150,10 @@ What differs from FreeBSD:
 ## 6. Tests
 
 Each has host tests beside it (`vlan_tests.rs`), a scenario whose output is compared with FreeBSD 15.2's
-(`tests/diff/scenarios/vlan.sh`, `wg.sh`; `lagg.sh` and `gif.sh` are written and not yet run), and FreeBSD's own (`tests/sys/net/if_vlan.sh`, `if_wg.sh`). `wg` also talks to
-a FreeBSD machine (`cargo xtask --remote netdiff --scenario wg`).
+(`tests/diff/scenarios/vlan.sh`, `wg.sh`, `lagg.sh`, `gif.sh`), and FreeBSD's own (`tests/sys/net/if_vlan.sh`,
+`if_wg.sh`, `if_lagg_test.sh`, `if_gif.sh`). `wg` also talks to a FreeBSD machine (`cargo xtask --remote netdiff
+--scenario wg`). On 2026-12-24 the four scenarios gave what FreeBSD 15.2's gave, and all of FreeBSD's cases for `lagg` and
+`gif` passed in bhyve, those that make, use and destroy a `lagg` from many processes at once included.
+
+`ifdown.sh` compares what every interface shares: the IPv4 routes and ARP entries that go and come back as one goes down
+and up. All of it has run on x86_64 only, and in virtual machines.

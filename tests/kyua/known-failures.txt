@@ -68,19 +68,8 @@ sys/netinet/so_reuseport_lb_test:basic_ipv6      # SO_REUSEPORT_LB groups (NETWO
 sys/netinet/so_reuseport_lb_test:connect_bound   # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
 sys/netinet/so_reuseport_lb_test:connect_not_bound # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
 sys/netinet/udp_bindings:gethostname_jailed      # a jail with ip4.addr: AF_INET jails, P7.8
-sys/net/if_bridge_test:gif # a gif(4) member (not planned, ROADMAP P9)
-sys/net/if_bridge_test:mtu # a gif(4) member (not planned, ROADMAP P9)
 sys/net/if_bridge_test:stp # the spanning tree, which no member joins (compat-deviations)
 sys/net/if_bridge_test:stp_vlan # the spanning tree, which no member joins (compat-deviations)
-sys/net/if_gif:4in4 # gif(4), a P7 non-goal
-sys/net/if_gif:4in6 # gif(4), a P7 non-goal
-sys/net/if_gif:6in4 # gif(4), a P7 non-goal
-sys/net/if_gif:6in6 # gif(4), a P7 non-goal
-sys/net/if_gif:etherip # gif(4), a P7 non-goal
-sys/net/if_gif:etherip6 # gif(4), a P7 non-goal
-sys/net/if_lagg_test:create # lagg(4), a P7 non-goal
-sys/net/if_lagg_test:set_ether # lagg(4), a P7 non-goal
-sys/net/if_lagg_test:updown # lagg(4), a P7 non-goal
 sys/net/if_wg:wg_basic_netmap # netmap(4): not in AbyssBSD
 sys/kern/pdrfork:efault # timing: the child, returning 0, fails the check and races the parent to the results file as on FreeBSD 15.1; whichever write lands last decides, and at parallelism 12 on the Orange Pi 6 Plus it was the child's abort
 sys/kern/mqueue_test:mqueue # mqueuefs: not in AbyssBSD, as not in GENERIC (ROADMAP P9); the Orange Pi 6 Plus's FreeBSD loads mqueuefs.ko, so its baseline runs it; it skips here as on GENERIC
@@ -99,21 +88,6 @@ sbin/nvmecontrol/basic:io_passthru    # timing: fake_lib's /lib/nvmecontrol/fake
 sbin/nvmecontrol/basic:logpage        # timing: fake_lib's /lib/nvmecontrol/fake.so, as admin_passthru
 sbin/nvmecontrol/basic:nsid           # timing: fake_lib's /lib/nvmecontrol/fake.so, as admin_passthru
 sbin/nvmecontrol/basic:reset          # the guest's disk is /dev/nvme0, so the case skips itself (a reset of a disk in use); the baseline's guest had no NVMe disk
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_add_4[dst_inside_24] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_add_4[dst_inside_30] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_add_4[dst_inside_31] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_add_4[dst_outside_30] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_add_4[dst_outside_32] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_add_6[dst_outside_128] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_addr=addr,ifa_local=addr-ip6_dst_outside_128] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_addr=addr,ifa_local=addr-ipv4_dst_inside_30] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_addr=addr,ifa_local=addr-ipv4_dst_outside_32] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_addr=addr-ip6_dst_outside_128] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_addr=addr-ipv4_dst_inside_30] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_addr=addr-ipv4_dst_outside_32] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_local=addr-ip6_dst_outside_128] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_local=addr-ipv4_dst_inside_30] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
-sys/netlink/test_rtnl_ifaddr.py:TestRtNlIfaddrOpsP2p::test_del[ifa_local=addr-ipv4_dst_outside_32] # a gif(4) interface, which the case makes (not planned, ROADMAP P9)
 
 # The Orange Pi 6 Plus's run (P11.6, 2026-12-03)
 lib/libarchive/functional_test:test_archive_string_conversion_fail_c       # FreeBSD 15.1's userland fails it the same way (the amd64 baseline); the board's baseline runs 16-CURRENT's

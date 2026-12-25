@@ -18,11 +18,11 @@ routes:
 127.0.0.1 link#<n> UH lo0
 Destination Gateway Flags Netif
 $ jexec d1 arp -an
-? (10.2.0.9) at <mac> on d0 permanent [ethernet]
-? (10.3.0.1) at <mac> on d0 permanent [ethernet]
+(exit 0)
 ? (10.2.0.1) at <mac> on d0 permanent [ethernet]
 ? (10.2.0.2) at <mac> on d0 expires in <n> seconds [ethernet]
-(exit 0)
+? (10.2.0.9) at <mac> on d0 permanent [ethernet]
+? (10.3.0.1) at <mac> on d0 permanent [ethernet]
 $ jexec d1 ifconfig d0 down
 (exit 0)
 routes:
@@ -32,10 +32,10 @@ routes:
 127.0.0.1 link#<n> UH lo0
 Destination Gateway Flags Netif
 $ jexec d1 arp -an
+(exit 0)
+? (10.2.0.1) at <mac> on d0 permanent [ethernet]
 ? (10.2.0.9) at <mac> on d0 permanent [ethernet]
 ? (10.3.0.1) at <mac> on d0 permanent [ethernet]
-? (10.2.0.1) at <mac> on d0 permanent [ethernet]
-(exit 0)
 $ jexec d1 ping -q -n -c 1 -t 1 10.2.0.2
 PING 10.2.0.2 (10.2.0.2): 56 data bytes
 ping: sendto: No route to host
