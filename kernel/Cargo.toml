@@ -51,6 +51,7 @@ clock = { path = "../sys/clock" }
 kaio = { path = "../sys/aio", package = "aio" }
 devtree = { path = "../lib/firmware/devtree" }
 pci = { path = "../sys/pci" }
+process = { path = "../sys/process" }
 acpi = { path = "../sys/acpi" }
 cpufreq = { path = "../sys/cpufreq" }
 acpi-platform = { path = "../lib/firmware/acpi-platform" }

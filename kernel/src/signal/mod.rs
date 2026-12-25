@@ -41,14 +41,15 @@ pub(crate) mod sigio;
 mod trap;
 
 pub(crate) use machdep::{get_context, prepare_context};
+pub(crate) use process::signal::{Signals, ThreadSignals, cant_mask, valid};
 pub(crate) use trap::trap;
 
-use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 
 use abi::errno::Errno;
 use abi::signal::*;
 use abi::thr::{SIGFASTBLOCK_FLAGS, SIGFASTBLOCK_PEND};
+use process::signal::*;
 use sched::{Sleepable, WaitQueue};
 
 use core::ptr;
@@ -81,11 +82,8 @@ pub(crate) const AST_KTRACE: u32 = 64;
 /// The debugger had the process exit (`TDA_ASYNC_EXIT`).
 pub(crate) const AST_EXIT: u32 = 128;
 
-/// Queued signals a process may have beyond one of each (real-time
-/// signals queue): `kern.sigqueue.max_pending_per_proc`.
-static MAX_QUEUED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(128);
-/// `kern.sigqueue.signal_overflow`: signals the limit turned away.
-static OVERFLOWS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+/// `kern.sigqueue`'s limit and count.
+static LIMITS: Limits = Limits::new();
 
 /// `kern.signosys`: whether a number that is no system call also raises
 /// `SIGSYS` (`kern_nosys`).
@@ -120,10 +118,10 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             "Max pending signals per proc",
             0,
             Value::Int(alloc::boxed::Box::new(|| {
-                i32::try_from(MAX_QUEUED.load(Relaxed)).unwrap_or(i32::MAX)
+                i32::try_from(LIMITS.max.load(Relaxed)).unwrap_or(i32::MAX)
             })),
             sysctl::int_writer(|v| {
-                MAX_QUEUED.store(usize::try_from(v).unwrap_or(0), Relaxed);
+                LIMITS.max.store(usize::try_from(v).unwrap_or(0), Relaxed);
                 Ok(())
             }),
         )
@@ -141,7 +139,7 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             Number::Auto,
             "overflow",
             "Number of signals overflew",
-            Value::Int(alloc::boxed::Box::new(|| OVERFLOWS.load(Relaxed))),
+            Value::Int(alloc::boxed::Box::new(|| LIMITS.overflows.load(Relaxed))),
         )
         .expect("kern.sigqueue.overflow");
         t.add_value(
@@ -180,405 +178,6 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             .expect(name);
         }
     });
-}
-
-/// Default-action properties (FreeBSD's `sigprop`).
-const KILL: u8 = 1;
-const CORE: u8 = 2;
-const STOP: u8 = 4;
-const TTYSTOP: u8 = 8;
-const IGNORE: u8 = 16;
-const CONT: u8 = 32;
-
-/// What `sig` does by default. Signals past `SIGUSR2` end the process.
-const fn prop(sig: u32) -> u8 {
-    match sig {
-        SIGHUP | SIGINT | SIGKILL | SIGPIPE | SIGALRM | SIGTERM | SIGXCPU | SIGXFSZ | SIGVTALRM
-        | SIGPROF | SIGUSR1 | SIGUSR2 => KILL,
-        SIGQUIT | SIGILL | SIGTRAP | SIGABRT | SIGEMT | SIGFPE | SIGBUS | SIGSEGV | SIGSYS => {
-            KILL | CORE
-        }
-        SIGURG | SIGCHLD | SIGIO | SIGWINCH | SIGINFO => IGNORE,
-        SIGSTOP => STOP,
-        SIGTSTP | SIGTTIN | SIGTTOU => STOP | TTYSTOP,
-        SIGCONT => IGNORE | CONT,
-        _ => 0,
-    }
-}
-
-/// Whether `sig` is a valid signal number.
-pub(crate) const fn valid(sig: u32) -> bool {
-    sig >= 1 && sig <= SIG_MAXSIG
-}
-
-fn set_of(sigs: &[u32]) -> Sigset {
-    let mut s = Sigset::default();
-    for &sig in sigs {
-        s.add(sig);
-    }
-    s
-}
-
-/// What no mask blocks.
-pub(crate) fn cant_mask() -> Sigset {
-    set_of(&[SIGKILL, SIGSTOP])
-}
-
-/// What the `sigfastblock` word blocks.
-fn fastblock_mask() -> Sigset {
-    let mut s = Sigset {
-        bits: [u32::MAX; SIG_WORDS],
-    };
-    s.remove(SIGKILL);
-    s.remove(SIGSTOP);
-    s
-}
-
-/// Signals waiting for delivery, and each one's information (FreeBSD's
-/// `sigqueue_t`): a process has one for signals sent to it, and each
-/// thread one for signals sent to that thread.
-///
-/// As FreeBSD's, every signal sent with information queues, standard
-/// ones too, up to `kern.sigqueue.max_pending_per_proc`; past that, and
-/// for `SIGKILL` and `SIGSTOP`, a signal is pending without information
-/// (`sq_kill`), and one a debugger handed on (`KSI_PTRACE`) is still
-/// marked so (`sq_ptrace`). A child's `SIGCHLD` waits once, its
-/// information brought up to date (the child's own `p_ksi`).
-#[derive(Clone, Default)]
-pub(crate) struct Queue {
-    pending: Sigset,
-    /// Oldest first.
-    info: VecDeque<Queued>,
-    /// Pending without information (`sq_kill`).
-    bare: Sigset,
-    /// Handed on by a debugger, without information (`sq_ptrace`).
-    ptrace: Sigset,
-}
-
-/// One queued signal's information, and whether a debugger handed it on
-/// (`KSI_PTRACE`): it goes to its action without stopping again.
-#[derive(Clone, Copy)]
-struct Queued {
-    info: Siginfo,
-    ptrace: bool,
-}
-
-impl Queue {
-    pub(crate) fn pending(&self) -> Sigset {
-        self.pending
-    }
-
-    fn add(&mut self, info: Siginfo) -> Result<(), Errno> {
-        self.add_as(info, false)
-    }
-
-    /// Queues `info`, handed on by a debugger if `ptrace` (FreeBSD's
-    /// `sigqueue_add`).
-    fn add_as(&mut self, info: Siginfo, ptrace: bool) -> Result<(), Errno> {
-        let sig = info.si_signo.cast_unsigned();
-        if sig == SIGKILL || sig == SIGSTOP {
-            self.bare.add(sig);
-            if ptrace {
-                self.ptrace.add(sig);
-            }
-            self.pending.add(sig);
-            return Ok(());
-        }
-        // A child's state change: its one `SIGCHLD`, brought up to date.
-        if sig == SIGCHLD
-            && (code::CLD_EXITED..=code::CLD_CONTINUED).contains(&info.si_code)
-            && let Some(q) = self.info.iter_mut().find(|q| {
-                q.info.si_signo == info.si_signo
-                    && q.info.si_pid == info.si_pid
-                    && (code::CLD_EXITED..=code::CLD_CONTINUED).contains(&q.info.si_code)
-            })
-        {
-            q.info = info;
-            return Ok(());
-        }
-        if self.info.len() >= MAX_QUEUED.load(core::sync::atomic::Ordering::Relaxed) {
-            OVERFLOWS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            // Only `sigqueue` hears of it; the rest wait without
-            // information.
-            if info.si_code == code::SI_QUEUE && !ptrace {
-                return Err(Errno::EAGAIN);
-            }
-            if ptrace {
-                self.ptrace.add(sig);
-            } else {
-                self.bare.add(sig);
-            }
-            self.pending.add(sig);
-            return Ok(());
-        }
-        self.info.push_back(Queued { info, ptrace });
-        self.pending.add(sig);
-        Ok(())
-    }
-
-    /// Drops `child`'s state-change `SIGCHLD`, which waits once
-    /// ([`add_as`](Self::add_as)); `SIGCHLD` stays pending while another
-    /// does.
-    fn take_child(&mut self, child: i32) {
-        let is_child = |q: &Queued| {
-            q.info.si_signo == SIGCHLD.cast_signed()
-                && q.info.si_pid == child
-                && (code::CLD_EXITED..=code::CLD_CONTINUED).contains(&q.info.si_code)
-        };
-        let Some(at) = self.info.iter().position(is_child) else {
-            return;
-        };
-        self.info.remove(at);
-        let more = self.bare.has(SIGCHLD)
-            || self.ptrace.has(SIGCHLD)
-            || self
-                .info
-                .iter()
-                .any(|q| q.info.si_signo == SIGCHLD.cast_signed());
-        if !more {
-            self.pending.remove(SIGCHLD);
-        }
-    }
-
-    /// Takes one pending `sig` (FreeBSD's `sigqueue_get`): one handed on
-    /// without information first, then one without, then the oldest
-    /// information. It stays pending while more wait.
-    fn take(&mut self, sig: u32) -> Option<Siginfo> {
-        self.take_marked(sig).map(|(i, _)| i)
-    }
-
-    /// [`take`](Self::take), and whether a debugger handed it on.
-    fn take_marked(&mut self, sig: u32) -> Option<(Siginfo, bool)> {
-        if !self.pending.has(sig) {
-            return None;
-        }
-        let signo = sig.cast_signed();
-        let bare = Siginfo {
-            si_signo: signo,
-            ..Siginfo::default()
-        };
-        let mut count = 0;
-        let mut got = None;
-        if self.ptrace.has(sig) {
-            count += 1;
-            self.ptrace.remove(sig);
-            got = Some((bare, true));
-        }
-        if self.bare.has(sig) {
-            count += 1;
-            if count == 1 {
-                self.bare.remove(sig);
-                got = Some((bare, false));
-            }
-        }
-        let mut i = 0;
-        while i < self.info.len() {
-            if self.info[i].info.si_signo == signo {
-                if count == 0 {
-                    let q = self.info.remove(i).unwrap_or(Queued {
-                        info: bare,
-                        ptrace: false,
-                    });
-                    got = Some((q.info, q.ptrace));
-                    count += 1;
-                    continue;
-                }
-                count += 1;
-                if count > 1 {
-                    break;
-                }
-            }
-            i += 1;
-        }
-        if count <= 1 {
-            self.pending.remove(sig);
-        }
-        Some(got.unwrap_or((bare, false)))
-    }
-
-    /// Whether the `sig` [`take`](Self::take) would give next is one a
-    /// debugger handed on.
-    fn next_handed_on(&self, sig: u32) -> bool {
-        if self.ptrace.has(sig) {
-            return true;
-        }
-        if self.bare.has(sig) {
-            return false;
-        }
-        let signo = sig.cast_signed();
-        self.info
-            .iter()
-            .find(|q| q.info.si_signo == signo)
-            .is_some_and(|q| q.ptrace)
-    }
-
-    /// Puts a signal taken off back at the head, marked handed on
-    /// (`KSI_HEAD`, `KSI_PTRACE`).
-    fn put_back(&mut self, info: Siginfo) {
-        let sig = info.si_signo.cast_unsigned();
-        if sig == SIGKILL || sig == SIGSTOP {
-            self.bare.add(sig);
-            self.ptrace.add(sig);
-        } else {
-            self.info.push_front(Queued { info, ptrace: true });
-        }
-        self.pending.add(sig);
-    }
-
-    /// Drops every pending `sig`.
-    fn discard(&mut self, sig: u32) {
-        let signo = sig.cast_signed();
-        self.info.retain(|q| q.info.si_signo != signo);
-        self.pending.remove(sig);
-        self.bare.remove(sig);
-        self.ptrace.remove(sig);
-    }
-}
-
-/// A process's signal state: the dispositions (FreeBSD's `sigacts`) and
-/// the signals sent to the process as a whole.
-#[derive(Clone)]
-pub(crate) struct Signals {
-    /// Indexed by signal number minus one. On the heap: 4 KiB that would
-    /// otherwise make every `Process` built on a kernel stack that much
-    /// bigger.
-    actions: alloc::boxed::Box<[Sigaction]>,
-    pub(crate) queue: Queue,
-}
-
-impl Signals {
-    /// The state of a process with nothing set.
-    pub(crate) fn new() -> Self {
-        Self {
-            actions: alloc::vec![Sigaction::default(); SIG_MAXSIG as usize].into_boxed_slice(),
-            queue: Queue::default(),
-        }
-    }
-
-    /// A forked child's: the dispositions; nothing pending.
-    pub(crate) fn forked(&self) -> Self {
-        Self {
-            actions: self.actions.clone(),
-            queue: Queue::default(),
-        }
-    }
-
-    /// After exec: caught signals go back to their defaults; pending
-    /// signals stay.
-    pub(crate) fn exec(&mut self) {
-        for a in &mut self.actions {
-            if a.sa_handler != SIG_IGN {
-                *a = Sigaction::default();
-            }
-        }
-    }
-
-    pub(crate) fn action(&self, sig: u32) -> Sigaction {
-        self.actions[(sig - 1) as usize]
-    }
-
-    /// Sets `sig`'s action (`sigaction`). The caller drops pending signals
-    /// it now ignores ([`discard_ignored`]).
-    fn set_action(&mut self, sig: u32, mut a: Sigaction) {
-        a.sa_mask = a.sa_mask.minus(cant_mask());
-        self.actions[(sig - 1) as usize] = a;
-    }
-
-    /// Whether posting `sig` drops it (FreeBSD's `ps_sigignore`).
-    fn ignored(&self, sig: u32) -> bool {
-        let h = self.action(sig).sa_handler;
-        h == SIG_IGN || (h == SIG_DFL && prop(sig) & IGNORE != 0)
-    }
-
-    /// Whether a handler catches `sig`.
-    fn caught(&self, sig: u32) -> bool {
-        self.action(sig).sa_handler > SIG_IGN
-    }
-
-    /// The signals ignored and the signals caught (`ki_sigignore`,
-    /// `ki_sigcatch`).
-    pub(crate) fn dispositions(&self) -> (Sigset, Sigset) {
-        let (mut ignored, mut caught) = (Sigset::default(), Sigset::default());
-        for sig in 1..=SIG_MAXSIG {
-            // `SIGCONT` at its default counts as ignored only when set so
-            // (`sigdflt`'s `ps_sigignore`, which leaves it out).
-            let dfl_cont = sig == abi::signal::SIGCONT && self.action(sig).sa_handler == SIG_DFL;
-            if self.ignored(sig) && !dfl_cont {
-                ignored.add(sig);
-            } else if self.caught(sig) {
-                caught.add(sig);
-            }
-        }
-        (ignored, caught)
-    }
-
-    pub(crate) fn pending(&self) -> Sigset {
-        self.queue.pending
-    }
-}
-
-/// A thread's signal state, under its own lock, taken after the
-/// process's [`Signals`] lock when both are held.
-#[derive(Clone)]
-pub(crate) struct ThreadSignals {
-    /// Blocked signals.
-    pub(crate) mask: Sigset,
-    /// The `sigfastblock` word's address, 0 for none.
-    pub(crate) fastblock: u64,
-    /// Signals sent to this thread.
-    pub(crate) queue: Queue,
-    /// The alternate signal stack (`ss_flags` `SS_DISABLE` when none).
-    pub(crate) altstack: StackT,
-    /// The mask to restore once a handler's frame is built (FreeBSD's
-    /// `td_oldsigmask`, set by `sigsuspend` and `sigtimedwait`).
-    saved_mask: Option<Sigset>,
-}
-
-impl ThreadSignals {
-    /// A thread with nothing blocked and no alternate stack.
-    pub(crate) fn new() -> Self {
-        Self {
-            mask: Sigset::default(),
-            fastblock: 0,
-            queue: Queue::default(),
-            altstack: StackT {
-                ss_flags: SS_DISABLE,
-                ..StackT::default()
-            },
-            saved_mask: None,
-        }
-    }
-
-    /// A forked child's thread: the mask, the alternate stack, and the
-    /// `sigfastblock` word; nothing pending.
-    pub(crate) fn forked(&self) -> Self {
-        Self {
-            mask: self.mask,
-            fastblock: self.fastblock,
-            altstack: self.altstack,
-            ..Self::new()
-        }
-    }
-
-    /// A thread `thr_new` creates: the creator's mask (FreeBSD's
-    /// `td_startcopy`); no alternate stack and no `sigfastblock` word
-    /// (`TDP_SIGFASTBLOCK` is not copied; libthr sets the new thread's).
-    pub(crate) fn created(&self) -> Self {
-        Self {
-            mask: self.mask,
-            ..Self::new()
-        }
-    }
-
-    /// After exec: the alternate stack and the `sigfastblock` word are
-    /// forgotten; the mask and pending signals stay.
-    pub(crate) fn exec(&mut self) {
-        self.fastblock = 0;
-        self.altstack = StackT {
-            ss_flags: SS_DISABLE,
-            ..StackT::default()
-        };
-    }
 }
 
 /// A copy of this thread's FP/SIMD registers (the kernel never uses
@@ -879,7 +478,7 @@ pub(crate) fn requeue(p: &Process, t: Option<&UserThread>, info: Siginfo, handed
         if handed_on {
             q.put_back(info);
         } else {
-            let _ = q.add(info);
+            let _ = q.add(info, &LIMITS);
         }
     };
     match t {
@@ -1013,11 +612,11 @@ fn send_as(
             let target = match to {
                 Some(t) => {
                     let mut ts = t.sig.lock();
-                    ts.queue.add_as(info, ptrace)?;
+                    ts.queue.add_as(info, ptrace, &LIMITS)?;
                     Some((Arc::clone(t), ts.mask.has(sig)))
                 }
                 None => {
-                    st.queue.add_as(info, ptrace)?;
+                    st.queue.add_as(info, ptrace, &LIMITS)?;
                     sigtd_masked(p, sig)
                 }
             };
@@ -1161,7 +760,7 @@ fn next(t: &UserThread) -> Option<Next> {
     let mut st = p.signals.lock();
     let mut ts = t.sig.lock();
     loop {
-        let ready = st.pending().union(ts.queue.pending()).minus(ts.mask);
+        let ready = st.ready(&ts);
         let Some(sig) = ready.minus(fast).first() else {
             // A `sigsuspend` whose signal reached no handler gets its
             // mask back.
@@ -1175,11 +774,7 @@ fn next(t: &UserThread) -> Option<Next> {
             }
             return None;
         };
-        let (info, handed_on) = ts
-            .queue
-            .take_marked(sig)
-            .or_else(|| st.queue.take_marked(sig))
-            .unwrap_or_default();
+        let (info, handed_on) = st.take(&mut ts, sig).unwrap_or_default();
         // Traced: every signal goes by the debugger first (`sigprocess`),
         // but one it handed on.
         if !handed_on && crate::ptrace::wants_signal(p) {
@@ -1544,7 +1139,7 @@ fn handle(
         }
         ts.mask = m.minus(cant_mask());
         if action.sa_flags & SA_RESETHAND != 0 && sig != SIGILL && sig != SIGTRAP {
-            st.actions[(sig - 1) as usize] = Sigaction::default();
+            st.reset(sig);
         }
         // Only what is pending for the process and newly blocked here
         // can need another thread.
@@ -1564,10 +1159,7 @@ pub(crate) fn recheck(t: &UserThread) {
     let deliverable = {
         let st = t.process().signals.lock();
         let ts = t.sig.lock();
-        !st.pending()
-            .union(ts.queue.pending())
-            .minus(ts.mask)
-            .is_empty()
+        !st.ready(&ts).is_empty()
     };
     if deliverable {
         sched::current_thread().interrupt(AST_SIGNAL);
@@ -1591,7 +1183,7 @@ pub(crate) fn set_mask(t: &UserThread, mask: Sigset) -> Sigset {
             // Pending for the process and newly blocked here: another
             // thread's to take.
             pending.intersect(ts.mask.minus(old)),
-            !pending.union(ts.queue.pending()).minus(ts.mask).is_empty(),
+            !st.ready(&ts).is_empty(),
         )
     };
     if !blocked.is_empty() {
@@ -1637,7 +1229,7 @@ fn remote_interruption(p: &Process, t: &UserThread) -> Option<Errno> {
     }
     let st = p.signals.lock();
     let ts = t.sig.lock();
-    let ready = st.pending().union(ts.queue.pending()).minus(ts.mask);
+    let ready = st.ready(&ts);
     let sig = ready.first()?;
     Some(
         if st.caught(sig) && st.action(sig).sa_flags & SA_RESTART != 0 {
@@ -1675,22 +1267,13 @@ fn interrupted_by(s: &Sleepable) -> (Option<Errno>, bool) {
         let fast = fastblocked(&t);
         let mut st = p.signals.lock();
         let mut ts = t.sig.lock();
-        let ready = st.pending().union(ts.queue.pending()).minus(ts.mask);
+        let ready = st.ready(&ts);
         let Some(sig) = ready.minus(fast).first() else {
             return (None, stopped);
         };
         // Traced: the debugger sees it here, in the sleep (`cursig`).
-        let handed_on = if ts.queue.pending().has(sig) {
-            ts.queue.next_handed_on(sig)
-        } else {
-            st.queue.next_handed_on(sig)
-        };
-        if !handed_on && crate::ptrace::wants_signal(p) {
-            let info = ts
-                .queue
-                .take(sig)
-                .or_else(|| st.queue.take(sig))
-                .unwrap_or_default();
+        if !st.next_handed_on(&ts, sig) && crate::ptrace::wants_signal(p) {
+            let (info, _) = st.take(&mut ts, sig).unwrap_or_default();
             drop(ts);
             drop(st);
             crate::ptrace::signal_stop(s, &t, sig, info);
@@ -1703,9 +1286,7 @@ fn interrupted_by(s: &Sleepable) -> (Option<Errno>, bool) {
             continue;
         }
         if action.sa_handler == SIG_DFL && prop(sig) & STOP != 0 {
-            if ts.queue.take(sig).is_none() {
-                st.queue.take(sig);
-            }
+            let _ = st.take(&mut ts, sig);
             drop(ts);
             drop(st);
             // An orphaned group's terminal stops are dropped (looked up
@@ -1870,13 +1451,11 @@ pub(crate) fn restore_mask(t: &UserThread) {
 /// Whether a signal from POSIX timer `id` waits for delivery to `p` or
 /// one of its threads (`KSI_ONQ` of the timer's `ksiginfo`).
 pub(crate) fn timer_queued(p: &Process, id: i32) -> bool {
-    let mine = |q: &Queued| q.info.si_code == code::SI_TIMER && q.info.si_trapno == id;
-    if p.signals.lock().queue.info.iter().any(mine) {
+    let mine = |i: &Siginfo| i.si_code == code::SI_TIMER && i.si_trapno == id;
+    if p.signals.lock().queue.any(mine) {
         return true;
     }
-    p.threads()
-        .iter()
-        .any(|t| t.sig.lock().queue.info.iter().any(mine))
+    p.threads().iter().any(|t| t.sig.lock().queue.any(mine))
 }
 
 /// Takes a pending signal in `set` sent to thread `t` or its process (the
@@ -1884,10 +1463,5 @@ pub(crate) fn timer_queued(p: &Process, id: i32) -> bool {
 pub(crate) fn take_from(t: &UserThread, set: Sigset) -> Option<Siginfo> {
     let mut st = t.process().signals.lock();
     let mut ts = t.sig.lock();
-    let sig = st
-        .pending()
-        .union(ts.queue.pending())
-        .intersect(set)
-        .first()?;
-    ts.queue.take(sig).or_else(|| st.queue.take(sig))
+    st.take_in(&mut ts, set)
 }

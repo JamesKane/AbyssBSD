@@ -1,6 +1,6 @@
 # The process core as a crate
 
-Status: proposed, not built
+Status: step 1 of three is built (`sys/process`: signal dispositions and queues); the rest is proposed
 
 What the process code in `kernel/` consists of, which part of it can be a crate with tests on the host, and
 in what order to move it. The aim is the one `sys/umtx`, `sys/event` and `sys/vm` meet already: the rules in
@@ -18,13 +18,12 @@ Behavior reference: FreeBSD's `sys/kern/kern_fork.c`, `kern_exit.c`, `kern_proc.
 | Relations: parents, children, reapers, orphans of a debugger, groups, sessions | `Tree`, `setsid`, `setpgid`, `pgrp_orphaned` | pids and a few flags | Yes |
 | Life: from `fork` to the last reference to a zombie | `exited`, `zombie`, `reaped`, `status`, `zref`, `pd_files`; part of `exit`, `wait_child`, `pdwait`, `ProcDesc` | the relations; whom to signal and wake | Yes |
 | Stops and single-threading | `Job`, `suspension`, `park`, `single`, `begin_stop`, ... | thread ids and counts; wakes and interrupts threads | Yes |
-| Pending signals and dispositions | `Queue`, `Signals`, `ThreadSignals` in `signal/mod.rs` | `lib/base/abi` only | Yes |
+| Pending signals and dispositions | `Queue`, `Signals`, `ThreadSignals` in `sys/process/src/signal.rs` | `lib/base/abi` only | In the crate |
 | Whom a signal goes to, what the next one does | `send_as`, `next` in `signal/mod.rs` | the above, `ptrace`'s flags | Later: tracing has to be settled first |
 | `fork`, `exec`, the resources `exit` gives back | `create`, `fork_with`, `exec`, `load_image`, `exit` | about 20 modules: files, memory, credentials, ktrace, timers, AIO, terminals, jails | No |
 | Accessors of what a process owns | most of the rest | the owner of each thing | No |
 
-There are no unit tests for any of it: `sched` has 15, `event` 16, `umtx` 13, `vm` 154, processes none. They are
-tested by booting (`tests/user/`, kyua).
+Only the signal queues and dispositions have unit tests. The rest is tested by booting (`tests/user/`, kyua).
 
 ## 2. What is wrong with it
 
@@ -66,7 +65,8 @@ the state, and are at the edge already (`kernel/src/kinfo`).
   that finding one is no walk.
 - **`Job`**: what stops a process or holds its threads, and what its parent has yet to hear. The same form: `park(tid)`,
   `stop(sig)`, `single(tid, mode)` say whether to wait, whom to interrupt, whom to tell.
-- **`Signals`** and its queues, moved as they are.
+- **`Signals`** and its queues, with what a process and one of its threads have between them: what is ready, and which
+  signal is taken next. In the crate.
 
 What hot paths read without a lock (`suspending`, `traced`, `capmode`, `space_id`) stays in `Process`. A copy of the life, for
 `is_zombie` and `has_exited`, is written in one place, with the family locked.
@@ -82,15 +82,28 @@ after each:
 
 | Step | What | Checked by |
 |---|---|---|
-| 1 | `Signals` and its queues to `sys/process` | unit tests; `tests/user/signals.c` |
+| 1 (built) | `Signals` and its queues in `sys/process` | unit tests; `tests/user/signals.c` |
 | 2 | `Job` | unit tests; `threads`, `ptrace`, kyua's `ptrace_test` |
 | 3 | `Family` with `Life`, the largest: `Tree`, `zref`, the tree half of `exit`, `wait_child`, `ProcDesc`, groups and sessions | the random test; `pdfork`, `pdopen`, `exitrace`, `procstate`, kyua's `sys/kern` |
 
-Each step can be merged by itself. Step 1 is small and shows whether the form fits. Step 3 is where the value is: it
+Each step can be merged by itself. Step 3 is where the value is: it
 replaces the flags and the walks.
 
 **Cost.** Nothing here is on the system call path. `fork`, `exec` and `exit` are measured by the process suite, and have to stay
 within the 2% bound; step 3 should make `exit` cheaper on a system with many processes.
+
+**Where signals differ from FreeBSD.** The rules of step 1 are those the kernel had; compared with 15.2's `kern_sig.c`, they
+differ in these, all from reading:
+
+| Ours | FreeBSD |
+|---|---|
+| `exec` leaves an ignored `SIGCHLD` ignored | It goes back to its default (`execsigs`), so a program started that way can collect its children |
+| `SIGCONT` is dropped when sent, unless caught | It is never in `ps_sigignore`: a blocked one waits, for `sigwait` and `sigpending` |
+| The limit on queued signals is each queue's, and counts a child's `SIGCHLD`, timers and AIO | It is the process's, its threads' queues included, and these have a place of their own (`KSI_EXT`) |
+| A child's `SIGCHLD` has `si_uid` 0 | The child's real user (`sigparent`) |
+| `sigaction` takes any flags and gives them back | Unknown ones with a handler are `EINVAL`; `SA_SIGINFO` goes without a handler, `SA_NOCLD*` for all but `SIGCHLD`; a signal never set reports `SA_RESTART` |
+| A `SIGSTOP` the debugger hands on is queued twice, so that the debugger would see it again | Once (`sq_kill`) |
+| A terminal's stop sent to an orphaned group is dropped also while blocked, and cancels a pending `SIGCONT` | It waits if blocked; a dropped one cancels nothing (`tdsendsignal`) |
 
 **Left out.** Tracing (`ptrace.rs`, 2,392 lines) reaches into all three; it keeps using them through `Process`. Moving `send_as`
 and `next` is decided after step 2.
