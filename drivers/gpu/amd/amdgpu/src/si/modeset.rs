@@ -18,7 +18,8 @@
 //! The same table sets the display engine's clock, and starts the generator
 //! anew for it: with the controller stopped and the wires off, only for a mode
 //! that needs another than runs ([`display_clock`]). The reference does it
-//! once, before it sets any.
+//! once, before it sets any; so does [`start`], after a reset, which leaves
+//! the generator stopped and the outputs as no firmware has set them up.
 
 use displayport::aux::Aux;
 use displayport::dpcd::{Caps, Drive, Rate};
@@ -26,7 +27,7 @@ use displayport::link::{Limits, Link};
 use displayport::train::{self, Pattern, Source, train, wake};
 use kms_check::Mode;
 
-use super::outputs::{Output, SideChannel};
+use super::outputs::{Output, SideChannel, encoder_block};
 use super::survey::DISPLAY_OFFSETS;
 use crate::atom::{self, Interpreter};
 use crate::regs::Window;
@@ -49,7 +50,7 @@ const GENERATOR_STATE: [u32; 3] = [0x1707, 0x1702, 0x170e];
 
 /// The video BIOS's own clock for the display engine, in kHz, and the most the
 /// reference sets.
-const LOWER: u32 = 500_000;
+pub const LOWER: u32 = 500_000;
 /// Also the highest pixel clock: the engine shows one pixel a tick.
 pub const HIGHEST: u32 = 600_000;
 
@@ -191,6 +192,7 @@ enum Encoder {
 enum Wires {
     Disable = 0,
     Enable = 1,
+    Initialise = 7,
     Drive = 11,
 }
 
@@ -261,6 +263,82 @@ pub struct Path<'a, B: atom::Io> {
     pub depth: Option<u8>,
 }
 
+/// Runs a table with the first of its parameters given, the rest being 0.
+fn run<B: atom::Io>(
+    image: &Image,
+    bios: &B,
+    table: Table,
+    parameters: &[u32],
+) -> Result<(), Error> {
+    let mut all = [0; 16];
+    for (to, from) in all.iter_mut().zip(parameters) {
+        *to = *from;
+    }
+    Interpreter::new(image, bios)
+        .run(table.0, &mut all)
+        .map_err(|e| Error::Table(table.0, e))
+}
+
+/// `amdgpu_atombios_encoder_setup_dig_transmitter`'s parameters: the wires
+/// are numbered as encoder blocks are.
+fn wires(
+    output: &Output,
+    action: Wires,
+    block: u8,
+    encoder: u8,
+    link: (u32, u8),
+    drive: u8,
+) -> [u32; 3] {
+    const COHERENT: u8 = 1 << 1;
+    let (khz, lanes) = link;
+    let source = match action {
+        Wires::Initialise => 0,
+        _ => GENERATOR << 2,
+    };
+    let [low, high] = tens(khz).to_le_bytes();
+    let plug = (output.pin + 1) << 4;
+    #[allow(clippy::cast_possible_truncation, reason = "the object's number")]
+    let connector = output.connector as u8;
+    [
+        word(low, high, block, action as u8),
+        word(lanes, connector, 0, COHERENT | source | plug),
+        word(1 << encoder, drive, 0, 0),
+    ]
+}
+
+/// Has the generator run the display engine at `engine_khz`.
+fn start_generator<B: atom::Io>(image: &Image, bios: &B, engine_khz: u32) -> Result<(), Error> {
+    let parameters = [engine_khz / 10, 0, word(GENERATOR, 0, 0, 0), 0];
+    run(image, bios, PIXEL_CLOCK, &parameters)
+}
+
+/// Sets up what the firmware did before it showed a picture, on a GPU that
+/// was reset: the wires of all `outputs`, and the display engine's clock
+/// (`dce_v6_0_hw_init`). No controller is on.
+///
+/// # Errors
+///
+/// [`Error`], the first one: the rest is set up nevertheless.
+pub fn start<B: atom::Io>(
+    image: &Image,
+    bios: &B,
+    outputs: &[Output],
+    engine_khz: u32,
+) -> Result<(), Error> {
+    let mut result = Ok(());
+    for output in outputs {
+        let set_up = encoder_block(output)
+            .ok_or(Error::Encoder(output.encoder))
+            .and_then(|block| {
+                let parameters = wires(output, Wires::Initialise, block, 0, (0, 0), 0);
+                run(image, bios, TRANSMITTER, &parameters)
+            });
+        result = result.and(set_up);
+    }
+    let generator = start_generator(image, bios, engine_khz);
+    result.and(generator)
+}
+
 /// Bytes as a table's parameter.
 const fn word(a: u8, b: u8, c: u8, d: u8) -> u32 {
     u32::from_le_bytes([a, b, c, d])
@@ -287,13 +365,7 @@ struct Transmitter<'a, 'p, B: atom::Io> {
 
 impl<B: atom::Io> Path<'_, B> {
     fn run(&self, table: Table, parameters: &[u32]) -> Result<(), Error> {
-        let mut all = [0; 16];
-        for (to, from) in all.iter_mut().zip(parameters) {
-            *to = *from;
-        }
-        Interpreter::new(self.image, self.bios)
-            .run(table.0, &mut all)
-            .map_err(|e| Error::Table(table.0, e))
+        run(self.image, self.bios, table, parameters)
     }
 
     /// A table that takes the controller and one byte more.
@@ -301,19 +373,8 @@ impl<B: atom::Io> Path<'_, B> {
         self.run(table, &[word(self.controller, value, 0, 0)])
     }
 
-    /// `dce_v6_0_pick_dig_encoder`.
     fn block(&self) -> Result<u8, Error> {
-        let second = match self.output.encoder >> 8 & 7 {
-            1 => 0,
-            2 => 1,
-            _ => return Err(Error::Encoder(self.output.encoder)),
-        };
-        match self.output.encoder & 0xff {
-            0x1e => Ok(second),
-            0x20 => Ok(2 + second),
-            0x21 => Ok(4 + second),
-            _ => Err(Error::Encoder(self.output.encoder)),
-        }
+        encoder_block(&self.output).ok_or(Error::Encoder(self.output.encoder))
     }
 
     /// What the wires can carry for this monitor.
@@ -418,6 +479,19 @@ impl<B: atom::Io> Path<'_, B> {
         wires.failed.get().map_or(Ok(()), Err)
     }
 
+    /// Ends the picture: the output off, then the controller, in the order of
+    /// the reference's before a reset (`amdgpu_display_suspend_helper`).
+    ///
+    /// # Errors
+    ///
+    /// [`Error`], the first one: the rest is turned off nevertheless.
+    pub fn stop(&self, mode: &Mode) -> Result<(), Error> {
+        let output = self.turn_off(mode);
+        let blank = self.switch(BLANK, 1);
+        let controller = self.switch(ENABLE, 0);
+        output.and(blank).and(controller)
+    }
+
     /// Has the controller run `mode`, held, with the encoder and wires off.
     fn run_controller(
         &self,
@@ -455,7 +529,7 @@ impl<B: atom::Io> Path<'_, B> {
         if let Some(khz) = engine_khz {
             // Nothing runs from the generator while it starts.
             wires.turn_off();
-            self.run(PIXEL_CLOCK, &[khz / 10, 0, word(GENERATOR, 0, 0, 0), 0])?;
+            start_generator(self.image, self.bios, khz)?;
         }
         self.run(
             PIXEL_CLOCK,
@@ -553,22 +627,18 @@ impl<B: atom::Io> Transmitter<'_, '_, B> {
         ));
     }
 
-    /// `amdgpu_atombios_encoder_setup_dig_transmitter`.
     fn wires(&self, action: Wires, drive: u8) {
-        const COHERENT: u8 = 1 << 1;
         let link = self.link.get();
-        let [low, high] = tens(link.rate.khz()).to_le_bytes();
-        let plug = (self.path.output.pin + 1) << 4;
-        #[allow(clippy::cast_possible_truncation, reason = "the object's number")]
-        let connector = self.path.output.connector as u8;
-        self.note(self.path.run(
-            TRANSMITTER,
-            &[
-                word(low, high, self.block, action as u8),
-                word(link.lanes, connector, 0, COHERENT | GENERATOR << 2 | plug),
-                word(1 << self.block, drive, 0, 0),
-            ],
-        ));
+        let link = (link.rate.khz(), link.lanes);
+        let parameters = wires(
+            &self.path.output,
+            action,
+            self.block,
+            self.block,
+            link,
+            drive,
+        );
+        self.note(self.path.run(TRANSMITTER, &parameters));
     }
 }
 

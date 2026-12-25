@@ -80,6 +80,44 @@ pub fn running<W: Window + ?Sized>(w: &W) -> bool {
     read(w, FIRMWARE_FLAGS) & 1 != 0
 }
 
+/// A register of a mailbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Message,
+    Argument,
+    Response,
+}
+
+/// The firmware's mailbox, wherever a chip has it.
+pub trait Mailbox {
+    /// Reads `slot`.
+    fn get(&self, slot: Slot) -> u32;
+    /// Writes `slot`.
+    fn set(&self, slot: Slot, value: u32);
+}
+
+/// The mailbox of version 13.0.5, through the index and data pair.
+struct Indirect<'a, W: Window + ?Sized>(&'a W);
+
+impl<W: Window + ?Sized> Indirect<'_, W> {
+    const fn address(slot: Slot) -> u32 {
+        match slot {
+            Slot::Message => MESSAGE,
+            Slot::Argument => ARGUMENT,
+            Slot::Response => RESPONSE,
+        }
+    }
+}
+
+impl<W: Window + ?Sized> Mailbox for Indirect<'_, W> {
+    fn get(&self, slot: Slot) -> u32 {
+        read(self.0, Self::address(slot))
+    }
+    fn set(&self, slot: Slot, value: u32) {
+        write(self.0, Self::address(slot), value);
+    }
+}
+
 /// Sends message `msg` with argument `arg` and returns what the firmware
 /// gives back in the argument register (04 section 2). `polls` looks at the
 /// response at most, `pause_us` between them; a busy answer is retried after
@@ -99,36 +137,42 @@ pub fn send<W: Window + ?Sized>(
     if !running(w) {
         return Err(Error::NotRunning);
     }
+    exchange(&Indirect(w), msg, arg, polls, pause_us)
+}
+
+/// [`send`] through any mailbox, to a firmware known to run.
+///
+/// # Errors
+///
+/// As [`send`].
+pub fn exchange(
+    m: &dyn Mailbox,
+    msg: u32,
+    arg: u32,
+    polls: u32,
+    pause_us: &dyn Fn(u32),
+) -> Result<u32, Error> {
+    let answered = || {
+        for _ in 0..polls {
+            let answer = m.get(Slot::Response);
+            if answer != 0 {
+                return Ok(answer);
+            }
+            pause_us(1);
+        }
+        Err(Error::Timeout)
+    };
     let mut busy = 0;
     loop {
         // 1. The previous message is done when the response is not zero.
-        let mut ready = false;
-        for _ in 0..polls {
-            if read(w, RESPONSE) != 0 {
-                ready = true;
-                break;
-            }
-            pause_us(1);
-        }
-        if !ready {
-            return Err(Error::Timeout);
-        }
+        answered()?;
         // 2. to 4.: the response cleared, the argument, the message.
-        write(w, RESPONSE, 0);
-        write(w, ARGUMENT, arg);
-        write(w, MESSAGE, msg);
+        m.set(Slot::Response, 0);
+        m.set(Slot::Argument, arg);
+        m.set(Slot::Message, msg);
         // 5. The answer.
-        let mut answer = 0;
-        for _ in 0..polls {
-            answer = read(w, RESPONSE);
-            if answer != 0 {
-                break;
-            }
-            pause_us(1);
-        }
-        match answer {
-            0 => return Err(Error::Timeout),
-            0x01 => return Ok(read(w, ARGUMENT)),
+        match answered()? {
+            0x01 => return Ok(m.get(Slot::Argument)),
             0xff => return Err(Error::Failed),
             0xfe => return Err(Error::Unknown),
             0xfd => return Err(Error::Prerequisites),

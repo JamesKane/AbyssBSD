@@ -1761,6 +1761,72 @@ pub(crate) fn sleep(
     }
 }
 
+/// [`sleep`] for one who holds what others need, as a thread that waits for a file system's
+/// daemon with a vnode locked: a stop does not take effect here but on the way out
+/// (FreeBSD's `sigdeferstop`), and with `killed_only` no signal but `SIGKILL` ends it (its
+/// `SIGFILLSET` around `msleep`). What was pending still is, and is looked at on the way out.
+pub(crate) fn sleep_deferring(
+    s: &Sleepable,
+    q: &WaitQueue,
+    cond: &mut dyn FnMut() -> bool,
+    ns: Option<u64>,
+    killed_only: bool,
+) -> Result<Woke, Errno> {
+    let deadline = ns.map(|ns| crate::time::now_ns().saturating_add(ns));
+    let mut deferred = false;
+    let r = loop {
+        let left = deadline.map(|d| d.saturating_sub(crate::time::now_ns()));
+        match crate::time::wait_interruptible(s, q, &mut *cond, left) {
+            Wait::Done => break Ok(Woke::Done),
+            Wait::TimedOut => break Ok(Woke::TimedOut),
+            Wait::Interrupted => {
+                deferred = true;
+                // Cleared before the look: a signal that comes after it interrupts again.
+                sched::current().clear_interrupted();
+                if let Some(e) = deferred_reason(killed_only) {
+                    break Err(e);
+                }
+            }
+        }
+    };
+    if deferred {
+        sched::interrupt_current(AST_SIGNAL);
+    }
+    r
+}
+
+/// Why a [`sleep_deferring`] ends, if a signal is to end it; nothing is taken off a queue.
+fn deferred_reason(killed_only: bool) -> Option<Errno> {
+    let t = UserThread::current()?;
+    let p = t.process();
+    match p.suspension(&t) {
+        Suspension::Single(Mode::Exit) => return Some(Errno::EINTR),
+        Suspension::Single(Mode::Boundary) => return Some(Errno::ERESTART),
+        Suspension::None | Suspension::Stop => {}
+    }
+    let st = p.signals.lock();
+    let ts = t.sig.lock();
+    let pending = st.pending().union(ts.queue.pending());
+    if pending.has(abi::signal::SIGKILL) {
+        return Some(Errno::EINTR);
+    }
+    if killed_only {
+        return None;
+    }
+    let mut ready = pending.minus(ts.mask);
+    while let Some(sig) = ready.first() {
+        let caught = st.caught(sig);
+        if caught && st.action(sig).sa_flags & SA_RESTART != 0 {
+            return Some(Errno::ERESTART);
+        }
+        if caught || !(st.ignored(sig) || prop(sig) & STOP != 0) {
+            return Some(Errno::EINTR);
+        }
+        ready.remove(sig);
+    }
+    None
+}
+
 /// [`sleep`] (with no timeout) for a thread that just sent its own group a
 /// stop signal (a terminal's `SIGTTIN` or `SIGTTOU`): once the stop is
 /// over, the sleep ends with `EINTR`, as FreeBSD's does.

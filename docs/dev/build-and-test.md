@@ -231,7 +231,7 @@ tests, most of a run), which the plain cases run.
 shell on serial, run `xtask/src/expect.rs`'s `SHELL` script, and check `exit` powers off.
 `cargo xtask --remote freebsd-shell` runs the same script on FreeBSD. On a FreeBSD host the root is
 an NVMe disk: a loader-only ESP and a `freebsd-ufs` partition (soft updates) holding all of
-`base.txz` with its owners and flags, `/boot/kernel/kernel`, an `fstab` by GPT label,
+`base.txz` with its owners and flags, `/boot/kernel.ABYSSBSD/kernel`, an `fstab` by GPT label,
 `/usr/tests`, and static `find` and `mtree` in `/usr/tests/static`. There the case also:
 
 1. Remounts the root read-write and checks every base entry with `mtree` (owners, modes, flags,
@@ -481,14 +481,14 @@ sysctl kern.bootfile                           # /boot/kernel.test/kernel
 ```
 
 The loader switches `/boot/nextboot.conf` off before starting that kernel, so the next reset boots
-`/boot/kernel`. `-e name=value` and `-o "-s -v"` last one boot too. If the firmware's default is
+`/boot/kernel.ABYSSBSD`. `-e name=value` and `-o "-s -v"` last one boot too. If the firmware's default is
 another system, set BootNext as well. A hung kernel needs a watchdog or a person.
 
 ### 5.2 `cargo xtask deploy`
 
 ```sh
 cargo xtask deploy --machine x870e --reboot     # copy, boot once, check it came up
-cargo xtask deploy --machine x870e --keep       # make it /boot/kernel
+cargo xtask deploy --machine x870e --keep       # make it /boot/kernel.ABYSSBSD
 ```
 
 `deploy --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--keep] [--loader]
@@ -501,7 +501,7 @@ BootNext is set. `--reboot` waits for the machine to return on that kernel and e
 back on the old one.
 
 `--keep` needs the machine running the trial kernel with unchanged files; it moves them into
-`/boot/kernel` (kernel last) and keeps the old directory as `/boot/kernel.old`. `--reboot --keep`
+`/boot/kernel.ABYSSBSD` (or `/boot/kernel`, on a system that has only that; kernel last) and keeps the old directory as `/boot/kernel.old`. `--reboot --keep`
 does both. `--dry-run` only checks. A loader that does not read `nextboot.conf` makes `deploy`
 refuse; `--loader` replaces it, keeping the old one as `.prev`. `--host`, `ABYSS_X870E_HOST` or
 `ABYSS_OPI6P_HOST` override the last known address; host keys go in `~/.ssh/known_hosts.abyss`

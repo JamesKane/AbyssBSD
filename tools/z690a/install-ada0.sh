@@ -14,18 +14,15 @@
 #
 # Modes (all work on the server over ssh, with doas):
 #   --prepare             a copy of the image with its fstab naming the new
-#                         labels and its command line turning the Radeon
-#                         driver's display card and debug triggers off (the
-#                         Navi 22 is not supported yet), in ~/abyss/z690a:
-#                         nothing is written to any disk. Run again after a
-#                         new image.
+#                         labels, in ~/abyss/z690a: nothing is written to any
+#                         disk. Run again after a new image.
 #   --install --wipe S    DESTRUCTIVE: ada0 loses what it holds. S must be the
 #                         disk's serial number, as a check that you meant it.
 #   --entry               the boot entry for ada0's ESP, outside BootOrder (--install
 #                         runs it last; safe to run again).
 #   --update-kernel       the server's newest release kernel (from its last
-#                         build) onto the installed root, the old one kept as
-#                         kernel.prev: no other disk or partition changes.
+#                         build) and its modules onto the installed root, the
+#                         old kernel kept as kernel.prev (without modules): no other disk or partition changes.
 #   --board-files         what `image --root board` adds, onto the installed root:
 #                         DHCP on every interface, sshd with root let in by key
 #                         only, and ~/.ssh/id_ed25519.pub (or $SSH_PUB) as root's
@@ -43,7 +40,9 @@ serial=BTDA3330088F2403GN
 esp_size=512m
 root_size=100g
 work='$HOME/abyss/z690a'
-image='$HOME/abyss/src/build/x86_64/disk-installed.img'
+# The tree `cargo xtask --remote` mirrors to.
+src="\$HOME/${ABYSS_REMOTE_DIR:-abyss/src}"
+image="$src/build/x86_64/disk-installed.img"
 label='AbyssBSD (Intel SSD)'
 mode=
 wipe=
@@ -78,20 +77,12 @@ img=$image
 [ -f \$img ] || { echo "no image at \$img: cargo xtask --remote image --arch x86_64 --release --root installed" >&2; exit 1; }
 cp \$img $work/disk-z690a.img
 md=\$(doas -n mdconfig -a -t vnode -f $work/disk-z690a.img)
-trap 'doas -n umount $work/mnt 2> /dev/null || true; doas -n umount $work/esp 2> /dev/null || true; doas -n mdconfig -d -u \${md#md} 2> /dev/null || true' EXIT
-mkdir -p $work/mnt $work/esp
+trap 'doas -n umount $work/mnt 2> /dev/null || true; doas -n mdconfig -d -u \${md#md} 2> /dev/null || true' EXIT
+mkdir -p $work/mnt
 doas -n mount /dev/\${md}p2 $work/mnt
 doas -n sed -i '' -e 's#/dev/gpt/rootfs0#/dev/gpt/abyssroot#' -e 's#/dev/gpt/efiboot0#/dev/gpt/abyssefi#' $work/mnt/etc/fstab
 cat $work/mnt/etc/fstab
 doas -n umount $work/mnt
-# This box's GPU is a Navi 22, which the Radeon driver's display card was not
-# built for (its register code is the X870E's Raphael); probing it has reset
-# this server before. So no display card from it and no debug triggers.
-doas -n mount -t msdosfs /dev/\${md}p1 $work/esp
-cl=\$(cat $work/esp/EFI/ABYSS/CMDLINE)
-printf '%s hw.drmn.kms=0 hw.drmn.debug=0' "\$cl" | doas -n tee $work/esp/EFI/ABYSS/CMDLINE > /dev/null
-echo "command line: \$(cat $work/esp/EFI/ABYSS/CMDLINE)"
-doas -n umount $work/esp
 # What goes onto the disk, and its hashes, from the image's own devices.
 for p in p1 p2; do
 	doas -n diskinfo /dev/\${md}\$p | awk -v p=\$p '{print p, \$3}' >> $work/sizes.new
@@ -177,7 +168,7 @@ EOF
 update-kernel)
 	srv "sh -s" << EOF
 set -eu
-k=\$HOME/abyss/src/target/x86_64-unknown-none/release/out/kernel
+k=$src/target/x86_64-unknown-none/release/out/kernel
 [ -f \$k ] || { echo "no kernel at \$k: cargo xtask --remote build --arch x86_64 --release" >&2; exit 1; }
 ls -l \$k
 trap 'doas -n umount /mnt/abyssroot-z690a 2> /dev/null || true; doas -n rmdir /mnt/abyssroot-z690a 2> /dev/null || true' EXIT
@@ -187,6 +178,9 @@ if [ -f /mnt/abyssroot-z690a/boot/kernel/kernel ]; then
 	doas -n cp -p /mnt/abyssroot-z690a/boot/kernel/kernel /mnt/abyssroot-z690a/boot/kernel/kernel.prev
 fi
 doas -n cp \$k /mnt/abyssroot-z690a/boot/kernel/kernel
+# Modules load only into the kernel of their own build.
+doas -n rm -f /mnt/abyssroot-z690a/boot/kernel/*.ko
+doas -n cp \${k%/kernel}/*.ko \${k%/kernel}/linker.hints /mnt/abyssroot-z690a/boot/kernel/
 doas -n sync
 echo "installed: \$(sha256 -q /mnt/abyssroot-z690a/boot/kernel/kernel) (the build's: \$(sha256 -q \$k))"
 doas -n umount /mnt/abyssroot-z690a
@@ -221,6 +215,8 @@ EOF
 	;;
 
 back)
+	# The address the alias has: AbyssBSD has the same one, with its own host key.
+	server=$(ssh -G abyss-build | sed -n 's/^hostname //p')
 	kh=${KNOWN_HOSTS:-$HOME/.ssh/known_hosts.z690a}
 	ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$kh" "root@$server" 'sh -s' << 'EOF'
 set -eu

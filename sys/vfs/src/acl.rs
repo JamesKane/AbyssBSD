@@ -412,15 +412,15 @@ pub fn access(s: &Sleepable, v: &Vnode, cred: &Cred, want: u32) -> Result<(), Er
     }
     let st = v.read(s);
     let node = st.live()?.node();
-    access_locked(s, v, node, &node.perm(s), cred, want)
+    access_locked(s, v, node, cred, want)
 }
 
-/// `access`, for `v` locked, its node `node` with attributes `a`.
+/// `access`, for `v` locked, with its node `node`. The node's attributes are read only where
+/// the file system does not decide itself: one may have to ask for them.
 pub(crate) fn access_locked(
     s: &Sleepable,
     v: &Vnode,
     node: &dyn Node,
-    a: &crate::node::Perm,
     cred: &Cred,
     want: u32,
 ) -> Result<(), Errno> {
@@ -438,6 +438,7 @@ pub(crate) fn access_locked(
     if nfs4_enabled(v) {
         return nfs4_access(s, v.kind(), node, cred, want);
     }
+    let a = &node.getperm(s)?;
     if enabled(v)
         && let Ok(Some(mut acl)) = stored(s, node, Type::Access)
     {

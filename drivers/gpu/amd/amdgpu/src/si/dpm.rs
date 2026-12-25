@@ -231,7 +231,8 @@ pub struct Heads {
     /// The first of those' vertical blank, in microseconds.
     pub blank_us: u32,
     /// The display engine's clock, in 10 kHz; 0 while it is as the firmware
-    /// set it, which the boot voltage carries.
+    /// set it, which the boot voltage carries. It counts with no controller on
+    /// too: a mode is about to be set.
     pub clock: u32,
 }
 
@@ -245,10 +246,11 @@ impl Heads {
     /// The same, as the policy takes it.
     fn displays(self) -> Displays {
         match self.count() {
-            0 => Displays::Off,
+            0 if self.clock == 0 => Displays::Off,
             count => Displays::On {
                 count,
-                blank_us: self.blank_us,
+                // With none on, nothing is in the way of the memory's clock.
+                blank_us: if count == 0 { u32::MAX } else { self.blank_us },
                 clock: self.clock,
             },
         }
@@ -690,7 +692,14 @@ impl<'a> Design<'a> {
         if !hw.controller().is_running() {
             return Ok(());
         }
-        let failures = self.to_defaults(hw, Some(running));
+        // The displays are off by now. Told of one that is on, the controller
+        // waits for its blank to change the memory's clock, and none comes.
+        let told = match running.heads.count() {
+            0 => Ok(()),
+            _ => self.tell_displays(hw, Heads::default()),
+        };
+        let mut failures = self.to_defaults(hw, Some(running));
+        failures.extend(told.err());
         hw.controller().hold();
         if failures.is_empty() {
             Ok(())

@@ -478,7 +478,7 @@ impl DirectoryNode for View {
             && !f(DirEntry {
                 name: b".",
                 ino: me,
-                kind: Kind::Directory,
+                kind: Some(Kind::Directory),
                 next: 1,
             })
         {
@@ -488,7 +488,7 @@ impl DirectoryNode for View {
             && !f(DirEntry {
                 name: b"..",
                 ino: *parent,
-                kind: Kind::Directory,
+                kind: Some(Kind::Directory),
                 next: 2,
             })
         {
@@ -499,7 +499,7 @@ impl DirectoryNode for View {
             if !f(DirEntry {
                 name,
                 ino: *ino,
-                kind: *kind,
+                kind: Some(*kind),
                 next: i as u64 + 3,
             }) {
                 break;

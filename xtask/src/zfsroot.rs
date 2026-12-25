@@ -21,7 +21,7 @@ const STEPS: &[Step] = &[
     ),
     step("kldstat\n", "zfs.ko", "the module came from the loader"),
     step(
-        "ls -l /boot/kernel/kernel && echo ls-$?\n",
+        "ls -l /boot/kernel.ABYSSBSD/kernel && echo ls-$?\n",
         "\nls-0\r\n",
         "the kernel is in the pool",
     ),
@@ -85,7 +85,7 @@ const OWN: &[Step] = &[
         "its boot environment mounts",
     ),
     step(
-        "mkdir -p /mnt/boot/kernel /mnt/dev && cp /boot/kernel/kernel /boot/kernel/zfs.ko /mnt/boot/kernel/ && \\
+        "mkdir -p /mnt/boot/kernel.ABYSSBSD /mnt/dev && cp /boot/kernel.ABYSSBSD/kernel /boot/kernel.ABYSSBSD/zfs.ko /mnt/boot/kernel.ABYSSBSD/ && \\
          echo 'zfs_load=\"YES\"' > /mnt/boot/loader.conf && mkdir /mnt/rescue && cp /rescue/sh /mnt/rescue/sh && \\
          for f in $(ls /rescue); do [ -e /mnt/rescue/$f ] || ln /mnt/rescue/sh /mnt/rescue/$f; done && \\
          echo 'own-pool' > /mnt/marker && echo fill-$?\n",

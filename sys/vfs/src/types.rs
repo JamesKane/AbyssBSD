@@ -55,6 +55,13 @@ pub trait FsType: Send + Sync {
         req: &MountRequest<'_>,
     ) -> Result<(MountInfo, Box<dyn FileSystem>), Errno>;
 
+    /// Whether users outside any jail may mount this type under `vfs.usermount`, because it
+    /// guards itself, although it does not delegate its administration (`VFCF_DELEGADMIN`,
+    /// which `lsvfs` shows). FreeBSD's knob lets users mount every type.
+    fn users_may_mount(&self) -> bool {
+        false
+    }
+
     /// `MNT_UPDATE` of `m`, with what `req` asks; `None` leaves it to the generic update of
     /// flags and of `MNT_RDONLY` through [`FileSystem::set_read_only`].
     fn update(
@@ -94,6 +101,13 @@ impl Entry {
     #[must_use]
     pub fn flags(&self) -> i32 {
         self.flags
+    }
+
+    /// Whether users may mount it under `vfs.usermount`.
+    #[must_use]
+    pub fn users_may_mount(&self) -> bool {
+        self.flags & abi::mount::VFCF_DELEGADMIN != 0
+            || self.ops.as_ref().is_some_and(|o| o.users_may_mount())
     }
 
     /// Whether a module provides it.

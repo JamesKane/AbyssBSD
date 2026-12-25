@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: MIT
+// Copyright 2016 Advanced Micro Devices, Inc.
+// Copyright 2019 Advanced Micro Devices, Inc.
+// Copyright (c) 2026 The AbyssBSD Project
+//! What Navi 22 needs started that Raphael's platform starts before us: the
+//! secure OS, the power firmware, and its management of the clocks. The
+//! order is the reference's (`amdgpu_psp.c`, `amdgpu_smu.c`).
+
+use alloc::sync::Arc;
+
+use abi::errno::Errno;
+use amdgpu::navi::{power, secure_os, training};
+use amdgpu::rdna2::psp::C2PMSG_64;
+use amdgpu::rdna2::{gmc, smu};
+use amdgpu::regs::Window;
+use vgapci::Aperture;
+
+use crate::amd::rdna2::psp::{self, Brought, Stopped};
+use crate::amd::rdna2::{Amd, Bar5, video_memory};
+
+/// The secure OS, with the table of contents, and the power firmware.
+const SECURE_OS: &str = "amdgpu/navy_flounder_sos.bin";
+const POWER: &str = "amdgpu/navy_flounder_smc.bin";
+/// The buffer for the power firmware's tables: a video memory offset.
+const TABLES_AT: u64 = 200 << 20;
+/// How long the bootloader gets for a step.
+const BOOT_WAIT: amdgpu::rdna2::psp::Wait = amdgpu::rdna2::psp::Wait {
+    polls: 10_000,
+    pause_us: 100,
+};
+
+/// Why the clocks are not managed.
+#[derive(Debug)]
+#[allow(dead_code, reason = "the data is shown through Debug in the log")]
+pub(super) enum Unmanaged {
+    /// No video BIOS, which has the power table.
+    NoVideoBios,
+    /// The power firmware does not run.
+    NotRunning,
+    Power(power::Error),
+}
+
+fn pause(us: u32) {
+    bus::manager().delay_us(u64::from(us));
+}
+
+/// Video memory by offset, for the training.
+struct Memory<'a>(&'a Aperture);
+
+impl training::VideoMemory for Memory<'_> {
+    fn read(&self, at: u64) -> u32 {
+        let at = usize::try_from(at).unwrap_or(usize::MAX);
+        self.0.vram_read32(at).unwrap_or(u32::MAX)
+    }
+    fn write(&self, at: u64, value: u32) {
+        self.0
+            .vram_write32(usize::try_from(at).unwrap_or(usize::MAX), value);
+    }
+    fn flush(&self) {
+        let _ = self.0.vram_read32(0);
+        amdgpu::rdna2::flip::hdp_flush(&Bar5(self.0));
+    }
+}
+
+/// The negotiated PCI Express link: its speed and lane numbers.
+fn link(gpu: &Aperture) -> Option<power::Link> {
+    let status = crate::amd::si::link_status(gpu)?;
+    let speed = u8::try_from(status & 0xf).unwrap_or(1);
+    let lanes = u8::try_from((status >> 4) & 0x3f).unwrap_or(1);
+    Some(power::Link::new(speed, lanes))
+}
+
+impl Amd {
+    /// Has the memory trained if the board needs it.
+    fn train_memory(&self, gpu: &Aperture) -> Result<(), Stopped> {
+        let w = Bar5(gpu);
+        let bytes = u64::from(w.read32(amdgpu::rdna2::regs::RCC_CONFIG_MEMSIZE)) << 20;
+        let memory = Memory(gpu);
+        let place = self
+            .vbios_image()
+            .and_then(|rom| amdgpu::vbios::Image::parse(rom).ok())
+            .and_then(|image| training::place(&image, &memory, bytes));
+        let Some(place) = place else {
+            self.log(format_args!("memory: no training asked for"));
+            return Ok(());
+        };
+        // Taken out: it is long, and nothing else has it.
+        let mut kept = self.training.lock().take();
+        let r = training::train(&w, &memory, place, &mut kept, &pause);
+        *self.training.lock() = kept;
+        self.log(format_args!("memory: training {r:?}, {place:x?}"));
+        r.map(|_| ()).map_err(Stopped::Training)
+    }
+
+    /// Starts the secure OS unless it runs, then brings the security
+    /// processor up, with the power firmware loaded before the trusted memory
+    /// zone.
+    pub(super) fn security_start(
+        &self,
+        gpu: &Arc<Aperture>,
+        s: &sched::Sleepable,
+    ) -> Result<Brought, Stopped> {
+        let log = |args: core::fmt::Arguments<'_>| self.log(args);
+        let read = |path| drm::read_firmware(s, path).map_err(|_| Stopped::NotRead(path));
+        let (os_file, power_file) = (read(SECURE_OS)?, read(POWER)?);
+        let parts = secure_os::parts(&os_file).map_err(|_| Stopped::File(SECURE_OS))?;
+        let firmware = power::firmware(&power_file).map_err(|_| Stopped::File(POWER))?;
+        self.train_memory(gpu)?;
+        let base = video_memory(gpu);
+        let mem = psp::vram_memory(gpu, base);
+        let staging = base + psp::STAGING_AT as u64;
+        let started = secure_os::start(&Bar5(gpu), &mem, &parts, staging, BOOT_WAIT, &pause)
+            .map_err(Stopped::SecureOs)?;
+        self.log(format_args!(
+            "PSP: secure OS {}",
+            if started { "started" } else { "runs already" }
+        ));
+        psp::bring_up(
+            gpu,
+            parts.contents,
+            &mut |p, mem| {
+                let image = ("power firmware", power::FIRMWARE_KIND, firmware);
+                psp::load_firmware(gpu, p, mem, image, &log)
+            },
+            &log,
+        )
+    }
+
+    /// Resets the whole chip, its memory's contents included ("mode 1"): by
+    /// the power firmware, or if that does not answer by the security
+    /// processor. Whether one of them took it.
+    pub(super) fn reset_all(&self, gpu: &Aperture) -> bool {
+        /// The security processor's command for it.
+        const RESET: u32 = 0x7_0000;
+        let w = Bar5(gpu);
+        let by_power = secure_os::running(&w)
+            && power::send(&w, power::message::RESET_CHIP, 0, power::POLLS, &pause)
+                .inspect_err(|e| self.log(format_args!("chip reset: by the SMU: {e:?}")))
+                .is_ok();
+        if !by_power {
+            let state = w.read32(C2PMSG_64);
+            if state & 0x8000_ffff != 1 << 31 {
+                self.log(format_args!(
+                    "chip reset: the security processor is not ready: {state:#010x}"
+                ));
+                return false;
+            }
+            w.write32(C2PMSG_64, RESET);
+        }
+        pause(500_000);
+        true
+    }
+
+    /// Waits for the bootloader, which a reset by [`Self::reset_all`] starts.
+    pub(super) fn is_bootloader_back(&self, gpu: &Aperture) -> bool {
+        let w = Bar5(gpu);
+        (0..BOOT_WAIT.polls).any(|_| {
+            let back = w.read32(secure_os::C2PMSG_35) & 0x8000_ffff == 1 << 31;
+            if !back {
+                pause(BOOT_WAIT.pause_us);
+            }
+            back
+        })
+    }
+
+    /// Gives the power firmware its table and lets it manage the clocks.
+    pub(super) fn start_power_management(&self, gpu: &Arc<Aperture>) -> Result<(), Unmanaged> {
+        let w = Bar5(gpu);
+        let running = (0..1000).any(|_| {
+            let up = {
+                let _index = self.table();
+                smu::running(&w)
+            };
+            if !up {
+                pause(1000);
+            }
+            up
+        });
+        if !running {
+            return Err(Unmanaged::NotRunning);
+        }
+        let version = power::send(&w, power::message::GET_VERSION, 0, power::POLLS, &pause)
+            .map_err(Unmanaged::Power)?;
+        let image = self
+            .vbios_image()
+            .and_then(|rom| amdgpu::vbios::Image::parse(rom).ok())
+            .ok_or(Unmanaged::NoVideoBios)?;
+        let table = power::table(&image).map_err(Unmanaged::Power)?;
+        let link = link(gpu).unwrap_or(power::Link::new(1, 1));
+        self.log(format_args!(
+            "SMU: firmware {}.{}, power table from the video BIOS, {link:?}",
+            (version >> 8) & 0xff,
+            version & 0xff
+        ));
+        let base = video_memory(gpu);
+        let setup = power::Setup {
+            buffer: base + TABLES_AT,
+            table: &table,
+            features: power::FEATURES,
+            link,
+        };
+        let mem = psp::vram_memory(gpu, base);
+        let features =
+            power::start(&w, &mem, &setup, power::POLLS, &pause).map_err(Unmanaged::Power)?;
+        self.log(format_args!(
+            "SMU: manages the clocks; features {features:#x}"
+        ));
+        Ok(())
+    }
+
+    /// Logs what the power firmware measures.
+    pub(crate) fn power_metrics(&self) -> Result<(), Errno> {
+        use amdgpu::rdna2::psp::Memory as _;
+        // Only once it was given the buffer's address.
+        if self.psp.lock().is_none() {
+            return Err(Errno::ENXIO);
+        }
+        let gpu = self.gpu()?;
+        let w = Bar5(&gpu);
+        power::send(
+            &w,
+            power::message::TABLE_FROM_FIRMWARE,
+            power::METRICS_TABLE,
+            power::POLLS,
+            &pause,
+        )
+        .map_err(|e| {
+            self.log(format_args!("SMU: no metrics: {e:?}"));
+            Errno::EIO
+        })?;
+        let base = video_memory(&gpu);
+        let mem = psp::vram_memory(&gpu, base);
+        mem.invalidate();
+        let mut bytes = [0; power::METRICS_BYTES];
+        for (i, b) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *b = mem.read32(base + TABLES_AT + 4 * i as u64).to_le_bytes();
+        }
+        self.log(format_args!("SMU: {:?}", power::Metrics::decode(&bytes)));
+        Ok(())
+    }
+
+    /// Logs where the graphics hub has video memory.
+    pub(crate) fn memory_place(&self) -> Result<(), Errno> {
+        let gpu = self.gpu()?;
+        let w = Bar5(&gpu);
+        let hub = |r| w.read32(gmc::Hub::Gfx.reg(r));
+        self.log(format_args!(
+            "video memory at {:#x} by the display, {:#x} by the graphics hub, offset {:#x}",
+            video_memory(&gpu),
+            u64::from(hub(gmc::Reg::FbLocationBase) & 0xffff) << 24,
+            u64::from(hub(gmc::Reg::FbOffset)) << 24
+        ));
+        Ok(())
+    }
+}

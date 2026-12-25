@@ -1224,7 +1224,7 @@ const USB_RECORDINGS: &[(&str, &str)] = &[
 const SOUND_RECORDINGS: &[(&str, &str)] = &[
     // Before any sound module: what a machine with no device prints, and what exists.
     (
-        "kldstat; ls /boot/kernel | grep -i 'snd\\|sound\\|hda\\|uaudio\\|pcm\\|midi'",
+        "kldstat; ls /boot/kernel.ABYSSBSD | grep -i 'snd\\|sound\\|hda\\|uaudio\\|pcm\\|midi'",
         "modules-available.txt",
     ),
     (

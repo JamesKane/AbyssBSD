@@ -823,7 +823,7 @@ unsafe extern "C" fn emit(
     c_int::from((w.f)(DirEntry {
         name,
         ino,
-        kind: kind(dt),
+        kind: Some(kind(dt)),
         next,
     }))
 }
@@ -1121,7 +1121,9 @@ impl Node for ZNode {
             // (FreeBSD's `zfs_remove_` sets `VV_NOSYNC`, which `vinactivef` honours).
             // SAFETY: the vnode's last moment: nothing else changes the znode.
             if unsafe { (*self.zp()).z_unlinked } == 0 {
-                let _ = o.sync(0, pages);
+                // Waiting for a walk another thread has under way, which may have been left
+                // some: the detach would end it before it wrote them.
+                let _ = o.sync_waiting(s, 0, pages);
             }
             drop(pager.detach(s));
             // In its own statement, so the object's drop runs with the lock given up.

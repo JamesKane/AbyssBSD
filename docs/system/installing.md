@@ -183,8 +183,8 @@ Log in as root. `uname -s` says `FreeBSD`, so that FreeBSD's software runs; `una
 - **Boot options** are one line in `/boot/efi/EFI/ABYSS/CMDLINE`. The image's is
   `boot_multicons=YES boot_serial=YES` (the screen and the first serial port).
 - **A new kernel** and its modules go in a directory of their own, such as `/boot/kernel.test`.
-  `nextboot -k kernel.test` tries it once, and the reset after that starts `/boot/kernel` again
-  ([build and test](../dev/build-and-test.md)). There is no boot menu: if `/boot/kernel` itself does not
+  `nextboot -k kernel.test` tries it once, and the reset after that starts `/boot/kernel.ABYSSBSD` again
+  ([build and test](../dev/build-and-test.md)). There is no boot menu: if `/boot/kernel.ABYSSBSD` itself does not
   start, mount the root from another system and put the old one back.
 - **Where AbyssBSD differs from FreeBSD:** [deviations](../overview/deviations.md).
 

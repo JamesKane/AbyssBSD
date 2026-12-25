@@ -3,6 +3,7 @@
 //! slide.
 
 use addr::{PhysAddr, PhysRange, VirtAddr};
+use bootproto::KernelNote;
 use bootproto::layout::{KASLR_ALIGN, KERNEL_LINK_BASE, KERNEL_MAX_SIZE};
 use efi::{Allocate, File, Mode, SystemTable};
 use elf::{Elf, FileType, Relocation, SegmentKind};
@@ -64,8 +65,34 @@ pub(crate) struct Segment {
     pub(crate) exec: bool,
 }
 
-/// Whether `file` is a kernel that [`load`] can place: its headers, and
-/// the size of its image.
+/// Whether the kernel is AbyssBSD's and takes the handoff this loader makes: its
+/// [`KernelNote`] says. One from before there was a note has the modules' export
+/// table, and takes version 6.
+fn is_ours(elf: &Elf<'_>) -> Result<(), Error> {
+    const BEFORE_NOTES: u32 = 6;
+    let noted = elf
+        .segments()
+        .filter_map(Result::ok)
+        .filter(|s| s.kind == SegmentKind::Note)
+        .filter_map(|s| elf.notes(&s).ok())
+        .flatten()
+        .find(|n| n.name == KernelNote::NAME && n.kind == KernelNote::KIND)
+        .and_then(|n| Some(u32::from_le_bytes(n.desc.try_into().ok()?)));
+    let version = match noted {
+        Some(v) => v,
+        None if matches!(elf.section_by_name(b".abyss_exports"), Ok(Some(_))) => BEFORE_NOTES,
+        None => return Err(Error::Kernel("not a kernel of AbyssBSD")),
+    };
+    if version != bootproto::VERSION {
+        return Err(Error::Kernel(
+            "the kernel takes another version of the loader's handoff",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `file` is a kernel that [`load`] can place and start: its headers,
+/// and the size of its image.
 pub(crate) fn examine(file: &Loaded) -> Result<(Elf<'static>, u64), Error> {
     let elf = Elf::parse(file.bytes()).map_err(Error::Elf)?;
     let machine = if cfg!(target_arch = "x86_64") {
@@ -78,6 +105,7 @@ pub(crate) fn examine(file: &Loaded) -> Result<(Elf<'static>, u64), Error> {
             "not a position-independent kernel for this CPU",
         ));
     }
+    is_ours(&elf)?;
 
     // Extent of the image, from the link base.
     let mut end = 0u64;

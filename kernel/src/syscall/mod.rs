@@ -28,6 +28,7 @@ pub(crate) mod dmabuf;
 mod event;
 mod extattr;
 mod fsops;
+mod handle;
 mod inet;
 mod inotify;
 mod io;
@@ -525,6 +526,18 @@ fn run(s: &Sleepable, frame: &mut TrapFrame, call: &Call) -> Result<Option<u64>,
         Sysno::Rename => fsops::rename(s, a0, a1),
         Sysno::Renameat => fsops::renameat(s, a0, a1, a2, a3),
         Sysno::Link => fsops::link(s, a0, a1),
+        Sysno::Getfh => handle::getfhat(s, fsops::cwd(), a0, a1, 0),
+        Sysno::Lgetfh => {
+            let nofollow = u64::from(abi::fcntl::AT_SYMLINK_NOFOLLOW);
+            handle::getfhat(s, fsops::cwd(), a0, a1, nofollow)
+        }
+        Sysno::Getfhat => handle::getfhat(s, a0, a1, a2, a3),
+        Sysno::Fhopen => handle::fhopen(s, a0, a1),
+        Sysno::Fhstat => handle::fhstat(s, a0, a1),
+        Sysno::Fhstatfs => handle::fhstatfs(s, a0, a1),
+        Sysno::Fhlink => handle::fhlinkat(s, a0, fsops::cwd(), a1),
+        Sysno::Fhlinkat => handle::fhlinkat(s, a0, a1, a2),
+        Sysno::Fhreadlink => handle::fhreadlink(s, a0, a1, a2),
         Sysno::Linkat => fsops::linkat(s, a0, a1, a2, a3, a4),
         Sysno::Chmod => fsops::chmod(s, a0, a1, false),
         Sysno::Lchmod => fsops::chmod(s, a0, a1, true),
@@ -548,7 +561,8 @@ fn run(s: &Sleepable, frame: &mut TrapFrame, call: &Call) -> Result<Option<u64>,
         Sysno::Chflagsat => fsops::chflagsat(s, a0, a1, a2, a3),
         Sysno::Truncate => fsops::truncate(s, a0, a1),
         Sysno::Ftruncate => fsops::ftruncate(s, a0, a1),
-        Sysno::Fsync | Sysno::Fdatasync => fsops::fsync(s, a0),
+        Sysno::Fsync => fsops::fsync(s, a0, false),
+        Sysno::Fdatasync => fsops::fsync(s, a0, true),
         Sysno::Sync => fsops::sync(s),
         Sysno::Nmount => fsops::nmount(s, a0, a1, a2),
         Sysno::Unmount => fsops::unmount(s, a0, a1),

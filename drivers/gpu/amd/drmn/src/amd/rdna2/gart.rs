@@ -10,7 +10,7 @@
 
 use alloc::sync::Arc;
 
-use amdgpu::rdna2::gmc::{self, Hub};
+use amdgpu::rdna2::gmc;
 use amdgpu::rdna2::vm::{Flags, MemoryType};
 use vgapci::Aperture;
 
@@ -45,7 +45,7 @@ pub(crate) fn map_system(gpu: &Arc<Aperture>, at: u64, first: u64, pages: usize)
     let _ = gpu.vram_read32(GART_AT + index * 8);
     let w = Bar5(gpu);
     amdgpu::rdna2::flip::hdp_flush(&w);
-    for hub in [Hub::Gfx, Hub::Mm] {
+    for hub in crate::amd::rdna2::part(gpu).hubs() {
         let _ = gmc::invalidate(&w, hub, 0, 1000, &|| bus::manager().delay_us(10));
     }
 }

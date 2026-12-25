@@ -24,8 +24,8 @@ on disk (`sys/kern/vfs_*.c`, `sys/ufs`, `sys/fs/*`, `sys/vm/vnode_pager.c`); it 
 
 ### 1.2 Not built
 
-UFS1 writing, UFS snapshots and background `fsck`, disk quotas on UFS, NFS, FUSE, unionfs, file handles (`getfh`,
-`fhopen`). Differences from FreeBSD are listed in [deviations.md](../overview/deviations.md).
+UFS1 writing, UFS snapshots and background `fsck`, disk quotas on UFS, NFS, unionfs, file handles on UFS,
+msdosfs and cd9660 (§16.11). Differences from FreeBSD are listed in [deviations.md](../overview/deviations.md).
 
 ## 2. Principles
 
@@ -203,7 +203,18 @@ One kernel thread wakes once a second. Each writable mount writes what has been 
 (`sync_aged`). One delay is used for everything, where FreeBSD has 30, 29 and 28 seconds for files, directories and
 metadata. A mount being unmounted writes itself out instead.
 
-### 9.2 `fsync` and friends
+### 9.2 One writer per page
+
+A write-back (`Object::sync`) writes copies of its pages, so two of the same page could reach the disk in the wrong
+order. A page is therefore written by one walk at a time, as FreeBSD's `vm_object_page_clean` keeps it busy:
+
+- A second `sync` passes over what an older one has yet to reach or is writing now. It does not wait, because the older
+  one's pager may have called it (out of space). It asks the older one to write again what is dirty once its piece is done.
+- `Object::sync_waiting` (`fsync`, `msync`) then waits for the older ones, so what was dirty on entry is written.
+- `Object::start_sync` marks pages clean before the pager takes or refuses their write. A `sync` waits for that moment
+  to pass, and does not take such a page for written.
+
+### 9.3 `fsync` and friends
 
 `fsync` writes the vnode's dirty pages and metadata (inode, indirect blocks, and with soft updates the directory
 entries it depends on), waits, then sends a cache flush (`BIO_FLUSH`). A disk with no volatile write cache
@@ -211,7 +222,7 @@ entries it depends on), waits, then sends a cache flush (`BIO_FLUSH`). A disk wi
 `fdatasync` skips metadata that only timestamps changed. `sync(2)` starts writes on every mount and returns.
 `unmount` and `reboot` write everything, wait and flush.
 
-### 9.3 Throttling
+### 9.4 Throttling
 
 - Buffers: past a high watermark of dirty bytes, the writer that crosses it starts writes of the oldest until what is
   not yet going out is under the low watermark.
@@ -556,3 +567,15 @@ forced.
 
 A node whose `automount` is true is mounted when a lookup first crosses it (`FileSystem::cross`); `before_unmount`
 lets the parent's file system take such mounts down first. ZFS snapshots use this.
+
+### 16.11 File handles
+
+`getfh`, `lgetfh`, `getfhat`, `fhopen`, `fhstat`, `fhstatfs`, `fhlink`, `fhlinkat` and `fhreadlink` are in
+`kernel/src/syscall/handle.rs`. A handle is the mount's identity and a `Fid` that the file system makes (`FileSystem::handle`) and
+finds a vnode by (`by_handle`). `fusefs` and tmpfs have them, nullfs passes on those of the file system below, and elsewhere the
+default is `EOPNOTSUPP`. The calls are for the superuser outside jails, as a handle goes past every directory on the way.
+
+### 16.12 Files that are elsewhere
+
+[`fusefs`](fusefs.md) keeps nothing itself: its server is a program. A mount whose `tracks_opens` is true is told of each open and
+close, and one whose `is_remote` is true is asked again for sizes that others may change. Both are read once per mount.

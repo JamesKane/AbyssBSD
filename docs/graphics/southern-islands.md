@@ -68,7 +68,7 @@ Check each file's licence first. Of 2,375 files in `amd/`, 2,364 are MIT. `GPL-2
 
 One call per thing that changes: `Design::displays_changed`, `platform_limit_changed`, `gpu_heat_changed`. The library keeps the last displays and heat, so one does not clear another. On each change: plan (an impossible plan sends nothing), tell the controller of the displays, send nothing more if the planned levels equal the running ones, else switch and allow all levels, or only the lowest when hot. After a failed switch the running levels count as unknown. The first update after `enable` always switches.
 
-`Heads` is the controllers on (a bit each) and the first one's blank; a controller belongs only with a mode set. With displays on, only the first controller's index is written (the reference's watermark write is skipped by its own bug, followed as it behaves).
+`Heads` is the controllers on (a bit each), the first one's blank and the display engine's clock; a controller belongs only with a mode set. Said to be on when it is not, it stops the power controller, which waits for a blank to change the memory's clock in, and power management is given up. Where nothing runs yet, as after a reset, the clock alone is said first, for its voltage, and the controller once it is on. With displays on, only the first controller's index is written (the reference's watermark write is skipped by its own bug, followed as it behaves).
 
 Order after `enable`: displays (first switch), a limit already on, then `renew_thermal_range` once.
 
@@ -198,18 +198,40 @@ Procedure on a cold boot for a new change: compare the survey, `si_power=0` on b
 
 ## 14. Reset and recovery
 
-The reference has no ring or soft reset: the whole chip is reset by PCI configuration space (`si_gpu_pci_config_reset`), the BIOS re-initialises it (`asic_init`), everything restarts, video memory is lost. `amdgpu::si::reset`:
+The reference has no ring or soft reset: the whole chip is reset by PCI configuration space (`si_gpu_pci_config_reset`), the BIOS re-initialises it (`asic_init`), everything restarts. `amdgpu::si::reset`:
 
 - Power management is shut down first (`Design::disable_for_reset`); the reset does not reach the SMC, so the reset also holds a controller still running.
 - The engines are not stopped first (stopping the run list controller after a fault hangs the card).
 - After reset the configuration space is checked and restored before any register read (an unanswered read can reset the Mac).
 - **The memory module number is carried over:** the BIOS images say module 0 and have timings only for modules 1 and 2; with module 0 the init table programs module 2's 2,000 MHz timings. The reset reads `BIOS_SCRATCH_4` (2) and patches its image copy.
 - ATOM tables' ports (`SET_ATI_PORT`) are reached by the image's own programs (`atom_iio_execute`); an unknown port stops the table; a loop is given up after 20 s with the table, offset and register.
-- Reset and `ASIC_Init` take 1.0 s, the start 0.4 s. Jobs hung on a never-arriving word or an endless shader were recovered by hand without a power cycle.
+- Reset and `ASIC_Init` take 5 ms, the start 0.4 s. Jobs hung on a never-arriving word or an endless shader were recovered by hand without a power cycle.
 
-**The render node recovers in place :** on a 10 s hang a thread resets, restarts engines and power management while requests wait. Node, files, buffers and address spaces stay: page tables are rewritten from kept copies; job numbers continue; video memory is taken as lost (the log says how many PTEs differ); every earlier context is refused `ECANCELED` with a reset flag, video memory lost, and guilt for the job that was first unfinished; the driver's own copies and clears are redone. A program with video memory mapped can touch it during the reset. A GPU showing a picture is still given up.
+**The render node recovers in place:** on a 10 s hang a thread resets, restarts engines and power management while requests wait. Node, files, buffers and address spaces stay: page tables are rewritten from kept copies; job numbers continue; the driver's own copies and clears are redone. What contexts lose follows the reference. Up to 1,024 page table entries of each client are compared with their copies, and the log says how many differ; one that does means that video memory was lost (the reference looks at 64 bytes of its own table).
 
-On the Mac (bus 2) both a job that waits for ever and an endless shader are recovered from: programs go on 0.4 s after the GPU is given up (the reset itself takes 5 ms), the guilty context is refused, a new context can use buffers mapped before the hang, and drawing speed on both GPUs is unchanged.
+- **Kept:** a context that had an unfinished job is refused `ECANCELED` from then on, with the reset flag, and guilt if its job was the first unfinished. The others go on, and are told only that there was a reset.
+- **Lost:** every earlier context is refused, and told so.
+
+This matters to Mesa. A compositor makes a new renderer after a reset, but the screen behind it keeps helper contexts, one of which uploads shaders. Mesa replaces such a context only if a submission of its was already refused; an idle one that the driver had ended would have its next upload refused, unnoticed, and the new renderer would run shaders that are not there.
+
+A program with video memory mapped can touch it during the reset.
+
+**A picture is turned off before the reset and set again after it** (`Screen::leave`, `Screen::come_back`), as the reference's display suspend and resume.
+
+- Before: the thread that watches the plugs ends, the side channels' turn is kept, a gate keeps everyone off the display's registers and memory (what is to be shown is still recorded), and the text console is held (`Manager::console_hold`). The output, then the controller, are turned off by the BIOS's tables; a controller still on is turned off by its registers. With one on, the reset is refused. The power controller is told that there is no display before it is shut down: it changes the memory's clock in a display's blank, and would wait for one that never comes.
+- While it is off, frames are timed instead of told by interrupt, and mode sets wait.
+- After: video memory must be at the same address. The plugs' sense is turned on, the BIOS's transmitter table initialises every output's wires, and the generator is started for the display engine at 500 MHz (`modeset::start`, the reference's `dce_v6_0_hw_init`). The console draws again, all of it, and the wanted mode is set by the usual path, which now writes all of the controller's surface state, none of which outlives a reset.
+- A program's last frame may show what the reset left of it until the next one.
+- If the engines do not start again but the GPU was reset, the picture still comes back, for the console. If the reset itself fails, the screen stays dark and the console is held; `ssh` and the log remain.
+- A GPU whose monitor's mode cannot be set is given up as it is, with its picture.
+
+On the Mac, bus 2, both a job that waits for ever and an endless shader are recovered from: programs go on 0.4 s after the GPU is given up (the reset itself takes 5 ms), the guilty context is refused, a new context can use buffers mapped before the hang, and drawing speed on both GPUs is unchanged. A program that draws beside the hung one is told that another's work caused a reset. On bus 6, with the text console shown, programs go on 0.65 s after the GPU is given up and the 2560x1440 mode is set again in 87 ms; the screen is dark for under five seconds.
+
+Under Sway, with jellyfish running, programs go on after 0.51 s and the mode is set in 19 ms. Sway's context had unfinished work, so it makes a new renderer and goes on drawing; the jellyfish ends itself, as Mesa has programs do that do not ask to be told of resets, and a new one runs at 5,853 FPS. An idle context goes on. At 144 Hz it is the same: that mode is set again in 20 ms, power management goes on, and the new jellyfish runs at 5,994 FPS.
+
+Video memory survived every one of these resets: all of a 16 MiB buffer's 262,144 words looked at, and all page table entries, up to 3,020.
+
+A fault is logged with the client whose address space it was in, its contexts and last jobs, and what is mapped at the address and on both sides of it.
 
 ## 15. Performance
 
@@ -236,8 +258,7 @@ Geometric mean 1.23, nothing over 1% behind (the heavy mix, one minute, 22.78 th
 
 ## 17. Not built and open
 
-- In-place recovery, not shown yet: that video memory survives a reset, and that a program drawing beside the hung one goes on (it gives up after the same 10 s).
-- The monitor GPU's reset is not built.
+- If Mesa's shader-upload context itself has unfinished work at a reset, it ends, and the upload after it is lost as described in §14. The reference has the same gap.
 - Video decoder (UVD 3.1) and encoder; planning for the video state.
 - The thermal interrupts reach the ring but are only counted.
 - Running a start that fails, and a warm restart, on the machine.

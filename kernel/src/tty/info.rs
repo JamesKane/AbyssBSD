@@ -133,7 +133,7 @@ pub(crate) fn status_line(sid: Option<i32>, pgrp: i32, at_column0: bool) -> Vec<
                 sched::State::Running => "running".into(),
                 sched::State::Runnable | sched::State::New => "runnable".into(),
                 sched::State::Sleeping if p.job.lock().stopped != 0 => "suspended".into(),
-                sched::State::Sleeping if !r.wmesg.is_empty() => r.wmesg.into(),
+                sched::State::Sleeping if !r.wmesg.as_str().is_empty() => r.wmesg.as_str().into(),
                 sched::State::Sleeping => "sleeping without queue".into(),
                 sched::State::Dead => "unknown".into(),
             },

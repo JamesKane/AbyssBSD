@@ -1,6 +1,6 @@
 # kyua on FreeBSD 15.2-RELEASE, x86_64-bhyve, 8 CPUs, parallelism=8
 # written by cargo xtask kyua; 10890 test cases
-# broken 104, crashed 11, expected_failure 45, failed 7, passed 10087, skipped 636
+# broken 104, crashed 11, expected_failure 45, failed 7, passed 10134, skipped 589
 # packages: expat-2.10.0_1 gettext-runtime-1.0_2 indexinfo-0.3.1_1 jq-1.8.2_1 libffi-3.8.0_1 mpdecimal-4.0.1 ndisc6-1.0.9 oniguruma-6.9.10_1 perl5-5.42.3_1 py312-cffi-2.1.1 py312-cryptography-50.0.1_1,1 py312-dpkt-1.9.6_1 py312-iniconfig-2.3.0 py312-packaging-26.3 py312-pluggy-1.6.0 py312-pycparser-3.0 py312-pygments-2.21.0_1 py312-pypcap-1.3.0_1 py312-pytest-9.1.1,1 py312-scapy-2.8.0_1 python-3.12_3,2 python3-3_4 python312-3.12.16_1 readline-8.3.6_1
 # wall time: suite 1734 s, harness 1764 s
 # crashed in: usr.sbin/ctladm
@@ -6635,55 +6635,55 @@ sys/fs/fdescfs/fdescfs_test:nodup_resolve_beneath	passed
 sys/fs/fdescfs/fdescfs_test:nodup_truncate_ro	passed
 sys/fs/fdescfs/fdescfs_test:resolve_beneath	passed
 sys/fs/fdescfs/fdescfs_test:truncate_ro	passed
-sys/fs/fusefs/access:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/allow_other:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/bad_server:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/bmap:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/cache:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/copy_file_range:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/create:main	skipped	Required kmods are not loaded: fusefs.
+sys/fs/fusefs/access:main	passed
+sys/fs/fusefs/allow_other:main	passed
+sys/fs/fusefs/bad_server:main	passed
+sys/fs/fusefs/bmap:main	passed
+sys/fs/fusefs/cache:main	passed
+sys/fs/fusefs/copy_file_range:main	passed
+sys/fs/fusefs/create:main	passed
 sys/fs/fusefs/ctl:remove_lun_with_atime	skipped	Required program 'fuse-ext2' not found in PATH
-sys/fs/fusefs/default_permissions:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/default_permissions_privileged:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/destroy:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/dev_fuse_poll:main	skipped	Required kmods are not loaded: fusefs.
+sys/fs/fusefs/default_permissions:main	passed
+sys/fs/fusefs/default_permissions_privileged:main	passed
+sys/fs/fusefs/destroy:main	passed
+sys/fs/fusefs/dev_fuse_poll:main	passed
 sys/fs/fusefs/ext2-misc:execute	skipped	Required program 'fuse-ext2' not found in PATH
-sys/fs/fusefs/fallocate:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/fifo:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/flush:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/forget:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/fsync:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/fsyncdir:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/getattr:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/interrupt:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/io:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/last_local_modify:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/link:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/locks:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/lookup:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/lseek:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/misc:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/mkdir:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/mknod:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/mount:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/nfs:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/notify:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/open:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/opendir:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/pre-init:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/read:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/readdir:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/readlink:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/release:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/releasedir:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/rename:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/rmdir:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/setattr:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/statfs:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/symlink:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/unlink:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/write:main	skipped	Required kmods are not loaded: fusefs.
-sys/fs/fusefs/xattr:main	skipped	Required kmods are not loaded: fusefs.
+sys/fs/fusefs/fallocate:main	passed
+sys/fs/fusefs/fifo:main	passed
+sys/fs/fusefs/flush:main	passed
+sys/fs/fusefs/forget:main	passed
+sys/fs/fusefs/fsync:main	passed
+sys/fs/fusefs/fsyncdir:main	passed
+sys/fs/fusefs/getattr:main	passed
+sys/fs/fusefs/interrupt:main	passed
+sys/fs/fusefs/io:main	passed
+sys/fs/fusefs/last_local_modify:main	passed
+sys/fs/fusefs/link:main	passed
+sys/fs/fusefs/locks:main	passed
+sys/fs/fusefs/lookup:main	passed
+sys/fs/fusefs/lseek:main	passed
+sys/fs/fusefs/misc:main	passed
+sys/fs/fusefs/mkdir:main	passed
+sys/fs/fusefs/mknod:main	passed
+sys/fs/fusefs/mount:main	passed
+sys/fs/fusefs/nfs:main	passed
+sys/fs/fusefs/notify:main	passed
+sys/fs/fusefs/open:main	passed
+sys/fs/fusefs/opendir:main	passed
+sys/fs/fusefs/pre-init:main	passed
+sys/fs/fusefs/read:main	passed
+sys/fs/fusefs/readdir:main	passed
+sys/fs/fusefs/readlink:main	passed
+sys/fs/fusefs/release:main	passed
+sys/fs/fusefs/releasedir:main	passed
+sys/fs/fusefs/rename:main	passed
+sys/fs/fusefs/rmdir:main	passed
+sys/fs/fusefs/setattr:main	passed
+sys/fs/fusefs/statfs:main	passed
+sys/fs/fusefs/symlink:main	passed
+sys/fs/fusefs/unlink:main	passed
+sys/fs/fusefs/write:main	passed
+sys/fs/fusefs/xattr:main	passed
 sys/fs/pjdfstest/tmpfs:tmpfs	skipped	Required program 'pjdfstest' not found in PATH
 sys/fs/pjdfstest/ufs:ufs1	skipped	Required program 'pjdfstest' not found in PATH
 sys/fs/pjdfstest/ufs:ufs2_nosu	skipped	Required program 'pjdfstest' not found in PATH

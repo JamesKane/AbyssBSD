@@ -24,8 +24,11 @@ Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/hardware/platforms.md` §
   without asking. Compare it with the key recorded for the old address, or have the owner confirm it, first.
 - **May write:** only the WD PC SN740, `nda1`, serial `24413C804394`. The Samsung 980 PRO is Fedora's system
   disk, and the WD 8 TB and HGST 6 TB disks hold the owner's data: never touch those, Fedora's ESP or its entry.
-- **Firmware entries** (2026-12-22): `0002` stock FreeBSD (first in the order), `0001` Fedora, `0003` AbyssBSD on
-  `nda1`, `0004` the USB stick. The stick's number changes: read `efibootmgr`.
+- **Stock FreeBSD** is reached as `root` (key `SHA256:fBePh/ZhY/vl3wOnQnJJfBBK1Lvb7P7Rpv0RhjqtFyY`); `jkane` is refused
+  (2026-12-25). The live stick makes a new host key at every boot.
+- **Firmware entries** (2026-12-25): `0002` stock FreeBSD (first in the order), `0001` Fedora, `0003` AbyssBSD on
+  `nda1`, `0004` the USB stick. The stick's number changes: read `efibootmgr`. After the stick is plugged in, the first
+  restart lists only `UEFI:Removable Device`; BootNext to that entry starts the stick, which then has its own entry.
 - **Restart:** a plain restart goes to stock FreeBSD, unattended since 2026-12-23. For AbyssBSD set BootNext `0003`.
   Getting back from Fedora needs the owner's password; there the syntax is `sudo efibootmgr -n 0003`, without `-b`.
 - **Its installed AbyssBSD root is encrypted** (2026-12-23): every boot of `nda1` waits for the owner's

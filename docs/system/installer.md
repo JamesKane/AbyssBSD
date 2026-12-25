@@ -45,10 +45,13 @@ to the firmware after 10 seconds, so the boot manager tries the next option.
 
 | Order | Source | Kernel | Root |
 |---|---|---|---|
-| 1 | UFS2 (Unix File System) partition on the loader's disk | `/boot/kernel/kernel`, memory disk `/boot/abyss/md` | The one `vfs.root.mountfrom` names (by GPT label or GUID) first, else the first with a kernel |
-| 2 | ZFS pool on the loader's disk | the boot environment's `/boot/kernel/kernel` | `zfs:DATASET` |
+| 1 | UFS2 (Unix File System) partition on the loader's disk | `/boot/kernel.ABYSSBSD/kernel`, else `/boot/kernel/kernel`; memory disk `/boot/abyss/md` | The one `vfs.root.mountfrom` names (by GPT label or GUID) first, else the first with a kernel |
+| 2 | ZFS pool on the loader's disk | the same two, in the boot environment | `zfs:DATASET` |
 | 3 | The EFI partition | `EFI/ABYSS/KERNEL`, memory disk `EFI/ABYSS/MD` | from the command line |
 
+- `/boot/kernel` belongs to FreeBSD's kernel package and `freebsd-update`; installs made before our kernel had a directory
+  of its own keep ours there. A kernel says whose it is and which handoff it takes in an ELF note
+  (`bootproto::KernelNote`). The loader passes over one it cannot start, says why, and tries the next.
 - With `vfs.root.mountfrom=zfs:…` the pool is tried before UFS. The installer appends the root to
   `EFI/ABYSS/CMDLINE`, because a disk may carry another FreeBSD whose UFS root would otherwise be found first.
 - The command line is the text of `EFI/ABYSS/CMDLINE`. Boot flags (`-s`, `-v`, `-m`, `-h`, `-D` and the
@@ -324,4 +327,4 @@ plugged in serves.
 - Whether a PAM module should re-key the disk on any password change, so `passwd` keeps one password too.
 - Whether packages should be copied from the live image's installed set instead of an offline repository.
 - Which languages and keyboard layouts the greeter and installer offer.
-- A package of signed updates of kernel, loader and desktop, and how `pkg` and `freebsd-update` treat them.
+- Signed updates of kernel, loader and desktop ([pkgbase](../designs/pkgbase.md)).

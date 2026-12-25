@@ -35,11 +35,15 @@ mod hotplug;
 mod interrupt;
 mod jobs;
 mod kms;
+mod navi;
 mod psp;
 mod reset;
 mod sink;
 
+pub(crate) use debug::{gated, on_thread};
+
 use amdgpu::rdna2::discovery::{Discovery, hw};
+use amdgpu::rdna2::part::Part;
 use amdgpu::rdna2::{display, regs};
 use sync::SpinLock;
 use vgapci::Aperture;
@@ -54,6 +58,16 @@ impl amdgpu::regs::Window for Bar5<'_> {
     fn write32(&self, offset: usize, value: u32) {
         self.0.write32(offset, value);
     }
+}
+
+/// Which chip of the generation `gpu` is.
+pub(crate) fn part(gpu: &Aperture) -> Part {
+    Part::of(gpu.pci().function.header.ident.device)
+}
+
+/// The GPU address of the first byte of video memory.
+pub(crate) fn video_memory(gpu: &Aperture) -> u64 {
+    part(gpu).video_memory(&Bar5(gpu))
 }
 
 /// What attach read.
@@ -77,8 +91,9 @@ pub(crate) struct Amd {
     table: SpinLock<Option<Discovery>>,
     /// Whether the host-data-path flush has been set up.
     hdp_ready: core::sync::atomic::AtomicBool,
-    /// The graphics block's start-up on first use of the render node: 0 not
-    /// tried, 1 running, 2 done, 3 failed (a reboot clears it).
+    /// The graphics block's start-up on first use of the render node, and
+    /// after a reset of the chip: 0 not tried, [`GFX_STARTING`], 2 done, 3
+    /// failed (a reboot clears it).
     gfx_state: core::sync::atomic::AtomicU8,
     /// The unit of the graphics card made for it, or -1.
     pub(crate) dri_unit: core::sync::atomic::AtomicI32,
@@ -122,6 +137,9 @@ pub(crate) struct Amd {
     /// A chip reset leaves out the video BIOS's initialisation (a test of
     /// what it changes).
     skip_asic_init: core::sync::atomic::AtomicBool,
+    /// The result of the memory's training, for the one after a reset (a chip
+    /// with memory of its own).
+    training: SpinLock<Option<Vec<u32>>>,
     /// The jobs clients gave the engines.
     jobs: jobs::Jobs,
     /// The render interface, once the card has one (a reset completes its
@@ -164,11 +182,15 @@ impl core::fmt::Debug for Amd {
     }
 }
 
+/// [`Amd::gfx_state`] while the graphics block is being started, or the chip
+/// reset: jobs wait.
+const GFX_STARTING: u8 = 1;
+
 /// A hub's bit in [`Amd::hubs`].
 fn hub_bit(hub: amdgpu::rdna2::gmc::Hub) -> u8 {
     match hub {
         amdgpu::rdna2::gmc::Hub::Gfx => 1,
-        amdgpu::rdna2::gmc::Hub::Mm => 2,
+        amdgpu::rdna2::gmc::Hub::Mm | amdgpu::rdna2::gmc::Hub::Mm2 => 2,
     }
 }
 
@@ -245,6 +267,7 @@ impl Amd {
             memory_layout: sync::SpinLock::new(None),
             skip_asic_init: core::sync::atomic::AtomicBool::new(false),
             render: SpinLock::new(None),
+            training: SpinLock::new(None),
         }
     }
 
@@ -254,6 +277,12 @@ impl Amd {
 
     pub(crate) fn gpu(&self) -> Result<Arc<Aperture>, abi::errno::Errno> {
         self.gpu.upgrade().ok_or(abi::errno::Errno::ENXIO)
+    }
+
+    /// The discovery table, if it was read. Held across every sequence of an
+    /// index register and its data.
+    pub(crate) fn table(&self) -> sync::SpinGuard<'_, Option<Discovery>> {
+        self.table.lock()
     }
 
     /// Reads the discovery table through the index registers and logs what
@@ -585,12 +614,13 @@ impl Amd {
     /// A hub that did not come up: the function reaches no system memory and
     /// sends no interrupt.
     pub(crate) fn hubs_up(&self) -> Result<(), abi::errno::Errno> {
-        use amdgpu::rdna2::gmc::Hub;
         if self.are_hubs_up() {
             return Ok(());
         }
-        self.gmc(Hub::Gfx)?;
-        self.gmc(Hub::Mm)
+        for hub in part(&*self.gpu()?).hubs() {
+            self.gmc(hub)?;
+        }
+        Ok(())
     }
 
     /// Keeps the function off the bus until the hubs are set up again: a
@@ -613,16 +643,6 @@ impl Amd {
             self.log(format_args!("PSP: already up"));
             return;
         }
-        let toc = match drm::read_firmware(s, crate::amd::rdna2::psp::TOC_PATH) {
-            Ok(t) => t,
-            Err(e) => {
-                self.log(format_args!(
-                    "PSP: {} not read: {e:?}",
-                    crate::amd::rdna2::psp::TOC_PATH
-                ));
-                return;
-            }
-        };
         let _ = self.hubs_up();
         // The flush registers are set up for the table's write.
         if !self
@@ -632,7 +652,15 @@ impl Amd {
             flip::hdp_init(&Bar5(&gpu));
         }
         let log = |args: core::fmt::Arguments<'_>| self.log(args);
-        match crate::amd::rdna2::psp::bring_up(&gpu, &toc, &log) {
+        let brought = match part(&gpu) {
+            Part::Navi22 => self.security_start(&gpu, s),
+            Part::Raphael => drm::read_firmware(s, psp::TOC_PATH)
+                .map_err(|_| psp::Stopped::NotRead(psp::TOC_PATH))
+                .and_then(|file| {
+                    psp::bring_up(&gpu, psp::contents(&file)?, &mut |_, _| Ok(()), &log)
+                }),
+        };
+        match brought {
             Ok(b) => {
                 self.log(format_args!(
                     "PSP: up; trusted memory zone {:#x} bytes",
@@ -648,21 +676,7 @@ impl Amd {
     /// 5.2). A chip reset's re-initialisation runs the image's command
     /// tables. `None` without the table or a block for this device.
     pub(crate) fn vbios_image(&self) -> Option<Vec<u8>> {
-        let gpu = self.gpu().ok()?;
-        let vfct = bus::manager().acpi_table(*b"VFCT")?;
-        let a = gpu.pci().function.addr;
-        let ident = gpu.pci().function.header.ident;
-        amdgpu::vbios::vfct_image(
-            &vfct,
-            amdgpu::vbios::Function {
-                vendor: ident.vendor,
-                device: ident.device,
-                bus: u32::from(a.bus),
-                dev: u32::from(a.slot),
-                func: u32::from(a.function),
-            },
-        )
-        .ok()
+        crate::amd::video_bios(&*self.gpu().ok()?)
     }
 
     /// At a frame's start: lets the display take the flip that waits for this
@@ -707,19 +721,19 @@ impl Amd {
     /// `ENXIO` if a step failed (the log says which).
     pub(crate) fn ensure_gfx(&self, s: &sched::Sleepable) -> Result<(), abi::errno::Errno> {
         use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
-        if self.gfx_ready() {
-            return Ok(());
-        }
-        if self
-            .gfx_state
-            .compare_exchange(0, 1, AcqRel, Acquire)
-            .is_ok()
+        // Started by hand (a trigger), it is there without having been begun.
+        if !self.gfx_ready()
+            && self
+                .gfx_state
+                .compare_exchange(0, GFX_STARTING, AcqRel, Acquire)
+                .is_ok()
         {
             let ok = self.start_gfx(s);
             self.gfx_state.store(if ok { 2 } else { 3 }, Release);
         }
-        while self.gfx_state.load(Acquire) == 1 {
-            sched::yield_now();
+        // Also when the ring is there: not all is that a job needs.
+        while self.gfx_state.load(Acquire) == GFX_STARTING {
+            bus::manager().sleep_ms(s, 1);
         }
         if self.gfx_ready() {
             Ok(())
@@ -728,6 +742,7 @@ impl Amd {
         }
     }
 
+    /// Starts the graphics block, with [`GFX_STARTING`] set. Whether it runs.
     fn start_gfx(&self, s: &sched::Sleepable) -> bool {
         let Ok(gpu) = self.gpu() else {
             return false;
@@ -744,15 +759,22 @@ impl Amd {
         match crate::amd::rdna2::gcring::start(&gpu, &log) {
             Ok(g) => {
                 let fences = g.fences();
+                self.go_on(&gpu, &g);
                 *self.gfx.lock() = Some(g);
                 // The system DMA engine too; the graphics ring works without.
                 match crate::amd::rdna2::gcring::start_sdma(&gpu, fences, &log) {
-                    Ok(d) => *self.sdma.lock() = Some(d),
+                    Ok(d) => {
+                        use crate::amd::render::{Chip, Engine};
+                        d.complete(&gpu, self.last(Engine::Dma(0)));
+                        *self.sdma.lock() = Some(d);
+                    }
                     Err(e) => self.log(format_args!("SDMA: not started: {e:?}")),
                 }
                 // Before the first job (no client's request returns until
                 // this does): see the function.
-                self.smu_hold_graphics_clock();
+                if part(&gpu) == Part::Raphael {
+                    self.smu_hold_graphics_clock();
+                }
                 true
             }
             Err(e) => {
@@ -802,7 +824,7 @@ impl Amd {
         };
         let log = |args: core::fmt::Arguments<'_>| self.log(args);
         let mut data = alloc::vec::Vec::new();
-        for name in crate::amd::rdna2::gcload::FILES {
+        for name in crate::amd::rdna2::gcload::files(part(&gpu)) {
             let path = alloc::format!("{}{name}", crate::amd::rdna2::gcload::DIR);
             match drm::read_firmware(s, &path) {
                 Ok(d) => data.push(d),
@@ -825,6 +847,13 @@ impl Amd {
         crate::amd::rdna2::gcload::snapshot(&gpu, "before", &log);
         match crate::amd::rdna2::gcload::load(&gpu, &mut brought.psp, &files, &log) {
             Ok(()) => {
+                if part(&gpu) == Part::Navi22
+                    && let Err(e) = self.start_power_management(&gpu)
+                {
+                    self.log(format_args!("SMU: stopped: {e:?}"));
+                    *self.psp.lock() = Some(brought);
+                    return;
+                }
                 let (cp, boot, done) = crate::amd::rdna2::gcload::wait_autoload(&gpu, 2000);
                 self.log(format_args!(
                     "GC: autoload {}: CP_STAT {cp:#x}, RLC_RLCS_BOOTLOAD_STATUS {boot:#010x}",
@@ -1191,7 +1220,7 @@ impl Amd {
         }
         let wide = u32::from(mode.hdisplay) * 9 == u32::from(mode.vdisplay) * 16;
         let before = flip::frame_count(&w);
-        let vram_base = u64::from(w.read32(flip::FB_LOCATION_BASE) & 0xffff) << 24;
+        let vram_base = crate::amd::rdna2::video_memory(&gpu);
         let inbox = dmcub::Inbox::new(vram_base + crate::amd::rdna2::dmcub::MAILBOXES_AT as u64);
         let mem = crate::amd::rdna2::psp::vram_memory(&gpu, vram_base);
         // One firmware command, waited for; logs what it did.
@@ -1336,7 +1365,7 @@ impl Amd {
     /// display hub's context 0 programmed as a copy of it, once.
     pub(crate) fn scanout_prepare(&self) -> Result<(), abi::errno::Errno> {
         use abi::errno::Errno;
-        use amdgpu::rdna2::gmc::{Hub, Reg};
+        use amdgpu::rdna2::gmc::Reg;
         use amdgpu::regs::Window;
         use core::sync::atomic::Ordering::AcqRel;
         self.hubs_up()?;
@@ -1345,7 +1374,8 @@ impl Amd {
         }
         let gpu = self.gpu()?;
         let w = Bar5(&gpu);
-        let table = (u64::from(w.read32(Hub::Mm.reg(Reg::FbOffset))) << 24) + GART_AT as u64;
+        let table = (u64::from(w.read32(part(&gpu).memory_hub().reg(Reg::FbOffset))) << 24)
+            + GART_AT as u64;
         let pause = || bus::manager().delay_us(5);
         if self.display_vm.swap(true, AcqRel) {
             return Ok(());

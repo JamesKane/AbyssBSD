@@ -47,7 +47,7 @@ Release 2 makes AbyssBSD a system a person can install and use at a desktop.
 | An installer on a live medium, both architectures | built; release-candidate work left | [installer](../system/installer.md) |
 | Eight behaviors matching FreeBSD's: jail addresses, `nice`, four resource limits, swapping of shared memory, swap reservation and `vm.overcommit`, swap in the out-of-memory kill, kernel text dumps, hardware breakpoints | built | [processes](../kernel/processes.md), [memory](../kernel/memory.md), [dumps](../kernel/dumps.md) |
 | `pf` with NAT, `vlan`, `lagg`, `gif`, `wg`, bridge spanning tree, GELI | built | [pf](../net/pf.md), [interfaces](../net/interfaces.md), [networking](../net/networking.md) |
-| FUSE (`fusefs`) | designed, not built | |
+| FUSE (`fusefs`) | built | [fusefs](../storage/fusefs.md) |
 | Loadable modules: the GPU drivers, ZFS and `pf` are not in the kernel | built | [modules](../drivers/modules.md) |
 | Readiness for FreeBSD's packaged base system (`pkgbase`) | designed, not built (§4.2) | |
 | Three more machines (§6), best effort | partly built | [platforms](../hardware/platforms.md) |
@@ -135,7 +135,8 @@ and the Z690-A build server.
   `.desktop` to `.app` hook; a clean-jail `pkg install` of the desktop.
 - **Sound:** `hw.snd.follow_default`, and a `SNDCTL_DSP_GETODELAY` that includes the whole path's delay
   ([audio](../devices/audio.md)).
-- **FUSE.**
+- **FUSE:** a run with real servers from packages (`fusefs-ext2`, `fusefs-sshfs`), and its speed against FreeBSD
+  ([fusefs](../storage/fusefs.md)).
 - **Package signing and hosting:** an offline RSA key held by the owner; GitHub Releases hosts the
   repository.
 - **Firmware:** shipped as plain-file packages with their licence files. The Radxa Iris firmware is left out.
@@ -144,14 +145,14 @@ and the Z690-A build server.
 
 ### 4.2 The packaged base system
 
-From FreeBSD 16.0 the base system is installed as packages. On a packaged install the kernel is a
-package's file, so `pkg upgrade` would put FreeBSD's kernel where AbyssBSD's loader reads it. Needed:
+From FreeBSD 16.0 the base system is installed as packages. FreeBSD's kernel package owns `/boot/kernel`, where
+AbyssBSD's kernel is now, and `freebsd-update` writes FreeBSD's kernel there too: on an install from `base.txz`, v1.0
+included, the first patch with a kernel in it replaces ours. The design is in [pkgbase](../designs/pkgbase.md):
 
-- AbyssBSD's kernel and loader as packages from our own repository, which a base upgrade does not replace.
-- The installer installs the base from packages.
-- `cargo xtask` images and tests are built from packages; today every root comes from `base.txz`.
-- `pkg` upgrades of libc, the runtime and files with system flags work on a running system.
-- What `freebsd-update` does to an AbyssBSD install is unchecked; this concerns v1.0 installs too.
+- our kernel in `/boot/kernel.ABYSSBSD`, which no FreeBSD tool touches;
+- our kernel and loader as packages from our own repository;
+- images, tests and the installer's base from packages;
+- `pkg` upgrades of libc, the runtime and files with system flags on a running system, shown to work.
 
 ### 4.3 Phase 12: RV64
 
@@ -189,10 +190,10 @@ Behavior differences are in [deviations](deviations.md). This table is work and 
 
 | Area | Open |
 |---|---|
-| File systems | A `sync` that overlaps another does not wait for what the other has yet to write. A page rewritten during write-back may be overtaken by the older copy (from reading the code; not reproduced). A writable-mapped file is rewritten at every write-back |
+| File systems | A `sync` that overlaps another does not wait for what the other has yet to write. A writable-mapped file is rewritten at every write-back |
 | Block I/O | Disk requests are not sorted by block (FreeBSD's `bioq_disksort`); a read behind a full queue on a slow USB stick waits seconds |
 | Memory | Partial unmaps and shared memory are not charged as FreeBSD does; files and tmpfs have no reservations; no wired file mappings or `md` swap backing. A small request with no memory panics where `M_WAITOK` waits. A heap panic under extreme swap pressure is possible; the aarch64 shared-memory swap test has not run |
-| Missing interfaces | `getfh`, `fhopen`, `getfhat`; inotify through nullfs; `EVFILT_JAILDESC`; IP options set by a program or met by a router are not honored; `netstat` does not show a driver's `oerrors`; see [deviations](deviations.md) |
+| Missing interfaces | File handles (`getfh`, `fhopen`) of files on UFS, ZFS, msdosfs and cd9660; inotify through nullfs; `EVFILT_JAILDESC`; IP options set by a program or met by a router are not honored; `netstat` does not show a driver's `oerrors`; see [deviations](deviations.md) |
 | Networking on hardware | `vlan`, `lagg`, `gif`, `wg` and bridge spanning tree have run in virtual machines only; `wg` under overload; spanning tree against another maker's switch ([interfaces](../net/interfaces.md)) |
 | Modules | Detecting a module's symbol needs for the witness; a module allocation ledger; other drivers as modules; kernel address placement; firmware packaging; revoking GPU files at unload; ACPI device matching has not run on the board ([modules](../drivers/modules.md)) |
 | Scheduler | A CPU set binds a thread only when it names one CPU; there is no periodic load balancing (ULE's `sched_balance`), only stealing when idle |
@@ -273,7 +274,7 @@ Code and commit messages cite these names. A dotted number (`P11.3`) is a step o
 | A0 to A6 | Sound stages | built; a few outputs left |
 | F0 to F6 | `pf` stages | done |
 | I.1 to I.4 | Installer stages | built |
-| N1 to N5 | `pf`; `vlan`, `lagg`, `gif`, `wg`; bridge spanning tree; GELI; FUSE | N1 to N4 done |
+| N1 to N5 | `pf`; `vlan`, `lagg`, `gif`, `wg`; bridge spanning tree; GELI; FUSE | done |
 | X17, X18 | DMA memory is freed only with proof the device stopped; cache type per page frame | done |
 | X19, X20, X21 | Model checker; one fence completer; register access depends on power | done |
 | X22 | ISA seam and `kernel` crate as real boundaries | partly |

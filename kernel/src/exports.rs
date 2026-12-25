@@ -112,6 +112,9 @@ pub(crate) fn keep() {
         abyss_lowmem_poke,
         abyss_is_page_daemon,
         abyss_getpid,
+        abyss_umask,
+        abyss_sleep,
+        abyss_sleep_deferring,
         abyss_console_write,
         crate::fs::kfile::abyss_file_open,
         crate::fs::kfile::abyss_file_get,
@@ -203,6 +206,7 @@ pub(crate) fn keep() {
         bus::manager::Manager::firmware_memory,
         sched::Thread::stack_bounds,
         bus::manager::Manager::console_framebuffer,
+        bus::manager::Manager::console_hold,
         drm::driver::IoctlCx::new_device_gem,
         drm::driver::IoctlCx::unnamed_gem,
         drm::driver::IoctlCx::new_hidden_gem,
@@ -255,6 +259,13 @@ pub(crate) fn keep() {
         vm::object::Object::access,
         vm::object::Object::deallocate,
         vm::object::Object::sync_waiting,
+        vm::object::Object::dirty_pages,
+        vm::object::Object::alloc_filled,
+        vm::object::Object::offer,
+        vfs::Vnode::try_reclaim,
+        vfs::pagecache::read,
+        vfs::pagecache::resize,
+        vfs::pagecache::write_fresh,
         vm::object::Object::remove_clean,
         vm::object::Object::remove_write,
         vm::object::Object::resident,
@@ -275,6 +286,8 @@ pub(crate) fn keep() {
         vfs::types::find,
         vfs::types::mount,
         vfs::namei::global,
+        vfs::namei::Namespace::lookup,
+        vfs::vnode::Vnode::device,
         vfs::namei::Namespace::mount,
         vfs::namei::Namespace::unmount,
         vfs::namei::Namespace::mounts,
@@ -389,6 +402,9 @@ pub(crate) fn keep() {
         arc_disk,
         arc_table,
         arc_label,
+        arc_bytes,
+        arc_char_device,
+        arc_knote,
         arc_fresh,
         arc_mount,
         arc_vnode,
@@ -523,6 +539,13 @@ drop_slow!(arc_unit, ());
 drop_slow!(arc_disk, storage::Disk, "storage::disk::Disk");
 drop_slow!(arc_table, storage::Table, "storage::disk::Table");
 drop_slow!(arc_label, str);
+drop_slow!(arc_bytes, [u8]);
+drop_slow!(
+    arc_char_device,
+    dyn vfs::CharDevice,
+    "dyn vfs::node::CharDevice"
+);
+drop_slow!(arc_knote, event::Knote, "event::kqueue::Knote");
 drop_slow!(arc_fresh, vm::object::FreshPages);
 drop_slow!(arc_mount, vfs::Mount, "vfs::mount::Mount");
 drop_slow!(arc_vnode, vfs::Vnode, "vfs::vnode::Vnode");
@@ -727,6 +750,43 @@ fn abyss_is_page_daemon() -> bool {
 #[unsafe(no_mangle)]
 fn abyss_getpid() -> i32 {
     crate::proc::Process::with_current(|p| p.pid()).unwrap_or(0)
+}
+
+/// The calling process's file creation mask; 0 for a thread of the kernel.
+#[unsafe(no_mangle)]
+fn abyss_umask() -> u16 {
+    crate::proc::Process::with_current(|p| p.umask.load(core::sync::atomic::Ordering::Relaxed))
+        .unwrap_or(0)
+}
+
+/// Sleeps on `q` until `done` holds or `ns` nanoseconds pass, or a signal is to be handled
+/// (`crate::signal::sleep`), `message` naming the sleep; whether `done` held.
+#[unsafe(no_mangle)]
+fn abyss_sleep(
+    s: &sched::Sleepable,
+    message: &'static str,
+    q: &sched::WaitQueue,
+    done: &mut dyn FnMut() -> bool,
+    ns: Option<u64>,
+) -> Result<bool, abi::errno::Errno> {
+    let _w = sched::wait_message(message);
+    crate::signal::sleep(s, q, done, ns).map(|w| w == crate::signal::Woke::Done)
+}
+
+/// [`abyss_sleep`] that puts off stops, and with `killed_only` all signals but `SIGKILL`
+/// (`crate::signal::sleep_deferring`).
+#[unsafe(no_mangle)]
+fn abyss_sleep_deferring(
+    s: &sched::Sleepable,
+    message: &'static str,
+    q: &sched::WaitQueue,
+    done: &mut dyn FnMut() -> bool,
+    ns: Option<u64>,
+    killed_only: bool,
+) -> Result<bool, abi::errno::Errno> {
+    let _w = sched::wait_message(message);
+    crate::signal::sleep_deferring(s, q, done, ns, killed_only)
+        .map(|w| w == crate::signal::Woke::Done)
 }
 
 /// Writes text to the console and the message buffer.

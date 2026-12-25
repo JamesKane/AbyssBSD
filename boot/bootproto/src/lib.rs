@@ -37,6 +37,38 @@ pub const MAGIC: u64 = u64::from_le_bytes(*b"ABYSSBI\0");
 /// The handoff version this crate describes.
 pub const VERSION: u32 = 6;
 
+/// Where an installed system has the kernel and its modules: a directory of
+/// its own, as FreeBSD installs a kernel configuration that is not the
+/// default. FreeBSD's kernel package and `freebsd-update` own `/boot/kernel`.
+pub const KERNEL_DIR: &str = "/boot/kernel.ABYSSBSD";
+
+/// The ELF note a kernel says with which handoff it takes, so that the loader
+/// knows before it starts one.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KernelNote {
+    name_len: u32,
+    desc_len: u32,
+    kind: u32,
+    name: [u8; 12],
+    version: u32,
+}
+
+impl KernelNote {
+    /// The note's owner, without its NUL.
+    pub const NAME: &'static [u8] = b"AbyssBSD";
+    /// `n_type`: the descriptor is the handoff version.
+    pub const KIND: u32 = 1;
+    /// The note of a kernel built with this crate.
+    pub const CURRENT: Self = Self {
+        name_len: 9,
+        desc_len: 4,
+        kind: Self::KIND,
+        name: *b"AbyssBSD\0\0\0\0",
+        version: VERSION,
+    };
+}
+
 /// A C-layout optional value.
 ///
 /// `Option<T>` has no defined layout for most `T`, so the handoff uses this

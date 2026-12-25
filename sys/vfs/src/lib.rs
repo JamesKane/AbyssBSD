@@ -49,7 +49,9 @@ use abi::errno::Errno;
 use abi::time::Timespec;
 
 pub use event;
-pub use mount::{Busy, Carried, FileSystem, FsStats, Mount, MountInfo, Rename, type_num};
+pub use mount::{
+    Advlock, Busy, Carried, FileSystem, FsStats, Mount, MountInfo, Opening, Rename, type_num,
+};
 pub use node::{
     Attr, CharDevice, Create, D_DISK, D_TTY, Device, DeviceNode, DirEntry, DirectoryNode, IoFlags,
     Kind, Made, NewNode, Node, NodeOps, RegularNode, SetAttr, SymlinkNode,
@@ -376,7 +378,14 @@ impl Uio for WriteBuf<'_> {
 
 /// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
-    export::keep!(crate::mount::Mount::fs,);
+    export::keep!(
+        crate::mount::Mount::fs,
+        crate::mount::Mount::flags,
+        crate::mount::Mount::on,
+        crate::mount::Mount::read_only,
+        crate::node::Kind::ifmt,
+        crate::ops::access_perm,
+    );
 }
 
 #[cfg(test)]

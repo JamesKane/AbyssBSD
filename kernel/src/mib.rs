@@ -7,12 +7,14 @@
 //! enables it, as in GENERIC, so what init and `rc` trace is dropped.
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use abi::fcntl::PATH_MAX;
 use abi::sysctl::ctlflag;
+use bootproto::KERNEL_DIR;
 use sched::Sleepable;
 use sync::SpinLock;
 use sysctl::{Number, Value};
@@ -23,13 +25,9 @@ const USER_LOCALBASE_OID: i32 = 21;
 /// `_PATH_LOCALBASE`.
 const LOCALBASE: &[u8] = b"/usr/local";
 
-/// The module path FreeBSD's loader hands the kernel: the kernel's own
-/// directory, then `loader.conf`'s `module_path`.
-const MODULE_PATH: &[u8] =
-    b"/boot/kernel;/boot/modules;/boot/firmware;/boot/dtb;/boot/dtb/overlays";
-
-/// `PATH_KERNEL`.
-const KERNEL_FILE: &[u8] = b"/boot/kernel/kernel";
+/// The module path FreeBSD's loader hands the kernel after the kernel's own
+/// directory: `loader.conf`'s `module_path`.
+const MODULE_PATH: &str = ";/boot/modules;/boot/firmware;/boot/dtb;/boot/dtb/overlays";
 
 /// The file the kernel came from: the loader's `kernelname`.
 static KERNEL: SpinLock<Vec<u8>> = SpinLock::new(Vec::new());
@@ -55,10 +53,12 @@ pub(crate) fn kernel_file() -> Vec<u8> {
 }
 
 pub(crate) fn sysctl_init(s: &Sleepable) {
-    let kernel = crate::kenv::get(b"kernelname").unwrap_or_else(|| KERNEL_FILE.to_vec());
+    let kernel = crate::kenv::get(b"kernelname")
+        .unwrap_or_else(|| format!("{KERNEL_DIR}/kernel").into_bytes());
     *BOOTFILE.lock() = kernel.clone();
     *KERNEL.lock() = kernel;
-    *MODULE.lock() = crate::kenv::get(b"module_path").unwrap_or_else(|| MODULE_PATH.to_vec());
+    *MODULE.lock() = crate::kenv::get(b"module_path")
+        .unwrap_or_else(|| format!("{KERNEL_DIR}{MODULE_PATH}").into_bytes());
     *USER_LOCALBASE.lock() = LOCALBASE.to_vec();
     crate::sysctl::with(s, |t| {
         let root = t.root();
@@ -128,6 +128,16 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             }),
         )
         .expect("debug.bootverbose");
+        t.add_writable(
+            debug,
+            Number::Auto,
+            "try_reclaim_vnode",
+            "Try to reclaim a vnode by its pathname",
+            0,
+            Value::Str(Box::new(|_| {})),
+            alloc::sync::Arc::new(reclaim_vnode),
+        )
+        .expect("debug.try_reclaim_vnode");
         // `debug.ptrace_attach_transparent` (`kern_sig.c`): the only way
         // an attach works here, so it is read only.
         t.add_value(
@@ -193,6 +203,15 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             }),
         )
         .expect("vfs.usermount");
+        // `MAXBCACHEBUF`: FUSE's tests size their requests by it.
+        t.add_value(
+            vfs,
+            Number::Auto,
+            "maxbcachebuf",
+            "Maximum size of a buffer cache block",
+            Value::Int(Box::new(|| 65536)),
+        )
+        .expect("vfs.maxbcachebuf");
         // USB's buses hold it while they find what the boot has plugged
         // in, which can outlast the root's mount.
         t.add_value(
@@ -306,4 +325,23 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         )
         .expect("kern.boottrace.table_size");
     });
+}
+
+/// `sysctl_try_reclaim_vnode`: the vnode at the path written goes, used or not, for tests of what
+/// a file system does then.
+fn reclaim_vnode(path: &[u8]) -> Result<(), abi::errno::Errno> {
+    use crate::fs::{At, Walk};
+    if path.len() >= abi::fcntl::PATH_MAX {
+        return Err(abi::errno::Errno::E2BIG);
+    }
+    let path = path.split(|&b| b == 0).next().unwrap_or_default();
+    // SAFETY: a writer runs in the thread that made the system call, after the tree's lock was
+    // dropped (`sysctl::WriteFn`).
+    let s = unsafe { sched::Sleepable::assume() };
+    let found = crate::proc::Process::with_current(|p| {
+        crate::fs::lookup(&s, p, At::Cwd, path, Walk::NOFOLLOW)
+    });
+    let v = found.unwrap_or(Err(abi::errno::Errno::EINVAL))?;
+    v.reclaim(&s);
+    Ok(())
 }

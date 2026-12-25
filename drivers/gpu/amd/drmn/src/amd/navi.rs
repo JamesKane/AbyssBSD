@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! Navi 22 (Radeon RX 6700 XT) by hand: its registers as the firmware left
+//! them, a group at a time, and each step of its start by a sysctl. The
+//! device is [`Amd`]; nothing starts by itself, and the display stays the
+//! firmware framebuffer's.
+
+use alloc::sync::Arc;
+
+use abi::errno::Errno;
+use amdgpu::navi::{self, Group};
+use amdgpu::rdna2::smu;
+
+use crate::amd::rdna2::{Amd, Bar5, gated, on_thread};
+
+/// Reads the discovery table and logs the blocks it lists.
+pub(crate) fn discover(a: &Amd) -> Result<(), Errno> {
+    a.discover()?;
+    let table = a.table().clone();
+    let d = table.ok_or(Errno::ENXIO)?;
+    a.log(format_args!("fused off: {:?}", d.harvest));
+    for ip in d.dies.iter().flat_map(|die| &die.ips) {
+        a.log(format_args!(
+            "  block {} instance {}: {}.{}.{} at {:x?}",
+            ip.hw_id, ip.instance, ip.major, ip.minor, ip.revision, ip.bases
+        ));
+    }
+    a.log(format_args!("  graphics: {:?}", d.gc));
+    Ok(())
+}
+
+/// Logs the registers of `group`, each as it is read.
+fn survey(a: &Amd, group: Group) -> Result<(), Errno> {
+    let gpu = a.gpu()?;
+    let table = a.table().clone();
+    let d = table.ok_or(Errno::ENXIO)?;
+    let w = Bar5(&gpu);
+    navi::read(&w, &d, group, &mut |r| {
+        a.log(format_args!(
+            "{}: {} @{:#07x} = {:#010x}",
+            group.name(),
+            r.name,
+            r.offset,
+            r.value
+        ));
+    })
+    .map_err(|e| {
+        a.log(format_args!("{}: not read: {e:?}", group.name()));
+        Errno::ENXIO
+    })?;
+    if group == Group::Power {
+        let flags = {
+            let _index = a.table();
+            smu::read(&w, smu::FIRMWARE_FLAGS)
+        };
+        a.log(format_args!("power: firmware flags {flags:#010x}"));
+    }
+    Ok(())
+}
+
+/// Logs the video BIOS.
+fn dump(a: &Amd) -> Result<(), Errno> {
+    let image = a.vbios_image().ok_or(Errno::ENOENT)?;
+    crate::amd::log_video_bios(&image, &|l| a.log(l));
+    Ok(())
+}
+
+/// A sysctl for each group of registers and each step of the start.
+pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
+    if !crate::debug_enabled() {
+        return;
+    }
+    for group in Group::ALL {
+        sysctl::add_trigger(
+            t,
+            node,
+            group.name(),
+            "Write 1 to log these registers as they are (reads only)",
+            gated(a, move |a| survey(a, group)),
+        );
+    }
+    type Step = fn(&Arc<Amd>) -> Result<(), Errno>;
+    let steps: [(&str, &str, Step); 9] = [
+        ("vbios_dump", "Write 1 to log the video BIOS in hex", |a| {
+            dump(a)
+        }),
+        (
+            "memory_place",
+            "Write 1 to log where video memory is in the GPU's addresses (reads only)",
+            |a| a.memory_place(),
+        ),
+        ("hubs", "Write 1 to set the two translation hubs up", |a| {
+            a.hubs_up()
+        }),
+        (
+            "psp",
+            "Write 1 to start the security processor and load the power firmware (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-psp", |a, s| a.psp_bring_up(s)),
+        ),
+        (
+            "gc_fw",
+            "Write 1 to load the engines' firmware and start power management (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-gc", |a, s| a.gc_load(s)),
+        ),
+        (
+            "engines",
+            "Write 1 to start the graphics, compute and DMA rings and test them (on a kernel thread; see the log)",
+            |a| {
+                on_thread(a, "amd-gfx", |a, s| {
+                    let r = a.ensure_gfx(s);
+                    a.log(format_args!("engines: {r:?}"));
+                })
+            },
+        ),
+        (
+            "metrics",
+            "Write 1 to log clocks, power and temperatures",
+            |a| a.power_metrics(),
+        ),
+        (
+            "chip_reset",
+            "Write 1 to reset the whole chip, which darkens the display, and start it again (on a kernel thread; see the log)",
+            |a| a.chip_reset_trigger(),
+        ),
+        (
+            "gc_fault",
+            "Write 1 to log the translation hubs' fault state (reads only)",
+            |a| a.gc_fault(),
+        ),
+    ];
+    for (name, help, step) in steps {
+        sysctl::add_trigger(t, node, name, help, gated(a, step));
+    }
+}

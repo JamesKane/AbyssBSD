@@ -49,6 +49,10 @@ pub const KQ_NEVENTS: usize = 8;
 pub fn exports() {
     export::keep!(
         alloc::vec::Vec::<alloc::sync::Arc<dyn crate::notify::Wake>>::push,
+        crate::notify::Notify::add,
+        crate::notify::Notify::notify,
+        crate::notify::Notify::record,
+        crate::notify::Notify::remove,
         core::ptr::drop_in_place::<alloc::sync::Arc<dyn crate::notify::Wake>>,
     );
 }

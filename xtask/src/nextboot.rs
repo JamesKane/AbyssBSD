@@ -27,11 +27,11 @@ const ARM: &[Step] = &[
     SET_PROMPT,
     step(
         "sysctl -n kern.bootfile kern.module_path\n",
-        "\n/boot/kernel/kernel\r\n/boot/kernel;/boot/modules;",
+        "\n/boot/kernel.ABYSSBSD/kernel\r\n/boot/kernel.ABYSSBSD;/boot/modules;",
         "the normal kernel runs",
     ),
     step(
-        "cp -Rp /boot/kernel /boot/kernel.test && echo copied-$?\n",
+        "cp -Rp /boot/kernel.ABYSSBSD /boot/kernel.test && echo copied-$?\n",
         "\ncopied-0\r\n",
         "another kernel",
     ),
@@ -78,7 +78,7 @@ const AFTER: &[Step] = &[
     SET_PROMPT,
     step(
         "sysctl -n kern.bootfile; kenv -q abyss.words || echo none-$?\n",
-        "\n/boot/kernel/kernel\r\nnone-255\r\n",
+        "\n/boot/kernel.ABYSSBSD/kernel\r\nnone-255\r\n",
         "the normal kernel runs, with none of the settings",
     ),
     step(
@@ -93,8 +93,28 @@ const LAST: &[Step] = &[
     SET_PROMPT,
     step(
         "sysctl -n kern.bootfile\n",
-        "\n/boot/kernel/kernel\r\n",
+        "\n/boot/kernel.ABYSSBSD/kernel\r\n",
         "the normal kernel runs",
+    ),
+    // As an install from before the kernel had its own directory, with one there that is not
+    // for this loader: the kernel's note names another owner, and it has no export table by
+    // the name that stands for one.
+    step(
+        "cd /boot && mv kernel.ABYSSBSD/* kernel/ && \
+         LC_ALL=C sed -e 's/AbyssBSD/OtherBSD/g' -e 's/abyss_exports/other_exports/g' \
+         kernel/kernel > kernel.ABYSSBSD/kernel && cd / && echo moved-$?\n",
+        "\nmoved-0\r\n",
+        "the kernel where FreeBSD's is, and another system's in its place",
+    ),
+];
+
+/// The loader passed over the kernel that is not ours.
+const OLD_PLACE: &[Step] = &[
+    SET_PROMPT,
+    step(
+        "sysctl -n kern.bootfile kern.module_path\n",
+        "\n/boot/kernel/kernel\r\n/boot/kernel;/boot/modules;",
+        "the kernel in /boot/kernel runs",
     ),
 ];
 
@@ -156,6 +176,14 @@ fn boots(s: &mut Session) -> Result<()> {
     s.expect("no kernel \"kernel.bad\" that loads", 5 * MINUTE)?;
     log_in(s)?;
     s.script(LAST, MINUTE)?;
+    s.send("shutdown -r now\n")?;
+
+    s.expect(
+        "/boot/kernel.ABYSSBSD/kernel passed over: not a kernel of AbyssBSD",
+        5 * MINUTE,
+    )?;
+    log_in(s)?;
+    s.script(OLD_PLACE, MINUTE)?;
     s.send("shutdown -p now\n")
 }
 

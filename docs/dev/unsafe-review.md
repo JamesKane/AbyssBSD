@@ -44,6 +44,7 @@ None is known to be a memory error that current code can reach unless stated.
 | Kernel stack overflow on arm64 is not checked at trap entry. | `arch/aarch64/src/trap.rs` |
 | A call that only `stop` would end stalls a module's detach (revocation precedes `stop`); documented at `publish_dev`. A module's bus driver deletes children through a sequence that passes over one that is attaching. | `sys/bus`, `kernel/src/kld.rs` |
 | `zfs_resume_fs`'s `VERIFY` on a damaged pool stops the machine, as FreeBSD's does. `prune::renamed` can run a teardown on the sync thread. | `modules/zfs` |
+| Not a memory error: a FUSE daemon that shows two directories as each other's children can set two `rmdir` calls waiting for each other, as on FreeBSD. | `modules/fusefs`, `sys/vfs/src/ops.rs` |
 
 ## 3. Architecture code (`arch/`)
 
@@ -336,6 +337,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `with_saved_stack` holds the stack's lock across the closure (`reap` takes the stack under it before freeing), reads the frame pointer once, volatile, and the walk is bounded to the stack. Boot and idle threads have no stack and give `None`.
 - `while_asleep` holds the thread's scheduler lock while it is off CPU (sleeping or queued); a switch-in takes that lock before loading anything of the thread. The closure does not sleep. A stopped thread is not thereby off CPU (wake-ups run it), so register accesses go through this.
 - `fpu_area` is `unsafe`: the thread is off CPU and stays off.
+- `wmesg` may point into a module. It is set and cleared under `inner`'s lock, and while it is set the sleeper is inside the module's call, so the module cannot go. `report` copies it under that lock; no reference leaves it.
 - `debug` is written by the thread itself with interrupts masked, or by another only while this one is off CPU and held there (`debug_state`, `set_debug_state`).
 
 ## 5. Subsystems (`sys/`)
@@ -523,6 +525,10 @@ None is known to be a memory error that current code can reach unless stated.
 ### sys/vfs/src/lockf.rs
 - Host test: `Sleepable::assume`.
 
+### sys/vfs/src/mount.rs
+- `Opening` is dropped only where a `VnodeUse` may be: in thread context, with no spin or preemption-disabling lock held. Its close always sleeps, as it may wait for a file system's server.
+- A covered directory names the mounted root by a pointer with no count. The root's memory stays, through the mount's table or `late_root`, until the name is withdrawn and the readers' section has ended. `going` keeps it during an unmount too, which may yet fail.
+
 ### sys/vfs/src/namei.rs
 - Lockless walk: a vnode is peeked through a pointer whose allocation stays for the epoch section (a held `Arc`, a cache entry's `Weak`, or a mount's published root).
   `Here::Root`: the mount's table holds a strong reference to a published root until unmount has cleared `mounted_root` and waited out the readers (`cache::synchronize`).
@@ -573,7 +579,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Cut-off pages leave a held object under its lock, are unmapped through `PageOps::unmap` (with the caller's `Sleepable`, no map lock held), then freed; one a transfer or loan may reach is kept as an orphan until the last guard and loan go.
 - `FreshPages`: pages allocated to the value alone until taken or freed at drop; slices hold it by `Arc`. `IoBuf` as `DmaBuf`; `copy_from` takes `&mut self`.
 - Frames looked up outside the object's lock are used only under its transfer count (`Object::io()`, taken before the lookup).
-- `write_run` with no memory goes through one kept spare page (`SparePage`), whose holder's `&mut` is tied to it; other writers sleep for it; a write that comes back through the page on the same thread fails and leaves its run dirty. `SparePage::take` builds its guard only when the page is the caller's to own.
+- `write_run` with no memory goes through one kept spare page (`SparePage`), whose holder's `&mut` is tied to it; other writers sleep for it; a write that comes back through the page on the same thread fails and leaves its run dirty. A walk assumes a `Sleepable` here and in `wait_walked`: it runs in thread context with nothing held that forbids sleeping, as the pager's own write sleeps. `SparePage::take` builds its guard only when the page is the caller's to own.
 - Reservations (`PageOps::reserve_block`, `reservations`, `claim`, `release_reserved`): a reserved block is `PAGES` aligned frames nothing else holds; `claim` and `release_reserved` are unsafe and act only on unused frames; `claim` writes the whole frame before it is inserted. `reservations` names one table of this memory alone, and `free` passes every page through its `unclaim`.
 - A write-combined object holds only `alloc_combining` frames and returns each through `free_combining`; no object takes its pages over. A frame's cache type is found by frame (`attr_of`), under one lock hold.
 
@@ -582,7 +588,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Lock order: an object's lock, a block's slot, the queue's (or the physical allocator's). The queue lock is let go before a block's is taken from it. The queue is a list through the places and never allocates. The block stays one buddy allocation while it lasts (`release_block`, `split_block` under the block's lock).
 
 ### sys/vm/src/object/tests.rs
-- Host tests. `Memory::page_ptr` lends the page's heap box, which does not move until `free` and covers the page; lent pointers are used only while the page is allocated, and no `access` reference to that page is formed while one is in use. `Frames` with `fixed` set lends a dangling address on purpose, outside the trait's contract: nothing reads or writes through it.
+- Host tests. `Memory::page_ptr` lends the page's heap box, which does not move until `free` and covers the page; lent pointers are used only while the page is allocated, and no `access` reference to that page is formed while one is in use. `Frames` with `fixed` set lends a dangling address on purpose, outside the trait's contract: nothing reads or writes through it; with `first_bytes` it lends no address, and `access` works on a copy.
 - `unmap` is a no-op (no page tables). `Frames::free` does nothing, so no test with it catches an early free. `claim`/`release_reserved` panic on a double claim or release. `sleeper` makes the token on a host thread.
 
 ### sys/vm/src/slab.rs
@@ -623,6 +629,7 @@ None is known to be a memory error that current code can reach unless stated.
 ### kernel/src/boot.rs
 - The loader's handoff and its tables are boot data in the DMAP, never reclaimed;
   the header is validated before the rest is read.
+- `NOTE` is read-only plain data in a section of its own, which nothing in the kernel refers to.
 - `phys_bytes` is an `unsafe fn`: it makes a `&'static [u8]` over a range checked only to start in the direct map. Callers pass boot data the handoff names, or a range checked against the memory map.
 
 ### kernel/src/capsicum.rs
@@ -659,6 +666,10 @@ None is known to be a memory error that current code can reach unless stated.
 - `alloc_error`: `size` and `align` are a valid `Layout`'s. `arc_from_slice` stands for the private `Arc<[u8]>::copy_from_slice`; its own symbol differs, so it cannot call itself.
 - Witnesses are read for the one call they make and never run.
 - A module's credential pointer is an `Arc`'s from `into_raw`; `abyss_cred_retain`/`release` require a count held; `abyss_current_cred` returns one count the caller gives back once. A module sees the process's credential, else the one its thread acts with, else the superuser's. Copies check the user range.
+- `abyss_sleep` and `abyss_sleep_deferring` are safe functions over safe ones. A sleep's name may lie in a module's memory: see `sys/sched/src/thread.rs`.
+
+### kernel/src/mib.rs
+- The one site, in `reclaim_vnode`, runs at the end of `sysctl(2)`, in the calling thread, with the tree unlocked (`sysctl::WriteFn`), and lends the process without a lock.
 
 ### kernel/src/firmware.rs
 - Runtime services run under the firmware table with interrupts off, FP state
@@ -1214,6 +1225,17 @@ None is known to be a memory error that current code can reach unless stated.
 ### modules/ktest-spl/src/context.rs
 - The C test is run once, and its unload once after a run that passed (the flag is taken down by the first).
 - The low-memory hook is deregistered, which waits for the page daemon, before load returns.
+
+### modules/fusefs/src/file/data.rs
+- `page_out` and `fetch` are reached only through `Pager::write_back` and `fill`, which run in thread context with no spin lock, preemption-disabling lock or map lock held: page fault, page cache, laundry thread, syncer, `fsync`, unmount, reclaim. The page daemon never writes these pages.
+- `size` and `stamp`, read under the object's spin lock, only load atomics.
+- Pages that a program may have mapped are reached by copies only; a slice is made only of a fresh page nobody else knows.
+- Offsets and lengths from the daemon are untrusted: checked before they are kept, and summed with saturation.
+
+### modules/fusefs/src/kernel.rs
+- The `extern` block's signatures are those of `kernel/src/exports.rs` and `kernel/src/fs/kfile.rs`, written by hand on both sides of one build; a handle's pointer type differs (`*const ()` for `*const File`), its value does not. The items declared `safe` touch only what they are lent.
+- `cred` takes over the count that `abyss_current_cred` holds for its caller.
+- `with_device` closes its handle once, after the last use. The file is open while `f` looks its session up, so the address that names the session cannot meanwhile become another's.
 
 ### modules/pf/src/context.rs
 - The five kernel functions are declared with their signatures in `kernel/src/exports.rs`; the three declared safe touch only a lent slice or read the calling process's settings.

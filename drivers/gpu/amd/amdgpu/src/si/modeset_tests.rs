@@ -249,6 +249,40 @@ fn an_output_turned_off_sends_its_monitor_to_sleep() {
 }
 
 #[test]
+fn a_picture_that_is_stopped_leaves_nothing_on() {
+    on_each(|bench, path| {
+        path.set(&macs(), None, &|| {}).unwrap();
+        path.stop(&macs()).unwrap();
+        assert_eq!(bench.at(CONTROL + SIXTH) & 1, 0);
+        assert_eq!(bench.desk.receiver.borrow()[0x600], 2, "asleep");
+    });
+}
+
+#[test]
+fn a_gpu_that_was_reset_shows_a_mode_again() {
+    on_each(|bench, path| {
+        let all = outputs(path.image);
+        start(path.image, bench, &all, LOWER).unwrap();
+        // As when a mode has it set.
+        let generator = [0x1702, 0x170e].map(|r| bench.at(r));
+        assert_eq!(generator[1], 0x2a04_0100);
+        assert_eq!(bench.at(CONTROL + SIXTH) & 1, 0, "nothing shows yet");
+        path.set(&macs(), None, &|| {}).unwrap();
+        assert_eq!(bench.at(CONTROL + SIXTH) & 1, 1);
+        assert_eq!(bench.desk.receiver.borrow()[0x600], 1, "awake");
+        // One output that is not known does not keep the rest from it.
+        let mut strange = all[0];
+        strange.encoder = 0x2101;
+        bench.registers.borrow_mut().clear();
+        assert_eq!(
+            start(path.image, bench, &[strange], LOWER),
+            Err(Error::Encoder(0x2101))
+        );
+        assert_eq!(bench.at(0x170e), 0x2a04_0100);
+    });
+}
+
+#[test]
 fn a_fast_mode_has_the_display_engine_run_faster() {
     for (pixel, engine) in [
         (241_500, 500_000),

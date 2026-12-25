@@ -105,10 +105,12 @@ sys/posixshm/posixshm_test:largepage_pipe            # no superpage objects (com
 sys/vm/mlock_test:mlock__superpage_fault          # timing: skips when no 2 MiB block is free for the first promotion, which depends on what ran before; passed in two of four runs
 lib/libnv/nvlist_send_recv_test:nvlist_send_recv__send_many_fds__dgram # timing: the test drops datagrams when its reader falls behind (it ignores nvlist_send's ENOBUFS); stock 15.1 failed it in 16 of 300 runs
 # B4: the move to the 15.2 baseline (2026-12-17)
-sys/kern/resolve_beneath_test:getfhat_beneath           # getfhat: file handle calls are not implemented
+sys/kern/resolve_beneath_test:getfhat_beneath           # getfhat: no file handles on UFS, where the test runs (compat-deviations)
 libexec/rc/svcj_test:audit_user                         # setaudit: no security event auditing (compat-deviations)
 sys/net/wg/if_wg_nojail:wg_bad_decrypt                  # debug.fail_point.crypto.inject_badmsg: no fail(9) points
 sys/posixshm/posixshm_test:largepage_truncate           # no superpage objects (compat-deviations: POSIX shared memory)
 sys/vfs/lookup_cap_dotdot:lookup_cap_dotdot__union      # unionfs: not implemented
 # The packet filter's run (2026-12-23)
 sys/netpfil/pf/src_track:mixed_af                       # expects FreeBSD's sticky-address with af-to, which its own comment calls broken (compat-deviations: pf)
+# File systems in user space (2026-12-25)
+sys/fs/fusefs/write:main                                # WriteBack.mmap_direct_io expects FreeBSD to lose what a mapping stored: the daemon gets zeros there, the data here (docs/storage/fusefs.md §6)

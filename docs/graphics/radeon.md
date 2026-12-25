@@ -2,7 +2,7 @@
 
 Status: partly built
 
-The `amdgpu` driver for RDNA2. The Radeon 610M (Raphael, `1002:164e`) on the X870E drives the display from the monitor's EDID, runs `radeonsi` on a render node and Sway with hardware rendering. The Navi 22 (Z690-A) is not started. Specification: `~/Projects/OS/chinese-wall/specs/amd-rdna2` (sections 01 to 12; every source MIT). General design: [overview.md](overview.md).
+The `amdgpu` driver for RDNA2. The Radeon 610M (Raphael, `1002:164e`) on the X870E drives the display from the monitor's EDID, runs `radeonsi` on a render node and Sway with hardware rendering. The Radeon RX 6700 XT (Navi 22, `1002:73df`, Z690-A) is identified and read only (§13). Specification: `~/Projects/OS/chinese-wall/specs/amd-rdna2` (sections 01 to 12; every source MIT). General design: [overview.md](overview.md).
 
 Code: `drivers/gpu/amd/amdgpu` (hardware, MIT with AMD's notices), `drivers/gpu/amd/drmn` (kernel half, the module `amdgpu`; "drmn" is the kernel's render driver name), `drivers/gpu/amd/kms` (display card), `drivers/gpu/vgapci`.
 
@@ -113,8 +113,8 @@ System memory through the GART holds the fence words (`0x3000_0000`, snooped, 64
 
 ## 8. Reset, preemption and sharing
 
-- **Ring reset:** a job with no progress for 2 s gets its ring reset and its jobs completed. Graphics: `CP_VMID_RESET`; compute: `UNMAP_QUEUES` with reset; DMA: engine reset (the freeze step is left out, registers unspecified). The guilty context (first unfinished job's) reads as guilty and is refused; all contexts read that a reset happened. `tests/graphics/amdhang.c` checks each engine.
-- **Full chip reset** (`reset.rs`), used when a ring reset fails: flag `BIOS_SCRATCH_3` (BAR5 `0x13c`) bit 29; destroy PSP zone and ring; save PCI state, clear bus mastering; SMU message 10 argument 2; restore; poll `RCC_CONFIG_MEMSIZE` (`0xde3`); run the video BIOS `ASIC_Init` (`atom.rs`, image from ACPI `VFCT`, done when scratch 7 bit 9); re-establish interrupts, hubs, PSP, firmware, engines, then display. The display keeps scanning. The registers holding top of system memory and video memory location (`gmc::MEMORY_LAYOUT`) are saved and restored, or engines run at a third of speed. A hang costs about 3 s and the next Sway start is full speed.
+- **Ring reset:** a job with no progress for 2 s gets its ring reset and its jobs completed. Graphics: `CP_VMID_RESET`; compute: `UNMAP_QUEUES` with reset; DMA: engine reset (the freeze step is left out, registers unspecified). The guilty context (first unfinished job's) reads as guilty. It and every context with a job behind it on that ring are refused with `ECANCELED` from then on, so that their clients make new ones, as in the reference (`amdgpu_fence_driver_force_completion`); the others go on. All contexts read that a reset happened. `tests/graphics/amdhang.c` checks each engine.
+- **Full chip reset** (`reset.rs`), used when a ring reset fails: flag `BIOS_SCRATCH_3` (BAR5 `0x13c`) bit 29; destroy PSP zone and ring; save PCI state, clear bus mastering; SMU message 10 argument 2; restore; poll `RCC_CONFIG_MEMSIZE` (`0xde3`); run the video BIOS `ASIC_Init` (`atom.rs`, image from ACPI `VFCT`, done when scratch 7 bit 9); re-establish interrupts, hubs, PSP, firmware, engines, then display. The display keeps scanning. The contexts end that had an unfinished job on any engine when the rings were taken away; jobs submitted meanwhile wait, and run once the chip is built again (`amdhang` with `chip`). The registers holding top of system memory and video memory location (`gmc::MEMORY_LAYOUT`) are saved and restored, or engines run at a third of speed. The reset itself keeps a waiting job about 0.07 s. A hang costs about 3 s and the next Sway start is full speed.
 - **Open:** after a `chip_reset` trigger the graphics runs at half speed (6.5 W against 64 W under load, same reported clocks and registers; not the BIOS initialization or GFXOFF). Suspect a configuration set only at power-on.
 - **Preemption:** DMA preemption works; compute and graphics preemption are unverified (the firmware did not write the fence of preempt-without-unmap on an idle compute queue) and nothing preempts a job.
 - **Sharing:** render-node buffers export and import with PRIME (`tests/graphics/amdprime.c`).
@@ -158,7 +158,31 @@ One-shot sysctls `dev.drmn.<unit>.<name>` (written 1), published unless `hw.drmn
 - Hot plug for connectors other than HDMI-A-1.
 - Compute and graphics preemption; wave-kill soft recovery; the DMA freeze step.
 - In-place scan-out of other sizes, pitches and modes.
-- HDMI sound through the sound engine; Vulkan capture; Navi 22 (Z690-A).
+- HDMI sound through the sound engine; Vulkan capture; anything on the Navi 22 beyond §13.
 - The half speed after a reset; why the clock hold is needed.
 
 Tests: `tests/graphics/amd{render,sync,prime,vram,hang}.c`, `kmsflip.c`; captures `accept-x86_64-amd-*.png`.
+
+## 13. Navi 22
+
+The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **The start below has not run on the card.**
+
+| Block | Against the Radeon 610M |
+|---|---|
+| Graphics, compute, DMA (GC 10.3.2, SDMA 5.2.2, two DMA engines) | same registers |
+| Graphics translation hub, interrupt handler, host data path | same registers |
+| Multimedia translation hub | its registers are elsewhere, laid out as arrays like the graphics hub's |
+| Display (DCN 3.0.0, six pipes and links) | same registers but for the hub (`DCHUBBUB_*`) and where video memory is (`DCN_VM_FB_*`) |
+| Security processor (11.0.11) | same mailbox; the driver may have to load its operating system |
+| Power firmware (11.0.11) | loaded by the driver; its own mailbox and message numbers |
+
+Register lists come from AMD's headers and are read only if the chip's discovery table gives the segment bases they were computed from. `dev.drmn.<unit>.{bus,host_path,interrupts,security,power,memory_hub,display,graphics}` each log one group; `vbios_dump` logs the video BIOS.
+
+Each step of the start is a trigger beside them, and does the ones before it that were not done:
+
+1. `hubs`: the two translation hubs.
+2. `psp`: the training of the GDDR6 memory, if the video BIOS asks for it (`navi/training.rs`; the long one overwrites the first 32 MiB, which are kept and put back), and the secure OS, both only if the bootloader still waits for them; the table of contents; the power firmware; then the trusted memory zone.
+3. `gc_fw`: the engines' firmware and the RLC's autoload, then power management. The power table comes from the video BIOS (data tables 15 and 2). Not allowed: switching graphics power off when idle, gating the hub's and video's power, link deep sleep.
+4. `engines`: the graphics ring, eight compute rings and one DMA engine, each tested. The register bus is remapped first for the addresses Mesa uses.
+
+`metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. `chip_reset` resets the whole chip ("mode 1", by the power firmware or else the security processor), runs the video BIOS's initialisation and starts the engines again; the memory's contents are lost and the display stays dark. The second DMA engine and the display are not driven.

@@ -57,6 +57,7 @@ pub type QueryFn =
 
 /// Takes a written value (the bytes the caller passed); the kernel calls
 /// it after dropping the tree's lock.
+/// It runs in the thread that made the system call, which may sleep, with no lock held.
 pub type WriteFn = Arc<dyn Fn(&[u8]) -> Result<(), abi::errno::Errno> + Send + Sync>;
 
 /// A writer for an `int` node (`sysctl_handle_int`): `EINVAL` if fewer

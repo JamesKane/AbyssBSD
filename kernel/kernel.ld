@@ -22,6 +22,7 @@ PHDRS
     rodata  PT_LOAD FLAGS(4);
     data    PT_LOAD FLAGS(6);
     dynamic PT_DYNAMIC FLAGS(4);
+    note    PT_NOTE FLAGS(4);
 }
 
 SECTIONS
@@ -64,6 +65,8 @@ SECTIONS
         KEEP(*(ktest))
         __stop_ktest = .;
     } :rodata
+    /* Whose kernel this is, for the loader (bootproto::KernelNote). */
+    .note.abyss : { KEEP(*(.note.abyss)) } :rodata :note
     .dynamic : { *(.dynamic) } :rodata :dynamic
     .dynsym : { *(.dynsym) } :rodata
     .dynstr : { *(.dynstr) } :rodata

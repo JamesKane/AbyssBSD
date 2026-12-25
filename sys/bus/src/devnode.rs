@@ -10,8 +10,9 @@
 //!
 //! Reads, writes, and `ioctl` are passed on, and a per-open device (`devfs_set_cdevpriv`): the
 //! file holds the framework's [`Opened`] in its place, which reaches the driver's through the
-//! same gate, so that detach takes every open's device back. `mmap` and event filters are not:
-//! they would hand the file an object of the driver's, which the gate could not take back.
+//! same gate, so that detach takes every open's device back. So does an event filter
+//! ([`Watched`]), and `poll`, whose waiters are the kernel's own objects. `mmap` is not passed on:
+//! it would hand the file an object of the driver's, which the gate could not take back.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -19,8 +20,10 @@ use alloc::vec::Vec;
 use core::mem::ManuallyDrop;
 
 use abi::errno::Errno;
+use abi::event::{EV_EOF, Kevent};
 use sched::Sleepable;
 use sync::SpinLock;
+use vfs::event::{Filter, Knote, Note, Wake};
 use vfs::{CharDevice, Uio};
 
 use crate::gate::Gate;
@@ -28,11 +31,85 @@ use crate::gate::Gate;
 /// A driver's device, until the gate takes it back.
 type Held = SpinLock<Option<Arc<dyn CharDevice>>>;
 
+/// The same for a filter of its own.
+type HeldFilter = SpinLock<Option<Arc<dyn Filter>>>;
+
 /// What a node and the files open on it share.
 struct Shared {
     gate: Box<Gate>,
     /// The per-open devices of the files now open.
     opens: SpinLock<Vec<Arc<Held>>>,
+    /// The filters of the knotes on them.
+    filters: SpinLock<Vec<Arc<HeldFilter>>>,
+}
+
+/// `kqfilter` of the device `held` holds, its filter kept where detach finds it.
+fn watch(shared: &Arc<Shared>, held: &Held, kev: &Kevent) -> Result<Box<dyn Filter>, Errno> {
+    call(&shared.gate, held, |d| {
+        let f: Arc<dyn Filter> = Arc::from(d.kqfilter(kev)?);
+        let level = f.level();
+        let held = Arc::new(SpinLock::new(Some(f)));
+        shared.filters.lock().push(Arc::clone(&held));
+        Ok(Box::new(Watched {
+            shared: Arc::clone(shared),
+            held,
+            level,
+        }) as Box<dyn Filter>)
+    })
+}
+
+/// A knote's filter: the driver's, until detach takes it back; then the end is what it reports,
+/// as for a device destroyed under its knotes (`destroy_devl`'s `knlist_clear`). Filters that
+/// handle registration or processing themselves ([`Filter::touches`]) are not passed on as such.
+struct Watched {
+    shared: Arc<Shared>,
+    held: Arc<HeldFilter>,
+    level: bool,
+}
+
+impl Watched {
+    fn with<R>(&self, f: impl FnOnce(&dyn Filter) -> R) -> Option<R> {
+        let _inside = self.shared.gate.enter().ok()?;
+        // Dropped before the guard, as in `call`.
+        let filter = self.held.lock().clone()?;
+        Some(f(&*filter))
+    }
+}
+
+impl Filter for Watched {
+    fn attach(&self, kn: &Arc<Knote>) -> Result<(), Errno> {
+        self.with(|f| f.attach(kn)).unwrap_or(Err(Errno::ENXIO))
+    }
+
+    fn detach(&self, kn: &Knote) {
+        self.with(|f| f.detach(kn));
+    }
+
+    fn event(&self, kn: &Knote, note: &mut Note, hint: u64) -> bool {
+        self.with(|f| f.event(kn, note, hint)).unwrap_or_else(|| {
+            note.kev.flags |= EV_EOF;
+            true
+        })
+    }
+
+    fn level(&self) -> bool {
+        self.level
+    }
+}
+
+impl Drop for Watched {
+    /// As [`Opened`]'s.
+    fn drop(&mut self) {
+        let Ok(_inside) = self.shared.gate.enter() else {
+            return;
+        };
+        let filter = self.held.lock().take();
+        self.shared
+            .filters
+            .lock()
+            .retain(|h| !Arc::ptr_eq(h, &self.held));
+        drop(filter);
+    }
 }
 
 /// Runs `f` on the device `held` holds, inside the gate.
@@ -45,6 +122,12 @@ fn call<R>(
     // Dropped before the guard: no reference is left once the gate has drained.
     let dev = held.lock().clone().ok_or(Errno::ENXIO)?;
     f(&*dev)
+}
+
+/// `poll` of the device `held` holds; once it went, what a dead device answers (`dead_poll`).
+fn poll(gate: &Gate, held: &Held, events: i16, w: Option<&Arc<dyn Wake>>) -> i16 {
+    use abi::event::{POLLHUP, POLLIN, POLLRDNORM};
+    call(gate, held, |d| Ok(d.poll(events, w))).unwrap_or(POLLHUP | events & (POLLIN | POLLRDNORM))
 }
 
 /// The framework's object: the gate and, until it is revoked, the driver's device.
@@ -60,6 +143,10 @@ struct Opened {
 }
 
 impl CharDevice for Gated {
+    fn identity(&self) -> usize {
+        self.dev.lock().as_ref().map_or(0, |d| d.identity())
+    }
+
     fn instance_open(
         &self,
         s: &Sleepable,
@@ -115,6 +202,14 @@ impl CharDevice for Gated {
             d.ioctl_file(s, req, arg, fflag)
         })
     }
+
+    fn poll(&self, events: i16, w: Option<&Arc<dyn Wake>>) -> i16 {
+        poll(&self.shared.gate, &self.dev, events, w)
+    }
+
+    fn kqfilter(&self, kev: &Kevent) -> Result<Box<dyn Filter>, Errno> {
+        watch(&self.shared, &self.dev, kev)
+    }
 }
 
 impl CharDevice for Opened {
@@ -156,6 +251,14 @@ impl CharDevice for Opened {
         call(&self.shared.gate, &self.held, |d| {
             d.ioctl_file(s, req, arg, fflag)
         })
+    }
+
+    fn poll(&self, events: i16, w: Option<&Arc<dyn Wake>>) -> i16 {
+        poll(&self.shared.gate, &self.held, events, w)
+    }
+
+    fn kqfilter(&self, kev: &Kevent) -> Result<Box<dyn Filter>, Errno> {
+        watch(&self.shared, &self.held, kev)
     }
 }
 
@@ -203,6 +306,7 @@ impl DevNode {
             shared: Arc::new(Shared {
                 gate: Gate::boxed(),
                 opens: SpinLock::new(Vec::new()),
+                filters: SpinLock::new(Vec::new()),
             }),
             dev: SpinLock::new(Some(dev)),
         });
@@ -225,6 +329,11 @@ impl DevNode {
     pub fn revoke(self, s: &Sleepable) {
         vfs::devices::destroy_dev(s, &self.path);
         self.gated.shared.gate.revoke(s);
+        let filters = core::mem::take(&mut *self.gated.shared.filters.lock());
+        for held in filters {
+            let filter = held.lock().take();
+            drop(filter);
+        }
         let opens = core::mem::take(&mut *self.gated.shared.opens.lock());
         for held in opens {
             let dev = held.lock().take();

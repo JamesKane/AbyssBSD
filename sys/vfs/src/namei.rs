@@ -305,6 +305,8 @@ impl Namespace {
         m.fs().begin_unmount(s, force)?;
         let vnodes = m.all_vnodes();
         if !force && vnodes.iter().any(|v| v.uses() > 0 && !v.is_mount_root()) {
+            // The file system may let go of those nobody else holds.
+            drop(vnodes);
             m.fs().unmount_aborted(s);
             return Err(Errno::EBUSY);
         }
@@ -419,6 +421,11 @@ impl Namespace {
             && p.mount().id == v.mount().id
         {
             return Ok(p);
+        }
+        if !v.mount().names_cached()
+            && let Some(r) = v.mount().fs().parent_unlocked(s, &v)
+        {
+            return r;
         }
         let ino = {
             let st = v.read(s);
@@ -635,7 +642,13 @@ impl Namespace {
                 if links > MAXSYMLINKS {
                     return Err(Errno::ELOOP);
                 }
-                let target = next.readlink(s)?;
+                let mut target = next.readlink(s)?;
+                // The path ends at a NUL, what followed the link's name included
+                // (`namei_follow_link`'s buffer is a C string).
+                let ends = target.iter().position(|&b| b == 0);
+                if let Some(n) = ends {
+                    target.truncate(n);
+                }
                 if target.is_empty() {
                     return Err(Errno::ENOENT);
                 }
@@ -650,7 +663,9 @@ impl Namespace {
                     .try_reserve(target.len() + rest.len() - c.end)
                     .map_err(|_| Errno::ENOMEM)?;
                 joined.extend_from_slice(&target);
-                joined.extend_from_slice(&rest[c.end..]);
+                if ends.is_none() {
+                    joined.extend_from_slice(&rest[c.end..]);
+                }
                 if joined.len() >= PATH_MAX {
                     return Err(Errno::ENAMETOOLONG);
                 }
@@ -749,8 +764,8 @@ enum Here<'a> {
     Held(&'a Arc<Vnode>),
     /// A name-cache entry's target, weakly.
     Entry(&'a Weak<Vnode>),
-    /// A mounted file system's root, published: its mount's table holds it,
-    /// and unmounting waits for the section to end before it goes.
+    /// A mounted file system's root, published: its mount holds it (in its table, or after an
+    /// early reclaim as `late_root`), and unmounting waits for the section to end before it goes.
     Root(*const Vnode),
 }
 
@@ -775,8 +790,8 @@ impl Here<'_> {
         match self {
             Self::Held(a) => Some(Arc::clone(a)),
             Self::Entry(w) => w.upgrade(),
-            // SAFETY: published, so its mount's table holds a reference
-            // until unmounting has waited for this section to end.
+            // SAFETY: published, so its mount holds a reference (its table's, or
+            // `late_root`) until unmounting has waited for this section to end.
             Self::Root(p) => unsafe {
                 Arc::increment_strong_count(p);
                 Some(Arc::from_raw(p))

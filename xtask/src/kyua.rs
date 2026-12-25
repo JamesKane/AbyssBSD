@@ -154,6 +154,7 @@ while read c; do
 	# as they always have, without it.
 	case "$c" in
 	sbin/pfctl*|sys/netpfil*) kldload -n if_bridge pf pflog ;;
+	sys/fs*) kldload -n fusefs ;;
 	esac
 	kyua --logfile=/tmp/kyua.log -v parallelism={CPUS} test -k /usr/tests/Kyuafile \
 	    -r "$out/$f.db" "$c" < /dev/null 2>&1 | tee "$out/$f.out" > /dev/console
@@ -171,6 +172,7 @@ while read c; do
 	rm "$out/$f.started"
 	case "$c" in
 	sbin/pfctl*|sys/netpfil*) kldunload -f pflog pf if_bridge ;;
+	sys/fs*) kldunload fusefs ;;
 	esac
 	sync
 done < $out/chunks.txt

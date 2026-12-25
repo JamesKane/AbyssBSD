@@ -11,6 +11,57 @@ pub struct Fsid {
     pub val: [i32; 2],
 }
 
+/// `struct fid`: a file system's own part of a file handle.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fid {
+    /// `fid_len`: the bytes used, these two among them.
+    pub len: u16,
+    /// `fid_data0` and `fid_data`.
+    pub data: [u8; 18],
+}
+
+/// `fhandle_t`: a file by its mount and its file system's name for it, as an NFS server hands
+/// it out.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fhandle {
+    pub fsid: Fsid,
+    pub fid: Fid,
+}
+
+impl Fhandle {
+    pub const SIZE: usize = 28;
+
+    #[must_use]
+    pub fn to_bytes(&self) -> [u8; Self::SIZE] {
+        let mut b = [0; Self::SIZE];
+        b[..4].copy_from_slice(&self.fsid.val[0].to_ne_bytes());
+        b[4..8].copy_from_slice(&self.fsid.val[1].to_ne_bytes());
+        b[8..10].copy_from_slice(&self.fid.len.to_ne_bytes());
+        b[10..].copy_from_slice(&self.fid.data);
+        b
+    }
+
+    #[must_use]
+    pub fn from_bytes(b: &[u8; Self::SIZE]) -> Self {
+        let val = |i: usize| i32::from_ne_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        let mut data = [0; 18];
+        data.copy_from_slice(&b[10..]);
+        Self {
+            fsid: Fsid {
+                val: [val(0), val(4)],
+            },
+            fid: Fid {
+                len: u16::from_ne_bytes([b[8], b[9]]),
+                data,
+            },
+        }
+    }
+}
+
+const _: () = assert!(size_of::<Fhandle>() == Fhandle::SIZE);
+
 /// `MFSNAMELEN`: a type name, NUL included.
 pub const MFSNAMELEN: usize = 16;
 /// `MNAMELEN`: a mount's on and from names, NUL included.
@@ -256,5 +307,19 @@ const fn c(c_name: &'static str, value: i64) -> ConstValue {
         header: "sys/mount.h",
         value,
         arches: Arches::All,
+    }
+}
+
+#[cfg(test)]
+mod handle_tests {
+    use super::*;
+
+    #[test]
+    fn a_handle_is_its_bytes() {
+        let b: [u8; Fhandle::SIZE] = core::array::from_fn(|i| u8::try_from(i).unwrap());
+        let h = Fhandle::from_bytes(&b);
+        assert_eq!(h.fid.len, u16::from_ne_bytes([8, 9]));
+        assert_eq!(h.fid.data[2], 12);
+        assert_eq!(h.to_bytes(), b);
     }
 }

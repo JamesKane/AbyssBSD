@@ -29,6 +29,8 @@ struct Frames {
     unmapped: AtomicUsize,
     /// Run once, as mappings are first removed.
     during_unmap: Mutex<Option<During>>,
+    /// The first byte of each frame, where a test looks at them.
+    first_bytes: Option<Mutex<BTreeMap<u64, u8>>>,
 }
 
 impl Frames {
@@ -38,6 +40,18 @@ impl Frames {
             fixed,
             unmapped: AtomicUsize::new(0),
             during_unmap: Mutex::default(),
+            first_bytes: None,
+        }))
+    }
+
+    /// Frames that keep their first byte, and have no fixed place.
+    fn leak_with_bytes() -> &'static Self {
+        Box::leak(Box::new(Self {
+            next: AtomicU64::new(1),
+            fixed: false,
+            unmapped: AtomicUsize::new(0),
+            during_unmap: Mutex::default(),
+            first_bytes: Some(Mutex::default()),
         }))
     }
 
@@ -72,8 +86,17 @@ unsafe impl PageOps for Frames {
 
     fn free(&self, _pfn: Pfn) {}
 
-    fn access(&self, _pfn: Pfn, f: &mut dyn FnMut(crate::object::PageBytes<'_>)) {
-        f(crate::object::PageBytes::over(&mut [0; 4096]));
+    fn access(&self, pfn: Pfn, f: &mut dyn FnMut(crate::object::PageBytes<'_>)) {
+        let mut page = [0; 4096];
+        if let Some(bytes) = &self.first_bytes {
+            let mut bytes = bytes.lock().unwrap();
+            let first = bytes.entry(pfn.0).or_default();
+            page[0] = *first;
+            f(crate::object::PageBytes::over(&mut page));
+            *first = page[0];
+        } else {
+            f(crate::object::PageBytes::over(&mut page));
+        }
     }
 
     fn page_ptr(&self, _pfn: Pfn) -> Option<core::ptr::NonNull<u8>> {
@@ -407,6 +430,129 @@ fn a_walk_is_under_way_until_its_writes_are_done() {
     go.send(()).unwrap();
     walk.join().unwrap().unwrap();
     assert!(!o.walking_before(1));
+}
+
+/// A pager that keeps what was written last, and holds its first write, or its first start of
+/// one, until told to go on. It refuses to start any.
+#[derive(Default)]
+struct Disk {
+    bytes: Mutex<std::collections::BTreeMap<PageIndex, u8>>,
+    during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl Disk {
+    fn wait(&self) {
+        let during = self.during.lock().unwrap().take();
+        if let Some(during) = during {
+            during();
+        }
+    }
+
+    /// Has the first transfer wait: the ends that tell of it and let it go.
+    fn hold(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (inside, entered) = std::sync::mpsc::channel();
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        *self.during.lock().unwrap() = Some(Box::new(move || {
+            inside.send(()).unwrap();
+            held.recv().unwrap();
+        }));
+        (entered, go)
+    }
+}
+
+impl Pager for Disk {
+    fn size(&self) -> PageIndex {
+        1 << 30
+    }
+
+    fn fill(&self, _index: PageIndex, _page: &mut [u8]) -> Result<(), PagerError> {
+        Ok(())
+    }
+
+    fn writes_back(&self) -> bool {
+        true
+    }
+
+    fn write_back(&self, index: PageIndex, page: &[u8]) -> Result<(), PagerError> {
+        self.wait();
+        self.bytes.lock().unwrap().insert(index, page[0]);
+        Ok(())
+    }
+
+    fn start_write_back_run(
+        &self,
+        _index: PageIndex,
+        buf: IoBuf,
+        _object: Weak<Object>,
+    ) -> Result<(), IoBuf> {
+        self.wait();
+        Err(buf)
+    }
+}
+
+/// Stores `byte` in page `index`, as a write does.
+fn store(o: &Object, frames: &'static Frames, index: PageIndex, byte: u8) {
+    let pfn = o.page_for_overwrite(index).unwrap();
+    frames.access(pfn, &mut |p| p.sub(0, 1).write(&[byte]));
+    o.mark_dirty(index);
+}
+
+/// A page written again while a walk writes its older copy out: the copy never lands on the
+/// newer bytes, and an `fsync` returns with those on the disk.
+#[test]
+fn an_older_copy_does_not_overtake_a_page_written_again() {
+    for waits in [false, true] {
+        let pager = Arc::new(Disk::default());
+        let frames = Frames::leak_with_bytes();
+        let o = Object::with_pager(frames, Arc::clone(&pager) as Arc<dyn Pager>);
+        store(&o, frames, 7, 1);
+        let (entered, go) = pager.hold();
+        let walker = Arc::clone(&o);
+        let walk = std::thread::spawn(move || walker.sync(0, u64::MAX));
+        entered.recv().unwrap();
+        // The walk has its copy; the page is written again.
+        store(&o, frames, 7, 2);
+        if waits {
+            let other = Arc::clone(&o);
+            let fsync = std::thread::spawn(move || other.sync_waiting(&sleeper(), 0, u64::MAX));
+            go.send(()).unwrap();
+            fsync.join().unwrap().unwrap();
+        } else {
+            o.start_sync(0, u64::MAX);
+            assert!(o.is_dirty(7));
+            // Left to the walk, which this does not wait for.
+            o.sync(0, u64::MAX).unwrap();
+            assert!(pager.bytes.lock().unwrap().is_empty());
+            go.send(()).unwrap();
+        }
+        walk.join().unwrap().unwrap();
+        assert_eq!(pager.bytes.lock().unwrap()[&7], 2);
+        assert_eq!(o.dirty_pages(), 0);
+    }
+}
+
+/// A page is clean while the start of its write is tried. A `sync` meanwhile does not take it
+/// for written: refused, the page is this one's to write.
+#[test]
+fn a_sync_waits_for_a_start_that_may_be_refused() {
+    let pager = Arc::new(Disk::default());
+    let frames = Frames::leak_with_bytes();
+    let o = Object::with_pager(frames, Arc::clone(&pager) as Arc<dyn Pager>);
+    store(&o, frames, 7, 1);
+    let (entered, go) = pager.hold();
+    let starter = Arc::clone(&o);
+    let start = std::thread::spawn(move || starter.start_sync(0, u64::MAX));
+    entered.recv().unwrap();
+    assert_eq!(o.dirty_pages(), 0);
+    let other = Arc::clone(&o);
+    let sync = std::thread::spawn(move || other.sync(0, u64::MAX));
+    // Time for it to return early, if it would.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    go.send(()).unwrap();
+    start.join().unwrap();
+    sync.join().unwrap().unwrap();
+    assert_eq!(pager.bytes.lock().unwrap().get(&7), Some(&1));
+    assert_eq!(o.dirty_pages(), 0);
 }
 
 /// The clean pages of a file that a map entry holds can be taken out for
@@ -1434,4 +1580,36 @@ fn asking_twice_for_the_spare_page_keeps_it() {
     );
     drop(page);
     assert!(super::SPARE_HOLDER.lock().is_none());
+}
+
+/// A page read beside the one asked for goes in only where there is none, and only while the
+/// pager's data is what it was.
+#[test]
+fn an_offered_page_yields_to_what_is_newer() {
+    struct Moving(AtomicU64);
+    impl Pager for Moving {
+        fn size(&self) -> PageIndex {
+            4
+        }
+        fn fill(&self, _: PageIndex, page: &mut [u8]) -> Result<(), PagerError> {
+            page.fill(1);
+            Ok(())
+        }
+        fn stamp(&self) -> u64 {
+            self.0.load(Ordering::Relaxed)
+        }
+    }
+    let pager = Arc::new(Moving(AtomicU64::new(7)));
+    let o = Object::with_pager(Frames::leak(false), Arc::clone(&pager) as Arc<dyn Pager>);
+    let page = || o.alloc_filled(&mut |p| p.fill(2)).unwrap();
+    let first = page();
+    o.offer(0, first, 7);
+    assert_eq!(o.resident_page(0), Some(first));
+    o.offer(0, page(), 7);
+    assert_eq!(o.resident_page(0), Some(first), "the one there stays");
+    pager.0.store(8, Ordering::Relaxed);
+    o.offer(1, page(), 7);
+    assert_eq!(o.resident_page(1), None, "what was read is old");
+    o.offer(4, page(), 8);
+    assert_eq!(o.resident_page(4), None, "past the end");
 }

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * kld: loadable modules (AbyssBSD docs/drivers/modules.md §9), with the test
- * module for QEMU's `edu` device, /boot/kernel/ktest_edu.ko, and the copies of
+ * module for QEMU's `edu` device, ktest_edu.ko beside the kernel, and the copies of
  * it that are each broken in one way.  It checks the refusals (another build, a
  * relocation into the text, an import the kernel lacks, a misaligned
  * PT_GNU_RELRO, a missing dependency, an unprivileged caller), what kldstat,
@@ -63,7 +63,7 @@
 #include "lib/sha256c.c"
 #include "../zfs/speed.h"
 
-#define	DIR	"/boot/kernel/"
+#define	DIR	"/boot/kernel.ABYSSBSD/"
 #define	MODULE	"ktest_edu"
 #define	NODE	"/dev/edu0"
 #define	SLOW	"dev.edu.0.slow"

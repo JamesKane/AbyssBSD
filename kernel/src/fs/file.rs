@@ -96,6 +96,9 @@ impl Drop for OffsetGuard<'_> {
 /// An open file system object: the vnode in use, and for a device, the
 /// device it reached when opened (its I/O does not go through the vnode).
 pub(crate) struct VnodeFile {
+    /// For a file system that wants to hear of the close, which it does before the vnode's use
+    /// goes. Few do, so an open file has room for no more than a pointer.
+    opening: Option<alloc::boxed::Box<vfs::Opening>>,
     pub(crate) vnode: VnodeUse,
     pub(crate) device: Option<Device>,
     /// Opened for writing: counted as a writer while open, so no program
@@ -120,13 +123,18 @@ impl VnodeFile {
         write: bool,
         nonblock: bool,
     ) -> Result<Self, Errno> {
-        Self::open_owned(s, Arc::clone(v), read, write, nonblock)
+        let flags =
+            if read { abi::fcntl::FREAD } else { 0 } | if write { abi::fcntl::FWRITE } else { 0 };
+        let opening = vfs::Opening::new(s, v, flags, super::cred_arc)?;
+        Self::open_owned(s, Arc::clone(v), opening, read, write, nonblock)
     }
 
-    /// [`Self::open`] taking the caller's reference to `v` for the file's.
+    /// [`Self::open`] taking the caller's reference to `v` for the file's; `opening` is what
+    /// its file system was told.
     pub(crate) fn open_owned(
         s: &Sleepable,
         v: Arc<Vnode>,
+        opening: Option<vfs::Opening>,
         read: bool,
         write: bool,
         nonblock: bool,
@@ -154,6 +162,7 @@ impl VnodeFile {
         v.knote(abi::event::NOTE_OPEN);
         vfs::inotify::event(&v, abi::inotify::IN_OPEN);
         Ok(Self {
+            opening: opening.map(alloc::boxed::Box::new),
             vnode: v.into_use(),
             device,
             writer,
@@ -174,6 +183,7 @@ impl VnodeFile {
         // `vn_open_vnode` reports an `O_PATH` open too.
         vfs::inotify::event(v, abi::inotify::IN_OPEN);
         Self {
+            opening: None,
             vnode: v.use_ref(),
             device: None,
             writer: false,
@@ -301,11 +311,31 @@ pub(crate) static MAX_FILES: core::sync::atomic::AtomicI32 =
 
 impl Drop for File {
     fn drop(&mut self) {
+        if let FileKind::Vnode(VnodeFile {
+            opening: Some(o), ..
+        }) = &self.kind
+        {
+            o.set_flags(self.flags.load(Ordering::Relaxed));
+        }
         OPEN_FILES.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
 impl File {
+    /// Its file system's part of the close, if nobody else has this open file: what the
+    /// file system says is `close(2)`'s to return (`vn_closefile`).
+    pub(crate) fn close_last(this: &Arc<Self>, s: &Sleepable) -> Result<(), Errno> {
+        match &this.kind {
+            FileKind::Vnode(VnodeFile {
+                opening: Some(o), ..
+            }) if Arc::strong_count(this) == 1 => {
+                o.set_flags(this.flags.load(Ordering::Relaxed));
+                o.close(s)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// A new open file (`falloc`): `ENFILE` past [`MAX_FILES`], or past
     /// 95% of it without `PRIV_MAXFILES` (`_falloc_noinstall`).
     pub(crate) fn new(kind: FileKind, flags: u32) -> Result<Arc<Self>, Errno> {
@@ -439,7 +469,7 @@ impl File {
                 }
                 let mut off = self.offset.lock(s);
                 let _range = ranged(s, &f.vnode, Some(*off), uio, false);
-                let n = f.vnode.read_at(s, *off, uio)?;
+                let n = self.read_vnode(s, f, *off, uio)?;
                 *off += n as u64;
                 Ok(n)
             }
@@ -486,7 +516,7 @@ impl File {
                     Some(d) => d.ops.read(s, uio, offset, self.nonblock()),
                     None => {
                         let _range = ranged(s, &f.vnode, Some(offset), uio, false);
-                        f.vnode.read_at(s, offset, uio)
+                        self.read_vnode(s, f, offset, uio)
                     }
                 }
             }
@@ -558,6 +588,43 @@ impl File {
             FileKind::DmaBuf(_) | FileKind::SyncFile(_) | FileKind::SyncObj(_) => {
                 Err(Errno::EINVAL)
             }
+        }
+    }
+
+    /// [`vfs::vnode::Vnode::read_at`] of this file, `f`, with `vn_read`'s I/O flags for a file
+    /// system that keeps track of its open files: `IO_NDELAY`, `IO_DIRECT`, and how sequential
+    /// the reads are.
+    fn read_vnode(
+        &self,
+        s: &Sleepable,
+        f: &VnodeFile,
+        offset: u64,
+        uio: &mut dyn Uio,
+    ) -> Result<usize, Errno> {
+        use vfs::IoFlags as F;
+        let Some(o) = &f.opening else {
+            return f.vnode.read_at(s, offset, uio);
+        };
+        let flags = self.flags();
+        let mut io = o.reads.next(offset, uio.resid()) << F::SEQ_SHIFT;
+        if flags & abi::fcntl::O_NONBLOCK != 0 {
+            io |= F::NDELAY;
+        }
+        if flags & abi::fcntl::O_DIRECT != 0 {
+            io |= F::DIRECT;
+        }
+        let n = f.vnode.read_with(s, offset, uio, F(io))?;
+        o.reads.ended(offset + n as u64);
+        Ok(n)
+    }
+
+    /// `F_READAHEAD`: the file system is to read ahead by `bytes`, or as the reads go again.
+    pub(crate) fn set_readahead(&self, bytes: Option<u64>) {
+        if let FileKind::Vnode(VnodeFile {
+            opening: Some(o), ..
+        }) = &self.kind
+        {
+            o.reads.set_ahead(bytes);
         }
     }
 
@@ -665,21 +732,33 @@ impl File {
             if f.vnode.kind() != Kind::Regular {
                 return Err(Errno::EINVAL);
             }
-            let size = f.vnode.size(s)?;
-            let at = u64::try_from(offset).map_err(|_| Errno::ENXIO)?;
-            if at >= size {
-                return Err(Errno::ENXIO);
-            }
             let data = whence == SEEK_DATA;
-            // A file system that keeps no holes: the file is all data,
-            // and its end is its only hole (`vop_stdioctl`'s answer).
-            let to = match f.vnode.vnode().seek_extent(s, at, data)? {
-                Some(to) => to,
-                None if data => at,
-                None => size,
+            // One whose files are elsewhere asks there, whatever size is known here.
+            let remote = f.vnode.mount().fs().is_remote();
+            let told = match u64::try_from(offset) {
+                Ok(at) if remote => f.vnode.vnode().seek_extent(s, at, data)?,
+                _ => None,
             };
+            let to = if let Some(to) = told {
+                to
+            } else {
+                let size = f.vnode.size(s)?;
+                let at = u64::try_from(offset).map_err(|_| Errno::ENXIO)?;
+                if at >= size {
+                    return Err(Errno::ENXIO);
+                }
+                // A file system that keeps no holes: the file is all data,
+                // and its end is its only hole (`vop_stdioctl`'s answer).
+                let known = if remote {
+                    None
+                } else {
+                    f.vnode.vnode().seek_extent(s, at, data)?
+                };
+                known.unwrap_or(if data { at } else { size })
+            };
+            let told = i64::try_from(to).map_err(|_| Errno::EOVERFLOW)?;
             *off = to;
-            return i64::try_from(to).map_err(|_| Errno::EOVERFLOW);
+            return Ok(told);
         }
         let base = match whence {
             SEEK_SET => 0,
@@ -703,7 +782,7 @@ impl File {
 
     pub(crate) fn stat(&self, s: &Sleepable) -> Result<Stat, Errno> {
         match &self.kind {
-            FileKind::Vnode(f) => f.vnode.stat(s),
+            FileKind::Vnode(f) => f.vnode.checked(s, f.vnode.stat(s)),
             FileKind::Pipe(p) => Ok(p.stat(s)),
             FileKind::Process(pd) => Ok(pd.stat()),
             FileKind::Jail(j) => Ok(j.stat()),
@@ -1022,6 +1101,19 @@ impl File {
                         arg,
                         usize::try_from(size.saturating_sub(off)).unwrap_or(usize::MAX),
                     );
+                    Ok(0)
+                }
+                // `vn_ioc_bmap2`, where the file system says (`VOP_BMAP`).
+                (None, Kind::Regular) if req == abi::ioctl::FIOBMAP2 && arg.len() == 16 => {
+                    let (n, rest) = arg.split_first_chunk::<8>().ok_or(Errno::EINVAL)?;
+                    let _ = rest;
+                    let n = u64::from_ne_bytes(*n);
+                    let v = f.vnode.vnode();
+                    let map = v.mount().fs().block_map(s, v, n);
+                    let (at, after, before) = map.ok_or(Errno::ENOTTY)??;
+                    arg[..8].copy_from_slice(&at.to_ne_bytes());
+                    arg[8..12].copy_from_slice(&after.to_ne_bytes());
+                    arg[12..].copy_from_slice(&before.to_ne_bytes());
                     Ok(0)
                 }
                 // The file system's own requests (`VOP_IOCTL`).

@@ -359,13 +359,13 @@ impl FileSystem for FdescFs {
                 0 => f(DirEntry {
                     name: b".",
                     ino: FD_ROOT,
-                    kind: Kind::Directory,
+                    kind: Some(Kind::Directory),
                     next,
                 }),
                 1 => f(DirEntry {
                     name: b"..",
                     ino: FD_ROOT + 1,
-                    kind: Kind::Directory,
+                    kind: Some(Kind::Directory),
                     next,
                 }),
                 _ => {
@@ -380,7 +380,7 @@ impl FileSystem for FdescFs {
                         f(DirEntry {
                             name: &name[..len],
                             ino: i + FD_DESC,
-                            kind,
+                            kind: Some(kind),
                             next,
                         })
                     } else {
@@ -576,7 +576,7 @@ impl DirectoryNode for Root {
                 && !f(DirEntry {
                     name,
                     ino: FD_ROOT + i,
-                    kind: Kind::Directory,
+                    kind: Some(Kind::Directory),
                     next: UIO_MX * (i + 1),
                 })
             {

@@ -422,6 +422,12 @@ pub trait Pager: Send + Sync {
     fn starts_writes(&self) -> bool {
         false
     }
+    /// Whether a write would likely wait long now, so the laundry thread passes over the
+    /// object: whom it writes to is behind already (a FUSE daemon, which may itself wait for
+    /// memory). The pages stay for the syncer and for those who ask. It must not sleep.
+    fn is_behind(&self) -> bool {
+        false
+    }
 }
 
 /// A fill [`Pager::start_run`] started.
@@ -1181,6 +1187,7 @@ pub fn launder_waiting(s: &Sleepable, want: usize, wrote: &mut dyn FnMut(usize, 
         if let Some(o) = o
             && o.dirty_pages() != 0
             && o.launders_waiting()
+            && !o.pager.as_ref().is_some_and(|p| p.is_behind())
         {
             left += o.launder_some(s, want - done, &mut |n, freed| {
                 done += n;
@@ -1198,7 +1205,9 @@ const DROP_BATCH: usize = 64;
 /// A memory object.
 pub struct Object {
     inner: PreemptLock<Inner>,
-    /// Woken as a walk of [`Object::sync`] ends, for [`Object::sync_waiting`].
+    /// Woken as a walk of [`Object::sync`] ends, for [`Object::sync_waiting`],
+    /// and as the pages [`Object::start_sync`] took are under way or refused,
+    /// for [`Object::sync`].
     walked: sched::WaitQueue,
     pages_ops: &'static dyn PageOps,
     /// Only one mapping (possibly clipped into several entries of one map)
@@ -1549,7 +1558,12 @@ struct Walk {
     ahead: core::ops::Range<PageIndex>,
     /// What it is writing now: of all the object's pages, those it needs
     /// held in place (the pages FreeBSD's `vm_pageout_flush` has busy).
+    /// It writes copies, so nobody else writes these meanwhile: the copy
+    /// could reach the disk after newer bytes, and stay.
     piece: core::ops::Range<PageIndex>,
+    /// The part of `piece` that a later [`Object::sync`] passed over: what
+    /// is dirty in it once the piece is written, this walk writes again.
+    again: core::ops::Range<PageIndex>,
 }
 
 /// A transfer that holds the pages it needs and no other page of the object: a
@@ -1976,6 +1990,9 @@ struct Inner {
     /// What each [`Object::sync`] walking the object has yet to take, under
     /// its number, the oldest first.
     cleaning: Vec<Walk>,
+    /// How many [`Object::start_sync`]s have pages marked clean whose
+    /// writes the pager has yet to take or refuse.
+    starting: usize,
     /// The next such walk's number.
     walks: u64,
     /// The last [`Object::remove_write_in`]'s number.
@@ -2044,6 +2061,7 @@ impl Inner {
             dirty_lo: 0,
             dirty_hi: 0,
             cleaning: Vec::new(),
+            starting: 0,
             walks: 0,
             revokes: 0,
             laundry_next: 0,
@@ -2100,36 +2118,48 @@ impl Inner {
     /// (cleared first, with room for [`PIECE`]): each is clean from now,
     /// unless a shared mapping maps it writable. The piece covers at most
     /// [`PIECE`] pages from its first dirty one, and ends where a block of
-    /// `block` pages does if the span goes further. Returns where the next
-    /// piece's walk begins (`span.end`: nowhere). As
+    /// `block` pages does if the span goes further. Returns what it covers;
+    /// the next piece's walk begins at its end (`span.end`: nowhere). As
     /// `vm_object_page_clean`, which walks the object's pages for the dirty
     /// ones, a cluster at a time.
     ///
-    /// What older walks in [`Self::cleaning`] have yet to take is theirs
-    /// and is passed over; `walk` is this one's number there, or `None` for
-    /// one that is not there, to which all of them are older. So one walk
-    /// writes a file's pages in order, and its pager allocates their blocks
-    /// in order, as `vn_lock` around `vm_object_page_clean` has it; but a
-    /// second does not wait for the first, which its own pager may be
-    /// inside (out of space).
+    /// What the first `older` walks in [`Self::cleaning`] have yet to take
+    /// is theirs and is passed over. So one walk writes a file's pages in
+    /// order, and its pager allocates their blocks in order, as `vn_lock`
+    /// around `vm_object_page_clean` has it; but a second does not wait for
+    /// the first, which its own pager may be inside (out of space). What
+    /// they are writing now is passed over too, dirty again or not (where
+    /// `vm_object_page_clean` waits for the busy page); with `ask` they are
+    /// to write it again.
     fn take_dirty(
         &mut self,
         span: core::ops::Range<PageIndex>,
-        walk: Option<u64>,
+        older: usize,
+        ask: bool,
         block: PageIndex,
         out: &mut Vec<(PageIndex, Pfn)>,
-    ) -> PageIndex {
+    ) -> core::ops::Range<PageIndex> {
         out.clear();
-        let mine = walk.and_then(|n| self.cleaning.iter().position(|c| c.number == n));
-        let older = &self.cleaning[..mine.unwrap_or(self.cleaning.len())];
+        let older = &mut self.cleaning[..older];
         let mut open = span;
-        while !open.is_empty()
-            && let Some(Walk { ahead: theirs, .. }) =
-                older.iter().find(|c| c.ahead.contains(&open.start))
-        {
-            open.start = theirs.end.min(open.end);
+        while !open.is_empty() {
+            if let Some(w) = older.iter().find(|w| w.ahead.contains(&open.start)) {
+                open.start = w.ahead.end.min(open.end);
+            } else if let Some(w) = older.iter_mut().find(|w| w.piece.contains(&open.start)) {
+                let end = w.piece.end.min(open.end);
+                if ask {
+                    w.again = if w.again.is_empty() {
+                        open.start..end
+                    } else {
+                        w.again.start.min(open.start)..w.again.end.max(end)
+                    };
+                }
+                open.start = end;
+            } else {
+                break;
+            }
         }
-        for Walk { ahead: theirs, .. } in older {
+        for theirs in older.iter().flat_map(|w| [&w.ahead, &w.piece]) {
             if !theirs.is_empty() && theirs.start > open.start {
                 open.end = open.end.min(theirs.start);
             }
@@ -2155,12 +2185,53 @@ impl Inner {
             }
         }
         self.cleaned(cleaned);
-        if let Some(mine) = mine {
-            let mine = &mut self.cleaning[mine];
-            mine.ahead.start = next;
-            mine.piece = first..next;
+        first..next
+    }
+
+    /// The next piece of walk `number`, into `out` as [`Self::take_dirty`]
+    /// has it: first what others asked to have written again of the piece
+    /// before, unless that `failed` (its pages are dirty, and the walk's
+    /// caller hears of it), then what is ahead. `false` when nothing is
+    /// left: the walk is off the list, and who asks for a page from now on
+    /// finds nobody to leave it to.
+    fn next_piece(
+        &mut self,
+        number: u64,
+        failed: bool,
+        block: PageIndex,
+        out: &mut Vec<(PageIndex, Pfn)>,
+    ) -> bool {
+        out.clear();
+        let Some(mine) = self.cleaning.iter().position(|w| w.number == number) else {
+            return false;
+        };
+        let walk = &mut self.cleaning[mine];
+        let again = core::mem::replace(&mut walk.again, 0..0);
+        // Written: anyone's again, but for what is taken below.
+        walk.piece = 0..0;
+        if !again.is_empty() && !failed {
+            // Within the piece before, so no longer than one, and no other
+            // walk's: whole, wherever its blocks end.
+            let piece = self.take_dirty(again, mine, true, 1, out);
+            if !out.is_empty() {
+                self.cleaning[mine].piece = piece;
+                return true;
+            }
         }
-        next
+        loop {
+            let ahead = self.cleaning[mine].ahead.clone();
+            if ahead.is_empty() {
+                self.cleaning.remove(mine);
+                return false;
+            }
+            let piece = self.take_dirty(ahead, mine, true, block, out);
+            let walk = &mut self.cleaning[mine];
+            walk.ahead.start = piece.end;
+            if !out.is_empty() {
+                walk.piece = piece;
+                return true;
+            }
+        }
     }
 
     /// Whether a walk is writing page `index` now.
@@ -3954,6 +4025,15 @@ impl Object {
         self.pages_ops.alloc_filled(fill)
     }
 
+    /// Puts `new`, a page made by [`Self::alloc_filled`] with what the pager holds, at `index`,
+    /// for a file system that reads more than it was asked for. What is there already is newer
+    /// and stays; `new` is then freed, as it is if the pager's data moved since `stamp`
+    /// ([`Pager::stamp`]) or ends before it.
+    pub fn offer(&self, index: PageIndex, new: Pfn, stamp: u64) {
+        // Refused or not, the page is taken care of.
+        let _ = self.insert_filled(index, new, Some(stamp));
+    }
+
     /// Puts pages made by [`Self::alloc_filled`] at their indices, under
     /// one hold of the lock. Where someone put a page meanwhile (a fill or
     /// a fault), that page gets the bytes and the new one is freed, as
@@ -4386,37 +4466,59 @@ impl Object {
 
     /// Writes the dirty pages in `[start, end)` back to the pager (each is
     /// clean from just before its write; one that fails is dirty again).
-    /// Those an older call here has yet to reach are left to it, without
-    /// waiting for it.
+    /// Those an older call here has yet to reach, or is writing now, are
+    /// left to it, without waiting for it: it writes them after.
     pub fn sync(&self, start: PageIndex, end: PageIndex) -> Result<(), PagerError> {
+        self.sync_numbered(start, end).1
+    }
+
+    /// [`Self::sync`], and the number below which the walks are that pages
+    /// were left to.
+    fn sync_numbered(&self, start: PageIndex, end: PageIndex) -> (u64, Result<(), PagerError>) {
         let Some(pager) = &self.pager else {
-            return Ok(());
+            return (0, Ok(()));
         };
         // The pages are written outside the lock: hold them in place.
         let _io = self.io();
-        let Some((mut span, mut todo)) = self.dirty_walk(start, end) else {
-            return Ok(());
-        };
-        // Runs of consecutive pages go back together.
-        let max_run = usize::try_from(pager.max_run().max(1)).unwrap_or(1);
-        let block = pager.block_pages();
         let walk = {
             let mut inner = self.inner.lock();
+            if inner.starting == 0 && inner.dirty_span(start, end).is_none() {
+                return (inner.walks, Ok(()));
+            }
             let walk = inner.walks;
             inner.walks += 1;
             inner.cleaning.push(Walk {
                 number: walk,
-                ahead: span.clone(),
+                ahead: start..end,
                 piece: 0..0,
+                again: 0..0,
             });
             walk
         };
+        // Pages whose writes are being started are marked clean, and the
+        // pager may refuse them yet: until that is known. No more of these
+        // begin, as the pages are this walk's now, and none waits for a
+        // walk.
+        self.wait_walked(|| self.inner.lock().starting == 0);
+        let room = {
+            let mut inner = self.inner.lock();
+            let span = inner.dirty_span(start, end).unwrap_or(end..end);
+            if let Some(w) = inner.cleaning.iter_mut().find(|w| w.number == walk) {
+                w.ahead = span.clone();
+            }
+            usize::try_from((span.end - span.start).min(PIECE)).unwrap_or(0)
+        };
+        let mut todo = Vec::with_capacity(room);
+        // Runs of consecutive pages go back together.
+        let max_run = usize::try_from(pager.max_run().max(1)).unwrap_or(1);
+        let block = pager.block_pages();
         let mut result = Ok(());
-        while !span.is_empty() {
-            span.start = self
-                .inner
-                .lock()
-                .take_dirty(span.clone(), Some(walk), block, &mut todo);
+        let mut failed = false;
+        while self
+            .inner
+            .lock()
+            .next_piece(walk, core::mem::take(&mut failed), block, &mut todo)
+        {
             let mut rest = todo.as_slice();
             while let Some(&(first, _)) = rest.first() {
                 let len = rest
@@ -4431,13 +4533,34 @@ impl Object {
                     // The run is every index from `first` to its last.
                     let last = run.last().map_or(first, |&(i, _)| i);
                     self.inner.lock().redirty(first, last.saturating_add(1));
+                    failed = true;
                     result = Err(e);
                 }
             }
         }
-        self.inner.lock().cleaning.retain(|c| c.number != walk);
         self.walked.wake_all();
-        result
+        (walk, result)
+    }
+
+    /// Waits on [`Self::walked`] until `done`.
+    #[cfg(not(test))]
+    fn wait_walked(&self, mut done: impl FnMut() -> bool) {
+        if !done() {
+            // SAFETY: only what writes pages back comes here, in thread
+            // context with nothing held that forbids sleeping: the pager's
+            // write sleeps too.
+            let s = unsafe { sched::Sleepable::assume() };
+            self.walked.wait_until(&s, done);
+        }
+    }
+
+    /// The same for a host test's threads, which the scheduler does not run.
+    #[cfg(test)]
+    #[expect(clippy::unused_self, reason = "the kernel's waits on it")]
+    fn wait_walked(&self, mut done: impl FnMut() -> bool) {
+        while !done() {
+            std::thread::yield_now();
+        }
     }
 
     /// Whether a walk numbered below `n` is still under way.
@@ -4445,8 +4568,8 @@ impl Object {
         self.inner.lock().cleaning.iter().any(|c| c.number < n)
     }
 
-    /// [`Object::sync`], and then, for the pages an older walk had yet to
-    /// reach, waits until that walk is over (FreeBSD's `fsync` waits for
+    /// [`Object::sync`], and then, for the pages left to an older walk,
+    /// waits until that walk is over (FreeBSD's `fsync` waits for
     /// the vnode lock, which a `sync` holds for its walk): when this
     /// returns, what was dirty in `[start, end)` on entry is written, or
     /// failed. Only for callers that hold nothing a walk may need, and not
@@ -4454,28 +4577,23 @@ impl Object {
     /// runs out of space comes back here).
     pub fn sync_waiting(
         &self,
-        s: &sched::Sleepable,
+        _s: &sched::Sleepable,
         start: PageIndex,
         end: PageIndex,
     ) -> Result<(), PagerError> {
-        match self.sync_waiting_pages(s, start, end) {
+        match self.sync_waiting_pages(start, end) {
             Err(_) if self.pager.as_ref().is_some_and(|p| p.gone()) => Ok(()),
             r => r,
         }
     }
 
-    fn sync_waiting_pages(
-        &self,
-        s: &sched::Sleepable,
-        start: PageIndex,
-        end: PageIndex,
-    ) -> Result<(), PagerError> {
-        let older = self.inner.lock().walks;
-        let mut result = self.sync(start, end);
-        self.walked.wait_until(s, || !self.walking_before(older));
+    fn sync_waiting_pages(&self, start: PageIndex, end: PageIndex) -> Result<(), PagerError> {
+        let (older, mut result) = self.sync_numbered(start, end);
+        self.wait_walked(|| !self.walking_before(older));
         // What the older walk could not write is dirty again.
         if self.inner.lock().dirty_span(start, end).is_some() {
-            let again = self.sync(start, end);
+            let (older, again) = self.sync_numbered(start, end);
+            self.wait_walked(|| !self.walking_before(older));
             result = result.and(again);
         }
         result
@@ -4540,7 +4658,7 @@ impl Object {
     /// is clean from now, lent to the write as it is (or copied where
     /// pages have no fixed place); a run the pager will not start now
     /// stays dirty, for a later [`Self::sync`]. Pages a [`Self::sync`] has
-    /// yet to reach are left to it.
+    /// yet to reach or is writing are left to it.
     pub fn start_sync(self: &Arc<Self>, start: PageIndex, end: PageIndex) {
         self.start_sync_paced(start, end, &mut || ());
     }
@@ -4568,10 +4686,16 @@ impl Object {
             // The pages are clean from `take_dirty` on and lent only after
             // it: held in place across.
             let _io = self.io();
-            span.start = self
-                .inner
-                .lock()
-                .take_dirty(span.clone(), None, block, &mut todo);
+            {
+                let mut inner = self.inner.lock();
+                let walks = inner.cleaning.len();
+                let piece = inner.take_dirty(span.clone(), walks, false, block, &mut todo);
+                span.start = piece.end;
+                if todo.is_empty() {
+                    continue;
+                }
+                inner.starting += 1;
+            }
             let mut rest = todo.as_slice();
             while let Some(&(first, _)) = rest.first() {
                 let len = rest
@@ -4599,6 +4723,9 @@ impl Object {
                     self.refused.store(true, Ordering::Release);
                 }
             }
+            // Under way, or dirty again.
+            self.inner.lock().starting -= 1;
+            self.walked.wake_all();
         }
     }
 

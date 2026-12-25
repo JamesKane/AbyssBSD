@@ -4,7 +4,7 @@
 //! Both sides boot the same disk: FreeBSD's release image, grown, with the
 //! server's pinned Rust toolchain in `/opt/rust` and the release's sources in
 //! `/usr/src`. AbyssBSD's copy differs only in the loader, its boot options,
-//! and `/boot/kernel/kernel`. Every boot starts from a fresh copy, so no run
+//! and `/boot/kernel.ABYSSBSD/kernel`. Every boot starts from a fresh copy, so no run
 //! sees what another left behind.
 
 use std::fs;
@@ -178,7 +178,9 @@ pub(super) fn abyss_image(
     let mnt = out.join("mnt");
     mounted_root(&img, &mnt, |mnt| {
         let kernel = fs::read(&images.kernel)?;
-        install_files(mnt, &[("boot/kernel/kernel", 0o555, kernel)])
+        let dir = mnt.join(crate::image::KERNEL_DIR);
+        doas(&["mkdir", "-p", &dir.to_string_lossy()])?;
+        install_files(mnt, &[("boot/kernel.ABYSSBSD/kernel", 0o555, kernel)])
     })?;
     let options = out.join("CMDLINE");
     fs::write(&options, cmdline)?;

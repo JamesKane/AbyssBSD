@@ -1013,7 +1013,7 @@ impl DirectoryNode for MsdosNode {
                     && !f(DirEntry {
                         name,
                         ino: 1,
-                        kind: Kind::Directory,
+                        kind: Some(Kind::Directory),
                         next: cookie + 32,
                     })
                 {
@@ -1049,7 +1049,7 @@ impl DirectoryNode for MsdosNode {
                 !f(DirEntry {
                     name,
                     ino,
-                    kind,
+                    kind: Some(kind),
                     next: n.diroff + 32 + bias,
                 })
             })

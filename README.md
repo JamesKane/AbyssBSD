@@ -68,8 +68,8 @@ to install it, see [docs/system/installing.md](docs/system/installing.md).
 | ZFS | Pools, volumes, encryption, and ZFS as root; the ZFS benchmarks average within 2% of FreeBSD's | Single operations that are still slower ([docs/storage/zfs.md](docs/storage/zfs.md)) |
 | Networking | `pf`, driven by stock `pfctl`, passes its speed gate; `vlan`, `lagg`, `gif` and `wg` interfaces; the bridge's spanning tree | `lagg`, `gif`, `wg` and the spanning tree on hardware |
 | Sound | HD Audio and USB audio, played and recorded on the X870E; the Orange Pi's analog output plays | HDMI and DisplayPort sound, raw MIDI |
-| Modules | GPU drivers, ZFS and `pf` load as modules | |
-| Not started | | The packaged base system (`pkgbase`), FUSE, RV64 |
+| Modules | GPU drivers, ZFS, `pf` and FUSE load as modules | FUSE with real servers from packages |
+| Not started | | The packaged base system (`pkgbase`), RV64 |
 
 **Machines beyond the two of Release 1:** the Dell OptiPlex 3060 runs from a USB stick with its own drivers, and nothing
 is installed on it. The Mac Pro (Late 2013) boots to multi-user with its network and fan control, and holds a 30-minute full

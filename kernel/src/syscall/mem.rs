@@ -233,6 +233,11 @@ fn file_object(
                 return Err(Errno::ENOENT);
             }
             let (object, keep) = crate::fs::mapped(s, v).ok_or(Errno::ENODEV)?;
+            if v.mount().fs().is_remote() {
+                // The size as it is now, and a server gone is an error here, not at the first
+                // access (`vm_mmap_vnode`'s `VOP_GETATTR`).
+                v.attr(s)?;
+            }
             // A shared mapping that is or may become writable is counted
             // (`writemappings`): while any is, the pages it has written
             // stay dirty. One that could not become writable now never

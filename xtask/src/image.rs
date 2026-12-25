@@ -6,7 +6,7 @@
 //! archive, once `cargo xtask fetch-base` has run) at `EFI/ABYSS/MD`.
 //!
 //! A UFS2 root variant (on FreeBSD, where `makefs` is) puts all of
-//! `base.txz` and the kernel (`/boot/kernel/kernel`) on a `freebsd-ufs`
+//! `base.txz` and the kernel (`/boot/kernel.ABYSSBSD/kernel`) on a `freebsd-ufs`
 //! partition after the ESP, where the loader looks first; the kernel
 //! mounts it as root, and there is no memory disk.
 //!
@@ -23,6 +23,8 @@ use crate::util::{self, Result};
 
 const MIB: usize = 1 << 20;
 const DISK_BYTES: usize = 512 * MIB;
+/// The kernel's directory under a root ([`bootproto::KERNEL_DIR`]).
+pub(crate) const KERNEL_DIR: &str = bootproto::KERNEL_DIR.split_at(1).1;
 /// The ESP starts 1 MiB in, the usual alignment.
 const ESP_FIRST_LBA: u64 = 2048;
 /// Room for the debug kernel (about 270 MB unstripped, with the in-kernel
@@ -441,7 +443,7 @@ echo atf-done-$((6*7))
 
 /// As [`build`], with the root on a UFS2 partition that `makefs` makes
 /// (FreeBSD only), with soft updates: all of `base.txz` (owners and flags
-/// from its specification), the kernel at `/boot/kernel/kernel`, an
+/// from its specification), the kernel at `/boot/kernel.ABYSSBSD/kernel`, an
 /// `/etc/fstab`, the memory disk's `/usr/tests`, in [`STATIC_TOOLS`]
 /// static `find`, `mtree`, and what pjdfstest's scripts need, with the
 /// base's specifications (`base.mtree` for owners, modes, and flags;
@@ -547,13 +549,13 @@ fn test_modules(images: &build::Images) -> Result<Vec<(String, PathBuf)>> {
         .iter()
         .filter(|(m, _)| m.test || m.name == "amdgpu" || m.name == "zfs")
     {
-        files.push((format!("boot/kernel/{}.ko", module.name), path.clone()));
+        files.push((format!("{KERNEL_DIR}/{}.ko", module.name), path.clone()));
         if module.name == crate::module::TEST_MODULE {
             let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
             for (name, bytes) in crate::module::damaged(&bytes, &images.build_id)? {
                 let file = path.with_file_name(format!("{name}.ko"));
                 fs::write(&file, bytes)?;
-                files.push((format!("boot/kernel/{name}.ko"), file));
+                files.push((format!("{KERNEL_DIR}/{name}.ko"), file));
             }
         }
     }
@@ -586,7 +588,7 @@ enum Root {
     /// disk is.
     Machine,
     /// The installed root of the multi-user boot test: with the test
-    /// driver's module in `/boot/kernel` for `devmatch` to load.
+    /// driver's module in the kernel's directory for `devmatch` to load.
     Multiuser,
     /// [`Root::Stick`] carrying the installer: [`Root::Release`]'s disk,
     /// cut into its ESP and root, `abyss-install`, and the offline packages
@@ -641,26 +643,26 @@ fn ufs_root(
     // What goes over the base: made afresh each time.
     let stage = dir.join(name);
     let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(stage.join("boot/kernel"))?;
+    fs::create_dir_all(stage.join(KERNEL_DIR))?;
     fs::create_dir_all(stage.join("etc"))?;
-    fs::copy(&images.kernel, stage.join("boot/kernel/kernel"))?;
+    fs::copy(&images.kernel, stage.join(KERNEL_DIR).join("kernel"))?;
     // Every root has the release's modules, ZFS among them (the test root's pjdfstest runs on a
     // pool, docs/storage/zfs.md §10).
     for (module, path) in images.modules.iter().filter(|(m, _)| !m.test) {
-        fs::copy(path, stage.join(format!("boot/kernel/{}.ko", module.name)))?;
+        fs::copy(path, stage.join(format!("{KERNEL_DIR}/{}.ko", module.name)))?;
     }
     // What `devmatch` chooses a module by (docs/drivers/modules.md §8.2).
-    let hints = stage.join("boot/kernel").join(crate::module::HINTS);
+    let hints = stage.join(KERNEL_DIR).join(crate::module::HINTS);
     fs::copy(images.kernel.with_file_name(crate::module::HINTS), &hints)?;
     if root == Root::Multiuser {
         // The test driver's module beside the others, for `devmatch` to load: FreeBSD 15.1's
         // reads only the first `linker.hints` on the module path, so it has to be in that one.
         let test = crate::module::TEST_MODULE;
         for (_, path) in images.modules.iter().filter(|(m, _)| m.name == test) {
-            fs::copy(path, stage.join(format!("boot/kernel/{test}.ko")))?;
+            fs::copy(path, stage.join(format!("{KERNEL_DIR}/{test}.ko")))?;
         }
         let mut files = Vec::new();
-        for entry in fs::read_dir(stage.join("boot/kernel"))? {
+        for entry in fs::read_dir(stage.join(KERNEL_DIR))? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.ends_with(".ko") {

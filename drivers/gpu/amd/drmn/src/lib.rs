@@ -66,6 +66,8 @@ fn read_tunables() {
 #[derive(Debug)]
 enum Backend {
     Amd(Arc<amd::rdna2::Amd>),
+    /// A Navi 22: the same device, started by hand.
+    Navi(Arc<amd::rdna2::Amd>),
     /// A Southern Islands part.
     SouthernIslands {
         power: Arc<amd::si::power::SiPower>,
@@ -155,6 +157,16 @@ impl Driver for Drmn {
                         if id.psp_ready { "ready" } else { "not ready" },
                     ));
                     keep_off_the_bus(&aperture, &log);
+                    if amdgpu::navi::is_navi22(id.device) {
+                        let navi = Arc::new_cyclic(|me| {
+                            amd::rdna2::Amd::new(name, registers.0.clone(), me.clone())
+                        });
+                        // Logged if it fails; the triggers then refuse.
+                        let _ = amd::navi::discover(&navi);
+                        return Ok(Self {
+                            backend: Backend::Navi(navi),
+                        });
+                    }
                     Ok(Self {
                         backend: Backend::Amd(Arc::new_cyclic(|me| {
                             amd::rdna2::Amd::new(name, registers.0.clone(), me.clone())
@@ -175,6 +187,7 @@ impl Driver for Drmn {
         if KMS.load(core::sync::atomic::Ordering::Relaxed) {
             match &self.backend {
                 Backend::Amd(a) => a.register_kms(cx.sleepable()),
+                Backend::Navi(_) => {}
                 Backend::SouthernIslands { engines, .. } => engines.start(cx.sleepable()),
             }
         }
@@ -184,6 +197,7 @@ impl Driver for Drmn {
             };
             match &self.backend {
                 Backend::Amd(a) => amd::rdna2::publish(t, node, a),
+                Backend::Navi(n) => amd::navi::publish(t, node, n),
                 Backend::SouthernIslands {
                     power,
                     engines,
@@ -216,7 +230,7 @@ impl Driver for Drmn {
                 engines.stop(cx.sleepable());
                 power.stop(cx.sleepable());
             }
-            Backend::Amd(a) => a.stop(
+            Backend::Amd(a) | Backend::Navi(a) => a.stop(
                 cx.sleepable(),
                 !matches!(why, StopReason::Shutdown | StopReason::Reset),
             ),

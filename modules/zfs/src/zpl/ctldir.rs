@@ -340,7 +340,7 @@ impl DirectoryNode for Ctl {
         let dir = |name: &'static [u8], ino: u64, next: u64| DirEntry {
             name,
             ino,
-            kind: Kind::Directory,
+            kind: Some(Kind::Directory),
             next,
         };
         if from == 0 && !f(dir(b".", self.ino(), 1)) {
@@ -361,7 +361,7 @@ impl DirectoryNode for Ctl {
                     let entry = DirEntry {
                         name: &name,
                         ino: SNAPSHOT | id,
-                        kind: Kind::Directory,
+                        kind: Some(Kind::Directory),
                         next: next.saturating_add(2),
                     };
                     if !f(entry) {

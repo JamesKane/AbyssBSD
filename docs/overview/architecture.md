@@ -198,7 +198,7 @@ The system is UEFI + ACPI only, with our own loader and our own ACPI/AML impleme
 for the loader's menu and configuration.
 
 1. **`loader-efi`** (a UEFI application):
-   - reads the kernel ELF from `/boot/kernel/kernel` on the first UFS2 file system of its own disk
+   - reads the kernel ELF from `/boot/kernel.ABYSSBSD/kernel` on the first UFS2 file system of its own disk
      that has one, or else from `\EFI\ABYSS\KERNEL` on the volume it was loaded from. The command
      line is that volume's `\EFI\ABYSS\CMDLINE`.
      A ZFS root works too: the loader reads the kernel and modules from a boot environment. On a disk
