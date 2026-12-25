@@ -22,9 +22,14 @@ pub const PAGE: u64 = 4096;
 pub const BLOCK_BITS: u32 = 10;
 /// The address space's pages: 256 GiB of them.
 pub const SPACE_PAGES: u32 = 1 << 26;
-/// The largest run of pages the caches hold as one: 2 MiB, as a power of two
-/// of pages.
-pub const FRAGMENT: u32 = 9;
+/// The largest run of pages mapped as one: 8 MiB, as a power of two of pages.
+///
+/// The reference stops at 2 MiB. The first level cache holds some 32 runs of
+/// any size, so that reads spread over more than 64 MiB missed it: over
+/// 256 MiB they made 1.69 G/s on a D700, and make 2.16 with these. Programs
+/// take their pools of small buffers in this size too, which is why it is no
+/// larger.
+pub const FRAGMENT: u32 = 11;
 /// The bytes of the directory, and of a page table.
 pub const DIRECTORY_BYTES: u64 = (SPACE_PAGES as u64 >> BLOCK_BITS) * 8;
 pub const TABLE_BYTES: u64 = 8 << BLOCK_BITS;
@@ -307,11 +312,14 @@ impl<T: Tables> Space<T> {
     /// [`Error::Range`].
     pub fn unmap(&mut self, address: u64, bytes: u64) -> Result<(), Error> {
         let range = pages(address, bytes)?;
-        // The largest run is 2 MiB, so what this can cut is in the two that
-        // the range's ends are in.
-        let largest = 1u32 << FRAGMENT;
-        let first = range.start & !(largest - 1);
-        let last = range.end.next_multiple_of(largest);
+        // What this can cut is the two runs that the range's ends are in.
+        let run_of = |page: u32| {
+            let size = 1u32 << (self.at(page) >> FRAGMENT_SHIFT & 0x1f);
+            let first = page & !(size - 1);
+            first..first + size
+        };
+        let first = run_of(range.start).start;
+        let last = run_of(range.end - 1).end.max(range.end);
         for page in (first..range.start).chain(range.end..last) {
             let entry = self.at(page);
             let bits = u32::try_from(entry >> FRAGMENT_SHIFT & 0x1f).unwrap_or(0);
@@ -576,6 +584,30 @@ mod tests {
                 let at = two + page * PAGE;
                 let mapped = !(from..from + count).contains(&page);
                 assert_eq!(s.entry(at) != 0, mapped);
+                assert_eq!(m.walk(s.directory(), at), s.entry(at));
+            }
+        }
+    }
+
+    /// The largest run is in two page tables, and is cut across both.
+    #[test]
+    fn the_largest_run_reaches_over_two_page_tables() {
+        let run = PAGE << FRAGMENT;
+        let pages = 1u64 << FRAGMENT;
+        for (from, count) in [(0, 1), (1023, 2), (pages - 1, 1), (700, 900), (0, pages)] {
+            let (mut s, m) = space();
+            s.map(run, 2 * run, Memory::Video(run * 5), Access::READ_WRITE)
+                .unwrap();
+            for at in [run, 2 * run - PAGE, 2 * run, 3 * run - PAGE] {
+                assert_eq!(fragment_of(s.entry(at)), u64::from(FRAGMENT));
+            }
+            s.unmap(run + from * PAGE, count * PAGE).unwrap();
+            runs_are_whole(&s, 0..4 * pages);
+            // The run beside it is whole still.
+            assert_eq!(fragment_of(s.entry(2 * run)), u64::from(FRAGMENT));
+            for page in 0..2 * pages {
+                let at = run + page * PAGE;
+                assert_eq!(s.entry(at) != 0, !(from..from + count).contains(&page));
                 assert_eq!(m.walk(s.directory(), at), s.entry(at));
             }
         }

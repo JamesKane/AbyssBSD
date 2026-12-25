@@ -91,7 +91,7 @@ context(const char *node)
 	EGLContext made;
 	EGLDisplay display;
 	EGLint count;
-	struct gbm_device *gbm;
+	struct gbm_device *gbm = NULL;
 	int fd;
 
 	if ((fd = open(node, O_RDWR | O_CLOEXEC)) < 0 || (gbm = gbm_create_device(fd)) == NULL)
@@ -481,6 +481,11 @@ prepare(void)
 		glBindFramebuffer(GL_FRAMEBUFFER, all[i].frame);
 		glClear(GL_COLOR_BUFFER_BIT);
 	}
+	/* Something for the copies, when nothing has drawn before them. */
+	glBindFramebuffer(GL_FRAMEBUFFER, deep.frame);
+	glClearColor(0.3f, 0.5f, 0.7f, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glClearColor(0, 0, 0, 0);
 }
 
 /* A test counts only if it drew something. */

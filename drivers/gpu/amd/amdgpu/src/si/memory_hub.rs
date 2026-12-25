@@ -13,7 +13,7 @@
 use core::ops::RangeInclusive;
 
 use super::CONFIG_MEMSIZE;
-use super::page_table::{BLOCK_BITS, FRAGMENT, SPACE_PAGES};
+use super::page_table::{BLOCK_BITS, SPACE_PAGES};
 use crate::regs::Window;
 
 /// Dword indices.
@@ -256,6 +256,11 @@ const FAULTS_TO_DUMMY: u32 = 0x9_2490;
 /// Those that raise an interrupt for it.
 const FAULT_INTERRUPTS: u32 = 0x4_9248;
 
+/// The run size the second level cache's part for large pages is set for, as
+/// the reference's: 2 MiB. Setting it to the page tables' own changed no rate
+/// on a D700.
+const LARGE_PAGES: u32 = 9;
+
 /// Turns translation on (`gmc_v6_0_gart_enable`): the driver's table for
 /// context 0, and the others on the same table until each is given its own.
 ///
@@ -276,7 +281,7 @@ pub fn enable(registers: &dyn Window, setup: &Setup) -> Result<(), SetupError> {
         1 << 19 | 7 << 15 | 1 << 10 | 1 << 9 | 1 << 1 | 1,
     );
     write(reg::L2_CNTL2, 1 << 1 | 1);
-    write(reg::L2_CNTL3, 1 << 20 | FRAGMENT << 15 | FRAGMENT);
+    write(reg::L2_CNTL3, 1 << 20 | LARGE_PAGES << 15 | LARGE_PAGES);
 
     // Context 0: one flat table.
     let Map { gart, .. } = setup.map;
