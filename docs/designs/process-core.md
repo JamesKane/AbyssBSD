@@ -28,32 +28,17 @@ tested by booting (`tests/user/`, kyua).
 
 ## 2. What is wrong with it
 
-**A process's state is five flags.** `exited`, `zombie`, `reaped`, `vforked` and the bits of `zref` change one by
-one, partly without the tree locked, and about 40 places outside `proc.rs` choose which one to ask. `wait` takes a child as
-soon as `exited` is set, before `exit` has moved the child's own children; FreeBSD's waits for `PRS_ZOMBIE`. No effect a
-program can see is known: `NOTE_EXIT` was not lost in 3,000 rounds, nor with 200 µs added after `exited`. There is no state for a child that is not complete yet
-(`PRS_NEW`, which FreeBSD's `pfind` does not return).
+**A process's state is six flags.** `exited`, `zombie`, `collectable`, `reaped`, `vforked` and the bits of `zref` change
+one by one, partly without the tree locked, and about 40 places outside `proc.rs` choose which one to ask. There is no state for
+a child that is not complete yet (`PRS_NEW`, which FreeBSD's `pfind` does not return).
 
 **Relations are not under one lock.** Groups and sessions are numbers in each process, changed without the tree's lock and
 looked up by walking all processes: about 30 places call `all()`, which takes a reference to every process there is. Each
 `exit` does so for each group it could orphan.
 
-**Whom to tell is worked out from an earlier look at the tree.** `exit` reads its parent before it locks the tree. If the parent
-exits in between, and it kept no zombies, the child is a zombie of init's that init is not told of. Found by reading; not
-reproduced.
-
-**It differs from FreeBSD.** A check program, `procstate`, passes on 15.2 and finds the following on ours (x86_64). It
-joins `tests/user` with the fixes, as the boot tier runs every program there:
-
-| Call | FreeBSD 15.2 | Ours |
-|---|---|---|
-| `wait6` without `WEXITED`, the only child a zombie | `ECHILD` | collects it |
-| `wait6(P_UID)` (and, by reading, `P_GID` and `P_JAILID`) | selects by it | `EINVAL` |
-| `wait6(P_SID)` | selects by it | `EINVAL` |
-| Collecting a child with its `SIGCHLD` blocked | the signal is no longer pending | still pending |
-| `setpgid` of a child that has called `execve` | `EACCES` | moves it |
-| `setpgid` of a grandchild | moves it | `ESRCH` |
-| Exit of a child whose parent ignores `SIGCHLD` | its zombie goes to the reaper | to init, whoever the reaper is |
+**The order is kept by hand.** `exit` changes the tree, unlocks it, posts `SIGCHLD`, sets `collectable` and looks its parent
+up again to wake it, as the parent can change at each step. FreeBSD holds `proctree_lock` and the parent's lock over all of it.
+`tests/user/procstate.c` checks what a program sees of this, on FreeBSD too; nothing checks the steps in between.
 
 ## 3. Where to cut
 
@@ -97,7 +82,6 @@ after each:
 
 | Step | What | Checked by |
 |---|---|---|
-| 0 | The seven differences of section 2, in place | `procstate` |
 | 1 | `Signals` and its queues to `sys/process` | unit tests; `tests/user/signals.c` |
 | 2 | `Job` | unit tests; `threads`, `ptrace`, kyua's `ptrace_test` |
 | 3 | `Family` with `Life`, the largest: `Tree`, `zref`, the tree half of `exit`, `wait_child`, `ProcDesc`, groups and sessions | the random test; `pdfork`, `pdopen`, `exitrace`, `procstate`, kyua's `sys/kern` |

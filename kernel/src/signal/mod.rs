@@ -905,10 +905,16 @@ pub(crate) fn post_from_debugger(p: &Arc<Process>, sig: u32) -> Option<Arc<UserT
     Some(td2)
 }
 
-/// Tells `parent` that zombie `z`, now its child, exited
-/// (`childproc_exited`): `SIGCHLD` with the zombie's own status, and its
-/// `wait` looks again.
+/// Tells `parent` that zombie `z`, now its child, exited: `SIGCHLD`, and
+/// its `wait` looks again.
 pub(crate) fn notify_exit(parent: &Arc<Process>, z: &Process) {
+    post_exit(parent, z);
+    parent.child_changed();
+}
+
+/// `SIGCHLD` for `parent` with zombie `z`'s own status
+/// (`childproc_exited`).
+pub(crate) fn post_exit(parent: &Arc<Process>, z: &Process) {
     let (c, status) = match z.how_ended() {
         Exit::Code(c) => (code::CLD_EXITED, c),
         Exit::Dumped(sig) => (code::CLD_DUMPED, sig.cast_signed()),
@@ -924,7 +930,6 @@ pub(crate) fn notify_exit(parent: &Arc<Process>, z: &Process) {
             ..Siginfo::default()
         },
     );
-    parent.child_changed();
 }
 
 /// Sets `sig`'s action in `p` (`sigaction`); pending signals it now
@@ -1061,15 +1066,13 @@ fn reschedule(p: &Process, blocked: Sigset) {
     }
 }
 
-/// Tells `child`'s parent of a stop, a continue, or an exit: its waiters
-/// wake, and it gets `SIGCHLD` (not for stops and continues if it asked
-/// for `SA_NOCLDSTOP`).
+/// Tells `child`'s parent of a stop or a continue: its waiters wake, and
+/// it gets `SIGCHLD` unless it asked for `SA_NOCLDSTOP`. (An exit:
+/// [`post_exit`].)
 pub(crate) fn notify_parent(child: &Process, code: i32, status: i32) {
     // A stop or continue is news for its process descriptor too
-    // (`childproc_jobstate`); its exit already was.
-    if code != code::CLD_EXITED && code != code::CLD_KILLED && code != code::CLD_DUMPED {
-        crate::event::proc_jobstate(child);
-    }
+    // (`childproc_jobstate`).
+    crate::event::proc_jobstate(child);
     let Some(parent) = child.parent() else {
         return;
     };
