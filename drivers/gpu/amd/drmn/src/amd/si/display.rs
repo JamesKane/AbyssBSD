@@ -14,23 +14,29 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
 
 use core::fmt::Write;
 use core::sync::atomic::{self, AtomicBool, Ordering};
 
 use abi::errno::Errno;
 use amd_kms::{AmdKms, Display, Geometry, Picture};
+use amdgpu::regs::Window;
 use amdgpu::si::bring_up::bios_registers;
 use amdgpu::si::display::controllers;
+use amdgpu::si::heads;
 use amdgpu::si::memory_hub::{self, Map};
-use amdgpu::si::outputs::{self, Monitor, SideChannel};
-use amdgpu::si::scanout::{Layout, NotAdoptable, Scanout, Tiling, adopt};
+use amdgpu::si::outputs::{self, Monitor, Output, SideChannel};
+use amdgpu::si::scanout::{Adopted, Layout, NotAdoptable, Scanout, Tiling, adopt};
 use amdgpu::vbios::Image;
-use sched::Sleepable;
+use displayport::aux::Error as AuxError;
+use drm::DrmDriver;
+use kms_check::Mode;
+use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
 use vgapci::Aperture;
 
-use super::{Registers, Turn, Writing};
+use super::{Registers, Turn, Writing, sleep};
 use crate::amd::render::block_of;
 
 /// Past the firmware's picture and the two surfaces that frames of system
@@ -65,6 +71,47 @@ struct Screen {
     scanout: Scanout,
     /// Where the firmware's picture is in the processor's window.
     console: usize,
+    /// The monitor it is on, if that is known.
+    monitor: Option<Known>,
+    /// The engines' interrupt ring is there for the display's too.
+    interrupts: bool,
+}
+
+/// The monitor that shows the picture.
+struct Known {
+    output: Output,
+    /// The mode it is in, if it is one of its own.
+    mode: Option<Mode>,
+    size_mm: (u32, u32),
+    identification: Vec<u8>,
+}
+
+impl Known {
+    /// Which of the monitors `found` the one picture there is goes to: the one
+    /// whose link holds, if it is one alone.
+    fn among(found: &[Found], registers: &dyn Window, adopted: &Adopted) -> Option<Self> {
+        let mut holding = found
+            .iter()
+            .filter_map(|f| Some((f.output, f.answer.as_ref().ok()?)))
+            .filter(|(_, monitor)| monitor.holds);
+        let (output, monitor) = holding.next()?;
+        if holding.next().is_some() {
+            return None;
+        }
+        let edid = edid::parse(&monitor.identification).ok()?;
+        let mode = heads::running(
+            registers,
+            u8::try_from(adopted.controller).ok()?,
+            (adopted.width, adopted.height),
+            &edid.modes,
+        );
+        Some(Self {
+            output,
+            mode,
+            size_mm: edid.size_mm,
+            identification: monitor.identification.clone(),
+        })
+    }
 }
 
 impl Screen {
@@ -156,6 +203,43 @@ impl Display for Screen {
         bus::manager().delay_us(u64::from(us));
     }
 
+    /// Not from a GPU that is off the bus: it hung, and the frames are timed.
+    fn vblank_interrupt(&self) -> bool {
+        self.interrupts
+            && self
+                .gpu
+                .upgrade()
+                .is_some_and(|gpu| gpu.pci().is_bus_master())
+    }
+
+    fn vblank_enable(&self, on: bool) {
+        if let Some(gpu) = self.gpu.upgrade()
+            && let Ok(controller) = u8::try_from(self.scanout.adopted().controller)
+        {
+            heads::tell_blanks(&Writing(&gpu), controller, on);
+        }
+    }
+
+    /// The one it runs: no other can be set yet.
+    fn modes(&self) -> Vec<Mode> {
+        self.monitor.iter().filter_map(|m| m.mode).collect()
+    }
+
+    fn identification(&self) -> Option<Vec<u8>> {
+        self.monitor.as_ref().map(|m| m.identification.clone())
+    }
+
+    fn size_mm(&self) -> (u32, u32) {
+        self.monitor.as_ref().map_or((0, 0), |m| m.size_mm)
+    }
+
+    fn connected(&self) -> bool {
+        match (&self.monitor, self.gpu.upgrade()) {
+            (Some(m), Some(gpu)) => m.output.plugged(&Registers(&gpu)),
+            _ => true,
+        }
+    }
+
     fn usable(&self) -> usize {
         let window = self.gpu.upgrade().and_then(|g| g.vram_len()).unwrap_or(0);
         window
@@ -196,12 +280,12 @@ pub(crate) enum Taken {
 }
 
 /// Takes the GPU's picture over, reading only, and makes the driver of a card
-/// for it.
+/// for it. `monitors` are those plugged in, if the engines' interrupts are on.
 ///
 /// # Errors
 ///
 /// [`Refused`]: there is one, and it is not the console's or not known.
-pub(crate) fn take_over(gpu: &Arc<Aperture>) -> Result<Taken, Refused> {
+pub(crate) fn take_over(gpu: &Arc<Aperture>, monitors: Option<&[Found]>) -> Result<Taken, Refused> {
     if !has_picture(gpu) {
         return Ok(Taken::NoPicture);
     }
@@ -227,6 +311,8 @@ pub(crate) fn take_over(gpu: &Arc<Aperture>) -> Result<Taken, Refused> {
             gpu: Arc::downgrade(gpu),
             scanout: Scanout::new(adopted, map),
             console: usize::try_from(adopted.offset).map_err(|_| Refused::Size)?,
+            monitor: monitors.and_then(|found| Known::among(found, &registers, &adopted)),
+            interrupts: monitors.is_some(),
         }),
     )
     .map_err(|_| Refused::Size)?;
@@ -248,8 +334,29 @@ pub(crate) struct SiDisplay {
     stopping: AtomicBool,
     /// Whoever asks the monitors: the side channels are used by one at a time.
     asking: Turn,
-    /// What the last look found.
+    /// What the last look found, and in words.
+    found: SpinLock<Arc<[Found]>>,
     monitors: SpinLock<Arc<str>>,
+    /// A plug's interrupt came.
+    plugged: AtomicBool,
+    /// The watching is wanted, and there is a thread for it.
+    watch: AtomicBool,
+    watching: AtomicBool,
+    wake: WaitQueue,
+}
+
+/// What is plugged into an output.
+pub(crate) struct Found {
+    /// The output's number, from 1.
+    number: u32,
+    output: Output,
+    answer: Result<Monitor, AuxError>,
+}
+
+/// The card of the GPU's display, which is told of monitors and frames.
+pub(crate) struct Shown {
+    pub(crate) kms: Arc<AmdKms>,
+    pub(crate) unit: u32,
 }
 
 impl core::fmt::Debug for SiDisplay {
@@ -269,7 +376,12 @@ impl SiDisplay {
             held: SpinLock::new(None),
             stopping: AtomicBool::new(false),
             asking: Turn::default(),
+            found: SpinLock::new(Arc::new([])),
             monitors: SpinLock::new("not looked at".into()),
+            plugged: AtomicBool::new(false),
+            watch: AtomicBool::new(false),
+            watching: AtomicBool::new(false),
+            wake: WaitQueue::new(),
         }
     }
 
@@ -279,24 +391,125 @@ impl SiDisplay {
 
     /// Looks what is plugged in and asks it what it is. The picture is not
     /// touched.
-    pub(crate) fn look(&self) {
-        let Some(gpu) = self.aperture.upgrade() else {
+    pub(crate) fn look(&self, s: &Sleepable) -> Arc<[Found]> {
+        let gpu = self.aperture.upgrade();
+        if let Some(gpu) = gpu
+            && self.asking.wait(s)
+        {
+            let found: Arc<[Found]> = monitors(&gpu).into();
+            let words = in_words(&found);
+            for line in words.lines() {
+                self.log(format_args!("{line}"));
+            }
+            // What was there goes with the locks let go.
+            let old = core::mem::replace(&mut *self.found.lock(), found);
+            drop(old);
+            let old = core::mem::replace(&mut *self.monitors.lock(), words.into());
+            drop(old);
+            self.asking.give();
+        }
+        Arc::clone(&self.found.lock())
+    }
+
+    /// Something was plugged in or pulled out: from the interrupt.
+    pub(crate) fn plug(&self) {
+        self.plugged.store(true, Ordering::Release);
+        self.wake.wake_all();
+    }
+
+    /// Has the plugs tell of themselves, and a thread look at what they do,
+    /// until [`SiDisplay::end_watch`]. `shown` is the card, if the GPU has a
+    /// picture.
+    pub(crate) fn begin_watch(self: &Arc<Self>, shown: Option<Shown>) {
+        if self.watching.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.watch.store(true, Ordering::Release);
+        self.tell_plugs(true);
+        let me = Arc::clone(self);
+        let thread = sched::spawn("si-plugs", sched::Priority::KERNEL, move |s| {
+            me.watch_plugs(s, shown.as_ref());
+            drop(shown);
+            me.watching.store(false, Ordering::Release);
+        });
+        if thread.is_err() {
+            self.tell_plugs(false);
+            self.watching.store(false, Ordering::Release);
+            self.log(format_args!("no thread: plugs are not watched"));
+        }
+    }
+
+    /// Ends the watching, and waits for its thread, which has the card.
+    pub(crate) fn end_watch(&self, s: &Sleepable) {
+        const WAITS: u32 = 1_000;
+        self.watch.store(false, Ordering::Release);
+        self.wake.wake_all();
+        for _ in 0..WAITS {
+            if !self.watching.load(Ordering::Acquire) {
+                return;
+            }
+            sleep(s, 10_000_000);
+        }
+        self.log(format_args!("still looking at the monitors"));
+    }
+
+    fn outputs(gpu: &Aperture) -> Vec<Output> {
+        super::vbios_image(gpu)
+            .and_then(|rom| Image::parse(rom).ok())
+            .map(|image| outputs::outputs(&image))
+            .unwrap_or_default()
+    }
+
+    fn tell_plugs(&self, on: bool) {
+        if let Some(gpu) = self.aperture.upgrade() {
+            for output in Self::outputs(&gpu) {
+                heads::tell_plugs(&Writing(&gpu), output.pin, on);
+            }
+        }
+    }
+
+    fn watch_plugs(&self, s: &Sleepable, shown: Option<&Shown>) {
+        /// How long a plug may bounce, and how often to look without an
+        /// interrupt: a GPU that hung tells nothing any more.
+        const SETTLE_NS: u64 = 300_000_000;
+        const LOOK_EVERY_NS: u64 = 1_000_000_000;
+        let Some(outputs) = self.aperture.upgrade().map(|gpu| Self::outputs(&gpu)) else {
             return;
         };
-        if !self.asking.take() {
-            return;
+        let there = || {
+            self.aperture.upgrade().map(|gpu| {
+                let plugged = |o: &&Output| o.plugged(&Registers(&gpu));
+                (outputs.iter().filter(plugged)).fold(0u8, |all, o| all | 1 << o.pin)
+            })
+        };
+        let mut before = there();
+        while self.watch.load(Ordering::Acquire) {
+            bus::manager().wait_timeout(
+                s,
+                &self.wake,
+                &mut || self.plugged.load(Ordering::Acquire) || !self.watch.load(Ordering::Acquire),
+                LOOK_EVERY_NS,
+            );
+            if let Some(shown) = shown {
+                shown.free_waiters(s);
+            }
+            let told = self.plugged.swap(false, Ordering::AcqRel);
+            if !told && there() == before || !self.watch.load(Ordering::Acquire) {
+                continue;
+            }
+            sleep(s, SETTLE_NS);
+            before = there();
+            self.look(s);
+            if let Some(shown) = shown {
+                shown.tell_programs();
+            }
         }
-        let words = monitors(&gpu);
-        for line in words.lines() {
-            self.log(format_args!("{line}"));
-        }
-        *self.monitors.lock() = words.into();
-        self.asking.give();
+        self.tell_plugs(false);
     }
 
     fn make(&self, s: &Sleepable) -> Result<(), Refused> {
         let gpu = self.aperture.upgrade().ok_or(Refused::NoGpu)?;
-        let Taken::Screen(kms) = take_over(&gpu)? else {
+        let Taken::Screen(kms) = take_over(&gpu, None)? else {
             return Err(Refused::NotAdoptable(NotAdoptable::Controllers(0)));
         };
         let driver: Arc<dyn drm::DrmDriver> = Arc::clone(&kms) as _;
@@ -371,31 +584,69 @@ impl SiDisplay {
     }
 }
 
-/// What is plugged into the GPU's outputs, in words, a line each.
-fn monitors(gpu: &Aperture) -> String {
+impl Shown {
+    /// The monitor came or went: as FreeBSD's `drm-kmod` says it
+    /// (`drm_sysfs_connector_hotplug_event`), for the programs that wait for
+    /// it to ask again.
+    fn tell_programs(&self) {
+        let Some(kms) = self.kms.kms() else {
+            return;
+        };
+        let id = kms.connector_ids().first().copied().unwrap_or(0);
+        let data = alloc::format!("cdev=dri/card{} connector={id}", self.unit);
+        bus::manager().notify("DRM", "CONNECTOR", "HOTPLUG", Some(&data));
+    }
+
+    /// A frame for whoever waits for an interrupt that will not come, the GPU
+    /// having hung.
+    fn free_waiters(&self, s: &Sleepable) {
+        if !self.kms.frames_are_told() {
+            self.frame(s, sched::now_ns());
+        }
+    }
+
+    /// A frame began.
+    pub(crate) fn frame(&self, s: &Sleepable, now_ns: u64) {
+        if let Some(kms) = self.kms.kms() {
+            kms.vblank(s, 0, now_ns);
+        }
+    }
+}
+
+/// Asks what is plugged into the GPU's outputs.
+fn monitors(gpu: &Aperture) -> Vec<Found> {
     let Some(Ok(image)) = super::vbios_image(gpu).map(Image::parse) else {
-        return "the video BIOS was not read".into();
+        return Vec::new();
     };
     let registers = Writing(gpu);
     let delay = |us| bus::manager().delay_us(us);
     let bios = bios_registers(&registers, &delay);
+    (1..)
+        .zip(outputs::outputs(&image))
+        .filter(|(_, output)| output.plugged(&registers))
+        .map(|(number, output)| Found {
+            number,
+            output,
+            answer: outputs::ask(&SideChannel {
+                image: &image,
+                bios: &bios,
+                output,
+            }),
+        })
+        .collect()
+}
+
+/// A line for each.
+fn in_words(found: &[Found]) -> String {
     let mut words = String::new();
-    // Writing to a string does not fail.
-    for (number, output) in (1..).zip(outputs::outputs(&image)) {
-        if !output.plugged(&registers) {
-            continue;
-        }
+    for f in found {
         if !words.is_empty() {
             words.push('\n');
         }
-        let _ = write!(words, "output {number}: ");
-        let channel = SideChannel {
-            image: &image,
-            bios: &bios,
-            output,
-        };
-        match outputs::ask(&channel) {
-            Ok(monitor) => describe(&mut words, &monitor),
+        // Writing to a string does not fail.
+        let _ = write!(words, "output {}: ", f.number);
+        match &f.answer {
+            Ok(monitor) => describe(&mut words, monitor),
             Err(e) => {
                 let _ = write!(words, "plugged in, but gave no answer: {e:?}");
             }
@@ -467,9 +718,11 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, display: &Arc<
         "Write 1 to look again what is plugged into this GPU",
         move || {
             let me = Arc::clone(&d);
-            sched::spawn("si-look", sched::Priority::KERNEL, move |_| me.look())
-                .map(|_| ())
-                .map_err(|_| Errno::EAGAIN)
+            sched::spawn("si-look", sched::Priority::KERNEL, move |s| {
+                drop(me.look(s))
+            })
+            .map(|_| ())
+            .map_err(|_| Errno::EAGAIN)
         },
     );
     let d = Arc::clone(display);
@@ -494,6 +747,83 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, display: &Arc<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A monitor of 2560 by 1440 with totals of 2720 by 1481.
+    fn identification() -> Vec<u8> {
+        const TIMING: [u8; 18] = [
+            0x56, 0x5e, 0, 0xa0, 0xa0, 0xa0, 0x29, 0x50, 0x30, 0x20, 0x35, 0, 0x55, 0x50, 0x21, 0,
+            0, 0x1a,
+        ];
+        let mut all = alloc::vec![0u8; 128];
+        all[1..7].fill(0xff);
+        all[18..23].copy_from_slice(&[1, 4, 0x80, 60, 34]);
+        all[54..72].copy_from_slice(&TIMING);
+        all[127] = all.iter().fold(0u8, |sum, b| sum.wrapping_sub(*b));
+        all
+    }
+
+    fn found(pin: u8, holds: bool) -> Found {
+        Found {
+            number: u32::from(pin) + 1,
+            output: Output {
+                connector: 0x3113,
+                encoder: 0x2120,
+                pin,
+                channel: 0x92,
+            },
+            answer: Ok(Monitor {
+                receiver: Err(displayport::dpcd::CapsError::Rate(0)),
+                link: (0x14, 4),
+                holds,
+                identification: identification(),
+            }),
+        }
+    }
+
+    /// The Mac's sixth controller as the firmware left it.
+    struct Mac;
+
+    impl Window for Mac {
+        fn read32(&self, offset: usize) -> u32 {
+            const SIXTH: u32 = amdgpu::si::survey::DISPLAY_OFFSETS[5];
+            const PICTURE: [(u32, u32); 11] = [
+                (0x1b9c, 0x1021_3001),
+                (0x1a00, 1),
+                (0x1a01, 0x0a10_800a),
+                (0x1a04, 0x0018_0000),
+                (0x1a07, 0xf4),
+                (0x1a06, 2560),
+                (0x1a0d, 2560),
+                (0x1a0e, 1440),
+                (0x1b5d, 2560 << 16 | 1440),
+                (0x1b80, 2719),
+                (0x1b87, 1480),
+            ];
+            let register = u32::try_from(offset / 4).unwrap();
+            PICTURE
+                .iter()
+                .find(|(r, _)| r + SIXTH == register)
+                .map_or(0, |r| r.1)
+        }
+        fn write32(&self, _: usize, _: u32) {
+            panic!("it only reads");
+        }
+    }
+
+    #[test]
+    fn the_picture_is_on_the_one_monitor_whose_link_holds() {
+        let map = Map::new(0xf4_0000_0000, 6 << 30).unwrap();
+        let adopted = adopt(&Mac, &map).unwrap();
+        let known = |all: &[Found]| Known::among(all, &Mac, &adopted);
+        let one = known(&[found(0, false), found(3, true)]).unwrap();
+        assert_eq!(one.output.pin, 3);
+        assert_eq!(one.size_mm, (600, 340));
+        let mode = one.mode.unwrap();
+        assert_eq!((mode.clock_khz, mode.htotal), (241_500, 2720));
+        // None, or either of two.
+        assert!(known(&[found(0, false)]).is_none());
+        assert!(known(&[found(0, true), found(3, true)]).is_none());
+    }
 
     #[test]
     fn a_buffers_layout_is_what_its_program_said() {

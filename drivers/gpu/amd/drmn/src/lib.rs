@@ -123,18 +123,23 @@ impl Driver for Drmn {
                     registers.0.clone(),
                     Arc::clone(&turn),
                 ));
-                let engines = amd::si::engines::SiEngines::new(
+                let display = Arc::new(amd::si::display::SiDisplay::new(
                     name.clone(),
                     registers.0.clone(),
                     Arc::clone(&turn),
+                ));
+                let engines = amd::si::engines::SiEngines::new(
+                    name,
+                    registers.0.clone(),
+                    turn,
                     Arc::clone(&power),
+                    Arc::clone(&display),
                 );
-                let display = amd::si::display::SiDisplay::new(name, registers.0.clone(), turn);
                 Ok(Self {
                     backend: Backend::SouthernIslands {
                         power,
                         engines: Arc::new(engines),
-                        display: Arc::new(display),
+                        display,
                     },
                 })
             }
@@ -169,12 +174,7 @@ impl Driver for Drmn {
         if KMS.load(core::sync::atomic::Ordering::Relaxed) {
             match &self.backend {
                 Backend::Amd(a) => a.register_kms(cx.sleepable()),
-                Backend::SouthernIslands {
-                    engines, display, ..
-                } => {
-                    engines.start(cx.sleepable());
-                    display.look();
-                }
+                Backend::SouthernIslands { engines, .. } => engines.start(cx.sleepable()),
             }
         }
         bus::manager().sysctl(cx.sleepable(), &mut |t| {

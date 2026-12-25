@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 kms-check = { path = "../../common/kms-check" }
+displayport = { path = "../../common/displayport" }
 edid = { path = "../../common/edid" }
 abi = { path = "../../../../lib/base/abi" }
 bus = { path = "../../../../sys/bus" }

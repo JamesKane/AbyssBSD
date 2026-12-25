@@ -26,7 +26,8 @@ use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
-use core::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
+use core::cell::Cell;
+use core::sync::atomic::{self, AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::amd::render::Render;
 use abi::errno::Errno;
@@ -40,6 +41,7 @@ use amdgpu::si::engines::{
 };
 use amdgpu::si::firmware::file;
 use amdgpu::si::firmware_info::BootDefaults;
+use amdgpu::si::heads::Told;
 use amdgpu::si::memory_hub::{Fault, Map};
 use amdgpu::si::survey;
 use amdgpu::si::trial::Trial;
@@ -50,7 +52,7 @@ use sync::SpinLock;
 use vgapci::{Aperture, InterruptSink};
 use vm::dma::DmaCoherent;
 
-use super::display::{self, Taken};
+use super::display::{self, Shown, SiDisplay, Taken};
 use super::power::{BEFORE_A_STEP_NS, FIRMWARE_DIRECTORY, SiPower};
 use super::render::{Pools, RenderCard, SiRender};
 use super::{Registers, Turn, Writing, sleep};
@@ -72,6 +74,11 @@ pub(crate) struct Shared {
     told: AtomicU32,
     /// Called at every interrupt, for those who wait for a job.
     waker: SpinLock<Option<Waker>>,
+    /// When the last frame began that the thread has not yet told of, or 0.
+    frame: AtomicU64,
+    /// The card that is told of frames.
+    shown: SpinLock<Option<Arc<Shown>>>,
+    display: Arc<SiDisplay>,
 }
 
 type Waker = Box<dyn Fn() + Send + Sync>;
@@ -149,12 +156,24 @@ impl InterruptSink for Sink {
     fn interrupt(&self, _: &IrqCx) -> Filter {
         let shared = &*self.0;
         let mut told = false;
-        let any = shared
-            .interrupts
-            .take(&Writing(&shared.gpu), shared, &mut |f| {
+        let framed = Cell::new(false);
+        let any = shared.interrupts.take(
+            &Writing(&shared.gpu),
+            shared,
+            &mut |f| {
                 shared.fault.lock().get_or_insert(f);
                 told = true;
-            });
+            },
+            &mut |display| match display {
+                // Of the one controller that is on.
+                Told::Blank(_) => {
+                    shared.frame.store(sched::now_ns(), Ordering::Release);
+                    framed.set(true);
+                }
+                Told::Plug(_) => shared.display.plug(),
+            },
+        );
+        let told = told || framed.get();
         if any && let Some(wake) = &*shared.waker.lock() {
             wake();
         }
@@ -165,7 +184,14 @@ impl InterruptSink for Sink {
         }
     }
 
-    fn thread(&self, _: &Sleepable) {
+    fn thread(&self, s: &Sleepable) {
+        let frame = self.0.frame.swap(0, Ordering::AcqRel);
+        if frame != 0 {
+            let shown = self.0.shown.lock().clone();
+            if let Some(shown) = shown {
+                shown.frame(s, frame);
+            }
+        }
         let fault = self.0.fault.lock().take();
         if let Some(fault) = fault {
             let name = &self.0.name;
@@ -190,6 +216,7 @@ pub(crate) struct SiEngines {
     turn: Arc<Turn>,
     /// The GPU's power management, which goes before the engines do.
     power: Arc<SiPower>,
+    display: Arc<SiDisplay>,
     /// Whoever has the turn has it out.
     state: SpinLock<Engines>,
     /// The state in words, as it was last put back.
@@ -230,6 +257,7 @@ impl SiEngines {
         aperture: Weak<Aperture>,
         turn: Arc<Turn>,
         power: Arc<SiPower>,
+        display: Arc<SiDisplay>,
     ) -> Self {
         let gpu = aperture.upgrade();
         let picture = gpu.as_ref().is_some_and(|gpu| display::has_picture(gpu));
@@ -244,6 +272,7 @@ impl SiEngines {
             name,
             turn,
             power,
+            display,
             state: SpinLock::new(Engines::default()),
             words: SpinLock::new(describe(&Engines::default()).into()),
             shared: SpinLock::new(None),
@@ -291,6 +320,9 @@ impl SiEngines {
             fault: SpinLock::new(None),
             told: AtomicU32::new(0),
             waker: SpinLock::new(None),
+            frame: AtomicU64::new(0),
+            shown: SpinLock::new(None),
+            display: Arc::clone(&self.display),
         });
         if !gpu.set_sink(Arc::new(Sink(Arc::clone(&shared)))) {
             self.log(format_args!("the interrupt is taken"));
@@ -380,7 +412,7 @@ impl SiEngines {
         ));
         // A picture stays as it is, if it is one that is known: the reference
         // starts the engines under it too.
-        let taken = display::take_over(&gpu);
+        let taken = display::take_over(&gpu, None);
         let pictures = matches!(taken, Ok(Taken::Screen(_)));
         if let Err(why) = taken {
             self.log(format_args!("the GPU's picture is not known: {why:x?}"));
@@ -503,7 +535,8 @@ impl SiEngines {
             self.log(format_args!("no render node: the video BIOS was not read"));
             return false;
         };
-        let screen = match display::take_over(&gpu) {
+        let monitors = self.display.look(s);
+        let screen = match display::take_over(&gpu, Some(&monitors)) {
             Ok(Taken::Screen(screen)) => Some(screen),
             Ok(Taken::NoPicture) => None,
             Err(why) => {
@@ -559,6 +592,12 @@ impl SiEngines {
             ));
         }
         self.log(format_args!("render node dri/renderD{}", 128 + card.unit()));
+        let shown = |kms: &Arc<AmdKms>| Shown {
+            kms: Arc::clone(kms),
+            unit: card.unit(),
+        };
+        *shared.shown.lock() = screen.as_ref().map(|kms| Arc::new(shown(kms)));
+        self.display.begin_watch(screen.as_ref().map(shown));
         // Before the node can be taken away, which puts them back as they are
         // then.
         self.put(core::mem::take(engines));
@@ -577,18 +616,24 @@ impl SiEngines {
         let Some(rendering) = self.render.lock().take() else {
             return;
         };
+        self.display.end_watch(s);
         // Before the buffers on show can go, and again for a frame shown while
         // the card went.
         let restore = || rendering.screen.iter().for_each(|screen| screen.restore());
         restore();
         rendering.card.unregister(s);
         restore();
+        if let Some(screen) = &rendering.screen {
+            screen.end_frames();
+        }
         let up = rendering.chip.end(s);
         let shared = self.shared.lock().clone();
         if let Some(shared) = shared {
             // Dropped with the lock let go: it holds the queue.
             let waker = shared.waker.lock().take();
             drop(waker);
+            let shown = shared.shown.lock().take();
+            drop(shown);
         }
         // One that hangs is off the bus, and is not touched any more.
         if up.is_none() {

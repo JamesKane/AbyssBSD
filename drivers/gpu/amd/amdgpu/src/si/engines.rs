@@ -18,6 +18,7 @@ use super::command_ring::{self, Microcode, Place, Ring, TEST_AFTER, TEST_BEFORE}
 use super::dma_engine::{self, Engine};
 use super::firmware::{self, Image, MemoryController};
 use super::graphics::{self, Config, RunListMemory};
+use super::heads::Told;
 use super::interrupt_ring::{self, Entry, source};
 use super::memory_engine;
 use super::memory_hub::{self, Fault, GART_BYTES, Map, Setup};
@@ -250,19 +251,21 @@ pub struct Counts {
 impl Interrupts {
     /// Takes what is in the ring: for the interrupt handler, one call at a
     /// time. Whether there was anything. The particulars of the first fault
-    /// of each look are given to `fault`.
+    /// of each look are given to `fault`, and what the display says to
+    /// `display`.
     pub fn take(
         &self,
         registers: &dyn Window,
         memory: &dyn Memory,
         fault: &mut dyn FnMut(Fault),
+        display: &mut dyn FnMut(Told),
     ) -> bool {
         /// Entries that come while others are handled may bring no interrupt
         /// of their own, so the ring is looked at again; a storm is left to
         /// the next interrupt after this many.
         const LOOKS: usize = 16;
         (0..LOOKS)
-            .take_while(|_| self.look(registers, memory, fault))
+            .take_while(|_| self.look(registers, memory, fault, display))
             .count()
             > 0
     }
@@ -273,6 +276,7 @@ impl Interrupts {
         registers: &dyn Window,
         memory: &dyn Memory,
         fault: &mut dyn FnMut(Fault),
+        display: &mut dyn FnMut(Told),
     ) -> bool {
         // Relaxed: the handler is the only one that writes it, and a ring is
         // set up with interrupts off.
@@ -291,6 +295,11 @@ impl Interrupts {
             write,
             &|at| memory.read_system(system::INTERRUPTS + at),
             &mut |entry| {
+                if let Some(told) = Told::of(&entry) {
+                    told.acknowledge(registers);
+                    display(told);
+                    return;
+                }
                 let counter = match (Queue::of(&entry), entry.source) {
                     (Some(queue), _) => &self.fences[queue.index()],
                     (None, s) if source::FAULT.contains(&s) => {

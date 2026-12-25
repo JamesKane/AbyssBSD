@@ -38,6 +38,7 @@ pub mod golden;
 mod golden_tables;
 pub mod graphics;
 mod graphics_tables;
+pub mod heads;
 pub mod interrupt_ring;
 pub mod leakage_access;
 pub mod memory_engine;

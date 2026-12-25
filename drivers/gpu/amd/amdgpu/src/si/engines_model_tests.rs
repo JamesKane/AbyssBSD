@@ -233,7 +233,8 @@ impl Card {
             assert_eq!(self.interrupts.last_fault(), Some((f.page, f.context)));
             self.faults.borrow_mut().push(f);
         };
-        self.interrupts.take(self, self, &mut fault)
+        self.interrupts
+            .take(self, self, &mut fault, &mut |told| panic!("{told:?}"))
     }
 
     /// What a ring holds, from where it was run to up to `write`, in words.

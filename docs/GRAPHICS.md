@@ -3020,8 +3020,8 @@ Each part can be run on the machine without the next. The picture stays the firm
 | Part | What | What it writes | State |
 |---|---|---|---|
 | 1 | The outputs, whether something is plugged in, and what the monitor says it is | The side channel's registers and its pad | Built; not yet run on the machine |
-| 2 | The connector's state and the monitor's modes given to programs; the plug interrupt; the real vertical blank interrupt | The plug pins' and the blank's interrupt registers | To do |
-| 3 | Setting a mode: the pixel clock, the timing, the link's training, all but the training's order by the video BIOS's tables | Clocks, timing and the link | To do |
+| 2 | The connector's state, the running mode with its true timing, and the monitor's identification given to programs; the plug interrupt; the real vertical blank interrupt | The plug pins' and the blank's interrupt registers | Built; not yet run on the machine |
+| 3 | The monitor's other modes offered and set: the pixel clock, the timing, the link's training, all but the training's order by the video BIOS's tables | Clocks, timing and the link | To do |
 | 4 | The display's watermarks and priority for the mode and the clocks | The line buffer's and arbiter's registers | To do |
 
 **Part 1 (`si::outputs`).** The list of outputs is the video BIOS's: six `DisplayPort` ones on each GPU, with their encoders, plug pins and side channels. A message on a side channel is the command table `ProcessAuxChannelTransaction`, under the shared
@@ -3029,6 +3029,14 @@ Each part can be run on the machine without the next. The picture stays the firm
 the I2C offset. It does so once at the start, after the card is made, and logs a line for each monitor; `dev.drmn.N.si_monitors` has it, and `si_look=1` looks again. A monitor that does not answer changes nothing else.
 
 Tested on the host with both GPUs' own video BIOSes: their tables, run over a model of the channel's registers with a monitor behind it, read identifications of one to four blocks. (Those tests run only where the BIOSes are, `AMDGPU_SI_VBIOS_DIR`.)
+
+**Part 2 (`si::heads`, `drmn/src/amd/si/display.rs`).**
+
+- **The monitor is asked before the card is made,** so that the card knows it: the picture is on the one monitor whose link holds. If none does, or two do, the card is as before: always connected, at 60 frames a second by a timer's count.
+- **One mode is offered, the one that runs:** the monitor's own with the controller's width, height and totals. Its pixel clock is the monitor's word, for no register has it. Its other modes wait for part 3.
+- **Frames are told by the controller's vertical blank interrupt,** on only while a program waits for one, and told from the interrupt's thread. A GPU that hangs goes off the bus and tells nothing: from then on frames are timed again, and a waiter left over is freed within a second.
+- **Plugs:** the interrupt at a pin wakes a thread, which lets the plug settle for 300 ms, asks the monitors again and tells programs as `drm-kmod` does. It also reads the pins once a second. Both GPUs' plugs are watched; only the card with the picture tells programs.
+- **Until part 3 a monitor that was pulled out and put back stays dark:** its link has to be trained again.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

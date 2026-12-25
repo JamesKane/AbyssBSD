@@ -69,6 +69,11 @@ pub trait Display: Send + Sync {
     fn vblank_interrupt(&self) -> bool {
         false
     }
+    /// Turns that interrupt on while something waits for a frame, and off when
+    /// nothing does.
+    fn vblank_enable(&self, on: bool) {
+        let _ = on;
+    }
     /// How many bytes of video memory the card may use from the start: the
     /// aperture's size, less what the firmware's display microcontroller
     /// still holds at the top.
@@ -109,6 +114,14 @@ pub trait Display: Send + Sync {
     /// name in every program that lists it. The same for the card's life.
     fn connector(&self) -> u32 {
         DRM_MODE_CONNECTOR_UNKNOWN
+    }
+    /// The monitor's identification data (EDID), if it was read.
+    fn identification(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// The monitor's size in millimetres, 0 if unknown.
+    fn size_mm(&self) -> (u32, u32) {
+        (0, 0)
     }
     /// Whether a monitor is connected (the hot-plug line's sense). Asked on
     /// every connector probe.
@@ -387,6 +400,10 @@ impl CrtcHw for Crtc {
         self.0.display.vblank_interrupt()
     }
 
+    fn vblank_enable(&self, on: bool) {
+        self.0.display.vblank_enable(on);
+    }
+
     /// A flip programmed just after the frame's update is taken at the next
     /// one: till then the display reads the old buffer.
     fn taken(&self) -> bool {
@@ -453,6 +470,14 @@ impl ConnectorHw for Connector {
 
     fn modes(&self) -> Vec<Mode> {
         self.0.current_modes()
+    }
+
+    fn edid(&self) -> Option<Vec<u8>> {
+        self.0.display.identification()
+    }
+
+    fn size_mm(&self) -> (u32, u32) {
+        self.0.display.size_mm()
     }
 }
 
@@ -606,6 +631,16 @@ impl AmdKms {
     /// kernel has panicked and the console must be seen).
     pub fn restore(&self) {
         self.screen.restore();
+    }
+
+    /// Has the display tell of no more frames: the card is gone.
+    pub fn end_frames(&self) {
+        self.screen.display.vblank_enable(false);
+    }
+
+    /// Whether frames are told of by interrupt now.
+    pub fn frames_are_told(&self) -> bool {
+        self.screen.display.vblank_interrupt()
     }
 
     /// Gives the card its render side; the card then has a render node.
