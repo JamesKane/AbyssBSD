@@ -582,8 +582,8 @@ build (`ubench-p6`), the arm64 `fsx`, `tree.tar` from arm64's `base.txz`, and `p
 `p7` (`tests/perf/board/p7-run.sh`, the bhyve suite's benchmarks per core class, `iperf3` on the
 class's CPUs, each kernel's NIC interrupts where it binds them) adds `iperf3` and `libiperf.so.0`
 from arm64's `iperf3-3.22` package to `perf/`. Its far end is the build server on the LAN
-(`PERF_PEER`, which `perf-board.sh` takes from `ABYSS_PEER`; `ABYSS_BOARD` is the board's address. Set
-both: the scripts' defaults are old). For each run `perf-board.sh` starts `iperf3 -s` and `ubench p7.peer`
+(`PERF_PEER`, which `perf-board.sh` takes from `ABYSS_PEER`; `ABYSS_BOARD` is the board's address.
+Both must be set). For each run `perf-board.sh` starts `iperf3 -s` and `ubench p7.peer`
 there from `~/abyss/perf`, under CI's lock, and stops them after. The board's link is 1000BASE-T,
 so the bulk throughput benchmarks are capped by the wire on any side that reaches it.
 

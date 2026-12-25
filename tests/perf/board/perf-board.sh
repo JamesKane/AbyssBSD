@@ -19,6 +19,8 @@
 # into golden/).
 #
 # Usage: perf-board.sh WORKDIR RUNS SUITE...
+# ABYSS_BOARD is the board's address, ABYSS_PEER the build server's; both
+# must be set, whatever the suite.
 # AbyssBSD's host key is kept apart from FreeBSD's, in
 # WORKDIR/abyss_known_hosts.
 #
@@ -33,8 +35,8 @@ RUNS=${2:?usage: perf-board.sh WORKDIR RUNS SUITE...}
 shift 2
 SUITES="$*"
 [ -n "$SUITES" ] || { echo "usage: perf-board.sh WORKDIR RUNS SUITE..." >&2; exit 2; }
-B=${ABYSS_BOARD:-192.168.0.19}
-PEER=${ABYSS_PEER:-192.168.0.14}
+B=${ABYSS_BOARD:?set ABYSS_BOARD to the address of the Orange Pi}
+PEER=${ABYSS_PEER:?set ABYSS_PEER to the address of the build server}
 # The build server by its address now (DHCP moves it), under the name ~/.ssh/config knows.
 BUILD="-o HostName=$PEER abyss-build"
 SSHOPT="-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"

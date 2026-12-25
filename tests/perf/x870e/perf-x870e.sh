@@ -18,7 +18,8 @@
 # root. With p7 the build server (ABYSS_PEER) is the far end, as on the
 # board.
 #
-# ABYSS_BOARD is the machine's address; WORKDIR holds its host keys as
+# ABYSS_BOARD is the machine's address and ABYSS_PEER the build server's;
+# both must be set, whatever the suite. WORKDIR holds its host keys as
 # freebsd_known_hosts and abyss_known_hosts.
 #
 # Suites: p4 to p7, p11 (two boots a run), and boot (one fresh boot a run, read from inside: boot-run.sh).
@@ -30,7 +31,7 @@ shift 2
 SUITES="$*"
 [ -n "$SUITES" ] || { echo "usage: perf-x870e.sh WORKDIR RUNS SUITE..." >&2; exit 2; }
 B=${ABYSS_BOARD:?set ABYSS_BOARD to the address of the X870E}
-PEER=${ABYSS_PEER:-192.168.0.4}
+PEER=${ABYSS_PEER:?set ABYSS_PEER to the address of the build server}
 PIN_MHZ=${P2_PIN_MHZ:-3000}
 PIN_PERF=${P2_PIN_PERF:-88}
 HERE=$(cd "$(dirname "$0")" && pwd)

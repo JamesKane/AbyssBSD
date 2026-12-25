@@ -25,7 +25,7 @@
 set -eu
 IN=/root/perf
 SCRATCH=/dev/gpt/abyssbench
-PEER=${PERF_PEER:-192.168.0.4}
+case " $* " in *" p7 "*) PEER=${PERF_PEER:?set PERF_PEER to the address of the build server} ;; esac
 PIN=${PERF_PIN_MHZ:-3000}
 # One thread of each of eight cores (SMT siblings are 2n and 2n+1 on both
 # kernels), the class `all`.

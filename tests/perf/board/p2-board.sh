@@ -19,6 +19,7 @@
 # ABYSS_GOLDEN=refresh runs only FreeBSD's side and rewrites it).
 #
 # Usage: p2-board.sh WORKDIR RUNS
+# ABYSS_BOARD is the board's address.
 #
 # AbyssBSD's command line (EFI/ABYSS/CMDLINE on its ESP, the Samsung's
 # abyssefi) is set for each of its boots from FreeBSD and put back to
@@ -26,7 +27,7 @@
 set -u
 S=${1:?usage: p2-board.sh WORKDIR RUNS}
 RUNS=${2:?usage: p2-board.sh WORKDIR RUNS}
-B=${ABYSS_BOARD:-192.168.0.19}
+B=${ABYSS_BOARD:?set ABYSS_BOARD to the address of the Orange Pi}
 TTY=${ABYSS_TTY:-/dev/ttyUSB0}
 # The coordinator's CPU, then the class's (tests/perf/README.md,
 # "Settings"): the coordinator off the class, on an A520 for the A720

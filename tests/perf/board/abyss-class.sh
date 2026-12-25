@@ -8,11 +8,12 @@
 # FreeBSD. Starts from FreeBSD.
 #
 # Usage: abyss-class.sh WORKDIR KERNEL CLASS...   (CLASS = name:cpus, as in p2-board.sh)
+# ABYSS_BOARD is the board's address.
 set -u
 S=${1:?usage: abyss-class.sh WORKDIR KERNEL CLASS...}
 KERNEL=${2:?}
 shift 2
-B=${ABYSS_BOARD:-192.168.0.19}
+B=${ABYSS_BOARD:?set ABYSS_BOARD to the address of the Orange Pi}
 SSHOPT="-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 mkdir -p "$S"
 fb() { timeout "${T:-120}" ssh $SSHOPT jkane@$B "su root -c '$*' < /dev/null" 2>/dev/null; }
