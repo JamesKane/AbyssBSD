@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-use abi::signal::{SIGSTOP, SIGTRAP, SIGTSTP};
+use abi::signal::{SIGKILL, SIGSTOP, SIGTRAP, SIGTSTP};
 
 use super::*;
 
@@ -115,23 +115,68 @@ fn without_its_debugger_a_stop_is_an_ordinary_one() {
     assert!(!j.stop().unwrap().trace);
 }
 
-#[test]
-fn only_sigcont_is_reported_as_a_continue() {
+/// A process with one thread, stopped.
+fn stopped() -> Job {
     let mut j = Job::default();
-    assert!(!j.resume(true));
-    assert_eq!(j.report(WCONTINUED, false), None);
     j.begin_stop(SIGSTOP, false);
-    assert!(j.resume(true));
+    j.park();
+    assert!(j.changed(1).tell.is_some());
+    j
+}
+
+#[test]
+fn a_wait_does_not_hear_of_a_stop_in_progress() {
+    let mut j = Job::default();
+    j.begin_stop(SIGSTOP, false);
+    j.park();
+    let _ = j.changed(2);
+    assert_eq!(j.report(WUNTRACED, false), None);
+    // Nor does a debugger's wait, with either option.
+    assert_eq!(j.report(WUNTRACED | WTRAPPED, true), None);
+    j.park();
+    let _ = j.changed(2);
+    assert_eq!(j.report(WUNTRACED, false), Some(Report::Stopped(SIGSTOP)));
+}
+
+#[test]
+fn a_continue_is_reported_once() {
+    let mut j = Job::default();
+    assert_eq!(j.resume(SIGCONT), Resumed::No);
+    assert_eq!(j.report(WCONTINUED, false), None);
+    let mut j = stopped();
+    assert_eq!(j.resume(SIGCONT), Resumed::Told);
     assert_eq!(
         j.report(WCONTINUED | WNOWAIT, false),
         Some(Report::Continued)
     );
     assert_eq!(j.report(WCONTINUED, false), Some(Report::Continued));
     assert_eq!(j.report(WCONTINUED, false), None);
-    // `SIGKILL` ends a stop in silence.
-    j.begin_stop(SIGSTOP, false);
-    assert!(j.resume(false));
+}
+
+#[test]
+fn sigkill_ends_a_stop_in_silence() {
+    let mut j = stopped();
+    assert_eq!(j.resume(SIGKILL), Resumed::Quietly);
     assert_eq!(j.report(WCONTINUED | WUNTRACED, false), None);
+}
+
+#[test]
+fn a_stop_nobody_heard_of_ends_in_silence() {
+    let mut j = Job::default();
+    j.begin_stop(SIGSTOP, false);
+    j.park();
+    let _ = j.changed(2);
+    assert_eq!(j.resume(SIGCONT), Resumed::Quietly);
+    assert_eq!(j.report(WCONTINUED | WUNTRACED, false), None);
+}
+
+#[test]
+fn a_stop_signal_withdraws_a_continue() {
+    let mut j = stopped();
+    assert_eq!(j.resume(SIGCONT), Resumed::Told);
+    assert!(j.withdraw_continue());
+    assert!(!j.withdraw_continue());
+    assert_eq!(j.report(WCONTINUED, false), None);
 }
 
 #[test]

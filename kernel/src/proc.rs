@@ -58,7 +58,7 @@ use crate::mm::space::{self, AddressSpace};
 use crate::signal::{Signals, ThreadSignals};
 use crate::uthread::{Name, UserThread};
 use hal::frame::UserFrame;
-use process::job::{Alone, Debugged, Job, Report};
+use process::job::{Alone, Debugged, Job, Report, Resumed};
 pub(crate) use process::job::{Mode, Suspension};
 
 /// The highest pid (`PID_MAX`); allocation wraps to 2 past it.
@@ -372,9 +372,7 @@ pub(crate) fn vfork_wait(s: &Sleepable) {
     let Some(child) = t.vfork_child.lock().take() else {
         return;
     };
-    t.process()
-        .child_wait
-        .wait_until(s, || !child.vforked.load(Ordering::Acquire));
+    t.process().wait_vforked(s, &t, &child);
 }
 
 /// Traced `child` becomes debugger `debugger`'s child, its real parent's
@@ -2315,9 +2313,10 @@ impl Process {
             // ([`vfork_wait`]).
             match UserThread::current().filter(|_| self.is_traced()) {
                 Some(t) => *t.vfork_child.lock() = Some(Arc::clone(&child)),
-                None => self
-                    .child_wait
-                    .wait_until(s, || !child.vforked.load(Ordering::Acquire)),
+                None => match UserThread::current() {
+                    Some(t) => self.wait_vforked(s, &t, &child),
+                    None => self.child_wait.wait_until(s, || !child.vforked()),
+                },
             }
         }
         Ok((child.pid, fd))
@@ -2333,6 +2332,36 @@ impl Process {
         }
         tree.reaped(self.pid);
         self.reaped.store(true, Ordering::Release);
+    }
+
+    /// The current thread `t` waits until its `vfork` `child` gives the
+    /// address space back, and parks meanwhile when it is to be suspended;
+    /// if another thread single-threads to exit, it goes to the boundary to
+    /// leave (`ast_vfork`).
+    fn wait_vforked(&self, s: &Sleepable, t: &UserThread, child: &Self) {
+        loop {
+            self.child_wait.wait_until(s, || {
+                !child.vforked() || self.suspension(t) != Suspension::None
+            });
+            if !child.vforked() || matches!(self.suspension(t), Suspension::Single(Mode::Exit)) {
+                return;
+            }
+            if self.suspension(t) != Suspension::None {
+                self.park(s, t);
+            }
+        }
+    }
+
+    /// Interrupts every thread but `except`, for each to look at its
+    /// suspension: at the boundary, in a sleep, or waiting for a `vfork`.
+    fn suspend_threads(&self, except: Option<&UserThread>) {
+        self.each_thread(|o| {
+            if except.is_none_or(|t| o.tid() != t.tid()) {
+                o.interrupt(crate::signal::AST_SUSPEND);
+            }
+            true
+        });
+        self.child_wait.wake_all();
     }
 
     /// Ends a `vfork` borrow: the parent may run again.
@@ -2709,12 +2738,7 @@ impl Process {
     /// to park for a debugger's stop. With no thread reporting (an
     /// attach), every thread parks; asleep, in place.
     pub(crate) fn tell_trace_stop(&self, t: Option<&UserThread>) {
-        self.each_thread(|o| {
-            if t.is_none_or(|t| o.tid() != t.tid()) {
-                o.interrupt(crate::signal::AST_SUSPEND);
-            }
-            true
-        });
+        self.suspend_threads(t);
         // Every thread may be parked already (asleep, then stopped).
         self.suspension_changed();
     }
@@ -2750,12 +2774,7 @@ impl Process {
             self.suspending.store(true, Ordering::Relaxed);
             job.begin_stop(sig, false);
         }
-        self.each_thread(|o| {
-            if o.tid() != t.tid() {
-                o.interrupt(crate::signal::AST_SUSPEND);
-            }
-            true
-        });
+        self.suspend_threads(Some(t));
     }
 
     /// Makes the current thread `t` the process's only running one
@@ -2777,12 +2796,7 @@ impl Process {
         // Parked threads look again (to leave, for `Exit`); the others
         // come to the boundary.
         self.stop_wait.wake_all();
-        self.each_thread(|o| {
-            if o.tid() != t.tid() {
-                o.interrupt(crate::signal::AST_SUSPEND);
-            }
-            true
-        });
+        self.suspend_threads(Some(t));
         // Waiting, it counts as stopped, as FreeBSD's suspends itself in
         // `thread_single`: a debugger's stop of the others is complete.
         self.job.lock().park();
@@ -3252,14 +3266,19 @@ impl Process {
         self.layout.get()
     }
 
-    /// Ends a stop (for `SIGCONT`, reported to `wait4(WCONTINUED)` if
-    /// `report`). Returns whether the process was stopped.
-    pub(crate) fn resume(&self, report: bool) -> bool {
-        if !self.job.lock().resume(report) {
-            return false;
+    /// Ends a stop for `sig`, `SIGCONT` or `SIGKILL`.
+    pub(crate) fn resume(&self, sig: u32) -> Resumed {
+        let resumed = self.job.lock().resume(sig);
+        if resumed != Resumed::No {
+            self.stop_wait.wake_all();
         }
-        self.stop_wait.wake_all();
-        true
+        resumed
+    }
+
+    /// A stop signal was sent to it: whether a continue nobody has waited
+    /// for was withdrawn.
+    pub(crate) fn withdraw_continue(&self) -> bool {
+        self.job.lock().withdraw_continue()
     }
 
     /// `wait4`'s search: a child that exited (or, as `options` asks,

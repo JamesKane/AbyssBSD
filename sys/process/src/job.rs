@@ -103,6 +103,17 @@ pub enum Alone {
     Another,
 }
 
+/// What a signal that ends stops did ([`Job::resume`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resumed {
+    /// The process was not stopped.
+    No,
+    /// It goes on: its threads are to be woken.
+    Quietly,
+    /// It goes on, and its parent is to be told (`childproc_continued`).
+    Told,
+}
+
 /// News of a live process for a wait (`report_alive_proc`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Report {
@@ -169,8 +180,7 @@ impl Job {
     }
 
     /// Starts a stop by `sig`, for the debugger if `trace`: the threads
-    /// are then to be interrupted. One before it is forgotten, and a
-    /// continue nobody waited for.
+    /// are then to be interrupted. One before it is forgotten.
     pub fn begin_stop(&mut self, sig: u32, trace: bool) {
         self.stop = Some(Stop {
             sig,
@@ -178,7 +188,6 @@ impl Job {
             complete: false,
             waited: false,
         });
-        self.continued = false;
     }
 
     /// A stopped thread ran for its debugger and stops again: the stop is
@@ -202,15 +211,25 @@ impl Job {
         self.stop = None;
     }
 
-    /// Ends a stop for a signal; for `SIGCONT` (`report`) a wait hears of
-    /// it. Whether the process was stopped: its threads are then to be
-    /// woken.
-    pub fn resume(&mut self, report: bool) -> bool {
-        let was = self.stop.take().is_some();
-        if was {
-            self.continued = report;
+    /// Ends a stop for `sig`, `SIGCONT` or `SIGKILL` (`tdsendsignal`).
+    /// Only a `SIGCONT` is news, and only if the stop was complete: the
+    /// parent heard of no other.
+    pub fn resume(&mut self, sig: u32) -> Resumed {
+        match self.stop.take() {
+            None => Resumed::No,
+            Some(s) if s.complete && sig == SIGCONT => {
+                self.continued = true;
+                Resumed::Told
+            }
+            Some(_) => Resumed::Quietly,
         }
-        was
+    }
+
+    /// A stop signal was sent: a continue nobody has waited for is no news
+    /// any more. Whether there was one; its `SIGCHLD` is then to be taken
+    /// back from the parent.
+    pub fn withdraw_continue(&mut self) -> bool {
+        core::mem::take(&mut self.continued)
     }
 
     /// The process goes on, for a wait to hear (`childproc_continued`).
@@ -281,11 +300,12 @@ impl Job {
     /// with a debugger if `traced`; reported once, unless `WNOWAIT`.
     pub fn report(&mut self, options: u32, traced: bool) -> Option<Report> {
         let keep = options & WNOWAIT != 0;
+        // A stop is news once every thread has.
         if let Some(s) = &mut self.stop
+            && s.complete
             && !s.waited
         {
-            // The debugger hears once every thread is stopped.
-            let trapped = options & WTRAPPED != 0 && traced && s.complete;
+            let trapped = options & WTRAPPED != 0 && traced;
             if trapped || options & WUNTRACED != 0 {
                 s.waited = !keep;
                 return Some(if trapped {
