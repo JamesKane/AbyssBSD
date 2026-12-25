@@ -21,6 +21,8 @@ pub mod cache;
 #[cfg(target_os = "none")]
 pub mod backtrace;
 #[cfg(target_os = "none")]
+pub mod clock;
+#[cfg(target_os = "none")]
 mod context;
 #[cfg(target_os = "none")]
 pub mod cpu;
@@ -38,8 +40,6 @@ pub mod gic;
 pub mod mmu;
 #[cfg(target_os = "none")]
 pub mod smp;
-#[cfg(target_os = "none")]
-pub mod timer;
 #[cfg(target_os = "none")]
 pub mod trap;
 #[cfg(target_os = "none")]

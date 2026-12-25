@@ -166,14 +166,8 @@ impl acpi::Ops for KernelAcpi {
         Some((crate::intc::gsi_domain(), gsi))
     }
 
-    #[cfg(target_arch = "x86_64")]
     fn isa_irq(&self, irq: u8) -> (u32, irq::Trigger, irq::Polarity) {
         crate::intc::isa_irq(irq)
-    }
-
-    #[cfg(not(target_arch = "x86_64"))]
-    fn isa_irq(&self, irq: u8) -> (u32, irq::Trigger, irq::Polarity) {
-        (u32::from(irq), irq::Trigger::Edge, irq::Polarity::High)
     }
 
     fn definition_blocks(&self) -> Vec<&'static [u8]> {

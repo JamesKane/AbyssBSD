@@ -520,15 +520,12 @@ fn cross_call(_pinned: &PreemptGuard, va: VirtAddr, len: u64, targets: Targets) 
     // generation (and the interrupt follows).
     let generation = CALL.generation.load(Ordering::Relaxed) + 1;
     CALL.generation.store(generation, Ordering::Release);
-    #[cfg(target_arch = "x86_64")]
-    if matches!(targets, Targets::AllOthers) && BROADCAST.load(Ordering::Acquire) {
-        crate::intc::send_call_all_but_self();
-    } else {
-        online().for_each(crate::intc::send_call);
-    }
-    #[cfg(target_arch = "aarch64")]
+    let sent = matches!(targets, Targets::AllOthers)
+        && BROADCAST.load(Ordering::Acquire)
+        && crate::intc::send_call_to_others();
     match targets {
-        Targets::One(t) if waiting.is_power_of_two() => crate::intc::send_call(t),
+        _ if sent => {}
+        Targets::One(t) if waiting != 0 => crate::intc::send_call(t),
         _ => online().for_each(crate::intc::send_call),
     }
     let mut left = waiting;

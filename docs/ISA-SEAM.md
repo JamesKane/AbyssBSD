@@ -1,8 +1,8 @@
 # What `kernel/` uses of the architecture crates
 
-- Status: **the list (backlog X22, step 1), and the first four contracts of step 2: the page tables, the trap frame,
-  the traps, and user memory with floating point.** Contracts 5 and 6 are proposed, not decided.
-- Date: 2026-12-25. Sections 1 to 4 describe commit e7e6af37, before the contracts; sections 7 to 10 say what they changed.
+- Status: **the list (backlog X22, step 1), and the first five contracts of step 2: the page tables, the trap frame,
+  the traps, user memory with floating point, and interrupts with timers.** Contract 6 is proposed, not decided.
+- Date: 2026-12-25. Sections 1 to 4 describe commit e7e6af37, before the contracts; sections 7 to 11 say what they changed.
 - Touches: [ARCHITECTURE.md](ARCHITECTURE.md) §3, [ADR-0017](adr/0017-rv64-reference-board-bpi-sm10.md),
   RELEASE2-BACKLOG.md X22
 
@@ -305,3 +305,41 @@ forked child does not inherit is a hook (`hal::fpu::fork`), not an assembly call
 - `CHECKS_EMPTY` is false. The kernel reaches user memory only with `SUM` set; the compare and swap needs alignment.
 - The FP unit is off, initial, clean or dirty in the frame's status register, which suits `LAZY`; the first instruction
   arrives as an illegal instruction (section 9).
+
+## 11. Contract 5 as built: `hal::clock::Clock` and `Controller`
+
+- `Clock`, in `arch/hal`, implemented on `clock::CpuClock`: the counter, with and without order, the CPU's one-shot timer
+  on it, and what sysctl and libc are told of both. arm64's `cancel_deadline`, under a condition in `time.rs`, is
+  `quiet` now: what to do after an interrupt when nothing more is wanted.
+- `Controller`, in `kernel/src/intc/mod.rs`, implemented on `Machine` in `intc/x86_64.rs` and `intc/aarch64.rs`. It is in
+  the kernel because the answers need the firmware's tables and the device mapper. Setting up a CPU, sending the two
+  interprocessor interrupts, the domain of ACPI's interrupts, ISA's, messages, and `take`: acknowledge an interrupt, say
+  what it is for, end it. What follows from the answer is one function for every architecture.
+
+`intc.rs` was one file with 44 conditions; six are left, which choose the file and what else it offers. The I/O APICs' pins and windows and
+the redistributors keep functions of their own: only code of the same architecture asks for them.
+
+**What it saved.** 62 of the 314 lines of `kernel/src` that name `target_arch`.
+
+**What it found.** Saying what the counter promises showed that amd64's did not keep it: `counter` was a plain `rdtsc`, which
+the CPU may run before an earlier load has its value. The time read after seeing another CPU's time could be before it.
+On the build server's Intel CPU that was half of the readings of a test made to show it, by up to 342 cycles. FreeBSD reads the
+timecounter with `rdtscp`, or behind a fence where there is none; so does the kernel now. A guest under KVM on an AMD CPU
+does not show it. arm64's `isb` waits only for loads whose value has been branched on, which the contract now says and the
+reader of the timehands does. Whether the CPUs' counters agree at all, which FreeBSD tests on amd64 (`test_tsc`), is still
+taken for granted.
+
+**What it found for RV64:**
+- The timer's interrupt stays while the count is past the deadline, as arm64's: `quiet` sets it to the end of time. It is set
+  by a call to the firmware, or by `stimecmp` where the CPU has it.
+- There is one software interrupt for every interprocessor request, so the sender leaves a bit saying which, and one interrupt may be
+  both of ours: `take` can call back more than once, and `send` gets the CPU's number, not only its hardware id.
+- One firmware call interrupts a set of CPUs. `Controller` sends to one or to all others; a set costs a call for each, so it
+  should get an operation for that then.
+- `rdtime` is ordered with loads by `fence r, i` only. FreeBSD does without.
+- The PLIC ignores the end of an interrupt that is not enabled, and `sys/irq` masks a level before `take` ends it: `mask`
+  has to set the priority to 0 there, as FreeBSD's does.
+- With messages (IMSIC), only the CPU itself reaches its enable bits, and the APLIC does not send a level again by itself
+  when it is still there after the handler.
+- FreeBSD's PLIC driver and its timer find themselves in the devicetree. With ACPI, the MADT describes the controllers and the
+  RHCT the counter's frequency.

@@ -1017,6 +1017,65 @@ mod icr_race {
 }
 
 ktest! {
+    /// Time read after another CPU's is not before it: the counter is read
+    /// when the load that showed the other's has its answer, and not while it
+    /// waits for the cache line.
+    fn the_clock_does_not_run_backwards_between_cpus() {
+        use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        /// Alone on its cache line, which goes to and fro.
+        #[repr(align(128))]
+        struct Stamp(AtomicU64);
+        // The second is there so that the first has to be looked up.
+        static STAMPS: [Stamp; 2] = [const { Stamp(AtomicU64::new(0)) }; 2];
+        static DONE: AtomicBool = AtomicBool::new(false);
+        const ROUNDS: u32 = 100_000;
+        if sched::online_cpus() < 2 {
+            return;
+        }
+        STAMPS[0].0.store(0, Ordering::Release);
+        DONE.store(false, Ordering::Release);
+        let writer = sched::Builder::new("clock-writer")
+            .bind(hal::CpuId(1))
+            .spawn(|_| {
+                while !DONE.load(Ordering::Relaxed) {
+                    STAMPS[0].0.store(crate::time::counter(), Ordering::Release);
+                }
+            })
+            .unwrap();
+        let reader = sched::Builder::new("clock-reader")
+            .bind(hal::CpuId::BOOT)
+            .spawn(|_| {
+                while STAMPS[0].0.load(Ordering::Relaxed) == 0 {
+                    core::hint::spin_loop();
+                }
+                let (mut back, mut most) = (0u32, 0);
+                for n in 0..ROUNDS as usize {
+                    // Where to load from takes the CPU a while to find out:
+                    // that is when a counter read out of order is read.
+                    let (one, none) = core::hint::black_box((1usize, 0usize));
+                    let slow = (0..16).fold(n, |v, _| v / one);
+                    let other = STAMPS[slow & none].0.load(Ordering::Acquire);
+                    // Looked at first, as `Clock::counter` asks (never true:
+                    // the first is waited for above).
+                    if other == 0 {
+                        continue;
+                    }
+                    let now = crate::time::counter();
+                    if now < other {
+                        back += 1;
+                        most = most.max(other - now);
+                    }
+                }
+                DONE.store(true, Ordering::Release);
+                assert!(back == 0, "{back} of {ROUNDS} readings before the other CPU's, by up to {most} ticks: read too early, or the CPUs' counters differ");
+            })
+            .unwrap();
+        reader.join(&cx());
+        writer.join(&cx());
+    }
+}
+
+ktest! {
     /// An xAPIC IPI is two register writes, the destination and then the
     /// command. An interrupt between them that sends an IPI of its own
     /// leaves its destination in the register, so the first goes to the

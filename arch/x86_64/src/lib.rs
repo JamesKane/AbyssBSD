@@ -15,6 +15,7 @@
 
 pub mod apic;
 pub mod backtrace;
+pub mod clock;
 pub mod context;
 pub mod cpu;
 pub mod crypto;

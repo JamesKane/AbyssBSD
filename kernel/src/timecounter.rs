@@ -23,15 +23,11 @@ use alloc::sync::Arc;
 use core::sync::atomic::{AtomicI32, AtomicU8, AtomicU32, Ordering};
 
 use abi::errno::Errno;
+use hal::clock::Clock as _;
 use sched::Sleepable;
 use sysctl::{NodeId, Number, Tree, Value};
 
-/// `ET_FLAGS_*`.
-const ET_FLAGS_PERIODIC: i32 = 1;
-const ET_FLAGS_ONESHOT: i32 = 2;
-const ET_FLAGS_PERCPU: i32 = 4;
-#[cfg(target_arch = "x86_64")]
-const ET_FLAGS_C3STOP: i32 = 8;
+use crate::arch::clock::CpuClock;
 
 /// `kern.timecounter.stepwarnings`: log each step of the time of day.
 pub(crate) static STEP_WARNINGS: AtomicI32 = AtomicI32::new(0);
@@ -46,49 +42,6 @@ static PERIODIC: AtomicI32 = AtomicI32::new(0);
 static IDLETICK: AtomicU32 = AtomicU32::new(0);
 /// `kern.eventtimer.singlemul`: FreeBSD's for `hz` 1000.
 static SINGLEMUL: AtomicI32 = AtomicI32::new(2);
-
-/// The timecounter in use: its name and quality.
-fn timecounter() -> (&'static str, i32) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let (_, shift) = crate::shared_page::tc_frequency();
-        let name = if shift > 0 { "TSC-low" } else { "TSC" };
-        let quality = if crate::arch::cpu::tsc_invariant() {
-            1000
-        } else {
-            800
-        };
-        (name, quality)
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        ("ARM MPCore Timecounter", 1000)
-    }
-}
-
-/// The event timer: its name, quality, flags, and rate.
-fn eventtimer() -> (&'static str, i32, i32, u64) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let arat = crate::arch::cpu::apic_timer_always_running();
-        let mut flags = ET_FLAGS_PERIODIC | ET_FLAGS_ONESHOT | ET_FLAGS_PERCPU;
-        if !arat {
-            flags |= ET_FLAGS_C3STOP;
-        }
-        let freq = crate::arch::apic::timer_frequency(crate::time::frequency());
-        ("LAPIC", if arat { 600 } else { 100 }, flags, freq)
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        let _ = ET_FLAGS_PERIODIC;
-        (
-            "ARM MPCore Eventtimer",
-            1000,
-            ET_FLAGS_ONESHOT | ET_FLAGS_PERCPU,
-            crate::time::frequency(),
-        )
-    }
-}
 
 /// A read-only `int` that is always `v`.
 fn fixed_int(t: &mut Tree, parent: NodeId, name: &str, descr: &str, v: i32) {
@@ -149,7 +102,8 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         let tc = t
             .add_node(kern, Number::Auto, "timecounter", "")
             .expect("kern.timecounter");
-        let (name, quality) = timecounter();
+        let (_, shift) = crate::shared_page::tc_frequency();
+        let (name, quality) = CpuClock::timecounter(shift);
         rw_int(t, tc, "stepwarnings", "Log time steps", &STEP_WARNINGS);
         fixed_int(
             t,
@@ -291,20 +245,21 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         let et = t
             .add_node(kern, Number::Auto, "eventtimer", "Event timers")
             .expect("kern.eventtimer");
-        let (et_name, et_quality, et_flags, et_freq) = eventtimer();
+        let timer = CpuClock::event_timer(crate::time::frequency());
+        let (et_name, et_quality) = (timer.name, timer.quality);
         let ets = t
             .add_node(et, Number::Auto, "et", "")
             .expect("kern.eventtimer.et");
         let me = t
             .add_node(ets, Number::Auto, et_name, "event timer description")
             .expect("kern.eventtimer.et.<name>");
-        fixed_int(t, me, "flags", "Event timer capabilities", et_flags);
+        fixed_int(t, me, "flags", "Event timer capabilities", timer.flags);
         t.add_value(
             me,
             Number::Auto,
             "frequency",
             "Event timer base frequency",
-            Value::U64(Box::new(move || et_freq)),
+            Value::U64(Box::new(move || timer.frequency)),
         )
         .expect("et frequency");
         fixed_int(t, me, "quality", "Goodness of event timer", et_quality);

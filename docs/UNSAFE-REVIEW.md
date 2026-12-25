@@ -246,7 +246,7 @@ A change of comments or of safe code does not make a file stale.
     `unsafe fn` with that contract.
     - Resolution: fixed (`unsafe fn` with the start-up contract).
 
-### arch/aarch64/src/timer.rs
+### arch/aarch64/src/clock.rs
 - Sites: 4
 - Invariants: reads of the virtual counter and writes to this CPU's own virtual timer; no memory
   effects.
@@ -1357,7 +1357,13 @@ FILES: 48 reviewed of 48
   missing (`IA32_HWP_REQUEST_PKG` faults on the i3-8100T).
 - Findings: none
 
-### kernel/src/intc.rs
+### kernel/src/intc/mod.rs
+- One file, `intc.rs`, until 2026-12-25; the sites are divided among this and the next two.
+
+### kernel/src/intc/x86_64.rs
+- See the next.
+
+### kernel/src/intc/aarch64.rs
 - Sites: 8
 - Invariants: interrupt controller windows are mapped for good before use; per-CPU controller
   setup runs once per CPU with interrupts masked; `IrqCx::assume` only in the dispatcher.
@@ -2514,7 +2520,7 @@ wrote sections for the files that had none. A section below adds to the file's s
 - Invariants (only for a file with no section in the record): Sites: 1. `kinfo::sleepable()` in the GEOM sysctl handlers (`kern.geom.conftxt` and the like): a sysctl handler runs in the requesting thread with no spin lock held, and the token stays a local of the closure.
 - Findings: none
 
-### kernel/src/intc.rs
+### kernel/src/intc.rs (now `intc/`)
 - Changed sites: 3
 - Verdict: sound
 - Findings: none
@@ -5283,3 +5289,31 @@ not reviewed again.
 
 ### kernel/src/threads.rs, kernel/src/proc.rs, kernel/src/signal/mod.rs, arch/x86_64/src/trap.rs, kernel/src/syscall/event.rs
 - No new `unsafe`: calls by the traits' names, and `poll`'s slice also of no entries, from a `Vec`'s own pointer.
+
+## Interrupt controllers, timers and the clock's order (2026-12-25)
+
+A review agent (Claude Opus 5.6), reading only, one round of the uncommitted change. The fixes are the author's, tested,
+not reviewed again.
+
+### arch/x86_64/src/clock.rs
+- Invariants: `rdtsc` and `rdtscp` read, and change nothing but their registers; `rdtscp` runs only where CPUID has it. The asm
+  is taken to access memory, so the compiler keeps it after earlier loads as the CPU does.
+- Findings:
+  - COMMENT `readonly` let the compiler move an earlier plain load past the reading, which the comment said it could not.
+    Resolution: the option is gone.
+
+### arch/aarch64/src/clock.rs (from `timer.rs`)
+- Invariants: as before. The `isb` orders the reading after branches, and so after loads that were branched on.
+- Findings: COMMENT the contract promised it after every load. Resolution: the contract says what holds, and
+  `shared_page::read` looks at the generation before it reads the counter.
+
+### arch/x86_64/src/apic.rs
+- `cancel_deadline`, which nothing called, is gone.
+
+### kernel/src/intc/mod.rs, intc/x86_64.rs, intc/aarch64.rs
+- Invariants: the sites are those of `intc.rs`, moved. `IrqCx::assume` is in the one dispatcher, with interrupts masked.
+- Findings: none.
+
+### kernel/src/shared_page.rs (`read`)
+- Invariants: as before; a slot being written (generation 0) is left at once.
+- Findings: none.
