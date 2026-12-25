@@ -2,7 +2,7 @@
 #
 # What every differential scenario sources (tests/diff/run.sh runs each
 # one in an empty directory of its own, under script(1), so it leads a
-# session on a pseudo-terminal of its own). See docs/BUILD-AND-TEST.md.
+# session on a pseudo-terminal of its own). See docs/dev/build-and-test.md.
 #
 #   spawn NAME CMD...    runs CMD in the background as NAME: the normalizer
 #                        shows its pid as <NAME>, and $NAME holds it

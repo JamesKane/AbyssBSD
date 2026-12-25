@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The driver's unit against the SMMU model (`iommu::model`, docs/IOMMU.md
+//! The driver's unit against the SMMU model (`iommu::model`, docs/drivers/iommu.md
 //! §7): the reset order, the invalidations that make new STEs and level-1
 //! descriptors visible, both sync forms, events and global errors, and
 //! quiesce. Every test ends with the model having seen nothing the

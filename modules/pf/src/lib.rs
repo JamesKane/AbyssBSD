@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `pf.ko`: the packet filter (docs/PF.md). What it decides is in
+//! `pf.ko`: the packet filter (docs/net/pf.md). What it decides is in
 //! `pf-engine`; here are its load and unload, `/dev/pf`, and the netlink
 //! family `pfctl`.
 

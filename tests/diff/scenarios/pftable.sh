@@ -1,4 +1,4 @@
-# pf(4) tables (docs/PF.md F2): from pf.conf, a file and pfctl -T; what packets make of them, what they count, anchors,
+# pf(4) tables (docs/net/pf.md F2): from pf.conf, a file and pfctl -T; what packets make of them, what they count, anchors,
 # limits, and what a securelevel leaves allowed. Two VNET jails, the filter in the second.
 kldload -n if_epair 2> /dev/null
 kldload pf

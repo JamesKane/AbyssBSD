@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Core dumps (docs/MULTIUSER.md §12.3): a process a core-dumping signal
+//! Core dumps (docs/kernel/processes.md §12.3): a process a core-dumping signal
 //! ends writes an ELF core file (`ET_CORE`) of itself first, every thread
 //! stopped at the boundary so that their registers are where they left
 //! user mode. The file holds a note segment (the process, then each

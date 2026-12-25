@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// One install, as a value (docs/INSTALLER.md §5.2). The window builds it, the
+// One install, as a value (docs/system/installer.md §4.2). The window builds it, the
 // root service checks it against the machine as the machine is when it runs,
 // and only then is there a list of steps.
 
@@ -35,7 +35,7 @@ public struct ErasedPartition: Sendable, Equatable, Codable {
 
 public enum Layout: String, Sendable, Equatable, Codable, CaseIterable {
     case ufs, zfs
-    /// The ZFS layout on GELI, unlocked at boot with the owner's password (§3.4).
+    /// The ZFS layout on GELI, unlocked at boot with the owner's password (§2.4).
     case encryptedZfs = "encrypted-zfs"
 
     /// Whether the system is a ZFS pool.
@@ -83,7 +83,7 @@ public struct Plan: Sendable, Equatable, Codable {
     public var hardwareClock: HardwareClock?
     public var account: Account
     public var desktop: Desktop
-    /// The encrypted layout's passphrase: the owner's password itself (§3.4), which GELI needs as
+    /// The encrypted layout's passphrase: the owner's password itself (§2.4), which GELI needs as
     /// typed. Only that layout's plans carry it; it goes to `geli` on standard input and nowhere else.
     public var diskPassphrase: String?
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Drivers that come and go with a loaded module (docs/MODULES.md §7).
+//! Drivers that come and go with a loaded module (docs/drivers/modules.md §7).
 //!
 //! A module's declarations join the table the matcher reads, and unbound devices are offered to
 //! them (FreeBSD's `devclass_driver_added`). Removing them detaches every device one of them has,

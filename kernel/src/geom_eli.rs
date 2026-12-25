@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! GEOM's ELI class: GELI disk encryption (geli(8)), backlog N4 and docs/INSTALLER.md §3.4.
+//! GEOM's ELI class: GELI disk encryption (geli(8)), backlog N4 and docs/system/installer.md §2.4.
 //!
 //! An attached provider `P` gets a provider `P.eli` of its own, whose sectors are `P`'s
 //! decrypted: reads are read from `P` and decrypted, writes encrypted and written to `P`, by the

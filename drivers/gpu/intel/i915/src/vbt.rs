@@ -288,7 +288,7 @@ mod tests {
         ])
     }
 
-    /// What docs/INTEL-GPU.md section 2 says of the machine.
+    /// What docs/graphics/intel-uhd630.md §2 says of the machine.
     fn check_optiplex(v: &Vbt) {
         assert_eq!(v.version, 212);
         let seen: Vec<_> = v

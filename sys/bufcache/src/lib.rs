@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The metadata buffer cache (docs/VFS.md §8.2): superblocks, cylinder
+//! The metadata buffer cache (docs/storage/vfs.md §8.2): superblocks, cylinder
 //! groups, inode blocks, indirect blocks, directory blocks, and FAT
 //! sectors, cached by disk offset, written back in the background.
 //!

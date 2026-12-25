@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The Link Aggregation Control Protocol (IEEE 802.3ad), by which a `lagg`
 //! and what is at the other end agree which ports go together
-//! (docs/NET-INTERFACES.md §4).
+//! (docs/net/interfaces.md §4).
 //!
 //! [`Lacp`] is the protocol alone: it is told of time, of its ports' links
 //! and of what they receive, and leaves what is to be done in an [`Out`].

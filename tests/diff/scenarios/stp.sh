@@ -1,4 +1,4 @@
-# The bridges' spanning tree (docs/NETWORKING.md): two bridges in VNET jails with two epairs between them, and one epair
+# The bridges' spanning tree (docs/net/networking.md): two bridges in VNET jails with two epairs between them, and one epair
 # to a host with no bridge: who is the root, which port carries nothing, what is taken when a way is cut, and what each
 # setting does. Interface indexes, which port numbers are, and generated addresses vary.
 kldload -n if_bridge 2> /dev/null

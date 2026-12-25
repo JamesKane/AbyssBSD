@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Loading and unloading modules (docs/MODULES.md §7): `sys/kld` checks and relocates the file,
+//! Loading and unloading modules (docs/drivers/modules.md §7): `sys/kld` checks and relocates the file,
 //! this maps it, runs its entry point, and gives its drivers to the device manager; unloading
 //! takes them back, waits until nothing can be running in the module, and unmaps it.
 //!
@@ -251,7 +251,7 @@ pub(crate) fn unload(
     }
     // A graphics driver's fences, buffers, and cards are in what user space holds of the
     // graphics core: it goes only when that is nothing, `kldunload -f` or not
-    // (docs/MODULES.md §7.5). Held until the module is gone, so nothing is opened meanwhile.
+    // (docs/drivers/modules.md §7.5). Held until the module is gone, so nothing is opened meanwhile.
     let quiesce = if file.data.depends.contains(&GRAPHICS) {
         match drm::quiesce(s) {
             Some(q) => Some(q),

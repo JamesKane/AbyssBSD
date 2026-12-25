@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `cargo xtask perf`: the performance comparison against FreeBSD
-//! (docs/PERFORMANCE.md).
+//! (docs/dev/performance.md).
 //!
 //! Runs on the FreeBSD build server (`cargo xtask --remote perf`). Each
 //! run boots one kernel in a pinned bhyve VM and collects the in-kernel
 //! benchmark output (tests/perf/README.md): AbyssBSD with
 //! `abyss.bench=<suite>`, and stock FreeBSD 15.1 with the `kbench` module,
 //! loaded from a second disk by `/etc/rc.local`. Runs alternate between
-//! the two kernels. The report applies PERFORMANCE.md's rules and is
+//! the two kernels. The report applies docs/dev/performance.md's rules and is
 //! written, with the raw samples and console logs, to
 //! `~/abyss/ci/perf/<time>-<rev>/`.
 
@@ -43,7 +43,7 @@ const VM_IMAGE_ARM64: &str = concat!(
 /// Bumped whenever [`prepare_image`] changes what it writes.
 const PREP_VERSION: &str = "18";
 /// The bound on a component's geometric mean of AbyssBSD's medians over
-/// FreeBSD's (ADR-0014); a single benchmark over it is only reported.
+/// FreeBSD's (docs/dev/performance.md §1); a single benchmark over it is only reported.
 const BOUND: f64 = 1.02;
 /// FreeBSD-side coefficient of variation above which a benchmark cannot
 /// resolve the bound.
@@ -453,7 +453,7 @@ pub(crate) fn freebsd_single_user_image() -> Result<(PathBuf, PathBuf)> {
 const MULTIUSER_PREP_VERSION: &str = "1";
 
 /// FreeBSD 15.1's release VM image for `arch`, configured as its installer
-/// would leave it (docs/MULTIUSER.md §14, [`crate::multiuser`]): the
+/// would leave it (docs/kernel/processes.md §14, [`crate::multiuser`]): the
 /// installer's `rc.conf` and time zone, both consoles (`boot_multicons`,
 /// the serial one primary, so `getty` runs on `ttyu0` and `ttyv0`), and
 /// no first-boot scripts. Returns the image and the directory to work in.
@@ -882,7 +882,7 @@ fn build_ubench_p6(dirs: &Dirs) -> Result<PathBuf> {
 /// against FreeBSD on the same bhyve host.
 /// `cargo xtask --remote net-soak [--duration SECONDS]`: `iperf3` over the
 /// test bridge, an hour unless told otherwise, and what the kernel held
-/// before and after (docs/NETWORKING.md §16). A milestone's check, not a
+/// before and after (docs/net/networking.md §16). A milestone's check, not a
 /// boot case: it has the server to itself, as a perf run does.
 pub(crate) fn cmd_soak(mut args: Args) -> Result<()> {
     let secs: u64 = match args.take_value("--duration")? {
@@ -1219,7 +1219,7 @@ const USB_RECORDINGS: &[(&str, &str)] = &[
 ];
 
 /// The commands `freebsd-record --sound` captures: how FreeBSD 15.1's `sound(4)` names, describes,
-/// and answers (docs/AUDIO.md section 5.2, stage A0). Each runs in its own subshell, so what one
+/// and answers (docs/devices/audio.md §5.2). Each runs in its own subshell, so what one
 /// loads the next sees. Nothing here plays a sound.
 const SOUND_RECORDINGS: &[(&str, &str)] = &[
     // Before any sound module: what a machine with no device prints, and what exists.
@@ -1773,7 +1773,7 @@ struct Row {
 enum Verdict {
     Pass,
     Win,
-    /// Over the bound: a diagnostic (components gate, ADR-0014).
+    /// Over the bound: a diagnostic (components gate, docs/dev/performance.md §1).
     Slower,
     /// FreeBSD's own noise is too high to resolve the bound.
     Noisy,
@@ -1839,7 +1839,7 @@ impl Report {
     }
 
     /// Each component's benchmarks and the geometric mean of their ratios,
-    /// and whether any of them is missing (ADR-0014).
+    /// and whether any of them is missing (docs/dev/performance.md §1).
     fn components(&self) -> Vec<(String, usize, f64, bool)> {
         let mut by: BTreeMap<&str, (usize, f64, bool)> = BTreeMap::new();
         for r in &self.rows {
@@ -1951,7 +1951,7 @@ impl Report {
     }
 }
 
-/// The component a benchmark measures (ADR-0014): its name's first part,
+/// The component a benchmark measures (docs/dev/performance.md §1): its name's first part,
 /// or for file systems its first two (`fs.ufs.create` is `fs.ufs`).
 fn component(name: &str) -> &str {
     let mut ends = name.match_indices('.').map(|(i, _)| i);

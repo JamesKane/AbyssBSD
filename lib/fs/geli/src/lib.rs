@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! GELI, FreeBSD's disk encryption (geli(8)), as the boot loader and the
-//! kernel's `geom_eli` read and write it (docs/INSTALLER.md §3.4, backlog N4):
+//! kernel's `geom_eli` read and write it (docs/system/installer.md §2.4, backlog N4):
 //! the metadata in a provider's last sector, the passphrase's key, the master
 //! key it unlocks, and each sector's AES-XTS.
 //!

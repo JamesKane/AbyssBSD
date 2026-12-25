@@ -16,7 +16,7 @@
 //!
 //! Unlike FreeBSD's, the pages do not grow: the region holds a fixed
 //! number of entries, and a disk made when it is full has none (its I/O
-//! is not counted; docs/compat-deviations.md).
+//! is not counted; docs/overview/deviations.md).
 //!
 //! Behavior reference: sys/kern/subr_devstat.c, sys/sys/devicestat.h,
 //! sys/geom/geom_io.c (`g_io_request`, `g_io_deliver`), geom_disk.c.

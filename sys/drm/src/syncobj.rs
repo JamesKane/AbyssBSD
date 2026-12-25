@@ -7,7 +7,7 @@
 //! shares the object itself through a descriptor.
 //!
 //! Behavior reference: the DRM uapi as userland sees it (`drm.h`) and
-//! docs/GRAPHICS.md §5.1.
+//! docs/graphics/overview.md §5.1.
 
 use crate::live::Live;
 use alloc::collections::BTreeMap;

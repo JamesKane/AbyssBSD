@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The Installer's window and model (docs/INSTALLER.md §5.7), without a
+// The Installer's window and model (docs/system/installer.md §4.6), without a
 // display: the steps in order, what each waits for, the plan it sends (the
 // password only as its hash), and the window driven through an install
 // against a recorded service.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! USB mass storage (`umass`) over the Bulk-Only Transport and USB
 //! Attached SCSI, publishing each logical unit as `daN` to the storage
-//! class, without CAM (USB.md §8).
+//! class, without CAM (docs/devices/usb-input-vt.md §8).
 //!
 //! - Attach finds the LUNs (Get Max LUN over Bulk-Only, REPORT LUNS over
 //!   UAS) and probes each as CAM does: INQUIRY, the serial number, TEST

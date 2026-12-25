@@ -2,7 +2,7 @@
 //! A channel's buffer: the bytes between a program and the device, in the program's format.
 //!
 //! The storage is a [`Memory`] so that the kernel can back it with pages a program maps (the
-//! `mmap` of a channel buffer, docs/AUDIO.md §5.1); the host tests use [`VecMemory`].
+//! `mmap` of a channel buffer, docs/devices/audio.md §5.1); the host tests use [`VecMemory`].
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;

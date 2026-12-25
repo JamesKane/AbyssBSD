@@ -13,7 +13,7 @@
 //! - Registered with a one-second resolution, written one nanosecond into
 //!   a second (`clock_schedule(dev, 1)`).
 //!
-//! Two departures from FreeBSD's driver (docs/compat-deviations.md): it
+//! Two departures from FreeBSD's driver (docs/overview/deviations.md): it
 //! rounds the time it writes up to the next second past half a second,
 //! which with the framework's own half-second adjustment wrote the clock
 //! a second fast, and did so by adding one to the BCD seconds byte, which

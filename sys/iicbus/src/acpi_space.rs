@@ -22,7 +22,7 @@
 //! - A block read cannot learn its length from its first byte here, as
 //!   FreeBSD's continued message (`IIC_M_NOSTART`) does: it reads the
 //!   SMBus limit of 32 bytes after the count, and keeps the count's
-//!   (docs/compat-deviations.md).
+//!   (docs/overview/deviations.md).
 //! - A read sets the length byte to the bytes read; FreeBSD sets it for a
 //!   block read alone.
 //!

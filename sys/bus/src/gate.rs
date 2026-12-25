@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Gates: revocable references from long-lived objects to a binding
-//! (docs/DRIVER-MODEL.md §9.2).
+//! (docs/drivers/model.md §9.2).
 //!
 //! A class object (a disk, a cdev, a provider handle) outlives the driver
 //! binding it fronts. Every call into the driver goes through the object's

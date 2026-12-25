@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The platform description (DRIVER-MODEL.md §5.5): what a platform's
+//! The platform description (docs/drivers/model.md §5.5): what a platform's
 //! firmware says outside the standard ACPI objects, as typed entries.
 //!
 //! Entries come from vendor tables in AML (the Sky1's `CLKT`, `RSTL`,
@@ -91,7 +91,7 @@ pub struct ReservedMemory<N> {
 }
 
 /// A device whose memory resources lie, on purpose, inside another
-/// device's (DRIVER-MODEL.md §8.1): both may be granted the overlap. The
+/// device's (docs/drivers/model.md §8.1): both may be granted the overlap. The
 /// Sky1's SCMI shared memory is the first 128 bytes of its mailbox's
 /// window: the mailbox's message registers.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -118,7 +118,7 @@ pub struct FirmwareAgent {
     pub len: u64,
 }
 
-/// A power domain a consumer needs on before its registers may be touched (DRIVER-MODEL.md
+/// A power domain a consumer needs on before its registers may be touched (docs/drivers/model.md
 /// §8.5), served by a [`FirmwareAgent`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PowerDomainLine<N> {
@@ -169,7 +169,7 @@ pub enum PowerStep {
 }
 
 /// The order a device's supplies come up in, where firmware does not see to
-/// it (DRIVER-MODEL.md §8.5).
+/// it (docs/drivers/model.md §8.5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PowerSequence<N> {
     /// The device.

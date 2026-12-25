@@ -1,4 +1,4 @@
-# pfctl(8) loading files without rules, and flushing (docs/PF.md F1): options, anchors, fingerprints, set skip, a file
+# pfctl(8) loading files without rules, and flushing (docs/net/pf.md F1): options, anchors, fingerprints, set skip, a file
 # that is wrong, and rc.d/pf. In a VNET jail, whose interfaces have known names.
 kldload -n if_epair 2> /dev/null
 kldload pf

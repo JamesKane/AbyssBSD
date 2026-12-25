@@ -28,7 +28,7 @@ pub fn target(unit: Option<u32>) {
     UNIT.store(unit.unwrap_or(u32::MAX), Ordering::Relaxed);
 }
 
-/// What the dump queue is made to do (docs/DUMP.md §8).
+/// What the dump queue is made to do (docs/kernel/dumps.md §8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DumpFault {
     /// Nothing.

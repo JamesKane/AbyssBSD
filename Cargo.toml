@@ -388,13 +388,13 @@ cast_sign_loss = "warn"
 panic = "abort"
 opt-level = 1
 
-# docs/ENGINEERING.md §1: the kernel is optimized even in debug builds.
+# docs/dev/engineering.md §1: the kernel is optimized even in debug builds.
 [profile.dev.package.kernel]
 opt-level = 2
 
 # A module's own crates (xtask/src/module.rs) instantiate their generics themselves, rather
 # than import whichever crate's copy rustc would share below opt-level 2: the kernel names
-# what modules import (docs/MODULES.md §5.3).
+# what modules import (docs/drivers/modules.md §5.3).
 [profile.dev.package.module-amdgpu]
 opt-level = 2
 

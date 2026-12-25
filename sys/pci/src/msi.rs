@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Message-signalled interrupts: MSI and MSI-X as an interrupt domain
-//! (docs/DRIVER-MODEL.md §8.3).
+//! (docs/drivers/model.md §8.3).
 //!
 //! One domain, [`PCI_MSI`], serves every function. Its inputs index a
 //! table of message sources: an MSI-X table entry, or a function's MSI
@@ -11,7 +11,7 @@
 //! get interrupt lines, never the capability.
 //!
 //! A message is a memory write by the function, so under an IOMMU it goes
-//! through the function's context like its DMA (docs/IOMMU.md §4.8).
+//! through the function's context like its DMA (docs/drivers/iommu.md §4.8).
 //! Enabling messages for a translated context maps the platform's
 //! doorbell page into its domain once ([`MsiPlatform::doorbell`],
 //! FreeBSD's `MSI_IOMMU_INIT` and `iommu_map_msi`); connecting an input
@@ -102,7 +102,7 @@ enum Source {
 /// One input of the domain: a message source, and the IOMMU domain its
 /// messages go through, with the doorbell page mapped (`None`: physical
 /// addresses). It holds the domain, so the doorbell's mapping lives as
-/// long as a message can use it (docs/IOMMU.md §4.4).
+/// long as a message can use it (docs/drivers/iommu.md §4.4).
 #[derive(Clone)]
 struct Input {
     source: Source,

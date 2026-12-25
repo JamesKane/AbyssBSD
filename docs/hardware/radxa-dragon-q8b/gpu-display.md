@@ -1,0 +1,94 @@
+# Q8B: GPU and display
+
+Status: reference
+
+The FreeBSD stack that ran on this board: Mesa freedreno/Turnip → patched libdrm → `msm.ko` (Linux's msm, card1,
+renderD128) and `msmfb` (display, card0) over LinuxKPI and drm-kmod, on BSD libraries for clocks, SCM, command DB and SMMU.
+wlroots renders on msm's GPU into msmfb dumb buffers (PRIME), scanned out directly. AbyssBSD has no driver yet; see
+[graphics overview](../../graphics/overview.md). The msm port is GPL and kept out of the BSD tree.
+
+## 1. Display pipeline left by UEFI
+
+UEFI scans out the framebuffer at `0xc6200000` (1920×1080 XRGB, stride 7680): SSPP VIG2 → LM2 → CTL2 → INTF6 → DP2 →
+Chrontel CH7218A → HDMI (no I²C control of the CH7218A from the host).
+
+Offsets from MDSS `0xae00000` (ACPI `GPU0` resource 0, 2 MB): MDP `+0x1000`, and from it SSPP VIG2 `+0x8000`, LM2
+`+0x46000`, CTL2 `+0x17000`, INTF6 `+0x3a000`. DP2 controller `+0x9a000` (AHB `+0`, AUX `+0x200`, link `+0x400`, P0
+`+0x1000`); PHY TX `+0xc2200`, `+0xc2600`; DPTX2 pixel RCG in dispcc0 `+0x102208`.
+
+- MDSS interrupt is ACPI irq 0 (GSIV 115). `MDSS_HW_INTR_STATUS` bit 14 = DP2 hotplug; MDP interrupt bit 17 = INTF6 vsync.
+- Display SMMU streams are in bypass and SSPP addresses are 32-bit: scan-out buffers are contiguous, below 4 GB,
+  write-combining. Reserve a pool at boot (64 MB); low memory fragments.
+- **Stray pixels** from a non-snooping GPU: make dumb buffers write-combining in both the kernel vmap and the user mmap.
+
+## 2. Native KMS (msmfb)
+
+Takes over UEFI's pipeline rather than porting DPU/DP drivers.
+
+- **Flip:** write `SSPP_SRC0_ADDR`/`YSTRIDE0` and `CTL_FLUSH` bit 2; effective at vsync, when the bit clears.
+- **Sink:** polled AUX transfers (msm's `dp_aux.c` sequence) with AUX interrupts masked read DPCD and EDID; a failed
+  transfer resets the AUX block and retries.
+- **Hotplug:** HPD events (mask `0xf` at AUX `+0x0c`); the CH7218A holds HPD high and reports the HDMI monitor with IRQ_HPD
+  and the sink count.
+- **Link training on reconnect:** TPS1, then TPS4/3/2, swing and pre-emphasis from Linux's `phy-qcom-edp.c` DP tables (PHY
+  `DRV_LVL` `+0x14`, `EMP_POST1` `+0x04`); settles at swing 2, pre-emphasis 1.
+- **Modes:** EDID modes a single layer mixer (≤2560 wide) and the link carry; interlaced and odd horizontal timings rejected
+  (2-pixel wide bus). Mode change, in order: push idle and wait `IDLE_PATTERN_SENT` (stream still running); stop INTF
+  timing and wait out vsync; main link off; program pixel RCG M/N/D, stream timing, MSA, TU, SSPP/LM sizes, INTF timing;
+  reset, enable and train link, send video; flush CTL (`CTL_INTF_FLUSH` bit 6 + `CTL_FLUSH` bits 2, 8, 17, 31), restart
+  INTF. **Do not software-reset the DP controller** (wipes UEFI's AUX, HPD and lane setup). Save UEFI's registers at probe
+  and restore them on master drop and detach.
+- **DPMS:** push idle, INTF off, link off; reactivate by reset, train, restart INTF.
+- **UEFI's link:** 4 lanes HBR3, enhanced framing, 8 bpc RGB, CEA 1080p60, wide bus. The CH7218A's DPCD advertises 5.4 Gb/s
+  but locks at HBR3. UEFI's TU (33, valid 5) and MSA Mvid/Nvid differ from Linux's; both work. Pixel RCG runs at half the
+  pixel clock from 1350 MHz (1080p M/N 11/200).
+- Not done: PHY/link-rate changes, cursor/overlay planes, scaling, DSC, YUV 4:2:0, other DP outputs, takeover when UEFI left
+  the display off, MDP clock/bandwidth votes above UEFI's.
+
+## 3. Adreno 690
+
+- GPU `0x3D00000` (chip ID `0xffff06090000`, 4 MB GMEM); GMU `0x3D6A000`; GMU register physical = `0x3d00000 + xmloffset*4`.
+- Firmware: `qcom/a660_sqe.fw`, `qcom/a660_gmu.bin`, zap shader `qcom/sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn` into
+  `gpu-mem` `0x8bf00000`.
+- ACPI `GPU0` (`QCOM0636`) resources: 0 MDSS `AE00000`, 2 GPU `3D00000`, 3 GMU `3D60000` (**contains** 6, so use 3 plus an
+  offset), 4 GMU PDC `B290000`, 6 GPU CC `3D90000`, 7 RSCC `3DE0000`; IRQs 102–107.
+- **Fully off at boot:** CX and GX GDSCs collapsed, PLLs off.
+
+### 3.1 Clocks and power (SC8280XP)
+
+1. GCC `0x52000` bits 15, 16 (GPLL0, GPLL0/2 to GPU CC), `gpu_cfg_ahb` `0x71004`, `ddrss_gpu_axi` `0x7115c`.
+2. CX GDSC `0x106c`: clear SW_COLLAPSE, poll hw_ctrl `0x1540` bit 31, set RETAIN_FF (bit 11).
+3. RCGs: gmu `0x1120` cfg `0x602` (200 MHz), hub `0x117c` cfg `0x505`.
+4. Branch clocks; `gcc_gpu_memnoc_gfx` `0x71010` **only after** the GDSC is up, else CLK_OFF sticks.
+5. GPU SMMU also needs `gcc_gpu_snoc_dvm` (`0x171020` bit 0).
+
+GX is collapsed through the GMU. CX stays on while loaded (the SMMU is in CX, so a real collapse needs SMMU state restored).
+
+### 3.2 Secure world, command DB, SMMU
+
+- SCM: ACPI `QCOM04DD`, SMC64, interrupted/resume protocol, EBUSY retry, extended-arguments page below 4 GB.
+  `PAS_IS_SUPPORTED` answers 0 for every ID; do not rely on it. `set_gpu_smmu_aperture` enables per-process page tables.
+- Command DB: AOP message RAM dictionary at `0xc3f000c` gives `{0x80860000, 0x13f0}`, 160 entries; `gfx.lvl` `0x30050`,
+  levels 0 64 128 192 224 256 320 384 416.
+- SMMU (MMU-500): GPU SMMU `0x3DA0000`, 4K pages, 9 SMRs, 7 banks, NUMS2CB=0. Attach passively (it may be unpowered). Apps
+  SMMU `0x15000000`: **leave UEFI's 9 identity SMRs (display, USB, PCIe) alone.**
+- **Stream IDs exactly as Linux:** GPU `(0, 0xc00)`, `(1, 0xc00)`; GMU `(5, 0xc00)` ([lessons.md](lessons.md)).
+- The GMU's PTEs need privileged mappings: EL0-writable pages are PXN and the GMU fetches privileged (FSR `0x8` at
+  `0x4000`).
+- Per-process tables: bank 0 split, TTBR1 kernel, TTBR0 per process via `CP_SMMU_TABLE_UPDATE`; the hypervisor accepts it.
+- Context bank IRQ n = bank n in IORT order (GSIV `0x2C8-0x2D0`, `0x2DF`, edge); report, clear FSR, terminate.
+
+## 4. Porting facts
+
+LinuxKPI needed: `devm_ioremap`, `memcpy_toio`/`fromio`/`memset_io` (plain memcpy faults on Device memory), `vmap` prot,
+write-combine as non-cacheable on arm64, per-entry `dma_map_sg`, platform bus/component/runtime PM, no hrtimer drain under
+a spinlock (60 ms/frame under WITNESS), autosuspend. `CONFIG_ARCH_QCOM` must be set or zap loading returns `-EINVAL`.
+
+libdrm: `drmGetMinorNameForFD` must not return nodes that do not exist; platform devices need `drmGetDevice2`; match nodes
+by bus ID (`dev.drm.N.busid`), not `cardN` ↔ `renderD(128+N)`. Mesa 26.2.2: freedreno (mesa-libs) and Turnip (mesa-dri) with
+`ENODATA`→`ENOATTR` and `fd_gettid()` patches. `vulkaninfo` aborts on `VK_KHR_display` (the msm node has no KMS).
+
+Performance: vkmark 1080p 5446 (Linux 7.0 on the same board 4716), glmark2 1080p "heavy" 2473, glmark2-es2 offscreen
+800×600 6963. DDR bandwidth voting does not limit.
+
+Known upstream Linux bug: `recover_worker` skips recovery when the hung submit was the only one.

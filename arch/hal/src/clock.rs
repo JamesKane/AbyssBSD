@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The CPU's own counter and each CPU's one-shot timer on it
-//! (docs/ISA-SEAM.md §5, contract 5).
+//! (docs/kernel/isa-seam.md §5, contract 5).
 //!
 //! Each `arch/<isa>` crate implements [`Clock`] on a type without data,
 //! `clock::CpuClock`, and the kernel's `time` calls it by that name. Nothing

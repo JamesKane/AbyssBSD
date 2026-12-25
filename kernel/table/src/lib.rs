@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The drivers and platforms a kernel build includes (docs/DRIVER-MODEL.md
-//! §7.1, ADR-0020, ADR-0021): reviewable code rather than linker sections.
+//! The drivers and platforms a kernel build includes (docs/drivers/model.md
+//! §7.1, docs/drivers/modules.md §10, docs/drivers/modules.md): reviewable code rather than linker sections.
 //!
 //! There is one table per ISA, and a kernel uses its own ([`DRIVERS`],
 //! [`PLATFORMS`]). A driver is in an ISA's table when FreeBSD builds it for
 //! that architecture (`sys/conf/files`, `files.x86`/`files.amd64`,
 //! `files.arm64`), and a driver for a plug-in device (PCIe, USB) is in every
-//! table (docs/MODULES.md §3.1). Its crate is a dependency only of the kernels
+//! table (docs/drivers/modules.md §3.1). Its crate is a dependency only of the kernels
 //! that list it, and of every host build, so the host checks see each table.
 //!
 //! It is its own crate so the host can check it: no table may have an
@@ -131,7 +131,7 @@ pub static HOSTB_CHILDREN: &[pci::hostb::Child] = &[
 /// (`pci_host_generic_acpi`), the SBSA watchdog, the SMMUv3 the IORT
 /// lists, and the xHCI that firmware describes in ACPI (`files.arm64`;
 /// `smmu` is `optional iommu`, which the board's FreeBSD and its
-/// AbyssBSD have, IOMMU.md §2.2), `gpiobus` and `gpioc`
+/// AbyssBSD have, docs/drivers/iommu.md §2.2), `gpiobus` and `gpioc`
 /// (arm64's `std.dev` has `device gpio`; amd64's GENERIC does not), and
 /// the Sky1's SoC blocks (its audio subsystem and its HDA controller among
 /// them),
@@ -165,7 +165,7 @@ pub static AARCH64: &[DriverDecl] = drivers![
     rts5453::DRIVER,
 ];
 
-/// The x86_64 kernel's platforms (ADR-0020, ADR-0027): Intel Macs, matched
+/// The x86_64 kernel's platforms (docs/drivers/modules.md §10, docs/drivers/modules.md §10.1): Intel Macs, matched
 /// by their SMBIOS maker.
 #[cfg(any(target_arch = "x86_64", not(target_os = "none")))]
 pub static PLATFORMS_X86_64: &[&'static dyn PlatformSource] = &[&apple_mac::PLATFORM];

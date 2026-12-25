@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The name cache (docs/VFS.md §6.1): (directory, name) to the vnode it
+//! The name cache (docs/storage/vfs.md §6.1): (directory, name) to the vnode it
 //! names, or to nothing (a negative entry), so a lookup that hits never
 //! asks the file system.
 //!
@@ -15,7 +15,7 @@
 //! of its entries, those in it as a directory and those naming it, so
 //! purging one costs only its own entries.
 //!
-//! Lookups take no lock (docs/VFS.md §6.2): a bucket is a list that
+//! Lookups take no lock (docs/storage/vfs.md §6.2): a bucket is a list that
 //! readers walk inside a section of the cache's epoch, while writers
 //! change it under the bucket's lock. An entry taken out is freed only
 //! after every reader that might still see it has left its section, so a

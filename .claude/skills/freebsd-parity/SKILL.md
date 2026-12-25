@@ -1,11 +1,11 @@
 ---
 name: freebsd-parity
-description: Establish what FreeBSD 15.2 really does and make AbyssBSD match it, using the right source, a stock FreeBSD run and a recorded comparison. Use it when implementing or changing a system call, sysctl, ioctl, driver behavior, errno, ordering or program output, when a kyua or differential test disagrees with stock, when someone asks "what does FreeBSD do here", before claiming that FreeBSD behaves some way, and when adding a row to docs/compat-deviations.md.
+description: Establish what FreeBSD 15.2 really does and make AbyssBSD match it, using the right source, a stock FreeBSD run and a recorded comparison. Use it when implementing or changing a system call, sysctl, ioctl, driver behavior, errno, ordering or program output, when a kyua or differential test disagrees with stock, when someone asks "what does FreeBSD do here", before claiming that FreeBSD behaves some way, and when adding a row to docs/overview/deviations.md.
 ---
 
 # Match FreeBSD
 
-FreeBSD's names and behavior are the contract. A difference that `docs/compat-deviations.md` does not list is a
+FreeBSD's names and behavior are the contract. A difference that `docs/overview/deviations.md` does not list is a
 bug. "It is arguably better this way" is not a reason to differ: users would report it as a bug.
 
 ## 1. Read the right source
@@ -30,7 +30,7 @@ it: line numbers and even the test's logic differ between releases.
 - FreeBSD is a reference for behavior and design, not text to transliterate.
 - **Licences:** `contrib/`, `sys/contrib/` and `sys/gnu/` are not all BSD. Check each file's header. Never read GPL
   code, and never justify behavior by what Linux does. For hardware FreeBSD has no driver for, follow
-  `docs/DRIVER-ONBOARDING.md` §6; the clean-room specifications are the last resort.
+  `docs/drivers/writing-drivers.md` §6; the clean-room specifications are the last resort.
 - Before writing generic code, look for it in this tree and then in FreeBSD's permissively licensed C.
 
 ## 2. Ask a running FreeBSD
@@ -58,7 +58,7 @@ Run the same thing on AbyssBSD:
 - **Scenario:** `ABYSS_DIFF=NAME cargo xtask --remote test --tier boot --case x86_64-bhyve-shell --quick`. Under a
   local run the comparison does not happen, though the case may pass.
 - **Recordings** are made in the server's mirror. Copy them back and commit them with the scenario
-  (`docs/BUILD-AND-TEST.md`, "Differential tests of command output").
+  (`docs/dev/build-and-test.md`, "Differential tests of command output").
 - **kyua:** `cargo xtask --remote kyua --only <program or case>`.
 
 Never edit a recording by hand to make a comparison pass. If the difference is noise between two machines, fix
@@ -67,7 +67,7 @@ the normalizer and record both sides again.
 ## 4. When they differ
 
 1. **We are wrong:** fix it, and keep the program or scenario as the regression test.
-2. **We differ on purpose, or the feature is not there yet:** add a row to `docs/compat-deviations.md` in the
+2. **We differ on purpose, or the feature is not there yet:** add a row to `docs/overview/deviations.md` in the
    matching section (what, FreeBSD, AbyssBSD, why), in the same commit. "Why" is a technical reason or the phase
    that will close it. A deviation that changes what programs see, beyond a missing feature, is the owner's
    decision: ask.

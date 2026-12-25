@@ -63,7 +63,7 @@ unsafe impl PageSource for KernelPages {
     /// `2^order` pages free together, so the batch grows with the order.
     /// FreeBSD's `malloc` needs no physically contiguous pages (`kmem`
     /// maps single pages into kernel virtual memory) and waits for the
-    /// page daemon instead (docs/compat-deviations.md).
+    /// page daemon instead (docs/overview/deviations.md).
     fn reclaim(&self, order: Order) -> bool {
         let want = usize::try_from(order.pages() * 4)
             .unwrap_or(usize::MAX)
@@ -88,7 +88,7 @@ pub(crate) static NO_BLOCKS: core::sync::atomic::AtomicBool =
 /// the block it needs.
 const RECLAIM_BATCH: usize = 256;
 
-/// The heap's zones (ADR-0024), under FreeBSD's names: the objects a walk
+/// The heap's zones (docs/kernel/memory.md §1.3), under FreeBSD's names: the objects a walk
 /// over many descriptors touches, kept together whatever else of their
 /// size comes and goes.
 const ZONES: [vm::slab::ZoneSpec; 3] = [
@@ -104,7 +104,7 @@ static HEAP: Heap<KernelPages, { hal::MAX_CPUS }> = Heap::with_zones(KernelPages
 #[cfg(feature = "ktest")]
 static HEAP: Heap<KernelPages, { hal::MAX_CPUS }> = Heap::with_zones(KernelPages, &ZONES);
 
-/// While set, an allocation panics: a kernel dump may not allocate (docs/DUMP.md §5), since a
+/// While set, an allocation panics: a kernel dump may not allocate (docs/kernel/dumps.md §5), since a
 /// stopped CPU may hold the heap's lock. Only the test kernel carries the check.
 #[cfg(feature = "ktest")]
 pub(crate) static NO_ALLOC: core::sync::atomic::AtomicBool =

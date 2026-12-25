@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `drmn` for Intel graphics, as `drmn0` under `vgapci0`
-//! (docs/INTEL-GPU.md). It is loaded as `i915kms.ko`, FreeBSD's name for it.
+//! (docs/graphics/intel-uhd630.md). It is loaded as `i915kms.ko`, FreeBSD's name for it.
 //!
 //! It takes the display over as firmware left it, makes it a graphics card
 //! that shows buffers where they are, and sets the modes HDMI monitors take. A display it

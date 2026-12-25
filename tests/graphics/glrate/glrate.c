@@ -2,7 +2,7 @@
 /*
  * glrate: what a GPU does in a second, by OpenGL 4.1 core, drawn off screen
  * at 2560 by 1440, so that one system's driver can be compared with
- * another's on the same machine (docs/GRAPHICS.md section 18.39).
+ * another's on the same machine (docs/graphics/southern-islands.md §15).
  *
  *   glrate [-n NODE] [-t SECONDS] [-s SECONDS] [TEST ...]
  *

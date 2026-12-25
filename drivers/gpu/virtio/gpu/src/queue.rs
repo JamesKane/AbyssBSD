@@ -195,7 +195,7 @@ pub(crate) struct Control {
     /// Where the watcher sleeps.
     watcher: sched::WaitQueue,
     /// Answers given up on, which the device may yet write: they go with
-    /// this, once the binding's device has stopped (DRIVER-MODEL.md §8.4).
+    /// this, once the binding's device has stopped (docs/drivers/model.md §8.4).
     late: SpinLock<Vec<DmaCoherent<u8>>>,
     /// What commands that could not be queued held: the device was not told
     /// to let go of it. Until [`Control::shut`] says that it has.

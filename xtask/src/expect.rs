@@ -389,7 +389,7 @@ pub(crate) const DYNAMIC_TESTS: &[Step] = &[step(
 )];
 
 /// FreeBSD's `camcontrol` and `nvmecontrol` through CAM's user
-/// interfaces and the NVMe control devices (docs/DRIVER-MODEL.md §11.5),
+/// interfaces and the NVMe control devices (docs/drivers/model.md §11.5),
 /// on the shell VM's QEMU disks: the NVMe root (`nvme0`, serial
 /// `abyssboot`), on x86 a SATA disk on q35's AHCI controller (`ada0`,
 /// serial `abyssata`), and with USB the four `da` LUNs. Each line is what
@@ -606,7 +606,7 @@ const CAM_USER_TEST: &[Step] = &[step(
     "tests/user/cam.c",
 )];
 
-/// FreeBSD's `pciconf` through `/dev/pci` (docs/DRIVER-MODEL.md §11.5),
+/// FreeBSD's `pciconf` through `/dev/pci` (docs/drivers/model.md §11.5),
 /// on the shell VM's QEMU devices, whose IDs QEMU fixes: the boot NVMe
 /// controller (`1b36:0010`) and the PCIe root port (`1b36:000c`) with the
 /// virtio-rng behind it. Each line is what FreeBSD 15.1's `pciconf` prints
@@ -706,7 +706,7 @@ const PCICONF_AARCH64: &[Step] = pciconf_steps!(
 );
 
 /// FreeBSD's `usbconfig` through `/dev/usbctl` and the `ugen` nodes
-/// (docs/USB.md §5.5), on the QEMU USB set: each line is what FreeBSD
+/// (docs/devices/usb-input-vt.md §5.5), on the QEMU USB set: each line is what FreeBSD
 /// 15.1 prints for the same devices
 /// (`tests/corpus/freebsd/usb/qemu/usbconfig-ugen.txt` and its
 /// neighbours): the Bulk-Only disk is `ugen0.2`, the keyboard `ugen0.4`.

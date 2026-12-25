@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Process information: `kern.proc` as `ps`, `top`, `w`, `procstat`, and
-//! `fstat` read it (docs/MULTIUSER.md §12.1).
+//! `fstat` read it (docs/kernel/processes.md §12.1).
 //!
 //! - `kern.proc.all`, `kern.proc.proc`, and the selections by pid,
 //!   process group, session, terminal, and user return `struct

@@ -1,7 +1,7 @@
 # X870E ground truth
 
 How the reference OSes see the AMD64 reference machine (Ryzen 9 7900X, Gigabyte X870E AORUS ELITE
-WIFI7, HARDWARE.md §5), for ROADMAP P8.0 and the device-tree comparisons of P8.2.
+WIFI7, docs/hardware/platforms.md §5), for ROADMAP P8.0 and the device-tree comparisons of P8.2.
 
 | Directory | Source |
 |---|---|
@@ -17,7 +17,7 @@ valid, no tables loaded later (`dynamic/` was empty). `VFCT` is left out: it car
 BIOS image, which isn't ours to redistribute.
 
 At capture time the machine had one NVMe, the Samsung 980 PRO 2 TB (`S6B0NG0R739549M`) that
-Fedora runs from. The second NVMe that AbyssBSD is to use (HARDWARE.md §5) was not installed yet.
+Fedora runs from. The second NVMe that AbyssBSD is to use (docs/hardware/platforms.md §5) was not installed yet.
 
 Linux reports one ACPI warning: the SystemIO range `0xB00`-`0xB08` (the SMBus controller)
 conflicts with the AML operation region `\GSA1.SMBI`.

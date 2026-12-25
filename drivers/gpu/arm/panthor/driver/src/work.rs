@@ -71,7 +71,7 @@ pub(crate) struct Core {
     clock: u64,
     /// What the GPU may still use although its owner is done with it: something did not answer or
     /// did not stop. It goes with this, once the driver has stopped the GPU, or never
-    /// (DRIVER-MODEL.md §8.4).
+    /// (docs/drivers/model.md §8.4).
     kept: Vec<Box<dyn Any + Send>>,
 }
 

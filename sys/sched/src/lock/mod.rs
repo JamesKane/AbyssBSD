@@ -53,7 +53,7 @@ pub fn report(args: core::fmt::Arguments<'_>) {
 
 /// The lock slow paths a module's inlined locks call.
 pub(crate) fn exports() {
-    // The locks a porting layer keeps in its C's storage (docs/ZFS.md §5.2).
+    // The locks a porting layer keeps in its C's storage (docs/storage/zfs.md §4.2).
     export::keep!(
         RawCv::broadcast,
         RawCv::new,

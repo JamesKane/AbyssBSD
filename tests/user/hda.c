@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * hda: sound through an HD Audio codec (docs/AUDIO.md stage A2). Skips (exits 0) unless
+ * hda: sound through an HD Audio codec (docs/devices/audio.md §9). Skips (exits 0) unless
  * /dev/sndstat lists an "(Analog" device (a codec that only plays has its jack type after the word),
  * which only the QEMU audio cases have. Plays a known signal on /dev/dsp0, which QEMU writes to a
  * file that `cargo xtask test` checks afterwards: 8

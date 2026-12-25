@@ -3,7 +3,7 @@
 //! FreeBSD's `syscalls.master`.
 //!
 //! The list is the target release's, kept in the tree (`tools/syscallgen/
-//! freebsd-<release>.0`): the ABI target is 15.x (ADR-0004), and `../freebsd-src`
+//! freebsd-<release>.0`): the ABI target is 15.x (docs/overview/compatibility.md §1), and `../freebsd-src`
 //! is 16.0-CURRENT, whose capability mode allows calls that its code checks
 //! further and ours does not. So the check needs no FreeBSD tree, on any
 //! host. `--src DIR` reads another tree's list, to see what it would change.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! GPIO providers (DRIVER-MODEL.md §9.3): FreeBSD's `gpio_if` and
+//! GPIO providers (docs/drivers/model.md §9.3): FreeBSD's `gpio_if` and
 //! `gpiobus` pin ownership.
 //!
 //! A GPIO controller's driver implements [`Gpio`] for its pins and
@@ -507,14 +507,14 @@ impl Drop for GpioPins {
 }
 
 impl GpioPins {
-    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    /// What dropping it does, out of line for modules (docs/drivers/modules.md §5.3).
     #[inline(never)]
     fn on_drop(&mut self) {
         if self.held {
             // SAFETY: this relies on the driver model's rule, which the
             // types do not enforce: instances and their grants are dropped
             // only by attach failure or detach, both in thread context with
-            // no spin lock held (DRIVER-MODEL.md §10.2). A claim dropped
+            // no spin lock held (docs/drivers/model.md §10.2). A claim dropped
             // anywhere else would sleep there. Only `drop` calls this.
             let s = unsafe { Sleepable::assume() };
             self.leave(&s);
@@ -522,7 +522,7 @@ impl GpioPins {
     }
 }
 
-/// The `Drop` bodies modules call (docs/MODULES.md §5.3).
+/// The `Drop` bodies modules call (docs/drivers/modules.md §5.3).
 pub(crate) fn exports() {
     export::keep!(GpioPins::on_drop);
 }

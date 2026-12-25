@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! eXtensible Host Controller Interface controllers (`xhci`), on PCI
 //! (class `0c0330`) and on ACPI (`PNP0D10`, as on the Sky1), each with a
-//! `usbus` child (USB.md §4).
+//! `usbus` child (docs/devices/usb-input-vt.md §4).
 //!
 //! - Attach takes the controller from firmware, allocates the device
 //!   context array, scratchpad buffers, the command ring, and one event

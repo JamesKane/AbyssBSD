@@ -3,7 +3,7 @@
 //! Flipping the display's surface (the specification's 08 §2.4): the
 //! firmware's display is adopted as it is, and only the address of the
 //! surface it shows changes. Pitch, format, timing and watermarks stay as
-//! the firmware left them (stage R1 of GRAPHICS.md §16).
+//! the firmware left them (stage R1 of docs/graphics/radeon.md ).
 
 use crate::regs::Window;
 

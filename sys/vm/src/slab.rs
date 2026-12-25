@@ -177,12 +177,12 @@ const CLASSES: [ClassSpec; 15] = [
 ];
 const NCLASSES: usize = CLASSES.len();
 
-/// Zones a heap may have (ADR-0024).
+/// Zones a heap may have (docs/kernel/memory.md §1.3).
 pub const MAX_ZONES: usize = 8;
 /// Classes and zones together: what the per-class state is indexed by.
 const NSLOTS: usize = NCLASSES + MAX_ZONES;
 
-/// A zone: a class of its own for one exact layout (ADR-0024), so that
+/// A zone: a class of its own for one exact layout (docs/kernel/memory.md §1.3), so that
 /// objects of one type lie together whatever other types of their size do
 /// (FreeBSD's `uma` zones). An allocation whose size rounds up to `size`'s
 /// 16-byte granule and whose alignment is `align` is the zone's; every
@@ -508,7 +508,7 @@ impl<S: PageSource, const CPUS: usize> Heap<S, CPUS> {
         Self::with_zones(source, &[])
     }
 
-    /// An empty heap with `zones` (ADR-0024), fixed for its life: an
+    /// An empty heap with `zones` (docs/kernel/memory.md §1.3), fixed for its life: an
     /// object allocated before its zone existed would be freed into it.
     ///
     /// # Panics
@@ -1563,7 +1563,7 @@ mod tests {
         assert_eq!(out, i64::try_from(s.slab_pages).unwrap());
     }
 
-    /// A zone's objects come from slabs of their own (ADR-0024): never
+    /// A zone's objects come from slabs of their own (docs/kernel/memory.md §1.3): never
     /// one a size class's objects are in, whatever those do; an
     /// allocation of the zone's size but another alignment is the size
     /// class's; and everything goes back.

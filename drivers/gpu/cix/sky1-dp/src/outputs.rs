@@ -4,7 +4,7 @@
 //! The device graph orders the display processor after the transmitter it
 //! names (the display driver waits for it by path); the objects pass
 //! through here, by unit number, until the M-G aggregate node takes over
-//! the job (docs/GRAPHICS.md §7.2).
+//! the job (docs/graphics/overview.md §7.2).
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;

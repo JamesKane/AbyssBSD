@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # The build server's isolated test network for bhyve guests
-# (docs/NETWORKING.md §15, ROADMAP P7.0). Run once, as root:
+# (docs/net/networking.md §15, ROADMAP P7.0). Run once, as root:
 #
 #     doas sh tools/netlab/setup-server.sh
 #

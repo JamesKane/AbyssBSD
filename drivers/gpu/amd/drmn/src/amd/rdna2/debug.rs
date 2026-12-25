@@ -625,7 +625,7 @@ impl Amd {
     }
 
     /// Reads the memory, interrupt and doorbell registers the firmware left
-    /// (stage R2.0, docs/GRAPHICS.md §16.6) and logs them: plain reads.
+    /// (stage R2.0, docs/graphics/radeon.md §6) and logs them: plain reads.
     pub(crate) fn memory(&self) -> Result<(), abi::errno::Errno> {
         use abi::errno::Errno;
         let gpu = self.gpu()?;

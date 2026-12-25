@@ -1,4 +1,4 @@
-# The one change to the board's FreeBSD baseline (docs/BUILD-AND-TEST.md,
+# The one change to the board's FreeBSD baseline (docs/dev/build-and-test.md,
 # "Performance on the Orange Pi 6 Plus"), 2026-11-21: rge_transmit_if kept
 # the mbuf when it refused it, though if_transmit consumes it either way,
 # so every frame dropped at a full software queue leaked its cluster

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! What the IORT adds to `acpi0`'s children (docs/IOMMU.md §4.2, §4.3):
+//! What the IORT adds to `acpi0`'s children (docs/drivers/iommu.md §4.2, §4.3):
 //! an `smmu` child per SMMUv3, as FreeBSD's `smmu_acpi_identify` adds
 //! them, and the devices each translates.
 //!
@@ -48,11 +48,11 @@ pub struct SmmuNode {
     /// What the node says.
     pub smmu: SmmuV3,
     /// Its streams with reserved memory (RMR nodes), in table order:
-    /// bypassed before the unit is enabled (docs/IOMMU.md §4.9).
+    /// bypassed before the unit is enabled (docs/drivers/iommu.md §4.9).
     pub reserved: Vec<ReservedStreams>,
     /// The streams of every named component the table maps to it, in
     /// table order, whether or not the namespace has the device:
-    /// `hw.smmu.bypass_named` decides them (IOMMU.md §4.9).
+    /// `hw.smmu.bypass_named` decides them (docs/drivers/iommu.md §4.9).
     pub named: Vec<NamedStreams>,
 }
 
@@ -80,7 +80,7 @@ pub struct NamedStreams {
 impl SmmuNode {
     /// The reserved ranges a device with `streams` may use through a
     /// domain: those of the RMR nodes on this unit that name one of its
-    /// streams and permit remapping (docs/IOMMU.md §4.9).
+    /// streams and permit remapping (docs/drivers/iommu.md §4.9).
     #[must_use]
     pub fn identity_for(&self, streams: &[RangeInclusive<u32>]) -> Vec<(u64, u64)> {
         let mut out: Vec<(u64, u64)> = Vec::new();

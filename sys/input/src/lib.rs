@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The input class (USB.md §6.3): keyboards, as FreeBSD's kbd layer
+//! The input class (docs/devices/usb-input-vt.md §6.3): keyboards, as FreeBSD's kbd layer
 //! presents them, and the system mouse ([`sysmouse`]).
 //!
 //! A keyboard driver (`hkbd`, `vtinput`) registers a [`Keyboard`] and

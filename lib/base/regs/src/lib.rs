@@ -12,7 +12,7 @@
 //! over memory a device shares with the CPU ([`shared`]).
 //!
 //! This crate is one of the few allowed to touch raw device memory
-//! (docs/ENGINEERING.md §4).
+//! (docs/dev/engineering.md §4).
 
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]

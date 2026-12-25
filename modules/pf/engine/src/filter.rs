@@ -1480,7 +1480,7 @@ impl Pf {
             self.tcp_answer(p, on, r, table, (s.ack, ack, RST | ACK));
             return;
         }
-        // An abort, which SCTP would want, is not made (docs/PF.md §9).
+        // An abort, which SCTP would want, is not made (docs/net/pf.md §8).
         if p.proto == proto::SCTP && set.flags & flag::RETURN != 0 {
             return;
         }
@@ -1552,7 +1552,7 @@ impl Pf {
     /// Why there can be none; the packet is dropped, as without its state the
     /// answers to it would be.
     fn begin(&self, new: New<'_>, now: u64) -> Result<Arc<State>, Reason> {
-        // Its associations are not followed (docs/PF.md §9): a state made of
+        // Its associations are not followed (docs/net/pf.md §8): a state made of
         // the ports alone would let through what FreeBSD's does not.
         if new.wire.proto == proto::SCTP {
             return Err(Reason::StateInsert);

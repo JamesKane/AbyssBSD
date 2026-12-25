@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Lists made and stored (docs/ZFS-Z2.md step 7.2): the list a new file starts with, inherited
+//! Lists made and stored (docs/storage/zfs.md §8.6): the list a new file starts with, inherited
 //! from its directory's or made from its mode, as FreeBSD's `zfs_acl_ids_create` makes it
 //! (`zfs_acl_inherit`, `zfs_acl_chmod`, `zfs_mode_compute`), and its stored form (`zfs_acl_t`'s
 //! nodes, which `zfs_mknode` writes with the new object, or `zfs_aclset_common` after it).

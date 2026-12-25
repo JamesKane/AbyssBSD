@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! fdescfs (docs/VFS.md §10.6): every open descriptor of the calling
+//! fdescfs (docs/storage/vfs.md §10.6): every open descriptor of the calling
 //! process as a file, `/dev/fd/N`, as FreeBSD's fdescfs shows them.
 //!
 //! The root (number 1) lists the caller's descriptors; descriptor `N` is

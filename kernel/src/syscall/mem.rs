@@ -561,7 +561,7 @@ pub(super) fn madvise(addr: u64, len: u64, behav: u64) -> SysResult {
 /// the page size's index in `MINCORE_SUPER`, `MINCORE_REFERENCED` (and
 /// `_OTHER`) as the entry's accessed bit says, and `MINCORE_MODIFIED`
 /// (and `_OTHER`) where it is writable, which the hardware's dirty bit,
-/// always set here, does not narrow (docs/compat-deviations.md).
+/// always set here, does not narrow (docs/overview/deviations.md).
 pub(super) fn mincore(s: &Sleepable, addr: u64, len: u64, vec: u64) -> SysResult {
     let first = addr & !(PAGE_SIZE - 1);
     let end = addr

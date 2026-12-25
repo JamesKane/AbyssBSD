@@ -13,7 +13,7 @@
 //! changed. A native driver for the same output adopts the display later
 //! and this one goes away.
 //!
-//! Behavior reference: `docs/GRAPHICS.md` §7.5.
+//! Behavior reference: `docs/graphics/overview.md` §7.5.
 
 #![no_std]
 #![forbid(unsafe_code)]

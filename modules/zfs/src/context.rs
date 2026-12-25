@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! What loading and unloading `zfs.ko` does (docs/ZFS.md §5.8), in the order of FreeBSD's
+//! What loading and unloading `zfs.ko` does (docs/storage/zfs.md §5.4), in the order of FreeBSD's
 //! `zfs_modevent`.
 //!
 //! Behavior reference: OpenZFS's module/os/freebsd/zfs/kmod_core.c.

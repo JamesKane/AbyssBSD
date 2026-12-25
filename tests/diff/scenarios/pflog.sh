@@ -1,4 +1,4 @@
-# pf(4) logs to pflog(4) (docs/PF.md F5): what tcpdump(1) reads there of rules with log, log (all), log (matches), log (to)
+# pf(4) logs to pflog(4) (docs/net/pf.md F5): what tcpdump(1) reads there of rules with log, log (all), log (matches), log (to)
 # and log (user), of anchors and translations, of packets that are dropped after all, and the interfaces themselves.
 kldload pf
 kldload pflog

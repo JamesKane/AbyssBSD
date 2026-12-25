@@ -1,4 +1,4 @@
-# tun(4), tap(4), and bridge(4) (docs/NETWORKING.md §5.5): two VNET jails
+# tun(4), tap(4), and bridge(4) (docs/net/networking.md §5.5): two VNET jails
 # on a bridge of two epairs ping each other and the bridge shows its
 # members and what it learned; a tun in each jail carries IP between them
 # through nc --tun, as FreeBSD's if_tun_test does; a tap is listed closed.

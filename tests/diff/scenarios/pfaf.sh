@@ -1,4 +1,4 @@
-# pf(4) between the IP versions (docs/PF.md F3): af-to both ways, the errors about what went across, and what a state
+# pf(4) between the IP versions (docs/net/pf.md F3): af-to both ways, the errors about what went across, and what a state
 # of two versions looks like. Three VNET jails: one that has only IPv6, the filter between, and one that has only IPv4.
 kldload -n if_epair 2> /dev/null
 kldload pf

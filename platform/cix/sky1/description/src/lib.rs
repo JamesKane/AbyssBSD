@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The CIX Sky1 platform (ADR-0020): what its firmware says outside the
+//! The CIX Sky1 platform (docs/drivers/modules.md §10): what its firmware says outside the
 //! standard ACPI objects.
 //!
 //! - Its lookup tables (`CLKT`, `RSTL`, `RSNL`, `DLKL`, `RSVL`), present
@@ -61,7 +61,7 @@ const REFERENCES: &[(&str, EdgeKind)] = &[
 ];
 
 /// Devices whose memory lies inside another device's window by design,
-/// by `_HID` (DRIVER-MODEL.md §8.1).
+/// by `_HID` (docs/drivers/model.md §8.1).
 pub(crate) const SHARED: &[(&str, &str)] = &[
     (
         "CIXHA004",

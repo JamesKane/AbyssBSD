@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Mailbox providers (DRIVER-MODEL.md §9.3): a doorbell to another
+//! Mailbox providers (docs/drivers/model.md §9.3): a doorbell to another
 //! processor and the message registers beside it.
 //!
 //! A mailbox controller's driver implements [`Mailbox`] and publishes it

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-/* Hangs a Southern Islands GPU on purpose (docs/GRAPHICS.md 18.40): a job on the graphics ring
+/* Hangs a Southern Islands GPU on purpose (docs/graphics/overview.md 18.40): a job on the graphics ring
  * waits for a word of memory that never gets its value. Says after how long the wait for the job
  * came back, and what its context and one that did nothing are told of the reset. Then, with the
  * file and the buffer it had: both contexts are refused, and a new one's job writes to memory.

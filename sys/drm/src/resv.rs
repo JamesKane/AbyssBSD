@@ -6,7 +6,7 @@
 //! them. That is implicit synchronisation, and `DMA_BUF_IOCTL_EXPORT_SYNC_FILE`
 //! and `IMPORT_SYNC_FILE` are how another program takes part in it.
 //!
-//! Behavior reference: docs/GRAPHICS.md §5.1 (`Reservation`).
+//! Behavior reference: docs/graphics/overview.md §5.1 (`Reservation`).
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;

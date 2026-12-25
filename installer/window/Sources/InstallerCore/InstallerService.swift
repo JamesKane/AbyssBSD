@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// How the window reaches `abyss-install --serve` (docs/INSTALLER.md §5.7):
+// How the window reaches `abyss-install --serve` (docs/system/installer.md §4.6):
 // one connection a request, frames on a stream, answers until a final one.
 // The window asks off the main thread; tests and the scene tool answer with a
 // recording instead.

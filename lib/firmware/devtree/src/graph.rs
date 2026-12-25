@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The dependency graph: supplier → consumer edges between device nodes,
-//! from the tree and from firmware (DRIVER-MODEL.md §6).
+//! from the tree and from firmware (docs/drivers/model.md §6).
 //!
 //! One graph orders every transition: a node attaches once its required
 //! suppliers have (and its settle suppliers have settled), and shuts down
@@ -17,7 +17,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-/// What an edge holds the consumer to (DRIVER-MODEL.md §6.1).
+/// What an edge holds the consumer to (docs/drivers/model.md §6.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EdgeKind {
     /// The consumer cannot attach until the supplier has (`_DEP`, a
@@ -38,7 +38,7 @@ pub enum EdgeKind {
     /// failed, or matched by no driver. Then it attaches whatever the
     /// outcome. Ordered as [`EdgeKind::Required`] while the supplier is
     /// attached (an IOMMU and the devices it translates: they run
-    /// untranslated if it does not attach; docs/IOMMU.md §4.3).
+    /// untranslated if it does not attach; docs/drivers/iommu.md §4.3).
     Settle,
 }
 
@@ -124,7 +124,7 @@ pub enum Origin {
     Dma,
     /// A GPIO or serial-bus operation region the consumer's AML uses.
     Region,
-    /// The platform description (DRIVER-MODEL.md §5.5).
+    /// The platform description (docs/drivers/model.md §5.5).
     Platform,
     /// Declared by a driver during attach.
     Driver,
@@ -307,7 +307,7 @@ impl<N: Copy + Ord> Graph<N> {
     /// theirs) at the end, each group in its own shutdown order. Moving a node and all its
     /// suppliers later breaks no edge: a consumer of a moved node is either moved too, or stays
     /// before it. A kernel dump's controller goes last so that a panic during shutdown can
-    /// still be dumped (docs/DUMP.md §6).
+    /// still be dumped (docs/kernel/dumps.md §6).
     pub fn shutdown_order_last(&self, last: N) -> Result<Vec<N>, Cycle<N>> {
         let mut keep = BTreeSet::new();
         let mut stack = alloc::vec![last];

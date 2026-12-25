@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `ktestfs`: a root directory (inode 2) holding a file, `hello` (inode 3), and on a
 //! read-write mount a file `flagged` (inode 4) whose flags change and which can be removed.
-//! It decides as FreeBSD's ZFS does (docs/ZFS-Z2.md §4, K3): an append-only file may be
+//! It decides as FreeBSD's ZFS does (docs/storage/vfs.md §16, K3): an append-only file may be
 //! removed (pjdfstest's `FreeBSD:ZFS` branch of `unlink/09`), an immutable or no-unlink one
 //! may not. A file `data` (inode 5) keeps its contents in the mount's own buffer, beside the
-//! pages, as ZFS keeps its in its cache (docs/ZFS-Z2.md §4, K5): `read` and `write` copy
+//! pages, as ZFS keeps its in its cache (docs/storage/vfs.md §16, K5): `read` and `write` copy
 //! between that buffer and the caller under a lock held across the copy (ZFS's range lock),
 //! taking resident pages first and refreshing them (`mappedread`, `update_pages`), and its
 //! pager fills and writes back under the same lock (`zfs_getpages`, `zfs_putpages`). The mount
@@ -118,7 +118,7 @@ struct Data {
 }
 
 /// `data`'s bytes: the module's own type, so the module makes its own code for it (a generic
-/// instance over a kernel type would be the kernel's to export: docs/MODULES.md §5.3).
+/// instance over a kernel type would be the kernel's to export: docs/drivers/modules.md §5.3).
 struct Bytes(Vec<u8>);
 
 impl core::ops::Deref for Bytes {
@@ -195,7 +195,7 @@ impl Data {
     }
 }
 
-/// Its own `f_fsid` and `st_dev`, as ZFS's come from a dataset (docs/ZFS-Z2.md §4, K7).
+/// Its own `f_fsid` and `st_dev`, as ZFS's come from a dataset (docs/storage/vfs.md §16, K7).
 const FSID: [i32; 2] = [0x6b74_6673, 0x0dd_ba11];
 /// The `st_dev` of its files.
 const DEV: u64 = 0x6b74_6673_0ddb_a11e;

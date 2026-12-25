@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! File data through a VM object's pages (docs/VFS.md §8.1): the page
+//! File data through a VM object's pages (docs/storage/vfs.md §8.1): the page
 //! cache. `read`, `write`, and `mmap` share the object, so a mapping sees
 //! a write at once and nothing is cached twice.
 //!

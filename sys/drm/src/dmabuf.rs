@@ -7,7 +7,7 @@
 //! core of it: export, import, map. Fences, per-device attachments and
 //! cache maintenance between devices come with the fence work.
 //!
-//! Behavior reference: `docs/GRAPHICS.md` §4.4.
+//! Behavior reference: `docs/graphics/overview.md` §4.4.
 
 use alloc::sync::{Arc, Weak};
 

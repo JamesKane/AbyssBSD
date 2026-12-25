@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The USB stick that starts a test machine without another system on its
-//! disk (docs/ONE-REPOSITORY.md section 5). `cargo xtask image --root stick`
+//! disk (docs/system/installing.md §11). `cargo xtask image --root stick`
 //! makes its image; this is the boot case: the stick boots from USB on a
 //! machine whose NVMe disk is blank, and root logs in with `ssh`. Then it
 //! installs AbyssBSD on that disk ([`crate::install::over_ssh`]), which

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The triggers that start and stop a D700's power management
-//! (docs/GRAPHICS.md section 18.27). The driver starts it by itself
+//! (docs/graphics/southern-islands.md §13). The driver starts it by itself
 //! ([`SiPower::start`]) unless `hw.drmn.kms` is 0; each run asked for by a
 //! sysctl is made on its own kernel thread, and waits after it logs a step
 //! and before it makes it, so that a hang names the last one. The order, the

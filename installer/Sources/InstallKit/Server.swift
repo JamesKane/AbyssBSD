@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // Running a step list, and `abyss-install --serve`'s decisions
-// (docs/INSTALLER.md §5.7): who may ask, what each request does, one install
+// (docs/system/installer.md §4.6): who may ask, what each request does, one install
 // at a time. The steps themselves are run by a `StepRunner` (processes and
 // files in `abyss-install`, a recording one in tests), so everything here is
 // tested without a disk.
@@ -26,7 +26,7 @@ public let failureOutputBytes = 4096
 /// Runs `steps` in order, reporting each as it starts, and stops at the first
 /// that fails, unless its failure is ignored (`Step.failureIgnored`). The final event is `done` or `failed`. A step's secret input
 /// (the password hash, or the disk's passphrase) is taken out of anything it printed before that
-/// is reported, with or without its line's end: it must never be shown (§5.5).
+/// is reported, with or without its line's end: it must never be shown (§4.5).
 public func execute(_ steps: [Step], device: String, with runner: some StepRunner,
                     report: (Event) -> Void) -> Event {
     for (i, step) in steps.enumerated() {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The Installer's steps and what the person has chosen (docs/INSTALLER.md
-// §5.7), with no window: which step is showing, what each needs before
+// The Installer's steps and what the person has chosen (docs/system/installer.md
+// §4.6), with no window: which step is showing, what each needs before
 // Continue, and the plan they make. The window draws this; the tests run it.
 
 import CInstallerCrypt
@@ -180,7 +180,7 @@ public struct InstallerModel: Sendable {
         return Plan(disk: DiskChoice(device: d.device, serial: d.serial, bytes: d.bytes), erase: d.contents,
                     layout: layout, swapMiB: swapMiB, hostname: hostname, keymap: keymap, timezone: timezone,
                     account: Account(login: login, fullName: fullName, passwordHash: hash), desktop: desktop,
-                    // The encrypted disk's passphrase is the password itself (INSTALLER.md §3.4).
+                    // The encrypted disk's passphrase is the password itself (docs/system/installer.md §2.4).
                     diskPassphrase: layout == .encryptedZfs ? password : nil,
                     hardwareClock: clockIsUTC ? .utc : .local)
     }

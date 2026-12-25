@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `/dev/bpf` (docs/NETWORKING.md §12): each open is a [`net::bpf::Desc`];
+//! `/dev/bpf` (docs/net/networking.md §12): each open is a [`net::bpf::Desc`];
 //! this is its device side. Reads sleep until the descriptor has a
 //! buffer to return, or its read timeout passes; writes go out of the
 //! interface it is set to; `select` and `kevent` see whether a read

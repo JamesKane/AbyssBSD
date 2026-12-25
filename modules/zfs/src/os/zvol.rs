@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A volume's provider (docs/ZFS-Z3.md §5.4): a disk named `zvol/POOL/NAME`, published through
+//! A volume's provider (docs/storage/zfs.md §10): a disk named `zvol/POOL/NAME`, published through
 //! `sys/storage` where FreeBSD makes a GEOM provider (`volmode=geom`) or a device node
 //! (`volmode=dev`, which no partition table is looked for on).
 //!

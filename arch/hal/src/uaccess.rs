@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! A program's memory as the kernel reaches it: the copies and the single
-//! words that the kernel's `uaccess` is made of (docs/ISA-SEAM.md §5,
+//! words that the kernel's `uaccess` is made of (docs/kernel/isa-seam.md §5,
 //! contract 4).
 //!
 //! Each `arch/<isa>` crate implements [`UserMemory`] on a type without data,

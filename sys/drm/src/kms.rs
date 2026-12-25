@@ -3,7 +3,7 @@
 //! Direct Rendering Manager's name for them), planes, encoders and connectors, with typed
 //! properties, blobs and framebuffers.
 //!
-//! Display hardware is several drivers (GRAPHICS.md §7.2): each publishes
+//! Display hardware is several drivers (docs/graphics/overview.md §7.2): each publishes
 //! a narrow trait for its object, and the aggregate that owns the card
 //! builds the graph with [`KmsBuilder`]. The core owns the state, checks
 //! it (`drivers/gpu/common/kms-check`) and tells the objects to commit.

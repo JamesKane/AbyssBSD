@@ -5,8 +5,8 @@
  * file operations on a device node: the return value, errno, and the value the request gave
  * back. It plays nothing audible (silence is written to the device). Anything that depends on
  * time or on the process (positions, delays, pids, commands) prints only its status. Run on
- * FreeBSD 15.1 by `cargo xtask --remote freebsd-record --sound`, whose output docs/AUDIO.md
- * section 5.2 keeps as the reference the AbyssBSD sound face is compared with.
+ * FreeBSD 15.1 by `cargo xtask --remote freebsd-record --sound`, whose output docs/devices/audio.md
+ * §5.2 keeps as the reference the AbyssBSD sound face is compared with.
  */
 
 #include <sys/types.h>

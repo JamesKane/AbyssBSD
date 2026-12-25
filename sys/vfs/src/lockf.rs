@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Advisory locks (docs/VFS.md §12): `fcntl`'s byte-range locks and
+//! Advisory locks (docs/storage/vfs.md §12): `fcntl`'s byte-range locks and
 //! `flock`'s whole-file ones, in one list per vnode, as FreeBSD keeps them
 //! (so the two kinds conflict with each other).
 //!

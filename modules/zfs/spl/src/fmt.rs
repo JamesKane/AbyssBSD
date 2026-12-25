@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `printf`'s formatting, for the C's kernel messages and strings (docs/ZFS.md §5.1): the
+//! `printf`'s formatting, for the C's kernel messages and strings (docs/storage/zfs.md §4.1): the
 //! conversions OpenZFS uses, over its `va_list`. There is no floating point in the module.
 //!
 //! Behavior reference: sys/kern/subr_prf.c (`kvprintf`); the host tests compare with the host

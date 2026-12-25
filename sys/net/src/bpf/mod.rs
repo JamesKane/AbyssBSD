@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The Berkeley Packet Filter (docs/NETWORKING.md §12): taps on
+//! The Berkeley Packet Filter (docs/net/networking.md §12): taps on
 //! interfaces, and the descriptors `/dev/bpf` opens on them.
 //!
 //! Each interface has a [`Tap`] with its data-link type. A [`Desc`] set to

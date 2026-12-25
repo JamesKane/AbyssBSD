@@ -18,7 +18,7 @@ use abi::errno::Errno;
 use sched::lock::{LockClass, Mutex};
 use sched::{CView, Sleepable, Thread};
 
-/// A thread's kernel stack (docs/ZFS.md §7).
+/// A thread's kernel stack (docs/storage/zfs.md §7).
 const STACK: usize = 32 * 1024;
 
 static STATE_LOCK: LockClass = LockClass::new_untracked("zfs threads");

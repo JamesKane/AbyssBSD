@@ -44,7 +44,7 @@ Pass `--host` if the address built into the command (`xtask/src/deploy.rs`) is n
 entry, and sets BootNext. If it refuses, find out why; do not go round it by hand. `--keep` deletes the previous
 `/boot/kernel.old`, so see first whether someone keeps something there. `--loader` is **not** one-shot.
 
-**Anything else** (`docs/BUILD-AND-TEST.md`, "Trying a kernel for one boot"): put the kernel, its `*.ko` and
+**Anything else** (`docs/dev/build-and-test.md`, "Trying a kernel for one boot"): put the kernel, its `*.ko` and
 `linker.hints` in `/boot/kernel.test`, then `nextboot -k kernel.test`. Modules load only into the kernel of their
 own build. Check the copies' SHA-256.
 

@@ -99,7 +99,7 @@ pub enum Ident {
         /// The channel number.
         channel: u32,
         /// For a graphics card's child, the card's PCI identity: what
-        /// `devmatch` loads its driver by (docs/MODULES.md §8.2).
+        /// `devmatch` loads its driver by (docs/drivers/modules.md §8.2).
         pci: Option<PciIdent>,
     },
     /// An audio function group's sound device, a child with a fixed class (`pcm`) whose location
@@ -161,7 +161,7 @@ pub struct IicIdent {
 }
 
 /// The class of the child `vgapci` adds for an AMD (or unknown) graphics card, and the card's
-/// PCI vendor, which the class's driver is loaded for (docs/MODULES.md §8.2).
+/// PCI vendor, which the class's driver is loaded for (docs/drivers/modules.md §8.2).
 pub const VGA_CHILD_AMD: (&str, u16) = ("drmn-amd", 0x1002);
 /// [`VGA_CHILD_AMD`] for an NVIDIA card.
 pub const VGA_CHILD_NVIDIA: (&str, u16) = ("drmn-nvidia", 0x10de);
@@ -245,7 +245,7 @@ impl Ids {
     }
 }
 
-/// A node's lifecycle state (DRIVER-MODEL.md §4.2).
+/// A node's lifecycle state (docs/drivers/model.md §4.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeState {
     /// Discovered; no driver (yet).
@@ -287,7 +287,7 @@ pub enum WaitReason {
 }
 
 /// Something a driver found it needs during attach, by name: never a
-/// blind retry (DRIVER-MODEL.md §6.2).
+/// blind retry (docs/drivers/model.md §6.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Need {
     /// The node of this firmware path (an ACPI path) must attach first.
@@ -345,7 +345,7 @@ impl From<ResourceError> for AttachError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Busy;
 
-/// How a driver may be entered (DRIVER-MODEL.md §6.5).
+/// How a driver may be entered (docs/drivers/model.md §6.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Concurrency {
     /// The framework serializes thread-context entry points.
@@ -372,7 +372,7 @@ pub enum Announce {
     Quiet,
 }
 
-/// When a device takes its unit (DRIVER-MODEL.md §4.3).
+/// When a device takes its unit (docs/drivers/model.md §4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnitOrder {
     /// When its bus adds it: the order the bus found its children in.
@@ -509,7 +509,7 @@ pub enum LineDetail {
 }
 
 /// A clock, reset, power-domain, GPIO, or I2C line a device consumes, as
-/// its bus read it from firmware (DRIVER-MODEL.md §8.5, §9.3): its driver
+/// its bus read it from firmware (docs/drivers/model.md §8.5, §9.3): its driver
 /// asks for a clock, reset, or domain by name in attach, and for GPIO and
 /// I2C lines by their index among the device's lines of that use.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -541,7 +541,7 @@ impl Ident {
         }
     }
 
-    /// FreeBSD's pnpinfo string for the node (DRIVER-MODEL.md §11.2).
+    /// FreeBSD's pnpinfo string for the node (docs/drivers/model.md §11.2).
     pub fn pnpinfo(&self, out: &mut String) {
         use devtree::strings;
         let _ = match self {

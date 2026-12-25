@@ -1,7 +1,7 @@
 # Orange Pi 6 Plus ground truth
 
-The state of the reference OSes on the Orange Pi 6 Plus (CIX P1 / Sky1, HARDWARE.md §4), captured
-before the board is reimaged for AbyssBSD (ROADMAP P8.0, MULTIUSER.md §15). After the reimage these
+The state of the reference OSes on the Orange Pi 6 Plus (CIX P1 / Sky1, docs/hardware/platforms.md §4), captured
+before the board is reimaged for AbyssBSD (ROADMAP P8.0, docs/hardware/platforms.md ). After the reimage these
 files are the only record of how FreeBSD and Linux saw the hardware.
 
 | Directory | Source |

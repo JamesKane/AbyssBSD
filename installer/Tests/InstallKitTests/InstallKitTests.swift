@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // The plan, the inventory, the safety check and the step list
-// (docs/INSTALLER.md §5). Fixtures/freebsd-z690a.xml is `kern.geom.confxml`
+// (docs/system/installer.md §4). Fixtures/freebsd-z690a.xml is `kern.geom.confxml`
 // from the build server under stock FreeBSD 15.2 (2026-12-20): nda0 holds
 // Windows, nda1 the running ZFS pool, ada0 an earlier AbyssBSD install (its
 // `abyssefi` and `abyssroot` labels), cd0 an empty drive.

@@ -1,6 +1,6 @@
 # Mac Pro (Late 2013, `MacPro6,1`) ground truth
 
-How FreeBSD 16-CURRENT and macOS see the Mac Pro (HARDWARE.md §9, docs/MACPRO.md MP0), for the
+How FreeBSD 16-CURRENT and macOS see the Mac Pro (docs/hardware/macpro.md §1, docs/hardware/macpro.md MP0), for the
 ACPI corpus tests of MP2 and the device-tree comparison of the track's exit.
 
 The FreeBSD-fork project (`https://github.com/JamesKane/AbyssBSD`) captured it on 2026-11-27 from its FreeBSD stick and from
@@ -24,7 +24,7 @@ built 2026-11-26, `__FreeBSD_version` 1600034; see `uname.txt`), not stock 16-CU
 Each FreeBSD directory has `pciconf -lvc`, `devinfo -rv`, `dmesg.boot`, `kenv`, `uname`,
 `loader.conf`, `usbconfig`, `efivar -l`, `efibootmgr -v` and `apic.txt`.
 
-What it settled (HARDWARE.md §9 has the rows):
+What it settled (docs/hardware/macpro.md §1 has the rows):
 - `bge0`/`bge1`: device `14e4:1682`, CHIP ID 0x57766000 (ASIC rev 0x57766), PHY OUI 0x001be9
   model 0x24 rev 0. The bootcode answers the reset handshake.
 - With `apple_darwin_osi=0`, all three Thunderbolt 2 controllers disappear (21 PCI functions).

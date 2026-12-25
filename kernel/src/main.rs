@@ -7,7 +7,7 @@
 //! ending with a deliberate fatal page fault to prove the trap reporting.
 //!
 //! This crate is glue and init order; subsystems live in their own crates
-//! (docs/ARCHITECTURE.md §2).
+//! (docs/overview/architecture.md §2).
 
 #![no_std]
 #![no_main]
@@ -206,7 +206,7 @@ fn kmain(boot_info: PhysAddr) -> ! {
     // The loader's variables, before any bus or driver attaches: FreeBSD
     // has its static environment from early boot (`init_static_kenv`), and
     // `acpi` reads `smbios.system.maker` and its tunables as it attaches
-    // (ADR-0027).
+    // (docs/drivers/modules.md §10.1).
     kenv::init();
     mm::reservations_from_env();
     random::init();

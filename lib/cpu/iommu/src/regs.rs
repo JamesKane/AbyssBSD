@@ -761,7 +761,7 @@ pub struct MemAttrs {
 }
 
 impl MemAttrs {
-    /// Write-back, inner shareable: for a coherent SMMU (docs/IOMMU.md
+    /// Write-back, inner shareable: for a coherent SMMU (docs/drivers/iommu.md
     /// §4.7, the board port's `67d6727be10`).
     pub const COHERENT: Self = Self {
         inner: Cacheability::WriteBack,
@@ -1220,7 +1220,7 @@ mod tests {
     }
 
     /// QEMU 10.2's SMMUv3, as `virt,iommu=smmuv3` reads (the driver's
-    /// `bootverbose` line, IOMMU.md §14): two-level stream tables,
+    /// `bootverbose` line, docs/drivers/iommu.md §4.2): two-level stream tables,
     /// terminate model, little-endian, AArch64 tables, stages 1 and 2,
     /// coherent, ASID16, VMID16, 16-bit stream IDs; range invalidation;
     /// 44-bit output, every granule.

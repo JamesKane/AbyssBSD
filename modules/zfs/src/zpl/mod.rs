@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The ZFS POSIX layer's operating-system half: the `zfs` file system type, its mounts
-//! (`zfsvfs_t`) and files (`znode_t`), on the VFS (docs/ZFS-Z2.md).
+//! (`zfsvfs_t`) and files (`znode_t`), on the VFS (docs/storage/zfs.md).
 //!
 //! Behavior reference: sys/contrib/openzfs/module/os/freebsd/zfs/zfs_vfsops.c,
 //! zfs_znode_os.c and zfs_vnops_os.c.

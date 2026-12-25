@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The GICv3 Interrupt Translation Service: message-signalled interrupts
-//! on arm64 (DRIVER-MODEL.md §8.3).
+//! on arm64 (docs/drivers/model.md §8.3).
 //!
 //! A function's MSI-X write to the ITS's translation register carries its
 //! device ID (its requester ID, mapped through IORT) and the message data,

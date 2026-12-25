@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The model of `bus::gate` (docs/DRIVER-MODEL.md §9.2): the kernel's own
+//! The model of `bus::gate` (docs/drivers/model.md §9.2): the kernel's own
 //! `Gate` and `PerCpuCounter`, over the checker's atomics.
 //!
 //! What must hold: when `revoke` returns, no call is inside, everything the
@@ -130,7 +130,7 @@ fn both_fences_are_needed() {
     races(run(gate_revoke_without_fence::model(1)));
 }
 
-/// The bug of docs/UNSAFE-REVIEW.md: it takes a second call to hide the first.
+/// The bug of docs/dev/unsafe-review.md: it takes a second call to hide the first.
 #[test]
 fn a_refused_call_must_leave_where_it_entered() {
     run(gate_refused_leaves_elsewhere::model(1)).unwrap_or_else(|f| panic!("{f}"));

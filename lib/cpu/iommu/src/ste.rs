@@ -2,7 +2,7 @@
 //! Stream table entries, level-1 stream table descriptors, and where a
 //! StreamID's STE lives (Arm IHI 0070 §5.1, §5.2, §3.3).
 //!
-//! The configurations the design uses (docs/IOMMU.md §4.7, §4.9):
+//! The configurations the design uses (docs/drivers/iommu.md §4.7, §4.9):
 //! invalid (the SMMU raises `C_BAD_STE`), abort (traffic terminated
 //! silently), bypass (RMR streams and pass-through contexts), and stage 1
 //! through a single context descriptor, stage 2 bypassed. Substreams,
@@ -220,7 +220,7 @@ impl Geometry {
 
     /// The form for `sid_bits` StreamID bits: linear when the table is at
     /// most `max_linear_log2` STEs, else two-level with [`Self::SPLIT`]
-    /// (docs/IOMMU.md §4.7). `two_level` is whether the SMMU supports it.
+    /// (docs/drivers/iommu.md §4.7). `two_level` is whether the SMMU supports it.
     #[must_use]
     pub const fn choose(sid_bits: u8, two_level: bool, max_linear_log2: u8) -> Self {
         if !two_level || sid_bits <= max_linear_log2 {
@@ -236,7 +236,7 @@ impl Geometry {
     /// The most level-1 descriptors a two-level table has: FreeBSD's
     /// `STRTAB_L1_SZ_SHIFT` (a 1 MiB level-1 table), so 25 StreamID bits
     /// with [`Self::SPLIT`]; the board's 32-bit StreamIDs are covered
-    /// that far, as on FreeBSD and Linux (docs/IOMMU.md §3.2).
+    /// that far, as on FreeBSD and Linux (docs/drivers/iommu.md §3.2).
     pub const L1_MAX_LOG2: u8 = 17;
     /// The largest linear table: 2^16 STEs (4 MiB), for an SMMU without
     /// two-level tables but with many StreamID bits (FreeBSD would size
@@ -403,7 +403,7 @@ mod tests {
 
     #[test]
     fn geometry() {
-        // The board: 32 SID bits, two levels (docs/IOMMU.md §3.2).
+        // The board: 32 SID bits, two levels (docs/drivers/iommu.md §3.2).
         let g = Geometry::choose(32, true, 16);
         assert_eq!(
             g,

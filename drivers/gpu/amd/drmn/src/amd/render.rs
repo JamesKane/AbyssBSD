@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The `amdgpu` render interface (stages R4.5 to R4.7 of docs/GRAPHICS.md
-//! §16, specification 09): what `libdrm_amdgpu` and Mesa's `radeonsi` ask of
+//! The `amdgpu` render interface (stages R4.5 to R4.7 of docs/graphics/radeon.md
+//! , specification 09): what `libdrm_amdgpu` and Mesa's `radeonsi` ask of
 //! the kernel. Each open file has its own GPU address space; command
 //! submission puts a job on one of the engines' rings, and a fence word says
 //! how far the ring got.

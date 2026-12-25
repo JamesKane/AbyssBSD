@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Attributes changed (docs/ZFS-Z2.md step 7.5): `zfs_setattr` under its C name and FreeBSD's
+//! Attributes changed (docs/storage/zfs.md §8.4): `zfs_setattr` under its C name and FreeBSD's
 //! signature, as `zfs_replay.c` calls it, and as the node operation does
 //! (`zfs_freebsd_setattr`, which makes `chflags`' flags the optional attributes); a file's
 //! size changed (`zfs_freesp` and what it calls, `zfs_space` for replay); the optional

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Translation domains (docs/IOMMU.md §4.4–§4.7): one per context, as
+//! Translation domains (docs/drivers/iommu.md §4.4–§4.7): one per context, as
 //! FreeBSD's arm64 `iommu_get_ctx` has it. A [`Domain`] owns an IOVA space
 //! (`iommu::gas`) and the I/O page tables its unit walks (`pt::smmu`
 //! descriptors in frames from [`DmaMemory`]), and is what `vm::dma`'s IOMMU
@@ -8,9 +8,9 @@
 //! - **Map**: the lowest IOVA range the tag's constraints allow, guard
 //!   pages around it; the pages entered under the domain's table lock; then
 //!   the unit's TLB entries for the range invalidated and a sync awaited,
-//!   as FreeBSD's `smmu_map` does (whether a map needs that is stage 6's
-//!   question, §8).
-//! - **Unmap is strict** (DRIVER-MODEL.md §8.4 rule 3): the entries are
+//!   as FreeBSD's `smmu_map` does (whether a map needs that is not
+//!   established).
+//! - **Unmap is strict** (docs/drivers/model.md §8.4 rule 3): the entries are
 //!   cleared, the unit invalidates them and syncs (one sync for all of a
 //!   mapping's pages), and only then is the IOVA range free for reuse. If
 //!   the unit cannot confirm the invalidation, the range is never reused.
@@ -276,7 +276,7 @@ impl Domain {
 
     /// Maps `[start, end)` (rounded out to pages) to the same physical
     /// addresses: reserved memory a device already uses by address (an
-    /// RMR range, docs/IOMMU.md §4.9), entered before the device's streams
+    /// RMR range, docs/drivers/iommu.md §4.9), entered before the device's streams
     /// switch to this domain so its traffic does not stop. The space never
     /// hands the range out. Ranges that overlap an earlier identity range
     /// are clipped to what is new.

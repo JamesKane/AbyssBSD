@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Repository rules that the compiler cannot check (docs/ENGINEERING.md):
-//! no dependencies from outside the workspace (ADR-0002), an SPDX
-//! header on every source file (ADR-0007): BSD-2-Clause, or MIT or ISC with
+//! Repository rules that the compiler cannot check (docs/dev/engineering.md):
+//! no dependencies from outside the workspace (docs/dev/engineering.md §2), an SPDX
+//! header on every source file (docs/dev/engineering.md §7): BSD-2-Clause, or MIT or ISC with
 //! the original copyright notice for a file derived from source under it,
-//! and no vendor in the generic ACPI crates (ADR-0020).
+//! and no vendor in the generic ACPI crates (docs/drivers/modules.md §10).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ pub(crate) fn check() -> Result<()> {
 }
 
 /// `sched::Current` lends the running thread for as long as the value
-/// lives, and a leaked one would lend it for ever (docs/HARDENING.md §5).
+/// lives, and a leaked one would lend it for ever (docs/kernel/hardening.md §5).
 /// Outside the scheduler no line names the type by its path (so no field
 /// or static is declared to hold one), and none hands `sched::current()`
 /// straight to something that keeps or leaks it. A check of the idioms,
@@ -116,7 +116,7 @@ fn current_violations(sources: &[(String, String)]) -> Vec<String> {
     out
 }
 
-/// The crates that must name no vendor (ADR-0020): platform knowledge
+/// The crates that must name no vendor (docs/drivers/modules.md §10): platform knowledge
 /// lives in `platform/<vendor>/<soc>`.
 const VENDOR_FREE: &[&str] = &[
     "sys/acpi/src/",
@@ -148,7 +148,7 @@ fn vendor_violations(sources: &[(String, String)]) -> Vec<String> {
             let code = line.split("//").next().unwrap_or("");
             if let Some(v) = VENDOR_NAMES.iter().find(|v| code.contains(*v)) {
                 out.push(format!(
-                    "{path}:{}: `{v}` in a vendor-free crate (ADR-0020); it belongs in platform/<vendor>/<soc>",
+                    "{path}:{}: `{v}` in a vendor-free crate (docs/drivers/modules.md §10); it belongs in platform/<vendor>/<soc>",
                     n + 1
                 ));
             }

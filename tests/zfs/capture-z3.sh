@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# Captures stage Z3's ground truth on a FreeBSD 15.2 machine with ZFS (docs/ZFS-Z3.md §3): a pool
+# Captures stage Z3's ground truth on a FreeBSD 15.2 machine with ZFS (docs/storage/zfs.md §14): a pool
 # with snapshots, a clone and bookmarks and the `.zfs` directory as FreeBSD lists it; send streams
 # with the listings of what receives them; a pool with volumes; pools with encrypted datasets,
 # their keys and a raw stream.

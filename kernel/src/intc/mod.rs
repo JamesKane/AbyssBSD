@@ -2,7 +2,7 @@
 //! Interrupt controllers and dispatch.
 //!
 //! Each architecture's controllers and what they need done are in a file of
-//! its own, behind one trait, [`Controller`] (docs/ISA-SEAM.md §5,
+//! its own, behind one trait, [`Controller`] (docs/kernel/isa-seam.md §5,
 //! contract 5). Its timer is `hal::clock::Clock`'s.
 //!
 //! Device interrupts go through `sys/irq`'s handler table: this module

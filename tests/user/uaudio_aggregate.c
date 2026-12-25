@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * uaudio_aggregate: two USB audio devices as one (docs/AUDIO.md section 4.5). Runs only in the
+ * uaudio_aggregate: two USB audio devices as one (docs/devices/audio.md §4.5). Runs only in the
  * case that sets `abyss.test.aggregate` (`x86_64-uaudio-aggregate`), with two devices whose
  * output QEMU writes to two files. Makes the aggregate of pcm0 and pcm1 through
  * kern.abyss.snd_aggregate, plays two seconds of four channels on it (1 kHz on the first

@@ -101,7 +101,7 @@ pub(crate) fn loader(arch: Arch, opts: Options) -> Result<PathBuf> {
 }
 
 /// Builds the kernel and its modules in one Cargo invocation, so that the crates they share are
-/// compiled identically (docs/MODULES.md §6.1), links the modules, and writes the kernel's
+/// compiled identically (docs/drivers/modules.md §6.1), links the modules, and writes the kernel's
 /// export table.
 fn kernel(arch: Arch, opts: Options) -> Result<(PathBuf, String)> {
     let target = arch.kernel_target();

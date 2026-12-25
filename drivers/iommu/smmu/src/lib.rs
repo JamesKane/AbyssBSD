@@ -1,37 +1,36 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `smmu`: the Arm SMMUv3 (Arm IHI 0070) as the IORT describes it, a
-//! child of `acpi0` (docs/IOMMU.md).
+//! child of `acpi0` (docs/drivers/iommu.md).
 //!
 //! The driver probes, claims its registers and its event, sync, and gerror
 //! interrupts (not PRI, as FreeBSD), and reads the identification
-//! registers. Then, with DMA translation on (`hw.iommu.dma`, IOMMU.md
-//! §4.12) and the features it needs, it runs the SMMU (stage 2 of IOMMU.md
-//! §8; [`unit`]):
+//! registers. Then, with DMA translation on (`hw.iommu.dma`, docs/drivers/iommu.md
+//! §4.12) and the features it needs, it runs the SMMU (docs/drivers/iommu.md
+//! §4.7; [`unit`]):
 //!
 //! - Every stream starts invalid: DMA from a device nobody gave a context
 //!   aborts, with a `C_BAD_STE` event.
 //! - The streams with reserved memory (IORT RMR nodes) are bypassed before
 //!   the unit is enabled, and FreeBSD's `N streams bypassed (reserved
 //!   memory)` reports them; so are named components' streams with
-//!   `hw.smmu.bypass_named=1` (IOMMU.md §4.9).
+//!   `hw.smmu.bypass_named=1` (docs/drivers/iommu.md §4.9).
 //! - It publishes a [`bus::iommu::Iommu`] provider. The broker asks it for
 //!   a device's context when the device first needs DMA (its tag or MSI),
-//!   and it makes one per stream (stage 3): a translated context is a
+//!   and it makes one per stream: a translated context is a
 //!   `sys/iommu` domain with its own ASID and context descriptor, the
-//!   stream's STE pointing at it (stage 1); a pass-through one (FreeBSD's
+//!   stream's STE pointing at it; a pass-through one (FreeBSD's
 //!   disabled requesters, a virtio device using physical addresses) a
 //!   bypass STE. Domains reach the unit for their invalidations
 //!   ([`iommu_framework::domain::Invalidate`]). `dev.smmu.N.dma` says
-//!   whether it translates: `hw.iommu.dma`, while message-signalled
-//!   interrupts are off (until stage 4 maps the ITS doorbell, IOMMU.md
-//!   §16).
+//!   whether it translates (`hw.iommu.dma`); message-signalled
+//!   interrupts go through the same domain (docs/drivers/iommu.md §4.8).
 //! - Its event lines name the device whose context the stream is
-//!   (IOMMU.md §4.10).
+//!   (docs/drivers/iommu.md §4.10).
 //! - Events are drained in the event interrupt's thread and printed as
 //!   FreeBSD's `smmu_print_event` does, rate-limited per stream; global
 //!   errors are acknowledged, a refused command skipped.
 //! - At shutdown (after every device it translates has stopped) it turns
-//!   the SMMU off and leaves `GBPA` as firmware had it (IOMMU.md §4.11).
+//!   the SMMU off and leaves `GBPA` as firmware had it (docs/drivers/iommu.md §4.11).
 //!
 //! With `hw.iommu.dma=0` the unit attaches, prints the board port's `left
 //! disabled: DMA translation is off (hw.iommu.dma)`, and leaves the
@@ -44,7 +43,7 @@
 //! - It refuses a voluntary detach: the devices it translates depend on
 //!   it.
 //! - `hw.smmu.bypass_named` (`CTLFLAG_RDTUN`, 0): what becomes of the
-//!   streams of named components without a driver (IOMMU.md §4.9).
+//!   streams of named components without a driver (docs/drivers/iommu.md §4.9).
 //!
 //! Behavior reference: sys/arm64/iommu/smmu.c, smmu_acpi.c (and the
 //! user's branch orangepi-6-plus of them).
@@ -166,7 +165,7 @@ impl Idr {
     }
 }
 
-/// The streams that bypass the SMMU from the start (IOMMU.md §4.9): every
+/// The streams that bypass the SMMU from the start (docs/drivers/iommu.md §4.9): every
 /// RMR stream on it, and with `named` every named component's, without
 /// duplicates, in table order. The `bootverbose` line for each.
 #[must_use]
@@ -293,7 +292,7 @@ pub struct StreamEvents {
 }
 
 /// How many events of one stream are printed per second; the rest are
-/// counted (IOMMU.md §4.10).
+/// counted (docs/drivers/iommu.md §4.10).
 pub const EVENTS_PER_SECOND: u32 = 5;
 
 /// A stream's context: translated through a domain, or pass-through.
@@ -420,7 +419,7 @@ where
     /// as FreeBSD's `smmu_print_event` does (the record's 32-bit words,
     /// then the stream's STE), at most [`EVENTS_PER_SECOND`] per stream,
     /// each led by the line naming the device whose context the stream is
-    /// (IOMMU.md §4.10).
+    /// (docs/drivers/iommu.md §4.10).
     fn drain_events(&self) {
         type Dump = (Option<u64>, Option<[u64; STE_WORDS]>);
         let mut seen: Vec<(Event, [u64; EVENT_WORDS], Dump)> = Vec::new();
@@ -603,7 +602,7 @@ where
     /// One context for all `streams` of a device (an IORT named
     /// component), in one domain whose `identity` ranges are mapped to
     /// themselves before any stream leaves bypass: a display controller
-    /// scanning out firmware's framebuffer keeps scanning (docs/IOMMU.md
+    /// scanning out firmware's framebuffer keeps scanning (docs/drivers/iommu.md
     /// §4.9). Streams a context already covers share it.
     fn group_context(
         &self,
@@ -957,7 +956,7 @@ impl Driver for Smmu {
             })?;
             // Page tables come from the same memory, within the unit's
             // reach; contexts translate under `hw.iommu.dma`, their MSIs
-            // too (IOMMU.md §4.8).
+            // too (docs/drivers/iommu.md §4.8).
             if iommu_framework::dma() {
                 tables = Some(tag.memory());
             }

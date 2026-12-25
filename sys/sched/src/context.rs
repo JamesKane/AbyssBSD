@@ -6,7 +6,7 @@
 //! thread context has. Each thread's entry function receives one from the
 //! scheduler; interrupt handlers receive an [`IrqCx`] instead, which cannot
 //! produce one. Blocking in a timer callback or an interrupt filter is
-//! then a type error rather than a hang (docs/DRIVER-MODEL.md §6.6). The
+//! then a type error rather than a hang (docs/drivers/model.md §6.6). The
 //! tokens are zero-sized and neither `Send` nor `Sync`, so they cannot
 //! leave the context they describe.
 //!

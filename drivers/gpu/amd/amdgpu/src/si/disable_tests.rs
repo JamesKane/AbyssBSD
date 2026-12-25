@@ -405,7 +405,7 @@ fn the_fans_steps_go_with_the_fan() {
 /// What shutting down does not put back: the ordinary registers that hold
 /// something else after a start, a switch and a shutdown than before the
 /// start. (The model keeps no register the sequences only read.) Listed in
-/// docs/GRAPHICS.md section 18.26.
+/// docs/graphics/southern-islands.md §9.
 #[test]
 fn what_a_shutdown_leaves_changed() {
     on_model(1, |mac, design, model, hw| {

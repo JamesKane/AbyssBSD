@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! ISO 9660 (docs/VFS.md §10.7): the engine behind the kernel's cd9660,
+//! ISO 9660 (docs/storage/vfs.md §10.7): the engine behind the kernel's cd9660,
 //! over a [`BlockIo`] as `lib/fs/ufs` and `lib/fs/fat` are, read-only. It reads
 //! what FreeBSD 15.1's cd9660 reads, and names, numbers, and describes
 //! files as it does:

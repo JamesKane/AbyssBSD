@@ -824,7 +824,7 @@ impl File {
             FileKind::Socket(so) => socket::filter(&so.so, kev),
             FileKind::Inet(so) => inet::filter(&so.so, kev),
             FileKind::Netlink(nl) => nl.kqfilter(kev),
-            // No `EVFILT_JAILDESC` yet (docs/compat-deviations.md).
+            // No `EVFILT_JAILDESC` yet (docs/overview/deviations.md).
             FileKind::Process(_)
             | FileKind::Jail(_)
             | FileKind::Shm(_)

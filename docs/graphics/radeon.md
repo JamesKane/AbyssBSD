@@ -1,0 +1,164 @@
+# Radeon (RDNA2: Raphael, then Navi 22)
+
+Status: partly built
+
+The `amdgpu` driver for RDNA2. The Radeon 610M (Raphael, `1002:164e`) on the X870E drives the display from the monitor's EDID, runs `radeonsi` on a render node and Sway with hardware rendering. The Navi 22 (Z690-A) is not started. Specification: `~/Projects/OS/chinese-wall/specs/amd-rdna2` (sections 01 to 12; every source MIT). General design: [overview.md](overview.md).
+
+Code: `drivers/gpu/amd/amdgpu` (hardware, MIT with AMD's notices), `drivers/gpu/amd/drmn` (kernel half, the module `amdgpu`; "drmn" is the kernel's render driver name), `drivers/gpu/amd/kms` (display card), `drivers/gpu/vgapci`.
+
+## 1. Hardware facts
+
+- `vgapci` maps the register window (BAR5), doorbells (BAR2) and video memory window (BAR0) and adds `drmn`, which reads VRAM size (512 MiB) and the security processor's ready bit and declines a device that answers all ones. Attach writes nothing but turning bus mastering off (firmware leaves it on); it is turned on once the translation hubs are set up.
+- IP blocks (discovery table in the last 64 KiB of video memory, read by index registers): GC 10.3.6, SDMA 5.2.6, DMU 3.1.5, PSP/SMU 13.0.5, interrupt handler 5.2.1, host data path 5.2.0, bus interface 7.3.0.
+- Video memory is carved from system memory: `DCN_VM_FB_OFFSET` `0x1840`, so it is system physical `0x1840000000`, GPU address `0xF400000000`. BAR0 is a write-combining window onto its first 256 MiB.
+- The loader's GOP framebuffer is the first 8,294,400 bytes of it; comparing the loader's base with BAR0 tells whether the picture is this device's.
+- Firmware owns video memory from 0 to the end of the GOP surface (9 MiB) and the top 2 MiB (from `0x1fe00000`).
+- The firmware's display is pipe 0 only, 1920x1080 in 2200x1125 total, linear ARGB, pitch 7,680, at the start of video memory, encoder in DVI mode; the display microcontroller (DMCUB) runs the platform's firmware (`SCRATCH0` `0x42`). Page tables are off at handover on both hubs. Capture: `tests/corpus/x870e/abyssbsd/raphael-drmn1-memory.txt`.
+
+**Video memory layout** (BAR0 offsets; host test `layout` in `gcring.rs` checks no overlap):
+
+| At | What |
+|---|---|
+| 0 | firmware's surface (console) |
+| 9 to 128 MiB | two scan-out surfaces, mode-set scratch |
+| 128 MiB | interrupt ring (64 KiB) and write-back slot, used only if the system-memory one cannot be set up |
+| 144 MiB | GART table (2 MiB, physical `0x1849000000`) |
+| 160 / 161 MiB | security processor's ring, command and fence buffers / staging buffer |
+| 161 to 165 MiB | display firmware image and windows |
+| 170 MiB | graphics ring, report words, clear-state buffer |
+| 171 MiB | kernel interface queue |
+| 172, 173 MiB | test page tables |
+| 174 MiB | DMA ring |
+| 175 MiB | eight compute rings (128 KiB each) |
+| 176 MiB | page-table pools |
+| 192 MiB | per-file fence-packet pages (1 MiB a file) |
+| 200 MiB | metrics table |
+| 224 to 256 MiB | buffer pool (§10) |
+| `0x1e000000` | trusted memory zone (10 MiB) |
+| `0x1fe00000` | firmware's (top 2 MiB) |
+
+System memory through the GART holds the fence words (`0x3000_0000`, snooped, 64 bytes apart) and the interrupt handler's ring and write-back word (`0x3100_0000`). The spacing matters: a hung graphics job's fence packet, run at queue reset, writes 16 bytes past its address.
+
+## 2. Display and the KMS card
+
+### 2.1 Scan-out
+
+- The card registers only if the firmware's display is running (timing generator on, surface at the start of video memory) and the console's framebuffer is the start of this device's BAR0. `hw.drmn.kms=0` disables it. It registers as `dri/card1` and retires the firmware card.
+- CPU path: BAR0 granted by `AttachCx::mmio_bytes_console` (write-combining); writes need the host-data-path flush before the display reads them.
+- A flip writes the surface address (high, then low which latches: `HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH` `0xeb2c`, `_ADDRESS` `0xeb28`) and polls flip-pending; 3 to 10 ms, never blanks.
+- Buffers laid out as the mode reads them (plane at the corner, pitch = width, offset 0) are **shown in place**; others are copied (forced opaque) into the back one of two video-memory surfaces. A plane smaller than the screen is refused; a frame of another size than the mode is refused.
+- **In place** (`scanout.rs`): the display hub's context 0 is a copy of the GART (`DCN_VM_CONTEXT0_CNTL` `0xe864` = 0, start 0, end `0x3ffff`, base `0xe868`/`0xe86c` = table address with VALID, low half last and polled; `HUBPREQ0_DCN_VM_MX_L1_TLB_CNTL` `0xec0c` = `0x19`). A buffer exactly the firmware's surface is mapped into one of two 16 MiB GART slots (`0x2000_0000`, `0x2100_0000`; uncached, not snooped), written back from caches (`DmaMemory::clean`, `clflush`), VMID 0 invalidated, address flipped. The `Gem` is held until the display moved off. Only the firmware's surface size, pitch and 1080p60 qualify.
+
+### 2.2 Vertical blank, console and panic
+
+- Frame-start interrupt (§3); the core's timer is the fallback. Measured 59.998 Hz against 60.000.
+- Turning the controller off, or the last client of the card's node closing (`DrmDriver::last_close`; render nodes do not count), scans the console's surface again. `stop` does so for every reason except `Shutdown` and `Reset`, across which the last frame stays.
+- `panic_restore` points the display at the firmware's surface with two register writes, no lock, no wait (`dev.drmn.<unit>.panic_restore` tests it).
+
+### 2.3 Modes, monitor and hot plug
+
+- The connector reads EDID over DDC at attach (`Amd::read_sink`) and offers those of seven CTA-861 modes (16, 31, 4, 19, 3, 18, 1: 1080p60/50, 720p60/50, 480p, 576p, 640x480) that EDID lists (pixel clock included), native preferred, else 1080p60; without a usable EDID the whole table. `dev.drmn.<unit>.sink` shows it.
+- Hot plug: thread `amd-hpd` reads the sense of HPD0 (`0x14f50` bit 1) every 250 ms and needs four agreeing reads; the line's interrupt (IH client 4, source 9; control `0x14f54`, enable bit 16, ack bit 0, polarity bit 8) wakes it at once, and the handler flips polarity (level-type) and re-arms after a chip reset (`Irq::restart`). A line disconnected at start (unwired) is left alone and the connector stays connected. Unplug forgets the EDID; replug reads it again and **trains the link again** (`Amd::relink_now`: transmitter off, pixel clock, stream setup, front end reconnect, transmitter on; loading display firmware if needed). Without retraining the replugged monitor shows green noise. The other four lines are read once a second and changes logged.
+- The notification is sent after the link is trained.
+- **Lost-link recovery:** once a second, if the link was healthy since the last mode set, the FIFO (`DIG_FIFO_STATUS` `0x15544`: bit 29 calibrated, bit 0 level error; `0x22099000` healthy) is read; three bad reads retrain, up to three times, then it is logged and left. It restores the working link's saved front-end connection. Test: `dev.drmn.<unit>.link_break`.
+
+## 3. Interrupts, translation hubs, doorbells
+
+- One MSI message. The interrupt handler's ring is 64 KiB (2,048 entries, write-back slot after) in system memory through the GART, snooped; its read pointer is published by doorbell (BAR2 byte `0xbc0`). Entries: client 4 source `0x3c` = frame start (`OTG0_OTG_GLOBAL_SYNC_STATUS` bit 0 enables, bit 4 clears); client `0x14` source 181 = graphics fence; client 8 source 224 = DMA trap. `dev.drmn.<unit>.irq` counts.
+- Hubs (`gmc.rs`, order of spec 05 §5.1): both get the GART flat table, AGP off, dummy page, L1 buffer and a read-modify-write of L2 (keeps firmware's ECO bits), context 0 (`0x007ffe01`, L2 `0x00080e01`, L1 `0x00001d59`), fifteen user contexts and the invalidation engines. The graphics hub (GFXHUB) first, then the memory hub (MMHUB, shared with the display), checking the frame counter after each step. GART is 2 MiB (1 GiB of GPU space) plus a dummy page from a 44-bit DMA tag. Invalidation uses engine 17 with the memory hub semaphore.
+- Doorbells (`doorbell.rs`): `RCC_DOORBELL_APER_EN`, the handler's range (dword `0x2f0`, 2) and DMA's (RSMU `0x500ef0`) programmed via NBIF index/data (`0x50`/`0x54`, index restored).
+- Left as firmware set them, unlike Linux: L1 TLB control `0x501`, fault control 2, AGP window registers.
+
+## 4. Security processor, firmware and power
+
+- **PSP** (13.0.5): the secure OS already runs (`C2PMSG_81` nonzero). The driver creates the ring (MP0 `C2PMSG_64`, `_67`, `_69` to `_71`; 64-byte frames), loads `psp_13_0_5_toc.bin` (offset `0x100`, 1,536 bytes, command `0x20`), sets up the trusted memory zone (`0x05`, flags 2, `0xa00000` bytes at `0xf41e000000`). Every buffer is in video memory. Teardown destroys the zone (command `0x07`) then the ring (`DESTROY_RINGS` `0x00030000`); a chip reset needs it because the security processor survives mode-2 reset.
+- **Firmware files** are read by `kernel/src/firmware_files.rs` on a kernel thread (a sysctl writer cannot sleep), found as FreeBSD finds them: for each name LinuxKPI's `request_firmware` tries, the module `<name>.ko` (image between `_binary_<name>_start` and `_end`, `sys/tools/fw_stub.awk`), then `/boot/firmware/<name>`, then `/lib/firmware/<name>`. The modules are FreeBSD's `gpu-firmware-amd-kmod` packages, carried on the medium and installed as `fwget(8)` names them.
+- **Engine firmware** (`gcfw.rs`): 12 images in PSP order (SDMA0, CE, PFP, ME, MEC1, MEC2, restore lists CNTL, GPM, SRM, IRAM, DRAM, RLC_G), then autoload, done when `RLC_RLCS_BOOTLOAD_STATUS` is `0xc0000001` and `CP_STAT` 0. Processors stay halted until released. Vendor file sizes are checked (`AMDGPU_FIRMWARE_DIR`).
+- **Power firmware** (`smu.rs`): mailbox via `PCIE_INDEX2`/`DATA2` (`0x38`/`0x3c`), flags `0x3b10024`, message `0x3b10508`, response `0x3b10984`, argument `0x3b10988`. Messages: 2 version, 25 interface, 10 graphics reset, 15 clock, 16 features, 11/12/13 driver table (metrics, id 7). No message is needed to run at firmware clocks (600 MHz idle, 2200 loaded). GFXOFF is never allowed.
+- **The graphics clock is held at its maximum** (`Amd::smu_hold_graphics_clock`, at engine start and after a chip reset: hard minimum and soft maximum = `MaxGfxClk`). Without it, the first heavy drawing after power-on hung a shader core in about a quarter of boots while firmware moved the clock. Why is not known; FreeBSD's driver does not hold it and hung once in 21 boots. Idle power is unchanged.
+
+## 5. Display microcontroller, HDMI and mode setting
+
+- **The firmware's mode is read, not assumed.** After the boot menu the X870E firmware may scale a 1024x768 picture to 1080p60 (viewport and pitch differ, `DSCL_MODE` 1). A mode set writes the viewport, sets pitch to the mode width and turns scaling off and bypasses it (`modeset::scaled`). "Firmware's mode" (controller off) restores what was found. A commit flips before it sets the mode, so a brief garbled frame shows.
+- **DMCUB** (`dmcub.rs`, spec 08 §3.2): stop the platform firmware, hold in reset, PSP loads the image (type 51, 239,392 bytes), program windows 2 to 6, mailboxes and boot options, release (`SCRATCH0` `0x42` to `0x43`). The picture does not blank. PSP writes windows 0 and 1 itself at `0x0n00_0000` (not the `0x6000_0000` of the spec). Commands go through inbox 1 (64-byte slots, read pointer waited for).
+- **HDMI** (`hdmi.rs`): audio encoder and endpoint setup (bracketed by clock-gating disable), audio clock, HDMI mode, AVI info frame, packet controls, enable and unmute; the endpoint is written from EDID short audio descriptors, speaker allocation and basic-audio flag. A mode set redoes the audio clock and the three clock-regeneration pairs (`hdmi::acr_values`: the HDMI table's N/CTS for 25.175 to 148.5 MHz, else N 4096/6272/6144, CTS = clock x N / (128 x rate)).
+- **Audio order after boot:** `hdmi_audio`, `edid`, `hdmi` (display side), then the tone. Until `hdmi` the pin senses no display. The codec's audio info frame lands in `AFMT_AUDIO_INFO0` (`0x170`), so the display driver does not write it; with a stream running `AFMT_STATUS` reads `0x40000010`. Which clock-regeneration pair hardware picks at 48 kHz is unknown.
+- **DDC** (`ddc.rs`, spec 08 §4.7): hardware I2C engine, arbitration and pin hand-over restored on every path, up to four transactions per run. `MICROSECOND_TIME_BASE_DIV` reads `0x00120218` rather than `0x00120264`; try prescale 500, then the platform's value. Test vector: the Dell ST2421L's EDID (`tests/corpus/x870e/abyssbsd/edid-hdmi-a-1.txt`).
+- **Mode setting** (`timing.rs`, `modeset.rs`, `Amd::set_mode`): eight timing-generator registers; preflight, plan, stop, apply, start; `snapshot`/`plan_restore` put firmware's values back exactly. Without a clock change (1080p50, 576p) only timing and request fields change. With one: stop packets, blank, stop generator (over HDMI it counts on the transmitter clock), transmitter off (firmware command), new pixel clock (`dmcub::set_pixel_clock`, header `0x10000280`, window 3 holding the video BIOS copy), timing and request registers, start blanked, encoder HDMI mode and stream setup, AVI, packets, transmitter on, **reconnect the encoder front end**, unblank. Both transmitter commands clear the front-end connection (`DIG_FE_CNTL` 0, `DIG_BE_CNTL` bit 8); without the reconnect the monitor shows no signal though all else looks right. `DIG_FE_CNTL` writes read back 0 until the generator runs. A pixel-clock change without the transmitter pair loses the signal until reboot.
+- Verified: all seven modes, each returning to 1080p60.
+- **Not built:** interlaced modes (DCN 3.1.5 has no converter or field fetch; the card does not offer them); pixel clocks above 148.5 MHz (no display to test; 4K also needs larger surfaces and, above 340 MHz, SCDC scrambling).
+
+## 6. Graphics, DMA and compute engines
+
+- **Graphics** (`gc.rs`, `pm4.rs`, `mqd.rs`, `kiq.rs`): golden settings (22 entries), per-VMID shader memory config, clear-state buffer (949 dwords), processors released (`CP_STAT` is not waited idle).
+- **The graphics ring runs only through the kernel interface queue (KIQ):** KIQ is programmed directly on MEC2 pipe 1, then `SET_RESOURCES` and `MAP_QUEUES` map the graphics queue with its descriptor. With ring registers alone the firmware faults at address 0. Doorbells are 64-bit. The write pointer is a **count that never wraps** (ring offset = count mod size); a wrapped pointer stalls at the first wrap.
+- **Address spaces** (`vm.rs`, four levels in video memory): the ring switches a VMID's table and flushes by packets (`gmc::ring_vm_flush`). A fetched indirect buffer's page must be mapped executable (a fault sticks until reboot). Top-bit addresses stay sign-extended in packets and are masked for page tables.
+- **Flush on the engine that waits:** on the graphics ring the base and invalidation writes are made by the prefetch parser (`WRITE_DATA` engine select 1), because the acknowledgement wait runs there; made by the micro engine, the wait could pass on a stale acknowledgement and hang.
+- **A job switches and flushes only when needed:** not when the engine's last job had the same address space and no mapping was changed, removed or reset (`Render::vm_check`).
+- **Job:** pipeline sync, address-space flush, `CONTEXT_CONTROL`, frame control, indirect buffers, `RELEASE_MEM` fences, `SWITCH_BUFFER`, padded to 256 dwords. A client's fence word is written by a small indirect buffer in its own address space; fence packets live in the reserved top 4 MiB.
+- **DMA engine 0** (`sdma.rs`): reset pulse, ring registers, doorbell, translation, self-test; job = previous fence, address-space switch (invalidation engine 13), buffers ending on 8 dwords, fence and trap.
+- **Compute:** eight kernel queues on MEC1 (pipe `n mod 4`, queue `n div 4`, doorbell dword `6 + 2n`), mapped together (mask `0x03030303`). The interface offers slots 0 to 3 only: a job on queue 4 did not finish while queue 0 was busy (cause unknown).
+- **Fence interrupts:** `CP_INT_CNTL_RING0` bit 26 (graphics) and `CP_ME1_PIPE0..3_INT_CNTL` (from `0xc214`) bit 26 (compute); waiters sleep with 50 ms (render) or 20 ms (syncobj) fallback.
+- **Watchdog** (`Render::hang_check`): idle time is not counted against the next job.
+
+## 7. Render node and Mesa
+
+`dri/renderD<128+N>` speaks `amdgpu` 3.64: `INFO`, `GEM_CREATE/MMAP/VA/OP/METADATA/WAIT_IDLE`, contexts, buffer lists, `CS` (IB, fence, syncobj chunks), `WAIT_CS`, syncobjs ([overview](overview.md) §5.1). The interface is `drmn/src/amd/render.rs`, shared with Southern Islands behind the trait `Chip`; this chip's half is `rdna2/jobs.rs`.
+
+- libdrm on FreeBSD finds the device by `devname` plus `hw.dri.<N>.busid` and `.modesetting`; the context answer's id is its first dword; context query is operation 4; sharing is by PRIME.
+- Mesa does not use the compute and DMA rings by default; `tests/graphics/amdrender.c` exercises them.
+- **`CS` chunks:** `SYNCOBJ_IN` (4) and `SYNCOBJ_TIMELINE_WAIT` (8) are waited for (no fence: `EINVAL`); `SYNCOBJ_OUT` (5) and `SYNCOBJ_TIMELINE_SIGNAL` (9) take the job's fence (a non-growing point refused before running). Buffer lists (`BO_LIST` or inline `BO_HANDLES`) get the job's fence as a write fence; a job waits for external and other-ring fences on its buffers, not its own ring's.
+- A thread `amd-fence` (started on first use, gone after a second idle) wakes fence waiters, with a 50 ms fallback, and looks for a hung ring only on engines a registered fence is on.
+- `glmark2` completes and Sway's `gles2` renderer draws with every client's buffer imported.
+
+## 8. Reset, preemption and sharing
+
+- **Ring reset:** a job with no progress for 2 s gets its ring reset and its jobs completed. Graphics: `CP_VMID_RESET`; compute: `UNMAP_QUEUES` with reset; DMA: engine reset (the freeze step is left out, registers unspecified). The guilty context (first unfinished job's) reads as guilty and is refused; all contexts read that a reset happened. `tests/graphics/amdhang.c` checks each engine.
+- **Full chip reset** (`reset.rs`), used when a ring reset fails: flag `BIOS_SCRATCH_3` (BAR5 `0x13c`) bit 29; destroy PSP zone and ring; save PCI state, clear bus mastering; SMU message 10 argument 2; restore; poll `RCC_CONFIG_MEMSIZE` (`0xde3`); run the video BIOS `ASIC_Init` (`atom.rs`, image from ACPI `VFCT`, done when scratch 7 bit 9); re-establish interrupts, hubs, PSP, firmware, engines, then display. The display keeps scanning. The registers holding top of system memory and video memory location (`gmc::MEMORY_LAYOUT`) are saved and restored, or engines run at a third of speed. A hang costs about 3 s and the next Sway start is full speed.
+- **Open:** after a `chip_reset` trigger the graphics runs at half speed (6.5 W against 64 W under load, same reported clocks and registers; not the BIOS initialization or GFXOFF). Suspect a configuration set only at power-on.
+- **Preemption:** DMA preemption works; compute and graphics preemption are unverified (the firmware did not write the fence of preempt-without-unmap on an idle compute queue) and nothing preempts a job.
+- **Sharing:** render-node buffers export and import with PRIME (`tests/graphics/amdprime.c`).
+- User-mode queues need a firmware scheduler this hardware lacks; requests `0x16` to `0x18` are refused.
+
+## 9. HDMI audio stream
+
+The display side is §5. The stream side is `drivers/sound/hda` (see [audio](../devices/audio.md)): the Radeon's controller (`1002:1640`) and codec (ATI `0xaa01`, pins 3, 5, 7, 9, 11, one converter each; pin 3 and converter 2 are endpoint 0). `dev.hdaa.<unit>.tone` (seconds, 1 to 20) plays on a kernel thread; `dev.drmn.<unit>.afmt_probe` logs the display audio registers. Output stream 0 over a two-entry buffer descriptor list, polled with no interrupt (`Controller::play`; dropping `Playback` stops it). The kernel test `hda_controller_codec_and_function_group` plays it on QEMU's `hda-duplex`.
+
+## 10. Performance
+
+Against stock FreeBSD 15.1 with `drm-612-kmod` 6.12 and Mesa 26.2.2 on the same board, same binaries (`tests/perf/graphics/README.md`).
+
+| | AbyssBSD | FreeBSD |
+|---|---|---|
+| glmark2 score | 11,879 | 10,729 to 10,938 |
+| geometric mean of 32 tests (FreeBSD = 1) | 1.082 | 1 |
+| `drm.submit.gfx` (ns) | 7,580 | 7,570 |
+| `drm.submit.gfx.batch`, per job of 1,000 (ns) | 3,430 | 7,700 |
+| `drm.submit.compute` (ns) | 8,096 | 7,575 |
+| `drm.submit.compute.batch` (ns) | 33,240 | 7,570 |
+| `drm.fence.signalled` (ns) | 119 | 139 |
+| `drm.bo.create4k` / `create1m` (ns) | 1,256 / 82,555 | 2,196 / 37,147 |
+
+Behind: `buffer` (map update) 0.97, `shadow` 0.99; `drm.bo.create1m` (pages are made one write fault at a time; FreeBSD makes the buffer whole); `compute.batch` (the previous job's fence polled in system memory).
+
+What the speed rests on:
+
+- fence words and interrupt ring in system memory (reading video memory across the bus costs about 0.7 µs a word);
+- buffers asked `AMDGPU_GEM_CREATE_CPU_GTT_USWC` are write-combined (frames) and read by engines with snoop off (both must change together);
+- a buffer's pages are allocated as aligned runs up to 2 MiB and mapped with `FRAGMENT`, so the translation cache holds one entry per run;
+- a 32 MiB video-memory pool (224 to 256 MiB) serves buffers asked in video memory and marked local (`VM_ALWAYS_VALID`, not shared, not exportable or scanned out). Moving render targets there gains nothing.
+
+## 11. Debug triggers
+
+One-shot sysctls `dev.drmn.<unit>.<name>` (written 1), published unless `hw.drmn.debug=0`: reads (`discover`, `display`, `memory`, `vram`, `gc_probe`, `smu_probe`, `smu_metrics`, `fence_words`, `afmt_probe`, `ddc_probe`, `mode_probe`, `vbios_dump`; `sink` and `irq` always), bring-up pieces (`psp`, `gmc`, `gmc_mm`, `interrupts`, `doorbells`, `dmcub`, `gc_fw`, `gc_ring`, `gc_vm`, `asic_init`), display (`flip`, `mode=<code>`, `hdmi`, `hdmi_off`, `hdmi_audio`, `edid`, `link_reconnect`, `refresh`, `panic_restore`) and disruptive tests (`gc_hang`, `gc_fault`, `gc_preempt`, `sdma_preempt`, `chip_reset`, `chip_reset_no_init`, `smu_gfxoff_allow`, `smu_gfxoff_disallow`). Run one that can hang the machine only after the user agrees, and set `BootNext` first so a reboot does not start Fedora.
+
+## 12. Not built
+
+- Interlaced modes, pixel clocks above 148.5 MHz; a clock action for deadline hints (the engine already runs at top clock); `OUT_FENCE_PTR`.
+- Hot plug for connectors other than HDMI-A-1.
+- Compute and graphics preemption; wave-kill soft recovery; the DMA freeze step.
+- In-place scan-out of other sizes, pitches and modes.
+- HDMI sound through the sound engine; Vulkan capture; Navi 22 (Z690-A).
+- The half speed after a reset; why the clock hold is needed.
+
+Tests: `tests/graphics/amd{render,sync,prime,vram,hang}.c`, `kmsflip.c`; captures `accept-x86_64-amd-*.png`.

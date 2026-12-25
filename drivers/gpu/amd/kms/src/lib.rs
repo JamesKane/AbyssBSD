@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Kernel mode setting over a Radeon display the firmware left running
-//! (stages R1 and R3.4 of docs/GRAPHICS.md §16): one display controller, one
+//! (stages R1 and R3.4 of docs/graphics/radeon.md ): one display controller, one
 //! primary plane, one connector, the mode the firmware set and the others
 //! the display itself can be set to.
 //!
@@ -723,7 +723,7 @@ pub fn create(g: Geometry, display: Arc<dyn Display>) -> Result<Arc<AmdKms>, Err
 impl DrmDriver for AmdKms {
     fn info(&self) -> DriverInfo {
         // "amdgpu" 3.x is what the rendering libraries look for; without a
-        // render side the card is only a display (GRAPHICS.md §16.2).
+        // render side the card is only a display (docs/graphics/radeon.md §2).
         if self.render.get().is_some() {
             return RENDER_DRIVER;
         }

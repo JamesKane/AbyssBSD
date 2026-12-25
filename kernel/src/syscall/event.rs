@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Waiting for descriptors: `poll`, `ppoll`, `select`, `pselect`,
-//! `kqueue`, `kqueuex`, and `kevent` (docs/MULTIUSER.md §7.3, §7.4).
+//! `kqueue`, `kqueuex`, and `kevent` (docs/kernel/processes.md §7.3, §7.4).
 //!
 //! Behavior reference: sys/kern/sys_generic.c (`kern_poll`,
 //! `kern_select`), sys/kern/kern_event.c (`kern_kevent`, `kqueue_scan`).

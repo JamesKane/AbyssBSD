@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The records in a module file that name it and say which devices it drives (FreeBSD's
 //! `sys/module.h`: `modmetadata_set`), from which `linker.hints` is written and `devmatch(8)`
-//! chooses a module to load (docs/MODULES.md §8.2). They are made at compile time from the
+//! chooses a module to load (docs/drivers/modules.md §8.2). They are made at compile time from the
 //! drivers' match tables, so the two cannot differ.
 
 use core::ffi::c_void;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A znode's list read and set through the system calls (docs/ZFS-Z2.md step 8):
+//! A znode's list read and set through the system calls (docs/storage/zfs.md §8.6):
 //! `zfs_freebsd_getacl`, `zfs_freebsd_setacl` and `zfs_freebsd_aclcheck`, with `zfs_getacl`
 //! under its C name for `zfs_getsecattr`, and the conversions between ZFS's entries (`ace_t`)
 //! and FreeBSD's (`struct acl_entry`), `acl_from_aces` and `aces_from_acl`.

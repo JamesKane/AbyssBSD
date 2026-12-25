@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Differential tests of command output (docs/BUILD-AND-TEST.md §4):
+//! Differential tests of command output (docs/dev/build-and-test.md §4):
 //! the same scenario on AbyssBSD and on FreeBSD 15.2, its output
 //! normalized the same way, compared line for line.
 //!

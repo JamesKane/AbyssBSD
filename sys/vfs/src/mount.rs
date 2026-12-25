@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Mounted file systems (FreeBSD's `struct mount` and `vfsops`), and the
-//! table of their in-core vnodes (docs/VFS.md §4.1, §11).
+//! table of their in-core vnodes (docs/storage/vfs.md §4.1, §11).
 //!
 //! Each mount keeps one vnode per inode in use: [`Mount::vget`] returns the
 //! existing one or has the file system load the inode. The table holds a
@@ -49,7 +49,7 @@ pub struct FsStats {
     pub namemax: Option<u32>,
 }
 
-/// The nodes a rename involves, locked exclusive (docs/VFS.md §5).
+/// The nodes a rename involves, locked exclusive (docs/storage/vfs.md §5).
 pub struct Rename<'a> {
     pub from_dir: &'a mut dyn DirectoryNode,
     pub from_name: &'a [u8],
@@ -175,7 +175,7 @@ pub trait FileSystem: Send + Sync + Any {
 
     /// The last step of an unmount, every vnode reclaimed. Its files are gone by then, so this
     /// should not fail: an error leaves the mount in place with none of its files (UFS's final
-    /// write can; docs/ZFS-Z2.md §12, step 3).
+    /// write can; docs/storage/vfs.md §16.1).
     fn unmount(&self, _s: &Sleepable) -> Result<(), Errno> {
         Ok(())
     }
@@ -272,8 +272,8 @@ pub trait FileSystem: Send + Sync + Any {
         false
     }
 
-    /// Whether the file system makes the namespace and attribute decisions itself (docs/ZFS-Z2.md
-    /// §4, K3), as FreeBSD's ZFS does in its vnode operations: access ([`crate::node::Node::access`]),
+    /// Whether the file system makes the namespace and attribute decisions itself (docs/storage/vfs.md
+    /// §16, K3), as FreeBSD's ZFS does in its vnode operations: access ([`crate::node::Node::access`]),
     /// the sticky bit and file flags on a removal or rename, the owner, flag and privilege rules
     /// of a `setattr`, a new node's group, set-group-ID bit and inheritance, and the checks of
     /// extended attributes. The generic layer then keeps only the structural rules: a read-only
@@ -431,9 +431,9 @@ pub struct Mount {
     fs: Fs,
     /// The in-core vnodes by inode.
     table: PreemptLock<intmap::IntMap<u64, Arc<Vnode>>>,
-    /// Serializes loads, so an inode is loaded once (docs/VFS.md §4.1).
+    /// Serializes loads, so an inode is loaded once (docs/storage/vfs.md §4.1).
     loading: Mutex<()>,
-    /// Serializes renames between directories (docs/VFS.md §5).
+    /// Serializes renames between directories (docs/storage/vfs.md §5).
     rename: Mutex<()>,
     /// The directory this file system is mounted on (`None` for the root).
     covered: PreemptLock<Option<Arc<Vnode>>>,

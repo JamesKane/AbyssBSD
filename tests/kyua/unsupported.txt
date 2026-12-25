@@ -1,6 +1,6 @@
 # The parts of FreeBSD's test suite whose subject AbyssBSD does not have
-# (COMPATIBILITY.md §5 has the ruling: a subsystem is unsupported only if
-# VISION.md or compat-deviations.md already excludes it). One per line: a
+# (docs/overview/compatibility.md §5 has the ruling: a subsystem is unsupported only if
+# docs/overview/vision.md or docs/overview/deviations.md already excludes it). One per line: a
 # directory, a test program or a case, with what excludes it. `cargo xtask
 # kyua` counts their cases on a line of their own, outside the rate for
 # supported subsystems; a failure in them needs no line in
@@ -67,7 +67,7 @@ usr.sbin/quot/quot_test:ufs1                                # newfs -O1 and moun
 examples/test_ktest_example.py              # FreeBSD kernel test modules (VISION: no loadable C kernel modules)
 sys/netlink/test_netlink_message_writer.py  # FreeBSD kernel test modules (VISION: no loadable C kernel modules)
 
-# What the packet filter leaves out (docs/PF.md §9, the owner, 2026-12-22;
+# What the packet filter leaves out (docs/net/pf.md §8, the owner, 2026-12-22;
 # compat-deviations: The packet filter).
 sys/netpfil/pf/altq                         # no ALTQ, nor in stock GENERIC (compat-deviations: pf)
 sys/netpfil/pf/divert-to                    # no divert sockets (compat-deviations: pf)
@@ -81,8 +81,8 @@ sys/netpfil/pf/ether:dummynet               # no dummynet (compat-deviations: pf
 sys/netpfil/pf/fragmentation_pass:dummynet  # no dummynet (compat-deviations: pf)
 sys/netpfil/pf/fragmentation_pass:dummynet_fragmented # no dummynet (compat-deviations: pf)
 sys/netpfil/pf/fragmentation_pass:dummynet_nat # no dummynet (compat-deviations: pf)
-sys/netpfil/pf/fragmentation_pass:reassemble_slowpath # no IPsec (NETWORKING.md)
-sys/netpfil/pf/if_enc                       # no IPsec (NETWORKING.md)
+sys/netpfil/pf/fragmentation_pass:reassemble_slowpath # no IPsec (docs/net/networking.md)
+sys/netpfil/pf/if_enc                       # no IPsec (docs/net/networking.md)
 sys/netpfil/pf/ioctl/validation:addstate    # no pfsync (compat-deviations: pf)
 sys/netpfil/pf/match:dummynet               # no dummynet (compat-deviations: pf)
 sys/netpfil/pf/nat64:dummynet               # no dummynet (compat-deviations: pf)

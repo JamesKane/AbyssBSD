@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# FreeBSD 15.1 imports a pool AbyssBSD made (docs/ZFS.md §8 steps 6 to 8): zdb's account of
+# FreeBSD 15.1 imports a pool AbyssBSD made (docs/storage/zfs.md §14): zdb's account of
 # its objects, then mounting, access control lists, a new file and a scrub.
 #
 #     dir=/var/tmp/abz1-exchange
@@ -25,7 +25,7 @@
 # scrubs.
 #
 # With "vol", the image is the blank disk after a run with abyss.test.zfs_keep=vol: the pool
-# abzv, with volumes (docs/ZFS-Z3.md §5.4). FreeBSD lists its nodes, reads the pattern volume's
+# abzv, with volumes (docs/storage/zfs.md §10). FreeBSD lists its nodes, reads the pattern volume's
 # sum, mounts the snapshot v1@snap as UFS (clean under fsck_ffs, holding the file f), takes a
 # snapshot of its own and writes a file system on a volume of ours.
 #

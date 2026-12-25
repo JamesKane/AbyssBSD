@@ -12,7 +12,7 @@ use guid::Guid;
 
 /// The oldest system table revision AbyssBSD boots from: EFI 1.10
 /// (`EFI_1_10_SYSTEM_TABLE_REVISION`), which the Mac Pro (Late 2013) reports
-/// (ADR-0023). Its boot and runtime services tables are shorter than UEFI
+/// (docs/hardware/platforms.md §1). Its boot and runtime services tables are shorter than UEFI
 /// 2.x's: see [`BootServices::EFI_1_10_SIZE`] and
 /// [`RuntimeServices::EFI_1_10_SIZE`].
 pub const EFI_1_10_REVISION: u32 = (1 << 16) | 10;
@@ -131,7 +131,7 @@ impl TableHeader {
     /// Whether the table, `header_size` bytes long, includes the service
     /// pointer at byte `offset` (an `offset_of!` of the table's field). A
     /// service newer than EFI 1.10 is called only after this says yes, and
-    /// has a fallback when it says no (ADR-0023).
+    /// has a fallback when it says no (docs/hardware/platforms.md §1).
     #[must_use]
     pub fn provides(&self, offset: usize) -> bool {
         offset

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `cargo xtask fs-image` and `cargo xtask fs-check`: file-system images
 //! made and checked by FreeBSD's own tools, on the build server. They are
-//! the oracle for AbyssBSD's UFS2 and FAT code (docs/VFS.md §14): images
+//! the oracle for AbyssBSD's UFS2 and FAT code (docs/storage/vfs.md §14): images
 //! FreeBSD made are read, and images AbyssBSD wrote must check clean.
 
 use std::path::{Path, PathBuf};

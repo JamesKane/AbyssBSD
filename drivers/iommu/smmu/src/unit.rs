@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! An SMMUv3 running (docs/IOMMU.md §4.7, §8 stage 2): its command and
+//! An SMMUv3 running (docs/drivers/iommu.md §4.7): its command and
 //! event queues, its stream table, `CMD_SYNC`, events and global errors,
 //! and the reset and quiesce sequences, over [`Hw`].
 //!
@@ -9,7 +9,7 @@
 //!   `1b89d7594db`). A sync's slot is chosen, written, and published the
 //!   same way, and the wait spins on it, never sleeps. The queues are at
 //!   most [`CMDQ_MAX_LOG2`] and [`EVTQ_MAX_LOG2`] entries (FreeBSD takes
-//!   IDR1's largest; IOMMU.md §15).
+//!   IDR1's largest; docs/drivers/iommu.md §4.7).
 //! - **Sync.** An MSI write to the sync's own slot on a coherent SMMU
 //!   with IDR0.MSI (FreeBSD's `SMMU_OPT_MSIPOLL`, upstream `50e01b6351b`);
 //!   otherwise CONS is polled, with SEV completion when the SMMU has it
@@ -42,7 +42,7 @@
 //!   firmware's `CR0` and `GBPA` recorded first, every control bit cleared
 //!   (the bases may only be written with their queues off), and stale
 //!   global errors acknowledged. **Quiesce** ([`Unit::quiesce`]) turns
-//!   everything off and leaves `GBPA` as firmware had it (IOMMU.md
+//!   everything off and leaves `GBPA` as firmware had it (docs/drivers/iommu.md
 //!   §4.11).
 //!
 //! Behavior reference: sys/arm64/iommu/smmu.c (`smmu_reset`, `smmu_sync`,
@@ -73,7 +73,7 @@ pub const EVTQ_MAX_LOG2: u8 = 11;
 /// for: FreeBSD's `SBT_1S`.
 pub const TIMEOUT_NS: u64 = 1_000_000_000;
 /// Above this many pages, an invalidation drops the whole ASID rather
-/// than issuing a command per page (docs/IOMMU.md §4.7): 2 MiB, past
+/// than issuing a command per page (docs/drivers/iommu.md §4.7): 2 MiB, past
 /// which per-page commands cost more than the refills they save.
 pub const TLBI_ASID_PAGES: u64 = 512;
 
@@ -703,7 +703,7 @@ impl<H: Hw> Unit<H> {
 
     /// If the SMMU stopped the command queue on a command it refused,
     /// replaces that command with a `CMD_SYNC` (no signal) and acknowledges
-    /// the error, so the queue goes on (IOMMU.md §4.10).
+    /// the error, so the queue goes on (docs/drivers/iommu.md §4.10).
     fn check_cmdq_error(&mut self) {
         let (g, n) = (self.hw.read32(off::GERROR), self.hw.read32(off::GERRORN));
         if gerror::active(g, n) & gerror::CMDQ_ERR == 0 {
@@ -929,7 +929,7 @@ impl<H: Hw> Unit<H> {
     /// Turns the SMMU off for whatever runs next (shutdown, a detach):
     /// translation, the queues, and the interrupts off, and `GBPA` as
     /// firmware left it, so traffic goes where firmware had it go
-    /// (IOMMU.md §4.11). A unit never enabled is left alone.
+    /// (docs/drivers/iommu.md §4.11). A unit never enabled is left alone.
     ///
     /// # Errors
     ///

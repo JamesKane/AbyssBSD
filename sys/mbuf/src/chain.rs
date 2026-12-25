@@ -621,7 +621,7 @@ impl Drop for Chain {
 }
 
 impl Chain {
-    /// What dropping it does, out of line for modules (docs/MODULES.md
+    /// What dropping it does, out of line for modules (docs/drivers/modules.md
     /// §5.3). Only `drop` calls this.
     #[inline(never)]
     pub(crate) fn on_drop(&mut self) {

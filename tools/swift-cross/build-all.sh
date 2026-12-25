@@ -27,4 +27,4 @@ step 08-compiler  nativebuild
 step 09-driver    sh $here/build-driver.sh
 step 10-package   sh -c "sh $here/assemble-toolchain.sh && mv $B/toolchain-aarch64.tar $B/swift-aarch64-freebsd15.2.tar && sha256 $B/swift-aarch64-freebsd15.2.tar > $B/swift-aarch64-freebsd15.2.tar.sha256"
 cat $B/swift-aarch64-freebsd15.2.tar.sha256
-echo "next: smoke-guest.sh in an aarch64 AbyssBSD guest (see docs/SWIFT-AARCH64.md)"
+echo "next: smoke-guest.sh in an aarch64 AbyssBSD guest (see docs/system/swift.md)"

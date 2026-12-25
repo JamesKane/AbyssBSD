@@ -1,4 +1,4 @@
-# pf(4) answering what it refuses (docs/PF.md F2): resets and unreachables, for connections that come in and that go
+# pf(4) answering what it refuses (docs/net/pf.md F2): resets and unreachables, for connections that come in and that go
 # out, and what a connecting program sees. Two VNET jails, the filter in the second.
 kldload -n if_epair 2> /dev/null
 kldload pf

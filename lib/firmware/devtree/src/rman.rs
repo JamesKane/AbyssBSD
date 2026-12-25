@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! FreeBSD's resource managers (`hw.bus.rman`) as `devinfo -u` and
 //! `devinfo -r` read them, built from the device tree and what each node
-//! holds (DRIVER-MODEL.md §8.1, §11.1).
+//! holds (docs/drivers/model.md §8.1, §11.1).
 //!
 //! - An [`Rman`] is a resource space a bus keeps: the platform root's
 //!   (`I/O memory addresses`, `Interrupts`), `acpi0`'s system-resource

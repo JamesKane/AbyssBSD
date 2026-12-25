@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // The steps an install runs, compiled from a plan that passed the safety
-// check (docs/INSTALLER.md §5.3 to §5.5). The refusal happens in `compile`,
+// check (docs/system/installer.md §4.3 to §4.5). The refusal happens in `compile`,
 // so no step list exists for a plan that should not run: there is nothing a
 // later bug could run anyway (ADE's lesson). The list is the guide's
-// (docs/INSTALL.md), so an installed system is the one the guide makes.
+// (docs/system/installing.md), so an installed system is the one the guide makes.
 
-/// What the installer carries (docs/INSTALLER.md §5.5), and where.
+/// What the installer carries (docs/system/installer.md §4.5), and where.
 public struct Payload: Sendable, Equatable {
     /// The release image's ESP and root file system, each as a partition image.
     public var espImage: String, espBytes: UInt64
@@ -379,7 +379,7 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
         Step(.run(["pw", "-R", t, "useradd", "-n", a.login, "-c", a.fullName, "-m", "-G", "wheel,operator,video",
                    "-s", "/bin/sh", "-H", "0"], input: hash), "add the account \(a.login)"),
         // No root login, as Jaguar had none: the administrator becomes root
-        // with doas and their own password (INSTALLER.md decision 9).
+        // with doas and their own password (docs/system/installer.md §4.5).
         Step(.run(["pw", "-R", t, "usermod", "root", "-h", "-"]), "lock the root account"),
         Step(.write(path: "\(t)/usr/local/etc/doas.conf", contents: "permit :wheel\n"),
              "let administrators act as root with doas"),
@@ -447,7 +447,7 @@ public let zfsPool = "zroot"
 public let systemImageUnit = "99"
 public let systemImageMount = "/mnt/abyss-system"
 
-/// The ZFS layout (INSTALLER.md §5.4): `bsdinstall`'s pool and datasets on the
+/// The ZFS layout (docs/system/installer.md §4.4): `bsdinstall`'s pool and datasets on the
 /// system partition, the system image's files copied in from a read-only memory
 /// disk (the image is UFS, so it cannot be written as it is), and the pool told
 /// to boot `ROOT/default` with the module loaded.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The resource spaces as FreeBSD's rmans (DRIVER-MODEL.md §8.1, §11.1):
+//! The resource spaces as FreeBSD's rmans (docs/drivers/model.md §8.1, §11.1):
 //! what `hw.bus.rman` lists for `devinfo -u` and `devinfo -r`.
 //!
 //! - The platform declares the root's rmans (`I/O memory addresses`,

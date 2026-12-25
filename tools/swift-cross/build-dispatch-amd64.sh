@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Build amd64's libdispatch with 0002-libdispatch-freebsd-timers.patch. amd64's Swift is FreeBSD's lang/swift6, whose
-# libdispatch spins while a timer on the uptime or monotonic clock is pending (docs/SWIFT-AARCH64.md, step 5). Only the C
+# libdispatch spins while a timer on the uptime or monotonic clock is pending (docs/system/swift.md §6). Only the C
 # library is replaced: libswiftDispatch and the rest stay the package's.
 #   build-dispatch-amd64.sh       Output: $B/dispatch-amd64/libdispatch.so (needs prepare-sources.sh's checkout)
 set -e

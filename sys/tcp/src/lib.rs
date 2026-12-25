@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! TCP (docs/NETWORKING.md §9.2): FreeBSD 15.1's default stack, with its
+//! TCP (docs/net/networking.md §9.2): FreeBSD 15.1's default stack, with its
 //! defaults.
 //!
 //! This crate holds the protocol and nothing of the kernel: a connection's

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The queue pair a panic's dump uses (docs/DUMP.md §5).
+//! The queue pair a panic's dump uses (docs/kernel/dumps.md §5).
 //!
 //! The dump takes nothing the running kernel uses. At attach the controller is asked for one
 //! queue pair more than the I/O queues need, and that pair is kept for dumps if it was granted

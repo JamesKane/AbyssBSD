@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! PCI configuration space: the ECAM windows MCFG describes, mapped once
-//! and kept from drivers (DRIVER-MODEL.md §8.1). The PCI bus driver
+//! and kept from drivers (docs/drivers/model.md §8.1). The PCI bus driver
 //! (P3.6) enumerates through them.
 
 use alloc::vec::Vec;

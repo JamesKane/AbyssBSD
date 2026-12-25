@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Register-region providers (DRIVER-MODEL.md §9.3, `RegisterRegion`): a
+//! Register-region providers (docs/drivers/model.md §9.3, `RegisterRegion`): a
 //! block of registers several drivers program, with the read-modify-write
 //! done under one lock (a "syscon": the Sky1's system-controller windows).
 //!

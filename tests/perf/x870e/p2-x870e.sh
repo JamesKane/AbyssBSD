@@ -49,7 +49,7 @@ ab() { timeout "${T:-120}" ssh $SSHOPT -o UserKnownHostsFile=$S/abyss_known_host
 log() { echo "$(date +%T) $*"; }
 # Nothing is written or rebooted until the machine at $B, reached with a host
 # key the work directory already holds, shows the media NVMe's serial number
-# (HARDWARE.md §5): the other reference machine answers at addresses this one
+# (docs/hardware/platforms.md §5): the other reference machine answers at addresses this one
 # has had.
 { fb 'camcontrol identify nda1'; ab 'camcontrol identify nda1'; } | grep -qiE 'serial number:? +24413C804394' ||
 	{ echo "$0: $B is not the X870E (or $S lacks its host keys)" >&2; exit 1; }

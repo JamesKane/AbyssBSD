@@ -311,7 +311,7 @@ unsafe impl pci::msi::MsiPlatform for LapicMsi {
     }
 
     /// None: the interrupt address range is not DMA to DMAR or AMD-Vi
-    /// (both deferred, docs/IOMMU.md §9).
+    /// (both deferred, docs/drivers/iommu.md §9).
     fn doorbell(&self, _: pci::PciAddress) -> Option<u64> {
         None
     }

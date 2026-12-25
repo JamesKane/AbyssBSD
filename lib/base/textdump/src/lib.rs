@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! FreeBSD's textdump on a disk: the dump header, the ustar blocks, and the order they are written
-//! in (docs/DUMP.md, ADR-0030).
+//! in (docs/kernel/dumps.md, docs/kernel/dumps.md §1).
 //!
 //! A textdump is a few text files in a tar stream, kept at the **end** of a dump partition so
 //! that FreeBSD's `savecore(8)` finds it: the last 512-byte sector holds a `kerneldumpheader`;
@@ -446,7 +446,7 @@ impl<S: Sink> Stream<'_, S> {
 /// Writes the textdump of `d` through `sink`, using `buf` (a whole number of blocks, at least
 /// two) as the only memory it needs.
 ///
-/// The order is the one DUMP.md §4 gives, so that a dump cut short is no dump: the last sector is
+/// The order is the one docs/kernel/dumps.md §4 gives, so that a dump cut short is no dump: the last sector is
 /// zeroed and flushed, so that an older dump cannot be read half overwritten; then the stream and
 /// the first header are written and flushed; the last header, which makes it a dump, comes last
 /// and is flushed.

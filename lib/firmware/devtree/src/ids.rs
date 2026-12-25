@@ -4,7 +4,7 @@
 //! An identity is what a bus knows about a child before any driver runs;
 //! an ID is one entry of a driver's `const` match table. IDs carry the rank
 //! they give a match and any quirks the driver needs for that device, so
-//! per-device special cases are data rather than code (DRIVER-MODEL.md
+//! per-device special cases are data rather than code (docs/drivers/model.md
 //! §7.2).
 
 use alloc::string::String;
@@ -292,7 +292,7 @@ impl Witness<AcpiIdent> for AcpiId {
 }
 
 /// A USB interface's identity: its device's descriptor fields and its
-/// own (USB.md §5.1). Hub drivers, which want the whole device, match on
+/// own (docs/devices/usb-input-vt.md §5.1). Hub drivers, which want the whole device, match on
 /// the device class; everything else on the interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UsbIdent {

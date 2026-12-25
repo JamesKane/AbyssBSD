@@ -1,6 +1,6 @@
 # The machines
 
-What is needed to reach and restart each one. Board facts are in `docs/HARDWARE.md`; this file is for what changes.
+What is needed to reach and restart each one. Board facts are in `docs/hardware/platforms.md`; this file is for what changes.
 **Dates matter:** an entry is what was true then. Correct it when you find otherwise. No passwords here.
 
 Contents: [Build server](#build-server) · [X870E](#x870e) · [Orange Pi 6 Plus](#orange-pi-6-plus) ·
@@ -17,7 +17,7 @@ Contents: [Build server](#build-server) · [X870E](#x870e) · [Orange Pi 6 Plus]
 
 ## X870E
 
-Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/HARDWARE.md` §5.
+Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/hardware/platforms.md` §5.
 
 - **Address:** 192.168.0.34 (2026-12-22, stock FreeBSD and the stick).
 - **Host key:** `~/.ssh/known_hosts.abyss` has none for that address (2026-12-25), and `deploy` accepts a new one
@@ -34,7 +34,7 @@ Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/HARDWARE.md` §5.
 
 ## Orange Pi 6 Plus
 
-CIX Sky1, arm64. `docs/HARDWARE.md` §4, `docs/boards/orangepi-6-plus/`. **Ask every time, even for ssh:** it is
+CIX Sky1, arm64. `docs/hardware/platforms.md` §4, `docs/hardware/orangepi-6-plus/`. **Ask every time, even for ssh:** it is
 lent back and forth with another project, which has partitions and boot entries on the same disk.
 
 - **Address:** 192.168.0.9 (2026-12-24). FreeBSD: `ssh -o HostKeyAlias=192.168.0.20 jkane@ADDR`, then `su`.
@@ -63,11 +63,11 @@ Intel UHD 630, RTL8168H. Survey: `tests/corpus/opt3060/`.
 
 ## Mac Pro (Late 2013)
 
-Two FirePro D700. `docs/MACPRO.md`, `docs/HARDWARE.md` §9.
+Two FirePro D700. `docs/hardware/macpro.md`.
 
 - **Address:** 192.168.0.21 (2026-12-23), root by key; its known hosts are in `~/.cache/macpro/known_hosts`.
 - **May write:** only the OWC Express 1M2 USB enclosure, serial `260626A80869`. The internal Apple SSD holds
   macOS: never write it.
 - **Never `shutdown -r`:** the firmware starts macOS. Use `shutdown -p`; the owner starts it with Option held.
 - **Heat:** one fan cools the CPU and both GPUs. Watch the temperatures under any combined load, and read
-  `docs/MACPRO.md` before one.
+  `docs/hardware/macpro.md` before one.

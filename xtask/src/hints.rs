@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `linker.hints`, which `devmatch(8)` reads to choose a module for a device (docs/MODULES.md
+//! `linker.hints`, which `devmatch(8)` reads to choose a module for a device (docs/drivers/modules.md
 //! §8.2): written here from each module's records, as FreeBSD 15.1's `kldxref` writes it from
 //! the same records (`usr.sbin/kldxref/kldxref.c`).
 

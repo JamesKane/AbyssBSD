@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A device node a driver publishes (docs/MODULES.md §7.2).
+//! A device node a driver publishes (docs/drivers/modules.md §7.2).
 //!
 //! An open file holds its device for as long as it is open, which may be past the driver's
 //! detach, and past the unload of the module the driver came in. So what devfs and files hold is

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The pnpinfo and location strings, byte for byte as FreeBSD formats
 //! them: `devd.conf` rules and `devmatch(8)` match on them
-//! (DRIVER-MODEL.md §11.2).
+//! (docs/drivers/model.md §11.2).
 //!
 //! Behavior reference: sys/dev/pci/pci.c (`pci_child_pnpinfo_method`,
 //! `pci_child_location_method`), sys/dev/acpica/acpi.c (`acpi_pnpinfo`,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The USB bus ([USB.md §5]): what sits between a host controller driver
+//! The USB bus ([docs/devices/usb-input-vt.md §5]): what sits between a host controller driver
 //! and the drivers of the devices on it.
 //!
 //! - [`HostController`] is what a controller driver (`xhci`) implements:
@@ -17,7 +17,7 @@
 //! Behavior reference: sys/dev/usb/usb_hub.c, usb_device.c,
 //! usb_request.c, usb_transfer.c.
 //!
-//! [USB.md §5]: ../../../docs/USB.md
+//! [docs/devices/usb-input-vt.md §5]: docs/devices/usb-input-vt.md
 //! [`Ident::Usb`]: bus::Ident::Usb
 
 #![no_std]

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Names made (docs/ZFS-Z2.md step 7.2): `zfs_create`, `zfs_mkdir`, `zfs_symlink` and
+//! Names made (docs/storage/zfs.md §8.3): `zfs_create`, `zfs_mkdir`, `zfs_symlink` and
 //! `zfs_link`, under their C names and FreeBSD's signatures, as `zfs_replay.c` calls them and
 //! the node operations do; `zfs_mknode`, which makes the new object and its znode; and the
 //! directory entry (`zfs_link_create`) after a lookup that must find none
 //! (`zfs_dirent_lookup`'s `ZNEW`).
 //!
 //! A new znode is given its vnode once its transaction is committed and its object's hold let
-//! go: the VFS's load lock is taken before `ZFS_OBJ_HOLD` (docs/ZFS-Z2.md §5.1), never under
+//! go: the VFS's load lock is taken before `ZFS_OBJ_HOLD` (docs/storage/zfs.md §8.1), never under
 //! it. Until then it is marked as being made, and a load of its object by number finds
 //! nothing, as no name leads to it yet.
 //!

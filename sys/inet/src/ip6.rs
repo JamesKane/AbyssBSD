@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! IPv6 (docs/NETWORKING.md §8): input with its checks, the decision
+//! IPv6 (docs/net/networking.md §8): input with its checks, the decision
 //! whether a packet is this host's, the extension headers (hop-by-hop
 //! and destination options, routing, fragments), delivery to the
 //! protocol; output with the route, scope zones, multicast loopback, the

@@ -4,7 +4,7 @@
 // Copyright (c) 2026 The AbyssBSD Project
 //! The spanning tree (IEEE 802.1D-2004, rapid and legacy), by which bridges
 //! agree which of their ports carry frames, so that no frame goes round in
-//! circles (docs/NETWORKING.md §5.5).
+//! circles (docs/net/networking.md §5.5).
 //!
 //! [`Stp`] is the protocol alone: it is told of time, of its ports' links and
 //! of what they receive, and leaves what is to be done in its ports and in

@@ -1,4 +1,4 @@
-# pf(4) through pfctl(8), as far as it needs no rules (docs/PF.md F1): the module loaded and
+# pf(4) through pfctl(8), as far as it needs no rules (docs/net/pf.md F1): the module loaded and
 # unloaded, started and stopped, its settings read and changed, and one of its own in a VNET jail.
 masked() {
 	sed -E -e 's/for [0-9]+ days [0-9:]+ */for <time> /' \

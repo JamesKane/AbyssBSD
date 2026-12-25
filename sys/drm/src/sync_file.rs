@@ -8,7 +8,7 @@
 //! `IMPORT_SYNC_FILE`); `SYNC_IOC_MERGE` joins two into a third and
 //! `SYNC_IOC_FILE_INFO` describes one.
 //!
-//! Behavior reference: docs/GRAPHICS.md §5.1, and the `sync_file` uapi
+//! Behavior reference: docs/graphics/overview.md §5.1, and the `sync_file` uapi
 //! (`linux/sync_file.h`) as userland sees it.
 
 use crate::live::Live;

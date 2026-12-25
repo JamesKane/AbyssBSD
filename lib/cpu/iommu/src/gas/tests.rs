@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The allocator against a reference model: a sorted list of intervals,
-//! searched gap by gap with a brute-force placement (docs/IOMMU.md §7).
+//! searched gap by gap with a brute-force placement (docs/drivers/iommu.md §7).
 
 extern crate std;
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! RDNA2's half of the render interface ([`crate::amd::render`], stages R4.5
-//! to R4.7 of docs/GRAPHICS.md §16, specification 09): four-level page tables
+//! to R4.7 of docs/graphics/radeon.md , specification 09): four-level page tables
 //! in video memory for each client (a VMID of its own), and a job's frame on
 //! the graphics ring, a compute queue or the system DMA engine. On this APU
 //! the "video memory" is carved from system memory, so most buffers are

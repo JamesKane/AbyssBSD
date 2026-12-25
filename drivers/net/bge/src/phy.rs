@@ -8,7 +8,7 @@
 //! jumbo or WireSpeed settings apply (brgphy.c:976-981). A PHY reporting
 //! another Broadcom model is driven the same way, without those settings
 //! either; that is to be checked once the Mac Pro's PHY ID is captured
-//! (docs/MACPRO.md MP0).
+//! (docs/hardware/macpro.md MP0).
 
 pub use mii::{Mii, PhyError, PhyId, Speed, Status, anar, bmcr, bmsr};
 

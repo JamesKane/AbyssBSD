@@ -750,7 +750,7 @@ fn msix_function(last: u32, table: u32, bars: Vec<Bar>) -> crate::bus::PciChild 
     }
 }
 
-/// docs/IOMMU.md §4.8: a translated function's messages are written to
+/// docs/drivers/iommu.md §4.8: a translated function's messages are written to
 /// the doorbell's mapping in its domain (FreeBSD's `iommu_map_msi` when
 /// they are enabled, `iommu_translate_msi` when each is composed); a
 /// pass-through context or none keeps the physical address; a domain that

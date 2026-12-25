@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! CIX's lookup tables (DRIVER-MODEL.md §5.5, ADR-0020): the Sky1 describes its
+//! CIX's lookup tables (docs/drivers/model.md §5.5, docs/drivers/modules.md §10): the Sky1 describes its
 //! clocks, resets, resource names, device links, and reserved memory in
 //! named AML objects outside the standard ones, and a `CIXA1019` device
 //! says they are there. Any present device may carry them, and an entry

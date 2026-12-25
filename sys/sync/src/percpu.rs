@@ -9,7 +9,7 @@
 //! meaningful.
 //!
 //! Gates (revocable references to driver bindings) and interrupt-handler
-//! teardown use these to count calls in flight (docs/DRIVER-MODEL.md
+//! teardown use these to count calls in flight (docs/drivers/model.md
 //! §8.3, §9.2).
 //!
 //! Behavior reference: sys/kern/subr_counter.c (counter(9)).

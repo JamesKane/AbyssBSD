@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The graphics, compute and DMA engines' firmware, handed to the
-//! security processor (stage R4.1 of docs/GRAPHICS.md §16), then the RLC's
+//! security processor (stage R4.1 of docs/graphics/radeon.md ), then the RLC's
 //! autoload started: the processor verifies each image into the trusted
 //! memory zone and the RLC brings the command processors up from there.
 

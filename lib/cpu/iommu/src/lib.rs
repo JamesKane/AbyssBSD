@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The IOMMU's pure, ISA-neutral logic (docs/IOMMU.md §4.1): everything that
+//! The IOMMU's pure, ISA-neutral logic (docs/drivers/iommu.md §4.1): everything that
 //! does not touch hardware, so it is tested on the host.
 //!
 //! - [`gas`]: the IOVA allocator, FreeBSD's guest address space
@@ -14,7 +14,7 @@
 //! - [`model`]: a host model of an SMMUv3 that consumes the command queue,
 //!   walks stream table → context descriptor → page tables, caches what
 //!   hardware may cache, and produces events, for the driver's and the
-//!   framework's tests (docs/IOMMU.md §7).
+//!   framework's tests (docs/drivers/iommu.md §7).
 //!
 //! Behavior references: sys/dev/iommu/iommu_gas.c, sys/arm64/iommu/smmu.c,
 //! smmureg.h.

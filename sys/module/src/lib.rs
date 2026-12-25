@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! What a loadable module and the kernel share (docs/MODULES.md §5.3): the declaration a module's
+//! What a loadable module and the kernel share (docs/drivers/modules.md §5.3): the declaration a module's
 //! entry point returns, the identity of a build, and [`module!`], which a module's shim crate
 //! (`modules/<name>`) expands.
 
@@ -11,7 +11,7 @@ use sched::Sleepable;
 
 pub mod pnp;
 
-/// The identity of a kernel build (docs/MODULES.md §6.2). A module loads only into the kernel of
+/// The identity of a kernel build (docs/drivers/modules.md §6.2). A module loads only into the kernel of
 /// its own build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildId(pub [u8; 32]);
@@ -60,7 +60,7 @@ pub struct ModuleDecl {
     pub drivers: &'static [DriverDecl],
     /// `MODULE_DEPEND` names.
     pub depends: &'static [&'static str],
-    /// What a module that is more than its drivers does when it is loaded (docs/MODULES.md
+    /// What a module that is more than its drivers does when it is loaded (docs/drivers/modules.md
     /// §5.4). An error unloads it again, after `unload`.
     pub load: Option<Handler>,
     /// What it does before anything of it is taken away: an error refuses the unload, and after

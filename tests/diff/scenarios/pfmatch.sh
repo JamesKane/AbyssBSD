@@ -1,4 +1,4 @@
-# What rules of pf(4) ask of a packet besides its headers (docs/PF.md F2): the addresses interfaces have now, routes,
+# What rules of pf(4) ask of a packet besides its headers (docs/net/pf.md F2): the addresses interfaces have now, routes,
 # tags, whose socket it is, how many there were; and what an interface counts. Two VNET jails, the filter in the second.
 kldload -n if_epair 2> /dev/null
 kldload pf

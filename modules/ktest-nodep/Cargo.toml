@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# A test module (docs/MODULES.md §9). `cargo xtask` links it.
+# A test module (docs/drivers/modules.md §9). `cargo xtask` links it.
 [lib]
 name = "module_ktest_nodep"
 test = false

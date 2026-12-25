@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The model of `bus::holds` (docs/DRIVER-MODEL.md §8.5): the kernel's own
+//! The model of `bus::holds` (docs/drivers/model.md §8.5): the kernel's own
 //! `Holds`, over the checker's atomics.
 //!
 //! What must hold: whoever has a hold uses a device that is on, and sees it

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Platform providers: clocks, resets, and power domains
-//! (DRIVER-MODEL.md §8.5, §9.3).
+//! (docs/drivers/model.md §8.5, §9.3).
 //!
 //! A provider driver implements [`Clock`], [`Reset`], or [`PowerDomain`]
 //! for the lines it serves, by the provider's own identifiers (an SCMI
@@ -275,7 +275,7 @@ impl Drop for ClockHandle {
 }
 
 impl ClockHandle {
-    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    /// What dropping it does, out of line for modules (docs/drivers/modules.md §5.3).
     #[inline(never)]
     fn on_drop(&mut self) {
         // A handle dropped still enabled (a driver's instance dropped at
@@ -284,7 +284,7 @@ impl ClockHandle {
             // SAFETY: this relies on the driver model's rule, which the
             // types do not enforce: instances and their grants are dropped
             // only by attach failure or detach, both in thread context with
-            // no spin lock held (DRIVER-MODEL.md §10.2). A handle dropped
+            // no spin lock held (docs/drivers/model.md §10.2). A handle dropped
             // anywhere else would sleep there. Only `drop` calls this.
             let s = unsafe { Sleepable::assume() };
             let _ = self.disable(&s);
@@ -465,14 +465,14 @@ impl Drop for ResetHandle {
 }
 
 impl ResetHandle {
-    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    /// What dropping it does, out of line for modules (docs/drivers/modules.md §5.3).
     #[inline(never)]
     fn on_drop(&mut self) {
         if self.held {
             // SAFETY: this relies on the driver model's rule, which the
             // types do not enforce: instances and their grants are dropped
             // only by attach failure or detach, both in thread context with
-            // no spin lock held (DRIVER-MODEL.md §10.2). A handle dropped
+            // no spin lock held (docs/drivers/model.md §10.2). A handle dropped
             // anywhere else would sleep there. Only `drop` calls this.
             let s = unsafe { Sleepable::assume() };
             let _ = self.leave(&s);
@@ -617,14 +617,14 @@ impl Drop for PowerVote {
 }
 
 impl PowerVote {
-    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    /// What dropping it does, out of line for modules (docs/drivers/modules.md §5.3).
     #[inline(never)]
     fn on_drop(&mut self) {
         if self.voting {
             // SAFETY: this relies on the driver model's rule, which the
             // types do not enforce: instances and their grants are dropped
             // only by attach failure or detach, both in thread context with
-            // no spin lock held (DRIVER-MODEL.md §10.2). A vote dropped
+            // no spin lock held (docs/drivers/model.md §10.2). A vote dropped
             // anywhere else would sleep there.
             let s = unsafe { Sleepable::assume() };
             let _ = self.source.vote(&s, self.id, self.voter, None);
@@ -677,7 +677,7 @@ macro_rules! revocable {
 
 revocable!(ClockSource, ResetSource, DomainSource);
 
-/// The `Drop` bodies modules call (docs/MODULES.md §5.3).
+/// The `Drop` bodies modules call (docs/drivers/modules.md §5.3).
 pub(crate) fn exports() {
     export::keep!(
         ClockHandle::on_drop,

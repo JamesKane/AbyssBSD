@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The `zfs` file system type and its mounts: `zfs_mount` and `zfs_domount` (a dataset's
 //! `zfsvfs_t` made, owned and set up), `zfs_statfs`, `zfs_root`, and `zfs_umount` through the
-//! VFS's unmount (docs/ZFS-Z2.md §4, K9).
+//! VFS's unmount (docs/storage/vfs.md §16, K9).
 //!
 //! Behavior reference: sys/contrib/openzfs/module/os/freebsd/zfs/zfs_vfsops.c.
 
@@ -369,7 +369,7 @@ impl FileSystem for Zfs {
 
     /// The mount reachable from the C's `zfs_zget`; then, on a read-write mount,
     /// `zfsvfs_setup`'s drain of the unlinked set, which FreeBSD runs before the mount is
-    /// attached, as this is (before a replay, when it comes: docs/ZFS-Z2.md step 7.6).
+    /// attached, as this is (before a replay, when it comes: docs/storage/zfs.md §8.2).
     fn mounted(&self, m: &Arc<Mount>) {
         let _ = self.flags.mount.set(Arc::downgrade(m));
         super::prune::add(m);
@@ -449,7 +449,7 @@ impl FileSystem for Zfs {
     }
 
     /// FreeBSD's ZFS makes the access, ownership and flag decisions in its own vnode
-    /// operations (docs/ZFS-Z2.md §4, K3).
+    /// operations (docs/storage/vfs.md §16, K3).
     fn decides(&self) -> bool {
         true
     }

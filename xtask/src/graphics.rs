@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The graphics acceptance run (docs/GRAPHICS.md §14, `tests/graphics`):
+//! The graphics acceptance run (docs/graphics/overview.md §11, `tests/graphics`):
 //! boots a prepared installed root in QEMU, starts stock Sway from the
 //! FreeBSD 15.1 packages on the card, and takes the capture with `grim`.
 //!

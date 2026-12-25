@@ -158,14 +158,14 @@ impl Drop for ThreadList {
 }
 
 impl ThreadList {
-    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    /// What dropping it does, out of line for modules (docs/drivers/modules.md §5.3).
     #[inline(never)]
     fn on_drop(&mut self) {
         while self.pop_front().is_some() {}
     }
 }
 
-/// The `Drop` bodies modules call (docs/MODULES.md §5.3).
+/// The `Drop` bodies modules call (docs/drivers/modules.md §5.3).
 pub(crate) fn exports() {
     export::keep!(ThreadList::on_drop);
 }

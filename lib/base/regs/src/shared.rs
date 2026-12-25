@@ -4,7 +4,7 @@
 //! A device can write any bits into memory it shares with the CPU (queue
 //! entries, descriptors, rings), so the types laid over that memory must be
 //! valid for every bit pattern and must hold nothing the kernel would trust:
-//! no references or pointers, no `bool`, no `enum` (docs/DRIVER-MODEL.md
+//! no references or pointers, no `bool`, no `enum` (docs/drivers/model.md
 //! §8.4). They must also have no padding, so their layout is exactly the
 //! hardware's.
 //!

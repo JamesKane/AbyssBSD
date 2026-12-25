@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Extended attributes (docs/MULTIUSER.md §10.7): `extattr_get`, `_set`,
+//! Extended attributes (docs/kernel/processes.md §10.7): `extattr_get`, `_set`,
 //! `_delete`, and `_list`, each by path (`_file`), without following a
 //! last symbolic link (`_link`), or by descriptor (`_fd`, which needs the
 //! matching `CAP_EXTATTR_*` right). The name is copied in first, then the

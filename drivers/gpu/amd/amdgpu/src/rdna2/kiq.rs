@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The kernel interface queue (KIQ, 06 section 9): a compute queue the
 //! driver programs register by register, through which every other queue is
-//! then mapped by packets. Stage R4.4 of docs/GRAPHICS.md §16.
+//! then mapped by packets. Stage R4.4 of docs/graphics/radeon.md .
 
 use crate::rdna2::gc;
 use crate::rdna2::mqd::{self, hqd_register};

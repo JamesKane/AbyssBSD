@@ -327,7 +327,7 @@ pub(crate) fn init(s: &Sleepable) {
     } else {
         sched::online_cpus().clamp(1, 4)
     };
-    // Verifier mode (DRIVER-MODEL.md §13.1): the checks that are always
+    // Verifier mode (docs/drivers/model.md §13.1): the checks that are always
     // safe (dropped requests panic, stalled drains are reported).
     // Injected grant failures are their own knob, `abyss.verifier.faults`
     // (one grant in N fails), as tests that need their devices cannot
@@ -354,7 +354,7 @@ pub(crate) fn init(s: &Sleepable) {
     rge::set_tunables(&tunable);
     crate::firmware_call::grant();
     vgapci::set_tunables(&tunable);
-    // `hw.iommu.*` and `hw.smmu.*` (docs/IOMMU.md §4.12): arm64's, where
+    // `hw.iommu.*` and `hw.smmu.*` (docs/drivers/iommu.md §4.12): arm64's, where
     // FreeBSD's IOMMU knobs are the SMMU's (x86 DMAR and AMD-Vi are
     // deferred, §9).
     iommu_framework::set_tunables(&tunable);

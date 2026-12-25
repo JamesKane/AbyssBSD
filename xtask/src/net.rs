@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The networked boot (docs/NETWORKING.md §15 and §16.4, ROADMAP P7.0):
+//! The networked boot (docs/net/networking.md §15 and §16.4, ROADMAP P7.0):
 //! the installed root with what `bsdinstall` writes for an interface
 //! configured by DHCP and SLAAC with `sshd` ticked, and the script the
 //! `<arch>-net` boot cases and `cargo xtask --remote freebsd-net` both
@@ -240,7 +240,7 @@ impl Lab {
 /// `ABYSS_NTP=MINUTES`: after its other steps the script runs base's
 /// `ntpd` that long against the router, which on the build server is its
 /// own `ntpd` (QEMU's user network reaches the host's loopback), then
-/// checks that the kernel's discipline is locked (docs/BUILD-AND-TEST.md).
+/// checks that the kernel's discipline is locked (docs/dev/build-and-test.md).
 fn ntp_minutes() -> Option<u32> {
     std::env::var("ABYSS_NTP")
         .ok()?

@@ -62,7 +62,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             ufs_root(arch, opts, cmdline, Root::Board, Some(&key))?
         }
         // A system to carry to a machine on a USB stick
-        // (docs/BUILD-AND-TEST.md): `board`'s configuration without the
+        // (docs/dev/build-and-test.md): `board`'s configuration without the
         // test programs, under labels no installed disk has.
         Some("stick") => {
             let key = key.ok_or("--root stick needs --authorized-key <public key>")?;
@@ -74,7 +74,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             let _lock = lock()?;
             build_stick_root(arch, opts, cmdline, &key)?
         }
-        // What docs/INSTALL.md puts on a disk: the base as the installer
+        // What docs/system/installing.md puts on a disk: the base as the installer
         // leaves it and the kernel, with none of the test programs.
         Some("release") => {
             let cmdline = if cmdline.is_empty() {
@@ -85,7 +85,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             let _lock = lock()?;
             build_release_root(arch, opts, cmdline)?
         }
-        // The installer's medium (docs/INSTALLER.md §5.6): `stick` with the
+        // The installer's medium (docs/system/installer.md §4.7): `stick` with the
         // release image, `abyss-install` and the offline packages.
         Some("medium") => {
             let key = key.ok_or("--root medium needs --authorized-key <public key>")?;
@@ -286,7 +286,7 @@ pub(crate) const FREEBSD_TESTS: &[&str] = &[
 
 /// `ABYSS_ATF`: while working on a feature, the test directories (of
 /// [`FREEBSD_TESTS`], space-separated) `run-atf` runs instead of all of
-/// them; the shell case then runs only those (see docs/BUILD-AND-TEST.md).
+/// them; the shell case then runs only those (see docs/dev/build-and-test.md).
 pub(crate) fn atf_only() -> Option<Vec<String>> {
     let v = std::env::var("ABYSS_ATF").ok()?;
     let dirs: Vec<String> = v.split_ascii_whitespace().map(str::to_owned).collect();
@@ -302,7 +302,7 @@ const OPENSSL_MD5: &str = "#!/bin/sh\n\
                            [ \"$*\" = md5 ] || { echo \"openssl: only md5 here\" >&2; exit 1; }\n\
                            exec md5\n";
 
-/// Runs FreeBSD's test programs as kyua would (docs/MULTIUSER.md §14):
+/// Runs FreeBSD's test programs as kyua would (docs/kernel/processes.md §14):
 /// those a directory's Kyuafiles list (ATF and plain programs), or a
 /// program named itself. Each case runs in its own directory, killed after
 /// 300 seconds (kyua's default timeout), with `TMPDIR` its directory and, if it requires an
@@ -458,7 +458,7 @@ pub(crate) fn build_zfs_root(arch: Arch, opts: build::Options, cmdline: &str) ->
     ufs_root(arch, opts, cmdline, Root::ZfsTests, None)
 }
 
-/// The root docs/INSTALL.md installs: [`build_installed_root`]'s system
+/// The root docs/system/installing.md installs: [`build_installed_root`]'s system
 /// without the test programs, and with GPT labels (and an `fstab`) that do
 /// not collide with a FreeBSD installation's on the same machine.
 pub(crate) fn build_release_root(
@@ -471,7 +471,7 @@ pub(crate) fn build_release_root(
 
 /// As [`build_ufs_root`], with what FreeBSD's installer adds to the base
 /// ([`crate::multiuser::installed_files`]): the multi-user boot's root
-/// (docs/MULTIUSER.md §14).
+/// (docs/kernel/processes.md §14).
 pub(crate) fn build_installed_root(
     arch: Arch,
     opts: build::Options,
@@ -525,14 +525,14 @@ pub(crate) fn build_machine_root(
 
 /// As [`build_installed_root`], with the installer's lines for a DHCP and
 /// SLAAC `vtnet0` and `sshd` ([`crate::net`]): the networked boot's root
-/// (docs/NETWORKING.md §16.4).
+/// (docs/net/networking.md §16.4).
 pub(crate) fn build_net_root(arch: Arch, opts: build::Options, cmdline: &str) -> Result<PathBuf> {
     ufs_root(arch, opts, cmdline, Root::Net, None)
 }
 
 /// As [`build_installed_root`], with all of FreeBSD's `/usr/tests` (from
 /// `tests.txz`): the root `cargo xtask kyua` runs the suite on
-/// (docs/MULTIUSER.md §14).
+/// (docs/kernel/processes.md §14).
 pub(crate) fn build_kyua_root(arch: Arch, opts: build::Options, cmdline: &str) -> Result<PathBuf> {
     ufs_root(arch, opts, cmdline, Root::Kyua, None)
 }
@@ -565,7 +565,7 @@ fn test_modules(images: &build::Images) -> Result<Vec<(String, PathBuf)>> {
 enum Root {
     /// The base and the test programs.
     Tests,
-    /// That, on a ZFS pool `makefs` makes (docs/ZFS-Z4.md), booted by the loader's own reader.
+    /// That, on a ZFS pool `makefs` makes (docs/storage/zfs.md), booted by the loader's own reader.
     ZfsTests,
     /// That, as the installer leaves it.
     Installed,
@@ -590,7 +590,7 @@ enum Root {
     Multiuser,
     /// [`Root::Stick`] carrying the installer: [`Root::Release`]'s disk,
     /// cut into its ESP and root, `abyss-install`, and the offline packages
-    /// (docs/INSTALLER.md §5.6).
+    /// (docs/system/installer.md §4.7).
     Medium,
 }
 
@@ -645,11 +645,11 @@ fn ufs_root(
     fs::create_dir_all(stage.join("etc"))?;
     fs::copy(&images.kernel, stage.join("boot/kernel/kernel"))?;
     // Every root has the release's modules, ZFS among them (the test root's pjdfstest runs on a
-    // pool, docs/ZFS-Z2.md step 7).
+    // pool, docs/storage/zfs.md §10).
     for (module, path) in images.modules.iter().filter(|(m, _)| !m.test) {
         fs::copy(path, stage.join(format!("boot/kernel/{}.ko", module.name)))?;
     }
-    // What `devmatch` chooses a module by (MODULES.md §8.2).
+    // What `devmatch` chooses a module by (docs/drivers/modules.md §8.2).
     let hints = stage.join("boot/kernel").join(crate::module::HINTS);
     fs::copy(images.kernel.with_file_name(crate::module::HINTS), &hints)?;
     if root == Root::Multiuser {
@@ -676,7 +676,7 @@ fn ufs_root(
         table.push_str("tmpfs\t\t\t/tmp\t\ttmpfs\trw,mode=1777\t0\t0\n");
     }
     if root == Root::Medium {
-        // The live medium is never written (docs/INSTALLER.md §4): the root and
+        // The live medium is never written (docs/system/installer.md §3): the root and
         // the ESP read-only, the writable directories in memory ([`stage_live`]).
         table = table
             .replace("\tufs\trw\t", "\tufs\tro\t")
@@ -687,7 +687,7 @@ fn ufs_root(
         table = format!(
             "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/{efi_label}\t/boot/efi\tmsdosfs\trw\t2\t2\n"
         );
-        // A ZFS root needs its module and the pool's cache-free import (docs/ZFS-Z4.md).
+        // A ZFS root needs its module and the pool's cache-free import (docs/storage/zfs.md).
         fs::write(stage.join("boot/loader.conf"), "zfs_load=\"YES\"\n")?;
     }
     fs::write(stage.join("etc/fstab"), table)?;
@@ -851,7 +851,7 @@ fn installer_inputs(arch: Arch) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// The installer onto the medium's stage (docs/INSTALLER.md §5.5):
+/// The installer onto the medium's stage (docs/system/installer.md §4.5):
 /// `abyss-install` with its libraries in `/usr/local/libexec/abyss-install`
 /// and a command in `/usr/local/sbin`; under `/usr/local/share/abyss-install`
 /// the release disk's ESP and root as partition images, the offline
@@ -874,7 +874,7 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
     let command = stage.join("usr/local/sbin/abyss-install");
     fs::write(
         &command,
-        "#!/bin/sh\n# The installer's root service (docs/INSTALLER.md §5.1).\n\
+        "#!/bin/sh\n# The installer's root service (docs/system/installer.md §4.1).\n\
          exec /usr/local/libexec/abyss-install/abyss-install \"$@\"\n",
     )?;
     fs::set_permissions(&command, fs::Permissions::from_mode(0o755))?;
@@ -910,7 +910,7 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
     fs::create_dir_all(share.join("repos"))?;
     fs::write(
         share.join("repos/medium.conf"),
-        "# The medium's own packages; nothing is fetched (docs/INSTALLER.md §5.5).\n\
+        "# The medium's own packages; nothing is fetched (docs/system/installer.md §4.5).\n\
          medium: {\n  url: \"file:///usr/local/share/abyss-install/packages\",\n  \
          signature_type: \"none\",\n  enabled: yes\n}\n",
     )?;
@@ -918,7 +918,7 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
     // The firmware packages the medium carries: an install gets those fwget(8)
     // names for its machine (bsdinstall's firmware step).
     fs::copy(inputs.join("firmware"), share.join("firmware"))?;
-    // The system carries zfs.ko, so it can be installed on a pool (INSTALLER.md §5.4).
+    // The system carries zfs.ko, so it can be installed on a pool (docs/system/installer.md §4.4).
     fs::write(share.join("layouts"), "ufs\nzfs\nencrypted-zfs\n")?;
     // A desktop is offered when its package is in the repository; pkg
     // brings what it needs from there.
@@ -958,7 +958,7 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
 
 /// `rc.conf`'s lines for the live session: the root stays read-only, the
 /// `live` account ([`LIVE_RC`]) is logged in to Otorongo with the Installer
-/// open, and `abyss-install --serve` answers it (docs/INSTALLER.md §4, §5.7).
+/// open, and `abyss-install --serve` answers it (docs/system/installer.md §3, §4.6).
 const LIVE_RC_CONF: &str = "root_rw_mount=\"NO\"\n\
     abyss_live_enable=\"YES\"\n\
     abyss_install_enable=\"YES\"\n\
@@ -982,7 +982,7 @@ const LIVE_RC: &str = r#"#!/bin/sh
 # REQUIRE: FILESYSTEMS var tmp
 # BEFORE: LOGIN
 #
-# The live medium's session account (docs/INSTALLER.md §4): made at each boot,
+# The live medium's session account (docs/system/installer.md §3): made at each boot,
 # since /etc and /var are in memory; no password, logged in automatically.
 
 . /etc/rc.subr
@@ -1012,7 +1012,7 @@ load_rc_config $name
 run_rc_command "$1"
 "#;
 
-/// `rc.d/abyss_install`: `abyss-install --serve` (docs/INSTALLER.md §5.7).
+/// `rc.d/abyss_install`: `abyss-install --serve` (docs/system/installer.md §4.6).
 const INSTALL_RC: &str = r#"#!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 #
@@ -1057,7 +1057,7 @@ fn firmware_packages(inputs: &std::path::Path) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The live medium (docs/INSTALLER.md §4, I.4e2), over what
+/// The live medium (docs/system/installer.md §3, I.4e2), over what
 /// [`stage_installer`] staged: Otorongo installed from the medium's own
 /// repository, the window, the session's account and services, and a
 /// read-only root whose `/etc` is copied into memory at boot by FreeBSD's

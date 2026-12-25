@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The loopback network (docs/MULTIUSER.md §8.4): `lo0` attached at boot
+//! The loopback network (docs/net/networking.md §14): `lo0` attached at boot
 //! with the addresses `rc.d/netif` would give it, the [`inet`] crate's
 //! protocols wired to the kernel's clock and random source, the interface
 //! ioctls, netlink sockets, and the `net` sysctls.

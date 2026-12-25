@@ -386,7 +386,7 @@ pub(crate) fn page_ops() -> &'static dyn PageOps {
 /// rather than line by line. Called with the map's lock held and not the
 /// tables' (a spin lock, which masks interrupts): the map's lock keeps the
 /// mappings as they were looked at. A file's page synced since it last
-/// changed is not synced again (ARCHITECTURE.md §5.2): every exec maps the
+/// changed is not synced again (docs/overview/architecture.md §5.2): every exec maps the
 /// same text.
 fn sync_code<'a>(map: &VmMap, pages: impl Iterator<Item = &'a fault::Resolved>) {
     if !Mmu::CODE_NEEDS_SYNC {

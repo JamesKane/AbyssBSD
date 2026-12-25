@@ -140,7 +140,7 @@ fn find(s: &Sleepable, p: &Process, name: &[u8]) -> Result<(Vec<u8>, Arc<vfs::Vn
 }
 
 /// A module FreeBSD's stock kernel has as a file, built in here but attached only once loaded
-/// (`hidraw.ko`, `snd_dummy.ko`, `smb.ko`; docs/compat-deviations.md).
+/// (`hidraw.ko`, `snd_dummy.ko`, `smb.ko`; docs/overview/deviations.md).
 struct Loadable {
     /// The file's base name, without `.ko`.
     name: &'static [u8],

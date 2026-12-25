@@ -2,7 +2,7 @@
 //! Timers and clocks: `setitimer`, `getitimer`, the POSIX timers
 //! (`ktimer_*`), `timerfd_*`, `eventfd` (`__specialfd`),
 //! `clock_nanosleep`, setting the time, and `clock_getcpuclockid2`
-//! (docs/MULTIUSER.md §7.5).
+//! (docs/kernel/processes.md §7.5).
 //!
 //! Behavior reference: sys/kern/kern_time.c, sys/kern/sys_timerfd.c,
 //! sys/kern/sys_eventfd.c, sys/kern/kern_descrip.c (`sys___specialfd`).

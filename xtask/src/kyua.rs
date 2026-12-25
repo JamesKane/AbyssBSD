@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! kyua's suite in bhyve, per test case (docs/MULTIUSER.md §14, ADR-0016's
+//! kyua's suite in bhyve, per test case (docs/kernel/processes.md §14, docs/kernel/processes.md §1's
 //! kyua target). `cargo xtask --remote kyua-baseline` records FreeBSD
 //! 15.2's own results; `cargo xtask --remote kyua` runs the same suite on
 //! AbyssBSD and holds its results to those. Not under QEMU: emulated, the
@@ -61,7 +61,7 @@ pub(crate) const BASELINE: &str = concat!(
 pub(crate) const KNOWN_FAILURES: &str = "tests/kyua/known-failures.txt";
 /// The subsystems AbyssBSD does not have, by the directories, programs or
 /// cases of the suite that test them: each a line `<prefix> # why, and
-/// where the exclusion is written` (COMPATIBILITY.md §5 is the ruling).
+/// where the exclusion is written` (docs/overview/compatibility.md §5 is the ruling).
 /// Their cases are counted on a line of their own and are no part of the
 /// rate for supported subsystems.
 pub(crate) const UNSUPPORTED: &str = "tests/kyua/unsupported.txt";
@@ -73,13 +73,13 @@ const SUPPORTED_TARGET: f64 = 0.90;
 /// on timing, which the comparison leaves out.
 const TIMING: &str = "timing:";
 
-/// The areas ADR-0016's target is set for, as directories of
+/// The areas docs/kernel/processes.md §1's target is set for, as directories of
 /// `/usr/tests`, and the share of FreeBSD's passing cases that must pass.
 const AREAS: &[&str] = &["sys/kern", "lib/libc", "bin", "usr.bin"];
 const TARGET: f64 = 0.95;
 
 /// Test programs left out of the target until the phase that brings what
-/// they test (ADR-0016): their cases are counted on their own line, and
+/// they test (docs/kernel/processes.md §1): their cases are counted on their own line, and
 /// fail nothing.
 const DEFERRED: &[(&str, &str)] = &[];
 
@@ -208,7 +208,7 @@ const RC_CONF: &str = "kld_list=\"if_epair snd_dummy\"\n";
 
 /// The packages of FreeBSD's CI that tests in P7's directories need
 /// (Python with `pytest`, `scapy`, and `dpkt`; `jq`; `ndisc6`), and Perl,
-/// which `sys/acl`'s scripts run (docs/ZFS-Z2.md §4, K4), installed
+/// which `sys/acl`'s scripts run (docs/storage/vfs.md §16, K4), installed
 /// into both systems' roots. Fetched once with their dependencies and kept
 /// ([`packages`]), so every run, on either system, has the same builds.
 const PACKAGES: &[&str] = &[
@@ -337,7 +337,7 @@ pub(crate) fn cmd_kyua_baseline(mut args: Args) -> Result<()> {
 /// runs the directories under those given (`bin`, `sys/kern`), or the
 /// test programs or cases given (`sys/kern/ptrace_test`), instead of all. Results go to `~/abyss/kyua/abyss-x86_64-bhyve.txt` on the server,
 /// the comparison to `abyss-x86_64-bhyve-compare.txt` beside it. Fails if
-/// an area misses ADR-0016's target or a case FreeBSD passes fails there
+/// an area misses docs/kernel/processes.md §1's target or a case FreeBSD passes fails there
 /// without a line in [`KNOWN_FAILURES`].
 pub(crate) fn cmd_kyua(mut args: Args) -> Result<()> {
     let resume = args.take_flag("--resume");
@@ -411,7 +411,7 @@ pub(crate) fn cmd_kyua_compare(mut args: Args) -> Result<()> {
 /// The Orange Pi 6 Plus's runs (`tests/kyua/board/`): the machine and its
 /// CPUs, as the results files are named, and its baseline. Stock FreeBSD
 /// 15.1 does not run on the board, so the baseline is the closest FreeBSD
-/// that does (PERFORMANCE.md §4's rule): its 16-CURRENT, with 15.1's
+/// that does (docs/dev/performance.md §4's rule): its 16-CURRENT, with 15.1's
 /// `tests.txz`, the same test programs AbyssBSD runs.
 const BOARD_MACHINE: &str = "aarch64-opi6p";
 const BOARD_CPUS: u32 = 12;
@@ -879,7 +879,7 @@ pub(crate) fn parse_known(text: &str) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-/// The area of ADR-0016's target a case is in, if any.
+/// The area of docs/kernel/processes.md §1's target a case is in, if any.
 fn area(case: &str) -> Option<&'static str> {
     AREAS
         .iter()

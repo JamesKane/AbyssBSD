@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! What keeps a graphics driver's code reachable after its device has gone, and so what stops
-//! its module from being unloaded (docs/MODULES.md §7.5).
+//! its module from being unloaded (docs/drivers/modules.md §7.5).
 //!
 //! A driver's fences, buffer tags and the card itself are handed to the core, and the core hands
 //! them on to user space as open files, buffers, synchronisation objects and sync files, which

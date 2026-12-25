@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Cascaded domains: interrupts a device multiplexes onto one input of its
-//! own (DRIVER-MODEL.md §8.3).
+//! own (docs/drivers/model.md §8.3).
 //!
 //! A GPIO controller raises one interrupt for all its pins. Its driver
 //! implements [`Cascade`] for the pins and publishes a [`CascadeDomain`];

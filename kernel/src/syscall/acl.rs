@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Access control lists (docs/MULTIUSER.md §10.7): `__acl_get`, `_set`,
+//! Access control lists (docs/kernel/processes.md §10.7): `__acl_get`, `_set`,
 //! `_delete`, and `_aclcheck`, each by path (`_file`), without following a
 //! last symbolic link (`_link`), or by descriptor (`_fd`, which needs the
 //! matching `CAP_ACL_*` right). The old types (`ACL_TYPE_ACCESS_OLD`,

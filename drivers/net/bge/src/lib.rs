@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `bge`: Broadcom BCM57765-family Gigabit Ethernet (NetXtreme 57xx), as
 //! FreeBSD's `bge` drives that family. The Mac Pro (Late 2013)'s two
-//! ports are BCM57762s (docs/MACPRO.md).
+//! ports are BCM57762s (docs/hardware/macpro.md).
 //!
 //! - [`hw`]: identification, the core reset and the bootcode handshake,
 //!   `bge_chipinit`, `bge_blockinit`, the station address, MII access, the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The storage class (docs/DRIVER-MODEL.md §9.1): block requests, the
+//! The storage class (docs/drivers/model.md §9.1): block requests, the
 //! queue-shaped trait disk drivers implement, and the disks they publish.
 //!
 //! - [`Bio`]: an owned request, completed exactly once. Completing
@@ -31,7 +31,7 @@ pub use disk::{
 };
 pub use hold::{Hold, Named, Watcher, Who, set_foot_shooting};
 
-/// What modules import from this crate (docs/MODULES.md §5.3): the disk vdev of zfs.ko.
+/// What modules import from this crate (docs/drivers/modules.md §5.3): the disk vdev of zfs.ko.
 pub fn exports() {
     export::keep!(
         Bio::shared,

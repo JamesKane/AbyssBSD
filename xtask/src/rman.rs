@@ -2,7 +2,7 @@
 //! FreeBSD's `devinfo -u` and `devinfo -rv` in the shell VMs, against
 //! FreeBSD 15.1's own in the same machines (`cargo xtask --remote
 //! freebsd-record --shell-vm`, tests/corpus/freebsd/rman): the resource
-//! managers `hw.bus.rman` lists (docs/DRIVER-MODEL.md §11.1).
+//! managers `hw.bus.rman` lists (docs/drivers/model.md §11.1).
 //!
 //! Addresses legitimately differ between the two (firmware's
 //! assignments, the MSI numbering), and so do the devices each has a

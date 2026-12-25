@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # Captures how Linux sees a reference machine, for tests/corpus/<machine>/linux
-# and tests/corpus/acpi/<machine> (ROADMAP P8.0, MULTIUSER.md §15).
+# and tests/corpus/acpi/<machine> (ROADMAP P8.0, docs/hardware/platforms.md ).
 #
 #   sudo sh linux-ground-truth.sh <machine>
 #

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A pager a file system in a module can take back (docs/ZFS-Z2.md §4, K5).
+//! A pager a file system in a module can take back (docs/storage/vfs.md §16, K5).
 //!
 //! A mapping keeps its object, and the object its pager, past the file's vnode, its mount, and
 //! the module whose code the pager is. FreeBSD's `vgone` ends the vnode's object at reclaim

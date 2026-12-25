@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Ranges more than one party touches (DRIVER-MODEL.md §8.1).
+//! Ranges more than one party touches (docs/drivers/model.md §8.1).
 //!
 //! - **Firmware-shared**: the bytes AML reads and writes through the
 //!   namespace's `SystemMemory` and `SystemIO` operation regions (their
@@ -151,7 +151,7 @@ pub fn consumed(crs: &[Resource]) -> Vec<Range> {
 /// The memory windows a bridge's `_CRS` produces, at their bus addresses
 /// (`_MIN`, as FreeBSD's `AcpiResourceToAddress64` gives `Minimum`):
 /// (start, length). A PCI domain reserves them, since a request to one of
-/// them reaches a device there rather than memory (docs/IOMMU.md §4.6).
+/// them reaches a device there rather than memory (docs/drivers/iommu.md §4.6).
 #[must_use]
 pub fn windows(crs: &[Resource]) -> Vec<(u64, u64)> {
     crs.iter()

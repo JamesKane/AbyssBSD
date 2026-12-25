@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The ACPI bus: the AML namespace loaded at boot, and `acpi0` with a
-//! child for every namespace device (docs/DRIVER-MODEL.md §5, §6.1).
+//! child for every namespace device (docs/drivers/model.md §5, §6.1).
 //!
 //! - [`Ops`]: what the kernel provides (physical memory, ports, PCI
 //!   configuration space, time, interrupt routing).
@@ -100,13 +100,13 @@ pub trait Ops: Sync {
     fn power_button(&self);
     /// A console line.
     fn log(&self, args: core::fmt::Arguments<'_>);
-    /// The platforms built in (`kernel/table`'s `PLATFORMS`, ADR-0020):
+    /// The platforms built in (`kernel/table`'s `PLATFORMS`, docs/drivers/modules.md §10):
     /// the graph builder runs each that applies. None by default.
     fn platforms(&self) -> &'static [&'static dyn acpi_platform::PlatformSource] {
         &[]
     }
     /// The firmware's identity: the root table's header and the SMBIOS
-    /// system strings (ADR-0027).
+    /// system strings (docs/drivers/modules.md §10.1).
     fn firmware_identity(&self) -> acpi_platform::FirmwareIdentity {
         acpi_platform::FirmwareIdentity::default()
     }

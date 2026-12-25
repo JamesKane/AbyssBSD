@@ -1,4 +1,4 @@
-# pf(4) on Ethernet frames (docs/PF.md F5): ether rules by station, type, direction, host, table and tag, in anchors, with
+# pf(4) on Ethernet frames (docs/net/pf.md F5): ether rules by station, type, direction, host, table and tag, in anchors, with
 # bridge-to, their counters and what pfctl shows of them; and packets filtered as they cross a bridge. Three VNET jails:
 # two hosts, and the filter between, first as a host itself and then as a bridge.
 kldload -n if_epair 2> /dev/null

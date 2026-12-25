@@ -10,7 +10,7 @@ use crate::arch;
 use crate::symbols::Symbolized;
 
 static PANICKING: AtomicBool = AtomicBool::new(false);
-/// A dump is being written: a panic or fault now goes straight to the reset (docs/DUMP.md §5).
+/// A dump is being written: a panic or fault now goes straight to the reset (docs/kernel/dumps.md §5).
 static DUMPING: AtomicBool = AtomicBool::new(false);
 /// A dump was begun (once, set before the first register access).
 static DUMP_BEGUN: AtomicBool = AtomicBool::new(false);
@@ -102,7 +102,7 @@ fn failed_while_dumping() {
     }
 }
 
-/// Writes the textdump to the configured dump device, if there is one (docs/DUMP.md §5): once,
+/// Writes the textdump to the configured dump device, if there is one (docs/kernel/dumps.md §5): once,
 /// with nothing that sleeps, allocates or waits for a lock, and ending by [`DUMP_NS`]. The
 /// watchdog is armed first for the dump and the reboot wait, so that a hang in it still resets.
 fn dump(why: core::fmt::Arguments<'_>) {
