@@ -25,6 +25,7 @@ to work in; each step exists because skipping it cost days.
 - Check that the server is quiet first (`xtask perf`, kyua, other sessions' VMs). Boot tests do not take the perf
   lock, and have skewed baselines.
 - **Physical machines:** the scripts in `tests/perf/x870e/` and `tests/perf/board/`, with the skill `hardware-run`.
+  Set `ABYSS_BOARD` (the machine) and `ABYSS_PEER` (the build server) from its `machines.md`: the defaults are old.
   Verify the clock by measuring it (`ubench clock`), not by reading `dev.cpu.N.freq`: stock reported a pinned
   3000 MHz while boosting past 5 GHz, and invalidated a set of results. The Orange Pi's default FreeBSD kernel has
   `WITNESS`: use the `NODEBUG` one.
