@@ -37,6 +37,7 @@ mod memory_regs;
 pub mod modeset;
 pub mod mqd;
 pub mod mqd_reset;
+pub mod part;
 pub mod pm4;
 pub mod psp;
 pub mod regs;

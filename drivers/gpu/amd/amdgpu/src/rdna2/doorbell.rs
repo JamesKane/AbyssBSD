@@ -6,7 +6,15 @@
 //! describes: write the register's byte address to the index, read the index
 //! back, then the data.
 
+use crate::rdna2::part::Part;
 use crate::regs::Window;
+
+/// Navi 22's ranges, in the register window: `BIF_SDMA0_DOORBELL_RANGE` and
+/// `BIF_IH_DOORBELL_RANGE`.
+const NAVI_SDMA0_RANGE: usize = 0x3bc0;
+const NAVI_IH_RANGE: usize = 0x3bc8;
+/// The fields of a range register: the offset (11:2) and the size (20:16).
+const RANGE_FIELDS: u32 = 0x3ff << 2 | 0x1f << 16;
 
 /// `RCC_DEV0_EPF0_RCC_DOORBELL_APER_EN`: bit 0 enables the aperture.
 pub const APER_EN: usize = 0x3780;
@@ -68,8 +76,13 @@ pub const fn ih_doorbell_rptr(dword: u32) -> u32 {
 /// Points the bus interface's interrupt handler range at the handler's
 /// doorbell (two dwords) and enables the aperture. The index/data pair's
 /// own index is put back as it was found.
-pub fn program_ih_range<W: Window + ?Sized>(w: &W) {
+pub fn program_ih_range<W: Window + ?Sized>(w: &W, part: Part) {
     enable_aperture(w);
+    if part == Part::Navi22 {
+        let keep = w.read32(NAVI_IH_RANGE) & !RANGE_FIELDS;
+        w.write32(NAVI_IH_RANGE, keep | range_value(IH_DOORBELL_DWORD, 2));
+        return;
+    }
     let old = w.read32(RSMU_INDEX);
     rsmu_write(w, IH_RANGE_RSMU, range_value(IH_DOORBELL_DWORD, 2));
     w.write32(RSMU_INDEX, old);
@@ -77,11 +90,19 @@ pub fn program_ih_range<W: Window + ?Sized>(w: &W) {
 
 /// Points the bus interface's engine 0 range at its doorbells (20 dwords from
 /// the ring's) and enables the aperture.
-pub fn program_sdma0_range<W: Window + ?Sized>(w: &W) {
+pub fn program_sdma0_range<W: Window + ?Sized>(w: &W, part: Part) {
     enable_aperture(w);
+    if part == Part::Navi22 {
+        let keep = w.read32(NAVI_SDMA0_RANGE) & !RANGE_FIELDS;
+        w.write32(
+            NAVI_SDMA0_RANGE,
+            keep | range_value(SDMA0_DOORBELL_DWORD, 20),
+        );
+        return;
+    }
     let old = w.read32(RSMU_INDEX);
     // Only the offset (11:2) and size (20:16) fields change.
-    let keep = rsmu_read(w, SDMA0_RANGE_RSMU) & !(0x3ff << 2) & !(0x1f << 16);
+    let keep = rsmu_read(w, SDMA0_RANGE_RSMU) & !RANGE_FIELDS;
     rsmu_write(
         w,
         SDMA0_RANGE_RSMU,
@@ -145,7 +166,7 @@ mod tests {
         // 05 section 10.3: dword 0x500ef2, byte 0x1403bc8.
         assert_eq!(IH_RANGE_RSMU, 0x140_3bc8);
         let m = model();
-        program_ih_range(&m);
+        program_ih_range(&m, Part::Raphael);
         assert!(aperture_enabled(&m));
         // Offset 0x2f0 in bits 11:2, size 2 in bits 20:16.
         assert_eq!(m.behind.borrow().get(&IH_RANGE_RSMU), Some(&0x2_0bc0));
@@ -155,10 +176,23 @@ mod tests {
     }
 
     #[test]
+    fn navi_has_its_ranges_in_the_window() {
+        let m = model();
+        m.regs.borrow_mut().insert(NAVI_SDMA0_RANGE, 0x8000_0ffc);
+        program_ih_range(&m, Part::Navi22);
+        program_sdma0_range(&m, Part::Navi22);
+        assert!(aperture_enabled(&m));
+        assert!(m.behind.borrow().is_empty());
+        let regs = m.regs.borrow();
+        assert_eq!(regs.get(&NAVI_IH_RANGE), Some(&0x2_0bc0));
+        assert_eq!(regs.get(&NAVI_SDMA0_RANGE), Some(&0x8014_0800));
+    }
+
+    #[test]
     fn the_index_is_put_back_and_read_back_before_the_data() {
         let m = model();
         m.regs.borrow_mut().insert(RSMU_INDEX, 0x1234);
-        program_ih_range(&m);
+        program_ih_range(&m, Part::Raphael);
         assert_eq!(m.regs.borrow().get(&RSMU_INDEX), Some(&0x1234));
         // The sequence: index write, (read back), data write.
         let log = m.log.borrow();

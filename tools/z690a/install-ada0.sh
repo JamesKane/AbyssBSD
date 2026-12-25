@@ -21,8 +21,8 @@
 #   --entry               the boot entry for ada0's ESP, outside BootOrder (--install
 #                         runs it last; safe to run again).
 #   --update-kernel       the server's newest release kernel (from its last
-#                         build) onto the installed root, the old one kept as
-#                         kernel.prev: no other disk or partition changes.
+#                         build) and its modules onto the installed root, the
+#                         old kernel kept as kernel.prev (without modules): no other disk or partition changes.
 #   --board-files         what `image --root board` adds, onto the installed root:
 #                         DHCP on every interface, sshd with root let in by key
 #                         only, and ~/.ssh/id_ed25519.pub (or $SSH_PUB) as root's
@@ -40,7 +40,9 @@ serial=BTDA3330088F2403GN
 esp_size=512m
 root_size=100g
 work='$HOME/abyss/z690a'
-image='$HOME/abyss/src/build/x86_64/disk-installed.img'
+# The tree `cargo xtask --remote` mirrors to.
+src="\$HOME/${ABYSS_REMOTE_DIR:-abyss/src}"
+image="$src/build/x86_64/disk-installed.img"
 label='AbyssBSD (Intel SSD)'
 mode=
 wipe=
@@ -166,7 +168,7 @@ EOF
 update-kernel)
 	srv "sh -s" << EOF
 set -eu
-k=\$HOME/abyss/src/target/x86_64-unknown-none/release/out/kernel
+k=$src/target/x86_64-unknown-none/release/out/kernel
 [ -f \$k ] || { echo "no kernel at \$k: cargo xtask --remote build --arch x86_64 --release" >&2; exit 1; }
 ls -l \$k
 trap 'doas -n umount /mnt/abyssroot-z690a 2> /dev/null || true; doas -n rmdir /mnt/abyssroot-z690a 2> /dev/null || true' EXIT
@@ -176,6 +178,9 @@ if [ -f /mnt/abyssroot-z690a/boot/kernel/kernel ]; then
 	doas -n cp -p /mnt/abyssroot-z690a/boot/kernel/kernel /mnt/abyssroot-z690a/boot/kernel/kernel.prev
 fi
 doas -n cp \$k /mnt/abyssroot-z690a/boot/kernel/kernel
+# Modules load only into the kernel of their own build.
+doas -n rm -f /mnt/abyssroot-z690a/boot/kernel/*.ko
+doas -n cp \${k%/kernel}/*.ko \${k%/kernel}/linker.hints /mnt/abyssroot-z690a/boot/kernel/
 doas -n sync
 echo "installed: \$(sha256 -q /mnt/abyssroot-z690a/boot/kernel/kernel) (the build's: \$(sha256 -q \$k))"
 doas -n umount /mnt/abyssroot-z690a

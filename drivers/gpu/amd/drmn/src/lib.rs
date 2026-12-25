@@ -66,7 +66,8 @@ fn read_tunables() {
 #[derive(Debug)]
 enum Backend {
     Amd(Arc<amd::rdna2::Amd>),
-    Navi(Arc<amd::navi::Navi>),
+    /// A Navi 22: the same device, started by hand.
+    Navi(Arc<amd::rdna2::Amd>),
     /// A Southern Islands part.
     SouthernIslands {
         power: Arc<amd::si::power::SiPower>,
@@ -157,11 +158,13 @@ impl Driver for Drmn {
                     ));
                     keep_off_the_bus(&aperture, &log);
                     if amdgpu::navi::is_navi22(id.device) {
-                        let navi = amd::navi::Navi::new(name, registers.0.clone());
+                        let navi = Arc::new_cyclic(|me| {
+                            amd::rdna2::Amd::new(name, registers.0.clone(), me.clone())
+                        });
                         // Logged if it fails; the triggers then refuse.
-                        let _ = navi.discover();
+                        let _ = amd::navi::discover(&navi);
                         return Ok(Self {
-                            backend: Backend::Navi(Arc::new(navi)),
+                            backend: Backend::Navi(navi),
                         });
                     }
                     Ok(Self {
@@ -211,7 +214,6 @@ impl Driver for Drmn {
 
     fn stop(&self, cx: &mut StopCx<'_>, why: StopReason) {
         match &self.backend {
-            Backend::Navi(n) => n.stop(cx.sleepable()),
             Backend::SouthernIslands {
                 power,
                 engines,
@@ -228,7 +230,7 @@ impl Driver for Drmn {
                 engines.stop(cx.sleepable());
                 power.stop(cx.sleepable());
             }
-            Backend::Amd(a) => a.stop(
+            Backend::Amd(a) | Backend::Navi(a) => a.stop(
                 cx.sleepable(),
                 !matches!(why, StopReason::Shutdown | StopReason::Reset),
             ),

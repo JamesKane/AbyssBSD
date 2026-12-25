@@ -20,7 +20,18 @@ pub enum Hub {
     /// The multimedia hub: multimedia engines, display and the interrupt
     /// handler.
     Mm,
+    /// The same hub of version 2.x, which Navi 22 has: laid out as the
+    /// graphics hub is.
+    Mm2,
 }
+
+/// How far the version 2.x multimedia hub's registers lie past the graphics
+/// hub's: the translation registers (`VM_*`), and the memory controller's
+/// (`MC_VM_*`).
+const MM2_VM: usize = 0x5_f990;
+const MM2_MC: usize = 0x5_fc40;
+/// Its `VM_L2_CNTL5`, the one register out of line.
+const MM2_L2_CNTL5: usize = 0x6_9a84;
 
 /// A hub register that is the same for every instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,7 +131,28 @@ impl Hub {
                 Reg::FaultDefaultLo => 0x69c3c,
                 Reg::FaultDefaultHi => 0x69c40,
             },
+            Self::Mm2 => match r {
+                Reg::FbOffset
+                | Reg::DefaultAddrLsb
+                | Reg::DefaultAddrMsb
+                | Reg::FbLocationBase
+                | Reg::FbLocationTop
+                | Reg::AgpTop
+                | Reg::AgpBot
+                | Reg::AgpBase
+                | Reg::ApertureLow
+                | Reg::ApertureHigh
+                | Reg::L1Tlb => Self::Gfx.reg(r) + MM2_MC,
+                Reg::L2Cntl5 => MM2_L2_CNTL5,
+                _ => Self::Gfx.reg(r) + MM2_VM,
+            },
         }
+    }
+
+    /// Whether it is a multimedia hub, of either version.
+    #[must_use]
+    pub const fn is_multimedia(self) -> bool {
+        matches!(self, Self::Mm | Self::Mm2)
     }
 
     /// `CONTEXTn_CNTL` (one dword a context on both hubs).
@@ -130,6 +162,7 @@ impl Hub {
             + match self {
                 Self::Gfx => 0xa170,
                 Self::Mm => 0x69d00,
+                Self::Mm2 => 0xa170 + MM2_VM,
             }
     }
 
@@ -146,6 +179,7 @@ impl Hub {
             }
             // Interleaved: a block of eight dwords a context.
             Self::Mm => 0x6a500 + 32 * n + 4 * field,
+            Self::Mm2 => Self::Gfx.context_base(n, field) + MM2_VM,
         }
     }
 
@@ -175,12 +209,23 @@ impl Hub {
                 let b = 0x6a800 + 32 * e;
                 (b, b + 4, b + 8, b + 12, b + 16)
             }
+            Self::Mm2 => {
+                let (sem, req, ack, lo, hi) = Self::Gfx.engine(e);
+                (
+                    sem + MM2_VM,
+                    req + MM2_VM,
+                    ack + MM2_VM,
+                    lo + MM2_VM,
+                    hi + MM2_VM,
+                )
+            }
         }
     }
 }
 
-/// The identity aperture registers (graphics hub only; the memory hub's are
-/// not in the specification's table): context 1's low and high addresses
+/// The identity aperture registers (the graphics hub's; version 2.x of the
+/// multimedia hub has them in the same order, and those of the other version
+/// are not in the specification's table): context 1's low and high addresses
 /// (each LO, HI) and the physical offset (LO, HI).
 pub const GFX_IDENTITY: [usize; 6] = [0xa0b8, 0xa0bc, 0xa0c0, 0xa0c4, 0xa0c8, 0xa0cc];
 
@@ -405,14 +450,16 @@ pub fn init<W: Window + ?Sized>(w: &W, hub: Hub, s: &Setup) -> Result<(), SetupE
         3 << bits::CTX_DEPTH_SHIFT | bits::CTX_RETRY,
         bits::CTX_ENABLE,
     );
-    // 8. The identity aperture off (graphics hub): low above high.
-    if hub == Hub::Gfx {
-        w.write32(GFX_IDENTITY[0], 0xffff_ffff);
-        w.write32(GFX_IDENTITY[1], 0xf);
-        w.write32(GFX_IDENTITY[2], 0);
-        w.write32(GFX_IDENTITY[3], 0);
-        w.write32(GFX_IDENTITY[4], 0);
-        w.write32(GFX_IDENTITY[5], 0);
+    // 8. The identity aperture off: low above high.
+    let identity = match hub {
+        Hub::Gfx => Some(0),
+        Hub::Mm2 => Some(MM2_VM),
+        Hub::Mm => None,
+    };
+    if let Some(distance) = identity {
+        for (at, value) in GFX_IDENTITY.iter().zip([0xffff_ffff, 0xf, 0, 0, 0, 0]) {
+            w.write32(at + distance, value);
+        }
     }
     // 9. The user contexts: four levels, no retry, every fault default and
     //    interrupt on, the whole 48-bit space.
@@ -555,7 +602,7 @@ pub fn invalidate<W: Window + ?Sized>(
     pause: &dyn Fn(),
 ) -> Result<(), InvalidateError> {
     let (sem, req, ack, _, _) = hub.engine(CPU_ENGINE);
-    if hub == Hub::Mm {
+    if hub.is_multimedia() {
         let mut tries = 0;
         while w.read32(sem) & 1 == 0 {
             tries += 1;
@@ -574,7 +621,7 @@ pub fn invalidate<W: Window + ?Sized>(
         }
         pause();
     }
-    if hub == Hub::Mm {
+    if hub.is_multimedia() {
         w.write32(sem, 0);
     }
     result
@@ -678,6 +725,35 @@ mod tests {
         assert_eq!(Hub::Mm.reg(Reg::FbLocationBase), 0x6a3b0);
         assert_eq!(Hub::Gfx.context_cntl(1), 0xa174);
         assert_eq!(Hub::Mm.context_cntl(1), 0x69d04);
+        // Version 2.x, as AMD's `mmhub_2_0_0_offset.h` has them.
+        let mm2 = Hub::Mm2;
+        for (r, at) in [
+            (Reg::FbOffset, 0x6a15c),
+            (Reg::DefaultAddrLsb, 0x6a160),
+            (Reg::FbLocationBase, 0x6a1b0),
+            (Reg::AgpBase, 0x6a1c0),
+            (Reg::ApertureHigh, 0x6a1c8),
+            (Reg::L1Tlb, 0x6a1cc),
+            (Reg::L2Cntl, 0x69a00),
+            (Reg::L2Cntl3, 0x69a08),
+            (Reg::L2Cntl4, 0x69a60),
+            (Reg::L2Cntl5, 0x69a84),
+            (Reg::FaultCntl, 0x69a20),
+            (Reg::FaultStatus, 0x69a30),
+            (Reg::FaultDefaultHi, 0x69a40),
+        ] {
+            assert_eq!(mm2.reg(r), at, "{r:?}");
+        }
+        assert_eq!(mm2.context_cntl(1), 0x69b04);
+        assert_eq!(
+            mm2.context_table(1),
+            [(0x69cb4, 0x69cb8), (0x69d34, 0x69d38), (0x69db4, 0x69db8)]
+        );
+        assert_eq!(
+            mm2.engine(17),
+            (0x69b88, 0x69bd0, 0x69c18, 0x69ca4, 0x69ca8)
+        );
+        assert_eq!(GFX_IDENTITY[0] + MM2_VM, 0x69a48);
         // The graphics hub's arrays are +2 dwords a context; the memory hub's blocks are 8.
         assert_eq!(Hub::Gfx.context_table(1)[0], (0xa324, 0xa328));
         assert_eq!(Hub::Mm.context_table(1)[0], (0x6a520, 0x6a524));

@@ -10,7 +10,6 @@ use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use amdgpu::rdna2::doorbell;
-use amdgpu::rdna2::flip;
 use amdgpu::rdna2::ih;
 use amdgpu::regs::Window;
 use irq::Filter;
@@ -323,7 +322,7 @@ impl Irq {
         }
         let w = Bar5(&gpu);
         // Where video memory is, in the GPU's address space.
-        let base = u64::from(w.read32(flip::FB_LOCATION_BASE) & 0xffff) << 24;
+        let base = crate::amd::rdna2::video_memory(&gpu);
         let ring = self.make_ring(&gpu, base);
         self.rptr.store(0, Ordering::Release);
         let sink: Arc<dyn InterruptSink> = Arc::new(Sink(Arc::clone(self)));
@@ -361,7 +360,7 @@ impl Irq {
         use abi::errno::Errno;
         let gpu = self.gpu.upgrade().ok_or(Errno::ENXIO)?;
         let w = Bar5(&gpu);
-        let base = u64::from(w.read32(flip::FB_LOCATION_BASE) & 0xffff) << 24;
+        let base = crate::amd::rdna2::video_memory(&gpu);
         let ring = self.make_ring(&gpu, base);
         self.rptr.store(0, Ordering::Release);
         self.active.store(true, Ordering::Release);
@@ -421,7 +420,7 @@ impl Irq {
             return Err(Errno::EINVAL);
         }
         let w = Bar5(&gpu);
-        doorbell::program_ih_range(&w);
+        doorbell::program_ih_range(&w, crate::amd::rdna2::part(&gpu));
         w.write32(
             ih::DOORBELL_RPTR,
             doorbell::ih_doorbell_rptr(doorbell::IH_DOORBELL_DWORD),
