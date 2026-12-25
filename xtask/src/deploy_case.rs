@@ -83,7 +83,7 @@ fn up(session: &mut Session, t: &Target) -> Result<()> {
 }
 
 fn deploys(t: &Target, arch: Arch, dir: &Path, kernel: &Path) -> Result<()> {
-    // As INSTALL.md makes the machine's boot entry.
+    // As docs/system/installing.md makes the machine's boot entry.
     let file = match arch {
         Arch::X86_64 => "BOOTX64.EFI",
         Arch::Aarch64 => "BOOTAA64.EFI",

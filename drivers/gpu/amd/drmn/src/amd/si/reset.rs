@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Resetting a D700 (docs/GRAPHICS.md section 18.40): the PCI half of
+//! Resetting a D700 (docs/graphics/southern-islands.md §14): the PCI half of
 //! `amdgpu::si::reset`, and what the driver lets go of around it. The GPU is
 //! then as it was at power on, and its engines and power management can be
 //! started again.
 //!
 //! - `dev.drmn.N.si_reset` (write): 1 resets a GPU that no program has; 2
 //!   also starts it again, as at boot. A GPU that shows a picture is refused:
-//!   nothing puts the picture back yet.
+//!   only a reset under its card turns that off first, and puts it back
+//!   ([`super::display::Screen::leave`]).
 
 use alloc::sync::Arc;
 

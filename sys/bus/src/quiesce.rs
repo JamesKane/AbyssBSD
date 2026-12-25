@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Whether a device has stopped (docs/DRIVER-MODEL.md §8.4).
+//! Whether a device has stopped (docs/drivers/model.md §8.4).
 //!
 //! Memory a device was given may be used again only once the device cannot
 //! reach it, and a driver's having asked it to stop is not that. The bus a
@@ -18,7 +18,7 @@ pub struct StillRunning(pub &'static str);
 ///
 /// Trusted: memory the device was given is used again on the strength of an
 /// `Ok`. The trait is not `unsafe` because the buses that implement it are
-/// crates that forbid unsafe code; docs/UNSAFE-REVIEW.md lists them.
+/// crates that forbid unsafe code; docs/dev/unsafe-review.md lists them.
 pub trait Quiesce: Send + Sync {
     /// Stops the device's reads and writes of memory for good (until a
     /// driver attaches again), and confirms it. Called with the driver

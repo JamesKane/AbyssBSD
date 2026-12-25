@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! IPv4 (docs/NETWORKING.md §8): input with its checks, the decision
+//! IPv4 (docs/net/networking.md §8): input with its checks, the decision
 //! whether a packet is this host's, reassembly, delivery to the
 //! protocol; output with the route, the source address, broadcast and
 //! multicast rules, the checksums the interface does not take,

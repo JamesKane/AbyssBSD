@@ -1,6 +1,6 @@
 # The machines
 
-What is needed to reach and restart each one. Board facts are in `docs/HARDWARE.md`; this file is for what changes.
+What is needed to reach and restart each one. Board facts are in `docs/hardware/platforms.md`; this file is for what changes.
 **Dates matter:** an entry is what was true then. Correct it when you find otherwise. No passwords here.
 
 Contents: [Build server](#build-server) · [X870E](#x870e) · [Orange Pi 6 Plus](#orange-pi-6-plus) ·
@@ -17,15 +17,18 @@ Contents: [Build server](#build-server) · [X870E](#x870e) · [Orange Pi 6 Plus]
 
 ## X870E
 
-Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/HARDWARE.md` §5.
+Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/hardware/platforms.md` §5.
 
 - **Address:** 192.168.0.34 (2026-12-22, stock FreeBSD and the stick).
 - **Host key:** `~/.ssh/known_hosts.abyss` has none for that address (2026-12-25), and `deploy` accepts a new one
   without asking. Compare it with the key recorded for the old address, or have the owner confirm it, first.
 - **May write:** only the WD PC SN740, `nda1`, serial `24413C804394`. The Samsung 980 PRO is Fedora's system
   disk, and the WD 8 TB and HGST 6 TB disks hold the owner's data: never touch those, Fedora's ESP or its entry.
-- **Firmware entries** (2026-12-22): `0002` stock FreeBSD (first in the order), `0001` Fedora, `0003` AbyssBSD on
-  `nda1`, `0004` the USB stick. The stick's number changes: read `efibootmgr`.
+- **Stock FreeBSD** is reached as `root` (key `SHA256:fBePh/ZhY/vl3wOnQnJJfBBK1Lvb7P7Rpv0RhjqtFyY`); `jkane` is refused
+  (2026-12-25). The live stick makes a new host key at every boot.
+- **Firmware entries** (2026-12-25): `0002` stock FreeBSD (first in the order), `0001` Fedora, `0003` AbyssBSD on
+  `nda1`, `0004` the USB stick. The stick's number changes: read `efibootmgr`. After the stick is plugged in, the first
+  restart lists only `UEFI:Removable Device`; BootNext to that entry starts the stick, which then has its own entry.
 - **Restart:** a plain restart goes to stock FreeBSD, unattended since 2026-12-23. For AbyssBSD set BootNext `0003`.
   Getting back from Fedora needs the owner's password; there the syntax is `sudo efibootmgr -n 0003`, without `-b`.
 - **Its installed AbyssBSD root is encrypted** (2026-12-23): every boot of `nda1` waits for the owner's
@@ -34,7 +37,7 @@ Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/HARDWARE.md` §5.
 
 ## Orange Pi 6 Plus
 
-CIX Sky1, arm64. `docs/HARDWARE.md` §4, `docs/boards/orangepi-6-plus/`. **Ask every time, even for ssh:** it is
+CIX Sky1, arm64. `docs/hardware/platforms.md` §4, `docs/hardware/orangepi-6-plus/`. **Ask every time, even for ssh:** it is
 lent back and forth with another project, which has partitions and boot entries on the same disk.
 
 - **Address:** 192.168.0.9 (2026-12-24). FreeBSD: `ssh -o HostKeyAlias=192.168.0.20 jkane@ADDR`, then `su`.
@@ -63,11 +66,11 @@ Intel UHD 630, RTL8168H. Survey: `tests/corpus/opt3060/`.
 
 ## Mac Pro (Late 2013)
 
-Two FirePro D700. `docs/MACPRO.md`, `docs/HARDWARE.md` §9.
+Two FirePro D700. `docs/hardware/macpro.md`.
 
 - **Address:** 192.168.0.21 (2026-12-23), root by key; its known hosts are in `~/.cache/macpro/known_hosts`.
 - **May write:** only the OWC Express 1M2 USB enclosure, serial `260626A80869`. The internal Apple SSD holds
   macOS: never write it.
 - **Never `shutdown -r`:** the firmware starts macOS. Use `shutdown -p`; the owner starts it with Option held.
 - **Heat:** one fan cools the CPU and both GPUs. Watch the temperatures under any combined load, and read
-  `docs/MACPRO.md` before one.
+  `docs/hardware/macpro.md` before one.

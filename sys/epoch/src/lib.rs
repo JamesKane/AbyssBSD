@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A preemptible epoch (docs/NETWORKING.md §6): readers enter and exit
+//! A preemptible epoch (docs/net/networking.md §6): readers enter and exit
 //! sections without locks or waiting; a writer that unlinked an object
 //! waits for, or defers its free past, every section that might still
 //! see it (FreeBSD's `net_epoch_preempt`).
@@ -107,7 +107,7 @@ impl Drop for Section<'_> {
 }
 
 impl Section<'_> {
-    /// What dropping it does, out of line for modules (docs/MODULES.md
+    /// What dropping it does, out of line for modules (docs/drivers/modules.md
     /// §5.3). Only `drop` calls this.
     #[inline(never)]
     fn on_drop(&mut self) {
@@ -118,7 +118,7 @@ impl Section<'_> {
 }
 
 /// What modules import from this crate that only it can name
-/// (docs/MODULES.md §5.3).
+/// (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(Section::on_drop);
 }

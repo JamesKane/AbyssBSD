@@ -6,7 +6,7 @@
  * `mmap` of a channel buffer with the channel running, readiness while it drains, capture,
  * and (`unplug`) a device unloaded under an open channel. It plays only silence. Anything that
  * depends on time prints a yes or no, never the number. Run on FreeBSD 15.1 by
- * `cargo xtask --remote freebsd-record --sound`; docs/AUDIO.md section 5.2 keeps its output
+ * `cargo xtask --remote freebsd-record --sound`; docs/devices/audio.md §5.2 keeps its output
  * as the reference for the sound face.
  */
 

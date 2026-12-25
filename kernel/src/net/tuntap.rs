@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `/dev/tunN`, `/dev/tapN`, `/dev/vmnetN` (docs/NETWORKING.md §5.5): the
+//! `/dev/tunN`, `/dev/tapN`, `/dev/vmnetN` (docs/net/networking.md §5.5): the
 //! device side of [`net::tuntap`]. Each interface has its node, made when
 //! the interface is (by `ifconfig tun create`, or by opening `/dev/tun`
 //! or `/dev/tunN`, which makes one: devfs cloning), and an alias by its

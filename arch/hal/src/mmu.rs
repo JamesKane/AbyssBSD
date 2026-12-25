@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Page tables, the TLB and the caches: what the kernel's memory code needs
-//! of an architecture (docs/ISA-SEAM.md §5, contract 1).
+//! of an architecture (docs/kernel/isa-seam.md §5, contract 1).
 //!
 //! Each `arch/<isa>` crate implements [`Paging`] on a type without data,
 //! `mmu::Mmu`, and the kernel calls it by that name: the calls are direct,

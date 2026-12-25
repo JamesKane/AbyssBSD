@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `cargo xtask perf --platform opi6p --dir DIR [--rev REV]`: the report
-//! for a perf run on the Orange Pi 6 Plus (docs/PERFORMANCE.md §4), from
+//! for a perf run on the Orange Pi 6 Plus (docs/dev/performance.md §4), from
 //! the logs `tests/perf/board/perf-board.sh` leaves in `DIR`: one
 //! `<side>-<run>.log` per run, each with every suite once per core class.
 //! The report, one table per class, goes to `DIR/report.txt`.

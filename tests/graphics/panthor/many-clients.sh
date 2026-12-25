@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# Many GPU clients at once on the Orange Pi (docs/GRAPHICS.md): with more clients than the GPU has
+# Many GPU clients at once on the Orange Pi (docs/graphics/overview.md): with more clients than the GPU has
 # command-stream group slots (8) or address spaces (7), the extra ones wait for a group that is idle,
 # and every client finishes. Needs gl_frames (gl_frames.c) and the harness libdrm in /root.
 # many.sh N FRAMES: N concurrent gl_frames clients on the render node; reports each one's last line.

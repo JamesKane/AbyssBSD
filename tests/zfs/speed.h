@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * The speed record of docs/ZFS-Z2.md exit 7 (recorded, not gated): sequential and small-file
+ * The speed record of docs/storage/zfs.md §13 (recorded, not gated): sequential and small-file
  * work on a mounted dataset.  The same function runs in tests/user/kld.c on AbyssBSD and, through
  * tests/zfs/speed-main.c, on FreeBSD, so that both print the same lines.
  */

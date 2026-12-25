@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The registers a user thread entered the kernel with, and goes back
 //! with: what the kernel's system call, process and debugger code needs of
-//! an architecture's trap frame (docs/ISA-SEAM.md §5, contract 2).
+//! an architecture's trap frame (docs/kernel/isa-seam.md §5, contract 2).
 //!
 //! Each `arch/<isa>` crate implements [`UserFrame`] on its `trap::TrapFrame`.
 //! The registers themselves are named only by code that belongs to one

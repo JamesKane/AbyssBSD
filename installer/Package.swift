@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
 import PackageDescription
 
-// The installer (docs/INSTALLER.md §5): InstallKit holds the plan, the disk
+// The installer (docs/system/installer.md §4): InstallKit holds the plan, the disk
 // inventory, the safety check and the step list, with no input or output of
 // its own; abyss-install is the root service that gathers the machine's facts
 // and runs the steps, from a plan file or from its socket (--serve). The
-// window comes with I.4e1 (§5.7).
+// window comes with I.4e1 (§4.6).
 let strict: [SwiftSetting] = [
     .strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
     .enableUpcomingFeature("MemberImportVisibility"),

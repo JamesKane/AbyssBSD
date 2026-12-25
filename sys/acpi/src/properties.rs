@@ -2,7 +2,7 @@
 //! A device's own `_DSD` device properties (daffd814-…), for its driver:
 //! FreeBSD's `acpi_dsd_property` / `device_get_property` for ACPI. Where
 //! the `_DSD` lacks one, a property an applying platform states for the
-//! device's `_HID` stands in (ADR-0027 §3): the firmware wins.
+//! device's `_HID` stands in (docs/drivers/modules.md §10.1 §3): the firmware wins.
 
 use aml::Value;
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Allocation (stage 2 of docs/VFS.md §10.3): blocks, fragments, and
+//! Allocation (stage 2 of docs/storage/vfs.md §10.3): blocks, fragments, and
 //! inodes, with FreeBSD's policies, so layouts and fsck's view match
 //! FreeBSD's.
 //!

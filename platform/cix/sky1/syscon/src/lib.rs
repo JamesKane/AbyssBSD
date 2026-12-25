@@ -9,7 +9,7 @@
 //! An instance has no behavior of its own and must not be touched when
 //! bound: the audio CRU is unpowered until its power resource is on. So
 //! attach reads nothing; it maps the window and publishes it as a
-//! `RegisterRegion` (DRIVER-MODEL.md §9.3), which the devices that name
+//! `RegisterRegion` (docs/drivers/model.md §9.3), which the devices that name
 //! it lease, the read-modify-write under one lock. The first client is
 //! the USB-C/DisplayPort PHY's plug orientation bit.
 //!
@@ -18,7 +18,7 @@
 //! the clients' fields.
 //!
 //! FreeBSD has no driver for it; the name is recorded in
-//! docs/compat-deviations.md.
+//! docs/overview/deviations.md.
 
 #![no_std]
 #![forbid(unsafe_code)]

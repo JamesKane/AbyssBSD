@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The net class (docs/NETWORKING.md §5.2): what a network driver's
+//! The net class (docs/net/networking.md §5.2): what a network driver's
 //! interface is to the stack. A driver makes a [`Port`], attaches it as
 //! an Ethernet interface with its device ([`Link`]), hands the frames it
 //! receives to [`Port::input`], and reports its link with

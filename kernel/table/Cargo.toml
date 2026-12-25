@@ -43,7 +43,7 @@ tpm = { path = "../../drivers/misc/tpm" }
 virtio-random = { path = "../../drivers/char/virtio-random" }
 xhci-driver = { path = "../../drivers/usb/xhci/driver" }
 
-# The x86_64 kernel's own, and every host build's (docs/MODULES.md §3.2).
+# The x86_64 kernel's own, and every host build's (docs/drivers/modules.md §3.2).
 [target.'cfg(any(target_arch = "x86_64", not(target_os = "none")))'.dependencies]
 apple-mac = { path = "../../platform/apple/mac/description" }
 asmc = { path = "../../platform/apple/mac/smc" }
@@ -79,7 +79,7 @@ smmu = { path = "../../drivers/iommu/smmu" }
 aml = { path = "../../lib/firmware/aml" }
 acpi-corpus = { path = "../../lib/firmware/acpi-corpus" }
 devtree = { path = "../../lib/firmware/devtree" }
-# The modules' drivers, for the tie check over a table and every module (docs/MODULES.md §9).
+# The modules' drivers, for the tie check over a table and every module (docs/drivers/modules.md §9).
 edu = { path = "../../drivers/misc/edu" }
 drmn-amd = { path = "../../drivers/gpu/amd/drmn" }
 drmn-nvidia = { path = "../../drivers/gpu/nvidia/drmn" }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Loadable modules (docs/MODULES.md §5 and §6, ADR-0037).
+//! Loadable modules (docs/drivers/modules.md §5 and §6, docs/drivers/modules.md §4).
 //!
 //! A module is linked here, from the libraries Cargo built for the kernel's own invocation, into
 //! a shared object that leaves every kernel function and static it uses undefined. Each of those
@@ -27,10 +27,10 @@ pub(crate) struct Module {
     /// The crates that are the module's own, linked into it: the shim and the driver.
     own: &'static [&'static str],
     arches: &'static [Arch],
-    /// A module only the tests load (docs/MODULES.md §9): on the boot tests' memory disk, and
+    /// A module only the tests load (docs/drivers/modules.md §9): on the boot tests' memory disk, and
     /// on no installed system.
     pub(crate) test: bool,
-    /// Its C, if it has any (docs/ZFS.md §6).
+    /// Its C, if it has any (docs/storage/zfs.md §6).
     c: Option<&'static CSources>,
 }
 
@@ -95,8 +95,8 @@ pub(crate) const MODULES: &[Module] = &[
         test: false,
         c: None,
     },
-    // On installed systems since a ZFS root boots (Z4, docs/ZFS-Z4.md) and the installer offers the ZFS
-    // layout (docs/INSTALLER.md I.4e3); loaded only where `loader.conf` says `zfs_load`.
+    // On installed systems since a ZFS root boots (Z4, docs/storage/zfs.md) and the installer offers the ZFS
+    // layout (docs/system/installer.md I.4e3); loaded only where `loader.conf` says `zfs_load`.
     Module {
         name: "zfs",
         package: "module-zfs",
@@ -105,7 +105,7 @@ pub(crate) const MODULES: &[Module] = &[
         test: false,
         c: Some(&cmod::ZFS),
     },
-    // The packet filter, loaded where `rc.conf` says `pf_enable` (docs/PF.md).
+    // The packet filter, loaded where `rc.conf` says `pf_enable` (docs/net/pf.md).
     Module {
         name: "pf",
         package: "module-pf",
@@ -131,7 +131,7 @@ pub(crate) const MODULES: &[Module] = &[
         test: false,
         c: None,
     },
-    // A file system in a module (docs/ZFS-Z2.md §4).
+    // A file system in a module (docs/storage/vfs.md §16).
     Module {
         name: "ktest_fs",
         package: "module-ktest-fs",
@@ -140,7 +140,7 @@ pub(crate) const MODULES: &[Module] = &[
         test: true,
         c: None,
     },
-    // zfs.ko's porting layer and a test of it (docs/ZFS.md §8 step 3).
+    // zfs.ko's porting layer and a test of it (docs/storage/zfs.md §4).
     Module {
         name: "ktest_spl",
         package: "module-ktest-spl",
@@ -171,7 +171,7 @@ pub(crate) const MODULES: &[Module] = &[
 pub(crate) const TEST_MODULE: &str = "ktest_edu";
 
 /// Copies of the test module `bytes`, of build `build`, each broken in one way the kernel must
-/// refuse (docs/MODULES.md §9).
+/// refuse (docs/drivers/modules.md §9).
 pub(crate) fn damaged(bytes: &[u8], build: &str) -> Result<Vec<(&'static str, Vec<u8>)>> {
     let image = Elf::parse(bytes)?;
     let mut out = Vec::new();
@@ -315,7 +315,7 @@ impl Libraries {
     }
 }
 
-/// The identity of a build (docs/MODULES.md §6.2), as `ABYSS_BUILD_ID` passes it: the compiler,
+/// The identity of a build (docs/drivers/modules.md §6.2), as `ABYSS_BUILD_ID` passes it: the compiler,
 /// the target, the profile, the flags, and the workspace's sources.
 pub(crate) fn build_id(target: &str, profile: &str, ktest: bool) -> Result<String> {
     let mut hash = crypto::sha256::Sha256::new();
@@ -427,7 +427,7 @@ fn link_and_export(
         for name in image.imports()? {
             // A module reaches the kernel by Rust's names and by the few the kernel exports on
             // purpose. Any other is C's, undefined: it would bind to whatever the kernel has of
-            // that name, whatever its calling convention (docs/ZFS.md §3).
+            // that name, whatever its calling convention (docs/storage/zfs.md §3.1).
             if !name.starts_with(b"_R") && !name.starts_with(b"abyss_") {
                 missing.push(format!("{} (not defined in the module)", demangled(name)));
                 continue;
@@ -443,7 +443,7 @@ fn link_and_export(
         if !missing.is_empty() {
             missing.sort();
             return Err(format!(
-                "{}.ko imports what the {arch} kernel does not export (docs/MODULES.md §5.3):\n  {}",
+                "{}.ko imports what the {arch} kernel does not export (docs/drivers/modules.md §5.3):\n  {}",
                 module.name,
                 missing.join("\n  ")
             )
@@ -743,7 +743,7 @@ impl<'a> Image<'a> {
             .collect()
     }
 
-    /// The checks of docs/MODULES.md §6.1 and §5.2 on a linked module.
+    /// The checks of docs/drivers/modules.md §6.1 and §5.2 on a linked module.
     fn check(&self, module: &Module, kernel: impl Fn(&[u8]) -> bool) -> Result<()> {
         if self.elf.file_type != FileType::Shared {
             return Err("not a shared object".into());

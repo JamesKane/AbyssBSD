@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `cargo xtask`: the single entry point for building, imaging, running and
-//! testing AbyssBSD. See docs/BUILD-AND-TEST.md.
+//! testing AbyssBSD. See docs/dev/build-and-test.md.
 
 mod abicheck;
 mod acpidump;
@@ -62,9 +62,9 @@ commands:
                                                          build a GPT disk image with an ESP
   install     --arch <a> --image FILE --host H --disk D --serial S [--erase] [--swap SIZE]
                                                          the same onto a test machine started from a USB stick
-  install-test --arch <a>                                docs/INSTALL.md's steps onto an empty disk, then boot it (server only)
+  install-test --arch <a>                                docs/system/installing.md's steps onto an empty disk, then boot it (server only)
   graphics    --arch <a> --disk IMAGE --key PRIVATE_KEY [--install] [--out DIR]
-                                                         the Sway acceptance run (docs/GRAPHICS.md §14, tests/graphics)
+                                                         the Sway acceptance run (docs/graphics/overview.md §11, tests/graphics)
   run         --arch <a> [--release] [--ktest] [--smp N] [--mem SIZE] [--gdb] [--display] [--usb] [--el2] [--iommu]
               [--qmp SOCK]                               ... with a QMP socket for `qmp`
   qmp         --sock SOCK [--type TEXT] [--key KEYS] [--move DX,DY] [--screendump FILE] [--unplug ID]

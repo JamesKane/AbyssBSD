@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The AbyssBSD Project
 //! Trying the engines out once they are up: work in a process's address
 //! space, whose results the processor checks, and a fault on purpose
-//! (docs/GRAPHICS.md section 18.30). Nothing the reference logged covers
+//! (docs/graphics/southern-islands.md §10). Nothing the reference logged covers
 //! page tables, indirect buffers or faults, so this is where they are shown
 //! to work.
 

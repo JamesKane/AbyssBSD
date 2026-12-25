@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The `<arch>-installer` boot case (docs/INSTALLER.md §5.6): the installer's
+//! The `<arch>-installer` boot case (docs/system/installer.md §4.7): the installer's
 //! medium boots from USB beside a blank NVMe disk; `abyss-install` refuses
-//! what it must, and through its socket (§5.7), for the one user it serves,
+//! what it must, and through its socket (§4.6), for the one user it serves,
 //! installs the Otorongo desktop onto the blank disk from
 //! the medium alone (its default route deleted first, so a fetch would fail). The disk then
 //! boots alone to Otorongo's login screen, and on the console the account
@@ -43,7 +43,7 @@ fn plan_in(device: &str, serial: &str, bytes: u64, layout: Layout) -> String {
 
 /// [`plan_in`] with `erase` (its key and value) as given.
 fn plan_replacing(device: &str, serial: &str, bytes: u64, layout: Layout, erase: &str) -> String {
-    // The encrypted disk's passphrase is the account's password (INSTALLER.md §3.4).
+    // The encrypted disk's passphrase is the account's password (docs/system/installer.md §2.4).
     let passphrase = if layout == Layout::EncryptedZfs {
         format!(
             "<key>diskPassphrase</key><string>{}</string>\n",
@@ -71,7 +71,7 @@ fn plan_replacing(device: &str, serial: &str, bytes: u64, layout: Layout, erase:
     )
 }
 
-/// The system's file system the case installs (INSTALLER.md §5.4).
+/// The system's file system the case installs (docs/system/installer.md §4.4).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
     /// Through the live session's window, after the refusals and a dry run.
@@ -320,7 +320,7 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
     if !ok {
         return Err(format!("taking the medium off the network: {text}").into());
     }
-    // The live session (§4): `rc` started the socket's service for `live`,
+    // The live session (§3): `rc` started the socket's service for `live`,
     // and Otorongo logged `live` in with the Installer open.
     let (ok, text) = run(
         lab,
@@ -338,7 +338,7 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
         return Err(format!("no live session with the Installer open: {text}\n{why}").into());
     }
     let window = text.trim().lines().next().unwrap_or_default().to_owned();
-    // Through the socket (§5.7): another account is turned away.
+    // Through the socket (§4.6): another account is turned away.
     let (ok, text) = run(
         lab,
         key,
@@ -516,7 +516,7 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
     let minute = Duration::from_secs(60);
     let mut s = Session::start(vm, log)?;
     if layout == Layout::EncryptedZfs {
-        // One prompt, the loader's; the kernel attaches with the keys it hands over (§3.4).
+        // One prompt, the loader's; the kernel attaches with the keys it hands over (§2.4).
         // `diskNpM`: the firmware's numbering of the disk, which differs between machines.
         s.expect("GELI Passphrase for disk", 10 * minute)?;
         s.expect("p3 ", minute)?;

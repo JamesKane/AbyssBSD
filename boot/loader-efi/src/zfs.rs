@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! ZFS pools as the loader reads them (docs/ZFS-Z4.md): the `freebsd-zfs` partitions of the
+//! ZFS pools as the loader reads them (docs/storage/zfs.md): the `freebsd-zfs` partitions of the
 //! loader's disk, each opened as a pool by `lib/fs/zfs-boot`, the boot environment chosen as
 //! FreeBSD's loader chooses it (the pool's `bootfs`), and files read from it into pages the
 //! kernel keeps.

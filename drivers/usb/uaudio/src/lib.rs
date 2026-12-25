@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `uaudio`: USB Audio Class 1.0 devices (docs/AUDIO.md stage A5).
+//! `uaudio`: USB Audio Class 1.0 devices (docs/devices/audio.md §7.2).
 //!
 //! Two drivers, as `hdaa` and `pcm` are for HD Audio. `uaudio` attaches to a device's audio
 //! control interface, reads the configuration's audio descriptors ([`desc`]), and adds a child
@@ -294,7 +294,7 @@ impl Driver for UaudioPcm {
                     // Three transfers queued ahead of a new one, half a transfer for where a
                     // frame sits in it, half for its wait in an aggregate's ring until a
                     // transfer takes it, and the device: 33.5 ms, as measured at the jacks
-                    // against a High Definition Audio codec (docs/AUDIO.md).
+                    // against a High Definition Audio codec (docs/devices/audio.md).
                     pcm.set_output_latency(rate * 67 / 2000);
                     pcm
                 },

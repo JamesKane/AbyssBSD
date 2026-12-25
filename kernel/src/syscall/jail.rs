@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The jail system calls (docs/MULTIUSER.md §10.4): `jail_set` and
+//! The jail system calls (docs/kernel/processes.md §10.4): `jail_set` and
 //! `jail_get` with FreeBSD's name-value parameters, `jail_attach`,
 //! `jail_remove`, and the old `jail`.
 //!

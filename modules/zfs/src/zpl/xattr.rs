@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Extended attributes (docs/ZFS-Z2.md step 8): FreeBSD's `zfs_getextattr`,
+//! Extended attributes (docs/storage/zfs.md §8.6): FreeBSD's `zfs_getextattr`,
 //! `zfs_setextattr`, `zfs_deleteextattr` and `zfs_listextattr`, in both of ZFS's forms: packed
 //! in the file's system attributes (`xattr=sa`: an nvlist of byte arrays, `z_xattr_cached`,
 //! which the common C reads and writes, `zfs_sa_get_xattr` and `zfs_sa_set_xattr`), and as

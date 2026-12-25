@@ -2259,7 +2259,7 @@ mod host {
     }
 }
 
-/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+/// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(
         crate::Builder::start,

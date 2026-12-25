@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The C's task queues (docs/ZFS.md §5.2): threads of the layer's own taking tasks first in,
+//! The C's task queues (docs/storage/zfs.md §4.2): threads of the layer's own taking tasks first in,
 //! first out, and delayed tasks when they are due.
 //!
 //! Behavior reference: `taskq(9F)`; sys/kern/subr_taskqueue.c and OpenZFS's

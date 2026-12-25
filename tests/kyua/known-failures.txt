@@ -63,10 +63,10 @@ sys/netinet/fibs_test:default_route_with_multiple_fibs_on_same_subnet_inet6 # ne
 sys/netinet/fibs_test:udp_dontroute              # needs tap(4), a P7 non-goal
 sys/netinet/fibs_test:udp_dontroute6             # needs tap(4), a P7 non-goal
 sys/netinet6/exthdr:exthdr # timing: its sniffer waits up to 90 s for each probe's RST
-sys/netinet/so_reuseport_lb_test:basic_ipv4      # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
-sys/netinet/so_reuseport_lb_test:basic_ipv6      # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
-sys/netinet/so_reuseport_lb_test:connect_bound   # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
-sys/netinet/so_reuseport_lb_test:connect_not_bound # SO_REUSEPORT_LB groups (NETWORKING.md §14), P7.8
+sys/netinet/so_reuseport_lb_test:basic_ipv4      # SO_REUSEPORT_LB groups (docs/net/networking.md §14), P7.8
+sys/netinet/so_reuseport_lb_test:basic_ipv6      # SO_REUSEPORT_LB groups (docs/net/networking.md §14), P7.8
+sys/netinet/so_reuseport_lb_test:connect_bound   # SO_REUSEPORT_LB groups (docs/net/networking.md §14), P7.8
+sys/netinet/so_reuseport_lb_test:connect_not_bound # SO_REUSEPORT_LB groups (docs/net/networking.md §14), P7.8
 sys/netinet/udp_bindings:gethostname_jailed      # a jail with ip4.addr: AF_INET jails, P7.8
 sys/net/if_wg:wg_basic_netmap # netmap(4): not in AbyssBSD
 sys/kern/pdrfork:efault # timing: the child, returning 0, fails the check and races the parent to the results file as on FreeBSD 15.1; whichever write lands last decides, and at parallelism 12 on the Orange Pi 6 Plus it was the child's abort

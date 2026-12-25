@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Choosing a driver: match tables as data, ranked with FreeBSD's
-//! `BUS_PROBE_*` values (docs/DRIVER-MODEL.md §7.2).
+//! `BUS_PROBE_*` values (docs/drivers/model.md §7.2).
 //!
 //! Each driver declares a `const` table of IDs for its bus. A new device's
 //! identity is checked against every table without running driver code;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! tmpfs (docs/VFS.md §10.2): a file system in memory.
+//! tmpfs (docs/storage/vfs.md §10.2): a file system in memory.
 //!
 //! Every node lives in the file system's table while no vnode holds it,
 //! and inside its vnode while one does (handed over by `load`, back by

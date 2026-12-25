@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Names removed (docs/ZFS-Z2.md step 7.3): `zfs_remove` and `zfs_rmdir`, under their C names
+//! Names removed (docs/storage/zfs.md §8.3): `zfs_remove` and `zfs_rmdir`, under their C names
 //! and FreeBSD's signatures, as `zfs_replay.c` calls them, and as the node operations do
 //! (`zfs_remove_`, `zfs_rmdir_`); `zfs_link_destroy`; the unlinked set, which keeps a file
 //! whose last name went until its last use does (`zfs_unlinked_add`), and its drain at mount
@@ -597,7 +597,7 @@ unsafe fn purgedir(dzp: *mut Znode) -> u32 {
 ///
 /// Not entered, as FreeBSD's is not: at mount nothing else reaches the file system yet; after `mount -u -o rw` it may run beside live operations, which `zfs_zget`'s refusal of an unlinked file allows, and
 /// the queued drain runs before an unmount's teardown, which waits for the release queue.
-/// Run before a replay, it will come before the intent log's (docs/ZFS-Z2.md step 7.6).
+/// Run before a replay, it will come before the intent log's (docs/storage/zfs.md §8.2).
 ///
 /// # Safety
 /// `zfsvfs` is mounted read-write, and stays so until this returns.

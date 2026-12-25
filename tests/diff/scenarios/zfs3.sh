@@ -1,4 +1,4 @@
-# ZFS as Z3 leaves it (docs/ZFS-Z3.md exit 1, 3, 4, 5, 6): snapshots and `.zfs`, clones and
+# ZFS as Z3 leaves it (docs/storage/zfs.md §14): snapshots and `.zfs`, clones and
 # promotion, send and receive by the files' sums, delegation, a dataset in a jail, a volume as a
 # disk, and an encrypted dataset with its keys.
 kldload zfs > /dev/null 2>&1

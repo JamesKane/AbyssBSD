@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The graph builder: what the namespace says each device depends on
-//! (DRIVER-MODEL.md §6.1), before any driver runs.
+//! (docs/drivers/model.md §6.1), before any driver runs.
 //!
 //! For every device it reads
 //! - `_DEP`;
@@ -22,7 +22,7 @@
 //!   one, and each device whose methods name the field, use that driver
 //!   ([`region_edges`]);
 //! - the clock and reset lines and device links the applying platforms
-//!   extract from their vendor tables (ADR-0020, [`acpi_platform`]), whose
+//!   extract from their vendor tables (docs/drivers/modules.md §10, [`acpi_platform`]), whose
 //!   entries are kept as the platform description
 //!   ([`FirmwareDeps::platform`]).
 //!
@@ -88,7 +88,7 @@ pub enum Via {
     /// A field in an operation region of this space, which the supplier's
     /// driver serves.
     Region(RegionSpace),
-    /// A platform's description (ADR-0020): from `source`, its `table`
+    /// A platform's description (docs/drivers/modules.md §10): from `source`, its `table`
     /// (the description's `"clocks"`, `"resets"`, or `"links"` for an
     /// edge; the vendor table's name for an unresolved reference).
     Platform {
@@ -135,7 +135,7 @@ impl Via {
     }
 }
 
-/// Who serves a supplier (DRIVER-MODEL.md §6.1's `ProviderRef`): the
+/// Who serves a supplier (docs/drivers/model.md §6.1's `ProviderRef`): the
 /// device whose driver the consumer waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Provider {
@@ -205,7 +205,7 @@ pub struct FirmwareDeps {
     pub unresolved: Vec<Unresolved>,
     /// References under property names the table does not know.
     pub unclassified: Vec<Unclassified>,
-    /// What the platform's own tables describe (DRIVER-MODEL.md §5.5).
+    /// What the platform's own tables describe (docs/drivers/model.md §5.5).
     pub platform: Description<NodeId>,
     /// Entries of those tables that could not be read, and lines two
     /// entries give.
@@ -615,7 +615,7 @@ fn platform_edges(
 }
 
 /// Two clock or reset lines of one consumer under one name, from one
-/// platform or two: a diagnostic, never a silent choice (ADR-0020).
+/// platform or two: a diagnostic, never a silent choice (docs/drivers/modules.md §10).
 fn duplicate_lines(out: &mut FirmwareDeps) {
     let mut dups = Vec::new();
     let p = &out.platform;

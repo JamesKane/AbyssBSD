@@ -3,7 +3,7 @@
 //!
 //! A device takes the lowest free unit of its devclass when its driver is
 //! chosen, before attach, so names never depend on attach timing
-//! (DRIVER-MODEL.md §4.3). Units follow FreeBSD's rules:
+//! (docs/drivers/model.md §4.3). Units follow FreeBSD's rules:
 //!
 //! - A failed attach gives the unit back (the device leaves the devclass),
 //!   unless `hw.bus.disable_failed_devices` keeps it, or the devclass was

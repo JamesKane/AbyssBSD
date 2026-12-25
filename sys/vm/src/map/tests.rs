@@ -1555,7 +1555,7 @@ fn a_forked_stack_grows_on_its_own() {
     assert_eq!(p.map.entry(va(900)).unwrap().prot(), Prot::NONE);
 }
 
-/// The instruction-cache "synced" bit of a file's page (ARCHITECTURE.md
+/// The instruction-cache "synced" bit of a file's page (docs/overview/architecture.md
 /// §5.2): set after a sync, honored only for the same frame while clean
 /// and with no writable shared mapping, and gone wherever the contents may
 /// change or the page leaves.

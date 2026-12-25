@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The AbyssBSD Project
-//! Bringing a GPU's engines up, on request (docs/GRAPHICS.md section 18.30):
+//! Bringing a GPU's engines up, on request (docs/graphics/southern-islands.md §10):
 //! the checks, then each step in the reference's order, each ring tested as
 //! it starts. [`super::bring_up`] does the same for power management, which
 //! comes after this.

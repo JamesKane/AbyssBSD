@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: BSD-2-Clause
 # The perf comparison on the Orange Pi 6 Plus, from the workstation
-# (docs/BUILD-AND-TEST.md, "Performance on the Orange Pi 6 Plus"): RUNS
+# (docs/dev/build-and-test.md, "Performance on the Orange Pi 6 Plus"): RUNS
 # runs of perf-run.sh on each side, alternating FreeBSD (its NODEBUG
 # kernel, /boot/kernel.nodebug, booted once at a time with nextboot) and
 # AbyssBSD, which side goes first alternating too. Each run's output goes

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 import PackageDescription
 
-// The installer's window (docs/INSTALLER.md §5.7): Jaguar's Installer on
+// The installer's window (docs/system/installer.md §4.6): Jaguar's Installer on
 // Otorongo's AppKit. A package of its own, so abyss-install (../) builds
 // without AppKit and its macros. InstallerCore is the window and its model;
 // Installer the application; installer-scene draws a step into a PNG for the

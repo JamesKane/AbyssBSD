@@ -7,7 +7,8 @@
 //! writes to them, as functions over a register window it is given.
 //!
 //! Each generation has a module of its own: [`rdna2`] (the Ryzen 7000
-//! integrated Radeon) and [`si`] (Southern Islands: the Mac Pro's FirePro
+//! integrated Radeon), [`navi`] (the Radeon RX 6700 XT, of the same
+//! generation) and [`si`] (Southern Islands: the Mac Pro's FirePro
 //! D700s). Here at the top is what both use: the Video BIOS ([`vbios`]) and
 //! its command tables ([`atom`]), the register window ([`regs`]) and the
 //! firmware files' common header ([`gcfw`]).
@@ -29,6 +30,7 @@ extern crate std;
 pub mod atom;
 pub mod gcfw;
 pub mod info;
+pub mod navi;
 pub mod rdna2;
 pub mod regs;
 pub mod si;

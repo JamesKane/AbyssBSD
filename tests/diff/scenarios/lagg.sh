@@ -1,4 +1,4 @@
-# lagg(4) (docs/NET-INTERFACES.md): three epairs between two VNET jails as one interface: which carries what under each
+# lagg(4) (docs/net/interfaces.md): three epairs between two VNET jails as one interface: which carries what under each
 # protocol, what a port gives up and is given back, and what the lagg and its ports tell each other. Hardware addresses
 # vary.
 kldload -n if_epair 2> /dev/null

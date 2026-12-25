@@ -392,15 +392,7 @@ impl Amd {
             self.log(format_args!("VBIOS: no image"));
             return Err(abi::errno::Errno::ENXIO);
         };
-        self.log(format_args!("VBIOS: {} bytes", image.len()));
-        for (i, line) in image.chunks(64).enumerate() {
-            let mut text = alloc::string::String::new();
-            for b in line {
-                use core::fmt::Write as _;
-                let _ = write!(text, "{b:02x}");
-            }
-            self.log(format_args!("VBIOS: {:05x}: {text}", i * 64));
-        }
+        crate::amd::log_video_bios(&image, &|a| self.log(a));
         Ok(())
     }
 
@@ -625,7 +617,7 @@ impl Amd {
     }
 
     /// Reads the memory, interrupt and doorbell registers the firmware left
-    /// (stage R2.0, docs/GRAPHICS.md §16.6) and logs them: plain reads.
+    /// (stage R2.0, docs/graphics/radeon.md §6) and logs them: plain reads.
     pub(crate) fn memory(&self) -> Result<(), abi::errno::Errno> {
         use abi::errno::Errno;
         let gpu = self.gpu()?;

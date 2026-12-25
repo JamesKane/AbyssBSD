@@ -6,7 +6,7 @@
 //! it finds none (zero), which tools read as "no batteries".
 //!
 //! FreeBSD makes the tree when the first battery registers; AbyssBSD makes
-//! it when ACPI attaches (docs/compat-deviations.md), so programs that ask
+//! it when ACPI attaches (docs/overview/deviations.md), so programs that ask
 //! for `hw.acpi.battery.units` get their answer, 0, instead of `ENOENT`.
 //!
 //! Behavior reference: sys/dev/acpica/acpi_battery.c.

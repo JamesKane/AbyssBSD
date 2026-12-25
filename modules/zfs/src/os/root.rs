@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A pool the machine boots from (docs/ZFS-Z4.md §2): found on the disks by its name, and put in
+//! A pool the machine boots from (docs/storage/zfs.md §12): found on the disks by its name, and put in
 //! the namespace as if loaded at boot; the first open of the root dataset loads it. Behavior
 //! reference: sys/contrib/openzfs/module/os/freebsd/zfs/spa_os.c (`spa_generate_rootconf`,
 //! `spa_import_rootpool`).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Process tracing (docs/MULTIUSER.md §12.3): `ptrace(2)`, for `truss`,
+//! Process tracing (docs/kernel/processes.md §12.3): `ptrace(2)`, for `truss`,
 //! debuggers, and kyua's `ptrace_test`.
 //!
 //! A traced process (`P_TRACED`) is its debugger's child for as long as

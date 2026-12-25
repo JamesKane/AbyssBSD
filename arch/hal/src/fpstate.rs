@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The floating-point and vector registers of user threads, as far as the
-//! kernel itself has to know (docs/ISA-SEAM.md §5, contract 4). Saving and
+//! kernel itself has to know (docs/kernel/isa-seam.md §5, contract 4). Saving and
 //! loading them is the scheduler's, through `hal::fpu`.
 //!
 //! Each `arch/<isa>` crate implements [`FpUnit`] on a type without data,

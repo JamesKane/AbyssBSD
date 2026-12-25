@@ -35,10 +35,8 @@ pub struct ApBoot {
 pub struct ApStart {
     /// The logical CPU number to take.
     pub cpu: u32,
-    /// The CPU's `TPIDR_EL1` block (leaked by the kernel).
+    /// The CPU's `TPIDR_EL1` block, its own for good.
     pub block: *mut CpuBlock,
-    /// Passed to the kernel's AP hook.
-    pub arg: usize,
 }
 
 unsafe extern "C" {
@@ -63,7 +61,7 @@ pub(crate) extern "C" fn ap_start(start: u64) -> ! {
         crate::cpu::init_cpu(&mut *s.block, s.cpu);
         crate::cpu::report_lse(false);
         crate::trap::init_boot_cpu();
-        crate::abyss_ap_main(s.arg)
+        crate::abyss_ap_main()
     }
 }
 
@@ -124,18 +122,22 @@ pub unsafe fn psci_call(conduit: Conduit, fid: u64, a1: u64, a2: u64, a3: u64) -
 
 /// PSCI `CPU_ON` (64-bit): starts the CPU with affinity `mpidr` at
 /// physical `entry` with `x0` = `context`. Returns the PSCI status (0 is
-/// success).
+/// success), which is an `int32`: what firmware leaves in the upper half of
+/// `x0` says nothing.
 ///
 /// # Safety
 /// The CPU runs whatever is at `entry`, with the MMU off. `entry` must be
 /// the physical address of `abyss_ap_start` and `context` that of an
 /// `ApBoot` cleaned to the point of coherency, which stays valid until
 /// the started CPU has left it.
-pub unsafe fn psci_cpu_on(conduit: Conduit, mpidr: u64, entry: u64, context: u64) -> i64 {
+pub unsafe fn psci_cpu_on(conduit: Conduit, mpidr: u64, entry: u64, context: u64) -> i32 {
     const CPU_ON: u64 = 0xc400_0003;
     // SAFETY: CPU_ON changes nothing on this CPU; the one it starts runs
     // at `entry`, which is the entry code by this function's contract.
-    unsafe { psci_call(conduit, CPU_ON, mpidr, entry, context) }
+    let x0 = unsafe { psci_call(conduit, CPU_ON, mpidr, entry, context) };
+    #[allow(clippy::cast_possible_truncation, reason = "`w0` is the status")]
+    let status = x0 as i32;
+    status
 }
 
 /// PSCI `SYSTEM_OFF`. Returns only if firmware refuses.

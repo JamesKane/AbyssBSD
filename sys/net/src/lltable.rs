@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The link-layer table (`lltable`, docs/NETWORKING.md §7): for each
+//! The link-layer table (`lltable`, docs/net/networking.md §7): for each
 //! interface and family, the link-layer addresses of its neighbors (ARP's
 //! for IPv4, the neighbor cache for IPv6), with the interface's own
 //! addresses as permanent entries.

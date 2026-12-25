@@ -3,7 +3,7 @@
 //! modes, plane geometry and clipping, plane and connector routing. A
 //! driver's own `check` adds its hardware limits on top.
 //!
-//! Behavior reference: the atomic kernel mode setting model of `docs/GRAPHICS.md` §7.3;
+//! Behavior reference: the atomic kernel mode setting model of `docs/graphics/overview.md` §7.3;
 //! the rules are those every compositor already meets (a plane's source
 //! lies inside its framebuffer, an active display controller has a mode, a connector
 //! reaches only a display controller its encoder can).

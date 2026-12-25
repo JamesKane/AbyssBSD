@@ -32,7 +32,7 @@ Everything found on the way is ours to fix, in any subsystem. If a failure left 
 - Does the unchanged commit do it too? Run it beside, before blaming the change. Kernel tests run in link order, so an
   unrelated change can expose a test that leaves state behind.
 - Do both kernels fail, ours and stock FreeBSD? Then suspect the test, the emulator or the machine.
-- QEMU below 11 has a race on aarch64 device access (`docs/BUILD-AND-TEST.md` §6).
+- QEMU below 11 has a race on aarch64 device access (`docs/dev/build-and-test.md` §7).
 
 ## 3. Reproduce it in minutes
 
@@ -88,4 +88,4 @@ QEMU does not show missing barriers, cache maintenance, or DMA and interrupts fr
 5. Take out the instrumentation, or keep the part that would have answered the question at once.
 
 If it cannot be reproduced any more, do not close it as fixed: improve what it logs, and record it in
-`docs/compat-deviations.md`, "Defects seen once and not reproduced".
+`docs/overview/deviations.md`, "Defects seen once and not reproduced".

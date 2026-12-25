@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `zfs.ko`'s porting layer (docs/ZFS.md §5): the names OpenZFS's C expects of the system that
-//! touch this kernel. What is self-contained is FreeBSD's C (ADR-0038 decision 7).
+//! `zfs.ko`'s porting layer (docs/storage/zfs.md §4): the names OpenZFS's C expects of the system that
+//! touch this kernel. What is self-contained is FreeBSD's C (docs/storage/zfs.md §4.1).
 //!
 //! The functions C calls take references and pointers into storage the C owns; what makes them
 //! sound is the C's own contract for each name (`condvar(9)`, `mutex(9)`, `taskq(9F)` and the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `cargo xtask --remote install-test`: the commands docs/INSTALL.md marks
+//! `cargo xtask --remote install-test`: the commands docs/system/installing.md marks
 //! `sh install` put AbyssBSD on an empty disk (a file behind `md(4)`), and
 //! that disk then boots, alone, in bhyve (x86_64) or QEMU (aarch64). The
 //! guide's own text is what runs, so the two cannot drift apart.
@@ -40,7 +40,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     if qemu::skip_test("install-test", vmm, arch) {
         return Ok(());
     }
-    let guide = fs::read_to_string(util::root().join("docs/INSTALL.md"))?;
+    let guide = fs::read_to_string(util::root().join("docs/system/installing.md"))?;
     let steps: String = install_blocks(&guide)?
         .into_iter()
         .map(|b| b.text)
@@ -236,7 +236,7 @@ fn install_blocks(guide: &str) -> Result<Vec<Block>> {
         }
     }
     if open.is_some() || blocks.is_empty() {
-        return Err("docs/INSTALL.md: no `sh install` blocks, or one left open".into());
+        return Err("docs/system/installing.md: no `sh install` blocks, or one left open".into());
     }
     Ok(blocks)
 }
@@ -325,7 +325,7 @@ fn home() -> Result<PathBuf> {
 /// nothing in use, and (without `erase`) no partition table; only then is
 /// anything written.
 pub(crate) fn over_ssh(t: &OverSsh<'_>) -> Result<()> {
-    let guide = fs::read_to_string(util::root().join("docs/INSTALL.md"))?;
+    let guide = fs::read_to_string(util::root().join("docs/system/installing.md"))?;
     let [before, after] = remote_scripts(&guide, t.disk, t.swap, t.key, t.password.is_some())?;
     let parts = image::partitions(t.image)?;
     let [esp, root] = parts.as_slice() else {
@@ -503,7 +503,8 @@ mod tests {
     /// unmounted.
     #[test]
     fn the_sticks_steps() {
-        let guide = std::fs::read_to_string(crate::util::root().join("docs/INSTALL.md")).unwrap();
+        let guide =
+            std::fs::read_to_string(crate::util::root().join("docs/system/installing.md")).unwrap();
         let [before, after] =
             remote_scripts(&guide, "nda0", "8g", "ssh-ed25519 AAAA me", false).unwrap();
         assert!(before.contains("DISK=nda0\n") && before.contains("gpart create -s gpt $DISK"));
@@ -518,7 +519,8 @@ mod tests {
 
     #[test]
     fn the_guides_steps() {
-        let guide = std::fs::read_to_string(crate::util::root().join("docs/INSTALL.md")).unwrap();
+        let guide =
+            std::fs::read_to_string(crate::util::root().join("docs/system/installing.md")).unwrap();
         let blocks = install_blocks(&guide).unwrap();
         // The stick's install puts its own copy where the guide's is.
         assert_eq!(blocks.iter().filter(|b| b.copy).count(), 1);

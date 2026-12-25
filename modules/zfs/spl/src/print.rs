@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The C's printing and panicking (docs/ZFS.md §5.1).
+//! The C's printing and panicking (docs/storage/zfs.md §4.1).
 //!
 //! Behavior reference: OpenZFS's module/os/freebsd/spl/spl_cmn_err.c, for what each severity
 //! prints; `printf(9)`.

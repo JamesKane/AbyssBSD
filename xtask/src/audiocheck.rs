@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Checks the WAV file QEMU wrote while `tests/user/hda.c` played (docs/AUDIO.md stage A2): the
+//! Checks the WAV file QEMU wrote while `tests/user/hda.c` played (docs/devices/audio.md §9): the
 //! signal that program plays arrives whole, in the right channels, with no gap and no change of
 //! level.
 //!

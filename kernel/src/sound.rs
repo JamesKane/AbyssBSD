@@ -1059,7 +1059,7 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
     }
 }
 
-/// `kern.abyss.snd_aggregate`: aggregate devices (docs/AUDIO.md section 4.5), an AbyssBSD
+/// `kern.abyss.snd_aggregate`: aggregate devices (docs/devices/audio.md §4.5), an AbyssBSD
 /// addition. Reading lists them (`pcm64=pcm8,pcm11`); writing `pcm8,pcm11` makes one whose clock
 /// is the first, and `-pcm64` takes one away. Only root may write it, as `hw.snd.default_unit`.
 fn aggregate_sysctl(t: &mut sysctl::Tree) {

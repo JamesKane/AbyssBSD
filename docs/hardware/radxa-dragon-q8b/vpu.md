@@ -1,0 +1,76 @@
+# Q8B: video codec (Qualcomm Iris, VPU 2.0)
+
+Status: reference
+
+SC8280XP's "Venus"/"Iris" VPU 2.0. In the sibling FreeBSD project it decodes H.264, HEVC and VP9 bit-exactly and encodes
+H.264/HEVC through LinuxKPI (`qcom_iris.ko` on `lkpi_v4l2.ko`, `GENERIC-IOMMU`; GPL, not in this repository). AbyssBSD has
+no driver.
+
+## 1. Hardware
+
+Windows' ACPI hides it inside the GPU: `\_SB.GPU0` (`QCOM0636`) `RESI` names the last two `_CRS` entries: `VIDEO_REGS` 2 MB
+at `0x0AA00000` (Linux maps 1 MB) and `VIDC_INTERRUPT` GSIV 206 (SPI 174, level-high). Clocks, domains and votes are PEP's,
+so they come from Linux (`sc8280xp.dtsi`):
+
+- Clocks: `GCC_VIDEO_AXI0_CLK` (GCC `0x28010`, reset bit 2 of the same register); video clock controller `videocc`
+  (`0x0ABF0000`, SM8350 layout with SC8280XP offsets): `MVS0C_CLK` (`0xc34`, reset bit 2), `MVS0_CLK` (`0xd34`), from
+  `video_pll0` (Lucid 5LPE, `0x42c`). Core levels 240, 338, 366, 444, 533, 560 MHz.
+- Power: GDSCs `MVS0C` (`0xbf8`), `MVS0` (`0xd18`); RPMh rails MX and MMCX at the level the clock needs. **videocc is in
+  MMCX: reading its registers with MMCX off resets the SoC** ([lessons.md](lessons.md)).
+- Interconnect: `cpu-cfg` and `video-mem` (to DDR) bandwidth votes.
+- SMMU: apps SMMU streams `0x2a00` and `0x2a07`, mask `0x400`; devicetree says `dma-coherent`.
+- Firmware carve-out `video-region@8c600000` (7 MB, already outside FreeBSD's memory); authenticated by TrustZone as PAS 9.
+- **IOVA:** TrustZone protects `0`–`0x25800000`; DMA mask ends `0xe0000000`: buffers must be translated into
+  `0x25800000`–`0xe0000000`.
+- Core wrapper version `0x60100608` (6.16). UEFI leaves the PLL unconfigured and both domains off, so the driver must program
+  the PLL. No AV1.
+
+## 2. Software and firmware
+
+| Layer | What |
+|---|---|
+| Driver | `qcom-iris`, ~17,800 lines GPL-2.0 (HFI gen1/gen2, VPU 2.0/3.x, V4L2 stateful, videobuf2-dma-contig). Radxa's kernel (`linux-7.0.11`) has `sc8280xp_data`; upstream 7.3 binds it as SM8250 (gen1) |
+| Firmware | `qcom/vpu/vpu20_p4_gen2_s6.mbn` (gen2 HFI), from Radxa's `radxa-firmware` 0.2.42; also `qcom/sc8280xp/qcvss8280.mbn`. No stated terms: build locally, do not mirror |
+
+**Firmware and driver platform data must match:** gen2 firmware with gen1 HFI fails at `SYS_INIT`.
+
+## 3. Bring-up recipe (order)
+
+1. MX nominal, MMCX turbo (never lower below what UEFI's display needs), always-on clocks, `video_pll0` 1599 MHz, core clock
+   source, MVS0C and clocks with resets pulsed, MVS0 and its clock; read the wrapper version.
+2. DMA through the apps SMMU: claim the streams, translate only claimed devices, IOVA window as above; the hypervisor accepts
+   the streams (bank 7).
+3. Firmware: claim streams, videocc, one MM1 bandwidth vote, load through PAS 9 into the carve-out;
+   `qcom_scm_mem_protect_video_var()` is the `tz_cp_config` call. Opening the decoder boots firmware
+   (`video-firmware.2.4.2-... PROD`).
+4. LinuxKPI fixes needed: coherent DMA addresses aligned as behind an IOMMU (firmware refuses an unaligned queue table);
+   `disable_irq_nosync()` must not sleep or wait; runtime PM status queries without the device lock; `dma_mmap_attrs()`
+   records ranges for the device pager (`remap_pfn_range()` panics before the VM object exists).
+
+**DVFS:** each level is a `video_pll0` rate (core = PLL/3, L `0x25`/`0x34`/`0x39`/`0x45`/`0x53`/`0x57`) with MX/MMCX levels:
+raise rails before the clock, lower after. Aggregate RPMh votes (rail: highest; BCM: summed average, highest peak). Stand in
+for UEFI's unreadable display votes: **MMCX nominal** and MX SVS. Decoding 4K MMCX goes to 416, idle 256.
+
+**Bandwidth (measured on Linux):** the display's path is MM0 (BCM kept alive); MM1 is idle with the codec idle, and Iris votes
+only 1000 kB/s average decoding 4K. No floor on MM1. MM1: unit 2400000, width 64 from the command DB, node 32 bytes.
+
+## 4. Behaviour and results
+
+| 120 frames | FreeBSD | Linux |
+|---|---|---|
+| H.264 1080p, B-frames | 0.90 s | 0.89 s |
+| HEVC 1080p | 0.76 s | 0.95 s |
+| VP9 720p | 0.46 s | 0.47 s |
+| H.264 2160p | 3.22 s | |
+
+- Encode (NV12, 720p to 4K): 1080p H.264 8 Mbit/s 7.3× real time, 45.4 dB (HEVC 46.6; 4K 20 Mbit/s 43.2/43.6).
+  **Write raw streams** (`-f h264`/`-f hevc`): FFmpeg's V4L2 encoder has no headers before the first packet, so MP4/MKV
+  fails to write its header and hangs.
+- **FFmpeg loses the last frame:** it ends a drain at the first capture buffer with no bytes, and Iris returns empty `ERROR`
+  buffers while the last frame is still encoding. Fix: return an empty `ERROR`-and-not-`LAST` buffer to the driver and keep
+  draining (patched in the sibling project's FFmpeg port; not sent upstream).
+- VP9 hidden frames come back as `V4L2_BUF_FLAG_ERROR` by design; FFmpeg logs `driver decode error`. Harmless.
+- Linux's FFmpeg 8.0.1 encoder segfaults at once; v4l2-ctl encodes.
+- firmware(9) loads images only for privileged callers, so load firmware at attach; give `/dev/video*` to group `video`
+  (0660).
+- Open: what stream `0x2a07` is for.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Packet filter hooks (docs/PF.md §4): the points on the packet path
+//! Packet filter hooks (docs/net/pf.md §2): the points on the packet path
 //! where a filter, such as `pf.ko`'s, sees each packet and may pass it,
 //! changed or not, drop it, or keep it.
 //!

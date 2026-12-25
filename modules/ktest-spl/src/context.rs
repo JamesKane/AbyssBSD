@@ -33,7 +33,7 @@ fn hook(_: &Sleepable, arg: usize) {
     HOOKED.store(arg, Ordering::Release);
 }
 
-/// The page daemon runs a cache's hook when asked (docs/ZFS.md §5.3).
+/// The page daemon runs a cache's hook when asked (docs/storage/zfs.md §4.3).
 fn low_memory(s: &Sleepable) -> Result<(), Errno> {
     let slot = abyss_lowmem_register(hook, 0x2f5).ok_or(Errno::EAGAIN)?;
     abyss_lowmem_poke();

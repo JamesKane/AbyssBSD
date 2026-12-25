@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Intel Macs with Apple's EFI (ADR-0023, ADR-0027): what their firmware
+//! Intel Macs with Apple's EFI (docs/hardware/platforms.md §1, docs/drivers/modules.md §10.1): what their firmware
 //! expects of the operating system outside the standard ACPI objects.
 //!
 //! - `_OSI`: Apple's AML sets `OSYS`, and decides what is powered and
@@ -8,7 +8,7 @@
 //!   the SMBIOS maker is Apple's, `_OSI` answers `Darwin` and none of the
 //!   Windows strings, unless `hw.acpi.apple_darwin_osi` is 0.
 //!
-//! - Device properties for the SMC (`APP0001`, ADR-0027 §3) on models
+//! - Device properties for the SMC (`APP0001`, docs/drivers/modules.md §10.1 §3) on models
 //!   whose SMC curve needs help, read by `asmc`: the Mac Pro (Late 2013)'s
 //!   fan floor curve and platform-limit keys ([`MACPRO6_1`]).
 //!
@@ -46,12 +46,12 @@ pub const SMC_HID: &str = "APP0001";
 /// Why the Mac Pro (Late 2013) needs the fan floor: its firmware has no
 /// thermal zone, and from a power-off the SMC's own curve holds the one
 /// fan (CPU and both GPUs on one heatsink) at 790 rpm until a GPU passes
-/// about 58 °C (docs/MACPRO.md §2; the FreeBSD fork's `asmc_fan.c`).
+/// about 58 °C (docs/hardware/macpro.md §2; the FreeBSD fork's `asmc_fan.c`).
 const MACPRO_FAN_WHY: &str = "no _TZ; the SMC curve reacts late on the shared heatsink";
 
 /// What the SMC reports when it limits the platform under combined load:
 /// it throttles the CPU itself, and the GPUs are the OS's to slow
-/// (docs/MACPRO.md §2; the FreeBSD fork's `asmc_plimit.c`).
+/// (docs/hardware/macpro.md §2; the FreeBSD fork's `asmc_plimit.c`).
 const MACPRO_LIMIT_WHY: &str = "the SMC's platform limit is reported only in its keys";
 
 const fn smc(name: &'static str, value: V, why: &'static str) -> DeviceProperty {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Interfaces and the control plane (docs/NETWORKING.md §5, §10, §11):
+//! Interfaces and the control plane (docs/net/networking.md §5, §10, §11):
 //! VNETs, the interfaces in each with their addresses, the routes, and
 //! the routing-socket and netlink messages that describe them.
 //!

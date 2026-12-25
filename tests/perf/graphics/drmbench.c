@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Microbenchmarks of the Radeon render node's kernel interface, one binary for AbyssBSD and for
- * FreeBSD with drm-kmod (the components of docs/GRAPHICS.md section 12). It speaks the driver's
+ * FreeBSD with drm-kmod (the components of docs/graphics/overview.md §12). It speaks the driver's
  * ioctls directly, as libdrm_amdgpu does, so both kernels run the same requests.
  *
  *   drm.bo.create4k     create, map, touch, unmap and close a 4 KiB buffer in system memory

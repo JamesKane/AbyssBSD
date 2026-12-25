@@ -1,4 +1,4 @@
-# pf(4) sends packets another way (docs/PF.md F4): route-to, reply-to and dup-to; what is remembered of where
+# pf(4) sends packets another way (docs/net/pf.md F4): route-to, reply-to and dup-to; what is remembered of where
 # connections come from: max-src-*, overload, sticky-address; and os. Four VNET jails: a client, the filter, and two
 # servers that have the same address behind the filter, to which its routes know the way by the first only.
 kldload -n if_epair 2> /dev/null

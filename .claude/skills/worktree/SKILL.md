@@ -28,8 +28,8 @@ default it branches from `origin/main`, and local `main` is usually far ahead of
   QEMU's sockets (108 bytes).
 - **The build server:** `export ABYSS_REMOTE_DIR=abyss/src-NAME` for every `--remote` command. Two trees syncing into
   one mirror give stale binaries. Perf and kyua results directories are still shared.
-- **Shared documents:** `docs/UNSAFE-REVIEW.md`, `docs/unsafe-review.tsv`, `docs/compat-deviations.md` and
-  `docs/ROADMAP.md` conflict most. Add to them; do not reflow or reorder.
+- **Shared documents:** `docs/dev/unsafe-review.md`, `docs/dev/unsafe-review.tsv`, `docs/overview/deviations.md` and
+  `docs/overview/roadmap.md` conflict most. Add to them; do not reflow or reorder.
 - In a long-lived branch, merge `main` into it now and then, so the last merge is small.
 
 ### When a command is refused

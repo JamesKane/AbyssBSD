@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Packet buffers (docs/NETWORKING.md §4): FreeBSD's mbufs, as owned Rust
+//! Packet buffers (docs/net/networking.md §4): FreeBSD's mbufs, as owned Rust
 //! types.
 //!
 //! An [`Mbuf`] is one `MSIZE` buffer holding up to `MLEN` bytes inline, or
@@ -66,7 +66,7 @@ impl From<NoBufs> for abi::errno::Errno {
 }
 
 /// What modules import from this crate that only it can name
-/// (docs/MODULES.md §5.3).
+/// (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(crate::chain::Chain::on_drop);
 }

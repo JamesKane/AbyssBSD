@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The firmware calls drivers are granted (DRIVER-MODEL.md §8.7). Drivers cannot issue an SMC or
+//! The firmware calls drivers are granted (docs/drivers/model.md §8.7). Drivers cannot issue an SMC or
 //! HVC themselves; each grant here makes one call, with the argument shape it takes.
 //!
 //! - `sky1_pd`: SiP function `0xC2000001`, the Sky1's SCMI power-domain agent in Trusted

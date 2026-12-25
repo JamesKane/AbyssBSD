@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Southern Islands under `drmn` (docs/GRAPHICS.md section 18). Attach only
+//! Southern Islands under `drmn` (docs/graphics/southern-islands.md). Attach only
 //! reads: no register is written, bus mastering is off (in the function's PCI
 //! command register, where firmware leaves it on) and the GPU is not told to
 //! interrupt. The start then brings up the engines and power management and

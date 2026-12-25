@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `gzip` (docs/ZFS-Z2.md §6): `z_compress_level` and `z_uncompress`, which OpenZFS's `gzip.c`
+//! `gzip` (docs/storage/zfs.md §4.1): `z_compress_level` and `z_uncompress`, which OpenZFS's `gzip.c`
 //! calls, over FreeBSD's zlib (`contrib/freebsd/sys/contrib/zlib`, compiled into the module), and
 //! zlib's allocator.
 //!

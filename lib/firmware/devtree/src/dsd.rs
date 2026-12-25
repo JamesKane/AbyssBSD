@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The `_DSD` reference properties the dependency graph knows
-//! (DRIVER-MODEL.md §6.1): for a property whose value names another
+//! (docs/drivers/model.md §6.1): for a property whose value names another
 //! namespace object, the kind of edge from that object to the device.
 //!
 //! Firmware borrows devicetree's names, so the table follows their
 //! devicetree meaning. It holds only generic names (devicetree's core
 //! bindings, standard ACPI `_DSD` properties); a vendor's bindings
-//! (`cix,usb_syscon`) belong to its platform crate (ADR-0020). A name no
+//! (`cix,usb_syscon`) belong to its platform crate (docs/drivers/modules.md §10). A name no
 //! table knows is reported, not guessed at: the board corpus tests fail
 //! on one, so each new name is classified once.
 

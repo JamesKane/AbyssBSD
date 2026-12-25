@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The AbyssBSD Project
 //! Starting power management on a GPU, on request: the checks, then each
 //! step in order, in one place, so a caller cannot misplace one
-//! (docs/GRAPHICS.md section 18.27).
+//! (docs/graphics/southern-islands.md §13).
 //!
 //! [`Power`] is the GPU's lifecycle. Its checks refuse before anything is
 //! written (but for the controller's index register, which asking whether the

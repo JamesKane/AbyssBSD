@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Hot-plug on the first connector (docs/GRAPHICS.md §16.2): a kernel thread
+//! Hot-plug on the first connector (docs/graphics/radeon.md §2): a kernel thread
 //! reads the hot-plug line's sense (`amdgpu::rdna2::hpd`) every quarter second, and
 //! when it has changed and stayed changed, reads the new monitor's EDID (or
 //! forgets the old one), updates what the connector reports, and tells user

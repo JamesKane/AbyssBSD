@@ -2,7 +2,7 @@
 //! What the cache asks of the system about memory, and what it does when memory is short.
 //!
 //! Its default ceiling is half of memory, not FreeBSD's memory less 1 GiB, until it is shown
-//! to give memory back under pressure (ADR-0038 decision 6).
+//! to give memory back under pressure (docs/storage/zfs.md §4.3).
 //!
 //! Behavior reference: OpenZFS's module/os/freebsd/zfs/arc_os.c.
 
@@ -53,8 +53,8 @@ const LONGEST_NS: u64 = 1_000_000_000;
 ///
 /// FreeBSD's waits without end for the eviction thread, which in places allocates and may then
 /// wait for the daemon. Here the wait ends when nothing more goes, so the daemon comes to free
-/// pages by its other means and neither waits for the other for good (ZFS-Z2.md §5.5). The
-/// daemon itself must not wait for memory here either (ZFS.md §8).
+/// pages by its other means and neither waits for the other for good (docs/storage/zfs.md §8.5). The
+/// daemon itself must not wait for memory here either (docs/storage/zfs.md §14).
 fn low_memory(s: &Sleepable, _: usize) {
     // The buffers kept for reuse go first (`uma_reclaim`).
     zfs_spl::release_retained();

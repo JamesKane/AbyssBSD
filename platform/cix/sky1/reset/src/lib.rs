@@ -20,7 +20,7 @@
 //! Annex A): the values RSTL entries carry.
 //!
 //! FreeBSD has no driver for them (its drivers rely on firmware's reset
-//! state); the name is recorded in docs/compat-deviations.md.
+//! state); the name is recorded in docs/overview/deviations.md.
 
 #![no_std]
 // The tests make a `Sleepable` for the host; the crate itself has no

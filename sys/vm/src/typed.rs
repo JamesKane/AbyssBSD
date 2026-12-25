@@ -2,7 +2,7 @@
 //! Frames whose cache type is not write-back, in blocks.
 //!
 //! A frame has one cache type at a time, in every mapping of it, the
-//! kernel's direct map included (GRAPHICS.md §4.2): both architectures
+//! kernel's direct map included (docs/graphics/overview.md §4.2): both architectures
 //! leave a frame mapped with two types undefined. FreeBSD keeps the type in
 //! the page (`md.pat_mode`, `md.pv_memattr`) and rewrites the page's direct
 //! map entry each time it changes (`pmap_page_set_memattr`). That costs a

@@ -3,7 +3,7 @@
 //! each machine's edges, unresolved references, and cycles, from standard
 //! ACPI alone. What a platform adds is tested in its crate, and the
 //! whole-machine checks with every platform in `kernel/table`
-//! (ADR-0020).
+//! (docs/drivers/modules.md §10).
 
 extern crate std;
 
@@ -31,7 +31,7 @@ fn dma_controllers(name: &str) -> Vec<crate::DmaController> {
 }
 
 /// The dependencies of the devices `acpi0` adds, as the bus asks for
-/// them, with no platform registered: standard ACPI only (ADR-0020).
+/// them, with no platform registered: standard ACPI only (docs/drivers/modules.md §10).
 fn deps_of(name: &str, i: &mut Interpreter, h: &mut Machine) -> FirmwareDeps {
     let devices = crate::deps::devices(i, h);
     build(
@@ -216,7 +216,7 @@ fn opi6p_graph() {
     );
     // Four I2S ports ask the pin controller for "..._dbg" groups it never
     // declares (SSDT1's MUX0 has pinctrl_substrate_i2s5, i2s6, and i2s8,
-    // no debug variants, and nothing for i2s9). And HARDWARE.md §4: the
+    // no debug variants, and nothing for i2s9). And docs/hardware/platforms.md §4: the
     // graph endpoints of the DP ports name USB-C connectors this firmware
     // never defines; on this board only DPR1 is present.
     let mut want: Vec<(String, Via, String)> = [5, 6, 8, 9]
@@ -236,7 +236,7 @@ fn opi6p_graph() {
     ));
     assert_eq!(unresolved(&i, &deps), want);
     assert!(absent(&i, &deps).is_empty());
-    // SCMI runs over the CIX mailbox (DRIVER-MODEL.md §17 question 7),
+    // SCMI runs over the CIX mailbox (docs/drivers/model.md §14 question 7),
     // and serves the GPU's, VPU's, and NPU's power domain as a sub-handle.
     for (supplier, via) in [
         ("\\_SB_.MBX6", "mboxes"),
@@ -354,7 +354,7 @@ fn x870e_graph() {
 
 /// The dependencies of devices named only by `_ADR`, which `acpi0` hands
 /// to whatever node stands for them (a PCI function's ACPI companion,
-/// DRIVER-MODEL.md §5.2). The Q8B's PCIe root ports wait for the GPIO
+/// docs/drivers/model.md §5.2). The Q8B's PCIe root ports wait for the GPIO
 /// controller driving their PERST# and are ordered after their USB4
 /// ports; the X870E's and the Sky1's companions depend only on power
 /// resources, which `acpi0` serves, or on objects above them.
@@ -811,7 +811,7 @@ fn opi6p_with_iort() -> (Interpreter, crate::bus::Walk) {
     )
 }
 
-/// The Sky1's IORT (IOMMU.md §3.1): `smmu0` translates the four PCIe host
+/// The Sky1's IORT (docs/drivers/iommu.md §3.1): `smmu0` translates the four PCIe host
 /// bridges, `smmu1` the present named components; the absent ones are
 /// noted.
 #[test]
@@ -828,7 +828,7 @@ fn opi6p_iort() {
     );
     assert_eq!(p.smmus[1].gsivs(), [141, 150, 142, 146]);
     // The RMR: the firmware framebuffer's ten display streams, on smmu1
-    // only (IOMMU.md §3.1), which FreeBSD's count line reports.
+    // only (docs/drivers/iommu.md §3.1), which FreeBSD's count line reports.
     assert!(p.smmus[0].reserved.is_empty());
     let r = &p.smmus[1].reserved;
     assert_eq!(r.len(), 1);
@@ -927,7 +927,7 @@ fn qemu_virt_smmuv3_iort() {
     assert_eq!(map[0].map(0x100), Some(0x100));
     assert_eq!(map[0].map(0x200), None);
     assert!(p.notes.is_empty());
-    // The windows its domains reserve (IOMMU.md §4.6): `virt`'s 32-bit
+    // The windows its domains reserve (docs/drivers/iommu.md §4.6): `virt`'s 32-bit
     // and 64-bit MMIO windows, not its I/O window or ECAM.
     let pci0 = w
         .found
@@ -940,7 +940,7 @@ fn qemu_virt_smmuv3_iort() {
     );
 }
 
-/// The board's graph with the IORT's edges (IOMMU.md §4.3): an `smmu`
+/// The board's graph with the IORT's edges (docs/drivers/iommu.md §4.3): an `smmu`
 /// child of `acpi0` for each SMMU, a settle edge to each device it
 /// translates. No cycle runs through them, and each SMMU comes before
 /// what it translates.

@@ -1,4 +1,4 @@
-# pf(4) cleaning packets (docs/PF.md F4): fragments put together and, of IPv6, cut again; scrub rules, and what the
+# pf(4) cleaning packets (docs/net/pf.md F4): fragments put together and, of IPv6, cut again; scrub rules, and what the
 # others' scrub options do. Three VNET jails: two hosts and the filter between.
 kldload -n if_epair 2> /dev/null
 kldload pf

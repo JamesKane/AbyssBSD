@@ -5,7 +5,7 @@
 //!
 //! The kernel's is [`crate::Kernel`] (the granted registers, `DmaCoherent`
 //! memory from the unit's own direct tag, `hal`'s barriers); the host
-//! tests' runs [`iommu::model::Model`] (docs/IOMMU.md §7).
+//! tests' runs [`iommu::model::Model`] (docs/drivers/iommu.md §7).
 
 /// The SMMU's registers and the memory it reads and writes.
 pub trait Hw {

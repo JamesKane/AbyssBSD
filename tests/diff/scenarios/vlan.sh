@@ -1,4 +1,4 @@
-# vlan(4) (docs/NET-INTERFACES.md): VLANs of an epair between two VNET jails, by parameters, by name and set later;
+# vlan(4) (docs/net/interfaces.md): VLANs of an epair between two VNET jails, by parameters, by name and set later;
 # VLANs on VLANs and on a bridge; what is refused; priorities, MTUs, and what a parent and its VLANs tell each other.
 # Hardware addresses vary. A failed request's extended error is not shown, AbyssBSD keeping none.
 kldload -n if_epair 2> /dev/null

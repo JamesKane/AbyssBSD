@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# Make the aarch64 package of the Otorongo desktop (the installer's medium, docs/INSTALLER.md I.4d), the counterpart
+# Make the aarch64 package of the Otorongo desktop (the installer's medium, docs/system/installer.md I.4d), the counterpart
 # of the amd64 x11/otorongo port's package, on the amd64 build server: aarch64 has no ports build yet (D8a).
 #
 #   make-otorongo-pkg-aarch64.sh AMD64_PKG [STAGE_TAR] [OUTDIR]

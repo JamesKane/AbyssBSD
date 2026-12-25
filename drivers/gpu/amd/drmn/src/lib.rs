@@ -66,6 +66,7 @@ fn read_tunables() {
 #[derive(Debug)]
 enum Backend {
     Amd(Arc<amd::rdna2::Amd>),
+    Navi(Arc<amd::navi::Navi>),
     /// A Southern Islands part.
     SouthernIslands {
         power: Arc<amd::si::power::SiPower>,
@@ -155,6 +156,14 @@ impl Driver for Drmn {
                         if id.psp_ready { "ready" } else { "not ready" },
                     ));
                     keep_off_the_bus(&aperture, &log);
+                    if amdgpu::navi::is_navi22(id.device) {
+                        let navi = amd::navi::Navi::new(name, registers.0.clone());
+                        // Logged if it fails; the triggers then refuse.
+                        let _ = navi.discover();
+                        return Ok(Self {
+                            backend: Backend::Navi(Arc::new(navi)),
+                        });
+                    }
                     Ok(Self {
                         backend: Backend::Amd(Arc::new_cyclic(|me| {
                             amd::rdna2::Amd::new(name, registers.0.clone(), me.clone())
@@ -175,6 +184,7 @@ impl Driver for Drmn {
         if KMS.load(core::sync::atomic::Ordering::Relaxed) {
             match &self.backend {
                 Backend::Amd(a) => a.register_kms(cx.sleepable()),
+                Backend::Navi(_) => {}
                 Backend::SouthernIslands { engines, .. } => engines.start(cx.sleepable()),
             }
         }
@@ -184,6 +194,7 @@ impl Driver for Drmn {
             };
             match &self.backend {
                 Backend::Amd(a) => amd::rdna2::publish(t, node, a),
+                Backend::Navi(n) => amd::navi::publish(t, node, n),
                 Backend::SouthernIslands {
                     power,
                     engines,
@@ -200,6 +211,7 @@ impl Driver for Drmn {
 
     fn stop(&self, cx: &mut StopCx<'_>, why: StopReason) {
         match &self.backend {
+            Backend::Navi(n) => n.stop(cx.sleepable()),
             Backend::SouthernIslands {
                 power,
                 engines,

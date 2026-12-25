@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Suite `p11`: self-hosting (docs/PERFORMANCE.md §5, tests/perf/README.md).
+//! Suite `p11`: self-hosting (docs/dev/performance.md §5, tests/perf/README.md).
 //!
 //! Both sides boot the same disk: FreeBSD's release image, grown, with the
 //! server's pinned Rust toolchain in `/opt/rust` and the release's sources in

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The sound engine (docs/AUDIO.md §4): devices, their mixers, and the channels programs open on
+//! The sound engine (docs/devices/audio.md §4): devices, their mixers, and the channels programs open on
 //! them, as FreeBSD's `sound(4)` presents them. Pure of the kernel, so the host tests run it with a
 //! driver that calls [`pcm::Pcm::cycle`] by hand.
 

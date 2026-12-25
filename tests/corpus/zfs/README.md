@@ -1,4 +1,4 @@
-# OpenZFS ground truth (docs/ZFS.md §8, step 1)
+# OpenZFS ground truth (docs/storage/zfs.md §14)
 
 Made by `tests/zfs/capture.sh` on FreeBSD 15.1 amd64 (`release.txt`), 2026-12-13.
 
@@ -10,7 +10,7 @@ Made by `tests/zfs/capture.sh` on FreeBSD 15.1 amd64 (`release.txt`), 2026-12-13
   and an access control list. `ord-sha256.txt` has its files' sums, `ord-status.txt` its status
   after a scrub.
 
-The `zfs_cmd_t` and label offsets of §3 are not here: the build checks them against FreeBSD's
+The `zfs_cmd_t` and label offsets of §3.1 are not here: the build checks them against FreeBSD's
 headers.
 
 For step 5, read from the running 15.1 amd64 server (2026-12-13):
@@ -18,7 +18,7 @@ For step 5, read from the running 15.1 amd64 server (2026-12-13):
 - `sysctl-vfs-zfs.txt`: `sysctl -at vfs.zfs`, each name with its type.
 - `sysctl-kstat-misc.txt`: the names of `sysctl -aN kstat.zfs.misc`.
 
-## Stage Z2 (docs/ZFS-Z2.md §3, step 1)
+## Stage Z2 (docs/storage/zfs.md §14)
 
 Made by `tests/zfs/capture-z2.sh` on FreeBSD 15.1 amd64, 2026-12-14 (`z2/release.txt`).
 
@@ -59,7 +59,7 @@ Made by `tests/zfs/capture-z2.sh` on FreeBSD 15.1 amd64, 2026-12-14 (`z2/release
 `tests/pjdfstest/freebsd-zfs.txt` is pjdfstest's result on a new pool of 15.1's defaults
 (`cargo xtask --remote pjdfstest --baseline --fs zfs`).
 
-## Stage Z3 (docs/ZFS-Z3.md §3, step 1)
+## Stage Z3 (docs/storage/zfs.md §14)
 
 Made by `tests/zfs/capture-z3.sh` on FreeBSD 15.2 amd64 (OpenZFS 2.4.4), 2026-12-17 (`z3/release.txt`).
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A D700's half of the render interface ([`crate::amd::render`]; docs/GRAPHICS.md
-//! section 18.31), over engines that a trigger of [`super::engines`] brought
+//! A D700's half of the render interface ([`crate::amd::render`]; docs/graphics/southern-islands.md
+//! §11), over engines that a trigger of [`super::engines`] brought
 //! up: page tables and buffers in video memory, and jobs on its five rings.
 //! The packets and the checks are `amdgpu::si::frame`'s.
 //!
@@ -40,7 +40,7 @@ use super::Writing;
 use super::engines::{Shared, SiEngines};
 use crate::amd::gate::Gate;
 use crate::amd::render::{
-    Chip, Engine, Held, Job, Range, Render, Submitted, Switches, VideoWork, handle,
+    Chip, ENGINES, Engine, Held, Job, Range, Render, Submitted, Switches, VideoWork, handle,
 };
 use crate::amd::vram::{VideoMemory, VramBlock, VramPool};
 
@@ -363,6 +363,18 @@ impl SiRender {
         self.up.lock().clone()
     }
 
+    /// The last job that each engine has finished, by the words that they
+    /// write: until they are started again, what they did before the reset.
+    pub(super) fn stopped_at(&self) -> [u32; ENGINES] {
+        let mut last = [0; ENGINES];
+        for engine in Engine::all() {
+            if let Some(queue) = queue(engine) {
+                last[engine.index()] = Up::finished(&*self.shared, queue);
+            }
+        }
+        last
+    }
+
     /// What the engines and the driver share, which outlives a reset.
     pub(super) fn shared(&self) -> &Arc<Shared> {
         &self.shared
@@ -558,14 +570,12 @@ impl Chip for SiRender {
         self.alive().then(|| Up::finished(&*self.shared, queue))
     }
 
-    /// They count as finished while the GPU is reset, and the rings go on from
-    /// their numbers.
-    fn complete(&self, _: Engine) {}
-
-    /// The GPU is taken off the bus, and its reset begins.
-    fn reset(&self, _: Engine) -> bool {
+    /// The GPU is taken off the bus, and its reset begins. Jobs count as
+    /// finished meanwhile, and the rings go on from their numbers.
+    fn reset(&self, engine: Engine) -> (bool, u32) {
+        let last = self.last(engine);
         if !self.off_the_bus(Condition::Resetting) {
-            return false;
+            return (false, last);
         }
         let engines = self.engines.upgrade().ok_or(Errno::ENXIO);
         if let Err(e) = engines.and_then(|engines| engines.recover()) {
@@ -574,7 +584,7 @@ impl Chip for SiRender {
                 "render: a ring hung; the GPU is off the bus, and is not reset: {e:?}"
             ));
         }
-        false
+        (false, last)
     }
 
     /// Begun by [`SiRender::reset`], if it can be.

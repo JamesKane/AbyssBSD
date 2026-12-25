@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Hubs: `uhub`, on the root hub and on external hubs alike, and device
-//! enumeration on their ports (USB.md §5.2, §5.3).
+//! enumeration on their ports (docs/devices/usb-input-vt.md §5.2, §5.3).
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -631,7 +631,7 @@ struct Enumerated {
     serial: String,
 }
 
-/// Reads a device's descriptors and configures it (USB.md §5.2).
+/// Reads a device's descriptors and configures it (docs/devices/usb-input-vt.md §5.2).
 fn enumerate(
     s: &Sleepable,
     hc: &dyn HostController,

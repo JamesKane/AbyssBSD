@@ -1,11 +1,11 @@
 ---
 name: unsafe-review
-description: Review changed unsafe Rust and assembly in AbyssBSD and bring its record (docs/UNSAFE-REVIEW.md, docs/unsafe-review.tsv) up to date. Use it whenever a change adds, edits, moves or removes an unsafe block, unsafe fn, unsafe impl, extern block or global_asm!, when cargo xtask check or cargo xtask unsafe-review reports a file as stale, never reviewed or without a section, and when a merge conflicts in either record file.
+description: Review changed unsafe Rust and assembly in AbyssBSD and bring its record (docs/dev/unsafe-review.md, docs/dev/unsafe-review.tsv) up to date. Use it whenever a change adds, edits, moves or removes an unsafe block, unsafe fn, unsafe impl, extern block or global_asm!, when cargo xtask check or cargo xtask unsafe-review reports a file as stale, never reviewed or without a section, and when a merge conflicts in either record file.
 ---
 
 # Review `unsafe` code and record it
 
-`cargo xtask check` fails while a file's `unsafe` code differs from the digest in `docs/unsafe-review.tsv`. The
+`cargo xtask check` fails while a file's `unsafe` code differs from the digest in `docs/dev/unsafe-review.tsv`. The
 digest is there to make someone read the code again. Recording without reading turns the check into a false
 statement, so the review comes first, always.
 
@@ -29,7 +29,7 @@ whole diff.
 
 For anything beyond a small or mechanical change, give it to a review agent that did not write it. Its brief: the
 diff and the file list, read only (no edits, builds, ssh or git commands that change state), the checklist and
-finding classes below, and the output format of step 4. Do not tell it what you believe is correct. A small change
+finding classes below, and the classes' report format. Do not tell it what you believe is correct. A small change
 the author may review alone, and the record then says so.
 
 Check that each `// SAFETY:` comment is true and sufficient, for every caller:
@@ -58,33 +58,22 @@ scenario:
 ## 3. Resolve
 
 Fix every BUG, with a test where one is possible. Fix an UNSOUND in the types if you can; otherwise document the
-callers' rule at the site. Fixes are new `unsafe` code: read them again, and say in the record if nobody but their
+callers' rule at the site. Fixes are new `unsafe` code: read them again, and say in `--by` if nobody but their
 author did.
 
 ## 4. Write the section
 
-In `docs/UNSAFE-REVIEW.md`, add a dated section at the end for the change, or correct the file's own section where
-its invariants are no longer true. Do not leave a statement in the file that the change made false.
+`docs/dev/unsafe-review.md` keeps one section per file, headed exactly `### <path>` with nothing after the path: the
+check looks for that line. Correct the file's section in place where the change made it untrue, or add one for a new
+file, so that it states what the code relies on now:
 
 ```markdown
-## <the change> (<date>)
-
-<Who reviewed, reading only or not, how many rounds, and who read the fixes.>
-
-### <path> (<the part that changed>)
+### <path>
 - Invariants: <what the sites rely on; one to five lines>
-- Findings: none.
 ```
 
-or
-
-```markdown
-- Findings:
-  - BUG <what, and the scenario>. Resolution: <fixed how, and the test that covers it>.
-```
-
-A file with no section yet needs a heading that is exactly `### <path>`, with nothing after the path: the check
-looks for that line. A suffix as above is fine only once such a heading exists.
+Do not append dated notes, review reports or findings. A finding that is not fixed is stated in the section as the
+rule callers must keep. Who reviewed goes in the `--by` of step 5.
 
 ## 5. Record
 
@@ -102,8 +91,8 @@ cargo xtask unsafe-review          # must now say every module is as it was revi
 
 ## After a merge
 
-Both record files conflict often, as branches append to the same places.
+Both record files conflict often.
 
-- `UNSAFE-REVIEW.md`: keep both sides' sections.
+- `docs/dev/unsafe-review.md`: keep one section per path, with what both sides' changes rely on.
 - `unsafe-review.tsv`: keep one line per path, then run `cargo xtask unsafe-review`. A file it still lists was
   changed on both sides, and nobody has reviewed the combination: review that file, then record it.

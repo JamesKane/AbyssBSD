@@ -38,7 +38,7 @@ SECTIONS
          * on pages of their own, away from the page `syscall` enters on.
          * On a Zen 4 core, running a copy with user access open on that
          * page left every later system call about 6 ns slower until the
-         * core halted (docs/PHASE11.md, P11.7).
+         * core halted (docs/overview/roadmap.md, P11.7).
          */
         . = ALIGN(0x1000);
         *(.abyss_usercopy)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! User timers (docs/MULTIUSER.md §7.5): kqueue's `EVFILT_TIMER`,
+//! User timers (docs/kernel/processes.md §7.5): kqueue's `EVFILT_TIMER`,
 //! `timerfd`, the interval timers (`setitimer`), and POSIX timers
 //! (`ktimer_*`). Each runs on a [`Callout`], so its expiry is handled on
 //! the softclock thread.

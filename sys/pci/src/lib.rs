@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! PCI: configuration space, BARs, capabilities, and enumeration
-//! (docs/DRIVER-MODEL.md §5).
+//! (docs/drivers/model.md §5).
 //!
 //! - [`config`]: the [`ConfigSpace`] trait and the ECAM accessor.
 //! - [`header`]: identity and header fields of a function.
@@ -52,7 +52,7 @@ pub use enumerate::{Function, enumerate, scan};
 #[cfg(test)]
 mod tests;
 
-/// Keeps what modules import of this crate (docs/MODULES.md §5.3).
+/// Keeps what modules import of this crate (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(
         crate::bus::msi_line,

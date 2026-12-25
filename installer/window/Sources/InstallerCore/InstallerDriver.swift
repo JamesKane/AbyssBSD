@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // Drives the window through an install from a script, for the boot case
-// (docs/INSTALLER.md §5.6), which cannot click: it sets what a person would
+// (docs/system/installer.md §4.7), which cannot click: it sets what a person would
 // have typed or picked, and presses Continue through the button itself, so
 // each step's checks and requests are the ones a person's clicks make.
 // `Installer` runs one when ABYSS_INSTALLER_DRIVE names a script.

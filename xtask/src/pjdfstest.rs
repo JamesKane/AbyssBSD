@@ -6,9 +6,9 @@
 //! The VM boots the UFS2 root (all of `base.txz`), makes it read-write,
 //! and runs every pjdfstest script on `/tmp` (tmpfs), in `/var/tmp`
 //! (UFS2 with soft updates), and on a memory disk's UFS2 mounted with
-//! `nfsv4acls` (docs/ZFS-Z2.md K4: the access rules of NFSv4 lists, which
+//! `nfsv4acls` (docs/storage/zfs.md K4: the access rules of NFSv4 lists, which
 //! the scripts reach as other users, and the `granular` group), and on a
-//! ZFS pool on a memory disk (docs/ZFS-Z2.md step 7, without `granular`
+//! ZFS pool on a memory disk (docs/storage/zfs.md §14, without `granular`
 //! until step 8) at once, through `tests/pjdfstest/run.sh`.
 //! Each script's line (its plan, how many passed, which failed) must
 //! match FreeBSD's in `tests/pjdfstest/freebsd-<fs>.txt`, which
@@ -161,7 +161,7 @@ fn record_baseline(arch: Arch, fs_names: &[String]) -> Result<()> {
     let work = util::root().join("build/pjdfstest-baseline");
     let _ = fs::create_dir_all(&work);
     // Each file system's setup, and its cleanup in reverse order on any exit. The pool follows
-    // the build server's rule (ZFS.md §8): a name nothing there uses, refused if it exists; a
+    // the build server's rule (docs/storage/zfs.md §14): a name nothing there uses, refused if it exists; a
     // mount point under the work directory; no cache file; destroyed afterwards.
     let mut setup = String::new();
     let mut cleanup = Vec::new();

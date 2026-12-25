@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Aggregate devices in the engine (docs/AUDIO.md section 4.5): several devices as one `pcm`
+//! Aggregate devices in the engine (docs/devices/audio.md §4.5): several devices as one `pcm`
 //! whose channels are the members' channels side by side.
 //!
 //! The aggregate is a `pcm` with no driver of its own. Its first member is the clock: when that

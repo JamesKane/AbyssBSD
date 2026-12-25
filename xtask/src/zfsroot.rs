@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The ZFS root boot case (docs/ZFS-Z4.md): a disk whose root is a pool `makefs` made, booted by
+//! The ZFS root boot case (docs/storage/zfs.md): a disk whose root is a pool `makefs` made, booted by
 //! the loader's own reader and the preloaded `zfs.ko`, on to the shell, where the root is checked
 //! to be the pool's boot environment, read, made writable, and written.
 
@@ -152,7 +152,7 @@ pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result
     let result = (|| -> Result<()> {
         let started = std::time::Instant::now();
         session.expect("# ", Duration::from_secs(300))?;
-        // Recorded, not gated (docs/ZFS-Z4.md exit 7): from the machine's start to the shell.
+        // Recorded, not gated (docs/storage/zfs.md §13): from the machine's start to the shell.
         println!(
             "{arch}-zfsroot: time to the shell {:.1} s",
             started.elapsed().as_secs_f64()

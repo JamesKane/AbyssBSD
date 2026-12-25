@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Command queue entries (Arm IHI 0070 §4): the configuration and TLB
-//! invalidations and the sync the driver issues (docs/IOMMU.md §4.7).
+//! invalidations and the sync the driver issues (docs/drivers/iommu.md §4.7).
 //!
 //! Each command is two 64-bit words; the opcode is bits 7:0 of the first.
 //! Commands the design does not issue (ATS, PRI, stall, stage 2, EL3)

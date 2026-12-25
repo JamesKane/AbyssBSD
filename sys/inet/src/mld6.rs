@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! MLD (docs/NETWORKING.md §7): the IPv6 multicast groups each interface
+//! MLD (docs/net/networking.md §7): the IPv6 multicast groups each interface
 //! has joined (`struct in6_multi`), with their link-layer memberships,
 //! and the MLDv2 reports a host sends as it joins and leaves them and as
 //! queries ask (RFC 3810), falling back to MLDv1 while an MLDv1 querier

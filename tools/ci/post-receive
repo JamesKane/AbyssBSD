@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# CI hook for the build server's bare repository (docs/BUILD-AND-TEST.md §5).
+# CI hook for the build server's bare repository (docs/dev/build-and-test.md §6).
 # Install as ~/abyss/repo.git/hooks/post-receive. CI runs at milestone
 # exits, not on every push: pushing a tag `exit/<milestone>` (exit/u6,
 # exit/p6) runs `cargo xtask test --tier all` on the tagged commit in a

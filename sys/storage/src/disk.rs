@@ -73,7 +73,7 @@ pub trait DiskQueues: Send + Sync {
         Ok(())
     }
 
-    /// A way to write the disk in a panic (docs/DUMP.md §5), made now, in a thread that may
+    /// A way to write the disk in a panic (docs/kernel/dumps.md §5), made now, in a thread that may
     /// sleep: `None` if the driver has none (`ENODEV` for `dumpon`).
     fn dump_target(&self, s: &Sleepable) -> Option<Box<dyn crate::dump::DumpTarget>> {
         let _ = s;
@@ -397,7 +397,7 @@ pub(crate) fn claim_for_mount(on: &Named, s: &Sleepable, by: Use) -> Result<Moun
         disk: Arc::clone(on),
         hold: None,
     };
-    // No file system over bytes a kernel dump may write (docs/DUMP.md §7). Asked with the
+    // No file system over bytes a kernel dump may write (docs/kernel/dumps.md §7). Asked with the
     // claim taken, as a dump device is configured first and then asks for claims, so one of
     // two at once sees the other. Swap may share the device: a dump is written when no page
     // will be read back, and FreeBSD's `rc` makes one partition both.

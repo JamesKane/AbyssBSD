@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The resource space (DRIVER-MODEL.md §8.1): which memory and I/O-port
+//! The resource space (docs/drivers/model.md §8.1): which memory and I/O-port
 //! ranges are granted, and which may be shared and with whom.
 //!
 //! - A range is granted to one driver at a time. Two grants may overlap

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The asynchronous rate converter (docs/AUDIO.md §4.5): a converter whose ratio changes while it
+//! The asynchronous rate converter (docs/devices/audio.md §4.5): a converter whose ratio changes while it
 //! runs, and the servo that sets it.
 //!
 //! Two devices that both say 48000 Hz do not run at the same rate: their crystals differ by tens

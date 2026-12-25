@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The multi-user boot (docs/MULTIUSER.md §14, ROADMAP P6.0 and P6.9):
+//! The multi-user boot (docs/kernel/processes.md §14, ROADMAP P6.0 and P6.9):
 //! the root as FreeBSD's installer leaves it, and the login script that
 //! the `<arch>-multiuser` boot cases and `cargo xtask --remote
 //! freebsd-multiuser` both run.
@@ -98,7 +98,7 @@ const LOGGED_IN: &[Step] = &[
         "\nuncron-42\r\n",
         "crontab -r",
     ),
-    // FreeBSD's dumpon (docs/DUMP.md): the disk that holds the root is refused, an unmounted
+    // FreeBSD's dumpon (docs/kernel/dumps.md): the disk that holds the root is refused, an unmounted
     // partition (the ESP, for the test) becomes the dump device (its name is in the sysctl dumpon -l reads), and
     // `dumpon off` removes it.
     step(
@@ -127,7 +127,7 @@ const LOGGED_IN: &[Step] = &[
 /// What only AbyssBSD's multi-user root and QEMU machine can be asked: with QEMU's `edu`
 /// device present and nothing configured, stock `devmatch` loads the test driver's module, and
 /// names the graphics module for a card; and stock `kldxref` writes the installed modules' hints
-/// as `cargo xtask` did (docs/MODULES.md §8.2).
+/// as `cargo xtask` did (docs/drivers/modules.md §8.2).
 pub(crate) const DEVMATCH: &[Step] = &[
     step(
         "for i in $(jot 60); do kldstat -q -n ktest_edu.ko && break; sleep 1; done; \

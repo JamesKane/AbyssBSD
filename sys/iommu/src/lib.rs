@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The IOMMU framework (docs/IOMMU.md §4.1): FreeBSD's sys/dev/iommu and
+//! The IOMMU framework (docs/drivers/iommu.md §4.1): FreeBSD's sys/dev/iommu and
 //! arm64/iommu/iommu.c. Translation domains with their IOVA spaces and
 //! I/O page tables ([`domain`]), which `vm::dma`'s IOMMU backend maps
 //! through; the unit driver (`drivers/iommu/smmu`) makes them, one per context,
 //! and owns its stream table, context descriptors, and command queue. And
-//! the knobs (IOMMU.md §4.12):
+//! the knobs (docs/drivers/iommu.md §4.12):
 //!
 //! - `hw.iommu.dma` (tunable): DMA translation. 1 by default on arm64,
 //!   where translation is what keeps a board's DMA correct (FreeBSD's
-//!   default is 0; docs/compat-deviations.md); 0 elsewhere, as FreeBSD.
+//!   default is 0; docs/overview/deviations.md); 0 elsewhere, as FreeBSD.
 //! - `hw.iommu.relaxed_ordering` (`CTLFLAG_RDTUN`, 0): keep PCIe relaxed
 //!   ordering on functions the IOMMU translates (the board's FreeBSD).
 //! - `hw.iommu.check_free` (`CTLFLAG_RWTUN`, 0): FreeBSD's `iommu_gas`
@@ -21,7 +21,7 @@
 //! interrupt controller's doorbell page is mapped once per domain
 //! ([`domain::Domain`]'s `doorbell`, FreeBSD's `iommu_map_msi`), and the
 //! PCI layer turns the message address into that mapping
-//! (`iommu_translate_msi`; docs/IOMMU.md §4.8, §17).
+//! (`iommu_translate_msi`; docs/drivers/iommu.md §4.8, §4.8).
 //!
 //! The page-table writes of [`domain`] are this crate's only `unsafe`.
 //!
@@ -49,7 +49,7 @@ static CHECK_FREE: AtomicI32 = AtomicI32::new(0);
 /// The kernel environment, for `hw.busdma.*`.
 static ENV: sync::Once<fn(&str) -> Option<&'static str>> = sync::Once::new();
 
-/// `hw.iommu.dma`'s default: on for arm64 (docs/IOMMU.md §13 decision 2),
+/// `hw.iommu.dma`'s default: on for arm64 (docs/drivers/iommu.md §4.12),
 /// off elsewhere (FreeBSD's).
 pub const DMA_DEFAULT: bool = cfg!(target_arch = "aarch64");
 

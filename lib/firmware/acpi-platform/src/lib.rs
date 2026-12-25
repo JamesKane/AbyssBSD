@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The interface a platform implements (ADR-0020, DRIVER-MODEL.md §5.5).
+//! The interface a platform implements (docs/drivers/modules.md §10, docs/drivers/model.md §5.5).
 //!
 //! A platform is what one SoC or firmware family's firmware says outside
 //! the standard ACPI objects: vendor tables in AML, vendor `_DSD` property
-//! names, changes to the `_OSI` answers (ADR-0027), and (later)
+//! names, changes to the `_OSI` answers (docs/drivers/modules.md §10.1), and (later)
 //! corrections. Each lives in its own crate under `platform/`,
 //! implements [`PlatformSource`], and is listed in `kernel/table`'s
 //! `PLATFORMS`. The ACPI bus runs every source whose [`PlatformSource::applies`]
@@ -23,7 +23,7 @@ use devtree::graph::EdgeKind;
 use devtree::platform::Description;
 
 /// The firmware's identity: the root table's header and the SMBIOS system
-/// information (ADR-0027).
+/// information (docs/drivers/modules.md §10.1).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FirmwareIdentity {
     /// The OEM ID.
@@ -50,7 +50,7 @@ pub struct SystemIdentity {
 }
 
 /// What a platform changes in the `_OSI` answers, before the DSDT loads
-/// (ADR-0027 §2).
+/// (docs/drivers/modules.md §10.1 §2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OsiChanges {
     /// Stop answering true to every vendor (operating system) string,
@@ -79,7 +79,7 @@ impl OsiChanges {
 }
 
 /// A device property a platform states for firmware that should have
-/// given it in the device's `_DSD` and did not (ADR-0027 §3): what a
+/// given it in the device's `_DSD` and did not (docs/drivers/modules.md §10.1 §3): what a
 /// device's driver reads through the same accessor as its `_DSD`
 /// properties, which win over these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +91,7 @@ pub struct DeviceProperty {
     pub name: &'static str,
     /// The value.
     pub value: PropertyValue,
-    /// The firmware defect or omission it addresses (DRIVER-MODEL.md §5.5).
+    /// The firmware defect or omission it addresses (docs/drivers/model.md §5.5).
     pub why: &'static str,
 }
 
@@ -235,13 +235,13 @@ pub trait PlatformSource: Sync {
 
     /// What it changes in the `_OSI` answers for firmware `id`, applied
     /// before the DSDT loads, since firmware's `_INI` methods read the
-    /// answers (ADR-0027 §2). Nothing by default.
+    /// answers (docs/drivers/modules.md §10.1 §2). Nothing by default.
     fn osi(&self, id: &FirmwareIdentity) -> OsiChanges {
         let _ = id;
         OsiChanges::NONE
     }
 
-    /// The device properties it states for firmware `id` (ADR-0027 §3).
+    /// The device properties it states for firmware `id` (docs/drivers/modules.md §10.1 §3).
     /// None by default.
     fn properties(&self, id: &FirmwareIdentity) -> &'static [DeviceProperty] {
         let _ = id;
@@ -256,7 +256,7 @@ pub trait PlatformSource: Sync {
 
     /// The `_DSD` reference properties that name a register window
     /// another device owns (a CRU or syscon), which the referring device
-    /// leases a field of (DRIVER-MODEL.md §9.3, `RegisterRegion`).
+    /// leases a field of (docs/drivers/model.md §9.3, `RegisterRegion`).
     fn register_windows(&self) -> &'static [&'static str] {
         &[]
     }

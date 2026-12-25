@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! A host model of an SMMUv3: the parts of Arm IHI 0070 the driver and the
-//! framework use, for their host tests (docs/IOMMU.md §7).
+//! framework use, for their host tests (docs/drivers/iommu.md §7).
 //!
 //! [`Model`] owns a [`PhysMemory`] (the stream table, CDs, queues, page
 //! tables, and DMA buffers all live there) and exposes the register frame
@@ -263,7 +263,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// An SMMU like the Orange Pi 6 Plus's (docs/IOMMU.md §3): two-level
+    /// An SMMU like the Orange Pi 6 Plus's (docs/drivers/iommu.md §3): two-level
     /// stream tables, 32 StreamID bits, coherent, MSI and SEV, 16-bit
     /// ASIDs, 40-bit output, no stage 2, ATS, or PRI.
     #[must_use]

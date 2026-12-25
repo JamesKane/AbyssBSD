@@ -5,7 +5,7 @@
 //! UEFI map reserves, and `acpi0` adds it as a child. Consumers the platform description gives a
 //! line to (the GPU, domain 21) vote on a domain through `AttachCx::power_domain`.
 //!
-//! The driver issues no firmware call itself (DRIVER-MODEL.md §8.7): the kernel gives it a
+//! The driver issues no firmware call itself (docs/drivers/model.md §8.7): the kernel gives it a
 //! [`Conduit`] that makes the one call it is granted, SiP function `0xC2000001`.
 //!
 //! At start it reports the protocol version, the number of domains, and the state of the GPU's

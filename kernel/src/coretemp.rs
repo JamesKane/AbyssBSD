@@ -17,7 +17,7 @@
 //! TjMax is 100 °C unless the model says otherwise: Core 2's undocumented
 //! `MSR_IA32_EXT_CONFIG` bit for 85, two Penryn and Atom steppings, and
 //! from then on `IA32_TEMPERATURE_TARGET` when it reads 70 to 110. The Mac
-//! Pro (Late 2013)'s Xeon E5-2697 v2 reads 99 there (docs/MACPRO.md).
+//! Pro (Late 2013)'s Xeon E5-2697 v2 reads 99 there (docs/hardware/macpro.md).
 //!
 //! Behavior reference: sys/dev/coretemp/coretemp.c.
 

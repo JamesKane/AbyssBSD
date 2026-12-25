@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! First-use telemetry (docs/MULTIUSER.md §2): the first time a program
+//! First-use telemetry (docs/kernel/processes.md §2): the first time a program
 //! reaches an interface FreeBSD has and the kernel lacks, one line is
 //! logged:
 //!

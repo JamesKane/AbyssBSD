@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Differential captures (docs/NETWORKING.md §16.3, ROADMAP P7.0): a
+//! Differential captures (docs/net/networking.md §16.3, ROADMAP P7.0): a
 //! scenario from `tests/net/scenarios/` runs on a guest on the build
 //! server's test bridge, with the server as the peer, while `tcpdump`
 //! records the guest's tap. The capture, decoded by `tcpdump` and

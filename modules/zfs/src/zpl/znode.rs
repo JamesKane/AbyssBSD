@@ -164,8 +164,8 @@ unsafe fn free_box(zb: *mut ZBox) {
         if !(*zp).z_xattr_cached.is_null() {
             nvlist_free((*zp).z_xattr_cached);
         }
-        // Only the access-list code caches a list, and it comes with `zfs_zaccess` (docs/ZFS-Z2.md
-        // step 6.5), which frees it here.
+        // Only the access-list code caches a list, and it comes with `zfs_zaccess` (docs/storage/zfs.md
+        // §8.6), which frees it here.
         debug_assert!((*zp).z_acl_cached.is_null());
         mutex_destroy(&raw mut (*zp).z_lock);
         mutex_destroy(&raw mut (*zp).z_acl_lock);
@@ -777,7 +777,7 @@ fn chflags(pflags: u64) -> u32 {
 }
 
 /// `zfs_show_ctldir`: the root of a file system whose `.zfs` is made and visible. It is made
-/// with snapshots' mounts, in stage Z3 (docs/ZFS-Z2.md §10 b); until then `z_ctldir` is null.
+/// with snapshots' mounts, in stage Z3 (docs/storage/zfs.md §15 b); until then `z_ctldir` is null.
 fn show_ctldir(z: *mut Zfsvfs, zp: *mut Znode) -> bool {
     rd!(zp, z_id) == rd!(z, z_root)
         && !rd!(z, z_ctldir).is_null()
@@ -891,7 +891,7 @@ impl ZNode {
             return Err(errno(error));
         }
         // A non-trivial access list is checked for the right to read attributes with
-        // `zfs_zaccess`, which comes with step 6.5 of docs/ZFS-Z2.md.
+        // `zfs_zaccess`, which comes with the access checks (docs/storage/zfs.md §8.6).
         let (mut blksize, mut nblocks) = (0u32, 0u64);
         // SAFETY: as above.
         unsafe { sa_object_size(rd!(zp, z_sa_hdl), &raw mut blksize, &raw mut nblocks) };
@@ -1188,7 +1188,7 @@ impl Drop for ZNode {
 impl DirectoryNode for ZNode {
     /// `zfs_lookup` of a name (the VFS has `.` and `..`, and checks the right to search):
     /// `zfs_dirent_lookup`'s match, the object number of the entry. `.zfs` is found from
-    /// stage Z3 (docs/ZFS-Z2.md §10 b), when it is made.
+    /// stage Z3 (docs/storage/zfs.md §15 b), when it is made.
     fn lookup(&self, _s: &Sleepable, name: &[u8]) -> Result<u64, Errno> {
         // SAFETY: the znode is live; one whose attributes could not be read again is refused.
         let _in = unsafe { super::dir::enter_verify(self.zp()) }?;
@@ -1887,7 +1887,7 @@ pub(crate) unsafe fn pager_purge(zp: *mut Znode, start: u64, end: u64) {
 
 /// `zfs_zget` for the C (the intent log's `zfs_get_data`, replay, the unlinked drain): the
 /// object's vnode, in core or loaded (`Mount::vget`, which takes the object's hold only to
-/// load, so the order is the VFS's load lock, then `ZFS_OBJ_HOLD`, as §5.1 has it), and its
+/// load, so the order is the VFS's load lock, then `ZFS_OBJ_HOLD`, as §8.1 has it), and its
 /// znode, found as FreeBSD's is through the attribute handle's user pointer, with a use of the
 /// vnode the caller's `zrele` drops.
 ///

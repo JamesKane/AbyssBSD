@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! I2C providers (DRIVER-MODEL.md §9.3): FreeBSD's `iicbus_transfer`.
+//! I2C providers (docs/drivers/model.md §9.3): FreeBSD's `iicbus_transfer`.
 //!
 //! An I2C controller's driver implements [`I2c`] and publishes it with
 //! `StartCx::provide_i2c`; the framework wraps it in an [`I2cSource`],

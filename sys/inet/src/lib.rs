@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Internet sockets over loopback (docs/MULTIUSER.md §8.4): `AF_INET` and
+//! Internet sockets over loopback (docs/net/networking.md §14): `AF_INET` and
 //! `AF_INET6` UDP and TCP sockets, their protocol control blocks and the
 //! bind and connect rules FreeBSD's `in_pcb.c` and `in6_pcb.c` apply, the
 //! loopback interface `lo0` with its addresses and routes, and the

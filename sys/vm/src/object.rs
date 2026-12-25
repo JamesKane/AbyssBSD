@@ -1914,7 +1914,7 @@ struct Page {
     /// executable mapping needs no sync. Only for pages of objects whose
     /// written pages go back to a pager (files), and only while the page
     /// is clean and the object has no writable shared mapping
-    /// (ARCHITECTURE.md §5.2). A page that leaves takes it along.
+    /// (docs/overview/architecture.md §5.2). A page that leaves takes it along.
     synced: bool,
     /// Written since it was last written back (only in objects whose
     /// pager writes back): the page's own state, as `vm_page`'s dirty

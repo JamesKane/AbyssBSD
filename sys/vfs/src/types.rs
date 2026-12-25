@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! File system types (FreeBSD's `vfsconf` list, `vfs_register` and `vfs_unregister`): the kernel's
 //! own, which `nmount` mounts itself, and those a module registers with a [`FsType`] to mount
-//! them (docs/ZFS-Z2.md §4, K1).
+//! them (docs/storage/vfs.md §16, K1).
 //!
 //! A module's type keeps the module while anything of a mount of it is left: every [`Mount`] made
 //! through [`mount`] holds its type, so do the vnodes, which hold their mount, and

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Credentials and privilege (docs/MULTIUSER.md §10.1): FreeBSD's
+//! Credentials and privilege (docs/kernel/processes.md §10.1): FreeBSD's
 //! `struct ucred`, the set-id rules of kern_prot.c, `priv_check` with the
 //! superuser and jail policies, and securelevel.
 //!
@@ -879,7 +879,7 @@ pub fn normalize(groups: &[u32]) -> Vec<u32> {
     g
 }
 
-/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+/// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(Cred::jail_id);
 }

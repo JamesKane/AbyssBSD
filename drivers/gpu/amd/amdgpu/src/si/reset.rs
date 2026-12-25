@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2015 Advanced Micro Devices, Inc.
 // Copyright (c) 2026 The AbyssBSD Project
-//! Resetting a GPU that hangs (docs/GRAPHICS.md section 18.40), as the
+//! Resetting a GPU that hangs (docs/graphics/southern-islands.md §14), as the
 //! reference does for these chips (`si_gpu_pci_config_reset`): the engine's
 //! clock is taken off its generator, the generator is turned off, a write to
 //! the PCI configuration space resets the whole chip, and the video BIOS

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Capsicum (docs/MULTIUSER.md §10.3): capability mode on the credential.
+//! Capsicum (docs/kernel/processes.md §10.3): capability mode on the credential.
 //! A process in it may make only the system calls `syscalls.master` marks
 //! `CAPENABLED`; the rest fail with `ECAPMODE`, and with `PROC_TRAPCAP_CTL`
 //! a capability error also raises `SIGTRAP` (`TRAP_CAP`).

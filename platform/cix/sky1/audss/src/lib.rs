@@ -23,7 +23,7 @@
 //! clock controller, which powers the window, through firmware's `DLKL`).
 //!
 //! FreeBSD has no driver for them; the names are recorded in
-//! docs/compat-deviations.md.
+//! docs/overview/deviations.md.
 
 #![no_std]
 #![cfg_attr(not(test), forbid(unsafe_code))]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! What the kernel exports to modules (docs/MODULES.md §5.3, ADR-0037).
+//! What the kernel exports to modules (docs/drivers/modules.md §5.3, docs/drivers/modules.md §4).
 //!
 //! A module calls kernel functions by symbol. The kernel's whole-program optimizer would delete
 //! or inline most of them, so each kernel crate names those a module may import with [`keep!`],

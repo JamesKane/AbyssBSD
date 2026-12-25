@@ -1,4 +1,4 @@
-# pf(4) translating (docs/PF.md F3): nat, rdr and binat rules, nat-to and rdr-to, their pools, and the errors about what
+# pf(4) translating (docs/net/pf.md F3): nat, rdr and binat rules, nat-to and rdr-to, their pools, and the errors about what
 # was translated. Three VNET jails: one inside, the filter between, and one outside that knows no way to the inside.
 kldload -n if_epair 2> /dev/null
 kldload pf

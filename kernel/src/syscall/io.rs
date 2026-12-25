@@ -273,7 +273,7 @@ pub(super) fn getdtablesize() -> SysResult {
 /// regular file). The advice is taken and has no effect: no read-ahead
 /// follows `POSIX_FADV_SEQUENTIAL` or `RANDOM`, and the page cache does
 /// not age pages for `DONTNEED` or read ahead for `WILLNEED`
-/// (docs/compat-deviations.md). The error is the call's value, not
+/// (docs/overview/deviations.md). The error is the call's value, not
 /// `errno` (`kern_posix_error`).
 pub(super) fn posix_fadvise(
     s: &Sleepable,

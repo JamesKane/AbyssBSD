@@ -626,7 +626,7 @@ impl Kms {
     pub(crate) fn carry_out(&self, driver: &dyn crate::DrmDriver, s: &Sleepable, w: &Work) {
         // Buffers a device reads without snooping the processor's caches are
         // cleaned before it looks (the producer's part of the hand-off,
-        // GRAPHICS.md §4.4).
+        // docs/graphics/overview.md §4.4).
         for (i, (_, fb)) in w.planes.iter().enumerate() {
             if i < 64 && w.kept & (1 << i) != 0 {
                 continue;

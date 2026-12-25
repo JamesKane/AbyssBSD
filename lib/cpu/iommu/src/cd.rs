@@ -2,7 +2,7 @@
 //! Context descriptors (Arm IHI 0070 §5.4): one per domain, holding its
 //! ASID, its TTB0 and translation controls, and its MAIR.
 //!
-//! The design's descriptor (docs/IOMMU.md §4.7): AArch64 tables, 4 KiB
+//! The design's descriptor (docs/drivers/iommu.md §4.7): AArch64 tables, 4 KiB
 //! granule, TTB0 with T0SZ 16 (48-bit input), TTB1 disabled (EPD1), IPS
 //! from the SMMU's OAS, a table walk that is write-back inner-shareable on
 //! a coherent SMMU (the board port's `67d6727be10`), faults recorded (R)

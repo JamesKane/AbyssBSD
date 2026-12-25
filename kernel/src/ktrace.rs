@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Kernel tracing (docs/MULTIUSER.md §12.2): `ktrace(2)` attaches a trace
+//! Kernel tracing (docs/kernel/processes.md §12.2): `ktrace(2)` attaches a trace
 //! file and a facility mask to processes, and each traced event becomes a
 //! record (`struct ktr_header`, its type's part, a payload) that unmodified
 //! `kdump` reads.

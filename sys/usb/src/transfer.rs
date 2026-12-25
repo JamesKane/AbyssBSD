@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Transfers: owned requests, completed exactly once (DRIVER-MODEL.md
-//! §9.1, USB.md §5.4).
+//! Transfers: owned requests, completed exactly once (docs/drivers/model.md
+//! §9.1, docs/devices/usb-input-vt.md §5.4).
 //!
 //! A [`Transfer`] carries its buffer and its completion. The controller
 //! completes it with the bytes moved or an error, which hands the buffer

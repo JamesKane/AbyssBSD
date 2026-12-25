@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Ranges of an address space handed out first fit, for the GPU drivers
-//! (docs/GRAPHICS.md §19.2, item 4). The unit is the caller's: a page, a byte.
+//! (docs/graphics/overview.md §13). The unit is the caller's: a page, a byte.
 
 #![no_std]
 #![forbid(unsafe_code)]

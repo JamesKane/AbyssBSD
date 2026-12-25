@@ -1,4 +1,4 @@
-# pf(4) keeping state (docs/PF.md F2): connections one side may begin and the other only answer, how pfctl(8) shows,
+# pf(4) keeping state (docs/net/pf.md F2): connections one side may begin and the other only answer, how pfctl(8) shows,
 # counts and kills them, limits, and what is left when rules go. Two VNET jails, the filter in the second.
 kldload -n if_epair 2> /dev/null
 kldload pf

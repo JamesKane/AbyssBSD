@@ -10,7 +10,7 @@
 //! What a trap means is each architecture's to say, as FreeBSD's `trap.c` is
 //! one file for each machine: [`UserTrap`] is what it has to answer, in
 //! `x86_64.rs` and `aarch64.rs` beside this file. What follows from the answer
-//! is the same everywhere, and here (docs/ISA-SEAM.md section 9).
+//! is the same everywhere, and here (docs/kernel/isa-seam.md §5.3).
 //!
 //! Behavior reference: sys/amd64/amd64/trap.c, sys/arm64/arm64/trap.c,
 //! sys/kern/kern_sig.c (`trapsignal`).

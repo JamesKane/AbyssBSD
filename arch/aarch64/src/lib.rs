@@ -21,6 +21,8 @@ pub mod cache;
 #[cfg(target_os = "none")]
 pub mod backtrace;
 #[cfg(target_os = "none")]
+pub mod clock;
+#[cfg(target_os = "none")]
 mod context;
 #[cfg(target_os = "none")]
 pub mod cpu;
@@ -38,8 +40,6 @@ pub mod gic;
 pub mod mmu;
 #[cfg(target_os = "none")]
 pub mod smp;
-#[cfg(target_os = "none")]
-pub mod timer;
 #[cfg(target_os = "none")]
 pub mod trap;
 #[cfg(target_os = "none")]
@@ -67,7 +67,7 @@ pub const NAME: &str = "arm64";
 ///     interrupt = on_irq,
 /// );
 /// fn kmain(boot_info: arch::PhysAddr) -> ! { … }
-/// fn ap_main(arg: usize) -> ! { … }
+/// fn ap_main() -> ! { … }
 /// fn on_fatal_trap(report: &arch::TrapReport) -> ! { … }
 /// fn on_irq(irq: arch::Interrupt) { … }
 /// ```
@@ -80,8 +80,8 @@ macro_rules! kernel_hooks {
         }
 
         #[unsafe(no_mangle)]
-        fn abyss_ap_main(arg: usize) -> ! {
-            $ap(arg)
+        fn abyss_ap_main() -> ! {
+            $ap()
         }
 
         #[unsafe(no_mangle)]
@@ -124,7 +124,7 @@ unsafe extern "Rust" {
     /// Defined by [`kernel_hooks!`].
     fn abyss_kernel_main(boot_info: PhysAddr) -> !;
     /// Defined by [`kernel_hooks!`].
-    fn abyss_ap_main(arg: usize) -> !;
+    fn abyss_ap_main() -> !;
     /// Defined by [`kernel_hooks!`].
     fn abyss_fatal_trap(report: &TrapReport) -> !;
     /// Defined by [`kernel_hooks!`].

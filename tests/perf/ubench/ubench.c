@@ -24,7 +24,7 @@
  *			suite's CPU i is the list's entry i modulo its length
  *			(default: CPU i itself)
  *
- * p4 uses Tier A system calls (docs/COMPATIBILITY.md §2.1), plus
+ * p4 uses Tier A system calls (docs/overview/compatibility.md §2.1), plus
  * cpuset_setaffinity to bind itself as kbench binds its workers. p5 adds
  * the file-system calls, and runs /rescue's newfs, tar, and rm, and fsx.
  * p6 adds threads, kqueue, poll and select, UNIX sockets, and ptys, and
@@ -1130,7 +1130,7 @@ suite_vt(void)
  * measures is what needs no real time to pass: the mixer's requests, the sndstat text, opening
  * and configuring a channel, and the write call that fills a channel whose trigger is off.
  * (Processor time per second of audio played needs the device's pace, which a short run cannot
- * average: docs/AUDIO.md section 10.)
+ * average: docs/devices/audio.md §10.)
  */
 static int snd_mixer = -1, snd_dsp = -1;
 static char snd_buf[4096];
@@ -1273,7 +1273,7 @@ run_loud(char *const argv[])
 }
 
 /*
- * Suite zfs (docs/ZFS-Z5.md): p5's file-system measurements on a fresh pool
+ * Suite zfs (docs/storage/zfs.md): p5's file-system measurements on a fresh pool
  * of the scratch disk, made with `zpool create`'s defaults, as fs.zfs.*. The
  * module comes by `UBENCH_ZFS_KO` (AbyssBSD's, a file) or by name (FreeBSD's
  * own). The pool is a whole disk of 4 GiB, so that its reserved space does not
@@ -1627,7 +1627,7 @@ suite_p11(int argc, char **argv)
 #ifdef UB_P6
 /*
  * Suite p6: threads, events, UNIX sockets, ptys, and dynamic exec
- * (docs/MULTIUSER.md §16). Built apart, with -DUB_P6 and libthr, so the
+ * (docs/kernel/processes.md §15). Built apart, with -DUB_P6 and libthr, so the
  * earlier suites' binary stays single-threaded and unchanged.
  */
 
@@ -2529,7 +2529,7 @@ suite_p6(void)
 }
 
 /*
- * Suite p7 (docs/NETWORKING.md §17): TCP over loopback, where the peer is
+ * Suite p7 (docs/net/networking.md §17): TCP over loopback, where the peer is
  * a child on CPU 2, and to the build server, which runs `ubench p7.peer
  * ADDR`. iperf3's benchmarks are in the bench disk's run.sh.
  */

@@ -180,6 +180,13 @@ pub fn id() -> u32 {
     if x2apic() { v } else { v >> 24 }
 }
 
+/// The highest APIC ID an IPI can be sent to: the xAPIC has eight bits for
+/// it, and the x2APIC 32, all ones meaning every CPU.
+#[must_use]
+pub fn max_id() -> u32 {
+    if x2apic() { u32::MAX - 1 } else { 0xfe }
+}
+
 /// Signals the end of the interrupt being serviced.
 pub fn eoi() {
     write(REG_EOI, 0);
@@ -217,7 +224,8 @@ pub fn send_nmi(dest: u32) {
 ///
 /// # Safety
 /// INIT resets the CPU it reaches: `dest` must be a CPU that is not
-/// running kernel code yet (the start-up of the other processors).
+/// running kernel code yet (the start-up of the other processors), and at
+/// most [`max_id`], or it is cut to another CPU's.
 pub unsafe fn send_init(dest: u32) {
     // INIT, level assert, edge.
     send_icr(dest, 0x0000_4500);
@@ -365,16 +373,6 @@ pub fn set_deadline(deadline: u64) {
         let ticks = (u128::from(delta) * u128::from(TIMER_PER_TSC.load(Ordering::Relaxed))) >> 32;
         let ticks = u32::try_from(ticks).unwrap_or(u32::MAX).max(1);
         write(REG_TIMER_INITIAL, ticks);
-    }
-}
-
-/// Disarms this CPU's timer.
-pub fn cancel_deadline() {
-    if TSC_DEADLINE.load(Ordering::Relaxed) {
-        // SAFETY: writing 0 disarms the deadline.
-        unsafe { wrmsr(MSR_TSC_DEADLINE, 0) };
-    } else {
-        write(REG_TIMER_INITIAL, 0);
     }
 }
 

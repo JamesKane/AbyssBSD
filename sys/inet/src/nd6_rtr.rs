@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Router advertisements and what they set up (docs/NETWORKING.md §8,
+//! Router advertisements and what they set up (docs/net/networking.md §8,
 //! SLAAC): the default router list with the default route it installs,
 //! the prefix list with its on-link routes, the addresses made from
 //! advertised prefixes and the interface identifier, their valid and

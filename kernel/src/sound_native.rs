@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `/dev/sound`: the native face of the sound engine (docs/AUDIO.md §6). A program opens it, makes
+//! `/dev/sound`: the native face of the sound engine (docs/devices/audio.md §6). A program opens it, makes
 //! its descriptor a stream with one request, maps the block the stream lives in, and then, one
 //! `kevent` wait per cycle, reads the clock in the stream page, writes frames into the ring, and
 //! publishes its position: no other system call moves audio. Other descriptors list the streams,

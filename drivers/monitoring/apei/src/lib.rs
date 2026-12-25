@@ -10,7 +10,7 @@
 //! NMI). That is not done here: no machine that AbyssBSD runs on has a
 //! HEST (the Orange Pi 6 Plus's firmware has none, and neither do the
 //! corpora of the X870E, the Z690-A, and the virtual machines), so it
-//! could not be tested. docs/compat-deviations.md has it.
+//! could not be tested. docs/overview/deviations.md has it.
 //!
 //! A real `PNP0C33` device in the namespace is not claimed either.
 //!

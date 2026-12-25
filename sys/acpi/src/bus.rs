@@ -118,7 +118,7 @@ pub(crate) fn enumerated(
 /// The ACPI companion of the device being attached: the namespace device
 /// another bus's node stands for (a PCI function whose `_ADR` the
 /// namespace names, as FreeBSD's `acpi_pci` finds its handle;
-/// DRIVER-MODEL.md §5.2). Through it a PCI driver reads `_DSD` and
+/// docs/drivers/model.md §5.2). Through it a PCI driver reads `_DSD` and
 /// evaluates `_DSM`; the companion's dependencies already apply to the
 /// node. `None` if the node has no namespace object or ACPI is not
 /// running.
@@ -150,7 +150,7 @@ pub(crate) struct Walk {
     /// bus adds for that object takes them.
     pub(crate) companion_deps: Vec<(String, ChildDep)>,
     /// The ranges AML reads and writes, and those the platform
-    /// description declares shared (DRIVER-MODEL.md §8.1).
+    /// description declares shared (docs/drivers/model.md §8.1).
     pub(crate) firmware_shared: Vec<bus::Range>,
     pub(crate) declared_shared: Vec<bus::Range>,
     /// The IORT's SMMUs and the devices they translate.
@@ -433,7 +433,7 @@ pub(crate) fn walk(
         });
     }
     // The IORT's SMMUs, and the host bridges and named components they
-    // translate (IOMMU.md §4.2, §4.3).
+    // translate (docs/drivers/iommu.md §4.2, §4.3).
     let iort = iort
         .and_then(|t| acpi_tables::iort::parse(&t).ok())
         .map(|t| {

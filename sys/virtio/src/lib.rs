@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Virtio: the PCI transport as a bus, and split virtqueues
-//! (docs/DRIVER-MODEL.md §5; virtio 1.2).
+//! (docs/drivers/model.md §5; virtio 1.2).
 //!
 //! - [`pci`]: the `virtio_pci` drivers. Each attaches to a PCI function,
 //!   brings up its transport, and adds one virtio child (`vtblk0` on

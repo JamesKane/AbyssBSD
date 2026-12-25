@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! devfs (docs/VFS.md §10.1): the device nodes, appearing and going as
+//! devfs (docs/storage/vfs.md §10.1): the device nodes, appearing and going as
 //! devices do. The kernel's devices are registered here once (`console`,
 //! `null`, `zero`, `random` and its link `urandom`, `tty`, the terminals),
 //! disks and their partitions as `sys/storage` publishes and withdraws

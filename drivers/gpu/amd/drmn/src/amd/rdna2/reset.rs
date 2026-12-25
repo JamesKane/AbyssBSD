@@ -6,8 +6,9 @@
 //! then everything the driver built on the chip is built again in the
 //! order the specification gives: the translation hubs and the interrupt
 //! handler, the security processor, the engines' firmware, the graphics ring
-//! and the DMA engine. The jobs that were in flight are completed (their
-//! fences are written) and every context reads that a reset happened.
+//! and the DMA engine. The jobs that were in flight count as finished, the
+//! contexts they were of end, and every context reads that a reset happened.
+//! New jobs wait until the chip is built again.
 
 use core::sync::atomic::Ordering;
 
@@ -17,7 +18,7 @@ use amdgpu::rdna2::smu;
 use amdgpu::regs::Window;
 use amdgpu::vbios::Image;
 
-use super::{Amd, Bar5};
+use super::{Amd, Bar5, GFX_STARTING};
 
 /// `BIOS_SCRATCH_3` (BAR5 byte `0x13c`): bit 29 says the graphics engine is
 /// hung while a reset runs (10 section 3.1).
@@ -151,12 +152,23 @@ impl Amd {
             .lock()
             .get_or_insert_with(|| amdgpu::rdna2::gmc::memory_layout(&w));
         // New work waits until the graphics block is built again.
-        self.gfx_state
-            .store(1, core::sync::atomic::Ordering::Release);
+        self.gfx_state.store(GFX_STARTING, Ordering::Release);
         // 1. The engines' state goes: nothing the driver holds of them is
         //    valid after the reset (the rings' memory is, but the queues are
-        //    not mapped).
-        let (gfx, sdma) = (self.gfx.lock().take(), self.sdma.lock().take());
+        //    not mapped). The contexts whose jobs go with it are told first of
+        //    all: a job of theirs that waits for the chip is then refused.
+        let (rings, finished) = self.take_rings(&gpu);
+        let interface = self
+            .render
+            .lock()
+            .as_ref()
+            .and_then(alloc::sync::Weak::upgrade);
+        if let Some(r) = &interface {
+            let cut = r.stopped(self, finished);
+            self.log(format_args!(
+                "chip reset: {cut} contexts had unfinished work"
+            ));
+        }
         // The security processor's ring and zone given back first, so it can
         // be built again afterwards (03 section 9).
         if let Some(b) = self.psp.lock().take() {
@@ -167,7 +179,7 @@ impl Amd {
         //    now do the engines' fences go, which they could still write.
         w.write32(SCRATCH_3, w.read32(SCRATCH_3) | GUI_HUNG);
         self.hubs_down(&gpu);
-        drop((gfx, sdma));
+        drop(rings);
         let saved = gpu.pci().save_state();
         // 3. The reset: message 10, mode 2. The answer may not come (the
         //    chip is going); the wait afterwards is for the chip.
@@ -241,23 +253,17 @@ impl Amd {
         }
         self.gc_load(s);
         // 8. The graphics ring, the compute queues and the DMA engine.
+        let up = self.start_gfx(s);
+        if let Some(r) = &interface {
+            r.rebuilt(false);
+        }
         self.gfx_state
-            .store(0, core::sync::atomic::Ordering::Release);
-        let up = self.ensure_gfx(s).is_ok();
+            .store(if up { 2 } else { 3 }, Ordering::Release);
         self.log(format_args!(
             "chip reset: the graphics block is {}",
             if up { "up" } else { "NOT up" }
         ));
-        // 9. The jobs in flight are completed; every context sees the reset.
-        if let Some(r) = self
-            .render
-            .lock()
-            .as_ref()
-            .and_then(alloc::sync::Weak::upgrade)
-        {
-            r.after_reset(self, false);
-        }
-        // 10. The display, last: do the frames still arrive?
+        // 9. The display, last: do the frames still arrive?
         let before = self.irq.frames();
         pause(200_000);
         let after = self.irq.frames();

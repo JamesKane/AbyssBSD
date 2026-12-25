@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! UFS2, FreeBSD's native file system (docs/VFS.md §10.3): the on-disk
+//! UFS2, FreeBSD's native file system (docs/storage/vfs.md §10.3): the on-disk
 //! format and an engine over [`BlockIo`].
 //!
 //! This is the read side (stage 1): the superblock and its checks,

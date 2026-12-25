@@ -405,7 +405,7 @@ fn the_fans_steps_go_with_the_fan() {
 /// What shutting down does not put back: the ordinary registers that hold
 /// something else after a start, a switch and a shutdown than before the
 /// start. (The model keeps no register the sequences only read.) Listed in
-/// docs/GRAPHICS.md section 18.26.
+/// docs/graphics/southern-islands.md §9.
 #[test]
 fn what_a_shutdown_leaves_changed() {
     on_model(1, |mac, design, model, hw| {
@@ -488,6 +488,45 @@ fn before_a_reset_the_controller_is_held_without_the_graphics_engine() {
         model.graphics_hang.set(true);
         assert_eq!(design.disable_for_reset(&recorded, &running), Ok(()));
         assert_eq!(recorder.steps.take(), whole[..=stop]);
+        assert!(!running_on(model, hw));
+    });
+}
+
+/// With a picture it was told of, which is off by then, it is told so first:
+/// it would wait for the picture's blank.
+#[test]
+fn before_a_reset_the_controller_is_told_that_the_picture_is_off() {
+    const DISPLAY_GAP: u32 = 0x20a;
+    on_model(1, |mac, design, model, hw| {
+        let mut running = started(mac, design, model, hw);
+        let shown = Heads {
+            controllers: 1 << 5,
+            blank_us: 461,
+            clock: 50_000,
+        };
+        design.displays_changed(hw, &mut running, shown).unwrap();
+        let gap = || model.read32(DISPLAY_GAP as usize * 4) & 0xf;
+        let with_picture = gap();
+        let recorder = Recorder {
+            model,
+            index: Cell::new(0),
+            steps: RefCell::default(),
+        };
+        let recorded = Hardware {
+            registers: &Hung(&recorder),
+            bios: hw.bios,
+            delay_us: hw.delay_us,
+            settle: &|| panic!("jobs may never end"),
+        };
+        model.graphics_hang.set(true);
+        assert_eq!(design.disable_for_reset(&recorded, &running), Ok(()));
+        let steps = recorder.steps.take();
+        let first = [
+            Step::Write(DISPLAY_GAP),
+            Step::Message(Message::NoDisplay as u32),
+        ];
+        assert_eq!(steps[..2], first);
+        assert_ne!(gap(), with_picture);
         assert!(!running_on(model, hw));
     });
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Registers that are there only while the device has power
-//! (docs/DRIVER-MODEL.md §8.5).
+//! (docs/drivers/model.md §8.5).
 //!
 //! A driver that lets its device sleep gives its registers to a
 //! [`Powered`], and reaches them only through a hold on its power: an
@@ -541,7 +541,7 @@ pub(crate) fn end(power: Vec<Arc<dyn Managed>>, stopped: bool, s: &Sleepable) {
 }
 
 /// A binding's side of a [`Powered`]: what detach does with it. Public only
-/// for the kernel's export table to name (docs/MODULES.md §5.3).
+/// for the kernel's export table to name (docs/drivers/modules.md §5.3).
 #[doc(hidden)]
 pub trait Managed: Send + Sync {
     /// Before `stop`: ends the idle thread and switches the device on, to
@@ -609,7 +609,7 @@ impl<T: Runtime> Managed for Powered<T> {
 }
 
 /// What a module's [`Powered`] calls: it is generic, so its code is the module's
-/// (docs/MODULES.md §5.3).
+/// (docs/drivers/modules.md §5.3).
 pub(crate) fn exports() {
     export::keep!(
         Holds::again,

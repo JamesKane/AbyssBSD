@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `reboot(2)` and the paths to it (`kern_shutdown.c`): init's own
 //! request, and `shutdown_nice` for the power button and the console's
-//! reboot keys, which ask init. docs/MULTIUSER.md §11.4.
+//! reboot keys, which ask init. docs/kernel/processes.md §11.4.
 
 use abi::errno::Errno;
 use abi::signal::{SIGINT, SIGUSR1, SIGUSR2, SIGWINCH};
@@ -25,7 +25,7 @@ pub(crate) fn reboot(s: &Sleepable, opt: u64) -> crate::syscall::SysResult {
     p.priv_check(Priv::Reboot)?;
     let howto = crate::syscall::int(opt);
     if howto & RB_REROOT != 0 {
-        // `kern_reroot`: not yet (MULTIUSER.md §11.4).
+        // `kern_reroot`: not yet (docs/kernel/processes.md §11.4).
         return Err(Errno::EOPNOTSUPP);
     }
     kern_reboot(s, howto)

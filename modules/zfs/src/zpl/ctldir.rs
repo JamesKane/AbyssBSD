@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `.zfs`, the control directory of a mounted dataset, and the snapshots mounted under it
-//! (docs/ZFS-Z3.md §5): the directory `.zfs` (inode 1) in the dataset's root, its `snapshot`
+//! (docs/storage/zfs.md §9): the directory `.zfs` (inode 1) in the dataset's root, its `snapshot`
 //! directory (inode 2), and one directory for each snapshot (inode `SNAPSHOT | object number`
 //! of the snapshot, so that it cannot meet a file's number), on which the snapshot is mounted
 //! when a lookup first crosses it (`zfsctl_snapdir_lookup`'s `mount_snapshot`). All are read

@@ -28,7 +28,7 @@
 //! changes nothing.
 //!
 //! FreeBSD has neither driver; the names are those of the AbyssBSD
-//! Project's FreeBSD port for the board (docs/compat-deviations.md).
+//! Project's FreeBSD port for the board (docs/overview/deviations.md).
 
 #![no_std]
 // The tests make a `Sleepable` for the host; the crate itself has no

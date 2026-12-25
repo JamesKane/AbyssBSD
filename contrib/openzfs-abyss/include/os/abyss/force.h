@@ -39,7 +39,7 @@ static __inline__ int highbit(uint64_t i) { return (highbit64(i)); }
 #endif
 #define __must_check __attribute__((__warn_unused_result__))
 #include <sys/u8_textprep.h>
-/* Non-local exit, for Lua: assembly of ours in arch/ (ADR-0038 decision 7). */
+/* Non-local exit, for Lua: assembly of ours in arch/ (docs/storage/zfs.md §4.1). */
 typedef struct _jmp_buf { long jb_opaque[22]; } jmp_buf[1];
 int setjmp(jmp_buf) __attribute__((__returns_twice__));
 void longjmp(jmp_buf, int) __attribute__((__noreturn__));

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Ethernet (docs/NETWORKING.md §7): frames in from a device, through the
+//! Ethernet (docs/net/networking.md §7): frames in from a device, through the
 //! tap and the destination filter to their protocol; frames out with
 //! their header.
 //!

@@ -170,7 +170,7 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         .expect("debug.kdb.panic");
         // `debug.minidump`: FreeBSD's default is 1, and `dumpon`'s `check_size` refuses a device
         // smaller than RAM unless it is. The only dump is a text dump, whose size does not depend
-        // on it (docs/DUMP.md §3).
+        // on it (docs/kernel/dumps.md §3).
         static MINIDUMP: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(1);
         t.add_writable(
             debug,

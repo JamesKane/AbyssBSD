@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! How deep a call into ZFS goes into its caller's kernel stack (docs/ZFS.md §7,
-//! docs/ZFS-Z2.md §7), measured in debug builds: the stack below the call is painted, and what
+//! How deep a call into ZFS goes into its caller's kernel stack (docs/storage/zfs.md §7,
+//! docs/storage/zfs.md §7), measured in debug builds: the stack below the call is painted, and what
 //! is no longer painted afterwards counts, interrupts taken meanwhile and all. Each path keeps
 //! its own deepest, printed when it grows.
 

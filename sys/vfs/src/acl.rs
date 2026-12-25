@@ -615,7 +615,7 @@ pub fn set(
     Ok(())
 }
 
-// NFSv4 access control lists, as UFS keeps them with `nfsv4acls` (docs/ZFS-Z2.md §4, K4): a
+// NFSv4 access control lists, as UFS keeps them with `nfsv4acls` (docs/storage/vfs.md §16, K4): a
 // whole `struct acl` in the system namespace's `nfs4.acl` extended attribute, none when the list
 // is trivial (what the mode says); the mode follows the list, and a `chmod` rewrites the list.
 // Behavior reference: `ufs_getacl_nfs4_internal`, `ufs_setacl_nfs4_internal`, `ufs_setacl_nfs4`,

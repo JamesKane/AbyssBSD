@@ -53,6 +53,9 @@ use vm::PAGE_SIZE;
 use vm::map::Prot;
 use vm::object::Object;
 
+use hal::clock::Clock as _;
+
+use crate::arch::clock::CpuClock;
 use crate::mm::space::{AddressSpace, SpaceError};
 use crate::time::{NANOS, Timer};
 
@@ -252,6 +255,13 @@ fn read() -> (Bintime, Bintime) {
             let th = slot(curr);
             let gen_ = AtomicU32::from_ptr(&raw mut (*th).th_gen);
             let g = gen_.load(Ordering::Acquire);
+            // Looked at before the counter is read, so that the count is not
+            // older than the one the windup of this generation read
+            // (`Clock::counter`).
+            if g == 0 {
+                core::hint::spin_loop();
+                continue;
+            }
             let offset_count =
                 AtomicU32::from_ptr(&raw mut (*th).th_offset_count).load(Ordering::Relaxed);
             let mask = AtomicU32::from_ptr(&raw mut (*th).th_counter_mask).load(Ordering::Relaxed);
@@ -260,10 +270,7 @@ fn read() -> (Bintime, Bintime) {
             let boottime = load_bintime(&raw mut (*th).th_boottime);
             let delta = count().wrapping_sub(offset_count) & mask;
             fence(Ordering::Acquire);
-            if g != 0
-                && curr == current.load(Ordering::Relaxed)
-                && g == gen_.load(Ordering::Relaxed)
-            {
+            if curr == current.load(Ordering::Relaxed) && g == gen_.load(Ordering::Relaxed) {
                 return (advance(offset, scale, delta), boottime);
             }
         }
@@ -474,10 +481,7 @@ pub(crate) fn init() {
     // Keep the shifted rate under 2^31 Hz (FreeBSD's TSC timecounter does
     // the same), so the 32-bit count lasts at least two seconds. libc on
     // arm64 cannot shift, and the generic timer runs at 1 GHz at most.
-    #[cfg(target_arch = "x86_64")]
-    let shift = (64 - freq.leading_zeros()).saturating_sub(31);
-    #[cfg(target_arch = "aarch64")]
-    let shift = 0;
+    let shift = CpuClock::timecounter_shift(freq);
     SHIFT.store(shift, Ordering::Relaxed);
     let tc_freq = (freq >> shift).max(1);
     // Wind up four times per wrap of the count, and at least once a second.
@@ -499,14 +503,10 @@ pub(crate) fn init() {
         th.th_offset = from_ns(up);
         th.th_boottime = from_ns(base);
         th.th_gen = 1;
+        th.th_algo = CpuClock::VDSO_ALGORITHM;
         #[cfg(target_arch = "x86_64")]
         {
-            th.th_algo = abi::vdso::TH_ALGO_X86_TSC;
             th.th_x86_shift = shift;
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            th.th_algo = abi::vdso::TH_ALGO_ARM_GENTIM;
         }
         let th = *th;
         publish(0, &th);

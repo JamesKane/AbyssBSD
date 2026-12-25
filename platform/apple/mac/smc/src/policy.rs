@@ -4,7 +4,7 @@
 //! driver reads the keys, feeds these, and writes what they return.
 //!
 //! **The fan floor.** On a machine whose firmware gives the SMC's fan
-//! table as device properties (ADR-0027 §3; the Mac Pro (Late 2013)), the
+//! table as device properties (docs/drivers/modules.md §10.1 §3; the Mac Pro (Late 2013)), the
 //! driver raises the fan's minimum, `F<n>Mn`, with temperature, and leaves
 //! the SMC in automatic mode: the SMC still runs its own curve above the
 //! floor. Each sensor class (GPU dies, CPU) asks for a floor rising

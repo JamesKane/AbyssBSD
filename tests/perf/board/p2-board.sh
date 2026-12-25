@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: BSD-2-Clause
 # The in-kernel suite p2 on the Orange Pi 6 Plus, from the workstation with
-# the board's serial adapter (docs/BUILD-AND-TEST.md, "Performance on the
+# the board's serial adapter (docs/dev/build-and-test.md, "Performance on the
 # Orange Pi 6 Plus"): RUNS runs on each side, alternating which goes
 # first, each run every core class once. FreeBSD's side is kbench.ko on its
 # NODEBUG kernel (kbench-run.sh, over ssh); AbyssBSD's is a boot with

@@ -15,6 +15,7 @@
 
 pub mod apic;
 pub mod backtrace;
+pub mod clock;
 pub mod context;
 pub mod cpu;
 pub mod crypto;
@@ -48,7 +49,7 @@ pub const NAME: &str = "amd64";
 ///     interrupt = on_irq,
 /// );
 /// fn kmain(boot_info: arch::PhysAddr) -> ! { … }
-/// fn ap_main(arg: usize) -> ! { … }
+/// fn ap_main() -> ! { … }
 /// fn on_fatal_trap(report: &arch::TrapReport) -> ! { … }
 /// fn on_irq(irq: arch::Interrupt) { … }
 /// ```
@@ -61,8 +62,8 @@ macro_rules! kernel_hooks {
         }
 
         #[unsafe(no_mangle)]
-        fn abyss_ap_main(arg: usize) -> ! {
-            $ap(arg)
+        fn abyss_ap_main() -> ! {
+            $ap()
         }
 
         #[unsafe(no_mangle)]
@@ -106,7 +107,7 @@ unsafe extern "Rust" {
     /// Defined by [`kernel_hooks!`].
     fn abyss_kernel_main(boot_info: PhysAddr) -> !;
     /// Defined by [`kernel_hooks!`].
-    fn abyss_ap_main(arg: usize) -> !;
+    fn abyss_ap_main() -> !;
     /// Defined by [`kernel_hooks!`].
     fn abyss_fatal_trap(report: &TrapReport) -> !;
     /// Defined by [`kernel_hooks!`]: an NMI, which returns to what it

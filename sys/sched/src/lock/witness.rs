@@ -13,7 +13,7 @@
 //!
 //! The witness is compiled into builds with debug assertions only, as
 //! FreeBSD's `WITNESS` is a debug option (release builds are what the
-//! performance comparison measures, docs/PERFORMANCE.md §2).
+//! performance comparison measures, docs/dev/performance.md §2).
 //!
 //! Behavior reference: sys/kern/subr_witness.c (the checks, not its
 //! learned lock-order graph: here the order is declared).

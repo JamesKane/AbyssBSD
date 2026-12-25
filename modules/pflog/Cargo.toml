@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# pflog.ko (docs/PF.md): the interfaces are the kernel's; this makes them appear.
+# pflog.ko (docs/net/pf.md): the interfaces are the kernel's; this makes them appear.
 [lib]
 name = "module_pflog"
 test = false

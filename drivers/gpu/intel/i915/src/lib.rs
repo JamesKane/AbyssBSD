@@ -2,7 +2,7 @@
 // Copyright (c) 2006-2024 Intel Corporation
 // Copyright (c) 2026 The AbyssBSD Project
 //! Intel graphics, display and engine generation 9.5, without a kernel in it
-//! (docs/INTEL-GPU.md): what the registers and the firmware's tables mean.
+//! (docs/graphics/intel-uhd630.md): what the registers and the firmware's tables mean.
 //! The driver, `drmn-intel`, does the reading.
 //!
 //! The reference is the MIT-licensed `i915` of FreeBSD's `drm-kmod`.

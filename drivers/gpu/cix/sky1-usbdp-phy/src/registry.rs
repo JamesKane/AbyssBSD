@@ -3,7 +3,7 @@
 //!
 //! The device graph already makes the controller wait for its PHY (the
 //! `dp_phy` reference is a required dependency), but it has no provider
-//! kind for a PHY. Until the M-G design of one (docs/GRAPHICS.md §15, lane
+//! kind for a PHY. Until the M-G design of one (docs/graphics/sky1-display.md §1, lane
 //! leasing), the PHY's driver publishes its shared parts here, by the
 //! controller's unit number, and the controller's driver takes them.
 

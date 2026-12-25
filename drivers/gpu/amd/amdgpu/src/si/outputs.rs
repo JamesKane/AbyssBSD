@@ -47,6 +47,23 @@ pub struct Output {
     pub channel: u8,
 }
 
+/// The encoder block an output is wired to, whose number its wires share
+/// (`dce_v6_0_pick_dig_encoder`). `None` if it is none of a D700's.
+#[must_use]
+pub fn encoder_block(output: &Output) -> Option<u8> {
+    let second = match output.encoder >> 8 & 7 {
+        1 => 0,
+        2 => 1,
+        _ => return None,
+    };
+    match output.encoder & 0xff {
+        0x1e => Some(second),
+        0x20 => Some(2 + second),
+        0x21 => Some(4 + second),
+        _ => None,
+    }
+}
+
 fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
     let word = bytes.get(at..at.checked_add(2)?)?;
     Some(u16::from_le_bytes(word.try_into().ok()?))

@@ -354,7 +354,7 @@ pub(super) fn cpuset_setaffinity(
     }
     // An interrupt (`intr_setaffinity`): one CPU, or all of them to
     // unbind it. Its threads are bound; the interrupt stays where it was
-    // connected (docs/compat-deviations.md).
+    // connected (docs/overview/deviations.md).
     if level == CPU_LEVEL_WHICH && is_irq(which) {
         process()?.priv_check(crate::cred::Priv::SchedCpusetIntr)?;
         let n = u32::try_from(id).map_err(|_| Errno::ESRCH)?;
@@ -615,7 +615,7 @@ const MEMBARRIER_SUPPORTED: u32 = abi::thr::MEMBARRIER_CMD_GLOBAL
 /// the registrations, which `execve` ends; and `QUERY`, the commands
 /// there are. `MEMBARRIER_CMD_GLOBAL` interrupts every CPU where FreeBSD
 /// waits for each to switch threads, and `GLOBAL_EXPEDITED` every CPU,
-/// not only those running a registered process (docs/compat-deviations.md).
+/// not only those running a registered process (docs/overview/deviations.md).
 pub(super) fn membarrier(cmd: u64, flags: u64, _cpu_id: u64) -> SysResult {
     use crate::proc::p2;
     use abi::thr::{

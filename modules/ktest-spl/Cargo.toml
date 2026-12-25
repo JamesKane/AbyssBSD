@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# The test of zfs.ko's porting layer (docs/ZFS.md §8 step 3): the layer linked with C that
+# The test of zfs.ko's porting layer (docs/storage/zfs.md §4): the layer linked with C that
 # uses it. `cargo xtask` links it.
 [lib]
 name = "module_ktest_spl"

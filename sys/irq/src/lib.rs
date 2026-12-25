@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Interrupt domains and dispatch (docs/DRIVER-MODEL.md §8.3).
+//! Interrupt domains and dispatch (docs/drivers/model.md §8.3).
 //!
 //! Interrupts reach a CPU through a hierarchy of **domains**: a device's
 //! input (an I/O APIC pin, a GIC SPI, later an MSI-X vector) is

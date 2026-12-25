@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Loading modules (docs/MODULES.md §7): a module file is checked and relocated ([`image`]), and
+//! Loading modules (docs/drivers/modules.md §7): a module file is checked and relocated ([`image`]), and
 //! the files loaded and the modules in them are kept in a table ([`files`]) that answers the
 //! `kld*` and `mod*` system calls. Mapping the image, running it, and registering its drivers are
 //! the kernel's (`kernel/src/kld.rs`).

@@ -11,13 +11,14 @@
 //! What the kernel crate alone needs, it reaches through the concrete arch
 //! crate. Page tables, the TLB and the caches have a contract here that
 //! each of them implements ([`mmu::Paging`]); trap frames and user state
-//! have none yet (docs/ISA-SEAM.md).
+//! have none yet (docs/kernel/isa-seam.md).
 
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::fmt;
 
+pub mod clock;
 pub mod fpstate;
 pub mod frame;
 pub mod mmu;
@@ -1028,7 +1029,7 @@ pub fn cpu_id() -> CpuId {
     CpuId(id)
 }
 
-/// Ordering between the CPU and DMA-capable devices (DRIVER-MODEL.md
+/// Ordering between the CPU and DMA-capable devices (docs/drivers/model.md
 /// §8.2): what a driver needs around descriptors it shares with a device
 /// in coherent memory, and before a doorbell register write.
 ///
@@ -1296,7 +1297,7 @@ pub mod mem {
 }
 
 /// The `extern "Rust"` hooks above, which a module's inlined code calls as the kernel's does
-/// (docs/MODULES.md §5.3).
+/// (docs/drivers/modules.md §5.3).
 #[cfg(target_os = "none")]
 pub fn exports() {
     export::keep!(

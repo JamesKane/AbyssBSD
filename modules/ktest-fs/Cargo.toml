@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 # A file system in a module, for the virtual file system's interfaces to modules
-# (docs/ZFS-Z2.md §4). `cargo xtask` links it.
+# (docs/storage/vfs.md §16). `cargo xtask` links it.
 [lib]
 name = "module_ktest_fs"
 test = false

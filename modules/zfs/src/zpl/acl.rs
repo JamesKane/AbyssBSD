@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Access checks (docs/ZFS-Z2.md §5.6, step 6.5): a znode's access list read in either of its
+//! Access checks (docs/storage/zfs.md §8.6): a znode's access list read in either of its
 //! stored forms and walked as FreeBSD's `zfs_zaccess_aces_check` does, `zfs_zaccess` and
 //! `zfs_zaccess_rwx` for the C's callers (the portable `zfs_access`, later `zfs_write`), and
 //! `zfs_freebsd_access`, the vnode operation, with what FreeBSD's VFS does before it

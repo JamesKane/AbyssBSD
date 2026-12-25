@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! ARP (docs/NETWORKING.md §7): requests and replies, the IPv4 entries of
+//! ARP (docs/net/networking.md §7): requests and replies, the IPv4 entries of
 //! the link-layer table they fill, resolution with a queue of packets
 //! held for it, entry aging, and the announcement an address gets.
 //!

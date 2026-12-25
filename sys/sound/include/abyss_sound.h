@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * /dev/sound: the native interface of AbyssBSD's sound engine (docs/AUDIO.md section 6).
+ * /dev/sound: the native interface of AbyssBSD's sound engine (docs/devices/audio.md §6).
  *
  * open("/dev/sound") gives a descriptor with no stream. SNDIOC_CREATE makes it one: a block of
  * memory, which mmap(2) maps from offset 0 for `block_bytes`, holds

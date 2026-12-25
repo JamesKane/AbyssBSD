@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! nullfs (docs/VFS.md §10.5): a second view of part of another mount, as
+//! nullfs (docs/storage/vfs.md §10.5): a second view of part of another mount, as
 //! FreeBSD's loopback file system gives it. Each vnode stacks on the
 //! vnode below it (FreeBSD's `null_node`), holding a use of it, and every
 //! operation goes to that one:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Prisons (docs/MULTIUSER.md §10.4, §10.5): prison0, the system itself,
+//! Prisons (docs/kernel/processes.md §10.4, §10.5): prison0, the system itself,
 //! and the jails under it. Each holds the host identity its processes
 //! see (`kern.hostname` and the rest), its securelevel, its root, and the
 //! policy settings the `security` crate's checks read through

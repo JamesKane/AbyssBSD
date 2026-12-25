@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-/* What amdrender does, for a Southern Islands GPU (docs/GRAPHICS.md 18.31): each of its five
+/* What amdrender does, for a Southern Islands GPU (docs/graphics/overview.md 18.31): each of its five
  * rings writes a word for a program, in system memory and in video memory, and the program waits
  * for the job and looks. Two processes do so at once, at the same addresses in their own address
  * spaces, and each must find only its own words. Then a buffer the GPU wrote to in video memory

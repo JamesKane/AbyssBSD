@@ -1,7 +1,7 @@
 # Graphics performance against FreeBSD
 
 The Radeon (and any later accelerated GPU) is measured against stock FreeBSD 15.1 with `drm-kmod` **on
-the same machine** (ADR-0014; `docs/GRAPHICS.md` section 12 and 16.15). The two kernels run the same
+the same machine** (docs/dev/performance.md §1; `docs/graphics/overview.md` §12 and `docs/graphics/radeon.md` §10). The two kernels run the same
 binaries from the same disk.
 
 - `drmbench.c`: the render node's kernel interface, by hand as libdrm_amdgpu would call it (buffer
@@ -19,7 +19,7 @@ binaries from the same disk.
 
 ## FreeBSD side
 
-Stock FreeBSD 15.1 is installed on the X870E's second disk (`docs/HARDWARE.md` section 5; boot it with
+Stock FreeBSD 15.1 is installed on the X870E's second disk (`docs/hardware/platforms.md` §5; boot it with
 `efibootmgr -n -b 0002`). Packages: `drm-612-kmod`, the firmware packages for the chip
 (`gpu-firmware-amd-kmod-gc-10-3-6`, `-dcn-3-1-5`, `-psp-13-0-5`, `-sdma-5-2-6`, `-vcn-3-1-2`), `mesa-dri`,
 `libdrm`, `libglvnd` (without it glmark2 reports "Error loading EGL library"), `glmark2`. Then

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The engines at work (docs/INTEL-GPU.md, U3): contexts get jobs, the engine
+//! The engines at work (docs/graphics/intel-uhd630.md, U3): contexts get jobs, the engine
 //! gets contexts, and one that hangs is reset. The interrupt handler hands
 //! over the next contexts by itself; a thread ends turns, looks for hangs and
 //! frees what is left behind.

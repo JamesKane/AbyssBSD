@@ -2,7 +2,7 @@
 //! The Radeon's display as a graphics card (`drivers/gpu/amd/kms`): the
 //! firmware's running display adopted, its video memory written through
 //! BAR0, and the card registered in place of the firmware framebuffer's
-//! (docs/GRAPHICS.md §16.2).
+//! (docs/graphics/radeon.md §2).
 
 use alloc::sync::{Arc, Weak};
 

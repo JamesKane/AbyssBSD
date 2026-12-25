@@ -12,7 +12,7 @@
 //! and fast channels (the security engine's and the audio DSP's) are not.
 //!
 //! The device is FreeBSD's `cix_mbox` in the AbyssBSD Project's FreeBSD
-//! port for the board; it is not in FreeBSD itself (docs/compat-deviations.md).
+//! port for the board; it is not in FreeBSD itself (docs/overview/deviations.md).
 
 #![no_std]
 #![forbid(unsafe_code)]

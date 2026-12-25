@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # One perf run on the Orange Pi 6 Plus, on FreeBSD or AbyssBSD
-# (docs/PERFORMANCE.md §4, docs/BUILD-AND-TEST.md). Run as root by
+# (docs/dev/performance.md §4, docs/dev/build-and-test.md). Run as root by
 # perf-board.sh; prints the kbench lines, each suite's tagged with the core
 # class it ran on:
 #
@@ -25,7 +25,7 @@ set -eu
 IN=/mnt/perf
 SCRATCH=/dev/gpt/abyssbench	# p5's scratch partition, on the Samsung
 PEER=${PERF_PEER:-192.168.0.14}	# p7's far end: the build server
-# The core classes (docs/HARDWARE.md §4): the A720 clusters at 2.6 and
+# The core classes (docs/hardware/platforms.md §4): the A720 clusters at 2.6 and
 # 2.5 GHz, those at 2.3 and 2.2 GHz, and the A520s. `all` is ubench's own
 # CPUs 0-7, across the three.
 CLASSES=${PERF_CLASSES:-"big:0,1,10,11 mid:6,7,8,9 little:2,3,4,5 all:"}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The device manager (docs/DRIVER-MODEL.md).
+//! The device manager (docs/drivers/model.md).
 //!
 //! - [`types`]: identities, states, resources, and errors.
 //! - [`driver`]: the [`Driver`] trait, bindings, grants, and the contexts
@@ -85,7 +85,7 @@ pub use types::{
     UnitOrder, WaitReason,
 };
 
-/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+/// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(
         core::ptr::drop_in_place::<alloc::sync::Arc<crate::driver::Ledger>>,

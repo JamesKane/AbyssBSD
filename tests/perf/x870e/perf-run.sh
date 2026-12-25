@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # One userland perf run (suites p4 to p7) on the X870E, on stock FreeBSD
-# 15.1 or on AbyssBSD (docs/PERFORMANCE.md §4); the on-machine half of
+# 15.1 or on AbyssBSD (docs/dev/performance.md §4); the on-machine half of
 # perf-x870e.sh, as tests/perf/board/perf-run.sh is of the Orange Pi's.
 # Prints the kbench lines, the suites once for the class `all`.
 #

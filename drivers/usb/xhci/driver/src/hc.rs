@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The controller: bring-up, commands, slots and endpoints, transfers,
-//! events, and root ports (USB.md §4).
+//! events, and root ports (docs/devices/usb-input-vt.md §4).
 
 use alloc::string::String;
 use alloc::sync::Arc;

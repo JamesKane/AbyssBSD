@@ -48,6 +48,13 @@ pub unsafe trait Platform: Sync {
         let _ = (s, pa, width, height, stride);
         false
     }
+    /// Keeps the kernel's console from drawing (`true`) while the memory of its
+    /// framebuffer is away, as in a reset of the device it is on: once this
+    /// returns nothing is written there. `false` has it draw again, all of it.
+    /// Calls nest. The default: there is no console.
+    fn console_hold(&self, hold: bool) {
+        let _ = hold;
+    }
     /// Whether `[pa, pa + len)` overlaps a sensitive range other than the
     /// console's framebuffer.
     fn sensitive_beyond_console(&self, pa: u64, len: u64) -> bool {

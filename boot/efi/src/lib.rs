@@ -31,7 +31,7 @@ pub use raw::{Handle, Status};
 pub type Result<T> = core::result::Result<T, Status>;
 
 /// Every boot service this layer calls, by its offset in the table. Each
-/// must be in EFI 1.10's table (ADR-0023): a newer one needs a
+/// must be in EFI 1.10's table (docs/hardware/platforms.md §1): a newer one needs a
 /// [`raw::TableHeader::provides`] check and a fallback, not a place here.
 const BOOT_SERVICES_CALLED: &[usize] = &[
     core::mem::offset_of!(raw::BootServices, allocate_pages),

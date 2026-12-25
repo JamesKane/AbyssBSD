@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! DMA: memory devices read and write (docs/DRIVER-MODEL.md §8.4).
+//! DMA: memory devices read and write (docs/drivers/model.md §8.4).
 //!
 //! FreeBSD's busdma model, with ownership in the types:
 //!
@@ -9,7 +9,7 @@
 //!   it cannot (buffers out of its reach are copied through memory it can
 //!   reach), and **IOMMU** when a translation domain ([`IoDomain`]) maps
 //!   its buffers at bus addresses of the domain's choosing
-//!   (docs/IOMMU.md §4.5).
+//!   (docs/drivers/iommu.md §4.5).
 //! - [`DmaCoherent`] is memory shared for a binding's whole life (queues,
 //!   rings), allocated within the device's reach and accessed only through
 //!   volatile reads and writes of whole [`DeviceShared`] elements. For a
@@ -187,7 +187,7 @@ pub enum Backend {
     Bounce,
     /// An IOMMU translates the device's addresses: buffers are mapped at
     /// bus addresses (IOVAs) of its domain's choosing, and the tag's
-    /// constraints apply to those (docs/IOMMU.md §4.5).
+    /// constraints apply to those (docs/drivers/iommu.md §4.5).
     Iommu,
 }
 
@@ -206,7 +206,7 @@ pub struct IoMapping {
 }
 
 /// A translation domain, as `vm::dma` sees it: what an IOMMU backend maps
-/// through (docs/IOMMU.md §4.5; `sys/iommu` implements it). Its methods
+/// through (docs/drivers/iommu.md §4.5; `sys/iommu` implements it). Its methods
 /// never sleep: they run in submission paths and completion filters.
 pub trait IoDomain: Send + Sync {
     /// The first physical address the domain cannot map (the unit's
@@ -519,7 +519,7 @@ impl DmaTag {
 
     /// A tag whose buffers `domain` maps (the IOMMU backend): `constraints`
     /// apply to bus addresses, and memory comes from anywhere the domain
-    /// reaches (docs/IOMMU.md §4.5).
+    /// reaches (docs/drivers/iommu.md §4.5).
     #[must_use]
     pub fn translated(
         mem: &'static dyn DmaMemory,
@@ -967,7 +967,7 @@ pub unsafe trait DmaBuf {
     /// (buffer-cache pages, mbuf clusters): a translated tag maps such a
     /// buffer in place even where it shares its pages. A buffer from the
     /// general heap (the default) is bounced unless it fills whole pages
-    /// (DRIVER-MODEL.md §8.4, rule 2; docs/IOMMU.md §13 decision 5).
+    /// (docs/drivers/model.md §8.4, rule 2; docs/drivers/iommu.md §4.12).
     fn payload_only(&self) -> bool {
         false
     }
@@ -1537,7 +1537,7 @@ impl DmaPool {
     /// `count` buffers of `size` bytes (rounded up to the tag's alignment),
     /// carved from page-sized or larger chunks within reach. A buffer never
     /// crosses a page unless it is larger than one. Translated, each chunk
-    /// is mapped once, for the pool's life (docs/IOMMU.md §4.5).
+    /// is mapped once, for the pool's life (docs/drivers/iommu.md §4.5).
     pub fn new(tag: &DmaTag, size: u64, count: usize) -> Result<Self, DmaError> {
         let size = size.max(1).next_multiple_of(tag.constraints.align.max(8));
         let per_chunk = if size >= PAGE_SIZE {

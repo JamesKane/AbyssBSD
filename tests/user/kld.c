@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * kld: loadable modules (AbyssBSD docs/MODULES.md section 9), with the test
+ * kld: loadable modules (AbyssBSD docs/drivers/modules.md §9), with the test
  * module for QEMU's `edu` device, /boot/kernel/ktest_edu.ko, and the copies of
  * it that are each broken in one way.  It checks the refusals (another build, a
  * relocation into the text, an import the kernel lacks, a misaligned
@@ -1008,7 +1008,7 @@ zfs_refusals(void)
 }
 
 /*
- * A pool on a file (docs/ZFS.md §8 step 6): made, used, scrubbed and
+ * A pool on a file (docs/storage/zfs.md §5.3): made, used, scrubbed and
  * destroyed.
  */
 /*
@@ -1277,7 +1277,7 @@ zfs_disk_grown(void)
 }
 
 /*
- * A pool on a disk (docs/ZFS.md §5.4, step 7), which nothing else may write or mount while
+ * A pool on a disk (docs/storage/zfs.md §5.2), which nothing else may write or mount while
  * the pool holds it, found again by looking through the disks.  With the kenv variable
  * abyss.test.zfs_keep set, a pool is left exported on the case's blank disk for FreeBSD to
  * import (tests/zfs/exchange.sh): this one, "abzdisk", or, set to "file", one made on a file
@@ -1415,7 +1415,7 @@ stream_sum(const char *command, char *sum, size_t len)
 }
 
 /*
- * gzip (docs/ZFS-Z2.md §6), before anything is mounted: a send decompresses
+ * gzip (docs/storage/zfs.md §4.1), before anything is mounted: a send decompresses
  * every block, so FreeBSD's gzip pool, a fresh copy of which the case has on a
  * disk of 160 MiB, gives the streams FreeBSD gave (tests/corpus/zfs,
  * abz2gz-send-md5.txt). Received again with gzip, a stream is compressed as
@@ -1625,7 +1625,7 @@ zfs_cache_file(void)
 }
 
 /*
- * One round of the exit's loop (docs/ZFS.md §8 step 8): load, pools on a file and
+ * One round of the exit's loop (docs/storage/zfs.md §14): load, pools on a file and
  * on a disk made, exported, imported and destroyed, unload. The unload's ledger
  * checks what the module's layer counts.
  */
@@ -1773,7 +1773,7 @@ with_disks(void)
 }
 
 /*
- * A dataset mounted read-only (docs/ZFS-Z2.md step 6.1) from pool `pool`, imported with
+ * A dataset mounted read-only (docs/storage/zfs.md §8.2) from pool `pool`, imported with
  * `import_opt` (read-only or not): the mount's statfs as FreeBSD's zfs_statfs gives it,
  * mount -p's line as FreeBSD's (tests/corpus/zfs/z2/trace/mount-p-readonly.txt), an unload
  * refused while it is mounted, and the unmount.
@@ -2482,7 +2482,7 @@ zfs_listing(void)
 		printf("kld: FreeBSD's pool's access lists decide as there\n");
 
 		/*
-		 * Identity under recycling (docs/ZFS-Z2.md §5.1): with kern.maxvnodes at
+		 * Identity under recycling (docs/storage/zfs.md §8.1): with kern.maxvnodes at
 		 * its least, the reclaimer prunes the mount's idle vnodes every second
 		 * while eight processes look names up, list, read and read links. Every
 		 * answer stays the one before: the same file, the same bytes; and the
@@ -2598,14 +2598,14 @@ zfs_listing(void)
 }
 
 /*
- * Writes (docs/ZFS-Z2.md step 7.1) on FreeBSD's populated pool, imported writable and
+ * Writes (docs/storage/zfs.md §8.4) on FreeBSD's populated pool, imported writable and
  * mounted read-write: across a record's end under a shared mapping, whose pages take the
  * new bytes (update_pages); past the end; appended; synchronous (the intent log's commit,
  * zfs_get_data's zfs_zget); into an empty file, whose block grows; then the pool imported
  * again read-only, where all of it reads back.
  */
 /*
- * Names made (docs/ZFS-Z2.md step 7.2) in FreeBSD's `dir`, whose list has an inheritable
+ * Names made (docs/storage/zfs.md §8.3) in FreeBSD's `dir`, whose list has an inheritable
  * everyone@ read entry (file_inherit/dir_inherit): a file and a directory made there are as
  * FreeBSD made `dir/inherited` and `dir/inheriteddir` (abz2pop-listing.txt): the asked mode,
  * root's, the directory's group. A file made 0600 there is 0644: the inherited entry lets
@@ -2711,7 +2711,7 @@ zfs_nunlinked(const char *dataset)
 }
 
 /*
- * Names removed (docs/ZFS-Z2.md step 7.3): one of a hard link's two names; a directory with
+ * Names removed (docs/storage/zfs.md §8.3): one of a hard link's two names; a directory with
  * an entry refused (ENOTEMPTY), then removed empty; the kinds refused; a file removed while
  * open, which still reads and writes with no links and is freed at its last close (the
  * dataset's nunlinked count); nothing made in a removed directory. A snapshot taken while
@@ -2802,7 +2802,7 @@ zfs_removed_kept(void)
 }
 
 /*
- * Names moved (docs/ZFS-Z2.md step 7.4): within a directory; over a file, which is freed; a
+ * Names moved (docs/storage/zfs.md §8.3): within a directory; over a file, which is freed; a
  * directory to another parent, whose link counts move and whose `..` follows; a directory
  * into its own subtree (EINVAL); over a directory with an entry (ENOTEMPTY), then over an
  * empty one; and the kinds refused.
@@ -2885,7 +2885,7 @@ zfs_renamed_kept(void)
 }
 
 /*
- * Attributes changed (docs/ZFS-Z2.md step 7.5): mode, owner and times; a size cut then grown
+ * Attributes changed (docs/storage/zfs.md §8.4): mode, owner and times; a size cut then grown
  * again under a mapping, whose cut part reads as zeros; a truncate by path and a mode
  * change refused to another user; flags, the same ones again still a change; an immutable
  * file's other attributes refused.
@@ -3207,7 +3207,7 @@ listing_untimed(char *text)
 }
 
 /*
- * Lists set and read on a writable mount (docs/ZFS-Z2.md step 8): setfacl, then chmod 640 and
+ * Lists set and read on a writable mount (docs/storage/zfs.md §8.6): setfacl, then chmod 640 and
  * 755 under each aclmode, as on FreeBSD (tests/corpus/zfs/z2/acl/aclmode-*.txt; restricted
  * refuses), and what FreeBSD's ZFS refuses: a list of another type (EINVAL), a check of one
  * (EOPNOTSUPP), a delete (EINVAL). A list set is there after an export and a read-only import.
@@ -4030,7 +4030,7 @@ rollback_holds(int fd, const unsigned char *map, size_t size, int later)
 }
 
 /*
- * `zfs rollback` of a mounted dataset (docs/ZFS-Z2.md step 10.1: zfs_suspend_fs, zfs_resume_fs,
+ * `zfs rollback` of a mounted dataset (docs/storage/zfs.md §8.8: zfs_suspend_fs, zfs_resume_fs,
  * zfs_rezget): a file held open and mapped, changed since the snapshot, holds what the snapshot
  * had; a name unlinked since comes back; a file made since is gone, and answers an error, not a
  * panic, to the descriptor still open on it; and everything works after, and across an export.
@@ -4184,7 +4184,7 @@ text_of(const char *path)
 }
 
 /*
- * `.zfs` and the snapshots under it (docs/ZFS-Z3.md steps 3 and 4): the control directory, a
+ * `.zfs` and the snapshots under it (docs/storage/zfs.md §9.1): the control directory, a
  * snapshot mounted when a lookup crosses it and read only with a device number of its own,
  * what a snapshot shows of the file system when it was made, and the snapshots unmounted when
  * one is renamed or destroyed, or when its dataset is unmounted.
@@ -4364,7 +4364,7 @@ life_project(int fd, uint32_t want, uint32_t flags, const char *what)
 }
 
 /*
- * A dataset's life while it is mounted (docs/ZFS-Z2.md step 10): its recordsize changing
+ * A dataset's life while it is mounted (docs/storage/zfs.md §8.8): its recordsize changing
  * statfs's preferred size, its rename showing in `f_mntfromname`, `zfs upgrade`, a default
  * quota, project identifiers on files and directories (a file with an access list keeping it),
  * and `zfs receive -F` of a full and an incremental stream into a mounted dataset, an open file
@@ -4548,7 +4548,7 @@ zfs_life(void)
 }
 
 /*
- * A file left open and mapped across a forced unmount of a dataset (docs/ZFS-Z2.md §1 exit 5),
+ * A file left open and mapped across a forced unmount of a dataset (docs/storage/zfs.md §14),
  * answering as FreeBSD 15.1's does (tests/corpus/zfs/z2/doomed/zfs.txt): descriptors `EBADF` or
  * `ENXIO`, the mapping plain memory whose pages the unmount zeroed unless they had been stored
  * to. The mapping and the descriptor stay, for `zfs_doomed_after`, once the module is unloaded.
@@ -4891,7 +4891,7 @@ zfs_mapped_large(void)
 }
 
 /*
- * The speed record (docs/ZFS-Z2.md exit 7, recorded and not gated): sequential and small-file work
+ * The speed record (docs/storage/zfs.md §13, recorded and not gated): sequential and small-file work
  * on a mounted dataset, the same function as tests/zfs/speed-main.c runs on FreeBSD.
  */
 static void
@@ -4905,7 +4905,7 @@ zfs_speed_record(void)
 }
 
 /*
- * Mounts (docs/ZFS-Z2.md step 6): FreeBSD's populated pool, imported read-only and
+ * Mounts (docs/storage/zfs.md §8.2): FreeBSD's populated pool, imported read-only and
  * writable, and its pool with an intent log left to replay, which mounts on a read-only
  * import, replaying nothing, and replays on a writable one (step 7.6).
  */
@@ -4975,7 +4975,7 @@ sum_same(const char *path, const char *sumfile)
 }
 
 /*
- * Encryption (docs/ZFS-Z3.md §5.5). FreeBSD 15.2's pool abz3enc (tests/corpus/zfs/z3) holds an
+ * Encryption (docs/storage/zfs.md §11). FreeBSD 15.2's pool abz3enc (tests/corpus/zfs/z3) holds an
  * `aes-256-gcm` and an `aes-128-ccm` dataset under one raw key: a read of each, a key that is
  * wrong, a key that is not loaded. Then datasets of ours, one of each mode and a passphrase's, are
  * written, remounted after their keys were unloaded, rekeyed, scrubbed and sent raw; with
@@ -5142,7 +5142,7 @@ streams_one(const char *dir)
 }
 
 /*
- * Clones, promotion, send and receive (docs/ZFS-Z3.md step 5): the streams FreeBSD made
+ * Clones, promotion, send and receive (docs/storage/zfs.md §9.2): the streams FreeBSD made
  * (`tests/corpus/zfs/z3/streams`, on a disk of their own) received here (full, incremental,
  * compressed, replicated, raw and encrypted, a cut one refused), a stream of ours cut and
  * resumed, and a clone promoted.
@@ -5414,7 +5414,7 @@ as_user(uid_t uid, int (*fn)(void))
 }
 
 /*
- * Datasets in a jail (docs/ZFS-Z3.md step 6): `zfs jail` attaches a dataset with the
+ * Datasets in a jail (docs/storage/zfs.md §9.3): `zfs jail` attaches a dataset with the
  * `jailed` property, the jail sees it, what is below it and the parents (read only) and nothing
  * else, creates and mounts below it, and `zfs unjail` takes it away. As FreeBSD 15.2 does (the
  * same commands were run there).
@@ -5601,7 +5601,7 @@ node_is(const char *path)
 }
 
 /*
- * Volumes as providers (docs/ZFS-Z3.md step 7), what FreeBSD 15.2 did with the same commands
+ * Volumes as providers (docs/storage/zfs.md §10), what FreeBSD 15.2 did with the same commands
  * (tests/corpus/zfs/z3/abz3vol-volumes.txt): a node `zvol/POOL/NAME` of 512-byte sectors and a
  * stripe of `volblocksize`; reads, writes and a file system on it; `volmode=dev` and `none`;
  * growing; snapshots as nodes with `snapdev`; rename; and a volume that is open is not
@@ -5817,7 +5817,7 @@ zfs_disks(void)
 }
 
 /*
- * /dev/zfs (docs/ZFS.md §8 step 5): FreeBSD's zpool finds no pools, a call from
+ * /dev/zfs (docs/storage/zfs.md §5.1): FreeBSD's zpool finds no pools, a call from
  * a thread that exits, and an unload with the device open, which the file
  * outlives.
  */
@@ -5944,8 +5944,8 @@ zfs_once(void)
 }
 
 /*
- * zfs.ko, which has no driver (docs/MODULES.md §5.4): OpenZFS starts and stops, with no
- * device yet (docs/ZFS.md §8 step 4), in a loop that leaves nothing behind.  An unload
+ * zfs.ko, which has no driver (docs/drivers/modules.md §5.4): OpenZFS starts and stops, with no
+ * device yet (docs/storage/zfs.md §4), in a loop that leaves nothing behind.  An unload
  * with anything of the porting layer's still out fails; what the layer does not count, the
  * kernel heap's own count shows.
  */
@@ -5998,7 +5998,7 @@ ends(void *arg)
 }
 
 /*
- * ktest_spl.ko: zfs.ko's porting layer with a test of it in C (docs/ZFS.md §8 step 3). The
+ * ktest_spl.ko: zfs.ko's porting layer with a test of it in C (docs/storage/zfs.md §4). The
  * load runs the test, the unload fails if anything of it is still out, and a second round
  * finds that the first left nothing behind.
  */
@@ -6079,7 +6079,7 @@ fs_module_once(void)
 }
 
 /*
- * A file system that decides (docs/ZFS-Z2.md §4, K3): ktestfs, as FreeBSD's ZFS does, lets
+ * A file system that decides (docs/storage/vfs.md §16, K3): ktestfs, as FreeBSD's ZFS does, lets
  * an append-only file be removed (pjdfstest's FreeBSD:ZFS branch of unlink/09), where the
  * generic rule, which /tmp's file system keeps, refuses; an immutable one stays on both.
  */
@@ -6142,7 +6142,7 @@ nfs4_text(const char *path, char *out, size_t size)
 }
 
 /*
- * NFSv4 lists on UFS (docs/ZFS-Z2.md §4, K4) through a null mount over it: nullfs passes
+ * NFSv4 lists on UFS (docs/storage/vfs.md §16, K4) through a null mount over it: nullfs passes
  * the list calls to the file system below, so what is set through it is kept, a chmod
  * through it rewrites the list once, and a file made through it inherits as one made
  * below does.
@@ -6236,7 +6236,7 @@ nfs4_through_nullfs(void)
 }
 
 /*
- * A file system's own cache beside the pages (docs/ZFS-Z2.md §4, K5): FreeBSD's fsx, mapping
+ * A file system's own cache beside the pages (docs/storage/vfs.md §16, K5): FreeBSD's fsx, mapping
  * on, on ktestfs's `data`, whose bytes are the file system's and whose pager is its own; then
  * with a slow pager. fsx's own files go to /tmp.
  */
@@ -6244,7 +6244,7 @@ nfs4_through_nullfs(void)
 	">/tmp/fsx.out 2>&1; r=$?; [ $r = 0 ] || /rescue/tail -c 480 /tmp/fsx.out; exit $r"
 
 /*
- * fsx on ktestfs's own pages while hogs take memory (docs/ZFS-Z2.md step 5). The file's pager fills more pages than the
+ * fsx on ktestfs's own pages while hogs take memory (docs/storage/zfs.md §8.5). The file's pager fills more pages than the
  * same run fills without the hogs: the page daemon took the file's pages, and they were filled
  * again (v_vnodepgsin, which the pagers count; without the hogs the count repeats exactly).
  */
@@ -6309,7 +6309,7 @@ fs_module_pages(void)
 }
 
 /*
- * No page faults under a file system's locks (docs/ZFS-Z2.md §4, K6, FreeBSD's vn_io_fault):
+ * No page faults under a file system's locks (docs/storage/vfs.md §16, K6, FreeBSD's vn_io_fault):
  * ktestfs's `data` holds its lock across the copy, as zfs_write and zfs_read hold the range
  * lock, and its pager takes the same lock; so a write from a mapping of the file itself, and a
  * read into one, fault on pages that only that pager can fill. In a child the parent waits
@@ -6516,7 +6516,7 @@ fs_module_appenders(void)
 }
 
 /*
- * docs/ZFS-Z2.md §1 exit 5 with a mapping: a file open and mapped across a forced unmount
+ * docs/storage/zfs.md §14 with a mapping: a file open and mapped across a forced unmount
  * and the module's unload, then touched. FreeBSD's answer (tests/corpus/zfs/z2/doomed/): the
  * mapping is plain memory with no signal, the file answers ENXIO. Page 0 was read before, page
  * 1 never touched, page 2 stored to before: reclaim writes the pages back and gives up the
@@ -6606,7 +6606,7 @@ fs_module_doomed_mapping(void)
 
 	fs_module_doomed_mapping_as(NULL, 0);
 	fs_module_doomed_mapping_as("failputs", 'w');
-	/* And they leave nothing behind (§1 exit 5), a page kept dirty included. */
+	/* And they leave nothing behind (docs/storage/zfs.md §14), a page kept dirty included. */
 	before = heap_count("vm.heap_live");
 	pages = heap_count("vm.heap_pages");
 	held = (long)number("vm.stats.vm.v_active_count");
@@ -6634,7 +6634,7 @@ fs_module_doomed_mapping(void)
 	printf("kld: a mapping across a forced unmount and the unload\n");
 }
 
-/* Rounds of ktest_fs leave nothing behind (docs/ZFS-Z2.md §1 exit 5). */
+/* Rounds of ktest_fs leave nothing behind (docs/storage/zfs.md §14). */
 static void
 fs_module_rounds(void)
 {
@@ -6660,7 +6660,7 @@ fs_module_rounds(void)
 }
 
 /*
- * ktest_fs.ko: a file system type a module registers (docs/ZFS-Z2.md §4, K1).
+ * ktest_fs.ko: a file system type a module registers (docs/storage/vfs.md §16, K1).
  * Listed and counted as FreeBSD's types are, mounted by nmount (not the old
  * mount(2), which it has no interface for), updated by itself, setting a flag
  * of its mount; and its module stays while anything of a mount of it does.
@@ -6773,7 +6773,7 @@ securelevel(void)
 }
 
 /*
- * A reboot with a dataset mounted (docs/ZFS-Z2.md §1 exit 5), in two boots of one case: the
+ * A reboot with a dataset mounted (docs/storage/zfs.md §14), in two boots of one case: the
  * first makes a pool on the case's disk, mounts a dataset, writes (a file synced, one not, one
  * held open and written to) and calls reboot(2), which unmounts what is mounted and resets; the
  * second finds the pool, imports it as it is (no force: the first boot never exported it),

@@ -3,7 +3,7 @@
 //! tunables, and sysctls (`sys/x86/x86/cpu_machdep.c`,
 //! `sys/amd64/amd64/initcpu.c`, `sys/arm64/arm64/spec_workaround.c`).
 //! What stock applies on each reference machine, and what is not here,
-//! is in docs/HARDENING.md.
+//! is in docs/kernel/hardening.md.
 //!
 //! amd64: FreeBSD leaves IBRS off (`hw.ibrs_disable=1`), and with SMEP
 //! then flushes the return stack buffer on every context switch

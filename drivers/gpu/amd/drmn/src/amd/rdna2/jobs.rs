@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! RDNA2's half of the render interface ([`crate::amd::render`], stages R4.5
-//! to R4.7 of docs/GRAPHICS.md §16, specification 09): four-level page tables
+//! to R4.7 of docs/graphics/radeon.md , specification 09): four-level page tables
 //! in video memory for each client (a VMID of its own), and a job's frame on
 //! the graphics ring, a compute queue or the system DMA engine. On this APU
 //! the "video memory" is carved from system memory, so most buffers are
@@ -15,10 +15,11 @@ use amdgpu::rdna2::vm::{Error, Flags, MemoryType, Space, Tables};
 use core::sync::atomic::{AtomicU32, Ordering};
 use vgapci::Aperture;
 
-use super::Amd;
-use super::gcring::{VramTables, tables_written};
+use super::gcring::{Gfx, Sdma, VramTables, tables_written};
+use super::{Amd, GFX_STARTING};
 use crate::amd::render::{
-    COMPUTE_QUEUES, Chip, Engine, Held, Job, Range, Submitted, Switches, VA_MAX, compute_handle,
+    COMPUTE_QUEUES, Chip, ENGINES, Engine, Held, Job, Range, Submitted, Switches, VA_MAX,
+    compute_handle,
 };
 
 /// The first video memory offset of the page-table pools: one pool of 1 MiB
@@ -98,6 +99,9 @@ pub(crate) struct Place {
     root: u64,
 }
 
+/// The graphics block's rings, and the DMA engine's.
+pub(super) type Rings = (Option<Gfx>, Option<Sdma>);
+
 /// Which set of fence-packet pages the engine's jobs use.
 fn page_set(engine: Engine) -> u64 {
     match engine {
@@ -160,7 +164,62 @@ fn mapping_error(e: Error) -> Errno {
     }
 }
 
+/// The last job that `engine` finished, by the fence word it writes; `None`
+/// if it is not there.
+fn finished_on(
+    gpu: &Arc<Aperture>,
+    gfx: Option<&Gfx>,
+    sdma: Option<&Sdma>,
+    engine: Engine,
+) -> Option<u32> {
+    match engine {
+        Engine::Gfx => gfx.map(|g| g.finished(gpu)),
+        Engine::Dma(0) => sdma.map(|d| d.finished(gpu)),
+        Engine::Dma(_) => None,
+        Engine::Compute(q) => gfx
+            .filter(|g| usize::from(q) < g.compute_rings())
+            .map(|g| g.compute_finished(gpu, usize::from(q))),
+    }
+}
+
 impl Amd {
+    /// Whether the rings are there to put a job on, looked at with the lock of
+    /// the job's held: whoever takes them away says so first. A job waits for
+    /// a chip that is being built again.
+    fn takes_jobs(&self) -> Result<(), Held> {
+        if self.gfx_state.load(Ordering::Acquire) == GFX_STARTING {
+            Err(Held::Later)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Takes the rings away for a reset of the chip, with [`GFX_STARTING`]
+    /// set: no job is put on them any more. What was on them, and the last job
+    /// that each engine finished.
+    pub(super) fn take_rings(&self, gpu: &Arc<Aperture>) -> (Rings, [u32; ENGINES]) {
+        let rings = (self.gfx.lock().take(), self.sdma.lock().take());
+        let mut finished = [0; ENGINES];
+        for engine in Engine::all() {
+            // One that is not there has nothing left to finish.
+            finished[engine.index()] = finished_on(gpu, rings.0.as_ref(), rings.1.as_ref(), engine)
+                .unwrap_or_else(|| self.last(engine));
+        }
+        (rings, finished)
+    }
+
+    /// Has new rings, which no one can put a job on yet, go on from the
+    /// numbers of the jobs there were: those count as finished.
+    pub(super) fn go_on(&self, gpu: &Arc<Aperture>, gfx: &Gfx) {
+        gfx.complete_gfx(gpu, self.last(Engine::Gfx));
+        for q in (0..=u8::MAX).take(COMPUTE_QUEUES) {
+            gfx.complete_compute(gpu, usize::from(q), self.last(Engine::Compute(q)));
+        }
+        // The engines are in no address space, and have no context's state.
+        self.jobs.switches.clear();
+        self.jobs.last_ctx.store(0, Ordering::Release);
+    }
+
     fn submit_graphics(
         &self,
         gpu: &Arc<Aperture>,
@@ -168,6 +227,7 @@ impl Amd {
     ) -> Result<Submitted, Held> {
         let (vmid, slot, root) = named(job);
         let mut g = self.gfx_lock();
+        self.takes_jobs()?;
         let gfx = g.as_mut().ok_or(Held::Failed(Errno::ENXIO))?;
         let seq = self.jobs.seq.load(Ordering::Acquire).wrapping_add(1).max(1);
         // The page for this job's fence packet is free once the job that
@@ -241,6 +301,7 @@ impl Amd {
     fn submit_dma(&self, gpu: &Arc<Aperture>, job: &Job<'_, Place>) -> Result<Submitted, Held> {
         let (vmid, slot, root) = named(job);
         let mut g = self.sdma_lock();
+        self.takes_jobs()?;
         let sdma = g.as_mut().ok_or(Held::Failed(Errno::ENXIO))?;
         let seq = self
             .jobs
@@ -316,6 +377,7 @@ impl Amd {
         let (vmid, slot, root) = named(job);
         let r = usize::from(ring);
         let mut g = self.gfx_lock();
+        self.takes_jobs()?;
         let gfx = g.as_mut().ok_or(Held::Failed(Errno::ENXIO))?;
         let last = self.jobs.comp_seq[r].load(Ordering::Acquire);
         let seq = last.wrapping_add(1).max(1);
@@ -403,6 +465,12 @@ impl Chip for Amd {
 
     fn offers(&self, engine: Engine) -> bool {
         match engine {
+            // Its jobs wait to see whether it comes back.
+            Engine::Dma(0) | Engine::Compute(_)
+                if self.gfx_state.load(Ordering::Acquire) == GFX_STARTING =>
+            {
+                true
+            }
             Engine::Gfx => true,
             Engine::Dma(n) => n == 0 && self.sdma_ready(),
             Engine::Compute(q) => usize::from(q) < self.compute_rings(),
@@ -425,65 +493,50 @@ impl Chip for Amd {
     fn finished(&self, engine: Engine) -> Option<u32> {
         let gpu = self.gpu().ok()?;
         match engine {
-            Engine::Gfx => self.gfx_lock().as_ref().map(|g| g.finished(&gpu)),
-            Engine::Dma(0) => self.sdma_lock().as_ref().map(|d| d.finished(&gpu)),
-            Engine::Dma(_) => None,
-            Engine::Compute(q) => self
-                .gfx_lock()
-                .as_ref()
-                .filter(|g| usize::from(q) < g.compute_rings())
-                .map(|g| g.compute_finished(&gpu, usize::from(q))),
+            Engine::Dma(_) => finished_on(&gpu, None, self.sdma_lock().as_ref(), engine),
+            _ => finished_on(&gpu, self.gfx_lock().as_ref(), None, engine),
         }
     }
 
-    fn complete(&self, engine: Engine) {
+    fn reset(&self, engine: Engine) -> (bool, u32) {
         let Ok(gpu) = self.gpu() else {
-            return;
+            return (false, self.last(engine));
         };
-        let last = self.last(engine);
+        let log = |args: core::fmt::Arguments<'_>| self.log(args);
+        // The last job is looked at with the ring's lock held: none is put on
+        // it between that and its reset.
         match engine {
             Engine::Gfx => {
-                if let Some(g) = self.gfx_lock().as_ref() {
+                let mut g = self.gfx_lock();
+                let last = self.last(engine);
+                let back = g.as_mut().is_some_and(|g| {
+                    let ok = g.reset_gfx(&gpu, &log).is_ok();
                     g.complete_gfx(&gpu, last);
-                }
+                    ok
+                });
+                (back, last)
             }
             Engine::Dma(0) => {
-                if let Some(d) = self.sdma_lock().as_ref() {
+                let mut d = self.sdma_lock();
+                let last = self.last(engine);
+                let back = d.as_mut().is_some_and(|d| {
+                    let ok = d.reset(&gpu, &log).is_ok();
                     d.complete(&gpu, last);
-                }
+                    ok
+                });
+                (back, last)
             }
-            Engine::Dma(_) => {}
+            Engine::Dma(_) => (false, self.last(engine)),
             Engine::Compute(q) => {
-                if let Some(g) = self.gfx_lock().as_ref() {
+                let mut g = self.gfx_lock();
+                let last = self.last(engine);
+                let back = g.as_mut().is_some_and(|g| {
+                    let ok = g.reset_compute(&gpu, usize::from(q), &log).is_ok();
                     g.complete_compute(&gpu, usize::from(q), last);
-                }
+                    ok
+                });
+                (back, last)
             }
-        }
-    }
-
-    fn reset(&self, engine: Engine) -> bool {
-        let Ok(gpu) = self.gpu() else {
-            return false;
-        };
-        let last = self.last(engine);
-        let log = |args: core::fmt::Arguments<'_>| self.log(args);
-        match engine {
-            Engine::Gfx => self.gfx_lock().as_mut().is_some_and(|g| {
-                let ok = g.reset_gfx(&gpu, &log).is_ok();
-                g.complete_gfx(&gpu, last);
-                ok
-            }),
-            Engine::Dma(0) => self.sdma_lock().as_mut().is_some_and(|d| {
-                let ok = d.reset(&gpu, &log).is_ok();
-                d.complete(&gpu, last);
-                ok
-            }),
-            Engine::Dma(_) => false,
-            Engine::Compute(q) => self.gfx_lock().as_mut().is_some_and(|g| {
-                let ok = g.reset_compute(&gpu, usize::from(q), &log).is_ok();
-                g.complete_compute(&gpu, usize::from(q), last);
-                ok
-            }),
         }
     }
 

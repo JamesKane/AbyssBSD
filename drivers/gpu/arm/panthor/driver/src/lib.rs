@@ -2,13 +2,13 @@
 //! `panthor`: the Arm Mali GPU with the Command Stream Frontend on the CIX Sky1 (`CIXH5000`, an
 //! Immortalis-G720), as the board's FreeBSD names it (`panthor0: <Arm Mali GPU (CIX Sky1)>`).
 //!
-//! Brought up in stages (docs/GRAPHICS.md §17). Attach switches the GPU on, in the order the
+//! Brought up in stages (docs/graphics/panthor.md ). Attach switches the GPU on, in the order the
 //! platform description gives (panthor specification 11 §11.5): the power domain, the clocks,
 //! `GPUP`'s power resource, the `gpu_reset` pulse, and then the RCSU's Q-channel clock gating. It
 //! resets the GPU (03 §3.3) and identifies it (03 §3.1) with the RCSU's core fuses applied
 //! (11 §11.6).
 //!
-//! The GPU has power only while it has work ([`bus::powered`], DRIVER-MODEL.md §8.5). Its
+//! The GPU has power only while it has work ([`bus::powered`], docs/drivers/model.md §8.5). Its
 //! registers are in a [`Gate`], and [`Hw`], which the work is done through, takes a hold to make.
 //! Idle for [`IDLE`], the groups are suspended into memory, the firmware is stopped, and the
 //! supplies go; the next request brings them back.

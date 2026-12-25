@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Suite `p7` (docs/NETWORKING.md §17, tests/perf/README.md): the network
+//! Suite `p7` (docs/net/networking.md §17, tests/perf/README.md): the network
 //! components, over loopback and over virtio-net to the build server, which
 //! runs the far end of each benchmark on the test bridge.
 //!
@@ -185,7 +185,7 @@ impl Drop for Peers {
     }
 }
 
-/// The soak's script (docs/NETWORKING.md §16): `iperf3` both ways, four
+/// The soak's script (docs/net/networking.md §16): `iperf3` both ways, four
 /// streams each, for `$2` seconds, between two looks at what the kernel
 /// holds. The first look comes after a warm-up, so caches and rings have
 /// filled; the second after `TIME_WAIT` has ended.

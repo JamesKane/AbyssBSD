@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# The aarch64 Swift toolchain's CI job (docs/SWIFT-AARCH64.md "Continuous integration"): build it with build-all.sh,
+# The aarch64 Swift toolchain's CI job (docs/system/swift.md "Continuous integration"): build it with build-all.sh,
 # prove it in an aarch64 guest with smoke-qemu.sh, keep the tar. Run from the repository root on the build server;
 # tools/ci/post-receive does it for a pushed tag `swift/<name>`.
 #   SWIFT_CI_CLEAN=1   rebuild from nothing (drop the step stamps); default resumes (a source or script change

@@ -92,7 +92,7 @@ pub(crate) fn run(_s: &sched::Sleepable) -> ! {
                 let nda = storage::find("nda0").expect("nda0");
                 storage::dump::configure(_s, &nda).expect("a dump device on nda0");
             }
-            // The faults the dump must survive (docs/DUMP.md §8): each ends in a reboot with no
+            // The faults the dump must survive (docs/kernel/dumps.md §8): each ends in a reboot with no
             // dump on the disk.
             match crate::boot::value("abyss.test.dump_fault") {
                 Some("timeout") => nvme::fault::dump(nvme::fault::DumpFault::NoAnswer),
@@ -174,7 +174,7 @@ fn check_no_dump(s: &sched::Sleepable) {
 }
 
 /// The second boot of a panic-with-a-dump case: the first boot's panic left a textdump at the
-/// end of `nda0`, with its panic message and the messages it had logged (docs/DUMP.md §8).
+/// end of `nda0`, with its panic message and the messages it had logged (docs/kernel/dumps.md §8).
 fn check_panic_dump(s: &sched::Sleepable) {
     let nda = storage::find("nda0").expect("nda0");
     let end = nda.bytes();
@@ -1013,6 +1013,83 @@ mod icr_race {
     pub(super) fn fire(_: usize, _: &sched::IrqCx) {
         crate::intc::send_resched(hal::CpuId(3));
         FIRED.store(true, Ordering::Release);
+    }
+}
+
+ktest! {
+    /// Time read after another CPU's is not before it: the counter is read
+    /// when the load that showed the other's has its answer, and not while it
+    /// waits for the cache line.
+    fn the_clock_does_not_run_backwards_between_cpus() {
+        use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        /// Alone on its cache line, which goes to and fro.
+        #[repr(align(128))]
+        struct Stamp(AtomicU64);
+        // The second is there so that the first has to be looked up.
+        static STAMPS: [Stamp; 2] = [const { Stamp(AtomicU64::new(0)) }; 2];
+        static DONE: AtomicBool = AtomicBool::new(false);
+        const ROUNDS: u32 = 100_000;
+        if sched::online_cpus() < 2 {
+            return;
+        }
+        STAMPS[0].0.store(0, Ordering::Release);
+        DONE.store(false, Ordering::Release);
+        let writer = sched::Builder::new("clock-writer")
+            .bind(hal::CpuId(1))
+            .spawn(|_| {
+                while !DONE.load(Ordering::Relaxed) {
+                    STAMPS[0].0.store(crate::time::counter(), Ordering::Release);
+                }
+            })
+            .unwrap();
+        let reader = sched::Builder::new("clock-reader")
+            .bind(hal::CpuId::BOOT)
+            .spawn(|_| {
+                while STAMPS[0].0.load(Ordering::Relaxed) == 0 {
+                    core::hint::spin_loop();
+                }
+                let (mut back, mut most) = (0u32, 0);
+                for n in 0..ROUNDS as usize {
+                    // Where to load from takes the CPU a while to find out:
+                    // that is when a counter read out of order is read.
+                    let (one, none) = core::hint::black_box((1usize, 0usize));
+                    let slow = (0..16).fold(n, |v, _| v / one);
+                    let other = STAMPS[slow & none].0.load(Ordering::Acquire);
+                    // Looked at first, as `Clock::counter` asks (never true:
+                    // the first is waited for above).
+                    if other == 0 {
+                        continue;
+                    }
+                    let now = crate::time::counter();
+                    if now < other {
+                        back += 1;
+                        most = most.max(other - now);
+                    }
+                }
+                DONE.store(true, Ordering::Release);
+                assert!(back == 0, "{back} of {ROUNDS} readings before the other CPU's, by up to {most} ticks: read too early, or the CPUs' counters differ");
+            })
+            .unwrap();
+        reader.join(&cx());
+        writer.join(&cx());
+    }
+}
+
+ktest! {
+    /// INIT resets the CPU it reaches: none is to be started twice when the
+    /// firmware lists it twice, nor one whose ID the APIC would cut to the
+    /// eight bits of another's.
+    fn no_cpu_is_started_over_another() {
+        use crate::smp::{Machine, Starter};
+        let once = Machine::in_number_order(alloc::vec![0, 1, 0, 2, 1], 0);
+        assert_eq!(once, [0, 1, 2]);
+        #[cfg(target_arch = "x86_64")]
+        {
+            // 0x800: FreeBSD's `MAX_APIC_ID`.
+            let max = u64::from(arch::apic::max_id().min(0x800));
+            let order = Machine::in_number_order(alloc::vec![0, max + 1, max], 0);
+            assert_eq!(order, [0, max]);
+        }
     }
 }
 
@@ -4110,7 +4187,7 @@ ktest! {
 }
 
 ktest! {
-    /// A device that sleeps when idle (DRIVER-MODEL.md §8.5): threads that
+    /// A device that sleeps when idle (docs/drivers/model.md §8.5): threads that
     /// hold it, and that ask as an interrupt handler does, find it on
     /// every time; it goes off when they stop, and detach takes its
     /// registers back though the test still refers to them.
@@ -5054,7 +5131,7 @@ fn devinfo_u_text(rmans: &[RmanListing]) -> alloc::vec::Vec<alloc::string::Strin
 }
 
 ktest! {
-    /// `hw.bus.rman` as `devinfo -u` reads it (DRIVER-MODEL.md §11.1):
+    /// `hw.bus.rman` as `devinfo -u` reads it (docs/drivers/model.md §11.1):
     /// FreeBSD's rmans for QEMU's devices, in FreeBSD's order (its
     /// recording in the shell VM, tests/corpus/freebsd/rman), each listing
     /// its whole managed space: allocations by address, free spans
@@ -5192,7 +5269,7 @@ fn devinfo_names(s: &sched::Sleepable) -> alloc::vec::Vec<alloc::string::String>
 
 ktest! {
     /// `%iommu` as FreeBSD's `device_sysctl_handler` shows it on both
-    /// ISAs (docs/IOMMU.md §4.2): `rid=` and the requester ID for every
+    /// ISAs (docs/drivers/iommu.md §4.2): `rid=` and the requester ID for every
     /// PCI function, empty for everything else. QEMU's functions are all
     /// seen by their own ID: on a root bus, or PCIe behind a root port
     /// (as in the bhyve corpus, `dev.ahci.1.%iommu: rid=0x48`).
@@ -5225,7 +5302,7 @@ ktest! {
 }
 
 ktest! {
-    /// The IORT's SMMUs under `acpi0` (docs/IOMMU.md §4.2, stage 0): one
+    /// The IORT's SMMUs under `acpi0` (docs/drivers/iommu.md §4.2): one
     /// `smmu` per SMMUv3 node, attached, FreeBSD's strings, `dev.smmu.N.dma`
     /// 1 when it translates (stage 3: `hw.iommu.dma`, with message-signalled
     /// interrupts off); the host bridges they translate waited for them
@@ -5314,7 +5391,7 @@ mod smmu_running {
     }
 
     ktest! {
-        /// The SMMU running (docs/IOMMU.md §8, stage 2). Every PCI function
+        /// The SMMU running (docs/drivers/iommu.md §4.7). Every PCI function
         /// whose driver asked for DMA has a pass-through context: its stream
         /// bypasses. A stream nobody claimed aborts: QEMU's `edu` device (the
         /// SMMU cases add one; no driver takes it) is the idle device whose
@@ -5477,7 +5554,7 @@ mod smmu_running {
     }
 
     ktest! {
-        /// Translated DMA (docs/IOMMU.md §8, stage 3). Every function
+        /// Translated DMA (docs/drivers/iommu.md §4.5). Every function
         /// with DMA has a translated context: its event lines name it,
         /// and PCIe relaxed ordering is off. Then QEMU's `edu`, given a
         /// context by the broker as a driver's first tag would, moves
@@ -6606,7 +6683,7 @@ fn write_and_check_test_dump(s: &sched::Sleepable, nda: &alloc::sync::Arc<storag
 }
 
 ktest! {
-    /// A textdump written through the dump queue (docs/DUMP.md §5) reads back from the disk as a
+    /// A textdump written through the dump queue (docs/kernel/dumps.md §5) reads back from the disk as a
     /// dump FreeBSD's `savecore` accepts: the last header, then the stream.
     fn nvme_dump_queue_writes_a_textdump() {
         let s = cx();

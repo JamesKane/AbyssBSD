@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The names the porting layer does not have yet: each panics with its own name. This is also the
-//! table of what each is to become (docs/ZFS.md §5.7), grouped by the FreeBSD file that defines
+//! table of what each is to become (docs/storage/zfs.md §5.3), grouped by the FreeBSD file that defines
 //! it: **implement** it, **refuse** (answer an error until a later stage), or **nothing** to do.
 //! The link fails on a name the C needs and nothing here or elsewhere in the module defines, so
 //! a name cannot go unclassed.

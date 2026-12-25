@@ -3,10 +3,10 @@
 - Status: reference (2026-12-18). Selected from the archived old monorepo's `desktop/docs/HANDOFF.md` §2
   (133 entries; the entry numbers are given so the full text can be read there). ADE's compositor was
   called `undertow`; Otorongo's is the WindowServer, and both are wlroots compositors with Swift clients.
-  ADE is deprecated ([ADR-0041](../../../docs/adr/0041-otorongo-is-the-desktop.md)); these are the entries
+  ADE is deprecated ([desktop-scoria.md](../../../docs/designs/desktop-scoria.md)); these are the entries
   whose cause lives in wlroots, libwayland, vt(4) or Swift, so they apply here too.
 - Each entry ends in **Check**: what to verify in this tree. They are tasks, not claims that Otorongo has the
-  defect. Backlog item H7 (`docs/RELEASE2-BACKLOG.md`).
+  defect. Backlog item H7 (`docs/overview/roadmap.md`).
 
 ## wlroots
 
@@ -103,5 +103,5 @@ before restarting a component. **Check:** `otorongo-session` restart logic.
 ## Method
 
 **17.** A defence's test must set up the state the attack needs (§2.101), a test that has never failed has not
-been shown to test anything (§2.37; added to `docs/ENGINEERING.md`), and read the core before reasoning about a
+been shown to test anything (§2.37; added to `docs/dev/engineering.md`), and read the core before reasoning about a
 symptom two processes away from the cause (§2.99).

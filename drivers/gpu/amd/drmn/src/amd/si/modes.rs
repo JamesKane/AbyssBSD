@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Which mode a D700's display is to run and what it is to show
-//! (docs/GRAPHICS.md section 18.38). Programs set modes; the console comes
+//! (docs/graphics/southern-islands.md §12.4). Programs set modes; the console comes
 //! back, in the firmware's mode, whenever none shows anything, and that is
 //! said where nothing can wait. So what is wanted is kept here, and a thread
 //! that can wait has the hardware follow.

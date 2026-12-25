@@ -4,7 +4,7 @@
 //! dumb buffers, events, and the ioctl dispatcher.
 //!
 //! The user interface is the Direct Rendering Manager's, as FreeBSD's
-//! ports see it (`docs/GRAPHICS.md` §2): FreeBSD's request encoding,
+//! ports see it (`docs/graphics/overview.md` §2): FreeBSD's request encoding,
 //! the Direct Rendering Manager's structure rules, Linux driver names. A driver implements [`DrmDriver`] and calls
 //! [`register`]; the core does the rest. Display objects (the kernel
 //! mode setting core) arrive in `kms`; fences, syncobj and dma-buf with M-G.2.
@@ -239,7 +239,7 @@ pub fn page_object(
     Ok(object)
 }
 
-/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+/// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(
         core::ptr::drop_in_place::<alloc::sync::Arc<dyn crate::syncobj::Fence>>,

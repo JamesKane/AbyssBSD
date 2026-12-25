@@ -14,11 +14,8 @@
 #
 # Modes (all work on the server over ssh, with doas):
 #   --prepare             a copy of the image with its fstab naming the new
-#                         labels and its command line turning the Radeon
-#                         driver's display card and debug triggers off (the
-#                         Navi 22 is not supported yet), in ~/abyss/z690a:
-#                         nothing is written to any disk. Run again after a
-#                         new image.
+#                         labels, in ~/abyss/z690a: nothing is written to any
+#                         disk. Run again after a new image.
 #   --install --wipe S    DESTRUCTIVE: ada0 loses what it holds. S must be the
 #                         disk's serial number, as a check that you meant it.
 #   --entry               the boot entry for ada0's ESP, outside BootOrder (--install
@@ -78,20 +75,12 @@ img=$image
 [ -f \$img ] || { echo "no image at \$img: cargo xtask --remote image --arch x86_64 --release --root installed" >&2; exit 1; }
 cp \$img $work/disk-z690a.img
 md=\$(doas -n mdconfig -a -t vnode -f $work/disk-z690a.img)
-trap 'doas -n umount $work/mnt 2> /dev/null || true; doas -n umount $work/esp 2> /dev/null || true; doas -n mdconfig -d -u \${md#md} 2> /dev/null || true' EXIT
-mkdir -p $work/mnt $work/esp
+trap 'doas -n umount $work/mnt 2> /dev/null || true; doas -n mdconfig -d -u \${md#md} 2> /dev/null || true' EXIT
+mkdir -p $work/mnt
 doas -n mount /dev/\${md}p2 $work/mnt
 doas -n sed -i '' -e 's#/dev/gpt/rootfs0#/dev/gpt/abyssroot#' -e 's#/dev/gpt/efiboot0#/dev/gpt/abyssefi#' $work/mnt/etc/fstab
 cat $work/mnt/etc/fstab
 doas -n umount $work/mnt
-# This box's GPU is a Navi 22, which the Radeon driver's display card was not
-# built for (its register code is the X870E's Raphael); probing it has reset
-# this server before. So no display card from it and no debug triggers.
-doas -n mount -t msdosfs /dev/\${md}p1 $work/esp
-cl=\$(cat $work/esp/EFI/ABYSS/CMDLINE)
-printf '%s hw.drmn.kms=0 hw.drmn.debug=0' "\$cl" | doas -n tee $work/esp/EFI/ABYSS/CMDLINE > /dev/null
-echo "command line: \$(cat $work/esp/EFI/ABYSS/CMDLINE)"
-doas -n umount $work/esp
 # What goes onto the disk, and its hashes, from the image's own devices.
 for p in p1 p2; do
 	doas -n diskinfo /dev/\${md}\$p | awk -v p=\$p '{print p, \$3}' >> $work/sizes.new
@@ -221,6 +210,8 @@ EOF
 	;;
 
 back)
+	# The address the alias has: AbyssBSD has the same one, with its own host key.
+	server=$(ssh -G abyss-build | sed -n 's/^hostname //p')
 	kh=${KNOWN_HOSTS:-$HOME/.ssh/known_hosts.z690a}
 	ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$kh" "root@$server" 'sh -s' << 'EOF'
 set -eu

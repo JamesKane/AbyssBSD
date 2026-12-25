@@ -1,4 +1,4 @@
-# Graphics acceptance (docs/GRAPHICS.md §14)
+# Graphics acceptance (docs/graphics/overview.md §11)
 
 Stock Wayland and Sway from FreeBSD 15.1 packages, unmodified, on the card under test.
 
@@ -24,7 +24,7 @@ Stock Wayland and Sway from FreeBSD 15.1 packages, unmodified, on the card under
   `drivers/gpu/amd/kms` through `drivers/gpu/amd/drmn`) at 1920x1080, Sway 1.12, Mesa 26.2.2 llvmpipe, the jellyfish at
   about 549 frames a second. fastfetch lists both the GeForce RTX 4070 and the AMD Raphael.
 - `accept-x86_64-macpro-gop-kms.png`: the same on the Mac Pro (2013), on the firmware's framebuffer (`gop-kms`) at 2560x1440, no
-  GPU driver, the jellyfish on llvmpipe at about 170 frames a second (docs/MACPRO.md MP6).
+  GPU driver, the jellyfish on llvmpipe at about 170 frames a second (docs/hardware/macpro.md MP6).
 - `kmsflip.c`: a client with raw ioctls and no libdrm that sets the mode and flips between two buffers on a card
   (`kmsflip [node [hold-seconds]]`).
 - `kmscheck.c`: checks flips, cache write-back and the cursor by the display's own checksum of each frame, with nobody
@@ -51,7 +51,7 @@ cargo xtask graphics --arch x86_64 --disk disk-board.img --key devvm_key --igt [
 
 Boots with `virtio-gpu` as the only card and runs the driver-independent programs of
 `igt-gpu-tools` from the 15.1 packages (`igt/run.sh`). `drm-kmod` has no `virtio-gpu` driver, so
-there is no FreeBSD result to compare case by case (docs/GRAPHICS.md §11): the run passes if every
+there is no FreeBSD result to compare case by case (docs/graphics/overview.md §11): the run passes if every
 failure is in `igt/known-failures.txt`, each a Linux behaviour FreeBSD does not have, and every
 listed case still fails. `igt` insists on a `debugfs`; an empty `tmpfs` at `/debug` stands in, and
 nothing that passes reads it.
@@ -94,7 +94,7 @@ The two reference machines. The boot tier has cases with a `virtio-gpu` device (
 console; nothing there draws with Sway, because the packages come from the network and need a
 prepared image.
 
-## Panthor on the Sky1 (docs/GRAPHICS.md §17)
+## Panthor on the Sky1 (docs/graphics/panthor.md )
 
 - `panthor/pt_job.c`: the render node by raw ioctls, no Mesa. It runs a job that adds 5 to a
   word and waits on its syncobj; with `fault`, it also runs a stream at an unmapped address and
@@ -131,7 +131,7 @@ prepared image.
   supported`, and a VNC client that asks for rich cursors is sent the 64 by 64 image with its hot spot.
 - `ABYSS_QEMU_EXTRA` adds arguments to QEMU's command line (debugging).
 
-## Venus: Vulkan on the virtual GPU (docs/GRAPHICS.md M-G.3)
+## Venus: Vulkan on the virtual GPU (docs/graphics/overview.md M-G.3)
 
 `cargo xtask run --arch x86_64 --venus ...` starts QEMU with `virtio-gpu-gl-pci,venus=on,blob=on,hostmem=512M`, a
 memfd memory backend and `egl-headless`. On a host with several Vulkan drivers, `--venus` points the host at one

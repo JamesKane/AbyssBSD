@@ -17,7 +17,7 @@
 //! Pointers are 64-bit user addresses (`u64`); the layouts are for
 //! LP64 only, as the target is.
 //!
-//! Behavior reference: `docs/GRAPHICS.md` §2.
+//! Behavior reference: `docs/graphics/overview.md` §2.
 
 use crate::ioctl::{IOC_IN, IOC_OUT, IOC_VOID, ioc_of};
 
