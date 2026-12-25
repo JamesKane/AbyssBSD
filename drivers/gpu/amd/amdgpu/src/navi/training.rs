@@ -33,7 +33,7 @@ const RESERVED_DEFAULT: u64 = 64 << 10;
 
 /// The security processor's database: from the end of memory, its cookie,
 /// the most entries it has, the entry for the boot, and the bit in it.
-const DATABASE: u64 = 1 << 20;
+pub const DATABASE: u64 = 1 << 20;
 const COOKIE: u32 = 0x0ed5;
 const ENTRIES: u32 = 0x40;
 const BOOT_ENTRY: u32 = 5;
@@ -42,7 +42,7 @@ const BOOT_TWO_STAGES: u32 = 2;
 
 /// Where the bootloader leaves its result, from the end of memory; the
 /// result's size, and the word it begins with.
-const RESULT: u64 = 0x8000;
+pub const RESULT: u64 = 0x8000;
 const RESULT_WORDS: usize = 0x1000 / 4;
 const SIGNATURE: u32 = 0x5453_4942;
 /// What the long training overwrites at the start of memory.

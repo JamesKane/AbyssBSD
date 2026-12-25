@@ -11,7 +11,7 @@ use alloc::sync::Arc;
 use abi::errno::Errno;
 use amdgpu::navi::{power, secure_os, training};
 use amdgpu::rdna2::psp::C2PMSG_64;
-use amdgpu::rdna2::{gmc, smu};
+use amdgpu::rdna2::{gmc, regs, smu};
 use amdgpu::regs::Window;
 use vgapci::Aperture;
 
@@ -44,21 +44,28 @@ fn pause(us: u32) {
     bus::manager().delay_us(u64::from(us));
 }
 
-/// Video memory by offset, for the training.
-struct Memory<'a>(&'a Aperture);
+/// Video memory by offset, for the training: through the window onto it, and
+/// what the window does not reach, by the index registers.
+struct Memory<'a>(&'a Amd, &'a Aperture);
 
 impl training::VideoMemory for Memory<'_> {
     fn read(&self, at: u64) -> u32 {
-        let at = usize::try_from(at).unwrap_or(usize::MAX);
-        self.0.vram_read32(at).unwrap_or(u32::MAX)
+        let near = usize::try_from(at).unwrap_or(usize::MAX);
+        self.1.vram_read32(near).unwrap_or_else(|| {
+            let _index = self.0.table();
+            regs::read_vram(&Bar5(self.1), at)
+        })
     }
     fn write(&self, at: u64, value: u32) {
-        self.0
-            .vram_write32(usize::try_from(at).unwrap_or(usize::MAX), value);
+        let near = usize::try_from(at).unwrap_or(usize::MAX);
+        if !self.1.vram_write32(near, value) {
+            let _index = self.0.table();
+            regs::write_vram(&Bar5(self.1), at, value);
+        }
     }
     fn flush(&self) {
-        let _ = self.0.vram_read32(0);
-        amdgpu::rdna2::flip::hdp_flush(&Bar5(self.0));
+        let _ = self.1.vram_read32(0);
+        amdgpu::rdna2::flip::hdp_flush(&Bar5(self.1));
     }
 }
 
@@ -71,16 +78,18 @@ fn link(gpu: &Aperture) -> Option<power::Link> {
 }
 
 impl Amd {
+    /// Where the results of the memory's training are, if the board needs it.
+    fn training_place(&self, gpu: &Aperture) -> Option<training::Place> {
+        let bytes = u64::from(Bar5(gpu).read32(regs::RCC_CONFIG_MEMSIZE)) << 20;
+        let image = amdgpu::vbios::Image::parse(self.vbios_image()?).ok()?;
+        training::place(&image, &Memory(self, gpu), bytes)
+    }
+
     /// Has the memory trained if the board needs it.
     fn train_memory(&self, gpu: &Aperture) -> Result<(), Stopped> {
         let w = Bar5(gpu);
-        let bytes = u64::from(w.read32(amdgpu::rdna2::regs::RCC_CONFIG_MEMSIZE)) << 20;
-        let memory = Memory(gpu);
-        let place = self
-            .vbios_image()
-            .and_then(|rom| amdgpu::vbios::Image::parse(rom).ok())
-            .and_then(|image| training::place(&image, &memory, bytes));
-        let Some(place) = place else {
+        let memory = Memory(self, gpu);
+        let Some(place) = self.training_place(gpu) else {
             self.log(format_args!("memory: no training asked for"));
             return Ok(());
         };
@@ -239,7 +248,8 @@ impl Amd {
         Ok(())
     }
 
-    /// Logs where the graphics hub has video memory.
+    /// Logs where the graphics hub has video memory, how much of it the
+    /// window reaches, and what its training would use.
     pub(crate) fn memory_place(&self) -> Result<(), Errno> {
         let gpu = self.gpu()?;
         let w = Bar5(&gpu);
@@ -250,6 +260,21 @@ impl Amd {
             u64::from(hub(gmc::Reg::FbLocationBase) & 0xffff) << 24,
             u64::from(hub(gmc::Reg::FbOffset)) << 24
         ));
+        let place = self.training_place(&gpu);
+        self.log(format_args!(
+            "window {:#x} bytes; training {place:x?}",
+            gpu.vram_len().unwrap_or(0)
+        ));
+        if let Some(place) = place {
+            use training::VideoMemory as _;
+            let word = |at| Memory(self, &gpu).read(at);
+            let end = place.from_chip + training::RESULT;
+            self.log(format_args!(
+                "the chip's result begins {:#010x}, the database {:#010x}",
+                word(place.from_chip),
+                word(end - training::DATABASE)
+            ));
+        }
         Ok(())
     }
 }
