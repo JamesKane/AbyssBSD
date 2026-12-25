@@ -227,7 +227,7 @@ A program with video memory mapped can touch it during the reset.
 
 On the Mac, bus 2, both a job that waits for ever and an endless shader are recovered from: programs go on 0.4 s after the GPU is given up (the reset itself takes 5 ms), the guilty context is refused, a new context can use buffers mapped before the hang, and drawing speed on both GPUs is unchanged. A program that draws beside the hung one is told that another's work caused a reset. On bus 6, with the text console shown, programs go on 0.65 s after the GPU is given up and the 2560x1440 mode is set again in 87 ms; the screen is dark for under five seconds.
 
-Under Sway, with jellyfish running, programs go on after 0.51 s and the mode is set in 19 ms. Sway's context had unfinished work, so it makes a new renderer and goes on drawing; the jellyfish ends itself, as Mesa has programs do that do not ask to be told of resets, and a new one runs at 5,853 FPS. An idle context goes on.
+Under Sway, with jellyfish running, programs go on after 0.51 s and the mode is set in 19 ms. Sway's context had unfinished work, so it makes a new renderer and goes on drawing; the jellyfish ends itself, as Mesa has programs do that do not ask to be told of resets, and a new one runs at 5,853 FPS. An idle context goes on. At 144 Hz it is the same: that mode is set again in 20 ms, power management goes on, and the new jellyfish runs at 5,994 FPS.
 
 Video memory survived every one of these resets: all of a 16 MiB buffer's 262,144 words looked at, and all page table entries, up to 3,020.
 
@@ -258,7 +258,6 @@ Geometric mean 1.23, nothing over 1% behind (the heavy mix, one minute, 22.78 th
 
 ## 17. Not built and open
 
-- Recovery at 144 Hz: the desktop comes back in that mode, but on the Mac power management was given up, for the reason in §7. The order there has not been run since.
 - If Mesa's shader-upload context itself has unfinished work at a reset, it ends, and the upload after it is lost as described in §14. The reference has the same gap.
 - Video decoder (UVD 3.1) and encoder; planning for the video state.
 - The thermal interrupts reach the ring but are only counted.
