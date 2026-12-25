@@ -12,6 +12,9 @@ use super::super::rom_tests::rom;
 use super::*;
 
 const SIZE: u32 = 0x150a;
+/// The controller's registers' index and data registers.
+const CONTROLLER_INDEX: u32 = 0x80;
+const CONTROLLER: u32 = 0x81;
 
 /// What was done to the chip, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +48,10 @@ struct Chip {
 impl Chip {
     fn posted() -> Self {
         let chip = Self::default();
-        chip.held.borrow_mut().insert(SIZE, 6144);
+        // The controller's register reads as held in reset, its clock off.
+        chip.held
+            .borrow_mut()
+            .extend([(SIZE, 6144), (CONTROLLER, 1)]);
         chip
     }
     fn get(&self, r: u32) -> u32 {
@@ -166,6 +172,9 @@ fn a_reset_is_made_in_the_references_order() {
     assert_eq!(
         *chip.did.borrow(),
         [
+            // Whether the controller runs: its two registers.
+            Did::Wrote(CONTROLLER_INDEX, 0x8000_0000),
+            Did::Wrote(CONTROLLER_INDEX, 0x8000_0004),
             Did::Master(false),
             Did::Wrote(reg::SCRATCH_3, 7 | HUNG),
             Did::Wrote(reg::ENGINE_CLOCK, 0x108),
@@ -181,6 +190,20 @@ fn a_reset_is_made_in_the_references_order() {
             Did::Wrote(SIZE, 6144),
         ]
     );
+}
+
+/// The reset does not reach it, so it is held before anything else.
+#[test]
+fn a_controller_that_still_runs_is_held_first() {
+    let chip = Chip::posted();
+    chip.held.borrow_mut().insert(CONTROLLER, 0);
+    let (result, events) = run(&chip, &image(CLOCKS, SIZE));
+    assert_eq!(result, Ok(6144));
+    assert_eq!(events[..2], [Event::ControllerHeld, Event::ClockOff]);
+    let did = chip.did.borrow();
+    let held = did.iter().position(|d| *d == Did::Wrote(CONTROLLER, 1));
+    let master = did.iter().position(|d| *d == Did::Master(false));
+    assert!(held.unwrap() < master.unwrap());
 }
 
 #[test]

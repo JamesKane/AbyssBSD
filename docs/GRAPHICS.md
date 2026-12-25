@@ -3138,9 +3138,21 @@ port 2: 667 values never arrived there, and about 30 registers were written that
 loop did not end is not known. The model could not show it, as it takes any write. No table the driver runs
 otherwise chooses a port.
 
-Changed since, and not yet run: ports are reached by the image's own programs, as the reference does
+**Changed (27c829ad):** ports are reached by the image's own programs, as the reference does
 (`atom_iio_execute`), and one it has no program for stops the table; a loop is given up after the reference's 20
 seconds, and the error names the table, the offset and the register read last.
+
+**Second run (2026-12-25, the same GPU, healthy): the reset and the engines pass.** The reset with the
+initialisation took 1.0 s. The memory's timings, its map and the link are then what the firmware leaves, every
+engine starts, and the trial of work in a process's address space passes. Power management refused to start: its
+controller still ran. **The reset does not reach the controller or its registers**: it went on with its old
+firmware, and had moved the memory to another level by the time the engines were up. The reference has shut
+power management down by then.
+
+Changed since, and not yet run: power management is shut down before the reset (`Design::disable_for_reset`: the
+reference's steps up to the return to the default level, which also puts the voltage back; the controller is then
+held without the reference's four reads of a graphics register, which a GPU that hangs may not answer), and
+the reset itself holds a controller that still runs.
 
 **Left:** that run again, then one with a GPU hung on purpose; the render node recovering in
 place; the GPU with the monitor.

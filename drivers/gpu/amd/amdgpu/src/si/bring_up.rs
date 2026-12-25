@@ -459,6 +459,22 @@ impl Power {
             *self = Self::ShutDown(outcome);
         }
     }
+
+    /// Shuts power management down, if it runs, for a reset of the GPU: the
+    /// jobs are not waited for, as they may never end.
+    pub fn shut_down_for_reset<B: atom::Io>(&mut self, machine: &Machine<'_, B>) {
+        if let Self::Running(_) = self
+            && let Self::Running(controlled) = core::mem::take(self)
+        {
+            let Controlled { facts, running, .. } = *controlled;
+            *self = Self::ShutDown(match Clocks::new(&facts.image) {
+                Ok(clocks) => facts
+                    .design(&clocks)
+                    .disable_for_reset(&machine.hardware(), &running),
+                Err(e) => Err(alloc::vec![dpm::Error::Clocks(e)]),
+            });
+        }
+    }
 }
 
 /// Everything that can refuse, before the first write.

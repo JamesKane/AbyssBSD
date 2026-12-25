@@ -425,12 +425,19 @@ impl SiPower {
         self.on_engines.store(up, Ordering::Release);
     }
 
-    /// Takes the state, for a reset of the GPU: until
-    /// [`SiPower::start_over`], nothing here reads its registers.
-    pub(super) fn set_aside(&self, s: &Sleepable) -> Option<Power> {
-        let power = self.take_waiting(s)?;
+    /// Shuts power management down for a reset of the GPU. Until
+    /// [`SiPower::start_over`], nothing here reads its registers. Whether it
+    /// could: not while something else has it.
+    pub(super) fn set_aside(&self, s: &Sleepable, gpu: &Aperture) -> bool {
+        let Some(mut power) = self.take_waiting(s) else {
+            return false;
+        };
         *self.clocks.lock() = None;
-        Some(power)
+        if matches!(power, Power::Running(_)) {
+            self.with_machine(s, gpu, |machine| power.shut_down_for_reset(machine));
+            self.log(format_args!("power: for a reset: {}", describe(&power)));
+        }
+        true
     }
 
     /// After [`SiPower::set_aside`]: power management has not run on this GPU
