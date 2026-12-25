@@ -7191,6 +7191,48 @@ mod user_memory {
     }
 
     ktest! {
+        fn held_pages_outlive_their_mapping() {
+            let s = cx();
+            let before = settled_free_pages(&s);
+            let space = AddressSpace::new().unwrap();
+            enter(&space);
+            let len = 3 * 4096 + 100;
+            let a = space.map_anonymous(&s, None, HINT, 4 * PAGE, Prot::RW).unwrap().get();
+            let data: alloc::vec::Vec<u8> = (0..len).map(|i| u8::try_from(i % 251).unwrap()).collect();
+            copy_out(a + 200, &data).unwrap();
+            let read = |held: &crate::mm::held::HeldPages| {
+                let mut out = alloc::vec![0; held.len()];
+                let mut done = 0;
+                while done < out.len() {
+                    let run = held.bytes(done);
+                    run.read(&mut out[done..done + run.len()]);
+                    done += run.len();
+                }
+                out
+            };
+            let one = space.hold(&s, a + 200, len).unwrap().expect("ordinary memory");
+            let two = space.hold(&s, a + 200, len).unwrap().expect("held twice");
+            assert!(read(&one) == data);
+            // Unmapped, and other memory in its place: that begins as zeros,
+            // and what is written there is not seen here.
+            space.unmap(&s, VirtAddr::new(a)..VirtAddr::new(a + 4 * PAGE)).unwrap();
+            let again = space.map_anonymous(&s, None, VirtAddr::new(a), 4 * PAGE, Prot::RW);
+            let again = again.unwrap().get();
+            assert_eq!(read_u64(again + 4096), Ok(0));
+            copy_out(again, &[0xaa; 4096]).unwrap();
+            assert!(read(&one) == data);
+            drop(one);
+            assert!(read(&two) == data, "one hold of two is left");
+            // The space goes first, then the last hold.
+            leave();
+            drop(space);
+            assert!(read(&two) == data);
+            drop(two);
+            assert_eq!(settled_free_pages(&s), before);
+        }
+    }
+
+    ktest! {
         fn user_memory_faults_in_through_copies() {
             let s = cx();
             let before = settled_free_pages(&s);

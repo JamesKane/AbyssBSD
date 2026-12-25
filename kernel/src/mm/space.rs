@@ -320,6 +320,9 @@ unsafe impl PageOps for KernelPages {
     }
 
     fn free(&self, pfn: Pfn) {
+        if super::held::defer(pfn) {
+            return;
+        }
         OBJECT_PAGES.add(-1, core::sync::atomic::Ordering::Relaxed);
         super::mapped::freeing(pfn.addr());
         let kept = self
@@ -362,6 +365,12 @@ unsafe impl PageOps for KernelPages {
 }
 
 static PAGES: KernelPages = KernelPages;
+
+/// Frees frame `pfn`, which its object let go while it was held and nobody
+/// holds any more.
+pub(super) fn free_object_page(pfn: Pfn) {
+    PAGES.free(pfn);
+}
 
 /// The physical page operations `vm` objects use.
 pub(crate) fn page_ops() -> &'static dyn PageOps {
@@ -2036,6 +2045,69 @@ impl AddressSpace {
             .lock()
             .translate(&mut Frames, va)
             .is_some_and(|t| t.attrs.user && (access != Access::Write || t.attrs.write))
+    }
+
+    /// The pages of the `len` bytes at `start`, held for reading whatever
+    /// happens to them here, those that are not mapped faulted in
+    /// (`vm_fault_quick_hold_pages`). `None` where there is memory that
+    /// cannot be held (a device's).
+    ///
+    /// # Errors
+    ///
+    /// The fault of a page that cannot be had.
+    pub(crate) fn hold(
+        &self,
+        s: &Sleepable,
+        start: u64,
+        len: usize,
+    ) -> Result<Option<super::held::HeldPages>, FaultError> {
+        let end = start
+            .checked_add(len as u64)
+            .filter(|&e| e <= USER_END)
+            .ok_or(FaultError::NotMapped)?;
+        let first = start & !(PAGE_SIZE - 1);
+        let mut held =
+            super::held::HeldPages::new(usize::try_from(start - first).unwrap_or(0), len);
+        // A page just faulted in may be gone again: not for ever.
+        for _ in 0..4 * super::held::HeldPages::MOST {
+            let missing = {
+                let map = self.map.lock(s);
+                let tables = self.tables.lock();
+                // How far the entry last looked at reaches.
+                let mut known = 0;
+                loop {
+                    let at = first + held.pages() as u64 * PAGE_SIZE;
+                    if at >= end {
+                        return Ok(Some(held));
+                    }
+                    let va = VirtAddr::new(at);
+                    if at >= known {
+                        let Some(e) = map.entry(va) else {
+                            break va;
+                        };
+                        // What the entry allows is the page table's to say
+                        // (`pmap_extract_and_hold`): memory mapped for
+                        // writing alone can be read all the same.
+                        match e.object() {
+                            Some(o) if !o.is_ordinary() => return Ok(None),
+                            Some(_) => {}
+                            None => break va,
+                        }
+                        known = e.range().end.get();
+                    }
+                    let Some(t) = tables.translate(&mut Frames, va).filter(|t| t.attrs.user) else {
+                        break va;
+                    };
+                    // SAFETY: mapped by these tables, whose lock is held, for
+                    // an entry whose object and those it shadows are ordinary.
+                    if !unsafe { held.push(Pfn::containing(t.pa)) } {
+                        return Ok(None);
+                    }
+                }
+            };
+            self.fault(s, missing, Access::Read)?;
+        }
+        Ok(None)
     }
 
     /// How `va`'s page is mapped, if it is (`pmap_mincore`'s lookup).

@@ -2341,6 +2341,14 @@ impl Object {
         self.device.is_some() || self.combining()
     }
 
+    /// Whether every page a mapping of it can reach is memory of an object's
+    /// own, mapped write-back: no device's and no write-combined one, here
+    /// or in an object it shadows.
+    #[must_use]
+    pub fn is_ordinary(&self) -> bool {
+        !self.is_typed() && !self.over_typed
+    }
+
     /// Whether this is a device's memory.
     #[must_use]
     pub fn is_device(&self) -> bool {

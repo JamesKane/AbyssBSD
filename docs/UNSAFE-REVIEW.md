@@ -5171,3 +5171,21 @@ tested, not reviewed again.
 
 After the review: a slab's mapped pages come from the kernel zone while it has any (`map_fresh_slab`), as taken from the
 objects' zone they starved processes when every slab was mapped. The same `map_frames`, another source of frames.
+
+## Large pipe writes from the writer's pages (2026-12-24)
+
+A review agent (Claude Opus 5.6), reading only, one round of the uncommitted change. The fixes are the author's, tested,
+not reviewed again.
+
+### kernel/src/mm/held.rs
+- Invariants: a frame with a hold is not freed: `PageOps::free`, the one way an object's write-back page is freed, asks
+  `held::defer`, and the last hold's end frees it. A hold begins only with the page mapped and the lock of the table that
+  maps it held, on a page of an ordinary object (`Object::is_ordinary`), so before whoever frees it has taken the last
+  mapping away. `HOLDS` is raised before a frame's count and lowered after it.
+- Findings:
+  - COMMENT an address space that goes with its mappings takes no lock for them: its last reference orders the two.
+    Resolution: said.
+
+### kernel/src/mm/space.rs (`AddressSpace::hold`, `KernelPages::free`)
+- Invariants: the pages pushed are translations of the locked table, for an entry whose objects are ordinary.
+- Findings: none unsound. A page mapped for writing alone was refused; the table decides now, as FreeBSD's does.
