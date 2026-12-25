@@ -15,7 +15,9 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, size_of};
 
-use crate::arch;
+use hal::uaccess::UserMemory as _;
+
+use crate::arch::user::Memory;
 use crate::mm::space::USER_END;
 
 /// A user address that could not be read or written (`EFAULT`).
@@ -109,12 +111,24 @@ pub(crate) fn bytes_of_mut<T: Plain>(v: &mut T) -> &mut [u8] {
     unsafe { core::slice::from_raw_parts_mut(core::ptr::from_mut(v).cast::<u8>(), size_of::<T>()) }
 }
 
-/// Whether `[addr, addr + len)` lies in the user half.
+/// Whether `[addr, addr + len)` lies in the user half, whatever marks the
+/// program keeps in `addr` ([`Memory::address`]).
 fn in_user(addr: u64, len: usize) -> bool {
     u64::try_from(len)
         .ok()
-        .and_then(|l| addr.checked_add(l))
+        .and_then(|l| Memory::address(addr).checked_add(l))
         .is_some_and(|end| end <= USER_END)
+}
+
+/// What a copy of `len` bytes outside the user half is: an error, but for no
+/// bytes where the architecture looks at the length first.
+#[cold]
+fn outside(len: usize) -> Result<(), Fault> {
+    if len == 0 && !Memory::CHECKS_EMPTY {
+        Ok(())
+    } else {
+        Err(Fault)
+    }
 }
 
 /// Copies `dst.len()` bytes from user address `src`.
@@ -134,11 +148,11 @@ pub(crate) fn copy_in(dst: &mut [u8], src: u64) -> Result<(), Fault> {
 #[inline]
 pub(crate) unsafe fn copy_in_raw(dst: *mut u8, len: usize, src: u64) -> Result<(), Fault> {
     if !in_user(src, len) {
-        return Err(Fault);
+        return outside(len);
     }
     // SAFETY: `dst` is writable for `len` bytes (the caller's contract),
     // and the user range was checked above.
-    unsafe { arch::user::copy_from_user(dst, src, len) }.map_err(|_| Fault)
+    unsafe { Memory::copy_in(dst, src, len) }.map_err(|_| Fault)
 }
 
 /// Copies `src` to user address `dst`.
@@ -155,22 +169,22 @@ pub(crate) fn copy_out(dst: u64, src: &[u8]) -> Result<(), Fault> {
 /// structure of C's, its padding and all).
 pub(crate) unsafe fn copy_out_raw(dst: u64, src: *const u8, len: usize) -> Result<(), Fault> {
     if !in_user(dst, len) {
-        return Err(Fault);
+        return outside(len);
     }
     // SAFETY: `src` is readable for `len` bytes (the caller's contract), and
     // the user range was checked above.
-    unsafe { arch::user::copy_to_user(dst, src, len) }.map_err(|_| Fault)
+    unsafe { Memory::copy_out(dst, src, len) }.map_err(|_| Fault)
 }
 
 /// Copies a page's bytes (which may be changing: no slice of them is
 /// made) to user address `dst`.
 pub(crate) fn copy_out_page(dst: u64, src: vm::object::PageBytes<'_>) -> Result<(), Fault> {
     if !in_user(dst, src.len()) {
-        return Err(Fault);
+        return outside(src.len());
     }
     // SAFETY: `src` is readable for its length (its type), and the user
     // range was checked above.
-    unsafe { arch::user::copy_to_user(dst, src.as_ptr(), src.len()) }.map_err(|_| Fault)
+    unsafe { Memory::copy_out(dst, src.as_ptr(), src.len()) }.map_err(|_| Fault)
 }
 
 /// Fills a page's bytes from user address `src`.
@@ -248,7 +262,7 @@ pub(crate) fn copy_in_str_uninit(
         let piece = &mut buf[done..done + n];
         // SAFETY: `piece` is writable for `n` bytes, and the user range
         // was checked above.
-        unsafe { arch::user::copy_from_user(piece.as_mut_ptr().cast::<u8>(), at, n) }
+        unsafe { Memory::copy_in(piece.as_mut_ptr().cast::<u8>(), at, n) }
             .map_err(|_| StrError::Fault)?;
         // SAFETY: the copy just initialized all `n` bytes of `piece`.
         let piece = unsafe { core::slice::from_raw_parts(piece.as_ptr().cast::<u8>(), n) };
@@ -349,55 +363,51 @@ impl<T: Plain> UserPtr<T> {
     }
 }
 
-/// Whether a word of `size` bytes at `addr` may be accessed as one: in the
-/// user half, and on arm64 aligned (its exclusive accesses fault
-/// otherwise, which FreeBSD reports as `EFAULT`; amd64 takes any).
-fn word_ok(addr: u64, size: usize) -> bool {
-    in_user(addr, size) && (cfg!(target_arch = "x86_64") || addr.is_multiple_of(size as u64))
-}
+// A single word need not be aligned: where the instruction asks for it
+// (arm64's compare and swap), it may fault, and that is `EFAULT` too.
 
 /// Reads the 32-bit word at `addr` in one access (FreeBSD's `fueword32`).
 pub(crate) fn load_u32(addr: u64) -> Result<u32, Fault> {
-    if !word_ok(addr, 4) {
+    if !in_user(addr, 4) {
         return Err(Fault);
     }
     // SAFETY: the range was checked above.
-    unsafe { arch::user::load_u32(addr) }.map_err(|_| Fault)
+    unsafe { Memory::load_u32(addr) }.map_err(|_| Fault)
 }
 
 /// Reads the 64-bit word at `addr` in one access (`fueword`).
 pub(crate) fn load_u64(addr: u64) -> Result<u64, Fault> {
-    if !word_ok(addr, 8) {
+    if !in_user(addr, 8) {
         return Err(Fault);
     }
     // SAFETY: the range was checked above.
-    unsafe { arch::user::load_u64(addr) }.map_err(|_| Fault)
+    unsafe { Memory::load_u64(addr) }.map_err(|_| Fault)
 }
 
 /// Writes the 32-bit word at `addr` in one access (`suword32`).
 pub(crate) fn store_u32(addr: u64, v: u32) -> Result<(), Fault> {
-    if !word_ok(addr, 4) {
+    if !in_user(addr, 4) {
         return Err(Fault);
     }
     // SAFETY: the range was checked above.
-    unsafe { arch::user::store_u32(addr, v) }.map_err(|_| Fault)
+    unsafe { Memory::store_u32(addr, v) }.map_err(|_| Fault)
 }
 
 /// Compare-and-swap on the 32-bit word at `addr` (`casueword32`): returns
 /// what it held, `old` exactly when it now holds `new`.
 pub(crate) fn cas_u32(addr: u64, old: u32, new: u32) -> Result<u32, Fault> {
-    if !word_ok(addr, 4) {
+    if !in_user(addr, 4) {
         return Err(Fault);
     }
     // SAFETY: the range was checked above.
-    unsafe { arch::user::cas_u32(addr, old, new) }.map_err(|_| Fault)
+    unsafe { Memory::cas_u32(addr, old, new) }.map_err(|_| Fault)
 }
 
 /// [`cas_u32`] on a 64-bit word (`casueword`).
 pub(crate) fn cas_u64(addr: u64, old: u64, new: u64) -> Result<u64, Fault> {
-    if !word_ok(addr, 8) {
+    if !in_user(addr, 8) {
         return Err(Fault);
     }
     // SAFETY: the range was checked above.
-    unsafe { arch::user::cas_u64(addr, old, new) }.map_err(|_| Fault)
+    unsafe { Memory::cas_u64(addr, old, new) }.map_err(|_| Fault)
 }

@@ -2458,18 +2458,8 @@ impl Process {
         }
         // The old image's hardware breakpoints and watchpoints mean nothing in the new one.
         crate::ptrace::clear_dbregs();
-        // The new image starts with clear FP registers and SVE not yet
-        // started (FreeBSD's `vfp_reset_state`).
-        #[cfg(target_arch = "aarch64")]
-        match crate::signal::FpuImage::zeroed() {
-            // SAFETY: the image is all zeros: the initial state.
-            Some(clear) => unsafe { clear.load() },
-            // No memory for an image: the registers stay.
-            None => arch::fpu::stop_sve(),
-        }
         // The new image starts with the initial FP state, as FreeBSD's
-        // `exec_setregs` (`fpstate_drop`).
-        #[cfg(target_arch = "x86_64")]
+        // `exec_setregs` (`fpstate_drop`, `vfp_reset_state`).
         sched::fpu_drop();
         self.layout.set(image.layout);
         *frame = TrapFrame::user(image.entry, image.sp, image.arg);
@@ -3738,10 +3728,6 @@ fn enter(s: &Sleepable, arg: usize) -> ! {
     // `sched::owner_at` cast to (this is the only call with a value); no
     // borrow of an older value is live, the thread having had none.
     unsafe { sched::set_owner(Some(thread)) };
-    // A forked thread has its creator's FP registers, but has not started
-    // SVE (FreeBSD's `vfp_new_thread`).
-    #[cfg(target_arch = "aarch64")]
-    arch::fpu::stop_sve();
     sched::current().request_ast(crate::signal::AST_SUSPEND);
     UserThread::with_current(crate::signal::recheck);
     let mut frame = frame;

@@ -11,6 +11,8 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use hal::fpstate::FpUnit;
+
 use crate::cpu;
 
 /// x87 | SSE | AVX | AVX-512 opmask, upper ZMM0-15, ZMM16-31.
@@ -37,7 +39,7 @@ fn has_xsave() -> bool {
 /// # Safety
 ///
 /// Call once per CPU, before any thread with FP state runs on it.
-pub unsafe fn init_cpu(boot: bool) {
+unsafe fn init_cpu(boot: bool) {
     let mut cr4 = cpu::cr4() | CR4_OSFXSR | CR4_OSXMMEXCPT;
     if has_xsave() {
         cr4 |= CR4_OSXSAVE;
@@ -81,20 +83,52 @@ pub fn area_size() -> usize {
     AREA_SIZE.load(Ordering::Relaxed)
 }
 
-/// What the save area holds, for diagnostics.
+/// The components a save area holds (`XCR0`), 0 without XSAVE.
 #[must_use]
-pub fn describe() -> (&'static str, u64) {
-    let xcr0 = XCR0.load(Ordering::Relaxed);
-    let name = if xcr0 & 0xe0 == 0xe0 {
-        "XSAVE (x87, SSE, AVX, AVX-512)"
-    } else if xcr0 & 4 != 0 {
-        "XSAVE (x87, SSE, AVX)"
-    } else if xcr0 != 0 {
-        "XSAVE (x87, SSE)"
-    } else {
-        "FXSAVE"
-    };
-    (name, xcr0)
+pub fn xcr0() -> u64 {
+    XCR0.load(Ordering::Relaxed)
+}
+
+/// The kernel's view of all this.
+#[derive(Debug)]
+pub struct Fpu;
+
+impl FpUnit for Fpu {
+    /// `copy_thread`.
+    const THREADS_INHERIT: bool = true;
+
+    unsafe fn init_cpu(boot: bool) {
+        // SAFETY: per the caller's contract.
+        unsafe { init_cpu(boot) }
+    }
+
+    /// Each loads the boot CPU's `XCR0`, or faults there.
+    fn cpus_agree() -> bool {
+        true
+    }
+
+    /// Called by #NM (`fpudna`).
+    fn set_loader(load: fn() -> bool) {
+        crate::trap::set_device_not_available(load);
+    }
+
+    fn describe(out: &mut dyn core::fmt::Write) -> core::fmt::Result {
+        let xcr0 = xcr0();
+        let kind = if xcr0 & 0xe0 == 0xe0 {
+            "XSAVE (x87, SSE, AVX, AVX-512)"
+        } else if xcr0 & 4 != 0 {
+            "XSAVE (x87, SSE, AVX)"
+        } else if xcr0 != 0 {
+            "XSAVE (x87, SSE)"
+        } else {
+            "FXSAVE"
+        };
+        write!(
+            out,
+            "{kind}, XCR0 {xcr0:#x}, {} byte save areas",
+            area_size()
+        )
+    }
 }
 
 /// Whether AVX registers exist.

@@ -78,7 +78,7 @@ fn user_ds() -> u64 {
 
 /// Whether the FPU saves with XSAVE (a header after the legacy area).
 fn xsave() -> bool {
-    crate::arch::fpu::describe().1 != 0
+    crate::arch::fpu::xcr0() != 0
 }
 
 /// The thread's registers as an `mcontext_t`, with the FPU's legacy part,
@@ -177,7 +177,7 @@ pub(super) fn sendsig(frame: &mut TrapFrame, d: &Delivery<'_>) -> Result<(), ()>
         copy_out(xstate_at, xstate).map_err(|_| ())?;
     }
     // The handler starts with a clean FPU (FreeBSD's `fpstate_drop`).
-    FpuImage::load_initial().ok_or(())?;
+    sched::fpu_drop();
     frame.rsp = sfp;
     frame.rip = d.trampoline;
     frame.rflags &= !(RFLAGS_TF | RFLAGS_DF);
@@ -223,7 +223,11 @@ pub(super) fn set_io_access(frame: &mut TrapFrame, on: bool) {
 /// Checks `mc` and puts its registers in `frame`; the FP state and FS
 /// base it carries are for the thread to load (`sigreturn`, `setcontext`,
 /// `thr_create`). On an error nothing has changed.
-pub(crate) fn prepare_context(frame: &mut TrapFrame, mc: &McontextX86) -> Result<Prepared, Errno> {
+pub(crate) fn prepare_context(
+    frame: &mut TrapFrame,
+    mc: &McontextX86,
+    _new_thread: bool,
+) -> Result<Prepared, Errno> {
     if mc.mc_len != size_of::<McontextX86>() as i64 || mc.mc_flags & !MC_FLAG_MASK != 0 {
         return Err(Errno::EINVAL);
     }
@@ -299,7 +303,7 @@ fn fpu_image(mc: &McontextX86) -> Result<Option<FpuImage>, Errno> {
     let mxcsr = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]) & mask;
     bytes[24..28].copy_from_slice(&mxcsr.to_le_bytes());
     if xsave() {
-        let xcr0 = crate::arch::fpu::describe().1;
+        let xcr0 = crate::arch::fpu::xcr0();
         let ext = bytes.len() - LEGACY;
         let mut bv = xcr0 & 0x3;
         if mc.mc_flags & MC_HASFPXSTATE != 0 {

@@ -156,6 +156,10 @@ impl hal::frame::UserFrame for TrapFrame {
         None
     }
 
+    /// It is `TPIDR_EL0`.
+    #[inline]
+    fn set_thread_pointer(&mut self, _: u64) {}
+
     fn set_step(&mut self, on: bool) -> bool {
         let was = self.spsr & SPSR_STEP != 0;
         if on {

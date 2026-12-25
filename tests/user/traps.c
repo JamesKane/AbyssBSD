@@ -17,9 +17,13 @@
 #include <sys/wait.h>
 
 #include <machine/cpufunc.h>
+#ifdef __amd64__
+#include <machine/specialreg.h>
+#endif
 
 #include <setjmp.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -114,6 +118,23 @@ do_sse(void)
 	    "xmm0");
 }
 
+/*
+ * QEMU's own emulation of an x86 CPU, not KVM's or bhyve's: it raises no
+ * unmasked SSE or x87 stack exception and no alignment check, and takes a
+ * bad stack address for any other.
+ */
+static bool
+emulated(void)
+{
+	u_int r[4];
+
+	do_cpuid(1, r);
+	if ((r[2] & CPUID2_HV) == 0)
+		return (false);
+	do_cpuid(0x40000000, r);
+	return (memcmp(&r[1], "TCGTCGTCGTCG", 12) == 0);
+}
+
 /* Pops an empty x87 stack: invalid too, but the stack is the better answer. */
 static void __attribute__((noinline))
 do_x87_stack(void)
@@ -138,6 +159,7 @@ machine(void)
 		{ "underflow", 1e-38f, 1e10f, 4, FPE_FLTUND },
 		{ "inexact", 1.0f, 3.0f, 5, FPE_FLTRES },
 	};
+	const bool real = !emulated();
 	char what[64];
 	unsigned int i;
 
@@ -146,16 +168,22 @@ machine(void)
 	expect("hlt", do_hlt, SIGBUS, BUS_OBJERR, PC(hlt), 9);
 	expect("a non-canonical load", do_far_load, SIGBUS, BUS_OBJERR,
 	    PC(far_load), 9);
-	expect("a non-canonical stack load", do_far_stack, SIGBUS, BUS_ADRERR,
-	    PC(far_stack), 27);
+	if (!real)
+		printf("traps: an emulated CPU: some checks left out\n");
+	if (real)
+		expect("a non-canonical stack load", do_far_stack, SIGBUS, BUS_ADRERR,
+		    PC(far_stack), 27);
 	expect("a division by zero", do_divide, SIGFPE, FPE_INTDIV, PC(divide),
 	    18);
-	expect("an alignment check", do_unaligned, SIGBUS, BUS_ADRALN,
-	    PC(unaligned), 14);
+	if (real)
+		expect("an alignment check", do_unaligned, SIGBUS, BUS_ADRALN,
+		    PC(unaligned), 14);
 	expect("a step of its own", do_step, SIGTRAP, TRAP_TRACE, PC(step), 10);
 	expect("icebp", do_icebp, SIGTRAP, TRAP_TRACE, PC(icebp), 10);
-	expect("an empty x87 stack", do_x87_stack, SIGFPE, FPE_FLTSUB, ANY, 6);
-	for (i = 0; i < nitems(fp); i++) {
+	if (real)
+		expect("an empty x87 stack", do_x87_stack, SIGFPE, FPE_FLTSUB,
+		    ANY, 6);
+	for (i = 0; real && i < nitems(fp); i++) {
 		fa = fp[i].a;
 		fb = fp[i].b;
 		csr = 0x1f80 & ~(1u << (7 + fp[i].bit));

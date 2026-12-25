@@ -1922,7 +1922,7 @@ FILES: 48 reviewed of 48
     contract asks for initialized values; the comment speaks only of the size. Nothing reads the
     bytes before `copy_in` writes them, so it works, but the sound form is the one
     `copy_in_str_uninit` already uses: pass the pointer (or a `&mut [MaybeUninit<u8>]`) to
-    `arch::user::copy_from_user` directly.
+    the arch crate's copy routine directly.
     - Resolution: fixed (the pointer goes to the copy routine, `copy_in_raw`; no slice over uninitialized bytes).
 
 ### kernel/src/uthread.rs
@@ -5234,3 +5234,52 @@ A review agent (Claude Opus 5.6), reading only, one round of the uncommitted cha
 
 ### kernel/src/firmware.rs (`call`)
 - The `unsafe` block is unchanged; the FP state it runs with is now the initial one.
+
+## User memory, floating point and tagged addresses (2026-12-25)
+
+A review agent (Claude Opus 5.6), reading only, one round of the uncommitted change. The fixes are the author's, tested,
+not reviewed again.
+
+### arch/hal/src/fpstate.rs
+- A contract only; see the next.
+
+### arch/hal/src/uaccess.rs
+- Invariants: the traits hold the contract the arch crates' functions had; no code. "In the user half" is of the address
+  without the marks the CPU can be told to ignore.
+- Findings: COMMENT what RISC-V's new threads get, and when the loader is called. Resolution: reworded.
+
+### arch/x86_64/src/user.rs, arch/aarch64/src/user.rs
+- Invariants: the routines are as they were. arm64's copies, loads and stores run with the program's rights (`ldtr`,
+  `sttr`); its compare and swap does not, and relies on the caller's range check. `address` removes bits 56 to 63 and
+  keeps bit 55, so no address of the kernel's half passes for a program's.
+- Findings: none.
+
+### kernel/src/uaccess.rs
+- Invariants: every range is checked without its tag; the sum of start and length is checked for overflow and cannot reach
+  the tag. A word that is not aligned is tried, and its alignment fault lands on the fixup.
+- Findings: the compare and swap's alignment fault had no test. Resolution: `userstate.c` locks at every offset.
+
+### arch/aarch64/src/mmu.rs (`activate`)
+- Invariants: `TBI0` belongs to the space and may be cached with a TLB entry, so no walk sees one space's `TBI0` with the
+  other's tag. The kernel uses no lower half address in between.
+- Findings:
+  - BUG (suspected, not seen) the new tag was written before the new `TBI0`, with walks on. Resolution: where `TBI0`
+    changes, walks are off (`EPD0`) while both are written.
+
+### arch/aarch64/src/fpu.rs, arch/x86_64/src/fpu.rs, sys/sched/src/fpu.rs, arch/*/src/lib.rs (`fpu::fork`)
+- Invariants: `fork_area` writes one word inside an area nobody else has. `drop_state` for arm64 initializes and loads the
+  running thread's own area with interrupts masked, so no switch saves over it or loads half of it. What SVE adds to a
+  child's area is never seen: SVE traps until it starts, which clears it.
+- Findings:
+  - BUG (older) `thr_create` gave the new thread its creator's having started SVE. Resolution: `prepare_context` knows a new
+    thread, which has not, and may not have an SVE context either.
+
+### kernel/src/mm/space.rs, kernel/src/fs/uio.rs
+- Invariants: `place` is the only way from a program's address to a place in a space. The marks setting is made before a
+  space is first loaded and copied to a forked child before it runs.
+- Findings:
+  - BUG `UserIo::prefault` (file systems that take no faults: ZFS) looked a tagged address up as it was, `EFAULT` where the
+    page was not there. Resolution: it asks `place`; checked with UFS made to use that path.
+
+### kernel/src/threads.rs, kernel/src/proc.rs, kernel/src/signal/mod.rs, arch/x86_64/src/trap.rs, kernel/src/syscall/event.rs
+- No new `unsafe`: calls by the traits' names, and `poll`'s slice also of no entries, from a `Vec`'s own pointer.

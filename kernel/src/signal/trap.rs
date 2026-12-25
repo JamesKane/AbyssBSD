@@ -87,8 +87,11 @@ pub(super) trait UserTrap {
 /// Why the VM refused `address` for `access`, as a signal and its code
 /// (`None`: it resolves now, a race with another thread).
 fn page_fault(s: &Sleepable, p: &Process, address: u64, access: Access) -> Option<(u32, i32)> {
-    let va = addr::VirtAddr::new(address);
-    Some(match p.space().fault(s, va, access) {
+    let space = p.space();
+    let Some(va) = space.place(address) else {
+        return Some((SIGSEGV, SEGV_MAPERR));
+    };
+    Some(match space.fault(s, va, access) {
         Ok(()) => return None,
         Err(FaultError::NotMapped) => (SIGSEGV, SEGV_MAPERR),
         Err(FaultError::Protection) => (SIGSEGV, SEGV_ACCERR),

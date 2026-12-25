@@ -286,18 +286,18 @@ impl vfs::Uio for UserIo {
             .min(max)
             .min(self.resid);
         let page = vm::PAGE_SIZE;
-        let start = v.iov_base & !(page - 1);
-        let end = v
-            .iov_base
-            .checked_add(len as u64)
-            .and_then(|e| e.checked_next_multiple_of(page))
-            .ok_or(Errno::EFAULT)?;
         let access = if write {
             vm::fault::Access::Write
         } else {
             vm::fault::Access::Read
         };
         crate::mm::space::AddressSpace::with_current(|space| {
+            let base = space.place(v.iov_base).ok_or(Errno::EFAULT)?.get();
+            let start = base & !(page - 1);
+            let end = base
+                .checked_add(len as u64)
+                .and_then(|e| e.checked_next_multiple_of(page))
+                .ok_or(Errno::EFAULT)?;
             for at in (start..end).step_by(usize::try_from(page).unwrap_or(4096)) {
                 let va = addr::VirtAddr::new(at);
                 if !space.maps_now(va, access) {

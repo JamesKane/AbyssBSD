@@ -7,6 +7,8 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use addr::{PhysAddr, VirtAddr};
 use hal::mmu::{Paging, SpaceTag};
 
+use crate::cpu::read_sysreg;
+
 /// The memory management unit of an Arm CPU, with a 4 KiB granule and 48-bit
 /// addresses.
 #[derive(Debug)]
@@ -14,6 +16,8 @@ pub enum Mmu {}
 
 /// `TCR_EL1.EPD0`: no TTBR0 walks.
 const TCR_EPD0: u64 = 1 << 7;
+/// `TCR_EL1.TBI0`: the top byte of a lower half address is ignored.
+const TCR_TBI0: u64 = 1 << 37;
 
 /// A CPU here needs each broadcast invalidation followed by another
 /// (`pmap_multiple_tlbi`).
@@ -248,22 +252,41 @@ impl Paging for Mmu {
         finish_broadcast();
     }
 
-    /// Turns walks of the lower half on.
+    /// Turns walks of the lower half on. `TBI0` may be cached in the TLB
+    /// with an entry, so no walk may use one space's with the other's tag:
+    /// where it changes, walks are off while both registers are written.
     #[inline]
-    unsafe fn activate(root: PhysAddr, tag: SpaceTag) {
-        // SAFETY: per the caller's contract; only the lower half changes.
+    unsafe fn activate(root: PhysAddr, tag: SpaceTag, ignore_marks: bool) {
+        let ttbr = root.get() | asid(tag);
+        let old = read_sysreg!("tcr_el1");
+        let marks = if ignore_marks { TCR_TBI0 } else { 0 };
+        let new = old & !(TCR_EPD0 | TCR_TBI0) | marks;
+        // SAFETY: per the caller's contract; only the lower half changes,
+        // and the kernel uses no address of it in between.
         unsafe {
-            asm!(
-                "msr ttbr0_el1, {ttbr}",
-                "mrs {tcr}, tcr_el1",
-                "bic {tcr}, {tcr}, {epd0}",
-                "msr tcr_el1, {tcr}",
-                "isb",
-                ttbr = in(reg) root.get() | asid(tag),
-                tcr = out(reg) _,
-                epd0 = in(reg) TCR_EPD0,
-                options(nostack),
-            );
+            if (old ^ new) & TCR_TBI0 != 0 {
+                asm!(
+                    "msr tcr_el1, {off}",
+                    "isb",
+                    "msr ttbr0_el1, {ttbr}",
+                    "isb",
+                    "msr tcr_el1, {new}",
+                    "isb",
+                    off = in(reg) old | TCR_EPD0,
+                    ttbr = in(reg) ttbr,
+                    new = in(reg) new,
+                    options(nostack),
+                );
+            } else {
+                asm!(
+                    "msr ttbr0_el1, {ttbr}",
+                    "msr tcr_el1, {new}",
+                    "isb",
+                    ttbr = in(reg) ttbr,
+                    new = in(reg) new,
+                    options(nostack),
+                );
+            }
         }
     }
 

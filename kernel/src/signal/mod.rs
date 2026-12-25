@@ -616,24 +616,15 @@ impl FpuImage {
                 core::ptr::NonNull::new(fresh)?
             }
         };
-        // SAFETY: a zeroed area of the size and alignment the HAL needs.
-        #[cfg(target_arch = "aarch64")]
-        unsafe {
-            hal::fpu::save(ptr.as_ptr());
-        }
         // The thread's state wherever it is: in the registers, or in its
         // area (nothing is loaded to get it).
-        // SAFETY: as above.
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            sched::fpu_read(ptr.as_ptr());
-        }
+        // SAFETY: a zeroed area of the size and alignment the HAL needs.
+        unsafe { sched::fpu_read(ptr.as_ptr()) };
         Some(Self { ptr, len })
     }
 
     /// An image of nothing: every byte zero, for a caller that sets all
     /// of it (no registers are saved).
-    #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
     pub(crate) fn zeroed() -> Option<Self> {
         let len = hal::fpu::area_size();
         let cached =
@@ -661,15 +652,6 @@ impl FpuImage {
         static CACHE: [core::sync::atomic::AtomicPtr<u8>; hal::MAX_CPUS] =
             [const { core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()) }; hal::MAX_CPUS];
         &CACHE[hal::cpu_id().0 as usize % hal::MAX_CPUS]
-    }
-
-    /// Gives the thread the initial state (a handler starts with a clean
-    /// FPU: FreeBSD's `fpstate_drop`). On amd64 nothing is loaded: the
-    /// thread's first FP/SIMD instruction does it.
-    #[cfg(target_arch = "x86_64")]
-    pub(super) fn load_initial() -> Option<()> {
-        sched::fpu_drop();
-        Some(())
     }
 
     /// Replaces the image with the initial state.
@@ -706,26 +688,17 @@ impl FpuImage {
         unsafe { core::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
     }
 
-    /// Makes the image the thread's FP state (loaded into this CPU's
-    /// registers on arm64).
+    /// Makes the image the thread's FP state.
     ///
     /// # Safety
     ///
     /// The image must be one the CPU loads without faulting: a saved or
     /// initial state, changed only in ways the caller checked.
     pub(crate) unsafe fn load(&self) {
-        // SAFETY: per the contract.
-        #[cfg(target_arch = "aarch64")]
-        unsafe {
-            hal::fpu::restore(self.ptr.as_ptr());
-        }
         // Loaded now if the registers are the thread's, else kept for its
         // first instruction.
         // SAFETY: per the contract.
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            sched::fpu_write(self.ptr.as_ptr());
-        }
+        unsafe { sched::fpu_write(self.ptr.as_ptr()) };
     }
 }
 
@@ -796,7 +769,7 @@ pub(crate) fn set_context(
     frame: &mut TrapFrame,
     mc: &abi::ucontext::Mcontext,
 ) -> Result<(), Errno> {
-    prepare_context(frame, mc)?.load();
+    prepare_context(frame, mc, false)?.load();
     Ok(())
 }
 
