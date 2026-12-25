@@ -67,7 +67,7 @@
 34. let everyone use the temporary directories
    chmod 1777 /mnt/abyss-install/tmp /mnt/abyss-install/var/tmp
 35. write the file system table
-   write /mnt/abyss-install/etc/fstab: '# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/abyssefi\t/boot/efi\tmsdosfs\trw\t2\t2\n'
+   write /mnt/abyss-install/etc/fstab: '# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/abyssefi\t/boot/efi\tmsdosfs\trw,failok\t2\t2\n'
 36. load ZFS at boot
    append /mnt/abyss-install/boot/loader.conf: 'zfs_load="YES"\n'
 37. install the otorongo desktop
