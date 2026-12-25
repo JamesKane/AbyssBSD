@@ -14,7 +14,8 @@
 //!   nothing but the power controller's index register; 1 to 5 makes the
 //!   checks and then the steps up to that one (golden settings, memory
 //!   engine, set up, enable, first switch; the first two are made already
-//!   if the engines are up). One run that writes per boot.
+//!   if the engines are up). One run that writes per boot or reset
+//!   ([`super::reset`]).
 //! - `dev.drmn.N.si_allow_display` (write 1 or 0): whether a run may be made
 //!   on a GPU that shows a picture; 0 unless written.
 //! - `dev.drmn.N.si_shutdown` (write 1): shut power management down.
@@ -96,6 +97,9 @@ impl core::fmt::Debug for SiPower {
 }
 
 impl SiPower {
+    /// How long [`SiPower::start_over`] waits: a look takes far less.
+    const WATCH_ENDS_MS: u32 = 5_000;
+
     pub(crate) fn new(name: String, aperture: Weak<Aperture>, gpu: Arc<Turn>) -> Self {
         Self {
             aperture,
@@ -419,6 +423,31 @@ impl SiPower {
             }
         }
         self.on_engines.store(up, Ordering::Release);
+    }
+
+    /// Takes the state, for a reset of the GPU: until
+    /// [`SiPower::start_over`], nothing here reads its registers.
+    pub(super) fn set_aside(&self, s: &Sleepable) -> Option<Power> {
+        let power = self.take_waiting(s)?;
+        *self.clocks.lock() = None;
+        Some(power)
+    }
+
+    /// After [`SiPower::set_aside`]: power management has not run on this GPU
+    /// since it was reset. The watching over the last one ends.
+    pub(super) fn start_over(&self, s: &Sleepable) {
+        self.on_engines.store(false, Ordering::Release);
+        self.put(Power::Untouched);
+        // It would keep the next one's from starting.
+        for _ in 0..Self::WATCH_ENDS_MS {
+            if !self.watching.load(Ordering::Acquire) {
+                return;
+            }
+            self.limit_changed.store(true, Ordering::Release);
+            self.wake.wake_all();
+            bus::manager().sleep_ms(s, 1);
+        }
+        self.log(format_args!("power: the last watching did not end"));
     }
 
     /// Whose jobs a switch of the clocks is to wait for from now on.

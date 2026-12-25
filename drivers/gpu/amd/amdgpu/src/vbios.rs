@@ -154,6 +154,22 @@ impl Image {
             u32_at(&self.bytes, t + 0x0c)?,
         ))
     }
+
+    /// The image with `module` as the board's memory module in the
+    /// firmware-info table (revision 2.2, offset `0x58`), which the
+    /// initialisation table takes the memory's timings by. An image without
+    /// that revision is unchanged.
+    #[must_use]
+    pub fn with_memory_module(&self, module: u8) -> Self {
+        let mut image = self.clone();
+        if let Some(t) = self.data_table(4)
+            && self.bytes.get(t + 2..t + 4) == Some(&[2, 2])
+            && let Some(b) = image.bytes.get_mut(t + 0x58)
+        {
+            *b = module;
+        }
+        image
+    }
 }
 
 #[cfg(test)]

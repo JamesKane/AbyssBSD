@@ -21,6 +21,7 @@ sync = { path = "../../../../sys/sync" }
 sysctl = { path = "../../../../sys/sysctl" }
 vfs = { path = "../../../../sys/vfs" }
 vgapci = { path = "../../vgapci" }
+pci = { path = "../../../../sys/pci" }
 vm = { path = "../../../../sys/vm" }
 
 [lints]
