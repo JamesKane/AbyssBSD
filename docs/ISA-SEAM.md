@@ -1,8 +1,8 @@
 # What `kernel/` uses of the architecture crates
 
-- Status: **the list (backlog X22, step 1), and the first contract of step 2, the page tables.** Contracts 2 to 6
-  are proposed, not decided.
-- Date: 2026-12-24. Sections 1 to 4 describe commit e7e6af37, before the contract; section 7 says what it changed.
+- Status: **the list (backlog X22, step 1), and the first three contracts of step 2: the page tables, the trap frame
+  and the traps.** Contracts 4 to 6 are proposed, not decided.
+- Date: 2026-12-24. Sections 1 to 4 describe commit e7e6af37, before the contracts; sections 7 to 9 say what they changed.
 - Touches: [ARCHITECTURE.md](ARCHITECTURE.md) §3, [ADR-0017](adr/0017-rv64-reference-board-bpi-sm10.md),
   RELEASE2-BACKLOG.md X22
 
@@ -221,3 +221,45 @@ FreeBSD.
 - The entry has to move `sepc` past the `ecall` itself.
 - `syscall/thr.rs`'s `fork_fpu` still asks for x86-64 by name. RV64 copies the creator's FP state too, and would
   silently not. Also contract 4's.
+
+## 9. Contract 3 as built: `UserTrap`
+
+A trait in `kernel/src/signal/trap.rs`, implemented on each arch crate's `TrapReport` in `signal/x86_64.rs` and
+`signal/aarch64.rs`. It is in the kernel and not in `arch/hal` because the answers need the kernel: the saved FP
+registers, the program's memory, the ID registers it is shown. Two operations:
+
+- `number`: `si_trapno`.
+- `classify`: settled (an instruction emulated, SVE started), a page the VM has not resolved, one step done, or a signal
+  with its code and address. A broken machine is fatal there.
+
+What follows from the answer is one function for every architecture. FreeBSD does the same split with one `trap.c` for
+each machine.
+
+**What it saved.** Only 8 of the 337 lines of `kernel/src` that name `target_arch`: there were few, but large. No silent
+"otherwise" was among them.
+
+**What it found.** Writing the answers down meant comparing them with FreeBSD's one by one. `tests/user/traps.c` now checks
+them, and passes on stock 15.2 on both architectures. These were wrong:
+- amd64: alignment checks never came (`CR0.AM` was off), so a program that sets the AC flag ran on.
+- amd64: `CR0.NE` was never set. A CPU starts without it, and an x87 exception is then no trap. The first CPU has what the
+  firmware left; the others start from INIT, and there such an exception hung a virtual machine under KVM. Firmware calls now start with clean FP registers (`fpu_kern_enter`), so that
+  a program's pending exception does not trap in them.
+- amd64: a denormal operand is `FPE_FLTUND` on FreeBSD, and a fault of the x87 stack `FPE_FLTSUB`.
+- arm64: the memory copy and set instructions (FEAT_MOPS) killed the program with `SIGILL` if it moved between their three
+  instructions to a CPU that does them the other way. They start again now.
+- arm64: an unaligned access reported the address and not the instruction; an illegal state and an unknown exception were
+  `SIGILL` and not `SIGBUS`; a failed branch target or pointer authentication had the wrong code; a trapped floating-point
+  exception that does not say which it was had code 0.
+- arm64: `svc` with a number other than 0 made a system call. It is `SIGILL`.
+- arm64: cleaning the cache of a read-only page that was not there yet was taken for a write, and refused. By reading:
+  QEMU's emulation does not fault there.
+- Both: a trap that only a broken machine raises (a machine check, a double fault) became a signal on amd64. It is fatal
+  now, as on FreeBSD and as it was on arm64.
+
+**What it found for RV64:**
+- The page fault answer takes any address, so its check of the address range has no place here: the VM says `SEGV_MAPERR`.
+- The first FP instruction arrives as an illegal instruction; FreeBSD starts the FP state and runs it again, which is
+  `Settled`.
+- Access faults report the instruction's address with `BUS_ADRERR`, and an exception FreeBSD does not know panics.
+- `TrapReport` itself (`pc`, `frame_pointer`, its text) and the backtrace functions are mirrored, not declared. A third
+  architecture does not build without them, so they can wait.

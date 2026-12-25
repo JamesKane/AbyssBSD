@@ -21,11 +21,16 @@
 use core::mem::offset_of;
 
 use abi::errno::Errno;
-use abi::signal::StackT;
+use abi::signal::code::*;
+use abi::signal::{SIGBUS, SIGFPE, SIGILL, SIGTRAP, StackT};
 use abi::ucontext::*;
 
+use vm::fault::Access;
+
+use super::trap::{Cause, UserTrap};
 use super::{Delivery, FpuImage, Prepared};
-use crate::arch::trap::TrapFrame;
+use crate::arch::TrapReport;
+use crate::arch::trap::{FaultStatus, Trap, TrapFrame};
 use crate::uaccess::{Plain, UserPtr};
 use hal::frame::UserFrame;
 
@@ -302,5 +307,172 @@ fn sve_context(mut ptr: u64) -> Result<Option<u64>, Errno> {
             _ => return Err(Errno::EINVAL),
         }
         ptr = ptr.wrapping_add(u64::from(size));
+    }
+}
+
+/// The exception classes `Trap` has no name for (`EXCP_` in
+/// `<machine/armreg.h>`).
+mod class {
+    /// A branch to where none may go (`EXCP_BTI`).
+    pub(super) const BRANCH_TARGET: u8 = 0x0d;
+    /// `mrs` or `msr` of a register EL0 may not have (`EXCP_MSR`).
+    pub(super) const SYSTEM_REGISTER: u8 = 0x18;
+    /// An SVE instruction where they are off (`EXCP_SVE`).
+    pub(super) const SVE: u8 = 0x19;
+    /// A pointer that failed its authentication (`EXCP_FPAC`).
+    pub(super) const POINTER_AUTH: u8 = 0x1c;
+    /// A memory copy or set the CPU cannot go on with (`EXCP_MOE`).
+    pub(super) const MEMORY_COPY: u8 = 0x27;
+    /// A floating-point exception that was unmasked (`EXCP_TRAP_FP`).
+    pub(super) const FLOATING_POINT: u8 = 0x2c;
+    /// A hardware breakpoint a debugger set (`EXCP_BRKPT_EL0`).
+    pub(super) const BREAKPOINT: u8 = 0x30;
+    /// A software step (`EXCP_SOFTSTP_EL0`).
+    pub(super) const STEP: u8 = 0x32;
+    /// A watchpoint a debugger set (`EXCP_WATCHPT_EL0`).
+    pub(super) const WATCHPOINT: u8 = 0x34;
+}
+
+/// `PSR_N`.
+const SPSR_NEGATIVE: u64 = 1 << 31;
+
+/// A floating-point exception's code, from its syndrome (`fpe_trap`). Which one
+/// it was is only told with bit 23 (`ISS_FP_TFV`).
+fn fpe_code(iss: u64) -> i32 {
+    if iss & (1 << 23) != 0 {
+        for (bit, code) in [
+            (0, FPE_FLTINV),
+            (1, FPE_FLTDIV),
+            (2, FPE_FLTOVF),
+            (3, FPE_FLTUND),
+            (4, FPE_FLTRES),
+        ] {
+            if iss & (1 << bit) != 0 {
+                return code;
+            }
+        }
+    }
+    FPE_FLTIDO
+}
+
+/// Starts a memory copy or set (FEAT_MOPS) from its first instruction again.
+///
+/// They come in threes, and the first leaves the registers in a form of the
+/// CPU's choice (the architecture's options A and B), which the other two go
+/// by. A thread that moved to a CPU of the other choice in between traps here.
+/// The registers go back to what a first instruction takes, for what is left to
+/// do, by rules `CNTMJ` and `MWFQH` of the Arm Architecture Reference Manual
+/// (FreeBSD's `handle_moe`).
+fn restart_copy(frame: &mut TrapFrame) {
+    let iss = frame.esr;
+    // The instructions take no register 31 for what is used here.
+    let field = |shift: u32| usize::try_from(iss >> shift & 0x1f).unwrap_or(0).min(30);
+    let (to, from, size) = (field(10), field(5), field(0));
+    let left = frame.x[size];
+    // `ISS_MOE_FORMAT_OPTION`: 1 and 2 are option A.
+    let option_a = matches!(iss >> 16 & 3, 1 | 2);
+    let is_set = iss & (1 << 24) != 0;
+    if option_a {
+        // Forward, the addresses are the ends, and the size counts up to 0.
+        // A set only goes forward; a copy's size is positive going backward.
+        if is_set || left >> 63 != 0 {
+            frame.x[to] = frame.x[to].wrapping_add(left);
+            if !is_set {
+                frame.x[from] = frame.x[from].wrapping_add(left);
+            }
+            frame.x[size] = left.wrapping_neg();
+        }
+    } else if !is_set && frame.spsr & SPSR_NEGATIVE != 0 {
+        // Backward, the addresses are the ends.
+        frame.x[to] = frame.x[to].wrapping_sub(left);
+        frame.x[from] = frame.x[from].wrapping_sub(left);
+    }
+    // `ISS_MOE_FROM_EPILOGUE`: from the third instruction, else the second.
+    let back = if iss & (1 << 18) != 0 { 8 } else { 4 };
+    frame.elr = frame.elr.wrapping_sub(back);
+}
+
+/// Emulates a read of the ID registers (FreeBSD's `undef_insn` and `undef_sys`
+/// handlers): whether that is what the trap was.
+fn emulated(trap: Trap, frame: &mut TrapFrame) -> bool {
+    let read = match trap {
+        Trap::Undefined => UserPtr::<u32>::new(frame.elr)
+            .read()
+            .ok()
+            .and_then(idregs::MrsRead::from_insn),
+        _ => idregs::MrsRead::from_iss(frame.esr & 0x01ff_ffff),
+    };
+    crate::idregs::emulate_mrs(frame, read)
+}
+
+/// An access that failed (`abort_handlers`). Accesses that were not aligned
+/// report the instruction, not the address.
+fn abort(address: u64, access: Access, status: FaultStatus, pc: u64) -> Cause {
+    match status {
+        FaultStatus::Translation(_) | FaultStatus::Permission(_) | FaultStatus::AccessFlag(_) => {
+            Cause::Page { address, access }
+        }
+        FaultStatus::Alignment => Cause::signal(SIGBUS, BUS_ADRALN, pc),
+        FaultStatus::Other(_) => Cause::signal(SIGBUS, BUS_OBJERR, address),
+    }
+}
+
+/// FreeBSD's `do_el0_sync` and `do_serror`.
+impl UserTrap for TrapReport {
+    /// The exception class. (For a floating-point exception FreeBSD passes the
+    /// whole syndrome where the class belongs; that is not copied.)
+    fn number(&self) -> i32 {
+        i32::try_from(self.frame.esr >> 26 & 0x3f).unwrap_or(0)
+    }
+
+    fn classify(&self, frame: &mut TrapFrame) -> Cause {
+        let pc = self.pc();
+        match self.trap {
+            Trap::DataAbort {
+                address,
+                write,
+                status,
+                ..
+            } => {
+                let access = if write { Access::Write } else { Access::Read };
+                abort(address, access, status, pc)
+            }
+            Trap::InstructionAbort {
+                address, status, ..
+            } => abort(address, Access::Execute, status, pc),
+            Trap::Undefined if emulated(self.trap, frame) => Cause::Settled,
+            Trap::Undefined => Cause::signal(SIGILL, ILL_ILLTRP, self.frame.far),
+            // Only a system call with a number other than 0 (`svc_handler`).
+            Trap::Svc(_) => Cause::signal(SIGILL, ILL_ILLOPN, pc),
+            Trap::Breakpoint(_) => Cause::signal(SIGTRAP, TRAP_BRKPT, pc),
+            Trap::PcAlignment => Cause::signal(SIGBUS, BUS_ADRALN, pc),
+            Trap::SpAlignment => Cause::signal(SIGBUS, BUS_ADRALN, self.frame.sp),
+            Trap::Other(class::SYSTEM_REGISTER) if emulated(self.trap, frame) => Cause::Settled,
+            Trap::Other(class::SYSTEM_REGISTER) => Cause::signal(SIGILL, ILL_PRVOPC, pc),
+            // The thread's first one: it runs again, with SVE started
+            // (`sve_restore_state`).
+            Trap::Other(class::SVE) if crate::arch::fpu::start_sve() => Cause::Settled,
+            Trap::Other(class::SVE) => Cause::signal(SIGILL, ILL_ILLTRP, pc),
+            Trap::Other(class::BRANCH_TARGET) => Cause::signal(SIGILL, ILL_ILLOPC, pc),
+            Trap::Other(class::POINTER_AUTH) => Cause::signal(SIGILL, ILL_ILLOPN, pc),
+            Trap::Other(class::MEMORY_COPY) => {
+                restart_copy(frame);
+                Cause::Settled
+            }
+            Trap::Other(class::FLOATING_POINT) => {
+                Cause::signal(SIGFPE, fpe_code(self.frame.esr), pc)
+            }
+            Trap::Other(class::BREAKPOINT) => Cause::signal(SIGTRAP, TRAP_BRKPT, pc),
+            Trap::Other(class::WATCHPOINT) => Cause::signal(SIGTRAP, TRAP_TRACE, self.frame.far),
+            Trap::Other(class::STEP) => Cause::Step,
+            // A device access that failed after the instruction that made it,
+            // most likely the kernel's: this thread only ran when it was
+            // reported (`do_serror` panics from either mode).
+            Trap::SError => crate::panic::fatal_trap(self),
+            // An illegal execution state among them.
+            Trap::IllegalState | Trap::Interrupt | Trap::Other(_) => {
+                Cause::signal(SIGBUS, BUS_OBJERR, pc)
+            }
+        }
     }
 }

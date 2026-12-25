@@ -21,11 +21,16 @@
 use core::mem::offset_of;
 
 use abi::errno::Errno;
-use abi::signal::{SA_SIGINFO, StackT};
+use abi::signal::code::*;
+use abi::signal::{SA_SIGINFO, SIGBUS, SIGFPE, SIGILL, SIGTRAP, StackT};
 use abi::ucontext::*;
 
+use vm::fault::Access;
+
+use super::trap::{Cause, UserTrap};
 use super::{Delivery, FpuImage, Prepared};
-use crate::arch::trap::TrapFrame;
+use crate::arch::TrapReport;
+use crate::arch::trap::{Trap, TrapFrame};
 use crate::uaccess::{Plain, UserPtr, copy_in, copy_out};
 
 // SAFETY: integers only, padding explicit (`abi-check` holds the C layout).
@@ -345,5 +350,141 @@ fn mxcsr_mask(img: &FpuImage) -> u32 {
     match u32::from_le_bytes([b[28], b[29], b[30], b[31]]) {
         0 => 0xffbf,
         m => m,
+    }
+}
+
+/// `%dr6`: which of the four debug registers were hit (`DBREG_DR6_BMASK`).
+const DR6_HITS: u64 = 0xf;
+/// `%dr6`: a single step (`DBREG_DR6_BS`).
+const DR6_STEP: u64 = 1 << 14;
+
+/// A floating-point exception's code, from the exceptions that are both raised
+/// and unmasked, as the status registers number them, with the x87's stack
+/// fault in bit 6. The order of preference, and a denormal operand counting as
+/// an underflow, are FreeBSD's `fpetable`.
+fn fpe_code(raised: u32) -> i32 {
+    const INVALID: u32 = 1 << 0;
+    const STACK: u32 = 1 << 6;
+    if raised & INVALID != 0 && raised & STACK != 0 {
+        return FPE_FLTSUB;
+    }
+    for (exception, code) in [
+        (INVALID, FPE_FLTINV),
+        (1 << 2, FPE_FLTDIV),
+        (1 << 1, FPE_FLTUND),
+        (1 << 3, FPE_FLTOVF),
+        (1 << 4, FPE_FLTUND),
+        (1 << 5, FPE_FLTRES),
+        (STACK, FPE_FLTSUB),
+    ] {
+        if raised & exception != 0 {
+            return code;
+        }
+    }
+    0
+}
+
+/// The x87's code (`fputrap_x87`): the status word against the control word's
+/// masks. `None` without the memory to look, and the instruction traps again.
+fn x87_code() -> Option<i32> {
+    let fpu = FpuImage::saved()?;
+    let b = fpu.bytes();
+    let control = u16::from_le_bytes([b[0], b[1]]);
+    let status = u16::from_le_bytes([b[2], b[3]]);
+    Some(fpe_code(u32::from(status & (!control & 0x3f | 0x40))))
+}
+
+/// SSE's (`fputrap_sse`): `mxcsr` holds both.
+fn sse_code() -> Option<i32> {
+    let fpu = FpuImage::saved()?;
+    let b = fpu.bytes();
+    let mxcsr = u32::from_le_bytes([b[24], b[25], b[26], b[27]]);
+    Some(fpe_code(mxcsr & !(mxcsr >> 7) & 0x3f))
+}
+
+/// FreeBSD's `trap` for a trap from user mode.
+impl UserTrap for TrapReport {
+    /// The `T_` numbers of `<machine/trap.h>`.
+    fn number(&self) -> i32 {
+        match self.trap {
+            Trap::InvalidOpcode => 1,
+            Trap::Breakpoint => 3,
+            Trap::X87 => 6,
+            Trap::GeneralProtection { .. } => 9,
+            Trap::Debug => 10,
+            Trap::PageFault { .. } => 12,
+            Trap::AlignmentCheck => 14,
+            Trap::DivideError => 18,
+            Trap::Nmi => 19,
+            Trap::Overflow => 20,
+            Trap::BoundRange => 21,
+            Trap::DeviceNotAvailable => 22,
+            Trap::DoubleFault => 23,
+            Trap::InvalidTss { .. } => 25,
+            Trap::SegmentNotPresent { .. } => 26,
+            Trap::StackFault { .. } => 27,
+            Trap::MachineCheck => 28,
+            Trap::Simd => 29,
+            Trap::Virtualization
+            | Trap::ControlProtection { .. }
+            | Trap::Reserved(_)
+            | Trap::Interrupt(_) => 30,
+        }
+    }
+
+    fn classify(&self, _frame: &mut TrapFrame) -> Cause {
+        let pc = self.pc();
+        let fpe = |code: Option<i32>| match code {
+            Some(code) => Cause::signal(SIGFPE, code, pc),
+            None => Cause::Settled,
+        };
+        match self.trap {
+            Trap::DivideError => Cause::signal(SIGFPE, FPE_INTDIV, pc),
+            Trap::Debug => {
+                if self.dr6 & DR6_HITS != 0 {
+                    crate::ptrace::debug_hit(self.dr6);
+                }
+                // A watchpoint's hit, or `int1`, ends no step.
+                if self.dr6 & DR6_STEP != 0 {
+                    Cause::Step
+                } else {
+                    Cause::signal(SIGTRAP, TRAP_TRACE, pc)
+                }
+            }
+            Trap::Breakpoint => Cause::signal(SIGTRAP, TRAP_BRKPT, pc),
+            Trap::Overflow => Cause::signal(SIGFPE, FPE_INTOVF, pc),
+            Trap::BoundRange => Cause::signal(SIGFPE, FPE_FLTSUB, pc),
+            Trap::InvalidOpcode => Cause::signal(SIGILL, ILL_PRVOPC, pc),
+            Trap::DeviceNotAvailable => Cause::signal(SIGILL, ILL_COPROC, pc),
+            Trap::InvalidTss { .. } | Trap::GeneralProtection { .. } => {
+                Cause::signal(SIGBUS, BUS_OBJERR, pc)
+            }
+            Trap::SegmentNotPresent { .. } | Trap::StackFault { .. } => {
+                Cause::signal(SIGBUS, BUS_ADRERR, pc)
+            }
+            Trap::AlignmentCheck => Cause::signal(SIGBUS, BUS_ADRALN, pc),
+            Trap::PageFault { address, cause } => Cause::Page {
+                address,
+                access: if cause.fetch {
+                    Access::Execute
+                } else if cause.write {
+                    Access::Write
+                } else {
+                    Access::Read
+                },
+            },
+            Trap::X87 => fpe(x87_code()),
+            Trap::Simd => fpe(sse_code()),
+            // Nothing a program can do raises these: the machine reports a
+            // failure (FreeBSD's `dblfault_handler`, `mca_intr`), or a trap
+            // the kernel never enabled (`T_RESERVED`).
+            Trap::Nmi
+            | Trap::DoubleFault
+            | Trap::MachineCheck
+            | Trap::Virtualization
+            | Trap::ControlProtection { .. }
+            | Trap::Reserved(_)
+            | Trap::Interrupt(_) => crate::panic::fatal_trap(self),
+        }
     }
 }

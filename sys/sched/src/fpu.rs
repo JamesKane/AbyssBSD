@@ -317,6 +317,18 @@ pub(crate) fn simd_enter() -> (bool, bool) {
     (was_live, was_ts)
 }
 
+/// Loads the initial state, in a section. Without the memory for one, the
+/// registers stay as they are.
+pub(crate) fn simd_load_initial() {
+    let init = initial();
+    if !init.is_null() {
+        // SAFETY: an area of the HAL's size holding a valid state, never
+        // changed. In a section (the caller's `Simd`) TS is clear, preemption is
+        // held off, and what the registers held is saved or nobody's.
+        unsafe { hal::fpu::restore(init) };
+    }
+}
+
 /// Ends the section: loads back what `simd_enter` saved, or restores TS.
 pub(crate) fn simd_leave(was_live: bool, was_ts: bool) {
     let c = this_cpu();
