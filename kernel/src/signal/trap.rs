@@ -143,7 +143,7 @@ pub(crate) fn trap(s: &Sleepable, report: &crate::arch::TrapReport, frame: &mut 
     }
     if blocked || action.sa_handler == SIG_IGN {
         t.sig.lock().mask.remove(sig);
-        super::set_action(&p, sig, Sigaction::default());
+        p.signals.lock().reset(sig);
     }
     let _ = post_thread(&t, info);
 }

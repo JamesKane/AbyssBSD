@@ -1343,7 +1343,7 @@ fn lwpinfo(t: &UserThread, addr: u64, data: i32) -> Result<u64, Errno> {
     {
         let ts = t.sig.lock();
         pl.pl_sigmask = ts.mask;
-        pl.pl_siglist = ts.queue.pending();
+        pl.pl_siglist = ts.pending();
     }
     let name = t.name();
     let name = name.as_bytes();
@@ -2322,7 +2322,7 @@ pub(crate) fn core_lwpinfo(t: &UserThread) -> PtraceLwpinfo {
     {
         let ts = t.sig.lock();
         pl.pl_sigmask = ts.mask;
-        pl.pl_siglist = ts.queue.pending();
+        pl.pl_siglist = ts.pending();
     }
     let si = t.dbg.state.lock().si;
     if si.si_signo != 0 {
