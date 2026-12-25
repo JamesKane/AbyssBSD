@@ -3167,7 +3167,7 @@ and started it in 0.4 s. Power management's controller answered every message wh
 scene was then drawn at full speed. This was done by hand: a program with the node open loses it, and a
 context cannot yet be asked about the reset (`ENODEV`).
 
-**The render node recovers in place (written 2026-12-25; not yet run on the Mac).** When a job makes no progress
+**The render node recovers in place (2026-12-25).** When a job makes no progress
 for ten seconds the GPU is taken off the bus and all jobs count as finished, as before. A thread then does what was
 done by hand: the reset, the engines, power management. Requests of programs wait meanwhile. The node, its
 files, buffers and address spaces stay:
@@ -3187,7 +3187,21 @@ files, buffers and address spaces stay:
 A program that has a buffer in video memory mapped can read or write it while the GPU is being reset; the reference
 does not prevent that either. A GPU with a picture is still given up.
 
-**Left:** a run of this on the Mac; the GPU with the monitor.
+**On the Mac (2026-12-25, bus 2, `b920140d`): both hangs were recovered from without a hand.** With the job that
+waits for ever, programs could go on 0.42 s after the GPU was given up; with the endless shader, 0.35 s. (The reset
+itself takes 5 ms: the second it took by hand was the wait before a step.) `amdhang_si` was told what it should be: its
+context guilty, the other not, video memory lost for both, both refused; a new context in the same open file then
+wrote to the buffer mapped before the hang. The heavy scene ran at 22.80 and 22.81 frames a second after, 22.81
+before, and on the GPU with the monitor at 22.77 to 22.79 throughout.
+
+Not shown yet:
+
+- Whether video memory survives. No entry of the 1024 looked at was lost, but all were one small program's table,
+  of which one was in use. The second time there was no table left to look at.
+- A program going on after another's hang. The one that drew beside the endless shader gave up by itself, for
+  it waits ten seconds for a frame at most, as long as the driver does.
+
+**Left:** those two; the GPU with the monitor.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
