@@ -16,26 +16,114 @@ is shaped by Rust's ownership model. Items marked *not built* are design.
 - **SMP and fully preemptible.** There is no giant lock.
 - **Higher-half kernel with a physical direct map (DMAP)** on all architectures. User space is the
   lower half.
-- **Many small crates.** The crate dependency graph enforces layering. Pure-logic crates build for
+- **Many small crates.** The crate dependency graph carries the layering. Pure-logic crates build for
   the host, so they run under `cargo test` and Miri.
 
+### 1.1 The cake
+
+```text
+                    unmodified FreeBSD userland (libc, rtld, libthr, base utilities)
+ ═══════════════════════════════════════════════════════════════════════════════════
+ L6  CONTRACT     system calls · sysctl · devfs & ioctl · kqueue · shared page ·
+                  routing and netlink · kld                    lib/base/abi, kernel/
+ ───────────────────────────────────────────────────────────────────────────────────
+ L5  SERVICES     process &        files &          network          graphics,
+                  security         storage                           audio, input
+                  kernel/          sys/vfs          sys/socket       sys/drm
+                  sys/security     sys/bufcache     sys/inet, tcp    sys/sound
+                  umtx, event, tty sys/storage, cam sys/net, mbuf    sys/input, vt
+ ───────────────────────────────────────────────────────────────────────────────────
+ L4  DEVICES      framework: sys/bus    buses: acpi, pci, usb, virtio, iicbus
+                  drivers/   platform/   modules/          (drivers: no unsafe code)
+ ───────────────────────────────────────────────────────────────────────────────────
+ L3  CORE         EXECUTION              MEMORY                  INTERRUPTS
+                  sched, sync, time      vm, heap, DMA, iommu    irq
+ ───────────────────────────────────────────────────────────────────────────────────
+ L2  DESCRIPTION  ACPI tables · AML · SMBIOS · platform descriptions    lib/firmware
+ ───────────────────────────────────────────────────────────────────────────────────
+ L1  ARCH         contracts (arch/hal)   x86_64  |  aarch64  |  (riscv64, not built)
+ ═══════════════════════════════════════════════════════════════════════════════════
+ L0  FIRMWARE     UEFI · loader-efi · ACPI · PSCI · SCMI
+     & SILICON    CPU · interrupt controller · IOMMU · PCIe · GPU · display · disks · NICs
+
+ FOUNDATION (used by every layer):  lib/base, lib/data
+ VERIFICATION (tests every layer):  stock FreeBSD 15.2 is the reference      tests/
 ```
- user       FreeBSD userland (libc, rtld, libthr, base utilities)
- ------------------------------------------------------------------------------
- boundary   abi  ->  syscall dispatch (generated from syscalls.master)
-            ->  copyin/copyout
- kernel     proc/thread  signals  exec  sysctl  kqueue  tty  umtx  jail
- services   vfs (namecache, vnode): ufs, msdosfs, tmpfs, devfs, zfs
-            net (ifnet, ether, ip/ip6, tcp/udp, unix, route, netlink)
-            storage (disk, gpt, bio)
- core       vm (map, object, page, fault, pager), heap
-            sched, sync, time
- devices    bus model: acpi (tables, AML), pci (ECAM, MSI-X), iommu
-            drivers: nvme, ahci, virtio, xhci, uart, nic, gpu, sound ...
- HAL        arch/x86_64 | arch/aarch64 | (arch/riscv64, not built)
-            cpu, mmu, traps, interrupt controller, timers, smp, context switch
- firmware   UEFI (boot and runtime services), ACPI tables
+
+The documents for each part: [processes](../kernel/processes.md), [memory](../kernel/memory.md),
+[architecture contracts](../kernel/isa-seam.md), [VFS](../storage/vfs.md),
+[networking](../net/networking.md), [driver model](../drivers/model.md),
+[graphics](../graphics/overview.md), [compatibility](compatibility.md).
+
+The layers are how to read the tree. The boundaries the compiler sees are the crates (§2.1).
+
+### 1.2 Components
+
+```mermaid
+flowchart TB
+  user["FreeBSD userland"]
+  subgraph L6["L6 Contract"]
+    sys["System call dispatch"]
+    proj["sysctl and devfs"]
+  end
+  subgraph L5["L5 Services"]
+    proc["Process and security"]
+    vfs["Files and storage"]
+    net["Network"]
+    media["Graphics, audio, input"]
+  end
+  subgraph L4["L4 Devices"]
+    bus["Device framework and buses"]
+    drv["Drivers and modules"]
+  end
+  subgraph L3["L3 Core"]
+    exec["Execution"]
+    mem["Memory"]
+    irq["Interrupts"]
+  end
+  subgraph L2["L2 Description"]
+    fwd["ACPI, AML, platform data"]
+  end
+  subgraph L1["L1 Arch"]
+    arch["arch/hal: x86_64, aarch64"]
+  end
+
+  user --> sys
+  user --> proj
+  sys --> proc & vfs & net & media
+  proj -. "reads state" .-> proc & bus & mem
+  proc --> exec & mem
+  vfs --> mem
+  drv -- "implement class traits" --> vfs & net & media
+  drv --> bus
+  drv --> mem & irq & exec
+  bus --> fwd
+  irq --> exec
+  exec & mem & irq --> arch
 ```
+
+### 1.3 Five ideas that shape the kernel
+
+**FreeBSD is the specification at the edge, not inside.** Userland sees FreeBSD's system calls,
+structure layouts, device names, `sysctl` values and errno values. The internal design follows
+Rust's ownership model. Where the two differ in what a program can see, it is written down in
+[deviations](deviations.md).
+
+**The framework owns the lifecycle.** A driver supplies callbacks; the framework decides when they
+run. Every asynchronous way into a driver is registered with its binding, so one detach sequence
+drains all of them, whatever triggered it: `devctl`, surprise removal or shutdown
+([model.md §10](../drivers/model.md)).
+
+**Ordering is derived from a graph.** FreeBSD attaches in bus passes. Here, firmware gives
+supplier-to-consumer edges before any driver runs, a device waits for its named suppliers, and
+shutdown runs the same graph backwards ([model.md §6](../drivers/model.md)).
+
+**The wrong thing does not compile.** A driver gets typed grants to its own registers, interrupts
+and DMA memory, not hardware. Driver crates contain no `unsafe`. Blocking takes a token that
+interrupt code cannot produce (§5.1). Kernel code cannot dereference a user pointer (§5.2).
+
+**A third architecture must answer every question.** What AMD64 and ARM64 do differently is a
+contract in `arch/hal`, so a port fails to build until it has decided each one (§3).
 
 ## 2. Repository layout
 
@@ -60,11 +148,21 @@ Details of the source layout are in [modules.md](../drivers/modules.md).
 
 1. **Pure crates** depend on no `sys/*`, `arch/*` or driver crate: they run on the host. They are
    everything under `lib/`, the pure crates beside drivers, and the platform description crates.
-2. **Driver crates** depend on `sys/bus`, `sys/sync`, `sys/vm` (DMA) and `arch/hal` traits, never on
-   a concrete `arch/<isa>` crate.
+2. **Driver crates** depend on `sys/bus`, `sys/irq`, `sys/sync`, `sys/sched`, `sys/vm` (DMA), class
+   crates, `lib/base/regs` and `arch/hal` traits, never on a concrete `arch/<isa>` crate.
 3. Only `arch/<isa>` crates contain inline assembly. Raw MMIO pointer access is limited to `arch/*`,
    `lib/base/regs` and the DMA/MMIO parts of `sys/vm`.
-4. `kernel/` is the only crate that names a concrete architecture; it wires the HAL into the rest.
+4. In the kernel, `kernel/` is the only crate that names a concrete architecture; it wires the HAL
+   into the rest.
+5. **Subsystems do not depend on drivers.** A class crate defines a trait and the driver implements
+   it. `sys/drm` and `sys/vt` use pure crates that live under `drivers/gpu/`, and nothing else there.
+6. **`unsafe` is confined.** Driver and platform crates are `#![forbid(unsafe_code)]`. What `unsafe`
+   code elsewhere relies on is recorded in [unsafe-review.md](../dev/unsafe-review.md).
+7. **Platform knowledge lives in `platform/`.** The generic ACPI crates name no vendor.
+
+Cargo refuses cycles and undeclared dependencies. The direction of a declared dependency (rules 1,
+2, 4 and 5) is held by review. `cargo xtask check` verifies that every dependency is inside the
+workspace, the vendor rule, and that the `unsafe` record is current.
 
 ## 3. The architecture seam
 
@@ -278,3 +376,30 @@ protocol interface ([processes.md §8](../kernel/processes.md#8-sockets)).
   ([processes.md §12](../kernel/processes.md#12-observability)).
 - Statistics through sysctl, so `top`, `vmstat`, `systat` and `netstat` work.
 - Not built: an in-kernel debugger (DDB-like), an in-kernel serial GDB stub, a DTrace-like facility.
+
+## 11. Walk-throughs
+
+### 11.1 A program reads a file from a UFS file system on NVMe
+
+1. The system call layer in `kernel/` checks the descriptor, including its Capsicum rights, and
+   turns the user buffer into a `UserSlice`, or returns FreeBSD's errno.
+2. `sys/vfs` looks up the pages of the range in the vnode's VM object. For missing pages the pager
+   asks UFS where the blocks are (block maps come through the buffer cache) and reads ahead.
+3. The pager issues `Bio` requests. `sys/storage` routes them from the partition to the disk.
+4. The NVMe driver maps the pages through its DMA tag, through the IOMMU where there is one, writes
+   the command to a queue and rings the doorbell. It names registers only through its own grants.
+5. The interrupt completes the request. The pages become valid and the thread wakes.
+6. The data is copied out by the fallible user copy (§5.2).
+
+### 11.2 A device is pulled out
+
+1. The bus reports the removal, and the framework detaches the node with reason `Gone`.
+2. Children and dependency consumers detach first.
+3. Publications are revoked and calls inside them drain. An open file descriptor survives, and its
+   operations fail with `ENXIO`.
+4. The driver's `stop` runs; reads of the missing device may return all ones, which it treats as
+   errors.
+5. Interrupt handlers are removed, the instance is dropped, and the grants and DMA memory return.
+   The framework checks that all of them did, and emits the event `devd` sees.
+
+Booting is §4.
