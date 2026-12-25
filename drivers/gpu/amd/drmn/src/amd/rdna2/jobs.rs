@@ -10,32 +10,79 @@ use alloc::sync::Arc;
 
 use abi::errno::Errno;
 use amdgpu::info::Device;
+use amdgpu::rdna2::part::Part;
 use amdgpu::rdna2::pm4::Packets;
 use amdgpu::rdna2::vm::{Error, Flags, MemoryType, Space, Tables};
 use core::sync::atomic::{AtomicU32, Ordering};
 use vgapci::Aperture;
 
 use super::gcring::{Gfx, Sdma, VramTables, tables_written};
-use super::{Amd, GFX_STARTING};
+use super::{Amd, GFX_STARTING, gart};
 use crate::amd::render::{
     COMPUTE_QUEUES, Chip, ENGINES, Engine, Held, Job, Range, Submitted, Switches, VA_MAX,
-    compute_handle,
+    VideoWork, compute_handle,
+};
+use crate::amd::vram::{VideoMemory, VramPool};
+
+/// Where clients' part of video memory is, as offsets: around the driver's
+/// own areas, which every chip has at the same places (128 to 201 MiB).
+pub(crate) struct Layout {
+    /// The first of the page-table pools: one a VMID, VMIDs 1 to 7 (06
+    /// section 5), and a pool's size.
+    pub(crate) tables: u64,
+    pub(crate) pool: u64,
+    /// Buffers in the window the processor has onto video memory (256 MiB).
+    pub(crate) near: &'static [core::ops::Range<u64>],
+}
+
+/// What is left of the window for the Radeon 610M; its trusted memory zone is
+/// at 480 MiB, past it.
+const RAPHAEL: Layout = Layout {
+    tables: 176 << 20,
+    pool: 1 << 20,
+    near: core::slice::from_ref(&(224 << 20..256 << 20)),
 };
 
-/// The first video memory offset of the page-table pools: one pool of 1 MiB
-/// (256 tables) a VMID, VMIDs 1 to 7 (06 section 5).
-pub(crate) const POOLS_AT: u64 = 176 << 20;
-const POOL_TABLES: usize = 256;
-/// A file's pool of tables, in bytes.
-pub(crate) const POOL_BYTES: u64 = 1 << 20;
+/// A card has much more to map, and its buffers are in video memory. Its
+/// firmware's picture is before all this (33 MiB at the most, 3840x2160).
+const NAVI22: Layout = Layout {
+    tables: 40 << 20,
+    pool: 8 << 20,
+    near: &[
+        96 << 20..128 << 20,
+        184 << 20..192 << 20,
+        204 << 20..256 << 20,
+    ],
+};
+
+pub(crate) const fn layout(part: Part) -> &'static Layout {
+    match part {
+        Part::Raphael => &RAPHAEL,
+        Part::Navi22 => &NAVI22,
+    }
+}
+
+/// What a card keeps at the end of its memory: the results of the memory's
+/// training, and the discovery table.
+const KEPT_AT_END: u64 = 32 << 20;
+
+/// The memory for buffers, of a chip with `bytes` of video memory.
+pub(super) fn buffers(part: Part, bytes: u64) -> VideoMemory {
+    let near = VramPool::of(layout(part).near);
+    match part {
+        Part::Raphael => VideoMemory::near_only(near),
+        Part::Navi22 => VideoMemory {
+            near,
+            // Around the trusted memory zone.
+            far: VramPool::of(&[
+                256 << 20..super::psp::TMR_AT,
+                512 << 20..bytes.saturating_sub(KEPT_AT_END).max(512 << 20),
+            ]),
+        },
+    }
+}
 /// How long a submission waits for room in the ring.
 const RING_WAIT_MS: u32 = 200;
-/// Where the pool of buffers starts and ends in video memory, in bytes: after
-/// the driver's own areas (the last, the fence pages, end below 200 MiB) and
-/// at the end of the window the processor has onto video memory (the card's
-/// first BAR is 256 MiB; the security processor's trusted memory zone is at
-/// 480 MiB, past it).
-pub(crate) const POOL: core::ops::Range<u64> = 224 << 20..256 << 20;
 /// `AMDGPU_VM_PAGE_*` of a mapping.
 const VM_READABLE: u32 = 1 << 1;
 const VM_WRITEABLE: u32 = 1 << 2;
@@ -66,6 +113,10 @@ const _: () = assert!(FENCE_IB_PAGES * 4096 <= 1 << 20);
 pub(crate) const FENCE_IB_AT: u64 = 192 << 20;
 /// What each file takes of it.
 pub(crate) const FENCE_IB_FILE_BYTES: u64 = 1 << 20;
+
+/// `HDP_READ_CACHE_INVALIDATE`, a dword index: a job on a card ends with it, so
+/// that the processor reads what the job wrote to video memory.
+const READ_CACHE: u32 = 0xff1;
 
 /// The jobs there were.
 #[derive(Debug, Default)]
@@ -220,6 +271,36 @@ impl Amd {
         self.jobs.last_ctx.store(0, Ordering::Release);
     }
 
+    /// Whether it is a card, with memory of its own.
+    fn is_navi(&self) -> bool {
+        self.gpu()
+            .is_ok_and(|gpu| super::part(&gpu) == Part::Navi22)
+    }
+
+    /// Puts work of the driver's own on the DMA engine, after the jobs there,
+    /// in the driver's address space.
+    fn own_work(
+        &self,
+        fill: impl FnOnce(&mut amdgpu::rdna2::sdma::Packets),
+    ) -> Result<(Engine, u32), Held> {
+        let gpu = self.gpu().map_err(Held::Failed)?;
+        tables_written(&gpu);
+        let mut g = self.sdma_lock();
+        self.takes_jobs()?;
+        let sdma = g.as_mut().ok_or(Held::Failed(Errno::ENXIO))?;
+        let last = self.jobs.dma_seq.load(Ordering::Acquire);
+        let seq = last.wrapping_add(1).max(1);
+        let mut p = amdgpu::rdna2::sdma::Packets::new();
+        p.poll_mem(sdma.seq_address(), last, 0xffff_ffff, 4, 0xfff);
+        fill(&mut p);
+        p.srbm_write(READ_CACHE, 1);
+        p.fence(sdma.seq_address(), seq);
+        p.trap(0);
+        sdma.run(&gpu, &p.0, RING_WAIT_MS).map_err(held)?;
+        self.jobs.dma_seq.store(seq, Ordering::Release);
+        Ok((Engine::Dma(0), seq))
+    }
+
     fn submit_graphics(
         &self,
         gpu: &Arc<Aperture>,
@@ -266,6 +347,9 @@ impl Amd {
             p.indirect_buffer(extended(ib.va_start), ib.ib_bytes / 4, vmid, false);
         }
         p.frame_control(true);
+        if super::part(gpu) == Part::Navi22 {
+            p.write_data_reg(READ_CACHE, 1);
+        }
         if let Some(va) = job.tell {
             let mut f = Packets::new();
             f.fence(extended(va), u64::from(seq), true, false);
@@ -358,6 +442,9 @@ impl Amd {
                 vmid,
             );
         }
+        if super::part(gpu) == Part::Navi22 {
+            p.srbm_write(READ_CACHE, 1);
+        }
         p.fence(sdma.seq_address(), seq);
         p.trap(0);
         sdma.run(gpu, &p.0, RING_WAIT_MS).map_err(held)?;
@@ -422,6 +509,9 @@ impl Amd {
                 true,
             );
         }
+        if super::part(gpu) == Part::Navi22 {
+            p.write_data_reg(READ_CACHE, 1);
+        }
         p.fence(gfx.compute_seq_address(r), u64::from(seq), false, true);
         gfx.compute_run(gpu, r, &p.0, RING_WAIT_MS).map_err(held)?;
         self.jobs.comp_seq[r].store(seq, Ordering::Release);
@@ -449,7 +539,9 @@ impl Chip for Amd {
     const VA_END: u64 = VA_MAX;
     /// 10 section 1.
     const HANG_NS: u64 = 2_000_000_000;
-    const DISCRETE: bool = false;
+    fn is_discrete(&self) -> bool {
+        self.is_navi()
+    }
 
     fn log(&self, args: core::fmt::Arguments<'_>) {
         Amd::log(self, args);
@@ -541,6 +633,11 @@ impl Chip for Amd {
     }
 
     fn reset_chip(&self) -> Result<(), Errno> {
+        // A card's memory is lost with it, clients' page tables too, which
+        // are not written again.
+        if self.is_navi() {
+            return Err(Errno::EOPNOTSUPP);
+        }
         self.chip_reset_trigger()
     }
 
@@ -550,8 +647,11 @@ impl Chip for Amd {
 
     fn space(&self, slot: usize) -> Result<ClientSpace, Errno> {
         let phys = self.vram_phys()?;
-        let at = POOLS_AT + slot as u64 * POOL_BYTES;
-        let tables = VramTables::new(self.gpu()?, phys, at, POOL_TABLES);
+        let gpu = self.gpu()?;
+        let layout = layout(super::part(&gpu));
+        let at = layout.tables + slot as u64 * layout.pool;
+        let count = usize::try_from(layout.pool / 4096).map_err(|_| Errno::ENOMEM)?;
+        let tables = VramTables::new(gpu, phys, at, count);
         let mut space = Space::new(tables).map_err(|_| Errno::ENOMEM)?;
         let pages = phys + FENCE_IB_AT + slot as u64 * FENCE_IB_FILE_BYTES;
         let flags = Flags {
@@ -640,6 +740,11 @@ impl Chip for Amd {
 
     fn submit(&self, job: &Job<'_, Place>) -> Result<Submitted, Held> {
         let gpu = self.gpu().map_err(Held::Failed)?;
+        // What the processor wrote to a card's memory, before the job reads it
+        // (`amdgpu_ib_schedule`'s flush).
+        if super::part(&gpu) == Part::Navi22 {
+            tables_written(&gpu);
+        }
         match job.engine {
             Engine::Gfx => self.submit_graphics(&gpu, job),
             Engine::Dma(_) => self.submit_dma(&gpu, job),
@@ -647,9 +752,54 @@ impl Chip for Amd {
         }
     }
 
-    fn device(&self, vram: u64, _: u64, gtt: u64) -> Device {
+    fn video_work(&self, work: VideoWork) -> Result<(Engine, u32), Held> {
+        /// The most a packet does.
+        const MOST: usize = 1 << 22;
+        let base = super::video_memory(&*self.gpu().map_err(Held::Failed)?);
+        let (VideoWork::Clear { bytes, .. } | VideoWork::Copy { bytes, .. }) = work;
+        self.own_work(|p| {
+            for at in (0..bytes).step_by(MOST) {
+                let n = u32::try_from((bytes - at).min(MOST as u64)).unwrap_or(0);
+                match work {
+                    VideoWork::Clear { to, .. } => p.const_fill(base + to + at, 0, n),
+                    VideoWork::Copy { from, to, .. } => {
+                        p.copy_linear(base + from + at, base + to + at, n)
+                    }
+                };
+            }
+        })
+    }
+
+    fn copy_pages(&self) -> usize {
+        if self.is_navi() { gart::COPY_PAGES } else { 0 }
+    }
+
+    fn copy_out(&self, from: u64, to: &[vm::Pfn]) -> Result<(Engine, u32), Held> {
+        let gpu = self.gpu().map_err(Held::Failed)?;
+        if to.is_empty() || to.len() > gart::COPY_PAGES {
+            return Err(Held::Failed(Errno::EINVAL));
+        }
+        gart::map_pages(&gpu, gart::COPY, to.iter().map(|f| Some(f.0 * 4096)));
+        let bytes = u32::try_from(to.len() * 4096).unwrap_or(0);
+        let from = super::video_memory(&gpu) + from;
+        self.own_work(|p| {
+            p.copy_linear(from, gart::COPY, bytes);
+        })
+    }
+
+    fn end_copy(&self) {
+        if let Ok(gpu) = self.gpu() {
+            let none = core::iter::repeat_n(None, gart::COPY_PAGES);
+            gart::map_pages(&gpu, gart::COPY, none);
+        }
+    }
+
+    fn device(&self, vram: u64, visible: u64, gtt: u64) -> Device {
         // The graphics ring always; the others when they started.
-        let device = Device::raphael(vram, gtt);
+        let device = match &*self.found.lock() {
+            Some(found) => amdgpu::navi::device::navi22(found, vram, visible, gtt),
+            None => Device::raphael(vram, gtt),
+        };
         match (self.sdma_ready(), self.compute_rings() > 0) {
             (true, true) => device,
             (true, false) => device.without_compute(),

@@ -70,6 +70,18 @@ pub(crate) fn video_memory(gpu: &Aperture) -> u64 {
     part(gpu).video_memory(&Bar5(gpu))
 }
 
+/// The function's place, as the graphics library has it.
+fn bus_id(gpu: &Aperture) -> String {
+    let at = gpu.pci().function.addr;
+    alloc::format!(
+        "pci:{:04x}:{:02x}:{:02x}.{}",
+        at.domain,
+        at.bus,
+        at.slot,
+        at.function
+    )
+}
+
 /// What attach read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Identity {
@@ -145,6 +157,10 @@ pub(crate) struct Amd {
     /// The render interface, once the card has one (a reset completes its
     /// jobs).
     render: SpinLock<Option<Weak<crate::amd::render::Render<Amd>>>>,
+    /// The render node of a card without a display here.
+    node: SpinLock<Option<Arc<drm::Card>>>,
+    /// What a card was found to be, once its engines' firmware is loaded.
+    found: SpinLock<Option<amdgpu::navi::device::Found>>,
     /// What the monitor's EDID said, if it was read (stage R3.5).
     pub(crate) sink: SpinLock<Option<edid::Edid>>,
     /// A monitor is connected (the hot-plug line, debounced).
@@ -267,6 +283,8 @@ impl Amd {
             memory_layout: sync::SpinLock::new(None),
             skip_asic_init: core::sync::atomic::AtomicBool::new(false),
             render: SpinLock::new(None),
+            node: SpinLock::new(None),
+            found: SpinLock::new(None),
             training: SpinLock::new(None),
         }
     }
@@ -376,20 +394,7 @@ impl Amd {
                 return;
             }
         };
-        let pool = crate::amd::vram::VramPool::new(jobs::POOL.start, jobs::POOL.end);
-        let render = crate::amd::render::Render::new(
-            self.me.clone(),
-            crate::amd::vram::VideoMemory::near_only(pool),
-        );
-        // A fence's interrupt wakes whoever waits for a job.
-        *self.render.lock() = Some(Arc::downgrade(&render));
-        let queue = render.queue();
-        let kick = render.kick();
-        let _ = self.irq.set_on_eop(Box::new(move || {
-            kick.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
-            queue.wake_all();
-        }));
-        card.set_render(render);
+        card.set_render(self.make_render(&gpu));
         let node = match drm::register(card.clone()) {
             Ok(n) => n,
             Err(e) => {
@@ -406,15 +411,7 @@ impl Amd {
             node.unit()
         ));
         // Where the graphics library finds the device a node belongs to.
-        let addr = gpu.pci().function.addr;
-        let busid = alloc::format!(
-            "pci:{:04x}:{:02x}:{:02x}.{}",
-            addr.domain,
-            addr.bus,
-            addr.slot,
-            addr.function
-        );
-        node.publish_bus_info(s, &busid, true);
+        node.publish_bus_info(s, &bus_id(&gpu), true);
         let gone = drm::retire_firmware_cards(s);
         if gone > 0 {
             self.log(format_args!("took over from the firmware framebuffer card"));
@@ -449,11 +446,33 @@ impl Amd {
         }
     }
 
+    /// The render interface, over the video memory there is for buffers.
+    fn make_render(&self, gpu: &Aperture) -> Arc<crate::amd::render::Render<Amd>> {
+        let mib = amdgpu::regs::Window::read32(&Bar5(gpu), regs::RCC_CONFIG_MEMSIZE);
+        let render = crate::amd::render::Render::new(
+            self.me.clone(),
+            jobs::buffers(part(gpu), u64::from(mib) << 20),
+        );
+        // A fence's interrupt wakes whoever waits for a job.
+        *self.render.lock() = Some(Arc::downgrade(&render));
+        let queue = render.queue();
+        let kick = render.kick();
+        let _ = self.irq.set_on_eop(Box::new(move || {
+            kick.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+            queue.wake_all();
+        }));
+        render
+    }
+
     /// Takes the card away. The firmware's picture is shown again unless
     /// the machine is shutting down or the device is being reset: then the
     /// last frame stays, as it does across a reboot, rather than flashing
     /// the console.
     pub(crate) fn unregister_kms(&self, s: &sched::Sleepable, restore: bool) {
+        let node = self.node.lock().take();
+        if let Some(node) = node {
+            node.unregister(s);
+        }
         let held = self.kms.lock().take();
         if let Some((card, node)) = held {
             if restore {
@@ -772,8 +791,9 @@ impl Amd {
                 }
                 // Before the first job (no client's request returns until
                 // this does): see the function.
-                if part(&gpu) == Part::Raphael {
-                    self.smu_hold_graphics_clock();
+                match part(&gpu) {
+                    Part::Raphael => self.smu_hold_graphics_clock(),
+                    Part::Navi22 => self.found_shape(&gpu),
                 }
                 true
             }
@@ -847,6 +867,9 @@ impl Amd {
         crate::amd::rdna2::gcload::snapshot(&gpu, "before", &log);
         match crate::amd::rdna2::gcload::load(&gpu, &mut brought.psp, &files, &log) {
             Ok(()) => {
+                if part(&gpu) == Part::Navi22 {
+                    self.found_firmware(&gpu, &files);
+                }
                 if part(&gpu) == Part::Navi22
                     && let Err(e) = self.start_power_management(&gpu)
                 {

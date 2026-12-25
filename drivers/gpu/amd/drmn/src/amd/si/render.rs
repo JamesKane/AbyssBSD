@@ -20,7 +20,6 @@ use core::ops::Range as Bytes;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use abi::errno::Errno;
-use amd_kms::Render as _;
 use amdgpu::info::Device;
 use amdgpu::regs::Window;
 use amdgpu::si::command_ring::Ring;
@@ -31,7 +30,6 @@ use amdgpu::si::frame::{self, Commands};
 use amdgpu::si::memory_hub::{self, Map};
 use amdgpu::si::page_table::{Access, Error, Memory, PAGE, Space, Tables};
 use drm::gem::{CacheMode, Gem};
-use drm::{DriverInfo, DrmDriver, IoctlCx};
 use sched::Sleepable;
 use sync::SpinLock;
 use vgapci::Aperture;
@@ -40,7 +38,7 @@ use super::Writing;
 use super::engines::{Shared, SiEngines};
 use crate::amd::gate::Gate;
 use crate::amd::render::{
-    Chip, ENGINES, Engine, Held, Job, Range, Render, Submitted, Switches, VideoWork, handle,
+    Chip, ENGINES, Engine, Held, Job, Range, Submitted, Switches, VideoWork, handle,
 };
 use crate::amd::vram::{VideoMemory, VramBlock, VramPool};
 
@@ -523,7 +521,9 @@ impl Chip for SiRender {
     const VA_END: u64 = device::END;
     /// The reference's limit: a wrong guess costs every client its contexts.
     const HANG_NS: u64 = 10_000_000_000;
-    const DISCRETE: bool = true;
+    fn is_discrete(&self) -> bool {
+        true
+    }
 
     fn shows(&self) -> bool {
         self.shows
@@ -783,7 +783,9 @@ impl Chip for SiRender {
         })
     }
 
-    const COPY_PAGES: usize = COPY_SLOTS as usize;
+    fn copy_pages(&self) -> usize {
+        COPY_SLOTS as usize
+    }
 
     fn copy_out(&self, from: u64, to: &[vm::Pfn]) -> Result<(Engine, u32), Held> {
         let pages: Vec<_> = to.iter().map(|f| Some(f.0 * PAGE)).collect();
@@ -825,31 +827,6 @@ impl Chip for SiRender {
     fn read_register(&self, index: u32) -> Option<u32> {
         let at = usize::try_from(index).ok()? * 4;
         self.alive().then(|| self.registers().read32(at))
-    }
-}
-
-/// The card: a render node and no display.
-pub(crate) struct RenderCard(pub(crate) Arc<Render<SiRender>>);
-
-impl DrmDriver for RenderCard {
-    fn info(&self) -> DriverInfo {
-        amd_kms::RENDER_DRIVER
-    }
-
-    fn render(&self) -> bool {
-        true
-    }
-
-    fn ioctl_cx(&self, cx: &IoctlCx<'_>, nr: u8, arg: &mut [u8]) -> Result<usize, Errno> {
-        self.0.ioctl(cx, nr, arg)
-    }
-
-    fn move_to_share(&self, cx: &IoctlCx<'_>, gem: &Arc<Gem>) -> Result<Arc<Gem>, Errno> {
-        self.0.move_to_share(cx, gem)
-    }
-
-    fn file_closed(&self, file: u64) {
-        self.0.file_closed(file);
     }
 }
 

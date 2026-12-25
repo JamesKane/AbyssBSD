@@ -102,13 +102,18 @@ impl VideoMemory {
 impl VramPool {
     /// A pool of the pages `start..end` (byte offsets in video memory).
     pub(crate) fn new(start: u64, end: u64) -> Arc<Self> {
-        let first = start / PAGE;
-        let pages = end.saturating_sub(start) / PAGE;
-        let free = if pages == 0 {
-            Vec::new()
-        } else {
-            alloc::vec![(first, pages)]
-        };
+        Self::of(core::slice::from_ref(&(start..end)))
+    }
+
+    /// A pool of the pages in `ranges`, which are in address order and do not
+    /// meet.
+    pub(crate) fn of(ranges: &[core::ops::Range<u64>]) -> Arc<Self> {
+        let free: Vec<_> = ranges
+            .iter()
+            .map(|r| (r.start / PAGE, r.end.saturating_sub(r.start) / PAGE))
+            .filter(|(_, pages)| *pages != 0)
+            .collect();
+        let pages: u64 = free.iter().map(|r| r.1).sum();
         Arc::new(Self {
             free: SpinLock::new(free),
             total: pages * PAGE,

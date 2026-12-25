@@ -20,12 +20,20 @@ use crate::amd::rdna2::{Bar5, GART_AT};
 pub(crate) const FENCES: u64 = 0x3000_0000;
 /// The interrupt handler's ring and its write-back word.
 pub(crate) const INTERRUPT_RING: u64 = 0x3100_0000;
+/// The pages the DMA engine copies video memory to, and how many.
+pub(crate) const COPY: u64 = 0x3200_0000;
+pub(crate) const COPY_PAGES: usize = 512;
 
 /// Enters the pages at bus addresses `first`, `first + 4096`, ... (`pages`
 /// of them, contiguous) in the GART at GPU address `at`: readable and
 /// writeable, snooped (the processor's cache sees what an engine writes), and
 /// empties the hubs' translation caches. The hubs must be set up.
 pub(crate) fn map_system(gpu: &Arc<Aperture>, at: u64, first: u64, pages: usize) {
+    map_pages(gpu, at, (0..pages).map(|i| Some(first + 4096 * i as u64)));
+}
+
+/// The same for pages anywhere; `None` takes an entry away.
+pub(crate) fn map_pages(gpu: &Arc<Aperture>, at: u64, pages: impl Iterator<Item = Option<u64>>) {
     let flags = Flags {
         readable: true,
         writeable: true,
@@ -35,8 +43,8 @@ pub(crate) fn map_system(gpu: &Arc<Aperture>, at: u64, first: u64, pages: usize)
         memory_type: MemoryType::Uc,
     };
     let index = usize::try_from(at >> 12).unwrap_or(0);
-    for i in 0..pages {
-        let entry = amdgpu::rdna2::vm::pte(first + 4096 * i as u64, flags);
+    for (i, page) in pages.enumerate() {
+        let entry = page.map_or(0, |page| amdgpu::rdna2::vm::pte(page, flags));
         let off = GART_AT + (index + i) * 8;
         crate::amd::rdna2::gcring::write_entry(gpu, off, entry);
     }
