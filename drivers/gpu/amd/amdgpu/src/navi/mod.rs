@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2018-2024 Advanced Micro Devices, Inc. All rights reserved.
 // Copyright (c) 2026 The AbyssBSD Project
-//! Navi 22 (the Radeon RX 6700 XT), without hardware: which chips it is,
+//! Navi 22 (the Radeon RX 6750 XT), without hardware: which chips it is,
 //! where its registers are, and reading them as the firmware left them.
 //!
 //! It is of the [`crate::rdna2`] generation: its discovery table, graphics,

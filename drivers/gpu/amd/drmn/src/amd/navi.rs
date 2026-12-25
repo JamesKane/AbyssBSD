@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Navi 22 (Radeon RX 6700 XT) by hand: its registers as the firmware left
+//! Navi 22 (Radeon RX 6750 XT) by hand: its registers as the firmware left
 //! them, a group at a time, and each step of its start by a sysctl. The
 //! device is [`Amd`]; nothing starts by itself, and the display stays the
 //! firmware framebuffer's.
@@ -64,8 +64,10 @@ fn dump(a: &Amd) -> Result<(), Errno> {
     Ok(())
 }
 
-/// A sysctl for each group of registers and each step of the start.
+/// The sysctls of what it did, and of each group of registers and each step of
+/// the start.
 pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
+    crate::amd::rdna2::publish_work(t, node, a);
     if !crate::debug_enabled() {
         return;
     }

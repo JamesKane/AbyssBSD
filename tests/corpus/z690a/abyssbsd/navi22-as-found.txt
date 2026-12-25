@@ -1,4 +1,4 @@
-# Radeon RX 6700 XT (Navi 22) as the firmware left it, no driver started: AbyssBSD, dev.drmn.0's read triggers, 2026-12-25.
+# Radeon RX 6750 XT (Navi 22) as the firmware left it, no driver started: AbyssBSD, dev.drmn.0's read triggers, 2026-12-25.
   block 35 instance 0: version 2.1.0, 2 segment(s): [c00, 2408c00]
   block 6 instance 0: version 11.0.3, 2 segment(s): [16c00, 2401800]
   block 6 instance 1: version 11.0.3, 2 segment(s): [16e00, 2401c00]
