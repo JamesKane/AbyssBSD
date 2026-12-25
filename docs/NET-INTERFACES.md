@@ -8,7 +8,7 @@ network stack they stand on is described in `NETWORKING.md`; bridges, `epair`, `
 |---|---|---|---|
 | `vlan` | an Ethernet interface, a bridge, or a `vlan` | `sys/net/if_vlan.c` | done (§2) |
 | `wg` | UDP, to peers that are found by key | `sys/dev/wg/` (ISC and MIT) | done, speed open under overload (§3) |
-| `lagg` | several Ethernet interfaces | `sys/net/if_lagg.c`, `ieee8023ad_lacp.c` | next: failover, load balance, LACP |
+| `lagg` | several Ethernet interfaces | `sys/net/if_lagg.c`, `ieee8023ad_lacp.c` | written, LACP too; to be compared with FreeBSD (§4) |
 | `gif` | IPv4 or IPv6, protocols 4 and 41, 97 for Ethernet | `sys/net/if_gif.c`, `in_gif.c`, `in6_gif.c` | last |
 
 ## 1. What they share
@@ -19,7 +19,7 @@ network stack they stand on is described in `NETWORKING.md`; bridges, `epair`, `
   changes. What an interface has on it (a parent's VLANs, a `lagg` port's `lagg`) is part of that copy.
 - **Two VNETs' locks are never held together.** An interface can be given to a jail while what is under it stays
   outside. So neither end changes the other under its own lock: it leaves a *job*, done as the lock is let go, that
-  takes the other's (`vlan::Job`). FreeBSD has one lock for all `vlan`s, and tasks, for the same purpose. Jobs are done
+  takes the other's (`jobs.rs`). FreeBSD has one lock for all `vlan`s, and tasks, for the same purpose. Jobs are done
   one at a time, by whoever is at it; those that a job leads to wait their turn. That keeps the stack flat for
   interfaces on interfaces, however many. A caller finds its change made when it returns, unless another CPU was at
   the jobs in that moment: then it is made just after.
@@ -100,7 +100,31 @@ first line, one for the others): time against FreeBSD's.
   path. 12% of it is checksums, which FreeBSD leaves out between the ends (`if_hwassist`). Backlog N10.
 - The arithmetic itself, 1440 bytes without vector instructions: 1870 ns, FreeBSD's C 1820 ns.
 
-## 4. Tests
+## 4. `lagg`
+
+`sys/net/src/lagg.rs`, and `lacp.rs` for LACP. A port's `Ifnet` has a `Port`, and another type (`IFT_IEEE8023ADLAG`), so
+that nothing else takes it for an Ethernet interface: it is on no bridge and sends no packet of its own. A frame it
+receives goes on in `ether::input` as the `lagg`'s, if the protocol takes frames from that port. What a `lagg` sends goes
+straight to the device of the port that the protocol chooses. The packet paths read the `lagg` as they do the VNET's
+view: a copy that is replaced (`Config`).
+
+The ports take the address and MTU of the `lagg` (which are the first port's), the capabilities that all have, and what it
+is to receive (`jobs.rs`: `Held`). A port that leaves gets back its type, address and capabilities.
+
+LACP is a machine that does nothing itself. It is told of time once a second, of its ports' links, and of the frames they
+receive; it says what is to be sent, and which ports are sent out of and received from. That lets the host tests wire two
+of them together. As in FreeBSD two sides agree after about 8 seconds, and nothing is sent for up to 3 seconds after a
+port comes or goes, until a marker is back from each port.
+
+What differs from FreeBSD:
+
+- A `lagg` on a `vlan` on the same `lagg`, and longer circles, are refused with `EINVAL`.
+- A port added after `lacp_fast_timeout` asks for the short timeout too.
+- A port that leaves while it waits for others to join does not hold those up.
+- After LACP, another protocol sets the link state at once, not at the next change of a port's link.
+- Not there: InfiniBand, `net.link.lagg.lacp.debug`, and choosing ports by memory domain (`use_numa` is remembered only).
+
+## 5. Tests
 
 Each has host tests beside it (`vlan_tests.rs`), a scenario whose output is compared with FreeBSD 15.2's
 (`tests/diff/scenarios/vlan.sh`, `wg.sh`), and FreeBSD's own (`tests/sys/net/if_vlan.sh`, `if_wg.sh`). `wg` also talks to
