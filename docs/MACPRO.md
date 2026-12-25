@@ -414,7 +414,9 @@ The planned checks:
 - **No GPU driver, now by a setting.** Since the drivers are modules, `devmatch` loads `amdgpu` for any AMD card, the D700s
   too. The kernel environment's `devmatch_blocklist` keeps it out of the first boots; `kldload amdgpu` still loads it
   and, since 2026-12-24, starts both GPUs ([GRAPHICS.md §18.37](GRAPHICS.md), with the ways out). That start passed on
-  the machine the same day, for one boot; the block can go from `EFI/ABYSS/CMDLINE` when `/boot/kernel` is that kernel or a later one.
+  the machine the same day, for one boot; that kernel is now
+  `/boot/kernel` and the block is gone from `EFI/ABYSS/CMDLINE` on the machine's drive. **The way back**, if a start ever hangs: on the drive's EFI partition (`stickefi`), from any system, put `EFI/ABYSS/CMDLINE.OLD`, which has the
+  block, in place of `CMDLINE`. The kernel before it is `/boot/kernel.blocked`.
 - **Writing it**: `tools/stick/write-macos.sh` on the Mac itself, or `tools/stick/write.sh --fixed` with the enclosure on the
   workstation (such a disk does not say it is removable). Both go by the serial number and read back what they wrote.
 - **Tried in QEMU first**: the image itself, on a fixed USB disk of the drive's size, with 24 Ivy Bridge threads, Apple's SMBIOS
