@@ -55,6 +55,16 @@ pub fn table_offset(memsize_mib: u32) -> Option<u64> {
 ///
 /// `offset` must be a multiple of 4.
 pub fn read_vram<W: Window + ?Sized>(w: &W, offset: u64) -> u32 {
+    at_vram(w, offset, || w.read32(MM_DATA))
+}
+
+/// Writes one VRAM dword through the index registers, as [`read_vram`].
+pub fn write_vram<W: Window + ?Sized>(w: &W, offset: u64, value: u32) {
+    at_vram(w, offset, || w.write32(MM_DATA, value));
+}
+
+/// Has `access` use the data register with the index at `offset`.
+fn at_vram<W: Window + ?Sized, R>(w: &W, offset: u64, access: impl FnOnce() -> R) -> R {
     let (old_lo, old_hi) = (w.read32(MM_INDEX), w.read32(MM_INDEX_HI));
     // The low 31 bits fit; the high part of a VRAM offset (below 2^40) is
     // below 2^9.
@@ -64,7 +74,7 @@ pub fn read_vram<W: Window + ?Sized>(w: &W, offset: u64) -> u32 {
     );
     w.write32(MM_INDEX, lo | 1 << 31);
     w.write32(MM_INDEX_HI, hi);
-    let value = w.read32(MM_DATA);
+    let value = access();
     w.write32(MM_INDEX, old_lo);
     w.write32(MM_INDEX_HI, old_hi);
     value
@@ -204,6 +214,22 @@ mod tests {
         // not the 10 KiB region.
         let reads = m.writes.borrow().len() / 4;
         assert!(reads <= 1032 / 4 + 4, "{reads} reads");
+    }
+
+    #[test]
+    fn a_word_beyond_2_gib_is_written_through_the_index_registers() {
+        let m = model(FIRST, 512);
+        write_vram(&m, 0x2_fec0_0004, 0xabcd);
+        assert_eq!(
+            *m.writes.borrow(),
+            [
+                (MM_INDEX, 0xfec0_0004),
+                (MM_INDEX_HI, 5),
+                (MM_DATA, 0xabcd),
+                (MM_INDEX, 0x1234),
+                (MM_INDEX_HI, 7)
+            ]
+        );
     }
 
     #[test]
