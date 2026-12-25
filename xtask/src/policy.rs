@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Repository rules that the compiler cannot check (docs/ENGINEERING.md):
 //! no dependencies from outside the workspace (ADR-0002), an SPDX
-//! header on every source file (ADR-0007): BSD-2-Clause, or MIT with the
-//! original copyright notice for a file derived from MIT-licensed source,
+//! header on every source file (ADR-0007): BSD-2-Clause, or MIT or ISC with
+//! the original copyright notice for a file derived from source under it,
 //! and no vendor in the generic ACPI crates (ADR-0020).
 
 use std::fs;
@@ -12,7 +12,11 @@ use crate::cli::Args;
 use crate::util::{self, Result};
 
 const SPDX: &str = "// SPDX-License-Identifier: BSD-2-Clause";
-const SPDX_MIT: &str = "// SPDX-License-Identifier: MIT";
+/// The licences of files derived from others', whose notice is to follow.
+const SPDX_DERIVED: [&str; 2] = [
+    "// SPDX-License-Identifier: MIT",
+    "// SPDX-License-Identifier: ISC",
+];
 /// `.claude` holds other branches' working trees (`.claude/worktrees/*`), each of which is
 /// checked from its own root, not as part of this one.
 const SKIP_DIRS: &[&str] = &["target", "build", ".git", ".cargo", ".claude"];
@@ -27,7 +31,9 @@ fn spdx_ok(text: &str) -> bool {
     let mut lines = text.lines();
     match lines.next() {
         Some(SPDX) => true,
-        Some(SPDX_MIT) => lines.next().is_some_and(|l| l.starts_with("// Copyright")),
+        Some(l) if SPDX_DERIVED.contains(&l) => {
+            lines.next().is_some_and(|l| l.starts_with("// Copyright"))
+        }
         _ => false,
     }
 }
@@ -47,7 +53,7 @@ pub(crate) fn check() -> Result<()> {
         let text = fs::read_to_string(&src)?;
         if !spdx_ok(&text) {
             violations.push(format!(
-                "{}: first line must be `{SPDX}` (or `{SPDX_MIT}` followed by a `// Copyright` line)",
+                "{}: first line must be `{SPDX}` (or MIT or ISC in its place, followed by a `// Copyright` line)",
                 rel(&root, &src)
             ));
         }
@@ -310,7 +316,11 @@ mod tests {
         assert!(spdx_ok(
             "// SPDX-License-Identifier: MIT\n// Copyright (c) 2016 A\n"
         ));
+        assert!(spdx_ok(
+            "// SPDX-License-Identifier: ISC\n// Copyright (c) 2016 A\n"
+        ));
         assert!(!spdx_ok("// SPDX-License-Identifier: MIT\n//! no notice"));
+        assert!(!spdx_ok("// SPDX-License-Identifier: ISC\n//! no notice"));
         assert!(!spdx_ok("// SPDX-License-Identifier: GPL-2.0\n"));
     }
 

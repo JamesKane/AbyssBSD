@@ -93,6 +93,8 @@ pub struct SendCtl {
 pub(crate) enum Payload<'a> {
     Bytes(&'a [u8]),
     Chain(Chain),
+    /// With its packet header, for a tunnel's.
+    Packet(Packet),
 }
 
 impl Payload<'_> {
@@ -100,6 +102,7 @@ impl Payload<'_> {
         match self {
             Self::Bytes(b) => b.len(),
             Self::Chain(c) => c.len(),
+            Self::Packet(m) => m.len(),
         }
     }
 
@@ -107,7 +110,7 @@ impl Payload<'_> {
     fn bytes(&self) -> alloc::borrow::Cow<'_, [u8]> {
         match self {
             Self::Bytes(b) => alloc::borrow::Cow::Borrowed(b),
-            Self::Chain(c) => {
+            Self::Chain(c) | Self::Packet(Packet { data: c, .. }) => {
                 let mut v = alloc::vec![0u8; c.len()];
                 c.copy_out(0, &mut v);
                 alloc::borrow::Cow::Owned(v)
@@ -125,6 +128,7 @@ impl Payload<'_> {
                 hdr: mbuf::PktHdr::default(),
                 data: c,
             }),
+            Self::Packet(m) => Ok(m),
             Self::Bytes(b) => {
                 let mut m = Packet::for_output(hdrs + b.len()).map_err(|_| Errno::ENOBUFS)?;
                 m.data.extend_from_slice(b).map_err(|_| Errno::ENOBUFS)?;
@@ -526,6 +530,10 @@ impl Socket {
         tos: u8,
         ifindex: u16,
     ) -> bool {
+        if let Some(t) = self.tunnel.get() {
+            t.input(data, src, dst);
+            return true;
+        }
         let mut wanted = if orig { want::ORIGDSTADDR } else { 0 };
         let v4 = src.family == Family::Inet;
         let bit = |f: i32, w: u32| if flags & f != 0 { w } else { 0 };
@@ -698,6 +706,85 @@ pub(crate) fn hops(h: i16) -> u8 {
 
 /// The UDP header's length.
 const HDR: usize = 8;
+
+/// What takes the datagrams of a socket instead of its buffer
+/// (`udp_tun_func_t`).
+pub trait Tunnel: Send + Sync {
+    /// `data` came in from `from` to `to`. Called with no lock held.
+    fn input(&self, data: Chain, from: &Sockaddr, to: &Sockaddr);
+}
+
+impl Socket {
+    /// `udp_set_kernel_tunneling`: what comes in is `t`'s from now on; for a
+    /// new socket, once.
+    pub fn set_tunnel(&self, t: alloc::boxed::Box<dyn Tunnel>) {
+        let _ = self.tunnel.set(t);
+    }
+
+    /// Sends datagram `m` to `to` for the tunnel that has this socket, which
+    /// is bound to port `lport`; from `src`, if that is still an address of
+    /// this host, or as the routes say. Header and source are found as for
+    /// [`Socket::send_dgram`], but no option of the socket's applies that
+    /// needs its lock for long.
+    ///
+    /// # Errors
+    ///
+    /// `EADDRNOTAVAIL` if `src` is no address of this host, or the errors of
+    /// the way there.
+    pub fn send_tunnel(
+        &self,
+        m: Packet,
+        lport: u16,
+        src: Option<&addr::In6>,
+        to: &Sockaddr,
+        cred: &Cred,
+    ) -> Result<(), Errno> {
+        let mut dst = *to;
+        if let Some(j) = &cred.jail {
+            let af = match dst.family {
+                Family::Inet => crate::jailnet::Af::Inet,
+                Family::Inet6 => crate::jailnet::Af::Inet6,
+            };
+            j.remote(af, &mut dst.addr)?;
+        }
+        if dst.port == 0 {
+            return Err(Errno::EADDRNOTAVAIL);
+        }
+        if dst.family == Family::Inet6 {
+            let zone = if crate::in6::is_zoned(&dst.addr) {
+                dst.scope
+            } else {
+                0
+            };
+            let ctl = SendCtl {
+                pktinfo6: src.map(|a| (*a, zone)),
+                ..SendCtl::default()
+            };
+            let any = Sockaddr::v6([0; 16], lport, 0);
+            return self.udp_output6(Payload::Packet(m), any, dst, false, 0, &ctl);
+        }
+        if is_broadcast4(&v4_of(&dst.addr)) {
+            return Err(Errno::EACCES);
+        }
+        let from = match src {
+            Some(a) => {
+                let section = net::view::enter();
+                if !self.vnet.net.view(&section).is_local4(&v4_of(a)) {
+                    return Err(Errno::EADDRNOTAVAIL);
+                }
+                Sockaddr::v4(v4_of(a), lport)
+            }
+            None => UDB.lock().source_for(self.id, &dst)?,
+        };
+        let (ipo, mut route) = {
+            let mut i = self.inner.lock();
+            (i.ip, i.txroute.take())
+        };
+        let r = self.udp_output4(Payload::Packet(m), &from, &dst, None, ipo, 0, &mut route);
+        self.inner.lock().txroute = route;
+        r
+    }
+}
 
 /// `M_HASHTYPE_OPAQUE`.
 pub(crate) const HASHTYPE_OPAQUE: u32 = 63;

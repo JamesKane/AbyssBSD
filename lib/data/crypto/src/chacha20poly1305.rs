@@ -2,7 +2,7 @@
 //! ChaCha20-Poly1305 (RFC 8439 §2.8), with [`Stream`] taking the text in
 //! pieces of any length.
 
-use crate::chacha20::{BLOCK, block};
+use crate::chacha20::{BLOCK, Blocks, block};
 use crate::ct_eq;
 use crate::poly1305::Poly1305;
 
@@ -21,8 +21,8 @@ fn counter(nonce: &[u8; NONCE], n: u32) -> u128 {
 
 /// An encryption or decryption in progress.
 pub struct Stream {
-    key: [u8; 32],
-    ctr: u128,
+    blocks: Blocks,
+    /// The block that is used in part.
     ks: [u8; BLOCK],
     used: usize,
     mac: Poly1305,
@@ -49,8 +49,7 @@ impl Stream {
         mac.update(aad);
         mac.pad16();
         Self {
-            key: *key,
-            ctr: counter(nonce, 1),
+            blocks: Blocks::new(key, counter(nonce, 1)),
             ks: [0; BLOCK],
             used: BLOCK,
             mac,
@@ -73,17 +72,25 @@ impl Stream {
 
     fn crypt(&mut self, data: &mut [u8]) {
         self.len += data.len() as u64;
-        for b in data {
-            if self.used == BLOCK {
-                self.ks = block(&self.key, self.ctr);
-                // The 32-bit block counter wraps alone (RFC 8439 §2.4).
-                let low = (self.ctr as u32).wrapping_add(1);
-                self.ctr = (self.ctr & !u128::from(u32::MAX)) | u128::from(low);
-                self.used = 0;
-            }
-            *b ^= self.ks[self.used];
-            self.used += 1;
+        let n = data.len().min(BLOCK - self.used);
+        let (first, rest) = data.split_at_mut(n);
+        self.partly(first);
+        let (whole, last) = rest.as_chunks_mut::<BLOCK>();
+        self.blocks.xor(whole);
+        if !last.is_empty() {
+            self.ks = [0; BLOCK];
+            self.blocks.xor(core::slice::from_mut(&mut self.ks));
+            self.used = 0;
+            self.partly(last);
         }
+    }
+
+    /// Combines `data` with as much of the block that is used in part.
+    fn partly(&mut self, data: &mut [u8]) {
+        for (b, k) in data.iter_mut().zip(&self.ks[self.used..]) {
+            *b ^= k;
+        }
+        self.used += data.len();
     }
 
     /// The tag.
@@ -100,7 +107,6 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        self.key.fill(0);
         self.ks.fill(0);
     }
 }
@@ -131,4 +137,46 @@ pub fn open(
     }
     Stream::new(key, nonce, &[]).crypt(data);
     true
+}
+
+/// XChaCha20-Poly1305: ChaCha20-Poly1305 with a nonce so long that it can be
+/// random (draft-irtf-cfrg-xchacha §2.3).
+pub mod x {
+    use super::{NONCE as SHORT, TAG};
+    use crate::chacha20::subkey;
+
+    /// Bytes in a nonce.
+    pub const NONCE: usize = 24;
+
+    fn split(key: &[u8; 32], nonce: &[u8; NONCE]) -> ([u8; 32], [u8; SHORT]) {
+        let (mut first, mut rest) = ([0; 16], [0; SHORT]);
+        first.copy_from_slice(&nonce[..16]);
+        rest[4..].copy_from_slice(&nonce[16..]);
+        (subkey(key, &first), rest)
+    }
+
+    /// Encrypts `data` in place; returns the tag.
+    #[must_use]
+    pub fn seal(key: &[u8; 32], nonce: &[u8; NONCE], aad: &[u8], data: &mut [u8]) -> [u8; TAG] {
+        let (mut k, n) = split(key, nonce);
+        let tag = super::seal(&k, &n, aad, data);
+        crate::wipe(&mut k);
+        tag
+    }
+
+    /// Checks `tag` and decrypts `data` in place; `false` (and `data`
+    /// untouched) if the tag is wrong.
+    #[must_use]
+    pub fn open(
+        key: &[u8; 32],
+        nonce: &[u8; NONCE],
+        aad: &[u8],
+        data: &mut [u8],
+        tag: &[u8; TAG],
+    ) -> bool {
+        let (mut k, n) = split(key, nonce);
+        let good = super::open(&k, &n, aad, data, tag);
+        crate::wipe(&mut k);
+        good
+    }
 }

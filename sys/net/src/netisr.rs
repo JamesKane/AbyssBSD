@@ -9,8 +9,12 @@
 //! not calls the kick hook, and the thread calls [`drain`] on each VNET
 //! in turn until all are empty.
 //!
+//! What crosses an `epair` waits on queues of its own, longer ones, with a
+//! thread of their own, as FreeBSD's `epair_task` has.
+//!
 //! Behavior reference: sys/net/netisr.c (`netisr_queue_src`,
-//! `netisr_process_workstream_proto`, `net.isr.defaultqlimit`).
+//! `netisr_process_workstream_proto`, `net.isr.defaultqlimit`),
+//! sys/net/if_epair.c (`epair_menq`, `epair_tx_start_deferred`).
 
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -37,6 +41,8 @@ const PROTOS: usize = 4;
 
 /// `net.isr.defaultqlimit`.
 pub const QLIMIT: usize = 256;
+/// `if_epair.c`'s `RXRSIZE`.
+pub const EPAIR_QLIMIT: usize = 4096;
 
 /// A protocol's input.
 pub type Handler = fn(&Arc<Vnet>, Packet);
@@ -45,6 +51,7 @@ pub type Handler = fn(&Arc<Vnet>, Packet);
 /// read without a lock on every packet.
 static HANDLERS: [sync::Once<Handler>; PROTOS] = [const { sync::Once::new() }; PROTOS];
 static KICK: sync::Once<fn()> = sync::Once::new();
+static EPAIR_KICK: sync::Once<fn()> = sync::Once::new();
 
 /// Registers `proto`'s input (`netisr_register`); a second registration
 /// is ignored.
@@ -55,6 +62,11 @@ pub fn register(proto: Proto, h: Handler) {
 /// Sets what is called when a queue gets work (once).
 pub fn set_kick(f: fn()) {
     let _ = KICK.set(f);
+}
+
+/// Sets what is called when an `epair`'s queue gets work, if not the same.
+pub fn set_epair_kick(f: fn()) {
+    let _ = EPAIR_KICK.set(f);
 }
 
 fn handler(proto: Proto) -> Option<Handler> {
@@ -79,6 +91,8 @@ pub struct Queues {
     /// `nws_mtx`, a default mutex (`MTX_DEF`): it holds off preemption,
     /// not interrupts, as no interrupt handler queues here.
     q: PreemptLock<Waiting>,
+    /// The most that wait for one protocol.
+    limit: usize,
     /// Queued, handled, and dropped for a full queue or no handler
     /// (`nw_queued`, `nw_handled`, `nw_qdrops`).
     pub queued: AtomicU64,
@@ -88,14 +102,15 @@ pub struct Queues {
 
 impl Default for Queues {
     fn default() -> Self {
-        Self::new()
+        Self::new(QLIMIT)
     }
 }
 
 impl Queues {
     #[must_use]
-    pub const fn new() -> Self {
+    pub const fn new(limit: usize) -> Self {
         Self {
+            limit,
             q: PreemptLock::new(Waiting {
                 q: VecDeque::new(),
                 out: Vec::new(),
@@ -116,7 +131,7 @@ impl Queues {
     pub fn queue(&self, proto: Proto, m: Packet) -> Result<(), Packet> {
         let was_empty = {
             let mut w = self.q.lock();
-            if w.len[proto as usize] >= QLIMIT {
+            if w.len[proto as usize] >= self.limit {
                 self.qdrops.fetch_add(1, Ordering::Relaxed);
                 return Err(m);
             }
@@ -128,8 +143,8 @@ impl Queues {
         // The hook only signals the thread: a caller may hold a socket's
         // lock (a TCP segment on its way out), under which the packet
         // must not come back in.
-        if was_empty && let Some(k) = KICK.get() {
-            k();
+        if was_empty {
+            self.kick();
         }
         Ok(())
     }
@@ -144,7 +159,16 @@ impl Queues {
         }
         w.out.push(l);
         drop(w);
-        if let Some(k) = KICK.get() {
+        self.kick();
+    }
+
+    fn kick(&self) {
+        let own = if self.limit == EPAIR_QLIMIT {
+            EPAIR_KICK.get()
+        } else {
+            None
+        };
+        if let Some(k) = own.or_else(|| KICK.get()) {
             k();
         }
     }
@@ -194,28 +218,33 @@ pub fn dispatch(vnet: &Arc<Vnet>, proto: Proto, m: Packet) {
     }
 }
 
-/// Hands what was queued in `vnet` when it was called to its protocol,
+/// Hands on what waits in either kind of `vnet`'s queues ([`drain_from`]).
+pub fn drain(vnet: &Arc<Vnet>) -> usize {
+    drain_from(vnet, &vnet.netisr) + drain_from(vnet, &vnet.epairs)
+}
+
+/// Hands what was queued in `vnet`'s `queues` when it was called to its protocol,
 /// in order; returns how many packets there were. What the handlers
 /// queue meanwhile waits for the next call, as
 /// `netisr_process_workstream_proto` takes a snapshot of its queue: a
 /// VNET whose input keeps queueing more (a loopback flood) cannot starve
 /// the others.
-pub fn drain(vnet: &Arc<Vnet>) -> usize {
-    let mut batch = vnet.netisr.take();
+pub fn drain_from(vnet: &Arc<Vnet>, queues: &Queues) -> usize {
+    let mut batch = queues.take();
     let n = batch.len();
     for (proto, m) in batch.drain(..) {
         match handler(proto) {
             Some(h) => {
                 h(vnet, m);
-                vnet.netisr.handled.fetch_add(1, Ordering::Relaxed);
+                queues.handled.fetch_add(1, Ordering::Relaxed);
             }
             None => {
-                vnet.netisr.qdrops.fetch_add(1, Ordering::Relaxed);
+                queues.qdrops.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
-    vnet.netisr.give_back(batch);
-    let out = core::mem::take(&mut vnet.netisr.q.lock().out);
+    queues.give_back(batch);
+    let out = core::mem::take(&mut queues.q.lock().out);
     if let Some(h) = crate::in6_hooks() {
         for l in out {
             (h.send)(vnet, l);

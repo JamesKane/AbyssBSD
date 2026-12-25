@@ -120,7 +120,7 @@ fn resolution_asks_and_the_answer_releases_the_held_packet() {
         clock(),
     );
     assert_eq!(r, Ok(Resolved::Held));
-    let held_before = j.netisr.handled.load(Ordering::Relaxed);
+    let held_before = j.epairs.handled.load(Ordering::Relaxed);
     settle(&v, &j);
     // b learned a from the request for its address, and a learned b from
     // the reply.
@@ -143,7 +143,7 @@ fn resolution_asks_and_the_answer_releases_the_held_packet() {
         la
     );
     // The held IPv4 packet went: request, reply, and it.
-    assert!(j.netisr.handled.load(Ordering::Relaxed) >= held_before + 2);
+    assert!(j.epairs.handled.load(Ordering::Relaxed) >= held_before + 2);
     // Now it resolves at once.
     let r = arp::resolve(
         &mut v.net.lock(),

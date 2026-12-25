@@ -17,6 +17,7 @@ pub(crate) mod netlink;
 pub(crate) mod splice;
 mod sysctl;
 pub(crate) mod tuntap;
+pub(crate) mod wg;
 
 use sched::Sleepable;
 
@@ -49,22 +50,63 @@ pub(crate) fn now_s() -> i64 {
     i64::try_from(crate::time::realtime_ns().unwrap_or(0) / 1_000_000_000).unwrap_or(0)
 }
 
-/// Work for the `netisr` thread, and where it waits.
-static NETISR_WORK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-/// The thread is draining (`NWS_RUNNING`): what is queued meanwhile it
-/// finds without being woken.
-static NETISR_RUNNING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-static NETISR_WQ: sched::WaitQueue = sched::WaitQueue::new();
+/// A thread that hands on what one kind of queue holds.
+struct Drainer {
+    /// There is work for it.
+    work: core::sync::atomic::AtomicBool,
+    /// It is draining (`NWS_RUNNING`): what is queued meanwhile it finds
+    /// without being woken.
+    running: core::sync::atomic::AtomicBool,
+    wait: sched::WaitQueue,
+}
 
-/// `netisr_queue_workstream`'s signal: only when the thread is neither
-/// scheduled (work already flagged) nor running.
-fn netisr_kick() {
-    use core::sync::atomic::Ordering::SeqCst;
-    // SeqCst, paired with the thread's store of `NETISR_RUNNING` and its
-    // swap of `NETISR_WORK`: either it sees the work, or this sees it
-    // stopped and wakes it.
-    if !NETISR_WORK.swap(true, SeqCst) && !NETISR_RUNNING.load(SeqCst) {
-        NETISR_WQ.wake_one();
+static NETISR: Drainer = Drainer::new();
+static EPAIR: Drainer = Drainer::new();
+
+impl Drainer {
+    const fn new() -> Self {
+        Self {
+            work: core::sync::atomic::AtomicBool::new(false),
+            running: core::sync::atomic::AtomicBool::new(false),
+            wait: sched::WaitQueue::new(),
+        }
+    }
+
+    /// `netisr_queue_workstream`'s signal: only when the thread is neither
+    /// scheduled (work already flagged) nor running.
+    fn kick(&self) {
+        use core::sync::atomic::Ordering::SeqCst;
+        // SeqCst, paired with the thread's store of `running` and its swap of
+        // `work`: either it sees the work, or this sees it stopped and wakes
+        // it.
+        if !self.work.swap(true, SeqCst) && !self.running.load(SeqCst) {
+            self.wait.wake_one();
+        }
+    }
+
+    /// The thread: each VNET's queue of this kind in turn, a queue's worth at
+    /// a time, until none has any (packets queued behind others did not
+    /// kick).
+    fn run(&self, s: &sched::Sleepable, of: fn(&net::Vnet) -> &net::netisr::Queues) -> ! {
+        use core::sync::atomic::Ordering::SeqCst;
+        loop {
+            // SeqCst: see `kick`.
+            self.wait.wait_until(s, || self.work.swap(false, SeqCst));
+            self.running.store(true, SeqCst);
+            loop {
+                // Taken first, so a kick while draining is a pass more.
+                self.work.store(false, SeqCst);
+                let mut more = false;
+                for v in net::Vnet::all() {
+                    net::netisr::drain_from(&v, of(&v));
+                    more |= !of(&v).is_empty();
+                }
+                if !more {
+                    break;
+                }
+            }
+            self.running.store(false, SeqCst);
+        }
     }
 }
 
@@ -99,31 +141,15 @@ pub(crate) fn ktls_start() {
     }
 }
 
-/// The `netisr` thread (`swi1: netisr 0`): hands each VNET's queued
-/// packets to their protocols, a queue's worth at a time per VNET, until
-/// none is left (packets queued behind others did not kick).
+/// The `netisr` thread (`swi1: netisr 0`), and `epair_task`.
 fn start_netisr() {
-    net::netisr::set_kick(netisr_kick);
+    net::netisr::set_kick(|| NETISR.kick());
+    net::netisr::set_epair_kick(|| EPAIR.kick());
     let _ = sched::spawn("netisr", sched::Priority::KERNEL, |s| {
-        loop {
-            use core::sync::atomic::Ordering::SeqCst;
-            // SeqCst: see `netisr_kick`.
-            NETISR_WQ.wait_until(s, || NETISR_WORK.swap(false, SeqCst));
-            NETISR_RUNNING.store(true, SeqCst);
-            loop {
-                // Taken first, so a kick while draining is a pass more.
-                NETISR_WORK.store(false, SeqCst);
-                let mut more = false;
-                for v in net::Vnet::all() {
-                    net::netisr::drain(&v);
-                    more |= !v.netisr.is_empty();
-                }
-                if !more {
-                    break;
-                }
-            }
-            NETISR_RUNNING.store(false, SeqCst);
-        }
+        NETISR.run(s, |v| &v.netisr)
+    });
+    let _ = sched::spawn("epair_task", sched::Priority::KERNEL, |s| {
+        EPAIR.run(s, |v| &v.epairs)
     });
 }
 

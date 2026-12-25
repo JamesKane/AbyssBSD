@@ -81,15 +81,7 @@ sys/net/if_gif:etherip6 # gif(4), a P7 non-goal
 sys/net/if_lagg_test:create # lagg(4), a P7 non-goal
 sys/net/if_lagg_test:set_ether # lagg(4), a P7 non-goal
 sys/net/if_lagg_test:updown # lagg(4), a P7 non-goal
-sys/net/if_wg:wg_allowedip_incremental # wg(4), a P7 non-goal
-sys/net/if_wg:wg_allowedip_incremental_inet6 # wg(4), a P7 non-goal
-sys/net/if_wg:wg_allowedip_incremental_stealing # wg(4), a P7 non-goal
-sys/net/if_wg:wg_basic # wg(4), a P7 non-goal
-sys/net/if_wg:wg_basic_crossaf # wg(4), a P7 non-goal
-sys/net/if_wg:wg_basic_netmap # wg(4), a P7 non-goal
-sys/net/if_wg:wg_key_peerdev_makeshared # wg(4), a P7 non-goal
-sys/net/if_wg:wg_key_peerdev_shared # wg(4), a P7 non-goal
-sys/net/if_wg:wg_vnet_parent_routing # wg(4), a P7 non-goal
+sys/net/if_wg:wg_basic_netmap # netmap(4): not in AbyssBSD
 sys/kern/pdrfork:efault # timing: the child, returning 0, fails the check and races the parent to the results file as on FreeBSD 15.1; whichever write lands last decides, and at parallelism 12 on the Orange Pi 6 Plus it was the child's abort
 sys/kern/mqueue_test:mqueue # mqueuefs: not in AbyssBSD, as not in GENERIC (ROADMAP P9); the Orange Pi 6 Plus's FreeBSD loads mqueuefs.ko, so its baseline runs it; it skips here as on GENERIC
 sbin/swapon/swapon_test:attach_md_eli           # no GEOM_ELI class (`geli onetime`): GELI comes with M-Z (ROADMAP)
@@ -143,7 +135,7 @@ lib/libnv/nvlist_send_recv_test:nvlist_send_recv__send_many_fds__dgram # timing:
 # B4: the move to the 15.2 baseline (2026-12-17)
 sys/kern/resolve_beneath_test:getfhat_beneath           # getfhat: file handle calls are not implemented
 libexec/rc/svcj_test:audit_user                         # setaudit: no security event auditing (compat-deviations)
-sys/net/wg/if_wg_nojail:wg_bad_decrypt                  # wg(4), a P7 non-goal
+sys/net/wg/if_wg_nojail:wg_bad_decrypt                  # debug.fail_point.crypto.inject_badmsg: no fail(9) points
 sys/posixshm/posixshm_test:largepage_truncate           # no superpage objects (compat-deviations: POSIX shared memory)
 sys/vfs/lookup_cap_dotdot:lookup_cap_dotdot__union      # unionfs: not implemented
 # The packet filter's run (2026-12-23)

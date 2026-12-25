@@ -8,7 +8,7 @@
 //!
 //! A scenario file holds a first comment line saying what it exchanges,
 //! then `key: value` lines: `filter` (the capture's `pcap` filter),
-//! `guest` (a command run on the guest's console), and optionally `peer`
+//! `guest` (commands run in turn on the guest's console), and optionally `peer`
 //! (a command started on the server first, in the background), `raw` (a
 //! command run first on the scripted peer, [`RAW_PEER`]), `ports`
 //! (the fixed ports, kept when ephemeral ones are blanked), and `vary`
@@ -49,7 +49,8 @@ struct Scenario {
     name: String,
     what: String,
     filter: String,
-    guest: String,
+    /// Run in order: the console drops long input lines.
+    guest: Vec<String>,
     peer: Option<String>,
     raw: Option<String>,
     ports: Vec<u16>,
@@ -62,7 +63,7 @@ fn parse(name: &str, text: &str) -> Result<Scenario> {
         name: name.to_owned(),
         what: String::new(),
         filter: String::new(),
-        guest: String::new(),
+        guest: Vec::new(),
         peer: None,
         raw: None,
         ports: Vec::new(),
@@ -82,7 +83,7 @@ fn parse(name: &str, text: &str) -> Result<Scenario> {
         let value = value.trim().to_owned();
         match key.trim() {
             "filter" => s.filter = value,
-            "guest" => s.guest = value,
+            "guest" => s.guest.push(value),
             "peer" => s.peer = Some(value),
             "raw" => s.raw = Some(value),
             "ports" => {
@@ -358,6 +359,13 @@ fn on_guest(session: &mut Session, command: &str, timeout: Duration) -> Result<(
     session.expect(PROMPT, timeout)
 }
 
+/// Runs a scenario's `guest` commands, up to one that does not finish.
+fn run_guest(session: &mut Session, commands: &[String]) -> Result<()> {
+    commands
+        .iter()
+        .try_for_each(|c| on_guest(session, c, Duration::from_secs(60)))
+}
+
 /// The guest's MAC, IPv4, link-local, and SLAAC addresses, once it has them.
 /// The console drops long input lines, so each command stays short, and the
 /// addresses come back as `nd-<keyword> <address>` lines.
@@ -627,15 +635,12 @@ pub(crate) fn cmd_netdiff(mut args: Args) -> Result<()> {
             let (ran, scripted) = match script {
                 Some((cmd, peer)) => match start_script(peer, cmd) {
                     Ok(()) => {
-                        let ran = on_guest(&mut session, &s.guest, Duration::from_secs(60));
+                        let ran = run_guest(&mut session, &s.guest);
                         (ran, end_script(peer))
                     }
                     Err(e) => (Ok(()), Err(e)),
                 },
-                None => (
-                    on_guest(&mut session, &s.guest, Duration::from_secs(60)),
-                    Ok(()),
-                ),
+                None => (run_guest(&mut session, &s.guest), Ok(())),
             };
             // Late packets: a closing connection's last ACK, an ICMP error.
             std::thread::sleep(Duration::from_secs(2));

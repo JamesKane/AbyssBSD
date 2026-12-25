@@ -1,0 +1,11 @@
+# WireGuard with FreeBSD's own wg(4): the guest begins a handshake and pings
+# through the tunnel, then has its interface made anew, without knowing where
+# the peer is, and the peer begins one.
+filter: udp port 1001
+ports: 1001 1002
+raw: python3.12 /root/peers/wg.py
+guest: kldload -n if_wg; k=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=; p=$(echo AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI= | wg pubkey)
+guest: conf() { echo $k | wg set wg0 listen-port 1001 private-key /dev/stdin peer $p allowed-ips 10.9.0.1/32 $*; }
+guest: new() { ifconfig wg0 create; conf $*; ifconfig wg0 inet 10.9.0.2/24 up; }
+guest: new endpoint 10.77.0.2:1002; ping -q -c 2 -t 10 10.9.0.1; ping -q -c 1 -t 5 -s 3000 10.9.0.1
+guest: ifconfig wg0 destroy; new; nc -N 10.77.0.2 7009 </dev/null; ifconfig wg0 destroy

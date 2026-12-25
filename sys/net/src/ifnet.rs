@@ -1130,8 +1130,12 @@ impl Net {
         let ifp = self.by_name_mut(name).ok_or(Errno::ENXIO)?;
         // An address brings the interface up (`in_ifinit` and
         // `in6_update_ifa` call `if_up`), which attaches IPv6.
-        let was = ifp.flags & iff::UP != 0;
-        ifp.flags |= iff::UP | iff::RUNNING;
+        // But not one whose `SIOCSIFADDR` does nothing (`wg_ioctl`).
+        let own = ifp.link.0.as_ref().is_some_and(|l| l.settles());
+        let was = own || ifp.flags & iff::UP != 0;
+        if !own {
+            ifp.flags |= iff::UP | iff::RUNNING;
+        }
         let snap = ifp.clone();
         if !was {
             self.outbox.push(Event::Info(snap.clone()));
@@ -1375,6 +1379,7 @@ impl Net {
             }
         }
         let snap = ifp.clone();
+        self.tell_settle(index);
         // `if_up` and `if_down` announce (`rt_ifmsg`).
         if up != was {
             self.outbox.push(Event::Info(snap.clone()));
@@ -1623,6 +1628,15 @@ impl Net {
         r
     }
 
+    /// Has the device of interface `index` settle, if it does
+    /// ([`crate::link::Link::settles`]).
+    pub(crate) fn tell_settle(&mut self, index: u16) {
+        let link = self.by_index(index).map(|i| i.link.clone());
+        if let Some(l) = link.filter(|l| l.0.as_ref().is_some_and(|l| l.settles())) {
+            self.jobs.push(Job::Settle(l));
+        }
+    }
+
     /// `if_link_state_change`: interface `index`'s link is now `state`,
     /// announced to the routing sockets and `devd`; a bridge it is a
     /// member of looks at its own (`bridge_linkstate`).
@@ -1661,11 +1675,14 @@ impl Net {
     ///
     /// # Errors
     ///
-    /// `ENXIO` for no such interface, `EINVAL` for more than a `vlan`'s
-    /// parent has.
+    /// `ENXIO` for no such interface, `EINVAL` for more than its device can,
+    /// or a `vlan`'s parent has.
     pub fn set_mtu(&mut self, name: &[u8], mtu: u32) -> Result<(), Errno> {
         let ifp = self.by_name(name).ok_or(Errno::ENXIO)?;
         crate::vlan::check_mtu(ifp, mtu)?;
+        if ifp.link.0.as_ref().is_some_and(|l| mtu > l.max_mtu()) {
+            return Err(Errno::EINVAL);
+        }
         let index = ifp.index;
         self.force_mtu(index, mtu);
         Ok(())
@@ -1696,12 +1713,14 @@ impl Net {
     ///
     /// # Errors
     ///
-    /// `ENXIO` for no such interface, `ENODEV` for one that is no Ethernet.
+    /// `ENXIO` for no such interface, `EINVAL` for one whose addresses are of
+    /// another length, `ENODEV` for one that is no Ethernet.
     pub fn set_lladdr(&mut self, name: &[u8], ll: [u8; 6]) -> Result<(), Errno> {
         let ifp = self.by_name_mut(name).ok_or(Errno::ENXIO)?;
-        let Some(was) = ifp.lladdr.filter(|_| crate::ether::is_ether(ifp.ty)) else {
+        let was = ifp.lladdr.ok_or(Errno::EINVAL)?;
+        if !crate::ether::is_ether(ifp.ty) {
             return Err(Errno::ENODEV);
-        };
+        }
         ifp.lladdr = Some(ll);
         ifp.hwaddr = Some(ifp.hwaddr.unwrap_or(was));
         ifp.tell_flags();

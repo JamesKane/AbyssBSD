@@ -50,7 +50,7 @@ const BOUND: f64 = 1.02;
 const MAX_CV: f64 = 0.01;
 const BOOTSTRAP: usize = 2000;
 
-const USAGE: &str = "usage: cargo xtask --remote perf [--suite p2|p3|p4|p5|zfs|p6|p6.thr|p6.event|p6.unix|p6.pty|p7|p7.pf|p7.pfoff|p11[.build|.kbuild|.suj|.swap]|vt|snd|diag] [--runs N] [--prepare] \
+const USAGE: &str = "usage: cargo xtask --remote perf [--suite p2|p3|p4|p5|zfs|p6|p6.thr|p6.event|p6.unix|p6.pty|p7|p7.pf|p7.pfoff|p7.wg|p11[.build|.kbuild|.suj|.swap]|vt|snd|diag] [--runs N] [--prepare] \
                      [--freebsd-only [--prof] | --abyss-only [--prof [--prof-cpu N] [--prof-thread NAME]]]\n       \
                      cargo xtask perf --platform opi6p|x870e --dir DIR [--rev REV]";
 
@@ -127,13 +127,13 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     // counterparts; it is for investigation, not gating.
     if ![
         "p2", "p3", "p4", "p5", "zfs", "p6", "p6.thr", "p6.event", "p6.unix", "p6.pty", "p7",
-        "p7.pf", "p7.pfoff", "vt", "snd", "diag",
+        "p7.pf", "p7.pfoff", "p7.wg", "vt", "snd", "diag",
     ]
     .contains(&suite.as_str())
         && !p11::is(&suite)
     {
         return Err(format!(
-            "unknown suite `{suite}` (p2, p3, p4, p5, zfs, p6, p6.thr, p6.event, p6.unix, p6.pty, p7, p7.pf, p7.pfoff, \
+            "unknown suite `{suite}` (p2, p3, p4, p5, zfs, p6, p6.thr, p6.event, p6.unix, p6.pty, p7, p7.pf, p7.pfoff, p7.wg, \
              p11, p11.build, p11.kbuild, p11.suj, p11.swap, vt, snd, diag)"
         )
         .into());
@@ -144,7 +144,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     let multiuser = suite == "p6";
     // p7 also runs multi-user, from the installed root with the network
     // (`p7::run_one`).
-    let net = matches!(suite.as_str(), "p7" | "p7.pf" | "p7.pfoff");
+    let net = matches!(suite.as_str(), "p7" | "p7.pf" | "p7.pfoff" | "p7.wg");
     // p11 builds on both systems, from a disk of its own (`p11`).
     let selfhost = p11::is(&suite);
     if !cfg!(target_os = "freebsd") {
@@ -202,7 +202,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     // systems' suite also needs its tree and fsx beside it.
     let userland = [
         "p4", "p5", "zfs", "p6", "p6.thr", "p6.event", "p6.unix", "p6.pty", "p7", "p7.pf",
-        "p7.pfoff", "vt", "snd",
+        "p7.pfoff", "p7.wg", "vt", "snd",
     ]
     .contains(&suite.as_str())
         || selfhost;
@@ -1062,7 +1062,7 @@ fn make_bench_disk(
     if suite == "p6" {
         fs::write(dir.join("run.sh"), MULTIUSER_RUN)?;
     }
-    if matches!(suite, "p7" | "p7.pf" | "p7.pfoff") {
+    if matches!(suite, "p7" | "p7.pf" | "p7.pfoff" | "p7.wg") {
         fs::write(dir.join("run.sh"), p7::script(suite))?;
     }
     if suite == "p7.soak" {

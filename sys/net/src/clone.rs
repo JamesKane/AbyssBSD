@@ -2,8 +2,8 @@
 //! Interface cloners (`ifconfig <name> create`, `destroy`, `-C`): `lo`,
 //! further loopback interfaces; `epair`, pairs of Ethernet interfaces
 //! whose frames come out of each other, either end of which can be moved
-//! into a VNET jail; and `tun`, `tap`, `vmnet` ([`crate::tuntap`]) and
-//! `bridge` ([`crate::bridge`]).
+//! into a VNET jail; and `tun`, `tap`, `vmnet` ([`crate::tuntap`]),
+//! `bridge` ([`crate::bridge`]) and, from its own crate, `wg`.
 //!
 //! Behavior reference: sys/net/if_clone.c (`ifc_name2unit`,
 //! `ifc_alloc_unit`, `if_clone_create`, `if_clone_destroy`), sys/net/if_loop.c
@@ -17,10 +17,11 @@ use core::any::Any;
 
 use abi::errno::Errno;
 use abi::net::{
-    IFT_ETHER, LINK_STATE_DOWN, LINK_STATE_UNKNOWN, LINK_STATE_UP, ifcap, iff, nd6_iff,
+    IFT_BRIDGE, IFT_ETHER, IFT_WIREGUARD, LINK_STATE_DOWN, LINK_STATE_UNKNOWN, LINK_STATE_UP,
+    ifcap, iff, nd6_iff,
 };
 use mbuf::{NoBufs, Packet};
-use sync::SpinLock;
+use sync::{PreemptLock, SpinLock};
 
 use crate::ifnet::{self, Ifnet, Stats};
 use crate::link::{self, Link, LinkRef, Media, ifm};
@@ -37,8 +38,9 @@ const MAXUNIT: i32 = 0x7fff;
 /// The cloners, as `SIOCIFGCLONERS` lists them (most recently attached
 /// first: `if_bridge` and `if_epair` are modules loaded after the
 /// kernel's own, `vlan`, `tuntap`'s three and `lo`).
-const CLONERS: [&str; 8] = [
+const CLONERS: [&str; 9] = [
     pflog::NAME,
+    WG,
     "bridge",
     "epair",
     vlan::NAME,
@@ -48,10 +50,40 @@ const CLONERS: [&str; 8] = [
     "lo",
 ];
 
-/// Those there are now: `pflog`'s comes and goes with its module.
+/// `wgname`: made by the `wg` crate, which is above this one.
+pub const WG: &str = "wg";
+
+/// What makes a `wg` interface, of a unit that is taken for it.
+pub type Make = fn(&Arc<Vnet>, i32, &Ctx) -> Result<String, Errno>;
+
+static MAKE_WG: PreemptLock<Option<Make>> = PreemptLock::new(None);
+
+/// `wg` interfaces can be made from now on, by `make` (`if_wg.ko` loaded).
+/// Returns whether they could be.
+pub fn attach_wg(make: Make) -> bool {
+    MAKE_WG.lock().replace(make).is_some()
+}
+
+/// They cannot be any more. Returns whether they could be.
+pub fn detach_wg() -> bool {
+    MAKE_WG.lock().take().is_some()
+}
+
+/// Whether they can be.
 #[must_use]
-pub fn cloners() -> &'static [&'static str] {
-    &CLONERS[usize::from(!pflog::is_attached())..]
+pub fn is_wg_attached() -> bool {
+    MAKE_WG.lock().is_some()
+}
+
+/// Those there are now: `pflog`'s and `wg`'s come and go with their modules.
+#[must_use]
+pub fn cloners() -> Vec<&'static str> {
+    let is_there = |n: &&str| match *n {
+        pflog::NAME => pflog::is_attached(),
+        WG => is_wg_attached(),
+        _ => true,
+    };
+    CLONERS.iter().copied().filter(is_there).collect()
 }
 
 /// What a create needs from the creating thread: the time, and for
@@ -194,10 +226,9 @@ impl Epair {
 
 /// Whether interface `index` of `vnet` is up and running.
 fn running(vnet: &Vnet, index: u16) -> bool {
-    vnet.net
-        .lock()
-        .by_index(index)
-        .is_some_and(|i| i.flags & (iff::UP | iff::RUNNING) == iff::UP | iff::RUNNING)
+    let section = crate::view::enter();
+    let i = vnet.net.view(&section).by_index(index);
+    i.is_some_and(|i| i.flags & (iff::UP | iff::RUNNING) == iff::UP | iff::RUNNING)
 }
 
 impl Link for Epair {
@@ -210,11 +241,11 @@ impl Link for Epair {
     ) -> Result<(), NoBufs> {
         // `epair_transmit`: refused while this end is down or too big for
         // its MTU (and a VLAN header) ...
-        let mtu = vnet
-            .net
-            .lock()
-            .by_index(index)
-            .map_or(0, |i| i.mtu as usize);
+        let mtu = {
+            let section = crate::view::enter();
+            let i = vnet.net.view(&section).by_index(index);
+            i.map_or(0, |i| i.mtu as usize)
+        };
         if !running(vnet, index) || m.len() > mtu + crate::ether::HDR_LEN + 4 {
             self.stats.oerrors.add(1);
             return Err(NoBufs);
@@ -237,7 +268,7 @@ impl Link for Epair {
         peer.stats.ibytes.add(len);
         m.hdr.untag();
         m.hdr.rcvif = pi;
-        pv.netisr.queue(Proto::Ether, m).map_err(|_| {
+        pv.epairs.queue(Proto::Ether, m).map_err(|_| {
             peer.stats.iqdrops.add(1);
             NoBufs
         })
@@ -397,6 +428,11 @@ pub fn create_with(
         let u = self::unit(vnet, pflog::NAME, unit)?;
         return Ok(pflog::create(vnet, u, ctx.now));
     }
+    let make = *MAKE_WG.lock();
+    if let Some(make) = make.filter(|_| matches(WG, name)) {
+        let u = self::unit(vnet, WG, unit)?;
+        return make(vnet, u, ctx).inspect_err(|_| vnet.free_unit(WG, u));
+    }
     if matches("lo", name) {
         let u = self::unit(vnet, "lo", unit)?;
         let mut n = vnet.net.lock();
@@ -553,6 +589,9 @@ pub(crate) fn remove(vnet: &Arc<Vnet>, name: &[u8]) -> Result<Vec<(Arc<Vnet>, If
     }
     // No view still holds the device once it is destroyed.
     crate::view::drain();
+    if let Some(l) = &link.0 {
+        l.gone();
+    }
     Ok(gone)
 }
 
@@ -608,6 +647,12 @@ fn move_to(from: &Arc<Vnet>, name: &[u8], to: &Arc<Vnet>) -> Result<(), Errno> {
     let was = i.flags;
     i.flags &= !iff::UP;
     i.addrs.clear();
+    // `nd6_ifattach` in the other VNET: what was set here is forgotten.
+    i.nd = crate::ifnet::NdInfo::DEFAULT;
+    i.nd6_flags = nd6_iff::PERFORMNUD | nd6_iff::IFDISABLED;
+    if !matches!(i.ty, IFT_BRIDGE | IFT_WIREGUARD) {
+        i.nd6_flags |= nd6_iff::AUTO_LINKLOCAL;
+    }
     let mut n = to.net.lock();
     if i.flags != was {
         i.tell_flags();
@@ -615,14 +660,27 @@ fn move_to(from: &Arc<Vnet>, name: &[u8], to: &Arc<Vnet>) -> Result<(), Errno> {
     if let Some(l) = &i.link.0 {
         l.moved(to, i.index);
     }
+    let index = i.index;
     n.attach(i);
+    n.tell_settle(index);
     Ok(())
+}
+
+static LEAVING: sync::Once<fn(&Arc<Vnet>)> = sync::Once::new();
+
+/// Sets what is told that a VNET is about to go, for the devices elsewhere
+/// that have sockets in it (`wg_prison_remove`).
+pub fn set_leaving(f: fn(&Arc<Vnet>)) {
+    let _ = LEAVING.set(f);
 }
 
 /// `vnet_destroy`'s interface teardown: interfaces from other VNETs go
 /// home (`if_vnet_shutdown`); the ones made here are destroyed, an
 /// `epair`'s other end with it wherever that is.
 pub fn shutdown(vnet: &Arc<Vnet>) {
+    if let Some(h) = LEAVING.get() {
+        h(vnet);
+    }
     let all: Vec<(Vec<u8>, u32)> = vnet
         .net
         .lock()

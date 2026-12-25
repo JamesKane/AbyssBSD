@@ -817,8 +817,8 @@ pub(crate) fn check_mtu(i: &Ifnet, mtu: u32) -> Result<(), Errno> {
     Ok(())
 }
 
-/// What a `vlan` or its parent is told of the other, once the lock is let go
-/// that the change was made under.
+/// What a `vlan` or its parent is told of the other, or a device of its
+/// interface, once the lock is let go that the change was made under.
 #[derive(Clone, Debug)]
 pub enum Job {
     /// Its interface is to receive more, or less, than it did.
@@ -832,6 +832,8 @@ pub enum Job {
     Caps(Arc<Vlan>),
     /// Its parent left (`vlan_ifdetach`), which was there.
     Gone(Arc<Vlan>, Weak<Vnet>, u16),
+    /// Its interface goes up or down, or moved ([`Link::settle`]).
+    Settle(LinkRef),
 }
 
 impl Job {
@@ -848,6 +850,11 @@ impl Job {
             }),
             Self::Caps(v) => v.capabilities(),
             Self::Gone(v, vnet, index) => v.leave(&(vnet, index)),
+            Self::Settle(l) => {
+                if let Some(l) = l.0 {
+                    l.settle();
+                }
+            }
         }
     }
 }

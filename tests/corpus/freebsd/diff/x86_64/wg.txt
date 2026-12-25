@@ -1,0 +1,297 @@
+wg
+pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk= zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI=
+$ jexec w1 ifconfig wg create
+wg0
+(exit 0)
+$ jexec w1 ifconfig wg0
+wg0: flags=8080<NOARP,MULTICAST> metric 0 mtu 1420
+options=80000<LINKSTATE>
+groups: wg
+nd6 options=109<PERFORMNUD,IFDISABLED,NO_DAD>
+(exit 0)
+$ jexec w1 wg show wg0
+interface: wg0
+(exit 0)
+$ jexec w1 wg show wg0 dump
+(none) (none) 0 off
+(exit 0)
+$ jexec w1 wg set wg0 listen-port 1001 private-key k1
+(exit 0)
+$ jexec w1 wg show wg0
+interface: wg0
+public key: pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk=
+private key: (hidden)
+listening port: 1001
+(exit 0)
+$ jexec w1 ifconfig wg0 inet 10.0.0.1/24
+(exit 0)
+$ jexec w1 ifconfig wg0
+wg0: flags=8080<NOARP,MULTICAST> metric 0 mtu 1420
+options=80000<LINKSTATE>
+inet 10.0.0.1 netmask <addr>
+groups: wg
+nd6 options=109<PERFORMNUD,IFDISABLED,NO_DAD>
+(exit 0)
+$ jexec w1 ifconfig wg0 up
+(exit 0)
+$ jexec w1 ifconfig wg0
+wg0: flags=10080c1<UP,RUNNING,NOARP,MULTICAST,LOWER_UP> metric 0 mtu 1420
+options=80000<LINKSTATE>
+inet 10.0.0.1 netmask <addr>
+groups: wg
+nd6 options=109<PERFORMNUD,IFDISABLED,NO_DAD>
+(exit 0)
+$ jexec w2 ifconfig wg0 create
+(exit 0)
+$ jexec w2 wg set wg0 listen-port 1002 private-key k2 peer pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk= endpoint 192.0.2.1:1001 allowed-ips 10.0.0.1/32,fd00::1/128
+(exit 0)
+$ jexec w2 ifconfig wg0 inet 10.0.0.2/24 up
+(exit 0)
+$ jexec w2 ifconfig wg0 inet6 fd00::2/64 up
+(exit 0)
+$ jexec w1 ifconfig wg0 inet6 fd00::1/64 up
+(exit 0)
+(10.0.0.1: 0 packets received)
+$ jexec w1 wg set wg0 peer zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= allowed-ips 10.0.0.2/32
+(exit 0)
+$ jexec w1 ping -q -n -c 1 -t 1 10.0.0.2
+PING 10.0.0.2 (10.0.0.2): 56 data bytes
+ping: sendto: No route to host
+92 bytes from 127.0.0.1: Destination Host Unreachable
+Vr HL TOS Len ID Flg off TTL Pro cks Src Dst
+4 5 00 0054 <id> 0 0000 40 01 <sum> 10.0.0.1 10.0.0.2
+
+
+--- 10.0.0.2 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+$ jexec w1 ping -q -n -c 1 -t 1 10.0.0.3
+PING 10.0.0.3 (10.0.0.3): 56 data bytes
+ping: sendto: Network is unreachable
+92 bytes from 127.0.0.1: Destination Host Unreachable
+Vr HL TOS Len ID Flg off TTL Pro cks Src Dst
+4 5 00 0054 <id> 0 0000 40 01 <sum> 10.0.0.1 10.0.0.3
+
+
+--- 10.0.0.3 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+(10.0.0.1: 1 packets received)
+(fd00::1: 0 packets received)
+$ jexec w1 wg set wg0 peer zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= allowed-ips 10.0.0.2/32,fd00::2/128
+(exit 0)
+(fd00::1: 1 packets received)
+$ jexec w1 wg show wg0
+interface: wg0
+public key: pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk=
+private key: (hidden)
+listening port: 1001
+
+peer: zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk=
+endpoint: 192.0.2.2:1002
+allowed ips: fd00::2/128, 10.0.0.2/32
+latest handshake: <time>
+transfer: <amounts>
+(exit 0)
+$ jexec w2 wg show wg0
+interface: wg0
+public key: zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk=
+private key: (hidden)
+listening port: 1002
+
+peer: pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk=
+endpoint: 192.0.2.1:1001
+allowed ips: fd00::1/128, 10.0.0.1/32
+latest handshake: <time>
+transfer: <amounts>
+(exit 0)
+$ jexec w1 wg show all endpoints
+wg0 zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= 192.0.2.2:1002
+(exit 0)
+$ jexec w1 wg showconf wg0
+[Interface]
+ListenPort = 1001
+PrivateKey = AAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAUE=
+
+[Peer]
+PublicKey = zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk=
+AllowedIPs = fd00::2/128, 10.0.0.2/32
+Endpoint = 192.0.2.2:1002
+(exit 0)
+1 packets transmitted, 1 packets received, <p>% packet loss
+PING 10.0.0.1 (10.0.0.1): 1393 data bytes
+ping: sendto: Message too long
+
+--- 10.0.0.1 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+1 packets transmitted, 1 packets received, <p>% packet loss
+$ jexec w2 wg set wg0 peer pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk= endpoint [2001:db8::1]:1001 preshared-key psk
+(exit 0)
+$ jexec w1 wg set wg0 peer zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= preshared-key psk persistent-keepalive 25
+(exit 0)
+$ jexec w2 ifconfig wg0 down
+(exit 0)
+$ jexec w2 ifconfig wg0
+wg0: flags=8080<NOARP,MULTICAST> metric 0 mtu 1420
+options=80000<LINKSTATE>
+inet 10.0.0.2 netmask <addr>
+inet6 fd00::2 prefixlen 64
+groups: wg
+nd6 options=101<PERFORMNUD,NO_DAD>
+(exit 0)
+$ jexec w2 ifconfig wg0 up
+(exit 0)
+(10.0.0.1: 1 packets received)
+$ jexec w1 wg show wg0
+interface: wg0
+public key: pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk=
+private key: (hidden)
+listening port: 1001
+
+peer: zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk=
+preshared key: (hidden)
+endpoint: 192.0.2.2:1002
+allowed ips: fd00::2/128, 10.0.0.2/32
+latest handshake: <time>
+transfer: <amounts>
+persistent keepalive: every 25 seconds
+(exit 0)
+$ jexec w1 wg show wg0 preshared-keys
+zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+(exit 0)
+$ jexec w1 wg set wg0 peer Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI= allowed-ips 10.0.0.2/32,10.9.0.0/16,10.9.7.0/24,0.0.0.0/0,::/0
+(exit 0)
+$ jexec w1 wg show wg0 allowed-ips
+zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= fd00::2/128
+Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI= ::/0 0.0.0.0/0 10.9.7.0/24 10.9.0.0/16 10.0.0.2/32
+(exit 0)
+(10.0.0.1: 0 packets received)
+$ jexec w1 ping -q -n -c 1 -t 1 10.0.0.2
+PING 10.0.0.2 (10.0.0.2): 56 data bytes
+ping: sendto: No route to host
+92 bytes from 127.0.0.1: Destination Host Unreachable
+Vr HL TOS Len ID Flg off TTL Pro cks Src Dst
+4 5 00 0054 <id> 0 0000 40 01 <sum> 10.0.0.1 10.0.0.2
+
+
+--- 10.0.0.2 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+$ jexec w1 wg set wg0 peer zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= allowed-ips +10.0.0.2/32
+(exit 0)
+$ jexec w1 wg show wg0 allowed-ips
+zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= 10.0.0.2/32 fd00::2/128
+Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI= ::/0 0.0.0.0/0 10.9.7.0/24 10.9.0.0/16
+(exit 0)
+$ jexec w1 wg set wg0 peer zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= allowed-ips -10.9.0.0/16
+(exit 0)
+$ jexec w1 wg set wg0 peer Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI= allowed-ips -10.9.0.0/16
+(exit 0)
+$ jexec w1 wg show wg0 allowed-ips
+zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= 10.0.0.2/32 fd00::2/128
+Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI= ::/0 0.0.0.0/0 10.9.7.0/24
+(exit 0)
+(10.0.0.1: 1 packets received)
+$ jexec w1 wg set wg0 peer Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI= remove
+(exit 0)
+$ jexec w1 wg set wg0 peer Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI= remove
+(exit 0)
+$ jexec w1 wg set wg0 peer pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk= allowed-ips 10.0.0.1/32
+(exit 0)
+$ jexec w1 wg show wg0 peers
+zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk=
+(exit 0)
+$ jexec w1 wg set wg9 listen-port 5
+Unable to modify interface: Device not configured
+(exit 1)
+$ jexec w1 wg show wire
+Unable to access interface: Invalid argument
+(exit 1)
+$ jexec w1 ifconfig wg0 create
+ifconfig: interface wg0 already exists
+(exit 1)
+$ jexec w1 ifconfig wg0 mtu 65456
+ifconfig: ioctl SIOCSIFMTU (set mtu): Invalid argument
+(exit 1)
+$ jexec w1 ifconfig wg0 mtu 65455
+(exit 0)
+$ jexec w1 ifconfig wg0 mtu 1420
+(exit 0)
+$ jexec w1 ifconfig wg0 tunnelfib 0
+(exit 0)
+$ jexec w1 ifconfig wg0 tunnelfib 99
+ifconfig: ioctl (SIOCSTUNFIB): Invalid argument
+(exit 1)
+$ jexec w1 ifconfig wg0 ether <mac>
+ifconfig: ioctl (SIOCAIFADDR): Invalid argument
+(exit 1)
+$ jexec w1 ifconfig wg0 promisc
+(exit 0)
+$ jexec w1 ifconfig wg0
+wg0: flags=10281c1<UP,RUNNING,NOARP,PROMISC,MULTICAST,PPROMISC,LOWER_UP> metric 0 mtu 1420
+options=80000<LINKSTATE>
+inet 10.0.0.1 netmask <addr>
+inet6 fd00::1 prefixlen 64
+groups: wg
+nd6 options=101<PERFORMNUD,NO_DAD>
+(exit 0)
+$ jexec w1 ifconfig wg0 -promisc
+(exit 0)
+$ jexec w1 ifconfig -g wg
+wg0
+(exit 0)
+$ jexec w1 wg set wg0 listen-port 1005
+Unable to modify interface: Address already in use
+(exit 1)
+$ jexec w1 wg show wg0 listen-port
+1001
+(exit 0)
+$ jexec w1 wg set wg0 listen-port 1006
+(exit 0)
+$ jexec w1 wg show wg0 listen-port
+1006
+(exit 0)
+udp4 *:1006 *:*
+udp4 192.0.2.1:1005 *:*
+udp6 *:1006 *:*
+$ jexec w2 wg set wg0 peer pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk= endpoint 192.0.2.1:1006
+(exit 0)
+IP 10.0.0.2 > 10.0.0.1: ICMP echo request, id <n>, seq 0, length 64
+$ jexec w1 wg set wg0 private-key none
+(exit 0)
+(10.0.0.1: 0 packets received)
+$ jexec w1 wg set wg0 private-key k2
+(exit 0)
+$ jexec w1 wg show wg0
+interface: wg0
+public key: zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk=
+private key: (hidden)
+listening port: 1006
+(exit 0)
+$ jexec w1 wg set wg0 private-key k1 peer zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk= allowed-ips 10.0.0.2/32
+(exit 0)
+$ jexec w1 wg show wg0
+interface: wg0
+public key: pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk=
+private key: (hidden)
+listening port: 1006
+
+peer: zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk=
+allowed ips: 10.0.0.2/32
+(exit 0)
+(10.0.0.1: 0 packets received)
+$ jexec w3 ifconfig wg7
+wg7: flags=8080<NOARP,MULTICAST> metric 0 mtu 1420
+options=80000<LINKSTATE>
+groups: wg
+nd6 options=9<PERFORMNUD,IFDISABLED>
+(exit 0)
+$ jexec w1 ifconfig wg0 destroy
+(exit 0)
+$ jexec w2 ifconfig wg0 destroy
+(exit 0)
+$ jexec w2 wg show interfaces
+(exit 0)
+w3: removed
+w2: removed
+w1: removed

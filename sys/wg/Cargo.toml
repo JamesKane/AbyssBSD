@@ -1,0 +1,18 @@
+[package]
+name = "wg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { path = "../../lib/base/abi" }
+crypto = { path = "../../lib/data/crypto" }
+inet = { path = "../inet" }
+mbuf = { path = "../mbuf" }
+net = { path = "../net" }
+nv = { path = "../../lib/data/nv" }
+sync = { path = "../sync" }
+
+[lints]
+workspace = true

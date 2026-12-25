@@ -428,6 +428,7 @@ impl Cred {
                     | Priv::NetDelifaddr
                     | Priv::NetSetifvnet
                     | Priv::NetSetiffib
+                    | Priv::NetWg
                     | Priv::NetinetPf
                     | Priv::NetinetRaw
                     | Priv::NetinetAddrctl6

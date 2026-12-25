@@ -68,7 +68,7 @@ ip() {
 	name=$1 scale=$2
 	shift 2
 	before=$(segments)
-	/tmp/iperf3 -f k "$@" | rate | awk -v n="$name" -v s="$scale" \
+	$within /tmp/iperf3 -f k "$@" | rate | awk -v n="$name" -v s="$scale" \
 	    '$1 > 0 { printf "kbench %s %.3f ns/op\n", n, s / $1 }'
 	echo $before $(segments) | awk -v n="$name" \
 	    '{ print "segments", n, "sent", $5 - $1, "data", $6 - $2, "acks", $7 - $3, "windows", $8 - $4 }'
@@ -387,9 +387,47 @@ END
 pfctl -s rules
 ";
 
+/// Suite `p7.wg`, in place of the benchmarks of `p7`: `iperf3` through a
+/// `wg` tunnel between two VNET jails of the guest, joined by an `epair`, so
+/// that both ends' work is counted; `wire.*` is the same without the tunnel.
+const WG: &str = r#"kldload -n if_wg if_epair
+e=$(ifconfig epair create)
+k1=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+k2=AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
+p1=$(echo $k1 | wg pubkey) p2=$(echo $k2 | wg pubkey)
+end() { # number, epair's end, key, the other's key, the other's number
+	jail -c name=w$1 path=/ vnet persist
+	ifconfig $2 vnet w$1
+	jexec w$1 ifconfig lo0 inet 127.0.0.1/8 up
+	jexec w$1 ifconfig $2 inet 192.0.2.$1/24 up
+	jexec w$1 ifconfig wg0 create
+	echo $3 | jexec w$1 wg set wg0 listen-port 5182$1 private-key /dev/stdin \
+	    peer $4 endpoint 192.0.2.$5:5182$5 allowed-ips 10.9.0.$5/32
+	jexec w$1 ifconfig wg0 inet 10.9.0.$1/24 up
+}
+end 1 $e $k1 $p2 2
+end 2 ${e%a}b $k2 $p1 1
+jexec w1 /tmp/iperf3 -s -D
+within="jexec w2"
+sleep 1
+$within ping -q -c 3 10.9.0.1
+echo "kbench begin p7 cpus=$(sysctl -n hw.ncpu)"
+ip wg.tcp.s1 8.192e9 -c 10.9.0.1 -t 10 -O 2
+ip wg.tcp.s4 8.192e9 -c 10.9.0.1 -t 10 -O 2 -P 4
+ip wg.udp.bulk 8.192e9 -c 10.9.0.1 -t 10 -O 2 -u -b 0 -l 1392
+ip wg.udp.small 5.12e8 -c 10.9.0.1 -t 10 -O 2 -u -b 0 -l 64
+ip wire.tcp.s1 8.192e9 -c 192.0.2.1 -t 10 -O 2
+echo "kbench end p7"
+shutdown -p now
+"#;
+
 /// The bench disk's script.
 pub(super) fn script(suite: &str) -> String {
     const BEGIN: &str = "echo \"kbench begin";
+    if suite == "p7.wg" {
+        let (setup, _) = RUN.split_once(BEGIN).unwrap_or((RUN, ""));
+        return format!("{setup}{WG}");
+    }
     let before = match suite {
         "p7.pf" => PF,
         // Loaded, and not enabled: it hooks nothing.

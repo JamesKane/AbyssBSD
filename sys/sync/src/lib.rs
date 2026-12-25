@@ -252,6 +252,12 @@ unsafe impl<T: Send> Sync for PreemptLock<T> {}
 // SAFETY: moving the lock moves the value.
 unsafe impl<T: Send> Send for PreemptLock<T> {}
 
+impl<T: Default> Default for PreemptLock<T> {
+    fn default() -> Self {
+        Self::new(T::default())
+    }
+}
+
 impl<T> PreemptLock<T> {
     /// A new unlocked lock.
     pub const fn new(value: T) -> Self {
