@@ -450,44 +450,43 @@ fn sigtd_masked(p: &Process, sig: u32) -> Option<(Arc<UserThread>, bool)> {
     }
 }
 
-/// Drops every pending `sig` sent to `p` or to any of its threads
-/// (FreeBSD's `sigqueue_delete_proc`); `st` is `p`'s, locked.
-fn discard_everywhere(p: &Process, st: &mut Signals, sig: u32) {
-    st.queue.discard(sig);
+/// Drops every pending signal of `set` sent to `p` or to any of its
+/// threads (FreeBSD's `sigqueue_delete_set_proc`); `st` is `p`'s, locked.
+fn discard_everywhere(p: &Process, st: &mut Signals, set: Sigset) {
+    st.discard(None, set);
     p.each_thread(|t| {
-        t.sig.lock().queue.discard(sig);
+        st.discard(Some(&mut t.sig.lock()), set);
         true
     });
 }
 
 /// Drops every pending `sig` sent to thread `t` itself.
 pub(crate) fn discard_thread(t: &UserThread, sig: u32) {
-    t.sig.lock().queue.discard(sig);
+    let mut st = t.process().signals.lock();
+    st.discard(Some(&mut t.sig.lock()), set_of(&[sig]));
 }
 
 /// Drops every pending `sig` sent to process `p` as a whole.
 pub(crate) fn discard_process(p: &Process, sig: u32) {
-    p.signals.lock().queue.discard(sig);
+    p.signals.lock().discard(None, set_of(&[sig]));
 }
 
-/// Puts a signal taken off the queues back: on thread `t`'s, or with
-/// none the process's (`sigqueue_add` with `KSI_HEAD`), and has it looked
-/// at.
+/// Puts a signal the debugger saw back at the head (`sigqueue_add` with
+/// `KSI_HEAD`): on thread `t`'s queue, or with none the process's; and has
+/// it looked at.
 pub(crate) fn requeue(p: &Process, t: Option<&UserThread>, info: Siginfo, handed_on: bool) {
-    let put = |q: &mut Queue| {
-        if handed_on {
-            q.put_back(info);
-        } else {
-            let _ = q.add(info, &LIMITS);
-        }
-    };
+    let how = How::PutBack { handed_on };
     match t {
         Some(t) => {
-            put(&mut t.sig.lock().queue);
+            {
+                let mut st = p.signals.lock();
+                // One from `sigqueue` that finds no room is lost, as on FreeBSD.
+                let _ = st.add(Some(&mut t.sig.lock()), info, how, &LIMITS);
+            }
             t.interrupt(AST_SIGNAL);
         }
         None => {
-            put(&mut p.signals.lock().queue);
+            let _ = p.signals.lock().add(None, info, how, &LIMITS);
             if let Some(t) = sigtd(p, info.si_signo.cast_unsigned()) {
                 t.interrupt(AST_SIGNAL);
             }
@@ -525,22 +524,24 @@ pub(crate) fn post_exit(parent: &Arc<Process>, z: &Process) {
             si_signo: SIGCHLD.cast_signed(),
             si_code: c,
             si_pid: z.pid(),
+            si_uid: z.cred().ruid,
             si_status: status,
             ..Siginfo::default()
         },
     );
 }
 
-/// Sets `sig`'s action in `p` (`sigaction`); pending signals it now
-/// ignores are dropped, the process's and its threads'.
-pub(crate) fn set_action(p: &Process, sig: u32, a: Sigaction) -> Sigaction {
+/// Sets `sig`'s action in `p` (`sigaction`), and returns the old one;
+/// pending signals whose delivery now does nothing are dropped, the
+/// process's and its threads'.
+pub(crate) fn set_action(p: &Process, sig: u32, a: &Sigaction) -> Result<Sigaction, Errno> {
     let mut st = p.signals.lock();
     let old = st.action(sig);
-    st.set_action(sig, a);
-    if st.ignored(sig) {
-        discard_everywhere(p, &mut st, sig);
+    st.set_action(sig, a)?;
+    if st.discards(sig) {
+        discard_everywhere(p, &mut st, set_of(&[sig]));
     }
-    old
+    Ok(old)
 }
 
 /// Sends `info.si_signo` to `p` (FreeBSD's `tdsendsignal` without a
@@ -585,41 +586,53 @@ fn send_as(
     }
     // Decided before taking the signal lock (it reads the process tree).
     let orphaned = prop & TTYSTOP != 0 && crate::proc::pgrp_orphaned(p.pgid());
+    let how = if ptrace { How::FromDebugger } else { How::Sent };
+    // Outlives the lock: this may be the last reference to a thread.
+    let target;
     let (continued, interrupt) = {
         let mut st = p.signals.lock();
+        // With `kern.sig_discard_ign` off, an ignored signal is queued
+        // all the same, for `sigwait` (delivery drops it otherwise).
+        let ignored = st.ignored(sig);
+        if ignored && DISCARD_IGN.load(core::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        // The thread to tell, and whether it has the signal blocked.
+        target = match to {
+            Some(t) => Some((Arc::clone(t), t.sig.lock().mask.has(sig))),
+            None => sigtd_masked(p, sig),
+        };
+        let masked = target.as_ref().is_some_and(|(_, m)| *m);
+        let default = !ignored && !masked && !st.caught(sig);
         if prop & CONT != 0 {
-            for s in [SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU] {
-                discard_everywhere(p, &mut st, s);
-            }
+            let stops = set_of(&[SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU]);
+            discard_everywhere(p, &mut st, stops);
         }
         if prop & STOP != 0 {
-            discard_everywhere(p, &mut st, SIGCONT);
+            // A terminal's stop does nothing to an orphaned group, not
+            // even to a `SIGCONT` that waits.
+            if orphaned && default {
+                return Ok(());
+            }
+            discard_everywhere(p, &mut st, set_of(&[SIGCONT]));
+        }
+        match to {
+            Some(t) => st.add(Some(&mut t.sig.lock()), info, how, &LIMITS)?,
+            None => st.add(None, info, how, &LIMITS)?,
         }
         // SIGCONT continues even when caught, blocked, or ignored; SIGKILL
         // ends a stop to end the process.
         // A traced process stays stopped for its debugger.
         let held = traced && p.job.lock().stopped != 0;
         let continued = (sig == SIGCONT || sig == SIGKILL) && !held && p.resume(sig == SIGCONT);
-        // With `kern.sig_discard_ign` off, an ignored signal is queued
-        // all the same, for `sigwait` (delivery drops it otherwise).
-        let discard = DISCARD_IGN.load(core::sync::atomic::Ordering::Relaxed);
-        if (st.ignored(sig) && sig != SIGKILL && discard)
-            || (orphaned && st.action(sig).sa_handler == SIG_DFL)
-        {
+        if continued && sig == SIGCONT && default {
+            // It has done all it does.
+            match to {
+                Some(t) => st.discard(Some(&mut t.sig.lock()), set_of(&[sig])),
+                None => st.discard(None, set_of(&[sig])),
+            }
             (continued, None)
         } else {
-            // The thread to tell, and whether it has the signal blocked.
-            let target = match to {
-                Some(t) => {
-                    let mut ts = t.sig.lock();
-                    ts.queue.add_as(info, ptrace, &LIMITS)?;
-                    Some((Arc::clone(t), ts.mask.has(sig)))
-                }
-                None => {
-                    st.queue.add_as(info, ptrace, &LIMITS)?;
-                    sigtd_masked(p, sig)
-                }
-            };
             // The target looks at its signals on its way out
             // (`signotify`); a stop keeps it asleep, but for a `SIGKILL`
             // to a process not traced (`tdsendsignal`). One making a call
@@ -690,6 +703,7 @@ pub(crate) fn notify_parent(child: &Process, code: i32, status: i32) {
             si_signo: SIGCHLD.cast_signed(),
             si_code: code,
             si_pid: child.pid(),
+            si_uid: child.cred().ruid,
             si_status: status,
             ..Siginfo::default()
         },
@@ -872,8 +886,9 @@ pub(crate) fn thread_gone(t: &UserThread) {
         bits: [u32::MAX; SIG_WORDS],
     };
     let unblocked = {
+        let mut st = t.process().signals.lock();
         let mut ts = t.sig.lock();
-        ts.queue = Queue::default();
+        st.discard(Some(&mut ts), all);
         let u = all.minus(ts.mask);
         ts.mask = all;
         u
@@ -1033,7 +1048,7 @@ pub(crate) static WAIT_DEQUEUE_SIGCHLD: core::sync::atomic::AtomicBool =
 /// Takes `child`'s state-change `SIGCHLD` from `p`'s queue, if pending
 /// (`sigqueue_take(p->p_ksi)`).
 pub(crate) fn dequeue_child(p: &Process, child: i32) {
-    p.signals.lock().queue.take_child(child);
+    p.signals.lock().take_child(child);
 }
 
 /// `kern.logsigexit`: whether a process a core-dumping signal ends is
@@ -1280,9 +1295,9 @@ fn interrupted_by(s: &Sleepable) -> (Option<Errno>, bool) {
             continue;
         }
         let action = st.action(sig);
-        if st.ignored(sig) {
-            ts.queue.discard(sig);
-            st.queue.discard(sig);
+        if st.discards(sig) {
+            st.discard(Some(&mut ts), set_of(&[sig]));
+            st.discard(None, set_of(&[sig]));
             continue;
         }
         if action.sa_handler == SIG_DFL && prop(sig) & STOP != 0 {
@@ -1387,7 +1402,7 @@ fn deferred_reason(killed_only: bool) -> Option<Errno> {
     }
     let st = p.signals.lock();
     let ts = t.sig.lock();
-    let pending = st.pending().union(ts.queue.pending());
+    let pending = st.pending().union(ts.pending());
     if pending.has(abi::signal::SIGKILL) {
         return Some(Errno::EINTR);
     }
@@ -1400,7 +1415,7 @@ fn deferred_reason(killed_only: bool) -> Option<Errno> {
         if caught && st.action(sig).sa_flags & SA_RESTART != 0 {
             return Some(Errno::ERESTART);
         }
-        if caught || !(st.ignored(sig) || prop(sig) & STOP != 0) {
+        if caught || !(st.discards(sig) || prop(sig) & STOP != 0) {
             return Some(Errno::EINTR);
         }
         ready.remove(sig);
@@ -1451,17 +1466,19 @@ pub(crate) fn restore_mask(t: &UserThread) {
 /// Whether a signal from POSIX timer `id` waits for delivery to `p` or
 /// one of its threads (`KSI_ONQ` of the timer's `ksiginfo`).
 pub(crate) fn timer_queued(p: &Process, id: i32) -> bool {
-    let mine = |i: &Siginfo| i.si_code == code::SI_TIMER && i.si_trapno == id;
-    if p.signals.lock().queue.any(mine) {
+    if p.signals.lock().has_timer(id) {
         return true;
     }
-    p.threads().iter().any(|t| t.sig.lock().queue.any(mine))
+    p.threads().iter().any(|t| t.sig.lock().has_timer(id))
 }
 
 /// Takes a pending signal in `set` sent to thread `t` or its process (the
-/// thread's first), if any (`sigtimedwait`).
+/// thread's first), if any (`sigtimedwait`). One whose delivery does
+/// nothing is dropped, as `cursig` does, but with `kern.sig_discard_ign`
+/// off.
 pub(crate) fn take_from(t: &UserThread, set: Sigset) -> Option<Siginfo> {
     let mut st = t.process().signals.lock();
     let mut ts = t.sig.lock();
-    st.take_in(&mut ts, set)
+    let drop = DISCARD_IGN.load(core::sync::atomic::Ordering::Relaxed);
+    st.take_in(&mut ts, set, drop)
 }

@@ -2269,7 +2269,7 @@ impl Process {
         child.vforked.store(vfork, Ordering::Relaxed);
         // `rfork(RFSPAWN)`: the child catches nothing (`FR2_DROPSIG_CAUGHT`).
         if drop_caught {
-            child.signals.lock().exec();
+            child.signals.lock().drop_caught(None);
         }
         // The descriptor exists before the child runs, so its exit is a
         // descriptor's from the start.
@@ -2469,8 +2469,7 @@ impl Process {
         // Dropping the last reference frees the tables and the pages.
         drop(old);
         AddressSpace::reap(s);
-        self.signals.lock().exec();
-        me.sig.lock().exec();
+        self.signals.lock().exec(&mut me.sig.lock());
         let closed = self.files.lock(s).exec();
         crate::fs::closed(s, self.pid, &closed);
         drop(closed);

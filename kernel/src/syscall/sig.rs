@@ -47,23 +47,20 @@ fn read_set(set: u64) -> Result<Sigset, Errno> {
 
 /// `sigaction(sig, act, oact)`.
 pub(super) fn sigaction(sig: u64, act: u64, oact: u64) -> SysResult {
-    let sig = signal_number(sig)?;
     let new = if act == 0 {
         None
     } else {
         Some(UserPtr::<Sigaction>::new(act).read()?)
     };
-    if let Some(n) = &new
-        && (sig == SIGKILL || sig == SIGSTOP)
-        && n.sa_handler != SIG_DFL
-    {
-        return Err(Errno::EINVAL);
-    }
+    let sig = signal_number(sig)?;
     let p = process()?;
     let old = match new {
         Some(mut n) => {
-            n._pad = 0;
-            signal::set_action(&p, sig, n)
+            // Init collects the zombies nobody keeps: it must keep its own.
+            if p.pid() == 1 {
+                n.sa_flags &= !SA_NOCLDWAIT;
+            }
+            signal::set_action(&p, sig, &n)?
         }
         None => p.signals.lock().action(sig),
     };
@@ -99,7 +96,7 @@ pub(super) fn sigpending(set: u64) -> SysResult {
     let t = thread()?;
     let pending = {
         let st = t.process().signals.lock();
-        st.pending().union(t.sig.lock().queue.pending())
+        st.pending().union(t.sig.lock().pending())
     };
     UserPtr::<Sigset>::new(set).write(&pending)?;
     Ok(0)

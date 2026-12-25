@@ -442,7 +442,7 @@ fn fill_thread(p: &Process, ut: &UserThread, per_thread: bool, k: &mut KinfoProc
         let ts = ut.sig.lock();
         k.ki_sigmask = ts.mask;
         if per_thread {
-            k.ki_siglist = ts.queue.pending();
+            k.ki_siglist = ts.pending();
         }
     }
     // A name past `TDNAMLEN` goes on in `ki_moretdname`.

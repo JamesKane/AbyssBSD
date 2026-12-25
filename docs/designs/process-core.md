@@ -35,6 +35,10 @@ a child that is not complete yet (`PRS_NEW`, which FreeBSD's `pfind` does not re
 looked up by walking all processes: about 30 places call `all()`, which takes a reference to every process there is. Each
 `exit` does so for each group it could orphan.
 
+**A group is orphaned by a look, not an event.** `pgrp_orphaned` asks whether a member has a parent in another group of the
+session now. FreeBSD marks a group when it loses the last such parent (`orphanpg`), so a new session's group is not orphaned,
+and a terminal's stop stops its leader; ours is not stopped.
+
 **The order is kept by hand.** `exit` changes the tree, unlocks it, posts `SIGCHLD`, sets `collectable` and looks its parent
 up again to wake it, as the parent can change at each step. FreeBSD holds `proctree_lock` and the parent's lock over all of it.
 `tests/user/procstate.c` checks what a program sees of this, on FreeBSD too; nothing checks the steps in between.
@@ -65,8 +69,8 @@ the state, and are at the edge already (`kernel/src/kinfo`).
   that finding one is no walk.
 - **`Job`**: what stops a process or holds its threads, and what its parent has yet to hear. The same form: `park(tid)`,
   `stop(sig)`, `single(tid, mode)` say whether to wait, whom to interrupt, whom to tell.
-- **`Signals`** and its queues, with what a process and one of its threads have between them: what is ready, and which
-  signal is taken next. In the crate.
+- **`Signals`** and its queues, with the count of what a process may queue, and what a process and one of its threads have
+  between them: what is ready, and which signal is taken next. In the crate.
 
 What hot paths read without a lock (`suspending`, `traced`, `capmode`, `space_id`) stays in `Process`. A copy of the life, for
 `is_zombie` and `has_exited`, is written in one place, with the family locked.
@@ -82,7 +86,7 @@ after each:
 
 | Step | What | Checked by |
 |---|---|---|
-| 1 (built) | `Signals` and its queues in `sys/process` | unit tests; `tests/user/signals.c` |
+| 1 (built) | `Signals` and its queues in `sys/process` | unit tests; `tests/user/signals.c`, `sigqueues.c` |
 | 2 | `Job` | unit tests; `threads`, `ptrace`, kyua's `ptrace_test` |
 | 3 | `Family` with `Life`, the largest: `Tree`, `zref`, the tree half of `exit`, `wait_child`, `ProcDesc`, groups and sessions | the random test; `pdfork`, `pdopen`, `exitrace`, `procstate`, kyua's `sys/kern` |
 
@@ -91,19 +95,6 @@ replaces the flags and the walks.
 
 **Cost.** Nothing here is on the system call path. `fork`, `exec` and `exit` are measured by the process suite, and have to stay
 within the 2% bound; step 3 should make `exit` cheaper on a system with many processes.
-
-**Where signals differ from FreeBSD.** The rules of step 1 are those the kernel had; compared with 15.2's `kern_sig.c`, they
-differ in these, all from reading:
-
-| Ours | FreeBSD |
-|---|---|
-| `exec` leaves an ignored `SIGCHLD` ignored | It goes back to its default (`execsigs`), so a program started that way can collect its children |
-| `SIGCONT` is dropped when sent, unless caught | It is never in `ps_sigignore`: a blocked one waits, for `sigwait` and `sigpending` |
-| The limit on queued signals is each queue's, and counts a child's `SIGCHLD`, timers and AIO | It is the process's, its threads' queues included, and these have a place of their own (`KSI_EXT`) |
-| A child's `SIGCHLD` has `si_uid` 0 | The child's real user (`sigparent`) |
-| `sigaction` takes any flags and gives them back | Unknown ones with a handler are `EINVAL`; `SA_SIGINFO` goes without a handler, `SA_NOCLD*` for all but `SIGCHLD`; a signal never set reports `SA_RESTART` |
-| A `SIGSTOP` the debugger hands on is queued twice, so that the debugger would see it again | Once (`sq_kill`) |
-| A terminal's stop sent to an orphaned group is dropped also while blocked, and cancels a pending `SIGCONT` | It waits if blocked; a dropped one cancels nothing (`tdsendsignal`) |
 
 **Left out.** Tracing (`ptrace.rs`, 2,392 lines) reaches into all three; it keeps using them through `Process`. Moving `send_as`
 and `next` is decided after step 2.
