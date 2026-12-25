@@ -11,6 +11,9 @@
 //! and its ports may come to be in different VNETs: what they tell each
 //! other are [`crate::jobs`].
 //!
+//! What the ports and the other end say to each other in LACP is in
+//! [`crate::lacp`].
+//!
 //! Behavior reference: sys/net/if_lagg.c, sys/net/if_lagg.h,
 //! sys/kern/uipc_mbufhash.c (`m_ether_tcpip_hash`).
 
@@ -21,12 +24,12 @@ use core::any::Any;
 use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use abi::errno::Errno;
-use abi::lagg::{flag, hash as layer, opt, proto};
+use abi::lagg::{LacpOpreq, flag, hash as layer, opt, proto};
 use abi::net::{
     IFT_ETHER, IFT_IEEE8023ADLAG, IFT_L2VLAN, LINK_STATE_DOWN, LINK_STATE_UNKNOWN, LINK_STATE_UP,
     ifcap, iff, nd6_iff,
 };
-use mbuf::{NoBufs, Packet, flags, hash};
+use mbuf::{Chain, NoBufs, Packet, PktHdr, flags, hash};
 use sync::{PreemptLock, SpinLock};
 
 use crate::bpf::{Tap, Way};
@@ -34,6 +37,7 @@ use crate::clone::{Ctx, ETHERMTU};
 use crate::ether::{self, HDR_LEN, VLAN_ENCAP_LEN};
 use crate::ifnet::{Counters, Ifnet, Net, Stats};
 use crate::jobs::{Held, Job, Place, stands_on};
+use crate::lacp::{self, Lacp, Line, NewPort, Seen};
 use crate::link::{Link, LinkRef, Media, ifm};
 use crate::view::{Published, Section};
 use crate::{Family, Vnet};
@@ -55,6 +59,9 @@ pub struct Conf {
     pub default_use_flowid: AtomicI32,
     pub default_use_numa: AtomicI32,
     pub default_flowid_shift: AtomicI32,
+    /// LACP takes a partner that says nothing for one that has not agreed
+    /// (`lacp.default_strict_mode`).
+    pub lacp_strict: AtomicI32,
 }
 
 impl Default for Conf {
@@ -64,6 +71,7 @@ impl Default for Conf {
             default_use_flowid: AtomicI32::new(0),
             default_use_numa: AtomicI32::new(1),
             default_flowid_shift: AtomicI32::new(16),
+            lacp_strict: AtomicI32::new(1),
         }
     }
 }
@@ -79,6 +87,8 @@ pub enum Proto {
     Failover,
     /// By a hash of the packet's addresses.
     LoadBalance,
+    /// By a hash, of those that the other end agrees to.
+    Lacp,
     /// All of them.
     Broadcast,
 }
@@ -91,6 +101,7 @@ impl Proto {
             Self::RoundRobin => proto::ROUNDROBIN,
             Self::Failover => proto::FAILOVER,
             Self::LoadBalance => proto::LOADBALANCE,
+            Self::Lacp => proto::LACP,
             Self::Broadcast => proto::BROADCAST,
         }
     }
@@ -104,6 +115,7 @@ impl Proto {
             proto::ROUNDROBIN => Self::RoundRobin,
             proto::FAILOVER => Self::Failover,
             proto::LOADBALANCE => Self::LoadBalance,
+            proto::LACP => Self::Lacp,
             proto::BROADCAST => Self::Broadcast,
             _ => return Err(Errno::EPROTONOSUPPORT),
         })
@@ -113,6 +125,9 @@ impl Proto {
 /// An interface that is a `lagg`'s (`struct lagg_port`), and what is to be
 /// given back to it.
 pub struct Port {
+    /// Its number in the protocol, one there is only once.
+    id: u32,
+    unit: i32,
     lagg: Weak<Lagg>,
     place: Place,
     /// Its type, address and enabled capabilities before.
@@ -240,9 +255,29 @@ struct Config {
     flowid_shift: i32,
     /// How many packets go to a port in turn (`sc_stride`).
     stride: u32,
+    lacp: Option<Ways>,
+}
+
+/// [`Seen`], with the ports themselves.
+#[derive(Clone, Debug)]
+struct Ways {
+    seen: Seen,
+    sends: Vec<Arc<Port>>,
 }
 
 impl Config {
+    /// The packet paths are to go by what `l` says.
+    fn follow(&mut self, l: &Lacp) -> bool {
+        let seen = l.seen();
+        if self.lacp.as_ref().is_some_and(|w| w.seen == seen) {
+            return false;
+        }
+        let port = |id: &u32| self.ports.iter().find(|p| p.id == *id).cloned();
+        let sends = seen.sends.iter().filter_map(port).collect();
+        self.lacp = Some(Ways { seen, sends });
+        true
+    }
+
     fn is_primary(&self, p: &Port) -> bool {
         let x = self.primary.as_ref();
         x.is_some_and(|x| core::ptr::eq(Arc::as_ptr(x), p))
@@ -270,6 +305,10 @@ struct State {
     conf: Config,
     /// What ports that left had counted (`detached_counters`).
     detached: Counters,
+    /// While that is its protocol.
+    lacp: Option<Lacp>,
+    /// How often a port stopped being sent out of (`sc_flapping`).
+    flapping: u32,
 }
 
 /// A `lagg` interface's device (`struct lagg_softc`).
@@ -311,6 +350,25 @@ pub struct PortInfo {
     pub name: String,
     /// `LAGG_PORT_*`.
     pub flags: u32,
+    /// What LACP says of it.
+    pub lacp: LacpOpreq,
+}
+
+/// The `lagg`s that LACP was asked of.
+static ALL: SpinLock<Vec<Weak<Lagg>>> = SpinLock::new(Vec::new());
+
+/// `lacp_tick` of all that run: call once a second.
+pub fn tick() {
+    let all: Vec<Arc<Lagg>> = {
+        let mut all = ALL.lock();
+        all.retain(|l| l.strong_count() > 0);
+        all.iter().filter_map(Weak::upgrade).collect()
+    };
+    for l in all {
+        if l.st.lock().conf.running {
+            l.lacp(Lacp::tick);
+        }
+    }
 }
 
 impl Lagg {
@@ -360,12 +418,110 @@ impl Lagg {
         self.at_home(|n, index| n.by_index(index).map(f)).flatten()
     }
 
+    /// `f` on its LACP, if that is its protocol, with the time; and what
+    /// comes of it. Holding no lock of a VNET.
+    fn lacp(&self, f: impl FnOnce(&mut Lacp, u64)) {
+        let (out, ports) = {
+            let mut st = self.st.lock();
+            let State { conf, lacp, .. } = &mut *st;
+            let Some(l) = lacp else {
+                return;
+            };
+            f(l, crate::clock());
+            let out = l.take();
+            if conf.follow(l) {
+                self.conf.replace(conf.clone());
+            }
+            let flaps = u32::try_from(out.flapped.len()).unwrap_or(0);
+            st.flapping = st.flapping.wrapping_add(flaps);
+            (out, st.conf.ports.clone())
+        };
+        let port = |id: u32| ports.iter().find(|p| p.id == id);
+        for p in out.flapped.iter().filter_map(|id| port(*id)) {
+            let name = p.on(|n, index| n.by_index(index).map(|i| i.name.clone()));
+            let name = name.flatten().unwrap_or_default();
+            let text = "Interface stopped DISTRIBUTING, possible flapping";
+            crate::log(6, &alloc::format!("{name}: {text}\n"));
+        }
+        for m in out.send {
+            let sent = port(m.port).is_some_and(|p| {
+                let Ok(data) = Chain::from_slice(&m.data) else {
+                    return false;
+                };
+                let mut hdr = PktHdr::default();
+                hdr.flags |= flags::MCAST;
+                let s = crate::view::enter();
+                Self::send(&s, p, Packet { hdr, data }).is_ok()
+            });
+            if !sent && let Some(l) = &mut self.st.lock().lacp {
+                l.failed(m.port, m.kind);
+            }
+        }
+        if out.link {
+            self.at_home(|n, index| {
+                // As it is by now.
+                let Some((active, baud)) = self.st.lock().lacp.as_ref().map(Lacp::link) else {
+                    return;
+                };
+                n.with_index(index, |i| i.baudrate = baud);
+                let up = if active > 0 {
+                    LINK_STATE_UP
+                } else {
+                    LINK_STATE_DOWN
+                };
+                n.link_state_change(index, up);
+            });
+        }
+    }
+
+    /// `lacp_port_create` for the ports LACP has not yet, and
+    /// `lacp_linkstate` for all.
+    fn lacp_lines(&self) {
+        let Some((home, ll)) = self.look(|i| (i.index, i.lladdr.unwrap_or_default())) else {
+            return;
+        };
+        let line = |p: &Arc<Port>| {
+            let l = p.on(|n, index| {
+                let i = n.by_index(index)?;
+                let media = i.link.0.as_ref()?.media()?;
+                Some(Line {
+                    is_usable: media.is_full_duplex_ether() && i.link_state == LINK_STATE_UP,
+                    media: media.baudrate(),
+                    baudrate: i.baudrate,
+                })
+            });
+            (Arc::clone(p), l.flatten())
+        };
+        let lines: Vec<_> = self.ports().iter().map(line).collect();
+        for (p, line) in lines {
+            self.lacp(|l, now| {
+                if !l.has(p.id) {
+                    let new = NewPort {
+                        id: p.id,
+                        index: p.place.1,
+                        unit: p.unit,
+                        lladdr: p.lladdr,
+                    };
+                    l.add(new, ll);
+                }
+                if let Some(line) = line {
+                    l.line(p.id, line, home, now);
+                }
+            });
+        }
+        // One that left meanwhile.
+        self.lacp(|_, _| ());
+    }
+
     /// `lagg_setflags` and `lagg_setmulti`: the ports receive what this
     /// interface is to.
     pub(crate) fn filter(&self) {
-        let Some(want) = self.look(Held::wanted) else {
+        let Some(mut want) = self.look(Held::wanted) else {
             return;
         };
+        if self.proto() == Proto::Lacp {
+            want.add_group(lacp::GROUP);
+        }
         for p in self.ports() {
             p.on(|n, _| p.hold(n, want.clone()));
         }
@@ -407,6 +563,9 @@ impl Lagg {
 
     /// `lagg_linkstate`: its link is up while a port's is.
     pub(crate) fn link_state(&self) {
+        if self.proto() == Proto::Lacp {
+            return self.lacp_lines();
+        }
         let (mut up, mut sum, mut first) = (false, 0u64, 0);
         for p in self.ports() {
             let seen = p.on(|n, index| n.by_index(index).map(|i| (i.link_state, i.baudrate)));
@@ -426,7 +585,7 @@ impl Lagg {
             n.with_index(index, |i| match proto {
                 Proto::Failover => i.baudrate = first,
                 Proto::RoundRobin | Proto::LoadBalance | Proto::Broadcast => i.baudrate = sum,
-                Proto::None => {}
+                Proto::None | Proto::Lacp => {}
             });
         });
     }
@@ -550,6 +709,11 @@ impl Lagg {
             self.conf.replace(st.conf.clone());
             ll
         };
+        // Under another address it is another system (`lagg_lacp_lladdr`).
+        self.lacp(|l, now| match ll {
+            Some(_) => l.clear(now),
+            None => l.remove(p.id, now),
+        });
         if let Some(ll) = ll {
             self.at_home(|n, index| set_address(n, index, ll));
             for p in self.ports() {
@@ -607,7 +771,21 @@ impl Lagg {
 
     /// `SIOCSLAGG`.
     pub fn set_proto(&self, p: Proto) {
+        let was = self.proto();
+        if p == Proto::Lacp {
+            let mut all = ALL.lock();
+            if !all.iter().any(|l| l.ptr_eq(&self.me)) {
+                all.push(self.me.clone());
+            }
+        }
+        let strict = {
+            let home = self.st.lock().conf.home.0.upgrade();
+            // Relaxed: a setting.
+            home.is_none_or(|v| v.lagg.lacp_strict.load(Ordering::Relaxed) != 0)
+        };
+        self.st.lock().lacp = (p == Proto::Lacp).then(|| Lacp::new(strict));
         self.change(|c| {
+            c.lacp = None;
             if p == Proto::RoundRobin {
                 // Relaxed: any packet may be the first.
                 self.seq.store(0, Ordering::Relaxed);
@@ -615,6 +793,11 @@ impl Lagg {
             }
             c.proto = p;
         });
+        // FreeBSD leaves the link down after LACP until a port's changes.
+        if p == Proto::Lacp || was == Proto::Lacp {
+            self.filter();
+            self.link_state();
+        }
     }
 
     /// `LAGG_F_HASH*`: what tells one flow from another.
@@ -640,11 +823,23 @@ impl Lagg {
     pub fn options(&self) -> Options {
         let s = crate::view::enter();
         let c = self.conf.get(&s);
-        let active = c.ports.iter().filter(|p| p.is_active(&s)).count();
+        let mut active = c.ports.iter().filter(|p| p.is_active(&s)).count();
+        let (mut opts, st) = (c.opts, self.st.lock());
+        if let Some(l) = &st.lacp {
+            active = l.link().0;
+            for (on, o) in [
+                (l.tx_test, opt::LACP_TXTEST),
+                (l.rx_test, opt::LACP_RXTEST),
+                (l.strict, opt::LACP_STRICT),
+                (l.fast, opt::LACP_FAST_TIMO),
+            ] {
+                opts |= if on { o } else { 0 };
+            }
+        }
         Options {
-            opts: c.opts,
+            opts,
             active: u32::try_from(active).unwrap_or(0),
-            flapping: 0,
+            flapping: st.flapping,
             flowid_shift: c.flowid_shift,
             stride: c.stride,
         }
@@ -657,6 +852,19 @@ impl Lagg {
     ///
     /// `EINVAL` for one there is not, or that its protocol has not.
     pub fn set_option(&self, o: i32, shift: i32, stride: u32) -> Result<(), Errno> {
+        if let opt::LACP_STRICT | opt::LACP_TXTEST | opt::LACP_RXTEST | opt::LACP_FAST_TIMO =
+            o.saturating_abs()
+        {
+            let mut st = self.st.lock();
+            let l = st.lacp.as_mut().ok_or(Errno::EINVAL)?;
+            match o.saturating_abs() {
+                opt::LACP_STRICT => l.strict = o > 0,
+                opt::LACP_TXTEST => l.tx_test = o > 0,
+                opt::LACP_RXTEST => l.rx_test = o > 0,
+                _ => l.set_fast(o > 0),
+            }
+            return Ok(());
+        }
         self.change(|c| {
             match o {
                 // From before the stride had an option of its own.
@@ -686,7 +894,7 @@ impl Lagg {
         c.ports
             .iter()
             .find(|x| core::ptr::eq(Arc::as_ptr(x), p))
-            .and_then(|p| Self::info(c, &s, p))
+            .and_then(|p| self.info(c, &s, p))
     }
 
     /// Its ports, in order (`SIOCGLAGG`).
@@ -694,17 +902,26 @@ impl Lagg {
     pub fn port_infos(&self) -> Vec<PortInfo> {
         let s = crate::view::enter();
         let c = self.conf.get(&s);
-        c.ports
-            .iter()
-            .filter_map(|p| Self::info(c, &s, p))
-            .collect()
+        c.ports.iter().filter_map(|p| self.info(c, &s, p)).collect()
     }
 
-    fn info(c: &Config, s: &Section, p: &Arc<Port>) -> Option<PortInfo> {
+    /// `lacp_req`: what LACP says of all.
+    #[must_use]
+    pub fn lacp_info(&self) -> LacpOpreq {
+        let st = self.st.lock();
+        st.lacp.as_ref().map_or(LacpOpreq::default(), Lacp::about)
+    }
+
+    fn info(&self, c: &Config, s: &Section, p: &Arc<Port>) -> Option<PortInfo> {
         let name = p.seen(s, |_, i| i.names.name.clone())?;
-        let mut flags = 0;
+        let (mut flags, mut lacp) = (0, LacpOpreq::default());
         match c.proto {
             Proto::None => {}
+            Proto::Lacp => {
+                let st = self.st.lock();
+                let of = st.lacp.as_ref().and_then(|l| l.about_port(p.id));
+                (flags, lacp) = of.unwrap_or_default();
+            }
             Proto::Failover => {
                 if c.is_primary(p) {
                     flags |= flag::MASTER;
@@ -720,7 +937,7 @@ impl Lagg {
                 }
             }
         }
-        Some(PortInfo { name, flags })
+        Some(PortInfo { name, flags, lacp })
     }
 
     /// The port that `m` goes out of, for a protocol that has one.
@@ -734,16 +951,27 @@ impl Lagg {
                 let seq = self.seq.fetch_add(1, Ordering::Relaxed);
                 seq.checked_div(c.stride).unwrap_or(seq)
             }
-            Proto::LoadBalance => {
-                if c.opts & opt::USE_FLOWID != 0 && m.hdr.hash_type != hash::NONE {
-                    let shift = u32::try_from(c.flowid_shift).unwrap_or(u32::MAX);
-                    m.hdr.flowid.checked_shr(shift).unwrap_or(0)
-                } else {
-                    flow_hash(c.layers, m, self.key)
+            Proto::LoadBalance => self.flow(c, m),
+            Proto::Lacp => {
+                let w = c.lacp.as_ref()?;
+                if w.seen.quiet_until != 0 && crate::clock() < w.seen.quiet_until {
+                    return None;
                 }
+                let count = u32::try_from(w.sends.len()).ok().filter(|&n| n != 0)?;
+                return w.sends.get((self.flow(c, m) % count) as usize);
             }
         };
         c.active(s, c.ports.get((at % count) as usize))
+    }
+
+    /// The number of the flow that `m` is of.
+    fn flow(&self, c: &Config, m: &Packet) -> u32 {
+        if c.opts & opt::USE_FLOWID != 0 && m.hdr.hash_type != hash::NONE {
+            let shift = u32::try_from(c.flowid_shift).unwrap_or(u32::MAX);
+            m.hdr.flowid.checked_shr(shift).unwrap_or(0)
+        } else {
+            flow_hash(c.layers, m, self.key)
+        }
     }
 
     /// `lagg_enqueue`: `m` out of port `p`, straight to its device.
@@ -753,6 +981,18 @@ impl Lagg {
             None => Err(NoBufs),
         })
         .unwrap_or(Err(NoBufs))
+    }
+
+    /// Whether `m`, which `port` received, was LACP's (`lagg_lacp_input`).
+    fn is_slow(&self, port: &Port, m: &Packet) -> bool {
+        let mut b = [0; lacp::FRAME_LEN + 1];
+        let n = m.data.copy_out(0, &mut b);
+        if b[12..14] != lacp::ETHERTYPE.to_be_bytes() {
+            return false;
+        }
+        let mut was = false;
+        self.lacp(|l, now| was = l.input(port.id, &b[..n], now));
+        was
     }
 
     /// `lagg_bcast_start`: out of every port that is active.
@@ -826,7 +1066,12 @@ impl Link for Lagg {
     fn ready(&self) -> Result<(), Errno> {
         let s = crate::view::enter();
         let c = self.conf.get(&s);
-        if c.proto != Proto::None && c.ports.iter().any(|p| p.is_active(&s)) {
+        let can = match c.proto {
+            Proto::None => false,
+            Proto::Lacp => c.lacp.as_ref().is_some_and(|w| !w.sends.is_empty()),
+            _ => c.ports.iter().any(|p| p.is_active(&s)),
+        };
+        if can {
             return Ok(());
         }
         self.stats.oerrors.add(1);
@@ -870,8 +1115,15 @@ pub(crate) fn input(vnet: &Vnet, port: &Port, mut m: Packet) -> Option<(Arc<Vnet
     if !c.running {
         return None;
     }
+    if c.proto == Proto::Lacp && m.hdr.flags & flags::VLANTAG == 0 && l.is_slow(port, &m) {
+        return None;
+    }
     let is_from_here = match c.proto {
         Proto::None => false,
+        Proto::Lacp => c
+            .lacp
+            .as_ref()
+            .is_some_and(|w| w.seen.receives.contains(&port.id)),
         Proto::RoundRobin | Proto::LoadBalance | Proto::Broadcast => true,
         // Relaxed: a setting.
         Proto::Failover => {
@@ -994,6 +1246,7 @@ pub(crate) fn create(vnet: &Arc<Vnet>, unit: i32, ctx: &Ctx) -> String {
         opts,
         flowid_shift: set(&vnet.lagg.default_flowid_shift),
         stride: 0,
+        lacp: None,
     };
     let l = Arc::new_cyclic(|me| Lagg {
         me: me.clone(),
@@ -1005,6 +1258,8 @@ pub(crate) fn create(vnet: &Arc<Vnet>, unit: i32, ctx: &Ctx) -> String {
         st: PreemptLock::new(State {
             conf,
             detached: Counters::default(),
+            lacp: None,
+            flapping: 0,
         }),
     });
     n.attach(Ifnet {
@@ -1102,7 +1357,11 @@ pub fn add(n: &mut Net, index: u16, port: u16) -> Result<(), Errno> {
     }
     let (mtu, port_mtu, port_name) = (i.mtu, p.mtu, p.name.clone());
     let address = i.lladdr.unwrap_or_default();
+    static IDS: AtomicU32 = AtomicU32::new(0);
     let it = Arc::new(Port {
+        // Relaxed: only that each has its own.
+        id: IDS.fetch_add(1, Ordering::Relaxed),
+        unit: p.dunit,
         lagg: l.me.clone(),
         place: (n.owner.clone(), port),
         ty: p.ty,

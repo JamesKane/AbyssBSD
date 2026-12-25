@@ -44,6 +44,7 @@ fn put_name(to: &mut [u8; IFNAMSIZ], name: &[u8]) {
 fn reqport(lagg: &[u8], i: &PortInfo) -> LaggReqport {
     let mut r = LaggReqport {
         rp_flags: i.flags,
+        rp_psc: i.lacp,
         ..LaggReqport::default()
     };
     put_name(&mut r.rp_ifname, lagg);
@@ -106,6 +107,7 @@ pub(super) fn ioctl(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
             let room = usize::try_from(r.ra_size).unwrap_or(usize::MAX) / size_of::<LaggReqport>();
             let ports = &ports[..ports.len().min(room)];
             r.ra_proto = l.proto().number();
+            r.ra_psc = l.lacp_info();
             r.ra_ports = i32::try_from(ports.len()).unwrap_or(0);
             r.ra_size = size_of_val(ports) as u64;
             let mut out = Vec::with_capacity(size_of_val(ports));

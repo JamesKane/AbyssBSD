@@ -43,6 +43,29 @@ pub mod ifm {
     pub const ACTIVE: i32 = 0x2;
 }
 
+impl Media {
+    /// Whether it is an Ethernet link that goes both ways at once.
+    pub(crate) const fn is_full_duplex_ether(&self) -> bool {
+        // `IFM_NMASK`.
+        self.active & 0xe0 == ifm::ETHER && self.active & ifm::FDX != 0
+    }
+
+    /// `ifmedia_baudrate`; 0 for one that is not known.
+    pub(crate) const fn baudrate(&self) -> u64 {
+        // `IFM_TMASK` and `IFM_ETH_XTYPE`.
+        1_000_000
+            * match self.active & 0x781f {
+                ifm::T10 => 10,
+                ifm::TX100 => 100,
+                ifm::T1000 => 1000,
+                ifm::T2500 => 2500,
+                ifm::T5000 => 5000,
+                ifm::T10G => 10_000,
+                _ => 0,
+            }
+    }
+}
+
 /// An interface's device.
 pub trait Link: Send + Sync {
     /// Takes a packet out of interface `index` of `vnet` (`if_output`

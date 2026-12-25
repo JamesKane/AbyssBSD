@@ -905,6 +905,28 @@ fn lagg_knobs(t: &mut Tree, link: sysctl::NodeId) {
         )
         .expect("a net.link.lagg sysctl");
     }
+    let lacp = t
+        .add_node(lagg, Number::Auto, "lacp", "ieee802.3ad")
+        .expect("net.link.lagg.lacp");
+    t.add_writable(
+        lacp,
+        Number::Auto,
+        "default_strict_mode",
+        "LACP strict protocol compliance default",
+        ctlflag::VNET,
+        // Relaxed, both: a setting.
+        Value::Int(Box::new(|| {
+            super::curvnet().lagg.lacp_strict.load(Ordering::Relaxed)
+        })),
+        sysctl::int_writer(|v| {
+            super::curvnet()
+                .lagg
+                .lacp_strict
+                .store(v, Ordering::Relaxed);
+            Ok(())
+        }),
+    )
+    .expect("a net.link.lagg.lacp sysctl");
 }
 
 fn node(

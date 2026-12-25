@@ -8,7 +8,7 @@ masked() {
 	sed -E -e 's/([0-9a-f]{2}:){5}[0-9a-f]{2}/<mac>/g' -e 's/fe80::[0-9a-f:]+/fe80::<iid>/g' \
 	    -e 's/scopeid 0x[0-9a-f]+/scopeid <n>/' -e 's/^(ifconfig: .*: [A-Za-z ]+) \(.*\)$/\1/'
 }
-ifconfig -C | tr ' ' '\n' | grep -v -e pflog -e gif -e usbus -e wlan
+ifconfig -C | tr ' ' '\n' | grep -v -e pflog -e gif -e lagg -e usbus -e wlan
 show sysctl net.link.vlan
 jail -c name=v1 host.hostname=v1 path=/ vnet persist
 jail -c name=v2 host.hostname=v2 path=/ vnet persist

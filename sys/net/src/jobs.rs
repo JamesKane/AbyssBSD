@@ -45,6 +45,12 @@ impl Held {
         }
     }
 
+    pub(crate) fn add_group(&mut self, g: [u8; 6]) {
+        if !self.groups.contains(&g) {
+            self.groups.push(g);
+        }
+    }
+
     /// Takes what `now` has and this has not of interface `index` of `n`, and
     /// lets go of the rest. Returns what is held then.
     pub(crate) fn change(self, n: &mut Net, index: u16, mut now: Self) -> Self {

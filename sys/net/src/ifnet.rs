@@ -689,7 +689,14 @@ impl Net {
                 .unwrap_or(u16::MAX);
         }
         let mut used = INDEXES.lock();
-        let i = (1..=u16::MAX)
+        // Tests run side by side and take from the same: there, higher than
+        // all, so that one's own go up whatever others give back.
+        let low = if cfg!(test) {
+            used.last().map_or(1, |i| i + 1)
+        } else {
+            1
+        };
+        let i = (low..=u16::MAX)
             .find(|i| !used.contains(i))
             .unwrap_or(u16::MAX);
         used.insert(i);

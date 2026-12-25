@@ -30,6 +30,9 @@ pub mod ether;
 pub mod genl;
 pub mod ifnet;
 mod jobs;
+mod lacp;
+#[cfg(test)]
+mod lacp_tests;
 pub mod lagg;
 #[cfg(test)]
 mod lagg_tests;
@@ -93,6 +96,20 @@ pub fn set_uptime(f: fn() -> u64) {
 #[must_use]
 pub fn uptime() -> u64 {
     UPTIME.get().map_or(0, |f| f())
+}
+
+static CLOCK: sync::Once<fn() -> u64> = sync::Once::new();
+
+/// Sets the clock of what a second is too long for.
+pub fn set_clock(f: fn() -> u64) {
+    let _ = CLOCK.set(f);
+}
+
+/// Nanoseconds since boot.
+pub(crate) fn clock() -> u64 {
+    CLOCK
+        .get()
+        .map_or_else(|| uptime() * 1_000_000_000, |f| f())
 }
 
 /// Whether more than so many quarters of the running thread's stack are used.

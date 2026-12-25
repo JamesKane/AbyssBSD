@@ -6,7 +6,7 @@
 use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use abi::errno::Errno;
 use abi::lagg::{flag, hash, opt};
@@ -18,6 +18,8 @@ use crate::Vnet;
 use crate::clone;
 use crate::lagg::{self, Lagg, Proto};
 use crate::vlan_tests::{alone, ctx, get, index, make, params, received, send, up};
+
+static NOW: AtomicU64 = AtomicU64::new(1_000_000_000);
 
 fn add(v: &Vnet, lagg: &str, port: &str) -> Result<(), Errno> {
     let (l, p) = (index(v, lagg), index(v, port));
@@ -384,4 +386,82 @@ fn it_may_be_in_another_vnet_than_its_ports() {
     assert!(!is_up(&a, "epair1a"));
     clone::destroy(&c, b"lagg0").unwrap();
     assert_eq!(get(&a, "epair1a", |i| i.ty), IFT_ETHER);
+}
+
+#[test]
+fn lacp_uses_what_the_other_end_agrees_to() {
+    let _one = alone();
+    let (a, b) = bundle(3);
+    let far = "lagg1";
+    crate::set_clock(|| NOW.load(Ordering::Relaxed));
+    make(&b, far, None).unwrap();
+    for i in 0..3 {
+        add(&b, far, &format!("epair{i}b")).unwrap();
+    }
+    up(&b, far);
+    let (la, lb) = (lagg(&a, "lagg0"), lagg(&b, far));
+    let group = crate::lacp::GROUP;
+    let joined = |on: bool| {
+        for i in 0..3 {
+            let has = get(&a, &format!("epair{i}a"), |i| {
+                i.maddrs.iter().any(|m| m.0 == group)
+            });
+            assert_eq!(has, on);
+        }
+    };
+    joined(false);
+    la.set_proto(Proto::Lacp);
+    lb.set_proto(Proto::Lacp);
+    joined(true);
+    // Not until they agree.
+    assert!(ready(&a).is_err());
+    send(&a, "lagg0", &b).unwrap_err();
+    assert_eq!(get(&b, far, |i| i.counters().imcasts), 0);
+    let run = |n: u32| {
+        for _ in 0..n {
+            // Relaxed: one test at a time.
+            NOW.fetch_add(1_000_000_000, Ordering::Relaxed);
+            lagg::tick();
+            for _ in 0..4 {
+                while crate::netisr::drain(&a) + crate::netisr::drain(&b) > 0 {}
+            }
+        }
+    };
+    run(12);
+    assert!(ready(&a).is_ok());
+    assert_eq!(
+        get(&a, "lagg0", |i| (i.link_state, i.baudrate)),
+        (LINK_STATE_UP, 30_000_000_000)
+    );
+    let all = flag::ACTIVE | flag::COLLECTING | flag::DISTRIBUTING;
+    let flags = |l: &Lagg| l.port_infos().iter().map(|i| i.flags).collect::<Vec<_>>();
+    assert_eq!(
+        (flags(&la), flags(&lb)),
+        (alloc::vec![all; 3], alloc::vec![all; 3])
+    );
+    assert_eq!(la.lacp_info().partner_mac, address(&b, far));
+    send(&a, "lagg0", &b).unwrap();
+    // A link that goes, and a port that leaves.
+    link(&a, "epair1a", LINK_STATE_DOWN);
+    assert_eq!(flags(&la), [all, 0, all]);
+    remove(&a, "lagg0", "epair2a").unwrap();
+    assert_eq!(la.options().active, 1);
+    // The first one's address was the system's: they agree anew.
+    remove(&a, "lagg0", "epair0a").unwrap();
+    assert_eq!(get(&a, "lagg0", |i| i.link_state), LINK_STATE_DOWN);
+    link(&a, "epair1a", LINK_STATE_UP);
+    run(40);
+    assert_eq!(flags(&la), [all]);
+    la.set_option(opt::LACP_FAST_TIMO, 0, 0).unwrap();
+    assert_eq!(
+        la.options().opts,
+        opt::USE_NUMA | opt::LACP_STRICT | opt::LACP_FAST_TIMO
+    );
+    la.set_proto(Proto::Failover);
+    assert_eq!(get(&a, "lagg0", |i| i.link_state), LINK_STATE_UP);
+    assert_eq!(la.set_option(opt::LACP_STRICT, 0, 0), Err(Errno::EINVAL));
+}
+
+fn ready(v: &Vnet) -> Result<(), Errno> {
+    get(v, "lagg0", |i| i.link.0.clone()).unwrap().ready()
 }

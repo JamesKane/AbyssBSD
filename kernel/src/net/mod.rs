@@ -202,6 +202,8 @@ fn start_route_expiry() {
             let up = uptime_s();
             // `bridge_timer`: each bridge's table pruned in its period.
             net::bridge::tick(up);
+            // `lacp_tick`.
+            net::lagg::tick();
             for v in net::Vnet::all() {
                 let mut n = v.net.lock();
                 if n.routes.iter().any(|r| r.expire != 0) {
@@ -320,6 +322,7 @@ pub(crate) fn init(s: &Sleepable) {
         net::set_numfibs(n);
     }
     net::set_uptime(uptime_s);
+    net::set_clock(crate::time::now_ns);
     net::set_stack_used(sched::is_stack_used);
     net::set_log(|pri, msg| crate::klog::log(pri, format_args!("{msg}")));
     net::set_realtime(now_s);

@@ -32,7 +32,7 @@ two() {
 ask() {
 	echo "($1: $(jexec l2 ping -q -n -c 1 -W 500 $1 2>&1 | grep -o '[01] packets received'))"
 }
-# sent JAIL: packets that each port has sent, of 6 pings more.
+# out JAIL PORT: how many packets it has sent. count ADDRESS: how many each port sends for 6 pings.
 out() {
 	jexec $1 netstat -I $2 -n -b --libxo json | sed -E 's/.*"sent-packets":([0-9]+).*/\1/' | head -1
 }
@@ -120,6 +120,39 @@ for j in l1 l2; do jexec $j ifconfig lagg0 laggproto none; done
 one ifconfig lagg0
 ask 10.1.0.1
 for j in l1 l2; do jexec $j ifconfig lagg0 laggproto failover; done
+ask 10.1.0.1
+
+# LACP, until both sides agree; then with a link gone, and back. Keys and port numbers are of interfaces' indexes.
+lacp() {
+	show jexec $1 ifconfig -v lagg0 2>&1 | masked | sed -E -e 's/([0-9A-F]{2}-){5}[0-9A-F]{2}/<mac>/g' \
+	    -e 's/\(8000,<mac>,[0-9A-F]{4},8000,[0-9A-F]{4}\)/(8000,<mac>,<key>,8000,<port>)/g' \
+	    -e 's/\(8000,<mac>,[0-9A-F]{4},0000,0000\)/(8000,<mac>,<key>,0000,0000)/g' -e 's/flapping: [0-9]+/flapping: <n>/'
+}
+show sysctl net.link.lagg.lacp.default_strict_mode
+one ifconfig lagg0 laggproto lacp
+lacp l1
+one ifconfig w0
+one ping -q -n -c 1 -W 500 10.1.0.2
+two ifconfig lagg0 laggproto lacp
+sleep 20
+lacp l1
+lacp l2
+ask 10.1.0.1
+one ifconfig lagg0 lacp_fast_timeout -lacp_strict
+lacp l1
+one ifconfig lagg0 -lacp_fast_timeout lacp_strict lacp_txtest lacp_rxtest
+lacp l1
+one ifconfig lagg0 -lacp_txtest -lacp_rxtest
+one ifconfig lagg0 -laggport w2
+sleep 5
+lacp l1
+ask 10.1.0.1
+one ifconfig lagg0 laggport w2
+sleep 45
+lacp l1
+ask 10.1.0.1
+for j in l1 l2; do jexec $j ifconfig lagg0 laggproto failover; done
+one ifconfig w0
 ask 10.1.0.1
 
 # Address, MTU, what is received, and a VLAN on it.
