@@ -226,10 +226,9 @@ impl Epair {
 
 /// Whether interface `index` of `vnet` is up and running.
 fn running(vnet: &Vnet, index: u16) -> bool {
-    vnet.net
-        .lock()
-        .by_index(index)
-        .is_some_and(|i| i.flags & (iff::UP | iff::RUNNING) == iff::UP | iff::RUNNING)
+    let section = crate::view::enter();
+    let i = vnet.net.view(&section).by_index(index);
+    i.is_some_and(|i| i.flags & (iff::UP | iff::RUNNING) == iff::UP | iff::RUNNING)
 }
 
 impl Link for Epair {
@@ -242,11 +241,11 @@ impl Link for Epair {
     ) -> Result<(), NoBufs> {
         // `epair_transmit`: refused while this end is down or too big for
         // its MTU (and a VLAN header) ...
-        let mtu = vnet
-            .net
-            .lock()
-            .by_index(index)
-            .map_or(0, |i| i.mtu as usize);
+        let mtu = {
+            let section = crate::view::enter();
+            let i = vnet.net.view(&section).by_index(index);
+            i.map_or(0, |i| i.mtu as usize)
+        };
         if !running(vnet, index) || m.len() > mtu + crate::ether::HDR_LEN + 4 {
             self.stats.oerrors.add(1);
             return Err(NoBufs);
@@ -269,7 +268,7 @@ impl Link for Epair {
         peer.stats.ibytes.add(len);
         m.hdr.untag();
         m.hdr.rcvif = pi;
-        pv.netisr.queue(Proto::Ether, m).map_err(|_| {
+        pv.epairs.queue(Proto::Ether, m).map_err(|_| {
             peer.stats.iqdrops.add(1);
             NoBufs
         })

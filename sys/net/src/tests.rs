@@ -122,7 +122,7 @@ fn frames_cross_an_epair() {
     );
     up(&v, b"epair0b");
     clone::output(&v, ia, Family::Inet, packet(&[2; 60])).unwrap();
-    assert_eq!(v.netisr.len(), 1);
+    assert_eq!(v.epairs.len(), 1);
     // No Ethernet input yet: drained and dropped.
     assert_eq!(netisr::drain(&v), 1);
     let n = v.net.lock();
@@ -176,7 +176,7 @@ fn interfaces_move_between_vnets_and_go_home() {
     up(&jail, b"epair0b");
     let ia = host.net.lock().by_name(b"epair0a").unwrap().index;
     clone::output(&host, ia, Family::Inet, packet(&[3; 64])).unwrap();
-    assert_eq!((host.netisr.len(), jail.netisr.len()), (0, 1));
+    assert_eq!((host.epairs.len(), jail.epairs.len()), (0, 1));
     // A clone made inside, and the jail's lo0, go with it; epair0b goes
     // home.
     clone::create(&jail, b"epair", &ctx()).unwrap();

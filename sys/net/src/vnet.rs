@@ -31,6 +31,8 @@ pub struct Vnet {
     pub lotap: Arc<crate::bpf::Tap>,
     /// Its `netisr` queues.
     pub netisr: Queues,
+    /// What its `epair` ends have been sent.
+    pub epairs: Queues,
     /// The units its cloners have handed out (`ifc_unrhdr`).
     pub(crate) units: SpinLock<Vec<(&'static str, i32)>>,
     /// Its packet filter hooks.
@@ -72,7 +74,8 @@ impl Vnet {
                 net: NetLock::new(net),
                 lo,
                 lotap,
-                netisr: Queues::new(),
+                netisr: Queues::new(crate::netisr::QLIMIT),
+                epairs: Queues::new(crate::netisr::EPAIR_QLIMIT),
                 units: SpinLock::new(alloc::vec![("lo", 0)]),
                 pfil: crate::pfil::Pfil::new(),
                 logs: crate::pflog::Logs::new(),
