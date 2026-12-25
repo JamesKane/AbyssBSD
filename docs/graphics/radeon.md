@@ -2,7 +2,7 @@
 
 Status: partly built
 
-The `amdgpu` driver for RDNA2. The Radeon 610M (Raphael, `1002:164e`) on the X870E drives the display from the monitor's EDID, runs `radeonsi` on a render node and Sway with hardware rendering. The Navi 22 (Z690-A) is not started. Specification: `~/Projects/OS/chinese-wall/specs/amd-rdna2` (sections 01 to 12; every source MIT). General design: [overview.md](overview.md).
+The `amdgpu` driver for RDNA2. The Radeon 610M (Raphael, `1002:164e`) on the X870E drives the display from the monitor's EDID, runs `radeonsi` on a render node and Sway with hardware rendering. The Radeon RX 6700 XT (Navi 22, `1002:73df`, Z690-A) is identified and read only (§13). Specification: `~/Projects/OS/chinese-wall/specs/amd-rdna2` (sections 01 to 12; every source MIT). General design: [overview.md](overview.md).
 
 Code: `drivers/gpu/amd/amdgpu` (hardware, MIT with AMD's notices), `drivers/gpu/amd/drmn` (kernel half, the module `amdgpu`; "drmn" is the kernel's render driver name), `drivers/gpu/amd/kms` (display card), `drivers/gpu/vgapci`.
 
@@ -158,7 +158,22 @@ One-shot sysctls `dev.drmn.<unit>.<name>` (written 1), published unless `hw.drmn
 - Hot plug for connectors other than HDMI-A-1.
 - Compute and graphics preemption; wave-kill soft recovery; the DMA freeze step.
 - In-place scan-out of other sizes, pitches and modes.
-- HDMI sound through the sound engine; Vulkan capture; Navi 22 (Z690-A).
+- HDMI sound through the sound engine; Vulkan capture; anything on the Navi 22 beyond §13.
 - The half speed after a reset; why the clock hold is needed.
 
 Tests: `tests/graphics/amd{render,sync,prime,vram,hang}.c`, `kmsflip.c`; captures `accept-x86_64-amd-*.png`.
+
+## 13. Navi 22
+
+The same generation with a memory of its own (12,272 MiB of GDDR6). `amdgpu/src/navi` and `drmn/src/amd/navi.rs`. The driver reads its discovery table at attach and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on.
+
+| Block | Against the Radeon 610M |
+|---|---|
+| Graphics, compute, DMA (GC 10.3.2, SDMA 5.2.2, two DMA engines) | same registers |
+| Graphics translation hub, interrupt handler, host data path | same registers |
+| Multimedia translation hub | its registers are elsewhere, laid out as arrays like the graphics hub's |
+| Display (DCN 3.0.0, six pipes and links) | same registers but for the hub (`DCHUBBUB_*`) and where video memory is (`DCN_VM_FB_*`) |
+| Security processor (11.0.11) | same mailbox; the driver may have to load its operating system |
+| Power firmware (11.0.11) | loaded by the driver; its own mailbox and message numbers |
+
+Register lists come from AMD's headers and are read only if the chip's discovery table gives the segment bases they were computed from. `dev.drmn.<unit>.{bus,host_path,interrupts,security,power,memory_hub,display,graphics}` each log one group; `vbios_dump` logs the video BIOS.

@@ -653,21 +653,7 @@ impl Amd {
     /// 5.2). A chip reset's re-initialisation runs the image's command
     /// tables. `None` without the table or a block for this device.
     pub(crate) fn vbios_image(&self) -> Option<Vec<u8>> {
-        let gpu = self.gpu().ok()?;
-        let vfct = bus::manager().acpi_table(*b"VFCT")?;
-        let a = gpu.pci().function.addr;
-        let ident = gpu.pci().function.header.ident;
-        amdgpu::vbios::vfct_image(
-            &vfct,
-            amdgpu::vbios::Function {
-                vendor: ident.vendor,
-                device: ident.device,
-                bus: u32::from(a.bus),
-                dev: u32::from(a.slot),
-                func: u32::from(a.function),
-            },
-        )
-        .ok()
+        crate::amd::video_bios(&*self.gpu().ok()?)
     }
 
     /// At a frame's start: lets the display take the flip that waits for this
