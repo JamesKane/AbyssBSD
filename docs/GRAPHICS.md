@@ -3149,12 +3149,17 @@ controller still ran. **The reset does not reach the controller or its registers
 firmware, and had moved the memory to another level by the time the engines were up. The reference has shut
 power management down by then.
 
-Changed since, and not yet run: power management is shut down before the reset (`Design::disable_for_reset`: the
+**Changed (8b2d370e):** power management is shut down before the reset (`Design::disable_for_reset`: the
 reference's steps up to the return to the default level, which also puts the voltage back; the controller is then
 held without the reference's four reads of a graphics register, which a GPU that hangs may not answer), and
 the reset itself holds a controller that still runs.
 
-**Left:** that run again, then one with a GPU hung on purpose; the render node recovering in
+**Third run (2026-12-25, the same GPU, healthy): all of it passes.** The GPU was reset and started again by
+steps, then once more with `si_reset` 2: each reset took 1.0 s, and the start by itself 0.4 s. A heavy scene is
+drawn at 22.81 frames a second after each, as before the first, at the highest level and up to 71 C. No fault
+and no refused interrupt was counted, and the GPU with the monitor ran on.
+
+**Left:** a run with a GPU hung on purpose; the render node recovering in
 place; the GPU with the monitor.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
