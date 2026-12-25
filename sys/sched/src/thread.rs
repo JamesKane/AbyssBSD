@@ -100,7 +100,9 @@ pub(crate) struct Inner {
     pub(crate) pct: crate::pctcpu::PctCpu,
     /// What the sleep in progress waits for (`td_wmesg`; empty when the
     /// thread is not asleep), and what its next sleeps are called (set
-    /// by [`crate::wait_message`]).
+    /// by [`crate::wait_message`]). They may lie in a module's memory: `wmesg` stays there while
+    /// the thread sleeps, as it is in the module's call, and waking clears it under this lock.
+    /// So another thread reads it only under the lock, and takes a copy away.
     pub(crate) wmesg: &'static str,
     pub(crate) next_wmesg: &'static str,
     /// The queue of the sleep in progress (`td_wchan`), 0 when awake.
@@ -214,8 +216,8 @@ impl Inner {
 pub struct Report {
     pub state: State,
     /// The wait message and channel of the sleep in progress (`""` and 0
-    /// when the thread is not asleep).
-    pub wmesg: &'static str,
+    /// when the thread is not asleep). A copy: the module that named the sleep may go.
+    pub wmesg: Name,
     pub wchan: usize,
     /// The sleep may be interrupted by a signal (`TDF_SINTR`).
     pub interruptible: bool,
@@ -235,7 +237,7 @@ pub struct Report {
     pub idle: bool,
 }
 
-/// A fixed-size thread name.
+/// A fixed-size name, of a thread or of what it waits for.
 #[derive(Clone, Copy)]
 pub struct Name {
     bytes: [u8; 24],
@@ -799,7 +801,7 @@ impl Thread {
         inner.pct.update(now, running);
         Report {
             state: inner.state,
-            wmesg: inner.wmesg,
+            wmesg: Name::new(inner.wmesg),
             wchan: inner.wchan,
             interruptible: inner.sintr,
             slept_at: inner.slept_at,

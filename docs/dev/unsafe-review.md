@@ -44,7 +44,6 @@ None is known to be a memory error that current code can reach unless stated.
 | Kernel stack overflow on arm64 is not checked at trap entry. | `arch/aarch64/src/trap.rs` |
 | A call that only `stop` would end stalls a module's detach (revocation precedes `stop`); documented at `publish_dev`. A module's bus driver deletes children through a sequence that passes over one that is attaching. | `sys/bus`, `kernel/src/kld.rs` |
 | `zfs_resume_fs`'s `VERIFY` on a damaged pool stops the machine, as FreeBSD's does. `prune::renamed` can run a teardown on the sync thread. | `modules/zfs` |
-| A sleep's name given by a module lies in the module's memory, and the thread list copies the reference: a module unloaded between that copy and `kern.proc` reading the bytes leaves it dangling. The bytes belong in the scheduler's snapshot. | `sys/sched/src/thread.rs`, `kernel/src/exports.rs` (`abyss_sleep`) |
 | Not a memory error: a FUSE daemon that shows two directories as each other's children can set two `rmdir` calls waiting for each other, as on FreeBSD. | `modules/fusefs`, `sys/vfs/src/ops.rs` |
 
 ## 3. Architecture code (`arch/`)
@@ -338,6 +337,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `with_saved_stack` holds the stack's lock across the closure (`reap` takes the stack under it before freeing), reads the frame pointer once, volatile, and the walk is bounded to the stack. Boot and idle threads have no stack and give `None`.
 - `while_asleep` holds the thread's scheduler lock while it is off CPU (sleeping or queued); a switch-in takes that lock before loading anything of the thread. The closure does not sleep. A stopped thread is not thereby off CPU (wake-ups run it), so register accesses go through this.
 - `fpu_area` is `unsafe`: the thread is off CPU and stays off.
+- `wmesg` may point into a module. It is set and cleared under `inner`'s lock, and while it is set the sleeper is inside the module's call, so the module cannot go. `report` copies it under that lock; no reference leaves it.
 - `debug` is written by the thread itself with interrupts masked, or by another only while this one is off CPU and held there (`debug_state`, `set_debug_state`).
 
 ## 5. Subsystems (`sys/`)
@@ -665,7 +665,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `alloc_error`: `size` and `align` are a valid `Layout`'s. `arc_from_slice` stands for the private `Arc<[u8]>::copy_from_slice`; its own symbol differs, so it cannot call itself.
 - Witnesses are read for the one call they make and never run.
 - A module's credential pointer is an `Arc`'s from `into_raw`; `abyss_cred_retain`/`release` require a count held; `abyss_current_cred` returns one count the caller gives back once. A module sees the process's credential, else the one its thread acts with, else the superuser's. Copies check the user range.
-- `abyss_sleep` and `abyss_sleep_deferring` are safe functions over safe ones; the hazard of their name is in §2.
+- `abyss_sleep` and `abyss_sleep_deferring` are safe functions over safe ones. A sleep's name may lie in a module's memory: see `sys/sched/src/thread.rs`.
 
 ### kernel/src/mib.rs
 - The one site, in `reclaim_vnode`, runs at the end of `sysctl(2)`, in the calling thread, with the tree unlocked (`sysctl::WriteFn`), and lends the process without a lock.

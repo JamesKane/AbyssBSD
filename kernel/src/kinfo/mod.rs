@@ -458,7 +458,7 @@ fn fill_thread(p: &Process, ut: &UserThread, per_thread: bool, k: &mut KinfoProc
         return;
     };
     let r = t.report();
-    text(&mut k.ki_wmesg, r.wmesg.as_bytes());
+    text(&mut k.ki_wmesg, r.wmesg.as_str().as_bytes());
     // A wait channel inside the kernel's image is reported by its link
     // address, as `kldstat` reports the image: the field is open to every
     // user (`ps -l`), and the loader's random slide (KASLR) is not.
