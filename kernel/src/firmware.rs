@@ -90,7 +90,9 @@ pub(crate) fn available() -> bool {
 unsafe fn call<R>(f: impl FnOnce(&RuntimeServices) -> R) -> Result<R, Errno> {
     // The firmware may use the vector registers: the thread's, if loaded,
     // are saved for the call and back after it.
-    let _simd = sched::simd();
+    let simd = sched::simd();
+    // Firmware expects the control registers as they are at boot.
+    simd.load_initial();
     // Held across the call: runtime services are not reentrant.
     let guard = RUNTIME.lock();
     let rt = (*guard).ok_or(Errno::ENXIO)?;

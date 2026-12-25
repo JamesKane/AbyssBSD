@@ -17,6 +17,8 @@ use crate::cpu;
 const XCR0_WANTED: u64 = 0b1110_0111;
 const CR0_MP: u64 = 1 << 1;
 const CR0_TS: u64 = 1 << 3;
+const CR0_NE: u64 = 1 << 5;
+const CR0_AM: u64 = 1 << 18;
 const CR4_OSFXSR: u64 = 1 << 9;
 const CR4_OSXMMEXCPT: u64 = 1 << 10;
 const CR4_OSXSAVE: u64 = 1 << 18;
@@ -45,8 +47,14 @@ pub unsafe fn init_cpu(boot: bool) {
     // MP: WAIT/FWAIT trap with TS set too, as FreeBSD's `fpuinit`. TS is
     // left clear: the scheduler sets it for a thread whose registers are
     // not loaded (`set_ts`).
-    // SAFETY: MP changes only how WAIT behaves with TS set.
-    unsafe { cpu::set_cr0((cpu::cr0() | CR0_MP) & !CR0_TS) };
+    // NE: an x87 exception is a trap, not an interrupt from outside the CPU, as
+    // it is after INIT, which is how every CPU but the first starts. AM: user
+    // code that sets the AC flag gets alignment checks. FreeBSD's
+    // `cpu_setregs` sets all three.
+    // SAFETY: MP changes only how WAIT behaves with TS set. NE and AM add traps
+    // from user mode only: the kernel does no x87 arithmetic, and alignment is
+    // never checked in supervisor mode.
+    unsafe { cpu::set_cr0((cpu::cr0() | CR0_MP | CR0_NE | CR0_AM) & !CR0_TS) };
     if !has_xsave() {
         return;
     }

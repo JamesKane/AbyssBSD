@@ -50,6 +50,7 @@ struct shared {
 	int turn;
 	int count;
 	int readers, writers;
+	int locked;		/* robust_process: the child has the lock */
 };
 
 static struct shared *
@@ -176,10 +177,13 @@ robust_process(void)
 	pid_t pid = fork();
 	if (pid == 0) {
 		pthread_mutex_lock(&sh->robust);
+		__atomic_store_n(&sh->locked, 1, __ATOMIC_SEQ_CST);
 		usleep(100000);
 		_exit(0);
 	}
-	usleep(30000);
+	/* However late the child starts, it has the lock first. */
+	while (__atomic_load_n(&sh->locked, __ATOMIC_SEQ_CST) == 0)
+		usleep(1000);
 	r = pthread_mutex_lock(&sh->robust);
 	CHECK(r == EOWNERDEAD, "lock after owner died: %s", strerror(r));
 	CHECK(wait_child(pid) == 0, "robust child failed");

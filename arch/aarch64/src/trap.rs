@@ -321,7 +321,8 @@ fn handle(frame: &mut TrapFrame) {
     }
     let trap = Trap::decode(frame);
     let same_el = frame.slot < 8;
-    if !same_el && matches!(trap, Trap::Svc(_)) {
+    // `svc` with any other number is no system call (`svc_handler`).
+    if !same_el && matches!(trap, Trap::Svc(0)) {
         // SAFETY: defined by the kernel through `kernel_hooks!`.
         unsafe { crate::abyss_syscall(frame) };
         return;
@@ -504,7 +505,9 @@ impl Trap {
             0x22 => Self::PcAlignment,
             0x24 | 0x25 => Self::DataAbort {
                 address: f.far,
-                write: iss & (1 << 6) != 0,
+                // `WnR`, but not for cache maintenance (`CM`), which always
+                // reports a write and needs no more than read permission.
+                write: iss & (1 << 6) != 0 && iss & (1 << 8) == 0,
                 user: ec == 0x24,
                 status: FaultStatus::decode(iss),
             },

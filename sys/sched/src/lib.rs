@@ -1981,6 +1981,16 @@ pub fn simd() -> Simd {
     }
 }
 
+impl Simd {
+    /// Puts the registers in their initial state, as `fpu_kern_enter` does:
+    /// for code that does arithmetic by them and does not set the control
+    /// registers itself. The user's may have exceptions unmasked, and one
+    /// pending would trap at the first instruction that looks.
+    pub fn load_initial(&self) {
+        fpu::simd_load_initial();
+    }
+}
+
 impl Drop for Simd {
     fn drop(&mut self) {
         fpu::simd_leave(self.was_live, self.ts);

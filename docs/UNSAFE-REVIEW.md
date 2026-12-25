@@ -5212,3 +5212,25 @@ not reviewed again.
   - BUG a step trap nobody waits for (one that `sigreturn` brought back) came again for ever before the same
     instruction. Resolution: the step's own exception no longer sets `step`; `step_in_handler` in
     `tests/user/ptrace.c` covers it.
+
+## The traps contract, CR0 and firmware's FP state (2026-12-24)
+
+A review agent (Claude Opus 5.6), reading only, one round of the uncommitted change. What its findings led to
+(`simd_load_initial`, `svc #n`) is the author's, tested, not reviewed again.
+
+### arch/x86_64/src/fpu.rs (`init_cpu`)
+- Invariants: NE and AM add traps from user mode only. Alignment is never checked in supervisor mode, `stac` or not, and the
+  kernel does no x87 arithmetic; the save and restore instructions do not raise a pending exception.
+- Findings:
+  - BUG a firmware call ran with the caller's FP control registers, so a program's pending x87 exception would trap in the
+    kernel now. Resolution: `firmware::call` loads the initial state first.
+
+### sys/sched/src/fpu.rs (`simd_load_initial`)
+- Invariants: called through a `Simd`, so TS is clear, preemption is held off, and the registers' former contents are saved
+  or nobody's. The initial area is never changed once it is published.
+
+### arch/aarch64/src/trap.rs
+- No `unsafe` block changed. A cache maintenance fault is decoded as a read, and only `svc #0` is a system call.
+
+### kernel/src/firmware.rs (`call`)
+- The `unsafe` block is unchanged; the FP state it runs with is now the initial one.
