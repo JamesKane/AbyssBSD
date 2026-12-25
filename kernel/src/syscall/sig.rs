@@ -280,15 +280,15 @@ pub(super) fn kill(pid: u64, signum: u64) -> SysResult {
         return Ok(0);
     }
     let cred = me.cred();
-    let targets: alloc::vec::Vec<_> = crate::proc::all()
-        .into_iter()
-        .filter(|p| match pid {
-            // Only those in the caller's jail or below.
-            -1 => p.pid() > 1 && p.pid() != me.pid() && cred.prison_check(&p.cred()).is_ok(),
-            0 => p.pgid() == me.pgid(),
-            g => p.pgid() == -g,
-        })
-        .collect();
+    let targets: alloc::vec::Vec<_> = match pid {
+        // Only those in the caller's jail or below.
+        -1 => crate::proc::all()
+            .into_iter()
+            .filter(|p| p.pid() > 1 && p.pid() != me.pid() && cred.prison_check(&p.cred()).is_ok())
+            .collect(),
+        0 => crate::proc::group(me.pgid()),
+        g => crate::proc::group(g.checked_neg().ok_or(Errno::ESRCH)?),
+    };
     if pid != -1 && targets.is_empty() {
         return Err(Errno::ESRCH);
     }

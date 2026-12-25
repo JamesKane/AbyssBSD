@@ -52,6 +52,7 @@ impl Pids {
                 .iter()
                 .map(move |(&at, &c)| (c, (of, at)))
         };
+        self.check_groups();
         // Each list and the links into it say the same.
         for (&pid, n) in &self.nodes {
             for (c, link) in list(pid, |n| &n.children) {
@@ -74,6 +75,14 @@ impl Pids {
             if let Some(at) = n.reap_at {
                 assert_eq!(self.nodes[&n.reaper].descendants.get(&at), Some(&pid));
             }
+            // It is in its group and no other.
+            let ids: Vec<i32> = self
+                .groups
+                .iter()
+                .filter(|(_, g)| g.members.contains(&pid))
+                .map(|(&g, _)| g)
+                .collect();
+            assert_eq!(ids, [n.group], "{pid}'s groups");
             // Its reaper reaps, and is not the process itself.
             assert!(pid == INIT || n.reaper != pid && self.is_reaper(n.reaper));
             // Somebody can collect a zombie.
@@ -89,6 +98,23 @@ impl Pids {
                 assert!(n.reaps || left, "{pid} kept its children");
             }
         }
+    }
+
+    /// The groups, and what each number names.
+    fn check_groups(&self) {
+        let mut names: BTreeMap<i32, u32> = BTreeMap::new();
+        for (&id, g) in &self.groups {
+            assert!(!g.members.is_empty(), "group {id} is empty");
+            for m in &g.members {
+                assert!(self.nodes.contains_key(m), "{m} is not there");
+            }
+            *names.entry(id).or_default() += 1;
+            *names.entry(g.session).or_default() += 1;
+        }
+        for n in self.nodes.values().filter(|n| n.reap_at.is_some()) {
+            *names.entry(n.subtree).or_default() += 1;
+        }
+        assert_eq!(names, self.names);
     }
 
     /// Every zombie with the parent that may collect it.
@@ -319,6 +345,20 @@ fn without_its_descriptor_the_reaper_takes_it() {
 }
 
 #[test]
+fn a_reaper_that_traces_a_descriptors_process_has_it_once() {
+    let mut f = family(&[(2, 1)]);
+    f.fork(3, 3, Some(2), Collector::Descriptor);
+    f.describe(3);
+    f.started(3);
+    f.attach(3, INIT);
+    f.close(3, true);
+    f.check();
+    assert_eq!(f.children(INIT), [(2, false), (3, false)]);
+    f.detach(3);
+    f.check();
+}
+
+#[test]
 fn a_descriptor_never_handed_out_moves_nobody() {
     let mut f = family(&[(2, 1)]);
     f.fork(3, 3, Some(2), Collector::Descriptor);
@@ -339,6 +379,104 @@ fn one_nobody_can_collect_is_gone_at_once() {
     assert_eq!(f.exit(2, false).gone, [3]);
     assert_eq!(f.announced(2).1, [2]);
     assert!(f.all().next().is_none());
+}
+
+/// A shell 2 in its own session, its job 3 in a group, whose child is 4.
+fn shell() -> Pids {
+    let mut f = family(&[(2, 1)]);
+    assert_eq!(f.new_session(2), Ok(None));
+    born(&mut f, 3, 2, Collector::Parent);
+    assert_eq!(f.set_group(3, 3), Ok(None));
+    born(&mut f, 4, 3, Collector::Parent);
+    f.check();
+    f
+}
+
+#[test]
+fn a_child_is_in_its_parents_group() {
+    let f = shell();
+    assert_eq!((f.group_of(2), f.group_of(4)), ((2, 2), (3, 2)));
+    assert_eq!(f.members(3).copied().collect::<Vec<_>>(), [3, 4]);
+    assert_eq!((f.session_of(3), f.session_of(9)), (Some(2), None));
+}
+
+#[test]
+fn a_group_is_orphaned_when_the_last_that_was_minded_exits() {
+    let mut f = shell();
+    // The shell minds 3, and nobody 4.
+    assert!(!f.is_orphaned(3));
+    assert_eq!(f.leave_group(3), [3]);
+    assert!(f.is_orphaned(3));
+}
+
+#[test]
+fn a_shell_that_exits_orphans_its_jobs() {
+    let mut f = shell();
+    assert_eq!(f.leave_group(2), [3]);
+    // Its own was minded by nobody, and is not orphaned by that.
+    assert!(!f.is_orphaned(2));
+}
+
+#[test]
+fn a_new_sessions_group_is_not_orphaned() {
+    let mut f = family(&[(2, 1)]);
+    f.new_session(2).unwrap();
+    assert!(!f.is_orphaned(2));
+}
+
+#[test]
+fn whoever_leaves_a_group_may_orphan_it() {
+    let mut f = shell();
+    assert_eq!(f.set_group(3, 2), Ok(Some(3)));
+    assert!(f.is_orphaned(3));
+    // The shell's child is back, and minds it again.
+    assert_eq!(f.set_group(3, 3), Ok(None));
+    assert!(!f.is_orphaned(3));
+}
+
+#[test]
+fn a_debuggers_child_is_minded_by_its_real_parent() {
+    let mut f = shell();
+    born(&mut f, 5, 1, Collector::Parent);
+    f.attach(3, 5);
+    assert_eq!(f.leave_group(2), [3]);
+}
+
+#[test]
+fn a_group_stays_until_its_last_member_is_reaped() {
+    let mut f = shell();
+    die(&mut f, 4);
+    assert_eq!(f.set_group(3, 2), Ok(Some(3)));
+    assert_eq!(f.session_of(3), Some(2));
+    f.collect(4);
+    f.check();
+    assert_eq!(f.session_of(3), None);
+}
+
+#[test]
+fn a_number_in_use_is_a_name() {
+    let mut f = shell();
+    die(&mut f, 3);
+    f.collect(3);
+    // Its group is still there, with 4 in it.
+    assert!(f.find(3).is_none() && f.is_name(3));
+    die(&mut f, 4);
+    f.collect(4);
+    assert!(!f.is_name(3));
+}
+
+#[test]
+fn groups_are_entered_only_within_the_session() {
+    let mut f = shell();
+    born(&mut f, 5, 1, Collector::Parent);
+    let refused = Err(Refused);
+    assert_eq!(f.set_group(5, 3), refused);
+    assert_eq!(f.set_group(5, 77), refused);
+    // A session's leader stays; one that leads a group starts no session.
+    assert_eq!(f.set_group(2, 2), refused);
+    assert_eq!(f.new_session(3), refused);
+    assert_eq!(f.set_group(3, 3), Ok(None));
+    f.check();
 }
 
 fn die_unchecked(f: &mut Pids, pid: i32) {
@@ -381,7 +519,7 @@ fn random_families_stay_whole() {
             // (`reaper_abandon_children`).
             let mut quiet = false;
             let mut out: Vec<i32> = Vec::new();
-            match random(&mut x, 12) {
+            match random(&mut x, 14) {
                 0..=2 if all.len() < 12 => {
                     pid += 1;
                     let by = if random(&mut x, 4) == 0 {
@@ -403,6 +541,9 @@ fn random_families_stay_whole() {
                 3 | 4 if one != INIT => {
                     f.untrace(one);
                     f.exiting(one);
+                    for g in f.leave_group(one) {
+                        assert!(f.is_orphaned(g) && !f.is_minded(g, None));
+                    }
                     f.check();
                     let e = f.exit(one, random(&mut x, 5) == 0);
                     f.check();
@@ -448,6 +589,19 @@ fn random_families_stay_whole() {
                         told.extend(c.adopted);
                         quiet = !c.reaped.is_empty();
                         out = c.reaped;
+                    }
+                }
+                10 => {
+                    let old = f.group_of(one).0;
+                    let minded = f.is_minded(old, None);
+                    let new = if random(&mut x, 3) == 0 {
+                        f.new_session(one)
+                    } else {
+                        f.set_group(one, [one, any, f.group_of(any).0][random(&mut x, 3)])
+                    };
+                    if let Ok(Some(g)) = new {
+                        assert_eq!(g, old);
+                        assert!(minded && f.is_orphaned(g));
                     }
                 }
                 _ => {

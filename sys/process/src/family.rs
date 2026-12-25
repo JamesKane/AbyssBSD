@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Every process and what it is to the others: parents and children,
-//! debuggers and the children they took, reapers, and each one's life from
-//! `fork` until it is reaped.
+//! debuggers and the children they took, reapers, process groups and
+//! sessions, and each one's life from `fork` until it is reaped.
 //!
 //! The kernel keeps one [`Family`] under one lock (`proctree_lock`). Each
 //! operation changes all that belongs together and says what is to follow
@@ -10,9 +10,9 @@
 //! never dropped here, as its end may need the lock.
 //!
 //! Behavior reference: sys/kern/kern_exit.c, sys/kern/kern_fork.c,
-//! sys/kern/sys_procdesc.c.
+//! sys/kern/kern_proc.c, sys/kern/sys_procdesc.c.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 #[cfg(test)]
@@ -85,7 +85,27 @@ struct Node<P> {
     /// Its open process descriptors (`pd_fpcount`); they hold its zombie
     /// (`PZOMBIEREF_PROCDESC`).
     descriptors: u32,
+    /// `p_pgrp`, until it is reaped.
+    group: i32,
+    /// It is exiting, and keeps no group from being orphaned any more
+    /// (`P_TREE_GRPEXITED`).
+    left_group: bool,
 }
+
+/// A process group (`struct pgrp`).
+#[derive(Debug)]
+struct Group {
+    session: i32,
+    members: BTreeSet<i32>,
+    /// `PGRP_ORPHANED`: it has lost the last member with a parent in
+    /// another group of the session. One that never had such a member is
+    /// not orphaned, as a new session's.
+    orphaned: bool,
+}
+
+/// The group cannot be entered: `EPERM`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused;
 
 /// One of a reaper's descendants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +182,10 @@ pub struct Closed<P> {
 #[derive(Debug)]
 pub struct Family<P> {
     nodes: BTreeMap<i32, Node<P>>,
+    groups: BTreeMap<i32, Group>,
+    /// How many groups, sessions of groups and subtrees each number names
+    /// (`proc_id_set`).
+    names: BTreeMap<i32, u32>,
     /// The next place in any list.
     place: u64,
 }
@@ -176,6 +200,8 @@ impl<P: Clone> Family<P> {
     pub const fn new() -> Self {
         Self {
             nodes: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            names: BTreeMap::new(),
             place: 0,
         }
     }
@@ -281,6 +307,7 @@ impl<P: Clone> Family<P> {
             Some(p) => self.reaper_of(p),
         };
         let by_parent = by == Collector::Parent;
+        let group = parent.map_or(pid, |p| self.group_of(p).0);
         self.nodes.insert(
             pid,
             Node {
@@ -300,8 +327,11 @@ impl<P: Clone> Family<P> {
                 by_parent,
                 wanted: by_parent,
                 descriptors: 0,
+                group,
+                left_group: false,
             },
         );
+        self.enter(pid, group, pid);
         if let Some(p) = parent {
             self.link(pid, p);
             self.join_reaper(pid, reaper, subtree);
@@ -361,17 +391,21 @@ impl<P: Clone> Family<P> {
             n.subtree = subtree;
             n.reap_at = listed.then_some(at);
         }
+        if listed {
+            self.name(subtree);
+        }
     }
 
     fn leave_reaper(&mut self, pid: i32) {
         let Some(n) = self.nodes.get_mut(&pid) else {
             return;
         };
-        let (reaper, at) = (n.reaper, n.reap_at.take());
-        if let Some(at) = at
-            && let Some(r) = self.nodes.get_mut(&reaper)
-        {
-            r.descendants.remove(&at);
+        let (reaper, subtree, at) = (n.reaper, n.subtree, n.reap_at.take());
+        if let Some(at) = at {
+            if let Some(r) = self.nodes.get_mut(&reaper) {
+                r.descendants.remove(&at);
+            }
+            self.unname(subtree);
         }
     }
 
@@ -772,8 +806,11 @@ impl<P: Clone> Family<P> {
         if !c.alive {
             self.remove(pid, &mut c.reaped);
         } else if installed && traced {
-            // Its debugger keeps it, for its reaper.
-            self.orphan(pid, reaper);
+            // Its debugger keeps it, for its reaper, unless it is that.
+            self.clear_orphan(pid);
+            if self.parent_of(pid) != reaper {
+                self.orphan(pid, reaper);
+            }
             if let Some(n) = self.nodes.get_mut(&pid) {
                 n.real = Some(reaper);
             }
@@ -788,12 +825,219 @@ impl<P: Clone> Family<P> {
         c
     }
 
+    fn name(&mut self, id: i32) {
+        *self.names.entry(id).or_default() += 1;
+    }
+
+    fn unname(&mut self, id: i32) {
+        if let Some(n) = self.names.get_mut(&id) {
+            *n -= 1;
+            if *n == 0 {
+                self.names.remove(&id);
+            }
+        }
+    }
+
+    /// Whether `pid` names a group, a session, or a reaper's subtree: no
+    /// new process may have it, though the one it was is gone.
+    pub fn is_name(&self, pid: i32) -> bool {
+        self.names.contains_key(&pid)
+    }
+
+    /// The group and session of `pid`, 0 for one that is not there.
+    pub fn group_of(&self, pid: i32) -> (i32, i32) {
+        self.nodes
+            .get(&pid)
+            .map_or((0, 0), |n| (n.group, self.session_of(n.group).unwrap_or(0)))
+    }
+
+    /// The session group `group` is in, `None` without such a group. One
+    /// is there until its last member is reaped.
+    pub fn session_of(&self, group: i32) -> Option<i32> {
+        self.groups.get(&group).map(|g| g.session)
+    }
+
+    /// The members of group `group`, by pid, zombies too.
+    pub fn members(&self, group: i32) -> impl Iterator<Item = &P> {
+        self.groups
+            .get(&group)
+            .into_iter()
+            .flat_map(|g| &g.members)
+            .filter_map(|m| Some(&self.nodes.get(m)?.process))
+    }
+
+    /// Whether group `group` is orphaned (`PGRP_ORPHANED`): a terminal does
+    /// not stop it.
+    pub fn is_orphaned(&self, group: i32) -> bool {
+        self.groups.get(&group).is_some_and(|g| g.orphaned)
+    }
+
+    /// Puts `pid` into group `group`, made in session `session` if it is
+    /// not there.
+    fn enter(&mut self, pid: i32, group: i32, session: i32) {
+        if let Some(g) = self.groups.get_mut(&group) {
+            g.members.insert(pid);
+        } else {
+            let g = Group {
+                session,
+                members: BTreeSet::from([pid]),
+                orphaned: false,
+            };
+            self.groups.insert(group, g);
+            self.name(group);
+            self.name(session);
+        }
+        if let Some(n) = self.nodes.get_mut(&pid) {
+            n.group = group;
+        }
+    }
+
+    /// Takes `pid` out of its group, which goes with its last member
+    /// (`leavepgrp`).
+    fn leave(&mut self, pid: i32) {
+        let (group, session) = self.group_of(pid);
+        if let Some(g) = self.groups.get_mut(&group) {
+            g.members.remove(&pid);
+            if g.members.is_empty() {
+                self.groups.remove(&group);
+                self.unname(group);
+                self.unname(session);
+            }
+        }
+    }
+
+    /// `isjobproc`: a parent `pid` could continue `group`: it is in another
+    /// group of the session.
+    fn minds(&self, pid: i32, group: i32) -> bool {
+        let (g, session) = self.group_of(pid);
+        g != group && self.session_of(group) == Some(session)
+    }
+
+    /// `jobc_parent`: who minds `pid`'s group for it: its real parent, or a
+    /// reaper above once that is leaving. One that is `exiting` still
+    /// counts.
+    fn minder(&self, pid: i32, exiting: Option<i32>) -> i32 {
+        let left = |p: i32| self.nodes.get(&p).is_some_and(|n| n.left_group);
+        let mut up = self.real_parent(pid);
+        if Some(up) == exiting {
+            return up;
+        }
+        while up != INIT && left(up) {
+            up = self.reaper_of(up).0;
+        }
+        up
+    }
+
+    /// Whether a member of `group` but `without` has somebody to mind it
+    /// (`pgrp_calc_jobc`).
+    fn is_minded(&self, group: i32, without: Option<i32>) -> bool {
+        self.groups.get(&group).is_some_and(|g| {
+            g.members.iter().any(|&m| {
+                Some(m) != without
+                    && self.nodes.get(&m).is_some_and(|n| !n.left_group)
+                    && self.minds(self.minder(m, None), group)
+            })
+        })
+    }
+
+    fn set_orphaned(&mut self, group: i32, orphaned: bool) {
+        if let Some(g) = self.groups.get_mut(&group) {
+            g.orphaned = orphaned;
+        }
+    }
+
+    /// `pid` exits, and keeps no group from being orphaned any more
+    /// (`fixjobc_kill`): its own, or a child's. Those that are orphaned by
+    /// it are returned: if a member is stopped, all are to be hung up and
+    /// continued (`orphanpg`).
+    pub fn leave_group(&mut self, pid: i32) -> Vec<i32> {
+        let mut orphaned = Vec::new();
+        let Some(n) = self.nodes.get_mut(&pid).filter(|n| !n.left_group) else {
+            return orphaned;
+        };
+        n.left_group = true;
+        let own = n.group;
+        let children: Vec<i32> = n
+            .children
+            .values()
+            .chain(n.orphans.values())
+            .copied()
+            .collect();
+        if self.minds(self.minder(pid, None), own) && !self.is_minded(own, None) {
+            orphaned.push(own);
+        }
+        // The groups its children are in, each with whether it was the one
+        // to mind it.
+        let mut groups: BTreeMap<i32, bool> = BTreeMap::new();
+        for c in children {
+            let g = self.group_of(c).0;
+            let minded = self.minder(c, Some(pid)) == pid && self.minds(pid, g);
+            *groups.entry(g).or_default() |= minded;
+        }
+        for (g, minded) in groups {
+            if self.is_minded(g, None) {
+                self.set_orphaned(g, false);
+            } else if minded {
+                orphaned.push(g);
+            }
+        }
+        for &g in &orphaned {
+            self.set_orphaned(g, true);
+        }
+        orphaned
+    }
+
+    /// `pid` leads a new session and group (`setsid`), unless its pid names
+    /// a group already. The group it orphaned by leaving, if so.
+    pub fn new_session(&mut self, pid: i32) -> Result<Option<i32>, Refused> {
+        if self.groups.contains_key(&pid) {
+            return Err(Refused);
+        }
+        Ok(self.move_to(pid, pid, pid))
+    }
+
+    /// `pid` enters group `group` of its session, a new one if that is its
+    /// own pid (`setpgid`). A session's leader stays where it is. The group
+    /// it orphaned by leaving, if so.
+    pub fn set_group(&mut self, pid: i32, group: i32) -> Result<Option<i32>, Refused> {
+        let (old, session) = self.group_of(pid);
+        if pid == session {
+            return Err(Refused);
+        }
+        match self.session_of(group) {
+            None if group != pid => return Err(Refused),
+            Some(s) if s != session => return Err(Refused),
+            _ => {}
+        }
+        if group == old {
+            return Ok(None);
+        }
+        Ok(self.move_to(pid, group, session))
+    }
+
+    /// `doenterpgrp`. Only who minds `pid` is asked, as FreeBSD does: a
+    /// group it leaves a child in is orphaned too, though `pid` could now
+    /// continue it.
+    fn move_to(&mut self, pid: i32, group: i32, session: i32) -> Option<i32> {
+        let old = self.group_of(pid).0;
+        let minder = self.minder(pid, None);
+        let orphans = self.minds(minder, old) && !self.is_minded(old, Some(pid));
+        self.set_orphaned(old, orphans || self.is_orphaned(old));
+        self.leave(pid);
+        self.enter(pid, group, session);
+        if self.minds(minder, group) {
+            self.set_orphaned(group, false);
+        }
+        (orphans && self.groups.contains_key(&old)).then_some(old)
+    }
+
     /// Takes `pid` out; `gone` gets its process, and whoever else has
     /// nobody left with it.
     fn remove(&mut self, pid: i32, gone: &mut Vec<P>) {
         self.abandon(pid, true, gone);
         self.forsake(pid);
         self.leave_reaper(pid);
+        self.leave(pid);
         self.clear_orphan(pid);
         self.unlink(pid);
         if let Some(n) = self.nodes.remove(&pid) {

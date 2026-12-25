@@ -679,10 +679,7 @@ fn prio_targets(
         }
         PRIO_PGRP => {
             let pgid = if who == 0 { me.pgid() } else { who };
-            crate::proc::all()
-                .into_iter()
-                .filter(|p| p.pgid() == pgid)
-                .collect()
+            crate::proc::group(pgid)
         }
         PRIO_USER => {
             let uid = if who == 0 {

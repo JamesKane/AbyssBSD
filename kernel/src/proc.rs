@@ -115,16 +115,39 @@ impl SharedLayout {
 
 static FILEDESC_LOCK: LockClass = LockClass::new("filedesc", 200);
 
-/// Whether process group `pgid` is orphaned: no member has a parent in
-/// another group of the same session (POSIX; FreeBSD's `pg_jobc == 0`).
-/// Stops from the terminal do not stop an orphaned group.
+/// Whether process group `pgid` is orphaned (`PGRP_ORPHANED`): stops from
+/// the terminal do not stop it.
 pub(crate) fn pgrp_orphaned(pgid: i32) -> bool {
-    !all().iter().any(|m| {
-        m.pgid() == pgid
-            && !m.has_exited()
-            && m.parent()
-                .is_some_and(|parent| parent.pgid() != pgid && parent.sid() == m.sid())
-    })
+    FAMILY.lock().is_orphaned(pgid)
+}
+
+/// The members of process group `pgid`, by pid, zombies too; none if there
+/// is no such group.
+pub(crate) fn group(pgid: i32) -> Vec<Arc<Process>> {
+    FAMILY.lock().members(pgid).cloned().collect()
+}
+
+/// The session process group `pgid` is in, if there is such a group.
+pub(crate) fn session_of(pgid: i32) -> Option<i32> {
+    FAMILY.lock().session_of(pgid)
+}
+
+/// Group `pgid` has just been orphaned: if a member is stopped, all are
+/// told to hang up and continue, as nothing could ever continue them
+/// otherwise (`orphanpg`). `leaver`, whose leaving for another group did
+/// it, still counts as a member and is told too, as FreeBSD moves it only
+/// afterwards (`doenterpgrp`).
+fn hang_up(pgid: i32, leaver: Option<i32>) {
+    let mut members = group(pgid);
+    members.extend(leaver.and_then(find));
+    if members.iter().any(|p| p.is_stopped()) {
+        for sig in [abi::signal::SIGHUP, abi::signal::SIGCONT] {
+            let info = crate::signal::user_info(sig, 0, abi::signal::code::SI_KERNEL);
+            for p in &members {
+                let _ = crate::signal::post(p, info);
+            }
+        }
+    }
 }
 
 /// Every process that has not been reaped, by pid; one that does not run
@@ -244,13 +267,14 @@ pub(crate) fn last_pid() -> i32 {
     LAST_PID.load(Ordering::Relaxed)
 }
 
-/// The next free pid after the last one, in use from now on.
+/// The next free pid after the last one, in use from now on: one that names
+/// neither a process nor a group, a session or a reaper's subtree.
 fn alloc_pid() -> i32 {
     let mut pids = PIDS.lock();
     let mut pid = LAST_PID.load(Ordering::Relaxed);
     loop {
         pid = if pid >= PID_MAX { 2 } else { pid + 1 };
-        if !pids.contains(&pid) {
+        if !pids.contains(&pid) && !FAMILY.lock().is_name(pid) {
             break;
         }
     }
@@ -557,6 +581,8 @@ pub(crate) struct Process {
     limit_cur: [AtomicU64; rlimit::NLIMITS],
     /// The `exterrctl` buffer, 0 for none.
     pub(crate) exterr: AtomicU64,
+    /// Its group and session, as the family has them, for whoever asks
+    /// without its lock; [`Self::copy_group`] writes them.
     pgid: AtomicI32,
     sid: AtomicI32,
     /// Its session's shared state (`p_session`).
@@ -1142,9 +1168,10 @@ impl Process {
         crate::prison::proc_joined(&p.cred());
         if let Some(parent) = parent {
             let by = collector.unwrap_or(Collector::Parent);
-            FAMILY
-                .lock()
-                .fork(p.pid, Arc::clone(&p), Some(parent.pid), by);
+            let mut family = FAMILY.lock();
+            family.fork(p.pid, Arc::clone(&p), Some(parent.pid), by);
+            // Its parent may have changed groups meanwhile.
+            p.copy_group(&family);
         }
         p
     }
@@ -1394,6 +1421,13 @@ impl Process {
             family.started(self.pid);
             self.set_life(Life::Running);
         }
+    }
+
+    /// Follows a change of its group in the family, which is locked.
+    fn copy_group(&self, family: &Family<Arc<Self>>) {
+        let (pgid, sid) = family.group_of(self.pid);
+        self.pgid.store(pgid, Ordering::Relaxed);
+        self.sid.store(sid, Ordering::Relaxed);
     }
 
     /// Follows a change of its life in the family, which is locked.
@@ -2686,21 +2720,12 @@ impl Process {
             gone
         };
         drop(gone);
-        // The groups this exit may orphan (its own, its children's):
-        // those not orphaned yet.
-        let groups: Vec<i32> = {
-            let children = FAMILY.lock().children(self.pid);
-            let mut g: Vec<i32> = children
-                .iter()
-                .filter(|(_, taken)| !taken)
-                .map(|(c, _)| c.pgid())
-                .collect();
-            g.push(self.pgid());
-            g.sort_unstable();
-            g.dedup();
-            g
-        };
-        let groups: Vec<i32> = groups.into_iter().filter(|&g| !pgrp_orphaned(g)).collect();
+        // Groups nobody could continue without it (`fixjobc_kill`): its
+        // own, its children's.
+        let orphaned = FAMILY.lock().leave_group(self.pid);
+        for g in orphaned {
+            hang_up(g, None);
+        }
         // Its timers go (`itimers_exit`, and the real one's callout).
         if let Some(t) = self.timers.get() {
             t.exit();
@@ -2776,16 +2801,6 @@ impl Process {
                     c,
                     crate::signal::user_info(sig, 0, abi::signal::code::SI_KERNEL),
                 );
-            }
-        }
-        // A group this exit orphaned, with stopped members, is told to
-        // hang up and continue: nothing could ever continue it otherwise
-        // (FreeBSD's `orphanpg`).
-        for g in groups {
-            let stopped = all().iter().any(|p| p.pgid() == g && p.is_stopped());
-            if stopped && pgrp_orphaned(g) {
-                crate::signal::post_group(g, abi::signal::SIGHUP);
-                crate::signal::post_group(g, abi::signal::SIGCONT);
             }
         }
         // Whoever is its parent by now: `SIGCHLD` first, then `wait` finds
@@ -3042,18 +3057,21 @@ impl Process {
     /// Makes this process the leader of a new session and group
     /// (`setsid`); fails for a group leader.
     pub(crate) fn setsid(&self) -> Result<i32, Errno> {
-        let leads = self.pgid() == self.pid || all().iter().any(|p| p.pgid() == self.pid);
-        if leads {
-            return Err(Errno::EPERM);
-        }
-        self.pgid.store(self.pid, Ordering::Relaxed);
-        self.sid.store(self.pid, Ordering::Relaxed);
+        let orphaned = {
+            let mut family = FAMILY.lock();
+            let orphaned = family.new_session(self.pid).map_err(|_| Errno::EPERM)?;
+            self.copy_group(&family);
+            orphaned
+        };
         // A new session starts with its leader's login name (FreeBSD's
         // `enterpgrp` copies `s_login`).
         let login = self.login();
         *self.session.lock() = Arc::new(Session {
             login: SpinLock::new(login),
         });
+        if let Some(g) = orphaned {
+            hang_up(g, Some(self.pid));
+        }
         Ok(self.pid)
     }
 
@@ -3063,37 +3081,34 @@ impl Process {
         if pgid < 0 {
             return Err(Errno::EINVAL);
         }
-        let target = if pid == 0 || pid == self.pid {
-            find(self.pid).ok_or(Errno::ESRCH)?
-        } else {
-            let target = find(pid).ok_or(Errno::ESRCH)?;
-            let below = FAMILY.lock().descends(target.pid, self.pid);
-            if !below {
-                return Err(Errno::ESRCH);
-            }
-            self.can_see(&target)?;
-            if target.sid() != self.sid() {
-                return Err(Errno::EPERM);
-            }
-            if target.execed() {
-                return Err(Errno::EACCES);
-            }
-            target
+        let other = match pid {
+            0 => None,
+            pid if pid == self.pid => None,
+            pid => Some(find(pid).ok_or(Errno::ESRCH)?),
         };
-        if target.pid == target.sid() {
-            return Err(Errno::EPERM);
-        }
-        let pgid = if pgid == 0 { target.pid } else { pgid };
-        if pgid != target.pid {
-            // Joining a group: it must exist in this session.
-            let exists = all()
-                .iter()
-                .any(|p| p.pgid() == pgid && p.sid() == self.sid());
-            if !exists {
-                return Err(Errno::EPERM);
+        let orphaned = {
+            let mut family = FAMILY.lock();
+            if let Some(p) = &other {
+                if !family.descends(p.pid, self.pid) {
+                    return Err(Errno::ESRCH);
+                }
+                self.can_see(p)?;
+                if p.sid() != self.sid() {
+                    return Err(Errno::EPERM);
+                }
+                if p.execed() {
+                    return Err(Errno::EACCES);
+                }
             }
+            let p = other.as_deref().unwrap_or(self);
+            let pgid = if pgid == 0 { p.pid } else { pgid };
+            let orphaned = family.set_group(p.pid, pgid).map_err(|_| Errno::EPERM)?;
+            p.copy_group(&family);
+            orphaned.map(|g| (g, p.pid))
+        };
+        if let Some((g, leaver)) = orphaned {
+            hang_up(g, Some(leaver));
         }
-        target.pgid.store(pgid, Ordering::Relaxed);
         Ok(())
     }
 }

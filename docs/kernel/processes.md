@@ -49,7 +49,7 @@ Behavior reference: FreeBSD's `sys/kern` and `sys/vm`, `libexec/rtld-elf`, `lib/
 |---|---|
 | `lib/base/abi` | Every structure and constant crossing the boundary, including Capsicum rights, jail parameters, kinfo and ktrace records, `umutex`/`ucond`/`urwlock`/`_usem2` |
 | `lib/data/elf` | ELF parsing and notes, fuzzed |
-| `sys/process` | Signal dispositions, and the queues of signals waiting for delivery (§4.4); stops and single-threading; parents, children, debuggers, reapers, and a process's life until it is reaped; groups and sessions are [proposed](../designs/process-core.md) |
+| `sys/process` | Signal dispositions, and the queues of signals waiting for delivery (§4.4); stops and single-threading; parents, children, debuggers, reapers, groups, sessions, and a process's life until it is reaped ([design](../designs/process-core.md)) |
 | `sys/umtx` | Keys, wait chains, mutex, condvar, rwlock and semaphore protocols, priority inheritance and protection, robust lists (§5) |
 | `sys/event` | `Notify`, knotes, the kqueue state machine, `poll`/`select` collection (§7) |
 | `sys/socket` | Sockets, socket buffers, control messages, UNIX domain, the in-flight rights collector (§8) |

@@ -467,9 +467,13 @@ fn fill_thread(p: &Process, ut: &UserThread, per_thread: bool, k: &mut KinfoProc
         wchan
     };
     let stopped = p.is_stopped();
+    // Its parent has been told, so all are suspended (`TDI_SUSPENDED`), one
+    // still on its way off the CPU too.
+    let all_stopped = p.job.lock().is_all_stopped();
     if !p.is_zombie() {
         k.ki_stat = match r.state {
             sched::State::New => SIDL,
+            _ if all_stopped => SSTOP,
             sched::State::Runnable | sched::State::Running => SRUN,
             _ if stopped => SSTOP,
             sched::State::Sleeping => SSLEEP,

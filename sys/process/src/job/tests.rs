@@ -33,7 +33,9 @@ fn a_thread_that_leaves_completes_a_stop() {
     j.begin_stop(SIGSTOP, false);
     j.park();
     assert_eq!(j.changed(2).tell, None);
+    assert!(!j.is_all_stopped());
     assert!(j.changed(1).tell.is_some());
+    assert!(j.is_all_stopped());
 }
 
 #[test]

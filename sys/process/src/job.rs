@@ -144,6 +144,11 @@ impl Job {
         self.stop.is_some()
     }
 
+    /// Whether it is stopped, and every thread of it.
+    pub fn is_all_stopped(&self) -> bool {
+        self.stop.is_some_and(|s| s.complete)
+    }
+
     /// Whether nothing holds the process's threads.
     pub fn is_idle(&self) -> bool {
         self.stop.is_none() && self.single.is_none()
