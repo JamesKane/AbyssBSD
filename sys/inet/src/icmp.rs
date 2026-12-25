@@ -417,8 +417,20 @@ fn reflect(vnet: &Arc<Vnet>, st: &State, mut m: Packet, ip: &Ip) {
         {
             Some(v4_of(&a.addr))
         } else {
-            n.route_in(m.hdr.fib, Family::Inet, &from_v4(src))
-                .map(|r| v4_of(&r.ifa))
+            let back = from_v4(src);
+            n.route_in(m.hdr.fib, Family::Inet, &back).map(|r| {
+                // The route to an address of this host is `lo0`'s, and so is
+                // its address (`ifa_maintain_loopback_route` takes
+                // `ifaof_ifpforaddr`'s).
+                let lo = n
+                    .by_index(r.ifindex)
+                    .filter(|i| i.flags & iff::LOOPBACK != 0);
+                let of = lo.map(inet).unwrap_or_default();
+                let same =
+                    |a: &&net::ifnet::Ifaddr| prefix_match(Family::Inet, &a.addr, &back, a.plen);
+                let a = of.iter().find(same).or(of.first());
+                v4_of(&a.map_or(r.ifa, |a| a.addr))
+            })
         }
     };
     let Some(from) = from else {

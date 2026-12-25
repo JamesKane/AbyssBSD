@@ -1713,12 +1713,14 @@ impl Net {
     ///
     /// # Errors
     ///
-    /// `ENXIO` for no such interface, `ENODEV` for one that is no Ethernet.
+    /// `ENXIO` for no such interface, `EINVAL` for one whose addresses are of
+    /// another length, `ENODEV` for one that is no Ethernet.
     pub fn set_lladdr(&mut self, name: &[u8], ll: [u8; 6]) -> Result<(), Errno> {
         let ifp = self.by_name_mut(name).ok_or(Errno::ENXIO)?;
-        let Some(was) = ifp.lladdr.filter(|_| crate::ether::is_ether(ifp.ty)) else {
+        let was = ifp.lladdr.ok_or(Errno::EINVAL)?;
+        if !crate::ether::is_ether(ifp.ty) {
             return Err(Errno::ENODEV);
-        };
+        }
         ifp.lladdr = Some(ll);
         ifp.hwaddr = Some(ifp.hwaddr.unwrap_or(was));
         ifp.tell_flags();

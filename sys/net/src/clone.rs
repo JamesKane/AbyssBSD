@@ -17,7 +17,8 @@ use core::any::Any;
 
 use abi::errno::Errno;
 use abi::net::{
-    IFT_ETHER, LINK_STATE_DOWN, LINK_STATE_UNKNOWN, LINK_STATE_UP, ifcap, iff, nd6_iff,
+    IFT_BRIDGE, IFT_ETHER, IFT_WIREGUARD, LINK_STATE_DOWN, LINK_STATE_UNKNOWN, LINK_STATE_UP,
+    ifcap, iff, nd6_iff,
 };
 use mbuf::{NoBufs, Packet};
 use sync::{PreemptLock, SpinLock};
@@ -647,6 +648,12 @@ fn move_to(from: &Arc<Vnet>, name: &[u8], to: &Arc<Vnet>) -> Result<(), Errno> {
     let was = i.flags;
     i.flags &= !iff::UP;
     i.addrs.clear();
+    // `nd6_ifattach` in the other VNET: what was set here is forgotten.
+    i.nd = crate::ifnet::NdInfo::DEFAULT;
+    i.nd6_flags = nd6_iff::PERFORMNUD | nd6_iff::IFDISABLED;
+    if !matches!(i.ty, IFT_BRIDGE | IFT_WIREGUARD) {
+        i.nd6_flags |= nd6_iff::AUTO_LINKLOCAL;
+    }
     let mut n = to.net.lock();
     if i.flags != was {
         i.tell_flags();
