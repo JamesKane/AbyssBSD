@@ -40,7 +40,7 @@ use super::Writing;
 use super::engines::{Shared, SiEngines};
 use crate::amd::gate::Gate;
 use crate::amd::render::{
-    Chip, Engine, Held, Job, Range, Render, Submitted, Switches, VideoWork, handle,
+    Chip, ENGINES, Engine, Held, Job, Range, Render, Submitted, Switches, VideoWork, handle,
 };
 use crate::amd::vram::{VideoMemory, VramBlock, VramPool};
 
@@ -361,6 +361,18 @@ impl SiRender {
     pub(super) fn begin_reset(&self, s: &Sleepable) -> Option<Up> {
         self.window.close(s);
         self.up.lock().clone()
+    }
+
+    /// The last job that each engine has finished, by the words that they
+    /// write: until they are started again, what they did before the reset.
+    pub(super) fn stopped_at(&self) -> [u32; ENGINES] {
+        let mut last = [0; ENGINES];
+        for engine in Engine::all() {
+            if let Some(queue) = queue(engine) {
+                last[engine.index()] = Up::finished(&*self.shared, queue);
+            }
+        }
+        last
     }
 
     /// What the engines and the driver share, which outlives a reset.

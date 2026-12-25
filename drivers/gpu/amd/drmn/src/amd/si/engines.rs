@@ -77,6 +77,8 @@ pub(crate) struct Shared {
     told: AtomicU32,
     /// Called at every interrupt, for those who wait for a job.
     waker: SpinLock<Option<Waker>>,
+    /// Has the log told whose a fault is.
+    teller: SpinLock<Option<Arc<Teller>>>,
     /// When the last frame began that the thread has not yet told of, or 0.
     frame: AtomicU64,
     /// The same, of when the last commit was taken.
@@ -87,6 +89,7 @@ pub(crate) struct Shared {
 }
 
 type Waker = Box<dyn Fn() + Send + Sync>;
+type Teller = Box<dyn Fn(Fault) + Send + Sync>;
 
 impl Shared {
     /// A program that faults does so many times: this many are logged.
@@ -224,6 +227,10 @@ impl InterruptSink for Sink {
             match self.0.told.fetch_add(1, Ordering::Relaxed) {
                 n if n < Shared::TOLD => {
                     bus::manager().log(format_args!("{name}: engines: {fault:x?}"));
+                    let teller = self.0.teller.lock().clone();
+                    if let Some(tell) = teller {
+                        tell(fault);
+                    }
                 }
                 Shared::TOLD => {
                     bus::manager().log(format_args!("{name}: engines: no more faults are told of"));
@@ -383,6 +390,7 @@ impl SiEngines {
                 fault: SpinLock::new(None),
                 told: AtomicU32::new(0),
                 waker: SpinLock::new(None),
+                teller: SpinLock::new(None),
                 frame: AtomicU64::new(0),
                 flip: AtomicU64::new(0),
                 shown: SpinLock::new(None),
@@ -595,22 +603,33 @@ impl SiEngines {
             // No interrupt comes for a while.
             shown.free_waiters(s);
         }
+        let finished = chip.stopped_at();
         let after = match before.filter(|_| left) {
             Some(before) => self.engines_again(s, chip, &before),
             None => After::Gone,
         };
         let touched = !matches!(after, After::Gone);
         let up = if let After::Up(up) = after {
-            // All contexts end with what they had in video memory.
-            interface.after_reset(chip, true);
             let mut compared = (0, 0);
             interface.each_space(|space| {
                 let (seen, wrong) = chip.rebuild(space);
                 compared = (compared.0 + seen, compared.1 + wrong);
             });
+            // As the reference, which looks at 64 bytes of its own page table
+            // (`amdgpu_device_check_vram_lost`): what is still there is what
+            // the contexts had there too, and they go on.
+            let lost = compared.0 == 0 || compared.1 != 0;
+            let cut = interface.after_reset(chip, lost, Some(finished));
             self.log(format_args!(
-                "recovery: of {} page table entries looked at, the reset lost {}",
-                compared.0, compared.1
+                "recovery: of {} page table entries looked at, the reset lost {}; {}, {cut} had \
+                 unfinished work",
+                compared.0,
+                compared.1,
+                if lost {
+                    "every context ends"
+                } else {
+                    "contexts go on"
+                }
             ));
             Some(up)
         } else {
@@ -769,6 +788,16 @@ impl SiEngines {
             kick.fetch_add(1, Ordering::AcqRel);
             queue.wake_all();
         }));
+        let whose = (Arc::downgrade(&interface), Arc::downgrade(&chip));
+        *shared.teller.lock() = Some(Arc::new(Box::new(move |fault| {
+            let (Some(interface), Some(chip)) = (whose.0.upgrade(), whose.1.upgrade()) else {
+                return;
+            };
+            // The driver's own has no client.
+            if let Some(slot) = usize::from(fault.context).checked_sub(1) {
+                interface.tell_of_fault(&chip, slot, u64::from(fault.page) << 12);
+            }
+        })));
         let driver: Arc<dyn drm::DrmDriver> = match &screen {
             Some(screen) => {
                 screen.set_render(Arc::clone(&interface) as _);
@@ -781,6 +810,8 @@ impl SiEngines {
             Err(e) => {
                 let waker = shared.waker.lock().take();
                 drop(waker);
+                let teller = shared.teller.lock().take();
+                drop(teller);
                 self.log(format_args!("no render node: {e:?}"));
                 return false;
             }
@@ -861,6 +892,8 @@ impl SiEngines {
             // Dropped with the lock let go: it holds the queue.
             let waker = shared.waker.lock().take();
             drop(waker);
+            let teller = shared.teller.lock().take();
+            drop(teller);
             let shown = shared.shown.lock().take();
             drop(shown);
         }

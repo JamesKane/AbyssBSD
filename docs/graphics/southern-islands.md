@@ -198,7 +198,7 @@ Procedure on a cold boot for a new change: compare the survey, `si_power=0` on b
 
 ## 14. Reset and recovery
 
-The reference has no ring or soft reset: the whole chip is reset by PCI configuration space (`si_gpu_pci_config_reset`), the BIOS re-initialises it (`asic_init`), everything restarts, video memory is lost. `amdgpu::si::reset`:
+The reference has no ring or soft reset: the whole chip is reset by PCI configuration space (`si_gpu_pci_config_reset`), the BIOS re-initialises it (`asic_init`), everything restarts. `amdgpu::si::reset`:
 
 - Power management is shut down first (`Design::disable_for_reset`); the reset does not reach the SMC, so the reset also holds a controller still running.
 - The engines are not stopped first (stopping the run list controller after a fault hangs the card).
@@ -207,7 +207,14 @@ The reference has no ring or soft reset: the whole chip is reset by PCI configur
 - ATOM tables' ports (`SET_ATI_PORT`) are reached by the image's own programs (`atom_iio_execute`); an unknown port stops the table; a loop is given up after 20 s with the table, offset and register.
 - Reset and `ASIC_Init` take 5 ms, the start 0.4 s. Jobs hung on a never-arriving word or an endless shader were recovered by hand without a power cycle.
 
-**The render node recovers in place:** on a 10 s hang a thread resets, restarts engines and power management while requests wait. Node, files, buffers and address spaces stay: page tables are rewritten from kept copies; job numbers continue; video memory is taken as lost (the log says how many PTEs differ); every earlier context is refused `ECANCELED` with a reset flag, video memory lost, and guilt for the job that was first unfinished; the driver's own copies and clears are redone. A program with video memory mapped can touch it during the reset.
+**The render node recovers in place:** on a 10 s hang a thread resets, restarts engines and power management while requests wait. Node, files, buffers and address spaces stay: page tables are rewritten from kept copies; job numbers continue; the driver's own copies and clears are redone. What contexts lose follows the reference. Up to 1,024 page table entries of each client are compared with their copies, and the log says how many differ; one that does means that video memory was lost (the reference looks at 64 bytes of its own table).
+
+- **Kept:** a context that had an unfinished job is refused `ECANCELED` from then on, with the reset flag, and guilt if its job was the first unfinished. The others go on, and are told only that there was a reset.
+- **Lost:** every earlier context is refused, and told so.
+
+This matters to Mesa. A compositor makes a new renderer after a reset, but the screen behind it keeps helper contexts, one of which uploads shaders. Mesa replaces such a context only if a submission of its was already refused; an idle one that the driver had ended would have its next upload refused, unnoticed, and the new renderer would run shaders that are not there.
+
+A program with video memory mapped can touch it during the reset.
 
 **A picture is turned off before the reset and set again after it** (`Screen::leave`, `Screen::come_back`), as the reference's display suspend and resume.
 
@@ -220,7 +227,9 @@ The reference has no ring or soft reset: the whole chip is reset by PCI configur
 
 On the Mac, bus 2, both a job that waits for ever and an endless shader are recovered from: programs go on 0.4 s after the GPU is given up (the reset itself takes 5 ms), the guilty context is refused, a new context can use buffers mapped before the hang, and drawing speed on both GPUs is unchanged. A program that draws beside the hung one is told that another's work caused a reset. On bus 6, with the text console shown, programs go on 0.65 s after the GPU is given up and the 2560x1440 mode is set again in 87 ms; the screen is dark for under five seconds.
 
-Video memory survived every one of these resets: all of a 16 MiB buffer's 262,144 words looked at, and all of about 1,000 page table entries. It is still taken as lost.
+Video memory survived every one of these resets: all of a 16 MiB buffer's 262,144 words looked at, and all page table entries, up to 2,999.
+
+A fault is logged with the client whose address space it was in, its contexts and last jobs, and what is mapped at the address and on both sides of it.
 
 ## 15. Performance
 
@@ -247,7 +256,8 @@ Geometric mean 1.23, nothing over 1% behind (the heavy mix, one minute, 22.78 th
 
 ## 17. Not built and open
 
-- Recovery with a desktop on the screen, and in another mode than the firmware's, has not been run. Contexts that did nothing wrong end too, though video memory survives.
+- Recovery with a desktop on the screen has not been shown to work, nor has recovery in another mode than the firmware's.
+- If Mesa's shader-upload context itself has unfinished work at a reset, it ends, and the upload after it is lost as described in §14. The reference has the same gap.
 - Video decoder (UVD 3.1) and encoder; planning for the video state.
 - The thermal interrupts reach the ring but are only counted.
 - Running a start that fails, and a warm restart, on the machine.

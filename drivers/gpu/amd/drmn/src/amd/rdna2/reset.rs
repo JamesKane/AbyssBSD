@@ -255,7 +255,7 @@ impl Amd {
             .as_ref()
             .and_then(alloc::sync::Weak::upgrade)
         {
-            r.after_reset(self, false);
+            r.after_reset(self, false, None);
         }
         // 10. The display, last: do the frames still arrive?
         let before = self.irq.frames();
