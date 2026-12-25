@@ -1,6 +1,7 @@
 # The process core as a crate
 
-Status: step 1 of three is built (`sys/process`: signal dispositions and queues); the rest is proposed
+Status: steps 1 and 2 of three are built (`sys/process`: signal dispositions and queues, stops and single-threading);
+step 3 is proposed
 
 What the process code in `kernel/` consists of, which part of it can be a crate with tests on the host, and
 in what order to move it. The aim is the one `sys/umtx`, `sys/event` and `sys/vm` meet already: the rules in
@@ -17,13 +18,13 @@ Behavior reference: FreeBSD's `sys/kern/kern_fork.c`, `kern_exit.c`, `kern_proc.
 |---|---|---|---|
 | Relations: parents, children, reapers, orphans of a debugger, groups, sessions | `Tree`, `setsid`, `setpgid`, `pgrp_orphaned` | pids and a few flags | Yes |
 | Life: from `fork` to the last reference to a zombie | `exited`, `zombie`, `reaped`, `status`, `zref`, `pd_files`; part of `exit`, `wait_child`, `pdwait`, `ProcDesc` | the relations; whom to signal and wake | Yes |
-| Stops and single-threading | `Job`, `suspension`, `park`, `single`, `begin_stop`, ... | thread ids and counts; wakes and interrupts threads | Yes |
+| Stops and single-threading | `Job` in `sys/process/src/job.rs`; `proc.rs` parks, interrupts and wakes the threads | `lib/base/abi` only | In the crate |
 | Pending signals and dispositions | `Queue`, `Signals`, `ThreadSignals` in `sys/process/src/signal.rs` | `lib/base/abi` only | In the crate |
 | Whom a signal goes to, what the next one does | `send_as`, `next` in `signal/mod.rs` | the above, `ptrace`'s flags | Later: tracing has to be settled first |
 | `fork`, `exec`, the resources `exit` gives back | `create`, `fork_with`, `exec`, `load_image`, `exit` | about 20 modules: files, memory, credentials, ktrace, timers, AIO, terminals, jails | No |
 | Accessors of what a process owns | most of the rest | the owner of each thing | No |
 
-Only the signal queues and dispositions have unit tests. The rest is tested by booting (`tests/user/`, kyua).
+Only what is in the crate has unit tests. The rest is tested by booting (`tests/user/`, kyua).
 
 ## 2. What is wrong with it
 
@@ -42,6 +43,13 @@ and a terminal's stop stops its leader; ours is not stopped.
 **The order is kept by hand.** `exit` changes the tree, unlocks it, posts `SIGCHLD`, sets `collectable` and looks its parent
 up again to wake it, as the parent can change at each step. FreeBSD holds `proctree_lock` and the parent's lock over all of it.
 `tests/user/procstate.c` checks what a program sees of this, on FreeBSD too; nothing checks the steps in between.
+
+**Job control differs from FreeBSD in three places** (read in its source, not compared by a program yet):
+- `wait4(WUNTRACED)` reports a stop before every thread has stopped; FreeBSD's `wait6_check_alive` waits for the last one.
+- A continue is reported, and `SIGCHLD` sent for it, even if the stop it ended was not complete; `tdsendsignal` does so only
+  if it was.
+- A stop signal withdraws a continue nobody waited for when the process stops, and leaves its `SIGCHLD` with the parent;
+  FreeBSD withdraws both when the signal is sent.
 
 ## 3. Where to cut
 
@@ -67,8 +75,8 @@ the state, and are at the edge already (`kernel/src/kinfo`).
   `close_descriptor`, `setpgid`, `setsid`, the reaper's. Each changes everything at once and returns **what the kernel is to do
   after unlocking**: whom to signal and with what, whom to wake, which processes are gone. Groups and sessions are maps in it, so
   that finding one is no walk.
-- **`Job`**: what stops a process or holds its threads, and what its parent has yet to hear. The same form: `park(tid)`,
-  `stop(sig)`, `single(tid, mode)` say whether to wait, whom to interrupt, whom to tell.
+- **`Job`**: what stops a process or holds its threads, and what its parent has yet to hear. `suspension` says what a thread
+  must do, `changed` whom to tell once one has parked or left, `single` whether to wait for the others. In the crate.
 - **`Signals`** and its queues, with the count of what a process may queue, and what a process and one of its threads have
   between them: what is ready, and which signal is taken next. In the crate.
 
@@ -87,7 +95,7 @@ after each:
 | Step | What | Checked by |
 |---|---|---|
 | 1 (built) | `Signals` and its queues in `sys/process` | unit tests; `tests/user/signals.c`, `sigqueues.c` |
-| 2 | `Job` | unit tests; `threads`, `ptrace`, kyua's `ptrace_test` |
+| 2 (built) | `Job` in `sys/process` | unit tests; `threads`, `ptrace`, kyua's `ptrace_test` |
 | 3 | `Family` with `Life`, the largest: `Tree`, `zref`, the tree half of `exit`, `wait_child`, `ProcDesc`, groups and sessions | the random test; `pdfork`, `pdopen`, `exitrace`, `procstate`, kyua's `sys/kern` |
 
 Each step can be merged by itself. Step 3 is where the value is: it
@@ -97,4 +105,4 @@ replaces the flags and the walks.
 within the 2% bound; step 3 should make `exit` cheaper on a system with many processes.
 
 **Left out.** Tracing (`ptrace.rs`, 2,392 lines) reaches into all three; it keeps using them through `Process`. Moving `send_as`
-and `next` is decided after step 2.
+and `next` is a decision of its own.
