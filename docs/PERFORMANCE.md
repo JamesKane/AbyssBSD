@@ -2,8 +2,9 @@
 
 The rule ([ADR-0011](adr/0011-performance-parity.md), as amended by
 [ADR-0014](adr/0014-performance-parity-per-component.md)): each component a phase's suite measures
-is, overall, **no more than 2% slower** than stock FreeBSD 15.1 on the same machine and
-configuration. The goal is to be faster. This document defines what is measured and how.
+is, overall, **no more than 2% slower** than stock FreeBSD 15.2 on the same machine and
+configuration (§2 says where another release still stands in). The goal is to be faster. This
+document defines what is measured and how.
 
 ## 1. The bound
 
@@ -32,11 +33,16 @@ The comparison must be like for like. Otherwise the number means nothing.
 | Rule | Detail |
 |---|---|
 | Same machine, same configuration | Same host, VMM, firmware, vCPU count and pinning, memory size, and devices. Only the kernel (and, where it must differ, the loader) changes |
-| Same userland | Identical FreeBSD 15.1 `base.txz` and identical benchmark binaries on both sides. From P4 on, benchmarks are unmodified FreeBSD binaries |
-| Release builds | FreeBSD: the stock 15.1-RELEASE `GENERIC` kernel, which ships without `INVARIANTS` or `WITNESS`. AbyssBSD: `--release` with the runtime witness and debug assertions compiled out. A debug-vs-debug comparison may be added, but it never replaces this one |
+| Same userland | Identical FreeBSD `base.txz` of the baseline release and identical benchmark binaries on both sides. From P4 on, benchmarks are unmodified FreeBSD binaries |
+| Release builds | FreeBSD: the baseline release's stock `GENERIC` kernel, which ships without `INVARIANTS` or `WITNESS`. AbyssBSD: `--release` with the runtime witness and debug assertions compiled out. A debug-vs-debug comparison may be added, but it never replaces this one |
 | Same security posture | Speculative-execution mitigations, SMEP/SMAP/PAN, KASLR, and W^X match what FreeBSD enables by default on that CPU. A kernel that skips a mitigation FreeBSD applies is not being compared fairly |
 | Same semantics | No winning by doing less. `fsync` reaches stable storage, the same TCP options are negotiated, page zeroing and ASLR stay on, and the same sysctl tunables (FreeBSD defaults) apply on both sides |
 | Same state | Each benchmark declares cold or warm caches, and both sides are prepared the same way (fresh boot, or a fixed warm-up) |
+
+**The release.** The baseline is FreeBSD 15.2 since 2026-12-17 ([BASELINE-15.2.md](BASELINE-15.2.md));
+`xtask` takes it from one constant, and a bhyve report names it. Ratios against 15.1 and 15.2 are not
+comparable, so each series starts again at the next milestone exit (B7 there). Results recorded before
+that date are against 15.1, and what v1.0 claims stays so.
 
 ## 3. Method
 
@@ -60,7 +66,8 @@ The comparison must be like for like. Otherwise the number means nothing.
 | P2–P6 | **Gating:** bhyve on the build server (i7-12700KF, P-cores only) | Recorded, not gating: QEMU TCG on x86 says nothing reliable about real performance |
 | P8 on | **Gating:** bhyve, and bare metal on the Ryzen 9 7900X / X870E | **Gating:** bare metal on the Orange Pi 6 Plus |
 
-On bare metal, the baseline is FreeBSD 15.1-RELEASE on the same machine. If 15.1 cannot run on a
+On bare metal, the baseline is the same release on the same machine. The X870E's stock system was
+still 15.1 on 2026-12-23, and is to be upgraded for B7. If the baseline release cannot run on a
 reference machine, the closest FreeBSD release that does is used, and the report names it. On the
 X870E, the baseline install also lives only on the media NVMe (see
 [CLAUDE.md](../CLAUDE.md) and [HARDWARE.md §5](HARDWARE.md#5-board-profile-amd64-ryzen-9-7900x--x870e-aorus-elite-wifi7)).
@@ -95,7 +102,7 @@ devices), alternating between the two kernels, for `N` runs each (default 10). I
 above, writes raw samples, console logs, host facts, and a report to
 `~/abyss/ci/perf/<time>-<rev>/`, and exits non-zero if any benchmark exceeds the bound. It takes
 CI's lock, so a perf run never overlaps a CI run. The workloads and the output format are specified
-in [tests/perf/README.md](../tests/perf/README.md). The FreeBSD side is the 15.1-RELEASE VM image
+in [tests/perf/README.md](../tests/perf/README.md). The FreeBSD side is the baseline release's VM image
 with `kbench.ko` (built against the release's sources, both checked against the release's
 published SHA-256 sums) loaded at boot from a second disk.
 
@@ -107,8 +114,12 @@ rule in the other direction. The guest prints `vm.pmap.pti`, `hw.ibrs_active`, a
 `hw.mds_disable_state` into its console log before each run. PTI is the only mitigation whose
 default the missing register changes.
 
-Still planned: `--platform x870e|opi6p` (P8), and `--compare <rev>`, which compares two AbyssBSD
-revisions with the same statistics to check a change before it lands.
+On the physical machines, scripts run the suites (`tests/perf/x870e/`, `tests/perf/board/`), and
+`cargo xtask perf --platform x870e|opi6p --dir DIR [--rev REV]` makes the report from their logs, by the
+same rules.
+
+Still planned: `--compare <rev>`, which compares two AbyssBSD revisions with the same statistics to
+check a change before it lands.
 
 ## 7. Code layout
 

@@ -20,6 +20,8 @@ to work in; each step exists because skipping it cost days.
 
 - Same machine, same configuration, release builds, both sides in the same session, alternating.
   `cargo xtask --remote perf --suite pN --runs 3` does that in bhyve; the full ten runs are for a gate.
+- Compare ratios only against the same FreeBSD release: the baseline moved from 15.1 to 15.2 (`docs/PERFORMANCE.md`
+  §2), and recorded results before that are against 15.1.
 - Check that the server is quiet first (`xtask perf`, kyua, other sessions' VMs). Boot tests do not take the perf
   lock, and have skewed baselines.
 - **Physical machines:** the scripts in `tests/perf/x870e/` and `tests/perf/board/`, with the skill `hardware-run`.

@@ -274,7 +274,7 @@ Planned for later phases:
 
 ```
 cargo xtask test    [--tier compat|full]
-cargo xtask perf    [--platform x870e|opi6p] [--compare <rev>]   # PERFORMANCE.md §6
+cargo xtask perf    [--compare <rev>]   # PERFORMANCE.md §6
 ```
 
 - `--remote` mirrors the working tree to the build server with rsync (`~/abyss/src`) and runs
