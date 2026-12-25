@@ -81,7 +81,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         );
     }
     type Step = fn(&Arc<Amd>) -> Result<(), Errno>;
-    let steps: [(&str, &str, Step); 10] = [
+    let steps: [(&str, &str, Step); 16] = [
         ("vbios_dump", "Write 1 to log the video BIOS in hex", |a| {
             dump(a)
         }),
@@ -133,6 +133,36 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             "chip_reset",
             "Write 1 to reset the whole chip, which darkens the display, and start it again (on a kernel thread; see the log)",
             |a| a.chip_reset_trigger(),
+        ),
+        (
+            "display_state",
+            "Write 1 to log the display's pipe, outputs and links (reads only)",
+            |a| a.display_state(),
+        ),
+        (
+            "display_fw",
+            "Write 1 to load the display microcontroller's firmware (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, s| a.dmcub_load(s)),
+        ),
+        (
+            "display_sink",
+            "Write 1 to ask the monitors on DisplayPort outputs what they are (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, _| a.display_step(Amd::display_sinks)),
+        ),
+        (
+            "display_pipe",
+            "Write 1 to set the display's clocks and start the pipe, blank, in the firmware's mode (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, _| a.display_step(Amd::display_pipe)),
+        ),
+        (
+            "display_on",
+            "Write 1 to show the console on the monitor the firmware showed it on (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, _| a.display_step(Amd::display_on)),
+        ),
+        (
+            "display_off",
+            "Write 1 to turn that monitor and the pipe off (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, _| a.display_step(Amd::display_off)),
         ),
         (
             "gc_fault",

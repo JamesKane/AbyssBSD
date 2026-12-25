@@ -128,6 +128,8 @@ impl Amd {
         let (os_file, power_file) = (read(SECURE_OS)?, read(POWER)?);
         let parts = secure_os::parts(&os_file).map_err(|_| Stopped::File(SECURE_OS))?;
         let firmware = power::firmware(&power_file).map_err(|_| Stopped::File(POWER))?;
+        // The training stops the display.
+        self.remember_display(gpu);
         self.train_memory(gpu)?;
         let base = video_memory(gpu);
         let mem = psp::vram_memory(gpu, base);

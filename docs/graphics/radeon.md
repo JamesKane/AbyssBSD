@@ -165,7 +165,7 @@ Tests: `tests/graphics/amd{render,sync,prime,vram,hang}.c`, `kmsflip.c`; capture
 
 ## 13. Navi 22
 
-The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **Programs draw with the card (Mesa `radeonsi`), started by hand; the picture goes dark in the start, and the display is not driven.**
+The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **Programs draw with the card (Mesa `radeonsi`), started by hand; the picture goes dark in the start. The code that starts it again (below) has not run on the card.**
 
 | Block | Against the Radeon 610M |
 |---|---|
@@ -194,4 +194,13 @@ After the start the card idles at 500 MHz and 19 W with all 30 power features as
 
 With page runs of at most 2 MiB (`navi22-render.txt`) `glrate` fills 169 Gpixel/s, computes 12.1 TFLOP/s and draws 4.5 G triangles a second. The power firmware moves the memory's clock with its use: 96 MHz while the card's own cache serves a test, 1124 MHz in reads scattered over 256 MiB.
 
-`memory_place` logs where video memory is, how much the window reaches, and what the training would use; it writes nothing but the index registers. `metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. `chip_reset` resets the whole chip ("mode 1", by the power firmware or else the security processor), runs the video BIOS's initialisation and starts the engines again; the memory's contents are lost and the display stays dark. The second DMA engine and the display are not driven.
+`memory_place` logs where video memory is, how much the window reaches, and what the training would use; it writes nothing but the index registers. `metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. `chip_reset` resets the whole chip ("mode 1", by the power firmware or else the security processor), runs the video BIOS's initialisation and starts the engines again; the memory's contents are lost and the display stays dark, with nothing left to start it from. The second DMA engine is not driven.
+
+**Display** (`navi/{outputs,link,pipe,clocks}.rs`, `drmn/src/amd/rdna2/navi_display.rs`). The way there is differs from the Radeon 610M's, which is HDMI: here the monitor is on a DisplayPort output, so the driver trains the link itself, with the code the D700 uses (`common/displayport`).
+
+- *Outputs:* the video BIOS's data table 22 lists the connectors with their encoder blocks, table 12 the pins. This card has two DisplayPort outputs (blocks 4 and 0, plug lines 5 and 0, side channels 5 and 3) and two HDMI ones (blocks 2 and 3), which are listed and not driven.
+- *Pipe:* the first of each part. Its registers are read before the memory's training stops it, and every mode starts from those values; the fetch times are worked out for the hub's reference clock, 50 MHz. The pixel clock is a ratio of the 730 MHz reference and needs no firmware command.
+- *Clocks:* the power firmware is asked for the least frequency of each through the display's own mailbox (`0x58a28`), then the dividers are set. The memory's clock is held at its highest while a display is on, for the pipe cannot do without memory for the 404 µs a change takes.
+- *Wires:* commands to the display microcontroller initialise, turn on, drive and turn off a transmitter. Its firmware is loaded first, with the video BIOS from the `VFCT` table.
+
+Triggers, each logging what it did: `display_state` (reads only), `display_fw` (the microcontroller), `display_sink` (asks the monitors), `display_pipe` (clocks and timing, blank), `display_on` (the console on the monitor the firmware used, in the firmware's mode; needs `psp`, `gc_fw` and `display_fw` before it) and `display_off`. There is no graphics card for the display yet, so programs cannot show anything on it.

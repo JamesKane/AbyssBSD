@@ -213,6 +213,9 @@ impl Amd {
             self.gfx_state.store(3, Ordering::Release);
             return Err(Errno::EIO);
         }
+        if part == Part::Navi22 {
+            self.forget_display();
+        }
         let mut back = false;
         for _ in 0..RESET_WAIT_US / 100 {
             let v = w.read32(CONFIG_MEMSIZE);

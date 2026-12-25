@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: MIT
+// Copyright 2012-15 Advanced Micro Devices, Inc.
+// Copyright (c) 2026 The AbyssBSD Project
+//! Navi 22's display by hand: the picture the firmware showed, started again
+//! after the memory's training stopped it. The order of the steps is the
+//! reference's (`dcn20_hwseq.c`, `link_dpms.c`).
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::Ordering;
+
+use amdgpu::navi::clocks::{self, Most};
+use amdgpu::navi::link::{Hands, NotTaken, Wire};
+use amdgpu::navi::outputs::{self, Kind, Output};
+use amdgpu::navi::pipe::{self, Found};
+use amdgpu::rdna2::{dmcub, flip, modeset};
+use amdgpu::regs::Window;
+use amdgpu::si::outputs::{Monitor, ask};
+use displayport::aux::{Aux, Error as AuxError};
+use displayport::link::Limits;
+use displayport::train;
+use kms_check::Mode;
+use vgapci::Aperture;
+
+use crate::amd::rdna2::{Amd, Bar5, psp, video_memory};
+
+/// Bits of a pixel on the wires: 8 a colour.
+const BITS: u32 = 24;
+
+/// What is known of the display.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct State {
+    /// The pipe as the firmware set it up, read before anything stopped it.
+    found: Option<Found>,
+    /// The output the firmware's picture was on.
+    output: Option<Output>,
+    /// The transmitters were initialised since the microcontroller started.
+    initialised: bool,
+}
+
+/// Why a step did not do what it is for.
+#[derive(Debug)]
+#[allow(dead_code, reason = "the data is shown through Debug in the log")]
+pub(crate) enum Failed {
+    Gone,
+    /// The firmware set no mode, or its picture was on no output known.
+    NothingFound,
+    /// The display microcontroller's firmware does not run.
+    NoMicrocontroller,
+    /// The power firmware does not run.
+    NoPower,
+    NotTaken(NotTaken),
+    Monitor(AuxError),
+    /// What the monitor says its receiver can do makes no sense.
+    Receiver,
+    /// The monitor's modes have not the firmware's.
+    NoMode,
+    Clocks(clocks::Error),
+    Pipe(modeset::Error),
+    Link(train::Error<NotTaken>),
+    /// The encoder does not send.
+    NoStream,
+}
+
+fn pause(us: u32) {
+    bus::manager().delay_us(u64::from(us));
+}
+
+impl Amd {
+    fn outputs(&self) -> Vec<Output> {
+        self.vbios_image()
+            .and_then(|rom| amdgpu::vbios::Image::parse(rom).ok())
+            .map(|image| outputs::outputs(&image))
+            .unwrap_or_default()
+    }
+
+    /// Keeps what the firmware set the display up as, once.
+    pub(super) fn remember_display(&self, gpu: &Arc<Aperture>) {
+        if self.outputs.lock().found.is_some() {
+            return;
+        }
+        let w = Bar5(gpu);
+        let found = Found::read(&w);
+        let output = self.outputs().into_iter().find(|o| {
+            let hands = Hands {
+                command: &|_| false,
+                pause_us: &pause,
+            };
+            Wire::new(&w, *o, hands).is_streaming()
+        });
+        self.log(format_args!("display: found {found:x?} on {output:?}"));
+        let mut state = self.outputs.lock();
+        state.found = found;
+        state.output = output;
+    }
+
+    /// The display microcontroller starts anew, and knows no transmitter.
+    pub(super) fn forget_transmitters(&self) {
+        self.outputs.lock().initialised = false;
+    }
+
+    /// The chip was reset: nothing is left of what the firmware set up.
+    pub(super) fn forget_display(&self) {
+        *self.outputs.lock() = State::default();
+        self.dmcub_up.store(false, Ordering::Release);
+    }
+
+    /// Runs `work` with the registers and transmitter of `output`.
+    fn with_wire<R>(
+        &self,
+        gpu: &Arc<Aperture>,
+        output: Output,
+        work: impl FnOnce(&Wire<'_, Bar5<'_>>) -> R,
+    ) -> R {
+        let w = Bar5(gpu);
+        let base = video_memory(gpu);
+        let inbox = dmcub::Inbox::new(base + super::dmcub::MAILBOXES_AT as u64);
+        let mem = psp::vram_memory(gpu, base);
+        let command = |bytes: &[u8]| {
+            inbox
+                .submit(&w, &mem, bytes, 200, 1000, &pause)
+                .inspect_err(|e| self.log(format_args!("display: command {bytes:02x?}: {e:?}")))
+                .is_ok()
+        };
+        let hands = Hands {
+            command: &command,
+            pause_us: &pause,
+        };
+        work(&Wire::new(&w, output, hands))
+    }
+
+    /// Logs the display as it is. Reads only.
+    pub(crate) fn display_state(&self) -> Result<(), abi::errno::Errno> {
+        let gpu = self.gpu()?;
+        let w = Bar5(&gpu);
+        self.log(format_args!("display: {:x?}", *self.outputs.lock()));
+        for (name, at) in pipe::STATE {
+            let value = w.read32(*at);
+            self.log(format_args!("  {name} @{at:#07x} = {value:#010x}"));
+        }
+        for output in self.outputs() {
+            let (plugged, on, streaming) = self.with_wire(&gpu, output, |wire| {
+                (wire.plugged(), wire.is_on(), wire.is_streaming())
+            });
+            self.log(format_args!(
+                "  {output:?}: plugged {plugged}, wires on {on}, sending {streaming}"
+            ));
+        }
+        self.log(format_args!(
+            "  microcontroller running {}, scratch0 {:#x}",
+            dmcub::running(&w),
+            w.read32(dmcub::SCRATCH0)
+        ));
+        Ok(())
+    }
+
+    /// Runs one step, alone, and logs how it went.
+    pub(crate) fn display_step(&self, step: fn(&Self, &Arc<Aperture>) -> Result<(), Failed>) {
+        if self.modeset_busy.swap(true, Ordering::AcqRel) {
+            self.log(format_args!("display: busy"));
+            return;
+        }
+        let began = sched::now_ns();
+        let r = match self.gpu() {
+            Ok(gpu) => {
+                self.remember_display(&gpu);
+                step(self, &gpu)
+            }
+            Err(_) => Err(Failed::Gone),
+        };
+        let took = sched::now_ns().saturating_sub(began) / 1_000_000;
+        self.log(format_args!("display: {r:x?} in {took} ms"));
+        self.modeset_busy.store(false, Ordering::Release);
+    }
+
+    /// What is on every `DisplayPort` output.
+    pub(crate) fn display_sinks(&self, gpu: &Arc<Aperture>) -> Result<(), Failed> {
+        for output in self.outputs() {
+            if output.kind != Kind::DisplayPort {
+                continue;
+            }
+            let answer = self.with_wire(gpu, output, |wire| {
+                wire.plugged().then(|| {
+                    wire.set_channel_up();
+                    ask(wire)
+                })
+            });
+            match answer {
+                None => self.log(format_args!("display: {output:?}: nothing plugged in")),
+                Some(Err(e)) => self.log(format_args!("display: {output:?}: {e:?}")),
+                Some(Ok(monitor)) => self.log_monitor(output, &monitor),
+            }
+        }
+        Ok(())
+    }
+
+    fn log_monitor(&self, output: Output, monitor: &Monitor) {
+        self.log(format_args!(
+            "display: {output:?}: {:?}, link {:x?}, holds {}",
+            monitor.receiver, monitor.link, monitor.holds
+        ));
+        match edid::parse(&monitor.identification) {
+            Ok(e) => {
+                for m in &e.modes {
+                    self.log(format_args!(
+                        "  {}x{} of {}x{} at {} kHz",
+                        m.hdisplay, m.vdisplay, m.htotal, m.vtotal, m.clock_khz
+                    ));
+                }
+            }
+            Err(e) => self.log(format_args!("  its identification: {e:?}")),
+        }
+    }
+
+    /// The pipe as found and the output it was on.
+    fn display_found(&self) -> Result<(Found, Output), Failed> {
+        let state = *self.outputs.lock();
+        state.found.zip(state.output).ok_or(Failed::NothingFound)
+    }
+
+    /// What the monitor is, and which of its modes the firmware had set.
+    fn display_mode(
+        &self,
+        gpu: &Arc<Aperture>,
+        found: &Found,
+        output: Output,
+    ) -> Result<(Monitor, Mode), Failed> {
+        let monitor = self
+            .with_wire(gpu, output, |wire| {
+                wire.set_channel_up();
+                ask(wire)
+            })
+            .map_err(Failed::Monitor)?;
+        let modes = edid::parse(&monitor.identification).map_or_else(|_| Vec::new(), |e| e.modes);
+        let mode = modes.into_iter().find(|m| found.is(m));
+        Ok((monitor, mode.ok_or(Failed::NoMode)?))
+    }
+
+    /// Sets the clocks for a link of `link_khz`, then has the pipe run `mode`,
+    /// blank.
+    fn start_pipe(
+        &self,
+        gpu: &Arc<Aperture>,
+        found: &Found,
+        mode: &Mode,
+        link_khz: u32,
+    ) -> Result<(), Failed> {
+        let w = Bar5(gpu);
+        if self.psp.lock().is_none() {
+            return Err(Failed::NoPower);
+        }
+        if pipe::is_running(&w) {
+            pipe::stop(&w, &pause).map_err(Failed::Pipe)?;
+        }
+        let most = Most::read(&w, &pause).map_err(Failed::Clocks)?;
+        let granted = clocks::set(&w, &most, mode.clock_khz, link_khz, &pause);
+        self.log(format_args!("display: clocks: {most:?}, {granted:?}"));
+        granted.map_err(Failed::Clocks)?;
+        pipe::set(&w, found, mode).map_err(Failed::Pipe)?;
+        pipe::start(&w, &pause).map_err(Failed::Pipe)
+    }
+
+    /// Logs how many frames the pipe counts in 200 ms, and whether it ran dry.
+    fn log_frames(&self, gpu: &Arc<Aperture>, when: &str) {
+        let w = Bar5(gpu);
+        let (first, began) = (flip::frame_count(&w), sched::now_ns());
+        pause(200_000);
+        let frames = flip::frames_between(first, flip::frame_count(&w));
+        let took_us = sched::now_ns().saturating_sub(began) / 1000;
+        self.log(format_args!(
+            "display: {when}: {frames} frames, {:?} mHz, ran dry: {}",
+            flip::refresh_millihz(frames, took_us),
+            pipe::ran_dry(&w)
+        ));
+    }
+
+    /// The pipe alone: nothing leaves the card.
+    pub(crate) fn display_pipe(&self, gpu: &Arc<Aperture>) -> Result<(), Failed> {
+        let (found, output) = self.display_found()?;
+        let (_, mode) = self.display_mode(gpu, &found, output)?;
+        self.start_pipe(gpu, &found, &mode, output.rate.khz())?;
+        self.log_frames(gpu, "the pipe, blank");
+        Ok(())
+    }
+
+    /// The whole way to the monitor.
+    pub(crate) fn display_on(&self, gpu: &Arc<Aperture>) -> Result<(), Failed> {
+        let w = Bar5(gpu);
+        let (found, output) = self.display_found()?;
+        if !self.dmcub_up.load(Ordering::Acquire) || !dmcub::running(&w) {
+            return Err(Failed::NoMicrocontroller);
+        }
+        if !self.outputs.lock().initialised {
+            // The others' pads are for another kind of side channel.
+            let outputs = self.outputs().into_iter();
+            for output in outputs.filter(|o| o.kind == Kind::DisplayPort) {
+                self.with_wire(gpu, output, |wire| {
+                    // It has to be still for this.
+                    wire.stop_stream();
+                    wire.off().and_then(|()| wire.initialise())
+                })
+                .map_err(Failed::NotTaken)?;
+            }
+            self.outputs.lock().initialised = true;
+            self.log(format_args!("display: transmitters initialised"));
+        }
+        let (monitor, mode) = self.display_mode(gpu, &found, output)?;
+        let caps = monitor.receiver.map_err(|_| Failed::Receiver)?;
+        self.with_wire(gpu, output, |wire| {
+            wire.stop_stream();
+            wire.off().map_err(Failed::NotTaken)?;
+            self.start_pipe(gpu, &found, &mode, output.rate.khz())?;
+            wire.describe(&mode, 0);
+            let limits = Limits::of(&caps, output.rate, 4, 4);
+            let link = train::train(wire, &Aux(wire), &caps, limits, mode.clock_khz, BITS)
+                .map_err(Failed::Link)?;
+            self.log(format_args!(
+                "display: link {link:?}, commands taken: {}",
+                wire.were_taken()
+            ));
+            let sends = wire.start_stream(mode.clock_khz, link);
+            pipe::show(&w, true);
+            if sends { Ok(()) } else { Err(Failed::NoStream) }
+        })?;
+        self.log_frames(gpu, "on");
+        Ok(())
+    }
+
+    /// Off: the stream, the wires, the pipe, and the clocks let go.
+    pub(crate) fn display_off(&self, gpu: &Arc<Aperture>) -> Result<(), Failed> {
+        let w = Bar5(gpu);
+        let (_, output) = self.display_found()?;
+        pipe::show(&w, false);
+        self.with_wire(gpu, output, |wire| {
+            wire.stop_stream();
+            wire.off()
+        })
+        .map_err(Failed::NotTaken)?;
+        if pipe::is_running(&w) {
+            pipe::stop(&w, &pause).map_err(Failed::Pipe)?;
+        }
+        clocks::release(&w, &pause).map_err(Failed::Clocks)
+    }
+}

@@ -18,8 +18,12 @@ use alloc::vec::Vec;
 use crate::rdna2::discovery::{Discovery, hw};
 use crate::regs::Window;
 
+pub mod clocks;
 pub mod device;
 pub mod graphics;
+pub mod link;
+pub mod outputs;
+pub mod pipe;
 pub mod power;
 pub mod registers;
 pub mod secure_os;
