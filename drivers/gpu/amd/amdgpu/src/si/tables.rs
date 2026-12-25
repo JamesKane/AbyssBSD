@@ -237,6 +237,11 @@ impl VoltageTables {
 /// table's, for the row of the core-voltage table that matches it. A voltage
 /// with no row of its own takes the first row above it. So the D700's 881 mV
 /// level, whose rows say 880, takes the 893 mV row's.
+///
+/// Not if the row above is far off, as it is for the 918 mV that a raised
+/// display clock asks for: the reference takes the 1062 mV row's there, and
+/// the controller, believing it, holds the engine below 650 MHz under a load
+/// that is within the limit. Then it is the share between the two rows'.
 pub fn standard_voltage(power: &PowerPlay<Millivolts>, core: VoltageValue) -> Millivolts {
     let value = Millivolts(core.millivolts);
     let leakage = &power.cac_leakage;
@@ -248,12 +253,30 @@ pub fn standard_voltage(power: &PowerPlay<Millivolts>, core: VoltageValue) -> Mi
             .get(usize::from(core.index))
             .map_or(value, |row| row.voltage);
     }
+    /// The lowest level's 825 mV is 55 below its row, and is told as the
+    /// reference tells it.
+    const FAR: u16 = 100;
     let rows = &power.vddc_on_engine;
-    rows.iter()
-        .position(|r| r.voltage == value)
-        .or_else(|| rows.iter().position(|r| value <= r.voltage))
-        .and_then(|i| leakage.get(i).or(leakage.last()))
-        .map_or(value, |row| row.voltage)
+    let of = |i: usize| leakage.get(i).or(leakage.last()).map(|row| row.voltage);
+    let same = rows.iter().position(|r| r.voltage == value);
+    let Some(above) = same.or_else(|| rows.iter().position(|r| value <= r.voltage)) else {
+        return value;
+    };
+    let (Some(high), Some(row)) = (of(above), rows.get(above)) else {
+        return value;
+    };
+    let below = above.checked_sub(1).and_then(|i| rows.get(i).zip(of(i)));
+    if let Some((row_below, low)) = below
+        && row.voltage.0 - value.0 > FAR
+        && row_below.voltage < value
+        && low <= high
+    {
+        let part = u32::from(value.0 - row_below.voltage.0);
+        let whole = u32::from(row.voltage.0 - row_below.voltage.0);
+        let more = u32::from(high.0 - low.0) * part / whole;
+        return Millivolts(low.0.saturating_add(u16::try_from(more).unwrap_or(0)));
+    }
+    high
 }
 
 /// The three power limits the controller is given, in milliwatts.

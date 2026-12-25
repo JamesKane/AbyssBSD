@@ -3059,11 +3059,30 @@ Tested on the host with both GPUs' own video BIOSes over registers that keep wha
 - **The modes offered** are now all of the monitor's up to a pixel clock of 600 MHz that are no bigger than the firmware's, if power management runs; without it, as in part 3. The firmware's stays the preferred one.
 - **The display engine's clock:** 500 MHz, the video BIOS's own, if that leaves 15 per cent over the pixel clock (`dce60_update_clocks`), else 600 MHz, the most the reference sets. The reference sets 600 once at its start (`dce_v6_0_hw_init`). Here it stays as the firmware left it until a mode needs more than the firmware's did. The table that sets it starts the generator anew, so it runs with the controller stopped and the wires off.
 - **The voltage for it:** the reference holds every level at 900 mV or more, for a clock of 600 MHz that it takes from the BIOS whatever runs; the fork and part 3 left that out. Now each level has at least what the clock in use needs (`vddc_dependency_on_dispclk`): nothing more at 500 MHz, 900 mV at 600. Power management is told before the mode is set of what both modes can do with, and after it of what the new one needs. That also tells it the blank, so a mode with one too short for a memory clock switch has the memory's clock held.
-- **To watch:** at 900 mV the power estimate takes the 850 MHz level's voltage for the 650 MHz one, and the fork saw the controller throttle to 450 MHz for that under load. The estimate is still the reference's. jellyfish did not show it (below); a load that reaches the power limit has not been tried.
+- **The power estimate at 900 mV:** that is the 918 mV step, which no row of the BIOS's voltage table has. The reference then tells the controller the 1062 mV row's estimate (1025 mV), and under a load that reaches the 129 W limit the controller holds back. On the Mac a shader that does nothing but arithmetic made 2,529 GFLOP/s at 60 Hz and 2,080 at 144. The step is now told as its share between the two rows (887 mV on bus 2); every voltage the reference runs is told as before. To be run again.
 - **The share of memory** is worked out as `dce_v6_0_program_watermarks` does, at each mode set, for the highest and the lowest level's clocks. At 144 Hz the lowest level's memory clock gives the display less than it reads by the reference's rule, so the display always goes first. It gets two buffers, as the reference's text means and AMD's newer display code gives; the firmware gave it one. The line buffer's split stays in halves.
 - **On the machine (2026-12-25 by its clock):** the firmware runs the display engine at 500 MHz, by the generator's registers. 100, 120 and 144 Hz were each set at the first try in 36 to 53 ms, on four lanes at their highest rate, with a steady picture; a benchmark that waits for frames got 101, 121 and 145 a second. One that does not got 6,747 to 6,850 at every rate, at the highest level. The clock went to 600 MHz for 120 and 144 Hz and back for 60 and the console. Their blank of 464 us is enough for the memory's clock to change in. No fault, 57 °C at most.
 
 Tested on the host with both GPUs' own video BIOSes: the generator's divider and ratio for both clocks, untouched for a mode like the firmware's; the levels' voltages; the switch and its failure.
+
+### 18.39 Speed compared with macOS (2026-12-24)
+
+macOS 12.7.6 on the same Mac, the monitor's D700 in both, by `tests/graphics/glrate/glrate.c`: OpenGL 4.1 core, drawn off screen at 2560 by 1440, the median of three runs of 3 s. It is our own, for `glmark2` has no version for macOS. AbyssBSD ran `3db69f42` at 60 Hz with Mesa 26.2.2.
+
+| Test | macOS | AbyssBSD | |
+|---|---|---|---|
+| fill, Gpixel/s | 26.82 | 26.89 | +0% |
+| blend, Gpixel/s of 8 bytes | 13.18 | 25.14 | +91% |
+| arithmetic, GFLOP/s | 2,551 | 2,529 | -1% |
+| samples, Gsample/s | 66.1 | 107.5 | +63% |
+| scattered reads in 64 MiB, Gfetch/s | 2.19 | 2.19 | 0% |
+| scattered reads in 256 MiB, Gfetch/s | 2.16 | 1.69 | -22% |
+| copy, GB/s | 100.3 | 107.8 | +8% |
+| geometry, Mtriangle/s | 1,277 | 1,444 | +13% |
+| draws, Mdraw/s | 1.41 | 2.79 | +98% |
+| heavy, one minute, frame/s | 19.88 | 18.41 | -7% |
+
+The geometric mean is 1.18. Fill and samples are at 99 per cent of what 850 MHz gives. Under `arithmetic` the controller held level 2, 650 MHz, at the GPU's 129 W, and got 95 per cent of what that gives; the rate under macOS says the same of it. **Behind** are reads spread over much memory, and the heavy mix, which has them. This is not the comparison with FreeBSD that the parity rule asks for.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

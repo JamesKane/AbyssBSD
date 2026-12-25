@@ -210,6 +210,38 @@ fn the_real_roms_containment_values_are_the_ones_the_machine_computed() {
     }
 }
 
+/// With the display engine at 600 MHz the lower levels run at the 918 mV step,
+/// which no row has: the estimate is told what lies between the rows', not
+/// the highest level's.
+#[test]
+fn the_estimate_for_a_raised_display_clock_is_between_its_neighbours() {
+    for ((name, fuse, highest), row) in GPUS.into_iter().zip([893, 881]) {
+        let Some((power, voltages)) = d700(name, fuse) else {
+            return;
+        };
+        let pins = |t: &PinTable| t.settings.iter().map(|s| s.level).collect::<Vec<_>>();
+        let (core, interface) = (pins(&voltages.core), pins(&voltages.interface));
+        let steps = VoltageSteps {
+            core: &core,
+            interface: &interface,
+        };
+        let displays = Displays::On {
+            count: 1,
+            blank_us: 464,
+            clock: 60_000,
+        };
+        let plan = policy::plan(&power, steps, displays, Heat::default()).unwrap();
+        let between = 863 + (1025 - 863) * (918 - row) / (highest - row);
+        let told = |l| {
+            let v = voltages.level(&power, l).unwrap();
+            (v.core.millivolts, v.standard.millivolts)
+        };
+        let values: Vec<(u16, u16)> = plan.levels.iter().map(told).collect();
+        let low = (918, between);
+        assert_eq!(values, [low, low, low, (highest, 1025)], "{name}");
+    }
+}
+
 /// The log's other switch, to three levels all at 650 MHz and 893 mV: nothing
 /// may be skipped, and each takes the power of the one below.
 #[test]
