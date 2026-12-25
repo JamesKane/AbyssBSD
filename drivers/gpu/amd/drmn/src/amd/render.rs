@@ -203,6 +203,11 @@ impl Switches {
     pub(crate) fn made(&self, engine: Engine, vmid: u32, epoch: u64) {
         self.0.lock()[engine.index()] = Some((vmid, epoch));
     }
+
+    /// The engines were reset, and are in no address space.
+    pub(crate) fn clear(&self) {
+        *self.0.lock() = [None; ENGINES];
+    }
 }
 
 /// Work of the driver's own on video memory, by offsets in it: whole pages.
@@ -276,6 +281,12 @@ pub(crate) trait Chip: Send + Sync + Sized + 'static {
     ///
     /// If it cannot be started.
     fn reset_chip(&self) -> Result<(), Errno>;
+
+    /// Goes in to write to video memory with the processor; `None` while the
+    /// GPU is being reset, which waits for whoever is inside.
+    fn window(&self) -> Option<impl Sized + '_> {
+        Some(())
+    }
 
     /// The aperture, for its window on video memory.
     ///
@@ -374,6 +385,59 @@ pub(crate) fn canonical(va: u64) -> Option<u64> {
     }
 }
 
+/// The contexts of the jobs on one engine that had not finished when it was
+/// last given one: which is to blame when it hangs. The jobs behind the one
+/// that hangs are not.
+#[derive(Debug, Default)]
+struct Ledger(Vec<(u32, u32)>);
+
+impl Ledger {
+    /// Job `seq` is `context`'s (0: the driver's own); `finished` is the last
+    /// that has.
+    fn add(&mut self, seq: u32, context: u32, finished: u32) {
+        self.0.retain(|(n, _)| finished.wrapping_sub(*n) >= 1 << 31);
+        self.0.push((seq, context));
+    }
+
+    /// Whose the first job after `finished` is, if a client's.
+    fn running(&self, finished: u32) -> Option<u32> {
+        self.0
+            .iter()
+            .filter(|(n, _)| finished.wrapping_sub(*n) >= 1 << 31)
+            .min_by_key(|(n, _)| n.wrapping_sub(finished))
+            .map(|(_, context)| *context)
+            .filter(|context| *context != 0)
+    }
+}
+
+/// How many resets, and how many losses of video memory with one, there had
+/// been when a context was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Past {
+    resets: u32,
+    losses: u32,
+}
+
+impl Past {
+    /// Whether a context of then may submit now: not once it hung an engine,
+    /// nor once what it had in video memory is lost (`amdgpu_cs_parser_init`
+    /// and `amdgpu_job_run`). Its client makes a new one.
+    fn may_submit(self, now: Self, guilty: bool) -> Result<(), Errno> {
+        if guilty || self.losses != now.losses {
+            return Err(Errno::ECANCELED);
+        }
+        Ok(())
+    }
+
+    /// What the context is told, in `STATE_*`.
+    fn told(self, now: Self, guilty: bool) -> u64 {
+        let flag = |on: bool, flag: u64| if on { flag } else { 0 };
+        flag(self.resets != now.resets, uapi::ctx_op::STATE_RESET)
+            | flag(self.losses != now.losses, uapi::ctx_op::STATE_VRAM_LOST)
+            | flag(guilty, uapi::ctx_op::STATE_GUILTY)
+    }
+}
+
 /// A buffer mapped into a file's address space.
 struct Mapping {
     va: u64,
@@ -432,9 +496,8 @@ struct FileState<C: Chip> {
     slot: usize,
     space: C::Space,
     maps: Vec<Mapping>,
-    /// The contexts, with how many ring resets had happened when each was
-    /// made.
-    contexts: BTreeMap<u32, u32>,
+    /// The contexts, with what had happened when each was made.
+    contexts: BTreeMap<u32, Past>,
     /// The compute queue each (context, slot) is bound to.
     queues: BTreeMap<(u32, u8), u8>,
     /// The buffer lists: an id and the buffer handles in it.
@@ -522,11 +585,12 @@ pub(crate) struct Render<C: Chip> {
     /// For each engine, the number of the last job seen finished and when it
     /// was first seen so (the time a job has gone without progress).
     watch: SpinLock<[Option<(u32, u64)>; ENGINES]>,
-    /// The context that made the last job of each engine.
-    last_ctx_of: SpinLock<[u32; ENGINES]>,
-    /// How many times a ring was reset, and the contexts that were on a ring
-    /// when it was.
+    /// Whose the jobs on each engine are.
+    ledgers: SpinLock<[Ledger; ENGINES]>,
+    /// How many times a ring or the chip was reset, how many times video
+    /// memory was lost with it, and the contexts whose jobs hung.
     resets: AtomicU32,
+    losses: AtomicU32,
     guilty: SpinLock<Vec<u32>>,
     /// When an address space's translations last changed (a mapping made or
     /// removed, a file opened or closed), as a count (see [`Switches`]).
@@ -574,8 +638,9 @@ impl<C: Chip> Render<C> {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             watch: SpinLock::new([None; ENGINES]),
-            last_ctx_of: SpinLock::new([0; ENGINES]),
+            ledgers: SpinLock::new([const { Ledger(Vec::new()) }; ENGINES]),
             resets: AtomicU32::new(0),
+            losses: AtomicU32::new(0),
             guilty: SpinLock::new(Vec::new()),
             chip,
             queue: Arc::new(sched::WaitQueue::new()),
@@ -840,15 +905,43 @@ impl<C: Chip> Render<C> {
 
     /// After a chip reset built the rings again: every job up to the last of
     /// each engine is completed (its fence word is written), every context
-    /// reads that a reset happened, and waiters wake.
-    pub(crate) fn after_reset(&self, chip: &C) {
+    /// reads that a reset happened, and waiters wake. With `lost`, what was in
+    /// video memory is gone, and with it every context there is.
+    pub(crate) fn after_reset(&self, chip: &C, lost: bool) {
         for e in Engine::all() {
             chip.complete(e);
         }
+        self.losses.fetch_add(u32::from(lost), Ordering::AcqRel);
         self.resets.fetch_add(1, Ordering::AcqRel);
         self.vm_changed();
         *self.watch.lock() = [None; ENGINES];
         self.queue.wake_all();
+    }
+
+    /// Calls `f` with every client's address space. No one else is at one
+    /// meanwhile, nor half way through a change when this returns.
+    pub(crate) fn each_space(&self, mut f: impl FnMut(&mut C::Space)) {
+        let mut st = self.state.lock();
+        let State { files, closing, .. } = &mut *st;
+        for fs in files.values_mut().chain(closing) {
+            f(&mut fs.space);
+        }
+    }
+
+    /// What has happened so far.
+    fn past(&self) -> Past {
+        Past {
+            resets: self.resets.load(Ordering::Acquire),
+            losses: self.losses.load(Ordering::Acquire),
+        }
+    }
+
+    /// Whether `file`'s context `id` may submit: `EINVAL` if there is none,
+    /// `ECANCELED` if a reset ended it.
+    fn may_submit(&self, chip: &C, file: u64, id: u32) -> Result<(), Errno> {
+        let made = self.with_file(chip, file, |fs, _| Ok(fs.contexts.get(&id).copied()))?;
+        let guilty = self.guilty.lock().contains(&id);
+        made.ok_or(Errno::EINVAL)?.may_submit(self.past(), guilty)
     }
 
     /// Whether `engine` has a job that has made no progress for two seconds;
@@ -882,27 +975,28 @@ impl<C: Chip> Render<C> {
             }
             w[i] = None;
         }
-        self.recover(chip, engine, last)
+        self.recover(chip, engine, last, finished)
     }
 
-    /// Resets `engine`'s ring and completes its jobs up to `last`.
-    fn recover(&self, chip: &C, engine: Engine, last: u32) -> bool {
+    /// Resets `engine`'s ring, which hangs after job `finished`, and completes
+    /// its jobs up to `last`.
+    fn recover(&self, chip: &C, engine: Engine, last: u32, finished: u32) -> bool {
         let log = |args: core::fmt::Arguments<'_>| chip.log(args);
         log(format_args!(
             "render: {engine:?}: job {last} did not finish in {} s; resetting the ring",
             C::HANG_NS / 1_000_000_000
         ));
+        // The context whose job hangs is the guilty one; every context sees
+        // that a reset happened.
+        let context = self.ledgers.lock()[engine.index()].running(finished);
+        self.guilty.lock().extend(context);
         let done = chip.reset(engine);
-        // The context that made the last job is the guilty one; every
-        // context sees that a reset happened.
-        let ctx = self.last_ctx_of.lock()[engine.index()];
-        self.guilty.lock().push(ctx);
         self.resets.fetch_add(1, Ordering::AcqRel);
         self.vm_changed();
         self.queue.wake_all();
         log(format_args!(
             "render: {engine:?}: ring {}; jobs up to {last} completed",
-            if done { "reset" } else { "reset FAILED" }
+            if done { "reset" } else { "NOT reset" }
         ));
         // A ring that does not come back is a chip that hangs (a shader
         // core that no longer answers, on the X870E): only the reset of the
@@ -1057,6 +1151,12 @@ impl<C: Chip> Render<C> {
                     self.vram_made.fetch_add(1, Ordering::Relaxed);
                     cx.new_hidden_gem(size, frame, block)?
                 } else {
+                    let _inside = loop {
+                        if let Some(inside) = chip.window() {
+                            break inside;
+                        }
+                        chip.ready(cx.sleepable())?;
+                    };
                     for at in (block.offset()..block.offset() + size).step_by(8) {
                         gpu.vram_write64(usize::try_from(at).unwrap_or(0), 0);
                     }
@@ -1272,12 +1372,31 @@ impl<C: Chip> Render<C> {
 
     /// Gives an engine the driver's own work, and waits for it: not even a
     /// signal ends the wait, for the memory would be given to others with
-    /// work still on it.
+    /// work still on it. Work that a reset cut short is given again.
     fn to_its_end(
         &self,
         s: &sched::Sleepable,
         chip: &C,
         submit: impl Fn() -> Result<(Engine, u32), Held>,
+    ) -> Result<(), Errno> {
+        /// It may be what hangs.
+        const TRIES: u32 = 3;
+        for _ in 0..TRIES {
+            let before = self.resets.load(Ordering::Acquire);
+            self.to_an_end(s, chip, &submit)?;
+            if self.resets.load(Ordering::Acquire) == before {
+                return Ok(());
+            }
+        }
+        Err(Errno::EIO)
+    }
+
+    /// The same, but a reset is an end too.
+    fn to_an_end(
+        &self,
+        s: &sched::Sleepable,
+        chip: &C,
+        submit: &impl Fn() -> Result<(Engine, u32), Held>,
     ) -> Result<(), Errno> {
         let (engine, seq) = loop {
             match submit() {
@@ -1292,13 +1411,19 @@ impl<C: Chip> Render<C> {
             }
         };
         // No context's.
-        self.last_ctx_of.lock()[engine.index()] = 0;
+        self.note(chip, engine, seq, 0);
         while !finished_at(chip, engine, seq) {
             self.hang_check(chip, engine);
             self.sleep_for(s, chip, engine, seq, 50_000_000);
         }
         // Jobs of a GPU that hangs count as finished.
         chip.ready(s)
+    }
+
+    /// Job `seq` of `engine` is `context`'s.
+    fn note(&self, chip: &C, engine: Engine, seq: u32, context: u32) {
+        let finished = chip.finished(engine).unwrap_or(seq);
+        self.ledgers.lock()[engine.index()].add(seq, context, finished);
     }
 
     /// Copies what `from` holds to `to`, which has its size.
@@ -1465,7 +1590,10 @@ impl<C: Chip> Render<C> {
     fn cs(&self, cx: &IoctlCx<'_>, arg: &mut [u8]) -> Result<usize, Errno> {
         let asked = uapi::CsRequest::decode(arg).ok();
         let r = self.cs_run(cx, arg);
-        if let (Err(e), Some(q), Ok(chip)) = (&r, asked, self.chip()) {
+        // A context that a reset ended is refused as long as its client tries.
+        if let (Err(e), Some(q), Ok(chip)) = (&r, asked, self.chip())
+            && *e != Errno::ECANCELED
+        {
             chip.log(format_args!(
                 "render: submission refused ({e:?}): context {}, {} chunks, flags {:#x}",
                 q.ctx_id, q.num_chunks, q.flags
@@ -1625,6 +1753,7 @@ impl<C: Chip> Render<C> {
         // The buffers of the job's list: what it waits for from outside,
         // and what its fence goes on.
         let chip = self.chip()?;
+        self.may_submit(&chip, cx.file_id(), ctx_id)?;
         let bos: Vec<Arc<drm::gem::Gem>> = match inline_bos {
             Some(handles) => handles,
             None => self.with_file(&chip, cx.file_id(), |fs, _| {
@@ -1683,7 +1812,7 @@ impl<C: Chip> Render<C> {
             Some((gem, _)) => Some(*gem.frames()?.first().ok_or(Errno::EINVAL)?),
             None => None,
         };
-        let (place, tell) = self.with_file(&chip, cx.file_id(), |fs, _| {
+        let places = |fs: &mut FileState<C>, _: &mut Counters| {
             // A fence word's buffer is named by handle, not by address.
             let tell = match (&user_fence_gem, fence_frame) {
                 (Some((gem, offset)), Some(frame)) => {
@@ -1705,9 +1834,17 @@ impl<C: Chip> Render<C> {
                 _ => None,
             };
             Ok((chip.place(&fs.space), tell))
-        })?;
-        self.last_ctx_of.lock()[engine.index()] = ctx_id;
+        };
+        let (place, tell) = loop {
+            match self.with_file(&chip, cx.file_id(), places) {
+                // Not while the GPU is being reset.
+                Err(Errno::EAGAIN) => chip.ready(cx.sleepable())?,
+                there => break there?,
+            }
+        };
         let seq = loop {
+            // A reset while it waited for room ended its context.
+            self.may_submit(&chip, cx.file_id(), ctx_id)?;
             let job = Job {
                 engine,
                 context: ctx_id,
@@ -1738,6 +1875,7 @@ impl<C: Chip> Render<C> {
                 Err(Held::Failed(e)) => return Err(e),
             }
         };
+        self.note(&chip, engine, seq, ctx_id);
         let job: Arc<dyn drm::Fence> = Arc::new(JobFence {
             chip: self.chip.clone(),
             render: self.me.clone(),
@@ -1875,7 +2013,7 @@ impl<C: Chip> Render<C> {
                 let r = uapi::Ctx::decode(arg).map_err(|_| Errno::EINVAL)?;
                 match r.op {
                     uapi::ctx_op::ALLOC => {
-                        let made_at = self.resets.load(Ordering::Acquire);
+                        let made_at = self.past();
                         let id = self.with_file(&chip, cx.file_id(), |fs, c| {
                             let id = c.next_id;
                             c.next_id += 1;
@@ -1890,37 +2028,26 @@ impl<C: Chip> Render<C> {
                             unbind(fs, c, Some(r.id));
                             Ok(())
                         })?;
+                        self.guilty.lock().retain(|id| *id != r.id);
                         uapi::Ctx::answer(arg, 0, 0);
                     }
-                    // The state: whether a ring was reset since the context
-                    // was made, and whether it was on it (10 section 9). Video
-                    // memory is never lost here. The older query reports 3
-                    // ("unknown") for a reset.
+                    // The state: whether there was a reset since the context
+                    // was made, whether video memory was lost with it, and
+                    // whether a job of the context's was the cause (10
+                    // section 9). The older query reports 3 ("unknown") for a
+                    // reset.
                     uapi::ctx_op::QUERY | uapi::ctx_op::QUERY2 => {
                         let made_at = self.with_file(&chip, cx.file_id(), |fs, _| {
                             Ok(fs.contexts.get(&r.id).copied())
                         })?;
-                        let made_at = made_at.ok_or(Errno::EINVAL)?;
-                        let resets = self.resets.load(Ordering::Acquire);
-                        let reset = resets > made_at;
-                        let guilty = reset && self.guilty.lock().contains(&r.id);
-                        if r.op == uapi::ctx_op::QUERY2 {
-                            let mut flags = 0;
-                            if reset {
-                                flags |= uapi::ctx_op::STATE_RESET;
-                            }
-                            if guilty {
-                                flags |= uapi::ctx_op::STATE_GUILTY;
-                            }
-                            uapi::Ctx::answer_state(arg, flags, u32::from(reset), 0);
-                        } else {
-                            uapi::Ctx::answer_state(
-                                arg,
-                                0,
-                                u32::from(reset),
-                                if reset { 3 } else { 0 },
-                            );
-                        }
+                        let guilty = self.guilty.lock().contains(&r.id);
+                        let flags = made_at.ok_or(Errno::EINVAL)?.told(self.past(), guilty);
+                        let reset = flags & uapi::ctx_op::STATE_RESET != 0;
+                        let (flags, status) = match r.op {
+                            uapi::ctx_op::QUERY2 => (flags, 0),
+                            _ => (0, if reset { 3 } else { 0 }),
+                        };
+                        uapi::Ctx::answer_state(arg, flags, u32::from(reset), status);
                     }
                     uapi::ctx_op::GET_STABLE_PSTATE | uapi::ctx_op::SET_STABLE_PSTATE => {
                         uapi::Ctx::answer(arg, 0, 0);
@@ -2058,6 +2185,8 @@ impl<C: Chip> RenderApi for Render<C> {
         if let Some(mut fs) = st.files.remove(&file) {
             unbind(&mut fs, &mut st.count, None);
             let last = fs.last;
+            let ended = |id: &u32| fs.contexts.contains_key(id);
+            self.guilty.lock().retain(|id| !ended(id));
             st.closing.push(fs);
             drop(st);
             self.retire(&last);
@@ -2238,6 +2367,59 @@ fn wait_dependencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_job_that_hangs_is_to_blame_and_not_those_behind_it() {
+        let mut jobs = Ledger::default();
+        assert_eq!(jobs.running(0), None);
+        jobs.add(1, 10, 0);
+        jobs.add(2, 11, 1);
+        // Noted out of turn, by two submitters at once.
+        jobs.add(4, 13, 1);
+        jobs.add(3, 12, 1);
+        assert_eq!(jobs.running(1), Some(11));
+        assert_eq!(jobs.running(2), Some(12));
+        assert_eq!(jobs.running(4), None, "all have finished");
+        // The driver's own work is no client's, and hides who comes after.
+        jobs.add(5, 0, 4);
+        jobs.add(6, 14, 4);
+        assert_eq!(jobs.0.len(), 2, "what has finished is not kept");
+        assert_eq!(jobs.running(4), None);
+        assert_eq!(jobs.running(5), Some(14));
+        // The numbers wrap around.
+        let mut jobs = Ledger::default();
+        jobs.add(u32::MAX, 20, u32::MAX - 1);
+        jobs.add(0, 21, u32::MAX - 1);
+        assert_eq!(jobs.running(u32::MAX - 1), Some(20));
+        assert_eq!(jobs.running(u32::MAX), Some(21));
+    }
+
+    #[test]
+    fn a_reset_ends_the_guilty_context_and_a_loss_every_one_before_it() {
+        use uapi::ctx_op::{STATE_GUILTY, STATE_RESET, STATE_VRAM_LOST};
+        let made = Past {
+            resets: 3,
+            losses: 1,
+        };
+        assert_eq!(
+            (made.told(made, false), made.may_submit(made, false)),
+            (0, Ok(()))
+        );
+        // A ring was reset: the others go on.
+        let ring = Past { resets: 4, ..made };
+        assert_eq!(made.told(ring, false), STATE_RESET);
+        assert_eq!(made.may_submit(ring, false), Ok(()));
+        assert_eq!(made.told(ring, true), STATE_RESET | STATE_GUILTY);
+        assert_eq!(made.may_submit(ring, true), Err(Errno::ECANCELED));
+        // Video memory was lost: all of them end, and one made since does not.
+        let lost = Past {
+            resets: 5,
+            losses: 2,
+        };
+        assert_eq!(made.told(lost, false), STATE_RESET | STATE_VRAM_LOST);
+        assert_eq!(made.may_submit(lost, false), Err(Errno::ECANCELED));
+        assert_eq!(lost.may_submit(lost, false), Ok(()));
+    }
 
     #[test]
     fn a_job_is_named_by_its_engine_and_handle() {

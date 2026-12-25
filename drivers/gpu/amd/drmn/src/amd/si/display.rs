@@ -171,7 +171,7 @@ impl Known {
         Some(work(&Path {
             image: &image,
             registers: &registers,
-            bios: &bios_registers(&registers, &delay),
+            bios: &bios_registers(&registers, &delay, &super::now_us),
             controller,
             output: self.output,
             receiver: self.receiver?,
@@ -1059,7 +1059,7 @@ fn monitors(gpu: &Aperture) -> Vec<Found> {
     };
     let registers = Writing(gpu);
     let delay = |us| bus::manager().delay_us(us);
-    let bios = bios_registers(&registers, &delay);
+    let bios = bios_registers(&registers, &delay, &super::now_us);
     (1..)
         .zip(outputs::outputs(&image))
         .filter(|(_, output)| output.plugged(&registers))

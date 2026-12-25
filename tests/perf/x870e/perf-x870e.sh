@@ -3,8 +3,8 @@
 # The userland perf comparison (suites p4 to p7) on the X870E, from the
 # workstation, as tests/perf/board/perf-board.sh does for the Orange Pi:
 # RUNS runs of perf-run.sh on each side, alternating stock FreeBSD 15.1
-# (Boot0002) and AbyssBSD (Boot0003), which side goes first alternating
-# too. Each run's output goes to WORKDIR/<side>-<run>.log; `cargo xtask
+# and AbyssBSD (boot-entries.sh finds their boot entries), which side goes
+# first alternating too. Each run's output goes to WORKDIR/<side>-<run>.log; `cargo xtask
 # perf --platform x870e --dir WORKDIR` makes the report. Rerun with the
 # same WORKDIR to resume: runs with a complete log are kept.
 #
@@ -18,7 +18,8 @@
 # root. With p7 the build server (ABYSS_PEER) is the far end, as on the
 # board.
 #
-# ABYSS_BOARD is the machine's address; WORKDIR holds its host keys as
+# ABYSS_BOARD is the machine's address and ABYSS_PEER the build server's;
+# both must be set, whatever the suite. WORKDIR holds its host keys as
 # freebsd_known_hosts and abyss_known_hosts.
 #
 # Suites: p4 to p7, p11 (two boots a run), and boot (one fresh boot a run, read from inside: boot-run.sh).
@@ -30,7 +31,7 @@ shift 2
 SUITES="$*"
 [ -n "$SUITES" ] || { echo "usage: perf-x870e.sh WORKDIR RUNS SUITE..." >&2; exit 2; }
 B=${ABYSS_BOARD:?set ABYSS_BOARD to the address of the X870E}
-PEER=${ABYSS_PEER:-192.168.0.4}
+PEER=${ABYSS_PEER:?set ABYSS_PEER to the address of the build server}
 PIN_MHZ=${P2_PIN_MHZ:-3000}
 PIN_PERF=${P2_PIN_PERF:-88}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -47,6 +48,7 @@ log() { echo "$(date +%T) $*"; }
 # has had.
 { fb 'camcontrol identify nda1'; ab 'camcontrol identify nda1'; } | grep -qiE 'serial number:? +24413C804394' ||
 	{ echo "$0: $B is not the X870E (or $S lacks its host keys)" >&2; exit 1; }
+. "$(dirname "$0")/boot-entries.sh" || exit 1
 CMDLINE_NORMAL='boot_multicons=YES boot_serial=YES'
 # ABYSS_CMDLINE_EXTRA: more of AbyssBSD's boot options for the runs (a
 # tunable under test, as hw.rge.vectored=1), dropped with the pin at the end.
@@ -59,7 +61,8 @@ which_os() {
 }
 # Brings the machine up in `want`, rebooting as needed (BootNext chooses).
 boot_to() {
-	local want=$1 os tries=0
+	local want=$1 kind=abyss os tries=0
+	[ "$want" = abyss ] || kind=stock
 	while :; do
 		os=$(which_os)
 		[ "$os" = "$want" ] && return 0
@@ -67,8 +70,8 @@ boot_to() {
 		[ $tries -gt 60 ] && { log "machine not in $want after 60 tries (last: $os)"; exit 1; }
 		case $os in
 		down) sleep 20; continue ;;
-		freebsd) fb "efibootmgr -n -b $([ "$want" = abyss ] && echo 0003 || echo 0002) >/dev/null && shutdown -r now" >/dev/null ;;
-		abyss) ab "efibootmgr -n -b $([ "$want" = freebsd ] && echo 0002 || echo 0003) >/dev/null && shutdown -r now" >/dev/null ;;
+		freebsd) find_entry fb "$kind" || exit 1; fb "efibootmgr -n -b $ENTRY >/dev/null && shutdown -r now" >/dev/null ;;
+		abyss) find_entry ab "$kind" || exit 1; ab "efibootmgr -n -b $ENTRY >/dev/null && shutdown -r now" >/dev/null ;;
 		esac
 		sleep 45
 	done
@@ -223,7 +226,8 @@ for run in $(seq 0 $((RUNS - 1))); do
 			elif [ "$stage" = p11.swap ] || [ "$stage" = boot ]; then
 				# Stock reads its loader.conf at boot; and the boot
 				# component needs a boot of its own.
-				fb 'efibootmgr -n -b 0002 >/dev/null && shutdown -r now' > /dev/null 2>&1; sleep 60
+				find_entry fb stock || exit 1
+				fb "efibootmgr -n -b $ENTRY >/dev/null && shutdown -r now" > /dev/null 2>&1; sleep 60
 				boot_to freebsd
 			fi
 			os=$(which_os)

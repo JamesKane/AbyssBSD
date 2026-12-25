@@ -118,6 +118,11 @@ pub(crate) fn vbios_image(gpu: &Aperture) -> Option<Vec<u8>> {
     .ok()
 }
 
+/// The time, for the video BIOS's tables.
+fn now_us() -> u64 {
+    sched::now_ns() / 1000
+}
+
 /// The reads attach logs, which a run logs again when it is done: the
 /// survey, the golden settings not yet made and the link. Reads only.
 pub(crate) fn log_registers(gpu: &Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)) {

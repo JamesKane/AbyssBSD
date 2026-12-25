@@ -451,3 +451,43 @@ const LEFT_CHANGED: [u32; 31] = [
     // The arbiter's clock gating and its request, naming the first set.
     0x96f, 0x9fa,
 ];
+
+/// Registers of a graphics engine that hangs: a read of one is not answered.
+struct Hung<'a>(&'a dyn Window);
+
+impl Window for Hung<'_> {
+    fn read32(&self, offset: usize) -> u32 {
+        assert!(!(0x2000 * 4..0x3400 * 4).contains(&offset), "{offset:x}");
+        self.0.read32(offset)
+    }
+    fn write32(&self, offset: usize, value: u32) {
+        self.0.write32(offset, value);
+    }
+}
+
+/// For a reset: the same up to the arbiter, which the reset reaches, and
+/// without the graphics engine.
+#[test]
+fn before_a_reset_the_controller_is_held_without_the_graphics_engine() {
+    on_model(1, |mac, design, model, hw| {
+        let whole = disable(design, model, hw, Some(started(mac, design, model, hw))).1;
+        let stop = whole.iter().position(|s| *s == Step::ClockOff).unwrap();
+
+        let running = started(mac, design, model, hw);
+        let recorder = Recorder {
+            model,
+            index: Cell::new(0),
+            steps: RefCell::default(),
+        };
+        let recorded = Hardware {
+            registers: &Hung(&recorder),
+            bios: hw.bios,
+            delay_us: hw.delay_us,
+            settle: &|| {},
+        };
+        model.graphics_hang.set(true);
+        assert_eq!(design.disable_for_reset(&recorded, &running), Ok(()));
+        assert_eq!(recorder.steps.take(), whole[..=stop]);
+        assert!(!running_on(model, hw));
+    });
+}

@@ -38,6 +38,8 @@ pub(crate) struct Model {
     pub(crate) refuse: Cell<Option<u32>>,
     /// Whether a halt stops it executing.
     pub(crate) halts: Cell<bool>,
+    /// Whether the graphics engine hangs, and is not to be read.
+    pub(crate) graphics_hang: Cell<bool>,
     pub(crate) trace: RefCell<Vec<Event>>,
     /// Reads of `CB_CGTT_SCLK_CTRL` since the last reset.
     dummy_reads: Cell<u32>,
@@ -56,6 +58,7 @@ impl Model {
             answer: Cell::new(RESULT_OK),
             refuse: Cell::new(None),
             halts: Cell::new(true),
+            graphics_hang: Cell::new(false),
             trace: RefCell::default(),
             dummy_reads: Cell::new(0),
             waited_us: Cell::new(0),
@@ -127,7 +130,8 @@ impl Window for Model {
                     };
                     if was != now {
                         if now != 0 {
-                            assert_eq!(reads, 4, "reset without its reads");
+                            let needed = if self.graphics_hang.get() { 0 } else { 4 };
+                            assert_eq!(reads, needed, "reset without its reads");
                         }
                         self.trace.borrow_mut().push(Event::Reset(now != 0));
                     }

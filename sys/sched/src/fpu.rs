@@ -156,15 +156,26 @@ pub fn device_not_available() -> bool {
     done
 }
 
-/// Puts the running thread's state back to the initial one without
-/// loading anything (`fpstate_drop`): a signal handler starts with it, and
-/// the next FP/SIMD instruction loads it. amd64 only.
+/// Puts the running thread's state back to the initial one: a new image
+/// starts with it, and amd64's signal handlers do. Nothing is loaded where
+/// that can wait for the next FP/SIMD instruction (`fpstate_drop`).
 pub fn drop_state() {
     let irq = hal::irq::disable();
     let t = current_ref();
-    if t.fpu.is_some() && hal::fpu::LAZY {
-        t.fpu_state.store(INIT, Ordering::Relaxed);
-        ts(this_cpu(), true);
+    if let Some(f) = &t.fpu {
+        if hal::fpu::LAZY {
+            t.fpu_state.store(INIT, Ordering::Relaxed);
+            ts(this_cpu(), true);
+        } else {
+            // SAFETY: the running thread's own area, of the HAL's size. Its
+            // state is in the registers, so what the area holds is nobody's
+            // until the next switch out, and none comes with interrupts
+            // masked.
+            unsafe {
+                hal::fpu::init(f.as_ptr());
+                hal::fpu::restore(f.as_ptr());
+            }
+        }
     }
     hal::irq::restore(irq);
 }
@@ -181,7 +192,7 @@ pub unsafe fn read_state(dst: *mut u8) {
     let irq = hal::irq::disable();
     let t = current_ref();
     match &t.fpu {
-        Some(_) if t.fpu_state.load(Ordering::Relaxed) == LIVE => {
+        Some(_) if !hal::fpu::LAZY || t.fpu_state.load(Ordering::Relaxed) == LIVE => {
             // SAFETY: per the contract; `LIVE` means TS is clear.
             unsafe { hal::fpu::save(dst) };
         }
@@ -256,6 +267,8 @@ pub(crate) unsafe fn inherit(area: *mut u8) -> u8 {
         _ => INIT,
     };
     hal::irq::restore(irq);
+    // SAFETY: the area holds one of the states above, or the initial one.
+    unsafe { hal::fpu::fork(area) };
     state
 }
 
@@ -315,6 +328,18 @@ pub(crate) fn simd_enter() -> (bool, bool) {
         was_live = true;
     }
     (was_live, was_ts)
+}
+
+/// Loads the initial state, in a section. Without the memory for one, the
+/// registers stay as they are.
+pub(crate) fn simd_load_initial() {
+    let init = initial();
+    if !init.is_null() {
+        // SAFETY: an area of the HAL's size holding a valid state, never
+        // changed. In a section (the caller's `Simd`) TS is clear, preemption is
+        // held off, and what the registers held is saved or nobody's.
+        unsafe { hal::fpu::restore(init) };
+    }
 }
 
 /// Ends the section: loads back what `simd_enter` saved, or restores TS.

@@ -403,6 +403,7 @@ impl<'a> Design<'a> {
         arbitration::switch_to_second_registers(&RegisterIo {
             registers: hw.registers,
             delay_us: hw.delay_us,
+            now_us: None,
         });
         self.upload_start(hw, prepared, &tables, &registers_table)?;
         self.upload_estimation(hw, &tables)?;
@@ -660,6 +661,51 @@ impl<'a> Design<'a> {
         if !hw.controller().is_running() {
             return Ok(());
         }
+        let mut failures = self.to_defaults(hw, running.as_ref());
+        hw.controller().stop();
+
+        if let Err(e) = self.first_arbiter_registers(hw, running.as_ref()) {
+            failures.push(e);
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures)
+        }
+    }
+
+    /// [`Design::disable`] for a GPU that is to be reset, and may hang. The
+    /// reset does not reach the controller nor its registers. It does reach
+    /// the memory's arbiter, which is left as it is here.
+    ///
+    /// # Errors
+    ///
+    /// The messages the controller refused, or did not answer. It is held
+    /// either way.
+    pub fn disable_for_reset<B: atom::Io>(
+        &self,
+        hw: &Hardware<'_, B>,
+        running: &Running,
+    ) -> Result<(), Vec<Error>> {
+        if !hw.controller().is_running() {
+            return Ok(());
+        }
+        let failures = self.to_defaults(hw, Some(running));
+        hw.controller().hold();
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures)
+        }
+    }
+
+    /// Has the controller end what it does and go to its default level. The
+    /// messages it refused, or did not answer.
+    fn to_defaults<B: atom::Io>(
+        &self,
+        hw: &Hardware<'_, B>,
+        running: Option<&Running>,
+    ) -> Vec<Error> {
         let mut failures = Vec::new();
         let mut send = |message| {
             if let Err(e) = hw.controller().send(message) {
@@ -668,7 +714,7 @@ impl<'a> Design<'a> {
         };
 
         if !self.power.no_fan {
-            if let Some(fan) = running.as_ref().and_then(|r| r.fan) {
+            if let Some(fan) = running.and_then(|r| r.fan) {
                 hw.modify(reg::FAN_CONTROL, FAN_MODE, fan.mode);
                 hw.modify(reg::FAN_CONTROL, FAN_MINIMUM, fan.minimum);
             }
@@ -681,7 +727,7 @@ impl<'a> Design<'a> {
             hw.set(reg::GENERAL_POWER, THERMAL_PROTECTION_OFF);
         }
         send(Message::PowerClampingInactive);
-        if let Some(r) = running.as_ref().filter(|r| r.accounting) {
+        if let Some(r) = running.filter(|r| r.accounting) {
             send(Message::DisableThermalEstimation);
             send(Message::DisableActivityAccounting);
             if r.long_term_average {
@@ -696,16 +742,7 @@ impl<'a> Design<'a> {
         hw.set(reg::GENERAL_POWER, THERMAL_PROTECTION_OFF);
         hw.clear(reg::GENERAL_POWER, POWER_ON);
         send(Message::ResetToDefaults);
-        hw.controller().stop();
-
-        if let Err(e) = self.first_arbiter_registers(hw, running.as_ref()) {
-            failures.push(e);
-        }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(failures)
-        }
+        failures
     }
 
     /// Puts the memory arbiter back on its first registers, from whichever
@@ -729,6 +766,7 @@ impl<'a> Design<'a> {
                 &RegisterIo {
                     registers: hw.registers,
                     delay_us: hw.delay_us,
+                    now_us: None,
                 },
                 current,
                 RegisterSet::First,
@@ -1056,6 +1094,8 @@ fn fan_table(fan: &super::powerplay::Fan, duty: u32, clock: u32, source: u32) ->
 pub struct RegisterIo<'a> {
     pub(super) registers: &'a dyn Window,
     pub(super) delay_us: &'a dyn Fn(u64),
+    /// The time in microseconds, for what may loop.
+    pub(super) now_us: Option<&'a dyn Fn() -> u64>,
 }
 
 impl core::fmt::Debug for RegisterIo<'_> {
@@ -1073,5 +1113,8 @@ impl atom::Io for RegisterIo<'_> {
     }
     fn delay_us(&self, us: u64) {
         (self.delay_us)(us);
+    }
+    fn now_us(&self) -> Option<u64> {
+        self.now_us.map(|now| now())
     }
 }

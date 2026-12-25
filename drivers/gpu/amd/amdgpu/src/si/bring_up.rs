@@ -459,6 +459,22 @@ impl Power {
             *self = Self::ShutDown(outcome);
         }
     }
+
+    /// Shuts power management down, if it runs, for a reset of the GPU: the
+    /// jobs are not waited for, as they may never end.
+    pub fn shut_down_for_reset<B: atom::Io>(&mut self, machine: &Machine<'_, B>) {
+        if let Self::Running(_) = self
+            && let Self::Running(controlled) = core::mem::take(self)
+        {
+            let Controlled { facts, running, .. } = *controlled;
+            *self = Self::ShutDown(match Clocks::new(&facts.image) {
+                Ok(clocks) => facts
+                    .design(&clocks)
+                    .disable_for_reset(&machine.hardware(), &running),
+                Err(e) => Err(alloc::vec![dpm::Error::Clocks(e)]),
+            });
+        }
+    }
 }
 
 /// Everything that can refuse, before the first write.
@@ -702,9 +718,14 @@ fn run<B: atom::Io>(
 /// The register window as the video BIOS's tables' kind of access, for
 /// [`Machine::bios`] on a GPU.
 #[must_use]
-pub fn bios_registers<'a>(registers: &'a dyn Window, delay_us: &'a dyn Fn(u64)) -> RegisterIo<'a> {
+pub fn bios_registers<'a>(
+    registers: &'a dyn Window,
+    delay_us: &'a dyn Fn(u64),
+    now_us: &'a dyn Fn() -> u64,
+) -> RegisterIo<'a> {
     RegisterIo {
         registers,
         delay_us,
+        now_us: Some(now_us),
     }
 }

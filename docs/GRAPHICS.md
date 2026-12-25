@@ -3125,12 +3125,69 @@ differences:
 The model answers what the table waits for and otherwise holds what is written, so it shows the order, the end
 and the values, not that the hardware accepts them.
 
-**Part 2, the driver's half (`drmn`'s `si::reset`): built, not yet run.** `dev.drmn.N.si_reset` 1 resets a GPU
-that no program has, and 2 starts it again too. The engines and power management then count as untouched. A GPU
-with a picture is refused.
+**Part 2, the driver's half (`drmn`'s `si::reset`): built.** `dev.drmn.N.si_reset` 1 resets a GPU that no
+program has, and 2 starts it again too. The engines and power management then count as untouched. A GPU with a
+picture is refused.
 
-**Left:** the runs on the Mac (a healthy GPU first, then one hung on purpose); the render node recovering in
-place; the GPU with the monitor.
+**First run on the Mac (2026-12-25, bus 2, healthy): the reset works, the initialisation did not end.** The card
+came back with its configuration space as it was, its 6 GiB in the memory size register and the link at 8 GT/s
+on 16 lanes, and the Mac ran on. The initialisation table was still running after 15 minutes. The interpreter
+ignored the ports a table may choose (`SET_ATI_PORT`), and accessed the GPU's own registers of the same numbers
+instead. The initialisation reaches the PCI Express block through ports 3 and 4 and the memory's link through
+port 2: 667 values never arrived there, and about 30 registers were written that should not have been. Which
+loop did not end is not known. The model could not show it, as it takes any write. No table the driver runs
+otherwise chooses a port.
+
+**Changed (27c829ad):** ports are reached by the image's own programs, as the reference does
+(`atom_iio_execute`), and one it has no program for stops the table; a loop is given up after the reference's 20
+seconds, and the error names the table, the offset and the register read last.
+
+**Second run (2026-12-25, the same GPU, healthy): the reset and the engines pass.** The reset with the
+initialisation took 1.0 s. The memory's timings, its map and the link are then what the firmware leaves, every
+engine starts, and the trial of work in a process's address space passes. Power management refused to start: its
+controller still ran. **The reset does not reach the controller or its registers**: it went on with its old
+firmware, and had moved the memory to another level by the time the engines were up. The reference has shut
+power management down by then.
+
+**Changed (8b2d370e):** power management is shut down before the reset (`Design::disable_for_reset`: the
+reference's steps up to the return to the default level, which also puts the voltage back; the controller is then
+held without the reference's four reads of a graphics register, which a GPU that hangs may not answer), and
+the reset itself holds a controller that still runs.
+
+**Third run (2026-12-25, the same GPU, healthy): all of it passes.** The GPU was reset and started again by
+steps, then once more with `si_reset` 2: each reset took 1.0 s, and the start by itself 0.4 s. A heavy scene is
+drawn at 22.81 frames a second after each, as before the first, at the highest level and up to 71 C. No fault
+and no refused interrupt was counted, and the GPU with the monitor ran on.
+
+**A GPU hung on purpose (2026-12-25, bus 2, the same kernel): it comes back without a power off, twice.** First
+a job that waits for a word that never comes (`tests/graphics/amdhang_si.c`), then a shader that never ends
+(`tests/graphics/gl_hang.c`). Each time the driver gave the GPU up after ten seconds and the program's wait came
+back; `si_render` 0 let the node go, with the engines left as they were, and `si_reset` 2 reset the GPU in 1.0 s
+and started it in 0.4 s. Power management's controller answered every message while the engines hung. The heavy
+scene was then drawn at full speed. This was done by hand: a program with the node open loses it, and a
+context cannot yet be asked about the reset (`ENODEV`).
+
+**The render node recovers in place (written 2026-12-25; not yet run on the Mac).** When a job makes no progress
+for ten seconds the GPU is taken off the bus and all jobs count as finished, as before. A thread then does what was
+done by hand: the reset, the engines, power management. Requests of programs wait meanwhile. The node, its
+files, buffers and address spaces stay:
+
+- The page tables are written again from the copies the driver keeps of them, and the pages that jobs tell
+  programs in are put back in the driver's own address space.
+- Jobs are numbered on from where they were, so that what a program waits for keeps its meaning.
+- Video memory is taken as lost. The reference looks at 64 bytes of it to decide; here the log says how many page
+  table entries differ after the reset, to know whether more can be kept.
+- As in the reference, every context made before then is refused (`ECANCELED`) and is told why: a reset, video
+  memory lost, and, for the one whose job hung, that it was the cause. A program makes a new context and
+  fills its buffers again; one that cannot (most OpenGL programs without robustness) is ended by Mesa.
+- The cause is the first job that had not finished. Until now it was the last one submitted, on all AMD GPUs. The
+  guilty context is now refused on RDNA2 too, after a ring's reset as well.
+- The driver's own copies and clears that a reset cut short are made again.
+
+A program that has a buffer in video memory mapped can read or write it while the GPU is being reset; the reference
+does not prevent that either. A GPU with a picture is still given up.
+
+**Left:** a run of this on the Mac; the GPU with the monitor.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

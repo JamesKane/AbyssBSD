@@ -58,6 +58,10 @@ impl atom::Io for AtomIo<'_> {
     fn delay_us(&self, us: u64) {
         bus::manager().delay_us(us);
     }
+
+    fn now_us(&self) -> Option<u64> {
+        Some(sched::now_ns() / 1000)
+    }
 }
 
 impl Amd {
@@ -251,7 +255,7 @@ impl Amd {
             .as_ref()
             .and_then(alloc::sync::Weak::upgrade)
         {
-            r.after_reset(self);
+            r.after_reset(self, false);
         }
         // 10. The display, last: do the frames still arrive?
         let before = self.irq.frames();

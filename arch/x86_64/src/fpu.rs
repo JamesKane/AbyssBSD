@@ -11,12 +11,16 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use hal::fpstate::FpUnit;
+
 use crate::cpu;
 
 /// x87 | SSE | AVX | AVX-512 opmask, upper ZMM0-15, ZMM16-31.
 const XCR0_WANTED: u64 = 0b1110_0111;
 const CR0_MP: u64 = 1 << 1;
 const CR0_TS: u64 = 1 << 3;
+const CR0_NE: u64 = 1 << 5;
+const CR0_AM: u64 = 1 << 18;
 const CR4_OSFXSR: u64 = 1 << 9;
 const CR4_OSXMMEXCPT: u64 = 1 << 10;
 const CR4_OSXSAVE: u64 = 1 << 18;
@@ -35,7 +39,7 @@ fn has_xsave() -> bool {
 /// # Safety
 ///
 /// Call once per CPU, before any thread with FP state runs on it.
-pub unsafe fn init_cpu(boot: bool) {
+unsafe fn init_cpu(boot: bool) {
     let mut cr4 = cpu::cr4() | CR4_OSFXSR | CR4_OSXMMEXCPT;
     if has_xsave() {
         cr4 |= CR4_OSXSAVE;
@@ -45,8 +49,14 @@ pub unsafe fn init_cpu(boot: bool) {
     // MP: WAIT/FWAIT trap with TS set too, as FreeBSD's `fpuinit`. TS is
     // left clear: the scheduler sets it for a thread whose registers are
     // not loaded (`set_ts`).
-    // SAFETY: MP changes only how WAIT behaves with TS set.
-    unsafe { cpu::set_cr0((cpu::cr0() | CR0_MP) & !CR0_TS) };
+    // NE: an x87 exception is a trap, not an interrupt from outside the CPU, as
+    // it is after INIT, which is how every CPU but the first starts. AM: user
+    // code that sets the AC flag gets alignment checks. FreeBSD's
+    // `cpu_setregs` sets all three.
+    // SAFETY: MP changes only how WAIT behaves with TS set. NE and AM add traps
+    // from user mode only: the kernel does no x87 arithmetic, and alignment is
+    // never checked in supervisor mode.
+    unsafe { cpu::set_cr0((cpu::cr0() | CR0_MP | CR0_NE | CR0_AM) & !CR0_TS) };
     if !has_xsave() {
         return;
     }
@@ -73,20 +83,52 @@ pub fn area_size() -> usize {
     AREA_SIZE.load(Ordering::Relaxed)
 }
 
-/// What the save area holds, for diagnostics.
+/// The components a save area holds (`XCR0`), 0 without XSAVE.
 #[must_use]
-pub fn describe() -> (&'static str, u64) {
-    let xcr0 = XCR0.load(Ordering::Relaxed);
-    let name = if xcr0 & 0xe0 == 0xe0 {
-        "XSAVE (x87, SSE, AVX, AVX-512)"
-    } else if xcr0 & 4 != 0 {
-        "XSAVE (x87, SSE, AVX)"
-    } else if xcr0 != 0 {
-        "XSAVE (x87, SSE)"
-    } else {
-        "FXSAVE"
-    };
-    (name, xcr0)
+pub fn xcr0() -> u64 {
+    XCR0.load(Ordering::Relaxed)
+}
+
+/// The kernel's view of all this.
+#[derive(Debug)]
+pub struct Fpu;
+
+impl FpUnit for Fpu {
+    /// `copy_thread`.
+    const THREADS_INHERIT: bool = true;
+
+    unsafe fn init_cpu(boot: bool) {
+        // SAFETY: per the caller's contract.
+        unsafe { init_cpu(boot) }
+    }
+
+    /// Each loads the boot CPU's `XCR0`, or faults there.
+    fn cpus_agree() -> bool {
+        true
+    }
+
+    /// Called by #NM (`fpudna`).
+    fn set_loader(load: fn() -> bool) {
+        crate::trap::set_device_not_available(load);
+    }
+
+    fn describe(out: &mut dyn core::fmt::Write) -> core::fmt::Result {
+        let xcr0 = xcr0();
+        let kind = if xcr0 & 0xe0 == 0xe0 {
+            "XSAVE (x87, SSE, AVX, AVX-512)"
+        } else if xcr0 & 4 != 0 {
+            "XSAVE (x87, SSE, AVX)"
+        } else if xcr0 != 0 {
+            "XSAVE (x87, SSE)"
+        } else {
+            "FXSAVE"
+        };
+        write!(
+            out,
+            "{kind}, XCR0 {xcr0:#x}, {} byte save areas",
+            area_size()
+        )
+    }
 }
 
 /// Whether AVX registers exist.

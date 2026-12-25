@@ -126,6 +126,13 @@ each.
 `trap::TrapFrame`. System calls, `fork`, new threads and the debugger go through it; registers are
 named only by code of one architecture (signal frames, `struct reg`).
 
+**Traps from user mode** are classified by the architecture and turned into signals in one place:
+`UserTrap` in `kernel/src/signal/trap.rs`, implemented beside the signal frames.
+
+**User memory and floating point** have `hal::uaccess::UserMemory` (the only accesses the kernel makes to a
+program's memory, and what a program's address means to the CPU) and `hal::fpstate::FpUnit`. Saving
+and loading the registers stays the scheduler's, through the `hal::fpu` hooks.
+
 The kernel crate reaches everything else (interrupt controllers, timers, SMP start-up)
 through the concrete arch crate's modules, which `arch-x86_64` and `arch-aarch64` mirror name for
 name. [ISA-SEAM.md](ISA-SEAM.md) lists what it uses, by concern, and proposes one small contract for

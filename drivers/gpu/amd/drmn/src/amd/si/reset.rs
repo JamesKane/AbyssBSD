@@ -106,17 +106,16 @@ impl SiEngines {
             return false;
         };
         // Whoever reads the temperature must be out before the registers go.
-        let Some(power) = self.power.set_aside(s) else {
+        if !self.power.set_aside(s, &gpu) {
             self.log(format_args!("reset refused: power management is busy"));
             return false;
-        };
+        }
         // The GPU stops mastering the bus before the memory it uses goes.
         self.unshare(&gpu);
-        drop(power);
         let function = Pci::new(&gpu);
         let registers = Writing(&gpu);
         let delay = |us| bus::manager().delay_us(us);
-        let bios = bring_up::bios_registers(&registers, &delay);
+        let bios = bring_up::bios_registers(&registers, &delay, &super::now_us);
         let began = sched::now_ns();
         let result = reset::reset(&registers, &image, &bios, &function, &|event| {
             self.log(format_args!("reset: {event:x?}"));

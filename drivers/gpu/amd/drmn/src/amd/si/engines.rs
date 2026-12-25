@@ -6,6 +6,9 @@
 //! them off. Each step is logged before it is made. The order, the checks and
 //! the lifecycle are `amdgpu::si::engines`'.
 //!
+//! A ring that hangs under a render node has the GPU reset and started again
+//! under it ([`SiEngines::recover`]; docs/GRAPHICS.md section 18.40).
+//!
 //! - `dev.drmn.N.si_engines` (write): 0 makes the checks only, which only
 //!   read; 1 to 10 makes the checks and then the steps up to that one, and
 //!   turns everything off again unless that was the last. One run that
@@ -36,7 +39,7 @@ use amdgpu::regs::Window;
 use amdgpu::si::bring_up::LevelClocks;
 use amdgpu::si::device::Found;
 use amdgpu::si::engines::{
-    Area, Engines, Event, Files, Interrupts, Machine, Memory, SYSTEM_BYTES, Step, VIDEO_BYTES,
+    Area, Engines, Event, Files, Interrupts, Machine, Memory, SYSTEM_BYTES, Step, Up, VIDEO_BYTES,
     Versions,
 };
 use amdgpu::si::firmware::file;
@@ -91,6 +94,16 @@ impl Shared {
 
     pub(crate) fn gpu(&self) -> &Arc<Aperture> {
         &self.gpu
+    }
+
+    /// As new, for a GPU that was reset. It does not master the bus, and its
+    /// interrupt has no handler.
+    fn clear(&self) {
+        for at in (0..SYSTEM_BYTES as usize).step_by(4) {
+            self.system.write_at(at, 0u32);
+        }
+        self.interrupts.clear();
+        *self.fault.lock() = None;
     }
 
     /// Runs `work` with the machine over this GPU.
@@ -240,11 +253,19 @@ pub(crate) struct SiEngines {
     /// The render node, whose work has the engines and the turn.
     render: SpinLock<Option<Rendering>>,
     pools: Pools,
+    /// Whoever resets the GPU under the render node has it, or takes the node
+    /// away.
+    recovery: Turn,
+    /// Itself, for the render node.
+    me: Weak<Self>,
     /// The driver is stopping: no more runs.
     stopping: AtomicBool,
     /// The driver started them by itself: no wait before a step.
     by_itself: AtomicBool,
 }
+
+/// What of a render node outlives a reset of its GPU.
+type Node = (Arc<SiRender>, Arc<Render<SiRender>>);
 
 /// A render node, and what is behind it.
 struct Rendering {
@@ -271,7 +292,7 @@ impl SiEngines {
         turn: Arc<Turn>,
         power: Arc<SiPower>,
         display: Arc<SiDisplay>,
-    ) -> Self {
+    ) -> Arc<Self> {
         let gpu = aperture.upgrade();
         let picture = gpu.as_ref().is_some_and(|gpu| display::has_picture(gpu));
         // Nothing past the window if it is not known how much there is.
@@ -280,12 +301,14 @@ impl SiEngines {
             let end = Map::read(&Registers(&gpu)).map_or(0, |map| map.vram_bytes);
             window.max(VIDEO_AT + (32 << 20))..end
         });
-        Self {
+        Arc::new_cyclic(|me| Self {
             aperture,
             name,
             turn,
             power,
             display,
+            recovery: Turn::default(),
+            me: me.clone(),
             state: SpinLock::new(Engines::default()),
             words: SpinLock::new(describe(&Engines::default()).into()),
             shared: SpinLock::new(None),
@@ -294,7 +317,7 @@ impl SiEngines {
             pools: Pools::new(picture, past),
             stopping: AtomicBool::new(false),
             by_itself: AtomicBool::new(false),
-        }
+        })
     }
 
     pub(super) fn log(&self, args: core::fmt::Arguments<'_>) {
@@ -332,23 +355,30 @@ impl SiEngines {
         // Firmware's use of the bus was ended at attach; the memory below is
         // the first the GPU is given.
         gpu.pci().set_bus_master(false);
-        let system = tag
-            .coherent::<u8>(SYSTEM_BYTES as usize)
-            .map_err(|e| self.log(format_args!("no shared memory: {e:?}")))
-            .ok()?;
-        let shared = Arc::new(Shared {
-            name: self.name.clone(),
-            gpu: Arc::clone(gpu),
-            system,
-            interrupts: Interrupts::default(),
-            fault: SpinLock::new(None),
-            told: AtomicU32::new(0),
-            waker: SpinLock::new(None),
-            frame: AtomicU64::new(0),
-            flip: AtomicU64::new(0),
-            shown: SpinLock::new(None),
-            display: Arc::clone(&self.display),
-        });
+        // After a reset under a render node, what that has.
+        let kept = self.shared.lock().clone();
+        let shared = if let Some(kept) = kept {
+            kept.clear();
+            kept
+        } else {
+            let system = tag
+                .coherent::<u8>(SYSTEM_BYTES as usize)
+                .map_err(|e| self.log(format_args!("no shared memory: {e:?}")))
+                .ok()?;
+            Arc::new(Shared {
+                name: self.name.clone(),
+                gpu: Arc::clone(gpu),
+                system,
+                interrupts: Interrupts::default(),
+                fault: SpinLock::new(None),
+                told: AtomicU32::new(0),
+                waker: SpinLock::new(None),
+                frame: AtomicU64::new(0),
+                flip: AtomicU64::new(0),
+                shown: SpinLock::new(None),
+                display: Arc::clone(&self.display),
+            })
+        };
         if !gpu.set_sink(Arc::new(Sink(Arc::clone(&shared)))) {
             self.log(format_args!("the interrupt is taken"));
             return None;
@@ -498,6 +528,120 @@ impl SiEngines {
         given
     }
 
+    /// A ring hung under the render node, which has taken the GPU off the bus:
+    /// resets it and starts it again on a thread, and has the node go on. The
+    /// turn stays the node's.
+    ///
+    /// # Errors
+    ///
+    /// It does not begin.
+    pub(super) fn recover(self: &Arc<Self>) -> Result<(), Errno> {
+        if !self.recovery.take() {
+            return Err(Errno::EBUSY);
+        }
+        let me = Arc::clone(self);
+        let begun = self.can_recover().and_then(|node| {
+            sched::spawn("si-recover", sched::Priority::KERNEL, move |s| {
+                me.bring_back(s, &node);
+                // Before the node may be taken away.
+                drop(node);
+                me.recovery.give();
+            })
+            .map(|_| ())
+            .map_err(|_| Errno::EAGAIN)
+        });
+        if begun.is_err() {
+            self.recovery.give();
+        }
+        begun
+    }
+
+    /// The node, if the GPU can be reset under it.
+    fn can_recover(&self) -> Result<Node, Errno> {
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(Errno::ENXIO);
+        }
+        let render = self.render.lock();
+        let node = render.as_ref().ok_or(Errno::ENXIO)?;
+        // Nothing puts a picture back yet.
+        if node.screen.is_some() {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        Ok((Arc::clone(&node.chip), Arc::clone(&node.interface)))
+    }
+
+    /// The work of [`SiEngines::recover`] (`amdgpu_device_gpu_recover`).
+    fn bring_back(&self, s: &Sleepable, (chip, interface): &Node) {
+        let began = sched::now_ns();
+        // No one is at the registers or video memory any more: whoever writes
+        // to it, or to page tables there, has seen that it is not to; nor is
+        // the thread that looks at the plugs.
+        let before = chip.begin_reset(s);
+        interface.each_space(|_| {});
+        self.display.end_watch(s);
+        let up = before.and_then(|before| {
+            let up = self.engines_again(s, chip, &before)?;
+            // All contexts end with what they had in video memory.
+            interface.after_reset(chip, true);
+            let mut compared = (0, 0);
+            interface.each_space(|space| {
+                let (seen, wrong) = chip.rebuild(space);
+                compared = (compared.0 + seen, compared.1 + wrong);
+            });
+            self.log(format_args!(
+                "recovery: of {} page table entries looked at, the reset lost {}",
+                compared.0, compared.1
+            ));
+            Some(up)
+        });
+        let back = up.is_some();
+        chip.end_reset(up);
+        if back {
+            self.display.begin_watch(None);
+        }
+        self.log(format_args!(
+            "recovery: {} after {} ms",
+            if back {
+                "programs go on"
+            } else {
+                "FAILED; power off to use the GPU again,"
+            },
+            sched::now_ns().saturating_sub(began) / 1_000_000
+        ));
+    }
+
+    /// Resets the GPU and starts its engines and power management, with what
+    /// the driver itself had there.
+    fn engines_again(&self, s: &Sleepable, chip: &SiRender, before: &Up) -> Option<Up> {
+        // Relaxed: the runs below are this thread's.
+        self.by_itself.store(true, Ordering::Relaxed);
+        let mut engines = Engines::Up(before.clone());
+        if !self.reset(s, &mut engines) {
+            return None;
+        }
+        // The node has it: it is not made anew.
+        *self.shared.lock() = Some(Arc::clone(chip.shared()));
+        self.run(s, &mut engines, Some(Step::DmaRings));
+        let started = matches!(engines, Engines::Up(_)) && self.power.start(s);
+        if started && let Engines::Up(up) = &mut engines {
+            self.gate_clocks(chip.shared(), up);
+            if chip.begin_rebuilding(up, before) {
+                return Some(up.clone());
+            }
+            self.log(format_args!("recovery: video memory is elsewhere"));
+        }
+        self.turn_off(s, &mut engines);
+        None
+    }
+
+    /// After power management, if it was to be started, and before any
+    /// program's work.
+    fn gate_clocks(&self, shared: &Shared, up: &mut Up) {
+        if shared.with(&|_| {}, |machine| up.gate_clocks(machine)) {
+            self.log(format_args!("clock gating as the reference leaves it"));
+        }
+    }
+
     /// Tries the engines out, if they are up.
     fn try_out(&self, s: &Sleepable, engines: &mut Engines, trial: Trial) {
         let shared = self.shared.lock().clone();
@@ -558,12 +702,7 @@ impl SiEngines {
             self.log(format_args!("not up: {}", describe(engines)));
             return false;
         };
-        // After power management, if it was to be started, and before any
-        // program's work.
-        let gated = shared.with(&|_| {}, |machine| up.gate_clocks(machine));
-        if gated {
-            self.log(format_args!("clock gating as the reference leaves it"));
-        }
+        self.gate_clocks(&shared, up);
         let gpu = Arc::clone(shared.gpu());
         let Some(found) = self.found(&gpu) else {
             self.log(format_args!("no render node: the video BIOS was not read"));
@@ -581,6 +720,7 @@ impl SiEngines {
         let chip = SiRender::new(
             self.name.clone(),
             Arc::clone(&shared),
+            self.me.clone(),
             Arc::clone(&self.pools.tables),
             up.clone(),
             found,
@@ -649,8 +789,18 @@ impl SiEngines {
     }
 
     /// Takes the render node away, if there is one, and puts the engines
-    /// back; whoever has the turn for it gives it.
+    /// back; whoever has the turn for it gives it. A reset under the node is
+    /// waited for, and none begins any more.
     fn end_render(&self, s: &Sleepable) {
+        if !self.recovery.wait(s) {
+            self.log(format_args!("the GPU's reset does not end"));
+            return;
+        }
+        self.end_render_alone(s);
+        self.recovery.give();
+    }
+
+    fn end_render_alone(&self, s: &Sleepable) {
         let Some(rendering) = self.render.lock().take() else {
             return;
         };

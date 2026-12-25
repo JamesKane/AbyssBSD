@@ -190,6 +190,7 @@ mod hal_hooks {
     const _: hal::SetCurrentThreadFn = abyss_hal_set_current_thread;
     const _: hal::FpuSizeFn = abyss_hal_fpu_size;
     const _: hal::FpuAreaFn = abyss_hal_fpu_init;
+    const _: hal::FpuAreaFn = abyss_hal_fpu_fork;
     const _: hal::FpuAreaFn = abyss_hal_fpu_save;
     const _: hal::FpuRestoreFn = abyss_hal_fpu_restore;
     const _: hal::FpuTsFn = abyss_hal_fpu_ts;
@@ -301,6 +302,15 @@ mod hal_hooks {
     unsafe fn abyss_hal_fpu_init(area: *mut u8) {
         // SAFETY: the hal's contract is the arch function's.
         unsafe { crate::fpu::init_area(area) }
+    }
+
+    /// # Safety
+    ///
+    /// See `hal::fpu::fork`.
+    #[unsafe(no_mangle)]
+    unsafe fn abyss_hal_fpu_fork(area: *mut u8) {
+        // SAFETY: the hal's contract is the arch function's.
+        unsafe { crate::fpu::fork_area(area) }
     }
 
     /// # Safety

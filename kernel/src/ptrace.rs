@@ -2119,9 +2119,7 @@ mod machdep {
     /// What `set_regs` takes of the flags (`PSR_SETTABLE_64`): NZCV,
     /// DIT, SSBS... and the step bit.
     const PSR_SETTABLE_64: u64 = 0xf000_0000 | (1 << 24) | (1 << 12) | PSR_SS;
-    /// `NT_ARM_ADDR_MASK`: the top byte is ignored (`TBI_ADDR_MASK`).
     const NT_ARM_ADDR_MASK: i32 = 0x406;
-    const TBI_ADDR_MASK: u64 = 0xff00_0000_0000_0000;
 
     pub(super) fn fill_regs(f: &TrapFrame) -> Reg {
         let mut r = Reg::default();
@@ -2280,11 +2278,7 @@ mod machdep {
                 Ok(crate::uaccess::bytes_of(&super::read_fpregs(t)?).to_vec())
             }
             NT_ARM_TLS => Ok(super::user_tls(t, 0).to_ne_bytes().to_vec()),
-            NT_ARM_ADDR_MASK => {
-                let mut b = TBI_ADDR_MASK.to_ne_bytes().to_vec();
-                b.extend_from_slice(&TBI_ADDR_MASK.to_ne_bytes());
-                Ok(b)
-            }
+            NT_ARM_ADDR_MASK => Ok([super::mark_mask(t).to_ne_bytes(); 2].concat()),
             _ => Err(Errno::EINVAL),
         }
     }
@@ -2346,6 +2340,18 @@ pub(crate) fn core_lwpinfo(t: &UserThread) -> PtraceLwpinfo {
 /// bases, arm64's TPIDR_EL0 (and 0).
 pub(crate) fn user_bases(t: &UserThread) -> (u64, u64) {
     (user_tls(t, 0), user_tls(t, 1))
+}
+
+/// The bits of an address thread `t`'s program may keep marks in
+/// (`NT_ARM_ADDR_MASK`: `TBI_ADDR_MASK`, or 0 for one of before 15.0).
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn mark_mask(t: &UserThread) -> u64 {
+    use hal::uaccess::UserMemory as _;
+    if t.process().space().marks() {
+        !crate::arch::user::Memory::address(u64::MAX)
+    } else {
+        0
+    }
 }
 
 /// A copy of thread `t`'s saved XSAVE area, as it stopped; the calling

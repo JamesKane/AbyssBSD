@@ -570,7 +570,7 @@ fn machine_notes(out: &mut Notes<'_>, t: &UserThread) {
     // (`X86_XSTATE_XCR0_OFFSET`).
     if let Some(mut x) = crate::ptrace::xsave_area(t) {
         if x.len() >= 472 {
-            let xcr0 = crate::arch::fpu::describe().1;
+            let xcr0 = crate::arch::fpu::xcr0();
             x[464..472].copy_from_slice(&xcr0.to_le_bytes());
         }
         note(out, NT_X86_XSTATE, &x);
@@ -581,10 +581,10 @@ fn machine_notes(out: &mut Notes<'_>, t: &UserThread) {
 fn machine_notes(out: &mut Notes<'_>, t: &UserThread) {
     let (tls, _) = crate::ptrace::user_bases(t);
     note(out, NT_ARM_TLS, &tls.to_le_bytes());
-    // The top byte is ignored.
+    let mask = crate::ptrace::mark_mask(t);
     let mask = abi::ptrace::regs_arm64::AddrMask {
-        code: 0xff00_0000_0000_0000,
-        data: 0xff00_0000_0000_0000,
+        code: mask,
+        data: mask,
     };
     note(out, NT_ARM_ADDR_MASK, bytes_of(&mask));
 }

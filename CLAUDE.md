@@ -16,13 +16,15 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
 - **Physical machines** have been in use since P8 (ADR-0010). Follow the rules given for each one under
   Environment.
 - **Performance parity** (ADR-0011, ADR-0014): from P2 on, each component a phase measures must be,
-  overall (the geometric mean of its benchmarks), no more than 2% slower than stock FreeBSD 15.1 on
+  overall (the geometric mean of its benchmarks), no more than 2% slower than stock FreeBSD 15.2 on
   the same machine, and ideally faster. Single microbenchmarks are diagnostics, not gates. See
   `docs/PERFORMANCE.md`.
 - FreeBSD source is a behavioral **reference**, not something to transliterate. Never consult GPL
   code. MIT- and ISC-licensed sources may be used as BSD-licensed ones are; files derived from them carry
   `SPDX-License-Identifier: MIT` or `ISC` instead of BSD-2-Clause, and keep the original copyright notice
   for attribution, with the AbyssBSD Project's listed after the originator's.
+- **Skills** (`.claude/skills/`) hold the procedures. When one proves wrong or lacks something that cost you time, fix it
+  in the same commit as the work that showed it. Keep it short: a fact that changes goes in a reference file or a document.
 - Drivers with no FreeBSD counterpart are written from the clean-room specifications in
   `~/Projects/OS/chinese-wall/specs/` (`panthor`, `linlon-dpu`, `sky1-soc`, `sky1-dp-tx`, ...).
 
@@ -44,10 +46,13 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
 
 - FreeBSD reference source: `../freebsd-src` (16.0-CURRENT). The ABI target is FreeBSD 15.x
   userland (ADR-0004).
-- Build/test server: `ssh abyss-build` (alias in ~/.ssh/config, currently 192.168.0.10; FreeBSD 15.2 amd64, 20 threads, 128 GiB, `doas`). Used
+- **Physical machines:** current addresses, host keys, boot entries and who to ask are in
+  `.claude/skills/hardware-run/references/machines.md`: they move (DHCP), so correct them there (and `deploy`'s defaults,
+  `xtask/src/deploy.rs`), not here. Use the skill `hardware-run` before touching one.
+- Build/test server: `ssh abyss-build` (alias in ~/.ssh/config; FreeBSD 15.2 amd64, 20 threads, 128 GiB, `doas`). Used
   for UFS2 images (`makefs`), `fsck_ffs`, `abi-check`, bhyve, kyua, and differential tests.
 - Local: Rust 1.99, `qemu-system-{x86_64,aarch64}`, edk2 firmware under `/usr/share/edk2/`.
-- ARM64 reference board: **Orange Pi 6 Plus** (CIX P1/Sky1), at `192.168.0.20` on 2026-12-20 (DHCP; it moves, so check the host key) in Ubuntu or FreeBSD
+- ARM64 reference board: **Orange Pi 6 Plus** (CIX P1/Sky1), in Ubuntu or FreeBSD
   (key login as `jkane`; Ubuntu has passwordless `sudo`, FreeBSD `su`). FreeBSD 16-CURRENT is on the same NVMe. Board
   facts: `docs/HARDWARE.md` §4. Prior bring-up notes are in
   `docs/boards/orangepi-6-plus/`, plus `docs/boards/radxa-dragon-q8b/lessons.md`.
@@ -58,8 +63,8 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
     `/dev/mem` under FreeBSD (it panics).
     Its ground truth (FreeBSD and Linux, captured 2026-11-09) is in `tests/corpus/opi6p/`.
   - "Nothing special": no board-specific config knobs. A board setting means a driver bug.
-- AMD64 reference machine: **Ryzen 9 7900X / Gigabyte X870E AORUS ELITE WIFI7**, Fedora 44 at
-  `192.168.0.15` on 2026-12-08 (DHCP; it moves, so check the host key; key login; `sudo` needs the user's password, so root steps go through a script
+- AMD64 reference machine: **Ryzen 9 7900X / Gigabyte X870E AORUS ELITE WIFI7**, Fedora 44
+  (key login; `sudo` needs the user's password, so root steps go through a script
   the user runs). Board facts: `docs/HARDWARE.md` §5.
   - AbyssBSD may write **only to the second NVMe** (the media disk), identified by serial number.
     The Samsung 980 PRO is Fedora's system disk. The WD 8 TB ×2 (`md0`) and HGST 6 TB (`md1`) hold
@@ -80,7 +85,7 @@ cargo xtask test --tier unit          # host unit tests (bare `cargo test` does 
 cargo xtask test --tier boot          # test loader + kernel in QEMU, both arches (aarch64 needs QEMU 11+)
 cargo xtask --remote test --tier boot --arch x86_64   # the same on the server, plus bhyve
 cargo xtask test --tier stress --duration 600   # P2 stress test, 64 threads on -smp 8
-cargo xtask --remote perf --suite p2  # benchmarks vs FreeBSD 15.1 in bhyve (PERFORMANCE.md §6)
+cargo xtask --remote perf --suite p2  # benchmarks vs FreeBSD 15.2 in bhyve (PERFORMANCE.md §6)
 cargo xtask run --arch aarch64        # interactive QEMU (Ctrl-A X quits); --cmdline abyss.halt=1 keeps it up
 cargo xtask check                     # fmt, clippy for host and UEFI targets, policy
 cargo xtask syscallgen --check        # generated syscall table matches FreeBSD 15.2's list (in the tree)

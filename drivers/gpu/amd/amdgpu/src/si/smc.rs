@@ -286,6 +286,14 @@ impl<'a> Controller<'a> {
         self.clock(false);
     }
 
+    /// [`Controller::stop`] for a GPU that is to be reset: without the reads
+    /// of a graphics register, which one that hangs may not answer.
+    pub fn hold(&mut self) {
+        let v = self.indirect_read(indirect::RESET_CNTL);
+        self.indirect_write(indirect::RESET_CNTL, v | IN_RESET);
+        self.clock(false);
+    }
+
     /// Sends `message` with no argument and waits for done.
     ///
     /// # Errors

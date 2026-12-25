@@ -2,12 +2,15 @@
 
 ## 1. Environments
 
+The machines take their addresses by DHCP and move. The current ones, with host keys and boot entries,
+are in [machines.md](../.claude/skills/hardware-run/references/machines.md), not here.
+
 | Role | Machine | Notes |
 |---|---|---|
 | Primary dev | Linux workstation (Fedora) | Rust 1.99 via rustup, `qemu-system-{x86_64,aarch64}`, edk2 firmware (`/usr/share/edk2/{ovmf,aarch64,riscv}`) |
-| Build/test server | FreeBSD 15.2-RELEASE amd64, ssh alias `abyss-build` (currently 192.168.0.10; i7-12700KF, 20 threads, 128 GiB) | SSH key auth, `doas`. Provides `makefs`, `mkimg`, `newfs`, `fsck_ffs`, `kyua`, `bhyve`, real FreeBSD headers, and differential-testing reference |
-| ARM64 reference board | Orange Pi 6 Plus (CIX P1), Ubuntu at `192.168.0.27`; FreeBSD 16-CURRENT on the same NVMe | Untouched until P6's exit; reimaged in P8 for AbyssBSD. Serial console on the 3.3 V debug header (UART2). Linux and FreeBSD there are the ground truth ([HARDWARE.md §4](HARDWARE.md#4-board-profile-orange-pi-6-plus-cix-p1--sky1)) |
-| AMD64 reference machine | Ryzen 9 7900X / X870E AORUS ELITE WIFI7, Fedora 44 at `192.168.0.16` | AbyssBSD lives only on the **second NVMe** (own ESP, own boot entry, booted once via `efibootmgr -n`). No serial port, so logs come from the framebuffer and the persistent log the loader saves to the ESP ([HARDWARE.md §5](HARDWARE.md#5-board-profile-amd64-ryzen-9-7900x--x870e-aorus-elite-wifi7)) |
+| Build/test server | FreeBSD 15.2-RELEASE amd64, ssh alias `abyss-build` (i7-12700KF, 20 threads, 128 GiB) | SSH key auth, `doas`. Provides `makefs`, `mkimg`, `newfs`, `fsck_ffs`, `kyua`, `bhyve`, real FreeBSD headers, and differential-testing reference |
+| ARM64 reference board | Orange Pi 6 Plus (CIX P1), Ubuntu and FreeBSD 16-CURRENT on one NVMe | AbyssBSD lives only on the **second NVMe**, booted once via BootNext. Shared with another project: ask before using it. Serial console on the 3.3 V debug header (UART2). Linux and FreeBSD there are the ground truth ([HARDWARE.md §4](HARDWARE.md#4-board-profile-orange-pi-6-plus-cix-p1--sky1)) |
+| AMD64 reference machine | Ryzen 9 7900X / X870E AORUS ELITE WIFI7, Fedora 44 | AbyssBSD lives only on the **second NVMe** (own ESP, own boot entry, booted once via `efibootmgr -n`). No serial port, so logs come from the framebuffer and the persistent log the loader saves to the ESP ([HARDWARE.md §5](HARDWARE.md#5-board-profile-amd64-ryzen-9-7900x--x870e-aorus-elite-wifi7)) |
 
 ### Build server setup (one time)
 
@@ -16,7 +19,7 @@ On each workstation, add an ssh alias so tooling never hard-codes the address:
 ```
 # ~/.ssh/config
 Host abyss-build
-    HostName 192.168.0.2
+    HostName <the server's address, from machines.md>
     User jkane
     ServerAliveInterval 30
 ```
@@ -274,7 +277,7 @@ Planned for later phases:
 
 ```
 cargo xtask test    [--tier compat|full]
-cargo xtask perf    [--platform x870e|opi6p] [--compare <rev>]   # PERFORMANCE.md §6
+cargo xtask perf    [--compare <rev>]   # PERFORMANCE.md §6
 ```
 
 - `--remote` mirrors the working tree to the build server with rsync (`~/abyss/src`) and runs
@@ -579,7 +582,8 @@ build (`ubench-p6`), the arm64 `fsx`, `tree.tar` from arm64's `base.txz`, and `p
 `p7` (`tests/perf/board/p7-run.sh`, the bhyve suite's benchmarks per core class, `iperf3` on the
 class's CPUs, each kernel's NIC interrupts where it binds them) adds `iperf3` and `libiperf.so.0`
 from arm64's `iperf3-3.22` package to `perf/`. Its far end is the build server on the LAN
-(`PERF_PEER`, 192.168.0.14): for each run `perf-board.sh` starts `iperf3 -s` and `ubench p7.peer`
+(`PERF_PEER`, which `perf-board.sh` takes from `ABYSS_PEER`; `ABYSS_BOARD` is the board's address.
+Both must be set). For each run `perf-board.sh` starts `iperf3 -s` and `ubench p7.peer`
 there from `~/abyss/perf`, under CI's lock, and stops them after. The board's link is 1000BASE-T,
 so the bulk throughput benchmarks are capped by the wire on any side that reaches it.
 

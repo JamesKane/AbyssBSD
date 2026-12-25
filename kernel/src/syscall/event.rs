@@ -173,16 +173,12 @@ fn kern_poll(
         return Err(Errno::EINVAL);
     }
     let mut kfds = vec![Pollfd::default(); nfds];
-    if nfds > 0 {
-        // SAFETY: `Pollfd` is plain, so its array is bytes.
-        let bytes = unsafe {
-            core::slice::from_raw_parts_mut(
-                kfds.as_mut_ptr().cast::<u8>(),
-                nfds * size_of::<Pollfd>(),
-            )
-        };
-        uaccess::copy_in(bytes, ufds)?;
-    }
+    // SAFETY: `Pollfd` is plain, so its array is bytes.
+    let bytes = unsafe {
+        core::slice::from_raw_parts_mut(kfds.as_mut_ptr().cast::<u8>(), nfds * size_of::<Pollfd>())
+    };
+    // Of nothing, too: amd64 looks at the address all the same.
+    uaccess::copy_in(bytes, ufds)?;
     if let Some(m) = mask {
         crate::signal::swap_mask(&*thread()?, m);
     }

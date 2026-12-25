@@ -19,6 +19,8 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use hal::fpstate::FpUnit;
+
 use crate::cpu::read_sysreg;
 
 /// SVE vector length in bytes (0 without SVE).
@@ -56,7 +58,7 @@ pub fn has_sve() -> bool {
 ///
 /// Call once per CPU, before any thread with FP state runs on it; the
 /// boot CPU (`boot`) first.
-pub unsafe fn init_cpu(boot: bool) {
+unsafe fn init_cpu(boot: bool) {
     let mut cpacr = read_sysreg!("cpacr_el1") | (3 << 20);
     if has_sve() {
         cpacr = (cpacr & !CPACR_ZEN) | CPACR_ZEN_EL1;
@@ -131,13 +133,38 @@ pub fn area_size() -> usize {
     regs.next_multiple_of(16) + 32
 }
 
-/// What the save area holds, for diagnostics.
-#[must_use]
-pub fn describe() -> (&'static str, usize) {
-    if vector_length() == 0 {
-        ("FP/SIMD", 128)
-    } else {
-        ("SVE", vector_length() * 8)
+/// The kernel's view of all this.
+#[derive(Debug)]
+pub struct Fpu;
+
+impl FpUnit for Fpu {
+    /// `vfp_new_thread`, which leaves the new thread's unit not started.
+    const THREADS_INHERIT: bool = false;
+
+    unsafe fn init_cpu(boot: bool) {
+        // SAFETY: per the caller's contract.
+        unsafe { init_cpu(boot) }
+    }
+
+    /// Every save area is laid out for the boot CPU's vector length. FreeBSD
+    /// takes the shortest of all CPUs' (`sve_init`); no machine in hand has
+    /// CPUs that differ.
+    fn cpus_agree() -> bool {
+        vector_length_matches()
+    }
+
+    fn set_loader(_: fn() -> bool) {}
+
+    fn describe(out: &mut dyn core::fmt::Write) -> core::fmt::Result {
+        let (kind, bits) = match vector_length() {
+            0 => ("FP/SIMD", 128),
+            vl => ("SVE", vl * 8),
+        };
+        write!(
+            out,
+            "{kind}, {bits}-bit vectors, {} byte save areas",
+            area_size()
+        )
     }
 }
 
@@ -258,13 +285,17 @@ pub fn start_sve() -> bool {
     true
 }
 
-/// Puts the current thread back to before its first SVE instruction: a
-/// new thread, which does not inherit its creator's having started
-/// (FreeBSD's `vfp_new_thread`). What SVE adds is cleared when it starts.
-pub fn stop_sve() {
-    if vector_length() != 0 {
-        trap_sve(true);
-    }
+/// Makes the state in `area`, a copy of its parent's, a child's: it does not
+/// inherit having started SVE (FreeBSD's `vfp_new_thread`). What SVE adds is
+/// cleared when it starts.
+///
+/// # Safety
+///
+/// `area` holds a state from [`save`] or [`init_area`], and is the caller's
+/// alone.
+pub unsafe fn fork_area(area: *mut u8) {
+    // SAFETY: 8 bytes in the area, at a multiple of 8 from its start.
+    unsafe { area.add(started_offset()).cast::<u64>().write(0) };
 }
 
 /// Sets whether the thread whose state `area` holds has started SVE.

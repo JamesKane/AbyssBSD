@@ -15,11 +15,14 @@
 //! scratch register: it is read before the reset and put in the image. The
 //! reference runs the table with the image as it is.
 //!
-//! What the reference does first is left out: it turns every part off, and
-//! stopping the run list controller after a fault hung the card for good
-//! (18.30). Afterwards **everything in video memory is to be taken as lost**,
+//! What the reference does first is left out, but for power management: it
+//! turns every part off, and stopping the run list controller after a fault
+//! hung the card for good (18.30). Power management is to be shut down
+//! first ([`super::bring_up::Power::shut_down_for_reset`]): its controller
+//! and the voltage it set are not reset. Afterwards **everything in video memory is to be taken as lost**,
 //! and nothing of the engines or of power management runs.
 
+use super::smc::Controller;
 use super::survey::{BIOS_SCRATCH_4, memory_module};
 use super::{CONFIG_MEMSIZE, Presence, presence};
 use crate::atom::{self, Interpreter};
@@ -74,6 +77,8 @@ pub enum Space {
 /// last one in its log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
+    /// The power management's controller still ran, and is held.
+    ControllerHeld,
     ClockOff,
     Resetting,
     /// The configuration space was cleared, and is put back.
@@ -133,6 +138,14 @@ pub fn reset<B: atom::Io>(
         registers.write32(at, registers.read32(at) & !clear | set);
     };
 
+    // The reset does not reach the power management's controller: it would go
+    // on with what it did, on a chip that is as at power on.
+    let delay = |us| bios.delay_us(us);
+    let mut controller = Controller::new(registers, &delay);
+    if controller.is_running() {
+        report(Event::ControllerHeld);
+        controller.hold();
+    }
     report(Event::ClockOff);
     function.master(false);
     change(reg::SCRATCH_3, 0, HUNG);

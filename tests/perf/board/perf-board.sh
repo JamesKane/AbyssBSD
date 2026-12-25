@@ -19,6 +19,8 @@
 # into golden/).
 #
 # Usage: perf-board.sh WORKDIR RUNS SUITE...
+# ABYSS_BOARD is the board's address, ABYSS_PEER the build server's; both
+# must be set, whatever the suite.
 # AbyssBSD's host key is kept apart from FreeBSD's, in
 # WORKDIR/abyss_known_hosts.
 #
@@ -33,11 +35,12 @@ RUNS=${2:?usage: perf-board.sh WORKDIR RUNS SUITE...}
 shift 2
 SUITES="$*"
 [ -n "$SUITES" ] || { echo "usage: perf-board.sh WORKDIR RUNS SUITE..." >&2; exit 2; }
-B=${ABYSS_BOARD:-192.168.0.19}
-PEER=${ABYSS_PEER:-192.168.0.14}
+B=${ABYSS_BOARD:?set ABYSS_BOARD to the address of the Orange Pi}
+PEER=${ABYSS_PEER:?set ABYSS_PEER to the address of the build server}
 # The build server by its address now (DHCP moves it), under the name ~/.ssh/config knows.
 BUILD="-o HostName=$PEER abyss-build"
 SSHOPT="-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+. "$(dirname "$0")/boot-entry.sh" || exit 1
 mkdir -p "$S"
 GOLDEN_DIR=$(cd "$(dirname "$0")" && pwd)/golden/$(echo $SUITES | tr ' ' '-')
 # What the golden set depends on besides FreeBSD's kernel: the files of
@@ -82,8 +85,9 @@ boot_to() {
 			ab 'shutdown -r now' > /dev/null ;;
 		freebsd | freebsd-debug)
 			if [ "$want" = abyss ]; then
-				log "FreeBSD ($os): nextboot kernel.nodebug, BootNext AbyssBSD"
-				fb 'nextboot -k kernel.nodebug && efibootmgr -n -b 0007 > /dev/null && shutdown -r now' > /dev/null
+				abyss_entry fb || exit 1
+				log "FreeBSD ($os): nextboot kernel.nodebug, BootNext AbyssBSD ($ENTRY)"
+				fb "nextboot -k kernel.nodebug && efibootmgr -n -b $ENTRY > /dev/null && shutdown -r now" > /dev/null
 			else
 				log "FreeBSD ($os): nextboot kernel.nodebug, reboot"
 				fb 'nextboot -k kernel.nodebug && shutdown -r now' > /dev/null
@@ -209,8 +213,9 @@ for run in $(seq 0 $((RUNS - 1))); do
 		# Each run on a fresh boot (state left by an earlier suite counts); from
 		# AbyssBSD that is a reboot into itself: it sets BootNext as FreeBSD does.
 		if [ "$side" = abyss ] && [ "$(which_os)" = abyss ]; then
+			abyss_entry ab || exit 1
 			log "AbyssBSD: fresh boot"
-			ab 'efibootmgr -n -b 0007 > /dev/null; shutdown -r now' > /dev/null
+			ab "efibootmgr -n -b $ENTRY > /dev/null; shutdown -r now" > /dev/null
 			sleep 30
 		fi
 		boot_to $side

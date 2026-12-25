@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: MIT
+// Copyright 2008 Advanced Micro Devices, Inc.
 // Copyright (c) 2026 The AbyssBSD Project
 //! The AtomBIOS command-table interpreter (specification 12): the video
 //! BIOS holds bytecode for a small register machine, and a chip reset's
 //! re-initialisation runs its "ASIC init" table. This is that machine: the
 //! instruction set of section 4, the operand forms of section 3, tables
-//! calling tables, and nothing else (no port I/O, no PLL or memory
-//! controller access: those read 0 and drop writes, as the reference's do).
+//! calling tables, and nothing else (no PLL or memory controller access:
+//! those read 0 and drop writes, as the reference's do).
+//!
+//! A table may choose a port. Its registers are then not the GPU's own but
+//! those of a part behind an index and a data register, and a small program
+//! in the image, one to read and one to write, says how they are reached
+//! (the reference's `atom_iio_execute`).
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use crate::vbios::Image;
 
@@ -21,6 +28,21 @@ pub trait Io {
     fn write(&self, index: u32, value: u32);
     /// Waits `us` microseconds.
     fn delay_us(&self, us: u64);
+    /// The time in microseconds, from any start, if there is a clock: a
+    /// table's loop is then given up after [`STUCK_US`].
+    fn now_us(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// Where a loop did not end: a table, the loop's offset in it, and the
+/// register read last with what it held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub table: usize,
+    pub at: usize,
+    pub register: u32,
+    pub value: u32,
 }
 
 /// Why a table stopped.
@@ -35,8 +57,11 @@ pub enum Error {
     TooDeep,
     /// More instructions than any real table runs: a loop that does not end.
     Runaway,
-    /// An indirect I/O method: not built (Raphael's image has none).
-    IndirectIo,
+    /// A loop went on for [`STUCK_US`].
+    Stuck(Place),
+    /// A port the image has no program for, or a program that makes no
+    /// sense.
+    Port(u8),
 }
 
 /// The scratch area's default size (12 section 2.2).
@@ -45,6 +70,39 @@ const SCRATCH: usize = 20 * 1024;
 const DEPTH: u32 = 32;
 /// Instructions before a table is taken for a loop that does not end.
 const STEPS: u64 = 50_000_000;
+/// How long a loop may go on, in microseconds: the reference's.
+pub const STUCK_US: u64 = 20_000_000;
+
+/// The data table with the ports' programs, after its header.
+const PORTS: usize = 23;
+const HEADER: usize = 4;
+/// Set in the number of the program that writes through a port.
+const PORT_WRITES: u8 = 0x80;
+
+/// The ports' programs' instructions.
+mod port {
+    pub(super) const NOP: u8 = 0;
+    pub(super) const START: u8 = 1;
+    pub(super) const READ: u8 = 2;
+    pub(super) const WRITE: u8 = 3;
+    pub(super) const CLEAR: u8 = 4;
+    pub(super) const SET: u8 = 5;
+    pub(super) const MOVE_INDEX: u8 = 6;
+    pub(super) const MOVE_ATTRIBUTE: u8 = 7;
+    pub(super) const MOVE_DATA: u8 = 8;
+    pub(super) const END: u8 = 9;
+
+    /// How many bytes an instruction takes.
+    pub(super) fn length(op: u8) -> Option<usize> {
+        match op {
+            NOP => Some(1),
+            START => Some(2),
+            READ | WRITE | CLEAR | SET | END => Some(3),
+            MOVE_INDEX | MOVE_ATTRIBUTE | MOVE_DATA => Some(4),
+            _ => None,
+        }
+    }
+}
 
 /// The operand types (12 section 3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +187,8 @@ struct Shared {
     data_block: usize,
     reg_block: u32,
     fb_base: u32,
-    io_indirect: bool,
+    /// The port chosen; 0 is the GPU's own registers.
+    port: u8,
     io_attr: u32,
     shift: u32,
     quotient: u32,
@@ -137,6 +196,8 @@ struct Shared {
     equal: bool,
     above: bool,
     steps: u64,
+    /// The register read last, and what it held.
+    seen: Cell<(u32, u32)>,
 }
 
 /// The interpreter for one image over one set of registers.
@@ -173,7 +234,7 @@ impl<'a, I: Io> Interpreter<'a, I> {
             data_block: 0,
             reg_block: 0,
             fb_base: 0,
-            io_indirect: false,
+            port: 0,
             io_attr: 0,
             shift: 0,
             quotient: 0,
@@ -181,6 +242,7 @@ impl<'a, I: Io> Interpreter<'a, I> {
             equal: false,
             above: false,
             steps: 0,
+            seen: Cell::new((0, 0)),
         };
         self.table(index, ps, &mut shared, 0)
     }
@@ -214,6 +276,9 @@ impl<'a, I: Io> Interpreter<'a, I> {
         let end = (start + size).min(self.image.bytes.len());
         let mut ws = vec![0u32; ws_size];
         let mut ip = start + 6;
+        // Where the table last jumped to, and since when it has only jumped
+        // there.
+        let mut looping = (0, None);
         while ip < end {
             sh.steps += 1;
             if sh.steps > STEPS {
@@ -233,8 +298,8 @@ impl<'a, I: Io> Interpreter<'a, I> {
                 // REPEAT, SAVE_REG, RESTORE_REG: not implemented, no operands.
                 0x53 | 0x64 | 0x65 => {}
                 0x37 => {
-                    // SET_ATI_PORT: 0 is direct access.
-                    sh.io_indirect = self.u16(ip)? != 0;
+                    // SET_ATI_PORT
+                    sh.port = self.byte(ip)?;
                     ip += 2;
                 }
                 0x38 | 0x39 => ip += 1,
@@ -296,6 +361,20 @@ impl<'a, I: Io> Interpreter<'a, I> {
                     };
                     if go {
                         ip = start + target;
+                        let now = self.io.now_us();
+                        if looping.0 != ip {
+                            looping = (ip, now);
+                        } else if let (Some(since), Some(now)) = (looping.1, now)
+                            && now.saturating_sub(since) > STUCK_US
+                        {
+                            let (register, value) = sh.seen.get();
+                            return Err(Error::Stuck(Place {
+                                table: index,
+                                at: target,
+                                register,
+                                value,
+                            }));
+                        }
                     }
                 }
                 0x50 => {
@@ -342,7 +421,7 @@ impl<'a, I: Io> Interpreter<'a, I> {
                     ip += 1;
                     let (v, n) = self.source(attr, ip, ps, &ws, sh)?;
                     ip += n;
-                    let d = self.load(dst, ps, &ws, sh);
+                    let d = self.load(dst, ps, &ws, sh)?;
                     if op <= 0x7c {
                         let p = u64::from(d) * u64::from(v);
                         sh.quotient = u32::try_from(p & 0xffff_ffff).unwrap_or(0);
@@ -366,10 +445,18 @@ impl<'a, I: Io> Interpreter<'a, I> {
     }
 
     /// Reads the whole dword an operand names (a source's raw value).
-    fn load(&self, o: Operand, ps: &[u32], ws: &[u32], sh: &Shared) -> u32 {
+    fn load(&self, o: Operand, ps: &[u32], ws: &[u32], sh: &Shared) -> Result<u32, Error> {
         const BAD: u32 = 0xcdcd_cdcd;
-        match o.kind {
-            Kind::Reg => self.io.read(o.at.wrapping_add(sh.reg_block)),
+        Ok(match o.kind {
+            Kind::Reg => {
+                let index = o.at.wrapping_add(sh.reg_block);
+                let value = match sh.port {
+                    0 => self.io.read(index),
+                    port => self.through(port, index, 0, sh)?,
+                };
+                sh.seen.set((index, value));
+                value
+            }
             Kind::Ps => ps.get(o.at as usize).copied().unwrap_or(BAD),
             Kind::Ws => match o.at {
                 0x40 => sh.quotient,
@@ -396,12 +483,76 @@ impl<'a, I: Io> Interpreter<'a, I> {
             }
             Kind::Imm => o.at,
             Kind::Pll | Kind::Mc => 0,
+        })
+    }
+
+    /// Runs the ports' program `number` for the register `index`, with the
+    /// `data` to write. What it read, for one that reads.
+    fn through(&self, number: u8, index: u32, data: u32, sh: &Shared) -> Result<u32, Error> {
+        let none = Error::Port(number);
+        let mut at = self.image.data_table(PORTS).ok_or(none)? + HEADER;
+        // The programs follow one another, each between a start with its
+        // number and an end.
+        loop {
+            if self.byte(at)? != port::START {
+                return Err(none);
+            }
+            let found = self.byte(at + 1)? == number;
+            at += 2;
+            if found {
+                break;
+            }
+            while self.byte(at)? != port::END {
+                at += port::length(self.byte(at)?).ok_or(none)?;
+            }
+            at += 3;
+        }
+        let mut value = 0;
+        loop {
+            let op = self.byte(at)?;
+            let length = port::length(op).ok_or(none)?;
+            // A field: how many bits, where they come from, where they go.
+            let bits = |to: u32| -> Result<u32, Error> {
+                let count = u32::from(self.byte(at + 1)?);
+                let ones = u32::MAX.checked_shr(32u32.wrapping_sub(count));
+                ones.and_then(|ones| ones.checked_shl(to)).ok_or(none)
+            };
+            let moved = |from: u32| -> Result<u32, Error> {
+                let to = u32::from(self.byte(at + 3)?);
+                let field = bits(to)?;
+                let from = from.checked_shr(u32::from(self.byte(at + 2)?));
+                Ok(value & !field | from.ok_or(none)? << to & field)
+            };
+            match op {
+                port::NOP => {}
+                port::READ => value = self.io.read(self.u16(at + 1)?),
+                port::WRITE => self.io.write(self.u16(at + 1)?, value),
+                port::CLEAR => value &= !bits(u32::from(self.byte(at + 2)?))?,
+                port::SET => value |= bits(u32::from(self.byte(at + 2)?))?,
+                port::MOVE_INDEX => value = moved(index)?,
+                port::MOVE_ATTRIBUTE => value = moved(sh.io_attr)?,
+                port::MOVE_DATA => value = moved(data)?,
+                port::END => return Ok(value),
+                _ => return Err(none),
+            }
+            at += length;
         }
     }
 
     /// Writes the whole dword an operand names.
-    fn store(&mut self, o: Operand, v: u32, ps: &mut [u32], ws: &mut [u32], sh: &mut Shared) {
+    fn store(
+        &mut self,
+        o: Operand,
+        v: u32,
+        ps: &mut [u32],
+        ws: &mut [u32],
+        sh: &mut Shared,
+    ) -> Result<(), Error> {
         match o.kind {
+            Kind::Reg if sh.port != 0 => {
+                let index = o.at.wrapping_add(sh.reg_block);
+                self.through(sh.port | PORT_WRITES, index, v, sh)?;
+            }
             Kind::Reg => {
                 let index = o.at.wrapping_add(sh.reg_block);
                 // Register 0 is the index register: tables hold dword
@@ -437,6 +588,7 @@ impl<'a, I: Io> Interpreter<'a, I> {
             }
             Kind::Id | Kind::Imm | Kind::Pll | Kind::Mc => {}
         }
+        Ok(())
     }
 
     /// A source operand at `at` with attribute `attr`: its value (the field
@@ -456,7 +608,7 @@ impl<'a, I: Io> Interpreter<'a, I> {
         let v = if kind == Kind::Imm {
             o.at
         } else {
-            (self.load(o, ps, ws, sh) & mask) >> shift
+            (self.load(o, ps, ws, sh)? & mask) >> shift
         };
         Ok((v, n))
     }
@@ -533,14 +685,19 @@ impl<'a, I: Io> Interpreter<'a, I> {
         } else {
             destination_field(align, attr >> 6)
         };
-        let saved = self.load(dst, ps, ws, sh);
+        // A move of a whole dword replaces it, and does not read it.
+        let saved = if name == "move" && mask == u32::MAX {
+            0
+        } else {
+            self.load(dst, ps, ws, sh)?
+        };
         let field = (saved & mask) >> shift;
         let write = |me: &mut Self, ps: &mut [u32], ws: &mut [u32], sh: &mut Shared, value: u32| {
             let merged = (saved & !mask) | ((value << shift) & mask);
-            me.store(dst, merged, ps, ws, sh);
+            me.store(dst, merged, ps, ws, sh)
         };
         match name {
-            "clear" => write(self, ps, ws, sh, 0),
+            "clear" => write(self, ps, ws, sh, 0)?,
             "shift_left" | "shift_right" => {
                 let count = u32::from(self.byte(ip)?);
                 ip += 1;
@@ -549,7 +706,7 @@ impl<'a, I: Io> Interpreter<'a, I> {
                 } else {
                     field.checked_shr(count).unwrap_or(0)
                 };
-                write(self, ps, ws, sh, v);
+                write(self, ps, ws, sh, v)?;
             }
             "mask" => {
                 // attr, dst, mask (immediate width by alignment), src.
@@ -562,19 +719,18 @@ impl<'a, I: Io> Interpreter<'a, I> {
                 ip += w;
                 let (v, n) = self.source(attr, ip, ps, ws, sh)?;
                 ip += n;
-                write(self, ps, ws, sh, (field & m) | v);
+                write(self, ps, ws, sh, (field & m) | v)?;
             }
             _ => {
                 let (v, n) = self.source(attr, ip, ps, ws, sh)?;
                 ip += n;
                 match name {
-                    // A move of a whole dword replaces it (no read).
-                    "move" => write(self, ps, ws, sh, v),
-                    "and" => write(self, ps, ws, sh, field & v),
-                    "or" => write(self, ps, ws, sh, field | v),
-                    "xor" => write(self, ps, ws, sh, field ^ v),
-                    "add" => write(self, ps, ws, sh, field.wrapping_add(v)),
-                    "sub" => write(self, ps, ws, sh, field.wrapping_sub(v)),
+                    "move" => write(self, ps, ws, sh, v)?,
+                    "and" => write(self, ps, ws, sh, field & v)?,
+                    "or" => write(self, ps, ws, sh, field | v)?,
+                    "xor" => write(self, ps, ws, sh, field ^ v)?,
+                    "add" => write(self, ps, ws, sh, field.wrapping_add(v))?,
+                    "sub" => write(self, ps, ws, sh, field.wrapping_sub(v))?,
                     "mul" => sh.quotient = field.wrapping_mul(v),
                     "div" => {
                         sh.quotient = field.checked_div(v).unwrap_or(0);
@@ -588,11 +744,11 @@ impl<'a, I: Io> Interpreter<'a, I> {
                     // The whole saved dword shifted, then the field taken.
                     "shl" => {
                         let r = saved.checked_shl(v).unwrap_or(0);
-                        write(self, ps, ws, sh, (r & mask) >> shift);
+                        write(self, ps, ws, sh, (r & mask) >> shift)?;
                     }
                     _ => {
                         let r = saved.checked_shr(v).unwrap_or(0);
-                        write(self, ps, ws, sh, (r & mask) >> shift);
+                        write(self, ps, ws, sh, (r & mask) >> shift)?;
                     }
                 }
             }
@@ -611,6 +767,9 @@ mod tests {
         values: RefCell<std::collections::BTreeMap<u32, u32>>,
         writes: RefCell<Vec<(u32, u32)>>,
         delays: RefCell<Vec<u64>>,
+        /// The clock, which each read takes this much of.
+        now: Cell<u64>,
+        read_us: u64,
     }
 
     impl Regs {
@@ -619,6 +778,8 @@ mod tests {
                 values: RefCell::new(init.iter().copied().collect()),
                 writes: RefCell::new(Vec::new()),
                 delays: RefCell::new(Vec::new()),
+                now: Cell::new(0),
+                read_us: 0,
             }
         }
         fn get(&self, r: u32) -> u32 {
@@ -628,6 +789,7 @@ mod tests {
 
     impl Io for Regs {
         fn read(&self, index: u32) -> u32 {
+            self.now.set(self.now.get() + self.read_us);
             self.get(index)
         }
         fn write(&self, index: u32, value: u32) {
@@ -636,6 +798,9 @@ mod tests {
         }
         fn delay_us(&self, us: u64) {
             self.delays.borrow_mut().push(us);
+        }
+        fn now_us(&self) -> Option<u64> {
+            Some(self.now.get())
         }
     }
 
@@ -657,6 +822,16 @@ mod tests {
         // Data block 22: a few dwords.
         b[0x300..0x304].copy_from_slice(&0x1111_2222u32.to_le_bytes());
         b[0x304..0x308].copy_from_slice(&0xaabb_ccddu32.to_le_bytes());
+        // Data block 23: port 2's two programs, a D700's.
+        let ports = [
+            &[0, 0, 1, 1, 1, 2][..],
+            &[4, 32, 0, 6, 32, 0, 0, 3, 0x91, 0x0a, 2, 0x92, 0x0a, 9, 0, 0],
+            &[1, 0x82, 4, 32, 0, 6, 32, 0, 0, 3, 0x91, 0x0a],
+            &[8, 32, 0, 0, 3, 0x92, 0x0a, 9, 0, 0],
+        ]
+        .concat();
+        b[0x204 + 46..0x204 + 48].copy_from_slice(&0x380u16.to_le_bytes());
+        b[0x380..0x380 + ports.len()].copy_from_slice(&ports);
         let mut at = 0x400;
         for (index, ws, ps, body) in tables {
             let size = 6 + body.len();
@@ -813,6 +988,54 @@ mod tests {
         Interpreter::new(&img, &io).run(0, &mut [0; 1]).unwrap();
         assert_eq!(*io.delays.borrow(), [2000, 5]);
         assert!(io.writes.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_ports_registers_are_reached_by_its_programs() {
+        // Port 2; move 0x1234_5678 to register 0x55; read 0x66 into the
+        // parameter; port 0; move 7 to register 0x55; port 3, and register
+        // 0x55 again.
+        let t: &[u8] = &[
+            0x37, 2, 0, 0x01, 0x05, 0x55, 0, 0x78, 0x56, 0x34, 0x12, 0x02, 0x00, 0, 0x66, 0, 0x37,
+            0, 0, 0x01, 0x05, 0x55, 0, 7, 0, 0, 0, 0x37, 3, 0, 0x01, 0x05, 0x55, 0, 7, 0, 0, 0,
+        ];
+        let img = image(&[(0, 0, 4, t)]);
+        let io = Regs::new(&[]);
+        let mut ps = [0; 1];
+        assert_eq!(
+            Interpreter::new(&img, &io).run(0, &mut ps),
+            Err(Error::Port(0x83))
+        );
+        assert_eq!(
+            *io.writes.borrow(),
+            [
+                (0xa91, 0x55),
+                (0xa92, 0x1234_5678),
+                (0xa91, 0x66),
+                (0x55, 7)
+            ]
+        );
+        assert_eq!(ps, [0x1234_5678]);
+    }
+
+    #[test]
+    fn a_loop_that_does_not_end_is_given_up_and_told() {
+        // Test register 0x1ca's lowest bit, again while it is set.
+        let t: &[u8] = &[0x4a, 0x25, 0xca, 0x01, 1, 0x49, 6, 0, 0x5b];
+        let img = image(&[(3, 0, 0, t)]);
+        let mut io = Regs::new(&[(0x1ca, 0x25)]);
+        io.read_us = 1000;
+        let place = Place {
+            table: 3,
+            at: 6,
+            register: 0x1ca,
+            value: 0x25,
+        };
+        assert_eq!(
+            Interpreter::new(&img, &io).run(3, &mut []),
+            Err(Error::Stuck(place))
+        );
+        assert!((STUCK_US..STUCK_US + 10_000).contains(&io.now.get()));
     }
 
     #[test]

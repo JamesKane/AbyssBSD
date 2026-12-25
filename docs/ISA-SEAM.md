@@ -1,8 +1,8 @@
 # What `kernel/` uses of the architecture crates
 
-- Status: **the list (backlog X22, step 1), and the first contract of step 2, the page tables.** Contracts 2 to 6
-  are proposed, not decided.
-- Date: 2026-12-24. Sections 1 to 4 describe commit e7e6af37, before the contract; section 7 says what it changed.
+- Status: **the list (backlog X22, step 1), and the first four contracts of step 2: the page tables, the trap frame,
+  the traps, and user memory with floating point.** Contracts 5 and 6 are proposed, not decided.
+- Date: 2026-12-25. Sections 1 to 4 describe commit e7e6af37, before the contracts; sections 7 to 10 say what they changed.
 - Touches: [ARCHITECTURE.md](ARCHITECTURE.md) §3, [ADR-0017](adr/0017-rv64-reference-board-bpi-sm10.md),
   RELEASE2-BACKLOG.md X22
 
@@ -221,3 +221,87 @@ FreeBSD.
 - The entry has to move `sepc` past the `ecall` itself.
 - `syscall/thr.rs`'s `fork_fpu` still asks for x86-64 by name. RV64 copies the creator's FP state too, and would
   silently not. Also contract 4's.
+
+## 9. Contract 3 as built: `UserTrap`
+
+A trait in `kernel/src/signal/trap.rs`, implemented on each arch crate's `TrapReport` in `signal/x86_64.rs` and
+`signal/aarch64.rs`. It is in the kernel and not in `arch/hal` because the answers need the kernel: the saved FP
+registers, the program's memory, the ID registers it is shown. Two operations:
+
+- `number`: `si_trapno`.
+- `classify`: settled (an instruction emulated, SVE started), a page the VM has not resolved, one step done, or a signal
+  with its code and address. A broken machine is fatal there.
+
+What follows from the answer is one function for every architecture. FreeBSD does the same split with one `trap.c` for
+each machine.
+
+**What it saved.** Only 8 of the 337 lines of `kernel/src` that name `target_arch`: there were few, but large. No silent
+"otherwise" was among them.
+
+**What it found.** Writing the answers down meant comparing them with FreeBSD's one by one. `tests/user/traps.c` now checks
+them, and passes on stock 15.2 on both architectures. These were wrong:
+- amd64: alignment checks never came (`CR0.AM` was off), so a program that sets the AC flag ran on.
+- amd64: `CR0.NE` was never set. A CPU starts without it, and an x87 exception is then no trap. The first CPU has what the
+  firmware left; the others start from INIT, and there such an exception hung a virtual machine under KVM. Firmware calls now start with clean FP registers (`fpu_kern_enter`), so that
+  a program's pending exception does not trap in them.
+- amd64: a denormal operand is `FPE_FLTUND` on FreeBSD, and a fault of the x87 stack `FPE_FLTSUB`.
+- arm64: the memory copy and set instructions (FEAT_MOPS) killed the program with `SIGILL` if it moved between their three
+  instructions to a CPU that does them the other way. They start again now.
+- arm64: an unaligned access reported the address and not the instruction; an illegal state and an unknown exception were
+  `SIGILL` and not `SIGBUS`; a failed branch target or pointer authentication had the wrong code; a trapped floating-point
+  exception that does not say which it was had code 0.
+- arm64: `svc` with a number other than 0 made a system call. It is `SIGILL`.
+- arm64: cleaning the cache of a read-only page that was not there yet was taken for a write, and refused. By reading:
+  QEMU's emulation does not fault there.
+- Both: a trap that only a broken machine raises (a machine check, a double fault) became a signal on amd64. It is fatal
+  now, as on FreeBSD and as it was on arm64.
+
+**What it found for RV64:**
+- The page fault answer takes any address, so its check of the address range has no place here: the VM says `SEGV_MAPERR`.
+- The first FP instruction arrives as an illegal instruction; FreeBSD starts the FP state and runs it again, which is
+  `Settled`.
+- Access faults report the instruction's address with `BUS_ADRERR`, and an exception FreeBSD does not know panics.
+- `TrapReport` itself (`pc`, `frame_pointer`, its text) and the backtrace functions are mirrored, not declared. A third
+  architecture does not build without them, so they can wait.
+
+## 10. Contract 4 as built: `hal::uaccess::UserMemory` and `hal::fpstate::FpUnit`
+
+Two traits in `arch/hal`, implemented by each arch crate on a type without data (`user::Memory`, `fpu::Fpu`).
+
+- `UserMemory`: the two copies and the five single-word accesses, which were mirrored already. New are the answers that
+  were hidden: does a copy of nothing look at the address (`CHECKS_EMPTY`), which address does the CPU use for the one a
+  program gives (`address`), and since which FreeBSD version may a program keep marks in the bits that are left out
+  (`MARKS_SINCE`).
+- `FpUnit`: turning the unit on, whether all CPUs save the same, what a new thread starts with (`THREADS_INHERIT`), and
+  the boot message.
+
+`hal::fpu::LAZY` has no "otherwise" any more: a third architecture does not build until it says. The scheduler's
+`fpu_read`, `fpu_write` and `fpu_drop` now serve arm64 too, so signals, `exec` and core dumps ask one question. What a
+forked child does not inherit is a hook (`hal::fpu::fork`), not an assembly call in `proc.rs`. `UserFrame` got
+`set_thread_pointer`, for an architecture whose thread pointer is a register of the frame.
+
+**What it saved.** 15 of the 329 lines of `kernel/src` that name `target_arch`, and five silent answers.
+
+**What it found.** `tests/user/userstate.c` checks these; it passes on stock 15.2 on both architectures.
+- arm64: **tagged addresses did not work at all.** FreeBSD has the CPU ignore an address's top byte for programs linked
+  for 15.0 and later. Here every such access was a `SIGSEGV`, and every system call given such a pointer `EFAULT`,
+  though a core dump said the byte was ignored. It is a property of the address space now (`TCR_EL1.TBI0`), set by
+  `exec` and copied by `fork`; older programs still fault. Stock 15.2 fails if a page's first touch is through a tagged
+  address. FreeBSD's main branch takes the tag off for the program's own faults (570b8b2575); here the kernel's are
+  resolved too, so that a system call does not depend on whether the page is there.
+- arm64: `exec` with no memory for an empty FP image left the old program's registers to the new one. No memory is
+  needed now.
+- arm64: a word that is not aligned was refused before it was tried. Plain loads and stores of such words work on
+  FreeBSD; only a compare and swap may not.
+- arm64: a thread made by `thr_create` started with SVE on if its creator had used it.
+- `thr_new` with a bad thread pointer stores the thread's identifiers before it fails, as on FreeBSD.
+- amd64: `poll` of no descriptors with an address in the kernel's half is `EFAULT`.
+- `mprotect` outside the user half changes nothing and succeeds, and so does a length that rounds up to 0.
+
+**What it found for RV64:**
+- `tp` is a register of the frame, and points 16 bytes past the base `thr_new` gives (`TP_OFFSET`).
+- `cpu_fork` and `cpu_copy_thread` copy the parent's FP state without saving the registers first (marked "RISCVTODO"
+  there). Ours saves them.
+- `CHECKS_EMPTY` is false. The kernel reaches user memory only with `SUM` set; the compare and swap needs alignment.
+- The FP unit is off, initial, clean or dirty in the frame's status register, which suits `LAZY`; the first instruction
+  arrives as an illegal instruction (section 9).

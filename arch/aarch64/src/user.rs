@@ -16,6 +16,8 @@
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use hal::uaccess::{Fault, UserMemory};
+
 /// `sigreturn`'s and `exit`'s system-call numbers, which the trampoline
 /// makes.
 pub const SYS_SIGRETURN: u64 = 417;
@@ -64,10 +66,6 @@ pub fn sigcode() -> &'static [u8] {
 
 /// The end of the user half: TTBR0's 48-bit range.
 pub const USER_END: u64 = 0x0001_0000_0000_0000;
-
-/// A user access that faulted and could not be resolved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fault;
 
 /// `TCR_EL1.E0PD1`: EL0 accesses to the TTBR1 half fault without a walk.
 const TCR_E0PD1: u64 = 1 << 56;
@@ -397,30 +395,6 @@ unsafe extern "C" {
     fn abyss_copy_to_user(dst: u64, src: *const u8, len: usize) -> u64;
 }
 
-/// Copies `len` bytes from user address `src` to `dst`.
-///
-/// # Safety
-///
-/// `dst` must be valid for writes of `len` bytes, and `[src, src + len)`
-/// must lie below [`USER_END`].
-pub unsafe fn copy_from_user(dst: *mut u8, src: u64, len: usize) -> Result<(), Fault> {
-    // SAFETY: per the caller's contract; user accesses have fixups.
-    let faulted = unsafe { abyss_copy_from_user(dst, src, len) };
-    if faulted == 0 { Ok(()) } else { Err(Fault) }
-}
-
-/// Copies `len` bytes from `src` to user address `dst`.
-///
-/// # Safety
-///
-/// `src` must be valid for reads of `len` bytes, and `[dst, dst + len)`
-/// must lie below [`USER_END`].
-pub unsafe fn copy_to_user(dst: u64, src: *const u8, len: usize) -> Result<(), Fault> {
-    // SAFETY: per the caller's contract; user accesses have fixups.
-    let faulted = unsafe { abyss_copy_to_user(dst, src, len) };
-    if faulted == 0 { Ok(()) } else { Err(Fault) }
-}
-
 // Single-word user accesses for `_umtx_op`: one load or store each, so
 // atomic, unlike the copy routines' byte loops. Each returns the value
 // (or the word's previous value) in x0 and 1 in x1 on a fault. There is
@@ -576,71 +550,77 @@ fn word32(w: Word) -> Result<u32, Fault> {
     word(w).map(|v| v as u32)
 }
 
-/// Reads the aligned 32-bit word at user address `addr` atomically.
-///
-/// # Safety
-///
-/// `[addr, addr + 4)` must lie below [`USER_END`].
-pub unsafe fn load_u32(addr: u64) -> Result<u32, Fault> {
-    // SAFETY: the one user access has a fixup.
-    word32(unsafe { abyss_user_load32(addr) })
-}
+/// The kernel's accesses to user memory ([`UserMemory`]), all through the
+/// routines above.
+#[derive(Debug)]
+pub struct Memory;
 
-/// Reads the aligned 64-bit word at user address `addr` atomically.
-///
-/// # Safety
-///
-/// `[addr, addr + 8)` must lie below [`USER_END`].
-pub unsafe fn load_u64(addr: u64) -> Result<u64, Fault> {
-    // SAFETY: the one user access has a fixup.
-    word(unsafe { abyss_user_load64(addr) })
-}
+impl UserMemory for Memory {
+    /// `copyin` and `copyout` return first.
+    const CHECKS_EMPTY: bool = false;
 
-/// Writes the aligned 32-bit word at user address `addr` atomically.
-///
-/// # Safety
-///
-/// `[addr, addr + 4)` must lie below [`USER_END`].
-pub unsafe fn store_u32(addr: u64, v: u32) -> Result<(), Fault> {
-    // SAFETY: the one user access has a fixup.
-    word(unsafe { abyss_user_store32(addr, u64::from(v)) }).map(|_| ())
-}
+    /// Without the top byte (`check_user_access`; `TCR_EL1.TBI0`). Bit 55
+    /// says which half an address is in, and stays: one of the kernel's
+    /// does not become a user's.
+    #[inline]
+    fn address(addr: u64) -> u64 {
+        addr & !(0xff << 56)
+    }
 
-/// Replaces the aligned 32-bit word at user address `addr` with `new` if
-/// it holds `old`, atomically (acquire and release). Returns what it
-/// held: `old` exactly when the swap happened.
-///
-/// # Safety
-///
-/// `[addr, addr + 4)` must lie below [`USER_END`].
-pub unsafe fn cas_u32(addr: u64, old: u32, new: u32) -> Result<u32, Fault> {
-    // SAFETY: the loop's user accesses have fixups, and PAN is restored
-    // on every way out.
-    let w = unsafe {
-        if PAN.load(Ordering::Relaxed) {
-            abyss_user_cas32_pan(addr, u64::from(old), u64::from(new))
-        } else {
-            abyss_user_cas32(addr, u64::from(old), u64::from(new))
-        }
-    };
-    word32(w)
-}
+    /// `TBI_VERSION`.
+    const MARKS_SINCE: Option<i32> = Some(1_500_058);
 
-/// [`cas_u32`] for a 64-bit word.
-///
-/// # Safety
-///
-/// `[addr, addr + 8)` must lie below [`USER_END`].
-pub unsafe fn cas_u64(addr: u64, old: u64, new: u64) -> Result<u64, Fault> {
-    // SAFETY: as for `cas_u32`.
-    let w = unsafe {
-        if PAN.load(Ordering::Relaxed) {
-            abyss_user_cas64_pan(addr, old, new)
-        } else {
-            abyss_user_cas64(addr, old, new)
-        }
-    };
-    word(w)
+    unsafe fn copy_in(dst: *mut u8, src: u64, len: usize) -> Result<(), Fault> {
+        // SAFETY: per the caller's contract; user accesses have fixups.
+        let faulted = unsafe { abyss_copy_from_user(dst, src, len) };
+        if faulted == 0 { Ok(()) } else { Err(Fault) }
+    }
+
+    unsafe fn copy_out(dst: u64, src: *const u8, len: usize) -> Result<(), Fault> {
+        // SAFETY: per the caller's contract; user accesses have fixups.
+        let faulted = unsafe { abyss_copy_to_user(dst, src, len) };
+        if faulted == 0 { Ok(()) } else { Err(Fault) }
+    }
+
+    unsafe fn load_u32(addr: u64) -> Result<u32, Fault> {
+        // SAFETY: the one user access has a fixup.
+        word32(unsafe { abyss_user_load32(addr) })
+    }
+
+    unsafe fn load_u64(addr: u64) -> Result<u64, Fault> {
+        // SAFETY: the one user access has a fixup.
+        word(unsafe { abyss_user_load64(addr) })
+    }
+
+    unsafe fn store_u32(addr: u64, v: u32) -> Result<(), Fault> {
+        // SAFETY: the one user access has a fixup.
+        word(unsafe { abyss_user_store32(addr, u64::from(v)) }).map(|_| ())
+    }
+
+    unsafe fn cas_u32(addr: u64, old: u32, new: u32) -> Result<u32, Fault> {
+        // SAFETY: the loop's user accesses have fixups, and PAN is restored
+        // on every way out.
+        let w = unsafe {
+            if PAN.load(Ordering::Relaxed) {
+                abyss_user_cas32_pan(addr, u64::from(old), u64::from(new))
+            } else {
+                abyss_user_cas32(addr, u64::from(old), u64::from(new))
+            }
+        };
+        word32(w)
+    }
+
+    unsafe fn cas_u64(addr: u64, old: u64, new: u64) -> Result<u64, Fault> {
+        // SAFETY: as for `cas_u32`.
+        let w = unsafe {
+            if PAN.load(Ordering::Relaxed) {
+                abyss_user_cas64_pan(addr, old, new)
+            } else {
+                abyss_user_cas64(addr, old, new)
+            }
+        };
+        word(w)
+    }
 }
 
 // A user program for the kernel's tests (no libc): `write(1, "hello\n", 6)`,

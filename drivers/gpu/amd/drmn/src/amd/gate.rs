@@ -36,6 +36,11 @@ impl Gate {
             bus::manager().wait_timeout(s, &queue, &mut || false, 1_000_000);
         }
     }
+
+    /// Opens it again.
+    pub(crate) fn open(&self) {
+        self.closed.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Drop for Pass<'_> {

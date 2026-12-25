@@ -27,7 +27,7 @@ Before writing a line of code, internalize the project's non-negotiable constrai
    `attach`, `start`, and `stop`; the framework handles revoking userland handles, draining
    interrupts, freeing grants, and checking the resource ledger.
 6. **Exact FreeBSD userland view.** Driver names (`NAME`), unit numbering, descriptions (`%desc`),
-   `pnpinfo`, location strings, and `/dev` nodes must match FreeBSD 15.1 byte for byte. If you are
+   `pnpinfo`, location strings, and `/dev` nodes must match FreeBSD 15.2 byte for byte. If you are
    writing a driver for hardware FreeBSD does not support, record its name in
    [docs/compat-deviations.md](compat-deviations.md).
 7. **2% performance parity gate.** Nothing on the I/O data path hops threads, takes the topology

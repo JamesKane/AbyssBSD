@@ -4,17 +4,20 @@
 //! up: page tables and buffers in video memory, and jobs on its five rings.
 //! The packets and the checks are `amdgpu::si::frame`'s.
 //!
-//! A ring that hangs is not reset: that is not built. The GPU is kept off
-//! the bus instead, so that it writes to nothing that is given to others,
-//! every job counts as done, and new ones are refused until a power off.
+//! A ring that hangs is not reset by itself: the reference has no such thing
+//! for these GPUs. The GPU is taken off the bus, so that it writes to nothing
+//! that is given to others, and every job counts as done. The whole of it is
+//! then reset and started again while clients wait
+//! ([`super::engines::SiEngines::recover`]). What cannot be brought back is
+//! refused until a power off.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
 use core::ops::Range as Bytes;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use amd_kms::Render as _;
@@ -34,7 +37,7 @@ use sync::SpinLock;
 use vgapci::Aperture;
 
 use super::Writing;
-use super::engines::Shared;
+use super::engines::{Shared, SiEngines};
 use crate::amd::gate::Gate;
 use crate::amd::render::{
     Chip, Engine, Held, Job, Range, Render, Submitted, Switches, VideoWork, handle,
@@ -89,9 +92,52 @@ const WRITEABLE: u32 = 1 << 2;
 const CONSTANT: u32 = 1 << 0;
 const READ_AGAIN: u32 = 1 << 6;
 
+/// Whether a node's GPU can be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum Condition {
+    Works,
+    /// A ring hung, and it is being reset: nothing is to touch it. Clients
+    /// wait.
+    Resetting,
+    /// It was reset, and clients' page tables are being written again. They
+    /// still wait.
+    Rebuilding,
+    /// It hangs for good, and is off the bus.
+    Lost,
+}
+
+/// That, for all who ask. It is changed with [`SiRender::up`] locked.
+#[derive(Debug, Default)]
+struct Health(AtomicU8);
+
+impl Health {
+    fn get(&self) -> Condition {
+        const ALL: [Condition; 3] = [
+            Condition::Works,
+            Condition::Resetting,
+            Condition::Rebuilding,
+        ];
+        let now = self.0.load(Ordering::Acquire);
+        let known = ALL.into_iter().find(|c| *c as u8 == now);
+        known.unwrap_or(Condition::Lost)
+    }
+
+    fn set(&self, to: Condition) {
+        self.0.store(to as u8, Ordering::Release);
+    }
+
+    /// Whether the processor may write page tables. While it may not, their
+    /// copies are changed alone: all are written again before it may.
+    fn takes_tables(&self) -> bool {
+        matches!(self.get(), Condition::Works | Condition::Rebuilding)
+    }
+}
+
 /// Clients' page tables, in video memory.
 pub(crate) struct PoolTables {
     gpu: Arc<Aperture>,
+    health: Arc<Health>,
     /// Where video memory starts, to the memory controller.
     vram: u64,
     pool: Arc<VramPool>,
@@ -103,8 +149,10 @@ impl Tables for PoolTables {
     fn allocate(&mut self, bytes: u64) -> Option<u64> {
         let block = self.pool.alloc(bytes)?;
         let first = usize::try_from(block.offset()).ok()?;
-        for at in (first..first + usize::try_from(bytes).ok()?).step_by(8) {
-            self.gpu.vram_write64(at, 0);
+        if self.health.takes_tables() {
+            for at in (first..first + usize::try_from(bytes).ok()?).step_by(8) {
+                self.gpu.vram_write64(at, 0);
+            }
         }
         let address = self.vram + block.offset();
         self.blocks.insert(address, block);
@@ -113,7 +161,9 @@ impl Tables for PoolTables {
 
     fn write(&mut self, table: u64, index: u32, entry: u64) {
         // One store: the engines walk the tables while they are written.
-        if let Ok(at) = usize::try_from(table - self.vram + u64::from(index) * 8) {
+        if self.health.takes_tables()
+            && let Ok(at) = usize::try_from(table - self.vram + u64::from(index) * 8)
+        {
             self.gpu.vram_write64(at, entry);
         }
     }
@@ -138,7 +188,8 @@ pub(crate) struct Place {
 /// A page that clients are told in when their jobs are done.
 struct Word {
     gem: Arc<Gem>,
-    /// Its address in the driver's address space.
+    /// Its bus address, and its address in the driver's address space.
+    bus: u64,
     address: u64,
     /// The last jobs there were when its client had let go of it: past them,
     /// nothing writes to it.
@@ -149,8 +200,13 @@ struct Word {
 pub(crate) struct SiRender {
     name: String,
     shared: Arc<Shared>,
+    /// Who resets the GPU.
+    engines: Weak<SiEngines>,
     gate: Gate,
-    /// Until the engines are taken back.
+    /// Open but for a reset: whoever is inside writes to video memory.
+    window: Gate,
+    /// Until the engines are taken back. While the GPU is being reset they are
+    /// as they were.
     up: SpinLock<Option<Up>>,
     found: Found,
     /// The card has the GPU's display too.
@@ -165,8 +221,7 @@ pub(crate) struct SiRender {
     contexts: [AtomicU32; QUEUES],
     /// The engines are being taken back: no more jobs.
     ending: AtomicBool,
-    /// A ring hung. Nothing of the GPU is touched any more.
-    dead: AtomicBool,
+    health: Arc<Health>,
 }
 
 fn queue(engine: Engine) -> Option<Queue> {
@@ -197,6 +252,7 @@ impl SiRender {
     pub(crate) fn new(
         name: String,
         shared: Arc<Shared>,
+        engines: Weak<SiEngines>,
         tables: Arc<VramPool>,
         up: Up,
         found: Found,
@@ -205,7 +261,9 @@ impl SiRender {
         Arc::new(Self {
             name,
             shared,
+            engines,
             gate: Gate::default(),
+            window: Gate::default(),
             up: SpinLock::new(Some(up)),
             found,
             shows,
@@ -215,7 +273,7 @@ impl SiRender {
             switches: Switches::default(),
             contexts: [const { AtomicU32::new(0) }; QUEUES],
             ending: AtomicBool::new(false),
-            dead: AtomicBool::new(false),
+            health: Arc::new(Health::default()),
         })
     }
 
@@ -248,7 +306,10 @@ impl SiRender {
             }
             bus::manager().sleep_ms(s, 1);
         }
-        self.give_up();
+        self.off_the_bus(Condition::Lost);
+        self.log(format_args!(
+            "render: the jobs there are do not end; the GPU is off the bus"
+        ));
         None
     }
 
@@ -282,14 +343,85 @@ impl SiRender {
         ));
     }
 
-    /// Keeps a GPU that hangs off the bus.
-    fn give_up(&self) {
+    /// Takes a GPU that worked off the bus. Whether it did.
+    fn off_the_bus(&self, to: Condition) -> bool {
+        // With the lock: no submission is half way.
+        let _up = self.up.lock();
+        if !self.alive() {
+            return false;
+        }
         // Before the jobs count as done, and their memory is given to others.
         self.shared.gpu().pci().set_bus_master(false);
-        self.dead.store(true, Ordering::Release);
-        self.log(format_args!(
-            "render: a ring hung; the GPU is off the bus. Power off to use it again"
-        ));
+        self.health.set(to);
+        true
+    }
+
+    /// For the reset, once the GPU is off the bus: waits until no one is at
+    /// its video memory. The engines as they were.
+    pub(super) fn begin_reset(&self, s: &Sleepable) -> Option<Up> {
+        self.window.close(s);
+        self.up.lock().clone()
+    }
+
+    /// What the engines and the driver share, which outlives a reset.
+    pub(super) fn shared(&self) -> &Arc<Shared> {
+        &self.shared
+    }
+
+    /// The engines are `up` again, `before` being what they were: the driver's
+    /// own address space gets the pages back that jobs tell clients in, and
+    /// their page tables may be written. Whether everything is where it was.
+    pub(super) fn begin_rebuilding(&self, up: &mut Up, before: &Up) -> bool {
+        // Clients' tables, and what they were told, are by these addresses.
+        if up.map() != before.map() {
+            return false;
+        }
+        let words = self.words.lock();
+        let pages: Vec<_> = words.iter().map(|w| w.as_ref().map(|w| w.bus)).collect();
+        let placed = self.shared.with(&|_| {}, |m| {
+            up.follow(m, before);
+            pages.is_empty() || up.place_run(m, 0, &pages).is_some()
+        });
+        drop(words);
+        let _up = self.up.lock();
+        self.health.set(Condition::Rebuilding);
+        placed
+    }
+
+    /// Writes a client's page tables again. How many entries were compared
+    /// with what the reset left of them, and how many differed.
+    pub(super) fn rebuild(&self, client: &mut ClientSpace) -> (usize, usize) {
+        /// Each is a read across the bus.
+        const MOST: usize = 1024;
+        let gpu = self.shared.gpu();
+        let vram = client.space.tables().vram;
+        let read = |table: u64, index: u32| {
+            let at = usize::try_from(table - vram).unwrap_or(usize::MAX);
+            let at = at.saturating_add(index as usize * 8);
+            let half = |at| u64::from(gpu.vram_read32(at).unwrap_or(0));
+            half(at) | half(at.saturating_add(4)) << 32
+        };
+        let compared = client.space.compare(MOST, read);
+        client.space.rewrite();
+        compared
+    }
+
+    /// The reset is over: clients go on, on `up`; or, with none, never.
+    pub(super) fn end_reset(&self, up: Option<Up>) {
+        let mut now = self.up.lock();
+        if let Some(up) = up {
+            *now = Some(up);
+            // Relaxed: read with the lock held.
+            for context in &self.contexts {
+                context.store(0, Ordering::Relaxed);
+            }
+            self.switches.clear();
+            self.window.open();
+            self.health.set(Condition::Works);
+        } else {
+            self.shared.gpu().pci().set_bus_master(false);
+            self.health.set(Condition::Lost);
+        }
     }
 
     /// Puts work of the driver's own on the engine the reference has for it.
@@ -300,9 +432,7 @@ impl SiRender {
         const ENGINE: Engine = Engine::Dma(0);
         let queue = queue(ENGINE).ok_or(Held::Failed(Errno::ENODEV))?;
         let mut up = self.up.lock();
-        if !self.takes_work() {
-            return Err(Held::Failed(Errno::ENODEV));
-        }
+        self.takes_jobs()?;
         let up = up.as_mut().ok_or(Held::Failed(Errno::ENODEV))?;
         let work = work(up, up.map()).ok_or(Held::Failed(Errno::EINVAL))?;
         let seq = self
@@ -321,8 +451,28 @@ impl SiRender {
         self.alive() && !self.ending.load(Ordering::Acquire)
     }
 
+    /// Why not, for a job: it may be only for now.
+    fn takes_jobs(&self) -> Result<(), Held> {
+        if self.takes_work() {
+            Ok(())
+        } else if self.comes_back() {
+            Err(Held::Later)
+        } else {
+            Err(Held::Failed(Errno::ENODEV))
+        }
+    }
+
+    /// The GPU is on the bus, and its engines run.
     fn alive(&self) -> bool {
-        !self.dead.load(Ordering::Acquire)
+        self.health.get() == Condition::Works
+    }
+
+    /// It is being reset.
+    fn comes_back(&self) -> bool {
+        matches!(
+            self.health.get(),
+            Condition::Resetting | Condition::Rebuilding
+        )
     }
 
     fn registers(&self) -> Writing<'_> {
@@ -359,7 +509,7 @@ impl Chip for SiRender {
     type Place = Place;
     const SPACES: usize = 15;
     const VA_END: u64 = device::END;
-    /// The reference's limit: a wrong guess costs a power off.
+    /// The reference's limit: a wrong guess costs every client its contexts.
     const HANG_NS: u64 = 10_000_000_000;
     const DISCRETE: bool = true;
 
@@ -375,7 +525,11 @@ impl Chip for SiRender {
         self.gate.enter()
     }
 
-    fn ready(&self, _: &Sleepable) -> Result<(), Errno> {
+    /// A reset that is under way is waited for: it takes some two seconds.
+    fn ready(&self, s: &Sleepable) -> Result<(), Errno> {
+        while self.comes_back() {
+            bus::manager().sleep_ms(s, 1);
+        }
         if self.takes_work() {
             Ok(())
         } else {
@@ -404,16 +558,32 @@ impl Chip for SiRender {
         self.alive().then(|| Up::finished(&*self.shared, queue))
     }
 
-    /// Nothing makes a ring again.
+    /// They count as finished while the GPU is reset, and the rings go on from
+    /// their numbers.
     fn complete(&self, _: Engine) {}
 
+    /// The GPU is taken off the bus, and its reset begins.
     fn reset(&self, _: Engine) -> bool {
-        self.give_up();
+        if !self.off_the_bus(Condition::Resetting) {
+            return false;
+        }
+        let engines = self.engines.upgrade().ok_or(Errno::ENXIO);
+        if let Err(e) = engines.and_then(|engines| engines.recover()) {
+            self.end_reset(None);
+            self.log(format_args!(
+                "render: a ring hung; the GPU is off the bus, and is not reset: {e:?}"
+            ));
+        }
         false
     }
 
+    /// Begun by [`SiRender::reset`], if it can be.
     fn reset_chip(&self) -> Result<(), Errno> {
-        Err(Errno::EOPNOTSUPP)
+        self.comes_back().then_some(()).ok_or(Errno::ENODEV)
+    }
+
+    fn window(&self) -> Option<impl Sized + '_> {
+        self.window.enter()
     }
 
     fn aperture(&self) -> Result<Arc<Aperture>, Errno> {
@@ -427,6 +597,7 @@ impl Chip for SiRender {
         };
         let tables = PoolTables {
             gpu: Arc::clone(self.shared.gpu()),
+            health: Arc::clone(&self.health),
             vram,
             pool: Arc::clone(&self.tables),
             blocks: BTreeMap::new(),
@@ -488,10 +659,11 @@ impl Chip for SiRender {
             return Ok((word.address, None));
         }
         let up = self.up.lock();
-        let up = up
-            .as_ref()
-            .filter(|_| self.takes_work())
-            .ok_or(Errno::ENODEV)?;
+        self.takes_jobs().map_err(|held| match held {
+            Held::Failed(e) => e,
+            Held::Later | Held::Full => Errno::EAGAIN,
+        })?;
+        let up = up.as_ref().ok_or(Errno::ENODEV)?;
         let gone = self.sweep(&mut words, up);
         let free = words.iter().position(Option::is_none);
         let slot = free.unwrap_or_else(|| {
@@ -512,6 +684,7 @@ impl Chip for SiRender {
         };
         words[slot] = Some(Word {
             gem: Arc::clone(gem),
+            bus: frame.0 * PAGE,
             address,
             after: None,
         });
@@ -538,9 +711,7 @@ impl Chip for SiRender {
         let Place { context, directory } = job.place;
         let last_context = &self.contexts[queue.index()];
         let mut up = self.up.lock();
-        if !self.takes_work() {
-            return Err(Held::Failed(Errno::ENODEV));
-        }
+        self.takes_jobs()?;
         let up = up.as_mut().ok_or(Held::Failed(Errno::ENODEV))?;
         let change = self.switches.needed(job.engine, context, job.epoch);
         let last = up.last(queue);
@@ -676,6 +847,22 @@ impl DrmDriver for RenderCard {
 mod tests {
     use super::*;
     use crate::amd::vram::Reach;
+
+    #[test]
+    fn page_tables_are_left_alone_while_the_gpu_is_reset() {
+        let health = Health::default();
+        let all = [
+            (Condition::Works, true),
+            (Condition::Resetting, false),
+            (Condition::Rebuilding, true),
+            (Condition::Lost, false),
+        ];
+        assert_eq!(health.get(), all[0].0);
+        for (condition, writes) in all {
+            health.set(condition);
+            assert_eq!((health.get(), health.takes_tables()), (condition, writes));
+        }
+    }
 
     #[test]
     fn every_ring_has_an_engine_of_its_own() {
