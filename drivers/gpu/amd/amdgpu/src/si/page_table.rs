@@ -347,6 +347,41 @@ impl<T: Tables> Space<T> {
         Ok(())
     }
 
+    /// Writes all the tables again from the processor's copies, after a reset
+    /// of the GPU: video memory may hold anything. Until it is done no job may
+    /// use them; the caller then does as for [`Space::map`].
+    pub fn rewrite(&mut self) {
+        for table in self.blocks.values() {
+            for (index, entry) in (0..).zip(&table.entries) {
+                self.tables.write(table.address, index, *entry);
+            }
+        }
+        for block in 0..SPACE_PAGES >> BLOCK_BITS {
+            let table = self.blocks.get(&block);
+            let entry = table.map_or(0, |t| directory_entry(t.address));
+            self.tables.write(self.directory, block, entry);
+        }
+    }
+
+    /// Compares up to `most` entries of the page tables, some of each, with
+    /// what `read` finds in memory by table and index: how many were looked
+    /// at, and how many of them differ.
+    pub fn compare(&self, most: usize, read: impl Fn(u64, u32) -> u64) -> (usize, usize) {
+        let each = (most / self.blocks.len().max(1)).clamp(1, TABLE_PAGES as usize);
+        self.blocks
+            .values()
+            .flat_map(|t| {
+                (0..)
+                    .zip(&t.entries)
+                    .take(each)
+                    .map(|(i, e)| (t.address, i, *e))
+            })
+            .take(most)
+            .fold((0, 0), |(seen, wrong), (table, index, entry)| {
+                (seen + 1, wrong + usize::from(read(table, index) != entry))
+            })
+    }
+
     fn set(&mut self, page: u32, entry: u64) {
         let (block, index) = split(page);
         if let Some(table) = self.blocks.get_mut(&block) {
@@ -437,6 +472,40 @@ mod tests {
 
     fn fragment_of(entry: u64) -> u64 {
         entry >> 7 & 0x1f
+    }
+
+    #[test]
+    fn tables_that_were_lost_are_written_again_as_they_were() {
+        let (mut space, model) = space();
+        let map = |space: &mut Space<Model>, at, bytes, to| {
+            space.map(at, bytes, to, Access::READ_WRITE).unwrap();
+        };
+        map(&mut space, 0x10_0000, 0x20_0000, Memory::Video(0x4000_0000));
+        map(&mut space, 0x20_0000_0000, 3 * PAGE, Memory::System(0x7000));
+        space.unmap(0x10_0000, PAGE).unwrap();
+        let read = |table: u64, index: u32| {
+            let at = table + u64::from(index) * 8;
+            model.0.borrow().words.get(&at).copied().unwrap_or(0)
+        };
+        let before = model.0.borrow().words.clone();
+        assert_eq!(space.compare(usize::MAX, read), (2048, 0));
+        // Every word of both is something else, the unused ones too.
+        let tables = model.0.borrow().live.clone();
+        for (table, bytes) in tables {
+            for at in (table..table + bytes).step_by(8) {
+                model.0.borrow_mut().words.insert(at, 0xdead_beef);
+            }
+        }
+        assert_eq!(space.compare(usize::MAX, read), (2048, 2048));
+        assert_eq!(space.compare(10, read), (10, 10));
+        space.rewrite();
+        assert_eq!(space.compare(usize::MAX, read), (2048, 0));
+        for (at, word) in &model.0.borrow().words {
+            assert_eq!(before.get(at).copied().unwrap_or(0), *word, "{at:x}");
+        }
+        assert_eq!(model.walk(space.directory(), 0x10_0000), 0);
+        let there = model.walk(space.directory(), 0x20_0000_2000);
+        assert_eq!(there & ADDRESS, 0x9000);
     }
 
     #[test]

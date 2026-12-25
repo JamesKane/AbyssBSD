@@ -139,7 +139,7 @@ impl Driver for Drmn {
                 Ok(Self {
                     backend: Backend::SouthernIslands {
                         power,
-                        engines: Arc::new(engines),
+                        engines,
                         display,
                     },
                 })

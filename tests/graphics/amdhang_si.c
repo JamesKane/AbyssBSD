@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Hangs a Southern Islands GPU on purpose (docs/GRAPHICS.md 18.40): a job on the graphics ring
  * waits for a word of memory that never gets its value. Says after how long the wait for the job
- * came back, and what the context is told of the reset.
+ * came back, and what its context and one that did nothing are told of the reset. Then, with the
+ * file and the buffer it had: both contexts are refused, and a new one's job writes to memory.
+ * Exits with 0 if all that is so.
  *
  * cc -O2 -o amdhang_si amdhang_si.c
  * usage: amdhang_si node   (no default: see that it is the right GPU's) */
@@ -38,6 +40,42 @@ now(void)
 	return (t.tv_sec + t.tv_nsec / 1e9);
 }
 
+static uint32_t
+context(int fd)
+{
+	struct ctx c = { .op = 1 };
+
+	if (ioctl(fd, CMD(0x02, struct ctx), &c) != 0)
+		err(1, "CTX");
+	return (c.op); /* the answer is in the first word */
+}
+
+/* What `ctx` is told: 1 a reset, 2 video memory lost, 4 guilty. */
+static unsigned long long
+told(int fd, uint32_t ctx)
+{
+	union { struct ctx in; struct ctx_state out; } q = { .in = { .op = 4, .id = ctx } };
+
+	if (ioctl(fd, CMD(0x02, struct ctx), &q) != 0)
+		err(1, "the context's state");
+	return (q.out.flags);
+}
+
+/* Has `ctx` run the eight dwords at AT on the graphics ring. 0, or the error. */
+static int
+submit(int fd, uint32_t ctx, uint64_t *job)
+{
+	struct ib ib = { .va = AT, .bytes = 32 };
+	struct chunk ck = { .id = 1, .len = sizeof ib / 4, .data = (uintptr_t)&ib };
+	uint64_t chunks[1] = { (uintptr_t)&ck };
+	struct cs cs = { .ctx = ctx, .nchunks = 1, .chunks = (uintptr_t)chunks };
+
+	if (ioctl(fd, CMD(0x04, struct cs), &cs) != 0)
+		return (errno);
+	memcpy(job, &cs, sizeof *job);
+	return (0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -54,10 +92,7 @@ main(int argc, char **argv)
 		err(1, "INFO");
 	if (dev[4] != 110)
 		errx(1, "family %u is not Southern Islands", dev[4]);
-	struct ctx c = { .op = 1 };
-	if (ioctl(fd, CMD(0x02, struct ctx), &c) != 0)
-		err(1, "CTX");
-	uint32_t ctx = c.op; /* the answer is in the first word */
+	const uint32_t ctx = context(fd), idle = context(fd);
 	struct gem_create g = { .size = 4096, .align = 4096, .domains = 2, .flags = 1 };
 	if (ioctl(fd, CMD(0x00, struct gem_create), &g) != 0)
 		err(1, "GEM_CREATE");
@@ -78,25 +113,38 @@ main(int argc, char **argv)
 	p[0x200] = 0;
 	for (int i = 0; i < 8; i++)
 		p[i] = packet[i];
-	struct ib ib = { .va = AT, .bytes = sizeof packet };
-	struct chunk ck = { .id = 1, .len = sizeof ib / 4, .data = (uintptr_t)&ib };
-	uint64_t chunks[1] = { (uintptr_t)&ck };
-	struct cs cs = { .ctx = ctx, .nchunks = 1, .chunks = (uintptr_t)chunks };
-	if (ioctl(fd, CMD(0x04, struct cs), &cs) != 0)
+	uint64_t job;
+	if ((errno = submit(fd, ctx, &job)) != 0)
 		err(1, "CS");
-	struct wait w = { .timeout = INT64_MAX, .ctx = ctx };
-	memcpy(&w.handle, &cs, sizeof w.handle);
+	struct wait w = { .handle = job, .timeout = INT64_MAX, .ctx = ctx };
 	printf("the job that hangs is given; waiting\n");
 	double began = now();
 	int failed = ioctl(fd, CMD(0x09, struct wait), &w);
 	int why = errno;
 	printf("the wait came back after %.1f s: %s, status %llu\n", now() - began,
 	    failed != 0 ? strerror(why) : "no error", (unsigned long long)w.handle);
-	union { struct ctx in; struct ctx_state out; } q = { .in = { .op = 4, .id = ctx } };
-	if (ioctl(fd, CMD(0x02, struct ctx), &q) != 0)
-		warn("the context's state");
-	else
-		printf("context: flags %#llx (1: a reset happened, 4: guilty), hangs %u\n",
-		    (unsigned long long)q.out.flags, q.out.hangs);
-	return (0);
+	began = now();
+	const unsigned long long hung = told(fd, ctx), other = told(fd, idle);
+	printf("contexts, after %.1f s more: the one that hung %#llx, the other %#llx\n",
+	    now() - began, hung, other);
+	int bad = hung != 7 || other != 3;
+	/* WRITE_DATA: a word of memory, by the command processor. */
+	const uint32_t write[8] = { 0xc0033700, 1 << 8 | 1 << 20, (uint32_t)word,
+	    (uint32_t)(word >> 32), 0x600dcafe, 0x80000000, 0x80000000, 0x80000000 };
+	for (int i = 0; i < 8; i++)
+		p[i] = write[i];
+	const uint32_t all[3] = { ctx, idle, context(fd) };
+	const char *names[3] = { "the one that hung", "the other", "a new one" };
+	for (int i = 0; i < 3; i++) {
+		int e = submit(fd, all[i], &job);
+		printf("a job of %s: %s\n", names[i], e != 0 ? strerror(e) : "taken");
+		bad |= e != (i < 2 ? ECANCELED : 0);
+	}
+	w = (struct wait){ .handle = job, .timeout = INT64_MAX, .ctx = all[2] };
+	if (!bad && ioctl(fd, CMD(0x09, struct wait), &w) != 0)
+		err(1, "WAIT_CS");
+	printf("memory: %#x, state %#llx\n", p[0x200], told(fd, all[2]));
+	bad |= p[0x200] != 0x600dcafe || told(fd, all[2]) != 0;
+	printf("%s\n", bad ? "FAILED" : "OK");
+	return (bad);
 }

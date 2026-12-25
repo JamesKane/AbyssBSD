@@ -982,6 +982,47 @@ impl Tables for Tabled<'_> {
     fn free(&mut self, _: u64, _: u64) {}
 }
 
+/// The GPU is reset and started anew in the same shared memory: the numbers
+/// programs have of their jobs keep their meaning.
+#[test]
+fn engines_started_again_number_their_jobs_from_where_they_were() {
+    let (mut card, mut engines) = started();
+    for n in 2..=40 {
+        for queue in Queue::ALL.into_iter().take(1 + n % 5) {
+            let done = card.with(AREA, |m| up(&mut engines).submit(m, queue, |_| {}));
+            done.unwrap();
+        }
+    }
+    let before = up(&mut engines).clone();
+    let last = Queue::ALL.map(|q| before.last(q));
+    assert!(last[0] > last[4]);
+
+    let Card {
+        interrupts,
+        system: old,
+        ..
+    } = core::mem::replace(&mut card, Card::new());
+    assert_ne!(interrupts.counts(), Counts::default());
+    interrupts.clear();
+    assert_eq!(interrupts.counts(), Counts::default());
+    // The driver clears the memory it keeps, too.
+    old.borrow_mut().fill(0);
+    card.interrupts = interrupts;
+    card.system = old;
+    let mut engines = Engines::default();
+    card.start(&mut engines, Some(Step::DmaRings)).unwrap();
+    let up = up(&mut engines);
+    card.with(AREA, |m| up.follow(m, &before));
+    assert_eq!(Queue::ALL.map(|q| up.last(q)), last);
+    assert_eq!(Queue::ALL.map(|q| Up::finished(&card, q)), last);
+    for (queue, last) in Queue::ALL.into_iter().zip(last) {
+        let number = card.with(AREA, |m| up.submit(m, queue, |_| {}));
+        assert_eq!(number, Ok(last + 1));
+        assert_eq!(Up::finished(&card, queue), last + 1);
+    }
+    assert_eq!(card.interrupts.counts().fences, [2; QUEUES]);
+}
+
 /// Two programs, whose addresses are the same and whose memory is not, on
 /// every ring in turn.
 #[test]

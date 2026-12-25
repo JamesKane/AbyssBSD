@@ -3167,7 +3167,27 @@ and started it in 0.4 s. Power management's controller answered every message wh
 scene was then drawn at full speed. This was done by hand: a program with the node open loses it, and a
 context cannot yet be asked about the reset (`ENODEV`).
 
-**Left:** the render node recovering in place; the GPU with the monitor.
+**The render node recovers in place (written 2026-12-25; not yet run on the Mac).** When a job makes no progress
+for ten seconds the GPU is taken off the bus and all jobs count as finished, as before. A thread then does what was
+done by hand: the reset, the engines, power management. Requests of programs wait meanwhile. The node, its
+files, buffers and address spaces stay:
+
+- The page tables are written again from the copies the driver keeps of them, and the pages that jobs tell
+  programs in are put back in the driver's own address space.
+- Jobs are numbered on from where they were, so that what a program waits for keeps its meaning.
+- Video memory is taken as lost. The reference looks at 64 bytes of it to decide; here the log says how many page
+  table entries differ after the reset, to know whether more can be kept.
+- As in the reference, every context made before then is refused (`ECANCELED`) and is told why: a reset, video
+  memory lost, and, for the one whose job hung, that it was the cause. A program makes a new context and
+  fills its buffers again; one that cannot (most OpenGL programs without robustness) is ended by Mesa.
+- The cause is the first job that had not finished. Until now it was the last one submitted, on all AMD GPUs. The
+  guilty context is now refused on RDNA2 too, after a ring's reset as well.
+- The driver's own copies and clears that a reset cut short are made again.
+
+A program that has a buffer in video memory mapped can read or write it while the GPU is being reset; the reference
+does not prevent that either. A GPU with a picture is still given up.
+
+**Left:** a run of this on the Mac; the GPU with the monitor.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

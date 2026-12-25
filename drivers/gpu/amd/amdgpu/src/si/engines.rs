@@ -270,6 +270,35 @@ impl Interrupts {
             > 0
     }
 
+    /// As new, for the ring a reset GPU is given. Nothing calls
+    /// [`Interrupts::take`] meanwhile.
+    pub fn clear(&self) {
+        let Self {
+            read,
+            overflow,
+            fences,
+            faults,
+            fault_page,
+            fault_context,
+            refused,
+            others,
+            overflows,
+        } = self;
+        [
+            read,
+            overflow,
+            faults,
+            fault_page,
+            fault_context,
+            refused,
+            others,
+            overflows,
+        ]
+        .into_iter()
+        .chain(fences)
+        .for_each(|count| count.store(0, Ordering::Relaxed));
+    }
+
     /// One look at the ring: whether there was anything.
     fn look(
         &self,
@@ -714,6 +743,17 @@ impl Up {
             dma_engine::gate_clocks(machine.registers, engine);
         }
         true
+    }
+
+    /// Numbers the jobs that follow on from `before`'s, the engines before the
+    /// GPU was reset: all of those count as finished. For engines that have
+    /// just come up, with nothing in their rings.
+    pub fn follow(&mut self, machine: &Machine<'_>, before: &Self) {
+        for queue in Queue::ALL {
+            let last = before.last(queue);
+            self.written[queue.index()].fence = last;
+            machine.memory.write_system(queue.fence(), &[last]);
+        }
     }
 
     /// Gives `queue` the packets `write` appends, with a fence after
