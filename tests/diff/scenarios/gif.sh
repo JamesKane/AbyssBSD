@@ -175,4 +175,8 @@ show jexec g3 ifconfig gif7
 one ifconfig gif0 destroy
 two ifconfig gif0 destroy
 two ifconfig gif0
+# A jail that goes gives its interfaces back, and the next scenario's would get other names.
+jexec g1 ifconfig wire destroy
+home g3 gif7
+ifconfig gif7 destroy
 jail -r g1 g2 g3
