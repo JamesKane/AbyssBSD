@@ -183,6 +183,15 @@ pub trait Uio {
     ) -> Result<usize, Errno> {
         Ok(self.resid().min(max))
     }
+    /// Where the transfer's next piece lies, if that is memory of the
+    /// program running now: its address and length. `None` (a buffer in
+    /// kernel memory, or a transfer something watches) is copied.
+    fn user_piece(&self) -> Option<(u64, usize)> {
+        None
+    }
+    /// Goes past `n` bytes of the piece [`user_piece`](Self::user_piece)
+    /// gave, moved without this transfer's copies.
+    fn advance(&mut self, _n: usize) {}
 }
 
 /// A [`Uio`] cut to its first `left` bytes.

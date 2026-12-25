@@ -18,6 +18,7 @@
 mod combining;
 pub(crate) mod dma;
 mod heap;
+pub(crate) mod held;
 pub(crate) mod kmem;
 pub(crate) mod kstack;
 pub(crate) mod pageout;
@@ -896,15 +897,16 @@ pub(crate) fn reservations_from_env() {
     #[cfg(target_arch = "aarch64")]
     let name: &[u8] = b"vm.pmap.superpages_enabled";
     let on = crate::kenv::get(name).is_none_or(|v| v != b"0");
-    if !on && !cfg!(feature = "ktest") {
-        return;
-    }
     // Taken first: making the table allocates.
     let ranges: alloc::vec::Vec<_> = PHYS.lock().as_ref().map_or_else(Default::default, |a| {
         let mut all = alloc::vec::Vec::with_capacity(64);
         all.extend(a.segments().map(|s| s.start..s.end).take(64));
         all
     });
+    held::start(&ranges);
+    if !on && !cfg!(feature = "ktest") {
+        return;
+    }
     let table = alloc::boxed::Box::new(reserv::Table::new(ranges));
     RESERVATIONS.store(alloc::boxed::Box::into_raw(table), Ordering::Release);
     if on {

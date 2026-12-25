@@ -103,10 +103,11 @@ kernel/src/memdev.rs	63f958ecb1848239	2	46646038+	review agents (Claude Fable 5.
 kernel/src/mm/combining.rs	4ec70bb6bc5f8cae	2	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 kernel/src/mm/dma.rs	ff1fdddf36dd3c49	1	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested
 kernel/src/mm/heap.rs	64c8341ca7bc609c	2	becc92ef+	review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; fixes by the author, tested, not reviewed again
+kernel/src/mm/held.rs	783e0488a2130804	2	e28dd810+	review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; fixes by the author, tested, not reviewed again
 kernel/src/mm/kmem.rs	71a58d1bfda5a6fa	4	171f7120+	ninth review agent (Claude Sonnet 5.5); its fixes by the lead, tested
 kernel/src/mm/mod.rs	5a4c8bded1f7aa41	15	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested
 kernel/src/mm/pageout.rs	1c39a8fcb3417635	3	dcd8712b	review agent (Claude Sonnet 5.5), reading only, two rounds of the uncommitted step; fixes by the lead, tested, not all reviewed again
-kernel/src/mm/space.rs	0cdc08f563f6db23	13	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested
+kernel/src/mm/space.rs	bf819238ccff95e6	14	e28dd810+	review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; fixes by the author, tested, not reviewed again
 kernel/src/net/bpf.rs	941067786e6261cf	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/net/bridge.rs	d4172b7355e57a35	8	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/net/mod.rs	db1256bb21df4411	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

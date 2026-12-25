@@ -20,8 +20,14 @@
 //! Each direction has a [`Notify`] its readers and writers poll and
 //! watch (`pipe_sel`); every read, write, and close notifies it.
 //!
-//! FreeBSD's direct-write path (mapping a writer's pages for the reader)
-//! is not implemented.
+//! A blocking write of [`PIPE_MINDIRECT`] bytes or more from user memory is
+//! not copied into the buffer (`pipe_direct_write`): the writer holds its
+//! pages, a piece of at most the buffer's size at a time, and sleeps until
+//! readers have copied the piece straight out of them. So such a write
+//! returns once its last byte is read, and a pipe never has bytes both in
+//! its buffer and in a writer's pages. A signal ends the wait: the rest of
+//! the piece moves into the buffer, and counts as written. (A non-blocking
+//! write meanwhile fails with `EAGAIN`; FreeBSD 15.2 makes it wait.)
 //!
 //! Behavior reference: sys/kern/sys_pipe.c.
 
@@ -43,6 +49,9 @@ use sched::lock::{LockClass, Mutex};
 use sched::{Sleepable, WaitQueue};
 use vfs::Uio;
 
+use crate::mm::held::HeldPages;
+use crate::mm::space::AddressSpace;
+
 /// `SMALL_PIPE_SIZE`, `PIPE_SIZE`, and `BIG_PIPE_SIZE`.
 const SMALL_PIPE_SIZE: usize = 4096;
 const PIPE_SIZE: usize = 16 * 1024;
@@ -58,6 +67,9 @@ const BIG_PIPE_SIZE: usize = 64 * 1024;
 /// for `ring` (a 64 KiB `pipe.bw` write on the Orange Pi's A720s: 9.45 us
 /// woken early always, 8.8 us not).
 const EARLY_WAKE: usize = 4096;
+/// `PIPE_MINDIRECT`: from this size on a write goes straight from the
+/// writer's pages.
+const PIPE_MINDIRECT: usize = 8192;
 
 static PIPE_LOCK: LockClass = LockClass::new("pipe", 400);
 
@@ -66,8 +78,51 @@ static NEXT_INO: AtomicU64 = AtomicU64::new(1);
 /// `st_dev` of every pipe (FreeBSD's `pipedev_ino`).
 const PIPE_DEV: u64 = 0xffff_fffe;
 
+/// A piece of a direct write: the writer's pages (`pipe_pages`), and how much of them has been read.
+struct Direct {
+    pages: HeldPages,
+    done: usize,
+}
+
+impl Direct {
+    fn left(&self) -> usize {
+        self.pages.len() - self.done
+    }
+
+    /// Moves up to `uio.resid()` bytes out; with a fault, none.
+    fn read(&mut self, uio: &mut dyn Uio) -> Result<usize, Errno> {
+        let mut moved = 0;
+        while moved < self.left() && uio.resid() > 0 {
+            let run = self.pages.bytes(self.done + moved);
+            let n = uio.copy_out_page(run)?;
+            moved += n;
+            if n < run.len() {
+                break;
+            }
+        }
+        self.done += moved;
+        Ok(moved)
+    }
+}
+
+/// How a piece of a direct write went.
+enum Sent {
+    /// All of it is read, or its reader is gone.
+    All(usize),
+    /// A signal ended the wait: the bytes that count as written, and what
+    /// the call fails with if there are none.
+    Interrupted(usize, Errno),
+    /// Nothing moved: this memory, or this pipe, takes the way through the
+    /// buffer.
+    Buffered,
+}
+
 /// A circular buffer.
 struct Ring {
+    /// The piece of a direct write readers are taking; `len` is 0 then.
+    direct: Option<Direct>,
+    /// How many such pieces there have been.
+    pieces: u64,
     /// Whose user's pipe buffer total the data is charged to (`pp_owner->cr_ruidinfo`).
     owner: Option<Arc<crate::uidinfo::UserInfo>>,
     /// What is charged to the owner: the size the buffer has, or will have once it is written
@@ -91,6 +146,8 @@ impl Drop for Ring {
 impl Ring {
     const fn new(owner: Option<Arc<crate::uidinfo::UserInfo>>, charged: usize) -> Self {
         Self {
+            direct: None,
+            pieces: 0,
             owner,
             charged,
             data: Vec::new(),
@@ -141,7 +198,21 @@ impl Ring {
         Ok(size)
     }
 
-    /// Moves up to `uio.resid()` bytes out.
+    /// Bytes to read, in the buffer or a writer's pages.
+    fn waiting(&self) -> usize {
+        self.direct.as_ref().map_or(self.len, Direct::left)
+    }
+
+    /// Room for a write into the buffer.
+    fn room(&self) -> usize {
+        if self.direct.is_some() {
+            0
+        } else {
+            self.data.len() - self.len
+        }
+    }
+
+    /// Moves up to `uio.resid()` bytes out of the buffer.
     fn read(&mut self, uio: &mut dyn Uio) -> Result<usize, Errno> {
         let mut done = 0;
         while self.len > 0 && uio.resid() > 0 {
@@ -183,9 +254,14 @@ struct Channel {
     ring: Mutex<Ring>,
     /// The buffer's size when first written.
     initial: usize,
-    /// Mirrors of `ring.len` and `ring.data.len()` for wait conditions.
+    /// Mirrors of [`Ring::waiting`] and `ring.data.len()` for wait
+    /// conditions.
     len: AtomicUsize,
     cap: AtomicUsize,
+    /// `ring.direct` is there (`PIPE_DIRECTW`).
+    direct: AtomicBool,
+    /// The last of `ring.pieces` that is over: its writer waits for that.
+    pieces_over: AtomicU64,
     reader_gone: AtomicBool,
     writer_gone: AtomicBool,
     /// A writer is copying at least `EARLY_WAKE` bytes in, or a reader
@@ -261,6 +337,8 @@ impl Channel {
             initial,
             len: AtomicUsize::new(0),
             cap: AtomicUsize::new(initial),
+            direct: AtomicBool::new(false),
+            pieces_over: AtomicU64::new(0),
             reader_gone: AtomicBool::new(false),
             writer_gone: AtomicBool::new(false),
             incoming: AtomicBool::new(false),
@@ -273,7 +351,55 @@ impl Channel {
         })
     }
 
+    /// The piece of a direct write is over, `left` bytes of it now in the
+    /// buffer; called with `r`, its ring, locked. The pages are for the
+    /// caller to let go of, once it has let the lock go.
+    fn piece_over(&self, r: &mut Ring, left: usize) -> Option<Direct> {
+        let piece = r.direct.take();
+        r.head = 0;
+        r.len = left;
+        self.len.store(left, Ordering::SeqCst);
+        self.direct.store(false, Ordering::SeqCst);
+        self.pieces_over.store(r.pieces, Ordering::SeqCst);
+        piece
+    }
+
+    /// Makes the buffer of `r`, this channel's ring, large enough for what
+    /// is there and `more` bytes, if it can be had.
+    fn grow(&self, r: &mut Ring, more: usize) -> Result<(), Errno> {
+        let mut size = if r.data.is_empty() {
+            self.initial
+        } else {
+            r.data.len()
+        };
+        size = size.max(SMALL_PIPE_SIZE);
+        while size < r.len + more && size < BIG_PIPE_SIZE {
+            size *= 2;
+        }
+        if size != r.data.len() {
+            // A buffer that cannot grow (the user's limit) stays as it is
+            // (`pipe_write` ignores `pipespace`'s failure).
+            match r.resize(size) {
+                Ok(n) => self.cap.store(n, Ordering::Release),
+                // The first write makes the buffer already charged.
+                Err(e) if r.data.is_empty() => {
+                    let charged = r.charged;
+                    if charged == 0 {
+                        return Err(e);
+                    }
+                    let n = r.resize(charged)?;
+                    self.cap.store(n, Ordering::Release);
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+
     fn room(&self) -> usize {
+        if self.direct.load(Ordering::Acquire) {
+            return 0;
+        }
         // Acquire: pairs with the release stores made under the lock.
         self.cap
             .load(Ordering::Acquire)
@@ -373,24 +499,46 @@ impl End {
         loop {
             let gone = {
                 let mut r = ch.ring.lock(s);
-                if r.len > 0 {
-                    let early = r.len.min(uio.resid()) >= EARLY_WAKE;
+                let waiting = r.waiting();
+                if waiting > 0 {
+                    // A direct write's writer waits for the last of it.
+                    let early = waiting.min(uio.resid()) >= EARLY_WAKE
+                        && (r.direct.is_none() || waiting <= uio.resid());
                     if early {
                         ch.outgoing.store(true, Ordering::Release);
                         ch.writable.wake_all_if_halted();
                     }
-                    let n = r.read(uio);
+                    let n = match &mut r.direct {
+                        Some(d) => d.read(uio),
+                        None => r.read(uio),
+                    };
                     if early {
                         ch.outgoing.store(false, Ordering::Release);
                     }
                     let n = n?;
                     r.atime = super::now_coarse();
-                    ch.len.store(r.len, Ordering::Release);
+                    let mut over = None;
+                    let partly = match &r.direct {
+                        Some(d) if d.left() == 0 => {
+                            over = ch.piece_over(&mut r, 0);
+                            false
+                        }
+                        Some(d) => {
+                            ch.len.store(d.left(), Ordering::Release);
+                            true
+                        }
+                        None => {
+                            ch.len.store(r.len, Ordering::Release);
+                            false
+                        }
+                    };
                     drop(r);
-                    if ch.want_write.swap(false, Ordering::SeqCst) {
+                    if !partly && ch.want_write.swap(false, Ordering::SeqCst) {
                         ch.writable.wake_all();
                     }
                     ch.notify.notify(0);
+                    // The writer is on its way already.
+                    drop(over);
                     return Ok(n);
                 }
                 // Under the lock a writer fills it under: it sees this
@@ -436,44 +584,46 @@ impl End {
         let ch = self.tx();
         let total = uio.resid();
         let mut done = 0;
+        let mut direct = !nonblock;
         loop {
             if ch.reader_gone.load(Ordering::Acquire) {
-                return Err(Errno::EPIPE);
+                // Not once any byte was written (`pipe_write`).
+                return if done > 0 {
+                    Ok(done)
+                } else {
+                    Err(Errno::EPIPE)
+                };
+            }
+            if direct
+                && let Some((at, len)) = uio.user_piece()
+                && len >= PIPE_MINDIRECT
+            {
+                match Self::write_direct(s, ch, at, len)? {
+                    Sent::All(n) => {
+                        uio.advance(n);
+                        done += n;
+                    }
+                    Sent::Interrupted(n, e) => {
+                        uio.advance(n);
+                        done += n;
+                        return if done > 0 { Ok(done) } else { Err(e) };
+                    }
+                    Sent::Buffered => direct = false,
+                }
+                if uio.resid() == 0 {
+                    return Ok(done);
+                }
+                continue;
             }
             // Small writes are atomic: they wait for room for all of it.
             let need = if total <= PIPE_BUF { uio.resid() } else { 1 };
             {
                 let mut r = ch.ring.lock(s);
                 // Room for what is there and what comes, if it can be had.
-                let mut size = if r.data.is_empty() {
-                    ch.initial
-                } else {
-                    r.data.len()
-                };
-                size = size.max(SMALL_PIPE_SIZE);
-                while size < r.len + uio.resid() && size < BIG_PIPE_SIZE {
-                    size *= 2;
-                }
-                if size != r.data.len() {
-                    // A buffer that cannot grow (the user's limit) stays as it is
-                    // (`pipe_write` ignores `pipespace`'s failure).
-                    match r.resize(size) {
-                        Ok(n) => ch.cap.store(n, Ordering::Release),
-                        // The first write makes the buffer already charged.
-                        Err(e) if r.data.is_empty() => {
-                            let charged = r.charged;
-                            if charged == 0 {
-                                return Err(e);
-                            }
-                            let n = r.resize(charged)?;
-                            ch.cap.store(n, Ordering::Release);
-                        }
-                        Err(_) => {}
-                    }
-                }
-                if r.data.len() - r.len >= need {
+                ch.grow(&mut r, uio.resid())?;
+                if r.room() >= need {
                     let max = uio.resid();
-                    let early = max.min(r.data.len() - r.len) >= EARLY_WAKE;
+                    let early = max.min(r.room()) >= EARLY_WAKE;
                     if early {
                         ch.incoming.store(true, Ordering::Release);
                         ch.readable.wake_all_if_halted();
@@ -526,13 +676,133 @@ impl End {
         }
     }
 
+    /// Writes the start of the `len` bytes at `at` in the running program's
+    /// memory into `ch` from where they lie (`pipe_direct_write`): as much
+    /// as the buffer would hold.
+    fn write_direct(s: &Sleepable, ch: &Channel, at: u64, len: usize) -> Result<Sent, Errno> {
+        // The buffer is for what a signal leaves unread; a piece is no
+        // larger, nor are the pages looked at.
+        let mut most = ch.cap.load(Ordering::Acquire);
+        if most < len.min(BIG_PIPE_SIZE) || ch.pieces_over.load(Ordering::Relaxed) == 0 {
+            let mut r = ch.ring.lock(s);
+            let more = len.saturating_sub(r.len);
+            ch.grow(&mut r, more)?;
+            most = r.data.len();
+        }
+        let len = len.min(most);
+        if len < PIPE_MINDIRECT {
+            return Ok(Sent::Buffered);
+        }
+        // Held before the lock is taken (a fault may sleep), and while the
+        // reader may still be copying the piece before this one.
+        let hold = |space: &AddressSpace| space.hold(s, at, len);
+        let pages = match AddressSpace::with_current(hold) {
+            Some(Ok(Some(pages))) => pages,
+            Some(Err(_)) => return Err(Errno::EFAULT),
+            Some(Ok(None)) | None => return Ok(Sent::Buffered),
+        };
+        // Only once the pipe is empty.
+        let piece = loop {
+            {
+                let mut r = ch.ring.lock(s);
+                if r.waiting() == 0 {
+                    r.pieces += 1;
+                    r.mtime = super::now_coarse();
+                    ch.direct.store(true, Ordering::SeqCst);
+                    ch.len.store(pages.len(), Ordering::SeqCst);
+                    let n = pages.len();
+                    r.direct = Some(Direct { pages, done: 0 });
+                    break (r.pieces, n);
+                }
+            }
+            let _w = sched::wait_message("pipdwc");
+            let woke = crate::signal::sleep(
+                s,
+                &ch.writable,
+                || {
+                    ch.want_write.store(true, Ordering::SeqCst);
+                    ch.len.load(Ordering::SeqCst) == 0 || ch.reader_gone.load(Ordering::Acquire)
+                },
+                None,
+            );
+            if let Err(e) = woke {
+                return Ok(Sent::Interrupted(0, e));
+            }
+            if ch.reader_gone.load(Ordering::Acquire) {
+                // The caller looks.
+                return Ok(Sent::All(0));
+            }
+        };
+        let (number, n) = piece;
+        if ch.want_read.swap(false, Ordering::SeqCst) {
+            ch.readable.wake_all();
+        }
+        ch.notify.notify(0);
+        let over = || ch.pieces_over.load(Ordering::SeqCst) >= number;
+        loop {
+            let _w = sched::wait_message("pipdwt");
+            let woke = crate::signal::sleep(
+                s,
+                &ch.writable,
+                || {
+                    ch.want_write.store(true, Ordering::SeqCst);
+                    over()
+                        || ch.outgoing.load(Ordering::Acquire)
+                        || ch.reader_gone.load(Ordering::Acquire)
+                },
+                None,
+            );
+            if over() {
+                return Ok(match woke {
+                    Ok(_) => Sent::All(n),
+                    Err(e) => Sent::Interrupted(n, e),
+                });
+            }
+            // A reader at the last of it has the lock until that is copied.
+            let mut r = ch.ring.lock(s);
+            if over() {
+                continue;
+            }
+            let gone = ch.reader_gone.load(Ordering::Acquire);
+            if woke.is_ok() && !gone {
+                continue;
+            }
+            // What is unread goes with the reader (all of the piece counts
+            // as written, as on FreeBSD), or into the buffer
+            // (`pipe_clone_write_buffer`).
+            let mut left = 0;
+            if let Some(d) = r.direct.take() {
+                if !gone {
+                    while left < d.left() {
+                        let run = d.pages.bytes(d.done + left);
+                        run.read(&mut r.data[left..left + run.len()]);
+                        left += run.len();
+                    }
+                }
+                r.direct = Some(d);
+            }
+            let pages = ch.piece_over(&mut r, left);
+            drop(r);
+            drop(pages);
+            // Other writers, for the room there is now.
+            if ch.want_write.swap(false, Ordering::SeqCst) {
+                ch.writable.wake_all();
+            }
+            ch.notify.notify(0);
+            return Ok(match woke {
+                Err(e) if !gone => Sent::Interrupted(n, e),
+                _ => Sent::All(n),
+            });
+        }
+    }
+
     /// `fstat` of this end: what waits in its buffer, and when the
     /// buffer was last read and written (its creation, before either).
     pub(crate) fn stat(&self, s: &Sleepable) -> Stat {
         let ch = self.rx();
         let (size, atime, mtime) = {
             let r = ch.ring.lock(s);
-            (r.len, r.atime, r.mtime)
+            (r.waiting(), r.atime, r.mtime)
         };
         let ctime = self.pipe.ctime;
         let or_ctime = |t: Timespec| if t == Timespec::default() { ctime } else { t };

@@ -254,6 +254,23 @@ impl vfs::Uio for UserIo {
         self.marked = None;
     }
 
+    fn user_piece(&self) -> Option<(u64, usize)> {
+        if self.no_fault {
+            return None;
+        }
+        let all: &[Iovec] = match &self.iov {
+            Buffers::One(v) => core::slice::from_ref(v),
+            Buffers::Many(v) => v,
+        };
+        let v = all.iter().skip(self.at).find(|v| v.iov_len > 0)?;
+        let len = usize::try_from(v.iov_len).unwrap_or(usize::MAX);
+        Some((v.iov_base, len.min(self.resid)))
+    }
+
+    fn advance(&mut self, n: usize) {
+        self.skip(n);
+    }
+
     /// The pages of the next piece, through the fault handler's own path where one is not
     /// mapped for `write` already (`vm_fault_quick_hold_pages`, which holds them too).
     fn prefault(&mut self, s: &Sleepable, write: bool, max: usize) -> Result<usize, Errno> {
