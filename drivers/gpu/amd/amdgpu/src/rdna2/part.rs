@@ -13,7 +13,7 @@ pub enum Part {
     /// The graphics of the Ryzen 7000 desktop processors, with video memory
     /// carved out of the system's.
     Raphael,
-    /// The Radeon RX 6700 XT and its relatives, with memory of their own.
+    /// The Radeon RX 6750 XT and its relatives, with memory of their own.
     Navi22,
 }
 

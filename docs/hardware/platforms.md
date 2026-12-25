@@ -356,7 +356,7 @@ tooling ([build-and-test.md](../dev/build-and-test.md)).
 | Timers | Invariant TSC (~1.80 GHz ×2), **19.2 MHz HPET** (8 comparators), ACPI-fast 3.58 MHz, i8254, CMOS RTC, `efirtc` | HPET frequency differs from AMD's 14.318 MHz |
 | CPU frequency | Intel HWP + `acpi_perf` | `hwpstate_intel`, not yet run here |
 | Watchdog | 600-series TCO (`INTC1099`, SMBus `8086:7aa3`) | `ichwd` |
-| Display | RX 6700 XT (Navi 22 `1002:73df`, behind `1002:1478/1479`); no iGPU | GOP console; `drmn` starts nothing by itself; by hand its render node runs Mesa |
+| Display | RX 6750 XT (Navi 22 `1002:73df`, behind `1002:1478/1479`); no iGPU | GOP console; `drmn` starts nothing by itself; by hand its render node runs Mesa |
 | Storage | `nda0` WD SN850X 1 TB (Windows), `nda1` Samsung 990 PRO 1 TB (FreeBSD `zroot`), `ahci0` `8086:7ae2` with the SSD and `cd0` | See rules |
 | Network | I225-V (`8086:15f3` rev 03, 4 queues, 5 MSI-X) | `igc` runs on it |
 | USB | Intel 600 xHCI (`8086:7ae0`, 32-byte context, 64-bit DMA), HID keyboard and mouse | |

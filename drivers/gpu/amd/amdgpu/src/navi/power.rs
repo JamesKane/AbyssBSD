@@ -139,7 +139,7 @@ const TABLE_BOARD: core::ops::Range<usize> = 0x540..0x664;
 /// The video BIOS's data tables: the board's part of the power table
 /// (`smc_dpm_info`, format 4.9) and the power table itself (`powerplayinfo`,
 /// whose own header is before the table). The latter's format number is not a
-/// measure: AMD's header says 15, a Radeon RX 6700 XT has 16, and the reference
+/// measure: AMD's header says 15, a Radeon RX 6750 XT has 16, and the reference
 /// does not look. Its size and the revision after the number say the layout.
 const BOARD_INDEX: usize = 2;
 const BOARD_FORMAT: (u8, u8) = (4, 9);

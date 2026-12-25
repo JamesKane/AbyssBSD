@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Navi 22 (Radeon RX 6700 XT) by hand: its registers as the firmware left
+//! Navi 22 (Radeon RX 6750 XT) by hand: its registers as the firmware left
 //! them, a group at a time, and each step of its start by a sysctl. The
 //! device is [`Amd`]; nothing starts by itself, and the display stays the
 //! firmware framebuffer's.

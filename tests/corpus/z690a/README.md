@@ -1,6 +1,6 @@
 # Z690-A ground truth
 
-The build server (MSI PRO Z690-A, Core i7-12700KF, Radeon RX 6700 XT) as FreeBSD 15.1 sees it.
+The build server (MSI PRO Z690-A, Core i7-12700KF, Radeon RX 6750 XT) as FreeBSD 15.1 sees it.
 
 ## `freebsd/amdgpu/` (2026-11-24)
 

@@ -2,7 +2,7 @@
 
 Status: partly built
 
-The `amdgpu` driver for RDNA2. The Radeon 610M (Raphael, `1002:164e`) on the X870E drives the display from the monitor's EDID, runs `radeonsi` on a render node and Sway with hardware rendering. The Radeon RX 6700 XT (Navi 22, `1002:73df`, Z690-A) is identified, and started only by hand (§13). Specification: `~/Projects/OS/chinese-wall/specs/amd-rdna2` (sections 01 to 12; every source MIT). General design: [overview.md](overview.md).
+The `amdgpu` driver for RDNA2. The Radeon 610M (Raphael, `1002:164e`) on the X870E drives the display from the monitor's EDID, runs `radeonsi` on a render node and Sway with hardware rendering. The Radeon RX 6750 XT (Navi 22, `1002:73df`, Z690-A) is identified, and started only by hand (§13). Specification: `~/Projects/OS/chinese-wall/specs/amd-rdna2` (sections 01 to 12; every source MIT). General design: [overview.md](overview.md).
 
 Code: `drivers/gpu/amd/amdgpu` (hardware, MIT with AMD's notices), `drivers/gpu/amd/drmn` (kernel half, the module `amdgpu`; "drmn" is the kernel's render driver name), `drivers/gpu/amd/kms` (display card), `drivers/gpu/vgapci`.
 

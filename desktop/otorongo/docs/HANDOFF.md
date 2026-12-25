@@ -17,7 +17,7 @@ Finder's Applications place, System Preferences… menu item, PAM service `otoro
 1. `pkg install xmessage kcalc` on the build host (root), for the XWayland and Qt smokes: **S4** (Firefox policy, GIMP, Qt, XWayland jail smokes) is not started because of it.
 2. A poudriere run, or a root install in a clean jail, to prove `pkg install otorongo`: the unprivileged `.pkg` files carry no inter-port dependencies.
 3. A release tag, then `make makesum` for `distinfo` (the overlay has none).
-4. **S8:** the metal run (PHASE2 P2.0b, abyss-build RX 6700, DRM through seatd, a VT) and the 1.0 exit checklist. Do not claim 1.0 before it.
+4. **S8:** the metal run (PHASE2 P2.0b, abyss-build RX 6750 XT, DRM through seatd, a VT) and the 1.0 exit checklist. Do not claim 1.0 before it.
 5. Decide: ship the 85 MB shared Swift runtime port with the kits as shared libraries (spike G), or keep the run dependency on `swift6`.
 6. Decide: an Exposé choice in the Screen Effects pane (hot corner value 3 is hand-set today).
 
