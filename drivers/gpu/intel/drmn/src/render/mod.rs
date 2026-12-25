@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The engines for programs (docs/INTEL-GPU.md, U4): the requests of
+//! The engines for programs (docs/graphics/intel-uhd630.md, U4): the requests of
 //! `drm-kmod`'s `i915`, by whose name Mesa finds its drivers. Each file has its
 //! own buffers, contexts and address spaces.
 

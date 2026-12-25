@@ -2,7 +2,7 @@
 //! `asmc`: the Apple System Management Controller (`APP0001`) of Intel
 //! Macs, as FreeBSD's `sys/dev/asmc`: its keys, its fans and temperature
 //! sensors, and, where the firmware's device properties give a fan table,
-//! a fan floor and the SMC's platform limit (ADR-0027 §3).
+//! a fan floor and the SMC's platform limit (docs/drivers/modules.md §10.1 §3).
 //!
 //! - Back end: the memory window when it answers (`LDKN` >= 2, the Mac Pro
 //!   (Late 2013) and later), else the port window, as FreeBSD's
@@ -29,7 +29,7 @@
 //!
 //! Behavior references: FreeBSD's sys/dev/asmc (`asmc.c`, `asmc_mmio.c`,
 //! `asmc_pio.c`, `asmc_sysctl.c`), and the FreeBSD fork's `asmc_fan.c` and
-//! `asmc_plimit.c` (docs/MACPRO.md §2).
+//! `asmc_plimit.c` (docs/hardware/macpro.md §2).
 
 #![no_std]
 #![forbid(unsafe_code)]

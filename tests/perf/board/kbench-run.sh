@@ -4,7 +4,7 @@
 # kernel), under perf-run.sh's conditions: powerd stopped, every cluster at
 # its top frequency, idle held at C1. kbench.ko comes from the kyuawork
 # partition's perf/, built against the board's kernel tree
-# (docs/BUILD-AND-TEST.md); it is loaded for the run and unloaded after.
+# (docs/dev/build-and-test.md); it is loaded for the run and unloaded after.
 # Prints the kbench lines. AbyssBSD's side boots with
 # `abyss.bench=p2 abyss.bench.reboot abyss.bench.cpus=<the same list>`.
 #

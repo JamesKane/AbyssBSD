@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `ugen` and `/dev/usbctl`: the generic USB device interface `usbconfig`
-//! and libusb use ([USB.md §5.5]).
+//! and libusb use ([docs/devices/usb-input-vt.md §5.5]).
 //!
 //! - `/dev/usbctl` (`root:operator` 0644) answers `USB_READ_DIR`, the list
 //!   of `ugenB.D` names libusb enumerates devices by, and the template
@@ -21,7 +21,7 @@
 //! Behavior reference: sys/dev/usb/usb_dev.c, sys/dev/usb/usb_generic.c,
 //! sys/dev/usb/usb_device.c (`usb_cdev_create`, `usbd_fill_deviceinfo`).
 //!
-//! [USB.md §5.5]: ../../../../docs/USB.md
+//! [docs/devices/usb-input-vt.md §5.5]: docs/devices/usb-input-vt.md
 
 pub(crate) mod fs;
 mod sysctls;

@@ -4,7 +4,7 @@
 //! User code keeps its mutexes, condition variables, reader-writer locks,
 //! and semaphores in its own memory and takes them without the kernel
 //! while nobody contends; this crate is what it calls when it must wait,
-//! or wake a waiter (docs/MULTIUSER.md §5).
+//! or wake a waiter (docs/kernel/processes.md §5).
 //!
 //! A [`Key`] names a word: by address space and address, or, for an
 //! object several processes map, by memory object and offset. Keys hash to

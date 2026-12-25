@@ -1,4 +1,4 @@
-# FreeBSD 15.2 sound recordings (docs/AUDIO.md section 5.2, stage A0)
+# FreeBSD 15.2 sound recordings (docs/devices/audio.md §5.2)
 
 `cargo xtask --remote freebsd-record --sound` boots stock FreeBSD 15.2-RELEASE three times and runs the
 same list of commands each time (`SOUND_RECORDINGS` in `xtask/src/perf.rs`). One file per command.

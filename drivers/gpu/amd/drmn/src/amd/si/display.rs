@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The display of a D700 with a monitor as a graphics card
-//! (docs/GRAPHICS.md section 18.33): the picture the firmware set up is taken
+//! (docs/graphics/southern-islands.md §12.1): the picture the firmware set up is taken
 //! over in its mode, and frames copied to video memory are shown in its
 //! place. The hardware's half is `amdgpu::si::scanout`.
 //!

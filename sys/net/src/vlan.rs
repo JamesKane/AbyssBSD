@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `vlan`: an interface that is one 802.1Q VLAN of another, its parent
-//! (docs/NET-INTERFACES.md). What it sends goes out of the parent with its
+//! (docs/net/interfaces.md). What it sends goes out of the parent with its
 //! tag on; a tagged frame the parent receives comes in on the interface
 //! that has its VLAN, the tag off. The parent may be a `vlan` too (802.1ad,
 //! "Q-in-Q"), or a bridge.

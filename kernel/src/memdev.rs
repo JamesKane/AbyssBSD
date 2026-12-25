@@ -8,7 +8,7 @@
 //! `PRIV_KMEM_WRITE` and a securelevel of 0 or less (`memopen`); a mapping
 //! of `/dev/mem` at offset `pa` is the physical page at `pa` (`memmmap`).
 //!
-//! Unlike FreeBSD's (docs/compat-deviations.md):
+//! Unlike FreeBSD's (docs/overview/deviations.md):
 //!
 //! - Only memory is reachable: the RAM the memory map lists (which holds
 //!   the ACPI tables and UEFI runtime regions), and the pages of firmware

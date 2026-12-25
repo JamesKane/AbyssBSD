@@ -1,4 +1,4 @@
-# wg(4) (docs/NET-INTERFACES.md): tunnels between two VNET jails joined by an epair, over IPv4 and IPv6; what wg(8) sets
+# wg(4) (docs/net/interfaces.md): tunnels between two VNET jails joined by an epair, over IPv4 and IPv6; what wg(8) sets
 # and shows; allowed addresses, and what is refused; down, up, moved and destroyed. Keys are fixed. Times, amounts and
 # ports that the kernel chose are not shown.
 kldload -n if_epair 2> /dev/null

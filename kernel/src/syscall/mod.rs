@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! System calls: decoding the trap frame, dispatch by number, and the
-//! result convention (ARCHITECTURE.md §7).
+//! result convention (docs/overview/architecture.md §7).
 //!
 //! amd64 passes the number in `rax` and arguments in `rdi, rsi, rdx, r10,
 //! r8, r9`; arm64 the number in `x8` and arguments in `x0..x7`. A result

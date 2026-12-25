@@ -9,13 +9,13 @@
 //! - `/` is mounted from `gpt/abyssroot`, and `gpt/abyssroot` and `gpt/abyssefi` are partitions
 //!   of one disk (`kern.geom.conftxt`);
 //! - that disk's serial number (`camcontrol identify`) is the machine's designated one
-//!   (docs/HARDWARE.md: the X870E's media NVMe, the Orange Pi's Samsung 990 PRO);
+//!   (docs/hardware/platforms.md: the X870E's media NVMe, the Orange Pi's Samsung 990 PRO);
 //! - the machine's AbyssBSD boot entry points at that disk's `abyssefi` partition (its
 //!   `efibootmgr -v` device path names the partition's GPT UUID);
 //! - the loader that entry starts reads `nextboot.conf`.
 //!
 //! Then the kernel and the modules beside its file, if any (they load only into the kernel of their
-//! own build, MODULES.md §5.3), go to `/boot/kernel.test`, their SHA-256s checked, and
+//! own build, docs/drivers/modules.md §5.3), go to `/boot/kernel.test`, their SHA-256s checked, and
 //! `nextboot(8)` has the loader boot that directory once; BootNext is set to the AbyssBSD entry
 //! (the firmware's default boots another system on both machines). `/boot/kernel` is not touched:
 //! whatever becomes of the new kernel, the boot after it is the old one's. With `--reboot` the
@@ -59,7 +59,7 @@ const MACHINES: &[Machine<'static>] = &[
         name: "x870e",
         arch: Arch::X86_64,
         host: "192.168.0.34",
-        // WD PC SN740 256 GB, the media NVMe (HARDWARE.md §5).
+        // WD PC SN740 256 GB, the media NVMe (docs/hardware/platforms.md §5).
         serial: "24413C804394",
         boot_entry: "0003",
     },
@@ -67,7 +67,7 @@ const MACHINES: &[Machine<'static>] = &[
         name: "opi6p",
         arch: Arch::Aarch64,
         host: "192.168.0.9",
-        // Samsung 990 PRO 1 TB (HARDWARE.md §4); the Crucial boot NVMe is never written.
+        // Samsung 990 PRO 1 TB (docs/hardware/platforms.md §4); the Crucial boot NVMe is never written.
         serial: "S7LANU0Y715456L",
         // Since 2026-12-20 (Boot0007 now starts another project's system).
         boot_entry: "000C",

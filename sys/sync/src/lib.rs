@@ -11,7 +11,7 @@
 //! spins with backoff and whoever finds it free takes it, as on a FreeBSD
 //! default mutex whose owner is running. The rest of the set
 //! (sleepable mutexes, rw/sx locks, epoch) builds on the scheduler
-//! (docs/ARCHITECTURE.md §5.1). [`PerCpuCounter`] and [`PerCpuStats`]
+//! (docs/overview/architecture.md §5.1). [`PerCpuCounter`] and [`PerCpuStats`]
 //! count without sharing cache lines between CPUs.
 
 #![no_std]
@@ -523,7 +523,7 @@ impl<T> Default for Once<T> {
     }
 }
 
-/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+/// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(
         crate::stuck,

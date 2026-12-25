@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `wg(4)`, WireGuard (docs/NET-INTERFACES.md §3).
+//! `wg(4)`, WireGuard (docs/net/interfaces.md §3).
 //!
 //! The protocol knows no interface, socket or clock: [`noise`] has the
 //! handshake and the keys it leaves, [`cookie`] what keeps a flood of

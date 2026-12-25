@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The graphics ring through the kernel interface queue (stages R4.2 to R4.4
-//! of docs/GRAPHICS.md §16): the golden settings, the shader memory
+//! of docs/graphics/radeon.md ): the golden settings, the shader memory
 //! configuration and the clear-state buffer; the KIQ programmed register by
 //! register and tested; graphics queue 0 mapped through it with an MQD;
 //! the graphics processors released, the clear state submitted, and the ring

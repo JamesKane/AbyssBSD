@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `cargo xtask ufs-verify`: `lib/fs/ufs` against FreeBSD's own UFS2 images
-//! of the whole base system (P5.4, docs/VFS.md §14). On the build server:
+//! of the whole base system (P5.4, docs/storage/vfs.md §14). On the build server:
 //!
 //! 1. `base.txz` is unpacked whole.
 //! 2. `makefs` makes an image of the tree.

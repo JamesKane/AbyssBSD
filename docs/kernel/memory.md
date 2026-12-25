@@ -1,0 +1,217 @@
+# Memory
+
+Status: partly built
+
+The kernel heap and its zones, the page allocator, reclaim, swap, out-of-memory handling and
+reservations. The address-space model is summarized in
+[architecture.md §5.2](../overview/architecture.md#52-memory). Behavior reference: `sys/vm`.
+
+## 1. Allocators
+
+### 1.1 Physical pages
+
+A buddy allocator over two domains:
+
+| Domain | Contents |
+|---|---|
+| User zone | Most of RAM: object pages and single pages |
+| Kernel zone | An eighth of RAM (at least 32 MiB): the kernel's blocks of pages in a row |
+
+Object pages never go to the kernel zone, so blocks stay whole after object pages are freed at
+random. A kernel-zone page taken as a single returns to its block, not to a CPU's cache.
+
+### 1.2 The heap
+
+One heap backs `alloc::GlobalAlloc`: size classes up to 4096 bytes with per-CPU magazines and a
+depot, critical sections instead of interrupt masking (interrupt code bypasses the caches).
+
+- **Large blocks.** A request over 8 KiB is single pages mapped one after another in kernel virtual
+  memory (FreeBSD's `kmem_malloc`), in `kernel/src/mm/kmem.rs`. So are slabs of several pages and
+  requests of 4 to 8 KiB when there is no contiguous block.
+- **A free of a mapped block only links it** and wakes the `kmem` thread, which unmaps and shoots down:
+  frees arrive with interrupts off or locks held.
+- **So a heap object may lie outside the direct map**, and past 512 bytes may cross into a page
+  elsewhere. Translate its address page by page (`vm::dma::heap_range`); devices get one range per
+  page through the mapped alias (`vm::dma::set_mapped_alias`).
+- **Code under the kernel map's lock must not allocate** (`unmap_and_free`, `free_module` note their
+  frames on the stack).
+- Allocation is fallible ([engineering.md §3.6](../dev/engineering.md#36-allocation-is-fallible)).
+  Panic and NMI dumps print both domains and the heap's statistics (mapped pages, large blocks by
+  order).
+
+### 1.3 Zones
+
+A **zone** is a heap class for one exact layout (FreeBSD's `uma` zones: `Files`, `pipe`, `KNOTE`), so
+that a hot type's objects lie together whatever else of their size comes and goes. Without them,
+churn from the file systems scattered files and pipes and made `poll`, `select` and `kevent` over
+many descriptors slower until reboot.
+
+- A zone names a size (rounded to 16 bytes) and alignment. An allocation whose `Layout` matches is
+  served from it; `dealloc` makes the same choice. A zone has its own slabs, depot and magazines.
+- **Declared at build time** in a table in `kernel/src/mm/heap.rs`, under FreeBSD's names, with
+  layouts computed from the types. No registration at run time: an object allocated before its zone
+  existed would be freed into it.
+- **No call site changes.** `Arc::new(File{..})` lands in `Files` by its layout, computed as
+  `[usize; 2]` followed by the value (the standard library's `ArcInner`, not guaranteed). A kernel
+  test allocates one of each zone's type and fails if it did not come from the zone.
+- Two declared types with the same size and alignment share a zone; this is checked at build time. A
+  type that must be alone takes its own alignment.
+- Add a zone only when many objects are alive at once and walked together, FreeBSD has a zone for it,
+  and a measurement shows the gain.
+- An object always reached through another belongs inside it: a pipe's `Notify` is in the pipe, as
+  FreeBSD's `pipe_sel` is in `struct pipe`.
+- `vmstat -z` lists zones (`vm.zone_stats`).
+- Not taken from `uma`: constructors and destructors, type-stable memory, per-zone limits, per-domain
+  kegs and coloring. Zones do not order a class's free objects, so a zone whose own objects churn
+  still scatters.
+- There is no `Zone<T>` or `ZBox<T>`: stable Rust has no allocator API and no `CoerceUnsized`, so
+  such types could not be `Arc`, `Weak` or `dyn`.
+
+## 2. Instruction cache
+
+On arm64 a page is synced (clean to the point of unification unless `CTR_EL0.IDC`, then invalidate
+unless `CTR_EL0.DIC`) before it is mapped executable. A fault syncs its page and prefaulted
+neighbors as one batch; past 32 KiB it invalidates the whole instruction cache once (`IC IALLUIS`),
+as FreeBSD does.
+
+Every `exec` maps the same text pages again, so a bit per page of a **vnode object** records that the
+instruction cache holds nothing older than the page (FreeBSD's `PGA_ICACHE_SYNCED`, kept per object
+because there are no `pv` lists):
+
+- **Set** after syncing for an executable mapping, with the object locked, if the page is not dirty
+  and the object has no writable shared mapping (`writemappings == 0`).
+- **Skip** the sync only if the bit is set and `writemappings == 0`.
+- **Clear** wherever the contents can change: writers' page lookups (`page_for_write`,
+  `page_for_overwrite`, `page_filled`'s held page), when a page is marked dirty, truncation,
+  `deallocate` and tail zeroing, and for every page when `writemappings` goes from 0 to 1. A page that
+  leaves takes its bit; a refilled page has none.
+- Anonymous memory (including tmpfs files) and copy-on-write copies have no bit and are always synced.
+- Stricter than FreeBSD: a `write(2)` to a text page that stays mapped makes the next executable
+  mapping sync again. `ptrace` writes go to a private copy and sync it themselves.
+
+Tests: `vm`'s `icache_synced_bit_follows_the_contents`, `tests/user/icache.c`.
+
+## 3. Free pages and reclaim
+
+In `sys/vm/src/pageout.rs` and `kernel/src/mm/pageout.rs`.
+
+### 3.1 Thresholds and classes
+
+FreeBSD's thresholds (`v_free_reserved`, `v_free_min`, `v_free_severe`, `v_free_target`, wakeup at
+90% of target) and allocation classes (`_vm_domain_allocate`):
+
+| Class | Stops at |
+|---|---|
+| Object pages (page cache, anonymous), and refilling a CPU's page cache | `v_free_reserved` |
+| Kernel's own (heap, page tables, stacks, DMA) | `v_interrupt_free_min` |
+| Interrupt handlers | nothing |
+
+So however much the page cache grows, the kernel keeps the pages it needs to give it back. Free counts
+are the buddy allocator's, without CPU caches.
+
+### 3.2 The page daemon and laundry
+
+- Woken when an object-page allocation leaves fewer than the wakeup mark, else every 100 ms. It frees
+  clean file pages, oldest objects first, until `v_free_target`. While short it trims heap caches
+  every 10 s and drains them below `v_free_severe`. `v_pdwakeups`, `v_pdpages`, `v_dfree`,
+  `v_pdshortfalls` count its work.
+- The daemon starts a file's writes (**launder**) but never waits for one. Dirty pages whose pager
+  starts none (ZFS) or that a writable shared mapping maps go to the laundry thread, which removes
+  write access, writes, and frees.
+- There are **no active/inactive/laundry queue lists**: an object's pages are the queue, with a cursor
+  per object and the global object list.
+- **Mapped pages** take two looks: pages whose referenced bits were cleared on an earlier pass and
+  have not been used since are taken; others are aged now. amd64 has referenced bits
+  (`TRACKS_REFERENCES`); arm64 does not (the access flag has no hardware update enabled), so the
+  second look takes its aged pages as unused. A page is taken out of its object before its mappings
+  are removed, so a fault cannot remap it.
+- Never taken: written pages (until laundered), pages of an object a transfer is using, pages a
+  writable shared mapping maps.
+- There is no `pv` list. `vm::object::take_mapped_clean` and the swap path take pages from objects
+  held by entries or shadows, and `AddressSpace::revoke_all` finds mappings by walking every space's
+  entries down their object chains (a weak list of all spaces), then clears and flushes before the
+  frames are freed.
+
+### 3.3 Waiting for memory
+
+- A heap allocation that finds no block drains the heap's depots, then reclaims clean pages in rounds
+  (at least 256 pages or four times the block), returning this CPU's page cache to the buddy
+  allocator so pages can merge. Reclaim never takes a lock it would wait for, so it is safe anywhere;
+  interrupt handlers never reclaim. A sleepable heap allocation then waits for the daemon (except the
+  daemon itself).
+- A fault or program loader that finds no page waits, holding no lock, and fails only after several
+  passes free nothing. A pass that starts write-back counts as progress; a wait with no progress
+  pauses 50 ms.
+- A writer short of memory frees the clean pages behind it (`drop_clean_behind`), then waits for the
+  daemon; below `v_free_min` it holds back, so `exec` still finds pages.
+- A writer finding more than a tenth of memory dirty writes its own file back
+  ([vfs.md](../storage/vfs.md)); the syncer writes the rest.
+- A write nobody waits for holds only the pages it writes, and a waiting writer holds only those it
+  still needs, so the daemon can take the rest of a busy file. Clean pages refused as busy count as on
+  their way. This is coarser than FreeBSD: an active reader or writer holds its whole file.
+
+## 4. Swap
+
+### 4.1 Devices
+
+`swapon(2)` takes a disk or `freebsd-swap` partition, claimed against mounting, with a slot bitmap per
+device (`kernel/src/swap.rs`). `swapoff` marks it closing, reads back every page with a slot there,
+and removes it (`ENOMEM` if they cannot all be read, `EBUSY` if a write is in flight). `vm.swap_info`,
+`vm.swap_total`, `vm.nswapdev` and `swapinfo(8)` are real. The same partition may also be the dump
+device ([dumps.md §7](dumps.md#7-keeping-a-raw-write-safe)).
+
+### 4.2 What is swapped
+
+Anonymous memory that processes map and their shadows hold, tmpfs files, POSIX shared memory and
+System V segments. The kernel's own anonymous objects and graphics buffers are not: the kernel reaches
+them by pointer or hands them to devices. `md(4)` swap disks stay in kernel memory.
+
+### 4.3 Page out and in
+
+- Out: the two-look aging, then mark, unmap everywhere, write to slots in runs of up to 32 pages (one
+  page at a time when free memory is under `v_free_min`), free.
+- In: a fault on a swapped page reads neighbors whose slots follow in one transfer: 16 aligned pages
+  for a random fault, 7 ahead growing to 255 for sequential ones (window per object).
+- A page read back keeps its slot until written: it is mapped read-only, the first write gives the
+  slot back, and unwritten it leaves memory again without a write. Held slots are released when swap is
+  full and at `swapoff`.
+- Lookups that find a page swapped or on its way are a fill. **A swapped copy in a shadow hides the
+  page below it** (`resident_page` and `code_page` must stop there, else a process sees the file's
+  original page over its relocated data).
+- `v_swapin`, `v_swappgsin`, `v_swapout`, `v_swappgsout` count.
+
+## 5. Out of memory
+
+- A pass that frees less than an eighth of what it needs, with no free swap slot and free pages under
+  `v_free_severe`, twice running (`OOM_PASSES`), kills the largest process: resident plus swapped
+  plus pages its files hold. Init and `procctl(PROC_SPROTECT)`-protected processes are passed over.
+  It gets `SIGKILL` and FreeBSD's console message.
+- One at a time: the next is not killed while the last one's memory is still coming back.
+- A process waiting in a fault ends its wait when killed.
+
+## 6. Reservations and per-user limits
+
+- **Swap reservation** (`vm.overcommit`, `vm.swap_reserved`, `RLIMIT_SWAP`): each private writable map
+  entry (by maximum rights) is charged to the mapping thread's real user at insert, stack growth and
+  `fork` (before anything changes, so a refusal leaves the parent as it was), and given back at unmap
+  and exit. Anonymous memory is charged by maximum rights unless `PROT_NONE`; a private file mapping
+  only once writable; shared file mappings never; a POSIX shared object by its size; a System V
+  segment from `shmget` to `IPC_RMID` and last detach. A refused `mmap` is `EINVAL`, a refused `fork`
+  `ENOMEM`. FreeBSD 15 keeps `ui_vmsize` in pages and compares it with the limit's raw value, so the
+  limit is in pages here too.
+- `kernel/src/uidinfo.rs` keeps `ui_sbsize`, `ui_pipecnt`, `ui_umtxcnt` and `ui_vmsize` per real user.
+  Socket buffers charge through `sync::meter::Meter`; socket creation can fail with `ENOBUFS`.
+
+## 7. Open
+
+- Some I/O paths still allocate data-sized heap buffers (for example `Disk::start_read_parts`,
+  `Disk::write_parts`); they could use lent pages, as FreeBSD does I/O on pages.
+- Callers still keep bounded retry counts for memory waits; FreeBSD sleeps with no give-up and leaves
+  the exit to the out-of-memory kill. Writers should sleep on the dirty count, woken by write
+  completion (`bwillwrite`).
+- `mlock` of a file mapping is not honoured by the daemon; a page wired after aging is not held.
+- Partial unmaps and shared memory are not charged as FreeBSD's object charges are.
+- arm64 has no referenced bits (above).
+- `SHM_LARGEPAGE`; swap-backed `md(4)`.
+- The unit test `anonymous_pages_swap_out_and_come_back` fails about one run in five (parallel tests
+  share the global swap registries).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Socket system calls, for UNIX-domain sockets (docs/MULTIUSER.md §8;
+//! Socket system calls, for UNIX-domain sockets (docs/kernel/processes.md §8;
 //! an internet socket's are `inet.rs`'s, a netlink one's `netlink.rs`'s):
 //! `socket`, `socketpair`, `bind(at)`, `listen`, `accept(4)`,
 //! `connect(at)`, `sendto`, `sendmsg`, `recvfrom`, `recvmsg`, `shutdown`,

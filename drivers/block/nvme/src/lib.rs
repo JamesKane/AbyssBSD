@@ -607,7 +607,7 @@ pub struct Controller {
     /// Its PCI function.
     pci: Arc<PciChild>,
     queues: Vec<Mutex<IoQueue>>,
-    /// The queue pair the controller granted beyond the I/O queues, kept for dumps (docs/DUMP.md
+    /// The queue pair the controller granted beyond the I/O queues, kept for dumps (docs/kernel/dumps.md
     /// §5): its ID, 0 if there is none.
     spare: AtomicU16,
     /// The dump queue, once a dump device has been configured on this controller.
@@ -1265,7 +1265,7 @@ impl DiskQueues for NsQueues {
         Some(user::nda_ioctl(&self.ctrl, self.nsid, s, req, arg))
     }
 
-    /// The spare queue pair, if the controller granted one (docs/DUMP.md §5).
+    /// The spare queue pair, if the controller granted one (docs/kernel/dumps.md §5).
     fn dump_target(&self, s: &Sleepable) -> Option<Box<dyn storage::dump::DumpTarget>> {
         dump::target(&self.ctrl, s, self.nsid, self.shift)
     }
@@ -1847,7 +1847,7 @@ impl Driver for Nvme {
         // and the MSI-X vectors allow (vector 0 is shared with admin).
         let cpus = sched::online_cpus().max(1);
         let want = u16::try_from(cpus).unwrap_or(u16::MAX);
-        // One pair more is asked for, for a dump (docs/DUMP.md §5): the I/O queues below are
+        // One pair more is asked for, for a dump (docs/kernel/dumps.md §5): the I/O queues below are
         // what they would be without it, since `granted.min(cpus)` is the same either way.
         let ask = want.saturating_add(1);
         let granted = admin

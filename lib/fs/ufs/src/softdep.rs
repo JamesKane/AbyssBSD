@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Soft updates (stage 3 of docs/VFS.md §10.3): the dependencies between
+//! Soft updates (stage 3 of docs/storage/vfs.md §10.3): the dependencies between
 //! metadata changes, so delayed writes may reach the disk in any order and
 //! a crash at any point leaves only what `fsck_ffs -p` repairs (leaked
 //! blocks and inodes, link counts too high).

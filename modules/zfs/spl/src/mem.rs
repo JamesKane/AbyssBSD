@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The C's memory (docs/ZFS.md §5.3), over the kernel heap: `kmem_alloc`, the C library's
+//! The C's memory (docs/storage/zfs.md §4.3), over the kernel heap: `kmem_alloc`, the C library's
 //! `malloc` for the FreeBSD files built as it builds them, and `kmem_cache`.
 //!
 //! `kmem_free` gives the size it took, as OpenZFS's allocators ask, and it is trusted. A debug

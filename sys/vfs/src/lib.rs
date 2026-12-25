@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The virtual file system (docs/VFS.md): vnodes, the mounts they belong
+//! The virtual file system (docs/storage/vfs.md): vnodes, the mounts they belong
 //! to, the name cache, path lookup across mounts, and the generic layer's
 //! operations, plus the file systems that need nothing from the kernel
 //! (tmpfs, and the fixed trees of tarfs and the boot devfs).
@@ -116,7 +116,7 @@ pub fn rlimit_fsize(end: u64) -> Result<(), Errno> {
 }
 
 /// The page operations of the kernel's memory, which a file system's VM objects need; the
-/// kernel sets them at boot, for file systems in modules (docs/ZFS-Z2.md §4, K2).
+/// kernel sets them at boot, for file systems in modules (docs/storage/vfs.md §16, K2).
 static PAGE_OPS: sync::Once<&'static dyn vm::object::PageOps> = sync::Once::new();
 
 /// Sets what [`page_ops`] gives (once).
@@ -152,7 +152,7 @@ pub trait Uio {
     fn copy_out_page(&mut self, page: vm::object::PageBytes<'_>) -> Result<usize, Errno>;
     /// [`copy_in`](Self::copy_in) to a page's bytes.
     fn copy_in_page(&mut self, page: vm::object::PageBytes<'_>) -> Result<usize, Errno>;
-    /// Copies that do not fault (docs/ZFS-Z2.md §4, K6; FreeBSD's `vm_fault_disable_pagefaults`
+    /// Copies that do not fault (docs/storage/vfs.md §16, K6; FreeBSD's `vm_fault_disable_pagefaults`
     /// around `vn_io_fault`'s first try): a copy that would stops short, what moved kept, and
     /// [`stopped`](Self::stopped) says so. A buffer in kernel memory never faults: the default
     /// does nothing.
@@ -374,7 +374,7 @@ impl Uio for WriteBuf<'_> {
     }
 }
 
-/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+/// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(crate::mount::Mount::fs,);
 }

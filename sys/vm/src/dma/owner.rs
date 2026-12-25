@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! When memory a device was given may be used again (docs/DRIVER-MODEL.md
+//! When memory a device was given may be used again (docs/drivers/model.md
 //! §8.4).
 //!
 //! A binding's tags share a [`DmaOwner`], and memory allocated through them
@@ -114,7 +114,7 @@ impl Lent {
         self.mapping.addr
     }
 
-    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    /// What dropping it does, out of line for modules (docs/drivers/modules.md §5.3).
     #[inline(never)]
     pub(super) fn take_back(&mut self) {
         if self.domain.unmap(&self.mapping) == Reach::Unconfirmed {

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-/* Video memory past the processor's window, on a Southern Islands GPU (docs/GRAPHICS.md 18.36).
+/* Video memory past the processor's window, on a Southern Islands GPU (docs/graphics/overview.md 18.36).
  * Buffers there start as zeros, whoever had the memory before, and hold what a DMA engine copies
  * to them; one the program said it would never map is not mapped; another moves when it is, into
  * the window or, that being full, to system memory, with its contents, and the engines find it at

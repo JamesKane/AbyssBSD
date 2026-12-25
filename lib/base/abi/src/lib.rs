@@ -8,7 +8,7 @@
 //! assertions and compiles against real FreeBSD headers, so a mismatch fails
 //! CI instead of corrupting user memory.
 //!
-//! See docs/COMPATIBILITY.md.
+//! See docs/overview/compatibility.md.
 
 #![no_std]
 #![forbid(unsafe_code)]

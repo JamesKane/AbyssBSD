@@ -84,7 +84,7 @@ const COMPONENTS: &[(&str, &str)] = &[
     ("desktop/otorongo/", "Desktop (Otorongo)"),
     ("installer/", "Installer"),
     ("ports/", "Ports (patches to other projects)"),
-    ("docs/boards/", "Board notes (bring-up scripts)"),
+    ("docs/hardware/", "Board notes (bring-up scripts)"),
     ("contrib/openzfs-abyss/", "OpenZFS porting headers"),
     ("contrib/openzfs/", "OpenZFS"),
     ("contrib/freebsd/", "FreeBSD C"),
@@ -469,7 +469,7 @@ fn classify(path: &str, text: &str) -> Option<Class> {
             let script = path.ends_with(".sh") || path.ends_with(".py");
             let ours = path.starts_with("tests/")
                 || path.starts_with("tools/")
-                || path.starts_with("docs/boards/");
+                || path.starts_with("docs/hardware/");
             if script && ours {
                 class(Provenance::Original, "")
             } else {

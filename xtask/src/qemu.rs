@@ -91,7 +91,7 @@ impl Vmm {
 ///
 /// None is off now. aarch64 in QEMU was, from 2026-12-01 to 2026-12-02,
 /// for the race in QEMU 10.1 and 10.2 that sent a guest's device accesses
-/// astray under its emulated CPUs (docs/BUILD-AND-TEST.md, "QEMU 10.1 and
+/// astray under its emulated CPUs (docs/dev/build-and-test.md, "QEMU 10.1 and
 /// 10.2"); QEMU 11 does not have it. To turn a guest's tests off again,
 /// match it here. `cargo xtask run` is not a test and is not affected.
 fn tests_off(vmm: Vmm, arch: Arch) -> Option<&'static str> {
@@ -140,7 +140,7 @@ pub(crate) struct Vm {
     pub(crate) el2: bool,
     /// aarch64: an SMMUv3 in front of the PCIe root complex
     /// (`iommu=smmuv3`), with every virtio device behind it
-    /// (`iommu_platform=on`; docs/IOMMU.md §6).
+    /// (`iommu_platform=on`; docs/drivers/iommu.md §6).
     pub(crate) iommu: bool,
     /// Attach the devices tests report through: `isa-debug-exit` on x86,
     /// semihosting on aarch64.
@@ -150,7 +150,7 @@ pub(crate) struct Vm {
     /// A second raw disk (bhyve slot 4, or a second virtio-blk on QEMU).
     pub(crate) extra_disk: Option<PathBuf>,
     /// bhyve: pin vCPU *i* to host CPU [`PIN_STRIDE`]` * i`, one per
-    /// physical core (docs/PERFORMANCE.md §3).
+    /// physical core (docs/dev/performance.md §3).
     pub(crate) pin: bool,
     /// QEMU x86 machine type instead of `q35` (for example `pc`).
     pub(crate) machine: Option<String>,
@@ -171,7 +171,7 @@ pub(crate) struct Vm {
     /// QEMU: a QMP socket at this path, to type and read the screen
     /// through ([`crate::qmp`]).
     pub(crate) qmp: Option<PathBuf>,
-    /// A virtio-net interface, `vtnet0` (docs/NETWORKING.md §15); none
+    /// A virtio-net interface, `vtnet0` (docs/net/networking.md §15); none
     /// without.
     pub(crate) net: Option<Net>,
     /// bhyve: told apart from this process's other machines by this
@@ -179,7 +179,7 @@ pub(crate) struct Vm {
     pub(crate) instance: &'static str,
 }
 
-/// QEMU's Intel HD Audio controller (docs/AUDIO.md section 7.2): with a duplex codec on a back end
+/// QEMU's Intel HD Audio controller (docs/devices/audio.md §7.2): with a duplex codec on a back end
 /// that takes what is played and gives silence for what is recorded (`wav` is `None`), or with an
 /// output-only codec on a back end that writes what is played to a WAV file at 48 kHz, 16 bits,
 /// stereo (the file back end has no input).
@@ -346,7 +346,7 @@ pub(crate) fn cmd_run(mut args: Args) -> Result<()> {
         None => image::build(arch, opts, &cmdline)?,
     };
     // bhyve has no user-mode network: its guest joins the build server's
-    // test bridge (docs/NETWORKING.md §15), by DHCP, and is reached there.
+    // test bridge (docs/net/networking.md §15), by DHCP, and is reached there.
     let net = match (net, vmm) {
         (false, _) => None,
         (true, Vmm::Qemu) => Some(Net::User { forwards }),
@@ -542,7 +542,7 @@ impl Vm {
             None => {}
             Some(Net::User { .. }) => {
                 // Its guests join the build server's test bridge instead
-                // (docs/NETWORKING.md §15).
+                // (docs/net/networking.md §15).
                 return Err("bhyve has no user-mode network".into());
             }
             Some(Net::Bridge(tap)) => {

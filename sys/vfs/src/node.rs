@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! What a file system implements for its files (docs/VFS.md §7): the
+//! What a file system implements for its files (docs/storage/vfs.md §7): the
 //! in-core node behind a vnode, with operations by kind.
 //!
 //! The node lives inside its vnode while the vnode exists: a file system

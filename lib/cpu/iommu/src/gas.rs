@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! IOVA allocation: a translation domain's guest address space, with
-//! FreeBSD's `iommu_gas` semantics (docs/IOMMU.md §4.6).
+//! FreeBSD's `iommu_gas` semantics (docs/drivers/iommu.md §4.6).
 //!
 //! A [`Space`] holds the entries of one domain in address order: mapped
 //! allocations, reserved regions that are never allocated (a host bridge's

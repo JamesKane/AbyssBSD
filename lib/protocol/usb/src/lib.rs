@@ -5,9 +5,9 @@
 //! untrusted: parsing returns errors, never panics.
 //!
 //! The kernel's USB bus (`sys/usb`) and the hub driver are built on it
-//! ([USB.md §5]).
+//! ([docs/devices/usb-input-vt.md §5]).
 //!
-//! [USB.md §5]: ../../../docs/USB.md
+//! [docs/devices/usb-input-vt.md §5]: docs/devices/usb-input-vt.md
 
 #![no_std]
 #![forbid(unsafe_code)]

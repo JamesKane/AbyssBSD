@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The Radeon's display microcontroller (stage R3.3 of docs/GRAPHICS.md
-//! §16.6): reset the unit the platform's firmware is running on, have the
+//! The Radeon's display microcontroller (stage R3.3 of docs/graphics/radeon.md
+//! §6): reset the unit the platform's firmware is running on, have the
 //! security processor load the driver's display firmware (image type 51),
 //! give the unit the driver's windows and mailboxes, and let it run.
 //!

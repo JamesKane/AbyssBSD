@@ -14,7 +14,7 @@ pub const CTL_MAXNAME: usize = 24;
 /// The first number given to nodes registered without one (`OID_AUTO`).
 pub const CTL_AUTO_START: i32 = 0x100;
 
-/// The FreeBSD release AbyssBSD targets (ADR-0004), as a literal for
+/// The FreeBSD release AbyssBSD targets (docs/overview/compatibility.md §1), as a literal for
 /// `concat!`. The one place it is written: what the kernel reports, the
 /// userland and images `xtask` fetches, and the headers `abi-check` reads
 /// all follow it. The imports under `contrib/` name their own tags.
@@ -26,7 +26,7 @@ macro_rules! freebsd_release {
 }
 
 /// The identity reported to userland: the targeted FreeBSD release
-/// (docs/COMPATIBILITY.md; `kern.abyss.version` says what is really
+/// (docs/overview/compatibility.md; `kern.abyss.version` says what is really
 /// running).
 pub mod identity {
     /// `kern.ostype`.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The generic layer's operations (docs/VFS.md §2, §7, §13): what every
+//! The generic layer's operations (docs/storage/vfs.md §2, §7, §13): what every
 //! file system's `create`, `remove`, `link`, `rename`, and `setattr` share.
 //! Permission checks, name rules, lock order, and name-cache upkeep are done
 //! here once; file systems only change their nodes.

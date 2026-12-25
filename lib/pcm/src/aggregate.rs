@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Aggregate devices (docs/AUDIO.md §4.5): several devices as one, whose channels are the
+//! Aggregate devices (docs/devices/audio.md §4.5): several devices as one, whose channels are the
 //! members' channels side by side.
 //!
 //! One member is the **master**: the engine's cycle runs on its clock, and its channels pass

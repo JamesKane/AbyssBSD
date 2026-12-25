@@ -147,7 +147,7 @@ pub(crate) struct Controller {
     /// Which stream descriptors are in use, a bit each.
     busy: core::sync::atomic::AtomicU64,
     /// Buffers of streams that did not stop. They go with this, once the
-    /// controller has stopped, or never (DRIVER-MODEL.md §8.4).
+    /// controller has stopped, or never (docs/drivers/model.md §8.4).
     stuck: sync::SpinLock<Vec<Buffer>>,
 }
 

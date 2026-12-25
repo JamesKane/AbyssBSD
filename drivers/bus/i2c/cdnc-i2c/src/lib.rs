@@ -29,7 +29,7 @@
 //! Once the provider is published, the controller adds its `iicbus`
 //! child, as FreeBSD's `cdnc_i2c_attach` does; the bus takes the devices
 //! whose `I2cSerialBusV2` names the controller from `acpi0`, and they
-//! reach the bus through `AttachCx::i2c` (DRIVER-MODEL.md §9.3).
+//! reach the bus through `AttachCx::i2c` (docs/drivers/model.md §9.3).
 
 #![no_std]
 // The tests make a `Sleepable` for the host; the crate itself has no

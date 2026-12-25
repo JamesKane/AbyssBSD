@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! CAM's user interfaces (docs/DRIVER-MODEL.md §9.1.2): the existing
+//! CAM's user interfaces (docs/drivers/model.md §11.5): the existing
 //! device table of the buses, devices, and peripherals the storage
 //! drivers register, `/dev/xpt0`, and a `/dev/passN` for each device.
 //!

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The list of a task queue's tasks (docs/ZFS.md §5.2), threaded through the tasks themselves,
+//! The list of a task queue's tasks (docs/storage/zfs.md §4.2), threaded through the tasks themselves,
 //! so that a task the caller owns (`taskq_dispatch_ent`) is queued with no allocation.
 //!
 //! Behavior reference: sys/kern/subr_taskqueue.c, for the order; `taskq(9F)` as OpenZFS calls

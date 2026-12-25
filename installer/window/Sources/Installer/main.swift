@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// Installer (docs/INSTALLER.md §5.7): Jaguar's Installer for AbyssBSD, in the
+// Installer (docs/system/installer.md §4.6): Jaguar's Installer for AbyssBSD, in the
 // live session. Everything it does is in InstallerCore, which its tests run;
 // what it installs, abyss-install does.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Vnodes (docs/VFS.md §4): the one in-memory object for an inode while
+//! Vnodes (docs/storage/vfs.md §4): the one in-memory object for an inode while
 //! anything refers to it.
 //!
 //! An `Arc<Vnode>` keeps the vnode valid; a [`VnodeUse`] keeps the file in
@@ -30,7 +30,7 @@ use crate::{NodeId, Uio};
 type Named = Option<(Weak<Vnode>, Box<[u8]>)>;
 
 /// Vnode locks nest parent before child, and unrelated ones by address
-/// (docs/VFS.md §5), which the witness cannot see.
+/// (docs/storage/vfs.md §5), which the witness cannot see.
 static VNODE: LockClass = LockClass::new_dup_ok("vnode", 340);
 
 /// What a vnode holds.

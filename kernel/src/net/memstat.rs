@@ -39,7 +39,7 @@ fn record(name: &str, s: zone::Stats) -> UmaTypeHeader {
     }
 }
 
-/// The mbuf zones, then the heap's (ADR-0024: `Files`, `pipe`, ...), each
+/// The mbuf zones, then the heap's (docs/kernel/memory.md §1.3: `Files`, `pipe`, ...), each
 /// with its objects out of its slabs as the allocations.
 fn zones() -> Vec<UmaTypeHeader> {
     let r = |z: &zone::Zone| record(z.name(), z.stats());

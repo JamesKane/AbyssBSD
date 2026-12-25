@@ -317,7 +317,7 @@ impl Komeda {
         };
         // The unit's streams get one translated context; the firmware's
         // framebuffer (an RMR range) is mapped to itself in it before the
-        // streams switch from bypass (docs/IOMMU.md §4.9), so a display
+        // streams switch from bypass (docs/drivers/iommu.md §4.9), so a display
         // scanning it out keeps scanning.
         let tag = cx.dma_tag(constraints)?;
         if !any_lit {
@@ -442,7 +442,7 @@ impl Driver for Komeda {
         }
         // What the connector sees, for the console log, and the screen it
         // shows is the one the firmware's framebuffer card stands for: that
-        // card goes (docs/GRAPHICS.md §7.5).
+        // card goes (docs/graphics/overview.md §7.5).
         let connected = self.connector.detect() == drm::kms::Connection::Connected;
         let modes = self.connector.modes();
         let first = modes

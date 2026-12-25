@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Signal processing for the sound engine (docs/AUDIO.md §4.6): sample formats, the channel matrix,
+//! Signal processing for the sound engine (docs/devices/audio.md §4.6): sample formats, the channel matrix,
 //! volume, mixing and rate conversion. Pure functions over slices, no `unsafe`.
 //!
 //! Every stage works on interleaved frames of signed 32-bit full-scale samples (`i32::MIN..=i32::MAX`

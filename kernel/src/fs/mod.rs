@@ -535,7 +535,7 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         inotify::sysctl_init(t, vfs);
         // NFSv4 access control lists follow PSARC/2010/029 (`vfs::acl_nfs4`); the old draft
         // semantics FreeBSD can switch to are not implemented, so only 0 is taken
-        // (docs/compat-deviations.md). FreeBSD's tests read it to choose their file.
+        // (docs/overview/deviations.md). FreeBSD's tests read it to choose their file.
         t.add_writable(
             vfs,
             sysctl::Number::Auto,

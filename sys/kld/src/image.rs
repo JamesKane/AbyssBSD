@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A module file checked and relocated (docs/MODULES.md §7.1, steps 2 to 4).
+//! A module file checked and relocated (docs/drivers/modules.md §7.1, steps 2 to 4).
 //!
 //! The file is untrusted until this has accepted it: every offset is checked, and a malformed one
 //! is an error, never a panic. What is produced is the image as it is to be mapped, relocated in a

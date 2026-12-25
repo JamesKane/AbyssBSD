@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Socket system calls on internet sockets (docs/MULTIUSER.md §8.4): the
+//! Socket system calls on internet sockets (docs/net/networking.md §14): the
 //! `AF_INET` and `AF_INET6` halves of `socket`, `bind`, `connect`,
 //! `listen`, `accept`, `send*`, `recv*`, `shutdown`, `getsockname`,
 //! `getpeername`, and the option calls, which `socket.rs` hands an

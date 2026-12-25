@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! UNIX-domain sockets (docs/MULTIUSER.md §8): the socket layer's state
+//! UNIX-domain sockets (docs/kernel/processes.md §8): the socket layer's state
 //! and buffers, and the local protocol's stream, seqpacket, and datagram
 //! sockets, as FreeBSD's `uipc_usrreq.c` implements them.
 //!

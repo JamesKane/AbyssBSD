@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Events: how a thread waits for any of several objects (docs/MULTIUSER.md
+//! Events: how a thread waits for any of several objects (docs/kernel/processes.md
 //! §7).
 //!
 //! Every object that can be waited on owns a [`Notify`]: the threads
@@ -45,7 +45,7 @@ pub use user::{KqueueFilter, UserFilter};
 /// `KQ_NEVENTS`: how many events a scan collects between copies out.
 pub const KQ_NEVENTS: usize = 8;
 
-/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+/// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(
         alloc::vec::Vec::<alloc::sync::Arc<dyn crate::notify::Wake>>::push,

@@ -364,7 +364,7 @@ unsafe extern "C" fn secpolicy_zinject(c: *const Cred) -> c_int {
     unsafe { check(c, Priv::ZfsInject) }
 }
 
-/// Keeping set-id bits is a matter for a mounted file system (ZFS.md §8 step 6): refused.
+/// Keeping set-id bits is a matter for a mounted file system (docs/storage/zfs.md §8): refused.
 #[unsafe(no_mangle)]
 extern "C" fn secpolicy_vnode_setid_retain(
     _znode: *const c_void,

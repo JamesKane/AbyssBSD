@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `pflog.ko`: the `pflog` interfaces, on which `pf.ko` tells what it logged
-//! (docs/PF.md). They are the kernel's own (`net::pflog`), so that none of
+//! (docs/net/pf.md). They are the kernel's own (`net::pflog`), so that none of
 //! this module's code is left in one; it says from when until when there are
 //! any.
 //!

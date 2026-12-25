@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // What the window and `abyss-install --serve` say to each other
-// (docs/INSTALLER.md §5.7), as bytes. A stream socket carries frames: a
+// (docs/system/installer.md §4.6), as bytes. A stream socket carries frames: a
 // four-byte big-endian length, then the body. A request is one frame; its
 // answers are frames until a final one (`isFinal`).
 //
-// The plan travels as the property list of §5.2. Everything else is fields:
+// The plan travels as the property list of §4.2. Everything else is fields:
 // integers big-endian, a string as a four-byte length and UTF-8, an optional
 // as a byte (0 absent, 1 present) before its value, a list as a four-byte
 // count before its items. Decoding never trusts a length: each is checked

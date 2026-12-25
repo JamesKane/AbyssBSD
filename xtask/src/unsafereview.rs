@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `cargo xtask unsafe-review`: which modules' `unsafe` code changed since
-//! it was reviewed (docs/UNSAFE-REVIEW.md).
+//! it was reviewed (docs/dev/unsafe-review.md).
 //!
-//! The record, `docs/unsafe-review.tsv`, has one line per source file with
+//! The record, `docs/dev/unsafe-review.tsv`, has one line per source file with
 //! `unsafe` code under the directories the kernel and the loader are built
 //! from: its path, a digest of its unsafe code, the number of sites, the
 //! commit it was reviewed at, and who or what reviewed it. The digest
@@ -11,7 +11,7 @@
 //! `global_asm!`, without comments and with white space folded: a change
 //! to any of them makes the file's line stale, and so does a file with
 //! unsafe code and no line. `cargo xtask check` fails on either, and on a
-//! file with no section in docs/UNSAFE-REVIEW.md.
+//! file with no section in docs/dev/unsafe-review.md.
 //!
 //! ```text
 //! cargo xtask unsafe-review                      # what is stale or missing
@@ -33,8 +33,8 @@ use crate::util::{self, Result};
 const ROOTS: &[&str] = &[
     "arch", "boot", "drivers", "kernel", "lib", "modules", "platform", "sys",
 ];
-const RECORD: &str = "docs/unsafe-review.tsv";
-const NOTES: &str = "docs/UNSAFE-REVIEW.md";
+const RECORD: &str = "docs/dev/unsafe-review.tsv";
+const NOTES: &str = "docs/dev/unsafe-review.md";
 const SKIP_DIRS: &[&str] = &["target", "build", ".git", ".cargo"];
 
 /// One file's line in the record.

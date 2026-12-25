@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# zfs.ko (docs/ZFS.md): the entry and module context. `cargo xtask` links it with the porting
+# zfs.ko (docs/storage/zfs.md): the entry and module context. `cargo xtask` links it with the porting
 # layer and OpenZFS's C.
 [lib]
 name = "module_zfs"

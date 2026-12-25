@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! FAT12/16/32 with VFAT long names (docs/VFS.md §10.4): the engine behind
+//! FAT12/16/32 with VFAT long names (docs/storage/vfs.md §10.4): the engine behind
 //! the kernel's msdosfs, over [`BlockIo`] as `lib/fs/ufs` is.
 //!
 //! [`Fat`] holds the geometry, read from the boot sector with FreeBSD's

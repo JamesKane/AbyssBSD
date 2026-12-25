@@ -14,7 +14,7 @@
 //! the specification is the reference (virtio 1.2 §5.7), and FreeBSD's
 //! graphics ports give the user interface.
 //!
-//! Behavior reference: `docs/GRAPHICS.md` §9.
+//! Behavior reference: `docs/graphics/overview.md` §9.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -618,7 +618,7 @@ impl Driver for VtGpu {
             card.unregister(cx.sleepable());
         }
         // The device lets go of every buffer, and answers nothing more. If it
-        // does not say so, its transport tells the framework (DRIVER-MODEL.md
+        // does not say so, its transport tells the framework (docs/drivers/model.md
         // §8.4), and the queues keep what it has.
         self.dev.reset();
         let stopped = self.dev.status() == 0;

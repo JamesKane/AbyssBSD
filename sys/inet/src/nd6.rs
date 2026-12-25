@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Neighbor discovery (docs/NETWORKING.md §7, §8): the IPv6 entries of the
+//! Neighbor discovery (docs/net/networking.md §7, §8): the IPv6 entries of the
 //! link-layer table with neighbor unreachability detection's states and
 //! timers, neighbor solicitations and advertisements in and out, address
 //! resolution with a queue of packets held for it, duplicate address

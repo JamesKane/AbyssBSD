@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: CDDL-1.0 */
 /*
- * Volumes as providers (docs/ZFS-Z3.md §5.4).
+ * Volumes as providers (docs/storage/zfs.md §10).
  *
  * The portable zvol.c keeps the volumes' names, locks and lifetimes; this file is the
  * platform half, as FreeBSD's module/os/freebsd/zfs/zvol_os.c is, with the provider made by

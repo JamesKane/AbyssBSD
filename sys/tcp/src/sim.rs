@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A simulated network (docs/NETWORKING.md §16.1): two hosts, a client
+//! A simulated network (docs/net/networking.md §16.1): two hosts, a client
 //! and a server with a listener, joined by a link with a delay, a rate,
 //! and a rule for which packets it loses, on a virtual clock, so a
 //! scenario (a lost SYN-ACK, a SACK hole, a zero window) replays exactly.

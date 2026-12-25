@@ -5,7 +5,7 @@ description: Write or port a device driver for AbyssBSD, from finding allowed so
 
 # Write a driver
 
-`docs/DRIVER-ONBOARDING.md` is the guide: read it once in full, and `docs/DRIVER-MODEL.md` where it points. This is
+`docs/drivers/writing-drivers.md` is the guide: read it once in full, and `docs/drivers/model.md` where it points. This is
 the order to work in, and what the guide does not say or what has gone wrong since.
 
 ## 1. Sources: settle this before opening anything
@@ -32,7 +32,7 @@ Begin `src/lib.rs` with a `Behavior reference:` line that names what was used.
 - From FreeBSD's driver write down the contract: the name, IDs and their priority, `%desc`, children, `/dev` nodes,
   sysctls, boot lines, quirks. Userland must not be able to tell the difference.
 - Which kernels get it? The architectures FreeBSD builds it for; a plug-in PCIe or USB device goes in every table.
-- Built in or a module? `docs/MODULES.md` §5.1. Default: built in, unless it is large and not needed to mount root.
+- Built in or a module? `docs/drivers/modules.md` §5.1. Default: built in, unless it is large and not needed to mount root.
 
 ## 3. Logic first, on the host
 
@@ -48,7 +48,7 @@ Treat all that the device says as untrusted: bound each index and length, bound 
 - **Reset the chip before turning bus mastering on.** Firmware may have left it running with addresses of its own.
 - **Order Arm's accesses.** After enabling memory decoding, or between accesses to different blocks, a read back is not
   a barrier. Use the framework's calls; x86 and QEMU hide the mistake.
-- **`stop` must stop DMA and confirm it** (`docs/DRIVER-MODEL.md` §8.4). Ask `StopCx::has_stopped`; if the device does
+- **`stop` must stop DMA and confirm it** (`docs/drivers/model.md` §8.4). Ask `StopCx::has_stopped`; if the device does
   not confirm, report `still_running`, so that its memory is held back and not reused.
 - Install handlers and publish in `start`, not in `attach`.
 - Log a failed attach with its reason. A device that waits for a supplier with no driver must say so.
@@ -61,10 +61,10 @@ Treat all that the device says as untrusted: bound each index and length, bound 
 - [ ] `kernel/table/src/tests.rs`: the captured machine's device gets this driver; the lists of drivers per architecture
 - [ ] A module instead: `modules/<name>/`, and `MODULES` in `xtask/src/module.rs` with the module's own crates
 - [ ] New ioctls or structures: `lib/base/abi` with layouts, `cargo xtask --remote abi-check`, a program in `tests/user`
-- [ ] `docs/HARDWARE.md`'s driver matrix, with its status words used exactly: a driver that has not run on its hardware
+- [ ] `docs/hardware/platforms.md`'s driver matrix, with its status words used exactly: a driver that has not run on its hardware
       is **Experimental**, and the row says so
-- [ ] `docs/compat-deviations.md`, if anything differs or FreeBSD has no such driver
-- [ ] The backlog's row, if it had one
+- [ ] `docs/overview/deviations.md`, if anything differs or FreeBSD has no such driver
+- [ ] The open item in `docs/overview/roadmap.md` §5, if it had one
 
 ## 6. Check
 

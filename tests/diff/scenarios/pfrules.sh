@@ -1,4 +1,4 @@
-# pf(4) rules without states (docs/PF.md F2): what passes between two VNET jails, how pfctl(8) shows the rules, what
+# pf(4) rules without states (docs/net/pf.md F2): what passes between two VNET jails, how pfctl(8) shows the rules, what
 # they counted, and anchors.
 kldload -n if_epair 2> /dev/null
 kldload pf

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `ktest_nodep.ko`: a module that depends on one there is not, for the load that must fail
-//! (docs/MODULES.md §9).
+//! (docs/drivers/modules.md §9).
 
 #![no_std]
 

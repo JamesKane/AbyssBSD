@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * uaudio_unplug: a USB audio device pulled out while a program plays on it (docs/AUDIO.md
+ * uaudio_unplug: a USB audio device pulled out while a program plays on it (docs/devices/audio.md
  * stage A5). Runs only in the case that sets `abyss.test.unplug` (`x86_64-uaudio-unplug`), where
  * `cargo xtask test` unplugs the device when this program prints "uaudio-unplug: now". The
  * program must see its writes fail (not hang), be able to close the descriptor, and then find the

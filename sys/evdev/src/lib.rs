@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! evdev (USB.md §6.3): input devices as `/dev/input/event*`, FreeBSD's
+//! evdev (docs/devices/usb-input-vt.md §6.3): input devices as `/dev/input/event*`, FreeBSD's
 //! evdev ABI.
 //!
 //! A driver describes its device with a [`Builder`] (name, identity, the

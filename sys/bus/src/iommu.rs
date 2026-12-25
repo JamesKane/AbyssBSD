@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! What firmware says about a device's DMA and an IOMMU: the unit that
-//! translates it and the streams it uses there (docs/IOMMU.md §4.4).
+//! translates it and the streams it uses there (docs/drivers/iommu.md §4.4).
 //!
 //! A bus records a [`Translation`] on a node with
 //! [`crate::StartCx::set_dma_translation`], as it records `_CCA` with
@@ -21,7 +21,7 @@
 //! direct or bounce. A stream no device asked for stays invalid: its DMA
 //! aborts. When a PCI function's requester first gets a translated
 //! context, the function's bus hears of it ([`RequesterHook`]): PCIe
-//! relaxed ordering goes off (docs/IOMMU.md §4.4).
+//! relaxed ordering goes off (docs/drivers/iommu.md §4.4).
 //!
 //! Behavior reference: sys/dev/iommu/busdma_iommu.c (`iommu_get_requester`,
 //! `iommu_get_dev_ctx`), sys/arm64/acpica/acpi_iort.c.
@@ -241,7 +241,7 @@ pub enum Translation {
         /// Requester ID to stream.
         map: Vec<IdMap>,
         /// The host bridge's memory windows at their bus addresses
-        /// (start, length): never IOVAs (docs/IOMMU.md §4.6).
+        /// (start, length): never IOVAs (docs/drivers/iommu.md §4.6).
         windows: Vec<(u64, u64)>,
     },
     /// A device firmware names (an IORT named component), with the

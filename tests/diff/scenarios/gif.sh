@@ -1,4 +1,4 @@
-# gif(4) (docs/NET-INTERFACES.md): tunnels between two VNET jails joined by an epair, over IPv4 and IPv6; what is refused;
+# gif(4) (docs/net/interfaces.md): tunnels between two VNET jails joined by an epair, over IPv4 and IPv6; what is refused;
 # when one runs; what goes over the wire; options, link flags, a tunnel in a tunnel, a routing table of its own, bridges
 # joined by EtherIP; moved and destroyed.
 kldload -n if_gif 2> /dev/null

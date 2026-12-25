@@ -53,7 +53,7 @@ impl core::fmt::Debug for PciBusData {
 ///
 /// The bus owns the header (BARs, command, bus numbers, the interrupt
 /// line), the capability list's links, and the MSI and MSI-X capabilities
-/// (DRIVER-MODEL.md §5): drivers read anything, write only
+/// (docs/drivers/model.md §5): drivers read anything, write only
 /// device-specific registers, and turn on decoding and bus mastering, and
 /// message-signalled interrupts, through the bus.
 pub struct PciChild {
@@ -355,7 +355,7 @@ pub fn msix_lines(
         .ok_or(crate::msi::MsiError::NoCapability)?;
     // A message is a write to memory: the function's IOMMU context comes
     // first, made here if the driver has no DMA tag yet, and a translated
-    // one maps the doorbell (docs/IOMMU.md §4.8; FreeBSD's
+    // one maps the doorbell (docs/drivers/iommu.md §4.8; FreeBSD's
     // `MSI_IOMMU_INIT` in `intr_alloc_msix`, whose failure fails the
     // allocation).
     let ctx = cx
@@ -400,7 +400,7 @@ const RELAXED_ORD_ENABLE: u16 = 1 << 4;
 /// A translated function keeps its writes in order: with relaxed
 /// ordering an NVMe completion could reach memory before the last of its
 /// data, and the buffer be unmapped on the completion with the data
-/// still in flight (the board port's `db2f0538c8b`, docs/IOMMU.md §4.4).
+/// still in flight (the board port's `db2f0538c8b`, docs/drivers/iommu.md §4.4).
 /// `hw.iommu.relaxed_ordering=1` keeps it. The bit is cleared in the
 /// function itself; nothing restores a saved configuration over it yet.
 impl bus::iommu::RequesterHook for PciChild {

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# The differential tests' normalizer (docs/BUILD-AND-TEST.md): what two
+# The differential tests' normalizer (docs/dev/build-and-test.md): what two
 # machines legitimately print differently is masked, and nothing else.
 # Both sides run it with FreeBSD's own awk, so their outputs compare line
 # for line.

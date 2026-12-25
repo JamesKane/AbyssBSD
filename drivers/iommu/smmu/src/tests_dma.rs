@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Translated DMA end to end on the host (docs/IOMMU.md §7, §8 stage 3):
+//! Translated DMA end to end on the host (docs/drivers/iommu.md §4.5, §7):
 //! `vm::dma`'s IOMMU backend over `sys/iommu`'s domains over this driver's
 //! unit over the SMMU model, all in one memory. The CPU side reaches it
 //! as `DmaMemory` (so the domains' page-table writes are the kernel's
@@ -488,7 +488,7 @@ fn heap_buffers_bounce_unless_whole_pages() {
 fn constraints_apply_to_bus_addresses() {
     let r = Rig::new(coherent());
     // The high region: a page above the 32 bits the tag allows, mapped
-    // below them (the reason for all this, docs/IOMMU.md §1.1).
+    // below them (the reason for all this, docs/drivers/iommu.md §1.1).
     let tag = r.tag(
         0x10,
         DmaConstraints {
@@ -657,7 +657,7 @@ fn the_doorbell_is_mapped_once() {
     r.assert_clean();
 }
 
-/// A message as the PCI layer composes it (docs/IOMMU.md §4.8, §17):
+/// A message as the PCI layer composes it (docs/drivers/iommu.md §4.8, §4.8):
 /// enabling messages maps the doorbell page holding `GITS_TRANSLATER`
 /// (FreeBSD's `iommu_map_msi`), connecting moves the composed address
 /// into that mapping (`iommu_translate_msi`). The function's write to the

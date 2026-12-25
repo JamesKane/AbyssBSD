@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A read-only reader of OpenZFS pools, for the boot loader (docs/ZFS-Z4.md).
+//! A read-only reader of OpenZFS pools, for the boot loader (docs/storage/zfs.md).
 //!
 //! It reads what a ZFS root needs: the vdev labels and the newest uberblock, the block tree with
 //! its checksums and decompression, the meta object set and the DSL's directories and datasets,

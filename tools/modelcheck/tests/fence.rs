@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The model of `drm::fence` (docs/GRAPHICS.md §5.3): the kernel's own
+//! The model of `drm::fence` (docs/graphics/overview.md §5.3): the kernel's own
 //! `Completion` and `Completer`, over the checker's atomics.
 //!
 //! What must hold: whoever asks to be told of a fence is told, whenever it

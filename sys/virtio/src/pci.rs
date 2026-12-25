@@ -196,7 +196,7 @@ impl VirtioPci {
         let mut msix = Vec::new();
         let mut irqs = Vec::new();
         // The function's messages go through its IOMMU context (docs/
-        // IOMMU.md §4.8), which this, the function's first DMA, makes. The
+        // docs/drivers/iommu.md §4.8), which this, the function's first DMA, makes. The
         // context is the one its device's DMA will want: a device that
         // does not accept platform translation uses physical addresses
         // (§4.4), so its stream passes through and its messages go to the

@@ -26,7 +26,7 @@
 //!   kernel has reused, is `ENOENT`. It copies `table_len` bytes, where
 //!   FreeBSD copies `buf_len` (past its buffer when `buf_len` is larger).
 //!
-//! See docs/compat-deviations.md.
+//! See docs/overview/deviations.md.
 //!
 //! Behavior reference: sys/dev/efidev/efidev.c, sys/dev/efidev/efirt.c.
 

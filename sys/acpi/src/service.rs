@@ -4,7 +4,7 @@
 //!
 //! The interpreter is single-threaded, so serializing on one thread costs
 //! nothing, and that thread gets a stack sized for the deepest firmware we
-//! know (the Radxa Q8B's AML needs about 13 KiB; DRIVER-MODEL.md §5.1).
+//! know (the Radxa Q8B's AML needs about 13 KiB; docs/drivers/model.md §5.1).
 //!
 //! `Notify` from AML is queued while a job runs and delivered to the
 //! node's handlers after it, still on the AML thread: handlers must not
@@ -47,10 +47,10 @@ pub struct Service {
     /// The address-space handlers drivers installed.
     regions: Handlers,
     /// The strings `_OSI` answers true to: FreeBSD's defaults after the
-    /// platforms' changes (ADR-0027).
+    /// platforms' changes (docs/drivers/modules.md §10.1).
     osi: Vec<String>,
     /// The device properties the applying platforms state, with the
-    /// platform's name (ADR-0027 §3).
+    /// platform's name (docs/drivers/modules.md §10.1 §3).
     properties: Vec<(&'static str, &'static acpi_platform::DeviceProperty)>,
 }
 
@@ -160,7 +160,7 @@ pub fn init(ops: &'static dyn Ops, s: &Sleepable) -> Option<LoadSummary> {
 
 /// FreeBSD's `_OSI` strings after every applying platform's changes,
 /// decided before the DSDT loads, since firmware's `_INI` methods read
-/// them (ADR-0027 §2). Logs what changed.
+/// them (docs/drivers/modules.md §10.1 §2). Logs what changed.
 fn osi_interfaces(ops: &'static dyn Ops) -> Vec<String> {
     // A tunable is an integer, as FreeBSD's `TUNABLE_INT`; one that does
     // not parse leaves the default, as `getenv_int` failing does.

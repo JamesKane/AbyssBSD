@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A D700's half of the render interface ([`crate::amd::render`]; docs/GRAPHICS.md
-//! section 18.31), over engines that a trigger of [`super::engines`] brought
+//! A D700's half of the render interface ([`crate::amd::render`]; docs/graphics/southern-islands.md
+//! §11), over engines that a trigger of [`super::engines`] brought
 //! up: page tables and buffers in video memory, and jobs on its five rings.
 //! The packets and the checks are `amdgpu::si::frame`'s.
 //!

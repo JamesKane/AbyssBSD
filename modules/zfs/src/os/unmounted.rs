@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! What the portable code asks of mounted file systems and of volumes' device nodes, answered
-//! while there are neither (ZFS.md §5.7): no file system is found, held or busy, and no volume
+//! while there are neither (docs/storage/zfs.md §5.3): no file system is found, held or busy, and no volume
 //! has a node. Mounting is stage Z2's and volumes' nodes are Z3's.
 //!
 //! Behavior reference: sys/contrib/openzfs/module/os/freebsd/zfs/zfs_ioctl_os.c, zfs_vfsops.c,

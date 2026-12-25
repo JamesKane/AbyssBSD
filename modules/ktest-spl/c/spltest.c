@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /*
- * The porting layer's test (docs/ZFS.md §8 step 3), in C against the headers OpenZFS is
+ * The porting layer's test (docs/storage/zfs.md §4), in C against the headers OpenZFS is
  * compiled with: ktest_spl.ko's load runs spltest_run, which returns 0 or the line that
  * failed, and its unload runs spltest_unload.
  */

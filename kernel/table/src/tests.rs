@@ -340,7 +340,7 @@ fn the_tables_share_the_common_drivers() {
 }
 
 /// No device of a corpus machine is matched only by a driver of another
-/// ISA's table: that driver would be in the wrong table (MODULES.md §3.2).
+/// ISA's table: that driver would be in the wrong table (docs/drivers/modules.md §3.2).
 #[test]
 fn every_driver_is_in_its_machines_table() {
     let matches = |drivers: &[DriverDecl], ident: &AcpiIdent| {
@@ -415,7 +415,7 @@ fn a_duplicate_is_caught() {
 }
 
 /// Every corpus machine with every platform its ISA's kernel builds in,
-/// as the kernel builds its graph (ADR-0020): at most one platform claims a machine,
+/// as the kernel builds its graph (docs/drivers/modules.md §10): at most one platform claims a machine,
 /// no required or power edge closes a cycle, every `_DSD` reference is
 /// classified, and every platform entry reads.
 #[test]
@@ -578,7 +578,7 @@ fn nothing_with_a_driver_waits_forever() {
     ];
     // The Orange Pi 6 Plus: the DisplayPort transmitter of unit 2 (the
     // eDP port) waits for its panel (`CIXH5040`), whose driver is not
-    // built (docs/GRAPHICS.md §15.3). And the TPM on its SPI bus, which has
+    // built (docs/graphics/sky1-display.md §5). And the TPM on its SPI bus, which has
     // no driver; its firmware gives no `TPM2` table, so `tpmtis` would
     // decline it, as FreeBSD's drivers do.
     let opi6p = alloc::vec![

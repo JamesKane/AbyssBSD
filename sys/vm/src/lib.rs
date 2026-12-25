@@ -132,7 +132,7 @@ impl Order {
 /// Number of buddy orders.
 pub const ORDERS: usize = Order::MAX.index() + 1;
 
-/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+/// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
     dma::exports();
     export::keep!(

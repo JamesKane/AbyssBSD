@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Path lookup (FreeBSD's `namei`) over a [`Namespace`]: file systems
-//! mounted on directories of others (docs/VFS.md §6.3).
+//! mounted on directories of others (docs/storage/vfs.md §6.3).
 //!
 //! A path is looked up a component at a time from the root (absolute) or
 //! the starting directory (relative). Empty components and `.` stay put;
@@ -808,7 +808,7 @@ enum Fast {
 }
 
 impl Namespace {
-    /// The lockless walk (docs/VFS.md §6.2, FreeBSD's `cache_fplookup`):
+    /// The lockless walk (docs/storage/vfs.md §6.2, FreeBSD's `cache_fplookup`):
     /// the whole path in one epoch section, with no lock and no reference
     /// taken but on the vnode found. A name the cache does not know hands
     /// the locked walk the directory it is in ([`Fast::Resume`]); the locked

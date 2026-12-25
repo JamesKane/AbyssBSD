@@ -10,7 +10,7 @@
 //! (the trace's first 53 lines on each GPU), then what it reads later that
 //! sets what is written, three registers the trace did not log, and what
 //! shows whether the setup the reference does before power management starts
-//! is already there (docs/GRAPHICS.md section 18.22). Two of
+//! is already there (docs/graphics/southern-islands.md §8). Two of
 //! the reference's early reads are not made: the PCI Express port register
 //! and `MC_SEQ_IO_DEBUG_DATA` are each reached only by writing an index
 //! register first.

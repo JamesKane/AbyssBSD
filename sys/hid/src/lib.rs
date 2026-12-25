@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! HID as a bus (USB.md §6.1): `hidbus`, with one child per top-level
+//! HID as a bus (docs/devices/usb-input-vt.md §6.1): `hidbus`, with one child per top-level
 //! collection of the report descriptor, over a [`HidTransport`]; and
 //! `usbhid`, the USB transport.
 //!

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // The socket's requests and answers as bytes, and the server's decisions
-// (docs/INSTALLER.md §5.7): the peer check, the machine as the window sees
+// (docs/system/installer.md §4.6): the peer check, the machine as the window sees
 // it, check and install with their events, one install at a time, and the
 // password hash never in an answer.
 

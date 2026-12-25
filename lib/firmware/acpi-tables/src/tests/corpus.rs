@@ -29,7 +29,7 @@ macro_rules! opi6p {
 }
 
 /// The Mac Pro (Late 2013)'s tables (Apple's EFI, ACPI 2.0 tables and a
-/// revision 4 FADT: the first pre-ACPI-5.0 machine; ADR-0023).
+/// revision 4 FADT: the first pre-ACPI-5.0 machine; docs/hardware/platforms.md §1).
 macro_rules! macpro {
     ($name:literal) => {
         Mem(include_bytes!(concat!("../../../../../tests/corpus/acpi/macpro61/", $name)).to_vec())
@@ -413,7 +413,7 @@ fn opi6p_fadt_psci_over_smc() {
     assert_eq!(f.facs(), None);
 }
 
-/// No memory-mapped timer (HARDWARE.md §4), and the SBSA watchdog.
+/// No memory-mapped timer (docs/hardware/platforms.md §4), and the SBSA watchdog.
 #[test]
 fn opi6p_gtdt() {
     let m = opi6p!("gtdt.dat");
@@ -472,7 +472,7 @@ fn opi6p_mcfg_windows() {
     assert!(r.iter().all(|r| r.base == 0x2000_0000));
 }
 
-/// The bring-up console (HARDWARE.md §4): no SPCR, so DBG2's PL011.
+/// The bring-up console (docs/hardware/platforms.md §4): no SPCR, so DBG2's PL011.
 #[test]
 fn opi6p_dbg2_console() {
     let m = opi6p!("dbg2.dat");

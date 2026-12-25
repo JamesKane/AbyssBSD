@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! QEMU's `edu` device (QEMU's `docs/specs/edu.rst`), which exists to be driven by a small
-//! driver: the one loadable modules are tested with (docs/MODULES.md §9). It is built only as a
+//! driver: the one loadable modules are tested with (docs/drivers/modules.md §9). It is built only as a
 //! module, and only test images install it.
 //!
 //! `/dev/edu0` takes a 32-bit number in a write, which computes its factorial and waits for the

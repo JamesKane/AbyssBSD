@@ -4,7 +4,7 @@
 //! 1 kHz sine at 48 kHz, 16 bits, stereo, and log what the hardware shows
 //! (the link position moving, the pin's presence, the stream status).
 //!
-//! This is the stream half of docs/AUDIO.md stage A2, with no sound engine:
+//! This is the stream half of docs/devices/audio.md §7.2, with no sound engine:
 //! it proves a codec's path from memory to the connector (for the Radeon's
 //! HDMI codec, to the monitor) and is the driver a `PcmHw` later wraps.
 //!

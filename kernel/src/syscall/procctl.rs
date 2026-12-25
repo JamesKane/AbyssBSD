@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `procctl(idtype, id, com, data)` (docs/MULTIUSER.md §10.6): reapers,
+//! `procctl(idtype, id, com, data)` (docs/kernel/processes.md §10.6): reapers,
 //! and the per-process controls kept in `p_flag2` (tracing, capability
 //! traps, ASLR, implied `PROT_MAX`, the stack gap, no new privileges, W^X,
 //! signal-exit logging) with their status queries, plus the parent-death

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! ZFS's operating-system layer (ADR-0038 decision 5): what FreeBSD keeps in
+//! ZFS's operating-system layer (docs/storage/zfs.md §3): what FreeBSD keeps in
 //! `module/os/freebsd`, with those files as the behavior reference. Each file here says which.
 //!
 //! What C calls is exported by its C name; the porting layer's stubs hold the names not

@@ -1,4 +1,4 @@
-# Orange Pi 6 Plus, stock FreeBSD (uname -rm, date, then the settings HARDENING.md section 3 reads)
+# Orange Pi 6 Plus, stock FreeBSD (uname -rm, date, then the settings docs/kernel/hardening.md §3 reads)
 16.0-CURRENT arm64
 2026-12-03T11:17Z
 hw.feat.feat_ssbs_missing: 0

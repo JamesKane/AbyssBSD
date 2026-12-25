@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! ICMPv6 (docs/NETWORKING.md §8): echo replies, errors about this host's
+//! ICMPv6 (docs/net/networking.md §8): echo replies, errors about this host's
 //! packets passed to their protocols (path MTU from packet too big),
 //! neighbor discovery's and MLD's messages to them, every message to the
 //! raw ICMPv6 sockets whose filters pass it, and the errors this host

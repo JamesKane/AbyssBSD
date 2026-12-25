@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # The `boot` component on the X870E, on stock FreeBSD 15.1 or on AbyssBSD
-# (docs/PERFORMANCE.md §4): the on-machine half of `perf-x870e.sh WORKDIR N
+# (docs/dev/performance.md §4): the on-machine half of `perf-x870e.sh WORKDIR N
 # boot`. The machine has no serial console to time a boot on, so this reads
 # the boot that just happened (ubench's `boot` suite: kernel start to the
 # first getty, which prints `login:`). Each side boots

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `lagg`: several Ethernet interfaces, its ports, as one
-//! (docs/NET-INTERFACES.md §4). What it sends goes out of a port that its
+//! (docs/net/interfaces.md §4). What it sends goes out of a port that its
 //! protocol chooses; what its ports receive comes in on it. The ports take
 //! its address, its MTU, and the capabilities that all of them have, and go
 //! up and down with it.

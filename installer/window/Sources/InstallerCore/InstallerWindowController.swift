@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The Installer's window (docs/INSTALLER.md §5.7), as Jaguar's Installer lays
+// The Installer's window (docs/system/installer.md §4.6), as Jaguar's Installer lays
 // it out (references `welcome`, `licence-1…3`, `copying-1…6`, `complete`;
 // installer/refcheck/): the steps down the left, the step's title, a framed
 // box with the step in it, Go Back and Continue. Apple's X watermark is not

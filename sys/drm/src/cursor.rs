@@ -5,7 +5,7 @@
 //! the core's own, and goes when the next image replaces it.
 //!
 //! Behavior reference: the calls as a program sees them
-//! (`drm_mode_cursor_universal`); docs/GRAPHICS.md §5.
+//! (`drm_mode_cursor_universal`); docs/graphics/overview.md §5.
 
 use abi::drm::*;
 use abi::errno::Errno;

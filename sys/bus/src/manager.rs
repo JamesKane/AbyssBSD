@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The device manager: the node table, matching, the dependency graph,
-//! attach workers, and the detach protocol (DRIVER-MODEL.md §4–§6, §10).
+//! attach workers, and the detach protocol (docs/drivers/model.md §4–§6, §10).
 //!
 //! - A node is matched as soon as its bus adds it, and its unit is chosen
 //!   then, so names never depend on attach timing.
@@ -107,7 +107,7 @@ struct Node {
     lent_to_kept: bool,
 }
 
-/// The providers a node's driver published (DRIVER-MODEL.md §9.3).
+/// The providers a node's driver published (docs/drivers/model.md §9.3).
 #[derive(Default)]
 struct Provides {
     clocks: Option<Arc<ClockSource>>,
@@ -161,7 +161,7 @@ pub(crate) enum Provided {
     Iommu(Arc<crate::iommu::IommuSource>),
 }
 
-/// Starts run in tree order (DRIVER-MODEL.md §4.3): a bus adds children
+/// Starts run in tree order (docs/drivers/model.md §4.3): a bus adds children
 /// in `start`, and they are matched (their units chosen) as they are
 /// added, so starting in depth-first order gives every device the unit
 /// FreeBSD's serial attach would. Attaches still run in parallel.
@@ -210,7 +210,7 @@ struct Topology {
     graph: Graph<u32>,
     /// Firmware dependencies of namespace objects no node claims yet,
     /// by the consumer's path: a PCI function's ACPI companion
-    /// (DRIVER-MODEL.md §5.2), applied when the PCI bus adds the function.
+    /// (docs/drivers/model.md §5.2), applied when the PCI bus adds the function.
     companion_deps: Vec<CompanionDep>,
 }
 
@@ -339,7 +339,7 @@ pub struct Manager {
     disabled_hint: fn(&str, u32) -> bool,
     topo: SxLock<Topology>,
     /// The device a kernel dump needs to the end: shut down after every other
-    /// (docs/DUMP.md §6).
+    /// (docs/kernel/dumps.md §6).
     shutdown_last: SpinLock<Option<DeviceId>>,
     /// Nodes waiting for a worker.
     jobs: SpinLock<VecDeque<Job>>,
@@ -619,7 +619,7 @@ impl Manager {
         self.generation.load(Ordering::Relaxed)
     }
 
-    /// Grants `r` (DRIVER-MODEL.md §8.1): refused if another grant holds
+    /// Grants `r` (docs/drivers/model.md §8.1): refused if another grant holds
     /// part of it outside a declared-shared range, or if AML touches it
     /// and the driver did not ask knowingly (`firmware_ok`).
     pub(crate) fn claim(&self, r: Range, firmware_ok: bool) -> Result<Sharing, ResourceError> {
@@ -1223,7 +1223,7 @@ impl Manager {
 
     /// Gives `id`'s requester its context on the IOMMU unit that
     /// translates it, if one does and has published its provider
-    /// (docs/IOMMU.md §4.4), and returns it. `None` for a node without a
+    /// (docs/drivers/iommu.md §4.4), and returns it. `None` for a node without a
     /// stream (no translation, no requester ID, or an ID the root complex
     /// does not map to the unit) or whose unit is not running. When the
     /// context translates, the requester's bus hook runs, and its report
@@ -1342,7 +1342,7 @@ impl Manager {
     }
 
     /// The IOMMU translation that applies to `id`: its own record or its
-    /// nearest ancestor's (docs/IOMMU.md §4.4).
+    /// nearest ancestor's (docs/drivers/iommu.md §4.4).
     #[must_use]
     pub fn dma_translation(
         &self,
@@ -1650,7 +1650,7 @@ impl Manager {
     }
 
     /// A line for each device that has a driver and still waits for
-    /// something: what it is and what it waits for (DRIVER-MODEL.md §6.2,
+    /// something: what it is and what it waits for (docs/drivers/model.md §6.2,
     /// step 5). Without it a machine whose disk is among them only says
     /// that there is no root.
     pub fn waiting(&self, s: &Sleepable) -> Vec<String> {

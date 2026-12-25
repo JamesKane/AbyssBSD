@@ -126,7 +126,7 @@ pub(super) fn init(s: &Sleepable) {
             rw(t, n, "debug", "Debug level", &XHCI_DEBUG);
             ro(t, n, "dcepquirk", "Set to disable endpoint deconfigure command", 0);
             ro(t, n, "ctlquirk", "Set to enable control endpoint quirk", 1);
-            // UAS gets streams here (USB.md §4.4).
+            // UAS gets streams here (docs/devices/usb-input-vt.md §4.4).
             ro(t, n, "streams", "Set to enable streams mode support", 1);
         }
     });

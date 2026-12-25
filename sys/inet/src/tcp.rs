@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! TCP sockets on the wire (docs/NETWORKING.md §9.2): the socket layer of
+//! TCP sockets on the wire (docs/net/networking.md §9.2): the socket layer of
 //! FreeBSD's TCP around `sys/tcp`'s protocol.
 //!
 //! A socket's connection is a [`::tcp::Tcpcb`] kept with the socket's

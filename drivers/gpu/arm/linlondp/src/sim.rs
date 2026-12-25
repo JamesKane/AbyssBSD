@@ -4,7 +4,7 @@
 //! It is written from the same specification as the driver, so what it
 //! proves is that the driver does what the specification says and is
 //! consistent with itself, not that the silicon agrees. The questions the
-//! specification leaves open are listed in `docs/GRAPHICS.md`.
+//! specification leaves open are listed in `docs/graphics/overview.md`.
 //!
 //! The model: self-describing blocks laid out as the vendor's fixed
 //! offsets say (specification 02 §2.17); shadowed registers that go live

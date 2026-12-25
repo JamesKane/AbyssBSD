@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# Captures stage Z1's ground truth on a FreeBSD 15.1 machine with ZFS (docs/ZFS.md §8):
+# Captures stage Z1's ground truth on a FreeBSD 15.1 machine with ZFS (docs/storage/zfs.md §14):
 # the ioctls each zpool and zfs command makes, pool images to import on AbyssBSD, and
 # zdb's account of a new pool's objects.
 #

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The cache's call for vnodes back (docs/ZFS-Z2.md §5.1): `zfs_prune_task`, registered with
+//! The cache's call for vnodes back (docs/storage/zfs.md §8.1): `zfs_prune_task`, registered with
 //! `arc_add_prune_callback` at `zfs_init` as FreeBSD's is, recycles idle vnodes of ZFS's
 //! mounts so their znodes let go of the metadata the cache holds for them.
 //!

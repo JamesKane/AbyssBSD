@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Resetting a D700 (docs/GRAPHICS.md section 18.40): the PCI half of
+//! Resetting a D700 (docs/graphics/southern-islands.md §14): the PCI half of
 //! `amdgpu::si::reset`, and what the driver lets go of around it. The GPU is
 //! then as it was at power on, and its engines and power management can be
 //! started again.

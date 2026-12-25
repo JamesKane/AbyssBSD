@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The C's locks and condition variables (docs/ZFS.md §5.2): `kmutex_t`, `krwlock_t`,
+//! The C's locks and condition variables (docs/storage/zfs.md §4.2): `kmutex_t`, `krwlock_t`,
 //! `kcondvar_t` and the mount's `rmslock` are storage the C owns, with the kernel's lock in it.
 //!
 //! The witness does not record them: ZFS holds more at once than a thread's list has room for,

@@ -5,7 +5,7 @@
 //! ACPI for the CIX Sky1's controller.
 //!
 //! This is the controller and the codec's graph. Streams, the mixer and the
-//! `pcm` devices wait for the sound engine (docs/AUDIO.md, stage A2).
+//! `pcm` devices wait for the sound engine (docs/devices/audio.md §7.2).
 
 #![no_std]
 #![forbid(unsafe_code)]

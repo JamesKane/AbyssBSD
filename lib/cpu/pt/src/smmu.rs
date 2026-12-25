@@ -3,7 +3,7 @@
 //! as an SMMU walks it for a device (Arm IHI 0070 §3.4, §5.4; Arm ARM
 //! D8.3), 4 KiB granule, 48-bit input through TTB0 only.
 //!
-//! What differs from the CPU's tables (docs/IOMMU.md §4.7):
+//! What differs from the CPU's tables (docs/drivers/iommu.md §4.7):
 //!
 //! - Every leaf is reachable by unprivileged accesses (AP\[1\] set): PCIe
 //!   requests are unprivileged unless the STE overrides it, and FreeBSD's

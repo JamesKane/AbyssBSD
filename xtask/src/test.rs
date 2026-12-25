@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Test tiers and the combined `check`. See docs/BUILD-AND-TEST.md §4.
+//! Test tiers and the combined `check`. See docs/dev/build-and-test.md §4.
 
 use std::path::Path;
 use std::process::Command;
@@ -43,7 +43,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     // the differential scenarios included, still runs).
     let quick = args.take_flag("--quick");
     // The multi-user cases with an SMMUv3 translating every device
-    // (aarch64 in QEMU; docs/IOMMU.md §8 stage 4).
+    // (aarch64 in QEMU; docs/drivers/iommu.md §4.8).
     let iommu = args.take_flag("--iommu");
     // One boot-tier case, by name (`x86_64-console`).
     let only = args.take_value("--case")?;
@@ -225,7 +225,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
                 }
             }
         }
-        // The USB stick (docs/BUILD-AND-TEST.md), which only QEMU can boot,
+        // The USB stick (docs/dev/build-and-test.md), which only QEMU can boot,
         // and kernels booted once, whose machine resets.
         type Case = fn(Arch, bool) -> Result<std::result::Result<(), String>>;
         let cases: [(&'static str, Case); 8] = [
@@ -471,7 +471,7 @@ struct BootCase {
     /// aarch64 firmware at EL2, exercising the kernel's EL2 exit.
     el2: bool,
     /// aarch64: an SMMUv3 in front of the PCIe root complex
-    /// (docs/IOMMU.md §6).
+    /// (docs/drivers/iommu.md §6).
     iommu: bool,
     /// Boot twice through a warm reset and check that the loader saved the
     /// first boot's log to the ESP.
@@ -489,7 +489,7 @@ struct BootCase {
     /// more file data than there is memory.
     lowmem: bool,
     /// QEMU: an Intel HD Audio controller (`ich9-intel-hda`) with a duplex
-    /// codec on a null audio back end (docs/AUDIO.md section 7.2).
+    /// codec on a null audio back end (docs/devices/audio.md §7.2).
     audio: bool,
     /// With `audio`: QEMU's output-only codec writing a WAV file, which the run checks for the
     /// signal `tests/user/hda.c` plays; else the duplex codec on the null back end.
@@ -1012,7 +1012,7 @@ const BOOT_CASES: &[BootCase] = &[
         el2: false,
         iommu: true,
         warm_reset: false,
-        // The SMMU translating (docs/IOMMU.md §8, stages 3 and 4): every
+        // The SMMU translating (docs/drivers/iommu.md §6, stages 3 and 4): every
         // device's DMA and MSI-X messages through its own domain, the edu
         // device's stream (which no driver takes) aborting until a test
         // gives it a context. The user-memory tests are the plain case's.
@@ -1055,7 +1055,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: true,
         warm_reset: true,
         // The first boot shuts its devices down before the reset, as a
-        // reboot does, so the SMMU is quiesced (docs/IOMMU.md §4.11); the
+        // reboot does, so the SMMU is quiesced (docs/drivers/iommu.md §4.11); the
         // second runs the tests with it enabled and translating again,
         // MSI-X included.
         cmdline: "abyss.test.orderly_reset=1 abyss.test.skip=kernel::tests::user_memory",
@@ -1140,7 +1140,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: a CPU panics holding the dump device's lock: the dump is skipped. The machine reboots all the same,
-        // and the second boot finds no dump on nda0 (docs/DUMP.md §8).
+        // and the second boot finds no dump on nda0 (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=lock \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 0,
@@ -1161,7 +1161,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: the dump itself panics: the machine resets at once. The machine reboots all the same,
-        // and the second boot finds no dump on nda0 (docs/DUMP.md §8).
+        // and the second boot finds no dump on nda0 (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=panic \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 0,
@@ -1182,7 +1182,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: the controller never answers a dump command: the deadline ends it. The machine reboots all the same,
-        // and the second boot finds no dump on nda0 (docs/DUMP.md §8).
+        // and the second boot finds no dump on nda0 (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=timeout \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 0,
@@ -1203,7 +1203,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: the controller counts as failed: no command is sent. The machine reboots all the same,
-        // and the second boot finds no dump on nda0 (docs/DUMP.md §8).
+        // and the second boot finds no dump on nda0 (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=failed \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 0,
@@ -1224,7 +1224,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: a CPU panics holding the dump device's lock: the dump is skipped. The machine reboots all the same,
-        // and the second boot finds no dump on nda0 (docs/DUMP.md §8).
+        // and the second boot finds no dump on nda0 (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=lock \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 33,
@@ -1245,7 +1245,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: the dump itself panics: the machine resets at once. The machine reboots all the same,
-        // and the second boot finds no dump on nda0 (docs/DUMP.md §8).
+        // and the second boot finds no dump on nda0 (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=panic \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 33,
@@ -1266,7 +1266,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: the controller never answers a dump command: the deadline ends it. The machine reboots all the same,
-        // and the second boot finds no dump on nda0 (docs/DUMP.md §8).
+        // and the second boot finds no dump on nda0 (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=timeout \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 33,
@@ -1287,7 +1287,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: the controller counts as failed: no command is sent. The machine reboots all the same,
-        // and the second boot finds no dump on nda0 (docs/DUMP.md §8).
+        // and the second boot finds no dump on nda0 (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=failed \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 33,
@@ -1308,7 +1308,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: the dump allocates, which the test kernel's allocator turns into a panic:
-        // the machine resets at once, and the second boot finds no dump (docs/DUMP.md §8).
+        // the machine resets at once, and the second boot finds no dump (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=alloc \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 0,
@@ -1329,7 +1329,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // First boot: the dump allocates, which the test kernel's allocator turns into a panic:
-        // the machine resets at once, and the second boot finds no dump (docs/DUMP.md §8).
+        // the machine resets at once, and the second boot finds no dump (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_fault=alloc \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 33,
@@ -1350,7 +1350,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: true,
         // As x86_64-panic-reset, but the second boot leaves the disk alone, and on a FreeBSD
-        // host the real `savecore` extracts the dump from it (docs/DUMP.md §8).
+        // host the real `savecore` extracts the dump from it (docs/kernel/dumps.md §8).
         cmdline: "abyss.test.panic_reset=1 abyss.test.dump=1 abyss.test.dump_keep=1 \
                   kern.panic_reboot_wait_time=1 abyss.test.skip=kernel::tests::user_memory",
         pass_status: 33,
@@ -1432,7 +1432,7 @@ const BOOT_CASES: &[BootCase] = &[
         iommu: false,
         warm_reset: false,
         // Only the page-cache test: twice RAM written to UFS2 and read
-        // back (docs/ARCHITECTURE.md's memory section, `vm::pageout`).
+        // back (docs/overview/architecture.md's memory section, `vm::pageout`).
         cmdline: "abyss.test.only=kernel::tests::user_memory::page_cache_larger_than_memory",
         pass_status: 0,
         expect: &["lowmem: read back:"],
@@ -1444,11 +1444,11 @@ const BOOT_CASES: &[BootCase] = &[
         smbios_system: None,
         devices: &[],
     },
-    // A stand-in for the Mac Pro (Late 2013) (docs/MACPRO.md MP1, MP2): its
+    // A stand-in for the Mac Pro (Late 2013) (docs/hardware/macpro.md MP1, MP2): its
     // processor generation (Ivy Bridge-EP: AVX, no AVX2, BMI, INVPCID, SMAP,
     // XSAVEC or RDSEED; every other case runs the host's newer model), and
     // Apple's SMBIOS system strings, on which `_OSI` answers Darwin and no
-    // Windows string (ADR-0027).
+    // Windows string (docs/drivers/modules.md §10.1).
     BootCase {
         name: "x86_64-ivybridge",
         vmm: Vmm::Qemu,
@@ -1660,7 +1660,7 @@ const BOOT_CASES: &[BootCase] = &[
     // times is not at the same address each time (`boot`'s check; one
     // quick kernel test per boot).
     // A USB audio device on the xHCI controller, writing what the guest plays to a file
-    // (docs/AUDIO.md stage A5): `tests/user/hda.c` plays through it, as through the HD Audio
+    // (docs/devices/audio.md §9): `tests/user/hda.c` plays through it, as through the HD Audio
     // case's.
     BootCase {
         name: "x86_64-uaudio",
@@ -1855,7 +1855,7 @@ const BOOT_CASES: &[BootCase] = &[
     },
 ];
 
-/// The multi-user boot (docs/MULTIUSER.md §14): the installed root boots
+/// The multi-user boot (docs/kernel/processes.md §14): the installed root boots
 /// to `login:`, and [`crate::multiuser::login_script`] logs in on `ttyv0`
 /// (QEMU) and the serial console, checks the daemons, and shuts down;
 /// the root must be left clean, and the console may hold no first use of
@@ -1950,7 +1950,7 @@ fn multiuser(
     Ok(verdict)
 }
 
-/// The networked boot (docs/NETWORKING.md §16.4): the networked root boots
+/// The networked boot (docs/net/networking.md §16.4): the networked root boots
 /// on QEMU's user-mode network, and [`crate::net::net_script`] checks the
 /// addresses, routes, `ping`, DNS, `fetch`, and `pkg`, then logs in with
 /// `ssh` and copies with `scp` from the host, and shuts down.
@@ -2335,7 +2335,7 @@ fn boot(
     usb: bool,
 ) -> Result<std::result::Result<(), String>> {
     // bhyve has no exit device: the kernel powers off after a pass.
-    // CI runs with the verifier on (DRIVER-MODEL.md §13.1).
+    // CI runs with the verifier on (docs/drivers/model.md §13.1).
     let base = match (case.vmm, case.warm_reset) {
         (Vmm::Bhyve, _) => "abyss.verifier=1",
         // QEMU runs can press the power button (QMP).
@@ -2832,7 +2832,7 @@ pub(crate) fn cmd_check(args: Args) -> Result<()> {
             }
         }
     }
-    // DRIVER-MODEL.md §7.2: two drivers tied on a device with neither
+    // docs/drivers/model.md §7.2: two drivers tied on a device with neither
     // yielding is a build error.
     println!("== driver table");
     util::run(util::cargo().args(["test", "--quiet", "--package", "driver-table"]))?;

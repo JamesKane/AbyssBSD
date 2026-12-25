@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The device manager's pure logic (docs/DRIVER-MODEL.md §3.1): everything
+//! The device manager's pure logic (docs/drivers/model.md §3.1): everything
 //! that does not touch hardware, so it is tested on the host.
 //!
 //! - [`matching`]: choosing a driver from `const` match tables ranked with

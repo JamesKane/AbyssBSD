@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! GELI-encrypted `freebsd-zfs` partitions (docs/INSTALLER.md §3.4): a partition whose last
+//! GELI-encrypted `freebsd-zfs` partitions (docs/system/installer.md §2.4): a partition whose last
 //! sector is GELI metadata marked for boot (`geli init -b -g`) is unlocked with a passphrase
 //! asked for on the console, three tries at most, and read through its AES-XTS. The passphrase
 //! is tried first on the next such partition, as FreeBSD's loader does; the keys it gave are

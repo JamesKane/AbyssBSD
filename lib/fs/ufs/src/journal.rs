@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The soft updates journal (SU+J, docs/VFS.md §10.3 stage 4): the records
+//! The soft updates journal (SU+J, docs/storage/vfs.md §10.3): the records
 //! FreeBSD's `fsck_ffs` reads after a crash to repair, in seconds, what
 //! soft updates alone leaves for a full check (blocks and inodes allocated
 //! that nothing points at, link counts too high).

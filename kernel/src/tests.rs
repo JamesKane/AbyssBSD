@@ -92,7 +92,7 @@ pub(crate) fn run(_s: &sched::Sleepable) -> ! {
                 let nda = storage::find("nda0").expect("nda0");
                 storage::dump::configure(_s, &nda).expect("a dump device on nda0");
             }
-            // The faults the dump must survive (docs/DUMP.md §8): each ends in a reboot with no
+            // The faults the dump must survive (docs/kernel/dumps.md §8): each ends in a reboot with no
             // dump on the disk.
             match crate::boot::value("abyss.test.dump_fault") {
                 Some("timeout") => nvme::fault::dump(nvme::fault::DumpFault::NoAnswer),
@@ -174,7 +174,7 @@ fn check_no_dump(s: &sched::Sleepable) {
 }
 
 /// The second boot of a panic-with-a-dump case: the first boot's panic left a textdump at the
-/// end of `nda0`, with its panic message and the messages it had logged (docs/DUMP.md §8).
+/// end of `nda0`, with its panic message and the messages it had logged (docs/kernel/dumps.md §8).
 fn check_panic_dump(s: &sched::Sleepable) {
     let nda = storage::find("nda0").expect("nda0");
     let end = nda.bytes();
@@ -4169,7 +4169,7 @@ ktest! {
 }
 
 ktest! {
-    /// A device that sleeps when idle (DRIVER-MODEL.md §8.5): threads that
+    /// A device that sleeps when idle (docs/drivers/model.md §8.5): threads that
     /// hold it, and that ask as an interrupt handler does, find it on
     /// every time; it goes off when they stop, and detach takes its
     /// registers back though the test still refers to them.
@@ -5113,7 +5113,7 @@ fn devinfo_u_text(rmans: &[RmanListing]) -> alloc::vec::Vec<alloc::string::Strin
 }
 
 ktest! {
-    /// `hw.bus.rman` as `devinfo -u` reads it (DRIVER-MODEL.md §11.1):
+    /// `hw.bus.rman` as `devinfo -u` reads it (docs/drivers/model.md §11.1):
     /// FreeBSD's rmans for QEMU's devices, in FreeBSD's order (its
     /// recording in the shell VM, tests/corpus/freebsd/rman), each listing
     /// its whole managed space: allocations by address, free spans
@@ -5251,7 +5251,7 @@ fn devinfo_names(s: &sched::Sleepable) -> alloc::vec::Vec<alloc::string::String>
 
 ktest! {
     /// `%iommu` as FreeBSD's `device_sysctl_handler` shows it on both
-    /// ISAs (docs/IOMMU.md §4.2): `rid=` and the requester ID for every
+    /// ISAs (docs/drivers/iommu.md §4.2): `rid=` and the requester ID for every
     /// PCI function, empty for everything else. QEMU's functions are all
     /// seen by their own ID: on a root bus, or PCIe behind a root port
     /// (as in the bhyve corpus, `dev.ahci.1.%iommu: rid=0x48`).
@@ -5284,7 +5284,7 @@ ktest! {
 }
 
 ktest! {
-    /// The IORT's SMMUs under `acpi0` (docs/IOMMU.md §4.2, stage 0): one
+    /// The IORT's SMMUs under `acpi0` (docs/drivers/iommu.md §4.2): one
     /// `smmu` per SMMUv3 node, attached, FreeBSD's strings, `dev.smmu.N.dma`
     /// 1 when it translates (stage 3: `hw.iommu.dma`, with message-signalled
     /// interrupts off); the host bridges they translate waited for them
@@ -5373,7 +5373,7 @@ mod smmu_running {
     }
 
     ktest! {
-        /// The SMMU running (docs/IOMMU.md §8, stage 2). Every PCI function
+        /// The SMMU running (docs/drivers/iommu.md §4.7). Every PCI function
         /// whose driver asked for DMA has a pass-through context: its stream
         /// bypasses. A stream nobody claimed aborts: QEMU's `edu` device (the
         /// SMMU cases add one; no driver takes it) is the idle device whose
@@ -5536,7 +5536,7 @@ mod smmu_running {
     }
 
     ktest! {
-        /// Translated DMA (docs/IOMMU.md §8, stage 3). Every function
+        /// Translated DMA (docs/drivers/iommu.md §4.5). Every function
         /// with DMA has a translated context: its event lines name it,
         /// and PCIe relaxed ordering is off. Then QEMU's `edu`, given a
         /// context by the broker as a driver's first tag would, moves
@@ -6665,7 +6665,7 @@ fn write_and_check_test_dump(s: &sched::Sleepable, nda: &alloc::sync::Arc<storag
 }
 
 ktest! {
-    /// A textdump written through the dump queue (docs/DUMP.md §5) reads back from the disk as a
+    /// A textdump written through the dump queue (docs/kernel/dumps.md §5) reads back from the disk as a
     /// dump FreeBSD's `savecore` accepts: the last header, then the stream.
     fn nvme_dump_queue_writes_a_textdump() {
         let s = cx();

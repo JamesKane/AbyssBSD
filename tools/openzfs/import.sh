@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Writes contrib/openzfs: the portable OpenZFS sources and FreeBSD's ZFS platform headers of
-# release/15.2.0, unchanged (ADR-0038), and contrib/openzfs-abyss/files.txt, the C files of
+# release/15.2.0, unchanged (docs/storage/zfs.md §2), and contrib/openzfs-abyss/files.txt, the C files of
 # FreeBSD's zfs.ko build that are compiled here.
 #
 # include/os/freebsd/spl, include/os/linux and module/os/linux are never extracted: they hold

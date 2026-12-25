@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Names moved (docs/ZFS-Z2.md step 7.4): `zfs_rename` under its C name and FreeBSD's
+//! Names moved (docs/storage/zfs.md §8.3): `zfs_rename` under its C name and FreeBSD's
 //! signature, as `zfs_replay.c` calls it, and as the node operation does
 //! (`zfs_do_rename_impl`, the VFS having locked the two directories and the files, under the
 //! mount's rename lock when the directories differ); `zfs_rename_check`, which keeps a

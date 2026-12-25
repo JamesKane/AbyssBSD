@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The safe layer against an EFI 1.10 firmware: a system table of revision
 //! 1.10 whose boot and runtime services tables are 1.10-sized, with every
-//! slot past that size poisoned (ADR-0023; the Mac Pro (Late 2013) reports
+//! slot past that size poisoned (docs/hardware/platforms.md §1; the Mac Pro (Late 2013) reports
 //! 1.10).
 
 extern crate std;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! A disk as a buffer cache's block device: synchronous transfers that
-//! sleep on the request's completion (docs/VFS.md §8.2).
+//! sleep on the request's completion (docs/storage/vfs.md §8.2).
 
 use abi::errno::Errno;
 use alloc::sync::Arc;

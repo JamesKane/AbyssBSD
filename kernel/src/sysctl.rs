@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The kernel's sysctl tree (`sys/sysctl`), behind an sx lock, with the
 //! nodes every boot has: the identity userland checks first
-//! (docs/COMPATIBILITY.md §2.3) and basic hardware facts. Subsystems add
+//! (docs/overview/compatibility.md §2.3) and basic hardware facts. Subsystems add
 //! their own nodes through [`with`].
 
 use alloc::string::String;

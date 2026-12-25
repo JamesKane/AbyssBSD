@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The protocol against a fake SMC on both windows, the encodings, and the
 //! policies against the Mac Pro (Late 2013)'s measured behavior
-//! (docs/MACPRO.md §2).
+//! (docs/hardware/macpro.md §2).
 
 extern crate std;
 

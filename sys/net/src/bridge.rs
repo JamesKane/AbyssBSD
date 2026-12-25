@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `bridge`: a learning Ethernet bridge between member interfaces
-//! (docs/NETWORKING.md §5.5). Each frame a member receives teaches the
+//! (docs/net/networking.md §5.5). Each frame a member receives teaches the
 //! bridge where its source is; it goes on out of the member its
 //! destination was learned on, or out of every other member when that is
 //! not known or it is a broadcast. Frames for the bridge's own address

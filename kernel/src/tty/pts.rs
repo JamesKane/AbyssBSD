@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Pseudo-terminals (docs/MULTIUSER.md §9.2): `posix_openpt` makes a
+//! Pseudo-terminals (docs/kernel/processes.md §9.2): `posix_openpt` makes a
 //! terminal, `/dev/pts/N`, and returns its master, a file of its own
 //! kind. There is no `/dev/ptmx`: it is FreeBSD's `pty` module's, which
 //! GENERIC does not load. The master reads what the terminal's

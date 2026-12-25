@@ -2,7 +2,7 @@
 //! The graphics block (GC 10.3.6, specification 06): the golden settings,
 //! the per-VMID shader memory configuration, the clear-state buffer the RLC
 //! replays, and graphics ring 0 programmed directly (stage R4.2 and R4.4 of
-//! docs/GRAPHICS.md §16).
+//! docs/graphics/radeon.md ).
 //!
 //! Register addresses are Raphael's byte offsets in BAR5.
 

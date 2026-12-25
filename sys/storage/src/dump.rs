@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The kernel dump device (docs/DUMP.md): one partition (or disk) a panic's textdump is written
+//! The kernel dump device (docs/kernel/dumps.md): one partition (or disk) a panic's textdump is written
 //! to, `dumpon(8)`'s `DIOCSKERNELDUMP`.
 //!
 //! A disk driver gives [`DiskQueues::dump_target`] a way to write that takes no sleeping lock and
@@ -50,7 +50,7 @@ pub trait DumpTarget: Send + Sync {
     /// [`DumpError`] if it could not be.
     fn flush(&self) -> Result<(), DumpError>;
     /// The device whose controller does the writing: it is shut down after all the others, with
-    /// what it depends on (docs/DUMP.md §6).
+    /// what it depends on (docs/kernel/dumps.md §6).
     fn device(&self) -> Option<bus::DeviceId> {
         None
     }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# Captures stage Z2's ground truth on a FreeBSD 15.1 machine with ZFS (docs/ZFS-Z2.md §3):
+# Captures stage Z2's ground truth on a FreeBSD 15.1 machine with ZFS (docs/storage/zfs.md §14):
 # pools to mount on AbyssBSD with FreeBSD's listings of them, the system calls of mounting and of
 # changing a mounted dataset, access control lists under each property, and fsx's results.
 #

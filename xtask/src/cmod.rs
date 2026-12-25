@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The C of a module (docs/ZFS.md §6): compiled with clang as FreeBSD's kernel build compiles
+//! The C of a module (docs/storage/zfs.md §6): compiled with clang as FreeBSD's kernel build compiles
 //! it, position independent and on headers of our own, and checked to use no floating point or
 //! vector register, which kernel code may not.
 
@@ -33,7 +33,7 @@ pub(crate) struct CSources {
     pub(crate) trees: &'static [&'static str],
 }
 
-/// OpenZFS's portable C (ADR-0038), with the flags of FreeBSD 15.1's `sys/conf/kern.mk` and
+/// OpenZFS's portable C (docs/storage/zfs.md §2), with the flags of FreeBSD 15.1's `sys/conf/kern.mk` and
 /// `sys/modules/zfs/Makefile`.
 pub(crate) const ZFS: CSources = CSources {
     lists: &[
@@ -107,7 +107,7 @@ fn clang() -> String {
     std::env::var("CLANG").unwrap_or_else(|_| "clang".into())
 }
 
-/// What the compiler says of itself, for a build's identity (docs/MODULES.md §6.2).
+/// What the compiler says of itself, for a build's identity (docs/drivers/modules.md §6.2).
 pub(crate) fn compiler_identity() -> Result<String> {
     util::output(Command::new(clang()).arg("--version"))
 }

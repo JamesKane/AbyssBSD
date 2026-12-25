@@ -31,7 +31,7 @@
 //!
 //! FreeBSD has no driver for this controller; the class is FreeBSD's
 //! (`gpio0`, as `pl061` and the others take it). Recorded in
-//! docs/compat-deviations.md.
+//! docs/overview/deviations.md.
 
 #![no_std]
 // The tests make a `Sleepable` for the host; the crate itself has no

@@ -8,7 +8,7 @@
 //! also keeps a deadline.
 //!
 //! The fences of a ring that counts its jobs in memory have no such right to
-//! hand out: they look at the ring's number (docs/GRAPHICS.md §5.3).
+//! hand out: they look at the ring's number (docs/graphics/overview.md §5.3).
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;

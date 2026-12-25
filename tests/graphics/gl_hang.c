@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-/* Hangs a GPU on purpose with a shader that never ends (docs/GRAPHICS.md 18.40), through OpenGL,
+/* Hangs a GPU on purpose with a shader that never ends (docs/graphics/overview.md 18.40), through OpenGL,
  * as a program's own mistake would. Says after how long the GPU was given up or reset.
  *
  * cc -O2 -I/usr/local/include -L/usr/local/lib -o gl_hang gl_hang.c -lEGL -lOpenGL -lgbm

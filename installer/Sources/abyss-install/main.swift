@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// abyss-install: the installer's root service (docs/INSTALLER.md §5.1, §5.7).
+// abyss-install: the installer's root service (docs/system/installer.md §4.1, §4.6).
 //
 //   abyss-install [--dry-run] PLAN.plist
 //   abyss-install --serve [--socket PATH] [--user NAME]

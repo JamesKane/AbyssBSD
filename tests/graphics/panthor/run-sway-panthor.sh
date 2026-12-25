@@ -3,7 +3,7 @@
 # Starts Sway on the Sky1 with hardware rendering: the display card is komeda's, and the
 # compositor and its clients draw with Mesa's panfrost through panthor's render node. Mesa finds
 # the GPU only through the harness libdrm (libdrm-platform/build.sh): stock 15.1 libdrm describes
-# only PCI devices (docs/GRAPHICS.md §17.5).
+# only PCI devices (docs/graphics/panthor.md §5).
 # Usage: run-sway-panthor.sh [card] [render node]
 CARD=${1:-/dev/dri/card1}
 RENDER=${2:-/dev/dri/renderD128}

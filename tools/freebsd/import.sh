@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Writes contrib/freebsd: the self-contained C of FreeBSD release/15.2.0 that zfs.ko compiles,
-# unchanged (ADR-0038 decision 7), and contrib/openzfs-abyss/freebsd-files.txt and zlib-files.txt,
+# unchanged (docs/storage/zfs.md §4.1), and contrib/openzfs-abyss/freebsd-files.txt and zlib-files.txt,
 # its sources.
 #
 # Every file is named here, and each must carry a BSD, ISC or public domain grant, or, for

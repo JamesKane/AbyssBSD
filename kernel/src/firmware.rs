@@ -33,7 +33,7 @@ struct Runtime {
 static RUNTIME: SpinLock<Option<Runtime>> = SpinLock::new(None);
 
 // Every runtime service the kernel calls is in EFI 1.10's table, which ends
-// at `ResetSystem` (ADR-0023: the Mac Pro (Late 2013) reports 1.10). A
+// at `ResetSystem` (docs/hardware/platforms.md §1: the Mac Pro (Late 2013) reports 1.10). A
 // UEFI 2.0 service (`QueryVariableInfo`, the capsule calls) would need the
 // table header's `provides` check and a fallback.
 const _: () = {

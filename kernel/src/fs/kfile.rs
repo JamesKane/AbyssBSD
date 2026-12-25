@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Files opened and used by kernel code, for the modules that keep state in them (docs/ZFS.md
-//! §4: a pool on a file, its configuration cache). A handle is an open file, the same kind a
+//! Files opened and used by kernel code, for the modules that keep state in them (docs/storage/zfs.md
+//! §3.2: a pool on a file, its configuration cache). A handle is an open file, the same kind a
 //! descriptor names, so one can also be taken from the calling process's table.
 //!
 //! Nothing but the open depends on the calling thread: a path is absolute and looked up from the

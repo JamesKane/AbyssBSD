@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * native: the sound engine's native interface, /dev/sound (docs/AUDIO.md stage A3). Runs only in
+ * native: the sound engine's native interface, /dev/sound (docs/devices/audio.md §6). Runs only in
  * the audio boot cases that set `abyss.test.native` (the HD Audio codec is pcm0; this loads
  * snd_dummy as pcm1). Four things are checked, each of which the exit criterion names:
  *

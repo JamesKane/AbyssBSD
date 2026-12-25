@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! A pool's disks (docs/ZFS.md §5.4). A vdev is opened by its path under `/dev/`, or, when a
+//! A pool's disks (docs/storage/zfs.md §5.2). A vdev is opened by its path under `/dev/`, or, when a
 //! loaded pool's disk has moved, by what every disk's labels say. It holds an exclusive claim on
 //! its disk (FreeBSD's `r1w1e1`) until it is closed, and is told if the disk is withdrawn.
 //!
 //! Input and output go through buffers reserved at the open, since the path that frees memory
-//! must not allocate (§5.3): each request takes one, and one larger than it is sent a piece at a
+//! must not allocate (§4.3): each request takes one, and one larger than it is sent a piece at a
 //! time. A disk's completion may not sleep and `zio_interrupt` takes locks that do, so it only
 //! puts the request on a list, which a thread of the vdev's serves.
 //!

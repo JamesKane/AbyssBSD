@@ -2,7 +2,7 @@
 //! The first user process (`init_main.c`'s `start_init`): each path in
 //! `kern.init_path` (the loader's `init_path` if set) is tried in turn and
 //! the first that executes runs as pid 1, with `-s` for a single-user boot
-//! (`boot_single`, `RB_SINGLE`). docs/MULTIUSER.md §11.1.
+//! (`boot_single`, `RB_SINGLE`). docs/kernel/processes.md §11.1.
 
 use alloc::vec::Vec;
 use sched::Sleepable;

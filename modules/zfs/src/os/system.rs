@@ -27,8 +27,8 @@ pub(crate) fn busy() -> bool {
     crate::zpl::mounted() || unsafe { zvol_busy() } != 0
 }
 
-/// The file system's own start: its znodes and mounts come with file system creation (ZFS.md
-/// §8 step 6).
+/// The file system's own start: its znodes and mounts come with file system creation (docs/storage/zfs.md
+/// §5.3).
 #[unsafe(no_mangle)]
 extern "C" fn zfs_init() {
     abyss_console_write(b"ZFS filesystem version: 5\n");

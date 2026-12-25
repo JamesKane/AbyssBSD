@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * A read or write whose buffer stops being mapped partway (docs/ZFS-Z2.md §4, K6): what
+ * A read or write whose buffer stops being mapped partway (docs/storage/vfs.md §16.6): what
  * FreeBSD returns, with the file's size after. Usage: partial DIR.
  */
 #include <sys/mman.h>

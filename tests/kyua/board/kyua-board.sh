@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Drives kyua-run.sh on the Orange Pi 6 Plus to the end, across panics,
 # from the workstation with the board's serial adapter, then copies the
-# run off the board for `cargo xtask kyua-board` (docs/BUILD-AND-TEST.md).
+# run off the board for `cargo xtask kyua-board` (docs/dev/build-and-test.md).
 # Usage: kyua-board.sh fbsd16|abyss WORKDIR
 # WORKDIR holds the serial log, and the run as run-<system>/ at the end.
 # ABYSS_BOARD is the board's address, ABYSS_SSHOPT more ssh options (such

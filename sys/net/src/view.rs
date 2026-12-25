@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! What the packet paths read of a VNET's interfaces and addresses,
 //! without its lock: a copy made when a writer changes them, published
-//! for readers inside the network epoch (docs/NETWORKING.md §6). FreeBSD
+//! for readers inside the network epoch (docs/net/networking.md §6). FreeBSD
 //! reads `ifnet`, `in_ifaddr` and its address hash under `NET_EPOCH` the
 //! same way; its writers change the objects in place under the lock,
 //! where these build a new copy, so a reader never sees half a change.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Drivers, bindings, and the contexts drivers run in (DRIVER-MODEL.md §7,
+//! Drivers, bindings, and the contexts drivers run in (docs/drivers/model.md §7,
 //! §10).
 //!
 //! A driver implements [`Driver`]: `attach` builds the instance from its
@@ -178,7 +178,7 @@ fn attach_erased<D: Driver>(cx: &mut AttachCx<'_>) -> Result<Box<dyn Bound>, Att
 pub(crate) static SERIALIZER: LockClass = LockClass::new("binding serializer", 400);
 
 /// Grants issued to a binding and returned by it, checked at detach
-/// (DRIVER-MODEL.md §13.1).
+/// (docs/drivers/model.md §13.1).
 #[derive(Debug, Default)]
 pub struct Ledger {
     issued: AtomicU32,
@@ -614,7 +614,7 @@ impl<'a> AttachCx<'a> {
     }
 
     /// [`AttachCx::mmio`], also granting a range AML reads or writes
-    /// (DRIVER-MODEL.md §8.1), for a driver written to share it: one that
+    /// (docs/drivers/model.md §8.1), for a driver written to share it: one that
     /// only reads, or uses only registers the firmware's regions leave
     /// alone. [`MmioGrant::sharing`] tells which it got.
     pub fn mmio_shared<B: RegisterBlock>(
@@ -637,7 +637,7 @@ impl<'a> AttachCx<'a> {
     /// wholly inside this resource, the resource is prefetchable, and no
     /// other sensitive range overlaps it ([`console_adoption_allowed`]).
     /// The console keeps drawing on its own mapping of the same pages until
-    /// the driver's display takes over (GRAPHICS.md §7.5, §16).
+    /// the driver's display takes over (docs/graphics/overview.md §7.5, §16).
     pub fn mmio_bytes_console(&mut self, index: usize) -> Result<MmioGrant<Bytes>, ResourceError> {
         self.mmio_bytes_grant(index, false, true)
     }
@@ -721,7 +721,7 @@ impl<'a> AttachCx<'a> {
 
     /// A DMA tag with the device's constraints and those of every bus
     /// above it ([`StartCx::set_dma_constraints`]: an ACPI device's
-    /// `_CCA`, say). The broker chooses the backend (docs/IOMMU.md §5):
+    /// `_CCA`, say). The broker chooses the backend (docs/drivers/iommu.md §5):
     /// IOMMU when the device's requester has a translated context, else
     /// direct or bounce by the device's reach.
     pub fn dma_tag(&mut self, c: DmaConstraints) -> Result<DmaTag, ResourceError> {
@@ -732,7 +732,7 @@ impl<'a> AttachCx<'a> {
     /// passing through the IOMMU: for a virtio device that does not accept
     /// platform translation (`VIRTIO_F_ACCESS_PLATFORM`), which by the
     /// virtio specification uses physical addresses whatever the platform
-    /// does (docs/IOMMU.md §4.4).
+    /// does (docs/drivers/iommu.md §4.4).
     pub fn dma_tag_pass_through(&mut self, c: DmaConstraints) -> Result<DmaTag, ResourceError> {
         self.tag_for(c, crate::iommu::Want::PassThrough)
     }
@@ -759,7 +759,7 @@ impl<'a> AttachCx<'a> {
     }
 
     /// Gives the device's requester its context on the IOMMU unit that
-    /// translates it, if any (docs/IOMMU.md §4.4): [`AttachCx::dma_tag`]
+    /// translates it, if any (docs/drivers/iommu.md §4.4): [`AttachCx::dma_tag`]
     /// does, and so must a path that makes the device write memory
     /// without a tag (MSI).
     ///
@@ -842,7 +842,7 @@ impl<'a> AttachCx<'a> {
 
     /// A handle to the clock its driver asks for by `name` (firmware's
     /// clock name; `None` for its only one), not yet enabled
-    /// (DRIVER-MODEL.md §8.5). The clock's provider attached first: the
+    /// (docs/drivers/model.md §8.5). The clock's provider attached first: the
     /// line's supplier is a required edge.
     pub fn clock(&mut self, name: Option<&str>) -> Result<ClockHandle, ResourceError> {
         let l = self.line(LineKind::Clock, name)?;
@@ -893,7 +893,7 @@ impl<'a> AttachCx<'a> {
     }
 
     /// The device's supplies, in the order its platform describes
-    /// (DRIVER-MODEL.md §8.5), none of them up: for [`Self::powered`]. The driver may add steps of its own.
+    /// (docs/drivers/model.md §8.5), none of them up: for [`Self::powered`]. The driver may add steps of its own.
     ///
     /// # Errors
     ///
@@ -956,7 +956,7 @@ impl<'a> AttachCx<'a> {
     }
 
     /// Claims the pins of the device's `index`th GPIO I/O line (ACPI
-    /// `GpioIo`), in firmware's order (DRIVER-MODEL.md §9.3). The pins
+    /// `GpioIo`), in firmware's order (docs/drivers/model.md §9.3). The pins
     /// are configured as the driver says, not here: a `GpioIo` gives no
     /// direction beyond its restriction.
     pub fn gpio(&mut self, index: usize) -> Result<GpioPins, ResourceError> {
@@ -1297,7 +1297,7 @@ impl<D: Driver> StartCx<'_, D> {
 
     /// Makes whatever node stands for the namespace object at `path`
     /// depend on child `supplier`: a dependency of a PCI function's ACPI
-    /// companion (DRIVER-MODEL.md §5.2), which applies to the PCI node
+    /// companion (docs/drivers/model.md §5.2), which applies to the PCI node
     /// once the PCI bus adds it.
     pub fn add_companion_dependency(
         &mut self,
@@ -1333,7 +1333,7 @@ impl<D: Driver> StartCx<'_, D> {
 
     /// Records that child `consumer`'s DMA, and its descendants', goes
     /// through an IOMMU unit as `tr` says (an IORT root complex or named
-    /// component; docs/IOMMU.md §4.4).
+    /// component; docs/drivers/iommu.md §4.4).
     pub fn set_dma_translation(&mut self, consumer: DeviceId, tr: crate::iommu::Translation) {
         if self.children_contains(consumer) {
             self.mgr.set_translation(self.s, consumer, tr);
@@ -1351,7 +1351,7 @@ impl<D: Driver> StartCx<'_, D> {
 
     /// Records what to do when a child's requester first gets a
     /// translated context (the PCI bus turns relaxed ordering off,
-    /// docs/IOMMU.md §4.4).
+    /// docs/drivers/iommu.md §4.4).
     pub fn set_requester_hook(
         &mut self,
         consumer: DeviceId,
@@ -1372,7 +1372,7 @@ impl<D: Driver> StartCx<'_, D> {
     }
 
     /// Records a range firmware reads or writes behind the drivers' backs
-    /// (an AML operation region; DRIVER-MODEL.md §8.1). A child's driver
+    /// (an AML operation region; docs/drivers/model.md §8.1). A child's driver
     /// is granted an overlapping range only if it asks knowingly. Called
     /// before the children that might hold it are added; the record goes
     /// when this device detaches.
@@ -1497,7 +1497,7 @@ impl<D: Driver> StartCx<'_, D> {
     }
 
     /// Publishes this device as an IOMMU unit: the broker asks it for the
-    /// contexts of the devices it translates (docs/IOMMU.md §4.4).
+    /// contexts of the devices it translates (docs/drivers/iommu.md §4.4).
     pub fn provide_iommu(&mut self, imp: Arc<dyn crate::iommu::Iommu>) {
         let src = crate::iommu::IommuSource::new(imp);
         self.mgr

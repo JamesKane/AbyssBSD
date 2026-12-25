@@ -1,4 +1,4 @@
-# ZFS in the ways pjdfstest does not reach (docs/ZFS-Z2.md exit 4): a legacy mount, live
+# ZFS in the ways pjdfstest does not reach (docs/storage/zfs.md §14): a legacy mount, live
 # property changes, a default quota, project identifiers, `zfs upgrade`, rollback and
 # `receive -F` of mounted datasets, block cloning, posix_fallocate. (Intent log replay is
 # the `kld` case's: it needs a pool a crash left.)

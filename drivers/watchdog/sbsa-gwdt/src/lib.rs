@@ -14,7 +14,7 @@
 //! the architecture's rules).
 //!
 //! FreeBSD has no driver for it; the name is recorded in
-//! docs/compat-deviations.md.
+//! docs/overview/deviations.md.
 
 #![no_std]
 #![forbid(unsafe_code)]

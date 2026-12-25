@@ -316,7 +316,7 @@ impl Amd {
 
     /// Makes the display the firmware left a graphics card, and takes over
     /// from the firmware framebuffer's card, if this is the display the
-    /// console shows (docs/GRAPHICS.md §16.2). Logs why not otherwise.
+    /// console shows (docs/graphics/radeon.md §2). Logs why not otherwise.
     pub(crate) fn register_kms(&self, s: &sched::Sleepable) {
         if self.kms.lock().is_some() {
             return;
@@ -482,8 +482,8 @@ impl Amd {
         self.irq.stop();
     }
 
-    /// Sets a translation hub up (stages R2.2 and R2.3, docs/GRAPHICS.md
-    /// §16.6): the GART's flat page table in video memory (every entry
+    /// Sets a translation hub up (stages R2.2 and R2.3, docs/graphics/radeon.md
+    /// §6): the GART's flat page table in video memory (every entry
     /// invalid; the two hubs share it), a dummy system page for faults, the
     /// hub's registers in the specification's order, and an invalidation of
     /// VMID 0 on the processor's engine. The graphics hub serves the

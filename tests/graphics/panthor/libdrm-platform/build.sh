@@ -7,7 +7,7 @@
 # PCI devices on FreeBSD, so stock Mesa cannot find a GPU that is not on PCI; this lets Mesa run
 # on the Sky1's GPU to test the kernel driver. Programs get it only through
 #   LD_LIBRARY_PATH=/root/harness/libdrm
-# (docs/GRAPHICS.md §17.5).
+# (docs/graphics/panthor.md §5).
 #
 #   build.sh libdrm-2.4.134.tar.xz root@board [known_hosts]
 set -eu

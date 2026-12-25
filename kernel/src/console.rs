@@ -999,7 +999,7 @@ impl Write for PanicVt {
     }
 }
 
-/// The message buffer, read for a panic's dump (docs/DUMP.md §5): a piece at a time, without
+/// The message buffer, read for a panic's dump (docs/kernel/dumps.md §5): a piece at a time, without
 /// waiting for the console's lock and without allocating. The text is what the ring holds now;
 /// a CPU that was not stopped may still add to it.
 pub(crate) struct PanicMessages {

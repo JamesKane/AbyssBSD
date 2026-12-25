@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The `<arch>-nextboot` boot case (docs/ONE-REPOSITORY.md section 5, T3):
+//! The `<arch>-nextboot` boot case (docs/system/installing.md §11):
 //! an installed system boots another kernel once with `nextboot(8)`, and
 //! the normal one at the reset after it.
 //!

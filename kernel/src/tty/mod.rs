@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Terminals (docs/MULTIUSER.md §9): the line discipline
+//! Terminals (docs/kernel/processes.md §9): the line discipline
 //! ([`tty::Discipline`]) on a device below it ([`Driver`], FreeBSD's
 //! `ttydevsw`), as character devices, with job control.
 //!

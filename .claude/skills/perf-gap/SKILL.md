@@ -6,7 +6,7 @@ description: Measure AbyssBSD against stock FreeBSD and close a performance gap 
 # Close a performance gap
 
 The gate is a component's geometric mean, not a single benchmark. The rules, suites and commands are in
-`docs/PERFORMANCE.md` (§8 lists causes found before: read it first) and `tests/perf/README.md`. This is the order
+`docs/dev/performance.md` (§8 lists causes found before: read it first) and `tests/perf/README.md`. This is the order
 to work in; each step exists because skipping it cost days.
 
 ## 1. Is it worth doing?
@@ -20,7 +20,7 @@ to work in; each step exists because skipping it cost days.
 
 - Same machine, same configuration, release builds, both sides in the same session, alternating.
   `cargo xtask --remote perf --suite pN --runs 3` does that in bhyve; the full ten runs are for a gate.
-- Compare ratios only against the same FreeBSD release: the baseline moved from 15.1 to 15.2 (`docs/PERFORMANCE.md`
+- Compare ratios only against the same FreeBSD release: the baseline moved from 15.1 to 15.2 (`docs/dev/performance.md`
   §2), and recorded results before that are against 15.1.
 - Check that the server is quiet first (`xtask perf`, kyua, other sessions' VMs). Boot tests do not take the perf
   lock, and have skewed baselines.
@@ -75,4 +75,4 @@ is a deviation, not an optimization.
 - Run the correctness checks for the change (skill `verify-change`). Fast paths have lost events and data before.
 - Report the component's ratio before and after, the number of runs and the machine. Say when a result is within
   noise. A change with no measurable gain is taken out again.
-- If the cause was of a new kind, add it to `docs/PERFORMANCE.md` §8, in the same commit.
+- If the cause was of a new kind, add it to `docs/dev/performance.md` §8, in the same commit.

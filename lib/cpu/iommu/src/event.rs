@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Event queue records (Arm IHI 0070 §7.3): what the SMMU reports about
-//! traffic it could not handle (docs/IOMMU.md §4.10).
+//! traffic it could not handle (docs/drivers/iommu.md §4.10).
 //!
 //! Each record is four 64-bit words. Word 0 holds the type (7:0), SSV (11),
 //! the SubstreamID (31:12), and the StreamID (63:32). Address faults add
@@ -346,7 +346,7 @@ impl Record {
         }
     }
 
-    /// A short description for the log line (docs/IOMMU.md §4.10:
+    /// A short description for the log line (docs/drivers/iommu.md §4.10:
     /// "translation fault at 0x1234000 (write)").
     #[must_use]
     pub const fn describe(&self) -> &'static str {

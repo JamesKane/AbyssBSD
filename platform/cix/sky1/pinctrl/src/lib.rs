@@ -18,7 +18,7 @@
 //! (after the FCH loses power in suspend) comes with suspend.
 //!
 //! FreeBSD has no driver for them; the name is recorded in
-//! docs/compat-deviations.md.
+//! docs/overview/deviations.md.
 
 #![no_std]
 #![forbid(unsafe_code)]

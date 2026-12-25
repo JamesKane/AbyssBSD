@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The triggers that bring a D700's engines up and down (docs/GRAPHICS.md
-//! section 18.30), and the kernel's half of what they need: memory, the
+//! The triggers that bring a D700's engines up and down (docs/graphics/southern-islands.md
+//! §10), and the kernel's half of what they need: memory, the
 //! interrupt. The driver starts them by itself ([`SiEngines::start`]) unless
 //! `hw.drmn.kms` is 0, and the triggers are then for looking and for turning
 //! them off. Each step is logged before it is made. The order, the checks and
 //! the lifecycle are `amdgpu::si::engines`'.
 //!
 //! A ring that hangs under a render node has the GPU reset and started again
-//! under it ([`SiEngines::recover`]; docs/GRAPHICS.md section 18.40).
+//! under it ([`SiEngines::recover`]; docs/graphics/southern-islands.md §14).
 //!
 //! - `dev.drmn.N.si_engines` (write): 0 makes the checks only, which only
 //!   read; 1 to 10 makes the checks and then the steps up to that one, and

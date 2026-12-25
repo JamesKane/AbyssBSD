@@ -5,7 +5,7 @@
 //! [`copy_in`]/[`copy_out`] are the only ways to reach the memory behind
 //! them, and every one is fallible. The bounds are checked here; the
 //! mapping is checked by the MMU, with faults resolved by the VM or turned
-//! into [`Fault`] by the copy routines' fixups (ARCHITECTURE.md §5.2).
+//! into [`Fault`] by the copy routines' fixups (docs/overview/architecture.md §5.2).
 //!
 //! Behavior reference: copyin(9), copyinstr(9).
 

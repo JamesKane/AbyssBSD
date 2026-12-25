@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The packet filter `pf` (docs/PF.md): one [`Pf`] for each network stack,
+//! The packet filter `pf` (docs/net/pf.md): one [`Pf`] for each network stack,
 //! and what `pfctl` asks of it. `modules/pf` is `pf.ko` around it.
 //!
 //! A rule that asks for anything it does not do yet is refused when it is

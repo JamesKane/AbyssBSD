@@ -358,7 +358,7 @@ impl VirtioDevice {
     /// (translated under an IOMMU); one that did not uses physical
     /// addresses whatever the platform does (the virtio specification), so
     /// its requester gets a pass-through context and its tag the direct
-    /// backend (docs/IOMMU.md §4.4).
+    /// backend (docs/drivers/iommu.md §4.4).
     ///
     /// # Errors
     ///

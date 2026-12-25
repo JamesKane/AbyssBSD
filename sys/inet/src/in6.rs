@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! IPv6 addresses as the protocols see them (docs/NETWORKING.md §8):
+//! IPv6 addresses as the protocols see them (docs/net/networking.md §8):
 //! scopes and their zones, the multicast groups an address joins, the
 //! address selection policy table, and source address selection
 //! (RFC 6724's rules as FreeBSD applies them).

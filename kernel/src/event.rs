@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The kernel's half of events (docs/MULTIUSER.md §7): the threads that
+//! The kernel's half of events (docs/kernel/processes.md §7): the threads that
 //! wait in `poll`, `select`, and `kevent`, kqueue descriptors, and the
 //! filters for what is not a descriptor's own (processes, signals, file
 //! systems) or that every vnode shares.

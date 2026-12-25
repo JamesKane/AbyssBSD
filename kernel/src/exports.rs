@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! What the kernel exports to modules (docs/MODULES.md §5.3, ADR-0037).
+//! What the kernel exports to modules (docs/drivers/modules.md §5.3, docs/drivers/modules.md §4).
 //!
 //! The whole-program optimizer deletes or inlines most functions a module imports, so they are
 //! named here, or in their own crate's `exports` where they are private to it. `cargo xtask`
@@ -139,7 +139,7 @@ pub(crate) fn keep() {
         abyss_curvnet,
         abyss_securelevel_gt,
     );
-    // What pf.ko uses of the network stack (docs/PF.md §5).
+    // What pf.ko uses of the network stack (docs/net/pf.md §3).
     export::keep!(
         mbuf::Packet::copy,
         mbuf::Packet::prepend,
@@ -657,7 +657,7 @@ export::witness!(
 );
 
 // What a porting layer for foreign code needs of the kernel that no `sys/` crate has
-// (docs/ZFS.md §4).
+// (docs/storage/zfs.md §3.2).
 
 /// An allocation that waits for the page daemon until it succeeds (`M_WAITOK`), from a thread
 /// that may sleep.

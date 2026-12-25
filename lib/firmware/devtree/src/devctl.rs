@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `/dev/devctl` event lines, as devd(8) parses them
-//! (DRIVER-MODEL.md §11.3).
+//! (docs/drivers/model.md §11.3).
 //!
 //! Behavior reference: sys/kern/kern_devctl.c (`devaddq`,
 //! `devctl_notify`, `devctl_safe_quote_sb`).

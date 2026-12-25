@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The native face's streams (docs/AUDIO.md §4.4, §6): a program's buffer of samples that it
+//! The native face's streams (docs/devices/audio.md §4.4, §6): a program's buffer of samples that it
 //! shares with the engine, played into (or captured from) a device, and moved between devices
 //! while it runs.
 //!
@@ -14,7 +14,7 @@
 //! stream's gain and the device's `pcm` level.
 //!
 //! Behavior reference for the clock and the buffers: sys/dev/sound/pcm/{channel.c,buffer.c}; the
-//! design is docs/AUDIO.md's own.
+//! design is docs/devices/audio.md's own.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;

@@ -2,7 +2,7 @@
 //! Graphics execution manager buffers: a buffer is a VM object, a handle names it in one Direct Rendering Manager
 //! file, and a fake file offset names it for `mmap`.
 //!
-//! Behavior reference: `docs/GRAPHICS.md` §4.1, §4.2.
+//! Behavior reference: `docs/graphics/overview.md` §4.1, §4.2.
 
 use alloc::collections::BTreeMap;
 use alloc::sync::{Arc, Weak};
@@ -387,7 +387,7 @@ impl Gem {
 
     /// What keeps its pages from any other use, without the buffer itself: a buffer may carry the
     /// thing that holds this. Made here for modules, which cannot name how an object goes
-    /// (docs/MODULES.md §5.3).
+    /// (docs/drivers/modules.md §5.3).
     #[must_use]
     #[inline(never)]
     pub fn held_pages(&self) -> Arc<dyn core::any::Any + Send + Sync> {

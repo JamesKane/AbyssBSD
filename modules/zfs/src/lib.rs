@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `zfs.ko`: OpenZFS's portable C on a porting layer in Rust (docs/ZFS.md, ADR-0038).
+//! `zfs.ko`: OpenZFS's portable C on a porting layer in Rust (docs/storage/zfs.md, docs/storage/zfs.md §2).
 
 #![no_std]
 

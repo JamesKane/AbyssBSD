@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! What interfaces on interfaces share (docs/NET-INTERFACES.md §1): where
+//! What interfaces on interfaces share (docs/net/interfaces.md §1): where
 //! the other end is, what one has of the one under it, and what they tell
 //! each other. The two ends may be in different VNETs, whose locks are never
 //! held together: what one end tells the other is a [`Job`], done as the
