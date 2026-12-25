@@ -298,21 +298,6 @@ pub fn sigcode_pushed() -> usize {
     unsafe { pushed.offset_from_unsigned(start) }
 }
 
-/// A frame that enters user mode at `entry` with stack `sp`, interrupts
-/// enabled, and `arg` in `rdi`.
-#[must_use]
-pub fn user_frame(entry: u64, sp: u64, arg: u64) -> crate::trap::TrapFrame {
-    crate::trap::TrapFrame {
-        rdi: arg,
-        rip: entry,
-        cs: u64::from(crate::gdt::USER_CS),
-        rflags: 1 << 9,
-        rsp: sp,
-        ss: u64::from(crate::gdt::USER_DS),
-        ..crate::trap::TrapFrame::default()
-    }
-}
-
 /// Leaves the kernel for user mode with `frame`'s registers.
 ///
 /// # Safety

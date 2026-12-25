@@ -18,6 +18,7 @@
 
 use core::fmt;
 
+pub mod frame;
 pub mod mmu;
 
 /// A logical CPU number, dense from 0 (the boot CPU).

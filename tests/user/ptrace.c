@@ -6,7 +6,7 @@
  * arguments and results, PT_IO and PT_GETREGS on a stopped child, a
  * signal handed on with PT_CONTINUE, PT_ATTACH to a sleeping process
  * (which sleeps on) and PT_DETACH, which hands it back to its real
- * parent, PT_KILL, and (on amd64 and arm64) hardware watchpoints and breakpoints through
+ * parent, PT_KILL, single steps through system calls and a fork, and (on amd64 and arm64) hardware watchpoints and breakpoints through
  * PT_SETDBREGS and PT_GETDBREGS.
  *
  * Runs on FreeBSD too. Exits 0 on success; prints what failed otherwise.
@@ -508,6 +508,143 @@ hw_debug_exec(void)
 }
 #endif /* HAVE_DBREGS */
 
+#if defined(__amd64__) || defined(__aarch64__)
+#ifdef __amd64__
+#define	PC_OF(r)	((unsigned long)(r).r_rip)
+#else
+#define	PC_OF(r)	((unsigned long)(r).elr)
+#endif
+
+/* The stepped process comes here once its system calls are behind it. */
+static void __attribute__((noinline))
+landmark(void)
+{
+	__asm volatile("nop");
+}
+
+/*
+ * Steps a process an instruction at a time from its SIGSTOP to its end: over
+ * a system call, which must not end the stepping, and over one that forks.
+ * The step is the parent's alone: a child that took it along would die of
+ * SIGTRAP, as nobody traces it.
+ */
+static void
+step_through(int forks)
+{
+	struct reg r;
+	pid_t child, pid, w;
+	long steps, others;
+	int seen, sig, status;
+
+	child = fork();
+	if (child == 0) {
+		if (ptrace(PT_TRACE_ME, 0, NULL, 0) != 0)
+			_exit(CHILD_FAIL);
+		raise(SIGSTOP);
+		if (forks) {
+			pid = (pid_t)syscall(SYS_fork);
+			if (pid == 0)
+				_exit(3);
+			if (pid < 0 || waitpid(pid, &status, 0) != pid)
+				_exit(CHILD_FAIL);
+			if (WIFSIGNALED(status))
+				_exit(WTERMSIG(status));
+			if (!WIFEXITED(status) || WEXITSTATUS(status) != 3)
+				_exit(CHILD_FAIL);
+		} else
+			(void)syscall(SYS_getppid);
+		landmark();
+		_exit(0);
+	}
+	CHECK(child > 0, "fork: %s", strerror(errno));
+	stopped_with(child, SIGSTOP, __LINE__);
+	seen = 0;
+	sig = 0;
+	others = 0;
+	status = 0;
+	for (steps = 0; steps < 1000000; steps++) {
+		if (ptrace(PT_STEP, child, (caddr_t)1, sig) != 0) {
+			CHECK(0, "PT_STEP: %s", strerror(errno));
+			break;
+		}
+		w = waitpid(child, &status, 0);
+		if (w != child || !WIFSTOPPED(status))
+			break;
+		sig = WSTOPSIG(status);
+		if (sig == SIGTRAP)
+			sig = 0;
+		else
+			others++;
+		if (ptrace(PT_GETREGS, child, (caddr_t)&r, 0) == 0 &&
+		    PC_OF(r) == (unsigned long)&landmark)
+			seen = 1;
+	}
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "forks %d: status %#x after %ld steps (a low exit code is the signal that killed the forked child)",
+	    forks, status, steps);
+	CHECK(seen, "forks %d: the steps ended before the landmark: %ld", forks,
+	    steps);
+	CHECK(others <= forks, "forks %d: %ld other signals", forks, others);
+	if (WIFSTOPPED(status)) {
+		(void)ptrace(PT_KILL, child, NULL, 0);
+		(void)waitpid(child, &status, 0);
+	}
+}
+
+static void
+step_here(int sig)
+{
+	(void)sig;
+	raise(SIGSTOP);
+}
+
+/*
+ * A process is stepped into a signal: the step waits out the handler, and
+ * sigreturn brings it back. But the handler stops, and is stepped too, and
+ * that step's end is the end of what the debugger asked for. The one that
+ * sigreturn brings back then traps with nobody waiting for it, and the
+ * process has to get on when continued, to its end: at once on arm64, an
+ * instruction at a time on amd64.
+ */
+static void
+step_in_handler(void)
+{
+	pid_t child;
+	long goes;
+	int status;
+
+	child = fork();
+	if (child == 0) {
+		signal(SIGUSR1, step_here);
+		if (ptrace(PT_TRACE_ME, 0, NULL, 0) != 0)
+			_exit(CHILD_FAIL);
+		raise(SIGUSR1);
+		_exit(0);
+	}
+	CHECK(child > 0, "fork: %s", strerror(errno));
+	stopped_with(child, SIGUSR1, __LINE__);
+	CHECK(ptrace(PT_STEP, child, (caddr_t)1, SIGUSR1) == 0, "PT_STEP: %s",
+	    strerror(errno));
+	stopped_with(child, SIGSTOP, __LINE__);
+	CHECK(ptrace(PT_STEP, child, (caddr_t)1, 0) == 0, "PT_STEP: %s",
+	    strerror(errno));
+	stopped_with(child, SIGTRAP, __LINE__);
+	status = 0;
+	for (goes = 0; goes < 100000; goes++) {
+		if (ptrace(PT_CONTINUE, child, (caddr_t)1, 0) != 0 ||
+		    waitpid(child, &status, 0) != child || !WIFSTOPPED(status))
+			break;
+	}
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "status %#x after going on %ld times", status, goes);
+	CHECK(goes > 0, "sigreturn brought no step back");
+	if (WIFSTOPPED(status)) {
+		(void)ptrace(PT_KILL, child, NULL, 0);
+		(void)waitpid(child, &status, 0);
+	}
+}
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -516,6 +653,11 @@ main(int argc, char **argv)
 	trace_me();
 	attach_detach();
 	kill_child();
+#if defined(__amd64__) || defined(__aarch64__)
+	step_through(0);
+	step_through(1);
+	step_in_handler();
+#endif
 #ifdef HAVE_DBREGS
 	hw_debug();
 #ifdef __amd64__

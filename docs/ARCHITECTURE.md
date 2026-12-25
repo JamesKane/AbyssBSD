@@ -122,7 +122,11 @@ calls are direct. What differs is a constant of the trait (are flushes broadcast
 both halves, must new code be synced), and a new architecture does not compile until it has given
 each.
 
-The kernel crate reaches everything else (trap frames, interrupt controllers, timers, SMP start-up)
+**The trap frame** has one too: `hal::frame::UserFrame`, implemented on each arch crate's
+`trap::TrapFrame`. System calls, `fork`, new threads and the debugger go through it; registers are
+named only by code of one architecture (signal frames, `struct reg`).
+
+The kernel crate reaches everything else (interrupt controllers, timers, SMP start-up)
 through the concrete arch crate's modules, which `arch-x86_64` and `arch-aarch64` mirror name for
 name. [ISA-SEAM.md](ISA-SEAM.md) lists what it uses, by concern, and proposes one small contract for
 each, like `Paging`, in place of the single trait first sketched here:
