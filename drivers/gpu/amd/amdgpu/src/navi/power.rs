@@ -149,6 +149,33 @@ const POWER_FORMATS: core::ops::RangeInclusive<u8> = 15..=16;
 const POWER_REVISION: u8 = 2;
 const POWER_AT: usize = 0x322;
 
+/// The lowest and highest of the graphics clock and of the memory's, in MHz.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clocks {
+    pub graphics: (u16, u16),
+    pub memory: (u16, u16),
+}
+
+/// Where the clocks' levels are in the power table: two of the graphics
+/// clock (a range), four of the memory's.
+const TABLE_GRAPHICS: usize = 0x20c;
+const TABLE_MEMORY: usize = 0x25c;
+
+/// The clocks a power table has.
+#[must_use]
+pub fn clocks(table: &[u8]) -> Clocks {
+    let at = |at: usize| {
+        table
+            .get(at..)
+            .and_then(|b| b.first_chunk::<2>())
+            .map_or(0, |b| u16::from_le_bytes(*b))
+    };
+    Clocks {
+        graphics: (at(TABLE_GRAPHICS), at(TABLE_GRAPHICS + 2)),
+        memory: (at(TABLE_MEMORY), at(TABLE_MEMORY + 6)),
+    }
+}
+
 /// Why the power firmware was not started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

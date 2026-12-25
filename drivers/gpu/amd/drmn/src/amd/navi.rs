@@ -79,7 +79,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         );
     }
     type Step = fn(&Arc<Amd>) -> Result<(), Errno>;
-    let steps: [(&str, &str, Step); 9] = [
+    let steps: [(&str, &str, Step); 10] = [
         ("vbios_dump", "Write 1 to log the video BIOS in hex", |a| {
             dump(a)
         }),
@@ -108,6 +108,17 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
                 on_thread(a, "amd-gfx", |a, s| {
                     let r = a.ensure_gfx(s);
                     a.log(format_args!("engines: {r:?}"));
+                })
+            },
+        ),
+        (
+            "render_node",
+            "Write 1 to start the engines and let programs draw (on a kernel thread; see the log)",
+            |a| {
+                on_thread(a, "amd-gfx", |a, s| {
+                    if let Err(e) = a.render_node(s) {
+                        a.log(format_args!("no render node: {e:?}"));
+                    }
                 })
             },
         ),

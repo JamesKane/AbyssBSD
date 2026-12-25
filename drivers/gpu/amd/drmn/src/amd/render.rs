@@ -245,7 +245,7 @@ pub(crate) trait Chip: Send + Sync + Sized + 'static {
     /// it is asked for, one that is shared leaves it, and the processor is
     /// who reads that one. If not, the engines and the display read system
     /// memory as well, and a buffer that may be shared starts there.
-    const DISCRETE: bool;
+    fn is_discrete(&self) -> bool;
     /// Whether this one also has the display, which shows buffers where they
     /// are: a shared one then stays in video memory, for this card alone.
     fn shows(&self) -> bool {
@@ -343,7 +343,9 @@ pub(crate) trait Chip: Send + Sync + Sized + 'static {
 
     /// How many pages [`Chip::copy_out`] takes at a time; none, and the
     /// processor copies.
-    const COPY_PAGES: usize = 0;
+    fn copy_pages(&self) -> usize {
+        0
+    }
 
     /// Has a DMA engine copy video memory from offset `from` on to pages of
     /// system memory, which are the driver's to reach until
@@ -1215,7 +1217,7 @@ impl<C: Chip> Render<C> {
             Reach::Unsaid { movable: local }
         };
         let window = chip.aperture()?.vram_len().unwrap_or(0) as u64;
-        let block = if asked && (local || C::DISCRETE) {
+        let block = if asked && (local || chip.is_discrete()) {
             self.vram
                 .take(size, r.alignment, reach)
                 .filter(|b| self.vram.is_far(b) || b.offset() + size <= window)
@@ -1227,7 +1229,7 @@ impl<C: Chip> Render<C> {
                 // No job names it in its list.
                 block.mark_used();
             }
-            if C::DISCRETE && reach == Reach::Never {
+            if chip.is_discrete() && reach == Reach::Never {
                 block.close();
             }
         }
@@ -1265,14 +1267,17 @@ impl<C: Chip> Render<C> {
             // such memory without snooping the processor's caches.
             // On a card, one that was to be in video memory may be shared, for
             // the processor to read.
-            None if r.flags & uapi::gem_flag::CPU_GTT_USWC != 0 && !(C::DISCRETE && asked) => cx
-                .new_gem(
+            None if r.flags & uapi::gem_flag::CPU_GTT_USWC != 0
+                && !(chip.is_discrete() && asked) =>
+            {
+                cx.new_gem(
                     size,
                     drm::gem::Placement {
                         cache: drm::gem::CacheMode::WriteCombine,
                         ..drm::gem::Placement::SYSTEM_COHERENT
                     },
-                )?,
+                )?
+            }
             None => cx.new_gem(size, drm::gem::Placement::SYSTEM_COHERENT)?,
         };
         self.with_file(&chip, cx.file_id(), |_, c| {
@@ -1542,7 +1547,8 @@ impl<C: Chip> Render<C> {
             };
             return self.on_video(s, chip, work);
         }
-        if C::COPY_PAGES == 0 {
+        let at_a_time = chip.copy_pages();
+        if at_a_time == 0 {
             return copy_out_of_video(&*chip.aperture()?, from.offset(), to);
         }
         let frames = to.frames()?;
@@ -1550,8 +1556,8 @@ impl<C: Chip> Render<C> {
             bus::manager().sleep_ms(s, 1);
         }
         let result = frames
-            .chunks(C::COPY_PAGES)
-            .zip((from.offset()..).step_by(C::COPY_PAGES * 4096))
+            .chunks(at_a_time)
+            .zip((from.offset()..).step_by(at_a_time * 4096))
             .try_for_each(|(pages, at)| self.to_its_end(s, chip, || chip.copy_out(at, pages)));
         chip.end_copy();
         self.copying.store(false, Ordering::Release);
@@ -2233,7 +2239,7 @@ impl<C: Chip> Render<C> {
                         info[0..8].copy_from_slice(&gem.size().to_le_bytes());
                         info[8..16].copy_from_slice(&4096u64.to_le_bytes());
                         // On a card, as it was asked for.
-                        let block = block_of(&gem).filter(|_| C::DISCRETE);
+                        let block = block_of(&gem).filter(|_| chip.is_discrete());
                         let domain = block.map_or(uapi::domain::GTT, |_| uapi::domain::VRAM);
                         info[16..24].copy_from_slice(&domain.to_le_bytes());
                         if block.is_some_and(VramBlock::is_closed) {
@@ -2460,6 +2466,35 @@ fn wait_dependencies(
         }
     }
     Ok(())
+}
+
+/// The card: a render node and no display.
+pub(crate) struct RenderCard<C: Chip>(pub(crate) Arc<Render<C>>);
+
+impl<C: Chip> drm::DrmDriver for RenderCard<C> {
+    fn info(&self) -> drm::DriverInfo {
+        amd_kms::RENDER_DRIVER
+    }
+
+    fn render(&self) -> bool {
+        true
+    }
+
+    fn ioctl_cx(&self, cx: &IoctlCx<'_>, nr: u8, arg: &mut [u8]) -> Result<usize, Errno> {
+        self.0.ioctl(cx, nr, arg)
+    }
+
+    fn move_to_share(
+        &self,
+        cx: &IoctlCx<'_>,
+        gem: &Arc<drm::gem::Gem>,
+    ) -> Result<Arc<drm::gem::Gem>, Errno> {
+        self.0.move_to_share(cx, gem)
+    }
+
+    fn file_closed(&self, file: u64) {
+        self.0.file_closed(file);
+    }
 }
 
 #[cfg(test)]

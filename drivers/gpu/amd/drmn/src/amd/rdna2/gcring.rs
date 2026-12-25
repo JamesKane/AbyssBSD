@@ -833,7 +833,9 @@ pub(crate) struct VramTables {
     /// holds.
     at: u64,
     count: usize,
-    used: usize,
+    /// Each table's entries: a read across the bus takes most of a
+    /// microsecond, and a mapping reads several a page.
+    copy: alloc::vec::Vec<alloc::vec::Vec<u64>>,
 }
 
 /// Writes a page-table entry at offset `at` of the video memory, with one
@@ -858,8 +860,12 @@ impl VramTables {
             phys,
             at,
             count,
-            used: 0,
+            copy: alloc::vec::Vec::new(),
         }
+    }
+
+    fn used(&self) -> usize {
+        self.copy.len()
     }
 
     fn at(&self, handle: usize) -> u64 {
@@ -869,14 +875,18 @@ impl VramTables {
 
 impl amdgpu::rdna2::vm::Tables for VramTables {
     fn alloc(&mut self) -> Option<usize> {
-        if self.used >= self.count {
+        let h = self.used();
+        if h >= self.count {
             return None;
         }
-        let h = self.used;
-        self.used += 1;
-        for i in 0..1024u64 {
-            self.gpu
-                .vram_write32(usize::try_from(self.at(h) + 4 * i).unwrap_or(0), 0);
+        let entries = amdgpu::rdna2::vm::ENTRIES;
+        let mut table = alloc::vec::Vec::new();
+        table.try_reserve_exact(entries).ok()?;
+        table.resize(entries, 0);
+        self.copy.try_reserve(1).ok()?;
+        self.copy.push(table);
+        for i in 0..entries {
+            self.write(h, i, 0);
         }
         Some(h)
     }
@@ -888,19 +898,20 @@ impl amdgpu::rdna2::vm::Tables for VramTables {
     fn write(&mut self, handle: usize, index: usize, entry: u64) {
         let at = usize::try_from(self.at(handle)).unwrap_or(0) + 8 * index;
         write_entry(&self.gpu, at, entry);
+        if let Some(e) = self.copy.get_mut(handle).and_then(|t| t.get_mut(index)) {
+            *e = entry;
+        }
     }
 
     fn read(&self, handle: usize, index: usize) -> u64 {
-        let at = usize::try_from(self.at(handle)).unwrap_or(0) + 8 * index;
-        let lo = self.gpu.vram_read32(at).unwrap_or(0);
-        let hi = self.gpu.vram_read32(at + 4).unwrap_or(0);
-        u64::from(lo) | (u64::from(hi) << 32)
+        let table = self.copy.get(handle);
+        table.and_then(|t| t.get(index)).copied().unwrap_or(0)
     }
 
     fn table_at(&self, entry: u64) -> Option<usize> {
         let a = (entry & 0x0000_ffff_ffff_f000).checked_sub(self.phys + self.at)?;
         let h = usize::try_from(a / 4096).ok()?;
-        (h < self.used).then_some(h)
+        (h < self.used()).then_some(h)
     }
 }
 
@@ -1521,34 +1532,55 @@ mod tests {
     fn the_cards_video_memory_has_no_overlapping_uses() {
         // Every region the driver puts in video memory, as (name, start,
         // length), must be disjoint from the others and inside the 512 MiB.
+        for part in [Part::Raphael, Part::Navi22] {
+            let layout = crate::amd::rdna2::jobs::layout(part);
+            let mut regions = alloc::vec![
+                ("graphics ring block", GFX_AT, 0x1_3000),
+                ("kernel interface queue", KIQ_AT, 0x4000),
+                (
+                    "compute queues",
+                    COMPUTE_AT,
+                    COMPUTE_STRIDE * u64::from(COMPUTE_QUEUES),
+                ),
+                ("system DMA engine", SDMA_AT, 0x1_1000),
+                (
+                    "page table of the driver's addresses",
+                    crate::amd::rdna2::GART_AT as u64,
+                    crate::amd::rdna2::GART_BYTES as u64,
+                ),
+                ("interrupt ring", 128 << 20, 1 << 20),
+                ("firmware on its way", 160 << 20, 2 << 20),
+                ("address-space tables", layout.tables, 7 * layout.pool),
+                (
+                    "fence packet pages",
+                    crate::amd::rdna2::jobs::FENCE_IB_AT,
+                    7 * crate::amd::rdna2::jobs::FENCE_IB_FILE_BYTES,
+                ),
+                // The address-space test's tables, and its buffer and data page.
+                (
+                    "address-space test tables",
+                    VM_TABLES_AT,
+                    VM_TABLES as u64 * 4096,
+                ),
+                ("address-space test buffers", VM_IB_AT, 0x2000),
+                ("trusted memory", crate::amd::rdna2::psp::TMR_AT, 10 << 20),
+            ];
+            if part == Part::Navi22 {
+                regions.push(("the firmware's picture", 0, 3840 * 2160 * 4));
+                regions.push(("power tables", crate::amd::rdna2::navi::TABLES_AT, 1 << 20));
+            }
+            regions.extend(
+                layout
+                    .near
+                    .iter()
+                    .map(|r| ("buffers", r.start, r.end - r.start)),
+            );
+            apart(&regions);
+        }
+    }
+
+    fn apart(regions: &[(&str, u64, u64)]) {
         let mib = 1u64 << 20;
-        let regions: [(&str, u64, u64); 8] = [
-            ("graphics ring block", GFX_AT, 0x1_3000),
-            ("kernel interface queue", KIQ_AT, 0x4000),
-            (
-                "compute queues",
-                COMPUTE_AT,
-                COMPUTE_STRIDE * u64::from(COMPUTE_QUEUES),
-            ),
-            ("system DMA engine", SDMA_AT, 0x1_1000),
-            (
-                "address-space tables",
-                crate::amd::rdna2::jobs::POOLS_AT,
-                7 * crate::amd::rdna2::jobs::POOL_BYTES,
-            ),
-            (
-                "fence packet pages",
-                crate::amd::rdna2::jobs::FENCE_IB_AT,
-                7 * crate::amd::rdna2::jobs::FENCE_IB_FILE_BYTES,
-            ),
-            // The address-space test's tables, and its buffer and data page.
-            (
-                "address-space test tables",
-                VM_TABLES_AT,
-                VM_TABLES as u64 * 4096,
-            ),
-            ("address-space test buffers", VM_IB_AT, 0x2000),
-        ];
         for (i, a) in regions.iter().enumerate() {
             assert!(a.1 + a.2 <= 512 * mib, "{} leaves video memory", a.0);
             for b in &regions[i + 1..] {

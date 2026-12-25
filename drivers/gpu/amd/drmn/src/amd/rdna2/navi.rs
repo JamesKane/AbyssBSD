@@ -9,7 +9,7 @@
 use alloc::sync::Arc;
 
 use abi::errno::Errno;
-use amdgpu::navi::{power, secure_os, training};
+use amdgpu::navi::{device, power, secure_os, training};
 use amdgpu::rdna2::psp::C2PMSG_64;
 use amdgpu::rdna2::{gmc, regs, smu};
 use amdgpu::regs::Window;
@@ -22,7 +22,9 @@ use crate::amd::rdna2::{Amd, Bar5, video_memory};
 const SECURE_OS: &str = "amdgpu/navy_flounder_sos.bin";
 const POWER: &str = "amdgpu/navy_flounder_smc.bin";
 /// The buffer for the power firmware's tables: a video memory offset.
-const TABLES_AT: u64 = 200 << 20;
+pub(super) const TABLES_AT: u64 = 200 << 20;
+/// The power firmware's kind in what programs ask (`AMDGPU_INFO_FW_SMC`).
+const FIRMWARE_POWER: u32 = 0x0a;
 /// How long the bootloader gets for a step.
 const BOOT_WAIT: amdgpu::rdna2::psp::Wait = amdgpu::rdna2::psp::Wait {
     polls: 10_000,
@@ -208,6 +210,10 @@ impl Amd {
             .and_then(|rom| amdgpu::vbios::Image::parse(rom).ok())
             .ok_or(Unmanaged::NoVideoBios)?;
         let table = power::table(&image).map_err(Unmanaged::Power)?;
+        if let Some(found) = self.found.lock().as_mut() {
+            found.clocks = power::clocks(&table);
+            found.firmware.push((FIRMWARE_POWER, 0, version, 0));
+        }
         let link = link(gpu).unwrap_or(power::Link::new(1, 1));
         self.log(format_args!(
             "SMU: firmware {}.{}.{}, power table from the video BIOS, {link:?}",
@@ -229,6 +235,67 @@ impl Amd {
             "SMU: manages the clocks; features {features:#x}"
         ));
         self.log_display(gpu, "after the power management's start");
+        Ok(())
+    }
+
+    /// Keeps what programs are told of the card, as far as it is known when
+    /// the engines' firmware was handed over.
+    pub(super) fn found_firmware(&self, gpu: &Aperture, files: &amdgpu::rdna2::gcfw::Files<'_>) {
+        let ident = gpu.pci().function.header.ident;
+        let status = crate::amd::si::link_status(gpu).unwrap_or(0x11);
+        let kinds = [
+            (4, 0, files.me),
+            (5, 0, files.pfp),
+            (6, 0, files.ce),
+            (7, 0, files.rlc),
+            (8, 0, files.mec),
+            (8, 1, files.mec2),
+            (11, 0, files.sdma),
+        ];
+        *self.found.lock() = Some(device::Found {
+            device: ident.device,
+            pci_revision: ident.revision,
+            shape: device::Shape::default(),
+            clocks: power::Clocks::default(),
+            link: (u32::from(status & 0xf), u32::from(status >> 4 & 0x3f)),
+            firmware: kinds
+                .map(|(kind, index, file)| {
+                    let (version, feature) = amdgpu::gcfw::versions(file);
+                    (kind, index, version, feature)
+                })
+                .into(),
+        });
+    }
+
+    /// Reads what the card has of each part, before the first job.
+    pub(super) fn found_shape(&self, gpu: &Aperture) {
+        let shape = device::shape(&Bar5(gpu));
+        if let Some(found) = self.found.lock().as_mut() {
+            found.shape = shape;
+            self.log(format_args!("GC: {found:x?}"));
+        }
+    }
+
+    /// Starts the engines and registers a render node, without a display.
+    pub(crate) fn render_node(&self, s: &sched::Sleepable) -> Result<(), Errno> {
+        if self.node.lock().is_some() {
+            return Err(Errno::EBUSY);
+        }
+        let gpu = self.gpu()?;
+        self.hubs_up()?;
+        let render = self.make_render(&gpu);
+        if !self.irq.active() {
+            self.irq.start()?;
+        }
+        self.ensure_gfx(s)?;
+        let card = drm::register(Arc::new(crate::amd::render::RenderCard(render)))?;
+        self.dri_unit.store(
+            i32::try_from(card.unit()).unwrap_or(-1),
+            core::sync::atomic::Ordering::Release,
+        );
+        card.publish_bus_info(s, &super::bus_id(&gpu), false);
+        self.log(format_args!("render node dri/renderD{}", 128 + card.unit()));
+        *self.node.lock() = Some(card);
         Ok(())
     }
 
