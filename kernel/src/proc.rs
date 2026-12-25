@@ -38,7 +38,8 @@ use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering,
+    AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize,
+    Ordering,
 };
 
 use abi::errno::Errno;
@@ -327,8 +328,10 @@ impl Among {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Waited {
     pub(crate) pid: i32,
+    /// Its effective user (`si_uid`).
+    pub(crate) uid: u32,
     /// With an exit's whole code (`si_status`).
-    pub(crate) status: i32,
+    pub(crate) status: i64,
     pub(crate) trapped: bool,
     /// An exited child's usage and its children's; none for a stop or a
     /// continue (`report_alive_proc` leaves the `rusage` zero).
@@ -336,19 +339,20 @@ pub(crate) struct Waited {
 }
 
 impl Waited {
-    const fn new(pid: i32, status: i32) -> Self {
+    fn new(c: &Process, status: i64) -> Self {
         Self {
-            pid,
+            pid: c.pid,
+            uid: c.cred().euid(),
             status,
             trapped: false,
             usage: None,
         }
     }
 
-    fn exited(c: &Process, status: i32) -> Self {
+    fn exited(c: &Process) -> Self {
         Self {
             usage: Some(crate::kinfo::exit_usage(c)),
-            ..Self::new(c.pid, status)
+            ..Self::new(c, c.status.load(Ordering::Relaxed))
         }
     }
 }
@@ -366,23 +370,24 @@ pub(crate) enum Exit {
 
 impl Exit {
     /// The status, with the whole of an exit's code.
-    const fn status(self) -> i32 {
+    fn status(self) -> i64 {
         match self {
             Self::Code(c) => exit_status(c),
-            Self::Signal(sig) => (sig & 0x7f).cast_signed(),
-            Self::Dumped(sig) => (sig & 0x7f).cast_signed() | 0x80,
+            Self::Signal(sig) => i64::from(sig & 0x7f),
+            Self::Dumped(sig) => i64::from(sig & 0x7f) | 0x80,
         }
     }
 
-    const fn from_status(st: i32) -> Self {
-        if st & 0x7f == 0 {
+    fn from_status(st: i64) -> Self {
+        let sig = u32::try_from(st & 0x7f).unwrap_or(0);
+        if sig == 0 {
             // The whole code, as `_exit` gave it (`WEXITSTATUS` would keep
             // 8 bits).
-            Self::Code(st >> 8)
+            Self::Code(i32::try_from(st >> 8).unwrap_or(0))
         } else if st & 0x80 != 0 {
-            Self::Dumped((st & 0x7f).cast_unsigned())
+            Self::Dumped(sig)
         } else {
-            Self::Signal((st & 0x7f).cast_unsigned())
+            Self::Signal(sig)
         }
     }
 }
@@ -588,7 +593,7 @@ pub(crate) struct Process {
     /// Its session's shared state (`p_session`).
     session: SpinLock<Arc<Session>>,
     /// The exit status ([`Exit::status`]), valid once it has exited.
-    status: AtomicI32,
+    status: AtomicI64,
     /// How far it is in its [`Life`], as the family has it, for whoever
     /// asks without its lock; [`Self::set_life`] writes it.
     life: AtomicU8,
@@ -1098,7 +1103,7 @@ impl Process {
                     },
                     |p| p.session(),
                 )),
-                status: AtomicI32::new(0),
+                status: AtomicI64::new(0),
                 life: AtomicU8::new(Life::Embryo as u8),
                 klist: event::Notify::new(),
                 pd_sel: event::Notify::new(),
@@ -1449,7 +1454,7 @@ impl Process {
     /// What `pdwait` reports of it once it is a zombie, reaped or not
     /// (the exit `procdesc_exit` keeps).
     pub(crate) fn exit_waited(&self) -> Waited {
-        Waited::exited(self, self.status.load(Ordering::Relaxed))
+        Waited::exited(self)
     }
 
     /// The status `wait` reports, once it has exited (`KW_EXITCODE`).
@@ -2942,7 +2947,7 @@ impl Process {
         let report = self.job.lock().report(options, self.is_traced())?;
         Some(Waited {
             trapped: matches!(report, Report::Trapped(_)),
-            ..Waited::new(self.pid, report.status())
+            ..Waited::new(self, i64::from(report.status()))
         })
     }
 
@@ -2998,7 +3003,7 @@ impl Process {
             match found {
                 Wait::Childless => return Err(Errno::ECHILD),
                 Wait::Zombie(c) => {
-                    let w = Waited::exited(&c, c.status.load(Ordering::Relaxed));
+                    let w = Waited::exited(&c);
                     match collected {
                         // It stays: only its status was asked for, or a
                         // process descriptor holds it (`proc_reap`).
