@@ -1076,6 +1076,24 @@ ktest! {
 }
 
 ktest! {
+    /// INIT resets the CPU it reaches: none is to be started twice when the
+    /// firmware lists it twice, nor one whose ID the APIC would cut to the
+    /// eight bits of another's.
+    fn no_cpu_is_started_over_another() {
+        use crate::smp::{Machine, Starter};
+        let once = Machine::in_number_order(alloc::vec![0, 1, 0, 2, 1], 0);
+        assert_eq!(once, [0, 1, 2]);
+        #[cfg(target_arch = "x86_64")]
+        {
+            // 0x800: FreeBSD's `MAX_APIC_ID`.
+            let max = u64::from(arch::apic::max_id().min(0x800));
+            let order = Machine::in_number_order(alloc::vec![0, max + 1, max], 0);
+            assert_eq!(order, [0, max]);
+        }
+    }
+}
+
+ktest! {
     /// An xAPIC IPI is two register writes, the destination and then the
     /// command. An interrupt between them that sends an IPI of its own
     /// leaves its destination in the register, so the first goes to the

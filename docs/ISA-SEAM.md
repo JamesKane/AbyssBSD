@@ -1,8 +1,8 @@
 # What `kernel/` uses of the architecture crates
 
-- Status: **the list (backlog X22, step 1), and the first five contracts of step 2: the page tables, the trap frame,
-  the traps, user memory with floating point, and interrupts with timers.** Contract 6 is proposed, not decided.
-- Date: 2026-12-25. Sections 1 to 4 describe commit e7e6af37, before the contracts; sections 7 to 11 say what they changed.
+- Status: **the list (backlog X22, step 1), and the six contracts of step 2: the page tables, the trap frame, the traps,
+  user memory with floating point, interrupts with timers, and CPU start.** Step 3 (the process core) is not started.
+- Date: 2026-12-25. Sections 1 to 4 describe commit e7e6af37, before the contracts; sections 7 to 12 say what they changed.
 - Touches: [ARCHITECTURE.md](ARCHITECTURE.md) §3, [ADR-0017](adr/0017-rv64-reference-board-bpi-sm10.md),
   RELEASE2-BACKLOG.md X22
 
@@ -343,3 +343,35 @@ taken for granted.
   when it is still there after the handler.
 - FreeBSD's PLIC driver and its timer find themselves in the devicetree. With ACPI, the MADT describes the controllers and the
   RHCT the counter's frequency.
+
+## 12. Contract 6 as built: `Starter`
+
+In `kernel/src/smp/mod.rs`, implemented on `Machine` in `smp/x86_64.rs` and `smp/aarch64.rs`. Two operations:
+
+- `in_number_order`: which of the firmware's CPUs to start, in the order FreeBSD numbers them;
+- `start`: have one run `ap_main` on a given stack, or say that it was not started.
+
+Allocating the stack, the wait, what a failure means for the CPUs after it, and `ap_main` were common already and stay so. The half in
+the `arch` crates (`smp::ap_start`: from the CPU's first instruction to `ap_main`) has no trait: the kernel does not call it.
+
+**What it saved.** 11 of the 257 lines of `kernel/src` that named `target_arch` by then. 246 are left, of 360 when the list was made.
+
+**What it found.** Saying which CPUs `start` must not be asked for showed two that amd64 did not leave out. INIT resets the CPU it
+reaches, whatever it is doing:
+- A CPU the firmware lists twice, which it may do with an APIC and an x2APIC entry, was started again while it ran (arm64's firmware refuses that). With every entry doubled, a
+  guest with 4 CPUs counted 7, of which 3 were dead.
+- Without x2APIC, an ID over 254 was cut to eight bits, so 256 would have reset CPU 0. FreeBSD ignores those (`madt_add_cpu`).
+
+On arm64, PSCI's answer was read as 64 bits, of which only 32 mean something.
+
+A CPU that the firmware refuses no longer costs its stack, and the wait is FreeBSD's 5 seconds rather than 1.
+
+**What it found for RV64:**
+- `sbi_hsm_hart_start` is like PSCI's `CPU_ON`: a physical address, translation off, and one argument. arm64's file is the pattern, with
+  its identity map.
+- FreeBSD numbers the harts by rotating their IDs until the boot hart is 0.
+- The firmware parser does not know the MADT's entry for a hart (RINTC), and `HwId` needs a variant for it. The entry also has the
+  number of the hart's external interrupt controller, which `intc::init_ap` will want.
+- The kernel cannot read its own hart ID: the loader has to hand the boot hart's over.
+- The firmware may answer that a start failed without saying whether the hart may still come. `start` has only yes and no; it
+  would need a third answer, treated like a CPU that did not check in.

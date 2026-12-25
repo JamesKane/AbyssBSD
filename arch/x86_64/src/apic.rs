@@ -180,6 +180,13 @@ pub fn id() -> u32 {
     if x2apic() { v } else { v >> 24 }
 }
 
+/// The highest APIC ID an IPI can be sent to: the xAPIC has eight bits for
+/// it, and the x2APIC 32, all ones meaning every CPU.
+#[must_use]
+pub fn max_id() -> u32 {
+    if x2apic() { u32::MAX - 1 } else { 0xfe }
+}
+
 /// Signals the end of the interrupt being serviced.
 pub fn eoi() {
     write(REG_EOI, 0);
@@ -217,7 +224,8 @@ pub fn send_nmi(dest: u32) {
 ///
 /// # Safety
 /// INIT resets the CPU it reaches: `dest` must be a CPU that is not
-/// running kernel code yet (the start-up of the other processors).
+/// running kernel code yet (the start-up of the other processors), and at
+/// most [`max_id`], or it is cut to another CPU's.
 pub unsafe fn send_init(dest: u32) {
     // INIT, level assert, edge.
     send_icr(dest, 0x0000_4500);

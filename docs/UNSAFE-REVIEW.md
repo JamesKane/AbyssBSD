@@ -1701,7 +1701,13 @@ FILES: 48 reviewed of 48
   checked by hand, explicit pads, no implicit padding.
 - Findings: none
 
-### kernel/src/smp.rs
+### kernel/src/smp/x86_64.rs
+- One file with the next two, `smp.rs`, until 2026-12-25.
+
+### kernel/src/smp/aarch64.rs
+- See the next.
+
+### kernel/src/smp/mod.rs
 - Sites: 4
 - Invariants: per-CPU blocks are zeroed and leaked (all-zero is valid for both `CpuBlock`
   types); the low trampoline pages are reserved and touched by one CPU until the SIPI.
@@ -5316,4 +5322,34 @@ not reviewed again.
 
 ### kernel/src/shared_page.rs (`read`)
 - Invariants: as before; a slot being written (generation 0) is left at once.
+- Findings: none.
+
+## Starting the other CPUs behind `Starter` (2026-12-25)
+
+A review agent (Claude Opus 5.6), reading only, one round of the uncommitted change. The fixes are the author's, tested,
+not reviewed again.
+
+### kernel/src/smp/mod.rs (`Starter::start`, `start`, `start_cpus`)
+- Invariants: `start_cpus` runs once, on the boot CPU, and asks for each CPU once, one after the other; a number and a stack are used again only
+  if the CPU was not started; after one that did not check in, none is.
+- Findings:
+  - UNSOUND `start_cpus`, a safe function, would have reset running CPUs if called again, and so would the safe `start`. Resolution: the first
+    asserts that it is called once, the second is `unsafe`.
+  - COMMENT the contract left out what the stack must be, that calls do not overlap, and that the interrupt controller is set up;
+    and said "not started before", which arm64 did not see to. Resolution: said, and arm64 leaves out repeated IDs too.
+
+### kernel/src/smp/x86_64.rs
+- Invariants: INIT goes to no CPU that runs: `in_number_order` gives each ID once, and none that `max_id` would cut.
+- Findings: COMMENT the second half was missing at `send_init`. Resolution: added.
+
+### kernel/src/smp/aarch64.rs
+- Invariants: `ApBoot`, `ApStart` and the block are the CPU's for good, unless the firmware refuses `CPU_ON`; then no CPU has their
+  addresses, and they are freed.
+- Findings:
+  - BUG `psci_cpu_on` returned all of `x0`, where the status is an `int32`. With anything in the upper half, a started CPU would have been
+    taken for a refused one, and its stack and block given to the next. No firmware is known to do so. Resolution: it returns the `i32`.
+    No test: QEMU's answer is sign-extended.
+
+### arch/x86_64/src/smp.rs, arch/aarch64/src/smp.rs, arch/x86_64/src/lib.rs, arch/aarch64/src/lib.rs
+- The argument that `abyss_ap_main` did not use is gone. No offset that the assembly reads has moved.
 - Findings: none.

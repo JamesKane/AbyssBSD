@@ -134,9 +134,10 @@ program's memory, and what a program's address means to the CPU) and `hal::fpsta
 and loading the registers stays the scheduler's, through the `hal::fpu` hooks.
 
 **Interrupt controllers and timers** have `Controller` in `kernel/src/intc/mod.rs`, with a file for each
-architecture beside it, and `hal::clock::Clock` for the counter and the CPU's timer.
+architecture beside it, and `hal::clock::Clock` for the counter and the CPU's timer. **Starting the other
+CPUs** has `Starter` in `kernel/src/smp/mod.rs`, in the same way.
 
-The kernel crate reaches everything else (SMP start-up, power calls, I/O ports)
+The kernel crate reaches everything else (power calls, I/O ports)
 through the concrete arch crate's modules, which `arch-x86_64` and `arch-aarch64` mirror name for
 name. [ISA-SEAM.md](ISA-SEAM.md) lists what it uses, by concern, and proposes one small contract for
 each, like `Paging`, in place of the single trait first sketched here:
