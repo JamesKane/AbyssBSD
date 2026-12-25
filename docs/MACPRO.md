@@ -393,11 +393,16 @@ The planned checks:
   turns off the bus mastering that firmware left on): 30 minutes of load, no limit. The GPU stayed `running` for the 48 minutes
   sampled, with nothing logged after the watching began. Means over the load's second half, against the run without the driver:
   the managed GPU 54.1 °C (55.7), the other 55.6 (56.4), CPU 65.7 (66.2), the fan 1785 rpm in both. It began about 1 °C cooler. One run each.
-- **A quieter fan (2026-12-24, not yet run on the Mac).** The owner noticed that macOS was silent through a GPU benchmark that had our
+- **A quieter fan (2026-12-24).** The owner noticed that macOS was silent through a GPU benchmark that had our
   fan near 2,050 rpm. The fork's curve (GPUs 45 to 65 °C, CPU 55 to 80) began far below where the SMC itself holds the machine, and was made
   for GPUs with no driver, in the shelf. The curve is now GPUs 66 to 76 °C and CPU 78 to 88, by parts of a degree, and the floor rises by at most
   50 rpm each 2 s sample unless a class asks for the top. Worked out from the two macOS logs above: in the open 1,280 to 1,530 rpm where the SMC
   ran 1,150 to 1,200; in the shelf it rises about 2 minutes before the SMC did, then stays near 1,900 while the SMC goes on to 2,600 above it.
+  **On the Mac, in the open** (`e0fd1cbe`, one run from a power-off, ambient 26 °C), `glrate`'s heavy mix on the monitor's GPU, then with 24 busy
+  threads beside it, 10 minutes each: the fan stayed at 790 rpm for the first 2 minutes and levelled off near 1,650 rpm (GPU 71 °C at most,
+  CPU 63), then near 2,240 (74 and 76 °C). The platform limit stayed 0, the GPU's own sensor reached 79 °C, and the fan was back at 790 a minute after the
+  load. The mix made 21.67 frames a second, then 21.46 with the threads; 21.86 on the old curve in a run of one minute. The owner found it
+  silent at the prompt. It is the Mac's default kernel. **Not run in the shelf:** do that before the Mac goes back there.
 - **Left:** the limit that latches (not seen in the open, where it was never set); bus 6's GPU, which has the monitor; anything that draws.
 - **Root port 3 is probably the rear socket that never responded**: it logs three `Transaction` failures at every boot, and again
   when a Sound Blaster went into that socket. The enclosure ran at USB 2 speed in two sockets with a USB-C
