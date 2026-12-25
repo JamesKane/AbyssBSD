@@ -504,7 +504,7 @@ fn link_msg(ctx: &Ctx, h: &Hdr, n: &Net, i: &crate::ifnet::Ifnet, multi: bool) -
         m.string(ifla::IFALIAS, d);
     }
     let fb = m.nest(ifla::FREEBSD);
-    if let Some(a) = &i.lladdr {
+    if let Some(a) = &i.original_lladdr() {
         m.attr(ifla::ORIG_HWADDR, a);
     }
     let caps = m.nest(ifla::CAPS);
@@ -1051,9 +1051,16 @@ fn newaddr(net: &NetLock, body: &[u8], o: &mut Outcome) -> Result<(), Errno> {
         _ if loopback && family == Family::Inet => Some(addr),
         _ => None,
     };
-    // `in_aifaddr_ioctl`: a point-to-point link's other end is needed.
-    if p2p && family == Family::Inet && dst.is_none() {
-        return Err(Errno::EDESTADDRREQ);
+    if p2p && family == Family::Inet {
+        // `handle_newaddr_inet`: a point-to-point link needs both ends.
+        if local.is_none() || address.is_none() {
+            o.msg = Some(b"Empty IFA_LOCAL/IFA_ADDRESS");
+            return Err(Errno::EINVAL);
+        }
+        // `in_aifaddr_ioctl`.
+        if dst.is_none() {
+            return Err(Errno::EDESTADDRREQ);
+        }
     }
     let broadcast = ip_attr(family, find(&a, ifa::BROADCAST));
     // `in6_aifaddr` (by way of `in6_control`): its prefix is listed.

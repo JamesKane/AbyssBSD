@@ -499,10 +499,8 @@ fn get(req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
         sio::SIOCGIFMTU => wr32(arg, IFRU, i.mtu),
         // `if_gethwaddr`: `sa_data`.
         sio::SIOCGHWADDR => {
-            let own = i.hwaddr.or(i.lladdr);
-            let own =
-                own.filter(|_| matches!(i.ty, abi::net::IFT_ETHER | abi::net::IFT_IEEE8023ADLAG));
-            arg[IFRU + 2..IFRU + 8].copy_from_slice(&own.ok_or(Errno::ENODEV)?);
+            let own = i.original_lladdr().ok_or(Errno::ENODEV)?;
+            arg[IFRU + 2..IFRU + 8].copy_from_slice(&own);
         }
         sio::SIOCGIFCAP => {
             wr32(arg, IFRU, i.capabilities);

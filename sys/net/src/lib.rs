@@ -126,6 +126,13 @@ pub(crate) fn is_stack_low() -> bool {
     STACK_USED.get().is_some_and(|f| f(1))
 }
 
+/// Whether half of the stack is used: there is not room for a packet to go
+/// into a tunnel, and out by another interface.
+#[must_use]
+pub fn is_stack_half() -> bool {
+    STACK_USED.get().is_some_and(|f| f(2))
+}
+
 /// Whether the stack may end before what is under way does, which must then
 /// be given up.
 pub(crate) fn is_stack_ending() -> bool {
@@ -207,6 +214,8 @@ pub struct In6Hooks {
     /// Sends a message that was made under the lock (`ifnet::Net::later6`),
     /// after it was let go: the one hook called without it.
     pub send: fn(&alloc::sync::Arc<vnet::Vnet>, ifnet::Later6),
+    /// `get_rand_ifid`: an interface identifier made from the host's name.
+    pub host_ifid: fn() -> [u8; 8],
 }
 
 static IN6: sync::Once<In6Hooks> = sync::Once::new();

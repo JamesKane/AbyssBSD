@@ -1117,6 +1117,11 @@ fn select_route(n: &View, st: &State, ip6: &Ip6, o: &Opts6) -> Result<Path6, Err
         return Err(Errno::EHOSTUNREACH);
     };
     let r = crate::ip::mpath_select(&n.routes, r, o.flowid);
+    // `fib6_lookup`'s `RT_LINK_IS_UP`.
+    if n.by_index(r.ifindex).is_some_and(|i| i.link_dead) {
+        st.ip6stat.inc(ip6s::NOROUTE);
+        return Err(Errno::EHOSTUNREACH);
+    }
     if o.nexthop.is_some() && r.flags & rtf::GATEWAY != 0 {
         st.ip6stat.inc(ip6s::NOROUTE);
         return Err(Errno::EHOSTUNREACH);

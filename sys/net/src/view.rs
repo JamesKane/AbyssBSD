@@ -72,6 +72,8 @@ pub struct IfView {
     /// The `lagg` it is a port of (`if_lagg`).
     pub lagg: Option<Arc<crate::lagg::Port>>,
     pub link_state: u8,
+    /// [`crate::ifnet::Ifnet::is_link_dead`].
+    pub link_dead: bool,
     pub names: Names,
 }
 
@@ -129,6 +131,7 @@ impl View {
                     trunk: i.trunk.clone(),
                     lagg: i.lagg.clone(),
                     link_state: i.link_state,
+                    link_dead: i.is_link_dead(),
                     names: Names {
                         name: i.name.clone(),
                         groups: i.groups.clone(),

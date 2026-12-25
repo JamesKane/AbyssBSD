@@ -21,11 +21,11 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use mbuf::Packet;
+use mbuf::{NoBufs, Packet};
 use sync::PreemptLock;
 
-use crate::Vnet;
 use crate::ifnet::Later6;
+use crate::{Family, Vnet};
 
 /// The protocols that take queued packets (`NETISR_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +80,9 @@ struct Waiting {
     q: VecDeque<(Proto, Packet)>,
     /// Messages that whose thread made them had no stack left to send.
     out: Vec<Later6>,
+    /// Packets for tunnels, with the index of each one's interface and the
+    /// family, for the same reason.
+    deep: Vec<(u16, Option<Family>, Packet)>,
     len: [usize; PROTOS],
     /// The last batch's emptied queue, the next one's room.
     spare: VecDeque<(Proto, Packet)>,
@@ -114,6 +117,7 @@ impl Queues {
             q: PreemptLock::new(Waiting {
                 q: VecDeque::new(),
                 out: Vec::new(),
+                deep: Vec::new(),
                 len: [0; PROTOS],
                 spare: VecDeque::new(),
             }),
@@ -162,6 +166,25 @@ impl Queues {
         self.kick();
     }
 
+    /// Leaves packet `m` of `family` for the thread to send by interface
+    /// `index`.
+    ///
+    /// # Errors
+    ///
+    /// `NoBufs` when too many wait.
+    pub fn leave_deep(&self, index: u16, family: Option<Family>, m: Packet) -> Result<(), NoBufs> {
+        {
+            let mut w = self.q.lock();
+            if w.deep.len() >= QLIMIT {
+                self.qdrops.fetch_add(1, Ordering::Relaxed);
+                return Err(NoBufs);
+            }
+            w.deep.push((index, family, m));
+        }
+        self.kick();
+        Ok(())
+    }
+
     fn kick(&self) {
         let own = if self.limit == EPAIR_QLIMIT {
             EPAIR_KICK.get()
@@ -200,7 +223,7 @@ impl Queues {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         let w = self.q.lock();
-        w.q.is_empty() && w.out.is_empty()
+        w.q.is_empty() && w.out.is_empty() && w.deep.is_empty()
     }
 }
 
@@ -244,7 +267,22 @@ pub fn drain_from(vnet: &Arc<Vnet>, queues: &Queues) -> usize {
         }
     }
     queues.give_back(batch);
-    let out = core::mem::take(&mut queues.q.lock().out);
+    let (out, deep) = {
+        let mut w = queues.q.lock();
+        (core::mem::take(&mut w.out), core::mem::take(&mut w.deep))
+    };
+    let n = n + deep.len();
+    for (index, family, m) in deep {
+        let link = {
+            let section = crate::view::enter();
+            let i = vnet.net.view(&section).by_index(index);
+            i.and_then(|i| i.link.0.clone())
+        };
+        if let Some(l) = link {
+            // It counts what it cannot send.
+            let _ = l.transmit(vnet, index, family, m);
+        }
+    }
     if let Some(h) = crate::in6_hooks() {
         for l in out {
             (h.send)(vnet, l);

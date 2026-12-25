@@ -1670,6 +1670,38 @@ pub(crate) fn init(s: &Sleepable) {
             })),
         )
         .expect("net.link.generic.system.ifcount");
+        // `sysctl_ifdata`: `IFDATA_GENERAL` and `IFDATA_DRIVERNAME`.
+        t.add_handler(
+            generic,
+            Number::Fixed(2),
+            "ifdata",
+            "Interface table",
+            Arc::new(|r: &[i32], out: &mut Vec<u8>| {
+                let &[index, what] = r else {
+                    return Err(ReadError::Invalid);
+                };
+                let n = super::curvnet();
+                let n = n.net.lock();
+                let i = u16::try_from(index).ok().and_then(|i| n.by_index(i));
+                let i = i.ok_or(ReadError::Failed(Errno::ENOENT))?;
+                match what {
+                    1 => out.extend(net::rtmsg::ifmibdata(i)),
+                    // `if_linkmib`, which no driver here has.
+                    2 => {}
+                    3 => {
+                        out.extend_from_slice(i.dname.as_bytes());
+                        // `IF_DUNIT_NONE` is -1.
+                        if i.dunit >= 0 {
+                            out.extend_from_slice(alloc::format!("{}", i.dunit).as_bytes());
+                        }
+                        out.push(0);
+                    }
+                    _ => return Err(ReadError::Failed(Errno::ENOENT)),
+                }
+                Ok(())
+            }),
+        )
+        .expect("net.link.generic.ifdata");
         let ether = node(t, link, 6, "ether", "Ethernet");
         let ether_inet = node(t, ether, 2, "inet", "");
         arp_knobs(t, ether_inet);

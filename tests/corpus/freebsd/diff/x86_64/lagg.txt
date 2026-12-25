@@ -1,0 +1,892 @@
+lagg
+$ sysctl net.link.lagg.failover_rx_all net.link.lagg.default_use_flowid net.link.lagg.default_use_numa
+net.link.lagg.failover_rx_all: 0
+net.link.lagg.default_use_flowid: 0
+net.link.lagg.default_use_numa: 1
+(exit 0)
+$ sysctl net.link.lagg.default_flowid_shift
+net.link.lagg.default_flowid_shift: 16
+(exit 0)
+$ jexec l1 ifconfig lagg create
+lagg0
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=8802<BROADCAST,SIMPLEX,MULTICAST> metric 0 mtu 1500
+options=800000<HWSTATS>
+ether <mac>
+laggproto failover lagghash l2,l3,l4
+lagg options:
+flags=4<USE_NUMA>
+flowid_shift: 16
+lagg statistics:
+active ports: 0
+flapping: 0
+groups: lagg
+media: Ethernet autoselect
+status: no carrier
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+$ jexec l1 ifconfig lagg0 inet 10.1.0.1/24 up
+(exit 0)
+$ jexec l1 ping -q -n -c 1 -W 500 10.1.0.2
+PING 10.1.0.2 (10.1.0.2): 56 data bytes
+ping: sendto: Network is down
+
+--- 10.1.0.2 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+$ jexec l1 ifconfig w0 mtu 1400
+(exit 0)
+$ jexec l1 ifconfig lagg0 laggport w0 laggport w2
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l2,l3,l4
+lagg options:
+flags=4<USE_NUMA>
+flowid_shift: 16
+lagg statistics:
+active ports: 2
+flapping: 0
+laggport: w0 flags=5<MASTER,ACTIVE>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+$ jexec l1 ifconfig w0
+w0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig w2
+w2: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0 laggport w1
+(exit 0)
+$ jexec l1 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l2,l3,l4
+laggport: w0 flags=5<MASTER,ACTIVE>
+laggport: w1 flags=0<>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l2 ifconfig lagg0 create laggport w0 laggport w1 laggport w2
+(exit 0)
+$ jexec l2 ifconfig lagg0 inet 10.1.0.2/24 up
+(exit 0)
+$ jexec l2 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.2 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l2,l3,l4
+laggport: w0 flags=5<MASTER,ACTIVE>
+laggport: w1 flags=0<>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+(10.1.0.1: 1 packets received)
+$ jexec l1 arp -an
+? (10.1.0.2) at <mac> on lagg0 expires in 1200 seconds [ethernet]
+? (10.1.0.1) at <mac> on lagg0 permanent [ethernet]
+(exit 0)
+$ jexec l1 ifconfig lagg0 laggport w0
+(exit 0)
+$ jexec l1 ifconfig lagg0 laggport lagg0
+ifconfig: lagg0 lagg0: SIOCSLAGGPORT: Invalid argument
+(exit 1)
+$ jexec l1 ifconfig lagg0 laggport lo0
+ifconfig: lagg0 lo0: SIOCSLAGGPORT: Protocol not supported
+(exit 1)
+$ jexec l1 ifconfig lagg0 laggport nonesuch0
+ifconfig: lagg0 nonesuch0: SIOCSLAGGPORT: Invalid argument
+(exit 1)
+$ jexec l1 ifconfig lagg0 -laggport lo0
+ifconfig: SIOCSLAGGDELPORT: No such file or directory
+(exit 1)
+$ jexec l1 ifconfig lagg0 -laggport nonesuch0
+ifconfig: SIOCSLAGGDELPORT: Invalid argument
+(exit 1)
+$ jexec l1 ifconfig lagg1 create
+(exit 0)
+$ jexec l1 ifconfig lagg1 laggport w0
+ifconfig: lagg1 w0: SIOCSLAGGPORT: Device busy
+(exit 1)
+$ jexec l1 ifconfig lagg1 laggport lagg0
+ifconfig: lagg1 lagg0: SIOCSLAGGPORT: Invalid argument
+(exit 1)
+$ jexec l1 ifconfig lagg0 -laggport lagg1
+ifconfig: SIOCSLAGGDELPORT: No such file or directory
+(exit 1)
+$ jexec l1 ifconfig lagg1 destroy
+(exit 0)
+$ jexec l1 ifconfig w0 mtu 1300
+ifconfig: ioctl SIOCSIFMTU (set mtu): Invalid argument
+(exit 1)
+$ jexec l1 ifconfig w0 laggport w1
+ifconfig: w0 w1: SIOCSLAGGPORT: Invalid argument
+(exit 1)
+$ jexec l1 ifconfig lagg0 rr_limit 5
+ifconfig: SIOCSLAGGOPTS: Invalid argument
+(exit 1)
+$ jexec l1 ifconfig lagg0 lacp_strict
+ifconfig: SIOCSLAGGOPTS: Invalid argument
+(exit 1)
+$ jexec l1 ifconfig lagg create laggtype nonesuch
+ifconfig: invalid lagg type: nonesuch
+(exit 1)
+6 packets received
+(sent: 6 0 0)
+$ jexec l1 ifconfig w0 down
+(exit 0)
+$ jexec l1 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l2,l3,l4
+laggport: w0 flags=1<MASTER>
+laggport: w1 flags=4<ACTIVE>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+0 packets received
+(sent: 0 6 0)
+$ jexec l1 sysctl net.link.lagg.failover_rx_all=1
+net.link.lagg.failover_rx_all: 0 -> 1
+(exit 0)
+$ jexec l2 sysctl net.link.lagg.failover_rx_all=1
+net.link.lagg.failover_rx_all: 0 -> 1
+(exit 0)
+0 packets received
+(sent: 0 6 0)
+$ jexec l1 ifconfig w1 down
+(exit 0)
+$ jexec l1 ifconfig w2 down
+(exit 0)
+$ jexec l1 ifconfig lagg0
+lagg0: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l2,l3,l4
+laggport: w0 flags=1<MASTER>
+laggport: w1 flags=0<>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: no carrier
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ping -q -n -c 1 -W 500 10.1.0.2
+PING 10.1.0.2 (10.1.0.2): 56 data bytes
+ping: sendto: Network is down
+
+--- 10.1.0.2 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+$ jexec l1 ifconfig lagg0 down
+(exit 0)
+$ jexec l1 ifconfig lagg0 up
+(exit 0)
+$ jexec l1 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l2,l3,l4
+laggport: w0 flags=5<MASTER,ACTIVE>
+laggport: w1 flags=0<>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+6 packets received
+(sent: 7 0 0)
+$ jexec l1 ifconfig lagg0 down
+(exit 0)
+$ jexec l1 ifconfig w1
+w1: flags=8842<BROADCAST,RUNNING,SIMPLEX,MULTICAST> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0 up
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto roundrobin lagghash l2,l3,l4
+lagg options:
+flags=4<USE_NUMA>
+flowid_shift: 16
+rr_limit: 1
+lagg statistics:
+active ports: 3
+flapping: 0
+laggport: w0 flags=4<ACTIVE>
+laggport: w1 flags=4<ACTIVE>
+laggport: w2 flags=4<ACTIVE>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+6 packets received
+(sent: 3 2 2)
+$ jexec l1 ifconfig lagg0 rr_limit 3
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto roundrobin lagghash l2,l3,l4
+lagg options:
+flags=4<USE_NUMA>
+flowid_shift: 16
+rr_limit: 3
+lagg statistics:
+active ports: 3
+flapping: 0
+laggport: w0 flags=4<ACTIVE>
+laggport: w1 flags=4<ACTIVE>
+laggport: w2 flags=4<ACTIVE>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+6 packets received
+(sent: 3 1 2)
+$ jexec l1 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto broadcast lagghash l2,l3,l4
+laggport: w0 flags=4<ACTIVE>
+laggport: w1 flags=4<ACTIVE>
+laggport: w2 flags=4<ACTIVE>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+6 packets received
+(sent: 6 6 6)
+$ jexec l1 ifconfig lagg0 lagghash l2,l4
+(exit 0)
+$ jexec l1 ifconfig lagg0 use_flowid flowid_shift 8
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto loadbalance lagghash l2,l4
+lagg options:
+flags=5<USE_FLOWID,USE_NUMA>
+flowid_shift: 8
+lagg statistics:
+active ports: 3
+flapping: 0
+laggport: w0 flags=4<ACTIVE>
+laggport: w1 flags=4<ACTIVE>
+laggport: w2 flags=4<ACTIVE>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+$ jexec l1 ifconfig lagg0 -use_flowid
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto loadbalance lagghash l2,l4
+lagg options:
+flags=0<>
+flowid_shift: 8
+lagg statistics:
+active ports: 3
+flapping: 0
+laggport: w0 flags=4<ACTIVE>
+laggport: w1 flags=4<ACTIVE>
+laggport: w2 flags=4<ACTIVE>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+$ jexec l1 ifconfig lagg0 use_numa lagghash l3
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto loadbalance lagghash l3
+lagg options:
+flags=4<USE_NUMA>
+flowid_shift: 8
+lagg statistics:
+active ports: 3
+flapping: 0
+laggport: w0 flags=4<ACTIVE>
+laggport: w1 flags=4<ACTIVE>
+laggport: w2 flags=4<ACTIVE>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+(10.1.0.1: 1 packets received)
+$ jexec l1 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto none lagghash l3
+laggport: w0 flags=0<>
+laggport: w1 flags=0<>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+(10.1.0.1: 0 packets received)
+(10.1.0.1: 1 packets received)
+$ sysctl net.link.lagg.lacp.default_strict_mode
+net.link.lagg.lacp.default_strict_mode: 1
+(exit 0)
+$ jexec l1 ifconfig lagg0 laggproto lacp
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto lacp lagghash l3
+lagg options:
+flags=14<USE_NUMA,LACP_STRICT>
+flowid_shift: 8
+lagg statistics:
+active ports: 0
+flapping: <n>
+lag id: [(0000,<mac>,0000,0000,0000),
+(0000,<mac>,0000,0000,0000)]
+laggport: w0 flags=0<> state=85<ACTIVITY,AGGREGATION,EXPIRED>
+[(8000,<mac>,<key>,8000,<port>),
+(0000,<mac>,0000,0000,0000)]
+laggport: w1 flags=0<> state=85<ACTIVITY,AGGREGATION,EXPIRED>
+[(8000,<mac>,<key>,8000,<port>),
+(0000,<mac>,0000,0000,0000)]
+laggport: w2 flags=0<> state=85<ACTIVITY,AGGREGATION,EXPIRED>
+[(8000,<mac>,<key>,8000,<port>),
+(0000,<mac>,0000,0000,0000)]
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+$ jexec l1 ifconfig w0
+w0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ping -q -n -c 1 -W 500 10.1.0.2
+PING 10.1.0.2 (10.1.0.2): 56 data bytes
+ping: sendto: Network is down
+
+--- 10.1.0.2 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+$ jexec l2 ifconfig lagg0 laggproto lacp
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto lacp lagghash l3
+lagg options:
+flags=14<USE_NUMA,LACP_STRICT>
+flowid_shift: 8
+lagg statistics:
+active ports: 3
+flapping: <n>
+lag id: [(8000,<mac>,<key>,0000,0000),
+(8000,<mac>,<key>,0000,0000)]
+laggport: w0 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w1 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w2 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+$ jexec l2 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.2 netmask <addr> broadcast 10.1.0.255
+laggproto lacp lagghash l2,l3,l4
+lagg options:
+flags=14<USE_NUMA,LACP_STRICT>
+flowid_shift: 16
+lagg statistics:
+active ports: 3
+flapping: <n>
+lag id: [(8000,<mac>,<key>,0000,0000),
+(8000,<mac>,<key>,0000,0000)]
+laggport: w0 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w1 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w2 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+(10.1.0.1: 1 packets received)
+$ jexec l1 ifconfig lagg0 lacp_fast_timeout -lacp_strict
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto lacp lagghash l3
+lagg options:
+flags=84<USE_NUMA,LACP_FAST_TIMO>
+flowid_shift: 8
+lagg statistics:
+active ports: 3
+flapping: <n>
+lag id: [(8000,<mac>,<key>,0000,0000),
+(8000,<mac>,<key>,0000,0000)]
+laggport: w0 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3f<ACTIVITY,TIMEOUT,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w1 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3f<ACTIVITY,TIMEOUT,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w2 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3f<ACTIVITY,TIMEOUT,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+$ jexec l1 ifconfig lagg0 -lacp_fast_timeout lacp_strict lacp_txtest lacp_rxtest
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto lacp lagghash l3
+lagg options:
+flags=74<USE_NUMA,LACP_STRICT,LACP_TXTEST,LACP_RXTEST>
+flowid_shift: 8
+lagg statistics:
+active ports: 3
+flapping: <n>
+lag id: [(8000,<mac>,<key>,0000,0000),
+(8000,<mac>,<key>,0000,0000)]
+laggport: w0 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w1 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w2 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+$ jexec l1 ifconfig lagg0 -lacp_txtest -lacp_rxtest
+(exit 0)
+$ jexec l1 ifconfig lagg0 -laggport w2
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto lacp lagghash l3
+lagg options:
+flags=14<USE_NUMA,LACP_STRICT>
+flowid_shift: 8
+lagg statistics:
+active ports: 2
+flapping: <n>
+lag id: [(8000,<mac>,<key>,0000,0000),
+(8000,<mac>,<key>,0000,0000)]
+laggport: w0 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w1 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+$ jexec l1 ifconfig lagg0 laggport w2
+(exit 0)
+$ jexec l1 ifconfig -v lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto lacp lagghash l3
+lagg options:
+flags=14<USE_NUMA,LACP_STRICT>
+flowid_shift: 8
+lagg statistics:
+active ports: 3
+flapping: <n>
+lag id: [(8000,<mac>,<key>,0000,0000),
+(8000,<mac>,<key>,0000,0000)]
+laggport: w0 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w1 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+laggport: w2 flags=1c<ACTIVE,COLLECTING,DISTRIBUTING> state=3d<ACTIVITY,AGGREGATION,SYNC,COLLECTING,DISTRIBUTING>
+[(8000,<mac>,<key>,8000,<port>),
+(8000,<mac>,<key>,8000,<port>)]
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+drivername: lagg0
+(exit 0)
+(10.1.0.1: 1 packets received)
+$ jexec l1 ifconfig w0
+w0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+(10.1.0.1: 1 packets received)
+$ jexec l1 ifconfig lagg0 ether <mac>
+(exit 0)
+$ jexec l1 ifconfig w1
+w1: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1400
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l3
+laggport: w0 flags=5<MASTER,ACTIVE>
+laggport: w1 flags=0<>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0 mtu 1300
+(exit 0)
+$ jexec l1 ifconfig w2
+w2: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0 promisc
+(exit 0)
+$ jexec l1 ifconfig w1
+w1: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0 -promisc
+(exit 0)
+$ jexec l1 ifconfig w1
+w1: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0 -txcsum
+(exit 0)
+$ jexec l1 ifconfig w1
+w1: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=600019<RXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0 txcsum
+(exit 0)
+$ jexec l1 ifconfig lagg0.5 create inet 10.1.5.1/24 up
+(exit 0)
+$ jexec l2 ifconfig lagg0.5 create inet 10.1.5.2/24 up
+(exit 0)
+$ jexec l1 ifconfig lagg0.5
+lagg0.5: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=0
+ether <mac>
+inet 10.1.5.1 netmask <addr> broadcast 10.1.5.255
+groups: vlan
+vlan: 5 vlanproto: 802.1q vlanpcp: 0 parent interface: lagg0
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+(10.1.5.1: 1 packets received)
+$ jexec l1 ifconfig lagg0 -laggport w0
+(exit 0)
+$ jexec l1 ifconfig w0
+w0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l3
+laggport: w1 flags=5<MASTER,ACTIVE>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0 laggport w0
+(exit 0)
+$ jexec l1 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l3
+laggport: w0 flags=0<>
+laggport: w1 flags=5<MASTER,ACTIVE>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+w1: flags=1008842<BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+$ jexec l1 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.1 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l3
+laggport: w0 flags=5<MASTER,ACTIVE>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l2 ifconfig lagg0
+lagg0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+inet 10.1.0.2 netmask <addr> broadcast 10.1.0.255
+laggproto failover lagghash l2,l3,l4
+laggport: w0 flags=5<MASTER,ACTIVE>
+laggport: w2 flags=0<>
+groups: lagg
+media: Ethernet autoselect
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0.5 destroy
+(exit 0)
+$ jexec l2 ifconfig lagg0.5 destroy
+(exit 0)
+$ jexec l1 ifconfig lagg0 destroy
+(exit 0)
+$ jexec l1 ifconfig w0
+w0: flags=1008842<BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig w2
+w2: flags=1008842<BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig w0 inet6 -ifdisabled up
+(exit 0)
+$ jexec l1 ifconfig lagg0 create laggport w0
+(exit 0)
+$ jexec l1 ifconfig w0
+w0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1300
+options=60001b<RXCSUM,TXCSUM,VLAN_MTU,VLAN_HWTAGGING,RXCSUM_IPV6,TXCSUM_IPV6>
+ether <mac>
+hwaddr <mac>
+groups: epair
+media: Ethernet 10Gbase-T (10Gbase-T <full-duplex>)
+status: active
+nd6 options=21<PERFORMNUD,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec l1 ifconfig lagg0 destroy
+(exit 0)
+$ jexec l2 ifconfig lagg0 destroy
+(exit 0)
+l2: removed
+l1: removed

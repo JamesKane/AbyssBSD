@@ -218,6 +218,7 @@ fn send(n: &mut Net, ifindex: u16, dst: [u8; 6], body: &[u8], bcast: bool) -> Re
     if bcast {
         m.hdr.flags |= flags::BCAST;
     }
+    crate::output::can_send(n, ifindex)?;
     n.txq.push((ifindex, None, m));
     Ok(())
 }

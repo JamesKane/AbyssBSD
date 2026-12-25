@@ -652,6 +652,11 @@ fn path(n: &View, st: &State, ip: &mut Ip, o: &Opts) -> Result<Option<Path>, Err
         return Err(Errno::EHOSTUNREACH);
     }
     let i = n.by_index(r.ifindex).ok_or(Errno::EHOSTUNREACH)?;
+    // `fib4_lookup`'s `RT_LINK_IS_UP`.
+    if i.link_dead {
+        st.ipstat.inc(ips::NOROUTE);
+        return Err(Errno::EHOSTUNREACH);
+    }
     let gw = match r.gateway {
         Gateway::Addr(a) if r.flags & rtf::GATEWAY != 0 => Some(a),
         _ => None,

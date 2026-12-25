@@ -453,7 +453,8 @@ fn its_sockets_stay_where_it_was_made() {
     assert_eq!(sb.recv_dgram(9, false).unwrap().data, b"x");
     // The host that it was made on goes, and its sockets.
     clone::shutdown(&a.v);
-    send(&sa, 2, 5002, b"y").unwrap();
+    // `wg_prison_remove`: its link is down, so no route goes out of it.
+    assert!(send(&sa, 2, 5002, b"y").is_err());
     settle();
     assert_eq!(sb.recv_dgram(9, false).unwrap_err(), Errno::EAGAIN);
     set_up(&inside, &a.name, false);

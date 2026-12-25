@@ -210,6 +210,18 @@ pub fn nigroup(name: &str) -> Option<In6> {
     Some(m)
 }
 
+/// `get_rand_ifid`: an interface identifier from the host's name, for a host
+/// with no link-layer address to make one from. It says of itself that it is
+/// not the only one of its kind.
+pub(crate) fn host_ifid() -> [u8; 8] {
+    let d = crate::md5::digest(crate::hostname().as_bytes());
+    let mut id = [0; 8];
+    id.copy_from_slice(&d[..8]);
+    // `EUI64_GBIT`, and `EUI64_UBIT` as `EUI64_TO_IFID` leaves it.
+    id[0] &= !0x03;
+    id
+}
+
 /// `in6_matchlen`: the leading bits `a` and `b` share.
 #[must_use]
 pub fn matchlen(a: &In6, b: &In6) -> u8 {

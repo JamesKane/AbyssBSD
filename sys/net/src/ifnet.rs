@@ -403,6 +403,26 @@ impl Ifnet {
         }
     }
 
+    /// Its IPv4 addresses.
+    fn addrs4(&self) -> impl Iterator<Item = &Ifaddr> {
+        self.addrs.iter().filter(|a| a.family == Family::Inet)
+    }
+
+    /// The address that its device came with (`if_gethwaddr`), which only an
+    /// Ethernet and a port of a `lagg` have.
+    #[must_use]
+    pub fn original_lladdr(&self) -> Option<[u8; 6]> {
+        let own = self.hwaddr.or(self.lladdr);
+        own.filter(|_| matches!(self.ty, abi::net::IFT_ETHER | abi::net::IFT_IEEE8023ADLAG))
+    }
+
+    /// Whether its link is down, and it is one that tells: no route goes out
+    /// of it (`RT_LINK_IS_UP`).
+    #[must_use]
+    pub fn is_link_dead(&self) -> bool {
+        self.capabilities & ifcap::LINKSTATE != 0 && self.link_state != LINK_STATE_UP
+    }
+
     /// Its counters (`if_get_counter`).
     #[must_use]
     pub fn counters(&self) -> Counters {
@@ -901,7 +921,7 @@ impl Net {
         }
         if self
             .by_index(r.ifindex)
-            .is_none_or(|i| i.flags & iff::UP == 0)
+            .is_none_or(|i| i.flags & iff::UP == 0 || i.is_link_dead())
         {
             return Err(NoRoute::Unreachable);
         }
@@ -1357,6 +1377,7 @@ impl Net {
                 .ifaces
                 .iter()
                 .filter(|i| !scoped || i.index == index)
+                .filter(|i| a.family == Family::Inet6 || i.flags & iff::UP != 0)
                 .find_map(|i| {
                     i.addrs
                         .iter()
@@ -1383,6 +1404,101 @@ impl Net {
         }
         if !freed {
             let _ = self.lle_delete(index, a.family, &a.addr, true);
+        }
+    }
+
+    /// The route through interface `index` itself that its IPv4 address `a`
+    /// implies (`ia_getrtprefix`).
+    fn through(&self, index: u16, a: &Ifaddr) -> Option<Route> {
+        self.implied(index, a)
+            .into_iter()
+            .find(|r| r.flags & rtf::STATIC == 0)
+    }
+
+    /// Whether `x` is the route that `r`, of an address, would be.
+    fn is_made_of(x: &Route, r: &Route) -> bool {
+        x.flags & rtf::PINNED != 0
+            && x.flags & rtf::STATIC == 0
+            && (x.family, x.fib, x.plen, x.ifindex, x.ifa)
+                == (r.family, r.fib, r.plen, r.ifindex, r.ifa)
+            && x.dst == masked(r.family, &r.dst, r.plen)
+    }
+
+    /// `in_ifnet_event`'s `IFNET_EVENT_DOWN`: the routes of interface
+    /// `index`'s IPv4 addresses go, but static ones, and what was learnt of
+    /// the hosts there. An interface that is up and has the same network gets
+    /// the route to it.
+    fn in_if_down(&mut self, index: u16) {
+        let Some(ifp) = self.by_index(index).cloned() else {
+            return;
+        };
+        for a in ifp.addrs4() {
+            let Some(r) = self.through(index, a) else {
+                continue;
+            };
+            let Some(mine) = self
+                .routes
+                .iter()
+                .find(|x| Self::is_made_of(x, &r))
+                .cloned()
+            else {
+                continue;
+            };
+            let _ = self.delete_exact(&mine);
+            self.lle_prefix_free(Family::Inet, &a.addr, a.plen, &a.addr, false);
+            let others = self.ifaces.iter().filter(|i| i.flags & iff::UP != 0);
+            let heir = others
+                .filter(|i| i.index != index)
+                .flat_map(|i| i.addrs4().filter_map(|x| self.through(i.index, x)))
+                .find(|x| {
+                    (x.fib, x.plen, masked(x.family, &x.dst, x.plen))
+                        == (mine.fib, mine.plen, mine.dst)
+                });
+            if let Some(h) = heir {
+                let _ = self.add_route(h);
+            } else {
+                self.outbox.push(Event::Addr {
+                    add: false,
+                    ifp: ifp.clone(),
+                    addr: a.clone(),
+                });
+            }
+            // `in_ifadown`.
+            let of = |x: &&Route| {
+                x.family == Family::Inet
+                    && (x.ifindex, x.ifa) == (index, a.addr)
+                    && x.flags & rtf::STATIC == 0
+            };
+            let gone: Vec<_> = self.routes.iter().filter(of).cloned().collect();
+            for x in gone {
+                let _ = self.delete_exact(&x);
+            }
+        }
+    }
+
+    /// `IFNET_EVENT_UP`: they come back.
+    fn in_if_up(&mut self, index: u16) {
+        let Some(ifp) = self.by_index(index).cloned() else {
+            return;
+        };
+        for a in ifp.addrs4() {
+            let implied = self.implied(index, a);
+            let is_mine = |r: &Route| {
+                r.flags & rtf::STATIC == 0 && self.routes.iter().any(|x| Self::is_made_of(x, r))
+            };
+            if implied.iter().any(is_mine) {
+                continue;
+            }
+            self.outbox.push(Event::Addr {
+                add: true,
+                ifp: ifp.clone(),
+                addr: a.clone(),
+            });
+            for r in implied {
+                if self.prefix_route(&r).is_none() {
+                    let _ = self.add_route(r);
+                }
+            }
         }
     }
 
@@ -1460,8 +1576,8 @@ impl Net {
     }
 
     /// Sets an interface's flags (`SIOCSIFFLAGS`): what may change, and
-    /// up or down. Taking it down keeps its addresses; routes through a
-    /// down interface do not match.
+    /// up or down. Taking it down keeps its addresses, but not the routes
+    /// that the IPv4 ones made.
     ///
     /// # Errors
     ///
@@ -1531,7 +1647,11 @@ impl Net {
         self.tell_flags(index);
         self.tell_parent(index);
         if up && !was {
+            self.in_if_up(index);
             self.in6_if_up(index);
+        }
+        if was && !up {
+            self.in_if_down(index);
         }
         self.bump();
         Ok(())
@@ -1972,12 +2092,26 @@ impl Net {
         Ok(())
     }
 
+    /// A link-local address made from the link-layer address of the first
+    /// interface but `index` to have one that is the only one of its kind.
+    fn borrowed_linklocal(&self, index: u16) -> Option<In6> {
+        self.ifaces
+            .iter()
+            .filter(|i| i.index != index && crate::ether::is_ether(i.ty))
+            .filter_map(|i| i.lladdr.filter(|m| *m != [0; 6] && *m != [0xff; 6]))
+            .filter_map(|m| eui64_linklocal(&m))
+            // `IFID_UNIVERSAL`.
+            .find(|a| a[8] & 0x02 != 0)
+    }
+
     /// What an interface gets when it comes up (`in6_ifattach`): a
     /// loopback interface `::1/128` (`in6_ifattach_loopback`) when no
     /// interface of the VNET has it yet, and with
     /// IPv6 enabled and `ND6_IFF_AUTO_LINKLOCAL` its link-local address
     /// (`in6_ifattach_linklocal`): `fe80::1/64` on loopback, else one
-    /// from its EUI-64 (`in6_get_hw_ifid`), its DAD delayed.
+    /// from its EUI-64 (`in6_get_hw_ifid`), or as `get_ifid` finds one for
+    /// an interface that has no such address: from another's, or from the
+    /// host's name. Its DAD is delayed.
     pub fn in6_ifattach(&mut self, index: u16) {
         let Some(ifp) = self.ifaces.iter().find(|i| i.index == index) else {
             return;
@@ -2003,7 +2137,13 @@ impl Net {
             ll[15] = 1;
             Some(ll)
         } else {
-            ifp.lladdr.and_then(|m| eui64_linklocal(&m))
+            let own = ifp.lladdr.and_then(|m| eui64_linklocal(&m));
+            own.or_else(|| self.borrowed_linklocal(index)).or_else(|| {
+                let mut ll = [0u8; 16];
+                (ll[0], ll[1]) = (0xfe, 0x80);
+                ll[8..].copy_from_slice(&(crate::in6_hooks()?.host_ifid)());
+                Some(ll)
+            })
         };
         let six = |addr: In6, plen: u8| Ifaddr {
             family: Family::Inet6,

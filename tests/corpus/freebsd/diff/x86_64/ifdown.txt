@@ -1,0 +1,152 @@
+$ jexec d1 route add -net 10.4.0.0/16 10.2.0.2
+add net 10.4.0.0: gateway 10.2.0.2
+(exit 0)
+$ jexec d1 arp -s 10.2.0.9 <mac>
+(exit 0)
+$ jexec d1 ping -q -n -c 1 -t 2 10.2.0.2
+PING 10.2.0.2 (10.2.0.2): 56 data bytes
+
+--- 10.2.0.2 ping statistics ---
+1 packets transmitted, 1 packets received, <p>% packet loss
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d0
+10.2.0.1 link#<n> UHS lo0
+10.3.0.0/24 link#<n> U d0
+10.3.0.1 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+$ jexec d1 arp -an
+? (10.2.0.9) at <mac> on d0 permanent [ethernet]
+? (10.3.0.1) at <mac> on d0 permanent [ethernet]
+? (10.2.0.1) at <mac> on d0 permanent [ethernet]
+? (10.2.0.2) at <mac> on d0 expires in <n> seconds [ethernet]
+(exit 0)
+$ jexec d1 ifconfig d0 down
+(exit 0)
+routes:
+10.2.0.1 link#<n> UHS lo0
+10.3.0.1 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+$ jexec d1 arp -an
+? (10.2.0.9) at <mac> on d0 permanent [ethernet]
+? (10.3.0.1) at <mac> on d0 permanent [ethernet]
+? (10.2.0.1) at <mac> on d0 permanent [ethernet]
+(exit 0)
+$ jexec d1 ping -q -n -c 1 -t 1 10.2.0.2
+PING 10.2.0.2 (10.2.0.2): 56 data bytes
+ping: sendto: No route to host
+
+--- 10.2.0.2 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+$ jexec d1 ping -q -n -c 1 -t 1 10.2.0.1
+PING 10.2.0.1 (10.2.0.1): 56 data bytes
+
+--- 10.2.0.1 ping statistics ---
+1 packets transmitted, 1 packets received, <p>% packet loss
+(exit 0)
+$ jexec d1 ifconfig d0 up
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d0
+10.2.0.1 link#<n> UHS lo0
+10.3.0.0/24 link#<n> U d0
+10.3.0.1 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+$ jexec d1 ping -q -n -c 1 -t 2 10.2.0.2
+PING 10.2.0.2 (10.2.0.2): 56 data bytes
+
+--- 10.2.0.2 ping statistics ---
+1 packets transmitted, 1 packets received, <p>% packet loss
+(exit 0)
+$ jexec d1 ifconfig d1 inet 10.2.0.3/24 up
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d0
+10.2.0.1 link#<n> UHS lo0
+10.2.0.3 link#<n> UHS lo0
+10.3.0.0/24 link#<n> U d0
+10.3.0.1 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+$ jexec d1 ifconfig d0 down
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d1
+10.2.0.1 link#<n> UHS lo0
+10.2.0.3 link#<n> UHS lo0
+10.3.0.1 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+$ jexec d1 ifconfig d0 up
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d1
+10.2.0.1 link#<n> UHS lo0
+10.2.0.3 link#<n> UHS lo0
+10.3.0.0/24 link#<n> U d0
+10.3.0.1 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+$ jexec d1 ifconfig d1 down
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d0
+10.2.0.1 link#<n> UHS lo0
+10.2.0.3 link#<n> UHS lo0
+10.3.0.0/24 link#<n> U d0
+10.3.0.1 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+$ jexec d1 ifconfig d0 down
+(exit 0)
+$ jexec d1 ifconfig d1 up
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d1
+10.2.0.1 link#<n> UHS lo0
+10.2.0.3 link#<n> UHS lo0
+10.3.0.1 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+$ jexec d1 ifconfig d0 inet 10.3.0.1 delete
+(exit 0)
+$ jexec d1 ifconfig d0 up
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d1
+10.2.0.1 link#<n> UHS lo0
+10.2.0.3 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+$ jexec d1 ifconfig lo0 down
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d1
+10.2.0.1 link#<n> UHS lo0
+10.2.0.3 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+Destination Gateway Flags Netif
+$ jexec d1 ifconfig lo0 up
+(exit 0)
+routes:
+10.2.0.0/24 link#<n> U d1
+10.2.0.1 link#<n> UHS lo0
+10.2.0.3 link#<n> UHS lo0
+10.4.0.0/16 10.2.0.2 UGS d0
+127.0.0.1 link#<n> UH lo0
+Destination Gateway Flags Netif
+d2: removed
+d1: removed

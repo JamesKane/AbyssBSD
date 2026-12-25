@@ -469,30 +469,49 @@ impl Link for Device {
         family: Option<Family>,
         m: Packet,
     ) -> Result<(), NoBufs> {
+        // A tunnel in a tunnel, or one behind a filter with much to do.
+        if net::is_stack_half() {
+            return vnet.netisr.leave_deep(index, family, m).inspect_err(|_| {
+                self.stats.oerrors.add(1);
+            });
+        }
         self.send(vnet, index, family, m).map_err(|_| {
             self.stats.oerrors.add(1);
             NoBufs
         })
     }
 
-    /// Why [`Device::send`] would not send it, as far as can be told before.
+    /// Why [`Device::send`] would not send it, as far as can be told before:
+    /// it, or that of a tunnel that the packet then goes into in turn.
     fn admit(&self, n: &Net, index: u16, _family: Family, m: &Packet) -> Result<(), Errno> {
         let section = view::enter();
-        let conf = self.conf.get(&section);
-        let ends = conf.ends.ok_or(Errno::ENETDOWN)?;
-        if !n.by_index(index).is_some_and(|i| is_open(i.flags)) {
-            return Err(Errno::ENETDOWN);
-        }
         let v = n.owner.upgrade().ok_or(Errno::ENETDOWN)?;
         let most = most(&state::of(&v).conf.gif_nesting);
-        m.hdr.gifs.within(index, most).ok_or(Errno::EIO)?;
-        let r = match ends.family {
-            Family::Inet => n.route_in(conf.fib, Family::Inet, &ends.dst),
-            Family::Inet6 => n.route6(conf.fib, &ends.dst, ends.dst_zone),
-        };
-        r.filter(|r| r.flags & rtf::REJECT == 0)
-            .map(|_| ())
-            .ok_or(Errno::EHOSTUNREACH)
+        let (mut index, mut gifs) = (index, m.hdr.gifs);
+        let mut conf = self.conf.get(&section);
+        loop {
+            let ends = conf.ends.ok_or(Errno::ENETDOWN)?;
+            if !n.by_index(index).is_some_and(|i| is_open(i.flags)) {
+                return Err(Errno::ENETDOWN);
+            }
+            // Once more in each turn, of which there are so many at most.
+            gifs = gifs.within(index, most).ok_or(Errno::EIO)?;
+            let r = match ends.family {
+                Family::Inet => n.route_in(conf.fib, Family::Inet, &ends.dst),
+                Family::Inet6 => n.route6(conf.fib, &ends.dst, ends.dst_zone),
+            };
+            let out = r
+                .filter(|r| r.flags & rtf::REJECT == 0)
+                .and_then(|r| n.by_index(r.ifindex))
+                .filter(|i| !i.is_link_dead())
+                .ok_or(Errno::EHOSTUNREACH)?;
+            let link = out.link.0.as_ref().map(|l| l.as_any());
+            let Some(d) = link.and_then(|l| l.downcast_ref::<Self>()) else {
+                return Ok(());
+            };
+            index = out.index;
+            conf = d.conf.get(&section);
+        }
     }
 
     fn tunnel(&self) -> Tunnel {

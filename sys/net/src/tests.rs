@@ -719,7 +719,27 @@ fn a_prefix_route_moves_to_the_next_address() {
             .map(|r| (r.ifindex, r.ifa))
             .collect::<alloc::vec::Vec<_>>()
     };
-    assert_eq!(prefix(&v.net.lock()).len(), 1);
+    let ia = v.net.lock().by_name(b"epair0a").unwrap().index;
+    let first = [(ia, from_v4([192, 0, 2, 1]))];
+    assert_eq!(prefix(&v.net.lock()), first);
+    // As the interface goes down, and back once both are.
+    let set = |name: &[u8], up: bool| {
+        let f = v.net.lock().by_name(name).unwrap().flags & !iff::UP;
+        let f = f | if up { iff::UP } else { 0 };
+        v.net.lock().set_flags(name, f).unwrap();
+    };
+    set(b"epair0a", false);
+    assert_eq!(prefix(&v.net.lock()), [(ib, from_v4([192, 0, 2, 2]))]);
+    set(b"epair0b", false);
+    assert!(prefix(&v.net.lock()).is_empty());
+    // Each still has the route to itself.
+    assert_eq!(
+        v.net.lock().routes.iter().filter(|r| r.plen == 32).count(),
+        2
+    );
+    set(b"epair0a", true);
+    set(b"epair0b", true);
+    assert_eq!(prefix(&v.net.lock()), first);
     v.net
         .lock()
         .delete_addr(b"epair0a", Family::Inet, Some(&from_v4([192, 0, 2, 1])))

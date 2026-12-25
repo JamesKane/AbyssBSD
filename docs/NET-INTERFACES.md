@@ -137,7 +137,8 @@ comes or goes. On a bridge it is a member like others, but not promiscuous, and 
 go to the bridge, and the packets it is sent by itself do not.
 
 A packet that is in a packet is taken in at once if it came straight from an Ethernet interface, else by way of
-`netisr`'s queue. So tunnels in tunnels, however many, do not add up on one stack.
+`netisr`'s queue. One that is sent with half of the stack used is left to the `netisr` thread too. So tunnels in tunnels,
+however many, do not add up on one stack.
 
 What differs from FreeBSD:
 

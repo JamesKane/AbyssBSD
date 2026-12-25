@@ -97,6 +97,32 @@ pub fn if_data(ifp: &Ifnet) -> IfData {
     }
 }
 
+/// `struct ifmibdata` (`net/if_mib.h`): what `net.link.generic.ifdata` tells
+/// of an interface.
+#[must_use]
+pub fn ifmibdata(ifp: &Ifnet) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut name = [0u8; 16];
+    let n = ifp.name.len().min(15);
+    name[..n].copy_from_slice(&ifp.name.as_bytes()[..n]);
+    out.extend_from_slice(&name);
+    let drops = u32::try_from(ifp.counters().oqdrops).unwrap_or(u32::MAX);
+    // `ifmd_pcount`, `ifmd_flags`, `ifmd_snd_len`, `ifmd_snd_maxlen` and
+    // `ifmd_snd_drops`, then `ifmd_filler` and what aligns the rest.
+    for v in [ifp.pcount, ifp.flags, 0, 50, drops, 0, 0, 0, 0, 0] {
+        out.extend_from_slice(&v.to_ne_bytes());
+    }
+    // `ifmd_data`, as the end of a message has it.
+    let mut m = Vec::new();
+    let hdr = abi::net::IfMsghdr {
+        ifm_data: if_data(ifp),
+        ..Default::default()
+    };
+    put(&mut m, &hdr);
+    out.extend_from_slice(&m[core::mem::offset_of!(abi::net::IfMsghdr, ifm_data)..]);
+    out
+}
+
 /// A record [`put`] may copy out as bytes.
 ///
 /// # Safety

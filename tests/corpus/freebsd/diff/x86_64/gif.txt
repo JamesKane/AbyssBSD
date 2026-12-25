@@ -1,0 +1,308 @@
+gif
+there
+$ jexec g1 sysctl net.link.gif net.inet.ip.gifttl net.inet6.ip6.gifhlim
+net.link.gif.max_nesting: 1
+net.inet.ip.gifttl: 30
+net.inet6.ip6.gifhlim: 30
+(exit 0)
+$ jexec g1 ifconfig gif create
+gif0
+(exit 0)
+$ jexec g1 ifconfig gif0
+gif0: flags=8010<POINTOPOINT,MULTICAST> metric 0 mtu 1280
+options=80000<LINKSTATE>
+groups: gif
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec g1 ifconfig gif0 up
+(exit 0)
+$ jexec g1 ifconfig gif0 tunnel 192.0.2.1 192.0.2.2
+(exit 0)
+$ jexec g1 ifconfig gif0
+gif0: flags=1008051<UP,POINTOPOINT,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=80000<LINKSTATE>
+tunnel inet 192.0.2.1 --> 192.0.2.2
+groups: gif
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec g1 ifconfig gif0 inet 10.0.0.1/24
+ifconfig: in_exec_nl(): Empty IFA_LOCAL/IFA_ADDRESS
+ifconfig: ioctl (SIOCAIFADDR): Invalid argument
+(exit 1)
+$ jexec g1 ifconfig gif0 inet 10.0.0.1/32 10.0.0.2
+(exit 0)
+$ jexec g1 ifconfig gif0 inet6 fd00::1/64 no_dad
+(exit 0)
+$ jexec g1 ifconfig gif0
+gif0: flags=1008051<UP,POINTOPOINT,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=80000<LINKSTATE>
+tunnel inet 192.0.2.1 --> 192.0.2.2
+inet 10.0.0.1 --> 10.0.0.2 netmask <addr>
+inet6 fd00::1 prefixlen 64
+inet6 fe80::<iid>%gif0 prefixlen 64 scopeid <n>
+groups: gif
+nd6 options=121<PERFORMNUD,AUTO_LINKLOCAL,NO_DAD>
+(exit 0)
+$ jexec g1 ifconfig -g gif
+gif0
+(exit 0)
+$ jexec g2 ifconfig gif0 create
+(exit 0)
+$ jexec g2 ifconfig gif0 tunnel 192.0.2.2 192.0.2.1
+(exit 0)
+$ jexec g2 ifconfig gif0 inet 10.0.0.2/32 10.0.0.1
+(exit 0)
+$ jexec g2 ifconfig gif0 inet6 fd00::2/64 no_dad
+(exit 0)
+10.0.0.1 link#7 UH gif0
+(10.0.0.1: 1 packets received)
+(fd00::1: 1 packets received)
+$ jexec g1 ifconfig gif1 create
+(exit 0)
+$ jexec g1 ifconfig gif1 tunnel 192.0.2.1 192.0.2.2
+ifconfig: SIOCSIFPHYADDR: Can't assign requested address
+(exit 0)
+$ jexec g1 ifconfig gif1 tunnel 0.0.0.0 192.0.2.2
+ifconfig: SIOCSIFPHYADDR: Can't assign requested address
+(exit 0)
+$ jexec g1 ifconfig gif1 inet6 tunnel 2001:db8::1 ::
+ifconfig: SIOCSIFPHYADDR_IN6: Can't assign requested address
+(exit 0)
+$ jexec g1 ifconfig gif1 inet6 tunnel fe80::<iid>%nosuch fe80::<iid>%nosuch
+ifconfig: error in parsing address string: Name could not be resolved at this time
+(exit 1)
+$ jexec g1 ifconfig gif0 tunnel 192.0.2.1 192.0.2.2
+(exit 0)
+$ jexec g1 ifconfig wire tunnel 192.0.2.1 192.0.2.2
+ifconfig: SIOCSIFPHYADDR: Invalid argument
+(exit 0)
+$ jexec g1 ifconfig lo0 deletetunnel
+ifconfig: SIOCDIFPHYADDR: Invalid argument
+(exit 1)
+$ jexec g1 ifconfig gif0 mtu 1279
+ifconfig: ioctl SIOCSIFMTU (set mtu): Invalid argument
+(exit 1)
+$ jexec g1 ifconfig gif0 mtu 8193
+ifconfig: ioctl SIOCSIFMTU (set mtu): Invalid argument
+(exit 1)
+$ jexec g1 ifconfig gif0 mtu 8192
+(exit 0)
+$ jexec g1 ifconfig gif0 mtu 1280
+(exit 0)
+$ jexec g1 ifconfig gif0 ether <mac>
+ifconfig: ioctl (SIOCAIFADDR): Invalid argument
+(exit 1)
+$ jexec g1 ifconfig gif0 tunnelfib 99
+ifconfig: ioctl (SIOCSTUNFIB): Invalid argument
+(exit 1)
+$ jexec g1 ifconfig gif0 tunnelfib 0
+(exit 0)
+$ jexec g1 ifconfig gif1 destroy
+(exit 0)
+$ jexec g1 ifconfig wire inet 192.0.2.1 delete
+(exit 0)
+$ jexec g1 ifconfig gif0
+gif0: flags=1008011<UP,POINTOPOINT,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=80000<LINKSTATE>
+tunnel inet 192.0.2.1 --> 192.0.2.2
+inet 10.0.0.1 --> 10.0.0.2 netmask <addr>
+inet6 fd00::1 prefixlen 64
+inet6 fe80::<iid>%gif0 prefixlen 64 scopeid <n>
+groups: gif
+nd6 options=121<PERFORMNUD,AUTO_LINKLOCAL,NO_DAD>
+(exit 0)
+$ jexec g1 ping -q -n -c 1 -t 1 10.0.0.2
+PING 10.0.0.2 (10.0.0.2): 56 data bytes
+ping: sendto: Network is down
+
+--- 10.0.0.2 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+$ jexec g1 ifconfig wire inet 192.0.2.1/24
+(exit 0)
+$ jexec g1 ifconfig gif0
+gif0: flags=1008051<UP,POINTOPOINT,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=80000<LINKSTATE>
+tunnel inet 192.0.2.1 --> 192.0.2.2
+inet 10.0.0.1 --> 10.0.0.2 netmask <addr>
+inet6 fd00::1 prefixlen 64
+inet6 fe80::<iid>%gif0 prefixlen 64 scopeid <n>
+groups: gif
+nd6 options=121<PERFORMNUD,AUTO_LINKLOCAL,NO_DAD>
+(exit 0)
+(10.0.0.1: 1 packets received)
+$ jexec g1 ifconfig gif0 down
+(exit 0)
+(10.0.0.1: 0 packets received)
+$ jexec g1 ifconfig gif0 up
+(exit 0)
+(10.0.0.1: 1 packets received)
+$ jexec g1 ifconfig gif0 deletetunnel
+(exit 0)
+$ jexec g1 ifconfig gif0
+gif0: flags=1008011<UP,POINTOPOINT,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=80000<LINKSTATE>
+inet 10.0.0.1 --> 10.0.0.2 netmask <addr>
+inet6 fd00::1 prefixlen 64
+inet6 fe80::<iid>%gif0 prefixlen 64 scopeid <n>
+groups: gif
+nd6 options=121<PERFORMNUD,AUTO_LINKLOCAL,NO_DAD>
+(exit 0)
+$ jexec g1 ping -q -n -c 1 -t 1 10.0.0.2
+PING 10.0.0.2 (10.0.0.2): 56 data bytes
+ping: sendto: No route to host
+
+--- 10.0.0.2 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+$ jexec g1 ifconfig gif0 tunnel 192.0.2.1 192.0.2.2
+(exit 0)
+IP (tos 0x3,CE, ttl 30, id <n>, offset 0, flags [none], proto IPIP (4), length 104)
+192.0.2.2 > 192.0.2.1: IP (tos 0x3,CE, ttl 64, id <n>, offset 0, flags [none], proto ICMP (1), length 84)
+10.0.0.2 > 10.0.0.1: ICMP echo request, id <n>, seq 0, length 64
+IP (tos 0x0, ttl 30, id <n>, offset 0, flags [none], proto IPv6 (41), length 76)
+192.0.2.2 > 192.0.2.1: IP6 (hlim 64, next-header ICMPv6 (58), payload length 16) fd00::2 > fd00::1: [icmp6 sum ok] ICMP6, echo request, id <n>, seq 0
+$ jexec g2 ifconfig gif0 link1
+(exit 0)
+IP (tos 0x2,ECT(0), ttl 30, id <n>, offset 0, flags [none], proto IPIP (4), length 104)
+192.0.2.2 > 192.0.2.1: IP (tos 0x3,CE, ttl 64, id <n>, offset 0, flags [none], proto ICMP (1), length 84)
+10.0.0.2 > 10.0.0.1: ICMP echo request, id <n>, seq 0, length 64
+$ jexec g2 ifconfig gif0 -link1
+(exit 0)
+net.inet.ip.gifttl: 30 -> 7
+net.inet6.ip6.gifhlim: 30 -> 8
+IP (tos 0x0, ttl 7, id <n>, offset 0, flags [none], proto IPIP (4), length 104)
+192.0.2.2 > 192.0.2.1: IP (tos 0x0, ttl 64, id <n>, offset 0, flags [none], proto ICMP (1), length 84)
+10.0.0.2 > 10.0.0.1: ICMP echo request, id <n>, seq 0, length 64
+1 packets transmitted, 1 packets received, <p>% packet loss
+$ jexec g1 ifconfig gif0 inet6 tunnel 2001:db8::1 2001:db8::2
+(exit 0)
+$ jexec g1 ifconfig gif0
+gif0: flags=1008051<UP,POINTOPOINT,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=80000<LINKSTATE>
+tunnel inet6 2001:db8::1 --> 2001:db8::2
+inet 10.0.0.1 --> 10.0.0.2 netmask <addr>
+inet6 fd00::1 prefixlen 64
+inet6 fe80::<iid>%gif0 prefixlen 64 scopeid <n>
+groups: gif
+nd6 options=121<PERFORMNUD,AUTO_LINKLOCAL,NO_DAD>
+(exit 0)
+$ jexec g2 ifconfig gif0 inet6 tunnel 2001:db8::2 2001:db8::1
+(exit 0)
+IP6 (hlim 8, next-header IPIP (4), payload length 84) 2001:db8::2 > 2001:db8::1: IP (tos 0x0, ttl 64, id <n>, offset 0, flags [none], proto ICMP (1), length 84)
+10.0.0.2 > 10.0.0.1: ICMP echo request, id <n>, seq 0, length 64
+IP6 (hlim 8, next-header IPv6 (41), payload length 56) 2001:db8::2 > 2001:db8::1: IP6 (hlim 64, next-header ICMPv6 (58), payload length 16) fd00::2 > fd00::1: [icmp6 sum ok] ICMP6, echo request, id <n>, seq 0
+IP6 (hlim 8, next-header Fragment (44), payload length 1240) 2001:db8::2 > 2001:db8::1: frag (<addr>:0|1232) IP [total length 1268 > length 1232] (invalid) (tos 0x0, ttl 64, id <n>, offset 0, flags [none], proto ICMP (1), length 1268)
+10.0.0.2 > 10.0.0.1: ICMP echo request, id <n>, seq 0, length 1248
+$ jexec g2 ifconfig gif0 noclamp
+(exit 0)
+$ jexec g2 ifconfig gif0
+gif0: flags=1008051<UP,POINTOPOINT,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=80000<LINKSTATE>
+tunnel inet6 2001:db8::2 --> 2001:db8::1
+inet 10.0.0.2 --> 10.0.0.1 netmask <addr>
+inet6 fd00::2 prefixlen 64
+inet6 fe80::<iid>%gif0 prefixlen 64 scopeid <n>
+groups: gif
+options=1<NOCLAMP>
+nd6 options=121<PERFORMNUD,AUTO_LINKLOCAL,NO_DAD>
+(exit 0)
+IP6 (hlim 8, next-header IPIP (4), payload length 1268) 2001:db8::2 > 2001:db8::1: IP (tos 0x0, ttl 64, id <n>, offset 0, flags [none], proto ICMP (1), length 1268)
+10.0.0.2 > 10.0.0.1: ICMP echo request, id <n>, seq 0, length 1248
+$ jexec g2 ifconfig gif0 -noclamp
+(exit 0)
+(10.0.0.1: 1 packets received)
+(fd00::1: 1 packets received)
+$ jexec g1 ifconfig gif0 tunnel 192.0.2.1 192.0.2.2
+(exit 0)
+$ jexec g2 ifconfig gif0 tunnel 192.0.2.2 192.0.2.1
+(exit 0)
+$ jexec g2 ifconfig gif0 tunnel 192.0.2.3 192.0.2.1
+(exit 0)
+(10.0.0.1: 0 packets received)
+$ jexec g1 ifconfig gif0 ignore_source
+(exit 0)
+$ jexec g1 ifconfig gif0
+gif0: flags=1008051<UP,POINTOPOINT,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=80000<LINKSTATE>
+tunnel inet 192.0.2.1 --> 192.0.2.2
+inet 10.0.0.1 --> 10.0.0.2 netmask <addr>
+inet6 fd00::1 prefixlen 64
+inet6 fe80::<iid>%gif0 prefixlen 64 scopeid <n>
+groups: gif
+options=2<IGNORE_SOURCE>
+nd6 options=121<PERFORMNUD,AUTO_LINKLOCAL,NO_DAD>
+(exit 0)
+0 tunneling packets that can't find gif
+(10.0.0.1: 0 packets received)
+$ jexec g1 ifconfig gif0 noclamp
+(exit 0)
+$ jexec g1 ifconfig gif0 -ignore_source
+(exit 0)
+$ jexec g1 ifconfig gif0
+gif0: flags=1008051<UP,POINTOPOINT,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=80000<LINKSTATE>
+tunnel inet 192.0.2.1 --> 192.0.2.2
+inet 10.0.0.1 --> 10.0.0.2 netmask <addr>
+inet6 fd00::1 prefixlen 64
+inet6 fe80::<iid>%gif0 prefixlen 64 scopeid <n>
+groups: gif
+nd6 options=121<PERFORMNUD,AUTO_LINKLOCAL,NO_DAD>
+(exit 0)
+$ jexec g2 ifconfig gif0 tunnel 192.0.2.2 192.0.2.1
+(exit 0)
+(10.0.0.1: 1 packets received)
+IP 10.0.0.2 > 10.0.0.1: ICMP echo request, id <n>, seq 0, length 64
+$ jexec g2 ping -q -n -c 1 -t 1 10.0.1.1
+PING 10.0.1.1 (10.0.1.1): 56 data bytes
+ping: sendto: Input/output error
+
+--- 10.0.1.1 ping statistics ---
+1 packets transmitted, 0 packets received, <p>% packet loss
+(exit 2)
+net.link.gif.max_nesting: 1 -> 2
+net.link.gif.max_nesting: 1 -> 2
+(10.0.1.1: 1 packets received)
+$ jexec g1 ifconfig gif1 destroy
+(exit 0)
+$ jexec g2 ifconfig gif1 destroy
+(exit 0)
+$ jexec g1 ifconfig bridge0 addm gif0
+(exit 0)
+$ jexec g2 ifconfig bridge0 addm gif0
+(exit 0)
+$ jexec g1 ifconfig bridge0
+bridge0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1280
+options=10<VLAN_HWTAGGING>
+ether <mac>
+inet 10.9.0.1 netmask <addr> broadcast 10.9.0.255
+id <mac> priority 32768 hellotime 2 fwddelay 15
+maxage 20 holdcnt 6 proto rstp maxaddr 2000 timeout 1200
+root id <mac> priority 32768 ifcost 0 port 0
+bridge flags=0<>
+member: gif0 flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
+port 6 priority 128 path cost 55 vlan protocol 802.1q
+(exit 0)
+(10.9.0.1: 1 packets received)
+(10.0.0.1: 1 packets received)
+IP (tos 0x0, ttl 7, id <n>, offset 0, flags [none], proto unknown (97), length 120)
+192.0.2.2 > 192.0.2.1: ip-proto-97 100
+$ jexec g1 ifconfig bridge0 deletem gif0
+(exit 0)
+(10.9.0.1: 0 packets received)
+$ jexec g3 ifconfig gif7
+gif7: flags=8010<POINTOPOINT,MULTICAST> metric 0 mtu 1280
+options=80000<LINKSTATE>
+groups: gif
+nd6 options=29<PERFORMNUD,IFDISABLED,AUTO_LINKLOCAL>
+(exit 0)
+$ jexec g1 ifconfig gif0 destroy
+(exit 0)
+$ jexec g2 ifconfig gif0 destroy
+(exit 0)
+$ jexec g2 ifconfig gif0
+ifconfig: interface gif0 does not exist
+(exit 1)
+g3: removed
+g2: removed
+g1: removed

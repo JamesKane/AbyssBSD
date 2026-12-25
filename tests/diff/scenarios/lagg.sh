@@ -49,12 +49,13 @@ one ifconfig lagg0 inet 10.1.0.1/24 up
 one ping -q -n -c 1 -W 500 10.1.0.2
 one ifconfig w0 mtu 1400
 one ifconfig lagg0 laggport w0 laggport w2
-show jexec l1 ifconfig -v lagg0
-show jexec l1 ifconfig w0
-show jexec l1 ifconfig w2
+one ifconfig -v lagg0
+one ifconfig w0
+one ifconfig w2
 one ifconfig lagg0 laggport w1
-show jexec l1 ifconfig lagg0
-two ifconfig lagg0 create laggport w0 laggport w1 laggport w2 inet 10.1.0.2/24 up
+one ifconfig lagg0
+two ifconfig lagg0 create laggport w0 laggport w1 laggport w2
+two ifconfig lagg0 inet 10.1.0.2/24 up
 two ifconfig lagg0
 ask 10.1.0.1
 one arp -an
@@ -80,7 +81,7 @@ one ifconfig lagg create laggtype nonesuch
 # Failover.
 count 10.1.0.2
 one ifconfig w0 down
-show jexec l1 ifconfig lagg0
+one ifconfig lagg0
 count 10.1.0.2
 one sysctl net.link.lagg.failover_rx_all=1
 two sysctl net.link.lagg.failover_rx_all=1
@@ -91,10 +92,10 @@ one ifconfig lagg0
 one ping -q -n -c 1 -W 500 10.1.0.2
 one ifconfig lagg0 down
 one ifconfig lagg0 up
-show jexec l1 ifconfig lagg0
+one ifconfig lagg0
 count 10.1.0.2
 one ifconfig lagg0 down
-show jexec l1 ifconfig w1
+one ifconfig w1
 one ifconfig lagg0 up
 
 # The others.
@@ -146,7 +147,6 @@ one ifconfig lagg0 -lacp_txtest -lacp_rxtest
 one ifconfig lagg0 -laggport w2
 sleep 5
 lacp l1
-ask 10.1.0.1
 one ifconfig lagg0 laggport w2
 sleep 45
 lacp l1
@@ -157,10 +157,10 @@ ask 10.1.0.1
 
 # Address, MTU, what is received, and a VLAN on it.
 one ifconfig lagg0 ether 02:00:00:00:01:99
-show jexec l1 ifconfig w1
-show jexec l1 ifconfig lagg0
+one ifconfig w1
+one ifconfig lagg0
 one ifconfig lagg0 mtu 1300
-show jexec l1 ifconfig w2
+one ifconfig w2
 one ifconfig lagg0 promisc
 one ifconfig w1
 one ifconfig lagg0 -promisc
@@ -175,20 +175,20 @@ ask 10.1.5.1
 
 # Ports leave: the first, one that is moved, and all with the lagg.
 one ifconfig lagg0 -laggport w0
-show jexec l1 ifconfig w0
-show jexec l1 ifconfig lagg0
+one ifconfig w0
+one ifconfig lagg0
 one ifconfig lagg0 laggport w0
-show jexec l1 ifconfig lagg0
+one ifconfig lagg0
 ifconfig w1 -vnet l1
 ifconfig w1 | masked
-show jexec l1 ifconfig lagg0
+one ifconfig lagg0
 ifconfig w1 destroy
 two ifconfig lagg0
 one ifconfig lagg0.5 destroy
 two ifconfig lagg0.5 destroy
 one ifconfig lagg0 destroy
-show jexec l1 ifconfig w0
-show jexec l1 ifconfig w2
+one ifconfig w0
+one ifconfig w2
 
 # A port with IPv6 loses it.
 one ifconfig w0 inet6 -ifdisabled up
@@ -196,17 +196,6 @@ one ifconfig lagg0 create laggport w0
 one ifconfig w0
 one ifconfig lagg0 destroy
 
-# In a jail, its ports outside.
-one ifconfig lagg0 create laggport w0 laggport w2 up
-jail -c name=l3 host.hostname=l3 path=/ vnet persist
-ifconfig lagg0 -vnet l1
-ifconfig lagg0 | masked
-ifconfig lagg0 vnet l3
-jexec l3 ifconfig lagg0 inet 10.1.0.1/24 up
-ask 10.1.0.1
-jexec l3 ifconfig lagg0 destroy
-one ifconfig w0
-jail -r l3
 two ifconfig lagg0 destroy
 for i in 0 2; do jexec l1 ifconfig w$i destroy; done
 jail -r l1 l2

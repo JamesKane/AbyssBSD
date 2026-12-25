@@ -113,7 +113,7 @@ seen 'ip6 proto 41' jexec g2 ping -n -c 1 -t 2 fd00::1
 seen 'ip6 proto 44' jexec g2 ping -n -c 1 -s 1240 -t 2 10.0.0.1
 two ifconfig gif0 noclamp
 two ifconfig gif0
-seen 'ip6' jexec g2 ping -n -c 1 -s 1240 -t 2 10.0.0.1
+seen 'ip6 proto 4' jexec g2 ping -n -c 1 -s 1240 -t 2 10.0.0.1
 two ifconfig gif0 -noclamp
 ask 10.0.0.1
 ask fd00::1

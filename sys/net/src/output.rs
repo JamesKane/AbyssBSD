@@ -203,14 +203,7 @@ fn output_in(
                 n.isrq.push((proto, c));
             }
             ether::encap(&mut m, &Header { dst, src, ty })?;
-            // `vlan_transmit` with its parent down, and a `lagg` with no
-            // port that is up.
-            if let Some(i) = n.by_index(ifindex)
-                && (ifty == IFT_L2VLAN || i.dname == crate::lagg::NAME)
-                && let Some(l) = &i.link.0
-            {
-                l.ready()?;
-            }
+            can_send(n, ifindex)?;
             if direct
                 && m.hdr.flags & flags::VLANTAG == 0
                 && let Some(i) = n.by_index(ifindex)
@@ -231,6 +224,17 @@ fn output_in(
         // `lagg_port_output`.
         IFT_IEEE8023ADLAG => Err(Errno::ENETDOWN),
         _ => Err(Errno::EAFNOSUPPORT),
+    }
+}
+
+/// Tells the sender of a frame of a `vlan` whose parent is down
+/// (`vlan_transmit`), and of a `lagg` with no port that is up.
+pub(crate) fn can_send(n: &Net, ifindex: u16) -> Result<(), Errno> {
+    match n.by_index(ifindex) {
+        Some(i) if i.ty == IFT_L2VLAN || i.dname == crate::lagg::NAME => {
+            i.link.0.as_ref().map_or(Ok(()), |l| l.ready())
+        }
+        _ => Ok(()),
     }
 }
 
