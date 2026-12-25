@@ -39,7 +39,13 @@ pub(crate) const MODULES: &[Module] = &[
     Module {
         name: "amdgpu",
         package: "module-amdgpu",
-        own: &["module_amdgpu", "drmn_amd", "amdgpu", "amd_kms"],
+        own: &[
+            "module_amdgpu",
+            "drmn_amd",
+            "amdgpu",
+            "amd_kms",
+            "displayport",
+        ],
         arches: &[Arch::X86_64, Arch::Aarch64],
         test: false,
         c: None,
