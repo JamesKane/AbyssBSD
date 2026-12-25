@@ -324,4 +324,4 @@ plugged in serves.
 - Whether a PAM module should re-key the disk on any password change, so `passwd` keeps one password too.
 - Whether packages should be copied from the live image's installed set instead of an offline repository.
 - Which languages and keyboard layouts the greeter and installer offer.
-- A package of signed updates of kernel, loader and desktop, and how `pkg` and `freebsd-update` treat them.
+- Signed updates of kernel, loader and desktop ([pkgbase](../designs/pkgbase.md)).

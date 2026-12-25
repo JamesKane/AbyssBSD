@@ -145,14 +145,14 @@ and the Z690-A build server.
 
 ### 4.2 The packaged base system
 
-From FreeBSD 16.0 the base system is installed as packages. On a packaged install the kernel is a
-package's file, so `pkg upgrade` would put FreeBSD's kernel where AbyssBSD's loader reads it. Needed:
+From FreeBSD 16.0 the base system is installed as packages. FreeBSD's kernel package owns `/boot/kernel`, where
+AbyssBSD's kernel is now, and `freebsd-update` writes FreeBSD's kernel there too: on an install from `base.txz`, v1.0
+included, the first patch with a kernel in it replaces ours. The design is in [pkgbase](../designs/pkgbase.md):
 
-- AbyssBSD's kernel and loader as packages from our own repository, which a base upgrade does not replace.
-- The installer installs the base from packages.
-- `cargo xtask` images and tests are built from packages; today every root comes from `base.txz`.
-- `pkg` upgrades of libc, the runtime and files with system flags work on a running system.
-- What `freebsd-update` does to an AbyssBSD install is unchecked; this concerns v1.0 installs too.
+- our kernel in `/boot/kernel.ABYSSBSD`, which no FreeBSD tool touches;
+- our kernel and loader as packages from our own repository;
+- images, tests and the installer's base from packages;
+- `pkg` upgrades of libc, the runtime and files with system flags on a running system, shown to work.
 
 ### 4.3 Phase 12: RV64
 

@@ -1,0 +1,162 @@
+# The packaged base system (`pkgbase`)
+
+Status: designed, not built
+
+How AbyssBSD lives with a base system that `pkg` or `freebsd-update` replaces under it: its kernel in a directory of its
+own, its kernel and loader as packages, and images and installs made from FreeBSD's packages. The behavior reference is
+FreeBSD `release/15.2.0`: `release/packages/`, `Makefile.inc1`, `usr.sbin/bsdinstall/scripts/pkgbase.in`,
+`usr.sbin/freebsd-update/`, and the published repository `base_release_2` and update indexes.
+
+## 1. What FreeBSD does
+
+### 1.1 The packages
+
+The 15.2 repository has 509 packages for amd64 and 501 for aarch64, all with prefix `/`.
+
+| Package | Owns under `/boot` | Pulled in by |
+|---|---|---|
+| `FreeBSD-kernel-generic` | `/boot/kernel/*`: the kernel and every module (866 files on amd64, 729 on aarch64) | `FreeBSD-set-kernels` only; `bsdinstall` names it itself |
+| `FreeBSD-bootloader` | `loader*`, `boot1.efi`, `lua/`, `defaults/`, `fonts/`, `device.hints` (a configuration file), and the directories `/boot/kernel`, `/boot/modules`, `/boot/efi` | `FreeBSD-set-minimal` |
+| `FreeBSD-firmware-*` | `/boot/firmware/*` | sets |
+| `FreeBSD-dtb` (aarch64) | `/boot/dtb/*` | sets |
+
+- **No base set needs a kernel.** `FreeBSD-set-minimal` and `FreeBSD-set-base` do not depend on
+  `FreeBSD-kernel-generic`, so a
+  system without it is complete, and `pkg upgrade` does not add it.
+- A further kernel `CONF` is the package `FreeBSD-kernel-conf` with the directory `/boot/kernel.CONF`
+  (`INSTALLEXTRAKERNELS`).
+- No base package writes the EFI partition. An installed `loader.efi` there grows old until someone copies the new one.
+- 18 files carry `schg` (libc, `libthr`, `libsys`, `ld-elf32`, `init`, `login`, `passwd`, `su` and others). `pkg` clears
+  the flag, replaces the file and sets it again.
+- Four base packages have scripts: `runtime`, `utilities` and `caroot`, and `pkg` itself.
+- The `FreeBSD-base` repository is defined in `/etc/pkg/FreeBSD.conf` and disabled. An install enables it in
+  `/usr/local/etc/pkg/repos/FreeBSD.conf`.
+
+### 1.2 `freebsd-update`
+
+It refuses to run where `/usr/bin/uname` belongs to a package. On an install from `base.txz`, with AbyssBSD's kernel in
+`/boot/kernel`:
+
+| Command | Effect on our kernel |
+|---|---|
+| `freebsd-update fetch install` | **Replaces it.** The index lists `/boot/kernel/kernel` and the modules by those paths. `uname -i` (`ABYSSBSD`) is only used to rename `/boot/ABYSSBSD`, which is not in the index, and `UpdateIfUnmodified` does not cover `/boot`. So the first patch that touches the kernel puts FreeBSD's kernel, and its copy of any module we have too (`zfs.ko`), over ours |
+| `freebsd-update -r … upgrade` | None. It drops the component `kernel/generic`, as less than half its files are there, and says the kernel is to be updated by hand |
+
+The first row comes from running the script's own filters over the published index of 15.1's patches. The old kernel is
+kept in `/boot/kernel.old`, but our loader has no menu to choose it, and FreeBSD's kernel does not start from our
+loader.
+FreeBSD's userland patches are wanted and work.
+
+## 2. Our kernel's own directory
+
+AbyssBSD's kernel, modules and `linker.hints` move to **`/boot/kernel.ABYSSBSD/`**, FreeBSD's own place for a kernel
+configuration that is not the default. No FreeBSD package or index names it, so neither tool can touch it, and FreeBSD's
+kernel may be installed beside it.
+
+- **Loader:** it looks for `/boot/kernel.ABYSSBSD/kernel`, then `/boot/kernel/kernel`. The second serves installs made
+  before the move. It checks that the file is AbyssBSD's (an ELF note, §3.2) and passes over one that is not, saying so.
+- `kernelname` and `module_path` name the directory used, so `kern.bootfile`, `kern.module_path`, `kldload`, `devmatch`,
+  `kldxref`, `freebsd-update`'s backup and `crashinfo` follow without change. Two places name `/boot/kernel` outright
+  and
+  must not: the defaults in `kernel/src/mib.rs` and the preloaded modules' paths in `kernel/src/syscall/kld.rs`.
+- `nextboot -k kernel.test` and `cargo xtask deploy` keep their meaning; `deploy` replaces the directory in use.
+- Our build of `zfs.ko` and the like live there and never in `/boot/modules`, where packages of drivers built for
+  FreeBSD's kernel go. Those do not load on ours.
+
+The alternatives are worse. A locked or conflicting package that claims `/boot/kernel` stops `pkg`, but not
+`freebsd-update`, and makes every base upgrade an argument with the solver. `IgnorePaths /boot/kernel` in
+`freebsd-update.conf` works only until the file is merged or replaced.
+
+**Installs that exist** need `Components src world` in `/etc/freebsd-update.conf` until they have moved. Images and the
+installer write that from now on; it stays after the move, as FreeBSD's kernel is of no use there.
+
+## 3. Our packages
+
+### 3.1 What they hold
+
+| Package | Files | Notes |
+|---|---|---|
+| `AbyssBSD-kernel` | `/boot/kernel.ABYSSBSD/*` | `vital`, so `pkg autoremove` and a careless `pkg delete` leave it |
+| `AbyssBSD-loader` | `/boot/abyss/loader.efi`, and the script that copies it to the EFI partition | `vital`; `AbyssBSD-kernel` depends on it |
+| `AbyssBSD-kernel-dbg` | Symbols | Optional |
+
+They come from a repository of our own, `AbyssBSD-base`, with its own key (the owner's) and the ABI strings of the
+FreeBSD release they are for
+(`FreeBSD:15:amd64`). No package of ours has a `FreeBSD-` name or a file of FreeBSD's.
+
+`cargo xtask package` stages the files and writes the manifest; `pkg create` and `pkg repo` run where there is a
+FreeBSD,
+as `makefs` does.
+
+### 3.2 Loader and kernel together
+
+A kernel accepts one version of `BootInfo` (`bootproto::VERSION`). Upgraded separately, or with an older boot
+environment
+started by a newer loader, the machine would not boot. So:
+
+- The kernel carries an ELF note with its name and the handoff version it takes. The loader reads it before loading.
+- The loader can write every version from the one the first packaged kernel takes. A loader is therefore never too new.
+- `AbyssBSD-loader` is installed before the kernel that needs it, which the dependency states. A kernel that is too
+  new for
+  the loader is refused with a message, and the next choice is tried.
+
+The copy to the EFI partition is written beside the old file, checked, and renamed over it, with the old one kept as
+`BOOTX64.OLD`. If the partition is not mounted on `/boot/efi`, or the entry is another system's, the script changes
+nothing and says what to do.
+
+### 3.3 The previous kernel
+
+`pkg` keeps no old kernel. Before an upgrade the package's script links the running kernel's directory to
+`/boot/kernel.old`, as `freebsd-update` does, if that is the directory in use. Choosing it at boot needs the menu
+designed
+in [installer](../system/installer.md) §2.7. Until then the loader starts it when the new one does not load.
+
+On a ZFS root, an upgrade into a new boot environment is the better way back.
+
+## 4. Images and installs from packages
+
+- `cargo xtask fetch-base --packages` fetches the sets, checks the repository's signature against FreeBSD's key in the
+  tree and each package's digest against the catalogue, and unpacks them. Packages are `tar` archives under `zstd`.
+- The staged root needs `/var/db/pkg/local.sqlite`, which only `pkg` writes. So the root is made by `pkg --rootdir` on a
+  FreeBSD host, as `bsdinstall` does, and is then an input to `makefs`. A root unpacked without it serves tests that
+  do not ask `pkg` anything.
+- Tests move over one root at a time. `base.txz` stays until 16.0 no longer has it.
+- The installer's medium carries `FreeBSD-set-minimal`, `FreeBSD-set-base` and our packages in its offline repository,
+  and the
+  installer runs `pkg --rootdir` where it copies the root image now. It leaves `FreeBSD-kernel-generic` out, and
+  enables `FreeBSD-base` and `AbyssBSD-base`.
+- An install from `base.txz` can become a packaged one. Whatever tool does it may put FreeBSD's kernel in
+  `/boot/kernel`,
+  which is harmless after §2.
+
+## 5. What must be shown
+
+| Check | Where |
+|---|---|
+| `freebsd-update fetch install` with a patch that has a kernel leaves `kern.bootfile` ours and the machine boots | QEMU, a 15.1 root |
+| Install from packages; `pkg upgrade` 15.1 to 15.2 of the whole base while running, `schg` files and libc among them; reboot into our kernel | QEMU, both architectures, UFS and ZFS roots |
+| The same with `FreeBSD-kernel-generic` installed | QEMU |
+| An upgrade of our two packages; one cut short at each step still boots | QEMU |
+| An older boot environment starts under the newer loader | QEMU |
+| `pkg check -s` on the installed base finds nothing changed | QEMU |
+
+The first four rows on both architectures are the Release 2 exit ([roadmap](../overview/roadmap.md) §2.4).
+
+## 6. Order of work
+
+1. `Components src world` in images and the installer.
+2. The kernel's directory: loader, the two kernel paths, `xtask` images and `deploy`, installer.
+3. The ELF note and the loader's choice by it; the loader's older handoff versions.
+4. `cargo xtask package`, the two packages, the EFI partition script, upgrade tests.
+5. Roots from packages in `xtask`, then the installer.
+6. The exit runs, and a trial against 16.0's packages.
+
+Steps 1 to 3 need no packages and protect the installs there are.
+
+## 7. Open
+
+- The name and place of the public repository, and signing (the owner's key).
+- Whether our `osreldate` may stay behind a newer userland's, as after an upgrade to 16.0: `pkg` compares it for ports
+  packages and may refuse or ask.
+- Whether the desktop, Otorongo, belongs in the same repository.
+- How `pkg` treats a base upgrade cut off by a power failure on our UFS and ZFS; FreeBSD gives no promise either.
