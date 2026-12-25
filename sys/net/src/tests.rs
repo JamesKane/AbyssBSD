@@ -526,7 +526,7 @@ mod rtsock {
         (sin6[0], sin6[1]) = (28, abi::inet::AF_INET6);
         sin6[8..24].copy_from_slice(&router);
         // `sin6_scope_id`.
-        sin6[24] = ep.to_le_bytes()[0];
+        sin6[24..].copy_from_slice(&u32::from(ep).to_le_bytes());
         let of = |to: [u8; 4], by: Vec<u8>| {
             let sas = [
                 (rta::DST, sin(to)),
