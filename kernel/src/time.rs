@@ -27,11 +27,12 @@ use core::pin::{Pin, pin};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use hal::clock::Clock as _;
 use hal::{CpuId, MAX_CPUS};
 use sched::{IrqCx, Sleepable};
 use sync::SpinLock;
 
-use crate::arch;
+use crate::arch::clock::CpuClock;
 
 /// Nanoseconds in a second.
 pub(crate) const NANOS: u64 = 1_000_000_000;
@@ -137,22 +138,18 @@ pub(crate) fn frequency() -> u64 {
     FREQUENCY.load(Ordering::Relaxed)
 }
 
-/// The raw counter.
+/// The raw counter, read after earlier loads (`hal::clock::Clock::counter`).
+#[inline]
 pub(crate) fn counter() -> u64 {
-    #[cfg(target_arch = "x86_64")]
-    return arch::cpu::timestamp();
-    #[cfg(target_arch = "aarch64")]
-    return arch::timer::counter();
+    CpuClock::counter()
 }
 
 /// The raw counter, not ordered after earlier instructions (it may be
 /// read a few early): for timestamps in the scheduler's bookkeeping, as
-/// FreeBSD's `cpu_ticks`. (x86's `counter` is the same read.)
+/// FreeBSD's `cpu_ticks`.
+#[inline]
 pub(crate) fn counter_unordered() -> u64 {
-    #[cfg(target_arch = "x86_64")]
-    return arch::cpu::timestamp();
-    #[cfg(target_arch = "aarch64")]
-    return arch::timer::counter_unordered();
+    CpuClock::counter_unordered()
 }
 
 /// Converts counter ticks to nanoseconds.
@@ -512,15 +509,8 @@ fn reprogram() {
         && deadline < programmed.load(Ordering::Relaxed)
     {
         programmed.store(deadline, Ordering::Relaxed);
-        set_deadline(deadline);
+        CpuClock::set_deadline(deadline);
     }
-}
-
-fn set_deadline(ticks: u64) {
-    #[cfg(target_arch = "x86_64")]
-    arch::apic::set_deadline(ticks);
-    #[cfg(target_arch = "aarch64")]
-    arch::timer::set_deadline(ticks);
 }
 
 /// Whether the timer interrupt stamps the counter at its entry, for
@@ -571,12 +561,8 @@ pub(crate) fn on_timer(cx: &IrqCx) {
     // masked.
     unsafe { sched::tick(ns_to_ticks(SLICE_NS)) };
     reprogram();
-    // The generic timer's interrupt is a level: left enabled with a past
-    // deadline it fires again at once. (x86's one-shot modes disarm
-    // themselves.)
-    #[cfg(target_arch = "aarch64")]
     if PROGRAMMED[cpu.index()].load(Ordering::Relaxed) == UNARMED {
-        arch::timer::cancel_deadline();
+        CpuClock::quiet();
     }
 }
 

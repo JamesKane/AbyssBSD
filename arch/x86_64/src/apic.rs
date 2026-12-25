@@ -368,16 +368,6 @@ pub fn set_deadline(deadline: u64) {
     }
 }
 
-/// Disarms this CPU's timer.
-pub fn cancel_deadline() {
-    if TSC_DEADLINE.load(Ordering::Relaxed) {
-        // SAFETY: writing 0 disarms the deadline.
-        unsafe { wrmsr(MSR_TSC_DEADLINE, 0) };
-    } else {
-        write(REG_TIMER_INITIAL, 0);
-    }
-}
-
 /// Masks the legacy 8259 PICs, which firmware may have left programmed.
 pub fn mask_legacy_pics() {
     // SAFETY: writing the interrupt mask registers of both PICs only masks

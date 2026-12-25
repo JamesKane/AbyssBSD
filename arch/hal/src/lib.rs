@@ -18,6 +18,7 @@
 
 use core::fmt;
 
+pub mod clock;
 pub mod fpstate;
 pub mod frame;
 pub mod mmu;
