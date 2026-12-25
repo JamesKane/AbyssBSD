@@ -25,6 +25,7 @@ use crate::signal::{self as signal, AST_FULL_RESTORE, AST_SIGNAL, post, user_inf
 use crate::time::Wait;
 use crate::uaccess::{Plain, UserPtr};
 use crate::uthread::UserThread;
+use hal::frame::UserFrame;
 
 // SAFETY: integers only, no padding (`abi-check` holds the C layout).
 unsafe impl Plain for Sigset {}
@@ -127,7 +128,7 @@ pub(super) fn sigreturn(frame: &mut TrapFrame, ucp: u64) -> SysResult {
     let uc = UserPtr::<Ucontext<Mcontext>>::new(ucp).read_into(&mut buf)?;
     // arm64's `sys_sigreturn` leaves the thread in no system call
     // (`td_sa.code = -1`), which its return then reports.
-    if cfg!(target_arch = "aarch64")
+    if TrapFrame::SIGRETURN_ENDS_CALL
         && let Ok(t) = thread()
     {
         t.set_syscall_code(u32::MAX);
@@ -149,7 +150,7 @@ fn set_context(frame: &mut TrapFrame, uc: &Ucontext<Mcontext>) -> Result<(), Err
 fn get_context(frame: &TrapFrame, t: &UserThread) -> Result<Ucontext<Mcontext>, Errno> {
     let (mask, stack) = {
         let ts = t.sig.lock();
-        (ts.mask, stack_state(&ts, sp(frame)))
+        (ts.mask, stack_state(&ts, frame.sp()))
     };
     signal::get_context(frame, mask, stack)
 }
@@ -184,14 +185,6 @@ pub(super) fn swapcontext(frame: &mut TrapFrame, oucp: u64, ucp: u64) -> SysResu
     Err(Errno::EJUSTRETURN)
 }
 
-/// The user stack pointer.
-const fn sp(frame: &TrapFrame) -> u64 {
-    #[cfg(target_arch = "x86_64")]
-    return frame.rsp;
-    #[cfg(target_arch = "aarch64")]
-    return frame.sp;
-}
-
 /// The alternate stack as `sigaltstack` and contexts report it: its
 /// flags say whether it is enabled and in use.
 fn stack_state(st: &signal::ThreadSignals, sp: u64) -> StackT {
@@ -219,7 +212,7 @@ pub(super) fn sigaltstack(frame: &TrapFrame, ss: u64, oss: u64) -> SysResult {
     let t = thread()?;
     let old = {
         let mut st = t.sig.lock();
-        let old = stack_state(&st, sp(frame));
+        let old = stack_state(&st, frame.sp());
         if let Some(n) = new {
             if old.ss_flags == SS_ONSTACK {
                 return Err(Errno::EPERM);

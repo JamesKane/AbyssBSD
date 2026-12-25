@@ -5189,3 +5189,17 @@ not reviewed again.
 ### kernel/src/mm/space.rs (`AddressSpace::hold`, `KernelPages::free`)
 - Invariants: the pages pushed are translations of the locked table, for an entry whose objects are ordinary.
 - Findings: none unsound. A page mapped for writing alone was refused; the table decides now, as FreeBSD's does.
+
+## The trap frame's contract and single steps on arm64 (2026-12-24)
+
+A review agent (Claude Opus 5.6), reading only, one round of the uncommitted change. The fixes are the author's, tested,
+not reviewed again.
+
+### arch/aarch64/src/trap.rs
+- Invariants: the entry stores `slot` and `step` as a pair at 288, and the frame is still 304 bytes, a multiple of 16.
+  `step` is set, with interrupts masked, from the bit of the CPU the thread was running on, before anything else can run
+  there; every way to EL0 goes through `user_return`, which sets that bit from the frame. No `unsafe` block changed.
+- Findings:
+  - BUG a step trap nobody waits for (one that `sigreturn` brought back) came again for ever before the same
+    instruction. Resolution: the step's own exception no longer sets `step`; `step_in_handler` in
+    `tests/user/ptrace.c` covers it.

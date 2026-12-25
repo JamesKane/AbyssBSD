@@ -27,6 +27,7 @@ use abi::ucontext::*;
 use super::{Delivery, FpuImage, Prepared};
 use crate::arch::trap::TrapFrame;
 use crate::uaccess::{Plain, UserPtr};
+use hal::frame::UserFrame;
 
 // SAFETY: integers only, padding explicit (`abi-check` holds the C layout).
 unsafe impl Plain for McontextArm {}
@@ -171,7 +172,7 @@ pub(super) fn sendsig(frame: &mut TrapFrame, d: &Delivery<'_>) -> Result<(), ()>
     frame.elr = d.trampoline;
     // A debugger's step waits out the handler (`PCB_SINGLE_STEP` cleared);
     // `sigreturn` brings it back from the saved state.
-    frame.spsr &= !SPSR_SS;
+    frame.set_step(false);
     Ok(())
 }
 
@@ -258,6 +259,9 @@ pub(crate) fn prepare_context(frame: &mut TrapFrame, mc: &McontextArm) -> Result
     frame.sp = gp.gp_sp;
     frame.elr = gp.gp_elr;
     frame.spsr = gp.gp_spsr;
+    if gp.gp_spsr & SPSR_SS != 0 {
+        frame.set_step(true);
+    }
     // A saved state with register contents changed, and only the defined
     // status and control bits set: it loads without faulting.
     Ok(Prepared {

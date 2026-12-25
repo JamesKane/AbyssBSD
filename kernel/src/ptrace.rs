@@ -38,6 +38,7 @@ use crate::arch::trap::TrapFrame;
 use crate::proc::Process;
 use crate::uaccess::{self, Plain, UserPtr};
 use crate::uthread::UserThread;
+use hal::frame::UserFrame;
 
 // SAFETY: integers, signal sets, and byte arrays, the padding explicit
 // (`abi-check` holds the C layouts).
@@ -1678,14 +1679,19 @@ pub(crate) fn frame_replaced(frame: &TrapFrame) {
 
 /// `ptrace_set_pc`.
 fn set_pc(t: &UserThread, pc: u64) {
-    if with_frame(t, |f| machdep::set_pc(f, pc)).is_ok() {
+    if with_frame(t, |f| f.set_pc(pc)).is_ok() {
         t.interrupt(crate::signal::AST_FULL_RESTORE);
     }
 }
 
+const _: () = assert!(
+    TrapFrame::CAN_STEP,
+    "PT_STEP, PT_SETSTEP and PT_CLEARSTEP have to fail with EOPNOTSUPP"
+);
+
 /// `ptrace_single_step`.
 fn single_step(t: &UserThread) {
-    if with_frame(t, |f| machdep::set_step(f, true)) == Ok(true) {
+    if with_frame(t, |f| f.set_step(true)) == Ok(true) {
         t.dbg.set(tdb::STEP);
         t.interrupt(crate::signal::AST_FULL_RESTORE);
     }
@@ -1693,7 +1699,7 @@ fn single_step(t: &UserThread) {
 
 /// `ptrace_clear_single_step`.
 fn clear_step(t: &UserThread) {
-    let _ = with_frame(t, |f| machdep::set_step(f, false));
+    let _ = with_frame(t, |f| f.set_step(false));
     t.dbg.clear(tdb::STEP);
 }
 
@@ -1701,7 +1707,7 @@ fn clear_step(t: &UserThread) {
 /// ends there (`TDB_STEP`).
 pub(crate) fn step_done(t: &UserThread, frame: &mut TrapFrame) {
     if t.dbg.has(tdb::STEP) {
-        machdep::set_step(frame, false);
+        frame.set_step(false);
         t.dbg.clear(tdb::STEP);
     }
 }
@@ -1910,8 +1916,6 @@ mod machdep {
     use crate::arch::trap::TrapFrame;
     use crate::uthread::UserThread;
 
-    /// `PSL_T`: trap after each instruction.
-    const PSL_T: u64 = 0x100;
     /// The flags user mode may change (`PSL_USERCHANGE`: C, PF, AF, Z, N,
     /// T, D, V, NT, RF, AC, ID).
     const PSL_USERCHANGE: u64 = 0x0025_4dd5;
@@ -1919,21 +1923,6 @@ mod machdep {
     /// segment's).
     const UCODE: i64 = crate::arch::user::USER_CS as i64;
     const UDATA: i64 = crate::arch::user::USER_DS as i64;
-
-    pub(super) fn set_pc(f: &mut TrapFrame, pc: u64) {
-        f.rip = pc;
-    }
-
-    /// Turns `PSL_T` on or off; whether it was off before turning on.
-    pub(super) fn set_step(f: &mut TrapFrame, on: bool) -> bool {
-        let was = f.rflags & PSL_T != 0;
-        if on {
-            f.rflags |= PSL_T;
-        } else {
-            f.rflags &= !PSL_T;
-        }
-        on && !was
-    }
 
     pub(super) fn fill_regs(f: &TrapFrame) -> Reg {
         let w = |v: u64| v.cast_signed();
@@ -2120,6 +2109,8 @@ mod machdep {
     use abi::errno::Errno;
     use abi::ptrace::*;
 
+    use hal::frame::UserFrame;
+
     use crate::arch::trap::TrapFrame;
     use crate::uthread::UserThread;
 
@@ -2131,20 +2122,6 @@ mod machdep {
     /// `NT_ARM_ADDR_MASK`: the top byte is ignored (`TBI_ADDR_MASK`).
     const NT_ARM_ADDR_MASK: i32 = 0x406;
     const TBI_ADDR_MASK: u64 = 0xff00_0000_0000_0000;
-
-    pub(super) fn set_pc(f: &mut TrapFrame, pc: u64) {
-        f.elr = pc;
-    }
-
-    pub(super) fn set_step(f: &mut TrapFrame, on: bool) -> bool {
-        let was = f.spsr & PSR_SS != 0;
-        if on {
-            f.spsr |= PSR_SS;
-        } else {
-            f.spsr &= !PSR_SS;
-        }
-        on && !was
-    }
 
     pub(super) fn fill_regs(f: &TrapFrame) -> Reg {
         let mut r = Reg::default();
@@ -2162,6 +2139,10 @@ mod machdep {
         f.sp = r.sp;
         f.elr = r.elr;
         f.spsr = (f.spsr & !PSR_SETTABLE_64) | (r.spsr & PSR_SETTABLE_64);
+        // Single stepping can be asked for here too.
+        if f.spsr & PSR_SS != 0 {
+            f.set_step(true);
+        }
         Ok(())
     }
 

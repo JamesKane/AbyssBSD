@@ -58,6 +58,7 @@ use crate::fs::fdtable::FdTable;
 use crate::mm::space::{self, AddressSpace};
 use crate::signal::{Signals, ThreadSignals};
 use crate::uthread::{Name, UserThread};
+use hal::frame::UserFrame;
 
 /// The highest pid (`PID_MAX`); allocation wraps to 2 past it.
 pub(crate) const PID_MAX: i32 = 99_999;
@@ -2013,7 +2014,7 @@ impl Process {
         if let Some(t) = ctty {
             crate::tty::make_controlling(t, &p);
         }
-        let frame = arch::user::user_frame(image.entry, image.sp, image.arg);
+        let frame = TrapFrame::user(image.entry, image.sp, image.arg);
         p.start(frame, NewThread::first(cpu))?;
         Ok(p)
     }
@@ -2033,7 +2034,7 @@ impl Process {
             ..Layout::default()
         };
         let p = Self::create(space, layout, None, own(crate::fs::console_table()));
-        let frame = arch::user::user_frame(entry, sp, 0);
+        let frame = TrapFrame::user(entry, sp, 0);
         p.start(frame, NewThread::first(cpu))
             .expect("a thread for the test process");
         p
@@ -2251,7 +2252,7 @@ impl Process {
             None => None,
         };
         let mut cf = *frame;
-        arch_fork_return(&mut cf);
+        cf.fork_child();
         let (sig, rtprio, cpus) =
             UserThread::with_current(|t| (t.sig.lock().forked(), t.rtprio(), t.affinity()))
                 .unwrap_or((
@@ -2471,7 +2472,7 @@ impl Process {
         #[cfg(target_arch = "x86_64")]
         sched::fpu_drop();
         self.layout.set(image.layout);
-        *frame = arch::user::user_frame(image.entry, image.sp, image.arg);
+        *frame = TrapFrame::user(image.entry, image.sp, image.arg);
         drop(file);
         if self.ktrace.flags() & abi::ktrace::KTRFAC_MASK != 0 {
             crate::ktrace::proc_ctor_of(&me);
@@ -3484,23 +3485,6 @@ impl Drop for Process {
         // See `all`: nothing holds the table's lock while a reference
         // drops.
         PROCS.lock().remove(&self.pid);
-    }
-}
-
-/// A forked child's view of the system call: it returns 0, with
-/// FreeBSD's second value (1 on amd64) and success.
-fn arch_fork_return(f: &mut TrapFrame) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        f.rax = 0;
-        f.rdx = 1;
-        f.rflags &= !1;
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        f.x[0] = 0;
-        f.x[1] = 0;
-        f.spsr &= !(1 << 29);
     }
 }
 

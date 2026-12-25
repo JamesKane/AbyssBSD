@@ -241,21 +241,6 @@ pub unsafe fn set_tls(v: u64) {
     unsafe { asm!("msr tpidr_el0, {}", in(reg) v, options(nomem, nostack)) };
 }
 
-/// A frame that enters user mode (EL0t, interrupts unmasked) at `entry`
-/// with stack `sp` and `arg` in `x0`.
-#[must_use]
-pub fn user_frame(entry: u64, sp: u64, arg: u64) -> crate::trap::TrapFrame {
-    let mut f = crate::trap::TrapFrame::default();
-    f.x[0] = arg;
-    f.elr = entry;
-    // EL0t, nothing masked.
-    f.spsr = 0;
-    f.sp = sp;
-    // A synchronous exception from EL0, for anything that looks.
-    f.slot = 8;
-    f
-}
-
 /// Leaves the kernel for user mode with `frame`'s registers.
 ///
 /// # Safety
@@ -877,23 +862,34 @@ unsafe fn set_mde(on: bool) {
 
 /// `MDSCR_EL1.SS`: software step.
 const MDSCR_SS: u64 = 1;
-/// `SPSR_EL1.SS`: the step's state for the instruction returned to.
-const PSR_SS: u64 = 1 << 21;
-
 /// The CPUs that have `MDSCR_EL1.SS` set, one bit each.
 static STEPPING: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
-/// Before returning to user mode with `spsr`: software step is on for
-/// this CPU exactly when the thread steps (FreeBSD's `PCB_SINGLE_STEP`,
-/// set per thread as it runs). Software step from EL0 traps after one
+/// Whether the thread this CPU last sent to user mode is being stepped. Asked
+/// as it comes back, before anything else can run here.
+#[inline(always)]
+pub(crate) fn stepping() -> bool {
+    let all = STEPPING.load(core::sync::atomic::Ordering::Relaxed);
+    all != 0 && all & 1u64 << (crate::cpu::cpu_id() % 64) != 0
+}
+
+/// Before returning to user mode: software step is on for this CPU exactly
+/// when the thread is being stepped (`want`; FreeBSD's `PCB_SINGLE_STEP`, set
+/// per thread as it runs). Software step from EL0 traps after one
 /// instruction when both `MDSCR_EL1.SS` and `SPSR.SS` are set, and at
 /// once when only `MDSCR_EL1.SS` is, so it must not stay on for the next
 /// thread. Called with interrupts masked.
-pub fn sync_step(spsr: u64) {
-    let want = spsr & PSR_SS != 0;
+#[inline]
+pub(crate) fn sync_step(want: bool) {
     if !want && STEPPING.load(core::sync::atomic::Ordering::Relaxed) == 0 {
         return;
     }
+    switch_step(want);
+}
+
+#[cold]
+#[inline(never)]
+fn switch_step(want: bool) {
     let bit = 1u64 << (crate::cpu::cpu_id() % 64);
     let have = STEPPING.load(core::sync::atomic::Ordering::Relaxed) & bit != 0;
     if want == have {

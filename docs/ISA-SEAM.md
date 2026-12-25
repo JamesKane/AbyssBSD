@@ -192,3 +192,32 @@ CPUs +1.6%, noisy), a TLB shootdown +0.3%; suite `p4` -0.1% overall, `p2` +0.9%,
 - Tags without broadcast flushes do not work here: a CPU that has left a space is not called to flush it. RV64
   starts with `TAGS` 0, or the kernel learns to track that. Also stopped at build time.
 - `activate` has to be a full barrier there, and to drop the last space's translations itself.
+
+## 8. Contract 2 as built: `hal::frame::UserFrame`
+
+A trait in `arch/hal/src/frame.rs`, implemented by both crates on `trap::TrapFrame` itself. Section 4's ten operations
+became sixteen, with four constants.
+
+The fields stay public: signal frames, `struct reg` and the emulated instructions are kernel code of one architecture
+and need them. Generic code cannot use them, because it would not compile for the other architecture.
+
+**What it saved.** 28 of the 365 lines of `kernel/src` that name `target_arch`. Decoding a system call is one function
+where there were four, and the silent answer for `sigreturn` (`SIGRETURN_ENDS_CALL`) is gone.
+
+**What it found.** Writing down what a step has to do showed two defects, each now with a test that failed before
+(`step_through` in `tests/user/ptrace.c`; stock 15.2 passes on amd64):
+- amd64: a child forked while a debugger stepped its parent took the step along and died of `SIGTRAP`.
+- arm64: a step ended at a system call, and the process ran on. The flag in `spsr` is clear once `svc` is done, and
+  nothing else said that the thread was being stepped (FreeBSD's `PCB_SINGLE_STEP`). `TrapFrame::step` does.
+
+**What else changed.** On arm64 a forked child keeps only the interrupt mask of the parent's flags (`cpu_fork`), not
+just the carry cleared. After a bad pointer, `pdfork` and `pdrfork` leave the second result register alone, as on
+FreeBSD.
+
+**What it found for RV64:**
+- FreeBSD has no single step there. `CAN_STEP = false` stops the build until `PT_STEP` can fail.
+- The thread pointer is a register of the frame, where the kernel sets it apart (`hal::user::set_tls`). To be settled
+  with contract 4.
+- The entry has to move `sepc` past the `ecall` itself.
+- `syscall/thr.rs`'s `fork_fpu` still asks for x86-64 by name. RV64 copies the creator's FP state too, and would
+  silently not. Also contract 4's.

@@ -37,7 +37,141 @@ pub struct TrapFrame {
     pub far: u64,
     /// The vector slot (0–15).
     pub slot: u64,
-    _pad: u64,
+    /// For a frame from EL0: not 0 if the thread is being single-stepped,
+    /// that is if software step is to be on while it runs. `spsr`'s step bit
+    /// does not say: it is clear once the stepped instruction is done, and
+    /// `svc` is one, the step's own exception then waiting for the return
+    /// (FreeBSD keeps `PCB_SINGLE_STEP` for the same reason).
+    pub step: u64,
+}
+
+/// `PSR_C`: a system call failed.
+const SPSR_CARRY: u64 = 1 << 29;
+/// `PSR_SS`: the instruction returned to is the one to step.
+const SPSR_STEP: u64 = 1 << 21;
+/// `EXCP_SOFTSTP_EL0`: software step, from EL0.
+const EC_STEP_EL0: u64 = 0x32;
+/// `PSR_DAIF`: what is masked.
+const SPSR_DAIF: u64 = 0x3c0;
+
+impl hal::frame::UserFrame for TrapFrame {
+    const REG_ARGS: usize = 8;
+    const INDIRECT_REG_ARGS: usize = 8;
+    const CAN_STEP: bool = true;
+    const SIGRETURN_ENDS_CALL: bool = true;
+
+    fn user(entry: u64, sp: u64, arg: u64) -> Self {
+        let mut f = Self {
+            sp,
+            elr: entry,
+            // EL0t, nothing masked.
+            spsr: 0,
+            // A synchronous exception from EL0, for anything that looks.
+            slot: 8,
+            ..Self::default()
+        };
+        f.x[0] = arg;
+        f
+    }
+
+    #[inline]
+    fn set_pc(&mut self, pc: u64) {
+        self.elr = pc;
+    }
+
+    #[inline]
+    fn sp(&self) -> u64 {
+        self.sp
+    }
+
+    #[inline(always)]
+    fn call_number(&self) -> u64 {
+        self.x[8]
+    }
+
+    #[inline(always)]
+    fn reg_args(&self) -> [u64; hal::frame::MAX_ARGS] {
+        let x = &self.x;
+        [x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]
+    }
+
+    /// The eighth argument would be `x8`, as FreeBSD copies them.
+    #[inline]
+    fn indirect_call(&self) -> (u64, [u64; hal::frame::MAX_ARGS]) {
+        let x = &self.x;
+        (x[0], [x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8]])
+    }
+
+    #[inline]
+    fn stack_args(&self) -> u64 {
+        self.sp
+    }
+
+    /// libc's `vfork` computes `x0 & (x1 - 1)`, so a stale `x1` garbles the
+    /// parent's pid.
+    #[inline(always)]
+    fn set_result(&mut self, value: u64) {
+        self.x[0] = value;
+        self.x[1] = 0;
+        self.spsr &= !SPSR_CARRY;
+    }
+
+    #[inline]
+    fn set_error(&mut self, number: u32) {
+        self.x[0] = u64::from(number);
+        self.spsr |= SPSR_CARRY;
+    }
+
+    #[inline]
+    fn second_result(&self) -> u64 {
+        self.x[1]
+    }
+
+    #[inline]
+    fn set_second_result(&mut self, value: u64) {
+        self.x[1] = value;
+    }
+
+    /// `svc` is 4 bytes; `x8` and the arguments are as they were.
+    #[inline]
+    fn restart_call(&mut self) {
+        self.elr = self.elr.wrapping_sub(4);
+    }
+
+    /// Of the flags the child keeps what is masked (`cpu_fork`).
+    fn fork_child(&mut self) {
+        self.x[0] = 0;
+        self.x[1] = 0;
+        self.spsr &= SPSR_DAIF;
+        self.step = 0;
+    }
+
+    /// No frame pointer and no link register end the unwinding.
+    fn start_thread(&mut self, entry: u64, arg: u64, top: u64) -> Option<u64> {
+        self.sp = top;
+        self.elr = entry;
+        self.x[0] = arg;
+        self.x[29] = 0;
+        self.x[30] = 0;
+        None
+    }
+
+    fn set_step(&mut self, on: bool) -> bool {
+        let was = self.spsr & SPSR_STEP != 0;
+        if on {
+            self.spsr |= SPSR_STEP;
+            self.step = 1;
+        } else {
+            self.spsr &= !SPSR_STEP;
+            self.step = 0;
+        }
+        on && !was
+    }
+
+    #[inline(always)]
+    fn sync_step(&self) {
+        crate::user::sync_step(self.step != 0);
+    }
 }
 
 const FRAME_SIZE: usize = size_of::<TrapFrame>();
@@ -91,7 +225,7 @@ abyss_el1_common:
     mrs x1, esr_el1
     mrs x2, far_el1
     stp x1, x2, [sp, #272]
-    str x0, [sp, #288]
+    stp x0, xzr, [sp, #288]
     mov x0, sp
     bl {dispatch}
     .global abyss_el1_exit
@@ -156,6 +290,12 @@ pub struct Interrupt {
 
 /// Called from the common path with interrupts masked.
 extern "C" fn dispatch(frame: &mut TrapFrame) {
+    // The step's own exception ends it: sent back with `step` set and
+    // `spsr`'s bit clear, the thread would take it again before its next
+    // instruction, for ever, if no debugger's request is there to end it.
+    if frame.slot >= 8 && crate::user::stepping() && frame.esr >> 26 & 0x3f != EC_STEP_EL0 {
+        frame.step = 1;
+    }
     handle(frame);
     // Back to EL0: the kernel's last word. The exit path restores the
     // whole frame, so a rewrite needs nothing more.

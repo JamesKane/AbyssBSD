@@ -13,7 +13,7 @@ arch/aarch64/src/lib.rs	621906684b6fb365	39	d29594a5	self-review by Claude Sonne
 arch/aarch64/src/mmu.rs	50cf43845cb1ba96	20	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested
 arch/aarch64/src/smp.rs	0bb736439dc0daa3	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/timer.rs	93a9aa4d9a882db2	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-arch/aarch64/src/trap.rs	626559eee95d441d	10	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+arch/aarch64/src/trap.rs	c160f77b2ed51811	10	4ebefe6e+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fix by the author, tested, not reviewed again
 arch/aarch64/src/user.rs	5a20ad9cdd67ee13	39	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested
 arch/hal/src/lib.rs	63cba3f9475e4070	57	d29594a5	self-review by Claude Sonnet 5.5 (solo, not independent); see UNSAFE-REVIEW.md
 arch/hal/src/mmu.rs	b94d5070d78f8681	9	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested

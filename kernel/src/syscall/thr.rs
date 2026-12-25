@@ -30,6 +30,7 @@ use crate::cred::Priv;
 use crate::proc::{NewThread, Process};
 use crate::uaccess::{Plain, UserPtr};
 use crate::uthread::{MAX_PER_PROC, Name, UserThread};
+use hal::frame::UserFrame;
 
 // SAFETY: two `u16`s, no padding.
 unsafe impl Plain for Rtprio {}
@@ -241,7 +242,8 @@ fn create(
         context,
     };
     let mut f = *frame;
-    clear_trace(&mut f);
+    // It does not inherit a debugger's single step (amd64's `copy_thread`).
+    f.set_step(false);
     let traced = Arc::clone(&p);
     p.start_with(f, new, move |t, f| {
         // Its birth is a debugger's event with `PTRACE_LWP`.
@@ -251,37 +253,12 @@ fn create(
     Ok(0)
 }
 
-/// A new thread does not inherit a debugger's single step.
-fn clear_trace(f: &mut TrapFrame) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        const PSL_T: u64 = 1 << 8;
-        f.rflags &= !PSL_T;
-    }
-    #[cfg(target_arch = "aarch64")]
-    let _ = f;
-}
-
-/// Points `f` at `entry(arg)` on the stack `[base, base + size)` (FreeBSD's
-/// `cpu_set_upcall`): amd64 pushes a zero return address, to end stack
-/// unwinding; arm64 clears the frame pointer and link register.
+/// Points `f` at `entry(arg)` on the stack `[base, base + size)`
+/// (FreeBSD's `cpu_set_upcall`).
 fn upcall(f: &mut TrapFrame, entry: u64, arg: u64, base: u64, size: u64) -> Result<(), Errno> {
     let top = base.wrapping_add(size) & !0xf;
-    #[cfg(target_arch = "x86_64")]
-    {
-        f.rbp = 0;
-        f.rsp = top.wrapping_sub(8);
-        f.rip = entry;
-        UserPtr::<u64>::new(f.rsp).write(&0)?;
-        f.rdi = arg;
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        f.sp = top;
-        f.elr = entry;
-        f.x[0] = arg;
-        f.x[29] = 0;
-        f.x[30] = 0;
+    if let Some(zero) = f.start_thread(entry, arg, top) {
+        UserPtr::<u64>::new(zero).write(&0)?;
     }
     Ok(())
 }
