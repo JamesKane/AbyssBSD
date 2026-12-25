@@ -407,7 +407,7 @@ impl DirectoryNode for Root {
             if !f(DirEntry {
                 name,
                 ino,
-                kind,
+                kind: Some(kind),
                 next,
             }) {
                 break;

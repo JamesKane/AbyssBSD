@@ -21,6 +21,7 @@ use core::any::Any;
 use core::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 
 use abi::errno::Errno;
+use abi::mount::Fid;
 use abi::time::Timespec;
 use intmap::IntMap;
 use sched::Sleepable;
@@ -32,7 +33,7 @@ use crate::node::{
     SetAttr, SymlinkNode,
 };
 use crate::ops::Cred;
-use crate::{Uio, now, pagecache};
+use crate::{Mount, Uio, Vnode, now, pagecache};
 
 /// The root directory's inode, as FreeBSD's tmpfs numbers it.
 pub const ROOT_INO: u64 = 2;
@@ -835,7 +836,7 @@ impl DirectoryNode for TmpNode {
             && !f(DirEntry {
                 name: b".",
                 ino: self.ino,
-                kind: Kind::Directory,
+                kind: Some(Kind::Directory),
                 next: 1,
             })
         {
@@ -845,7 +846,7 @@ impl DirectoryNode for TmpNode {
             && !f(DirEntry {
                 name: b"..",
                 ino: d.parent,
-                kind: Kind::Directory,
+                kind: Some(Kind::Directory),
                 next: 2,
             })
         {
@@ -858,7 +859,7 @@ impl DirectoryNode for TmpNode {
             if !f(DirEntry {
                 name,
                 ino: *ino,
-                kind: *kind,
+                kind: Some(*kind),
                 next: c + 1,
             }) {
                 break;
@@ -886,6 +887,32 @@ impl FileSystem for TmpFs {
     fn load(&self, _s: &Sleepable, ino: u64) -> Result<NodeOps, Errno> {
         let n = self.shared.nodes.lock().remove(&ino).ok_or(Errno::ENOENT)?;
         Ok(ops_of(n))
+    }
+
+    /// `struct tmpfs_fid_data`, which is packed: the length, the number and the generation.
+    fn handle(&self, s: &Sleepable, v: &Arc<Vnode>) -> Result<Fid, Errno> {
+        let mut data = [0; 18];
+        data[..8].copy_from_slice(&v.ino().to_ne_bytes());
+        data[8..16].copy_from_slice(&v.attr(s)?.generation.to_ne_bytes());
+        Ok(Fid { len: 18, data })
+    }
+
+    fn by_handle(&self, s: &Sleepable, m: &Arc<Mount>, fid: &Fid) -> Result<Arc<Vnode>, Errno> {
+        if fid.len != 18 {
+            return Err(Errno::EINVAL);
+        }
+        let word = |i: usize| {
+            let mut b = [0; 8];
+            b.copy_from_slice(&fid.data[i..i + 8]);
+            u64::from_ne_bytes(b)
+        };
+        // Its files are all in core.
+        let v = m.cached(word(0)).ok_or(Errno::EINVAL)?;
+        if v.attr(s)?.generation == word(8) {
+            Ok(v)
+        } else {
+            Err(Errno::EINVAL)
+        }
     }
 
     fn pathconf(&self, kind: Kind, name: u32) -> Result<i64, Errno> {

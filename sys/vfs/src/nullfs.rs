@@ -35,6 +35,7 @@ use core::any::Any;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use abi::errno::Errno;
+use abi::mount::Fid;
 use sched::Sleepable;
 
 use crate::Uio;
@@ -168,6 +169,18 @@ impl FileSystem for NullFs {
         Ok(self.node(lower))
     }
 
+    /// `null_vptofh`: the lower file's.
+    fn handle(&self, s: &Sleepable, v: &Arc<Vnode>) -> Result<Fid, Errno> {
+        let lower = v.lower().ok_or(Errno::EOPNOTSUPP)?;
+        lower.mount().fs().handle(s, lower)
+    }
+
+    fn by_handle(&self, s: &Sleepable, m: &Arc<Mount>, fid: &Fid) -> Result<Arc<Vnode>, Errno> {
+        let below = self.lower_mount();
+        let lower = below.fs().by_handle(s, below, fid)?;
+        m.vget(s, lower.ino())
+    }
+
     fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno> {
         let lower = self.lower_mount();
         let st = lower.statfs(s)?;
@@ -182,6 +195,74 @@ impl FileSystem for NullFs {
     /// the caller's credential down, as FreeBSD's `null_bypass` does.
     fn decides(&self) -> bool {
         self.lower_mount().decides()
+    }
+
+    fn tracks_opens(&self) -> bool {
+        self.lower_mount().tracks_opens()
+    }
+
+    /// `null_open` and `null_bypass` pass them on.
+    fn open(&self, s: &Sleepable, v: &Arc<Vnode>, flags: u32, cred: &Cred) -> Result<(), Errno> {
+        let lower = v.lower().ok_or(Errno::EBADF)?;
+        self.lower_mount().fs().open(s, lower, flags, cred)
+    }
+
+    fn close(&self, s: &Sleepable, v: &Arc<Vnode>, flags: u32, cred: &Cred) -> Result<(), Errno> {
+        let lower = v.lower().ok_or(Errno::EBADF)?;
+        self.lower_mount().fs().close(s, lower, flags, cred)
+    }
+
+    fn is_remote(&self) -> bool {
+        self.lower_mount().fs().is_remote()
+    }
+
+    // What follows is all `null_bypass`'s.
+
+    fn advlock(
+        &self,
+        s: &Sleepable,
+        v: &Arc<Vnode>,
+        how: crate::mount::Advlock,
+        pid: i32,
+        start: u64,
+        end: u64,
+    ) -> Option<Result<Option<crate::lockf::Lock>, Errno>> {
+        let lower = v.lower()?;
+        self.lower_mount()
+            .fs()
+            .advlock(s, lower, how, pid, start, end)
+    }
+
+    fn drop_locks(&self, s: &Sleepable, v: &Arc<Vnode>, pid: i32) {
+        if let Some(lower) = v.lower() {
+            self.lower_mount().fs().drop_locks(s, lower, pid);
+        }
+    }
+
+    fn allocate(
+        &self,
+        s: &Sleepable,
+        v: &Arc<Vnode>,
+        offset: u64,
+        len: u64,
+    ) -> Option<Result<(), Errno>> {
+        let lower = v.lower()?;
+        self.lower_mount().fs().allocate(s, lower, offset, len)
+    }
+
+    fn punch(&self, s: &Sleepable, v: &Vnode, offset: u64, len: u64) -> Option<Result<(), Errno>> {
+        let lower = v.lower()?;
+        self.lower_mount().fs().punch(s, lower, offset, len)
+    }
+
+    fn block_map(
+        &self,
+        s: &Sleepable,
+        v: &Vnode,
+        n: u64,
+    ) -> Option<Result<(u64, u32, u32), Errno>> {
+        let lower = v.lower()?;
+        self.lower_mount().fs().block_map(s, lower, n)
     }
 
     /// Writes reach the lower file system's (`null_bypass`), which applies the limit if it
@@ -254,6 +335,14 @@ impl Node for NullNode {
         self.lower.attr(s).unwrap_or_default()
     }
 
+    fn getattr(&self, s: &Sleepable) -> Result<Attr, Errno> {
+        self.lower.attr(s)
+    }
+
+    fn getperm(&self, s: &Sleepable) -> Result<crate::node::Perm, Errno> {
+        self.lower.perm(s)
+    }
+
     fn setattr(&mut self, s: &Sleepable, cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
         // Checked here already with the caller's credential, unless the file system below
         // decides; made below.
@@ -262,6 +351,10 @@ impl Node for NullNode {
 
     fn fsync(&mut self, s: &Sleepable) -> Result<(), Errno> {
         self.lower.fsync(s)
+    }
+
+    fn fdatasync(&mut self, s: &Sleepable) -> Result<(), Errno> {
+        self.lower.fdatasync(s)
     }
 
     fn need_inactive(&self, s: &Sleepable) -> bool {
@@ -365,6 +458,16 @@ impl Node for NullNode {
 impl RegularNode for NullNode {
     fn read(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
         self.lower.read_at(s, offset, uio)
+    }
+
+    fn read_with(
+        &self,
+        s: &Sleepable,
+        offset: u64,
+        uio: &mut dyn Uio,
+        io: crate::IoFlags,
+    ) -> Result<usize, Errno> {
+        self.lower.read_with(s, offset, uio, io)
     }
 
     fn write(&mut self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
@@ -472,5 +575,15 @@ impl DirectoryNode for NullNode {
         f: &mut dyn FnMut(DirEntry<'_>) -> bool,
     ) -> Result<(), Errno> {
         self.lower.readdir(s, from, f)
+    }
+
+    fn readdir_within(
+        &self,
+        s: &Sleepable,
+        from: u64,
+        room: usize,
+        f: &mut dyn FnMut(DirEntry<'_>) -> bool,
+    ) -> Result<(), Errno> {
+        self.lower.readdir_within(s, from, Some(room), f)
     }
 }

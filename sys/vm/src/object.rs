@@ -422,6 +422,12 @@ pub trait Pager: Send + Sync {
     fn starts_writes(&self) -> bool {
         false
     }
+    /// Whether a write would likely wait long now, so the laundry thread passes over the
+    /// object: whom it writes to is behind already (a FUSE daemon, which may itself wait for
+    /// memory). The pages stay for the syncer and for those who ask. It must not sleep.
+    fn is_behind(&self) -> bool {
+        false
+    }
 }
 
 /// A fill [`Pager::start_run`] started.
@@ -1181,6 +1187,7 @@ pub fn launder_waiting(s: &Sleepable, want: usize, wrote: &mut dyn FnMut(usize, 
         if let Some(o) = o
             && o.dirty_pages() != 0
             && o.launders_waiting()
+            && !o.pager.as_ref().is_some_and(|p| p.is_behind())
         {
             left += o.launder_some(s, want - done, &mut |n, freed| {
                 done += n;
@@ -3952,6 +3959,15 @@ impl Object {
             "a write-back page for a write-combined object"
         );
         self.pages_ops.alloc_filled(fill)
+    }
+
+    /// Puts `new`, a page made by [`Self::alloc_filled`] with what the pager holds, at `index`,
+    /// for a file system that reads more than it was asked for. What is there already is newer
+    /// and stays; `new` is then freed, as it is if the pager's data moved since `stamp`
+    /// ([`Pager::stamp`]) or ends before it.
+    pub fn offer(&self, index: PageIndex, new: Pfn, stamp: u64) {
+        // Refused or not, the page is taken care of.
+        let _ = self.insert_filled(index, new, Some(stamp));
     }
 
     /// Puts pages made by [`Self::alloc_filled`] at their indices, under

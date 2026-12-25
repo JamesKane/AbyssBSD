@@ -1992,6 +1992,7 @@ impl Process {
                 p,
             )
         };
+        let _open = crate::exec::check_exec(s, &file)?;
         let image = crate::exec::load(
             s,
             &space,
@@ -2409,7 +2410,7 @@ impl Process {
         self.signals.lock().exec();
         me.sig.lock().exec();
         let closed = self.files.lock(s).exec();
-        crate::fs::closed(self.pid, &closed);
+        crate::fs::closed(s, self.pid, &closed);
         drop(closed);
         *self.image.lock() = Image {
             auxv: image.auxv.into(),
@@ -2494,7 +2495,9 @@ impl Process {
                 if crate::ktrace::cap_tracing() {
                     crate::ktrace::capfail(crate::ktrace::CapFail::Namei(p));
                 }
-                (lookup(p)?, p.to_vec(), p.to_vec(), self.program_path(s, p))
+                let v = lookup(p)?;
+                let full = self.program_path(s, &v, p);
+                (v, p.to_vec(), p.to_vec(), full)
             }
             Program::File(v, fd) => {
                 let dev_fd = alloc::format!("/dev/fd/{fd}").into_bytes();
@@ -2505,7 +2508,7 @@ impl Process {
             }
         };
         let mut argv: Vec<Vec<u8>> = argv.iter().map(|a| a.to_vec()).collect();
-        crate::exec::check_exec(s, &file)?;
+        let mut opening = crate::exec::check_exec(s, &file)?;
         if let Some(sc) = crate::exec::script(s, &file)? {
             // No interpreter in capability mode (`kern_execve`).
             if self.in_capability_mode() {
@@ -2519,8 +2522,10 @@ impl Process {
             if crate::ktrace::cap_tracing() {
                 crate::ktrace::capfail(crate::ktrace::CapFail::Namei(&sc.interp));
             }
+            drop(opening.take());
             file = lookup(&sc.interp)?;
-            resolved = self.program_path(s, &sc.interp);
+            opening = crate::exec::check_exec(s, &file)?;
+            resolved = self.program_path(s, &file, &sc.interp);
             path = sc.interp;
         }
         // What `AT_EXECPATH` says: an absolute path as given.
@@ -2543,6 +2548,7 @@ impl Process {
         let image = crate::exec::load(
             s, &space, &file, &path, &args, envp, &limits, flag2, &lookup,
         )?;
+        drop(opening);
         Ok(Loaded {
             cred,
             setid,
@@ -2555,10 +2561,17 @@ impl Process {
         })
     }
 
-    /// The whole path, from this process's root, of the program that
+    /// The whole path, from this process's root, of the program `file` that
     /// `path` leads to, for its name and its path (`do_execve` with
     /// `vn_fullpath_hardlink`); `path` itself if it cannot be told.
-    fn program_path(&self, s: &Sleepable, path: &[u8]) -> Vec<u8> {
+    fn program_path(&self, s: &Sleepable, file: &Arc<Vnode>, path: &[u8]) -> Vec<u8> {
+        // Walking it again would ask whoever serves a remote file system again: there the
+        // file's own name does.
+        if file.mount().fs().is_remote() {
+            return crate::fs::namespace()
+                .path_of(s, file, &crate::fs::root_of(self))
+                .unwrap_or_else(|_| path.to_vec());
+        }
         let found = crate::fs::found_under(s, self, crate::fs::At::Cwd, path);
         let Ok(Some((dir, name))) = found else {
             return path.to_vec();
@@ -2911,7 +2924,7 @@ impl Process {
         } else {
             Vec::new()
         };
-        crate::fs::closed(self.pid, &closed);
+        crate::fs::closed(s, self.pid, &closed);
         drop(closed);
         // Its working and root directories go too, before the parent can
         // wait (`pdescfree` in `exit1`): a zombie, or a process whose

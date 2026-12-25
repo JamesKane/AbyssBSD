@@ -319,10 +319,34 @@ impl FdTable {
         min: usize,
         limit: usize,
     ) -> Result<i32, Errno> {
-        let fd = self.free(min, limit)?;
+        self.offer(file, flags, caps, min, limit)
+            .map_err(|(e, _)| e)
+    }
+
+    /// [`Self::alloc_with`] that gives the file back if there is no room for it, to be dropped
+    /// once the table is unlocked: its close may wait for a file system's server.
+    pub(crate) fn offer(
+        &mut self,
+        file: Arc<File>,
+        flags: FdFlags,
+        caps: Option<FileCaps>,
+        min: usize,
+        limit: usize,
+    ) -> Result<i32, (Errno, Arc<File>)> {
+        let room = self.free(min, limit).and_then(|fd| {
+            let more = (fd + 1).saturating_sub(self.slots.len());
+            let got = self.slots.try_reserve(more);
+            got.map_err(|_| Errno::ENOMEM)?;
+            Ok((fd, i32::try_from(fd).map_err(|_| Errno::EMFILE)?))
+        });
+        let (at, fd) = match room {
+            Ok(x) => x,
+            Err(e) => return Err((e, file)),
+        };
         let caps = caps.and_then(boxed);
-        self.put(fd, Slot { file, flags, caps })?;
-        i32::try_from(fd).map_err(|_| Errno::EMFILE)
+        // There is memory for it, and the place is free.
+        let _ = self.put(at, Slot { file, flags, caps });
+        Ok(fd)
     }
 
     /// Installs `file` at `fd` (`dup2`); returns the file it replaces,

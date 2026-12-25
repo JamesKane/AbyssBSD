@@ -823,7 +823,7 @@ unsafe extern "C" fn emit(
     c_int::from((w.f)(DirEntry {
         name,
         ino,
-        kind: kind(dt),
+        kind: Some(kind(dt)),
         next,
     }))
 }

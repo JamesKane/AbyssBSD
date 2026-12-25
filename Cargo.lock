@@ -631,6 +631,13 @@ name = "font"
 version = "0.0.0"
 
 [[package]]
+name = "fusefs-engine"
+version = "0.0.0"
+dependencies = [
+ "abi",
+]
+
+[[package]]
 name = "geli"
 version = "0.0.0"
 dependencies = [
@@ -1159,6 +1166,23 @@ dependencies = [
  "bus",
  "drmn-amd",
  "module",
+]
+
+[[package]]
+name = "module-fusefs"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "event",
+ "fusefs-engine",
+ "module",
+ "sched",
+ "security",
+ "sync",
+ "sysctl",
+ "vfs",
+ "vm",
 ]
 
 [[package]]

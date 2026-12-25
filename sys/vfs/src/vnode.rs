@@ -497,6 +497,15 @@ impl Vnode {
         }
     }
 
+    /// What an operation on it came to, for a file system that learns from an answer that the
+    /// file is no more ([`crate::Node::unlinked`]): with no use left it goes at once.
+    pub fn checked<T>(self: &Arc<Self>, s: &Sleepable, r: Result<T, Errno>) -> Result<T, Errno> {
+        if matches!(r, Err(Errno::ENOENT)) && self.mount.tracks_opens() {
+            self.release_if_unlinked(s);
+        }
+        r
+    }
+
     /// A use reference: the file is in use (FreeBSD's `vref`).
     #[must_use]
     pub fn use_ref(self: &Arc<Self>) -> VnodeUse {
@@ -546,7 +555,7 @@ impl Vnode {
     }
 
     pub fn attr(&self, s: &Sleepable) -> Result<Attr, Errno> {
-        Ok(self.read(s).live()?.node().attr(s))
+        self.read(s).live()?.node().getattr(s)
     }
 
     /// Its own answer to `pathconf` of `name`, if its file system has one per file
@@ -556,14 +565,19 @@ impl Vnode {
     }
 
     /// What an access check reads of it.
+    /// [`attr`](Self::attr) as far as known without asking anybody ([`crate::Node::attr`]).
+    pub fn known_attr(&self, s: &Sleepable) -> Result<Attr, Errno> {
+        Ok(self.read(s).live()?.node().attr(s))
+    }
+
     pub fn perm(&self, s: &Sleepable) -> Result<crate::node::Perm, Errno> {
-        Ok(self.read(s).live()?.node().perm(s))
+        self.read(s).live()?.node().getperm(s)
     }
 
     /// `struct stat` (FreeBSD's `vn_stat`).
     pub fn stat(&self, s: &Sleepable) -> Result<Stat, Errno> {
         // The node's attributes made in place, not through a result.
-        let a = self.read(s).live()?.node().attr(s);
+        let a = self.read(s).live()?.node().getattr(s)?;
         let mut st = self.stat_of(&a);
         // A file system's root says it is a mount point (15.2's
         // `kern_statat` and `vn_statfile`, for `VV_ROOT`).
@@ -609,15 +623,33 @@ impl Vnode {
 
     /// Reads a regular file at `offset`.
     pub fn read_at(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
-        if self.mount.no_fault_io() {
-            return io_fault(s, offset, uio, true, |at, u| self.read_once(s, at, u));
-        }
-        self.read_once(s, offset, uio)
+        self.read_with(s, offset, uio, crate::IoFlags::default())
     }
 
-    fn read_once(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
+    /// [`read_at`](Self::read_at) as a file's `read` makes it (`VOP_READ`), with FreeBSD's I/O
+    /// flags.
+    pub fn read_with(
+        &self,
+        s: &Sleepable,
+        offset: u64,
+        uio: &mut dyn Uio,
+        io: crate::IoFlags,
+    ) -> Result<usize, Errno> {
+        if self.mount.no_fault_io() {
+            return io_fault(s, offset, uio, true, |at, u| self.read_once(s, at, u, io));
+        }
+        self.read_once(s, offset, uio, io)
+    }
+
+    fn read_once(
+        &self,
+        s: &Sleepable,
+        offset: u64,
+        uio: &mut dyn Uio,
+        io: crate::IoFlags,
+    ) -> Result<usize, Errno> {
         let n = match self.read(s).live_io_shared()? {
-            NodeOps::Regular(f) => f.read(s, offset, uio),
+            NodeOps::Regular(f) => f.read_with(s, offset, uio, io),
             NodeOps::Directory(_) => Err(Errno::EISDIR),
             _ => Err(Errno::EINVAL),
         }?;
@@ -700,6 +732,13 @@ impl Vnode {
         if self.mount.read_only() {
             return Err(Errno::EROFS);
         }
+        if let Some(r) = self.mount.fs().punch(s, self, offset, len) {
+            r?;
+            self.knote(abi::event::NOTE_WRITE);
+            crate::inotify::event(self, abi::inotify::IN_MODIFY);
+            // An offset past the file's end comes back to it (`fuse_vnop_deallocate`).
+            return Ok(self.size(s)?.min(offset.saturating_add(len)));
+        }
         let size = self.size(s)?;
         let end = size.min(offset.saturating_add(len));
         if end <= offset {
@@ -726,16 +765,19 @@ impl Vnode {
         zeros.try_reserve_exact(most).map_err(|_| Errno::ENOMEM)?;
         zeros.resize(most, 0u8);
         let mut at = offset;
+        // FreeBSD asks for the blocks here (`vn_bmap_seekhole_locked`), and a remote file
+        // system has none to tell of.
+        let remote = self.mount.fs().is_remote();
         while at < end {
             // The data from here on, up to the next hole: all of it on a file system that
             // does not say where its holes are.
-            let data = match self.seek_extent(s, at, true) {
+            let data = match self.seek_extent_if(s, !remote, at, true) {
                 Ok(d) => d.unwrap_or(at),
                 Err(Errno::ENXIO) => break,
                 Err(e) => return Err(e),
             };
             let stop = self
-                .seek_extent(s, data, false)?
+                .seek_extent_if(s, !remote, data, false)?
                 .map_or(end, |h| h.min(end));
             at = data;
             while at < stop {
@@ -788,8 +830,36 @@ impl Vnode {
         st.live()?.node().seek_extent(s, offset, data)
     }
 
+    /// [`seek_extent`](Self::seek_extent), or `None` without asking.
+    fn seek_extent_if(
+        &self,
+        s: &Sleepable,
+        ask: bool,
+        offset: u64,
+        data: bool,
+    ) -> Result<Option<u64>, Errno> {
+        if ask {
+            self.seek_extent(s, offset, data)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Writes a file's dirty pages, then its metadata (`fsync`).
     pub fn fsync(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.sync_with(s, |n| n.fsync(s))
+    }
+
+    /// Writes a file's dirty pages, and the metadata they need (`fdatasync`).
+    pub fn fdatasync(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.sync_with(s, |n| n.fdatasync(s))
+    }
+
+    fn sync_with(
+        &self,
+        s: &Sleepable,
+        sync: impl FnOnce(&mut dyn crate::Node) -> Result<(), Errno>,
+    ) -> Result<(), Errno> {
         // The pages go with the vnode unlocked: a pager may lock it.
         if let Some(o) = self.object(s) {
             o.sync_waiting(s, 0, u64::MAX).map_err(|_| Errno::EIO)?;
@@ -800,7 +870,7 @@ impl Vnode {
         let mut st = self.write(s);
         // A dead vnode's `fsync` is `VOP_NULL`'s: nothing to write, no error.
         match &mut *st {
-            State::Live(n) => n.node_mut().fsync(s),
+            State::Live(n) => sync(n.node_mut()),
             State::Doomed => Ok(()),
         }
     }
@@ -834,11 +904,23 @@ impl Vnode {
         from: u64,
         f: &mut dyn FnMut(DirEntry<'_>) -> bool,
     ) -> Result<(), Errno> {
+        self.readdir_within(s, from, None, f)
+    }
+
+    /// [`Self::readdir`] for a reader with `room` bytes, if it has a limit.
+    pub fn readdir_within(
+        &self,
+        s: &Sleepable,
+        from: u64,
+        room: Option<usize>,
+        f: &mut dyn FnMut(DirEntry<'_>) -> bool,
+    ) -> Result<(), Errno> {
         if let Some(r) = self.mount.fs().readdir_unlocked(s, self, from, f) {
             return r;
         }
-        match self.read(s).live()? {
-            NodeOps::Directory(d) => d.readdir(s, from, f),
+        match (self.read(s).live()?, room) {
+            (NodeOps::Directory(d), Some(room)) => d.readdir_within(s, from, room, f),
+            (NodeOps::Directory(d), None) => d.readdir(s, from, f),
             _ => Err(Errno::ENOTDIR),
         }
     }
@@ -850,6 +932,7 @@ impl Vnode {
         // Its watches end (`vop_reclaim_post`'s `INOTIFY_REVOKE`).
         crate::inotify::revoke(self);
         crate::cache::purge(self);
+        self.mount.going(self);
         let ops = {
             let mut st = self.write(s);
             self.doomed.store(true, Ordering::Release);
@@ -859,6 +942,26 @@ impl Vnode {
             ops.reclaim(s);
         }
         self.mount.forget(self);
+    }
+
+    /// [`Self::reclaim`] for a caller that holds other vnodes' locks: `false`, and nothing done,
+    /// if somebody holds this one's, who may be waiting for one of those.
+    #[must_use]
+    pub fn try_reclaim(self: &Arc<Self>, s: &Sleepable) -> bool {
+        let Some(mut st) = self.try_write() else {
+            return false;
+        };
+        self.mount.going(self);
+        self.doomed.store(true, Ordering::Release);
+        let ops = core::mem::replace(&mut *st, State::Doomed);
+        drop(st);
+        crate::inotify::revoke(self);
+        crate::cache::purge(self);
+        if let State::Live(ops) = ops {
+            ops.reclaim(s);
+        }
+        self.mount.forget(self);
+        true
     }
 
     /// Whether it was doomed.

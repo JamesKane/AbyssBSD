@@ -237,7 +237,8 @@ pub(crate) fn load(
     flag2: u32,
     lookup: Lookup<'_>,
 ) -> Result<Image, Errno> {
-    let object = open(s, file)?;
+    // The caller opened it ([`check_exec`]), and closes it once the image is made.
+    let object = crate::fs::mapped(s, file).ok_or(Errno::ENOEXEC)?;
     let head = read_head(s, file)?;
     let elf = Elf::parse_head(&head).map_err(|_| Errno::ENOEXEC)?;
     let pie = match elf.file_type {
@@ -575,7 +576,13 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
 /// `noexec` mount, that the caller may execute, as FreeBSD's
 /// `exec_check_permissions` does before any image activator looks at it
 /// (a script's too).
-pub(crate) fn check_exec(s: &Sleepable, file: &vfs::Vnode) -> Result<(), Errno> {
+///
+/// Returns the open that a file system was told of, if it wants to know, to be held while the
+/// program is loaded.
+pub(crate) fn check_exec(
+    s: &Sleepable,
+    file: &Arc<vfs::Vnode>,
+) -> Result<Option<vfs::Opening>, Errno> {
     let a = file.attr(s)?;
     if file.kind() != vfs::Kind::Regular
         || file.mount().flags() & abi::mount::MNT_NOEXEC != 0
@@ -583,7 +590,8 @@ pub(crate) fn check_exec(s: &Sleepable, file: &vfs::Vnode) -> Result<(), Errno> 
     {
         return Err(Errno::EACCES);
     }
-    vfs::acl::access(s, file, crate::fs::cred(s), vfs::ops::VEXEC)
+    vfs::acl::access(s, file, crate::fs::cred(s), vfs::ops::VEXEC)?;
+    vfs::Opening::new(s, file, abi::fcntl::FREAD, crate::fs::cred_arc)
 }
 
 /// A file's memory object and what its mappings keep (the file in use).
@@ -591,7 +599,7 @@ type Mapped = (Arc<vm::object::Object>, vm::map::Keep);
 
 /// [`check_exec`], then `file`'s memory object, to map.
 fn open(s: &Sleepable, file: &Arc<vfs::Vnode>) -> Result<Mapped, Errno> {
-    check_exec(s, file)?;
+    let _open = check_exec(s, file)?;
     crate::fs::mapped(s, file).ok_or(Errno::ENOEXEC)
 }
 
@@ -670,7 +678,17 @@ fn read_head(s: &Sleepable, file: &vfs::Vnode) -> Result<Cow<'static, [u8]>, Err
     buf.try_reserve_exact(len).map_err(|_| Errno::ENOMEM)?;
     buf.resize(len, 0u8);
     let mut r = vfs::ReadBuf::new(&mut buf);
-    let n = file.read_at(s, 0, &mut r)?;
+    // From the pages that will be mapped (`exec_map_first_page`), which is no read of the file
+    // to a file system that keeps account of those.
+    let pages = if file.mount().fs().tracks_opens() {
+        file.object(s)
+    } else {
+        None
+    };
+    let n = match pages {
+        Some(o) => vfs::pagecache::read(s, &o, len as u64, 0, &mut r)?,
+        None => file.read_at(s, 0, &mut r)?,
+    };
     buf.truncate(n);
     Ok(Cow::Owned(buf))
 }

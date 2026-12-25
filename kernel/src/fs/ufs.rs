@@ -2604,7 +2604,7 @@ impl DirectoryNode for UfsNode {
             f(DirEntry {
                 name: e.name,
                 ino: u64::from(e.ino),
-                kind,
+                kind: Some(kind),
                 next: e.next,
             })
         })

@@ -1089,9 +1089,16 @@ pub(crate) fn mapped(
 /// Descriptors of process `pid` holding `slots` were closed: its POSIX
 /// locks on each file go, as closing any descriptor for a file releases
 /// them (FreeBSD's `closef`).
-pub(crate) fn closed<'a>(pid: i32, slots: impl IntoIterator<Item = &'a fdtable::Slot>) {
+pub(crate) fn closed<'a>(
+    s: &Sleepable,
+    pid: i32,
+    slots: impl IntoIterator<Item = &'a fdtable::Slot>,
+) {
     for slot in slots {
         if let Some(v) = slot.file.vnode() {
+            if v.mount().tracks_opens() {
+                v.mount().fs().drop_locks(s, v, pid);
+            }
             v.lockf().release(vfs::lockf::Owner::Process(pid));
         }
     }

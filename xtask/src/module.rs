@@ -122,6 +122,15 @@ pub(crate) const MODULES: &[Module] = &[
         test: false,
         c: None,
     },
+    // File systems in user space, loaded by `kldload` or `rc.conf`'s `kld_list` (docs/storage/fusefs.md).
+    Module {
+        name: "fusefs",
+        package: "module-fusefs",
+        own: &["module_fusefs", "fusefs_engine"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: false,
+        c: None,
+    },
     // A file system in a module (docs/ZFS-Z2.md §4).
     Module {
         name: "ktest_fs",

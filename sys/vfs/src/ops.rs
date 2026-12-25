@@ -96,20 +96,20 @@ fn owner(uid: u32, cred: &Cred) -> Result<(), Errno> {
 
 /// The node's attributes, locked.
 fn attr_of(s: &Sleepable, st: &State) -> Result<Attr, Errno> {
-    Ok(st.live()?.node().attr(s))
+    st.live()?.node().getattr(s)
 }
 
 /// The node's permission bits, locked: what a check reads of its
 /// attributes, without copying them all.
 fn perm_of(s: &Sleepable, st: &State) -> Result<crate::node::Perm, Errno> {
-    Ok(st.live()?.node().perm(s))
+    st.live()?.node().getperm(s)
 }
 
 /// `access` for `v`, locked as `st`, by its ACL where its mount keeps them
 /// (`VOP_ACCESS`).
 fn access_st(s: &Sleepable, v: &Vnode, st: &State, cred: &Cred, want: u32) -> Result<(), Errno> {
     let node = st.live()?.node();
-    crate::acl::access_locked(s, v, node, &node.perm(s), cred, want)
+    crate::acl::access_locked(s, v, node, cred, want)
 }
 
 fn read_only(dir: &Vnode) -> Result<(), Errno> {
@@ -128,6 +128,17 @@ fn entry(
     st: &State,
     name: &[u8],
 ) -> Result<Option<Arc<Vnode>>, Errno> {
+    entry_by(s, dir, st, name, |d| d.lookup(s, name))
+}
+
+/// [`entry`], the file system asked by `ask`.
+fn entry_by(
+    s: &Sleepable,
+    dir: &Arc<Vnode>,
+    st: &State,
+    name: &[u8],
+    ask: impl FnOnce(&dyn crate::node::DirectoryNode) -> Result<u64, Errno>,
+) -> Result<Option<Arc<Vnode>>, Errno> {
     if dir.mount().names_cached() {
         match cache::lookup(dir, name) {
             Some(Hit::Positive(v)) => return Ok(Some(v)),
@@ -138,7 +149,7 @@ fn entry(
     let NodeOps::Directory(d) = st.live()? else {
         return Err(Errno::ENOTDIR);
     };
-    match d.lookup(s, name) {
+    match ask(&**d) {
         Ok(ino) => Ok(Some(dir.mount().vget(s, ino)?)),
         Err(Errno::ENOENT) => Ok(None),
         Err(e) => Err(e),
@@ -247,7 +258,13 @@ pub fn create(
         return Err(fixed_name(s, dir, name));
     }
     let mut st = dir.write(s);
-    if let Some(v) = entry(s, dir, &st, name)? {
+    // A regular file is made by `open`, whose walk has just looked for it.
+    let found = if *node == NewNode::Regular {
+        entry_by(s, dir, &st, name, |d| d.lookup_after_walk(s, name))?
+    } else {
+        entry(s, dir, &st, name)?
+    };
+    if let Some(v) = found {
         return if exclusive {
             Err(Errno::EEXIST)
         } else {
@@ -640,6 +657,12 @@ pub fn rename(
         return Err(Errno::EROFS);
     }
     if fdir.mount().id != tdir.mount().id {
+        // `kern_renameat` looks both names up before any file system compares the mounts.
+        crate::namei::Namespace::child(s, fdir, fname)?;
+        match crate::namei::Namespace::child(s, tdir, tname) {
+            Ok(_) | Err(Errno::ENOENT) => {}
+            Err(e) => return Err(e),
+        }
         return Err(Errno::EXDEV);
     }
     // A layered file system's rename is its lower one's, done there with
@@ -736,8 +759,10 @@ pub fn rename(
         // Without a target, `from` stands in for it: locked once.
         let want = [&**fdir, &**tdir, &*from, to.as_deref().unwrap_or(&from)];
         held = lock_all(s, &want);
-        // Things may have moved before the locks: check the names again.
-        {
+        // Things may have moved before the locks: check the names again. What a remote file
+        // system's names are, its server says, and what it says may change with no lock here.
+        let again = !fdir.mount().fs().is_remote();
+        if again {
             let fst = guard_of(&mut held, fdir);
             let again = entry(s, fdir, fst, fname)?;
             if !again.is_some_and(|v| Arc::ptr_eq(&v, &from)) {
@@ -745,12 +770,12 @@ pub fn rename(
             }
         }
         let tst = guard_of(&mut held, tdir);
-        let again = entry(s, tdir, tst, tname)?;
-        let same = match (&again, &to) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
+        let same = !again
+            || match (&entry(s, tdir, tst, tname)?, &to) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
         if !same {
             // Lost a race with a creation or removal: start over.
             drop(held);
@@ -961,7 +986,12 @@ pub fn setattr(
         return Err(Errno::EROFS);
     }
     let mut st = v.write(s);
-    let cur = attr_of(s, &st)?;
+    // One that decides checks its own; the notes below make do with what is known.
+    let cur = if v.mount().decides() {
+        st.live()?.node().attr(s)
+    } else {
+        attr_of(s, &st)?
+    };
     let mut a = *a;
     // A program running it keeps its size (FreeBSD's `vn_truncate`).
     if a.size.is_some() && v.is_text() {
@@ -1154,13 +1184,12 @@ pub fn getdirentries(
 ) -> Result<u64, Errno> {
     // A directory removed while open has nothing to read
     // (`kern_getdirentries`' `VV_UNLINKED`).
-    if dir.attr(s)?.nlink == 0 {
+    if dir.read(s).live()?.node().unlinked(s) {
         return Err(Errno::ENOENT);
     }
     let mut next = from;
     let mut full = false;
-    let dtype = dir.mount().fs().reports_dtype();
-    dir.readdir(s, from, &mut |e| {
+    dir.readdir_within(s, from, Some(room), &mut |e| {
         let len = dirent::reclen(e.name.len());
         if out.len() + len > room {
             full = true;
@@ -1172,11 +1201,7 @@ pub fn getdirentries(
         r[0..8].copy_from_slice(&e.ino.to_ne_bytes());
         r[8..16].copy_from_slice(&e.next.to_ne_bytes());
         r[16..18].copy_from_slice(&u16::try_from(len).unwrap_or(u16::MAX).to_ne_bytes());
-        r[18] = if dtype {
-            e.kind.dtype()
-        } else {
-            dirent::DT_UNKNOWN
-        };
+        r[18] = e.kind.map_or(dirent::DT_UNKNOWN, crate::Kind::dtype);
         r[20..22].copy_from_slice(&u16::try_from(e.name.len()).unwrap_or(0).to_ne_bytes());
         r[NAME_OFFSET..NAME_OFFSET + e.name.len()].copy_from_slice(e.name);
         next = e.next;
@@ -1230,17 +1255,21 @@ fn extattr_check(
     Ok(())
 }
 
-/// `extattr_get_*`: the value of attribute `name`.
+/// `extattr_get_*`: the value of attribute `name`, for a reader with `room` bytes, or none who
+/// asks for its size.
 pub fn get_extattr(
     s: &Sleepable,
     v: &Vnode,
     cred: &Cred,
     ns: u8,
     name: &[u8],
-) -> Result<Vec<u8>, Errno> {
+    room: Option<usize>,
+) -> Result<crate::node::Extattr, Errno> {
     extattr_check(s, v, cred, ns, Some(name), VREAD)?;
     let st = v.read(s);
-    st.live()?.node().get_extattr(s, cred, ns, name)
+    st.live()?
+        .node()
+        .get_extattr_within(s, cred, ns, name, room)
 }
 
 /// `extattr_set_*`: attribute `name` becomes `value`.

@@ -2266,6 +2266,7 @@ pub fn exports() {
         core::ptr::drop_in_place::<alloc::sync::Arc<crate::thread::Thread>>,
         crate::thread::Thread::join,
         crate::wait::WaitQueue::wake_all,
+        crate::wait::WaitQueue::wake_one,
         crate::current_ref,
         crate::note_origin,
     );

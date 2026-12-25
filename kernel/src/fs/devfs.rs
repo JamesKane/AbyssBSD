@@ -1697,7 +1697,7 @@ impl DirectoryNode for View {
             if !f(DirEntry {
                 name,
                 ino,
-                kind,
+                kind: Some(kind),
                 next: i as u64 + 1,
             }) {
                 break;

@@ -1,0 +1,30 @@
+[package]
+name = "module-fusefs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# fusefs.ko (docs/storage/fusefs.md): the engine, joined to the kernel.
+[lib]
+name = "module_fusefs"
+test = false
+bench = false
+
+[dependencies]
+module = { path = "../../sys/module" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+abi = { path = "../../lib/base/abi" }
+bus = { path = "../../sys/bus" }
+event = { path = "../../sys/event" }
+fusefs-engine = { path = "engine" }
+sched = { path = "../../sys/sched" }
+vm = { path = "../../sys/vm" }
+security = { path = "../../sys/security" }
+sync = { path = "../../sys/sync" }
+sysctl = { path = "../../sys/sysctl" }
+vfs = { path = "../../sys/vfs" }
+
+[lints]
+workspace = true

@@ -74,7 +74,7 @@ kernel/src/coretemp.rs	6e52be765cfb3fe0	4	46646038+	review agents (Claude Fable 
 kernel/src/devctl.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devices.rs	41086e461030b810	1	57d7a437+	author's self-review (Claude Opus 5.6)
 kernel/src/devstat.rs	5f750336c51ed530	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/exports.rs	f8613b360264d834	35	56155db3	author's self-review (Claude Opus 5.6)
+kernel/src/exports.rs	bc4ce34ef78775d9	38	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/firmware.rs	6a5a0578284c584c	11	05e63e8c+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/firmware_call.rs	791857200149bce9	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/fs/cd9660.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -102,6 +102,7 @@ kernel/src/ktrace.rs	284e37fdf0590a70	11	46646038+	review agents (Claude Fable 5
 kernel/src/main.rs	8a3682f047fae2d8	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/md.rs	e850ed985553c039	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/memdev.rs	63f958ecb1848239	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/mib.rs	8a3682f047fae2d8	1	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/mm/combining.rs	4ec70bb6bc5f8cae	2	06e620a3+	a review agent (Claude Opus 5.6), reading only, two rounds of X18's additions; the last fixes by the author, tested
 kernel/src/mm/dma.rs	ff1fdddf36dd3c49	1	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested
 kernel/src/mm/heap.rs	64c8341ca7bc609c	2	becc92ef+	review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; fixes by the author, tested, not reviewed again
@@ -169,6 +170,8 @@ lib/base/ktest/src/lib.rs	6887811e3af434a4	6	46646038+	review agents (Claude Fab
 lib/base/regs/src/block.rs	18cbcd37515ae24e	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 lib/base/regs/src/lib.rs	31837123be2519c8	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 lib/base/regs/src/shared.rs	4427369d96b09cc1	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+modules/fusefs/src/file/data.rs	0835c5fc5e522ac9	2	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
+modules/fusefs/src/kernel.rs	2208a353beb76f07	4	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 modules/ktest-fs/src/fs.rs	7341f8cfa54b979f	1	7c5618f8+	review agent (Claude Sonnet 5.5), reading only; fix read by the lead
 modules/ktest-spl/src/context.rs	b146067c82024c0b	4	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/pf/src/context.rs	776bce392677ab97	4	237a66e2+	review agent (Claude Opus 5.6), reading only; comments by the lead
@@ -220,7 +223,7 @@ modules/zfs/src/zpl/sys.rs	883e2f11bd1f37d4	9	29297bed	review agents (Claude Son
 modules/zfs/src/zpl/unlink.rs	6ef5debd92e7d993	15	debbe585	review agent (Claude Sonnet 5.5), reading only, of Z4's read-write remount; fixes by the lead, tested
 modules/zfs/src/zpl/xattr.rs	dbbd830c28a04f2c	23	6a8411d5	self-review by the lead (Claude Opus 5.5) of the change since 2994e1b9, not independent
 modules/zfs/src/zpl/zfsvfs.rs	241c2109f39f71b4	29	debbe585	review agent (Claude Sonnet 5.5), reading only, of Z4's read-write remount; fixes by the lead, tested
-modules/zfs/src/zpl/znode.rs	80c03d6bcb5a89de	95	f9d35054	review agent (Claude Sonnet 5.5), reading only, of the steps 10.1 to 10.5 and B5; fixes by the lead, tested
+modules/zfs/src/zpl/znode.rs	8888afbfb5ca7be9	95	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 platform/cix/sky1/audss/src/tests.rs	7341f8cfa54b979f	1	92302233+	review agent (Claude Opus 5.5), one round; fixes by the lead, tested
 platform/cix/sky1/clk/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 platform/cix/sky1/reset/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -279,6 +282,7 @@ sys/sync/src/percpu.rs	635ffc4076af507a	1	46646038+	review agents (Claude Fable 
 sys/usb/src/ugen/fs/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/vfs/src/cache.rs	32943b13e1006f6d	7	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/vfs/src/lockf.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/vfs/src/mount.rs	7341f8cfa54b979f	1	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 sys/vfs/src/namei.rs	a4ca46e6704b569f	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/vfs/src/tests.rs	dde6189e63e9e743	2	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested
 sys/vfs/src/vnode.rs	15980f3edc5925c6	3	29297bed	review agents (Claude Sonnet 5.5), reading only, of Z3 steps 3 to 7 and B5; fixes by the lead, tested

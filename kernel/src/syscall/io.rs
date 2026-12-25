@@ -122,7 +122,9 @@ pub(super) fn install_caps(
     caps: Option<crate::fs::fdtable::FileCaps>,
 ) -> SysResult {
     let limit = max_files(p);
-    let fd = p.files.lock(s).alloc_with(file, flags, caps, 0, limit)?;
+    // The table is unlocked by the time a file that found no room goes.
+    let put = p.files.lock(s).offer(file, flags, caps, 0, limit);
+    let fd = put.map_err(|(e, _)| e)?;
     Ok(u64::from(fd.unsigned_abs()))
 }
 
@@ -246,9 +248,10 @@ pub(super) fn lseek(s: &Sleepable, fd: u64, offset: u64, whence: u64) -> SysResu
 pub(super) fn close(s: &Sleepable, fd: u64) -> SysResult {
     with_process(|p| {
         let closed = p.files.lock(s).close(int(fd))?;
-        crate::fs::closed(p.pid(), [&closed]);
+        crate::fs::closed(s, p.pid(), [&closed]);
+        let r = crate::fs::file::File::close_last(&closed.file, s);
         drop(closed);
-        Ok(0)
+        r.map(|()| 0)
     })
 }
 
@@ -334,7 +337,7 @@ pub(super) fn close_range(s: &Sleepable, lo: u64, hi: u64, flags: u64) -> SysRes
         flags & CLOSE_RANGE_CLOEXEC != 0,
         flags & CLOSE_RANGE_CLOFORK != 0,
     );
-    crate::fs::closed(p.pid(), &closed);
+    crate::fs::closed(s, p.pid(), &closed);
     drop(closed);
     Ok(0)
 }
@@ -396,7 +399,7 @@ fn dup_in(s: &Sleepable, p: &Process, mode: Dup, flags: FdFlags, old: i32, new: 
         Dup::Fixed => {
             let replaced = t.install_with(new, file, flags, caps, limit)?;
             drop(t);
-            crate::fs::closed(p.pid(), replaced.iter());
+            crate::fs::closed(s, p.pid(), replaced.iter());
             drop(replaced);
             new
         }
@@ -518,10 +521,17 @@ pub(super) fn fcntl(s: &Sleepable, fd: u64, cmd: u64, arg: u64) -> SysResult {
         F_READAHEAD | F_RDAHEAD => {
             let f = current_file(s, u64::from(fd.cast_unsigned()), &R::NO)?;
             // A hint, for regular files.
-            match f.vnode() {
-                Some(_) => Ok(0),
-                None => Err(Errno::EBADF),
+            let v = f.vnode().filter(|_| !f.is_path()).ok_or(Errno::EBADF)?;
+            if v.kind() != vfs::Kind::Regular {
+                return Err(Errno::ENOTTY);
             }
+            let bytes = if cmd == F_RDAHEAD {
+                Some(if arg == 0 { 0 } else { 128 * 1024 })
+            } else {
+                u64::try_from(int(arg)).ok()
+            };
+            f.set_readahead(bytes);
+            Ok(0)
         }
         F_GETLK | F_SETLK | F_SETLKW => record_lock(s, fd, cmd, arg),
         // Only shared memory has seals.
@@ -611,11 +621,19 @@ fn record_lock(s: &Sleepable, fd: i32, cmd: u32, arg: u64) -> SysResult {
         F_UNLCK => None,
         _ => return Err(Errno::EINVAL),
     };
+    let remote = |how| {
+        let fs = v.mount().fs();
+        fs.advlock(s, &v, how, p.pid(), start, end)
+    };
     if cmd == F_GETLK {
         let Some(ty) = ty else {
             return Err(Errno::EINVAL);
         };
-        match v.lockf().conflict(owner, ty, start, end) {
+        let found = match remote(vfs::Advlock::Test(ty)) {
+            Some(r) => r?,
+            None => v.lockf().conflict(owner, ty, start, end),
+        };
+        match found {
             None => fl.l_type = F_UNLCK,
             Some(c) => {
                 fl.l_type = match c.ty {
@@ -640,7 +658,10 @@ fn record_lock(s: &Sleepable, fd: i32, cmd: u32, arg: u64) -> SysResult {
         return Ok(0);
     }
     match ty {
-        None => v.lockf().unlock(owner, start, end),
+        None => match remote(vfs::Advlock::Unlock) {
+            Some(r) => drop(r?),
+            None => v.lockf().unlock(owner, start, end),
+        },
         Some(ty) => {
             // A lock needs the matching access to the file.
             let need = match ty {
@@ -657,7 +678,11 @@ fn record_lock(s: &Sleepable, fd: i32, cmd: u32, arg: u64) -> SysResult {
                 start,
                 end,
             };
-            v.lockf().lock(s, req, cmd == F_SETLKW)?;
+            let wait = cmd == F_SETLKW;
+            match remote(vfs::Advlock::Lock { ty, wait }) {
+                Some(r) => drop(r?),
+                None => v.lockf().lock(s, req, wait)?,
+            }
         }
     }
     Ok(0)

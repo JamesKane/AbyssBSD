@@ -109,8 +109,11 @@ pub(super) fn get(
 ) -> SysResult {
     let name = name(attrname)?;
     let v = file(s, by, target, &R::EXTATTR_GET)?;
-    let value = vfs::ops::get_extattr(s, &v, crate::fs::cred(s), ns(namespace), &name)?;
-    out(&value, data, nbytes)
+    let room = (data != 0).then(|| usize::try_from(nbytes).unwrap_or(usize::MAX));
+    match vfs::ops::get_extattr(s, &v, crate::fs::cred(s), ns(namespace), &name, room)? {
+        vfs::node::Extattr::Value(value) => out(&value, data, nbytes),
+        vfs::node::Extattr::Size(n) => Ok(n as u64),
+    }
 }
 
 /// `extattr_delete_*(target, attrnamespace, attrname)`.

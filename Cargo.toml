@@ -5,6 +5,8 @@ members = [
     "modules/amdgpu",
     "modules/i915kms",
     "modules/ktest-edu",
+    "modules/fusefs",
+    "modules/fusefs/engine",
     "modules/ktest-fs",
     "modules/linlondp",
     "modules/ktest-nodep",
@@ -447,6 +449,12 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.panthor]
+opt-level = 2
+
+[profile.dev.package.module-fusefs]
+opt-level = 2
+
+[profile.dev.package.fusefs-engine]
 opt-level = 2
 
 [profile.dev.package.module-zfs]

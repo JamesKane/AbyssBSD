@@ -45,6 +45,9 @@ pub const FIOASYNC: u32 = ioc(IOC_IN, b'f', 125, 4);
 pub const FIOSETOWN: u32 = ioc(IOC_IN, b'f', 124, 4);
 pub const FIOGETOWN: u32 = ioc(IOC_OUT, b'f', 123, 4);
 pub const FIODTYPE: u32 = ioc(IOC_OUT, b'f', 122, 4);
+/// Where a block of a file is (`struct fiobmap2_arg`: a 64-bit block, and the runs of blocks
+/// after and before it, two `int`s).
+pub const FIOBMAP2: u32 = ioc(IOC_IN | IOC_OUT, b'f', 99, 16);
 pub const FIONWRITE: u32 = ioc(IOC_OUT, b'f', 119, 4);
 pub const FIONSPACE: u32 = ioc(IOC_OUT, b'f', 118, 4);
 /// The device's name (`struct fiodgname_arg`: an `int` length, then a
@@ -161,6 +164,7 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("FIOSETOWN", "sys/filio.h", FIOSETOWN),
     c("FIOGETOWN", "sys/filio.h", FIOGETOWN),
     c("FIODTYPE", "sys/filio.h", FIODTYPE),
+    c("FIOBMAP2", "sys/filio.h", FIOBMAP2),
     c("FIONWRITE", "sys/filio.h", FIONWRITE),
     c("FIONSPACE", "sys/filio.h", FIONSPACE),
     c("TIOCEXCL", "sys/ioctl.h", TIOCEXCL),

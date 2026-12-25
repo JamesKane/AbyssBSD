@@ -2114,6 +2114,14 @@ pub static LAYOUTS: &[StructLayout] = &[
     layout!(crate::mount::Fsid, "fsid_t", ["sys/param.h", "sys/mount.h"], All, {
         val => "val",
     }),
+    layout!(crate::mount::Fid, "struct fid", ["sys/param.h", "sys/mount.h"], All, {
+        len => "fid_len",
+        data => "fid_data0",
+    }),
+    layout!(crate::mount::Fhandle, "fhandle_t", ["sys/param.h", "sys/mount.h"], All, {
+        fsid => "fh_fsid",
+        fid => "fh_fid",
+    }),
     layout!(kbio::FkeyTab, "fkeytab_t", ["sys/types.h", "sys/kbio.h"], All, {
         str => "str",
         len => "len",

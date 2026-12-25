@@ -896,6 +896,25 @@ fn the_lockless_walk_crosses_mounts_and_lets_them_go() {
 }
 
 #[test]
+fn a_mounts_root_can_be_reclaimed_and_found_again() {
+    let ns = namespace();
+    let old = lookup(&ns, b"/a", true).unwrap();
+    old.reclaim(&s());
+    let gone = Arc::downgrade(&old);
+    drop(old);
+    // Lookups that hold no reference may still come by it.
+    assert!(gone.upgrade().is_some());
+    for _ in 0..2 {
+        let new = lookup(&ns, b"/a", true).unwrap();
+        assert!(!new.gone());
+        assert!(lookup(&ns, b"/a/inner", true).is_ok());
+    }
+    let m = Arc::clone(lookup(&ns, b"/a", true).unwrap().mount());
+    ns.unmount(&s(), &m, true).unwrap();
+    assert!(gone.upgrade().is_none());
+}
+
+#[test]
 fn renaming_across_mounts_is_exdev() {
     let ns = tmp();
     let s = s();
@@ -2099,4 +2118,55 @@ fn a_lookup_crossing_an_automount_point_mounts_it_once() {
     let again = lookup(&ns, b"/snap", true).unwrap();
     assert_eq!(again.mount().type_name(), "tmpfs");
     assert_eq!(crossed(), 2);
+}
+
+/// Reads count as sequential while each goes on where the last ended, and a set read-ahead stays.
+#[test]
+fn reads_in_order_are_counted() {
+    let r = mount::Reads::default();
+    assert_eq!(
+        r.next(0, 4096),
+        2,
+        "the start of a file is a little sequential"
+    );
+    r.ended(4096);
+    assert_eq!(r.next(4096, 65536), 6);
+    r.ended(69632);
+    assert_eq!(r.next(1 << 20, 4096), 0, "elsewhere");
+    r.ended((1 << 20) + 4096);
+    assert_eq!(r.next((1 << 20) + 4096, 4096), 2);
+    assert_eq!(r.next(0, usize::MAX), 0x7f, "no further");
+    r.set_ahead(Some(100_000));
+    assert_eq!(r.next(12345, 1), 2);
+    r.set_ahead(Some(u64::MAX));
+    assert_eq!(r.next(12345, 1), 0x7f);
+    r.set_ahead(None);
+    assert_eq!(r.next(12345, 1), 0);
+}
+
+/// A file is found again by its handle, through a layer too, and not once it is gone.
+#[test]
+fn a_handle_finds_its_file() {
+    let ns = tmp();
+    let s = s();
+    mk(&ns, b"/lower", NewNode::Directory).unwrap();
+    mk(&ns, b"/mnt", NewNode::Directory).unwrap();
+    let a = mk(&ns, b"/lower/a", NewNode::Regular).unwrap();
+    let below = Arc::clone(a.mount());
+    let null = null_mount(&ns, b"/lower", b"/mnt", nullfs::Options::default(), 0);
+    let ua = lookup(&ns, b"/mnt/a", true).unwrap();
+    let fid = below.fs().handle(&s, &a).unwrap();
+    assert_eq!(null.fs().handle(&s, &ua).unwrap(), fid);
+    let found = below.fs().by_handle(&s, &below, &fid).unwrap();
+    assert!(Arc::ptr_eq(&found, &a));
+    let found = null.fs().by_handle(&s, &null, &fid).unwrap();
+    assert!(Arc::ptr_eq(&found, &ua));
+    let other = |change: &dyn Fn(&mut abi::mount::Fid)| {
+        let mut f = fid;
+        change(&mut f);
+        below.fs().by_handle(&s, &below, &f).err()
+    };
+    assert_eq!(other(&|f| f.len = 17), Some(Errno::EINVAL));
+    assert_eq!(other(&|f| f.data[0] ^= 0x80), Some(Errno::EINVAL));
+    assert_eq!(other(&|f| f.data[8] ^= 1), Some(Errno::EINVAL));
 }

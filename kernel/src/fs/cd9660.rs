@@ -245,10 +245,6 @@ impl FileSystem for Cd9660Fs {
         }
     }
 
-    fn reports_dtype(&self) -> bool {
-        false
-    }
-
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -415,8 +411,8 @@ impl DirectoryNode for IsoNode {
                 f(DirEntry {
                     name: e.name,
                     ino: e.ino,
-                    // Not reported (`DT_UNKNOWN`).
-                    kind: Kind::Regular,
+                    // Not reported (`cd9660_readdir`).
+                    kind: None,
                     next: e.next,
                 })
             })

@@ -155,6 +155,11 @@ impl Pager for Detachable {
         self.writes_back
     }
 
+    fn is_behind(&self) -> bool {
+        self.lend()
+            .is_some_and(|l| l.pager.as_ref().is_some_and(|p| p.is_behind()))
+    }
+
     fn write_back(&self, index: PageIndex, page: &[u8]) -> Result<(), PagerError> {
         match self.lend() {
             Some(l) => l

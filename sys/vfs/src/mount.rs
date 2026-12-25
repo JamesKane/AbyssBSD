@@ -18,6 +18,7 @@ use core::any::Any;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use abi::errno::Errno;
+use abi::mount::Fid;
 use sched::lock::{LockClass, Mutex};
 use sched::{Sleepable, WaitQueue};
 use security::Cred;
@@ -74,6 +75,19 @@ impl core::fmt::Debug for Rename<'_> {
     }
 }
 
+/// What is asked of a file system about a record lock ([`FileSystem::advlock`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Advlock {
+    /// Which lock is in the way of one of this type (`F_GETLK`).
+    Test(crate::lockf::LockType),
+    /// Lock (`F_SETLK`), or `wait` until it can (`F_SETLKW`).
+    Lock {
+        ty: crate::lockf::LockType,
+        wait: bool,
+    },
+    Unlock,
+}
+
 /// A file system type's operations on one mounted instance.
 pub trait FileSystem: Send + Sync + Any {
     /// The root directory's inode.
@@ -92,7 +106,26 @@ pub trait FileSystem: Send + Sync + Any {
         Ok(None)
     }
 
+    /// This file system's name for `v`, one of its files, that finds it again later
+    /// (`VOP_VPTOFH`); by default there is none.
+    fn handle(&self, _s: &Sleepable, _v: &Arc<Vnode>) -> Result<Fid, Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+
+    /// The file of this file system, which is `m`'s, that [`handle`](Self::handle) named so
+    /// (`VFS_FHTOVP`). The caller keeps `m` from being unmounted ([`Mount::try_busy`]); `fid`
+    /// is whatever a program passed.
+    fn by_handle(&self, _s: &Sleepable, _m: &Arc<Mount>, _fid: &Fid) -> Result<Arc<Vnode>, Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+
     fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno>;
+
+    /// What `statfs` shows after the type's name and a dot (`f_fstypename`: FreeBSD's fusefs
+    /// says `fusefs.sshfs`); nothing by default. Asked once, at mount.
+    fn subtype(&self) -> Option<Vec<u8>> {
+        None
+    }
 
     /// Told the mount it is, once that is made (a module's: [`crate::types::mount`]), for what
     /// it changes of the mount itself later, as FreeBSD's ZFS sets its mount's flags from its
@@ -231,6 +264,17 @@ pub trait FileSystem: Send + Sync + Any {
         None
     }
 
+    /// `..` of the directory `dir`, not the mount's root, without its lock; `None` asks the
+    /// node ([`crate::DirectoryNode::parent`]). Asked only of a file system whose names are
+    /// not cached.
+    fn parent_unlocked(
+        &self,
+        _s: &Sleepable,
+        _dir: &Arc<Vnode>,
+    ) -> Option<Result<Arc<Vnode>, Errno>> {
+        None
+    }
+
     /// `readdir` of `dir` without its lock (fdescfs's), or `None`.
     fn readdir_unlocked(
         &self,
@@ -257,12 +301,6 @@ pub trait FileSystem: Send + Sync + Any {
         _cred: &crate::ops::Cred,
     ) -> Option<Result<(), Errno>> {
         None
-    }
-
-    /// Whether `getdirentries` reports entries' types; cd9660 reports
-    /// `DT_UNKNOWN` (`cd9660_readdir`).
-    fn reports_dtype(&self) -> bool {
-        true
     }
 
     /// Whether names can neither be made nor removed here (fdescfs's):
@@ -326,6 +364,96 @@ pub trait FileSystem: Send + Sync + Any {
     /// and tmpfs do (`vn_rlimit_fsizex`).
     fn limits_writes(&self) -> bool {
         false
+    }
+
+    /// Whether it wants to be told of opens and closes ([`Self::open`], [`Self::close`]);
+    /// asked once, at mount.
+    fn tracks_opens(&self) -> bool {
+        false
+    }
+
+    /// `v` is being opened by `cred` with `flags` (`FREAD`, `FWRITE`, `O_EXEC`), who may: an
+    /// error is the open's (FreeBSD's `VOP_OPEN`). Also for a program about to run. No lock
+    /// of `v` is held.
+    fn open(
+        &self,
+        _s: &Sleepable,
+        _v: &Arc<Vnode>,
+        _flags: u32,
+        _cred: &Cred,
+    ) -> Result<(), Errno> {
+        Ok(())
+    }
+
+    /// The last descriptor of an open that [`Self::open`] allowed goes (`VOP_CLOSE`), `flags`
+    /// being the open file's now; `close(2)` returns the error. As `open` otherwise.
+    fn close(
+        &self,
+        _s: &Sleepable,
+        _v: &Arc<Vnode>,
+        _flags: u32,
+        _cred: &Cred,
+    ) -> Result<(), Errno> {
+        Ok(())
+    }
+
+    /// Whether what its files are is somebody else's to say, each time anew: a name is asked for
+    /// once in a rename, and a hole is looked for without the size being asked first.
+    fn is_remote(&self) -> bool {
+        false
+    }
+
+    /// A process's record lock on `v` (`VOP_ADVLOCK`); `None` leaves it to the kernel's own
+    /// ([`crate::lockf`]). A question answers with the lock in the way, if there is one.
+    fn advlock(
+        &self,
+        _s: &Sleepable,
+        _v: &Arc<Vnode>,
+        _how: Advlock,
+        _pid: i32,
+        _start: u64,
+        _end: u64,
+    ) -> Option<Result<Option<crate::lockf::Lock>, Errno>> {
+        None
+    }
+
+    /// Process `pid` closed a descriptor of `v`, so that its record locks on it go. Asked of
+    /// those that track opens.
+    fn drop_locks(&self, _s: &Sleepable, _v: &Arc<Vnode>, _pid: i32) {}
+
+    /// `posix_fallocate` of a regular file (`VOP_ALLOCATE`); `None` for the generic one, which
+    /// only makes the file long enough.
+    fn allocate(
+        &self,
+        _s: &Sleepable,
+        _v: &Arc<Vnode>,
+        _offset: u64,
+        _len: u64,
+    ) -> Option<Result<(), Errno>> {
+        None
+    }
+
+    /// `fspacectl` of a regular file, the range as the caller gave it, past the end too;
+    /// `None` for the generic one, which writes zeros ([`Vnode::deallocate`]).
+    fn punch(
+        &self,
+        _s: &Sleepable,
+        _v: &Vnode,
+        _offset: u64,
+        _len: u64,
+    ) -> Option<Result<(), Errno>> {
+        None
+    }
+
+    /// `FIOBMAP2` (`VOP_BMAP`): where block `n` of the file is on what holds it, and how many
+    /// blocks after and before it are there in a row; `None` if it does not say.
+    fn block_map(
+        &self,
+        _s: &Sleepable,
+        _v: &Vnode,
+        _n: u64,
+    ) -> Option<Result<(u64, u32, u32), Errno>> {
+        None
     }
 
     /// Whether `posix_fallocate` of a regular file is supported. FreeBSD's ZFS has no
@@ -422,6 +550,8 @@ pub struct Mount {
     /// The type's number (`f_type`).
     pub type_num: u32,
     info: MountInfo,
+    /// [`FileSystem::subtype`].
+    subtype: Option<Vec<u8>>,
     /// What it is mounted from now (`f_mntfromname`): `info`'s until a file system renames it.
     from: PreemptLock<Vec<u8>>,
     /// `MNT_*` flags now.
@@ -440,6 +570,9 @@ pub struct Mount {
     /// Its root vnode, once looked up, so crossing into the file system
     /// costs no table lookup (FreeBSD's `mnt_rootvnode`).
     root: Once<Weak<Vnode>>,
+    /// That vnode, if it was reclaimed before the unmount: the covered directory names it with no
+    /// count, so its memory stays until the unmount withdraws the name.
+    late_root: PreemptLock<Option<Arc<Vnode>>>,
     /// An unmount is under way (`MNTK_UNMOUNT`).
     unmounting: AtomicBool,
     /// Those at work on the whole of it ([`Mount::try_busy`], `mnt_lockref`), and the unmount
@@ -458,6 +591,8 @@ pub struct Mount {
     decided: bool,
     no_fault: bool,
     limits: bool,
+    /// [`FileSystem::tracks_opens`].
+    tracks_opens: bool,
 }
 
 /// A mount's file system. A built-in type's stays as long as the mount. A module's goes when
@@ -644,6 +779,8 @@ impl Mount {
         let decided = fs.decides();
         let no_fault = fs.no_fault_io();
         let limits = fs.limits_writes();
+        let tracks_opens = fs.tracks_opens();
+        let subtype = fs.subtype();
         let id = new_fsid(type_num);
         let (fsid, dev) = fs.fsid().unwrap_or((
             [
@@ -658,6 +795,8 @@ impl Mount {
             decided,
             no_fault,
             limits,
+            tracks_opens,
+            subtype,
             id,
             fsid,
             dev,
@@ -679,6 +818,7 @@ impl Mount {
             rename: Mutex::new(&RENAME, ()),
             covered: PreemptLock::new(None),
             root: Once::new(),
+            late_root: PreemptLock::new(None),
             unmounting: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
             idle: WaitQueue::new(),
@@ -725,6 +865,12 @@ impl Mount {
     #[must_use]
     pub fn no_fault_io(&self) -> bool {
         self.no_fault
+    }
+
+    /// [`FileSystem::tracks_opens`], asked once.
+    #[must_use]
+    pub fn tracks_opens(&self) -> bool {
+        self.tracks_opens
     }
 
     /// [`FileSystem::limits_writes`], asked once.
@@ -858,6 +1004,18 @@ impl Mount {
         self.info.type_name
     }
 
+    /// The type's name as `statfs` shows it, with the mount's own part
+    /// ([`FileSystem::subtype`]).
+    #[must_use]
+    pub fn shown_type(&self) -> Vec<u8> {
+        let mut name = self.info.type_name.as_bytes().to_vec();
+        if let Some(sub) = &self.subtype {
+            name.push(b'.');
+            name.extend_from_slice(sub);
+        }
+        name
+    }
+
     #[must_use]
     pub fn read_only(&self) -> bool {
         self.flags() & abi::mount::MNT_RDONLY != 0
@@ -925,6 +1083,8 @@ impl Mount {
     /// waits until nothing borrows it, then goes with its type's registration, so the module may
     /// be unloaded though files of a forced unmount stay open. A built-in one stays.
     pub(crate) fn end(&self, s: &Sleepable) {
+        let late = self.late_root.lock().take();
+        drop(late);
         let Fs::Module {
             live,
             ended,
@@ -957,6 +1117,25 @@ impl Mount {
         self.covered.lock().clone()
     }
 
+    /// `v` is being reclaimed. If it is the root that lookups cross to without a reference, they
+    /// are sent the slow way, and it is kept as long as they may come by.
+    pub(crate) fn going(&self, v: &Arc<Vnode>) {
+        let root = self
+            .root
+            .get()
+            .is_some_and(|r| r.as_ptr() == Arc::as_ptr(v));
+        if !root {
+            return;
+        }
+        // During an unmount too: that may yet fail, and the name is withdrawn late in it. Not
+        // once it is ([`Self::end`] comes after `covered` goes): nobody would let go of it.
+        let mut late = self.late_root.lock();
+        if self.covered().is_some() {
+            v.set_dying(true);
+            *late = Some(Arc::clone(v));
+        }
+    }
+
     pub(crate) fn set_covered(&self, v: Option<Arc<Vnode>>) {
         *self.covered.lock() = v;
     }
@@ -969,6 +1148,7 @@ impl Mount {
     pub fn root(self: &Arc<Self>, s: &Sleepable) -> Result<Arc<Vnode>, Errno> {
         if let Some(v) = self.root.get().and_then(Weak::upgrade)
             && !v.is_dying()
+            && !v.gone()
         {
             return Ok(v);
         }
@@ -1123,5 +1303,147 @@ impl Mount {
 
     pub fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno> {
         self.fs().statfs(s)
+    }
+}
+
+/// How sequential the reads of an open file are (`sequential_heuristic`).
+#[derive(Debug)]
+pub struct Reads {
+    /// Where the last one ended (`f_nextoff`).
+    next: core::sync::atomic::AtomicU64,
+    /// How much was read in order until there, in blocks of 16 KiB (`f_seqcount`).
+    count: core::sync::atomic::AtomicU32,
+    /// `F_READAHEAD` set the count (`FRDAHEAD`).
+    fixed: core::sync::atomic::AtomicBool,
+}
+
+impl Default for Reads {
+    /// Starting at 0 is a little sequential.
+    fn default() -> Self {
+        Self {
+            next: 0.into(),
+            count: 1.into(),
+            fixed: false.into(),
+        }
+    }
+}
+
+impl Reads {
+    /// `IO_SEQMAX`.
+    const MOST: u32 = 0x7f;
+
+    /// How sequential a read of `len` bytes at `offset` is.
+    pub fn next(&self, offset: u64, len: usize) -> u32 {
+        use core::sync::atomic::Ordering::Relaxed;
+        let before = self.count.load(Relaxed);
+        if self.fixed.load(Relaxed) {
+            return before;
+        }
+        if (offset == 0 && before > 0) || offset == self.next.load(Relaxed) {
+            let blocks = u32::try_from(len.div_ceil(16384)).unwrap_or(Self::MOST);
+            let n = before.saturating_add(blocks).min(Self::MOST);
+            self.count.store(n, Relaxed);
+            n
+        } else {
+            self.count.store(u32::from(before > 1), Relaxed);
+            0
+        }
+    }
+
+    /// The read ended at `offset`.
+    pub fn ended(&self, offset: u64) {
+        self.next
+            .store(offset, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// `F_READAHEAD`: as if `bytes` had been read in order, or as the reads go again.
+    pub fn set_ahead(&self, bytes: Option<u64>) {
+        /// The blocks of the file systems that are told (`maxbcachebuf`).
+        const BLOCK: u64 = 65536;
+        use core::sync::atomic::Ordering::Relaxed;
+        if let Some(n) = bytes {
+            let n = u32::try_from(n.div_ceil(BLOCK)).map_or(Self::MOST, |n| n.min(Self::MOST));
+            self.count.store(n, Relaxed);
+        }
+        self.fixed.store(bytes.is_some(), Relaxed);
+    }
+}
+
+/// An open that a file system was told of ([`FileSystem::open`]); it hears of the close once,
+/// from [`close`](Self::close) or as this goes.
+pub struct Opening {
+    vnode: crate::VnodeUse,
+    /// The open file's flags.
+    flags: core::sync::atomic::AtomicU32,
+    /// The opener's, which the close is made with.
+    cred: Arc<Cred>,
+    closed: core::sync::atomic::AtomicBool,
+    pub reads: Reads,
+}
+
+impl core::fmt::Debug for Opening {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Opening").finish_non_exhaustive()
+    }
+}
+
+impl Opening {
+    /// Tells `v`'s file system of an open with `flags`; `None` if it does not care. `cred` is
+    /// asked for only then.
+    ///
+    /// # Errors
+    /// The file system's.
+    #[inline]
+    pub fn new(
+        s: &Sleepable,
+        v: &Arc<Vnode>,
+        flags: u32,
+        cred: impl FnOnce() -> Arc<Cred>,
+    ) -> Result<Option<Self>, Errno> {
+        if !v.mount().tracks_opens {
+            return Ok(None);
+        }
+        let cred = cred();
+        let vnode = v.use_ref();
+        v.mount().fs().open(s, v, flags, &cred)?;
+        Ok(Some(Self {
+            vnode,
+            flags: flags.into(),
+            cred,
+            closed: false.into(),
+            reads: Reads::default(),
+        }))
+    }
+
+    /// The open file's flags are these now.
+    pub fn set_flags(&self, flags: u32) {
+        self.flags
+            .store(flags, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The close, the first time.
+    ///
+    /// # Errors
+    /// The file system's.
+    pub fn close(&self, s: &Sleepable) -> Result<(), Errno> {
+        use core::sync::atomic::Ordering;
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let v = self.vnode.vnode();
+        let flags = self.flags.load(Ordering::Relaxed);
+        v.mount().fs().close(s, v, flags, &self.cred)
+    }
+}
+
+impl Drop for Opening {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // SAFETY: an open file, or an open under way, is dropped only in thread context, with
+        // no spin lock or preemption-disabling lock held: `VnodeUse::release`, whose drop
+        // follows this one, needs the same. This one always sleeps, as the close may wait for
+        // the file system's server.
+        let s = unsafe { Sleepable::assume() };
+        let _ = self.close(&s);
     }
 }

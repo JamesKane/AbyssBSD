@@ -5283,3 +5283,88 @@ not reviewed again.
 
 ### kernel/src/threads.rs, kernel/src/proc.rs, kernel/src/signal/mod.rs, arch/x86_64/src/trap.rs, kernel/src/syscall/event.rs
 - No new `unsafe`: calls by the traits' names, and `poll`'s slice also of no entries, from a `Vec`'s own pointer.
+
+## FUSE, the device and the mount (2026-12-25)
+
+Reviewed by the change's author (Claude Opus 5.6), reading; no other reader.
+
+### modules/fusefs/src/kernel.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The `extern` block's signatures are those of kernel/src/exports.rs and kernel/src/fs/kfile.rs, written by hand on both
+    sides of one build; a handle's pointer type differs (`*const ()` for `*const File`), its value does not.
+  - The items declared `safe` touch only what they are lent.
+  - `cred` takes over the count that `abyss_current_cred` holds for its caller.
+  - `with_device` closes its handle once, after the last use. The file is open while `f` looks its session up, so the
+    address that names the session cannot meanwhile become another's.
+- Findings:
+  - UNSOUND (found on this reading) the file was closed before the session was looked up by address; a session opened at
+    that moment could have had the same one. No memory error, but the wrong session. Resolution: as above.
+
+### kernel/src/exports.rs (`abyss_sleep`, `abyss_sleep_deferring`)
+- Invariants: safe functions over safe ones; only the unmangled names are new, and nothing else has them.
+- Findings: none.
+
+## FUSE, cached data and the review of the whole (2026-12-25)
+
+Reviewed by an agent that did not write it (Claude Opus 5.6), reading only, one round. The fixes are the change's author's;
+nobody else read those. They were built for both architectures, and FreeBSD's own suite runs against them.
+
+### modules/fusefs/src/file/data.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `page_out` and `fetch` are reached only through `Pager::write_back` and `fill`, which run in thread context with no spin
+    lock, preemption-disabling lock or map lock held. The paths followed: page fault, page cache, laundry thread, syncer,
+    `fsync`, unmount, reclaim. The page daemon never writes these pages (`starts_writes` is false).
+  - `size` and `stamp`, read under the object's spin lock, only load atomics.
+  - Pages that a program may have mapped are reached by copies only; a slice is made only of a fresh page nobody else knows.
+- Findings:
+  - BUG a daemon's LSEEK answer near 2^64 stayed as the file's offset, and the next read overflowed (a panic in a debug
+    build). Resolution: refused before it is stored, in the module and in `lseek`; the sums saturate.
+  - BUG with `timeout=0` a daemon that never answers held up the laundry thread and the syncer, and so every file system.
+    Resolution: a thread of the kernel's own waits 10 seconds at most, and passes over a session that owes an answer.
+  - BUG a daemon's own thread, in a notification, waited for a write-out that waited for the daemon. Resolution: that
+    path no longer waits for a write-out under way.
+  - BUG an open that waited while the daemon gave the number to another file made a new page object after reclaim, which
+    nothing freed. Resolution: none is made once the vnode went.
+  - BUG a page that could not be sent for want of memory counted as written. Resolution: it stays dirty.
+  - BUG a lookup's answer made `Shared::arrive` wait for one vnode's lock under a directory's, in an order the daemon
+    chooses. Resolution: `Vnode::try_reclaim`, and `ESTALE` if the lock is taken. **Open:** a daemon that shows two directories
+    as each other's children can still set two `rmdir` calls against each other, as on FreeBSD.
+  - COMMENT both comments cited a rule without saying where it is kept. Resolution: they name the callers.
+
+### modules/fusefs/src/kernel.rs (after the review)
+- Invariants: as above; all ten signatures compared with the kernel's. `is_kernel_thread` only reads the process's number.
+- Findings:
+  - UNSOUND the name of a sleep lies in the module's memory, and the thread list copies the reference (`kern.proc` reads the
+    bytes later): a module unloaded in between would leave it dangling. Every module's sleeps are so. **Open:** the copy of
+    the bytes belongs in the scheduler's snapshot.
+
+### kernel/src/exports.rs (names for fusefs)
+- Invariants: a stand-in `drop_slow` is called once, with a strong count of 0. Its name is the type's path, or the module does
+  not link. The new functions are safe in any thread.
+- Findings: none.
+
+### kernel/src/mib.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: the one site, in `reclaim_vnode`, runs at the end of `sysctl(2)`, in the calling thread, with the tree unlocked
+  (`sysctl::WriteFn`), and lends the process without a lock.
+- Findings:
+  - COMMENT `WriteFn` did not promise a thread that may sleep. Resolution: it does.
+
+### sys/vfs/src/mount.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `Opening` is dropped only where a `VnodeUse` may be: in thread context, with no spin or preemption-disabling lock held.
+  - A covered directory names the mounted root by a pointer with no count. The root's memory stays, through the mount's table
+    or `late_root`, until the name is withdrawn and the readers' section has ended.
+- Findings:
+  - BUG a root reclaimed by `debug.try_reclaim_vnode` during an unmount that then failed was freed while the directory still
+    named it. Resolution: `going` keeps it during an unmount too.
+  - BUG (no memory error) a file that found no free descriptor was closed with the descriptor table locked, and the close may
+    wait for a daemon. Resolution: `FdTable::offer` gives it back.
+  - COMMENT `namei.rs` named only the table as what holds the root. Resolution: both.
+
+### modules/zfs/src/zpl/znode.rs (a listing's kind may be unknown)
+- Invariants: unchanged; `emit` wraps the kind in `Some`.
+- Findings: none.

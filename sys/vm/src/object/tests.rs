@@ -1435,3 +1435,35 @@ fn asking_twice_for_the_spare_page_keeps_it() {
     drop(page);
     assert!(super::SPARE_HOLDER.lock().is_none());
 }
+
+/// A page read beside the one asked for goes in only where there is none, and only while the
+/// pager's data is what it was.
+#[test]
+fn an_offered_page_yields_to_what_is_newer() {
+    struct Moving(AtomicU64);
+    impl Pager for Moving {
+        fn size(&self) -> PageIndex {
+            4
+        }
+        fn fill(&self, _: PageIndex, page: &mut [u8]) -> Result<(), PagerError> {
+            page.fill(1);
+            Ok(())
+        }
+        fn stamp(&self) -> u64 {
+            self.0.load(Ordering::Relaxed)
+        }
+    }
+    let pager = Arc::new(Moving(AtomicU64::new(7)));
+    let o = Object::with_pager(Frames::leak(false), Arc::clone(&pager) as Arc<dyn Pager>);
+    let page = || o.alloc_filled(&mut |p| p.fill(2)).unwrap();
+    let first = page();
+    o.offer(0, first, 7);
+    assert_eq!(o.resident_page(0), Some(first));
+    o.offer(0, page(), 7);
+    assert_eq!(o.resident_page(0), Some(first), "the one there stays");
+    pager.0.store(8, Ordering::Relaxed);
+    o.offer(1, page(), 7);
+    assert_eq!(o.resident_page(1), None, "what was read is old");
+    o.offer(4, page(), 8);
+    assert_eq!(o.resident_page(4), None, "past the end");
+}

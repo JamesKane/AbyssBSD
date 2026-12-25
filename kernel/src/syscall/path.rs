@@ -112,15 +112,22 @@ fn stored_here(kind: Kind) -> bool {
     matches!(kind, Kind::Regular | Kind::Directory | Kind::Symlink)
 }
 
+/// The access modes there are (`openflags`).
+#[inline]
+pub(super) fn check_mode(flags: u32) -> Result<(), Errno> {
+    if flags & O_ACCMODE == O_ACCMODE || (flags & O_EXEC != 0 && flags & O_ACCMODE != 0) {
+        return Err(Errno::EINVAL);
+    }
+    Ok(())
+}
+
 /// `openat(fd, path, flags, mode)` (FreeBSD's `vn_open_cred`).
 pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u64) -> SysResult {
     let mut looked_up = None;
     with_process(|p| {
         let flags = u32::try_from(flags & 0xffff_ffff).unwrap_or(0);
         user_path!(path = path_ptr);
-        if flags & O_ACCMODE == O_ACCMODE || (flags & O_EXEC != 0 && flags & O_ACCMODE != 0) {
-            return Err(Errno::EINVAL);
-        }
+        check_mode(flags)?;
         // `vn_open_cred`: with `O_DIRECTORY`, `O_CREAT` creates nothing, so
         // `O_EXCL` has no meaning; nor has it for a descriptor reopened.
         if flags & (O_CREAT | O_EXCL | O_DIRECTORY) == O_CREAT | O_EXCL | O_DIRECTORY
@@ -203,156 +210,12 @@ pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u6
         if v.kind() == Kind::CharDevice {
             looked_up = Some(Arc::downgrade(&v));
         }
-        // `O_PATH` opens a handle for `*at`, `fstat`, and `fchdir` only.
-        // An access mode with it is ignored, but `O_EXEC` (`kern_openat`).
-        let fflags = if flags & O_PATH != 0 {
-            flags & !O_ACCMODE
-        } else if flags & O_EXEC != 0 {
-            flags
-        } else {
-            flags + 1
+        let how = Opened {
+            created,
+            inherited,
+            beneath,
         };
-        if v.kind() == Kind::Symlink && (flags & O_PATH == 0 || flags & O_EXEC != 0) {
-            // Only reached with `O_NOFOLLOW`.
-            return Err(Errno::EMLINK);
-        }
-        // A socket is reached through `connect`, not `open`.
-        if v.kind() == Kind::Socket && flags & O_PATH == 0 {
-            return Err(Errno::EOPNOTSUPP);
-        }
-        if flags & O_DIRECTORY != 0 && !v.is_dir() {
-            return Err(Errno::ENOTDIR);
-        }
-        if flags & O_PATH == 0 {
-            let writes = fflags & FWRITE != 0 || flags & O_TRUNC != 0;
-            if v.is_dir() && writes {
-                return Err(Errno::EISDIR);
-            }
-            if writes && stored_here(v.kind()) && v.mount().read_only() {
-                return Err(Errno::EROFS);
-            }
-            // A file just made needs no check: its creator may open it.
-            if !created {
-                let mut want = 0;
-                if fflags & FREAD != 0 {
-                    want |= VREAD;
-                }
-                if writes {
-                    want |= VWRITE;
-                }
-                if flags & O_EXEC != 0 {
-                    want |= VEXEC;
-                }
-                vfs::acl::access(s, &v, cred, want)?;
-            }
-            // An append-only file is written only at its end (FreeBSD's
-            // `ufs_open`).
-            if fflags & FWRITE != 0 && flags & O_APPEND == 0 && v.attr(s)?.flags & APPEND != 0 {
-                return Err(Errno::EPERM);
-            }
-            if flags & O_TRUNC != 0 && v.kind() == Kind::Regular && !created {
-                let zero = SetAttr {
-                    size: Some(0),
-                    ..SetAttr::default()
-                };
-                vfs::ops::setattr(s, &v, &zero, cred, false)?;
-            }
-        }
-        // `vn_open_vnode`: `O_PATH | O_EXEC` is checked for execution as
-        // any `O_EXEC` open is, and whether the file could be read
-        // decides if kqueue may watch it (`FKQALLOWED`).
-        let mut path_readable = false;
-        if flags & O_PATH != 0 {
-            if flags & O_EXEC != 0 && !created {
-                vfs::acl::access(s, &v, cred, VEXEC)?;
-            }
-            path_readable = vfs::acl::access(s, &v, cred, VREAD).is_ok();
-        }
-        // `/dev/fd/N` shares descriptor `N` (`kern_openat`'s `ENODEV`
-        // case, `dupfdopen`): opened for no more than it allows, the copy
-        // takes its flags and limits (`fde_copy`), not the open's.
-        if v.kind() == Kind::CharDevice
-            && flags & O_PATH == 0
-            && let Some(n) = v.device(s)?.ops.dup_fd()
-        {
-            // Not through a strict lookup (`NIRES_STRICTREL`).
-            if inherited.is_some() {
-                return Err(Errno::ENODEV);
-            }
-            let (file, fdf, caps) = {
-                let t = p.files.lock(s);
-                let slot = t.slot(n)?;
-                (
-                    Arc::clone(&slot.file),
-                    slot.flags,
-                    slot.caps.as_deref().cloned(),
-                )
-            };
-            if (fflags & (FREAD | FWRITE)) | file.flags() != file.flags() {
-                return Err(Errno::EACCES);
-            }
-            return super::io::install_caps(s, p, file, fdf, caps);
-        }
-        // A device may open as another (`/dev/tty`).
-        let v = match v.kind() {
-            Kind::CharDevice if flags & O_PATH == 0 => v.device(s)?.ops.open()?.unwrap_or(v),
-            _ => v,
-        };
-        let keep = FREAD | FWRITE | O_EXEC | O_PATH | FCNTLFLAGS;
-        if v.kind() == Kind::Fifo && flags & O_PATH == 0 {
-            let f = crate::fs::fifo::FifoFile::open(
-                s,
-                &v,
-                fflags & FREAD != 0,
-                fflags & FWRITE != 0,
-                flags & O_NONBLOCK != 0,
-            )?;
-            let file = File::new(FileKind::Fifo(f), fflags & keep)?;
-            let fdf = FdFlags {
-                cloexec: flags & O_CLOEXEC != 0,
-                clofork: flags & O_CLOFORK != 0,
-                resolve_beneath: beneath,
-            };
-            return super::io::install_caps(s, p, file, fdf, inherited);
-        }
-        let vf = if flags & O_PATH != 0 {
-            VnodeFile::path_only(&v, path_readable)
-        } else {
-            // The lookup's reference becomes the file's.
-            VnodeFile::open_owned(
-                s,
-                v,
-                fflags & FREAD != 0,
-                fflags & FWRITE != 0,
-                flags & O_NONBLOCK != 0,
-            )?
-        };
-        let file = File::new(FileKind::Vnode(vf), fflags & keep)?;
-        // O_SHLOCK and O_EXLOCK take an `flock` lock as the file opens.
-        if flags & (O_SHLOCK | O_EXLOCK) != 0
-            && flags & O_PATH == 0
-            && let FileKind::Vnode(vf) = file.kind()
-        {
-            let ty = if flags & O_EXLOCK != 0 {
-                vfs::lockf::LockType::Exclusive
-            } else {
-                vfs::lockf::LockType::Shared
-            };
-            let req = vfs::lockf::Lock {
-                owner: vf.lock_owner(),
-                pid: 0,
-                ty,
-                start: 0,
-                end: u64::MAX,
-            };
-            vf.vnode.lockf().lock(s, req, flags & O_NONBLOCK == 0)?;
-        }
-        let fdf = FdFlags {
-            cloexec: flags & O_CLOEXEC != 0,
-            clofork: flags & O_CLOFORK != 0,
-            resolve_beneath: beneath,
-        };
-        super::io::install_caps(s, p, file, fdf, inherited)
+        open_found(s, p, v, flags, how)
     })
     .map_err(|e| {
         // A device that went between its lookup and here: `ENXIO`, as FreeBSD's `devfs_open`
@@ -364,6 +227,196 @@ pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u6
             e
         }
     })
+}
+
+/// How [`openat`] came by its file.
+#[derive(Default)]
+pub(super) struct Opened {
+    /// It was just made.
+    created: bool,
+    /// What a strict walk limits the descriptor to (`ni_filecaps`).
+    inherited: Option<crate::fs::fdtable::FileCaps>,
+    /// The descriptor resolves beneath itself only.
+    beneath: bool,
+}
+
+/// Opens `v` with `flags` and gives it a descriptor (`vn_open_vnode` and what `kern_openat` and
+/// `kern_fhopen` do after it).
+#[inline]
+pub(super) fn open_found(
+    s: &Sleepable,
+    p: &Process,
+    v: Arc<Vnode>,
+    flags: u32,
+    how: Opened,
+) -> SysResult {
+    let Opened {
+        created,
+        inherited,
+        beneath,
+    } = how;
+    let cred = crate::fs::cred(s);
+    // `O_PATH` opens a handle for `*at`, `fstat`, and `fchdir` only.
+    // An access mode with it is ignored, but `O_EXEC` (`kern_openat`).
+    let fflags = if flags & O_PATH != 0 {
+        flags & !O_ACCMODE
+    } else if flags & O_EXEC != 0 {
+        flags
+    } else {
+        flags + 1
+    };
+    if v.kind() == Kind::Symlink && (flags & O_PATH == 0 || flags & O_EXEC != 0) {
+        // Only reached with `O_NOFOLLOW`.
+        return Err(Errno::EMLINK);
+    }
+    // A socket is reached through `connect`, not `open`.
+    if v.kind() == Kind::Socket && flags & O_PATH == 0 {
+        return Err(Errno::EOPNOTSUPP);
+    }
+    if flags & O_DIRECTORY != 0 && !v.is_dir() {
+        return Err(Errno::ENOTDIR);
+    }
+    let mut opening = None;
+    if flags & O_PATH == 0 {
+        let writes = fflags & FWRITE != 0 || flags & O_TRUNC != 0;
+        if v.is_dir() && writes {
+            return Err(Errno::EISDIR);
+        }
+        if writes && stored_here(v.kind()) && v.mount().read_only() {
+            return Err(Errno::EROFS);
+        }
+        // A file just made needs no check: its creator may open it.
+        if !created {
+            let mut want = 0;
+            if fflags & FREAD != 0 {
+                want |= VREAD;
+            }
+            if writes {
+                want |= VWRITE;
+            }
+            if flags & O_EXEC != 0 {
+                want |= VEXEC;
+            }
+            vfs::acl::access(s, &v, cred, want)?;
+        }
+        // Of a file system that hears of opens, one asks for the device in vain
+        // (`fuse_vnop_open`).
+        if matches!(v.kind(), Kind::CharDevice | Kind::BlockDevice) && v.mount().tracks_opens() {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        if matches!(v.kind(), Kind::Regular | Kind::Directory | Kind::Symlink) {
+            let how = fflags & (FREAD | FWRITE) | flags & O_EXEC;
+            opening = vfs::Opening::new(s, &v, how, || p.cred())?;
+        }
+        // An append-only file is written only at its end (FreeBSD's
+        // `ufs_open`).
+        if fflags & FWRITE != 0 && flags & O_APPEND == 0 && v.known_attr(s)?.flags & APPEND != 0 {
+            return Err(Errno::EPERM);
+        }
+        if flags & O_TRUNC != 0 && v.kind() == Kind::Regular && !created {
+            let zero = SetAttr {
+                size: Some(0),
+                ..SetAttr::default()
+            };
+            vfs::ops::setattr(s, &v, &zero, cred, false)?;
+        }
+    }
+    // `vn_open_vnode`: `O_PATH | O_EXEC` is checked for execution as
+    // any `O_EXEC` open is, and whether the file could be read
+    // decides if kqueue may watch it (`FKQALLOWED`).
+    let mut path_readable = false;
+    if flags & O_PATH != 0 {
+        if flags & O_EXEC != 0 && !created {
+            vfs::acl::access(s, &v, cred, VEXEC)?;
+        }
+        path_readable = vfs::acl::access(s, &v, cred, VREAD).is_ok();
+    }
+    // `/dev/fd/N` shares descriptor `N` (`kern_openat`'s `ENODEV`
+    // case, `dupfdopen`): opened for no more than it allows, the copy
+    // takes its flags and limits (`fde_copy`), not the open's.
+    if v.kind() == Kind::CharDevice
+        && flags & O_PATH == 0
+        && let Some(n) = v.device(s)?.ops.dup_fd()
+    {
+        // Not through a strict lookup (`NIRES_STRICTREL`).
+        if inherited.is_some() {
+            return Err(Errno::ENODEV);
+        }
+        let (file, fdf, caps) = {
+            let t = p.files.lock(s);
+            let slot = t.slot(n)?;
+            (
+                Arc::clone(&slot.file),
+                slot.flags,
+                slot.caps.as_deref().cloned(),
+            )
+        };
+        if (fflags & (FREAD | FWRITE)) | file.flags() != file.flags() {
+            return Err(Errno::EACCES);
+        }
+        return super::io::install_caps(s, p, file, fdf, caps);
+    }
+    // A device may open as another (`/dev/tty`).
+    let v = match v.kind() {
+        Kind::CharDevice if flags & O_PATH == 0 => v.device(s)?.ops.open()?.unwrap_or(v),
+        _ => v,
+    };
+    let keep = FREAD | FWRITE | O_EXEC | O_PATH | FCNTLFLAGS;
+    if v.kind() == Kind::Fifo && flags & O_PATH == 0 {
+        let f = crate::fs::fifo::FifoFile::open(
+            s,
+            &v,
+            fflags & FREAD != 0,
+            fflags & FWRITE != 0,
+            flags & O_NONBLOCK != 0,
+        )?;
+        let file = File::new(FileKind::Fifo(f), fflags & keep)?;
+        let fdf = FdFlags {
+            cloexec: flags & O_CLOEXEC != 0,
+            clofork: flags & O_CLOFORK != 0,
+            resolve_beneath: beneath,
+        };
+        return super::io::install_caps(s, p, file, fdf, inherited);
+    }
+    let vf = if flags & O_PATH != 0 {
+        VnodeFile::path_only(&v, path_readable)
+    } else {
+        // The lookup's reference becomes the file's.
+        VnodeFile::open_owned(
+            s,
+            v,
+            opening,
+            fflags & FREAD != 0,
+            fflags & FWRITE != 0,
+            flags & O_NONBLOCK != 0,
+        )?
+    };
+    let file = File::new(FileKind::Vnode(vf), fflags & keep)?;
+    // O_SHLOCK and O_EXLOCK take an `flock` lock as the file opens.
+    if flags & (O_SHLOCK | O_EXLOCK) != 0
+        && flags & O_PATH == 0
+        && let FileKind::Vnode(vf) = file.kind()
+    {
+        let ty = if flags & O_EXLOCK != 0 {
+            vfs::lockf::LockType::Exclusive
+        } else {
+            vfs::lockf::LockType::Shared
+        };
+        let req = vfs::lockf::Lock {
+            owner: vf.lock_owner(),
+            pid: 0,
+            ty,
+            start: 0,
+            end: u64::MAX,
+        };
+        vf.vnode.lockf().lock(s, req, flags & O_NONBLOCK == 0)?;
+    }
+    let fdf = FdFlags {
+        cloexec: flags & O_CLOEXEC != 0,
+        clofork: flags & O_CLOFORK != 0,
+        resolve_beneath: beneath,
+    };
+    super::io::install_caps(s, p, file, fdf, inherited)
 }
 
 /// The file `ktrace` traces into: `path` opened to read and write
@@ -471,7 +524,7 @@ pub(super) fn fstatat(s: &Sleepable, fd: u64, path_ptr: u64, buf: u64, flag: u64
             // The descriptor may be a pipe.
             super::io::file(s, p, fd, &crate::capsicum::rights::FSTAT)?.stat(s)
         } else {
-            at_vnode(
+            let v = at_vnode(
                 s,
                 p,
                 fd,
@@ -479,8 +532,8 @@ pub(super) fn fstatat(s: &Sleepable, fd: u64, path_ptr: u64, buf: u64, flag: u64
                 walk,
                 flag & AT_EMPTY_PATH != 0,
                 &crate::capsicum::rights::FSTAT,
-            )?
-            .stat(s)
+            )?;
+            v.checked(s, v.stat(s))
         };
         // Written out from where it was made: not moved out of the result
         // first.
@@ -762,6 +815,11 @@ pub(super) fn readlinkat(
         false,
         &crate::capsicum::rights::NO,
     )?;
+    readlink_of(s, &v, buf, bufsize)
+}
+
+/// `kern_readlink_vp`.
+pub(super) fn readlink_of(s: &Sleepable, v: &Vnode, buf: u64, bufsize: u64) -> SysResult {
     let target = v.readlink(s)?;
     let n = target
         .len()
@@ -793,7 +851,7 @@ pub(super) fn statfs_of(s: &Sleepable, v: &Vnode) -> Result<alloc::boxed::Box<St
 /// Whether the caller's jail may see mount `m` (`prison_canseemount`): with
 /// `enforce_statfs` 0 every one, with 1 those under its root, with 2 only
 /// its root's own.
-fn can_see_mount(m: &vfs::Mount) -> bool {
+pub(super) fn can_see_mount(m: &vfs::Mount) -> bool {
     let pr = crate::prison::current();
     let st = pr.settings();
     if pr.is_prison0() || st.enforce_statfs == 0 {
@@ -849,9 +907,11 @@ fn enforce_statfs(m: &vfs::Mount, sp: &mut Statfs) {
     );
 }
 
-fn statfs_mount(s: &Sleepable, m: &vfs::Mount) -> Result<alloc::boxed::Box<Statfs>, Errno> {
+pub(super) fn statfs_mount(
+    s: &Sleepable,
+    m: &vfs::Mount,
+) -> Result<alloc::boxed::Box<Statfs>, Errno> {
     let c = m.statfs(s)?;
-    let info = m.info();
     let mut st = alloc::boxed::Box::<Statfs>::default();
     // nullfs reports the lower file system's type, fdescfs only some
     // flags (`nullfs_statfs`, `fdesc_statfs`).
@@ -868,7 +928,7 @@ fn statfs_mount(s: &Sleepable, m: &vfs::Mount) -> Result<alloc::boxed::Box<Statf
         .namemax
         .unwrap_or_else(|| u32::try_from(NAME_MAX).unwrap_or(u32::MAX));
     st.f_fsid = abi::mount::Fsid { val: fsid(m) };
-    name_field(&mut st.f_fstypename, info.type_name.as_bytes());
+    name_field(&mut st.f_fstypename, &m.shown_type());
     name_field(&mut st.f_mntfromname, &m.from_name());
     name_field(&mut st.f_mntonname, &m.on());
     Ok(st)

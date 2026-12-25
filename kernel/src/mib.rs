@@ -128,6 +128,16 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             }),
         )
         .expect("debug.bootverbose");
+        t.add_writable(
+            debug,
+            Number::Auto,
+            "try_reclaim_vnode",
+            "Try to reclaim a vnode by its pathname",
+            0,
+            Value::Str(Box::new(|_| {})),
+            alloc::sync::Arc::new(reclaim_vnode),
+        )
+        .expect("debug.try_reclaim_vnode");
         // `debug.ptrace_attach_transparent` (`kern_sig.c`): the only way
         // an attach works here, so it is read only.
         t.add_value(
@@ -193,6 +203,15 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             }),
         )
         .expect("vfs.usermount");
+        // `MAXBCACHEBUF`: FUSE's tests size their requests by it.
+        t.add_value(
+            vfs,
+            Number::Auto,
+            "maxbcachebuf",
+            "Maximum size of a buffer cache block",
+            Value::Int(Box::new(|| 65536)),
+        )
+        .expect("vfs.maxbcachebuf");
         // USB's buses hold it while they find what the boot has plugged
         // in, which can outlast the root's mount.
         t.add_value(
@@ -306,4 +325,23 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         )
         .expect("kern.boottrace.table_size");
     });
+}
+
+/// `sysctl_try_reclaim_vnode`: the vnode at the path written goes, used or not, for tests of what
+/// a file system does then.
+fn reclaim_vnode(path: &[u8]) -> Result<(), abi::errno::Errno> {
+    use crate::fs::{At, Walk};
+    if path.len() >= abi::fcntl::PATH_MAX {
+        return Err(abi::errno::Errno::E2BIG);
+    }
+    let path = path.split(|&b| b == 0).next().unwrap_or_default();
+    // SAFETY: a writer runs in the thread that made the system call, after the tree's lock was
+    // dropped (`sysctl::WriteFn`).
+    let s = unsafe { sched::Sleepable::assume() };
+    let found = crate::proc::Process::with_current(|p| {
+        crate::fs::lookup(&s, p, At::Cwd, path, Walk::NOFOLLOW)
+    });
+    let v = found.unwrap_or(Err(abi::errno::Errno::EINVAL))?;
+    v.reclaim(&s);
+    Ok(())
 }

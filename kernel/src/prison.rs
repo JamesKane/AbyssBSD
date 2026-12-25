@@ -78,7 +78,8 @@ pub(crate) mod mount_allow {
     pub(crate) const PROCFS: u32 = 0x0800_0000;
     pub(crate) const FDESCFS: u32 = 0x1000_0000;
     pub(crate) const ZFS: u32 = 0x2000_0000;
-    pub(crate) const ALL: u32 = DEVFS | TMPFS | NULLFS | PROCFS | FDESCFS | ZFS;
+    pub(crate) const FUSEFS: u32 = 0x4000_0000;
+    pub(crate) const ALL: u32 = DEVFS | TMPFS | NULLFS | PROCFS | FDESCFS | ZFS | FUSEFS;
 }
 
 /// A prison's settings, behind its lock (`pr_mtx`).
@@ -1020,6 +1021,7 @@ pub(crate) const MOUNT_NAMES: &[(&str, u32)] = &[
     ("procfs", mount_allow::PROCFS),
     ("fdescfs", mount_allow::FDESCFS),
     ("zfs", mount_allow::ZFS),
+    ("fusefs", mount_allow::FUSEFS),
 ];
 
 /// The `kern` host sysctls, `kern.securelevel`, `security.jail`, and the

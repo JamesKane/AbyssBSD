@@ -164,7 +164,8 @@ pub struct Create {
 pub struct DirEntry<'a> {
     pub name: &'a [u8],
     pub ino: u64,
-    pub kind: Kind,
+    /// Its type, or `None` where the file system does not say (`DT_UNKNOWN`).
+    pub kind: Option<Kind>,
     /// Where reading resumes after this entry (its `d_off`).
     pub next: u64,
 }
@@ -195,6 +196,18 @@ impl From<&Attr> for Perm {
 pub trait Node: Send + Sync + Any {
     fn attr(&self, s: &Sleepable) -> Attr;
 
+    /// [`Self::attr`] where that may fail, as a file system that asks somebody else may
+    /// (`VOP_GETATTR`); `attr` is then what is known without asking. What programs see of a
+    /// file comes from here.
+    fn getattr(&self, s: &Sleepable) -> Result<Attr, Errno> {
+        Ok(self.attr(s))
+    }
+
+    /// [`Self::perm`], as [`Self::getattr`].
+    fn getperm(&self, s: &Sleepable) -> Result<Perm, Errno> {
+        Ok(self.perm(s))
+    }
+
     /// What an access check reads ([`Perm`]): [`Self::attr`]'s, for a node
     /// that has nothing cheaper (an open asks on every call, as
     /// `VOP_ACCESS` reads the node's own fields).
@@ -217,6 +230,12 @@ pub trait Node: Send + Sync + Any {
     /// file system keeps dirty for it; the file's pages went first.
     fn fsync(&mut self, _s: &Sleepable) -> Result<(), Errno> {
         Ok(())
+    }
+
+    /// [`Self::fsync`] for the data alone, if the file system tells them apart
+    /// (`VOP_FDATASYNC`).
+    fn fdatasync(&mut self, s: &Sleepable) -> Result<(), Errno> {
+        self.fsync(s)
     }
 
     /// Whether the last use going leaves [`Self::inactive`] work (FreeBSD's
@@ -289,6 +308,20 @@ pub trait Node: Send + Sync + Any {
     /// (`VOP_LISTEXTATTR`), in the file system's order.
     fn list_extattr(&self, _s: &Sleepable, _cred: &Cred, _ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
         Err(Errno::EOPNOTSUPP)
+    }
+
+    /// [`Self::get_extattr`] for a reader with `room` bytes, or none who asks for the size
+    /// alone: the value may then be anything of that size.
+    fn get_extattr_within(
+        &self,
+        s: &Sleepable,
+        cred: &Cred,
+        ns: u8,
+        name: &[u8],
+        room: Option<usize>,
+    ) -> Result<Extattr, Errno> {
+        let _ = room;
+        self.get_extattr(s, cred, ns, name).map(Extattr::Value)
     }
 
     /// `VOP_GETACL` from a file system that keeps its lists itself (FreeBSD's ZFS, from its
@@ -395,6 +428,15 @@ impl IoFlags {
     pub const DIRECT: u32 = 0x0100;
     /// `IO_DATASYNC`: `O_DSYNC`, with `SYNC`.
     pub const DATASYNC: u32 = 0x8000;
+    /// `IO_SEQSHIFT`: above it, how sequential the file's reads are (`IO_SEQMAX` at most).
+    pub const SEQ_SHIFT: u32 = 16;
+
+    /// The blocks of 16 KiB read in order so far, or asked to be read ahead (`f_seqcount`).
+    #[must_use]
+    #[inline]
+    pub const fn sequence(self) -> u32 {
+        self.0 >> Self::SEQ_SHIFT
+    }
 
     /// Whether any of `bits` is set.
     #[must_use]
@@ -409,6 +451,18 @@ pub trait RegularNode: Node {
     /// Reads from `offset` into `uio`; returns the bytes read (0 at or
     /// past the end).
     fn read(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno>;
+
+    /// [`read`](Self::read) as `VOP_READ` makes it, with the I/O flags, for a file system that
+    /// decides by them. They are given on one that [tracks opens](crate::FileSystem::tracks_opens).
+    fn read_with(
+        &self,
+        s: &Sleepable,
+        offset: u64,
+        uio: &mut dyn Uio,
+        _io: IoFlags,
+    ) -> Result<usize, Errno> {
+        self.read(s, offset, uio)
+    }
 
     /// Writes `uio` at `offset`, extending the file; returns the bytes
     /// written.
@@ -471,6 +525,11 @@ impl From<u64> for Made {
 pub trait DirectoryNode: Node {
     /// The inode named `name` (never `.` or `..`), or `ENOENT`.
     fn lookup(&self, s: &Sleepable, name: &[u8]) -> Result<u64, Errno>;
+    /// [`lookup`](Self::lookup) for `open`, about to make `name`: this thread's walk has just
+    /// looked for it, in this same call. A file system whose lookups are dear may go by that.
+    fn lookup_after_walk(&self, s: &Sleepable, name: &[u8]) -> Result<u64, Errno> {
+        self.lookup(s, name)
+    }
 
     /// A name [`DirectoryNode::lookup`] did not find, which the directory
     /// may make on the spot (devfs's `dev_clone`): `None` if it does not
@@ -535,6 +594,27 @@ pub trait DirectoryNode: Node {
         from: u64,
         f: &mut dyn FnMut(DirEntry<'_>) -> bool,
     ) -> Result<(), Errno>;
+
+    /// [`Self::readdir`] for a reader that has room for `room` bytes of `struct dirent`s, which
+    /// a file system that must fetch the entries may want to know.
+    fn readdir_within(
+        &self,
+        s: &Sleepable,
+        from: u64,
+        room: usize,
+        f: &mut dyn FnMut(DirEntry<'_>) -> bool,
+    ) -> Result<(), Errno> {
+        let _ = room;
+        self.readdir(s, from, f)
+    }
+}
+
+/// What asking for an extended attribute gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Extattr {
+    Value(Vec<u8>),
+    /// Its size, the value itself not having been fetched.
+    Size(usize),
 }
 
 /// A symbolic link.

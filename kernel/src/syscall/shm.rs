@@ -157,6 +157,13 @@ pub(super) fn posix_fallocate(s: &Sleepable, fd: u64, offset: u64, len: u64) -> 
                 if v.kind() != vfs::Kind::Regular {
                     return Err(Errno::ENODEV);
                 }
+                if let Some(r) =
+                    v.mount()
+                        .fs()
+                        .allocate(s, v, offset.cast_unsigned(), len.cast_unsigned())
+                {
+                    return r;
+                }
                 if !v.mount().fs().can_allocate() {
                     return Err(Errno::EOPNOTSUPP);
                 }

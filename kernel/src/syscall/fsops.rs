@@ -40,7 +40,7 @@ unsafe impl Plain for abi::mount::MsdosfsArgs {}
 const ACCESSPERMS: u16 = 0o777;
 const S_IFWHT: u16 = 0o160_000;
 
-fn cwd() -> u64 {
+pub(super) fn cwd() -> u64 {
     u64::from(AT_FDCWD.cast_unsigned())
 }
 
@@ -304,15 +304,26 @@ pub(super) fn linkat(
     if flag & AT_EMPTY_PATH != 0 && from.is_empty() {
         crate::fs::priv_check(crate::cred::Priv::VfsFhopen)?;
     }
-    user_path!(to = path2);
+    link_of(s, &p, &target, fd2, path2)
+}
+
+/// Names `target` `path` from `fd` too (`kern_linkat_vp`).
+pub(super) fn link_of(
+    s: &Sleepable,
+    p: &Process,
+    target: &Arc<Vnode>,
+    fd: u64,
+    path: u64,
+) -> SysResult {
+    user_path!(to = path);
     let t = crate::fs::parent_of(
         s,
-        &p,
-        At::new(int(fd2), crate::capsicum::rights::LINKAT_TARGET),
+        p,
+        At::new(int(fd), crate::capsicum::rights::LINKAT_TARGET),
         to,
         false,
     )?;
-    vfs::ops::link(s, &target, &t.dir, &t.name, crate::fs::cred(s))?;
+    vfs::ops::link(s, target, &t.dir, &t.name, crate::fs::cred(s))?;
     Ok(0)
 }
 
@@ -359,8 +370,8 @@ fn fd_vnode(s: &Sleepable, fd: u64, need: &abi::capsicum::CapRights) -> Result<A
     f.vnode().cloned().ok_or(Errno::EINVAL)
 }
 
-fn setattr(s: &Sleepable, v: &Vnode, a: &SetAttr) -> SysResult {
-    vfs::ops::setattr(s, v, a, crate::fs::cred(s), false)?;
+fn setattr(s: &Sleepable, v: &Arc<Vnode>, a: &SetAttr) -> SysResult {
+    v.checked(s, vfs::ops::setattr(s, v, a, crate::fs::cred(s), false))?;
     Ok(0)
 }
 
@@ -377,7 +388,7 @@ pub(super) fn fchmodat(s: &Sleepable, fd: u64, path: u64, mode: u64, flag: u64) 
     let p = process()?;
     setattr(
         s,
-        &*target(s, &p, fd, path, flag, &crate::capsicum::rights::FCHMODAT)?,
+        &target(s, &p, fd, path, flag, &crate::capsicum::rights::FCHMODAT)?,
         &mode_of(mode),
     )
 }
@@ -403,7 +414,7 @@ pub(super) fn fchmod(s: &Sleepable, fd: u64, mode: u64) -> SysResult {
     }
     setattr(
         s,
-        &*fd_vnode(s, fd, &crate::capsicum::rights::FCHMOD)?,
+        &fd_vnode(s, fd, &crate::capsicum::rights::FCHMOD)?,
         &mode_of(mode),
     )
 }
@@ -435,7 +446,7 @@ pub(super) fn fchownat(
     let p = process()?;
     setattr(
         s,
-        &*target(s, &p, fd, path, flag, &crate::capsicum::rights::FCHOWNAT)?,
+        &target(s, &p, fd, path, flag, &crate::capsicum::rights::FCHOWNAT)?,
         &owner_of(uid, gid),
     )
 }
@@ -455,7 +466,7 @@ pub(super) fn fchown(s: &Sleepable, fd: u64, uid: u64, gid: u64) -> SysResult {
     }
     setattr(
         s,
-        &*fd_vnode(s, fd, &crate::capsicum::rights::FCHOWN)?,
+        &fd_vnode(s, fd, &crate::capsicum::rights::FCHOWN)?,
         &owner_of(uid, gid),
     )
 }
@@ -500,12 +511,12 @@ fn times_of(ptr: u64) -> Result<(SetAttr, bool), Errno> {
     Ok((a, all_now))
 }
 
-fn set_times(s: &Sleepable, v: &Vnode, times: u64) -> SysResult {
+fn set_times(s: &Sleepable, v: &Arc<Vnode>, times: u64) -> SysResult {
     let (a, now) = times_of(times)?;
     if a.atime.is_none() && a.mtime.is_none() {
         return Ok(0);
     }
-    vfs::ops::setattr(s, v, &a, crate::fs::cred(s), now)?;
+    v.checked(s, vfs::ops::setattr(s, v, &a, crate::fs::cred(s), now))?;
     Ok(0)
 }
 
@@ -515,7 +526,7 @@ pub(super) fn utimensat(s: &Sleepable, fd: u64, path: u64, times: u64, flag: u64
     let p = process()?;
     set_times(
         s,
-        &*target(s, &p, fd, path, flag, &crate::capsicum::rights::FUTIMESAT)?,
+        &target(s, &p, fd, path, flag, &crate::capsicum::rights::FUTIMESAT)?,
         times,
     )
 }
@@ -524,7 +535,7 @@ pub(super) fn utimensat(s: &Sleepable, fd: u64, path: u64, times: u64, flag: u64
 pub(super) fn futimens(s: &Sleepable, fd: u64, times: u64) -> SysResult {
     set_times(
         s,
-        &*fd_vnode(s, fd, &crate::capsicum::rights::FUTIMES)?,
+        &fd_vnode(s, fd, &crate::capsicum::rights::FUTIMES)?,
         times,
     )
 }
@@ -560,7 +571,7 @@ pub(super) fn utimes(s: &Sleepable, path: u64, tv: u64, nofollow: bool) -> SysRe
     let flag = if nofollow { AT_SYMLINK_NOFOLLOW } else { 0 };
     let v = target(s, &p, cwd(), path, flag, &crate::capsicum::rights::NO)?;
     let (a, now) = timevals(tv)?;
-    vfs::ops::setattr(s, &v, &a, crate::fs::cred(s), now)?;
+    v.checked(s, vfs::ops::setattr(s, &v, &a, crate::fs::cred(s), now))?;
     Ok(0)
 }
 
@@ -568,7 +579,7 @@ pub(super) fn utimes(s: &Sleepable, path: u64, tv: u64, nofollow: bool) -> SysRe
 pub(super) fn futimes(s: &Sleepable, fd: u64, tv: u64) -> SysResult {
     let v = fd_vnode(s, fd, &crate::capsicum::rights::FUTIMES)?;
     let (a, now) = timevals(tv)?;
-    vfs::ops::setattr(s, &v, &a, crate::fs::cred(s), now)?;
+    v.checked(s, vfs::ops::setattr(s, &v, &a, crate::fs::cred(s), now))?;
     Ok(0)
 }
 
@@ -577,7 +588,7 @@ pub(super) fn futimesat(s: &Sleepable, fd: u64, path: u64, tv: u64) -> SysResult
     let p = process()?;
     let v = target(s, &p, fd, path, 0, &crate::capsicum::rights::FUTIMESAT)?;
     let (a, now) = timevals(tv)?;
-    vfs::ops::setattr(s, &v, &a, crate::fs::cred(s), now)?;
+    v.checked(s, vfs::ops::setattr(s, &v, &a, crate::fs::cred(s), now))?;
     Ok(0)
 }
 
@@ -594,7 +605,7 @@ pub(super) fn chflagsat(s: &Sleepable, fd: u64, path: u64, flags: u64, atflag: u
     let p = process()?;
     setattr(
         s,
-        &*target(s, &p, fd, path, atflag, &crate::capsicum::rights::CHFLAGSAT)?,
+        &target(s, &p, fd, path, atflag, &crate::capsicum::rights::CHFLAGSAT)?,
         &flags_of(flags)?,
     )
 }
@@ -626,7 +637,7 @@ pub(super) fn revoke(s: &Sleepable, path: u64) -> SysResult {
 pub(super) fn fchflags(s: &Sleepable, fd: u64, flags: u64) -> SysResult {
     setattr(
         s,
-        &*fd_vnode(s, fd, &crate::capsicum::rights::FCHFLAGS)?,
+        &fd_vnode(s, fd, &crate::capsicum::rights::FCHFLAGS)?,
         &flags_of(flags)?,
     )
 }
@@ -654,8 +665,34 @@ pub(super) fn truncate(s: &Sleepable, path: u64, len: u64) -> SysResult {
             return Err(Errno::EISDIR);
         }
         vfs::acl::access(s, &v, crate::fs::cred(s), vfs::ops::VWRITE)?;
+    } else if v.kind() == vfs::Kind::Regular && past_limit(&v, &size) {
+        // Whoever may not write it hears of that, and gets no signal.
+        vfs::acl::access(s, &v, crate::fs::cred(s), vfs::ops::VWRITE)?;
     }
+    truncate_limit(&v, &size)?;
     setattr(s, &v, &size)
+}
+
+/// Whether a size is more than `RLIMIT_FSIZE` lets a file have, on a file system that asks
+/// (`vn_rlimit_trunc` in FreeBSD's UFS, tmpfs, msdosfs and fusefs; not its ZFS).
+fn past_limit(v: &Vnode, a: &SetAttr) -> bool {
+    let limit = || {
+        crate::proc::Process::with_current(|p| p.limit_cur(abi::resource::rlimit::FSIZE))
+            .unwrap_or(abi::resource::RLIM_INFINITY)
+    };
+    !v.mount().limits_writes() && a.size.is_some_and(|n| n > limit())
+}
+
+/// `EFBIG`, with `SIGXFSZ`, for a regular file's size [`past_limit`]. A read-only mount is told
+/// of first.
+fn truncate_limit(v: &Vnode, a: &SetAttr) -> Result<(), Errno> {
+    if v.kind() != vfs::Kind::Regular || !past_limit(v, a) {
+        return Ok(());
+    }
+    if v.mount().read_only() {
+        return Err(Errno::EROFS);
+    }
+    crate::fs::file::rlimit_fsize(a.size.unwrap_or(0))
 }
 
 /// `ftruncate(fd, length)`: the file must be open for writing.
@@ -677,15 +714,27 @@ pub(super) fn ftruncate(s: &Sleepable, fd: u64, len: u64) -> SysResult {
         return Err(Errno::EINVAL);
     }
     // Open for writing is permission enough (FreeBSD checks the open).
-    vfs::ops::setattr(s, v, &size_of_len(len)?, &vfs::Cred::root(), false)?;
+    let size = size_of_len(len)?;
+    truncate_limit(v, &size)?;
+    let who = if v.mount().tracks_opens() {
+        // One whose opens are told of knows whose this is (`f_cred`).
+        crate::fs::cred(s)
+    } else {
+        &vfs::Cred::root()
+    };
+    v.checked(s, vfs::ops::setattr(s, v, &size, who, false))?;
     Ok(0)
 }
 
-/// `fsync(fd)` and `fdatasync(fd)`: the file's dirty pages and its
+/// `fsync(fd)` and `fdatasync(fd)` (`data_only`): the file's dirty pages and its
 /// metadata go to the disk.
-pub(super) fn fsync(s: &Sleepable, fd: u64) -> SysResult {
+pub(super) fn fsync(s: &Sleepable, fd: u64, data_only: bool) -> SysResult {
     let v = fd_vnode(s, fd, &crate::capsicum::rights::FSYNC)?;
-    v.fsync(s)?;
+    if data_only {
+        v.fdatasync(s)?;
+    } else {
+        v.fsync(s)?;
+    }
     Ok(0)
 }
 
@@ -777,13 +826,13 @@ fn option_flags(opts: &[MountOption], mut flags: u64) -> u64 {
 }
 
 /// `vfs.usermount`: whether a user outside any jail may mount and unmount a file system of a type
-/// that delegates its administration (`VFCF_DELEGADMIN`: ZFS, which asks `zfs allow`). FreeBSD's
-/// knob lets users mount any type, each type guarding itself; here only those that say they do.
+/// that delegates its administration (`VFCF_DELEGADMIN`: ZFS, which asks `zfs allow`) or says it
+/// guards itself (fusefs). FreeBSD's knob lets users mount any type.
 pub(crate) static USERMOUNT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
-/// Whether `fstype` (a type's name, maybe with its NUL) delegates its administration.
-fn delegates_administration(fstype: &[u8]) -> bool {
-    vfs::types::find(fstype).is_some_and(|e| e.flags() & abi::mount::VFCF_DELEGADMIN != 0)
+/// Whether `fstype` (a type's name, maybe with its NUL) lets users mount it.
+fn users_may_mount(fstype: &[u8]) -> bool {
+    vfs::types::find(fstype).is_some_and(|e| e.users_may_mount())
 }
 
 /// `nmount(iov, iovcnt, flags)`: tmpfs (with `mode`, `uid`, and `gid`),
@@ -934,7 +983,7 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
         let delegated = flags & abi::mount::MNT_UPDATE == 0
             && !p.cred().jailed()
             && USERMOUNT.load(core::sync::atomic::Ordering::Relaxed) != 0
-            && delegates_administration(fstype);
+            && users_may_mount(fstype);
         if !delegated {
             return Err(Errno::EPERM);
         }
@@ -1486,7 +1535,7 @@ pub(super) fn unmount(s: &Sleepable, path_ptr: u64, flags: u64) -> SysResult {
         Arc::clone(v.mount())
     };
     if !privileged {
-        if !delegates_administration(m.type_name().as_bytes()) {
+        if !users_may_mount(m.type_name().as_bytes()) {
             return Err(Errno::EPERM);
         }
         m.fs().user_may_unmount(s)?;
