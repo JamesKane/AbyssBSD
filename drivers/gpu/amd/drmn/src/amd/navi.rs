@@ -64,8 +64,10 @@ fn dump(a: &Amd) -> Result<(), Errno> {
     Ok(())
 }
 
-/// A sysctl for each group of registers and each step of the start.
+/// The sysctls of what it did, and of each group of registers and each step of
+/// the start.
 pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
+    crate::amd::rdna2::publish_work(t, node, a);
     if !crate::debug_enabled() {
         return;
     }

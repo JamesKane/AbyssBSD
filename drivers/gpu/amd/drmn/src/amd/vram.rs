@@ -85,7 +85,15 @@ impl VideoMemory {
             Reach::Needed | Reach::Unsaid { movable: false } => (&self.near, None),
         };
         // No buffer takes most of a pool.
+        // Past the window a run of pages is as long as the buffer lets it be.
+        const RUN: u64 = 8 << 20;
+        let whole = 1 << bytes.clamp(1, RUN).ilog2();
         let from = |pool: &Arc<VramPool>| {
+            let alignment = if Arc::ptr_eq(pool, &self.far) {
+                alignment.max(whole)
+            } else {
+                alignment
+            };
             (bytes <= pool.total() / 4)
                 .then(|| pool.alloc_at(bytes, alignment))
                 .flatten()

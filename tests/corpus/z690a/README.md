@@ -22,3 +22,5 @@ firmware, translation hubs, display (all six pipes) and graphics. The display sh
 BIOS was read too (`vbios_dump`: 43,520 bytes, `113-D5270300-KXT`); it is AMD's and is not kept here.
 
 `navi22-start.txt` is the log of its first start by hand, each step in turn, with the clocks and temperatures at rest.
+
+`navi22-render.txt` is from the first start of its render node: the test programs of `tests/graphics`, the rates of `glrate`, and the clocks and temperatures in some of its tests.

@@ -1555,6 +1555,32 @@ impl Amd {
     }
 }
 
+/// The sysctls of what the interrupts and the programs that draw have done.
+pub(crate) fn publish_work(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
+    let r = Arc::clone(a);
+    let _ = t.add_value(
+        node,
+        sysctl::Number::Auto,
+        "irq",
+        "What the interrupts have done",
+        sysctl::Value::Str(Box::new(move |out| out.push_str(&r.irq.summary()))),
+    );
+    let r = Arc::clone(a);
+    let _ = t.add_value(
+        node,
+        sysctl::Number::Auto,
+        "render",
+        "What the render node's submissions looked like",
+        sysctl::Value::Str(Box::new(move |out| {
+            let render = r.render.lock().as_ref().and_then(Weak::upgrade);
+            match render {
+                Some(render) => out.push_str(&render.summary()),
+                None => out.push_str("no render node"),
+            }
+        })),
+    );
+}
+
 /// The sysctls for `a`, under `node`: what the card is (the IP blocks it
 /// has, what its interrupts did) and, unless `hw.drmn.debug` is 0, the
 /// bring-up and probe triggers of [`debug`].
@@ -1579,14 +1605,6 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
     let _ = t.add_value(
         node,
         sysctl::Number::Auto,
-        "irq",
-        "What the interrupts have done",
-        sysctl::Value::Str(Box::new(move |out| out.push_str(&r.irq.summary()))),
-    );
-    let r = Arc::clone(a);
-    let _ = t.add_value(
-        node,
-        sysctl::Number::Auto,
         "scanout",
         "How many pictures were shown in place from system memory, not copied",
         sysctl::Value::Str(Box::new(move |out| {
@@ -1600,20 +1618,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             );
         })),
     );
-    let r = Arc::clone(a);
-    let _ = t.add_value(
-        node,
-        sysctl::Number::Auto,
-        "render",
-        "What the render node's submissions looked like",
-        sysctl::Value::Str(Box::new(move |out| {
-            let render = r.render.lock().as_ref().and_then(Weak::upgrade);
-            match render {
-                Some(render) => out.push_str(&render.summary()),
-                None => out.push_str("no render node"),
-            }
-        })),
-    );
+    publish_work(t, node, a);
     if crate::debug_enabled() {
         debug::publish(t, node, a);
     }

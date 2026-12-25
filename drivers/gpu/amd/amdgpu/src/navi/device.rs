@@ -126,6 +126,8 @@ pub fn navi22(found: &Found, vram: u64, visible: u64, gtt: u64) -> Device {
         vram_bit_width: 192,
         num_cu_per_sh: 2 * PROCESSORS,
         num_tcc_blocks: 12,
+        // Programs place their buffers by it.
+        pte_fragment_size: 4096 << crate::rdna2::vm::LARGEST_RUN,
         // The generation's: the address space, the vertex tables, the counter.
         ..raphael.info
     };
