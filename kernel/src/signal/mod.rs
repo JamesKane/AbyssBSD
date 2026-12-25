@@ -623,7 +623,7 @@ fn send_as(
         // SIGCONT continues even when caught, blocked, or ignored; SIGKILL
         // ends a stop to end the process.
         // A traced process stays stopped for its debugger.
-        let held = traced && p.job.lock().stopped != 0;
+        let held = traced && p.is_stopped();
         let continued = (sig == SIGCONT || sig == SIGKILL) && !held && p.resume(sig == SIGCONT);
         if continued && sig == SIGCONT && default {
             // It has done all it does.
@@ -637,7 +637,7 @@ fn send_as(
             // (`signotify`); a stop keeps it asleep, but for a `SIGKILL`
             // to a process not traced (`tdsendsignal`). One making a call
             // for its debugger runs, whatever the process does.
-            let stopped = p.job.lock().stopped != 0;
+            let stopped = p.is_stopped();
             let notify = target.filter(|(_, masked)| !masked).map(|(t, _)| {
                 let wake = !stopped
                     || (sig == SIGKILL && !traced)

@@ -42,8 +42,8 @@ use core::sync::atomic::{
 };
 
 use abi::errno::Errno;
+use abi::resource::WEXITED;
 use abi::resource::{RLIM_INFINITY, Rlimit, WNOHANG, WNOWAIT, exit_status, rlimit};
-use abi::resource::{WCONTINUED, WEXITED, WTRAPPED, WUNTRACED};
 use sched::lock::{LockClass, Mutex};
 use sched::{Sleepable, WaitQueue};
 use sync::{PreemptLock, SpinLock};
@@ -58,6 +58,8 @@ use crate::mm::space::{self, AddressSpace};
 use crate::signal::{Signals, ThreadSignals};
 use crate::uthread::{Name, UserThread};
 use hal::frame::UserFrame;
+use process::job::{Alone, Debugged, Job, Report};
+pub(crate) use process::job::{Mode, Suspension};
 
 /// The highest pid (`PID_MAX`); allocation wraps to 2 past it.
 pub(crate) const PID_MAX: i32 = 99_999;
@@ -570,57 +572,6 @@ impl Exit {
             Self::Signal((st & 0x7f).cast_unsigned())
         }
     }
-}
-
-/// Job control and suspension: whether the process is stopped, what its
-/// parent's `wait4` has yet to hear, and which threads are parked.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Job {
-    /// The signal that stopped the process, 0 while it runs (FreeBSD's
-    /// `P_STOPPED_SIG` and `p_xsig`).
-    pub(crate) stopped: u32,
-    /// A stop `wait4(WUNTRACED)` has not reported (FreeBSD's `P_WAITED`
-    /// clear).
-    pub(crate) stop_report: bool,
-    /// A continue `wait4(WCONTINUED)` has not reported (`P_CONTINUED`).
-    pub(crate) cont_report: bool,
-    /// The parent has heard of the stop in progress: every thread parked.
-    stop_told: bool,
-    /// The stop is for the debugger (`P_STOPPED_TRACE`).
-    pub(crate) trace: bool,
-    /// Single-threading in progress (`P_STOPPED_SINGLE`).
-    single: Option<Single>,
-    /// Threads parked at the boundary or in a sleep (`p_suspcount`).
-    parked: usize,
-}
-
-/// Single-threading (FreeBSD's `thread_single` modes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mode {
-    /// The other threads leave (`SINGLE_EXIT`).
-    Exit,
-    /// The other threads park at the user boundary (`SINGLE_BOUNDARY`).
-    Boundary,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Single {
-    /// The thread that wants to be alone.
-    by: i32,
-    mode: Mode,
-}
-
-/// What holds a thread back at the boundary or in a sleep.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Suspension {
-    /// Nothing.
-    None,
-    /// The process is stopped: park, in place in a sleep.
-    Stop,
-    /// Another thread is single-threading: at the boundary, leave (`Exit`)
-    /// or park (`Boundary`); a sleep ends with `EINTR` or `ERESTART` to get
-    /// there.
-    Single(Mode),
 }
 
 /// `kern.maxfilesperproc`'s value at boot: the most `RLIMIT_NOFILE` may
@@ -1844,14 +1795,13 @@ impl Process {
 
     /// Single-threading to exit is under way (`P_SINGLE_EXIT`).
     pub(crate) fn exiting_single(&self) -> bool {
-        self.job.lock().single.is_some_and(|x| x.mode == Mode::Exit)
+        self.job.lock().is_exiting()
     }
 
     /// It is stopped for its debugger, every thread, and the debugger
     /// has waited for the stop (`proc_can_ptrace`'s test).
     pub(crate) fn trace_stopped_and_waited(&self) -> bool {
-        let job = self.job.lock();
-        job.trace && job.stopped != 0 && job.stop_told && !job.stop_report
+        self.job.lock().is_debuggers()
     }
 
     /// Where `mmap` without an address starts looking.
@@ -2691,27 +2641,15 @@ impl Process {
             return Suspension::None;
         }
         let job = self.job.lock();
-        if job.single.is_none() && job.stopped == 0 {
+        // `PT_SUSPEND` holds it only as long as there is a debugger.
+        let dbg = Debugged {
+            held: t.dbg.has(crate::ptrace::tdb::SUSPEND) && self.is_traced(),
+            exiting: t.dbg.has(crate::ptrace::tdb::EXIT),
+        };
+        if job.is_idle() {
             self.suspending.store(false, Ordering::Relaxed);
         }
-        match job.single {
-            // A thread reporting its exit to its debugger waits for it
-            // (`TDB_EXIT` stops even then).
-            Some(x)
-                if x.by != t.tid()
-                    && x.mode == Mode::Exit
-                    && job.trace
-                    && job.stopped != 0
-                    && t.dbg.has(crate::ptrace::tdb::EXIT) =>
-            {
-                Suspension::Stop
-            }
-            Some(x) if x.by != t.tid() => Suspension::Single(x.mode),
-            _ if job.stopped != 0 => Suspension::Stop,
-            // Held by its debugger (`PT_SUSPEND`).
-            _ if self.is_traced() && t.dbg.has(crate::ptrace::tdb::SUSPEND) => Suspension::Stop,
-            _ => Suspension::None,
-        }
+        job.suspension(t.tid(), dbg)
     }
 
     /// Parks the current thread `t` until the stop or single-threading
@@ -2723,7 +2661,7 @@ impl Process {
     /// [`park`](Self::park), or until `early` holds (a stopped thread's
     /// debugger has a request for it).
     pub(crate) fn park_until(&self, s: &Sleepable, t: &UserThread, early: impl Fn() -> bool) {
-        self.job.lock().parked += 1;
+        self.job.lock().park();
         self.suspension_changed();
         self.stop_wait.wait_until(s, || {
             early()
@@ -2732,35 +2670,28 @@ impl Process {
                     Suspension::None | Suspension::Single(Mode::Exit)
                 )
         });
-        self.job.lock().parked -= 1;
+        self.job.lock().unpark();
     }
 
     /// After a thread parked or left: a stop every thread has reached is
     /// reported to the parent (once; FreeBSD's `thread_stopped`), and a
     /// single-threading thread looks again.
     fn suspension_changed(&self) {
-        let (told, single) = {
+        let changed = {
             let mut job = self.job.lock();
-            let n = self.threads.lock().len();
-            let tell = job.stopped != 0 && !job.stop_told && job.parked >= n;
-            if tell {
-                job.stop_told = true;
-            }
-            (
-                tell.then_some((job.stopped, job.trace)),
-                job.single.is_some(),
-            )
+            let threads = self.threads.lock().len();
+            job.changed(threads)
         };
-        if let Some((sig, trace)) = told {
+        if let Some(stop) = changed.tell {
             // A traced process's stops are its debugger's (`CLD_TRAPPED`).
-            let code = if trace || self.is_traced() {
+            let code = if stop.trace || self.is_traced() {
                 abi::signal::code::CLD_TRAPPED
             } else {
                 abi::signal::code::CLD_STOPPED
             };
-            crate::signal::notify_parent(self, code, sig.cast_signed());
+            crate::signal::notify_parent(self, code, stop.sig.cast_signed());
         }
-        if single {
+        if changed.wake_single {
             self.single_wait.wake_all();
         }
     }
@@ -2771,11 +2702,7 @@ impl Process {
     pub(crate) fn set_trace_stop(&self, sig: u32) {
         let mut job = self.job.lock();
         self.suspending.store(true, Ordering::Relaxed);
-        job.stopped = sig;
-        job.trace = true;
-        job.stop_report = true;
-        job.cont_report = false;
-        job.stop_told = false;
+        job.begin_stop(sig, true);
     }
 
     /// Tells every thread but `t` (the reporting one, which parks itself)
@@ -2795,16 +2722,12 @@ impl Process {
     /// A stopped thread ran for its debugger and stops again: the stop is
     /// reported again once every thread is stopped (`thread_stopped`).
     pub(crate) fn rearm_stop(&self) {
-        let mut job = self.job.lock();
-        if job.stopped != 0 {
-            job.stop_told = false;
-            job.stop_report = true;
-        }
+        self.job.lock().rearm();
     }
 
     /// Tells the parent the process goes on (`childproc_continued`).
     pub(crate) fn report_continued(&self) {
-        self.job.lock().cont_report = true;
+        self.job.lock().set_continued();
         crate::signal::notify_parent(
             self,
             abi::signal::code::CLD_CONTINUED,
@@ -2815,13 +2738,7 @@ impl Process {
     /// Ends any stop (`ptrace_unsuspend`): every thread goes on, those
     /// its debugger holds excepted.
     pub(crate) fn end_stop(&self) {
-        {
-            let mut job = self.job.lock();
-            job.stopped = 0;
-            job.trace = false;
-            job.stop_report = false;
-            job.stop_told = false;
-        }
+        self.job.lock().end_stop();
         self.stop_wait.wake_all();
     }
 
@@ -2831,10 +2748,7 @@ impl Process {
         {
             let mut job = self.job.lock();
             self.suspending.store(true, Ordering::Relaxed);
-            job.stopped = sig;
-            job.stop_report = true;
-            job.cont_report = false;
-            job.stop_told = false;
+            job.begin_stop(sig, false);
         }
         self.each_thread(|o| {
             if o.tid() != t.tid() {
@@ -2853,16 +2767,11 @@ impl Process {
     pub(crate) fn single(&self, s: &Sleepable, t: &UserThread, mode: Mode) -> Result<(), Errno> {
         {
             let mut job = self.job.lock();
-            if self.threads.lock().len() == 1 && job.single.is_none() {
-                return Ok(());
-            }
-            match &mut job.single {
-                Some(x) if x.by != t.tid() => return Err(Errno::ERESTART),
-                Some(x) => x.mode = mode,
-                None => {
-                    self.suspending.store(true, Ordering::Relaxed);
-                    job.single = Some(Single { by: t.tid(), mode });
-                }
+            let threads = self.threads.lock().len();
+            match job.single(t.tid(), mode, threads) {
+                Alone::Already => return Ok(()),
+                Alone::Another => return Err(Errno::ERESTART),
+                Alone::Wait => self.suspending.store(true, Ordering::Relaxed),
             }
         }
         // Parked threads look again (to leave, for `Exit`); the others
@@ -2876,32 +2785,24 @@ impl Process {
         });
         // Waiting, it counts as stopped, as FreeBSD's suspends itself in
         // `thread_single`: a debugger's stop of the others is complete.
-        self.job.lock().parked += 1;
+        self.job.lock().park();
         self.suspension_changed();
         self.single_wait.wait_until(s, || {
-            let parked = self.job.lock().parked;
-            let n = self.threads.lock().len();
-            match mode {
-                Mode::Exit => n == 1,
-                Mode::Boundary => parked >= n,
-            }
+            let job = self.job.lock();
+            job.is_alone(self.threads.lock().len())
         });
-        self.job.lock().parked -= 1;
+        let mut job = self.job.lock();
+        job.unpark();
         if mode == Mode::Exit {
             // Alone for good: nothing is left to hold back.
-            self.job.lock().single = None;
+            job.end_single(t.tid());
         }
         Ok(())
     }
 
     /// Ends `t`'s single-threading: parked threads go on.
     pub(crate) fn end_single(&self, t: &UserThread) {
-        {
-            let mut job = self.job.lock();
-            if job.single.is_some_and(|x| x.by == t.tid()) {
-                job.single = None;
-            }
-        }
+        self.job.lock().end_single(t.tid());
         self.stop_wait.wake_all();
     }
 
@@ -3173,12 +3074,12 @@ impl Process {
         for q in untraced {
             crate::ptrace::forget(&q);
             if crate::ptrace::KILL_ON_DEBUGGER_EXIT.load(Ordering::Relaxed) {
-                q.job.lock().trace = false;
+                q.job.lock().forget_debugger();
                 let _ = crate::signal::post(
                     &q,
                     crate::signal::user_info(abi::signal::SIGKILL, 0, abi::signal::code::SI_KERNEL),
                 );
-            } else if q.job.lock().stopped != 0 {
+            } else if q.is_stopped() {
                 crate::signal::discard_process(&q, abi::signal::SIGTRAP);
                 q.end_stop();
             }
@@ -3198,9 +3099,7 @@ impl Process {
         // hang up and continue: nothing could ever continue it otherwise
         // (FreeBSD's `orphanpg`).
         for g in groups {
-            let stopped = all()
-                .iter()
-                .any(|p| p.pgid() == g && p.job.lock().stopped != 0);
+            let stopped = all().iter().any(|p| p.pgid() == g && p.is_stopped());
             if stopped && pgrp_orphaned(g) {
                 crate::signal::post_group(g, abi::signal::SIGHUP);
                 crate::signal::post_group(g, abi::signal::SIGCONT);
@@ -3281,8 +3180,7 @@ impl Process {
     /// Whether it is stopped, by a signal or for its debugger
     /// (`P_STOPPED_SIG | P_STOPPED_TRACE`).
     pub(crate) fn is_stopped(&self) -> bool {
-        let job = self.job.lock();
-        job.stopped != 0 || job.trace
+        self.job.lock().is_stopped()
     }
 
     /// Wakes `pdwait` sleepers on its process descriptor.
@@ -3342,41 +3240,11 @@ impl Process {
     /// `options` (`wait6_check_alive`), cleared unless `WNOWAIT`; the
     /// tree is locked.
     fn alive_report(&self, options: u32) -> Option<Waited> {
-        let mut job = self.job.lock();
-        // A traced process's stop, once every thread is stopped
-        // (`WTRAPPED`).
-        if options & WTRAPPED != 0
-            && self.is_traced()
-            && job.stopped != 0
-            && job.stop_told
-            && job.stop_report
-        {
-            if options & WNOWAIT == 0 {
-                job.stop_report = false;
-            }
-            return Some(Waited {
-                trapped: true,
-                ..Waited::new(self.pid, (job.stopped.cast_signed() << 8) | 0o177)
-            });
-        }
-        if options & WUNTRACED != 0 && job.stopped != 0 && job.stop_report {
-            if options & WNOWAIT == 0 {
-                job.stop_report = false;
-            }
-            // WIFSTOPPED: the signal, then 0177.
-            return Some(Waited::new(
-                self.pid,
-                (job.stopped.cast_signed() << 8) | 0o177,
-            ));
-        }
-        if options & WCONTINUED != 0 && job.cont_report {
-            if options & WNOWAIT == 0 {
-                job.cont_report = false;
-            }
-            // WIFCONTINUED: SIGCONT's number.
-            return Some(Waited::new(self.pid, abi::signal::SIGCONT.cast_signed()));
-        }
-        None
+        let report = self.job.lock().report(options, self.is_traced())?;
+        Some(Waited {
+            trapped: matches!(report, Report::Trapped(_)),
+            ..Waited::new(self.pid, report.status())
+        })
     }
 
     /// Where exec put the randomized parts of the image.
@@ -3387,14 +3255,8 @@ impl Process {
     /// Ends a stop (for `SIGCONT`, reported to `wait4(WCONTINUED)` if
     /// `report`). Returns whether the process was stopped.
     pub(crate) fn resume(&self, report: bool) -> bool {
-        {
-            let mut job = self.job.lock();
-            if job.stopped == 0 {
-                return false;
-            }
-            job.stopped = 0;
-            job.stop_report = false;
-            job.cont_report = report;
+        if !self.job.lock().resume(report) {
+            return false;
         }
         self.stop_wait.wake_all();
         true

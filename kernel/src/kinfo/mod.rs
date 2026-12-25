@@ -396,18 +396,15 @@ fn fill_process(s: &Sleepable, p: &Process, k: &mut KinfoProc) {
     k.ki_nice = i8::try_from(p.nice.load(core::sync::atomic::Ordering::Relaxed)).unwrap_or(0);
     // `KW_EXITCODE(p_xexit, p_xsig)`: a stopped process's signal, or how
     // a zombie ended.
-    let (stop, trace_stop) = {
-        let job = p.job.lock();
-        (job.stopped, job.trace)
-    };
-    if stop != 0 {
+    let stop = p.job.lock().stop();
+    if let Some(stop) = stop {
         k.ki_flag |= P_STOPPED_SIG;
+        if stop.trace {
+            k.ki_flag |= P_STOPPED_TRACE;
+        }
     }
-    if trace_stop {
-        k.ki_flag |= P_STOPPED_TRACE;
-    }
-    k.ki_xstat = if stop != 0 {
-        u16::try_from(stop).unwrap_or(0)
+    k.ki_xstat = if let Some(stop) = stop {
+        u16::try_from(stop.sig).unwrap_or(0)
     } else if p.is_zombie() {
         u16::try_from(p.wait_status() & 0xffff).unwrap_or(0)
     } else {
@@ -469,7 +466,7 @@ fn fill_thread(p: &Process, ut: &UserThread, per_thread: bool, k: &mut KinfoProc
     } else {
         wchan
     };
-    let stopped = p.job.lock().stopped != 0;
+    let stopped = p.is_stopped();
     if !p.is_zombie() {
         k.ki_stat = match r.state {
             sched::State::New => SIDL,

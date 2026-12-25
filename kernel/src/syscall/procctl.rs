@@ -562,7 +562,7 @@ fn reap_getpids(p: &Process, rp: &ReaperPids) -> Result<(), Errno> {
         if d.reaper {
             pi.pi_flags |= REAPER_PIDINFO_REAPER;
         }
-        if q.job.lock().stopped != 0 {
+        if q.is_stopped() {
             pi.pi_flags |= REAPER_PIDINFO_STOPPED;
         }
         if q.is_zombie() {
