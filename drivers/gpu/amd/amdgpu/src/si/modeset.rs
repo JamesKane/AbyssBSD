@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: MIT
+// Copyright 2007-11 Advanced Micro Devices, Inc.
+// Copyright 2008 Red Hat Inc.
+// Copyright 2015 Advanced Micro Devices, Inc.
+// Copyright (c) 2026 The AbyssBSD Project
+//! Setting a mode on a `DisplayPort` output (`atombios_crtc.c`,
+//! `atombios_encoders.c`, `atombios_dp.c`, in the order of `dce_v6_0.c`): the
+//! clocks, the timing, the encoder and the wires are set by the video BIOS's
+//! command tables, and the link is trained by the shared `displayport`
+//! library.
+//!
+//! Only what a D700's video BIOS has is done: one version of each table, and
+//! no external clock for the links. All take theirs from one generator, which
+//! runs the display engine too: it stays as the firmware set it, spread or
+//! not, and a pixel clock is a ratio of it. So the table for the pixel clock
+//! wants no dividers, and the reference's, which it works out, are not used.
+
+use displayport::aux::Aux;
+use displayport::dpcd::{Caps, Drive, Rate};
+use displayport::link::{Limits, Link};
+use displayport::train::{self, Pattern, Source, train, wake};
+use kms_check::Mode;
+
+use super::outputs::{Output, SideChannel};
+use super::survey::DISPLAY_OFFSETS;
+use crate::atom::{self, Interpreter};
+use crate::regs::Window;
+use crate::vbios::Image;
+
+/// Dword index in the first controller.
+const DEPTH_CONTROL: u32 = 0x1bf2;
+/// `CRTC0_PIXEL_RATE_CNTL`, and the ratio's two halves after it; each
+/// controller's are four on.
+const PIXEL_RATE: u32 = 0x140;
+/// `UNIPHY_PLL_CONTROL2` of the first wires, which has their clock's source;
+/// each output's is sixteen on.
+const WIRES_SOURCE: u32 = 0x1987;
+/// `ATOM_PPLL0`, `ENCODER_REFCLK_SRC_DCPLL`: the generator.
+const GENERATOR: u8 = 2;
+
+/// The pixel clock's ratio for controller `controller`, and where each
+/// output's wires take their clock from, as (dword index, value). Reads only.
+pub fn clocking(
+    registers: &dyn Window,
+    controller: usize,
+) -> impl Iterator<Item = (u32, u32)> + '_ {
+    let rate = (0..6)
+        .zip((PIXEL_RATE..).step_by(4))
+        .find(|(n, _)| *n == controller)
+        .map(|(_, at)| at..at + 3);
+    rate.into_iter()
+        .flatten()
+        .chain((WIRES_SOURCE..).step_by(16).take(6))
+        .map(|r| (r, registers.read32(r as usize * 4)))
+}
+
+/// A command table: where it is in the list, and the version whose parameters
+/// this knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Table(usize, [u8; 2]);
+
+const ENCODER: Table = Table(4, [1, 4]);
+const PIXEL_CLOCK: Table = Table(12, [1, 6]);
+const POWER_GATE: Table = Table(13, [2, 1]);
+const SCALER: Table = Table(33, [1, 1]);
+const BLANK: Table = Table(34, [1, 1]);
+const ENABLE: Table = Table(35, [1, 1]);
+const OVERSCAN: Table = Table(40, [1, 1]);
+const SOURCE: Table = Table(42, [1, 2]);
+const HOLD: Table = Table(44, [1, 1]);
+const TIMING: Table = Table(49, [2, 3]);
+const TRANSMITTER: Table = Table(76, [1, 5]);
+
+const TABLES: [Table; 11] = [
+    ENCODER,
+    PIXEL_CLOCK,
+    POWER_GATE,
+    SCALER,
+    BLANK,
+    ENABLE,
+    OVERSCAN,
+    SOURCE,
+    HOLD,
+    TIMING,
+    TRANSMITTER,
+];
+
+/// What the encoder's table is asked to do.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum Encoder {
+    TrainingStart = 0x08,
+    PatternOne = 0x09,
+    PatternTwo = 0x0a,
+    TrainingComplete = 0x0b,
+    VideoOff = 0x0c,
+    VideoOn = 0x0d,
+    SetUp = 0x0f,
+    PanelMode = 0x10,
+    PatternThree = 0x13,
+}
+
+/// And the transmitter's.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum Wires {
+    Disable = 0,
+    Enable = 1,
+    Drive = 11,
+}
+
+/// Why modes cannot be set on this GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unknown {
+    /// A table is absent, or of another version (its place, and the version).
+    Table(usize, Option<[u8; 2]>),
+    /// The links have an external clock.
+    LinkClock,
+}
+
+/// Whether this knows how to set modes with `image`'s tables.
+///
+/// # Errors
+///
+/// [`Unknown`].
+pub fn known(image: &Image) -> Result<(), Unknown> {
+    /// `ATOM_FIRMWARE_INFO`, and its `usUniphyDPModeExtClkFreq`.
+    const FIRMWARE_INFO: usize = 4;
+    const LINK_CLOCK: usize = 86;
+    for Table(index, version) in TABLES {
+        let there = image
+            .command_table(index)
+            .and_then(|at| image.bytes.get(at + 2..at + 4))
+            .map(|v| [v[0], v[1]]);
+        if there != Some(version) {
+            return Err(Unknown::Table(index, there));
+        }
+    }
+    let clock = image
+        .data_table(FIRMWARE_INFO)
+        .and_then(|at| image.bytes.get(at + LINK_CLOCK..at + LINK_CLOCK + 2));
+    if clock != Some(&[0, 0]) {
+        return Err(Unknown::LinkClock);
+    }
+    Ok(())
+}
+
+/// Why a mode was not set, or shows nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The output's encoder is none of a D700's.
+    Encoder(u16),
+    /// The mode is one the controller is not given.
+    Mode,
+    /// A table stopped. What it set up is not to be relied on.
+    Table(usize, atom::Error),
+    /// The mode is set, and the monitor has no link.
+    Link(train::Error<NoError>),
+}
+
+/// The transmitter's failures are kept by [`Path`] until the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoError {}
+
+/// From a controller to an output, with a monitor at its end.
+#[allow(missing_debug_implementations, reason = "it holds a register window")]
+pub struct Path<'a, B: atom::Io> {
+    pub image: &'a Image,
+    pub registers: &'a dyn Window,
+    pub bios: &'a B,
+    pub controller: u8,
+    pub output: Output,
+    /// What the monitor's receiver can do.
+    pub receiver: Caps,
+    /// The monitor's bits for each colour, if it says.
+    pub depth: Option<u8>,
+}
+
+/// Bytes as a table's parameter.
+const fn word(a: u8, b: u8, c: u8, d: u8) -> u32 {
+    u32::from_le_bytes([a, b, c, d])
+}
+
+const fn halves(low: u16, high: u16) -> u32 {
+    low as u32 | (high as u32) << 16
+}
+
+/// A clock as the tables have it, in 10 kHz. Every mode's and link's fits.
+fn tens(khz: u32) -> u16 {
+    u16::try_from(khz / 10).unwrap_or(u16::MAX)
+}
+
+/// The encoder and the wires of an output, at one link and pixel clock.
+struct Transmitter<'a, 'p, B: atom::Io> {
+    path: &'p Path<'a, B>,
+    /// The encoder block, whose number the wires share: each is wired to one.
+    block: u8,
+    pixel_khz: u32,
+    link: core::cell::Cell<Link>,
+    failed: core::cell::Cell<Option<Error>>,
+}
+
+impl<B: atom::Io> Path<'_, B> {
+    fn run(&self, table: Table, parameters: &[u32]) -> Result<(), Error> {
+        let mut all = [0; 16];
+        for (to, from) in all.iter_mut().zip(parameters) {
+            *to = *from;
+        }
+        Interpreter::new(self.image, self.bios)
+            .run(table.0, &mut all)
+            .map_err(|e| Error::Table(table.0, e))
+    }
+
+    /// A table that takes the controller and one byte more.
+    fn switch(&self, table: Table, value: u8) -> Result<(), Error> {
+        self.run(table, &[word(self.controller, value, 0, 0)])
+    }
+
+    /// `dce_v6_0_pick_dig_encoder`.
+    fn block(&self) -> Result<u8, Error> {
+        let second = match self.output.encoder >> 8 & 7 {
+            1 => 0,
+            2 => 1,
+            _ => return Err(Error::Encoder(self.output.encoder)),
+        };
+        match self.output.encoder & 0xff {
+            0x1e => Ok(second),
+            0x20 => Ok(2 + second),
+            0x21 => Ok(4 + second),
+            _ => Err(Error::Encoder(self.output.encoder)),
+        }
+    }
+
+    /// What the wires can carry for this monitor.
+    fn limits(&self) -> Limits {
+        Limits::of(&self.receiver, Rate::Hbr2, 4, 4)
+    }
+
+    /// Whether the wires can carry `mode`, and the tables can say it.
+    #[must_use]
+    pub fn carries(&self, mode: &Mode) -> bool {
+        self.link_for(mode).is_some()
+    }
+
+    fn bits(&self) -> u32 {
+        if self.depth == Some(6) { 18 } else { 24 }
+    }
+
+    fn link_for(&self, mode: &Mode) -> Option<Link> {
+        /// Interlaced, or each line twice.
+        const NOT_PLAIN: u32 = abi::drm::DRM_MODE_FLAG_INTERLACE | abi::drm::DRM_MODE_FLAG_DBLSCAN;
+        let ordered = |a: u16, b: u16, c: u16, d: u16| a > 0 && a <= b && b < c && c <= d;
+        let sound = ordered(mode.hdisplay, mode.hsync_start, mode.hsync_end, mode.htotal)
+            && ordered(mode.vdisplay, mode.vsync_start, mode.vsync_end, mode.vtotal)
+            && mode.flags & NOT_PLAIN == 0
+            && (1..=655_350).contains(&mode.clock_khz);
+        if !sound {
+            return None;
+        }
+        displayport::link::pick_link(mode.clock_khz, self.bits() * 2, self.limits())
+    }
+
+    fn transmitter(&self, block: u8, pixel_khz: u32, link: Link) -> Transmitter<'_, '_, B> {
+        Transmitter {
+            path: self,
+            block,
+            pixel_khz,
+            link: core::cell::Cell::new(link),
+            failed: core::cell::Cell::new(None),
+        }
+    }
+
+    fn side_channel(&self) -> SideChannel<'_, B> {
+        SideChannel {
+            image: self.image,
+            bios: self.bios,
+            output: self.output,
+        }
+    }
+
+    /// Sets `mode`: the picture goes, `surface` is called while the controller
+    /// is off to say what it is to show, and the picture comes back when the
+    /// link is trained. The link that carries it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`]. For [`Error::Mode`] and [`Error::Encoder`] nothing was
+    /// written. After [`Error::Link`] the controller runs the mode, and the
+    /// monitor shows nothing.
+    pub fn set(&self, mode: &Mode, surface: &dyn Fn()) -> Result<Link, Error> {
+        let block = self.block()?;
+        let link = self.link_for(mode).ok_or(Error::Mode)?;
+        let wires = self.transmitter(block, mode.clock_khz, link);
+        let controlled = self.run_controller(mode, &wires, surface);
+        // Not left held, whatever it shows.
+        let let_go = self.switch(HOLD, 0);
+        controlled.and(let_go)?;
+
+        let channel = self.side_channel();
+        let aux = Aux(&channel);
+        let _ = wake(&aux, true);
+        let trained = train(
+            &wires,
+            &aux,
+            &self.receiver,
+            self.limits(),
+            mode.clock_khz,
+            self.bits(),
+        );
+        wires.encoder(Encoder::VideoOn);
+        match wires.failed.get() {
+            Some(error) => Err(error),
+            None => trained.map_err(Error::Link),
+        }
+    }
+
+    /// Turns the output off: the picture is to go to another.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`].
+    pub fn turn_off(&self, mode: &Mode) -> Result<(), Error> {
+        let block = self.block()?;
+        let link = self.link_for(mode).ok_or(Error::Mode)?;
+        let wires = self.transmitter(block, mode.clock_khz, link);
+        wires.turn_off();
+        wires.failed.get().map_or(Ok(()), Err)
+    }
+
+    /// Has the controller run `mode`, held, with the encoder and wires off.
+    fn run_controller(
+        &self,
+        mode: &Mode,
+        wires: &Transmitter<'_, '_, B>,
+        surface: &dyn Fn(),
+    ) -> Result<(), Error> {
+        /// `ASIC_INT_DIG1_ENCODER_ID` and the others'.
+        const SOURCES: [u8; 6] = [0x03, 0x09, 0x0a, 0x0b, 0x0c, 0x0d];
+        const TRUNCATE: u32 = 1 << 0;
+        const TO_EIGHT: u32 = 1 << 4;
+        let c = self.controller;
+        let (Some(offset), Some(source)) = (
+            DISPLAY_OFFSETS.get(usize::from(c)),
+            SOURCES.get(usize::from(wires.block)),
+        ) else {
+            return Err(Error::Mode);
+        };
+
+        self.run(SOURCE, &[word(c, *source, 0, 0)])?;
+        // What comes of the colour table has more bits than the wires.
+        let depth = match self.bits() {
+            18 => TRUNCATE,
+            _ => TRUNCATE | TO_EIGHT,
+        };
+        self.registers
+            .write32((DEPTH_CONTROL + offset) as usize * 4, depth);
+
+        self.switch(POWER_GATE, 0)?;
+        self.switch(HOLD, 1)?;
+        self.switch(BLANK, 1)?;
+        self.switch(ENABLE, 0)?;
+
+        self.run(
+            PIXEL_CLOCK,
+            &[
+                u32::from(tens(mode.clock_khz)) | u32::from(c) << 24,
+                0,
+                word(GENERATOR, self.encoder_kind(), 0, 0),
+                0,
+            ],
+        )?;
+        self.run(TIMING, &timing(mode, c))?;
+        surface();
+        self.run(OVERSCAN, &[0, 0, word(c, 0, 0, 0)])?;
+        self.switch(SCALER, 0)?;
+
+        wires.turn_off();
+
+        self.switch(ENABLE, 1)?;
+        self.switch(BLANK, 0)
+    }
+
+    #[allow(clippy::cast_possible_truncation, reason = "the object's number")]
+    fn encoder_kind(&self) -> u8 {
+        self.output.encoder as u8
+    }
+}
+
+/// `amdgpu_atombios_crtc_set_dtd_timing`.
+fn timing(m: &Mode, controller: u8) -> [u32; 6] {
+    const HORIZONTAL_LOW: u16 = 1 << 1;
+    const VERTICAL_LOW: u16 = 1 << 2;
+    let mut sync = 0;
+    if m.flags & abi::drm::DRM_MODE_FLAG_NHSYNC != 0 {
+        sync |= HORIZONTAL_LOW;
+    }
+    if m.flags & abi::drm::DRM_MODE_FLAG_NVSYNC != 0 {
+        sync |= VERTICAL_LOW;
+    }
+    // In order, by `Path::link_for`.
+    [
+        halves(m.hdisplay, m.htotal - m.hdisplay),
+        halves(m.vdisplay, m.vtotal - m.vdisplay),
+        halves(m.hsync_start - m.hdisplay, m.hsync_end - m.hsync_start),
+        halves(m.vsync_start - m.vdisplay, m.vsync_end - m.vsync_start),
+        // No borders.
+        halves(sync, 0),
+        word(controller, 0, 0, 0),
+    ]
+}
+
+impl<B: atom::Io> Transmitter<'_, '_, B> {
+    /// Keeps the first failure.
+    fn note(&self, result: Result<(), Error>) {
+        if let Err(e) = result
+            && self.failed.get().is_none()
+        {
+            self.failed.set(Some(e));
+        }
+    }
+
+    fn turn_off(&self) {
+        self.encoder(Encoder::VideoOff);
+        // A monitor that was pulled out does not hear it.
+        let channel = self.path.side_channel();
+        let _ = wake(&Aux(&channel), false);
+        self.wires(Wires::Disable, 0);
+    }
+
+    /// `amdgpu_atombios_encoder_setup_dig_encoder`.
+    fn encoder(&self, action: Encoder) {
+        const SIX_BITS: u8 = 1;
+        const EIGHT_BITS: u8 = 2;
+        let link = self.link.get();
+        let rate = match link.rate {
+            Rate::Rbr => 0,
+            Rate::Hbr => 1,
+            Rate::Hbr2 | Rate::Hbr3 => 2,
+        };
+        let depth = if self.path.bits() == 18 {
+            SIX_BITS
+        } else {
+            EIGHT_BITS
+        };
+        let [low, high] = tens(self.pixel_khz).to_le_bytes();
+        self.note(self.path.run(
+            ENCODER,
+            &[
+                word(low, high, rate | self.block << 4, action as u8),
+                // Both the mode `DisplayPort` and an external panel are 0.
+                word(0, link.lanes, depth, self.path.output.pin + 1),
+            ],
+        ));
+    }
+
+    /// `amdgpu_atombios_encoder_setup_dig_transmitter`.
+    fn wires(&self, action: Wires, drive: u8) {
+        const COHERENT: u8 = 1 << 1;
+        let link = self.link.get();
+        let [low, high] = tens(link.rate.khz()).to_le_bytes();
+        let plug = (self.path.output.pin + 1) << 4;
+        #[allow(clippy::cast_possible_truncation, reason = "the object's number")]
+        let connector = self.path.output.connector as u8;
+        self.note(self.path.run(
+            TRANSMITTER,
+            &[
+                word(low, high, self.block, action as u8),
+                word(link.lanes, connector, 0, COHERENT | GENERATOR << 2 | plug),
+                word(1 << self.block, drive, 0, 0),
+            ],
+        ));
+    }
+}
+
+impl<B: atom::Io> Source for Transmitter<'_, '_, B> {
+    type Error = NoError;
+    const THREE: bool = true;
+    const MOST_SWING: u8 = 3;
+    /// The reference says so of every link.
+    const SPREAD: bool = true;
+
+    fn start(&self, link: Link, _: bool) -> Result<(), NoError> {
+        // From another rate or other lanes, or already off.
+        self.wires(Wires::Disable, 0);
+        self.link.set(link);
+        self.encoder(Encoder::SetUp);
+        self.encoder(Encoder::PanelMode);
+        self.wires(Wires::Enable, 0);
+        self.encoder(Encoder::TrainingStart);
+        self.encoder(Encoder::PatternOne);
+        Ok(())
+    }
+
+    fn send(&self, pattern: Pattern) {
+        self.encoder(match pattern {
+            Pattern::One => Encoder::PatternOne,
+            Pattern::Two => Encoder::PatternTwo,
+            Pattern::Three => Encoder::PatternThree,
+            Pattern::Normal => Encoder::TrainingComplete,
+        });
+    }
+
+    fn drive(&self, drive: Drive) {
+        self.wires(Wires::Drive, drive.swing | drive.emphasis << 3);
+    }
+}

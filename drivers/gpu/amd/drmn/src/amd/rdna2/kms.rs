@@ -69,7 +69,7 @@ impl Display for Scanout {
         flip::hdp_flush(&w);
     }
 
-    fn show(&self, offset: usize) {
+    fn show(&self, offset: usize, _: (u32, u32)) {
         if let Some(gpu) = self.gpu.upgrade() {
             flip::flip(&Bar5(&gpu), self.base + offset as u64);
         }

@@ -40,6 +40,8 @@ pub trait Source {
     const THREE: bool;
     /// The strongest swing it has.
     const MOST_SWING: u8;
+    /// Its clock may be spread, which a sink that can take it is told.
+    const SPREAD: bool = false;
 }
 
 /// Why there is no link.
@@ -190,8 +192,14 @@ fn once<S: Source, C: Channel>(
     } else {
         0
     };
-    // No spread clock; and the coding, 8b/10b.
-    aux.write(dpcd::DOWNSPREAD_CTRL, &[0, 1])
+    const SPREAD_HALF_PERCENT: u8 = 1 << 4;
+    let spread = if S::SPREAD && caps.downspread {
+        SPREAD_HALF_PERCENT
+    } else {
+        0
+    };
+    // And the coding, 8b/10b.
+    aux.write(dpcd::DOWNSPREAD_CTRL, &[spread, 1])
         .map_err(Error::Sink)?;
     aux.write(dpcd::LINK_BW_SET, &[link.rate.code(), link.lanes | framing])
         .map_err(Error::Sink)?;

@@ -52,7 +52,7 @@ use sync::SpinLock;
 use vgapci::{Aperture, InterruptSink};
 use vm::dma::DmaCoherent;
 
-use super::display::{self, Shown, SiDisplay, Taken};
+use super::display::{self, Screen, Shown, SiDisplay, Taken};
 use super::power::{BEFORE_A_STEP_NS, FIRMWARE_DIRECTORY, SiPower};
 use super::render::{Pools, RenderCard, SiRender};
 use super::{Registers, Turn, Writing, sleep};
@@ -253,6 +253,7 @@ struct Rendering {
     card: Arc<drm::Card>,
     /// The display, if the GPU has a picture: the card is both.
     screen: Option<Arc<AmdKms>>,
+    behind: Option<Arc<Screen>>,
 }
 
 impl core::fmt::Debug for SiEngines {
@@ -426,7 +427,7 @@ impl SiEngines {
         // A picture stays as it is, if it is one that is known: the reference
         // starts the engines under it too.
         let taken = display::take_over(&gpu, None);
-        let pictures = matches!(taken, Ok(Taken::Screen(_)));
+        let pictures = matches!(taken, Ok(Taken::Screen(..)));
         if let Err(why) = taken {
             self.log(format_args!("the GPU's picture is not known: {why:x?}"));
         }
@@ -549,9 +550,9 @@ impl SiEngines {
             return false;
         };
         let monitors = self.display.look(s);
-        let screen = match display::take_over(&gpu, Some(&monitors)) {
-            Ok(Taken::Screen(screen)) => Some(screen),
-            Ok(Taken::NoPicture) => None,
+        let (screen, behind) = match display::take_over(&gpu, Some((&self.display, &monitors))) {
+            Ok(Taken::Screen(screen, behind)) => (Some(screen), Some(behind)),
+            Ok(Taken::NoPicture) => (None, None),
             Err(why) => {
                 self.log(format_args!("no render node: the GPU's picture: {why:x?}"));
                 return false;
@@ -605,12 +606,15 @@ impl SiEngines {
             ));
         }
         self.log(format_args!("render node dri/renderD{}", 128 + card.unit()));
-        let shown = |kms: &Arc<AmdKms>| Shown {
-            kms: Arc::clone(kms),
-            unit: card.unit(),
+        let shown = || {
+            Some(Shown {
+                kms: Arc::clone(screen.as_ref()?),
+                screen: Arc::clone(behind.as_ref()?),
+                unit: card.unit(),
+            })
         };
-        *shared.shown.lock() = screen.as_ref().map(|kms| Arc::new(shown(kms)));
-        self.display.begin_watch(screen.as_ref().map(shown));
+        *shared.shown.lock() = shown().map(Arc::new);
+        self.display.begin_watch(shown());
         // Before the node can be taken away, which puts them back as they are
         // then.
         self.put(core::mem::take(engines));
@@ -619,6 +623,7 @@ impl SiEngines {
             interface,
             card,
             screen,
+            behind,
         });
         true
     }
@@ -636,6 +641,11 @@ impl SiEngines {
         restore();
         rendering.card.unregister(s);
         restore();
+        if let Some(behind) = &rendering.behind {
+            // The console's mode, which no thread sets any more. Logged if it
+            // fails.
+            let _ = behind.follow(s, false);
+        }
         if let Some(screen) = &rendering.screen {
             screen.end_frames();
         }

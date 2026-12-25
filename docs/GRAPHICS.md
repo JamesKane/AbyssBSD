@@ -3015,13 +3015,13 @@ At the shutdown the machine left the network 4 s after it was asked. Not tried: 
 
 ### 18.38 S3c: modes and hot plug, in parts (begun 2026-12-24)
 
-Each part can be run on the machine without the next. The picture stays the firmware's until part 3.
+Each part can be run on the machine without the next.
 
 | Part | What | What it writes | State |
 |---|---|---|---|
 | 1 | The outputs, whether something is plugged in, and what the monitor says it is | The side channel's registers and its pad | Done, ran on the machine 2026-12-25 |
 | 2 | The connector's state, the running mode with its true timing, and the monitor's identification given to programs; the plug interrupt; the real vertical blank interrupt | The plug pins' and the blank's interrupt registers | Done, ran on the machine 2026-12-25 |
-| 3 | The monitor's other modes offered and set: the pixel clock, the timing, the link's training, all but the training's order by the video BIOS's tables | Clocks, timing and the link | To do |
+| 3 | The monitor's other modes offered and set: the pixel clock, the timing, the link's training, all but the training's order by the video BIOS's tables; the picture back after a replug | Clocks, timing and the link | Written 2026-12-24, not run on the machine |
 | 4 | The display's watermarks and priority for the mode and the clocks | The line buffer's and arbiter's registers | To do |
 
 **Part 1 (`si::outputs`).** The list of outputs is the video BIOS's: six `DisplayPort` ones on each GPU, with their encoders, plug pins and side channels. A message on a side channel is the command table `ProcessAuxChannelTransaction`, under the shared
@@ -3033,13 +3033,24 @@ Tested on the host with both GPUs' own video BIOSes: their tables, run over a mo
 **Part 2 (`si::heads`, `drmn/src/amd/si/display.rs`).**
 
 - **The monitor is asked before the card is made,** so that the card knows it: the picture is on the one monitor whose link holds. If none does, or two do, the card is as before: always connected, at 60 frames a second by a timer's count.
-- **One mode is offered, the one that runs:** the monitor's own with the controller's width, height and totals. Its pixel clock is the monitor's word, for no register has it. Its other modes wait for part 3.
+- **The mode that runs is found:** the monitor's own with the controller's width, height and totals. Its pixel clock is the monitor's word.
 - **Frames are told by the controller's vertical blank interrupt,** on only while a program waits for one, and told from the interrupt's thread. A GPU that hangs goes off the bus and tells nothing: from then on frames are timed again, and a waiter left over is freed within a second.
 - **A flip is complete when the controller has taken it,** which it tells by an interrupt of its own, after the blank's. The first run (2026-12-25 by the machine's clock) went by the blank alone: the surface still waited then, so every flip counted a frame late, and a program that waits for each frame got 31 a second of the monitor's 59.95. With the flip's own interrupt it gets 61 by the benchmark's count (16.6 ms a frame).
 - **The monitor's identification reaches programs** as the connector's `EDID` property, for every driver: until that run the display core answered 0 for all of them.
 - **Plugs:** the interrupt at a pin wakes a thread, which lets the plug settle for 300 ms, asks the monitors again and tells programs as `drm-kmod` does. It also reads the pins once a second. Both GPUs' plugs are watched; only the card with the picture tells programs.
-- **Until part 3 a monitor that was pulled out and put back stays dark:** its link has to be trained again.
 - **On the machine (2026-12-25 by its clock):** the monitor was read at boot with its 13 modes, and Sway shows its maker, model and 59.951 Hz. Pulling it out and putting it back made one interrupt and one notice each; the monitor answered again, its link at 0 lanes. No interrupts come while nothing waits for a frame. jellyfish 6,837 to 6,908 FPS, no fault, 60 °C at most.
+
+**Part 3 (`si::modeset`, `si/modes.rs` and `si/display.rs` in `drmn`).**
+
+- **The order is the reference's** (`dce_v6_0_crtc_mode_set`, `dce_v6_0_encoder_mode_set`): the controller is held, blanked and stopped; it gets its pixel clock, timing and surface; the wires go off and the monitor to sleep; the controller runs again; the link is trained by the shared `displayport` library, and the picture comes on. Eleven command tables do the writing. Their versions are checked first, and with others only the firmware's mode is offered.
+- **The links' clock** is the generator the display engine runs from (`ATOM_PPLL0`), for these BIOSes name no external one. It is not touched, its spreading included: for `DisplayPort` the pixel clock's table takes no dividers and sets a ratio. The reference sets the spreading again each time; this does not.
+- **The modes offered** are the monitor's that ask no more of the display than the firmware's did: no higher pixel clock, no bigger, no shorter vertical blank. The display's own clock and its share of memory stay as the firmware set them until part 4, and the memory's clock is changed in the blank. On the Mac's monitor that leaves out its 100 to 165 Hz modes.
+- **The console comes back in the firmware's mode.** A program that quits, or a switch to a text window, is told of where nothing can wait: the console's surface is shown at once, in a smaller mode its corner, and the thread that watches the plugs then sets the firmware's mode. A program that comes back to the mode it had sets none, so the thread does that too: a frame waits until the mode of its size runs. A panic shows the console in whatever mode there is.
+- **A plug:** if the monitor's link no longer holds, or another monitor is there, or it is at another output, the mode is set again; another monitor that lacks the mode gets the best it has. A link that does not come up is tried four times, a second apart, and again when a program sets a mode or something is plugged in.
+- **Power management is not told.** The offered modes' blanks are long enough for the plan it has. A memory clock switch that waits for the blank of a stopped controller gives up after 100 ms by itself.
+- **For every AMD card:** a frame of another size than the mode it is committed with is refused.
+
+Tested on the host with both GPUs' own video BIOSes over registers that keep what is written, with a monitor behind the side channel: for the firmware's mode the controller's totals and blank come out as the machine's registers read, the wires' clock is the generator's, a link that does not train leaves the controller running, and a mode that cannot be set writes nothing. The registers for the clocks as the firmware left them are in the log at attach, to compare.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 

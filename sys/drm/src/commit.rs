@@ -396,6 +396,7 @@ impl Kms {
             self.planes[i].hw.check(&PlaneUpdate {
                 index: i,
                 crtc: p.crtc.and_then(|id| self.crtc_index(id)),
+                mode: self.mode_size(new, p.crtc),
                 fb: fb.as_ref(),
                 visible: *vis,
                 old: &old.planes[i],
@@ -802,11 +803,18 @@ impl Kms {
         self.planes[i].hw.commit(&PlaneUpdate {
             index: i,
             crtc: new.planes[i].crtc.and_then(|id| self.crtc_index(id)),
+            mode: self.mode_size(new, new.planes[i].crtc),
             fb: planes[i].1.as_ref(),
             visible: planes[i].0,
             old: &old.planes[i],
             new: &new.planes[i],
         });
+    }
+
+    /// The size of the mode display controller `crtc` has in `state`.
+    fn mode_size(&self, state: &State, crtc: Option<ObjId>) -> Option<(u32, u32)> {
+        let mode = state.crtcs[self.crtc_index(crtc?)?].mode.as_ref()?;
+        Some((mode.hdisplay.into(), mode.vdisplay.into()))
     }
 
     fn touched_by_planes(&self, old: &State, new: &State, crtc: usize) -> bool {
@@ -988,6 +996,7 @@ impl Kms {
             self.planes[i].hw.commit(&PlaneUpdate {
                 index: i,
                 crtc: Some(c),
+                mode: self.mode_size(&st, p.crtc),
                 fb: Some(buf),
                 visible,
                 old: p,

@@ -33,7 +33,7 @@ impl Display for Fake {
     fn flush(&self) {
         *self.flushes.lock().unwrap() += 1;
     }
-    fn show(&self, offset: usize) {
+    fn show(&self, offset: usize, _: (u32, u32)) {
         self.shown.lock().unwrap().push(offset);
         // The flip waits for two polls of the pending bit.
         *self.pending.lock().unwrap() = 2;
@@ -224,8 +224,8 @@ impl Display for Modal {
     fn flush(&self) {
         self.inner.flush();
     }
-    fn show(&self, o: usize) {
-        self.inner.show(o);
+    fn show(&self, o: usize, size: (u32, u32)) {
+        self.inner.show(o, size);
     }
     fn pending(&self) -> bool {
         self.inner.pending()
@@ -336,14 +336,20 @@ fn the_plane_takes_the_size_of_a_mode_at_the_corner_and_no_other() {
         dst: kms_check::DstRect { x, y, w, h },
     };
     let fb = fake_fb();
-    let upd = |v| PlaneUpdate {
+    let sized = |v, mode| PlaneUpdate {
         index: 0,
         crtc: Some(0),
+        mode,
         fb: Some(&fb),
         visible: v,
         old: &st,
         new: &st,
     };
+    let upd = |v| sized(v, None);
+    // Nor one of another mode than the one set with it.
+    let small = |mode| plane.check(&sized(vis(0, 0, 1280, 720), Some(mode)));
+    assert_eq!(small((1280, 720)), Ok(()));
+    assert_eq!(small((1920, 1080)), Err(Errno::EINVAL));
     assert_eq!(plane.check(&upd(vis(0, 0, 1920, 1080))), Ok(()));
     assert_eq!(plane.check(&upd(vis(0, 0, 1280, 720))), Ok(()));
     assert_eq!(plane.check(&upd(vis(0, 0, 1280, 1080))), Err(Errno::EINVAL));

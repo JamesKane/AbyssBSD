@@ -233,6 +233,7 @@ fn update<'a>(
     PlaneUpdate {
         index: 0,
         crtc: Some(0),
+        mode: None,
         fb,
         visible: v,
         old,

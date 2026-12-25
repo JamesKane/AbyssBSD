@@ -144,6 +144,8 @@ pub struct PlaneUpdate<'a> {
     pub index: usize,
     /// The display controller it scans out on, if any.
     pub crtc: Option<usize>,
+    /// The size of that controller's mode, if it has one.
+    pub mode: Option<(u32, u32)>,
     pub fb: Option<&'a Arc<Fb>>,
     /// The part of it that shows, clipped to the mode.
     pub visible: kms_check::Visible,

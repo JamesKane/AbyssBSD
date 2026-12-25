@@ -232,7 +232,7 @@ impl amd_kms::Display for HeapDisplay {
         }
     }
     fn flush(&self) {}
-    fn show(&self, offset: usize) {
+    fn show(&self, offset: usize, _: (u32, u32)) {
         self.shown.lock().push(offset);
     }
     fn pending(&self) -> bool {

@@ -17,25 +17,29 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
 use core::fmt::Write;
-use core::sync::atomic::{self, AtomicBool, Ordering};
+use core::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use amd_kms::{AmdKms, Display, Geometry, Picture};
 use amdgpu::regs::Window;
 use amdgpu::si::bring_up::bios_registers;
 use amdgpu::si::display::controllers;
+use amdgpu::si::dpm::RegisterIo;
 use amdgpu::si::heads;
 use amdgpu::si::memory_hub::{self, Map};
+use amdgpu::si::modeset::{self, Path};
 use amdgpu::si::outputs::{self, Monitor, Output, SideChannel};
 use amdgpu::si::scanout::{Adopted, Layout, NotAdoptable, Scanout, Tiling, adopt};
 use amdgpu::vbios::Image;
 use displayport::aux::Error as AuxError;
+use displayport::dpcd::Caps;
 use drm::DrmDriver;
 use kms_check::Mode;
 use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
 use vgapci::Aperture;
 
+use super::modes::{Modes, Surface, offered, same};
 use super::{Registers, Turn, Writing, sleep};
 use crate::amd::render::block_of;
 
@@ -64,15 +68,28 @@ fn layout(metadata: &[u8]) -> Option<Layout> {
     }
 }
 
+/// How often a mode is tried that does not come up, until a program sets one
+/// or something is plugged in.
+const TRIES: u32 = 4;
+
 /// The controller, as the card drives it. The card's offsets are from the
 /// firmware's picture, which is not at the start of video memory.
-struct Screen {
+pub(crate) struct Screen {
     gpu: Weak<Aperture>,
     scanout: Scanout,
     /// Where the firmware's picture is in the processor's window.
     console: usize,
     /// The monitor it is on, if that is known.
-    monitor: Option<Known>,
+    monitor: SpinLock<Option<Arc<Known>>>,
+    /// The mode and what is shown, if modes can be set.
+    modes: Option<SpinLock<Modes>>,
+    /// Who follows them, and whose turn it is at the side channels.
+    display: Weak<SiDisplay>,
+    /// Frames are told of.
+    frames: AtomicBool,
+    /// How often the link was tried in vain since the last plug; 0 if there is
+    /// one.
+    dark: AtomicU32,
     /// The engines' interrupt ring is there for the display's too.
     interrupts: bool,
 }
@@ -80,16 +97,24 @@ struct Screen {
 /// The monitor that shows the picture.
 struct Known {
     output: Output,
-    /// The mode it is in, if it is one of its own.
-    mode: Option<Mode>,
+    receiver: Option<Caps>,
+    /// Its bits for each colour, if it says.
+    depth: Option<u8>,
+    /// Those offered, the one to run first.
+    modes: Vec<Mode>,
     size_mm: (u32, u32),
     identification: Vec<u8>,
 }
 
 impl Known {
     /// Which of the monitors `found` the one picture there is goes to: the one
-    /// whose link holds, if it is one alone.
-    fn among(found: &[Found], registers: &dyn Window, adopted: &Adopted) -> Option<Self> {
+    /// whose link holds, if it is one alone. And the mode it runs, if it is one
+    /// of its own.
+    fn among(
+        found: &[Found],
+        registers: &dyn Window,
+        adopted: &Adopted,
+    ) -> Option<(Self, Option<Mode>)> {
         let mut holding = found
             .iter()
             .filter_map(|f| Some((f.output, f.answer.as_ref().ok()?)))
@@ -105,12 +130,54 @@ impl Known {
             (adopted.width, adopted.height),
             &edid.modes,
         );
+        let mut known = Self::new(output, monitor)?;
+        known.modes = mode.into_iter().collect();
+        Some((known, mode))
+    }
+
+    /// Without modes.
+    fn new(output: Output, monitor: &Monitor) -> Option<Self> {
+        let edid = edid::parse(&monitor.identification).ok()?;
         Some(Self {
             output,
-            mode,
+            receiver: monitor.receiver.ok(),
+            depth: edid.bpc,
+            modes: Vec::new(),
             size_mm: edid.size_mm,
             identification: monitor.identification.clone(),
         })
+    }
+
+    /// Runs `work` with the way from `controller` to it; `None` if that is not
+    /// known.
+    fn with_path<R>(
+        &self,
+        gpu: &Aperture,
+        controller: u8,
+        work: impl FnOnce(&Path<'_, RegisterIo<'_>>) -> R,
+    ) -> Option<R> {
+        let image = super::vbios_image(gpu).and_then(|rom| Image::parse(rom).ok())?;
+        let registers = Writing(gpu);
+        let delay = |us| bus::manager().delay_us(us);
+        Some(work(&Path {
+            image: &image,
+            registers: &registers,
+            bios: &bios_registers(&registers, &delay),
+            controller,
+            output: self.output,
+            receiver: self.receiver?,
+            depth: self.depth,
+        }))
+    }
+
+    /// Offers the modes that ask no more than `firmware`'s.
+    fn offer(&mut self, gpu: &Aperture, controller: u8, firmware: &Mode) {
+        let modes = edid::parse(&self.identification).map_or_else(|_| Vec::new(), |e| e.modes);
+        if let Some(all) = self.with_path(gpu, controller, |path| {
+            offered(&modes, firmware, |m| path.carries(m))
+        }) {
+            self.modes = all;
+        }
     }
 }
 
@@ -122,7 +189,206 @@ impl Screen {
         let at = block_of(picture.gem)?.offset() + u64::from(picture.offset);
         let pitch = picture.pitch / 4;
         let whole = picture.pitch.is_multiple_of(4);
-        (whole && self.scanout.check(at, pitch).is_ok()).then_some((at, pitch, layout))
+        (whole && self.scanout.check(at, pitch, picture.size).is_ok())
+            .then_some((at, pitch, layout))
+    }
+
+    fn controller(&self) -> u8 {
+        // One of six.
+        u8::try_from(self.scanout.adopted().controller).unwrap_or(0)
+    }
+
+    fn monitor(&self) -> Option<Arc<Known>> {
+        self.monitor.lock().clone()
+    }
+
+    /// Has the controller show `surface`.
+    fn put(&self, registers: &dyn Window, surface: Surface) -> bool {
+        match surface {
+            Surface::Console => {
+                self.scanout.restore(registers);
+                true
+            }
+            Surface::Frame {
+                at,
+                pitch,
+                size,
+                layout,
+            } => (self.scanout.show(registers, at, pitch, size, layout)).is_ok(),
+        }
+    }
+
+    /// Shows `surface` from the next vertical blank, or when its mode is set.
+    fn present(&self, gpu: &Aperture, surface: Surface) -> bool {
+        let Some(modes) = &self.modes else {
+            return self.put(&Writing(gpu), surface);
+        };
+        let shown = {
+            let mut modes = modes.lock();
+            // Under the lock: a mode being set shows the last asked for.
+            !modes.show(surface) || self.put(&Writing(gpu), surface)
+        };
+        if surface == Surface::Console {
+            // Whatever a program's mode came to.
+            self.dark.store(0, Ordering::Release);
+        }
+        if self.due().is_some()
+            && let Some(display) = self.display.upgrade()
+        {
+            display.ask_to_follow();
+        }
+        shown
+    }
+
+    /// The mode to set, if another runs than is wanted, and it was not tried
+    /// too often.
+    fn due(&self) -> Option<Mode> {
+        if self.dark.load(Ordering::Acquire) >= TRIES {
+            return None;
+        }
+        let monitor = self.monitor()?;
+        self.modes.as_ref()?.lock().due(&monitor.modes)
+    }
+
+    /// Has the hardware run the mode that is wanted: if it does not, or, with
+    /// `again`, whatever it does.
+    pub(crate) fn follow(&self, s: &Sleepable, again: bool) -> Result<(), Errno> {
+        let Some(modes) = &self.modes else {
+            return Ok(());
+        };
+        if !again && self.due().is_none() {
+            return Ok(());
+        }
+        let display = self.display.upgrade().ok_or(Errno::ENXIO)?;
+        let gpu = self.gpu.upgrade().ok_or(Errno::ENXIO)?;
+        if !display.asking.wait(s) {
+            return Err(Errno::EBUSY);
+        }
+        let result = self.set(&display, &gpu, modes, again);
+        display.asking.give();
+        result
+    }
+
+    /// [`Screen::follow`], with the turn at the side channels.
+    fn set(
+        &self,
+        display: &SiDisplay,
+        gpu: &Aperture,
+        modes: &SpinLock<Modes>,
+        again: bool,
+    ) -> Result<(), Errno> {
+        // One that hung answers nothing, which its tables would wait for.
+        if !gpu.pci().is_bus_master() {
+            return Err(Errno::ENXIO);
+        }
+        let monitor = self.monitor().ok_or(Errno::ENXIO)?;
+        let mode = {
+            let mut modes = modes.lock();
+            let due = if again {
+                modes.target(&monitor.modes)
+            } else {
+                modes.due(&monitor.modes)
+            };
+            // Whoever had the turn may have set it.
+            let Some(mode) = due else {
+                return Ok(());
+            };
+            modes.begin();
+            mode
+        };
+        let registers = Writing(gpu);
+        let size = (u32::from(mode.hdisplay), u32::from(mode.vdisplay));
+        let show = |modes: &Modes| {
+            if modes.suits(&mode) {
+                self.put(&registers, modes.surface());
+            }
+        };
+        let began = sched::now_ns();
+        let set = monitor.with_path(gpu, self.controller(), |path| {
+            path.set(&mode, &|| {
+                self.scanout.resize(&registers, size);
+                show(&modes.lock());
+            })
+        });
+        let runs = matches!(set, Some(Ok(_) | Err(modeset::Error::Link(_))));
+        if runs {
+            let mut modes = modes.lock();
+            modes.end(&mode);
+            // A frame that came meanwhile.
+            show(&modes);
+        }
+        if self.frames.load(Ordering::Acquire) {
+            heads::tell_frames(&registers, self.controller(), true);
+        }
+        let took = sched::now_ns().saturating_sub(began) / 1_000_000;
+        display.log(format_args!(
+            "{}x{} at {} kHz on output {:#x} in {took} ms: {set:x?}",
+            size.0, size.1, mode.clock_khz, monitor.output.connector
+        ));
+        if matches!(set, Some(Ok(_))) {
+            self.dark.store(0, Ordering::Release);
+            return Ok(());
+        }
+        self.dark.fetch_add(1, Ordering::AcqRel);
+        Err(Errno::EIO)
+    }
+
+    /// Tries a link that did not come up again, a few times: a monitor may be
+    /// slow to wake.
+    fn retry(&self, s: &Sleepable) {
+        if (1..TRIES).contains(&self.dark.load(Ordering::Acquire)) && self.connected() {
+            let _ = self.follow(s, true);
+        }
+    }
+
+    /// What is plugged in may have changed: has the picture on a monitor again
+    /// if it is on none. Whether programs are to look too.
+    fn plugs_changed(&self, s: &Sleepable, found: &[Found]) -> bool {
+        let Some(modes) = &self.modes else {
+            return true;
+        };
+        let Some(before) = self.monitor() else {
+            return true;
+        };
+        let answered = || {
+            found
+                .iter()
+                .filter_map(|f| Some((f.output, f.answer.as_ref().ok()?)))
+        };
+        // Where it was, or else anywhere.
+        let Some((output, monitor)) = answered()
+            .find(|(output, _)| *output == before.output)
+            .or_else(|| answered().next())
+        else {
+            return true;
+        };
+        let known = output == before.output && monitor.identification == before.identification;
+        if known && monitor.holds {
+            // It only said something.
+            return false;
+        }
+        let Some(gpu) = self.gpu.upgrade() else {
+            return true;
+        };
+        let firmware = *modes.lock().firmware();
+        let Some(mut now) = Known::new(output, monitor) else {
+            return true;
+        };
+        now.offer(&gpu, self.controller(), &firmware);
+        if output != before.output
+            && let Some(mode) = before.modes.first()
+            && let Some(display) = self.display.upgrade()
+            && display.asking.wait(s)
+        {
+            let _ = before.with_path(&gpu, self.controller(), |path| path.turn_off(mode));
+            display.asking.give();
+        }
+        // What was there goes with the lock let go.
+        let old = self.monitor.lock().replace(Arc::new(now));
+        drop(old);
+        self.dark.store(0, Ordering::Release);
+        let _ = self.follow(s, true);
+        true
     }
 }
 
@@ -152,21 +418,23 @@ impl Display for Screen {
         }
     }
 
-    fn show(&self, offset: usize) {
+    fn show(&self, offset: usize, size: (u32, u32)) {
         let Some(gpu) = self.gpu.upgrade() else {
             return;
         };
-        if offset == 0 {
-            return self.scanout.restore(&Writing(&gpu));
-        }
-        // The card's surfaces have the picture's width as pitch. They fit
-        // (`usable`), and one that did not would leave the last frame.
-        let _ = self.scanout.show(
-            &Writing(&gpu),
-            (self.console + offset) as u64,
-            self.scanout.adopted().width,
-            Layout::Rows,
-        );
+        let surface = if offset == 0 {
+            Surface::Console
+        } else {
+            // The card's surfaces have the picture's width as pitch. They fit
+            // (`usable`), and one that did not would leave the last frame.
+            Surface::Frame {
+                at: (self.console + offset) as u64,
+                pitch: size.0,
+                size,
+                layout: Layout::Rows,
+            }
+        };
+        self.present(&gpu, surface);
     }
 
     /// A copy is of rows.
@@ -186,11 +454,22 @@ impl Display for Screen {
         // What the processor drew of it is in memory first.
         atomic::fence(Ordering::SeqCst);
         memory_hub::flush_host_writes(&Writing(&gpu));
-        self.scanout.show(&Writing(&gpu), at, pitch, layout).is_ok()
+        self.present(
+            &gpu,
+            Surface::Frame {
+                at,
+                pitch,
+                size: picture.size,
+                layout,
+            },
+        )
     }
 
+    /// In a smaller mode, its corner.
     fn show_console_at_once(&self) {
-        self.show(0);
+        if let Some(gpu) = self.gpu.upgrade() {
+            self.scanout.restore(&Writing(&gpu));
+        }
     }
 
     fn pending(&self) -> bool {
@@ -213,28 +492,43 @@ impl Display for Screen {
     }
 
     fn vblank_enable(&self, on: bool) {
-        if let Some(gpu) = self.gpu.upgrade()
-            && let Ok(controller) = u8::try_from(self.scanout.adopted().controller)
-        {
-            heads::tell_frames(&Writing(&gpu), controller, on);
+        self.frames.store(on, Ordering::Release);
+        if let Some(gpu) = self.gpu.upgrade() {
+            heads::tell_frames(&Writing(&gpu), self.controller(), on);
         }
     }
 
-    /// The one it runs: no other can be set yet.
     fn modes(&self) -> Vec<Mode> {
-        self.monitor.iter().filter_map(|m| m.mode).collect()
+        self.monitor().map_or_else(Vec::new, |m| m.modes.clone())
+    }
+
+    fn set_mode(&self, s: Option<&Sleepable>, mode: Option<&Mode>) -> Result<(), Errno> {
+        let Some(modes) = &self.modes else {
+            return Ok(());
+        };
+        modes.lock().want(mode);
+        self.dark.store(0, Ordering::Release);
+        match s {
+            Some(s) => self.follow(s, false),
+            None => {
+                if let Some(display) = self.display.upgrade() {
+                    display.ask_to_follow();
+                }
+                Ok(())
+            }
+        }
     }
 
     fn identification(&self) -> Option<Vec<u8>> {
-        self.monitor.as_ref().map(|m| m.identification.clone())
+        self.monitor().map(|m| m.identification.clone())
     }
 
     fn size_mm(&self) -> (u32, u32) {
-        self.monitor.as_ref().map_or((0, 0), |m| m.size_mm)
+        self.monitor().map_or((0, 0), |m| m.size_mm)
     }
 
     fn connected(&self) -> bool {
-        match (&self.monitor, self.gpu.upgrade()) {
+        match (self.monitor(), self.gpu.upgrade()) {
             (Some(m), Some(gpu)) => m.output.plugged(&Registers(&gpu)),
             _ => true,
         }
@@ -275,17 +569,21 @@ pub(crate) enum Refused {
 pub(crate) enum Taken {
     /// No controller is on.
     NoPicture,
-    /// The console's picture, as a card's driver.
-    Screen(Arc<AmdKms>),
+    /// The console's picture, as a card's driver, and what is behind it.
+    Screen(Arc<AmdKms>, Arc<Screen>),
 }
 
 /// Takes the GPU's picture over, reading only, and makes the driver of a card
-/// for it. `monitors` are those plugged in, if the engines' interrupts are on.
+/// for it. `monitors` are the display's and those plugged in, if the engines'
+/// interrupts are on; without them no mode can be set.
 ///
 /// # Errors
 ///
 /// [`Refused`]: there is one, and it is not the console's or not known.
-pub(crate) fn take_over(gpu: &Arc<Aperture>, monitors: Option<&[Found]>) -> Result<Taken, Refused> {
+pub(crate) fn take_over(
+    gpu: &Arc<Aperture>,
+    monitors: Option<(&Arc<SiDisplay>, &[Found])>,
+) -> Result<Taken, Refused> {
     if !has_picture(gpu) {
         return Ok(Taken::NoPicture);
     }
@@ -305,18 +603,38 @@ pub(crate) fn take_over(gpu: &Arc<Aperture>, monitors: Option<&[Found]>) -> Resu
         width: adopted.width,
         height: adopted.height,
     };
-    let screen = amd_kms::create(
-        geometry,
-        Arc::new(Screen {
-            gpu: Arc::downgrade(gpu),
-            scanout: Scanout::new(adopted, map),
-            console: usize::try_from(adopted.offset).map_err(|_| Refused::Size)?,
-            monitor: monitors.and_then(|found| Known::among(found, &registers, &adopted)),
-            interrupts: monitors.is_some(),
-        }),
-    )
-    .map_err(|_| Refused::Size)?;
-    Ok(Taken::Screen(screen))
+    let known = monitors.and_then(|(_, found)| Known::among(found, &registers, &adopted));
+    let (mut monitor, firmware) = known.map_or((None, None), |(m, mode)| (Some(m), mode));
+    let settable = monitors.zip(firmware).filter(|((display, _), _)| {
+        let known = super::vbios_image(gpu)
+            .and_then(|rom| Image::parse(rom).ok())
+            .map(|image| modeset::known(&image));
+        if known != Some(Ok(())) {
+            display.log(format_args!("only the firmware's mode: {known:x?}"));
+        }
+        known == Some(Ok(()))
+    });
+    if let (Some(monitor), Some((_, firmware))) = (&mut monitor, &settable) {
+        let controller = u8::try_from(adopted.controller).unwrap_or(0);
+        monitor.offer(gpu, controller, firmware);
+        // Which it runs, whatever this thinks of it.
+        if !monitor.modes.iter().any(|m| same(m, firmware)) {
+            monitor.modes.insert(0, *firmware);
+        }
+    }
+    let screen = Arc::new(Screen {
+        gpu: Arc::downgrade(gpu),
+        scanout: Scanout::new(adopted, map),
+        console: usize::try_from(adopted.offset).map_err(|_| Refused::Size)?,
+        monitor: SpinLock::new(monitor.map(Arc::new)),
+        modes: settable.map(|(_, firmware)| SpinLock::new(Modes::new(firmware))),
+        display: monitors.map_or_else(Weak::new, |(display, _)| Arc::downgrade(display)),
+        frames: AtomicBool::new(false),
+        dark: AtomicU32::new(0),
+        interrupts: monitors.is_some(),
+    });
+    let card = amd_kms::create(geometry, Arc::clone(&screen) as _).map_err(|_| Refused::Size)?;
+    Ok(Taken::Screen(card, screen))
 }
 
 struct Held {
@@ -339,6 +657,8 @@ pub(crate) struct SiDisplay {
     monitors: SpinLock<Arc<str>>,
     /// A plug's interrupt came.
     plugged: AtomicBool,
+    /// Another mode is wanted than the one that runs.
+    asked: AtomicBool,
     /// The watching is wanted, and there is a thread for it.
     watch: AtomicBool,
     watching: AtomicBool,
@@ -356,6 +676,7 @@ pub(crate) struct Found {
 /// The card of the GPU's display, which is told of monitors and frames.
 pub(crate) struct Shown {
     pub(crate) kms: Arc<AmdKms>,
+    pub(crate) screen: Arc<Screen>,
     pub(crate) unit: u32,
 }
 
@@ -379,6 +700,7 @@ impl SiDisplay {
             found: SpinLock::new(Arc::new([])),
             monitors: SpinLock::new("not looked at".into()),
             plugged: AtomicBool::new(false),
+            asked: AtomicBool::new(false),
             watch: AtomicBool::new(false),
             watching: AtomicBool::new(false),
             wake: WaitQueue::new(),
@@ -414,6 +736,12 @@ impl SiDisplay {
     /// Something was plugged in or pulled out: from the interrupt.
     pub(crate) fn plug(&self) {
         self.plugged.store(true, Ordering::Release);
+        self.wake.wake_all();
+    }
+
+    /// Has the thread that watches the plugs set the mode that is wanted.
+    fn ask_to_follow(&self) {
+        self.asked.store(true, Ordering::Release);
         self.wake.wake_all();
     }
 
@@ -487,11 +815,19 @@ impl SiDisplay {
             bus::manager().wait_timeout(
                 s,
                 &self.wake,
-                &mut || self.plugged.load(Ordering::Acquire) || !self.watch.load(Ordering::Acquire),
+                &mut || {
+                    self.plugged.load(Ordering::Acquire)
+                        || self.asked.load(Ordering::Acquire)
+                        || !self.watch.load(Ordering::Acquire)
+                },
                 LOOK_EVERY_NS,
             );
             if let Some(shown) = shown {
                 shown.free_waiters(s);
+                self.asked.store(false, Ordering::Release);
+                // Logged if it fails; the retry is next.
+                let _ = shown.screen.follow(s, false);
+                shown.screen.retry(s);
             }
             let told = self.plugged.swap(false, Ordering::AcqRel);
             if !told && there() == before || !self.watch.load(Ordering::Acquire) {
@@ -499,8 +835,10 @@ impl SiDisplay {
             }
             sleep(s, SETTLE_NS);
             before = there();
-            self.look(s);
-            if let Some(shown) = shown {
+            let found = self.look(s);
+            if let Some(shown) = shown
+                && shown.screen.plugs_changed(s, &found)
+            {
                 shown.tell_programs();
             }
         }
@@ -509,7 +847,7 @@ impl SiDisplay {
 
     fn make(&self, s: &Sleepable) -> Result<(), Refused> {
         let gpu = self.aperture.upgrade().ok_or(Refused::NoGpu)?;
-        let Taken::Screen(kms) = take_over(&gpu, None)? else {
+        let Taken::Screen(kms, _) = take_over(&gpu, None)? else {
             return Err(Refused::NotAdoptable(NotAdoptable::Controllers(0)));
         };
         let driver: Arc<dyn drm::DrmDriver> = Arc::clone(&kms) as _;
@@ -823,9 +1161,9 @@ mod tests {
         let adopted = adopt(&Mac, &map).unwrap();
         let known = |all: &[Found]| Known::among(all, &Mac, &adopted);
         let one = known(&[found(0, false), found(3, true)]).unwrap();
-        assert_eq!(one.output.pin, 3);
-        assert_eq!(one.size_mm, (600, 340));
-        let mode = one.mode.unwrap();
+        assert_eq!(one.0.output.pin, 3);
+        assert_eq!(one.0.size_mm, (600, 340));
+        let mode = one.1.unwrap();
         assert_eq!((mode.clock_khz, mode.htotal), (241_500, 2720));
         // None, or either of two.
         assert!(known(&[found(0, false)]).is_none());

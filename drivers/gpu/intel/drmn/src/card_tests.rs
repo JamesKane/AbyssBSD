@@ -357,6 +357,7 @@ fn with<R>(fb: Option<&Arc<Fb>>, (x, y): (i32, i32), f: impl FnOnce(&PlaneUpdate
     f(&PlaneUpdate {
         index: 0,
         crtc: fb.map(|_| 0),
+        mode: None,
         fb,
         visible: Visible {
             shown: fb.is_some(),

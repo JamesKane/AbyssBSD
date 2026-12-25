@@ -38,11 +38,16 @@ struct Wires {
 }
 
 /// A monitor on the fifth output.
-struct Desk {
+pub(super) struct Desk {
     wires: RefCell<Wires>,
-    receiver: Vec<u8>,
+    /// The receiver's registers; what it is sent of a pattern is told back.
+    pub(super) receiver: RefCell<Vec<u8>>,
+    /// The patterns it was sent.
+    pub(super) patterns: RefCell<Vec<u8>>,
+    /// The lanes' state it gives while it is trained.
+    pub(super) trained: Cell<u8>,
     identification: Vec<u8>,
-    plugged: bool,
+    pub(super) plugged: bool,
     /// How many messages go unanswered first.
     deaf: Cell<u32>,
     sent: Cell<u32>,
@@ -64,7 +69,7 @@ fn identification(blocks: u8) -> Vec<u8> {
 }
 
 impl Desk {
-    fn new(blocks: u8) -> Self {
+    pub(super) fn new(blocks: u8) -> Self {
         let mut receiver = std::vec![0; 0x300];
         receiver[..3].copy_from_slice(&[0x12, 0x14, 0xc4]);
         receiver[0x100] = 0x14;
@@ -73,7 +78,9 @@ impl Desk {
         receiver[0x203] = 0x77;
         Self {
             wires: RefCell::default(),
-            receiver,
+            receiver: RefCell::new(receiver),
+            patterns: RefCell::default(),
+            trained: Cell::new(0x77),
             identification: identification(blocks),
             plugged: true,
             deaf: Cell::new(0),
@@ -97,7 +104,17 @@ impl Desk {
         let length = if count > 3 { usize::from(m[3]) + 1 } else { 0 };
         let mut reply = std::vec![0u8];
         match m[0] >> 4 {
-            9 => reply.extend(&self.receiver[address..address + length]),
+            8 => {
+                let mut receiver = self.receiver.borrow_mut();
+                receiver.resize(0x700, 0);
+                receiver[address..address + length].copy_from_slice(&m[4..4 + length]);
+                if address == 0x102 {
+                    self.patterns.borrow_mut().push(m[4] & 0x1f);
+                    receiver[0x202..0x204].fill(self.trained.get());
+                    receiver[0x204] = 1;
+                }
+            }
+            9 => reply.extend(&self.receiver.borrow()[address..address + length]),
             // The segment, or the offset: one byte, if any.
             0 | 4 if address == 0x30 && length == 1 => w.segment = usize::from(m[4]),
             0 | 4 if address == 0x50 && length == 1 => w.offset = usize::from(m[4]),
@@ -116,6 +133,13 @@ impl Desk {
         }
         w.bytes[..reply.len()].copy_from_slice(&reply);
         w.status = DONE | u32::try_from(reply.len()).unwrap() << 24;
+    }
+}
+
+impl Desk {
+    /// Whether a register is the channel's, or its pad's.
+    pub(super) fn has(index: u32) -> bool {
+        matches!(index, CHANNEL..=DATA | PAD)
     }
 }
 
@@ -226,8 +250,8 @@ fn a_monitor_is_read_through_the_bioses_own_table() {
 
 #[test]
 fn a_lane_that_does_not_hold_is_told() {
-    let mut desk = Desk::new(1);
-    desk.receiver[0x203] = 0x07;
+    let desk = Desk::new(1);
+    desk.receiver.borrow_mut()[0x203] = 0x07;
     on_each(&desk, |channel| assert!(!ask(&channel).unwrap().holds));
 }
 

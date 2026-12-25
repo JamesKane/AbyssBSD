@@ -44,6 +44,7 @@ pub mod leakage_access;
 pub mod memory_engine;
 pub mod memory_hub;
 pub mod memory_registers;
+pub mod modeset;
 pub mod outputs;
 pub mod packets;
 pub mod page_table;
@@ -75,6 +76,8 @@ mod early_tests;
 mod engine_tests;
 #[cfg(test)]
 mod engines_model_tests;
+#[cfg(test)]
+mod modeset_tests;
 #[cfg(test)]
 mod outputs_tests;
 #[cfg(test)]

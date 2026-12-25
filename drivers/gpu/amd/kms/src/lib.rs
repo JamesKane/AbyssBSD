@@ -51,13 +51,16 @@ pub trait Display: Send + Sync {
     /// Makes what was written visible to the display.
     fn flush(&self);
     /// Starts showing the surface at byte `offset` of video memory, from
-    /// the next vertical update.
-    fn show(&self, offset: usize);
+    /// the next vertical update. `size` is the picture's: until the mode of
+    /// that size is set, which comes next if it is not the one running, a
+    /// display may keep the surface for it. At 0 is the console's, whose size
+    /// is the display's to know.
+    fn show(&self, offset: usize, size: (u32, u32));
     /// Starts showing the console's surface after a panic, whatever the mode:
     /// register writes only, no lock and no wait. A display whose pitch
     /// follows the mode puts the console's back, so its lines are straight.
     fn show_console_at_once(&self) {
-        self.show(0);
+        self.show(0, (0, 0));
     }
     /// Whether a [`Display::show`] is still waiting for its update.
     fn pending(&self) -> bool;
@@ -151,6 +154,8 @@ pub struct Picture<'a> {
     pub offset: u32,
     /// From one line to the next, in bytes.
     pub pitch: u32,
+    /// Its width and height: a mode's.
+    pub size: (u32, u32),
 }
 
 /// The size of the firmware's picture.
@@ -294,7 +299,7 @@ impl Screen {
         let mut front = self.front.lock();
         if *front != Front::Console {
             self.settle();
-            self.display.show(0);
+            self.display.show(0, (0, 0));
             *front = Front::Console;
             // The display has moved off the client's pages.
             self.held.lock().take();
@@ -316,6 +321,7 @@ impl Screen {
                 gem,
                 offset: fb.offsets[0],
                 pitch: fb.pitches[0],
+                size: (v.dst.w, v.dst.h),
             };
             if (v.src.x, v.src.y) != (0, 0) || !self.display.show_device(&picture) {
                 return false;
@@ -492,8 +498,8 @@ impl PlaneHw for Plane {
 
     /// The whole screen only: the picture is drawn into a surface the
     /// display then shows entire, so the plane starts at the corner and is
-    /// the size of one of the modes (what a smaller plane leaves out would
-    /// have to come from the picture on show).
+    /// the size of the mode it is shown in, one of those offered (what a
+    /// smaller plane leaves out would have to come from the picture on show).
     fn check(&self, u: &PlaneUpdate<'_>) -> Result<(), Errno> {
         if u.fb.is_some() && u.visible.shown {
             let d = u.visible.dst;
@@ -502,7 +508,8 @@ impl PlaneHw for Plane {
                 .current_modes()
                 .iter()
                 .any(|m| (u32::from(m.hdisplay), u32::from(m.vdisplay)) == (d.w, d.h));
-            if (d.x, d.y) != (0, 0) || !sized {
+            let fills = u.mode.is_none_or(|mode| mode == (d.w, d.h));
+            if (d.x, d.y) != (0, 0) || !sized || !fills {
                 return Err(Errno::EINVAL);
             }
             // One the display would show as something else, or not at all.
@@ -513,6 +520,7 @@ impl PlaneHw for Plane {
                     gem,
                     offset: fb.offsets[0],
                     pitch: fb.pitches[0],
+                    size: (d.w, d.h),
                 };
                 let corner = (u.visible.src.x, u.visible.src.y) == (0, 0);
                 if gem.is_device() && !corner || !self.0.display.accepts(&picture) {
@@ -573,7 +581,7 @@ impl PlaneHw for Plane {
             return;
         }
         s.display.flush();
-        s.display.show(back.offset(s.at));
+        s.display.show(back.offset(s.at), (w, h));
         *front = back;
     }
 }

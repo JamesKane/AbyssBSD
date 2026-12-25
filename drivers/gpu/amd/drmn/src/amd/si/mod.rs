@@ -11,6 +11,7 @@
 
 pub(crate) mod display;
 pub(crate) mod engines;
+mod modes;
 pub(crate) mod power;
 pub(crate) mod render;
 
@@ -23,7 +24,7 @@ use amdgpu::regs::Window;
 use amdgpu::si::display as controllers;
 use amdgpu::si::memory_hub::Map;
 use amdgpu::si::powerplay::PowerPlay;
-use amdgpu::si::{Chip, Presence, golden, scanout, survey};
+use amdgpu::si::{Chip, Presence, golden, modeset, scanout, survey};
 use amdgpu::vbios::{self, Image};
 use bus::AttachError;
 use sched::{Sleepable, WaitQueue};
@@ -224,6 +225,11 @@ fn log_scanout(gpu: &Aperture, log: &dyn Fn(core::fmt::Arguments<'_>)) {
         log(format_args!(
             "display {controller}'s share of memory:{line}"
         ));
+        line.clear();
+        for (register, value) in modeset::clocking(&registers, controller) {
+            let _ = write!(line, " {register:x}={value:08x}");
+        }
+        log(format_args!("display {controller}'s clocks:{line}"));
     }
     match Map::read(&registers) {
         Some(map) => log(format_args!(

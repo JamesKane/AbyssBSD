@@ -3,8 +3,8 @@
 // Copyright 2014 Advanced Micro Devices, Inc.
 // Copyright (c) 2026 The AbyssBSD Project
 //! The surface a display controller shows (`dce_v6_0.c`): the one the
-//! firmware left is taken over, and others are shown in its place, in the
-//! mode the firmware set. Clocks, timing and the link are not touched.
+//! firmware left is taken over, and others are shown in its place. Clocks,
+//! timing and the link are [`super::modeset`]'s.
 
 use super::display::{self, Silent};
 use super::memory_hub::Map;
@@ -28,6 +28,7 @@ mod reg {
     pub(super) const Y_END: u32 = 0x1a0e;
     pub(super) const UPDATE: u32 = 0x1a11;
     pub(super) const FLIP_CONTROL: u32 = 0x1a12;
+    pub(super) const DESKTOP_HEIGHT: u32 = 0x1ac1;
     pub(super) const VIEWPORT_START: u32 = 0x1b5c;
     pub(super) const VIEWPORT_SIZE: u32 = 0x1b5d;
     /// `D1VGA_CONTROL` to `D6VGA_CONTROL`, which are not at the offsets.
@@ -293,19 +294,25 @@ impl Scanout {
         &self.adopted
     }
 
-    /// Whether a surface could be shown. Nothing is read or written.
+    /// Whether a surface could be shown as a picture of `size`. Nothing is
+    /// read or written.
     ///
     /// # Errors
     ///
     /// [`ShowError`].
-    pub fn check(&self, offset: u64, pitch_pixels: u32) -> Result<(), ShowError> {
+    pub fn check(
+        &self,
+        offset: u64,
+        pitch_pixels: u32,
+        (width, height): (u32, u32),
+    ) -> Result<(), ShowError> {
         if !offset.is_multiple_of(256) {
             return Err(ShowError::Alignment);
         }
-        if !(self.adopted.width..=PITCH).contains(&pitch_pixels) {
+        if !(width..=PITCH).contains(&pitch_pixels) {
             return Err(ShowError::Pitch);
         }
-        let bytes = u64::from(pitch_pixels) * u64::from(self.adopted.height) * 4;
+        let bytes = u64::from(pitch_pixels) * u64::from(height) * 4;
         if offset
             .checked_add(bytes)
             .is_none_or(|end| end > self.map.vram_bytes)
@@ -315,8 +322,8 @@ impl Scanout {
         Ok(())
     }
 
-    /// Shows the surface at byte `offset` of video memory from the next
-    /// vertical blank.
+    /// Shows the surface at byte `offset` of video memory, a picture of
+    /// `size`, which is the running mode's, from the next vertical blank.
     ///
     /// # Errors
     ///
@@ -326,9 +333,10 @@ impl Scanout {
         registers: &dyn Window,
         offset: u64,
         pitch_pixels: u32,
+        size: (u32, u32),
         layout: Layout,
     ) -> Result<(), ShowError> {
-        self.check(offset, pitch_pixels)?;
+        self.check(offset, pitch_pixels, size)?;
         let control = match layout {
             // As the firmware had them, which this display has shown.
             Layout::Rows => self.adopted.control,
@@ -343,6 +351,26 @@ impl Scanout {
     pub fn restore(&self, registers: &dyn Window) {
         let a = &self.adopted;
         self.write(registers, a.offset, a.pitch_pixels, a.control);
+    }
+
+    /// Has the controller show pictures of `width` by `height`, for a mode
+    /// that is being set (`dce_v6_0_crtc_do_set_base`).
+    pub fn resize(&self, registers: &dyn Window, (width, height): (u32, u32)) {
+        let base = DISPLAY_OFFSETS[self.adopted.controller];
+        for (register, value) in [
+            (reg::OFFSET_X, 0),
+            (reg::OFFSET_Y, 0),
+            (reg::X_START, 0),
+            (reg::Y_START, 0),
+            (reg::X_END, width),
+            (reg::Y_END, height),
+            (reg::DESKTOP_HEIGHT, height),
+            (reg::VIEWPORT_START, 0),
+            // An even number of lines.
+            (reg::VIEWPORT_SIZE, width << 16 | (height + 1) & !1),
+        ] {
+            registers.write32((register + base) as usize * 4, value);
+        }
     }
 
     /// The reference's order (`dce_v6_0_page_flip`): the low half of the
@@ -399,6 +427,7 @@ mod tests {
 
     const SIXTH: u32 = DISPLAY_OFFSETS[5];
     const VRAM: u64 = 0xf4_0000_0000;
+    const MAC: (u32, u32) = (2560, 1440);
     /// Rows, with fields for tiles left set.
     const MAC_CONTROL: u32 = 0x0a10_800a;
 
@@ -486,7 +515,7 @@ mod tests {
     fn a_frame_is_shown_in_the_references_order_and_the_first_put_back() {
         let m = mac();
         let s = Scanout::new(adopt(&m, &map()).unwrap(), map());
-        s.show(&m, 0x100_0000, 2560, Layout::Rows).unwrap();
+        s.show(&m, 0x100_0000, 2560, MAC, Layout::Rows).unwrap();
         assert_eq!(
             m.writes.take(),
             [
@@ -497,7 +526,8 @@ mod tests {
             ]
         );
         let tiles = Tiling::from_flags(4 | 12 << 4).unwrap().unwrap();
-        s.show(&m, 0x200_0000, 2624, Layout::Tiles(tiles)).unwrap();
+        s.show(&m, 0x200_0000, 2624, MAC, Layout::Tiles(tiles))
+            .unwrap();
         assert_eq!(
             read(&m, 5, reg::CONTROL),
             12 << 24 | 4 << 20 | DEPTH_32,
@@ -511,10 +541,25 @@ mod tests {
     }
 
     #[test]
+    fn a_smaller_picture_has_its_own_shape() {
+        let m = mac();
+        let s = Scanout::new(adopt(&m, &map()).unwrap(), map());
+        s.resize(&m, (1920, 1080));
+        s.show(&m, 0x100_0000, 1920, (1920, 1080), Layout::Rows)
+            .unwrap();
+        let a = adopt(&m, &map()).unwrap();
+        assert_eq!((a.width, a.height, a.pitch_pixels), (1920, 1080, 1920));
+        assert_eq!(read(&m, 5, reg::DESKTOP_HEIGHT), 1080);
+        s.resize(&m, MAC);
+        s.restore(&m);
+        assert_eq!(adopt(&m, &map()).unwrap(), *s.adopted());
+    }
+
+    #[test]
     fn a_frame_that_does_not_fit_writes_nothing() {
         let m = mac();
         let s = Scanout::new(adopt(&m, &map()).unwrap(), map());
-        let show = |offset, pitch| s.show(&m, offset, pitch, Layout::Rows);
+        let show = |offset, pitch| s.show(&m, offset, pitch, MAC, Layout::Rows);
         assert_eq!(show(0x80, 2560), Err(ShowError::Alignment));
         assert_eq!(show(0, 2559), Err(ShowError::Pitch));
         assert_eq!(show(0, 0x8000), Err(ShowError::Pitch));
