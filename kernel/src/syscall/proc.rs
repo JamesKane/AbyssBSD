@@ -16,6 +16,7 @@ use hal::frame::UserFrame;
 
 use crate::arch::trap::TrapFrame;
 use crate::cred::{Ids, Priv};
+use crate::proc::Among;
 use crate::uaccess::{self, Plain, UserPtr};
 use crate::uthread::UserThread;
 
@@ -354,7 +355,14 @@ pub(super) fn wait4(s: &Sleepable, pid: u64, status: u64, options: u64, rusage: 
         return Err(Errno::EINVAL);
     }
     // `kern_wait`: exits and a debugger's stops always.
-    let Some(w) = process()?.wait_child(s, int(pid), options | WEXITED | WTRAPPED)? else {
+    let me = process()?;
+    let among = match int(pid) {
+        -1 => Among::All,
+        0 => Among::Group(me.pgid()),
+        pid if pid < 0 => Among::Group(pid.wrapping_neg()),
+        pid => Among::Pid(pid),
+    };
+    let Some(w) = me.wait_child(s, among, options | WEXITED | WTRAPPED)? else {
         return Ok(0);
     };
     let (child, st) = (w.pid, w.status);
@@ -371,7 +379,8 @@ pub(super) fn wait4(s: &Sleepable, pid: u64, status: u64, options: u64, rusage: 
 }
 
 /// `wait6(idtype, id, status, options, wrusage, info)`: `wait4` named by
-/// `idtype_t` (`P_PID`, `P_PGID`, `P_ALL`), with the child's `siginfo`.
+/// `idtype_t`, with the child's `siginfo`. With no kind of event to wait
+/// for it is `EINVAL` (`wait6_checkopt`).
 pub(super) fn wait6(
     s: &Sleepable,
     idtype: u64,
@@ -384,20 +393,34 @@ pub(super) fn wait6(
     /// `idtype_t`.
     const P_PID: i32 = 0;
     const P_PGID: i32 = 2;
+    const P_SID: i32 = 3;
+    const P_UID: i32 = 5;
+    const P_GID: i32 = 6;
     const P_ALL: i32 = 7;
+    const P_JAILID: i32 = 12;
     let options = u32::try_from(options).map_err(|_| Errno::EINVAL)?;
-    if options & !(WNOHANG | WUNTRACED | WCONTINUED | WNOWAIT | WEXITED | WTRAPPED) != 0 {
+    if options & !(WNOHANG | WUNTRACED | WCONTINUED | WNOWAIT | WEXITED | WTRAPPED) != 0
+        || options & (WEXITED | WUNTRACED | WCONTINUED | WTRAPPED) == 0
+    {
         return Err(Errno::EINVAL);
     }
-    let id = i32::try_from(id.cast_signed()).map_err(|_| Errno::EINVAL)?;
-    let pid = match int(idtype) {
-        P_PID => id,
-        P_PGID if id == 0 => 0,
-        P_PGID => -id,
-        P_ALL => -1,
-        _ => return Err(Errno::EINVAL),
+    let me = process()?;
+    // An `id_t` is 64 bits; each kind of id is its low 32.
+    let id = int(id);
+    let among = match int(idtype) {
+        // `WAIT_MYPGRP`.
+        P_PID | P_PGID if id == 0 => Among::Group(me.pgid()),
+        P_PID => Among::Pid(id),
+        P_PGID => Among::Group(id),
+        P_SID => Among::Session(id),
+        P_UID => Among::User(id.cast_unsigned()),
+        P_GID => Among::EffectiveGroup(id.cast_unsigned()),
+        P_JAILID => Among::Jail(id),
+        P_ALL => Among::All,
+        // The kinds that select nothing (`proc_to_reap`).
+        _ => return Err(Errno::ECHILD),
     };
-    let Some(w) = process()?.wait_child(s, pid, options)? else {
+    let Some(w) = me.wait_child(s, among, options)? else {
         if info != 0 {
             UserPtr::<abi::signal::Siginfo>::new(info).write(&abi::signal::Siginfo::default())?;
         }

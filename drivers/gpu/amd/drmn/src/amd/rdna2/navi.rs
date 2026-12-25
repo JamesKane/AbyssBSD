@@ -9,9 +9,9 @@
 use alloc::sync::Arc;
 
 use abi::errno::Errno;
-use amdgpu::navi::{power, secure_os, training};
+use amdgpu::navi::{device, power, secure_os, training};
 use amdgpu::rdna2::psp::C2PMSG_64;
-use amdgpu::rdna2::{gmc, smu};
+use amdgpu::rdna2::{gmc, regs, smu};
 use amdgpu::regs::Window;
 use vgapci::Aperture;
 
@@ -22,7 +22,9 @@ use crate::amd::rdna2::{Amd, Bar5, video_memory};
 const SECURE_OS: &str = "amdgpu/navy_flounder_sos.bin";
 const POWER: &str = "amdgpu/navy_flounder_smc.bin";
 /// The buffer for the power firmware's tables: a video memory offset.
-const TABLES_AT: u64 = 200 << 20;
+pub(super) const TABLES_AT: u64 = 200 << 20;
+/// The power firmware's kind in what programs ask (`AMDGPU_INFO_FW_SMC`).
+const FIRMWARE_POWER: u32 = 0x0a;
 /// How long the bootloader gets for a step.
 const BOOT_WAIT: amdgpu::rdna2::psp::Wait = amdgpu::rdna2::psp::Wait {
     polls: 10_000,
@@ -44,21 +46,28 @@ fn pause(us: u32) {
     bus::manager().delay_us(u64::from(us));
 }
 
-/// Video memory by offset, for the training.
-struct Memory<'a>(&'a Aperture);
+/// Video memory by offset, for the training: through the window onto it, and
+/// what the window does not reach, by the index registers.
+struct Memory<'a>(&'a Amd, &'a Aperture);
 
 impl training::VideoMemory for Memory<'_> {
     fn read(&self, at: u64) -> u32 {
-        let at = usize::try_from(at).unwrap_or(usize::MAX);
-        self.0.vram_read32(at).unwrap_or(u32::MAX)
+        let near = usize::try_from(at).unwrap_or(usize::MAX);
+        self.1.vram_read32(near).unwrap_or_else(|| {
+            let _index = self.0.table();
+            regs::read_vram(&Bar5(self.1), at)
+        })
     }
     fn write(&self, at: u64, value: u32) {
-        self.0
-            .vram_write32(usize::try_from(at).unwrap_or(usize::MAX), value);
+        let near = usize::try_from(at).unwrap_or(usize::MAX);
+        if !self.1.vram_write32(near, value) {
+            let _index = self.0.table();
+            regs::write_vram(&Bar5(self.1), at, value);
+        }
     }
     fn flush(&self) {
-        let _ = self.0.vram_read32(0);
-        amdgpu::rdna2::flip::hdp_flush(&Bar5(self.0));
+        let _ = self.1.vram_read32(0);
+        amdgpu::rdna2::flip::hdp_flush(&Bar5(self.1));
     }
 }
 
@@ -71,16 +80,18 @@ fn link(gpu: &Aperture) -> Option<power::Link> {
 }
 
 impl Amd {
+    /// Where the results of the memory's training are, if the board needs it.
+    fn training_place(&self, gpu: &Aperture) -> Option<training::Place> {
+        let bytes = u64::from(Bar5(gpu).read32(regs::RCC_CONFIG_MEMSIZE)) << 20;
+        let image = amdgpu::vbios::Image::parse(self.vbios_image()?).ok()?;
+        training::place(&image, &Memory(self, gpu), bytes)
+    }
+
     /// Has the memory trained if the board needs it.
     fn train_memory(&self, gpu: &Aperture) -> Result<(), Stopped> {
         let w = Bar5(gpu);
-        let bytes = u64::from(w.read32(amdgpu::rdna2::regs::RCC_CONFIG_MEMSIZE)) << 20;
-        let memory = Memory(gpu);
-        let place = self
-            .vbios_image()
-            .and_then(|rom| amdgpu::vbios::Image::parse(rom).ok())
-            .and_then(|image| training::place(&image, &memory, bytes));
-        let Some(place) = place else {
+        let memory = Memory(self, gpu);
+        let Some(place) = self.training_place(gpu) else {
             self.log(format_args!("memory: no training asked for"));
             return Ok(());
         };
@@ -89,7 +100,19 @@ impl Amd {
         let r = training::train(&w, &memory, place, &mut kept, &pause);
         *self.training.lock() = kept;
         self.log(format_args!("memory: training {r:?}, {place:x?}"));
+        self.log_display(gpu, "after the training");
         r.map(|_| ()).map_err(Stopped::Training)
+    }
+
+    /// Logs whether pipe 0's timing generator runs, which the start of the
+    /// chip may stop.
+    fn log_display(&self, gpu: &Aperture, when: &str) {
+        /// `OTG0_OTG_CONTROL`: bit 0 enables it, bit 16 says that it runs.
+        const CONTROL: usize = 0x1_4004;
+        self.log(format_args!(
+            "display: pipe 0's control {:#010x} {when}",
+            Bar5(gpu).read32(CONTROL)
+        ));
     }
 
     /// Starts the secure OS unless it runs, then brings the security
@@ -115,6 +138,7 @@ impl Amd {
             "PSP: secure OS {}",
             if started { "started" } else { "runs already" }
         ));
+        self.log_display(gpu, "after the secure OS's start");
         psp::bring_up(
             gpu,
             parts.contents,
@@ -186,9 +210,14 @@ impl Amd {
             .and_then(|rom| amdgpu::vbios::Image::parse(rom).ok())
             .ok_or(Unmanaged::NoVideoBios)?;
         let table = power::table(&image).map_err(Unmanaged::Power)?;
+        if let Some(found) = self.found.lock().as_mut() {
+            found.clocks = power::clocks(&table);
+            found.firmware.push((FIRMWARE_POWER, 0, version, 0));
+        }
         let link = link(gpu).unwrap_or(power::Link::new(1, 1));
         self.log(format_args!(
-            "SMU: firmware {}.{}, power table from the video BIOS, {link:?}",
+            "SMU: firmware {}.{}.{}, power table from the video BIOS, {link:?}",
+            (version >> 16) & 0xff,
             (version >> 8) & 0xff,
             version & 0xff
         ));
@@ -205,6 +234,68 @@ impl Amd {
         self.log(format_args!(
             "SMU: manages the clocks; features {features:#x}"
         ));
+        self.log_display(gpu, "after the power management's start");
+        Ok(())
+    }
+
+    /// Keeps what programs are told of the card, as far as it is known when
+    /// the engines' firmware was handed over.
+    pub(super) fn found_firmware(&self, gpu: &Aperture, files: &amdgpu::rdna2::gcfw::Files<'_>) {
+        let ident = gpu.pci().function.header.ident;
+        let status = crate::amd::si::link_status(gpu).unwrap_or(0x11);
+        let kinds = [
+            (4, 0, files.me),
+            (5, 0, files.pfp),
+            (6, 0, files.ce),
+            (7, 0, files.rlc),
+            (8, 0, files.mec),
+            (8, 1, files.mec2),
+            (11, 0, files.sdma),
+        ];
+        *self.found.lock() = Some(device::Found {
+            device: ident.device,
+            pci_revision: ident.revision,
+            shape: device::Shape::default(),
+            clocks: power::Clocks::default(),
+            link: (u32::from(status & 0xf), u32::from(status >> 4 & 0x3f)),
+            firmware: kinds
+                .map(|(kind, index, file)| {
+                    let (version, feature) = amdgpu::gcfw::versions(file);
+                    (kind, index, version, feature)
+                })
+                .into(),
+        });
+    }
+
+    /// Reads what the card has of each part, before the first job.
+    pub(super) fn found_shape(&self, gpu: &Aperture) {
+        let shape = device::shape(&Bar5(gpu));
+        if let Some(found) = self.found.lock().as_mut() {
+            found.shape = shape;
+            self.log(format_args!("GC: {found:x?}"));
+        }
+    }
+
+    /// Starts the engines and registers a render node, without a display.
+    pub(crate) fn render_node(&self, s: &sched::Sleepable) -> Result<(), Errno> {
+        if self.node.lock().is_some() {
+            return Err(Errno::EBUSY);
+        }
+        let gpu = self.gpu()?;
+        self.hubs_up()?;
+        let render = self.make_render(&gpu);
+        if !self.irq.active() {
+            self.irq.start()?;
+        }
+        self.ensure_gfx(s)?;
+        let card = drm::register(Arc::new(crate::amd::render::RenderCard(render)))?;
+        self.dri_unit.store(
+            i32::try_from(card.unit()).unwrap_or(-1),
+            core::sync::atomic::Ordering::Release,
+        );
+        card.publish_bus_info(s, &super::bus_id(&gpu), false);
+        self.log(format_args!("render node dri/renderD{}", 128 + card.unit()));
+        *self.node.lock() = Some(card);
         Ok(())
     }
 
@@ -239,7 +330,8 @@ impl Amd {
         Ok(())
     }
 
-    /// Logs where the graphics hub has video memory.
+    /// Logs where the graphics hub has video memory, how much of it the
+    /// window reaches, and what its training would use.
     pub(crate) fn memory_place(&self) -> Result<(), Errno> {
         let gpu = self.gpu()?;
         let w = Bar5(&gpu);
@@ -250,6 +342,21 @@ impl Amd {
             u64::from(hub(gmc::Reg::FbLocationBase) & 0xffff) << 24,
             u64::from(hub(gmc::Reg::FbOffset)) << 24
         ));
+        let place = self.training_place(&gpu);
+        self.log(format_args!(
+            "window {:#x} bytes; training {place:x?}",
+            gpu.vram_len().unwrap_or(0)
+        ));
+        if let Some(place) = place {
+            use training::VideoMemory as _;
+            let word = |at| Memory(self, &gpu).read(at);
+            let end = place.from_chip + training::RESULT;
+            self.log(format_args!(
+                "the chip's result begins {:#010x}, the database {:#010x}",
+                word(place.from_chip),
+                word(end - training::DATABASE)
+            ));
+        }
         Ok(())
     }
 }

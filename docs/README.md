@@ -50,6 +50,7 @@ The desktop, Otorongo, is documented in `desktop/otorongo/docs/`.
 
 [packaged base system](designs/pkgbase.md), [bhyve](designs/bhyve.md), [Linuxulator](designs/linuxulator.md), [macOS applications](designs/darwin.md),
 [Windows games](designs/windows-games.md), [reference manuals](designs/manuals.md),
+[the process core as a crate](designs/process-core.md),
 [Scoria desktop](designs/desktop-scoria.md) (deferred).
 
 ## Hardware

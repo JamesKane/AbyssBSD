@@ -36,6 +36,14 @@ pub(crate) struct Header<'a> {
     pub(crate) payload: &'a [u8],
 }
 
+/// A file's version, and its first image's feature version, which every
+/// kind but the power firmware's has after the common header.
+#[must_use]
+pub fn versions(file: &[u8]) -> (u32, u32) {
+    let word = |at| le32(file, at).unwrap_or(0);
+    (word(0x10), word(0x20))
+}
+
 pub(crate) fn header(file: &[u8], size_must_match: bool) -> Result<Header<'_>, Error> {
     if file.len() < 0x20 {
         return Err(Error::Short);

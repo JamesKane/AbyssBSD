@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-/* Video memory past the processor's window, on a Southern Islands GPU (docs/graphics/overview.md 18.36).
+/* Video memory past the processor's window, on a Radeon with memory of its own.
  * Buffers there start as zeros, whoever had the memory before, and hold what a DMA engine copies
  * to them; one the program said it would never map is not mapped; another moves when it is, into
  * the window or, that being full, to system memory, with its contents, and the engines find it at
  * the same address; and so with another thread of the program giving the GPU work all the time.
  * One is shared; and one is as large as a buffer can be.
  *
- * cc -O2 -pthread -o amdfar_si amdfar_si.c
- * usage: amdfar_si [node]   (default /dev/dri/renderD128) */
+ * cc -O2 -pthread -o amdfar amdfar.c
+ * usage: amdfar [node]   (default /dev/dri/renderD128) */
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <errno.h>
@@ -52,6 +52,8 @@ struct wait { uint64_t handle, timeout; uint32_t ip, inst, ring, ctx; };
 #define WORDS (SIZE / 4)
 
 static int fd, bad;
+/* A Southern Islands GPU, whose DMA engines take other commands, and are two. */
+static int old;
 static uint32_t ctx, stage_handle;
 /* A buffer to name in the jobs' lists, or 0. */
 static uint32_t listed;
@@ -125,7 +127,7 @@ static void
 run(uint64_t va, volatile uint32_t *p, uint32_t n, uint32_t ring)
 {
 	while (n % 8 != 0)
-		p[n++] = 0xf0000000;
+		p[n++] = old ? 0xf0000000 : 0;
 	struct ib ib = { .va = va, .bytes = n * 4, .ip = 2, .ring = ring };
 	struct { uint32_t handle, priority; } entry = { listed, 0 };
 	struct { uint32_t op, list, count, size; uint64_t at; } bos = { ~0u, ~0u, 1, sizeof entry,
@@ -147,13 +149,23 @@ copy(uint64_t from, uint64_t to, uint64_t bytes)
 
 	for (uint64_t part; bytes > 0; from += part, to += part, bytes -= part) {
 		part = bytes < 0xffff8 ? bytes : 0xffff8;
-		commands[n++] = 3u << 28 | 1u << 26 | (uint32_t)part;
-		commands[n++] = (uint32_t)to;
+		if (old) {
+			commands[n++] = 3u << 28 | 1u << 26 | (uint32_t)part;
+			commands[n++] = (uint32_t)to;
+			commands[n++] = (uint32_t)from;
+			commands[n++] = (uint32_t)(to >> 32);
+			commands[n++] = (uint32_t)(from >> 32);
+			continue;
+		}
+		commands[n++] = 1;
+		commands[n++] = (uint32_t)part - 1;
+		commands[n++] = 0;
 		commands[n++] = (uint32_t)from;
-		commands[n++] = (uint32_t)(to >> 32);
 		commands[n++] = (uint32_t)(from >> 32);
+		commands[n++] = (uint32_t)to;
+		commands[n++] = (uint32_t)(to >> 32);
 	}
-	run(COMMANDS, commands, n, 1);
+	run(COMMANDS, commands, n, old);
 }
 
 static uint32_t
@@ -231,11 +243,12 @@ busy(void *arg)
 	volatile uint32_t *p = arg;
 
 	for (uint32_t n = 1; !atomic_load(&enough); n++) {
-		p[0] = 2u << 28 | 1;
+		p[0] = old ? 2u << 28 | 1 : 2;
 		p[1] = (uint32_t)THREADS + 4096 - 4;
 		p[2] = 0;
-		p[3] = n;
-		run(THREADS, p, 4, 0);
+		p[3] = old ? n : 0;
+		p[4] = n;
+		run(THREADS, p, old ? 4 : 5, 0);
 		if (p[1023] != n) {
 			printf("FAIL: the other thread's word is %#x, not %#x\n", p[1023], n);
 			bad = 1;
@@ -256,6 +269,10 @@ heaps(void)
 	printf("video memory %llu MiB, %llu of it in the window; system %llu MiB\n",
 	    (unsigned long long)(h[0] / MIB), (unsigned long long)(h[1] / MIB),
 	    (unsigned long long)(h[2] / MIB));
+	uint32_t device[110];
+	in = (struct info){ .ret = (uintptr_t)device, .size = sizeof device, .query = 0x16 };
+	need(ioctl(fd, CMD(0x05, struct info), &in) == 0, "INFO");
+	old = device[4] == 110; /* the family */
 	check(h[0] > 4096 * MIB && h[1] < 256 * MIB, "most video memory is past the window");
 }
 
@@ -355,6 +372,6 @@ main(int argc, char **argv)
 	check(wrong_at(AT, 3) == 0 && wrong_at(AT + 1008 * MIB, 4) == 0, "1 GiB holds both its ends");
 	address(h, 2, AT, 1024 * MIB);
 	drop(h);
-	printf("amdfar_si: %s\n", bad ? "FAIL" : "PASS");
+	printf("amdfar: %s\n", bad ? "FAIL" : "PASS");
 	return (bad);
 }

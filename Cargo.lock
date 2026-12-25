@@ -1009,6 +1009,7 @@ dependencies = [
  "nvme",
  "panthor-driver",
  "pci",
+ "process",
  "pt",
  "random",
  "regs",
@@ -1423,6 +1424,13 @@ dependencies = [
  "net",
  "nv",
  "sync",
+]
+
+[[package]]
+name = "process"
+version = "0.0.0"
+dependencies = [
+ "abi",
 ]
 
 [[package]]

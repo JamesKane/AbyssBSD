@@ -554,6 +554,7 @@ pub struct DeviceInfo {
     pub high_va_offset: u64,
     pub high_va_max: u64,
     pub pa_sc_tile_steering_override: u32,
+    pub tcc_disabled_mask: u32,
     pub min_engine_clock: u64,
     pub min_memory_clock: u64,
 }
@@ -606,6 +607,7 @@ impl DeviceInfo {
         put64(&mut b, 336, self.high_va_offset);
         put64(&mut b, 344, self.high_va_max);
         put32(&mut b, 352, self.pa_sc_tile_steering_override);
+        put64(&mut b, 360, self.tcc_disabled_mask.into());
         put64(&mut b, 368, self.min_engine_clock);
         put64(&mut b, 376, self.min_memory_clock);
         b

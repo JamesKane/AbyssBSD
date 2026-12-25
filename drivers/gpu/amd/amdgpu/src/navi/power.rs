@@ -138,13 +138,43 @@ const TABLE_BOARD: core::ops::Range<usize> = 0x540..0x664;
 
 /// The video BIOS's data tables: the board's part of the power table
 /// (`smc_dpm_info`, format 4.9) and the power table itself (`powerplayinfo`,
-/// format 15, whose own header is before the table).
+/// whose own header is before the table). The latter's format number is not a
+/// measure: AMD's header says 15, a Radeon RX 6700 XT has 16, and the reference
+/// does not look. Its size and the revision after the number say the layout.
 const BOARD_INDEX: usize = 2;
 const BOARD_FORMAT: (u8, u8) = (4, 9);
 const BOARD_AT: usize = 4;
 const POWER_INDEX: usize = 15;
-const POWER_FORMAT: u8 = 15;
+const POWER_FORMATS: core::ops::RangeInclusive<u8> = 15..=16;
+const POWER_REVISION: u8 = 2;
 const POWER_AT: usize = 0x322;
+
+/// The lowest and highest of the graphics clock and of the memory's, in MHz.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clocks {
+    pub graphics: (u16, u16),
+    pub memory: (u16, u16),
+}
+
+/// Where the clocks' levels are in the power table: two of the graphics
+/// clock (a range), four of the memory's.
+const TABLE_GRAPHICS: usize = 0x20c;
+const TABLE_MEMORY: usize = 0x25c;
+
+/// The clocks a power table has.
+#[must_use]
+pub fn clocks(table: &[u8]) -> Clocks {
+    let at = |at: usize| {
+        table
+            .get(at..)
+            .and_then(|b| b.first_chunk::<2>())
+            .map_or(0, |b| u16::from_le_bytes(*b))
+    };
+    Clocks {
+        graphics: (at(TABLE_GRAPHICS), at(TABLE_GRAPHICS + 2)),
+        memory: (at(TABLE_MEMORY), at(TABLE_MEMORY + 6)),
+    }
+}
 
 /// Why the power firmware was not started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,7 +224,10 @@ pub fn table(image: &Image) -> Result<Vec<u8>, Error> {
     };
     let (power, major, minor) = find(POWER_INDEX)?;
     let bad = Error::Format(POWER_INDEX, major, minor);
-    if major != POWER_FORMAT {
+    if !POWER_FORMATS.contains(&major)
+        || power.len() != POWER_AT + TABLE_BYTES
+        || power.get(4) != Some(&POWER_REVISION)
+    {
         return Err(bad);
     }
     let mut table = power
@@ -578,13 +611,15 @@ mod tests {
         b[0x204..0x200 + 296].fill(0xbb);
         put(&mut b, 0x400, 2470);
         b[0x402] = power;
+        b[0x404] = POWER_REVISION;
         b[0x400 + POWER_AT..0x400 + POWER_AT + TABLE_BYTES].fill(0xaa);
         Image::parse(b).unwrap()
     }
 
     #[test]
     fn the_power_table_is_the_bioss_with_the_boards_part_in_it() {
-        let t = table(&image(15, (4, 9), 296)).unwrap();
+        let t = table(&image(16, (4, 9), 296)).unwrap();
+        assert_eq!(table(&image(15, (4, 9), 296)).as_ref(), Ok(&t));
         assert_eq!(t.len(), TABLE_BYTES);
         for (i, b) in t.iter().enumerate() {
             let want = if TABLE_BOARD.contains(&i) { 0xbb } else { 0xaa };

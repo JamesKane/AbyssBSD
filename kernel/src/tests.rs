@@ -9617,6 +9617,8 @@ ktest! {
         let writer = open(label, true).expect("under a read-only mount");
         assert_eq!(mount.set_writable(&s, true).err(), refused);
         drop(writer);
+        // The close has the disk tasted again, which opens it for a moment.
+        crate::geom_kern::run(&s, alloc::boxed::Box::new(|_| {}));
         mount.set_writable(&s, true).expect("written again");
         mount.release(&s);
         // By its own name, a label takes an exclusive count more than the writer allows.

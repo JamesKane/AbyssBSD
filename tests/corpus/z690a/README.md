@@ -13,3 +13,12 @@ tables (`acpidump -t`, which lists a `VFCT`), the firmware module hashes, and wh
 Not captured: the video BIOS and the driver's debugfs files. A second capture that read those (with the
 driver's `lindebugfs` mounted, plus `acpidump -dt`) **reset the build server**, so no dump of the ROM, the
 firmware information, or the sensors exists for this card; do not read those files on this machine.
+
+## `abyssbsd/navi22-as-found.txt` (2026-12-25)
+
+The card as the firmware leaves it, before any driver starts it, read by AbyssBSD's `dev.drmn.0` triggers: the
+discovery table and the registers of the bus interface, host data path, interrupt handler, security processor, power
+firmware, translation hubs, display (all six pipes) and graphics. The display shows 2560x1440 on pipe 0. The video
+BIOS was read too (`vbios_dump`: 43,520 bytes, `113-D5270300-KXT`); it is AMD's and is not kept here.
+
+`navi22-start.txt` is the log of its first start by hand, each step in turn, with the clocks and temperatures at rest.

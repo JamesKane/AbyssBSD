@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 use crate::rdna2::discovery::{Discovery, hw};
 use crate::regs::Window;
 
+pub mod device;
 pub mod graphics;
 pub mod power;
 pub mod registers;

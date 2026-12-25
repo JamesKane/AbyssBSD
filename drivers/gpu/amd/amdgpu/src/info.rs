@@ -172,6 +172,7 @@ impl Device {
             high_va_offset: 0xffff_8000_0000_0000,
             high_va_max: 0xffff_ffff_ffbf_0000,
             pa_sc_tile_steering_override: 0,
+            tcc_disabled_mask: 0,
             min_engine_clock: 400_000,
             min_memory_clock: 3_300_000,
         };

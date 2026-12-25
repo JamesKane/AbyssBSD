@@ -32,7 +32,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 use core::sync::atomic::{self, AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use crate::amd::render::Render;
+use crate::amd::render::{Render, RenderCard};
 use abi::errno::Errno;
 use amd_kms::AmdKms;
 use amdgpu::regs::Window;
@@ -57,7 +57,7 @@ use vm::dma::DmaCoherent;
 
 use super::display::{self, Screen, Shown, SiDisplay, Taken};
 use super::power::{BEFORE_A_STEP_NS, FIRMWARE_DIRECTORY, SiPower};
-use super::render::{Pools, RenderCard, SiRender};
+use super::render::{Pools, SiRender};
 use super::{Registers, Turn, Writing, sleep};
 
 /// Where the driver's part of video memory is: past any picture firmware

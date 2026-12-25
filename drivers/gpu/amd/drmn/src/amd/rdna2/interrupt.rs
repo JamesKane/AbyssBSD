@@ -11,6 +11,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use amdgpu::rdna2::doorbell;
 use amdgpu::rdna2::ih;
+use amdgpu::rdna2::part::Part;
 use amdgpu::regs::Window;
 use irq::Filter;
 use sched::{IrqCx, Sleepable};
@@ -58,6 +59,21 @@ enum Event {
     Fence,
     /// Anything else.
     Other,
+}
+
+/// Turns the display's frame-start event on or off. A card's display is the
+/// firmware framebuffer's, and is left as it is.
+fn frame_starts(gpu: &Aperture, on: bool) {
+    if crate::amd::rdna2::part(gpu) == Part::Navi22 {
+        return;
+    }
+    let w = Bar5(gpu);
+    let v = if on {
+        (w.read32(OTG0_GLOBAL_SYNC_STATUS) & FRAME_START_ENABLE) | FRAME_START_ENABLE
+    } else {
+        0
+    };
+    w.write32(OTG0_GLOBAL_SYNC_STATUS, v);
 }
 
 /// Which event the entry from `client` with `source` is.
@@ -336,10 +352,7 @@ impl Irq {
             self.active.store(false, Ordering::Release);
             return Err(Errno::EINVAL);
         }
-        w.write32(
-            OTG0_GLOBAL_SYNC_STATUS,
-            (w.read32(OTG0_GLOBAL_SYNC_STATUS) & FRAME_START_ENABLE) | FRAME_START_ENABLE,
-        );
+        frame_starts(&gpu, true);
         Ok(())
     }
 
@@ -368,10 +381,7 @@ impl Irq {
             self.active.store(false, Ordering::Release);
             return Err(Errno::EINVAL);
         }
-        w.write32(
-            OTG0_GLOBAL_SYNC_STATUS,
-            (w.read32(OTG0_GLOBAL_SYNC_STATUS) & FRAME_START_ENABLE) | FRAME_START_ENABLE,
-        );
+        frame_starts(&gpu, true);
         if self.doorbell.swap(false, Ordering::AcqRel) {
             let _ = self.use_doorbell();
         }
@@ -389,11 +399,7 @@ impl Irq {
             return;
         }
         if let Some(gpu) = self.gpu.upgrade() {
-            let w = Bar5(&gpu);
-            w.write32(
-                OTG0_GLOBAL_SYNC_STATUS,
-                (w.read32(OTG0_GLOBAL_SYNC_STATUS) & FRAME_START_ENABLE) | FRAME_START_ENABLE,
-            );
+            frame_starts(&gpu, true);
         }
     }
 
@@ -442,7 +448,7 @@ impl Irq {
             && let Some(gpu) = self.gpu.upgrade()
         {
             let w = Bar5(&gpu);
-            w.write32(OTG0_GLOBAL_SYNC_STATUS, 0);
+            frame_starts(&gpu, false);
             ih::disable(&w);
         }
         // The function's vector outlives this driver, and this driver its module.

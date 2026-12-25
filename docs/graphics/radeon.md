@@ -2,7 +2,7 @@
 
 Status: partly built
 
-The `amdgpu` driver for RDNA2. The Radeon 610M (Raphael, `1002:164e`) on the X870E drives the display from the monitor's EDID, runs `radeonsi` on a render node and Sway with hardware rendering. The Radeon RX 6700 XT (Navi 22, `1002:73df`, Z690-A) is identified and read only (§13). Specification: `~/Projects/OS/chinese-wall/specs/amd-rdna2` (sections 01 to 12; every source MIT). General design: [overview.md](overview.md).
+The `amdgpu` driver for RDNA2. The Radeon 610M (Raphael, `1002:164e`) on the X870E drives the display from the monitor's EDID, runs `radeonsi` on a render node and Sway with hardware rendering. The Radeon RX 6700 XT (Navi 22, `1002:73df`, Z690-A) is identified, and started only by hand (§13). Specification: `~/Projects/OS/chinese-wall/specs/amd-rdna2` (sections 01 to 12; every source MIT). General design: [overview.md](overview.md).
 
 Code: `drivers/gpu/amd/amdgpu` (hardware, MIT with AMD's notices), `drivers/gpu/amd/drmn` (kernel half, the module `amdgpu`; "drmn" is the kernel's render driver name), `drivers/gpu/amd/kms` (display card), `drivers/gpu/vgapci`.
 
@@ -165,7 +165,7 @@ Tests: `tests/graphics/amd{render,sync,prime,vram,hang}.c`, `kmsflip.c`; capture
 
 ## 13. Navi 22
 
-The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **The start below has not run on the card.**
+The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **The start below works on the card up to its engines, by hand; the picture goes dark in it. The render node has not run on the card.**
 
 | Block | Against the Radeon 610M |
 |---|---|
@@ -178,11 +178,18 @@ The same generation with a memory of its own (12,272 MiB of GDDR6). It is the sa
 
 Register lists come from AMD's headers and are read only if the chip's discovery table gives the segment bases they were computed from. `dev.drmn.<unit>.{bus,host_path,interrupts,security,power,memory_hub,display,graphics}` each log one group; `vbios_dump` logs the video BIOS.
 
+As the firmware leaves the card (`tests/corpus/z690a/abyssbsd/navi22-as-found.txt`): the secure OS does not run (`C2PMSG_81` 0), the engines are halted, video memory is at GPU address `0x80_0000_0000`, pipe 0 shows 2560x1440 from its start, and the window onto it (BAR0) is 256 MiB, which FreeBSD's driver resizes to 16 GiB and this one does not. Words beyond the window go through the index registers. The video BIOS asks for the memory's training, whose results are in the last 20 MiB; there is no security processor database, and the chip already holds a result. Its power table has format 16, though AMD's header says 15; size and layout are the same.
+
 Each step of the start is a trigger beside them, and does the ones before it that were not done:
 
 1. `hubs`: the two translation hubs.
 2. `psp`: the training of the GDDR6 memory, if the video BIOS asks for it (`navi/training.rs`; the long one overwrites the first 32 MiB, which are kept and put back), and the secure OS, both only if the bootloader still waits for them; the table of contents; the power firmware; then the trusted memory zone.
 3. `gc_fw`: the engines' firmware and the RLC's autoload, then power management. The power table comes from the video BIOS (data tables 15 and 2). Not allowed: switching graphics power off when idle, gating the hub's and video's power, link deep sleep.
 4. `engines`: the graphics ring, eight compute rings and one DMA engine, each tested. The register bus is remapped first for the addresses Mesa uses.
+5. `render_node`: interrupts, then a graphics card without a display, whose render node programs draw through.
 
-`metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. `chip_reset` resets the whole chip ("mode 1", by the power firmware or else the security processor), runs the video BIOS's initialisation and starts the engines again; the memory's contents are lost and the display stays dark. The second DMA engine and the display are not driven.
+Programs are told what the card has, not what its name promises: `navi/device.rs` reads the compute units and render backends of each shader array, the parts of the cache that are off, the clocks from the power table and the firmware's versions from its files. Their buffers are in video memory: 92 MiB within the window, for those the processor touches, and the rest beyond it, which the DMA engine clears and copies. Each client has 8 MiB for page tables; the driver keeps a copy of the entries, for a read across the bus is slow. The processor's writes through the window are flushed before each job, and what it has read is dropped after one. A hang is not recovered from: a reset loses video memory, page tables with it, so it is refused while there is a render node.
+
+After the start the card idles at 500 MHz and 19 W with all 30 power features asked for; graphics, eight compute queues and the DMA engine pass their tests (`tests/corpus/z690a/abyssbsd/navi22-start.txt`). The display's timing generator is then off (`OTG0_OTG_CONTROL` `0x1300`, `0x11301` before), its mode and address unchanged; `psp` and `gc_fw` log it after each part.
+
+`memory_place` logs where video memory is, how much the window reaches, and what the training would use; it writes nothing but the index registers. `metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. `chip_reset` resets the whole chip ("mode 1", by the power firmware or else the security processor), runs the video BIOS's initialisation and starts the engines again; the memory's contents are lost and the display stays dark. The second DMA engine and the display are not driven.
