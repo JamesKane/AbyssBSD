@@ -603,6 +603,9 @@ enum Root {
     /// The installed root with `pkg-static` and, in `/repo`, the packages of
     /// [`crate::package::repository`].
     Packages,
+    /// The installed root with everything in it installed by `pkg`, and nothing from `base.txz`
+    /// ([`crate::pkgrepo::install`]).
+    Pkgbase,
     /// [`Root::Stick`] carrying the installer: [`Root::Release`]'s disk,
     /// cut into its ESP and root, `abyss-install`, and the offline packages
     /// (docs/system/installer.md §4.7).
@@ -647,27 +650,35 @@ fn ufs_root(
         Root::Machine => "machineroot",
         Root::Multiuser => "multiuserroot",
         Root::Packages => "packagesroot",
+        Root::Pkgbase => "pkgbaseroot",
         Root::Medium => "mediumroot",
     };
     let tests = !matches!(
         root,
-        Root::Release | Root::Stick | Root::Machine | Root::Medium
+        Root::Release | Root::Stick | Root::Machine | Root::Medium | Root::Pkgbase
     );
     let zfs = root == Root::ZfsTests;
     // What goes over the base: made afresh each time.
     let stage = dir.join(name);
     let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(stage.join(KERNEL_DIR))?;
     fs::create_dir_all(stage.join("etc"))?;
-    fs::copy(&images.kernel, stage.join(KERNEL_DIR).join("kernel"))?;
-    // Every root has the release's modules, ZFS among them (the test root's pjdfstest runs on a
-    // pool, docs/storage/zfs.md §10).
-    for (module, path) in images.modules.iter().filter(|(m, _)| !m.test) {
-        fs::copy(path, stage.join(format!("{KERNEL_DIR}/{}.ko", module.name)))?;
-    }
-    // What `devmatch` chooses a module by (docs/drivers/modules.md §8.2).
+    // The tree under it, and its owners and modes.
+    let (base, base_spec) = if root == Root::Pkgbase {
+        let base = dir.join("pkgbase-tree");
+        let ours = crate::package::repository(arch, opts)?;
+        let mut spec = crate::pkgrepo::install(arch, &ours, &base)?;
+        // Our packages' files, and what install scripts made: all root's.
+        let known = spec_names(&spec);
+        let mut rest = String::new();
+        add_spec(&base, &base, &known, &mut rest)?;
+        spec.push_str(&rest);
+        (base, spec)
+    } else {
+        stage_kernel(&images, &stage)?;
+        let spec = fs::read_to_string(crate::base::spec(arch)?)?;
+        (crate::base::full(arch)?, spec)
+    };
     let hints = stage.join(KERNEL_DIR).join(crate::module::HINTS);
-    fs::copy(images.kernel.with_file_name(crate::module::HINTS), &hints)?;
     if root == Root::Multiuser {
         // The test driver's module beside the others, for `devmatch` to load: FreeBSD 15.1's
         // reads only the first `linker.hints` on the module path, so it has to be in that one.
@@ -708,15 +719,14 @@ fn ufs_root(
     }
     fs::write(stage.join("etc/fstab"), table)?;
     if !matches!(root, Root::Tests | Root::ZfsTests) {
-        let full = crate::base::full(arch)?;
         let files = if root == Root::Net {
-            crate::net::installed_files(&full)?
+            crate::net::installed_files(&base)?
         } else if matches!(root, Root::Board | Root::Machine) {
-            crate::net::board_files(&full, authorized_key.unwrap_or_default())?
+            crate::net::board_files(&base, authorized_key.unwrap_or_default())?
         } else if matches!(root, Root::Stick | Root::Medium) {
-            crate::net::stick_files(&full, authorized_key.unwrap_or_default())?
+            crate::net::stick_files(&base, authorized_key.unwrap_or_default())?
         } else {
-            crate::multiuser::installed_files(&full)?
+            crate::multiuser::installed_files(&base)?
         };
         for (path, mode, data) in files {
             let dst = stage.join(path);
@@ -749,11 +759,7 @@ fn ufs_root(
         stage_live(arch, &dir, &stage)?;
     }
     // Owners and modes for what the base's specification lacks.
-    let base_spec = fs::read_to_string(crate::base::spec(arch)?)?;
-    let known: std::collections::HashSet<&str> = base_spec
-        .lines()
-        .filter_map(|l| l.split_ascii_whitespace().next())
-        .collect();
+    let known = spec_names(&base_spec);
     // Entries without flags get none: makefs would otherwise copy the
     // extracted files' own, and ZFS (the build server's) marks every new
     // file `uarch`, which an installed root has not.
@@ -784,7 +790,7 @@ fn ufs_root(
                 .arg("-F")
                 .arg(&spec_path)
                 .arg(&img)
-                .arg(crate::base::full(arch)?)
+                .arg(&base)
                 .arg(&stage),
         )?;
     } else {
@@ -808,7 +814,7 @@ fn ufs_root(
                 .arg("-F")
                 .arg(&spec_path)
                 .arg(&img)
-                .arg(crate::base::full(arch)?)
+                .arg(&base)
                 .arg(&stage),
         )?;
     }
@@ -825,6 +831,7 @@ fn ufs_root(
         | Root::Machine
         | Root::Multiuser
         | Root::Packages
+        | Root::Pkgbase
         | Root::Medium => cmdline.to_owned(),
     };
     let disk = make_disk(
@@ -851,10 +858,20 @@ fn ufs_root(
         Root::Machine => "disk-machine.img",
         Root::Multiuser => "disk-multiuser-root.img",
         Root::Packages => "disk-packages.img",
+        Root::Pkgbase => "disk-pkgbase.img",
         Root::Medium => "disk-medium.img",
     });
     fs::write(&path, &disk)?;
     Ok(path)
+}
+
+/// A system all of packages: FreeBSD's base, and our kernel and loader ([`Root::Pkgbase`]).
+pub(crate) fn build_pkgbase_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::Pkgbase, None)
 }
 
 /// Where the medium's inputs are made (`installer/tools/medium-inputs`),
@@ -1390,6 +1407,29 @@ fn stage_tests(
     let tools = stage.join(STATIC_TOOLS);
     fs::copy(crate::base::spec(arch)?, tools.join("base.mtree"))?;
     fs::copy(crate::base::data_spec(arch)?, tools.join("base-data.mtree"))?;
+    Ok(())
+}
+
+/// The paths an mtree specification has.
+fn spec_names(spec: &str) -> std::collections::HashSet<&str> {
+    spec.lines()
+        .filter_map(|l| l.split_ascii_whitespace().next())
+        .collect()
+}
+
+/// The kernel, the release's modules and their hints, in the kernel's directory of `stage`.
+fn stage_kernel(images: &build::Images, stage: &std::path::Path) -> Result<()> {
+    let dir = stage.join(KERNEL_DIR);
+    fs::create_dir_all(&dir)?;
+    fs::copy(&images.kernel, dir.join("kernel"))?;
+    // Every root has the release's modules, ZFS among them (the test root's pjdfstest runs on a
+    // pool, docs/storage/zfs.md §10).
+    for (module, path) in images.modules.iter().filter(|(m, _)| !m.test) {
+        fs::copy(path, dir.join(format!("{}.ko", module.name)))?;
+    }
+    // What `devmatch` chooses a module by (docs/drivers/modules.md §8.2).
+    let hints = crate::module::HINTS;
+    fs::copy(images.kernel.with_file_name(hints), dir.join(hints))?;
     Ok(())
 }
 

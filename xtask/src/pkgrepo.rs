@@ -8,7 +8,7 @@
 //! `packages/root.mtree` the owners, modes and flags that an unprivileged unpacking loses.
 //!
 //! No install script has run on that tree: it lacks what they make (`/etc/pwd.db`, the links in
-//! `/etc/ssl/certs`, `pkg`'s own database).
+//! `/etc/ssl/certs`, `pkg`'s own database). [`install`] has `pkg` install the mirror's packages.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -25,8 +25,9 @@ use crate::image::mtree_name;
 use crate::json::{self, Value};
 use crate::util::{self, Result};
 
-/// What `base.txz` has but for FreeBSD's tests.
-pub(crate) const BASE: &str = "FreeBSD-set-base";
+/// What `base.txz` has but for FreeBSD's tests, and `pkg`, which a system of packages needs to
+/// change itself (as in FreeBSD's own images, `release/tools/vmimage.subr`).
+pub(crate) const BASE: &str = "FreeBSD-set-minimal,FreeBSD-set-base,pkg";
 
 /// SHA-256 of the public keys that may sign: `share/keys/pkgbase-15/trusted` of FreeBSD 15.2
 /// (`awskms-15`, `backup-signing-15`).
@@ -42,6 +43,10 @@ const CATALOGUE: &str = "packagesite.pkg";
 const OTHERS: [&str; 2] = ["meta.conf", "data.pkg"];
 /// The most a catalogue may unpack to: it is unpacked before its signature is known.
 const CATALOGUE_MAX: u64 = 1 << 30;
+/// What `root` was made of: the sets on a line, then the packages' digests.
+const MADE_OF: &str = "root.of";
+/// Where FreeBSD keeps the keys of [`TRUSTED`], below `/usr/share/keys`.
+const KEYS: &str = "pkgbase-15";
 const DOWNLOADS: usize = 8;
 /// `SF_IMMUTABLE`, the one file flag base has.
 const SCHG: u64 = 0x2_0000;
@@ -56,9 +61,79 @@ fn url(arch: Arch) -> String {
     )
 }
 
-/// Fetches, checks and unpacks `sets` for `arch`; the directory with `repo`, `root` and
-/// `root.mtree`.
-pub(crate) fn fetch(arch: Arch, sets: &[&str]) -> Result<PathBuf> {
+/// [`fetch`]'s directory for [`BASE`], fetched on first use.
+fn base(arch: Arch) -> Result<PathBuf> {
+    let dir = crate::base::kept(arch).join("packages");
+    match fs::read_to_string(dir.join(MADE_OF)) {
+        Ok(of) if of.lines().next() == Some(BASE) => Ok(dir),
+        _ => fetch(arch, BASE),
+    }
+}
+
+/// Has `pkg`, on a FreeBSD host, install [`BASE`] and our kernel and loader from repository
+/// `ours` in a new `root`. Returns the mtree specification of FreeBSD's part. `pkg` checks the
+/// mirror's signature itself.
+pub(crate) fn install(arch: Arch, ours: &Path, root: &Path) -> Result<String> {
+    if !cfg!(target_os = "freebsd") {
+        return Err(
+            "a root from packages is made by pkg on the build server (use --remote)".into(),
+        );
+    }
+    let from = base(arch)?;
+    remove_tree(root)?;
+    // `pkg` looks for the keys below the root it installs.
+    let keys = "usr/share/keys";
+    fs::create_dir_all(root.join(keys))?;
+    util::run(
+        Command::new("cp")
+            .arg("-R")
+            .arg(from.join("root").join(keys).join(KEYS))
+            .arg(root.join(keys)),
+    )?;
+    let work = root.with_extension("work");
+    remove_tree(&work)?;
+    let (conf, tmp) = (work.join("repos"), work.join("tmp"));
+    fs::create_dir_all(&conf)?;
+    fs::create_dir_all(&tmp)?;
+    fs::write(
+        conf.join("base.conf"),
+        format!(
+            "FreeBSD-base: {{ url: \"file://{}\", signature_type: \"fingerprints\", \
+             fingerprints: \"/{keys}/{KEYS}\" }}\n\
+             AbyssBSD-base: {{ url: \"file://{}\", signature_type: \"none\" }}\n",
+            from.join("repo").display(),
+            ours.display()
+        ),
+    )?;
+    let pkg = |args: &[&str]| {
+        let mut c = Command::new("pkg");
+        c.env("TMPDIR", &tmp).arg("--rootdir").arg(root);
+        c.arg("--repo-conf-dir").arg(&conf);
+        for option in [
+            format!("ABI={}", crate::package::abi_string(arch)),
+            format!("OSVERSION={}", abi::sysctl::identity::OSRELDATE),
+            "IGNORE_OSVERSION=yes".into(),
+            // Owners and flags are left to the specification.
+            "INSTALL_AS_USER=yes".into(),
+        ] {
+            c.arg("-o").arg(option);
+        }
+        util::output(c.args(args))
+    };
+    pkg(&["update"])?;
+    let mut args = vec!["install", "--no-repo-update", "--yes"];
+    args.extend(BASE.split(','));
+    args.push("AbyssBSD-kernel");
+    pkg(&args)?;
+    // The catalogues: of this host's files, and out of date when the machine asks for them.
+    remove_tree(&root.join("var/db/pkg/repos"))?;
+    remove_tree(&work)?;
+    Ok(fs::read_to_string(from.join("root.mtree"))?)
+}
+
+/// Fetches, checks and unpacks `sets` (names with commas) for `arch`; the directory with `repo`,
+/// `root` and `root.mtree`.
+pub(crate) fn fetch(arch: Arch, sets: &str) -> Result<PathBuf> {
     let dir = crate::base::kept(arch).join("packages");
     let repo = dir.join("repo");
     fs::create_dir_all(&repo)?;
@@ -68,7 +143,7 @@ pub(crate) fn fetch(arch: Arch, sets: &[&str]) -> Result<PathBuf> {
     }
     let text = catalogue(&repo.join(CATALOGUE))?;
     let all = packages(&text, &crate::package::abi_string(arch))?;
-    let wanted = closure(&all, sets)?;
+    let wanted = closure(&all, &sets.split(',').collect::<Vec<_>>())?;
     let bytes: u64 = wanted.iter().map(|p| p.size).sum();
     println!(
         "fetch-base: {arch}: {} packages, {} MiB, from {url}",
@@ -77,14 +152,14 @@ pub(crate) fn fetch(arch: Arch, sets: &[&str]) -> Result<PathBuf> {
     );
     fetch_all(&url, &repo, &wanted)?;
     let id = format!(
-        "{}\n",
+        "{sets}\n{}\n",
         wanted
             .iter()
             .map(|p| p.sum.as_str())
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let made_of = dir.join("root.of");
+    let made_of = dir.join(MADE_OF);
     if fs::read_to_string(&made_of).is_ok_and(|old| old == id) {
         return Ok(dir);
     }

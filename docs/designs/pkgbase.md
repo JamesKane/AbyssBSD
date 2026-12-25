@@ -1,6 +1,6 @@
 # The packaged base system (`pkgbase`)
 
-Status: partly built (§2, §3, the fetching of §4)
+Status: partly built (§2, §3, the test root of §4)
 
 How AbyssBSD lives with a base system that `pkg` or `freebsd-update` replaces under it: its kernel in a directory of its
 own, its kernel and loader as packages, and images and installs made from FreeBSD's packages. The behavior reference is
@@ -132,17 +132,21 @@ in [installer](../system/installer.md) §2.7. On a ZFS root, an upgrade into a n
 
 ## 4. Images and installs from packages
 
-- `cargo xtask fetch-base --packages` fetches a set and what it depends on (`FreeBSD-set-base`: 212 packages and 177 MiB
-  on amd64, 208 and 167 MiB on aarch64), on any host. It checks the catalogue's signature against the fingerprints of
+- `cargo xtask fetch-base --packages` fetches a set and what it depends on (by default all of base, and `pkg`: 213 packages
+  and 183 MiB on amd64), on any host. It checks the catalogue's signature against the fingerprints of
   FreeBSD's two keys, that the catalogue is of this architecture and release, and each package against the catalogue.
   It keeps a mirror that `pkg` can use, the unpacked files, and an `mtree` specification with their owners, modes and
   flags for `makefs`. The signature is an RSA one of the catalogue's SHA-256 written as hexadecimal text.
 - `FreeBSD-set-base` against `base.txz` on amd64: the files both have are the same, byte for byte, with the same owners,
   modes and flags. The packages lack what is made at an install (`/etc/passwd` and the password databases, the links in
   `/etc/ssl/certs`), `etcupdate`'s copy of `/etc`, 404 files of `FreeBSD-tests` and 3 of the 32-bit libraries.
-- The staged root needs `/var/db/pkg/local.sqlite`, which only `pkg` writes. So the root is made by `pkg --rootdir` on a
-  FreeBSD host, as `bsdinstall` does, and is then an input to `makefs`. A root unpacked without it serves tests that
-  do not ask `pkg` anything.
+- The root is made by `pkg --rootdir` on a FreeBSD host, as `bsdinstall` does, from the mirror (whose signature `pkg`
+  checks too) and our own repository, in seconds and without privileges (`INSTALL_AS_USER`). The install scripts run,
+  and `/var/db/pkg/local.sqlite` is there. Owners, modes and flags come from the catalogue; what is in no FreeBSD
+  package is root's. `pkg`'s own record of them (`METALOG`, which FreeBSD's image build uses) also names directories
+  such as `/root` with mode 0755 before it names them with their own.
+- The boot case `<arch>-pkgbase` starts such a system: the multi-user checks, then `pkg` finds every dependency and
+  every file as packaged. FreeBSD's kernel is not installed, and `/boot/kernel` is empty.
 - Tests move over one root at a time. `base.txz` stays until 16.0 no longer has it.
 - The installer's medium carries `FreeBSD-set-minimal`, `FreeBSD-set-base` and our packages in its offline repository,
   and the
@@ -170,7 +174,7 @@ The first four rows on both architectures are the Release 2 exit ([roadmap](../o
 1. The kernel's directory, and the ELF note the loader chooses by (built).
 2. The loader's older handoff versions, when there is a second one.
 3. `cargo xtask package`, the packages, their scripts and the EFI partition script (built); upgrade tests in `xtask`.
-4. Roots from packages in `xtask`, then the installer.
+4. Roots from packages in `xtask` (built, for one boot case), then the installer.
 5. The exit runs, and a trial against 16.0's packages.
 
 Step 1 needs no packages, and protects installs from `freebsd-update`.
