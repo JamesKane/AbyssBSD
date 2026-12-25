@@ -45,7 +45,8 @@ use crate::util::{self, Result};
 pub(crate) struct Machine<'a> {
     pub(crate) name: &'a str,
     pub(crate) arch: Arch,
-    /// The last known address (DHCP: it moves; `--host` or `ABYSS_<NAME>_HOST` overrides it).
+    /// The last known address (DHCP: it moves; `--host` or `ABYSS_<NAME>_HOST` overrides it), as in
+    /// `.claude/skills/hardware-run/references/machines.md`.
     pub(crate) host: &'a str,
     /// The serial number of the one disk AbyssBSD may write.
     pub(crate) serial: &'a str,
@@ -57,7 +58,7 @@ const MACHINES: &[Machine<'static>] = &[
     Machine {
         name: "x870e",
         arch: Arch::X86_64,
-        host: "192.168.0.15",
+        host: "192.168.0.34",
         // WD PC SN740 256 GB, the media NVMe (HARDWARE.md §5).
         serial: "24413C804394",
         boot_entry: "0003",
@@ -65,7 +66,7 @@ const MACHINES: &[Machine<'static>] = &[
     Machine {
         name: "opi6p",
         arch: Arch::Aarch64,
-        host: "192.168.0.20",
+        host: "192.168.0.9",
         // Samsung 990 PRO 1 TB (HARDWARE.md §4); the Crucial boot NVMe is never written.
         serial: "S7LANU0Y715456L",
         // Since 2026-12-20 (Boot0007 now starts another project's system).

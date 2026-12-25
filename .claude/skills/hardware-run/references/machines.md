@@ -20,6 +20,8 @@ Contents: [Build server](#build-server) · [X870E](#x870e) · [Orange Pi 6 Plus]
 Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/HARDWARE.md` §5.
 
 - **Address:** 192.168.0.34 (2026-12-22, stock FreeBSD and the stick).
+- **Host key:** `~/.ssh/known_hosts.abyss` has none for that address (2026-12-25), and `deploy` accepts a new one
+  without asking. Compare it with the key recorded for the old address, or have the owner confirm it, first.
 - **May write:** only the WD PC SN740, `nda1`, serial `24413C804394`. The Samsung 980 PRO is Fedora's system
   disk, and the WD 8 TB and HGST 6 TB disks hold the owner's data: never touch those, Fedora's ESP or its entry.
 - **Firmware entries** (2026-12-22): `0002` stock FreeBSD (first in the order), `0001` Fedora, `0003` AbyssBSD on

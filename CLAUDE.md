@@ -44,10 +44,13 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
 
 - FreeBSD reference source: `../freebsd-src` (16.0-CURRENT). The ABI target is FreeBSD 15.x
   userland (ADR-0004).
-- Build/test server: `ssh abyss-build` (alias in ~/.ssh/config, currently 192.168.0.10; FreeBSD 15.2 amd64, 20 threads, 128 GiB, `doas`). Used
+- **Physical machines:** current addresses, host keys, boot entries and who to ask are in
+  `.claude/skills/hardware-run/references/machines.md`: they move (DHCP), so correct them there (and `deploy`'s defaults,
+  `xtask/src/deploy.rs`), not here. Use the skill `hardware-run` before touching one.
+- Build/test server: `ssh abyss-build` (alias in ~/.ssh/config; FreeBSD 15.2 amd64, 20 threads, 128 GiB, `doas`). Used
   for UFS2 images (`makefs`), `fsck_ffs`, `abi-check`, bhyve, kyua, and differential tests.
 - Local: Rust 1.99, `qemu-system-{x86_64,aarch64}`, edk2 firmware under `/usr/share/edk2/`.
-- ARM64 reference board: **Orange Pi 6 Plus** (CIX P1/Sky1), at `192.168.0.20` on 2026-12-20 (DHCP; it moves, so check the host key) in Ubuntu or FreeBSD
+- ARM64 reference board: **Orange Pi 6 Plus** (CIX P1/Sky1), in Ubuntu or FreeBSD
   (key login as `jkane`; Ubuntu has passwordless `sudo`, FreeBSD `su`). FreeBSD 16-CURRENT is on the same NVMe. Board
   facts: `docs/HARDWARE.md` §4. Prior bring-up notes are in
   `docs/boards/orangepi-6-plus/`, plus `docs/boards/radxa-dragon-q8b/lessons.md`.
@@ -58,8 +61,8 @@ that runs unmodified FreeBSD userland. Read `docs/ROADMAP.md` for the current ph
     `/dev/mem` under FreeBSD (it panics).
     Its ground truth (FreeBSD and Linux, captured 2026-11-09) is in `tests/corpus/opi6p/`.
   - "Nothing special": no board-specific config knobs. A board setting means a driver bug.
-- AMD64 reference machine: **Ryzen 9 7900X / Gigabyte X870E AORUS ELITE WIFI7**, Fedora 44 at
-  `192.168.0.15` on 2026-12-08 (DHCP; it moves, so check the host key; key login; `sudo` needs the user's password, so root steps go through a script
+- AMD64 reference machine: **Ryzen 9 7900X / Gigabyte X870E AORUS ELITE WIFI7**, Fedora 44
+  (key login; `sudo` needs the user's password, so root steps go through a script
   the user runs). Board facts: `docs/HARDWARE.md` §5.
   - AbyssBSD may write **only to the second NVMe** (the media disk), identified by serial number.
     The Samsung 980 PRO is Fedora's system disk. The WD 8 TB ×2 (`md0`) and HGST 6 TB (`md1`) hold

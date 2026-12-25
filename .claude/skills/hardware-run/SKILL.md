@@ -40,7 +40,7 @@ cargo xtask deploy --machine x870e --host ADDR --reboot    # copy, boot once, wa
 cargo xtask deploy --machine x870e --host ADDR --keep      # only when it has proved itself
 ```
 
-Pass `--host`: the address built into the command may be old. `deploy` checks the disk's serial number and the boot
+Pass `--host` if the address built into the command (`xtask/src/deploy.rs`) is not the one in `machines.md`. `deploy` checks the disk's serial number and the boot
 entry, and sets BootNext. If it refuses, find out why; do not go round it by hand. `--keep` deletes the previous
 `/boot/kernel.old`, so see first whether someone keeps something there. `--loader` is **not** one-shot.
 
