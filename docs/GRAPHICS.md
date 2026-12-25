@@ -3159,8 +3159,15 @@ steps, then once more with `si_reset` 2: each reset took 1.0 s, and the start by
 drawn at 22.81 frames a second after each, as before the first, at the highest level and up to 71 C. No fault
 and no refused interrupt was counted, and the GPU with the monitor ran on.
 
-**Left:** a run with a GPU hung on purpose; the render node recovering in
-place; the GPU with the monitor.
+**A GPU hung on purpose (2026-12-25, bus 2, the same kernel): it comes back without a power off, twice.** First
+a job that waits for a word that never comes (`tests/graphics/amdhang_si.c`), then a shader that never ends
+(`tests/graphics/gl_hang.c`). Each time the driver gave the GPU up after ten seconds and the program's wait came
+back; `si_render` 0 let the node go, with the engines left as they were, and `si_reset` 2 reset the GPU in 1.0 s
+and started it in 0.4 s. Power management's controller answered every message while the engines hung. The heavy
+scene was then drawn at full speed. This was done by hand: a program with the node open loses it, and a
+context cannot yet be asked about the reset (`ENODEV`).
+
+**Left:** the render node recovering in place; the GPU with the monitor.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
