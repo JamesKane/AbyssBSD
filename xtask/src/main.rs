@@ -24,6 +24,7 @@ mod image;
 mod install;
 mod installer_case;
 mod isotest;
+mod json;
 mod kyua;
 mod loc;
 mod module;
@@ -35,6 +36,7 @@ mod package;
 mod package_case;
 mod perf;
 mod pjdfstest;
+mod pkgrepo;
 mod policy;
 mod qemu;
 mod qmp;
@@ -92,6 +94,9 @@ commands:
   kyua-board  --dir DIR --name NAME [--freebsd] [--out FILE]  a board run's results (tests/kyua/board), against the board's baseline
   kyua-compare --results FILE [--board]  a results file held to its baseline again (triage: the lists change, not the results)
   fetch-base  [--arch <a|all>]                           FreeBSD base.txz: /rescue image, sysroot (server only)
+  fetch-base  --packages [--arch <a|all>] [--set NAME,..]
+                                                         FreeBSD's base packages (FreeBSD-set-base): a mirror
+                                                         checked by signature and digest, and its files unpacked
   deploy      --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--keep] [--loader] [--dry-run]
                                                          try a kernel for one boot on a reference machine's AbyssBSD
                                                          disk (checked by serial number); --keep makes it the

@@ -1,6 +1,6 @@
 # The packaged base system (`pkgbase`)
 
-Status: partly built (§2, §3)
+Status: partly built (§2, §3, the fetching of §4)
 
 How AbyssBSD lives with a base system that `pkg` or `freebsd-update` replaces under it: its kernel in a directory of its
 own, its kernel and loader as packages, and images and installs made from FreeBSD's packages. The behavior reference is
@@ -132,8 +132,14 @@ in [installer](../system/installer.md) §2.7. On a ZFS root, an upgrade into a n
 
 ## 4. Images and installs from packages
 
-- `cargo xtask fetch-base --packages` fetches the sets, checks the repository's signature against FreeBSD's key in the
-  tree and each package's digest against the catalogue, and unpacks them. Packages are `tar` archives under `zstd`.
+- `cargo xtask fetch-base --packages` fetches a set and what it depends on (`FreeBSD-set-base`: 212 packages and 177 MiB
+  on amd64, 208 and 167 MiB on aarch64), on any host. It checks the catalogue's signature against the fingerprints of
+  FreeBSD's two keys, that the catalogue is of this architecture and release, and each package against the catalogue.
+  It keeps a mirror that `pkg` can use, the unpacked files, and an `mtree` specification with their owners, modes and
+  flags for `makefs`. The signature is an RSA one of the catalogue's SHA-256 written as hexadecimal text.
+- `FreeBSD-set-base` against `base.txz` on amd64: the files both have are the same, byte for byte, with the same owners,
+  modes and flags. The packages lack what is made at an install (`/etc/passwd` and the password databases, the links in
+  `/etc/ssl/certs`), `etcupdate`'s copy of `/etc`, 404 files of `FreeBSD-tests` and 3 of the 32-bit libraries.
 - The staged root needs `/var/db/pkg/local.sqlite`, which only `pkg` writes. So the root is made by `pkg --rootdir` on a
   FreeBSD host, as `bsdinstall` does, and is then an input to `makefs`. A root unpacked without it serves tests that
   do not ask `pkg` anything.

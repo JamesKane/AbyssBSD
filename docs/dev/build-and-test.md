@@ -78,6 +78,7 @@ undoes it. Each networked guest gets a tap on the bridge for its run
 | `abi-check [--arch <a\|all>]` | ABI layouts against FreeBSD headers (on the server) |
 | `unsafe-report`, `unsafe-review` | Unsafe inventory and review record ([unsafe review](unsafe-review.md)) |
 | `fetch-base [--arch <a\|all>]` | FreeBSD `base.txz`, SHA-256 pinned (§4.7) |
+| `fetch-base --packages [--arch <a\|all>] [--set NAME,..]` | FreeBSD's base packages, checked by signature and digest, and their files, in `packages/` beside `base.txz` (`docs/designs/pkgbase.md` §4). Needs `zstd` and `openssl` |
 | `fs-image`, `fs-check`, `ufs-verify`, `crash-test`, `pjdfstest` | File-system tests (§4.8) |
 | `net-soak`, `netdiff` | Network tests (§4.9) |
 | `freebsd-shell`, `freebsd-multiuser`, `freebsd-net`, `freebsd-usertests`, `freebsd-diff`, `freebsd-record` | Run the scripts on stock FreeBSD, or record it (server) |

@@ -742,7 +742,7 @@ fn ufs_root(
                 .arg(crate::package::repository(arch, opts)?)
                 .arg(stage.join("repo")),
         )?;
-        stage_pkg(&installer_inputs(arch)?.join("packages"), &stage)?;
+        stage_pkg(&inputs_dir(arch)?.join("packages"), &stage)?;
     }
     if root == Root::Medium {
         stage_installer(arch, &dir.join("disk-release.img"), &stage)?;
@@ -859,11 +859,16 @@ fn ufs_root(
 
 /// Where the medium's inputs are made (`installer/tools/medium-inputs`),
 /// on the build server.
-fn installer_inputs(arch: Arch) -> Result<PathBuf> {
+fn inputs_dir(arch: Arch) -> Result<PathBuf> {
     let home = std::env::var("HOME").map_err(|_| "no HOME")?;
-    let dir = PathBuf::from(home)
+    Ok(PathBuf::from(home)
         .join("abyss/installer-inputs")
-        .join(arch.freebsd_name());
+        .join(arch.freebsd_name()))
+}
+
+/// [`inputs_dir`], with all the medium needs in it.
+fn installer_inputs(arch: Arch) -> Result<PathBuf> {
+    let dir = inputs_dir(arch)?;
     if !dir.join("bundle/abyss-install").is_file()
         || !dir.join("packages/packagesite.pkg").is_file()
         || !dir.join("firmware").is_file()
@@ -1435,7 +1440,7 @@ fn add_spec(
 /// `mtree -c` does): a space, a `#`, a backslash, and any byte that is not a
 /// printable ASCII character becomes `\ooo`, so a name such as
 /// `Activity Monitor.app` stays one word.
-fn mtree_name(bytes: &[u8]) -> String {
+pub(crate) fn mtree_name(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     for &b in bytes {
         if b.is_ascii_graphic() && b != b'#' && b != b'\\' {

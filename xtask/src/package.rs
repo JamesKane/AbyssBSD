@@ -103,7 +103,7 @@ fn version_ok(v: &str) -> bool {
 }
 
 /// `FreeBSD:15:amd64`, the ABI of the release's packages.
-fn abi_string(arch: Arch) -> String {
+pub(crate) fn abi_string(arch: Arch) -> String {
     let release = abi::freebsd_release!();
     let major = release.split_once('.').map_or(release, |(major, _)| major);
     format!("FreeBSD:{major}:{}", arch.freebsd_name())

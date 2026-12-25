@@ -82,6 +82,20 @@ pub(crate) fn dir(arch: Arch) -> PathBuf {
 
 pub(crate) fn cmd(mut args: Args) -> Result<()> {
     let arches = Arch::from_args(&mut args)?;
+    if args.take_flag("--packages") {
+        let sets = args.take_value("--set")?;
+        args.finish()?;
+        let sets: Vec<&str> = sets
+            .as_deref()
+            .unwrap_or(crate::pkgrepo::BASE)
+            .split(',')
+            .collect();
+        for arch in arches {
+            let dir = crate::pkgrepo::fetch(arch, &sets)?;
+            println!("fetch-base: {arch}: repo and root in {}", dir.display());
+        }
+        return Ok(());
+    }
     args.finish()?;
     if !cfg!(target_os = "freebsd") {
         // Elsewhere, copy the memory-disk images and sysroots the server
@@ -203,6 +217,15 @@ pub(crate) fn root(arch: Arch) -> Result<PathBuf> {
     )?;
     fs::rename(&tmp, &root)?;
     Ok(root)
+}
+
+/// Where this host keeps what it has of `arch`'s base.
+pub(crate) fn kept(arch: Arch) -> PathBuf {
+    if cfg!(target_os = "freebsd") {
+        dir(arch)
+    } else {
+        local_dir(arch)
+    }
 }
 
 /// Where a non-FreeBSD host keeps its copy of `arch`'s `rescue.tar`.
