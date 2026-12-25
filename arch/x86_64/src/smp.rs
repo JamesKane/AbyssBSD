@@ -175,8 +175,6 @@ pub struct ApStart {
     pub cpu: u32,
     /// The CPU's descriptor tables (leaked by the kernel).
     pub block: *mut CpuBlock,
-    /// Passed to the kernel's AP hook.
-    pub arg: usize,
 }
 
 /// The first Rust code on a started CPU.
@@ -188,6 +186,6 @@ extern "sysv64" fn ap_start(start: *const ApStart) -> ! {
         crate::gdt::load(&mut *s.block, s.cpu);
         crate::trap::load_idt();
         // CR4.PGE was set by the trampoline; CR0.WP too.
-        crate::abyss_ap_main(s.arg)
+        crate::abyss_ap_main()
     }
 }

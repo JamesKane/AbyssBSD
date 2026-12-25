@@ -11,9 +11,6 @@
 //! Behavior reference: sys/x86/x86/mp_x86.c, sys/arm64/arm64/mp_machdep.c,
 //! sys/x86/x86/mp_x86.c (smp_targeted_tlb_shootdown).
 
-#[cfg(target_arch = "x86_64")]
-use alloc::alloc::{Layout, alloc_zeroed};
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use sched::PreemptGuard;
@@ -26,31 +23,57 @@ use hal::{CpuId, MAX_CPUS};
 use crate::arch::{self, mmu::Mmu};
 use crate::mm::kstack::KernelStack;
 
-/// How long to wait for a started CPU to check in.
-const START_TIMEOUT_NS: u64 = 1_000_000_000;
+#[cfg(target_arch = "aarch64")]
+mod aarch64;
+#[cfg(target_arch = "x86_64")]
+mod x86_64;
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) use aarch64::{Machine, psci_conduit};
+#[cfg(target_arch = "x86_64")]
+pub(crate) use x86_64::Machine;
+
+/// What each architecture answers so that its other CPUs can be started.
+/// (Its half of what they run first is `smp::ap_start` in its `arch` crate,
+/// which ends in [`ap_main`].)
+pub(crate) trait Starter {
+    /// The CPUs with the hardware IDs `ids`, the boot CPU's (`boot`) among
+    /// them, each once, in the order FreeBSD numbers them. Leaves out IDs
+    /// the interrupt controller cannot reach. (Starting a CPU that runs may
+    /// reset it, and firmware may list one twice.)
+    fn in_number_order(ids: Vec<u64>, boot: u64) -> Vec<u64>;
+
+    /// Has the CPU with hardware ID `hw` run [`ap_main`] as `cpu`, on the
+    /// stack that ends at `stack_top` and with interrupts masked. Does not
+    /// wait for it. False if it was not started: then it never uses the
+    /// number or the stack.
+    ///
+    /// # Safety
+    ///
+    /// The boot CPU calls this, with its interrupt controller set up, and one
+    /// call at a time. `hw` came from [`Starter::in_number_order`], is not
+    /// the boot CPU's, and was not started before; `cpu` is below `MAX_CPUS`
+    /// and no other CPU's number. `stack_top` is the end, aligned to 16
+    /// bytes, of a mapped kernel stack that nothing else uses, and which is
+    /// the CPU's for good if this returns true. Every CPU started before
+    /// has checked in: they may share what they start with.
+    unsafe fn start(cpu: CpuId, hw: u64, stack_top: u64) -> bool;
+}
+
+/// How long to wait for a started CPU to check in (FreeBSD's `start_ap`).
+const START_TIMEOUT_NS: u64 = 5_000_000_000;
 
 /// Set by each started CPU once it is running the scheduler.
 static ONLINE: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
 
-/// A zeroed `T` on the heap, leaked: for per-CPU blocks too large to
-/// build on a kernel stack.
-///
-/// # Safety
-///
-/// `T` is not zero-sized, and all-zero bytes are a valid value of it.
-#[cfg(target_arch = "x86_64")]
-unsafe fn leak_zeroed<T>() -> &'static mut T {
-    let layout = Layout::new::<T>();
-    // SAFETY: `T` is not zero-sized (the caller's contract).
-    let p = unsafe { alloc_zeroed(layout) }.cast::<T>();
-    assert!(!p.is_null(), "out of memory for a per-CPU block");
-    // SAFETY: freshly allocated, never freed, and zeroed, which is a
-    // value of `T` by the caller's contract.
-    unsafe { &mut *p }
-}
-
-/// Starts every other enabled CPU. Returns how many CPUs are online.
+/// Starts every other enabled CPU. Returns how many CPUs are online. For the
+/// boot CPU, once.
 pub(crate) fn start_cpus() -> usize {
+    static CALLED: AtomicBool = AtomicBool::new(false);
+    assert!(
+        !CALLED.swap(true, Ordering::AcqRel),
+        "the CPUs are started once"
+    );
     // The boot CPU takes part in shootdowns like the rest.
     ONLINE[CpuId::BOOT.index()].store(true, Ordering::Release);
     let madt = crate::acpi::find(*b"APIC").and_then(|t| acpi_tables::madt::parse(&t).ok());
@@ -58,7 +81,7 @@ pub(crate) fn start_cpus() -> usize {
         kprintln!("smp: no MADT; running on one CPU");
         return 1;
     };
-    let boot = crate::intc::hw_id(CpuId::BOOT);
+    let boot = crate::intc::hw_id(CpuId::BOOT).expect("the boot CPU's own ID");
     let mut next = 1u32;
     let mut failed = 0;
     let ids: Vec<u64> = madt
@@ -70,15 +93,20 @@ pub(crate) fn start_cpus() -> usize {
             HwId::GicCpuInterface(_) => None,
         })
         .collect();
-    for hw in in_number_order(ids, boot) {
-        if Some(hw) == boot {
+    for hw in Machine::in_number_order(ids, boot) {
+        if hw == boot {
             continue;
         }
         if next as usize >= MAX_CPUS {
             kprintln!("smp: more than {MAX_CPUS} CPUs; ignoring the rest");
             break;
         }
-        match start(CpuId(next), hw) {
+        // SAFETY: this goes once (`CALLED`) through what `in_number_order`
+        // gave, without the boot CPU. A number is given again only when the
+        // CPU that had it was not started, and nothing is started after one
+        // that did not check in. The boot CPU set its interrupt controller
+        // up before the scheduler, which `start` waits with.
+        match unsafe { start(CpuId(next), hw) } {
             Started::Online => next += 1,
             // It never ran: its number and the trampoline are free.
             Started::Not => failed += 1,
@@ -112,25 +140,6 @@ pub(crate) fn start_cpus() -> usize {
     online
 }
 
-/// The MADT's CPUs (`ids`, their hardware IDs, with the boot CPU's, `boot`,
-/// among them) in the order FreeBSD numbers them: on amd64 by APIC ID.
-#[cfg(target_arch = "x86_64")]
-fn in_number_order(ids: Vec<u64>, boot: Option<u64>) -> Vec<u64> {
-    let Some(boot) = boot.and_then(|b| u32::try_from(b).ok()) else {
-        return ids;
-    };
-    let mut apic: Vec<u32> = ids.iter().filter_map(|&i| u32::try_from(i).ok()).collect();
-    let (core_shift, package_shift) = crate::topology::apic_shifts();
-    acpi_tables::cpu_order::freebsd_amd64_order(&mut apic, boot, core_shift, package_shift);
-    apic.into_iter().map(u64::from).collect()
-}
-
-/// As FreeBSD/arm64 numbers them: in the MADT's order.
-#[cfg(target_arch = "aarch64")]
-fn in_number_order(ids: Vec<u64>, _boot: Option<u64>) -> Vec<u64> {
-    ids
-}
-
 /// How [`start`] went.
 enum Started {
     /// Checked in and in the scheduler.
@@ -142,16 +151,22 @@ enum Started {
 }
 
 /// Starts one CPU as logical `cpu`; waits until it is up.
-fn start(cpu: CpuId, hw: u64) -> Started {
+///
+/// # Safety
+///
+/// As [`Starter::start`]'s, but for the stack.
+unsafe fn start(cpu: CpuId, hw: u64) -> Started {
     let stack = KernelStack::new(crate::threads::STACK_PAGES).expect("AP stack");
     let top = stack.top().get();
-    // The stack becomes the CPU's idle thread stack for good.
-    core::mem::forget(stack);
     crate::intc::set_hw_id(cpu, hw);
-    if !arch_start(cpu, hw, top) {
+    // SAFETY: the caller's contract; and the stack is new, and given up below
+    // unless the CPU was not started.
+    if !unsafe { Machine::start(cpu, hw, top) } {
         kprintln!("smp: cpu{} (id {hw:#x}) did not start", cpu.0);
         return Started::Not;
     }
+    // The stack becomes the CPU's idle thread stack for good.
+    core::mem::forget(stack);
     let deadline = crate::time::now_ns() + START_TIMEOUT_NS;
     // Checked in, then joined the scheduler (which publishes it).
     while !ONLINE[cpu.index()].load(Ordering::Acquire) || sched::online_cpus() <= cpu.index() {
@@ -165,7 +180,7 @@ fn start(cpu: CpuId, hw: u64) -> Started {
 }
 
 /// The first kernel code on a started CPU (from the arch AP entry).
-pub(crate) fn ap_main(_arg: usize) -> ! {
+pub(crate) fn ap_main() -> ! {
     let cpu = hal::cpu_id();
     crate::intc::init_ap(cpu);
     crate::time::init_cpu();
@@ -179,202 +194,6 @@ pub(crate) fn ap_main(_arg: usize) -> ! {
     // since its first instruction, on the stack its start-up leaked for
     // it, and has no scheduler block yet.
     unsafe { sched::run_idle() }
-}
-
-#[cfg(target_arch = "x86_64")]
-fn arch_start(cpu: CpuId, hw: u64, stack_top: u64) -> bool {
-    use arch::smp;
-
-    /// The trampoline page and four table pages, below 1 MiB.
-    static LOW: sync::Once<addr::PhysAddr> = sync::Once::new();
-    if LOW.get().is_none() {
-        let Some(low) = crate::mm::low_pages(5) else {
-            kprintln!("smp: no free memory below 1 MiB for the trampoline");
-            return false;
-        };
-        prepare_trampoline(low);
-        let _ = LOW.set(low);
-    }
-    let low = *LOW.get().expect("set above");
-    let page = bootproto::layout::dmap(low).expect("low memory in the DMAP");
-    // SAFETY: the per-CPU block is large, and made of integers, raw
-    // pointers and arrays of them, of which all zeros are values.
-    let block = unsafe { leak_zeroed::<arch::CpuBlock>() };
-    let start = Box::leak(Box::new(smp::ApStart {
-        cpu: cpu.0,
-        block,
-        arg: 0,
-    }));
-    let put = |off: usize, v: u64| {
-        // SAFETY: the trampoline page is ours (reserved low memory, in the
-        // DMAP); `off` is within its data area. No started CPU can still
-        // read it: every earlier one checked in (it runs on its own stack,
-        // past the trampoline) or was never sent a startup message, since
-        // `start_cpus` starts no CPU after one that was lost.
-        unsafe { ((page.get() + off as u64) as *mut u64).write_volatile(v) };
-    };
-    put(smp::DATA_STACK, stack_top);
-    put(smp::DATA_ARG, core::ptr::from_mut(start) as u64);
-
-    let apic = u32::try_from(hw).unwrap_or(u32::MAX);
-    let vector = u8::try_from(low.get() >> 12).unwrap_or(0);
-    // SAFETY: `apic` is a CPU this start-up has not started yet (it runs
-    // no kernel code), and `vector` names the page the trampoline was
-    // copied to above, identity mapped for the CPU's first instructions.
-    unsafe {
-        arch::apic::send_init(apic);
-        crate::time::spin_ns(10_000_000);
-        arch::apic::send_startup(apic, vector);
-        crate::time::spin_ns(200_000);
-        arch::apic::send_startup(apic, vector);
-    }
-    true
-}
-
-/// Copies the trampoline to `low` and builds its temporary page table
-/// (the trampoline page identity mapped, plus the kernel's upper half) in
-/// the four pages after it.
-#[cfg(target_arch = "x86_64")]
-fn prepare_trampoline(low: addr::PhysAddr) {
-    use arch::smp;
-    let dmap = |pa: addr::PhysAddr| bootproto::layout::dmap(pa).expect("low memory").get();
-    let page = dmap(low);
-    let code = smp::trampoline();
-    assert!(code.len() <= smp::DATA_GDT, "trampoline overlaps its data");
-    // SAFETY: the five low pages are reserved for us and mapped in the
-    // DMAP; we are the only CPU touching them until the SIPI.
-    unsafe {
-        core::ptr::write_bytes(page as *mut u8, 0, 5 * 4096);
-        core::ptr::copy_nonoverlapping(code.as_ptr(), page as *mut u8, code.len());
-        let w64 = |off: usize, v: u64| ((page + off as u64) as *mut u64).write_volatile(v);
-        let w32 = |off: usize, v: u32| ((page + off as u64) as *mut u32).write_unaligned(v);
-        for (i, d) in smp::TRAMPOLINE_GDT.iter().enumerate() {
-            w64(smp::DATA_GDT + 8 * i, *d);
-        }
-        let base = u32::try_from(low.get()).expect("low memory");
-        // GDT pointer: 16-bit limit, 32-bit base.
-        ((page + smp::DATA_GDT_PTR as u64) as *mut u16).write_volatile(31);
-        w32(
-            smp::DATA_GDT_PTR + 2,
-            base + u32::try_from(smp::DATA_GDT).expect("small offset"),
-        );
-        for (operand, target) in smp::jump_patches() {
-            w32(operand, base + u32::try_from(target).expect("small offset"));
-        }
-
-        // Tables: PML4 at +1 page, then PDPT, PD, PT.
-        let table = |i: u64| low + i * 4096;
-        let pml4 = dmap(table(1)) as *mut u64;
-        let kernel = dmap(crate::mm::kernel_root()) as *const u64;
-        for i in 256..512 {
-            pml4.add(i).write(kernel.add(i).read());
-        }
-        // Present | writable for the identity path; the trampoline page
-        // itself is a 4 KiB leaf.
-        let link = |pa: addr::PhysAddr| pa.get() | 0b11;
-        let idx = |shift: u32| usize::try_from((low.get() >> shift) & 0x1ff).expect("index");
-        pml4.add(idx(39)).write(link(table(2)));
-        (dmap(table(2)) as *mut u64)
-            .add(idx(30))
-            .write(link(table(3)));
-        (dmap(table(3)) as *mut u64)
-            .add(idx(21))
-            .write(link(table(4)));
-        (dmap(table(4)) as *mut u64).add(idx(12)).write(link(low));
-
-        w64(smp::DATA_TEMP_CR3, table(1).get());
-        w64(smp::DATA_KERNEL_CR3, crate::mm::kernel_root().get());
-        w64(smp::DATA_ENTRY, smp::abyss_ap_entry64 as *const () as u64);
-    }
-}
-
-/// A started CPU's own block, in the kernel's image and not on the heap: the
-/// exception entry from EL0 reads it before it has saved where it came from,
-/// so a fault there cannot be tried again, and the direct map, where the
-/// heap is, may be without an entry for a moment (`mmu::retry_fault`).
-#[cfg(target_arch = "aarch64")]
-#[repr(align(128))]
-struct BlockSlot {
-    block: core::cell::UnsafeCell<arch::cpu::CpuBlock>,
-    taken: AtomicBool,
-}
-
-// SAFETY: the block is reached only through the one reference `take` gives
-// out.
-#[cfg(target_arch = "aarch64")]
-unsafe impl Sync for BlockSlot {}
-
-#[cfg(target_arch = "aarch64")]
-impl BlockSlot {
-    #[allow(clippy::mut_from_ref, reason = "`taken` lets one caller have it")]
-    fn take(&'static self) -> &'static mut arch::cpu::CpuBlock {
-        assert!(
-            !self.taken.swap(true, Ordering::AcqRel),
-            "a CPU started twice"
-        );
-        // SAFETY: the only reference in use, as `taken` says.
-        unsafe { &mut *self.block.get() }
-    }
-
-    /// Lets the next CPU given this number have the block.
-    ///
-    /// # Safety
-    ///
-    /// The reference `take` gave is not used any more: the CPU never ran.
-    unsafe fn give_back(&self) {
-        self.taken.store(false, Ordering::Release);
-    }
-}
-
-#[cfg(target_arch = "aarch64")]
-static CPU_BLOCKS: [BlockSlot; hal::MAX_CPUS] = [const {
-    BlockSlot {
-        block: core::cell::UnsafeCell::new(arch::cpu::CpuBlock::new()),
-        taken: AtomicBool::new(false),
-    }
-}; hal::MAX_CPUS];
-
-#[cfg(target_arch = "aarch64")]
-fn arch_start(cpu: CpuId, hw: u64, stack_top: u64) -> bool {
-    use arch::smp;
-    static IDENTITY: sync::Once<addr::PhysAddr> = sync::Once::new();
-    let info = crate::boot::info();
-    if IDENTITY.get().is_none() {
-        let _ = IDENTITY.set(crate::mm::identity_table(
-            info.kernel.phys,
-            info.kernel.size,
-        ));
-    }
-    let block = CPU_BLOCKS[cpu.index()].take();
-    let start = Box::leak(Box::new(smp::ApStart {
-        cpu: cpu.0,
-        block,
-        arg: 0,
-    }));
-    let boot = Box::leak(Box::new(smp::ApBoot {
-        kernel_root: crate::mm::kernel_root().get(),
-        identity_root: IDENTITY.get().expect("set above").get(),
-        stack_top,
-        arg: core::ptr::from_mut(start) as u64,
-    }));
-    let boot_va = core::ptr::from_mut(boot) as usize;
-    // The CPU reads this with its caches off.
-    // SAFETY: the leaked block, mapped.
-    unsafe { Mmu::clean(boot_va as *const u8, size_of::<smp::ApBoot>()) };
-    let boot_pa =
-        bootproto::layout::dmap_to_phys(VirtAddr::new(boot_va as u64)).expect("heap in the DMAP");
-    let entry = info.kernel.phys.get() + (smp::entry_point() - info.kernel.virt.get());
-    // SAFETY: `entry` is the physical address of the start-up entry point
-    // in the loaded image, and `boot_pa` that of the leaked `ApBoot`
-    // above, cleaned to the point of coherency.
-    let r = unsafe { smp::psci_cpu_on(psci_conduit(), hw, entry, boot_pa.get()) };
-    if r != 0 {
-        kprintln!("smp: PSCI CPU_ON for {hw:#x} failed: {r}");
-        // SAFETY: the firmware refused, so no CPU was given this block, and
-        // `start`, which is leaked, is not looked at again.
-        unsafe { CPU_BLOCKS[cpu.index()].give_back() };
-    }
-    r == 0
 }
 
 /// The pending cross-call: a TLB range to flush (empty for a ping) and its
@@ -616,19 +435,4 @@ pub(crate) fn on_call_ipi() {
     } else if len > 0 {
         Mmu::flush_range(va, len);
     }
-}
-
-/// How PSCI calls reach firmware: the FADT's `PSCI_USE_HVC`, else SMC.
-#[cfg(target_arch = "aarch64")]
-pub(crate) fn psci_conduit() -> arch::smp::Conduit {
-    crate::acpi::find(*b"FACP")
-        .and_then(|t| acpi_tables::fadt::parse(&t).ok())
-        .and_then(|f| f.arm_boot_arch())
-        .map_or(arch::smp::Conduit::Smc, |a| {
-            if a.psci_use_hvc() {
-                arch::smp::Conduit::Hvc
-            } else {
-                arch::smp::Conduit::Smc
-            }
-        })
 }

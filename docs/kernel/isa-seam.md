@@ -1,9 +1,9 @@
 # The architecture contracts
 
-Status: partly built
+Status: built
 
-What `kernel/` uses of the architecture crates, and the contracts between them. Five contracts are
-built; CPU start is designed and not built. The aim is that a third architecture (RV64) fails to
+What `kernel/` uses of the architecture crates, and the contracts between them. All six are
+built. The aim is that a third architecture (RV64) fails to
 compile until it has answered every question, instead of silently getting x86-64's or arm64's answer.
 
 ## 1. Shape of a contract
@@ -66,7 +66,7 @@ other architecture: it goes through `UserFrame`.
 | 3 | Traps from user mode | `kernel/src/signal/trap.rs` (`UserTrap`) | `TrapReport` | Built |
 | 4 | User memory and FP | `arch/hal/src/uaccess.rs` (`UserMemory`), `fpstate.rs` (`FpUnit`) | `user::Memory`, `fpu::Fpu` | Built |
 | 5 | Interrupts and timers | `arch/hal/src/clock.rs` (`Clock`), `kernel/src/intc/mod.rs` (`Controller`) | `clock::CpuClock`, `intc::Machine` | Built |
-| 6 | CPU start | the two `arch_start` in `kernel/src/smp.rs`, to move to files of their own | | Not built |
+| 6 | CPU start | `kernel/src/smp/mod.rs` (`Starter`) | `smp::Machine` | Built |
 
 ### 5.1 Paging
 
@@ -159,7 +159,23 @@ end-of-interrupt for a disabled source, so `mask` must set priority 0; with IMSI
 its enable bits and APLIC does not resend a level by itself; with ACPI, MADT describes the controllers
 and RHCT the counter frequency.
 
-### 5.6 CPU start (not built)
+### 5.6 CPU start
 
-`smp.rs`'s `arch_start(cpu, hardware id, stack top)` is the contract. Its two versions move to files
-of their own.
+`Starter` has two operations: `in_number_order` (which of the firmware's CPUs to start, each once, in the
+order FreeBSD numbers them) and `start` (have one run `ap_main` on a given stack, or say that it was not
+started). The stack, the wait, what a failure means for the CPUs after it, and `ap_main` are common. The
+half in the `arch` crates, from the CPU's first instruction to `ap_main` (`smp::ap_start`), has no trait:
+the kernel does not call it.
+
+Rules that must not be undone:
+- amd64: INIT resets the CPU it reaches, whatever it is doing. An APIC ID that the firmware lists twice is
+  started once, and one that the APIC cannot address (over 254 without x2APIC) or over FreeBSD's
+  `MAX_APIC_ID` is left out.
+- arm64: PSCI's status is the low 32 bits of `x0`.
+
+For RV64: `sbi_hsm_hart_start` is like PSCI's `CPU_ON` (physical address, translation off, one argument),
+so arm64's file is the pattern. FreeBSD rotates the hart IDs until the boot hart is 0. The firmware parser
+does not know the MADT's entry for a hart (RINTC); `HwId` needs a variant for it, and `intc::init_ap` will
+want the interrupt controller number it holds. The kernel cannot read its own hart ID, so the loader has
+to hand the boot hart's over. The firmware may answer that a start failed without saying whether the hart
+may still come: `start` then needs a third answer, treated like a CPU that did not check in.

@@ -39,7 +39,7 @@ None is known to be a memory error that current code can reach unless stated.
 | `revoke_all` may drop an address space's last `Arc` under a file's lock; a clean page the page daemon has taken but not unmapped is not seen by a concurrent cut; `lend_page` on a pager file lends a page held past the end. | `sys/vm/src/object.rs` |
 | A `SpinLock` holder allocating a user page would reclaim with interrupts off. The paging thresholds do not count reserved frames as free. | `sys/vm`, reservations |
 | On x86 a CPU acknowledges a flush before reloading, so a speculative walk may meet an old table (FreeBSD does the same). | superpage promotion |
-| A CPU that checks in after being given up as lost reads its start block from the heap before its vectors are set. | `kernel/src/smp.rs` |
+| A CPU that checks in after being given up as lost reads its start block from the heap before its vectors are set. | `kernel/src/smp/mod.rs` |
 | A panic's console force does not cover a CPU that did not stop or an NMI report already printing. | `kernel/src/console.rs` |
 | Kernel stack overflow on arm64 is not checked at trap entry. | `arch/aarch64/src/trap.rs` |
 | A call that only `stop` would end stalls a module's detach (revocation precedes `stop`); documented at `publish_dev`. A module's bus driver deletes children through a sequence that passes over one that is attaching. | `sys/bus`, `kernel/src/kld.rs` |
@@ -122,7 +122,7 @@ None is known to be a memory error that current code can reach unless stated.
   disabled, restores TTBR0/TCR and `SP_EL0` (the running thread) after the firmware call.
 
 ### arch/aarch64/src/smp.rs
-- `ap_start` gets a live `ApStart` and a leaked `CpuBlock` dedicated to this CPU, at kernel addresses, with interrupts masked.
+- `ap_start` gets a live `ApStart` and a `CpuBlock` dedicated to this CPU, at kernel addresses, with interrupts masked.
 - PSCI calls follow SMCCC with the function's effects vouched for by the caller. `psci_call` declares `x4` to `x17` clobbered, since SMCCC 1.0 lets the callee change them.
 - `psci_cpu_on` is an `unsafe fn`: it starts a CPU executing at the caller's physical entry with the caller's context.
 
@@ -887,9 +887,14 @@ None is known to be a memory error that current code can reach unless stated.
 - `Plain` for McontextX86 (800 bytes), Ucontext<McontextX86> (880), SigframeX86 (976):
   explicit pads, no implicit padding.
 
-### kernel/src/smp.rs
-- Per-CPU blocks are zeroed and leaked (all-zero is valid for both `CpuBlock` types; `leak_zeroed` is `unsafe`). The low trampoline pages are reserved and touched by one CPU until the SIPI.
-- A CPU that does not check in is counted lost, its stack kept, and no further CPU is started (it might still come up and read the trampoline). On arm64 a refused `CPU_ON` gives its `BlockSlot` back; a slot is given out once. The block is in the image because entry from EL0 reads it before saving state.
+### kernel/src/smp/aarch64.rs
+- `ApBoot`, `ApStart` and the block slot are the CPU's for good, unless the firmware refuses `CPU_ON`: then no CPU has their addresses and they are freed. A `BlockSlot` gives out one reference (`taken`); it is in the image, not on the heap, because entry from EL0 reads it before saving state.
+
+### kernel/src/smp/mod.rs
+- `start_cpus` runs once (it asserts so), on the boot CPU, and asks for each CPU once, one after the other. A number and a stack are used again only if the CPU was not started; after one that did not check in, nothing is started and its stack is kept (it may still come up and read the trampoline).
+
+### kernel/src/smp/x86_64.rs
+- INIT goes to no CPU that runs: `in_number_order` gives each ID once, and none above `apic::max_id`, which would be cut to another's. The per-CPU block is zeroed and leaked (all-zero is valid for `CpuBlock`). The low trampoline pages are reserved and touched by one CPU until the start-up IPI, and rewritten only once the last CPU started has checked in.
 
 ### kernel/src/softclock.rs
 - The list links and `func` are touched only under `LIST`'s lock; a callout is
