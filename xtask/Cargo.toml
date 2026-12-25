@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 abi = { path = "../lib/base/abi" }
+bootproto = { path = "../boot/bootproto" }
 crc = { path = "../lib/data/crc" }
 crypto = { path = "../lib/data/crypto" }
 demangle = { path = "../lib/data/demangle" }

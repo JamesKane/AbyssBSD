@@ -7,12 +7,14 @@
 //! enables it, as in GENERIC, so what init and `rc` trace is dropped.
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use abi::fcntl::PATH_MAX;
 use abi::sysctl::ctlflag;
+use bootproto::KERNEL_DIR;
 use sched::Sleepable;
 use sync::SpinLock;
 use sysctl::{Number, Value};
@@ -23,13 +25,9 @@ const USER_LOCALBASE_OID: i32 = 21;
 /// `_PATH_LOCALBASE`.
 const LOCALBASE: &[u8] = b"/usr/local";
 
-/// The module path FreeBSD's loader hands the kernel: the kernel's own
-/// directory, then `loader.conf`'s `module_path`.
-const MODULE_PATH: &[u8] =
-    b"/boot/kernel;/boot/modules;/boot/firmware;/boot/dtb;/boot/dtb/overlays";
-
-/// `PATH_KERNEL`.
-const KERNEL_FILE: &[u8] = b"/boot/kernel/kernel";
+/// The module path FreeBSD's loader hands the kernel after the kernel's own
+/// directory: `loader.conf`'s `module_path`.
+const MODULE_PATH: &str = ";/boot/modules;/boot/firmware;/boot/dtb;/boot/dtb/overlays";
 
 /// The file the kernel came from: the loader's `kernelname`.
 static KERNEL: SpinLock<Vec<u8>> = SpinLock::new(Vec::new());
@@ -55,10 +53,12 @@ pub(crate) fn kernel_file() -> Vec<u8> {
 }
 
 pub(crate) fn sysctl_init(s: &Sleepable) {
-    let kernel = crate::kenv::get(b"kernelname").unwrap_or_else(|| KERNEL_FILE.to_vec());
+    let kernel = crate::kenv::get(b"kernelname")
+        .unwrap_or_else(|| format!("{KERNEL_DIR}/kernel").into_bytes());
     *BOOTFILE.lock() = kernel.clone();
     *KERNEL.lock() = kernel;
-    *MODULE.lock() = crate::kenv::get(b"module_path").unwrap_or_else(|| MODULE_PATH.to_vec());
+    *MODULE.lock() = crate::kenv::get(b"module_path")
+        .unwrap_or_else(|| format!("{KERNEL_DIR}{MODULE_PATH}").into_bytes());
     *USER_LOCALBASE.lock() = LOCALBASE.to_vec();
     crate::sysctl::with(s, |t| {
         let root = t.root();

@@ -124,7 +124,28 @@ fn kernel(arch: Arch, opts: Options) -> Result<(PathBuf, String)> {
     let libs = module::Libraries::from_messages(&String::from_utf8_lossy(&built.stdout), target);
     let linked = profile_dir(target, opts).join("kernel");
     let kernel = module::finish(arch, target, &linked, &libs, &out_dir(arch, opts))?;
+    if !has_note(&std::fs::read(&kernel)?) {
+        return Err(format!("the {arch} kernel lacks the note the loader knows it by").into());
+    }
     Ok((kernel, build_id))
+}
+
+/// Whether kernel `file` has its note ([`bootproto::KernelNote`]) in a `PT_NOTE` segment, with
+/// this tree's handoff version.
+fn has_note(file: &[u8]) -> bool {
+    let Ok(elf) = elf::Elf::parse(file) else {
+        return false;
+    };
+    elf.segments()
+        .filter_map(std::result::Result::ok)
+        .filter(|s| s.kind == elf::SegmentKind::Note)
+        .filter_map(|s| elf.notes(&s).ok())
+        .flatten()
+        .any(|n| {
+            n.name == bootproto::KernelNote::NAME
+                && n.kind == bootproto::KernelNote::KIND
+                && n.desc == bootproto::VERSION.to_le_bytes()
+        })
 }
 
 fn cargo(opts: Options, target: &str) -> Command {

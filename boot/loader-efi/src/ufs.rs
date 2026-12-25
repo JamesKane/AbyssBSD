@@ -284,11 +284,6 @@ impl FileSystem<'_> {
         (ip.kind() == ufs::Kind::Regular).then_some(ip)
     }
 
-    /// Whether there is a regular file at `path`.
-    pub(crate) fn has(&self, path: &str) -> bool {
-        self.find(path).is_some()
-    }
-
     /// The file at `path`, read into fresh pages.
     pub(crate) fn load(&self, path: &str) -> Option<Loaded> {
         load(self.fs.io().st, &self.fs, &self.find(path)?).ok()

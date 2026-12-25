@@ -192,7 +192,7 @@ the only export, `--gc-sections`, `-z separate-loadable-segments` so `PT_GNU_REL
 and checks the result: `ET_DYN`; relocations only `RELATIVE`, `JUMP_SLOT`, `GLOB_DAT` and the
 absolute 64-bit word (only debug builds have the last); every undefined symbol in the export table;
 no `DT_NEEDED`, `PT_INTERP`, TLS or writable-and-executable segment; page-aligned `PT_GNU_RELRO`.
-The file is `<name>.ko` in `/boot/kernel/` beside the kernel.
+The file is `<name>.ko` in `/boot/kernel.ABYSSBSD/` beside the kernel.
 
 ### 6.2 Build identity
 
@@ -304,13 +304,13 @@ freed; with `linlondp` unloaded nothing handles a monitor being unplugged and re
 
 `kldload`, `kldunload`, `kldunloadf`, `kldfind`, `kldnext`, `kldstat`, `kldfirstmod`, `modnext`,
 `modfnext`, `modstat`, `modfind` and `kern.module_path`
-(`/boot/kernel;/boot/modules;/boot/firmware;/boot/dtb;/boot/dtb/overlays`) as FreeBSD. `kldsym`
+(`/boot/kernel.ABYSSBSD;/boot/modules;/boot/firmware;/boot/dtb;/boot/dtb/overlays`) as FreeBSD. `kldsym`
 answers `ENOENT` (modules export no symbols). Built-ins keep their answers (the kernel file, id 1).
 
 ### 8.2 Automatic loading: `devmatch`
 
 FreeBSD's stock `devd`, `devmatch(8)`, `rc.d/devmatch` and `rc.d/kldxref` load drivers for
-unclaimed devices from `/boot/kernel/linker.hints`.
+unclaimed devices from `/boot/kernel.ABYSSBSD/linker.hints`.
 
 - Each `.ko` carries FreeBSD's records (`set_modmetadata_set`: module name, version, a PNP table per
   bus), made at compile time by `module!` from the drivers' match tables (`sys/module/src/pnp.rs`),

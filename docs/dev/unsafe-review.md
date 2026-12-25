@@ -629,6 +629,7 @@ None is known to be a memory error that current code can reach unless stated.
 ### kernel/src/boot.rs
 - The loader's handoff and its tables are boot data in the DMAP, never reclaimed;
   the header is validated before the rest is read.
+- `NOTE` is read-only plain data in a section of its own, which nothing in the kernel refers to.
 - `phys_bytes` is an `unsafe fn`: it makes a `&'static [u8]` over a range checked only to start in the direct map. Callers pass boot data the handoff names, or a range checked against the memory map.
 
 ### kernel/src/capsicum.rs

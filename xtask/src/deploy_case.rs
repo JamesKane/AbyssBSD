@@ -111,7 +111,7 @@ fn deploys(t: &Target, arch: Arch, dir: &Path, kernel: &Path) -> Result<()> {
     };
 
     // Nothing is tried yet, and nothing is written where it must not be.
-    refused(t, &m, &keep, "runs /boot/kernel/kernel, not")?;
+    refused(t, &m, &keep, "runs /boot/kernel.ABYSSBSD/kernel, not")?;
     let other = Machine {
         serial: "another",
         ..m
@@ -120,10 +120,14 @@ fn deploys(t: &Target, arch: Arch, dir: &Path, kernel: &Path) -> Result<()> {
     // A loader from before `nextboot.conf`: its text is as good.
     t.out(&format!(
         "set -e; LC_ALL=C sed 's,/boot/nextboot.conf,/boot/nextbook.conf,g' {loader} > /root/l; \
-         cp /root/l {loader}; touch /boot/kernel/mark; sync"
+         cp /root/l {loader}; touch /boot/kernel.ABYSSBSD/mark; sync"
     ))?;
     refused(t, &m, &with(kernel), "does not read nextboot.conf")?;
-    says(t, "ls -d /boot/kernel*", "/boot/kernel")?;
+    says(
+        t,
+        "ls -d /boot/kernel*",
+        "/boot/kernel\n/boot/kernel.ABYSSBSD",
+    )?;
 
     // The loader replaced, and a file that is not a kernel: the loader
     // takes the old one, which is not taken for the new.
@@ -135,12 +139,16 @@ fn deploys(t: &Target, arch: Arch, dir: &Path, kernel: &Path) -> Result<()> {
         keep: true,
         ..with(&junk.join("kernel"))
     };
-    refused(t, &m, &bad, "runs /boot/kernel/kernel, not")?;
-    refused(t, &m, &keep, "runs /boot/kernel/kernel, not")?;
+    refused(t, &m, &bad, "runs /boot/kernel.ABYSSBSD/kernel, not")?;
+    refused(t, &m, &keep, "runs /boot/kernel.ABYSSBSD/kernel, not")?;
 
     deploy::deploy(t, &m, &with(kernel))?;
     says(t, "sysctl -n kern.bootfile", "/boot/kernel.test/kernel")?;
-    says(t, "ls -d /boot/kernel*", "/boot/kernel\n/boot/kernel.test")?;
+    says(
+        t,
+        "ls -d /boot/kernel*",
+        "/boot/kernel\n/boot/kernel.ABYSSBSD\n/boot/kernel.test",
+    )?;
     // Not once its files have changed.
     t.out("echo > /boot/kernel.test/more")?;
     refused(t, &m, &keep, "are not those the running kernel")?;
@@ -150,7 +158,7 @@ fn deploys(t: &Target, arch: Arch, dir: &Path, kernel: &Path) -> Result<()> {
     deploy::deploy(t, &m, &keep)?;
     says(
         t,
-        "cd /boot; ls -d kernel*/mark; diff -r kernel kernel.test && echo same",
+        "cd /boot; ls -d kernel*/mark; diff -r kernel.ABYSSBSD kernel.test && echo same",
         "kernel.old/mark\nsame",
     )?;
 
@@ -158,7 +166,7 @@ fn deploys(t: &Target, arch: Arch, dir: &Path, kernel: &Path) -> Result<()> {
     says(
         t,
         "sysctl -n kern.bootfile; kenv -q abyss.deploy || echo none",
-        "/boot/kernel/kernel\nnone",
+        "/boot/kernel.ABYSSBSD/kernel\nnone",
     )
 }
 

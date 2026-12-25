@@ -1,6 +1,6 @@
 # The packaged base system (`pkgbase`)
 
-Status: designed, not built
+Status: partly built (§2)
 
 How AbyssBSD lives with a base system that `pkg` or `freebsd-update` replaces under it: its kernel in a directory of its
 own, its kernel and loader as packages, and images and installs made from FreeBSD's packages. The behavior reference is
@@ -67,8 +67,10 @@ The alternatives are worse. A locked or conflicting package that claims `/boot/k
 `freebsd-update`, and makes every base upgrade an argument with the solver. `IgnorePaths /boot/kernel` in
 `freebsd-update.conf` works only until the file is merged or replaced.
 
-**Installs that exist** need `Components src world` in `/etc/freebsd-update.conf` until they have moved. Images and the
-installer write that from now on; it stays after the move, as FreeBSD's kernel is of no use there.
+**Installs that exist** need `Components src world` in `/etc/freebsd-update.conf` until they have moved. To
+move: replace the loader on the EFI partition first (`cargo xtask deploy --loader`), then link the kernel's directory
+(`cp -Rpl /boot/kernel /boot/kernel.ABYSSBSD`). `deploy` uses the new directory once it is there. A new install needs no
+setting, as `freebsd-update` leaves out files that are not installed.
 
 ## 3. Our packages
 
@@ -144,14 +146,13 @@ The first four rows on both architectures are the Release 2 exit ([roadmap](../o
 
 ## 6. Order of work
 
-1. `Components src world` in images and the installer.
-2. The kernel's directory: loader, the two kernel paths, `xtask` images and `deploy`, installer.
-3. The ELF note and the loader's choice by it; the loader's older handoff versions.
-4. `cargo xtask package`, the two packages, the EFI partition script, upgrade tests.
-5. Roots from packages in `xtask`, then the installer.
-6. The exit runs, and a trial against 16.0's packages.
+1. The kernel's directory, and the ELF note the loader chooses by (built).
+2. The loader's older handoff versions, when there is a second one.
+3. `cargo xtask package`, the two packages, the EFI partition script, upgrade tests.
+4. Roots from packages in `xtask`, then the installer.
+5. The exit runs, and a trial against 16.0's packages.
 
-Steps 1 to 3 need no packages and protect the installs there are.
+Step 1 needs no packages, and protects installs from `freebsd-update`.
 
 ## 7. Open
 

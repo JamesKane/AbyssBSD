@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Which kernel of a file system to boot, and with what settings: the one
-//! in `/boot/kernel`, or for one boot what `nextboot(8)` asked for in
+//! in [`KERNEL_DIR`], else in `/boot/kernel`, or for one boot what `nextboot(8)` asked for in
 //! `/boot/nextboot.conf`.
 //!
 //! The file is switched off on the disk before anything in it is used, so
@@ -15,6 +15,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
+use bootproto::KERNEL_DIR;
 use efi::{Console, Handle, SystemTable};
 use loader_conf::{DISABLED, ENABLED, Settings, Vars, kernel_paths};
 
@@ -23,7 +24,9 @@ use crate::ufs::{self, FileSystem};
 use crate::zfs;
 
 const KERNEL: &str = "kernel";
-const KERNEL_FILE: &str = "/boot/kernel/kernel";
+/// Where the kernel is, in the order to look: its own directory, and that of installs made
+/// before it had one, which is FreeBSD's kernel's.
+const KERNEL_DIRS: [&str; 2] = [KERNEL_DIR, "/boot/kernel"];
 const MD_FILE: &str = "/boot/abyss/md";
 const NEXTBOOT: &str = "/boot/nextboot.conf";
 /// The longest `nextboot.conf` read; `nextboot` writes a few lines.
@@ -42,7 +45,7 @@ pub(crate) struct Choice {
 }
 
 /// The kernel of the file system on the loader's disk that the settings' `vfs.root.mountfrom`
-/// names, else of the first with a `/boot/kernel/kernel`, if any; everything else comes from that
+/// names, else of the first with a kernel of ours, if any; everything else comes from that
 /// one too.
 pub(crate) fn from_ufs(
     st: &SystemTable,
@@ -57,13 +60,11 @@ pub(crate) fn from_ufs(
         .filter(|v| v.starts_with("ufs:"));
     if let Some(want) = named {
         match all.iter().find(|fs| fs.origin.named_by(want)) {
-            Some(fs) if fs.has(KERNEL_FILE) => {
+            Some(fs) => {
                 if let Some(choice) = from(fs, settings, con) {
                     return Some(choice);
                 }
-            }
-            Some(fs) => {
-                let _ = writeln!(con, "loader: root {want} ({}): no {KERNEL_FILE}", fs.origin);
+                let _ = writeln!(con, "loader: root {want} ({}): no kernel", fs.origin);
             }
             None => {
                 let _ = writeln!(con, "loader: root {want}: not on this disk");
@@ -73,8 +74,26 @@ pub(crate) fn from_ufs(
     }
     all.iter()
         .filter(|fs| named.is_none_or(|want| !fs.origin.named_by(want)))
-        .filter(|fs| fs.has(KERNEL_FILE))
         .find_map(|fs| from(fs, settings, con))
+}
+
+/// The kernel in the first of [`KERNEL_DIRS`] that has one this loader can start, and that
+/// directory. One it cannot is passed over, and why is said: FreeBSD's is in `/boot/kernel`.
+fn normal(
+    load: impl Fn(&str) -> Option<Loaded>,
+    con: &mut Console<'_>,
+) -> Option<(Loaded, String, &'static str)> {
+    KERNEL_DIRS.iter().find_map(|&dir| {
+        let file = format!("{dir}/{KERNEL}");
+        let loaded = load(&file)?;
+        match kernel::examine(&loaded) {
+            Ok(_) => Some((loaded, file, dir)),
+            Err(e) => {
+                let _ = writeln!(con, "loader: {file} passed over: {e}");
+                None
+            }
+        }
+    })
 }
 
 fn from(fs: &FileSystem<'_>, settings: &Settings, con: &mut Console<'_>) -> Option<Choice> {
@@ -82,7 +101,12 @@ fn from(fs: &FileSystem<'_>, settings: &Settings, con: &mut Console<'_>) -> Opti
         let mut settings = settings.clone();
         settings.apply(&vars);
         let name = vars.iter().rev().find(|(n, _)| n == KERNEL);
-        let name = name.map_or(KERNEL, |(_, v)| v);
+        let Some((_, name)) = name else {
+            // Settings alone, for the normal kernel.
+            let (kernel, file, dir) = normal(|f| fs.load(f), con)?;
+            settings.set_kernel(&file, Some(dir));
+            return Some((kernel, settings));
+        };
         let kernel = load(fs, name, &mut settings);
         if kernel.is_none() {
             let _ = writeln!(
@@ -96,8 +120,9 @@ fn from(fs: &FileSystem<'_>, settings: &Settings, con: &mut Console<'_>) -> Opti
         Some(k) => k,
         None => {
             let mut settings = settings.clone();
-            settings.set_kernel(KERNEL_FILE, Some("/boot/kernel"));
-            (fs.load(KERNEL_FILE)?, settings)
+            let (kernel, file, dir) = normal(|f| fs.load(f), con)?;
+            settings.set_kernel(&file, Some(dir));
+            (kernel, settings)
         }
     };
     let file = settings.get("kernelname").unwrap_or_default();
@@ -155,8 +180,8 @@ pub(crate) fn from_zfs(
                 continue;
             }
         };
-        let Some(kernel) = zfs::load(st, &fs, KERNEL_FILE) else {
-            let _ = writeln!(con, "loader: {be}: no {KERNEL_FILE}");
+        let Some((kernel, file, dir)) = normal(|f| zfs::load(st, &fs, f), con) else {
+            let _ = writeln!(con, "loader: {be}: no kernel");
             continue;
         };
         let mut settings = settings.clone();
@@ -171,10 +196,10 @@ pub(crate) fn from_zfs(
             }
         }
         settings.apply(&vars);
-        settings.set_kernel(KERNEL_FILE, Some("/boot/kernel"));
+        settings.set_kernel(&file, Some(dir));
         let _ = writeln!(
             con,
-            "loader: kernel {KERNEL_FILE} from ZFS {be} ({})",
+            "loader: kernel {file} from ZFS {be} ({})",
             found.origin
         );
         let mut wanted = loader_conf::module_names(&vars);

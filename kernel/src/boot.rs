@@ -6,6 +6,13 @@ use bootproto::layout::dmap;
 use bootproto::{BootInfo, HandoffError, MemoryRegion, Table};
 use sync::SpinLock;
 
+/// Tells the loader whose kernel this is, and which handoff it takes.
+// SAFETY: a section of its own, read-only data that only the loader reads, in the file; the
+// linker script keeps it in a `PT_NOTE` segment.
+#[unsafe(link_section = ".note.abyss")]
+#[used]
+static NOTE: bootproto::KernelNote = bootproto::KernelNote::CURRENT;
+
 static INFO: SpinLock<Option<&'static BootInfo>> = SpinLock::new(None);
 
 /// Validates the handoff at `phys` and keeps it.

@@ -17,14 +17,16 @@
 //! Then the kernel and the modules beside its file, if any (they load only into the kernel of their
 //! own build, docs/drivers/modules.md §5.3), go to `/boot/kernel.test`, their SHA-256s checked, and
 //! `nextboot(8)` has the loader boot that directory once; BootNext is set to the AbyssBSD entry
-//! (the firmware's default boots another system on both machines). `/boot/kernel` is not touched:
+//! (the firmware's default boots another system on both machines). The machine's own kernel is not touched:
 //! whatever becomes of the new kernel, the boot after it is the old one's. With `--reboot` the
 //! machine restarts, and the command waits for it to come back on the new kernel: not on the old
 //! one, which the loader takes when the new one does not load and which follows a panic.
 //!
 //! `--keep` makes it the machine's kernel, after `--reboot` or on its own later. It takes only the
 //! files the running kernel was started from: `nextboot` gave that boot their digest
-//! (`abyss.deploy`). The old `/boot/kernel` is kept as `/boot/kernel.old`.
+//! (`abyss.deploy`). The kernel's directory is
+//! `/boot/kernel.ABYSSBSD`, or `/boot/kernel` on a system installed before there was one
+//! (docs/designs/pkgbase.md §2); the old one is kept as `/boot/kernel.old`.
 //!
 //! The loader on the machine must know `nextboot.conf`. `--loader` replaces it with this tree's,
 //! keeping the old one as `.prev` beside it. `--dry-run` runs the checks only.
@@ -200,7 +202,7 @@ pub(crate) fn deploy(t: &Target, m: &Machine<'_>, what: &What) -> Result<()> {
         return keep(t, &digest);
     }
     println!(
-        "deploy: the boot after this one takes /boot/kernel again; `{then}` keeps this kernel"
+        "deploy: the boot after this one takes the machine's own kernel again; `{then}` keeps this kernel"
     );
     Ok(())
 }
@@ -233,7 +235,7 @@ pub(crate) fn reboot(t: &Target) -> Result<()> {
         if start.elapsed() > Duration::from_secs(600) {
             return Err(
                 "the machine did not come back within 10 minutes. Its next boot of AbyssBSD \
-                 takes the old kernel, /boot/kernel"
+                 takes the old kernel"
                     .into(),
             );
         }
@@ -266,7 +268,7 @@ fn tried(said: &str) -> Result<String> {
     if file != format!("/boot/{TRIAL}/kernel") {
         return Err(format!(
             "the machine runs {file}, not the kernel in /boot/{TRIAL}: that one did not load, \
-             did not stay up, or was not booted. /boot/kernel is as it was"
+             did not stay up, or was not booted. The machine's own kernel is as it was"
         )
         .into());
     }
@@ -284,34 +286,48 @@ fn digest_of(dir: &str) -> String {
     format!("{{ cd {dir} && sha256 * | sha256 -q; }} 2> /dev/null")
 }
 
-/// Makes the files in `/boot/kernel.test` those of `/boot/kernel`, and what was there
-/// `/boot/kernel.old`. At every moment `/boot/kernel` holds a whole kernel, as the loader needs:
+/// The directory of the machine's own kernel, in `/boot`: the one its loader takes first of those
+/// there are.
+fn own_kernel(t: &Target) -> Result<String> {
+    let own = bootproto::KERNEL_DIR;
+    let dir = t.out(&format!(
+        "for d in {own} /boot/kernel; do test -f $d/kernel && {{ echo ${{d#/boot/}}; break; }}; done"
+    ))?;
+    match dir.trim() {
+        "" => Err(format!("no kernel in {own} or /boot/kernel").into()),
+        d => Ok(d.to_owned()),
+    }
+}
+
+/// Makes the files in `/boot/kernel.test` those of the machine's own kernel ([`own_kernel`]), and
+/// what was there `/boot/kernel.old`. At every moment its directory holds a whole kernel, as the loader needs:
 /// so each file is moved into place, the kernel last. They stay in `/boot/kernel.test` too, where
 /// the running kernel still loads its modules from. All of it is by links, which take no room: a
 /// disk too full for it would leave neither the old kernel nor the new.
 fn keep(t: &Target, digest: &str) -> Result<()> {
-    let of_kernel = digest_of("/boot/kernel");
+    let own = own_kernel(t)?;
+    let of_kernel = digest_of(&format!("/boot/{own}"));
     // Again would lose the old one.
     if t.out(&of_kernel)?.trim() == digest {
-        println!("deploy: /boot/kernel is this kernel already");
+        println!("deploy: /boot/{own} is this kernel already");
         return Ok(());
     }
     let kept = t.out(&format!(
-        "set -e; cd /boot; rm -rf kernel.old; cp -Rpl kernel kernel.old; sync; \
+        "set -e; cd /boot; rm -rf kernel.old; cp -Rpl {own} kernel.old; sync; \
          cd {TRIAL}; \
-         for f in *; do ln -f $f ../kernel/$f.new; done; sync; \
-         for f in *; do test $f = kernel || mv -f ../kernel/$f.new ../kernel/$f; done; \
-         mv -f ../kernel/kernel.new ../kernel/kernel; \
-         cd ../kernel; for f in *; do test -e ../{TRIAL}/$f || rm -rf $f; done; sync; {of_kernel}"
+         for f in *; do ln -f $f ../{own}/$f.new; done; sync; \
+         for f in *; do test $f = kernel || mv -f ../{own}/$f.new ../{own}/$f; done; \
+         mv -f ../{own}/kernel.new ../{own}/kernel; \
+         cd ../{own}; for f in *; do test -e ../{TRIAL}/$f || rm -rf $f; done; sync; {of_kernel}"
     ))?;
     if kept.trim() != digest {
         return Err(format!(
-            "/boot/kernel is not what /boot/{TRIAL} is: look at it before the next reset \
+            "/boot/{own} is not what /boot/{TRIAL} is: look at it before the next reset \
              (the old one is /boot/kernel.old)"
         )
         .into());
     }
-    println!("deploy: kept: /boot/kernel is this kernel, /boot/kernel.old the one before it");
+    println!("deploy: kept: /boot/{own} is this kernel, /boot/kernel.old the one before it");
     Ok(())
 }
 

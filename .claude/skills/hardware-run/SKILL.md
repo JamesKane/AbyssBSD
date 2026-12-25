@@ -30,7 +30,7 @@ then update `machines.md`.
 
 ## 3. Try a kernel for one boot
 
-Never overwrite `/boot/kernel` to try something. With a one-shot boot, a bad kernel costs one reset.
+Never overwrite the machine's own kernel (`/boot/kernel.ABYSSBSD`, or `/boot/kernel` on older installs) to try something. With a one-shot boot, a bad kernel costs one reset.
 
 **X870E and Orange Pi**, running AbyssBSD from their designated disk:
 

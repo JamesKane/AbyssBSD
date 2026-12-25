@@ -142,8 +142,8 @@ pub(crate) const DEVMATCH: &[Step] = &[
         "devmatch names the graphics module for a card",
     ),
     step(
-        "mkdir /tmp/hints && cp /boot/kernel/*.ko /tmp/hints/ && kldxref /tmp/hints \
-         && cmp /tmp/hints/linker.hints /boot/kernel/linker.hints && echo hints-$((6*7))\n",
+        "mkdir /tmp/hints && cp /boot/kernel.ABYSSBSD/*.ko /tmp/hints/ && kldxref /tmp/hints \
+         && cmp /tmp/hints/linker.hints /boot/kernel.ABYSSBSD/linker.hints && echo hints-$((6*7))\n",
         "\nhints-42\r\n",
         "kldxref writes the installed modules' hints as the build did",
     ),

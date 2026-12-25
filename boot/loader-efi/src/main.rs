@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The AbyssBSD UEFI loader.
 //!
-//! Reads the kernel from `/boot/kernel/kernel` on the first UFS2 file
+//! Reads the kernel from `/boot/kernel.ABYSSBSD/kernel` on the first UFS2 file
 //! system on its own disk that has one, as FreeBSD's loader does, or for
 //! one boot the kernel `nextboot(8)` named there ([`select`]; with the
 //! memory disk from `/boot/abyss/md` there), or else `\EFI\ABYSS\KERNEL` (and
