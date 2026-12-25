@@ -2116,7 +2116,8 @@ fn shell(
                 }
                 session.script(crate::expect::SYSINFO, Duration::from_secs(120))?;
                 session.script(crate::rman::STEPS, Duration::from_secs(120))?;
-                session.script(&crate::diff::steps(), Duration::from_secs(900))?;
+                // All of them together; `stp` alone waits for some eight minutes.
+                session.script(&crate::diff::steps(), Duration::from_secs(1800))?;
                 if !quick {
                     session.script(crate::expect::DYNAMIC_TESTS, Duration::from_secs(900))?;
                     session.script(crate::expect::FREEBSD_TESTS, Duration::from_secs(3600))?;
