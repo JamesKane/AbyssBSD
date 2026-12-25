@@ -263,6 +263,9 @@ impl Amd {
     /// Logs how many frames the pipe counts in 200 ms, and whether it ran dry.
     fn log_frames(&self, gpu: &Arc<Aperture>, when: &str) {
         let w = Bar5(gpu);
+        // What went before does not count.
+        pause(50_000);
+        pipe::clear_dry(&w);
         let (first, began) = (flip::frame_count(&w), sched::now_ns());
         pause(200_000);
         let frames = flip::frames_between(first, flip::frame_count(&w));
@@ -319,7 +322,7 @@ impl Amd {
                 wire.were_taken()
             ));
             let sends = wire.start_stream(mode.clock_khz, link);
-            pipe::show(&w, true);
+            pipe::show(&w, true, &pause);
             if sends { Ok(()) } else { Err(Failed::NoStream) }
         })?;
         self.log_frames(gpu, "on");
@@ -330,7 +333,7 @@ impl Amd {
     pub(crate) fn display_off(&self, gpu: &Arc<Aperture>) -> Result<(), Failed> {
         let w = Bar5(gpu);
         let (_, output) = self.display_found()?;
-        pipe::show(&w, false);
+        pipe::show(&w, false, &pause);
         self.with_wire(gpu, output, |wire| {
             wire.stop_stream();
             wire.off()

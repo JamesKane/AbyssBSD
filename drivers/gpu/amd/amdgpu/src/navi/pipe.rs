@@ -34,6 +34,8 @@ const INPUT_CLOCK: usize = 0x1_3e3c;
 const SOURCES: usize = modeset::ODM_DATA_SOURCE;
 const GENERATOR: usize = modeset::OTG_CONTROL;
 const GENERATOR_CLOCK: usize = modeset::OTG_CLOCK_CONTROL;
+/// `OTG0_OTG_STATUS`: bit 0 is the vertical blank.
+const STATUS: usize = 0x1_4024;
 const UPDATE: usize = modeset::VUPDATE_PARAM;
 const READY: usize = 0x1_4124;
 
@@ -105,7 +107,17 @@ pub fn is_running<W: Window + ?Sized>(w: &W) -> bool {
     w.read32(GENERATOR) & 1 << 16 != 0
 }
 
-/// Whether the pipe ran out of pixels since it was started.
+/// Forgets that the pipe ran out of pixels.
+pub fn clear_dry<W: Window + ?Sized>(w: &W) {
+    const CLEAR: u32 = 1 << 12;
+    const PLANE_CLEAR: u32 = 1 << 31;
+    for (at, bit) in [(INPUT_STATE, CLEAR), (PLANE, PLANE_CLEAR)] {
+        change(w, at, bit, bit);
+        change(w, at, bit, 0);
+    }
+}
+
+/// Whether the pipe ran out of pixels since [`clear_dry`].
 pub fn ran_dry<W: Window + ?Sized>(w: &W) -> bool {
     w.read32(INPUT_STATE) & 1 << 10 != 0
 }
@@ -144,6 +156,7 @@ fn wait<W: Window + ?Sized>(w: &W, pause_us: &dyn Fn(u32), busy: bool) -> bool {
 /// [`Error::Timing`]: nothing has changed then.
 pub fn set<W: Window + ?Sized>(w: &W, found: &Found, mode: &Mode) -> Result<(), Error> {
     let timing = Timing::from_mode(mode).map_err(Error::Timing)?;
+    change(w, PLANE, 1, 1);
     modeset::apply(w, &modeset::plan_restore(w, &found.baseline));
     w.write32(READY, found.ready);
     if !found.is(mode) {
@@ -184,7 +197,6 @@ pub fn set<W: Window + ?Sized>(w: &W, found: &Found, mode: &Mode) -> Result<(), 
 pub fn start<W: Window + ?Sized>(w: &W, pause_us: &dyn Fn(u32)) -> Result<(), Error> {
     /// The first segment from the first pipe, and no others.
     const ONE_SOURCE: u32 = 0x00ff_f000;
-    const CLEAR: u32 = 1 << 12;
     change(w, OUTPUT_CLOCK, 1, 1);
     change(w, INPUT_CLOCK, 3, 3);
     change(w, GENERATOR_CLOCK, 3, 3);
@@ -194,16 +206,29 @@ pub fn start<W: Window + ?Sized>(w: &W, pause_us: &dyn Fn(u32)) -> Result<(), Er
     change(w, VERTICAL, 1 << 31, 1 << 31);
     change(w, GENERATOR, 3 << 8 | 1, 3 << 8 | 1);
     let started = wait(w, pause_us, true);
-    change(w, INPUT_STATE, CLEAR, CLEAR);
-    change(w, INPUT_STATE, CLEAR, 0);
+    clear_dry(w);
     if started {
         return Ok(());
     }
     Err(Error::StartTimeout(w.read32(GENERATOR_CLOCK)))
 }
 
-/// Shows the plane, or not.
-pub fn show<W: Window + ?Sized>(w: &W, on: bool) {
+/// Shows the plane, or not, from the next vertical blank: in the middle of a
+/// frame it would have no pixels ready.
+pub fn show<W: Window + ?Sized>(w: &W, on: bool, pause_us: &dyn Fn(u32)) {
+    const IN_BLANK: u32 = 1;
+    let blank = || w.read32(STATUS) & IN_BLANK != 0;
+    // Its start, not some place in it: a few lines may be left there. No
+    // frame is longer than 50 ms.
+    for wanted in [false, true] {
+        let _ = is_running(w)
+            && (0..5000).any(|_| {
+                blank() == wanted || {
+                    pause_us(10);
+                    false
+                }
+            });
+    }
     change(w, PLANE, 1, u32::from(!on));
 }
 
@@ -338,7 +363,8 @@ pub(crate) mod tests {
         set(&c, &found, &full_hd()).unwrap();
         set(&c, &found, &firmwares()).unwrap();
         start(&c, &|_| {}).unwrap();
-        show(&c, true);
+        assert_eq!(c.get(PLANE) & 1, 1);
+        show(&c, true, &|_| {});
         assert!(is_running(&c));
         // The vertical generator's control was not in the capture; the
         // frame's first line is the blanking's.
