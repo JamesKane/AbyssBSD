@@ -157,7 +157,7 @@ impl SiPower {
         let registers = Writing(gpu);
         let delay = |us| bus::manager().delay_us(us);
         let now = || sched::now_ns() / 1000;
-        let bios = bring_up::bios_registers(&registers, &delay);
+        let bios = bring_up::bios_registers(&registers, &delay, &super::now_us);
         let report = |event| {
             self.log(format_args!("power: {event:?}"));
             // Relaxed: set before the only runs it is for.

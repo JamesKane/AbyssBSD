@@ -403,6 +403,7 @@ impl<'a> Design<'a> {
         arbitration::switch_to_second_registers(&RegisterIo {
             registers: hw.registers,
             delay_us: hw.delay_us,
+            now_us: None,
         });
         self.upload_start(hw, prepared, &tables, &registers_table)?;
         self.upload_estimation(hw, &tables)?;
@@ -729,6 +730,7 @@ impl<'a> Design<'a> {
                 &RegisterIo {
                     registers: hw.registers,
                     delay_us: hw.delay_us,
+                    now_us: None,
                 },
                 current,
                 RegisterSet::First,
@@ -1056,6 +1058,8 @@ fn fan_table(fan: &super::powerplay::Fan, duty: u32, clock: u32, source: u32) ->
 pub struct RegisterIo<'a> {
     pub(super) registers: &'a dyn Window,
     pub(super) delay_us: &'a dyn Fn(u64),
+    /// The time in microseconds, for what may loop.
+    pub(super) now_us: Option<&'a dyn Fn() -> u64>,
 }
 
 impl core::fmt::Debug for RegisterIo<'_> {
@@ -1073,5 +1077,8 @@ impl atom::Io for RegisterIo<'_> {
     }
     fn delay_us(&self, us: u64) {
         (self.delay_us)(us);
+    }
+    fn now_us(&self) -> Option<u64> {
+        self.now_us.map(|now| now())
     }
 }

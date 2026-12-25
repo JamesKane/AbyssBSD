@@ -3125,11 +3125,24 @@ differences:
 The model answers what the table waits for and otherwise holds what is written, so it shows the order, the end
 and the values, not that the hardware accepts them.
 
-**Part 2, the driver's half (`drmn`'s `si::reset`): built, not yet run.** `dev.drmn.N.si_reset` 1 resets a GPU
-that no program has, and 2 starts it again too. The engines and power management then count as untouched. A GPU
-with a picture is refused.
+**Part 2, the driver's half (`drmn`'s `si::reset`): built.** `dev.drmn.N.si_reset` 1 resets a GPU that no
+program has, and 2 starts it again too. The engines and power management then count as untouched. A GPU with a
+picture is refused.
 
-**Left:** the runs on the Mac (a healthy GPU first, then one hung on purpose); the render node recovering in
+**First run on the Mac (2026-12-25, bus 2, healthy): the reset works, the initialisation did not end.** The card
+came back with its configuration space as it was, its 6 GiB in the memory size register and the link at 8 GT/s
+on 16 lanes, and the Mac ran on. The initialisation table was still running after 15 minutes. The interpreter
+ignored the ports a table may choose (`SET_ATI_PORT`), and accessed the GPU's own registers of the same numbers
+instead. The initialisation reaches the PCI Express block through ports 3 and 4 and the memory's link through
+port 2: 667 values never arrived there, and about 30 registers were written that should not have been. Which
+loop did not end is not known. The model could not show it, as it takes any write. No table the driver runs
+otherwise chooses a port.
+
+Changed since, and not yet run: ports are reached by the image's own programs, as the reference does
+(`atom_iio_execute`), and one it has no program for stops the table; a loop is given up after the reference's 20
+seconds, and the error names the table, the offset and the register read last.
+
+**Left:** that run again, then one with a GPU hung on purpose; the render node recovering in
 place; the GPU with the monitor.
 
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)

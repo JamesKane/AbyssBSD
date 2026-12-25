@@ -702,9 +702,14 @@ fn run<B: atom::Io>(
 /// The register window as the video BIOS's tables' kind of access, for
 /// [`Machine::bios`] on a GPU.
 #[must_use]
-pub fn bios_registers<'a>(registers: &'a dyn Window, delay_us: &'a dyn Fn(u64)) -> RegisterIo<'a> {
+pub fn bios_registers<'a>(
+    registers: &'a dyn Window,
+    delay_us: &'a dyn Fn(u64),
+    now_us: &'a dyn Fn() -> u64,
+) -> RegisterIo<'a> {
     RegisterIo {
         registers,
         delay_us,
+        now_us: Some(now_us),
     }
 }

@@ -58,6 +58,10 @@ impl atom::Io for AtomIo<'_> {
     fn delay_us(&self, us: u64) {
         bus::manager().delay_us(us);
     }
+
+    fn now_us(&self) -> Option<u64> {
+        Some(sched::now_ns() / 1000)
+    }
 }
 
 impl Amd {

@@ -285,6 +285,17 @@ fn the_real_roms_tables_run_to_their_end() {
         assert_eq!(result, Ok(6144), "{name}");
         assert!(super::super::is_gddr5(chip.get(0xa80)), "{name}");
         assert!(chip.waited_us.get() < 10_000, "{name}");
+        // The PCI Express block's two ports and the memory's, by their index
+        // and data registers.
+        let wrote = |r| {
+            let did = chip.did.borrow();
+            did.iter()
+                .filter(|d| matches!(d, Did::Wrote(at, _) if *at == r))
+                .count()
+        };
+        for (index, data) in [(0xc, 0xd), (0xe, 0xf), (0xa91, 0xa92)] {
+            assert!(wrote(index) > 0 && wrote(data) > 0, "{name} {index:x}");
+        }
         // What the engines' start reads of it, as the machine had it.
         let map = super::super::memory_hub::Map::read(&chip).unwrap();
         assert_eq!(
