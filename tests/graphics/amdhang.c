@@ -5,7 +5,9 @@
  * two are refused, having lost a job, and the idle one's job writes to memory, as does a new one's.
  *
  * With `chip` and the name of the driver's sysctl, the whole chip is reset under a hung graphics
- * job and a hung DMA job instead, and the idle context's jobs are submitted while it is.
+ * job and a hung DMA job instead, while another program's compute jobs keep coming, a millisecond
+ * apart. One of them waits for the chip. All of them write, unless one was on the ring when the reset
+ * began: then its context is refused from then on, and the program makes a new one.
  *
  * cc -O2 -o amdhang amdhang.c
  * usage: amdhang node gfx|dma|compute|all
@@ -134,10 +136,12 @@ writes(const char *whose, uint32_t ctx, uint32_t ip, int refused)
 {
 	static uint32_t count;
 	const uint32_t value = 0x600d0000 | ++count, n = 128 + count;
+	/* A place of its own: the engine may have kept the commands that were at another's. */
+	const uint32_t at = 0x400 + count * 0x40;
 	uint64_t job;
 	double began = now();
 
-	int e = submit(ctx, ip, 0x800, write_packets(ip, 0x800, n, value), &job);
+	int e = submit(ctx, ip, at, write_packets(ip, at, n, value), &job);
 	int done = e == 0 && finished(ctx, ip, job);
 	int right = refused ? e == ECANCELED : done && data[n] == value;
 	printf("  a job of %s, engine %u: %s, memory %#x, after %.1f s: %s\n", whose, ip,
@@ -163,10 +167,11 @@ ring(const char *name, uint32_t ip)
 	uint64_t job, next;
 	int bad = 0;
 
-	uint32_t n = hang_packets(ip, 0x100);
-	uint32_t m = write_packets(ip, 0x200, 100, 0xbad);
-	if ((errno = submit(hung, ip, 0x100, n, &job)) != 0 ||
-	    (errno = submit(behind, ip, 0x200, m, &next)) != 0)
+	const uint32_t at = ip * 0x100;
+	uint32_t n = hang_packets(ip, at);
+	uint32_t m = write_packets(ip, at + 0x80, 100, 0xbad);
+	if ((errno = submit(hung, ip, at, n, &job)) != 0 ||
+	    (errno = submit(behind, ip, at + 0x80, m, &next)) != 0)
 		err(1, "CS");
 	double began = now();
 	int came = finished(hung, ip, job);
@@ -184,11 +189,48 @@ ring(const char *name, uint32_t ip)
 	return (bad);
 }
 
+/* Compute jobs of `ctx` for `seconds`, across a reset of the chip. Nothing else is asked meanwhile: every
+ * request waits for the chip, and the reset would be over. */
+static int
+stream(uint32_t ctx, double seconds)
+{
+	/* The same commands each time, so that it does not matter if the engine kept them. */
+	const uint32_t n = write_packets(COMPUTE, 0x300, 101, 0x600dbeef);
+	uint32_t jobs = 0, renewed = 0, unsaid = 0, refused = 0;
+	double slowest = 0;
+	int missing = 0; /* the last job did not write */
+
+	for (double until = now() + seconds; now() < until; usleep(1000)) {
+		uint64_t job;
+		double began = now();
+		data[101] = 0;
+		int e = submit(ctx, COMPUTE, 0x300, n, &job);
+		if (e == ECANCELED && missing) {
+			ctx = context();
+			renewed++;
+			missing = 0;
+			e = submit(ctx, COMPUTE, 0x300, n, &job);
+		}
+		refused += e != 0;
+		/* The one before did not write, and its context was not told. */
+		unsaid += missing;
+		missing = e == 0 && (!finished(ctx, COMPUTE, job) || data[101] != 0x600dbeef);
+		jobs++;
+		double took = now() - began;
+		slowest = took > slowest ? took : slowest;
+	}
+	unsaid += missing;
+	printf("  %u jobs, the slowest took %.3f s; %u cut short and told of it, %u cut short and not "
+	    "told, %u refused wrongly\n", jobs, slowest, renewed, unsaid, refused);
+	return (unsaid != 0 || refused != 0 || renewed > 1 || slowest < 0.02);
+}
+
 /* The whole chip is reset, which `sysctl` starts. */
 static int
 chip(const char *sysctl)
 {
 	const uint32_t gfx = context(), dma = context(), idle = context();
+	const uint32_t busy = context();
 	uint64_t job;
 	int one = 1, bad = 0;
 
@@ -202,10 +244,7 @@ chip(const char *sysctl)
 	usleep(200000);
 	if (sysctlbyname(sysctl, NULL, NULL, &one, sizeof one) != 0)
 		err(1, "%s", sysctl);
-	for (double until = now() + 1; told(gfx) == 0 && now() < until;)
-		usleep(1000);
-	printf("chip: the reset has begun\n");
-	/* These wait for the chip. */
+	bad |= stream(busy, 4);
 	bad |= writes("the idle one", idle, COMPUTE, 0);
 	bad |= writes("the idle one", idle, DMA, 0);
 	bad |= writes("the idle one", idle, GFX, 0);
