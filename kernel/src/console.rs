@@ -335,7 +335,8 @@ pub(crate) fn msgbuf_read(buf: &mut [u8]) -> usize {
 /// Text printed meanwhile still reaches the serial console and the log
 /// ring, and reaches the screen on release (up to [`HELD`] bytes). PCI
 /// holds it while sizing a function's BARs with its decoding off, since
-/// the framebuffer may be that function's memory.
+/// the framebuffer may be that function's memory, and a graphics driver
+/// while it resets the device the framebuffer is on.
 pub(crate) fn hold_framebuffer(hold: bool) {
     vt::hold(hold);
     let mut c = CONSOLE.lock();

@@ -203,6 +203,7 @@ pub(crate) fn keep() {
         bus::manager::Manager::firmware_memory,
         sched::Thread::stack_bounds,
         bus::manager::Manager::console_framebuffer,
+        bus::manager::Manager::console_hold,
         drm::driver::IoctlCx::new_device_gem,
         drm::driver::IoctlCx::unnamed_gem,
         drm::driver::IoctlCx::new_hidden_gem,

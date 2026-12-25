@@ -79,6 +79,10 @@ unsafe impl Platform for KernelPlatform {
         crate::vtcons::retarget(s, pa, width, height, stride)
     }
 
+    fn console_hold(&self, hold: bool) {
+        crate::console::hold_framebuffer(hold);
+    }
+
     fn map_device_wc(&self, pa: u64, len: u64) -> Option<usize> {
         crate::mm::map_device_wc(PhysAddr::new(pa), len)
             .ok()

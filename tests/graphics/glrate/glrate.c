@@ -4,11 +4,14 @@
  * at 2560 by 1440, so that one system's driver can be compared with
  * another's on the same machine (docs/graphics/southern-islands.md §15).
  *
- *   glrate [-n NODE] [-t SECONDS] [-s SECONDS] [TEST ...]
+ *   glrate [-n NODE] [-t SECONDS] [-s SECONDS] [-w SECONDS] [TEST ...]
  *
  * NODE is the render node (not on macOS, where it is the main display's GPU);
  * -t is how long each of a test's three runs lasts; -s adds a heavy load of
- * that length at the end, its rate told every five seconds.
+ * that length at the end, its rate told every five seconds. -w is for running
+ * beside a program that hangs the GPU: a frame may take that long instead of
+ * ten seconds, and if a reset of the GPU ends this program's work it says so
+ * and exits with 3 (not on macOS).
  *
  * FreeBSD, AbyssBSD: cc -O2 -I/usr/local/include -L/usr/local/lib glrate.c -o glrate -lEGL -lGL -lgbm -lm
  * macOS: cc -O2 glrate.c -o glrate -framework OpenGL -framework CoreGraphics
@@ -36,6 +39,10 @@
 
 enum { WIDTH = 2560, HEIGHT = 1440 };
 #define PIXELS ((double)WIDTH * HEIGHT)
+
+/* How long a frame may take, and whether to ask after resets. */
+static double patience = 10;
+static int watchful;
 
 static void
 die(const char *why)
@@ -87,6 +94,12 @@ context(const char *node)
 		EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
 		EGL_NONE
 	};
+	static const EGLint want_told[] = {
+		EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 1,
+		EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+		EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY, EGL_LOSE_CONTEXT_ON_RESET,
+		EGL_NONE
+	};
 	EGLConfig config;
 	EGLContext made;
 	EGLDisplay display;
@@ -101,11 +114,34 @@ context(const char *node)
 		die("no EGL");
 	if (!eglChooseConfig(display, config_want, &config, 1, &count) || count < 1)
 		die("no EGL configuration");
-	made = eglCreateContext(display, config, EGL_NO_CONTEXT, want);
+	made = eglCreateContext(display, config, EGL_NO_CONTEXT, watchful ? want_told : want);
 	if (made == EGL_NO_CONTEXT || !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, made))
 		die("no context");
 }
 #endif
+
+/* Whether the GPU was reset under this program, which has then lost its work. */
+static void
+look_for_reset(double began)
+{
+#ifndef __APPLE__
+	static PFNGLGETGRAPHICSRESETSTATUSPROC status;
+
+	if (!watchful)
+		return;
+	if (status == NULL && (status = (PFNGLGETGRAPHICSRESETSTATUSPROC)
+	    eglGetProcAddress("glGetGraphicsResetStatusARB")) == NULL)
+		die("no way to ask after resets");
+	GLenum is = status();
+	if (is != GL_NO_ERROR) {
+		printf("the GPU was reset, %.1f s into the run: %#x (0x8253: by this program, "
+		    "0x8254: by another)\n", now() - began, is);
+		exit(3);
+	}
+#else
+	(void)began;
+#endif
+}
 
 static GLuint
 shader(GLenum kind, const char *body)
@@ -404,8 +440,11 @@ run(const struct test *t, double seconds)
 	do {
 		GLsync *slot = &queued[n % QUEUED];
 		if (*slot != NULL) {
-			if (glClientWaitSync(*slot, GL_SYNC_FLUSH_COMMANDS_BIT, 10000000000ull) == GL_TIMEOUT_EXPIRED)
-				die("a frame took ten seconds");
+			GLenum end = glClientWaitSync(*slot, GL_SYNC_FLUSH_COMMANDS_BIT,
+			    (GLuint64)(patience * 1e9));
+			look_for_reset(began);
+			if (end == GL_TIMEOUT_EXPIRED)
+				die("a frame took too long");
 			glDeleteSync(*slot);
 		}
 		units += t->frame(n++);
@@ -413,6 +452,7 @@ run(const struct test *t, double seconds)
 		glFlush();
 	} while (now() - began < seconds);
 	glFinish();
+	look_for_reset(began);
 	took = now() - began;
 	for (int i = 0; i < QUEUED; i++)
 		if (queued[i] != NULL)
@@ -510,12 +550,13 @@ main(int argc, char **argv)
 	double seconds = 3, sustained = 0;
 	int ch, bad = 0;
 
-	while ((ch = getopt(argc, argv, "n:t:s:")) != -1)
+	while ((ch = getopt(argc, argv, "n:t:s:w:")) != -1)
 		switch (ch) {
 		case 'n': node = optarg; break;
 		case 't': seconds = atof(optarg); break;
 		case 's': sustained = atof(optarg); break;
-		default: die("usage: glrate [-n NODE] [-t SECONDS] [-s SECONDS] [TEST ...]");
+		case 'w': patience = atof(optarg); watchful = 1; break;
+		default: die("usage: glrate [-n NODE] [-t SECONDS] [-s SECONDS] [-w SECONDS] [TEST ...]");
 		}
 	context(node);
 	printf("%s, OpenGL %s\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));

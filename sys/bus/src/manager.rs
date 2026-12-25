@@ -596,6 +596,12 @@ impl Manager {
         self.platform.console_retarget(s, pa, width, height, stride)
     }
 
+    /// Keeps the kernel's console from drawing, or has it draw again (see
+    /// [`Platform::console_hold`]).
+    pub fn console_hold(&self, hold: bool) {
+        self.platform.console_hold(hold);
+    }
+
     pub(crate) fn platform(&self) -> &'static dyn Platform {
         self.platform
     }

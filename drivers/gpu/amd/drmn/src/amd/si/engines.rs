@@ -267,6 +267,16 @@ pub(crate) struct SiEngines {
 /// What of a render node outlives a reset of its GPU.
 type Node = (Arc<SiRender>, Arc<Render<SiRender>>);
 
+/// What came of a reset under a render node.
+enum After {
+    /// The engines run again.
+    Up(Up),
+    /// The GPU was reset, and its engines do not run. It can show a picture.
+    Reset,
+    /// It is not to be touched.
+    Gone,
+}
+
 /// A render node, and what is behind it.
 struct Rendering {
     chip: Arc<SiRender>,
@@ -563,8 +573,8 @@ impl SiEngines {
         }
         let render = self.render.lock();
         let node = render.as_ref().ok_or(Errno::ENXIO)?;
-        // Nothing puts a picture back yet.
-        if node.screen.is_some() {
+        // A picture nothing would put back is worth more.
+        if node.behind.as_ref().is_some_and(|b| !b.can_come_back()) {
             return Err(Errno::EOPNOTSUPP);
         }
         Ok((Arc::clone(&node.chip), Arc::clone(&node.interface)))
@@ -579,8 +589,18 @@ impl SiEngines {
         let before = chip.begin_reset(s);
         interface.each_space(|_| {});
         self.display.end_watch(s);
-        let up = before.and_then(|before| {
-            let up = self.engines_again(s, chip, &before)?;
+        let shown = chip.shared().shown.lock().clone();
+        let left = shown.as_ref().is_none_or(|shown| shown.screen.leave(s));
+        if let Some(shown) = &shown {
+            // No interrupt comes for a while.
+            shown.free_waiters(s);
+        }
+        let after = match before.filter(|_| left) {
+            Some(before) => self.engines_again(s, chip, &before),
+            None => After::Gone,
+        };
+        let touched = !matches!(after, After::Gone);
+        let up = if let After::Up(up) = after {
             // All contexts end with what they had in video memory.
             interface.after_reset(chip, true);
             let mut compared = (0, 0);
@@ -593,12 +613,11 @@ impl SiEngines {
                 compared.0, compared.1
             ));
             Some(up)
-        });
+        } else {
+            None
+        };
         let back = up.is_some();
         chip.end_reset(up);
-        if back {
-            self.display.begin_watch(None);
-        }
         self.log(format_args!(
             "recovery: {} after {} ms",
             if back {
@@ -608,16 +627,31 @@ impl SiEngines {
             },
             sched::now_ns().saturating_sub(began) / 1_000_000
         ));
+        match shown {
+            Some(shown) => {
+                if left && touched {
+                    shown.screen.come_back(s);
+                } else if left {
+                    shown.screen.stay_away();
+                }
+                // With the picture as it was if it could not be turned off.
+                if touched || !left {
+                    self.display.begin_watch(Some(Shown::clone(&shown)));
+                }
+            }
+            None if back => self.display.begin_watch(None),
+            None => {}
+        }
     }
 
     /// Resets the GPU and starts its engines and power management, with what
     /// the driver itself had there.
-    fn engines_again(&self, s: &Sleepable, chip: &SiRender, before: &Up) -> Option<Up> {
+    fn engines_again(&self, s: &Sleepable, chip: &SiRender, before: &Up) -> After {
         // Relaxed: the runs below are this thread's.
         self.by_itself.store(true, Ordering::Relaxed);
         let mut engines = Engines::Up(before.clone());
         if !self.reset(s, &mut engines) {
-            return None;
+            return After::Gone;
         }
         // The node has it: it is not made anew.
         *self.shared.lock() = Some(Arc::clone(chip.shared()));
@@ -626,12 +660,14 @@ impl SiEngines {
         if started && let Engines::Up(up) = &mut engines {
             self.gate_clocks(chip.shared(), up);
             if chip.begin_rebuilding(up, before) {
-                return Some(up.clone());
+                return After::Up(up.clone());
             }
             self.log(format_args!("recovery: video memory is elsewhere"));
+            self.turn_off(s, &mut engines);
+            return After::Gone;
         }
         self.turn_off(s, &mut engines);
-        None
+        After::Reset
     }
 
     /// After power management, if it was to be started, and before any

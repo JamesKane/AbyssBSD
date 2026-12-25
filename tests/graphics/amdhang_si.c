@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-/* Hangs a Southern Islands GPU on purpose (docs/graphics/overview.md 18.40): a job on the graphics ring
+/* Hangs a Southern Islands GPU on purpose (docs/graphics/southern-islands.md §14): a job on the graphics ring
  * waits for a word of memory that never gets its value. Says after how long the wait for the job
  * came back, and what its context and one that did nothing are told of the reset. Then, with the
  * file and the buffer it had: both contexts are refused, and a new one's job writes to memory.
- * Exits with 0 if all that is so.
+ * Exits with 0 if all that is so. Says too how much of a buffer in video memory the reset left as
+ * it was, which is not a condition.
  *
  * cc -O2 -o amdhang_si amdhang_si.c
  * usage: amdhang_si node   (no default: see that it is the right GPU's) */
@@ -76,6 +77,28 @@ submit(int fd, uint32_t ctx, uint64_t *job)
 	return (0);
 }
 
+/* A buffer of `size` bytes in `domain`, 2 system or 4 video memory, for the processor too. */
+static volatile uint32_t *
+buffer(int fd, uint32_t domain, uint64_t size, uint32_t *handle)
+{
+	struct gem_create g = { .size = size, .align = 4096, .domains = domain, .flags = 1 };
+
+	if (ioctl(fd, CMD(0x00, struct gem_create), &g) != 0)
+		err(1, "GEM_CREATE");
+	*handle = (uint32_t)g.size;
+	struct gem_mmap m = { .offset = *handle };
+	if (ioctl(fd, CMD(0x01, struct gem_mmap), &m) != 0)
+		err(1, "GEM_MMAP");
+	void *p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)m.offset);
+	if (p == MAP_FAILED)
+		err(1, "mmap");
+	return (p);
+}
+
+/* What is written at every 64th byte of the one in video memory. */
+#define VIDEO (16u << 20)
+#define PATTERN(at) ((at) * 0x9e3779b1u ^ 0x5a5a1234u)
+
 int
 main(int argc, char **argv)
 {
@@ -93,19 +116,17 @@ main(int argc, char **argv)
 	if (dev[4] != 110)
 		errx(1, "family %u is not Southern Islands", dev[4]);
 	const uint32_t ctx = context(fd), idle = context(fd);
-	struct gem_create g = { .size = 4096, .align = 4096, .domains = 2, .flags = 1 };
-	if (ioctl(fd, CMD(0x00, struct gem_create), &g) != 0)
-		err(1, "GEM_CREATE");
-	uint32_t handle = (uint32_t)g.size;
+	uint32_t handle, video_handle;
+	volatile uint32_t *p = buffer(fd, 2, 4096, &handle);
+	volatile uint32_t *video = buffer(fd, 4, VIDEO, &video_handle);
+	uint32_t before = 0, kept = 0;
+	for (uint32_t at = 0; at < VIDEO / 4; at += 16)
+		video[at] = PATTERN(at);
+	for (uint32_t at = 0; at < VIDEO / 4; at += 16)
+		before += video[at] == PATTERN(at);
 	struct gem_va v = { .handle = handle, .op = 1, .flags = 0xe, .va = AT, .size = 4096 };
 	if (ioctl(fd, CMD(0x08, struct gem_va), &v) != 0)
 		err(1, "GEM_VA");
-	struct gem_mmap m = { .offset = handle };
-	if (ioctl(fd, CMD(0x01, struct gem_mmap), &m) != 0)
-		err(1, "GEM_MMAP");
-	volatile uint32_t *p = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)m.offset);
-	if (p == MAP_FAILED)
-		err(1, "mmap");
 	/* WAIT_REG_MEM: until the word in memory equals the value. It stays 0. */
 	const uint64_t word = AT + 0x800;
 	const uint32_t packet[8] = { 0xc0053c00, 3 | 1 << 4, (uint32_t)word,
@@ -128,6 +149,10 @@ main(int argc, char **argv)
 	printf("contexts, after %.1f s more: the one that hung %#llx, the other %#llx\n",
 	    now() - began, hung, other);
 	int bad = hung != 7 || other != 3;
+	for (uint32_t at = 0; at < VIDEO / 4; at += 16)
+		kept += video[at] == PATTERN(at);
+	printf("video memory: of %u words written, %u were there before the reset and %u after it\n",
+	    VIDEO / 64, before, kept);
 	/* WRITE_DATA: a word of memory, by the command processor. */
 	const uint32_t write[8] = { 0xc0033700, 1 << 8 | 1 << 20, (uint32_t)word,
 	    (uint32_t)(word >> 32), 0x600dcafe, 0x80000000, 0x80000000, 0x80000000 };

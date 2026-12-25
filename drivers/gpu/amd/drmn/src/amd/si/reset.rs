@@ -6,7 +6,8 @@
 //!
 //! - `dev.drmn.N.si_reset` (write): 1 resets a GPU that no program has; 2
 //!   also starts it again, as at boot. A GPU that shows a picture is refused:
-//!   nothing puts the picture back yet.
+//!   only a reset under its card turns that off first, and puts it back
+//!   ([`super::display::Screen::leave`]).
 
 use alloc::sync::Arc;
 

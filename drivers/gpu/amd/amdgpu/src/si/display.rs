@@ -28,10 +28,12 @@ mod reg {
     pub(super) const VERTICAL_TOTAL: u32 = 0x1b87;
     pub(super) const VERTICAL_BLANK: u32 = 0x1b8d;
     pub(super) const FRAME_COUNT: u32 = 0x1ba6;
+    pub(super) const UPDATE_LOCK: u32 = 0x1bb5;
 }
 
 /// The master enable, and what the controller says it is doing.
-const ON: u32 = (1 << 0) | (1 << 16);
+const ENABLE: u32 = 1 << 0;
+const ON: u32 = ENABLE | (1 << 16);
 /// A vertical timing field.
 const LINES: u32 = 0x1fff;
 const FRAMES: u32 = 0x00ff_ffff;
@@ -67,6 +69,28 @@ pub fn controllers(registers: &dyn Window) -> Result<u32, Silent> {
         }
     }
     Ok(on)
+}
+
+/// Turns every controller off that is still on (`dce_v6_0_disable_dce`), and
+/// waits for its last frame to end. Whether none is on.
+pub fn turn_off(registers: &dyn Window, delay_us: &dyn Fn(u64)) -> bool {
+    const LOOK_US: u64 = 100;
+    for offset in DISPLAY_OFFSETS {
+        let at = |register: u32| (register + offset) as usize * 4;
+        let control = registers.read32(at(reg::CONTROL));
+        if control != u32::MAX && control & ENABLE != 0 {
+            registers.write32(at(reg::UPDATE_LOCK), 1);
+            registers.write32(at(reg::CONTROL), control & !ENABLE);
+            registers.write32(at(reg::UPDATE_LOCK), 0);
+        }
+    }
+    (0..2 * LONGEST_FRAME_US / LOOK_US).any(|_| {
+        let off = controllers(registers) == Ok(0);
+        if !off {
+            delay_us(LOOK_US);
+        }
+        off
+    })
 }
 
 /// What scans out: the controllers that are on and the first one's blank, 0
@@ -239,6 +263,58 @@ mod tests {
         let delay = |us| scan.now.set(scan.now.get() + us);
         let now = || scan.now.get();
         probe(scan, &delay, &now).unwrap()
+    }
+
+    /// Controllers that end their frame a while after they are told to.
+    struct Slow {
+        control: core::cell::RefCell<[u32; 6]>,
+        locked: Cell<bool>,
+        looks: Cell<u32>,
+        ends: bool,
+    }
+
+    impl Window for Slow {
+        fn read32(&self, offset: usize) -> u32 {
+            let register = u32::try_from(offset / 4).unwrap();
+            let n = (DISPLAY_OFFSETS.iter()).position(|o| reg::CONTROL + o == register);
+            let mut control = self.control.borrow_mut();
+            let control = &mut control[n.unwrap()];
+            if *control & ENABLE == 0 {
+                self.looks.set(self.looks.get() + 1);
+                if self.ends && self.looks.get() > 40 {
+                    *control &= !ON;
+                }
+            }
+            *control
+        }
+        fn write32(&self, offset: usize, value: u32) {
+            let register = u32::try_from(offset / 4).unwrap();
+            if let Some(n) = (DISPLAY_OFFSETS.iter()).position(|o| reg::CONTROL + o == register) {
+                assert!(self.locked.get());
+                self.control.borrow_mut()[n] = value;
+            } else {
+                self.locked.set(value == 1);
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_on_is_turned_off_and_its_last_frame_waited_for() {
+        let run = |ends| {
+            let slow = Slow {
+                control: [0x0040_0110, 0, 0, 0, 0, 0x1021_3001].into(),
+                locked: Cell::new(false),
+                looks: Cell::new(0),
+                ends,
+            };
+            let off = turn_off(&slow, &|_| {});
+            assert!(!slow.locked.get());
+            assert_eq!(slow.control.borrow()[0], 0x0040_0110, "not touched");
+            assert_eq!(slow.control.borrow()[5] & ENABLE, 0);
+            off
+        };
+        assert!(run(true));
+        assert!(!run(false));
     }
 
     /// 241.5 MHz over 2720 pixels by 1481 lines: 59.95 frames a second.

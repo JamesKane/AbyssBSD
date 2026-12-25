@@ -24,7 +24,7 @@ use amd_kms::{AmdKms, Display, Geometry, Picture};
 use amdgpu::regs::Window;
 use amdgpu::si::bandwidth;
 use amdgpu::si::bring_up::bios_registers;
-use amdgpu::si::display::controllers;
+use amdgpu::si::display::{controllers, turn_off};
 use amdgpu::si::dpm::{Heads, RegisterIo};
 use amdgpu::si::firmware_info::BootDefaults;
 use amdgpu::si::heads;
@@ -44,6 +44,7 @@ use vgapci::Aperture;
 use super::modes::{Modes, Surface, blank_ns, offered, same};
 use super::power::SiPower;
 use super::{Registers, Turn, Writing, sleep};
+use crate::amd::gate::{Gate, Pass};
 use crate::amd::render::block_of;
 
 /// Past the firmware's picture and the two surfaces that frames of system
@@ -101,6 +102,9 @@ pub(crate) struct Screen {
     dark: AtomicU32,
     /// The engines' interrupt ring is there for the display's too.
     interrupts: bool,
+    /// Closed while the GPU is reset: no one is at the display's registers or
+    /// its memory then. What is wanted is still kept in `modes`.
+    gate: Gate,
 }
 
 /// The monitor that shows the picture.
@@ -212,6 +216,115 @@ impl Screen {
         self.monitor.lock().clone()
     }
 
+    /// The GPU, for as long as the pass is held; `None` while it is reset.
+    fn reach(&self) -> Option<(Pass<'_>, Arc<Aperture>)> {
+        Some((self.gate.enter()?, self.gpu.upgrade()?))
+    }
+
+    /// Whether the picture can be put back after a reset: its mode can be set.
+    pub(crate) fn can_come_back(&self) -> bool {
+        self.modes.is_some() && self.monitor().is_some()
+    }
+
+    /// Before a reset of the GPU: has everyone keep off the display, the
+    /// console too, and turns the picture off. Whether it did; if so the turn
+    /// at the side channels is kept, until [`Screen::come_back`] or
+    /// [`Screen::stay_away`].
+    ///
+    /// No thread watches the plugs.
+    pub(crate) fn leave(&self, s: &Sleepable) -> bool {
+        let (Some(display), Some(gpu), Some(modes), Some(monitor)) = (
+            self.display.upgrade(),
+            self.gpu.upgrade(),
+            &self.modes,
+            self.monitor(),
+        ) else {
+            return false;
+        };
+        if !display.asking.wait(s) {
+            return false;
+        }
+        let ran = {
+            let mut modes = modes.lock();
+            let ran = modes.running().or_else(|| modes.target(&monitor.modes));
+            // Frames wait for the mode to be set again.
+            modes.begin();
+            ran
+        };
+        self.gate.close(s);
+        bus::manager().console_hold(true);
+        let stopped = ran
+            .and_then(|mode| monitor.with_path(&gpu, self.controller(), |path| path.stop(&mode)));
+        let delay = |us| bus::manager().delay_us(us);
+        let off = turn_off(&Writing(&gpu), &delay);
+        display.log(format_args!("off for a reset: {off}, {stopped:x?}"));
+        true
+    }
+
+    /// The GPU was not reset, or did not come back: it is not touched any more,
+    /// and the console is seen elsewhere.
+    pub(crate) fn stay_away(&self) {
+        if let Some(display) = self.display.upgrade() {
+            display.asking.give();
+        }
+    }
+
+    /// After [`Screen::leave`] and the reset, with the memory controller set
+    /// up: does what the firmware did before it showed a picture, and sets the
+    /// mode that is wanted, with what is to be shown.
+    pub(crate) fn come_back(&self, s: &Sleepable) {
+        /// How long a plug's sense may take, in milliseconds.
+        const SENSE_MS: u32 = 300;
+        let (Some(display), Some(gpu), Some(modes)) =
+            (self.display.upgrade(), self.gpu.upgrade(), &self.modes)
+        else {
+            return self.stay_away();
+        };
+        // What is shown is by these addresses.
+        let map = Map::read(&Registers(&gpu));
+        if map != Some(*self.scanout.map()) {
+            display.log(format_args!(
+                "stays off: video memory is elsewhere: {map:x?}"
+            ));
+            return self.stay_away();
+        }
+        // The plugs' sense is on with their interrupt, and the side channels
+        // may want it.
+        display.tell_plugs(true);
+        let plugged = self.monitor().is_none_or(|monitor| {
+            (0..SENSE_MS).any(|_| {
+                let there = monitor.output.plugged(&Registers(&gpu));
+                if !there {
+                    bus::manager().sleep_ms(s, 1);
+                }
+                there
+            })
+        });
+        let image = super::vbios_image(&gpu).and_then(|rom| Image::parse(rom).ok());
+        let started = image.map(|image| {
+            let registers = Writing(&gpu);
+            let delay = |us| bus::manager().delay_us(us);
+            let bios = bios_registers(&registers, &delay, &super::now_us);
+            modeset::start(&image, &bios, &outputs::outputs(&image), modeset::LOWER)
+        });
+        let engine_khz = match started {
+            Some(Ok(())) => modeset::LOWER,
+            _ => ENGINE_UNSURE,
+        };
+        display.log(format_args!(
+            "after the reset: plugged in: {plugged}, {started:x?}"
+        ));
+        self.engine_khz.store(engine_khz, Ordering::Release);
+        self.dark.store(0, Ordering::Release);
+        // The console's picture is drawn while its mode is set, and all may
+        // show frames, of which the mode's setting takes the last.
+        bus::manager().console_hold(false);
+        self.gate.open();
+        // Logged if it fails; whoever watches the plugs tries again.
+        let _ = self.set(s, &display, &gpu, modes, true);
+        display.asking.give();
+    }
+
     /// Has the controller show `surface`.
     fn put(&self, registers: &dyn Window, surface: Surface) -> bool {
         match surface {
@@ -235,8 +348,10 @@ impl Screen {
         };
         let shown = {
             let mut modes = modes.lock();
-            // Under the lock: a mode being set shows the last asked for.
-            !modes.show(surface) || self.put(&Writing(gpu), surface)
+            // Under the lock: a mode being set shows the last asked for, and
+            // so does the one after a reset.
+            let pass = self.gate.enter();
+            !modes.show(surface) || pass.is_none() || self.put(&Writing(gpu), surface)
         };
         if surface == Surface::Console {
             // Whatever a program's mode came to.
@@ -271,10 +386,16 @@ impl Screen {
         }
         let display = self.display.upgrade().ok_or(Errno::ENXIO)?;
         let gpu = self.gpu.upgrade().ok_or(Errno::ENXIO)?;
+        // After a reset, if one is under way.
         if !display.asking.wait(s) {
             return Err(Errno::EBUSY);
         }
-        let result = self.set(s, &display, &gpu, modes, again);
+        // One that hung answers nothing, which its tables would wait for.
+        let result = if self.gate.enter().is_some() && gpu.pci().is_bus_master() {
+            self.set(s, &display, &gpu, modes, again)
+        } else {
+            Err(Errno::ENXIO)
+        };
         display.asking.give();
         result
     }
@@ -318,10 +439,6 @@ impl Screen {
         modes: &SpinLock<Modes>,
         again: bool,
     ) -> Result<(), Errno> {
-        // One that hung answers nothing, which its tables would wait for.
-        if !gpu.pci().is_bus_master() {
-            return Err(Errno::ENXIO);
-        }
         let monitor = self.monitor().ok_or(Errno::ENXIO)?;
         let (mode, before, firmware) = {
             let mut modes = modes.lock();
@@ -478,7 +595,7 @@ fn level_clocks(gpu: &Aperture, power: &SiPower) -> (bandwidth::Clocks, bandwidt
 
 impl Display for Screen {
     fn write(&self, offset: usize, data: &[u8]) {
-        let Some(gpu) = self.gpu.upgrade() else {
+        let Some((_pass, gpu)) = self.reach() else {
             return;
         };
         let at = self.console + offset;
@@ -493,7 +610,7 @@ impl Display for Screen {
     }
 
     fn flush(&self) {
-        if let Some(gpu) = self.gpu.upgrade() {
+        if let Some((_pass, gpu)) = self.reach() {
             // The window combines writes: they are out, then in the GPU, then
             // in its memory.
             atomic::fence(Ordering::SeqCst);
@@ -537,7 +654,9 @@ impl Display for Screen {
         };
         // What the processor drew of it is in memory first.
         atomic::fence(Ordering::SeqCst);
-        memory_hub::flush_host_writes(&Writing(&gpu));
+        if let Some(_pass) = self.gate.enter() {
+            memory_hub::flush_host_writes(&Writing(&gpu));
+        }
         self.present(
             &gpu,
             Surface::Frame {
@@ -549,35 +668,34 @@ impl Display for Screen {
         )
     }
 
-    /// In a smaller mode, its corner.
+    /// In a smaller mode, its corner. Not in a reset: no picture is on.
     fn show_console_at_once(&self) {
-        if let Some(gpu) = self.gpu.upgrade() {
+        if let Some((_pass, gpu)) = self.reach() {
             self.scanout.restore(&Writing(&gpu));
         }
     }
 
     fn pending(&self) -> bool {
-        self.gpu
-            .upgrade()
-            .is_some_and(|gpu| self.scanout.pending(&Registers(&gpu)))
+        self.reach()
+            .is_some_and(|(_pass, gpu)| self.scanout.pending(&Registers(&gpu)))
     }
 
     fn delay_us(&self, us: u32) {
         bus::manager().delay_us(u64::from(us));
     }
 
-    /// Not from a GPU that is off the bus: it hung, and the frames are timed.
+    /// Not from a GPU that is off the bus, or reset: the frames are timed.
     fn vblank_interrupt(&self) -> bool {
         self.interrupts
             && self
-                .gpu
-                .upgrade()
-                .is_some_and(|gpu| gpu.pci().is_bus_master())
+                .reach()
+                .is_some_and(|(_pass, gpu)| gpu.pci().is_bus_master())
     }
 
     fn vblank_enable(&self, on: bool) {
-        self.frames.store(on, Ordering::Release);
-        if let Some(gpu) = self.gpu.upgrade() {
+        // First: the mode set after a reset has frames told of by this.
+        self.frames.store(on, Ordering::SeqCst);
+        if let Some((_pass, gpu)) = self.reach() {
             heads::tell_frames(&Writing(&gpu), self.controller(), on);
         }
     }
@@ -612,8 +730,8 @@ impl Display for Screen {
     }
 
     fn connected(&self) -> bool {
-        match (self.monitor(), self.gpu.upgrade()) {
-            (Some(m), Some(gpu)) => m.output.plugged(&Registers(&gpu)),
+        match (self.monitor(), self.reach()) {
+            (Some(m), Some((_pass, gpu))) => m.output.plugged(&Registers(&gpu)),
             _ => true,
         }
     }
@@ -718,6 +836,7 @@ pub(crate) fn take_over(
         frames: AtomicBool::new(false),
         dark: AtomicU32::new(0),
         interrupts: monitors.is_some(),
+        gate: Gate::default(),
     });
     let card = amd_kms::create(geometry, Arc::clone(&screen) as _).map_err(|_| Refused::Size)?;
     Ok(Taken::Screen(card, screen))
@@ -762,6 +881,7 @@ pub(crate) struct Found {
 }
 
 /// The card of the GPU's display, which is told of monitors and frames.
+#[derive(Clone)]
 pub(crate) struct Shown {
     pub(crate) kms: Arc<AmdKms>,
     pub(crate) screen: Arc<Screen>,
@@ -1031,7 +1151,7 @@ impl Shown {
 
     /// A frame for whoever waits for an interrupt that will not come, the GPU
     /// having hung.
-    fn free_waiters(&self, s: &Sleepable) {
+    pub(crate) fn free_waiters(&self, s: &Sleepable) {
         if !self.kms.frames_are_told() {
             self.frame(s, sched::now_ns());
         }

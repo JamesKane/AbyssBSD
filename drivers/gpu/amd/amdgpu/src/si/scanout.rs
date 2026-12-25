@@ -16,6 +16,8 @@ use crate::regs::Window;
 mod reg {
     pub(super) const ENABLE: u32 = 0x1a00;
     pub(super) const CONTROL: u32 = 0x1a01;
+    /// `GRPH_LUT_10BIT_BYPASS`.
+    pub(super) const PAST_TABLE: u32 = 0x1a02;
     pub(super) const SWAP: u32 = 0x1a03;
     pub(super) const ADDRESS: u32 = 0x1a04;
     pub(super) const PITCH: u32 = 0x1a06;
@@ -31,6 +33,8 @@ mod reg {
     pub(super) const DESKTOP_HEIGHT: u32 = 0x1ac1;
     pub(super) const VIEWPORT_START: u32 = 0x1b5c;
     pub(super) const VIEWPORT_SIZE: u32 = 0x1b5d;
+    /// `MASTER_UPDATE_MODE`: when in the blank a new surface is taken.
+    pub(super) const UPDATE_MODE: u32 = 0x1bbe;
     /// `D1VGA_CONTROL` to `D6VGA_CONTROL`, which are not at the offsets.
     pub(super) const VGA_CONTROL: [u32; 6] = [0xcc, 0xce, 0xf8, 0xf9, 0xfa, 0xfb];
 }
@@ -294,6 +298,11 @@ impl Scanout {
         &self.adopted
     }
 
+    #[must_use]
+    pub fn map(&self) -> &Map {
+        &self.map
+    }
+
     /// Whether a surface could be shown as a picture of `size`. Nothing is
     /// read or written.
     ///
@@ -354,20 +363,28 @@ impl Scanout {
     }
 
     /// Has the controller show pictures of `width` by `height`, for a mode
-    /// that is being set (`dce_v6_0_crtc_do_set_base`).
+    /// that is being set (`dce_v6_0_crtc_do_set_base`), whatever it was left
+    /// as: the firmware's setting of it does not outlive a reset.
     pub fn resize(&self, registers: &dyn Window, (width, height): (u32, u32)) {
         let base = DISPLAY_OFFSETS[self.adopted.controller];
+        let vga = reg::VGA_CONTROL[self.adopted.controller] as usize * 4;
+        registers.write32(vga, registers.read32(vga) & !VGA_ENABLED);
         for (register, value) in [
+            (reg::SWAP, 0),
+            (reg::PAST_TABLE, 0),
             (reg::OFFSET_X, 0),
             (reg::OFFSET_Y, 0),
             (reg::X_START, 0),
             (reg::Y_START, 0),
             (reg::X_END, width),
             (reg::Y_END, height),
+            (reg::ENABLE, ENABLED),
             (reg::DESKTOP_HEIGHT, height),
             (reg::VIEWPORT_START, 0),
             // An even number of lines.
             (reg::VIEWPORT_SIZE, width << 16 | (height + 1) & !1),
+            // Anywhere in the blank.
+            (reg::UPDATE_MODE, 0),
         ] {
             registers.write32((register + base) as usize * 4, value);
         }
@@ -552,6 +569,23 @@ mod tests {
         assert_eq!(read(&m, 5, reg::DESKTOP_HEIGHT), 1080);
         s.resize(&m, MAC);
         s.restore(&m);
+        assert_eq!(adopt(&m, &map()).unwrap(), *s.adopted());
+    }
+
+    #[test]
+    fn a_controller_that_was_reset_shows_as_the_firmware_had_it() {
+        let m = mac();
+        let s = Scanout::new(adopt(&m, &map()).unwrap(), map());
+        m.registers.borrow_mut().clear();
+        for left in [0xfb, reg::PAST_TABLE + SIXTH, reg::UPDATE_MODE + SIXTH] {
+            m.registers.borrow_mut().insert(left, 1);
+        }
+        s.resize(&m, MAC);
+        s.restore(&m);
+        assert_eq!(read(&m, 5, reg::PAST_TABLE), 0);
+        assert_eq!(read(&m, 5, reg::UPDATE_MODE), 0);
+        // The mode's setting turns it on.
+        (m.registers.borrow_mut()).insert(0x1b9c + SIXTH, 0x1021_3001);
         assert_eq!(adopt(&m, &map()).unwrap(), *s.adopted());
     }
 

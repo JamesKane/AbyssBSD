@@ -7,7 +7,7 @@
 //! before the engines'.
 //!
 //! One controller is on, unscaled, with 32-bit pixels. The line buffer it
-//! shares with its neighbour stays split in halves: the firmware leaves it so,
+//! shares with its neighbour is split in halves: the firmware leaves it so,
 //! and so does the reference, whose test for a neighbour that is off never
 //! holds.
 
@@ -20,6 +20,8 @@ use crate::regs::Window;
 /// the first pipe's buffers, whose next are eight on.
 mod reg {
     pub(super) const CHANNELS: u32 = 0x801;
+    /// `DC_LB_MEMORY_SPLIT`.
+    pub(super) const LINE_SPLIT: u32 = 0x1ac3;
     pub(super) const PRIORITY_A: u32 = 0x1ac6;
     pub(super) const PRIORITY_B: u32 = 0x1ac7;
     pub(super) const WATERMARK_SELECT: u32 = 0x1b32;
@@ -183,6 +185,8 @@ pub fn give(
     let put = |r: u32, value| registers.write32(r as usize * 4, value);
     let get = |r: u32| registers.read32(r as usize * 4);
 
+    // Halves.
+    put(reg::LINE_SPLIT + offset, 0);
     let buffers = reg::BUFFERS + 8 * u32::from(controller % 6);
     put(buffers, BUFFERS);
     for _ in 0..WAITS {
@@ -295,6 +299,7 @@ mod tests {
         assert_eq!(
             log.0.take(),
             [
+                (0x46c3, 0),
                 (0x348, 2),
                 (0x4732, 0x1_0000),
                 (0x4733, share.wait_ns[0] | line),
