@@ -134,8 +134,6 @@ pub(crate) enum Start {
 /// A process's tracing (`P_TRACED` and the fields that go with it).
 #[derive(Default)]
 pub(crate) struct Tracing {
-    /// The real parent (`p_oppid`), while traced.
-    pub(crate) oppid: i32,
     /// The events the debugger stops for (`p_ptevents`).
     pub(crate) events: u32,
     /// The first stop is still to come (`P2_PTRACE_FSTP`).
@@ -556,8 +554,7 @@ pub(crate) fn forked(
     t.dbg.state.lock().forked = child.pid();
     child_thread.dbg.set(tdb::STOPATFORK);
     let debugger = parent.ppid_tree();
-    child.set_traced(parent.pid(), Start::StopToCome);
-    crate::proc::reparent_traced(child, debugger);
+    crate::proc::follow(child, debugger);
 }
 
 /// A new thread `t` of a traced process with `PTRACE_LWP` is born
@@ -986,7 +983,7 @@ fn request(
 ) -> Result<u64, Errno> {
     match req {
         PT_TRACE_ME => {
-            p.set_traced(p.ppid_tree(), Start::Running);
+            crate::proc::trace_me(p);
             if p.vforked() {
                 p.trace.lock().pptrace = true;
             }
@@ -1263,11 +1260,7 @@ fn send(p: &Arc<Process>, sig: u32) {
 /// `PT_DETACH`: `p` goes back to its real parent (or its reaper), its
 /// events and pending attach stops forgotten.
 fn detach(p: &Arc<Process>) {
-    let oppid = p.trace.lock().oppid;
-    p.clear_traced();
-    if oppid != p.ppid_tree() {
-        crate::proc::reparent_back(p);
-    }
+    crate::proc::detach(p);
     {
         let mut tr = p.trace.lock();
         tr.events = 0;

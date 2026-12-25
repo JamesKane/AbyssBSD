@@ -5,14 +5,16 @@
  * over. pdwait(2) for a child that is exiting; NOTE_REAP (`pwait -r`) for a
  * process being reaped, which is reported or fails with ESRCH; and open(2)
  * of a FIFO whose other side opens it and sends a signal at once: the open
- * succeeded before the signal came, so it does not fail with EINTR. And a
- * process waited for is gone at once: no signal reaches it, and neither its
+ * succeeded before the signal came, so it does not fail with EINTR. A
+ * SIGCHLD handler that asks for the child with WNOHANG gets it, as no other
+ * signal comes. And a process waited for is gone at once: no signal reaches it, and neither its
  * pid nor the list of processes shows it.
  *
  * Runs on FreeBSD too. Exits 0 on success; prints what failed otherwise.
  */
 
-#include <sys/types.h>
+#include <sys/param.h>
+#include <sys/cpuset.h>
 #include <sys/event.h>
 #include <sys/procdesc.h>
 #include <sys/stat.h>
@@ -68,6 +70,63 @@ pdwaits(void)
 			errx(1, "pdwait: status %#x", status);
 		close(fd);
 	}
+}
+
+static volatile pid_t expected, collected;
+
+static void
+collect(int sig __unused)
+{
+	int status;
+
+	collected = waitpid(expected, &status, WNOHANG);
+}
+
+/*
+ * SIGCHLD goes with the zombie: its handler finds the child. On one CPU, with
+ * the parent asleep, the signal lets the parent run before the child goes on.
+ */
+static void
+handler_waits(void)
+{
+	sigset_t chld, old;
+	cpuset_t cpus, one;
+	pid_t pid;
+
+	doing = "SIGCHLD";
+	if (cpuset_getaffinity(CPU_LEVEL_WHICH, CPU_WHICH_PID, -1,
+	    sizeof(cpus), &cpus) != 0)
+		err(1, "cpuset_getaffinity");
+	CPU_ZERO(&one);
+	CPU_SET(CPU_FFS(&cpus) - 1, &one);
+	if (cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_PID, -1,
+	    sizeof(one), &one) != 0)
+		err(1, "cpuset_setaffinity");
+	signal(SIGCHLD, collect);
+	sigemptyset(&chld);
+	sigaddset(&chld, SIGCHLD);
+	for (int i = 0; i < ROUNDS; i++) {
+		round_now = i;
+		collected = -2;
+		sigprocmask(SIG_BLOCK, &chld, &old);
+		if ((pid = fork()) == -1)
+			err(1, "fork");
+		if (pid == 0)
+			_exit(0);
+		expected = pid;
+		alarm(LOST);
+		while (collected == -2)
+			sigsuspend(&old);
+		alarm(0);
+		sigprocmask(SIG_SETMASK, &old, NULL);
+		if (collected != pid)
+			errx(1, "SIGCHLD's handler found %d, not child %d, "
+			    "round %d", (int)collected, (int)pid, i);
+	}
+	signal(SIGCHLD, SIG_DFL);
+	if (cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_PID, -1,
+	    sizeof(cpus), &cpus) != 0)
+		err(1, "cpuset_setaffinity");
 }
 
 /* Watches each pid it is sent until the process is reaped. */
@@ -236,6 +295,8 @@ main(int argc, char *argv[])
 	setvbuf(stdout, NULL, _IONBF, 0);
 	if (only == NULL || strcmp(only, "pdwait") == 0)
 		pdwaits();
+	if (only == NULL || strcmp(only, "handler") == 0)
+		handler_waits();
 	if (only == NULL || strcmp(only, "reap") == 0)
 		reaps();
 	if (only == NULL || strcmp(only, "fifo") == 0)
