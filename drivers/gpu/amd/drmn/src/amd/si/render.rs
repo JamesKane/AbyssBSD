@@ -570,14 +570,12 @@ impl Chip for SiRender {
         self.alive().then(|| Up::finished(&*self.shared, queue))
     }
 
-    /// They count as finished while the GPU is reset, and the rings go on from
-    /// their numbers.
-    fn complete(&self, _: Engine) {}
-
-    /// The GPU is taken off the bus, and its reset begins.
-    fn reset(&self, _: Engine) -> bool {
+    /// The GPU is taken off the bus, and its reset begins. Jobs count as
+    /// finished meanwhile, and the rings go on from their numbers.
+    fn reset(&self, engine: Engine) -> (bool, u32) {
+        let last = self.last(engine);
         if !self.off_the_bus(Condition::Resetting) {
-            return false;
+            return (false, last);
         }
         let engines = self.engines.upgrade().ok_or(Errno::ENXIO);
         if let Err(e) = engines.and_then(|engines| engines.recover()) {
@@ -586,7 +584,7 @@ impl Chip for SiRender {
                 "render: a ring hung; the GPU is off the bus, and is not reset: {e:?}"
             ));
         }
-        false
+        (false, last)
     }
 
     /// Begun by [`SiRender::reset`], if it can be.

@@ -77,8 +77,9 @@ pub(crate) struct Amd {
     table: SpinLock<Option<Discovery>>,
     /// Whether the host-data-path flush has been set up.
     hdp_ready: core::sync::atomic::AtomicBool,
-    /// The graphics block's start-up on first use of the render node: 0 not
-    /// tried, 1 running, 2 done, 3 failed (a reboot clears it).
+    /// The graphics block's start-up on first use of the render node, and
+    /// after a reset of the chip: 0 not tried, [`GFX_STARTING`], 2 done, 3
+    /// failed (a reboot clears it).
     gfx_state: core::sync::atomic::AtomicU8,
     /// The unit of the graphics card made for it, or -1.
     pub(crate) dri_unit: core::sync::atomic::AtomicI32,
@@ -163,6 +164,10 @@ impl core::fmt::Debug for Amd {
         f.debug_struct("Amd").finish_non_exhaustive()
     }
 }
+
+/// [`Amd::gfx_state`] while the graphics block is being started, or the chip
+/// reset: jobs wait.
+const GFX_STARTING: u8 = 1;
 
 /// A hub's bit in [`Amd::hubs`].
 fn hub_bit(hub: amdgpu::rdna2::gmc::Hub) -> u8 {
@@ -707,19 +712,19 @@ impl Amd {
     /// `ENXIO` if a step failed (the log says which).
     pub(crate) fn ensure_gfx(&self, s: &sched::Sleepable) -> Result<(), abi::errno::Errno> {
         use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
-        if self.gfx_ready() {
-            return Ok(());
-        }
-        if self
-            .gfx_state
-            .compare_exchange(0, 1, AcqRel, Acquire)
-            .is_ok()
+        // Started by hand (a trigger), it is there without having been begun.
+        if !self.gfx_ready()
+            && self
+                .gfx_state
+                .compare_exchange(0, GFX_STARTING, AcqRel, Acquire)
+                .is_ok()
         {
             let ok = self.start_gfx(s);
             self.gfx_state.store(if ok { 2 } else { 3 }, Release);
         }
-        while self.gfx_state.load(Acquire) == 1 {
-            sched::yield_now();
+        // Also when the ring is there: not all is that a job needs.
+        while self.gfx_state.load(Acquire) == GFX_STARTING {
+            bus::manager().sleep_ms(s, 1);
         }
         if self.gfx_ready() {
             Ok(())
@@ -728,6 +733,7 @@ impl Amd {
         }
     }
 
+    /// Starts the graphics block, with [`GFX_STARTING`] set. Whether it runs.
     fn start_gfx(&self, s: &sched::Sleepable) -> bool {
         let Ok(gpu) = self.gpu() else {
             return false;
@@ -744,10 +750,15 @@ impl Amd {
         match crate::amd::rdna2::gcring::start(&gpu, &log) {
             Ok(g) => {
                 let fences = g.fences();
+                self.go_on(&gpu, &g);
                 *self.gfx.lock() = Some(g);
                 // The system DMA engine too; the graphics ring works without.
                 match crate::amd::rdna2::gcring::start_sdma(&gpu, fences, &log) {
-                    Ok(d) => *self.sdma.lock() = Some(d),
+                    Ok(d) => {
+                        use crate::amd::render::{Chip, Engine};
+                        d.complete(&gpu, self.last(Engine::Dma(0)));
+                        *self.sdma.lock() = Some(d);
+                    }
                     Err(e) => self.log(format_args!("SDMA: not started: {e:?}")),
                 }
                 // Before the first job (no client's request returns until

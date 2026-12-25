@@ -271,11 +271,9 @@ pub(crate) trait Chip: Send + Sync + Sized + 'static {
     /// The last job `engine` has finished; `None` if it is not there, and so
     /// runs nothing.
     fn finished(&self, engine: Engine) -> Option<u32>;
-    /// Has every job of `engine` count as finished: its ring was made again.
-    fn complete(&self, engine: Engine);
     /// Resets `engine`'s ring, which hangs, and completes its jobs. Whether
-    /// it came back.
-    fn reset(&self, engine: Engine) -> bool;
+    /// it came back, and the last job that it completed.
+    fn reset(&self, engine: Engine) -> (bool, u32);
     /// Starts the reset of the whole chip, after a ring did not come back.
     ///
     /// # Errors
@@ -939,40 +937,36 @@ impl<C: Chip> Render<C> {
         Arc::clone(&self.queue)
     }
 
-    /// After a chip reset built the rings again: every job up to the last of
-    /// each engine is completed (its fence word is written), every context
-    /// reads that a reset happened, and waiters wake. With `lost`, what was in
-    /// video memory is gone, and with it every context there is. If not, only
-    /// those end that had a job which had not finished: `finished` has the
-    /// last of each engine that had. How many end so.
-    pub(crate) fn after_reset(
-        &self,
-        chip: &C,
-        lost: bool,
-        finished: Option<[u32; ENGINES]>,
-    ) -> usize {
+    /// The chip is being reset, and takes no jobs: `finished` has the last
+    /// that each engine finished. The contexts end that had one after it, and
+    /// every context reads that a reset happened. How many end.
+    pub(crate) fn stopped(&self, chip: &C, finished: [u32; ENGINES]) -> usize {
         let mut cut = BTreeSet::new();
-        if let Some(finished) = finished {
-            let last: [u32; ENGINES] = Engine::all().fold([0; ENGINES], |mut last, e| {
-                last[e.index()] = chip.last(e);
-                last
-            });
-            let mut ledgers = self.ledgers.lock();
-            for (ledger, (finished, last)) in ledgers.iter_mut().zip(finished.into_iter().zip(last))
-            {
-                cut.extend(ledger.cut(finished, last));
-            }
-            self.cut_short.lock().extend(&cut);
+        for engine in Engine::all() {
+            let (finished, last) = (finished[engine.index()], chip.last(engine));
+            cut.extend(self.cut(engine, finished, last));
         }
-        for e in Engine::all() {
-            chip.complete(e);
-        }
-        self.losses.fetch_add(u32::from(lost), Ordering::AcqRel);
         self.resets.fetch_add(1, Ordering::AcqRel);
+        self.queue.wake_all();
+        cut.len()
+    }
+
+    /// The jobs of `engine` after `finished`, up to `last`, never finish: the
+    /// contexts they were of, which end.
+    fn cut(&self, engine: Engine, finished: u32, last: u32) -> Vec<u32> {
+        let mut ledgers = self.ledgers.lock();
+        let cut = ledgers[engine.index()].cut(finished, last);
+        self.cut_short.lock().extend(&cut);
+        cut
+    }
+
+    /// The chip was built again after [`Render::stopped`]. With `lost`, what
+    /// was in video memory is gone, and with it every context there is.
+    pub(crate) fn rebuilt(&self, lost: bool) {
+        self.losses.fetch_add(u32::from(lost), Ordering::AcqRel);
         self.vm_changed();
         *self.watch.lock() = [None; ENGINES];
         self.queue.wake_all();
-        cut.len()
     }
 
     /// Tells the log whose address space `slot` is, and what is mapped around
@@ -1082,13 +1076,19 @@ impl<C: Chip> Render<C> {
         // that a reset happened.
         let context = self.ledgers.lock()[engine.index()].running(finished);
         self.guilty.lock().extend(context);
-        let done = chip.reset(engine);
+        let (done, last) = chip.reset(engine);
+        // Those behind it went with it: their contexts end too
+        // (`amdgpu_fence_driver_force_completion`).
+        let mut cut = BTreeSet::new();
+        cut.extend(self.cut(engine, finished, last));
         self.resets.fetch_add(1, Ordering::AcqRel);
         self.vm_changed();
         self.queue.wake_all();
         log(format_args!(
-            "render: {engine:?}: ring {}; jobs up to {last} completed",
-            if done { "reset" } else { "NOT reset" }
+            "render: {engine:?}: ring {}; jobs up to {last} completed; {} contexts had \
+             unfinished work",
+            if done { "reset" } else { "NOT reset" },
+            cut.len()
         ));
         // A ring that does not come back is a chip that hangs (a shader
         // core that no longer answers, on the X870E): only the reset of the

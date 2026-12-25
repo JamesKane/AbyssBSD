@@ -619,7 +619,8 @@ impl SiEngines {
             // (`amdgpu_device_check_vram_lost`): what is still there is what
             // the contexts had there too, and they go on.
             let lost = compared.0 == 0 || compared.1 != 0;
-            let cut = interface.after_reset(chip, lost, Some(finished));
+            let cut = interface.stopped(chip, finished);
+            interface.rebuilt(lost);
             self.log(format_args!(
                 "recovery: of {} page table entries looked at, the reset lost {}; {}, {cut} had \
                  unfinished work",
