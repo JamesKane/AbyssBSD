@@ -3097,6 +3097,8 @@ The geometric mean is 1.18. Fill and samples are at 99 per cent of what 850 MHz 
 
 The second level cache's sizes changed nothing, so they stay as the reference has them. The first level cache holds about 32 runs of any size. Mesa takes its pools of small buffers in the size it is told, so the driver has 8 MiB: level with macOS over 256 MiB, and ahead of it in the heavy mix.
 
+**The Mac's default kernel since 2026-12-24** is `be340c4c`, with both. The whole of `glrate` on it: scattered reads over 256 MiB 2.16 Gfetch/s, the heavy mix 22.78 frames a second for 25 s and then 21.86 (not looked into; the GPU was at 64 °C and level 3), the others as in the first table within 2 per cent. The geometric mean against macOS is 1.23, and nothing is more than 1 per cent behind. jellyfish makes 6,905 FPS, no faults.
+
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
 Method: every path this document names was checked against the tree, every crate's dependencies and size
