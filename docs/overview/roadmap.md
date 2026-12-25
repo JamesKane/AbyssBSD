@@ -190,7 +190,7 @@ Behavior differences are in [deviations](deviations.md). This table is work and 
 
 | Area | Open |
 |---|---|
-| File systems | A `sync` that overlaps another does not wait for what the other has yet to write. A page rewritten during write-back may be overtaken by the older copy (from reading the code; not reproduced). A writable-mapped file is rewritten at every write-back |
+| File systems | A `sync` that overlaps another does not wait for what the other has yet to write. A writable-mapped file is rewritten at every write-back |
 | Block I/O | Disk requests are not sorted by block (FreeBSD's `bioq_disksort`); a read behind a full queue on a slow USB stick waits seconds |
 | Memory | Partial unmaps and shared memory are not charged as FreeBSD does; files and tmpfs have no reservations; no wired file mappings or `md` swap backing. A small request with no memory panics where `M_WAITOK` waits. A heap panic under extreme swap pressure is possible; the aarch64 shared-memory swap test has not run |
 | Missing interfaces | File handles (`getfh`, `fhopen`) of files on UFS, ZFS, msdosfs and cd9660; inotify through nullfs; `EVFILT_JAILDESC`; IP options set by a program or met by a router are not honored; `netstat` does not show a driver's `oerrors`; see [deviations](deviations.md) |

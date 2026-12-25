@@ -579,7 +579,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Cut-off pages leave a held object under its lock, are unmapped through `PageOps::unmap` (with the caller's `Sleepable`, no map lock held), then freed; one a transfer or loan may reach is kept as an orphan until the last guard and loan go.
 - `FreshPages`: pages allocated to the value alone until taken or freed at drop; slices hold it by `Arc`. `IoBuf` as `DmaBuf`; `copy_from` takes `&mut self`.
 - Frames looked up outside the object's lock are used only under its transfer count (`Object::io()`, taken before the lookup).
-- `write_run` with no memory goes through one kept spare page (`SparePage`), whose holder's `&mut` is tied to it; other writers sleep for it; a write that comes back through the page on the same thread fails and leaves its run dirty. `SparePage::take` builds its guard only when the page is the caller's to own.
+- `write_run` with no memory goes through one kept spare page (`SparePage`), whose holder's `&mut` is tied to it; other writers sleep for it; a write that comes back through the page on the same thread fails and leaves its run dirty. A walk assumes a `Sleepable` here and in `wait_walked`: it runs in thread context with nothing held that forbids sleeping, as the pager's own write sleeps. `SparePage::take` builds its guard only when the page is the caller's to own.
 - Reservations (`PageOps::reserve_block`, `reservations`, `claim`, `release_reserved`): a reserved block is `PAGES` aligned frames nothing else holds; `claim` and `release_reserved` are unsafe and act only on unused frames; `claim` writes the whole frame before it is inserted. `reservations` names one table of this memory alone, and `free` passes every page through its `unclaim`.
 - A write-combined object holds only `alloc_combining` frames and returns each through `free_combining`; no object takes its pages over. A frame's cache type is found by frame (`attr_of`), under one lock hold.
 
@@ -588,7 +588,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Lock order: an object's lock, a block's slot, the queue's (or the physical allocator's). The queue lock is let go before a block's is taken from it. The queue is a list through the places and never allocates. The block stays one buddy allocation while it lasts (`release_block`, `split_block` under the block's lock).
 
 ### sys/vm/src/object/tests.rs
-- Host tests. `Memory::page_ptr` lends the page's heap box, which does not move until `free` and covers the page; lent pointers are used only while the page is allocated, and no `access` reference to that page is formed while one is in use. `Frames` with `fixed` set lends a dangling address on purpose, outside the trait's contract: nothing reads or writes through it.
+- Host tests. `Memory::page_ptr` lends the page's heap box, which does not move until `free` and covers the page; lent pointers are used only while the page is allocated, and no `access` reference to that page is formed while one is in use. `Frames` with `fixed` set lends a dangling address on purpose, outside the trait's contract: nothing reads or writes through it; with `first_bytes` it lends no address, and `access` works on a copy.
 - `unmap` is a no-op (no page tables). `Frames::free` does nothing, so no test with it catches an early free. `claim`/`release_reserved` panic on a double claim or release. `sleeper` makes the token on a host thread.
 
 ### sys/vm/src/slab.rs

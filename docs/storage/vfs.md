@@ -203,7 +203,18 @@ One kernel thread wakes once a second. Each writable mount writes what has been 
 (`sync_aged`). One delay is used for everything, where FreeBSD has 30, 29 and 28 seconds for files, directories and
 metadata. A mount being unmounted writes itself out instead.
 
-### 9.2 `fsync` and friends
+### 9.2 One writer per page
+
+A write-back (`Object::sync`) writes copies of its pages, so two of the same page could reach the disk in the wrong
+order. A page is therefore written by one walk at a time, as FreeBSD's `vm_object_page_clean` keeps it busy:
+
+- A second `sync` passes over what an older one has yet to reach or is writing now. It does not wait, because the older
+  one's pager may have called it (out of space). It asks the older one to write again what is dirty once its piece is done.
+- `Object::sync_waiting` (`fsync`, `msync`) then waits for the older ones, so what was dirty on entry is written.
+- `Object::start_sync` marks pages clean before the pager takes or refuses their write. A `sync` waits for that moment
+  to pass, and does not take such a page for written.
+
+### 9.3 `fsync` and friends
 
 `fsync` writes the vnode's dirty pages and metadata (inode, indirect blocks, and with soft updates the directory
 entries it depends on), waits, then sends a cache flush (`BIO_FLUSH`). A disk with no volatile write cache
@@ -211,7 +222,7 @@ entries it depends on), waits, then sends a cache flush (`BIO_FLUSH`). A disk wi
 `fdatasync` skips metadata that only timestamps changed. `sync(2)` starts writes on every mount and returns.
 `unmount` and `reboot` write everything, wait and flush.
 
-### 9.3 Throttling
+### 9.4 Throttling
 
 - Buffers: past a high watermark of dirty bytes, the writer that crosses it starts writes of the oldest until what is
   not yet going out is under the low watermark.

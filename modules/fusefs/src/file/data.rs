@@ -282,7 +282,8 @@ impl File {
         for (partly, block) in [(first != r.start, first), (last != r.end, last)] {
             if partly {
                 let p = pages(&(block..block.saturating_add(BLOCK_BYTES)));
-                o.sync(p.start, p.end).map_err(|_| Errno::EIO)?;
+                // Waiting for a write-out under way: what is left to it goes from the cache below.
+                o.sync_waiting(s, p.start, p.end).map_err(|_| Errno::EIO)?;
             }
         }
         let p = pages(&(first..end));
