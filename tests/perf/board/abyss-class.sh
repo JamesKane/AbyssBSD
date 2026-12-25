@@ -15,6 +15,7 @@ KERNEL=${2:?}
 shift 2
 B=${ABYSS_BOARD:?set ABYSS_BOARD to the address of the Orange Pi}
 SSHOPT="-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+. "$(dirname "$0")/boot-entry.sh" || exit 1
 mkdir -p "$S"
 fb() { timeout "${T:-120}" ssh $SSHOPT jkane@$B "su root -c '$*' < /dev/null" 2>/dev/null; }
 ab() { timeout "${T:-120}" ssh $SSHOPT -o UserKnownHostsFile=$S/abyss_known_hosts root@$B "$*" 2>/dev/null; }
@@ -28,6 +29,7 @@ wait_freebsd() {
 	return 1
 }
 wait_freebsd || { log "board not in FreeBSD"; exit 1; }
+abyss_entry fb || exit 1
 # Install the kernel (never via /tmp: that is the Crucial).
 fb 'umount /mnt; mount /dev/gpt/abyssroot /mnt && cp -p /mnt/boot/kernel/kernel /mnt/boot/kernel/kernel.prev' || { log "mount failed"; exit 1; }
 ssh $SSHOPT jkane@$B "su root -c 'cat > /mnt/boot/kernel/kernel.new'" < "$KERNEL" &&
@@ -40,9 +42,10 @@ for class in "$@"; do
 	name=${class%%:*}
 	cpus=${class#*:}
 	wait_freebsd || { log "board not in FreeBSD"; exit 1; }
+	abyss_entry fb || exit 1
 	cmdline " abyss.bench=${SUITE:-p2} abyss.bench.boot abyss.bench.cpus=$cpus" || exit 1
 	log "$name ($cpus)"
-	fb 'nextboot -k kernel.nodebug && efibootmgr -n -b 0007 > /dev/null && shutdown -r now' >/dev/null
+	fb "nextboot -k kernel.nodebug && efibootmgr -n -b $ENTRY > /dev/null && shutdown -r now" >/dev/null
 	out=$S/$name.log
 	for i in $(seq 120); do
 		sleep 5

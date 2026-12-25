@@ -35,6 +35,7 @@ TTY=${ABYSS_TTY:-/dev/ttyUSB0}
 CLASSES=${P2_CLASSES:-"big:2,0,1,10,11 mid:2,6,7,8,9 little:6,2,3,4,5 all:0,1,2,3,4,5,6,7"}
 NCLASS=$(echo $CLASSES | wc -w)
 SSHOPT="-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+. "$(dirname "$0")/boot-entry.sh" || exit 1
 mkdir -p "$S"
 GOLDEN_DIR=$(cd "$(dirname "$0")" && pwd)/golden/p2
 GOLDEN=${ABYSS_GOLDEN:-1}
@@ -146,6 +147,7 @@ for run in $(seq 0 $((RUNS - 1))); do
 				fb 'df /mnt | grep -q kyuawork || { fsck_ffs -p /dev/gpt/kyuawork; mount /dev/gpt/kyuawork /mnt; }'
 				T=3600 fb "sh /mnt/perf/kbench-run.sh $cpus" | tr -d '\r' >> "$out.tmp"
 			else
+				if abyss_up; then abyss_entry ab; else abyss_entry fb; fi || exit 1
 				if [ -c "$TTY" ]; then
 					set_cmdline " abyss.bench=p2 abyss.bench.reboot abyss.bench.cpus=$cpus" ||
 					    { log "could not set AbyssBSD's command line"; exit 1; }
@@ -153,7 +155,7 @@ for run in $(seq 0 $((RUNS - 1))); do
 					stty -F "$TTY" 115200 raw -echo
 					cat "$TTY" > "$serial" &
 					cat_pid=$!
-					fb 'nextboot -k kernel.nodebug && efibootmgr -n -b 0007 > /dev/null && shutdown -r now' > /dev/null
+					fb "nextboot -k kernel.nodebug && efibootmgr -n -b $ENTRY > /dev/null && shutdown -r now" > /dev/null
 					# Up to an hour for the boot and the suite.
 					for i in $(seq 720); do
 						grep -aq '^kbench end p2' "$serial" && break
@@ -168,13 +170,13 @@ for run in $(seq 0 $((RUNS - 1))); do
 					if abyss_up; then
 						ab_set_cmdline " abyss.bench=p2 abyss.bench.boot abyss.bench.cpus=$cpus" ||
 						    { log "could not set AbyssBSD's command line"; exit 1; }
-						ab 'efibootmgr -n -b 0007 > /dev/null; shutdown -r now' > /dev/null
+						ab "efibootmgr -n -b $ENTRY > /dev/null; shutdown -r now" > /dev/null
 						# The old boot's sshd is gone well before the new one's is up.
 						sleep 20
 					else
 						set_cmdline " abyss.bench=p2 abyss.bench.boot abyss.bench.cpus=$cpus" ||
 						    { log "could not set AbyssBSD's command line"; exit 1; }
-						fb 'nextboot -k kernel.nodebug && efibootmgr -n -b 0007 > /dev/null && shutdown -r now' > /dev/null
+						fb "nextboot -k kernel.nodebug && efibootmgr -n -b $ENTRY > /dev/null && shutdown -r now" > /dev/null
 					fi
 					for i in $(seq 720); do
 						sleep 5
