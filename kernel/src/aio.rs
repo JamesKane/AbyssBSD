@@ -502,6 +502,8 @@ fn select(d: &mut Daemons) -> Option<Arc<Job>> {
 fn daemon(s: &Sleepable) {
     let lifetime_ns = || u64::from(int(&LIFETIME)) * 1_000_000;
     loop {
+        // Before the look: a request that comes after it is news.
+        let seen = DAEMON_GEN.load(Ordering::Acquire);
         let job = select(&mut DAEMONS.lock());
         if let Some(job) = job {
             crate::acting::run_as(s, &job.cred, |s| run(s, &job));
@@ -518,7 +520,6 @@ fn daemon(s: &Sleepable) {
         // SAFETY: the worker's own loop, with no borrow of a space.
         drop(unsafe { crate::mm::space::install(None) });
         crate::mm::space::unload();
-        let seen = DAEMON_GEN.load(Ordering::Acquire);
         DAEMONS.lock().idle += 1;
         let woke = crate::time::wait_timeout(
             s,
@@ -855,6 +856,9 @@ fn soaio_kick() {
 fn soaio_loop(s: &Sleepable) {
     let lifetime_ns = || u64::from(int(&SO_LIFETIME)) * 1_000_000;
     loop {
+        // Before the look: a socket marked after it is news. The first
+        // request starts a thread before it marks its socket.
+        let seen = SOAIO_GEN.load(Ordering::Acquire);
         let mut did = false;
         let socks: Vec<Arc<SockAio>> = SOCKETS.lock().values().cloned().collect();
         for sa in socks {
@@ -875,7 +879,6 @@ fn soaio_loop(s: &Sleepable) {
         // SAFETY: the worker's own loop, with no borrow of a space.
         drop(unsafe { crate::mm::space::install(None) });
         crate::mm::space::unload();
-        let seen = SOAIO_GEN.load(Ordering::Acquire);
         SOAIO.lock().1 += 1;
         let woke = crate::time::wait_timeout(
             s,
