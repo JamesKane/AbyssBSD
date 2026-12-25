@@ -209,16 +209,18 @@ The reference has no ring or soft reset: the whole chip is reset by PCI configur
 
 **The render node recovers in place:** on a 10 s hang a thread resets, restarts engines and power management while requests wait. Node, files, buffers and address spaces stay: page tables are rewritten from kept copies; job numbers continue; video memory is taken as lost (the log says how many PTEs differ); every earlier context is refused `ECANCELED` with a reset flag, video memory lost, and guilt for the job that was first unfinished; the driver's own copies and clears are redone. A program with video memory mapped can touch it during the reset.
 
-**A picture is turned off before the reset and set again after it** (`Screen::leave`, `Screen::come_back`), as the reference's display suspend and resume. Built and tested on the host with the Mac's BIOS images; not run on the machine yet.
+**A picture is turned off before the reset and set again after it** (`Screen::leave`, `Screen::come_back`), as the reference's display suspend and resume.
 
-- Before: the thread that watches the plugs ends, the side channels' turn is kept, a gate keeps everyone off the display's registers and memory (what is to be shown is still recorded), and the text console is held (`Manager::console_hold`). The output, then the controller, are turned off by the BIOS's tables; a controller still on is turned off by its registers. With one on, the reset is refused.
+- Before: the thread that watches the plugs ends, the side channels' turn is kept, a gate keeps everyone off the display's registers and memory (what is to be shown is still recorded), and the text console is held (`Manager::console_hold`). The output, then the controller, are turned off by the BIOS's tables; a controller still on is turned off by its registers. With one on, the reset is refused. The power controller is told that there is no display before it is shut down: it changes the memory's clock in a display's blank, and would wait for one that never comes.
 - While it is off, frames are timed instead of told by interrupt, and mode sets wait.
 - After: video memory must be at the same address. The plugs' sense is turned on, the BIOS's transmitter table initialises every output's wires, and the generator is started for the display engine at 500 MHz (`modeset::start`, the reference's `dce_v6_0_hw_init`). The console draws again, all of it, and the wanted mode is set by the usual path, which now writes all of the controller's surface state, none of which outlives a reset.
 - A program's last frame may show what the reset left of it until the next one.
 - If the engines do not start again but the GPU was reset, the picture still comes back, for the console. If the reset itself fails, the screen stays dark and the console is held; `ssh` and the log remain.
 - A GPU whose monitor's mode cannot be set is given up as it is, with its picture.
 
-On the Mac (bus 2) both a job that waits for ever and an endless shader are recovered from: programs go on 0.4 s after the GPU is given up (the reset itself takes 5 ms), the guilty context is refused, a new context can use buffers mapped before the hang, and drawing speed on both GPUs is unchanged.
+On the Mac, bus 2, both a job that waits for ever and an endless shader are recovered from: programs go on 0.4 s after the GPU is given up (the reset itself takes 5 ms), the guilty context is refused, a new context can use buffers mapped before the hang, and drawing speed on both GPUs is unchanged. A program that draws beside the hung one is told that another's work caused a reset. On bus 6, with the text console shown, programs go on 0.65 s after the GPU is given up and the 2560x1440 mode is set again in 87 ms; the screen is dark for under five seconds.
+
+Video memory survived every one of these resets: all of a 16 MiB buffer's 262,144 words looked at, and all of about 1,000 page table entries. It is still taken as lost.
 
 ## 15. Performance
 
@@ -245,7 +247,7 @@ Geometric mean 1.23, nothing over 1% behind (the heavy mix, one minute, 22.78 th
 
 ## 17. Not built and open
 
-- Recovery, not shown yet: the picture coming back on the monitor's GPU; whether video memory survives a reset (`amdhang_si` says how much of 16 MiB did); and what a program drawing beside the hung one sees (`glrate -w`: it is to be told of the reset).
+- Recovery with a desktop on the screen, and in another mode than the firmware's, has not been run. Contexts that did nothing wrong end too, though video memory survives.
 - Video decoder (UVD 3.1) and encoder; planning for the video state.
 - The thermal interrupts reach the ring but are only counted.
 - Running a start that fails, and a warm restart, on the machine.

@@ -690,7 +690,14 @@ impl<'a> Design<'a> {
         if !hw.controller().is_running() {
             return Ok(());
         }
-        let failures = self.to_defaults(hw, Some(running));
+        // The displays are off by now. Told of one that is on, the controller
+        // waits for its blank to change the memory's clock, and none comes.
+        let told = match running.heads.count() {
+            0 => Ok(()),
+            _ => self.tell_displays(hw, Heads::default()),
+        };
+        let mut failures = self.to_defaults(hw, Some(running));
+        failures.extend(told.err());
         hw.controller().hold();
         if failures.is_empty() {
             Ok(())
