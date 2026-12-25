@@ -79,7 +79,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         );
     }
     type Step = fn(&Arc<Amd>) -> Result<(), Errno>;
-    let steps: [(&str, &str, Step); 8] = [
+    let steps: [(&str, &str, Step); 9] = [
         ("vbios_dump", "Write 1 to log the video BIOS in hex", |a| {
             dump(a)
         }),
@@ -115,6 +115,11 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             "metrics",
             "Write 1 to log clocks, power and temperatures",
             |a| a.power_metrics(),
+        ),
+        (
+            "chip_reset",
+            "Write 1 to reset the whole chip, which darkens the display, and start it again (on a kernel thread; see the log)",
+            |a| a.chip_reset_trigger(),
         ),
         (
             "gc_fault",

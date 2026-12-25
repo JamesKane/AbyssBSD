@@ -158,6 +158,8 @@ pub(crate) enum Stopped {
     File(&'static str),
     /// An image does not fit the staging buffer.
     TooBig(&'static str, usize),
+    /// The memory was not trained.
+    Training(amdgpu::navi::training::Error),
     /// The secure OS did not start.
     SecureOs(amdgpu::navi::secure_os::Error),
     Psp(psp::Error),

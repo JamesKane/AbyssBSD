@@ -181,8 +181,8 @@ Register lists come from AMD's headers and are read only if the chip's discovery
 Each step of the start is a trigger beside them, and does the ones before it that were not done:
 
 1. `hubs`: the two translation hubs.
-2. `psp`: the secure OS, if the bootloader still waits for it; the table of contents; the power firmware; then the trusted memory zone.
+2. `psp`: the training of the GDDR6 memory, if the video BIOS asks for it (`navi/training.rs`; the long one overwrites the first 32 MiB, which are kept and put back), and the secure OS, both only if the bootloader still waits for them; the table of contents; the power firmware; then the trusted memory zone.
 3. `gc_fw`: the engines' firmware and the RLC's autoload, then power management. The power table comes from the video BIOS (data tables 15 and 2). Not allowed: switching graphics power off when idle, gating the hub's and video's power, link deep sleep.
 4. `engines`: the graphics ring, eight compute rings and one DMA engine, each tested. The register bus is remapped first for the addresses Mesa uses.
 
-`metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. The second DMA engine, the display and a reset of the chip are not driven.
+`metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. `chip_reset` resets the whole chip ("mode 1", by the power firmware or else the security processor), runs the video BIOS's initialisation and starts the engines again; the memory's contents are lost and the display stays dark. The second DMA engine and the display are not driven.

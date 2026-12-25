@@ -137,6 +137,9 @@ pub(crate) struct Amd {
     /// A chip reset leaves out the video BIOS's initialisation (a test of
     /// what it changes).
     skip_asic_init: core::sync::atomic::AtomicBool,
+    /// The result of the memory's training, for the one after a reset (a chip
+    /// with memory of its own).
+    training: SpinLock<Option<Vec<u32>>>,
     /// The jobs clients gave the engines.
     jobs: jobs::Jobs,
     /// The render interface, once the card has one (a reset completes its
@@ -264,6 +267,7 @@ impl Amd {
             memory_layout: sync::SpinLock::new(None),
             skip_asic_init: core::sync::atomic::AtomicBool::new(false),
             render: SpinLock::new(None),
+            training: SpinLock::new(None),
         }
     }
 
@@ -649,7 +653,7 @@ impl Amd {
         }
         let log = |args: core::fmt::Arguments<'_>| self.log(args);
         let brought = match part(&gpu) {
-            Part::Navi22 => navi::security_start(&gpu, s, &log),
+            Part::Navi22 => self.security_start(&gpu, s),
             Part::Raphael => drm::read_firmware(s, psp::TOC_PATH)
                 .map_err(|_| psp::Stopped::NotRead(psp::TOC_PATH))
                 .and_then(|file| {
