@@ -9,6 +9,7 @@
 use alloc::vec::Vec;
 
 use crate::rdna2::gc_tables::{CSB_NONZERO, GOLDEN_10_3_6};
+use crate::rdna2::part::Part;
 use crate::rdna2::pm4::{self, Packets, op, range};
 use crate::regs::Window;
 
@@ -87,12 +88,17 @@ pub const SCRATCH_REG0: usize = 0x30100;
 /// Its dword index for a packet.
 pub const SCRATCH_REG0_DWORD: u32 = 0xc040;
 
-/// Applies the golden settings of Raphael (06 section 3.1): each (register,
-/// mask, value) as a write if the mask is all ones, else a read-modify-write.
-/// With the shader engines in broadcast.
-pub fn apply_golden<W: Window + ?Sized>(w: &W) {
+/// Applies `part`'s golden settings (06 section 3.1): each (register, mask,
+/// value) as a write if the mask is all ones, else a read-modify-write. With
+/// the shader engines in broadcast.
+pub fn apply_golden<W: Window + ?Sized>(w: &W, part: Part) {
     w.write32(GRBM_GFX_INDEX, GFX_INDEX_BROADCAST);
-    for (_, at, mask, value) in GOLDEN_10_3_6 {
+    let raphael = GOLDEN_10_3_6.map(|(_, at, mask, value)| (at, mask, value));
+    let settings: &[(usize, u32, u32)] = match part {
+        Part::Raphael => &raphael,
+        Part::Navi22 => &crate::navi::graphics::GOLDEN,
+    };
+    for &(at, mask, value) in settings {
         let v = if mask == u32::MAX {
             value
         } else {
@@ -359,7 +365,7 @@ mod tests {
         // DB_DEBUG3 has a full mask: written whole. GB_ADDR_CONFIG has a
         // partial one: the other bits kept.
         w.regs.borrow_mut().insert(0x98f8, 0xf0f0_f800);
-        apply_golden(&w);
+        apply_golden(&w, Part::Raphael);
         assert_eq!(w.get(0x9838), 0x280);
         assert_eq!(w.get(0x98f8), (0xf0f0_f800 & !0x0c18_07ff) | 0x42);
         assert_eq!(GOLDEN_10_3_6.len(), 22);

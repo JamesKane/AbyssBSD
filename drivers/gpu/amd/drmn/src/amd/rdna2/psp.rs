@@ -79,6 +79,64 @@ pub(crate) fn vram_memory(gpu: &Arc<Aperture>, base: u64) -> impl Memory {
     }
 }
 
+/// The table of contents in the file [`TOC_PATH`].
+///
+/// # Errors
+///
+/// [`Stopped::BadToc`] for a file of another size.
+pub(crate) fn contents(file: &[u8]) -> Result<&[u8], Stopped> {
+    if file.len() != TOC_FILE_BYTES {
+        return Err(Stopped::BadToc(file.len()));
+    }
+    Ok(&file[TOC_OFFSET..TOC_OFFSET + TOC_BYTES])
+}
+
+/// Hands `image`, firmware of type `kind`, to the security processor through
+/// the staging buffer, which it copies it from.
+///
+/// # Errors
+///
+/// [`Stopped`]: the image does not fit, or the processor refused it.
+pub(crate) fn load_firmware(
+    gpu: &Aperture,
+    psp: &mut psp::Psp,
+    mem: &dyn Memory,
+    (name, kind, image): (&'static str, u32, &[u8]),
+    log: &dyn Fn(core::fmt::Arguments<'_>),
+) -> Result<(), Stopped> {
+    if image.len() > 1 << 20 {
+        return Err(Stopped::TooBig(name, image.len()));
+    }
+    let staging = crate::amd::rdna2::video_memory(gpu) + STAGING_AT as u64;
+    let (words, rest) = image.as_chunks::<4>();
+    mem.write(staging, words.as_flattened());
+    if !rest.is_empty() {
+        let mut last = [0; 4];
+        last[..rest.len()].copy_from_slice(rest);
+        mem.write(staging + 4 * words.len() as u64, &last);
+    }
+    mem.flush();
+    let r = psp
+        .submit(
+            &Bar5(gpu),
+            mem,
+            &Command::load_ip_firmware(staging, u32::try_from(image.len()).unwrap_or(0), kind),
+            psp::COMMAND_WAIT,
+            &|us| bus::manager().delay_us(u64::from(us)),
+        )
+        .map_err(Stopped::Psp)?;
+    log(format_args!(
+        "PSP: {name} (type {kind}, {} bytes): status {:#x}",
+        image.len(),
+        r.status
+    ));
+    if r.status == 0 {
+        Ok(())
+    } else {
+        Err(Stopped::Status(name, r.status))
+    }
+}
+
 /// What a bring-up reached.
 #[derive(Debug)]
 pub(crate) struct Brought {
@@ -94,13 +152,22 @@ pub(crate) struct Brought {
 #[allow(dead_code, reason = "the data is shown through Debug in the log")]
 pub(crate) enum Stopped {
     BadToc(usize),
+    /// A file could not be read.
+    NotRead(&'static str),
+    /// A file is not what its name says.
+    File(&'static str),
+    /// An image does not fit the staging buffer.
+    TooBig(&'static str, usize),
+    /// The secure OS did not start.
+    SecureOs(amdgpu::navi::secure_os::Error),
     Psp(psp::Error),
     /// A command answered with a status.
     Status(&'static str, u32),
 }
 
 /// Creates the ring, loads the table of contents, sets up the trusted memory
-/// zone. `log` says each step; `read` reads a firmware file.
+/// zone. `contents` is the table; `before_zone` does what a part needs done
+/// between the two; `log` says each step.
 ///
 /// # Errors
 ///
@@ -108,15 +175,12 @@ pub(crate) enum Stopped {
 /// step left.
 pub(crate) fn bring_up(
     gpu: &Arc<Aperture>,
-    toc: &[u8],
+    contents: &[u8],
+    before_zone: &mut dyn FnMut(&mut psp::Psp, &dyn Memory) -> Result<(), Stopped>,
     log: &dyn Fn(core::fmt::Arguments<'_>),
 ) -> Result<Brought, Stopped> {
-    use flip::FB_LOCATION_BASE;
     let w = Bar5(gpu);
-    if toc.len() != TOC_FILE_BYTES {
-        return Err(Stopped::BadToc(toc.len()));
-    }
-    let base = u64::from(w.read32(FB_LOCATION_BASE) & 0xffff) << 24;
+    let base = crate::amd::rdna2::video_memory(gpu);
     let mem = VramMemory {
         gpu: Arc::clone(gpu),
         base,
@@ -139,7 +203,7 @@ pub(crate) fn bring_up(
     };
     // The table, in the staging buffer, flushed before the PSP is told.
     let staging = base + STAGING_AT as u64;
-    mem.write(staging, &toc[TOC_OFFSET..TOC_OFFSET + TOC_BYTES]);
+    mem.write(staging, contents);
     mem.flush();
     let mut p = psp::Psp::create_ring(&w, &mem, buffers, psp::COMMAND_WAIT, &pause)
         .map_err(Stopped::Psp)?;
@@ -148,7 +212,7 @@ pub(crate) fn bring_up(
         .submit(
             &w,
             &mem,
-            &Command::load_toc(staging, u32::try_from(TOC_BYTES).unwrap_or(0)),
+            &Command::load_toc(staging, u32::try_from(contents.len()).unwrap_or(0)),
             psp::COMMAND_WAIT,
             &pause,
         )
@@ -160,6 +224,7 @@ pub(crate) fn bring_up(
     if r.status != 0 {
         return Err(Stopped::Status("load TOC", r.status));
     }
+    before_zone(&mut p, &mem)?;
     // The zone: its size from the PSP, at a 1 MiB-aligned place of ours.
     let physical =
         (u64::from(w.read32(amdgpu::rdna2::gmc::Hub::Gfx.reg(amdgpu::rdna2::gmc::Reg::FbOffset)))
@@ -197,9 +262,8 @@ pub(crate) fn tear_down(
     mut brought: Brought,
     log: &dyn Fn(core::fmt::Arguments<'_>),
 ) {
-    use flip::FB_LOCATION_BASE;
     let w = Bar5(gpu);
-    let base = u64::from(w.read32(FB_LOCATION_BASE) & 0xffff) << 24;
+    let base = crate::amd::rdna2::video_memory(gpu);
     let mem = VramMemory {
         gpu: Arc::clone(gpu),
         base,

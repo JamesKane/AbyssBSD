@@ -13,6 +13,7 @@ use amdgpu::rdna2::gc;
 use amdgpu::rdna2::gmc::{Hub, Reg};
 use amdgpu::rdna2::kiq;
 use amdgpu::rdna2::mqd::{self, Queue};
+use amdgpu::rdna2::part::Part;
 use amdgpu::rdna2::pm4::Packets;
 use amdgpu::rdna2::psp::Memory;
 use amdgpu::rdna2::vm::Tables as _;
@@ -358,7 +359,7 @@ pub(crate) fn start(
     if boot & BOOT_COMPLETE == 0 {
         return Err(Stopped::NotLoaded(boot));
     }
-    let base = u64::from(w.read32(amdgpu::rdna2::flip::FB_LOCATION_BASE) & 0xffff) << 24;
+    let base = crate::amd::rdna2::video_memory(gpu);
     let mem = crate::amd::rdna2::psp::vram_memory(gpu, base);
     let pause = |us: u32| bus::manager().delay_us(u64::from(us));
     // The memory: all of it zero, the clear-state buffer written.
@@ -372,7 +373,11 @@ pub(crate) fn start(
     put(gpu, CSB_AT, &csb);
     let _ = gpu.vram_read32(0);
     amdgpu::rdna2::flip::hdp_flush(&w);
-    gc::apply_golden(&w);
+    let part = crate::amd::rdna2::part(gpu);
+    gc::apply_golden(&w, part);
+    if part == Part::Navi22 && amdgpu::navi::graphics::remap(&w) {
+        log(format_args!("GC: the register bus's remapping set up"));
+    }
     gc::shader_memory(&w);
     let csb_gpu = base + CSB_AT;
     w.write32(gc::RLC_CSIB_ADDR_LO, (csb_gpu & 0xffff_fffc) as u32);
@@ -544,6 +549,9 @@ pub(crate) fn start(
     // The compute queues, mapped through the KIQ in one submission; a
     // failure leaves the graphics ring as it is.
     let compute = start_compute(gpu, base, &mut kiq_ring, &mem, log);
+    if part == Part::Navi22 {
+        amdgpu::navi::graphics::power_brake(&w);
+    }
     Ok(Gfx {
         fences,
         base,
@@ -1093,7 +1101,7 @@ pub(crate) fn start_sdma(
     log: &dyn Fn(core::fmt::Arguments<'_>),
 ) -> Result<Sdma, Stopped> {
     let w = Bar5(gpu);
-    let base = u64::from(w.read32(amdgpu::rdna2::flip::FB_LOCATION_BASE) & 0xffff) << 24;
+    let base = crate::amd::rdna2::video_memory(gpu);
     let mem = crate::amd::rdna2::psp::vram_memory(gpu, base);
     for at in (0..0x1_1000u64).step_by(4) {
         gpu.vram_write32(usize::try_from(SDMA_AT + at).unwrap_or(0), 0);
@@ -1101,7 +1109,7 @@ pub(crate) fn start_sdma(
     let _ = gpu.vram_read32(0);
     amdgpu::rdna2::flip::hdp_flush(&w);
     // The doorbell range, then the engine.
-    amdgpu::rdna2::doorbell::program_sdma0_range(&w);
+    amdgpu::rdna2::doorbell::program_sdma0_range(&w, crate::amd::rdna2::part(gpu));
     let ring = amdgpu::rdna2::sdma::Ring {
         base: base + SDMA_AT,
         bytes: SDMA_RING_BYTES,

@@ -171,7 +171,7 @@ pub(crate) fn show_system_pages(
     slot: u8,
 ) -> Result<(), abi::errno::Errno> {
     use abi::errno::Errno;
-    use amdgpu::rdna2::gmc::{self, Hub};
+    use amdgpu::rdna2::gmc;
     if slot > 1 || pages.is_empty() || pages.len() > SLOT_PAGES {
         return Err(Errno::EINVAL);
     }
@@ -194,7 +194,7 @@ pub(crate) fn show_system_pages(
     let _ = gpu.vram_read32(crate::amd::rdna2::GART_AT);
     flip::hdp_flush(&w);
     let pause = || bus::manager().delay_us(10);
-    for hub in [Hub::Gfx, Hub::Mm] {
+    for hub in crate::amd::rdna2::part(gpu).hubs() {
         let _ = gmc::invalidate(&w, hub, 0, 1000, &pause);
     }
     flip::flip(&w, at);

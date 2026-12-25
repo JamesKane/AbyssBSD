@@ -7,6 +7,7 @@
 use alloc::sync::Arc;
 
 use amdgpu::rdna2::gcfw::{self, Files};
+use amdgpu::rdna2::part::Part;
 use amdgpu::rdna2::psp::{self, Command, Psp};
 use amdgpu::regs::Window;
 use vgapci::Aperture;
@@ -16,8 +17,25 @@ use crate::amd::rdna2::psp::STAGING_AT;
 
 /// The images' directory in their names (`request_firmware`'s), and which.
 pub(crate) const DIR: &str = "amdgpu/";
-/// The seven files: SDMA, CE, PFP, ME, MEC, MEC2, RLC.
-pub(crate) const FILES: [&str; 7] = [
+/// The seven files of `part`: SDMA, CE, PFP, ME, MEC, MEC2, RLC.
+pub(crate) const fn files(part: Part) -> [&'static str; 7] {
+    match part {
+        Part::Raphael => RAPHAEL,
+        Part::Navi22 => NAVI22,
+    }
+}
+
+const NAVI22: [&str; 7] = [
+    "navy_flounder_sdma.bin",
+    "navy_flounder_ce.bin",
+    "navy_flounder_pfp.bin",
+    "navy_flounder_me.bin",
+    "navy_flounder_mec.bin",
+    "navy_flounder_mec2.bin",
+    "navy_flounder_rlc.bin",
+];
+
+const RAPHAEL: [&str; 7] = [
     "sdma_5_2_6.bin",
     "gc_10_3_6_ce.bin",
     "gc_10_3_6_pfp.bin",
@@ -135,7 +153,7 @@ pub(crate) fn load(
     log: &dyn Fn(core::fmt::Arguments<'_>),
 ) -> Result<(), Stopped> {
     let w = Bar5(gpu);
-    let base = u64::from(w.read32(amdgpu::rdna2::flip::FB_LOCATION_BASE) & 0xffff) << 24;
+    let base = crate::amd::rdna2::video_memory(gpu);
     let mem = crate::amd::rdna2::psp::vram_memory(gpu, base);
     let pause = |us: u32| bus::manager().delay_us(u64::from(us));
     let list = gcfw::load_list(files).map_err(Stopped::Firmware)?;

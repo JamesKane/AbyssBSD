@@ -1,151 +1,128 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Navi 22 (Radeon RX 6700 XT) behind `drmn`: what it is, read at attach
-//! from its discovery table, and its registers as the firmware left them, a
-//! group at a time by sysctl. Nothing is started: the display stays the
+//! Navi 22 (Radeon RX 6700 XT) by hand: its registers as the firmware left
+//! them, a group at a time, and each step of its start by a sysctl. The
+//! device is [`Amd`]; nothing starts by itself, and the display stays the
 //! firmware framebuffer's.
-//!
-//! The only registers written are index registers: video memory's, for the
-//! discovery table, which are put back, and the system management network's,
-//! for the power firmware's flags. Both are used under one lock.
 
-use alloc::string::String;
-use alloc::sync::{Arc, Weak};
+use alloc::sync::Arc;
 
 use abi::errno::Errno;
 use amdgpu::navi::{self, Group};
-use amdgpu::rdna2::discovery::Discovery;
-use amdgpu::rdna2::{regs, smu};
-use sync::SpinLock;
-use vgapci::Aperture;
+use amdgpu::rdna2::smu;
 
-use crate::amd::gate::Gate;
-use crate::amd::rdna2::Bar5;
+use crate::amd::rdna2::{Amd, Bar5, gated, on_thread};
 
-/// A Navi 22.
-pub(crate) struct Navi {
-    name: String,
-    gpu: Weak<Aperture>,
-    gate: Gate,
-    /// The discovery table once read; held across every index and data
-    /// register sequence.
-    table: SpinLock<Option<Discovery>>,
-}
-
-impl core::fmt::Debug for Navi {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Navi").finish_non_exhaustive()
-    }
-}
-
-impl Navi {
-    pub(crate) fn new(name: String, gpu: Weak<Aperture>) -> Self {
-        Self {
-            name,
-            gpu,
-            gate: Gate::default(),
-            table: SpinLock::new(None),
-        }
-    }
-
-    fn log(&self, args: core::fmt::Arguments<'_>) {
-        bus::manager().log(format_args!("{}: {args}", self.name));
-    }
-
-    /// Reads the discovery table and logs the blocks it lists.
-    pub(crate) fn discover(&self) -> Result<(), Errno> {
-        let gpu = self.gpu.upgrade().ok_or(Errno::ENXIO)?;
-        let read = {
-            let mut table = self.table.lock();
-            let read = regs::read_discovery(&Bar5(&gpu));
-            *table = read.as_ref().ok().cloned();
-            read
-        };
-        let d = read.map_err(|e| {
-            self.log(format_args!("discovery table not read: {e:?}"));
-            Errno::EIO
-        })?;
-        self.log(format_args!(
-            "discovery table {}.{}: {} die(s), fused off: {:?}",
-            d.version.0,
-            d.version.1,
-            d.dies.len(),
-            d.harvest
+/// Reads the discovery table and logs the blocks it lists.
+pub(crate) fn discover(a: &Amd) -> Result<(), Errno> {
+    a.discover()?;
+    let table = a.table().clone();
+    let d = table.ok_or(Errno::ENXIO)?;
+    a.log(format_args!("fused off: {:?}", d.harvest));
+    for ip in d.dies.iter().flat_map(|die| &die.ips) {
+        a.log(format_args!(
+            "  block {} instance {}: {}.{}.{} at {:x?}",
+            ip.hw_id, ip.instance, ip.major, ip.minor, ip.revision, ip.bases
         ));
-        for ip in d.dies.iter().flat_map(|die| &die.ips) {
-            self.log(format_args!(
-                "  block {} instance {}: {}.{}.{} at {:x?}",
-                ip.hw_id, ip.instance, ip.major, ip.minor, ip.revision, ip.bases
-            ));
-        }
-        self.log(format_args!("  graphics: {:?}", d.gc));
-        Ok(())
     }
-
-    /// Logs the registers of `group`, each as it is read.
-    fn survey(&self, group: Group) -> Result<(), Errno> {
-        let gpu = self.gpu.upgrade().ok_or(Errno::ENXIO)?;
-        let table = self.table.lock().clone();
-        let d = table.ok_or(Errno::ENXIO)?;
-        let w = Bar5(&gpu);
-        navi::read(&w, &d, group, &mut |r| {
-            self.log(format_args!(
-                "{}: {} @{:#07x} = {:#010x}",
-                group.name(),
-                r.name,
-                r.offset,
-                r.value
-            ));
-        })
-        .map_err(|e| {
-            self.log(format_args!("{}: not read: {e:?}", group.name()));
-            Errno::ENXIO
-        })?;
-        if group == Group::Power {
-            let flags = {
-                let _held = self.table.lock();
-                smu::read(&w, smu::FIRMWARE_FLAGS)
-            };
-            self.log(format_args!("power: firmware flags {flags:#010x}"));
-        }
-        Ok(())
-    }
-
-    /// Waits for the triggers at work; no other goes in after.
-    pub(crate) fn stop(&self, s: &sched::Sleepable) {
-        self.gate.close(s);
-    }
+    a.log(format_args!("  graphics: {:?}", d.gc));
+    Ok(())
 }
 
-/// A sysctl for each group of registers.
-pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, navi: &Arc<Navi>) {
+/// Logs the registers of `group`, each as it is read.
+fn survey(a: &Amd, group: Group) -> Result<(), Errno> {
+    let gpu = a.gpu()?;
+    let table = a.table().clone();
+    let d = table.ok_or(Errno::ENXIO)?;
+    let w = Bar5(&gpu);
+    navi::read(&w, &d, group, &mut |r| {
+        a.log(format_args!(
+            "{}: {} @{:#07x} = {:#010x}",
+            group.name(),
+            r.name,
+            r.offset,
+            r.value
+        ));
+    })
+    .map_err(|e| {
+        a.log(format_args!("{}: not read: {e:?}", group.name()));
+        Errno::ENXIO
+    })?;
+    if group == Group::Power {
+        let flags = {
+            let _index = a.table();
+            smu::read(&w, smu::FIRMWARE_FLAGS)
+        };
+        a.log(format_args!("power: firmware flags {flags:#010x}"));
+    }
+    Ok(())
+}
+
+/// Logs the video BIOS.
+fn dump(a: &Amd) -> Result<(), Errno> {
+    let image = a.vbios_image().ok_or(Errno::ENOENT)?;
+    crate::amd::log_video_bios(&image, &|l| a.log(l));
+    Ok(())
+}
+
+/// A sysctl for each group of registers and each step of the start.
+pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
     if !crate::debug_enabled() {
         return;
     }
     for group in Group::ALL {
-        let n = Arc::clone(navi);
         sysctl::add_trigger(
             t,
             node,
             group.name(),
             "Write 1 to log these registers as they are (reads only)",
-            move || {
-                let _pass = n.gate.enter().ok_or(Errno::ENXIO)?;
-                n.survey(group)
-            },
+            gated(a, move |a| survey(a, group)),
         );
     }
-    let n = Arc::clone(navi);
-    sysctl::add_trigger(
-        t,
-        node,
-        "vbios_dump",
-        "Write 1 to log the video BIOS in hex",
-        move || {
-            let _pass = n.gate.enter().ok_or(Errno::ENXIO)?;
-            let gpu = n.gpu.upgrade().ok_or(Errno::ENXIO)?;
-            let image = crate::amd::video_bios(&gpu).ok_or(Errno::ENOENT)?;
-            crate::amd::log_video_bios(&image, &|a| n.log(a));
-            Ok(())
-        },
-    );
+    type Step = fn(&Arc<Amd>) -> Result<(), Errno>;
+    let steps: [(&str, &str, Step); 8] = [
+        ("vbios_dump", "Write 1 to log the video BIOS in hex", |a| {
+            dump(a)
+        }),
+        (
+            "memory_place",
+            "Write 1 to log where video memory is in the GPU's addresses (reads only)",
+            |a| a.memory_place(),
+        ),
+        ("hubs", "Write 1 to set the two translation hubs up", |a| {
+            a.hubs_up()
+        }),
+        (
+            "psp",
+            "Write 1 to start the security processor and load the power firmware (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-psp", |a, s| a.psp_bring_up(s)),
+        ),
+        (
+            "gc_fw",
+            "Write 1 to load the engines' firmware and start power management (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-gc", |a, s| a.gc_load(s)),
+        ),
+        (
+            "engines",
+            "Write 1 to start the graphics, compute and DMA rings and test them (on a kernel thread; see the log)",
+            |a| {
+                on_thread(a, "amd-gfx", |a, s| {
+                    let r = a.ensure_gfx(s);
+                    a.log(format_args!("engines: {r:?}"));
+                })
+            },
+        ),
+        (
+            "metrics",
+            "Write 1 to log clocks, power and temperatures",
+            |a| a.power_metrics(),
+        ),
+        (
+            "gc_fault",
+            "Write 1 to log the translation hubs' fault state (reads only)",
+            |a| a.gc_fault(),
+        ),
+    ];
+    for (name, help, step) in steps {
+        sysctl::add_trigger(t, node, name, help, gated(a, step));
+    }
 }

@@ -43,7 +43,7 @@ impl Amd {
     /// (through the display firmware), nothing else. The watcher then finds
     /// the link down and trains it again; this is how that is tested.
     pub(crate) fn link_break(&self) -> Result<(), abi::errno::Errno> {
-        use amdgpu::rdna2::{dmcub, flip};
+        use amdgpu::rdna2::dmcub;
         use amdgpu::regs::Window as _;
         let gpu = self.gpu()?;
         let w = Bar5(&gpu);
@@ -54,7 +54,7 @@ impl Amd {
             return Err(abi::errno::Errno::ENXIO);
         }
         let pause = |us: u32| bus::manager().delay_us(u64::from(us));
-        let vram_base = u64::from(w.read32(flip::FB_LOCATION_BASE) & 0xffff) << 24;
+        let vram_base = crate::amd::rdna2::video_memory(&gpu);
         let inbox = dmcub::Inbox::new(vram_base + crate::amd::rdna2::dmcub::MAILBOXES_AT as u64);
         let mem = crate::amd::rdna2::psp::vram_memory(&gpu, vram_base);
         let r = inbox.submit(&w, &mem, &dmcub::transmitter_disable(), 200, 1000, &pause);
@@ -130,10 +130,7 @@ impl Amd {
             faults(&w)
         ));
         // Back to the firmware's surface (the console's).
-        flip::flip(
-            &w,
-            u64::from(w.read32(flip::FB_LOCATION_BASE) & 0xffff) << 24,
-        );
+        flip::flip(&w, crate::amd::rdna2::video_memory(&gpu));
         bus::manager().delay_us(200_000);
         self.log(format_args!(
             "scan-out test: the console's surface again; frames {}; fault status {:?}",
@@ -204,13 +201,12 @@ impl Amd {
     pub(crate) fn smu_metrics(&self) -> Result<(), abi::errno::Errno> {
         use amdgpu::rdna2::psp::Memory as _;
         use amdgpu::rdna2::smu;
-        use amdgpu::regs::Window as _;
         /// Where the table goes: a video memory offset nothing else uses.
         const AT: usize = 200 << 20;
         let gpu = self.gpu()?;
         let w = Bar5(&gpu);
         let pause = |us: u32| bus::manager().delay_us(u64::from(us));
-        let base = u64::from(w.read32(amdgpu::rdna2::flip::FB_LOCATION_BASE) & 0xffff) << 24;
+        let base = crate::amd::rdna2::video_memory(&gpu);
         let address = base + AT as u64;
         let send = |m: u32, a: u32| smu::send(&w, m, a, 2_000_000, &pause);
         let mut r = send(
@@ -264,7 +260,6 @@ impl Amd {
     pub(crate) fn smu_hold_graphics_clock(&self) {
         use amdgpu::rdna2::psp::Memory as _;
         use amdgpu::rdna2::smu;
-        use amdgpu::regs::Window as _;
         /// Where the table goes: the video memory offset the metrics use.
         const AT: usize = 200 << 20;
         let Ok(gpu) = self.gpu() else {
@@ -272,7 +267,7 @@ impl Amd {
         };
         let w = Bar5(&gpu);
         let pause = |us: u32| bus::manager().delay_us(u64::from(us));
-        let base = u64::from(w.read32(amdgpu::rdna2::flip::FB_LOCATION_BASE) & 0xffff) << 24;
+        let base = crate::amd::rdna2::video_memory(&gpu);
         let address = base + AT as u64;
         let send = |m: u32, a: u32| smu::send(&w, m, a, 2_000_000, &pause);
         let r = send(
@@ -760,14 +755,18 @@ impl Amd {
     /// Logs the translation hubs' fault status and what they were set to
     /// (reads only), to find why the engine did not read an address.
     pub(crate) fn gc_fault(&self) -> Result<(), abi::errno::Errno> {
-        use amdgpu::rdna2::gmc::{Hub, Reg};
+        use amdgpu::rdna2::gmc::Reg;
         use amdgpu::regs::Window;
         let gpu = self.gpu()?;
         let w = Bar5(&gpu);
-        for (name, hub, addr_at) in [
-            ("GFXHUB", Hub::Gfx, 0xa0a4usize),
-            ("MMHUB", Hub::Mm, 0x69c34),
-        ] {
+        for hub in crate::amd::rdna2::part(&gpu).hubs() {
+            let name = if hub.is_multimedia() {
+                "MMHUB"
+            } else {
+                "GFXHUB"
+            };
+            // The address, low and high, comes after the status.
+            let addr_at = hub.reg(Reg::FaultStatus) + 4;
             let st = w.read32(hub.reg(Reg::FaultStatus));
             self.log(format_args!(
                 "FAULT: {name}: status {st:#010x} (client {}, vmid {}, write {}, mapping error {}, permission {:#x}, walker {}), address {:#x}{:08x}",
@@ -1089,7 +1088,7 @@ impl Amd {
 
 /// The triggers.
 /// A trigger's action: `f`, unless the driver is stopping.
-fn gated(
+pub(crate) fn gated(
     a: &Arc<Amd>,
     f: impl Fn(&Arc<Amd>) -> Result<(), abi::errno::Errno> + Send + Sync + 'static,
 ) -> impl Fn() -> Result<(), abi::errno::Errno> + Send + Sync + 'static {
@@ -1101,7 +1100,7 @@ fn gated(
 }
 
 /// Runs `f` on a kernel thread of its own, which `stop` waits for.
-fn on_thread(
+pub(crate) fn on_thread(
     a: &Arc<Amd>,
     name: &str,
     f: impl FnOnce(&Amd, &sched::Sleepable) + Send + 'static,
@@ -1167,7 +1166,9 @@ pub(super) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         node,
         "gmc_mm",
         "Write 1 to set the memory hub up (the display's and the interrupt handler's): as `gmc`",
-        gated(a, |r| r.gmc(amdgpu::rdna2::gmc::Hub::Mm)),
+        gated(a, |r| {
+            r.gmc(crate::amd::rdna2::part(&*r.gpu()?).memory_hub())
+        }),
     );
     sysctl::add_trigger(
         t,

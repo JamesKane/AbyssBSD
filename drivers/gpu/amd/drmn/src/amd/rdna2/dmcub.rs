@@ -123,7 +123,7 @@ pub(crate) fn load(
     if !dmcub::present(&w) {
         return Err(Stopped::NotPresent);
     }
-    let base = u64::from(w.read32(flip::FB_LOCATION_BASE) & 0xffff) << 24;
+    let base = crate::amd::rdna2::video_memory(gpu);
     let state = |what: &str| {
         log(format_args!(
             "DMCUB: {what}: control {:#x}, control2 {:#x}, scratch0 {:#x}, reset {:#x}, frames {}",

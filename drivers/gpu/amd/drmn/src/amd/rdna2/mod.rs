@@ -35,11 +35,15 @@ mod hotplug;
 mod interrupt;
 mod jobs;
 mod kms;
+mod navi;
 mod psp;
 mod reset;
 mod sink;
 
+pub(crate) use debug::{gated, on_thread};
+
 use amdgpu::rdna2::discovery::{Discovery, hw};
+use amdgpu::rdna2::part::Part;
 use amdgpu::rdna2::{display, regs};
 use sync::SpinLock;
 use vgapci::Aperture;
@@ -54,6 +58,16 @@ impl amdgpu::regs::Window for Bar5<'_> {
     fn write32(&self, offset: usize, value: u32) {
         self.0.write32(offset, value);
     }
+}
+
+/// Which chip of the generation `gpu` is.
+pub(crate) fn part(gpu: &Aperture) -> Part {
+    Part::of(gpu.pci().function.header.ident.device)
+}
+
+/// The GPU address of the first byte of video memory.
+pub(crate) fn video_memory(gpu: &Aperture) -> u64 {
+    part(gpu).video_memory(&Bar5(gpu))
 }
 
 /// What attach read.
@@ -173,7 +187,7 @@ const GFX_STARTING: u8 = 1;
 fn hub_bit(hub: amdgpu::rdna2::gmc::Hub) -> u8 {
     match hub {
         amdgpu::rdna2::gmc::Hub::Gfx => 1,
-        amdgpu::rdna2::gmc::Hub::Mm => 2,
+        amdgpu::rdna2::gmc::Hub::Mm | amdgpu::rdna2::gmc::Hub::Mm2 => 2,
     }
 }
 
@@ -259,6 +273,12 @@ impl Amd {
 
     pub(crate) fn gpu(&self) -> Result<Arc<Aperture>, abi::errno::Errno> {
         self.gpu.upgrade().ok_or(abi::errno::Errno::ENXIO)
+    }
+
+    /// The discovery table, if it was read. Held across every sequence of an
+    /// index register and its data.
+    pub(crate) fn table(&self) -> sync::SpinGuard<'_, Option<Discovery>> {
+        self.table.lock()
     }
 
     /// Reads the discovery table through the index registers and logs what
@@ -590,12 +610,13 @@ impl Amd {
     /// A hub that did not come up: the function reaches no system memory and
     /// sends no interrupt.
     pub(crate) fn hubs_up(&self) -> Result<(), abi::errno::Errno> {
-        use amdgpu::rdna2::gmc::Hub;
         if self.are_hubs_up() {
             return Ok(());
         }
-        self.gmc(Hub::Gfx)?;
-        self.gmc(Hub::Mm)
+        for hub in part(&*self.gpu()?).hubs() {
+            self.gmc(hub)?;
+        }
+        Ok(())
     }
 
     /// Keeps the function off the bus until the hubs are set up again: a
@@ -618,16 +639,6 @@ impl Amd {
             self.log(format_args!("PSP: already up"));
             return;
         }
-        let toc = match drm::read_firmware(s, crate::amd::rdna2::psp::TOC_PATH) {
-            Ok(t) => t,
-            Err(e) => {
-                self.log(format_args!(
-                    "PSP: {} not read: {e:?}",
-                    crate::amd::rdna2::psp::TOC_PATH
-                ));
-                return;
-            }
-        };
         let _ = self.hubs_up();
         // The flush registers are set up for the table's write.
         if !self
@@ -637,7 +648,15 @@ impl Amd {
             flip::hdp_init(&Bar5(&gpu));
         }
         let log = |args: core::fmt::Arguments<'_>| self.log(args);
-        match crate::amd::rdna2::psp::bring_up(&gpu, &toc, &log) {
+        let brought = match part(&gpu) {
+            Part::Navi22 => navi::security_start(&gpu, s, &log),
+            Part::Raphael => drm::read_firmware(s, psp::TOC_PATH)
+                .map_err(|_| psp::Stopped::NotRead(psp::TOC_PATH))
+                .and_then(|file| {
+                    psp::bring_up(&gpu, psp::contents(&file)?, &mut |_, _| Ok(()), &log)
+                }),
+        };
+        match brought {
             Ok(b) => {
                 self.log(format_args!(
                     "PSP: up; trusted memory zone {:#x} bytes",
@@ -749,7 +768,9 @@ impl Amd {
                 }
                 // Before the first job (no client's request returns until
                 // this does): see the function.
-                self.smu_hold_graphics_clock();
+                if part(&gpu) == Part::Raphael {
+                    self.smu_hold_graphics_clock();
+                }
                 true
             }
             Err(e) => {
@@ -799,7 +820,7 @@ impl Amd {
         };
         let log = |args: core::fmt::Arguments<'_>| self.log(args);
         let mut data = alloc::vec::Vec::new();
-        for name in crate::amd::rdna2::gcload::FILES {
+        for name in crate::amd::rdna2::gcload::files(part(&gpu)) {
             let path = alloc::format!("{}{name}", crate::amd::rdna2::gcload::DIR);
             match drm::read_firmware(s, &path) {
                 Ok(d) => data.push(d),
@@ -822,6 +843,13 @@ impl Amd {
         crate::amd::rdna2::gcload::snapshot(&gpu, "before", &log);
         match crate::amd::rdna2::gcload::load(&gpu, &mut brought.psp, &files, &log) {
             Ok(()) => {
+                if part(&gpu) == Part::Navi22
+                    && let Err(e) = self.start_power_management(&gpu)
+                {
+                    self.log(format_args!("SMU: stopped: {e:?}"));
+                    *self.psp.lock() = Some(brought);
+                    return;
+                }
                 let (cp, boot, done) = crate::amd::rdna2::gcload::wait_autoload(&gpu, 2000);
                 self.log(format_args!(
                     "GC: autoload {}: CP_STAT {cp:#x}, RLC_RLCS_BOOTLOAD_STATUS {boot:#010x}",
@@ -1188,7 +1216,7 @@ impl Amd {
         }
         let wide = u32::from(mode.hdisplay) * 9 == u32::from(mode.vdisplay) * 16;
         let before = flip::frame_count(&w);
-        let vram_base = u64::from(w.read32(flip::FB_LOCATION_BASE) & 0xffff) << 24;
+        let vram_base = crate::amd::rdna2::video_memory(&gpu);
         let inbox = dmcub::Inbox::new(vram_base + crate::amd::rdna2::dmcub::MAILBOXES_AT as u64);
         let mem = crate::amd::rdna2::psp::vram_memory(&gpu, vram_base);
         // One firmware command, waited for; logs what it did.
@@ -1333,7 +1361,7 @@ impl Amd {
     /// display hub's context 0 programmed as a copy of it, once.
     pub(crate) fn scanout_prepare(&self) -> Result<(), abi::errno::Errno> {
         use abi::errno::Errno;
-        use amdgpu::rdna2::gmc::{Hub, Reg};
+        use amdgpu::rdna2::gmc::Reg;
         use amdgpu::regs::Window;
         use core::sync::atomic::Ordering::AcqRel;
         self.hubs_up()?;
@@ -1342,7 +1370,8 @@ impl Amd {
         }
         let gpu = self.gpu()?;
         let w = Bar5(&gpu);
-        let table = (u64::from(w.read32(Hub::Mm.reg(Reg::FbOffset))) << 24) + GART_AT as u64;
+        let table = (u64::from(w.read32(part(&gpu).memory_hub().reg(Reg::FbOffset))) << 24)
+            + GART_AT as u64;
         let pause = || bus::manager().delay_us(5);
         if self.display_vm.swap(true, AcqRel) {
             return Ok(());

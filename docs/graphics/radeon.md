@@ -165,7 +165,7 @@ Tests: `tests/graphics/amd{render,sync,prime,vram,hang}.c`, `kmsflip.c`; capture
 
 ## 13. Navi 22
 
-The same generation with a memory of its own (12,272 MiB of GDDR6). `amdgpu/src/navi` and `drmn/src/amd/navi.rs`. The driver reads its discovery table at attach and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on.
+The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **The start below has not run on the card.**
 
 | Block | Against the Radeon 610M |
 |---|---|
@@ -177,3 +177,12 @@ The same generation with a memory of its own (12,272 MiB of GDDR6). `amdgpu/src/
 | Power firmware (11.0.11) | loaded by the driver; its own mailbox and message numbers |
 
 Register lists come from AMD's headers and are read only if the chip's discovery table gives the segment bases they were computed from. `dev.drmn.<unit>.{bus,host_path,interrupts,security,power,memory_hub,display,graphics}` each log one group; `vbios_dump` logs the video BIOS.
+
+Each step of the start is a trigger beside them, and does the ones before it that were not done:
+
+1. `hubs`: the two translation hubs.
+2. `psp`: the secure OS, if the bootloader still waits for it; the table of contents; the power firmware; then the trusted memory zone.
+3. `gc_fw`: the engines' firmware and the RLC's autoload, then power management. The power table comes from the video BIOS (data tables 15 and 2). Not allowed: switching graphics power off when idle, gating the hub's and video's power, link deep sleep.
+4. `engines`: the graphics ring, eight compute rings and one DMA engine, each tested. The register bus is remapped first for the addresses Mesa uses.
+
+`metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. The second DMA engine, the display and a reset of the chip are not driven.
