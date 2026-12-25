@@ -9,7 +9,7 @@ network stack they stand on is described in `NETWORKING.md`; bridges, `epair`, `
 | `vlan` | an Ethernet interface, a bridge, or a `vlan` | `sys/net/if_vlan.c` | done (§2) |
 | `wg` | UDP, to peers that are found by key | `sys/dev/wg/` (ISC and MIT) | done, speed open under overload (§3) |
 | `lagg` | several Ethernet interfaces | `sys/net/if_lagg.c`, `ieee8023ad_lacp.c` | written, LACP too; to be compared with FreeBSD (§4) |
-| `gif` | IPv4 or IPv6, protocols 4 and 41, 97 for Ethernet | `sys/net/if_gif.c`, `in_gif.c`, `in6_gif.c` | last |
+| `gif` | IPv4 or IPv6, protocols 4 and 41, 97 for Ethernet | `sys/net/if_gif.c`, `in_gif.c`, `in6_gif.c` | written; to be compared with FreeBSD (§5) |
 
 ## 1. What they share
 
@@ -124,8 +124,30 @@ What differs from FreeBSD:
 - After LACP, another protocol sets the link state at once, not at the next change of a port's link.
 - Not there: InfiniBand, `net.link.lagg.lacp.debug`, and choosing ports by memory domain (`use_numa` is remembered only).
 
-## 5. Tests
+## 5. `gif`
+
+`sys/inet/src/gif.rs`, in the crate of the protocols that it is sent by. IPv4's and IPv6's input give it what comes with
+protocol 4, 41 or 97 (EtherIP). It looks among the VNET's `gif`s for the tunnel between the two addresses, then for one
+that takes packets from any source, and checks that a route goes back to the source by the interface that the packet
+came by (not with `link2`). What no tunnel takes is a raw socket's, as before. What it sends, it gives to `ip::output` or
+`ip6::output` with a header before it, and has the sender told if there is no route for it (`Link::admit`).
+
+A tunnel runs only while its near end is an address of this host. `Net::settle_tunnels` sees to that whenever an address
+comes or goes. On a bridge it is a member like others, but not promiscuous, and may have addresses: only Ethernet frames
+go to the bridge, and the packets it is sent by itself do not.
+
+A packet that is in a packet is taken in at once if it came straight from an Ethernet interface, else by way of
+`netisr`'s queue. So tunnels in tunnels, however many, do not add up on one stack.
+
+What differs from FreeBSD:
+
+- With `link1`, a packet that is marked for congestion on the way out of a tunnel has its IPv4 checksum changed too.
+  FreeBSD (from its source) leaves the checksum as it was.
+- A checksum that a device verified is not taken to be of the packet inside.
+- Not there: `ng_gif`.
+
+## 6. Tests
 
 Each has host tests beside it (`vlan_tests.rs`), a scenario whose output is compared with FreeBSD 15.2's
-(`tests/diff/scenarios/vlan.sh`, `wg.sh`), and FreeBSD's own (`tests/sys/net/if_vlan.sh`, `if_wg.sh`). `wg` also talks to
+(`tests/diff/scenarios/vlan.sh`, `wg.sh`; `lagg.sh` and `gif.sh` are written and not yet run), and FreeBSD's own (`tests/sys/net/if_vlan.sh`, `if_wg.sh`). `wg` also talks to
 a FreeBSD machine (`cargo xtask --remote netdiff --scenario wg`).

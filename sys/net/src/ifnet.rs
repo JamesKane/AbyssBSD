@@ -19,12 +19,13 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use abi::errno::Errno;
-use abi::net::{IFT_LOOP, LINK_STATE_UP, ifcap, iff, nd6_iff, rtf};
+use abi::net::{IFT_LOOP, LINK_STATE_DOWN, LINK_STATE_UP, ifcap, iff, nd6_iff, rtf};
 
 use crate::Family;
 use crate::addr::{In6, LOOPBACK6, from_v4, is_linklocal6, is_loopback4, prefix_match, v4_of};
 use crate::announce::Event;
 use crate::jobs::Job;
+use crate::link::Tunnel;
 
 /// `LOMTU`.
 pub const LOMTU: u32 = 16384;
@@ -719,6 +720,35 @@ impl Net {
         });
         self.ifaces.push(i);
         self.generation += 1;
+        self.settle_tunnels();
+    }
+
+    /// Has each tunnel run while its near end is an address of this host
+    /// (`in_gif_set_running`), and its link be up while it has ends: called
+    /// when either changed.
+    pub fn settle_tunnels(&mut self) {
+        let seen = |i: &Ifnet| {
+            let t = i.link.0.as_ref().map_or(Tunnel::No, |l| l.tunnel());
+            let (runs, link) = match t {
+                Tunnel::No => return None,
+                Tunnel::Unset if i.link_state == LINK_STATE_UP => (false, LINK_STATE_DOWN),
+                Tunnel::Unset => (false, i.link_state),
+                Tunnel::From(a) => {
+                    let lost = a.family == Family::Inet6 && is_linklocal6(&a.addr) && a.zone == 0;
+                    let here = self.is_local(a.family, &a.addr, u32::from(a.zone));
+                    (here && !lost, LINK_STATE_UP)
+                }
+            };
+            let ran = i.flags & iff::RUNNING != 0;
+            (runs != ran || link != i.link_state).then_some((i.index, runs, link))
+        };
+        let changed: Vec<_> = self.ifaces.iter().filter_map(seen).collect();
+        for (index, runs, link) in changed {
+            self.with_index(index, |i| {
+                i.flags = i.flags & !iff::RUNNING | if runs { iff::RUNNING } else { 0 };
+            });
+            self.link_state_change(index, link);
+        }
     }
 
     /// Removes interface `index` with its addresses and the routes
@@ -1232,7 +1262,11 @@ impl Net {
         let own = ifp.link.0.as_ref().is_some_and(|l| l.settles());
         let was = own || ifp.flags & iff::UP != 0;
         if !own {
-            ifp.flags |= iff::UP | iff::RUNNING;
+            ifp.flags |= iff::UP;
+            // A tunnel that depends on an address is seen to below.
+            if ifp.link.0.as_ref().is_none_or(|l| l.tunnel() == Tunnel::No) {
+                ifp.flags |= iff::RUNNING;
+            }
         }
         let snap = ifp.clone();
         if !was {
@@ -1281,6 +1315,7 @@ impl Net {
                 }
             }
         }
+        self.settle_tunnels();
         self.bump();
         Ok(())
     }
@@ -1419,6 +1454,7 @@ impl Net {
             ifp: snap,
             addr: gone.clone(),
         });
+        self.settle_tunnels();
         self.bump();
         Ok(gone)
     }
@@ -1836,7 +1872,8 @@ impl Net {
     pub(crate) fn port_mtu(&mut self, index: u16, mtu: u32) -> Result<(), Errno> {
         let ifp = self.by_index(index).ok_or(Errno::ENXIO)?;
         crate::vlan::check_mtu(ifp, mtu)?;
-        if ifp.link.0.as_ref().is_some_and(|l| mtu > l.max_mtu()) {
+        let range = ifp.link.0.as_ref().map(|l| l.min_mtu()..=l.max_mtu());
+        if range.is_some_and(|r| !r.contains(&mtu)) {
             return Err(Errno::EINVAL);
         }
         self.force_mtu(index, mtu);

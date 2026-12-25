@@ -66,6 +66,25 @@ impl Media {
     }
 }
 
+/// The address that a tunnel's packets come from, on this host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Near {
+    pub family: Family,
+    pub addr: crate::addr::In6,
+    /// The zone of a link-local one, 0 for none.
+    pub zone: u16,
+}
+
+/// [`Link::tunnel`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tunnel {
+    /// Not one, or not one that depends on its address.
+    No,
+    /// One that has no ends yet.
+    Unset,
+    From(Near),
+}
+
 /// An interface's device.
 pub trait Link: Send + Sync {
     /// Takes a packet out of interface `index` of `vnet` (`if_output`
@@ -138,7 +157,13 @@ pub trait Link: Send + Sync {
     /// # Errors
     ///
     /// Why it may not.
-    fn admit(&self, _index: u16, _family: Family, _m: &Packet) -> Result<(), abi::errno::Errno> {
+    fn admit(
+        &self,
+        _n: &crate::ifnet::Net,
+        _index: u16,
+        _family: Family,
+        _m: &Packet,
+    ) -> Result<(), abi::errno::Errno> {
         self.ready()
     }
 
@@ -148,7 +173,17 @@ pub trait Link: Send + Sync {
         false
     }
 
-    /// The most its interface's MTU may be.
+    /// The near end of the tunnel that it is, if it runs
+    /// (`IFF_DRV_RUNNING`) only while that is an address of this host.
+    fn tunnel(&self) -> Tunnel {
+        Tunnel::No
+    }
+
+    /// The least its interface's MTU may be, and the most.
+    fn min_mtu(&self) -> u32 {
+        0
+    }
+
     fn max_mtu(&self) -> u32 {
         u32::MAX
     }

@@ -111,6 +111,8 @@ pub struct PktHdr {
     pub copied: bool,
     /// The tunnels it is inside of on this host.
     pub nest: Nest,
+    /// Those of them that are `gif`s (`MTAG_GIF`), which have their own limit.
+    pub gifs: Nest,
 }
 
 /// The tunnels that a packet went into on its way out, which end one that
@@ -156,6 +158,7 @@ impl PktHdr {
         self.pieces = None;
         (self.turns, self.copied) = (0, false);
         self.nest = Nest::default();
+        self.gifs = Nest::default();
     }
 }
 

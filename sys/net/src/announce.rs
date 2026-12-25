@@ -284,8 +284,10 @@ impl Drop for NetGuard<'_> {
                         continue;
                     };
                     // `ether_output`'s `BRIDGE_OUTPUT`: a member's frames
-                    // are bridged.
-                    tx.push((index, family, i.flags, link, i.bridge.clone(), m));
+                    // are bridged; a packet that a `gif` takes as it is, is
+                    // none.
+                    let bridge = i.bridge.clone().filter(|_| family.is_none());
+                    tx.push((index, family, i.flags, link, bridge, m));
                 }
                 for e in g.isrq.drain(..) {
                     isr.push(e);

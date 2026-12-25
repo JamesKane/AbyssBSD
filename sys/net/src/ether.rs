@@ -200,7 +200,31 @@ fn received(vnet: &Arc<Vnet>, section: &crate::view::Section, mut m: Packet, mut
         };
         m = back;
     }
-    demux(vnet, i, eh.ty, m);
+    demux(vnet, i, eh.ty, m, netisr::dispatch);
+}
+
+/// `ether_demux` of frame `m`, whose type is `ety`, for interface `i`, which
+/// a bridge says that it is for, and which came in another packet: the one
+/// in it is queued, so that however many are in each other, the stack does
+/// not grow by each.
+pub fn demux_later(vnet: &Arc<Vnet>, i: &crate::view::IfView, ety: u16, mut m: Packet) {
+    let link = Point::Link;
+    if vnet.pfil.hooked(link) {
+        let at = At {
+            point: link,
+            dir: Dir::In,
+            ifindex: i.index,
+        };
+        let Verdict::Pass(back) = vnet.pfil.run(vnet, at, m) else {
+            return;
+        };
+        m = back;
+    }
+    m.hdr.fib = i.fib;
+    demux(vnet, i, ety, m, |vnet, proto, m| {
+        // The queue counts what it has no room for.
+        let _ = vnet.netisr.queue(proto, m);
+    });
 }
 
 /// Whether interfaces of type `ty` carry Ethernet frames: Ethernet
@@ -213,8 +237,14 @@ pub const fn is_ether(ty: u8) -> bool {
     )
 }
 
-/// `ether_demux`: to the protocol for its type, the header off.
-fn demux(vnet: &Arc<Vnet>, i: &crate::view::IfView, ety: u16, mut m: Packet) {
+/// `ether_demux`: to the protocol for its type, by `give`, the header off.
+fn demux(
+    vnet: &Arc<Vnet>,
+    i: &crate::view::IfView,
+    ety: u16,
+    mut m: Packet,
+    give: fn(&Arc<Vnet>, Proto, Packet),
+) {
     let ifflags = i.flags;
     // A VLAN other than 0 is `vlan`'s.
     if m.hdr.flags & flags::VLANTAG != 0 && m.hdr.vlan_tag & 0xfff != 0 {
@@ -235,7 +265,7 @@ fn demux(vnet: &Arc<Vnet>, i: &crate::view::IfView, ety: u16, mut m: Packet) {
         _ => return,
     };
     m.data.trim_front(HDR_LEN);
-    netisr::dispatch(vnet, proto, m);
+    give(vnet, proto, m);
 }
 
 /// Sends frame `m`, its header on, out of interface `index` through

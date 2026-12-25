@@ -246,6 +246,18 @@ pub(crate) fn ifioctl(
         | sio::SIOCSLAGGHASH
         | sio::SIOCGLAGGOPTS
         | sio::SIOCSLAGGOPTS => return super::lagg::ioctl(req, arg),
+        sio::SIOCSIFPHYADDR
+        | sio::SIOCSIFPHYADDR_IN6
+        | sio::SIOCDIFPHYADDR
+        | sio::SIOCGIFPSRCADDR
+        | sio::SIOCGIFPDSTADDR
+        | sio::SIOCGIFPSRCADDR_IN6
+        | sio::SIOCGIFPDSTADDR_IN6
+        | sio::GIFGOPTS
+        | sio::GIFSOPTS => return super::gif::ioctl(req, arg),
+        sio::SIOCGTUNFIB | sio::SIOCSTUNFIB if super::gif::is_one(arg) => {
+            return super::gif::ioctl(req, arg);
+        }
         // Another interface's `if_ioctl` takes none of them.
         sio::SIOCSWG | sio::SIOCGWG | sio::SIOCGTUNFIB | sio::SIOCSTUNFIB => {
             return super::wg::ioctl(req, arg);

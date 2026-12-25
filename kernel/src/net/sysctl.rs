@@ -929,6 +929,17 @@ fn lagg_knobs(t: &mut Tree, link: sysctl::NodeId) {
     .expect("a net.link.lagg.lacp sysctl");
 }
 
+/// `net.link.gif` (`if_gif.c`), whose number is the interface's type.
+fn gif_knobs(t: &mut Tree, link: sysctl::NodeId) {
+    let number = Number::Fixed(i32::from(abi::net::IFT_GIF));
+    let gif = t
+        .add_node(link, number, "gif", "Generic Tunnel Interface")
+        .expect("net.link.gif");
+    vknob(t, gif, "max_nesting", "Max nested tunnels", |s| {
+        &s.conf.gif_nesting
+    });
+}
+
 fn node(
     t: &mut Tree,
     parent: sysctl::NodeId,
@@ -1021,6 +1032,14 @@ pub(crate) fn init(s: &Sleepable) {
             "forwarding",
             "Enable IP forwarding between interfaces",
             |s| &s.conf.forwarding,
+        );
+        vknob_n(
+            t,
+            ip,
+            16,
+            "gifttl",
+            "Default TTL value for encapsulated packets",
+            |s| &s.conf.gif_ttl,
         );
         vknob_n(t, ip, 2, "redirect", "Enable sending IP redirects", |s| {
             &s.conf.redirect
@@ -1732,6 +1751,7 @@ pub(crate) fn init(s: &Sleepable) {
         tuntap_knobs(t, root, link);
         vlan_knobs(t, link);
         lagg_knobs(t, link);
+        gif_knobs(t, link);
         bridge_knobs(t, link);
 
         // `net.routetable` (`PF_ROUTE`): `sysctl_rtsock`.
@@ -1883,6 +1903,14 @@ fn inet6(t: &mut Tree, net: sysctl::NodeId) {
         "redirect",
         "Send ICMPv6 redirects for unforwardable IPv6 packets",
         |s| &s.conf6.redirect,
+    );
+    vknob_n(
+        t,
+        ip6,
+        19,
+        "gifhlim",
+        "Default hop limit for encapsulated packets",
+        |s| &s.conf6.gif_hlim,
     );
     t.add_writable(
         ip6,

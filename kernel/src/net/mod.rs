@@ -9,6 +9,7 @@
 
 pub(crate) mod bpf;
 pub(crate) mod bridge;
+mod gif;
 pub(crate) mod ioctl;
 #[cfg(feature = "ktest")]
 mod ktests;
@@ -338,6 +339,7 @@ pub(crate) fn init(s: &Sleepable) {
         timer_kick: ip6_timer_kick,
     });
     inet::init();
+    gif::init();
     inet::reass::set_nmbclusters(mbuf::zone::CLUSTER.limit());
     inet::frag6::set_nmbclusters(mbuf::zone::CLUSTER.limit());
     let now = i64::try_from(crate::time::realtime_ns().unwrap_or(0) / 1_000_000_000).unwrap_or(0);

@@ -1032,7 +1032,13 @@ impl Link for Device {
         }
     }
 
-    fn admit(&self, index: u16, _family: Family, m: &Packet) -> Result<(), Errno> {
+    fn admit(
+        &self,
+        _n: &net::ifnet::Net,
+        index: u16,
+        _family: Family,
+        m: &Packet,
+    ) -> Result<(), Errno> {
         self.route(index, m).map(|_| ())
     }
 

@@ -48,8 +48,10 @@ pub const FLOWLABEL_MASK: u32 = 0x000f_ffff;
 /// The next headers IPv6 handles here (`IPPROTO_*`).
 pub mod proto {
     pub const HOPOPTS: u8 = 0;
+    pub const IPV4: u8 = 4;
     pub const TCP: u8 = 6;
     pub const UDP: u8 = 17;
+    pub const IPV6: u8 = 41;
     pub const ROUTING: u8 = 43;
     pub const FRAGMENT: u8 = 44;
     pub const ESP: u8 = 50;
@@ -57,6 +59,7 @@ pub mod proto {
     pub const ICMPV6: u8 = 58;
     pub const NONE: u8 = 59;
     pub const DSTOPTS: u8 = 60;
+    pub const ETHERIP: u8 = 97;
 }
 
 /// Hop-by-hop and destination option types (`IP6OPT_*`).
@@ -571,6 +574,16 @@ fn deliver(vnet: &Arc<Vnet>, st: &State, mut m: Packet, mut off: usize, mut nxt:
                 return;
             }
             _ => {
+                if matches!(nxt, proto::IPV4 | proto::IPV6 | proto::ETHERIP) {
+                    let Ok(h) = m.header::<Ip6>(0) else {
+                        return;
+                    };
+                    let o = crate::gif::Outer::v6(&h, off);
+                    match crate::gif::input(vnet, m, &o, nxt) {
+                        Some(back) => m = back,
+                        None => return,
+                    }
+                }
                 crate::raw6::input(vnet, m, off, nxt, false);
                 return;
             }

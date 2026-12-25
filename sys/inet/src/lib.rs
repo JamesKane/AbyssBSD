@@ -45,6 +45,9 @@ mod answer;
 pub mod cksum;
 pub mod export;
 pub mod frag6;
+pub mod gif;
+#[cfg(test)]
+mod gif_tests;
 pub mod icmp;
 pub mod icmp6;
 pub mod igmp;

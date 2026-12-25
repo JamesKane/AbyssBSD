@@ -82,6 +82,13 @@ pub mod ifcap {
 /// `IFT_ETHER`, `IFT_LOOP`, `LINK_STATE_UP`.
 pub const IFT_ETHER: u8 = 0x6;
 pub const IFT_LOOP: u8 = 0x18;
+/// `gif`'s options (`GIF_*`): packets outside may be larger than 1280 bytes;
+/// they are taken from any source.
+pub mod gif {
+    pub const NOCLAMP: u32 = 1;
+    pub const IGNORE_SOURCE: u32 = 2;
+}
+
 /// `IFT_PPP` (`tun`), `IFT_L2VLAN`, `IFT_BRIDGE`, `IFT_GIF`.
 pub const IFT_PPP: u8 = 0x17;
 pub const IFT_L2VLAN: u8 = 0x87;
@@ -528,6 +535,11 @@ pub mod sio {
     pub const SIOCGIFMEDIA: u32 = ioc(INOUT, b'i', 56, 48);
     pub const SIOCGIFXMEDIA: u32 = ioc(INOUT, b'i', 139, 48);
     pub const SIOCGIFSTATUS: u32 = ioc(INOUT, b'i', 59, size_of::<Ifstat>());
+    pub const SIOCSIFPHYADDR: u32 = ioc(IN, b'i', 70, size_of::<Ifaliasreq>());
+    pub const SIOCDIFPHYADDR: u32 = ioc(IN, b'i', 73, IFREQ);
+    /// `gif`'s options (`net/if_gif.h`).
+    pub const GIFGOPTS: u32 = ioc(INOUT, b'i', 150, IFREQ);
+    pub const GIFSOPTS: u32 = ioc(IN, b'i', 151, IFREQ);
     pub const SIOCGIFPSRCADDR: u32 = ioc(INOUT, b'i', 71, IFREQ);
     pub const SIOCGIFPDSTADDR: u32 = ioc(INOUT, b'i', 72, IFREQ);
     pub const SIOCGIFFIB: u32 = ioc(INOUT, b'i', 92, IFREQ);
@@ -565,6 +577,7 @@ pub mod sio {
     pub const SIOCGIFNETMASK_IN6: u32 = ioc(INOUT, b'i', 37, IN6IFREQ);
     pub const SIOCDIFADDR_IN6: u32 = ioc(IN, b'i', 25, IN6IFREQ);
     pub const SIOCAIFADDR_IN6: u32 = ioc(IN, b'i', 27, size_of::<In6Aliasreq>());
+    pub const SIOCSIFPHYADDR_IN6: u32 = ioc(IN, b'i', 70, size_of::<In6Aliasreq>());
     pub const SIOCGIFPSRCADDR_IN6: u32 = ioc(INOUT, b'i', 71, IN6IFREQ);
     pub const SIOCGIFPDSTADDR_IN6: u32 = ioc(INOUT, b'i', 72, IN6IFREQ);
     pub const SIOCGIFAFLAG_IN6: u32 = ioc(INOUT, b'i', 73, IN6IFREQ);
@@ -814,6 +827,16 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     ),
     c("SIOCGIFFIB", "sys/sockio.h", sio::SIOCGIFFIB as i64),
     c("SIOCSIFFIB", "sys/sockio.h", sio::SIOCSIFFIB as i64),
+    c("SIOCSIFPHYADDR", "sys/sockio.h", sio::SIOCSIFPHYADDR as i64),
+    c("SIOCDIFPHYADDR", "sys/sockio.h", sio::SIOCDIFPHYADDR as i64),
+    c("GIFGOPTS", "net/if_gif.h", sio::GIFGOPTS as i64),
+    c("GIFSOPTS", "net/if_gif.h", sio::GIFSOPTS as i64),
+    c("GIF_NOCLAMP", "net/if_gif.h", gif::NOCLAMP as i64),
+    c(
+        "GIF_IGNORE_SOURCE",
+        "net/if_gif.h",
+        gif::IGNORE_SOURCE as i64,
+    ),
     c("SIOCGTUNFIB", "sys/sockio.h", sio::SIOCGTUNFIB as i64),
     c("SIOCSTUNFIB", "sys/sockio.h", sio::SIOCSTUNFIB as i64),
     c("SIOCSWG", "dev/wg/if_wg.h", sio::SIOCSWG as i64),
@@ -855,6 +878,11 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
         "SIOCAIFADDR_IN6",
         "netinet6/in6_var.h",
         sio::SIOCAIFADDR_IN6 as i64,
+    ),
+    c(
+        "SIOCSIFPHYADDR_IN6",
+        "netinet6/in6_var.h",
+        sio::SIOCSIFPHYADDR_IN6 as i64,
     ),
     c(
         "SIOCGIFPSRCADDR_IN6",

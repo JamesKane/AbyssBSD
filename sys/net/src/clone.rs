@@ -39,9 +39,10 @@ const MAXUNIT: i32 = 0x7fff;
 /// The cloners, as `SIOCIFGCLONERS` lists them (most recently attached
 /// first: `if_lagg`, `if_bridge` and `if_epair` are modules loaded after the
 /// kernel's own, `vlan`, `tuntap`'s three and `lo`).
-const CLONERS: [&str; 10] = [
+const CLONERS: [&str; 11] = [
     pflog::NAME,
     WG,
+    GIF,
     lagg::NAME,
     "bridge",
     "epair",
@@ -55,8 +56,18 @@ const CLONERS: [&str; 10] = [
 /// `wgname`: made by the `wg` crate, which is above this one.
 pub const WG: &str = "wg";
 
-/// What makes a `wg` interface, of a unit that is taken for it.
+/// What makes a `wg` or `gif` interface, of a unit that is taken for it.
 pub type Make = fn(&Arc<Vnet>, i32, &Ctx) -> Result<String, Errno>;
+
+/// `gifname`: made by the `inet` crate, which is above this one.
+pub const GIF: &str = "gif";
+
+static MAKE_GIF: sync::Once<Make> = sync::Once::new();
+
+/// `gif` interfaces are made by `make`.
+pub fn set_gif(make: Make) {
+    let _ = MAKE_GIF.set(make);
+}
 
 static MAKE_WG: PreemptLock<Option<Make>> = PreemptLock::new(None);
 
@@ -83,6 +94,7 @@ pub fn cloners() -> Vec<&'static str> {
     let is_there = |n: &&str| match *n {
         pflog::NAME => pflog::is_attached(),
         WG => is_wg_attached(),
+        GIF => MAKE_GIF.get().is_some(),
         _ => true,
     };
     CLONERS.iter().copied().filter(is_there).collect()
@@ -434,6 +446,10 @@ pub fn create_with(
     if pflog::is_attached() && matches(pflog::NAME, name) {
         let u = self::unit(vnet, pflog::NAME, unit)?;
         return Ok(pflog::create(vnet, u, ctx.now));
+    }
+    if let Some(make) = MAKE_GIF.get().filter(|_| matches(GIF, name)) {
+        let u = self::unit(vnet, GIF, unit)?;
+        return make(vnet, u, ctx).inspect_err(|_| vnet.free_unit(GIF, u));
     }
     let make = *MAKE_WG.lock();
     if let Some(make) = make.filter(|_| matches(WG, name)) {

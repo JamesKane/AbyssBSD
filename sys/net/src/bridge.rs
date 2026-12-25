@@ -1080,7 +1080,7 @@ impl Bridge {
                 Errno::EBUSY
             });
         }
-        if !matches!(ty, IFT_ETHER | IFT_L2VLAN) {
+        if !matches!(ty, IFT_ETHER | IFT_L2VLAN | IFT_GIF) {
             return Err(Errno::EINVAL);
         }
         // Link-local scope zones must not overlap: with one on the
@@ -1100,7 +1100,8 @@ impl Bridge {
                 }
             }
         }
-        let has_addr = n.by_index(index).is_some_and(|i| !i.addrs.is_empty());
+        // A `gif`'s are not on the bridge's Ethernet.
+        let has_addr = ty != IFT_GIF && n.by_index(index).is_some_and(|i| !i.addrs.is_empty());
         if has_addr {
             if !Conf::get(&vnet.bridge.member_ifaddrs) {
                 return Err(Errno::EINVAL);
@@ -1176,6 +1177,9 @@ impl Bridge {
         n.with_index(index, |i| i.bridge = Some(Arc::clone(self)));
         self.mutecaps(n);
         self.linkcheck(n);
+        if ty == IFT_GIF {
+            return Ok(());
+        }
         if let Err(e) = n.promisc(index, true) {
             self.delete(n, index, false);
             return Err(e);
@@ -1219,7 +1223,7 @@ impl Bridge {
         if !gone {
             let promisc = n
                 .by_index(index)
-                .is_some_and(|i| i.flags & iff::PROMISC != 0);
+                .is_some_and(|i| i.ty != IFT_GIF && i.flags & iff::PROMISC != 0);
             if promisc {
                 let _ = n.promisc(index, false);
             }
@@ -1293,7 +1297,7 @@ impl Bridge {
         if ifs.bridge.is_some() {
             return Err(Errno::EEXIST);
         }
-        if !matches!(ifs.ty, IFT_ETHER | IFT_L2VLAN) {
+        if !matches!(ifs.ty, IFT_ETHER | IFT_L2VLAN | IFT_GIF) {
             return Err(Errno::EINVAL);
         }
         let link = ifs.link.0.clone().ok_or(Errno::EINVAL)?;

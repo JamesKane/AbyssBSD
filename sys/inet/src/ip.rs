@@ -50,8 +50,14 @@ const RTF_BROADCAST: i32 = 0x40_0000;
 pub mod proto {
     pub const ICMP: u8 = 1;
     pub const IGMP: u8 = 2;
+    pub const IPV4: u8 = 4;
     pub const TCP: u8 = 6;
     pub const UDP: u8 = 17;
+    pub const IPV6: u8 = 41;
+    pub const GRE: u8 = 47;
+    pub const MOBILE: u8 = 55;
+    pub const ETHERIP: u8 = 97;
+    pub const PIM: u8 = 103;
 }
 
 /// An IPv4 header (`struct ip`), its fields in host order.
@@ -508,6 +514,12 @@ fn deliver(vnet: &Arc<Vnet>, m: Packet, ip: &Ip) {
         proto::UDP => crate::udp::input4(vnet, m, ip),
         proto::IGMP => crate::igmp::input(vnet, m, ip),
         proto::TCP => crate::tcp::input4(vnet, m, ip),
+        // `encap4_input`'s, a tunnel's or no one's.
+        proto::IPV4 | proto::IPV6 | proto::GRE | proto::MOBILE | proto::ETHERIP | proto::PIM => {
+            if let Some(m) = crate::gif::input(vnet, m, &crate::gif::Outer::v4(ip), ip.p) {
+                crate::raw::input4(vnet, m, ip, true);
+            }
+        }
         _ => crate::raw::input4(vnet, m, ip, false),
     }
 }

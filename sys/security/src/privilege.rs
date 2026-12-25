@@ -310,6 +310,8 @@ pub enum Priv {
     NetDelifaddr = 414,
     /// `PRIV_NET_LAGG`: Administer lagg interface.
     NetLagg = 415,
+    /// `PRIV_NET_GIF`: Administer gif interface.
+    NetGif = 416,
     /// `PRIV_NET_SETIFVNET`: Move interface to vnet.
     NetSetifvnet = 417,
     /// `PRIV_NET_SETLANPCP`: Set LAN priority.

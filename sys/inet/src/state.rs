@@ -284,6 +284,8 @@ pub struct Conf6 {
     pub mld_v2enable: AtomicI32,
     pub mld_v1enable: AtomicI32,
     pub mld_use_allow: AtomicI32,
+    /// `net.inet6.ip6.gifhlim`.
+    pub gif_hlim: AtomicI32,
 }
 
 impl Conf6 {
@@ -330,6 +332,7 @@ impl Conf6 {
             mld_v2enable: AtomicI32::new(1),
             mld_v1enable: AtomicI32::new(1),
             mld_use_allow: AtomicI32::new(1),
+            gif_hlim: AtomicI32::new(30),
         }
     }
 }
@@ -391,6 +394,9 @@ pub struct Conf {
     pub igmp_recvifkludge: AtomicI32,
     /// `net.route.multipath` (`ROUTE_MPATH`, on as in GENERIC).
     pub route_multipath: AtomicI32,
+    /// `net.inet.ip.gifttl`, `net.link.gif.max_nesting`.
+    pub gif_ttl: AtomicI32,
+    pub gif_nesting: AtomicI32,
 }
 
 impl Conf {
@@ -433,6 +439,8 @@ impl Conf {
             igmp_v2enable: AtomicI32::new(1),
             igmp_recvifkludge: AtomicI32::new(1),
             route_multipath: AtomicI32::new(1),
+            gif_ttl: AtomicI32::new(30),
+            gif_nesting: AtomicI32::new(1),
         }
     }
 }
