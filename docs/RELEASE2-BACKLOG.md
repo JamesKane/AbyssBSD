@@ -324,13 +324,14 @@ None exists yet.
 | # | Item | Source | Size |
 |---|---|---|---|
 | N1 | `pf` with NAT as a **loadable module** (module context S7), stock `pfctl`, `rc.d/pf` loads it; the network gate with and without it. **Design accepted 2026-12-22: [PF.md](PF.md)**: F0 to F3, then N2 and N3, then F4 to F6 | R2 §10, §14 | L |
-| N2 | `vlan`, `lagg`, `gif`, `wg` cloned interfaces (`wg` is the large one). **`vlan` done 2026-12-24** ([NET-INTERFACES.md](NET-INTERFACES.md)); next `wg`, `lagg`, `gif` | R2 §10 | M each |
+| N2 | `vlan`, `lagg`, `gif`, `wg` cloned interfaces (`wg` is the large one). **`vlan` and `wg` done 2026-12-24** ([NET-INTERFACES.md](NET-INTERFACES.md); `wg` under overload is open there); next `lagg`, `gif` | R2 §10 | M each |
 | N3 | Bridge spanning tree (`IFBIF_STP` returns `EOPNOTSUPP`) | CD:251 | S-M |
 | N4 | **GELI** (`geom_eli`, crypto(9)) with loader unlock, before an encrypted installer layout. **Done 2026-12-20** for the installer: AES-XTS version 7 providers, the loader's one prompt and key handover, boot attach, `attach`/`detach`/`onetime`, encrypted swap, the CPU's AES instructions; what is left is in INSTALLER.md §3.4 | R2 §10, §5 | L |
 | N5 | FUSE (`fusefs`) | R2 §10 | L |
 | N6 | kyua cases for each pass or listed with a reason | R2 §10 | M |
 | N7 | `nvme` under INTx: admin timeout and recovery queue (controller without MSI-X) | ROADMAP:511-538 | S |
 | N9 | IP options set by a program (`IP_OPTIONS`, `ping -R`) are accepted and not sent, and a router does not act on record route or timestamps in a packet (`ip_insertoptions`, `ip_dooptions`). Found by `pf`'s comparison, 2026-12-22 | PF.md F2 | S-M |
+| N10 | TCP by packets of 1500 bytes between two ends of an `epair` takes 2.5 times FreeBSD's time: the cost of a packet, all along the path; and checksums that FreeBSD leaves out there | [NET-INTERFACES.md §3](NET-INTERFACES.md) | M |
 | N8 | Deviations to close when a program needs them: accept filters, `SO_REUSEPORT_LB`, SCTP and UDP-Lite absent, kTLS software only, `SIGIO`, `MSG_PEEK` control messages | CD:224-253 | S each |
 
 ## 10. Modules (R2 §14)

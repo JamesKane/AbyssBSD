@@ -258,7 +258,7 @@ None of these existed on 2026-12-08; what has been done since is marked. The spl
 | Feature | Why now | Notes |
 |---|---|---|
 | ~~**`pf`, with NAT**~~ **Done 2026-12-23** ([PF.md](PF.md)) | An installed machine on a real network wants a firewall; jails and virtual machines want NAT | FreeBSD's `pfctl` unmodified. The largest item here |
-| **`vlan`, `lagg`, `gif`, `wg`** | Ordinary network setups; `wg` is the VPN people use | Each a cloned interface that `ifconfig` already knows. `vlan` is done; the design of all four is in [NET-INTERFACES.md](NET-INTERFACES.md) |
+| **`vlan`, `lagg`, `gif`, `wg`** | Ordinary network setups; `wg` is the VPN people use | Each a cloned interface that `ifconfig` already knows. `vlan` and `wg` are done; the design of all four is in [NET-INTERFACES.md](NET-INTERFACES.md) |
 | **Bridge spanning tree** | Small, and `bridge` is there | |
 | ~~**GELI**~~ **Done 2026-12-20** for the installer (left: INSTALLER.md §3.4) | The installer's encrypted layout (§5) needs it | Before that layout; the loader must unlock it too |
 | **FUSE** (`fusefs`) | Some desktop software and removable-media file systems use it | |

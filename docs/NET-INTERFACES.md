@@ -7,8 +7,8 @@ network stack they stand on is described in `NETWORKING.md`; bridges, `epair`, `
 | Interface | What is under it | Reference (FreeBSD 15.2) | State |
 |---|---|---|---|
 | `vlan` | an Ethernet interface, a bridge, or a `vlan` | `sys/net/if_vlan.c` | done (§2) |
-| `wg` | UDP, to peers that are found by key | `sys/dev/wg/` (ISC and MIT) | protocol written, interface next (§3) |
-| `lagg` | several Ethernet interfaces | `sys/net/if_lagg.c`, `ieee8023ad_lacp.c` | then: failover, load balance, LACP |
+| `wg` | UDP, to peers that are found by key | `sys/dev/wg/` (ISC and MIT) | done, speed open under overload (§3) |
+| `lagg` | several Ethernet interfaces | `sys/net/if_lagg.c`, `ieee8023ad_lacp.c` | next: failover, load balance, LACP |
 | `gif` | IPv4 or IPv6, protocols 4 and 41, 97 for Ethernet | `sys/net/if_gif.c`, `in_gif.c`, `in6_gif.c` | last |
 
 ## 1. What they share
@@ -57,9 +57,9 @@ notices. `wg(8)` and what else is in `contrib/wireguard-tools` is under the GPL 
 | Stage | What | State |
 |---|---|---|
 | 1 | `lib/data/crypto`: BLAKE2s, X25519, XChaCha20-Poly1305 | done 2026-12-24 |
-| 2 | `sys/wg`: the handshake, pairs of keys, the window of nonces (`noise.rs`), cookies and the limit on handshakes (`cookie.rs`) | done 2026-12-24, host tests only |
-| 3 | The interface: messages, peers, their allowed addresses, timers, the UDP sockets, `SIOCSWG` and `SIOCGWG` | next |
-| 4 | Against FreeBSD 15.2 in a VM, both ways; FreeBSD's tests; speed | |
+| 2 | `sys/wg`: the handshake, pairs of keys, the window of nonces (`noise.rs`), cookies and the limit on handshakes (`cookie.rs`) | done 2026-12-24 |
+| 3 | The interface: messages, peers, their allowed addresses, timers, the UDP sockets, `SIOCSWG` and `SIOCGWG` | done 2026-12-24 |
+| 4 | Against FreeBSD 15.2 in a VM, both ways; FreeBSD's tests; speed | done 2026-12-24; what is open is below |
 
 - **`sys/wg` knows no socket, clock or source of random bytes.** Time and randomness come with each call (`Env`), so
   two sides can be tested against each other on the host.
@@ -70,9 +70,38 @@ notices. `wg(8)` and what else is in `contrib/wireguard-tools` is under the GPL 
   network epoch; either way the pair's reference count is written for each packet.
 - Keys are overwritten when dropped.
 
-The two sides agreeing with each other does not show that they agree with anyone else: that is stage 4's.
+- **A thread for each CPU seals, opens and shakes hands** (`wg_tqg`), and one more has the timers; they start when
+  `if_wg` is loaded. A peer's packets leave and arrive in order, whichever thread finished them.
+
+**Compatibility.** The guest and a FreeBSD 15.2 machine each begin a handshake with the other and exchange pings, whole
+and in fragments; the packets are those that two FreeBSD machines send (`tests/net/scenarios/wg.scn`). What `wg(8)` and
+`ifconfig(8)` show is the same (`tests/diff/scenarios/wg.sh`). 8 of FreeBSD's 10 `if_wg` tests pass; the others need
+`netmap(4)` and a `fail(9)` point. `ifconfig wg0 tunnelfib` is kept and shown, and not used: sockets of the kernel's
+have no routing table of their own yet.
+
+**Speed**, suite `p7.wg` in bhyve, both ends in jails of one guest, 2026-12-24 (three runs a side for the
+first line, one for the others): time against FreeBSD's.
+
+| | Ratio |
+|---|---|
+| TCP through the tunnel, before `epair` had its own queue | 1.19 (1 stream), 1.09 (4) |
+| TCP through the tunnel, since | 1.04, 1.04 |
+| UDP of 64 bytes, as fast as it goes | 0.15 |
+| UDP of 1392 bytes, as fast as it goes | 26 |
+| TCP over the `epair` alone | 2.47 |
+
+- At a steady rate UDP is as good or better: 1392 bytes at up to 2 Gbit/s with at most 0.02% lost (FreeBSD: none), and
+  200 bytes at 1 Gbit/s with 0.1% lost (FreeBSD: 42%).
+- **Open: overload.** Sent far more than can be opened, the threads fill every CPU at a kernel thread's priority, open
+  twice as many packets as FreeBSD's, and leave the program that is to read them no time, so its socket's buffer
+  overflows. FreeBSD's threads, each on its CPU, rest between packets. Lowering the threads' priority while they are
+  busy brought it to 2.3 and cost TCP 10%; choosing a CPU by priority as well as load did not help.
+- **Open: `epair`.** Its thread needs 2.8 times FreeBSD's time for a packet of 1500 bytes, spread over the whole TCP
+  path. 12% of it is checksums, which FreeBSD leaves out between the ends (`if_hwassist`). Backlog N10.
+- The arithmetic itself, 1440 bytes without vector instructions: 1870 ns, FreeBSD's C 1820 ns.
 
 ## 4. Tests
 
 Each has host tests beside it (`vlan_tests.rs`), a scenario whose output is compared with FreeBSD 15.2's
-(`tests/diff/scenarios/vlan.sh`), and FreeBSD's own (`tests/sys/net/if_vlan.sh`).
+(`tests/diff/scenarios/vlan.sh`, `wg.sh`), and FreeBSD's own (`tests/sys/net/if_vlan.sh`, `if_wg.sh`). `wg` also talks to
+a FreeBSD machine (`cargo xtask --remote netdiff --scenario wg`).
