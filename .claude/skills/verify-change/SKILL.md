@@ -16,7 +16,7 @@ exit of a phase (a pushed `exit/<name>` tag runs them).
 3. **Code:** always these two, then the row or rows of the table that match.
 
 ```sh
-export TMPDIR=$PWD/build/tmp; mkdir -p "$TMPDIR"   # /tmp is RAM; QEMU needs this path short, for its sockets
+export TMPDIR=$PWD/build/tmp; mkdir -p "$TMPDIR"   # /tmp is RAM. In a worktree: ~/.cache/claude-tmp/<name>, as QEMU needs it short
 cargo test -p <crate>                              # each crate touched
 cargo xtask check                                  # fmt, clippy for host and both targets, policy, unsafe review
 ```
