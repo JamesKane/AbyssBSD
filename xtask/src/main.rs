@@ -31,6 +31,8 @@ mod multiuser;
 mod net;
 mod netdiff;
 mod nextboot;
+mod package;
+mod package_case;
 mod perf;
 mod pjdfstest;
 mod policy;
@@ -94,6 +96,9 @@ commands:
                                                          try a kernel for one boot on a reference machine's AbyssBSD
                                                          disk (checked by serial number); --keep makes it the
                                                          machine's, --loader replaces the loader
+  package     [--arch <a|all>] [--version V] [--key FILE]
+                                                         the kernel and the loader as packages for pkg(8), and their
+                                                         repository; off FreeBSD, what create.sh makes them from there
   acpidump    --arch <a> [--vmm qemu|bhyve] [--machine M] [--iommu] --out DIR
                                                          capture a VM's ACPI tables
   freebsd-record [--out DIR] [--usb | --shell-vm]        record FreeBSD's device tree in bhyve; --usb: its USB
@@ -170,6 +175,7 @@ fn run() -> Result<()> {
         "kyua-compare" => kyua::cmd_kyua_compare(args),
         "acpidump" => acpidump::cmd(args),
         "deploy" => deploy::cmd(args),
+        "package" => package::cmd(args),
         "check" => test::cmd_check(args),
         "policy" => policy::cmd(args),
         "syscallgen" => syscalls::cmd(args),

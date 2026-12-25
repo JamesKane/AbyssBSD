@@ -502,7 +502,7 @@ fn write_kernel(
 }
 
 /// A tool that comes with rustc.
-fn tool(name: &str) -> Result<PathBuf> {
+pub(crate) fn tool(name: &str) -> Result<PathBuf> {
     let sysroot = util::output(
         Command::new("rustc")
             .args(["--print", "sysroot"])

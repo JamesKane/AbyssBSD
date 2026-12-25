@@ -1143,7 +1143,7 @@ impl Session {
                     let tail = &self.pending[self.pending.len().saturating_sub(TAIL)..];
                     let why = match e {
                         mpsc::RecvTimeoutError::Timeout => {
-                            format!("nothing new for {} s", timeout.as_secs())
+                            format!("not seen in {} s", timeout.as_secs())
                         }
                         mpsc::RecvTimeoutError::Disconnected => "the VM exited".to_owned(),
                     };
