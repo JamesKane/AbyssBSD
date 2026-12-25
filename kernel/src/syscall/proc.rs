@@ -12,6 +12,8 @@ use abi::resource::{
 use sched::Sleepable;
 
 use super::{SysResult, int, process};
+use hal::frame::UserFrame;
+
 use crate::arch::trap::TrapFrame;
 use crate::cred::{Ids, Priv};
 use crate::uaccess::{self, Plain, UserPtr};
@@ -29,10 +31,7 @@ const ARG_MAX: usize = 2 * 256 * 1024;
 pub(super) fn fork(s: &Sleepable, frame: &mut TrapFrame, vfork: bool) -> SysResult {
     let pid = process()?.fork(s, frame, vfork)?;
     // The parent's second value is 0 (the child's is 1).
-    #[cfg(target_arch = "x86_64")]
-    {
-        frame.rdx = 0;
-    }
+    frame.set_second_result(0);
     Ok(u64::from(pid.unsigned_abs()))
 }
 
@@ -68,10 +67,7 @@ pub(super) fn rfork(s: &Sleepable, frame: &mut TrapFrame, flags: u64) -> SysResu
         // changes to the caller alone are not here yet.
         return Err(Errno::EINVAL);
     };
-    #[cfg(target_arch = "x86_64")]
-    {
-        frame.rdx = 0;
-    }
+    frame.set_second_result(0);
     Ok(u64::from(pid.unsigned_abs()))
 }
 
@@ -84,12 +80,9 @@ pub(super) fn pdfork(s: &Sleepable, frame: &mut TrapFrame, fdp: u64, flags: u64)
     let p = process()?;
     let limit = super::io::max_files(&p);
     let (pid, fd) = p.pdfork(s, frame, flags, limit)?;
-    #[cfg(target_arch = "x86_64")]
-    {
-        frame.rdx = 0;
-    }
     // The child runs already; a bad pointer only fails the call.
     UserPtr::<i32>::new(fdp).write(&fd)?;
+    frame.set_second_result(0);
     Ok(u64::from(pid.unsigned_abs()))
 }
 
@@ -131,13 +124,10 @@ pub(super) fn pdrfork(
     let p = process()?;
     let limit = super::io::max_files(&p);
     let (pid, fd) = p.pdrfork(s, frame, how, (pdflags, limit))?;
-    #[cfg(target_arch = "x86_64")]
-    {
-        frame.rdx = 0;
-    }
     // As `pdfork`: the child runs already; a bad pointer only fails the
     // call.
     UserPtr::<i32>::new(fdp).write(&fd)?;
+    frame.set_second_result(0);
     Ok(u64::from(pid.unsigned_abs()))
 }
 

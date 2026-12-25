@@ -51,6 +51,7 @@ pub mod packets;
 pub mod page_table;
 pub mod policy;
 pub mod powerplay;
+pub mod reset;
 pub mod scanout;
 pub mod smc;
 pub mod state;

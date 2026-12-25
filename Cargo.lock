@@ -501,6 +501,7 @@ dependencies = [
  "edid",
  "irq",
  "kms-check",
+ "pci",
  "sched",
  "sync",
  "sysctl",

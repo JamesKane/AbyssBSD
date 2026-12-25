@@ -43,6 +43,127 @@ pub struct TrapFrame {
     pub ss: u64,
 }
 
+/// `PSL_C`: a system call failed.
+const RFLAGS_CARRY: u64 = 1;
+/// `PSL_T`: trap after each instruction.
+const RFLAGS_TRAP: u64 = 1 << 8;
+/// `PSL_I`: interrupts enabled.
+const RFLAGS_INTERRUPTS: u64 = 1 << 9;
+
+impl hal::frame::UserFrame for TrapFrame {
+    const REG_ARGS: usize = 6;
+    const INDIRECT_REG_ARGS: usize = 5;
+    const CAN_STEP: bool = true;
+    const SIGRETURN_ENDS_CALL: bool = false;
+
+    fn user(entry: u64, sp: u64, arg: u64) -> Self {
+        Self {
+            rdi: arg,
+            rip: entry,
+            cs: u64::from(crate::gdt::USER_CS),
+            rflags: RFLAGS_INTERRUPTS,
+            rsp: sp,
+            ss: u64::from(crate::gdt::USER_DS),
+            ..Self::default()
+        }
+    }
+
+    #[inline]
+    fn set_pc(&mut self, pc: u64) {
+        self.rip = pc;
+    }
+
+    #[inline]
+    fn sp(&self) -> u64 {
+        self.rsp
+    }
+
+    #[inline(always)]
+    fn call_number(&self) -> u64 {
+        self.rax
+    }
+
+    #[inline(always)]
+    fn reg_args(&self) -> [u64; hal::frame::MAX_ARGS] {
+        [
+            self.rdi, self.rsi, self.rdx, self.r10, self.r8, self.r9, 0, 0,
+        ]
+    }
+
+    #[inline]
+    fn indirect_call(&self) -> (u64, [u64; hal::frame::MAX_ARGS]) {
+        (
+            self.rdi,
+            [self.rsi, self.rdx, self.r10, self.r8, self.r9, 0, 0, 0],
+        )
+    }
+
+    /// Past the return address.
+    #[inline]
+    fn stack_args(&self) -> u64 {
+        self.rsp.wrapping_add(8)
+    }
+
+    #[inline(always)]
+    fn set_result(&mut self, value: u64) {
+        self.rax = value;
+        self.rflags &= !RFLAGS_CARRY;
+    }
+
+    #[inline]
+    fn set_error(&mut self, number: u32) {
+        self.rax = u64::from(number);
+        self.rflags |= RFLAGS_CARRY;
+    }
+
+    #[inline]
+    fn second_result(&self) -> u64 {
+        self.rdx
+    }
+
+    #[inline]
+    fn set_second_result(&mut self, value: u64) {
+        self.rdx = value;
+    }
+
+    /// `syscall` is 2 bytes; `rax` still holds the number.
+    #[inline]
+    fn restart_call(&mut self) {
+        self.rip = self.rip.wrapping_sub(2);
+    }
+
+    /// The child's second value is 1 (`x86_set_fork_retval`), and it does
+    /// not take the step along (`copy_thread`).
+    fn fork_child(&mut self) {
+        self.rax = 0;
+        self.rdx = 1;
+        self.rflags &= !(RFLAGS_CARRY | RFLAGS_TRAP);
+    }
+
+    /// A zero return address ends the unwinding.
+    fn start_thread(&mut self, entry: u64, arg: u64, top: u64) -> Option<u64> {
+        self.rbp = 0;
+        self.rsp = top.wrapping_sub(8);
+        self.rip = entry;
+        self.rdi = arg;
+        Some(self.rsp)
+    }
+
+    fn set_step(&mut self, on: bool) -> bool {
+        let was = self.rflags & RFLAGS_TRAP != 0;
+        if on {
+            self.rflags |= RFLAGS_TRAP;
+        } else {
+            self.rflags &= !RFLAGS_TRAP;
+        }
+        on && !was
+    }
+
+    /// All of it is in the frame's flags.
+    #[inline(always)]
+    fn sync_step(&self) {}
+}
+
 global_asm!(
     r#"
     .section .text.trap, "ax"

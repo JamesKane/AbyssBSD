@@ -58,6 +58,7 @@ use crate::proc::{Exit, Mode, Process, Suspension};
 use crate::time::Wait;
 use crate::uaccess::{Plain, UserPtr};
 use crate::uthread::UserThread;
+use hal::frame::UserFrame;
 
 // SAFETY: integers only, padding explicit (`abi-check` holds the C layout).
 unsafe impl Plain for Siginfo {}
@@ -1317,10 +1318,8 @@ pub(crate) fn user_return(frame: &mut TrapFrame) -> bool {
     // Nothing to do, nearly always: the work is kept out of line, so a
     // system call's way out is this test.
     let rewritten = sched::current().ast_pending() && user_return_work(frame);
-    // A debugger's single step, for the thread going out (arm64 arms it
-    // per CPU).
-    #[cfg(target_arch = "aarch64")]
-    crate::arch::user::sync_step(frame.spsr);
+    // A debugger's single step, for the thread going out.
+    frame.sync_step();
     rewritten
 }
 

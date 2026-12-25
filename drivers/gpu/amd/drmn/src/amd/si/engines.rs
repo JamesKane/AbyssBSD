@@ -9,7 +9,7 @@
 //! - `dev.drmn.N.si_engines` (write): 0 makes the checks only, which only
 //!   read; 1 to 10 makes the checks and then the steps up to that one, and
 //!   turns everything off again unless that was the last. One run that
-//!   writes per boot, and none after power management has run: it refuses a
+//!   writes per boot or reset ([`super::reset`]), and none after power management has run: it refuses a
 //!   GPU that is not as it was at power on. Power management may be started
 //!   on engines that are up ([`super::power`]).
 //! - `dev.drmn.N.si_engines_try` (write): 1 has each ring move or write
@@ -223,11 +223,11 @@ impl InterruptSink for Sink {
 
 /// One D700's engines.
 pub(crate) struct SiEngines {
-    aperture: Weak<Aperture>,
+    pub(super) aperture: Weak<Aperture>,
     name: String,
     turn: Arc<Turn>,
     /// The GPU's power management, which goes before the engines do.
-    power: Arc<SiPower>,
+    pub(super) power: Arc<SiPower>,
     display: Arc<SiDisplay>,
     /// Whoever has the turn has it out.
     state: SpinLock<Engines>,
@@ -297,8 +297,19 @@ impl SiEngines {
         }
     }
 
-    fn log(&self, args: core::fmt::Arguments<'_>) {
+    pub(super) fn log(&self, args: core::fmt::Arguments<'_>) {
         bus::manager().log(format_args!("{}: engines: {args}", self.name));
+    }
+
+    /// Whether the steps are made without a wait before each.
+    pub(super) fn starts_by_itself(&self) -> bool {
+        // Relaxed: read by the thread that has the turn, as it is written.
+        self.by_itself.load(Ordering::Relaxed)
+    }
+
+    /// The runs that follow are asked for one by one.
+    pub(super) fn wait_before_steps(&self) {
+        self.by_itself.store(false, Ordering::Relaxed);
     }
 
     fn put(&self, engines: Engines) {
@@ -346,8 +357,9 @@ impl SiEngines {
         Some(shared)
     }
 
-    /// Takes back what [`SiEngines::share`] gave, once the engines are off.
-    fn unshare(&self, gpu: &Aperture) {
+    /// Takes back what [`SiEngines::share`] gave, once the engines are off or
+    /// are to be reset.
+    pub(super) fn unshare(&self, gpu: &Aperture) {
         gpu.pci().set_bus_master(false);
         gpu.clear_sink();
         let shared = self.shared.lock().take();
@@ -458,24 +470,32 @@ impl SiEngines {
         if !self.turn.take() {
             return;
         }
+        let mut engines = core::mem::take(&mut *self.state.lock());
+        if !self.bring_up(s, &mut engines) {
+            self.put(engines);
+            self.turn.give();
+        }
+    }
+
+    /// [`SiEngines::start`] with the turn. Whether programs have the engines,
+    /// and the turn with them.
+    pub(super) fn bring_up(&self, s: &Sleepable, engines: &mut Engines) -> bool {
         let began = sched::now_ns();
         // Relaxed: the runs below are this thread's.
         self.by_itself.store(true, Ordering::Relaxed);
-        let mut engines = core::mem::take(&mut *self.state.lock());
-        self.run(s, &mut engines, Some(Step::DmaRings));
+        self.run(s, engines, Some(Step::DmaRings));
         let given = matches!(engines, Engines::Up(_))
             && self.power.start(s)
-            && self.begin_render(s, &mut engines);
+            && self.begin_render(s, engines);
         if !given {
-            self.turn_off(s, &mut engines);
-            self.put(engines);
-            self.turn.give();
+            self.turn_off(s, engines);
         }
         self.log(format_args!(
             "{} after {} ms",
             if given { "started" } else { "NOT started" },
             sched::now_ns().saturating_sub(began) / 1_000_000
         ));
+        given
     }
 
     /// Tries the engines out, if they are up.
@@ -687,7 +707,7 @@ impl SiEngines {
     /// Does `work` on a new kernel thread, when it is this GPU's turn: now,
     /// or not at all. It answers whether to keep
     /// the turn; if so it has put the engines back itself.
-    fn on_a_thread(
+    pub(super) fn on_a_thread(
         self: &Arc<Self>,
         work: impl FnOnce(&Self, &Sleepable, &mut Engines) -> bool + Send + 'static,
     ) -> Result<(), Errno> {
@@ -826,6 +846,10 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, engines: &Arc<
             })
         },
     );
+    let e = Arc::clone(engines);
+    sysctl::add_trigger_with(t, node, "si_reset", super::reset::HELP, move |n| {
+        super::reset::request(&e, n)
+    });
     let e = Arc::clone(engines);
     sysctl::add_trigger_with(
         t,

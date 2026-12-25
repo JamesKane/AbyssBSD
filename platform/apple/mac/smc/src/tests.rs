@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::vec::Vec;
 
-use crate::policy::{Curve, FALL_STEP, Floor, Limit, OFF_SAMPLES};
+use crate::policy::{Curve, FALL_BAND, FALL_STEP, Floor, Limit, OFF_SAMPLES, RISE_STEP};
 use crate::smc::{Backend, Clock, Key, MmioIo, PortIo, RETIRE_AFTER, Smc, SmcError};
 use crate::value;
 
@@ -361,12 +361,12 @@ const MAC_PRO: Floor = Floor {
     fwmin: 790,
     top: 2600,
     gpu: Curve {
-        start: 45,
-        full: 65,
+        start: 66,
+        full: 76,
     },
     cpu: Curve {
-        start: 55,
-        full: 80,
+        start: 78,
+        full: 88,
     },
 };
 
@@ -376,13 +376,16 @@ fn c(deg: i32) -> Option<i32> {
 
 #[test]
 fn the_floor_follows_the_hottest_sensor_of_each_class() {
-    // Undriven D700s idling at 59-60 C: 790 + 1810 * 15/20.
+    // Where the SMC holds the GPUs under macOS, 68 C at some 1150 rpm.
     assert_eq!(
-        MAC_PRO.demand(MAC_PRO.gpu, &[c(59), c(60)]),
-        790 + 1810 * 15 / 20
+        MAC_PRO.demand(MAC_PRO.gpu, &[c(67), c(68)]),
+        790 + 1810 * 2 / 10
     );
-    assert_eq!(MAC_PRO.demand(MAC_PRO.gpu, &[c(40), c(44)]), 790);
-    assert_eq!(MAC_PRO.demand(MAC_PRO.gpu, &[c(70), c(50)]), 2600);
+    // By parts of a degree.
+    assert_eq!(MAC_PRO.demand(MAC_PRO.gpu, &[Some(68_500)]), 1242);
+    assert_eq!(MAC_PRO.demand(MAC_PRO.gpu, &[c(60), c(66)]), 790);
+    assert_eq!(MAC_PRO.demand(MAC_PRO.gpu, &[c(76), c(50)]), 2600);
+    assert_eq!(MAC_PRO.demand(MAC_PRO.cpu, &[c(81), c(70)]), 1333);
     // A failed, 0 C or 127 C reading is hot.
     assert_eq!(MAC_PRO.demand(MAC_PRO.cpu, &[c(40), None]), 2600);
     assert_eq!(MAC_PRO.demand(MAC_PRO.cpu, &[Some(0)]), 2600);
@@ -394,8 +397,8 @@ fn the_floor_follows_the_hottest_sensor_of_each_class() {
 }
 
 #[test]
-fn the_floor_rises_at_once_and_falls_slowly() {
-    let hot = [c(70)];
+fn the_floor_rises_at_once_to_the_top_and_falls_slowly() {
+    let hot = [c(76)];
     let cool = [c(40)];
     let (f, w) = MAC_PRO.step(Some(790), &hot, &cool);
     assert_eq!((f, w), (2600, true));
@@ -414,8 +417,34 @@ fn the_floor_rises_at_once_and_falls_slowly() {
     assert_eq!(samples, (2600 - 790_u32).div_ceil(FALL_STEP));
     // Within the band it holds.
     let near = MAC_PRO.gpu.start + 1;
-    let (f, _) = MAC_PRO.step(Some(900), &[c(near)], &cool);
-    assert_eq!(f, 900);
+    let (f, _) = MAC_PRO.step(Some(1000), &[c(near)], &cool);
+    assert_eq!(f, 1000);
+}
+
+#[test]
+fn the_floor_rises_by_steps_and_a_flicker_is_hardly_heard() {
+    let cool = [c(40)];
+    let warm = [c(70)];
+    let demand = MAC_PRO.demand(MAC_PRO.gpu, &warm);
+    let (mut floor, mut samples) = (790, 0);
+    while floor < demand {
+        let (next, write) = MAC_PRO.step(Some(floor), &warm, &cool);
+        assert!(write && next - floor <= RISE_STEP);
+        floor = next;
+        samples += 1;
+    }
+    assert_eq!(floor, demand);
+    assert_eq!(samples, (demand - 790).div_ceil(RISE_STEP));
+    // One reading in ten a degree higher, as the logs have it.
+    let still = MAC_PRO.demand(MAC_PRO.gpu, &[c(68)]);
+    let mut floor = still;
+    for n in 0..200 {
+        let gpu = if n % 10 == 0 { c(69) } else { c(68) };
+        floor = MAC_PRO.step(Some(floor), &[gpu], &cool).0;
+        assert!((still..=still + FALL_BAND + RISE_STEP).contains(&floor));
+    }
+    // A sensor that fails is not waited for.
+    assert_eq!(MAC_PRO.step(Some(790), &[None], &cool), (2600, true));
 }
 
 #[test]
@@ -595,13 +624,21 @@ fn set(m: &FakeMmio, k: &[u8; 4], v: &[u8]) {
 }
 
 #[test]
-fn a_cold_boot_raises_the_floor_from_the_gpus() {
+fn the_floor_rises_with_the_gpus() {
     let m = FakeMmio::new(Keys::mac_pro());
     let mach = machine(&m);
+    let f = mach.floor.as_ref().unwrap();
+    // GPU dies at 62.0 and 62.6 C, as undriven ones idle.
+    mach.floor_tick(f);
     assert_eq!(min_speed(&m), 790);
-    mach.floor_tick(mach.floor.as_ref().unwrap());
-    // GPU dies at 62.0 and 62.6 C: 790 + 1810 * 17/20.
-    assert_eq!(min_speed(&m), 790 + 1810 * 17 / 20);
+    // One at 71.5 C: 790 + 1810 * 5.5/10 is asked for, by steps.
+    set(&m, b"TG1D", &[71, 0x80]);
+    mach.floor_tick(f);
+    assert_eq!(min_speed(&m), 790 + RISE_STEP);
+    for _ in 0..40 {
+        mach.floor_tick(f);
+    }
+    assert_eq!(min_speed(&m), 1785);
 }
 
 #[test]
@@ -630,6 +667,7 @@ fn turning_the_policy_off_restores_the_firmware_minimum() {
     let m = FakeMmio::new(Keys::mac_pro());
     let mach = machine(&m);
     let f = mach.floor.as_ref().unwrap();
+    set(&m, b"TG1D", &[71, 0]);
     mach.floor_tick(f);
     assert!(min_speed(&m) > 790);
     mach.set_floor_enabled(f, false);

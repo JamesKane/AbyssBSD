@@ -3099,6 +3099,39 @@ The second level cache's sizes changed nothing, so they stay as the reference ha
 
 **The Mac's default kernel since 2026-12-24** is `be340c4c`, with both. The whole of `glrate` on it: scattered reads over 256 MiB 2.16 Gfetch/s, the heavy mix 22.78 frames a second for 25 s and then 21.86 (not looked into; the GPU was at 64 °C and level 3), the others as in the first table within 2 per cent. The geometric mean against macOS is 1.23, and nothing is more than 1 per cent behind. jellyfish makes 6,905 FPS, no faults.
 
+### 18.40 Resetting a GPU that hangs, in parts (begun 2026-12-24)
+
+Goal: a program that hangs the GPU loses its own work and nothing else. Until this is done a hang takes the GPU
+off the bus until a power off (18.31).
+
+**What the reference does for these chips.** It has no reset of one ring and no soft reset: the whole chip is
+reset by a write to the PCI configuration space (`si_gpu_pci_config_reset`), the video BIOS initialises it
+again (`asic_init`), and every part is started again with video memory taken as lost.
+
+**Part 1, the reset (`amdgpu::si::reset`): built, tested on the host only.** The same order, with three
+differences:
+
+- The engines are not turned off first. Stopping the run list controller after a fault hung the card (18.30).
+- After the reset the configuration space is asked whether the chip is back, and gets its contents again if they
+  were cleared, before any register is read: a register read that nothing answers can reset this machine.
+- **The memory module's number is carried over.** Both D700s' BIOS images say module 0 in the firmware-info
+  table (offset 0x58), and have memory timings for modules 1 and 2 only. With the image as it is the
+  initialisation table finds no match and programs the last timings there are, those of module 2 at 2,000 MHz,
+  while the memory runs at its boot clock. On the running machine the number noted in `BIOS_SCRATCH_4` is 2, so
+  whoever initialised the chip at power on gave it. The reset reads that note first and puts the number in its
+  copy of the image. Run on a model of the registers, the table then leaves all seven timing registers as they
+  were read on the machine, for both GPUs; without it, none of them. The reference does not do this.
+
+The model answers what the table waits for and otherwise holds what is written, so it shows the order, the end
+and the values, not that the hardware accepts them.
+
+**Part 2, the driver's half (`drmn`'s `si::reset`): built, not yet run.** `dev.drmn.N.si_reset` 1 resets a GPU
+that no program has, and 2 starts it again too. The engines and power management then count as untouched. A GPU
+with a picture is refused.
+
+**Left:** the runs on the Mac (a healthy GPU first, then one hung on purpose); the render node recovering in
+place; the GPU with the monitor.
+
 ## 19. Review of `drivers/gpu` against this design (2026-12-09)
 
 Method: every path this document names was checked against the tree, every crate's dependencies and size

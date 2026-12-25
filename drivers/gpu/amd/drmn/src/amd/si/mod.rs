@@ -14,6 +14,7 @@ pub(crate) mod engines;
 mod modes;
 pub(crate) mod power;
 pub(crate) mod render;
+mod reset;
 
 use alloc::vec::Vec;
 

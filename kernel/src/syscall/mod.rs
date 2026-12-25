@@ -60,6 +60,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use abi::errno::Errno;
 use abi::syscall::{SLOT_COUNT, Slot, Sysno, lookup};
+use hal::frame::{MAX_ARGS, UserFrame};
 use sched::Sleepable;
 
 use crate::arch;
@@ -69,15 +70,14 @@ use crate::proc::Process;
 /// What a system call returns.
 pub(crate) type SysResult = Result<u64, Errno>;
 
-/// A decoded call: its number and up to `sy_narg` arguments (the most
-/// any call takes is 8).
+/// A decoded call: its number and up to `sy_narg` arguments.
 #[derive(Clone, Copy, Debug)]
 struct Call {
     number: u64,
     /// The call `number` names, if it is one (`sysent`'s entry), looked up
     /// once.
     live: Option<&'static abi::syscall::SyscallInfo>,
-    args: [u64; 8],
+    args: [u64; MAX_ARGS],
     /// How many of `args` the call takes (`sy_narg`).
     narg: usize,
 }
@@ -103,7 +103,7 @@ impl Call {
         Self {
             number,
             live,
-            args: [0; 8],
+            args: [0; MAX_ARGS],
             narg,
         }
     }
@@ -130,29 +130,11 @@ pub(crate) fn narg_of(code: u32) -> usize {
 /// `f` is another thread's frame (a debugger asks): arguments on its stack
 /// are read with `read`, from its address space, and are zero where that
 /// fails.
-pub(crate) fn args_of(f: &TrapFrame, read: impl Fn(u64) -> Option<u64>) -> [u64; 8] {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let (number, regs): (u64, &[u64]) =
-            if f.rax == Sysno::Syscall as u64 || f.rax == Sysno::SyscallQuad as u64 {
-                (f.rdi, &[f.rsi, f.rdx, f.r10, f.r8, f.r9])
-            } else {
-                (f.rax, &[f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9])
-            };
-        decode_from(f, &mut Ok(()), number, regs, |va| {
-            read(va).ok_or(Errno::EFAULT)
-        })
-        .args
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        let _ = read;
-        decode(f, &mut Ok(())).args
-    }
+pub(crate) fn args_of(f: &TrapFrame, read: impl Fn(u64) -> Option<u64>) -> [u64; MAX_ARGS] {
+    decode(f, &mut Ok(()), |va| read(va).ok_or(Errno::EFAULT)).args
 }
 
 /// Reads a word of the caller's own stack.
-#[cfg(target_arch = "x86_64")]
 fn own_stack(va: u64) -> Result<u64, Errno> {
     crate::uaccess::UserPtr::<u64>::new(va)
         .read()
@@ -166,58 +148,51 @@ fn narg(number: u64) -> usize {
 }
 
 /// The call in `f` (`cpu_fetch_syscall_args`): `syscall(2)` and
-/// `__syscall(2)` take the real number as their first argument. Past the
-/// six argument registers the rest are on the user stack, after the
-/// return address; `EFAULT` if they cannot be read.
-#[cfg(target_arch = "x86_64")]
+/// `__syscall(2)` take the real number as their first argument. Arguments
+/// past the registers are on the user stack, read with `read`; `EFAULT` if
+/// they cannot be.
 #[inline(always)]
-fn decode(f: &TrapFrame, fetched: &mut Result<(), Errno>) -> Call {
-    if f.rax == Sysno::Syscall as u64 || f.rax == Sysno::SyscallQuad as u64 {
-        return decode_from(
-            f,
-            fetched,
-            f.rdi,
-            &[f.rsi, f.rdx, f.r10, f.r8, f.r9],
-            own_stack,
-        );
-    }
-    // The common call: the six registers, whole, and nothing to read.
-    let (live, narg) = Call::entry(f.rax);
-    if narg > 6 {
-        return decode_from(
-            f,
-            fetched,
-            f.rax,
-            &[f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9],
-            own_stack,
-        );
-    }
-    Call {
-        number: f.rax,
-        live,
-        args: [f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9, 0, 0],
-        narg,
-    }
-}
-
-/// [`decode`] for an indirect call or one with arguments on the stack:
-/// call `number`, whose first arguments are `regs`.
-#[cfg(target_arch = "x86_64")]
-#[cold]
-fn decode_from(
+fn decode(
     f: &TrapFrame,
     fetched: &mut Result<(), Errno>,
-    number: u64,
-    regs: &[u64],
     read: impl Fn(u64) -> Result<u64, Errno>,
 ) -> Call {
+    let number = f.call_number();
+    if number != Sysno::Syscall as u64 && number != Sysno::SyscallQuad as u64 {
+        // The common call: the registers, whole, and nothing to read.
+        let (live, narg) = Call::entry(number);
+        if narg <= TrapFrame::REG_ARGS {
+            return Call {
+                number,
+                live,
+                args: f.reg_args(),
+                narg,
+            };
+        }
+    }
+    decode_rest(f, fetched, read)
+}
+
+/// [`decode`] for an indirect call or one with arguments on the stack.
+#[cold]
+fn decode_rest(
+    f: &TrapFrame,
+    fetched: &mut Result<(), Errno>,
+    read: impl Fn(u64) -> Result<u64, Errno>,
+) -> Call {
+    let number = f.call_number();
+    let (number, args, regs) =
+        if number == Sysno::Syscall as u64 || number == Sysno::SyscallQuad as u64 {
+            let (number, args) = f.indirect_call();
+            (number, args, TrapFrame::INDIRECT_REG_ARGS)
+        } else {
+            (number, f.reg_args(), TrapFrame::REG_ARGS)
+        };
     let mut call = Call::numbered(number);
-    call.args[..regs.len()].copy_from_slice(regs);
-    for (i, arg) in call.args[regs.len()..call.narg.max(regs.len())]
-        .iter_mut()
-        .enumerate()
-    {
-        match read(f.rsp.wrapping_add(8 + 8 * i as u64)) {
+    call.args = args;
+    let last = call.narg.max(regs);
+    for (i, arg) in call.args[regs..last].iter_mut().enumerate() {
+        match read(f.stack_args().wrapping_add(8 * i as u64)) {
             Ok(v) => *arg = v,
             Err(_) => *fetched = Err(Errno::EFAULT),
         }
@@ -225,63 +200,13 @@ fn decode_from(
     call
 }
 
-#[cfg(target_arch = "aarch64")]
-#[inline(always)]
-fn decode(f: &TrapFrame, _fetched: &mut Result<(), Errno>) -> Call {
-    let indirect = f.x[8] == Sysno::Syscall as u64 || f.x[8] == Sysno::SyscallQuad as u64;
-    let number = if indirect { f.x[0] } else { f.x[8] };
-    let (live, narg) = Call::entry(number);
-    let mut args = [0; 8];
-    if indirect {
-        args.copy_from_slice(&f.x[1..9]);
-    } else {
-        args.copy_from_slice(&f.x[..8]);
-    }
-    Call {
-        number,
-        live,
-        args,
-        narg,
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
+/// Puts a call's outcome into its frame (`cpu_set_syscall_retval`).
 fn encode(f: &mut TrapFrame, r: SysResult) {
-    const CARRY: u64 = 1;
     match r {
         Err(Errno::EJUSTRETURN) => {}
-        // `syscall` is 2 bytes; rax still holds the number.
-        Err(Errno::ERESTART) => f.rip -= 2,
-        Ok(v) => {
-            f.rax = v;
-            f.rflags &= !CARRY;
-        }
-        Err(e) => {
-            f.rax = u64::from(e.get().unsigned_abs());
-            f.rflags |= CARRY;
-        }
-    }
-}
-
-#[cfg(target_arch = "aarch64")]
-fn encode(f: &mut TrapFrame, r: SysResult) {
-    const CARRY: u64 = 1 << 29;
-    match r {
-        Err(Errno::EJUSTRETURN) => {}
-        // `svc` is 4 bytes; x8 and the arguments are as they were.
-        Err(Errno::ERESTART) => f.elr -= 4,
-        Ok(v) => {
-            // The second result (`td_retval[1]`), 0 for every call here.
-            // libc's `vfork` computes `x0 & (x1 - 1)`, so a stale x1
-            // garbles the parent's pid.
-            f.x[0] = v;
-            f.x[1] = 0;
-            f.spsr &= !CARRY;
-        }
-        Err(e) => {
-            f.x[0] = u64::from(e.get().unsigned_abs());
-            f.spsr |= CARRY;
-        }
+        Err(Errno::ERESTART) => f.restart_call(),
+        Ok(v) => f.set_result(v),
+        Err(e) => f.set_error(e.get().unsigned_abs()),
     }
 }
 
@@ -290,7 +215,7 @@ fn encode(f: &mut TrapFrame, r: SysResult) {
 #[inline(never)]
 fn decode_again(f: &TrapFrame, fetched: &mut Result<(), Errno>) -> Call {
     *fetched = Ok(());
-    decode(f, fetched)
+    decode(f, fetched, own_stack)
 }
 
 /// The `kernel_hooks!` system-call hook (`syscallenter`, `syscallret`).
@@ -301,7 +226,7 @@ pub(crate) fn entry(frame: &mut TrapFrame) {
     // nothing (it came from user mode).
     let s = unsafe { Sleepable::assume() };
     let mut fetched = Ok(());
-    let mut call = decode(frame, &mut fetched);
+    let mut call = decode(frame, &mut fetched, own_stack);
     let code = u32::try_from(call.number).unwrap_or(u32::MAX);
     // Where a debugger finds the registers while the thread is in here;
     // and whether ktrace or a debugger traces the process, looked up once
@@ -343,7 +268,7 @@ pub(crate) fn entry(frame: &mut TrapFrame) {
             Some(e) => Err(e),
             None => {
                 // A number with no name here goes back as it is.
-                encode_error_number(frame, error);
+                frame.set_error(error.cast_unsigned());
                 Err(Errno::EJUSTRETURN)
             }
         },
@@ -363,7 +288,7 @@ pub(crate) fn entry(frame: &mut TrapFrame) {
     };
     // The debugger's second value too (`td_retval[1]`).
     if let Some((0, retval)) = answered {
-        set_second_result(frame, retval[1]);
+        frame.set_second_result(retval[1]);
     }
     let (error, retval) = match ret {
         Ok(v) => (0, v),
@@ -384,51 +309,13 @@ pub(crate) fn entry(frame: &mut TrapFrame) {
         || ((code == Sysno::Ptrace as u32 || code == Sysno::Pdptrace as u32)
             && crate::ptrace::current_traced())
     {
-        crate::ptrace::syscall_exit(&s, error, [retval, second_result(frame)]);
+        crate::ptrace::syscall_exit(&s, error, [retval, frame.second_result()]);
         // A traced `vfork` parent waits for its child here, after its
         // debugger has seen the fork (`ast_vfork`).
         crate::proc::vfork_wait(&s);
         crate::ptrace::vfork_done(&s);
     }
     hal::irq::mask();
-}
-
-/// Sets the second result register (`td_retval[1]`).
-fn set_second_result(f: &mut TrapFrame, v: u64) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        f.rdx = v;
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        f.x[1] = v;
-    }
-}
-
-/// Returns error number `n` as it is, named or not (`cpu_set_syscall_retval`).
-fn encode_error_number(f: &mut TrapFrame, n: i32) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        f.rax = u64::from(n.cast_unsigned());
-        f.rflags |= 1;
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        f.x[0] = u64::from(n.cast_unsigned());
-        f.spsr |= 1 << 29;
-    }
-}
-
-/// The second result register as the call left it (`td_retval[1]`).
-fn second_result(f: &TrapFrame) -> u64 {
-    #[cfg(target_arch = "x86_64")]
-    {
-        f.rdx
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        f.x[1]
-    }
 }
 
 fn run(s: &Sleepable, frame: &mut TrapFrame, call: &Call) -> Result<Option<u64>, Errno> {
@@ -828,7 +715,7 @@ pub(crate) fn remote(s: &Sleepable, code: u32, args: &[u64]) -> abi::ptrace::Ptr
         return ret;
     };
     let mut call = Call::numbered(number);
-    let n = args.len().min(8);
+    let n = args.len().min(MAX_ARGS);
     call.args[..n].copy_from_slice(&args[..n]);
     let saved = crate::uthread::UserThread::with_current(|t| {
         t.dbg.frame.load(core::sync::atomic::Ordering::Acquire)
@@ -846,7 +733,7 @@ pub(crate) fn remote(s: &Sleepable, code: u32, args: &[u64]) -> abi::ptrace::Ptr
     match run(s, &mut frame, &call) {
         Ok(Some(v)) => {
             ret.sr_retval[0] = v;
-            ret.sr_retval[1] = second_result(&frame);
+            ret.sr_retval[1] = frame.second_result();
         }
         Ok(None) | Err(Errno::EJUSTRETURN) => {
             crate::ptrace::frame_replaced(&frame);
