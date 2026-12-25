@@ -63,8 +63,13 @@ const fn smc(name: &'static str, value: V, why: &'static str) -> DeviceProperty 
     }
 }
 
-/// `MacPro6,1`'s SMC properties: the fan floor curve fitted to macOS's
-/// fan from a power-off (the fork's `50a46e98369f`), and the limit keys.
+/// `MacPro6,1`'s SMC properties: the fan floor's curve and the limit keys.
+///
+/// The curve starts where the SMC itself holds the machine under macOS (GPUs
+/// at 67 to 70 °C, the CPU at 80 to 82, at some 1150 rpm), so that it is
+/// as quiet as there, and is steep above. The fork's (`50a46e98369f`), GPUs
+/// from 45 to 65 and the CPU from 55 to 80, was for GPUs without a driver, in a
+/// shelf: they never levelled off.
 pub const MACPRO6_1: &[DeviceProperty] = &[
     smc("apple,fan-floor-fan", V::Integer(0), MACPRO_FAN_WHY),
     // The firmware's own `F0Mn`, which a warm reboot does not reset.
@@ -83,7 +88,7 @@ pub const MACPRO6_1: &[DeviceProperty] = &[
     ),
     smc(
         "apple,fan-floor-gpu-range",
-        V::Integers(&[45, 65]),
+        V::Integers(&[66, 76]),
         MACPRO_FAN_WHY,
     ),
     smc(
@@ -93,7 +98,7 @@ pub const MACPRO6_1: &[DeviceProperty] = &[
     ),
     smc(
         "apple,fan-floor-cpu-range",
-        V::Integers(&[55, 80]),
+        V::Integers(&[78, 88]),
         MACPRO_FAN_WHY,
     ),
     // The limit (`flt`, 0 to 100), its GPU step and its CPU step.

@@ -11,7 +11,9 @@
 //! linearly from the firmware minimum at `start` °C to the top at `full`
 //! °C, from its hottest sensor; a failed read, or one at or below 0 °C or
 //! at or above 127 °C (the SMC's "absent" values), counts as hot (spec §04
-//! item 4). The floor rises at once and falls by at most
+//! item 4). The floor rises by at most [`RISE_STEP`] rpm a sample, so that
+//! a reading that flickers is not heard, and at once to the top when a
+//! class asks for that (the fork's always rises at once). It falls by at most
 //! [`FALL_STEP`] rpm a sample, once demand is [`FALL_BAND`] below it, and
 //! all the way back to the firmware minimum once demand is there (the
 //! fork's first rule left it up to [`FALL_BAND`] above for good; it took
@@ -29,6 +31,10 @@
 
 /// Seconds between samples, for both.
 pub const INTERVAL_S: u64 = 2;
+/// The most the floor rises in one sample, rpm, short of the top: from the
+/// Mac Pro's firmware minimum to its top in 74 s, where its heatsink takes
+/// minutes to warm.
+pub const RISE_STEP: u32 = 50;
 /// The most the floor falls in one sample, rpm.
 pub const FALL_STEP: u32 = 50;
 /// How far below the floor demand must be before it falls, rpm.
@@ -71,7 +77,7 @@ impl Floor {
         for r in readings {
             match *r {
                 Some(m) if m > 0 && m < 127_000 => {
-                    hottest = Some(hottest.map_or(m / 1000, |h| h.max(m / 1000)));
+                    hottest = Some(hottest.map_or(m, |h| h.max(m)));
                 }
                 // Failed or "absent": hot.
                 _ => return self.top,
@@ -80,14 +86,18 @@ impl Floor {
         let Some(t) = hottest else {
             return self.fwmin;
         };
-        if t <= curve.start {
+        let (start, full) = (
+            curve.start.saturating_mul(1000),
+            curve.full.saturating_mul(1000),
+        );
+        if t <= start {
             self.fwmin
-        } else if t >= curve.full || curve.full <= curve.start {
+        } else if t >= full || full <= start {
             self.top
         } else {
             let span = u64::from(self.top.saturating_sub(self.fwmin));
-            let num = u64::try_from(t - curve.start).unwrap_or(0);
-            let den = u64::try_from(curve.full - curve.start).unwrap_or(1);
+            let num = u64::try_from(t - start).unwrap_or(0);
+            let den = u64::try_from(full - start).unwrap_or(1);
             self.fwmin + u32::try_from(span * num / den).unwrap_or(0)
         }
     }
@@ -108,8 +118,10 @@ impl Floor {
         // The band keeps the floor from hunting, except on the way back to
         // the firmware minimum: with the band rule alone a raised floor
         // stops up to FALL_BAND above it for good (fwmin 790, floor 890).
-        let next = if demand > floor {
+        let next = if demand >= self.top {
             demand
+        } else if demand > floor {
+            demand.min(floor.saturating_add(RISE_STEP))
         } else if demand + FALL_BAND < floor || (demand == self.fwmin && floor > demand) {
             demand.max(floor.saturating_sub(FALL_STEP))
         } else {
