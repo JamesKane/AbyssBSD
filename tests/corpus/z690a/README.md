@@ -20,3 +20,5 @@ The card as the firmware leaves it, before any driver starts it, read by AbyssBS
 discovery table and the registers of the bus interface, host data path, interrupt handler, security processor, power
 firmware, translation hubs, display (all six pipes) and graphics. The display shows 2560x1440 on pipe 0. The video
 BIOS was read too (`vbios_dump`: 43,520 bytes, `113-D5270300-KXT`); it is AMD's and is not kept here.
+
+`navi22-start.txt` is the log of its first start by hand, each step in turn, with the clocks and temperatures at rest.

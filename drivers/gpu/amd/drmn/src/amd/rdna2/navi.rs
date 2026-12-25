@@ -98,7 +98,19 @@ impl Amd {
         let r = training::train(&w, &memory, place, &mut kept, &pause);
         *self.training.lock() = kept;
         self.log(format_args!("memory: training {r:?}, {place:x?}"));
+        self.log_display(gpu, "after the training");
         r.map(|_| ()).map_err(Stopped::Training)
+    }
+
+    /// Logs whether pipe 0's timing generator runs, which the start of the
+    /// chip may stop.
+    fn log_display(&self, gpu: &Aperture, when: &str) {
+        /// `OTG0_OTG_CONTROL`: bit 0 enables it, bit 16 says that it runs.
+        const CONTROL: usize = 0x1_4004;
+        self.log(format_args!(
+            "display: pipe 0's control {:#010x} {when}",
+            Bar5(gpu).read32(CONTROL)
+        ));
     }
 
     /// Starts the secure OS unless it runs, then brings the security
@@ -124,6 +136,7 @@ impl Amd {
             "PSP: secure OS {}",
             if started { "started" } else { "runs already" }
         ));
+        self.log_display(gpu, "after the secure OS's start");
         psp::bring_up(
             gpu,
             parts.contents,
@@ -197,7 +210,8 @@ impl Amd {
         let table = power::table(&image).map_err(Unmanaged::Power)?;
         let link = link(gpu).unwrap_or(power::Link::new(1, 1));
         self.log(format_args!(
-            "SMU: firmware {}.{}, power table from the video BIOS, {link:?}",
+            "SMU: firmware {}.{}.{}, power table from the video BIOS, {link:?}",
+            (version >> 16) & 0xff,
             (version >> 8) & 0xff,
             version & 0xff
         ));
@@ -214,6 +228,7 @@ impl Amd {
         self.log(format_args!(
             "SMU: manages the clocks; features {features:#x}"
         ));
+        self.log_display(gpu, "after the power management's start");
         Ok(())
     }
 

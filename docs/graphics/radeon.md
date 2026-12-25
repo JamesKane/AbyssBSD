@@ -165,7 +165,7 @@ Tests: `tests/graphics/amd{render,sync,prime,vram,hang}.c`, `kmsflip.c`; capture
 
 ## 13. Navi 22
 
-The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **Identifying the card and reading its registers work on it; the start below has not run.**
+The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **The start below works on the card up to its engines, by hand; the picture goes dark in it, and nothing draws yet.**
 
 | Block | Against the Radeon 610M |
 |---|---|
@@ -186,5 +186,7 @@ Each step of the start is a trigger beside them, and does the ones before it tha
 2. `psp`: the training of the GDDR6 memory, if the video BIOS asks for it (`navi/training.rs`; the long one overwrites the first 32 MiB, which are kept and put back), and the secure OS, both only if the bootloader still waits for them; the table of contents; the power firmware; then the trusted memory zone.
 3. `gc_fw`: the engines' firmware and the RLC's autoload, then power management. The power table comes from the video BIOS (data tables 15 and 2). Not allowed: switching graphics power off when idle, gating the hub's and video's power, link deep sleep.
 4. `engines`: the graphics ring, eight compute rings and one DMA engine, each tested. The register bus is remapped first for the addresses Mesa uses.
+
+After the start the card idles at 500 MHz and 19 W with all 30 power features asked for; graphics, eight compute queues and the DMA engine pass their tests (`tests/corpus/z690a/abyssbsd/navi22-start.txt`). The display's timing generator is then off (`OTG0_OTG_CONTROL` `0x1300`, `0x11301` before), its mode and address unchanged; `psp` and `gc_fw` log it after each part.
 
 `memory_place` logs where video memory is, how much the window reaches, and what the training would use; it writes nothing but the index registers. `metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. `chip_reset` resets the whole chip ("mode 1", by the power firmware or else the security processor), runs the video BIOS's initialisation and starts the engines again; the memory's contents are lost and the display stays dark. The second DMA engine and the display are not driven.
