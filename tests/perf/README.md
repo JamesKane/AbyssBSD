@@ -273,6 +273,7 @@ two speeds, a factor of two apart, on both systems. Results from before do not c
 
 Suite `p7.pf` is the same with `pf` loaded and a short rule set that keeps state
 (docs/PF.md §8), on both systems. In `p7.pfoff` it is loaded and not enabled.
+Suite `p7.wg` is `iperf3` through a `wg` tunnel between two jails of the guest (docs/NET-INTERFACES.md §3).
 
 `iperf3` is FreeBSD's package (3.22, its SHA-256 recorded in `xtask/src/perf/p7.rs`), the same
 build in both guests and on the server; it is not part of base, so the bench disk carries the

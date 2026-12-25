@@ -1,0 +1,29 @@
+# WireGuard with FreeBSD's own wg(4): the guest begins a handshake and pings
+# through the tunnel, then has its interface made anew, without knowing where
+# the peer is, and the peer begins one.
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 190: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 176) GUEST.1001 > RAW.1002: UDP, length 148
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 134: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 120) RAW.1002 > GUEST.1001: UDP, length 92
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 170: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 156) GUEST.1001 > RAW.1002: UDP, length 128
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 74: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 60) RAW.1002 > GUEST.1001: UDP, length 32
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 170: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 156) RAW.1002 > GUEST.1001: UDP, length 128
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 170: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 156) GUEST.1001 > RAW.1002: UDP, length 128
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 170: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 156) RAW.1002 > GUEST.1001: UDP, length 128
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 1494: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1480) GUEST.1001 > RAW.1002: UDP, length 1452
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 1494: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1480) GUEST.1001 > RAW.1002: UDP, length 1452
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 314: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 300) GUEST.1001 > RAW.1002: UDP, length 272
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 1494: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1480) RAW.1002 > GUEST.1001: UDP, length 1452
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 1494: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1480) RAW.1002 > GUEST.1001: UDP, length 1452
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 314: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 300) RAW.1002 > GUEST.1001: UDP, length 272
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 190: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 176) RAW.1002 > GUEST.1001: UDP, length 148
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 134: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 120) GUEST.1001 > RAW.1002: UDP, length 92
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 1114: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1100) RAW.1002 > GUEST.1001: UDP, length 1072
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 74: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 60) GUEST.1001 > RAW.1002: UDP, length 32
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 1114: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1100) GUEST.1001 > RAW.1002: UDP, length 1072
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 1114: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1100) RAW.1002 > GUEST.1001: UDP, length 1072
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 1114: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1100) GUEST.1001 > RAW.1002: UDP, length 1072
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 1494: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1480) RAW.1002 > GUEST.1001: UDP, length 1452
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 1494: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1480) RAW.1002 > GUEST.1001: UDP, length 1452
+RAW-MAC > GUEST-MAC, ethertype IPv4 (0x0800), length 314: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 300) RAW.1002 > GUEST.1001: UDP, length 272
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 1494: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1480) GUEST.1001 > RAW.1002: UDP, length 1452
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 1494: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 1480) GUEST.1001 > RAW.1002: UDP, length 1452
+GUEST-MAC > RAW-MAC, ethertype IPv4 (0x0800), length 314: (tos 0x0, ttl 64, id _, offset 0, flags [none], proto UDP (17), length 300) GUEST.1001 > RAW.1002: UDP, length 272
