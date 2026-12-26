@@ -343,7 +343,7 @@ pub(super) fn fexecve(
 /// `getrusage(who, rusage)`.
 pub(super) fn getrusage(s: &Sleepable, who: u64, rusage: u64) -> SysResult {
     let t = UserThread::current().ok_or(Errno::ESRCH)?;
-    let ru = crate::kinfo::getrusage(s, t.process(), &t, int(who))?;
+    let ru = crate::usage::getrusage(s, t.process(), &t, int(who))?;
     UserPtr::<Rusage>::new(rusage).write(&ru)?;
     Ok(0)
 }

@@ -109,6 +109,21 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             }),
         )
         .expect("kern.signosys");
+        t.add_writable(
+            kern,
+            Number::Fixed(34),
+            "logsigexit",
+            "Log processes quitting on abnormal signals to syslog(3)",
+            0,
+            Value::Int(alloc::boxed::Box::new(|| {
+                i32::from(LOGSIGEXIT.load(Relaxed))
+            })),
+            sysctl::int_writer(|v| {
+                LOGSIGEXIT.store(v != 0, Relaxed);
+                Ok(())
+            }),
+        )
+        .expect("kern.logsigexit");
         let q = t
             .add_node(kern, Number::Auto, "sigqueue", "POSIX real time signal")
             .expect("kern.sigqueue");

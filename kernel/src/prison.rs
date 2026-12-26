@@ -1109,37 +1109,6 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         )
         .expect("kern.securelevel");
 
-        t.add_handler(
-            k,
-            Number::Auto,
-            "msgbuf",
-            "Contents of kernel message buffer",
-            alloc::sync::Arc::new(|rest: &[i32], out: &mut Vec<u8>| {
-                if !rest.is_empty() {
-                    return Err(sysctl::ReadError::Invalid);
-                }
-                crate::fs::priv_check(crate::cred::Priv::Msgbuf)
-                    .map_err(sysctl::ReadError::Failed)?;
-                out.extend_from_slice(&crate::console::msgbuf());
-                Ok(())
-            }),
-        )
-        .expect("kern.msgbuf");
-        t.add_writable(
-            k,
-            Number::Fixed(34),
-            "logsigexit",
-            "Log processes quitting on abnormal signals to syslog(3)",
-            0,
-            Value::Int(alloc::boxed::Box::new(|| {
-                i32::from(crate::signal::LOGSIGEXIT.load(Ordering::Relaxed))
-            })),
-            sysctl::int_writer(|v| {
-                crate::signal::LOGSIGEXIT.store(v != 0, Ordering::Relaxed);
-                Ok(())
-            }),
-        )
-        .expect("kern.logsigexit");
         let sec = t
             .add_node(root, Number::Auto, "security", "Security")
             .expect("security");

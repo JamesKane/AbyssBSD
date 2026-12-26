@@ -8,6 +8,7 @@
 //! - [`job`]: what stops a process or holds its threads, and what its
 //!   parent has yet to hear.
 //! - [`signal`]: the dispositions, and the signals waiting for delivery.
+//! - [`usage`]: what threads and processes have used, and its sums.
 //!
 //! Behavior reference: sys/kern/kern_sig.c, sys/kern/kern_thread.c,
 //! sys/kern/kern_exit.c.
@@ -20,3 +21,4 @@ extern crate alloc;
 pub mod family;
 pub mod job;
 pub mod signal;
+pub mod usage;

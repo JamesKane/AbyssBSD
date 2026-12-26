@@ -436,7 +436,7 @@ pub(crate) struct Waited {
     pub(crate) trapped: bool,
     /// An exited child's usage and its children's; none for a stop or a
     /// continue (`report_alive_proc` leaves the `rusage` zero).
-    pub(crate) usage: Option<(crate::kinfo::Usage, crate::kinfo::Usage)>,
+    pub(crate) usage: Option<(process::usage::Usage, process::usage::Usage)>,
 }
 
 impl Waited {
@@ -452,7 +452,7 @@ impl Waited {
 
     fn exited(c: &Process) -> Self {
         Self {
-            usage: Some(crate::kinfo::exit_usage(c)),
+            usage: Some(crate::usage::exit_usage(c)),
             ..Self::new(c, c.status.load(Ordering::Relaxed))
         }
     }
@@ -813,7 +813,7 @@ pub(crate) struct Process {
     /// others look into it ([`ExecHold`]).
     exec_gate: ExecGate,
     /// What its reaped children used, theirs included (`p_cru`).
-    pub(crate) child_usage: SpinLock<crate::kinfo::Usage>,
+    pub(crate) child_usage: SpinLock<process::usage::Usage>,
 }
 
 /// Whether a process is in `execve` or changing its credential
@@ -1268,7 +1268,7 @@ impl Process {
                 traced: AtomicBool::new(false),
                 trace: SpinLock::new(crate::ptrace::Tracing::default()),
                 trace_wait: WaitQueue::new(),
-                child_usage: SpinLock::new(crate::kinfo::Usage::default()),
+                child_usage: SpinLock::new(process::usage::Usage::default()),
             }
         });
         crate::prison::proc_joined(&p.cred());
@@ -1821,7 +1821,7 @@ impl Process {
     fn bank_current_usage(&self) {
         self.dead_runtime
             .fetch_add(sched::current_runtime(), Ordering::Relaxed);
-        let (user, sys) = crate::kinfo::thread_times(&sched::current());
+        let (user, sys) = crate::usage::thread_times(&sched::current());
         self.dead_times[0].fetch_add(user, Ordering::Relaxed);
         self.dead_times[1].fetch_add(sys, Ordering::Relaxed);
         let (v, i) = sched::current().context_switches();
@@ -3147,7 +3147,7 @@ impl Process {
                         }
                         Some(Collected::Reaped(_)) => {
                             crate::signal::dequeue_child(self, c.pid);
-                            crate::kinfo::reaped(self, &c);
+                            crate::usage::reaped(self, &c);
                             crate::event::proc_reaped(&c);
                         }
                     }
@@ -3426,7 +3426,7 @@ impl Drop for ProcDesc {
             // Its use goes to whoever closed the descriptor, as FreeBSD's
             // `proc_reap` adds it to the reaping thread's process.
             if let Some(me) = Process::current() {
-                crate::kinfo::reaped(&me, p);
+                crate::usage::reaped(&me, p);
             }
             crate::event::proc_reaped(p);
         }

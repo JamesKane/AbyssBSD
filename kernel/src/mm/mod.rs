@@ -21,6 +21,7 @@ mod heap;
 pub(crate) mod held;
 pub(crate) mod kmem;
 pub(crate) mod kstack;
+pub(crate) mod owner;
 pub(crate) mod pageout;
 pub(crate) mod space;
 
