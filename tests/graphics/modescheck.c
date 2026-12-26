@@ -8,6 +8,7 @@
  *  - a display that sleeps has no pipe on;
  *  - a second pipe, into an HDMI port with nothing on it, runs beside the first, and goes
  *    on and off without the first missing a frame.
+ * A driver without dev.drmn.0.checksum is not asked for the sizes and checksums.
  * cc -o modescheck modescheck.c -I/usr/local/include -I/usr/local/include/libdrm -L/usr/local/lib -ldrm
  * Usage: modescheck /dev/dri/card1 [seconds to show each mode, 0] */
 #include <sys/types.h>
@@ -60,8 +61,14 @@ static char *text(const char *name) {
 	return t;
 }
 
+/* Whether the driver sums up its frames and describes its pipes. */
+static int reports(void) {
+	return !sysctlbyname("dev.drmn.0.checksum", 0, &(size_t){ 0 }, 0, 0);
+}
+
 /* The checksum itself, without the frame's number. */
 static char *checksum(void) {
+	if (!reports()) return "";
 	char *s = text("dev.drmn.0.checksum"), *p = strchr(s, ' ');
 	if (p) p = strchr(p + 1, ' ');
 	return p ? p : s;
@@ -158,17 +165,17 @@ int main(int argc, char **argv) {
 			double t1 = now();
 			char want[64];
 			snprintf(want, sizeof want, ": %dx%d (total %dx%d)", w, h, mode->htotal, mode->vtotal);
-			if (!strstr(text("dev.drmn.0.display"), want)) complain("the driver shows something else");
+			if (reports() && !strstr(text("dev.drmn.0.display"), want)) complain("the driver shows something else");
 			flip(crtc, a.fb); flip(crtc, a.fb);
 			char *first = checksum();
 			double t2 = now(); int n = 0;
 			for (; n < 60 && !flip(crtc, n & 1 ? a.fb : b.fb); n++) ;
 			double rate = n / (now() - t2);
 			flip(crtc, b.fb); flip(crtc, b.fb);
-			if (!strcmp(first, checksum())) complain("two pictures, one checksum");
+			if (reports() && !strcmp(first, checksum())) complain("two pictures, one checksum");
 			if (rate < hz * 0.99 || rate > hz * 1.01) complain("the wrong rate");
 			drmModeSetCrtc(fd, crtc, 0, 0, 0, 0, 0, 0);
-			if (strstr(text("dev.drmn.0.display"), "pipe ")) complain("off, and a pipe is on");
+			if (reports() && strstr(text("dev.drmn.0.display"), "pipe ")) complain("off, and a pipe is on");
 			if (drmModeSetCrtc(fd, crtc, a.fb, 0, 0, &c->connector_id, 1, mode)) complain("does not wake");
 			flip(crtc, a.fb); flip(crtc, a.fb);
 			if (strcmp(first, checksum())) complain("another checksum after a sleep");

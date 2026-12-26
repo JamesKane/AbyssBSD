@@ -68,6 +68,16 @@ fn dump(a: &Amd) -> Result<(), Errno> {
 /// the start.
 pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
     crate::amd::rdna2::publish_work(t, node, a);
+    let screen = Arc::clone(a);
+    let _ = t.add_value(
+        node,
+        sysctl::Number::Auto,
+        "events",
+        "The display's frames, and how often it ran out of pixels",
+        sysctl::Value::Str(alloc::boxed::Box::new(move |out| {
+            out.push_str(&screen.screen_events());
+        })),
+    );
     if !crate::debug_enabled() {
         return;
     }

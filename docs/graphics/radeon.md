@@ -165,7 +165,7 @@ Tests: `tests/graphics/amd{render,sync,prime,vram,hang}.c`, `kmsflip.c`; capture
 
 ## 13. Navi 22
 
-The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **Programs draw with the card (Mesa `radeonsi`), started by hand; the picture goes dark in the start, and further triggers bring the console back on a DisplayPort monitor. A last one makes it a graphics card with a screen for programs, which is written and has not run on the card.**
+The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **Programs draw with the card (Mesa `radeonsi`), started by hand; the picture goes dark in the start, and further triggers bring the console back on a DisplayPort monitor. A last one makes it a graphics card with a screen for programs, on which Sway runs.**
 
 | Block | Against the Radeon 610M |
 |---|---|
@@ -207,9 +207,11 @@ Triggers, each logging what it did: `display_state` (reads only), `display_fw` (
 
 On the card (`navi22-display.txt`) the console came back at 2560x1440 and 60.000 Hz over four lanes of 2.7 Gbit/s, and again after each of three times off, in 0.35 s. With the memory's clock held the idle card takes about 42 W, against 19 W with the display dark. No other mode, output or monitor was tried.
 
-**The graphics card** (`drmn/src/amd/rdna2/navi_card.rs`; trigger `graphics_card`, which does every step of the start itself) has one screen and the render node in one, in place of the firmware framebuffer's card. **It has not run on the card yet.**
+**The graphics card** (`drmn/src/amd/rdna2/navi_card.rs`; trigger `graphics_card`, which does every step of the start itself) has one screen and the render node in one, in place of the firmware framebuffer's card.
 
 - *Modes:* the monitor's, no bigger than the firmware's picture, within the pipe's clock, carried by the link, and with rows that are a multiple of 256 bytes. What is wanted is kept apart from what runs (`si/modes.rs`, shared with the D700), and the console comes back in the firmware's mode. In a mode with shorter lines the pipe starts a frame, and fetches its first lines, more lines ahead: as long as in the firmware's mode.
-- *Frames:* a program's buffer is shown where it is in video memory if it is in rows; the plane offers no other layout, and refuses a tiled or compressed buffer. One in system memory is copied to one of two surfaces before the 48 MiB mark. Buffers within the window have 84 MiB. The frame's start interrupt stays on.
+- *Frames:* a program's buffer is shown where it is in video memory if it is in rows; the plane offers no other layout, and refuses a tiled or compressed buffer. One in system memory is copied to one of two surfaces before the 48 MiB mark, which takes 14 ms at 2560x1440: too long for the fast modes. So a large buffer that may be shared goes past the window when the window is full. Buffers within the window have 84 MiB. The frame's start interrupt stays on. `dev.drmn.<unit>.events` counts the frames, and how often the pipe was found to have run out of pixels.
 - *Plugs:* the DisplayPort outputs' lines interrupt, and a thread looks every second as well. A monitor that comes back, on either output, gets the picture again, and programs are told. A mode that does not come up is tried four times.
 - If only the display fails to start, there is a render node without it. A chip reset is refused while there is a card.
+
+On the card (`navi22-card.txt`, kernel of 2026-12-25): all ten modes of the monitor, 640x480 to 2560x1440 at 144 Hz, each set in about 0.1 s, the pipe never dry. Sway shows a new picture in every frame at 60, 120 and 144 Hz, and jellyfish in a window draws 28,000 frames a second. Not tried: a cable pulled, the second DisplayPort output, detaching the driver.

@@ -6,6 +6,7 @@
 //!
 //! The display reads rows only, which is what the card's plane tells programs.
 
+use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
@@ -101,6 +102,8 @@ pub(crate) struct Screen {
     dark: AtomicU32,
     /// Another mode is wanted than the one that runs.
     asked: AtomicBool,
+    /// How often the pipe was found to have run out of pixels while shown.
+    dry: AtomicU32,
 }
 
 impl core::fmt::Debug for Screen {
@@ -197,6 +200,8 @@ impl Screen {
                 self.put(gpu, modes.surface());
             }
         };
+        // How the mode went that ends here.
+        self.look_dry(gpu);
         let began = sched::now_ns();
         self.counts.store(false, Ordering::Release);
         let set = amd.ready_transmitters(gpu).and_then(|()| {
@@ -210,6 +215,8 @@ impl Screen {
             modes.end(&mode);
             // A frame that came meanwhile.
             show(&modes);
+            // A blank pipe says so of itself.
+            pipe::clear_dry(&Bar5(gpu));
         }
         self.counts.store(runs, Ordering::Release);
         if runs {
@@ -268,6 +275,15 @@ impl Screen {
         self.dark.store(0, Ordering::Release);
         let _ = self.follow(s, true);
         true
+    }
+
+    /// Counts it if the pipe ran out of pixels since the last look.
+    fn look_dry(&self, gpu: &Aperture) {
+        let w = Bar5(gpu);
+        if self.counts.load(Ordering::Acquire) && pipe::ran_dry(&w) {
+            self.dry.fetch_add(1, Ordering::AcqRel);
+            pipe::clear_dry(&w);
+        }
     }
 
     fn place(&self, picture: &Picture<'_>) -> Option<(u64, u32)> {
@@ -408,6 +424,22 @@ impl Display for Screen {
 }
 
 impl Amd {
+    /// The frames told of, and how often the pipe ran out of pixels: once at
+    /// the most between two looks.
+    pub(crate) fn screen_events(&self) -> String {
+        let Some(screen) = self.screen.lock().clone() else {
+            return "no screen".into();
+        };
+        if let Ok(gpu) = self.gpu() {
+            screen.look_dry(&gpu);
+        }
+        alloc::format!(
+            "{} frames, {} underruns",
+            self.irq.frames(),
+            screen.dry.load(Ordering::Acquire)
+        )
+    }
+
     /// Starts the engines and the display and makes them one graphics card, in
     /// place of the firmware framebuffer's. If only the display fails, there
     /// is a render node without it.
@@ -478,6 +510,7 @@ impl Amd {
             counts: AtomicBool::new(false),
             dark: AtomicU32::new(0),
             asked: AtomicBool::new(false),
+            dry: AtomicU32::new(0),
         });
         // Whatever runs: a link that does not come up is tried again later.
         let _ = screen.set(self, gpu, true);

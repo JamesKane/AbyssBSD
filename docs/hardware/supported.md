@@ -29,7 +29,7 @@ Evidence is one of:
 | QEMU `virt` with edk2 (Arm; QEMU 11 or later for the tests) | Supported | CI: `aarch64`, `aarch64-shell`, `aarch64-multiuser`, `aarch64-net`, `aarch64-el2`, `aarch64-smmu` |
 | Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7 | Supported | Installed on an NVMe; performance suites, 2026-12-07; graphical installer from a stick with UFS, ZFS and encrypted ZFS, 2026-12-21; 2026-12-24: all 24 CPUs, network, glmark2 |
 | Orange Pi 6 Plus (CIX P1) | Supported | Installed on an NVMe; performance suites, November 2026; kyua, 2026-12-03; the Otorongo desktop, 2026-12-20; 2026-12-24: every device, the GPU, Sway |
-| Core i7-12700KF, MSI PRO Z690-A | Partly | Boots from a SATA SSD with the network up, 2026-11-25. Not part of any suite. Its Radeon RX 6750 XT is started by hand, draws, and shows the console on a DisplayPort monitor |
+| Core i7-12700KF, MSI PRO Z690-A | Partly | Boots from a SATA SSD with the network up, 2026-11-25. Not part of any suite. Its Radeon RX 6750 XT is started by hand and runs Sway on a DisplayPort monitor, up to 2560x1440 at 144 Hz |
 | Dell OptiPlex 3060 | Partly | Runs from the USB stick, 2026-12-24: network, graphics, processor clock, temperature sensor, SMBus, TPM. Its disk has only been read. No install: none is approved on it |
 | Ryzen 7 9700X, ASRock B650E Taichi Lite | Not verified | Surveyed from Linux only |
 | Mac Pro (Late 2013) | Partly | Runs from a USB disk: network, the fan policy, 30 minutes of full processor load in the open, Sway on a D700, 2026-12-24 to 25. Not installed on its internal disk ([macpro.md](macpro.md)) |
