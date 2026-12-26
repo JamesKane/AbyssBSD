@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! The platform against the Radxa Dragon Q8B's own tables.
 
+extern crate std;
+
+use std::format;
+
 use acpi_platform::{FirmwareIdentity, PlatformSource};
 use acpi_tables::Sdt;
 
@@ -41,4 +45,21 @@ fn other_firmware_keeps_nothing() {
     id.oem_revision = 0x7280;
     assert!(PLATFORM.kept_smmus(&id).is_empty());
     assert!(PLATFORM.kept_smmus(&FirmwareIdentity::default()).is_empty());
+}
+
+/// The board's walk gives the four sensor controllers, at the devicetree's
+/// addresses, and nothing else that no device stands for.
+#[test]
+fn the_sensors_are_the_devicetrees() {
+    let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+    let agents = PLATFORM.extract(&mut i, &mut h, &[]).description.agents;
+    assert_eq!(agents, crate::TSENS);
+    let dts = include_str!("../../../../../docs/hardware/radxa-dragon-q8b/dumps/dt/live.dts");
+    for a in &agents {
+        let [(tm, _), (config, 8)] = *a.windows else {
+            panic!("two windows: {a:?}");
+        };
+        let reg = format!("reg = <0x00 {tm:#x} 0x00 0x1ff 0x00 {config:#x} 0x00 0x08>;");
+        assert!(dts.contains(&reg), "{reg}");
+    }
 }

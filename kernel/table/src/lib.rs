@@ -164,6 +164,7 @@ pub static AARCH64: &[DriverDecl] = drivers![
     cdnc_i2c::DRIVER,
     rx8803::DRIVER,
     rts5453::DRIVER,
+    tsens::DRIVER,
 ];
 
 /// The x86_64 kernel's platforms (docs/drivers/modules.md §10, docs/drivers/modules.md §10.1): Intel Macs, matched

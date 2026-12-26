@@ -961,7 +961,8 @@ impl Driver for AcpiBus {
                 Vec::new(),
             );
         }
-        // Firmware agents the platform description names: their window is their one resource.
+        // What the platform description names and the namespace does not: the windows are the
+        // resources.
         for a in &agents {
             let id = cx.add_child(
                 Ident::AcpiChild {
@@ -969,11 +970,14 @@ impl Driver for AcpiBus {
                     desc: a.desc,
                 },
                 None,
-                alloc::vec![Resource::Memory {
-                    base: a.base,
-                    len: a.len,
-                    prefetchable: false,
-                }],
+                a.windows
+                    .iter()
+                    .map(|&(base, len)| Resource::Memory {
+                        base,
+                        len,
+                        prefetchable: false,
+                    })
+                    .collect(),
             );
             added.push((agent_path(a.class), id, Vec::new(), Vec::new()));
         }

@@ -88,8 +88,7 @@ pub const EXTRA_MEMORY: &[(&str, u64, u64, &str)] = &[(
 pub const PD_AGENT: devtree::platform::FirmwareAgent = devtree::platform::FirmwareAgent {
     class: "sky1_pd",
     desc: "CIX Sky1 SCMI power domains (Trusted Firmware)",
-    base: 0x8438_0000,
-    len: 128,
+    windows: &[(0x8438_0000, 128)],
 };
 
 /// Devices that need an agent's power domain on before their registers may be touched, and

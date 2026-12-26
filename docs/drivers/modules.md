@@ -373,7 +373,7 @@ matches on a board. A platform never holds code that runs against hardware.
 |---|---|
 | `name` | In diagnostics and edge origins (`cix-sky1`) |
 | `applies` | Whether this firmware is this platform's, by identity or a present namespace object. Required |
-| `extract` | The vendor tables read into `Extracted`: a `Description` (clocks, resets, resource names, links, reserved memory, shared ranges, firmware agents, power domains, power sequences, extra memory), plus malformed and unresolved entries |
+| `extract` | The vendor tables read into `Extracted`: a `Description` (clocks, resets, resource names, links, reserved memory, shared ranges, agents (what no namespace device stands for, by its register windows), power domains, power sequences, extra memory), plus malformed and unresolved entries |
 | `osi` | `_OSI` changes, applied before the DSDT loads |
 | `properties` | Typed device properties (`DeviceProperty { hid, name, value, why }`), static data |
 | `kept_smmus` | SMMUv3s the IORT lists but firmware keeps for itself, by register base |
@@ -412,6 +412,7 @@ Rules:
 |---|---|---|
 | `platform/cix/sky1/description` | A present `CIXA1019` | CIX's `CLKT`, `RSTL`, `RSNL`, `DLKL`, `RSVL` tables and vendor `_DSD` names, shared ranges, power sequences |
 | `platform/apple/mac/description` | Macs with Apple's EFI | `_OSI("Darwin")` (dropping the Windows strings) for Apple's SMBIOS makers; SMC (`APP0001`) fan sensor keys, curve and limits for `MacPro6,1` |
+| `platform/qualcomm/sc8280xp/description` | Qualcomm's root table for the chip | The SMMUv3 its hypervisor keeps; the four temperature sensor controllers, which no ACPI device stands for |
 
 The `asmc` driver (`platform/apple/mac/smc`) implements the fan-floor policy from those properties;
 with none, the SMC's own curve runs.

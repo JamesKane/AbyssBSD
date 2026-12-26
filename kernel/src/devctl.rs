@@ -523,6 +523,39 @@ pub(crate) mod ktests {
     }
 
     ktest! {
+        /// Children added by name whose units were only the lowest free
+        /// keep them too: each comes back as itself, in any order.
+        fn devctl_detached_named_children_keep_their_units() {
+            let s = cx();
+            let m = bus::manager();
+            let d2 = open(&s, b"devctl2").unwrap();
+            let ask = |req: u32, name: &str| d2.ioctl(&s, req, &mut devreq(name, 0));
+            let add = || {
+                let id = m.add_child(&s, m.root(), bus::Ident::Nexus("ktserved"), None, alloc::vec![], &[]);
+                m.wait_idle(&s);
+                (id, m.nameunit(id, &s).unwrap())
+            };
+            let (a, b) = (add(), add());
+            assert_ne!(a.1, b.1);
+            for _ in 0..2 {
+                for (_, name) in [&a, &b] {
+                    assert_eq!(ask(DEV_DETACH, name), Ok(()));
+                }
+                for (id, name) in [&b, &a] {
+                    assert_eq!(m.lookup(name, &s), Some(*id));
+                    assert_eq!(ask(DEV_ATTACH, name), Ok(()));
+                    assert_eq!(m.nameunit(*id, &s).as_ref(), Some(name));
+                }
+            }
+            for (id, _) in [&a, &b] {
+                m.delete_child(*id, bus::DetachReason::Gone, &s);
+            }
+            assert_eq!(ask(DEV_ATTACH, &a.1), Err(Errno::ENOENT));
+            let _ = m.take_events();
+        }
+    }
+
+    ktest! {
         /// An attach of the NVMe controller that fails after the
         /// controller was enabled leaves it unable to master the bus before
         /// the queues it was given are freed, whether the driver turned it
