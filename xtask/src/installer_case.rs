@@ -749,6 +749,12 @@ fn use_sway(s: &mut Session, sock: &Path, shot: &Path) -> Result<()> {
         "no screenshot by its key",
         "[ -s \"$(ls ~/Pictures/Screenshot-*.png 2>/dev/null)\" ]",
     )?;
+    // As when idle and back. wlroots before 0.20.3 failed the first commit after it.
+    until(
+        "the screen does not come on again",
+        "{ export SWAYSOCK=$(ls /var/run/xdg/$USER/sway-ipc.*); swaymsg -q 'output * power off'; sleep 2; \
+         swaymsg -q 'output * power on'; sleep 1; swaymsg -t get_outputs | grep -q '\"power\": true'; }",
+    )?;
     q.send_keys("meta_l-shift-esc")?;
     until("the screen is not locked by its key", "pgrep -qx swaylock")?;
     settle();

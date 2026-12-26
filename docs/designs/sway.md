@@ -160,7 +160,7 @@ Sway is one of the desktops the installer offers ([installer](../system/installe
 
 | Test | Where |
 |---|---|
-| `<arch>-installer-sway`: install with Sway, start the disk, log in on `ttyv0` by key events; Sway, the bar and `mako` run; a terminal opens by its key; a screenshot is not one colour | QEMU, both architectures |
+| `<arch>-installer-sway`: install with Sway, start the disk, log in on `ttyv0` by key events; Sway, the bar and `mako` run; a terminal opens by its key; a screenshot is not one colour; the output goes off and comes on again | QEMU, both architectures |
 | Lock: a wrong password is refused, the right one opens; `ttyv0` shows a login after Sway ends | the same case |
 | Recording: a tone is played through PulseAudio, and the file's sound is not silence | By hand, QEMU with a sound device, x86_64 |
 | A configuration that Sway refuses ends in a shell | By hand, QEMU |
@@ -169,8 +169,8 @@ Sway is one of the desktops the installer offers ([installer](../system/installe
 
 ## 9. Open
 
-1. After a disable, the first enable of an output fails on the X870E and the Sky1 display (graphics' open items). Turning
-   outputs off when idle meets it: fix it, or leave outputs on there.
+1. The X870E and the Sky1 display have not turned an output off and on under this session. It needs wlroots 0.20.3 or later:
+   before that, the first commit after an output was off failed on every controller without a gamma table, which ours are.
 2. On FreeBSD itself the package is tried in QEMU with an output off the screen only (`WLR_BACKENDS=headless,libinput`),
    as `drm-kmod` has no driver for a virtual card: login, keys, bar, sound, recording, lock and logout work. A
    picture there needs a machine with an AMD or Intel card.
