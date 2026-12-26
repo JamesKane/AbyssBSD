@@ -284,6 +284,13 @@ pub unsafe trait PageOps: Sync {
     /// to be freed, so on return no page table or translation cache may
     /// reach them. Takes address-space map locks: the caller holds none.
     fn unmap(&self, s: &Sleepable, cut: &[Evicted]);
+    /// Takes write access from every mapping of `pages`, of one object in
+    /// index order, and flushes: a store from now on faults. Takes the maps'
+    /// locks as [`Self::unmap`] does, which does for it too: the pages are
+    /// then mapped again when they are next looked at.
+    fn write_protect(&self, s: &Sleepable, pages: &[Evicted]) {
+        self.unmap(s, pages);
+    }
     /// `2^order` consecutive zeroed pages, the first aligned to the block's
     /// size, each of which is freed alone ([`PageOps::free`]); `None` where
     /// the system has no such block (or no way to make one), and the caller
@@ -1201,6 +1208,9 @@ pub fn launder_waiting(s: &Sleepable, want: usize, wrote: &mut dyn FnMut(usize, 
 /// How many pages [`Object::drop_clean`] takes out under the lock at a
 /// time.
 const DROP_BATCH: usize = 64;
+/// Pages [`Object::remove_write_in`] looks for in every map at once: as many as
+/// a list of one page holds, as each batch looks at every map's entries.
+const PROTECT_BATCH: usize = PAGE_BYTES / size_of::<Evicted>();
 
 /// A memory object.
 pub struct Object {
@@ -4592,15 +4602,19 @@ impl Object {
     /// waits until that walk is over (FreeBSD's `fsync` waits for
     /// the vnode lock, which a `sync` holds for its walk): when this
     /// returns, what was dirty in `[start, end)` on entry is written, or
-    /// failed. Only for callers that hold nothing a walk may need, and not
+    /// failed. Write access is taken from the pages' mappings first
+    /// ([`Self::remove_write_in`]), so they are clean after, and written
+    /// again only once stored to again. Only for callers that hold nothing a
+    /// walk may need and no map's lock, and not
     /// from a pager (`sync` is the one that does not wait, as a walk that
     /// runs out of space comes back here).
     pub fn sync_waiting(
-        &self,
-        _s: &sched::Sleepable,
+        self: &Arc<Self>,
+        s: &sched::Sleepable,
         start: PageIndex,
         end: PageIndex,
     ) -> Result<(), PagerError> {
+        self.remove_write_in(s, start, end);
         match self.sync_waiting_pages(start, end) {
             Err(_) if self.pager.as_ref().is_some_and(|p| p.gone()) => Ok(()),
             r => r,
@@ -4680,19 +4694,40 @@ impl Object {
     /// stays dirty, for a later [`Self::sync`]. Pages a [`Self::sync`] has
     /// yet to reach or is writing are left to it.
     pub fn start_sync(self: &Arc<Self>, start: PageIndex, end: PageIndex) {
-        self.start_sync_paced(start, end, &mut || ());
+        self.start_sync_paced(start, end, &mut |_| ());
+    }
+
+    /// [`Self::start_sync`] of the whole object for a caller that may sleep
+    /// and holds no map's lock: write access is taken from each piece's
+    /// mappings just before it goes ([`Self::remove_write_in`]), after
+    /// `wait`, where the caller waits while too much is being written.
+    pub fn start_sync_all(self: &Arc<Self>, s: &Sleepable, wait: &mut dyn FnMut()) {
+        self.start_sync_paced(0, PageIndex::MAX, &mut |ahead| {
+            wait();
+            // The piece begins at the first dirty page there is, as
+            // `take_dirty` has it.
+            let first = {
+                let mut inner = self.inner.lock();
+                let dirty = inner.pages.range_mut(ahead.clone()).find(|(_, p)| p.dirty);
+                dirty.map(|(i, _)| i)
+            };
+            if let Some(first) = first {
+                self.remove_write_in(s, first, first.saturating_add(PIECE).min(ahead.end));
+            }
+        });
     }
 
     /// [`Self::start_sync`], with `before` called before each piece (1 MiB at
-    /// most) and nothing held: where a caller that may sleep waits while too
-    /// much is being written, as FreeBSD's `bufwrite` does after each buffer.
+    /// most) with what is ahead, and nothing held: where a caller that may
+    /// sleep waits while too much is being written, as FreeBSD's `bufwrite`
+    /// does after each buffer.
     /// Without it a large file goes to the disk's queue whole, and every read
     /// waits behind it.
-    pub fn start_sync_paced(
+    fn start_sync_paced(
         self: &Arc<Self>,
         start: PageIndex,
         end: PageIndex,
-        before: &mut dyn FnMut(),
+        before: &mut dyn FnMut(&core::ops::Range<PageIndex>),
     ) {
         let Some(pager) = &self.pager else {
             return;
@@ -4702,7 +4737,7 @@ impl Object {
         };
         let block = pager.block_pages();
         while !span.is_empty() {
-            before();
+            before(&span);
             // The pages are clean from `take_dirty` on and lent only after
             // it: held in place across.
             let _io = self.io();
@@ -4900,13 +4935,13 @@ impl Object {
 
     /// Takes write access from every mapping of the pages in `[start,
     /// end)`, as `vm_object_page_clean` and the laundry do before writing
-    /// them (`pmap_remove_write`): the translations of those mapped
-    /// writable go, so a later store faults and marks its page dirty
+    /// them (`pmap_remove_write`): those mapped writable are mapped for
+    /// reading, so a later store faults and marks its page dirty
     /// again, and what was held dirty only for a writable mapping is clean
     /// after the next write-back. Takes the locks of the maps that hold
     /// the object: call with none of them held.
     ///
-    /// A page stays held dirty until its translations are gone, so a
+    /// A page stays held dirty until no translation can store to it, so a
     /// write-back meanwhile does not call it clean while a store may still
     /// land; and one a fault maps writable again meanwhile stays held. (A
     /// fault marks the page and enters the translation under its map's
@@ -4915,7 +4950,7 @@ impl Object {
         let mut from = start;
         while self.is_mapped() {
             // Room first: made under the lock it could reclaim.
-            let mut batch: Vec<Evicted> = Vec::with_capacity(DROP_BATCH);
+            let mut batch: Vec<Evicted> = Vec::with_capacity(PROTECT_BATCH);
             let number = {
                 let mut inner = self.inner.lock();
                 let Some(span) = inner.dirty_span(from, end) else {
@@ -4928,7 +4963,7 @@ impl Object {
                     if !p.mapped_writable {
                         continue;
                     }
-                    if batch.len() == DROP_BATCH {
+                    if batch.len() == PROTECT_BATCH {
                         from = index;
                         break;
                     }
@@ -4944,7 +4979,7 @@ impl Object {
             if batch.is_empty() {
                 return;
             }
-            self.pages_ops.unmap(s, &batch);
+            self.pages_ops.write_protect(s, &batch);
             let mut inner = self.inner.lock();
             for e in &batch {
                 if let Some(p) = inner.pages.get_mut(&e.index)

@@ -839,12 +839,13 @@ impl Shared {
         // All under way at once (FreeBSD's `bawrite` of each file's
         // buffers), then waited for: under way as far as `wait_running` lets
         // a writer go, within a file too.
-        self.each_object(|o| o.start_sync_paced(0, u64::MAX, &mut || wait_running(s)));
+        self.each_object(|o| o.start_sync_all(s, &mut || wait_running(s)));
         self.wait_writes(s);
         // What could not start (a hole to allocate, a block still being
         // written) goes now.
         self.each_object(|o| {
             if o.dirty_pages() != 0 {
+                o.remove_write(s);
                 let _ = o.sync(0, u64::MAX);
             }
         });

@@ -11,11 +11,16 @@
  * page back from the disk, which holds md(4) to filling the pages a read
  * was given, too.
  *
- * Exits 0 on success; prints what failed otherwise. Where there is no
- * newfs(8) (the memory disk's root), it says so and exits 0.
+ * And a file that stays mapped writable is written out once for each time it
+ * is stored to: msync(2), fsync(2) and sync(2) with nothing stored since
+ * write nothing, as the pager's count of pages says.
+ *
+ * Exits 0 on success; prints what failed otherwise.
  */
 
+#include <sys/types.h>
 #include <sys/mman.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 
 #include <err.h>
@@ -166,47 +171,117 @@ wrong(const char *path)
 	return (bad);
 }
 
+/* Pages the vnode pager has written, of every file. */
+static uint64_t
+written(void)
+{
+	uint64_t n;
+	size_t len = sizeof(n);
+
+	if (sysctlbyname("vm.stats.vm.v_vnodepgsout", &n, &len, NULL, 0) != 0)
+		err(1, "v_vnodepgsout");
+	return (n);
+}
+
+/* Whether syncs of a file at `path`, mapped writable, write what they should. */
+static int
+once(const char *path)
+{
+	int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+	size_t len = (size_t)PAGES * PG;
+	uint64_t start, stored, idle, one, w = 0;
+	char *m;
+
+	if (fd < 0 || ftruncate(fd, (off_t)len) != 0)
+		err(1, "%s", path);
+	m = map(fd);
+	/* What the other file has left goes first. */
+	sync();
+	sleep(1);
+	start = written();
+	for (size_t p = 0; p < PAGES; p++)
+		put(m, p, 1);
+	if (msync(m, len, MS_SYNC) != 0)
+		err(1, "msync");
+	stored = written() - start;
+	start = written();
+	for (int i = 0; i < 3; i++) {
+		if (msync(m, len, MS_SYNC) != 0 || fsync(fd) != 0)
+			err(1, "msync, fsync");
+		sync();
+		usleep(200000);
+	}
+	idle = written() - start;
+	/* The mapping still reads, and a store through it is seen again. */
+	for (size_t p = 0; p < PAGES; p++)
+		if (*(volatile uint64_t *)(void *)(m + p * PG) != word(p, 1))
+			errx(1, "page %zu changed under the mapping", p);
+	start = written();
+	put(m, 5, 2);
+	if (fsync(fd) != 0)
+		err(1, "fsync");
+	one = written() - start;
+	if (pread(fd, &w, sizeof(w), 5 * PG) != sizeof(w) || w != word(5, 2))
+		errx(1, "the store after a sync is not in the file");
+	unmap(m, PAGES);
+	(void)close(fd);
+	printf("mapremount: pages written: %ju stored to, then %ju with "
+	    "nothing stored, then %ju for one\n", (uintmax_t)stored,
+	    (uintmax_t)idle, (uintmax_t)one);
+	/* Other files may be written meanwhile: a few pages, not the file. */
+	return (stored >= PAGES && idle < PAGES / 4 && one >= 1 &&
+	    one < PAGES / 4);
+}
+
 /* Runs `cmd` with sh(1); exits if it fails. */
 static void
 sh(const char *fmt, const char *a, const char *b)
 {
 	char cmd[256];
+	pid_t pid;
+	int st;
 
 	snprintf(cmd, sizeof(cmd), fmt, a, b);
-	if (system(cmd) != 0)
+	pid = fork();
+	if (pid == 0) {
+		/* The memory disk's root has its tools there, as every one. */
+		(void)execl("/rescue/sh", "sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	}
+	if (pid == -1 || waitpid(pid, &st, 0) != pid || st != 0)
 		errx(1, "failed: %s", cmd);
 }
 
 int
 main(void)
 {
-	char dir[] = "/tmp/mapremount.XXXXXX", path[64], md[32] = "";
+	char dir[] = "/tmp/mapremount.XXXXXX", path[64];
+	const char *md = "md19";
 	size_t bad;
-	FILE *p;
+	int right;
 
-	if (access("/sbin/newfs", X_OK) != 0 ||
-	    access("/sbin/mdconfig", X_OK) != 0) {
-		printf("mapremount: ok (not run: no newfs here)\n");
-		return (0);
-	}
 	if (mkdtemp(dir) == NULL)
 		err(1, "mkdtemp");
-	p = popen("mdconfig -a -t swap -s 64m", "r");
-	if (p == NULL || fgets(md, sizeof(md), p) == NULL || pclose(p) != 0)
-		errx(1, "mdconfig");
-	md[strcspn(md, "\n")] = '\0';
-	sh("newfs -U /dev/%s > /dev/null%s", md, "");
-	sh("mount /dev/%s %s", md, dir);
+	sh("/rescue/mdconfig -a -t swap -s 64m -u %s%s", md, "");
+	sh("/rescue/newfs -U /dev/%s > /dev/null%s", md, "");
+	sh("/rescue/mount /dev/%s %s", md, dir);
 	snprintf(path, sizeof(path), "%s/file", dir);
 	write_it(path);
-	sh("umount %s%s", dir, "");
-	sh("mount /dev/%s %s", md, dir);
+	snprintf(path, sizeof(path), "%s/once", dir);
+	right = once(path);
+	snprintf(path, sizeof(path), "%s/file", dir);
+	sh("/rescue/umount %s%s", dir, "");
+	sh("/rescue/mount /dev/%s %s", md, dir);
 	bad = wrong(path);
-	sh("umount %s%s", dir, "");
-	sh("mdconfig -d -u %s%s", md, "");
+	sh("/rescue/umount %s%s", dir, "");
+	sh("/rescue/mdconfig -d -u %s%s", md, "");
 	(void)rmdir(dir);
 	if (bad != 0) {
 		printf("mapremount: %zu of %d pages wrong\n", bad, PAGES);
+		return (1);
+	}
+	if (!right) {
+		printf("mapremount: not written once for each store\n");
 		return (1);
 	}
 	printf("mapremount: ok\n");

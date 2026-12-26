@@ -197,6 +197,10 @@ unsafe impl PageOps for KernelPages {
         AddressSpace::revoke_all(s, cut);
     }
 
+    fn write_protect(&self, s: &sched::Sleepable, pages: &[vm::object::Evicted]) {
+        AddressSpace::write_protect_all(s, pages);
+    }
+
     fn alloc_block(&self, order: u32) -> Option<Pfn> {
         let order = Order::new(u8::try_from(order).ok()?)?;
         let pa = alloc_single_pages_block(order)?;
@@ -1087,6 +1091,37 @@ impl AddressSpace {
         }
         #[cfg(feature = "ktest")]
         Self::wait_for_ending(s);
+    }
+
+    /// Takes write access from every mapping of `pages` in every address
+    /// space, and flushes (`pmap_remove_write`): they stay mapped for reading.
+    /// Waits for each map's lock in turn, as [`Self::revoke_all`]. `pages` is
+    /// in [`Self::order_victims`]'s order.
+    pub(crate) fn write_protect_all(s: &Sleepable, pages: &[vm::object::Evicted]) {
+        for space in Self::live_spaces() {
+            space.each_mapping(s, pages, |tables, va, _, p| {
+                if !tables
+                    .translate(&mut Frames, va)
+                    .is_some_and(|t| t.pa == p.pfn.addr() && t.attrs.write)
+                {
+                    return false;
+                }
+                // A large mapping is taken apart; with no memory for that it
+                // goes, and is there again when it is next used. Flushing
+                // any address of it flushes it all.
+                tables.protect(
+                    &mut Frames,
+                    va,
+                    PAGE_SIZE,
+                    |a| Attrs { write: false, ..a },
+                    |_| (),
+                    |va, pa| super::mapped::remove(va.get(), pa),
+                );
+                true
+            });
+            Self::let_go(space);
+        }
+        // A space on its way out stores nothing: no thread runs in it.
     }
 
     /// Reads and clears the referenced bit of every mapping of `victims`'

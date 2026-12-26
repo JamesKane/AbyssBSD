@@ -173,8 +173,9 @@ Each regular file vnode owns a VM object with a pager (`sys/vfs/src/pagecache.rs
   hardware dirty bits are needed. `msync` and `munmap` hand dirty pages to write-back.
 - **Truncation** frees pages past the new end and zeroes the tail of the last page.
 - **Pressure** is handled by the page daemon and its laundry thread ([memory.md](../kernel/memory.md)). A write-back
-  takes write access from mappings before writing (`Object::remove_write`), and a page stays held until its
-  translations are gone, so no store is lost.
+  takes write access from mappings before writing (`Object::remove_write`), whoever asks for it: `fsync`, `msync`, `sync`, the syncer
+  or the laundry. The pages stay mapped for reading, and are written again only once stored to again. A page stays held
+  until no translation can store to it, so no store is lost.
 - A fill that read a file before a write, truncate or purge changed it does not put old bytes in a page: the pager
   carries a stamp that the change moves first, and the VM reads again if the stamp moved.
 
@@ -210,7 +211,7 @@ order. A page is therefore written by one walk at a time, as FreeBSD's `vm_objec
 
 - A second `sync` passes over what an older one has yet to reach or is writing now. It does not wait, because the older
   one's pager may have called it (out of space). It asks the older one to write again what is dirty once its piece is done.
-- `Object::sync_waiting` (`fsync`, `msync`) then waits for the older ones, so what was dirty on entry is written.
+- `Object::sync_waiting` (`fsync`, `msync`) waits for the older ones, so what was dirty on entry is written.
 - `Object::start_sync` marks pages clean before the pager takes or refuses their write. A `sync` waits for that moment
   to pass, and does not take such a page for written.
 
