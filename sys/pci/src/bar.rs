@@ -28,7 +28,8 @@ pub struct Bar {
     pub index: u8,
     /// What it decodes.
     pub kind: BarKind,
-    /// The address firmware assigned.
+    /// The address firmware assigned. The bus makes it the CPU's address
+    /// before any driver sees it ([`crate::bus::cpu_address`]).
     pub base: u64,
     /// The size, a power of two.
     pub size: u64,

@@ -307,7 +307,9 @@ pub struct HostBridge {
 }
 
 impl HostBridge {
-    fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+    /// `translates`: whether the driver takes the ranges' `_TRA` (FreeBSD's
+    /// arm64 one does).
+    fn attach(cx: &mut AttachCx<'_>, translates: bool) -> Result<Self, AttachError> {
         let svc = service().ok_or(AttachError::Device("no ACPI namespace"))?;
         let dev = cx
             .bus_data::<AcpiDevice>()
@@ -330,8 +332,8 @@ impl HostBridge {
             })
             .ok_or(AttachError::Device("no configuration space for the bridge"))?;
         let intx = resolve(ops, found.below.routes.unwrap_or_default());
+        let ranges = crate::ranges::host_ranges(&dev.crs);
         Ok(Self {
-            ranges: crate::ranges::host_ranges(&dev.crs),
             ecam: ops.ecam(found.segment, found.bus),
             osc: found.osc,
             data: Arc::new(PciBusData {
@@ -341,7 +343,17 @@ impl HostBridge {
                 depth: 0,
                 upstream: pci::requester::Upstream::Host,
                 port: None,
+                apertures: ranges
+                    .iter()
+                    .filter(|r| translates && !r.io)
+                    .map(|r| pci::bus::Aperture {
+                        pci_min: r.pci_min,
+                        pci_max: r.pci_max,
+                        cpu_min: r.cpu_min,
+                    })
+                    .collect(),
             }),
+            ranges,
             segment: found.segment,
             bus: found.bus,
         })
@@ -413,7 +425,7 @@ impl Driver for AcpiPcib {
     }
 
     fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
-        HostBridge::attach(cx).map(Self)
+        HostBridge::attach(cx, false).map(Self)
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
@@ -443,7 +455,7 @@ impl Driver for GenericPcieAcpi {
     }
 
     fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
-        HostBridge::attach(cx).map(Self)
+        HostBridge::attach(cx, true).map(Self)
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {

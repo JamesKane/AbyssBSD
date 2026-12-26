@@ -248,6 +248,35 @@ fn capability_loops_are_bounded() {
     );
 }
 
+/// The Dragon Q8B's NVMe bridge: its 32-bit window is at another address on
+/// the CPU's side, its 64-bit one is not.
+#[test]
+fn bars_are_at_the_cpus_addresses() {
+    use crate::bus::{Aperture, cpu_address};
+    let a = |pci_min, pci_max, cpu_min| Aperture {
+        pci_min,
+        pci_max,
+        cpu_min,
+    };
+    let q8b = [
+        a(0x4000_0000, 0x4fff_ffff, 0x5_1000_0000),
+        a(0x5_2000_0000, 0x5_3fff_ffff, 0x5_2000_0000),
+    ];
+    assert_eq!(cpu_address(&q8b, 0x4000_0000, 0x4000), Some(0x5_1000_0000));
+    assert_eq!(cpu_address(&q8b, 0x4010_0000, 0x1000), Some(0x5_1010_0000));
+    assert_eq!(
+        cpu_address(&q8b, 0x5_2000_0000, 0x1000),
+        Some(0x5_2000_0000)
+    );
+    // In no window, or across the end of one: nowhere the CPU can reach.
+    assert_eq!(cpu_address(&q8b, 0, 0x1000), None);
+    assert_eq!(cpu_address(&q8b, 0x4fff_f000, 0x2000), None);
+    // The same addresses on both sides, or a bridge that gives no ranges.
+    let same = [a(0x4000_0000, 0x4fff_ffff, 0x4000_0000)];
+    assert_eq!(cpu_address(&same, 0x9000_0000, 0x1000), Some(0x9000_0000));
+    assert_eq!(cpu_address(&[], 0x9000_0000, 0x1000), Some(0x9000_0000));
+}
+
 /// Behind a root port or a switch's downstream port only slot 0 is read, but
 /// on amd64 (FreeBSD's `pcib_maxslots`).
 #[test]
@@ -490,6 +519,7 @@ fn drivers_write_only_device_registers() {
             depth: 0,
             upstream: crate::requester::Upstream::Host,
             port: None,
+            apertures: Vec::new(),
         }),
     };
     // The header: command, BARs, bus numbers, the interrupt line.
@@ -784,6 +814,7 @@ fn msix_function(last: u32, table: u32, bars: Vec<Bar>) -> crate::bus::PciChild 
             depth: 0,
             upstream: crate::requester::Upstream::Host,
             port: None,
+            apertures: Vec::new(),
         }),
     }
 }
@@ -1034,6 +1065,7 @@ fn child_on(
             depth: 0,
             upstream: crate::requester::Upstream::Host,
             port: None,
+            apertures: Vec::new(),
         }),
     }
 }

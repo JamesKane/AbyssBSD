@@ -85,6 +85,7 @@ fn stops(ports: &[Option<Says>], there: bool) -> bool {
             depth,
             upstream: crate::requester::Upstream::Host,
             port,
+            apertures: Vec::new(),
         })
     };
     let mut bus = below(None, 0);

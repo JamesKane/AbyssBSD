@@ -21,6 +21,36 @@ use crate::config::ConfigSpace;
 use crate::enumerate::{Function, scan};
 use crate::header::{CMD_BUS_MASTER, CMD_IO, CMD_MEMORY, COMMAND};
 
+/// A memory range a host bridge forwards, at its PCI addresses and at the
+/// CPU's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Aperture {
+    /// The first PCI address.
+    pub pci_min: u64,
+    /// The last PCI address.
+    pub pci_max: u64,
+    /// The CPU address of `pci_min`.
+    pub cpu_min: u64,
+}
+
+/// The CPU address of the `size` bytes at PCI address `base`, by the host
+/// bridge's `apertures` (FreeBSD's `generic_pcie_translate_resource`).
+///
+/// Where the addresses are the same on both sides nothing needs to be in an
+/// aperture. Where they are not, an address in none has no CPU address, and
+/// used as one would reach something else: the Radxa Dragon Q8B resets for it.
+#[must_use]
+pub fn cpu_address(apertures: &[Aperture], base: u64, size: u64) -> Option<u64> {
+    if apertures.iter().all(|a| a.cpu_min == a.pci_min) {
+        return Some(base);
+    }
+    let last = base.checked_add(size.checked_sub(1)?)?;
+    let a = apertures
+        .iter()
+        .find(|a| a.pci_min <= base && last <= a.pci_max)?;
+    a.cpu_min.checked_add(base - a.pci_min)
+}
+
 /// What a bridge hands its `pci` child.
 pub struct PciBusData {
     /// Configuration space for the bus.
@@ -36,6 +66,8 @@ pub struct PciBusData {
     pub upstream: crate::requester::Upstream,
     /// The bridge it is behind (none behind a host bridge).
     pub port: Option<crate::slot::Port>,
+    /// The host bridge's memory ranges; none if its addresses are the CPU's.
+    pub apertures: Vec<Aperture>,
 }
 
 impl core::fmt::Debug for PciBusData {
@@ -611,7 +643,16 @@ impl Driver for PciBus {
             .port
             .as_ref()
             .map_or(crate::enumerate::SLOT_MAX, |p| p.last_slot());
-        for f in scan(self.data.cfg, self.domain, self.bus, slots, self.data.depth) {
+        for mut f in scan(self.data.cfg, self.domain, self.bus, slots, self.data.depth) {
+            // From here on a memory BAR is at its CPU address.
+            f.bars.retain_mut(|b| {
+                if b.kind == BarKind::Io {
+                    return true;
+                }
+                let cpu = cpu_address(&self.data.apertures, b.base, b.size);
+                b.base = cpu.unwrap_or(0);
+                cpu.is_some()
+            });
             let res = resources(&f, &self.data);
             let path = acpi_path(&self.data, f.addr);
             let ident = Ident::Pci(f.header.ident, f.addr, path);
