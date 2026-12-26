@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Without waybar's network, battery, backlight, temperature and keyboard-state modules, which read Linux's files.
+{
+    "layer": "top",
+    "position": "top",
+    "height": 28,
+    "spacing": 12,
+    "modules-left": ["sway/workspaces", "sway/mode"],
+    "modules-center": ["sway/window"],
+    "modules-right": ["custom/record", "pulseaudio", "custom/network", "cpu", "memory", "custom/battery", "clock"],
+    "sway/window": { "max-length": 80 },
+    "custom/record": { "exec": "abyss-sway-record status", "interval": "once", "signal": 1, "on-click": "abyss-sway-record" },
+    "pulseaudio": {
+        "format": "vol {volume}%",
+        "format-muted": "muted",
+        "on-click": "pactl set-sink-mute @DEFAULT_SINK@ toggle"
+    },
+    "custom/network": { "exec": "abyss-sway-status network", "interval": 15, "format": "net {}" },
+    "cpu": { "format": "cpu {usage}%", "interval": 5 },
+    "memory": { "format": "mem {percentage}%", "interval": 10 },
+    "custom/battery": { "exec": "abyss-sway-status battery", "interval": 60, "format": "bat {}" },
+    "clock": { "format": "{:%a %d %b %H:%M}", "tooltip-format": "{:%Y-%m-%d}" }
+}

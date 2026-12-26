@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+* { font-family: "DejaVu Sans"; font-size: 13px; border: none; border-radius: 0; min-height: 0; }
+window#waybar { background: #16202b; color: #dfe7ee; }
+#workspaces button { padding: 0 10px; color: #9fb0bf; background: transparent; }
+#workspaces button.focused { color: #ffffff; background: #2b4257; }
+#workspaces button.urgent { background: #a33b3b; }
+#mode { padding: 0 10px; background: #5b8db8; color: #ffffff; }
+#custom-record { padding: 0 10px; background: #a33b3b; color: #ffffff; }
+#clock { padding-right: 12px; }

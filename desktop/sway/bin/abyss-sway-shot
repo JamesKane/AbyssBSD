@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# abyss-sway-shot [area]: a picture of the screen, or of an area the user draws, in ~/Pictures and the clipboard.
+dir=$HOME/Pictures
+file=$dir/Screenshot-$(date +%Y-%m-%d-%H%M%S).png
+mkdir -p "$dir" || exit 1
+if [ "$1" = area ]; then
+	area=$(slurp) || exit 0
+	grim -g "$area" "$file" || exit 1
+else
+	grim "$file" || exit 1
+fi
+wl-copy --type image/png < "$file"
+notify-send "Screenshot saved" "$file"

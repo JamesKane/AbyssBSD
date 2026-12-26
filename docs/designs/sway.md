@@ -1,12 +1,13 @@
 # The Sway desktop
 
-Status: designed, not built
+Status: partly built. The configuration and scripts are in `desktop/sway/` and work in QEMU on x86_64; the package, the
+medium and the hardware runs are not done
 
 The second desktop of Release 2 ([roadmap](../overview/roadmap.md) §2.3): Sway, a tiling Wayland compositor, from FreeBSD's
 packages, with configuration files kept here. We change none of the programs. The same package runs on stock FreeBSD with
 `drm-kmod`, which is how a fault is told apart: what fails there too is not ours.
 
-Package facts are of FreeBSD's `quarterly` repository for 15, amd64 and aarch64. What §9 lists has not been tried yet.
+Package facts are of FreeBSD's `quarterly` repository for 15, amd64 and aarch64.
 
 ## 1. What must work
 
@@ -51,13 +52,14 @@ grow from about 470 to about 820 MiB. Installed, the desktop takes about 4.5 GiB
 
 ## 3. Our package
 
-`AbyssBSD-sway` holds configuration and three scripts, depends on the packages of §2, and has no compiled code, so one
+`AbyssBSD-sway` holds configuration and scripts, depends on the packages of §2, and has no compiled code, so one
 package serves both architectures. `cargo xtask package` makes it beside the kernel's, and it is in our repository.
 
 | File, below `/usr/local` | Purpose |
 |---|---|
 | `bin/abyss-sway` | Starts the session (§4) |
 | `bin/abyss-sway-shot`, `bin/abyss-sway-record` | Screenshot and recording (§6) |
+| `bin/abyss-sway-status` | The network and the battery for the bar (§5) |
 | `etc/profile.d/abyss-sway.sh` | Starts the session at a login on the first console (§4) |
 | `share/abyss-sway/` | The configuration of `sway`, `waybar`, `fuzzel`, `mako`, `foot` and `swaylock` |
 
@@ -98,11 +100,15 @@ The console login needs no daemon and no new code that sees a password. Its pric
 3. sets `LIBSEAT_BACKEND=seatd`, `XDG_SESSION_TYPE=wayland` and `XDG_CURRENT_DESKTOP=sway`;
 4. runs `sway` under `dbus-run-session`, which `mako` and Firefox need, with its output in `~/.local/state/abyss-sway.log`.
 
-The renderer is left to wlroots: the GPU where there is a render node, the processor otherwise.
+When Sway ends, it stops PulseAudio, which would go on without its runtime directory.
+
+The renderer is left to wlroots where there is a render node. Where there is none the script chooses the processor's
+(`WLR_RENDERER=pixman`): wlroots takes the node's name from the card without looking whether it exists, and gives up.
 
 **The shell is replaced, not left waiting.** When Sway ends, the login ends. Nobody who switches consoles away from a locked
-screen finds a shell under it. If Sway ends within ten seconds with an error, the script shows the end of the log and starts
-a plain shell, so a broken configuration does not lock a user out; other consoles always give a shell.
+screen finds a shell under it. A mistake in the user's configuration does not end Sway: it keeps the lines that it understands and shows a bar about the
+others. If Sway ends within ten seconds with an error, the script shows the end of the log and starts
+a plain shell, so a session that cannot start does not lock a user out; other consoles always give a shell.
 
 ## 5. The configuration
 
@@ -114,13 +120,14 @@ Keys are Sway's defaults, so its manual and every guide hold. Ours adds:
 | Super-Shift-Escape | Lock now |
 | Print; Shift-Print | Screenshot of the screen; of a chosen area |
 | Super-Print | Start or stop a recording |
-| Volume and mute keys | `mixer` |
+| Volume and mute keys | `pactl`, on the default output |
 | Super-Shift-E | Ask, then log out, restart or turn off |
 
-- **Bar:** workspaces, window title, volume, network, processor and memory, battery if there is one, clock. A module whose
-  Linux source FreeBSD lacks is replaced by a short script over `sysctl`, `ifconfig` or `mixer`.
-- **Lock:** `swayidle` locks after 10 minutes, turns the outputs off after 15, and locks before a console switch away.
-  `swaylock` runs as the user, and `pam_unix` cannot check a password then; its package brings `unix-selfauth-helper`, a small
+- **Bar:** workspaces, window title, volume, network, processor and memory, battery if there is one, clock. FreeBSD's
+  `waybar` has no network module, and its battery module shows 0% where there is no battery, so `abyss-sway-status` gives both
+  from `route`, `ifconfig` and `sysctl`.
+- **Lock:** `swayidle` locks after 10 minutes, and turns the outputs off after 15. A console switch does not lock:
+  `swayidle` learns of nothing like it without `logind`. A locked session stays locked across one. `swaylock` runs as the user, and `pam_unix` cannot check a password then; its package brings `unix-selfauth-helper`, a small
   program with root's rights that checks the caller's own password and no other.
 - **Restart and shutdown** are `shutdown`, which group `operator` may run. The installer puts the account in it.
 - One plain colour as wallpaper, one font, and no artwork of others.
@@ -129,7 +136,8 @@ Keys are Sway's defaults, so its manual and every guide hold. Ours adds:
 
 - `abyss-sway-shot [area]` runs `grim`, with `slurp` for an area, saves a dated PNG in `~/Pictures`, copies it, and says so.
 - `abyss-sway-record` starts `wf-recorder`, or stops the one it started, by its process id. Recordings are in `~/Videos`.
-  While one runs, the bar shows it.
+  While one runs, the bar shows it. Every frame is recorded, not only the changed ones, or the picture would end before the
+  sound.
 
 `wf-recorder` takes sound from PulseAudio or PipeWire only, not from `/dev/dsp`. PulseAudio is the choice: it plays through
 the Open Sound System (OSS) interface, and each of its outputs has a monitor to record from. The session starts it with
@@ -155,24 +163,18 @@ The choice exists (`Desktop.sway`, [installer](../system/installer.md) §4). Mis
 | Every program of §2 by hand, with GPU drawing, two hours of use | X870E, second NVMe, installed from the medium |
 | The package on stock FreeBSD with `drm-kmod`; differences are listed here | X870E's stock system |
 
-## 9. To find out first
+## 9. Open
 
-1. Does wlroots choose the processor's renderer by itself on a card without a render node? The acceptance runs set it by hand
-   ([graphics](../graphics/overview.md) §11).
-2. Does PulseAudio work over our `/dev/dsp`, and does Firefox prefer it?
-3. Which of `waybar`'s modules work on FreeBSD, and so on ours?
-4. `swayidle`'s lock before a console switch: is there an event for it without `logind`? If not, that rule goes, and the
-   replaced shell of §4 remains the protection.
-5. `video` membership and `seatd` with the session started from `login`, not from an `rc` script.
-6. After a disable, the first enable of an output fails on the X870E and the Sky1 display (graphics' open items). Turning
-   outputs off when idle would meet it: fix it, or leave outputs on there.
+1. After a disable, the first enable of an output fails on the X870E and the Sky1 display (graphics' open items). Turning
+   outputs off when idle meets it: fix it, or leave outputs on there.
+2. The package on FreeBSD is not tried. By its source, `vt` there keeps Alt down after Alt-F1 to the session, and the login
+   prompt after it is unusable until Alt is pressed again; ours forgets it.
 
 ## 10. Order of work
 
-1. Answer §9 in a QEMU guest on the workstation, with the packages installed by hand.
-2. The package: scripts and configuration, on AbyssBSD and on FreeBSD in QEMU.
-3. The medium, the installer and the boot case, x86_64 then aarch64.
-4. The X870E, then the comparison with stock.
+1. The package (`cargo xtask package`), and a try on FreeBSD in QEMU.
+2. The medium, the installer and the boot case, x86_64 then aarch64.
+3. The X870E, then the comparison with stock.
 
 ## 11. Decided by the owner
 

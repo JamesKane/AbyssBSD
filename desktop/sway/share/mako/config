@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+font=DejaVu Sans 10
+background-color=#16202b
+text-color=#dfe7ee
+border-color=#5b8db8
+border-size=2
+default-timeout=6000
+
+[urgency=high]
+border-color=#a33b3b
+default-timeout=0

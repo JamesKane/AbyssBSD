@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# abyss-sway-record: starts a recording of the screen with what PulseAudio plays, in ~/Videos, or stops the one it
+# started. `abyss-sway-record status` prints the bar's text while one runs.
+pidfile=$XDG_RUNTIME_DIR/abyss-sway-record.pid
+running()
+{
+	pid=$(cat "$pidfile" 2>/dev/null) && [ "$(ps -o comm= -p "$pid")" = wf-recorder ]
+}
+if [ "$1" = status ]; then
+	running && echo "REC"
+	exit 0
+fi
+if running; then
+	kill -INT "$pid"
+	exit 0
+fi
+# The bar asks for the status again at this signal: SIGRTMIN + 1, which pkill(1) cannot send.
+refresh()
+{
+	for p in $(pgrep -U "$(id -u)" -x waybar); do kill -66 "$p"; done
+}
+dir=$HOME/Videos
+file=$dir/Recording-$(date +%Y-%m-%d-%H%M%S).mp4
+mkdir -p "$dir" || exit 1
+if sink=$(timeout 3 pactl get-default-sink 2>/dev/null) && [ -n "$sink" ]; then
+	set -- "--audio=$sink.monitor"
+else
+	set --
+	notify-send "Recording without sound" "PulseAudio does not answer."
+fi
+# Every frame, not only the changed ones: the picture is then as long as the sound.
+wf-recorder --no-damage "$@" --file "$file" > "$XDG_RUNTIME_DIR/abyss-sway-record.log" 2>&1 &
+echo $! > "$pidfile"
+refresh
+if wait $!; then
+	notify-send "Recording saved" "$file"
+else
+	notify-send -u critical "Recording failed" "$(tail -n 2 "$XDG_RUNTIME_DIR/abyss-sway-record.log")"
+fi
+rm -f "$pidfile"
+refresh
