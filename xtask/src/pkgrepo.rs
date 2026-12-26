@@ -29,6 +29,10 @@ use crate::util::{self, Result};
 /// change itself (as in FreeBSD's own images, `release/tools/vmimage.subr`).
 pub(crate) const BASE: &str = "FreeBSD-set-minimal,FreeBSD-set-base,pkg";
 
+/// Packages the mirror has besides, for `pkg` to find when a port needs them: `llvm19`, which
+/// Mesa brings, has sanitizer libraries that need the 32-bit C library.
+const CARRIED: &[&str] = &["FreeBSD-clibs-lib32"];
+
 /// SHA-256 of the public keys that may sign: `share/keys/pkgbase-15/trusted` of FreeBSD 15.2
 /// (`awskms-15`, `backup-signing-15`).
 const TRUSTED: [&str; 2] = [
@@ -61,13 +65,35 @@ fn url(arch: Arch) -> String {
     )
 }
 
+/// The mirror of [`BASE`], for an installer's medium.
+pub(crate) fn mirror(arch: Arch) -> Result<PathBuf> {
+    Ok(base(arch)?.join("repo"))
+}
+
+/// The configuration of a system's two repositories, as `pkg` reads it. It looks for the keys
+/// below the root it installs.
+pub(crate) fn repositories(base: &Path, ours: &Path) -> String {
+    format!(
+        "FreeBSD-base: {{ url: \"file://{}\", signature_type: \"fingerprints\", \
+         fingerprints: \"/usr/share/keys/{KEYS}\", enabled: yes }}\n\
+         AbyssBSD-base: {{ url: \"file://{}\", signature_type: \"none\", enabled: yes }}\n",
+        base.display(),
+        ours.display()
+    )
+}
+
 /// [`fetch`]'s directory for [`BASE`], fetched on first use.
 fn base(arch: Arch) -> Result<PathBuf> {
     let dir = crate::base::kept(arch).join("packages");
     match fs::read_to_string(dir.join(MADE_OF)) {
-        Ok(of) if of.lines().next() == Some(BASE) => Ok(dir),
+        Ok(of) if of.starts_with(&made_of(BASE)) => Ok(dir),
         _ => fetch(arch, BASE),
     }
+}
+
+/// What [`MADE_OF`] starts with: the sets, and what the mirror carries besides.
+fn made_of(sets: &str) -> String {
+    format!("{sets}\ncarried: {}\n", CARRIED.join(","))
 }
 
 /// Has `pkg`, on a FreeBSD host, install [`BASE`] and our kernel and loader from repository
@@ -97,13 +123,7 @@ pub(crate) fn install(arch: Arch, ours: &Path, root: &Path) -> Result<String> {
     fs::create_dir_all(&tmp)?;
     fs::write(
         conf.join("base.conf"),
-        format!(
-            "FreeBSD-base: {{ url: \"file://{}\", signature_type: \"fingerprints\", \
-             fingerprints: \"/{keys}/{KEYS}\" }}\n\
-             AbyssBSD-base: {{ url: \"file://{}\", signature_type: \"none\" }}\n",
-            from.join("repo").display(),
-            ours.display()
-        ),
+        repositories(&from.join("repo"), ours),
     )?;
     let pkg = |args: &[&str]| {
         let mut c = Command::new("pkg");
@@ -143,31 +163,34 @@ pub(crate) fn fetch(arch: Arch, sets: &str) -> Result<PathBuf> {
     }
     let text = catalogue(&repo.join(CATALOGUE))?;
     let all = packages(&text, &crate::package::abi_string(arch))?;
-    let wanted = closure(&all, &sets.split(',').collect::<Vec<_>>())?;
-    let bytes: u64 = wanted.iter().map(|p| p.size).sum();
+    let names: Vec<&str> = sets.split(',').collect();
+    let wanted = closure(&all, &names)?;
+    let mirrored = closure(&all, &[names.as_slice(), CARRIED].concat())?;
+    let bytes: u64 = mirrored.iter().map(|p| p.size).sum();
     println!(
         "fetch-base: {arch}: {} packages, {} MiB, from {url}",
-        wanted.len(),
+        mirrored.len(),
         bytes >> 20
     );
-    fetch_all(&url, &repo, &wanted)?;
+    fetch_all(&url, &repo, &mirrored)?;
     let id = format!(
-        "{sets}\n{}\n",
+        "{}{}\n",
+        made_of(sets),
         wanted
             .iter()
             .map(|p| p.sum.as_str())
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let made_of = dir.join(MADE_OF);
-    if fs::read_to_string(&made_of).is_ok_and(|old| old == id) {
+    let record = dir.join(MADE_OF);
+    if fs::read_to_string(&record).is_ok_and(|old| old == id) {
         return Ok(dir);
     }
-    let _ = fs::remove_file(&made_of);
+    let _ = fs::remove_file(&record);
     let root = dir.join("root");
     unpack(&repo, &wanted, &root)?;
     fs::write(dir.join("root.mtree"), spec(&wanted, &root)?)?;
-    fs::write(&made_of, id)?;
+    fs::write(&record, id)?;
     Ok(dir)
 }
 

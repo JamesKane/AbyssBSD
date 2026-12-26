@@ -12,8 +12,8 @@ import Testing
 
 private let hash = "$6$abyssinstallsalt$rvoMbdixgmHLacETGf6ZEJpgqLNCpqqVBt7elT4xxuXS2Z3ucM0ZOMxTNEciifDvExwNaES3hQK9Kat92hLmj/"
 
-private let payload = Payload(espImage: "/m/esp.img", espBytes: 512 << 20, rootImage: "/m/root.img",
-                              rootBytes: 3 << 30, repositories: "/m/repos", desktops: [.otorongo: ["otorongo"]])
+private let payload = Payload(espImage: "/m/esp.img", espBytes: 512 << 20, repositories: "/m/repos",
+                              base: ["FreeBSD-set-base", "AbyssBSD-kernel"], desktops: [.otorongo: ["otorongo"]])
 
 private func disk(_ name: String, serial: String, bytes: UInt64 = 16 << 30, busy: Bool = false,
                   table: PartitionTable? = nil) -> Disk {

@@ -8,13 +8,15 @@
 
 /// What the installer carries (docs/system/installer.md §4.5), and where.
 public struct Payload: Sendable, Equatable {
-    /// The release image's ESP and root file system, each as a partition image.
+    /// The EFI partition, as an image: the loader and its command line.
     public var espImage: String, espBytes: UInt64
-    public var rootImage: String, rootBytes: UInt64
-    /// The offline package repository's configuration directory (for
-    /// `pkg -R`), and the packages each desktop installs; a desktop with no
-    /// entry is not carried. `none` needs none.
+    /// The configuration directory (for `pkg -R`) of the offline package
+    /// repositories: FreeBSD's base system, ours, and the desktops'.
     public var repositories: String
+    /// The packages that are the system itself: FreeBSD's sets and our kernel.
+    public var base: [String]
+    /// The packages each desktop installs; a desktop with no entry is not
+    /// carried. `none` needs none.
     public var desktops: [Desktop: [String]]
     /// What every install gets, whatever its desktop: `doas`, the
     /// administrator's way to root.
@@ -26,10 +28,10 @@ public struct Payload: Sendable, Equatable {
     /// for the GPUs the kernel drives.
     public var firmware: [String]
 
-    public init(espImage: String, espBytes: UInt64, rootImage: String, rootBytes: UInt64, repositories: String,
+    public init(espImage: String, espBytes: UInt64, repositories: String, base: [String],
                 desktops: [Desktop: [String]], system: [String] = ["doas"], layouts: [Layout] = [.ufs],
                 firmware: [String] = []) {
-        self.espImage = espImage; self.espBytes = espBytes; self.rootImage = rootImage; self.rootBytes = rootBytes
+        self.espImage = espImage; self.espBytes = espBytes; self.base = base
         self.repositories = repositories; self.desktops = desktops; self.system = system; self.layouts = layouts
         self.firmware = firmware
     }
@@ -99,7 +101,7 @@ public let systemLabels = (esp: "abyssefi", swap: "abyssswap", root: "abyssroot"
 
 /// The ESP's size, as the guide makes it.
 public let espMiB: UInt64 = 512
-/// The least a root may be, beyond the system image.
+/// The least a root may be: the system, a desktop, and room to use them.
 public let minimumRootBytes: UInt64 = 8 << 30
 
 /// The steps for `plan` on `machine`, or why there are none.
@@ -159,7 +161,7 @@ public func compile(_ plan: Plan, on machine: Machine) -> Result<[Step], Refusal
     }
     // gpart's alignment can cost up to a MiB before each partition, and GPT
     // keeps 33 sectors at each end.
-    let rootNeeds = max(minimumRootBytes, machine.payload.rootBytes)
+    let rootNeeds = minimumRootBytes
     let space: Space
     if plan.partitionsOnly == true {
         let sector = disk.sectorBytes == 0 ? 512 : disk.sectorBytes
@@ -183,6 +185,7 @@ public func compile(_ plan: Plan, on machine: Machine) -> Result<[Step], Refusal
     if let refusal = plan.badSetting(keymaps: machine.keymaps, timezones: machine.timezones) {
         return .failure(refusal)
     }
+    guard !machine.payload.base.isEmpty else { return .failure(.notOnMedium("the system's packages")) }
     guard machine.payload.system.contains("doas") else { return .failure(.notOnMedium("doas")) }
     guard machine.payload.layouts.contains(plan.layout) else {
         return .failure(.notOnMedium("the \(plan.layout.rawValue) layout"))
@@ -237,9 +240,7 @@ public func unavailability(of disk: Disk, on machine: Machine, replacing: [Parti
 }
 
 /// The smallest disk any plan fits on: the ESP, no swap, and the root.
-public func minimumDiskBytes(_ payload: Payload) -> UInt64 {
-    (espMiB + 4) << 20 + max(minimumRootBytes, payload.rootBytes)
-}
+public let minimumDiskBytes: UInt64 = (espMiB + 4) << 20 + minimumRootBytes
 
 /// The list for a plan known to be safe; reached only through `compile`.
 private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, packages: [String],
@@ -326,15 +327,12 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
     switch plan.layout {
     case .ufs:
         s += [
-            Step(.run(["dd", "if=\(payload.rootImage)", "of=\(root)", "bs=1m"]), "copy the system"),
-            Step(.run(["growfs", "-y", root]), "grow the system's file system to fill its partition"),
-            Step(.run(["fsck_ffs", "-f", "-p", root]), "check the file system"),
-            Step(.run(["tunefs", "-j", "enable", root]), "turn on the file system's journal"),
-            Step(.run(["mkdir", "-p", t]), "make the mount point"),
+            // As bsdinstall's partition editor makes it: soft updates, with their journal.
+            Step(.run(["newfs", "-U", "-j", root]), "make the system's file system"),
             Step(.run(["mount", root, t]), "mount the new system"),
         ]
     case .zfs:
-        s += zfsSystem(payload: payload, vdev: "/dev/gpt/\(systemLabels.root)")
+        s += zfsSystem(vdev: "/dev/gpt/\(systemLabels.root)")
     case .encryptedZfs:
         // `bsdinstall`'s encrypted ZFS: GELI marked for boot (`-b`) and for the loader (`-g`),
         // AES-XTS with 256-bit keys on 4 KiB sectors, the passphrase on standard input (`-J -`).
@@ -346,13 +344,27 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
                        part], input: pass), "encrypt the system partition"),
             Step(.run(["geli", "attach", "-j", "-", part], input: pass), "unlock the system partition"),
         ]
-        s += zfsSystem(payload: payload, vdev: part + geliSuffix)
+        s += zfsSystem(vdev: part + geliSuffix)
     }
-    // The medium's repository only: nothing is fetched (backlog I8). The
+    // The system itself, as bsdinstall's `pkgbase` installs it. pkg looks below the new root for the keys a
+    // repository is signed with, so they go there first.
+    // The medium's repositories only: nothing is fetched (backlog I8). The
     // static pkg, since base's pkg(7) would fetch pkg itself first.
     // The cache on the new system's disk: on the live medium `/var` is in memory, too small for a desktop's
-    // packages, which `pkg` copies into its cache even from a `file://` repository.
+    // packages, which `pkg` copies into its cache even from a `file://` repository. Its temporary files too.
     let cache = "\(t)/var/cache/pkg"
+    s += [
+        Step(.run(["mkdir", "-p", "\(t)/tmp", "\(t)/usr/share"]), "make room for the installer's files"),
+        Step(.run(["cp", "-R", "/usr/share/keys", "\(t)/usr/share/"]), "copy the keys packages are signed with"),
+        Step(.run(["env", "TMPDIR=\(t)/tmp", "pkg-static", "-o", "PKG_CACHEDIR=\(cache)", "-r", t, "-R",
+                   payload.repositories, "install", "-y"] + payload.base), "install the system"),
+        Step(.run(["chmod", "1777", "\(t)/tmp", "\(t)/var/tmp"]), "let everyone use the temporary directories"),
+        // pkg leaves a directory that is there as it is, and a pool's datasets were there first. As FreeBSD's
+        // release tools do it (`release/tools/oci-image-static.conf`).
+        Step(.run(["mtree", "-deU", "-p", "\(t)/var", "-f", "\(t)/etc/mtree/BSD.var.dist"]),
+             "give the directories of /var their owners and modes"),
+        Step(.write(path: "\(t)/etc/fstab", contents: fstab(plan.layout)), "write the file system table"),
+    ]
     s.append(Step(.run(["pkg-static", "-o", "PKG_CACHEDIR=\(cache)", "-r", t, "-R", payload.repositories, "install", "-y"]
                        + packages),
                   plan.desktop == .none ? "install the system's packages"
@@ -362,7 +374,17 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
                             "-y"] + firmware),
                       "install the firmware for this computer's devices"))
     }
-    s.append(Step(.run(["rm", "-rf", cache]), "remove the copies of the packages"))
+    if plan.layout.isZFS {
+        s.append(Step(.append(path: "\(t)/boot/loader.conf", contents: "zfs_load=\"YES\"\n"), "load ZFS at boot"))
+    }
+    s += [
+        // The medium's catalogues too: the machine reads those of the repositories it uses.
+        Step(.run(["rm", "-rf", cache, "\(t)/var/db/pkg/repos"]), "remove the copies of the packages"),
+        // As bsdinstall leaves a system of packages: `pkg upgrade` brings FreeBSD's updates.
+        Step(.run(["mkdir", "-p", "\(t)/usr/local/etc/pkg/repos"]), "make the directory of package settings"),
+        Step(.write(path: "\(t)/usr/local/etc/pkg/repos/FreeBSD.conf", contents: "FreeBSD-base: { enabled: yes }\n"),
+             "let pkg update the system"),
+    ]
     // With another root pkg only notes the packages' triggers (the databases of file types, icons, picture formats
     // and settings that GTK needs to start): they run inside the new system, with devices as bsdinstall gives it.
     s += [
@@ -384,7 +406,8 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
         Step(.write(path: "\(t)/usr/local/etc/doas.conf", contents: "permit :wheel\n"),
              "let administrators act as root with doas"),
     ]
-    var rc = ["hostname=\(plan.hostname)", "keymap=\(plan.keymap)", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO"]
+    var rc = ["hostname=\(plan.hostname)", "keymap=\(plan.keymap)", "ifconfig_DEFAULT=DHCP", "moused_nondefault_enable=NO",
+              "dumpdev=AUTO"]
     if plan.layout.isZFS { rc.append("zfs_enable=YES") }
     switch plan.desktop {
     case .otorongo:
@@ -443,15 +466,17 @@ public let geliSuffix = ".eli"
 
 /// The ZFS layout's pool, named as `bsdinstall` names it.
 public let zfsPool = "zroot"
-/// The memory disk unit and mount point the system image is read through for the ZFS layout.
-public let systemImageUnit = "99"
-public let systemImageMount = "/mnt/abyss-system"
+
+/// The new system's file systems. A pool's datasets mount themselves.
+private func fstab(_ layout: Layout) -> String {
+    "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n"
+        + (layout == .ufs ? "/dev/gpt/\(systemLabels.root)\t/\t\tufs\trw\t1\t1\n" : "")
+        + "/dev/gpt/\(systemLabels.esp)\t/boot/efi\tmsdosfs\trw,failok\t2\t2\n"
+}
 
 /// The ZFS layout (docs/system/installer.md §4.4): `bsdinstall`'s pool and datasets on the
-/// system partition, the system image's files copied in from a read-only memory
-/// disk (the image is UFS, so it cannot be written as it is), and the pool told
-/// to boot `ROOT/default` with the module loaded.
-private func zfsSystem(payload: Payload, vdev: String) -> [Step] {
+/// system partition, and the pool told to boot `ROOT/default`.
+private func zfsSystem(vdev: String) -> [Step] {
     let t = targetRoot, p = zfsPool
     func create(_ dataset: String, _ options: [String] = []) -> Step {
         Step(.run(["zfs", "create"] + options.flatMap { ["-o", $0] } + ["\(p)/\(dataset)"]), "create \(p)/\(dataset)")
@@ -474,22 +499,6 @@ private func zfsSystem(payload: Payload, vdev: String) -> [Step] {
         create("var/mail", ["atime=on"]),
         create("var/tmp", ["setuid=off"]),
         Step(.run(["zpool", "set", "bootfs=\(p)/ROOT/default", p]), "boot \(p)/ROOT/default"),
-        Step(.run(["mdconfig", "-a", "-t", "vnode", "-o", "readonly", "-f", payload.rootImage, "-u", systemImageUnit]),
-             "open the system image"),
-        Step(.run(["mkdir", "-p", systemImageMount]), "make the system image's mount point"),
-        Step(.run(["mount", "-o", "ro", "/dev/md\(systemImageUnit)", systemImageMount]), "mount the system image"),
-        // `home` and `tmp` are datasets already; the image's own entries for them would replace their mount points.
-        Step(.run(["sh", "-c", "tar -C \(systemImageMount) --exclude ./home --exclude ./tmp -cf - . | tar -C \(t) -xpf -"]),
-             "copy the system"),
-        Step(.run(["umount", systemImageMount]), "unmount the system image"),
-        Step(.run(["mdconfig", "-d", "-u", systemImageUnit]), "close the system image"),
-        Step(.run(["chmod", "1777", "\(t)/tmp", "\(t)/var/tmp"]), "let everyone use the temporary directories"),
-        // The image's table names a UFS root; the pool's datasets mount themselves.
-        Step(.write(path: "\(t)/etc/fstab",
-                    contents: "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n"
-                        + "/dev/gpt/\(systemLabels.esp)\t/boot/efi\tmsdosfs\trw,failok\t2\t2\n"),
-             "write the file system table"),
-        Step(.append(path: "\(t)/boot/loader.conf", contents: "zfs_load=\"YES\"\n"), "load ZFS at boot"),
     ]
     return s
 }

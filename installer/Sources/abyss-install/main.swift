@@ -106,12 +106,11 @@ func timezones() -> Set<String> {
         if let d = inventory.disk(holding: v.source) { medium.insert(d.name) }
     }
     let payload = Payload(espImage: "\(payloadDir)/esp.img", espBytes: size("\(payloadDir)/esp.img"),
-                          rootImage: "\(payloadDir)/root.img", rootBytes: size("\(payloadDir)/root.img"),
-                          repositories: "\(payloadDir)/repos", desktops: carriedDesktops(), system: carried("system"),
+                          repositories: "\(payloadDir)/repos", base: carried("base"), desktops: carriedDesktops(), system: carried("system"),
                           layouts: [.ufs] + carried("layouts").compactMap(Layout.init(rawValue:)).filter { $0 != .ufs },
                           firmware: carried("firmware"))
-    guard payload.rootBytes > 0, payload.espBytes > 0 else {
-        return .failure(.notOnMedium("a system to install (\(payloadDir)/esp.img and root.img)"))
+    guard !payload.base.isEmpty, payload.espBytes > 0 else {
+        return .failure(.notOnMedium("a system to install (\(payloadDir)/esp.img and base)"))
     }
     // The firmware packages fwget(8) names for the machine's devices, as bsdinstall's firmware step asks it.
     let fwget = Spawn.run(["fwget", "-n", "-q"])

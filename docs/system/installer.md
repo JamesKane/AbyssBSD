@@ -130,15 +130,18 @@ or reset it saves the previous ring to `EFI/ABYSS/PREVLOG.TXT` and writes what i
 
 ## 3. The live medium
 
-`cargo xtask image --root medium` builds it, from the release image, `abyss-install`, the window, the Otorongo
-desktop and an offline package repository. `installer/tools/medium-inputs` makes the inputs on the build server
+`cargo xtask image --root medium` builds it, from the kernel and loader, `abyss-install`, the window, the
+Otorongo desktop and offline package repositories. `installer/tools/medium-inputs` makes the inputs on the build server
 (into `~/abyss/installer-inputs/<arch>/`: `abyss-install` with its Swift libraries found by `$ORIGIN`, the
 `Installer.app`, the package repository and the firmware package list).
 
 - The root is read-only; `/etc` and `/var` are memory file systems (`/etc/diskless`, `conf/base/etc`).
 - The session account `live` is made at each boot, logged in, with `Installer` open.
 - `abyss-install --serve` runs from `rc(8)` (`abyss_install_enable`, `abyss_install_user`).
-- The repository holds `pkg` and `doas`, each desktop's packages with their FreeBSD dependencies, and the
+- The system to install is packages: a mirror of FreeBSD's signed base repository, with the sets an install gets and
+  what they need, and a repository of ours ([pkgbase](../designs/pkgbase.md)). The mirror also has the base package
+  a desktop's packages need (`FreeBSD-clibs-lib32`).
+- A third repository holds `pkg` and `doas`, each desktop's packages with their FreeBSD dependencies, and the
   firmware packages for the GPUs the kernel drives. The medium has all that firmware installed, so its own GPU
   works. `pkg-static` is used, because base's `pkg(7)` would fetch.
 - `zfs.ko` is a module on the medium.
@@ -220,18 +223,20 @@ All are GPT with an EFI partition, as [the guide](installing.md) makes them.
 
 | Layout | Partitions | Root |
 |---|---|---|
-| `ufs` | `efi` 512 MiB `abyssefi`, `freebsd-swap` `abyssswap`, `freebsd-ufs` `abyssroot` | The release image's root, grown (`growfs`), soft updates journaling (`tunefs -j enable`) |
+| `ufs` | `efi` 512 MiB `abyssefi`, `freebsd-swap` `abyssswap`, `freebsd-ufs` `abyssroot` | `newfs -U -j`: soft updates with their journal, as `bsdinstall` makes it |
 | `zfs` | `efi`, `freebsd-swap`, `freebsd-zfs` | `bsdinstall`'s datasets: `zroot/ROOT/default` as `bootfs`, `zroot/home`, `zroot/tmp`, `zroot/usr/{ports,src}`, `zroot/var/{audit,crash,log,mail,tmp}` |
 | `encrypted-zfs` | as `zfs` | The pool on `gpt/abyssroot.eli` (`geli init -b -g`, AES-XTS 256, 4 KiB sectors, the account password); swap on a one-time GELI provider |
 
 ### 4.5 What it writes
 
 1. The partition table and labels.
-2. The medium's system image (the release image `cargo xtask image --root release` makes; kernel, modules,
-   `linker.hints` and loader from one build) copied to the EFI partition and root as the guide copies it; the
-   root grown and journaled.
-3. The desktop's packages from the medium's offline repository (`pkg -r <root>` with a configuration naming
-   only the medium), then the firmware packages `fwget -n -q` names for the machine among those the medium
+2. The EFI partition, from the medium's image of it, and the system, by `pkg -r <root>`: `FreeBSD-set-minimal`,
+   `FreeBSD-set-base`, `pkg` and `AbyssBSD-kernel`, as `bsdinstall`'s `pkgbase` does it, without FreeBSD's kernel. The
+   keys go to the new root first, where `pkg` looks for them, and it checks the base repository's signature. The loader
+   on the EFI partition and the kernel's package are of one build. `/usr/local/etc/pkg/repos/FreeBSD.conf` enables
+   `FreeBSD-base`, so `pkg upgrade` brings FreeBSD's updates; our own repository has no public place yet.
+3. The desktop's packages from the medium's offline repository (a configuration names
+   only the medium's), then the firmware packages `fwget -n -q` names for the machine among those the medium
    carries (FreeBSD's `gpu-firmware-amd-kmod-*`, whose modules the kernel reads images from).
 4. The account with `pw -R <root> useradd … -H 0`, the hash on standard input, never in an argument (every
    process can read arguments). Root locked (`pw usermod root -h -`). `doas` on every install, with

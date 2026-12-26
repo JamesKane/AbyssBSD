@@ -14,43 +14,51 @@
    append /mnt/abyss-install/EFI/ABYSS/CMDLINE: ' vfs.root.mountfrom=ufs:/dev/gpt/abyssroot\n'
 8. unmount the boot partition
    umount /mnt/abyss-install
-9. copy the system
-   dd if=/usr/local/share/abyss-install/root.img of=/dev/nda1p7 bs=1m
-10. grow the system's file system to fill its partition
-   growfs -y /dev/nda1p7
-11. check the file system
-   fsck_ffs -f -p /dev/nda1p7
-12. turn on the file system's journal
-   tunefs -j enable /dev/nda1p7
-13. make the mount point
-   mkdir -p /mnt/abyss-install
-14. mount the new system
+9. make the system's file system
+   newfs -U -j /dev/nda1p7
+10. mount the new system
    mount /dev/nda1p7 /mnt/abyss-install
-15. install the otorongo desktop
+11. make room for the installer's files
+   mkdir -p /mnt/abyss-install/tmp /mnt/abyss-install/usr/share
+12. copy the keys packages are signed with
+   cp -R /usr/share/keys /mnt/abyss-install/usr/share/
+13. install the system
+   env TMPDIR=/mnt/abyss-install/tmp pkg-static -o PKG_CACHEDIR=/mnt/abyss-install/var/cache/pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y FreeBSD-set-minimal FreeBSD-set-base pkg AbyssBSD-kernel
+14. let everyone use the temporary directories
+   chmod 1777 /mnt/abyss-install/tmp /mnt/abyss-install/var/tmp
+15. give the directories of /var their owners and modes
+   mtree -deU -p /mnt/abyss-install/var -f /mnt/abyss-install/etc/mtree/BSD.var.dist
+16. write the file system table
+   write /mnt/abyss-install/etc/fstab: '# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/abyssroot\t/\t\tufs\trw\t1\t1\n/dev/gpt/abyssefi\t/boot/efi\tmsdosfs\trw,failok\t2\t2\n'
+17. install the otorongo desktop
    pkg-static -o PKG_CACHEDIR=/mnt/abyss-install/var/cache/pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y doas otorongo
-16. remove the copies of the packages
-   rm -rf /mnt/abyss-install/var/cache/pkg
-17. give the new system its devices
+18. remove the copies of the packages
+   rm -rf /mnt/abyss-install/var/cache/pkg /mnt/abyss-install/var/db/pkg/repos
+19. make the directory of package settings
+   mkdir -p /mnt/abyss-install/usr/local/etc/pkg/repos
+20. let pkg update the system
+   write /mnt/abyss-install/usr/local/etc/pkg/repos/FreeBSD.conf: 'FreeBSD-base: { enabled: yes }\n'
+21. give the new system its devices
    mount -t devfs devfs /mnt/abyss-install/dev
-18. list the new system's libraries
+22. list the new system's libraries
    chroot /mnt/abyss-install /usr/sbin/service ldconfig onestart
-19. build the packages' databases
+23. build the packages' databases
    pkg-static -c /mnt/abyss-install triggers
-20. take the devices away again
+24. take the devices away again
    umount /mnt/abyss-install/dev
-21. add the account kim
+25. add the account kim
    pw -R /mnt/abyss-install useradd -n kim -c 'Kim Doe' -m -G wheel,operator,video -s /bin/sh -H 0 < (password hash)
-22. lock the root account
+26. lock the root account
    pw -R /mnt/abyss-install usermod root -h -
-23. let administrators act as root with doas
+27. let administrators act as root with doas
    write /mnt/abyss-install/usr/local/etc/doas.conf: 'permit :wheel\n'
-24. write the system's settings
-   sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP dumpdev=AUTO seatd_enable=YES otorongo_session_enable=YES otorongo_session_user=kim otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
-25. set the time zone
+28. write the system's settings
+   sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP moused_nondefault_enable=NO dumpdev=AUTO seatd_enable=YES otorongo_session_enable=YES otorongo_session_user=kim otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
+29. set the time zone
    cp /mnt/abyss-install/usr/share/zoneinfo/America/Chicago /mnt/abyss-install/etc/localtime
-26. record the time zone's name
+30. record the time zone's name
    write /mnt/abyss-install/var/db/zoneinfo: 'America/Chicago\n'
-27. use the swap partition
+31. use the swap partition
    append /mnt/abyss-install/etc/fstab: '/dev/gpt/abyssswap\tnone\tswap\tsw\t0\t0\n'
-28. unmount the new system
+32. unmount the new system
    umount /mnt/abyss-install

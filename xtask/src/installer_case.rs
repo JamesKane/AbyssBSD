@@ -550,6 +550,18 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
             "pkg info -e doas && pkg info -e pkg && echo packages-$((6*7))\n",
             "\npackages-42\r\n",
         ),
+        // The system is packages too, with FreeBSD's kernel not among them, and `pkg` can update it.
+        (
+            "pkg info -e FreeBSD-set-base AbyssBSD-kernel AbyssBSD-loader && ! pkg info -g 'FreeBSD-kernel-generic*' >/dev/null 2>&1 && \
+             [ -z \"$(pkg check -dna 2>&1 | grep -i missing)\" ] && \
+             pkg -vv | grep -A5 'FreeBSD-base: {' | grep -q 'enabled.*yes' && echo base-$((6*7))\n",
+            "\nbase-42\r\n",
+        ),
+        // Directories that are datasets on a pool have the modes their package gives them.
+        (
+            "stat -f %Mp%Lp /tmp /var/tmp /var/audit /var/crash /var/mail | tr '\\n' ' '; echo modes\n",
+            "\n1777 1777 0750 0750 0775 modes\r\n",
+        ),
         ("[ -d /home/kim ] && echo home-$((6*7))\n", "\nhome-42\r\n"),
         (
             "pkg info -e otorongo && echo desktop-$((6*7))\n",

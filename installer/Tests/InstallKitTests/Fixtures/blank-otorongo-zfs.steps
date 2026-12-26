@@ -52,28 +52,28 @@
    zfs create -o setuid=off zroot/var/tmp
 27. boot zroot/ROOT/default
    zpool set bootfs=zroot/ROOT/default zroot
-28. open the system image
-   mdconfig -a -t vnode -o readonly -f /usr/local/share/abyss-install/root.img -u 99
-29. make the system image's mount point
-   mkdir -p /mnt/abyss-system
-30. mount the system image
-   mount -o ro /dev/md99 /mnt/abyss-system
-31. copy the system
-   sh -c 'tar -C /mnt/abyss-system --exclude ./home --exclude ./tmp -cf - . | tar -C /mnt/abyss-install -xpf -'
-32. unmount the system image
-   umount /mnt/abyss-system
-33. close the system image
-   mdconfig -d -u 99
-34. let everyone use the temporary directories
+28. make room for the installer's files
+   mkdir -p /mnt/abyss-install/tmp /mnt/abyss-install/usr/share
+29. copy the keys packages are signed with
+   cp -R /usr/share/keys /mnt/abyss-install/usr/share/
+30. install the system
+   env TMPDIR=/mnt/abyss-install/tmp pkg-static -o PKG_CACHEDIR=/mnt/abyss-install/var/cache/pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y FreeBSD-set-minimal FreeBSD-set-base pkg AbyssBSD-kernel
+31. let everyone use the temporary directories
    chmod 1777 /mnt/abyss-install/tmp /mnt/abyss-install/var/tmp
-35. write the file system table
+32. give the directories of /var their owners and modes
+   mtree -deU -p /mnt/abyss-install/var -f /mnt/abyss-install/etc/mtree/BSD.var.dist
+33. write the file system table
    write /mnt/abyss-install/etc/fstab: '# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/abyssefi\t/boot/efi\tmsdosfs\trw,failok\t2\t2\n'
-36. load ZFS at boot
-   append /mnt/abyss-install/boot/loader.conf: 'zfs_load="YES"\n'
-37. install the otorongo desktop
+34. install the otorongo desktop
    pkg-static -o PKG_CACHEDIR=/mnt/abyss-install/var/cache/pkg -r /mnt/abyss-install -R /usr/local/share/abyss-install/repos install -y doas otorongo
-38. remove the copies of the packages
-   rm -rf /mnt/abyss-install/var/cache/pkg
+35. load ZFS at boot
+   append /mnt/abyss-install/boot/loader.conf: 'zfs_load="YES"\n'
+36. remove the copies of the packages
+   rm -rf /mnt/abyss-install/var/cache/pkg /mnt/abyss-install/var/db/pkg/repos
+37. make the directory of package settings
+   mkdir -p /mnt/abyss-install/usr/local/etc/pkg/repos
+38. let pkg update the system
+   write /mnt/abyss-install/usr/local/etc/pkg/repos/FreeBSD.conf: 'FreeBSD-base: { enabled: yes }\n'
 39. give the new system its devices
    mount -t devfs devfs /mnt/abyss-install/dev
 40. list the new system's libraries
@@ -89,7 +89,7 @@
 45. let administrators act as root with doas
    write /mnt/abyss-install/usr/local/etc/doas.conf: 'permit :wheel\n'
 46. write the system's settings
-   sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP dumpdev=AUTO zfs_enable=YES seatd_enable=YES otorongo_session_enable=YES otorongo_session_user=kim otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
+   sysrc -f /mnt/abyss-install/etc/rc.conf hostname=abyss keymap=us ifconfig_DEFAULT=DHCP moused_nondefault_enable=NO dumpdev=AUTO zfs_enable=YES seatd_enable=YES otorongo_session_enable=YES otorongo_session_user=kim otorongo_settings_helper_enable=YES otorongo_authd_enable=YES
 47. set the time zone
    cp /mnt/abyss-install/usr/share/zoneinfo/America/Chicago /mnt/abyss-install/etc/localtime
 48. record the time zone's name

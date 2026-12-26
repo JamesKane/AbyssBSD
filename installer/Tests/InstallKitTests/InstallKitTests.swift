@@ -18,8 +18,8 @@ private func fixture(_ name: String) throws -> [UInt8] {
 private let hash = "$6$abyssinstallsalt$rvoMbdixgmHLacETGf6ZEJpgqLNCpqqVBt7elT4xxuXS2Z3ucM0ZOMxTNEciifDvExwNaES3hQK9Kat92hLmj/"
 
 private let payload = Payload(espImage: "/usr/local/share/abyss-install/esp.img", espBytes: 512 << 20,
-                              rootImage: "/usr/local/share/abyss-install/root.img", rootBytes: 3 << 30,
                               repositories: "/usr/local/share/abyss-install/repos",
+                              base: ["FreeBSD-set-minimal", "FreeBSD-set-base", "pkg", "AbyssBSD-kernel"],
                               desktops: [.otorongo: ["otorongo"]])
 
 private func machine(_ inventory: Inventory, medium: Set<String> = []) -> Machine {
@@ -218,8 +218,8 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
         #expect(list == golden, "\(list)")
     }
 
-    /// The ZFS layout: bsdinstall's pool and datasets, the system copied in
-    /// from the image, the pool exported at the end.
+    /// The ZFS layout: bsdinstall's pool and datasets, the system installed
+    /// in them, the pool exported at the end.
     @Test func theZFSLayoutsStepsAreBsdinstalls() throws {
         var p = plan(for: blank)
         p.layout = .zfs
@@ -331,12 +331,13 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
         }
         #expect(try rc(.otorongo).contains("otorongo_session_enable=YES"))
         #expect(try rc(.otorongo).contains("otorongo_session_user=kim"), "the session is the account's")
-        #expect(try rc(.sway) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO",
+        #expect(try rc(.sway) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "moused_nondefault_enable=NO", "dumpdev=AUTO",
                                    "seatd_enable=YES"])
-        #expect(try rc(.none) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "dumpdev=AUTO"])
+        #expect(try rc(.none) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "moused_nondefault_enable=NO", "dumpdev=AUTO"])
         let none = try steps(plan(for: blank, desktop: .none), on: machine(Inventory(disks: [blank])))
         let pkg = none.compactMap { if case .run(let a, _) = $0.action, a.contains("install") { a } else { nil } }
-        #expect(pkg.map { Array($0.suffix(2)) } == [["-y", "doas"]], "doas whatever the desktop")
+        #expect(pkg.map { Array($0.suffix(2)) } == [["pkg", "AbyssBSD-kernel"], ["-y", "doas"]],
+                "the system, and doas whatever the desktop")
     }
 
     /// No root login: root is locked, and wheel uses doas.
@@ -574,6 +575,6 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
         #expect(list.contains("gpart add -b 1050624 -t efi -s 512m -l abyssefi -i 2 vtbd1"))
         #expect(list.contains("gpart add -b 2099200 -t freebsd-swap -s 4096m -l abyssswap -i 4 vtbd1"))
         #expect(list.contains("gpart add -b 10487808 -t freebsd-ufs -l abyssroot -i 5 vtbd1"))
-        #expect(list.contains("of=/dev/vtbd1p2 ") && list.contains("growfs -y /dev/vtbd1p5"))
+        #expect(list.contains("of=/dev/vtbd1p2 ") && list.contains("newfs -U -j /dev/vtbd1p5"))
     }
 }

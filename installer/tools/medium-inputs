@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# What the installer's medium carries besides the system image (docs/system/installer.md §4.5, §4.7), made on the build
-# server for `cargo xtask image --root medium` and the `<arch>-installer` boot case to stage:
+# What the installer's medium carries besides the base system's packages (docs/system/installer.md §4.5, §4.7), made on
+# the build server for `cargo xtask image --root medium` and the `<arch>-installer` boot case to stage:
 #
 #   ~/abyss/installer-inputs/<arch>/bundle/     abyss-install and the Swift libraries it needs, found by $ORIGIN
 #   ~/abyss/installer-inputs/<arch>/Installer.app/

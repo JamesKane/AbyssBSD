@@ -59,7 +59,7 @@ public struct MachineFacts: Sendable, Equatable {
     /// with why it cannot be used; the sorted names; the desktops it carries
     /// (`none` always).
     public init(_ machine: Machine) {
-        let minimum = minimumDiskBytes(machine.payload)
+        let minimum = minimumDiskBytes
         disks = machine.inventory.disks.filter { $0.kind == .disk }.map { d in
             let why = unavailability(of: d, on: machine).map(\.description)
                 ?? (d.bytes < minimum ? Refusal.diskTooSmall(d.name, has: d.bytes, needs: minimum).description : nil)

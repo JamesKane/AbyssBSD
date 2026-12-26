@@ -513,14 +513,13 @@ pub(crate) fn build_stick_root(
 }
 
 /// The installer's medium ([`Root::Medium`]), root let in by `key`. It
-/// carries [`build_release_root`]'s image, so that is built first.
+/// carries the packages an install is made of.
 pub(crate) fn build_medium_root(
     arch: Arch,
     opts: build::Options,
     cmdline: &str,
     key: &str,
 ) -> Result<PathBuf> {
-    build_release_root(arch, opts, cmdline)?;
     ufs_root(arch, opts, cmdline, Root::Medium, Some(key))
 }
 
@@ -755,7 +754,22 @@ fn ufs_root(
         stage_pkg(&inputs_dir(arch)?.join("packages"), &stage)?;
     }
     if root == Root::Medium {
-        stage_installer(arch, &dir.join("disk-release.img"), &stage)?;
+        // The EFI partition of an installed disk, whose command line the installer completes.
+        let disk = make_disk(
+            arch,
+            &Contents {
+                loader: &loader,
+                kernel: None,
+                cmdline,
+                md: None,
+                ufs: None,
+                zfs: false,
+                labels: Root::Release.labels(),
+            },
+        )?;
+        let at = usize::try_from(ESP_FIRST_LBA)? * gpt::SECTOR;
+        let ours = crate::package::repository(arch, opts)?;
+        stage_installer(arch, &disk[at..at + ESP_BYTES], ours, &stage)?;
         stage_live(arch, &dir, &stage)?;
     }
     // Owners and modes for what the base's specification lacks.
@@ -903,15 +917,15 @@ fn installer_inputs(arch: Arch) -> Result<PathBuf> {
 /// The installer onto the medium's stage (docs/system/installer.md §4.5):
 /// `abyss-install` with its libraries in `/usr/local/libexec/abyss-install`
 /// and a command in `/usr/local/sbin`; under `/usr/local/share/abyss-install`
-/// the release disk's ESP and root as partition images, the offline
-/// repository, its configuration, and the list every install gets; and
+/// the EFI partition an install gets (`esp`), the packages of its system
+/// (`ours` and FreeBSD's) and the desktops', and what names them; and
 /// `pkg-static` from the repository's own `pkg`, which `pkg(7)`, base's
 /// bootstrap, would otherwise fetch from the network.
-fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Path) -> Result<()> {
-    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+fn stage_installer(arch: Arch, esp: &[u8], ours: PathBuf, stage: &std::path::Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let inputs = installer_inputs(arch)?;
-    let share = stage.join("usr/local/share/abyss-install");
+    const SHARE: &str = "usr/local/share/abyss-install";
+    let share = stage.join(SHARE);
     let libexec = stage.join("usr/local/libexec/abyss-install");
     fs::create_dir_all(&share)?;
     fs::create_dir_all(&libexec)?;
@@ -927,29 +941,26 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
          exec /usr/local/libexec/abyss-install/abyss-install \"$@\"\n",
     )?;
     fs::set_permissions(&command, fs::Permissions::from_mode(0o755))?;
-    // The release disk's ESP and root, each as its own image.
-    let parts = partitions(release)?;
-    if parts.len() != 2 {
-        return Err(format!(
-            "{} has {} partitions, not 2",
-            release.display(),
-            parts.len()
-        )
-        .into());
+    fs::write(share.join("esp.img"), esp)?;
+    // The system: FreeBSD's packages, with their signature, and ours.
+    for (from, name) in [
+        (crate::pkgrepo::mirror(arch)?, "base-packages"),
+        (ours, "abyss-packages"),
+    ] {
+        util::run(
+            std::process::Command::new("cp")
+                .arg("-R")
+                .arg(from)
+                .arg(share.join(name)),
+        )?;
     }
-    let mut disk = fs::File::open(release)?;
-    for (range, name) in parts.iter().zip(["esp.img", "root.img"]) {
-        disk.seek(SeekFrom::Start(range.start))?;
-        let mut out = fs::File::create(share.join(name))?;
-        let mut left = range.end - range.start;
-        let mut buf = vec![0u8; 1 << 20];
-        while left > 0 {
-            let n = usize::try_from(left).map_or(buf.len(), |l| l.min(buf.len()));
-            disk.read_exact(&mut buf[..n])?;
-            out.write_all(&buf[..n])?;
-            left -= n as u64;
-        }
-    }
+    fs::write(
+        share.join("base"),
+        format!(
+            "{}\nAbyssBSD-kernel\n",
+            crate::pkgrepo::BASE.replace(',', "\n")
+        ),
+    )?;
     util::run(
         std::process::Command::new("cp")
             .arg("-R")
@@ -959,9 +970,14 @@ fn stage_installer(arch: Arch, release: &std::path::Path, stage: &std::path::Pat
     fs::create_dir_all(share.join("repos"))?;
     fs::write(
         share.join("repos/medium.conf"),
-        "# The medium's own packages; nothing is fetched (docs/system/installer.md §4.5).\n\
-         medium: {\n  url: \"file:///usr/local/share/abyss-install/packages\",\n  \
-         signature_type: \"none\",\n  enabled: yes\n}\n",
+        format!(
+            "# The medium's own packages; nothing is fetched (docs/system/installer.md §4.5).\n\
+             medium: {{ url: \"file:///{SHARE}/packages\", signature_type: \"none\", enabled: yes }}\n{}",
+            crate::pkgrepo::repositories(
+                &std::path::Path::new("/").join(SHARE).join("base-packages"),
+                &std::path::Path::new("/").join(SHARE).join("abyss-packages"),
+            )
+        ),
     )?;
     fs::write(share.join("system"), "pkg\ndoas\n")?;
     // The firmware packages the medium carries: an install gets those fwget(8)
@@ -1192,9 +1208,8 @@ fn stage_live(arch: Arch, dir: &std::path::Path, stage: &std::path::Path) -> Res
         fs::write(rc_d.join(name), text)?;
         fs::set_permissions(rc_d.join(name), fs::Permissions::from_mode(0o755))?;
     }
-    // abyss-install's mount points: the root cannot make them at run time.
+    // abyss-install's mount point: the root cannot make it at run time.
     fs::create_dir_all(stage.join("mnt/abyss-install"))?;
-    fs::create_dir_all(stage.join("mnt/abyss-system"))?;
     let rc = etc.join("rc.conf");
     let mut text = fs::read_to_string(&rc)?;
     text.push_str(LIVE_RC_CONF);
