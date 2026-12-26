@@ -232,6 +232,9 @@ pub enum AcpiKind {
     Processor,
     /// A `ThermalZone`, which has no IDs (`acpi_tz`).
     ThermalZone,
+    /// A `PowerResource`, which has no IDs and no driver: `devinfo -v`
+    /// lists it.
+    PowerResource,
 }
 
 /// One ACPI match-table entry: a hardware or compatible ID.

@@ -7,7 +7,7 @@
 
 extern crate std;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -1108,5 +1108,46 @@ fn opi6p_graph_with_iort_edges() {
     let at = |k: Key| down.iter().position(|&x| x == k).unwrap();
     for b in ["PCI0", "PCI1", "PCI2", "PCI3"] {
         assert!(at(Key::Ns(node(&alloc::format!("\\_SB_.{b}")))) < at(Key::Smmu(0)));
+    }
+}
+
+/// Every power resource is a child of `acpi0`, as `acpi_probe_child` adds
+/// them: the ones FreeBSD's `devinfo -v` lists on the Orange Pi 6 Plus and
+/// the Radxa Dragon Q8B.
+#[test]
+fn power_resources_are_children() {
+    let listed = |name: &str| -> BTreeSet<String> {
+        let (mut i, mut h) = acpi_corpus::load(name);
+        let w = crate::bus::walk(
+            &mut i,
+            &mut h,
+            &dma_controllers(name),
+            &[],
+            &FirmwareIdentity::default(),
+            None,
+        );
+        w.found
+            .into_iter()
+            .filter(|f| f.ident.kind == devtree::ids::AcpiKind::PowerResource)
+            .map(|f| f.device.path)
+            .collect()
+    };
+    let dragon: BTreeSet<String> = (0..7)
+        .flat_map(|n| ["P", "R"].map(|k| alloc::format!("\\_SB_.{k}{n}RR")))
+        .collect();
+    assert_eq!(listed("radxa-q8b"), dragon);
+    let sky1 = listed("opi6p");
+    let recorded: BTreeSet<&str> =
+        include_str!("../../../tests/corpus/opi6p/freebsd/devinfo-rv.txt")
+            .lines()
+            .filter_map(|l| l.split_once("unknown pnpinfo _HID=none _UID=0 _CID=none at handle="))
+            .map(|(_, path)| path.trim_end())
+            .collect();
+    assert_eq!(sky1.len(), 17);
+    for path in &sky1 {
+        assert!(
+            recorded.contains(path.as_str()),
+            "{path} is not in FreeBSD's"
+        );
     }
 }
