@@ -1067,8 +1067,9 @@ fn stage_installer(arch: Arch, esp: &[u8], ours: PathBuf, stage: &std::path::Pat
     fs::write(
         share.join("base"),
         format!(
-            "{}\nAbyssBSD-kernel\n",
-            crate::pkgrepo::BASE.replace(',', "\n")
+            "{}\nAbyssBSD-kernel\n{}",
+            crate::pkgrepo::BASE.replace(',', "\n"),
+            crate::package::public_package()
         ),
     )?;
     util::run(

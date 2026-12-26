@@ -14,6 +14,8 @@
 #                                               firmware packages fwget(8) names for the
 #                                               GPUs the kernel drives
 #   ~/abyss/installer-inputs/<arch>/firmware    those firmware packages' names, one a line
+#   ~/abyss/installer-inputs/<arch>/ours/       the packages among them that are ours, for our public repository
+#                                               (cargo xtask package --with; docs/designs/pkgbase.md §3.4)
 #
 #   installer/tools/medium-inputs [amd64|aarch64]
 #
@@ -223,6 +225,9 @@ ls -t "$o/packages/All/Hashed" | while read -r n; do
         echo "no longer wanted: $n"; rm -f "$o/packages/All/Hashed/$n"
     fi
 done
+rm -rf "$o/ours"
+mkdir "$o/ours"
+cp "$o"/packages/All/*.pkg "$o/ours/"
 pkg repo "$o/packages" >/dev/null
 echo "ours: ${otorongo##*/} ${runtime##*/} ${mesa##*/}; FreeBSD's: $(ls "$o/packages/All/Hashed" | wc -l) packages"
 du -sh "$o/packages"

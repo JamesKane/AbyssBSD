@@ -228,7 +228,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         // The USB stick (docs/dev/build-and-test.md), which only QEMU can boot,
         // and kernels booted once, whose machine resets.
         type Case = fn(Arch, bool) -> Result<std::result::Result<(), String>>;
-        let cases: [(&'static str, Case); 14] = [
+        let cases: [(&'static str, Case); 15] = [
             ("stick", crate::stick::boot_case),
             ("installer", crate::installer_case::boot_case),
             ("installer-zfs", crate::installer_case::zfs_case),
@@ -243,6 +243,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             ("upgrade", crate::package_case::upgrade_case),
             ("upgrade-zfs", crate::package_case::upgrade_zfs_case),
             ("update", crate::package_case::update_case),
+            ("repository", crate::package_case::repository_case),
         ];
         for (kind, case) in cases {
             for &arch in &arches {
@@ -323,6 +324,7 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
             "upgrade",
             "upgrade-zfs",
             "update",
+            "repository",
         ] {
             names.push(format!("{arch}-{kind}"));
             if !matches!(
@@ -342,6 +344,7 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
                     | "upgrade"
                     | "upgrade-zfs"
                     | "update"
+                    | "repository"
             ) && Vmm::Bhyve.available(arch)
             {
                 names.push(format!("{arch}-bhyve-{kind}"));
@@ -372,6 +375,7 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
             "-upgrade",
             "-upgrade-zfs",
             "-update",
+            "-repository",
         ]
         .iter()
         .any(|kind| n.ends_with(kind)) =>

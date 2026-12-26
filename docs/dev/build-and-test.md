@@ -283,6 +283,7 @@ These run in QEMU on FreeBSD hosts.
 | `<a>-upgrade` | Such a system of FreeBSD 15.1: `pkg upgrade` takes the whole base to 15.2 while it runs, and it starts again with our kernel ([pkgbase](../designs/pkgbase.md) §5) |
 | `<a>-upgrade-zfs` | The same on a ZFS root, with FreeBSD's kernel package installed beside ours |
 | `<a>-update` | `freebsd-update` patches a 15.1 system from `base.txz`, a kernel among the patches, and ours still starts. The guest fetches from FreeBSD's servers |
+| `<a>-repository` | A system uses our signed repository from a web server that redirects as GitHub does: ours before the medium's and FreeBSD's, another key's catalogue refused ([pkgbase](../designs/pkgbase.md) §3.4) |
 
 The installer cases need `installer/tools/medium-inputs <amd64|aarch64>` run once on the server, and
 again after `installer/` changes or a new `otorongo` package: on amd64 Otorongo's

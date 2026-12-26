@@ -82,12 +82,13 @@ setting, as `freebsd-update` leaves out files that are not installed.
 | `AbyssBSD-loader` | `/boot/abyss/loader.efi`, and the script that copies it to the EFI partition | `vital`; `AbyssBSD-kernel` depends on it |
 | `AbyssBSD-kernel-dbg` | Symbols | Optional |
 | `AbyssBSD-sway` | The Sway desktop's configuration and scripts | Optional; depends on FreeBSD's packages ([sway](sway.md) §3) |
+| `AbyssBSD-repository` | `/etc/pkg/AbyssBSD.conf` and the repository's key in `/usr/share/keys/abyssbsd` | Made only when there is a public key (§3.4) |
 
-They come from a repository of our own, `AbyssBSD-base`, with its own key (the owner's) and the ABI strings of the
+They come from a repository of our own, `AbyssBSD`, with its own key (the owner's) and the ABI strings of the
 FreeBSD release they are for
 (`FreeBSD:15:amd64`). No package of ours has a `FreeBSD-` name or a file of FreeBSD's.
 
-`cargo xtask package [--arch A] [--version V] [--key FILE]` stages the files under `build/<arch>/packages`, with a
+`cargo xtask package [--arch A] [--version V] [--key FILE] [--with DIR]` stages the files under `build/<arch>/packages`, with a
 manifest and a file list for each package, and `create.sh`, which makes the packages and the repository with `pkg`. On
 FreeBSD the command runs it; elsewhere the directory is copied to a FreeBSD of any architecture. The version is the
 FreeBSD release and the time in minutes, so a later build is a later version. The packaged kernel keeps its symbol table;
@@ -131,6 +132,33 @@ scripts do nothing in a jail, under another root (`pkg -r`, `pkg -c`) or under a
 The loader's last choice is `/boot/kernel.old`, when the others do not load. Choosing it at boot needs the menu designed
 in [installer](../system/installer.md) §2.7. On a ZFS root, an upgrade into a new boot environment is the better way back.
 
+### 3.4 The published repository
+
+One repository for each major release and architecture, `AbyssBSD`, holds the packages of §3.1, the Otorongo desktop
+(`otorongo`, `swift-runtime`), and those of FreeBSD's that we have changed, such as `mesa-libs` (`tools/mesa`).
+`installer/tools/medium-inputs` leaves the last two kinds in `~/abyss/installer-inputs/<arch>/ours`, the same files as
+the medium has, and `--with` adds that directory.
+
+- **Ours before FreeBSD's.** The repository has priority 10, above FreeBSD's 0. Where both have a package, `pkg`
+  installs ours, and keeps it when FreeBSD's version is higher. An upgrade also puts ours in place of a package from the
+  installer's medium, where without the priority a newer FreeBSD version replaces it. It does not for a package that came
+  from FreeBSD's repository, as `pkg` leaves a package with its repository while that is configured:
+  `pkg install -r AbyssBSD mesa-libs`, once, changes that. So we must follow FreeBSD's versions: until we do,
+  a system stays at our older one, security fixes included. A package that we no longer publish goes back to FreeBSD's
+  at its next higher version.
+- **Signature.** `tools/package/sign.sh DIR KEY` signs with an RSA key as FreeBSD does, and systems check the
+  key's fingerprint. It runs on any machine with `openssl`, `tar` and `zstd`: the repository is made on FreeBSD without a
+  key, copied to where the key is, signed and published from there. `--key FILE` does it at once, for a trial. A new key reaches them as an upgrade of `AbyssBSD-repository`, signed with the old one. `pkg update`
+  says that a catalogue has no trusted key, goes on with the one it has, and exits with 0.
+- **The public key** is `tools/package/repository.pub`. While that file is missing, `AbyssBSD-repository` is not made and
+  the installer sets up FreeBSD's repositories only. `--public FILE` and `--url URL` name others, for a trial.
+- **Place.** GitHub Releases, one release with the tag `packages-15-amd64` and so on, whose files are the repository.
+  `tools/package/publish.sh` puts them there: packages first, the catalogue last. It refuses an unsigned
+  catalogue, and other contents under a name that is taken. A release has no directories and GitHub renames files with a comma, so a
+  package with an epoch gets a full stop there in its file's name; the version in the catalogue is unchanged.
+
+The boot case `<arch>-repository` shows this against a web server that answers as GitHub does.
+
 ## 4. Images and installs from packages
 
 - `cargo xtask fetch-base --packages` fetches a set and what it depends on (by default all of base, and `pkg`: 213 packages
@@ -152,8 +180,8 @@ in [installer](../system/installer.md) §2.7. On a ZFS root, an upgrade into a n
   every file as packaged. FreeBSD's kernel is not installed, and `/boot/kernel` is empty.
 - Tests move over one root at a time. `base.txz` stays until 16.0 no longer has it.
 - The installer's medium carries the mirror and our repository, and the installer runs `pkg -r` on the new disk
-  ([installer](../system/installer.md) §4.5). It leaves `FreeBSD-kernel-generic` out and enables `FreeBSD-base`.
-  `AbyssBSD-base` is enabled when it has a public place.
+  ([installer](../system/installer.md) §4.5). It leaves `FreeBSD-kernel-generic` out and enables `FreeBSD-base`. It
+  installs `AbyssBSD-repository` too, once that exists (§3.4).
 - The medium's own root, and the release image that is copied to a disk by hand, are made from `base.txz`.
 - An install from `base.txz` can become a packaged one. Whatever tool does it may put FreeBSD's kernel in
   `/boot/kernel`,
@@ -169,6 +197,7 @@ in [installer](../system/installer.md) §2.7. On a ZFS root, an upgrade into a n
 | An upgrade of our two packages; one cut short at each step still boots | QEMU |
 | An older boot environment starts under the newer loader | QEMU |
 | `pkg check -s` on the installed base finds nothing changed | QEMU |
+| The published repository: ours before FreeBSD's, a foreign signature refused (§3.4) | QEMU |
 
 `pkg` goes by the release of the userland that runs: it asks before it takes packages of a newer one, and stops when nobody
 answers. A move from 15.1 to 15.2 is therefore something an administrator starts, with `pkg -o IGNORE_OSVERSION=yes` for
@@ -189,8 +218,7 @@ Step 1 needs no packages, and protects installs from `freebsd-update`.
 
 ## 7. Open
 
-- The name and place of the public repository, and signing (the owner's key).
+- The repository's key, which the owner makes and keeps offline, and the first publication.
 - Whether our `osreldate` may stay behind a newer userland's, as after an upgrade to 16.0: `pkg` compares it for ports
   packages and may refuse or ask.
-- Whether the desktop, Otorongo, belongs in the same repository.
 - How `pkg` treats a base upgrade cut off by a power failure on our UFS and ZFS; FreeBSD gives no promise either.
