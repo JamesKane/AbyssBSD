@@ -1,0 +1,17 @@
+[package]
+name = "epss"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { path = "../../../../lib/base/abi" }
+bus = { path = "../../../../sys/bus" }
+cpufreq = { path = "../../../../sys/cpufreq" }
+regs = { path = "../../../../lib/base/regs" }
+sync = { path = "../../../../sys/sync" }
+sysctl = { path = "../../../../sys/sysctl" }
+
+[lints]
+workspace = true

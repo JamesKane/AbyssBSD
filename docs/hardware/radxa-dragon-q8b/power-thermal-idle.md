@@ -18,6 +18,11 @@ ACPI gives none of this (no `_CPC`, `_PSS`, `_TMP`), so all are native drivers w
 - **Firmware leaves every core at the top index**, so without a driver the CPUs run flat out.
 - Two cpufreq devices (under each domain's first core). FreeBSD's `cpufreq` set every device when one was set (flag
   domain-independent), and powerd must sum load per domain.
+- **AbyssBSD's driver is `epss`** (`platform/qualcomm/sc8280xp/epss`). At each step of both domains, a timed loop
+  measures the clock the table gives. Detaching gives the firmware's votes back. `powerd(8)` takes its levels from CPU 0, a
+  small core, so it would never run the big ones above 2400 MHz; it stays off.
+- The clean-room specification has `0x20` as the register to write, and other steps and voltages: `0x320` and
+  `dumps/freebsd/qcpeek-out.txt` are right.
 - **Panic hazard:** `cpu_get_pcpu(dev)` reads the ivar from the parent; for the cpu device itself match
   `pcpu->pc_device`.
 
@@ -40,8 +45,9 @@ ACPI gives none of this (no `_CPC`, `_PSS`, `_TMP`), so all are native drivers w
 - Trip points: CPU/SoC 110 °C, GPU 85, memory 90. Critical power-off default 110 (two readings in a row) shuts down cleanly
   through PSCI.
 - Measured: idle 29–35 °C; four big cores at 3 GHz 31→80 °C in 30 s; all cores level near 95 °C with the hardware (LMh)
-  clipping big cores to 2.80–2.90 GHz. With no `cpufreq` driver, all eight cores busy take a big core from 32 to 95 °C in
-  about 12 s, fan at full speed.
+  clipping big cores to 2.80–2.90 GHz. Under AbyssBSD, all eight cores in an integer loop for 60 s: 92 °C
+  after 3 s, then 91 to 94 °C, the big cores between 2688 and 2995 MHz with 2995 asked for, the small ones at 2438 MHz
+  throughout; 49 °C 5 s after.
 
 ## 3. GPU frequency
 

@@ -420,6 +420,7 @@ dependencies = [
  "drmn-amd",
  "drmn-nvidia",
  "edu",
+ "epss",
  "gpiobus",
  "hcons",
  "hda-driver",
@@ -593,6 +594,18 @@ dependencies = [
  "export",
  "hal",
  "sync",
+]
+
+[[package]]
+name = "epss"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "cpufreq",
+ "regs",
+ "sync",
+ "sysctl",
 ]
 
 [[package]]
