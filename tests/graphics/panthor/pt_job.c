@@ -23,7 +23,7 @@
  *                                  GROUPS groups with a job that never ends and one behind it,
  *                                  beside a group that always has work in flight. The driver
  *                                  must end each of the first, with both jobs released and the
- *                                  group timed out: four after 5 s, and those that could not
+ *                                  group timed out: four within 6 s, and those that could not
  *                                  run beside them 5 s later. Nothing else ends: the busy group
  *                                  goes on, once there is room, and the GPU is not reset.
  */
