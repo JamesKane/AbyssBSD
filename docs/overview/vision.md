@@ -86,7 +86,7 @@ userland interfaces:
 
 | Item | State |
 |---|---|
-| RV64 port | Designed, not built |
+| RV64 port | Runs in QEMU; no board yet |
 | Replacing base userland with Rust or Swift components, keeping FreeBSD binary compatibility | Designed, not built |
 | Graphics: a KMS (kernel mode setting) and DRM (direct rendering manager) interface and native GPU drivers | Built ([overview](../graphics/overview.md)) |
 | Desktop | Otorongo, a separate project, held as a submodule in `desktop/otorongo/` |

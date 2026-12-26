@@ -326,10 +326,20 @@ pub mod memattr_arm64 {
     pub const WRITE_COMBINING: i32 = WRITE_THROUGH;
 }
 
+/// riscv64's `vm_memattr_t` values.
+pub mod memattr_riscv64 {
+    /// What the platform says of the address (`VM_MEMATTR_PMA`).
+    pub const WRITE_BACK: i32 = 0;
+    pub const UNCACHEABLE: i32 = 1;
+    pub const DEVICE: i32 = 2;
+}
+
 #[cfg(target_arch = "x86_64")]
 pub use memattr_amd64 as memattr;
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", target_arch = "riscv64")))]
 pub use memattr_arm64 as memattr;
+#[cfg(target_arch = "riscv64")]
+pub use memattr_riscv64 as memattr;
 
 const fn c(c_name: &'static str, value: i64) -> ConstValue {
     ConstValue {
@@ -429,6 +439,21 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
         Arches::Arm64,
     ),
     vm("VM_MEMATTR_DEVICE", memattr_arm64::DEVICE, Arches::Arm64),
+    vm(
+        "VM_MEMATTR_WRITE_BACK",
+        memattr_riscv64::WRITE_BACK,
+        Arches::Riscv64,
+    ),
+    vm(
+        "VM_MEMATTR_UNCACHEABLE",
+        memattr_riscv64::UNCACHEABLE,
+        Arches::Riscv64,
+    ),
+    vm(
+        "VM_MEMATTR_DEVICE",
+        memattr_riscv64::DEVICE,
+        Arches::Riscv64,
+    ),
 ];
 
 const fn vm(c_name: &'static str, value: i32, arches: Arches) -> ConstValue {

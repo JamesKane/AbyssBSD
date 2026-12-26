@@ -2,7 +2,8 @@
 //! Device register access.
 //!
 //! [`Mmio`] is a register block at a fixed virtual address, read and written
-//! with volatile accesses. `Mmio<B>` for a block declared with
+//! with volatile accesses that keep their place among the memory accesses
+//! around them (`arch_io`). `Mmio<B>` for a block declared with
 //! [`register_block!`] names its registers and fixes their widths and
 //! access modes in the types ([`block`]); the untyped `Mmio` (that is,
 //! `Mmio<Bytes>`) takes byte offsets and an explicit width. [`RegisterIo`]
@@ -153,44 +154,44 @@ impl Mmio<Bytes> {
     pub fn read8(&self, offset: usize) -> u8 {
         // SAFETY: in bounds and aligned (checked by `ptr`); mapped per the
         // constructor's contract.
-        unsafe { self.ptr::<u8>(offset).read_volatile() }
+        unsafe { arch_io::read(self.ptr::<u8>(offset)) }
     }
 
     /// Writes the 8-bit register at `offset`.
     pub fn write8(&self, offset: usize, v: u8) {
         // SAFETY: as for `read8`.
-        unsafe { self.ptr::<u8>(offset).write_volatile(v) }
+        unsafe { arch_io::write(self.ptr::<u8>(offset), v) }
     }
 
     /// Reads the 16-bit register at `offset`.
     pub fn read16(&self, offset: usize) -> u16 {
         // SAFETY: as for `read8`.
-        unsafe { self.ptr::<u16>(offset).read_volatile() }
+        unsafe { arch_io::read(self.ptr::<u16>(offset)) }
     }
 
     /// Writes the 16-bit register at `offset`.
     pub fn write16(&self, offset: usize, v: u16) {
         // SAFETY: as for `read8`.
-        unsafe { self.ptr::<u16>(offset).write_volatile(v) }
+        unsafe { arch_io::write(self.ptr::<u16>(offset), v) }
     }
 
     /// Reads the 32-bit register at `offset`.
     pub fn read32(&self, offset: usize) -> u32 {
         // SAFETY: as for `read8`.
-        unsafe { self.ptr::<u32>(offset).read_volatile() }
+        unsafe { arch_io::read(self.ptr::<u32>(offset)) }
     }
 
     /// Writes the 32-bit register at `offset`.
     pub fn write32(&self, offset: usize, v: u32) {
         // SAFETY: as for `read8`.
-        unsafe { self.ptr::<u32>(offset).write_volatile(v) }
+        unsafe { arch_io::write(self.ptr::<u32>(offset), v) }
     }
 
     /// Writes the 64-bit register at `offset` with one 8-byte store (a
     /// doorbell whose value the device takes whole).
     pub fn write64(&self, offset: usize, v: u64) {
         // SAFETY: as for `read8`.
-        unsafe { self.ptr::<u64>(offset).write_volatile(v) }
+        unsafe { arch_io::write(self.ptr::<u64>(offset), v) }
     }
 }
 

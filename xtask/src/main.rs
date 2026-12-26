@@ -34,6 +34,7 @@ mod netdiff;
 mod nextboot;
 mod package;
 mod package_case;
+mod pe;
 mod perf;
 mod pjdfstest;
 mod pkgrepo;

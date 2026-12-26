@@ -41,7 +41,7 @@ is shaped by Rust's ownership model. Items marked *not built* are design.
  ───────────────────────────────────────────────────────────────────────────────────
  L2  DESCRIPTION  ACPI tables · AML · SMBIOS · platform descriptions    lib/firmware
  ───────────────────────────────────────────────────────────────────────────────────
- L1  ARCH         contracts (arch/hal)   x86_64  |  aarch64  |  (riscv64, not built)
+ L1  ARCH         contracts (arch/hal)   x86_64  |  aarch64  |  riscv64
  ═══════════════════════════════════════════════════════════════════════════════════
  L0  FIRMWARE     UEFI · loader-efi · ACPI · PSCI · SCMI
      & SILICON    CPU · interrupt controller · IOMMU · PCIe · GPU · display · disks · NICs
@@ -167,25 +167,25 @@ workspace, the vendor rule, and that the `unsafe` record is current.
 ## 3. The architecture seam
 
 Each concern on which AMD64 and ARM64 differ has a contract: a small trait declared in `arch/hal`
-(or, where the answer needs the kernel, in `kernel/`), implemented by both architecture crates on a
+(or, where the answer needs the kernel, in `kernel/`), implemented by each architecture crate on a
 type without data. Calls are static and direct. What differs is a constant or method the new
-architecture must give, so a third architecture does not compile until it has answered. The
-contracts, and what an RV64 port would meet, are in [isa-seam.md](../kernel/isa-seam.md).
+architecture must give, so a further architecture does not compile until it has answered. The
+contracts are in [isa-seam.md](../kernel/isa-seam.md).
 
-| Concern | AMD64 | ARM64 | RV64 (not built) |
+| Concern | AMD64 | ARM64 | RV64 |
 |---|---|---|---|
 | Firmware handoff | UEFI, our loader | UEFI, our loader. Entry may be at EL2: an EL2 stub stays, the kernel drops to EL1 | UEFI, our loader |
 | Per-CPU pointer | `GS_BASE` / `swapgs` | `TPIDR_EL1` | `tp` + `sscratch` |
-| Paging | 4-level, PCID | 4 KiB granule, 48-bit VA, TTBR0/TTBR1, ASID | Sv39, or Sv48 chosen at boot, ASID |
+| Paging | 4-level, PCID | 4 KiB granule, 48-bit VA, TTBR0/TTBR1, ASID | Sv39, or Sv48 chosen at boot; no ASID |
 | System call | `syscall`/`sysret` | `svc #0` | `ecall` |
-| Interrupt controller | x2APIC/xAPIC + IOAPIC (MADT) | GICv3 + ITS | AIA: IMSIC + APLIC |
-| Timer | TSC-deadline or LAPIC; HPET to calibrate | Generic timer (GTDT) | SBI timer or Sstc |
+| Interrupt controller | x2APIC/xAPIC + IOAPIC (MADT) | GICv3 + ITS | AIA: IMSIC, and APLIC in MSI mode |
+| Timer | TSC-deadline or LAPIC; HPET to calibrate | Generic timer (GTDT) | SBI timer or Sstc (RHCT) |
 | SMP start | INIT-SIPI-SIPI | PSCI `CPU_ON` | SBI HSM |
 | Power off and reset | ACPI S5 via AML, FADT reset register | PSCI `SYSTEM_OFF`/`RESET` | SBI SRST |
 | Early console | 16550 (SPCR) + GOP | PL011/SBSA UART (SPCR, else DBG2) + GOP | 16550 (SPCR) + GOP |
-| FP/SIMD state | x87/SSE/AVX/AVX-512 by XSAVE | NEON + SVE, vector length restored after power-down | V extension |
-| Errata | CPUID-keyed table | MIDR-keyed table | ID-register-keyed table |
-| IOMMU | VT-d / AMD-Vi | SMMUv3 | RISC-V IOMMU |
+| FP/SIMD state | x87/SSE/AVX/AVX-512 by XSAVE | NEON + SVE, vector length restored after power-down | F and D; the V extension stays off |
+| Errata | CPUID-keyed table | MIDR-keyed table | none yet |
+| IOMMU | VT-d / AMD-Vi | SMMUv3 | none (a standard one exists) |
 
 What must not leak into shared code: port I/O, `cli`/`sti` semantics, a strongly ordered memory
 model, and fixed 4 KiB pages.
@@ -212,14 +212,16 @@ for the loader's menu and configuration.
      table, command line, the kernel's symbol table (for backtraces) and entropy. From SMBIOS it
      sets `hint.smbios.0.mem` and `smbios.*` in the kernel environment as FreeBSD's loader does. It
      finds the serial console through SPCR, then DBG2 (COM1 on x86 when neither exists).
+     On riscv64 it asks `RISCV_EFI_BOOT_PROTOCOL` which hart it runs on, which the kernel cannot read.
    - sets up the persistent log ring. Its address is kept in an NV variable; if the ring survived a
      reset, the previous boot's log is saved to `\EFI\ABYSS\PREVLOG.TXT`.
    - builds initial page tables (RAM identity-mapped and in the DMAP, kernel segments W^X at their
      slid addresses, console devices in the device window), calls `ExitBootServices`, and enters the
      kernel at its physical address with `(BootInfo, kernel_root, identity_root)`.
 2. **Early init** (one CPU, no allocator): the entry stub enables NX and the PAT (x86), or leaves EL2
-   through a resident stub and programs MAIR/TCR/TTBRn (arm64), then jumps to the linked address.
-   Rust installs the GDT, TSS and IDT or EL1 vectors and the per-CPU pointer, validates the handoff,
+   through a resident stub and programs MAIR/TCR/TTBRn (arm64), or loads `satp` in the paging mode the
+   loader chose (riscv64), then jumps to the linked address.
+   Rust installs the GDT, TSS and IDT, EL1 vectors or `stvec`, and the per-CPU pointer, validates the handoff,
    starts the consoles, ingests the memory map and switches to the kernel's own tables: DMAP, a W^X
    image in 2 MiB leaves (segments are 2 MiB-aligned for that) with an unmapped boot-stack guard
    page, and no identity map. UEFI runtime services are called in physical mode under a separate
@@ -229,10 +231,18 @@ for the loader's menu and configuration.
 4. **Device init:** AML namespace (DSDT/SSDTs), `_OSC`, ACPI and PCIe enumeration, driver attach.
 5. **Mount root** (UFS2 or ZFS, by GPT partition or memory disk), then execute `/sbin/init`.
 
-Kernel virtual layout on both built architectures (`bootproto::layout`): DMAP at
-`0xffff_8000_0000_0000` (64 TiB), kernel virtual memory from `0xffff_c000_0000_0000`, device window
-at `0xffff_f000_0000_0000`, image at `0xffff_ffff_8000_0000` plus the slide. RV64 in Sv39 has
-256 GiB of kernel space and needs its own layout.
+Kernel virtual layout (`bootproto::layout`). The image is at `0xffff_ffff_8000_0000` plus the slide
+everywhere.
+
+| | AMD64, ARM64 | RV64 |
+|---|---|---|
+| DMAP | `0xffff_8000_0000_0000`, 64 TiB | `0xffff_ffc0_0000_0000`, 128 GiB |
+| Kernel virtual memory | `0xffff_c000_0000_0000`, 4 TiB | `0xffff_ffe0_0000_0000`, 64 GiB |
+| Device window | `0xffff_f000_0000_0000`, 64 GiB | `0xffff_fff0_0000_0000`, 16 GiB |
+
+RV64's fits the 256 GiB that Sv39 gives the kernel, and is the same in Sv48, whose upper half holds
+those addresses too. So the addresses are constants in either mode, as in FreeBSD's kernel, and only
+the number of table levels and the end of user memory are read at boot. RAM above 128 GiB is not used.
 
 `bootproto` is versioned, so the kernel rejects a handoff it does not understand.
 

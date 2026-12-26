@@ -16,6 +16,8 @@ extern crate alloc;
 
 #[cfg(target_arch = "aarch64")]
 use arch_aarch64 as arch;
+#[cfg(target_arch = "riscv64")]
+use arch_riscv64 as arch;
 #[cfg(target_arch = "x86_64")]
 use arch_x86_64 as arch;
 
@@ -56,6 +58,8 @@ mod geom_ctl;
 mod geom_eli;
 mod geom_kern;
 mod gopkms;
+#[cfg(target_arch = "riscv64")]
+mod harts;
 #[cfg(target_arch = "x86_64")]
 mod hwpstate;
 #[cfg(target_arch = "x86_64")]
@@ -183,6 +187,9 @@ fn kmain(boot_info: PhysAddr) -> ! {
     symbols::init(info);
     md::init(info);
 
+    // What the page tables, the clock and the cache operations are to use.
+    #[cfg(target_arch = "riscv64")]
+    harts::init();
     let tables = mm::init(info);
     firmware::init(info, tables.firmware_root);
     kprintln!("kernel page tables live (W^X, DMAP, no identity map)");

@@ -11,8 +11,8 @@
  *    executable one.
  *
  * Each test maps a page of code returning a number, runs it many times,
- * changes the number, and maps it again. On arm64 the kernel syncs the
- * instruction cache for a new executable mapping (FreeBSD: pmap_enter's
+ * changes the number, and maps it again. On arm64 and riscv64 the kernel syncs
+ * the instruction cache for a new executable mapping (FreeBSD: pmap_enter's
  * cpu_icache_sync_range), and AbyssBSD skips that for a file page synced
  * since it last changed: this checks it never skips one that changed.
  * The file is in /var/tmp, on the root file system, so its pages are a
@@ -48,6 +48,14 @@ code(unsigned char *buf, int n)
 	return (sizeof(insn));
 #elif defined(__x86_64__)
 	unsigned char insn[6] = { 0xb8, (unsigned char)n, 0, 0, 0, 0xc3 };
+
+	memcpy(buf, insn, sizeof(insn));
+	return (sizeof(insn));
+#elif defined(__riscv)
+	uint32_t insn[2] = {
+		0x00000513u | ((uint32_t)n << 20),	/* li a0, n */
+		0x00008067u,				/* ret */
+	};
 
 	memcpy(buf, insn, sizeof(insn));
 	return (sizeof(insn));

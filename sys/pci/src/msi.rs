@@ -176,9 +176,9 @@ impl Source {
                 // is `enable_msix`, before it gives the input to the
                 // domain).
                 unsafe {
-                    entry_ptr(table, entry, 0).write_volatile(addr as u32);
-                    entry_ptr(table, entry, 1).write_volatile((addr >> 32) as u32);
-                    entry_ptr(table, entry, 2).write_volatile(data);
+                    hal::io::write(entry_ptr(table, entry, 0), addr as u32);
+                    hal::io::write(entry_ptr(table, entry, 1), (addr >> 32) as u32);
+                    hal::io::write(entry_ptr(table, entry, 2), data);
                 }
             }
             Self::Msi { cfg, addr: a, cap } => {
@@ -201,12 +201,13 @@ impl Source {
                 let p = entry_ptr(table, entry, 3);
                 // SAFETY: as in `write_message`.
                 unsafe {
-                    let v = p.read_volatile();
-                    p.write_volatile(if masked {
+                    let v = hal::io::read(p);
+                    let v = if masked {
                         v | ENTRY_MASKED
                     } else {
                         v & !ENTRY_MASKED
-                    });
+                    };
+                    hal::io::write(p, v);
                 }
             }
             Self::Msi { cfg, addr: a, cap } => {

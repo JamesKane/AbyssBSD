@@ -384,10 +384,11 @@ impl Driver for Uart {
         AcpiId::new("ARMH0011"),
         AcpiId::new("ARMHB000"),
         AcpiId::new("QCOM0616"),
+        AcpiId::new("RSCV0003"),
     ]);
 
     /// GENERIC's hints (`sys/amd64/conf/GENERIC.hints`): COM1 and COM2.
-    /// arm64 has none.
+    /// The others have none.
     const HINTS: &'static [bus::Hint] = if cfg!(target_arch = "x86_64") {
         &[
             bus::Hint {

@@ -69,6 +69,7 @@ fn base_sha256(release: &str, arch: Arch) -> &'static str {
         }
         Arch::X86_64 => "832a89c513861f73a8e5c13ef36be481dc06e4d3375c82c306ec76c239437a17",
         Arch::Aarch64 => "3728bedd87e5eb2d5c8c9c050603d4b1c1ba2407412f65c2a3334415f0a022c5",
+        Arch::Riscv64 => "0645acb41848e94575eaa0bdd898c39d1fc83e77c43b54537f5cab7f0473a102",
     }
 }
 
@@ -77,6 +78,7 @@ fn url(release: &str, arch: Arch) -> String {
     let platform = match arch {
         Arch::X86_64 => "amd64/amd64",
         Arch::Aarch64 => "arm64/aarch64",
+        Arch::Riscv64 => "riscv/riscv64",
     };
     format!("https://download.freebsd.org/releases/{platform}/{release}")
 }
@@ -934,6 +936,7 @@ const fn tests_sha256(arch: Arch) -> &'static str {
     match arch {
         Arch::X86_64 => "b682e816fd96ac3fab39e4eb9c5c18f15fd9d2e18067748a0950c10a0a3d083d",
         Arch::Aarch64 => "699edb959b6f31642bfc847ab2abee91a599530f320ba4d1ec98a63ef8c2ee5c",
+        Arch::Riscv64 => "6695223de9f51c95d951533d7f754e129e95177c97c5799bf84b279bca3d12f0",
     }
 }
 

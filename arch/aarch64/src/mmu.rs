@@ -125,7 +125,11 @@ impl Paging for Mmu {
     type Format = pt::aarch64::Aarch64;
 
     /// TTBR0's 48-bit range.
-    const USER_END: u64 = crate::user::USER_END;
+    #[inline(always)]
+    fn user_end() -> u64 {
+        crate::user::USER_END
+    }
+
     /// The 8-bit ASIDs `TCR_EL1.AS = 0` selects. The firmware's table runs
     /// under ASID 0 ([`Self::with_tables`]).
     const TAGS: u16 = 256;
@@ -223,7 +227,7 @@ impl Paging for Mmu {
 
     /// The stores must complete before a walk can observe them.
     #[inline]
-    fn sync_new_mappings() {
+    fn sync_new_mappings(_: VirtAddr, _: u64) {
         // SAFETY: barriers only.
         unsafe { asm!("dsb ishst", "isb", options(nostack)) };
     }

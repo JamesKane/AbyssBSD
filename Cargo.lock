@@ -163,7 +163,7 @@ name = "arch-aarch64"
 version = "0.0.0"
 dependencies = [
  "addr",
- "arch-aarch64-mem",
+ "arch-mem",
  "hal",
  "idregs",
  "pt",
@@ -171,7 +171,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "arch-aarch64-mem"
+name = "arch-io"
+version = "0.0.0"
+
+[[package]]
+name = "arch-mem"
+version = "0.0.0"
+
+[[package]]
+name = "arch-riscv64"
+version = "0.0.0"
+dependencies = [
+ "addr",
+ "arch-mem",
+ "bootproto",
+ "hal",
+ "pt",
+]
+
+[[package]]
+name = "arch-riscv64-loader"
 version = "0.0.0"
 
 [[package]]
@@ -700,6 +719,7 @@ name = "hal"
 version = "0.0.0"
 dependencies = [
  "addr",
+ "arch-io",
  "export",
  "pt",
 ]
@@ -964,6 +984,7 @@ dependencies = [
  "amd-kms",
  "aml",
  "arch-aarch64",
+ "arch-riscv64",
  "arch-x86_64",
  "asmc",
  "bootproto",
@@ -1121,6 +1142,7 @@ dependencies = [
  "acpi-tables",
  "addr",
  "arch-aarch64",
+ "arch-riscv64-loader",
  "bootproto",
  "crc",
  "efi",
@@ -1503,6 +1525,9 @@ dependencies = [
 [[package]]
 name = "regs"
 version = "0.0.0"
+dependencies = [
+ "arch-io",
+]
 
 [[package]]
 name = "rge"

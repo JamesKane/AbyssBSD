@@ -130,11 +130,13 @@ static WRITER: SpinLock<Writer> = SpinLock::new(Writer {
         th_physical: 0,
         #[cfg(target_arch = "aarch64")]
         th_res: [0; 7],
+        #[cfg(target_arch = "riscv64")]
+        th_res: [0; 8],
     },
 });
 
-/// The counter is read shifted right this far (amd64; always 0 on arm64,
-/// whose libc reads the count unshifted).
+/// The counter is read shifted right this far (amd64; always 0 elsewhere,
+/// where libc reads the count unshifted).
 static SHIFT: AtomicU32 = AtomicU32::new(0);
 
 /// The timer that winds up the timehands, and its period.
@@ -612,7 +614,7 @@ fn write_sigcode(head: &mut [u8]) -> usize {
 
 /// Writes the signal trampoline to the start of the page (`head`), and
 /// returns its offset there.
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 fn write_sigcode(head: &mut [u8]) -> usize {
     let code = crate::arch::user::sigcode();
     head.get_mut(..code.len())

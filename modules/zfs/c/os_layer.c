@@ -108,7 +108,7 @@ _Static_assert(sizeof (procfs_list_node_t) == 24, "procfs_list_node_t");
 #if defined(__x86_64__)
 void zfs_sha256_transform_x64(uint32_t s[8], const void *, size_t);
 void zfs_sha512_transform_x64(uint64_t s[8], const void *, size_t);
-#else
+#elif defined(__aarch64__)
 void zfs_sha256_block_armv7(uint32_t s[8], const void *, size_t);
 void zfs_sha512_block_armv7(uint64_t s[8], const void *, size_t);
 #endif
@@ -179,6 +179,9 @@ zfs_abyss_register_zfs_type(void)
 int
 zfs_abyss_sha2_check(void)
 {
+#ifdef __riscv
+	/* OpenZFS has none for it, and uses its portable ones. */
+#else
 	uint32_t s256[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
 	    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
 	uint64_t s512[8] = { 0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL,
@@ -204,6 +207,7 @@ zfs_abyss_sha2_check(void)
 #endif
 	if (s512[0] != 0xddaf35a193617abaULL || s512[7] != 0x2a9ac94fa54ca49fULL)
 		return (512);
+#endif
 	return (0);
 }
 

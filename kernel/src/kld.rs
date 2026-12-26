@@ -54,6 +54,8 @@ pub(crate) fn files(first_file: i32, first_module: i32) -> &'static SxLock<Files
 const MACHINE: elf::Machine = elf::Machine::X86_64;
 #[cfg(target_arch = "aarch64")]
 const MACHINE: elf::Machine = elf::Machine::Aarch64;
+#[cfg(target_arch = "riscv64")]
+const MACHINE: elf::Machine = elf::Machine::Riscv64;
 
 /// A mapped image that is unmapped unless it is kept.
 struct Mapping {

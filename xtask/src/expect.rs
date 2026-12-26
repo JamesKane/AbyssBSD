@@ -21,6 +21,7 @@ use crate::util::Result;
 /// running in the foreground) for the prompt. Waiting for the prompt keeps
 /// input from arriving before the shell reads it, which the terminal would
 /// echo twice.
+#[derive(Clone, Copy)]
 pub(crate) struct Step {
     pub(crate) send: &'static str,
     pub(crate) expect: &'static str,
@@ -403,7 +404,7 @@ pub(crate) fn cam(arch: Arch, usb: bool) -> Vec<&'static [Step]> {
     }
     v.push(match arch {
         Arch::X86_64 => CAM_WILDCARDS_X86_64,
-        Arch::Aarch64 => CAM_WILDCARDS_AARCH64,
+        Arch::Aarch64 | Arch::Riscv64 => CAM_WILDCARDS_AARCH64,
     });
     if usb {
         v.push(CAM_USB);
@@ -618,7 +619,7 @@ const CAM_USER_TEST: &[Step] = &[step(
 pub(crate) fn pciconf(arch: Arch) -> &'static [Step] {
     match arch {
         Arch::X86_64 => PCICONF_X86_64,
-        Arch::Aarch64 => PCICONF_AARCH64,
+        Arch::Aarch64 | Arch::Riscv64 => PCICONF_AARCH64,
     }
 }
 

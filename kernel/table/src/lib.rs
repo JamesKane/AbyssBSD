@@ -178,6 +178,22 @@ pub static PLATFORMS_X86_64: &[&'static dyn PlatformSource] = &[&apple_mac::PLAT
 pub static PLATFORMS_AARCH64: &[&'static dyn PlatformSource] =
     &[&cix_sky1::PLATFORM, &qcom_sc8280xp::PLATFORM];
 
+/// The riscv64 kernel's drivers: the ACPI host bridge
+/// (`pci_host_generic_acpi`) and the xHCI that firmware describes in ACPI.
+#[cfg(any(target_arch = "riscv64", not(target_os = "none")))]
+pub static RISCV64: &[DriverDecl] = drivers![acpi::GENERIC_PCIB, xhci_driver::ACPI];
+
+/// The riscv64 kernel's platforms: none is described yet.
+#[cfg(any(target_arch = "riscv64", not(target_os = "none")))]
+pub static PLATFORMS_RISCV64: &[&'static dyn PlatformSource] = &[];
+
+/// This kernel's platforms.
+#[cfg(target_arch = "riscv64")]
+pub use PLATFORMS_RISCV64 as PLATFORMS;
+/// This kernel's drivers.
+#[cfg(target_arch = "riscv64")]
+pub use RISCV64 as DRIVERS;
+
 /// This kernel's drivers.
 #[cfg(target_arch = "aarch64")]
 pub use AARCH64 as DRIVERS;

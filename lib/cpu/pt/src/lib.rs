@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Four-level page tables with 4 KiB granules, for x86_64 and aarch64, and
-//! the aarch64 format as an SMMUv3 walks it for devices ([`smmu`]).
+//! Page tables with 4 KiB granules: four levels for x86_64 and aarch64, three
+//! or four for riscv64, and the aarch64 format as an SMMUv3 walks it for
+//! devices ([`smmu`]).
 //!
-//! The walk is the same on both architectures (9 index bits per level,
-//! 4 KiB / 2 MiB / 1 GiB leaves); only the entry encodings differ, and those
-//! live behind [`Format`]. [`PageTable`] builds and queries a table through
+//! The walk is the same on every architecture (9 index bits per level,
+//! 4 KiB / 2 MiB / 1 GiB leaves); only the entry encodings and the number of
+//! levels differ, and those live behind [`Format`]. [`PageTable`] builds and queries a table through
 //! a [`Memory`] implementation that owns the frames, so the same code serves
 //! the loader (frames from UEFI, identity mapped), the kernel (frames from
 //! the physical allocator, reached through the DMAP), and host tests
@@ -17,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aarch64;
+pub mod riscv64;
 pub mod smmu;
 pub mod x86_64;
 
@@ -72,12 +74,14 @@ impl PageSize {
     }
 }
 
-/// A table level, counted from the leaves: 1 is the last level, 4 the root.
+/// A table level, counted from the leaves: 1 is the last level, 4 the root
+/// (3 in Sv39).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Level(u8);
 
 impl Level {
-    /// The root level.
+    /// The root level of four-level tables. A format's own is
+    /// [`Format::root`].
     pub const ROOT: Self = Self(4);
 
     /// The level number.
@@ -164,6 +168,8 @@ pub trait Format {
     /// through an invalid entry, with its translations flushed between
     /// (Arm's break-before-make).
     const BREAK_BEFORE_MAKE: bool;
+    /// The level the root table is at: how many levels there are.
+    fn root() -> Level;
     /// A pointer to a next-level table.
     fn table(next: PhysAddr) -> u64;
     /// A leaf mapping `pa` with `attrs`.
@@ -396,7 +402,7 @@ impl<F: Format> PageTable<F> {
         attrs: Attrs,
     ) -> Result<(), MapError> {
         let mut table = self.root;
-        let mut level = Level::ROOT;
+        let mut level = F::root();
         while level != size.level() {
             let i = level.index(va);
             let e = mem.frame(table)[i];
@@ -429,16 +435,16 @@ impl<F: Format> PageTable<F> {
         va: VirtAddr,
         len: u64,
     ) -> Result<(), MapError> {
-        let span = 1u64 << 39;
+        let span = F::root().span();
         let mut v = va.align_down(span);
         let end = va.checked_add(len).ok_or(MapError::BadAddress(va))?;
         while v < end {
-            let i = Level::ROOT.index(v);
+            let i = F::root().index(v);
             let e = mem.frame(self.root)[i];
             if !F::is_valid(e) {
                 let next = mem.alloc_frame().ok_or(MapError::OutOfMemory)?;
                 mem.frame(self.root)[i] = F::table(next);
-            } else if !F::is_table(e, Level::ROOT) {
+            } else if !F::is_table(e, F::root()) {
                 return Err(MapError::AlreadyMapped(v));
             }
             match v.checked_add(span) {
@@ -470,7 +476,7 @@ impl<F: Format> PageTable<F> {
         while done < len {
             let v = va + done;
             let mut table = self.root;
-            let mut level = Level::ROOT;
+            let mut level = F::root();
             while level.0 > 1 {
                 let e = mem.frame(table)[level.index(v)];
                 if !F::is_valid(e) {
@@ -504,7 +510,7 @@ impl<F: Format> PageTable<F> {
         create: bool,
     ) -> Result<Option<PhysAddr>, MapError> {
         let mut table = self.root;
-        let mut level = Level::ROOT;
+        let mut level = F::root();
         while level.0 > 1 {
             let i = level.index(va);
             let e = mem.frame(table)[i];
@@ -589,7 +595,7 @@ impl<F: Format> PageTable<F> {
         f: &mut dyn FnMut(VirtAddr, PhysAddr, Attrs),
     ) {
         let end = va.get().saturating_add(len);
-        Self::large_below(mem, self.root, Level::ROOT, 0, va.get(), end, f);
+        Self::large_below(mem, self.root, F::root(), 0, va.get(), end, f);
     }
 
     fn large_below(
@@ -649,7 +655,7 @@ impl<F: Format> PageTable<F> {
         let span = PageSize::Size2M.bytes();
         let first = VirtAddr::new(va.get() & !(span - 1));
         let mut table = self.root;
-        let mut level = Level::ROOT;
+        let mut level = F::root();
         while level.0 > 2 {
             let e = mem.frame(table)[level.index(first)];
             if !F::is_valid(e) || !F::is_table(e, level) {
@@ -774,7 +780,7 @@ impl<F: Format> PageTable<F> {
             mem,
             &mut self.aside,
             self.root,
-            Level::ROOT,
+            F::root(),
             va.get(),
             end,
             &mut f,
@@ -974,7 +980,7 @@ impl<F: Format> PageTable<F> {
     /// The leaf that maps `va`: the table it is in, its index and level.
     fn leaf_at(&self, mem: &mut impl Memory, va: VirtAddr) -> Option<(PhysAddr, usize, Level)> {
         let mut table = self.root;
-        let mut level = Level::ROOT;
+        let mut level = F::root();
         loop {
             let i = level.index(va);
             let e = mem.frame(table)[i];
@@ -1094,14 +1100,14 @@ impl<F: Format> PageTable<F> {
     /// and clears those entries, and frees the tables set aside. The leaves' pages are the caller's; it
     /// clears them first and flushes the TLB after.
     pub fn free_tables(&mut self, mem: &mut impl Memory, va: VirtAddr, len: u64) {
-        let span = 1u64 << 39;
+        let span = F::root().span();
         let end = va.get().saturating_add(len);
         let mut v = va.get() & !(span - 1);
         while v < end {
-            let i = Level::ROOT.index(VirtAddr::new(v));
+            let i = F::root().index(VirtAddr::new(v));
             let e = mem.frame(self.root)[i];
-            if F::is_valid(e) && F::is_table(e, Level::ROOT) {
-                Self::free_below(mem, F::address(e, Level::ROOT), Level(3));
+            if F::is_valid(e) && F::is_table(e, F::root()) {
+                Self::free_below(mem, F::address(e, F::root()), Level(F::root().0 - 1));
                 mem.frame(self.root)[i] = 0;
             }
             v = match v.checked_add(span) {
@@ -1131,7 +1137,7 @@ impl<F: Format> PageTable<F> {
     /// Looks up the mapping for `va`.
     pub fn translate(&self, mem: &mut impl Memory, va: VirtAddr) -> Option<Translation> {
         let mut table = self.root;
-        let mut level = Level::ROOT;
+        let mut level = F::root();
         loop {
             let e = mem.frame(table)[level.index(va)];
             if !F::is_valid(e) {
@@ -1158,7 +1164,7 @@ impl<F: Format> PageTable<F> {
     /// exist.
     pub fn resident(&self, mem: &mut impl Memory, va: VirtAddr, len: u64) -> u64 {
         let end = va.get().saturating_add(len);
-        Self::resident_below(mem, self.root, Level::ROOT, 0, va.get(), end)
+        Self::resident_below(mem, self.root, F::root(), 0, va.get(), end)
     }
 
     /// The pages mapped in `[start, end)` under `table`, a level-`level`
@@ -1202,10 +1208,10 @@ impl<F: Format> PageTable<F> {
     }
 
     /// Calls `f` for every leaf in the hierarchy: the address its place
-    /// in the tables gives it (48 bits, not sign-extended), its size, and
+    /// in the tables gives it (not sign-extended), its size, and
     /// its attributes. For audits of what is mapped how.
     pub fn for_each_leaf(&self, mem: &mut impl Memory, f: &mut dyn FnMut(u64, PageSize, Attrs)) {
-        Self::leaves_below(mem, self.root, Level::ROOT, 0, f);
+        Self::leaves_below(mem, self.root, F::root(), 0, f);
     }
 
     fn leaves_below(
@@ -1232,7 +1238,7 @@ impl<F: Format> PageTable<F> {
 
     /// Counts the frames the hierarchy uses, root included.
     pub fn frames_used(&self, mem: &mut impl Memory) -> usize {
-        Self::count(mem, self.root, Level::ROOT)
+        Self::count(mem, self.root, F::root())
     }
 
     fn count(mem: &mut impl Memory, table: PhysAddr, level: Level) -> usize {
@@ -1303,6 +1309,16 @@ mod tests {
     /// Marks a freed frame (never a valid entry: bit 0 clear).
     const FREED: u64 = 0xdead_0000;
 
+    /// The end of the user half: half of what the root maps.
+    fn user_end<F: Format>() -> u64 {
+        F::root().span() * 256
+    }
+
+    /// The start of the kernel half (x86_64's and riscv64's).
+    fn kernel_start<F: Format>() -> VirtAddr {
+        VirtAddr::new(0u64.wrapping_sub(user_end::<F>()))
+    }
+
     fn user_tables<F: Format>() {
         let mut mem = VecMemory::default();
         let mut pt = PageTable::<F>::new(&mut mem, PageSize::Size4K).unwrap();
@@ -1313,7 +1329,7 @@ mod tests {
             global: false,
             cache: Cache::WriteBack,
         };
-        let va = VirtAddr::new(0x7fff_ffe0_0000);
+        let va = VirtAddr::new(user_end::<F>() - 0x20_0000);
         for i in 0..4 {
             assert_eq!(
                 pt.set(
@@ -1348,7 +1364,7 @@ mod tests {
             .unwrap();
         assert_eq!((old.pa, old.attrs), (PhysAddr::new(0x10_0000), user));
         // Five pages mapped, three of them in the middle range.
-        assert_eq!(pt.resident(&mut mem, VirtAddr::ZERO, 1 << 47), 5);
+        assert_eq!(pt.resident(&mut mem, VirtAddr::ZERO, user_end::<F>()), 5);
         assert_eq!(pt.resident(&mut mem, va + 0x1000, 0x3000), 3);
         assert_eq!(pt.resident(&mut mem, VirtAddr::new(0x2000), 0x1000), 0);
         let t = pt.translate(&mut mem, va).unwrap();
@@ -1386,25 +1402,22 @@ mod tests {
             |v| changed.push(v.get()),
             |_, _| panic!("nothing to remove"),
         );
-        assert_eq!(
-            changed,
-            [0x7fff_ffe0_1000, 0x7fff_ffe0_2000, 0x7fff_ffe0_3000]
-        );
+        assert_eq!(changed, [1, 2, 3].map(|n| va.get() + n * 0x1000));
         assert!(!pt.translate(&mut mem, va + 0x3000).unwrap().attrs.write);
 
         // Clear skips holes and missing tables.
         let mut cleared = Vec::new();
-        pt.clear(&mut mem, VirtAddr::ZERO, 0x8000_0000_0000, |v, pa| {
+        pt.clear(&mut mem, VirtAddr::ZERO, user_end::<F>(), |v, pa| {
             cleared.push((v.get(), pa.get()));
         });
         assert_eq!(cleared.len(), 5);
         assert_eq!(cleared[0], (0x1000, 0x50_0000));
         assert_eq!(pt.translate(&mut mem, va + 0x1000), None);
 
-        // Free the lower half's tables: two root entries, each with three
-        // levels below.
+        // Free the lower half's tables: two root entries, each with the
+        // levels below it.
         let used = pt.frames_used(&mut mem);
-        pt.free_tables(&mut mem, VirtAddr::ZERO, 0x8000_0000_0000);
+        pt.free_tables(&mut mem, VirtAddr::ZERO, user_end::<F>());
         assert_eq!(mem.freed, used - 1);
         assert_eq!(pt.frames_used(&mut mem), 1);
     }
@@ -1621,7 +1634,7 @@ mod tests {
     fn kernel_large_stays<F: Format>() {
         let mut mem = VecMemory::default();
         let mut pt = PageTable::<F>::new(&mut mem, PageSize::Size2M).unwrap();
-        let va = VirtAddr::new(0xffff_8000_0020_0000);
+        let va = kernel_start::<F>() + 0x20_0000;
         pt.map(
             &mut mem,
             va,
@@ -1659,7 +1672,7 @@ mod tests {
         const GIB: u64 = 1 << 30;
         let mut mem = VecMemory::default();
         let mut pt = PageTable::<F>::new(&mut mem, PageSize::Size1G).unwrap();
-        let va = VirtAddr::new(0xffff_8000_0000_0000);
+        let va = kernel_start::<F>();
         pt.map(&mut mem, va, PhysAddr::ZERO, 2 * GIB, Attrs::KERNEL_RW)
             .unwrap();
         let block = va + 5 * LARGE;
@@ -1735,9 +1748,11 @@ mod tests {
     }
 
     #[test]
-    fn retyping_both_formats() {
+    fn retyping_every_format() {
         retypes::<x86_64::X86_64>();
         retypes::<aarch64::Aarch64>();
+        retypes::<crate::riscv64::Sv39>();
+        retypes::<crate::riscv64::Sv48>();
     }
 
     /// 512 user pages from `va`, frames from `pa`, in their own table.
@@ -1865,41 +1880,57 @@ mod tests {
     }
 
     #[test]
-    fn large_leaves_are_copied_both_formats() {
+    fn large_leaves_are_copied_every_format() {
         copies_large::<crate::x86_64::X86_64>();
         copies_large::<crate::aarch64::Aarch64>();
+        copies_large::<crate::riscv64::Sv39>();
+        copies_large::<crate::riscv64::Sv48>();
     }
 
     #[test]
-    fn promotion_both_formats() {
+    fn promotion_every_format() {
         promotes::<crate::x86_64::X86_64>();
         promotes::<crate::aarch64::Aarch64>();
+        promotes::<crate::riscv64::Sv39>();
+        promotes::<crate::riscv64::Sv48>();
         promotes_only_what_is_alike::<crate::x86_64::X86_64>();
         promotes_only_what_is_alike::<crate::aarch64::Aarch64>();
+        promotes_only_what_is_alike::<crate::riscv64::Sv39>();
+        promotes_only_what_is_alike::<crate::riscv64::Sv48>();
     }
 
     #[test]
-    fn large_user_mappings_both_formats() {
+    fn large_user_mappings_every_format() {
         kernel_large_stays::<crate::x86_64::X86_64>();
         kernel_large_stays::<crate::aarch64::Aarch64>();
+        kernel_large_stays::<crate::riscv64::Sv39>();
+        kernel_large_stays::<crate::riscv64::Sv48>();
         clears_large::<crate::x86_64::X86_64>();
         clears_large::<crate::aarch64::Aarch64>();
+        clears_large::<crate::riscv64::Sv39>();
+        clears_large::<crate::riscv64::Sv48>();
         protects_large::<crate::x86_64::X86_64>();
         protects_large::<crate::aarch64::Aarch64>();
+        protects_large::<crate::riscv64::Sv39>();
+        protects_large::<crate::riscv64::Sv48>();
         ages_and_sets_large::<crate::x86_64::X86_64>();
         ages_and_sets_large::<crate::aarch64::Aarch64>();
+        ages_and_sets_large::<crate::riscv64::Sv39>();
+        ages_and_sets_large::<crate::riscv64::Sv48>();
     }
 
     #[test]
-    fn user_tables_both_formats() {
+    fn user_tables_every_format() {
         user_tables::<crate::x86_64::X86_64>();
         user_tables::<crate::aarch64::Aarch64>();
+        user_tables::<crate::riscv64::Sv39>();
+        user_tables::<crate::riscv64::Sv48>();
     }
 
     fn unmaps<F: Format>() {
         let mut mem = VecMemory::default();
         let mut pt = PageTable::<F>::new(&mut mem, PageSize::Size1G).unwrap();
-        let va = VirtAddr::new(0xffff_c000_0000_0000);
+        let va = kernel_start::<F>() + F::root().span() * 128;
         pt.map(
             &mut mem,
             va,
@@ -1927,7 +1958,7 @@ mod tests {
             Attrs::KERNEL_RW,
         )
         .unwrap();
-        let big = VirtAddr::new(0xffff_8000_0000_0000);
+        let big = kernel_start::<F>();
         pt.map(&mut mem, big, PhysAddr::ZERO, 2 << 20, Attrs::KERNEL_RW)
             .unwrap();
         assert_eq!(
@@ -1957,9 +1988,11 @@ mod tests {
     }
 
     #[test]
-    fn unmap_both_formats() {
+    fn unmap_every_format() {
         unmaps::<crate::x86_64::X86_64>();
         unmaps::<crate::aarch64::Aarch64>();
+        unmaps::<crate::riscv64::Sv39>();
+        unmaps::<crate::riscv64::Sv48>();
     }
 
     fn exercise<F: Format>() {
@@ -1985,7 +2018,7 @@ mod tests {
         assert_eq!(pt.translate(&mut mem, va + len), None);
 
         // 1 GiB leaves for an aligned DMAP-style range.
-        let dmap = VirtAddr::new(0xffff_8000_0000_0000);
+        let dmap = kernel_start::<F>();
         pt.map(&mut mem, dmap, PhysAddr::ZERO, 4 << 30, Attrs::KERNEL_RW)
             .unwrap();
         let t = pt.translate(&mut mem, dmap + (3 << 30) + 5).unwrap();
@@ -2037,13 +2070,13 @@ mod tests {
             pt.map(&mut mem, va + 1, pa, 0x1000, Attrs::KERNEL_RO),
             Err(MapError::Misaligned)
         );
-        // Outside both formats' halves.
+        // Outside every format's halves.
         let hole = VirtAddr::new(0x0001_0000_0000_0000);
         assert_eq!(
             pt.map(&mut mem, hole, pa, 0x1000, Attrs::KERNEL_RO),
             Err(MapError::BadAddress(hole))
         );
-        let below = VirtAddr::new(0x0000_7fff_ffff_f000);
+        let below = VirtAddr::new(user_end::<F>() - 0x1000);
         assert_eq!(
             pt.map(&mut mem, below, pa, 0x2000, Attrs::KERNEL_RO),
             Err(MapError::BadAddress(below))
@@ -2056,8 +2089,10 @@ mod tests {
     }
 
     #[test]
-    fn aarch64_tables() {
+    fn aarch64_and_riscv64_tables() {
         exercise::<aarch64::Aarch64>();
+        exercise::<crate::riscv64::Sv39>();
+        exercise::<crate::riscv64::Sv48>();
     }
 
     #[test]

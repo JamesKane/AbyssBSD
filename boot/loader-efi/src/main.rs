@@ -73,6 +73,8 @@ impl core::fmt::Display for Error {
 
 const ARCH: &str = if cfg!(target_arch = "x86_64") {
     "amd64"
+} else if cfg!(target_arch = "riscv64") {
+    "riscv"
 } else {
     "arm64"
 };
@@ -266,6 +268,11 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
         );
     }
 
+    // The calling CPU's number, which it has no way to ask itself for.
+    #[cfg(target_arch = "riscv64")]
+    let hart = st
+        .boot_hart()
+        .map_err(|s| Error::Efi("the firmware's RISC-V boot protocol", s))?;
     let ram = paging::ram_ranges(&st)?;
     let tables = paging::build(&st, &ram, &kernel, serial, fb)?;
 
@@ -332,9 +339,18 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
             modules: preload,
         },
     );
+    #[cfg(target_arch = "riscv64")]
+    // SAFETY: as below. The one table has the 1:1 mappings too.
+    unsafe {
+        let satp = arch_riscv64_loader::satp(pt::riscv64::levels(), tables.kernel_root.get());
+        arch_riscv64_loader::enter(kernel.entry.get(), info.get(), satp, hart)
+    }
     // SAFETY: the entry point follows the `bootproto` calling contract, the
     // image is loaded and relocated, and the tables map it.
-    unsafe { jump(kernel.entry, info, tables.kernel_root, tables.identity_root) }
+    #[cfg(not(target_arch = "riscv64"))]
+    unsafe {
+        jump(kernel.entry, info, tables.kernel_root, tables.identity_root)
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -348,6 +364,7 @@ type Entry = extern "C" fn(u64, u64, u64) -> !;
 ///
 /// `entry` must be the entry of a loaded kernel that honours the
 /// `bootproto` contract.
+#[cfg(not(target_arch = "riscv64"))]
 unsafe fn jump(entry: PhysAddr, info: PhysAddr, kernel_root: PhysAddr, identity: PhysAddr) -> ! {
     // SAFETY: per the caller's contract `entry` is code with this
     // signature; the firmware identity map makes its physical address

@@ -3579,7 +3579,9 @@ fn enter(s: &Sleepable, arg: usize) -> ! {
 /// Where a test process's stack ends (just below the top of the user
 /// half, as FreeBSD's `USRSTACK` is).
 #[cfg_attr(not(feature = "ktest"), allow(dead_code))]
-pub(crate) const STACK_TOP: u64 = space::USER_END - (1 << 21);
+pub(crate) fn stack_top() -> u64 {
+    space::user_end() - (1 << 21)
+}
 
 /// A descriptor table of its own.
 fn own(t: FdTable) -> Arc<Mutex<FdTable>> {

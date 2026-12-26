@@ -892,7 +892,7 @@ pub(crate) fn reservation_table() -> Option<&'static reserv::Table> {
 pub(crate) fn reservations_from_env() {
     #[cfg(target_arch = "x86_64")]
     let name: &[u8] = b"vm.pmap.pg_ps_enabled";
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
     let name: &[u8] = b"vm.pmap.superpages_enabled";
     let on = crate::kenv::get(name).is_none_or(|v| v != b"0");
     // Taken first: making the table allocates.
@@ -966,7 +966,7 @@ fn map_frames(
         }
         done += 4096;
     }
-    Mmu::sync_new_mappings();
+    Mmu::sync_new_mappings(va, len);
     Ok(())
 }
 
@@ -1023,7 +1023,8 @@ pub(crate) fn map_module(
             }
         }
     }
-    Mmu::sync_new_mappings();
+    let len = regions.iter().map(|r| r.start + r.len).max().unwrap_or(0);
+    Mmu::sync_new_mappings(va, len);
     for r in regions.iter().filter(|r| r.access == Access::ReadExecute) {
         // The text was written as data, through another address.
         let at = usize::try_from((va + r.start).get()).expect("address");
@@ -1197,7 +1198,7 @@ fn map_device_with(pa: PhysAddr, len: u64, attrs: Attrs) -> Result<VirtAddr, Dev
         // address range is leaked with them rather than reused.
         return Err(DeviceMapError::Map(e));
     }
-    Mmu::sync_new_mappings();
+    Mmu::sync_new_mappings(va, span);
     Ok(va + off)
 }
 
@@ -1429,7 +1430,7 @@ fn link_live(
     table
         .map(&mut Frames, window, split.table, 4096, Attrs::KERNEL_RW)
         .map_err(|_| pt::RetypeError::OutOfMemory)?;
-    Mmu::sync_new_mappings();
+    Mmu::sync_new_mappings(window, 4096);
     let entry = (window.get() as *mut u64).wrapping_add(split.index);
     // SAFETY: the window maps the table the split names, whose entries are
     // ours under the map's lock, and the new entry maps what the old one

@@ -10,16 +10,22 @@ use crate::util::Result;
 pub(crate) enum Arch {
     X86_64,
     Aarch64,
+    Riscv64,
 }
 
 impl Arch {
-    pub(crate) const ALL: [Self; 2] = [Self::X86_64, Self::Aarch64];
+    pub(crate) const ALL: [Self; 3] = [Self::X86_64, Self::Aarch64, Self::Riscv64];
+
+    /// Those with everything a FreeBSD release has, to compare with and to
+    /// install.
+    const COMPLETE: [Self; 2] = [Self::X86_64, Self::Aarch64];
 
     pub(crate) fn parse(s: &str) -> Result<Self> {
         match s {
             "x86_64" | "amd64" => Ok(Self::X86_64),
             "aarch64" | "arm64" => Ok(Self::Aarch64),
-            _ => Err(format!("unknown architecture `{s}` (x86_64, aarch64)").into()),
+            "riscv64" => Ok(Self::Riscv64),
+            _ => Err(format!("unknown architecture `{s}` (x86_64, aarch64, riscv64)").into()),
         }
     }
 
@@ -28,6 +34,28 @@ impl Arch {
         match args.take_value("--arch")?.as_deref() {
             None | Some("all") => Ok(Self::ALL.to_vec()),
             Some(a) => Ok(vec![Self::parse(a)?]),
+        }
+    }
+
+    /// [`Self::from_args`] for what riscv64 has no part in yet: images, packages
+    /// and FreeBSD's own machines.
+    pub(crate) fn complete_from_args(args: &mut Args) -> Result<Vec<Self>> {
+        match args.take_value("--arch")?.as_deref() {
+            None | Some("all") => Ok(Self::COMPLETE.to_vec()),
+            Some(a) => {
+                let arch = Self::parse(a)?;
+                arch.complete()?;
+                Ok(vec![arch])
+            }
+        }
+    }
+
+    /// An error for an architecture that is not one of [`Self::COMPLETE`].
+    pub(crate) fn complete(self) -> Result<()> {
+        if Self::COMPLETE.contains(&self) {
+            Ok(())
+        } else {
+            Err(format!("not on {self} yet").into())
         }
     }
 
@@ -40,10 +68,13 @@ impl Arch {
         }
     }
 
+    /// The loader's target. riscv64 has no UEFI one: `build` makes a UEFI
+    /// application of the static PIE.
     pub(crate) const fn uefi_target(self) -> &'static str {
         match self {
             Self::X86_64 => "x86_64-unknown-uefi",
             Self::Aarch64 => "aarch64-unknown-uefi",
+            Self::Riscv64 => self.kernel_target(),
         }
     }
 
@@ -51,6 +82,7 @@ impl Arch {
         match self {
             Self::X86_64 => "x86_64-unknown-none",
             Self::Aarch64 => "aarch64-unknown-none-softfloat",
+            Self::Riscv64 => "riscv64imac-unknown-none-elf",
         }
     }
 
@@ -59,6 +91,7 @@ impl Arch {
         match self {
             Self::X86_64 => "EFI/BOOT/BOOTX64.EFI",
             Self::Aarch64 => "EFI/BOOT/BOOTAA64.EFI",
+            Self::Riscv64 => "EFI/BOOT/BOOTRISCV64.EFI",
         }
     }
 
@@ -67,6 +100,7 @@ impl Arch {
         match self {
             Self::X86_64 => "amd64",
             Self::Aarch64 => "aarch64",
+            Self::Riscv64 => "riscv64",
         }
     }
 
@@ -74,6 +108,7 @@ impl Arch {
         match self {
             Self::X86_64 => concat!("x86_64-unknown-freebsd", abi::freebsd_release!()),
             Self::Aarch64 => concat!("aarch64-unknown-freebsd", abi::freebsd_release!()),
+            Self::Riscv64 => concat!("riscv64-unknown-freebsd", abi::freebsd_release!()),
         }
     }
 }
@@ -83,6 +118,7 @@ impl fmt::Display for Arch {
         f.write_str(match self {
             Self::X86_64 => "x86_64",
             Self::Aarch64 => "aarch64",
+            Self::Riscv64 => "riscv64",
         })
     }
 }

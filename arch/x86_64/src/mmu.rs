@@ -26,7 +26,11 @@ unsafe fn load(root: u64) {
 impl Paging for Mmu {
     type Format = pt::x86_64::X86_64;
 
-    const USER_END: u64 = crate::user::USER_END;
+    #[inline(always)]
+    fn user_end() -> u64 {
+        crate::user::USER_END
+    }
+
     /// Process-context identifiers are not used.
     const TAGS: u16 = 0;
     const BROADCASTS: bool = false;
@@ -69,7 +73,7 @@ impl Paging for Mmu {
 
     /// Nothing to do: walks are coherent with stores.
     #[inline]
-    fn sync_new_mappings() {}
+    fn sync_new_mappings(_: VirtAddr, _: u64) {}
 
     fn flush_all() {
         let cr4 = crate::cpu::cr4();

@@ -569,7 +569,7 @@ pub(crate) fn add_nodes(t: &mut Tree, kern: sysctl::NodeId, procs: sysctl::NodeI
             // holding no spin lock, and the token stays a local of the handler.
             let s = unsafe { sleepable() };
             let space = p.space();
-            let bounds = (crate::mm::space::USER_START, crate::mm::space::USER_END);
+            let bounds = (crate::mm::space::USER_START, crate::mm::space::user_end());
             let layout = p.layout();
             // The program's base: where its first page went.
             let base = super::vm::text_base(&s, &p);

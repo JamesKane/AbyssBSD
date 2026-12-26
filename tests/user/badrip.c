@@ -20,6 +20,9 @@
 #elif defined(__aarch64__)
 #define BAD 0x0001000000000000UL
 #define PC(uc) ((uc).uc_mcontext.mc_gpregs.gp_elr)
+#elif defined(__riscv)
+#define BAD 0x0000800000000000UL
+#define PC(uc) ((uc).uc_mcontext.mc_gpregs.gp_sepc)
 #endif
 
 static void caught(int sig) { (void)sig; _exit(7); }

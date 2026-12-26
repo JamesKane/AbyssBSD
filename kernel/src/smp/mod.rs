@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Bringing up the other CPUs, and cross-CPU TLB shootdowns.
 //!
-//! CPUs come from the MADT (enabled local APIC / x2APIC / GICC entries).
+//! CPUs come from the MADT (enabled local APIC / x2APIC / GICC / RINTC
+//! entries).
 //! Each gets a logical number in start-up order, which is FreeBSD's: the
-//! MADT's on arm64, APIC ID order on amd64
+//! MADT's on arm64 and riscv64, APIC ID order on amd64
 //! ([`acpi_tables::cpu_order`]), a kernel stack, and its
 //! arch per-CPU block; it then initializes its interrupt controller and
 //! becomes an idle thread in the scheduler.
@@ -25,11 +26,15 @@ use crate::mm::kstack::KernelStack;
 
 #[cfg(target_arch = "aarch64")]
 mod aarch64;
+#[cfg(target_arch = "riscv64")]
+mod riscv64;
 #[cfg(target_arch = "x86_64")]
 mod x86_64;
 
 #[cfg(target_arch = "aarch64")]
 pub(crate) use aarch64::{Machine, psci_conduit};
+#[cfg(target_arch = "riscv64")]
+pub(crate) use riscv64::Machine;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use x86_64::Machine;
 
@@ -46,7 +51,7 @@ pub(crate) trait Starter {
     /// Has the CPU with hardware ID `hw` run [`ap_main`] as `cpu`, on the
     /// stack that ends at `stack_top` and with interrupts masked. Does not
     /// wait for it. False if it was not started: then it never uses the
-    /// number or the stack.
+    /// number or the stack. True if that is not known.
     ///
     /// # Safety
     ///
@@ -90,6 +95,7 @@ pub(crate) fn start_cpus() -> usize {
         .filter_map(|c| match c.hw_id {
             HwId::Apic(id) => Some(u64::from(id)),
             HwId::Mpidr(m) => Some(m),
+            HwId::Hart(h) => Some(h),
             HwId::GicCpuInterface(_) => None,
         })
         .collect();
@@ -278,8 +284,7 @@ pub(crate) fn ping(cpu: CpuId) {
 /// Makes every CPU in `mask` (one bit each) execute a full memory
 /// barrier, and waits until each has (`membarrier`'s
 /// `smp_rendezvous_cpus`): the cross-call interrupt, whose handler
-/// fences, and whose return synchronizes the instruction stream too
-/// (`cpu_sync_core`). This CPU fences itself. Same calling rules as
+/// fences. This CPU fences itself. Same calling rules as
 /// [`shootdown_kernel`].
 pub(crate) fn barrier_cpus(mask: u64) {
     // The CPU that fences itself is the one left out of the call.
@@ -290,6 +295,16 @@ pub(crate) fn barrier_cpus(mask: u64) {
         cross_call(&pinned, VirtAddr::new(0), 0, Targets::Mask(others));
     }
     core::sync::atomic::fence(Ordering::SeqCst);
+}
+
+/// As [`barrier_cpus`], and each CPU then runs a program's code as memory
+/// holds it (`cpu_sync_core`). On x86_64 and aarch64 the return from the
+/// interrupt, or from this system call, does that. On riscv64 it takes
+/// `fence.i`, on the CPUs too that come to run the program later.
+pub(crate) fn sync_cores(mask: u64) {
+    barrier_cpus(mask);
+    #[cfg(target_arch = "riscv64")]
+    arch::sbi::remote_fence_i();
 }
 
 /// Sends the cross-call IPI to `targets`, asking each to flush
@@ -427,7 +442,7 @@ pub(crate) fn on_call_ipi() {
     if len > 64 * 4096 {
         // A user range needs only the user entries gone: they have no tags
         // where CPUs are called to flush (asserted in `mm::space`).
-        if va.get() < crate::mm::space::USER_END {
+        if va.get() < crate::mm::space::user_end() {
             Mmu::flush_space(SpaceTag::SHARED);
         } else {
             Mmu::flush_all();

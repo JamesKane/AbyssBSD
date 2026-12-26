@@ -31,7 +31,7 @@ const ROUND: Duration = Duration::from_secs(900);
 /// `cargo xtask --remote freebsd-usertests [--arch A] [--test NAME,...]
 /// [--repeat N]`.
 pub(crate) fn cmd(mut args: Args) -> Result<()> {
-    let arches = Arch::from_args(&mut args)?;
+    let arches = Arch::complete_from_args(&mut args)?;
     let only: Option<Vec<String>> = args
         .take_value("--test")?
         .map(|v| v.split(',').map(String::from).collect());

@@ -195,7 +195,17 @@ fn memattr(attr: i32) -> Option<vm::object::MemAttr> {
             _ => None,
         }
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(target_arch = "riscv64")]
+    {
+        use abi::pciio::memattr_riscv64 as a;
+        match attr {
+            a::DEVICE => Some(MemAttr::Device),
+            a::UNCACHEABLE => Some(MemAttr::WriteCombining),
+            a::WRITE_BACK => Some(MemAttr::WriteBack),
+            _ => None,
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
     {
         use abi::pciio::memattr_arm64 as a;
         match attr {
@@ -347,27 +357,30 @@ fn mmio(va: VirtAddr, width: u32, value: Option<u32>) -> Option<u32> {
     // the offset; BARs are page aligned); no driver has the BAR.
     unsafe {
         match (width, value) {
-            (1, Some(v)) => core::ptr::with_exposed_provenance_mut::<u8>(p).write_volatile(v as u8),
+            (1, Some(v)) => {
+                hal::io::write(core::ptr::with_exposed_provenance_mut::<u8>(p), v as u8)
+            }
             (2, Some(v)) => {
-                core::ptr::with_exposed_provenance_mut::<u16>(p).write_volatile(v as u16)
+                hal::io::write(core::ptr::with_exposed_provenance_mut::<u16>(p), v as u16)
             }
-            (4, Some(v)) => core::ptr::with_exposed_provenance_mut::<u32>(p).write_volatile(v),
-            (_, Some(v)) => {
-                core::ptr::with_exposed_provenance_mut::<u64>(p).write_volatile(u64::from(v))
-            }
+            (4, Some(v)) => hal::io::write(core::ptr::with_exposed_provenance_mut::<u32>(p), v),
+            (_, Some(v)) => hal::io::write(
+                core::ptr::with_exposed_provenance_mut::<u64>(p),
+                u64::from(v),
+            ),
             (1, None) => {
-                return Some(u32::from(
-                    core::ptr::with_exposed_provenance::<u8>(p).read_volatile(),
-                ));
+                return Some(u32::from(hal::io::read(
+                    core::ptr::with_exposed_provenance::<u8>(p),
+                )));
             }
             (2, None) => {
-                return Some(u32::from(
-                    core::ptr::with_exposed_provenance::<u16>(p).read_volatile(),
-                ));
+                return Some(u32::from(hal::io::read(
+                    core::ptr::with_exposed_provenance::<u16>(p),
+                )));
             }
-            (4, None) => return Some(core::ptr::with_exposed_provenance::<u32>(p).read_volatile()),
+            (4, None) => return Some(hal::io::read(core::ptr::with_exposed_provenance::<u32>(p))),
             (_, None) => {
-                return Some(core::ptr::with_exposed_provenance::<u64>(p).read_volatile() as u32);
+                return Some(hal::io::read(core::ptr::with_exposed_provenance::<u64>(p)) as u32);
             }
         }
     }
@@ -399,7 +412,7 @@ fn port_io(port: u16, width: u32, value: Option<u32>) -> Result<Option<u32>, Err
     Ok(None)
 }
 
-/// No port space on arm64 here: the resource cannot be had.
+/// No port space here: the resource cannot be had.
 #[cfg(not(target_arch = "x86_64"))]
 fn port_io(_port: u16, _width: u32, _value: Option<u32>) -> Result<Option<u32>, Errno> {
     Err(Errno::ENOENT)

@@ -35,6 +35,7 @@ pub mod madt;
 pub mod mcfg;
 pub mod pptt;
 mod raw;
+pub mod rhct;
 pub mod slit;
 pub mod spcr;
 pub mod srat;

@@ -101,7 +101,7 @@ pub(crate) const MODULES: &[Module] = &[
         name: "zfs",
         package: "module-zfs",
         own: &["module_zfs", "zfs_spl", "arch_setjmp"],
-        arches: &[Arch::X86_64, Arch::Aarch64],
+        arches: &Arch::ALL,
         test: false,
         c: Some(&cmod::ZFS),
     },
@@ -110,7 +110,7 @@ pub(crate) const MODULES: &[Module] = &[
         name: "pf",
         package: "module-pf",
         own: &["module_pf", "pf_engine"],
-        arches: &[Arch::X86_64, Arch::Aarch64],
+        arches: &Arch::ALL,
         test: false,
         c: None,
     },
@@ -118,7 +118,7 @@ pub(crate) const MODULES: &[Module] = &[
         name: "pflog",
         package: "module-pflog",
         own: &["module_pflog"],
-        arches: &[Arch::X86_64, Arch::Aarch64],
+        arches: &Arch::ALL,
         test: false,
         c: None,
     },
@@ -127,7 +127,7 @@ pub(crate) const MODULES: &[Module] = &[
         name: "fusefs",
         package: "module-fusefs",
         own: &["module_fusefs", "fusefs_engine"],
-        arches: &[Arch::X86_64, Arch::Aarch64],
+        arches: &Arch::ALL,
         test: false,
         c: None,
     },
@@ -136,7 +136,7 @@ pub(crate) const MODULES: &[Module] = &[
         name: "ktest_fs",
         package: "module-ktest-fs",
         own: &["module_ktest_fs"],
-        arches: &[Arch::X86_64, Arch::Aarch64],
+        arches: &Arch::ALL,
         test: true,
         c: None,
     },
@@ -145,7 +145,7 @@ pub(crate) const MODULES: &[Module] = &[
         name: "ktest_spl",
         package: "module-ktest-spl",
         own: &["module_ktest_spl", "zfs_spl"],
-        arches: &[Arch::X86_64, Arch::Aarch64],
+        arches: &Arch::ALL,
         test: true,
         c: Some(&cmod::SPL_TEST),
     },
@@ -153,7 +153,7 @@ pub(crate) const MODULES: &[Module] = &[
         name: TEST_MODULE,
         package: "module-ktest-edu",
         own: &["module_ktest_edu", "edu"],
-        arches: &[Arch::X86_64, Arch::Aarch64],
+        arches: &Arch::ALL,
         test: true,
         c: None,
     },
@@ -161,7 +161,7 @@ pub(crate) const MODULES: &[Module] = &[
         name: "ktest_nodep",
         package: "module-ktest-nodep",
         own: &["module_ktest_nodep", "edu"],
-        arches: &[Arch::X86_64, Arch::Aarch64],
+        arches: &Arch::ALL,
         test: true,
         c: None,
     },
@@ -493,6 +493,8 @@ fn write_kernel(
             .arg("--wildcard")
             // `.rela<section>`, and `.rela.dyn`, which is the image's own.
             .args(["--remove-section=.rela*", "--remove-section=!.rela.dyn"])
+            // The labels riscv64's relocations name, 100 MB of them.
+            .arg("--discard-locals")
             .arg("--update-section")
             .arg(update)
             .arg(linked)
@@ -640,6 +642,7 @@ const STT_OBJECT: u8 = 1;
 const STT_TLS: u8 = 6;
 const STB_LOCAL: u8 = 0;
 const STT_FUNC: u8 = 2;
+const R_RISCV_RELATIVE: u32 = 3;
 
 /// One symbol of a symbol table.
 #[derive(Clone, Copy, Debug)]
@@ -775,7 +778,10 @@ impl<'a> Image<'a> {
         // RELATIVE, GLOB_DAT, JUMP_SLOT and the absolute word, of each architecture.
         let allowed: &[u32] = match self.elf.machine {
             elf::Machine::X86_64 => &[8, 6, 7, 1],
-            _ => &[1027, 1025, 1026, 257],
+            elf::Machine::Aarch64 => &[1027, 1025, 1026, 257],
+            // There a slot of the global offset table is an absolute word.
+            elf::Machine::Riscv64 => &[3, 5, 2],
+            elf::Machine::Other(_) => &[],
         };
         for name in [".rela.dyn", ".rela.plt"] {
             for (offset, kind, ..) in self.relocations(name)? {
@@ -806,6 +812,11 @@ impl<'a> Image<'a> {
                 return Err(format!("thread-local {}", demangled(s.name)).into());
             }
             if s.kind != STT_OBJECT || s.size == 0 || !writable.contains(&s.section) {
+                continue;
+            }
+            // A compiler's label for several variables put together, each of which has its own
+            // symbol too. riscv64's relocations keep these.
+            if s.name.starts_with(b".L") {
                 continue;
             }
             if module.c.is_some() && !s.name.starts_with(b"_R") && !kernel(s.name) {
@@ -865,6 +876,8 @@ fn relocation_kinds(machine: elf::Machine) -> (&'static [u32], &'static [u32], i
         // PLT32, GOTPCREL, GOTPCRELX, REX_GOTPCRELX; those and PC32. An address may be taken from
         // the table for something else than a call, so a caller looks what is there.
         elf::Machine::X86_64 => (&[4, 9, 41, 42], &[2, 4, 9, 41, 42], 4),
+        // JAL, CALL, CALL_PLT.
+        elf::Machine::Riscv64 => (&[17, 18, 19], &[], 0),
         // JUMP26, CALL26. aarch64's addends need no bias.
         _ => (&[282, 283], &[], 0),
     }
@@ -916,12 +929,23 @@ impl<'a> Resolver<'a> {
             .section_by_name(KEEP.as_bytes())?
             .ok_or("the kernel has no table of what modules may import")?;
         let table = keep.addr..keep.addr + keep.size;
-        let kept = kernel
-            .relocations(&format!(".rela{KEEP}"))?
-            .iter()
-            .filter(|r| table.contains(&r.0))
-            .map(target)
-            .collect::<Result<BTreeSet<u64>>>()?;
+        // For riscv64 the linker leaves no types in the section's own relocations: the image's
+        // name the same addresses.
+        let kept = if kernel.elf.machine == elf::Machine::Riscv64 {
+            kernel
+                .relocations(".rela.dyn")?
+                .iter()
+                .filter(|r| table.contains(&r.0) && r.1 == R_RISCV_RELATIVE)
+                .map(|r| r.3.cast_unsigned())
+                .collect()
+        } else {
+            kernel
+                .relocations(&format!(".rela{KEEP}"))?
+                .iter()
+                .filter(|r| table.contains(&r.0))
+                .map(target)
+                .collect::<Result<BTreeSet<u64>>>()?
+        };
         let mut text = kernel.relocations(".rela.text")?;
         text.sort_unstable_by_key(|r| r.0);
         // The calls in the function at `s`.

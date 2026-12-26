@@ -230,7 +230,7 @@ pub(crate) fn verdict(arch: Arch, console: &str) -> Result<usize> {
 /// writes each one's normalized output to `tests/corpus/freebsd/diff/`
 /// in the mirror on the server (copy them back from there).
 pub(crate) fn cmd_freebsd_diff(mut args: Args) -> Result<()> {
-    let arches = Arch::from_args(&mut args)?;
+    let arches = Arch::complete_from_args(&mut args)?;
     let only = args.take_value("--scenario")?;
     args.finish()?;
     if !cfg!(target_os = "freebsd") {

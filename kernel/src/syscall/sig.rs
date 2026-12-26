@@ -15,7 +15,7 @@ use abi::thr::{
     SIGFASTBLOCK_PEND, SIGFASTBLOCK_SETPTR, SIGFASTBLOCK_UNBLOCK, SIGFASTBLOCK_UNSETPTR,
 };
 use abi::time::Timespec;
-use abi::ucontext::{Mcontext, UCF_SWAPPED, Ucontext};
+use abi::ucontext::{NativeUcontext, UCF_SWAPPED};
 use sched::{Sleepable, WaitQueue};
 
 use super::{SysResult, int, process, thread};
@@ -117,7 +117,7 @@ pub(super) fn sigsuspend(s: &Sleepable, sigmask: u64) -> SysResult {
 /// saved (or any context user code built), checked first.
 pub(super) fn sigreturn(frame: &mut TrapFrame, ucp: u64) -> SysResult {
     let mut buf = core::mem::MaybeUninit::uninit();
-    let uc = UserPtr::<Ucontext<Mcontext>>::new(ucp).read_into(&mut buf)?;
+    let uc = UserPtr::<NativeUcontext>::new(ucp).read_into(&mut buf)?;
     // arm64's `sys_sigreturn` leaves the thread in no system call
     // (`td_sa.code = -1`), which its return then reports.
     if TrapFrame::SIGRETURN_ENDS_CALL
@@ -130,7 +130,7 @@ pub(super) fn sigreturn(frame: &mut TrapFrame, ucp: u64) -> SysResult {
 }
 
 /// Loads `uc` into the thread: registers, FPU, and mask.
-fn set_context(frame: &mut TrapFrame, uc: &Ucontext<Mcontext>) -> Result<(), Errno> {
+fn set_context(frame: &mut TrapFrame, uc: &NativeUcontext) -> Result<(), Errno> {
     signal::set_context(frame, &uc.uc_mcontext)?;
     let t = thread()?;
     sched::current().request_ast(AST_FULL_RESTORE);
@@ -139,7 +139,7 @@ fn set_context(frame: &mut TrapFrame, uc: &Ucontext<Mcontext>) -> Result<(), Err
 }
 
 /// The current context, as `getcontext` saves it.
-fn get_context(frame: &TrapFrame, t: &UserThread) -> Result<Ucontext<Mcontext>, Errno> {
+fn get_context(frame: &TrapFrame, t: &UserThread) -> Result<NativeUcontext, Errno> {
     let (mask, stack) = {
         let ts = t.sig.lock();
         (ts.mask, stack_state(&ts, frame.sp()))
@@ -151,14 +151,14 @@ fn get_context(frame: &TrapFrame, t: &UserThread) -> Result<Ucontext<Mcontext>, 
 pub(super) fn getcontext(frame: &TrapFrame, ucp: u64) -> SysResult {
     let t = thread()?;
     let uc = get_context(frame, &t)?;
-    UserPtr::<Ucontext<Mcontext>>::new(ucp).write(&uc)?;
+    UserPtr::<NativeUcontext>::new(ucp).write(&uc)?;
     Ok(0)
 }
 
 /// `setcontext(ucp)`.
 pub(super) fn setcontext(frame: &mut TrapFrame, ucp: u64) -> SysResult {
     let mut buf = core::mem::MaybeUninit::uninit();
-    let uc = UserPtr::<Ucontext<Mcontext>>::new(ucp).read_into(&mut buf)?;
+    let uc = UserPtr::<NativeUcontext>::new(ucp).read_into(&mut buf)?;
     set_context(frame, uc)?;
     Err(Errno::EJUSTRETURN)
 }
@@ -171,8 +171,8 @@ pub(super) fn swapcontext(frame: &mut TrapFrame, oucp: u64, ucp: u64) -> SysResu
     let t = thread()?;
     let mut old = get_context(frame, &t)?;
     old.uc_flags |= UCF_SWAPPED;
-    UserPtr::<Ucontext<Mcontext>>::new(oucp).write(&old)?;
-    let uc = UserPtr::<Ucontext<Mcontext>>::new(ucp).read()?;
+    UserPtr::<NativeUcontext>::new(oucp).write(&old)?;
+    let uc = UserPtr::<NativeUcontext>::new(ucp).read()?;
     set_context(frame, &uc)?;
     Err(Errno::EJUSTRETURN)
 }

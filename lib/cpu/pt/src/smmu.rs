@@ -88,6 +88,11 @@ pub enum Smmu {}
 impl Format for Smmu {
     const BREAK_BEFORE_MAKE: bool = true;
 
+    #[inline]
+    fn root() -> Level {
+        Level::ROOT
+    }
+
     fn table(next: PhysAddr) -> u64 {
         (next.get() & ADDR_MASK) | VALID | TABLE_OR_PAGE
     }

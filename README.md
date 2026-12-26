@@ -13,7 +13,7 @@ crate dependencies** (`core` and `alloc` only). The one exception is ZFS, which 
 loadable module ([zfs.md §2](docs/storage/zfs.md)). AMD64 (`x86_64`) and ARM64 (`aarch64`) are developed side
 by side as first-class targets, and every phase is gated on coming within 2% of stock FreeBSD's
 performance on the same hardware, or beating it. On top of it runs Otorongo, a Mac OS X 10.2 work-alike
-desktop in Swift on Wayland, as FreeBSD userland; RV64 (`riscv64gc`) and a Rust userland come later ([roadmap](docs/overview/roadmap.md)).
+desktop in Swift on Wayland, as FreeBSD userland. RV64 runs in QEMU, and a Rust userland comes later ([roadmap](docs/overview/roadmap.md)).
 
 ## Layout
 
@@ -70,7 +70,7 @@ to install it, see [docs/system/installing.md](docs/system/installing.md).
 | Networking | `pf`, driven by stock `pfctl`, passes its speed gate; `vlan`, `lagg`, `gif` and `wg` interfaces; the bridge's spanning tree | `lagg`, `gif`, `wg` and the spanning tree on hardware |
 | Sound | HD Audio and USB audio, played and recorded on the X870E; the Orange Pi's analog output plays | HDMI and DisplayPort sound, raw MIDI |
 | Modules | GPU drivers, ZFS, `pf` and FUSE load as modules | FUSE with real servers from packages |
-| Not started | | The packaged base system (`pkgbase`), RV64 |
+| Not started | | The packaged base system (`pkgbase`) |
 
 **Machines beyond the two of Release 1:** the Dell OptiPlex 3060 runs from a USB stick with its own drivers, and nothing
 is installed on it. The Mac Pro (Late 2013) boots to multi-user with its network and fan control, and holds a 30-minute full

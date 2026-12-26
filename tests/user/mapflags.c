@@ -155,6 +155,25 @@ aligned(void)
 	munmap(p, 2 * MB);
 }
 
+/* An address no mapping can have is no hint; a length no space has is ENOMEM. */
+static void
+hints(void)
+{
+	size_t pg = getpagesize();
+	char *p;
+
+	p = mmap((void *)0xffff000000000000UL, pg, PROT_READ,
+	    MAP_ANON | MAP_PRIVATE, -1, 0);
+	if (p == MAP_FAILED)
+		fail("a hint in the kernel's half");
+	else
+		munmap(p, pg);
+	errno = 0;
+	if (mmap(NULL, 1UL << 60, PROT_READ, MAP_ANON | MAP_PRIVATE, -1, 0) !=
+	    MAP_FAILED || errno != ENOMEM)
+		fail("a length beyond the address space is not ENOMEM");
+}
+
 /* MAP_32BIT: in the low 2 GiB; the two reserved flags are ignored. */
 static void
 low(void)
@@ -728,6 +747,7 @@ main(void)
 	prot_max();
 	excl();
 	aligned();
+	hints();
 	low();
 	load_like_rtld();
 	prefault();

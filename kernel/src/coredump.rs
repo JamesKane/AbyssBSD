@@ -88,6 +88,8 @@ type CoreWriter<'a> = &'a mut dyn FnMut(u64, &[u8]) -> Result<(), Errno>;
 const EM: u16 = 62;
 #[cfg(target_arch = "aarch64")]
 const EM: u16 = 183;
+#[cfg(target_arch = "riscv64")]
+const EM: u16 = 243;
 
 /// Why no core was made, as `sigexit` logs it.
 pub(crate) struct NoCore {
@@ -576,6 +578,10 @@ fn machine_notes(out: &mut Notes<'_>, t: &UserThread) {
         note(out, NT_X86_XSTATE, &x);
     }
 }
+
+/// None.
+#[cfg(target_arch = "riscv64")]
+fn machine_notes(_: &mut Notes<'_>, _: &UserThread) {}
 
 #[cfg(target_arch = "aarch64")]
 fn machine_notes(out: &mut Notes<'_>, t: &UserThread) {

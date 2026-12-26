@@ -531,13 +531,13 @@ impl UserThread {
     }
 
     /// The TLS base `sysarch(AMD64_SET_TLSBASE)` recorded.
-    #[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn tls_base(&self) -> Option<u64> {
         let v = self.tls_base.load(Ordering::Relaxed);
         (v != u64::MAX).then_some(v)
     }
 
-    #[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn set_tls_base(&self, v: Option<u64>) {
         self.tls_base
             .store(v.unwrap_or(u64::MAX), Ordering::Relaxed);

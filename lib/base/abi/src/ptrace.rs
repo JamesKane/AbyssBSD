@@ -356,6 +356,45 @@ pub mod regs_arm64 {
     }
 }
 
+/// riscv64's register sets (`machine/reg.h`).
+pub mod regs_riscv64 {
+    plain::plain! {
+        /// `struct reg`.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Reg {
+            pub ra: u64,
+            pub sp: u64,
+            pub gp: u64,
+            pub tp: u64,
+            pub t: [u64; 7],
+            pub s: [u64; 12],
+            pub a: [u64; 8],
+            pub sepc: u64,
+            pub sstatus: u64,
+        }
+    }
+
+    plain::plain! {
+        /// `struct fpreg`: room for the Q extension's registers.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Fpreg {
+            pub fp_x: [[u64; 2]; 32],
+            pub fp_fcsr: u64,
+        }
+    }
+
+    plain::plain! {
+        /// `struct dbreg`: there are none.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Dbreg {
+            pub dummy: i32,
+        }
+    }
+}
+
 /// `PRSTATUS_VERSION`, `PRPSINFO_VERSION`, `PRFNAMESZ`, `PRARGSZ`
 /// (`sys/procfs.h`).
 pub const PRSTATUS_VERSION: i32 = 1;
@@ -364,7 +403,7 @@ pub const PRFNAMESZ: usize = 16;
 pub const PRARGSZ: usize = 80;
 
 plain::plain! {
-    for [regs_amd64::Reg, regs_arm64::Reg]
+    for [regs_amd64::Reg, regs_arm64::Reg, regs_riscv64::Reg]
     /// `prstatus_t`: a thread's status and registers `R` (`NT_PRSTATUS`, in a
     /// core and for `PT_GETREGSET`).
     #[repr(C)]
@@ -427,6 +466,8 @@ plain::plain! {
 pub use regs_amd64::{Dbreg, Fpreg, Reg};
 #[cfg(target_arch = "aarch64")]
 pub use regs_arm64::{Dbreg, Fpreg, Reg};
+#[cfg(target_arch = "riscv64")]
+pub use regs_riscv64::{Dbreg, Fpreg, Reg};
 
 pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("PT_TRACE_ME", PT_TRACE_ME as i64),

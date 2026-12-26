@@ -78,23 +78,48 @@ pub struct TimehandsArm {
     pub th_res: [u32; 7],
 }
 
+/// `struct vdso_timehands` on riscv64.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TimehandsRiscv {
+    /// How to read the counter ([`TH_ALGO_RISCV_RDTIME`]).
+    pub th_algo: u32,
+    pub th_gen: u32,
+    pub th_scale: u64,
+    pub th_offset_count: u32,
+    pub th_counter_mask: u32,
+    pub th_offset: Bintime,
+    pub th_boottime: Bintime,
+    pub th_res: [u32; 8],
+}
+
 /// The target's `struct vdso_timehands`.
 #[cfg(target_arch = "x86_64")]
 pub type Timehands = TimehandsX86;
 /// The target's `struct vdso_timehands`.
 #[cfg(target_arch = "aarch64")]
 pub type Timehands = TimehandsArm;
+/// The target's `struct vdso_timehands`.
+#[cfg(target_arch = "riscv64")]
+pub type Timehands = TimehandsRiscv;
 
 pub const TK_VER_CURR: u32 = 1;
 /// The TSC (amd64).
 pub const TH_ALGO_X86_TSC: u32 = 1;
 /// The generic timer (arm64).
 pub const TH_ALGO_ARM_GENTIM: u32 = 1;
+/// `rdtime` (riscv64).
+pub const TH_ALGO_RISCV_RDTIME: u32 = 1;
 
 pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("VDSO_TK_VER_CURR", TK_VER_CURR, Arches::All),
     c("VDSO_TH_ALGO_X86_TSC", TH_ALGO_X86_TSC, Arches::Amd64),
     c("VDSO_TH_ALGO_ARM_GENTIM", TH_ALGO_ARM_GENTIM, Arches::Arm64),
+    c(
+        "VDSO_TH_ALGO_RISCV_RDTIME",
+        TH_ALGO_RISCV_RDTIME,
+        Arches::Riscv64,
+    ),
 ];
 
 const fn c(c_name: &'static str, value: u32, arches: Arches) -> ConstValue {

@@ -87,6 +87,7 @@ fn deploys(t: &Target, arch: Arch, dir: &Path, kernel: &Path) -> Result<()> {
     let file = match arch {
         Arch::X86_64 => "BOOTX64.EFI",
         Arch::Aarch64 => "BOOTAA64.EFI",
+        Arch::Riscv64 => "BOOTRISCV64.EFI",
     };
     let loader = format!("/boot/efi/EFI/BOOT/{file}");
     let entry = t.out(&format!(

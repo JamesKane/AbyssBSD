@@ -40,6 +40,7 @@ pub(super) enum Cause {
     },
     /// One instruction ran, and the CPU trapped because it was told to. A
     /// debugger's step ends with it; otherwise the program stepped itself.
+    #[cfg_attr(target_arch = "riscv64", allow(dead_code))]
     Step,
     /// Any other fault of the program's.
     Signal {

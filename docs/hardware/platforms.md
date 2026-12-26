@@ -366,7 +366,7 @@ Access: FreeBSD 15.2, user `jkane`, `doas`, alias `abyss-build` (address from DH
 
 ## 8. RV64 Banana Pi BPI-SM10 (SpacemiT K3)
 
-Designed, not built. The RV64 physical reference board, on order. Facts come from
+The RV64 physical reference board, on order. RV64 itself runs in QEMU. Facts come from
 `~/Projects/OS/chinese-wall/specs/spacemit-k3/`; **nothing here has been checked on hardware**.
 
 ### 8.1 Decisions and rules
@@ -386,8 +386,9 @@ Designed, not built. The RV64 physical reference board, on order. Facts come fro
 The board's OpenSBI traps accesses to the power and clock controller (APMU) and handles them only with `satp` in Sv39 or
 Bare mode; under Sv48 or Sv57 they fail, clock gates included. CPU nodes declare Sv39 only and the UEFI build caps its
 MMU there. So RV64 supports **Sv39, with Sv48 chosen at boot where the machine allows it**, as FreeBSD's
-`pmap_bootstrap` does. The kernel layout (`bootproto::layout`, 64 TiB direct map) does not fit Sv39's 256 GiB kernel
-half, so the layout becomes a description per architecture and paging mode. The RV64 exit runs in Sv39 as well as Sv48.
+`pmap_bootstrap` does. The loader chooses: Sv48 if the firmware runs in it or a deeper mode, or if the processor takes it
+when tried; else Sv39. RV64's kernel layout fits Sv39's 256 GiB and is used in both modes ([architecture](../overview/architecture.md)
+§4). Its direct map of 128 GiB covers this board's memory (32 GB from `0x1_0000_0000`). The boot cases run in both.
 Open: whether ACPI methods reach the APMU by memory access (covered by the trap) or only through RPMI.
 
 ### 8.3 Facts

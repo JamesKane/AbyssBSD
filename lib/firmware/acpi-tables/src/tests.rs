@@ -142,5 +142,6 @@ mod iort;
 mod madt;
 mod mcfg;
 mod pptt;
+mod rhct;
 mod slit;
 mod srat;

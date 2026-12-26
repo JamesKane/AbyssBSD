@@ -21,7 +21,7 @@ use core::sync::atomic::Ordering;
 use abi::errno::Errno;
 use abi::thr::*;
 use abi::time::Timespec;
-use abi::ucontext::{Mcontext, Ucontext};
+use abi::ucontext::NativeUcontext;
 use sched::Sleepable;
 
 use super::{SysResult, int, process, thread};
@@ -293,7 +293,7 @@ pub(super) fn thr_new(s: &sched::Sleepable, frame: &TrapFrame, param: u64, size:
         }
         upcall(f, tp.start_func, tp.arg, tp.stack_base, tp.stack_size)?;
         // Last, the identifiers stored (`cpu_set_user_tls`).
-        if tp.tls_base >= crate::mm::space::USER_END {
+        if tp.tls_base >= crate::mm::space::user_end() {
             return Err(Errno::EINVAL);
         }
         f.set_thread_pointer(tp.tls_base);
@@ -303,7 +303,7 @@ pub(super) fn thr_new(s: &sched::Sleepable, frame: &TrapFrame, param: u64, size:
 
 /// `thr_create(ctx, id, flags)`: a new thread running the context `ctx`.
 pub(super) fn thr_create(frame: &TrapFrame, ctx: u64, id: u64, _flags: u64) -> SysResult {
-    let uc = UserPtr::<Ucontext<Mcontext>>::new(ctx).read()?;
+    let uc = UserPtr::<NativeUcontext>::new(ctx).read()?;
     let mut f = *frame;
     let ready = crate::signal::prepare_context(&mut f, &uc.uc_mcontext, true)?;
     let tls = [

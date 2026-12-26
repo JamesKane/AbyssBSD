@@ -70,7 +70,7 @@ undoes it. Each networked guest gets a tap on the bridge for its run
 | `run --arch <a> ...` | Boot interactively (§3) |
 | `qmp --sock S [--type T] [--key K] [--move DX,DY] [--screendump F] [--unplug ID]` | Drive a running QEMU |
 | `test [--tier unit\|boot\|stress\|all] [--arch <a\|all>]` | Tests (§4). Default `all` = unit and boot |
-| `check` | rustfmt, clippy (host crates; loader and kernel for both arches, with and without `ktest`), the driver-table tie check, policy |
+| `check` | rustfmt, clippy (host crates; loader and kernel for every arch, with and without `ktest`), the driver-table tie check, policy |
 | `policy` | Path-only dependencies, SPDX headers |
 | `loc [--rev R] [--files\|--json\|--html]` | Lines of code by component and origin |
 | `syscallgen [--check] [--src DIR]` | Regenerate `lib/base/abi` syscall tables for the baseline release |
@@ -124,8 +124,8 @@ crate that owns the function names it in its `exports`, or `kernel/src/exports.r
 | `medium` | `stick` carrying the installer; needs `installer/tools/medium-inputs` run first |
 
 The ESP holds the loader at the removable-media path (`EFI/BOOT/BOOTX64.EFI`,
-`EFI/BOOT/BOOTAA64.EFI`), the kernel at `EFI/ABYSS/KERNEL` and the command line at
-`EFI/ABYSS/CMDLINE`. Names are 8.3 until `lib/fs/fat` writes long names.
+`EFI/BOOT/BOOTAA64.EFI`, `EFI/BOOT/BOOTRISCV64.EFI`), the kernel at `EFI/ABYSS/KERNEL` and the command line at
+`EFI/ABYSS/CMDLINE`.
 
 ### 2.4 Kernel command-line words
 
@@ -149,7 +149,7 @@ The ESP holds the loader at the removable-media path (`EFI/BOOT/BOOTX64.EFI`,
 |---|---|---|
 | QEMU q35 + OVMF | `-machine q35 -cpu max -smp 4 -m 4G` | Primary amd64 loop |
 | QEMU virt + edk2 | `-machine virt,gic-version=3,acpi=on -cpu max -smp 4 -m 4G` | Primary arm64 loop (ACPI, not devicetree) |
-| QEMU virt (RV64) | `-machine virt,acpi=on,aia=aplic-imsic` | Designed, not built |
+| QEMU virt (RV64) | `-machine virt,acpi=on,aia=aplic-imsic -cpu rv64 -smp 4 -m 4G` | RV64 loop. Sv48; `-cpu rv64,sv57=off,sv48=off` gives Sv39 (`run --cpu`) |
 | bhyve (UEFI) | `bhyve -c 4 -m 4G -l bootrom,.../BHYVE_UEFI.fd` on the server | Second amd64 hypervisor, with other virtio and ACPI quirks |
 
 Development is QEMU first: it offers fast iteration, a gdb stub and deterministic runs. Physical
@@ -160,11 +160,11 @@ machines gate from P8 ([performance.md](performance.md) §4).
 (an SMMUv3 in front of aarch64's PCIe root complex and every virtio device behind it;
 [IOMMU](../drivers/iommu.md)), `--vmm qemu|bhyve` (bhyve needs a FreeBSD host), `--net` (QEMU's
 user network, or bhyve's test bridge), `--forward HOST:GUEST` (QEMU only), `--disk IMAGE`,
-`--extra-disk IMAGE`, `--virtio-gpu`, `--no-vga`, `--venus`, `--audio FILE|none`, `--qmp SOCK`,
+`--extra-disk IMAGE`, `--cpu MODEL` (QEMU's), `--virtio-gpu`, `--no-vga`, `--venus`, `--audio FILE|none`, `--qmp SOCK`,
 `--cmdline S`.
 
 The serial console is wired to stdio or a socket for expect-style drivers. Test pass and fail come
-from the VMM's exit status (`isa-debug-exit` on amd64, PSCI `SYSTEM_OFF` on arm64). On arm64,
+from the VMM's exit status (`isa-debug-exit` on amd64, PSCI `SYSTEM_OFF` on arm64, semihosting on riscv64). On arm64,
 `-device ramfb` gives edk2 a linear framebuffer (virtio-gpu's is blit-only).
 
 Test VM variables: `ABYSS_QEMU_GDB=1` (gdb stub on `localhost:1234`, no wait; test images use
@@ -172,7 +172,9 @@ KASLR, so subtract the slide the loader prints), `ABYSS_QEMU_EXTRA` (more QEMU a
 `ABYSS_QEMU_DISPLAY`, `ABYSS_QEMU_VNC`.
 
 aarch64 tests need **QEMU 11.0 or later** (§7.1). `tests_off` in `xtask/src/qemu.rs` is where a
-guest's tests can be turned off.
+guest's tests can be turned off. riscv64 needs QEMU with AIA (`aplic-imsic`) and `edk2-riscv-code.fd`.
+Its machine has no power button, and no clock that ACPI describes: its firmware starts from the date it
+was built, so the multi-user and network scripts set the date first.
 
 ## 4. Tests
 
@@ -184,7 +186,7 @@ guest's tests can be turned off.
 | Model | The kernel's own lock-free code over modelled atomics, every interleaving of a few threads under C++20's memory model (load buffering excepted). Each model must also find a planted bug (`tools/modelcheck/build.rs`) | Host, with unit tests |
 | Fuzz | Seeded mutation inside unit tests (AML: `AML_FUZZ_ITERS`, `AML_FUZZ_SEED`) | Host |
 | Kernel unit | `#[ktest]` functions in a test kernel, results over serial | QEMU |
-| Boot | Loader, kernel, user programs, multi-user, network, installation | QEMU, both arches; bhyve |
+| Boot | Loader, kernel, user programs, multi-user, network, installation | QEMU, every arch; bhyve |
 | Stress | §4.5 | QEMU |
 | Compat | FreeBSD's `kyua` suite inside AbyssBSD against a baseline | bhyve; arm64 on the Orange Pi |
 | Differential | Same program on AbyssBSD and FreeBSD, output compared | Server |
@@ -211,7 +213,9 @@ register dump, symbolized backtrace and exit status.
 
 | Cases (`<a>` = `x86_64` or `aarch64`) | What they check |
 |---|---|
-| `x86_64`, `aarch64` | The base run |
+| `x86_64`, `aarch64`, `riscv64` | The base run (riscv64 in Sv48) |
+| `riscv64-sv39` | The base run on a processor without Sv48 |
+| `riscv64-kld` | As `<a>-kld` |
 | `aarch64-el2` | Firmware at EL2; INTx in place of MSI-X; serial attach; a real power-off |
 | `aarch64-smmu` | SMMUv3 translating all DMA and MSI-X; an `edu` stream aborting, then translated |
 | `<a>-warm-reset`, `aarch64-smmu-warm-reset` | The loader saved the first boot's log to `EFI/ABYSS/PREVLOG.TXT`; SMMU quiesced before reset |
@@ -260,6 +264,10 @@ It also types on the virtio keyboard, reads a USB mouse's evdev node, and types 
 `tests/multiuser/absent.txt` fail the case and are written to
 `build/<arch>/multiuser*-first-use.txt`. `--iommu --case aarch64-multiuser` runs it behind an
 SMMUv3 (files `multiuser-smmu*`); it is not part of the tier.
+
+riscv64 has this case in both paging modes (`riscv64-multiuser`, `riscv64-multiuser-sv39`), and of the
+others of §4.3 and §4.4 `riscv64-shell`, `-console`, `-net` (without `pkg`: FreeBSD has no riscv64
+packages), `-nextboot` and `-zfsroot`.
 
 **Network** (`<a>-net` on QEMU's user network, `x86_64-bhyve-net` on the test bridge; FreeBSD
 hosts). The installed root with `bsdinstall`'s DHCP and SLAAC lines for `vtnet0` and `sshd`:

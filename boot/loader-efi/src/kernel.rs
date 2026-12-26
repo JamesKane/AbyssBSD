@@ -97,6 +97,8 @@ pub(crate) fn examine(file: &Loaded) -> Result<(Elf<'static>, u64), Error> {
     let elf = Elf::parse(file.bytes()).map_err(Error::Elf)?;
     let machine = if cfg!(target_arch = "x86_64") {
         elf::Machine::X86_64
+    } else if cfg!(target_arch = "riscv64") {
+        elf::Machine::Riscv64
     } else {
         elf::Machine::Aarch64
     };
@@ -174,6 +176,8 @@ pub(crate) fn load(st: &SystemTable, file: &Loaded, slide: u64) -> Result<Kernel
 
     #[cfg(target_arch = "aarch64")]
     arch_aarch64::cache::prepare_code(image.as_ptr() as usize, image.len());
+    #[cfg(target_arch = "riscv64")]
+    arch_riscv64_loader::sync_code();
 
     let entry = elf
         .entry

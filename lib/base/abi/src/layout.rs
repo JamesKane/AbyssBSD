@@ -20,6 +20,8 @@ pub enum Arches {
     Amd64,
     /// arm64 only.
     Arm64,
+    /// riscv64 only.
+    Riscv64,
 }
 
 /// The layout of one field.
@@ -1761,6 +1763,24 @@ pub static LAYOUTS: &[StructLayout] = &[
         db_breakregs => "db_breakregs",
         db_watchregs => "db_watchregs",
     }),
+    layout!(crate::ptrace::regs_riscv64::Reg, "struct reg", ["sys/types.h", "sys/ptrace.h"], Riscv64, {
+        ra => "ra",
+        sp => "sp",
+        gp => "gp",
+        tp => "tp",
+        t => "t",
+        s => "s",
+        a => "a",
+        sepc => "sepc",
+        sstatus => "sstatus",
+    }),
+    layout!(crate::ptrace::regs_riscv64::Fpreg, "struct fpreg", ["sys/types.h", "sys/ptrace.h"], Riscv64, {
+        fp_x => "fp_x",
+        fp_fcsr => "fp_fcsr",
+    }),
+    layout!(crate::ptrace::regs_riscv64::Dbreg, "struct dbreg", ["sys/types.h", "sys/ptrace.h"], Riscv64, {
+        dummy => "dummy",
+    }),
     layout!(crate::capsicum::CapRights, "cap_rights_t", ["sys/types.h", "sys/capsicum.h"], All, {
         cr_rights => "cr_rights",
     }),
@@ -1946,6 +1966,16 @@ pub static LAYOUTS: &[StructLayout] = &[
         th_physical => "th_physical",
         th_res => "th_res",
     }),
+    layout!(vdso::TimehandsRiscv, "struct vdso_timehands", ["sys/types.h", "sys/time.h", "sys/vdso.h"], Riscv64, {
+        th_algo => "th_algo",
+        th_gen => "th_gen",
+        th_scale => "th_scale",
+        th_offset_count => "th_offset_count",
+        th_counter_mask => "th_counter_mask",
+        th_offset => "th_offset",
+        th_boottime => "th_boottime",
+        th_res => "th_res",
+    }),
     layout!(signal::Siginfo, "siginfo_t", ["sys/types.h", "signal.h"], All, {
         si_signo => "si_signo",
         si_errno => "si_errno",
@@ -2025,6 +2055,30 @@ pub static LAYOUTS: &[StructLayout] = &[
         fp_flags => "fp_flags",
         fp_pad => "fp_pad",
     }),
+    layout!(ucontext::McontextRiscv, "mcontext_t", ["sys/types.h", "ucontext.h"], Riscv64, {
+        mc_gpregs => "mc_gpregs",
+        mc_fpregs => "mc_fpregs",
+        mc_flags => "mc_flags",
+        mc_pad => "mc_pad",
+        mc_spare => "mc_spare",
+    }),
+    layout!(ucontext::GpregsRiscv, "struct gpregs", ["sys/types.h", "ucontext.h"], Riscv64, {
+        gp_ra => "gp_ra",
+        gp_sp => "gp_sp",
+        gp_gp => "gp_gp",
+        gp_tp => "gp_tp",
+        gp_t => "gp_t",
+        gp_s => "gp_s",
+        gp_a => "gp_a",
+        gp_sepc => "gp_sepc",
+        gp_sstatus => "gp_sstatus",
+    }),
+    layout!(ucontext::FpregsRiscv, "struct fpregs", ["sys/types.h", "ucontext.h"], Riscv64, {
+        fp_x => "fp_x",
+        fp_fcsr => "fp_fcsr",
+        fp_flags => "fp_flags",
+        pad => "pad",
+    }),
     layout!(ucontext::Ucontext<ucontext::McontextX86>, "ucontext_t", ["sys/types.h", "ucontext.h"], Amd64, {
         uc_sigmask => "uc_sigmask",
         uc_mcontext => "uc_mcontext",
@@ -2041,12 +2095,24 @@ pub static LAYOUTS: &[StructLayout] = &[
         uc_flags => "uc_flags",
         uc_spare => "__spare__",
     }),
+    layout!(ucontext::UcontextRiscv, "ucontext_t", ["sys/types.h", "ucontext.h"], Riscv64, {
+        uc_sigmask => "uc_sigmask",
+        uc_mcontext => "uc_mcontext",
+        uc_link => "uc_link",
+        uc_stack => "uc_stack",
+        uc_flags => "uc_flags",
+        uc_spare => "__spare__",
+    }),
     layout!(ucontext::SigframeX86, "struct sigframe", ["sys/types.h", "ucontext.h", "machine/sigframe.h"], Amd64, {
         sf_ahu => "sf_ahu",
         sf_uc => "sf_uc",
         sf_si => "sf_si",
     }),
     layout!(ucontext::SigframeArm, "struct sigframe", ["sys/types.h", "ucontext.h", "machine/frame.h"], Arm64, {
+        sf_si => "sf_si",
+        sf_uc => "sf_uc",
+    }),
+    layout!(ucontext::SigframeRiscv, "struct sigframe", ["sys/types.h", "ucontext.h", "machine/frame.h"], Riscv64, {
         sf_si => "sf_si",
         sf_uc => "sf_uc",
     }),
@@ -2083,6 +2149,16 @@ pub static LAYOUTS: &[StructLayout] = &[
         pr_reg => "pr_reg",
     }),
     layout!(crate::ptrace::Prstatus<crate::ptrace::regs_arm64::Reg>, "prstatus_t", ["sys/types.h", "sys/procfs.h"], Arm64, {
+        pr_version => "pr_version",
+        pr_statussz => "pr_statussz",
+        pr_gregsetsz => "pr_gregsetsz",
+        pr_fpregsetsz => "pr_fpregsetsz",
+        pr_osreldate => "pr_osreldate",
+        pr_cursig => "pr_cursig",
+        pr_pid => "pr_pid",
+        pr_reg => "pr_reg",
+    }),
+    layout!(crate::ptrace::Prstatus<crate::ptrace::regs_riscv64::Reg>, "prstatus_t", ["sys/types.h", "sys/procfs.h"], Riscv64, {
         pr_version => "pr_version",
         pr_statussz => "pr_statussz",
         pr_gregsetsz => "pr_gregsetsz",
@@ -3079,6 +3155,10 @@ mod tests {
         assert_eq!(size_of::<ucontext::SigframeArm>(), 1040);
         assert_eq!(size_of::<vdso::TimehandsX86>(), 88);
         assert_eq!(size_of::<vdso::TimehandsArm>(), 88);
+        assert_eq!(size_of::<ucontext::McontextRiscv>(), 864);
+        assert_eq!(size_of::<ucontext::UcontextRiscv>(), 936);
+        assert_eq!(size_of::<ucontext::SigframeRiscv>(), 1016);
+        assert_eq!(size_of::<vdso::TimehandsRiscv>(), 88);
     }
 
     #[test]

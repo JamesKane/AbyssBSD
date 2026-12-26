@@ -123,6 +123,48 @@ plain::plain! {
 }
 
 plain::plain! {
+    /// riscv64's `struct gpregs`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct GpregsRiscv {
+        pub gp_ra: u64,
+        pub gp_sp: u64,
+        pub gp_gp: u64,
+        pub gp_tp: u64,
+        pub gp_t: [u64; 7],
+        pub gp_s: [u64; 12],
+        pub gp_a: [u64; 8],
+        pub gp_sepc: u64,
+        pub gp_sstatus: u64,
+    }
+}
+
+plain::plain! {
+    /// riscv64's `struct fpregs`: each register in the low half of 16 bytes.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct FpregsRiscv {
+        pub fp_x: [[u64; 2]; 32],
+        pub fp_fcsr: u64,
+        pub fp_flags: i32,
+        pub pad: i32,
+    }
+}
+
+plain::plain! {
+    /// riscv64's `mcontext_t`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct McontextRiscv {
+        pub mc_gpregs: GpregsRiscv,
+        pub mc_fpregs: FpregsRiscv,
+        pub mc_flags: i32,
+        pub mc_pad: i32,
+        pub mc_spare: [u64; 8],
+    }
+}
+
+plain::plain! {
     for [McontextArm, McontextX86]
     /// `ucontext_t` around an architecture's `mcontext_t`.
     #[repr(C)]
@@ -164,18 +206,57 @@ plain::plain! {
     }
 }
 
+plain::plain! {
+    /// riscv64's `ucontext_t`, which unlike the others' is aligned to 8 bytes
+    /// and so has other padding at its end.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct UcontextRiscv {
+        pub uc_sigmask: Sigset,
+        pub uc_mcontext: McontextRiscv,
+        pub uc_link: u64,
+        pub uc_stack: StackT,
+        pub uc_flags: i32,
+        pub uc_spare: [i32; 4],
+        /// The C struct's tail padding.
+        pub _pad: u32,
+    }
+}
+
+plain::plain! {
+    /// riscv64's `struct sigframe`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SigframeRiscv {
+        pub sf_si: Siginfo,
+        pub sf_uc: UcontextRiscv,
+    }
+}
+
 /// The target's `mcontext_t`.
 #[cfg(target_arch = "x86_64")]
 pub type Mcontext = McontextX86;
 /// The target's `mcontext_t`.
 #[cfg(target_arch = "aarch64")]
 pub type Mcontext = McontextArm;
+/// The target's `mcontext_t`.
+#[cfg(target_arch = "riscv64")]
+pub type Mcontext = McontextRiscv;
+/// The target's `ucontext_t`.
+#[cfg(not(target_arch = "riscv64"))]
+pub type NativeUcontext = Ucontext<Mcontext>;
+/// The target's `ucontext_t`.
+#[cfg(target_arch = "riscv64")]
+pub type NativeUcontext = UcontextRiscv;
 /// The target's `struct sigframe`.
 #[cfg(target_arch = "x86_64")]
 pub type Sigframe = SigframeX86;
 /// The target's `struct sigframe`.
 #[cfg(target_arch = "aarch64")]
 pub type Sigframe = SigframeArm;
+/// The target's `struct sigframe`.
+#[cfg(target_arch = "riscv64")]
+pub type Sigframe = SigframeRiscv;
 
 /// amd64 `mc_flags`: segment registers, FS/GS bases, extended FPU state,
 /// and the TLS base are valid.
@@ -190,7 +271,7 @@ pub const MC_FPFMT_XMM: i64 = 0x10002;
 pub const MC_FPOWNED_NONE: i64 = 0x20000;
 pub const MC_FPOWNED_FPU: i64 = 0x20001;
 pub const MC_FPOWNED_PCB: i64 = 0x20002;
-/// arm64 `mc_flags`: `mc_fpregs` is valid.
+/// arm64 and riscv64 `mc_flags`: `mc_fpregs` is valid.
 pub const MC_FP_VALID: i32 = 0x1;
 /// `uc_flags`: set by `swapcontext(3)`.
 pub const UCF_SWAPPED: i32 = 0x1;
@@ -206,6 +287,7 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("_MC_FPOWNED_FPU", MC_FPOWNED_FPU, Arches::Amd64),
     c("_MC_FPOWNED_PCB", MC_FPOWNED_PCB, Arches::Amd64),
     c("_MC_FP_VALID", MC_FP_VALID as i64, Arches::Arm64),
+    c("_MC_FP_VALID", MC_FP_VALID as i64, Arches::Riscv64),
     c("UCF_SWAPPED", UCF_SWAPPED as i64, Arches::All),
 ];
 

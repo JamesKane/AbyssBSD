@@ -275,7 +275,7 @@ fn sbsa_watchdogs() -> alloc::vec::Vec<acpi_tables::gtdt::Watchdog> {
 }
 
 /// The platform root's rmans, in the order FreeBSD's nexus makes them
-/// (x86/x86/nexus.c, arm64/arm64/nexus.c `nexus_attach`), for
+/// (x86/x86/nexus.c, arm64/arm64/nexus.c and riscv/riscv/nexus.c `nexus_attach`), for
 /// `hw.bus.rman`: what no bus below has an rman for is listed in these.
 fn platform_rmans(m: &bus::Manager) {
     use bus::{RmanKind, RmanSpec};
@@ -304,7 +304,7 @@ fn platform_rmans(m: &bus::Manager) {
             m.add_rman(None, spec);
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(not(target_arch = "x86_64"))]
     for spec in [
         RmanSpec::new("I/O memory addresses", RmanKind::Memory, 0, u64::MAX)
             .managing(alloc::vec![(0, u64::MAX)]),
