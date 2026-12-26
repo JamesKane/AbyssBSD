@@ -437,6 +437,7 @@ dependencies = [
  "panthor-driver",
  "pchtherm",
  "pci",
+ "qcom-sc8280xp",
  "re",
  "rge",
  "rts5453",
@@ -1039,6 +1040,7 @@ dependencies = [
  "tty",
  "uart",
  "uart-16550",
+ "uart-geni",
  "uart-pl011",
  "ufs",
  "umtx",
@@ -1449,6 +1451,15 @@ name = "pt"
 version = "0.0.0"
 dependencies = [
  "addr",
+]
+
+[[package]]
+name = "qcom-sc8280xp"
+version = "0.0.0"
+dependencies = [
+ "acpi-platform",
+ "acpi-tables",
+ "aml",
 ]
 
 [[package]]
@@ -1869,6 +1880,13 @@ dependencies = [
 
 [[package]]
 name = "uart-16550"
+version = "0.0.0"
+dependencies = [
+ "regs",
+]
+
+[[package]]
+name = "uart-geni"
 version = "0.0.0"
 dependencies = [
  "regs",

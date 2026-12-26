@@ -180,6 +180,13 @@ pub(crate) fn build(
                 ..m
             }))
         }
+        Some(SerialPort::Geni { phys }) => {
+            let m = window.map(&mut upper, &mut mem, phys, 4096, Attrs::DEVICE)?;
+            Some(Serial::Geni(Mmio {
+                access_width: 4,
+                ..m
+            }))
+        }
     };
     let framebuffer = match fb {
         None => None,

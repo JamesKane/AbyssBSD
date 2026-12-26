@@ -67,7 +67,7 @@ fn command_writes_are_in_effect_on_return() {
     }));
     let fake = Fake::default();
     fake.add(0, 4, 0, device(0x1af4, 0x1041, 0x02_00_00, 0));
-    let function = crate::enumerate::scan(&fake, 0, 0, 0).remove(0);
+    let function = crate::enumerate::scan(&fake, 0, 0, 31, 0).remove(0);
     let a = function.addr;
     let child = PciChild {
         vpd: sync::Once::new(),
@@ -80,6 +80,7 @@ fn command_writes_are_in_effect_on_return() {
             depth: 0,
             upstream: crate::requester::Upstream::Host,
             port: None,
+            apertures: Vec::new(),
         }),
     };
     // A driver's enables: one write each, read back, nothing after.

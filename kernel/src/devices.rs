@@ -249,8 +249,7 @@ fn drivers() -> &'static [DriverDecl] {
 fn reserve_boot_devices() {
     let info = crate::boot::info();
     let mut r = SENSITIVE.lock();
-    if let Some(bootproto::Serial::Ns16550Mmio(m) | bootproto::Serial::Pl011(m)) = info.serial.get()
-    {
+    if let Some(m) = info.serial.get().and_then(|s| s.mmio()) {
         r.push((m.phys.get(), m.size.max(4096)));
     }
     if let Some(f) = info.framebuffer.get() {

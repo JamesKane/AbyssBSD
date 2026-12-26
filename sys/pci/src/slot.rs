@@ -49,6 +49,8 @@ pub struct Port {
     addr: PciAddress,
     /// Its PCI Express capability, if it has one.
     express: Option<u16>,
+    /// The highest slot on the bus behind it.
+    last_slot: u8,
     /// The bus it is on.
     on: Arc<PciBusData>,
 }
@@ -58,8 +60,17 @@ impl Port {
         Self {
             addr,
             express: find(caps, id::PCIE).map(|c| u16::from(c.offset)),
+            last_slot: crate::enumerate::last_slot(
+                crate::requester::express_type(on.cfg, addr, caps),
+                cfg!(target_arch = "x86_64"),
+            ),
             on: Arc::clone(on),
         }
+    }
+
+    /// The highest slot to look at on the bus behind the port.
+    pub(crate) fn last_slot(&self) -> u8 {
+        self.last_slot
     }
 
     /// Whether nothing below the port, which answers, can reach memory: its

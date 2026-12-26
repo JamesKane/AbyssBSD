@@ -85,6 +85,7 @@ fn stops(ports: &[Option<Says>], there: bool) -> bool {
             depth,
             upstream: crate::requester::Upstream::Host,
             port,
+            apertures: Vec::new(),
         })
     };
     let mut bus = below(None, 0);
@@ -101,7 +102,7 @@ fn stops(ports: &[Option<Says>], there: bool) -> bool {
     let addr = at(u8::try_from(ports.len()).unwrap());
     let fake = super::Fake::default();
     fake.add(0, 0, 0, super::device(0x8086, 0x1533, 0x02_00_00, 0));
-    let mut function = crate::enumerate::scan(&fake, 0, 0, 0).remove(0);
+    let mut function = crate::enumerate::scan(&fake, 0, 0, 31, 0).remove(0);
     function.addr = addr;
     if there {
         let regs = BTreeMap::from([(COMMAND, u32::from(CMD_BUS_MASTER))]);

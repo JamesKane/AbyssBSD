@@ -431,6 +431,19 @@ pub enum Serial {
     Ns16550Mmio(Mmio),
     /// An Arm PL011 or SBSA generic UART.
     Pl011(Mmio),
+    /// A Qualcomm GENI UART.
+    Geni(Mmio),
+}
+
+impl Serial {
+    /// Its register block, if it is in memory space.
+    #[must_use]
+    pub const fn mmio(&self) -> Option<Mmio> {
+        match *self {
+            Self::Ns16550Port { .. } => None,
+            Self::Ns16550Mmio(m) | Self::Pl011(m) | Self::Geni(m) => Some(m),
+        }
+    }
 }
 
 /// A device register block the loader mapped into the device window.

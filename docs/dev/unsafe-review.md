@@ -549,7 +549,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `DmaCoherent`: `n` elements in `bytes` of zeroed memory (size computed with checked arithmetic), page-aligned base, accesses index- or offset-checked and volatile; freed, after the IOMMU unmap, at drop.
 - `DmaBuf` (unsafe trait): each range is readable while the buffer lives and writable while mapped for the device to write; `Mapped` owns the buffer meanwhile.
 - `copy_to_slice`/`copy_from_slice` are plain copies through `&self`: callers serialize CPU access to a range, as the device hand-over requires.
-- Bounce pages hold `total()` bytes, copied range by range; pool buffers are disjoint pieces of chunks the pool frees at drop (`PoolBuf` borrows the pool).
+- Bounce pages hold `total()` bytes, copied range by range; for a device that does not snoop the buffer is copied in whatever the direction (it is readable by the `DmaBuf` contract). A buffer such a device writes is bounced when a range starts or ends inside a cache line (`DmaMemory::cache_line`). Pool buffers are disjoint pieces of chunks the pool frees at drop (`PoolBuf` borrows the pool).
 - `heap_range` cuts a mapped heap block at page boundaries wherever it starts; a range never crosses a page of mapped heap memory.
 - `copy_from_page` checks the range without overflow and copies a source that may change only with `hal::mem::copy_shared`.
 - `give_back`: memory a domain translated is freed only on `Reach::Gone`, kept on `Unconfirmed`, left to the owner on `Remains`. Memory no device was told of is freed directly.
@@ -560,7 +560,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Memory is freed or counted outside the phase's spin lock.
 
 ### sys/vm/src/dma/tests.rs
-- Tests: fake `DmaMemory` over a leaked arena with a page bitmap; buffers and bounce pages are arena bytes the test reserved. `alloc_within` hands out arena pages inside the window; `NoFloor` hands out nothing. The owners are the tests' own, with no device; `Counted` passes on arena ranges, so moving or leaking it moves nothing.
+- Tests: fake `DmaMemory` over a leaked arena with a page bitmap; buffers and bounce pages are arena bytes the test reserved. `alloc_within` hands out arena pages inside the window; `NoFloor` hands out nothing. The owners are the tests' own, with no device; `Counted` passes on arena ranges, so moving or leaking it moves nothing. A test writes as the device would into the bounce page of a mapping it holds.
 
 ### sys/vm/src/map/tests.rs
 - Host tests. `Pages` and `Blocks` lend no address; `HeldPages` lends a page's boxed bytes (from `as_mut_ptr`), which stay until `free` removes the box. `unmap` is a no-op; a host thread may sleep (`sleeper`). The test memories lend no address for cache-type purposes.
@@ -765,7 +765,8 @@ None is known to be a memory error that current code can reach unless stated.
 - `DmaMemory`: blocks are buddy blocks, exclusive until freed, reached through the
   DMAP; `free` recomputes the order from the size, which is right because `vm::dma` always passes a
   size that is a multiple of the alignment, and the buddy
-  allocator rejects a wrong order. Cache flushes take a mapped DMAP range.
+  allocator rejects a wrong order. Cache flushes take a mapped DMAP range. `cache_line` is the
+  architecture's write-back granule.
 - `alloc_within` takes a buddy block inside `[above rounded up to a page, min(below, top of RAM))` under the physical allocator's lock; `free` recomputes the same order from the size.
 
 ### kernel/src/mm/heap.rs

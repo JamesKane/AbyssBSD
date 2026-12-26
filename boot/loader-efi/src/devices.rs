@@ -33,6 +33,8 @@ pub(crate) enum SerialPort {
     Ns16550 { phys: u64, shift: u8, width: u8 },
     /// PL011 or SBSA UART.
     Pl011 { phys: u64 },
+    /// Qualcomm GENI UART.
+    Geni { phys: u64 },
 }
 
 /// Why no serial port was chosen, for the loader's log.
@@ -79,6 +81,9 @@ pub(crate) fn serial(rsdp: u64) -> Result<SerialPort, NoSerial> {
             width,
         }),
         (UartKind::Pl011 | UartKind::SbsaGeneric, AddressSpace::Memory) => Ok(SerialPort::Pl011 {
+            phys: port.base.address,
+        }),
+        (UartKind::QcomGeni, AddressSpace::Memory) => Ok(SerialPort::Geni {
             phys: port.base.address,
         }),
         (kind, space) => Err(NoSerial::Unsupported(kind, space)),

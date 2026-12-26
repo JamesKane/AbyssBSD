@@ -44,6 +44,7 @@ enum SerialSink {
     Port(uart_16550::Uart<Ports>),
     Mmio16550(uart_16550::Uart<StridedMmio>),
     Pl011(uart_pl011::Uart),
+    Geni(uart_geni::Uart),
 }
 
 impl SerialSink {
@@ -53,6 +54,7 @@ impl SerialSink {
             Self::Port(u) => u.put(b),
             Self::Mmio16550(u) => u.put(b),
             Self::Pl011(u) => u.put(b),
+            Self::Geni(u) => u.put(b),
         }
     }
 
@@ -62,6 +64,7 @@ impl SerialSink {
             Self::Port(u) => u.get(),
             Self::Mmio16550(u) => u.get(),
             Self::Pl011(u) => u.get(),
+            Self::Geni(u) => u.get(),
         }
     }
 
@@ -71,6 +74,7 @@ impl SerialSink {
             Self::Port(u) => u.enable_rx_interrupt(),
             Self::Mmio16550(u) => u.enable_rx_interrupt(),
             Self::Pl011(u) => u.enable_rx_interrupt(),
+            Self::Geni(u) => u.enable_rx_interrupt(),
         }
     }
 
@@ -80,6 +84,7 @@ impl SerialSink {
             Self::Port(u) => u.set_rx_interrupt(on),
             Self::Mmio16550(u) => u.set_rx_interrupt(on),
             Self::Pl011(u) => u.set_rx_interrupt(on),
+            Self::Geni(u) => u.set_rx_interrupt(on),
         }
     }
 
@@ -90,6 +95,7 @@ impl SerialSink {
             Self::Port(u) => u.set_loopback(on),
             Self::Mmio16550(u) => u.set_loopback(on),
             Self::Pl011(u) => u.set_loopback(on),
+            Self::Geni(u) => u.set_loopback(on),
         }
     }
 
@@ -249,6 +255,7 @@ impl Sinks {
             Some(SerialSink::Port(u)) if to_serial => u.write_str(s)?,
             Some(SerialSink::Mmio16550(u)) if to_serial => u.write_str(s)?,
             Some(SerialSink::Pl011(u)) if to_serial => u.write_str(s)?,
+            Some(SerialSink::Geni(u)) if to_serial => u.write_str(s)?,
             _ => {}
         }
         if !to_video {
@@ -435,6 +442,8 @@ pub(crate) fn init(info: &BootInfo) {
                 }
                 // SAFETY: as above.
                 Serial::Pl011(m) => SerialSink::Pl011(uart_pl011::Uart::init(unsafe { mmio(m) })),
+                // SAFETY: as above.
+                Serial::Geni(m) => SerialSink::Geni(uart_geni::Uart::init(unsafe { mmio(m) })),
             }
         });
     let fb_info = info.framebuffer.get().and_then(|f| {
@@ -487,7 +496,9 @@ pub(crate) fn init(info: &BootInfo) {
         .filter(|_| serial.is_some())
         .map(|s| match s {
             Serial::Ns16550Port { port } => SerialAt::Port(port),
-            Serial::Ns16550Mmio(m) | Serial::Pl011(m) => SerialAt::Mmio(m.phys.get()),
+            Serial::Ns16550Mmio(m) | Serial::Pl011(m) | Serial::Geni(m) => {
+                SerialAt::Mmio(m.phys.get())
+            }
         });
     let mut c = CONSOLE.lock();
     c.serial = serial;

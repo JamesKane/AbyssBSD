@@ -230,7 +230,16 @@ pub(crate) fn walk(
         };
         match e.provider {
             Provider::Device(n) | Provider::Sub { owner: n, .. } => {
-                let dep = (alloc::format!("{}", interp.path(n)), e.kind, e.via.origin());
+                // A companion's PCI function was found by its configuration
+                // space, so it is on, and its driver gets no lines from the
+                // companion: the controller of a GPIO or serial bus in its
+                // `_CRS` (a root port's PERST#) goes first and is not
+                // waited for. FreeBSD attaches without.
+                let kind = match (deps.is_none(), e.via.origin(), e.kind) {
+                    (true, Origin::ResourceSource, EdgeKind::Required) => EdgeKind::Settle,
+                    (_, _, k) => k,
+                };
+                let dep = (alloc::format!("{}", interp.path(n)), kind, e.via.origin());
                 match deps {
                     Some(d) if dep.0 != consumer && !d.contains(&dep) => d.push(dep),
                     Some(_) => {}
@@ -439,7 +448,12 @@ pub(crate) fn walk(
         .map(|t| {
             let devices: Vec<(aml::NodeId, &AcpiIdent)> =
                 found.iter().map(|f| (f.device.node, &f.ident)).collect();
-            crate::iort::plan(&t, interp, host, &devices)
+            let kept: Vec<u64> = platforms
+                .iter()
+                .flat_map(|p| p.kept_smmus(id))
+                .copied()
+                .collect();
+            crate::iort::plan(&t, interp, host, &devices, &kept)
         })
         .unwrap_or_default();
     notes.extend(iort.notes.iter().cloned());

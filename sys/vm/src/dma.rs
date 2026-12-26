@@ -26,7 +26,9 @@
 //!   the bus segments; [`Mapped::unmap`] does the post-transfer sync and
 //!   gives the buffer back. While the device owns a buffer the CPU has no
 //!   reference to it, because the value moved, so a missed sync cannot
-//!   compile. On coherent devices the cache syncs are no-ops. As in
+//!   compile. On coherent devices the cache syncs are no-ops. A buffer
+//!   that a non-snooping device writes and that shares a cache line with
+//!   other memory is bounced. As in
 //!   FreeBSD, the mapping refers to the tag's decisions instead of
 //!   carrying the tag: the common mapping is the buffer and one segment.
 //! - [`DmaPool`] keeps fixed-size buffers allocated and within reach, so
@@ -96,6 +98,10 @@ pub unsafe trait DmaMemory: Sync {
     /// Discards cache lines over `[va, va + len)` (before the CPU reads
     /// what the device wrote). Not called for coherent devices.
     fn invalidate(&self, va: *const u8, len: usize);
+    /// The bytes one write-back of a cache line can cover (a power of two).
+    fn cache_line(&self) -> usize {
+        64
+    }
 }
 
 /// A byte count as `usize` (DMA lengths are far below `usize::MAX` on
@@ -1126,6 +1132,12 @@ impl DmaTag {
 
     #[inline]
     fn build<D: Direction, B: DmaBuf>(&self, buf: &B) -> Result<Map, DmaError> {
+        if D::WRITES
+            && self.constraints.coherency == Coherency::NonCoherent
+            && self.shares_line(buf)
+        {
+            return self.bounce::<D, B>(buf);
+        }
         if let Some(d) = &self.domain {
             return self.build_iommu::<D, B>(buf, d);
         }
@@ -1135,6 +1147,18 @@ impl DmaTag {
             1 => self.build_direct::<D, B>(buf, 1),
             n => self.build_gather::<D, B>(buf, n),
         }
+    }
+
+    /// Whether a cache line at an end of one of `buf`'s ranges also holds
+    /// other memory. The CPU may write that memory during the transfer, and
+    /// the line's write-back then undoes what a non-snooping device wrote
+    /// beside it: such a buffer is bounced (FreeBSD's `cacheline_bounce`).
+    fn shares_line<B: DmaBuf>(&self, buf: &B) -> bool {
+        let line = self.mem.cache_line();
+        (0..buf.ranges()).any(|i| {
+            let (ptr, len) = buf.range(i);
+            len > 0 && !(ptr.addr().is_multiple_of(line) && len.is_multiple_of(line))
+        })
     }
 
     #[inline(never)]
@@ -1367,7 +1391,11 @@ impl DmaTag {
             .alloc_within(alloc, align, self.floor(), self.alloc_limit())
             .ok_or(DmaError::NoMemory)?;
         let bva = mem.virt(pa);
-        if D::READS {
+        let non_coherent = c.coherency == Coherency::NonCoherent;
+        // For a device that writes and does not snoop, the bytes go along
+        // too: every small buffer of such a device comes here, and after a
+        // short transfer the rest of it is as the caller had it.
+        if D::READS || non_coherent {
             let mut at = 0;
             for i in 0..buf.ranges() {
                 let (ptr, n) = buf.range(i);
@@ -1378,12 +1406,10 @@ impl DmaTag {
                 at += n;
             }
         }
-        if c.coherency == Coherency::NonCoherent {
-            if D::READS {
-                mem.clean(bva.as_ptr(), total);
-            } else {
-                mem.invalidate(bva.as_ptr(), total);
-            }
+        if non_coherent {
+            // No dirty line is left to be written over what the device
+            // writes; `finish` drops the clean ones before the CPU looks.
+            mem.clean(bva.as_ptr(), total);
         }
         let mut segments = Segments::new();
         // Translated, the bounce pages are mapped like any buffer (whole

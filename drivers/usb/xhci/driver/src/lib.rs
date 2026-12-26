@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! eXtensible Host Controller Interface controllers (`xhci`), on PCI
-//! (class `0c0330`) and on ACPI (`PNP0D10`, as on the Sky1), each with a
+//! (class `0c0330`) and on ACPI (`PNP0D10`, as on the Sky1, and `PNP0D15`), each with a
 //! `usbus` child (docs/devices/usb-input-vt.md §4).
 //!
 //! - Attach takes the controller from firmware, allocates the device
@@ -364,7 +364,8 @@ impl Driver for XhciPci {
     }
 }
 
-/// `xhci` on ACPI (`PNP0D10`).
+/// `xhci` on ACPI: `PNP0D10`, and `PNP0D15`, a controller without the debug
+/// capability (`generic_xhci_acpi.c`'s IDs).
 pub struct XhciAcpi {
     shared: Shared,
 }
@@ -387,7 +388,7 @@ fn acpi_events(d: &XhciAcpi, _: usize, _: &Sleepable) {
 
 impl Driver for XhciAcpi {
     const NAME: &'static str = "xhci";
-    const IDS: Ids = Ids::Acpi(&[AcpiId::new("PNP0D10")]);
+    const IDS: Ids = Ids::Acpi(&[AcpiId::new("PNP0D10"), AcpiId::new("PNP0D15")]);
     const CONCURRENCY: bus::Concurrency = bus::Concurrency::Concurrent;
 
     fn describe(_: &Ident) -> String {

@@ -4344,6 +4344,17 @@ ktest! {
 
 #[cfg(target_arch = "aarch64")]
 ktest! {
+    /// Every device the ITS takes messages from has its entry in the device
+    /// table: a command for one without it stalls the ITS for good.
+    fn its_device_table_covers_every_device_it_takes() {
+        if let Some((limit, entries)) = crate::its::device_table() {
+            assert!(limit <= entries, "{limit} devices, {entries} entries");
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+ktest! {
     /// The Mali driver is detached while a file of its render node is
     /// open: the driver gives its register window back at once (the bus
     /// counts what a detached driver still holds, and with debug

@@ -248,6 +248,15 @@ pub trait PlatformSource: Sync {
         &[]
     }
 
+    /// The register bases of the `SMMUv3`s firmware `id` lists in the IORT but
+    /// keeps for itself (a hypervisor below the OS owns them), which nothing
+    /// in the table marks. They get no device, their registers are not even
+    /// read, and what they serve is untranslated. None by default.
+    fn kept_smmus(&self, id: &FirmwareIdentity) -> &'static [u64] {
+        let _ = id;
+        &[]
+    }
+
     /// The vendor `_DSD` reference properties its firmware uses, and the
     /// edge each makes (the generic names are `devtree::dsd`'s).
     fn reference_kinds(&self) -> &'static [(&'static str, EdgeKind)] {

@@ -57,6 +57,7 @@ pub fn enumerate(
         segment,
         *buses.start(),
         &buses,
+        SLOT_MAX,
         0,
         &mut seen,
         &mut out,
@@ -65,12 +66,38 @@ pub fn enumerate(
     (out, problems)
 }
 
+/// The highest slot a bus can have.
+pub const SLOT_MAX: u8 = 31;
+
+/// The highest slot to look at on the bus behind a bridge whose PCI Express
+/// port type is `express` (`None`: not an Express port): a root port's or a
+/// switch's downstream port's link has one device, in slot 0. Reading the
+/// others is not harmless everywhere. FreeBSD's `pcib_maxslots`, which leaves
+/// amd64 (`amd64`) out.
+#[must_use]
+pub fn last_slot(express: Option<u8>, amd64: bool) -> u8 {
+    const ROOT_PORT: u8 = 4;
+    const DOWNSTREAM_PORT: u8 = 6;
+    match express {
+        Some(ROOT_PORT | DOWNSTREAM_PORT) if !amd64 => 0,
+        _ => SLOT_MAX,
+    }
+}
+
 /// The functions on one bus, by slot and function, without following
 /// bridges: a bridge's own driver scans the bus behind it, as FreeBSD's
 /// `pcib`/`pci` pairs do.
-pub fn scan(cfg: &dyn ConfigSpace, segment: u32, bus: u8, depth: u8) -> Vec<Function> {
+///
+/// `last_slot` is the highest slot to look at ([`last_slot`]).
+pub fn scan(
+    cfg: &dyn ConfigSpace,
+    segment: u32,
+    bus: u8,
+    last_slot: u8,
+    depth: u8,
+) -> Vec<Function> {
     let mut out = Vec::new();
-    for slot in 0..32 {
+    for slot in 0..=last_slot {
         let f0 = PciAddress {
             domain: segment,
             bus,
@@ -147,21 +174,34 @@ fn scan_bus(
     segment: u32,
     bus: u8,
     range: &core::ops::RangeInclusive<u8>,
+    slots: u8,
     depth: u8,
     seen: &mut [u64; 4],
     out: &mut Vec<Function>,
     problems: &mut Vec<BridgeProblem>,
 ) {
     seen[usize::from(bus / 64)] |= 1 << (bus % 64);
-    for f in scan(cfg, segment, bus, depth) {
+    for f in scan(cfg, segment, bus, slots, depth) {
         let bridge = f.bridge;
+        let express = crate::requester::express_type(cfg, f.addr, &f.caps);
         let addr = f.addr;
         out.push(f);
         if let Some(b) = bridge {
             let next = b.secondary;
             let fresh = seen[usize::from(next / 64)] & (1 << (next % 64)) == 0;
             if next > bus && range.contains(&next) && fresh {
-                scan_bus(cfg, segment, next, range, depth + 1, seen, out, problems);
+                let slots = last_slot(express, cfg!(target_arch = "x86_64"));
+                scan_bus(
+                    cfg,
+                    segment,
+                    next,
+                    range,
+                    slots,
+                    depth + 1,
+                    seen,
+                    out,
+                    problems,
+                );
             } else if next != 0 {
                 // Secondary 0: firmware left the bridge unconfigured.
                 problems.push(BridgeProblem::BadBus(addr));

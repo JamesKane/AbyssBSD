@@ -4,8 +4,8 @@ Status: reference
 
 Qualcomm SC8280XP (Snapdragon 8cx Gen 3): 4× Cortex-A78C (to 2.44 GHz) and 4× Cortex-X1C (to 3.0 GHz), Adreno 690, two
 2.5 GbE ports. These are the hardware facts, hazards and recipes from a FreeBSD port of the board done in a sibling
-project (freebsd-src branch `radxa-dragon-q8b`, drm-msm and vpu-kmod modules; not in this repository). AbyssBSD has not
-booted the board. A Tier 2 board ([platforms.md §2](../platforms.md#2-reference-platforms)).
+project (freebsd-src branch `radxa-dragon-q8b`, drm-msm and vpu-kmod modules; not in this repository). AbyssBSD
+boots it to a login from a USB stick ([firmware-acpi-boot.md §6](firmware-acpi-boot.md)). A Tier 2 board ([platforms.md §2](../platforms.md#2-reference-platforms)).
 
 **Read [lessons.md](lessons.md) before touching it.**
 

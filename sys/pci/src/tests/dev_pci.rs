@@ -230,7 +230,7 @@ fn conf_reports_the_function_and_its_driver() {
     f.regs.insert(0x40, 0x000d);
     f.regs.insert(0x44, 0x1100_1af4);
     fake.add(0, 2, 0, f.clone());
-    let function = crate::enumerate::scan(&fake, 0, 0, 0).remove(0);
+    let function = crate::enumerate::scan(&fake, 0, 0, 31, 0).remove(0);
     assert_eq!(function.addr, addr(0, 2, 0));
     let regs = Shared(super::std::sync::Mutex::new([0; 1024]));
     for (&k, &v) in &f.regs {
@@ -248,6 +248,7 @@ fn conf_reports_the_function_and_its_driver() {
             depth: 0,
             upstream: crate::requester::Upstream::Host,
             port: None,
+            apertures: Vec::new(),
         }),
     };
     let c = user::conf(&child, Some(("pcib", 1)));

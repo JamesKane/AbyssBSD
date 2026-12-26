@@ -58,7 +58,7 @@ The **Radxa Dragon Q8B** (Qualcomm SC8280XP) runs FreeBSD under ACPI in the sibl
 `https://github.com/JamesKane/AbyssBSD`. Its notes are in [radxa-dragon-q8b/](radxa-dragon-q8b/README.md); read
 [lessons.md](radxa-dragon-q8b/lessons.md) before touching the board. Its quirks are driver work, not reasons to exclude
 it: the kernel runs at EL1 under Qualcomm's hypervisor, which polices SMMU programming, and ACPI routes clocks and
-power through Windows' PEP, so those need native drivers keyed on the SoC. AbyssBSD has not booted it. Its GPU, NPU and
+power through Windows' PEP, so those need native drivers keyed on the SoC. AbyssBSD boots it to a login from a USB stick. Its GPU, NPU and
 video drivers there go through LinuxKPI; here they are to be rebuilt in Rust.
 
 ## 3. Driver matrix
@@ -76,7 +76,7 @@ Status words:
 
 | Function | AMD64 | ARM64 | RV64 | Crate / spec | Status |
 |---|---|---|---|---|---|
-| Early console, serial | 16550 (`uart`, `ttyu*`/`cuau*`, SPCR or COM1) | PL011/SBSA (`uart`; SPCR, else **DBG2**) | 16550 (32-bit stride, SPCR) | `drivers/char/{uart,uart-16550,uart-pl011}` | Supported (AMD64, ARM64); Planned (RV64) |
+| Early console, serial | 16550 (`uart`, `ttyu*`/`cuau*`, SPCR or COM1) | PL011/SBSA (`uart`; SPCR, else **DBG2**); Qualcomm GENI (SPCR type `0x13`, console only; not run) | 16550 (32-bit stride, SPCR) | `drivers/char/{uart,uart-16550,uart-pl011,uart-geni}` | Supported (AMD64, ARM64); Planned (RV64) |
 | Framebuffer console and `ttyv0`–`ttyvb` | GOP (`fb-console`, `vt`) | same | same | `drivers/gpu/firmware/fb-console`, `sys/vt` | Supported; RV64 Planned |
 | Persistent boot log | RAM ring surviving warm reset; the loader saves it to `\EFI\ABYSS\PREVLOG.TXT` next boot | same, but the Orange Pi's memory does not survive a reset (§4) | same | `lib/base/logring`, `boot/loader-efi` | Supported |
 | Interrupt controller | x2APIC/xAPIC, I/O APIC | GICv3 | AIA (APLIC MSI mode, S-level IMSIC) | `arch/*`, `sys/irq` | Supported; RV64 Planned |
@@ -120,7 +120,7 @@ Status words:
 | Realtek RTS5453H USB-C PD | Orange Pi / Orion O6 | Port status, roles, DP alt-mode HPD and pins | `drivers/usb/rts5453`; `specs/sky1-peripherals` (04) | Supported (polled status; board at 0x30, 0x31); feeding the PHY and DP transmitter Planned |
 | ITE IT8689E/IT87952E Super I/O and Gigabyte WMI | X870E | Fan tachometers, 6 PWM channels, voltages, temperatures, SMBus interlock, WMI temperatures (`0x8689/0x8695/0x8696`) | `specs/ite-it87-superio` | Planned |
 | SpacemiT K3 clocks, resets, pins, GPIO, I²C, SPI, PWM, PDMA, PMIC, thermal | BPI-SM10 | Only where UEFI/ACPI and RPMI do not own them (§8) | `specs/spacemit-k3` (01, 02, 04, 05, 09–11, 14, 15) | Planned |
-| SC8280XP core SoC and PEP replacements | Q8B | GENI UART/I²C, TLMM GPIO, SCM and PAS, Command DB, RPMh votes, EPSS DVFS, TSENS (replacing Windows' `PEP0`/`QCOM0617`) | `specs/qcom-sc8280xp` (01–03) | Planned |
+| SC8280XP core SoC and PEP replacements | Q8B | GENI UART/I²C, TLMM GPIO, SCM and PAS, Command DB, RPMh votes, EPSS DVFS, TSENS (replacing Windows' `PEP0`/`QCOM0617`) | `drivers/char/uart-geni`, `platform/qualcomm/sc8280xp`; `specs/qcom-sc8280xp` (01–03) | UART supported; the rest Planned |
 | SC8280XP GLINK and PMIC USB-C | Q8B | TCSR mutex, SMEM v12, IPCC, GLINK, QRTR, Type-C/DP alt-mode notices | `specs/qcom-sc8280xp` (04) | Planned |
 
 ### 3.4 Storage

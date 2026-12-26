@@ -301,3 +301,29 @@ fn host_bridge_ranges() {
         ]
     );
 }
+
+/// The Dragon Q8B's NVMe bridge, as FreeBSD's dmesg of the board gives it: its
+/// 32-bit window, which holds the NVMe's BAR, is not at its PCI address.
+#[test]
+fn a_host_bridges_window_at_another_address() {
+    use crate::ranges::{HostRange, host_ranges};
+    let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+    let pci2 = crate::deps::devices(&mut i, &mut h)
+        .into_iter()
+        .find(|&d| i.path(d).to_text() == "\\_SB_.PCI2")
+        .unwrap();
+    let crs = i.crs(pci2, &mut h).ok().flatten().unwrap();
+    let memory = |pci_min, pci_max, cpu_min| HostRange {
+        io: false,
+        pci_min,
+        pci_max,
+        cpu_min,
+    };
+    assert_eq!(
+        host_ranges(&crs),
+        [
+            memory(0x4000_0000, 0x4fff_ffff, 0x5_1000_0000),
+            memory(0x5_2000_0000, 0x5_3fff_ffff, 0x5_2000_0000),
+        ]
+    );
+}

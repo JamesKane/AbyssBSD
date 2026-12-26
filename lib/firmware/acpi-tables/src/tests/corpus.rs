@@ -36,6 +36,17 @@ macro_rules! macpro {
     };
 }
 
+/// The Radxa Dragon Q8B's tables (Qualcomm's firmware).
+macro_rules! q8b {
+    ($name:literal) => {
+        Mem(include_bytes!(concat!(
+            "../../../../../tests/corpus/acpi/radxa-q8b/",
+            $name
+        ))
+        .to_vec())
+    };
+}
+
 /// The X870E's tables.
 macro_rules! x870e {
     ($name:literal) => {
@@ -481,6 +492,31 @@ fn opi6p_dbg2_console() {
     let p = ports[0].unwrap();
     assert_eq!(p.base.address, 0x040d_0000);
     assert_eq!(p.kind, crate::UartKind::Pl011);
+}
+
+/// The Q8B's console: SPCR and DBG2 agree on Qualcomm's UART, whose access
+/// size (0x20) is not one ACPI defines.
+#[test]
+fn q8b_console() {
+    let m = q8b!("spcr.dat");
+    let s = spcr::parse(&sdt(&m)).unwrap();
+    assert_eq!(s.port.kind, crate::UartKind::QcomGeni);
+    assert_eq!(s.port.base.space, AddressSpace::Memory);
+    assert_eq!(s.port.base.address, 0x0088_4000);
+    assert_eq!(s.port.base.access_bytes(), Some(4));
+    assert_eq!(s.baud, Some(115_200));
+    let m = q8b!("dbg2.dat");
+    let first = dbg2::serial_ports(&sdt(&m)).next().unwrap().unwrap();
+    assert_eq!(first, s.port);
+}
+
+/// The Q8B's NVMe (segment 2, 1:0.0) signals its ITS with the device ID both
+/// of the IORT's mappings give, although the SMMU between them is not used.
+#[test]
+fn q8b_nvme_device_id() {
+    let m = q8b!("iort.dat");
+    let i = crate::iort::parse(&sdt(&m)).unwrap();
+    assert_eq!(i.its_for_pci(2, 0x100).unwrap().device_id, 0xa_0100);
 }
 
 /// One package of five clusters, as Linux's `topology/cluster_id`: 1 (CPUs

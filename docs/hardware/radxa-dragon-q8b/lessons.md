@@ -20,6 +20,12 @@ crash dump**.
   Regmap's debugfs bypasses runtime PM: the video clock controller is in MMCX, on only while the codec runs. `clk_summary`
   is safe. The same holds for drivers: vote the domain on before touching a clock controller.
 
+- **A CPU access to a physical address with nothing behind it**, such as a PCI address used without its bridge's
+  translation. The firmware then reports `PM: Reset by PSHOLD`.
+
+After such a reset the firmware can stop in its crash-dump mode: a dark screen, and `usb: qusb_dci_platform` as the last
+line on serial. Only holding the power button gets it out.
+
 ## 2. Things that panic or hang
 
 - `read(2)` on `/dev/mem` for the framebuffer panics arm64 (`pmap_map_io_transient`); `mmap` it read-only.

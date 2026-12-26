@@ -262,7 +262,7 @@ impl<'a, M: PhysMem<'a>> Tables<'a, M> {
     }
 }
 
-/// A 16550 or PL011-family serial port described by SPCR or DBG2.
+/// A serial port described by SPCR or DBG2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SerialPort {
     /// The UART programming model.
@@ -281,6 +281,8 @@ pub enum UartKind {
     /// An Arm SBSA generic UART (0x000D, 0x000E): the PL011 data and flag
     /// registers, 32-bit accesses only.
     SbsaGeneric,
+    /// Qualcomm's GENI serial engine as a UART (0x0013): 32-bit accesses only.
+    QcomGeni,
     /// Anything else.
     Other(u16),
 }
@@ -293,6 +295,7 @@ impl UartKind {
             0x0000 | 0x0001 | 0x0005 | 0x0012 => Self::Ns16550,
             0x0003 => Self::Pl011,
             0x000d | 0x000e => Self::SbsaGeneric,
+            0x0013 => Self::QcomGeni,
             v => Self::Other(v),
         }
     }

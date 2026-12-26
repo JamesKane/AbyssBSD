@@ -174,7 +174,8 @@ pub static PLATFORMS_X86_64: &[&'static dyn PlatformSource] = &[&apple_mac::PLAT
 /// runs each whose firmware identity matches, so no board needs a setting.
 /// Adding a SoC family is a crate under `platform/` and a line here.
 #[cfg(any(target_arch = "aarch64", not(target_os = "none")))]
-pub static PLATFORMS_AARCH64: &[&'static dyn PlatformSource] = &[&cix_sky1::PLATFORM];
+pub static PLATFORMS_AARCH64: &[&'static dyn PlatformSource] =
+    &[&cix_sky1::PLATFORM, &qcom_sc8280xp::PLATFORM];
 
 /// This kernel's drivers.
 #[cfg(target_arch = "aarch64")]

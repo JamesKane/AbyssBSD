@@ -13,6 +13,18 @@ fn line_sizes() -> (usize, usize) {
     (d, i)
 }
 
+/// The most memory a write-back of one line can cover: `CTR_EL0.CWG`, or
+/// where the CPU does not say (0), the architecture's limit of 2 KiB.
+pub fn writeback_granule() -> usize {
+    let ctr: u64;
+    // SAFETY: CTR_EL0 is readable at EL1 and EL2 and has no side effects.
+    unsafe { asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack)) };
+    match (ctr >> 24) & 0xf {
+        0 => 2048,
+        n => (4 << n).min(2048),
+    }
+}
+
 /// Above this many bytes, invalidating the whole instruction cache is
 /// cheaper than invalidating it line by line: each `IC IVAU` is broadcast
 /// to every CPU (FreeBSD's `ICACHE_SYNC_RANGE_MAX`).
