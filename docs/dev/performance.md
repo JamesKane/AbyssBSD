@@ -226,6 +226,9 @@ Look for these first when a gap opens.
 - **Structure copies on x86_64.** Without SSE, LLVM copies anything over 64 bytes with `rep movsq`,
   whose start-up is about 30 cycles. `.cargo/config.toml` raises the plain-move limit to 128 bytes
   (`-max-store-memcpy=16`).
+- **A TLB shootdown for nothing.** Mapping a page again and flushing it interrupts every CPU that
+  runs the process. A lookup that only needs a name (a umtx key) takes it from the map entry
+  (`vm::fault::locate`), as `vm_map_lookup` does, and leaves the page and its mapping alone.
 - **Wake-ups under a hypervisor.** Waking a halted CPU costs the sender about 5 µs in bhyve, so a
   two-process benchmark measures wake-ups per transfer. A pipe wakes the other side before a large
   copy; a socket's waiter spins briefly when spinning has lately paid off.
