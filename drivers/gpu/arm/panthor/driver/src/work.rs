@@ -31,7 +31,7 @@ use panthor::csf::{self, Blocks, Shared};
 use panthor::mmu::{self, Map};
 use panthor::regs::Regs;
 use panthor::ring;
-use panthor::watch::{LIMIT_NS, Look, Watch};
+use panthor::watch::{LOOK_NS, Look, Rank, Watch, held_back};
 use sched::Sleepable;
 
 use crate::mcu::{Booted, SharedMem};
@@ -887,8 +887,11 @@ impl Hw<'_> {
     }
 
     /// Ends the groups with a job that has run for too long (07 §7.10.3), and says when to look
-    /// again.
+    /// again. None is blamed for firmware that is dead: the reset that follows says so.
     pub(crate) fn end_overdue(&self, core: &mut Core) {
+        if !self.answers(core) {
+            return;
+        }
         while let Some((file, handle)) = self.overdue(core, sched::now_ns()) {
             self.time_out(core, file, handle, "a job did not end");
             // Firmware that did not answer is not asked about the next one.
@@ -1296,7 +1299,8 @@ impl Hw<'_> {
         qu.insert += JOB_BYTES;
         qu.io.mem.write_at::<u64>(0, qu.insert);
         // Its time counts from now if nothing is in flight before it.
-        qu.watch.look(syncs.mem.read_at::<u64>(16 * q), qu.seq, now);
+        qu.watch
+            .look(syncs.mem.read_at::<u64>(16 * q), qu.seq, false, now);
         qu.seq += 1;
         let fence: Arc<dyn drm::Fence> = Arc::new(JobFence {
             syncs,
@@ -1308,10 +1312,10 @@ impl Hw<'_> {
         hal::dma::doorbell_barrier();
         self.gpu
             .write32(0x8_0000 + (slot as usize + 1) * 0x1_0000, 1);
-        // The driver's thread looks when the first job's time is up, and from then on by itself
-        // while any is in flight: it is woken at most once in that time.
+        // The driver's thread looks in a while, and from then on by itself as long as a job is in
+        // flight: it is woken here at most once in that time.
         if self.deadline.load(Ordering::Relaxed) == 0 {
-            self.deadline.store(now + LIMIT_NS, Ordering::Release);
+            self.deadline.store(now + LOOK_NS, Ordering::Release);
             self.queue.wake_all();
         }
         Ok(fence)
@@ -1319,13 +1323,18 @@ impl Hw<'_> {
 }
 
 impl Dev {
-    /// A group with a job that has run for too long, if there is one. Sets when to look next: when
-    /// the first job in flight runs out of time, or never if there is none. Only a group on the
-    /// firmware has jobs in flight.
+    /// A group with a job that has run for too long, if there is one. Sets when to look next, or
+    /// never if no job is in flight. Only a group on the firmware has jobs in flight.
     pub(crate) fn overdue(&self, core: &mut Core, now: u64) -> Option<(u64, u32)> {
+        let resident = || core.csg.iter().filter_map(|x| *x);
+        let running: Vec<Rank> = resident()
+            .filter_map(|(f, h)| core.files.get(&f).and_then(|x| x.groups.get(&h)))
+            .filter(|g| !g.timedout && in_flight(g))
+            .map(rank)
+            .collect();
         let mut next = 0;
         let mut found = None;
-        for (file, handle) in core.csg.iter().filter_map(|x| *x) {
+        for (file, handle) in resident() {
             let Some(g) = core
                 .files
                 .get_mut(&file)
@@ -1334,17 +1343,16 @@ impl Dev {
             else {
                 continue;
             };
+            let held = held_back(rank(g), &running);
             for (k, q) in g.queues.iter_mut().enumerate() {
-                let until = match q.watch.look(g.syncs.mem.read_at::<u64>(16 * k), q.seq, now) {
+                let done = g.syncs.mem.read_at::<u64>(16 * k);
+                match q.watch.look(done, q.seq, held, now) {
                     Look::Idle => continue,
-                    Look::Until(t) => t,
+                    Look::Until(_) => {}
                     // If it cannot be ended now, it is tried again.
-                    Look::Overdue => {
-                        found = Some((file, handle));
-                        now + LIMIT_NS
-                    }
-                };
-                next = if next == 0 { until } else { until.min(next) };
+                    Look::Overdue => found = Some((file, handle)),
+                }
+                next = now + LOOK_NS;
             }
         }
         self.deadline.store(next, Ordering::Release);
@@ -1802,6 +1810,22 @@ fn finish_queues(g: &Group, mask: u32) {
             g.syncs.mem.write_at::<u64>(16 * k, q.seq);
         }
     }
+}
+
+/// What `g`, which is resident, is chosen to run by.
+fn rank(g: &Group) -> Rank {
+    Rank {
+        user: g.priority,
+        csg: g.csg_priority,
+    }
+}
+
+/// Whether a job of `g` has not finished.
+fn in_flight(g: &Group) -> bool {
+    g.queues
+        .iter()
+        .enumerate()
+        .any(|(k, q)| g.syncs.mem.read_at::<u64>(16 * k) < q.seq)
 }
 
 /// Whether nothing of `g` is in flight: every ring is read to its end and every job's sync object

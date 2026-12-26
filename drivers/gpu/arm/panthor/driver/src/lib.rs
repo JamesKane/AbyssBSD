@@ -164,7 +164,7 @@ pub(crate) struct Dev {
     /// hardware work after it.
     gone: AtomicBool,
     queue: WaitQueue,
-    /// When the thread is to look for a job that has run for too long; 0 with none in flight.
+    /// When the thread is to look for jobs that have run for too long; 0 with none in flight.
     /// Written under the core lock.
     deadline: AtomicU64,
     /// The firmware and the GPU's work.
@@ -311,22 +311,25 @@ impl Dev {
 }
 
 impl Hw<'_> {
-    /// The firmware's liveness (05 §5.8): a ping, answered within 100 ms. The doorbell is rung
-    /// again meanwhile, as this firmware can miss one.
     fn ping(&self, s: &Sleepable) {
         let core = self.core.lock(s);
-        if self.gone() {
-            return;
+        if !self.gone() {
+            self.answers(&core);
         }
+    }
+
+    /// The firmware's liveness (05 §5.8): whether it answers a ping within 100 ms; if not it is
+    /// taken for dead. The doorbell is rung again meanwhile, as this firmware can miss one.
+    pub(crate) fn answers(&self, core: &work::Core) -> bool {
         let Some(fw) = core.fw.as_ref() else {
-            return;
+            return true;
         };
         let sh = mcu::SharedMem(&fw.sections[fw.shared]);
         panthor::csf::ping(&sh, &fw.iface);
         mcu::ring(self.gpu);
         for n in 0..10_000 {
             if panthor::csf::acked(&sh, &fw.iface, panthor::csf::REQ_PING) {
-                return;
+                return true;
             }
             if n % 1000 == 999 {
                 mcu::ring(self.gpu);
@@ -334,6 +337,7 @@ impl Hw<'_> {
             bus::manager().delay_us(10);
         }
         self.hang("it did not answer a ping");
+        false
     }
 
     /// The microcontroller's status changed: from running to anything else, with nobody stopping
