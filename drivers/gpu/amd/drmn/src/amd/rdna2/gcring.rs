@@ -1550,6 +1550,11 @@ mod tests {
                 ),
                 ("interrupt ring", 128 << 20, 1 << 20),
                 ("firmware on its way", 160 << 20, 2 << 20),
+                (
+                    "display microcontroller",
+                    crate::amd::rdna2::dmcub::VBIOS_AT as u64,
+                    4 << 20,
+                ),
                 ("address-space tables", layout.tables, 7 * layout.pool),
                 (
                     "fence packet pages",
@@ -1566,7 +1571,11 @@ mod tests {
                 ("trusted memory", crate::amd::rdna2::psp::TMR_AT, 10 << 20),
             ];
             if part == Part::Navi22 {
-                regions.push(("the firmware's picture", 0, 3840 * 2160 * 4));
+                regions.push((
+                    "the display's surfaces",
+                    0,
+                    crate::amd::rdna2::jobs::SURFACES_END,
+                ));
                 regions.push(("power tables", crate::amd::rdna2::navi::TABLES_AT, 1 << 20));
             }
             regions.extend(

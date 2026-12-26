@@ -49,6 +49,7 @@ use alloc::sync::Arc;
 use abi::errno::Errno;
 use abi::signal::*;
 use abi::thr::{SIGFASTBLOCK_FLAGS, SIGFASTBLOCK_PEND};
+use process::job::Resumed;
 use process::signal::*;
 use sched::{Sleepable, WaitQueue};
 
@@ -587,9 +588,10 @@ fn send_as(
     // Decided before taking the signal lock (it reads the process tree).
     let orphaned = prop & TTYSTOP != 0 && crate::proc::pgrp_orphaned(p.pgid());
     let how = if ptrace { How::FromDebugger } else { How::Sent };
+    let parent = if prop & STOP != 0 { p.parent() } else { None };
     // Outlives the lock: this may be the last reference to a thread.
     let target;
-    let (continued, interrupt) = {
+    let (resumed, interrupt) = {
         let mut st = p.signals.lock();
         // With `kern.sig_discard_ign` off, an ignored signal is queued
         // all the same, for `sigwait` (delivery drops it otherwise).
@@ -615,6 +617,13 @@ fn send_as(
                 return Ok(());
             }
             discard_everywhere(p, &mut st, set_of(&[SIGCONT]));
+            // Before the stop can be told: that `SIGCHLD` stays. A
+            // process's signal lock comes before its parent's.
+            if p.withdraw_continue()
+                && let Some(parent) = &parent
+            {
+                dequeue_child(parent, p.pid());
+            }
         }
         match to {
             Some(t) => st.add(Some(&mut t.sig.lock()), info, how, &LIMITS)?,
@@ -624,14 +633,18 @@ fn send_as(
         // ends a stop to end the process.
         // A traced process stays stopped for its debugger.
         let held = traced && p.is_stopped();
-        let continued = (sig == SIGCONT || sig == SIGKILL) && !held && p.resume(sig == SIGCONT);
-        if continued && sig == SIGCONT && default {
+        let resumed = if (sig == SIGCONT || sig == SIGKILL) && !held {
+            p.resume(sig)
+        } else {
+            Resumed::No
+        };
+        if resumed != Resumed::No && sig == SIGCONT && default {
             // It has done all it does.
             match to {
                 Some(t) => st.discard(Some(&mut t.sig.lock()), set_of(&[sig])),
                 None => st.discard(None, set_of(&[sig])),
             }
-            (continued, None)
+            (resumed, None)
         } else {
             // The target looks at its signals on its way out
             // (`signotify`); a stop keeps it asleep, but for a `SIGKILL`
@@ -644,10 +657,10 @@ fn send_as(
                     || t.dbg.has(crate::ptrace::tdb::INREMOTEREQ);
                 (t, wake)
             });
-            (continued, notify)
+            (resumed, notify)
         }
     };
-    if continued {
+    if resumed == Resumed::Told {
         notify_parent(p, code::CLD_CONTINUED, SIGCONT.cast_signed());
     }
     match interrupt {

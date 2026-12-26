@@ -44,12 +44,12 @@ and a terminal's stop stops its leader; ours is not stopped.
 up again to wake it, as the parent can change at each step. FreeBSD holds `proctree_lock` and the parent's lock over all of it.
 `tests/user/procstate.c` checks what a program sees of this, on FreeBSD too; nothing checks the steps in between.
 
-**Job control differs from FreeBSD in three places** (read in its source, not compared by a program yet):
-- `wait4(WUNTRACED)` reports a stop before every thread has stopped; FreeBSD's `wait6_check_alive` waits for the last one.
-- A continue is reported, and `SIGCHLD` sent for it, even if the stop it ended was not complete; `tdsendsignal` does so only
-  if it was.
-- A stop signal withdraws a continue nobody waited for when the process stops, and leaves its `SIGCHLD` with the parent;
-  FreeBSD withdraws both when the signal is sent.
+**A stop starts when a thread takes the signal, not when it is sent.** `tdsendsignal` marks the process stopped at once, and
+counts each thread in an interruptible sleep as stopped where it is. Ours stops once a thread has looked at its signals. Read
+in FreeBSD's source, not compared by a program yet, two things follow:
+- `kill(pid, SIGSTOP)` and `kill(pid, SIGCONT)` in a row, to a sleeping process, are a stop and a continue there, and the
+  parent hears of the continue. Here the second often cancels the first, and the parent hears nothing.
+- A process whose only thread waits for its `vfork` child is stopped within a second there, and here when the wait is over.
 
 ## 3. Where to cut
 
@@ -95,7 +95,7 @@ after each:
 | Step | What | Checked by |
 |---|---|---|
 | 1 (built) | `Signals` and its queues in `sys/process` | unit tests; `tests/user/signals.c`, `sigqueues.c` |
-| 2 (built) | `Job` in `sys/process` | unit tests; `threads`, `ptrace`, kyua's `ptrace_test` |
+| 2 (built) | `Job` in `sys/process` | unit tests; `threads`, `ptrace`, `jobnews`, kyua's `ptrace_test` |
 | 3 | `Family` with `Life`, the largest: `Tree`, `zref`, the tree half of `exit`, `wait_child`, `ProcDesc`, groups and sessions | the random test; `pdfork`, `pdopen`, `exitrace`, `procstate`, kyua's `sys/kern` |
 
 Each step can be merged by itself. Step 3 is where the value is: it

@@ -1,4 +1,7 @@
-// SPDX-License-Identifier: BSD-2-Clause
+// SPDX-License-Identifier: MIT
+// Copyright 2012-15 Advanced Micro Devices, Inc.
+// Copyright 2019 Advanced Micro Devices, Inc.
+// Copyright (c) 2026 The AbyssBSD Project
 //! The display microcontroller (the DMCUB, "display micro-controller unit B")
 //! of display core next 3.1.5: the reset-and-start sequence of specification
 //! 08 section 3.2, split into steps the caller can run one at a time and
@@ -56,6 +59,33 @@ pub const CW_BASE: usize = 0xd994;
 pub const CW_TOP: usize = 0xd9b4;
 /// `DMCUB_REGION3_CW0_OFFSET`; window `n` is `+ 8 n`, the high word 4 later.
 pub const CW_OFFSET: usize = 0xd9d4;
+/// How a chip's unit is put in reset and let go, which differs from one
+/// version of the display to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reset {
+    /// The register with the soft reset, and its bit.
+    pub soft: (usize, u32),
+    /// The register whose bit 8 resets the unit's interface to the memory
+    /// hub.
+    pub interface: usize,
+    /// Whether [`CNTL`]'s bit 20 says that a stopped firmware is done.
+    pub says_stopped: bool,
+}
+
+/// Raphael's (display core next 3.1.5).
+pub const RAPHAEL: Reset = Reset {
+    soft: (CNTL2, 1),
+    interface: MMHUBBUB_SOFT_RESET,
+    says_stopped: true,
+};
+
+/// Navi 22's (display core next 3.0): the soft reset is in [`CNTL`].
+pub const NAVI22: Reset = Reset {
+    soft: (CNTL, 1 << 17),
+    interface: 0xe004,
+    says_stopped: false,
+};
+
 /// `CC_DC_PIPE_DIS`: bit 16 the unit is present.
 pub const CC_DC_PIPE_DIS: usize = 0xd628;
 
@@ -169,8 +199,14 @@ pub fn running<W: Window + ?Sized>(w: &W) -> bool {
 /// interrupt request, command 2. Gives up on each of its three conditions
 /// after `polls` tries of `pause_us`. Returns whether the firmware said it
 /// stopped; a platform firmware that does not answer is not an error.
-pub fn stop<W: Window + ?Sized>(w: &W, polls: u32, pause_us: u32, pause: &dyn Fn(u32)) -> bool {
-    if w.read32(CNTL2) & 1 != 0 {
+pub fn stop<W: Window + ?Sized>(
+    w: &W,
+    reset: &Reset,
+    polls: u32,
+    pause_us: u32,
+    pause: &dyn Fn(u32),
+) -> bool {
+    if w.read32(reset.soft.0) & reset.soft.1 != 0 {
         // Already in soft reset: nothing runs.
         return true;
     }
@@ -186,24 +222,21 @@ pub fn stop<W: Window + ?Sized>(w: &W, polls: u32, pause_us: u32, pause: &dyn Fn
     };
     let a = wait(&|| w.read32(GPINT_DATAIN1) >> 28 == 0);
     let b = wait(&|| w.read32(SCRATCH7) == 0xdead_dead);
-    let c = wait(&|| w.read32(CNTL) & (1 << 20) != 0);
+    let c = !reset.says_stopped || wait(&|| w.read32(CNTL) & (1 << 20) != 0);
     a && b && c
 }
 
 /// Puts the unit in reset (08 section 3.2, "Hold"): soft reset on, the
 /// memory-hub interface reset on, the enable off. Does nothing if the unit
 /// is not enabled.
-pub fn hold<W: Window + ?Sized>(w: &W) {
-    let cntl = w.read32(CNTL);
-    if cntl & (1 << 16) == 0 {
+pub fn hold<W: Window + ?Sized>(w: &W, reset: &Reset) {
+    if w.read32(CNTL) & (1 << 16) == 0 {
         return;
     }
-    w.write32(CNTL2, w.read32(CNTL2) | 1);
-    w.write32(
-        MMHUBBUB_SOFT_RESET,
-        w.read32(MMHUBBUB_SOFT_RESET) | (1 << 8),
-    );
-    w.write32(CNTL, cntl & !(1 << 16));
+    let (soft, bit) = reset.soft;
+    w.write32(soft, w.read32(soft) | bit);
+    w.write32(reset.interface, w.read32(reset.interface) | (1 << 8));
+    w.write32(CNTL, w.read32(CNTL) & !(1 << 16));
 }
 
 /// Zeroes the inbox 1, outbox 1 and outbox 0 pointers, `SCRATCH0` and the
@@ -260,14 +293,12 @@ pub fn configure<W: Window + ?Sized>(w: &W, l: &Layout) {
 /// out of reset, the security processor's version for the firmware, the
 /// enable and trace port on, the soft reset off. `psp_version` is the
 /// security processor's version register.
-pub fn release<W: Window + ?Sized>(w: &W, psp_version: u32) {
-    w.write32(
-        MMHUBBUB_SOFT_RESET,
-        w.read32(MMHUBBUB_SOFT_RESET) & !(1 << 8),
-    );
+pub fn release<W: Window + ?Sized>(w: &W, reset: &Reset, psp_version: u32) {
+    w.write32(reset.interface, w.read32(reset.interface) & !(1 << 8));
     w.write32(SCRATCH15, psp_version & 0x0011_00ff);
     w.write32(CNTL, w.read32(CNTL) | (1 << 16) | (1 << 19));
-    w.write32(CNTL2, w.read32(CNTL2) & !1);
+    let (soft, bit) = reset.soft;
+    w.write32(soft, w.read32(soft) & !bit);
 }
 
 /// Asks the running firmware its version through the general-purpose
@@ -365,6 +396,68 @@ pub fn transmitter_enable(symbol_10khz: u32) -> [u8; 20] {
     put(&mut b, 4, 0x0403_0100);
     put(&mut b, 8, symbol_10khz);
     put(&mut b, 12, 0xf600_0001);
+    b
+}
+
+/// What a transmitter is told to do (`ATOM_TRANSMITTER_ACTION`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Action {
+    Off = 0,
+    On = 1,
+    Initialise = 7,
+    /// The voltage swing and pre-emphasis.
+    Drive = 11,
+}
+
+/// A transmitter and what is on it, for [`transmitter`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wires {
+    /// The physical layer, from 0.
+    pub phy: u8,
+    /// Its plug line, from 0.
+    pub pin: u8,
+    /// The connector's object number.
+    pub connector: u8,
+}
+
+/// The transmitter-control command for any `DisplayPort` output
+/// (`transmitter_control_v1_7`). `drive` is the DPCD's byte for a lane, and
+/// goes with [`Action::Drive`] only.
+#[must_use]
+pub fn transmitter(
+    wires: Wires,
+    action: Action,
+    symbol_khz: u32,
+    lanes: u8,
+    drive: u8,
+) -> [u8; 64] {
+    // "None" of the other kind of encoder, as the reference works it out.
+    let no_other_encoder = match action {
+        Action::Off | Action::On => 0xf4,
+        Action::Initialise | Action::Drive => 0xf6,
+    };
+    let mut b = [0u8; 64];
+    put(&mut b, 0, header(CMD_VBIOS, VBIOS_TRANSMITTER, false, 60));
+    b[4] = wires.phy;
+    b[5] = action as u8;
+    // The mode, but for the drive: 0 is `DisplayPort`; the reference names
+    // none to initialise, which comes out as DVI's.
+    b[6] = match action {
+        Action::Off | Action::On => 0,
+        Action::Initialise => 2,
+        Action::Drive => drive,
+    };
+    b[7] = lanes;
+    put(&mut b, 8, symbol_khz / 10);
+    b[12] = wires.pin + 1;
+    // The reference leaves it out here.
+    b[14] = if action == Action::On {
+        0
+    } else {
+        wires.connector
+    };
+    b[15] = no_other_encoder;
     b
 }
 
@@ -579,7 +672,7 @@ mod tests {
     fn hold_resets_an_enabled_unit_and_leaves_a_disabled_one_alone() {
         let r = Regs::new();
         r.regs.borrow_mut().insert(CNTL, 0x0019_00c6);
-        hold(&r);
+        hold(&r, &RAPHAEL);
         assert_eq!(r.get(CNTL2) & 1, 1);
         assert_eq!(r.get(MMHUBBUB_SOFT_RESET) & 0x100, 0x100);
         assert_eq!(r.get(CNTL) & (1 << 16), 0);
@@ -587,8 +680,54 @@ mod tests {
         assert_eq!(r.get(CNTL) & 0xff, 0xc6);
         let r = Regs::new();
         r.regs.borrow_mut().insert(CNTL, 0x0008_00c6);
-        hold(&r);
+        hold(&r, &RAPHAEL);
         assert!(r.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn navi22s_reset_is_in_the_control_register() {
+        let r = Regs::new();
+        // As the firmware left it (tests/corpus/z690a/abyssbsd).
+        r.regs.borrow_mut().insert(CNTL, 0x0019_00c6);
+        hold(&r, &NAVI22);
+        assert_eq!(r.get(CNTL), 0x001a_00c6);
+        assert_eq!(r.get(0xe004), 0x100);
+        assert!(r.wrote(CNTL2).is_empty());
+        assert!(stop(&r, &NAVI22, 2, 1, &|_| {}));
+        release(&r, &NAVI22, 0x0042_0016);
+        assert_eq!(r.get(CNTL), 0x0019_00c6);
+        assert_eq!(r.get(0xe004), 0);
+    }
+
+    #[test]
+    fn the_transmitter_commands_are_the_references() {
+        let wires = Wires {
+            phy: 4,
+            pin: 5,
+            connector: 0x13,
+        };
+        let command = |action, khz, lanes, drive| {
+            let b = transmitter(wires, action, khz, lanes, drive);
+            assert_eq!(b[..4], [128, 1, 0, 60]);
+            assert!(b[16..].iter().all(|b| *b == 0));
+            <[u8; 12]>::try_from(&b[4..16]).unwrap()
+        };
+        assert_eq!(
+            command(Action::Initialise, 0, 4, 0),
+            [4, 7, 2, 4, 0, 0, 0, 0, 6, 0, 0x13, 0xf6]
+        );
+        assert_eq!(
+            command(Action::On, 540_000, 2, 0),
+            [4, 1, 0, 2, 0xf0, 0xd2, 0, 0, 6, 0, 0, 0xf4]
+        );
+        assert_eq!(
+            command(Action::Drive, 540_000, 2, 0x0a),
+            [4, 11, 0x0a, 2, 0xf0, 0xd2, 0, 0, 6, 0, 0x13, 0xf6]
+        );
+        assert_eq!(
+            command(Action::Off, 0, 0, 0),
+            [4, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0x13, 0xf4]
+        );
     }
 
     #[test]
@@ -647,7 +786,7 @@ mod tests {
         r.regs.borrow_mut().insert(MMHUBBUB_SOFT_RESET, 0x100);
         // Held: enable off, soft reset on.
         r.regs.borrow_mut().insert(CNTL, 0x0001_00c6 & !(1 << 16));
-        release(&r, 0x0042_0016);
+        release(&r, &RAPHAEL, 0x0042_0016);
         assert_eq!(r.get(MMHUBBUB_SOFT_RESET) & 0x100, 0);
         assert_eq!(r.get(SCRATCH15), 0x16);
         assert_eq!(r.get(CNTL) & ((1 << 16) | (1 << 19)), (1 << 16) | (1 << 19));
@@ -818,12 +957,12 @@ mod tests {
     #[test]
     fn stop_reports_a_firmware_that_does_not_answer() {
         let r = Regs::new();
-        assert!(!stop(&r, 2, 1, &|_| {}));
+        assert!(!stop(&r, &RAPHAEL, 2, 1, &|_| {}));
         assert_eq!(r.wrote(GPINT_DATAIN1), vec![(1 << 28) | (2 << 16)]);
         // A unit already in soft reset is stopped.
         let r = Regs::new();
         r.regs.borrow_mut().insert(CNTL2, 1);
-        assert!(stop(&r, 2, 1, &|_| {}));
+        assert!(stop(&r, &RAPHAEL, 2, 1, &|_| {}));
         assert!(r.log.borrow().is_empty());
     }
 }

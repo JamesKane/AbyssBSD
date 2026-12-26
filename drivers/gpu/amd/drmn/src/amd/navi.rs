@@ -68,6 +68,16 @@ fn dump(a: &Amd) -> Result<(), Errno> {
 /// the start.
 pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
     crate::amd::rdna2::publish_work(t, node, a);
+    let screen = Arc::clone(a);
+    let _ = t.add_value(
+        node,
+        sysctl::Number::Auto,
+        "events",
+        "The display's frames, and how often it ran out of pixels",
+        sysctl::Value::Str(alloc::boxed::Box::new(move |out| {
+            out.push_str(&screen.screen_events());
+        })),
+    );
     if !crate::debug_enabled() {
         return;
     }
@@ -81,7 +91,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         );
     }
     type Step = fn(&Arc<Amd>) -> Result<(), Errno>;
-    let steps: [(&str, &str, Step); 10] = [
+    let steps: [(&str, &str, Step); 17] = [
         ("vbios_dump", "Write 1 to log the video BIOS in hex", |a| {
             dump(a)
         }),
@@ -125,6 +135,17 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             },
         ),
         (
+            "graphics_card",
+            "Write 1 to start the engines and the display, for programs to draw and show (on a kernel thread; see the log)",
+            |a| {
+                on_thread(a, "amd-card", |a, s| {
+                    if let Err(e) = a.graphics_card(s) {
+                        a.log(format_args!("no graphics card: {e:x?}"));
+                    }
+                })
+            },
+        ),
+        (
             "metrics",
             "Write 1 to log clocks, power and temperatures",
             |a| a.power_metrics(),
@@ -133,6 +154,36 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             "chip_reset",
             "Write 1 to reset the whole chip, which darkens the display, and start it again (on a kernel thread; see the log)",
             |a| a.chip_reset_trigger(),
+        ),
+        (
+            "display_state",
+            "Write 1 to log the display's pipe, outputs and links (reads only)",
+            |a| a.display_state(),
+        ),
+        (
+            "display_fw",
+            "Write 1 to load the display microcontroller's firmware (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, s| a.dmcub_load(s)),
+        ),
+        (
+            "display_sink",
+            "Write 1 to ask the monitors on DisplayPort outputs what they are (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, _| a.display_step(Amd::display_sinks)),
+        ),
+        (
+            "display_pipe",
+            "Write 1 to set the display's clocks and start the pipe, blank, in the firmware's mode (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, _| a.display_step(Amd::display_pipe)),
+        ),
+        (
+            "display_on",
+            "Write 1 to show the console on the monitor the firmware showed it on (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, _| a.display_step(Amd::display_on)),
+        ),
+        (
+            "display_off",
+            "Write 1 to turn that monitor and the pipe off (on a kernel thread; see the log)",
+            |a| on_thread(a, "amd-display", |a, _| a.display_step(Amd::display_off)),
         ),
         (
             "gc_fault",

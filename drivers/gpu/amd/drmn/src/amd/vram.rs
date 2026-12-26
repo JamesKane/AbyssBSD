@@ -82,6 +82,9 @@ impl VideoMemory {
             Reach::Never => (&self.far, Some(&self.near)),
             Reach::Unsaid { movable: true } if large => (&self.far, Some(&self.near)),
             Reach::Unsaid { movable: true } => (&self.near, Some(&self.far)),
+            // A picture for the display, mostly: from system memory the
+            // processor would copy each.
+            Reach::Unsaid { movable: false } if large => (&self.near, Some(&self.far)),
             Reach::Needed | Reach::Unsaid { movable: false } => (&self.near, None),
         };
         // No buffer takes most of a pool.
@@ -247,13 +250,18 @@ mod tests {
         assert_eq!(far(9 * MIB, own), Some(true));
         for reach in [Reach::Needed, shared] {
             assert_eq!(far(9 * MIB, reach), Some(false));
-            assert_eq!(far(33 * MIB, reach), None);
         }
+        assert_eq!(far(33 * MIB, Reach::Needed), None);
+        assert_eq!(far(33 * MIB, shared), Some(true));
         assert_eq!(far(257 * MIB, Reach::Never), None);
         // The window is full.
         let held: Vec<_> = (0..4).map(|_| memory.near.alloc(32 * MIB)).collect();
         assert_eq!(far(MIB, own), Some(true));
-        assert_eq!(far(MIB, Reach::Needed), None);
+        for reach in [Reach::Needed, shared] {
+            assert_eq!(far(MIB, reach), None);
+        }
+        assert_eq!(far(9 * MIB, Reach::Needed), None);
+        assert_eq!(far(9 * MIB, shared), Some(true));
         assert_eq!(memory.used(), 128 * MIB);
         drop(held);
         // What is past the window is.

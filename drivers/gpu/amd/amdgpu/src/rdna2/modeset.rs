@@ -284,6 +284,20 @@ pub fn running_mode<W: Window + ?Sized>(w: &W, known: &[Mode]) -> Option<Mode> {
 ///
 /// [`Error::Timing`] for a mode with no timing.
 pub fn plan_retimed<W: Window + ?Sized>(w: &W, mode: &Mode) -> Result<Plan, Error> {
+    plan_retimed_at(w, mode, REFERENCE_KHZ)
+}
+
+/// [`plan_retimed`] for a display hub whose reference clock is
+/// `reference_khz`.
+///
+/// # Errors
+///
+/// [`Error::Timing`] for a mode with no timing.
+pub fn plan_retimed_at<W: Window + ?Sized>(
+    w: &W,
+    mode: &Mode,
+    reference_khz: u64,
+) -> Result<Plan, Error> {
     let new = Timing::from_mode(mode).map_err(Error::Timing)?;
     let old = Timing::read(w);
     let (hactive, vactive, htotal, _) = new.size();
@@ -307,8 +321,8 @@ pub fn plan_retimed<W: Window + ?Sized>(w: &W, mode: &Mode) -> Result<Plan, Erro
     };
     let reg = |at: usize| w.read32(at);
     let (r_ref, r_ln) = (
-        REFERENCE_KHZ * (1 << 19) / clock,
-        REFERENCE_KHZ * u64::from(htotal) * 256 / clock,
+        reference_khz * (1 << 19) / clock,
+        reference_khz * u64::from(htotal) * 256 / clock,
     );
     put(
         "HUBPREQ_REF_FREQ_TO_PIX_FREQ",
@@ -327,7 +341,7 @@ pub fn plan_retimed<W: Window + ?Sized>(w: &W, mode: &Mode) -> Result<Plan, Erro
             reg(BLANK_OFFSET_0),
             0x1fff,
             0,
-            REFERENCE_KHZ * u64::from(h_blank_end) / clock,
+            reference_khz * u64::from(h_blank_end) / clock,
         ),
         0x7fff_0000,
         16,

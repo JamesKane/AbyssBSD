@@ -36,6 +36,8 @@ mod interrupt;
 mod jobs;
 mod kms;
 mod navi;
+mod navi_card;
+mod navi_display;
 mod psp;
 mod reset;
 mod sink;
@@ -152,6 +154,11 @@ pub(crate) struct Amd {
     /// The result of the memory's training, for the one after a reset (a chip
     /// with memory of its own).
     training: SpinLock<Option<Vec<u32>>>,
+    /// The screen of a card with memory of its own, once it is a graphics
+    /// card's.
+    screen: SpinLock<Option<Arc<navi_card::Screen>>>,
+    /// The display of a card with memory of its own.
+    outputs: SpinLock<navi_display::State>,
     /// The jobs clients gave the engines.
     jobs: jobs::Jobs,
     /// The render interface, once the card has one (a reset completes its
@@ -250,6 +257,8 @@ impl Amd {
             name,
             gate: crate::amd::gate::Gate::default(),
             jobs: jobs::Jobs::default(),
+            screen: SpinLock::new(None),
+            outputs: SpinLock::new(navi_display::State::default()),
             table: SpinLock::new(None),
             hdp_ready: core::sync::atomic::AtomicBool::new(false),
             gfx_state: core::sync::atomic::AtomicU8::new(0),
@@ -418,20 +427,7 @@ impl Amd {
         }
         // Frames come from the display's interrupt when the function has a
         // vector; without one the core times them.
-        // Weakly: the card holds the interrupt handler, which holds this.
-        let frames = Arc::downgrade(&card);
-        let me = self.me.clone();
-        self.irq.set_on_frame(alloc::boxed::Box::new(move |s, now| {
-            use drm::DrmDriver;
-            if let Some(me) = me.upgrade() {
-                me.flip_latched();
-            }
-            if let Some(card) = frames.upgrade()
-                && let Some(kms) = card.kms()
-            {
-                kms.vblank(s, 0, now);
-            }
-        }));
+        self.give_frames(&card);
         // The interrupt ring is in system memory, which the engine reaches
         // through the GART: the translation hubs first.
         let _ = self.hubs_up();
@@ -444,6 +440,24 @@ impl Amd {
         if let Some(me) = self.me.upgrade() {
             crate::amd::rdna2::hotplug::start(&me);
         }
+    }
+
+    /// Has `card` told of every frame by interrupt.
+    fn give_frames(&self, card: &Arc<amd_kms::AmdKms>) {
+        // Weakly: the card holds the interrupt handler, which holds this.
+        let frames = Arc::downgrade(card);
+        let me = self.me.clone();
+        self.irq.set_on_frame(Box::new(move |s, now| {
+            use drm::DrmDriver;
+            if let Some(me) = me.upgrade() {
+                me.flip_latched();
+            }
+            if let Some(card) = frames.upgrade()
+                && let Some(kms) = card.kms()
+            {
+                kms.vblank(s, 0, now);
+            }
+        }));
     }
 
     /// The render interface, over the video memory there is for buffers.
@@ -475,7 +489,14 @@ impl Amd {
         }
         let held = self.kms.lock().take();
         if let Some((card, node)) = held {
-            if restore {
+            let screen = self.screen.lock().take();
+            if let Some(screen) = screen {
+                card.end_frames();
+                if restore {
+                    card.restore();
+                    let _ = screen.follow(s, false);
+                }
+            } else if restore {
                 // The console is the firmware's picture: its mode first.
                 let _ = self.set_mode_for(Some(s), None);
                 card.restore();
@@ -906,10 +927,19 @@ impl Amd {
             self.log(format_args!("DMCUB: no security processor"));
             return;
         };
-        match drm::read_firmware(s, crate::amd::rdna2::dmcub::PATH) {
+        let part = part(&gpu);
+        let (path, _) = crate::amd::rdna2::dmcub::unit(part);
+        self.forget_transmitters();
+        // Raphael's is in video memory, where its platform put it.
+        let vbios = match part {
+            Part::Raphael => None,
+            Part::Navi22 => self.vbios_image(),
+        };
+        match drm::read_firmware(s, path) {
             Ok(file) => {
                 let log = |args: core::fmt::Arguments<'_>| self.log(args);
-                match crate::amd::rdna2::dmcub::load(&gpu, &mut brought.psp, &file, &log) {
+                let psp = &mut brought.psp;
+                match crate::amd::rdna2::dmcub::load(&gpu, psp, &file, vbios.as_deref(), &log) {
                     Ok(()) => {
                         self.dmcub_up
                             .store(true, core::sync::atomic::Ordering::Release);
@@ -918,10 +948,7 @@ impl Amd {
                     Err(e) => self.log(format_args!("DMCUB: stopped: {e:?}")),
                 }
             }
-            Err(e) => self.log(format_args!(
-                "DMCUB: {} not read: {e:?}",
-                crate::amd::rdna2::dmcub::PATH
-            )),
+            Err(e) => self.log(format_args!("DMCUB: {path} not read: {e:?}")),
         }
         *self.psp.lock() = Some(brought);
     }

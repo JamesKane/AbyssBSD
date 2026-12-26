@@ -47,7 +47,7 @@ const SOURCE_SDMA_TRAP: u8 = amdgpu::rdna2::sdma::IH_SOURCE_TRAP;
 
 /// The hot-plug source's line number is the entry's first data word; lines
 /// above this are not watched.
-const HPD_LINES: usize = amdgpu::rdna2::hpd::LINES;
+const HPD_LINES: usize = amdgpu::rdna2::hpd::MOST_LINES;
 
 /// What an interrupt entry announces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,10 +61,10 @@ enum Event {
     Other,
 }
 
-/// Turns the display's frame-start event on or off. A card's display is the
-/// firmware framebuffer's, and is left as it is.
+/// Turns the display's frame-start event on or off. A card's is turned on
+/// for its screen ([`Irq::tell_frames`]), and only off here.
 fn frame_starts(gpu: &Aperture, on: bool) {
-    if crate::amd::rdna2::part(gpu) == Part::Navi22 {
+    if on && crate::amd::rdna2::part(gpu) == Part::Navi22 {
         return;
     }
     let w = Bar5(gpu);
@@ -224,6 +224,15 @@ impl Irq {
             bytes: RING_BYTES,
             writeback: base + WRITEBACK_AT as u64,
             snoop: false,
+        }
+    }
+
+    /// Has a card's display tell of its frames, till [`Irq::stop`].
+    pub(crate) fn tell_frames(&self) {
+        if self.active()
+            && let Some(gpu) = self.gpu.upgrade()
+        {
+            amdgpu::navi::pipe::tell_frames(&Bar5(&gpu));
         }
     }
 
