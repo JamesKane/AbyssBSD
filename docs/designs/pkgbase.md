@@ -218,7 +218,16 @@ Step 1 needs no packages, and protects installs from `freebsd-update`.
 
 ## 7. Open
 
-- The repository's key, which the owner makes and keeps offline, and the first publication.
+- **The first publication, deferred by the owner.** Until it, no build makes `AbyssBSD-repository`, and an installed system gets
+  no updates of our packages. A medium made after step 1 is not given out before step 5. In order:
+  1. The owner makes an RSA key with a password, outside the repository and off the build server, and puts its public half in
+     `tools/package/repository.pub`, which is committed. From then on builds and media name the repository.
+  2. `installer/tools/medium-inputs` for each architecture, which leaves our packages in `ours`; Mesa's follows FreeBSD's
+     current version.
+  3. `cargo xtask --remote package --arch A --with .../ours` for each, without `--key`, and a copy of both to where the key is.
+  4. The owner signs each with `tools/package/sign.sh`.
+  5. `tools/package/publish.sh -n` shows what goes up; the owner agrees; then without `-n`. It has not run against GitHub.
+  6. An install from the medium, then `pkg update` and `pkg upgrade` on it from the public place.
 - Whether our `osreldate` may stay behind a newer userland's, as after an upgrade to 16.0: `pkg` compares it for ports
   packages and may refuse or ask.
 - How `pkg` treats a base upgrade cut off by a power failure on our UFS and ZFS; FreeBSD gives no promise either.

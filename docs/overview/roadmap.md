@@ -43,13 +43,13 @@ Release 2 makes AbyssBSD a system a person can install and use at a desktop.
 | Graphics (M-G) | partly built (§3, §4) | [graphics](../graphics/overview.md) |
 | OpenZFS (M-Z), including a ZFS root | built; speed and small items open | [ZFS](../storage/zfs.md) |
 | Sound, stages A0 to A6 | built except a few outputs | [audio](../devices/audio.md) |
-| A choice of desktops: **Otorongo**, **Sway**, or **none** | Otorongo runs; the Sway profile is not built | §2.3 |
+| A choice of desktops: **Otorongo**, **Sway**, or **none** | Otorongo runs; Sway installs and runs in QEMU, no run on a graphics card yet | §2.3 |
 | An installer on a live medium, both architectures | built; release-candidate work left | [installer](../system/installer.md) |
 | Eight behaviors matching FreeBSD's: jail addresses, `nice`, four resource limits, swapping of shared memory, swap reservation and `vm.overcommit`, swap in the out-of-memory kill, kernel text dumps, hardware breakpoints | built | [processes](../kernel/processes.md), [memory](../kernel/memory.md), [dumps](../kernel/dumps.md) |
 | `pf` with NAT, `vlan`, `lagg`, `gif`, `wg`, bridge spanning tree, GELI | built | [pf](../net/pf.md), [interfaces](../net/interfaces.md), [networking](../net/networking.md) |
 | FUSE (`fusefs`) | built | [fusefs](../storage/fusefs.md) |
 | Loadable modules: the GPU drivers, ZFS and `pf` are not in the kernel | built | [modules](../drivers/modules.md) |
-| Readiness for FreeBSD's packaged base system (`pkgbase`) | built; our repository is not public yet (§4.2) | [pkgbase](../designs/pkgbase.md) |
+| Readiness for FreeBSD's packaged base system (`pkgbase`) | built; publishing our repository is deferred (§4.2) | [pkgbase](../designs/pkgbase.md) |
 | Three more machines (§6), best effort | partly built | [platforms](../hardware/platforms.md) |
 | RV64 (Phase 12) | designed, not built; may move to Release 2.x | §4.3 |
 
@@ -120,11 +120,10 @@ and the Z690-A build server.
 - **Graphics:** M-G.1's exit on both reference machines; M-G.3 on KVM hardware; M-G.5 with shipped
   packages (patched `libdrm` in `ports/graphics/libdrm`; Mesa with `panvk`); M-G.6's Vulkan capture and
   the Z690-A's card; the Mac Pro's in-place render-node recovery run and its comparison with stock.
-- **Desktop:** the Sway profile; jail confinement; the remaining applications of §2.3; accessibility;
+- **Desktop:** Sway's runs on graphics cards ([sway](../designs/sway.md)); jail confinement; the remaining applications of §2.3; accessibility;
   `mac_priority` (unprivileged real-time threads, which needs a real-time CPU budget and so a decision on
   `RLIMIT_RTTIME`).
-- **Installer:** the release-candidate work in [installer](../system/installer.md). The medium carries
-  Otorongo's packages and none for Sway.
+- **Installer:** the release-candidate work in [installer](../system/installer.md).
 - **Installer, later:** a hardware probe report on the live medium that gates the install; software groups
   as data (under 1.5 GB, at most 3 GB); updates through a boot environment that reverts unless confirmed at
   login; rescue on disk.
@@ -137,8 +136,8 @@ and the Z690-A build server.
   ([audio](../devices/audio.md)).
 - **FUSE:** a run with real servers from packages (`fusefs-ext2`, `fusefs-sshfs`), and its speed against FreeBSD
   ([fusefs](../storage/fusefs.md)).
-- **Package signing and hosting:** an offline RSA key held by the owner; GitHub Releases hosts the
-  repository.
+- **Package signing and hosting, deferred:** the tools are built and tested; the owner's offline RSA key and the first
+  publication on GitHub Releases are left ([pkgbase](../designs/pkgbase.md) §7 has the steps).
 - **Firmware:** shipped as plain-file packages with their licence files. The Radxa Iris firmware is left out.
 - **Phase-end gates:** network (jail addresses, `pf`), scheduler (`nice`), VM (overcommit), ZFS, sound
   and modules, plus a complete performance series against 15.2 on every machine.
@@ -152,7 +151,7 @@ every layout installs in QEMU on both architectures. `pkg` upgrades the whole ba
 UFS and ZFS roots on both architectures, the ZFS ones with FreeBSD's kernel package installed, and our kernel starts again. `freebsd-update`
 puts FreeBSD's patched kernel in `/boot/kernel` and leaves ours alone.
 
-Left: a public place for our repository and the key that signs it, both the owner's to decide, an install from packages on
+Left: the key and the first publication of our repository (deferred; [pkgbase](../designs/pkgbase.md) §7), an install from packages on
 real hardware, and a trial of 16.0's packages. An install made before the kernel had its own directory still needs the care that
 [the installer's document](../system/installer.md) describes.
 
@@ -194,18 +193,18 @@ Behavior differences are in [deviations](deviations.md). This table is work and 
 
 | Area | Open |
 |---|---|
-| File systems | A `sync` that overlaps another does not wait for what the other has yet to write. A writable-mapped file is rewritten at every write-back |
+| File systems | A writable-mapped file is rewritten at every write-back |
 | Block I/O | Disk requests are not sorted by block (FreeBSD's `bioq_disksort`); a read behind a full queue on a slow USB stick waits seconds |
 | Memory | Partial unmaps and shared memory are not charged as FreeBSD does; files and tmpfs have no reservations; no wired file mappings or `md` swap backing. A small request with no memory panics where `M_WAITOK` waits. A heap panic under extreme swap pressure is possible; the aarch64 shared-memory swap test has not run |
 | Missing interfaces | File handles (`getfh`, `fhopen`) of files on UFS, ZFS, msdosfs and cd9660; inotify through nullfs; `EVFILT_JAILDESC`; IP options set by a program or met by a router are not honored; `netstat` does not show a driver's `oerrors`; see [deviations](deviations.md) |
 | Networking on hardware | `vlan`, `lagg`, `gif`, `wg` and bridge spanning tree have run in virtual machines only; `wg` under overload; spanning tree against another maker's switch ([interfaces](../net/interfaces.md)) |
 | Modules | Detecting a module's symbol needs for the witness; a module allocation ledger; other drivers as modules; kernel address placement; firmware packaging; revoking GPU files at unload; ACPI device matching has not run on the board ([modules](../drivers/modules.md)) |
-| Scheduler | A CPU set binds a thread only when it names one CPU; there is no periodic load balancing (ULE's `sched_balance`), only stealing when idle |
+| Scheduler | There is no periodic load balancing (ULE's `sched_balance`), only stealing when idle |
 | Performance leads | X870E: `syscall.getpid` runs at one of two levels per boot; tmpfs create, rename and unlink slow down while UFS writes back. bhyve: `wakeup` follows which of two levels FreeBSD takes, so its pass is weak evidence. Older board diagnostics inside passing components: loopback `tcp.rr` and `tcp.lo.s4`, `pty.raw`, `thr.rwlock.t2`, contended `mtx` and write locks, `kevent.pipe1000` after `p5` |
 | Performance | `fs.suj.par_create` (about 3 times FreeBSD) and `swap.in` (1.3 to 1.8 times); neither gates. Orange Pi: big-core `ctxsw.cross` 1.10, loopback TCP, and little-core code layout, where time swings 15 to 60% with link order (compare instruction counts). TCP over `epair` in 1500-byte packets takes 2.5 times FreeBSD's time |
 | ZFS | Speed: `fsync` 1.27, create 1.24, warm sequential read 1.20, extract 1.11, readdir and random read 1.13, unlink 1.10. One unexplained X870E reset on unmount or export after a large copy. Stale snapshot name after rename; cipher and HMAC state not wiped; no `zfs.mount_snapshot` jail parameter; `ETXTBSY` on setting an attribute through `..`; over-quota writes leave pages dirty; a read-only export can answer `EBUSY`; mount-point rename `EBUSY` against `EXDEV`; ACL `who=0`; a 16 MiB extended-attribute cap; the last reference may drop on the sync thread. No pjdfstest or full CI on aarch64 since the speed work. See [ZFS](../storage/zfs.md) |
 | Sound | On hardware: DisplayPort sound on the Dell, across chip resets on both AMD cards, and across plugging on the D700; the Mac Pro's jacks; the Z690-A's rear jacks and inputs, and whether its front headphone jack reports a plug; DisplayPort sound and jack sensing on the Sky1, raw MIDI (test with a USB MIDI keyboard); idle power; HD Audio polls instead of using interrupts, plays 48 kHz 16-bit stereo and has no `polling` or `pindump`; `uaudio` lacks capture latency compensation, `bDelay`, the feature-unit mixer, 24-bit, rate changes and UAC2; mix, record and CPU benchmarks need a paced device, and `snd.ctl` at 1.18 is unexplained; the Mac Pro's CS4208 needs GPIO0 driven high for its speaker amplifier; no real-time priority for unprivileged threads |
-| Graphics, general | Syncobj timelines with `SYNCOBJ_EVENTFD`, asynchronous flips, variable refresh. A late-flip benchmark under load as a gate. Venus: no `CLOCK_MONOTONIC_RAW`, which two Vulkan conformance cases want; explicit sync needs a patch to the wlroots port |
+| Graphics, general | Asynchronous flips, variable refresh. A late-flip benchmark under load as a gate. Venus: no `CLOCK_MONOTONIC_RAW`, which two Vulkan conformance cases want; explicit sync needs a patch to the wlroots port |
 | Radeon | Why a clock change under the first load hangs a shader core (the clock is held at its maximum); fence interrupts instead of polling; compute and DMA rings; SCDC; modes beyond the 1080p60 watermark model, interlaced and above 148.5 MHz; hotplug on other connectors; scan-out of buffers other than the firmware's; compute preemption and wave-kill recovery; the first output enable after a disable fails (AMD and Sky1) |
 | Orange Pi graphics | `panthor` does not rotate busy groups on the tick, so a low-priority client can starve; a possible reboot under Sway; witness violations and grant leaks at reboot; two IOMMU translation faults after a Sway restart; the display link relight path has never run; unloading `linlondp` leaks the 7 MiB console framebuffer and answers no unplug |
 | Machines | Orange Pi: `nvme0` fatal status at boot seen once; xHCI first-transfer timeouts; the board sometimes does not return from a reboot (deviations). X870E: USB port 11 fails enumeration at boot (not compared with stock); `amdsbwd` and other RTL8125 revisions untested on hardware |
