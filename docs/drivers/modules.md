@@ -412,7 +412,7 @@ Rules:
 |---|---|---|
 | `platform/cix/sky1/description` | A present `CIXA1019` | CIX's `CLKT`, `RSTL`, `RSNL`, `DLKL`, `RSVL` tables and vendor `_DSD` names, shared ranges, power sequences |
 | `platform/apple/mac/description` | Macs with Apple's EFI | `_OSI("Darwin")` (dropping the Windows strings) for Apple's SMBIOS makers; SMC (`APP0001`) fan sensor keys, curve and limits for `MacPro6,1` |
-| `platform/qualcomm/sc8280xp/description` | Qualcomm's root table for the chip | The SMMUv3 its hypervisor keeps; the four temperature sensor controllers, which no ACPI device stands for |
+| `platform/qualcomm/sc8280xp/description` | Qualcomm's root table for the chip | The SMMUv3 its hypervisor keeps; the four temperature sensor controllers, and the two CPU frequency controls, which no ACPI device stands for |
 
 The `asmc` driver (`platform/apple/mac/smc`) implements the fan-floor policy from those properties;
 with none, the SMC's own curve runs.

@@ -165,6 +165,7 @@ pub static AARCH64: &[DriverDecl] = drivers![
     rx8803::DRIVER,
     rts5453::DRIVER,
     tsens::DRIVER,
+    epss::DRIVER,
 ];
 
 /// The x86_64 kernel's platforms (docs/drivers/modules.md §10, docs/drivers/modules.md §10.1): Intel Macs, matched

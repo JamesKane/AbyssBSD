@@ -5,7 +5,8 @@
 //! - The IORT lists the PCIe `SMMUv3` as any other, but Qualcomm's hypervisor
 //!   below the OS owns it ([`KEPT_SMMUS`]).
 //! - No device stands for the temperature sensors: they are the business of
-//!   Windows' power engine, `PEP0` ([`TSENS`]).
+//!   Windows' power engine, `PEP0` ([`TSENS`]). So is the CPUs' clock
+//!   ([`EPSS`]).
 //!
 //! Matched by the root table's OEM fields, whose revision is the chip's
 //! number: every board with Qualcomm's firmware for this chip.
@@ -46,6 +47,22 @@ pub const TSENS: [FirmwareAgent; 4] = [
     tsens(&[(0x0c25_2000, 0x200), (0x0c22_5000, 8)]),
 ];
 
+/// The CPU frequency control of a group of cores.
+const fn epss(windows: &'static [(u64, u64)]) -> FirmwareAgent {
+    FirmwareAgent {
+        class: "epss",
+        desc: "Qualcomm EPSS CPU frequency control",
+        windows,
+    }
+}
+
+/// The two groups' frequency controls: CPUs 0 to 3, then 4 to 7
+/// (docs/hardware/radxa-dragon-q8b/power-thermal-idle.md §1).
+pub const EPSS: [FirmwareAgent; 2] = [
+    epss(&[(0x1859_1000, 0x1000)]),
+    epss(&[(0x1859_2000, 0x1000)]),
+];
+
 /// The platform, for `kernel/table`.
 pub static PLATFORM: Sc8280xp = Sc8280xp;
 
@@ -79,6 +96,7 @@ impl PlatformSource for Sc8280xp {
     fn extract(&self, _: &mut Interpreter, _: &mut dyn Host, _: &[NodeId]) -> Extracted {
         let mut x = Extracted::default();
         x.description.agents.extend(TSENS);
+        x.description.agents.extend(EPSS);
         x
     }
 

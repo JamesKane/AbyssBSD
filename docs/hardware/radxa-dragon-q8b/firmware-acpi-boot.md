@@ -81,13 +81,13 @@ file is marked used). FreeBSD's `ext2fs` refuses an ext4 needing recovery; `debu
   stick by itself after a five-second countdown, though it prints `Boot Device : NVME`, and it does so after a restart
   too. The console is on serial and on the HDMI display.
 - **Works:** 8 CPUs, the ITS, NVMe (only ever read), USB-A with hubs, storage, keyboard and mouse, both
-  2.5 GbE ports (`tcx`), the temperature sensors (`tsens`), the firmware's framebuffer.
+  2.5 GbE ports (`tcx`), the temperature sensors (`tsens`), CPU frequency (`epss`), the firmware's framebuffer.
 - **`fsx`** on the stick (seven runs of 1,500 to 3,000 operations, four of them at once) and `fsck_ffs -f -n` after a restart find
   nothing wrong.
 - **The device tree** has every device of FreeBSD's `devinfo -v` (`dumps/freebsd/q8b-dmesg.txt`) but the 46 whose `_STA`
   says absent and those the kernel serves itself ([deviations](../../overview/deviations.md)). `uart0` is `UAR3`,
   attached but with no terminal; the console is `uart1` (`UARD`, `ttyu1`). FreeBSD's port attaches only `UARD`, as `uart0`.
-- **No driver:** GPU, sound, SD, USB-C, the fan, CPU frequency and the clock (time starts at 1970).
+- **No driver:** GPU, sound, SD, USB-C, the fan and the clock (time starts at 1970).
 - **PCI addresses are not CPU addresses** (`_TRA` in each bridge's `_CRS`): PCI `0x40000000` is CPU `0x510000000` on
   segment 2 and `0x490000000` on segment 4. Using a BAR's value as a CPU address resets the SoC.
 - The ITS takes 20-bit device IDs and the NVMe is `0xa0100`, so the device table needs 64 KiB pages.
