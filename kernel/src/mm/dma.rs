@@ -101,6 +101,10 @@ unsafe impl DmaMemory for KernelDma {
         // to such memory, so nothing dirty is lost.
         unsafe { Mmu::clean_and_drop(va, len) };
     }
+
+    fn cache_line(&self) -> usize {
+        Mmu::cache_line()
+    }
 }
 
 /// The kernel's DMA memory.

@@ -212,4 +212,8 @@ pub trait Paging {
     ///
     /// The range must be mapped and readable.
     unsafe fn clean_and_drop(start: *const u8, len: usize);
+
+    /// The most bytes that writing back one cache line can cover: memory
+    /// apart by this much shares no line in any cache.
+    fn cache_line() -> usize;
 }

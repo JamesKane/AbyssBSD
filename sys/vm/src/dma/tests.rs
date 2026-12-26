@@ -501,6 +501,54 @@ fn non_coherent_syncs() {
     );
 }
 
+/// A device that does not snoop never writes into a cache line that holds
+/// anything else: the line's write-back would undo what it wrote.
+#[test]
+fn a_shared_cache_line_is_bounced_for_a_device_that_does_not_snoop() {
+    let mem = Fake::new(4 * MIB);
+    let tag = |coherency| {
+        DmaTag::new(
+            mem,
+            DmaConstraints {
+                coherency,
+                ..DmaConstraints::UNLIMITED
+            },
+            4 * MIB,
+        )
+    };
+    mem.take(MIB, PAGE_SIZE);
+    let tag_nc = tag(Coherency::NonCoherent);
+    for (at, len, bounced) in [
+        (0, 64, false),
+        (128, 512, false),
+        (0, 2, true),
+        (64, 65, true),
+        (8, 64, true),
+    ] {
+        let buf = || mem.buf_at(MIB + at, len);
+        let m = tag_nc.map::<dir::FromDevice, _>(buf()).unwrap();
+        assert_eq!(m.bounced(), bounced, "{len} bytes at {at}");
+        let _ = m.unmap();
+        // Nothing to undo where the device only reads, or snoops.
+        let m = tag_nc.map::<dir::ToDevice, _>(buf()).unwrap();
+        assert!(!m.bounced());
+        let _ = m.unmap();
+        let m = tag(Coherency::Coherent)
+            .map::<dir::FromDevice, _>(buf())
+            .unwrap();
+        assert!(!m.bounced());
+        let _ = m.unmap();
+    }
+
+    // A short transfer: what the device wrote, then what was there.
+    let mut buf = mem.buf_at(MIB, 4);
+    buf.bytes_mut().copy_from_slice(&[1, 2, 3, 4]);
+    let m = tag_nc.map::<dir::FromDevice, _>(buf).unwrap();
+    // SAFETY: the bounce page, which nothing else uses during the transfer.
+    unsafe { mem.virt(m.segments()[0].bus).as_ptr().write(9) };
+    assert_eq!(m.unmap().bytes(), [9, 2, 3, 4]);
+}
+
 #[test]
 fn pools_recycle() {
     let mem = Fake::new(4 * MIB);

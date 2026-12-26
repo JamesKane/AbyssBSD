@@ -569,6 +569,8 @@ Consequences for drivers:
 3. Unmapping, with its IOTLB invalidation, completes before the CPU reuses a buffer: strict per
    unmap, batched only within one.
 4. Interrupt remapping is enabled together with DMA remapping (not built).
+5. A buffer that a non-coherent device writes is bounced if it starts or ends inside a cache line:
+   the line's other bytes are someone else's, and writing them back would undo the device's.
 
 Not built: DMA windows and offsets (`DmaConstraints::window`, for masters that see memory at an
 offset, such as the Sky1 audio DMA); reserved-region grants and `DmaTag::from_reserved`; opaque

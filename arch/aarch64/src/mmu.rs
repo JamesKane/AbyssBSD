@@ -373,4 +373,8 @@ impl Paging for Mmu {
     unsafe fn clean_and_drop(start: *const u8, len: usize) {
         crate::cache::invalidate_to_poc(start as usize, len);
     }
+
+    fn cache_line() -> usize {
+        crate::cache::writeback_granule()
+    }
 }

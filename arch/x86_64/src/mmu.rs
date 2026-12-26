@@ -151,4 +151,9 @@ impl Paging for Mmu {
         // SAFETY: per the caller's contract.
         unsafe { crate::cpu::flush_cache_range(start, len) };
     }
+
+    /// Every 64-bit x86 CPU's line.
+    fn cache_line() -> usize {
+        64
+    }
 }
