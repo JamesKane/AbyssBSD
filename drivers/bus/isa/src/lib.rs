@@ -5,7 +5,8 @@
 //! FreeBSD's identify routines add on chipsets that have them:
 //!
 //! - the Intel TCO watchdog (`ichwd`), at the TCO registers in the ACPI
-//!   PM I/O block, with the chipset's GCS register for its NO_REBOOT bit;
+//!   PM I/O block, with the chipset's GCS register for its NO_REBOOT bit, or
+//!   from the 100 series on where the chipset's SMBus function says;
 //! - the AMD FCH watchdog (`amdsbwd`, FCH 41h and later: every Zen
 //!   platform), with the PM index/data ports and the two places its
 //!   registers can be.
@@ -27,15 +28,15 @@ use bus::{
 };
 use devtree::ids::PciId;
 use devtree::matching::Rank;
-use pci::bus::PciChild;
+use ichwd::{Version, v4};
+use pci::bus::{Neighbor, PciChild};
 
 /// The LPC bridge's configuration: ACPI PM base (bits 15:7), and the root
 /// complex base (bits 31:14, bit 0 enable).
 const PMBASE: u16 = 0x40;
 const RCBA: u16 = 0xf0;
 /// The TCO registers in the PM block, and GCS in the root complex block.
-const TCO_OFFSET: u64 = 0x60;
-const TCO_LEN: u16 = 0x20;
+const TCO_OFFSET: u16 = 0x60;
 const GCS_OFFSET: u64 = 0x3410;
 
 /// `isabN`.
@@ -76,31 +77,101 @@ pub struct Isa {
     bridge: Arc<PciChild>,
 }
 
+/// Another function of the chipset, as the watchdog's search reads it.
+struct Function(Neighbor);
+
+impl v4::Config for Function {
+    fn read32(&self, offset: u16) -> u32 {
+        self.0.read32(offset)
+    }
+    fn write8(&self, offset: u16, v: u8) {
+        // Refused only in the header, where the search writes nothing.
+        let _ = self.0.write8(offset, v);
+    }
+}
+
+/// What a chipset's watchdog is added with.
+struct Tco {
+    desc: &'static str,
+    version: Version,
+    res: Vec<Resource>,
+}
+
 impl Isa {
-    /// The TCO watchdog's resources, on Intel chipsets that have one.
-    fn ichwd(&self) -> Option<(&'static str, Vec<Resource>)> {
+    /// The TCO watchdog's resources, on Intel chipsets that have one: the
+    /// timer's ports, the SMI ports, and the register with NO_REBOOT.
+    fn ichwd(&self) -> Option<Tco> {
         let id = self.bridge.function.header.ident;
         if id.vendor != 0x8086 {
             return None;
         }
-        let (_, desc) = ichwd::CHIPSETS.iter().find(|(d, _)| *d == id.device)?;
-        let pm = u64::from(self.bridge.read32(PMBASE) & 0xff80);
+        let Some((_, desc)) = ichwd::CHIPSETS.iter().find(|(d, _)| *d == id.device) else {
+            return self.ichwd_v4();
+        };
+        let pm = self.bridge.read16(PMBASE) & 0xff80;
         if pm == 0 {
             return None;
         }
-        let mut res = alloc::vec![Resource::IoPort {
-            base: u16::try_from(pm + TCO_OFFSET).ok()?,
-            len: TCO_LEN,
-        }];
+        let mut res = ports(pm.checked_add(TCO_OFFSET)?, pm + ichwd::SMI_OFFSET);
         let rcba = self.bridge.read32(RCBA);
         if rcba & 1 != 0 {
-            res.push(Resource::Memory {
-                base: u64::from(rcba & !0x3fff) + GCS_OFFSET,
-                len: 4,
-                prefetchable: false,
-            });
+            res.push(register(u64::from(rcba & !0x3fff) + GCS_OFFSET));
         }
-        Some((desc, res))
+        Some(Tco {
+            desc,
+            version: Version::V2,
+            res,
+        })
+    }
+
+    /// The same for a chipset known by its SMBus function.
+    fn ichwd_v4(&self) -> Option<Tco> {
+        let function = |f| Function(self.bridge.neighbor(v4::SLOT, f));
+        let smbus = function(v4::SMBUS);
+        let chipset = v4::find(&smbus)?;
+        match v4::place(
+            chipset,
+            &smbus,
+            &function(v4::SIDEBAND),
+            &function(v4::POWER),
+        ) {
+            Ok(place) => {
+                let mut res = ports(place.tco, place.smi);
+                res.push(register(place.control));
+                Some(Tco {
+                    desc: chipset.desc,
+                    version: Version::V4,
+                    res,
+                })
+            }
+            Err(why) => {
+                bus::manager().log(format_args!("isa: no {}: {why}", chipset.desc));
+                None
+            }
+        }
+    }
+}
+
+/// The watchdog's two port ranges.
+fn ports(tco: u16, smi: u16) -> Vec<Resource> {
+    alloc::vec![
+        Resource::IoPort {
+            base: tco,
+            len: v4::TCO_LEN,
+        },
+        Resource::IoPort {
+            base: smi,
+            len: ichwd::SMI_LEN,
+        },
+    ]
+}
+
+/// One 32-bit register in memory.
+fn register(base: u64) -> Resource {
+    Resource::Memory {
+        base,
+        len: 4,
+        prefetchable: false,
     }
 }
 
@@ -147,14 +218,14 @@ impl Driver for Isa {
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         if cfg!(target_arch = "x86_64") {
-            if let Some((desc, res)) = self.ichwd() {
+            if let Some(tco) = self.ichwd() {
                 cx.add_child(
                     Ident::Child {
                         class: "ichwd",
-                        desc,
+                        desc: tco.desc,
                     },
-                    None,
-                    res,
+                    Some(Arc::new(tco.version)),
+                    tco.res,
                 );
             }
             if let Some((desc, res)) = self.amdsbwd() {

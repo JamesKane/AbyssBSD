@@ -8,12 +8,22 @@
 //! machine, unless the chipset's `NO_REBOOT` bit (in GCS) is set, which
 //! attach clears as FreeBSD does, refusing the device if it sticks.
 //!
-//! Behavior reference: sys/dev/ichwd/ichwd.c.
+//! TCO version 4 (the 100 series on) is the same timer reached another way:
+//! the SMBus function says where its ports are, and `NO_REBOOT` is in the
+//! SMBus unit's registers on the chipset's sideband, behind a bridge that
+//! firmware hides ([`mod@v4`]).
+//!
+//! Behavior reference: sys/dev/ichwd/ichwd.c; for the 600 and 700 series,
+//! which FreeBSD does not know, Intel's datasheet 680836-005 (volume 2):
+//! §3.1 (the bridge), §4.2.4 (SMI enable), §6.1.17, §6.1.18 and §6.3.2 (the
+//! SMBus function), §31.1 (the timer).
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+
+pub mod v4;
 
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -34,15 +44,94 @@ const TCO1_CNT: u16 = 0x08;
 const TCO_TMR: u16 = 0x12;
 const TCO_TIMEOUT: u16 = 1 << 3;
 const TCO_SECOND_TO: u16 = 1 << 1;
+/// Status 2: the processor did not start after a reset (before version 4).
+const TCO_BOOT_STS: u16 = 1 << 2;
 const TCO_TMR_HLT: u16 = 1 << 11;
+/// Control 1's one bit that is firmware's to choose (NMIs become SMIs); the
+/// rest must be written as zero, or strike an NMI or lock a register.
+const TCO_CNT_PRESERVE: u16 = 1 << 9;
 /// Version 2's timer field.
 const TMR_MASK: u16 = 0x3ff;
 /// The shortest and longest counts the hardware honors.
 const TMR_MIN: u16 = 4;
 /// Milliseconds per tick.
 const TICK_MS: u64 = 600;
-/// GCS: no reboot on the second expiry.
-const GCS_NO_REBOOT: u32 = 1 << 5;
+/// The SMI registers, from the ACPI PM base: enable, then status.
+pub const SMI_OFFSET: u16 = 0x30;
+/// Bytes of them.
+pub const SMI_LEN: u16 = 8;
+/// SMI enable: the timer's first expiry raises an SMI.
+const SMI_TCO_EN: u32 = 1 << 13;
+
+/// How a chipset's timer is reached; its bus data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Version {
+    /// ICH6 to the 9 series: `NO_REBOOT` is in the root complex's GCS.
+    V2,
+    /// The 100 series on: it is in the SMBus unit's General Control.
+    V4,
+}
+
+impl Version {
+    /// `NO_REBOOT` in the register it is in: no reset on the second expiry.
+    const fn no_reboot(self) -> u32 {
+        match self {
+            Self::V2 => 1 << 5,
+            Self::V4 => 1 << 1,
+        }
+    }
+}
+
+/// One 32-bit register, in ports or memory.
+pub trait Reg32 {
+    /// Reads it.
+    fn get(&self) -> u32;
+    /// Writes it.
+    fn set(&self, v: u32);
+}
+
+impl Reg32 for IoGrant {
+    fn get(&self) -> u32 {
+        self.read32(0)
+    }
+    fn set(&self, v: u32) {
+        self.write32(0, v);
+    }
+}
+
+impl Reg32 for MmioGrant<Bytes> {
+    fn get(&self) -> u32 {
+        self.read32(0)
+    }
+    fn set(&self, v: u32) {
+        self.write32(0, v);
+    }
+}
+
+/// Clears `NO_REBOOT` in `reg`; whether the chipset let it go (a strap may
+/// hold it, and a register that is not there reads as ones).
+fn allow_reboot(reg: &impl Reg32, version: Version) -> bool {
+    let v = reg.get();
+    if v == u32::MAX {
+        return false;
+    }
+    reg.set(v & !version.no_reboot());
+    reg.get() & version.no_reboot() == 0
+}
+
+/// Stops the timer's first expiry from raising an SMI: some firmware's
+/// handler stops the timer there, and the machine never resets. Returns
+/// whether it did raise one.
+fn smi_off(reg: &impl Reg32) -> bool {
+    let v = reg.get();
+    reg.set(v & !SMI_TCO_EN);
+    v & SMI_TCO_EN != 0
+}
+
+/// Lets it raise one again.
+fn smi_on(reg: &impl Reg32) {
+    reg.set(reg.get() | SMI_TCO_EN);
+}
 
 /// The 16-bit TCO registers (I/O ports on real hardware).
 pub trait TcoRegs: Send + Sync {
@@ -83,9 +172,25 @@ impl<R: TcoRegs> Tco<R> {
         self.regs.write16(TCO2_STS, TCO_SECOND_TO);
     }
 
+    /// Whether the timer reset the machine before this start (unless
+    /// firmware cleared the bit first).
+    pub fn fired(&self) -> bool {
+        let sts = self.regs.read16(TCO2_STS);
+        sts != u16::MAX && sts & TCO_SECOND_TO != 0
+    }
+
+    /// Clears what the last run left in the status registers.
+    fn reset_status(&self, version: Version) {
+        self.clear_status();
+        // Not in the same write as the second expiry's bit.
+        if version == Version::V2 {
+            self.regs.write16(TCO2_STS, TCO_BOOT_STS);
+        }
+    }
+
     /// Stops the countdown.
     pub fn halt(&self) {
-        let cnt = self.regs.read16(TCO1_CNT);
+        let cnt = self.regs.read16(TCO1_CNT) & TCO_CNT_PRESERVE;
         self.regs.write16(TCO1_CNT, cnt | TCO_TMR_HLT);
     }
 
@@ -107,8 +212,8 @@ impl<R: TcoRegs> Tco<R> {
         self.regs.write16(TCO_TMR, (tmr & !TMR_MASK) | ticks);
         self.reload();
         self.clear_status();
-        let cnt = self.regs.read16(TCO1_CNT);
-        self.regs.write16(TCO1_CNT, cnt & !TCO_TMR_HLT);
+        let cnt = self.regs.read16(TCO1_CNT) & TCO_CNT_PRESERVE;
+        self.regs.write16(TCO1_CNT, cnt);
         Ok(u64::from(ticks) * TICK_MS)
     }
 
@@ -184,7 +289,11 @@ impl Watchdog for IchWatchdog {
 #[derive(Debug)]
 pub struct IchWd {
     dog: Arc<IchWatchdog>,
-    _gcs: Option<MmioGrant<Bytes>>,
+    /// The SMI enable register, and whether the timer raised SMIs.
+    smi: IoGrant,
+    smi_was_on: bool,
+    version: Version,
+    _no_reboot: Option<MmioGrant<Bytes>>,
 }
 
 impl Driver for IchWd {
@@ -198,28 +307,46 @@ impl Driver for IchWd {
         }
     }
 
+    /// Resources: the TCO ports, the SMI ports, then the register
+    /// `NO_REBOOT` is in. Firmware's AML describes the blocks they are in on
+    /// many machines, and leaves the timer to the system.
     fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
-        let io = cx.io_ports(0)?;
-        // No reboot on expiry unless GCS lets it: clear NO_REBOOT, and
-        // refuse the device if it will not clear.
-        let gcs = cx.mmio_bytes(0).ok();
-        if let Some(g) = &gcs {
-            let v = g.read32(0);
-            g.write32(0, v & !GCS_NO_REBOOT);
-            if g.read32(0) & GCS_NO_REBOOT != 0 {
-                return Err(AttachError::Device(
-                    "ICH WDT present but disabled in BIOS or hardware",
-                ));
-            }
+        let version = cx
+            .bus_data_arc::<Version>()
+            .map_or(Version::V2, |version| *version);
+        let tco = Tco::new(cx.io_ports_shared(0)?);
+        let smi = cx.io_ports_shared(1)?;
+        let no_reboot = match version {
+            // A root complex block that firmware left off.
+            Version::V2 => cx.mmio_bytes_shared(0).ok(),
+            Version::V4 => Some(cx.mmio_bytes_shared(0)?),
+        };
+        if no_reboot
+            .as_ref()
+            .is_some_and(|reg| !allow_reboot(reg, version))
+        {
+            return Err(AttachError::Device(
+                "ICH WDT present but disabled in BIOS or hardware",
+            ));
         }
-        let tco = Tco::new(io);
+        let unit = cx.unit();
+        if tco.fired() {
+            bus::manager().log(format_args!(
+                "ichwd{unit}: resuming after hardware watchdog timeout"
+            ));
+        }
+        tco.reset_status(version);
         tco.halt();
+        let smi_was_on = smi_off(&smi);
         Ok(Self {
             dog: Arc::new(IchWatchdog {
                 tco: SpinLock::new(tco),
-                name: alloc::format!("ichwd{}", cx.unit()),
+                name: alloc::format!("ichwd{unit}"),
             }),
-            _gcs: gcs,
+            smi,
+            smi_was_on,
+            version,
+            _no_reboot: no_reboot,
         })
     }
 
@@ -229,9 +356,13 @@ impl Driver for IchWd {
     }
 
     fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {
-        self.dog.disarm();
         let w: Arc<dyn Watchdog> = Arc::clone(&self.dog) as _;
         watchdog::unregister(&w);
+        self.dog.disarm();
+        if self.smi_was_on {
+            smi_on(&self.smi);
+        }
+        self.dog.tco.lock().reset_status(self.version);
     }
 }
 
@@ -300,5 +431,75 @@ mod tests {
         assert_eq!(t.arm(1_000_000), Err(WatchdogError::OutOfRange));
         t.halt();
         assert!(!t.running());
+    }
+
+    #[test]
+    fn control_keeps_only_firmwares_bit() {
+        let t = Tco::new(Fake::default());
+        // The lock, an NMI being struck, and NMIs routed to SMIs.
+        t.regs.regs.lock().unwrap()[usize::from(TCO1_CNT / 2)] = 0x1300;
+        t.halt();
+        assert_eq!(t.regs.read16(TCO1_CNT), 0x0a00);
+        t.arm(30_000).unwrap();
+        assert_eq!(t.regs.read16(TCO1_CNT), 0x0200);
+    }
+
+    #[test]
+    fn says_when_it_reset_the_machine_and_forgets() {
+        let t = Tco::new(Fake::default());
+        assert!(!t.fired());
+        for (version, left) in [(Version::V2, 0), (Version::V4, TCO_BOOT_STS)] {
+            t.regs.regs.lock().unwrap()[usize::from(TCO2_STS / 2)] = TCO_SECOND_TO | TCO_BOOT_STS;
+            assert!(t.fired());
+            t.reset_status(version);
+            assert!(!t.fired());
+            assert_eq!(t.regs.read16(TCO2_STS), left, "{version:?}");
+        }
+        // Ports nothing answers.
+        t.regs.regs.lock().unwrap()[usize::from(TCO2_STS / 2)] = u16::MAX;
+        assert!(!t.fired());
+    }
+
+    /// A register with bits that a strap holds.
+    struct Held {
+        value: Mutex<u32>,
+        held: u32,
+    }
+
+    impl Reg32 for Held {
+        fn get(&self) -> u32 {
+            *self.value.lock().unwrap() | self.held
+        }
+        fn set(&self, v: u32) {
+            *self.value.lock().unwrap() = v;
+        }
+    }
+
+    #[test]
+    fn a_strap_can_forbid_the_reset() {
+        for (version, bit) in [(Version::V2, 0x20), (Version::V4, 0x2)] {
+            let reg = |value, held| Held {
+                value: Mutex::new(value),
+                held,
+            };
+            let open = reg(0x101 | bit, 0);
+            assert!(allow_reboot(&open, version));
+            assert_eq!(open.get(), 0x101, "nothing else changed");
+            assert!(!allow_reboot(&reg(0, bit), version), "strapped");
+            assert!(!allow_reboot(&reg(0, u32::MAX), version), "not there");
+        }
+    }
+
+    #[test]
+    fn the_timers_smi_goes_off_and_comes_back() {
+        let reg = Held {
+            value: Mutex::new(0x2033),
+            held: 0,
+        };
+        assert!(smi_off(&reg));
+        assert_eq!(reg.get(), 0x33);
+        assert!(!smi_off(&reg));
+        smi_on(&reg);
+        assert_eq!(reg.get(), 0x2033);
     }
 }

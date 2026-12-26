@@ -85,7 +85,7 @@ Status words:
 | Broadcast/wake timer | HPET / LAPIC | Platform timer where the generic timer stops in deep idle (Sky1: CIX GPT `CIXH1007`) | none | `platform/cix/sky1/gpt`; `specs/sky1-soc` | `sky1_gpt` runs the counter (Experimental); use as a wake timer Planned (only deep idle needs it) |
 | SMP bring-up | INIT-SIPI | PSCI (HVC/SMC per FADT) | SBI HSM | `arch/*` | Supported; RV64 Planned |
 | RTC | CMOS (`atrtc`, `PNP0B00`, FADT century), UEFI `GetTime` | UEFI `GetTime`; I²C RX8900 (`rx8803`) | UEFI `GetTime`; SpacemiT MMP RTC / RPMI | `drivers/time/{atrtc,rx8803}`, `kernel/src/efirtc.rs`, `sys/clock` | Supported (`atrtc`, `efirtc`: read and set, FreeBSD's clock list; `rx8803` on the Orange Pi at 0x32 on `iicbus3`); RV64 Planned |
-| Watchdog | Intel TCO (`ichwd`); AMD FCH (`amdsbwd`) | SBSA generic (`sbsa_gwdt`, GTDT; Sky1 `WOR`-refresh quirk) | SpacemiT K3 (`0xD4014000`) | `drivers/watchdog/*`; `specs/spacemit-k3` | Supported (`ichwd`); Experimental (`amdsbwd`, `sbsa_gwdt`); Planned (RV64) |
+| Watchdog | Intel TCO (`ichwd`); AMD FCH (`amdsbwd`) | SBSA generic (`sbsa_gwdt`, GTDT; Sky1 `WOR`-refresh quirk) | SpacemiT K3 (`0xD4014000`) | `drivers/watchdog/*`; `specs/spacemit-k3` | Supported (`ichwd`, TCO version 2); Experimental (`ichwd` version 4: 100 to 700 series; `amdsbwd`, `sbsa_gwdt`); Planned (RV64) |
 | Entropy | `RDRAND`/`RDSEED`, `virtio-random` | `RNDR` (`FEAT_RNG`), `virtio-random`; SMCCC TRNG later | `Zkr` / `virtio-random` | `drivers/char/virtio-random`, `sys/random` | Supported |
 | Power and events | ACPI S5, FADT reset, power button (`acpi_button`) | PSCI off/reset, ACPI GED (`acpi_ged`), power button | SBI SRST, ACPI/RPMI power key | `sys/acpi` | Supported; RV64 Planned |
 | UEFI runtime services | `GetTime`, `Get/SetVariable`, `ResetSystem`; `/dev/efi` serves `efivar`, `efibootmgr` | same | same | `boot/efi`, `kernel/src/efidev.rs` | Supported |
@@ -355,7 +355,7 @@ tooling ([build-and-test.md](../dev/build-and-test.md)).
 | Interrupts | Firmware enables **x2APIC** and **TSC-deadline**; IOAPIC (IRQs 0–119), MSI/MSI-X | The only reference x86 board on this path |
 | Timers | Invariant TSC (~1.80 GHz ×2), **19.2 MHz HPET** (8 comparators), ACPI-fast 3.58 MHz, i8254, CMOS RTC, `efirtc` | HPET frequency differs from AMD's 14.318 MHz |
 | CPU frequency | Intel HWP + `acpi_perf` | `hwpstate_intel`, not yet run here |
-| Watchdog | 600-series TCO (`INTC1099`, SMBus `8086:7aa3`) | None: `ichwd` has no ID for this chipset |
+| Watchdog | 600-series TCO version 4 (`INTC1099`, SMBus `8086:7aa3`): ports `0x400`, on and locked by firmware; PM base `0x1800`; sideband bridge hidden | `ichwd` (Experimental: host-tested, not yet run here). FreeBSD has no ID for it |
 | Display | RX 6750 XT (Navi 22 `1002:73df`, behind `1002:1478/1479`); no iGPU | GOP console; `drmn` makes it a graphics card with a DisplayPort monitor, on which Sway runs |
 | Storage | `nda0` WD SN850X 1 TB (Windows), `nda1` Samsung 990 PRO 1 TB (FreeBSD `zroot`), `ahci0` `8086:7ae2` with the SSD and `cd0` | See rules |
 | Network | I225-V (`8086:15f3` rev 03, 4 queues, 5 MSI-X) | `igc` runs on it |
