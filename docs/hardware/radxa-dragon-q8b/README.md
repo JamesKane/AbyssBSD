@@ -86,7 +86,7 @@ services, including 66 (service-registry notifier, says when the audio domain is
 
 ### 2.5 TLMM GPIO
 
-`\_SB.GIO0` (`QCOM060C`, `0xf100000`), 228 pins; SoC ID from `\_SB.SOID` = 449.
+`\_SB.GIO0` (`QCOM060C`, `0xf100000`), 228 pins; SoC ID from `\_SB.SOID` = 449. AbyssBSD's driver is `drivers/gpio/tlmm`.
 
 - The DSDT's GPIO consumers are Qualcomm's reference design (`PSUB` "QRD08280"): applying them at attach would turn USB-C
   pins into outputs, so ignore configuration until the bus has attached.

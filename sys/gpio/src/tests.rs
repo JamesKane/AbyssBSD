@@ -10,7 +10,8 @@ use bus::gpio::{Gpio, PinCaps};
 
 use super::*;
 
-/// Eight pins: 0-3 inputs, 4-6 outputs, 7 a peripheral's; levels kept.
+/// Eight pins: 0-3 inputs, 4-6 outputs, 7 a peripheral's; levels kept. Pin 0
+/// has a bias, pulled down.
 struct Fake {
     levels: StdMutex<[bool; 8]>,
     calls: StdMutex<Vec<(u32, PinMode, Pull)>>,
@@ -27,7 +28,10 @@ impl Gpio for Fake {
         mode: PinMode,
         pull: Pull,
     ) -> Result<(), ProviderError> {
-        if pull != Pull::Default {
+        if pin == 7 {
+            return Err(ProviderError::Claimed);
+        }
+        if pin != 0 && pull != Pull::Default {
             return Err(ProviderError::Unsupported);
         }
         self.calls.lock().unwrap().push((pin, mode, pull));
@@ -47,8 +51,15 @@ impl Gpio for Fake {
             _ => PinState::Peripheral,
         })
     }
-    fn caps(&self, _: u32) -> PinCaps {
-        PinCaps::IN_OUT
+    fn pull(&self, _: &Sleepable, pin: u32) -> Result<Pull, ProviderError> {
+        Ok(if pin == 0 { Pull::Down } else { Pull::Default })
+    }
+    fn caps(&self, pin: u32) -> PinCaps {
+        PinCaps {
+            pull_up: pin == 0,
+            pull_down: pin == 0,
+            ..PinCaps::IN_OUT
+        }
     }
     fn name(&self, pin: u32) -> String {
         format!("gpio0.{pin}")
@@ -150,6 +161,29 @@ fn configuration_is_checked_as_freebsd_checks_it() {
     let mut b = pin_arg(2, 0, b"");
     n.ioctl(&s, g::GPIOSETCONFIG, &mut b).unwrap();
     assert!(fake.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_bias_is_reported_and_set() {
+    let (n, fake) = node();
+    let s = s();
+    let mut b = pin_arg(0, 0, b"");
+    n.ioctl(&s, g::GPIOGETCONFIG, &mut b).unwrap();
+    let gp = GpioPin::from_bytes(&b).unwrap();
+    assert_eq!(gp.gp_flags, pin::INPUT | pin::PULLDOWN);
+    for (flags, pull) in [
+        (pin::INPUT | pin::PULLUP, Pull::Up),
+        (pin::INPUT | pin::PULLDOWN, Pull::Down),
+        (pin::INPUT, Pull::None),
+    ] {
+        n.ioctl(&s, g::GPIOSETCONFIG, &mut pin_arg(0, flags, b""))
+            .unwrap();
+        let call = fake.calls.lock().unwrap().pop();
+        assert_eq!(call, Some((0, PinMode::Input, pull)));
+    }
+    // A peripheral's pin.
+    let r = n.ioctl(&s, g::GPIOSETCONFIG, &mut pin_arg(7, pin::INPUT, b""));
+    assert_eq!(r, Err(Errno::EBUSY));
 }
 
 #[test]
