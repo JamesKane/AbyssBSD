@@ -1,7 +1,7 @@
 # The Sway desktop
 
-Status: partly built. The configuration and scripts are in `desktop/sway/` and work in QEMU on x86_64; the package, the
-medium and the hardware runs are not done
+Status: partly built. The configuration and scripts are in `desktop/sway/` and work in QEMU on x86_64; the package is
+built and installs on AbyssBSD and FreeBSD; the medium and the hardware runs are not done
 
 The second desktop of Release 2 ([roadmap](../overview/roadmap.md) §2.3): Sway, a tiling Wayland compositor, from FreeBSD's
 packages, with configuration files kept here. We change none of the programs. The same package runs on stock FreeBSD with
@@ -167,14 +167,16 @@ The choice exists (`Desktop.sway`, [installer](../system/installer.md) §4). Mis
 
 1. After a disable, the first enable of an output fails on the X870E and the Sky1 display (graphics' open items). Turning
    outputs off when idle meets it: fix it, or leave outputs on there.
-2. The package on FreeBSD is not tried. By its source, `vt` there keeps Alt down after Alt-F1 to the session, and the login
-   prompt after it is unusable until Alt is pressed again; ours forgets it.
+2. On FreeBSD itself the package is tried in QEMU with an output off the screen only (`WLR_BACKENDS=headless,libinput`),
+   as `drm-kmod` has no driver for a virtual card: login, keys, bar, sound, recording, lock and logout work. A
+   picture there needs a machine with an AMD or Intel card.
+3. FreeBSD's `vt` keeps Alt down after Alt-F1 to the session. After its end the login prompt takes wrong characters and
+   then shows no output, and only the first of these ends when Alt is pressed again. Ours forgets Alt.
 
 ## 10. Order of work
 
-1. The package (`cargo xtask package`), and a try on FreeBSD in QEMU.
-2. The medium, the installer and the boot case, x86_64 then aarch64.
-3. The X870E, then the comparison with stock.
+1. The medium, the installer and the boot case, x86_64 then aarch64.
+2. The X870E, then the comparison with stock.
 
 ## 11. Decided by the owner
 

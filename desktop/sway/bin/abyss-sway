@@ -32,6 +32,11 @@ if [ -z "$WLR_RENDERER" ] && ! ls /dev/dri/renderD* > /dev/null 2>&1; then
 	export WLR_RENDERER=pixman
 fi
 
+# The bar shows no clock where no time zone was ever set: the system is on UTC then.
+ABYSS_WAYBAR_TZ=$TZ
+if [ -z "$TZ" ] && [ ! -e /etc/localtime ]; then ABYSS_WAYBAR_TZ=UTC; fi
+export ABYSS_WAYBAR_TZ
+
 dbus-run-session -- sway --config "$(choose sway/config)" "$@" > "$log" 2>&1
 status=$?
 

@@ -107,7 +107,7 @@ bindsym --locked {
 
 exec pulseaudio --daemonize=yes --exit-idle-time=-1
 exec mako --config "$ABYSS_MAKO"
-exec waybar --log-level error --config "$ABYSS_WAYBAR" --style "$ABYSS_WAYBAR_STYLE"
+exec ${ABYSS_WAYBAR_TZ:+env TZ="$ABYSS_WAYBAR_TZ"} waybar --log-level error --config "$ABYSS_WAYBAR" --style "$ABYSS_WAYBAR_STYLE"
 exec swayidle -w \
     timeout 600 'swaylock --daemonize --config "$ABYSS_SWAYLOCK"' \
     timeout 900 'swaymsg "output * power off"' resume 'swaymsg "output * power on"'
