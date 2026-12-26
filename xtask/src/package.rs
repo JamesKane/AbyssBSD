@@ -28,31 +28,7 @@ const LOADER_DIR: &str = "/boot/abyss";
 const DEBUG_ROOT: &str = "/usr/lib/debug";
 /// The Sway desktop's files, and what of FreeBSD's it is made of (docs/designs/sway.md §2).
 const SWAY: &str = "desktop/sway";
-const SWAY_PORTS: &[(&str, &str)] = &[
-    ("adwaita-icon-theme", "x11-themes"),
-    ("dbus", "devel"),
-    ("dejavu", "x11-fonts"),
-    ("firefox", "www"),
-    ("font-awesome", "x11-fonts"),
-    ("foot", "x11"),
-    ("fuzzel", "x11"),
-    ("grim", "x11"),
-    ("libnotify", "devel"),
-    ("mako", "x11"),
-    ("mesa-dri", "graphics"),
-    ("mesa-libs", "graphics"),
-    ("pulseaudio", "audio"),
-    ("seatd", "sysutils"),
-    ("slurp", "x11"),
-    ("sway", "x11-wm"),
-    ("swaybg", "x11"),
-    ("swayidle", "x11"),
-    ("swaylock", "x11"),
-    ("waybar", "x11"),
-    ("wf-recorder", "multimedia"),
-    ("wl-clipboard", "x11"),
-    ("xwayland", "x11-servers"),
-];
+const SWAY_PACKAGES: &str = include_str!("../../desktop/sway/packages");
 
 /// Makes the packages, and the repository, from what is beside it.
 const CREATE: &str = r#"#!/bin/sh
@@ -145,7 +121,7 @@ struct Package {
     vital: bool,
     deps: &'static [&'static str],
     /// Packages of FreeBSD's ports it needs, any version: names and categories.
-    ports: &'static [(&'static str, &'static str)],
+    ports: Vec<(&'static str, &'static str)>,
     /// `pkg`'s name for a script, and the file in [`SCRIPTS`].
     scripts: &'static [(&'static str, &'static str)],
     root: PathBuf,
@@ -298,7 +274,7 @@ fn loader(dir: &Path, images: &Images) -> Result<Package> {
         desc: "AbyssBSD's UEFI boot loader, and install-loader, which copies it to the EFI partition.",
         vital: true,
         deps: &[],
-        ports: &[],
+        ports: Vec::new(),
         scripts: &[("post-install", "loader-post-install.sh")],
         root: dir.join("AbyssBSD-loader"),
         files: Vec::new(),
@@ -318,7 +294,7 @@ fn kernel(dir: &Path, images: &Images) -> Result<Package> {
         desc: "AbyssBSD's kernel and its modules, beside whatever kernel of FreeBSD's is installed.",
         vital: true,
         deps: &["AbyssBSD-loader"],
-        ports: &[],
+        ports: Vec::new(),
         scripts: &[
             ("pre-install", "kernel-pre-install.sh"),
             ("post-install", "kernel-post-install.sh"),
@@ -356,7 +332,7 @@ fn debug(dir: &Path, images: &Images) -> Result<Package> {
         desc: "The debug information of AbyssBSD's kernel and its modules.",
         vital: false,
         deps: &["AbyssBSD-kernel"],
-        ports: &[],
+        ports: Vec::new(),
         scripts: &[],
         root: dir.join("AbyssBSD-kernel-dbg"),
         files: Vec::new(),
@@ -373,6 +349,15 @@ fn debug(dir: &Path, images: &Images) -> Result<Package> {
     Ok(p)
 }
 
+/// The names and categories in [`SWAY_PACKAGES`].
+fn sway_packages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    SWAY_PACKAGES
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('/'))
+        .map(|(category, name)| (name, category))
+}
+
 /// The Sway desktop: the same files for each architecture, and for FreeBSD's kernel too.
 fn sway(dir: &Path) -> Result<Package> {
     let share = "/usr/local/share/abyss-sway";
@@ -384,7 +369,7 @@ fn sway(dir: &Path) -> Result<Package> {
                instead of those in /usr/local/share/abyss-sway.",
         vital: false,
         deps: &[],
-        ports: SWAY_PORTS,
+        ports: sway_packages().collect(),
         scripts: &[],
         root: dir.join("AbyssBSD-sway"),
         files: Vec::new(),
@@ -433,7 +418,7 @@ mod tests {
             desc: "d",
             vital: true,
             deps: &["AbyssBSD-loader"],
-            ports: &[("sway", "x11-wm")],
+            ports: vec![("sway", "x11-wm")],
             scripts: &[("pre-install", "kernel-pre-install.sh")],
             root: PathBuf::new(),
             files: vec![("/boot/kernel.ABYSSBSD/kernel".into(), 0o555)],
@@ -466,6 +451,7 @@ mod tests {
         assert!(has("/usr/local/bin/abyss-sway", 0o555));
         assert!(has("/usr/local/etc/profile.d/abyss-sway.sh", 0o444));
         assert!(has("/usr/local/share/abyss-sway/sway/config", 0o444));
+        assert!(p.ports.contains(&("firefox", "www")) && p.ports.len() == 23);
         assert_eq!(p.dirs.last().unwrap(), "/usr/local/share/abyss-sway");
         assert!(
             p.dirs

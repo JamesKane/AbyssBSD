@@ -59,6 +59,7 @@ files are the same for both architectures. `cargo xtask package` makes it beside
 |---|---|
 | `bin/abyss-sway` | Starts the session (§4) |
 | `bin/abyss-sway-shot`, `bin/abyss-sway-record` | Screenshot and recording (§6) |
+| `bin/abyss-sway-keyboard` | The console's keyboard layout for Sway (§5) |
 | `bin/abyss-sway-status` | The network and the battery for the bar (§5) |
 | `etc/profile.d/abyss-sway.sh` | Starts the session at a login on the first console (§4) |
 | `share/abyss-sway/` | The configuration of `sway`, `waybar`, `fuzzel`, `mako`, `foot` and `swaylock` |
@@ -130,6 +131,9 @@ Keys are Sway's defaults, so its manual and every guide hold. Ours adds:
   `swayidle` learns of nothing like it without `logind`. A locked session stays locked across one. `swaylock` runs as the user, and `pam_unix` cannot check a password then; its package brings `unix-selfauth-helper`, a small
   program with root's rights that checks the caller's own password and no other.
 - **Restart and shutdown** are `shutdown`, which group `operator` may run. The installer puts the account in it.
+- **Keyboard layout:** the console's. `abyss-sway-keyboard` translates `keymap` of `rc.conf` to the names of the X keyboard
+  extension (XKB), for each keymap of FreeBSD's. Layouts whose letters are not Latin have the US one beside them, and
+  Alt-Shift changes between the two. `XKB_DEFAULT_LAYOUT` or an `input` line in the user's configuration comes first.
 - One plain colour as wallpaper, one font, and no artwork of others.
 
 ## 6. Screenshots and recordings
@@ -146,11 +150,11 @@ recorded.** The script records without sound, and says so, if PulseAudio does no
 
 ## 7. The installer
 
-The choice exists (`Desktop.sway`, [installer](../system/installer.md) §4). Missing are:
+Sway is one of the desktops the installer offers ([installer](../system/installer.md) §4) when the medium carries it:
 
-- `installer/tools/medium-inputs`: the packages of §2 on both architectures;
-- `xtask/src/image.rs`: `desktops/sway`, naming `AbyssBSD-sway`, when the package is there;
-- `Steps.swift`: `sway_login_enable=YES` beside `seatd_enable=YES`, and its golden list.
+- `installer/tools/medium-inputs` fetches FreeBSD's packages that `desktop/sway/packages` lists, with what they need;
+- `AbyssBSD-sway` is in the medium's repository of ours, beside the kernel, and `desktops/sway` names it;
+- the install sets `seatd_enable=YES` and `sway_login_enable=YES`, and puts the account in the groups `operator` and `video`.
 
 ## 8. Tests
 
@@ -158,8 +162,8 @@ The choice exists (`Desktop.sway`, [installer](../system/installer.md) §4). Mis
 |---|---|
 | `<arch>-installer-sway`: install with Sway, start the disk, log in on `ttyv0` by key events; Sway, the bar and `mako` run; a terminal opens by its key; a screenshot is not one colour | QEMU, both architectures |
 | Lock: a wrong password is refused, the right one opens; `ttyv0` shows a login after Sway ends | the same case |
-| Recording: a tone is played through PulseAudio, and the file's sound is not silence | QEMU with a sound device, x86_64 |
-| A configuration that Sway refuses ends in a shell | the same case |
+| Recording: a tone is played through PulseAudio, and the file's sound is not silence | By hand, QEMU with a sound device, x86_64 |
+| A configuration that Sway refuses ends in a shell | By hand, QEMU |
 | Every program of §2 by hand, with GPU drawing, two hours of use | X870E, second NVMe, installed from the medium |
 | The package on stock FreeBSD with `drm-kmod`; differences are listed here | X870E's stock system |
 

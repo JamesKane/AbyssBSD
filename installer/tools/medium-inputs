@@ -10,7 +10,8 @@
 #                                               the commit the medium's otorongo package was built from), its
 #                                               resources in Contents/Resources; FreeBSD's libraries from the medium
 #   ~/abyss/installer-inputs/<arch>/packages/   an offline pkg repository: pkg and doas (every install), each
-#                                               desktop's packages, and the firmware packages fwget(8) names for the
+#                                               desktop's packages (Sway's: desktop/sway/packages), and the
+#                                               firmware packages fwget(8) names for the
 #                                               GPUs the kernel drives
 #   ~/abyss/installer-inputs/<arch>/firmware    those firmware packages' names, one a line
 #
@@ -37,8 +38,11 @@ rsync -a --delete --exclude .build --exclude '.build-*' "$here/../desktop/otoron
     "$host:$src/desktop/otorongo/Packages/"
 rsync -a --delete "$here/../tools/swift-cross/" "$host:$src/tools/swift-cross/"
 
+# FreeBSD's packages of the Sway desktop; AbyssBSD-sway itself comes with the kernel's (cargo xtask package).
+sway=$(sed -n 's|^[a-z0-9-]*/||p' "$here/../desktop/sway/packages" | tr '\n' ' ')
+
 # The remote script reads its settings from the environment, so it is quoted whole.
-ssh "$host" "env ARCH=$arch SRC=$src OUT=$out OTO_PACKAGES='${OTO_PACKAGES:-}' sh -eu" <<'REMOTE'
+ssh "$host" "env ARCH=$arch SRC=$src OUT=$out OTO_PACKAGES='${OTO_PACKAGES:-}' SWAY='$sway' sh -eu" <<'REMOTE'
 export PATH=/usr/local/swift6/usr/local/bin:$PATH
 o=$HOME/$OUT
 cd ~/"$SRC"/installer
@@ -142,21 +146,26 @@ find "$o/packages" \( -type f -o -type l \) ! -path '*/All/Hashed/*' -delete
 if [ "$ARCH" = amd64 ]; then
     otorongo=$(ls -t "${OTO_PACKAGES:-/jails/otorongo-ci/home/oto/oto-ports/packages/All}"/otorongo-[0-9]*.pkg | head -1)
     runtime=$(ls -t "${OTO_PACKAGES:-$HOME/abyss/d3/pkgs}"/swift-runtime-[0-9]*.pkg | head -1)
-    set -- pkg
 else
     otorongo=$(ls -t "${OTO_PACKAGES:-$HOME/swift-build/pkgout-otorongo-aarch64}"/otorongo-[0-9]*.pkg | head -1)
     runtime=$(ls -t "${OTO_PACKAGES:-$HOME/swift-build/pkgout-runtime-aarch64}"/swift-runtime-[0-9]*.pkg | head -1)
-    # FreeBSD's aarch64 repository, read into a catalogue of this script's own; pkg wants its database root's
-    # (as fetch-packages.sh), and the files are given back after the fetch.
-    r=$HOME/abyss/installer-pkgroot-aarch64
-    mkdir -p "$r/repos" "$r/db" "$r/cache"
-    echo 'FreeBSD: { url: "pkg+http://pkg.FreeBSD.org/${ABI}/quarterly", mirror_type: "srv", enabled: yes }' \
-        > "$r/repos/FreeBSD.conf"
-    doas chown -R root:wheel "$r"
-    set -- doas pkg -o ABI=FreeBSD:15:aarch64 -o OSVERSION=1500000 -o IGNORE_OSVERSION=yes -o REPOS_DIR="$r/repos" \
-        -o PKG_DBDIR="$r/db" -o PKG_CACHEDIR="$r/cache"
-    "$@" update -q
 fi
+# FreeBSD's repository for $ARCH, its signature checked, read into a catalogue of this script's own, as the server's
+# own may be old (its packages are then gone); pkg wants its database root's (as fetch-packages.sh), and the files are
+# given back after the fetch.
+r=$HOME/abyss/installer-pkgroot-$ARCH
+mkdir -p "$r/repos" "$r/db" "$r/cache"
+# The second has the packages of kernel modules, the firmware's among them, for the 15.2 kernel's interfaces.
+cat > "$r/repos/FreeBSD.conf" <<'CONF'
+FreeBSD: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/quarterly", signature_type: "fingerprints",
+    fingerprints: "/usr/share/keys/pkg", mirror_type: "srv", enabled: yes }
+FreeBSD-kmods: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/kmods_quarterly_2", signature_type: "fingerprints",
+    fingerprints: "/usr/share/keys/pkg", mirror_type: "srv", enabled: yes }
+CONF
+doas chown -R root:wheel "$r"
+set -- doas pkg -o ABI=FreeBSD:15:"$ARCH" -o OSVERSION=1502000 -o IGNORE_OSVERSION=yes -o REPOS_DIR="$r/repos" \
+    -o PKG_DBDIR="$r/db" -o PKG_CACHEDIR="$r/cache"
+"$@" update -q -f
 cp "$otorongo" "$runtime" "$o/packages/All/"
 deps=$(for p in "$otorongo" "$runtime"; do pkg query -F "$p" '%dn'; done | grep -v -x -E 'swift-runtime|otorongo' | sort -u)
 # The firmware fwget(8) names (usr.sbin/fwget/pci/pci_video_amd) for the GPUs drmn drives: Raphael (1002:164e) and
@@ -169,10 +178,10 @@ firmware=
 # shellcheck disable=SC2086
 echo $firmware | tr ' ' '\n' | grep . > "$o/firmware" || : > "$o/firmware"
 # shellcheck disable=SC2086
-"$@" fetch -y -U -d -o "$o/packages" pkg doas $deps $firmware >/dev/null
+"$@" fetch -y -U -d -o "$o/packages" pkg doas $deps $SWAY $firmware >/dev/null
 # What is wanted: the named packages and everything they need, at the repository's version.
 # shellcheck disable=SC2086
-want=$(echo pkg doas $deps $firmware | tr ' ' '\n' | sort -u)
+want=$(echo pkg doas $deps $SWAY $firmware | tr ' ' '\n' | sort -u)
 while :; do
     # shellcheck disable=SC2086
     more=$({ echo "$want"; "$@" rquery -U '%dn' $want; } | sort -u)
@@ -181,7 +190,7 @@ while :; do
 done
 # shellcheck disable=SC2086
 "$@" rquery -U '%n-%v' $want | sort -u > "$o/wanted"
-[ "$ARCH" = amd64 ] || doas chown -R "$(id -un)" "$r" "$o/packages"
+doas chown -R "$(id -un)" "$r" "$o/packages"
 # Newest first: a package rebuilt at the same version has another sum in its name, and only the newest is the
 # repository's (the files keep the repository's dates).
 : > "$o/kept"

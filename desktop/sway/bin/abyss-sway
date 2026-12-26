@@ -27,6 +27,9 @@ ABYSS_WAYBAR_STYLE=$(choose waybar/style.css)
 export ABYSS_FOOT ABYSS_FUZZEL ABYSS_MAKO ABYSS_SWAYLOCK ABYSS_WAYBAR ABYSS_WAYBAR_STYLE
 export LIBSEAT_BACKEND=seatd XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway
 
+# The console's keyboard layout, unless the user chose another here or in Sway's configuration.
+if [ -z "$XKB_DEFAULT_LAYOUT" ]; then eval "$(abyss-sway-keyboard)"; fi
+
 # wlroots takes a card's render node from its name, whether there is one or not, and then does not fall back.
 if [ -z "$WLR_RENDERER" ] && ! ls /dev/dri/renderD* > /dev/null 2>&1; then
 	export WLR_RENDERER=pixman

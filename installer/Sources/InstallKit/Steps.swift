@@ -415,7 +415,8 @@ private func steps(_ plan: Plan, disk: Disk, space: Space, payload: Payload, pac
         rc += ["seatd_enable=YES", "otorongo_session_enable=YES", "otorongo_session_user=\(plan.account.login)",
                "otorongo_settings_helper_enable=YES", "otorongo_authd_enable=YES"]
     case .sway:
-        rc += ["seatd_enable=YES"]
+        // Its session starts with a login on the first console (docs/designs/sway.md §4).
+        rc += ["seatd_enable=YES", "sway_login_enable=YES"]
     case .none:
         break
     }

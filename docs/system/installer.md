@@ -297,6 +297,8 @@ desktop's login screen is up and `uname -v` names AbyssBSD. `-installer` also ch
 refused, that a wrong serial is refused, that a dry run writes nothing, and that the install runs with no
 default route.
 
+`-installer-sway` installs the Sway desktop instead and uses it by its keys ([Sway](../designs/sway.md) §8).
+
 The medium installs and the disk boots on the X870E in all three layouts. There, writes are allowed only to the
 second NVMe, named by its serial; that is the test's plan, not a rule in the installer. Its stock FreeBSD
 partitions are kept (`partitionsOnly`; golden list
