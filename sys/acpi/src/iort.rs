@@ -18,6 +18,10 @@
 //!   by each SMMU it maps streams to: the same edge, and a
 //!   [`Translation::Named`] record with its streams.
 //!
+//! An SMMUv3 the firmware lists but keeps for itself, as a platform says
+//! ([`acpi_platform::PlatformSource::kept_smmus`]), becomes no child, and what
+//! the table maps to it is not translated.
+//!
 //! [`EdgeKind::Settle`]: devtree::graph::EdgeKind::Settle
 //! [`Translation::Pci`]: bus::iommu::Translation::Pci
 //! [`Translation::Named`]: bus::iommu::Translation::Named
@@ -158,15 +162,18 @@ fn host_bridge(ident: &AcpiIdent) -> bool {
 }
 
 /// What the IORT says about the present devices `devices` (each with its
-/// identity), in namespace order.
+/// identity), in namespace order. The SMMUv3s at the bases in `kept` are the
+/// firmware's own.
 pub fn plan(
     iort: &Iort<'_>,
     interp: &mut aml::Interpreter,
     host: &mut dyn aml::Host,
     devices: &[(aml::NodeId, &AcpiIdent)],
+    kept: &[u64],
 ) -> IortPlan {
     let smmus: Vec<SmmuNode> = iort
         .smmu_v3s()
+        .filter(|(_, s)| !kept.contains(&s.base))
         .map(|(node, smmu)| SmmuNode {
             node,
             smmu,
@@ -232,7 +239,16 @@ pub fn plan(
             });
         }
     }
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = iort
+        .smmu_v3s()
+        .filter(|(_, s)| kept.contains(&s.base))
+        .map(|(_, s)| {
+            alloc::format!(
+                "acpi0: the SMMUv3 at {:#x} is the firmware's: left alone",
+                s.base
+            )
+        })
+        .collect();
     for (at, c) in iort.named_components() {
         let found = aml::AmlPath::parse(c.name)
             .ok()

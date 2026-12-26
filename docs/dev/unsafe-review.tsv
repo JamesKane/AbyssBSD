@@ -69,7 +69,7 @@ kernel/src/aio.rs	9022d86590da0f25	4	62027198+	a review agent (Claude Opus 5.6),
 kernel/src/beep.rs	d204decf53f83a6f	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/bench.rs	45dbb99eeedf24d6	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/boot.rs	02c0e4f151caccad	6	b243c031+	the change's author (Claude Opus 5.6), reading
-kernel/src/console.rs	de4ab28a658f8fcf	16	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested
+kernel/src/console.rs	99f5a2e541d9e6c7	17	d9b2467b+	the change's author (Claude Opus 5.6), reading: one site more, the GENI UART's registers, mapped as the PL011's are
 kernel/src/coretemp.rs	6e52be765cfb3fe0	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devctl.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devices.rs	bd1f4214ead8f063	1	edda2269+	the change's author (Claude Opus 5.6), reading; tested

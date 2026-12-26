@@ -76,7 +76,7 @@ Status words:
 
 | Function | AMD64 | ARM64 | RV64 | Crate / spec | Status |
 |---|---|---|---|---|---|
-| Early console, serial | 16550 (`uart`, `ttyu*`/`cuau*`, SPCR or COM1) | PL011/SBSA (`uart`; SPCR, else **DBG2**) | 16550 (32-bit stride, SPCR) | `drivers/char/{uart,uart-16550,uart-pl011}` | Supported (AMD64, ARM64); Planned (RV64) |
+| Early console, serial | 16550 (`uart`, `ttyu*`/`cuau*`, SPCR or COM1) | PL011/SBSA (`uart`; SPCR, else **DBG2**); Qualcomm GENI (SPCR type `0x13`, console only; not run) | 16550 (32-bit stride, SPCR) | `drivers/char/{uart,uart-16550,uart-pl011,uart-geni}` | Supported (AMD64, ARM64); Planned (RV64) |
 | Framebuffer console and `ttyv0`–`ttyvb` | GOP (`fb-console`, `vt`) | same | same | `drivers/gpu/firmware/fb-console`, `sys/vt` | Supported; RV64 Planned |
 | Persistent boot log | RAM ring surviving warm reset; the loader saves it to `\EFI\ABYSS\PREVLOG.TXT` next boot | same, but the Orange Pi's memory does not survive a reset (§4) | same | `lib/base/logring`, `boot/loader-efi` | Supported |
 | Interrupt controller | x2APIC/xAPIC, I/O APIC | GICv3 | AIA (APLIC MSI mode, S-level IMSIC) | `arch/*`, `sys/irq` | Supported; RV64 Planned |

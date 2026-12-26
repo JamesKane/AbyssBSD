@@ -107,6 +107,7 @@ tty = { path = "../sys/tty" }
 umtx = { path = "../sys/umtx" }
 uart = { path = "../drivers/char/uart" }
 uart-16550 = { path = "../drivers/char/uart-16550" }
+uart-geni = { path = "../drivers/char/uart-geni" }
 uart-pl011 = { path = "../drivers/char/uart-pl011" }
 vfs = { path = "../sys/vfs" }
 vm = { path = "../sys/vm" }

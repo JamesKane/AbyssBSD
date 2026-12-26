@@ -376,6 +376,7 @@ matches on a board. A platform never holds code that runs against hardware.
 | `extract` | The vendor tables read into `Extracted`: a `Description` (clocks, resets, resource names, links, reserved memory, shared ranges, firmware agents, power domains, power sequences, extra memory), plus malformed and unresolved entries |
 | `osi` | `_OSI` changes, applied before the DSDT loads |
 | `properties` | Typed device properties (`DeviceProperty { hid, name, value, why }`), static data |
+| `kept_smmus` | SMMUv3s the IORT lists but firmware keeps for itself, by register base |
 | `reference_kinds` | Vendor `_DSD` reference property names and the edge each makes |
 | `register_windows` | `_DSD` names that point at a register window another device owns (leased through `RegisterRegion`) |
 

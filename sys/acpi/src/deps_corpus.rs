@@ -157,8 +157,8 @@ fn every_reference_is_classified() {
 }
 
 /// Firmware's required and power edges never close a cycle: breaking the
-/// cycles drops only optional and order edges (a media pipeline's links
-/// both ways, a MAC's `phy-handle` to its own child).
+/// cycles drops only the soft kinds (a media pipeline's links both ways, a
+/// MAC's `phy-handle` to its own child, the Q8B's `PEP0` and `ABD`).
 #[test]
 fn only_soft_edges_close_cycles() {
     for (name, _) in machines() {
@@ -167,7 +167,10 @@ fn only_soft_edges_close_cycles() {
         let dropped = g.break_cycles().unwrap_or_else(|c| panic!("{name}: {c:?}"));
         for e in dropped {
             assert!(
-                matches!(e.kind, EdgeKind::Optional | EdgeKind::Order),
+                matches!(
+                    e.kind,
+                    EdgeKind::Optional | EdgeKind::Order | EdgeKind::Settle
+                ),
                 "{name}: {} -> {} {:?}",
                 i.path(e.supplier),
                 i.path(e.consumer),
@@ -287,9 +290,10 @@ fn q8b_graph() {
             ("Optional Region(GenericSerialBus) device", 3),
             ("Power _PR0 bus", 2),
             ("Power _PR3 bus", 2),
-            ("Required Dep absent", 6),
-            ("Required Dep device", 94),
-            ("Required Gpio device", 9),
+            ("Settle Dep absent", 6),
+            ("Settle Dep device", 94),
+            ("Settle Gpio device", 4),
+            ("Required Gpio device", 6),
             ("Required SerialBus device", 1),
         ],
     );
@@ -330,7 +334,7 @@ fn q8b_graph() {
     }
     assert_eq!(
         edge(&i, &deps, "\\_SB_.ABD_", "\\_SB_.PEP0").kind,
-        EdgeKind::Required
+        EdgeKind::Settle
     );
 }
 
@@ -354,8 +358,8 @@ fn x870e_graph() {
 
 /// The dependencies of devices named only by `_ADR`, which `acpi0` hands
 /// to whatever node stands for them (a PCI function's ACPI companion,
-/// docs/drivers/model.md §5.2). The Q8B's PCIe root ports wait for the GPIO
-/// controller driving their PERST# and are ordered after their USB4
+/// docs/drivers/model.md §5.2). The Q8B's PCIe root ports let the GPIO
+/// controller driving their PERST# go first and are ordered after their USB4
 /// ports; the X870E's and the Sky1's companions depend only on power
 /// resources, which `acpi0` serves, or on objects above them.
 #[test]
@@ -396,7 +400,7 @@ fn companion_deps() {
         d(
             &alloc::format!("\\_SB_.PCI{n}.RP1_"),
             "\\_SB_.GIO0",
-            EdgeKind::Required,
+            EdgeKind::Settle,
             Origin::ResourceSource,
         )
     };
@@ -404,37 +408,37 @@ fn companion_deps() {
         d(
             "\\_SB_.ADSP.ADCM",
             "\\_SB_.MMU0",
-            EdgeKind::Required,
+            EdgeKind::Settle,
             Origin::Dep
         ),
         d(
             "\\_SB_.ADSP.ADCM",
             "\\_SB_.IMM0",
-            EdgeKind::Required,
+            EdgeKind::Settle,
             Origin::Dep
         ),
         d(
             "\\_SB_.ADSP.ADCM.AUCD",
             "\\_SB_.GIO0",
-            EdgeKind::Required,
+            EdgeKind::Settle,
             Origin::ResourceSource
         ),
         d(
             "\\_SB_.GPU0.AVS0",
             "\\_SB_.MMU0",
-            EdgeKind::Required,
+            EdgeKind::Settle,
             Origin::Dep
         ),
         d(
             "\\_SB_.GPU0.AVS0",
             "\\_SB_.IMM0",
-            EdgeKind::Required,
+            EdgeKind::Settle,
             Origin::Dep
         ),
         d(
             "\\_SB_.GPU0.AVS0",
             "\\_SB_.VFE0",
-            EdgeKind::Required,
+            EdgeKind::Settle,
             Origin::Dep
         ),
         d(
@@ -898,6 +902,93 @@ fn opi6p_iort() {
         ["AEU0", "AEU1", "AEU2", "AEU3", "AEU4", "CBD2"]
             .map(|d| alloc::format!("acpi0: IORT names \\_SB_.{d}, which is not present"))
     );
+}
+
+/// A platform that says firmware keeps one SMMUv3.
+struct Keeps;
+
+impl acpi_platform::PlatformSource for Keeps {
+    fn name(&self) -> &'static str {
+        "keeps"
+    }
+
+    fn applies(
+        &self,
+        _: &FirmwareIdentity,
+        _: &mut Interpreter,
+        _: &mut dyn aml::Host,
+        _: &[aml::NodeId],
+    ) -> bool {
+        true
+    }
+
+    fn kept_smmus(&self, _: &FirmwareIdentity) -> &'static [u64] {
+        &[0x14f8_0000]
+    }
+}
+
+/// The Q8B's PCIe SMMUv3 is the hypervisor's: with a platform that says so it
+/// becomes no `smmu` child, and the host bridges it is listed for are not
+/// translated. Without one it would be taken as any other.
+#[test]
+fn an_smmu_the_firmware_keeps_is_left_alone() {
+    let iort: &'static [u8] = include_bytes!("../../../tests/corpus/acpi/radxa-q8b/iort.dat");
+    let walk = |platforms: &[&dyn acpi_platform::PlatformSource]| {
+        let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+        let t = acpi_tables::Sdt {
+            phys: 0,
+            bytes: iort,
+        };
+        let id = FirmwareIdentity::default();
+        crate::bus::walk(
+            &mut i,
+            &mut h,
+            &dma_controllers("radxa-q8b"),
+            platforms,
+            &id,
+            Some(t),
+        )
+        .iort
+    };
+    let p = walk(&[&Keeps]);
+    assert!(p.smmus.is_empty(), "{:?}", p.smmus);
+    assert!(p.consumers.is_empty(), "{:?}", p.consumers);
+    let note = "acpi0: the SMMUv3 at 0x14f80000 is the firmware's: left alone";
+    assert!(p.notes.iter().any(|n| n == note), "{:?}", p.notes);
+    let p = walk(&[]);
+    assert_eq!(p.smmus.len(), 1);
+    assert_eq!(p.smmus[0].smmu.base, 0x14f8_0000);
+    assert!(p.consumers.iter().any(|c| c.path == "\\_SB_.PCI2"));
+}
+
+/// What the Q8B needs to reach a root file system: its console, the USB
+/// controller of its USB-A ports and the host bridge of its NVMe slot wait for
+/// no device that has no driver here.
+#[test]
+fn q8b_console_usb_and_pcie_wait_for_nothing() {
+    let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+    let id = FirmwareIdentity::default();
+    let w = crate::bus::walk(
+        &mut i,
+        &mut h,
+        &dma_controllers("radxa-q8b"),
+        &[],
+        &id,
+        None,
+    );
+    for (path, hid) in [
+        ("\\_SB_.UARD", "QCOM0616"),
+        ("\\_SB_.USB2", "QCOM06A1"),
+        ("\\_SB_.PCI2", "PNP0A08"),
+    ] {
+        let f = w.found.iter().find(|f| f.device.path == path).unwrap();
+        assert_eq!(f.ident.hid.as_deref(), Some(hid));
+        assert!(
+            f.deps.iter().all(|(_, k, _)| !k.gates_attach()),
+            "{path}: {:?}",
+            f.deps
+        );
+    }
 }
 
 /// QEMU's `virt,iommu=smmuv3`: one SMMU, translating `PCI0` for buses 0

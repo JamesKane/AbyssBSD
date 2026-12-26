@@ -253,8 +253,8 @@ firmware before any driver runs:
 | Source | Edge |
 |---|---|
 | Tree | parent → child |
-| ACPI `_DEP` | listed object → device. **Settle**, not Required, for a power management controller (`PNP0D80`) with no `_CRS`: FreeBSD attaches without it |
-| `_CRS` resource sources | GPIO, I2C, SPI, UART controller or interrupt combiner → device |
+| ACPI `_DEP` | listed object → device. **Settle**: ACPI makes it a hint for the start order, and FreeBSD attaches without reading it |
+| `_CRS` resource sources | GPIO, I2C, SPI, UART controller or interrupt combiner → device. **Settle** for a `GpioInt` beside a wired interrupt (a wake signal), and for a PCI function's companion (a root port's PERST#) |
 | ACPI power resources (`_PR0`, `_PR3`) | provider → device |
 | PCC operation regions | `acpi0` → device whose AML uses the channel |
 | IORT | SMMU → each PCI host bridge and named component it translates (**Settle**; [iommu.md](iommu.md) §4.3) |
@@ -270,11 +270,11 @@ firmware before any driver runs:
 
 | Kind | Attach | Shutdown order | Example |
 |---|---|---|---|
-| **Required** | Consumer waits for the supplier | Ordered | `_DEP`, `GpioInt` |
+| **Required** | Consumer waits for the supplier | Ordered | `GpioIo`, a serial bus |
 | **Optional** | Consumer attaches without it and is told when it appears | Ordered once present | An I2S port an audio card can do without |
 | **Order** | Not gated | Ordered | A USB4 port's `usb4-host-interface` reference |
 | **Power** | Consumer waits | Ordered; the supplier stays powered while the consumer is | A DP transmitter in the display controller's power domain |
-| **Settle** | Consumer waits until the supplier has *settled*: attached, failed, or matched by no driver. Then it attaches whatever the outcome | Ordered while the supplier is attached, as Required | An SMMU and its host bridges |
+| **Settle** | Consumer waits until the supplier has *settled*: attached, failed, or matched by no driver. Then it attaches whatever the outcome | Ordered while the supplier is attached, as Required | An SMMU and its host bridges; what a `_DEP` names |
 
 Order and Power stay apart from Required because of cycles: a DP transmitter needs the display
 processor's power domain while the processor uses the transmitter as its encoder.

@@ -454,7 +454,10 @@ fn every_machine_with_every_platform() {
         let dropped = g.break_cycles().unwrap_or_else(|c| panic!("{name}: {c:?}"));
         for e in dropped {
             assert!(
-                matches!(e.kind, EdgeKind::Optional | EdgeKind::Order),
+                matches!(
+                    e.kind,
+                    EdgeKind::Optional | EdgeKind::Order | EdgeKind::Settle
+                ),
                 "{name}: {} -> {} {:?}",
                 i.path(e.supplier),
                 i.path(e.consumer),
@@ -570,12 +573,6 @@ fn nothing_with_a_driver_waits_forever() {
             r.iter().map(|s| String::from(*s)).collect::<Vec<_>>(),
         )
     };
-    // The Q8B (Tier 2): two PCIe hosts wait for Qualcomm's power
-    // framework device and its PCIe power device.
-    let q8b = alloc::vec![
-        pair("\\_SB_.PCI2", &["\\_SB_.PEP0", "\\_SB_.QPPX"]),
-        pair("\\_SB_.PCI4", &["\\_SB_.PEP0", "\\_SB_.QPPX"]),
-    ];
     // The Orange Pi 6 Plus: the DisplayPort transmitter of unit 2 (the
     // eDP port) waits for its panel (`CIXH5040`), whose driver is not
     // built (docs/graphics/sky1-display.md §5). And the TPM on its SPI bus, which has
@@ -588,7 +585,6 @@ fn nothing_with_a_driver_waits_forever() {
     for (name, _) in acpi_corpus::machines() {
         let want = match name {
             "opi6p" => opi6p.clone(),
-            "radxa-q8b" => q8b.clone(),
             _ => Vec::new(),
         };
         assert_eq!(stuck(name), want, "{name}");

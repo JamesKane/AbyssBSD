@@ -1,0 +1,16 @@
+[package]
+name = "qcom-sc8280xp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+acpi-platform = { path = "../../../../lib/firmware/acpi-platform" }
+aml = { path = "../../../../lib/firmware/aml" }
+
+[dev-dependencies]
+acpi-tables = { path = "../../../../lib/firmware/acpi-tables" }
+
+[lints]
+workspace = true

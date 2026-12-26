@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! UARTs (`uart`) from their ACPI devices: 16550-compatible COM ports and
-//! the PL011, named and described as FreeBSD names them.
+//! UARTs (`uart`) from their ACPI devices: 16550-compatible COM ports,
+//! the PL011 and Qualcomm's GENI UART, named and described as FreeBSD names them.
 //!
 //! The kernel's console keeps driving its UART itself (the early console,
 //! from SPCR or the loader). The `uart` on the same registers takes the
@@ -14,7 +14,8 @@
 //! the terminal's device ([`Port`]), interrupt-driven both ways. The
 //! filter moves received bytes to a buffer and notes room to transmit and
 //! modem changes; the interrupt thread types the bytes, sends more output,
-//! and reports the carrier ([`Line`]). Other PL011s claim nothing yet.
+//! and reports the carrier ([`Line`]). Other PL011s and GENI UARTs claim
+//! nothing yet.
 //!
 //! Behavior reference: sys/dev/uart/uart_bus_acpi.c, uart_dev_ns8250.c,
 //! uart_dev_pl011.c, uart_tty.c, uart_core.c.
@@ -39,6 +40,15 @@ use sync::{Once, SpinLock};
 
 /// PL011s by ACPI ID.
 const PL011: &[&str] = &["ARMH0011", "ARMHB000"];
+/// Qualcomm's GENI UART by ACPI ID.
+const GENI: &[&str] = &["QCOM0616"];
+
+/// Whether a device's hardware or compatible ID is one of `ids`.
+fn has_id(ident: &Ident, ids: &[&str]) -> bool {
+    matches!(ident, Ident::Acpi(a, _)
+        if a.hid.as_deref().is_some_and(|h| ids.contains(&h))
+            || a.cids.iter().any(|c| ids.contains(&c.as_str())))
+}
 
 /// The kernel console's UART, as the `uart` driver needs it.
 pub trait ConsolePort: Sync {
@@ -373,6 +383,7 @@ impl Driver for Uart {
         AcpiId::new("PNP0502"),
         AcpiId::new("ARMH0011"),
         AcpiId::new("ARMHB000"),
+        AcpiId::new("QCOM0616"),
     ]);
 
     /// GENERIC's hints (`sys/amd64/conf/GENERIC.hints`): COM1 and COM2.
@@ -393,12 +404,11 @@ impl Driver for Uart {
     };
 
     fn describe(ident: &Ident) -> String {
-        let pl011 = matches!(ident, Ident::Acpi(a, _)
-            if a.hid.as_deref().is_some_and(|h| PL011.contains(&h))
-                || a.cids.iter().any(|c| PL011.contains(&c.as_str())));
         // FreeBSD probes the FIFO; every emulated and modern 16550 has one.
-        if pl011 {
+        if has_id(ident, PL011) {
             "PrimeCell UART (PL011)"
+        } else if has_id(ident, GENI) {
+            "Qualcomm GENI UART"
         } else {
             "16550 or compatible"
         }
@@ -417,13 +427,12 @@ impl Driver for Uart {
         }
         // Another 16550 in port space or memory is a terminal: its
         // registers, reset to a known state (`ns8250_bus_attach`).
-        let is_pl011 = matches!(cx.ident(), Ident::Acpi(a, _)
-            if a.hid.as_deref().is_some_and(|h| PL011.contains(&h)));
+        let other = has_id(cx.ident(), PL011) || has_id(cx.ident(), GENI);
         let has_io = cx
             .resources()
             .iter()
             .any(|r| matches!(r, Resource::IoPort { .. }));
-        let regs = if is_pl011 || TERMINALS.get().is_none() {
+        let regs = if other || TERMINALS.get().is_none() {
             None
         } else if has_io {
             Some(Regs::Io(uart_16550::Uart::init(Io(cx.io_ports(0)?))))

@@ -59,6 +59,7 @@ timers = { path = "../../drivers/time/timers" }
 # The aarch64 kernel's own, and every host build's.
 [target.'cfg(any(target_arch = "aarch64", not(target_os = "none")))'.dependencies]
 cix-sky1 = { path = "../../platform/cix/sky1/description" }
+qcom-sc8280xp = { path = "../../platform/qualcomm/sc8280xp/description" }
 cdnc-i2c = { path = "../../drivers/bus/i2c/cdnc-i2c" }
 cdns-gpio = { path = "../../drivers/gpio/cdns-gpio" }
 gpiobus = { path = "../../sys/gpio" }

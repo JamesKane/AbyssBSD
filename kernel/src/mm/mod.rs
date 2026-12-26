@@ -721,10 +721,7 @@ pub(crate) fn init(info: &BootInfo) -> Tables {
     }
 
     // The console devices, where the loader put them.
-    if let Some(m) = info.serial.get().and_then(|s| match s {
-        bootproto::Serial::Ns16550Mmio(m) | bootproto::Serial::Pl011(m) => Some(m),
-        bootproto::Serial::Ns16550Port { .. } => None,
-    }) {
+    if let Some(m) = info.serial.get().and_then(|s| s.mmio()) {
         let (va, pa, len) = page_span(m.virt, m.phys, m.size);
         map_or_die(&mut kernel, va, pa, len, Attrs::DEVICE);
     }

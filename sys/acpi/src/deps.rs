@@ -40,7 +40,7 @@ use alloc::vec::Vec;
 
 use alloc::collections::BTreeSet;
 
-use aml::resource::Resource;
+use aml::resource::{GpioKind, Resource};
 use aml::{DepRef, Interpreter, NodeId, ObjectType, RegionSpace, Value};
 use devtree::graph::{Edge, EdgeKind, Graph, Origin};
 use devtree::platform::Description;
@@ -383,37 +383,18 @@ fn provider(
     }
 }
 
-/// The system power management controller, or power engine.
-const POWER_CONTROLLER: &str = "PNP0D80";
-
-/// Whether `d` is a power management controller with no hardware of its
-/// own (no `_CRS`): methods that arrange the whole machine's idle states,
-/// which serve the devices that name it nothing. One with hardware does
-/// serve them: the Q8B's `PEP0` has clocks and power domains behind it.
-fn is_idle_controller(interp: &mut Interpreter, host: &mut dyn aml::Host, d: NodeId) -> bool {
-    let named = interp.hid(d, host).ok().flatten().as_deref() == Some(POWER_CONTROLLER)
-        || interp
-            .cids(d, host)
-            .is_ok_and(|c| c.iter().any(|c| c == POWER_CONTROLLER));
-    named && matches!(interp.crs(d, host), Ok(None))
-}
-
-/// A device's `_DEP`. It waits for what it names, except for a controller
-/// of idle states only: a driver for that, if there is one, goes first, but
-/// the device works without. The OptiPlex 3060's USB, SATA and
-/// graphics name it. (FreeBSD does not read `_DEP`; its `acpi_spmc` only
-/// enters and leaves idle states.)
+/// A device's `_DEP`: what should start before it (ACPI 6.5 §6.5.8, a hint
+/// for the order). It attaches after what it names has settled, whatever
+/// became of that, since FreeBSD does not read `_DEP` and attaches the device
+/// in any case. What is named often has no driver: the OptiPlex 3060's USB,
+/// SATA and graphics name Intel's power engine, and the Q8B's USB and PCIe
+/// name Qualcomm's. A device that cannot work without another's driver has a
+/// stricter edge from elsewhere: a resource source, a power resource, a
+/// platform's description, or its driver's own `Wait`.
 fn dep(interp: &mut Interpreter, host: &mut dyn aml::Host, d: NodeId, out: &mut FirmwareDeps) {
     for r in interp.dep(d, host).unwrap_or_default() {
         match r {
-            DepRef::Resolved(s) => {
-                let kind = if is_idle_controller(interp, host, s) {
-                    EdgeKind::Settle
-                } else {
-                    EdgeKind::Required
-                };
-                out.edge(s, d, kind, Via::Dep);
-            }
+            DepRef::Resolved(s) => out.edge(s, d, EdgeKind::Settle, Via::Dep),
             DepRef::Unresolved(name) => out.unresolved(d, Via::Dep, name),
         }
     }
@@ -426,6 +407,15 @@ fn resource_sources(
     out: &mut FirmwareDeps,
 ) {
     let crs = interp.crs(d, host).ok().flatten().unwrap_or_default();
+    // A pin's interrupt beside one wired to the interrupt controller is an
+    // extra, as a wake signal is (the Q8B's console UART has one on its own
+    // receive line): the pin's controller goes first, but a device whose
+    // interrupt works does not wait for a driver that may not exist.
+    let wired = crs.iter().any(|r| match r {
+        Resource::Irq(_) => true,
+        Resource::ExtendedIrq(e) => e.source.is_none(),
+        _ => false,
+    });
     for r in &crs {
         let (via, name, group) = match r {
             Resource::ExtendedIrq(e) => match &e.source {
@@ -444,7 +434,14 @@ fn resource_sources(
             out.unresolved(d, via, name.clone());
             continue;
         };
-        out.edge(s, d, EdgeKind::Required, via.clone());
+        let extra =
+            wired && matches!(r, Resource::Gpio(g) if matches!(g.kind, GpioKind::Interrupt { .. }));
+        let kind = if extra {
+            EdgeKind::Settle
+        } else {
+            EdgeKind::Required
+        };
+        out.edge(s, d, kind, via.clone());
         // A pin group is named by the label of one of the controller's
         // `PinGroup` descriptors.
         if let Some(label) = group

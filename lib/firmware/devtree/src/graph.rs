@@ -20,8 +20,8 @@ use alloc::vec::Vec;
 /// What an edge holds the consumer to (docs/drivers/model.md §6.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EdgeKind {
-    /// The consumer cannot attach until the supplier has (`_DEP`, a
-    /// `GpioInt`).
+    /// The consumer cannot attach until the supplier has (the
+    /// controller of a `GpioIo` or a serial bus).
     Required,
     /// The consumer attaches regardless and is told when the supplier
     /// appears.
@@ -38,7 +38,8 @@ pub enum EdgeKind {
     /// failed, or matched by no driver. Then it attaches whatever the
     /// outcome. Ordered as [`EdgeKind::Required`] while the supplier is
     /// attached (an IOMMU and the devices it translates: they run
-    /// untranslated if it does not attach; docs/drivers/iommu.md §4.3).
+    /// untranslated if it does not attach; docs/drivers/iommu.md §4.3; what a
+    /// `_DEP` names).
     Settle,
 }
 

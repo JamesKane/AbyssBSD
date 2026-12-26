@@ -129,6 +129,9 @@ Hardware is in the driver, policy in the framework, and driver crates hold no `u
 - Resources: memory `0x20000` and four IRQs (event, PRI, sync, gerror), edge, active high (ACPI
   gives no trigger). They are added only if all four GSIVs route; an SMMU signalling by MSI then
   fails to claim them and its consumers go untranslated.
+- A unit the firmware lists but keeps for itself gets no child, its registers are not read, and its
+  consumers go untranslated. Nothing in the table marks one, so the platform names it
+  (`PlatformSource::kept_smmus`): the SC8280XP's PCIe SMMUv3, which Qualcomm's hypervisor owns.
 - Attach claims memory and the event, sync and gerror lines; sync has no handler. Probe accepts
   architecture model 0 only. The announce line is `smmuN: <ARM System Memory Management Unit> on
   acpi0` (no resource list, unlike FreeBSD). Nothing becomes a child of an `smmu`.
