@@ -60,7 +60,7 @@ use crate::signal::{Signals, ThreadSignals};
 use crate::uthread::{Name, UserThread};
 use hal::frame::UserFrame;
 use process::family::{Collected, Collector, Family, Life, Untraceable, Wait};
-use process::job::{Alone, Debugged, Job, Report, Resumed};
+use process::job::{Alone, Changed, Debugged, Job, Report, Resumed};
 pub(crate) use process::job::{Mode, Suspension};
 
 /// The highest pid (`PID_MAX`); allocation wraps to 2 past it.
@@ -2268,11 +2268,12 @@ impl Process {
         }
     }
 
-    /// Interrupts every thread but `except`, for each to look at its
-    /// suspension: at the boundary, in a sleep, or waiting for a `vfork`.
+    /// Interrupts every thread but `except` and those a stop holds already,
+    /// for each to look at its suspension: at the boundary, in a sleep, or
+    /// waiting for a `vfork`.
     fn suspend_threads(&self, except: Option<&UserThread>) {
         self.each_thread(|o| {
-            if except.is_none_or(|t| o.tid() != t.tid()) {
+            if except.is_none_or(|t| o.tid() != t.tid()) && !o.is_held() {
                 o.interrupt(crate::signal::AST_SUSPEND);
             }
             true
@@ -2356,6 +2357,8 @@ impl Process {
             // (`P_PPTRACE` goes with `P_PPWAIT`).
             self.trace.lock().pptrace = false;
             self.release_parent();
+            // Stop signals waited for this (`signotify` in `do_execve`).
+            crate::signal::recheck(&me);
         } else if Arc::strong_count(&old) > 1 {
             // Another CPU still has it loaded: empty it now, so its memory
             // does not wait for that CPU to load another.
@@ -2627,6 +2630,12 @@ impl Process {
             let threads = self.threads.lock().len();
             job.changed(threads)
         };
+        self.tell_changed(changed);
+    }
+
+    /// Tells the parent of a stop that is complete, and the thread that
+    /// wants to be alone to look again. The caller holds no lock.
+    fn tell_changed(&self, changed: Changed) {
         if let Some(stop) = changed.tell {
             // A traced process's stops are its debugger's (`CLD_TRAPPED`).
             let code = if stop.trace || self.is_traced() {
@@ -2678,19 +2687,62 @@ impl Process {
     /// Ends any stop (`ptrace_unsuspend`): every thread goes on, those
     /// its debugger holds excepted.
     pub(crate) fn end_stop(&self) {
-        self.job.lock().end_stop();
-        self.stop_wait.wake_all();
-    }
-
-    /// Starts a stop for `sig` (the caller then parks): every other thread
-    /// is told to park too.
-    pub(crate) fn begin_stop(&self, t: &UserThread, sig: u32) {
         {
             let mut job = self.job.lock();
-            self.suspending.store(true, Ordering::Relaxed);
-            job.begin_stop(sig, false);
+            job.end_stop();
+            self.release_holds(&mut job);
         }
-        self.suspend_threads(Some(t));
+        self.stop_wait.wake_all();
+        // One its debugger holds (`PT_SUSPEND`) parks by itself instead.
+        if self.is_traced() {
+            self.each_thread(|t| {
+                if t.dbg.has(crate::ptrace::tdb::SUSPEND) {
+                    t.interrupt(crate::signal::AST_SUSPEND);
+                }
+                true
+            });
+        }
+    }
+
+    /// Ends the holds a stop has on threads asleep; `stop_wait` is to be
+    /// woken.
+    fn release_holds(&self, job: &mut Job) {
+        for t in self.threads.lock().iter() {
+            if t.release() {
+                job.unpark();
+            }
+        }
+    }
+
+    /// Starts a stop for `sig`, unless the process has begun to exit or
+    /// does not run yet: threads asleep are held where they are, and count
+    /// as parked at once (`sig_suspend_threads`).
+    /// [`Self::stop_begun`] follows, with nothing locked.
+    #[must_use]
+    pub(crate) fn begin_stop(&self, sig: u32) -> Option<Changed> {
+        let mut job = self.job.lock();
+        // Read with `job` locked: `exit` sets it before it ends any stop.
+        if self.life.load(Ordering::Acquire) != Life::Running as u8 {
+            return None;
+        }
+        self.suspending.store(true, Ordering::Relaxed);
+        job.begin_stop(sig, false);
+        let threads = self.threads.lock();
+        if job.may_hold() {
+            for t in threads.iter() {
+                if t.hold() {
+                    job.park();
+                }
+            }
+        }
+        Some(job.changed(threads.len()))
+    }
+
+    /// After [`Self::begin_stop`]: the threads it found awake, but `t`, are
+    /// told to park, and the parent hears of the stop if there were none.
+    pub(crate) fn stop_begun(&self, t: Option<&UserThread>, changed: Changed) {
+        self.suspend_threads(t);
+        self.tell_changed(changed);
     }
 
     /// Makes the current thread `t` the process's only running one
@@ -2708,6 +2760,9 @@ impl Process {
                 Alone::Another => return Err(Errno::ERESTART),
                 Alone::Wait => self.suspending.store(true, Ordering::Relaxed),
             }
+            // Those a stop holds in a sleep come to the boundary too
+            // (`weed_inhib`).
+            self.release_holds(&mut job);
         }
         // Parked threads look again (to leave, for `Exit`); the others
         // come to the boundary.
@@ -2784,6 +2839,9 @@ impl Process {
             family.leaving(self.pid);
             self.set_life(Life::Leaving);
         }
+        // Nor does a signal from now on (`P_STOPPED_SIG` cleared as
+        // `P_WEXIT` is set).
+        self.end_stop();
         // Its asynchronous I/O is cancelled or waited for while its
         // memory is still there (`aio_proc_rundown`).
         crate::aio::rundown(s, self);
@@ -3085,7 +3143,12 @@ impl Process {
 
     /// Ends a stop for `sig`, `SIGCONT` or `SIGKILL`.
     pub(crate) fn resume(&self, sig: u32) -> Resumed {
-        let resumed = self.job.lock().resume(sig);
+        let resumed = {
+            let mut job = self.job.lock();
+            let resumed = job.resume(sig);
+            self.release_holds(&mut job);
+            resumed
+        };
         if resumed != Resumed::No {
             self.stop_wait.wake_all();
         }

@@ -5,10 +5,12 @@
  *
  * jobnews: checks what a parent hears of a child's stops and continues,
  * as FreeBSD's kern_sig.c and kern_exit.c have it: a stop once every
- * thread has stopped, one waiting for its vfork child included; a
+ * thread has stopped, one waiting for its vfork child included, and at
+ * once if they are asleep, whose sleeps go on afterwards; a
  * continue only of a stop that was complete; neither the continue nor
  * its SIGCHLD once another stop signal was sent; and nothing of the
- * continue that SIGKILL makes. And what orphans a process group
+ * continue that SIGKILL makes. A vfork child does not stop before its
+ * parent runs again. And what orphans a process group
  * (kern_proc.c): not its making, so the terminal's stop signal stops the
  * leader of a new session; but its only member with a parent outside
  * leaving it, for another group too. Stopped members are then hung up.
@@ -17,6 +19,8 @@
  */
 
 #include <sys/param.h>
+#include <sys/filio.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/sysctl.h>
 #include <sys/uio.h>
@@ -53,6 +57,7 @@ on_signal(int sig)
 static struct {
 	atomic_int go;
 	atomic_int reads;
+	atomic_int pid;
 } *shared;
 
 static const struct timespec tick = { 0, 1000000 };
@@ -367,6 +372,162 @@ new_session(void)
 	end(pid);
 }
 
+/* Until its one thread is asleep in a sleep a signal ends. */
+static void
+until_asleep(pid_t pid)
+{
+	struct kinfo_proc kp;
+	size_t len;
+	int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+
+	for (;;) {
+		len = sizeof(kp);
+		if (sysctl(mib, 4, &kp, &len, NULL, 0) == 0 && len != 0 &&
+		    kp.ki_stat == SSLEEP && (kp.ki_tdflags & TDF_SINTR) != 0)
+			return;
+		nanosleep(&tick, NULL);
+	}
+}
+
+/*
+ * A process asleep is stopped when kill() returns, and its parent has been
+ * told, so a continue right after it is one.
+ */
+static void
+at_once(void)
+{
+	pid_t pid = sleeper();
+	int st;
+
+	until_asleep(pid);
+	for (int i = 0; i < 100 && failures == 0; i++) {
+		CHECK(kill(pid, SIGSTOP) == 0);
+		CHECK(sigchld() == CLD_STOPPED);
+		st = news(pid, WUNTRACED | WNOWAIT);
+		CHECK(st != -1 && WIFSTOPPED(st) && WSTOPSIG(st) == SIGSTOP);
+		CHECK(kill(pid, SIGCONT) == 0);
+		CHECK(sigchld() == CLD_CONTINUED);
+		CHECK(news(pid, WUNTRACED) == -1);
+		st = news(pid, WCONTINUED);
+		CHECK(st != -1 && WIFCONTINUED(st));
+	}
+	end(pid);
+}
+
+/* What ends the sleep of a stopped process has no effect before it goes on. */
+static void
+woken_stopped(void)
+{
+	pid_t pid;
+	int fds[2], n;
+	char c;
+
+	CHECK(pipe(fds) == 0);
+	atomic_store(&shared->go, 0);
+	if ((pid = fork()) == 0) {
+		if (read(fds[0], &c, 1) == 1)
+			atomic_store(&shared->go, 1);
+		for (;;)
+			pause();
+	}
+	until_asleep(pid);
+	/* It sleeps on after a stop. */
+	CHECK(kill(pid, SIGSTOP) == 0);
+	CHECK(kill(pid, SIGCONT) == 0);
+	until_asleep(pid);
+	CHECK(kill(pid, SIGSTOP) == 0);
+	CHECK(write(fds[1], "x", 1) == 1);
+	for (int i = 0; i < 20; i++)
+		nanosleep(&tick, NULL);
+	CHECK(ioctl(fds[0], FIONREAD, &n) == 0 && n == 1);
+	CHECK(atomic_load(&shared->go) == 0);
+	CHECK(kill(pid, SIGCONT) == 0);
+	while (atomic_load(&shared->go) == 0)
+		nanosleep(&tick, NULL);
+	end(pid);
+	close(fds[0]);
+	close(fds[1]);
+}
+
+static void
+on_usr1(int sig)
+{
+	(void)sig;
+	atomic_store(&shared->go, 1);
+}
+
+/* A signal to handle ends the sleep once the process goes on. */
+static void
+signalled_stopped(void)
+{
+	pid_t pid;
+
+	atomic_store(&shared->go, 0);
+	if ((pid = fork()) == 0) {
+		struct sigaction sa = { .sa_handler = on_usr1 };
+
+		sigaction(SIGUSR1, &sa, NULL);
+		if (pause() == -1 && errno == EINTR &&
+		    atomic_load(&shared->go) == 1)
+			atomic_store(&shared->go, 2);
+		for (;;)
+			pause();
+	}
+	until_asleep(pid);
+	CHECK(kill(pid, SIGSTOP) == 0);
+	CHECK(kill(pid, SIGUSR1) == 0);
+	for (int i = 0; i < 20; i++)
+		nanosleep(&tick, NULL);
+	CHECK(atomic_load(&shared->go) == 0);
+	CHECK(kill(pid, SIGCONT) == 0);
+	while (atomic_load(&shared->go) != 2)
+		nanosleep(&tick, NULL);
+	end(pid);
+}
+
+/* A vfork child stops once it no longer borrows its parent's memory. */
+static void
+vfork_child(void)
+{
+	int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1 };
+	char self[MAXPATHLEN];
+	size_t len = sizeof(self);
+	pid_t pid, child;
+	int running;
+
+	CHECK(sysctl(mib, 4, self, &len, NULL, 0) == 0);
+
+	atomic_store(&shared->go, 0);
+	if ((pid = fork()) == 0) {
+		if (vfork() == 0) {
+			atomic_store(&shared->pid, getpid());
+			atomic_store(&shared->go, 1);
+			while (atomic_load(&shared->go) == 1)
+				nanosleep(&tick, NULL);
+			execl(self, self, "wait", NULL);
+			atomic_store(&shared->go, 3);
+			_exit(1);
+		}
+		for (;;)
+			pause();
+	}
+	while (atomic_load(&shared->go) == 0)
+		nanosleep(&tick, NULL);
+	child = atomic_load(&shared->pid);
+	CHECK(kill(child, SIGSTOP) == 0);
+	for (int i = 0; i < 20; i++)
+		nanosleep(&tick, NULL);
+	CHECK((look(child, &running) & P_STOPPED_SIG) == 0);
+	atomic_store(&shared->go, 2);
+	for (int i = 0; i < 5000 &&
+	    (look(child, &running) & P_STOPPED_SIG) == 0; i++)
+		nanosleep(&tick, NULL);
+	CHECK((look(child, &running) & P_STOPPED_SIG) != 0);
+	CHECK(atomic_load(&shared->go) == 2);
+	CHECK(kill(child, SIGKILL) == 0);
+	end(pid);
+}
+
 static volatile sig_atomic_t hangups;
 
 static void
@@ -425,9 +586,14 @@ left_behind(void)
 } while (0)
 
 int
-main(void)
+main(int argc, char *argv[] __unused)
 {
 
+	if (argc > 1) {
+		alarm(60);
+		for (;;)
+			pause();
+	}
 	setvbuf(stdout, NULL, _IONBF, 0);
 	shared = mmap(NULL, PAGE_SIZE, PROT_READ | PROT_WRITE,
 	    MAP_ANON | MAP_SHARED, -1, 0);
@@ -437,6 +603,10 @@ main(void)
 	/* Ignored, it would not wait. */
 	mask(SIG_BLOCK, SIGCHLD);
 	signal(SIGCHLD, on_signal);
+	RUN(at_once());
+	RUN(woken_stopped());
+	RUN(signalled_stopped());
+	RUN(vfork_child());
 	RUN(withdrawn());
 	RUN(killed());
 	RUN(last_thread());
