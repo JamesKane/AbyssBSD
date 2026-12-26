@@ -8,14 +8,7 @@ use abi::time::{Timespec, Timeval, clock};
 use sched::Sleepable;
 
 use super::{SysResult, int, process};
-use crate::uaccess::{Plain, UserPtr};
-
-// SAFETY: integers only, no padding.
-unsafe impl Plain for Timespec {}
-// SAFETY: as above.
-unsafe impl Plain for Timeval {}
-// SAFETY: as above.
-unsafe impl Plain for Rlimit {}
+use crate::uaccess::UserPtr;
 
 const NANOS: u64 = 1_000_000_000;
 

@@ -58,14 +58,9 @@ use core::ptr;
 use crate::arch::trap::TrapFrame;
 use crate::proc::{Exit, Mode, Process, Suspension};
 use crate::time::Wait;
-use crate::uaccess::{Plain, UserPtr};
+use crate::uaccess::UserPtr;
 use crate::uthread::UserThread;
 use hal::frame::UserFrame;
-
-// SAFETY: integers only, padding explicit (`abi-check` holds the C layout).
-unsafe impl Plain for Siginfo {}
-// SAFETY: as above.
-unsafe impl Plain for StackT {}
 
 /// `ast` work bits: signals to look at, and a frame the kernel rewrote
 /// (amd64 must then return with `iretq`, which restores every register).

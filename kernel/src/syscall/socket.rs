@@ -31,10 +31,7 @@ use crate::fs::file::{File, FileKind};
 use crate::fs::socket::SocketFile;
 use crate::fs::uio::UserIo;
 use crate::fs::{At, Walk};
-use crate::uaccess::{self, Plain, UserPtr};
-
-// SAFETY: integers, the padding explicit fields.
-unsafe impl Plain for Msghdr {}
+use crate::uaccess::{self, UserPtr};
 
 /// Where `sun_path` starts in a `struct sockaddr_un`.
 const SUN_PATH: usize = 2;

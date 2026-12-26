@@ -22,16 +22,7 @@ use abi::procctl::*;
 use super::{SysResult, int, process};
 use crate::cred::Priv;
 use crate::proc::{Process, p2};
-use crate::uaccess::{self, Plain, UserPtr};
-
-// SAFETY: integers and an address, no padding (`abi-check`).
-unsafe impl Plain for ReaperStatus {}
-// SAFETY: as above.
-unsafe impl Plain for ReaperPidinfo {}
-// SAFETY: as above.
-unsafe impl Plain for ReaperPids {}
-// SAFETY: as above.
-unsafe impl Plain for ReaperKill {}
+use crate::uaccess::{self, UserPtr};
 
 /// What a command takes and gives (`procctl_cmd_info`).
 #[derive(Clone, Copy)]

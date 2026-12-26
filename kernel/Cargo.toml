@@ -16,6 +16,7 @@ bench = false
 ktest = ["arch-x86_64/ktest", "dep:panthor-driver"]
 
 [dependencies]
+plain = { path = "../lib/base/plain" }
 # A module in a shipped kernel (docs/drivers/modules.md §5.1); the tests attach it to a test device.
 panthor-driver = { path = "../drivers/gpu/arm/panthor/driver", optional = true }
 export = { path = "../lib/base/export" }

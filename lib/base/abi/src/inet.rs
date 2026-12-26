@@ -47,16 +47,18 @@ pub struct SockaddrIn {
     pub sin_zero: [u8; 8],
 }
 
-/// `struct sockaddr_in6`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SockaddrIn6 {
-    pub sin6_len: u8,
-    pub sin6_family: u8,
-    pub sin6_port: [u8; 2],
-    pub sin6_flowinfo: u32,
-    pub sin6_addr: [u8; 16],
-    pub sin6_scope_id: u32,
+plain::plain! {
+    /// `struct sockaddr_in6`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SockaddrIn6 {
+        pub sin6_len: u8,
+        pub sin6_family: u8,
+        pub sin6_port: [u8; 2],
+        pub sin6_flowinfo: u32,
+        pub sin6_addr: [u8; 16],
+        pub sin6_scope_id: u32,
+    }
 }
 
 /// `IPPROTO_IP` options.
@@ -223,146 +225,160 @@ pub mod ss {
 /// four bytes.
 pub type DependAddr = [u8; 16];
 
-/// `struct in_endpoints`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct InEndpoints {
-    pub ie_fport: [u8; 2],
-    pub ie_lport: [u8; 2],
-    pub ie_dependfaddr: DependAddr,
-    pub ie_dependladdr: DependAddr,
-    pub ie6_zoneid: u32,
+plain::plain! {
+    /// `struct in_endpoints`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct InEndpoints {
+        pub ie_fport: [u8; 2],
+        pub ie_lport: [u8; 2],
+        pub ie_dependfaddr: DependAddr,
+        pub ie_dependladdr: DependAddr,
+        pub ie6_zoneid: u32,
+    }
 }
 
-/// `struct in_conninfo`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct InConninfo {
-    pub inc_flags: u8,
-    pub inc_len: u8,
-    pub inc_fibnum: u16,
-    pub inc_ie: InEndpoints,
+plain::plain! {
+    /// `struct in_conninfo`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct InConninfo {
+        pub inc_flags: u8,
+        pub inc_len: u8,
+        pub inc_fibnum: u16,
+        pub inc_ie: InEndpoints,
+    }
 }
 
-/// `struct xsockbuf`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Xsockbuf {
-    pub sb_cc: u32,
-    pub sb_hiwat: u32,
-    pub sb_mbcnt: u32,
-    pub sb_spare0: u32,
-    pub sb_spare1: u32,
-    pub sb_mbmax: u32,
-    pub sb_lowat: i32,
-    pub sb_timeo: i32,
-    pub sb_flags: i16,
-    pub _pad: u16,
+plain::plain! {
+    /// `struct xsockbuf`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Xsockbuf {
+        pub sb_cc: u32,
+        pub sb_hiwat: u32,
+        pub sb_mbcnt: u32,
+        pub sb_spare0: u32,
+        pub sb_spare1: u32,
+        pub sb_mbmax: u32,
+        pub sb_lowat: i32,
+        pub sb_timeo: i32,
+        pub sb_flags: i16,
+        pub _pad: u16,
+    }
 }
 
-/// `struct xsocket`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Xsocket {
-    pub xso_len: u64,
-    pub xso_so: u64,
-    pub so_pcb: u64,
-    pub so_oobmark: u64,
-    pub so_splice_so: u64,
-    pub so_spare64: [i64; 7],
-    pub xso_protocol: i32,
-    pub xso_family: i32,
-    pub so_qlen: u32,
-    pub so_incqlen: u32,
-    pub so_qlimit: u32,
-    pub so_pgid: i32,
-    pub so_uid: u32,
-    pub so_fibnum: i32,
-    pub so_spare32: [i32; 7],
-    pub so_type: i16,
-    pub so_options: i16,
-    pub so_linger: i16,
-    pub so_state: i16,
-    pub so_timeo: i16,
-    pub so_error: u16,
-    pub so_rcv: Xsockbuf,
-    pub so_snd: Xsockbuf,
+plain::plain! {
+    /// `struct xsocket`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Xsocket {
+        pub xso_len: u64,
+        pub xso_so: u64,
+        pub so_pcb: u64,
+        pub so_oobmark: u64,
+        pub so_splice_so: u64,
+        pub so_spare64: [i64; 7],
+        pub xso_protocol: i32,
+        pub xso_family: i32,
+        pub so_qlen: u32,
+        pub so_incqlen: u32,
+        pub so_qlimit: u32,
+        pub so_pgid: i32,
+        pub so_uid: u32,
+        pub so_fibnum: i32,
+        pub so_spare32: [i32; 7],
+        pub so_type: i16,
+        pub so_options: i16,
+        pub so_linger: i16,
+        pub so_state: i16,
+        pub so_timeo: i16,
+        pub so_error: u16,
+        pub so_rcv: Xsockbuf,
+        pub so_snd: Xsockbuf,
+    }
 }
 
-/// `struct xinpcb`.
-#[repr(C, align(8))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Xinpcb {
-    pub xi_len: u64,
-    pub xi_socket: Xsocket,
-    pub inp_inc: InConninfo,
-    pub _pad0: u32,
-    pub inp_gencnt: u64,
-    pub inp_spare64: [i64; 5],
-    pub inp_flow: u32,
-    pub inp_flowid: u32,
-    pub inp_flowtype: u32,
-    pub inp_flags: i32,
-    pub inp_flags2: i32,
-    pub inp_unused: u32,
-    pub in6p_cksum: i32,
-    pub inp_spare32: [i32; 4],
-    pub in6p_hops: u16,
-    pub inp_ip_tos: u8,
-    pub pad8: i8,
-    pub inp_vflag: u8,
-    pub inp_ip_ttl: u8,
-    pub inp_ip_p: u8,
-    pub inp_ip_minttl: u8,
-    pub inp_spare8: [i8; 4],
+plain::plain! {
+    /// `struct xinpcb`.
+    #[repr(C, align(8))]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Xinpcb {
+        pub xi_len: u64,
+        pub xi_socket: Xsocket,
+        pub inp_inc: InConninfo,
+        pub _pad0: u32,
+        pub inp_gencnt: u64,
+        pub inp_spare64: [i64; 5],
+        pub inp_flow: u32,
+        pub inp_flowid: u32,
+        pub inp_flowtype: u32,
+        pub inp_flags: i32,
+        pub inp_flags2: i32,
+        pub inp_unused: u32,
+        pub in6p_cksum: i32,
+        pub inp_spare32: [i32; 4],
+        pub in6p_hops: u16,
+        pub inp_ip_tos: u8,
+        pub pad8: i8,
+        pub inp_vflag: u8,
+        pub inp_ip_ttl: u8,
+        pub inp_ip_p: u8,
+        pub inp_ip_minttl: u8,
+        pub inp_spare8: [i8; 4],
+    }
 }
 
-/// `struct xinpgen`: the record before and after a pcb list.
-#[repr(C, align(8))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Xinpgen {
-    pub xig_len: u64,
-    pub xig_count: u32,
-    pub _xig_spare32: u32,
-    pub xig_gen: u64,
-    pub xig_sogen: u64,
-    pub _xig_spare64: [u64; 4],
+plain::plain! {
+    /// `struct xinpgen`: the record before and after a pcb list.
+    #[repr(C, align(8))]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Xinpgen {
+        pub xig_len: u64,
+        pub xig_count: u32,
+        pub _xig_spare32: u32,
+        pub xig_gen: u64,
+        pub xig_sogen: u64,
+        pub _xig_spare64: [u64; 4],
+    }
 }
 
-/// `struct xtcpcb`.
-#[repr(C, align(8))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Xtcpcb {
-    pub xt_len: u64,
-    pub xt_inp: Xinpcb,
-    pub xt_stack: [u8; tcp::TCP_FUNCTION_NAME_LEN_MAX],
-    pub xt_logid: [u8; tcp::TCP_LOG_ID_LEN],
-    pub xt_cc: [u8; tcp::TCP_CA_NAME_MAX],
-    pub spare64: [i64; 6],
-    pub t_state: i32,
-    pub t_flags: u32,
-    pub t_sndzerowin: i32,
-    pub t_sndrexmitpack: i32,
-    pub t_rcvoopack: i32,
-    pub t_rcvtime: i32,
-    pub tt_rexmt: i32,
-    pub tt_persist: i32,
-    pub tt_keep: i32,
-    pub tt_2msl: i32,
-    pub tt_delack: i32,
-    pub t_logstate: i32,
-    pub t_snd_cwnd: u32,
-    pub t_snd_ssthresh: u32,
-    pub t_maxseg: u32,
-    pub t_rcv_wnd: u32,
-    pub t_snd_wnd: u32,
-    pub xt_ecn: u32,
-    pub t_dsack_bytes: u32,
-    pub t_dsack_tlp_bytes: u32,
-    pub t_dsack_pack: u32,
-    pub xt_encaps_port: u16,
-    pub spare16: i16,
-    pub spare32: [i32; 22],
+plain::plain! {
+    /// `struct xtcpcb`.
+    #[repr(C, align(8))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Xtcpcb {
+        pub xt_len: u64,
+        pub xt_inp: Xinpcb,
+        pub xt_stack: [u8; tcp::TCP_FUNCTION_NAME_LEN_MAX],
+        pub xt_logid: [u8; tcp::TCP_LOG_ID_LEN],
+        pub xt_cc: [u8; tcp::TCP_CA_NAME_MAX],
+        pub spare64: [i64; 6],
+        pub t_state: i32,
+        pub t_flags: u32,
+        pub t_sndzerowin: i32,
+        pub t_sndrexmitpack: i32,
+        pub t_rcvoopack: i32,
+        pub t_rcvtime: i32,
+        pub tt_rexmt: i32,
+        pub tt_persist: i32,
+        pub tt_keep: i32,
+        pub tt_2msl: i32,
+        pub tt_delack: i32,
+        pub t_logstate: i32,
+        pub t_snd_cwnd: u32,
+        pub t_snd_ssthresh: u32,
+        pub t_maxseg: u32,
+        pub t_rcv_wnd: u32,
+        pub t_snd_wnd: u32,
+        pub xt_ecn: u32,
+        pub t_dsack_bytes: u32,
+        pub t_dsack_tlp_bytes: u32,
+        pub t_dsack_pack: u32,
+        pub xt_encaps_port: u16,
+        pub spare16: i16,
+        pub spare32: [i32; 22],
+    }
 }
 
 impl Default for Xtcpcb {

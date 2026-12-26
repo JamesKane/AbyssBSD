@@ -31,14 +31,7 @@ use super::trap::{Cause, UserTrap};
 use super::{Delivery, FpuImage, Prepared};
 use crate::arch::TrapReport;
 use crate::arch::trap::{Trap, TrapFrame};
-use crate::uaccess::{Plain, UserPtr, copy_in, copy_out};
-
-// SAFETY: integers only, padding explicit (`abi-check` holds the C layout).
-unsafe impl Plain for McontextX86 {}
-// SAFETY: as above.
-unsafe impl Plain for Ucontext<McontextX86> {}
-// SAFETY: as above.
-unsafe impl Plain for SigframeX86 {}
+use crate::uaccess::{UserPtr, copy_in, copy_out};
 
 /// The System V red zone below the stack pointer, which a frame skips.
 const REDZONE: u64 = 128;

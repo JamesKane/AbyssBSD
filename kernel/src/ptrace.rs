@@ -36,43 +36,9 @@ use sync::SpinLock;
 
 use crate::arch::trap::TrapFrame;
 use crate::proc::Process;
-use crate::uaccess::{self, Plain, UserPtr};
+use crate::uaccess::{self, UserPtr};
 use crate::uthread::UserThread;
 use hal::frame::UserFrame;
-
-// SAFETY: integers, signal sets, and byte arrays, the padding explicit
-// (`abi-check` holds the C layouts).
-unsafe impl Plain for PtraceIoDesc {}
-// SAFETY: as above.
-unsafe impl Plain for PtraceLwpinfo {}
-// SAFETY: as above.
-unsafe impl Plain for PtraceScRet {}
-// SAFETY: integers only, no padding.
-unsafe impl Plain for PtraceChild {}
-// SAFETY: as above.
-unsafe impl Plain for PtraceVmEntry {}
-// SAFETY: as above.
-unsafe impl Plain for PtraceCoredump {}
-// SAFETY: as above.
-unsafe impl Plain for PtraceScRemote {}
-// SAFETY: as above.
-unsafe impl Plain for Reg {}
-// SAFETY: as above.
-unsafe impl Plain for Fpreg {}
-// SAFETY: as above.
-unsafe impl Plain for Dbreg {}
-// SAFETY: as above.
-unsafe impl Plain for Prstatus<Reg> {}
-// SAFETY: as above.
-unsafe impl Plain for Prpsinfo {}
-// SAFETY: as above.
-unsafe impl Plain for Thrmisc {}
-#[cfg(target_arch = "x86_64")]
-// SAFETY: as above.
-unsafe impl Plain for abi::ptrace::regs_amd64::Segbasereg {}
-#[cfg(target_arch = "aarch64")]
-// SAFETY: as above.
-unsafe impl Plain for abi::ptrace::regs_arm64::AddrMask {}
 
 /// A thread's debugging state bits (`td_dbgflags`, `TDB_*`).
 pub(crate) mod tdb {

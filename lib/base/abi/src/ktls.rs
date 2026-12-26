@@ -2,23 +2,25 @@
 //! Kernel TLS (`<sys/ktls.h>`, and the algorithm numbers of
 //! `<crypto/cryptodev.h>` it takes).
 
-/// `TCP_TXTLS_ENABLE` and `TCP_RXTLS_ENABLE`'s argument.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TlsEnable {
-    pub cipher_key: u64,
-    pub iv: u64,
-    pub auth_key: u64,
-    pub cipher_algorithm: i32,
-    pub cipher_key_len: i32,
-    pub iv_len: i32,
-    pub auth_algorithm: i32,
-    pub auth_key_len: i32,
-    pub flags: i32,
-    pub tls_vmajor: u8,
-    pub tls_vminor: u8,
-    pub rec_seq: [u8; 8],
-    pub _pad: [u8; 6],
+plain::plain! {
+    /// `TCP_TXTLS_ENABLE` and `TCP_RXTLS_ENABLE`'s argument.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct TlsEnable {
+        pub cipher_key: u64,
+        pub iv: u64,
+        pub auth_key: u64,
+        pub cipher_algorithm: i32,
+        pub cipher_key_len: i32,
+        pub iv_len: i32,
+        pub auth_algorithm: i32,
+        pub auth_key_len: i32,
+        pub flags: i32,
+        pub tls_vmajor: u8,
+        pub tls_vminor: u8,
+        pub rec_seq: [u8; 8],
+        pub _pad: [u8; 6],
+    }
 }
 
 /// The size of the argument before `rec_seq` came (`struct tls_enable_v0`).

@@ -32,70 +32,6 @@ use crate::fs::file::{File, FileKind};
 use crate::proc::Process;
 use crate::uaccess::{Plain, bytes_of};
 
-/// A type `kf_un` may be: one of the `Kf*` types.
-///
-/// # Safety
-///
-/// The type is `Plain` and [`KF_UN_SIZE`] bytes long, and a `KinfoFile`
-/// of it is [`KINFO_FILE_SIZE`] bytes, the sum of its members' sizes, so
-/// it has no padding: `kf_un` lies between an `i64` and a `u16`, and a
-/// type of another size or a stricter alignment would leave some.
-unsafe trait KfUnion: Plain {
-    /// The sizes the trait promises, checked where the type is used
-    /// ([`record`]).
-    const FITS: () =
-        assert!(size_of::<Self>() == KF_UN_SIZE && size_of::<KinfoFile<Self>>() == KINFO_FILE_SIZE);
-}
-
-// SAFETY: integers, byte arrays, and padding fields, no implicit padding
-// (each member's size is asserted in abi; `abi-check` the layout), with a
-// `kf_un` that leaves none around it (`KfUnion`).
-unsafe impl<U: KfUnion> Plain for KinfoFile<U> {}
-// SAFETY: as above.
-unsafe impl Plain for KfFile {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfFile {}
-// SAFETY: as above.
-unsafe impl Plain for KfSock {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfSock {}
-// SAFETY: as above.
-unsafe impl Plain for KfPipe {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfPipe {}
-// SAFETY: as above.
-unsafe impl Plain for KfPts {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfPts {}
-// SAFETY: as above.
-unsafe impl Plain for KfProc {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfProc {}
-// SAFETY: as above.
-unsafe impl Plain for KfEventfd {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfEventfd {}
-// SAFETY: as above.
-unsafe impl Plain for KfInotify {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfInotify {}
-// SAFETY: as above.
-unsafe impl Plain for KfTimerfd {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfTimerfd {}
-// SAFETY: as above.
-unsafe impl Plain for KfJail {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfJail {}
-// SAFETY: as above.
-unsafe impl Plain for KfKqueue {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfKqueue {}
-// SAFETY: as above.
-unsafe impl Plain for KfNone {}
-// SAFETY: 304 bytes, and no padding around it (`FITS` checks both).
-unsafe impl KfUnion for KfNone {}
-
 /// An opaque identity for an object (FreeBSD's kernel addresses, which
 /// `procstat` and `fstat` only compare).
 fn identity<T>(x: &T) -> u64 {
@@ -145,8 +81,11 @@ const NO_RIGHTS: CapRights = CapRights {
     ],
 };
 
-fn record<U: KfUnion>(fd: i32, fflags: u32) -> Box<KinfoFile<U>> {
-    let () = U::FITS;
+fn record<U>(fd: i32, fflags: u32) -> Box<KinfoFile<U>>
+where
+    KinfoFile<U>: Plain,
+{
+    const { assert!(size_of::<KinfoFile<U>>() == KINFO_FILE_SIZE) };
     let mut k: Box<KinfoFile<U>> = zeroed();
     k.kf_cap_rights = NO_RIGHTS;
     k.kf_structsize = i32::try_from(KINFO_FILE_SIZE).unwrap_or(0);
@@ -202,7 +141,10 @@ pub(crate) fn vnode_kinfo(
     clippy::boxed_local,
     reason = "a kilobyte and more: kept off the stack"
 )]
-fn finish<U: KfUnion>(mut k: Box<KinfoFile<U>>, packed: bool) -> Vec<u8> {
+fn finish<U>(mut k: Box<KinfoFile<U>>, packed: bool) -> Vec<u8>
+where
+    KinfoFile<U>: Plain,
+{
     let path_at = core::mem::offset_of!(KinfoFile<KfNone>, kf_path);
     let len = if packed {
         let n = k.kf_path.iter().position(|&b| b == 0).unwrap_or(PATH_MAX);

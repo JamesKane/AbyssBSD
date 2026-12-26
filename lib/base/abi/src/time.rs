@@ -4,14 +4,16 @@
 /// `time_t`: 64-bit on every architecture AbyssBSD supports.
 pub type TimeT = i64;
 
-/// `struct timespec`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Timespec {
-    /// Seconds.
-    pub tv_sec: TimeT,
-    /// Nanoseconds, 0 to 999 999 999 (C type `long`).
-    pub tv_nsec: i64,
+plain::plain! {
+    /// `struct timespec`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Timespec {
+        /// Seconds.
+        pub tv_sec: TimeT,
+        /// Nanoseconds, 0 to 999 999 999 (C type `long`).
+        pub tv_nsec: i64,
+    }
 }
 
 impl Timespec {
@@ -35,13 +37,15 @@ impl Timespec {
     }
 }
 
-/// `struct timeval`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Timeval {
-    pub tv_sec: TimeT,
-    /// Microseconds (C type `suseconds_t`, a `long`).
-    pub tv_usec: i64,
+plain::plain! {
+    /// `struct timeval`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Timeval {
+        pub tv_sec: TimeT,
+        /// Microseconds (C type `suseconds_t`, a `long`).
+        pub tv_usec: i64,
+    }
 }
 
 impl Timeval {

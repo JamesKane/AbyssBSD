@@ -51,10 +51,6 @@ use crate::uaccess::Plain;
 use crate::usage::{process_usage, thread_usage};
 use crate::uthread::UserThread;
 
-// SAFETY: integers, signal sets, timevals, and byte arrays, with no
-// padding (abi's `no_implicit_padding` test; `abi-check` the layout).
-unsafe impl Plain for KinfoProc {}
-
 /// Copies `src` into a NUL-terminated field.
 pub(crate) fn text(dst: &mut [u8], src: &[u8]) {
     let n = src.len().min(dst.len() - 1);

@@ -37,6 +37,14 @@
 //! }
 //! ```
 //!
+//! So are fields that are not always there, which could be counted for it:
+//!
+//! ```compile_fail,E0026
+//! regs::device_shared! {
+//!     pub struct Maybe { pub a: u8, #[cfg(any())] pub b: [u8; 3], pub c: u32 }
+//! }
+//! ```
+//!
 //! So are field types a device could set to an invalid value:
 //!
 //! ```compile_fail,E0277
@@ -97,6 +105,13 @@ macro_rules! device_shared {
             // Every field is device-shareable...
             const fn shareable<T: $crate::DeviceShared>() {}
             $(shareable::<$ty>();)*
+            // ...is the struct's, once and of that type, whatever a `cfg`
+            // left out...
+            #[allow(dead_code, clippy::large_types_passed_by_value)]
+            fn fields(v: $name) {
+                let $name { $($field),* } = v;
+                $(let _: $ty = $field;)*
+            }
             // ...and nothing sits between them: no padding.
             assert!(
                 ::core::mem::size_of::<$name>() == 0 $(+ ::core::mem::size_of::<$ty>())*,

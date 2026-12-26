@@ -88,47 +88,55 @@ pub const PROC_LOGSIGEXIT_CTL_NOFORCE: i32 = 1;
 pub const PROC_LOGSIGEXIT_CTL_FORCE_ENABLE: i32 = 2;
 pub const PROC_LOGSIGEXIT_CTL_FORCE_DISABLE: i32 = 3;
 
-/// `struct procctl_reaper_status`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(C)]
-pub struct ReaperStatus {
-    pub rs_flags: u32,
-    pub rs_children: u32,
-    pub rs_descendants: u32,
-    pub rs_reaper: i32,
-    pub rs_pid: i32,
-    pub rs_pad0: [u32; 15],
+plain::plain! {
+    /// `struct procctl_reaper_status`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    #[repr(C)]
+    pub struct ReaperStatus {
+        pub rs_flags: u32,
+        pub rs_children: u32,
+        pub rs_descendants: u32,
+        pub rs_reaper: i32,
+        pub rs_pid: i32,
+        pub rs_pad0: [u32; 15],
+    }
 }
 
-/// `struct procctl_reaper_pidinfo`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(C)]
-pub struct ReaperPidinfo {
-    pub pi_pid: i32,
-    pub pi_subtree: i32,
-    pub pi_flags: u32,
-    pub pi_pad0: [u32; 15],
+plain::plain! {
+    /// `struct procctl_reaper_pidinfo`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    #[repr(C)]
+    pub struct ReaperPidinfo {
+        pub pi_pid: i32,
+        pub pi_subtree: i32,
+        pub pi_flags: u32,
+        pub pi_pad0: [u32; 15],
+    }
 }
 
-/// `struct procctl_reaper_pids`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(C)]
-pub struct ReaperPids {
-    pub rp_count: u32,
-    pub rp_pad0: [u32; 15],
-    pub rp_pids: u64,
+plain::plain! {
+    /// `struct procctl_reaper_pids`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    #[repr(C)]
+    pub struct ReaperPids {
+        pub rp_count: u32,
+        pub rp_pad0: [u32; 15],
+        pub rp_pids: u64,
+    }
 }
 
-/// `struct procctl_reaper_kill`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(C)]
-pub struct ReaperKill {
-    pub rk_sig: i32,
-    pub rk_flags: u32,
-    pub rk_subtree: i32,
-    pub rk_killed: u32,
-    pub rk_fpid: i32,
-    pub rk_pad0: [u32; 15],
+plain::plain! {
+    /// `struct procctl_reaper_kill`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    #[repr(C)]
+    pub struct ReaperKill {
+        pub rk_sig: i32,
+        pub rk_flags: u32,
+        pub rk_subtree: i32,
+        pub rk_killed: u32,
+        pub rk_fpid: i32,
+        pub rk_pad0: [u32; 15],
+    }
 }
 
 pub(crate) const CONSTANTS: &[ConstValue] = &[

@@ -22,7 +22,7 @@ A review is reading only. Nothing is run under Miri or a model checker.
 | Rule | What it requires |
 |---|---|
 | `Sleepable::assume` | The caller is in thread context with no spin lock held. Keep the token a local. Drop-time uses rely on a convention the types do not check. |
-| `Plain`, `Record`, byte views | `repr(C)`, no implicit padding (pads are explicit fields), no invalid bit patterns. |
+| `Plain`, byte views | `repr(C)`, no implicit padding (pads are explicit fields), no invalid bit patterns. `plain::plain!` checks both; no `unsafe impl` by hand. |
 | Contract traits (`Platform`, `MsiPlatform`, `PageOps`, `PageSource`, `DmaMemory`, `DmaBuf`, `Paging`) | `unsafe trait`: the address or ownership promise is the implementer's. |
 | Module stand-ins (`kernel/src/exports.rs`) | Same signature and effect as what they stand for. |
 | Memory others may write (pages, device-shared RAM) | Reach it by address (`PageBytes`, `copy_shared`, volatile), never through `&[u8]` or `&mut [u8]`. |
@@ -418,9 +418,6 @@ None is known to be a memory error that current code can reach unless stated.
 ### sys/iicbus/src/lib.rs
 - None: the word appears only in a comment and the `forbid(unsafe_code)` attributes.
 
-### sys/inet/src/export.rs
-- `push` views a record as bytes and takes only a `Record`, an `unsafe trait` for `Xinpgen`, `Xinpcb`, `Xtcpcb`: `repr(C, align(8))` with every gap an explicit field (64, 400 and 744 bytes).
-
 ### sys/inet/src/pcbhash.rs
 - Bucket lists: nodes are linked and unlinked under the table's lock; a reader walks them inside a network-epoch section, and an unlinked node (which keeps its `next`) is freed only through `net::view::defer_drop`, after a grace period.
 
@@ -476,9 +473,6 @@ None is known to be a memory error that current code can reach unless stated.
 
 ### sys/net/src/link_tests.rs
 - Test: `read_unaligned` of an `RtMsghdr` from a reply that holds a whole header.
-
-### sys/net/src/rtmsg.rs
-- `put` views a record as bytes and takes only a `Record`, an `unsafe trait` for the message headers (`IfMsghdr`, `IfMsghdrl`, `IfaMsghdr`, `IfaMsghdrl`, `IfmaMsghdr`, `RtMsghdr`, with `IfData` and `RtMetrics` inside): `repr(C)` with explicit spare fields, no implicit padding.
 
 ### sys/net/src/rtsock.rs
 - `read_unaligned` of an `RtMsghdr` (integers, no padding) after `msg.len() >= HDR` is checked.
@@ -616,8 +610,7 @@ None is known to be a memory error that current code can reach unless stated.
 - A nested `run_as` asserts in every build.
 
 ### kernel/src/aio.rs
-- `Plain for Aiocb`: `repr(C)`, integers and a `Sigevent`, padding as explicit
-  fields ().
+- `space::install` runs only in a worker's own loop and in the jobs it calls, which hold no borrow of a space.
 
 ### kernel/src/beep.rs
 - PIT counter 2 and port B belong to the speaker; `ACQUIRED` and the beep lock
@@ -632,9 +625,6 @@ None is known to be a memory error that current code can reach unless stated.
   the header is validated before the rest is read.
 - `NOTE` is read-only plain data in a section of its own, which nothing in the kernel refers to.
 - `phys_bytes` is an `unsafe fn`: it makes a `&'static [u8]` over a range checked only to start in the direct map. Callers pass boot data the handoff names, or a range checked against the memory map.
-
-### kernel/src/capsicum.rs
-- `Plain for CapRights`: two `u64`.
 
 ### kernel/src/console.rs
 - The serial port's registers and framebuffer are mapped by the loader for good; the early console's pixel slice is dropped before `vt` gets the framebuffer; the log ring is RAM in the direct map with the console its only user.
@@ -706,10 +696,6 @@ None is known to be a memory error that current code can reach unless stated.
 ### kernel/src/fs/ufs.rs
 - `Sleepable::assume`: node operations run in thread context under vnode locks.
 
-### kernel/src/fs/uio.rs
-- `Plain` for `Iovec`, `Flock`, `Xvfsconf`: `repr(C)`, integers and byte arrays,
-  padding explicit.
-
 ### kernel/src/geom_kern.rs
 - `kinfo::sleepable()` in the GEOM sysctl handlers (`kern.geom.conftxt` and the like): a sysctl handler runs in the requesting thread with no spin lock held, and the token stays a local of the closure.
 
@@ -741,30 +727,26 @@ None is known to be a memory error that current code can reach unless stated.
 - The ITS control frame is mapped for good. The LPI configuration and pending tables belong to the GIC from `enable_lpis` on and are never freed once a redistributor has their addresses.
 
 ### kernel/src/kinfo/file.rs
-- `Plain` for `KinfoFile<U>` and the eleven `Kf*` unions: integers and byte arrays, every `kf_un` 304 bytes at alignment 8. `U` is bounded by the `unsafe` marker `KfUnion`, whose sizes are checked at compile time (a smaller `U` would leave padding that is copied out).
+- `Sleepable::assume` through `kinfo::sleepable`: a `sysctl` handler runs in the thread that asked, with no spin lock held; the token stays a local.
 
 ### kernel/src/kinfo/misc.rs
-- `Plain` impls (KinfoSigtramp, KinfoVmLayout, KinfoKnote, KinfoLockf): no padding.
+- `Sleepable::assume` through `kinfo::sleepable`: a `sysctl` handler runs in the thread that asked, with no spin lock held; the token stays a local.
 
 ### kernel/src/kinfo/mod.rs
-- `Plain` for `KinfoProc` (1088 bytes, no padding); `zeroed<T: Plain>` relies on all-zero being a valid `Plain`.
+- `zeroed<T: Plain>` relies on all zeros being a value of a `Plain` type.
 - `sleepable()` is an `unsafe fn` returning an owned `Sleepable`: each caller says why it is in thread context, and keeps the token a local.
 
 ### kernel/src/kinfo/stack.rs
-- `Plain` for KinfoKstack (1096 bytes, alignment 4, no padding).
+- `walk_within` gets the two ends of the thread's own kernel stack, which `with_saved_stack` keeps from being freed while the closure runs; the thread may change it meanwhile.
 
 ### kernel/src/kinfo/vm.rs
-- `Plain` for KinfoVmentry (1160 bytes, no padding).
+- `Sleepable::assume` through `kinfo::sleepable`: a `sysctl` handler runs in the thread that asked, with no spin lock held; the token stays a local.
 
 ### kernel/src/kld.rs
 - The entry point is in the mapped text, where the file's `e_entry` says; that the function there is `module!`'s is the superuser's word, as for any code they load.
 - `ModuleDecl` is read only inside a mapped region, aligned; `build`, its first field in every build, before anything else, and the rest only when it is this build's. The slices and strings it holds are trusted as the code is.
 - No reference into the image outlives the load but what the device manager holds between `add_drivers` and `remove_drivers`: names and the like are copied (`bus::intern`).
 - A file goes into the table before its drivers are added. Unloading unmaps in pieces without allocating under the kernel map's lock.
-
-### kernel/src/ktrace.rs
-- `Plain` impls for the eleven `Ktr*` record headers: integers and byte arrays, no
-  padding. No other unsafe code in the file.
 
 ### kernel/src/main.rs
 - `Sleepable::assume` in `kmain` after it became a thread, interrupts on, no locks.
@@ -831,24 +813,8 @@ None is known to be a memory error that current code can reach unless stated.
 - The callout's argument is the boxed `Weak<Desc>`, declared after the callout so
   dropped after it drains; ioctl structures are integers filled from at most `arg.len()` bytes.
 
-### kernel/src/net/bridge.rs
-- `Plain` for the bridge ioctl structures: `repr(C)`, integers and byte arrays,
-  padding explicit.
-
-### kernel/src/net/mod.rs
-- `Plain` for `IfData`, `NdIfinfo`, `In6Addrpolicy`: as above.
-
-### kernel/src/net/splice.rs
-- `Plain for Splice`: as above.
-
 ### kernel/src/net/sysctl.rs
 - `arp::Stat` is `repr(C)` and all `u64`, so its bytes are initialised.
-
-### kernel/src/net/tuntap.rs
-- `Plain for Tuninfo`: `i32`, `u16`, `u8`, `u8` (no padding).
-
-### kernel/src/ntp.rs
-- `Plain` for `Ntptimeval` and `Timex`: integers, padding explicit.
 
 ### kernel/src/panic.rs
 - `arch::backtrace::walk`: the frame pointer is the caller's own, or that of the kernel code a trap or NMI on this CPU interrupted. A trapped context's register may hold anything, and the walk then reads whatever mapped upper-half address it names (possibly a device register).
@@ -874,7 +840,6 @@ None is known to be a memory error that current code can reach unless stated.
 - `arch::backtrace::walk` twice: from the frame pointer of the kernel code this CPU's profiling interrupt arrived in (not walked for user mode), and from the calling thread's own frame; in both the stack walked is this CPU's and does not change under the walk.
 
 ### kernel/src/ptrace.rs
-- `Plain` impls for the `ptrace` structures (both architectures' `Reg`, `Fpreg`, `Dbreg`, and `PtraceChild`): no padding.
 - Requests are serialized by `trace.busy`, and only a request (or the debugger's exit) ends a traced stop (a third party's `SIGKILL` does not). Having `busy`, `ptrace` checks again that the thread is still the process's.
 - `with_frame` reads the frame whole through the pointer with the thread list's lock held, runs the closure on the copy and writes it back (unconditionally). It is sound only because the owner does not run.
 - Stopped is not off CPU (wake-ups run a parked thread). FPU areas and TLS registers of another thread are accessed only through `parked`, which uses `Thread::while_asleep`. For the calling thread (a core dump) the live registers and thread pointers are read.
@@ -886,18 +851,10 @@ None is known to be a memory error that current code can reach unless stated.
 ### kernel/src/shared_page.rs
 - The page is never freed (its object is shared and kept). Only the holder of `WRITER` writes the time keeping. Readers use the generation as a seqlock and load and store the words atomically, a word at a time (no reference to a slot). `read` leaves at once a slot being written (generation 0) and reads the generation before the counter.
 
-### kernel/src/signal/aarch64.rs
-- `Plain` for McontextArm (880 bytes), Ucontext<McontextArm> (960), SigframeArm (1040):
-  alignment 16, explicit tail pad, no implicit padding.
-
 ### kernel/src/signal/mod.rs
 - `FpuImage`: one allocation of `hal::fpu::area_size()` bytes at `hal::fpu::ALIGN`, owned by the image; the per-CPU cache hands a pointer to one owner at a time (atomic swap or compare-exchange); every image has the one size.
 - `load`: the image was checked to load without a fault (`prepare_context` masks MXCSR, rejects XSTATE_BV bits outside XCR0 and the compacted format, zeroes the header). A new thread has not started SVE and may not have an SVE context.
 - `set_tls`/`set_tls2`: addresses below `USER_END`. `cred_entered` in `user_return_work`: after the entry's handler has returned.
-
-### kernel/src/signal/x86_64.rs
-- `Plain` for McontextX86 (800 bytes), Ucontext<McontextX86> (880), SigframeX86 (976):
-  explicit pads, no implicit padding.
 
 ### kernel/src/smp/aarch64.rs
 - `ApBoot`, `ApStart` and the block slot are the CPU's for good, unless the firmware refuses `CPU_ON`: then no CPU has their addresses and they are freed. A `BlockSlot` gives out one reference (`taken`); it is in the image, not on the heap, because entry from EL0 reads it before saving state.
@@ -931,29 +888,19 @@ None is known to be a memory error that current code can reach unless stated.
 - `boot::phys_bytes` over the loader's symbol and string tables: boot data the handoff names, RAM in the DMAP kept from the allocator and only read after boot.
 
 ### kernel/src/syscall/event.rs
-- `Plain` for Pollfd and Kevent; byte views of `Vec<Pollfd>`, `Vec<u64>`, `[Kevent]`
+- Byte views of `Vec<Pollfd>`, `Vec<u64>`, `[Kevent]`
   whose lengths are the vectors' own; the `MaybeUninit<Kevent>` array is viewed only as far as it
   was written (`room`), and `Kqueue::collect` returns at most `out.len()`.
 
-### kernel/src/syscall/fsops.rs
-- `Plain` for UfsArgs (144 bytes) and MsdosfsArgs (456): no padding.
-
 ### kernel/src/syscall/io.rs
-- `Plain` for `Stat` and `Statfs`.
 - `files.get_unlocked()` when the process has one thread and its table is unshared. Other processes do lock and read the table (`kern.proc.filedesc`, `kcmp`), so the invariant is that no other thread writes it, and `with_file`'s closure never touches it.
-
-### kernel/src/syscall/ipc.rs
-- `Plain` for IpcPerm, ShmidDs, SemidDs, MsqidDs: no padding.
-
-### kernel/src/syscall/jail.rs
-- `Plain` for `abi::jail::Jail` (56 bytes, no padding).
 
 ### kernel/src/syscall/kld.rs
 - Each module range was built by the loader from pages it allocated as boot data, which the kernel's allocator is never given; `phys_bytes` returns an empty slice for a start outside the direct map. The file is only read: `kld::map` copies it.
 - The loader is trusted to build the module table; no range is checked against the memory map.
 
 ### kernel/src/syscall/misc.rs
-- `Plain` for GetXfpustate; `set_tls`/`set_tls2` with a value checked below
+- `set_tls`/`set_tls2` with a value checked below
   `USER_END`, on a user thread.
 
 ### kernel/src/syscall/mod.rs
@@ -965,32 +912,8 @@ None is known to be a memory error that current code can reach unless stated.
 - `copy_in_str_uninit` initialized the first `n + 1` bytes of the buffer it returns
   `n` for.
 
-### kernel/src/syscall/proc.rs
-- `Plain` for Rusage and `abi::ucred::Setcred`: no padding.
-
-### kernel/src/syscall/procctl.rs
-- `Plain` for ReaperStatus, ReaperPidinfo, ReaperPids, ReaperKill: no padding.
-
 ### kernel/src/syscall/sendfile.rs
-- `Plain` for `SfHdtr` (32 bytes, explicit padding).
 - A TCP `sendfile` lends the file's page to the mbuf (`lend_page`, reached by address as `PageBytes`), held until the data is acknowledged. A page written meanwhile goes out as it then is, as in FreeBSD.
-
-### kernel/src/syscall/sig.rs
-- `Plain` for Sigset and Sigaction: no padding.
-
-### kernel/src/syscall/socket.rs
-- `Plain` for Msghdr (48 bytes, explicit pads).
-
-### kernel/src/syscall/thr.rs
-- `Plain` for Rtprio and ThrParam; the byte view of a `ThrParam` that was
-  default-initialized first.
-
-### kernel/src/syscall/time.rs
-- `Plain` for Timespec, Timeval, Rlimit.
-
-### kernel/src/syscall/timers.rs
-- `Plain` for Itimerval, Itimerspec, Sigevent, SpecialfdEventfd, SpecialfdInotify: no
-  padding.
 
 ### kernel/src/tests.rs
 - Test code in threads: pages and stacks the test owns, through the DMAP; device
@@ -1021,7 +944,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `Sleepable::assume` in `Drop for Master`: files close in thread context.
 
 ### kernel/src/uaccess.rs
-- `Plain` types have no padding and no invalid bit patterns (including the `abi::lagg` structures, every C pad a field, compared by `abi-check`).
+- `Plain` (`lib/base/plain`): no padding goes out, any bytes that come in are a value.
 - Every user range is checked against `USER_END` with overflow-checked arithmetic before an `arch::user` routine touches it, without its tag; a range cannot reach the tag bits. A word not aligned is tried and its fault lands on the fixup.
 - A buffer is initialized only after a copy that returned `Ok`; the copy takes a raw pointer (`copy_in_raw`), never a slice over uninitialized bytes. `copy_out_raw` checks the whole user range first.
 
@@ -1029,9 +952,6 @@ None is known to be a memory error that current code can reach unless stated.
 - The thread's owner (`sched::owner_at`) is its `UserThread` (`sched::set_owner` is `unsafe` with the one type), alive until the thread calls `set_owner(None)`.
 - `OwnCred` is read and replaced only by its own thread; `renew` runs with interrupts masked. A credential borrowed through `current_cred` is freed only at the next kernel entry (`cred_entered`, at the four entry points before any borrow) or kept in `retired` when renewed within an entry. That the borrow ends by then rests on an owned `Sleepable` coming only from `unsafe` functions or private helpers that bind it to a local.
 - Raw credential pointers come from `Arc::into_raw` and are taken back exactly once.
-
-### kernel/src/vmmeter.rs
-- `Plain` for `Loadavg`, `Vmtotal`, `Clockinfo`: integers, padding explicit.
 
 ### kernel/src/vtcons.rs
 - The driver's framebuffer is mapped write-combining for `stride × height` pixels and is the driver's for good; the byte size is computed with `checked_mul`, `false` on overflow.
@@ -1140,6 +1060,14 @@ None is known to be a memory error that current code can reach unless stated.
 - The `ktest` link section holds only `Option<&'static Test>` statics (the macro and
   the markers), so the bytes between the linker's bounds are initialised values of that type;
   linker padding is zero, which is `None`.
+
+### lib/base/plain/src/lib.rs
+- `Plain` is implemented for integers, arrays of `Plain` types, `Padding` (`repr(transparent)` over `[u64; N]`), and by
+  `plain!` for a struct whose fields' types are all `Plain` and add up to its size, in a constant (for a generic struct, once
+  for each type listed).
+- The fields the macro was given are the struct's: a function takes the struct apart with each named once and its type
+  written out, so neither a field nor a struct that a `cfg` leaves out can lend its size or its name.
+- `bytes_of` and `bytes_of_mut` rely on that alone; the slices borrow the value.
 
 ### lib/base/regs/src/block.rs
 - `Width::read`/`write` are volatile accesses to a pointer the caller vouches for. `register_block!` checks each register's offset, alignment and extent against `B::SIZE` at compile time; `Reg::new` and `RegArray::new` check them too, in the macro's constants.

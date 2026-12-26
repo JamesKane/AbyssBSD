@@ -15,10 +15,12 @@
 use crate::layout::{Arches, ConstValue};
 use crate::signal::{Siginfo, Sigset, StackT};
 
-/// amd64's `mc_fpstate`: the FXSAVE image (legacy x87 and SSE state).
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FpState(pub [u8; 512]);
+plain::plain! {
+    /// amd64's `mc_fpstate`: the FXSAVE image (legacy x87 and SSE state).
+    #[repr(C, align(16))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct FpState(pub [u8; 512]);
+}
 
 impl Default for FpState {
     fn default() -> Self {
@@ -26,125 +28,140 @@ impl Default for FpState {
     }
 }
 
-/// amd64's `mcontext_t`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct McontextX86 {
-    pub mc_onstack: u64,
-    pub mc_rdi: u64,
-    pub mc_rsi: u64,
-    pub mc_rdx: u64,
-    pub mc_rcx: u64,
-    pub mc_r8: u64,
-    pub mc_r9: u64,
-    pub mc_rax: u64,
-    pub mc_rbx: u64,
-    pub mc_rbp: u64,
-    pub mc_r10: u64,
-    pub mc_r11: u64,
-    pub mc_r12: u64,
-    pub mc_r13: u64,
-    pub mc_r14: u64,
-    pub mc_r15: u64,
-    pub mc_trapno: u32,
-    pub mc_fs: u16,
-    pub mc_gs: u16,
-    pub mc_addr: u64,
-    pub mc_flags: u32,
-    pub mc_es: u16,
-    pub mc_ds: u16,
-    pub mc_err: u64,
-    pub mc_rip: u64,
-    pub mc_cs: u64,
-    pub mc_rflags: u64,
-    pub mc_rsp: u64,
-    pub mc_ss: u64,
-    /// `sizeof(mcontext_t)`, as a check.
-    pub mc_len: i64,
-    pub mc_fpformat: i64,
-    pub mc_ownedfp: i64,
-    pub mc_fpstate: FpState,
-    pub mc_fsbase: u64,
-    pub mc_gsbase: u64,
-    /// Where the XSAVE state past the legacy area is, and its length.
-    pub mc_xfpustate: u64,
-    pub mc_xfpustate_len: u64,
-    pub mc_tlsbase: u64,
-    pub mc_spare: [i64; 3],
+plain::plain! {
+    /// amd64's `mcontext_t`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct McontextX86 {
+        pub mc_onstack: u64,
+        pub mc_rdi: u64,
+        pub mc_rsi: u64,
+        pub mc_rdx: u64,
+        pub mc_rcx: u64,
+        pub mc_r8: u64,
+        pub mc_r9: u64,
+        pub mc_rax: u64,
+        pub mc_rbx: u64,
+        pub mc_rbp: u64,
+        pub mc_r10: u64,
+        pub mc_r11: u64,
+        pub mc_r12: u64,
+        pub mc_r13: u64,
+        pub mc_r14: u64,
+        pub mc_r15: u64,
+        pub mc_trapno: u32,
+        pub mc_fs: u16,
+        pub mc_gs: u16,
+        pub mc_addr: u64,
+        pub mc_flags: u32,
+        pub mc_es: u16,
+        pub mc_ds: u16,
+        pub mc_err: u64,
+        pub mc_rip: u64,
+        pub mc_cs: u64,
+        pub mc_rflags: u64,
+        pub mc_rsp: u64,
+        pub mc_ss: u64,
+        /// `sizeof(mcontext_t)`, as a check.
+        pub mc_len: i64,
+        pub mc_fpformat: i64,
+        pub mc_ownedfp: i64,
+        pub mc_fpstate: FpState,
+        pub mc_fsbase: u64,
+        pub mc_gsbase: u64,
+        /// Where the XSAVE state past the legacy area is, and its length.
+        pub mc_xfpustate: u64,
+        pub mc_xfpustate_len: u64,
+        pub mc_tlsbase: u64,
+        pub mc_spare: [i64; 3],
+    }
 }
 
-/// arm64's `struct gpregs`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Gpregs {
-    pub gp_x: [u64; 30],
-    pub gp_lr: u64,
-    pub gp_sp: u64,
-    pub gp_elr: u64,
-    pub gp_spsr: u64,
+plain::plain! {
+    /// arm64's `struct gpregs`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Gpregs {
+        pub gp_x: [u64; 30],
+        pub gp_lr: u64,
+        pub gp_sp: u64,
+        pub gp_elr: u64,
+        pub gp_spsr: u64,
+    }
 }
 
-/// arm64's `struct fpregs`: the 128-bit V registers, FPSR, FPCR.
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Fpregs {
-    /// Each register as its low and high halves.
-    pub fp_q: [[u64; 2]; 32],
-    pub fp_sr: u32,
-    pub fp_cr: u32,
-    pub fp_flags: i32,
-    pub fp_pad: i32,
+plain::plain! {
+    /// arm64's `struct fpregs`: the 128-bit V registers, FPSR, FPCR.
+    #[repr(C, align(16))]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Fpregs {
+        /// Each register as its low and high halves.
+        pub fp_q: [[u64; 2]; 32],
+        pub fp_sr: u32,
+        pub fp_cr: u32,
+        pub fp_flags: i32,
+        pub fp_pad: i32,
+    }
 }
 
-/// arm64's `mcontext_t`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct McontextArm {
-    pub mc_gpregs: Gpregs,
-    pub mc_fpregs: Fpregs,
-    pub mc_flags: i32,
-    pub mc_pad: i32,
-    /// Extra register contexts (SVE), or 0.
-    pub mc_ptr: u64,
-    /// (16-CURRENT puts `mc_esr` in the first spare.)
-    pub mc_spare: [u64; 7],
-    /// The C struct's tail padding.
-    pub _pad: [u64; 1],
+plain::plain! {
+    /// arm64's `mcontext_t`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct McontextArm {
+        pub mc_gpregs: Gpregs,
+        pub mc_fpregs: Fpregs,
+        pub mc_flags: i32,
+        pub mc_pad: i32,
+        /// Extra register contexts (SVE), or 0.
+        pub mc_ptr: u64,
+        /// (16-CURRENT puts `mc_esr` in the first spare.)
+        pub mc_spare: [u64; 7],
+        /// The C struct's tail padding.
+        pub _pad: [u64; 1],
+    }
 }
 
-/// `ucontext_t` around an architecture's `mcontext_t`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ucontext<M> {
-    pub uc_sigmask: Sigset,
-    pub uc_mcontext: M,
-    pub uc_link: u64,
-    pub uc_stack: StackT,
-    pub uc_flags: i32,
-    pub uc_spare: [i32; 4],
-    /// The C struct's tail padding.
-    pub _pad: [u32; 3],
+plain::plain! {
+    for [McontextArm, McontextX86]
+    /// `ucontext_t` around an architecture's `mcontext_t`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ucontext<M> {
+        pub uc_sigmask: Sigset,
+        pub uc_mcontext: M,
+        pub uc_link: u64,
+        pub uc_stack: StackT,
+        pub uc_flags: i32,
+        pub uc_spare: [i32; 4],
+        /// The C struct's tail padding.
+        pub _pad: [u32; 3],
+    }
 }
 
-/// amd64's `struct sigframe`: the handler, then the context, then the
-/// signal's information.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SigframeX86 {
-    /// The handler the trampoline calls.
-    pub sf_ahu: u64,
-    /// Padding to `sf_uc`'s 16-byte alignment.
-    pub _pad: u64,
-    pub sf_uc: Ucontext<McontextX86>,
-    pub sf_si: Siginfo,
+plain::plain! {
+    /// amd64's `struct sigframe`: the handler, then the context, then the
+    /// signal's information.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SigframeX86 {
+        /// The handler the trampoline calls.
+        pub sf_ahu: u64,
+        /// Padding to `sf_uc`'s 16-byte alignment.
+        pub _pad: u64,
+        pub sf_uc: Ucontext<McontextX86>,
+        pub sf_si: Siginfo,
+    }
 }
 
-/// arm64's `struct sigframe`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SigframeArm {
-    pub sf_si: Siginfo,
-    pub sf_uc: Ucontext<McontextArm>,
+plain::plain! {
+    /// arm64's `struct sigframe`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SigframeArm {
+        pub sf_si: Siginfo,
+        pub sf_uc: Ucontext<McontextArm>,
+    }
 }
 
 /// The target's `mcontext_t`.

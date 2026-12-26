@@ -27,11 +27,7 @@ use vm::object::Object;
 use super::{Access, arg, process, sleepable, text};
 use crate::mm::owner::{Found, owner_of};
 use crate::proc::Process;
-use crate::uaccess::{Plain, bytes_of};
-
-// SAFETY: integers and a byte array, no padding (size asserted in abi;
-// `abi-check` the layout).
-unsafe impl Plain for KinfoVmentry {}
+use crate::uaccess::bytes_of;
 
 /// The bottom of `e`'s object chain, and the offset into it in bytes.
 fn bottom(e: &Entry) -> Option<(Arc<Object>, u64)> {

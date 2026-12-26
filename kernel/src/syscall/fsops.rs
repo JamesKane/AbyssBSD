@@ -29,13 +29,7 @@ use super::path::user_path;
 use super::{SysResult, int, process};
 use crate::fs::{At, Walk};
 use crate::proc::Process;
-use crate::uaccess::{Plain, UserPtr};
-
-// SAFETY: integers and pointers as integers, padding explicit
-// (`abi-check` holds the layout; msdosfs's is pinned in lib/base/abi).
-unsafe impl Plain for abi::mount::UfsArgs {}
-// SAFETY: as above.
-unsafe impl Plain for abi::mount::MsdosfsArgs {}
+use crate::uaccess::UserPtr;
 
 const ACCESSPERMS: u16 = 0o777;
 const S_IFWHT: u16 = 0o160_000;

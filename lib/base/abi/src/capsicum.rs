@@ -142,11 +142,13 @@ pub const CAP_IOCTLS_ALL: i64 = i64::MAX;
 /// private to sys/kern/sys_capability.c, so not checked against a header).
 pub const IOCTLS_MAX_COUNT: usize = 256;
 
-/// `cap_rights_t`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(C)]
-pub struct CapRights {
-    pub cr_rights: [u64; 2],
+plain::plain! {
+    /// `cap_rights_t`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[repr(C)]
+    pub struct CapRights {
+        pub cr_rights: [u64; 2],
+    }
 }
 
 /// Which element right `r` lives in (`right_to_index`), if it names one.

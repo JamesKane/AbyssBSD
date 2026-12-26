@@ -44,46 +44,50 @@ pub mod flags {
     pub const MATCH_CLASS: u32 = 0x0100;
 }
 
-/// `struct pcisel`: a function's domain, bus, slot, and function.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PciSel {
-    pub pc_domain: u32,
-    pub pc_bus: u8,
-    pub pc_dev: u8,
-    pub pc_func: u8,
-    pub _pad0: u8,
+plain::plain! {
+    /// `struct pcisel`: a function's domain, bus, slot, and function.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PciSel {
+        pub pc_domain: u32,
+        pub pc_bus: u8,
+        pub pc_dev: u8,
+        pub pc_func: u8,
+        pub _pad0: u8,
+    }
 }
 
-/// `struct pci_conf`: one function, as `PCIOCGETCONF` reports it.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PciConf {
-    pub pc_sel: PciSel,
-    /// The header type, without the multi-function bit.
-    pub pc_hdr: u8,
-    pub _pad0: u8,
-    pub pc_subvendor: u16,
-    pub pc_subdevice: u16,
-    pub pc_vendor: u16,
-    pub pc_device: u16,
-    pub pc_class: u8,
-    pub pc_subclass: u8,
-    pub pc_progif: u8,
-    pub pc_revid: u8,
-    /// The attached driver's name (its devclass), NUL-terminated; empty
-    /// for none.
-    pub pd_name: [u8; PCI_MAXNAMELEN + 1],
-    pub _pad1: [u8; 1],
-    /// Its unit (`u_long`).
-    pub pd_unit: u64,
-    pub pd_numa_domain: i32,
-    pub _pad2: [u8; 4],
-    /// How much of the structure the kernel filled: up to `pc_spare`.
-    pub pc_reported_len: usize,
-    pub pc_secbus: u8,
-    pub pc_subbus: u8,
-    pub pc_spare: [u8; 62],
+plain::plain! {
+    /// `struct pci_conf`: one function, as `PCIOCGETCONF` reports it.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct PciConf {
+        pub pc_sel: PciSel,
+        /// The header type, without the multi-function bit.
+        pub pc_hdr: u8,
+        pub _pad0: u8,
+        pub pc_subvendor: u16,
+        pub pc_subdevice: u16,
+        pub pc_vendor: u16,
+        pub pc_device: u16,
+        pub pc_class: u8,
+        pub pc_subclass: u8,
+        pub pc_progif: u8,
+        pub pc_revid: u8,
+        /// The attached driver's name (its devclass), NUL-terminated; empty
+        /// for none.
+        pub pd_name: [u8; PCI_MAXNAMELEN + 1],
+        pub _pad1: [u8; 1],
+        /// Its unit (`u_long`).
+        pub pd_unit: u64,
+        pub pd_numa_domain: i32,
+        pub _pad2: [u8; 4],
+        /// How much of the structure the kernel filled: up to `pc_spare`.
+        pub pc_reported_len: usize,
+        pub pc_secbus: u8,
+        pub pc_subbus: u8,
+        pub pc_spare: [u8; 62],
+    }
 }
 
 impl Default for PciConf {
@@ -116,21 +120,23 @@ impl Default for PciConf {
 /// `offsetof(struct pci_conf, pc_spare)`, the length FreeBSD reports.
 pub const PCI_CONF_REPORTED_LEN: usize = core::mem::offset_of!(PciConf, pc_spare);
 
-/// `struct pci_match_conf`: one pattern of a `PCIOCGETCONF`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PciMatchConf {
-    pub pc_sel: PciSel,
-    pub pd_name: [u8; PCI_MAXNAMELEN + 1],
-    pub _pad0: [u8; 7],
-    pub pd_unit: u64,
-    pub pc_vendor: u16,
-    pub pc_device: u16,
-    pub pc_class: u8,
-    pub _pad1: [u8; 3],
-    /// `pci_getconf_flags` ([`flags`]).
-    pub flags: u32,
-    pub _pad2: [u8; 4],
+plain::plain! {
+    /// `struct pci_match_conf`: one pattern of a `PCIOCGETCONF`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct PciMatchConf {
+        pub pc_sel: PciSel,
+        pub pd_name: [u8; PCI_MAXNAMELEN + 1],
+        pub _pad0: [u8; 7],
+        pub pd_unit: u64,
+        pub pc_vendor: u16,
+        pub pc_device: u16,
+        pub pc_class: u8,
+        pub _pad1: [u8; 3],
+        /// `pci_getconf_flags` ([`flags`]).
+        pub flags: u32,
+        pub _pad2: [u8; 4],
+    }
 }
 
 impl Default for PciMatchConf {
@@ -150,53 +156,59 @@ impl Default for PciMatchConf {
     }
 }
 
-/// `struct pci_conf_io`, `PCIOCGETCONF`'s argument.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PciConfIo {
-    /// Bytes at `patterns`.
-    pub pat_buf_len: u32,
-    pub num_patterns: u32,
-    /// `struct pci_match_conf *`.
-    pub patterns: usize,
-    /// Bytes at `matches`.
-    pub match_buf_len: u32,
-    /// Set: how many were written.
-    pub num_matches: u32,
-    /// `struct pci_conf *`.
-    pub matches: usize,
-    /// Where in the list to start; set to where it stopped.
-    pub offset: u32,
-    /// The list's generation, for a call with an offset.
-    pub generation: u32,
-    /// `pci_getconf_status` ([`status`]).
-    pub status: u32,
-    pub _pad0: [u8; 4],
+plain::plain! {
+    /// `struct pci_conf_io`, `PCIOCGETCONF`'s argument.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PciConfIo {
+        /// Bytes at `patterns`.
+        pub pat_buf_len: u32,
+        pub num_patterns: u32,
+        /// `struct pci_match_conf *`.
+        pub patterns: usize,
+        /// Bytes at `matches`.
+        pub match_buf_len: u32,
+        /// Set: how many were written.
+        pub num_matches: u32,
+        /// `struct pci_conf *`.
+        pub matches: usize,
+        /// Where in the list to start; set to where it stopped.
+        pub offset: u32,
+        /// The list's generation, for a call with an offset.
+        pub generation: u32,
+        /// `pci_getconf_status` ([`status`]).
+        pub status: u32,
+        pub _pad0: [u8; 4],
+    }
 }
 
-/// `struct pci_io`, `PCIOCREAD`'s, `PCIOCWRITE`'s, and `PCIOCATTACHED`'s.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PciIo {
-    pub pi_sel: PciSel,
-    /// The register.
-    pub pi_reg: i32,
-    /// 1, 2, or 4 bytes.
-    pub pi_width: i32,
-    pub pi_data: u32,
+plain::plain! {
+    /// `struct pci_io`, `PCIOCREAD`'s, `PCIOCWRITE`'s, and `PCIOCATTACHED`'s.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PciIo {
+        pub pi_sel: PciSel,
+        /// The register.
+        pub pi_reg: i32,
+        /// 1, 2, or 4 bytes.
+        pub pi_width: i32,
+        pub pi_data: u32,
+    }
 }
 
-/// `struct pci_bar_io`, `PCIOCGETBAR`'s.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PciBarIo {
-    pub pbi_sel: PciSel,
-    /// The BAR's register.
-    pub pbi_reg: i32,
-    pub pbi_enabled: i32,
-    /// The BAR's value, with its type bits.
-    pub pbi_base: u64,
-    pub pbi_length: u64,
+plain::plain! {
+    /// `struct pci_bar_io`, `PCIOCGETBAR`'s.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PciBarIo {
+        pub pbi_sel: PciSel,
+        /// The BAR's register.
+        pub pbi_reg: i32,
+        pub pbi_enabled: i32,
+        /// The BAR's value, with its type bits.
+        pub pbi_base: u64,
+        pub pbi_length: u64,
+    }
 }
 
 /// `struct pci_vpd_element`: a keyword's header, its data following.
@@ -213,49 +225,55 @@ pub const PVE_FLAG_IDENT: u8 = 0x01;
 /// `PVE_FLAG_RW`: a read-write keyword.
 pub const PVE_FLAG_RW: u8 = 0x02;
 
-/// `struct pci_list_vpd_io`, `PCIOCLISTVPD`'s.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PciListVpdIo {
-    pub plvi_sel: PciSel,
-    /// The data area's size; set to the size needed.
-    pub plvi_len: usize,
-    /// `struct pci_vpd_element *`.
-    pub plvi_data: usize,
+plain::plain! {
+    /// `struct pci_list_vpd_io`, `PCIOCLISTVPD`'s.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PciListVpdIo {
+        pub plvi_sel: PciSel,
+        /// The data area's size; set to the size needed.
+        pub plvi_len: usize,
+        /// `struct pci_vpd_element *`.
+        pub plvi_data: usize,
+    }
 }
 
-/// `struct pci_bar_mmap`, `PCIOCBARMMAP`'s.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PciBarMmap {
-    /// In with `PCIIO_BAR_MMAP_FIXED`; out, where it was mapped.
-    pub pbm_map_base: usize,
-    /// Out: the mapping's length, whole pages.
-    pub pbm_map_length: usize,
-    /// Out: the BAR's.
-    pub pbm_bar_length: u64,
-    /// Out: where in the mapping the BAR starts.
-    pub pbm_bar_off: i32,
-    pub pbm_sel: PciSel,
-    pub pbm_reg: i32,
-    /// `PCIIO_BAR_MMAP_*`.
-    pub pbm_flags: i32,
-    /// A `vm_memattr_t`.
-    pub pbm_memattr: i32,
+plain::plain! {
+    /// `struct pci_bar_mmap`, `PCIOCBARMMAP`'s.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PciBarMmap {
+        /// In with `PCIIO_BAR_MMAP_FIXED`; out, where it was mapped.
+        pub pbm_map_base: usize,
+        /// Out: the mapping's length, whole pages.
+        pub pbm_map_length: usize,
+        /// Out: the BAR's.
+        pub pbm_bar_length: u64,
+        /// Out: where in the mapping the BAR starts.
+        pub pbm_bar_off: i32,
+        pub pbm_sel: PciSel,
+        pub pbm_reg: i32,
+        /// `PCIIO_BAR_MMAP_*`.
+        pub pbm_flags: i32,
+        /// A `vm_memattr_t`.
+        pub pbm_memattr: i32,
+    }
 }
 
-/// `struct pci_bar_ioreq`, `PCIOCBARIO`'s.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PciBarIoreq {
-    pub pbi_sel: PciSel,
-    /// `PCIBARIO_READ` or `PCIBARIO_WRITE`.
-    pub pbi_op: i32,
-    /// The BAR's number.
-    pub pbi_bar: u32,
-    pub pbi_offset: u32,
-    pub pbi_width: u32,
-    pub pbi_value: u32,
+plain::plain! {
+    /// `struct pci_bar_ioreq`, `PCIOCBARIO`'s.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PciBarIoreq {
+        pub pbi_sel: PciSel,
+        /// `PCIBARIO_READ` or `PCIBARIO_WRITE`.
+        pub pbi_op: i32,
+        /// The BAR's number.
+        pub pbi_bar: u32,
+        pub pbi_offset: u32,
+        pub pbi_width: u32,
+        pub pbi_value: u32,
+    }
 }
 
 pub const PCIBARIO_READ: i32 = 0x1;

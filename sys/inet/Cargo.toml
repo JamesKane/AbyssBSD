@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+plain = { path = "../../lib/base/plain" }
 abi = { path = "../../lib/base/abi" }
 event = { path = "../event" }
 hal = { path = "../../arch/hal" }

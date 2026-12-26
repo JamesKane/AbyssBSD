@@ -13,16 +13,7 @@ use abi::uio::{IOV_MAX, Iovec};
 
 use sched::Sleepable;
 
-use crate::uaccess::{self, Plain, UserPtr};
-
-// SAFETY: two `u64`s, no padding, any bits valid.
-unsafe impl Plain for Iovec {}
-// SAFETY: integers only, the tail padding an explicit field; any bits
-// valid.
-unsafe impl Plain for abi::fcntl::Flock {}
-// SAFETY: integers and byte arrays, the padding an explicit field; any
-// bits valid.
-unsafe impl Plain for abi::mount::Xvfsconf {}
+use crate::uaccess::{self, UserPtr};
 
 /// User buffers, consumed from the front.
 #[derive(Clone)]

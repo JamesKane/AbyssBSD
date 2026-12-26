@@ -5,23 +5,25 @@
 
 use crate::layout::{Arches, ConstValue};
 
-/// `struct thr_param`: a new thread's entry, stack, TLS, and where its
-/// tid goes.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ThrParam {
-    pub start_func: u64,
-    pub arg: u64,
-    pub stack_base: u64,
-    pub stack_size: u64,
-    pub tls_base: u64,
-    pub tls_size: u64,
-    pub child_tid: u64,
-    pub parent_tid: u64,
-    pub flags: i32,
-    pub _pad: u32,
-    pub rtp: u64,
-    pub spare: [u64; 3],
+plain::plain! {
+    /// `struct thr_param`: a new thread's entry, stack, TLS, and where its
+    /// tid goes.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct ThrParam {
+        pub start_func: u64,
+        pub arg: u64,
+        pub stack_base: u64,
+        pub stack_size: u64,
+        pub tls_base: u64,
+        pub tls_size: u64,
+        pub child_tid: u64,
+        pub parent_tid: u64,
+        pub flags: i32,
+        pub _pad: u32,
+        pub rtp: u64,
+        pub spare: [u64; 3],
+    }
 }
 
 /// `thr_param.flags`.
@@ -45,12 +47,14 @@ pub const RTP_PRIO_FIFO: u16 = 10;
 /// The lowest real-time or idle priority (`RTP_PRIO_MAX`).
 pub const RTP_PRIO_MAX: u16 = 31;
 
-/// `struct rtprio`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Rtprio {
-    pub type_: u16,
-    pub prio: u16,
+plain::plain! {
+    /// `struct rtprio`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Rtprio {
+        pub type_: u16,
+        pub prio: u16,
+    }
 }
 
 pub const CPU_LEVEL_ROOT: u32 = 1;

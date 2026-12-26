@@ -21,17 +21,7 @@ use sysctl::{Number, ReadError, Tree};
 
 use super::{Access, arg, process, process_or_self, sleepable, text};
 use crate::proc::Process;
-use crate::uaccess::{Plain, bytes_of};
-
-// SAFETY: integers and byte arrays, without padding (sizes asserted in
-// abi; `abi-check` the layouts).
-unsafe impl Plain for KinfoSigtramp {}
-// SAFETY: as above.
-unsafe impl Plain for KinfoVmLayout {}
-// SAFETY: as above; the explicit pads are fields.
-unsafe impl Plain for KinfoKnote {}
-// SAFETY: as above.
-unsafe impl Plain for KinfoLockf {}
+use crate::uaccess::bytes_of;
 
 /// The program's text and data sizes in pages (`vm_tsize`, `vm_dsize`),
 /// from its program headers as exec sized them (`__elfN(enforce_limits)`):

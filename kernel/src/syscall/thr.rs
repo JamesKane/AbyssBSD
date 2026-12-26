@@ -29,15 +29,10 @@ use crate::arch::fpu::Fpu;
 use crate::arch::trap::TrapFrame;
 use crate::cred::Priv;
 use crate::proc::{NewThread, Process};
-use crate::uaccess::{Plain, UserPtr};
+use crate::uaccess::UserPtr;
 use crate::uthread::{MAX_PER_PROC, Name, UserThread};
 use hal::fpstate::FpUnit as _;
 use hal::frame::UserFrame;
-
-// SAFETY: two `u16`s, no padding.
-unsafe impl Plain for Rtprio {}
-// SAFETY: integers only, padding explicit (`abi-check` holds the C layout).
-unsafe impl Plain for ThrParam {}
 
 /// Stores a tid where libthr keeps it: a `long` (FreeBSD's
 /// `suword_lwpid`).
@@ -271,13 +266,7 @@ pub(super) fn thr_new(s: &sched::Sleepable, frame: &TrapFrame, param: u64, size:
         return Err(Errno::EINVAL);
     }
     let mut tp = ThrParam::default();
-    // SAFETY: `ThrParam` is plain: any bytes are a valid value.
-    let bytes = unsafe {
-        core::slice::from_raw_parts_mut(
-            core::ptr::from_mut(&mut tp).cast::<u8>(),
-            size_of::<ThrParam>(),
-        )
-    };
+    let bytes = crate::uaccess::bytes_of_mut(&mut tp);
     crate::uaccess::copy_in(&mut bytes[..size], param)?;
     if tp.flags & !(THR_SUSPENDED | THR_SYSTEM_SCOPE | THR_C_RUNTIME) != 0 {
         return Err(Errno::EINVAL);

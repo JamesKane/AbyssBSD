@@ -5,79 +5,91 @@
 use crate::layout::{Arches, ConstValue};
 use crate::net::{IFNAMSIZ, sio};
 
-/// `struct iflaggparam`: what `SIOCIFCREATE2` is given.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Iflaggparam {
-    pub lagg_type: u8,
-    pub reserved_8: [u8; 3],
-    pub reserved_32: [u32; 3],
+plain::plain! {
+    /// `struct iflaggparam`: what `SIOCIFCREATE2` is given.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Iflaggparam {
+        pub lagg_type: u8,
+        pub reserved_8: [u8; 3],
+        pub reserved_32: [u32; 3],
+    }
 }
 
-/// `struct lacp_opreq`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LacpOpreq {
-    pub actor_prio: u16,
-    pub actor_mac: [u8; 6],
-    pub actor_key: u16,
-    pub actor_portprio: u16,
-    pub actor_portno: u16,
-    pub actor_state: u8,
-    pub _pad0: u8,
-    pub partner_prio: u16,
-    pub partner_mac: [u8; 6],
-    pub partner_key: u16,
-    pub partner_portprio: u16,
-    pub partner_portno: u16,
-    pub partner_state: u8,
-    pub _pad1: u8,
+plain::plain! {
+    /// `struct lacp_opreq`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct LacpOpreq {
+        pub actor_prio: u16,
+        pub actor_mac: [u8; 6],
+        pub actor_key: u16,
+        pub actor_portprio: u16,
+        pub actor_portno: u16,
+        pub actor_state: u8,
+        pub _pad0: u8,
+        pub partner_prio: u16,
+        pub partner_mac: [u8; 6],
+        pub partner_key: u16,
+        pub partner_portprio: u16,
+        pub partner_portno: u16,
+        pub partner_state: u8,
+        pub _pad1: u8,
+    }
 }
 
-/// `struct lagg_reqport`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LaggReqport {
-    pub rp_ifname: [u8; IFNAMSIZ],
-    pub rp_portname: [u8; IFNAMSIZ],
-    pub rp_prio: u32,
-    pub rp_flags: u32,
-    pub rp_psc: LacpOpreq,
+plain::plain! {
+    /// `struct lagg_reqport`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct LaggReqport {
+        pub rp_ifname: [u8; IFNAMSIZ],
+        pub rp_portname: [u8; IFNAMSIZ],
+        pub rp_prio: u32,
+        pub rp_flags: u32,
+        pub rp_psc: LacpOpreq,
+    }
 }
 
-/// `struct lagg_reqall`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LaggReqall {
-    pub ra_ifname: [u8; IFNAMSIZ],
-    pub ra_proto: u32,
-    pub _pad0: u32,
-    pub ra_size: u64,
-    pub ra_port: u64,
-    pub ra_ports: i32,
-    pub ra_psc: LacpOpreq,
-    pub _pad1: u32,
+plain::plain! {
+    /// `struct lagg_reqall`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct LaggReqall {
+        pub ra_ifname: [u8; IFNAMSIZ],
+        pub ra_proto: u32,
+        pub _pad0: u32,
+        pub ra_size: u64,
+        pub ra_port: u64,
+        pub ra_ports: i32,
+        pub ra_psc: LacpOpreq,
+        pub _pad1: u32,
+    }
 }
 
-/// `struct lagg_reqflags`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LaggReqflags {
-    pub rf_ifname: [u8; IFNAMSIZ],
-    pub rf_flags: u32,
+plain::plain! {
+    /// `struct lagg_reqflags`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct LaggReqflags {
+        pub rf_ifname: [u8; IFNAMSIZ],
+        pub rf_flags: u32,
+    }
 }
 
-/// `struct lagg_reqopts`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LaggReqopts {
-    pub ro_ifname: [u8; IFNAMSIZ],
-    pub ro_opts: i32,
-    pub ro_count: u32,
-    pub ro_active: u32,
-    pub ro_flapping: u32,
-    pub ro_flowid_shift: i32,
-    pub ro_bkt: u32,
+plain::plain! {
+    /// `struct lagg_reqopts`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct LaggReqopts {
+        pub ro_ifname: [u8; IFNAMSIZ],
+        pub ro_opts: i32,
+        pub ro_count: u32,
+        pub ro_active: u32,
+        pub ro_flapping: u32,
+        pub ro_flowid_shift: i32,
+        pub ro_bkt: u32,
+    }
 }
 
 /// `LAGG_TYPE_*`.

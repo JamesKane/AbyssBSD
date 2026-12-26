@@ -32,9 +32,6 @@ use crate::cred::Priv;
 use crate::fs::devfs;
 use crate::signal::sigio::Sigio;
 
-// SAFETY: `struct tuninfo` is integers with no padding.
-unsafe impl crate::uaccess::Plain for abi::tun::Tuninfo {}
-
 /// `TIOCSPGRP`, `TIOCGPGRP`.
 const TIOCSPGRP: u32 = 0x8004_7476;
 const TIOCGPGRP: u32 = 0x4004_7477;
