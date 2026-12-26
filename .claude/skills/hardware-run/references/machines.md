@@ -4,7 +4,7 @@ What is needed to reach and restart each one. Board facts are in `docs/hardware/
 **Dates matter:** an entry is what was true then. Correct it when you find otherwise. No passwords here.
 
 Contents: [Build server](#build-server) · [X870E](#x870e) · [Orange Pi 6 Plus](#orange-pi-6-plus) ·
-[Dell OptiPlex 3060](#dell-optiplex-3060) · [Mac Pro](#mac-pro-late-2013)
+[Radxa Dragon Q8B](#radxa-dragon-q8b) · [Dell OptiPlex 3060](#dell-optiplex-3060) · [Mac Pro](#mac-pro-late-2013)
 
 ## Build server
 
@@ -52,6 +52,18 @@ lent back and forth with another project, which has partitions and boot entries 
   cycle helps. That is the board, not your kernel. BootNext survives it. Keep restarts few.
 - **Serial:** `/dev/ttyUSB0` at 115200 when the cable is in; it often is not.
 - Never read `/dev/mem` under FreeBSD: it panics. Stock FreeBSD's graphics driver resets the board.
+
+## Radxa Dragon Q8B
+
+SC8280XP. Read `docs/hardware/radxa-dragon-q8b/lessons.md` first; booting is in its `firmware-acpi-boot.md` §6.
+
+- **No network** under AbyssBSD: the serial cable is the only way in, `/dev/ttyUSB0` at 115200 (it is shared with the
+  Orange Pi, so ask which board it is on). Root logs in without a password.
+- **AbyssBSD runs from a USB stick only.** The NVMe holds Ubuntu and FreeBSD: only read it.
+- **To try a kernel**, write a new stick image (the owner does it, `tools/stick/write.sh`) and delete the old image file.
+- **It starts the stick by itself** after power-on and after a restart. After a chip reset it can stop with a dark
+  screen: the owner has to hold the power button.
+- Never connect serial to the 3-pin header near USB-C: it carries 12-20 V.
 
 ## Dell OptiPlex 3060
 

@@ -50,7 +50,11 @@ Status: reference
 - The pinmux is right: TLMM gpio63/64 are qup17 (FUNC_SEL=1). 40-pin header: pin 6 GND, pin 8 gpio63 (TX), pin 10 gpio64
   (RX); pins 2 and 4 are 5 V.
 - **The 3-pin header near USB-C is 12–20 V power in. Never connect serial to it.**
-- A 3.3 V FT232R reads garbage: the pads are almost certainly **1.8 V**; use a 1.8 V adapter or level shifter.
+- A CH340 adapter on those pins works at 115200 8N1 both ways. An FT232R at 3.3 V read garbage: the pads are almost
+  certainly **1.8 V**, so a 1.8 V adapter or a level shifter is the safe choice.
+- The UART (`UARD`, a GENI serial engine) is left by the firmware packing four bytes in each FIFO word. The packing
+  registers are not where the clean-room specification puts them; `uart-geni` sends one byte per command instead, as
+  OpenBSD's `qcuart` does.
 
 ## 5. Linux as ground truth
 
@@ -70,3 +74,17 @@ implemented". Instead FreeBSD's loader chain-loads Ubuntu's systemd-boot (`EFI/B
 
 Does not work: `local.lua` on the NVMe root (the loader runs the stick's), and `exec=` in `nextboot.conf` (runs before the
 file is marked used). FreeBSD's `ext2fs` refuses an ext4 needing recovery; `debugfs` reads it but not journal-only entries.
+
+## 6. AbyssBSD
+
+- **Boots from a USB stick** in a USB-A port (`cargo xtask image --arch aarch64 --root stick`). The firmware starts the
+  stick by itself after a five-second countdown, though it prints `Boot Device : NVME`, and it does so after a restart
+  too. The console is on serial and on the HDMI display.
+- **Works:** 8 CPUs, the ITS, NVMe (only ever read), USB-A with hubs, storage, keyboard and mouse, the firmware's
+  framebuffer.
+- **No driver:** Ethernet, GPU, sound, SD, USB-C, the fan, CPU frequency, temperatures and the clock (time starts at 1970).
+- **PCI addresses are not CPU addresses** (`_TRA` in each bridge's `_CRS`): PCI `0x40000000` is CPU `0x510000000` on
+  segment 2 and `0x490000000` on segment 4. Using a BAR's value as a CPU address resets the SoC.
+- The ITS takes 20-bit device IDs and the NVMe is `0xa0100`, so the device table needs 64 KiB pages.
+- USB-A is not cache-coherent (`_CCA` 0): receive buffers that share a cache line are bounced.
+- The SMMUv3 at `0x14f80000` is the firmware's; `platform/qualcomm/sc8280xp` keeps every driver off it.
