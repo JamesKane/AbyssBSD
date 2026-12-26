@@ -55,6 +55,10 @@ Evidence is one of:
 | Realtek RTL8168H (1 GbE) | `re` | OptiPlex 3060, 2026-12-24. One queue. Other chips of the family are refused |
 | Broadcom BCM57762 (1 GbE) | `bge` | Mac Pro, 2026-12-24, both ports. Only the BCM57765 family |
 | Intel I225 and I226 (2.5 GbE) | `igc` | Z690-A (I225-V), 2026-12-24. One queue, no offloads |
+| Qualcomm TSENS temperature sensors (SC8280XP) | `tsens` | Radxa Dragon Q8B, 2026-12-26. Reads only; no cooling |
+| Qualcomm EPSS CPU frequency control (SC8280XP) | `epss` | Radxa Dragon Q8B, 2026-12-26, every step. Set with `dev.cpu.0.freq`; `powerd` does not suit two kinds of core |
+| Qualcomm GENI I²C (SC8280XP) | `geniiic` | Radxa Dragon Q8B, 2026-12-26, with its clock chip only, at 400 kHz |
+| ACPI Time and Alarm Device | `acpi_tad` | Radxa Dragon Q8B, 2026-12-26: read, set, and right after a restart. No alarms |
 | Toshiba TC956x (2.5 GbE) | `tcx` | Radxa Dragon Q8B, 2026-12-26, each port at 1 Gb/s. One queue, no transmit offloads |
 
 No driver: other Realtek parts (RTL8125, RTL8125B, RTL8127), Intel 1 GbE, other Broadcom parts, Wi-Fi.

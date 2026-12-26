@@ -67,6 +67,10 @@ struct Node {
     /// The class of a device the kernel owns itself ([`Manager::adopt`]).
     adopted: Option<&'static str>,
     unit: Option<u32>,
+    /// The unit it had when last attached, for a child its bus added by
+    /// name, which keeps name and unit without a driver (FreeBSD's
+    /// `DF_FIXEDCLASS`).
+    kept_unit: Option<u32>,
     desc: String,
     /// Drivers that declined this node.
     declined: Vec<usize>,
@@ -105,6 +109,17 @@ struct Node {
     /// kept ([`crate::DetachReport::kept`]), with whatever of this one's
     /// grants it holds.
     lent_to_kept: bool,
+}
+
+/// The class of a child its bus added by name (`device_add_child` with one),
+/// rather than found on the hardware.
+fn added_by_name(ident: &Ident) -> Option<&'static str> {
+    match ident {
+        Ident::Nexus(class) | Ident::Child { class, .. } | Ident::AcpiChild { class, .. } => {
+            Some(class)
+        }
+        _ => None,
+    }
 }
 
 /// The providers a node's driver published (docs/drivers/model.md §9.3).
@@ -299,13 +314,9 @@ impl Topology {
         if n.unit.is_some() || !matches!(n.state, NodeState::NotPresent | NodeState::Failed(_)) {
             return None;
         }
-        let (Ident::Nexus(class) | Ident::Child { class, .. } | Ident::AcpiChild { class, .. }) =
-            n.ident
-        else {
-            return None;
-        };
+        let class = added_by_name(&n.ident)?;
         let d = self.drivers.iter().find(|d| d.name == class)?;
-        let unit = (d.unit)(&n.ident, n.bus_data.as_deref())?;
+        let unit = (d.unit)(&n.ident, n.bus_data.as_deref()).or(n.kept_unit)?;
         (!self.units.in_use(class, unit)).then(|| alloc::format!("{class}{unit}"))
     }
 
@@ -469,6 +480,7 @@ pub fn init(
         disabled: None,
         fixed: None,
         nomatch_sent: false,
+        kept_unit: None,
         lines: Vec::new(),
         power: &[],
         provides: Provides::default(),
@@ -713,6 +725,7 @@ impl Manager {
                 disabled: None,
                 fixed: None,
                 nomatch_sent: false,
+                kept_unit: None,
                 lines: Vec::new(),
                 power: &[],
                 provides: Provides::default(),
@@ -788,6 +801,7 @@ impl Manager {
             disabled: None,
             fixed: None,
             nomatch_sent: false,
+            kept_unit: None,
             lines: Vec::new(),
             power: &[],
             provides: Provides::default(),
@@ -950,6 +964,7 @@ impl Manager {
             disabled: None,
             fixed: None,
             nomatch_sent: false,
+            kept_unit: None,
             lines: o.lines,
             power: o.power,
             provides: Provides::default(),
@@ -1479,6 +1494,7 @@ impl Manager {
             disabled: Some(class),
             fixed: None,
             nomatch_sent: false,
+            kept_unit: None,
             lines: Vec::new(),
             power: &[],
             provides: Provides::default(),
@@ -1589,7 +1605,7 @@ impl Manager {
         });
         let chosen = t
             .node(id)
-            .and_then(|n| (decl.unit)(&n.ident, n.bus_data.as_deref()));
+            .and_then(|n| (decl.unit)(&n.ident, n.bus_data.as_deref()).or(n.kept_unit));
         let hinted: Vec<u32> = decl.hints.iter().map(|h| h.unit).collect();
         let unit = chosen
             .or(wired)
@@ -2318,6 +2334,9 @@ impl Manager {
             n.state = NodeState::NotPresent;
             n.driver = None;
             n.unit = None;
+            if added_by_name(&n.ident) == Some(name) {
+                n.kept_unit = Some(unit);
+            }
         }
         t.units.release(name, unit);
         drop(t);

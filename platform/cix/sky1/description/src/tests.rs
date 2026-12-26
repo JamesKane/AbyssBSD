@@ -458,10 +458,8 @@ fn the_gpu_takes_its_power_domain_from_the_smc_agent() {
             "{name} is not a line of the GPU's"
         );
     }
-    let (base, end) = (
-        crate::PD_AGENT.base,
-        crate::PD_AGENT.base + crate::PD_AGENT.len,
-    );
+    let (base, len) = crate::PD_AGENT.windows[0];
+    let end = base + len;
     for &dev in &devices {
         for r in acpi::ranges::consumed(&i.crs(dev, &mut h).ok().flatten().unwrap_or_default()) {
             assert!(

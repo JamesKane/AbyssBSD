@@ -102,20 +102,18 @@ pub struct SharedRange<N> {
     pub why: &'static str,
 }
 
-/// A firmware service the OS reaches through a memory window and a firmware call, with no
-/// device in the namespace for it (the Sky1's SCMI power-domain agent in Trusted Firmware,
-/// over SMC). The bus adds it as a child of class `class` with the window as its one memory
-/// resource.
+/// What the OS reaches through memory windows with no device in the namespace for it: a
+/// firmware service (the Sky1's SCMI power-domain agent in Trusted Firmware, over SMC), or a
+/// block of the chip (the SC8280XP's temperature sensors). The bus adds it as a child of class
+/// `class` with the windows as its memory resources, in order.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FirmwareAgent {
     /// The child's class (its driver matches it).
     pub class: &'static str,
     /// Its description.
     pub desc: &'static str,
-    /// The window's physical base.
-    pub base: u64,
-    /// The window's length in bytes.
-    pub len: u64,
+    /// The windows: each one's physical base and its length in bytes.
+    pub windows: &'static [(u64, u64)],
 }
 
 /// A power domain a consumer needs on before its registers may be touched (docs/drivers/model.md

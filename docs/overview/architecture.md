@@ -292,8 +292,10 @@ FreeBSD's Mach-derived design, adapted to Rust ownership. Details, including rec
 
 ### 5.3 Scheduling
 
-- One run queue per CPU, 64 FIFO levels with a bitmap. Idle CPUs steal from the busiest. A woken
+- One run queue per CPU, 64 FIFO levels with a bitmap. Idle CPUs steal from the busiest that has two threads or more. A woken
   thread goes to its last CPU or the least loaded, preferring higher capacity.
+- A thread runs only on the CPUs of its set (`cpuset(2)`): waking, stealing and switching all look at its mask, and a
+  change moves a thread that is queued or running outside it. The kernel's own binding to one CPU goes before the mask.
 - Priorities below 120 are fixed (interrupt, real-time, kernel). Time-sharing threads, from 120 up,
   follow decayed CPU use plus a waiting bonus, so none starves. Idle is at the bottom.
 - Time slices are 10 ms on the per-CPU one-shot timer. An idle CPU stops its timer. The timer is

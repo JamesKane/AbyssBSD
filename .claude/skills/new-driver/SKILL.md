@@ -84,7 +84,8 @@ With the skill `hardware-run`, on a one-shot kernel:
 
 1. Attach. Compare `dmesg`, `devinfo -v` and the sysctls with stock's from the same machine.
 2. Work it: data both ways with checksums for a network or storage device. Do not write to a disk that is not ours.
-3. Detach and attach three times (`devctl detach`, `devctl attach`), then work it again. For a network interface, also
+3. Detach and attach three times (`devctl detach`, `devctl attach`), then work it again. A detached device has no name:
+   attach an ACPI one by its path (`devctl attach '\_SB_.IC13'`; `devinfo -v` shows it). For a network interface, also
    `down` and `up`.
 4. Speed against stock, if it is on a data path (skill `perf-gap`).
 

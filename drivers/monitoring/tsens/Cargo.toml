@@ -1,0 +1,18 @@
+[package]
+name = "tsens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { path = "../../../lib/base/abi" }
+acpi = { path = "../../../sys/acpi" }
+bus = { path = "../../../sys/bus" }
+regs = { path = "../../../lib/base/regs" }
+sched = { path = "../../../sys/sched" }
+sync = { path = "../../../sys/sync" }
+sysctl = { path = "../../../sys/sysctl" }
+
+[lints]
+workspace = true

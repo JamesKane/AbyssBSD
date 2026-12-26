@@ -4,6 +4,9 @@
 //!
 //! - The IORT lists the PCIe `SMMUv3` as any other, but Qualcomm's hypervisor
 //!   below the OS owns it ([`KEPT_SMMUS`]).
+//! - No device stands for the temperature sensors: they are the business of
+//!   Windows' power engine, `PEP0` ([`TSENS`]). So is the CPUs' clock
+//!   ([`EPSS`]).
 //!
 //! Matched by the root table's OEM fields, whose revision is the chip's
 //! number: every board with Qualcomm's firmware for this chip.
@@ -11,8 +14,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use acpi_platform::{FirmwareIdentity, PlatformSource};
+use acpi_platform::{Extracted, FirmwareIdentity, PlatformSource};
 use aml::{Host, Interpreter, NodeId};
+use devtree::platform::FirmwareAgent;
 
 /// The platform's name in diagnostics.
 pub const NAME: &str = "qcom-sc8280xp";
@@ -22,6 +26,42 @@ pub const NAME: &str = "qcom-sc8280xp";
 /// resets the machine for IOMMU accesses it does not allow
 /// (docs/hardware/radxa-dragon-q8b/lessons.md §1).
 pub const KEPT_SMMUS: &[u64] = &[0x14f8_0000];
+
+/// A temperature sensor controller: its sensors' registers, then its
+/// configuration's.
+const fn tsens(windows: &'static [(u64, u64)]) -> FirmwareAgent {
+    FirmwareAgent {
+        class: "tsens",
+        desc: "Qualcomm TSENS temperature sensors",
+        windows,
+    }
+}
+
+/// The four temperature sensor controllers, by the numbers the sensors' names
+/// follow (docs/hardware/radxa-dragon-q8b/power-thermal-idle.md §2). Their
+/// addresses are the devicetree's of the same firmware.
+pub const TSENS: [FirmwareAgent; 4] = [
+    tsens(&[(0x0c26_3000, 0x200), (0x0c22_2000, 8)]),
+    tsens(&[(0x0c26_5000, 0x200), (0x0c22_3000, 8)]),
+    tsens(&[(0x0c25_1000, 0x200), (0x0c22_4000, 8)]),
+    tsens(&[(0x0c25_2000, 0x200), (0x0c22_5000, 8)]),
+];
+
+/// The CPU frequency control of a group of cores.
+const fn epss(windows: &'static [(u64, u64)]) -> FirmwareAgent {
+    FirmwareAgent {
+        class: "epss",
+        desc: "Qualcomm EPSS CPU frequency control",
+        windows,
+    }
+}
+
+/// The two groups' frequency controls: CPUs 0 to 3, then 4 to 7
+/// (docs/hardware/radxa-dragon-q8b/power-thermal-idle.md §1).
+pub const EPSS: [FirmwareAgent; 2] = [
+    epss(&[(0x1859_1000, 0x1000)]),
+    epss(&[(0x1859_2000, 0x1000)]),
+];
 
 /// The platform, for `kernel/table`.
 pub static PLATFORM: Sc8280xp = Sc8280xp;
@@ -51,6 +91,13 @@ impl PlatformSource for Sc8280xp {
         _: &[NodeId],
     ) -> bool {
         Self::matches(id)
+    }
+
+    fn extract(&self, _: &mut Interpreter, _: &mut dyn Host, _: &[NodeId]) -> Extracted {
+        let mut x = Extracted::default();
+        x.description.agents.extend(TSENS);
+        x.description.agents.extend(EPSS);
+        x
     }
 
     fn kept_smmus(&self, id: &FirmwareIdentity) -> &'static [u64] {

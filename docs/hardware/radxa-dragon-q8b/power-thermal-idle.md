@@ -15,9 +15,14 @@ ACPI gives none of this (no `_CPC`, `_PSS`, `_TMP`), so all are native drivers w
 - Registers: enable `0x0`; `domain_state` `0x20` (bits 7:0 current lval); `dcvs_ctrl` `0xb0` (bit 0 per-core); frequency LUT
   `0x100+4i`, voltage LUT `0x200+4i`; `perf_state` `0x320` (+4·core if per-core), write a LUT index.
 - LUT: source bits 31:30 (0 = 300 MHz GPLL0/2, else lval × 19.2 MHz); `core_count` 18:16; table ends with a repeat.
-- **Firmware leaves every core at the top index**, so without a driver the CPUs run flat out.
+- **Firmware leaves both domains at the top step** (CPU 4 votes for index 8, the others for the top), so without a
+  driver the CPUs run flat out.
 - Two cpufreq devices (under each domain's first core). FreeBSD's `cpufreq` set every device when one was set (flag
   domain-independent), and powerd must sum load per domain.
+- **AbyssBSD's driver is `epss`** (`platform/qualcomm/sc8280xp/epss`). At each step of both domains, a timed loop
+  measures the clock the table gives. Detaching gives the firmware's votes back. `powerd(8)` takes its levels from CPU 0, a
+  small core, so it would never run the big ones above 2400 MHz; it stays off.
+- The registers and tables are in `dumps/freebsd/qcpeek-out.txt`.
 - **Panic hazard:** `cpu_get_pcpu(dev)` reads the ivar from the parent; for the cpu device itself match
   `pcpu->pc_device`.
 
@@ -32,12 +37,16 @@ ACPI gives none of this (no `_CPC`, `_PSS`, `_TMP`), so all are native drivers w
 
 - SROT ctrl `0x4`: EN, SENSOR_EN (18:3), mode (21); firmware sets all. `Sn_STATUS` `0xa0+4n`: bits 11:0 signed deci-°C, bit
   21 VALID. Thresholds unprogrammed, interrupts off.
-- Names (controller.channel): cpu0-0..cpu7-0 = 0.1–0.8, cluster0 0.9, cpu0-1..cpu6-1 1.1–1.7, cluster1 1.9; gpuss 2.1–2.3,
-  3.1/3.3/3.4; mem 1.15, 2.6; pcie 1.14, aoss 1.0/3.0, audio 2.7, video 2.8, nsp, smss, camss.
+- Names (controller.channel): cpu0-0..cpu7-0 = 0.1–0.8, cluster0 0.9, cpu0-1..cpu7-1 1.1–1.8, cluster1 1.9; gpuss 2.1–2.4,
+  3.1–3.4; mem 1.15, 2.6; pcie 1.14, 2.5; aoss 0.0/1.0/2.0/3.0, audio 2.7, video 2.8, nsp, smss, camss. 0.11, 1.11 and
+  2.10 have none. `drivers/monitoring/tsens` has them all.
+- Every controller's version is `0x30000000`; the other values are in `dumps/freebsd/qcpeek-out.txt`.
 - Trip points: CPU/SoC 110 °C, GPU 85, memory 90. Critical power-off default 110 (two readings in a row) shuts down cleanly
   through PSCI.
 - Measured: idle 29–35 °C; four big cores at 3 GHz 31→80 °C in 30 s; all cores level near 95 °C with the hardware (LMh)
-  clipping big cores to 2.80–2.90 GHz.
+  clipping big cores to 2.80–2.90 GHz. Under AbyssBSD, all eight cores in an integer loop for 60 s: 92 °C
+  after 3 s, then 91 to 94 °C, the big cores between 2688 and 2995 MHz with 2995 asked for, the small ones at 2438 MHz
+  throughout; 49 °C 5 s after.
 
 ## 3. GPU frequency
 

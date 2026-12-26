@@ -410,12 +410,13 @@ pub(crate) fn walk(
             m.why
         ));
     }
-    // Processor objects and thermal zones, which have no IDs or resources
-    // (FreeBSD's `acpi_probe_child` adds them with the devices; `acpi_cpu`
-    // and `acpi_tz` take them).
+    // Processor objects, thermal zones and power resources, which have no
+    // IDs or resources (FreeBSD's `acpi_probe_child` adds them with the
+    // devices; `acpi_cpu` and `acpi_tz` take the first two).
     for node in interp.nodes() {
         let (kind, processor) = match interp.object_type(node) {
             Some(aml::ObjectType::ThermalZone) => (devtree::ids::AcpiKind::ThermalZone, None),
+            Some(aml::ObjectType::PowerResource) => (devtree::ids::AcpiKind::PowerResource, None),
             Some(aml::ObjectType::Processor)
                 if interp.sta(node, host).map_or(true, |sta| sta & 1 != 0) =>
             {
@@ -960,7 +961,8 @@ impl Driver for AcpiBus {
                 Vec::new(),
             );
         }
-        // Firmware agents the platform description names: their window is their one resource.
+        // What the platform description names and the namespace does not: the windows are the
+        // resources.
         for a in &agents {
             let id = cx.add_child(
                 Ident::AcpiChild {
@@ -968,11 +970,14 @@ impl Driver for AcpiBus {
                     desc: a.desc,
                 },
                 None,
-                alloc::vec![Resource::Memory {
-                    base: a.base,
-                    len: a.len,
-                    prefetchable: false,
-                }],
+                a.windows
+                    .iter()
+                    .map(|&(base, len)| Resource::Memory {
+                        base,
+                        len,
+                        prefetchable: false,
+                    })
+                    .collect(),
             );
             added.push((agent_path(a.class), id, Vec::new(), Vec::new()));
         }

@@ -75,8 +75,6 @@ const AST_IO_ON: u32 = 4;
 const AST_IO_OFF: u32 = 8;
 /// A stop or single-threading wants the thread at the boundary.
 pub(crate) const AST_SUSPEND: u32 = 16;
-/// Another thread changed this one's CPUs: it moves.
-pub(crate) const AST_AFFINITY: u32 = 32;
 /// ktrace records are queued for the way out (`TDA_KTRACE`).
 pub(crate) const AST_KTRACE: u32 = 64;
 /// The debugger had the process exit (`TDA_ASYNC_EXIT`).
@@ -1002,9 +1000,6 @@ fn user_return_work(frame: &mut TrapFrame) -> bool {
             && let Some(code) = crate::ptrace::exit_asked()
         {
             Process::exit_current(&s, crate::proc::Exit::Code(code));
-        }
-        if bits & AST_AFFINITY != 0 {
-            sched::move_to(UserThread::with_current(UserThread::bound_cpu).flatten());
         }
         if bits & (AST_IO_ON | AST_IO_OFF) != 0 {
             machdep::set_io_access(frame, bits & AST_IO_ON != 0);

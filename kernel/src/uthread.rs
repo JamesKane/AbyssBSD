@@ -98,12 +98,6 @@ pub(crate) struct Cpus {
     pub(crate) domain: u8,
 }
 
-/// The CPU a thread with set `mask` is bound to: its one CPU, if it has
-/// one.
-pub(crate) fn bound(mask: u64) -> Option<hal::CpuId> {
-    (mask.count_ones() == 1).then(|| hal::CpuId(mask.trailing_zeros()))
-}
-
 /// A thread's name (`td_name`): up to `MAXCOMLEN` bytes.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Name {
@@ -464,7 +458,7 @@ impl UserThread {
 
     /// The CPUs it may run on, one bit each.
     pub(crate) fn cpus(&self) -> u64 {
-        self.cpus.load(Ordering::Relaxed)
+        self.cpus.load(Ordering::SeqCst)
     }
 
     /// Its CPUs, and whether they are its own.
@@ -498,21 +492,15 @@ impl UserThread {
         self.set_cpus(mask);
     }
 
-    /// The CPU it is bound to, if its set is one CPU (the scheduler binds
-    /// to one CPU or to none).
-    pub(crate) fn bound_cpu(&self) -> Option<hal::CpuId> {
-        bound(self.cpus())
-    }
-
     /// Restricts it to the CPUs in `mask` (`cpuset_setaffinity`): the
-    /// caller's own thread moves at once, another at its next return to
-    /// user mode.
+    /// caller's own thread moves at once, another as soon as it can be
+    /// preempted.
     pub(crate) fn set_cpus(&self, mask: u64) {
-        self.cpus.store(mask, Ordering::Relaxed);
-        if Self::with_current(|me| core::ptr::eq(me, self)) == Some(true) {
-            sched::move_to(bound(mask));
-        } else {
-            self.poke(crate::signal::AST_AFFINITY);
+        self.cpus.store(mask, Ordering::SeqCst);
+        // One that has no scheduler thread yet takes them as it starts
+        // (`proc`'s `enter`).
+        if let Some(t) = self.sched() {
+            sched::set_allowed(&t, mask);
         }
     }
 
