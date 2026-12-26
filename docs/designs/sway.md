@@ -52,8 +52,8 @@ grow from about 470 to about 820 MiB. Installed, the desktop takes about 4.5 GiB
 
 ## 3. Our package
 
-`AbyssBSD-sway` holds configuration and scripts, depends on the packages of §2, and has no compiled code, so one
-package serves both architectures. `cargo xtask package` makes it beside the kernel's, and it is in our repository.
+`AbyssBSD-sway` holds configuration and scripts, depends on the packages of §2, and has no compiled code, so its
+files are the same for both architectures. `cargo xtask package` makes it beside the kernel's, and it is in our repository.
 
 | File, below `/usr/local` | Purpose |
 |---|---|

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `cargo xtask package`: the kernel and the loader as packages for `pkg(8)`
+//! `cargo xtask package`: the kernel, the loader and the Sway desktop as packages for `pkg(8)`
 //! (docs/designs/pkgbase.md §3), in `build/<arch>/packages`:
 //!
 //! - `AbyssBSD-loader`: `/boot/abyss/loader.efi`, and the script that copies it to the EFI partition;
 //! - `AbyssBSD-kernel`: the kernel, its modules and `linker.hints`, in [`bootproto::KERNEL_DIR`];
-//! - `AbyssBSD-kernel-dbg`: their debug information, where FreeBSD puts it.
+//! - `AbyssBSD-kernel-dbg`: their debug information, where FreeBSD puts it;
+//! - `AbyssBSD-sway`: the Sway desktop's configuration and scripts (docs/designs/sway.md §3), from `desktop/sway`.
 //!
 //! The files are staged and the manifests written on any host. Only `pkg` writes packages, so
 //! `create.sh` beside them does the rest, here if this is FreeBSD.
@@ -25,6 +26,33 @@ const SCRIPTS: &str = "tools/package";
 const LOADER_DIR: &str = "/boot/abyss";
 /// Where FreeBSD's `-dbg` packages put debug information.
 const DEBUG_ROOT: &str = "/usr/lib/debug";
+/// The Sway desktop's files, and what of FreeBSD's it is made of (docs/designs/sway.md §2).
+const SWAY: &str = "desktop/sway";
+const SWAY_PORTS: &[(&str, &str)] = &[
+    ("adwaita-icon-theme", "x11-themes"),
+    ("dbus", "devel"),
+    ("dejavu", "x11-fonts"),
+    ("firefox", "www"),
+    ("font-awesome", "x11-fonts"),
+    ("foot", "x11"),
+    ("fuzzel", "x11"),
+    ("grim", "x11"),
+    ("libnotify", "devel"),
+    ("mako", "x11"),
+    ("mesa-dri", "graphics"),
+    ("mesa-libs", "graphics"),
+    ("pulseaudio", "audio"),
+    ("seatd", "sysutils"),
+    ("slurp", "x11"),
+    ("sway", "x11-wm"),
+    ("swaybg", "x11"),
+    ("swayidle", "x11"),
+    ("swaylock", "x11"),
+    ("waybar", "x11"),
+    ("wf-recorder", "multimedia"),
+    ("wl-clipboard", "x11"),
+    ("xwayland", "x11-servers"),
+];
 
 /// Makes the packages, and the repository, from what is beside it.
 const CREATE: &str = r#"#!/bin/sh
@@ -116,6 +144,8 @@ struct Package {
     desc: &'static str,
     vital: bool,
     deps: &'static [&'static str],
+    /// Packages of FreeBSD's ports it needs, any version: names and categories.
+    ports: &'static [(&'static str, &'static str)],
     /// `pkg`'s name for a script, and the file in [`SCRIPTS`].
     scripts: &'static [(&'static str, &'static str)],
     root: PathBuf,
@@ -134,6 +164,23 @@ impl Package {
         fs::copy(from, &at).map_err(|e| format!("{}: {e}", from.display()))?;
         fs::set_permissions(&at, fs::Permissions::from_mode(mode))?;
         self.files.push((to, mode));
+        Ok(())
+    }
+
+    /// The files below `from`, below `to`, in the order of their names.
+    fn add_tree(&mut self, from: &Path, to: &str, mode: u32) -> Result<()> {
+        let mut entries = fs::read_dir(from)
+            .map_err(|e| format!("{}: {e}", from.display()))?
+            .collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for e in entries {
+            let to = format!("{to}/{}", e.file_name().to_string_lossy());
+            if e.file_type()?.is_dir() {
+                self.add_tree(&e.path(), &to, mode)?;
+            } else {
+                self.add(&e.path(), to, mode)?;
+            }
+        }
         Ok(())
     }
 
@@ -162,6 +209,13 @@ impl Package {
                     json(version)
                 )
             })
+            .chain(self.ports.iter().map(|(name, category)| {
+                format!(
+                    "{}: {{ \"origin\": {}, \"version\": \"0\" }}",
+                    json(name),
+                    json(&format!("{category}/{name}"))
+                )
+            }))
             .collect();
         let mut scripts = Vec::new();
         for (when, file) in self.scripts {
@@ -219,6 +273,7 @@ fn stage(arch: Arch, opts: Options, version: &str) -> Result<PathBuf> {
         loader(&dir, &images)?,
         kernel(&dir, &images)?,
         debug(&dir, &images)?,
+        sway(&dir)?,
     ];
     for p in &packages {
         fs::write(
@@ -243,6 +298,7 @@ fn loader(dir: &Path, images: &Images) -> Result<Package> {
         desc: "AbyssBSD's UEFI boot loader, and install-loader, which copies it to the EFI partition.",
         vital: true,
         deps: &[],
+        ports: &[],
         scripts: &[("post-install", "loader-post-install.sh")],
         root: dir.join("AbyssBSD-loader"),
         files: Vec::new(),
@@ -262,6 +318,7 @@ fn kernel(dir: &Path, images: &Images) -> Result<Package> {
         desc: "AbyssBSD's kernel and its modules, beside whatever kernel of FreeBSD's is installed.",
         vital: true,
         deps: &["AbyssBSD-loader"],
+        ports: &[],
         scripts: &[
             ("pre-install", "kernel-pre-install.sh"),
             ("post-install", "kernel-post-install.sh"),
@@ -299,6 +356,7 @@ fn debug(dir: &Path, images: &Images) -> Result<Package> {
         desc: "The debug information of AbyssBSD's kernel and its modules.",
         vital: false,
         deps: &["AbyssBSD-kernel"],
+        ports: &[],
         scripts: &[],
         root: dir.join("AbyssBSD-kernel-dbg"),
         files: Vec::new(),
@@ -312,6 +370,45 @@ fn debug(dir: &Path, images: &Images) -> Result<Package> {
             0o444,
         )?;
     }
+    Ok(p)
+}
+
+/// The Sway desktop: the same files for each architecture, and for FreeBSD's kernel too.
+fn sway(dir: &Path) -> Result<Package> {
+    let share = "/usr/local/share/abyss-sway";
+    let mut p = Package {
+        name: "AbyssBSD-sway",
+        comment: "Sway desktop: session, configuration and scripts",
+        desc: "A Sway desktop from FreeBSD's packages. A login on ttyv0 starts it for a user in group video, \
+               with seatd_enable=YES and sway_login_enable=YES in rc.conf. A user's own files in ~/.config are used \
+               instead of those in /usr/local/share/abyss-sway.",
+        vital: false,
+        deps: &[],
+        ports: SWAY_PORTS,
+        scripts: &[],
+        root: dir.join("AbyssBSD-sway"),
+        files: Vec::new(),
+        dirs: Vec::new(),
+    };
+    let from = util::root().join(SWAY);
+    for (sub, to, mode) in [
+        ("bin", "/usr/local/bin", 0o555),
+        ("profile.d", "/usr/local/etc/profile.d", 0o444),
+        ("share", share, 0o444),
+    ] {
+        p.add_tree(&from.join(sub), to, mode)?;
+    }
+    // `share`'s directories are ours alone, inner ones first.
+    let mut dirs: Vec<String> = p
+        .files
+        .iter()
+        .filter_map(|(f, _)| f.rsplit_once('/').map(|(d, _)| d.to_owned()))
+        .filter(|d| d.starts_with(share))
+        .chain([share.to_owned()])
+        .collect();
+    dirs.sort_unstable_by(|a, b| b.cmp(a));
+    dirs.dedup();
+    p.dirs = dirs;
     Ok(p)
 }
 
@@ -336,6 +433,7 @@ mod tests {
             desc: "d",
             vital: true,
             deps: &["AbyssBSD-loader"],
+            ports: &[("sway", "x11-wm")],
             scripts: &[("pre-install", "kernel-pre-install.sh")],
             root: PathBuf::new(),
             files: vec![("/boot/kernel.ABYSSBSD/kernel".into(), 0o555)],
@@ -346,6 +444,7 @@ mod tests {
         assert!(m.contains(
             r#""AbyssBSD-loader": { "origin": "base/AbyssBSD-loader", "version": "15.2.1" }"#
         ));
+        assert!(m.contains(r#""sway": { "origin": "x11-wm/sway", "version": "0" }"#));
         let script =
             fs::read_to_string(util::root().join(SCRIPTS).join("kernel-pre-install.sh")).unwrap();
         assert!(m.contains(&json(&script)));
@@ -354,6 +453,25 @@ mod tests {
             p.plist(),
             "@(root,wheel,0555,) /boot/kernel.ABYSSBSD/kernel\n@dir(root,wheel,0755,) /boot/kernel.ABYSSBSD\n"
         );
+    }
+
+    /// Its files are where the session looks for them, and only its own directories go with it.
+    #[test]
+    fn sway_is_whole() {
+        let dir = util::root().join("build/tmp/package-sway-test");
+        let _ = fs::remove_dir_all(&dir);
+        let p = sway(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        let has = |f: &str, m: u32| p.files.contains(&(f.to_owned(), m));
+        assert!(has("/usr/local/bin/abyss-sway", 0o555));
+        assert!(has("/usr/local/etc/profile.d/abyss-sway.sh", 0o444));
+        assert!(has("/usr/local/share/abyss-sway/sway/config", 0o444));
+        assert_eq!(p.dirs.last().unwrap(), "/usr/local/share/abyss-sway");
+        assert!(
+            p.dirs
+                .contains(&"/usr/local/share/abyss-sway/waybar".to_owned())
+        );
+        assert!(!p.dirs.iter().any(|d| d.ends_with("profile.d")));
     }
 
     /// The scripts name the kernel's directory themselves.
