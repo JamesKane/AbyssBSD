@@ -8,8 +8,10 @@ publish.workspace = true
 [dependencies]
 acpi-platform = { path = "../../../../lib/firmware/acpi-platform" }
 aml = { path = "../../../../lib/firmware/aml" }
+devtree = { path = "../../../../lib/firmware/devtree" }
 
 [dev-dependencies]
+acpi-corpus = { path = "../../../../lib/firmware/acpi-corpus" }
 acpi-tables = { path = "../../../../lib/firmware/acpi-tables" }
 
 [lints]

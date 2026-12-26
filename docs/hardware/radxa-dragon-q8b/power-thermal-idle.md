@@ -32,12 +32,16 @@ ACPI gives none of this (no `_CPC`, `_PSS`, `_TMP`), so all are native drivers w
 
 - SROT ctrl `0x4`: EN, SENSOR_EN (18:3), mode (21); firmware sets all. `Sn_STATUS` `0xa0+4n`: bits 11:0 signed deci-°C, bit
   21 VALID. Thresholds unprogrammed, interrupts off.
-- Names (controller.channel): cpu0-0..cpu7-0 = 0.1–0.8, cluster0 0.9, cpu0-1..cpu6-1 1.1–1.7, cluster1 1.9; gpuss 2.1–2.3,
-  3.1/3.3/3.4; mem 1.15, 2.6; pcie 1.14, aoss 1.0/3.0, audio 2.7, video 2.8, nsp, smss, camss.
+- Names (controller.channel): cpu0-0..cpu7-0 = 0.1–0.8, cluster0 0.9, cpu0-1..cpu7-1 1.1–1.8, cluster1 1.9; gpuss 2.1–2.4,
+  3.1–3.4; mem 1.15, 2.6; pcie 1.14, 2.5; aoss 0.0/1.0/2.0/3.0, audio 2.7, video 2.8, nsp, smss, camss. 0.11, 1.11 and
+  2.10 have none. `drivers/monitoring/tsens` has them all.
+- Every register's version is `0x30000000`. The values the clean-room specification calls measured are not this board's;
+  `dumps/freebsd/qcpeek-out.txt` is.
 - Trip points: CPU/SoC 110 °C, GPU 85, memory 90. Critical power-off default 110 (two readings in a row) shuts down cleanly
   through PSCI.
 - Measured: idle 29–35 °C; four big cores at 3 GHz 31→80 °C in 30 s; all cores level near 95 °C with the hardware (LMh)
-  clipping big cores to 2.80–2.90 GHz.
+  clipping big cores to 2.80–2.90 GHz. With no `cpufreq` driver, all eight cores busy take a big core from 32 to 95 °C in
+  about 12 s, fan at full speed.
 
 ## 3. GPU frequency
 

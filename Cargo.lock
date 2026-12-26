@@ -458,6 +458,7 @@ dependencies = [
  "tcx",
  "timers",
  "tpm",
+ "tsens",
  "uart",
  "uaudio",
  "umass",
@@ -1458,9 +1459,11 @@ dependencies = [
 name = "qcom-sc8280xp"
 version = "0.0.0"
 dependencies = [
+ "acpi-corpus",
  "acpi-platform",
  "acpi-tables",
  "aml",
+ "devtree",
 ]
 
 [[package]]
@@ -1877,6 +1880,19 @@ dependencies = [
  "sched",
  "sync",
  "vfs",
+]
+
+[[package]]
+name = "tsens"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "acpi",
+ "bus",
+ "regs",
+ "sched",
+ "sync",
+ "sysctl",
 ]
 
 [[package]]
