@@ -472,3 +472,188 @@ drmn0: render: Gfx: ring reset; jobs up to 778012 completed; 1 contexts had unfi
 1367:00:00:28.164 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
 1368:00:00:28.164 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
 1917:00:00:28.166 [DEBUG] [wlr] [render/gles2/renderer.c:597] GPU reset notifications are enabled
+
+## gl_lost across a chip reset (2026-12-26)
+== chip reset
+AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64, 15.2-RELEASE)
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+dev.drmn.0.chip_reset: 0 -> 0
+sysctl dev.drmn.0.chip_reset=1; sleep 4: 0
+video memory: 275037 of 275037 words looked at are as they were
+the old context is told 0
+a new context, shaders of its own: 0 of 65536 pixels, the first 0000000000, reset status 0, 2.03 s: WRONG
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+FAILED
+exit 1
+drmn0: chip reset: page tables of 1 clients written again; every context ends
+drmn0: chip reset: took 2339 ms
+drmn0: chip reset: finished: Ok(())
+drmn0: render: Gfx: job 6 did not finish in 2 s; resetting the ring
+drmn0: render: Gfx: ring reset; jobs up to 6 completed; 1 contexts had unfinished work
+dev.drmn.0.events: 1506 frames, 0 underruns
+
+## programs started after a reset
+add.log
+amdfar
+amdhang
+amdhang.c
+amdrender
+amdsync
+amdsync.c
+auto1.dmesg
+bin.tgz
+fifo.sh
+gl_hang
+gl_hang.c
+gl_lost
+gl_lost.c
+gl_still
+glmark2-es2-wayland.core
+glrate
+hang.sh
+jelly.log
+kmscheck
+kmscheck.c
+kmsflip
+kmsflip.c
+modescheck
+modescheck.c
+pkg.log
+pkg.sh
+pkgs
+plug.log
+plugwatch.sh
+reset1.dmesg
+run6
+stages.sh
+still.ppm
+sway-chip1.log
+sway-chip2.log
+sway2.sh
+swaymodes.sh
+dev.drmn.0.chip_reset: 0 -> 0
+== simple job first
+job 9: wait status 0, data word 0x600dcafe (want 0x600dcafe)
+dma job 9: wait status 0, written 0xd00dfeed, copied 0xd00dfeed (want 0xd00dfeed twice)
+compute ring 0 job 36: wait status 0, written 0xc0ffee00 (want 0xc0ffee00)
+compute ring 3 job 12884901889: wait status 0, written 0xc0ffee03 (want 0xc0ffee03)
+== a program started after the reset
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+a new context, shaders of its own: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+drmn0: chip reset: finished: Ok(())
+dev.drmn.0.chip_reset: 0 -> 0
+== a program started after the reset
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+a new context, shaders of its own: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+drmn0: chip reset: finished: Ok(())
+
+## amdhang chip, no Sway; it expects idle contexts to go on, which they do not here
+  2244 jobs, the slowest took 1.721 s; 0 cut short and told of it, 0 cut short and not told, 2195 refused wrongly
+  a job of the idle one, engine 1: Operation canceled, memory 0, after 0.0 s: WRONG
+  a job of the idle one, engine 2: Operation canceled, memory 0, after 0.0 s: WRONG
+  a job of the idle one, engine 0: Operation canceled, memory 0, after 0.0 s: WRONG
+  the one on graphics is told 0x3: WRONG
+  the one on DMA is told 0x3: WRONG
+  the idle one is told 0x3: WRONG
+  a job of the one on graphics, engine 0: Operation canceled, memory 0, after 0.0 s: right
+  a job of the one on DMA, engine 2: Operation canceled, memory 0, after 0.0 s: right
+  a job of a new one, engine 0: finished, memory 0x600d0006, after 0.0 s: right
+FAILED
+drmn0: chip reset: finished: Ok(())
+
+## gl_lost with and without the copy of shaders by a helper context
+== AMD_DEBUG=[nodmashaders]
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+OK
+drmn0: chip reset: finished: Ok(())
+== AMD_DEBUG=[]
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 0 of 65536 pixels, the first 0000000000, reset status 0, 2.03 s: WRONG
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+FAILED
+drmn0: chip reset: finished: Ok(())
+drmn0: render: Gfx: job 25 did not finish in 2 s; resetting the ring
+drmn0: render: Gfx: ring reset; jobs up to 25 completed; 1 contexts had unfinished work
+== AMD_DEBUG=[nodmashaders]
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+OK
+drmn0: chip reset: finished: Ok(())
+== AMD_DEBUG=[]
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 0 of 65536 pixels, the first 0000000000, reset status 0, 2.03 s: WRONG
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+FAILED
+drmn0: chip reset: finished: Ok(())
+drmn0: render: Gfx: job 33 did not finish in 2 s; resetting the ring
+drmn0: render: Gfx: ring reset; jobs up to 33 completed; 1 contexts had unfinished work
+
+## Sway across a chip reset, as it is and with nodmashaders (sizes of screenshots; 10835 bytes is all black)
+#!/bin/sh
+# Starts Sway on the Radeon card with hardware rendering: the compositor and
+# its clients draw with Mesa's radeonsi through the card's render node.
+# Usage: run-sway-gles.sh [card] [render node]
+CARD=${1:-/dev/dri/card1}
+RENDER=${2:-/dev/dri/renderD129}
+mkdir -p /var/run/xdg
+chmod 700 /var/run/xdg
+export XDG_RUNTIME_DIR=/var/run/xdg
+export WLR_RENDERER=gles2
+export WLR_NO_HARDWARE_CURSORS=1
+export SEATD_VTBOUND=0
+export LIBSEAT_BACKEND=seatd
+export WLR_DRM_DEVICES=$CARD
+export WLR_RENDER_DRM_DEVICE=$RENDER
+export MESA_LOADER_DRIVER_OVERRIDE=radeonsi
+exec seatd-launch sway -d -c /root/sway.conf > /var/log/sway.log 2>&1
+=== Sway as it is
+0-before: grim 0, 262030 bytes, frames 6057 frames, 0 underruns
+dev.drmn.0.chip_reset: 0 -> 0
+1-after5s: grim 0, 10835 bytes, frames 6777 frames, 0 underruns
+2-after10s: grim 124,  bytes, frames 7677 frames, 0 underruns
+3-after25s: grim 124,  bytes, frames 8877 frames, 0 underruns
+[jellyfish] duration=5: FPS: 28844 FrameTime: 0.035 ms
+4-after-benchmark: grim 0, 54381 bytes, frames 9196 frames, 0 underruns
+757:00:00:10.015 [ERROR] [wlr] [EGL] command: eglDupNativeFenceFDANDROID, error: EGL_BAD_PARAMETER (0x300c), message: "eglDupNativeFenceFDANDROID"
+758:00:00:10.015 [ERROR] [wlr] [render/egl.c:1105] eglDupNativeFenceFDANDROID failed
+764:00:00:12.195 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+765:00:00:12.195 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+766:00:00:12.196 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+1335:00:00:27.359 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+1336:00:00:27.360 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+1337:00:00:27.360 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+5097 sway
+=== Sway with nodmashaders
+0-before: grim 0, 249466 bytes, frames 9870 frames, 0 underruns
+dev.drmn.0.chip_reset: 0 -> 0
+1-after5s: grim 0, 54324 bytes, frames 10056 frames, 0 underruns
+2-after10s: grim 0, 54324 bytes, frames 10361 frames, 0 underruns
+3-after25s: grim 0, 54324 bytes, frames 10966 frames, 0 underruns
+[jellyfish] duration=5: FPS: 29271 FrameTime: 0.034 ms
+4-after-benchmark: grim 0, 54324 bytes, frames 11282 frames, 0 underruns
+drmn0: chip reset: the graphics block is up
+drmn0: chip reset: took 2212 ms
+drmn0: chip reset: finished: Ok(())
+pid 5180 (glmark2-es2-wayland), jid 0, uid 0: exited on signal 6 (core dumped)
+755:00:00:10.032 [ERROR] [wlr] [EGL] command: eglDupNativeFenceFDANDROID, error: EGL_BAD_PARAMETER (0x300c), message: "eglDupNativeFenceFDANDROID"
+756:00:00:10.032 [ERROR] [wlr] [render/egl.c:1105] eglDupNativeFenceFDANDROID failed
+762:00:00:11.586 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+763:00:00:11.586 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+764:00:00:11.586 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+5176 sway

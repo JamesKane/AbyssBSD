@@ -557,10 +557,12 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
              pkg -vv | grep -A5 'FreeBSD-base: {' | grep -q 'enabled.*yes' && echo base-$((6*7))\n",
             "\nbase-42\r\n",
         ),
-        // Directories that are datasets on a pool have the modes their package gives them.
+        // Directories that are datasets on a pool have the modes their package gives them. The answer is
+        // one write: the kernel's messages share the console, and one can come between two writes.
         (
-            "stat -f %Mp%Lp /tmp /var/tmp /var/audit /var/crash /var/mail | tr '\\n' ' '; echo modes\n",
-            "\n1777 1777 0750 0750 0775 modes\r\n",
+            "m=$(stat -f %Mp%Lp /tmp /var/tmp /var/audit /var/crash /var/mail | tr '\\n' ' '); echo \"$m\"; \
+             [ \"$m\" = '1777 1777 0750 0750 0775 ' ] && echo modes-$((6*7))\n",
+            "\nmodes-42\r\n",
         ),
         ("[ -d /home/kim ] && echo home-$((6*7))\n", "\nhome-42\r\n"),
         (
