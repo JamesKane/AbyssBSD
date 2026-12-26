@@ -38,8 +38,8 @@ use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize,
-    Ordering,
+    AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU8, AtomicU16, AtomicU32, AtomicU64,
+    AtomicUsize, Ordering,
 };
 
 use abi::errno::Errno;
@@ -678,8 +678,8 @@ pub(crate) struct Process {
     layout: SharedLayout,
     pub(crate) signals: SpinLock<Signals>,
     pub(crate) limits: PreemptLock<[Rlimit; rlimit::NLIMITS]>,
-    /// The real user's swap reservations, as of the last time it was asked (`cr_ruidinfo`).
-    vmacct: SpinLock<Option<Arc<crate::uidinfo::UserInfo>>>,
+    /// The real user's account, as of the last time it was asked for (`cr_ruidinfo`); null before.
+    vmacct: AtomicPtr<crate::uidinfo::UserInfo>,
     /// Each of `limits`' soft limits, stored with it locked, for the
     /// paths that test one on every call (FreeBSD's `lim_cur` reads the
     /// thread's own `td_limit` without a lock).
@@ -1189,7 +1189,7 @@ impl Process {
                 signals: SpinLock::new(signals),
                 limit_cur: core::array::from_fn(|i| AtomicU64::new(limits[i].rlim_cur)),
                 limits: PreemptLock::new(limits),
-                vmacct: SpinLock::new(None),
+                vmacct: AtomicPtr::new(core::ptr::null_mut()),
                 exterr: AtomicU64::new(parent.map_or(0, |p| p.exterr.load(Ordering::Relaxed))),
                 pgid: AtomicI32::new(parent.map_or(pid, |p| p.pgid())),
                 sid: AtomicI32::new(parent.map_or(pid, |p| p.sid())),
@@ -1287,21 +1287,28 @@ impl Process {
         self.vforked.load(Ordering::Acquire)
     }
 
-    /// Its credential. The running thread's own is [`crate::fs::cred`].
-    /// The account its mappings' swap is charged to: the real user's.
-    pub(crate) fn vm_account(&self) -> Arc<crate::uidinfo::UserInfo> {
-        let ruid = self.cred.lock().ruid;
-        let mut a = self.vmacct.lock();
-        match &*a {
-            Some(u) if u.ruid() == ruid => Arc::clone(u),
-            _ => {
-                let u = crate::uidinfo::user_info(ruid);
-                *a = Some(Arc::clone(&u));
-                u
+    /// The account the calling thread's mappings' swap is charged to: its
+    /// real user's (`td_ucred->cr_ruidinfo`). No lock is taken and nothing
+    /// is counted, unless the user changed since the process last asked.
+    pub(crate) fn vm_account() -> Option<&'static crate::uidinfo::UserInfo> {
+        let ruid = UserThread::current_ruid()?;
+        Self::with_current(|p| {
+            let last = &p.vmacct;
+            // Acquire: with the store below, the account's fields are seen.
+            // SAFETY: the pointer is null or came from a `&'static UserInfo`
+            // (below, the only store), which is never freed.
+            if let Some(u) = unsafe { last.load(Ordering::Acquire).as_ref() }
+                && u.ruid() == ruid
+            {
+                return u;
             }
-        }
+            let u = crate::uidinfo::user_info(ruid);
+            last.store(core::ptr::from_ref(u).cast_mut(), Ordering::Release);
+            u
+        })
     }
 
+    /// Its credential. The running thread's own is [`crate::fs::cred`].
     pub(crate) fn cred(&self) -> Arc<Ucred> {
         Arc::clone(&self.cred.lock())
     }

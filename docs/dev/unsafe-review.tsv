@@ -117,7 +117,7 @@ kernel/src/panic.rs	b8716a11562f864d	1	46646038+	review agents (Claude Fable 5.2
 kernel/src/pci.rs	78fc250cadc5c55d	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/pciio.rs	4331377bce5eef05	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/power.rs	401ac90121af1d09	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/proc.rs	fa55081dea40fc64	11	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+kernel/src/proc.rs	fa9536295232a1cc	12	8fa88e27+	the change's author (Claude Opus 5.6), reading the two new sites only; tested
 kernel/src/prof.rs	c41594b2c758649b	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/ptrace.rs	6255a2bb81ba1024	15	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/qemu.rs	7e1c38969d804948	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -146,7 +146,7 @@ kernel/src/tty/info.rs	8a3682f047fae2d8	1	534c878d+	the change's author (Claude 
 kernel/src/tty/mod.rs	a6f093a7f57696b6	4	534c878d+	the change's author (Claude Opus 5.6), reading; each calls Sleepable::assume where it called a function that only did so
 kernel/src/tty/pts.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/uaccess.rs	304ba4f06d838858	19	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
-kernel/src/uthread.rs	97c7b99dbc75b6b7	15	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/uthread.rs	4d16f8c802fc4e1a	16	8fa88e27+	the change's author (Claude Opus 5.6), reading the two new sites only; tested
 kernel/src/vtcons.rs	acb2cb69a26c0911	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 lib/base/export/src/lib.rs	6c2d6c5029b016b5	4	49917b56	review agent (Claude Sonnet 5.5), two rounds; its fixes read by the lead
 lib/base/ktest/src/lib.rs	6887811e3af434a4	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

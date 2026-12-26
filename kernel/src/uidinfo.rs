@@ -7,6 +7,7 @@
 //! Behavior reference: sys/kern/kern_resource.c (`chgkqcnt`,
 //! `chgptscnt`).
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicI32, AtomicU64, Ordering};
@@ -111,20 +112,21 @@ pub(crate) struct UserInfo {
     umtxcnt: AtomicU64,
 }
 
-static USERS: SpinLock<BTreeMap<u32, Arc<UserInfo>>> = SpinLock::new(BTreeMap::new());
+/// Every real user seen since boot: kept, so that what is charged to one names it without a count.
+static USERS: SpinLock<BTreeMap<u32, &'static UserInfo>> = SpinLock::new(BTreeMap::new());
 
 /// The reservations of real user `ruid`.
-pub(crate) fn user_info(ruid: u32) -> Arc<UserInfo> {
+pub(crate) fn user_info(ruid: u32) -> &'static UserInfo {
     let mut u = USERS.lock();
-    Arc::clone(u.entry(ruid).or_insert_with(|| {
-        Arc::new(UserInfo {
+    u.entry(ruid).or_insert_with(|| {
+        Box::leak(Box::new(UserInfo {
             ruid,
             vmsize: AtomicU64::new(0),
             sbsize: AtomicU64::new(0),
             pipebuf: AtomicU64::new(0),
             umtxcnt: AtomicU64::new(0),
-        })
-    }))
+        }))
+    })
 }
 
 impl UserInfo {
@@ -198,8 +200,8 @@ impl vm::map::Account for UserInfo {
 pub(crate) struct VmCharger;
 
 impl vm::map::Charger for VmCharger {
-    fn current(&self) -> Option<Arc<dyn vm::map::Account>> {
-        crate::proc::Process::with_current(|p| p.vm_account() as Arc<dyn vm::map::Account>)
+    fn current(&self) -> Option<&'static dyn vm::map::Account> {
+        crate::proc::Process::vm_account().map(|u| u as &dyn vm::map::Account)
     }
 }
 
@@ -231,7 +233,7 @@ fn limit_cur(which: u32) -> u64 {
 
 /// A user's socket buffer total (`ui_sbsize`).
 #[derive(Debug)]
-struct SbMeter(Arc<UserInfo>);
+struct SbMeter(&'static UserInfo);
 
 impl sync::meter::Meter for SbMeter {
     /// `chgsbsize`: with a limit of 0 no buffer may grow.
@@ -270,7 +272,7 @@ pub(crate) static SOURCE: SbSource = SbSource;
 
 /// `ui_sbsize`, `ui_pipecnt` and `ui_umtxcnt` of `ruid`, for `getrlimitusage`.
 pub(crate) fn usage(ruid: u32, which: u32) -> u64 {
-    let Some(u) = USERS.lock().get(&ruid).cloned() else {
+    let Some(u) = USERS.lock().get(&ruid).copied() else {
         return 0;
     };
     match which {
@@ -300,13 +302,12 @@ pub(crate) fn lim_cur(which: u32) -> u64 {
 
 /// One shared umtx region counted against its creator's user (`ui_umtxcnt`) until it goes.
 #[derive(Debug)]
-pub(crate) struct UmtxCharge(Arc<UserInfo>);
+pub(crate) struct UmtxCharge(&'static UserInfo);
 
 impl UmtxCharge {
     /// `chgumtxcnt(+1, lim_cur(RLIMIT_UMTXP))`: `ENOMEM` past the limit.
     pub(crate) fn take() -> Result<Self, Errno> {
-        let u =
-            crate::proc::Process::with_current(|p| p.vm_account()).unwrap_or_else(|| user_info(0));
+        let u = crate::proc::Process::vm_account().unwrap_or_else(|| user_info(0));
         if u.change_umtx(1, limit_cur(rlimit::UMTXP)) {
             Ok(Self(u))
         } else {
@@ -325,7 +326,7 @@ impl Drop for UmtxCharge {
 /// segment) and held until it is resized or goes (`swap_reserve_by_cred` with the object's `cred`).
 #[derive(Debug)]
 pub(crate) struct SwapCharge {
-    user: Arc<UserInfo>,
+    user: &'static UserInfo,
     pages: u64,
 }
 
