@@ -1067,7 +1067,7 @@ pub(crate) fn object(s: &Sleepable, v: &Vnode) -> Option<Arc<vm::object::Object>
         }
     };
     // Its mappings name the file (`kern.proc.vmmap`).
-    crate::kinfo::vm::note_file(&o, v);
+    crate::mm::owner::note_file(&o, v);
     Some(o)
 }
 

@@ -525,6 +525,22 @@ fn a_shell_that_exits_orphans_its_jobs() {
 }
 
 #[test]
+fn a_group_counts_the_members_somebody_minds() {
+    let mut f = shell();
+    assert_eq!(f.job_count(2), 0, "its parent is in another session");
+    // The shell minds 3, and nobody 4, whose parent is in the group.
+    assert_eq!(f.job_count(3), 1);
+    born(&mut f, 5, 2, Collector::Parent);
+    f.set_group(5, 3).unwrap();
+    assert_eq!(f.job_count(3), 2);
+    f.leave_group(3);
+    assert_eq!(f.job_count(3), 1, "one that exits does not count");
+    f.leave_group(2);
+    assert_eq!(f.job_count(3), 0, "nobody left to continue it");
+    assert_eq!(f.job_count(99), 0);
+}
+
+#[test]
 fn a_new_sessions_group_is_not_orphaned() {
     let mut f = family(&[(2, 1)]);
     f.new_session(2).unwrap();

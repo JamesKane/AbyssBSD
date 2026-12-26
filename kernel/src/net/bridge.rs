@@ -20,23 +20,6 @@ use crate::cred::Priv;
 use crate::fs::priv_check;
 use crate::uaccess::{self, Plain};
 
-// SAFETY: `struct ifdrv` is a name and three 64-bit integers, no padding.
-unsafe impl Plain for Ifdrv {}
-// SAFETY: integers and byte arrays, its padding explicit fields.
-unsafe impl Plain for Ifbreq {}
-// SAFETY: two integers, the padding between them a field.
-unsafe impl Plain for Ifbconf {}
-// SAFETY: integers and byte arrays, its padding explicit fields.
-unsafe impl Plain for Ifbareq {}
-// SAFETY: one integer.
-unsafe impl Plain for Ifbrparam {}
-// SAFETY: integers and a `timeval` (two `i64`s), padding explicit.
-unsafe impl Plain for Ifbropreq {}
-// SAFETY: integers, padding explicit.
-unsafe impl Plain for Ifbpstpreq {}
-// SAFETY: a name, a byte, explicit padding, and 64-bit words.
-unsafe impl Plain for IfbifVlanReq {}
-
 /// `BC_F_COPYIN`, `BC_F_COPYOUT`, `BC_F_SUSER`.
 const IN: u8 = 1;
 const OUT: u8 = 2;

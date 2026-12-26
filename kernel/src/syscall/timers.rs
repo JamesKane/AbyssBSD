@@ -26,18 +26,7 @@ use crate::cred::Priv;
 use crate::fs::fdtable::FdFlags;
 use crate::fs::file::{File, FileKind};
 use crate::timers::{NANOS, Sigev, Timerfd, ns_ts, ts_ns};
-use crate::uaccess::{Plain, UserPtr};
-
-// SAFETY: integers only, no padding.
-unsafe impl Plain for Itimerval {}
-// SAFETY: as above.
-unsafe impl Plain for Itimerspec {}
-// SAFETY: as above.
-unsafe impl Plain for Sigevent {}
-// SAFETY: as above.
-unsafe impl Plain for SpecialfdEventfd {}
-// SAFETY: as above.
-unsafe impl Plain for SpecialfdInotify {}
+use crate::uaccess::UserPtr;
 
 fn tv_ns(tv: &Timeval) -> u64 {
     tv.tv_sec

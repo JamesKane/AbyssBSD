@@ -34,30 +34,6 @@ use crate::proc::Process;
 use crate::uaccess::Plain;
 use crate::uthread::UserThread;
 
-// SAFETY: integers, byte arrays, a timespec, and a signal set, with their
-// padding explicit (`abi-check` holds the C layouts).
-unsafe impl Plain for KtrHeader {}
-// SAFETY: as above.
-unsafe impl Plain for KtrSyscall {}
-// SAFETY: as above.
-unsafe impl Plain for KtrSysret {}
-// SAFETY: as above.
-unsafe impl Plain for KtrGenio {}
-// SAFETY: as above.
-unsafe impl Plain for KtrPsig {}
-// SAFETY: as above.
-unsafe impl Plain for KtrCsw {}
-// SAFETY: as above.
-unsafe impl Plain for KtrProcCtor {}
-// SAFETY: as above.
-unsafe impl Plain for KtrCapFail {}
-// SAFETY: as above.
-unsafe impl Plain for KtrFault {}
-// SAFETY: as above.
-unsafe impl Plain for KtrFaultend {}
-// SAFETY: as above.
-unsafe impl Plain for KtrStructArray {}
-
 /// `KTRACE_REQUEST_POOL`.
 const REQUEST_POOL: u32 = 100;
 

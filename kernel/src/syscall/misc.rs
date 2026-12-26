@@ -514,10 +514,6 @@ pub(super) fn cpuset_setdomain(
     Ok(0)
 }
 
-// SAFETY: integers only, padding explicit (`abi-check` holds the C layout).
-#[cfg(target_arch = "x86_64")]
-unsafe impl uaccess::Plain for abi::sysarch::amd64::GetXfpustate {}
-
 /// `sysarch(op, parms)`: amd64's thread pointer (the FS base, which
 /// libc's start-up sets as the TLS base).
 #[cfg(target_arch = "x86_64")]

@@ -82,65 +82,69 @@ pub mod state {
     pub const TIME_ERROR: i32 = 5;
 }
 
-/// `struct ntptimeval`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ntptimeval {
-    /// The time of day (nanoseconds).
-    pub time: Timespec,
-    /// The maximum error, in microseconds.
-    pub maxerror: i64,
-    /// The estimated error, in microseconds.
-    pub esterror: i64,
-    /// The TAI offset, in seconds.
-    pub tai: i64,
-    /// The clock state (`TIME_*`).
-    pub time_state: i32,
-    /// Tail padding, explicit.
-    pub _pad: i32,
+plain::plain! {
+    /// `struct ntptimeval`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ntptimeval {
+        /// The time of day (nanoseconds).
+        pub time: Timespec,
+        /// The maximum error, in microseconds.
+        pub maxerror: i64,
+        /// The estimated error, in microseconds.
+        pub esterror: i64,
+        /// The TAI offset, in seconds.
+        pub tai: i64,
+        /// The clock state (`TIME_*`).
+        pub time_state: i32,
+        /// Tail padding, explicit.
+        pub _pad: i32,
+    }
 }
 
-/// `struct timex`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Timex {
-    /// `MOD_*` bits (write only).
-    pub modes: u32,
-    pub _pad0: u32,
-    /// The time offset (nanoseconds with `STA_NANO`, else microseconds).
-    pub offset: i64,
-    /// The frequency offset, in parts per million scaled by 2^16.
-    pub freq: i64,
-    /// The maximum error, in microseconds.
-    pub maxerror: i64,
-    /// The estimated error, in microseconds.
-    pub esterror: i64,
-    /// `STA_*` bits.
-    pub status: i32,
-    pub _pad1: i32,
-    /// The poll interval (log2 seconds), or the TAI offset with `MOD_TAI`.
-    pub constant: i64,
-    /// The clock precision (nanoseconds or microseconds; read only).
-    pub precision: i64,
-    /// The frequency tolerance, in scaled parts per million (read only).
-    pub tolerance: i64,
-    /// The PPS frequency, in scaled parts per million (read only).
-    pub ppsfreq: i64,
-    /// The PPS jitter (nanoseconds or microseconds; read only).
-    pub jitter: i64,
-    /// The PPS averaging interval (log2 seconds; read only).
-    pub shift: i32,
-    pub _pad2: i32,
-    /// The PPS stability, in scaled parts per million (read only).
-    pub stabil: i64,
-    /// Jitter limit exceeded (read only).
-    pub jitcnt: i64,
-    /// Calibration intervals (read only).
-    pub calcnt: i64,
-    /// Calibration errors (read only).
-    pub errcnt: i64,
-    /// Stability limit exceeded (read only).
-    pub stbcnt: i64,
+plain::plain! {
+    /// `struct timex`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Timex {
+        /// `MOD_*` bits (write only).
+        pub modes: u32,
+        pub _pad0: u32,
+        /// The time offset (nanoseconds with `STA_NANO`, else microseconds).
+        pub offset: i64,
+        /// The frequency offset, in parts per million scaled by 2^16.
+        pub freq: i64,
+        /// The maximum error, in microseconds.
+        pub maxerror: i64,
+        /// The estimated error, in microseconds.
+        pub esterror: i64,
+        /// `STA_*` bits.
+        pub status: i32,
+        pub _pad1: i32,
+        /// The poll interval (log2 seconds), or the TAI offset with `MOD_TAI`.
+        pub constant: i64,
+        /// The clock precision (nanoseconds or microseconds; read only).
+        pub precision: i64,
+        /// The frequency tolerance, in scaled parts per million (read only).
+        pub tolerance: i64,
+        /// The PPS frequency, in scaled parts per million (read only).
+        pub ppsfreq: i64,
+        /// The PPS jitter (nanoseconds or microseconds; read only).
+        pub jitter: i64,
+        /// The PPS averaging interval (log2 seconds; read only).
+        pub shift: i32,
+        pub _pad2: i32,
+        /// The PPS stability, in scaled parts per million (read only).
+        pub stabil: i64,
+        /// Jitter limit exceeded (read only).
+        pub jitcnt: i64,
+        /// Calibration intervals (read only).
+        pub calcnt: i64,
+        /// Calibration errors (read only).
+        pub errcnt: i64,
+        /// Stability limit exceeded (read only).
+        pub stbcnt: i64,
+    }
 }
 
 const _: () = assert!(size_of::<Ntptimeval>() == 48);

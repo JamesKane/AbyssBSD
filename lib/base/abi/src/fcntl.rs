@@ -51,21 +51,23 @@ pub const F_DUP2FD: u32 = 10;
 pub const F_GETLK: u32 = 11;
 pub const F_SETLK: u32 = 12;
 pub const F_SETLKW: u32 = 13;
-/// `struct flock`: an advisory lock's range and type (`F_GETLK`,
-/// `F_SETLK`, `F_SETLKW`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Flock {
-    pub l_start: i64,
-    /// 0: to the end of the file, however far it grows.
-    pub l_len: i64,
-    pub l_pid: i32,
-    pub l_type: i16,
-    pub l_whence: i16,
-    pub l_sysid: i32,
-    /// The C struct's tail padding, explicit so the whole struct can be
-    /// copied without leaking bytes.
-    pub _pad: [u8; 4],
+plain::plain! {
+    /// `struct flock`: an advisory lock's range and type (`F_GETLK`,
+    /// `F_SETLK`, `F_SETLKW`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Flock {
+        pub l_start: i64,
+        /// 0: to the end of the file, however far it grows.
+        pub l_len: i64,
+        pub l_pid: i32,
+        pub l_type: i16,
+        pub l_whence: i16,
+        pub l_sysid: i32,
+        /// The C struct's tail padding, explicit so the whole struct can be
+        /// copied without leaking bytes.
+        pub _pad: [u8; 4],
+    }
 }
 
 /// `l_type` values.

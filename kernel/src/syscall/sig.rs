@@ -23,14 +23,9 @@ use crate::arch::trap::TrapFrame;
 use crate::proc::Process;
 use crate::signal::{self as signal, AST_FULL_RESTORE, AST_SIGNAL, post, user_info};
 use crate::time::Wait;
-use crate::uaccess::{Plain, UserPtr};
+use crate::uaccess::UserPtr;
 use crate::uthread::UserThread;
 use hal::frame::UserFrame;
-
-// SAFETY: integers only, no padding (`abi-check` holds the C layout).
-unsafe impl Plain for Sigset {}
-// SAFETY: as above; the C struct's tail padding is an explicit field.
-unsafe impl Plain for Sigaction {}
 
 fn signal_number(sig: u64) -> Result<u32, Errno> {
     u32::try_from(sig)

@@ -16,6 +16,7 @@ use core::marker::PhantomData;
 use core::mem::{MaybeUninit, size_of};
 
 use hal::uaccess::UserMemory as _;
+pub(crate) use plain::{Plain, bytes_of, bytes_of_mut};
 
 use crate::arch::user::Memory;
 use crate::mm::space::USER_END;
@@ -29,86 +30,6 @@ impl From<Fault> for abi::errno::Errno {
     fn from(_: Fault) -> Self {
         Self::EFAULT
     }
-}
-
-/// Types whose every bit pattern is a valid value and which have no
-/// padding, so they can be copied in from, and out to, user memory.
-///
-/// # Safety
-///
-/// Implement only for such types: no padding bytes (they would leak kernel
-/// memory on the way out), no invalid bit patterns (`bool`, enums,
-/// references).
-pub(crate) unsafe trait Plain: Copy {}
-
-macro_rules! plain {
-    ($($t:ty),*) => { $(
-        // SAFETY: integers have neither padding nor invalid patterns.
-        unsafe impl Plain for $t {}
-    )* };
-}
-plain!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
-
-// SAFETY: an array of plain elements has no padding between them.
-unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
-// SAFETY: integers and byte arrays; the tail pad is a field.
-unsafe impl Plain for abi::ktls::TlsEnable {}
-// SAFETY: integers and byte arrays, with no padding.
-unsafe impl Plain for abi::memstat::UmaStreamHeader {}
-// SAFETY: as above.
-unsafe impl Plain for abi::memstat::UmaTypeHeader {}
-// SAFETY: as above.
-unsafe impl Plain for abi::memstat::MallocTypeStreamHeader {}
-// SAFETY: as above.
-unsafe impl Plain for abi::memstat::MallocTypeHeader {}
-// SAFETY: as above.
-unsafe impl Plain for abi::memstat::Sfstat {}
-// SAFETY: integers and byte arrays; the alignment pads are fields.
-unsafe impl Plain for abi::linker::KldFileStat {}
-// SAFETY: as above.
-unsafe impl Plain for abi::linker::ModuleStat {}
-// SAFETY: as above.
-unsafe impl Plain for abi::linker::ModuleStatV2 {}
-// SAFETY: integers and byte arrays; every pad C leaves is a field, and the
-// sizes are pinned to FreeBSD's (abi::pciio's asserts, abi-check).
-unsafe impl Plain for abi::pciio::PciConf {}
-// SAFETY: as above.
-unsafe impl Plain for abi::pciio::PciMatchConf {}
-// SAFETY: as above.
-unsafe impl Plain for abi::pciio::PciConfIo {}
-// SAFETY: as above.
-unsafe impl Plain for abi::pciio::PciIo {}
-// SAFETY: as above.
-unsafe impl Plain for abi::pciio::PciBarIo {}
-// SAFETY: as above.
-unsafe impl Plain for abi::pciio::PciListVpdIo {}
-// SAFETY: as above.
-unsafe impl Plain for abi::pciio::PciBarMmap {}
-// SAFETY: as above.
-unsafe impl Plain for abi::pciio::PciBarIoreq {}
-// SAFETY: as above.
-unsafe impl Plain for abi::lagg::Iflaggparam {}
-// SAFETY: as above.
-unsafe impl Plain for abi::lagg::LaggReqport {}
-// SAFETY: as above.
-unsafe impl Plain for abi::lagg::LaggReqall {}
-// SAFETY: as above.
-unsafe impl Plain for abi::lagg::LaggReqflags {}
-// SAFETY: as above.
-unsafe impl Plain for abi::lagg::LaggReqopts {}
-
-/// The bytes of a [`Plain`] value (for replies built in the kernel).
-pub(crate) fn bytes_of<T: Plain>(v: &T) -> &[u8] {
-    // SAFETY: a `Plain` value has no padding, so all its bytes are
-    // initialized; the slice borrows `v` for its lifetime.
-    unsafe { core::slice::from_raw_parts(core::ptr::from_ref(v).cast::<u8>(), size_of::<T>()) }
-}
-
-/// The bytes of a [`Plain`] value, to fill in place.
-pub(crate) fn bytes_of_mut<T: Plain>(v: &mut T) -> &mut [u8] {
-    // SAFETY: as for `bytes_of`; any bytes written are a valid `T` (it is
-    // `Plain`), and the slice borrows `v` mutably for its lifetime.
-    unsafe { core::slice::from_raw_parts_mut(core::ptr::from_mut(v).cast::<u8>(), size_of::<T>()) }
 }
 
 /// Whether `[addr, addr + len)` lies in the user half, whatever marks the

@@ -33,27 +33,29 @@ pub const LIO_WAIT: i32 = 0x1;
 /// `AIO_LISTIO_MAX`: the least a system may allow.
 pub const AIO_LISTIO_MAX: i32 = 16;
 
-/// `struct aiocb`. `aio_buf` is also `aio_iov`, and `aio_nbytes`
-/// `aio_iovcnt`, for the vectored calls.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Aiocb {
-    pub aio_fildes: i32,
-    pub _pad0: i32,
-    pub aio_offset: i64,
-    pub aio_buf: u64,
-    pub aio_nbytes: u64,
-    pub __spare__: [i32; 2],
-    pub __spare2__: u64,
-    pub aio_lio_opcode: i32,
-    pub aio_reqprio: i32,
-    /// `_aiocb_private.status`.
-    pub status: i64,
-    /// `_aiocb_private.error`.
-    pub error: i64,
-    /// `_aiocb_private.spare`.
-    pub kernelinfo: u64,
-    pub aio_sigevent: Sigevent,
+plain::plain! {
+    /// `struct aiocb`. `aio_buf` is also `aio_iov`, and `aio_nbytes`
+    /// `aio_iovcnt`, for the vectored calls.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Aiocb {
+        pub aio_fildes: i32,
+        pub _pad0: i32,
+        pub aio_offset: i64,
+        pub aio_buf: u64,
+        pub aio_nbytes: u64,
+        pub __spare__: [i32; 2],
+        pub __spare2__: u64,
+        pub aio_lio_opcode: i32,
+        pub aio_reqprio: i32,
+        /// `_aiocb_private.status`.
+        pub status: i64,
+        /// `_aiocb_private.error`.
+        pub error: i64,
+        /// `_aiocb_private.spare`.
+        pub kernelinfo: u64,
+        pub aio_sigevent: Sigevent,
+    }
 }
 
 const _: () = assert!(size_of::<Aiocb>() == 160);

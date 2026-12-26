@@ -95,6 +95,7 @@ members = [
     "kernel",
     "kernel/table",
     "lib/base/abi",
+    "lib/base/plain",
     "lib/pcm",
     "lib/firmware/acpi-corpus",
     "lib/firmware/acpi-platform",
@@ -271,6 +272,7 @@ default-members = [
     "drivers/usb/xhci/driver",
     "kernel/table",
     "lib/base/abi",
+    "lib/base/plain",
     "lib/firmware/acpi-corpus",
     "lib/firmware/acpi-platform",
     "lib/firmware/acpi-tables",
@@ -475,6 +477,18 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.edu]
+opt-level = 2
+
+[profile.dev.package.module-ktest-fs]
+opt-level = 2
+
+[profile.dev.package.module-pf]
+opt-level = 2
+
+[profile.dev.package.pf-engine]
+opt-level = 2
+
+[profile.dev.package.module-pflog]
 opt-level = 2
 
 [profile.release]

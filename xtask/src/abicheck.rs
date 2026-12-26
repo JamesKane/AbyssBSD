@@ -85,9 +85,51 @@ pub(crate) fn unchecked(sources: &[(String, String)]) -> Vec<String> {
                     )),
                 }
             } else if text.contains(&format!("Plain for {name} ")) {
+                out.push(outside(path, name));
+            }
+        }
+        if path.starts_with("lib/base/plain/") {
+            continue;
+        }
+        for (name, ordered) in plain_types(text) {
+            if !ordered {
                 out.push(format!(
-                    "{path}: `{name}` crosses the user boundary; it belongs in lib/base/abi with a layout"
+                    "{path}: `{name}` is declared in `plain!` without #[repr(C)]"
                 ));
+            }
+            if !in_abi {
+                out.push(outside(path, name));
+            }
+        }
+    }
+    out
+}
+
+fn outside(path: &str, name: &str) -> String {
+    format!("{path}: `{name}` crosses the user boundary; it belongs in lib/base/abi with a layout")
+}
+
+/// The structures declared in `plain!` in `text`, and whether each is
+/// `#[repr(C)]`.
+fn plain_types(text: &str) -> Vec<(&str, bool)> {
+    let mut out = Vec::new();
+    let mut lines = text.lines().map(str::trim);
+    while let Some(l) = lines.next() {
+        if !l.ends_with("plain! {") || l.starts_with("//") {
+            continue;
+        }
+        let mut ordered = false;
+        for l in lines.by_ref() {
+            ordered |= l.starts_with("#[repr(C");
+            if l.starts_with("//") {
+                continue;
+            }
+            if let Some((_, rest)) = l.split_once("struct ") {
+                let end = rest
+                    .find(|c: char| !c.is_alphanumeric() && c != '_')
+                    .unwrap_or(rest.len());
+                out.push((&rest[..end], ordered));
+                break;
             }
         }
     }
@@ -337,5 +379,17 @@ mod tests {
         assert_eq!(v.len(), 2, "{v:?}");
         assert!(v[0].contains("`Nope`"));
         assert!(v[1].contains("`Arg` crosses"));
+        let record = "plain::plain! {\n    /// A struct of `x`.\n    #[repr(C)]\n    \
+                      #[derive(Clone, Copy)]\n    struct Arg { a: u32 }\n}\n";
+        let v = unchecked(&[
+            ("kernel/src/y.rs".into(), record.into()),
+            (
+                "lib/base/abi/src/x.rs".into(),
+                record.replace("#[repr(C)]", ""),
+            ),
+        ]);
+        assert_eq!(v.len(), 2, "{v:?}");
+        assert!(v[0].contains("`Arg` crosses"));
+        assert!(v[1].contains("without #[repr(C)]"));
     }
 }

@@ -7,7 +7,7 @@
  * waited for first; a zombie has its group, which cannot be changed; a group
  * that goes with its stopped member hangs it up; and a debugger's zombie goes
  * back to the parent, also as the last descriptor of it closes, unless the parent
- * is not to wait for it.
+ * is not to wait for it. And what ps shows of a job and a routing table.
  *
  * Runs on FreeBSD too. Exits 0 when every check holds; prints each one that
  * fails.
@@ -19,6 +19,7 @@
 #include <sys/procdesc.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
 #include <sys/wait.h>
@@ -26,6 +27,7 @@
 #include <err.h>
 #include <errno.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -250,16 +252,54 @@ debugger(pid_t pid, int fd, int out)
 		pause();
 }
 
+static bool
+report(pid_t pid, struct kinfo_proc *kp)
+{
+	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+	size_t len = sizeof(*kp);
+
+	return (sysctl(mib, 4, kp, &len, NULL, 0) == 0 && len != 0);
+}
+
 static pid_t
 parent_of(pid_t pid)
 {
-	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
 	struct kinfo_proc kp;
-	size_t len = sizeof(kp);
 
-	if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len == 0)
-		return (-1);
-	return (kp.ki_ppid);
+	return (report(pid, &kp) ? kp.ki_ppid : -1);
+}
+
+/* What ps shows of a job, and of a routing table. */
+static void
+reported(void)
+{
+	struct kinfo_proc kp;
+	int fibs = 2, status;
+	pid_t in, job, shell;
+
+	if ((shell = fork()) == 0) {
+		failures = 0;
+		setsid();
+		job = sleeper();
+		CHECK(setpgid(job, job) == 0);
+		CHECK(report(getpid(), &kp) && kp.ki_jobc == 0);
+		CHECK(report(job, &kp) && kp.ki_jobc == 1);
+		in = sleeper();
+		CHECK(setpgid(in, job) == 0);
+		CHECK(report(job, &kp) && kp.ki_jobc == 2);
+		CHECK(report(in, &kp) && kp.ki_jobc == 2);
+		CHECK(kp.ki_fibnum == 0);
+		CHECK(sysctlbyname("net.fibs", NULL, NULL, &fibs,
+		    sizeof(fibs)) == 0);
+		CHECK(setfib(1) == 0);
+		CHECK(report(getpid(), &kp) && kp.ki_fibnum == 1);
+		kill(-job, SIGKILL);
+		waitpid(in, NULL, 0);
+		CHECK(report(job, &kp) && kp.ki_jobc == 0);
+		waitpid(job, NULL, 0);
+		_exit(failures != 0);
+	}
+	CHECK(waitpid(shell, &status, 0) == shell && status == 0);
 }
 
 static void
@@ -334,6 +374,7 @@ main(void)
 	RUN(newest_first());
 	RUN(zombie_ids());
 	RUN(moved());
+	RUN(reported());
 	RUN(described(0));
 	RUN(described(PD_NOWAITPID));
 	return (failures != 0);

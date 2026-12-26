@@ -19,16 +19,7 @@ use vm::map::{Inherit, Prot};
 use super::{SysResult, int, process};
 use crate::mm::space::{AddressSpace, Anon, Prefault};
 use crate::sysv;
-use crate::uaccess::{Plain, UserPtr, copy_in, copy_out};
-
-// SAFETY: integers only, padding explicit.
-unsafe impl Plain for IpcPerm {}
-// SAFETY: integers only, padding explicit.
-unsafe impl Plain for ShmidDs {}
-// SAFETY: integers only, padding explicit.
-unsafe impl Plain for SemidDs {}
-// SAFETY: integers only, padding explicit.
-unsafe impl Plain for MsqidDs {}
+use crate::uaccess::{UserPtr, copy_in, copy_out};
 
 /// A `key_t` argument (a `long`).
 fn key(a: u64) -> i64 {

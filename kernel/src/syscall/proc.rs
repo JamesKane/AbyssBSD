@@ -17,11 +17,8 @@ use hal::frame::UserFrame;
 use crate::arch::trap::TrapFrame;
 use crate::cred::{Ids, Priv};
 use crate::proc::Among;
-use crate::uaccess::{self, Plain, UserPtr};
+use crate::uaccess::{self, UserPtr};
 use crate::uthread::UserThread;
-
-// SAFETY: integers and timevals only, no padding.
-unsafe impl Plain for Rusage {}
 
 /// `MAXPATHLEN`.
 const MAXPATHLEN: usize = 1024;
@@ -343,7 +340,7 @@ pub(super) fn fexecve(
 /// `getrusage(who, rusage)`.
 pub(super) fn getrusage(s: &Sleepable, who: u64, rusage: u64) -> SysResult {
     let t = UserThread::current().ok_or(Errno::ESRCH)?;
-    let ru = crate::kinfo::getrusage(s, t.process(), &t, int(who))?;
+    let ru = crate::usage::getrusage(s, t.process(), &t, int(who))?;
     UserPtr::<Rusage>::new(rusage).write(&ru)?;
     Ok(0)
 }
@@ -810,10 +807,6 @@ pub(super) fn setloginclass(name: u64) -> SysResult {
     })?;
     Ok(0)
 }
-
-// SAFETY: integers and addresses, no padding (`abi-check` holds the C
-// layout).
-unsafe impl Plain for abi::ucred::Setcred {}
 
 /// `SETCREDF_*`.
 mod setcredf {

@@ -31,15 +31,8 @@ use super::trap::{Cause, UserTrap};
 use super::{Delivery, FpuImage, Prepared};
 use crate::arch::TrapReport;
 use crate::arch::trap::{FaultStatus, Trap, TrapFrame};
-use crate::uaccess::{Plain, UserPtr};
+use crate::uaccess::UserPtr;
 use hal::frame::UserFrame;
-
-// SAFETY: integers only, padding explicit (`abi-check` holds the C layout).
-unsafe impl Plain for McontextArm {}
-// SAFETY: as above.
-unsafe impl Plain for Ucontext<McontextArm> {}
-// SAFETY: as above.
-unsafe impl Plain for SigframeArm {}
 
 /// `struct arm64_reg_context`'s identifiers.
 const CTX_END: u32 = 0xa5a5_a5a5;

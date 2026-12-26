@@ -23,15 +23,6 @@ pub(crate) mod wg;
 
 use sched::Sleepable;
 
-// SAFETY: `if_data` is integers with no padding.
-unsafe impl crate::uaccess::Plain for abi::net::IfData {}
-// SAFETY: `nd_ifinfo` is integers and byte arrays, its tail padding an
-// explicit field.
-unsafe impl crate::uaccess::Plain for abi::net::NdIfinfo {}
-// SAFETY: `in6_addrpolicy` is two `sockaddr_in6`s (integers and byte
-// arrays) and integers, with no padding between or after them.
-unsafe impl crate::uaccess::Plain for abi::net::In6Addrpolicy {}
-
 fn random_u32() -> u32 {
     let mut b = [0u8; 4];
     // Unseeded early on: a port still comes, from the clock.

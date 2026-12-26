@@ -58,14 +58,9 @@ use core::ptr;
 use crate::arch::trap::TrapFrame;
 use crate::proc::{Exit, Mode, Process, Suspension};
 use crate::time::Wait;
-use crate::uaccess::{Plain, UserPtr};
+use crate::uaccess::UserPtr;
 use crate::uthread::UserThread;
 use hal::frame::UserFrame;
-
-// SAFETY: integers only, padding explicit (`abi-check` holds the C layout).
-unsafe impl Plain for Siginfo {}
-// SAFETY: as above.
-unsafe impl Plain for StackT {}
 
 /// `ast` work bits: signals to look at, and a frame the kernel rewrote
 /// (amd64 must then return with `iretq`, which restores every register).
@@ -109,6 +104,21 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             }),
         )
         .expect("kern.signosys");
+        t.add_writable(
+            kern,
+            Number::Fixed(34),
+            "logsigexit",
+            "Log processes quitting on abnormal signals to syslog(3)",
+            0,
+            Value::Int(alloc::boxed::Box::new(|| {
+                i32::from(LOGSIGEXIT.load(Relaxed))
+            })),
+            sysctl::int_writer(|v| {
+                LOGSIGEXIT.store(v != 0, Relaxed);
+                Ok(())
+            }),
+        )
+        .expect("kern.logsigexit");
         let q = t
             .add_node(kern, Number::Auto, "sigqueue", "POSIX real time signal")
             .expect("kern.sigqueue");

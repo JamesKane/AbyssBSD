@@ -1466,10 +1466,6 @@ fn get(
     Ok(pr.id())
 }
 
-// SAFETY: integers and addresses, padding explicit (`abi-check` holds
-// the C layout).
-unsafe impl crate::uaccess::Plain for abi::jail::Jail {}
-
 /// `jail(jail)` (`kern_jail`): creates a jail with the old structure's
 /// path, hostname, and name, and enters it. No addresses.
 pub(super) fn jail(s: &Sleepable, ptr: u64) -> SysResult {

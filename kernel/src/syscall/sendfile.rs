@@ -30,10 +30,7 @@ use super::{SysResult, process};
 use crate::capsicum::rights as R;
 use crate::fs::file::{File, FileKind};
 use crate::fs::uio::UserIo;
-use crate::uaccess::{Plain, UserPtr};
-
-// SAFETY: integers, the padding explicit fields.
-unsafe impl Plain for SfHdtr {}
+use crate::uaccess::UserPtr;
 
 const PAGE: u64 = vm::PAGE_SIZE;
 /// What a lent page costs its socket buffer (`ext_size`).

@@ -7,17 +7,19 @@
 use crate::layout::{Arches, ConstValue};
 use crate::time::{Timespec, Timeval};
 
-/// `struct kevent` (FreeBSD 12's, with `ext`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Kevent {
-    pub ident: u64,
-    pub filter: i16,
-    pub flags: u16,
-    pub fflags: u32,
-    pub data: i64,
-    pub udata: u64,
-    pub ext: [u64; 4],
+plain::plain! {
+    /// `struct kevent` (FreeBSD 12's, with `ext`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Kevent {
+        pub ident: u64,
+        pub filter: i16,
+        pub flags: u16,
+        pub fflags: u32,
+        pub data: i64,
+        pub udata: u64,
+        pub ext: [u64; 4],
+    }
 }
 
 const _: () = assert!(size_of::<Kevent>() == 64);
@@ -108,13 +110,15 @@ pub const NOTE_ABSTIME: u32 = 0x0010;
 pub const KQUEUE_CLOEXEC: u32 = 0x0001;
 pub const KQUEUE_CPONFORK: u32 = 0x0002;
 
-/// `struct pollfd`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Pollfd {
-    pub fd: i32,
-    pub events: i16,
-    pub revents: i16,
+plain::plain! {
+    /// `struct pollfd`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Pollfd {
+        pub fd: i32,
+        pub events: i16,
+        pub revents: i16,
+    }
 }
 
 pub const POLLIN: i16 = 0x0001;
@@ -143,20 +147,24 @@ pub const INFTIM: i32 = -1;
 /// `FD_SETSIZE`.
 pub const FD_SETSIZE: usize = 1024;
 
-/// `struct itimerval`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Itimerval {
-    pub it_interval: Timeval,
-    pub it_value: Timeval,
+plain::plain! {
+    /// `struct itimerval`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Itimerval {
+        pub it_interval: Timeval,
+        pub it_value: Timeval,
+    }
 }
 
-/// `struct itimerspec`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Itimerspec {
-    pub it_interval: Timespec,
-    pub it_value: Timespec,
+plain::plain! {
+    /// `struct itimerspec`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Itimerspec {
+        pub it_interval: Timespec,
+        pub it_value: Timespec,
+    }
 }
 
 pub const ITIMER_REAL: u32 = 0;
@@ -167,15 +175,17 @@ pub const ITIMER_PROF: u32 = 2;
 pub const TIMER_RELTIME: u32 = 0x0;
 pub const TIMER_ABSTIME: u32 = 0x1;
 
-/// `struct sigevent`: the union's thread id (`sigev_notify_thread_id`)
-/// and `SIGEV_KEVENT` flags overlay its first word.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sigevent {
-    pub sigev_notify: i32,
-    pub sigev_signo: i32,
-    pub sigev_value: u64,
-    pub sigev_un: [i64; 8],
+plain::plain! {
+    /// `struct sigevent`: the union's thread id (`sigev_notify_thread_id`)
+    /// and `SIGEV_KEVENT` flags overlay its first word.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sigevent {
+        pub sigev_notify: i32,
+        pub sigev_signo: i32,
+        pub sigev_value: u64,
+        pub sigev_un: [i64; 8],
+    }
 }
 
 const _: () = assert!(size_of::<Sigevent>() == 80);
@@ -199,19 +209,23 @@ pub const EFD_CLOEXEC: u32 = 0x0010_0000;
 pub const SPECIALFD_EVENTFD: i32 = 1;
 pub const SPECIALFD_INOTIFY: i32 = 2;
 
-/// `struct specialfd_eventfd`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SpecialfdEventfd {
-    pub initval: u32,
-    pub flags: i32,
+plain::plain! {
+    /// `struct specialfd_eventfd`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SpecialfdEventfd {
+        pub initval: u32,
+        pub flags: i32,
+    }
 }
 
-/// `struct specialfd_inotify`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SpecialfdInotify {
-    pub flags: i32,
+plain::plain! {
+    /// `struct specialfd_inotify`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SpecialfdInotify {
+        pub flags: i32,
+    }
 }
 
 const fn c(c_name: &'static str, header: &'static str, value: i64) -> ConstValue {

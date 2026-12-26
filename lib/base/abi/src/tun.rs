@@ -9,14 +9,16 @@ pub const TUNMTU: u32 = 1500;
 pub const TUNMRU: usize = 65535;
 pub const TAPMRU: usize = 65535;
 
-/// `struct tuninfo` (and `tapinfo`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Tuninfo {
-    pub baudrate: i32,
-    pub mtu: u16,
-    pub r#type: u8,
-    pub dummy: u8,
+plain::plain! {
+    /// `struct tuninfo` (and `tapinfo`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Tuninfo {
+        pub baudrate: i32,
+        pub mtu: u16,
+        pub r#type: u8,
+        pub dummy: u8,
+    }
 }
 
 const fn ioc(dir: u32, group: u8, num: u8, len: usize) -> u32 {

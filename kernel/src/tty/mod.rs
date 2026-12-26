@@ -1510,7 +1510,7 @@ impl Tty {
         // spin lock held: by the terminal's input path (which is given a
         // `Sleepable`), by a write to a pseudo-terminal, or by an ioctl. The
         // token stays a local.
-        let s = unsafe { crate::kinfo::sleepable() };
+        let s = unsafe { sched::Sleepable::assume() };
         let (wanted, column0) = self.st.lock(&s).d.status_wanted();
         if !wanted {
             return;
