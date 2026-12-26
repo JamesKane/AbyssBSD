@@ -49,6 +49,7 @@ macro_rules! drivers {
             re::DRIVER,
             rge::DRIVER,
             igc::DRIVER,
+            tcx::DRIVER,
             apei::DRIVER,
             ahci::AHCI,
             ahci::AHCICH,

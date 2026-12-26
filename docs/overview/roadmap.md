@@ -102,7 +102,7 @@ not use `ly`; the session starts from a login on the console. The design is in [
 | Memory | VM objects, copy-on-write, mmap, page daemon, laundry, swap, out-of-memory kill, kernel zone, `kmem` arena |
 | Processes | FreeBSD multi-user: `rtld`, `libthr` and umtx, kqueue, ptys, jails, Capsicum, process descriptors, ptrace with hardware breakpoints, POSIX and System V IPC, AIO |
 | Storage | NVMe, AHCI, virtio-blk, USB mass storage; CAM, GEOM classes for disks, partitions, labels, `md` and GELI; UFS2 with SU+J, tmpfs, devfs, msdosfs, nullfs, fdescfs, cd9660; OpenZFS 2.4.4 as `zfs.ko` |
-| Networking | TCP, UDP, IPv4 and IPv6, kernel TLS, netlink, VNET jails, `pf`, `vlan`, `lagg`, `gif`, `wg`, bridge with spanning tree; virtio-net, `igc`, `re`, `rge`, `bge` |
+| Networking | TCP, UDP, IPv4 and IPv6, kernel TLS, netlink, VNET jails, `pf`, `vlan`, `lagg`, `gif`, `wg`, bridge with spanning tree; virtio-net, `igc`, `re`, `rge`, `bge`, `tcx` |
 | Devices | PCIe, AML interpreter, Arm SMMUv3, xHCI, hubs, HID, mass storage, virtio-input, virtual terminals, evdev |
 | Sound | The engine, `/dev/dsp` and mixers, a native stream interface, HD Audio (PCI and the Sky1's), USB audio, aggregate devices, `snd_dummy` |
 | Graphics | DRM core, synchronization objects, dma-buf, `gop-kms`, virtio-gpu (2D and Venus), Sky1 display and `panthor`, AMD RDNA2 (display, OpenGL ES, video modes), Southern Islands (engines, render node, display, modes, power), Intel UHD 630 |
@@ -222,7 +222,7 @@ Best effort: none holds back the release. The aim for each is multi-user from it
 
 | Machine | State | Needed |
 |---|---|---|
-| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, display, USB-A, NVMe (read, never written) ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md)). Read the board's `lessons.md` first | `fsx`, `fsck_ffs` and the `devinfo` comparison; pins, firmware calls, power and clock votes, CPU frequency, sensors, SMMUv2 under Qualcomm's hypervisor, 2.5 GbE (TC956x). Display and GPU (`msm`) are not in Release 2's list |
+| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, display, USB-A, NVMe (read, never written), 2.5 GbE (`tcx`) ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md)). Read the board's `lessons.md` first | `fsx`, `fsck_ffs` and the `devinfo` comparison; pins, firmware calls, power and clock votes, CPU frequency, sensors, SMMUv2 under Qualcomm's hypervisor. Display and GPU (`msm`) are not in Release 2's list |
 | Mac Pro, Late 2013 (amd64) | Multi-user from a USB disk, `bge`, fan policy, a FirePro D700 that draws and displays ([Mac Pro](../hardware/macpro.md)) | The second card, recovery and comparison runs, the rest of the MP exit |
 | Dell OptiPlex 3060 Micro (amd64) | Multi-user from a USB stick: `re`, SATA in RAID mode (read, never written), sensors, TPM, WMI, sound, and the UHD 630 | By hand: DisplayPort, a second monitor, an adaptor. An install, and so writing its SSD, is **not approved** |
 

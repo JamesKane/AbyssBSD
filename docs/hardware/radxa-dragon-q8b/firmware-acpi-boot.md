@@ -80,9 +80,9 @@ file is marked used). FreeBSD's `ext2fs` refuses an ext4 needing recovery; `debu
 - **Boots from a USB stick** in a USB-A port (`cargo xtask image --arch aarch64 --root stick`). The firmware starts the
   stick by itself after a five-second countdown, though it prints `Boot Device : NVME`, and it does so after a restart
   too. The console is on serial and on the HDMI display.
-- **Works:** 8 CPUs, the ITS, NVMe (only ever read), USB-A with hubs, storage, keyboard and mouse, the firmware's
-  framebuffer.
-- **No driver:** Ethernet, GPU, sound, SD, USB-C, the fan, CPU frequency, temperatures and the clock (time starts at 1970).
+- **Works:** 8 CPUs, the ITS, NVMe (only ever read), USB-A with hubs, storage, keyboard and mouse, both
+  2.5 GbE ports (`tcx`), the firmware's framebuffer.
+- **No driver:** GPU, sound, SD, USB-C, the fan, CPU frequency, temperatures and the clock (time starts at 1970).
 - **PCI addresses are not CPU addresses** (`_TRA` in each bridge's `_CRS`): PCI `0x40000000` is CPU `0x510000000` on
   segment 2 and `0x490000000` on segment 4. Using a BAR's value as a CPU address resets the SoC.
 - The ITS takes 20-bit device IDs and the NVMe is `0xa0100`, so the device table needs 64 KiB pages.

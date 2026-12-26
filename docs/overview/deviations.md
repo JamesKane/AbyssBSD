@@ -24,6 +24,7 @@ listed here is a bug.
 | `gpio` (`cdns_gpio` crate) | Cadence GPIO r1p02 on the CIX Sky1 (`CIXH1002`, `CIXH1003`) | FreeBSD has no driver for it. The class is the one every FreeBSD GPIO controller driver takes (`pl061`, `dwgpio`), so the controllers are `gpio0`–`gpio6`. |
 | `cdnc_i2c` on ACPI | Cadence I2C r1p14 on the CIX Sky1 (`CIXH200B`) | FreeBSD's `cdnc_i2c` drives the same IP, but attaches only to `simplebus` (FDT). The name is FreeBSD's. |
 | `rts5453` | Realtek RTS5453 USB-C PD controllers on the CIX Sky1 (`CIXH200D`) | FreeBSD has no driver for them. The name, description, and sysctls are the AbyssBSD Project's FreeBSD port's, which the board's FreeBSD loads. |
+| `tcx` | Toshiba TC956x 2.5 GbE (`1179:0220`) | FreeBSD has no driver for it. The name is the AbyssBSD Project's FreeBSD port's. |
 | `acpi_cppc` | CPU frequency through ACPI `_CPC` (one per `_PSD` domain, under its first `cpuN`) | FreeBSD 15.1 has no CPPC driver. The name, levels (100 MHz apart, `_CPC`'s lowest to highest frequency), and `delivered_mhz` are the AbyssBSD Project's FreeBSD port's, which the board's FreeBSD runs. |
 
 ## 2. Device tree

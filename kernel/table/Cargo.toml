@@ -17,6 +17,7 @@ hcons = { path = "../../drivers/input/hcons" }
 hidbus = { path = "../../sys/hid" }
 hkbd = { path = "../../drivers/input/hkbd" }
 igc = { path = "../../drivers/net/igc" }
+tcx = { path = "../../drivers/net/tcx" }
 hms = { path = "../../drivers/input/hms" }
 hsctrl = { path = "../../drivers/input/hsctrl" }
 iicbus = { path = "../../sys/iicbus" }

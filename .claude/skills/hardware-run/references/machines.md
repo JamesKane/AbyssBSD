@@ -57,10 +57,14 @@ lent back and forth with another project, which has partitions and boot entries 
 
 SC8280XP. Read `docs/hardware/radxa-dragon-q8b/lessons.md` first; booting is in its `firmware-acpi-boot.md` §6.
 
-- **No network** under AbyssBSD: the serial cable is the only way in, `/dev/ttyUSB0` at 115200 (it is shared with the
-  Orange Pi, so ask which board it is on). Root logs in without a password.
+- **Address:** 192.168.0.22 (2026-12-26, `tcx1`):
+  `ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts.abyss-stick-dragon root@ADDR`. A newly
+  written stick makes a new host key: compare it with the one printed on serial at its first boot.
+- **Serial:** `/dev/ttyUSB0` at 115200 (the cable is shared with the Orange Pi, so ask which board it is on). Root logs
+  in without a password.
 - **AbyssBSD runs from a USB stick only.** The NVMe holds Ubuntu and FreeBSD: only read it.
-- **To try a kernel**, write a new stick image (the owner does it, `tools/stick/write.sh`) and delete the old image file.
+- **To try a kernel**, copy it to `/boot/kernel.test` on the stick and use `nextboot`; the root has room for one more.
+  A new stick image is written by the owner (`tools/stick/write.sh`).
 - **It starts the stick by itself** after power-on and after a restart. After a chip reset it can stop with a dark
   screen: the owner has to hold the power button.
 - Never connect serial to the 3-pin header near USB-C: it carries 12-20 V.
