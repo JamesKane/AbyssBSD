@@ -238,8 +238,9 @@ channel), codecs that convert and route, and sometimes a clock provider or ampli
 |---|---|---|
 | `drivers/sound/dummy` (`snd_dummy`) | None | Built |
 | `drivers/sound/hda/driver` (`hdac`, `hdacc`, `hdaa`, `pcm`) | HD Audio: QEMU `ich9-intel-hda`, Realtek ALC1220 (X870E), ALC255 (Dell OptiPlex 3060), ALC269VC (Orange Pi 6 Plus, over ACPI) | Built |
-| Same, HDMI and DisplayPort pins | AMD Radeon and Intel codecs | Built; needs the display driver ([radeon.md](../graphics/radeon.md), [southern-islands.md](../graphics/southern-islands.md), [intel-uhd630.md](../graphics/intel-uhd630.md)). On the RX 6750 XT and the D700s not yet run |
-| Same | Cirrus Logic CS4208 (Mac Pro), Realtek ALC897 (Z690-A) | Built; not yet run on the machines |
+| Same, HDMI and DisplayPort pins | AMD Radeon and Intel codecs | Built; needs the display driver ([radeon.md](../graphics/radeon.md), [southern-islands.md](../graphics/southern-islands.md), [intel-uhd630.md](../graphics/intel-uhd630.md)). Plays over DisplayPort on the Mac Pro's D700; on the RX 6750 XT not yet run |
+| Same | Cirrus Logic CS4208 (Mac Pro) | Internal speaker plays; the jacks, S/PDIF and microphone not tried |
+| Same | Realtek ALC897 (Z690-A) | Built; not yet run on the machine |
 | `drivers/usb/uaudio` | USB Audio | Class 1 only |
 | Sky1 DisplayPort audio (I²S, DMA-350, specification 03) | Orange Pi 6 Plus | Not built |
 
@@ -264,9 +265,8 @@ DisplayPort start programs the channel slots, count and audio info frame, as `hd
   drops both, and `pin_groups` puts it with the line-out. FreeBSD's main branch writes undocumented ALC255 coefficients
   taken from Linux; these are left out.
 - On the Mac Pro the firmware leaves the codec's first general purpose pin an output at 0. FreeBSD sets that pin on the
-  MacBook Airs with this codec (`HDAA_GPIO_SET(0)`) and has no row for the Mac Pro; `gpio_for` sets it there too, on the
-  expectation that it switches the speaker's amplifier, after everything else is written (`hdaa_gpio_commit`). Not yet
-  heard.
+  MacBook Airs with this codec (`HDAA_GPIO_SET(0)`) and has no row for the Mac Pro; `gpio_for` sets it there too, after
+  everything else is written (`hdaa_gpio_commit`). The speaker plays with it; it was not tried without.
 - A mixer at 0.30 is about 45 dB down and inaudible; mind this when testing by ear.
 - **Sky1** (`CIXH6020`): `sky1_audss` brings the subsystem up and serves its clocks, `sky1_audss_rst` its resets;
   `hdac` uses whole-word register access, polling, DMA through the controller's window and the board's codec verbs by
