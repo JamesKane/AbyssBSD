@@ -30,6 +30,7 @@ use devtree::ids::PciId;
 use devtree::matching::Rank;
 use ichwd::{Version, v4};
 use pci::bus::{Neighbor, PciChild};
+use sched::Sleepable;
 
 /// The LPC bridge's configuration: ACPI PM base (bits 15:7), and the root
 /// complex base (bits 31:14, bit 0 enable).
@@ -100,13 +101,13 @@ struct Tco {
 impl Isa {
     /// The TCO watchdog's resources, on Intel chipsets that have one: the
     /// timer's ports, the SMI ports, and the register with NO_REBOOT.
-    fn ichwd(&self) -> Option<Tco> {
+    fn ichwd(&self, s: &Sleepable) -> Option<Tco> {
         let id = self.bridge.function.header.ident;
         if id.vendor != 0x8086 {
             return None;
         }
         let Some((_, desc)) = ichwd::CHIPSETS.iter().find(|(d, _)| *d == id.device) else {
-            return self.ichwd_v4();
+            return self.ichwd_v4(s);
         };
         let pm = self.bridge.read16(PMBASE) & 0xff80;
         if pm == 0 {
@@ -125,12 +126,21 @@ impl Isa {
     }
 
     /// The same for a chipset known by its SMBus function.
-    fn ichwd_v4(&self) -> Option<Tco> {
+    fn ichwd_v4(&self, s: &Sleepable) -> Option<Tco> {
         let function = |f| Function(self.bridge.neighbor(v4::SLOT, f));
         let smbus = function(v4::SMBUS);
         let chipset = v4::find(&smbus)?;
+        let gpio: Vec<(u64, u64)> = bus::manager()
+            .acpi_resources(v4::GPIO, s)
+            .iter()
+            .filter_map(|r| match r {
+                Resource::Memory { base, len, .. } => Some((*base, *len)),
+                _ => None,
+            })
+            .collect();
         match v4::place(
             chipset,
+            &gpio,
             &smbus,
             &function(v4::SIDEBAND),
             &function(v4::POWER),
@@ -218,7 +228,7 @@ impl Driver for Isa {
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         if cfg!(target_arch = "x86_64") {
-            if let Some(tco) = self.ichwd() {
+            if let Some(tco) = self.ichwd(cx.sleepable()) {
                 cx.add_child(
                     Ident::Child {
                         class: "ichwd",

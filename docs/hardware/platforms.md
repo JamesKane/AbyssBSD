@@ -355,7 +355,7 @@ tooling ([build-and-test.md](../dev/build-and-test.md)).
 | Interrupts | Firmware enables **x2APIC** and **TSC-deadline**; IOAPIC (IRQs 0–119), MSI/MSI-X | The only reference x86 board on this path |
 | Timers | Invariant TSC (~1.80 GHz ×2), **19.2 MHz HPET** (8 comparators), ACPI-fast 3.58 MHz, i8254, CMOS RTC, `efirtc` | HPET frequency differs from AMD's 14.318 MHz |
 | CPU frequency | Intel HWP + `acpi_perf` | `hwpstate_intel`, not yet run here |
-| Watchdog | 600-series TCO version 4 (`INTC1099`, SMBus `8086:7aa3`): ports `0x400`, on and locked by firmware; PM base `0x1800`; sideband bridge hidden | `ichwd` (Experimental: host-tested, not yet run here). FreeBSD has no ID for it |
+| Watchdog | 600-series TCO version 4 (`INTC1099`, SMBus `8086:7aa3`): ports `0x400`, on and locked by firmware; PM base `0x1800`. The sideband bridge does not show its address even when unhidden; the GPIO controller (`INTC1056`) puts the window at `0xe0000000` | `ichwd` (Experimental: host-tested, has not attached here yet). FreeBSD has no ID for it |
 | Display | RX 6750 XT (Navi 22 `1002:73df`, behind `1002:1478/1479`); no iGPU | GOP console; `drmn` makes it a graphics card with a DisplayPort monitor, on which Sway runs |
 | Storage | `nda0` WD SN850X 1 TB (Windows), `nda1` Samsung 990 PRO 1 TB (FreeBSD `zroot`), `ahci0` `8086:7ae2` with the SSD and `cd0` | See rules |
 | Network | I225-V (`8086:15f3` rev 03, 4 queues, 5 MSI-X) | `igc` runs on it |
