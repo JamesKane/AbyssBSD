@@ -410,12 +410,13 @@ pub(crate) fn walk(
             m.why
         ));
     }
-    // Processor objects and thermal zones, which have no IDs or resources
-    // (FreeBSD's `acpi_probe_child` adds them with the devices; `acpi_cpu`
-    // and `acpi_tz` take them).
+    // Processor objects, thermal zones and power resources, which have no
+    // IDs or resources (FreeBSD's `acpi_probe_child` adds them with the
+    // devices; `acpi_cpu` and `acpi_tz` take the first two).
     for node in interp.nodes() {
         let (kind, processor) = match interp.object_type(node) {
             Some(aml::ObjectType::ThermalZone) => (devtree::ids::AcpiKind::ThermalZone, None),
+            Some(aml::ObjectType::PowerResource) => (devtree::ids::AcpiKind::PowerResource, None),
             Some(aml::ObjectType::Processor)
                 if interp.sta(node, host).map_or(true, |sta| sta & 1 != 0) =>
             {

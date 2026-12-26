@@ -221,7 +221,7 @@ Best effort: none holds back the release. The aim for each is multi-user from it
 
 | Machine | State | Needed |
 |---|---|---|
-| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, display, USB-A, NVMe (read, never written), 2.5 GbE (`tcx`) ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md)). Read the board's `lessons.md` first | `fsx`, `fsck_ffs` and the `devinfo` comparison; pins, firmware calls, power and clock votes, CPU frequency, sensors, SMMUv2 under Qualcomm's hypervisor. Display and GPU (`msm`) are not in Release 2's list |
+| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, display, USB-A, NVMe (read, never written), 2.5 GbE (`tcx`) ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md)). Read the board's `lessons.md` first | Pins, firmware calls, power and clock votes, CPU frequency, sensors, SMMUv2 under Qualcomm's hypervisor. Display and GPU (`msm`) are not in Release 2's list |
 | Mac Pro, Late 2013 (amd64) | Multi-user from a USB disk, `bge`, fan policy, a FirePro D700 that draws and displays ([Mac Pro](../hardware/macpro.md)) | The second card, recovery and comparison runs, the rest of the MP exit |
 | Dell OptiPlex 3060 Micro (amd64) | Multi-user from a USB stick: `re`, SATA in RAID mode (read, never written), sensors, TPM, WMI, sound, and the UHD 630 | By hand: DisplayPort, a second monitor, an adaptor. An install, and so writing its SSD, is **not approved** |
 
