@@ -85,13 +85,9 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     if args.take_flag("--packages") {
         let sets = args.take_value("--set")?;
         args.finish()?;
-        let sets: Vec<&str> = sets
-            .as_deref()
-            .unwrap_or(crate::pkgrepo::BASE)
-            .split(',')
-            .collect();
+        let sets = sets.as_deref().unwrap_or(crate::pkgrepo::BASE);
         for arch in arches {
-            let dir = crate::pkgrepo::fetch(arch, &sets)?;
+            let dir = crate::pkgrepo::fetch(arch, sets)?;
             println!("fetch-base: {arch}: repo and root in {}", dir.display());
         }
         return Ok(());

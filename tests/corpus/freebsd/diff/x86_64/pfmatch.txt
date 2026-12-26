@@ -20,10 +20,10 @@ No ALTQ support in kernel
 ALTQ related functions disabled
 @0 block drop in all
 [ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
-[ Last Active Time: Wed Dec 23 <time> 2026 ]
+[ Last Active Time: <time> ]
 @1 pass in inet6 proto ipv6-icmp from any to (ext6:2) no state
 [ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
-[ Last Active Time: Wed Dec 23 <time> 2026 ]
+[ Last Active Time: <time> ]
 @2 pass in inet6 proto ipv6-icmp all icmp6-type neighbrsol no state
 [ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
 [ Last Active Time: N/A ]
@@ -32,10 +32,10 @@ ALTQ related functions disabled
 [ Last Active Time: N/A ]
 @4 pass in inet proto icmp from any to (ext6:3) no state
 [ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
-[ Last Active Time: Wed Dec 23 <time> 2026 ]
+[ Last Active Time: <time> ]
 @5 pass out all no state
 [ Source Nodes: 0 Limit: 0 NAT/RDR: 0 Route: 0 ]
-[ Last Active Time: Wed Dec 23 <time> 2026 ]
+[ Last Active Time: <time> ]
 $ jexec pm2 pfctl -f /var/tmp/diff.pfmatch/pf.conf
 (exit 0)
 block drop in all

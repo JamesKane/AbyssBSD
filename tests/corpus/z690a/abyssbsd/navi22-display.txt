@@ -1,0 +1,112 @@
+# Navi 22's display started again after the memory's training (2026-12-25).
+# dev.drmn.0.display_{state,fw,pipe,on,off}, a monitor of 2560x1440 on DisplayPort.
+
+## state0
+drmn0: display: State { found: None, output: None, initialised: false }
+drmn0:   DENTIST_DISPCLK_CNTL @0x00490 = 0x36193636
+drmn0:   DPPCLK_DTO_CTRL @0x005d8 = 0x00000000
+drmn0:   OTG0_PIXEL_RATE_CNTL @0x00500 = 0x00000010
+drmn0:   DP_DTO0_PHASE @0x00504 = 0x0e64ff60
+drmn0:   DP_DTO0_MODULO @0x00508 = 0x2b82ea80
+drmn0:   VTG0_CONTROL @0x0e7a0 = 0x85c60000
+drmn0:   HUBP0_DCHUBP_CNTL @0x0eacc = 0x000f0000
+drmn0:   HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS @0x0eb28 = 0x00000000
+drmn0:   HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH @0x0eb2c = 0x00000080
+drmn0:   OPP_PIPE0_OPP_PIPE_CONTROL @0x13530 = 0x00000003
+drmn0:   DPG0_DPG_CONTROL @0x13450 = 0x00000030
+drmn0:   ODM0_OPTC_INPUT_GLOBAL_CONTROL @0x13e28 = 0x00000400
+drmn0:   ODM0_OPTC_DATA_SOURCE_SELECT @0x13e2c = 0x00fff000
+drmn0:   ODM0_OPTC_INPUT_CLOCK_CONTROL @0x13e3c = 0x00000006
+drmn0:   OTG0_OTG_CONTROL @0x14004 = 0x00011301
+drmn0:   OTG0_OTG_STATUS_POSITION @0x14028 = 0x067f04aa
+drmn0:   OTG0_OTG_STATUS_FRAME_COUNT @0x14030 = 0x00000509
+drmn0:   OTG0_OTG_CLOCK_CONTROL @0x14118 = 0x00010101
+drmn0:   Output { kind: DisplayPort, connector: 19, block: 4, pin: 5, channel: 5, rate: Hbr3 }: plugged true, wires on true, sending true
+drmn0:   Output { kind: DisplayPort, connector: 19, block: 0, pin: 0, channel: 3, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   Output { kind: Hdmi, connector: 12, block: 2, pin: 3, channel: 1, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   Output { kind: Hdmi, connector: 12, block: 3, pin: 1, channel: 0, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   microcontroller running false, scratch0 0x2
+
+## display_sink
+drmn0: display: found Some(Found { baseline: Baseline([a9f, 700a70, 200000, 0, 5c8, 2605c6, 50000, 0, 14e5e, 1e641, 260017, 1136, 14002a8, d, 5a00a00, 5a00a00, 5a00a00, 700a70, 2605c6, a0005a0, a00, 100, 1, 1, 10, 0]), ready: 12c, pixel_khz: 3af5c, size: (a00, 5a0, aa0, 5c9) }) on Some(Output { kind: DisplayPort, connector: 19, block: 4, pin: 5, channel: 5, rate: Hbr3 })
+drmn0: display: Output { kind: DisplayPort, connector: 19, block: 4, pin: 5, channel: 5, rate: Hbr3 }: Ok(Caps { revision: 18, max_rate: Hbr2, max_lanes: 4, enhanced_framing: true, tps3: true, tps4: false, downspread: true, fast_train: false, aux_interval_us: 0 }), link (14, 4), holds true
+drmn0:   2560x1440 of 2720x1481 at 241500 kHz
+drmn0:   2560x1440 of 2666x1543 at 592000 kHz
+drmn0:   640x480 of 800x525 at 25200 kHz
+drmn0:   720x480 of 858x525 at 27000 kHz
+drmn0:   1280x720 of 1650x750 at 74250 kHz
+drmn0:   1280x720 of 1980x750 at 74250 kHz
+drmn0:   1920x1080 of 2640x1125 at 148500 kHz
+drmn0:   720x576 of 864x625 at 27000 kHz
+drmn0:   1920x1080 of 2200x1125 at 148500 kHz
+drmn0:   2560x1440 of 2666x1525 at 487870 kHz
+drmn0:   2560x1440 of 2666x1510 at 402560 kHz
+drmn0:   1440x900 of 1600x926 at 88750 kHz
+drmn0:   1280x1440 of 1744x1493 at 156000 kHz
+drmn0: display: Output { kind: DisplayPort, connector: 19, block: 0, pin: 0, channel: 3, rate: Hbr3 }: nothing plugged in
+drmn0: display: Ok(()) in 229 ms
+
+## fw
+drmn0: DMCUB: image 113780 bytes, version 0x2022180, state window 0x2cc0, trace window 0x410
+drmn0: DMCUB: before: control 0x1900c6, control2 0x0, scratch0 0x2, reset 0x0, frames 0
+drmn0: DMCUB: the video BIOS (43520 bytes, byte sum 0x00) copied into window 3
+drmn0: DMCUB: the platform's firmware answered the stop request
+drmn0: DMCUB: held: control 0xa00c6, control2 0x0, scratch0 0x0, reset 0x100, frames 0
+drmn0: DMCUB: the security processor's load: status 0x0
+drmn0: DMCUB: window 0: base 0x0, top 0x0, offset 0x0:0x0
+drmn0: DMCUB: window 1: base 0x0, top 0x0, offset 0x0:0x0
+drmn0: DMCUB: configured: control 0xa00c6, control2 0x0, scratch0 0x0, reset 0x0, frames 0
+drmn0: DMCUB: released: control 0x900c6, control2 0x0, scratch0 0x0, reset 0x0, frames 0
+drmn0: DMCUB: running: control 0x1900c6, control2 0x0, scratch0 0x3, reset 0x0, frames 0
+drmn0: DMCUB: the display firmware is up: scratch0 0x3
+drmn0: DMCUB: the firmware says its version is 0x2022180
+drmn0: DMCUB: a no-operation command through inbox 1 was taken (read pointer 0x40)
+drmn0: DMCUB: outbox 1 notifications enabled (read pointer 0x80, outbox 1 write pointer 0x0)
+drmn0: DMCUB: loaded
+
+## pipe
+drmn0: display: clocks: Most { memory: 1124, hub: 1200, display: 1217, pipe: 1217 }, Ok(Granted { memory: 1124, hub: 1200, display: 562, pipe: 562, link: 810 })
+drmn0: display: the pipe, blank: 12 frames, Some(60000) mHz, ran dry: true
+drmn0: display: Ok(()) in 304 ms
+
+## on1
+drmn0: display: transmitters initialised
+drmn0: display: clocks: Most { memory: 1124, hub: 1200, display: 1217, pipe: 1217 }, Ok(Granted { memory: 1124, hub: 1200, display: 562, pipe: 562, link: 810 })
+drmn0: display: link Link { rate: Hbr, lanes: 4 }, commands taken: true
+drmn0: display: on: 12 frames, Some(60000) mHz, ran dry: false
+drmn0: display: Ok(()) in 379 ms
+
+## off1
+drmn0: display: Ok(()) in 39 ms
+
+## on_1
+drmn0: display: clocks: Most { memory: 1124, hub: 1200, display: 1217, pipe: 1217 }, Ok(Granted { memory: 1124, hub: 1200, display: 562, pipe: 562, link: 810 })
+drmn0: display: link Link { rate: Hbr, lanes: 4 }, commands taken: true
+drmn0: display: on: 12 frames, Some(60000) mHz, ran dry: false
+drmn0: display: Ok(()) in 352 ms
+
+## state1
+drmn0: display: State { found: Some(Found { baseline: Baseline([a9f, 700a70, 200000, 0, 5c8, 2605c6, 50000, 0, 14e5e, 1e641, 260017, 1136, 14002a8, d, 5a00a00, 5a00a00, 5a00a00, 700a70, 2605c6, a0005a0, a00, 100, 1, 1, 10, 0]), ready: 12c, pixel_khz: 3af5c, size: (a00, 5a0, aa0, 5c9) }), output: Some(Output { kind: DisplayPort, connector: 13, block: 4, pin: 5, channel: 5, rate: Hbr3 }), initialised: true }
+drmn0:   DENTIST_DISPCLK_CNTL @0x00490 = 0x19191919
+drmn0:   DPPCLK_DTO_CTRL @0x005d8 = 0x00000000
+drmn0:   OTG0_PIXEL_RATE_CNTL @0x00500 = 0x00000010
+drmn0:   DP_DTO0_PHASE @0x00504 = 0x0e64ff60
+drmn0:   DP_DTO0_MODULO @0x00508 = 0x2b82ea80
+drmn0:   VTG0_CONTROL @0x0e7a0 = 0x85c60000
+drmn0:   HUBP0_DCHUBP_CNTL @0x0eacc = 0x000f0002
+drmn0:   HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS @0x0eb28 = 0x00000000
+drmn0:   HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH @0x0eb2c = 0x00000080
+drmn0:   OPP_PIPE0_OPP_PIPE_CONTROL @0x13530 = 0x00000003
+drmn0:   DPG0_DPG_CONTROL @0x13450 = 0x00000030
+drmn0:   ODM0_OPTC_INPUT_GLOBAL_CONTROL @0x13e28 = 0x00000000
+drmn0:   ODM0_OPTC_DATA_SOURCE_SELECT @0x13e2c = 0x00fff000
+drmn0:   ODM0_OPTC_INPUT_CLOCK_CONTROL @0x13e3c = 0x00000007
+drmn0:   OTG0_OTG_CONTROL @0x14004 = 0x00011301
+drmn0:   OTG0_OTG_STATUS_POSITION @0x14028 = 0x090f0153
+drmn0:   OTG0_OTG_STATUS_FRAME_COUNT @0x14030 = 0x00000143
+drmn0:   OTG0_OTG_CLOCK_CONTROL @0x14118 = 0x00010103
+drmn0:   Output { kind: DisplayPort, connector: 19, block: 4, pin: 5, channel: 5, rate: Hbr3 }: plugged true, wires on true, sending true
+drmn0:   Output { kind: DisplayPort, connector: 19, block: 0, pin: 0, channel: 3, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   Output { kind: Hdmi, connector: 12, block: 2, pin: 3, channel: 1, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   Output { kind: Hdmi, connector: 12, block: 3, pin: 1, channel: 0, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   microcontroller running true, scratch0 0x3

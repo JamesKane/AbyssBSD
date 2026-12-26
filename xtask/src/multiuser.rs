@@ -60,7 +60,7 @@ pub(crate) const ROOT_PROMPT: &str = "root@abyss:~ # ";
 
 /// What the script checks once logged in on the serial console, after
 /// setting [`PROMPT`].
-const LOGGED_IN: &[Step] = &[
+pub(crate) const LOGGED_IN: &[Step] = &[
     step("uname -s\n", "\nFreeBSD\r\n", "uname"),
     step(
         "pgrep -qx syslogd && pgrep -qx cron && pgrep -qx devd && echo daemons-$((6*7))\n",

@@ -5,9 +5,10 @@
  * over. pdwait(2) for a child that is exiting; NOTE_REAP (`pwait -r`) for a
  * process being reaped, which is reported or fails with ESRCH; and open(2)
  * of a FIFO whose other side opens it and sends a signal at once: the open
- * succeeded before the signal came, so it does not fail with EINTR. A
- * SIGCHLD handler that asks for the child with WNOHANG gets it, as no other
- * signal comes. And a process waited for is gone at once: no signal reaches it, and neither its
+ * succeeded before the signal came, so it does not fail with EINTR. A child
+ * whose SIGCHLD came is found with WNOHANG, by the signal's handler and by a
+ * wait as sh(1) does it: nothing would tell of it again. And a process waited
+ * for is gone at once: no signal reaches it, and neither its
  * pid nor the list of processes shows it.
  *
  * Runs on FreeBSD too. Exits 0 on success; prints what failed otherwise.
@@ -253,6 +254,48 @@ fifos(void)
 	rmdir(path);
 }
 
+/*
+ * Waits for each of two children at a time as sh(1) does: with SIGCHLD
+ * blocked, WNOHANG, then sigsuspend.
+ */
+static void
+signalled(void)
+{
+	struct sigaction sa;
+	sigset_t all, old;
+	pid_t pid;
+	int left, status;
+
+	doing = "sigsuspend for SIGCHLD";
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = caught;
+	sigaction(SIGCHLD, &sa, NULL);
+	sigfillset(&all);
+	sigdelset(&all, SIGALRM);
+	for (int i = 0; i < ROUNDS * 2; i++) {
+		round_now = i;
+		sigprocmask(SIG_BLOCK, &all, &old);
+		for (left = 0; left < 2; left++) {
+			if ((pid = fork()) == -1)
+				err(1, "fork");
+			if (pid == 0)
+				_exit(0);
+		}
+		alarm(LOST);
+		while (left > 0) {
+			if ((pid = waitpid(-1, &status, WNOHANG)) == -1)
+				err(1, "waitpid");
+			if (pid > 0)
+				left--;
+			else
+				sigsuspend(&old);
+		}
+		alarm(0);
+		sigprocmask(SIG_SETMASK, &old, NULL);
+	}
+	signal(SIGCHLD, SIG_DFL);
+}
+
 static void
 gone(void)
 {
@@ -301,6 +344,8 @@ main(int argc, char *argv[])
 		reaps();
 	if (only == NULL || strcmp(only, "fifo") == 0)
 		fifos();
+	if (only == NULL || strcmp(only, "signal") == 0)
+		signalled();
 	if (only == NULL || strcmp(only, "gone") == 0)
 		gone();
 	printf("exitrace: ok\n");

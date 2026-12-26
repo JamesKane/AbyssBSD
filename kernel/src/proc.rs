@@ -3037,8 +3037,8 @@ impl Process {
                 }
                 // A child has sent its `SIGCHLD`, and is a zombie in a
                 // moment: a handler that asks with `WNOHANG` hears of it
-                // no other time. FreeBSD's holds the parent's lock from
-                // the one to the other.
+                // no other time. FreeBSD's exiting process holds its
+                // parent's lock from the one to the other. (`sh` waits so.)
                 Wait::Nothing { soon: true } => {
                     self.child_wait
                         .wait_until(s, || self.child_gen.load(Ordering::Acquire) != generation);

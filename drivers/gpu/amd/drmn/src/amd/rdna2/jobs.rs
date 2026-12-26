@@ -35,6 +35,10 @@ pub(crate) struct Layout {
     pub(crate) near: &'static [core::ops::Range<u64>],
 }
 
+/// Where a card's surfaces for the display end: the console's and the two that
+/// frames of system memory are copied to, of 2560x1440 at the most.
+pub(super) const SURFACES_END: u64 = 48 << 20;
+
 /// What is left of the window for the Radeon 610M; its trusted memory zone is
 /// at 480 MiB, past it.
 const RAPHAEL: Layout = Layout {
@@ -43,13 +47,14 @@ const RAPHAEL: Layout = Layout {
     near: core::slice::from_ref(&(224 << 20..256 << 20)),
 };
 
-/// A card has much more to map, and its buffers are in video memory. Its
-/// firmware's picture is before all this (33 MiB at the most, 3840x2160).
+/// A card has much more to map, and its buffers are in video memory. The
+/// console's picture and the two surfaces for copies are before all this
+/// ([`SURFACES_END`]).
 const NAVI22: Layout = Layout {
-    tables: 40 << 20,
+    tables: SURFACES_END,
     pool: 8 << 20,
     near: &[
-        96 << 20..128 << 20,
+        104 << 20..128 << 20,
         184 << 20..192 << 20,
         204 << 20..256 << 20,
     ],
@@ -541,6 +546,10 @@ impl Chip for Amd {
     const HANG_NS: u64 = 2_000_000_000;
     fn is_discrete(&self) -> bool {
         self.is_navi()
+    }
+
+    fn shows(&self) -> bool {
+        self.screen.lock().is_some()
     }
 
     fn log(&self, args: core::fmt::Arguments<'_>) {

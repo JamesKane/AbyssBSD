@@ -12,6 +12,7 @@
 
 use kms_check::Mode;
 
+use crate::rdna2::flip;
 use crate::rdna2::modeset::{self, Baseline, Error};
 use crate::rdna2::timing::Timing;
 use crate::regs::Window;
@@ -34,8 +35,15 @@ const INPUT_CLOCK: usize = 0x1_3e3c;
 const SOURCES: usize = modeset::ODM_DATA_SOURCE;
 const GENERATOR: usize = modeset::OTG_CONTROL;
 const GENERATOR_CLOCK: usize = modeset::OTG_CLOCK_CONTROL;
+/// `OTG0_OTG_STATUS`: bit 0 is the vertical blank.
+const STATUS: usize = 0x1_4024;
 const UPDATE: usize = modeset::VUPDATE_PARAM;
 const READY: usize = 0x1_4124;
+/// `HUBPREQ0_PREFETCH_SETTINGS`: in its top byte the time to fetch a frame's
+/// first lines ahead, in quarters of a line.
+const PREFETCH: usize = 0xec20;
+/// `OTG0_OTG_GLOBAL_SYNC_STATUS`: bit 0 has a frame's start interrupt.
+const EVENTS: usize = 0x1_4128;
 
 /// The registers worth a line in the log.
 pub const STATE: &[(&str, usize)] = &[
@@ -68,6 +76,11 @@ fn change<W: Window + ?Sized>(w: &W, at: usize, mask: u32, value: u32) {
 pub struct Found {
     baseline: Baseline,
     ready: u32,
+    /// The line of the blanking at which the pipe starts a frame.
+    start: u32,
+    prefetch: u32,
+    /// The surface's pitch register, as the console's needs it.
+    pub pitch: u32,
     pub pixel_khz: u32,
     /// The picture's size, and the mode's totals.
     pub size: (u32, u32, u32, u32),
@@ -86,6 +99,9 @@ impl Found {
         Some(Self {
             baseline: modeset::snapshot(w),
             ready: w.read32(READY),
+            start: w.read32(modeset::VSTARTUP_PARAM) & 0x3ff,
+            prefetch: w.read32(PREFETCH),
+            pitch: w.read32(flip::SURFACE_PITCH),
             pixel_khz,
             size: timing.size(),
         })
@@ -105,7 +121,17 @@ pub fn is_running<W: Window + ?Sized>(w: &W) -> bool {
     w.read32(GENERATOR) & 1 << 16 != 0
 }
 
-/// Whether the pipe ran out of pixels since it was started.
+/// Forgets that the pipe ran out of pixels.
+pub fn clear_dry<W: Window + ?Sized>(w: &W) {
+    const CLEAR: u32 = 1 << 12;
+    const PLANE_CLEAR: u32 = 1 << 31;
+    for (at, bit) in [(INPUT_STATE, CLEAR), (PLANE, PLANE_CLEAR)] {
+        change(w, at, bit, bit);
+        change(w, at, bit, 0);
+    }
+}
+
+/// Whether the pipe ran out of pixels since [`clear_dry`].
 pub fn ran_dry<W: Window + ?Sized>(w: &W) -> bool {
     w.read32(INPUT_STATE) & 1 << 10 != 0
 }
@@ -144,8 +170,10 @@ fn wait<W: Window + ?Sized>(w: &W, pause_us: &dyn Fn(u32), busy: bool) -> bool {
 /// [`Error::Timing`]: nothing has changed then.
 pub fn set<W: Window + ?Sized>(w: &W, found: &Found, mode: &Mode) -> Result<(), Error> {
     let timing = Timing::from_mode(mode).map_err(Error::Timing)?;
+    change(w, PLANE, 1, 1);
     modeset::apply(w, &modeset::plan_restore(w, &found.baseline));
     w.write32(READY, found.ready);
+    w.write32(PREFETCH, found.prefetch);
     if !found.is(mode) {
         modeset::apply(w, &modeset::plan_retimed_at(w, mode, REFERENCE_KHZ)?);
         // These two last as long whatever the pixels' rate.
@@ -158,6 +186,7 @@ pub fn set<W: Window + ?Sized>(w: &W, found: &Found, mode: &Mode) -> Result<(), 
         let width = scaled(update >> 16 & 0x3ff, 0x3ff);
         change(w, UPDATE, 0x3ff << 16, width << 16);
         w.write32(READY, scaled(found.ready & 0xffff, 0xffff));
+        begin_earlier(w, found, mode);
     }
 
     // The frame counts from the blanking's start; the pipe starts so many
@@ -175,6 +204,75 @@ pub fn set<W: Window + ?Sized>(w: &W, found: &Found, mode: &Mode) -> Result<(), 
     Ok(())
 }
 
+/// Gives the fetch of a frame's first lines the time it has in the firmware's
+/// mode, where the lines are shorter than there: more of them.
+fn begin_earlier<W: Window + ?Sized>(w: &W, found: &Found, mode: &Mode) {
+    let start = found.start;
+    // Between the pipe's start and the fetch, in quarters of a line.
+    let lead = (4 * start).saturating_sub(found.prefetch >> 24);
+    let longer = |n: u32| {
+        let lines = u64::from(n) * u64::from(found.size.2) * u64::from(mode.clock_khz);
+        let line = u64::from(mode.htotal.max(1)) * u64::from(found.pixel_khz.max(1));
+        u32::try_from(lines.div_ceil(line)).unwrap_or(n).max(n)
+    };
+    let blank = u32::from(mode.vtotal.saturating_sub(mode.vdisplay));
+    let start = longer(start).min(blank.saturating_sub(1)).min(0x3ff);
+    let fetch = (4 * start).saturating_sub(longer(lead)).clamp(4, 0xff);
+    change(w, modeset::VSTARTUP_PARAM, 0x3ff, start);
+    change(w, PREFETCH, 0xff << 24, fetch << 24);
+}
+
+/// Has a frame's start interrupt.
+pub fn tell_frames<W: Window + ?Sized>(w: &W) {
+    const CLEAR: u32 = 1 << 4;
+    w.write32(EVENTS, CLEAR | 1);
+}
+
+/// Shows the surface at GPU address `address` from the next frame, its lines
+/// `pitch` pixels apart ([`fits`]).
+pub fn present<W: Window + ?Sized>(w: &W, address: u64, pitch: u32) {
+    flip_to(w, address, pitch.saturating_sub(1));
+}
+
+/// Shows the console's surface again, at `address`.
+pub fn present_console<W: Window + ?Sized>(w: &W, found: &Found, address: u64) {
+    flip_to(w, address, found.pitch);
+}
+
+fn flip_to<W: Window + ?Sized>(w: &W, address: u64, pitch: u32) {
+    if w.read32(flip::SURFACE_PITCH) != pitch {
+        w.write32(flip::SURFACE_PITCH, pitch);
+    }
+    flip::flip(w, address);
+}
+
+/// Whether a surface of rows at `offset` of video memory can be shown: the
+/// rows, `pitch` bytes apart, `width` pixels of four bytes long.
+#[must_use]
+pub fn fits(offset: u64, pitch: u32, width: u32) -> bool {
+    offset.is_multiple_of(4096)
+        && pitch.is_multiple_of(ROW_BYTES)
+        && pitch / 4 >= width
+        && pitch / 4 <= 0x4000
+}
+
+/// Rows start at multiples of this.
+pub const ROW_BYTES: u32 = 256;
+
+/// Whether a buffer is of rows, by what the program that made it said
+/// (`drm_amdgpu_gem_metadata`: flags, then the tiling word, whose low bits
+/// are the swizzle mode and the place of the compression's data).
+#[must_use]
+pub fn is_rows(metadata: &[u8]) -> bool {
+    const SWIZZLE_AND_COMPRESSION: u64 = 0x1fff_ffff;
+    let Some(word) = metadata.get(8..16) else {
+        // Nothing said.
+        return true;
+    };
+    let word: [u8; 8] = word.try_into().unwrap_or([0xff; 8]);
+    u64::from_le_bytes(word) & SWIZZLE_AND_COMPRESSION == 0
+}
+
 /// Starts the pipe, the plane still blank (`optc1_enable_optc_clock`,
 /// `optc2_enable_crtc`).
 ///
@@ -184,7 +282,6 @@ pub fn set<W: Window + ?Sized>(w: &W, found: &Found, mode: &Mode) -> Result<(), 
 pub fn start<W: Window + ?Sized>(w: &W, pause_us: &dyn Fn(u32)) -> Result<(), Error> {
     /// The first segment from the first pipe, and no others.
     const ONE_SOURCE: u32 = 0x00ff_f000;
-    const CLEAR: u32 = 1 << 12;
     change(w, OUTPUT_CLOCK, 1, 1);
     change(w, INPUT_CLOCK, 3, 3);
     change(w, GENERATOR_CLOCK, 3, 3);
@@ -194,16 +291,29 @@ pub fn start<W: Window + ?Sized>(w: &W, pause_us: &dyn Fn(u32)) -> Result<(), Er
     change(w, VERTICAL, 1 << 31, 1 << 31);
     change(w, GENERATOR, 3 << 8 | 1, 3 << 8 | 1);
     let started = wait(w, pause_us, true);
-    change(w, INPUT_STATE, CLEAR, CLEAR);
-    change(w, INPUT_STATE, CLEAR, 0);
+    clear_dry(w);
     if started {
         return Ok(());
     }
     Err(Error::StartTimeout(w.read32(GENERATOR_CLOCK)))
 }
 
-/// Shows the plane, or not.
-pub fn show<W: Window + ?Sized>(w: &W, on: bool) {
+/// Shows the plane, or not, from the next vertical blank: in the middle of a
+/// frame it would have no pixels ready.
+pub fn show<W: Window + ?Sized>(w: &W, on: bool, pause_us: &dyn Fn(u32)) {
+    const IN_BLANK: u32 = 1;
+    let blank = || w.read32(STATUS) & IN_BLANK != 0;
+    // Its start, not some place in it: a few lines may be left there. No
+    // frame is longer than 50 ms.
+    for wanted in [false, true] {
+        let _ = is_running(w)
+            && (0..5000).any(|_| {
+                blank() == wanted || {
+                    pause_us(10);
+                    false
+                }
+            });
+    }
     change(w, PLANE, 1, u32::from(!on));
 }
 
@@ -250,6 +360,7 @@ pub(crate) mod tests {
                 (GENERATOR, 0x1_1301),
                 (GENERATOR_CLOCK, 0x1_0103),
                 (0xeb1c, 0xa00),
+                (PREFETCH, 0x2808_0000),
             ];
             Self {
                 registers: RefCell::new(found.into()),
@@ -338,7 +449,8 @@ pub(crate) mod tests {
         set(&c, &found, &full_hd()).unwrap();
         set(&c, &found, &firmwares()).unwrap();
         start(&c, &|_| {}).unwrap();
-        show(&c, true);
+        assert_eq!(c.get(PLANE) & 1, 1);
+        show(&c, true, &|_| {});
         assert!(is_running(&c));
         // The vertical generator's control was not in the capture; the
         // frame's first line is the blanking's.
@@ -369,6 +481,52 @@ pub(crate) mod tests {
         let once = c.registers.borrow().clone();
         set(&c, &found, &full_hd()).unwrap();
         assert_eq!(*c.registers.borrow(), once);
+    }
+
+    #[test]
+    fn a_fast_mode_fetches_as_long_ahead_in_more_lines() {
+        let c = Card::new();
+        let found = Found::read(&c).unwrap();
+        stop(&c, &|_| {}).unwrap();
+        // The monitor's 144 Hz: a line takes 4.5 microseconds, not 11.3.
+        let fast = mode(
+            592_000,
+            [2560, 2568, 2600, 2666],
+            [1440, 1465, 1470, 1543],
+            DRM_MODE_FLAG_PHSYNC | DRM_MODE_FLAG_NVSYNC,
+        );
+        set(&c, &found, &fast).unwrap();
+        assert_eq!(c.get(modeset::VSTARTUP_PARAM), 33);
+        assert_eq!(c.get(PREFETCH), (4 * 33 - 31) << 24 | 0x8_0000);
+        // And as the firmware had it, back in its mode or a slower one.
+        for mode in [full_hd(), firmwares()] {
+            set(&c, &found, &mode).unwrap();
+            assert_eq!(c.get(modeset::VSTARTUP_PARAM), 13);
+            assert_eq!(c.get(PREFETCH), 0x2808_0000);
+        }
+    }
+
+    #[test]
+    fn surfaces_of_rows_are_shown_and_the_console_comes_back() {
+        assert!(fits(0x1000_0000, 2560 * 4, 2560));
+        assert!(!fits(0x1000_0100, 2560 * 4, 2560));
+        assert!(!fits(0, 1440 * 4, 1440));
+        assert!(fits(0, 5888, 1440));
+        assert!(!fits(0, 1280 * 4, 1920));
+        // Nothing said; rows for a display; a swizzle mode; compressed rows.
+        assert!(is_rows(&[]));
+        let said = |word: u64| [&[0; 8][..], &word.to_le_bytes()].concat();
+        assert!(is_rows(&said(1 << 63)));
+        assert!(!is_rows(&said(27)));
+        assert!(!is_rows(&said(1 << 5)));
+
+        let c = Card::new();
+        let found = Found::read(&c).unwrap();
+        present(&c, 0x80_1000_0000, 2560);
+        assert_eq!(c.get(0xeb1c), 2559);
+        assert_eq!(flip::surface(&c), 0x80_1000_0000);
+        present_console(&c, &found, 0x80_0000_0000);
+        assert_eq!((c.get(0xeb1c), flip::surface(&c)), (0xa00, 0x80_0000_0000));
     }
 
     #[test]

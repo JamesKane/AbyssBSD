@@ -15,6 +15,8 @@ pub const HPD0_INT_CONTROL: usize = 0x14f54;
 pub const LINE_STRIDE: usize = 0x20;
 /// How many hot-plug lines the display has.
 pub const LINES: usize = 5;
+/// How many a card has.
+pub const MOST_LINES: usize = 6;
 
 /// `INT_STATUS` of line `n`.
 #[must_use]

@@ -1571,7 +1571,11 @@ mod tests {
                 ("trusted memory", crate::amd::rdna2::psp::TMR_AT, 10 << 20),
             ];
             if part == Part::Navi22 {
-                regions.push(("the firmware's picture", 0, 3840 * 2160 * 4));
+                regions.push((
+                    "the display's surfaces",
+                    0,
+                    crate::amd::rdna2::jobs::SURFACES_END,
+                ));
                 regions.push(("power tables", crate::amd::rdna2::navi::TABLES_AT, 1 << 20));
             }
             regions.extend(

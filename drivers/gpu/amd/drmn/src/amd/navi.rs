@@ -68,6 +68,16 @@ fn dump(a: &Amd) -> Result<(), Errno> {
 /// the start.
 pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
     crate::amd::rdna2::publish_work(t, node, a);
+    let screen = Arc::clone(a);
+    let _ = t.add_value(
+        node,
+        sysctl::Number::Auto,
+        "events",
+        "The display's frames, and how often it ran out of pixels",
+        sysctl::Value::Str(alloc::boxed::Box::new(move |out| {
+            out.push_str(&screen.screen_events());
+        })),
+    );
     if !crate::debug_enabled() {
         return;
     }
@@ -81,7 +91,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         );
     }
     type Step = fn(&Arc<Amd>) -> Result<(), Errno>;
-    let steps: [(&str, &str, Step); 16] = [
+    let steps: [(&str, &str, Step); 17] = [
         ("vbios_dump", "Write 1 to log the video BIOS in hex", |a| {
             dump(a)
         }),
@@ -120,6 +130,17 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
                 on_thread(a, "amd-gfx", |a, s| {
                     if let Err(e) = a.render_node(s) {
                         a.log(format_args!("no render node: {e:?}"));
+                    }
+                })
+            },
+        ),
+        (
+            "graphics_card",
+            "Write 1 to start the engines and the display, for programs to draw and show (on a kernel thread; see the log)",
+            |a| {
+                on_thread(a, "amd-card", |a, s| {
+                    if let Err(e) = a.graphics_card(s) {
+                        a.log(format_args!("no graphics card: {e:x?}"));
                     }
                 })
             },

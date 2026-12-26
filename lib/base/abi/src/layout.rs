@@ -2114,9 +2114,9 @@ pub static LAYOUTS: &[StructLayout] = &[
     layout!(crate::mount::Fsid, "fsid_t", ["sys/param.h", "sys/mount.h"], All, {
         val => "val",
     }),
+    // `data` is C's `fid_data0` and `fid_data` in one: the size and `len` say where it is.
     layout!(crate::mount::Fid, "struct fid", ["sys/param.h", "sys/mount.h"], All, {
         len => "fid_len",
-        data => "fid_data0",
     }),
     layout!(crate::mount::Fhandle, "fhandle_t", ["sys/param.h", "sys/mount.h"], All, {
         fsid => "fh_fsid",

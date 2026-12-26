@@ -274,6 +274,7 @@ These run in QEMU on FreeBSD hosts.
 | `<a>-nextboot` | Boot another kernel once and panic in it: the reset brings the normal one back. A non-kernel file is tried too, and `fsck_ffs` finds the loader's writes clean |
 | `<a>-deploy` | `cargo xtask deploy` against a QEMU machine |
 | `<a>-package` | Install our packages with `pkg` over a kernel no package owns; boot from what an upgrade cut short leaves; finish it ([pkgbase](../designs/pkgbase.md) §3.3) |
+| `<a>-pkgbase` | A system installed by `pkg` alone, FreeBSD's base and our kernel and loader: multi-user, and `pkg check` finds it whole ([pkgbase](../designs/pkgbase.md) §4) |
 
 The installer cases need `installer/tools/medium-inputs <amd64|aarch64>` run once on the server, and
 again after `installer/` changes or a new `otorongo` package: on amd64 Otorongo's

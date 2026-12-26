@@ -1,0 +1,82 @@
+# The RX 6750 XT as a graphics card (dev.drmn.0.graphics_card), 2026-12-25; monitor on DisplayPort.
+
+## modescheck /dev/dri/card1 4 (system memory: the processor copies each picture, 14 ms at 2560x1440)
+dev.drmn.0.events: 229 frames, 0 underruns
+connector 4 (type 10): connected, 600x340 mm, 10 modes
+2560x1440 at 59.95 Hz, 241500 kHz: set in 15 ms, 59.95 flips a second, 0 underruns
+  BAD: the wrong rate
+2560x1440 at 143.91 Hz, 592000 kHz: set in 114 ms, 71.96 flips a second, 0 underruns
+640x480 at 60.00 Hz, 25200 kHz: set in 93 ms, 60.00 flips a second, 0 underruns
+1280x720 at 60.00 Hz, 74250 kHz: set in 105 ms, 60.00 flips a second, 0 underruns
+1280x720 at 50.00 Hz, 74250 kHz: set in 119 ms, 50.00 flips a second, 0 underruns
+1920x1080 at 50.00 Hz, 148500 kHz: set in 98 ms, 50.00 flips a second, 0 underruns
+1920x1080 at 60.00 Hz, 148500 kHz: set in 125 ms, 60.00 flips a second, 0 underruns
+  BAD: the wrong rate
+2560x1440 at 120.00 Hz, 487870 kHz: set in 122 ms, 65.46 flips a second, 0 underruns
+  BAD: the wrong rate
+2560x1440 at 100.00 Hz, 402560 kHz: set in 99 ms, 96.77 flips a second, 0 underruns
+1280x1440 at 59.91 Hz, 156000 kHz: set in 106 ms, 59.91 flips a second, 0 underruns
+3 bad
+dev.drmn.0.events: 4259 frames, 0 underruns
+
+## Sway 1.12, jellyfish with --swap-mode fifo: screen buffers in system memory for want of room in the window
+2560x1440@143.912Hz
+    Surface Size:   800x600 windowed
+[jellyfish] duration=8:show-fps=true: FPS: 94 FrameTime: 10.708 ms
+    Surface Size:   2560x1440 fullscreen
+[jellyfish] duration=8:show-fps=true: FPS: 73 FrameTime: 13.766 ms
+2560x1440@119.998Hz
+    Surface Size:   800x600 windowed
+[jellyfish] duration=8:show-fps=true: FPS: 79 FrameTime: 12.810 ms
+    Surface Size:   2560x1440 fullscreen
+[jellyfish] duration=8:show-fps=true: FPS: 91 FrameTime: 11.097 ms
+2560x1440@59.951Hz
+    Surface Size:   800x600 windowed
+[jellyfish] duration=8:show-fps=true: FPS: 48 FrameTime: 20.838 ms
+    Surface Size:   2560x1440 fullscreen
+[jellyfish] duration=8:show-fps=true: FPS: 59 FrameTime: 17.151 ms
+2560x1440@143.912Hz
+    Surface Size:   800x600 windowed
+[jellyfish] duration=8:show-fps=true: FPS: 93 FrameTime: 10.826 ms
+    Surface Size:   2560x1440 fullscreen
+[jellyfish] duration=8:show-fps=true: FPS: 74 FrameTime: 13.675 ms
+dev.drmn.0.events: 23340 frames, 0 underruns
+0
+first use: sysctl kstat.zfs.misc.arcstats.size by top
+drmn0: SMU: Some(Metrics { graphics_mhz: 1805, soc_mhz: 1200, memory_mhz: 1124, graphics_activity: 61, power_w: 78, edge: 58, hot_spot: 66, fan_rpm: 1403, throttled: 0 })
+first use: sysctl security.mac by cron
+4968 46.5 sway
+5228  4.2 glmark2-es2-wayland
+4629  1.0 syslogd
+5235  0.0 head
+
+## the same, the buffers past the window
+2560x1440@143.912Hz
+    Surface Size:   800x600 windowed
+[jellyfish] duration=8:show-fps=true: FPS: 145 FrameTime: 6.938 ms
+    Surface Size:   2560x1440 fullscreen
+[jellyfish] duration=8:show-fps=true: FPS: 145 FrameTime: 6.939 ms
+2560x1440@119.998Hz
+    Surface Size:   800x600 windowed
+[jellyfish] duration=8:show-fps=true: FPS: 121 FrameTime: 8.321 ms
+    Surface Size:   2560x1440 fullscreen
+[jellyfish] duration=8:show-fps=true: FPS: 121 FrameTime: 8.318 ms
+1920x1080@60Hz
+    Surface Size:   800x600 windowed
+[jellyfish] duration=8:show-fps=true: FPS: 61 FrameTime: 16.595 ms
+    Surface Size:   1920x1080 fullscreen
+[jellyfish] duration=8:show-fps=true: FPS: 61 FrameTime: 16.598 ms
+2560x1440@59.951Hz
+    Surface Size:   800x600 windowed
+[jellyfish] duration=8:show-fps=true: FPS: 61 FrameTime: 16.606 ms
+    Surface Size:   2560x1440 fullscreen
+[jellyfish] duration=8:show-fps=true: FPS: 61 FrameTime: 16.600 ms
+dev.drmn.0.events: 8017 frames, 0 underruns
+failures 0
+0.000253360 ioctl(12,0xc03864bc { IORW 0x64('d'), 188, 56 },
+0.000248746 ioctl(12,0xc03864bc { IORW 0x64('d'), 188, 56 },
+0.000246715 ioctl(12,0xc03864bc { IORW 0x64('d'), 188, 56 },
+222.2 sway
+  6.8 glmark2-es2-wayland
+  0.4 syslogd
+231 asked for video memory (231 that could be shared), 231 made there, 0 moved to be shared, 77952 KiB of 86016 KiB in use; past the processor's window: 188 made, 11 left it for the processor, 220696 KiB of 12238848 KiB in use

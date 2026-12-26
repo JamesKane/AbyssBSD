@@ -42,7 +42,7 @@ load() {
 }
 states() {
 	jexec pnr pfctl "$@" -s states 2> /dev/null |
-	    sed -E -e 's/([:[])(5[0-9]|6[0-9])[0-9]{3}/\1<port>/g' -e '/icmp/s/:[0-9]{4,5}/:<port>/g' \
+	    sed -E -e 's/([:[])(5[0-9]|6[0-9])[0-9]{3}/\1<port>/g' -e '/icmp/s/:[0-9]{2,5}/:<port>/g' \
 	    -e 's/age [0-9:]+, expires in [0-9:]+/age <t>, expires in <t>/' \
 	    -e 's/id: [0-9a-f]+/id: <id>/' -e 's/creatorid: [0-9a-f]+/creatorid: <id>/' -e 's/\[[0-9]+ \+ [0-9]+\]/[<seq>]/g' | grep -v ipv6-icmp | sort
 }

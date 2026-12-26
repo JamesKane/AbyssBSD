@@ -68,10 +68,11 @@ int main(int argc, char **argv) {
 	printf("%u crtc, %u connector, %u encoder\n", r.ncrtc, r.nconn, r.nenc);
 	struct conn c = { .id = conns[0] };
 	ioctl(fd, GETCONN, &c);
-	struct mode modes[8];
-	uint32_t props[16], vals[16], cenc[8];
+	struct mode modes[64];
+	uint32_t props[32], cenc[8];
+	uint64_t vals[32];
 	c.modes = (uintptr_t)modes; c.props = (uintptr_t)props; c.vals = (uintptr_t)vals; c.enc = (uintptr_t)cenc;
-	if (c.nmodes > 8) c.nmodes = 8;
+	if (c.nmodes > 64) c.nmodes = 64;
 	if (ioctl(fd, GETCONN, &c) || c.nmodes == 0) { perror("getconn"); return 1; }
 	for (uint32_t i = 0; i < c.nmodes; i++)
 		printf("  mode %u: %ux%u, clock %u kHz, refresh %u%s\n", i, modes[i].hd, modes[i].vd,

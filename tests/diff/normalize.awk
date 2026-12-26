@@ -105,6 +105,7 @@ function text(s,    out, w, n, i, t, pre, post) {
 	gsub(/load averages?: *[0-9.]+,? *[0-9.]+,? *[0-9.]+/, "load averages: <l>, <l>, <l>", s)
 	gsub(/load: [0-9.]+/, "load: <l>", s)
 	gsub(/about [0-9]+ second/, "about <n> second", s)
+	sub(/Last Active Time: [A-Z][a-z]+ [A-Z][a-z]+ +[0-9]+ <time> [0-9]+/, "Last Active Time: <time>", s)
 	gsub(/ up .*, [0-9]+ users?/, " up <uptime>, N users", s)
 	gsub(/[0-9]+\.[0-9][0-9][rus] /, "<t> ", s)
 	gsub(/[0-9.]+%/, "<p>%", s)

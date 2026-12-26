@@ -124,8 +124,8 @@ impl Amd {
     /// memory, which would be lost; `ENXIO` without the video BIOS or the
     /// power management firmware; `EIO` if the chip does not come back.
     pub(crate) fn chip_reset(&self, s: &sched::Sleepable) -> Result<(), Errno> {
-        if self.node.lock().is_some() {
-            self.log(format_args!("chip reset: not with a render node"));
+        if self.node.lock().is_some() || self.screen.lock().is_some() {
+            self.log(format_args!("chip reset: not with a card's render node"));
             return Err(Errno::EBUSY);
         }
         if self.reset_busy.swap(true, Ordering::AcqRel) {
