@@ -119,7 +119,7 @@ pub type Keep = Arc<dyn core::any::Any + Send + Sync>;
 
 /// What a mapping's swap reservation is charged to (`swap_reserve_by_cred`): the user who
 /// mapped it, and the system as a whole. `reserve` may refuse; `release` gives back exactly
-/// what `reserve` took.
+/// what `reserve` took. An account is never freed, so that a mapping names it without a count.
 pub trait Account: Send + Sync {
     /// Reserves `pages` of swap, or says no (`vm.overcommit`, `RLIMIT_SWAP`).
     fn reserve(&self, pages: u64) -> bool;
@@ -129,7 +129,7 @@ pub trait Account: Send + Sync {
 
 /// Names the account of the thread that is mapping, if any.
 pub trait Charger: Sync {
-    fn current(&self) -> Option<Arc<dyn Account>>;
+    fn current(&self) -> Option<&'static dyn Account>;
 }
 
 /// One mapped range.
@@ -158,7 +158,7 @@ pub struct Entry {
     keep: Option<Keep>,
     /// Who paid for the swap its private writable memory may need (the pages of the entry),
     /// and gets it back when the entry goes.
-    charge: Option<Arc<dyn Account>>,
+    charge: Option<&'static dyn Account>,
 }
 
 impl Entry {
@@ -560,11 +560,8 @@ impl VmMap {
     #[must_use]
     pub fn populated(&self, range: &Range<VirtAddr>) -> bool {
         self.entries
-            .at_or_before(range.start.get())
-            .into_iter()
-            .chain(self.entries.starting_at(range.start.get()))
-            .take_while(|e| e.start < range.end)
-            .any(|e| e.end > range.start && e.object.is_some())
+            .overlapping(range.start.get(), range.end.get())
+            .any(|e| e.object.is_some())
     }
 
     /// Whether nothing is mapped in `range`.
@@ -578,16 +575,17 @@ impl VmMap {
         self.stamp = self.stamp.wrapping_add(1);
         let range = entry.range();
         self.check(&range)?;
-        if self.overlaps(&range) {
-            return Err(MapError::Overlap);
-        }
+        let at = self
+            .entries
+            .room_for(range.start.get(), range.end.get())
+            .ok_or(MapError::Overlap)?;
         self.charge(&mut entry)?;
         if entry.writecnt
             && let Some(object) = &entry.object
         {
             object.add_writemappings(entry.pages() * PAGE_SIZE);
         }
-        self.entries.insert(entry);
+        self.entries.insert_at(at, entry);
         Ok(())
     }
 
@@ -807,7 +805,7 @@ impl VmMap {
                 return Err(MapError::NoReserve);
             }
             for e in self.range_mut(&range).filter(|e| needs(e)) {
-                e.charge = Some(Arc::clone(&a));
+                e.charge = Some(a);
             }
         }
         for e in self.range_mut(&range) {
@@ -979,21 +977,21 @@ impl VmMap {
         child.charger = self.charger;
         // Reserve the child's swap before anything changes, so that a refusal leaves the parent
         // as it was (`vmspace_fork` fails the same way).
-        let mut taken: Vec<(Arc<dyn Account>, u64)> = Vec::new();
+        let mut taken: Vec<(&'static dyn Account, u64)> = Vec::new();
         for e in self.entries.iter() {
             let copied = match e.inherit {
                 Inherit::Zero => true,
                 Inherit::Copy => !e.object.as_ref().is_some_and(|o| o.is_device()),
                 _ => false,
             };
-            if let (true, Some(a)) = (copied, &e.charge) {
+            if let (true, Some(a)) = (copied, e.charge) {
                 if !a.reserve(e.pages()) {
                     for (a, n) in taken {
                         a.release(n);
                     }
                     return Err(MapError::NoReserve);
                 }
-                taken.push((Arc::clone(a), e.pages()));
+                taken.push((a, e.pages()));
             }
         }
         child.stack.clone_from(&self.stack);

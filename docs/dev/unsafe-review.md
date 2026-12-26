@@ -835,6 +835,7 @@ None is known to be a memory error that current code can reach unless stated.
 - A new thread's `Start` box is owned by whoever holds `arg` (freed by the spawner
   if the thread never started, by `enter` otherwise); TLS registers and the FP image are the
   thread's own; `enter_user` runs last with everything owned moved or dropped.
+- `vm_account` follows `vmacct`: null, or a `&'static UserInfo` its only store put there (accounts are leaked, never freed); stored with release, read with acquire.
 
 ### kernel/src/prof.rs
 - `arch::backtrace::walk` twice: from the frame pointer of the kernel code this CPU's profiling interrupt arrived in (not walked for user mode), and from the calling thread's own frame; in both the stack walked is this CPU's and does not change under the walk.
@@ -952,6 +953,7 @@ None is known to be a memory error that current code can reach unless stated.
 - The thread's owner (`sched::owner_at`) is its `UserThread` (`sched::set_owner` is `unsafe` with the one type), alive until the thread calls `set_owner(None)`.
 - `OwnCred` is read and replaced only by its own thread; `renew` runs with interrupts masked. A credential borrowed through `current_cred` is freed only at the next kernel entry (`cred_entered`, at the four entry points before any borrow) or kept in `retired` when renewed within an entry. That the borrow ends by then rests on an owned `Sleepable` coming only from `unsafe` functions or private helpers that bind it to a local.
 - Raw credential pointers come from `Arc::into_raw` and are taken back exactly once.
+- `current_ruid` copies one field of the calling thread's own credential within the statement.
 
 ### kernel/src/vtcons.rs
 - The driver's framebuffer is mapped write-combining for `stride × height` pixels and is the driver's for good; the byte size is computed with `checked_mul`, `false` on overflow.

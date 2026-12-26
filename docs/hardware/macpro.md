@@ -29,7 +29,7 @@ Ground truth from FreeBSD 16-CURRENT and macOS 12.7.6 is in `tests/corpus/macpro
 | Thunderbolt | Three TB2 controllers, powered and enumerated only under the Darwin `_OSI` | Hot plug is later work |
 | Console | No serial port | Framebuffer and the loader's log on the ESP |
 | SMC and cooling | SMC 2.20f18 at `APP0001`, MMIO `0xfef00000` (`LDKN` = 2) and ports `0x300-0x31f`, IRQ 6. **One fan** ("Main", firmware minimum 790, maximum 2600 rpm) for CPU and both GPUs | §2 |
-| Sound | HD Audio on the C602J (`8086:1d20`) with a Cirrus Logic CS4208 (`0x106b7800`): speaker, headphones, line out, S/PDIF, microphone. Each D700 has a codec for its outputs (`1002:aaa0`) | `hdac`. Written, not yet run: the speaker's amplifier ([audio](../devices/audio.md) §7.2) and DisplayPort sound ([southern-islands](../graphics/southern-islands.md) §12.5) |
+| Sound | HD Audio on the C602J (`8086:1d20`) with a Cirrus Logic CS4208 (`0x106b7800`): speaker, headphones, line out, S/PDIF, microphone. Each D700 has a codec for its outputs (`1002:aaa0`) | `hdac`. The speaker plays ([audio](../devices/audio.md) §7.2), and DisplayPort sound on the display GPU ([southern-islands](../graphics/southern-islands.md) §12.5) |
 
 ## 2. Thermal behaviour and SMC
 
@@ -208,7 +208,7 @@ goes back there.**
 - **No watchdog.** `ichwd` finds the TCO watchdog disabled (strap or block, unknown). A software watchdog (per-CPU NMI
   or APIC timer that logs to the ring and resets through ACPI) is an option; FreeBSD has none either.
 - EIST through `_PSS`/`_PCT` (the firmware's state runs without it) and `_CST` idle.
-- A run of the sound: the CS4208's outputs, and DisplayPort sound on the display GPU. HDMI is not driven.
+- The CS4208's jacks, S/PDIF and microphone; DisplayPort sound across plugging and resets. HDMI is not driven.
 - Thunderbolt 2 enumeration and hot plug.
 - Out of scope: Wi-Fi (BCM4360), Bluetooth.
 - Open questions: whether cold and warm boots differ in the GOP output; whether `MSLG` reaches 15 only when the GPUs

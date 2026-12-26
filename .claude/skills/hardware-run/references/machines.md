@@ -74,5 +74,7 @@ Two FirePro D700. `docs/hardware/macpro.md`.
 - **May write:** only the OWC Express 1M2 USB enclosure, serial `260626A80869`. The internal Apple SSD holds
   macOS: never write it.
 - **Never `shutdown -r`:** the firmware starts macOS. Use `shutdown -p`; the owner starts it with Option held.
+- **Its disk hangs on the KVM's hub** (2026-12-26): switching to another machine moves the enclosure there too. The owner
+  powers the Mac down first; plan a test on another machine so that they can.
 - **Heat:** one fan cools the CPU and both GPUs. Watch the temperatures under any combined load, and read
   `docs/hardware/macpro.md` before one.

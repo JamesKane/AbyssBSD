@@ -17,8 +17,15 @@
  *                                  group say why, a group that was suspended in memory must go
  *                                  on with its registers, and a new one must work.
  *        pt_job 1 endless MS       a job that never ends, waited for MS milliseconds; then the
- *                                  program ends with it still running, which must stop it. (A
- *                                  branch counts as progress: the firmware's timeout does not.)
+ *                                  program ends with it still running, which must stop it (with
+ *                                  MS under the driver's limit of 5 s).
+ *        pt_job rounds limit GROUPS
+ *                                  GROUPS groups with a job that never ends and one behind it,
+ *                                  beside a group that always has work in flight. The driver
+ *                                  must end each of the first, with both jobs released and the
+ *                                  group timed out: four within 6 s, and those that could not
+ *                                  run beside them 5 s later. Nothing else ends: the busy group
+ *                                  goes on, once there is room, and the GPU is not reset.
  */
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -285,6 +292,111 @@ hang_round(uint32_t vm, const struct drm_panthor_gpu_info *gi, volatile uint64_t
 	return (bad);
 }
 
+static long
+resets(void)
+{
+	char s[32] = "";
+	size_t n = sizeof(s) - 1;
+
+	return (sysctlbyname("dev.panthor.0.resets", s, &n, NULL, 0) != 0 ? -1 : atol(s));
+}
+
+static int
+limit_round(uint32_t vm, const struct drm_panthor_gpu_info *gi, volatile uint64_t *stream,
+    volatile uint64_t *target, int groups)
+{
+	uint32_t busy, after, stuck[8], first[8], behind[8];
+	uint32_t ahead[2] = { 0, 0 };
+	uint64_t start, ended[8] = { 0 }, jobs = 0, longest = 0;
+	long before = resets();
+	int bad = 0, left = groups;
+
+	if (groups < 1 || groups > 6)
+		return (printf("pt_job: 1 to 6 groups\n"), 1);
+	target[0] = 0;
+	stream[0] = mov48(0, TARGET_VA);
+	stream[1] = mov48(2, 5);
+	stream[2] = 0x33ULL << 56 | 0ULL << 40 | 2ULL << 32 | 1;
+	stream[16] = 0x16ULL << 56 | 6ULL << 28 | 0xffff;
+	__sync_synchronize();
+	if (group_new(vm, gi, &busy))
+		return (1);
+	start = now_us();
+	for (int k = 0; k < groups; k++) {
+		struct drm_syncobj_create a = { 0 }, b = { 0 };
+
+		if (group_new(vm, gi, &stuck[k]) ||
+		    x(DRM_IOCTL_SYNCOBJ_CREATE, &a, "SYNCOBJ_CREATE") ||
+		    x(DRM_IOCTL_SYNCOBJ_CREATE, &b, "SYNCOBJ_CREATE") ||
+		    submit(stuck[k], STREAM_VA + 128, 8, a.handle) ||
+		    submit(stuck[k], STREAM_VA, 24, b.handle))
+			return (1);
+		first[k] = a.handle;
+		behind[k] = b.handle;
+	}
+	/* The busy group: a job is submitted before the one ahead of it is waited for. */
+	while (left > 0 && now_us() - start < 60000000) {
+		struct drm_syncobj_create sc = { 0 };
+
+		if (x(DRM_IOCTL_SYNCOBJ_CREATE, &sc, "SYNCOBJ_CREATE") ||
+		    submit(busy, STREAM_VA, 24, sc.handle))
+			return (1);
+		jobs++;
+		if (ahead[0] != 0) {
+			struct drm_syncobj_destroy sd = { .handle = ahead[0] };
+			uint64_t t = now_us();
+			/* It may be kept waiting by the endless ones, but not for good. */
+			if (wait1(ahead[0], 60000000000LL) != 0 || state_of(busy) != 0) {
+				printf("pt_job: the busy group was lost after %llu ms, state %#x\n",
+				    (unsigned long long)((now_us() - start) / 1000), state_of(busy));
+				return (bad + 1);
+			}
+			if (now_us() - t > longest)
+				longest = now_us() - t;
+			x(DRM_IOCTL_SYNCOBJ_DESTROY, &sd, "SYNCOBJ_DESTROY");
+		}
+		ahead[0] = ahead[1];
+		ahead[1] = sc.handle;
+		for (int k = 0; k < groups; k++)
+			if (ended[k] == 0 && wait1(first[k], 0) == 0) {
+				ended[k] = now_us() - start;
+				left--;
+			}
+	}
+	for (int k = 0; k < 2; k++)
+		bad += ahead[k] != 0 && wait1(ahead[k], 2000000000LL) != 0;
+	for (int k = 0; k < groups; k++) {
+		struct drm_syncobj_create sc = { 0 };
+		uint32_t state = state_of(stuck[k]);
+		int w = wait1(behind[k], 0);
+
+		printf("pt_job: endless job %d: %s after %llu ms, the one behind it %s, state %#x\n",
+		    k, ended[k] != 0 ? "released" : "still running",
+		    (unsigned long long)(ended[k] / 1000), w == 0 ? "released" : strerror(-w),
+		    state);
+		/* TIMEDOUT alone: neither a fault, nor innocent. */
+		bad += ended[k] < 4900000 || ended[k] > (groups > 4 ? 12500000 : 6500000) || w != 0 || state != 1;
+		x(DRM_IOCTL_SYNCOBJ_CREATE, &sc, "SYNCOBJ_CREATE");
+		bad += submit(stuck[k], STREAM_VA, 24, sc.handle) == 0;
+	}
+	printf("pt_job: the busy group: %llu jobs, the longest %llu ms, target reads %llu, "
+	    "state %#x; resets %ld to %ld\n", (unsigned long long)jobs,
+	    (unsigned long long)(longest / 1000), (unsigned long long)target[0], state_of(busy), before,
+	    resets());
+	/* A job behind an endless one never ran, so only the busy group added. */
+	bad += target[0] != 5 * jobs || state_of(busy) != 0 || resets() != before;
+	/* The address space is still good. */
+	target[0] = 0;
+	bad += group_new(vm, gi, &after) != 0 ||
+	    run(after, STREAM_VA, 24, 2000000000LL, NULL) != 0 || target[0] != 5;
+	for (int k = 0; k < groups + 2; k++) {
+		struct drm_panthor_group_destroy gd = { .group_handle =
+		    k < groups ? stuck[k] : k == groups ? busy : after };
+		bad += x(DRM_IOCTL_PANTHOR_GROUP_DESTROY, &gd, "GROUP_DESTROY") != 0;
+	}
+	return (bad);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -327,6 +439,10 @@ main(int argc, char **argv)
 			    w == 0 ? "released" : strerror(-w),
 			    (unsigned long long)(now_us() - t), state_of(g));
 			break;
+		}
+		if (argc > 3 && strcmp(argv[2], "limit") == 0) {
+			failures += limit_round(vc.id, &gi, stream, target, atoi(argv[3]));
+			continue;
 		}
 		if (argc > 3 && strcmp(argv[2], "hang") == 0) {
 			failures += hang_round(vc.id, &gi, stream, target, atoi(argv[3]));

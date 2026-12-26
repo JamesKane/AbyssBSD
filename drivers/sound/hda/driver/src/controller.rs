@@ -234,6 +234,12 @@ impl Controller {
         r.corb.write(usize::from(wp), verb.to_le());
         m.write16(reg::CORBWP, wp);
         for _ in 0..POLLS {
+            // Before the responses are taken, as `hdac_intr_handler` does: a
+            // controller may send no more until it is (QEMU's does not). The
+            // Sky1's cannot be cleared.
+            if self.flavor == Flavor::Standard && m.read8(reg::RIRBSTS) & reg::RIRBSTS_RINTFL != 0 {
+                m.write8(reg::RIRBSTS, reg::RIRBSTS_RINTFL);
+            }
             // The write pointer is eight bits; a ring has at most 256
             // entries.
             let rirbwp = u16::from(m.read8(reg::RIRBWP));
@@ -619,8 +625,9 @@ impl Hdac {
         } else {
             m.write16(reg::CORBRP, 0);
         }
-        // The response ring, with its interrupt off (`INTCTL` is zero, and
-        // `RIRBCTL` never enables it: the Sky1's status cannot be cleared).
+        // The response ring. It says when `RINTCNT` responses have come
+        // (`command` clears that); no interrupt follows, as `INTCTL` is
+        // zero. Not on the Sky1, whose status cannot be cleared.
         m.write8(reg::RIRBSIZE, reg::ring_size_select(rirb_size));
         let rirb_pa = r.rirb.bus_addr();
         m.write32(reg::RIRBLBASE, low(rirb_pa));
@@ -632,7 +639,14 @@ impl Hdac {
         // Start both engines, take no wake events, and read which codecs
         // came out of reset.
         m.write8(reg::CORBCTL, m.read8(reg::CORBCTL) | reg::CORBCTL_RUN);
-        m.write8(reg::RIRBCTL, m.read8(reg::RIRBCTL) | reg::RIRBCTL_DMAEN);
+        let says = match flavor {
+            Flavor::Standard => reg::RIRBCTL_RINTCTL,
+            Flavor::Sky1 => 0,
+        };
+        m.write8(
+            reg::RIRBCTL,
+            m.read8(reg::RIRBCTL) | reg::RIRBCTL_DMAEN | says,
+        );
         m.write16(reg::WAKEEN, 0);
         let present = m.read16(reg::STATESTS);
         m.write16(reg::STATESTS, present);

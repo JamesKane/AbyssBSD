@@ -74,6 +74,43 @@ impl core::fmt::Debug for PciChild {
     }
 }
 
+/// Another function of a driver's own bus, for a chipset whose one device is
+/// spread over several functions (FreeBSD's `pci_find_dbsf` and
+/// `pci_cfgregread` at a fixed address). It may be a function enumeration did
+/// not find, because the chipset hides it: its registers then read as ones.
+#[derive(Clone, Copy)]
+pub struct Neighbor {
+    cfg: &'static (dyn ConfigSpace + Sync),
+    addr: PciAddress,
+}
+
+impl core::fmt::Debug for Neighbor {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Neighbor")
+            .field("addr", &self.addr)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Neighbor {
+    /// Reads the 32-bit register at `offset`.
+    #[must_use]
+    pub fn read32(&self, offset: u16) -> u32 {
+        self.cfg.read32(self.addr, offset)
+    }
+
+    /// Writes the byte at `offset`, alone, leaving its neighbors as they are
+    /// even where they cannot be read. The header is the bus's.
+    pub fn write8(&self, offset: u16, v: u8) -> Result<(), Protected> {
+        if !(0x40..4096).contains(&offset) {
+            return Err(Protected);
+        }
+        self.cfg
+            .write_width(self.addr, offset, crate::config::Width::Byte, u32::from(v));
+        Ok(())
+    }
+}
+
 /// The dword of the cache line size, latency timer and header type.
 const CACHE_LINE: u16 = 0x0c;
 
@@ -127,6 +164,19 @@ pub struct HeaderState {
 }
 
 impl PciChild {
+    /// The function at `slot` and `function` of this one's bus.
+    #[must_use]
+    pub fn neighbor(&self, slot: u8, function: u8) -> Neighbor {
+        Neighbor {
+            cfg: self.cfg,
+            addr: PciAddress {
+                slot,
+                function,
+                ..self.function.addr
+            },
+        }
+    }
+
     /// Reads the byte at `offset`.
     #[must_use]
     pub fn read8(&self, offset: u16) -> u8 {

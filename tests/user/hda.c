@@ -10,6 +10,10 @@
  * must let the end of the tone play. Then it opens /dev/dsp0
  * for capture, configures it, and reads a quarter of a second of frames from the codec's input.
  *
+ * With more devices than the controller has output streams (the audio case: five, and four streams),
+ * it plays to all of them: the last one's write must fail with EBUSY and not wait, as FreeBSD's
+ * does, and play again once another has closed.
+ *
  * Exits 0 on success; prints what failed otherwise.
  */
 
@@ -215,6 +219,53 @@ capture(void)
 	close(fd);
 }
 
+#define	STREAMS		4	/* QEMU's ich9-intel-hda, each way. */
+
+/* A second of silence: more than any buffer holds, so the write waits for the device. */
+static int
+silence(int fd)
+{
+	static int16_t frames[RATE * 2];
+
+	return (write(fd, frames, sizeof(frames)) == (ssize_t)sizeof(frames) ? 0 : errno);
+}
+
+static void
+all_streams(void)
+{
+	struct stat st;
+	char path[32];
+	int fd[STREAMS + 1], i, e;
+
+	for (i = 0; i <= STREAMS; i++) {
+		snprintf(path, sizeof(path), "/dev/dsp%d", i);
+		if (stat(path, &st) != 0)
+			return;
+	}
+	for (i = 0; i < STREAMS; i++) {
+		snprintf(path, sizeof(path), "/dev/dsp%d", i);
+		fd[i] = open(path, O_WRONLY);
+		CHECK(fd[i] >= 0, "%s", path);
+		e = silence(fd[i]);
+		CHECK(e == 0, "%s: error %d", path, e);
+	}
+	snprintf(path, sizeof(path), "/dev/dsp%d", STREAMS);
+	fd[STREAMS] = open(path, O_WRONLY);
+	CHECK(fd[STREAMS] >= 0, "%s", path);
+	alarm(20);
+	e = silence(fd[STREAMS]);
+	CHECK(e == EBUSY, "%s with no stream left: error %d", path, e);
+	close(fd[STREAMS]);
+	close(fd[0]);
+	fd[STREAMS] = open(path, O_WRONLY);
+	e = silence(fd[STREAMS]);
+	CHECK(e == 0, "%s once a stream is free: error %d", path, e);
+	alarm(0);
+	for (i = 1; i <= STREAMS; i++)
+		close(fd[i]);
+	printf("hda: a device with no stream left says busy\n");
+}
+
 int
 main(void)
 {
@@ -233,6 +284,7 @@ main(void)
 	/* A codec with no input (QEMU's hda-output) has nothing to record. */
 	if (has_input())
 		capture();
+	all_streams();
 	if (failed != 0)
 		return (1);
 	printf("hda: ok\n");

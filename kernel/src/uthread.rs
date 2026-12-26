@@ -337,6 +337,16 @@ impl UserThread {
         .flatten()
     }
 
+    /// The real user of its credential (`td_ucred->cr_ruid`), for the
+    /// calling thread itself, with no lock.
+    #[inline]
+    pub(crate) fn current_ruid() -> Option<u32> {
+        // SAFETY: `with_current` gives the calling thread's own, and only
+        // this thread replaces or frees the credential, which it does not
+        // during this read.
+        Self::with_current(|t| unsafe { (*t.cred.current()).ruid })
+    }
+
     /// Takes the process's credential if it changed since this thread last
     /// did (`thread_cow_update`), at a kernel entry: a system call
     /// (`syscallenter`), a trap from user mode (amd64's

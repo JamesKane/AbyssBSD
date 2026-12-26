@@ -466,6 +466,14 @@ fn drivers_write_only_device_registers() {
     for off in [0x04, 0x10, 0x18, 0x3c] {
         assert_eq!(child.write32(off, 0), Err(Protected), "{off:#x}");
     }
+    // Another function of the bus: its header is the bus's too.
+    let other = child.neighbor(31, 1);
+    for off in [0x04, 0x3f, 0x1000] {
+        assert_eq!(other.write8(off, 0), Err(Protected), "{off:#x}");
+    }
+    assert_eq!(other.write8(0xe1, 1), Ok(()));
+    assert_eq!(other.read32(0xe0), 0x100);
+    assert_eq!(other.write8(0xe1, 0), Ok(()));
     // MSI-X and MSI capabilities whole (this one 64-bit with per-vector
     // masking); other capabilities' links.
     child.cfg.write16(addr, 0x62, 0x0180);

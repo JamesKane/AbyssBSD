@@ -2547,7 +2547,13 @@ fn boot(
     let usb_audio = case.name.contains("uaudio");
     let mut late_devices = Vec::new();
     if case.audio && case.vmm == Vmm::Qemu {
-        let a = crate::qemu::audio_devices(audio_wav.as_deref(), usb_audio);
+        let mut a = crate::qemu::audio_devices(audio_wav.as_deref(), usb_audio);
+        // One device more than the controller's four output streams (`tests/user/hda.c`).
+        if case.name.ends_with("-audio") {
+            for _ in 0..4 {
+                a.extend(["-device".into(), "hda-output,audiodev=snd0".into()]);
+            }
+        }
         // A USB audio device goes on the controller, so it follows the USB set.
         if usb_audio {
             late_devices = a;
