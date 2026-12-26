@@ -59,7 +59,7 @@ use crate::mm::space::{self, AddressSpace};
 use crate::signal::{Signals, ThreadSignals};
 use crate::uthread::{Name, UserThread};
 use hal::frame::UserFrame;
-use process::family::{Collected, Collector, Family, Life, Wait};
+use process::family::{Collected, Collector, Family, Life, Untraceable, Wait};
 use process::job::{Alone, Debugged, Job, Report, Resumed};
 pub(crate) use process::job::{Mode, Suspension};
 
@@ -141,12 +141,81 @@ pub(crate) fn session_of(pgid: i32) -> Option<i32> {
 fn hang_up(pgid: i32, leaver: Option<i32>) {
     let mut members = group(pgid);
     members.extend(leaver.and_then(find));
-    if members.iter().any(|p| p.is_stopped()) {
+    if members.iter().any(|p| p.job.lock().is_stopped_by_signal()) {
         for sig in [abi::signal::SIGHUP, abi::signal::SIGCONT] {
             let info = crate::signal::user_info(sig, 0, abi::signal::code::SI_KERNEL);
             for p in &members {
                 let _ = crate::signal::post(p, info);
             }
+        }
+    }
+}
+
+/// Keeps forking in a process group apart from signalling it (`pg_killsx`):
+/// a child is among the members that are signalled, or its parent has the
+/// signal before it forks. Any number may do the one or the other. Who
+/// comes to signal bars new forks at once, so a row of processes that each
+/// fork the next cannot keep it waiting, as readers can a lock's writer.
+struct GroupGate {
+    /// How many fork, and how many signal or wait to.
+    inside: SpinLock<(u32, u32)>,
+    changed: WaitQueue,
+}
+
+/// A process group has one of these by its number.
+static GROUP_GATES: [GroupGate; 64] = [const {
+    GroupGate {
+        inside: SpinLock::new((0, 0)),
+        changed: WaitQueue::new(),
+    }
+}; 64];
+
+/// A stay in a [`GroupGate`], to fork or to signal.
+pub(crate) struct GroupHold {
+    gate: &'static GroupGate,
+    forks: bool,
+}
+
+impl GroupHold {
+    fn gate(pgid: i32) -> &'static GroupGate {
+        &GROUP_GATES[pgid.unsigned_abs() as usize % GROUP_GATES.len()]
+    }
+
+    /// Nobody signals group `pgid`, or leaves it, as long as this is held.
+    fn fork(s: &Sleepable, pgid: i32) -> Self {
+        let gate = Self::gate(pgid);
+        gate.changed.wait_until(s, || {
+            let mut inside = gate.inside.lock();
+            let free = inside.1 == 0;
+            inside.0 += u32::from(free);
+            free
+        });
+        Self { gate, forks: true }
+    }
+
+    /// Nobody forks in group `pgid` as long as this is held.
+    pub(crate) fn signal(s: &Sleepable, pgid: i32) -> Self {
+        let gate = Self::gate(pgid);
+        gate.inside.lock().1 += 1;
+        gate.changed.wait_until(s, || gate.inside.lock().0 == 0);
+        Self { gate, forks: false }
+    }
+}
+
+impl Drop for GroupHold {
+    fn drop(&mut self) {
+        let empty = {
+            let mut inside = self.gate.inside.lock();
+            let side = if self.forks {
+                &mut inside.0
+            } else {
+                &mut inside.1
+            };
+            *side -= 1;
+            *side == 0
+        };
+        if empty {
+            self.gate.changed.wake_all();
         }
     }
 }
@@ -214,18 +283,37 @@ pub(crate) fn vfork_wait(s: &Sleepable) {
 }
 
 /// `p` asks its parent to trace it (`PT_TRACE_ME`).
-pub(crate) fn trace_me(p: &Process) {
+pub(crate) fn trace_me(p: &Process) -> Result<(), Errno> {
     let mut family = FAMILY.lock();
+    family.trace(p.pid).map_err(untraceable)?;
     p.set_traced(crate::ptrace::Start::Running);
-    family.trace(p.pid);
+    Ok(())
 }
 
-/// Traced processes' new `child` is traced by `debugger` too, which is its
-/// parent from now on (a followed fork).
-pub(crate) fn follow(child: &Process, debugger: i32) {
+fn untraceable(e: Untraceable) -> Errno {
+    match e {
+        Untraceable::Leaving => Errno::ESRCH,
+        Untraceable::Traced => Errno::EBUSY,
+    }
+}
+
+/// Whether process `of` is above `p` in the tree, where debuggers are the
+/// parents.
+pub(crate) fn is_under(p: &Process, of: i32) -> bool {
+    FAMILY.lock().is_under(p.pid, of)
+}
+
+/// If `parent`'s debugger asked for it, it traces the new `child` too, and
+/// is its parent from now on (a followed fork). Whether it does: it may
+/// have let `parent` go by now, which `do_fork` looks at again too.
+pub(crate) fn follow(parent: &Process, child: &Process) -> bool {
     let mut family = FAMILY.lock();
-    child.set_traced(crate::ptrace::Start::StopToCome);
-    family.attach(child.pid, debugger);
+    let asked = parent.trace.lock().events & abi::ptrace::PTRACE_FORK != 0;
+    let follows = asked && family.follow(child.pid, parent.pid);
+    if follows {
+        child.set_traced(crate::ptrace::Start::StopToCome);
+    }
+    follows
 }
 
 /// `debugger` attaches to `child` (`PT_ATTACH`): it is traced, its
@@ -233,13 +321,14 @@ pub(crate) fn follow(child: &Process, debugger: i32) {
 /// lock makes it. A thread that saw it traced and not yet stopped would
 /// find no stop to report its own event in, park in the attach's, and
 /// still have the event's `SIGTRAP` after a detach, to die of it.
-pub(crate) fn attach(child: &Process, debugger: i32) {
+pub(crate) fn attach(child: &Process, debugger: i32) -> Result<(), Errno> {
     {
         let mut family = FAMILY.lock();
+        family.attach(child.pid, debugger).map_err(untraceable)?;
         child.set_traced(crate::ptrace::Start::Stopped(abi::signal::SIGSTOP));
-        family.attach(child.pid, debugger);
     }
     child.tell_trace_stop(None);
+    Ok(())
 }
 
 /// `child` is traced no more, and goes back to its real parent, or its
@@ -288,6 +377,11 @@ fn alloc_pid() -> i32 {
 /// one that does not run yet.
 pub(crate) fn find(pid: i32) -> Option<Arc<Process>> {
     FAMILY.lock().find(pid)
+}
+
+/// [`find`], but none that has exited (`pfind`).
+pub(crate) fn find_living(pid: i32) -> Option<Arc<Process>> {
+    find(pid).filter(|p| !p.has_exited())
 }
 
 /// The children a wait selects (`wait6`'s `idtype_t` and `id`).
@@ -1355,7 +1449,8 @@ impl Process {
     /// How many processes, zombies too, have real uid `ruid` (FreeBSD's
     /// `ui_proccnt`).
     pub(crate) fn count_of(ruid: u32) -> usize {
-        all().iter().filter(|p| p.cred().ruid == ruid).count()
+        let family = FAMILY.lock();
+        family.all().filter(|p| p.cred.lock().ruid == ruid).count()
     }
 
     /// Whether its credential changed since it last ran `execve`.
@@ -1444,6 +1539,11 @@ impl Process {
     /// Whether it has exited (a zombie, until reaped).
     pub(crate) fn is_zombie(&self) -> bool {
         self.life.load(Ordering::Acquire) >= Life::Announcing as u8
+    }
+
+    /// Whether it has begun to exit (`P_WEXIT`).
+    pub(crate) fn is_leaving(&self) -> bool {
+        self.life.load(Ordering::Acquire) >= Life::Leaving as u8
     }
 
     /// Whether its exit status is set (`P_WEXIT` past `p_xexit`).
@@ -1907,6 +2007,11 @@ impl Process {
                 let mut threads = self.threads.lock();
                 threads.retain(|o| !Arc::ptr_eq(o, &t));
                 self.count_threads(&threads);
+                drop(threads);
+                // A forked child is its parent's to take out.
+                if first && self.ppid_tree() == 0 {
+                    self.detach();
+                }
                 Err(Errno::EAGAIN)
             }
         }
@@ -2009,6 +2114,13 @@ impl Process {
         } else {
             Collector::Parent
         };
+        // Until the child runs: whoever signals the group has sent this
+        // process the signal by now, or finds the child in it.
+        let group = self.pgid();
+        let hold = GroupHold::fork(s, group);
+        if self.pgid() != group || crate::signal::is_due() {
+            return Err(Errno::ERESTART);
+        }
         let child = Self::create(space, Layout::default(), Some((self, by)), files);
         // `KQUEUE_CPONFORK` kqueues' knotes, for the descriptors the child
         // has (`kqueue_fork_copy`).
@@ -2101,6 +2213,7 @@ impl Process {
             child.detach();
             return Err(Errno::EAGAIN);
         }
+        drop(hold);
         self.last_child.store(child.pid, Ordering::Relaxed);
         crate::event::proc_forked(self, child.pid);
         if vfork {
@@ -2119,9 +2232,16 @@ impl Process {
 
     /// Takes a child that could not start out of the tree.
     fn detach(&self) {
-        let gone = FAMILY.lock().withdraw(self.pid);
+        let (parent, gone) = {
+            let mut family = FAMILY.lock();
+            (family.parent(self.pid), family.withdraw(self.pid))
+        };
         drop(gone);
         self.reaped.store(true, Ordering::Release);
+        // Another thread may wait for it already.
+        if let Some(p) = parent {
+            p.child_changed();
+        }
     }
 
     /// The current thread `t` waits until its `vfork` `child` gives the
@@ -2650,12 +2770,13 @@ impl Process {
         // one, whoever traces this.
         let vforked = self.vforked.load(Ordering::Acquire);
         let vfork_parent = if vforked { find(self.ppid()) } else { None };
-        // No debugger stops it any more (`P_TRACED` cleared); one that
-        // took it still reaps it first (`p_oppid` stays).
-        if self.is_traced() {
+        // No debugger stops it any more (`P_TRACED` cleared), and none may
+        // take it; one that did still reaps it first (`p_oppid` stays).
+        {
             let mut family = FAMILY.lock();
             self.traced.store(false, Ordering::Release);
-            family.untrace(self.pid);
+            family.leaving(self.pid);
+            self.set_life(Life::Leaving);
         }
         // Its asynchronous I/O is cancelled or waited for while its
         // memory is still there (`aio_proc_rundown`).
@@ -2810,7 +2931,7 @@ impl Process {
         }
         // Whoever is its parent by now: `SIGCHLD` first, then `wait` finds
         // it, as the signal goes with the zombie. A wait that comes between
-        // the two knows and waits (`Life::Announcing`).
+        // the two, or since `NOTE_EXIT`, knows and waits (`Wait::Nothing`).
         if left.tell
             && let Some(parent) = self.parent()
         {
@@ -3035,9 +3156,9 @@ impl Process {
                     }
                     return Ok(Some(w));
                 }
-                // A child has sent its `SIGCHLD`, and is a zombie in a
-                // moment: a handler that asks with `WNOHANG` hears of it
-                // no other time. FreeBSD's exiting process holds its
+                // A child's exit has been told, by `NOTE_EXIT` or its
+                // `SIGCHLD`, and it is a zombie in a moment: whoever asks
+                // with `WNOHANG` now hears of it no other time. FreeBSD's exiting process holds its
                 // parent's lock from the one to the other. (`sh` waits so.)
                 Wait::Nothing { soon: true } => {
                     self.child_wait
@@ -3061,7 +3182,8 @@ impl Process {
 
     /// Makes this process the leader of a new session and group
     /// (`setsid`); fails for a group leader.
-    pub(crate) fn setsid(&self) -> Result<i32, Errno> {
+    pub(crate) fn setsid(&self, s: &Sleepable) -> Result<i32, Errno> {
+        let _hold = self.hold_own_group(s);
         let orphaned = {
             let mut family = FAMILY.lock();
             let orphaned = family.new_session(self.pid).map_err(|_| Errno::EPERM)?;
@@ -3080,21 +3202,36 @@ impl Process {
         Ok(self.pid)
     }
 
+    /// [`GroupHold::signal`] of its group, which it is not to leave while it forks
+    /// (`enterpgrp`): the child would be in the new one, though signals to
+    /// that were not kept off.
+    fn hold_own_group(&self, s: &Sleepable) -> GroupHold {
+        loop {
+            let group = self.pgid();
+            let held = GroupHold::signal(s, group);
+            if self.pgid() == group {
+                return held;
+            }
+        }
+    }
+
     /// Moves `pid` (this process, or one that descends from it and has not
     /// called `execve`) to group `pgid` in this session (`setpgid`).
-    pub(crate) fn setpgid(&self, pid: i32, pgid: i32) -> Result<(), Errno> {
+    pub(crate) fn setpgid(&self, s: &Sleepable, pid: i32, pgid: i32) -> Result<(), Errno> {
         if pgid < 0 {
             return Err(Errno::EINVAL);
         }
         let other = match pid {
             0 => None,
             pid if pid == self.pid => None,
-            pid => Some(find(pid).ok_or(Errno::ESRCH)?),
+            pid => Some(find_living(pid).ok_or(Errno::ESRCH)?),
         };
+        let _hold = other.as_deref().unwrap_or(self).hold_own_group(s);
         let orphaned = {
             let mut family = FAMILY.lock();
             if let Some(p) = &other {
-                if !family.descends(p.pid, self.pid) {
+                // `pfind` finds no zombie.
+                if p.has_exited() || !family.descends(p.pid, self.pid) {
                     return Err(Errno::ESRCH);
                 }
                 self.can_see(p)?;
@@ -3228,7 +3365,7 @@ impl ProcDesc {
         // once the checks pass.
         let file = Self::file(&p, pdflags, false)?;
         let mut family = FAMILY.lock();
-        if p.has_exited() {
+        if p.is_leaving() {
             return Err(Errno::EBUSY);
         }
         // `p_canopen`: in capability mode, its parent or its debugger.
@@ -3272,6 +3409,11 @@ impl Drop for ProcDesc {
         let closed = FAMILY.lock().close(p.pid, installed);
         if let Some(reaper) = &closed.adopted {
             reaper.child_changed();
+        }
+        // Its debugger had collected it: now its real parent may.
+        if let Some((debugger, to)) = &closed.returned {
+            crate::signal::dequeue_child(debugger, p.pid);
+            crate::signal::notify_exit(to, p);
         }
         if !closed.reaped.is_empty() {
             // Its use goes to whoever closed the descriptor, as FreeBSD's
