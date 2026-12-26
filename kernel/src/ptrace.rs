@@ -546,15 +546,12 @@ pub(crate) fn forked(
     if vfork {
         t.dbg.set(tdb::VFORK);
     }
-    let follow = parent.is_traced() && parent.trace.lock().events & PTRACE_FORK != 0;
-    if !follow {
+    if !parent.is_traced() || !crate::proc::follow(parent, child) {
         return;
     }
     t.dbg.set(tdb::FORK);
     t.dbg.state.lock().forked = child.pid();
     child_thread.dbg.set(tdb::STOPATFORK);
-    let debugger = parent.ppid_tree();
-    crate::proc::follow(child, debugger);
 }
 
 /// A new thread `t` of a traced process with `PTRACE_LWP` is born
@@ -666,7 +663,7 @@ fn can_debug(me: &Process, p: &Process) -> Result<(), Errno> {
 /// `proc_can_ptrace`: `me` may make a request of `p` now: it traces `p`,
 /// which is stopped for it, every thread, and waited for.
 fn can_ptrace(me: &Process, p: &Process) -> Result<(), Errno> {
-    if p.has_exited() {
+    if p.is_leaving() {
         return Err(Errno::ESRCH);
     }
     me.can_see(p)?;
@@ -816,7 +813,7 @@ fn traced(s: &Sleepable, req: i32, whom: Whom, addr: u64, data: i32) -> Result<u
         Whom::Id(pid) => target(pid)?,
         Whom::Desc { fd, lwpid } => described(s, &me, fd, lwpid)?,
     };
-    if p.has_exited() {
+    if p.is_leaving() {
         return Err(Errno::ESRCH);
     }
     me.can_see(&p)?;
@@ -858,17 +855,8 @@ fn traced(s: &Sleepable, req: i32, whom: Whom, addr: u64, data: i32) -> Result<u
                 return Err(Errno::EBUSY);
             }
             // No tracing an ancestor while being traced.
-            if me.is_traced() {
-                let mut a = me.ppid_tree();
-                for _ in 0..crate::proc::PID_MAX {
-                    if a == p.pid() {
-                        return Err(Errno::EINVAL);
-                    }
-                    match crate::proc::find(a) {
-                        Some(q) if a > 1 => a = q.ppid_tree(),
-                        _ => break,
-                    }
-                }
+            if me.is_traced() && crate::proc::is_under(&me, p.pid()) {
+                return Err(Errno::EINVAL);
             }
         }
         PT_CLEARSTEP if UserThread::with_current(UserThread::tid) == Some(td2.tid()) => {}
@@ -952,7 +940,7 @@ fn children(me: &Arc<Process>, p: &Arc<Process>, addr: u64, data: i32) -> Result
                     flags |= PTCHLD_TRACED_BY_ME;
                 }
             }
-            if c.has_exited() {
+            if c.is_leaving() {
                 flags |= PTCHLD_EXITED;
             }
             if *orphan {
@@ -983,7 +971,7 @@ fn request(
 ) -> Result<u64, Errno> {
     match req {
         PT_TRACE_ME => {
-            crate::proc::trace_me(p);
+            crate::proc::trace_me(p)?;
             if p.vforked() {
                 p.trace.lock().pptrace = true;
             }
@@ -994,7 +982,7 @@ fn request(
             // threads stay parked (FreeBSD ends the one and starts the
             // other under the process lock). Ended first, a thread could
             // run on, to `_exit`, before the attach's stop began.
-            crate::proc::attach(p, me.pid());
+            crate::proc::attach(p, me.pid())?;
             crate::event::signal_sent(p, SIGSTOP);
             Ok(0)
         }

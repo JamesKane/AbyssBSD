@@ -40,7 +40,9 @@ impl Sigio {
         }
         let me = Process::current().ok_or(Errno::ESRCH)?;
         let owner = if pgid > 0 {
-            let p = crate::proc::find(pgid).ok_or(Errno::ESRCH)?;
+            let p = crate::proc::find(pgid)
+                .filter(|p| !p.is_leaving())
+                .ok_or(Errno::ESRCH)?;
             // No owner in another session.
             if p.sid() != me.sid() {
                 return Err(Errno::EPERM);

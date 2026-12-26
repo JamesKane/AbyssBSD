@@ -25,7 +25,7 @@ fn family(members: &[(i32, i32)]) -> Pids {
 
 /// `pid` exits, its parent told at once.
 fn die(f: &mut Pids, pid: i32) -> Exited<i32> {
-    f.untrace(pid);
+    f.leaving(pid);
     f.exiting(pid);
     let e = f.exit(pid, false);
     f.announced(pid);
@@ -161,8 +161,11 @@ fn a_wait_finds_a_zombie_and_reaps_it_once() {
 #[test]
 fn a_wait_knows_an_exit_that_is_being_announced() {
     let mut f = family(&[(2, 1), (3, 2)]);
-    f.exiting(3);
+    f.leaving(3);
     assert_eq!(wait(&f, 2), Wait::Nothing { soon: false });
+    // `NOTE_EXIT` comes now.
+    f.exiting(3);
+    assert_eq!(wait(&f, 2), Wait::Nothing { soon: true });
     assert!(f.exit(3, false).tell);
     assert_eq!(wait(&f, 2), Wait::Nothing { soon: true });
     // Not if it does not ask for zombies.
@@ -238,7 +241,7 @@ fn a_parent_that_keeps_no_zombies_leaves_them_to_the_reaper() {
 #[test]
 fn a_debugger_is_the_parent_while_it_traces() {
     let mut f = family(&[(2, 1), (3, 2), (4, 1)]);
-    f.attach(3, 4);
+    f.attach(3, 4).unwrap();
     f.check();
     assert_eq!((f.parent_of(3), f.ppid(3)), (4, 2));
     // The real parent still waits for it.
@@ -253,7 +256,7 @@ fn a_debugger_is_the_parent_while_it_traces() {
 #[test]
 fn a_debugger_collects_first_and_the_parent_after_it() {
     let mut f = family(&[(2, 1), (3, 2), (4, 1)]);
-    f.attach(3, 4);
+    f.attach(3, 4).unwrap();
     die(&mut f, 3);
     assert_eq!(wait(&f, 4), Wait::Zombie(3));
     assert!(matches!(f.collect(3), Collected::Returned(Some(2))));
@@ -266,7 +269,7 @@ fn a_debugger_collects_first_and_the_parent_after_it() {
 #[test]
 fn a_traced_process_whose_parent_is_gone_goes_to_its_reaper() {
     let mut f = family(&[(2, 1), (3, 2), (4, 1)]);
-    f.attach(3, 4);
+    f.attach(3, 4).unwrap();
     assert_eq!(die(&mut f, 2).bereaved, [3]);
     assert_eq!(f.ppid(3), INIT);
     f.detach(3);
@@ -277,8 +280,8 @@ fn a_traced_process_whose_parent_is_gone_goes_to_its_reaper() {
 #[test]
 fn a_debugger_that_exits_lets_go() {
     let mut f = family(&[(2, 1), (3, 2), (4, 1), (5, 4)]);
-    f.attach(3, 4);
-    f.trace(5);
+    f.attach(3, 4).unwrap();
+    f.trace(5).unwrap();
     let e = die(&mut f, 4);
     assert_eq!(e.released, [5, 3]);
     assert!(e.bereaved.is_empty());
@@ -288,10 +291,114 @@ fn a_debugger_that_exits_lets_go() {
 #[test]
 fn its_own_parent_as_debugger_reaps_it() {
     let mut f = family(&[(2, 1), (3, 2)]);
-    f.trace(3);
+    f.trace(3).unwrap();
     assert_eq!(f.ppid(3), 2);
     die(&mut f, 3);
     assert_eq!(reaped(&f.collect(3)), [3]);
+}
+
+#[test]
+fn one_that_goes_is_not_traced() {
+    let mut f = family(&[(2, 1), (3, 2), (4, 1), (5, 1)]);
+    f.attach(3, 4).unwrap();
+    // The first debugger keeps it, and the parent its claim.
+    assert_eq!(f.attach(3, 5), Err(Untraceable::Traced));
+    assert_eq!(f.trace(3), Err(Untraceable::Traced));
+    assert_eq!((f.parent_of(3), f.ppid(3)), (4, 2));
+    f.leaving(2);
+    assert_eq!(f.attach(2, 5), Err(Untraceable::Leaving));
+    assert_eq!(f.attach(9, 5), Err(Untraceable::Leaving));
+    assert!(!f.describe(2));
+    f.check();
+}
+
+#[test]
+fn a_followed_child_needs_its_parents_debugger() {
+    let mut f = family(&[(2, 1), (3, 1)]);
+    f.attach(2, 3).unwrap();
+    born(&mut f, 4, 2, Collector::Parent);
+    assert!(f.follow(4, 2));
+    assert_eq!((f.parent_of(4), f.ppid(4)), (3, 2));
+    born(&mut f, 5, 2, Collector::Parent);
+    die(&mut f, 3);
+    assert!(!f.follow(5, 2));
+    assert_eq!((f.parent_of(4), f.parent_of(5)), (2, 2));
+}
+
+#[test]
+fn a_walk_ends_though_a_child_traces_its_parent() {
+    let mut f = family(&[(2, 1), (3, 2), (4, 2)]);
+    f.attach(2, 3).unwrap();
+    f.check();
+    assert_eq!(f.descendants(2), [4, 3]);
+    assert_eq!(f.descendants(3), [2, 4]);
+    assert!(f.is_under(3, 2) && f.is_under(2, 3) && !f.is_under(3, INIT));
+}
+
+#[test]
+fn a_real_parents_pid_may_be_anothers() {
+    let mut f = family(&[(2, 1), (3, 1)]);
+    f.acquire_reaper(2);
+    born(&mut f, 4, 2, Collector::Parent);
+    born(&mut f, 5, 4, Collector::Parent);
+    f.attach(5, 3).unwrap();
+    // Its parent goes, so it is the reaper's, which goes too.
+    die(&mut f, 4);
+    assert_eq!(f.ppid(5), 2);
+    die(&mut f, 2);
+    f.collect(2);
+    born(&mut f, 2, 3, Collector::Parent);
+    f.detach(5);
+    f.check();
+    assert_eq!(f.parent_of(5), INIT);
+}
+
+#[test]
+fn a_wait_takes_the_newest_child_first() {
+    let mut f = family(&[(2, 1), (3, 2), (4, 2), (5, 2)]);
+    die(&mut f, 3);
+    die(&mut f, 4);
+    assert_eq!(wait(&f, 2), Wait::Zombie(4));
+    // News of a newer one comes before a zombie.
+    let w = f.wait(2, true, |_| true, |&p| (p == 5).then_some("stopped"));
+    assert_eq!(w, Wait::News("stopped"));
+}
+
+#[test]
+fn a_debugger_does_not_wait_in_for_who_may_not() {
+    let mut f = family(&[(2, 1), (4, 1)]);
+    f.fork(3, 3, Some(2), Collector::Descriptor);
+    f.describe(3);
+    f.started(3);
+    f.attach(3, 4).unwrap();
+    // Its debugger waits for it, its parent cannot.
+    assert_eq!(wait(&f, 4), Wait::Nothing { soon: false });
+    assert_eq!(wait(&f, 2), Wait::Childless);
+}
+
+#[test]
+fn a_debuggers_zombie_goes_back_as_its_descriptor_closes() {
+    let mut f = family(&[(2, 1), (3, 2), (4, 1)]);
+    f.describe(3);
+    f.attach(3, 4).unwrap();
+    die(&mut f, 3);
+    assert_eq!(f.ppid(3), 2);
+    assert!(matches!(f.collect(3), Collected::Held));
+    let c = f.close(3, true);
+    assert_eq!((c.returned, c.reaped), (Some((4, 2)), vec![]));
+    f.check();
+    assert_eq!(wait(&f, 2), Wait::Zombie(3));
+    assert_eq!(reaped(&f.collect(3)), [3]);
+}
+
+#[test]
+fn a_group_that_goes_with_its_last_member_hangs_it_up() {
+    let mut f = family(&[(2, 1)]);
+    f.new_session(2).unwrap();
+    born(&mut f, 3, 2, Collector::Parent);
+    f.set_group(3, 3).unwrap();
+    assert_eq!(f.set_group(3, 2), Ok(Some(3)));
+    assert_eq!(f.session_of(3), None);
 }
 
 #[test]
@@ -350,10 +457,10 @@ fn a_reaper_that_traces_a_descriptors_process_has_it_once() {
     f.fork(3, 3, Some(2), Collector::Descriptor);
     f.describe(3);
     f.started(3);
-    f.attach(3, INIT);
+    f.attach(3, INIT).unwrap();
     f.close(3, true);
     f.check();
-    assert_eq!(f.children(INIT), [(2, false), (3, false)]);
+    assert_eq!(f.children(INIT), [(3, false), (2, false)]);
     f.detach(3);
     f.check();
 }
@@ -438,7 +545,7 @@ fn whoever_leaves_a_group_may_orphan_it() {
 fn a_debuggers_child_is_minded_by_its_real_parent() {
     let mut f = shell();
     born(&mut f, 5, 1, Collector::Parent);
-    f.attach(3, 5);
+    f.attach(3, 5).unwrap();
     assert_eq!(f.leave_group(2), [3]);
 }
 
@@ -539,7 +646,7 @@ fn random_families_stay_whole() {
                     }
                 }
                 3 | 4 if one != INIT => {
-                    f.untrace(one);
+                    f.leaving(one);
                     f.exiting(one);
                     for g in f.leave_group(one) {
                         assert!(f.is_orphaned(g) && !f.is_minded(g, None));
@@ -560,21 +667,14 @@ fn random_families_stay_whole() {
                     f.release_reaper(one);
                 }
                 7 => {
-                    // As `ptrace` has it: nobody its own debugger, or its
-                    // debugger's.
-                    let up = {
-                        let (mut a, mut up) = (one, false);
-                        while a > INIT {
-                            up |= a == any;
-                            a = f.parent_of(a);
-                        }
-                        up
-                    };
+                    // As `ptrace` has it: nobody its own debugger, nor, if
+                    // traced, that of one above it.
+                    let up = any == one || f.nodes[&one].traced && f.is_under(one, any);
                     if any != INIT && !up && f.nodes[&any].life == Life::Running {
                         if f.nodes[&any].traced {
                             out = f.detach(any);
                         } else {
-                            f.attach(any, one);
+                            f.attach(any, one).unwrap();
                         }
                     }
                 }
@@ -587,6 +687,7 @@ fn random_families_stay_whole() {
                     if f.nodes[&any].descriptors > 0 {
                         let c = f.close(any, random(&mut x, 6) != 0);
                         told.extend(c.adopted);
+                        told.extend(c.returned.map(|r| r.1));
                         quiet = !c.reaped.is_empty();
                         out = c.reaped;
                     }
@@ -601,7 +702,7 @@ fn random_families_stay_whole() {
                     };
                     if let Ok(Some(g)) = new {
                         assert_eq!(g, old);
-                        assert!(minded && f.is_orphaned(g));
+                        assert!(minded && (f.is_orphaned(g) || f.session_of(g).is_none()));
                     }
                 }
                 _ => {
@@ -619,6 +720,9 @@ fn random_families_stay_whole() {
                 }
             }
             f.check();
+            // Whatever debuggers made of the tree, every walk ends.
+            assert!(f.descendants(one).len() < f.nodes.len());
+            assert!(!f.descends(any, -1));
             for z in out {
                 assert!(gone.insert(z), "seed {seed} step {step}: {z} gone twice");
             }

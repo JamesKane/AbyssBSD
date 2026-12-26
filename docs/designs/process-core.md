@@ -49,7 +49,8 @@ the state, and are at the edge already (`kernel/src/kinfo`).
   enum Life {
       Embryo,      // forked, not running yet: not found by pid
       Running,
-      Exiting,     // its status is set
+      Leaving,     // it has begun to exit: nobody traces it any more
+      Exiting,     // its status is set, and `NOTE_EXIT` told
       Announcing,  // it has left its children; its parent is being told
       Zombie,      // a wait finds it
   }
@@ -58,8 +59,9 @@ the state, and are at the edge already (`kernel/src/kinfo`).
   Beside its life it has who holds its zombie: its parent, its descriptors, or both. A reaped process is not in it. Its
   operations are FreeBSD's: `fork`, `exit`, `wait` and `collect`, `attach`, `detach`, `describe` and `close` for descriptors,
   the reaper's. Each changes everything at once and returns **what the kernel is to do after unlocking**: whom to signal,
-  whom to wake, which processes are gone. A parent's `SIGCHLD` is sent without the lock; a wait that comes before the zombie
-  does finds it `Announcing`, and waits for it even with `WNOHANG`, as a handler hears of it once only. A group is
+  whom to wake, which processes are gone. A parent's `NOTE_EXIT` and `SIGCHLD` are sent without the lock; a wait that comes before
+  the zombie does finds it `Exiting` or `Announcing`, and waits for it even with `WNOHANG`, as each is told once only.
+  Debuggers can make a cycle of parents, so every walk along them has an end of its own. A group is
   a map entry with its members, there until the last is reaped, and its number and its session's are given to no new process
   as long. It is orphaned by an event, as on FreeBSD (`orphanpg`): its last member with a parent in another group of the
   session leaves, or that parent exits; a new session's group is not. In the crate.
@@ -70,6 +72,9 @@ the state, and are at the edge already (`kernel/src/kinfo`).
 
 What hot paths read without a lock (`suspending`, `traced`, `capmode`, `space_id`) stays in `Process`. A copy of the life, for
 `is_zombie` and `has_exited`, is written in one place, with the family locked.
+
+A signal to a group and a `fork` in it exclude each other by a gate the kernel keeps (`GroupHold`, for `pg_killsx`): `fork`
+restarts if its process has a signal to handle, so its child is among the members that are signalled or is not made.
 
 **Tests.** Unit tests for each rule, FreeBSD's names in them, and one that runs random operations on a few processes and checks
 after each:
@@ -85,7 +90,7 @@ after each:
 |---|---|---|
 | 1 (built) | `Signals` and its queues in `sys/process` | unit tests; `tests/user/signals.c`, `sigqueues.c` |
 | 2 (built) | `Job` in `sys/process` | unit tests; `threads`, `ptrace`, `jobnews`, kyua's `ptrace_test` |
-| 3 (built) | `Family` with `Life`: relations, groups and sessions, the family's half of `exit`, `wait_child`, `ProcDesc` | unit tests, the random one; `pdfork`, `pdopen`, `exitrace`, `procstate`, `jobnews`, kyua's `sys/kern` |
+| 3 (built) | `Family` with `Life`: relations, groups and sessions, the family's half of `exit`, `wait_child`, `ProcDesc` | unit tests, the random one; `pdfork`, `pdopen`, `exitrace`, `procstate`, `jobnews`, `kinship`, kyua's `sys/kern` |
 
 Each step can be merged by itself.
 

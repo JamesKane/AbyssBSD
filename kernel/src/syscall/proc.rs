@@ -519,18 +519,18 @@ pub(super) fn getpgid(pid: u64, session: bool) -> SysResult {
     let me = process()?;
     let p = match int(pid) {
         0 => me,
-        pid => crate::proc::find(pid).ok_or(Errno::ESRCH)?,
+        pid => crate::proc::find_living(pid).ok_or(Errno::ESRCH)?,
     };
     let v = if session { p.sid() } else { p.pgid() };
     Ok(u64::from(v.unsigned_abs()))
 }
 
-pub(super) fn setsid() -> SysResult {
-    Ok(u64::from(process()?.setsid()?.unsigned_abs()))
+pub(super) fn setsid(s: &Sleepable) -> SysResult {
+    Ok(u64::from(process()?.setsid(s)?.unsigned_abs()))
 }
 
-pub(super) fn setpgid(pid: u64, pgid: u64) -> SysResult {
-    process()?.setpgid(int(pid), int(pgid))?;
+pub(super) fn setpgid(s: &Sleepable, pid: u64, pgid: u64) -> SysResult {
+    process()?.setpgid(s, int(pid), int(pgid))?;
     Ok(0)
 }
 
@@ -696,8 +696,8 @@ fn prio_targets(
         }
         _ => return Err(Errno::EINVAL),
     };
-    // Only those the caller may see (`p_cansee`).
-    targets.retain(|p| me.can_see(p).is_ok());
+    // Only living ones the caller may see (`p_cansee`).
+    targets.retain(|p| !p.has_exited() && me.can_see(p).is_ok());
     Ok(targets)
 }
 

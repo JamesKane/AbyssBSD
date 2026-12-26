@@ -27,7 +27,11 @@ pub enum Life {
     /// Forked, and not running yet (`PRS_NEW`): not found by its pid.
     Embryo,
     Running,
-    /// Its status is set, its relations as they were (`P_WEXIT`).
+    /// It has begun to exit (`P_WEXIT`): nobody traces it any more, nor
+    /// gets a descriptor for it.
+    Leaving,
+    /// Its status is set, and whoever asks is told, its relations as they
+    /// were.
     Exiting,
     /// It has left its children, and its parent is being told
     /// (`PRS_ZOMBIE`, before the parent's lock is let go).
@@ -103,6 +107,15 @@ struct Group {
     orphaned: bool,
 }
 
+/// Why a process cannot be traced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Untraceable {
+    /// It is exiting, or gone: `ESRCH`.
+    Leaving,
+    /// It is traced already: `EBUSY`.
+    Traced,
+}
+
 /// The group cannot be entered: `EPERM`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refused;
@@ -147,7 +160,7 @@ pub enum Wait<P, R> {
     Zombie(P),
     /// News of a living child.
     News(R),
-    /// Nothing yet. If `soon`, a child's exit is being announced: it is a
+    /// Nothing yet. If `soon`, a child's exit is being told: it is a
     /// zombie in a moment, and even a wait that does not sleep waits for
     /// that.
     Nothing { soon: bool },
@@ -174,6 +187,9 @@ pub struct Closed<P> {
     pub alive: bool,
     /// The parent it has now, which is to look again.
     pub adopted: Option<P>,
+    /// The debugger that had collected the zombie, and whom it goes back
+    /// to, which is to be told.
+    pub returned: Option<(P, P)>,
     /// The zombie, reaped, and with it whoever else had nobody left.
     pub reaped: Vec<P>,
 }
@@ -245,12 +261,26 @@ impl<P: Clone> Family<P> {
         self.find(self.parent_of(pid))
     }
 
-    /// The parent's pid as the process sees it (`getppid`).
-    pub fn ppid(&self, pid: i32) -> i32 {
-        match self.nodes.get(&pid) {
-            Some(n) if n.traced => n.real.unwrap_or(0),
-            _ => self.parent_of(pid),
+    /// Whether `of` is above `pid` in the tree, where debuggers are the
+    /// parents. With two debuggers a process can come to be above its own
+    /// parent, so the walk stops where it has been.
+    pub fn is_under(&self, pid: i32, of: i32) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut up = self.parent_of(pid);
+        while up != 0 && seen.insert(up) {
+            if up == of {
+                return true;
+            }
+            up = self.parent_of(up);
         }
+        false
+    }
+
+    /// The parent's pid as the process sees it (`p_oppid`): the real one's
+    /// as long as a debugger has it, exited or not.
+    pub fn ppid(&self, pid: i32) -> i32 {
+        let real = self.nodes.get(&pid).and_then(|n| n.real);
+        real.unwrap_or_else(|| self.parent_of(pid))
     }
 
     /// The reaper it answers to, and its subtree.
@@ -260,20 +290,20 @@ impl<P: Clone> Family<P> {
             .map_or((INIT, INIT), |n| (n.reaper, n.subtree))
     }
 
-    /// The children, oldest first, then those debuggers took, each with
-    /// whether it is one of those.
+    /// The children, newest first, then those debuggers took, each with
+    /// whether it is one of those. Of these the first comes first and the
+    /// others newest first, as FreeBSD's list has them (`proc_add_orphan`).
     pub fn children(&self, pid: i32) -> Vec<(P, bool)> {
         let Some(n) = self.nodes.get(&pid) else {
             return Vec::new();
         };
-        let members = |l: &List, taken| {
-            l.values()
-                .filter_map(|c| Some((self.nodes.get(c)?.process.clone(), taken)))
-                .collect::<Vec<_>>()
-        };
-        let mut all = members(&n.children, false);
-        all.extend(members(&n.orphans, true));
-        all
+        let first = n.orphans.values().take(1);
+        let orphans = first.chain(n.orphans.values().skip(1).rev());
+        let children = n.children.values().rev().map(|c| (c, false));
+        children
+            .chain(orphans.map(|c| (c, true)))
+            .filter_map(|(c, taken)| Some((self.nodes.get(c)?.process.clone(), taken)))
+            .collect()
     }
 
     /// The child forked last.
@@ -281,16 +311,21 @@ impl<P: Clone> Family<P> {
         self.nodes.get(&pid)?.children.values().next_back().copied()
     }
 
-    /// The descendants, each before its own (`ktrsetchildren`'s walk).
+    /// The descendants, each once and after its parent.
+    /// A debugger's children are those it traces too, and its own parent
+    /// may be one of them, so the walk can come back to where it was.
     pub fn descendants(&self, pid: i32) -> Vec<P> {
         let mut out = Vec::new();
+        let mut seen = BTreeSet::from([pid]);
         let mut stack = alloc::vec![pid];
         while let Some(n) = stack.pop().and_then(|p| self.nodes.get(&p)) {
-            for c in n.children.values().rev() {
-                if let Some(c) = self.nodes.get(c) {
-                    out.push(c.process.clone());
+            for &c in n.children.values().rev() {
+                if seen.insert(c)
+                    && let Some(child) = self.nodes.get(&c)
+                {
+                    out.push(child.process.clone());
+                    stack.push(c);
                 }
-                stack.push(*c);
             }
         }
         out
@@ -486,16 +521,21 @@ impl<P: Clone> Family<P> {
     }
 
     /// `proc_realparent`: the real parent, if a debugger has it and that
-    /// parent still lives, or else its reaper; the parent without one.
+    /// parent still lives, or else its reaper; the parent without one. The
+    /// links say who the real parent is: its pid may be another's by now.
     fn real_parent(&self, pid: i32) -> i32 {
         let Some(n) = self.nodes.get(&pid) else {
             return 0;
         };
-        match n.real {
-            None => self.parent_of(pid),
-            Some(r) if self.life(r).is_some_and(|l| l < Life::Announcing) => r,
-            Some(_) => n.reaper,
+        let parent = n.parent.map(|p| p.0);
+        if n.real.is_none() {
+            return parent.unwrap_or(0);
         }
+        parent
+            .filter(|_| n.real == parent)
+            .or(n.orphan_of.map(|o| o.0))
+            .filter(|&r| self.life(r).is_some_and(|l| l < Life::Announcing))
+            .unwrap_or(n.reaper)
     }
 
     /// Whether `pid` descends from `of`, by real parents (`inferior`).
@@ -516,25 +556,37 @@ impl<P: Clone> Family<P> {
     }
 
     /// `pid` is traced by its own parent (`PT_TRACE_ME`).
-    pub fn trace(&mut self, pid: i32) {
-        let parent = self.parent_of(pid);
-        if let Some(n) = self.nodes.get_mut(&pid) {
-            n.traced = true;
-            n.real = Some(parent);
+    pub fn trace(&mut self, pid: i32) -> Result<(), Untraceable> {
+        let n = self
+            .nodes
+            .get_mut(&pid)
+            .filter(|n| n.life < Life::Leaving)
+            .ok_or(Untraceable::Leaving)?;
+        if n.traced {
+            return Err(Untraceable::Traced);
         }
+        n.traced = true;
+        n.real = Some(n.parent.map_or(0, |p| p.0));
+        Ok(())
     }
 
     /// `debugger` traces `pid`, and is its parent as long as it does
-    /// (`PT_ATTACH`, a followed fork).
-    pub fn attach(&mut self, pid: i32, debugger: i32) {
-        self.trace(pid);
+    /// (`PT_ATTACH`).
+    pub fn attach(&mut self, pid: i32, debugger: i32) -> Result<(), Untraceable> {
+        self.trace(pid)?;
         // Its debugger is there, so nobody goes.
         self.reparent(pid, debugger, &mut Vec::new());
+        Ok(())
     }
 
-    /// `pid` stops for no debugger any more, but the one it has still
-    /// collects it first (`exit1`).
-    pub fn untrace(&mut self, pid: i32) {
+    /// `child`, just forked by `of`, is traced by `of`'s debugger too, if
+    /// that has not let `of` go meanwhile (`PTRACE_FORK`). Whether it is.
+    pub fn follow(&mut self, child: i32, of: i32) -> bool {
+        let traced = self.nodes.get(&of).is_some_and(|n| n.traced);
+        traced && self.attach(child, self.parent_of(of)).is_ok()
+    }
+
+    fn untrace(&mut self, pid: i32) {
         if let Some(n) = self.nodes.get_mut(&pid) {
             n.traced = false;
         }
@@ -544,13 +596,7 @@ impl<P: Clone> Family<P> {
     pub fn detach(&mut self, pid: i32) -> Vec<P> {
         let mut gone = Vec::new();
         self.untrace(pid);
-        let to = self.real_parent(pid);
-        if let Some(n) = self.nodes.get_mut(&pid)
-            && let Some(real) = n.real.take()
-            && n.parent.is_some_and(|p| p.0 != real)
-        {
-            self.reparent(pid, to, &mut gone);
-        }
+        self.give_back(pid, &mut gone);
         gone
     }
 
@@ -611,7 +657,16 @@ impl<P: Clone> Family<P> {
         (r, owned, list)
     }
 
-    /// `pid`'s status is set: it goes.
+    /// `pid` begins to exit (`exit1`): it stops for no debugger any more,
+    /// but the one it has still collects it first.
+    pub fn leaving(&mut self, pid: i32) {
+        if let Some(n) = self.nodes.get_mut(&pid) {
+            n.life = Life::Leaving;
+            n.traced = false;
+        }
+    }
+
+    /// `pid`'s status is set.
     pub fn exiting(&mut self, pid: i32) {
         if let Some(n) = self.nodes.get_mut(&pid) {
             n.life = Life::Exiting;
@@ -706,53 +761,65 @@ impl<P: Clone> Family<P> {
     }
 
     /// What a wait by `pid` finds among its children that `selects` says
-    /// (`kern_wait6`): a zombie, if it asks for those (`exited`), or else
-    /// the first `news` of a living one. Only a child its parent may
-    /// collect counts, or one it traces.
+    /// (`kern_wait6`): the newest that is a zombie, if it asks for those
+    /// (`exited`), or has `news`. Only a child its parent may collect
+    /// counts, or one it traces.
     pub fn wait<R>(
         &self,
         pid: i32,
         exited: bool,
         selects: impl Fn(&P) -> bool,
-        news: impl FnMut(&P) -> Option<R>,
+        mut news: impl FnMut(&P) -> Option<R>,
     ) -> Wait<P, R> {
         let Some(me) = self.nodes.get(&pid) else {
             return Wait::Childless;
         };
-        let members = |l: &List| {
-            l.values()
-                .filter_map(|c| self.nodes.get(c))
-                .filter(|n| {
-                    (n.by_parent || n.traced)
-                        && (exited || n.life != Life::Zombie)
-                        && selects(&n.process)
-                })
-                .collect::<Vec<_>>()
-        };
-        let children = members(&me.children);
-        if children.is_empty() {
-            // Those a debugger took are still waited for.
-            return if members(&me.orphans).is_empty() {
-                Wait::Childless
-            } else {
-                Wait::Nothing { soon: false }
+        let counts = |n: &Node<P>| (exited || n.life != Life::Zombie) && selects(&n.process);
+        let (mut any, mut soon) = (false, false);
+        for n in me.children.values().rev() {
+            let Some(n) = self.nodes.get(n) else {
+                continue;
             };
+            if !(n.by_parent || n.traced) || !counts(n) {
+                continue;
+            }
+            if n.life == Life::Zombie {
+                return Wait::Zombie(n.process.clone());
+            }
+            if let Some(r) = news(&n.process) {
+                return Wait::News(r);
+            }
+            any = true;
+            // Told of from the first on, as by `NOTE_EXIT`: FreeBSD's
+            // process stays locked from there until it is a zombie.
+            soon |= exited && matches!(n.life, Life::Exiting | Life::Announcing);
         }
-        if let Some(z) = children.iter().find(|n| n.life == Life::Zombie) {
-            return Wait::Zombie(z.process.clone());
+        // Those a debugger took are still waited for, if they come back.
+        let mut taken = me.orphans.values().filter_map(|c| self.nodes.get(c));
+        if any || taken.any(|n| n.by_parent && counts(n)) {
+            Wait::Nothing { soon }
+        } else {
+            Wait::Childless
         }
-        if let Some(r) = children.iter().map(|n| &n.process).find_map(news) {
-            return Wait::News(r);
+    }
+
+    /// `pid`, which its debugger is done with, goes back to its real
+    /// parent, or its reaper. `false` if no debugger took it.
+    fn give_back(&mut self, pid: i32, gone: &mut Vec<P>) -> bool {
+        let to = self.real_parent(pid);
+        let taken = self.nodes.get_mut(&pid).is_some_and(|n| {
+            let real = n.real.take();
+            real.is_some() && n.parent.is_some_and(|p| Some(p.0) != real)
+        });
+        if taken {
+            self.reparent(pid, to, gone);
         }
-        Wait::Nothing {
-            soon: exited && children.iter().any(|n| n.life == Life::Announcing),
-        }
+        taken
     }
 
     /// Zombie `pid`'s parent has its status (`proc_reap`).
     pub fn collect(&mut self, pid: i32) -> Collected<P> {
         let mut gone = Vec::new();
-        let to = self.real_parent(pid);
         let Some(n) = self.nodes.get_mut(&pid) else {
             return Collected::Reaped(gone);
         };
@@ -760,11 +827,7 @@ impl<P: Clone> Family<P> {
         if n.descriptors > 0 {
             return Collected::Held;
         }
-        // A debugger gives it back.
-        if let Some(real) = n.real.take()
-            && n.parent.is_some_and(|p| p.0 != real)
-        {
-            self.reparent(pid, to, &mut gone);
+        if self.give_back(pid, &mut gone) {
             return if gone.is_empty() {
                 Collected::Returned(self.parent(pid))
             } else {
@@ -778,19 +841,21 @@ impl<P: Clone> Family<P> {
     /// Another descriptor for `pid`, `false` if it is exiting
     /// (`procdesc_finit`).
     pub fn describe(&mut self, pid: i32) -> bool {
-        let n = self.nodes.get_mut(&pid).filter(|n| n.life < Life::Exiting);
+        let n = self.nodes.get_mut(&pid).filter(|n| n.life < Life::Leaving);
         n.map(|n| n.descriptors += 1).is_some()
     }
 
     /// One of `pid`'s descriptors is closed (`procdesc_close`). With the
-    /// last, a zombie its parent has collected is reaped; a living process
-    /// no parent would collect goes to its reaper, unless the descriptor
+    /// last, a zombie its parent has collected is reaped, or goes back to
+    /// its real parent if that was its debugger; a living process no
+    /// parent would collect goes to its reaper, unless the descriptor
     /// was never handed out (`installed`).
     pub fn close(&mut self, pid: i32, installed: bool) -> Closed<P> {
         let mut c = Closed {
             last: true,
             alive: false,
             adopted: None,
+            returned: None,
             reaped: Vec::new(),
         };
         let Some(n) = self.nodes.get_mut(&pid) else {
@@ -799,12 +864,19 @@ impl<P: Clone> Family<P> {
         n.descriptors = n.descriptors.saturating_sub(1);
         c.last = n.descriptors == 0;
         c.alive = n.life < Life::Announcing;
-        if !c.last || n.by_parent {
+        // One without a parent has nobody else.
+        let parent = n.by_parent && (n.parent.is_some() || n.life != Life::Zombie);
+        if !c.last || parent {
             return c;
         }
         let (reaper, traced) = (n.reaper, n.traced);
         if !c.alive {
-            self.remove(pid, &mut c.reaped);
+            let debugger = self.parent(pid);
+            if !self.give_back(pid, &mut c.reaped) {
+                self.remove(pid, &mut c.reaped);
+            } else if c.reaped.is_empty() {
+                c.returned = debugger.zip(self.parent(pid));
+            }
         } else if installed && traced {
             // Its debugger keeps it, for its reaper, unless it is that.
             self.clear_orphan(pid);
@@ -1017,7 +1089,7 @@ impl<P: Clone> Family<P> {
 
     /// `doenterpgrp`. Only who minds `pid` is asked, as FreeBSD does: a
     /// group it leaves a child in is orphaned too, though `pid` could now
-    /// continue it.
+    /// continue it. So is one that goes with `pid`, which may be stopped.
     fn move_to(&mut self, pid: i32, group: i32, session: i32) -> Option<i32> {
         let old = self.group_of(pid).0;
         let minder = self.minder(pid, None);
@@ -1028,7 +1100,7 @@ impl<P: Clone> Family<P> {
         if self.minds(minder, group) {
             self.set_orphaned(group, false);
         }
-        (orphans && self.groups.contains_key(&old)).then_some(old)
+        orphans.then_some(old)
     }
 
     /// Takes `pid` out; `gone` gets its process, and whoever else has
