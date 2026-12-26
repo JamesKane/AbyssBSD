@@ -27,6 +27,7 @@ pub mod mmu;
 pub mod regs;
 pub mod ring;
 pub mod sky1;
+pub mod watch;
 
 #[cfg(test)]
 mod csf_tests;

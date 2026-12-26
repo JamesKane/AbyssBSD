@@ -43,6 +43,7 @@ The `pbha` data extension's `int_id_override` pairs pack into the `SYSC_ALLOC` w
 - **Scheduling.** A group takes a free CSG slot when it first has work and keeps it while running. With no slot free it takes that of a resident group with nothing in flight (longest unused), which is suspended to its suspend buffer and resumed later; with all busy the submission waits. Priorities: low and medium for anyone, high and realtime for a privileged caller; each resident group gets its own CSG priority.
 - **A fault is stopped before the core lock is taken.** The MMU thread first disables the faulting slot (spec 04 §4.9.1), because a request may hold the lock while waiting on the firmware the fault stopped. Then the VM is marked faulted (re-enabled before next use) and every queue of its groups fatal.
 - **A failed job still completes:** a fatal queue's sync object is written to its last job number with an error, so waiters return.
+- **A job may run for 5 s** (`panthor/hw/src/watch.rs`, spec 07 §7.10.3). A queue's clock starts when it gets work and again with each job that finishes. The driver's thread looks when the first one runs out and terminates the group: its jobs finish with an error, its state says timed out, and it takes no more work. A job behind one that finished may get up to 5 s more, as completions are seen only at a look or a submission. The firmware's progress timeout ends a group the same way, but a stream that loops counts as progress there. A group kept from running by busier ones of a higher priority runs out of time too.
 - **Memory is never freed while mapped for the GPU:** partly replaced mappings, a destroyed VM's heaps and buffers from failed group or heap creation are retired with their VM. `mem::update` unlocks even when the flush fails; a latched cache-flush completion is cleared, not refused.
 
 ## 5. Userland
@@ -87,12 +88,11 @@ On the Orange Pi, same Mesa 26.2.2; FreeBSD 16-CURRENT runs a sibling project's 
 
 FreeBSD's scaling holds 72 to 216 MHz on light work, so the `gl_frames` rows say less about the kernel. `gl_frames` is flat over 3,000 frames. Script: `tests/graphics/panthor/compare.sh`.
 
-Tests: `tests/graphics/panthor/pt_job.c` (raw ioctls; with `fault` a stream at an unmapped address), `gles_probe.c`, `gl_frames.c`, `many-clients.sh`, `run-sway-panthor.sh`. The first boot that powers the GPU is announced beforehand: a hang costs a power cycle.
+Tests: `tests/graphics/panthor/pt_job.c` (raw ioctls; with `fault` a stream at an unmapped address, with `limit` jobs that never end), `gles_probe.c`, `gl_frames.c`, `many-clients.sh`, `run-sway-panthor.sh`. The first boot that powers the GPU is announced beforehand: a hang costs a power cycle.
 
 ## 9. Not built and open
 
-- No rotation of a busy group on the 10 ms tick (spec 07 §7.6), so a long job holds its slot and a low-priority client starves under a busy medium flood.
-- No time limit for a job: a stream that branches to itself still runs after 10 s (the firmware's progress timeout does not end it). It holds only its own client.
+- No rotation of a busy group on the 10 ms tick (spec 07 §7.6), so a long job holds its slot until its time is up and a low-priority client starves under a busy medium flood.
 - Protected mode is not built.
 - User address spaces use spec 04's generic non-coherent `AS_MEMATTR`; spec 11 §11.7's vendor rule maps GPU memory non-cacheable. To decide.
 - Stock-package exit not met; a possible reboot under Sway; witness violations; grant leaks at reboot.
