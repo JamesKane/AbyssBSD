@@ -1,4 +1,0 @@
-module AppKitTypes [extern_c] {
-  header "AppKitTypes.h"
-  export *
-}

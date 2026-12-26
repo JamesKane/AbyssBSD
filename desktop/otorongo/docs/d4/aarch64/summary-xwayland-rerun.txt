@@ -1,4 +1,0 @@
-RESULT xwayland-qt rc=0 secs=76
-RESULT xwayland rc=0 secs=81
-RESULT gtkchooser rc=0 secs=53
-RESULT gtktheme rc=0 secs=49

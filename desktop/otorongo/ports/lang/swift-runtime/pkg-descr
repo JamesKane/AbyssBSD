@@ -1,5 +1,0 @@
-The shared libraries Swift programs need at run time: the standard library,
-concurrency, regular expressions, Dispatch and Foundation with its ICU data
-(about 85 MB). No compiler and no SDK, so a system that only runs Swift
-programs does not need lang/swift6. The libraries are in
-/usr/local/lib/swift-runtime and registered with ldconfig.

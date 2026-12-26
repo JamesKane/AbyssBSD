@@ -1,0 +1,3 @@
+[submodule "desktop/otorongo"]
+	path = desktop/otorongo
+	url = https://github.com/JamesKane/Otorongo.git

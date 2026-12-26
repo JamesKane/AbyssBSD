@@ -22,12 +22,13 @@ desktop in Swift on Wayland, as FreeBSD userland; RV64 (`riscv64gc`) and a Rust 
 | `kernel/`, `sys/`, `drivers/`, `arch/`, `boot/`, `lib/`, `modules/`, `platform/`, `tests/` | The kernel, loader, drivers and modules (Rust, one Cargo workspace) |
 | `xtask/`, `tools/` | `cargo xtask ...`: build, test, perf, images, deploy |
 | `docs/` | What is built and what is designed; `docs/hardware/` holds the machine and board facts |
-| `desktop/otorongo/` | Otorongo, the Mac OS X 10.2 work-alike desktop (Swift, its own SwiftPM packages and its own [CLAUDE.md](desktop/otorongo/CLAUDE.md)) |
-| `installer/` | The installer (Swift, over Otorongo's packages) |
+| `desktop/otorongo/` | [Otorongo](https://github.com/JamesKane/Otorongo), the Mac OS X 10.2 work-alike desktop: a separate project (Swift, its own licence and rules), here as a git submodule |
+| `installer/` | The Abyss Installer (Swift, over Otorongo's packages) |
 | `ports/` | The poudriere overlay Release 2 needs (`graphics/libdrm`); see [ports/README.md](ports/README.md) |
 | `contrib/` | Imported third-party sources, each with its licence |
 
-The kernel and Otorongo build separately: there is no shared build file.
+The kernel and Otorongo build separately: there is no shared build file. The kernel builds without the
+submodule; the installer and the desktop's packages need it (`git submodule update --init`).
 
 ## Documents
 
@@ -78,7 +79,6 @@ load; one FirePro D700 draws and displays
 
 ## License
 
-BSD-2-Clause (see [engineering.md §7](docs/dev/engineering.md)). The same licence and
-copyright holder (James R Kane) cover `desktop/otorongo/`, whose [LICENSE](desktop/otorongo/LICENSE) is a
-copy of the root's; [LICENSES.md](desktop/otorongo/LICENSES.md) lists what it depends on. The rule against
-consulting GPL code applies to the whole repository.
+BSD-2-Clause (see [engineering.md §7](docs/dev/engineering.md)). Otorongo, in `desktop/otorongo/`, is a
+separately licensed project: BSD-2-Clause too, copyright the Otorongo authors, under its own `LICENSE`, with
+what it depends on in its `LICENSES.md`. The rule against consulting GPL code applies to both.

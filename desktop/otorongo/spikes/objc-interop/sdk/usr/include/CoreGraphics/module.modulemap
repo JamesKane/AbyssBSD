@@ -1,4 +1,0 @@
-module CoreGraphics [system] [extern_c] {
-  header "CGGeometry.h"
-  export *
-}

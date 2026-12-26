@@ -1,9 +1,0 @@
-ok   vi shows the file's lines
-ok   vi draws its ~ column
-ok   a typed insert and Escape reach vi
-ok   vi ends after :wq
-ok   and the file was written ("hello alpha\nbeta\ngam")
-ok   top draws its header
-ok   and its table
-ok   top ends on q
-terminal smoke: ok

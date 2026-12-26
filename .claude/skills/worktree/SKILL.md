@@ -17,7 +17,8 @@ From the main checkout:
 
 It adds `.claude/worktrees/NAME` on a new branch `NAME`, and supplies the two things git does not: `build/dist` (the
 memory disk; without it boot cases fail with `no memory disk`, or a false `xhci0 leaked grants`) and the
-`../freebsd-src` link (without it, `fsx: not found`).
+`../freebsd-src` link (without it, `fsx: not found`). It also checks out the submodule `desktop/otorongo`
+(Otorongo, its own repository), which `installer/` and `tools/swift-cross` build from.
 
 Then enter it with the tool `EnterWorktree` and its `path`. Do not let that tool create the worktree by `name`: by
 default it branches from `origin/main`, and local `main` is usually far ahead of that.
@@ -31,6 +32,9 @@ default it branches from `origin/main`, and local `main` is usually far ahead of
 - **Shared documents:** `docs/dev/unsafe-review.md`, `docs/dev/unsafe-review.tsv`, `docs/overview/deviations.md` and
   `docs/overview/roadmap.md` conflict most. Add to them; do not reflow or reorder.
 - In a long-lived branch, merge `main` into it now and then, so the last merge is small.
+- **Otorongo** is a submodule. A branch made before it became one gets an empty `desktop/otorongo` when it merges
+  `main`: run `git submodule update --init` there. A change to a file under it belongs to Otorongo's repository
+  (`~/Projects/OS/Otorongo`), not to an AbyssBSD branch: commit it there, then move the pointer here.
 
 ### When a command is refused
 

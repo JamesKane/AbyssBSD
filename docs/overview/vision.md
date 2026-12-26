@@ -89,7 +89,7 @@ userland interfaces:
 | RV64 port | Designed, not built |
 | Replacing base userland with Rust or Swift components, keeping FreeBSD binary compatibility | Designed, not built |
 | Graphics: a KMS (kernel mode setting) and DRM (direct rendering manager) interface and native GPU drivers | Built ([overview](../graphics/overview.md)) |
-| Desktop | Otorongo, in `desktop/otorongo/` |
+| Desktop | Otorongo, a separate project, held as a submodule in `desktop/otorongo/` |
 | Scoria, a tiling Wayland desktop in Rust | [Deferred design](../designs/desktop-scoria.md) |
 
 ## 7. Release criteria (v1.0)

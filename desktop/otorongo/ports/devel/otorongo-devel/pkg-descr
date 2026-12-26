@@ -1,7 +1,0 @@
-The SDK for writing applications for the Otorongo desktop in Swift against its
-AppKit: the kits' Swift modules, libAppKit.a (AppKit and the kits below it), the
-C modules they import, the @Responder macro plugin, and otorongo-bundle, which
-turns a built executable into a .app.
-
-Build with swiftc or SwiftPM (see share/doc/otorongo-devel/SDK.md). The modules
-carry no .swiftinterface yet, so they work only with the swift6 that built them.
