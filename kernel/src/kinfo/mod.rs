@@ -302,6 +302,8 @@ fn fill_process(s: &Sleepable, p: &Process, k: &mut KinfoProc) {
     k.ki_tdev = NODEV;
     k.ki_tdev_freebsd11 = u32::MAX;
     k.ki_numthreads = i32::try_from(p.thread_count()).unwrap_or(i32::MAX);
+    k.ki_jobc = i16::try_from(crate::proc::job_count_of(p.pid())).unwrap_or(i16::MAX);
+    k.ki_fibnum = i32::from(p.fib.load(core::sync::atomic::Ordering::Relaxed));
     (k.ki_reaper, k.ki_reapsubtree) = crate::proc::reaper_of(p.pid());
     k.ki_flag = P_INMEM;
     {

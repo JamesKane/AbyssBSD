@@ -352,6 +352,13 @@ pub(crate) fn reaper_of(pid: i32) -> (i32, i32) {
     FAMILY.lock().reaper_of(pid)
 }
 
+/// How many of `pid`'s group have a parent that does job control for it
+/// (`ki_jobc`).
+pub(crate) fn job_count_of(pid: i32) -> usize {
+    let family = FAMILY.lock();
+    family.job_count(family.group_of(pid).0)
+}
+
 /// The pid given last (`kern.lastpid`).
 pub(crate) fn last_pid() -> i32 {
     LAST_PID.load(Ordering::Relaxed)

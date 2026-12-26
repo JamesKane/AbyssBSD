@@ -20,8 +20,8 @@ Contents: [Build server](#build-server) · [X870E](#x870e) · [Orange Pi 6 Plus]
 Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/hardware/platforms.md` §5.
 
 - **Address:** 192.168.0.34 (2026-12-22, stock FreeBSD and the stick).
-- **Host key:** `~/.ssh/known_hosts.abyss` has none for that address (2026-12-25), and `deploy` accepts a new one
-  without asking. Compare it with the key recorded for the old address, or have the owner confirm it, first.
+- **Host key:** stock's at that address is the one below, checked 2026-12-25. `~/.ssh/known_hosts.abyss` has none for
+  AbyssBSD there, and `deploy` accepts a new one without asking: compare or have the owner confirm it first.
 - **May write:** only the WD PC SN740, `nda1`, serial `24413C804394`. The Samsung 980 PRO is Fedora's system
   disk, and the WD 8 TB and HGST 6 TB disks hold the owner's data: never touch those, Fedora's ESP or its entry.
 - **Stock FreeBSD** is reached as `root` (key `SHA256:fBePh/ZhY/vl3wOnQnJJfBBK1Lvb7P7Rpv0RhjqtFyY`); `jkane` is refused
@@ -32,7 +32,9 @@ Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/hardware/platforms.md` §
 - **Restart:** a plain restart goes to stock FreeBSD, unattended since 2026-12-23. For AbyssBSD set BootNext `0003`.
   Getting back from Fedora needs the owner's password; there the syntax is `sudo efibootmgr -n 0003`, without `-b`.
 - **Its installed AbyssBSD root is encrypted** (2026-12-23): every boot of `nda1` waits for the owner's
-  passphrase. For unattended work use the live stick.
+  passphrase. For unattended work use the live stick: from stock, mount its root (`/dev/da0p2`), put the kernel in a
+  directory of its own in `/boot`, name it in `/boot/nextboot.conf`, set BootNext to the stick's entry. A random file
+  put beside the kernel proves which machine answers, as the live system's host key is new each time.
 - **No serial port.** Framebuffer, the loader's log on the ESP, and the watchdog.
 
 ## Orange Pi 6 Plus

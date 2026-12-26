@@ -1000,16 +1000,24 @@ impl<P: Clone> Family<P> {
         up
     }
 
-    /// Whether a member of `group` but `without` has somebody to mind it
-    /// (`pgrp_calc_jobc`).
-    fn is_minded(&self, group: i32, without: Option<i32>) -> bool {
-        self.groups.get(&group).is_some_and(|g| {
-            g.members.iter().any(|&m| {
-                Some(m) != without
-                    && self.nodes.get(&m).is_some_and(|n| !n.left_group)
-                    && self.minds(self.minder(m, None), group)
-            })
+    /// The members of `group` somebody could continue it for.
+    fn minded(&self, group: i32) -> impl Iterator<Item = i32> {
+        let members = self.groups.get(&group).into_iter().flat_map(|g| &g.members);
+        members.copied().filter(move |&m| {
+            self.nodes.get(&m).is_some_and(|n| !n.left_group)
+                && self.minds(self.minder(m, None), group)
         })
+    }
+
+    /// Whether a member of `group` but `without` has somebody to mind it.
+    fn is_minded(&self, group: i32, without: Option<i32>) -> bool {
+        self.minded(group).any(|m| Some(m) != without)
+    }
+
+    /// How many members of `group` have a parent that could continue it
+    /// (`pgrp_calc_jobc`, `ki_jobc`).
+    pub fn job_count(&self, group: i32) -> usize {
+        self.minded(group).count()
     }
 
     fn set_orphaned(&mut self, group: i32, orphaned: bool) {
