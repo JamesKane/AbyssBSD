@@ -48,7 +48,7 @@ The desktop, Otorongo, is a separate project (a git submodule at `desktop/otoron
 
 ## Designed, not built
 
-[packaged base system](designs/pkgbase.md), [bhyve](designs/bhyve.md), [Linuxulator](designs/linuxulator.md), [macOS applications](designs/darwin.md),
+[packaged base system](designs/pkgbase.md), [the Sway desktop](designs/sway.md), [bhyve](designs/bhyve.md), [Linuxulator](designs/linuxulator.md), [macOS applications](designs/darwin.md),
 [Windows games](designs/windows-games.md), [reference manuals](designs/manuals.md),
 [the process core as a crate](designs/process-core.md),
 [FreeBSD's formats at the kernel's edge](designs/kernel-edge.md),

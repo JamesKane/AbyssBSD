@@ -77,7 +77,7 @@ for GTK, Qt and Firefox. It lives in `desktop/otorongo/`, with its own documents
 
 **Sway** is a profile: stock FreeBSD packages (`sway`, `waybar`, `fuzzel`, `mako` or `swaync`, `swaylock`,
 `swayidle`, `foot`, `grim`, `seatd` and so on) with configuration files kept in this repository. It does
-not use `ly`; the session starts from Otorongo's greeter or a console (to be designed).
+not use `ly`; the proposal is a login on the console. The design is in [sway](../designs/sway.md).
 
 ### 2.4 Release 2 exit criteria
 
