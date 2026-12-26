@@ -485,7 +485,7 @@ fn report(w: crate::proc::Waited, status: u64, wrusage: u64, info: u64) -> Resul
             (CLD_TRAPPED, (st >> 8) & 0xff)
         } else if st & 0xff == 0o177 {
             (CLD_STOPPED, (st >> 8) & 0xff)
-        } else if st == abi::signal::SIGCONT.cast_signed() {
+        } else if st == i64::from(abi::signal::SIGCONT) {
             (CLD_CONTINUED, st)
         } else if st & 0x80 != 0 {
             (CLD_DUMPED, st & 0x7f)
@@ -496,7 +496,9 @@ fn report(w: crate::proc::Waited, status: u64, wrusage: u64, info: u64) -> Resul
             si_signo: abi::signal::SIGCHLD.cast_signed(),
             si_code: code,
             si_pid: child,
-            si_status: value,
+            si_uid: w.uid,
+            // An exit's whole code fits: it was one.
+            si_status: i32::try_from(value).unwrap_or(0),
             ..abi::signal::Siginfo::default()
         };
         UserPtr::<abi::signal::Siginfo>::new(info).write(&si)?;
@@ -679,10 +681,7 @@ fn prio_targets(
         }
         PRIO_PGRP => {
             let pgid = if who == 0 { me.pgid() } else { who };
-            crate::proc::all()
-                .into_iter()
-                .filter(|p| p.pgid() == pgid)
-                .collect()
+            crate::proc::group(pgid)
         }
         PRIO_USER => {
             let uid = if who == 0 {

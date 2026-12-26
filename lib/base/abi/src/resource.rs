@@ -16,16 +16,16 @@ pub const WTRAPPED: u32 = 32;
 /// A normal exit's status with the whole `code` (`W_EXITCODE(code, 0)`).
 /// [`wait_status`] is what user code gets.
 #[must_use]
-pub const fn exit_status(code: i32) -> i32 {
-    code.wrapping_shl(8)
+pub const fn exit_status(code: i32) -> i64 {
+    (code as i64) << 8
 }
 
 /// What `wait` and `NOTE_EXIT` report for a status: 8 bits of an exit's
 /// code (`KW_EXITCODE`). `WEXITSTATUS` does not mask, so a program would
 /// read `exit(-1)` as -1, not 255.
 #[must_use]
-pub const fn wait_status(status: i32) -> i32 {
-    status & 0xffff
+pub const fn wait_status(status: i64) -> i32 {
+    (status & 0xffff) as i32
 }
 
 /// `getrusage`'s `who`: the process, its reaped children, the thread.
@@ -95,7 +95,7 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("WNOWAIT", WNOWAIT as i64, "sys/wait.h"),
     c("WEXITED", WEXITED as i64, "sys/wait.h"),
     c("WTRAPPED", WTRAPPED as i64, "sys/wait.h"),
-    c("W_EXITCODE(3, 0)", exit_status(3) as i64, "sys/wait.h"),
+    c("W_EXITCODE(3, 0)", exit_status(3), "sys/wait.h"),
     c("RUSAGE_SELF", RUSAGE_SELF as i64, "sys/resource.h"),
     c("RUSAGE_CHILDREN", RUSAGE_CHILDREN as i64, "sys/resource.h"),
     c("RUSAGE_THREAD", RUSAGE_THREAD as i64, "sys/resource.h"),

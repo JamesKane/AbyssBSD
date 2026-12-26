@@ -198,10 +198,7 @@ fn run(i: Info, idtype: u32, id: i32, com: u32, arg: Arg) -> (Result<(), Errno>,
             single(&me, &p, com, arg)
         }
         P_PGID => {
-            let members: Vec<_> = crate::proc::all()
-                .into_iter()
-                .filter(|p| p.pgid() == id)
-                .collect();
+            let members = crate::proc::group(id);
             if members.is_empty() {
                 return (Err(Errno::ESRCH), Out::None);
             }

@@ -726,7 +726,7 @@ pub(crate) fn notify_parent(child: &Process, code: i32, status: i32) {
 
 /// Sends `sig` from the kernel to every process in group `pgid`.
 pub(crate) fn post_group(pgid: i32, sig: u32) {
-    for p in crate::proc::all().iter().filter(|p| p.pgid() == pgid) {
+    for p in &crate::proc::group(pgid) {
         let _ = post(p, user_info(sig, 0, code::SI_KERNEL));
     }
 }

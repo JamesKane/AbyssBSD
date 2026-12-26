@@ -1,7 +1,7 @@
 # The process core as a crate
 
-Status: steps 1 and 2 of three are built (`sys/process`: signal dispositions and queues, stops and single-threading);
-step 3 is proposed
+Status: built (`sys/process`: signal dispositions and queues, stops and single-threading, relations and life, groups and
+sessions)
 
 What the process code in `kernel/` consists of, which part of it can be a crate with tests on the host, and
 in what order to move it. The aim is the one `sys/umtx`, `sys/event` and `sys/vm` meet already: the rules in
@@ -12,12 +12,11 @@ Behavior reference: FreeBSD's `sys/kern/kern_fork.c`, `kern_exit.c`, `kern_proc.
 
 ## 1. What there is
 
-`kernel/src/proc.rs` has 3,769 lines, and `Process` 66 fields. 75 files of `kernel/src` name `Process`.
+75 files of `kernel/src` name `Process`.
 
 | Part | Where | Uses | Movable |
 |---|---|---|---|
-| Relations: parents, children, reapers, orphans of a debugger, groups, sessions | `Tree`, `setsid`, `setpgid`, `pgrp_orphaned` | pids and a few flags | Yes |
-| Life: from `fork` to the last reference to a zombie | `exited`, `zombie`, `reaped`, `status`, `zref`, `pd_files`; part of `exit`, `wait_child`, `pdwait`, `ProcDesc` | the relations; whom to signal and wake | Yes |
+| Relations: parents, children, reapers, orphans of a debugger, groups, sessions; life, from `fork` until reaped | `Family` in `sys/process/src/family.rs`; `proc.rs` keeps it in one lock, signals and wakes | nothing | In the crate |
 | Stops and single-threading | `Job` in `sys/process/src/job.rs`; `proc.rs` parks, interrupts and wakes the threads | `lib/base/abi` only | In the crate |
 | Pending signals and dispositions | `Queue`, `Signals`, `ThreadSignals` in `sys/process/src/signal.rs` | `lib/base/abi` only | In the crate |
 | Whom a signal goes to, what the next one does | `send_as`, `next` in `signal/mod.rs` | the above, `ptrace`'s flags | Later: tracing has to be settled first |
@@ -27,22 +26,6 @@ Behavior reference: FreeBSD's `sys/kern/kern_fork.c`, `kern_exit.c`, `kern_proc.
 Only what is in the crate has unit tests. The rest is tested by booting (`tests/user/`, kyua).
 
 ## 2. What is wrong with it
-
-**A process's state is six flags.** `exited`, `zombie`, `collectable`, `reaped`, `vforked` and the bits of `zref` change
-one by one, partly without the tree locked, and about 40 places outside `proc.rs` choose which one to ask. There is no state for
-a child that is not complete yet (`PRS_NEW`, which FreeBSD's `pfind` does not return).
-
-**Relations are not under one lock.** Groups and sessions are numbers in each process, changed without the tree's lock and
-looked up by walking all processes: about 30 places call `all()`, which takes a reference to every process there is. Each
-`exit` does so for each group it could orphan.
-
-**A group is orphaned by a look, not an event.** `pgrp_orphaned` asks whether a member has a parent in another group of the
-session now. FreeBSD marks a group when it loses the last such parent (`orphanpg`), so a new session's group is not orphaned,
-and a terminal's stop stops its leader; ours is not stopped.
-
-**The order is kept by hand.** `exit` changes the tree, unlocks it, posts `SIGCHLD`, sets `collectable` and looks its parent
-up again to wake it, as the parent can change at each step. FreeBSD holds `proctree_lock` and the parent's lock over all of it.
-`tests/user/procstate.c` checks what a program sees of this, on FreeBSD too; nothing checks the steps in between.
 
 **A stop starts when a thread takes the signal, not when it is sent.** `tdsendsignal` marks the process stopped at once, and
 counts each thread in an interruptible sleep as stopped where it is. Ours stops once a thread has looked at its signals. Read
@@ -64,17 +47,22 @@ the state, and are at the edge already (`kernel/src/kinfo`).
 
   ```rust
   enum Life {
-      Embryo,                 // forked, not running yet: not found by pid
+      Embryo,      // forked, not running yet: not found by pid
       Running,
-      Exiting,                // P_WEXIT: takes no signals, not collected yet
-      Zombie(Exit, Holders),  // by its parent, its descriptor, or both
+      Exiting,     // its status is set
+      Announcing,  // it has left its children; its parent is being told
+      Zombie,      // a wait finds it
   }
   ```
 
-  A reaped process is not in it. Its operations are FreeBSD's: `fork`, `exit`, `collect`, `attach`, `detach`,
-  `close_descriptor`, `setpgid`, `setsid`, the reaper's. Each changes everything at once and returns **what the kernel is to do
-  after unlocking**: whom to signal and with what, whom to wake, which processes are gone. Groups and sessions are maps in it, so
-  that finding one is no walk.
+  Beside its life it has who holds its zombie: its parent, its descriptors, or both. A reaped process is not in it. Its
+  operations are FreeBSD's: `fork`, `exit`, `wait` and `collect`, `attach`, `detach`, `describe` and `close` for descriptors,
+  the reaper's. Each changes everything at once and returns **what the kernel is to do after unlocking**: whom to signal,
+  whom to wake, which processes are gone. A parent's `SIGCHLD` is sent without the lock; a wait that comes before the zombie
+  does finds it `Announcing`, and waits for it even with `WNOHANG`, as a handler hears of it once only. A group is
+  a map entry with its members, there until the last is reaped, and its number and its session's are given to no new process
+  as long. It is orphaned by an event, as on FreeBSD (`orphanpg`): its last member with a parent in another group of the
+  session leaves, or that parent exits; a new session's group is not. In the crate.
 - **`Job`**: what stops a process or holds its threads, and what its parent has yet to hear. `suspension` says what a thread
   must do, `changed` whom to tell once one has parked or left, `single` whether to wait for the others. In the crate.
 - **`Signals`** and its queues, with the count of what a process may queue, and what a process and one of its threads have
@@ -85,10 +73,11 @@ What hot paths read without a lock (`suspending`, `traced`, `capmode`, `space_id
 
 **Tests.** Unit tests for each rule, FreeBSD's names in them, and one that runs random operations on a few processes and checks
 after each:
-- every process has a parent that is there, and is in that parent's list and no other;
+- every process is in the list of its parent and no other, and none is lost or gone twice;
 - a zombie that nobody holds is gone, and one that somebody holds is not;
-- whoever could collect a child was told since it last looked;
-- a process's reaper is the nearest one above it, and a debugger's detach gives a child back.
+- whoever has come to be able to collect a zombie is told;
+- a process's reaper is one, and is not the process itself;
+- a process is in one group, no group is empty, and the numbers in use are those that name something.
 
 ## 4. Order
 
@@ -96,13 +85,12 @@ after each:
 |---|---|---|
 | 1 (built) | `Signals` and its queues in `sys/process` | unit tests; `tests/user/signals.c`, `sigqueues.c` |
 | 2 (built) | `Job` in `sys/process` | unit tests; `threads`, `ptrace`, `jobnews`, kyua's `ptrace_test` |
-| 3 | `Family` with `Life`, the largest: `Tree`, `zref`, the tree half of `exit`, `wait_child`, `ProcDesc`, groups and sessions | the random test; `pdfork`, `pdopen`, `exitrace`, `procstate`, kyua's `sys/kern` |
+| 3 (built) | `Family` with `Life`: relations, groups and sessions, the family's half of `exit`, `wait_child`, `ProcDesc` | unit tests, the random one; `pdfork`, `pdopen`, `exitrace`, `procstate`, `jobnews`, kyua's `sys/kern` |
 
-Each step can be merged by itself. Step 3 is where the value is: it
-replaces the flags and the walks.
+Each step can be merged by itself.
 
 **Cost.** Nothing here is on the system call path. `fork`, `exec` and `exit` are measured by the process suite, and have to stay
-within the 2% bound; step 3 should make `exit` cheaper on a system with many processes.
+within the 2% bound. `exit` walks the groups of the process and its children, not all processes.
 
 **Left out.** Tracing (`ptrace.rs`, 2,392 lines) reaches into all three; it keeps using them through `Process`. Moving `send_as`
 and `next` is a decision of its own.

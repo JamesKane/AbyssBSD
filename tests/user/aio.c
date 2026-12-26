@@ -291,6 +291,31 @@ notifications(int fd)
 	sigprocmask(SIG_UNBLOCK, &set, NULL);
 }
 
+/*
+ * The first request for a socket, which has its data already: the pool's
+ * first thread starts beside it, and must not miss it.
+ */
+static void
+ready_socket(void)
+{
+	struct timespec limit = { 5, 0 };
+	struct aiocb cb, *done = NULL;
+	char buf[8];
+	int s[2];
+
+	CHECK(socketpair(PF_UNIX, SOCK_DGRAM, 0, s) == 0, "socketpair");
+	CHECK(write(s[1], "data", 4) == 4, "write to a socket");
+	memset(&cb, 0, sizeof(cb));
+	cb.aio_fildes = s[0];
+	cb.aio_buf = buf;
+	cb.aio_nbytes = sizeof(buf);
+	CHECK(aio_read(&cb) == 0, "aio_read on a ready socket");
+	CHECK(aio_waitcomplete(&done, &limit) == 4 && done == &cb,
+	    "a read of a ready socket");
+	close(s[0]);
+	close(s[1]);
+}
+
 static void
 sockets(void)
 {
@@ -588,6 +613,7 @@ main(void)
 	fsync_after_writes(fd);
 	listio(fd);
 	notifications(fd);
+	ready_socket();
 	sockets();
 	errors(fd);
 	limits();

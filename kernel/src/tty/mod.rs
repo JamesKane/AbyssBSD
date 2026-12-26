@@ -1400,10 +1400,7 @@ impl Tty {
         drop(self.enter(s)?);
         self.background(s, SIGTTOU)?;
         let p = Process::current().ok_or(Errno::ENOTTY)?;
-        let in_session = crate::proc::all()
-            .iter()
-            .any(|q| q.pgid() == pgrp && q.sid() == p.sid());
-        if pgrp <= 0 || !in_session {
+        if crate::proc::session_of(pgrp) != Some(p.sid()) {
             return Err(Errno::EPERM);
         }
         // The wait above let it go: it may be gone (15.2's second
