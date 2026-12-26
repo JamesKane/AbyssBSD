@@ -841,10 +841,10 @@ mod tests {
     #[test]
     fn the_owner_field_round_trips_canonical_addresses() {
         for addr in [
-            0xffff_8000_1234_5678usize,
+            0xffff_8000_1234_5670usize,
             0xffff_ffff_8000_0000 + 0x1c0,
-            0x0000_7fff_dead_bef8,
-            0xffff_8000_0000_0008,
+            0x0000_7fff_dead_bef0,
+            0xffff_8000_0000_0010,
         ] {
             let f = owner_field(addr);
             assert_ne!(f, 0, "{addr:#x}");
@@ -856,10 +856,10 @@ mod tests {
 
     #[test]
     fn an_address_that_does_not_fit_names_no_owner() {
-        // Not canonical (bits 63..47 differ), and not 8-aligned.
+        // Not canonical (bits 63..47 differ), and not 16-aligned.
         assert_eq!(owner_field(0x0001_0000_0000_0000), 0);
         assert_eq!(owner_field(0x8000_0000_0000_0000), 0);
-        assert_eq!(owner_field(0xffff_8000_1234_5679), 0);
+        assert_eq!(owner_field(0xffff_8000_1234_5678), 0);
         assert!(owner_of(WRITER).is_null());
     }
 
@@ -881,7 +881,7 @@ mod tests {
 
     #[test]
     fn readers_count_apart_from_the_owner() {
-        let f = owner_field(0xffff_8000_1234_5678);
+        let f = owner_field(0xffff_8000_1234_5670);
         let mut w = WRITER | f;
         // Counts that were only tries, added while a writer holds the lock,
         // leave the owner alone.
@@ -890,7 +890,7 @@ mod tests {
         }
         assert_eq!(readers(w), 1000);
         assert_eq!(w & OWNER_MASK, f);
-        assert_eq!(owner_of(w).addr(), 0xffff_8000_1234_5678);
+        assert_eq!(owner_of(w).addr(), 0xffff_8000_1234_5670);
         for _ in 0..1000 {
             w -= ONE_READER;
         }
