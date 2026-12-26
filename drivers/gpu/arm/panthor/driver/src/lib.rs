@@ -164,6 +164,9 @@ pub(crate) struct Dev {
     /// hardware work after it.
     gone: AtomicBool,
     queue: WaitQueue,
+    /// When the thread is to look for jobs that have run for too long; 0 with none in flight.
+    /// Written under the core lock.
+    deadline: AtomicU64,
     /// The firmware and the GPU's work.
     pub(crate) core: Mutex<work::Core>,
     /// Why the firmware did not boot, once it failed; what `dev.panthor.N.mcu` says.
@@ -308,22 +311,25 @@ impl Dev {
 }
 
 impl Hw<'_> {
-    /// The firmware's liveness (05 §5.8): a ping, answered within 100 ms. The doorbell is rung
-    /// again meanwhile, as this firmware can miss one.
     fn ping(&self, s: &Sleepable) {
         let core = self.core.lock(s);
-        if self.gone() {
-            return;
+        if !self.gone() {
+            self.answers(&core);
         }
+    }
+
+    /// The firmware's liveness (05 §5.8): whether it answers a ping within 100 ms; if not it is
+    /// taken for dead. The doorbell is rung again meanwhile, as this firmware can miss one.
+    pub(crate) fn answers(&self, core: &work::Core) -> bool {
         let Some(fw) = core.fw.as_ref() else {
-            return;
+            return true;
         };
         let sh = mcu::SharedMem(&fw.sections[fw.shared]);
         panthor::csf::ping(&sh, &fw.iface);
         mcu::ring(self.gpu);
         for n in 0..10_000 {
             if panthor::csf::acked(&sh, &fw.iface, panthor::csf::REQ_PING) {
-                return;
+                return true;
             }
             if n % 1000 == 999 {
                 mcu::ring(self.gpu);
@@ -331,6 +337,7 @@ impl Hw<'_> {
             bus::manager().delay_us(10);
         }
         self.hang("it did not answer a ping");
+        false
     }
 
     /// The microcontroller's status changed: from running to anything else, with nobody stopping
@@ -496,30 +503,62 @@ impl Dev {
         self.hung.lock().is_some()
     }
 
+    /// Ends the groups with a job that has run for too long, once it is time to look.
+    fn check_jobs(self: &Arc<Self>, s: &Sleepable) {
+        let now = sched::now_ns();
+        let deadline = self.deadline.load(Ordering::Acquire);
+        if deadline == 0 || now < deadline {
+            return;
+        }
+        // Mostly there is none, and the GPU may be off: it is not switched on to find out.
+        let found = self.overdue(&mut self.core.lock(s), now);
+        // Dead firmware ends nothing; the reset takes its groups.
+        if found.is_none() || self.hung() {
+            return;
+        }
+        if let Ok(on) = self.wake(s) {
+            let mut core = self.core.lock(s);
+            if !self.gone() && !self.failed() {
+                self.hw(&on).end_overdue(&mut core);
+            }
+        }
+    }
+
     /// Whether the GPU is lost for good.
     pub(crate) fn failed(&self) -> bool {
         self.boot_failed.lock().is_some()
     }
 }
 
-/// The driver's thread: a requested boot, dead firmware, closed files, and the ping every 12
-/// seconds.
+/// How often the firmware is asked whether it is alive.
+const PING_NS: u64 = 12_000_000_000;
+
+/// The driver's thread: a requested boot, jobs that do not end, dead firmware, closed files, and
+/// the ping.
 fn worker(d: &Arc<Dev>, s: &Sleepable) {
     let mut last_ping = sched::now_ns();
     loop {
+        let deadline = d.deadline.load(Ordering::Acquire);
+        let until = match deadline {
+            0 => last_ping + PING_NS,
+            t => t.min(last_ping + PING_NS),
+        };
         let mut stop = || {
             d.requested.load(Ordering::Acquire)
                 || d.exit.load(Ordering::Acquire)
                 || !d.closed.lock().is_empty()
                 || d.hung()
+                || d.deadline.load(Ordering::Acquire) != deadline
         };
-        bus::manager().wait_timeout(s, &d.queue, &mut stop, 12_000_000_000);
+        let left = until.saturating_sub(sched::now_ns()).max(1);
+        bus::manager().wait_timeout(s, &d.queue, &mut stop, left);
         if d.exit.load(Ordering::Acquire) || d.gone() {
             return;
         }
         if d.requested.swap(false, Ordering::AcqRel) {
             let _ = d.ensure_booted(s);
         }
+        d.check_jobs(s);
         if d.hung() {
             match d.wake(s) {
                 Ok(on) => {
@@ -544,7 +583,7 @@ fn worker(d: &Arc<Dev>, s: &Sleepable) {
                 }
             }
         }
-        if sched::now_ns() - last_ping >= 12_000_000_000 {
+        if sched::now_ns() - last_ping >= PING_NS {
             // Firmware that is not running has nothing to answer.
             if let Some(on) = d.power.try_hold() {
                 d.hw(&on).ping(s);
@@ -743,6 +782,7 @@ impl Driver for Panthor {
             exit: AtomicBool::new(false),
             gone: AtomicBool::new(false),
             queue: WaitQueue::new(),
+            deadline: AtomicU64::new(0),
             core: Mutex::new(&CORE_LOCK, work::Core::new(info.as_present)),
             events: Mutex::new(&EVENTS_LOCK, ()),
             boot_failed: SpinLock::new(None),

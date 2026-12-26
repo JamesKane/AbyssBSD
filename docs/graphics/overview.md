@@ -156,7 +156,7 @@ Each driver's signalling path keeps these; they are checked by review.
 | `virtio-gpu` fenced command | `Completer` held with the command; an error answer fails it | `ETIMEDOUT` after 120 s with no answer at all; what the command holds stays the device's. `stop` resets the device, then drops the rest |
 | `/dev/sw_sync` | `Completer` on its timeline | Closing the timeline drops them |
 | Radeon job | Ring's number in memory | No progress for 2 s: the ring is reset and its jobs count as finished |
-| Panthor job | Queue's number in memory | The firmware's progress timeout fails a group that makes no progress, but not a stream that loops ([panthor](panthor.md) §9); dead firmware gets a GPU reset, then errors (§7 there) |
+| Panthor job | Queue's number in memory | No job finished for 5 s: the group is terminated and its jobs count as finished ([panthor](panthor.md) §4); dead firmware gets a GPU reset, then errors (§7 there) |
 
 Number-style fences have no completer (the device writes the number, and one store finishes many jobs) and do not report failures through `outcome`; a program learns of a lost job from the driver's requests.
 

@@ -43,6 +43,8 @@ The `pbha` data extension's `int_id_override` pairs pack into the `SYSC_ALLOC` w
 - **Scheduling.** A group takes a free CSG slot when it first has work and keeps it while running. With no slot free it takes that of a resident group with nothing in flight (longest unused), which is suspended to its suspend buffer and resumed later; with all busy the submission waits. Priorities: low and medium for anyone, high and realtime for a privileged caller; each resident group gets its own CSG priority.
 - **A fault is stopped before the core lock is taken.** The MMU thread first disables the faulting slot (spec 04 §4.9.1), because a request may hold the lock while waiting on the firmware the fault stopped. Then the VM is marked faulted (re-enabled before next use) and every queue of its groups fatal.
 - **A failed job still completes:** a fatal queue's sync object is written to its last job number with an error, so waiters return.
+- **A job may run for 5 s** (`panthor/hw/src/watch.rs`, spec 07 §7.10.3). A queue's clock starts when it gets work and again with each job that finishes. While any job is in flight the driver's thread looks once a second, and terminates a group whose time is up, so at 5 to 6 s: its jobs finish with an error, its state says timed out, and it takes no more work. The firmware's progress timeout ends a group the same way, but a stream that loops counts as progress there.
+- **Only a group that could run is blamed.** The GPU runs the streams of four groups at once (measured: `pt_job 1 limit 3` and `4`), the highest CSG priorities first. A clock does not run while four groups before it, or any of a higher user priority, have work in flight. Of six endless groups four end after 6.0 s and the others after 11.0 s; a sound group behind them then goes on, and a low-priority client outlasts a 15 s flood of medium ones. Firmware that does not answer a ping gets the reset of §7, and no group the blame.
 - **Memory is never freed while mapped for the GPU:** partly replaced mappings, a destroyed VM's heaps and buffers from failed group or heap creation are retired with their VM. `mem::update` unlocks even when the flush fails; a latched cache-flush completion is cleared, not refused.
 
 ## 5. Userland
@@ -72,7 +74,7 @@ The firmware's own shader power-off timer is set to half an hour (10 ms made the
 - A GPU that does not reset keeps its power, every job fails, nothing it was given is freed, and at detach the framework keeps the instance. A kernel test covers this with RAM registers (`a_gpu_that_does_not_stop_is_kept`).
 - **Stopping always ends in a reset** (detach, power off): an unbound firmware address space does not stop shader cores working for a group.
 - A group whose start was not answered keeps its slot until the reset.
-- Test hook: `dev.panthor.0.test_hang` stops the MCU behind the driver (`pt_job N hang KIND`). Release takes 10.9 ms by interrupt, 11.6 s by ping.
+- Test hook: `dev.panthor.0.test_hang` stops the MCU behind the driver (`pt_job N hang KIND`). Release takes 10.9 ms by interrupt, 5.3 s without it: the firmware is asked when the job's time is up, or every 12 s.
 
 ## 8. Measured
 
@@ -87,12 +89,11 @@ On the Orange Pi, same Mesa 26.2.2; FreeBSD 16-CURRENT runs a sibling project's 
 
 FreeBSD's scaling holds 72 to 216 MHz on light work, so the `gl_frames` rows say less about the kernel. `gl_frames` is flat over 3,000 frames. Script: `tests/graphics/panthor/compare.sh`.
 
-Tests: `tests/graphics/panthor/pt_job.c` (raw ioctls; with `fault` a stream at an unmapped address), `gles_probe.c`, `gl_frames.c`, `many-clients.sh`, `run-sway-panthor.sh`. The first boot that powers the GPU is announced beforehand: a hang costs a power cycle.
+Tests: `tests/graphics/panthor/pt_job.c` (raw ioctls; with `fault` a stream at an unmapped address, with `limit` jobs that never end), `gles_probe.c`, `gl_frames.c`, `many-clients.sh`, `run-sway-panthor.sh`. The first boot that powers the GPU is announced beforehand: a hang costs a power cycle.
 
 ## 9. Not built and open
 
-- No rotation of a busy group on the 10 ms tick (spec 07 §7.6), so a long job holds its slot and a low-priority client starves under a busy medium flood.
-- No time limit for a job: a stream that branches to itself still runs after 10 s (the firmware's progress timeout does not end it). It holds only its own client.
+- No rotation of a busy group on the 10 ms tick (spec 07 §7.6), so a long job holds its slot until its time is up and a low-priority client starves under a busy medium flood.
 - Protected mode is not built.
 - User address spaces use spec 04's generic non-coherent `AS_MEMATTR`; spec 11 §11.7's vendor rule maps GPU memory non-cacheable. To decide.
 - Stock-package exit not met; a possible reboot under Sway; witness violations; grant leaks at reboot.
