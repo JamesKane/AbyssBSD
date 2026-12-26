@@ -1266,6 +1266,77 @@ ktest! {
 }
 
 ktest! {
+    /// Two readers that are in the lock by turns, each at the door as the
+    /// other leaves and in it for longer than a writer takes to wake, do
+    /// not keep the writer out: it is overdue after a few wakes for nothing.
+    fn rw_readers_in_a_row_do_not_starve_a_writer() {
+        use alloc::sync::Arc;
+        use core::sync::atomic::AtomicBool;
+        use sched::lock::{LockClass, SxLock};
+        /// Enough for the writer to stop spinning, and to be overdue.
+        const ROUNDS: u32 = 3000;
+        const STAY_NS: u64 = 100_000;
+        static CLASS: LockClass = LockClass::new("test sx row", 15);
+        #[derive(Default)]
+        struct Shared {
+            inside: [AtomicBool; 2],
+            coming: AtomicBool,
+            got: AtomicBool,
+            starved: AtomicBool,
+        }
+        let l = Arc::new(SxLock::new(&CLASS, 0u64));
+        let sh = Arc::new(Shared::default());
+        let readers = [0, 1].map(|me| {
+            let (l, sh) = (Arc::clone(&l), Arc::clone(&sh));
+            sched::spawn("rw row", sched::Priority::KERNEL, move |_| {
+                let mut round = 0;
+                while round < ROUNDS && !sh.got.load(Ordering::Acquire) {
+                    let Some(g) = l.try_read() else {
+                        core::hint::spin_loop();
+                        continue;
+                    };
+                    sh.inside[me].store(true, Ordering::Release);
+                    // Then until the other is in too, unless it is barred.
+                    let since = crate::time::now_ns();
+                    loop {
+                        let stay = crate::time::now_ns() - since;
+                        let other = sh.inside[1 - me].load(Ordering::Acquire);
+                        if stay > 2 * STAY_NS || stay > STAY_NS && other {
+                            break;
+                        }
+                        core::hint::spin_loop();
+                    }
+                    round += u32::from(sh.coming.load(Ordering::Relaxed));
+                    sh.inside[me].store(false, Ordering::Release);
+                    drop(g);
+                }
+                if !sh.got.load(Ordering::Acquire) {
+                    sh.starved.store(true, Ordering::Release);
+                }
+            })
+            .unwrap()
+        });
+        let writer = {
+            let (l, sh) = (Arc::clone(&l), Arc::clone(&sh));
+            sched::spawn("rw writer", sched::Priority::KERNEL, move |_| {
+                while !sh.inside.iter().any(|i| i.load(Ordering::Acquire)) {
+                    core::hint::spin_loop();
+                }
+                sh.coming.store(true, Ordering::Relaxed);
+                *l.write(&cx()) += 1;
+                sh.got.store(true, Ordering::Release);
+            })
+            .unwrap()
+        };
+        for t in readers.iter().chain([&writer]) {
+            t.join(&cx());
+        }
+        assert!(!sh.starved.load(Ordering::Acquire), "the writer never got it");
+        assert!(l.try_write().is_some(), "a mark or a count was left behind");
+    }
+}
+
+ktest! {
     /// A writer that waits for a reader that holds the lock gets it before
     /// readers that arrive after the writer (writers are preferred), and
     /// the lock is free at the end (no count left behind by readers that

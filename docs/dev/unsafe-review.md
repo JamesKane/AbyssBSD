@@ -320,6 +320,7 @@ None is known to be a memory error that current code can reach unless stated.
   `Send` needs `T: Send`; guards are neither.
 - A reader that finds the count's top bit set gives its count back and panics, so the 16-bit count never carries into the owner field.
 - `writer_running` loads the word again inside an `OWNERS` section and dereferences only the owner named by that load.
+- The word drops the address's low four bits: `Thread` is 16-aligned, which a constant assertion in the file checks.
 - `is_write_mine` reads the owner word only.
 
 ### sys/sched/src/lock/witness.rs
