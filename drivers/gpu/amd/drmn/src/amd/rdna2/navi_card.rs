@@ -13,7 +13,7 @@ use core::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use amd_kms::{AmdKms, Display, Geometry, Picture};
-use amdgpu::navi::outputs::Output;
+use amdgpu::navi::outputs::{Kind, Output};
 use amdgpu::navi::pipe::{self, Found};
 use amdgpu::rdna2::flip;
 use amdgpu::si::outputs::Monitor;
@@ -40,6 +40,13 @@ const TRIES: u32 = 4;
 #[derive(Debug)]
 #[allow(dead_code, reason = "the data is shown through Debug in the log")]
 pub(crate) enum Refused {
+    /// A firmware file that the start needs.
+    Firmware(String, Errno),
+    /// The video BIOS has no power table.
+    NoPowerTable,
+    /// The firmware's picture is on an output that is not driven, or on none
+    /// that is known.
+    Undriven(Option<Output>),
     /// The engines.
     Engines(Errno),
     /// Another step has the display.
@@ -77,6 +84,11 @@ impl Known {
             identification: monitor.identification.clone(),
         })
     }
+}
+
+/// The output, if its picture can be brought back: it is a `DisplayPort`.
+fn driven(output: Option<Output>) -> Result<Output, Option<Output>> {
+    output.filter(|o| o.kind == Kind::DisplayPort).ok_or(output)
 }
 
 /// Whether the link carries `mode`, and copies of its size can be shown.
@@ -440,11 +452,68 @@ impl Amd {
         )
     }
 
+    /// The driver's own start, and the trigger's: the card for programs, or a
+    /// line in the log that says why not.
+    pub(crate) fn start_card(&self, s: &Sleepable) {
+        let began = sched::now_ns();
+        let made = self.graphics_card(s);
+        let took = sched::now_ns().saturating_sub(began) / 1_000_000;
+        match made {
+            Ok(()) => self.log(format_args!("started after {took} ms")),
+            Err(e) => self.log(format_args!(
+                "NOT started, or in part, after {took} ms: {e:x?}"
+            )),
+        }
+    }
+
+    /// Whether all is there that a start needs. The start turns the firmware's
+    /// picture off, so this comes before it, and changes nothing that shows.
+    fn can_start(&self, s: &Sleepable, gpu: &Arc<Aperture>) -> Result<(), Refused> {
+        for name in self.firmware_names(gpu) {
+            drm::read_firmware(s, &name).map_err(|e| Refused::Firmware(name, e))?;
+        }
+        if !self.has_power_table() {
+            return Err(Refused::NoPowerTable);
+        }
+        self.remember_display(gpu);
+        let (found, output) = self.display_as_found();
+        // With no picture there is none to lose.
+        let Some(found) = found.filter(|_| pipe::is_running(&Bar5(gpu))) else {
+            return Ok(());
+        };
+        let output = driven(output).map_err(Refused::Undriven)?;
+        let (monitor, firmware) = self
+            .display_mode(gpu, &found, output)
+            .map_err(Refused::Display)?;
+        // Its clock is no more than the pipe's highest: it runs.
+        Known::new(output, &monitor, &firmware, firmware.clock_khz)
+            .map(|_| ())
+            .ok_or(Refused::Display(Failed::Receiver))
+    }
+
     /// Starts the engines and the display and makes them one graphics card, in
     /// place of the firmware framebuffer's. If only the display fails, there
-    /// is a render node without it.
-    pub(crate) fn graphics_card(&self, s: &Sleepable) -> Result<(), Refused> {
-        let (gpu, render) = self.start_render(s).map_err(Refused::Engines)?;
+    /// is a render node without it; if only the engines do, a card that shows
+    /// and does not draw.
+    fn graphics_card(&self, s: &Sleepable) -> Result<(), Refused> {
+        let gpu = self.gpu().map_err(Refused::Engines)?;
+        if self.node.lock().is_some() || self.kms.lock().is_some() {
+            return Err(Refused::Engines(Errno::EBUSY));
+        }
+        let showed = pipe::is_running(&Bar5(&gpu));
+        self.can_start(s, &gpu)?;
+        let render = match self.start_render(s) {
+            Ok((_, render)) => render,
+            Err(e) => {
+                // A picture that is still there is left alone.
+                if showed && !pipe::is_running(&Bar5(&gpu)) {
+                    self.log(format_args!("no engines: {e:?}; the display alone"));
+                    let (kms, screen) = self.make_screen(s, &gpu)?;
+                    self.register_card(s, &gpu, kms, screen)?;
+                }
+                return Err(Refused::Engines(e));
+            }
+        };
         match self.make_screen(s, &gpu) {
             Ok((kms, screen)) => {
                 kms.set_render(render);
@@ -618,5 +687,28 @@ impl Amd {
             let data = alloc::format!("cdev=dri/card{unit} connector={id}");
             bus::manager().notify("DRM", "CONNECTOR", "HOTPLUG", Some(&data));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use displayport::dpcd::Rate;
+
+    #[test]
+    fn only_a_picture_on_a_displayport_is_given_up() {
+        let on = |kind| Output {
+            kind,
+            connector: 0,
+            block: 4,
+            pin: 5,
+            channel: 5,
+            rate: Rate::Hbr2,
+        };
+        assert_eq!(driven(None), Err(None));
+        let hdmi = on(Kind::Hdmi);
+        assert_eq!(driven(Some(hdmi)), Err(Some(hdmi)));
+        let port = on(Kind::DisplayPort);
+        assert_eq!(driven(Some(port)), Ok(port));
     }
 }

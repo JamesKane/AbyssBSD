@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Navi 22 (Radeon RX 6750 XT) by hand: its registers as the firmware left
-//! them, a group at a time, and each step of its start by a sysctl. The
-//! device is [`Amd`]; nothing starts by itself, and the display stays the
-//! firmware framebuffer's.
+//! Navi 22 (Radeon RX 6750 XT) for whoever looks after it: its registers, a
+//! group at a time, and each step of its start by a sysctl. The device is
+//! [`Amd`], which starts by itself (`Amd::start_card`) unless told not to.
 
 use alloc::sync::Arc;
 
@@ -12,9 +11,8 @@ use amdgpu::rdna2::smu;
 
 use crate::amd::rdna2::{Amd, Bar5, gated, on_thread};
 
-/// Reads the discovery table and logs the blocks it lists.
-pub(crate) fn discover(a: &Amd) -> Result<(), Errno> {
-    a.discover()?;
+/// Logs the blocks that the discovery table lists.
+fn blocks(a: &Amd) -> Result<(), Errno> {
     let table = a.table().clone();
     let d = table.ok_or(Errno::ENXIO)?;
     a.log(format_args!("fused off: {:?}", d.harvest));
@@ -91,7 +89,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         );
     }
     type Step = fn(&Arc<Amd>) -> Result<(), Errno>;
-    let steps: [(&str, &str, Step); 17] = [
+    let steps: [(&str, &str, Step); 18] = [
         ("vbios_dump", "Write 1 to log the video BIOS in hex", |a| {
             dump(a)
         }),
@@ -99,6 +97,11 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             "memory_place",
             "Write 1 to log where video memory is in the GPU's addresses (reads only)",
             |a| a.memory_place(),
+        ),
+        (
+            "blocks",
+            "Write 1 to log the blocks of the chip, from its discovery table",
+            |a| blocks(a),
         ),
         ("hubs", "Write 1 to set the two translation hubs up", |a| {
             a.hubs_up()
@@ -137,13 +140,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         (
             "graphics_card",
             "Write 1 to start the engines and the display, for programs to draw and show (on a kernel thread; see the log)",
-            |a| {
-                on_thread(a, "amd-card", |a, s| {
-                    if let Err(e) = a.graphics_card(s) {
-                        a.log(format_args!("no graphics card: {e:x?}"));
-                    }
-                })
-            },
+            |a| on_thread(a, "amd-card", |a, s| a.start_card(s)),
         ),
         (
             "metrics",

@@ -219,6 +219,12 @@ impl Amd {
         }
     }
 
+    /// What [`Self::remember_display`] kept.
+    pub(super) fn display_as_found(&self) -> (Option<Found>, Option<Output>) {
+        let state = self.outputs.lock();
+        (state.found, state.output)
+    }
+
     /// The pipe as found and the output it was on.
     pub(super) fn display_found(&self) -> Result<(Found, Output), Failed> {
         let state = *self.outputs.lock();

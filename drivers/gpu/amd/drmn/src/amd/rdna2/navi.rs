@@ -6,7 +6,9 @@
 //! secure OS, the power firmware, and its management of the clocks. The
 //! order is the reference's (`amdgpu_psp.c`, `amdgpu_smu.c`).
 
+use alloc::string::String;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use abi::errno::Errno;
 use amdgpu::navi::{device, power, secure_os, training};
@@ -188,6 +190,25 @@ impl Amd {
             }
             back
         })
+    }
+
+    /// The names of all the firmware that a start reads.
+    pub(super) fn firmware_names(&self, gpu: &Aperture) -> Vec<String> {
+        use super::{dmcub, gcload};
+        let part = super::part(gpu);
+        let engines = gcload::files(part).map(|name| alloc::format!("{}{name}", gcload::DIR));
+        [SECURE_OS, POWER, dmcub::unit(part).0]
+            .map(String::from)
+            .into_iter()
+            .chain(engines)
+            .collect()
+    }
+
+    /// Whether the video BIOS has the table that power management starts from.
+    pub(super) fn has_power_table(&self) -> bool {
+        self.vbios_image()
+            .and_then(|rom| amdgpu::vbios::Image::parse(rom).ok())
+            .is_some_and(|image| power::table(&image).is_ok())
     }
 
     /// Gives the power firmware its table and lets it manage the clocks.
