@@ -22,6 +22,8 @@ pub mod id {
     pub const PCIE: u8 = 0x10;
     /// MSI-X.
     pub const MSIX: u8 = 0x11;
+    /// Resizable base address registers (an extended capability).
+    pub const RESIZABLE_BAR: u16 = 0x15;
 }
 
 /// A standard capability: its ID and offset.

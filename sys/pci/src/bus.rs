@@ -202,24 +202,45 @@ impl PciChild {
         }
     }
 
-    /// Writes a saved configuration space back: the registers from the
-    /// base address registers up (the capabilities and the extended
-    /// capabilities in the order they were found, which keeps a
-    /// capability's header ahead of its body), then the command register
-    /// last, so the function decodes and masters the bus only once the rest
-    /// is in place. The status bits that clear when written are not written,
-    /// nor is a VPD capability, whose address register starts a write of the
-    /// device's ROM if a finished read's flag is put back in it.
+    /// Has the resizable base address registers their saved sizes: after a
+    /// reset they are the chip's own, and a register takes no address that is
+    /// not a multiple of its size (`pci_restore_bar_sizes`).
+    fn restore_bar_sizes(&self, saved: &ConfigState) {
+        /// The first control register, and how far it is to the next.
+        const CONTROL: u16 = 8;
+        const STRIDE: u16 = 8;
+        const SIZE: u32 = 0x3f << 8;
+        let a = self.function.addr;
+        let sizes = |c: &&crate::ExtCapability| c.id == crate::caps::id::RESIZABLE_BAR;
+        let Some(cap) = self.function.ext_caps.iter().find(sizes) else {
+            return;
+        };
+        let first = saved.dword(cap.offset + CONTROL).unwrap_or(0);
+        let count = u16::try_from((first >> 5) & 7).unwrap_or(0).min(6);
+        for at in (0..count).map(|i| cap.offset + CONTROL + STRIDE * i) {
+            let now = self.cfg.read32(a, at);
+            let Some(was) = saved.dword(at).filter(|was| (was ^ now) & SIZE != 0) else {
+                continue;
+            };
+            // Not while it decodes.
+            self.set_command(0, CMD_MEMORY);
+            self.cfg.write32(a, at, now & !SIZE | was & SIZE);
+        }
+    }
+
+    /// Writes a saved configuration space back: the sizes of resizable base
+    /// address registers, everything after the header (the capabilities and
+    /// the extended capabilities in the order they were found, which keeps a
+    /// capability's header ahead of its body), the registers from the base
+    /// address registers up, then the command register last, so the function
+    /// decodes and masters the bus only once the rest is in place. The status
+    /// bits that clear when written are not written, nor is a VPD capability,
+    /// whose address register starts a write of the device's ROM if a finished
+    /// read's flag is put back in it.
     pub fn restore_state(&self, saved: &ConfigState) {
         let a = self.function.addr;
         let at = |i: usize| u16::try_from(i * 4).unwrap_or(0);
-        // The base address registers, the expansion ROM, the interrupt line:
-        // 0x10 to 0x3c.
-        for i in 4..16 {
-            if let Some(v) = saved.dwords.get(i) {
-                self.cfg.write32(a, at(i), *v);
-            }
-        }
+        self.restore_bar_sizes(saved);
         // Everything after the header.
         let vpd = crate::caps::find(&self.function.caps, crate::vpd::CAP_ID)
             .map(|c| usize::from(c.offset) / 4);
@@ -228,6 +249,13 @@ impl PciChild {
                 continue;
             }
             self.cfg.write32(a, at(i), saved.dwords[i]);
+        }
+        // The base address registers, the expansion ROM, the interrupt line:
+        // 0x10 to 0x3c. After the sizes, for writing one may clear its address.
+        for i in 4..16 {
+            if let Some(v) = saved.dwords.get(i) {
+                self.cfg.write32(a, at(i), *v);
+            }
         }
         // The command register (the status half left clear).
         if let Some(v) = saved.dwords.get(1) {

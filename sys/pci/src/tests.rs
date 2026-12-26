@@ -953,14 +953,13 @@ fn bridge_windows() {
     assert_eq!(*sky1.regs.borrow().get(&0x1c).unwrap(), 0);
 }
 
-#[test]
-fn a_functions_configuration_space_is_saved_and_put_back_after_a_reset() {
+/// A function on `cfg` for a driver, with those extended capabilities.
+fn child_on(
+    cfg: &'static (dyn ConfigSpace + Sync),
+    ext_caps: Vec<ExtCapability>,
+) -> crate::bus::PciChild {
     use crate::bus::{PciBusData, PciChild};
     use alloc::sync::Arc;
-
-    let cfg: &'static Shared = alloc::boxed::Box::leak(alloc::boxed::Box::new(Shared(
-        std::sync::Mutex::new([0; 1024]),
-    )));
     let addr = PciAddress {
         domain: 0,
         bus: 0,
@@ -982,11 +981,11 @@ fn a_functions_configuration_space_is_saved_and_put_back_after_a_reset() {
         bad_bars: Vec::new(),
         maps: Vec::new(),
         caps: Vec::new(),
-        ext_caps: Vec::new(),
+        ext_caps,
         bridge: None,
         depth: 0,
     };
-    let child = PciChild {
+    PciChild {
         vpd: sync::Once::new(),
         cfg,
         function,
@@ -998,7 +997,15 @@ fn a_functions_configuration_space_is_saved_and_put_back_after_a_reset() {
             upstream: crate::requester::Upstream::Host,
             port: None,
         }),
-    };
+    }
+}
+
+#[test]
+fn a_functions_configuration_space_is_saved_and_put_back_after_a_reset() {
+    let cfg: &'static Shared = alloc::boxed::Box::leak(alloc::boxed::Box::new(Shared(
+        std::sync::Mutex::new([0; 1024]),
+    )));
+    let child = child_on(cfg, Vec::new());
     {
         let mut c = cfg.0.lock().unwrap();
         // Memory decoding and bus mastering on, status bits set.
@@ -1021,5 +1028,67 @@ fn a_functions_configuration_space_is_saved_and_put_back_after_a_reset() {
     assert_eq!(c[0x6c / 4], 0x0000_4041, "its data");
     assert_eq!(c[0x108 / 4], 0x1234_5678, "an extended capability");
     // The command register is back, without the status half.
+    assert_eq!(c[1], 0x0000_0006);
+}
+
+/// A function with one resizable base address register, 64 bits wide: it
+/// takes the address bits above its size, and a new size clears it.
+struct Resizable(Shared);
+
+impl ConfigSpace for Resizable {
+    fn read32(&self, a: PciAddress, offset: u16) -> u32 {
+        self.0.read32(a, offset)
+    }
+
+    fn write32(&self, a: PciAddress, offset: u16, v: u32) {
+        let mib = 1u64 << ((self.read32(a, 0x208) >> 8) & 0x3f);
+        let mask = !((mib << 20) - 1);
+        #[allow(clippy::cast_possible_truncation, reason = "the halves of the mask")]
+        let v = match offset {
+            0x10 => v & mask as u32 | 0xc,
+            0x14 => v & (mask >> 32) as u32,
+            0x208 => {
+                assert_eq!(
+                    self.read16(a, COMMAND) & CMD_MEMORY,
+                    0,
+                    "resized while decoding"
+                );
+                self.0.write32(a, 0x10, 0xc);
+                self.0.write32(a, 0x14, 0);
+                v
+            }
+            _ => v,
+        };
+        self.0.write32(a, offset, v);
+    }
+}
+
+#[test]
+fn a_reset_that_resizes_a_window_leaves_it_where_it_was() {
+    let cfg: &'static Resizable = alloc::boxed::Box::leak(alloc::boxed::Box::new(Resizable(
+        Shared(std::sync::Mutex::new([0; 1024])),
+    )));
+    let child = child_on(
+        cfg,
+        alloc::vec![ExtCapability {
+            id: crate::caps::id::RESIZABLE_BAR,
+            version: 1,
+            offset: 0x200,
+        }],
+    );
+    let set = |at: usize, v: u32| cfg.0.0.lock().unwrap()[at / 4] = v;
+    // The Navi 22 in the build server: 256 MiB at 0x5000_0000.
+    set(0x04, 0x0010_0006);
+    set(0x10, 0x5000_000c);
+    set(0x208, 0x0000_0820);
+    let saved = child.save_state();
+    // The reset: 16 GiB, and decoding was left on.
+    set(0x04, 0x0010_0002);
+    set(0x10, 0x0000_000c);
+    set(0x208, 0x0000_0e20);
+    child.restore_state(&saved);
+    let c = cfg.0.0.lock().unwrap();
+    assert_eq!((c[4], c[5]), (0x5000_000c, 0));
+    assert_eq!(c[0x208 / 4], 0x0000_0820);
     assert_eq!(c[1], 0x0000_0006);
 }
