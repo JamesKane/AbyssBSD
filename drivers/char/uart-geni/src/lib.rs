@@ -13,7 +13,9 @@
 //! status.
 //!
 //! Written from the clean-room specification `specs/qcom-sc8280xp`, 01 §2
-//! and §3. FreeBSD 15.2 has no driver for it.
+//! and §3, but for `SE_IRQ_EN`, which is where FreeBSD's
+//! sys/dev/iicbus/controller/qcom/geni_iic.c has it. FreeBSD 15.2 has no driver
+//! for the UART.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -40,12 +42,12 @@ const RX_FIFO: usize = 0x780;
 const RX_FIFO_STATUS: usize = 0x804;
 const RX_WATERMARK: usize = 0x810;
 /// `SE_IRQ_EN`: which sources reach the engine's interrupt line.
-const SE_IRQ_EN: usize = 0xe14;
+const SE_IRQ_EN: usize = 0xe1c;
 
 /// `UART_START_TX` and `UART_START_READ`: opcode 1 of either half.
 const CMD_START: u32 = 1 << 27;
-const CTRL_CANCEL: u32 = 1 << 1;
-const CTRL_ABORT: u32 = 1 << 2;
+const CTRL_CANCEL: u32 = 1 << 2;
+const CTRL_ABORT: u32 = 1 << 1;
 /// The words waiting in the receive FIFO.
 const RX_WORDS: u32 = 0x01ff_ffff;
 /// The last word waiting is the end of what came in one go, and how many of

@@ -8,7 +8,7 @@ Status: reference
   is off by default.
 - Boots `EFI/BOOT/BOOTAA64.EFI` from a USB stick's ESP and from SD (FreeBSD has no ACPI SDHC driver, so the root cannot be
   on SD without one).
-- UEFI `GetTime` is unsupported (use `ntpd_sync_on_start`, or the M41T11 RTC, [README.md §2.1](README.md)).
+- UEFI `GetTime` is unsupported (the time comes from the M41T11 clock, [README.md §2.1](README.md)).
   OpenBSD's `qcscm` gets an RTC offset through `uefisecapp`.
 - The EL1 kernel runs under Qualcomm's hypervisor, which owns stage 2 ([lessons.md](lessons.md)).
 - The BIOS *Hypervisor Settings* must be `Auto` or `Disabled` (`Enable` stops the ADSP fan service).
@@ -87,7 +87,7 @@ file is marked used). FreeBSD's `ext2fs` refuses an ext4 needing recovery; `debu
 - **The device tree** has every device of FreeBSD's `devinfo -v` (`dumps/freebsd/q8b-dmesg.txt`) but the 46 whose `_STA`
   says absent and those the kernel serves itself ([deviations](../../overview/deviations.md)). `uart0` is `UAR3`,
   attached but with no terminal; the console is `uart1` (`UARD`, `ttyu1`). FreeBSD's port attaches only `UARD`, as `uart0`.
-- **No driver:** GPU, sound, SD, USB-C, the fan and the clock (time starts at 1970).
+- **No driver:** GPU, sound, SD, USB-C and the fan.
 - **PCI addresses are not CPU addresses** (`_TRA` in each bridge's `_CRS`): PCI `0x40000000` is CPU `0x510000000` on
   segment 2 and `0x490000000` on segment 4. Using a BAR's value as a CPU address resets the SoC.
 - The ITS takes 20-bit device IDs and the NVMe is `0xa0100`, so the device table needs 64 KiB pages.

@@ -52,7 +52,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use devtree::ids::AcpiId;
 use irq::Filter;
 use regs::Bytes;
-use sched::{IrqCx, Sleepable, WaitQueue};
+use sched::{IrqCx, Sleepable};
 use sync::SpinLock;
 
 /// The register map (§2.2).
@@ -162,52 +162,7 @@ pub fn dividers(f_in: u64, target: u32) -> Option<(u32, u32, u32)> {
 /// The controller's 32-bit registers.
 pub use regs::Mmio32 as Words;
 
-/// How a transfer waits for its controller's interrupt.
-pub trait Wait: Send + Sync {
-    /// Sleeps until `cond` holds or `ns` nanoseconds pass; whether it
-    /// held. Whatever makes it true calls [`Wait::wake`].
-    fn wait(&self, s: &Sleepable, cond: &mut dyn FnMut() -> bool, ns: u64) -> bool;
-    /// Wakes a waiter (from the interrupt filter).
-    fn wake(&self);
-    /// Sleeps `ms` milliseconds (the bus-free check, which has no
-    /// interrupt).
-    fn sleep_ms(&self, s: &Sleepable, ms: u64);
-}
-
-/// The kernel's waits: a wait queue the filter wakes, and the timed sleep
-/// on it (FreeBSD's `mtx_sleep(sc, ..., hz)`).
-#[derive(Debug)]
-pub struct Kernel {
-    q: WaitQueue,
-}
-
-impl Kernel {
-    /// A queue nobody waits on yet.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            q: WaitQueue::new(),
-        }
-    }
-}
-
-impl Default for Kernel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Wait for Kernel {
-    fn wait(&self, s: &Sleepable, cond: &mut dyn FnMut() -> bool, ns: u64) -> bool {
-        bus::manager().wait_timeout(s, &self.q, cond, ns)
-    }
-    fn wake(&self) {
-        self.q.wake_all();
-    }
-    fn sleep_ms(&self, s: &Sleepable, ms: u64) {
-        bus::manager().sleep_ms(s, ms);
-    }
-}
+pub use bus::i2c::{Kernel, Wait};
 
 /// The interrupts a transfer waits on besides what it wants: the errors.
 /// The bus-hold timeout stays masked (§2.6).

@@ -29,10 +29,11 @@ Wi-Fi/Bluetooth (M.2 E-key slot; PCIe root ports 5, 6) and camera (`camss@ac5a00
 
 ### 2.1 RTC and I²C
 
-- ACPI's Time and Alarm device (`\_SB.PRTC`, `ACPI000E`) is disabled (`_STA` 0) and works only through Windows' PEP.
-  UEFI `GetTime` is unsupported. The real clock is an **ST M41T11 at `0x68`** on QUP 1 SE 4 (`\_SB.IC13`, `0xa90000`),
-  beside the MAC EEPROM at `0x50`. It has the DS1307's registers (century bits 0). ACPI does not describe it, so the
-  driver must declare it, and it must be available before mountroot's `inittodr`.
+- The clock is an **ST M41T11 at `0x68`** on QUP 1 SE 4 (`\_SB.IC13`, `0xa90000`), beside the MAC EEPROM at `0x50`. It has
+  the DS1307's registers (century bits 0) and keeps UTC. UEFI `GetTime` is unsupported.
+- ACPI's Time and Alarm Device `\_SB.IRTC` (`ACPI000E`) reads and sets it (`_GRT`, `_SRT`, years 2000 to 2099) through a
+  `GenericSerialBus` region on `IC13`. AbyssBSD uses that: `geniiic` for the bus, `acpi_tad` for the clock. A second such
+  device, `\_SB.PRTC`, is disabled (`_STA` 0) and works only through Windows' PEP.
 - UEFI leaves the I²C engine's clocks on (GCC vote `0x52008`), the I²C protocol firmware loaded (`GENI_FW_REVISION_RO`
   `0x303`) and a 400 kHz bus (divider 2, SCL counters `0x00503018`). **I²C FIFO packing is MSB first** (`0xff` per byte);
   the UART's LSB-first `0x0f` bit-reverses every byte.

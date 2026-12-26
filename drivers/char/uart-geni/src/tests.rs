@@ -145,7 +145,8 @@ impl Registers for &Model {
                 }
             }
             M_CMD_CTRL => {
-                if s.sender == Sender::StuckOnce {
+                // Cancel is bit 2; bit 1 aborts.
+                if s.sender == Sender::StuckOnce && v == 1 << 2 {
                     s.sender = Sender::Works;
                 }
             }
