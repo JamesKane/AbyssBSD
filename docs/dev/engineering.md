@@ -10,8 +10,9 @@ The rules for code in this repository.
   **Swift is approved for userland applications** anywhere in the tree (SwiftPM, Swift 6.4, the rules
   of `desktop/otorongo/CLAUDE.md`: swift-testing, tests under a second, green on Linux and FreeBSD,
   formats parsed as bytes). Swift dependencies are listed in `desktop/otorongo/LICENSES.md` before
-  they are added. `desktop/otorongo/` has its own `CLAUDE.md`, which governs it; `installer/` is
-  built over its packages. Where rules differ, the stricter wins.
+  they are added. `desktop/otorongo/` is Otorongo, a separate project held as a git submodule, with
+  its own licence and its own `CLAUDE.md`, which governs it; `installer/` is ours, built over its
+  packages. Where rules differ, the stricter wins.
 - **Rust edition 2024 on a pinned stable toolchain** (`rust-toolchain.toml`). No nightly features.
   The pin moves deliberately, in its own commit. Allowing a nightly feature needs a written
   justification.

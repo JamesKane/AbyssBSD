@@ -32,6 +32,11 @@ if [ ! -e "$trees/freebsd-src" ]; then
 	fi
 fi
 
+# The desktop is a submodule (Otorongo); installer/ and tools/swift-cross build from it.
+# While this checkout's configuration names a local copy of it, git needs leave to clone from a path.
+git -C "$trees/$name" -c protocol.file.allow=always submodule update --init --quiet ||
+	echo "new-worktree: desktop/otorongo is not checked out: run \`git -c protocol.file.allow=always submodule update --init\` there" >&2
+
 # The memory disk is not in git. Where the file system can, the copy shares blocks.
 if [ -d "$main/build/dist" ]; then
 	mkdir -p "$trees/$name/build"

@@ -1,6 +1,0 @@
-
-ready
-chose=/etc/passwd
-args: 
-gtk chooser: ok (/var/tmp/oto-gc-26995/chooser-wrap)
-RESULT gtkchooser rc=0 secs=52

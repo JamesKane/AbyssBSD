@@ -1,2 +1,0 @@
-AbyssBSD 0.0.0 (arm64, 15.2-RELEASE ABI)
-

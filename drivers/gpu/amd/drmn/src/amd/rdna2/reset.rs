@@ -10,6 +10,11 @@
 //! and the DMA engine. The jobs that were in flight count as finished, the
 //! contexts they were of end, and every context reads that a reset happened.
 //! New jobs wait until the chip is built again.
+//!
+//! A chip with memory of its own loses what was in it. Clients' page tables
+//! are written again from the driver's copies, every context there was ends
+//! (its buffers' contents are gone), and the card's screen, which is turned off
+//! before, is set up and shown again after.
 
 use core::sync::atomic::Ordering;
 
@@ -20,7 +25,7 @@ use amdgpu::rdna2::smu;
 use amdgpu::regs::Window;
 use amdgpu::vbios::Image;
 
-use super::{Amd, Bar5, GFX_STARTING, part};
+use super::{Amd, Bar5, GFX_FAILED, GFX_STARTING, part};
 
 /// `BIOS_SCRATCH_3` (BAR5 byte `0x13c`): bit 29 says the graphics engine is
 /// hung while a reset runs (10 section 3.1).
@@ -120,19 +125,55 @@ impl Amd {
     ///
     /// # Errors
     ///
-    /// `EBUSY` if a reset is running, or if programs have buffers in a card's
-    /// memory, which would be lost; `ENXIO` without the video BIOS or the
-    /// power management firmware; `EIO` if the chip does not come back.
+    /// `EBUSY` if a reset is running, or the display is being set; `ENXIO`
+    /// without the video BIOS or the power management firmware; `EIO` if the
+    /// chip does not come back. That of a firmware file which is not there:
+    /// nothing is touched then.
     pub(crate) fn chip_reset(&self, s: &sched::Sleepable) -> Result<(), Errno> {
-        if self.node.lock().is_some() || self.screen.lock().is_some() {
-            self.log(format_args!("chip reset: not with a card's render node"));
-            return Err(Errno::EBUSY);
-        }
         if self.reset_busy.swap(true, Ordering::AcqRel) {
             return Err(Errno::EBUSY);
         }
-        let r = self.chip_reset_run(s);
+        let r = self.reset_with_screen(s);
         self.reset_busy.store(false, Ordering::Release);
+        r
+    }
+
+    fn reset_with_screen(&self, s: &sched::Sleepable) -> Result<(), Errno> {
+        let gpu = self.gpu()?;
+        if part(&gpu) == Part::Navi22 {
+            let image = self.vbios_image().and_then(|v| Image::parse(v).ok());
+            if image.is_none() {
+                self.log(format_args!("chip reset: no video BIOS; not resetting"));
+                return Err(Errno::ENXIO);
+            }
+            for name in self.firmware_names(&gpu) {
+                drm::read_firmware(s, &name).inspect_err(|e| {
+                    self.log(format_args!("chip reset: {name} not read: {e:?}"));
+                })?;
+            }
+        }
+        let began = sched::now_ns();
+        let screen = self.screen.lock().clone();
+        if let Some(screen) = &screen {
+            if !screen.leave(s, self, &gpu) {
+                self.log(format_args!("chip reset: the display is busy"));
+                return Err(Errno::EBUSY);
+            }
+            self.free_waiters(s);
+        }
+        let r = self.chip_reset_run(s);
+        if let Some(screen) = screen {
+            // It is what the microcontroller's firmware is loaded by.
+            if self.psp.lock().is_some() {
+                screen.come_back(s, self, &gpu);
+            } else {
+                self.log(format_args!("chip reset: the display stays off"));
+            }
+        }
+        self.log(format_args!(
+            "chip reset: took {} ms",
+            sched::now_ns().saturating_sub(began) / 1_000_000
+        ));
         r
     }
 
@@ -168,6 +209,10 @@ impl Amd {
             .get_or_insert_with(|| amdgpu::rdna2::gmc::memory_layout(&w));
         // New work waits until the graphics block is built again.
         self.gfx_state.store(GFX_STARTING, Ordering::Release);
+        if part == Part::Navi22 {
+            // No one is at its memory after this.
+            self.window.close(s);
+        }
         // 1. The engines' state goes: nothing the driver holds of them is
         //    valid after the reset (the rings' memory is, but the queues are
         //    not mapped). The contexts whose jobs go with it are told first of
@@ -210,7 +255,7 @@ impl Amd {
         gpu.pci().restore_state(&saved);
         if !taken || (part == Part::Navi22 && !self.is_bootloader_back(&gpu)) {
             self.log(format_args!("chip reset: it did not happen"));
-            self.gfx_state.store(3, Ordering::Release);
+            self.gfx_state.store(GFX_FAILED, Ordering::Release);
             return Err(Errno::EIO);
         }
         if part == Part::Navi22 {
@@ -236,8 +281,7 @@ impl Amd {
             w.read32(CONFIG_MEMSIZE)
         ));
         if !back {
-            self.gfx_state
-                .store(3, core::sync::atomic::Ordering::Release);
+            self.gfx_state.store(GFX_FAILED, Ordering::Release);
             return Err(Errno::EIO);
         }
         amdgpu::rdna2::gmc::set_memory_layout(&w, &layout);
@@ -248,7 +292,7 @@ impl Amd {
             && part == Part::Navi22
         {
             // Its memory does not work without.
-            self.gfx_state.store(3, Ordering::Release);
+            self.gfx_state.store(GFX_FAILED, Ordering::Release);
             return Err(e);
         }
         if part == Part::Navi22 {
@@ -259,12 +303,15 @@ impl Amd {
         //    handler, in the order of 10 section 8.
         self.hdp_ready
             .store(false, core::sync::atomic::Ordering::Release);
+        if part == Part::Navi22 {
+            // The memory holds anything, the table there too.
+            super::clear_gart(&gpu);
+        }
         if self.hubs_up().is_err() {
             self.log(format_args!(
                 "chip reset: the translation hubs did not come up"
             ));
-            self.gfx_state
-                .store(3, core::sync::atomic::Ordering::Release);
+            self.gfx_state.store(GFX_FAILED, Ordering::Release);
             return Err(Errno::EIO);
         }
         if !self
@@ -287,22 +334,42 @@ impl Amd {
             self.log(format_args!(
                 "chip reset: the security processor did not come up"
             ));
-            self.gfx_state
-                .store(3, core::sync::atomic::Ordering::Release);
+            self.gfx_state.store(GFX_FAILED, Ordering::Release);
             return Err(Errno::EIO);
         }
         self.gc_load(s);
+        // The memory is trained: whoever changes a page table writes it there
+        // again, and then all that were are written.
+        let lost = part == Part::Navi22;
+        if lost {
+            self.window.open();
+            if let Some(r) = &interface {
+                let mut clients = 0;
+                r.each_space(|space| {
+                    space.rewrite();
+                    clients += 1;
+                });
+                self.log(format_args!(
+                    "chip reset: page tables of {clients} clients written again; every context \
+                     ends"
+                ));
+            }
+            super::gcring::tables_written(&gpu);
+        }
         // 8. The graphics ring, the compute queues and the DMA engine.
         let up = self.start_gfx(s);
         if let Some(r) = &interface {
-            r.rebuilt(false);
+            r.rebuilt(lost);
         }
         self.gfx_state
-            .store(if up { 2 } else { 3 }, Ordering::Release);
+            .store(if up { 2 } else { GFX_FAILED }, Ordering::Release);
         self.log(format_args!(
             "chip reset: the graphics block is {}",
             if up { "up" } else { "NOT up" }
         ));
+        if part == Part::Navi22 {
+            return if up { Ok(()) } else { Err(Errno::EIO) };
+        }
         // 9. The display, last: do the frames still arrive?
         let before = self.irq.frames();
         pause(200_000);

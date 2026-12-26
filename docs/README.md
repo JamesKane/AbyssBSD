@@ -44,7 +44,7 @@ carry no history: git has it.
 | Graphics | [overview](graphics/overview.md), [Sky1 display](graphics/sky1-display.md), [panthor](graphics/panthor.md), [Radeon](graphics/radeon.md), [Southern Islands](graphics/southern-islands.md), [Intel UHD 630](graphics/intel-uhd630.md) |
 | System | [installing](system/installing.md), [loader and installer](system/installer.md), [boot splash](system/boot-splash.md), [Swift](system/swift.md) |
 
-The desktop, Otorongo, is documented in `desktop/otorongo/docs/`.
+The desktop, Otorongo, is a separate project (a git submodule at `desktop/otorongo/`), documented in its own `docs/`.
 
 ## Designed, not built
 

@@ -40,7 +40,9 @@ impl Sigio {
         }
         let me = Process::current().ok_or(Errno::ESRCH)?;
         let owner = if pgid > 0 {
-            let p = crate::proc::find(pgid).ok_or(Errno::ESRCH)?;
+            let p = crate::proc::find(pgid)
+                .filter(|p| !p.is_leaving())
+                .ok_or(Errno::ESRCH)?;
             // No owner in another session.
             if p.sid() != me.sid() {
                 return Err(Errno::EPERM);
@@ -48,11 +50,7 @@ impl Sigio {
             Owner::Process(pgid)
         } else {
             let g = pgid.checked_neg().ok_or(Errno::ESRCH)?;
-            let member = crate::proc::all()
-                .into_iter()
-                .find(|p| p.pgid() == g && !p.has_exited())
-                .ok_or(Errno::ESRCH)?;
-            if member.sid() != me.sid() {
+            if crate::proc::session_of(g).ok_or(Errno::ESRCH)? != me.sid() {
                 return Err(Errno::EPERM);
             }
             Owner::Group(g)
@@ -107,9 +105,9 @@ impl Sigio {
                 }
             }
             Owner::Group(g) => {
-                for p in crate::proc::all()
+                for p in crate::proc::group(g)
                     .iter()
-                    .filter(|p| p.pgid() == g && !p.has_exited() && may(p))
+                    .filter(|p| !p.has_exited() && may(p))
                 {
                     let _ = super::post(p, info);
                 }

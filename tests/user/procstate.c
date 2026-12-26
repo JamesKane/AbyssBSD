@@ -292,6 +292,26 @@ flags(void)
 	(void)waitpid(pid, &status, 0);
 }
 
+/* wait6's siginfo has the whole of an exit's code, and whose it was. */
+static void
+siginfo(void)
+{
+	siginfo_t si;
+	pid_t pid;
+	int st;
+
+	if ((pid = fork()) == 0) {
+		(void)seteuid(1001);
+		_exit(0x5a5a5a5a);
+	}
+	memset(&si, 0, sizeof(si));
+	check("wait6", wait6(P_PID, pid, &st, WEXITED, NULL, &si), pid);
+	check("the status", WEXITSTATUS(st), 0x5a);
+	check("si_status", si.si_status, 0x5a5a5a5a);
+	check("si_uid", si.si_uid, 1001);
+	check("si_pid", si.si_pid, pid);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -309,6 +329,7 @@ main(int argc, char **argv)
 	reaper();
 	notes();
 	signals();
+	siginfo();
 	if (!failed)
 		printf("procstate: ok\n");
 	return (failed);

@@ -1,5 +1,0 @@
-
-ready
-chose=/etc/passwd
-args: 
-gtk chooser: ok (/var/tmp/oto-gc-15546/chooser-wrap)

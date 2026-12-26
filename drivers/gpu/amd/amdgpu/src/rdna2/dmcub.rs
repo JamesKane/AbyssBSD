@@ -363,6 +363,19 @@ pub fn set_pixel_clock(clock_100hz: u32, crtc: u8) -> [u8; 20] {
     b
 }
 
+/// The command that sets up what the display's pipes share, as after a reset:
+/// power gating of the first pipe, with `ATOM_INIT` (`dcn10_bios_golden_init`,
+/// `enable_disp_power_gating_dmcub`).
+#[must_use]
+pub fn initialise_pipes() -> [u8; 8] {
+    const VBIOS_PIPE_POWER: u8 = 3;
+    const INIT: u8 = 7;
+    let mut b = [0u8; 8];
+    put(&mut b, 0, header(CMD_VBIOS, VBIOS_PIPE_POWER, false, 4));
+    b[5] = INIT;
+    b
+}
+
 /// Subtype: the physical-layer transmitter control.
 pub const VBIOS_TRANSMITTER: u8 = 1;
 /// Subtype: the digital encoder control.
@@ -853,6 +866,11 @@ mod tests {
         assert_eq!(u32::from_le_bytes([c[4], c[5], c[6], c[7]]), 742_500);
         assert_eq!(&c[8..14], [0x14, 0x1e, 3, 0, 0, 0]);
         assert!(c[14..].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn the_pipes_are_initialised_by_the_firsts_power() {
+        assert_eq!(initialise_pipes(), [128, 3, 0, 4, 0, 7, 0, 0]);
     }
 
     #[test]

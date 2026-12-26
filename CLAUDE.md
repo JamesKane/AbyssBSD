@@ -32,12 +32,16 @@ that runs unmodified FreeBSD userland. Read `docs/overview/roadmap.md` for the c
 
 - **Languages** (owner, 2026-12-20): the kernel, loader, modules and build tools are Rust, and the hard rules above
   apply to them. **Swift is approved for userland applications** anywhere in the tree (SwiftPM packages, Swift 6.4,
-  the rules of `desktop/otorongo/CLAUDE.md`: swift-testing, tests under a second, green on Linux and FreeBSD, formats
+  Otorongo's rules, `desktop/otorongo/CLAUDE.md`: swift-testing, tests under a second, green on Linux and FreeBSD, formats
   parsed as bytes). "No external crates" is about Cargo; Swift dependencies are listed in
   `desktop/otorongo/LICENSES.md` before they are added.
-- **`desktop/otorongo/`** is the desktop, with its own `CLAUDE.md`, which governs it. **`installer/`** is the
-  installer, over Otorongo's packages (`docs/system/installer.md` §4).
-- Where the two differ, the stricter rule wins: **never consult GPL code**, anywhere in the repository.
+- **`desktop/otorongo/`** is the desktop, **Otorongo: its own project and repository**, held here as a git
+  submodule (its own licence, history and `CLAUDE.md`, which governs it). A change to it is a commit in that
+  repository, then a commit here that moves the submodule; never edit it as part of an AbyssBSD commit. A fresh
+  clone or worktree needs `git submodule update --init`. Nothing in Otorongo may depend on this tree.
+- **`installer/`** is the Abyss Installer, ours, over Otorongo's packages (`docs/system/installer.md` §4).
+  `tools/swift-cross/` is ours too: the Swift toolchain for the OS, and the OS's packaging of the desktop.
+- **Never consult GPL code**, anywhere in the repository or in Otorongo.
 - Documents in `docs/` describe what is built or designed, in the present tense, with no history or progress
   logs (`docs/README.md`).
 - `docs/hardware/` holds the board ground truth (`orangepi-6-plus/`, `radxa-dragon-q8b/`), copied from the

@@ -14,7 +14,7 @@
 //!
 //! At attach nothing is written to the GPU, no bus mastering is turned on,
 //! and the display (which firmware set up and `gop-kms` keeps showing) is not
-//! touched. A chip it does not know, or a device that does not answer, is
+//! touched: that is for the start, unless `hw.drmn.kms` is 0. A chip it does not know, or a device that does not answer, is
 //! declined (the node stays in the tree without a driver).
 
 #![no_std]
@@ -66,7 +66,7 @@ fn read_tunables() {
 #[derive(Debug)]
 enum Backend {
     Amd(Arc<amd::rdna2::Amd>),
-    /// A Navi 22: the same device, started by hand.
+    /// A Navi 22: the same device, with more to start.
     Navi(Arc<amd::rdna2::Amd>),
     /// A Southern Islands part.
     SouthernIslands {
@@ -150,7 +150,7 @@ impl Driver for Drmn {
                 Some(id) => {
                     log(format_args!(
                         "AMD GPU 1002:{:04x} (revision {:02x}), {} MiB of video memory, \
-                         platform security processor {}; no driver beyond this yet",
+                         platform security processor {}",
                         id.device,
                         id.revision,
                         id.vram_mib,
@@ -162,7 +162,7 @@ impl Driver for Drmn {
                             amd::rdna2::Amd::new(name, registers.0.clone(), me.clone())
                         });
                         // Logged if it fails; the triggers then refuse.
-                        let _ = amd::navi::discover(&navi);
+                        let _ = navi.discover();
                         return Ok(Self {
                             backend: Backend::Navi(navi),
                         });
@@ -187,7 +187,7 @@ impl Driver for Drmn {
         if KMS.load(core::sync::atomic::Ordering::Relaxed) {
             match &self.backend {
                 Backend::Amd(a) => a.register_kms(cx.sleepable()),
-                Backend::Navi(_) => {}
+                Backend::Navi(a) => a.start_card(cx.sleepable()),
                 Backend::SouthernIslands { engines, .. } => engines.start(cx.sleepable()),
             }
         }

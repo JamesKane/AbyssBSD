@@ -39,7 +39,7 @@ Then as your own user (`sh` or `bash`; the tree pins its own toolchain):
 ```sh
 rustup-init -y --default-toolchain none
 . "$HOME/.cargo/env"
-git clone https://github.com/JamesKane/AbyssBSD.git abyss
+git clone --recurse-submodules https://github.com/JamesKane/AbyssBSD.git abyss
 cd abyss
 cargo xtask image --arch x86_64 --release --root release
 ```

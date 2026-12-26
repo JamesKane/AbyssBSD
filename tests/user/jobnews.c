@@ -8,7 +8,10 @@
  * thread has stopped, one waiting for its vfork child included; a
  * continue only of a stop that was complete; neither the continue nor
  * its SIGCHLD once another stop signal was sent; and nothing of the
- * continue that SIGKILL makes.
+ * continue that SIGKILL makes. And what orphans a process group
+ * (kern_proc.c): not its making, so the terminal's stop signal stops the
+ * leader of a new session; but its only member with a parent outside
+ * leaving it, for another group too. Stopped members are then hung up.
  *
  * Exits 0 when every check holds; prints each one that fails.
  */
@@ -95,12 +98,13 @@ look(pid_t pid, int *running)
 	return (kp[0].ki_flag);
 }
 
+/* Until it is stopping, and all but its reading thread have stopped. */
 static void
 until_stopping(pid_t pid)
 {
 	int running;
 
-	while ((look(pid, &running) & P_STOPPED_SIG) == 0)
+	while ((look(pid, &running) & P_STOPPED_SIG) == 0 || running > 1)
 		nanosleep(&tick, NULL);
 }
 
@@ -191,18 +195,35 @@ busy(void)
 	return (pid);
 }
 
+/* One of those being stopped, its read not over. */
+static pid_t
+stopping(void)
+{
+	pid_t pid;
+	int running;
+
+	for (int i = 0; i < 20; i++) {
+		pid = busy();
+		CHECK(kill(pid, SIGTSTP) == 0);
+		until_stopping(pid);
+		(void)look(pid, &running);
+		if (running == 1)
+			return (pid);
+		/* The read ended first. */
+		end(pid);
+	}
+	CHECK(!"a read that outlasts the stop signal");
+	exit(1);
+}
+
 /* A stop is reported once every thread has stopped. */
 static void
 last_thread(void)
 {
-	pid_t pid = busy();
+	pid_t pid = stopping();
 	int running, st;
 
-	CHECK(kill(pid, SIGTSTP) == 0);
-	until_stopping(pid);
-	st = news(pid, WUNTRACED | WNOWAIT);
-	(void)look(pid, &running);
-	CHECK(running == 1 && st == -1);
+	CHECK(news(pid, WUNTRACED | WNOWAIT) == -1);
 	CHECK(waitpid(pid, &st, WUNTRACED) == pid && WIFSTOPPED(st) &&
 	    WSTOPSIG(st) == SIGTSTP);
 	CHECK((look(pid, &running) & P_STOPPED_SIG) != 0 && running == 0);
@@ -214,14 +235,10 @@ last_thread(void)
 static void
 in_progress(void)
 {
-	pid_t pid = busy();
-	int n, running;
+	pid_t pid = stopping();
+	int n;
 
-	CHECK(kill(pid, SIGTSTP) == 0);
-	until_stopping(pid);
 	n = atomic_load(&shared->reads);
-	(void)look(pid, &running);
-	CHECK(running == 1);
 	CHECK(kill(pid, SIGCONT) == 0);
 	CHECK(news(pid, WCONTINUED | WUNTRACED) == -1);
 	CHECK(sigchld() == 0);
@@ -324,6 +341,84 @@ vforking(void)
 	end(pid);
 }
 
+/* The leader of a new session stops as any process does. */
+static void
+new_session(void)
+{
+	pid_t pid;
+	int status = 0;
+
+	shared->go = 0;
+	if ((pid = fork()) == 0) {
+		if (setsid() != getpid())
+			_exit(1);
+		shared->go = 1;
+		for (;;)
+			nanosleep(&tick, NULL);
+	}
+	while (shared->go == 0)
+		nanosleep(&tick, NULL);
+	CHECK(kill(pid, SIGTSTP) == 0);
+	for (int i = 0; i < 1000 && status == 0; i++) {
+		CHECK(waitpid(pid, &status, WUNTRACED | WNOHANG) != -1);
+		nanosleep(&tick, NULL);
+	}
+	CHECK(WIFSTOPPED(status) && WSTOPSIG(status) == SIGTSTP);
+	end(pid);
+}
+
+static volatile sig_atomic_t hangups;
+
+static void
+on_hangup(int sig)
+{
+	(void)sig;
+	hangups++;
+}
+
+/*
+ * A leader leaves its group, with a stopped child in it. It is hung up with
+ * the child, as it is moved only after (doenterpgrp).
+ */
+static void
+left_behind(void)
+{
+	pid_t leader, pid;
+	int status;
+
+	if ((leader = fork()) == 0) {
+		alarm(20);
+		if (setpgid(0, 0) != 0)
+			_exit(1);
+		if ((pid = fork()) == 0) {
+			for (;;)
+				nanosleep(&tick, NULL);
+		}
+		/* The child, forked before, has the default. */
+		signal(SIGHUP, on_hangup);
+		if (kill(pid, SIGSTOP) != 0 ||
+		    waitpid(pid, &status, WUNTRACED) != pid ||
+		    !WIFSTOPPED(status))
+			_exit(2);
+		if (setpgid(0, getpgid(getppid())) != 0)
+			_exit(3);
+		if (hangups != 1)
+			_exit(6);
+		for (int i = 0; i < 1000; i++) {
+			if (waitpid(pid, &status, WNOHANG) == pid)
+				_exit(WIFSIGNALED(status) &&
+				    WTERMSIG(status) == SIGHUP ? 0 : 4);
+			nanosleep(&tick, NULL);
+		}
+		kill(pid, SIGKILL);
+		_exit(5);
+	}
+	CHECK(waitpid(leader, &status, 0) == leader);
+	if (status != 0)
+		printf("jobnews: left_behind: %#x\n", status);
+	CHECK(status == 0);
+}
+
 #define	RUN(f) do {							\
 	printf("jobnews: %s\n", #f);					\
 	f;								\
@@ -347,6 +442,8 @@ main(void)
 	RUN(last_thread());
 	RUN(in_progress());
 	RUN(vforking());
+	RUN(new_session());
+	RUN(left_behind());
 	if (failures != 0) {
 		printf("jobnews: %d failed\n", failures);
 		return (1);

@@ -907,9 +907,9 @@ pub(crate) fn ktrace(
         return error;
     }
     let ret = if pid < 0 {
-        let members: Vec<_> = crate::proc::all()
+        let members: Vec<_> = crate::proc::group(pid.checked_neg().ok_or(Errno::ESRCH)?)
             .into_iter()
-            .filter(|p| p.pgid() == -pid && !p.is_zombie())
+            .filter(|p| !p.is_zombie())
             .collect();
         if members.is_empty() {
             return Err(Errno::ESRCH);

@@ -81,7 +81,6 @@ const COMPONENTS: &[(&str, &str)] = &[
     ("lib/", "Libraries (formats, protocols, ABI)"),
     ("boot/", "Boot loader"),
     ("modules/", "Loadable modules"),
-    ("desktop/otorongo/", "Desktop (Otorongo)"),
     ("installer/", "Installer"),
     ("ports/", "Ports (patches to other projects)"),
     ("docs/hardware/", "Board notes (bring-up scripts)"),
@@ -143,16 +142,6 @@ const UNHEADED: &[(&str, Provenance, &str)] = &[
         "FreeBSD ports (lang/swift6)",
     ),
     (
-        "desktop/otorongo/docs/d3/amd64/chord.py",
-        Provenance::Original,
-        "",
-    ),
-    (
-        "desktop/otorongo/docs/d3/amd64/qmp.py",
-        Provenance::Original,
-        "",
-    ),
-    (
         "tests/graphics/venus/compute_spv.h",
         Provenance::Generated,
         "SPIR-V of compute.comp",
@@ -161,21 +150,6 @@ const UNHEADED: &[(&str, Provenance, &str)] = &[
         "tests/graphics/panthor/libdrm-platform/patch-xf86drm.c",
         Provenance::Derived,
         "libdrm",
-    ),
-    (
-        "desktop/otorongo/Packages/otorongo-text/Sources/OtoTextModel/BidiData.swift",
-        Provenance::Generated,
-        "The Unicode Character Database (gen-bidi-tables.py)",
-    ),
-    (
-        "desktop/otorongo/Packages/otorongo-appkit/Sources/AppKit/NSApplication.swift",
-        Provenance::Original,
-        "",
-    ),
-    (
-        "desktop/otorongo/spikes/objc-interop/native/main.swift",
-        Provenance::Original,
-        "",
     ),
     (
         "ports/graphics/libdrm/files/patch-libsync.h",

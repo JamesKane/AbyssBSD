@@ -512,7 +512,7 @@ pub(super) fn rtprio(function: u64, pid: u64, rtp: u64) -> SysResult {
     let target = if pid == 0 {
         Arc::clone(&me)
     } else {
-        crate::proc::find(pid).ok_or(Errno::ESRCH)?
+        crate::proc::find_living(pid).ok_or(Errno::ESRCH)?
     };
     match function {
         RTP_LOOKUP => {

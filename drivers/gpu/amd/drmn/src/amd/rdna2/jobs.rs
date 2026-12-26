@@ -250,6 +250,17 @@ impl Amd {
         }
     }
 
+    /// Goes in to a card's memory, for work of the engines. It waits for a chip
+    /// that is being reset, and not for one that did not come back.
+    fn go_in(&self) -> Result<crate::amd::gate::Pass<'_>, Held> {
+        self.window
+            .enter()
+            .ok_or_else(|| match self.gfx_state.load(Ordering::Acquire) {
+                super::GFX_FAILED => Held::Failed(Errno::ENXIO),
+                _ => Held::Later,
+            })
+    }
+
     /// Takes the rings away for a reset of the chip, with [`GFX_STARTING`]
     /// set: no job is put on them any more. What was on them, and the last job
     /// that each engine finished.
@@ -289,6 +300,7 @@ impl Amd {
         fill: impl FnOnce(&mut amdgpu::rdna2::sdma::Packets),
     ) -> Result<(Engine, u32), Held> {
         let gpu = self.gpu().map_err(Held::Failed)?;
+        let _inside = self.go_in()?;
         tables_written(&gpu);
         let mut g = self.sdma_lock();
         self.takes_jobs()?;
@@ -536,6 +548,13 @@ fn named(job: &Job<'_, Place>) -> (u32, usize, u64) {
     (u32::try_from(slot).unwrap_or(0) + 1, slot, root)
 }
 
+impl ClientSpace {
+    /// Writes its page tables again, after a reset that lost them.
+    pub(super) fn rewrite(&self) {
+        self.space.tables().rewrite();
+    }
+}
+
 impl Chip for Amd {
     type Space = ClientSpace;
     type Place = Place;
@@ -642,12 +661,11 @@ impl Chip for Amd {
     }
 
     fn reset_chip(&self) -> Result<(), Errno> {
-        // A card's memory is lost with it, clients' page tables too, which
-        // are not written again.
-        if self.is_navi() {
-            return Err(Errno::EOPNOTSUPP);
-        }
         self.chip_reset_trigger()
+    }
+
+    fn window(&self) -> Option<impl Sized + '_> {
+        self.window.enter()
     }
 
     fn aperture(&self) -> Result<Arc<Aperture>, Errno> {
@@ -660,7 +678,7 @@ impl Chip for Amd {
         let layout = layout(super::part(&gpu));
         let at = layout.tables + slot as u64 * layout.pool;
         let count = usize::try_from(layout.pool / 4096).map_err(|_| Errno::ENOMEM)?;
-        let tables = VramTables::new(gpu, phys, at, count);
+        let tables = VramTables::new(gpu, Arc::clone(&self.window), phys, at, count);
         let space = if self.is_navi() {
             Space::with_large_entries(tables)
         } else {
@@ -754,6 +772,7 @@ impl Chip for Amd {
 
     fn submit(&self, job: &Job<'_, Place>) -> Result<Submitted, Held> {
         let gpu = self.gpu().map_err(Held::Failed)?;
+        let _inside = self.go_in()?;
         // What the processor wrote to a card's memory, before the job reads it
         // (`amdgpu_ib_schedule`'s flush).
         if super::part(&gpu) == Part::Navi22 {
@@ -793,6 +812,7 @@ impl Chip for Amd {
         if to.is_empty() || to.len() > gart::COPY_PAGES {
             return Err(Held::Failed(Errno::EINVAL));
         }
+        let _inside = self.go_in()?;
         gart::map_pages(&gpu, gart::COPY, to.iter().map(|f| Some(f.0 * 4096)));
         let bytes = u32::try_from(to.len() * 4096).unwrap_or(0);
         let from = super::video_memory(&gpu) + from;
@@ -802,7 +822,8 @@ impl Chip for Amd {
     }
 
     fn end_copy(&self) {
-        if let Ok(gpu) = self.gpu() {
+        // A reset clears them too.
+        if let (Ok(gpu), Some(_inside)) = (self.gpu(), self.window.enter()) {
             let none = core::iter::repeat_n(None, gart::COPY_PAGES);
             gart::map_pages(&gpu, gart::COPY, none);
         }

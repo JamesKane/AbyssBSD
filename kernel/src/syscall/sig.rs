@@ -238,7 +238,6 @@ pub(super) fn sigaltstack(frame: &TrapFrame, ss: u64, oss: u64) -> SysResult {
     Ok(0)
 }
 
-/// Sends `sig` (0: only checks) to `target`.
 /// Sends `sig` from `me` to `target` if `me` may (`p_cansignal`); 0 only
 /// checks.
 fn send(
@@ -258,7 +257,7 @@ fn send(
 /// init and the caller (-1), or group `-pid`. In capability mode, only
 /// the caller itself. A group or broadcast with no process to send to is
 /// `ESRCH`, or `EPERM` if every one found refused (`killpg1`).
-pub(super) fn kill(pid: u64, signum: u64) -> SysResult {
+pub(super) fn kill(s: &Sleepable, pid: u64, signum: u64) -> SysResult {
     let me = process()?;
     let pid = int(pid);
     if pid != me.pid() {
@@ -280,15 +279,21 @@ pub(super) fn kill(pid: u64, signum: u64) -> SysResult {
         return Ok(0);
     }
     let cred = me.cred();
-    let targets: alloc::vec::Vec<_> = crate::proc::all()
-        .into_iter()
-        .filter(|p| match pid {
-            // Only those in the caller's jail or below.
-            -1 => p.pid() > 1 && p.pid() != me.pid() && cred.prison_check(&p.cred()).is_ok(),
-            0 => p.pgid() == me.pgid(),
-            g => p.pgid() == -g,
-        })
-        .collect();
+    let group = match pid {
+        -1 => None,
+        0 => Some(me.pgid()),
+        g => Some(g.checked_neg().ok_or(Errno::ESRCH)?),
+    };
+    // No child escapes the signal, forked as it is sent.
+    let _hold = group.map(|g| crate::proc::GroupHold::signal(s, g));
+    let targets: alloc::vec::Vec<_> = match group {
+        // Only those in the caller's jail or below.
+        None => crate::proc::all()
+            .into_iter()
+            .filter(|p| p.pid() > 1 && p.pid() != me.pid() && cred.prison_check(&p.cred()).is_ok())
+            .collect(),
+        Some(g) => crate::proc::group(g),
+    };
     if pid != -1 && targets.is_empty() {
         return Err(Errno::ESRCH);
     }

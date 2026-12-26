@@ -683,7 +683,7 @@ fn kcmp_process(me: &Arc<Process>, pid: i32) -> Result<Arc<Process>, Errno> {
         return Ok(Arc::clone(me));
     }
     let p = crate::proc::find(pid).ok_or(Errno::ESRCH)?;
-    if p.has_exited() {
+    if p.is_leaving() {
         return Err(Errno::ESRCH);
     }
     me.can_debug(&p)?;

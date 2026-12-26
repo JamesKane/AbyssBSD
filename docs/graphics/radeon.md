@@ -165,7 +165,7 @@ Tests: `tests/graphics/amd{render,sync,prime,vram,hang}.c`, `kmsflip.c`; capture
 
 ## 13. Navi 22
 
-The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and starts nothing: the display stays the firmware framebuffer's, and no bus mastering is on. **Programs draw with the card (Mesa `radeonsi`), started by hand; the picture goes dark in the start, and further triggers bring the console back on a DisplayPort monitor. A last one makes it a graphics card with a screen for programs, on which Sway runs.**
+The same generation with a memory of its own (12,272 MiB of GDDR6). It is the same device to the driver (`rdna2::Amd`); `amdgpu/src/rdna2/part.rs` says which chip it is, and `amdgpu/src/navi`, `drmn/src/amd/rdna2/navi.rs` hold what only this one has. At attach the driver reads its discovery table and changes nothing. **Its start then makes it a graphics card with a DisplayPort screen, on which Sway runs (Mesa `radeonsi`); the picture is dark for part of the start. Started by a trigger this ran on the card; the start by itself has not yet.**
 
 | Block | Against the Radeon 610M |
 |---|---|
@@ -176,11 +176,24 @@ The same generation with a memory of its own (12,272 MiB of GDDR6). It is the sa
 | Security processor (11.0.11) | same mailbox; the driver may have to load its operating system |
 | Power firmware (11.0.11) | loaded by the driver; its own mailbox and message numbers |
 
-Register lists come from AMD's headers and are read only if the chip's discovery table gives the segment bases they were computed from. `dev.drmn.<unit>.{bus,host_path,interrupts,security,power,memory_hub,display,graphics}` each log one group; `vbios_dump` logs the video BIOS.
+Register lists come from AMD's headers and are read only if the chip's discovery table gives the segment bases they were computed from. `dev.drmn.<unit>.{bus,host_path,interrupts,security,power,memory_hub,display,graphics}` each log one group; `vbios_dump` logs the video BIOS, `blocks` what the discovery table lists.
 
 As the firmware leaves the card (`tests/corpus/z690a/abyssbsd/navi22-as-found.txt`): the secure OS does not run (`C2PMSG_81` 0), the engines are halted, video memory is at GPU address `0x80_0000_0000`, pipe 0 shows 2560x1440 from its start, and the window onto it (BAR0) is 256 MiB, which FreeBSD's driver resizes to 16 GiB and this one does not. Words beyond the window go through the index registers. The video BIOS asks for the memory's training, whose results are in the last 20 MiB; there is no security processor database, and the chip already holds a result. Its power table has format 16, though AMD's header says 15; size and layout are the same.
 
-Each step of the start is a trigger beside them, and does the ones before it that were not done:
+**Automatic start** (`Amd::start_card`). Loading `amdgpu` starts the card, on the thread that attaches it. The start turns the firmware's picture off for good, so all that it needs is looked for first. The log says `started after N ms`, or `NOT started, or in part` and why.
+
+| What fails | What is left |
+|---|---|
+| A firmware file or the video BIOS's power table is missing | the firmware's picture |
+| The picture is on HDMI or an unknown output, or its monitor does not answer or has not the mode | the firmware's picture |
+| The engines, with the picture still there | the firmware's picture |
+| The engines, with the picture gone | a card that shows and does not draw |
+| The security processor or power firmware, after the memory's training | a dark screen; the machine goes on |
+| The display | a render node; a dark screen |
+
+`hw.drmn.kms=0` starts nothing, and leaves the triggers; `devmatch_blocklist=amdgpu` keeps the module from loading. With no picture at the start (no monitor), the card has a render node only, and a monitor plugged in later stays dark.
+
+Each step of the start is a trigger as well, and does the ones before it that were not done:
 
 1. `hubs`: the two translation hubs.
 2. `psp`: the training of the GDDR6 memory, if the video BIOS asks for it (`navi/training.rs`; the long one overwrites the first 32 MiB, which are kept and put back), and the secure OS, both only if the bootloader still waits for them; the table of contents; the power firmware; then the trusted memory zone.
@@ -188,13 +201,13 @@ Each step of the start is a trigger beside them, and does the ones before it tha
 4. `engines`: the graphics ring, eight compute rings and one DMA engine, each tested. The register bus is remapped first for the addresses Mesa uses.
 5. `render_node`: interrupts, then a graphics card without a display, whose render node programs draw through. `graphics_card` (below) has the display too.
 
-Programs are told what the card has, not what its name promises: `navi/device.rs` reads the compute units and render backends of each shader array, the parts of the cache that are off, the clocks from the power table and the firmware's versions from its files. Their buffers are in video memory: 84 MiB within the window, for those the processor touches, and the rest beyond it, which the DMA engine clears and copies. Each client has 8 MiB for page tables; the driver keeps a copy of the entries, for a read across the bus is slow. A run of 2 MiB of video memory has one entry in the directory and no page table, and up to 8 MiB are mapped as one run. The processor's writes through the window are flushed before each job, and what it has read is dropped after one. A hang is not recovered from: a reset loses video memory, page tables with it, so it is refused while there is a render node.
+Programs are told what the card has, not what its name promises: `navi/device.rs` reads the compute units and render backends of each shader array, the parts of the cache that are off, the clocks from the power table and the firmware's versions from its files. Their buffers are in video memory: 84 MiB within the window, for those the processor touches, and the rest beyond it, which the DMA engine clears and copies. Each client has 8 MiB for page tables; the driver keeps a copy of the entries, for a read across the bus is slow. A run of 2 MiB of video memory has one entry in the directory and no page table, and up to 8 MiB are mapped as one run. The processor's writes through the window are flushed before each job, and what it has read is dropped after one. A hang is recovered from by a reset of the ring, or of the whole chip if the ring does not come back (below).
 
 After the start the card idles at 500 MHz and 19 W with all 30 power features asked for; graphics, eight compute queues and the DMA engine pass their tests (`tests/corpus/z690a/abyssbsd/navi22-start.txt`). The memory's training turns the display's timing generator off (`OTG0_OTG_CONTROL` `0x1300`, `0x11301` before), its mode and address unchanged.
 
 `glrate` fills 170 Gpixel/s, computes 12.1 TFLOP/s and draws 4.5 G triangles a second. Reads scattered over 256 MiB reach 4.8 Gfetch/s; with page runs of at most 2 MiB (`navi22-render.txt`) they reached 2.07. The power firmware moves the memory's clock with its use: 96 MHz while the card's own cache serves a test, 1124 MHz in reads scattered over 256 MiB.
 
-`memory_place` logs where video memory is, how much the window reaches, and what the training would use; it writes nothing but the index registers. `metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. `chip_reset` resets the whole chip ("mode 1", by the power firmware or else the security processor), runs the video BIOS's initialisation and starts the engines again; the memory's contents are lost and the display stays dark, with nothing left to start it from. The second DMA engine is not driven.
+`memory_place` logs where video memory is, how much the window reaches, and what the training would use; it writes nothing but the index registers. `metrics` logs clocks, power and temperatures; `gc_fault` the hubs' faults. `chip_reset` resets the whole chip ("mode 1", by the power firmware or else the security processor), runs the video BIOS's initialisation and starts the engines again; the memory's contents are lost. Without a graphics card the display then stays dark. The second DMA engine is not driven.
 
 **Display** (`navi/{outputs,link,pipe,clocks}.rs`, `drmn/src/amd/rdna2/navi_display.rs`). The way there is differs from the Radeon 610M's, which is HDMI: here the monitor is on a DisplayPort output, so the driver trains the link itself, with the code the D700 uses (`common/displayport`).
 
@@ -207,11 +220,12 @@ Triggers, each logging what it did: `display_state` (reads only), `display_fw` (
 
 On the card (`navi22-display.txt`) the console came back at 2560x1440 and 60.000 Hz over four lanes of 2.7 Gbit/s, and again after each of three times off, in 0.35 s. With the memory's clock held the idle card takes about 42 W, against 19 W with the display dark. No other mode, output or monitor was tried.
 
-**The graphics card** (`drmn/src/amd/rdna2/navi_card.rs`; trigger `graphics_card`, which does every step of the start itself) has one screen and the render node in one, in place of the firmware framebuffer's card.
+**The graphics card** (`drmn/src/amd/rdna2/navi_card.rs`; what the automatic start makes; by hand, trigger `graphics_card`) has one screen and the render node in one, in place of the firmware framebuffer's card.
 
 - *Modes:* the monitor's, no bigger than the firmware's picture, within the pipe's clock, carried by the link, and with rows that are a multiple of 256 bytes. What is wanted is kept apart from what runs (`si/modes.rs`, shared with the D700), and the console comes back in the firmware's mode. In a mode with shorter lines the pipe starts a frame, and fetches its first lines, more lines ahead: as long as in the firmware's mode.
 - *Frames:* a program's buffer is shown where it is in video memory if it is in rows; the plane offers no other layout, and refuses a tiled or compressed buffer. One in system memory is copied to one of two surfaces before the 48 MiB mark, which takes 14 ms at 2560x1440: too long for the fast modes. So a large buffer that may be shared goes past the window when the window is full. Buffers within the window have 84 MiB. The frame's start interrupt stays on. `dev.drmn.<unit>.events` counts the frames, and how often the pipe was found to have run out of pixels.
 - *Plugs:* the DisplayPort outputs' lines interrupt, and a thread looks every second as well. A monitor that comes back, on either output, gets the picture again, and programs are told. A mode that does not come up is tried four times.
-- If only the display fails to start, there is a render node without it. A chip reset is refused while there is a card.
+- If only the display fails to start, there is a render node without it.
+- *Reset of the whole chip* (`rdna2/reset.rs`), by the trigger or after a ring that does not come back: the firmware files are read first, and nothing is touched if one is missing. The picture is turned off, and nobody gets to video memory until the chip is up. The clients' page tables are then written again from the driver's copies, and every context ends, for what was in its buffers is lost. The display loses what the firmware set up, so the driver reads those registers when the screen starts and writes them back (`navi/kept.rs`), after the first pipe has its power again; then it sets the mode that is wanted. If the chip does not come back, jobs are refused and the screen stays dark until a later reset brings it. This has not run on the card with a render node or a screen.
 
 On the card (`navi22-card.txt`, kernel of 2026-12-25): all ten modes of the monitor, 640x480 to 2560x1440 at 144 Hz, each set in about 0.1 s, the pipe never dry. Sway shows a new picture in every frame at 60, 120 and 144 Hz, and jellyfish in a window draws 28,000 frames a second. Not tried: a cable pulled, the second DisplayPort output, detaching the driver.

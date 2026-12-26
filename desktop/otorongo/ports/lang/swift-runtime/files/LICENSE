@@ -1,3 +1,0 @@
-The Swift runtime libraries (the standard library, concurrency, Dispatch, Foundation and their dependencies) are
-Apache License 2.0 with the Runtime Library Exception (https://www.swift.org/LICENSE.txt). Foundation also carries
-ICU data (Unicode License, https://www.unicode.org/license.txt).

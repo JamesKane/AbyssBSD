@@ -101,10 +101,7 @@ pub(crate) fn status_line(sid: Option<i32>, pgrp: i32, at_column0: bool) -> Vec<
         out.push_str("no foreground process group\n");
         return out.into_bytes();
     }
-    let members: Vec<Arc<Process>> = crate::proc::all()
-        .into_iter()
-        .filter(|p| p.pgid() == pgrp)
-        .collect();
+    let members = crate::proc::group(pgrp);
     let Some(p) = members
         .iter()
         .fold(None::<&Arc<Process>>, |best, p| match best {

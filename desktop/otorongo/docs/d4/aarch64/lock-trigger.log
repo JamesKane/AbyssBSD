@@ -1,4 +1,0 @@
---- the system menu: Lock Screen
---- the idle time
-lock-trigger: ok
-RESULT lock-trigger rc=0 secs=38

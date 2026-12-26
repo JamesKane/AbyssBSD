@@ -43,7 +43,7 @@ cargo xtask check                                  # fmt, clippy for host and bo
 | What a base program prints | One differential scenario (skill `freebsd-parity`) |
 | `installer/` | `x86_64-installer` * |
 | `lib/base/abi` | `cargo xtask --remote abi-check`; system call table: `cargo xtask syscallgen --check` |
-| `desktop/otorongo` | Its own `CLAUDE.md` governs |
+| `desktop/otorongo` | A submodule (Otorongo's repository): its own `CLAUDE.md` governs; here only the pointer moves |
 
 \* Needs a FreeBSD host: `cargo xtask --remote test --tier boot --case NAME`. So does every `-bhyve-` case.
 

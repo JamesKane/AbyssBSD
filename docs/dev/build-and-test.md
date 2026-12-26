@@ -98,6 +98,10 @@ ESPs are made locally by `lib/fs/fat`.
 A new git worktree needs `build/dist` copied from the main checkout, and a `freebsd-src` link, or
 boot cases fail strangely (see the `worktree` skill).
 
+The desktop, `desktop/otorongo`, is a git submodule (Otorongo's repository). The kernel, its tests and
+`--remote` runs do not need it. The installer (`installer/`) and the desktop's packages
+(`tools/swift-cross`) build from it: `git submodule update --init` in a new clone or worktree.
+
 ### 2.2 Kernel and module linking
 
 The kernel that boots is `target/<target>/<profile>/out/kernel`, not the file Cargo links beside it.

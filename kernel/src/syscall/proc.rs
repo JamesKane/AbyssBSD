@@ -485,7 +485,7 @@ fn report(w: crate::proc::Waited, status: u64, wrusage: u64, info: u64) -> Resul
             (CLD_TRAPPED, (st >> 8) & 0xff)
         } else if st & 0xff == 0o177 {
             (CLD_STOPPED, (st >> 8) & 0xff)
-        } else if st == abi::signal::SIGCONT.cast_signed() {
+        } else if st == i64::from(abi::signal::SIGCONT) {
             (CLD_CONTINUED, st)
         } else if st & 0x80 != 0 {
             (CLD_DUMPED, st & 0x7f)
@@ -496,7 +496,9 @@ fn report(w: crate::proc::Waited, status: u64, wrusage: u64, info: u64) -> Resul
             si_signo: abi::signal::SIGCHLD.cast_signed(),
             si_code: code,
             si_pid: child,
-            si_status: value,
+            si_uid: w.uid,
+            // An exit's whole code fits: it was one.
+            si_status: i32::try_from(value).unwrap_or(0),
             ..abi::signal::Siginfo::default()
         };
         UserPtr::<abi::signal::Siginfo>::new(info).write(&si)?;
@@ -517,18 +519,18 @@ pub(super) fn getpgid(pid: u64, session: bool) -> SysResult {
     let me = process()?;
     let p = match int(pid) {
         0 => me,
-        pid => crate::proc::find(pid).ok_or(Errno::ESRCH)?,
+        pid => crate::proc::find_living(pid).ok_or(Errno::ESRCH)?,
     };
     let v = if session { p.sid() } else { p.pgid() };
     Ok(u64::from(v.unsigned_abs()))
 }
 
-pub(super) fn setsid() -> SysResult {
-    Ok(u64::from(process()?.setsid()?.unsigned_abs()))
+pub(super) fn setsid(s: &Sleepable) -> SysResult {
+    Ok(u64::from(process()?.setsid(s)?.unsigned_abs()))
 }
 
-pub(super) fn setpgid(pid: u64, pgid: u64) -> SysResult {
-    process()?.setpgid(int(pid), int(pgid))?;
+pub(super) fn setpgid(s: &Sleepable, pid: u64, pgid: u64) -> SysResult {
+    process()?.setpgid(s, int(pid), int(pgid))?;
     Ok(0)
 }
 
@@ -679,10 +681,7 @@ fn prio_targets(
         }
         PRIO_PGRP => {
             let pgid = if who == 0 { me.pgid() } else { who };
-            crate::proc::all()
-                .into_iter()
-                .filter(|p| p.pgid() == pgid)
-                .collect()
+            crate::proc::group(pgid)
         }
         PRIO_USER => {
             let uid = if who == 0 {
@@ -697,8 +696,8 @@ fn prio_targets(
         }
         _ => return Err(Errno::EINVAL),
     };
-    // Only those the caller may see (`p_cansee`).
-    targets.retain(|p| me.can_see(p).is_ok());
+    // Only living ones the caller may see (`p_cansee`).
+    targets.retain(|p| !p.has_exited() && me.can_see(p).is_ok());
     Ok(targets)
 }
 

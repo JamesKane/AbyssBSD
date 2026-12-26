@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
 
 use amdgpu::navi::clocks::{self, Most};
+use amdgpu::navi::kept::{self, Kept};
 use amdgpu::navi::link::{Hands, NotTaken, Wire};
 use amdgpu::navi::outputs::{self, Kind, Output};
 use amdgpu::navi::pipe::{self, Found};
@@ -105,10 +106,27 @@ impl Amd {
         self.outputs.lock().initialised = false;
     }
 
-    /// The chip was reset: nothing is left of what the firmware set up.
+    /// The chip was reset: nothing is left of what the firmware set up. The
+    /// card's screen has what it takes to put it back
+    /// ([`Self::display_again`]); without one it is as if there had been none.
     pub(super) fn forget_display(&self) {
-        *self.outputs.lock() = State::default();
+        let screen = self.screen.lock().is_some();
+        if !screen {
+            *self.outputs.lock() = State::default();
+        }
+        self.forget_transmitters();
         self.dmcub_up.store(false, Ordering::Release);
+    }
+
+    /// Has the display microcontroller run a command. Whether it took it.
+    fn command(&self, gpu: &Arc<Aperture>, bytes: &[u8]) -> bool {
+        let base = video_memory(gpu);
+        let inbox = dmcub::Inbox::new(base + super::dmcub::MAILBOXES_AT as u64);
+        let mem = psp::vram_memory(gpu, base);
+        inbox
+            .submit(&Bar5(gpu), &mem, bytes, 200, 1000, &pause)
+            .inspect_err(|e| self.log(format_args!("display: command {bytes:02x?}: {e:?}")))
+            .is_ok()
     }
 
     /// Runs `work` with the registers and transmitter of `output`.
@@ -119,15 +137,7 @@ impl Amd {
         work: impl FnOnce(&Wire<'_, Bar5<'_>>) -> R,
     ) -> R {
         let w = Bar5(gpu);
-        let base = video_memory(gpu);
-        let inbox = dmcub::Inbox::new(base + super::dmcub::MAILBOXES_AT as u64);
-        let mem = psp::vram_memory(gpu, base);
-        let command = |bytes: &[u8]| {
-            inbox
-                .submit(&w, &mem, bytes, 200, 1000, &pause)
-                .inspect_err(|e| self.log(format_args!("display: command {bytes:02x?}: {e:?}")))
-                .is_ok()
-        };
+        let command = |bytes: &[u8]| self.command(gpu, bytes);
         let hands = Hands {
             command: &command,
             pause_us: &pause,
@@ -217,6 +227,12 @@ impl Amd {
             }
             Err(e) => self.log(format_args!("  its identification: {e:?}")),
         }
+    }
+
+    /// What [`Self::remember_display`] kept.
+    pub(super) fn display_as_found(&self) -> (Option<Found>, Option<Output>) {
+        let state = self.outputs.lock();
+        (state.found, state.output)
     }
 
     /// The pipe as found and the output it was on.
@@ -448,10 +464,39 @@ impl Amd {
         self.modeset_busy.store(false, Ordering::Release);
     }
 
-    /// Off: the stream, the wires, the pipe, and the clocks let go.
-    pub(crate) fn display_off(&self, gpu: &Arc<Aperture>) -> Result<(), Failed> {
+    /// After a reset of the chip, with the microcontroller's firmware loaded:
+    /// has the display as the firmware set it up, `kept`, the pipe stopped.
+    pub(super) fn display_again(&self, gpu: &Arc<Aperture>, kept: &Kept) {
+        /// So many registers that took nothing are logged.
+        const TOLD: usize = 16;
         let w = Bar5(gpu);
+        let told = self.command(gpu, &dmcub::initialise_pipes());
+        let powered = kept::power_on(&w, &pause);
+        kept::set_clocks_up(&w, &pause);
+        let mut wrong = 0;
+        let all = kept.put_back(&w, &mut |at, wrote, now| {
+            if wrong < TOLD {
+                self.log(format_args!(
+                    "display: @{at:#07x} is {now:#010x}, not {wrote:#010x}"
+                ));
+            }
+            wrong += 1;
+        });
+        self.log(format_args!(
+            "display: set up again: command taken {told}, power on {powered}, {wrong} of {all} \
+             registers differ"
+        ));
+    }
+
+    /// Off: the monitor the firmware used, the pipe, the clocks.
+    pub(crate) fn display_off(&self, gpu: &Arc<Aperture>) -> Result<(), Failed> {
         let (_, output) = self.display_found()?;
+        self.turn_off(gpu, output)
+    }
+
+    /// Off: the stream on `output`, its wires, the pipe, and the clocks let go.
+    pub(super) fn turn_off(&self, gpu: &Arc<Aperture>, output: Output) -> Result<(), Failed> {
+        let w = Bar5(gpu);
         pipe::show(&w, false, &pause);
         self.with_wire(gpu, output, |wire| {
             wire.stop_stream();

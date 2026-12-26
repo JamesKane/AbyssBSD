@@ -1,8 +1,0 @@
-frames measured   600 (of 720 served)
-missed flips      0 of 600
-client commits    1335321
-display period    4166666 ns
-menu replies      0
-switch replies    0
-pointer replies   0
-present: clock 4 mono 1 presented 480 discarded 1 refresh 0 median 4167160 min 4051400 max 4267120 monotonic 1 seq 1 oldest 788780 future 0 flags 0x0
