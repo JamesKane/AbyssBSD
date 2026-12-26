@@ -11,10 +11,12 @@ use alloc::string::String;
 #[must_use]
 pub(crate) fn controller(vendor: u16, device: u16) -> String {
     let exact = match (vendor, device) {
+        (0x8086, 0x1d20) => Some("Intel Patsburg"),
         (0x8086, 0x293e) => Some("Intel 82801I"),
         (0x8086, 0xa348) => Some("Intel Coffee Lake"),
         (0x8086, 0x7ad0) => Some("Intel Alder Lake"),
         (0x1022, 0x15e3) => Some("AMD Raven"),
+        (0x1002, 0xaaa0) => Some("ATI R1000"),
         _ => None,
     };
     if let Some(n) = exact {
@@ -40,6 +42,7 @@ pub(crate) fn controller(vendor: u16, device: u16) -> String {
 #[must_use]
 pub(crate) fn codec(vendor: u16, device: u16) -> String {
     let exact = match (vendor, device) {
+        (0x1013, 0x4208) => Some("Cirrus Logic CS4208"),
         (0x10ec, 0x0897) => Some("Realtek ALC897"),
         (0x10ec, 0x1168 | 0x1220) => Some("Realtek ALC1220"),
         (0x10ec, 0x0255) => Some("Realtek ALC255"),
@@ -90,6 +93,7 @@ mod tests {
         assert_eq!(controller(0x8086, 0x293e), "Intel 82801I");
         assert_eq!(controller(0x1002, 0x1640), "ATI (0x1640)");
         assert_eq!(controller(0x1234, 0x5678), "Generic (0x56781234)");
+        assert_eq!(codec(0x1013, 0x4208), "Cirrus Logic CS4208");
         assert_eq!(codec(0x10ec, 0x1220), "Realtek ALC1220");
         assert_eq!(codec(0x10ec, 0x9999), "Realtek (0x9999)");
         assert_eq!(codec(0x1af4, 0x0022), "Generic (0x1af40022)");

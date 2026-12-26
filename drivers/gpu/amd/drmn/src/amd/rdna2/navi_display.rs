@@ -17,6 +17,7 @@ use amdgpu::navi::pipe::{self, Found};
 use amdgpu::rdna2::{dmcub, flip, hpd, modeset};
 use amdgpu::regs::Window;
 use amdgpu::si::outputs::{Monitor, ask};
+use amdgpu::sound::Sink;
 use displayport::aux::{Aux, Error as AuxError};
 use displayport::dpcd::Caps;
 use displayport::link::{Limits, Link};
@@ -69,6 +70,11 @@ pub(crate) enum Failed {
 /// What the monitor and the board can do of a link.
 pub(super) fn limits(output: Output, caps: &Caps) -> Limits {
     Limits::of(caps, output.rate, 4, 4)
+}
+
+/// What the monitor plays, if it does.
+pub(super) fn sink(monitor: &Monitor) -> Option<Sink> {
+    Sink::new(&edid::parse(&monitor.identification).ok()?)
 }
 
 fn pause(us: u32) {
@@ -324,7 +330,9 @@ impl Amd {
         self.ready_transmitters(gpu)?;
         let (monitor, mode) = self.display_mode(gpu, &found, output)?;
         let caps = monitor.receiver.map_err(|_| Failed::Receiver)?;
-        self.show_mode(gpu, &found, (output, &caps), &mode, &|| {})?;
+        let sink = sink(&monitor);
+        let to = (output, &caps, sink.as_ref());
+        self.show_mode(gpu, &found, to, &mode, &|| {})?;
         self.log_frames(gpu, "on");
         Ok(())
     }
@@ -353,14 +361,15 @@ impl Amd {
         Ok(())
     }
 
-    /// Has the pipe run `mode` and the monitor show it. `surface` is told when
+    /// Has the pipe run `mode` and the monitor show it, and play sound if it
+    /// can. `surface` is told when
     /// the surface of that mode can be set. The pipe runs too after
     /// [`Failed::Link`] and [`Failed::NoStream`].
     pub(super) fn show_mode(
         &self,
         gpu: &Arc<Aperture>,
         found: &Found,
-        (output, caps): (Output, &Caps),
+        (output, caps, sink): (Output, &Caps, Option<&Sink>),
         mode: &Mode,
         surface: &dyn Fn(),
     ) -> Result<Link, Failed> {
@@ -385,16 +394,50 @@ impl Amd {
                     wire.were_taken()
                 ));
             }
+            let plays = link.is_ok() && sink.is_some_and(|sink| wire.prepare_sound(sink));
             let sends = link
                 .as_ref()
                 .is_ok_and(|l| wire.start_stream(mode.clock_khz, *l));
             pipe::show(&w, true, &pause);
+            if sends && plays {
+                let runs = wire.start_sound();
+                self.log(format_args!("display: sound, its clock runs: {runs}"));
+            }
             if sends || link.is_err() {
                 link
             } else {
                 Err(Failed::NoStream)
             }
         })
+    }
+
+    /// Has the monitor on `output` play sound again, if its picture is there,
+    /// or no more.
+    pub(super) fn sound_too(&self, gpu: &Arc<Aperture>, output: Output, sink: Option<&Sink>) {
+        self.with_wire(gpu, output, |wire| match sink {
+            Some(sink) if wire.is_streaming() && !wire.is_sounding() => {
+                if wire.prepare_sound(sink) {
+                    wire.start_sound();
+                }
+            }
+            Some(_) => {}
+            None => wire.stop_sound(),
+        });
+    }
+
+    /// Logs each output's sound as it is; not while a mode is set, for the
+    /// endpoints are read through an index. Changes nothing.
+    pub(crate) fn sound_state(&self) -> Result<(), abi::errno::Errno> {
+        let gpu = self.gpu()?;
+        if self.modeset_busy.swap(true, Ordering::AcqRel) {
+            return Err(abi::errno::Errno::EBUSY);
+        }
+        for output in self.ports() {
+            let state = self.with_wire(&gpu, output, |wire| wire.sound_state());
+            crate::amd::log_sound(output.block, &state, &|l| self.log(l));
+        }
+        self.give_turn();
+        Ok(())
     }
 
     /// Turns an output off; the pipe goes on.

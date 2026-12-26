@@ -180,6 +180,24 @@ pub const fn get_gpio_direction(cad: u8, nid: u8) -> u32 {
     verb12(cad, nid, 0xf17, 0)
 }
 
+/// Writes the general purpose pins' data (`HDA_CMD_VERB_SET_GPIO_DATA`).
+#[must_use]
+pub const fn set_gpio_data(cad: u8, nid: u8, data: u8) -> u32 {
+    verb12(cad, nid, 0x715, data)
+}
+
+/// Writes which of them are enabled (`HDA_CMD_VERB_SET_GPIO_ENABLE_MASK`).
+#[must_use]
+pub const fn set_gpio_enable_mask(cad: u8, nid: u8, mask: u8) -> u32 {
+    verb12(cad, nid, 0x716, mask)
+}
+
+/// Writes which of them are outputs (`HDA_CMD_VERB_SET_GPIO_DIRECTION`).
+#[must_use]
+pub const fn set_gpio_direction(cad: u8, nid: u8, outputs: u8) -> u32 {
+    verb12(cad, nid, 0x717, outputs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

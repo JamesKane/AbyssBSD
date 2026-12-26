@@ -17,6 +17,7 @@ use super::rom_tests::rom;
 use super::survey::DISPLAY_OFFSETS;
 use crate::atom;
 use crate::regs::Window;
+use crate::sound::Sink;
 use crate::vbios::Image;
 
 /// The controller that shows the Mac's picture.
@@ -124,6 +125,7 @@ fn on_each(check: impl Fn(&Bench, &Path<'_, Bench>)) {
             return;
         };
         let bench = Bench::new();
+        let sink = Sink::new(&crate::sound::tests::monitor()).unwrap();
         let mut caps = [0; 16];
         caps[..4].copy_from_slice(&[0x12, 0x14, 0xc4, 1]);
         check(
@@ -136,6 +138,7 @@ fn on_each(check: impl Fn(&Bench, &Path<'_, Bench>)) {
                 output: outputs(&image)[4],
                 receiver: Caps::parse(&caps).unwrap(),
                 depth: Some(8),
+                sink: Some(&sink),
             },
         );
     }
@@ -312,5 +315,23 @@ fn a_fast_mode_has_the_display_engine_run_faster() {
         assert_eq!(bench.desk.receiver.borrow()[0x600], 1, "awake");
         path.set(&macs(), Some(500_000), &|| {}).unwrap();
         assert_eq!(generator()[1], 0x2a04_0100);
+    });
+}
+
+#[test]
+fn sound_comes_with_a_mode_and_goes_with_it() {
+    on_each(|bench, path| {
+        // The firmware's generator keeps running for a mode like its own; the
+        // table reads the ratio's one half there.
+        assert!(!path.start_sound(&macs()), "no ratio yet");
+        for (mode, engine) in [(macs(), LOWER), (full_hd(), HIGHEST)] {
+            path.set(&mode, Some(engine), &|| {}).unwrap();
+            assert!(path.is_sounding());
+            // 24 MHz of 499.05 MHz, whatever the display engine's clock.
+            assert_eq!((bench.at(0x170), bench.at(0x171)), (240_000, 4_990_500));
+            assert_eq!(bench.at(0x16b), 5 | 1 << 4);
+            path.turn_off(&mode).unwrap();
+            assert!(!path.is_sounding());
+        }
     });
 }

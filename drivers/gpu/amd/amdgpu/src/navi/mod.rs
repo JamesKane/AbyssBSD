@@ -29,6 +29,7 @@ pub mod pipe;
 pub mod power;
 pub mod registers;
 pub mod secure_os;
+mod sound;
 pub mod training;
 
 /// The PCI device IDs of Navi 22 (the reference's `CHIP_NAVY_FLOUNDER`).

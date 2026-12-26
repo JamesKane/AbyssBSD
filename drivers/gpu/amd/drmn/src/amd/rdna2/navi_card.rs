@@ -23,6 +23,7 @@ use amdgpu::navi::pipe::{self, Found};
 use amdgpu::rdna2::flip;
 use amdgpu::si::outputs::Monitor;
 use amdgpu::si::scanout::Layout;
+use amdgpu::sound::Sink;
 use displayport::dpcd::Caps;
 use displayport::link::pick_link;
 use drm::DrmDriver as _;
@@ -32,7 +33,7 @@ use sync::SpinLock;
 use vgapci::Aperture;
 
 use super::jobs::SURFACES_END;
-use super::navi_display::{BITS, Failed, limits};
+use super::navi_display::{BITS, Failed, limits, sink};
 use super::{Amd, Bar5, bus_id, video_memory};
 use crate::amd::gate::{Gate, Pass};
 use crate::amd::render::block_of;
@@ -92,6 +93,8 @@ struct Known {
     modes: Vec<Mode>,
     size_mm: (u32, u32),
     identification: Vec<u8>,
+    /// What it plays, if it does.
+    sink: Option<Sink>,
 }
 
 impl Known {
@@ -107,6 +110,7 @@ impl Known {
             }),
             size_mm: edid.size_mm,
             identification: monitor.identification.clone(),
+            sink: sink(monitor),
         })
     }
 }
@@ -405,7 +409,7 @@ impl Screen {
         let began = sched::now_ns();
         self.counts.store(false, Ordering::Release);
         let set = amd.ready_transmitters(gpu).and_then(|()| {
-            let to = (monitor.output, &monitor.caps);
+            let to = (monitor.output, &monitor.caps, monitor.sink.as_ref());
             amd.show_mode(gpu, &self.found, to, &mode, &|| show(&self.modes.lock()))
         });
         // Without a link too the frames go on.
@@ -453,13 +457,27 @@ impl Screen {
             .find(|(output, _)| Some(*output) == was)
             .or_else(|| found.first())
         else {
+            if let Some(was) = was
+                && amd.plugs(gpu, &[was]) == 0
+                && amd.take_turn(s)
+            {
+                // The picture goes on, for whoever comes next.
+                amd.sound_too(gpu, was, None);
+                amd.give_turn();
+            }
             return true;
         };
         let known = before.as_ref().is_some_and(|before| {
             *output == before.output && monitor.identification == before.identification
         });
         if known && monitor.holds {
-            // It only said something.
+            // It only said something, or was back before its picture went.
+            if let Some(sink) = before.as_ref().and_then(|before| before.sink.as_ref())
+                && amd.take_turn(s)
+            {
+                amd.sound_too(gpu, *output, Some(sink));
+                amd.give_turn();
+            }
             return false;
         }
         let firmware = *self.modes.lock().firmware();

@@ -184,7 +184,7 @@ Status words:
 |---|---|---|---|---|
 | `linlon-vpu` | Sky1, SpacemiT K3 | Linlon v52_v76 codec (`CIXH3010`): session MMU, firmware queues, V4L2 memory-to-memory ABI | `specs/linlon-vpu`, `specs/spacemit-k3` (18) | Planned |
 | `zhouyi-npu` | Sky1 | Zhouyi X2 NPU (`CIXH4000`, `0x14260000`), `/dev/aipu` | `specs/zhouyi-npu` | Planned |
-| `hdac`/`hdacc`/`hdaa`/`pcm` | PCI class 0403h: QEMU, X870E (`10de:22bc`, `1002:1640`, `1022:15e3`), OptiPlex (`8086:a348`), Z690-A | Controller, codecs, function groups configured as FreeBSD's `hdaa`; a `pcm` per sound device with `sound(4)` and `/dev/sound` | `drivers/sound/hda/{driver,hw}`, `sys/sound`, `lib/pcm`; [audio](../devices/audio.md) | Supported (QEMU, X870E); Planned (Z690-A's ALC897, idle power) |
+| `hdac`/`hdacc`/`hdaa`/`pcm` | PCI class 0403h: QEMU, X870E (`10de:22bc`, `1002:1640`, `1022:15e3`), OptiPlex (`8086:a348`), Z690-A, Mac Pro (`8086:1d20`, `1002:aaa0`), RX 6750 XT (`1002:ab28`) | Controller, codecs, function groups configured as FreeBSD's `hdaa`; a `pcm` per sound device with `sound(4)` and `/dev/sound` | `drivers/sound/hda/{driver,hw}`, `sys/sound`, `lib/pcm`; [audio](../devices/audio.md) | Supported (QEMU, X870E); Experimental (Z690-A's ALC897, the Mac Pro's CS4208, both cards' DisplayPort sound: not yet run); Planned (idle power) |
 | `uaudio` | USB Audio Class 1 (Sound Blaster X-Fi Go! Pro) | Descriptors, alternate settings, isochronous transfers, unit chain, unplug, aggregate devices (`kern.abyss.snd_aggregate`) | `drivers/usb/uaudio`, `lib/pcm` | Supported; Planned (Class 2, 24-bit) |
 | `sky1_audss` + `hdac` | Sky1 | Audio clocks and resets, HD Audio `CIXH6020`, ALC269 | `platform/cix/sky1/audss`; `specs/sky1-audio` | Experimental (analog plays); Planned (jack sensing; DisplayPort sound via 5× I²S, DMA-350, HiFi5 DSP) |
 | `snd_dummy` | No hardware | Plays into nothing, records silence at clock pace, as FreeBSD's | `drivers/sound/dummy` | Supported |
@@ -355,7 +355,7 @@ tooling ([build-and-test.md](../dev/build-and-test.md)).
 | Interrupts | Firmware enables **x2APIC** and **TSC-deadline**; IOAPIC (IRQs 0–119), MSI/MSI-X | The only reference x86 board on this path |
 | Timers | Invariant TSC (~1.80 GHz ×2), **19.2 MHz HPET** (8 comparators), ACPI-fast 3.58 MHz, i8254, CMOS RTC, `efirtc` | HPET frequency differs from AMD's 14.318 MHz |
 | CPU frequency | Intel HWP + `acpi_perf` | `hwpstate_intel`, not yet run here |
-| Watchdog | 600-series TCO (`INTC1099`, SMBus `8086:7aa3`) | `ichwd` |
+| Watchdog | 600-series TCO (`INTC1099`, SMBus `8086:7aa3`) | None: `ichwd` has no ID for this chipset |
 | Display | RX 6750 XT (Navi 22 `1002:73df`, behind `1002:1478/1479`); no iGPU | GOP console; `drmn` makes it a graphics card with a DisplayPort monitor, on which Sway runs |
 | Storage | `nda0` WD SN850X 1 TB (Windows), `nda1` Samsung 990 PRO 1 TB (FreeBSD `zroot`), `ahci0` `8086:7ae2` with the SSD and `cd0` | See rules |
 | Network | I225-V (`8086:15f3` rev 03, 4 queues, 5 MSI-X) | `igc` runs on it |

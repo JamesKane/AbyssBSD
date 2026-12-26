@@ -22,7 +22,7 @@ use crate::regs::Window;
 /// (`DCHUBBUB_GLOBAL_TIMER_CNTL` divides by 2).
 const REFERENCE_KHZ: u64 = 50_000;
 /// The clock a pixel clock is a ratio of.
-const RATIO_KHZ: u32 = 730_000;
+pub(super) const RATIO_KHZ: u32 = 730_000;
 
 const RATIO_ENABLE: usize = 0x500;
 const RATIO_PHASE: usize = 0x504;

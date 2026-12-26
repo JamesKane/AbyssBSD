@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Sending a function group's configuration to its codec (`hdaa_audio_commit` and, later,
-//! `hdaa_audio_ctl_amp_set`): power, selectors, amplifiers, pin controls, external amplifiers.
-//! The configuration is [`hda::afg::Config`]; the first flush writes all of it and each later
-//! one only what the mixer changed since.
+//! `hdaa_audio_ctl_amp_set`): power, selectors, amplifiers, pin controls, external amplifiers,
+//! general purpose pins. The configuration is [`hda::afg::Config`]; the first flush writes all of
+//! it and each later one only what the mixer changed since.
 
 use alloc::vec::Vec;
 
@@ -17,6 +17,7 @@ use crate::codec::Group;
 #[derive(Debug, Default)]
 pub(crate) struct Sent {
     powered: bool,
+    gpio: bool,
     amps: Vec<AmpSetting>,
     selections: Vec<(u8, usize)>,
     eapd: Vec<(u8, u8)>,
@@ -94,6 +95,13 @@ impl Group {
         }
         for &(nid, bits) in changed(&sent.eapd, &eapd) {
             let _ = link.command(s, stream::set_eapd(cad, nid, bits));
+        }
+        if !sent.gpio {
+            // Last: an amplifier that a pin switches on would have the rest
+            // heard.
+            let config = self.config.lock().gpio;
+            crate::tree::Gpio::commit(s, link, self.nid, config);
+            sent.gpio = true;
         }
         sent.amps = amps;
         sent.selections = selections;

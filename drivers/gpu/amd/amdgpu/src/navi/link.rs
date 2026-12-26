@@ -20,9 +20,11 @@ use displayport::train::{Pattern, Source};
 use kms_check::Mode;
 
 use super::outputs::Output;
+use super::sound::Sound;
 use crate::rdna2::dmcub::{self, Action};
 use crate::rdna2::hpd;
 use crate::regs::Window;
+use crate::sound::Sink;
 
 /// From one encoder's registers to the next's, and one side channel's.
 const ENCODER_STRIDE: usize = 0x400;
@@ -260,11 +262,46 @@ impl<'a, W: Window + ?Sized> Wire<'a, W> {
         self.change(encoder::SPLITTING, 1, 0);
     }
 
+    fn sound(&self) -> Sound<'_, W> {
+        Sound {
+            registers: self.registers,
+            encoder: self.output.block,
+            pause_us: self.hands.pause_us,
+        }
+    }
+
+    /// Has the monitor `sink` ready for sound, before pixels are sent. `false`
+    /// if the board has none for it.
+    pub fn prepare_sound(&self, sink: &Sink) -> bool {
+        self.sound().prepare(sink)
+    }
+
+    /// Sends sound with the pixels, after [`Self::prepare_sound`], until they
+    /// stop. Whether its clock runs.
+    pub fn start_sound(&self) -> bool {
+        self.sound().start()
+    }
+
+    /// Ends the sound alone.
+    pub fn stop_sound(&self) {
+        self.sound().stop();
+    }
+
+    pub fn is_sounding(&self) -> bool {
+        self.sound().is_on()
+    }
+
+    /// The sound's registers, for a report.
+    pub fn sound_state(&self) -> [(&'static str, u32); 11] {
+        self.sound().state()
+    }
+
     /// Stops sending pixels at the next vertical blanking
     /// (`enc1_stream_encoder_dp_blank`). The timing generator must run still.
-    /// Whether they stopped.
+    /// Whether they stopped. The sound ends first.
     pub fn stop_stream(&self) -> bool {
         const NEXT_BLANKING: u32 = 2 << 8;
+        self.stop_sound();
         if self.get(encoder::STREAM) & 1 == 0 {
             return true;
         }
