@@ -52,9 +52,8 @@ Status: reference
 - **The 3-pin header near USB-C is 12–20 V power in. Never connect serial to it.**
 - A CH340 adapter on those pins works at 115200 8N1 both ways. An FT232R at 3.3 V read garbage: the pads are almost
   certainly **1.8 V**, so a 1.8 V adapter or a level shifter is the safe choice.
-- The UART (`UARD`, a GENI serial engine) is left by the firmware packing four bytes in each FIFO word. The packing
-  registers are not where the clean-room specification puts them; `uart-geni` sends one byte per command instead, as
-  OpenBSD's `qcuart` does.
+- The UART (`UARD`, a GENI serial engine) is left by the firmware packing four bytes in each FIFO word.
+  `uart-geni` keeps that and sends one byte per command, as OpenBSD's `qcuart` does.
 
 ## 5. Linux as ground truth
 

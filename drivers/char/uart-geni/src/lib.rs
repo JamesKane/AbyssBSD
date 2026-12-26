@@ -7,15 +7,13 @@
 //! packing and a running receive command, and all of that stays.
 //!
 //! How many bytes a FIFO word holds depends on the packing, and firmware
-//! differs: the Radxa Dragon Q8B's has four, the specification says one. So
-//! each byte is sent by its own command, as OpenBSD's `qcuart` does, which is
+//! may differ: the Radxa Dragon Q8B's has four. So each byte is sent by its own command, as OpenBSD's `qcuart` does, which is
 //! right for either; and a received word's bytes are counted by the FIFO's
 //! status.
 //!
 //! Written from the clean-room specification `specs/qcom-sc8280xp`, 01 §2
-//! and §3, but for `SE_IRQ_EN`, which is where FreeBSD's
-//! sys/dev/iicbus/controller/qcom/geni_iic.c has it. FreeBSD 15.2 has no driver
-//! for the UART.
+//! and §3, and FreeBSD's sys/dev/iicbus/controller/qcom/geni_iic.c, which has
+//! the registers. FreeBSD 15.2 has no driver for the UART.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]

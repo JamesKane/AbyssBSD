@@ -31,7 +31,7 @@ iflib driver reaches about 2.2 Gbit/s each way at 2.5G/1G/100M/10M. AbyssBSD's
 - **MAC:** 3.01a erratum needs RxDESC_RING_LEN OWRQ[25:24]=3. PBL 32×8, store-and-forward, SYSBUS `0x1f1f087f`. RX FIFO
   32K on one queue (8K capped RX at 240 Mbit/s).
 - **Receive buffer size** (`DMA_CH_RX_CONTROL` RBSZ) is in bits 14 to 1: write the byte count shifted left by one. With it
-  unshifted, as the clean-room specification says, frames over half a buffer are split.
+  unshifted, frames over half a buffer are split.
 - **Flow control makes RX line rate:** MTL EHFC with RFA=14, RFD=22; TX pause TFE + PT `0xffff`, RX RFE, resolved from
   ANAR/ANLPAR.
 - **Moderation:** RX watchdog (`DMA_CH_RX_WATCHDOG` `0x313c`) unit 256 cycles of 125 MHz, about 2 µs (inferred); default
