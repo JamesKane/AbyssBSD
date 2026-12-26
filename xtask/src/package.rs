@@ -62,15 +62,10 @@ for p in ${more:+"$more"/*.pkg}; do
 	# GitHub renames a file with a comma, which an epoch has.
 	cp "$p" "repo/$(basename "$p" | tr , .)"
 done
-if [ -z "$key" ]; then
-	pkg -o ABI=%ABI% -o OSVERSION=%OSVERSION% repo repo
-	exit
+pkg -o ABI=%ABI% -o OSVERSION=%OSVERSION% repo repo
+if [ -n "$key" ]; then
+	sh ./sign.sh repo "$key"
 fi
-if [ -f repository.pub ] && ! openssl rsa -in "$key" -pubout 2> /dev/null | cmp -s - repository.pub; then
-	echo "create.sh: $key is not the key that AbyssBSD-repository names" >&2
-	exit 1
-fi
-pkg -o ABI=%ABI% -o OSVERSION=%OSVERSION% repo repo signing_command: sh sign.sh "$key"
 "#;
 
 pub(crate) fn cmd(mut args: Args) -> Result<()> {
@@ -370,7 +365,6 @@ fn stage(
     ];
     if let Some(published) = published {
         packages.push(repository_package(&dir, published)?);
-        fs::copy(&published.key, dir.join(PUBLIC_KEY))?;
     }
     fs::copy(
         util::root().join(SCRIPTS).join("sign.sh"),

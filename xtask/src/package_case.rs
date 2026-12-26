@@ -456,13 +456,12 @@ pub(crate) fn repository_case(
         }
         Ok(at)
     };
-    let sign = |at: &Path, key: &Path| {
+    let sign = |at: &Path, key: &Path| -> Result<()> {
+        util::run(Command::new("pkg").arg("repo").arg(at))?;
         util::run(
-            Command::new("pkg")
-                .arg("repo")
-                .arg(at)
-                .args(["signing_command:", "sh"])
+            Command::new("sh")
                 .arg(util::root().join("tools/package/sign.sh"))
+                .arg(at)
                 .arg(key),
         )
     };

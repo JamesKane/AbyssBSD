@@ -146,8 +146,9 @@ the medium has, and `--with` adds that directory.
   `pkg install -r AbyssBSD mesa-libs`, once, changes that. So we must follow FreeBSD's versions: until we do,
   a system stays at our older one, security fixes included. A package that we no longer publish goes back to FreeBSD's
   at its next higher version.
-- **Signature.** `--key FILE` signs with an RSA key as FreeBSD does (`tools/package/sign.sh`), and systems check the
-  key's fingerprint. A new key reaches them as an upgrade of `AbyssBSD-repository`, signed with the old one. `pkg update`
+- **Signature.** `tools/package/sign.sh DIR KEY` signs with an RSA key as FreeBSD does, and systems check the
+  key's fingerprint. It runs on any machine with `openssl`, `tar` and `zstd`: the repository is made on FreeBSD without a
+  key, copied to where the key is, signed and published from there. `--key FILE` does it at once, for a trial. A new key reaches them as an upgrade of `AbyssBSD-repository`, signed with the old one. `pkg update`
   says that a catalogue has no trusted key, goes on with the one it has, and exits with 0.
 - **The public key** is `tools/package/repository.pub`. While that file is missing, `AbyssBSD-repository` is not made and
   the installer sets up FreeBSD's repositories only. `--public FILE` and `--url URL` name others, for a trial.
