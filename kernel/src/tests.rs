@@ -8896,6 +8896,37 @@ mod user_memory {
     }
 
     ktest! {
+        /// The syncer writes a FAT file's data, with nobody asking for it: a
+        /// stick pulled out later has it.
+        fn msdosfs_syncer_writes_file_data() {
+            let s = cx();
+            let exit = rescue_sh(&s, "[ -d /boot/efi/EFI ] || exit 3; \
+                dd if=/dev/zero of=/boot/efi/aged.bin bs=64k count=8 2>/dev/null");
+            if exit == crate::proc::Exit::Code(3) {
+                kprintln!("msdosfs: no ESP; skipped");
+                return;
+            }
+            assert_eq!(exit, crate::proc::Exit::Code(0));
+            let root = crate::fs::root();
+            let l = vfs::namei::Lookup {
+                start: &root,
+                root: &root,
+                follow: true,
+                beneath: false,
+                create: false,
+                cred: crate::fs::cred(&s),
+            };
+            let v = crate::fs::namespace().lookup(&s, &l, b"/boot/efi/aged.bin").unwrap();
+            let o = v.object(&s).unwrap();
+            // As in the second when the file's 30 are over.
+            v.mount().fs().sync_aged(&s, u64::MAX);
+            assert_eq!(o.dirty_pages(), 0, "written without a sync");
+            drop((o, v));
+            assert_eq!(rescue_sh(&s, "rm /boot/efi/aged.bin"), crate::proc::Exit::Code(0));
+        }
+    }
+
+    ktest! {
         /// The FAT test disk mounts read-only with `/rescue`'s
         /// `mount_msdosfs`, and `ls -aliRnT` (file numbers included) and
         /// `md5 -r` over it print what FreeBSD's msdosfs printed over the

@@ -201,7 +201,7 @@ UFS2 throughput depends on this.
 
 One kernel thread wakes once a second. Each writable mount writes what has been dirty for more than 30 seconds
 (`sync_aged`). One delay is used for everything, where FreeBSD has 30, 29 and 28 seconds for files, directories and
-metadata. A mount being unmounted writes itself out instead.
+metadata. File data goes too, on UFS and FAT, once every 30 seconds. A mount being unmounted writes itself out instead.
 
 ### 9.2 One writer per page
 
