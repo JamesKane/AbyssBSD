@@ -721,6 +721,21 @@ pub trait CharDevice: Send + Sync {
         let _ = (page, pages);
         Err(Errno::ENODEV)
     }
+    /// [`Self::mmap`], for a device whose memory depends on whether the mapping is to be written, as
+    /// sound's does (`nprot` of `d_mmap_single`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::mmap`].
+    fn mmap_for(
+        &self,
+        page: u64,
+        pages: u64,
+        write: bool,
+    ) -> Result<Arc<vm::object::Object>, Errno> {
+        let _ = write;
+        self.mmap(page, pages)
+    }
     /// The pages of memory it holds for this open file, which no address space need map: who has
     /// it open answers for them when memory runs out.
     fn held_pages(&self) -> u64 {

@@ -308,6 +308,7 @@ what is known, so that a next sighting starts from it.
 | What | FreeBSD | AbyssBSD | Why |
 |---|---|---|---|
 | `pcm` software equalizer (`dev.pcm.N.eq`) | `feeder_eq` | Not there: the sysctl reads 0 and refuses 1 | Not built |
+| `kevent` on a mapped `/dev/dsp` | Each event starts the wait for the next block | Ready until `GETOPTR` or `GETIPTR` has told of the block | A filter is asked more than once for one event, and would lose it |
 | `/dev/sound` and its `devd` events | Do not exist | New: the native stream interface | [audio](../devices/audio.md) |
 | HD Audio hardware buffer (`hwbuf_size`, `hwbuf_blksz` in `sndstat`'s nvlist) | 512 bytes for playback and 2048 for capture, with an interrupt per block | 16384 bytes in four blocks for both, kept ahead of the link position by a polled thread (4 ms) | A 512-byte ring needs the controller's interrupt; ours reads the position (`LPIB`) instead, until the interrupt path is measured on metal ([audio](../devices/audio.md)) |
 | Aggregate devices (`kern.abyss.snd_aggregate`) | Do not exist | New: a `pcm` whose channels are its members' side by side, the first member its clock, the others through asynchronous rate converters; a member that leaves plays as silence and is marked `(gone)`. Members are lined up by the output delay each driver declares (`uaudio`: 33.5 ms for every device, calibrated at the jacks on one stick; the class's `bDelay` is not read), and capture is not compensated for it | [audio](../devices/audio.md); another USB device's own delay will differ by a little |

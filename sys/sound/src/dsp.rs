@@ -56,6 +56,10 @@ pub struct Chan {
     /// Data has flowed since the last reset: the format can no longer change.
     pub started: bool,
     pub mapped: bool,
+    /// Mapped: the ring's written count when `poll` last said ready (`prev_total`).
+    polled: u64,
+    /// The blocks `GETOPTR` or `GETIPTR` has told the program of.
+    pub(crate) told: u64,
     /// `vpc` volume, left and right (45 is 0 dB).
     pub volume: (u8, u8),
     pub underruns: u32,
@@ -88,6 +92,8 @@ impl Chan {
             user_trigger: false,
             started: false,
             mapped: false,
+            polled: 0,
+            told: 0,
             volume: (VPC_0DB, VPC_0DB),
             underruns: 0,
             overruns: 0,
@@ -153,8 +159,32 @@ impl Chan {
         self.user_trigger = false;
         self.syncing = false;
         self.tail = 0;
-        self.ring.clear();
+        self.rewind();
+    }
+
+    /// Empties the buffer and starts its counts again (`chn_resetbuf`).
+    pub(crate) fn rewind(&mut self) {
+        self.ring.rewind();
+        self.polled = 0;
+        self.told = 0;
         self.sweep_frac = 0;
+    }
+
+    /// Blocks that have gone through the buffer.
+    pub(crate) fn blocks(&self) -> u64 {
+        self.ring.total_written() / self.blksz.max(1) as u64
+    }
+
+    /// Mapped: whether a block has gone by since `poll` last said ready, or none was ever waited
+    /// for (`chn_polltrigger`). Room and data say nothing there: the program does not report what
+    /// it writes or reads.
+    fn poll_mapped(&mut self) -> bool {
+        let (total, block) = (self.ring.total_written(), self.blksz as u64);
+        let due = self.polled < block || total.saturating_sub(self.polled) >= block;
+        if due {
+            self.polled = total;
+        }
+        due
     }
 }
 
@@ -259,7 +289,11 @@ impl Dsp {
             let fb = c.frame_bytes();
             let mut left = src_frames * fb;
             while left > 0 && made < frames {
-                let n = left.min(CHUNK).min(c.ring.size());
+                // While a program waits for the end, what is in the buffer is the last of it.
+                if !c.syncing {
+                    c.ring.acquire();
+                }
+                let n = left.min(CHUNK).min(c.ring.used());
                 let n = n / fb * fb;
                 if n == 0 {
                     break;
@@ -268,6 +302,9 @@ impl Dsp {
                 let (_, p) = conv.convert(&c.buf[..n], &mut bytes[made * mfb..frames * mfb]);
                 made += p / mfb;
                 left -= n;
+            }
+            if c.syncing && c.ring.used() < fb {
+                c.tail = c.tail.saturating_sub((frames - made) as u64);
             }
         } else {
             while made < frames {
@@ -313,7 +350,7 @@ impl Dsp {
             );
             mix_into(&mut out[..n * mch], &mixed[..n * mch]);
         }
-        if c.ring.free() >= c.blksz {
+        if c.mapped || c.ring.free() >= c.blksz {
             self.wake_later();
         }
     }
@@ -364,7 +401,7 @@ impl Dsp {
             }
         }
         c.conv = Some(conv);
-        if c.ring.used() >= c.blksz {
+        if c.mapped || c.ring.used() >= c.blksz {
             self.wake_later();
         }
     }
@@ -410,20 +447,43 @@ impl Dsp {
         Ok(c.ring.pop(out))
     }
 
-    /// Whether `write` would take at least a block: `poll`'s `POLLOUT`. Starts a stopped channel
-    /// that holds data, as the wait for room does.
+    /// `poll`'s `POLLOUT`: [`Self::writable`], or for a mapped buffer that a block has played since
+    /// the last time this said so.
+    #[must_use]
+    pub fn poll_writable(&self) -> bool {
+        if let Some(c) = self.st.lock().play.as_mut().filter(|c| c.mapped) {
+            return c.poll_mapped();
+        }
+        self.writable()
+    }
+
+    /// `poll`'s `POLLIN`, as [`Self::poll_writable`].
+    #[must_use]
+    pub fn poll_readable(&self) -> bool {
+        if let Some(c) = self.st.lock().rec.as_mut().filter(|c| c.mapped) {
+            return c.poll_mapped();
+        }
+        self.readable()
+    }
+
+    /// Whether `write` would take at least a block. Starts a stopped channel that holds data, as
+    /// the wait for room does.
     #[must_use]
     pub fn writable(&self) -> bool {
         self.writable_bytes().is_some()
     }
 
-    /// [`Self::writable`], with the room the play ring has (what `EVFILT_WRITE` reports).
+    /// [`Self::writable`], with the room the play ring has (what `EVFILT_WRITE` reports). Mapped:
+    /// a block has played that `GETOPTR` has not told of.
     pub fn writable_bytes(&self) -> Option<usize> {
         let mut st = self.st.lock();
         let c = st.play.as_mut()?;
+        if c.mapped {
+            return (c.told == 0 || c.blocks() != c.told).then_some(c.blksz);
+        }
         // Waiting for room starts a stopped channel that holds data, even one the program
         // stopped with a trigger (the recorded flow: a poll after `SETTRIGGER 0` and a write).
-        if !c.running && !c.mapped && c.ring.used() > 0 {
+        if !c.running && c.ring.used() > 0 {
             c.user_trigger = false;
             c.running = true;
             c.started = true;
@@ -431,16 +491,20 @@ impl Dsp {
         (c.ring.free() >= c.blksz.min(c.ring.size())).then(|| c.ring.free())
     }
 
-    /// Whether `read` would give at least a block: `poll`'s `POLLIN`. Starts capture.
+    /// Whether `read` would give at least a block. Starts capture.
     #[must_use]
     pub fn readable(&self) -> bool {
         self.readable_bytes().is_some()
     }
 
-    /// [`Self::readable`], with the bytes the record ring holds (what `EVFILT_READ` reports).
+    /// [`Self::readable`], with the bytes the record ring holds (what `EVFILT_READ` reports). Mapped:
+    /// a block has been filled that `GETIPTR` has not told of.
     pub fn readable_bytes(&self) -> Option<usize> {
         let mut st = self.st.lock();
         let c = st.rec.as_mut()?;
+        if c.mapped {
+            return (c.told == 0 || c.blocks() != c.told).then_some(c.blksz);
+        }
         if !c.running && !c.user_trigger {
             c.running = true;
             c.started = true;
@@ -466,7 +530,7 @@ impl Dsp {
         let latency = u64::from(self.pcm.output_latency_us()) + DRAIN_MARGIN_US;
         let mut st = self.st.lock();
         let c = st.play.as_mut()?;
-        if c.mapped || !c.running || c.ring.used() < c.frame_bytes() {
+        if !c.running || c.ring.used() < c.frame_bytes() {
             return None;
         }
         c.syncing = true;
@@ -492,10 +556,13 @@ impl Dsp {
     pub fn sync_done(&self) {
         let mut st = self.st.lock();
         if let Some(c) = st.play.as_mut() {
-            c.started = false;
-            c.running = false;
             c.syncing = false;
             c.tail = 0;
+            if c.mapped {
+                return; // It plays on, as the program did not stop it.
+            }
+            c.started = false;
+            c.running = false;
             c.ring.clear();
         }
     }
@@ -536,15 +603,20 @@ impl Dsp {
         self.st.lock().nonblock
     }
 
-    /// The memory of a channel's buffer for `mmap` of `bytes` bytes, and its size; the playback
-    /// channel when there is one, else the capture channel. Marks the channel mapped.
+    /// The memory of a channel's buffer for `mmap` of `bytes` bytes, and its size: the playback
+    /// channel's for a mapping to write, else the capture channel's (`dsp_mmap_single`). Marks the
+    /// channel mapped.
     ///
     /// # Errors
     ///
     /// `EINVAL` without a channel, or for more bytes than the buffer holds.
-    pub fn map(&self, bytes: usize) -> Result<(Arc<dyn crate::ring::Memory>, usize), Errno> {
+    pub fn map(
+        &self,
+        bytes: usize,
+        write: bool,
+    ) -> Result<(Arc<dyn crate::ring::Memory>, usize), Errno> {
         let mut st = self.st.lock();
-        let c = if st.play.is_some() {
+        let c = if write {
             st.play.as_mut()
         } else {
             st.rec.as_mut()

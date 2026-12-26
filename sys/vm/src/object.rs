@@ -1236,6 +1236,8 @@ pub struct Object {
     /// A device's memory (`OBJT_DEVICE`): its pages are the device's,
     /// never allocated or freed.
     device: Option<Device>,
+    /// What owns a device object's memory, if it is to be freed: kept as long as anything maps it.
+    keep: Option<Arc<dyn core::any::Any + Send + Sync>>,
     /// How the pages of an object that is not a device's are mapped
     /// (`MemAttr` as a number: 0 write-back, 1 write-combining): set once,
     /// before the first page, for a graphics buffer the engines read
@@ -2325,6 +2327,7 @@ impl Object {
             ra_window: AtomicU64::new(1),
             ahead: PreemptLock::new(VecDeque::new()),
             device: None,
+            keep: None,
             attr: core::sync::atomic::AtomicU8::new(0),
             over_typed: false,
         })
@@ -2380,6 +2383,21 @@ impl Object {
             pages,
             attr,
         });
+        Arc::new(o)
+    }
+
+    /// [`Self::device`], for memory that `keep` owns: it lives until the last mapping has gone.
+    #[must_use]
+    pub fn device_kept(
+        ops: &'static dyn PageOps,
+        base: Pfn,
+        pages: PageIndex,
+        attr: MemAttr,
+        keep: Arc<dyn core::any::Any + Send + Sync>,
+    ) -> Arc<Self> {
+        let o = Self::device(ops, base, pages, attr);
+        let mut o = Arc::into_inner(o).unwrap_or_else(|| unreachable!("a new object"));
+        o.keep = Some(keep);
         Arc::new(o)
     }
 
@@ -2613,6 +2631,7 @@ impl Object {
             ra_window: AtomicU64::new(1),
             ahead: PreemptLock::new(VecDeque::new()),
             device: None,
+            keep: None,
             attr: core::sync::atomic::AtomicU8::new(0),
             over_typed,
         });
@@ -2656,6 +2675,7 @@ impl Object {
             ra_window: AtomicU64::new(1),
             ahead: PreemptLock::new(VecDeque::new()),
             device: None,
+            keep: None,
             attr: core::sync::atomic::AtomicU8::new(0),
             over_typed: false,
         });

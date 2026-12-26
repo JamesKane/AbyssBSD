@@ -117,6 +117,16 @@ impl CharDevice for DspNode {
             Some(p) if Arc::ptr_eq(&p, &self.pcm) => {}
             _ => return Err(Errno::ENXIO),
         }
+        // `dsp_open`: one direction the device has not is `ENOTSUP`; of two, the channel that is
+        // not there cannot be had. A program then asks for the one it needs.
+        let c = self.pcm.config();
+        if (read && c.rec == 0) || (write && c.play == 0) {
+            return Err(if read && write {
+                Errno::EBUSY
+            } else {
+                Errno::ENOTSUP
+            });
+        }
         let state = Arc::new(OpenState {
             queue: WaitQueue::new(),
             notify: Notify::new(),
@@ -241,23 +251,27 @@ impl CharDevice for DspOpen {
         true
     }
 
-    fn mmap(&self, page: u64, pages: u64) -> Result<Arc<vm::object::Object>, Errno> {
+    fn mmap_for(
+        &self,
+        page: u64,
+        pages: u64,
+        write: bool,
+    ) -> Result<Arc<vm::object::Object>, Errno> {
         self.alive()?;
         let bytes = page
             .checked_add(pages)
             .and_then(|p| p.checked_mul(4096))
             .and_then(|b| usize::try_from(b).ok())
             .ok_or(Errno::EINVAL)?;
-        let (mem, _) = self.dsp.map(bytes)?;
+        let (mem, _) = self.dsp.map(bytes, write)?;
         let pa = mem.physical().ok_or(Errno::ENODEV)?;
-        // The mapping holds frames, not the memory: keep the memory for good, so closing the
-        // device cannot free pages a program still has mapped.
-        core::mem::forget(Arc::clone(&mem));
-        Ok(vm::object::Object::device(
+        Ok(vm::object::Object::device_kept(
             crate::mm::space::page_ops(),
             vm::Pfn(pa >> 12),
             page + pages,
             vm::object::MemAttr::WriteBack,
+            // Closing the device does not free pages a program still has mapped.
+            Arc::new(mem),
         ))
     }
 
@@ -270,10 +284,10 @@ impl CharDevice for DspOpen {
             // Ready, so that the read or write that follows says why (`ENXIO`).
             return events & (POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM);
         }
-        if events & (POLLIN | POLLRDNORM) != 0 && self.dsp.readable() {
+        if events & (POLLIN | POLLRDNORM) != 0 && self.dsp.poll_readable() {
             r |= events & (POLLIN | POLLRDNORM);
         }
-        if events & (POLLOUT | POLLWRNORM) != 0 && self.dsp.writable() {
+        if events & (POLLOUT | POLLWRNORM) != 0 && self.dsp.poll_writable() {
             r |= events & (POLLOUT | POLLWRNORM);
         }
         r

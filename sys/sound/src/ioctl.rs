@@ -676,6 +676,9 @@ pub fn dsp_node(d: &Arc<Dsp>, req: u32, arg: &mut [u8]) -> Result<Outcome, Errno
             if let Some(c) = st.play.as_mut() {
                 c.user_trigger = true;
                 c.running = v as u32 & sc::PCM_ENABLE_OUTPUT != 0;
+                if c.mapped && !c.running {
+                    c.rewind();
+                }
                 if c.running && c.ring.used() > 0 {
                     c.started = true;
                 }
@@ -683,6 +686,9 @@ pub fn dsp_node(d: &Arc<Dsp>, req: u32, arg: &mut [u8]) -> Result<Outcome, Errno
             if let Some(c) = st.rec.as_mut() {
                 c.user_trigger = true;
                 c.running = v as u32 & sc::PCM_ENABLE_INPUT != 0;
+                if c.mapped && !c.running {
+                    c.rewind();
+                }
                 if c.running {
                     c.started = true;
                 }
@@ -695,15 +701,17 @@ pub fn dsp_node(d: &Arc<Dsp>, req: u32, arg: &mut [u8]) -> Result<Outcome, Errno
         sc::SNDCTL_DSP_GETOPTR | sc::SNDCTL_DSP_GETIPTR => {
             let play = req == sc::SNDCTL_DSP_GETOPTR;
             let c = chan_mut(&mut st, play).ok_or(Errno::EINVAL)?;
-            let total = c.ring.total_written();
-            let _ = play;
-            puti(arg, offset_of!(sc::CountInfo, bytes), total as i32);
+            let blocks = c.blocks();
+            let new = blocks - c.told;
+            c.told = blocks;
+            let ptr = if play { c.ring.head() } else { c.ring.tail() };
             puti(
                 arg,
-                offset_of!(sc::CountInfo, blocks),
-                (total / c.blksz.max(1) as u64) as i32,
+                offset_of!(sc::CountInfo, bytes),
+                c.ring.total_written() as i32,
             );
-            puti(arg, offset_of!(sc::CountInfo, ptr), c.ring.head() as i32);
+            puti(arg, offset_of!(sc::CountInfo, blocks), new as i32);
+            puti(arg, offset_of!(sc::CountInfo, ptr), ptr as i32);
         }
         sc::SNDCTL_DSP_GETPLAYVOL | sc::SNDCTL_DSP_GETRECVOL => {
             let c = chan_mut(&mut st, req == sc::SNDCTL_DSP_GETPLAYVOL).ok_or(Errno::EINVAL)?;

@@ -201,7 +201,9 @@ fn file_object(
             return Err(Errno::EINVAL);
         }
         let page = pos / PAGE_SIZE;
-        let object = d.ops.mmap(page, len.div_ceil(PAGE_SIZE))?;
+        let object = d
+            .ops
+            .mmap_for(page, len.div_ceil(PAGE_SIZE), prot.contains(Prot::WRITE))?;
         return Ok((
             Backing::Object(object, page, false, None, Prefault::None),
             max,
