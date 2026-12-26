@@ -254,34 +254,35 @@ impl Its {
     }
 }
 
-/// Programs one `GITS_BASER<n>` with a table of `bytes`, trying 4 KiB
-/// pages and then whatever page size the ITS insists on.
+/// Programs one `GITS_BASER<n>` with a table of `bytes`: the table, and how
+/// many of its bytes the ITS uses. The largest page size comes first, as in
+/// FreeBSD's `gicv3_its_table_page_size`: a table has at most 256 pages, and
+/// the device table can need all of them at 64 KiB.
 fn set_baser(
     regs: Mmio<Gits>,
     n: usize,
     tag: &DmaTag,
     bytes: usize,
-) -> Result<DmaCoherent<u8>, ItsError> {
+) -> Result<(DmaCoherent<u8>, usize), ItsError> {
     let table = tag.coherent::<u8>(bytes).map_err(|_| ItsError::NoMemory)?;
     let pa = table.bus_addr() & 0x0000_ffff_ffff_f000;
     let base = regs.read(Gits::BASER.at(n));
-    for page_size in 0..3u64 {
-        let page = [0x1000, 0x4000, 0x1_0000][page_size as usize];
-        let pages = (bytes.div_ceil(page) as u64).clamp(1, 256);
+    for (page_size, page) in [(2u64, 0x1_0000), (1, 0x4000), (0, 0x1000)] {
+        let pages = bytes.div_ceil(page).clamp(1, 256);
         let v = BASER_VALID
             | BASER_CACHE
             | (base & (0b111 << 56))
             | pa
             | BASER_INNER_SHAREABLE
             | page_size << 8
-            | (pages - 1);
+            | (pages as u64 - 1);
         regs.write(Gits::BASER.at(n), v);
         let got = regs.read(Gits::BASER.at(n));
         if got.field(BASER_PAGE_SIZE) == page_size {
             if got.field(BASER_SHAREABILITY) == 0 {
                 return Err(ItsError::NotCoherent);
             }
-            return Ok(table);
+            return Ok((table, (pages * page).min(bytes)));
         }
     }
     Err(ItsError::NoMemory)
@@ -378,7 +379,8 @@ fn setup() -> Result<Its, ItsError> {
     for n in 0..8 {
         let v = regs.read(Gits::BASER.at(n));
         let entry = v.field(BASER_ENTRY) as usize + 1;
-        let bytes = match v.field(BASER_TYPE) {
+        let kind = v.field(BASER_TYPE);
+        let bytes = match kind {
             TYPE_DEVICES => {
                 // A flat table, at most 256 pages of 64 KiB.
                 let most = 256 * 0x1_0000 / entry;
@@ -390,7 +392,13 @@ fn setup() -> Result<Its, ItsError> {
         };
         // (A table `set_baser` gives up on is freed with the ITS off,
         // and an error leaves it off: it reads no table then.)
-        tables.push(set_baser(regs, n, &tag, bytes)?);
+        let (table, used) = set_baser(regs, n, &tag, bytes)?;
+        tables.push(table);
+        if kind == TYPE_DEVICES {
+            // Smaller pages than the table needs: a device beyond the part
+            // in use gets no message, where a MAPD for it stalls the ITS.
+            device_limit = device_limit.min((used / entry) as u32);
+        }
     }
     let queue = small
         .coherent::<u64>(QUEUE_BYTES / 8)
@@ -509,6 +517,21 @@ unsafe impl pci::msi::MsiPlatform for ItsMsi {
 #[cfg(feature = "ktest")]
 pub(crate) fn translater() -> Option<u64> {
     ITS.lock().as_ref().map(|its| its.translater)
+}
+
+/// The devices the ITS takes messages from, and how many its device table
+/// has room for by the ITS's own registers, once it is set up.
+#[cfg(feature = "ktest")]
+pub(crate) fn device_table() -> Option<(usize, usize)> {
+    let its = ITS.lock();
+    let its = its.as_ref()?;
+    let v = (0..8)
+        .map(|n| its.regs.read(Gits::BASER.at(n)))
+        .find(|v| v.field(BASER_TYPE) == TYPE_DEVICES)?;
+    let page = 0x1000usize << (2 * v.field(BASER_PAGE_SIZE));
+    let bytes = ((v & 0xff) as usize + 1) * page;
+    let entry = v.field(BASER_ENTRY) as usize + 1;
+    Some((its.device_limit as usize, bytes / entry))
 }
 
 /// Sets up the ITS and makes it the MSI composer. Call once, with every
