@@ -21,6 +21,8 @@
 # theirs. amd64's come from Otorongo's ports build (tools/ci/build-ports.sh -p, in the CI jail) and the D3 runtime
 # package; aarch64's from the cross build (tools/swift-cross: make-otorongo-pkg-aarch64.sh, make-runtime-pkg.sh).
 # Override where ours are found with OTO_PACKAGES (a directory of .pkg files on the server).
+# amd64's mesa-libs is ours as well, FreeBSD's with a fix for AMD's GPUs (tools/mesa/build-package.sh, whose output is
+# in ~/abyss/mesa-pkgs; or MESA_PACKAGES).
 # aarch64's abyss-install is cross-built with tools/swift-cross/build-package.sh, so the libraries it needs are found
 # by their ELF NEEDED entries in the build and the Swift SDK instead of by ldd.
 set -eu
@@ -42,7 +44,7 @@ rsync -a --delete "$here/../tools/swift-cross/" "$host:$src/tools/swift-cross/"
 sway=$(sed -n 's|^[a-z0-9-]*/||p' "$here/../desktop/sway/packages" | tr '\n' ' ')
 
 # The remote script reads its settings from the environment, so it is quoted whole.
-ssh "$host" "env ARCH=$arch SRC=$src OUT=$out OTO_PACKAGES='${OTO_PACKAGES:-}' SWAY='$sway' sh -eu" <<'REMOTE'
+ssh "$host" "env ARCH=$arch SRC=$src OUT=$out OTO_PACKAGES='${OTO_PACKAGES:-}' MESA_PACKAGES='${MESA_PACKAGES:-}' SWAY='$sway' sh -eu" <<'REMOTE'
 export PATH=/usr/local/swift6/usr/local/bin:$PATH
 o=$HOME/$OUT
 cd ~/"$SRC"/installer
@@ -168,13 +170,13 @@ set -- doas pkg -o ABI=FreeBSD:15:"$ARCH" -o OSVERSION=1502000 -o IGNORE_OSVERSI
 "$@" update -q -f
 cp "$otorongo" "$runtime" "$o/packages/All/"
 deps=$(for p in "$otorongo" "$runtime"; do pkg query -F "$p" '%dn'; done | grep -v -x -E 'swift-runtime|otorongo' | sort -u)
-# The firmware fwget(8) names (usr.sbin/fwget/pci/pci_video_amd) for the GPUs drmn drives: Raphael (1002:164e) and
-# the Mac Pro's Tahiti (1002:6798). The installer installs those the machine's fwget names (bsdinstall's firmware
-# step), and the live medium has them all, so its own display can change mode.
+# The firmware fwget(8) names (usr.sbin/fwget/pci/pci_video_amd) for the GPUs drmn drives: Raphael (1002:164e),
+# the Mac Pro's Tahiti (1002:6798) and Navi 22 (1002:73df). The installer installs those the machine's fwget names
+# (bsdinstall's firmware step), and the live medium has them all, so its own display can change mode.
 firmware=
 [ "$ARCH" = amd64 ] && firmware="gpu-firmware-amd-kmod-dcn-3-1-5 gpu-firmware-amd-kmod-gc-10-3-6
     gpu-firmware-amd-kmod-psp-13-0-5 gpu-firmware-amd-kmod-sdma-5-2-6 gpu-firmware-amd-kmod-vcn-3-1-2
-    gpu-firmware-amd-kmod-tahiti"
+    gpu-firmware-amd-kmod-tahiti gpu-firmware-amd-kmod-navy-flounder"
 # shellcheck disable=SC2086
 echo $firmware | tr ' ' '\n' | grep . > "$o/firmware" || : > "$o/firmware"
 # shellcheck disable=SC2086
@@ -190,7 +192,26 @@ while :; do
 done
 # shellcheck disable=SC2086
 "$@" rquery -U '%n-%v' $want | sort -u > "$o/wanted"
+theirs=$("$@" rquery -U '%v' mesa-libs)
 doas chown -R "$(id -un)" "$r" "$o/packages"
+# Our mesa-libs in place of FreeBSD's, which it must be built from: the same version, a later revision, and the same
+# libraries needed.
+mesa=
+if [ "$ARCH" = amd64 ] && grep -qxF "mesa-libs-$theirs" "$o/wanted"; then
+    mesa=$(ls -t "${MESA_PACKAGES:-$HOME/abyss/mesa-pkgs}"/mesa-libs-[0-9]*.pkg | head -1)
+    [ -n "$mesa" ] || { echo "medium-inputs: no mesa-libs of ours: run tools/mesa/build-package.sh"; exit 1; }
+    ours=$(pkg query -F "$mesa" '%v')
+    copy=$(ls -t "$o/packages/All/Hashed/mesa-libs-$theirs~"*.pkg | head -1)
+    pkg query -F "$copy" '%B' | sort > "$o/theirs"
+    if [ "${ours%%[_,]*}" != "${theirs%%[_,]*}" ] || [ "$(pkg version -t "$ours" "$theirs")" != '>' ] ||
+        ! pkg query -F "$mesa" '%B' | sort | cmp -s - "$o/theirs"; then
+        echo "medium-inputs: our mesa-libs $ours is not built from FreeBSD's $theirs: run tools/mesa/build-package.sh"
+        exit 1
+    fi
+    rm "$o/theirs"
+    cp "$mesa" "$o/packages/All/"
+    grep -vxF "mesa-libs-$theirs" "$o/wanted" > "$o/wanted.new" && mv "$o/wanted.new" "$o/wanted"
+fi
 # Newest first: a package rebuilt at the same version has another sum in its name, and only the newest is the
 # repository's (the files keep the repository's dates).
 : > "$o/kept"
@@ -203,6 +224,6 @@ ls -t "$o/packages/All/Hashed" | while read -r n; do
     fi
 done
 pkg repo "$o/packages" >/dev/null
-echo "ours: ${otorongo##*/} ${runtime##*/}; FreeBSD's: $(ls "$o/packages/All/Hashed" | wc -l) packages"
+echo "ours: ${otorongo##*/} ${runtime##*/} ${mesa##*/}; FreeBSD's: $(ls "$o/packages/All/Hashed" | wc -l) packages"
 du -sh "$o/packages"
 REMOTE
