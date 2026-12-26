@@ -291,6 +291,7 @@ fn service(
 ) {
     let (want_in, want_out) = d.pcm.wants();
     let Some(format) = frame_format() else { return };
+    let (mut why_in, mut why_out) = (None, None);
 
     if want_out
         && out.is_none()
@@ -307,13 +308,12 @@ fn service(
                     last: 0,
                 });
                 // The lead goes in before the DMA starts.
-                scratch.refusal = None;
                 if let Some(o) = out.as_mut() {
                     top_up(d, o, scratch);
                     o.stream.start();
                 }
             }
-            Err(e) => scratch.refused(Dir::Out, e),
+            Err(e) => why_out = Some(e),
         }
     }
     if want_in
@@ -332,7 +332,18 @@ fn service(
                     last: 0,
                 });
             }
-            Err(e) => scratch.refused(Dir::In, e),
+            Err(e) => why_in = Some(e),
+        }
+    }
+    // Each pass tries again; it is said once.
+    for (dir, engine, why) in [
+        (Dir::In, sound::dsp::Dir::Rec, why_in),
+        (Dir::Out, sound::dsp::Dir::Play, why_out),
+    ] {
+        if d.pcm.refuse(engine, why.is_some())
+            && let Some(why) = why
+        {
+            bus::manager().log(format_args!("pcm: no {dir:?} stream: {why}"));
         }
     }
 
@@ -371,17 +382,6 @@ fn service(
 struct Scratch {
     mixed: Vec<i32>,
     bytes: Vec<u8>,
-    /// The last reason no stream could be had, and for which direction: each pass tries again,
-    /// and says so once.
-    refusal: Option<(Dir, &'static str)>,
-}
-
-impl Scratch {
-    fn refused(&mut self, dir: Dir, why: &'static str) {
-        if self.refusal.replace((dir, why)) != Some((dir, why)) {
-            bus::manager().log(format_args!("pcm: no {dir:?} stream: {why}"));
-        }
-    }
 }
 
 /// Keeps the output buffer [`LEAD_FRAMES`] ahead of the hardware.
@@ -458,7 +458,6 @@ fn run(s: &Sleepable, d: &Arc<Device>) {
     let mut sc = Scratch {
         mixed: alloc::vec![0i32; MAX_CYCLE_FRAMES * 2],
         bytes: alloc::vec![0u8; MAX_CYCLE_FRAMES * FRAME_BYTES],
-        refusal: None,
     };
     while !d.quit.load(Ordering::Acquire) {
         let busy = out.is_some() || inn.is_some();

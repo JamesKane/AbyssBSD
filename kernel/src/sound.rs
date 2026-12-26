@@ -168,7 +168,9 @@ impl CharDevice for DspOpen {
                 if self
                     .state
                     .queue
-                    .wait_until_interruptible(s, || self.dsp.writable() || self.alive().is_err())
+                    .wait_until_interruptible(s, || {
+                        self.dsp.writable() || self.dsp.refused_play() || self.alive().is_err()
+                    })
                     .is_err()
                 {
                     total += off;
@@ -206,7 +208,9 @@ impl CharDevice for DspOpen {
             if self
                 .state
                 .queue
-                .wait_until_interruptible(s, || self.dsp.readable() || self.alive().is_err())
+                .wait_until_interruptible(s, || {
+                    self.dsp.readable() || self.dsp.refused_rec() || self.alive().is_err()
+                })
                 .is_err()
             {
                 return Err(Errno::EINTR);

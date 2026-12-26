@@ -10,10 +10,10 @@ use abi::errno::Errno;
 use abi::soundcard as sc;
 use pcm::format::{Format, SampleFormat};
 
-use crate::dsp::Dsp;
+use crate::dsp::{Dir, Dsp};
 use crate::ioctl::{self, Outcome};
 use crate::mixer::MixerSpec;
-use crate::pcm::{HwSpec, Pcm, PcmConfig, Waker};
+use crate::pcm::{HwSpec, Pcm, PcmConfig, REFUSED_PASSES, Waker};
 
 struct Count(AtomicU32);
 
@@ -798,4 +798,31 @@ fn an_aggregate_lines_up_members_that_queue_differently() {
     assert_eq!(follower.wants(), (false, false));
     assert!(group.rejoin(&follower));
     assert_eq!(follower.wants(), (false, true));
+}
+
+#[test]
+fn a_device_with_no_stream_says_busy() {
+    let p = device();
+    let count = Arc::new(Count(AtomicU32::new(0)));
+    let d = p.open(true, true, Arc::clone(&count) as Arc<dyn Waker>);
+    assert_eq!(d.write(&[1; 64]), Ok(64));
+    assert!(!d.drained());
+    let refuse = |dir, passes| (0..passes).filter(|_| p.refuse(dir, true)).count();
+    // Not at once: what is missing may be free in a moment.
+    assert_eq!(refuse(Dir::Play, REFUSED_PASSES - 1), 0);
+    assert_eq!(d.write(&[1; 64]), Ok(64));
+    // Then whoever waits is woken, once.
+    assert_eq!(refuse(Dir::Play, 3), 1);
+    assert_eq!(count.0.load(Ordering::Relaxed), 1);
+    assert_eq!(d.write(&[1; 64]), Err(Errno::EBUSY));
+    assert_eq!(d.read(&mut [0; 64]), Ok(0));
+    assert!(d.drained());
+    assert!(!p.refuse(Dir::Play, false));
+    assert_eq!(refuse(Dir::Rec, REFUSED_PASSES), 1);
+    assert_eq!(d.read(&mut [0; 64]), Err(Errno::EBUSY));
+    assert_eq!(d.write(&[1; 64]), Ok(64));
+    // Another open has as long again.
+    let e = p.open(true, true, count);
+    assert_eq!(refuse(Dir::Rec, REFUSED_PASSES - 1), 0);
+    assert_eq!(e.read(&mut [0; 64]), Ok(0));
 }

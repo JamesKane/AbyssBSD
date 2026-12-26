@@ -7000,7 +7000,12 @@ ktest! {
             return;
         }
         let pcm = sound::registry::all();
-        assert_eq!(pcm.len(), 1, "one sound device");
+        // One codec, or five in the case that uses up the controller's four streams.
+        let groups = (0..16)
+            .filter(|i| find_named(m, &s, nexus, &alloc::format!("hdaa{i}")).is_some())
+            .count();
+        assert!(groups == 1 || groups == 5, "{groups} codecs");
+        assert_eq!(pcm.len(), groups, "a sound device per codec");
         kprintln!("hdaa0: {}: <{}>", pcm[0].nameunit(), pcm[0].config().desc);
         assert!(pcm[0].config().desc.contains("(Analog"), "{}", pcm[0].config().desc);
     }

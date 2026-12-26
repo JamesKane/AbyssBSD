@@ -40,6 +40,10 @@ pub const RIRBUBASE: usize = 0x54;
 pub const RIRBWP: usize = 0x58;
 /// Response interrupt count (16 bits).
 pub const RINTCNT: usize = 0x5a;
+/// Response ring status (one byte): a write of 1 clears a bit.
+pub const RIRBSTS: usize = 0x5d;
+/// `RIRBSTS`: `RINTCNT` responses have come since it was last cleared.
+pub const RIRBSTS_RINTFL: u8 = 1 << 0;
 /// Response input ring buffer, control (8 bits).
 pub const RIRBCTL: usize = 0x5c;
 /// Response input ring buffer, size (8 bits).
@@ -64,6 +68,8 @@ pub const CORBRP_RST: u16 = 1 << 15;
 pub const CORBCTL_RUN: u8 = 1 << 1;
 /// `RIRBWP`: reset the write pointer.
 pub const RIRBWP_RST: u16 = 1 << 15;
+/// `RIRBCTL`: `RIRBSTS_RINTFL` is set, and an interrupt asked for.
+pub const RIRBCTL_RINTCTL: u8 = 1 << 0;
 /// `RIRBCTL`: the DMA engine runs.
 pub const RIRBCTL_DMAEN: u8 = 1 << 1;
 

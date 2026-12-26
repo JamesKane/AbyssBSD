@@ -16,7 +16,7 @@ use pcm::volume::Gain;
 use sync::SpinLock;
 
 use crate::aggregate::Link;
-use crate::dsp::Dsp;
+use crate::dsp::{Dir, Dsp};
 use crate::mixer::{Mixer, MixerSpec};
 use crate::native::{Kind, Stream};
 use crate::ring::{Memory, VecMemory};
@@ -80,6 +80,10 @@ pub const MAX_CYCLE_FRAMES: usize = 8192;
 /// The largest a channel's buffer grows (`SND_MAXBUFSIZE`'s mapped half).
 pub const MAX_BUFFER: usize = 131_072;
 
+/// How many passes the hardware may have nothing for a channel before a program hears of it: about
+/// 100 ms, as what is missing may be another device's that was just closed.
+pub const REFUSED_PASSES: u32 = 25;
+
 /// Makes the memory a channel buffer lives in.
 pub type MemoryFactory = dyn Fn(usize) -> Arc<dyn Memory> + Send + Sync;
 
@@ -105,6 +109,8 @@ pub struct Pcm {
     latency_us: AtomicU32,
     /// The aggregate this device is in, or is.
     link: SpinLock<Option<Link>>,
+    /// How many passes in a row the hardware had nothing for each [`Dir`] ([`Self::refuse`]).
+    refused: [AtomicU32; 2],
 }
 
 /// `dev.pcm.N.*` and the `hw.snd` values the engine uses.
@@ -173,6 +179,7 @@ impl Pcm {
             hook: SpinLock::new(None),
             latency_us: AtomicU32::new(0),
             link: SpinLock::new(None),
+            refused: [const { AtomicU32::new(0) }; 2],
             cfg,
         })
     }
@@ -269,6 +276,10 @@ impl Pcm {
         {
             g.reset();
         }
+        // It may have the luck the ones before had not; the driver says so if not.
+        for passes in &self.refused {
+            passes.store(0, Ordering::Release);
+        }
         let d = Dsp::new(Arc::clone(self), read, write, waker);
         // The cycle copies the list into `active` without allocating: room first.
         let mut sc = self.scratch.lock();
@@ -278,6 +289,33 @@ impl Pcm {
         drop(list);
         sc.active.reserve(need);
         d
+    }
+
+    /// The driver says at each of its passes whether a direction that is wanted has no hardware
+    /// to run on. After [`REFUSED_PASSES`] in a row, counted anew from each open, `read` or
+    /// `write` fails with `EBUSY`, as it does when FreeBSD's `chn_start` fails, and nobody waits
+    /// for what was written to play. True for the pass that made it so.
+    pub fn refuse(&self, dir: Dir, refused: bool) -> bool {
+        let passes = &self.refused[dir as usize];
+        if !refused {
+            passes.store(0, Ordering::Release);
+            return false;
+        }
+        let was = passes.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < REFUSED_PASSES).then_some(n + 1)
+        });
+        let now = was == Ok(REFUSED_PASSES - 1);
+        if now {
+            for d in self.channels() {
+                d.wake();
+            }
+        }
+        now
+    }
+
+    /// Whether the hardware has nothing for a direction ([`Self::refuse`]).
+    pub(crate) fn refused(&self, dir: Dir) -> bool {
+        self.refused[dir as usize].load(Ordering::Acquire) >= REFUSED_PASSES
     }
 
     pub(crate) fn forget(&self, d: &Arc<Dsp>) {

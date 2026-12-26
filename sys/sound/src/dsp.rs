@@ -374,12 +374,16 @@ impl Dsp {
     ///
     /// # Errors
     ///
-    /// `EBADF` without a playback channel; `EINVAL` while the buffer is mapped.
+    /// `EBADF` without a playback channel; `EINVAL` while the buffer is mapped; `EBUSY` while the
+    /// hardware has no stream for it.
     pub fn write(&self, data: &[u8]) -> Result<usize, Errno> {
         let mut st = self.st.lock();
         let c = st.play.as_mut().ok_or(Errno::EBADF)?;
         if c.mapped {
             return Err(Errno::EINVAL);
+        }
+        if self.refused_play() {
+            return Err(Errno::EBUSY);
         }
         let n = c.ring.push(data);
         if n > 0 {
@@ -396,12 +400,16 @@ impl Dsp {
     ///
     /// # Errors
     ///
-    /// `EBADF` without a capture channel; `EINVAL` while the buffer is mapped.
+    /// `EBADF` without a capture channel; `EINVAL` while the buffer is mapped; `EBUSY` while the
+    /// hardware has no stream for it.
     pub fn read(&self, out: &mut [u8]) -> Result<usize, Errno> {
         let mut st = self.st.lock();
         let c = st.rec.as_mut().ok_or(Errno::EBADF)?;
         if c.mapped {
             return Err(Errno::EINVAL);
+        }
+        if self.refused_rec() {
+            return Err(Errno::EBUSY);
         }
         if !c.running && !c.user_trigger {
             c.running = true;
@@ -448,10 +456,25 @@ impl Dsp {
         (c.ring.used() >= c.blksz.min(c.ring.size())).then(|| c.ring.used())
     }
 
+    /// The hardware cannot play for now ([`Pcm::refuse`]): `write` would fail, not wait.
+    #[must_use]
+    pub fn refused_play(&self) -> bool {
+        self.pcm.refused(Dir::Play)
+    }
+
+    /// The hardware cannot capture for now: `read` would fail, not wait.
+    #[must_use]
+    pub fn refused_rec(&self) -> bool {
+        self.pcm.refused(Dir::Rec)
+    }
+
     /// Nothing queued for playback, and the hardware has played it: `SNDCTL_DSP_SYNC` is done
-    /// waiting.
+    /// waiting. So it is if the hardware cannot play.
     #[must_use]
     pub fn drained(&self) -> bool {
+        if self.refused_play() {
+            return true;
+        }
         let st = self.st.lock();
         st.play
             .as_ref()
