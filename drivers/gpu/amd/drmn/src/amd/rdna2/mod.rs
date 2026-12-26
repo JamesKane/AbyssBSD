@@ -101,6 +101,11 @@ pub(crate) struct Amd {
     /// What `stop` closes before it takes the hardware apart.
     gate: crate::amd::gate::Gate,
     gpu: Weak<Aperture>,
+    /// Whoever writes to a card's video memory for programs goes in through
+    /// it: closed while the whole chip is reset.
+    window: Arc<crate::amd::gate::Gate>,
+    /// Where video memory is ([`Amd::vram_phys`]), once it was read.
+    vram_at: sync::Once<u64>,
     /// Held across every index/data sequence and the table cache.
     table: SpinLock<Option<Discovery>>,
     /// Whether the host-data-path flush has been set up.
@@ -208,6 +213,15 @@ impl core::fmt::Debug for Amd {
 /// [`Amd::gfx_state`] while the graphics block is being started, or the chip
 /// reset: jobs wait.
 const GFX_STARTING: u8 = 1;
+/// And once that failed.
+const GFX_FAILED: u8 = 3;
+
+/// Has the GART lead nowhere.
+fn clear_gart(gpu: &Aperture) {
+    for at in (0..GART_BYTES).step_by(4) {
+        gpu.vram_write32(GART_AT + at, 0);
+    }
+}
 
 /// A hub's bit in [`Amd::hubs`].
 fn hub_bit(hub: amdgpu::rdna2::gmc::Hub) -> u8 {
@@ -256,6 +270,8 @@ impl Amd {
         Self {
             name,
             gate: crate::amd::gate::Gate::default(),
+            window: Arc::default(),
+            vram_at: sync::Once::new(),
             jobs: jobs::Jobs::default(),
             screen: SpinLock::new(None),
             outputs: SpinLock::new(navi_display::State::default()),
@@ -585,9 +601,7 @@ impl Amd {
         let (dummy_page, fresh) = if let Some(addr) = existing {
             (addr, None)
         } else {
-            for at in (0..GART_BYTES).step_by(4) {
-                gpu.vram_write32(GART_AT + at, 0);
-            }
+            clear_gart(&gpu);
             let page = tag.coherent::<u8>(4096).map_err(|_| Errno::ENOMEM)?;
             (page.bus_addr(), Some(page))
         };
@@ -739,12 +753,21 @@ impl Amd {
     }
 
     /// The video memory's physical offset (the carve-out's address), from
-    /// the graphics hub.
+    /// the graphics hub. It is read once: a chip in reset does not say, and
+    /// has it there again.
     pub(crate) fn vram_phys(&self) -> Result<u64, abi::errno::Errno> {
         use amdgpu::rdna2::gmc::{Hub, Reg};
         use amdgpu::regs::Window;
-        let gpu = self.gpu()?;
-        Ok(u64::from(Bar5(&gpu).read32(Hub::Gfx.reg(Reg::FbOffset))) << 24)
+        if let Some(at) = self.vram_at.get() {
+            return Ok(*at);
+        }
+        let units = Bar5(&*self.gpu()?).read32(Hub::Gfx.reg(Reg::FbOffset));
+        if units == u32::MAX {
+            return Err(abi::errno::Errno::ENXIO);
+        }
+        let at = u64::from(units) << 24;
+        let _ = self.vram_at.set(at);
+        Ok(at)
     }
 
     /// The started graphics block, locked.
@@ -769,7 +792,8 @@ impl Amd {
                 .is_ok()
         {
             let ok = self.start_gfx(s);
-            self.gfx_state.store(if ok { 2 } else { 3 }, Release);
+            self.gfx_state
+                .store(if ok { 2 } else { GFX_FAILED }, Release);
         }
         // Also when the ring is there: not all is that a job needs.
         while self.gfx_state.load(Acquire) == GFX_STARTING {

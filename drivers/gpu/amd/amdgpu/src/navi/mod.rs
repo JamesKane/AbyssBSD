@@ -21,6 +21,7 @@ use crate::regs::Window;
 pub mod clocks;
 pub mod device;
 pub mod graphics;
+pub mod kept;
 pub mod link;
 pub mod outputs;
 pub mod pipe;

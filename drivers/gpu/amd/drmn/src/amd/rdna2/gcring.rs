@@ -20,6 +20,7 @@ use amdgpu::rdna2::vm::Tables as _;
 use amdgpu::regs::Window;
 use vgapci::Aperture;
 
+use crate::amd::gate::Gate;
 use crate::amd::rdna2::Bar5;
 
 // Video memory the graphics block uses (BAR0 offsets, also video memory
@@ -827,6 +828,9 @@ const VA_DATA: u64 = 0x10_1000;
 /// written through the aperture.
 pub(crate) struct VramTables {
     gpu: Arc<Aperture>,
+    /// While it is closed the entries are changed in the copy alone, and all
+    /// are written again before it opens ([`VramTables::rewrite`]).
+    window: Arc<Gate>,
     /// The video memory's physical offset (the carve-out's address).
     phys: u64,
     /// Where the pool starts (a video memory offset) and how many tables it
@@ -854,9 +858,16 @@ pub(crate) fn tables_written(gpu: &Arc<Aperture>) {
 
 impl VramTables {
     /// A pool of `count` tables from video memory offset `at`.
-    pub(crate) fn new(gpu: Arc<Aperture>, phys: u64, at: u64, count: usize) -> Self {
+    pub(crate) fn new(
+        gpu: Arc<Aperture>,
+        window: Arc<Gate>,
+        phys: u64,
+        at: u64,
+        count: usize,
+    ) -> Self {
         Self {
             gpu,
+            window,
             phys,
             at,
             count,
@@ -870,6 +881,20 @@ impl VramTables {
 
     fn at(&self, handle: usize) -> u64 {
         self.at + 4096 * handle as u64
+    }
+
+    /// Where entry `index` of table `handle` is in video memory.
+    fn entry_at(&self, handle: usize, index: usize) -> usize {
+        usize::try_from(self.at(handle)).unwrap_or(0) + 8 * index
+    }
+
+    /// Writes all the tables from the copy: a reset lost them. No job runs.
+    pub(crate) fn rewrite(&self) {
+        for (handle, table) in self.copy.iter().enumerate() {
+            for (index, entry) in table.iter().enumerate() {
+                write_entry(&self.gpu, self.entry_at(handle, index), *entry);
+            }
+        }
     }
 }
 
@@ -896,10 +921,12 @@ impl amdgpu::rdna2::vm::Tables for VramTables {
     }
 
     fn write(&mut self, handle: usize, index: usize, entry: u64) {
-        let at = usize::try_from(self.at(handle)).unwrap_or(0) + 8 * index;
-        write_entry(&self.gpu, at, entry);
+        // The copy first: a rewrite that comes between has it.
         if let Some(e) = self.copy.get_mut(handle).and_then(|t| t.get_mut(index)) {
             *e = entry;
+        }
+        if let Some(_inside) = self.window.enter() {
+            write_entry(&self.gpu, self.entry_at(handle, index), entry);
         }
     }
 
@@ -930,7 +957,13 @@ pub(crate) fn vm_test(
     let w = Bar5(gpu);
     let mem = crate::amd::rdna2::psp::vram_memory(gpu, g.base);
     let phys = u64::from(w.read32(Hub::Gfx.reg(Reg::FbOffset))) << 24;
-    let tables = VramTables::new(Arc::clone(gpu), phys, VM_TABLES_AT, VM_TABLES);
+    let tables = VramTables::new(
+        Arc::clone(gpu),
+        Arc::default(),
+        phys,
+        VM_TABLES_AT,
+        VM_TABLES,
+    );
     let Ok(mut space) = Space::new(tables) else {
         log(format_args!("VM: no memory for the root table"));
         return false;

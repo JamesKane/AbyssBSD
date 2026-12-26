@@ -13,6 +13,7 @@ use core::sync::atomic::{self, AtomicBool, AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use amd_kms::{AmdKms, Display, Geometry, Picture};
+use amdgpu::navi::kept::Kept;
 use amdgpu::navi::outputs::{Kind, Output};
 use amdgpu::navi::pipe::{self, Found};
 use amdgpu::rdna2::flip;
@@ -29,6 +30,7 @@ use vgapci::Aperture;
 use super::jobs::SURFACES_END;
 use super::navi_display::{BITS, Failed, limits};
 use super::{Amd, Bar5, bus_id, video_memory};
+use crate::amd::gate::{Gate, Pass};
 use crate::amd::render::block_of;
 use crate::amd::si::modes::{Modes, Surface, offered, same};
 
@@ -116,6 +118,14 @@ pub(crate) struct Screen {
     asked: AtomicBool,
     /// How often the pipe was found to have run out of pixels while shown.
     dry: AtomicU32,
+    /// Everyone goes in through it to the display and to the pictures: closed
+    /// while the chip is reset.
+    gate: Gate,
+    /// Between [`Screen::leave`] and [`Screen::come_back`], which stays so if
+    /// the chip does not come back: a later reset may bring it.
+    away: AtomicBool,
+    /// What the firmware set up and no mode changes, for after a reset.
+    kept: sync::Once<Kept>,
 }
 
 impl core::fmt::Debug for Screen {
@@ -127,6 +137,79 @@ impl core::fmt::Debug for Screen {
 impl Screen {
     fn monitor(&self) -> Option<Arc<Known>> {
         self.known.lock().clone()
+    }
+
+    /// Goes in; `None` while the chip is reset, or if it is gone.
+    fn enter(&self) -> Option<(Pass<'_>, Arc<Aperture>)> {
+        Some((self.gate.enter()?, self.gpu.upgrade()?))
+    }
+
+    /// Before a reset of the chip: has everyone keep off the display, the
+    /// console too, and turns the picture off. The turn at the display is kept
+    /// until [`Screen::come_back`]. `false`, and nothing is changed, if
+    /// another step has it.
+    pub(super) fn leave(&self, s: &Sleepable, amd: &Amd, gpu: &Arc<Aperture>) -> bool {
+        if self.away.load(Ordering::Acquire) {
+            return true;
+        }
+        // First, for whoever is inside may wait for the turn.
+        self.gate.close(s);
+        if !amd.take_turn(s) {
+            self.gate.open();
+            return false;
+        }
+        self.away.store(true, Ordering::Release);
+        // Frames wait for the mode to be set again.
+        self.modes.lock().begin();
+        self.counts.store(false, Ordering::Release);
+        bus::manager().console_hold(true);
+        if let Some(monitor) = self.monitor() {
+            let off = amd.turn_off(gpu, monitor.output);
+            amd.log(format_args!("display: off for a reset: {off:x?}"));
+        }
+        true
+    }
+
+    /// After [`Screen::leave`] and the reset, with the security processor up:
+    /// sets the display up as the firmware had it, and then the mode that is
+    /// wanted, with what is to be shown.
+    pub(super) fn come_back(&self, s: &Sleepable, amd: &Amd, gpu: &Arc<Aperture>) {
+        /// How long a plug's sense may take, in milliseconds.
+        const SENSE_MS: u32 = 300;
+        // What is shown is by this address.
+        let base = video_memory(gpu);
+        let Some(kept) = self.kept.get().filter(|_| base == self.base) else {
+            amd.log(format_args!(
+                "display: stays off: video memory at {base:#x}, was at {:#x}",
+                self.base
+            ));
+            return;
+        };
+        amd.dmcub_load(s);
+        amd.display_again(gpu, kept);
+        for output in amd.ports() {
+            amd.irq.hpd_arm(output.pin.into());
+        }
+        // The side channel wants to know of the monitor.
+        let plugged = self.monitor().is_some_and(|monitor| {
+            (0..SENSE_MS).any(|_| {
+                amd.plugs(gpu, &[monitor.output]) != 0 || {
+                    bus::manager().sleep_ms(s, 1);
+                    false
+                }
+            })
+        });
+        amd.log(format_args!(
+            "display: plugged in after the reset: {plugged}"
+        ));
+        self.dark.store(0, Ordering::Release);
+        self.gate.open();
+        // The console draws all of its picture anew.
+        bus::manager().console_hold(false);
+        // Logged if it fails; whoever watches the plugs tries again.
+        let _ = self.set(amd, gpu, true);
+        self.away.store(false, Ordering::Release);
+        amd.give_turn();
     }
 
     /// Has the pipe show `surface`.
@@ -142,8 +225,10 @@ impl Screen {
     fn present(&self, gpu: &Aperture, surface: Surface) {
         {
             let mut modes = self.modes.lock();
-            // Under the lock: a mode being set shows the last asked for.
-            if modes.show(surface) {
+            // Under the lock: a mode being set shows the last asked for, and
+            // so does the one after a reset.
+            let inside = self.gate.enter();
+            if modes.show(surface) && inside.is_some() {
                 self.put(gpu, surface);
             }
         }
@@ -175,8 +260,11 @@ impl Screen {
     }
 
     /// Has the hardware run the mode that is wanted: if it does not, or, with
-    /// `again`, whatever it does.
+    /// `again`, whatever it does. While the chip is reset it is kept for after.
     pub(super) fn follow(&self, s: &Sleepable, again: bool) -> Result<(), Errno> {
+        let Some(_inside) = self.gate.enter() else {
+            return Ok(());
+        };
         if !again && self.due().is_none() {
             return Ok(());
         }
@@ -291,6 +379,9 @@ impl Screen {
 
     /// Counts it if the pipe ran out of pixels since the last look.
     fn look_dry(&self, gpu: &Aperture) {
+        let Some(_inside) = self.gate.enter() else {
+            return;
+        };
         let w = Bar5(gpu);
         if self.counts.load(Ordering::Acquire) && pipe::ran_dry(&w) {
             self.dry.fetch_add(1, Ordering::AcqRel);
@@ -307,7 +398,8 @@ impl Screen {
 
 impl Display for Screen {
     fn write(&self, offset: usize, data: &[u8]) {
-        let Some(gpu) = self.gpu.upgrade() else {
+        // What is written to it now would be lost.
+        let Some((_inside, gpu)) = self.enter() else {
             return;
         };
         let (pairs, rest) = data.as_chunks::<8>();
@@ -321,7 +413,7 @@ impl Display for Screen {
     }
 
     fn flush(&self) {
-        if let Some(gpu) = self.gpu.upgrade() {
+        if let Some((_inside, gpu)) = self.enter() {
             // The window combines writes: they are out, then in the GPU, then
             // in its memory.
             atomic::fence(Ordering::SeqCst);
@@ -375,7 +467,7 @@ impl Display for Screen {
 
     /// In a smaller mode, its corner.
     fn show_console_at_once(&self) {
-        if let Some(gpu) = self.gpu.upgrade() {
+        if let Some((_inside, gpu)) = self.enter() {
             self.put(&gpu, Surface::Console);
         }
     }
@@ -383,7 +475,7 @@ impl Display for Screen {
     fn pending(&self) -> bool {
         // A pipe that stands takes no surface.
         self.counts.load(Ordering::Acquire)
-            && (self.gpu.upgrade()).is_some_and(|gpu| flip::pending(&Bar5(&gpu)))
+            && (self.enter()).is_some_and(|(_inside, gpu)| flip::pending(&Bar5(&gpu)))
     }
 
     fn delay_us(&self, us: u32) {
@@ -419,8 +511,8 @@ impl Display for Screen {
     }
 
     fn connected(&self) -> bool {
-        match (self.monitor(), self.amd.upgrade(), self.gpu.upgrade()) {
-            (Some(m), Some(amd), Some(gpu)) => amd.plugs(&gpu, &[m.output]) != 0,
+        match (self.monitor(), self.amd.upgrade(), self.enter()) {
+            (Some(m), Some(amd), Some((_inside, gpu))) => amd.plugs(&gpu, &[m.output]) != 0,
             _ => true,
         }
     }
@@ -527,6 +619,15 @@ impl Amd {
         }
     }
 
+    /// Before a reset: a frame for whoever waits for an interrupt that will
+    /// not come.
+    pub(super) fn free_waiters(&self, s: &Sleepable) {
+        let card = self.kms.lock().as_ref().map(|(card, _)| Arc::clone(card));
+        if let Some(kms) = card.as_ref().and_then(|card| card.kms()) {
+            kms.vblank(s, 0, sched::now_ns());
+        }
+    }
+
     /// Starts the display in the firmware's mode, with the console on it.
     fn make_screen(
         &self,
@@ -580,9 +681,13 @@ impl Amd {
             dark: AtomicU32::new(0),
             asked: AtomicBool::new(false),
             dry: AtomicU32::new(0),
+            gate: Gate::default(),
+            away: AtomicBool::new(false),
+            kept: sync::Once::new(),
         });
         // Whatever runs: a link that does not come up is tried again later.
         let _ = screen.set(self, gpu, true);
+        let _ = screen.kept.set(Kept::read(&Bar5(gpu)));
         Ok(screen)
     }
 
@@ -624,6 +729,8 @@ impl Amd {
         /// interrupt.
         const SETTLE_MS: u64 = 300;
         const LOOK_EVERY_NS: u64 = 1_000_000_000;
+        /// How long to wait while the chip is reset.
+        const AWAY_MS: u64 = 100;
         let ports = self.ports();
         for output in &ports {
             self.irq.hpd_arm(output.pin.into());
@@ -650,6 +757,11 @@ impl Amd {
                 // The driver's stop ends the watch.
                 let (Some(_pass), Ok(gpu)) = (amd.gate.enter(), amd.gpu()) else {
                     return;
+                };
+                let Some(_inside) = screen.gate.enter() else {
+                    // The reset sets the mode that is wanted.
+                    bus::manager().sleep_ms(s, AWAY_MS);
+                    continue;
                 };
                 screen.asked.store(false, Ordering::Release);
                 // Logged if it fails; the next round tries again, a few times.
