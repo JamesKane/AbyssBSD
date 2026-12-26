@@ -2037,11 +2037,11 @@ impl Account for Budget {
     }
 }
 
-struct Who(Arc<Budget>);
+struct Who(&'static Budget);
 
 impl Charger for Who {
-    fn current(&self) -> Option<Arc<dyn Account>> {
-        Some(Arc::clone(&self.0) as Arc<dyn Account>)
+    fn current(&self) -> Option<&'static dyn Account> {
+        Some(self.0)
     }
 }
 
@@ -2051,11 +2051,11 @@ fn held(b: &Budget) -> u64 {
 
 #[test]
 fn swap_is_reserved_for_private_writable_memory_and_given_back() {
-    let budget = Arc::new(Budget {
+    let budget: &'static Budget = Box::leak(Box::new(Budget {
         held: 0.into(),
         limit: 100,
-    });
-    let who: &'static Who = Box::leak(Box::new(Who(Arc::clone(&budget))));
+    }));
+    let who: &'static Who = Box::leak(Box::new(Who(budget)));
     let mut map = VmMap::new(
         VirtAddr::new(0x10000)..VirtAddr::new(0x1000_0000),
         Pages::new(),
@@ -2066,31 +2066,31 @@ fn swap_is_reserved_for_private_writable_memory_and_given_back() {
     // while it is read-only.
     map.insert(Entry::anonymous(at(0)..at(10), Prot::READ, Prot::READ))
         .unwrap();
-    assert_eq!(held(&budget), 0);
+    assert_eq!(held(budget), 0);
     map.insert(Entry::anonymous(at(10)..at(30), Prot::READ, Prot::ALL))
         .unwrap();
-    assert_eq!(held(&budget), 20);
+    assert_eq!(held(budget), 20);
     // Changing the rights within the maximum changes nothing.
     map.protect(at(10)..at(20), Prot::RW, None).unwrap();
-    assert_eq!(held(&budget), 20);
+    assert_eq!(held(budget), 20);
     assert_eq!(
         map.insert(Entry::anonymous(at(40)..at(140), Prot::RW, Prot::ALL)),
         Err(MapError::NoReserve)
     );
-    assert_eq!(held(&budget), 20);
+    assert_eq!(held(budget), 20);
     // Taking part of an entry back gives back that part.
     map.remove(at(10)..at(20)).unwrap();
-    assert_eq!(held(&budget), 10);
+    assert_eq!(held(budget), 10);
     // A fork reserves the child's copy, or fails whole.
     let forked = map.fork().unwrap();
-    assert_eq!(held(&budget), 20);
+    assert_eq!(held(budget), 20);
     drop(forked);
-    assert_eq!(held(&budget), 10);
+    assert_eq!(held(budget), 10);
     map.insert(Entry::anonymous(at(50)..at(120), Prot::RW, Prot::ALL))
         .unwrap();
-    assert_eq!(held(&budget), 80);
+    assert_eq!(held(budget), 80);
     assert!(map.fork().is_err());
-    assert_eq!(held(&budget), 80);
+    assert_eq!(held(budget), 80);
     drop(map);
-    assert_eq!(held(&budget), 0);
+    assert_eq!(held(budget), 0);
 }

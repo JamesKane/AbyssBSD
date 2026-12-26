@@ -126,7 +126,7 @@ pub(super) struct Entries {
 /// Where an entry is, or would go: chunk and index. A chunk index equal to
 /// the number of chunks means the end.
 #[derive(Clone, Copy)]
-struct Pos(usize, usize);
+pub(super) struct Pos(usize, usize);
 
 impl Entries {
     /// The position of the first entry starting at or above `key`.
@@ -136,11 +136,12 @@ impl Entries {
         if let Some(chunk) = self.chunks.get(c) {
             // The answer is index `j` of this chunk if the entry there
             // starts at or above `key` and the one before it, in this
-            // chunk, starts below.
+            // chunk or the last of the one before, starts below.
             for j in [i, i + 1] {
-                if j > 0
-                    && chunk.get(j).is_some_and(|e| e.start.get() >= key)
-                    && chunk[j - 1].start.get() < key
+                if chunk.get(j).is_some_and(|e| e.start.get() >= key)
+                    && self
+                        .prev(Pos(c, j))
+                        .is_none_or(|p| self.get(p).start.get() < key)
                 {
                     self.point(c, j);
                     return Pos(c, j);
@@ -214,13 +215,7 @@ impl Entries {
 
     /// The entries starting at or above `key`, in order.
     pub(super) fn starting_at(&self, key: u64) -> impl Iterator<Item = &Entry> {
-        let Pos(c, i) = self.locate(key);
-        self.chunks
-            .get(c..)
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .flat_map(move |(k, chunk)| &chunk[if k == 0 { i } else { 0 }..])
+        self.from(self.locate(key))
     }
 
     /// The entries starting at or above `key`, a chunk at a time: each
@@ -254,16 +249,56 @@ impl Entries {
             .flat_map(move |(k, chunk)| &mut chunk[if k == 0 { i } else { 0 }..])
     }
 
+    /// Where an entry over `[start, end)` would go, if nothing is there:
+    /// one search for both.
+    pub(super) fn room_for(&self, start: u64, end: u64) -> Option<Pos> {
+        let at = self.locate(start);
+        let clear = self.prev(at).is_none_or(|p| self.get(p).end.get() <= start)
+            && self
+                .chunks
+                .get(at.0)
+                .and_then(|c| c.get(at.1))
+                .is_none_or(|e| e.start.get() >= end);
+        clear.then_some(at)
+    }
+
+    /// The entries that overlap `[start, end)`, in order, in one search.
+    pub(super) fn overlapping(&self, start: u64, end: u64) -> impl Iterator<Item = &Entry> {
+        let at = self.locate(start);
+        let first = self
+            .prev(at)
+            .map(|p| self.get(p))
+            .filter(|e| e.end.get() > start);
+        first
+            .into_iter()
+            .chain(self.from(at).take_while(move |e| e.start.get() < end))
+    }
+
+    /// The entries from position `at` on, in order.
+    fn from(&self, Pos(c, i): Pos) -> impl Iterator<Item = &Entry> {
+        self.chunks
+            .get(c..)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .flat_map(move |(k, chunk)| &chunk[if k == 0 { i } else { 0 }..])
+    }
+
     /// Adds `entry`, which overlaps no other.
     pub(super) fn insert(&mut self, entry: Entry) {
-        let key = entry.start.get();
+        let at = self.locate(entry.start.get());
+        self.insert_at(at, entry);
+    }
+
+    /// Adds `entry` where [`Self::room_for`] said it goes, with no change
+    /// to the entries since.
+    pub(super) fn insert_at(&mut self, Pos(c, i): Pos, entry: Entry) {
         if self.chunks.is_empty() {
             let mut chunk = Vec::with_capacity(MAX + 1);
             chunk.push(entry);
             self.chunks.push(Chunk::new(chunk));
             return;
         }
-        let Pos(c, i) = self.locate(key);
         // Past every chunk's last entry: the end of the last chunk.
         let (c, i) = if c == self.chunks.len() {
             (c - 1, self.chunks[c - 1].len())
@@ -421,6 +456,21 @@ mod tests {
                 ours.at_or_before(key).map(|e| e.start.get() >> 12),
                 model.range(..=probe).next_back().map(|(&k, _)| k)
             );
+            // A range of a few pages, from the middle of a page on or not.
+            let from = key + (next() % 2) * 0x800;
+            let to = from + ((next() % 4 + 1) << 12);
+            let hit: Vec<u64> = model
+                .range(probe..)
+                .map(|(&k, _)| k)
+                .take_while(|k| k << 12 < to)
+                .collect();
+            assert_eq!(
+                ours.overlapping(from, to)
+                    .map(|e| e.start.get() >> 12)
+                    .collect::<Vec<_>>(),
+                hit
+            );
+            assert_eq!(ours.room_for(from, to).is_some(), hit.is_empty());
             assert_eq!(
                 ours.starting_at(key)
                     .map(|e| e.start.get() >> 12)

@@ -124,7 +124,7 @@ struct Ring {
     /// How many such pieces there have been.
     pieces: u64,
     /// Whose user's pipe buffer total the data is charged to (`pp_owner->cr_ruidinfo`).
-    owner: Option<Arc<crate::uidinfo::UserInfo>>,
+    owner: Option<&'static crate::uidinfo::UserInfo>,
     /// What is charged to the owner: the size the buffer has, or will have once it is written
     /// (`pipespace_new` makes it at creation; here the memory waits for the first write).
     charged: usize,
@@ -144,7 +144,7 @@ impl Drop for Ring {
 }
 
 impl Ring {
-    const fn new(owner: Option<Arc<crate::uidinfo::UserInfo>>, charged: usize) -> Self {
+    const fn new(owner: Option<&'static crate::uidinfo::UserInfo>, charged: usize) -> Self {
         Self {
             direct: None,
             pieces: 0,
@@ -313,7 +313,7 @@ impl Channel {
     fn new(
         initial: usize,
         notify: ChannelNotify,
-        owner: Option<Arc<crate::uidinfo::UserInfo>>,
+        owner: Option<&'static crate::uidinfo::UserInfo>,
         fallback: bool,
     ) -> Result<Self, Errno> {
         let mut initial = initial;
@@ -332,7 +332,7 @@ impl Channel {
         Ok(Self {
             ring: Mutex::new(
                 &PIPE_LOCK,
-                Ring::new(owner.clone(), if owner.is_some() { initial } else { 0 }),
+                Ring::new(owner, if owner.is_some() { initial } else { 0 }),
             ),
             initial,
             len: AtomicUsize::new(0),
@@ -425,7 +425,7 @@ pub(crate) struct End {
 
 /// A new pipe's two ends.
 pub(crate) fn pair() -> Result<(End, End), Errno> {
-    let owner = crate::proc::Process::with_current(|p| p.vm_account());
+    let owner = crate::proc::Process::vm_account();
     pair_with(None, owner)
 }
 
@@ -440,7 +440,7 @@ pub(crate) fn named(notify: &Arc<Notify>) -> (End, End) {
 
 fn pair_with(
     notify: Option<&Arc<Notify>>,
-    owner: Option<Arc<crate::uidinfo::UserInfo>>,
+    owner: Option<&'static crate::uidinfo::UserInfo>,
 ) -> Result<(End, End), Errno> {
     let ino = NEXT_INO.fetch_add(2, Ordering::Relaxed);
     let n = || {
@@ -451,7 +451,7 @@ fn pair_with(
     };
     let pipe = Arc::new(Pipe {
         channels: [
-            Channel::new(PIPE_SIZE, n(), owner.clone(), true)?,
+            Channel::new(PIPE_SIZE, n(), owner, true)?,
             Channel::new(SMALL_PIPE_SIZE, n(), owner, false)?,
         ],
         ino: [ino, ino + 1],
