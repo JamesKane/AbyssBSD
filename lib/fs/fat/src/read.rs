@@ -3,10 +3,13 @@
 
 use alloc::vec::Vec;
 
+use crate::fs::conv;
 use crate::{ATTR_DIRECTORY, ATTR_VOLUME_ID, DIR_ENTRY, Error, SECTOR, ShortName};
 
 /// Long-name entries carry this attribute combination.
 const ATTR_LONG_NAME: u8 = 0x0F;
+/// In a long-name slot's number: the last part of the name, which comes first.
+const LAST_SLOT: u8 = 0x40;
 
 /// A FAT32 volume borrowed from memory.
 #[derive(Debug)]
@@ -19,9 +22,10 @@ pub struct Volume<'a> {
     cluster_count: u32,
 }
 
-#[derive(Clone, Copy)]
 struct Entry {
     name: ShortName,
+    /// The VFAT long name before it, if any.
+    long: Option<Vec<u8>>,
     attr: u8,
     cluster: u32,
     size: u32,
@@ -70,10 +74,16 @@ impl<'a> Volume<'a> {
         let mut dir = self.root_cluster;
         let mut parts = path.split('/').filter(|p| !p.is_empty()).peekable();
         while let Some(part) = parts.next() {
-            let want = ShortName::new(part).map_err(|_| Error::NotFound)?;
+            let short = ShortName::new(part).ok();
             let listing = self.read_chain(dir, None)?;
             let found = entries(&listing)
-                .find(|e| e.attr & ATTR_VOLUME_ID == 0 && e.name == want)
+                .find(|e| {
+                    e.attr & ATTR_VOLUME_ID == 0
+                        && (short == Some(e.name)
+                            || e.long
+                                .as_deref()
+                                .is_some_and(|l| conv::win_matches(l, part.as_bytes())))
+                })
                 .ok_or(Error::NotFound)?;
             let is_dir = found.attr & ATTR_DIRECTORY != 0;
             if parts.peek().is_none() {
@@ -134,25 +144,47 @@ impl<'a> Volume<'a> {
     }
 }
 
+/// A directory's entries. A long name's slots come before its entry, the last
+/// part first, each with the short name's checksum; others are ignored.
 fn entries(listing: &[u8]) -> impl Iterator<Item = Entry> + '_ {
     listing
         .as_chunks::<DIR_ENTRY>()
         .0
         .iter()
         .take_while(|e| e[0] != 0x00)
-        .filter(|e| e[0] != 0xE5 && e[11] != ATTR_LONG_NAME)
-        .map(|e| {
+        .scan((Vec::new(), None), |(long, sum), e| {
+            if e[0] == 0xE5 {
+                *sum = None;
+                return Some(None);
+            }
+            if e[11] == ATTR_LONG_NAME {
+                if e[0] & LAST_SLOT != 0 {
+                    long.clear();
+                    *sum = Some(e[13]);
+                }
+                match conv::win2unix_piece(e) {
+                    Some(mut piece) if *sum == Some(e[13]) => {
+                        piece.append(long);
+                        *long = piece;
+                    }
+                    _ => *sum = None,
+                }
+                return Some(None);
+            }
             let mut name = [0u8; 11];
             name.copy_from_slice(&e[0..11]);
             let hi = u32::from(u16::from_le_bytes([e[20], e[21]]));
             let lo = u32::from(u16::from_le_bytes([e[26], e[27]]));
-            Entry {
+            let long = (sum.take() == Some(conv::win_chksum(&name))).then(|| core::mem::take(long));
+            Some(Some(Entry {
                 name: ShortName::from_raw(name),
+                long,
                 attr: e[11],
                 cluster: (hi << 16) | lo,
                 size: le32(e, 28),
-            }
+            }))
         })
+        .flatten()
 }
 
 fn le32(b: &[u8], at: usize) -> u32 {
