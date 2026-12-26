@@ -166,6 +166,7 @@ pub static AARCH64: &[DriverDecl] = drivers![
     rts5453::DRIVER,
     tsens::DRIVER,
     epss::DRIVER,
+    tlmm::DRIVER,
     geni_iic::DRIVER,
     acpi_tad::DRIVER,
 ];

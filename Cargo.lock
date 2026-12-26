@@ -473,6 +473,7 @@ dependencies = [
  "snd-dummy",
  "tcx",
  "timers",
+ "tlmm",
  "tpm",
  "tsens",
  "uart",
@@ -1914,6 +1915,22 @@ version = "0.0.0"
 dependencies = [
  "bus",
  "devtree",
+]
+
+[[package]]
+name = "tlmm"
+version = "0.0.0"
+dependencies = [
+ "acpi",
+ "acpi-corpus",
+ "aml",
+ "bus",
+ "devtree",
+ "gpiobus",
+ "irq",
+ "regs",
+ "sched",
+ "sync",
 ]
 
 [[package]]

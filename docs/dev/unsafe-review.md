@@ -1100,6 +1100,9 @@ None is known to be a memory error that current code can reach unless stated.
 ### drivers/bus/i2c/geni-iic/src/tests.rs
 - Host tests run on OS threads that may block (`Sleepable::assume`).
 
+### drivers/gpio/tlmm/src/tests.rs
+- Host tests run on OS threads that may block (`Sleepable::assume`).
+
 ### drivers/gpio/cdns-gpio/src/lib.rs
 - none
 

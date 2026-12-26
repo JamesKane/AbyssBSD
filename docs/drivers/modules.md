@@ -57,7 +57,7 @@ A driver is in an architecture's kernel when FreeBSD builds it for that architec
 | Drivers | x86_64 | aarch64 |
 |---|---|---|
 | `isa`, `atrtc`, x86 timers, `ichwd`, `amdsbwd` | yes | no |
-| `sbsa_gwdt`, ACPI-described xHCI, Sky1 drivers (`sky1-*`, `cix-mbox`, `cdns-gpio`, `cdnc-i2c`), Qualcomm I²C (`geni-iic`), `acpi-tad` | no | yes |
+| `sbsa_gwdt`, ACPI-described xHCI, Sky1 drivers (`sky1-*`, `cix-mbox`, `cdns-gpio`, `cdnc-i2c`), Qualcomm pins and I²C (`tlmm`, `geni-iic`), `acpi-tad` | no | yes |
 | PCI and USB function drivers, ACPI device drivers, `iicbus` and `iic` | yes | yes |
 
 A driver for a plug-in card (PCIe, USB) is in both; one for an SoC block or chipset only in its

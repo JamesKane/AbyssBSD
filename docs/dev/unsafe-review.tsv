@@ -57,6 +57,7 @@ boot/loader-efi/src/zfs.rs	0e606039db43d70e	1	6cbac53a	review agent (Claude Sonn
 drivers/bus/i2c/cdnc-i2c/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/bus/i2c/geni-iic/src/tests.rs	7341f8cfa54b979f	1	29aeadac+	the change's author (Claude Opus 5.6), reading; tested
 drivers/gpio/cdns-gpio/src/tests.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+drivers/gpio/tlmm/src/tests.rs	7341f8cfa54b979f	1	020003c3+	the change's author (Claude Opus 5.6), reading; tested
 drivers/gpu/arm/linlondp/src/card_tests.rs	1ad1eb300fbddb7a	2	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested
 drivers/gpu/cix/sky1-usbdp-phy/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/gpu/intel/drmn/src/card_tests.rs	ec2b0e3bc648e529	2	2f999399	author's self-review (Claude Opus 5.6)

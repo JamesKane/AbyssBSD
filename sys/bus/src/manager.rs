@@ -71,6 +71,9 @@ struct Node {
     /// name, which keeps name and unit without a driver (FreeBSD's
     /// `DF_FIXEDCLASS`).
     kept_unit: Option<u32>,
+    /// The devices whose providers it took while attaching: it detaches
+    /// before them ([`Edge::detaches`]).
+    uses: Vec<DeviceId>,
     desc: String,
     /// Drivers that declined this node.
     declined: Vec<usize>,
@@ -481,6 +484,7 @@ pub fn init(
         fixed: None,
         nomatch_sent: false,
         kept_unit: None,
+        uses: Vec::new(),
         lines: Vec::new(),
         power: &[],
         provides: Provides::default(),
@@ -726,6 +730,7 @@ impl Manager {
                 fixed: None,
                 nomatch_sent: false,
                 kept_unit: None,
+                uses: Vec::new(),
                 lines: Vec::new(),
                 power: &[],
                 provides: Provides::default(),
@@ -802,6 +807,7 @@ impl Manager {
             fixed: None,
             nomatch_sent: false,
             kept_unit: None,
+            uses: Vec::new(),
             lines: Vec::new(),
             power: &[],
             provides: Provides::default(),
@@ -965,6 +971,7 @@ impl Manager {
             fixed: None,
             nomatch_sent: false,
             kept_unit: None,
+            uses: Vec::new(),
             lines: o.lines,
             power: o.power,
             provides: Provides::default(),
@@ -1444,10 +1451,13 @@ impl Manager {
     pub(crate) fn provider(
         &self,
         s: &Sleepable,
+        by: DeviceId,
         supplier: DeviceId,
         kind: LineKind,
     ) -> Result<Provided, ResourceError> {
-        let t = self.topo.read(s);
+        // Found and recorded under one hold of the lock: a detach of the
+        // supplier either sees the use or has taken the provider away.
+        let mut t = self.topo.write(s);
         let p = t.node(supplier).map(|n| &n.provides);
         let found = match kind {
             LineKind::Clock => p.and_then(|p| p.clocks.clone()).map(Provided::Clocks),
@@ -1458,7 +1468,13 @@ impl Manager {
             LineKind::Mailbox => p.and_then(|p| p.mailbox.clone()).map(Provided::Mailbox),
             LineKind::Region => p.and_then(|p| p.region.clone()).map(Provided::Region),
         };
-        found.ok_or(ResourceError::NoProvider)
+        let found = found.ok_or(ResourceError::NoProvider)?;
+        if let Some(n) = t.node_mut(by)
+            && !n.uses.contains(&supplier)
+        {
+            n.uses.push(supplier);
+        }
+        Ok(found)
     }
 
     /// Adds a disabled channel under `parent`: it takes a unit of its
@@ -1495,6 +1511,7 @@ impl Manager {
             fixed: None,
             nomatch_sent: false,
             kept_unit: None,
+            uses: Vec::new(),
             lines: Vec::new(),
             power: &[],
             provides: Provides::default(),
@@ -2068,6 +2085,7 @@ impl Manager {
         self.space.lock().forget(id);
         self.rmans.lock().forget(id);
         let unit = n.unit.take();
+        n.uses.clear();
         n.driver = None;
         n.start = StartPhase::Attach;
         match e {
@@ -2275,11 +2293,11 @@ impl Manager {
             // No consumer finds its providers from now on.
             let provides = core::mem::take(&mut n.provides);
             let sysctl = n.sysctl.take();
-            // Graph consumers that wait on it (required, power, and settle
-            // edges) detach before it too.
+            n.uses.clear();
+            // Graph consumers that depend on it detach before it too.
             for e in t.graph.consumers(id.index) {
-                if e.kind.orders_detach()
-                    && let Some(c) = t.id(e.consumer)
+                if let Some(c) = t.id(e.consumer)
+                    && e.detaches(t.node(c).is_some_and(|n| n.uses.contains(&id)))
                     && !children.contains(&c)
                 {
                     children.push(c);
