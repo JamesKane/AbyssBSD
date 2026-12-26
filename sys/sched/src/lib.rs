@@ -62,6 +62,7 @@ pub use crate::fpu::{
 };
 use crate::list::ThreadList;
 use crate::runq::RunQueue;
+use crate::thread::in_mask;
 pub use crate::thread::{CView, Name, Priority, Report, State, Tally, Thread, Tid};
 pub use crate::wait::{Interrupted, WaitQueue};
 
@@ -458,7 +459,7 @@ enum Outgoing {
     Queued,
     /// It sleeps; the switch's reference goes.
     Asleep(Arc<Thread>),
-    /// It is bound to another CPU: woken there.
+    /// It may not run on this CPU: woken on one where it may.
     Moving(Arc<Thread>),
     /// It ended, in this switch: reaped.
     Dead(Arc<Thread>),
@@ -522,6 +523,12 @@ impl fmt::Debug for PerCpu {
 }
 
 impl PerCpu {
+    /// Waiting threads plus the running one, unless the CPU is idle (racy).
+    fn load_hint(&self) -> usize {
+        let busy = self.current_prio.load(Ordering::Relaxed) != Priority::IDLE_THREAD.get();
+        self.runq.len_hint() + usize::from(busy)
+    }
+
     /// The CPU's number.
     #[must_use]
     pub fn id(&self) -> CpuId {
@@ -809,6 +816,7 @@ pub struct Builder<'a> {
     name: &'a str,
     priority: Priority,
     bound: Option<CpuId>,
+    allowed: u64,
     fpu: bool,
     /// The FP/SIMD registers start as a copy of the creating thread's.
     fpu_inherit: bool,
@@ -824,6 +832,7 @@ impl<'a> Builder<'a> {
             name,
             priority: Priority::KERNEL,
             bound: None,
+            allowed: u64::MAX,
             fpu: false,
             fpu_inherit: false,
             stack: None,
@@ -849,6 +858,13 @@ impl<'a> Builder<'a> {
     #[must_use]
     pub const fn bind(mut self, cpu: CpuId) -> Self {
         self.bound = Some(cpu);
+        self
+    }
+
+    /// Runs only on the CPUs in `mask`, one bit each (see [`set_allowed`]).
+    #[must_use]
+    pub const fn allowed(mut self, mask: u64) -> Self {
+        self.allowed = mask;
         self
     }
 
@@ -945,7 +961,11 @@ impl<'a> Builder<'a> {
             fpu,
         ));
         t.fpu_state.store(inherited, Ordering::Relaxed);
-        t.inner.lock().bound = self.bound;
+        {
+            let mut inner = t.inner.lock();
+            inner.bound = self.bound;
+            inner.allowed = self.allowed;
+        }
         make_runnable(Arc::clone(&t));
         Ok(t)
     }
@@ -1082,26 +1102,93 @@ pub fn bound_cpu() -> Option<CpuId> {
     current_ref().inner.lock().bound
 }
 
-/// Binds the current thread to `cpu`, or lets it run anywhere (`None`),
-/// and moves it there now if it runs elsewhere.
+/// Binds the current thread to `cpu`, or to none (`None`: it runs where
+/// [`set_allowed`] lets it), and moves it now if it may not stay here.
 pub fn move_to(cpu: Option<CpuId>) {
     current_ref().inner.lock().bound = cpu;
-    if cpu.is_some_and(|c| c != hal::cpu_id()) {
+    leave_if_barred();
+}
+
+/// Switches away if the current thread may not run on this CPU: it goes on
+/// when it is on one where it may.
+fn leave_if_barred() {
+    let irq = hal::irq::disable();
+    let barred = !current_ref().inner.lock().may_run(hal::cpu_id());
+    hal::irq::restore(irq);
+    if barred {
         yield_now();
     }
 }
 
+/// Restricts `t` to the CPUs in `mask`, one bit each (FreeBSD's
+/// `sched_affinity`). Queued for another CPU, it is queued again where it
+/// may run; running on one, it leaves it at its next chance to be
+/// preempted, the current thread at once. A thread that is bound
+/// ([`move_to`], [`set_bound`]) stays until it is not.
+pub fn set_allowed(t: &Thread, mask: u64) {
+    loop {
+        let mut inner = t.inner.lock();
+        inner.allowed = mask;
+        if inner.may_run(inner.cpu) {
+            return;
+        }
+        match inner.state {
+            // It is placed when it wakes.
+            State::New | State::Sleeping | State::Dead => return,
+            State::Running => {
+                let Some(c) = cpu(inner.cpu) else {
+                    return;
+                };
+                drop(inner);
+                if ptr::eq(t, current_ref()) {
+                    leave_if_barred();
+                    return;
+                }
+                // Should it have left meanwhile, this costs a look at the
+                // queue and no more.
+                c.request_resched();
+                if c.id != hal::cpu_id() {
+                    platform().kick(c.id);
+                }
+                return;
+            }
+            State::Runnable => {
+                // One still switching out is its own CPU's (see
+                // `make_runnable`); and one on no queue was just taken off
+                // by a CPU about to run it. Both pass in a moment, with
+                // interrupts masked there, and need this lock to.
+                if !t.on_cpu.load(Ordering::Acquire)
+                    && let Some(c) = cpu(inner.cpu)
+                {
+                    let taken = c.runq.lock().remove(t);
+                    if let Some(t) = taken {
+                        inner.state = State::Sleeping;
+                        drop(inner);
+                        make_runnable(t);
+                        return;
+                    }
+                }
+                drop(inner);
+                hal::spin_hint();
+            }
+        }
+    }
+}
+
 /// Picks the CPU a waking thread should run on: its binding, else the
-/// least loaded CPU, preferring the one it last ran on.
-fn choose_cpu(last: CpuId, bound: Option<CpuId>) -> CpuId {
+/// least loaded of those `allowed`, preferring the one it last ran on.
+fn choose_cpu(last: CpuId, bound: Option<CpuId>, allowed: u64) -> CpuId {
     if let Some(b) = bound {
         return b;
     }
-    // Waiting threads plus the running one, unless the CPU is idle.
-    let load = |c: &PerCpu| {
-        let busy = c.current_prio.load(Ordering::Relaxed) != Priority::IDLE_THREAD.get();
-        c.runq.len_hint() + usize::from(busy)
-    };
+    // One CPU leaves nothing to choose.
+    if allowed.is_power_of_two() {
+        let only = CpuId(allowed.trailing_zeros());
+        if cpu(only).is_some() {
+            return only;
+        }
+    }
+    let load = PerCpu::load_hint;
     let shared =
         |i: CpuId| core_shared(&SIBLING, i.index(), |s| cpu(s).is_some_and(|c| load(c) > 0));
     let place = |c: &PerCpu| Place {
@@ -1110,7 +1197,7 @@ fn choose_cpu(last: CpuId, bound: Option<CpuId>) -> CpuId {
         capacity: c.capacity.load(Ordering::Relaxed),
     };
     let mut best = last;
-    let mut best_place = cpu(last).map_or(
+    let mut best_place = cpu(last).filter(|_| in_mask(allowed, last)).map_or(
         Place {
             load: usize::MAX,
             shared: true,
@@ -1128,7 +1215,7 @@ fn choose_cpu(last: CpuId, bound: Option<CpuId>) -> CpuId {
             continue;
         };
         // The core is looked at only for a CPU that could still win.
-        if load(c) > best_place.load {
+        if !in_mask(allowed, c.id) || load(c) > best_place.load {
             continue;
         }
         let here = place(c);
@@ -1160,7 +1247,7 @@ pub(crate) fn make_runnable(t: Arc<Thread>) {
     mark_awake_at(&mut inner, State::Runnable, now);
     // Time asleep lowers usage, raising a time-sharing thread's priority.
     let prio = account(&mut inner, thread::Event::Woken, now);
-    let target = choose_cpu(inner.cpu, inner.bound);
+    let target = choose_cpu(inner.cpu, inner.bound, inner.allowed);
     inner.cpu = target;
     let Some(c) = cpu(target) else {
         panic!("waking {} onto offline {target}", t.name());
@@ -1513,9 +1600,10 @@ pub(crate) fn switch_away() {
         },
         now,
     );
-    // A running thread bound elsewhere goes there instead of back on this
-    // CPU's queue: it is woken once it is off this CPU (`finish_switch`).
-    let moving = state == State::Running && !cur.idle && inner.bound.is_some_and(|b| b != c.id);
+    // A running thread that may not run here goes elsewhere instead of back
+    // on this CPU's queue: it is woken once it is off this CPU
+    // (`finish_switch`).
+    let moving = state == State::Running && !cur.idle && !inner.may_run(c.id);
     if moving {
         inner.state = State::Sleeping;
     } else if state == State::Running {
@@ -1535,7 +1623,7 @@ pub(crate) fn switch_away() {
         // The idle thread is never queued; it is the fallback.
         State::Running if cur.idle => None,
         // Requeued (the queue has its own reference), or moving (owned
-        // here until it is woken on its CPU).
+        // here until it is woken on another CPU).
         State::Running => Some(cur),
         State::Sleeping | State::Runnable | State::Dead => Some(cur),
         State::New => unreachable!("a new thread cannot be running"),
@@ -1635,37 +1723,52 @@ fn pick_next(c: &PerCpu) -> Arc<Thread> {
     }
 }
 
-/// Takes a queued, unbound thread from the busiest other CPU.
+/// Takes a queued thread that may run on `c` from the busiest other CPU that
+/// has one (`tdq_idled`, which leaves a CPU out once it had none to give).
+/// One whose only thread is queued is left to run it (`steal_thresh`): it was
+/// just woken there, and its waker, going idle, is not to fight over it.
 fn steal(c: &PerCpu) -> Option<Arc<Thread>> {
-    let mut busiest: Option<(&PerCpu, usize)> = None;
-    for i in 0..online_cpus() {
-        let Some(o) = cpu(CpuId(u32::try_from(i).unwrap_or(0))) else {
-            continue;
-        };
-        if o.id == c.id {
-            continue;
+    let mut looked = 0u64;
+    // Bounded: every turn leaves one more CPU out.
+    for _ in 0..online_cpus() {
+        // Given a thread while it looked: that one.
+        if looked != 0 && c.runq.len_hint() != 0 {
+            return c.runq.lock().pop();
         }
-        // The published length, without the lock (FreeBSD's steal reads
-        // `tdq_load` so): a CPU going idle would otherwise take every
-        // other CPU's queue lock on each switch. The one chosen is
-        // looked at again under its lock.
-        let n = o.runq.len_hint();
-        if n > busiest.map_or(0, |b| b.1) {
-            busiest = Some((o, n));
+        let mut busiest: Option<(&PerCpu, usize)> = None;
+        for i in 0..online_cpus() {
+            let Some(o) = cpu(CpuId(u32::try_from(i).unwrap_or(0))) else {
+                continue;
+            };
+            if o.id == c.id || in_mask(looked, o.id) {
+                continue;
+            }
+            // The published length, without the lock (FreeBSD's steal reads
+            // `tdq_load` so): a CPU going idle would otherwise take every
+            // other CPU's queue lock on each switch. The one chosen is
+            // looked at again under its lock.
+            let n = o.runq.len_hint();
+            if n > busiest.map_or(0, |b| b.1) && o.load_hint() >= 2 {
+                busiest = Some((o, n));
+            }
         }
+        let (o, _) = busiest?;
+        let taken = o
+            .runq
+            .lock()
+            // Not a thread still switching out (one its CPU requeued itself):
+            // only that CPU may take it (see `make_runnable`).
+            .pop_if(|t| {
+                !t.on_cpu.load(Ordering::Acquire)
+                    && t.inner.try_lock().is_some_and(|i| i.may_run(c.id))
+            });
+        if let Some(t) = taken {
+            t.inner.lock().cpu = c.id;
+            return Some(t);
+        }
+        looked |= 1 << o.id.index();
     }
-    let (o, _) = busiest?;
-    let t = o
-        .runq
-        .lock()
-        // Not a thread still switching out (one its CPU requeued itself):
-        // only that CPU may take it (see `make_runnable`).
-        .pop_if(|t| {
-            !t.on_cpu.load(Ordering::Acquire)
-                && t.inner.try_lock().is_some_and(|i| i.bound.is_none())
-        })?;
-    t.inner.lock().cpu = c.id;
-    Some(t)
+    None
 }
 
 /// Completes a switch on the incoming side: releases the outgoing thread
@@ -1689,7 +1792,7 @@ fn finish_switch() {
     match outgoing {
         Outgoing::Queued => {}
         Outgoing::Asleep(t) => drop(t),
-        // Off this CPU now: wake it where it is bound.
+        // Off this CPU now: wake it where it may run.
         Outgoing::Moving(t) => make_runnable(t),
         Outgoing::Dead(t) => {
             // Reaped by the next thread to start, or after a while
@@ -2340,6 +2443,32 @@ mod tests {
             !better(p(0, false, 1024), p(0, false, 1024)),
             "a tie keeps the first"
         );
+    }
+
+    #[test]
+    fn a_thread_runs_where_its_mask_or_its_binding_says() {
+        let t = crate::Thread::new("t", crate::Priority::KERNEL, CpuId(0), None, None, false);
+        let mut inner = t.inner.lock();
+        assert!(
+            inner.may_run(CpuId(0)) && inner.may_run(CpuId(63)),
+            "anywhere"
+        );
+        inner.allowed = 0b0110;
+        let at = |i: &crate::thread::Inner| [0, 1, 2, 3].map(|c| i.may_run(CpuId(c)));
+        assert_eq!(at(&inner), [false, true, true, false]);
+        inner.bound = Some(CpuId(3));
+        assert_eq!(
+            at(&inner),
+            [false, false, false, true],
+            "the kernel's binding goes before the mask"
+        );
+        inner.bound = None;
+        assert_eq!(
+            at(&inner),
+            [false, true, true, false],
+            "which is back after"
+        );
+        assert!(!inner.may_run(CpuId(64)), "past the mask's end");
     }
 
     #[test]
