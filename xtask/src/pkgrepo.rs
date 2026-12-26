@@ -29,9 +29,41 @@ use crate::util::{self, Result};
 /// change itself (as in FreeBSD's own images, `release/tools/vmimage.subr`).
 pub(crate) const BASE: &str = "FreeBSD-set-minimal,FreeBSD-set-base,pkg";
 
-/// Packages the mirror has besides, for `pkg` to find when a port needs them: `llvm19`, which
-/// Mesa brings, has sanitizer libraries that need the 32-bit C library.
-const CARRIED: &[&str] = &["FreeBSD-clibs-lib32"];
+/// One release's packages, and the directory beside `base.txz` they are kept in.
+pub(crate) struct Mirror {
+    dir: &'static str,
+    release: &'static str,
+    osreldate: i32,
+    /// Packages the mirror has besides the sets, and the unpacked root has not.
+    carried: &'static [&'static str],
+}
+
+/// The release this tree is for. It carries what `pkg` has to find when a port needs it:
+/// `llvm19`, which Mesa brings, has sanitizer libraries that need the 32-bit C library.
+pub(crate) const THIS: Mirror = Mirror {
+    dir: "packages",
+    release: abi::freebsd_release!(),
+    osreldate: abi::sysctl::identity::OSRELDATE,
+    carried: &["FreeBSD-clibs-lib32"],
+};
+
+/// FreeBSD's kernel, which a system may have beside ours.
+pub(crate) const FREEBSD_KERNEL: &str = "FreeBSD-kernel-generic";
+
+/// The release before it, for the upgrade cases to start from.
+pub(crate) const BEFORE: Mirror = Mirror {
+    dir: "packages-before",
+    release: "15.1",
+    osreldate: 1_501_000,
+    carried: &[FREEBSD_KERNEL],
+};
+
+/// [`THIS`] release again, with what an upgrade from [`BEFORE`] may ask for.
+pub(crate) const AFTER: Mirror = Mirror {
+    dir: "packages-after",
+    carried: &[FREEBSD_KERNEL],
+    ..THIS
+};
 
 /// SHA-256 of the public keys that may sign: `share/keys/pkgbase-15/trusted` of FreeBSD 15.2
 /// (`awskms-15`, `backup-signing-15`).
@@ -55,19 +87,34 @@ const DOWNLOADS: usize = 8;
 /// `SF_IMMUTABLE`, the one file flag base has.
 const SCHG: u64 = 0x2_0000;
 
-/// The release's repository.
-fn url(arch: Arch) -> String {
-    let release = abi::freebsd_release!();
-    let minor = release.split_once('.').map_or("0", |(_, minor)| minor);
-    format!(
-        "https://pkg.freebsd.org/{}/base_release_{minor}",
-        crate::package::abi_string(arch)
-    )
-}
+impl Mirror {
+    /// The release's repository.
+    fn url(&self, arch: Arch) -> String {
+        let minor = self.release.split_once('.').map_or("0", |(_, minor)| minor);
+        format!(
+            "https://pkg.freebsd.org/{}/base_release_{minor}",
+            crate::package::abi_string(arch)
+        )
+    }
 
-/// The mirror of [`BASE`], for an installer's medium.
-pub(crate) fn mirror(arch: Arch) -> Result<PathBuf> {
-    Ok(base(arch)?.join("repo"))
+    /// The repository of [`BASE`], for a disk to carry.
+    pub(crate) fn repository(&self, arch: Arch) -> Result<PathBuf> {
+        Ok(self.base(arch)?.join("repo"))
+    }
+
+    /// [`fetch`]'s directory for [`BASE`], fetched on first use.
+    fn base(&self, arch: Arch) -> Result<PathBuf> {
+        let dir = crate::base::kept(arch).join(self.dir);
+        match fs::read_to_string(dir.join(MADE_OF)) {
+            Ok(of) if of.starts_with(&self.made_of(BASE)) => Ok(dir),
+            _ => fetch(self, arch, BASE),
+        }
+    }
+
+    /// What [`MADE_OF`] starts with: the sets, and what the mirror carries besides.
+    fn made_of(&self, sets: &str) -> String {
+        format!("{sets}\ncarried: {}\n", self.carried.join(","))
+    }
 }
 
 /// The configuration of a system's two repositories, as `pkg` reads it. It looks for the keys
@@ -82,30 +129,22 @@ pub(crate) fn repositories(base: &Path, ours: &Path) -> String {
     )
 }
 
-/// [`fetch`]'s directory for [`BASE`], fetched on first use.
-fn base(arch: Arch) -> Result<PathBuf> {
-    let dir = crate::base::kept(arch).join("packages");
-    match fs::read_to_string(dir.join(MADE_OF)) {
-        Ok(of) if of.starts_with(&made_of(BASE)) => Ok(dir),
-        _ => fetch(arch, BASE),
-    }
-}
-
-/// What [`MADE_OF`] starts with: the sets, and what the mirror carries besides.
-fn made_of(sets: &str) -> String {
-    format!("{sets}\ncarried: {}\n", CARRIED.join(","))
-}
-
-/// Has `pkg`, on a FreeBSD host, install [`BASE`] and our kernel and loader from repository
-/// `ours` in a new `root`. Returns the mtree specification of FreeBSD's part. `pkg` checks the
-/// mirror's signature itself.
-pub(crate) fn install(arch: Arch, ours: &Path, root: &Path) -> Result<String> {
+/// Has `pkg`, on a FreeBSD host, install [`BASE`] and `extra` of `mirror`, and our kernel and
+/// loader from repository `ours`, in a new `root`. Returns the mtree specification of [`BASE`]'s
+/// part. `pkg` checks the mirror's signature itself.
+pub(crate) fn install(
+    mirror: &Mirror,
+    extra: &[&str],
+    arch: Arch,
+    ours: &Path,
+    root: &Path,
+) -> Result<String> {
     if !cfg!(target_os = "freebsd") {
         return Err(
             "a root from packages is made by pkg on the build server (use --remote)".into(),
         );
     }
-    let from = base(arch)?;
+    let from = mirror.base(arch)?;
     remove_tree(root)?;
     // `pkg` looks for the keys below the root it installs.
     let keys = "usr/share/keys";
@@ -131,7 +170,7 @@ pub(crate) fn install(arch: Arch, ours: &Path, root: &Path) -> Result<String> {
         c.arg("--repo-conf-dir").arg(&conf);
         for option in [
             format!("ABI={}", crate::package::abi_string(arch)),
-            format!("OSVERSION={}", abi::sysctl::identity::OSRELDATE),
+            format!("OSVERSION={}", mirror.osreldate),
             "IGNORE_OSVERSION=yes".into(),
             // Owners and flags are left to the specification.
             "INSTALL_AS_USER=yes".into(),
@@ -143,6 +182,7 @@ pub(crate) fn install(arch: Arch, ours: &Path, root: &Path) -> Result<String> {
     pkg(&["update"])?;
     let mut args = vec!["install", "--no-repo-update", "--yes"];
     args.extend(BASE.split(','));
+    args.extend(extra);
     args.push("AbyssBSD-kernel");
     pkg(&args)?;
     // The catalogues: of this host's files, and out of date when the machine asks for them.
@@ -151,21 +191,20 @@ pub(crate) fn install(arch: Arch, ours: &Path, root: &Path) -> Result<String> {
     Ok(fs::read_to_string(from.join("root.mtree"))?)
 }
 
-/// Fetches, checks and unpacks `sets` (names with commas) for `arch`; the directory with `repo`,
-/// `root` and `root.mtree`.
-pub(crate) fn fetch(arch: Arch, sets: &str) -> Result<PathBuf> {
-    let dir = crate::base::kept(arch).join("packages");
+/// Fetches, checks and unpacks `mirror`'s `sets` (names with commas) for `arch`; the directory
+/// with `repo`, `root` and `root.mtree`.
+pub(crate) fn fetch(mirror: &Mirror, arch: Arch, sets: &str) -> Result<PathBuf> {
+    let dir = crate::base::kept(arch).join(mirror.dir);
     let repo = dir.join("repo");
     fs::create_dir_all(&repo)?;
-    let url = url(arch);
+    let url = mirror.url(arch);
     for name in OTHERS.iter().chain([&CATALOGUE]) {
         download(&format!("{url}/{name}"), &repo.join(name))?;
     }
     let text = catalogue(&repo.join(CATALOGUE))?;
-    let all = packages(&text, &crate::package::abi_string(arch))?;
+    let mut all = packages(&text, &crate::package::abi_string(arch), mirror.osreldate)?;
     let names: Vec<&str> = sets.split(',').collect();
-    let wanted = closure(&all, &names)?;
-    let mirrored = closure(&all, &[names.as_slice(), CARRIED].concat())?;
+    let mirrored = closure(&all, &[names.as_slice(), mirror.carried].concat())?;
     let bytes: u64 = mirrored.iter().map(|p| p.size).sum();
     println!(
         "fetch-base: {arch}: {} packages, {} MiB, from {url}",
@@ -173,9 +212,30 @@ pub(crate) fn fetch(arch: Arch, sets: &str) -> Result<PathBuf> {
         bytes >> 20
     );
     fetch_all(&url, &repo, &mirrored)?;
+    if all.values().all(|p| p.files.is_empty()) {
+        // 15.1's catalogue has no lists of files. Each package has its own, and that was checked
+        // with the package.
+        let wanted: Vec<String> = closure(&all, &names)?
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        for name in wanted {
+            let p = all.get_mut(&name).ok_or("a package went away")?;
+            let manifest = util::output(
+                Command::new("tar")
+                    .arg("-xOf")
+                    .arg(repo.join(&p.path))
+                    .arg("+MANIFEST"),
+            )?;
+            let v = json::parse(&manifest)?;
+            p.files = entries(&v, "files", &name)?;
+            p.dirs = entries(&v, "directories", &name)?;
+        }
+    }
+    let wanted = closure(&all, &names)?;
     let id = format!(
         "{}{}\n",
-        made_of(sets),
+        mirror.made_of(sets),
         wanted
             .iter()
             .map(|p| p.sum.as_str())
@@ -313,10 +373,24 @@ struct Package {
     dirs: Vec<(String, Attributes)>,
 }
 
+/// The files or directories, as `key` says, that package `name`'s manifest `v` lists.
+fn entries(v: &Value, key: &str, name: &str) -> Result<Vec<(String, Attributes)>> {
+    v.get(key)
+        .map_or(&[][..], Value::members)
+        .iter()
+        .map(|(written, a)| {
+            let path =
+                decoded(written).filter(|p| p.starts_with('/') && !p.split('/').any(|c| c == ".."));
+            path.zip(attributes(a))
+                .ok_or_else(|| format!("{name}: the entry `{written}`").into())
+        })
+        .collect()
+}
+
 /// The packages of a catalogue: one JSON object a line. All are to be for `abi` and the release
-/// this tree is for: the same key signs the other architectures' and releases' catalogues.
-fn packages(text: &str, abi: &str) -> Result<BTreeMap<String, Package>> {
-    let release = abi::sysctl::identity::OSRELDATE.to_string();
+/// of `osreldate`: the same key signs the other architectures' and releases' catalogues.
+fn packages(text: &str, abi: &str, osreldate: i32) -> Result<BTreeMap<String, Package>> {
+    let release = osreldate.to_string();
     let mut all = BTreeMap::new();
     for line in text.lines() {
         let v = json::parse(line)?;
@@ -338,18 +412,6 @@ fn packages(text: &str, abi: &str) -> Result<BTreeMap<String, Package>> {
         if !plain(&path) {
             return Err(format!("{name}: the path `{path}`").into());
         }
-        let entries = |key: &str| -> Result<Vec<(String, Attributes)>> {
-            v.get(key)
-                .map_or(&[][..], Value::members)
-                .iter()
-                .map(|(written, a)| {
-                    let path = decoded(written)
-                        .filter(|p| p.starts_with('/') && !p.split('/').any(|c| c == ".."));
-                    path.zip(attributes(a))
-                        .ok_or_else(|| format!("{name}: the entry `{written}`").into())
-                })
-                .collect()
-        };
         let p = Package {
             path,
             sum: field("sum")?,
@@ -363,8 +425,8 @@ fn packages(text: &str, abi: &str) -> Result<BTreeMap<String, Package>> {
                 .iter()
                 .map(|(n, _)| n.clone())
                 .collect(),
-            files: entries("files")?,
-            dirs: entries("directories")?,
+            files: entries(&v, "files", &name)?,
+            dirs: entries(&v, "directories", &name)?,
             name: name.clone(),
         };
         all.insert(name, p);
@@ -611,6 +673,7 @@ mod tests {
     use super::*;
 
     const ABI: &str = "FreeBSD:15:amd64";
+    const NOW: i32 = abi::sysctl::identity::OSRELDATE;
 
     fn line(name: &str, extra: &str) -> String {
         format!(
@@ -628,7 +691,7 @@ mod tests {
             line("other", ""),
         ]
         .join("\n");
-        let all = packages(&text, ABI).unwrap();
+        let all = packages(&text, ABI, NOW).unwrap();
         let names: Vec<&str> = closure(&all, &["set"])
             .unwrap()
             .iter()
@@ -642,10 +705,10 @@ mod tests {
     #[test]
     fn refuses_other_systems_and_paths_elsewhere() {
         let good = line("a", "");
-        assert!(packages(&good, ABI).is_ok());
-        assert!(packages(&good, "FreeBSD:15:aarch64").is_err());
+        assert!(packages(&good, ABI, NOW).is_ok());
+        assert!(packages(&good, "FreeBSD:15:aarch64", NOW).is_err());
         let release = abi::sysctl::identity::OSRELDATE.to_string();
-        assert!(packages(&good.replace(&release, "1501000"), ABI).is_err());
+        assert!(packages(&good.replace(&release, "1501000"), ABI, NOW).is_err());
         for bad in [
             "../x.pkg",
             "/x.pkg",
@@ -655,13 +718,13 @@ mod tests {
             "-o",
         ] {
             let text = good.replace("./Hashed/a-15.2~ab.pkg", bad);
-            assert!(packages(&text, ABI).is_err(), "{bad}");
+            assert!(packages(&text, ABI, NOW).is_err(), "{bad}");
         }
         let up = line(
             "a",
             r#","files":{"/etc/../../x":{"uname":"root","gname":"wheel","perm":"0644"}}"#,
         );
-        assert!(packages(&up, ABI).is_err());
+        assert!(packages(&up, ABI, NOW).is_err());
     }
 
     #[test]
@@ -675,7 +738,7 @@ mod tests {
             "a",
             r#","files":{"/etc/%2e%2e/x":{"uname":"root","gname":"wheel","perm":"0644"}}"#,
         );
-        assert!(packages(&up, ABI).is_err());
+        assert!(packages(&up, ABI, NOW).is_err());
     }
 
     #[test]
@@ -684,7 +747,7 @@ mod tests {
             "a",
             r#","files":{"/lib/libc.so.7":{"uname":"root","gname":"wheel","perm":"0444","fflags":131072},"/var/x y/l":{"uname":"games","gname":"games","perm":"0755","fflags":0,"symlink_target":"../t"}},"directories":{"/var":{"uname":"root","gname":"games","perm":"01775","fflags":0}}"#,
         );
-        let all = packages(&text, ABI).unwrap();
+        let all = packages(&text, ABI, NOW).unwrap();
         let root = scratch("spec");
         fs::create_dir_all(root.join("etc")).unwrap();
         fs::write(

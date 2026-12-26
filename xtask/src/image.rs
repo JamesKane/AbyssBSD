@@ -605,6 +605,11 @@ enum Root {
     /// The installed root with everything in it installed by `pkg`, and nothing from `base.txz`
     /// ([`crate::pkgrepo::install`]).
     Pkgbase,
+    /// [`Root::Pkgbase`] of the release before, with this one's packages in `/repo-base` and
+    /// ours in `/repo`, for `pkg` to upgrade.
+    Upgrade,
+    /// That on a ZFS pool, and with FreeBSD's kernel installed beside ours.
+    UpgradeZfs,
     /// [`Root::Stick`] carrying the installer: [`Root::Release`]'s disk,
     /// cut into its ESP and root, `abyss-install`, and the offline packages
     /// (docs/system/installer.md §4.7).
@@ -612,6 +617,16 @@ enum Root {
 }
 
 impl Root {
+    /// Whether it is a pool.
+    const fn zfs(self) -> bool {
+        matches!(self, Root::ZfsTests | Root::UpgradeZfs)
+    }
+
+    /// Whether it is to be upgraded.
+    const fn upgrade(self) -> bool {
+        matches!(self, Root::Upgrade | Root::UpgradeZfs)
+    }
+
     /// The GPT labels of the ESP and the root.
     const fn labels(self) -> (&'static str, &'static str) {
         match self {
@@ -619,7 +634,7 @@ impl Root {
             // Nothing else uses these: the stick's `fstab` must not find
             // a partition of the machine's own.
             Root::Stick | Root::Medium => ("stickefi", "stickroot"),
-            Root::ZfsTests => ("efizfs0", "abzroot"),
+            Root::ZfsTests | Root::UpgradeZfs => ("efizfs0", "abzroot"),
             _ => ("efiboot0", "rootfs0"),
         }
     }
@@ -650,22 +665,35 @@ fn ufs_root(
         Root::Multiuser => "multiuserroot",
         Root::Packages => "packagesroot",
         Root::Pkgbase => "pkgbaseroot",
+        Root::Upgrade => "upgraderoot",
+        Root::UpgradeZfs => "upgradezfsroot",
         Root::Medium => "mediumroot",
     };
     let tests = !matches!(
         root,
-        Root::Release | Root::Stick | Root::Machine | Root::Medium | Root::Pkgbase
+        Root::Release
+            | Root::Stick
+            | Root::Machine
+            | Root::Medium
+            | Root::Pkgbase
+            | Root::Upgrade
+            | Root::UpgradeZfs
     );
-    let zfs = root == Root::ZfsTests;
+    let zfs = root.zfs();
     // What goes over the base: made afresh each time.
     let stage = dir.join(name);
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(stage.join("etc"))?;
     // The tree under it, and its owners and modes.
-    let (base, base_spec) = if root == Root::Pkgbase {
+    let (base, base_spec) = if root == Root::Pkgbase || root.upgrade() {
+        use crate::pkgrepo::{BEFORE, FREEBSD_KERNEL, THIS, install};
         let base = dir.join("pkgbase-tree");
         let ours = crate::package::repository(arch, opts)?;
-        let mut spec = crate::pkgrepo::install(arch, &ours, &base)?;
+        let mut spec = match root {
+            Root::Upgrade => install(&BEFORE, &[], arch, &ours, &base)?,
+            Root::UpgradeZfs => install(&BEFORE, &[FREEBSD_KERNEL], arch, &ours, &base)?,
+            _ => install(&THIS, &[], arch, &ours, &base)?,
+        };
         // Our packages' files, and what install scripts made: all root's.
         let known = spec_names(&spec);
         let mut rest = String::new();
@@ -714,6 +742,7 @@ fn ufs_root(
             "# Device\t\tMountpoint\tFStype\tOptions\tDump\tPass#\n/dev/gpt/{efi_label}\t/boot/efi\tmsdosfs\trw,failok\t2\t2\n"
         );
         // A ZFS root needs its module and the pool's cache-free import (docs/storage/zfs.md).
+        fs::create_dir_all(stage.join("boot"))?;
         fs::write(stage.join("boot/loader.conf"), "zfs_load=\"YES\"\n")?;
     }
     fs::write(stage.join("etc/fstab"), table)?;
@@ -743,6 +772,15 @@ fn ufs_root(
     }
     if tests {
         stage_tests(arch, root, &dir, name, &stage)?;
+    }
+    if root.upgrade() {
+        stage_upgrade(arch, opts, &stage)?;
+    }
+    if root == Root::UpgradeZfs {
+        // As bsdinstall leaves a system on a pool.
+        let conf = stage.join("etc/rc.conf");
+        let text = fs::read_to_string(&conf)? + "zfs_enable=\"YES\"\n";
+        fs::write(&conf, text)?;
     }
     if root == Root::Packages {
         util::run(
@@ -793,7 +831,7 @@ fn ufs_root(
         // installer lays it out; the staged tree and the base go in it.
         util::run(
             std::process::Command::new("makefs")
-                .args(["-t", "zfs", "-s", "3g"])
+                .args(["-t", "zfs", "-s", if root.upgrade() { "5g" } else { "3g" }])
                 .args([
                     "-o",
                     "poolname=abzroot,ashift=12,rootpath=/,bootfs=abzroot/ROOT/default",
@@ -816,6 +854,8 @@ fn ufs_root(
                 // 10,000 files). `-b` counts bytes.
                 .args(match root {
                     Root::Kyua => ["-b", "1g", "-f", "30000"],
+                    // `pkg` keeps the packages it fetches, and writes the new files first.
+                    Root::Upgrade => ["-b", "2g", "-f", "50000"],
                     // `ABYSS_ROOT_FREE=6g`: room for a package set (a graphics
                     // stack is a few gigabytes), for a development image.
                     _ => match std::env::var("ABYSS_ROOT_FREE") {
@@ -846,6 +886,8 @@ fn ufs_root(
         | Root::Multiuser
         | Root::Packages
         | Root::Pkgbase
+        | Root::Upgrade
+        | Root::UpgradeZfs
         | Root::Medium => cmdline.to_owned(),
     };
     let disk = make_disk(
@@ -856,7 +898,7 @@ fn ufs_root(
             cmdline: &cmdline,
             md: None,
             ufs: Some(&ufs),
-            zfs: root == Root::ZfsTests,
+            zfs,
             labels: root.labels(),
         },
     )?;
@@ -873,6 +915,8 @@ fn ufs_root(
         Root::Multiuser => "disk-multiuser-root.img",
         Root::Packages => "disk-packages.img",
         Root::Pkgbase => "disk-pkgbase.img",
+        Root::Upgrade => "disk-upgrade.img",
+        Root::UpgradeZfs => "disk-upgrade-zfs.img",
         Root::Medium => "disk-medium.img",
     });
     fs::write(&path, &disk)?;
@@ -886,6 +930,52 @@ pub(crate) fn build_pkgbase_root(
     cmdline: &str,
 ) -> Result<PathBuf> {
     ufs_root(arch, opts, cmdline, Root::Pkgbase, None)
+}
+
+/// A system all of the packages of the release before, and the packages to upgrade it with
+/// ([`Root::Upgrade`]).
+pub(crate) fn build_upgrade_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::Upgrade, None)
+}
+
+/// That on a pool, with FreeBSD's kernel beside ours ([`Root::UpgradeZfs`]).
+pub(crate) fn build_upgrade_zfs_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::UpgradeZfs, None)
+}
+
+/// This release's packages and ours, and the configuration that names them, onto the stage of a
+/// system to upgrade.
+fn stage_upgrade(arch: Arch, opts: build::Options, stage: &std::path::Path) -> Result<()> {
+    for (from, name) in [
+        (crate::pkgrepo::AFTER.repository(arch)?, "repo-base"),
+        (crate::package::repository(arch, opts)?, "repo"),
+    ] {
+        util::run(
+            std::process::Command::new("cp")
+                .arg("-R")
+                .arg(from)
+                .arg(stage.join(name)),
+        )?;
+    }
+    let repos = stage.join("usr/local/etc/pkg/repos");
+    fs::create_dir_all(&repos)?;
+    let at = |name| std::path::Path::new("/").join(name);
+    fs::write(
+        repos.join("FreeBSD.conf"),
+        format!(
+            "{}FreeBSD-ports: {{ enabled: no }}\nFreeBSD-ports-kmods: {{ enabled: no }}\n",
+            crate::pkgrepo::repositories(&at("repo-base"), &at("repo"))
+        ),
+    )?;
+    Ok(())
 }
 
 /// Where the medium's inputs are made (`installer/tools/medium-inputs`),
@@ -944,7 +1034,7 @@ fn stage_installer(arch: Arch, esp: &[u8], ours: PathBuf, stage: &std::path::Pat
     fs::write(share.join("esp.img"), esp)?;
     // The system: FreeBSD's packages, with their signature, and ours.
     for (from, name) in [
-        (crate::pkgrepo::mirror(arch)?, "base-packages"),
+        (crate::pkgrepo::THIS.repository(arch)?, "base-packages"),
         (ours, "abyss-packages"),
     ] {
         util::run(

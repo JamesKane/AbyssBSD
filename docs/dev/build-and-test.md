@@ -78,7 +78,7 @@ undoes it. Each networked guest gets a tap on the bridge for its run
 | `abi-check [--arch <a\|all>]` | ABI layouts against FreeBSD headers (on the server) |
 | `unsafe-report`, `unsafe-review` | Unsafe inventory and review record ([unsafe review](unsafe-review.md)) |
 | `fetch-base [--arch <a\|all>]` | FreeBSD `base.txz`, SHA-256 pinned (§4.7) |
-| `fetch-base --packages [--arch <a\|all>] [--set NAME,..]` | FreeBSD's base packages, checked by signature and digest, and their files, in `packages/` beside `base.txz` (`docs/designs/pkgbase.md` §4). Needs `zstd` and `openssl` |
+| `fetch-base --packages [--arch <a\|all>] [--set NAME,..] [--upgrade]` | FreeBSD's base packages, checked by signature and digest, and their files, in `packages/` beside `base.txz` (`docs/designs/pkgbase.md` §4); `--upgrade`: those of 15.1 and 15.2 that the upgrade cases use. Needs `zstd` and `openssl` |
 | `fs-image`, `fs-check`, `ufs-verify`, `crash-test`, `pjdfstest` | File-system tests (§4.8) |
 | `net-soak`, `netdiff` | Network tests (§4.9) |
 | `freebsd-shell`, `freebsd-multiuser`, `freebsd-net`, `freebsd-usertests`, `freebsd-diff`, `freebsd-record` | Run the scripts on stock FreeBSD, or record it (server) |
@@ -279,6 +279,8 @@ These run in QEMU on FreeBSD hosts.
 | `<a>-deploy` | `cargo xtask deploy` against a QEMU machine |
 | `<a>-package` | Install our packages with `pkg` over a kernel no package owns; boot from what an upgrade cut short leaves; finish it ([pkgbase](../designs/pkgbase.md) §3.3) |
 | `<a>-pkgbase` | A system installed by `pkg` alone, FreeBSD's base and our kernel and loader: multi-user, and `pkg check` finds it whole ([pkgbase](../designs/pkgbase.md) §4) |
+| `<a>-upgrade` | Such a system of FreeBSD 15.1: `pkg upgrade` takes the whole base to 15.2 while it runs, and it starts again with our kernel ([pkgbase](../designs/pkgbase.md) §5) |
+| `<a>-upgrade-zfs` | The same on a ZFS root, with FreeBSD's kernel package installed beside ours |
 
 The installer cases need `installer/tools/medium-inputs <amd64|aarch64>` run once on the server, and
 again after `installer/` changes or a new `otorongo` package: on amd64 Otorongo's

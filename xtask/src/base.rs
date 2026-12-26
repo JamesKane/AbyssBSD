@@ -84,11 +84,18 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     let arches = Arch::from_args(&mut args)?;
     if args.take_flag("--packages") {
         let sets = args.take_value("--set")?;
+        let mirrors: &[crate::pkgrepo::Mirror] = if args.take_flag("--upgrade") {
+            &[crate::pkgrepo::BEFORE, crate::pkgrepo::AFTER]
+        } else {
+            &[crate::pkgrepo::THIS]
+        };
         args.finish()?;
         let sets = sets.as_deref().unwrap_or(crate::pkgrepo::BASE);
         for arch in arches {
-            let dir = crate::pkgrepo::fetch(arch, sets)?;
-            println!("fetch-base: {arch}: repo and root in {}", dir.display());
+            for mirror in mirrors {
+                let dir = crate::pkgrepo::fetch(mirror, arch, sets)?;
+                println!("fetch-base: {arch}: repo and root in {}", dir.display());
+            }
         }
         return Ok(());
     }

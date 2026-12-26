@@ -49,7 +49,7 @@ Release 2 makes AbyssBSD a system a person can install and use at a desktop.
 | `pf` with NAT, `vlan`, `lagg`, `gif`, `wg`, bridge spanning tree, GELI | built | [pf](../net/pf.md), [interfaces](../net/interfaces.md), [networking](../net/networking.md) |
 | FUSE (`fusefs`) | built | [fusefs](../storage/fusefs.md) |
 | Loadable modules: the GPU drivers, ZFS and `pf` are not in the kernel | built | [modules](../drivers/modules.md) |
-| Readiness for FreeBSD's packaged base system (`pkgbase`) | partly built: the base upgrade checks are left (§4.2) | [pkgbase](../designs/pkgbase.md) |
+| Readiness for FreeBSD's packaged base system (`pkgbase`) | built but for the `freebsd-update` check (§4.2) | [pkgbase](../designs/pkgbase.md) |
 | Three more machines (§6), best effort | partly built | [platforms](../hardware/platforms.md) |
 | RV64 (Phase 12) | designed, not built; may move to Release 2.x | §4.3 |
 
@@ -148,11 +148,10 @@ and the Z690-A build server.
 From FreeBSD 16.0 the base system is installed as packages, and FreeBSD's kernel package owns `/boot/kernel`. The design,
 and what of it is built, is in [pkgbase](../designs/pkgbase.md). Our kernel has its own directory,
 `/boot/kernel.ABYSSBSD`; our kernel and loader are packages; the test root and the installer are made from packages, and
-every layout installs in QEMU on both architectures.
+every layout installs in QEMU on both architectures. `pkg` upgrades the whole base from 15.1 to 15.2 on a running system, with
+UFS and ZFS roots on both architectures, the ZFS ones with FreeBSD's kernel package installed, and our kernel starts again.
 
-Left, and part of the exit in §2.4: `pkg upgrade` of the whole base from 15.1 to 15.2 on a running system, with UFS and ZFS
-roots on both architectures, then a start of our kernel; the same with FreeBSD's kernel package installed; and
-`freebsd-update` with a patch that has a kernel. No test does these yet. After them: a public place for our repository and
+Left, and part of the exit in §2.4: `freebsd-update` with a patch that has a kernel. After it: a public place for our repository and
 the key that signs it, both the owner's to decide, an install from packages on real hardware, and a trial of 16.0's
 packages. An install made before the kernel had its own directory still needs the care that
 [the installer's document](../system/installer.md) describes.

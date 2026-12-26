@@ -5,6 +5,9 @@
 //!
 //! And the `<arch>-pkgbase` boot case (§4): a system all of whose files are of packages comes up to
 //! multi-user, and `pkg` finds it whole.
+//!
+//! And the `<arch>-upgrade` and `<arch>-upgrade-zfs` boot cases (§5): `pkg` upgrades the whole base
+//! of such a system from the release before while it runs, and it starts again with our kernel.
 
 use std::fs;
 use std::time::Duration;
@@ -126,6 +129,145 @@ const PKGBASE: &[Step] = &[
     ),
 ];
 
+/// On a system of the release before, with this one's packages at hand.
+const BEFORE: &[Step] = &[
+    step(
+        "case $(freebsd-version -u) in 15.1-*) pkg info -e FreeBSD-set-base AbyssBSD-kernel && \
+         echo before-$((6*7));; esac\n",
+        "\nbefore-42\r\n",
+        "the userland is the release before's, and of packages",
+    ),
+    step(
+        "ls -i /lib/libc.so.7 /sbin/init /libexec/ld-elf.so.1 | cksum > /root/inodes; \
+         pgrep -x cron > /root/cron; pkg -o IGNORE_OSVERSION=yes update -f < /dev/null; echo update-$?\n",
+        "\nupdate-0\r\n",
+        "the catalogues, with FreeBSD's signature checked",
+    ),
+];
+
+/// `pkg` takes the release from the userland that runs, and asks before it takes packages of a newer
+/// one: with `IGNORE_OSVERSION` the administrator has answered.
+const UPGRADE: &[Step] = &[step(
+    "pkg -o IGNORE_OSVERSION=yes upgrade -y < /dev/null > /root/upgrade.log 2>&1; r=$?; tail -5 /root/upgrade.log; echo upgrade-$r\n",
+    "\nupgrade-0\r\n",
+    "the whole base is upgraded",
+)];
+
+/// After it, before the restart and again after.
+const AFTER: &[Step] = &[
+    step(
+        "case $(freebsd-version -u) in 15.2-*) echo now-$((6*7));; esac\n",
+        "\nnow-42\r\n",
+        "the userland is this release's",
+    ),
+    step(
+        "case $(sysctl -n kern.bootfile) in /boot/kernel.ABYSSBSD/kernel) echo ours-$((6*7));; esac\n",
+        "\nours-42\r\n",
+        "our kernel runs",
+    ),
+    step(
+        "stat -f '%Su:%Sg %Mp%Lp %Sf' /lib/libc.so.7 /sbin/init /libexec/ld-elf.so.1 | \
+         sort -u; echo flags-$?\n",
+        "\nroot:wheel 0444 schg\r\nroot:wheel 0555 schg\r\nflags-0\r\n",
+        "the immutable files are immutable again",
+    ),
+    step(
+        "find -x / -name '*.pkgtemp*' | wc -l | awk '{ print \"temp-\" $1 }'\n",
+        "\ntemp-0\r\n",
+        "no temporary file is left",
+    ),
+    step(
+        "pkg upgrade -n | grep -q 'up to date'; echo current-$?\n",
+        "\ncurrent-0\r\n",
+        "nothing is left to upgrade",
+    ),
+    step(
+        "pkg check -d -a -n -q; echo dependencies-$?\n",
+        "\ndependencies-0\r\n",
+        "no dependency is missing",
+    ),
+    step(
+        "pkg check -s -a -q; echo sums-$?\n",
+        "\nsums-0\r\n",
+        "every file is its package's",
+    ),
+];
+
+/// While the programs of the release before still run.
+const RUNNING: &[Step] = &[
+    step(
+        "[ \"$(ls -i /lib/libc.so.7 /sbin/init /libexec/ld-elf.so.1 | cksum)\" != \"$(cat /root/inodes)\" ]; \
+         echo replaced-$?\n",
+        "\nreplaced-0\r\n",
+        "the C library, init and the linker were replaced",
+    ),
+    step(
+        "[ \"$(pgrep -x cron)\" = \"$(cat /root/cron)\" ]; echo cron-$?\n",
+        "\ncron-0\r\n",
+        "a daemon started before it still runs",
+    ),
+    step(
+        "grep -i -E 'fail|error|cannot|conflict' /root/upgrade.log; ls /etc/*.pkgnew /etc/*/*.pkgnew 2>/dev/null; \
+         echo log-$((6*7))\n",
+        "\nlog-42\r\n",
+        "what the upgrade said",
+    ),
+];
+
+/// FreeBSD's kernel was upgraded beside ours.
+const BESIDE: &[Step] = &[step(
+    "pkg which -q /boot/kernel/kernel /boot/kernel/zfs.ko | grep -c '^FreeBSD-kernel-generic-15\\.2'\n",
+    "\n2\r\n",
+    "FreeBSD's kernel is there, and this release's",
+)];
+
+const NO_OTHER: &[Step] = &[step(
+    "! pkg info -e FreeBSD-kernel-generic && test ! -e /boot/kernel/kernel; echo alone-$?\n",
+    "\nalone-0\r\n",
+    "the upgrade brought no kernel of FreeBSD's",
+)];
+
+const POOL: &[Step] = &[step(
+    "zpool scrub -w abzroot; zpool status -x\n",
+    "\nall pools are healthy\r\n",
+    "the pool is whole",
+)];
+
+pub(crate) fn upgrade_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
+    run(arch, release, "upgrade", image::build_upgrade_root, |s| {
+        upgrade(s, &[NO_OTHER])
+    })
+}
+
+pub(crate) fn upgrade_zfs_case(
+    arch: Arch,
+    release: bool,
+) -> Result<std::result::Result<(), String>> {
+    let build = image::build_upgrade_zfs_root;
+    run(arch, release, "upgrade-zfs", build, |s| {
+        upgrade(s, &[BESIDE, POOL])
+    })
+}
+
+fn upgrade(s: &mut Session, more: &[&[Step]]) -> Result<()> {
+    log_in(s)?;
+    s.script(&[SET_PROMPT], MINUTE)?;
+    s.script(BEFORE, 10 * MINUTE)?;
+    s.script(UPGRADE, 60 * MINUTE)?;
+    s.script(RUNNING, 5 * MINUTE)?;
+    s.script(AFTER, 20 * MINUTE)?;
+    s.send("shutdown -r now\n")?;
+
+    log_in(s)?;
+    s.script(&[SET_PROMPT], MINUTE)?;
+    s.script(crate::multiuser::LOGGED_IN, 5 * MINUTE)?;
+    s.script(AFTER, 20 * MINUTE)?;
+    for steps in more {
+        s.script(steps, 10 * MINUTE)?;
+    }
+    s.send("shutdown -p now\n")
+}
+
 pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
     run(arch, release, "package", image::build_packages_root, boots)
 }
@@ -176,6 +318,8 @@ fn run(
     let verdict = match (result, exited) {
         (Err(e), _) | (_, Err(e)) => Err(e.to_string()),
         (Ok(()), Ok(false)) => Err("the machine did not power off".into()),
+        // A pool was checked by the system itself.
+        (Ok(()), Ok(true)) if name.ends_with("-zfs") => Ok(()),
         (Ok(()), Ok(true)) => crate::test::root_left_clean(&disk),
     };
     if verdict.is_err() {

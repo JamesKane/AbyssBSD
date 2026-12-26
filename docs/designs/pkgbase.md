@@ -138,6 +138,7 @@ in [installer](../system/installer.md) §2.7. On a ZFS root, an upgrade into a n
   It keeps a mirror that `pkg` can use, the unpacked files, and an `mtree` specification with their owners, modes and
   flags for `makefs`. The mirror also has `FreeBSD-clibs-lib32`, which none of the sets needs but `llvm19` does, and so
   every desktop with Mesa. The signature is an RSA one of the catalogue's SHA-256 written as hexadecimal text.
+  15.1's catalogue has no lists of files: they come from each package's own manifest.
 - `FreeBSD-set-base` against `base.txz` on amd64: the files both have are the same, byte for byte, with the same owners,
   modes and flags. The packages lack what is made at an install (`/etc/passwd` and the password databases, the links in
   `/etc/ssl/certs`), `etcupdate`'s copy of `/etc`, 404 files of `FreeBSD-tests` and 3 of the 32-bit libraries.
@@ -167,6 +168,11 @@ in [installer](../system/installer.md) §2.7. On a ZFS root, an upgrade into a n
 | An upgrade of our two packages; one cut short at each step still boots | QEMU |
 | An older boot environment starts under the newer loader | QEMU |
 | `pkg check -s` on the installed base finds nothing changed | QEMU |
+
+`pkg` goes by the release of the userland that runs: it asks before it takes packages of a newer one, and stops when nobody
+answers. A move from 15.1 to 15.2 is therefore something an administrator starts, with `pkg -o IGNORE_OSVERSION=yes` for
+`update` and `upgrade`. The boot cases `<arch>-upgrade` and `<arch>-upgrade-zfs` do the second and third rows, from a system `pkg` installed on the
+build host.
 
 The first four rows on both architectures are the Release 2 exit ([roadmap](../overview/roadmap.md) §2.4).
 
