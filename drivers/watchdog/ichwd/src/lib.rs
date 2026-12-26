@@ -108,15 +108,39 @@ impl Reg32 for MmioGrant<Bytes> {
     }
 }
 
-/// Clears `NO_REBOOT` in `reg`; whether the chipset let it go (a strap may
-/// hold it, and a register that is not there reads as ones).
-fn allow_reboot(reg: &impl Reg32, version: Version) -> bool {
+/// Why the timer may not reset the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    /// The register reads as ones: it is not there, or firmware closed it.
+    Silent,
+    /// `NO_REBOOT` stays set: a strap on the board holds it.
+    Held,
+}
+
+impl Refused {
+    /// FreeBSD's words, and which of the two it is.
+    const fn why(self) -> &'static str {
+        match self {
+            Self::Silent => {
+                "ICH WDT present but disabled in BIOS or hardware (its NO_REBOOT register does not answer)"
+            }
+            Self::Held => "ICH WDT present but disabled in BIOS or hardware (NO_REBOOT stays set)",
+        }
+    }
+}
+
+/// Clears `NO_REBOOT` in `reg`, if the chipset lets it go.
+fn allow_reboot(reg: &impl Reg32, version: Version) -> Result<(), Refused> {
     let v = reg.get();
     if v == u32::MAX {
-        return false;
+        return Err(Refused::Silent);
     }
     reg.set(v & !version.no_reboot());
-    reg.get() & version.no_reboot() == 0
+    if reg.get() & version.no_reboot() == 0 {
+        Ok(())
+    } else {
+        Err(Refused::Held)
+    }
 }
 
 /// Stops the timer's first expiry from raising an SMI: some firmware's
@@ -321,13 +345,8 @@ impl Driver for IchWd {
             Version::V2 => cx.mmio_bytes_shared(0).ok(),
             Version::V4 => Some(cx.mmio_bytes_shared(0)?),
         };
-        if no_reboot
-            .as_ref()
-            .is_some_and(|reg| !allow_reboot(reg, version))
-        {
-            return Err(AttachError::Device(
-                "ICH WDT present but disabled in BIOS or hardware",
-            ));
+        if let Some(reg) = &no_reboot {
+            allow_reboot(reg, version).map_err(|refused| AttachError::Device(refused.why()))?;
         }
         let unit = cx.unit();
         if tco.fired() {
@@ -483,10 +502,13 @@ mod tests {
                 held,
             };
             let open = reg(0x101 | bit, 0);
-            assert!(allow_reboot(&open, version));
+            assert_eq!(allow_reboot(&open, version), Ok(()));
             assert_eq!(open.get(), 0x101, "nothing else changed");
-            assert!(!allow_reboot(&reg(0, bit), version), "strapped");
-            assert!(!allow_reboot(&reg(0, u32::MAX), version), "not there");
+            assert_eq!(allow_reboot(&reg(0, bit), version), Err(Refused::Held));
+            assert_eq!(
+                allow_reboot(&reg(0, u32::MAX), version),
+                Err(Refused::Silent)
+            );
         }
     }
 
