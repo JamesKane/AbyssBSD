@@ -657,3 +657,130 @@ pid 5180 (glmark2-es2-wayland), jid 0, uid 0: exited on signal 6 (core dumped)
 763:00:00:11.586 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
 764:00:00:11.586 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
 5176 sway
+
+## Mesa 26.2.2 built without the patch of mesa-bugs 001
+=== plain: 5 of its own libraries
+-- gl_lost 1
+AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64, 15.2-RELEASE)
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 0 of 65536 pixels, the first 0000000000, reset status 0, 2.03 s: WRONG
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+FAILED
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: the graphics block is up
+drmn0: chip reset: took 2317 ms
+drmn0: chip reset: finished: Ok(())
+drmn0: render: Gfx: job 6 did not finish in 2 s; resetting the ring
+drmn0: render: Gfx: ring reset; jobs up to 6 completed; 1 contexts had unfinished work
+-- gl_lost 2
+AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64, 15.2-RELEASE)
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 0 of 65536 pixels, the first 0000000000, reset status 0, 2.03 s: WRONG
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+FAILED
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: the graphics block is up
+drmn0: chip reset: took 2277 ms
+drmn0: chip reset: finished: Ok(())
+drmn0: render: Gfx: job 10 did not finish in 2 s; resetting the ring
+drmn0: render: Gfx: ring reset; jobs up to 10 completed; 1 contexts had unfinished work
+-- gl_lost 3
+AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64, 15.2-RELEASE)
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 0 of 65536 pixels, the first 0000000000, reset status 0, 2.03 s: WRONG
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+FAILED
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: the graphics block is up
+drmn0: chip reset: took 2314 ms
+drmn0: chip reset: finished: Ok(())
+drmn0: render: Gfx: job 14 did not finish in 2 s; resetting the ring
+drmn0: render: Gfx: ring reset; jobs up to 14 completed; 1 contexts had unfinished work
+-- Sway
+/opt/mesa-plain/lib/libgallium-26.2.2.so
+0-before: grim 0, 250021 bytes, 3874 frames, 0 underruns
+dev.drmn.0.chip_reset: 0 -> 0
+1-after5s: grim 0, 10835 bytes, 4522 frames, 0 underruns
+2-after10s: grim 124,  bytes, 5422 frames, 0 underruns
+3-after25s: grim 124,  bytes, 6622 frames, 0 underruns
+[jellyfish] duration=5: FPS: 28164 FrameTime: 0.036 ms
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: the graphics block is up
+drmn0: chip reset: took 2205 ms
+drmn0: chip reset: finished: Ok(())
+pid 5093 (glmark2-es2-wayland), jid 0, uid 0: exited on signal 6 (core dumped)
+drmn0: render: Gfx: job 33103 did not finish in 2 s; resetting the ring
+drmn0: render: Gfx: ring reset; jobs up to 33103 completed; 1 contexts had unfinished work
+00:00:10.057 [ERROR] [wlr] [EGL] command: eglDupNativeFenceFDANDROID, error: EGL_BAD_PARAMETER (0x300c), message: "eglDupNativeFenceFDANDROID"
+00:00:10.057 [ERROR] [wlr] [render/egl.c:1105] eglDupNativeFenceFDANDROID failed
+00:00:11.015 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+00:00:11.015 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+00:00:11.015 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+00:00:26.175 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+00:00:26.175 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+00:00:26.175 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+=== plain done
+
+## Mesa 26.2.2 built with the patch of mesa-bugs 001
+=== fixed: 5 of its own libraries
+-- gl_lost 1
+AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64, 15.2-RELEASE)
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.02 s: right
+OK
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: the graphics block is up
+drmn0: chip reset: took 2332 ms
+drmn0: chip reset: finished: Ok(())
+-- gl_lost 2
+AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64, 15.2-RELEASE)
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+OK
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: the graphics block is up
+drmn0: chip reset: took 2304 ms
+drmn0: chip reset: finished: Ok(())
+-- gl_lost 3
+AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64, 15.2-RELEASE)
+before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+video memory: 275037 of 275037 words looked at are as they were
+a new context, shaders of its own: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+a new context, the old one's shaders: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.00 s: right
+the same shaders, the old contexts ended before: 65536 of 65536 pixels, the first 0xff00ff00, reset status 0, 0.01 s: right
+OK
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: the graphics block is up
+drmn0: chip reset: took 2311 ms
+drmn0: chip reset: finished: Ok(())
+-- Sway
+/opt/mesa-fixed/lib/libgallium-26.2.2.so
+0-before: grim 0, 264623 bytes, 7939 frames, 0 underruns
+dev.drmn.0.chip_reset: 0 -> 0
+1-after5s: grim 0, 53843 bytes, 8123 frames, 0 underruns
+2-after10s: grim 0, 53843 bytes, 8428 frames, 0 underruns
+3-after25s: grim 0, 53843 bytes, 9033 frames, 0 underruns
+[jellyfish] duration=5: FPS: 28651 FrameTime: 0.035 ms
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: the graphics block is up
+drmn0: chip reset: took 2252 ms
+drmn0: chip reset: finished: Ok(())
+pid 5222 (glmark2-es2-wayland), jid 0, uid 0: exited on signal 6 (core dumped)
+00:00:10.072 [ERROR] [wlr] [EGL] command: eglDupNativeFenceFDANDROID, error: EGL_BAD_PARAMETER (0x300c), message: "eglDupNativeFenceFDANDROID"
+00:00:10.072 [ERROR] [wlr] [render/egl.c:1105] eglDupNativeFenceFDANDROID failed
+00:00:10.722 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+00:00:10.722 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+00:00:10.722 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+=== fixed done
