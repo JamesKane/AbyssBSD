@@ -42,8 +42,14 @@ fn spdx_ok(text: &str) -> bool {
 pub(crate) fn check() -> Result<()> {
     let root = util::root();
     let mut violations = Vec::new();
+    let workspace = fs::read_to_string(root.join("Cargo.toml"))?;
     for manifest in files(&root, "Cargo.toml") {
         let text = fs::read_to_string(&manifest)?;
+        if manifest.starts_with(root.join("modules"))
+            && let Some(v) = shared_generics(&workspace, &text)
+        {
+            violations.push(format!("{}: {v}", rel(&root, &manifest)));
+        }
         for v in dependency_violations(&text) {
             violations.push(format!("{}: {v}", rel(&root, &manifest)));
         }
@@ -209,6 +215,20 @@ fn dependency_violations(manifest: &str) -> Vec<String> {
     out
 }
 
+/// A module's crate that the workspace does not build at level 2 in `dev`:
+/// it may then import another crate's copy of a generic, which the kernel
+/// does not export (docs/drivers/modules.md §5.3).
+fn shared_generics(workspace: &str, manifest: &str) -> Option<String> {
+    let name = manifest
+        .lines()
+        .find_map(|l| l.strip_prefix("name = "))?
+        .trim_matches('"');
+    let section = format!("[profile.dev.package.{name}]\nopt-level = 2\n");
+    (!workspace.contains(&section)).then(|| {
+        format!("the workspace's Cargo.toml has no `[profile.dev.package.{name}]` at opt-level 2")
+    })
+}
+
 fn files(root: &Path, suffix: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -337,6 +357,19 @@ mod tests {
                  [target.'cfg(unix)'.build-dependencies]\ncc = { version = \"1\" }\n";
         let v = dependency_violations(m);
         assert_eq!(v.len(), 3, "{v:?}");
+    }
+}
+
+#[cfg(test)]
+mod module_tests {
+    use super::shared_generics;
+
+    #[test]
+    fn a_module_crate_is_built_at_level_2() {
+        let workspace = "[profile.dev.package.a]\nopt-level = 2\n";
+        let named = |n: &str| format!("[package]\nname = \"{n}\"\n");
+        assert_eq!(shared_generics(workspace, &named("a")), None);
+        assert!(shared_generics(workspace, &named("b")).is_some());
     }
 }
 

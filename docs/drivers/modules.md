@@ -149,7 +149,8 @@ LTO deletes or inlines most functions a module needs, so each kernel crate names
 - Private standard-library functions cannot be named. `Arc::drop_slow` and the out-of-memory
   handler get **stand-ins**: kernel functions with the same signature and effect.
 - A generic instantiation is named from the crate that instantiates it. Below `opt-level` 2 rustc
-  shares instantiations with dependents, so a module's own crates are built at 2 in `dev` too.
+  shares instantiations with dependents, so a module's own crates are built at 2 in `dev` too: the
+  workspace's `Cargo.toml` lists each, and `cargo xtask check` fails on one it lacks.
 - `RawVec::grow_one` is private but writes through its one argument, so it is exported as is. Where
   function merging folded an instantiation into an identical one, a **witness** (a kernel function
   that calls it) shows the survivor: the kernel links with `--emit-relocs` and xtask reads the call.
