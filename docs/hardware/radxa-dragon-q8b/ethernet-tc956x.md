@@ -6,7 +6,8 @@ Two 2.5 GbE ports. PCIe segment 4 holds a TC9563 switch (`1179:0623`, configured
 functions (`1179:0220`, subsystem `1179:0001`) at `pci4:3:0:0` and `:1`, each a Synopsys XGMAC2 (3.01a, SNPSVER 0x30, user
 ID 0x76) with XPCS, PMA and a Qualcomm QCA8081 PHY at MDIO `0x1c`. No public datasheet; the sources (Radxa's kernel,
 RISCstar's upstream series, Toshiba's TC956X host driver) are **GPL, reference only**. The sibling project's `tcx(4)`
-iflib driver reaches about 2.2 Gbit/s each way at 2.5G/1G/100M/10M. AbyssBSD has no driver.
+iflib driver reaches about 2.2 Gbit/s each way at 2.5G/1G/100M/10M. AbyssBSD's
+`tcx` (`drivers/net/tcx`) is written from the clean-room specification.
 
 ## 1. Chip facts
 
@@ -29,6 +30,8 @@ iflib driver reaches about 2.2 Gbit/s each way at 2.5G/1G/100M/10M. AbyssBSD has
   2500BASE-X: 2G5_EN, AN off, SPEED1000.
 - **MAC:** 3.01a erratum needs RxDESC_RING_LEN OWRQ[25:24]=3. PBL 32×8, store-and-forward, SYSBUS `0x1f1f087f`. RX FIFO
   32K on one queue (8K capped RX at 240 Mbit/s).
+- **Receive buffer size** (`DMA_CH_RX_CONTROL` RBSZ) is in bits 14 to 1: write the byte count shifted left by one. With it
+  unshifted, as the clean-room specification says, frames over half a buffer are split.
 - **Flow control makes RX line rate:** MTL EHFC with RFA=14, RFD=22; TX pause TFE + PT `0xffff`, RX RFE, resolved from
   ANAR/ANLPAR.
 - **Moderation:** RX watchdog (`DMA_CH_RX_WATCHDOG` `0x313c`) unit 256 cycles of 125 MHz, about 2 µs (inferred); default

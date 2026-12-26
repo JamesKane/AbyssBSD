@@ -379,6 +379,7 @@ Figures with `pf` are in [pf.md §7](pf.md#7-performance). See also [performance
 |---|---|
 | `virtio-net` | virtio (§5.3) |
 | `igc` | Intel I225 and I226 2.5 GbE |
+| `tcx` | Toshiba TC956x 2.5 GbE |
 | `rge` | Realtek RTL8125, RTL8126, RTL8127 |
 | `re` | Realtek RTL8168H/8111H |
 | `bge` | Broadcom BCM57765 family (BCM57762) |

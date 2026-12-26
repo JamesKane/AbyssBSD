@@ -455,6 +455,7 @@ dependencies = [
  "smbus",
  "smmu",
  "snd-dummy",
+ "tcx",
  "timers",
  "tpm",
  "uart",
@@ -1828,6 +1829,26 @@ dependencies = [
  "crypto",
  "mbuf",
  "sync",
+]
+
+[[package]]
+name = "tcx"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "devtree",
+ "hal",
+ "irq",
+ "mbuf",
+ "mii",
+ "net",
+ "nicwatch",
+ "pci",
+ "regs",
+ "sched",
+ "sync",
+ "vm",
 ]
 
 [[package]]
