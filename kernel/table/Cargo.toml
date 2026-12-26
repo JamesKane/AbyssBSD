@@ -63,6 +63,8 @@ cix-sky1 = { path = "../../platform/cix/sky1/description" }
 epss = { path = "../../platform/qualcomm/sc8280xp/epss" }
 tsens = { path = "../../drivers/monitoring/tsens" }
 qcom-sc8280xp = { path = "../../platform/qualcomm/sc8280xp/description" }
+acpi-tad = { path = "../../drivers/time/acpi-tad" }
+geni-iic = { path = "../../drivers/bus/i2c/geni-iic" }
 cdnc-i2c = { path = "../../drivers/bus/i2c/cdnc-i2c" }
 cdns-gpio = { path = "../../drivers/gpio/cdns-gpio" }
 gpiobus = { path = "../../sys/gpio" }

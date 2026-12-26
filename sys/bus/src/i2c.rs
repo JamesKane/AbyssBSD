@@ -23,8 +23,8 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use sched::Sleepable;
 use sched::lock::{LockClass, Mutex, MutexGuard};
+use sched::{Sleepable, WaitQueue};
 
 use crate::provider::ProviderError;
 
@@ -96,6 +96,53 @@ pub trait I2c: Send + Sync {
     fn reset(&self, s: &Sleepable) -> Result<(), ProviderError> {
         let _ = s;
         Ok(())
+    }
+}
+
+/// How a controller's driver waits for its interrupt during a transfer.
+pub trait Wait: Send + Sync {
+    /// Sleeps until `cond` holds or `ns` nanoseconds pass; whether it
+    /// held. Whatever makes it true calls [`Wait::wake`].
+    fn wait(&self, s: &Sleepable, cond: &mut dyn FnMut() -> bool, ns: u64) -> bool;
+    /// Wakes a waiter (from the interrupt filter).
+    fn wake(&self);
+    /// Sleeps `ms` milliseconds (the bus-free check, which has no
+    /// interrupt).
+    fn sleep_ms(&self, s: &Sleepable, ms: u64);
+}
+
+/// The kernel's waits: a wait queue the filter wakes, and the timed sleep
+/// on it (FreeBSD's `mtx_sleep(sc, ..., hz)`).
+#[derive(Debug)]
+pub struct Kernel {
+    q: WaitQueue,
+}
+
+impl Kernel {
+    /// A queue nobody waits on yet.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            q: WaitQueue::new(),
+        }
+    }
+}
+
+impl Default for Kernel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Wait for Kernel {
+    fn wait(&self, s: &Sleepable, cond: &mut dyn FnMut() -> bool, ns: u64) -> bool {
+        crate::manager().wait_timeout(s, &self.q, cond, ns)
+    }
+    fn wake(&self) {
+        self.q.wake_all();
+    }
+    fn sleep_ms(&self, s: &Sleepable, ms: u64) {
+        crate::manager().sleep_ms(s, ms);
     }
 }
 

@@ -52,6 +52,19 @@ name = "acpi-tables"
 version = "0.0.0"
 
 [[package]]
+name = "acpi-tad"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "acpi",
+ "aml",
+ "bus",
+ "clock",
+ "devtree",
+ "sched",
+]
+
+[[package]]
 name = "addr"
 version = "0.0.0"
 
@@ -400,6 +413,7 @@ dependencies = [
  "acpi",
  "acpi-corpus",
  "acpi-platform",
+ "acpi-tad",
  "ahci",
  "amdsbwd",
  "amdsmn",
@@ -421,6 +435,7 @@ dependencies = [
  "drmn-nvidia",
  "edu",
  "epss",
+ "geni-iic",
  "gpiobus",
  "hcons",
  "hda-driver",
@@ -661,6 +676,25 @@ name = "geli"
 version = "0.0.0"
 dependencies = [
  "crypto",
+]
+
+[[package]]
+name = "geni-iic"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "acpi",
+ "acpi-corpus",
+ "acpi-tad",
+ "aml",
+ "bus",
+ "clock",
+ "devtree",
+ "iicbus",
+ "irq",
+ "regs",
+ "sched",
+ "sync",
 ]
 
 [[package]]

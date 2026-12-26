@@ -1,0 +1,26 @@
+[package]
+name = "geni-iic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bus = { path = "../../../../sys/bus" }
+devtree = { path = "../../../../lib/firmware/devtree" }
+irq = { path = "../../../../sys/irq" }
+regs = { path = "../../../../lib/base/regs" }
+sched = { path = "../../../../sys/sched" }
+sync = { path = "../../../../sys/sync" }
+
+[dev-dependencies]
+abi = { path = "../../../../lib/base/abi" }
+acpi = { path = "../../../../sys/acpi" }
+acpi-corpus = { path = "../../../../lib/firmware/acpi-corpus" }
+acpi-tad = { path = "../../../time/acpi-tad" }
+aml = { path = "../../../../lib/firmware/aml" }
+clock = { path = "../../../../sys/clock" }
+iicbus = { path = "../../../../sys/iicbus" }
+
+[lints]
+workspace = true

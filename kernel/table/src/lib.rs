@@ -166,6 +166,8 @@ pub static AARCH64: &[DriverDecl] = drivers![
     rts5453::DRIVER,
     tsens::DRIVER,
     epss::DRIVER,
+    geni_iic::DRIVER,
+    acpi_tad::DRIVER,
 ];
 
 /// The x86_64 kernel's platforms (docs/drivers/modules.md §10, docs/drivers/modules.md §10.1): Intel Macs, matched
