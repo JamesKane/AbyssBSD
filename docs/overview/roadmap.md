@@ -162,6 +162,8 @@ real hardware, and a trial of 16.0's packages. An install made before the kernel
   reference board's firmware needs Sv39); traps; SBI (timer, IPI, HSM, SRST); the AIA interrupt
   controllers, all found through ACPI (RHCT, MADT). The kernel virtual layout becomes a description per
   architecture and paging mode.
+- The places where RV64 would silently get another architecture's answer
+  ([architecture contracts](../kernel/isa-seam.md) §3), and what each contract asks of it (§5 there).
 - `lib/base/abi` for FreeBSD riscv64 (layouts, signal frames, `ecall` with `t0` and `a0..a7`).
 - FreeBSD riscv64 `base.txz` multi-user in QEMU `virt` with ACPI, in both paging modes.
 - Then the Banana Pi BPI-SM10 (SpacemiT K3): save the SPI NOR and U-Boot environment first; port
@@ -279,6 +281,6 @@ Code and commit messages cite these names. A dotted number (`P11.3`) is a step o
 | N1 to N5 | `pf`; `vlan`, `lagg`, `gif`, `wg`; bridge spanning tree; GELI; FUSE | done |
 | X17, X18 | DMA memory is freed only with proof the device stopped; cache type per page frame | done |
 | X19, X20, X21 | Model checker; one fence completer; register access depends on power | done |
-| X22 | ISA seam and `kernel` crate as real boundaries | partly |
+| X22 | ISA seam and `kernel` crate as real boundaries | done |
 | X23, X24, X25 | Pipe end-of-file data loss; writer killed on a slow disk; slabs from single pages | done |
 | B1 to B7 | Move of the baseline to FreeBSD 15.2 | done except B7, the performance series |
