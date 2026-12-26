@@ -1958,6 +1958,100 @@ fn a_mount_that_cannot_be_attached_is_unmounted() {
     assert_eq!(m.vnodes(), 0);
 }
 
+/// The vnodes in core at an unmount's last step, and what a load answered there.
+type Seen = std::sync::Mutex<Option<(usize, Option<Errno>)>>;
+
+/// A tmpfs whose write-out loads file `ino` (ZFS's intent log does, to log a write to a file whose
+/// vnode was recycled), and whose unmount tries that again and notes what it finds.
+struct LoadsAtSync {
+    fs: tmpfs::TmpFs,
+    mount: Arc<std::sync::Mutex<Option<alloc::sync::Weak<Mount>>>>,
+    ino: Arc<core::sync::atomic::AtomicU64>,
+    seen: Arc<Seen>,
+}
+
+impl LoadsAtSync {
+    fn vget(&self, s: &Sleepable) -> (Arc<Mount>, Result<Arc<Vnode>, Errno>) {
+        let m = self
+            .mount
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .upgrade()
+            .unwrap();
+        let v = m.vget(s, self.ino.load(core::sync::atomic::Ordering::SeqCst));
+        (m, v)
+    }
+}
+
+impl FileSystem for LoadsAtSync {
+    fn root(&self) -> u64 {
+        self.fs.root()
+    }
+    fn load(&self, s: &Sleepable, ino: u64) -> Result<NodeOps, Errno> {
+        self.fs.load(s, ino)
+    }
+    fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno> {
+        self.fs.statfs(s)
+    }
+    fn rename(&self, s: &Sleepable, r: Rename<'_>) -> Result<(), Errno> {
+        self.fs.rename(s, r)
+    }
+    fn sync(&self, s: &Sleepable, _wait: bool) -> Result<(), Errno> {
+        self.vget(s).1.map(drop)
+    }
+    fn unmount(&self, s: &Sleepable) -> Result<(), Errno> {
+        let left = self
+            .mount
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .upgrade()
+            .unwrap();
+        let left = left.vnodes();
+        *self.seen.lock().unwrap() = Some((left, self.vget(s).1.err()));
+        Ok(())
+    }
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+}
+
+#[test]
+fn an_unmount_leaves_no_vnode_its_sync_loaded() {
+    use core::sync::atomic::Ordering;
+    for force in [false, true] {
+        let ns = tmp();
+        let s = s();
+        let d = mk(&ns, b"/m", NewNode::Directory).unwrap();
+        let mount = Arc::new(std::sync::Mutex::new(None));
+        let ino = Arc::new(core::sync::atomic::AtomicU64::new(0));
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let m = Mount::new(
+            info("tmpfs", 0),
+            alloc::boxed::Box::new(LoadsAtSync {
+                fs: tmpfs::TmpFs::new(0o755, 0, 0, heap_pages()),
+                mount: Arc::clone(&mount),
+                ino: Arc::clone(&ino),
+                seen: Arc::clone(&seen),
+            }),
+        );
+        *mount.lock().unwrap() = Some(Arc::downgrade(&m));
+        ns.mount(&s, d, Arc::clone(&m), b"/m").unwrap();
+        let file = mk(&ns, b"/m/f", NewNode::Regular).unwrap();
+        ino.store(file.ino(), Ordering::SeqCst);
+        drop(file);
+        // Recycled, as under memory pressure.
+        assert!(m.reclaim_if_idle(&s, ino.load(Ordering::SeqCst)));
+        ns.unmount(&s, &m, force).unwrap();
+        // FreeBSD's `dounmount` writes out before `vflush`, and `insmntque` then refuses new
+        // vnodes.
+        assert_eq!(*seen.lock().unwrap(), Some((0, Some(Errno::EBUSY))));
+    }
+}
+
 /// A file system of two directories: the root, and `snap` in it, which is an automount point
 /// whose crossing mounts a tmpfs over it (ZFS's `.zfs/snapshot/NAME`).
 struct AutoFs {

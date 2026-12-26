@@ -224,10 +224,10 @@ modules/zfs/src/zpl/fs.rs	5e08c3ae965fa14c	31	debbe585	review agent (Claude Sonn
 modules/zfs/src/zpl/prune.rs	bf2f350c2a00196c	4	51426dce	lead
 modules/zfs/src/zpl/rename.rs	d22a8e0075616986	6	b6672331	review agent (Claude Sonnet 5.5), reading only, of the step before b6672331; fixes by the lead, tested, not reviewed again
 modules/zfs/src/zpl/setattr.rs	e4fbe284934c815d	19	f9d35054	review agent (Claude Sonnet 5.5), reading only, of the steps 10.1 to 10.5 and B5; fixes by the lead, tested
-modules/zfs/src/zpl/sys.rs	883e2f11bd1f37d4	9	29297bed	review agents (Claude Sonnet 5.5), reading only, of Z3 steps 3 to 7 and B5; fixes by the lead, tested
+modules/zfs/src/zpl/sys.rs	f136d63631f0ab84	9	fb0c468a+	the change's author (Claude Opus 5.6), reading; tested
 modules/zfs/src/zpl/unlink.rs	6ef5debd92e7d993	15	debbe585	review agent (Claude Sonnet 5.5), reading only, of Z4's read-write remount; fixes by the lead, tested
 modules/zfs/src/zpl/xattr.rs	dbbd830c28a04f2c	23	6a8411d5	self-review by the lead (Claude Opus 5.5) of the change since 2994e1b9, not independent
-modules/zfs/src/zpl/zfsvfs.rs	241c2109f39f71b4	29	debbe585	review agent (Claude Sonnet 5.5), reading only, of Z4's read-write remount; fixes by the lead, tested
+modules/zfs/src/zpl/zfsvfs.rs	213cae19fe49ee45	30	fb0c468a+	the change's author (Claude Opus 5.6), reading; tested
 modules/zfs/src/zpl/znode.rs	8888afbfb5ca7be9	95	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 platform/cix/sky1/audss/src/tests.rs	7341f8cfa54b979f	1	92302233+	review agent (Claude Opus 5.5), one round; fixes by the lead, tested
 platform/cix/sky1/clk/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

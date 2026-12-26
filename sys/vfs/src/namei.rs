@@ -258,9 +258,7 @@ impl Namespace {
     pub fn abandon(&self, s: &Sleepable, m: &Arc<Mount>) {
         if m.fs().begin_unmount(s, true).is_ok() {
             cache::purge_fs(m.id);
-            for v in m.all_vnodes() {
-                v.reclaim(s);
-            }
+            m.flush(s);
             if let Err(e) = m.fs().unmount(s) {
                 sched::lock::report(format_args!(
                     "vfs: a mount that failed was not unmounted: {e:?}"
@@ -303,10 +301,9 @@ impl Namespace {
             return Err(Errno::EBUSY);
         }
         m.fs().begin_unmount(s, force)?;
-        let vnodes = m.all_vnodes();
-        if !force && vnodes.iter().any(|v| v.uses() > 0 && !v.is_mount_root()) {
-            // The file system may let go of those nobody else holds.
-            drop(vnodes);
+        // The list goes before the abort: the file system may let go of those nobody else holds.
+        let used = |v: &Arc<Vnode>| v.uses() > 0 && !v.is_mount_root();
+        if !force && m.all_vnodes().iter().any(used) {
             m.fs().unmount_aborted(s);
             return Err(Errno::EBUSY);
         }
@@ -319,9 +316,7 @@ impl Namespace {
         covered.set_mounted_root(None);
         cache::synchronize();
         cache::purge_fs(m.id);
-        for v in &vnodes {
-            v.reclaim(s);
-        }
+        m.flush(s);
         m.fs().unmount(s)?;
         covered.set_mounted(None);
         m.set_covered(None);
@@ -347,9 +342,7 @@ impl Namespace {
         root.begin_unmount(s);
         let done = root.fs().sync(s, true).and_then(|()| {
             cache::purge_fs(root.id);
-            for v in root.all_vnodes() {
-                v.reclaim(s);
-            }
+            root.flush(s);
             root.fs().unmount(s)
         });
         if let Err(e) = done {
@@ -364,7 +357,12 @@ impl Namespace {
         // Mounts stack, finitely.
         for _ in 0..64 {
             match v.mounted() {
-                Some(m) => v = m.root(s)?,
+                Some(m) => match m.root(s) {
+                    Ok(root) => v = root,
+                    // Unmounted but for the last step: what it covered shows already.
+                    Err(_) if m.is_flushed() => return Ok(v),
+                    Err(e) => return Err(e),
+                },
                 None if v.is_automount() => {
                     v.mount().fs().cross(s, &v, self)?;
                     if v.mounted().is_none() {

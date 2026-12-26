@@ -795,6 +795,33 @@ pub(crate) unsafe fn replay(zfsvfs: *mut Zfsvfs) {
 /// `dk_zil_sums`' offset in `dataset_kstats_t`.
 const DK_ZIL_SUMS: usize = 48;
 
+/// Reports the znodes an unmount still waits for: how many, and the first.
+///
+/// # Safety
+/// `zfsvfs` is mounted.
+unsafe fn report_left(zfsvfs: *mut Zfsvfs) {
+    let (mut left, mut first) = (0usize, None);
+    // SAFETY: the caller's contract; a znode on the list is live while the list's lock is held.
+    unsafe {
+        mutex_enter(&raw mut (*zfsvfs).z_znodes_lock);
+        let mut zp = list_head(&raw mut (*zfsvfs).z_all_znodes).cast::<Znode>();
+        while !zp.is_null() {
+            left += 1;
+            if first.is_none() {
+                first = Some(((*zp).z_id, (*zp).z_mode, (*zp).z_links, (*zp).z_unlinked));
+            }
+            zp = list_next(&raw mut (*zfsvfs).z_all_znodes, zp.cast()).cast();
+        }
+        mutex_exit(&raw mut (*zfsvfs).z_znodes_lock);
+    }
+    if let Some((id, mode, links, unlinked)) = first {
+        sched::lock::report(format_args!(
+            "zfs: an unmount waits for {left} files nobody lets go; the first is object {id}, \
+             mode {mode:o}, links {links}, unlinked {unlinked}"
+        ));
+    }
+}
+
 /// `zfsvfs_teardown`: every znode's attribute handle let go (a suspension only: an unmount's
 /// vnodes are reclaimed), the intent log closed, the callbacks unregistered and the cache's
 /// buffers of the dataset evicted. An unmount returns with the file system marked unmounted
@@ -815,15 +842,22 @@ pub(crate) unsafe fn teardown(zfsvfs: *mut Zfsvfs, unmounting: bool) -> Result<(
         // enough for the release queue's own additions.
         if !(*zfsvfs).z_os.is_null() {
             let tq = dsl_pool_zrele_taskq(dmu_objset_pool((*zfsvfs).z_os));
-            let mut round = 0;
+            let mut round = 0u32;
             loop {
                 taskq_wait_outstanding(tq, 0);
                 if list_is_empty(&raw mut (*zfsvfs).z_all_znodes) != 0 {
                     break;
                 }
-                round += 1;
+                round = round.saturating_add(1);
                 if round > 1 && !unmounting {
                     break;
+                }
+                // A znode nobody lets go is a defect; the log names it, and the thread sleeps.
+                if round > 100 {
+                    if round == 1000 {
+                        report_left(zfsvfs);
+                    }
+                    spl_usleep_range(10_000, 10_000);
                 }
             }
         }

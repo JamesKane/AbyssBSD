@@ -1476,6 +1476,7 @@ None is known to be a memory error that current code can reach unless stated.
 - A null `z_sa_hdl` means a znode that could not be read again; every entry point checks it (`enter_verify`).
 - `replay` runs from `Zfs::mounted` after the drain, on a writable pool, the mount the caller's alone; the read-only flag, `z_replay` and `z_use_namecache` are restored after. A log with a record this layer refuses is detected first (`zfs_abyss_zil_unreplayable`) and the mount refused, the log kept.
 - `zfs_abyss_owned_objset` `VERIFY`s as FreeBSD's does.
+- `report_left` reads a znode that stays on the list only under `z_znodes_lock`: a znode is freed after it left the list under that lock.
 
 ### modules/zfs/src/zpl/znode.rs
 - `ZBox` is `repr(C)`, znode first and vnode next (`zbox()` and `vn_has_cached_data` recover it by offsets); one allocation that does not move, `z_vnode` and `v_data` pointing into it. Its object and ACL slots are written in place before use and dropped once in `free_box`.

@@ -575,6 +575,8 @@ pub struct Mount {
     late_root: PreemptLock<Option<Arc<Vnode>>>,
     /// An unmount is under way (`MNTK_UNMOUNT`).
     unmounting: AtomicBool,
+    /// Every vnode is reclaimed for an unmount, and no new one may come ([`Mount::flush`]).
+    flushed: AtomicBool,
     /// Those at work on the whole of it ([`Mount::try_busy`], `mnt_lockref`), and the unmount
     /// that waits for them.
     busy: AtomicUsize,
@@ -820,6 +822,7 @@ impl Mount {
             root: Once::new(),
             late_root: PreemptLock::new(None),
             unmounting: AtomicBool::new(false),
+            flushed: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
             idle: WaitQueue::new(),
             uppers: PreemptLock::new(Vec::new()),
@@ -967,6 +970,7 @@ impl Mount {
 
     /// An unmount failed: another may try.
     pub(crate) fn end_unmount(&self) {
+        self.flushed.store(false, Ordering::Release);
         self.unmounting.store(false, Ordering::Release);
     }
 
@@ -1186,6 +1190,9 @@ impl Mount {
         if let Some(v) = self.table.lock().get(&ino) {
             return Ok(Arc::clone(v));
         }
+        if self.is_flushed() {
+            return Err(Errno::EBUSY);
+        }
         let ops = self.fs().load(s, ino)?;
         let v = Arc::new(Vnode::new(Arc::clone(self), ino, ops));
         self.table.lock().insert(ino, Arc::clone(&v));
@@ -1294,6 +1301,29 @@ impl Mount {
             }
         }
         n
+    }
+
+    /// Reclaims every vnode, for an unmount, after the file system wrote out what is dirty: that
+    /// may load files (ZFS's intent log does, to log a write to a file whose vnode was recycled),
+    /// and so may a reclaim. Then a load finds the mount going (`EBUSY`): nobody would reclaim
+    /// what it brought. FreeBSD's `vflush`, and `insmntque`'s refusal.
+    pub(crate) fn flush(&self, s: &Sleepable) {
+        loop {
+            for v in self.all_vnodes() {
+                v.reclaim(s);
+            }
+            // A load is wholly before this, and what it brought is in the table, or after.
+            let _loading = self.loading.lock(s);
+            if self.table.lock().is_empty() {
+                self.flushed.store(true, Ordering::Release);
+                return;
+            }
+        }
+    }
+
+    /// Whether an unmount has reclaimed every vnode.
+    pub(crate) fn is_flushed(&self) -> bool {
+        self.flushed.load(Ordering::Acquire)
     }
 
     /// Every vnode in core, for unmount.

@@ -556,6 +556,7 @@ unsafe extern "C" {
     pub(crate) fn txg_wait_synced(dp: *mut DslPool, txg: u64);
     pub(crate) fn dsl_dir_cancel_waiters(dd: *mut DslDir);
     pub(crate) fn dsl_pool_zrele_taskq(dp: *mut DslPool) -> *mut Taskq;
+    pub(crate) safe fn spl_usleep_range(least: core::ffi::c_ulong, most: core::ffi::c_ulong);
     pub(crate) fn taskq_wait_outstanding(tq: *mut Taskq, id: u64);
     pub(crate) fn taskq_dispatch(
         tq: *mut Taskq,
