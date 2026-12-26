@@ -144,6 +144,8 @@ Otorongo desktop and offline package repositories. `installer/tools/medium-input
 - A third repository holds `pkg` and `doas`, each desktop's packages with their FreeBSD dependencies, and the
   firmware packages for the GPUs the kernel drives. The medium has all that firmware installed, so its own GPU
   works. `pkg-static` is used, because base's `pkg(7)` would fetch.
+- On amd64 that repository's `mesa-libs` is FreeBSD's with a fix of ours for AMD's GPUs (`tools/mesa`), one revision
+  up. A newer version from FreeBSD's repository replaces it on an installed system, and the fix is gone there.
 - `zfs.ko` is a module on the medium.
 
 Not built:
@@ -296,6 +298,8 @@ drive the window in the live session, power off, and boot the installed disk alo
 desktop's login screen is up and `uname -v` names AbyssBSD. `-installer` also checks that another user is
 refused, that a wrong serial is refused, that a dry run writes nothing, and that the install runs with no
 default route.
+
+`-installer-sway` installs the Sway desktop instead and uses it by its keys ([Sway](../designs/sway.md) §8).
 
 The medium installs and the disk boots on the X870E in all three layouts. There, writes are allowed only to the
 second NVMe, named by its serial; that is the test's plan, not a rule in the installer. Its stock FreeBSD

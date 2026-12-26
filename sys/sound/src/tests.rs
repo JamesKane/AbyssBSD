@@ -289,7 +289,7 @@ fn capture_is_silence_with_the_right_length() {
 fn a_mapped_playback_buffer_plays_whatever_is_in_it() {
     let p = device();
     let (d, _) = open(&p, false, true);
-    let (mem, size) = d.map(1).unwrap();
+    let (mem, size) = d.map(1, true).unwrap();
     assert!(size >= 8192);
     mem.write_at(0, &[0x00, 0x10, 0x00, 0x10]);
     assert_eq!(ioc(&d, sc::SNDCTL_DSP_SETTRIGGER, 2), Ok(2));
@@ -297,6 +297,79 @@ fn a_mapped_playback_buffer_plays_whatever_is_in_it() {
     p.cycle(4, &mut out, None);
     assert!(out[0] > 0);
     assert_eq!(d.write(&[0; 4]), Err(Errno::EINVAL));
+}
+
+/// `GETOPTR` or `GETIPTR`: bytes, blocks, pointer.
+fn position(d: &Arc<Dsp>, req: u32) -> [i32; 3] {
+    let mut a = [0u8; 12];
+    ioctl::dsp_node(d, req, &mut a).unwrap();
+    [0, 4, 8].map(|i| i32::from_ne_bytes(a[i..i + 4].try_into().unwrap()))
+}
+
+#[test]
+fn a_mapped_playback_buffer_is_ready_once_a_block() {
+    let p = device();
+    let (d, _) = open(&p, false, true);
+    ioc(&d, sc::SNDCTL_DSP_SETFRAGMENT, 4 << 16 | 10).unwrap(); // 4 blocks of 1024 bytes
+    d.map(4096, true).unwrap();
+    let mut out = alloc::vec![0i32; 512 * 2];
+    assert!(d.poll_writable(), "nothing has played: do not wait for it");
+    ioc(&d, sc::SNDCTL_DSP_SETTRIGGER, 2).unwrap();
+    p.cycle(64, &mut out, None);
+    // The whole buffer counts as filled from the start, and 256 bytes have played.
+    assert_eq!(position(&d, sc::SNDCTL_DSP_GETOPTR), [4096, 4, 256]);
+    assert!(d.poll_writable());
+    assert!(!d.poll_writable(), "the same block does not count twice");
+    assert!(!d.writable(), "GETOPTR has told of it");
+    p.cycle(256, &mut out, None);
+    assert!(!d.poll_writable(), "256 bytes more");
+    p.cycle(256, &mut out, None);
+    assert!(d.poll_writable());
+    assert!(d.writable());
+    // Blocks since the last call, not since the start.
+    assert_eq!(position(&d, sc::SNDCTL_DSP_GETOPTR), [5376, 1, 2304]);
+    assert_eq!(position(&d, sc::SNDCTL_DSP_GETOPTR), [5376, 0, 2304]);
+    // Stopping starts the counts again.
+    ioc(&d, sc::SNDCTL_DSP_SETTRIGGER, 0).unwrap();
+    assert_eq!(position(&d, sc::SNDCTL_DSP_GETOPTR), [0, 0, 0]);
+}
+
+#[test]
+fn a_mapped_buffer_plays_out_when_waited_for() {
+    let p = device();
+    let (d, _) = open(&p, false, true);
+    ioc(&d, sc::SNDCTL_DSP_SETFRAGMENT, 4 << 16 | 10).unwrap();
+    d.map(4096, true).unwrap();
+    assert_eq!(d.sync_begin(), None, "not started: nothing to wait for");
+    ioc(&d, sc::SNDCTL_DSP_SETTRIGGER, 2).unwrap();
+    let mut out = alloc::vec![0i32; 4096 * 2];
+    p.cycle(64, &mut out, None);
+    assert!(d.sync_begin().is_some());
+    p.cycle(512, &mut out, None);
+    assert!(!d.drained());
+    p.cycle(4096, &mut out, None);
+    assert!(d.drained(), "the buffer is not filled again");
+    d.sync_done();
+    // It goes on afterwards.
+    let before = position(&d, sc::SNDCTL_DSP_GETOPTR)[0];
+    p.cycle(64, &mut out, None);
+    p.cycle(64, &mut out, None);
+    assert!(position(&d, sc::SNDCTL_DSP_GETOPTR)[0] > before);
+}
+
+#[test]
+fn the_protection_chooses_the_mapped_channel() {
+    let p = device();
+    let (d, _) = open(&p, true, true);
+    let (rec, _) = d.map(4096, false).unwrap();
+    let (play, _) = d.map(4096, true).unwrap();
+    assert!(!Arc::ptr_eq(&rec, &play));
+    ioc(&d, sc::SNDCTL_DSP_SETTRIGGER, 1).unwrap();
+    let input = alloc::vec![256i32; 64 * 2];
+    p.cycle_rec(64, Some(&input));
+    assert_eq!(position(&d, sc::SNDCTL_DSP_GETIPTR)[..], [256, 0, 256]);
+    let (w, _) = open(&p, false, true);
+    assert!(w.map(4096, false).is_err(), "no capture channel to read");
 }
 
 #[test]

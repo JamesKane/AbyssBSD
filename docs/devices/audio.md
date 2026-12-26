@@ -153,6 +153,10 @@ otherwise. Vector versions are an optimization behind the same tests.
 - **Requests:** `SNDCTL_*`, `SOUND_MIXER_*`, `SNDSTIOC_*`, including `mmap` of a channel buffer, triggers,
   synchronization groups and the `sndstat` nvlist. Close and `SNDCTL_DSP_SYNC` play what is queued before returning
   (waiting the driver's lead plus 25 ms).
+- **Mapped buffers** (PulseAudio plays this way): the protection chooses the channel, playback for a mapping to write.
+  `poll` is ready once a block has gone by, `GETOPTR` and `GETIPTR` give the position and the blocks since the last call,
+  and the buffer lives until its last mapping goes.
+- **Open:** a direction that the device has not is `ENOTSUP`; both, when it has one, is `EBUSY`.
 - **Sysctls:** `hw.snd.*`, `dev.pcm.N.*`, `dev.hdaa.N.*`.
 - **Events:** `SND` connection events to `devd`.
 - **Text:** `/dev/sndstat`'s lines and attach lines, which tools parse.

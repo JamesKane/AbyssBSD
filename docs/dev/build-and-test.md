@@ -274,6 +274,7 @@ These run in QEMU on FreeBSD hosts.
 |---|---|
 | `<a>-stick` | Boot the stick image from USB beside a blank NVMe; over `ssh`, root is the stick's and the disk untouched; then install onto the disk and boot it (`xtask/src/stick.rs`) |
 | `<a>-installer`, `-installer-zfs`, `-installer-encrypted`, `-installer-replace` | Boot `medium` beside a blank NVMe. `abyss-install` refuses the medium and a wrong serial number, a dry run writes nothing, then it installs the desktop with no network; the disk boots alone to the login screen; account and `doas` work; file systems are clean ([installer](../system/installer.md)) |
+| `<a>-installer-sway` | The same with the Sway desktop: log in on the first console by its keyboard; terminal, screenshot, lock and the session's end ([Sway](../designs/sway.md) §8) |
 | `<a>-zfsroot` | A ZFS root ([ZFS](../storage/zfs.md)) |
 | `<a>-nextboot` | Boot another kernel once and panic in it: the reset brings the normal one back. A non-kernel file is tried too, and `fsck_ffs` finds the loader's writes clean |
 | `<a>-deploy` | `cargo xtask deploy` against a QEMU machine |

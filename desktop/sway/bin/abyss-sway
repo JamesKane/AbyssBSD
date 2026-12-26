@@ -1,0 +1,48 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Starts the Sway session of the user who logged in (docs/designs/sway.md §4, §5).
+share=/usr/local/share/abyss-sway
+mine=${XDG_CONFIG_HOME:-$HOME/.config}
+state=${XDG_STATE_HOME:-$HOME/.local/state}
+log=$state/abyss-sway.log
+
+if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
+	echo "abyss-sway: no XDG_RUNTIME_DIR: log in on the console (pam_xdg(8) makes it)" >&2
+	exit 1
+fi
+mkdir -p "$state" || exit 1
+
+# The user's file if there is one, else ours.
+choose()
+{
+	if [ -f "$mine/$1" ]; then echo "$mine/$1"; else echo "$share/$1"; fi
+}
+
+ABYSS_FOOT=$(choose foot/foot.ini)
+ABYSS_FUZZEL=$(choose fuzzel/fuzzel.ini)
+ABYSS_MAKO=$(choose mako/config)
+ABYSS_SWAYLOCK=$(choose swaylock/config)
+ABYSS_WAYBAR=$(choose waybar/config.jsonc)
+ABYSS_WAYBAR_STYLE=$(choose waybar/style.css)
+export ABYSS_FOOT ABYSS_FUZZEL ABYSS_MAKO ABYSS_SWAYLOCK ABYSS_WAYBAR ABYSS_WAYBAR_STYLE
+export LIBSEAT_BACKEND=seatd XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway
+
+# The console's keyboard layout, unless the user chose another here or in Sway's configuration.
+if [ -z "$XKB_DEFAULT_LAYOUT" ]; then eval "$(abyss-sway-keyboard)"; fi
+
+# wlroots takes a card's render node from its name, whether there is one or not, and then does not fall back.
+if [ -z "$WLR_RENDERER" ] && ! ls /dev/dri/renderD* > /dev/null 2>&1; then
+	export WLR_RENDERER=pixman
+fi
+
+# The bar shows no clock where no time zone was ever set: the system is on UTC then.
+ABYSS_WAYBAR_TZ=$TZ
+if [ -z "$TZ" ] && [ ! -e /etc/localtime ]; then ABYSS_WAYBAR_TZ=UTC; fi
+export ABYSS_WAYBAR_TZ
+
+dbus-run-session -- sway --config "$(choose sway/config)" "$@" > "$log" 2>&1
+status=$?
+
+# The sound server does not end with its display.
+pulseaudio --kill > /dev/null 2>&1
+exit $status

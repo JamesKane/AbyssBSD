@@ -323,7 +323,7 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
     @Test func eachDesktopEnablesItsServices() throws {
         func rc(_ d: Desktop) throws -> [String] {
             var m = machine(Inventory(disks: [blank]))
-            m.payload.desktops[.sway] = ["sway"]
+            m.payload.desktops[.sway] = ["AbyssBSD-sway"]
             for step in try steps(plan(for: blank, desktop: d), on: m) {
                 if case .run(let argv, _) = step.action, argv.first == "sysrc" { return Array(argv.dropFirst(3)) }
             }
@@ -332,7 +332,7 @@ private let blank = Disk(name: "vtbd1", kind: .disk, serial: "BHYVE-1234", model
         #expect(try rc(.otorongo).contains("otorongo_session_enable=YES"))
         #expect(try rc(.otorongo).contains("otorongo_session_user=kim"), "the session is the account's")
         #expect(try rc(.sway) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "moused_nondefault_enable=NO", "dumpdev=AUTO",
-                                   "seatd_enable=YES"])
+                                   "seatd_enable=YES", "sway_login_enable=YES"])
         #expect(try rc(.none) == ["hostname=abyss", "keymap=us", "ifconfig_DEFAULT=DHCP", "moused_nondefault_enable=NO", "dumpdev=AUTO"])
         let none = try steps(plan(for: blank, desktop: .none), on: machine(Inventory(disks: [blank])))
         let pkg = none.compactMap { if case .run(let a, _) = $0.action, a.contains("install") { a } else { nil } }

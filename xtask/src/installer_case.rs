@@ -9,6 +9,8 @@
 //!
 //! `<arch>-installer-replace` installs in place of an earlier system's two
 //! partitions on a disk that keeps two others, as on the X870E's second NVMe.
+//!
+//! `<arch>-installer-sway` installs the Sway desktop (docs/designs/sway.md §8) and uses it by its keys.
 
 use std::fs;
 use std::path::Path;
@@ -18,6 +20,7 @@ use crate::arch::Arch;
 use crate::expect::Session;
 use crate::net::{self, Lab};
 use crate::qemu::{Vm, Vmm};
+use crate::qmp::{Ppm, Qmp};
 use crate::util::Result;
 use crate::{build, image, install};
 
@@ -52,6 +55,11 @@ fn plan_replacing(device: &str, serial: &str, bytes: u64, layout: Layout, erase:
     } else {
         String::new()
     };
+    let desktop = if layout == Layout::Sway {
+        "sway"
+    } else {
+        "otorongo"
+    };
     let layout = layout.name();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -65,7 +73,7 @@ fn plan_replacing(device: &str, serial: &str, bytes: u64, layout: Layout, erase:
 <key>keymap</key><string>us</string>
 <key>timezone</key><string>America/Chicago</string>
 <key>account</key><dict><key>login</key><string>{LOGIN}</string><key>fullName</key><string>Kim Doe</string><key>passwordHash</key><string>{HASH}</string></dict>
-<key>desktop</key><string>otorongo</string>
+<key>desktop</key><string>{desktop}</string>
 {passphrase}</dict></plist>
 "#
     )
@@ -82,12 +90,14 @@ enum Layout {
     EncryptedZfs,
     /// UFS from the command line, in place of an earlier system's partitions only.
     Replace,
+    /// UFS from the command line, with the Sway desktop.
+    Sway,
 }
 
 impl Layout {
     fn name(self) -> &'static str {
         match self {
-            Layout::Ufs | Layout::Replace => "ufs",
+            Layout::Ufs | Layout::Replace | Layout::Sway => "ufs",
             Layout::Zfs => "zfs",
             Layout::EncryptedZfs => "encrypted-zfs",
         }
@@ -114,6 +124,11 @@ pub(crate) fn encrypted_case(arch: Arch, release: bool) -> Result<std::result::R
     run_case(arch, release, Layout::EncryptedZfs)
 }
 
+/// `<arch>-installer-sway`: the Sway desktop, used by its keys.
+pub(crate) fn sway_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
+    run_case(arch, release, Layout::Sway)
+}
+
 fn run_case(arch: Arch, release: bool, layout: Layout) -> Result<std::result::Result<(), String>> {
     let opts = build::Options {
         release,
@@ -127,6 +142,7 @@ fn run_case(arch: Arch, release: bool, layout: Layout) -> Result<std::result::Re
             Layout::Zfs => "installer-zfs",
             Layout::EncryptedZfs => "installer-encrypted",
             Layout::Replace => "installer-replace",
+            Layout::Sway => "installer-sway",
         });
     fs::create_dir_all(&dir)?;
     let (key, public) = net::new_key(&dir)?;
@@ -170,7 +186,9 @@ fn run_case(arch: Arch, release: bool, layout: Layout) -> Result<std::result::Re
     let result = wait_for_ssh(&mut session, &lab, &key).and_then(|()| {
         match layout {
             Layout::Ufs => install(&lab, &key)?,
-            Layout::Zfs | Layout::EncryptedZfs => install_zfs(&lab, &key, layout)?,
+            Layout::Zfs | Layout::EncryptedZfs | Layout::Sway => {
+                install_from_command(&lab, &key, layout)?
+            }
             Layout::Replace => install_replacing(&lab, &key)?,
         }
         net::guest_ssh(&lab, &key, "shutdown -p now")?.output()?;
@@ -182,7 +200,7 @@ fn run_case(arch: Arch, release: bool, layout: Layout) -> Result<std::result::Re
         (Ok(()), Ok(false)) => Err("the medium did not power off".into()),
         (Ok(()), Ok(true)) => boot_installed(arch, &disk, &dir.join("installed.log"), layout)
             .and_then(|()| match layout {
-                Layout::Ufs => install::check_disk(&disk).map(|_| ()),
+                Layout::Ufs | Layout::Sway => install::check_disk(&disk).map(|_| ()),
                 // Checked in the guests: the root is not p3.
                 Layout::Zfs | Layout::EncryptedZfs | Layout::Replace => Ok(()),
             })
@@ -396,14 +414,14 @@ fn install(lab: &Lab, key: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A ZFS layout from the live medium's command line, as root, offline.
-fn install_zfs(lab: &Lab, key: &Path, layout: Layout) -> Result<()> {
+/// An install from the live medium's command line, as root, offline.
+fn install_from_command(lab: &Lab, key: &Path, layout: Layout) -> Result<()> {
     let (ok, text) = run(
         lab,
         key,
         &format!(
-            "umask 077 && cat > /tmp/zfs.plist <<'PLAN'\n{}PLAN\n\
-             route -n delete default && abyss-install /tmp/zfs.plist; s=$?; rm -f /tmp/zfs.plist; exit $s",
+            "umask 077 && cat > /tmp/plan.plist <<'PLAN'\n{}PLAN\n\
+             route -n delete default && abyss-install /tmp/plan.plist; s=$?; rm -f /tmp/plan.plist; exit $s",
             plan_in("nda0", SERIAL, DISK_BYTES, layout)
         ),
     )?;
@@ -496,7 +514,15 @@ fn install_replacing(lab: &Lab, key: &Path) -> Result<()> {
 fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result<()> {
     // A display, as the D3 guests had: virtio-gpu, its keyboard and mouse
     // (`gpu0`: on aarch64 `video0` is the firmware's ramfb).
+    // Sway's case types: a keyboard bound to no display gets what QEMU is sent.
+    let qmp = (layout == Layout::Sway)
+        .then(|| std::env::temp_dir().join(format!("abyss-{}-sway.qmp", std::process::id())));
+    let keyboard = match layout {
+        Layout::Sway => "virtio-keyboard-pci,id=vkbd",
+        _ => "virtio-keyboard-pci,id=vkbd,display=gpu0",
+    };
     let vm = Vm {
+        qmp: qmp.clone(),
         nvme: true,
         no_vga: true,
         smp: 4,
@@ -505,7 +531,7 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
             "-device",
             "virtio-gpu-pci,id=gpu0",
             "-device",
-            "virtio-keyboard-pci,id=vkbd,display=gpu0",
+            keyboard,
             "-device",
             "virtio-mouse-pci,id=vmouse,display=gpu0",
         ]
@@ -565,10 +591,6 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
             "\nmodes-42\r\n",
         ),
         ("[ -d /home/kim ] && echo home-$((6*7))\n", "\nhome-42\r\n"),
-        (
-            "pkg info -e otorongo && echo desktop-$((6*7))\n",
-            "\ndesktop-42\r\n",
-        ),
         // The packages' triggers ran: without these no GTK program starts.
         (
             "cd /usr/local && [ -s share/mime/mime.cache ] && [ -s share/glib-2.0/schemas/gschemas.compiled ] && \
@@ -576,17 +598,30 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
              [ -z \"$(ls /var/db/pkg/triggers)\" ] && echo triggers-$((6*7)); cd\n",
             "\ntriggers-42\r\n",
         ),
-        // The login screen: the session's login window, the WindowServer on
-        // the card, and the greeter, within four minutes of the console's
-        // (aarch64 is emulated on the build server).
-        (
-            "for i in $(jot 120); do pgrep -qx oto-greeter && grep -q 'on Virtual-1 (drm)' \
+    ];
+    if layout == Layout::Sway {
+        checks.push((
+            "pkg info -e AbyssBSD-sway sway firefox && ! pkg info -e otorongo && echo desktop-$((6*7))\n",
+            "\ndesktop-42\r\n",
+        ));
+    } else {
+        checks.extend_from_slice(&[
+            (
+                "pkg info -e otorongo && echo desktop-$((6*7))\n",
+                "\ndesktop-42\r\n",
+            ),
+            // The login screen: the session's login window, the WindowServer on
+            // the card, and the greeter, within four minutes of the console's
+            // (aarch64 is emulated on the build server).
+            (
+                "for i in $(jot 120); do pgrep -qx oto-greeter && grep -q 'on Virtual-1 (drm)' \
              /var/log/otorongo_session.log && break; sleep 2; done; pgrep -qx loginwindow && \
              pgrep -qx WindowServer && pgrep -qx oto-greeter && echo screen-$((6*7)) || \
              { ps -ax -o comm; tail -20 /var/log/otorongo_session.log; }\n",
-            "\nscreen-42\r\n",
-        ),
-    ];
+                "\nscreen-42\r\n",
+            ),
+        ]);
+    }
     if layout == Layout::Replace {
         // The kept partitions are still there, beside the new system's.
         checks.push((
@@ -595,7 +630,7 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
         ));
     }
     checks.extend_from_slice(match layout {
-        Layout::Ufs | Layout::Replace => &[
+        Layout::Ufs | Layout::Replace | Layout::Sway => &[
             (
                 "mount | grep -q ' on / .*journaled soft-updates' && echo suj-$((6*7))\n",
                 "\nsuj-42\r\n",
@@ -648,6 +683,11 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
         s.send(command)?;
         s.expect(answer, 5 * minute)?;
     }
+    if let Some(sock) = &qmp {
+        let used = use_sway(&mut s, sock, &log.with_extension("ppm"));
+        let _ = fs::remove_file(sock);
+        used?;
+    }
     // Root: locked, and reached with doas and the account's own password.
     s.send("doas id -u\n")?;
     s.expect("Password:", minute)?;
@@ -664,4 +704,68 @@ fn boot_installed(arch: Arch, disk: &Path, log: &Path, layout: Layout) -> Result
         return Err("the installed system did not power off".into());
     }
     Ok(())
+}
+
+/// Logs in on the first console by its keyboard, which starts Sway, and uses the session by its
+/// keys; what they did is asked on the serial console, `s`. `shot` is where a picture of the screen goes.
+fn use_sway(s: &mut Session, sock: &Path, shot: &Path) -> Result<()> {
+    let minute = Duration::from_secs(60);
+    let mut q = Qmp::connect(sock)?;
+    // Waits for `condition`, a shell's, four minutes at most (aarch64 is emulated).
+    let mut until = |what: &str, condition: &str| -> Result<()> {
+        s.send(&format!(
+            "for i in $(jot 120); do {condition} && break; sleep 2; done; {condition} && echo yes-$((6*7)) || \
+             {{ tail -20 ~/.local/state/abyss-sway.log; ps -ax -o tty,comm; echo no-$((6*7)); }}\n"
+        ))?;
+        match s.expect_any(&["\nyes-42\r\n", "\nno-42\r\n"], 6 * minute)? {
+            0 => Ok(()),
+            _ => Err(format!("Sway: {what}").into()),
+        }
+    };
+    let settle = || std::thread::sleep(Duration::from_secs(5));
+    q.type_text(&format!("{LOGIN}\n"), None)?;
+    until("no login on the console", "pgrep -q -t ttyv0 -x login")?;
+    settle();
+    q.type_text(&format!("{}\n", install::PASSWORD), None)?;
+    until(
+        "the session did not start",
+        "pgrep -qx sway && pgrep -qx waybar && pgrep -qx mako && pgrep -qx pulseaudio",
+    )?;
+    settle();
+    q.send_keys("meta_l-ret")?;
+    until("no terminal opened by its key", "pgrep -qx foot")?;
+    settle();
+    q.type_text("touch typed\n", None)?;
+    until("the terminal takes no keys", "[ -e ~/typed ]")?;
+    // The bar, the terminal and its text: more than one colour.
+    q.screendump_of("gpu0", shot)?;
+    let screen = Ppm::parse(&fs::read(shot)?)?;
+    let colours: std::collections::HashSet<_> = screen.rgb.as_chunks::<3>().0.iter().collect();
+    if colours.len() < 8 {
+        return Err(format!("Sway: the screen has {} colours", colours.len()).into());
+    }
+    q.send_keys("print")?;
+    until(
+        "no screenshot by its key",
+        "[ -s \"$(ls ~/Pictures/Screenshot-*.png 2>/dev/null)\" ]",
+    )?;
+    // As when idle and back. wlroots before 0.20.3 failed the first commit after it.
+    until(
+        "the screen does not come on again",
+        "{ export SWAYSOCK=$(ls /var/run/xdg/$USER/sway-ipc.*); swaymsg -q 'output * power off'; sleep 2; \
+         swaymsg -q 'output * power on'; sleep 1; swaymsg -t get_outputs | grep -q '\"power\": true'; }",
+    )?;
+    q.send_keys("meta_l-shift-esc")?;
+    until("the screen is not locked by its key", "pgrep -qx swaylock")?;
+    settle();
+    q.type_text("not-this-one\n", None)?;
+    settle();
+    until("a wrong password opened the lock", "pgrep -qx swaylock")?;
+    q.type_text(&format!("{}\n", install::PASSWORD), None)?;
+    until("the right password did not", "! pgrep -qx swaylock")?;
+    // Its end gives the console back and leaves nothing running.
+    until(
+        "the session's end",
+        "{ pkill -x sway; sleep 2; pgrep -q -f 'getty.*ttyv0'; } && ! pgrep -q -x 'sway|waybar|mako|pulseaudio|swayidle'",
+    )
 }

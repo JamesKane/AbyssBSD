@@ -187,6 +187,7 @@ impl Vt {
                 }
                 self.state.lock().win[w].kbdmode = mode;
                 if self.is_active(w) {
+                    self.state.lock().forget_alt(mode);
                     Self::kbd_value(KDSKBMODE, mode)
                 } else {
                     Ok(())

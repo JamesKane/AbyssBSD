@@ -167,11 +167,6 @@ impl CharDevice for SoundNode {
 impl Drop for SoundOpen {
     fn drop(&mut self) {
         if let Some(b) = self.bound.lock().take() {
-            if b.object.is_some() {
-                // The pages a program mapped stay: the mapping holds raw frames, not the memory,
-                // so the memory is kept for good rather than freed under it.
-                core::mem::forget(Arc::clone(b.stream.memory()));
-            }
             b.stream.close();
         }
         self.state.notify.drain();
@@ -359,11 +354,13 @@ impl CharDevice for SoundOpen {
         }
         let pa = b.stream.memory().physical().ok_or(Errno::ENODEV)?;
         let all = (b.stream.memory().len() / 4096) as u64;
-        let o = vm::object::Object::device(
+        let o = vm::object::Object::device_kept(
             crate::mm::space::page_ops(),
             vm::Pfn(pa >> 12),
             all,
             vm::object::MemAttr::WriteBack,
+            // The block outlives this open while a program has it mapped.
+            Arc::new(Arc::clone(b.stream.memory())),
         );
         b.object = Some(Arc::clone(&o));
         Ok(o)

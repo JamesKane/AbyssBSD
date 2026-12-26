@@ -81,6 +81,7 @@ setting, as `freebsd-update` leaves out files that are not installed.
 | `AbyssBSD-kernel` | `/boot/kernel.ABYSSBSD/*` | `vital`, so `pkg autoremove` and a careless `pkg delete` leave it |
 | `AbyssBSD-loader` | `/boot/abyss/loader.efi`, and the script that copies it to the EFI partition | `vital`; `AbyssBSD-kernel` depends on it |
 | `AbyssBSD-kernel-dbg` | Symbols | Optional |
+| `AbyssBSD-sway` | The Sway desktop's configuration and scripts | Optional; depends on FreeBSD's packages ([sway](sway.md) §3) |
 
 They come from a repository of our own, `AbyssBSD-base`, with its own key (the owner's) and the ABI strings of the
 FreeBSD release they are for

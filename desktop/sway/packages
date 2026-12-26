@@ -1,0 +1,25 @@
+# FreeBSD's packages the Sway desktop is made of (docs/designs/sway.md §2): cargo xtask package makes AbyssBSD-sway
+# depend on them, and installer/tools/medium-inputs fetches them.
+x11-themes/adwaita-icon-theme
+devel/dbus
+x11-fonts/dejavu
+www/firefox
+x11-fonts/font-awesome
+x11/foot
+x11/fuzzel
+x11/grim
+devel/libnotify
+x11/mako
+graphics/mesa-dri
+graphics/mesa-libs
+audio/pulseaudio
+sysutils/seatd
+x11/slurp
+x11-wm/sway
+x11/swaybg
+x11/swayidle
+x11/swaylock
+x11/waybar
+multimedia/wf-recorder
+x11/wl-clipboard
+x11-servers/xwayland

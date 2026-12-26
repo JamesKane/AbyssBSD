@@ -1098,18 +1098,25 @@ fn stage_installer(arch: Arch, esp: &[u8], ours: PathBuf, stage: &std::path::Pat
     // A desktop is offered when its package is in the repository; pkg
     // brings what it needs from there.
     fs::create_dir_all(share.join("desktops"))?;
-    let carries = |name: &str| -> Result<bool> {
-        Ok(fs::read_dir(share.join("packages/All"))?
-            .filter_map(|e| e.ok())
-            .any(|e| {
-                e.file_name()
-                    .to_str()
-                    .and_then(|n| n.strip_prefix(name))
-                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-            }))
+    // Ours are in `All`, those `pkg fetch` brought in `All/Hashed`.
+    let mut names = Vec::new();
+    for dir in ["packages/All", "packages/All/Hashed"] {
+        for entry in fs::read_dir(share.join(dir))? {
+            names.push(entry?.file_name().to_string_lossy().into_owned());
+        }
+    }
+    let carries = |name: &str| {
+        names.iter().any(|n| {
+            n.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
     };
-    if carries("otorongo-")? {
+    if carries("otorongo-") {
         fs::write(share.join("desktops/otorongo"), "otorongo\n")?;
+    }
+    // Its own package is with the kernel's; the medium's have FreeBSD's part of it.
+    if carries("sway-") {
+        fs::write(share.join("desktops/sway"), "AbyssBSD-sway\n")?;
     }
     stage_pkg(&share.join("packages"), stage)
 }

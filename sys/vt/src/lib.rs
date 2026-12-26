@@ -163,6 +163,17 @@ struct State {
     fonts: [Face; WINDOWS],
 }
 
+impl State {
+    /// The keyboard goes to `mode`: but for `K_XLATE`, a key's release is then only a raw value, so
+    /// the Alt that switched here would stay down, and every character typed after the program
+    /// ends would have ESC before it. FreeBSD keeps it.
+    fn forget_alt(&mut self, mode: i32) {
+        if mode != K_XLATE {
+            self.alt = false;
+        }
+    }
+}
+
 /// A signal to send once the state is unlocked.
 type Signal = Option<(i32, i32)>;
 /// `VT_CONSWINDOW`: the window kernel messages go to.
@@ -558,8 +569,10 @@ impl Vt {
     /// (`vt_update_kbd_mode`, `vt_update_kbd_state`).
     pub(crate) fn update_kbd(&self, w: usize) {
         let (mode, locks) = {
-            let st = self.state.lock();
-            (st.win[w].kbdmode, st.win[w].kbdstate & LOCK_MASK)
+            let mut st = self.state.lock();
+            let mode = st.win[w].kbdmode;
+            st.forget_alt(mode);
+            (mode, st.win[w].kbdstate & LOCK_MASK)
         };
         let _ = input::console_ioctl(KDSKBMODE, &mut mode.to_ne_bytes());
         let _ = input::console_ioctl(KDSKBSTATE, &mut locks.to_ne_bytes());

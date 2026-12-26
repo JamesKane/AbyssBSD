@@ -1,0 +1,65 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# abyss-sway-keyboard [KEYMAP]: the settings of XKB that go with a keymap of vt(4), by default with the one in rc.conf:
+# lines for eval. Nothing for one it does not know: XKB's default is the US layout.
+map=${1:-$(sysrc -n keymap 2>/dev/null)}
+map=${map##*/}
+map=${map%.kbd}
+
+# Keymaps with the Caps Lock and Control keys exchanged or merged.
+options=
+case $map in
+*.capsctrl | us.ctrl | us.emacs | us.unix) options=ctrl:nocaps ;;
+esac
+# Letters that are not Latin have the US layout beside them, for names and passwords; Alt-Shift changes between them.
+both()
+{
+	layout=us,$1 variant=${2:+,$2} options=grp:alt_shift_toggle
+}
+layout='' variant=''
+case $map in
+am* | by* | il* | kz*) both "${map%%.*}" ;;
+bg.phonetic) both bg phonetic ;;
+bg*) both bg ;;
+gr*) both gr ;;
+ru*) both ru ;;
+ua*) both ua ;;
+be* | cz* | ee* | fi* | hr* | is* | it* | jp* | lt* | nl* | pt* | se* | si* | sk*) layout=${map%%.*} ;;
+br.noacc) layout=br variant=nodeadkeys ;;
+br.lenovo) layout=br variant=thinkpad ;;
+br*) layout=br ;;
+ca-multi) layout=ca variant=multix ;;
+ca*) layout=ca ;;
+centraleuropean.qwerty) layout=cz variant=qwerty ;;
+centraleuropean) layout=cz ;;
+ch-fr*) layout=ch variant=fr ;;
+ch.macbook*) layout=ch variant=de_mac ;;
+ch*) layout=ch ;;
+colemak-dh*) layout=us variant=colemak_dh ;;
+colemak*) layout=us variant=colemak ;;
+de.noacc) layout=de variant=nodeadkeys ;;
+de*) layout=de ;;
+dk.macbook) layout=dk variant=mac ;;
+dk*) layout=dk ;;
+fr.bepo) layout=fr variant=bepo ;;
+fr.macbook) layout=fr variant=mac ;;
+hu.101) layout=hu variant=101_qwertz_comma_dead ;;
+hu*) layout=hu ;;
+es.dvorak* | fr.dvorak* | no.dvorak* | pl.dvorak*) layout=${map%%.*} variant=dvorak ;;
+es* | fr* | no | pl*) layout=${map%%.*} ;;
+latinamerican*) layout=latam ;;
+nordic*) layout=se ;;
+tr.f) layout=tr variant=f ;;
+tr*) layout=tr ;;
+uk.dvorak) layout=gb variant=dvorak ;;
+uk.macbook) layout=gb variant=mac ;;
+uk*) layout=gb ;;
+us.acc | us.intl*) layout=us variant=intl ;;
+us.dvorakl) layout=us variant=dvorak-l ;;
+us.dvorakr) layout=us variant=dvorak-r ;;
+us.dvorakp) layout=us variant=dvp ;;
+us.dvorak*) layout=us variant=dvorak ;;
+us*) layout=us ;;
+*) exit 0 ;;
+esac
+echo "export XKB_DEFAULT_LAYOUT=$layout XKB_DEFAULT_VARIANT=$variant XKB_DEFAULT_OPTIONS=$options"

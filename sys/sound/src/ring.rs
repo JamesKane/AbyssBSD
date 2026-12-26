@@ -148,6 +148,26 @@ impl Ring {
         self.mem.zero(0, self.size);
     }
 
+    /// [`Self::clear`], and the byte counts start again (`sndbuf_reset`).
+    pub fn rewind(&mut self) {
+        self.clear();
+        self.written = 0;
+        self.read = 0;
+    }
+
+    /// Where the next byte is written.
+    #[must_use]
+    pub fn tail(&self) -> usize {
+        (self.head + self.used) % self.size.max(1)
+    }
+
+    /// Counts the free part as written: a program that maps the buffer writes without saying so,
+    /// so all of it is taken as filled before each read (`chn_wrfeed`).
+    pub fn acquire(&mut self) {
+        self.written += self.free() as u64;
+        self.used = self.size;
+    }
+
     /// Appends as many bytes of `data` as fit; returns how many.
     pub fn push(&mut self, data: &[u8]) -> usize {
         let n = data.len().min(self.free());
@@ -204,6 +224,7 @@ impl Ring {
             self.mem.read_at(0, &mut out[first..n]);
         }
         self.head = (self.head + n) % self.size.max(1);
+        self.used = self.used.saturating_sub(n);
         self.read += n as u64;
     }
 

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+color=1d2733
+font=DejaVu Sans
+indicator-idle-visible
+show-failed-attempts
