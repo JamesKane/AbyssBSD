@@ -1,0 +1,474 @@
+# Radeon RX 6750 XT (Navi 22): automatic start, and resets of the whole chip, AbyssBSD, 2026-12-25 (kernels d1b2b8ed and 955e2bf9).
+
+## automatic start
+235:drmn0: AMD GPU 1002:73df (revision c0), 12272 MiB of video memory, platform security processor ready
+236:drmn0: firmware left bus mastering on; now off
+237:drmn0: reading the IP discovery table
+238:drmn0: discovery table version 1.2, 1 die(s), 39 block(s), 1 harvested
+278:drmn0:   GC info 1.1: 2 shader engine(s), 2 shader array(s) each, 10 compute unit(s) per array
+279:drmn0: <AMD GPU> on vgapci0
+280:drmn0: display: found Some(Found { baseline: Baseline([a9f, 700a70, 200000, 0, 5c8, 2605c6, 50000, 0, 14e5e, 1e641, 260017, 1136, 14002a8, d, 5a00a00, 5a00a00, 5a00a00, 700a70, 2605c6, a0005a0, a00, 100, 1, 1, 10, 0]), ready: 12c, start: d, prefetch: 28080000, pitch: a00, pixel_khz: 3af5c, size:
+281:drmn0: Gfx hub: GART 0x0..0x3fffffff (table at 0x9000000), context 0 0x007ffe01, L2 0x00080e01, L1 0x00001d59; invalidation Ok(()); display frames 680 to 680
+282:drmn0: Mm2 hub: GART 0x0..0x3fffffff (table at 0x9000000), context 0 0x007ffe01, L2 0x00080e01, L1 0x00001d59; invalidation Ok(()); display frames 681 to 681
+285:drmn0: memory: training Ok(Long), Place { from_chip: 2feff8000, to_chip: 2fec00000 }
+286:drmn0: display: pipe 0's control 0x00001300 after the training
+287:drmn0: PSP: secure OS started
+288:drmn0: display: pipe 0's control 0x00001300 after the secure OS's start
+289:drmn0: PSP: secure OS 0x171f6e0, boot firmware NOT initialised, version register 0x22100c
+290:drmn0: PSP: ring created at 0x800a000000
+291:drmn0: PSP: table of contents loaded: status 0x0, trusted memory zone 0xa00000 bytes
+292:drmn0: PSP: power firmware (type 18, 242176 bytes): status 0x0
+293:drmn0: PSP: trusted memory zone set up at 0x801e000000 (physical 0x1e000000): status 0x0
+294:drmn0: PSP: up; trusted memory zone 0xa00000 bytes
+295:drmn0: GC: before: RLC_GPM_STAT @0x3b9b8 = 0x00f40016 (power on, clock on)
+296:drmn0:   GRBM_STATUS @0x08010 = 0x00003028
+297:drmn0:   GRBM_STATUS2 @0x08008 = 0x00000008
+298:drmn0:   GRBM_STATUS_SE0 @0x08014 = 0x00000006
+299:drmn0:   GRBM_STATUS_SE1 @0x08018 = 0x00000006
+300:drmn0:   CP_STAT @0x08680 = 0x00000000
+301:drmn0:   CP_BUSY_STAT @0x0867c = 0x00000000
+302:drmn0:   CPF_STATUS @0x0821c = 0x00000000
+303:drmn0:   CPC_STATUS @0x08210 = 0x00000000
+304:drmn0:   CP_ME_CNTL @0x086d8 = 0x15000000
+305:drmn0:   CP_MEC_CNTL @0x086d4 = 0x50000000
+306:drmn0:   RLC_CNTL @0x3b000 = 0x00000000
+307:drmn0:   RLC_STAT @0x3b010 = 0x00000000
+308:drmn0:   RLC_PG_CNTL @0x3b10c = 0x00000000
+309:drmn0:   RLC_CGCG_CGLS_CTRL @0x3b124 = 0x0001003c
+310:drmn0:   RLC_SAFE_MODE @0x3b280 = 0x00000000
+311:drmn0:   RLC_RLCS_BOOTLOAD_STATUS @0x3ba34 = 0x00000000
+312:drmn0:   BOOTLOAD_ID_STATUS1 @0x3bbb0 = 0x00000000
+313:drmn0:   BOOTLOAD_ID_STATUS2 @0x3bbb4 = 0x00000000
+314:drmn0:   CP_RB0_BASE @0x0c100 = 0xfedcbaef
+315:drmn0:   CP_RB0_CNTL @0x0c104 = 0x00a00000
+316:drmn0:   CP_RB0_RPTR @0x08700 = 0x00000000
+317:drmn0:   CP_RB0_WPTR @0x0c150 = 0x00000000
+318:drmn0:   SDMA0_F32_CNTL @0x04a28 = 0x00000001
+319:drmn0:   SDMA0_STATUS_REG @0x04a14 = 0x46dee557
+320:drmn0: GC: SDMA0 (type 9, 33792 bytes): status 0x0
+321:drmn0: GC: CE (type 3, 263040 bytes): status 0x0
+322:drmn0: GC: PFP (type 2, 263168 bytes): status 0x0
+323:drmn0: GC: ME (type 1, 263168 bytes): status 0x0
+324:drmn0: GC: MEC1 (type 4, 267008 bytes): status 0x0
+325:drmn0: GC: MEC2 (type 4, 267008 bytes): status 0x0
+326:drmn0: GC: tap delays (global) (type 27, 768 bytes): status 0x0
+327:drmn0: GC: tap delays (SE0) (type 28, 896 bytes): status 0x0
+328:drmn0: GC: tap delays (SE1) (type 29, 896 bytes): status 0x0
+329:drmn0: GC: RLC restore list CNTL (type 22, 592 bytes): status 0x0
+330:drmn0: GC: RLC restore list GPM (type 20, 1536 bytes): status 0x0
+331:drmn0: GC: RLC restore list SRM (type 21, 24360 bytes): status 0x0
+332:drmn0: GC: RLC IRAM (type 26, 66048 bytes): status 0x0
+333:drmn0: GC: RLC DRAM (type 48, 16896 bytes): status 0x0
+334:drmn0: GC: RLC_G (type 8, 25088 bytes): status 0x0
+335:drmn0: GC: RLC autoload started: status 0x0
+336:drmn0: SMU: firmware 65.63.0, power table from the video BIOS, Link { generation: 3, width: 6 }
+337:drmn0: SMU: manages the clocks; features 0x3463a32f7dff
+338:drmn0: display: pipe 0's control 0x00001300 after the power management's start
+339:drmn0: GC: autoload finished: CP_STAT 0x0, RLC_RLCS_BOOTLOAD_STATUS 0xc0000001
+340:drmn0: GC: after the autoload: RLC_GPM_STAT @0x3b9b8 = 0x00b40016 (power on, clock on)
+341:drmn0:   GRBM_STATUS @0x08010 = 0x00003028
+342:drmn0:   GRBM_STATUS2 @0x08008 = 0x00000008
+343:drmn0:   GRBM_STATUS_SE0 @0x08014 = 0x00000006
+344:drmn0:   GRBM_STATUS_SE1 @0x08018 = 0x00000006
+345:drmn0:   CP_STAT @0x08680 = 0x00000000
+346:drmn0:   CP_BUSY_STAT @0x0867c = 0x00000000
+347:drmn0:   CPF_STATUS @0x0821c = 0x00000000
+348:drmn0:   CPC_STATUS @0x08210 = 0x00000000
+349:drmn0:   CP_ME_CNTL @0x086d8 = 0x15000000
+350:drmn0:   CP_MEC_CNTL @0x086d4 = 0x50000000
+351:drmn0:   RLC_CNTL @0x3b000 = 0x00000001
+352:drmn0:   RLC_STAT @0x3b010 = 0x00000000
+353:drmn0:   RLC_PG_CNTL @0x3b10c = 0x00200000
+354:drmn0:   RLC_CGCG_CGLS_CTRL @0x3b124 = 0x0001003c
+355:drmn0:   RLC_SAFE_MODE @0x3b280 = 0x00000000
+356:drmn0:   RLC_RLCS_BOOTLOAD_STATUS @0x3ba34 = 0xc0000001
+357:drmn0:   BOOTLOAD_ID_STATUS1 @0x3bbb0 = 0x00009f3e
+358:drmn0:   BOOTLOAD_ID_STATUS2 @0x3bbb4 = 0x00000000
+359:drmn0:   CP_RB0_BASE @0x0c100 = 0xfedcbaef
+360:drmn0:   CP_RB0_CNTL @0x0c104 = 0x00a00000
+361:drmn0:   CP_RB0_RPTR @0x08700 = 0x00000000
+362:drmn0:   CP_RB0_WPTR @0x0c150 = 0x00000000
+363:drmn0:   SDMA0_F32_CNTL @0x04a28 = 0x00000001
+364:drmn0:   SDMA0_STATUS_REG @0x04a14 = 0x46dee557
+365:drmn0: GC: golden settings, shader memory and the 949-dword clear-state buffer at 0x800aa11000 set
+366:drmn0: GC: KIQ programmed (MEC2 pipe 1): active true, CP_MEC_CNTL 0x0
+367:drmn0: GC: KIQ test: the word written through it reads 0x4b495121 (seen), its read pointer 5 of 5
+368:drmn0: GC: graphics queue mapping (Ok(())): CP_GFX_MQD_BASE_ADDR 0x80:0x0aa12000, CP_GFX_HQD_ACTIVE 0x1, CP_GFX_HQD_BASE 0x0:0x800aa000
+369:drmn0: GC: graphics processors released: CP_ME_CNTL 0x00000000, CP_STAT 0x0 (idle)
+370:drmn0: GC: clear state submitted: read pointer 953 of 953
+371:drmn0: GC: fence word in system memory: 0x05e90001 (seen)
+372:drmn0: GC: compute queues mapping (Ok(())): 8 queues
+373:drmn0: GC: compute queues: 8 of 8 answered their test
+374:drmn0: SDMA: ring test: word 0x5d4a0001 (seen), fence 1 (seen); STATUS 0x46deed57, F32_CNTL 0x0
+375:drmn0: SDMA: write pointer 9 dwords, read pointer 9 (reported), 9 (register), last finished job 1, STATUS 0x46deed57
+376:drmn0: GC: Found { device: 73df, pci_revision: c0, shape: Shape { units: [[3ff, 3ff], [3ff, 3ff]], backends: ff, cache_off: 0, address_config: 344, revision: 0 }, clocks: Clocks { graphics: (1f4, b41), memory: (61, 465) }, link: (4, 10), firmware: [(4, 0, 40, 2c), (5, 0, 6d, 2c), (6, 0, 25, 2c),
+377:drmn0: DMCUB: image 113780 bytes, version 0x2022180, state window 0x2cc0, trace window 0x410
+378:drmn0: DMCUB: before: control 0x1900c6, control2 0x0, scratch0 0x2, reset 0x0, frames 0
+379:drmn0: DMCUB: the video BIOS (43520 bytes, byte sum 0x00) copied into window 3
+380:drmn0: DMCUB: the platform's firmware answered the stop request
+381:drmn0: DMCUB: held: control 0xa00c6, control2 0x0, scratch0 0x0, reset 0x100, frames 0
+382:drmn0: DMCUB: the security processor's load: status 0x0
+383:drmn0: DMCUB: window 0: base 0x0, top 0x0, offset 0x0:0x0
+384:drmn0: DMCUB: window 1: base 0x0, top 0x0, offset 0x0:0x0
+385:drmn0: DMCUB: configured: control 0xa00c6, control2 0x0, scratch0 0x0, reset 0x0, frames 0
+386:drmn0: DMCUB: released: control 0x900c6, control2 0x0, scratch0 0x0, reset 0x0, frames 0
+387:drmn0: DMCUB: running: control 0x1900c6, control2 0x0, scratch0 0x3, reset 0x0, frames 0
+388:drmn0: DMCUB: the display firmware is up: scratch0 0x3
+389:drmn0: DMCUB: the firmware says its version is 0x2022180
+390:drmn0: DMCUB: a no-operation command through inbox 1 was taken (read pointer 0x40)
+391:drmn0: DMCUB: outbox 1 notifications enabled (read pointer 0x80, outbox 1 write pointer 0x0)
+392:drmn0: DMCUB: loaded
+393:drmn0: display: transmitters initialised
+394:drmn0: display: clocks: Most { memory: 1124, hub: 1200, display: 1217, pipe: 1217 }, Ok(Granted { memory: 1124, hub: 1200, display: 562, pipe: 562, link: 810 })
+395:drmn0: display: link Link { rate: Hbr, lanes: 4 }, commands taken: true
+396:drmn0: display: 2560x1440 at 241500 kHz on output 4, in 73 ms: Ok(Link { rate: Hbr, lanes: 4 })
+397:drmn0: graphics card dri/card1, in place of 1 of the firmware's
+398:drmn0: started after 11009 ms
+total 0
+lrwxr-xr-x  1 root wheel  8 Dec 26 02:36 card1 -> ../drm/1
+lrwxr-xr-x  1 root wheel 10 Dec 26 02:36 renderD129 -> ../drm/129
+dev.drmn.0.events: 1396 frames, 0 underruns
+
+## one firmware file hidden
+drmn0: AMD GPU 1002:73df (revision c0), 12272 MiB of video memory, platform security processor ready
+drmn0: firmware left bus mastering on; now off
+drmn0: reading the IP discovery table
+drmn0: discovery table version 1.2, 1 die(s), 39 block(s), 1 harvested
+drmn0:   GC info 1.1: 2 shader engine(s), 2 shader array(s) each, 10 compute unit(s) per array
+drmn0: <AMD GPU> on vgapci0
+drmn0: NOT started, or in part, after 7 ms: Firmware("amdgpu/navy_flounder_me.bin", ENOENT)
+total 0
+lrwxr-xr-x  1 root wheel 8 Dec 26 02:36 card0 -> ../drm/0
+ 6    1 0xffffc00024905000   133000 amdgpu.ko
+dev.drmn.0.gc_fault: 0
+dev.drmn.0.display_off: 0
+dev.drmn.0.display_on: 0
+dev.drmn.0.display_pipe: 0
+dev.drmn.0.display_sink: 0
+dev.drmn.0.display_fw: 0
+dev.drmn.0.display_state: 0
+dev.drmn.0.chip_reset: 0
+dev.drmn.0.metrics: 0
+dev.drmn.0.graphics_card: 0
+dev.drmn.0.render_node: 0
+dev.drmn.0.engines: 0
+dev.drmn.0.gc_fw: 0
+dev.drmn.0.psp: 0
+dev.drmn.0.hubs: 0
+dev.drmn.0.blocks: 0
+dev.drmn.0.memory_place: 0
+dev.drmn.0.vbios_dump: 0
+dev.drmn.0.graphics: 0
+dev.drmn.0.display: 0
+
+## hw.drmn.kms=0
+0
+drmn0: AMD GPU 1002:73df (revision c0), 12272 MiB of video memory, platform security processor ready
+drmn0: firmware left bus mastering on; now off
+drmn0: reading the IP discovery table
+drmn0: discovery table version 1.2, 1 die(s), 39 block(s), 1 harvested
+drmn0:   GC info 1.1: 2 shader engine(s), 2 shader array(s) each, 10 compute unit(s) per array
+drmn0: <AMD GPU> on vgapci0
+total 0
+lrwxr-xr-x  1 root wheel 8 Dec 26 02:39 card0 -> ../drm/0
+ 6    1 0xffffc00024927000   133000 amdgpu.ko
+
+## Sway
+00:00:00.526 [INFO] [wlr] [render/gles2/renderer.c:541] GL renderer: AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64, 15.2-RELEASE)
+=======================================================
+[jellyfish] duration=5: FPS: 23005 FrameTime: 0.043 ms
+=======================================================
+                                  glmark2 Score: 23004 
+=======================================================
+dev.drmn.0.events: 2537 frames, 0 underruns
+dev.drmn.0.events: 2597 frames, 0 underruns
+-rw-r--r--  1 root wheel 285429 Dec 26 02:40 /root/shot.png
+
+## reset, console only, before 955e2bf9: fails
+dev.drmn.0.chip_reset: 0 -> 0
+drmn0: display: off for a reset: Ok(())
+drmn0: chip reset: starting
+drmn0: chip reset: 0 contexts had unfinished work
+drmn0: PSP: trusted memory zone destroyed: status 0x0
+drmn0: PSP: ring destroyed
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: ASIC init: ran (clocks 50000/112500); BIOS scratch 7 0x200
+drmn0: Gfx hub: GART 0x0..0x3fffffff (table at 0x9000000), context 0 0x007ffe01, L2 0x00080e01, L1 0x00001d59; invalidation Ok(()); display frames 0 to 0
+drmn0: Mm2 hub: GART 0x0..0x3fffffff (table at 0x9000000), context 0 0x007ffe01, L2 0x00080e01, L1 0x00001d59; invalidation Ok(()); display frames 0 to 0
+drmn0: chip reset: interrupts on again
+drmn0: memory: training Ok(Short), Place { from_chip: 2feff8000, to_chip: 2fec00000 }
+drmn0: display: pipe 0's control 0x00000100 after the training
+drmn0: PSP: stopped: SecureOs(Unfinished(KeyDatabase))
+drmn0: chip reset: the security processor did not come up
+drmn0: chip reset: the display stays off
+drmn0: chip reset: took 1689 ms
+drmn0: chip reset: finished: Err(EIO)
+dev.drmn.0.events: 3132 frames, 0 underruns
+dev.drmn.0.events: 3132 frames, 0 underruns
+drmn0: chip reset: the display stays off
+drmn0: chip reset: took 1689 ms
+drmn0: chip reset: finished: Err(EIO)
+
+## the same with a diagnostic kernel: writes through the window do not arrive
+1
+dev.drmn.0.chip_reset: 0 -> 0
+drmn0: display: off for a reset: Ok(())
+drmn0: chip reset: starting
+drmn0: chip reset: 0 contexts had unfinished work
+drmn0: PSP: trusted memory zone destroyed: status 0x0
+drmn0: PSP: ring destroyed
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: interrupts on again
+drmn0: memory: training Ok(Short), Place { from_chip: 2feff8000, to_chip: 2fec00000 }
+drmn0: display: pipe 0's control 0x00000100 after the training
+drmn0: DIAG variant 0: staging differs (window, direct, first): (262144, 4096, Some(0))
+drmn0: DIAG before: 33 0x80000000 35 0x80000000 36 0x2fec 58 0x0 59 0x220608 81 0x0; mm fault 0x0 at 0x0
+drmn0: DIAG after: 33 0x80000000 35 0x0 36 0x800a1 58 0x0 59 0x220608 81 0x0; mm fault 0x0 at 0x0
+drmn0: DIAG: Unfinished(KeyDatabase); keys 4208 bytes; staging differs: (262144, 3522, Some(0))
+drmn0: PSP: stopped: SecureOs(Unfinished(KeyDatabase))
+drmn0: chip reset: the security processor did not come up
+drmn0: chip reset: the display stays off
+drmn0: chip reset: took 1983 ms
+drmn0: chip reset: finished: Err(EIO)
+
+## its PCI configuration then
+vgapci0@pci0:3:0:0:	class=0x030000 rev=0xc0 hdr=0x00 vendor=0x1002 device=0x73df subvendor=0x1458 subdevice=0x2408
+    vendor     = 'Advanced Micro Devices, Inc. [AMD/ATI]'
+    device     = 'Navi 22 [Radeon RX 6700/6700 XT/6750 XT / 6800M/6850M XT]'
+    class      = display
+    subclass   = VGA
+    bar   [10] = type Prefetchable Memory, range 64, base 0x50000000, size 268435456, enabled
+    bar   [18] = type Prefetchable Memory, range 64, base 0x60000000, size 2097152, enabled
+    bar   [20] = type I/O Port, range 32, base 0x5000, size 256, disabled
+    bar   [24] = type Memory, range 32, base 0x61700000, size 1048576, enabled
+    cap 09[48] = vendor (length 8)
+    cap 01[50] = powerspec 3  supports D0 D3  current D0
+    cap 10[64] = PCI-Express 2 legacy endpoint max data 256(256) RO NS
+                 max read 512
+                 link x16(x16) speed 16.0(16.0) ASPM L0s/L1(L0s/L1) ClockPM enabled
+    cap 05[a0] = MSI supports 1 message, 64 bit enabled with 1 message
+    ecap 000b[100] = Vendor [1] ID 0001 Rev 1 Length 16
+    ecap 0001[150] = AER 2 0 fatal 1 non-fatal 1 corrected
+    ecap 0015[200] = Resizable BAR 1
+    ecap 0004[240] = Power Budgeting 1
+    ecap 0019[270] = PCIe Sec 1 lane errors 0
+    ecap 000d[2a0] = ACS 1 Source Validation unavailable, Translation Blocking unavailable
+                     P2P Req Redirect unavailable, P2P Cmpl Redirect unavailable
+                     P2P Upstream Forwarding unavailable, P2P Egress Control unavailable
+                     P2P Direct Translated unavailable, Enhanced Capability unavailable
+    ecap 001b[2d0] = Process Address Space ID 1
+    ecap 0018[320] = LTR 1
+    ecap 0026[410] = Physical Layer 16.0 GT/s 1
+    ecap 0027[440] = Lane Margining at Receiver 1
+pci0:3:0:0
+73df1002 00100406 030000c0 00800000
+0000000c 00000000 0000000c 00000000
+00005001 61700000 00000000 24081458
+61800000 00000048 00000000 000001ff
+00000000 
+0x100 1501000b
+0x140 00000000
+0x150 20020001
+0x200 24010015
+0x204 0007f000
+0x208 00000840
+0x20c 00001fe0
+0x240 27010004
+0x2a0 2d01000d
+
+## reset, console only, 955e2bf9
+0
+dev.drmn.0.chip_reset: 0 -> 0
+drmn0: display: off for a reset: Ok(())
+drmn0: chip reset: starting
+drmn0: chip reset: 0 contexts had unfinished work
+drmn0: PSP: trusted memory zone destroyed: status 0x0
+drmn0: PSP: ring destroyed
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: chip reset: interrupts on again
+drmn0: memory: training Ok(Short), Place { from_chip: 2feff8000, to_chip: 2fec00000 }
+drmn0: display: pipe 0's control 0x00000100 after the training
+drmn0: PSP: secure OS started
+drmn0: display: pipe 0's control 0x00000100 after the secure OS's start
+drmn0: PSP: secure OS 0x2acdbd7, boot firmware NOT initialised, version register 0x22100c
+drmn0: PSP: ring created at 0x800a000000
+drmn0: PSP: table of contents loaded: status 0x0, trusted memory zone 0xa00000 bytes
+drmn0: PSP: power firmware (type 18, 242176 bytes): status 0x0
+drmn0: PSP: trusted memory zone set up at 0x801e000000 (physical 0x1e000000): status 0x0
+drmn0: PSP: up; trusted memory zone 0xa00000 bytes
+drmn0: SMU: firmware 65.63.0, power table from the video BIOS, Link { generation: 3, width: 6 }
+drmn0: SMU: manages the clocks; features 0x3463a32f7dff
+drmn0: display: pipe 0's control 0x00000100 after the power management's start
+drmn0: chip reset: page tables of 0 clients written again; every context ends
+drmn0: chip reset: the graphics block is up
+drmn0: DMCUB: the display firmware is up: scratch0 0x3
+drmn0: DMCUB: loaded
+drmn0: display: @0x10640 is 0x24100000, not 0x24000000
+drmn0: display: @0x10754 is 0x00003f00, not 0x06063f00
+drmn0: display: @0x10768 is 0x00010000, not 0x00000000
+drmn0: display: @0x10780 is 0x00000101, not 0x00000001
+drmn0: display: @0x13400 is 0x01000000, not 0x00000000
+drmn0: display: @0x13510 is 0x10000000, not 0x00000000
+drmn0: display: set up again: command taken true, power on true, 6 of 301 registers differ
+drmn0: display: plugged in after the reset: true
+drmn0: display: transmitters initialised
+drmn0: display: clocks: Most { memory: 1124, hub: 1200, display: 1217, pipe: 1217 }, Ok(Granted { memory: 1124, hub: 1200, display: 562, pipe: 562, link: 810 })
+drmn0: display: link Link { rate: Hbr, lanes: 4 }, commands taken: true
+drmn0: display: 2560x1440 at 241500 kHz on output 4, in 86 ms: Ok(Link { rate: Hbr, lanes: 4 })
+drmn0: chip reset: took 2268 ms
+drmn0: chip reset: finished: Ok(())
+
+## endless shader under Sway: ring reset
+Output DP-1 'AOC AG271QG4' (focused)
+  Current mode: 2560x1440 @ 59.951 Hz
+  Power: on
+  Position: 0,0
+  Scale factor: 1.000000
+dev.drmn.0.events: 11652 frames, 0 underruns
+--- HANG
+AMD Radeon RX 6750 XT (radeonsi, navi22, ACO, DRM 3.64, 15.2-RELEASE)
+the shader that never ends is given; waiting
+the wait came back after 2.0 s: 0x911c (0x911b: time ran out)
+exit 0
+drmn0: render: Gfx: job 359939 did not finish in 2 s; resetting the ring
+drmn0: GC: graphics queue reset: descriptor inactive, request done
+drmn0: GC: graphics queue mapped again
+drmn0: render: Gfx: ring reset; jobs up to 359939 completed; 4 contexts had unfinished work
+pid 5050 (glmark2-es2-wayland), jid 0, uid 0: exited on signal 6 (core dumped)
+pid 5035 (glmark2-es2-wayland), jid 0, uid 0: exited on signal 6 (core dumped)
+--- AFTER
+5031 sway
+    Surface Size:   800x600 windowed
+=======================================================
+[jellyfish] duration=60:amdgpu: The CS has cancelled because the context is lost. This context is innocent.
+dev.drmn.0.events: 12385 frames, 0 underruns
+dev.drmn.0.events: 12445 frames, 0 underruns
+Output DP-1 'AOC AG271QG4' (focused)
+  Current mode: 2560x1440 @ 59.951 Hz
+  Power: on
+  Position: 0,0
+  Scale factor: 1.000000
+-rw-r--r--  1 root wheel 53713 Dec 26 02:59 /root/after.png
+00:00:14.201 [ERROR] [wlr] [EGL] command: eglDupNativeFenceFDANDROID, error: EGL_BAD_PARAMETER (0x300c), message: "eglDupNativeFenceFDANDROID"
+00:00:14.201 [ERROR] [wlr] [render/egl.c:1105] eglDupNativeFenceFDANDROID failed
+00:00:17.173 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+00:00:17.173 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+00:00:17.173 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+00:00:17.175 [DEBUG] [wlr] [render/gles2/renderer.c:597] GPU reset notifications are enabled
+
+## two engines hung under Sway, chip reset; Sway draws no more
+Output DP-1 'AOC AG271QG4' (focused)
+  Current mode: 2560x1440 @ 59.951 Hz
+  Power: on
+  Position: 0,0
+  Scale factor: 1.000000
+dev.drmn.0.events: 12955 frames, 0 underruns
+--- HANG
+  2215 jobs, the slowest took 1.753 s; 0 cut short and told of it, 0 cut short and not told, 2166 refused wrongly
+  a job of the idle one, engine 1: Operation canceled, memory 0, after 0.0 s: WRONG
+  a job of the idle one, engine 2: Operation canceled, memory 0, after 0.0 s: WRONG
+  a job of the idle one, engine 0: Operation canceled, memory 0, after 0.0 s: WRONG
+  the one on graphics is told 0x3: WRONG
+  the one on DMA is told 0x3: WRONG
+  the idle one is told 0x3: WRONG
+  a job of the one on graphics, engine 0: Operation canceled, memory 0, after 0.0 s: right
+  a job of the one on DMA, engine 2: Operation canceled, memory 0, after 0.0 s: right
+  a job of a new one, engine 0: finished, memory 0, after 1.4 s: WRONG
+FAILED
+exit 1
+drmn0: display: off for a reset: Ok(())
+drmn0: chip reset: starting
+drmn0: chip reset: 4 contexts had unfinished work
+drmn0: chip reset: the chip answers again (memory size register 0x2ff0)
+drmn0: ASIC init: ran (clocks 50000/112500); BIOS scratch 7 0x200
+drmn0: Gfx hub: GART 0x0..0x3fffffff (table at 0x9000000), context 0 0x007ffe01, L2 0x00080e01, L1 0x00001d59; invalidation Ok(()); display frames 0 to 0
+drmn0: Mm2 hub: GART 0x0..0x3fffffff (table at 0x9000000), context 0 0x007ffe01, L2 0x00080e01, L1 0x00001d59; invalidation Ok(()); display frames 0 to 0
+drmn0: chip reset: interrupts on again
+drmn0: memory: training Ok(Short), Place { from_chip: 2feff8000, to_chip: 2fec00000 }
+drmn0: display: pipe 0's control 0x00000100 after the training
+drmn0: display: pipe 0's control 0x00000100 after the secure OS's start
+drmn0: GC: before: RLC_GPM_STAT @0x3b9b8 = 0x00f40016 (power on, clock on)
+drmn0: GC: RLC autoload started: status 0x0
+drmn0: SMU: firmware 65.63.0, power table from the video BIOS, Link { generation: 3, width: 6 }
+drmn0: SMU: manages the clocks; features 0x3463a32f7dff
+drmn0: display: pipe 0's control 0x00000100 after the power management's start
+drmn0: GC: autoload finished: CP_STAT 0x0, RLC_RLCS_BOOTLOAD_STATUS 0xc0000001
+drmn0: GC: after the autoload: RLC_GPM_STAT @0x3b9b8 = 0x00b40016 (power on, clock on)
+drmn0: chip reset: page tables of 3 clients written again; every context ends
+drmn0: GC: golden settings, shader memory and the 949-dword clear-state buffer at 0x800aa11000 set
+drmn0: GC: KIQ programmed (MEC2 pipe 1): active true, CP_MEC_CNTL 0x0
+drmn0: GC: KIQ test: the word written through it reads 0x4b495121 (seen), its read pointer 5 of 5
+drmn0: GC: graphics queue mapping (Ok(())): CP_GFX_MQD_BASE_ADDR 0x80:0x0aa12000, CP_GFX_HQD_ACTIVE 0x1, CP_GFX_HQD_BASE 0x0:0x800aa000
+drmn0: GC: graphics processors released: CP_ME_CNTL 0x00000000, CP_STAT 0x0 (idle)
+drmn0: GC: clear state submitted: read pointer 953 of 953
+drmn0: GC: fence word in system memory: 0x05e90001 (seen)
+drmn0: GC: compute queues mapping (Ok(())): 8 queues
+drmn0: GC: compute queues: 8 of 8 answered their test
+drmn0: SDMA: ring test: word 0x5d4a0001 (seen), fence 1 (seen); STATUS 0x46deed57, F32_CNTL 0x0
+drmn0: SDMA: write pointer 9 dwords, read pointer 9 (reported), 9 (register), last finished job 1, STATUS 0x46deed57
+drmn0: GC: Found { device: 73df, pci_revision: c0, shape: Shape { units: [[3ff, 3ff], [3ff, 3ff]], backends: ff, cache_off: 0, address_config: 344, revision: 0 }, clocks: Clocks { graphics: (1f4, b41), memory: (61, 465) }, link: (4, 10), firmware: [(4, 0, 40, 
+drmn0: chip reset: the graphics block is up
+drmn0: display: @0x10640 is 0x24100000, not 0x24000000
+drmn0: display: @0x10754 is 0x00003f00, not 0x06063f00
+drmn0: display: @0x10768 is 0x00010000, not 0x00000000
+drmn0: display: @0x10780 is 0x00000101, not 0x00000001
+drmn0: display: @0x13400 is 0x01000000, not 0x00000000
+drmn0: display: @0x13510 is 0x10000000, not 0x00000000
+drmn0: display: set up again: command taken true, power on true, 6 of 301 registers differ
+drmn0: display: plugged in after the reset: true
+drmn0: display: transmitters initialised
+drmn0: display: clocks: Most { memory: 1124, hub: 1200, display: 1217, pipe: 1217 }, Ok(Granted { memory: 1124, hub: 1200, display: 562, pipe: 562, link: 810 })
+drmn0: display: link Link { rate: Hbr, lanes: 4 }, commands taken: true
+drmn0: display: 2560x1440 at 241500 kHz on output 4, in 102 ms: Ok(Link { rate: Hbr, lanes: 4 })
+drmn0: chip reset: took 2274 ms
+drmn0: chip reset: finished: Ok(())
+pid 5094 (glmark2-es2-wayland), jid 0, uid 0: exited on signal 6 (core dumped)
+drmn0: render: Gfx: job 485564 did not finish in 2 s; resetting the ring
+drmn0: GC: graphics queue reset: descriptor inactive, request done
+drmn0: GC: graphics queue mapped again
+drmn0: render: Gfx: ring reset; jobs up to 485564 completed; 2 contexts had unfinished work
+--- AFTER
+5031 sway
+    Surface Size:   800x600 windowed
+=======================================================
+[jellyfish] duration=60:amdgpu: The CS has cancelled because the context is lost. This context is innocent.
+dev.drmn.0.events: 13792 frames, 0 underruns
+dev.drmn.0.events: 13852 frames, 0 underruns
+Output DP-1 'AOC AG271QG4' (focused)
+  Current mode: 2560x1440 @ 59.951 Hz
+  Power: on
+  Position: 0,0
+  Scale factor: 1.000000
+-rw-r--r--  1 root wheel 53713 Dec 26 02:59 /root/after.png
+00:00:37.772 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+00:00:37.772 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+00:00:37.772 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+00:00:37.779 [DEBUG] [wlr] [render/gles2/renderer.c:597] GPU reset notifications are enabled
+00:00:50.924 [ERROR] [wlr] [EGL] command: eglDupNativeFenceFDANDROID, error: EGL_BAD_PARAMETER (0x300c), message: "eglDupNativeFenceFDANDROID"
+00:00:50.924 [ERROR] [wlr] [render/egl.c:1105] eglDupNativeFenceFDANDROID failed
+
+## chip reset under Sway; the screenshot after it is black
+== fresh Sway
+[jellyfish] duration=5: FPS: 23015 FrameTime: 0.043 ms
+grim 0
+== chip reset, no deliberate hang
+dev.drmn.0.chip_reset: 0 -> 0
+grim 0
+drmn0: chip reset: page tables of 2 clients written again; every context ends
+drmn0: chip reset: the graphics block is up
+drmn0: display: 2560x1440 at 241500 kHz on output 4, in 86 ms: Ok(Link { rate: Hbr, lanes: 4 })
+drmn0: chip reset: took 2270 ms
+drmn0: chip reset: finished: Ok(())
+pid 5618 (glmark2-es2-wayland), jid 0, uid 0: exited on signal 6 (core dumped)
+drmn0: render: Gfx: job 778012 did not finish in 2 s; resetting the ring
+drmn0: render: Gfx: ring reset; jobs up to 778012 completed; 1 contexts had unfinished work
+== a new benchmark in that Sway
+[jellyfish] duration=5: FPS: 21972 FrameTime: 0.046 ms
+786:00:00:16.556 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+787:00:00:16.556 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+788:00:00:16.556 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+1337:00:00:16.563 [DEBUG] [wlr] [render/gles2/renderer.c:597] GPU reset notifications are enabled
+1366:00:00:28.164 [ERROR] [wlr] [render/gles2/pass.c:315] GPU reset (innocent)
+1367:00:00:28.164 [INFO] [sway/server.c:226] Scheduling re-creation of renderer after GPU reset
+1368:00:00:28.164 [INFO] [sway/server.c:183] Re-creating renderer after GPU reset
+1917:00:00:28.166 [DEBUG] [wlr] [render/gles2/renderer.c:597] GPU reset notifications are enabled
