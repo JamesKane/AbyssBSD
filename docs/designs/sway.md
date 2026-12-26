@@ -174,10 +174,9 @@ The choice exists (`Desktop.sway`, [installer](../system/installer.md) §4). Mis
 3. The medium, the installer and the boot case, x86_64 then aarch64.
 4. The X870E, then the comparison with stock.
 
-## 11. For the owner to decide
+## 11. Decided by the owner
 
-| Question | Proposal |
-|---|---|
-| Login | On the console (§4) |
-| Firefox and the recorder on the medium, about 300 MiB | Yes: the exit names a browser and recording, and an install needs no network |
-| The name `AbyssBSD-sway`, in our repository | Yes. It also installs on FreeBSD |
+- The login is on the console (§4).
+- Firefox and the recorder are on the medium, about 300 MiB: the exit names a browser and recording, and an install needs no
+  network.
+- The package is `AbyssBSD-sway`, in our repository. It also installs on FreeBSD.
