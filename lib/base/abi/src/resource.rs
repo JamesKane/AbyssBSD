@@ -33,26 +33,28 @@ pub const RUSAGE_SELF: i32 = 0;
 pub const RUSAGE_CHILDREN: i32 = -1;
 pub const RUSAGE_THREAD: i32 = 1;
 
-/// `struct rusage`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Rusage {
-    pub ru_utime: Timeval,
-    pub ru_stime: Timeval,
-    pub ru_maxrss: i64,
-    pub ru_ixrss: i64,
-    pub ru_idrss: i64,
-    pub ru_isrss: i64,
-    pub ru_minflt: i64,
-    pub ru_majflt: i64,
-    pub ru_nswap: i64,
-    pub ru_inblock: i64,
-    pub ru_oublock: i64,
-    pub ru_msgsnd: i64,
-    pub ru_msgrcv: i64,
-    pub ru_nsignals: i64,
-    pub ru_nvcsw: i64,
-    pub ru_nivcsw: i64,
+plain::plain! {
+    /// `struct rusage`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Rusage {
+        pub ru_utime: Timeval,
+        pub ru_stime: Timeval,
+        pub ru_maxrss: i64,
+        pub ru_ixrss: i64,
+        pub ru_idrss: i64,
+        pub ru_isrss: i64,
+        pub ru_minflt: i64,
+        pub ru_majflt: i64,
+        pub ru_nswap: i64,
+        pub ru_inblock: i64,
+        pub ru_oublock: i64,
+        pub ru_msgsnd: i64,
+        pub ru_msgrcv: i64,
+        pub ru_nsignals: i64,
+        pub ru_nvcsw: i64,
+        pub ru_nivcsw: i64,
+    }
 }
 
 /// Resource limit numbers.
@@ -80,12 +82,14 @@ pub mod rlimit {
 /// `RLIM_INFINITY`.
 pub const RLIM_INFINITY: u64 = (1 << 63) - 1;
 
-/// `struct rlimit`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Rlimit {
-    pub rlim_cur: u64,
-    pub rlim_max: u64,
+plain::plain! {
+    /// `struct rlimit`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Rlimit {
+        pub rlim_cur: u64,
+        pub rlim_max: u64,
+    }
 }
 
 pub(crate) const CONSTANTS: &[ConstValue] = &[

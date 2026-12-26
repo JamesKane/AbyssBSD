@@ -122,41 +122,47 @@ pub const NT_X86_XSTATE: i32 = 0x202;
 pub const NT_ARM_VFP: i32 = 0x400;
 pub const NT_ARM_TLS: i32 = 0x401;
 
-/// `struct ptrace_io_desc`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PtraceIoDesc {
-    pub piod_op: i32,
-    pub _pad: u32,
-    pub piod_offs: u64,
-    pub piod_addr: u64,
-    pub piod_len: u64,
+plain::plain! {
+    /// `struct ptrace_io_desc`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PtraceIoDesc {
+        pub piod_op: i32,
+        pub _pad: u32,
+        pub piod_offs: u64,
+        pub piod_addr: u64,
+        pub piod_len: u64,
+    }
 }
 
-/// `struct ptrace_lwpinfo`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PtraceLwpinfo {
-    pub pl_lwpid: i32,
-    pub pl_event: i32,
-    pub pl_flags: i32,
-    pub pl_sigmask: Sigset,
-    pub pl_siglist: Sigset,
-    pub _pad0: u32,
-    pub pl_siginfo: Siginfo,
-    pub pl_tdname: [u8; crate::kinfo::MAXCOMLEN + 1],
-    pub pl_child_pid: i32,
-    pub pl_syscall_code: u32,
-    pub pl_syscall_narg: u32,
+plain::plain! {
+    /// `struct ptrace_lwpinfo`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PtraceLwpinfo {
+        pub pl_lwpid: i32,
+        pub pl_event: i32,
+        pub pl_flags: i32,
+        pub pl_sigmask: Sigset,
+        pub pl_siglist: Sigset,
+        pub _pad0: u32,
+        pub pl_siginfo: Siginfo,
+        pub pl_tdname: [u8; crate::kinfo::MAXCOMLEN + 1],
+        pub pl_child_pid: i32,
+        pub pl_syscall_code: u32,
+        pub pl_syscall_narg: u32,
+    }
 }
 
-/// `struct ptrace_sc_ret`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PtraceScRet {
-    pub sr_retval: [u64; 2],
-    pub sr_error: i32,
-    pub _pad: u32,
+plain::plain! {
+    /// `struct ptrace_sc_ret`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PtraceScRet {
+        pub sr_retval: [u64; 2],
+        pub sr_error: i32,
+        pub _pad: u32,
+    }
 }
 
 /// `PT_GET_CHILDREN`'s flags of a child.
@@ -165,162 +171,188 @@ pub const PTCHLD_TRACED_BY_ME: i32 = 0x2;
 pub const PTCHLD_EXITED: i32 = 0x4;
 pub const PTCHLD_ORPHAN: i32 = 0x8;
 
-/// `struct ptrace_child` (15.2).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PtraceChild {
-    pub pid: i32,
-    pub flags: i32,
-    pub rsrv: [u64; 3],
+plain::plain! {
+    /// `struct ptrace_child` (15.2).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PtraceChild {
+        pub pid: i32,
+        pub flags: i32,
+        pub rsrv: [u64; 3],
+    }
 }
 
-/// `struct ptrace_vm_entry`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PtraceVmEntry {
-    pub pve_entry: i32,
-    pub pve_timestamp: i32,
-    pub pve_start: u64,
-    pub pve_end: u64,
-    pub pve_offset: u64,
-    pub pve_prot: u32,
-    pub pve_pathlen: u32,
-    pub pve_fileid: i64,
-    pub pve_fsid: u32,
-    pub _pad: u32,
-    pub pve_path: u64,
+plain::plain! {
+    /// `struct ptrace_vm_entry`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PtraceVmEntry {
+        pub pve_entry: i32,
+        pub pve_timestamp: i32,
+        pub pve_start: u64,
+        pub pve_end: u64,
+        pub pve_offset: u64,
+        pub pve_prot: u32,
+        pub pve_pathlen: u32,
+        pub pve_fileid: i64,
+        pub pve_fsid: u32,
+        pub _pad: u32,
+        pub pve_path: u64,
+    }
 }
 
-/// `struct ptrace_coredump`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PtraceCoredump {
-    pub pc_fd: i32,
-    pub pc_flags: u32,
-    pub pc_limit: i64,
+plain::plain! {
+    /// `struct ptrace_coredump`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PtraceCoredump {
+        pub pc_fd: i32,
+        pub pc_flags: u32,
+        pub pc_limit: i64,
+    }
 }
 
-/// `struct ptrace_sc_remote`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PtraceScRemote {
-    pub pscr_ret: PtraceScRet,
-    pub pscr_syscall: u32,
-    pub pscr_nargs: u32,
-    pub pscr_args: u64,
+plain::plain! {
+    /// `struct ptrace_sc_remote`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PtraceScRemote {
+        pub pscr_ret: PtraceScRet,
+        pub pscr_syscall: u32,
+        pub pscr_nargs: u32,
+        pub pscr_args: u64,
+    }
 }
 
 /// amd64's register sets (`machine/reg.h`).
 pub mod regs_amd64 {
-    /// `struct reg` (`struct __reg64`).
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Reg {
-        pub r_r15: i64,
-        pub r_r14: i64,
-        pub r_r13: i64,
-        pub r_r12: i64,
-        pub r_r11: i64,
-        pub r_r10: i64,
-        pub r_r9: i64,
-        pub r_r8: i64,
-        pub r_rdi: i64,
-        pub r_rsi: i64,
-        pub r_rbp: i64,
-        pub r_rbx: i64,
-        pub r_rdx: i64,
-        pub r_rcx: i64,
-        pub r_rax: i64,
-        pub r_trapno: u32,
-        pub r_fs: u16,
-        pub r_gs: u16,
-        pub r_err: u32,
-        pub r_es: u16,
-        pub r_ds: u16,
-        pub r_rip: i64,
-        pub r_cs: i64,
-        pub r_rflags: i64,
-        pub r_rsp: i64,
-        pub r_ss: i64,
+    plain::plain! {
+        /// `struct reg` (`struct __reg64`).
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Reg {
+            pub r_r15: i64,
+            pub r_r14: i64,
+            pub r_r13: i64,
+            pub r_r12: i64,
+            pub r_r11: i64,
+            pub r_r10: i64,
+            pub r_r9: i64,
+            pub r_r8: i64,
+            pub r_rdi: i64,
+            pub r_rsi: i64,
+            pub r_rbp: i64,
+            pub r_rbx: i64,
+            pub r_rdx: i64,
+            pub r_rcx: i64,
+            pub r_rax: i64,
+            pub r_trapno: u32,
+            pub r_fs: u16,
+            pub r_gs: u16,
+            pub r_err: u32,
+            pub r_es: u16,
+            pub r_ds: u16,
+            pub r_rip: i64,
+            pub r_cs: i64,
+            pub r_rflags: i64,
+            pub r_rsp: i64,
+            pub r_ss: i64,
+        }
     }
 
-    /// `struct fpreg` (`struct __fpreg64`): the FXSAVE area.
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Fpreg {
-        pub fpr_env: [u64; 4],
-        pub fpr_acc: [[u8; 16]; 8],
-        pub fpr_xacc: [[u8; 16]; 16],
-        pub fpr_spare: [u64; 12],
+    plain::plain! {
+        /// `struct fpreg` (`struct __fpreg64`): the FXSAVE area.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Fpreg {
+            pub fpr_env: [u64; 4],
+            pub fpr_acc: [[u8; 16]; 8],
+            pub fpr_xacc: [[u8; 16]; 16],
+            pub fpr_spare: [u64; 12],
+        }
     }
 
-    /// `struct dbreg` (`struct __dbreg64`).
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Dbreg {
-        pub dr: [u64; 16],
+    plain::plain! {
+        /// `struct dbreg` (`struct __dbreg64`).
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Dbreg {
+            pub dr: [u64; 16],
+        }
     }
 
-    /// `struct segbasereg`: the `NT_X86_SEGBASES` note.
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Segbasereg {
-        pub r_fsbase: u64,
-        pub r_gsbase: u64,
+    plain::plain! {
+        /// `struct segbasereg`: the `NT_X86_SEGBASES` note.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Segbasereg {
+            pub r_fsbase: u64,
+            pub r_gsbase: u64,
+        }
     }
 }
 
 /// arm64's register sets (`machine/reg.h`).
 pub mod regs_arm64 {
-    /// `struct reg`.
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Reg {
-        pub x: [u64; 30],
-        pub lr: u64,
-        pub sp: u64,
-        pub elr: u64,
-        pub spsr: u64,
+    plain::plain! {
+        /// `struct reg`.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Reg {
+            pub x: [u64; 30],
+            pub lr: u64,
+            pub sp: u64,
+            pub elr: u64,
+            pub spsr: u64,
+        }
     }
 
-    /// `struct fpreg`.
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Fpreg {
-        pub fp_q: [u128; 32],
-        pub fp_sr: u32,
-        pub fp_cr: u32,
-        pub _pad: u64,
+    plain::plain! {
+        /// `struct fpreg`.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Fpreg {
+            pub fp_q: [u128; 32],
+            pub fp_sr: u32,
+            pub fp_cr: u32,
+            pub _pad: u64,
+        }
     }
 
-    /// One breakpoint or watchpoint of [`Dbreg`].
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct DbregPair {
-        pub addr: u64,
-        pub ctrl: u32,
-        pub pad: u32,
+    plain::plain! {
+        /// One breakpoint or watchpoint of [`Dbreg`].
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct DbregPair {
+            pub addr: u64,
+            pub ctrl: u32,
+            pub pad: u32,
+        }
     }
 
-    /// `struct dbreg`.
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct Dbreg {
-        pub db_debug_ver: u8,
-        pub db_nbkpts: u8,
-        pub db_nwtpts: u8,
-        pub db_pad: [u8; 5],
-        pub db_breakregs: [DbregPair; 16],
-        pub db_watchregs: [DbregPair; 16],
+    plain::plain! {
+        /// `struct dbreg`.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Dbreg {
+            pub db_debug_ver: u8,
+            pub db_nbkpts: u8,
+            pub db_nwtpts: u8,
+            pub db_pad: [u8; 5],
+            pub db_breakregs: [DbregPair; 16],
+            pub db_watchregs: [DbregPair; 16],
+        }
     }
 
-    /// `struct arm64_addr_mask`: the `NT_ARM_ADDR_MASK` note, the address
-    /// bits pointer authentication or tagging take.
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct AddrMask {
-        pub code: u64,
-        pub data: u64,
+    plain::plain! {
+        /// `struct arm64_addr_mask`: the `NT_ARM_ADDR_MASK` note, the address
+        /// bits pointer authentication or tagging take.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct AddrMask {
+            pub code: u64,
+            pub data: u64,
+        }
     }
 }
 
@@ -331,34 +363,39 @@ pub const PRPSINFO_VERSION: i32 = 1;
 pub const PRFNAMESZ: usize = 16;
 pub const PRARGSZ: usize = 80;
 
-/// `prstatus_t`: a thread's status and registers `R` (`NT_PRSTATUS`, in a
-/// core and for `PT_GETREGSET`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Prstatus<R> {
-    pub pr_version: i32,
-    pub _pad0: u32,
-    pub pr_statussz: u64,
-    pub pr_gregsetsz: u64,
-    pub pr_fpregsetsz: u64,
-    pub pr_osreldate: i32,
-    pub pr_cursig: i32,
-    pub pr_pid: i32,
-    pub _pad1: u32,
-    pub pr_reg: R,
+plain::plain! {
+    for [regs_amd64::Reg, regs_arm64::Reg]
+    /// `prstatus_t`: a thread's status and registers `R` (`NT_PRSTATUS`, in a
+    /// core and for `PT_GETREGSET`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Prstatus<R> {
+        pub pr_version: i32,
+        pub _pad0: u32,
+        pub pr_statussz: u64,
+        pub pr_gregsetsz: u64,
+        pub pr_fpregsetsz: u64,
+        pub pr_osreldate: i32,
+        pub pr_cursig: i32,
+        pub pr_pid: i32,
+        pub _pad1: u32,
+        pub pr_reg: R,
+    }
 }
 
-/// `prpsinfo_t`: the process's command and arguments (`NT_PRPSINFO`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Prpsinfo {
-    pub pr_version: i32,
-    pub _pad0: u32,
-    pub pr_psinfosz: u64,
-    pub pr_fname: [u8; PRFNAMESZ + 1],
-    pub pr_psargs: [u8; PRARGSZ + 1],
-    pub _pad1: [u8; 2],
-    pub pr_pid: i32,
+plain::plain! {
+    /// `prpsinfo_t`: the process's command and arguments (`NT_PRPSINFO`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Prpsinfo {
+        pub pr_version: i32,
+        pub _pad0: u32,
+        pub pr_psinfosz: u64,
+        pub pr_fname: [u8; PRFNAMESZ + 1],
+        pub pr_psargs: [u8; PRARGSZ + 1],
+        pub _pad1: [u8; 2],
+        pub pr_pid: i32,
+    }
 }
 
 impl Default for Prpsinfo {
@@ -375,12 +412,14 @@ impl Default for Prpsinfo {
     }
 }
 
-/// `thrmisc_t`: a thread's name (`NT_THRMISC`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Thrmisc {
-    pub pr_tname: [u8; crate::kinfo::MAXCOMLEN + 1],
-    pub _pad: u32,
+plain::plain! {
+    /// `thrmisc_t`: a thread's name (`NT_THRMISC`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Thrmisc {
+        pub pr_tname: [u8; crate::kinfo::MAXCOMLEN + 1],
+        pub _pad: u32,
+    }
 }
 
 /// This architecture's register sets.

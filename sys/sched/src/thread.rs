@@ -404,7 +404,9 @@ impl Tally {
 
 /// A kernel thread. `#[repr(C)]`, its architecture block first: the HAL
 /// finds that at the thread pointer it is given (`hal::ThreadLocal`).
-#[repr(C)]
+/// Aligned so that a lock's word has four bits beside its address
+/// (`lock::rw`).
+#[repr(C, align(16))]
 pub struct Thread {
     hal: hal::ThreadLocal,
     pub(crate) c_view: CView,

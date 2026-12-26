@@ -26,12 +26,7 @@ use crate::event::{Changes, KqueueFile, Poller};
 use crate::fs::fdtable::FdFlags;
 use crate::fs::file::{File, FileKind};
 use crate::signal::Woke;
-use crate::uaccess::{self, Plain, UserPtr};
-
-// SAFETY: integers only, no padding.
-unsafe impl Plain for Pollfd {}
-// SAFETY: as above.
-unsafe impl Plain for Kevent {}
+use crate::uaccess::{self, UserPtr};
 
 const NANOS: u64 = 1_000_000_000;
 

@@ -6,14 +6,16 @@
 use crate::layout::{Arches, ConstValue};
 use crate::net::IFNAMSIZ;
 
-/// `struct ifdrv`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ifdrv {
-    pub ifd_name: [u8; IFNAMSIZ],
-    pub ifd_cmd: u64,
-    pub ifd_len: u64,
-    pub ifd_data: u64,
+plain::plain! {
+    /// `struct ifdrv`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ifdrv {
+        pub ifd_name: [u8; IFNAMSIZ],
+        pub ifd_cmd: u64,
+        pub ifd_len: u64,
+        pub ifd_data: u64,
+    }
 }
 
 /// The `ifd_cmd`s (`BRDG*`).
@@ -107,57 +109,65 @@ pub const BRDG_VLAN_OP_DEL: u8 = 3;
 pub const BRVLAN_SETSIZE: usize = 4096;
 pub const BRVLAN_WORDS: usize = BRVLAN_SETSIZE / 64;
 
-/// `struct ifbreq`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ifbreq {
-    pub ifbr_ifsname: [u8; IFNAMSIZ],
-    pub ifbr_ifsflags: u32,
-    pub ifbr_stpflags: u32,
-    pub ifbr_path_cost: u32,
-    pub ifbr_portno: u8,
-    pub ifbr_priority: u8,
-    pub ifbr_proto: u8,
-    pub ifbr_role: u8,
-    pub ifbr_state: u8,
-    pub _pad0: [u8; 3],
-    pub ifbr_addrcnt: u32,
-    pub ifbr_addrmax: u32,
-    pub ifbr_addrexceeded: u32,
-    pub ifbr_pvid: u16,
-    pub ifbr_vlanproto: u16,
-    pub pad: [u8; 28],
+plain::plain! {
+    /// `struct ifbreq`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ifbreq {
+        pub ifbr_ifsname: [u8; IFNAMSIZ],
+        pub ifbr_ifsflags: u32,
+        pub ifbr_stpflags: u32,
+        pub ifbr_path_cost: u32,
+        pub ifbr_portno: u8,
+        pub ifbr_priority: u8,
+        pub ifbr_proto: u8,
+        pub ifbr_role: u8,
+        pub ifbr_state: u8,
+        pub _pad0: [u8; 3],
+        pub ifbr_addrcnt: u32,
+        pub ifbr_addrmax: u32,
+        pub ifbr_addrexceeded: u32,
+        pub ifbr_pvid: u16,
+        pub ifbr_vlanproto: u16,
+        pub pad: [u8; 28],
+    }
 }
 
-/// `struct ifbifconf` and `struct ifbaconf`: a buffer's length and
-/// address.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ifbconf {
-    pub len: u32,
-    pub _pad: u32,
-    pub buf: u64,
+plain::plain! {
+    /// `struct ifbifconf` and `struct ifbaconf`: a buffer's length and
+    /// address.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ifbconf {
+        pub len: u32,
+        pub _pad: u32,
+        pub buf: u64,
+    }
 }
 
-/// `struct ifbareq`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ifbareq {
-    pub ifba_ifsname: [u8; IFNAMSIZ],
-    pub ifba_expire: u64,
-    pub ifba_flags: u8,
-    pub ifba_dst: [u8; 6],
-    pub _pad0: u8,
-    pub ifba_vlan: u16,
-    pub _pad1: [u8; 6],
+plain::plain! {
+    /// `struct ifbareq`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ifbareq {
+        pub ifba_ifsname: [u8; IFNAMSIZ],
+        pub ifba_expire: u64,
+        pub ifba_flags: u8,
+        pub ifba_dst: [u8; 6],
+        pub _pad0: u8,
+        pub ifba_vlan: u16,
+        pub _pad1: [u8; 6],
+    }
 }
 
-/// `struct ifbrparam`: a union of an `int32`, `int16`, and `int8`,
-/// each read from its first bytes.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ifbrparam {
-    pub ifbrp_ifbrpu: u32,
+plain::plain! {
+    /// `struct ifbrparam`: a union of an `int32`, `int16`, and `int8`,
+    /// each read from its first bytes.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ifbrparam {
+        pub ifbrp_ifbrpu: u32,
+    }
 }
 
 impl Ifbrparam {
@@ -189,48 +199,54 @@ impl Ifbrparam {
     }
 }
 
-/// `struct ifbropreq`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ifbropreq {
-    pub ifbop_holdcount: u8,
-    pub ifbop_maxage: u8,
-    pub ifbop_hellotime: u8,
-    pub ifbop_fwddelay: u8,
-    pub ifbop_protocol: u8,
-    pub _pad0: u8,
-    pub ifbop_priority: u16,
-    pub ifbop_root_port: u16,
-    pub _pad1: u16,
-    pub ifbop_root_path_cost: u32,
-    pub ifbop_bridgeid: u64,
-    pub ifbop_designated_root: u64,
-    pub ifbop_designated_bridge: u64,
-    pub ifbop_last_tc_time: crate::time::Timeval,
+plain::plain! {
+    /// `struct ifbropreq`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ifbropreq {
+        pub ifbop_holdcount: u8,
+        pub ifbop_maxage: u8,
+        pub ifbop_hellotime: u8,
+        pub ifbop_fwddelay: u8,
+        pub ifbop_protocol: u8,
+        pub _pad0: u8,
+        pub ifbop_priority: u16,
+        pub ifbop_root_port: u16,
+        pub _pad1: u16,
+        pub ifbop_root_path_cost: u32,
+        pub ifbop_bridgeid: u64,
+        pub ifbop_designated_root: u64,
+        pub ifbop_designated_bridge: u64,
+        pub ifbop_last_tc_time: crate::time::Timeval,
+    }
 }
 
-/// `struct ifbpstpreq`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ifbpstpreq {
-    pub ifbp_portno: u8,
-    pub _pad0: [u8; 3],
-    pub ifbp_fwd_trans: u32,
-    pub ifbp_design_cost: u32,
-    pub ifbp_design_port: u32,
-    pub ifbp_design_bridge: u64,
-    pub ifbp_design_root: u64,
+plain::plain! {
+    /// `struct ifbpstpreq`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Ifbpstpreq {
+        pub ifbp_portno: u8,
+        pub _pad0: [u8; 3],
+        pub ifbp_fwd_trans: u32,
+        pub ifbp_design_cost: u32,
+        pub ifbp_design_port: u32,
+        pub ifbp_design_bridge: u64,
+        pub ifbp_design_root: u64,
+    }
 }
 
-/// `struct ifbif_vlan_req`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IfbifVlanReq {
-    pub bv_ifname: [u8; IFNAMSIZ],
-    pub bv_op: u8,
-    pub _pad0: [u8; 7],
-    /// `bv_set`: one bit per VLAN, in `long`s.
-    pub bv_set: [u64; BRVLAN_WORDS],
+plain::plain! {
+    /// `struct ifbif_vlan_req`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct IfbifVlanReq {
+        pub bv_ifname: [u8; IFNAMSIZ],
+        pub bv_op: u8,
+        pub _pad0: [u8; 7],
+        /// `bv_set`: one bit per VLAN, in `long`s.
+        pub bv_set: [u64; BRVLAN_WORDS],
+    }
 }
 
 impl Default for IfbifVlanReq {

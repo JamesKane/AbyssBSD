@@ -116,100 +116,116 @@ pub const SV_FLAGS: u32 = SV_ABI_FREEBSD
 pub const SV_FLAGS: u32 =
     SV_SHP | SV_TIMEKEEP | SV_ABI_FREEBSD | SV_LP64 | SV_ASLR | SV_RNG_SEED_VER | SV_SIGSYS;
 
-/// `struct ktr_header`: every record's start.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrHeader {
-    /// The length of what follows the header.
-    pub ktr_len: i32,
-    /// The type, with [`KTR_VERSIONED`] and maybe [`KTR_DROP`].
-    pub ktr_type: i16,
-    pub ktr_version: i16,
-    pub ktr_pid: i32,
-    /// The thread's name.
-    pub ktr_comm: [u8; MAXCOMLEN + 1],
-    pub ktr_time: Timespec,
-    pub ktr_tid: i64,
-    pub ktr_cpu: i32,
-    pub _pad: u32,
+plain::plain! {
+    /// `struct ktr_header`: every record's start.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrHeader {
+        /// The length of what follows the header.
+        pub ktr_len: i32,
+        /// The type, with [`KTR_VERSIONED`] and maybe [`KTR_DROP`].
+        pub ktr_type: i16,
+        pub ktr_version: i16,
+        pub ktr_pid: i32,
+        /// The thread's name.
+        pub ktr_comm: [u8; MAXCOMLEN + 1],
+        pub ktr_time: Timespec,
+        pub ktr_tid: i64,
+        pub ktr_cpu: i32,
+        pub _pad: u32,
+    }
 }
 
-/// `struct ktr_syscall`: the number and the argument count; the
-/// arguments (`register_t` each) follow at `ktr_args`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrSyscall {
-    pub ktr_code: i16,
-    pub ktr_narg: i16,
-    pub _pad: u32,
-    pub ktr_args: [u64; 1],
+plain::plain! {
+    /// `struct ktr_syscall`: the number and the argument count; the
+    /// arguments (`register_t` each) follow at `ktr_args`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrSyscall {
+        pub ktr_code: i16,
+        pub ktr_narg: i16,
+        pub _pad: u32,
+        pub ktr_args: [u64; 1],
+    }
 }
 
 /// What a `KTR_SYSCALL` record has before its arguments
 /// (`offsetof(struct ktr_syscall, ktr_args)`).
 pub const KTR_SYSCALL_HEAD: usize = 8;
 
-/// `struct ktr_sysret`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrSysret {
-    pub ktr_code: i16,
-    pub ktr_eosys: i16,
-    pub ktr_error: i32,
-    pub ktr_retval: i64,
+plain::plain! {
+    /// `struct ktr_sysret`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrSysret {
+        pub ktr_code: i16,
+        pub ktr_eosys: i16,
+        pub ktr_error: i32,
+        pub ktr_retval: i64,
+    }
 }
 
-/// `struct ktr_genio`; the data follows.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrGenio {
-    pub ktr_fd: i32,
-    pub ktr_rw: i32,
+plain::plain! {
+    /// `struct ktr_genio`; the data follows.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrGenio {
+        pub ktr_fd: i32,
+        pub ktr_rw: i32,
+    }
 }
 
-/// `struct ktr_psig`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrPsig {
-    pub signo: i32,
-    pub _pad0: u32,
-    /// The handler (`sig_t`): `SIG_DFL` 0, `SIG_IGN` 1, or an address.
-    pub action: u64,
-    pub code: i32,
-    pub mask: Sigset,
-    pub _pad1: u32,
+plain::plain! {
+    /// `struct ktr_psig`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrPsig {
+        pub signo: i32,
+        pub _pad0: u32,
+        /// The handler (`sig_t`): `SIG_DFL` 0, `SIG_IGN` 1, or an address.
+        pub action: u64,
+        pub code: i32,
+        pub mask: Sigset,
+        pub _pad1: u32,
+    }
 }
 
-/// `struct ktr_csw`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrCsw {
-    /// 1 switching out, 0 in.
-    pub out: i32,
-    /// 1 preempted in user mode, 0 sleeping in the kernel.
-    pub user: i32,
-    pub wmesg: [u8; 8],
+plain::plain! {
+    /// `struct ktr_csw`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrCsw {
+        /// 1 switching out, 0 in.
+        pub out: i32,
+        /// 1 preempted in user mode, 0 sleeping in the kernel.
+        pub user: i32,
+        pub wmesg: [u8; 8],
+    }
 }
 
-/// `struct ktr_proc_ctor`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrProcCtor {
-    pub sv_flags: u32,
+plain::plain! {
+    /// `struct ktr_proc_ctor`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrProcCtor {
+        pub sv_flags: u32,
+    }
 }
 
-/// `struct ktr_cap_fail`. `cap_data` is `union ktr_cap_data`: two
-/// `cap_rights_t` (needed, held), an `int`, a `struct sockaddr`'s
-/// bytes, or a path.
-#[repr(C, align(8))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KtrCapFail {
-    pub cap_type: u32,
-    pub cap_code: i16,
-    pub _pad0: u16,
-    pub cap_svflags: u32,
-    pub _pad1: u32,
-    pub cap_data: [u8; PATH_MAX],
+plain::plain! {
+    /// `struct ktr_cap_fail`. `cap_data` is `union ktr_cap_data`: two
+    /// `cap_rights_t` (needed, held), an `int`, a `struct sockaddr`'s
+    /// bytes, or a path.
+    #[repr(C, align(8))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct KtrCapFail {
+        pub cap_type: u32,
+        pub cap_code: i16,
+        pub _pad0: u16,
+        pub cap_svflags: u32,
+        pub _pad1: u32,
+        pub cap_data: [u8; PATH_MAX],
+    }
 }
 
 impl Default for KtrCapFail {
@@ -227,28 +243,34 @@ impl Default for KtrCapFail {
 
 const _: () = assert!(core::mem::size_of::<[CapRights; 2]>() <= PATH_MAX);
 
-/// `struct ktr_fault`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrFault {
-    pub vaddr: u64,
-    pub r#type: i32,
-    pub _pad: u32,
+plain::plain! {
+    /// `struct ktr_fault`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrFault {
+        pub vaddr: u64,
+        pub r#type: i32,
+        pub _pad: u32,
+    }
 }
 
-/// `struct ktr_faultend`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrFaultend {
-    pub result: i32,
+plain::plain! {
+    /// `struct ktr_faultend`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrFaultend {
+        pub result: i32,
+    }
 }
 
-/// `struct ktr_struct_array`; the name (NUL-terminated) and the
-/// elements follow.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KtrStructArray {
-    pub struct_size: u64,
+plain::plain! {
+    /// `struct ktr_struct_array`; the name (NUL-terminated) and the
+    /// elements follow.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KtrStructArray {
+        pub struct_size: u64,
+    }
 }
 
 pub(crate) const CONSTANTS: &[ConstValue] = &[

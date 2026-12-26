@@ -26,30 +26,32 @@ pub type BlksizeT = i32;
 /// `fflags_t`.
 pub type FflagsT = u32;
 
-/// `struct stat`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Stat {
-    pub st_dev: DevT,
-    pub st_ino: InoT,
-    pub st_nlink: NlinkT,
-    pub st_mode: ModeT,
-    pub st_bsdflags: i16,
-    pub st_uid: UidT,
-    pub st_gid: GidT,
-    pub st_padding1: i32,
-    pub st_rdev: DevT,
-    pub st_atim: Timespec,
-    pub st_mtim: Timespec,
-    pub st_ctim: Timespec,
-    pub st_birthtim: Timespec,
-    pub st_size: OffT,
-    pub st_blocks: BlkcntT,
-    pub st_blksize: BlksizeT,
-    pub st_flags: FflagsT,
-    pub st_gen: u64,
-    pub st_filerev: u64,
-    pub st_spare: [u64; 9],
+plain::plain! {
+    /// `struct stat`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Stat {
+        pub st_dev: DevT,
+        pub st_ino: InoT,
+        pub st_nlink: NlinkT,
+        pub st_mode: ModeT,
+        pub st_bsdflags: i16,
+        pub st_uid: UidT,
+        pub st_gid: GidT,
+        pub st_padding1: i32,
+        pub st_rdev: DevT,
+        pub st_atim: Timespec,
+        pub st_mtim: Timespec,
+        pub st_ctim: Timespec,
+        pub st_birthtim: Timespec,
+        pub st_size: OffT,
+        pub st_blocks: BlkcntT,
+        pub st_blksize: BlksizeT,
+        pub st_flags: FflagsT,
+        pub st_gen: u64,
+        pub st_filerev: u64,
+        pub st_spare: [u64; 9],
+    }
 }
 
 /// `st_bsdflags`: a named attribute or attribute directory.

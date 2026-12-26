@@ -2,13 +2,13 @@
 //! Shared/exclusive locks.
 //!
 //! Many readers or one writer. Writers are preferred: once a writer waits,
-//! new readers wait too, so a stream of readers cannot starve it. Waiting
-//! threads sleep on wait queues. [`RwLock`] holders must not sleep (the
-//! witness checks); [`SxLock`] holders may.
+//! new readers wait too. Waiting threads sleep on wait queues. [`RwLock`]
+//! holders must not sleep (the witness checks); [`SxLock`] holders may.
 //!
 //! The state is one word: a flag for "a writer holds it", two flags that
-//! say which queues have sleepers, a count of readers, and above them the
-//! writer's address (shifted down by the alignment; 45 bits).
+//! say which queues have sleepers, one for a writer that has lost too
+//! often, a count of readers, and above them the writer's address (shifted
+//! down by the alignment; 44 bits).
 //! A writer takes the lock with one compare-and-swap from the unlocked word
 //! (the word then names the holder, which the "is it running" spin
 //! consults). A reader takes it with one `fetch_add` and, if a writer
@@ -21,6 +21,14 @@
 //! critical section that queues it; an unlocker that sees a bit takes that
 //! queue's lock to wake, so no wakeup is lost. Woken threads compete again
 //! rather than being handed the lock.
+//!
+//! An unlocker that wakes writers clears their bit, so readers that come
+//! before one of them runs get in: the lock is not idle meanwhile. Readers
+//! that follow each other closely could keep a writer out so for good. One
+//! that has been woken [`LOSSES`] times for nothing sets a flag that bars
+//! readers and that no unlocker clears, only a writer that has set it, as
+//! it takes the lock: once the readers inside have left, no other comes
+//! before it.
 //!
 //! A thread spins rather than sleeps while a writer holding the lock is on
 //! a CPU, and for a short while when readers hold it (their count says
@@ -44,10 +52,14 @@ const READ_WAITERS: usize = 2;
 /// Writers are sleeping on `writers_q`.
 const WRITE_WAITERS: usize = 4;
 const WAITERS: usize = READ_WAITERS | WRITE_WAITERS;
+/// A writer has been woken too often without getting the lock.
+const OVERDUE: usize = 8;
 /// What keeps a new reader out: a writer holding the lock, or one waiting
 /// (writers are preferred).
-const BARRED: usize = WRITER | WRITE_WAITERS;
-const SHIFT: u32 = 3;
+const BARRED: usize = WRITER | WRITE_WAITERS | OVERDUE;
+/// The flags' bits, and those that are zero in a thread's address.
+const SHIFT: u32 = 4;
+const _: () = assert!(align_of::<Thread>() >= 1 << SHIFT);
 const ONE_READER: usize = 1 << SHIFT;
 /// Bits of the reader count. A count that carried out would show the lock
 /// free to a writer beside live readers, so a reader that finds the
@@ -60,15 +72,21 @@ const COUNT_BITS: u32 = 16;
 const COUNT_MASK: usize = ((1 << COUNT_BITS) - 1) << SHIFT;
 /// The top bit of the reader count: no reader enters once it is set.
 const COUNT_TOP: usize = 1 << (SHIFT + COUNT_BITS - 1);
-/// Where the writer's address (divided by 8) sits.
+/// Where the writer's address (divided by its alignment) sits.
 const OWNER_SHIFT: u32 = SHIFT + COUNT_BITS;
 const OWNER_MASK: usize = !0 << OWNER_SHIFT;
 const UNLOCKED: usize = 0;
-/// Spins on a lock held by readers before sleeping.
-const READER_SPINS: u32 = 1000;
+/// Pauses a writer spins for on a lock held by readers before it sleeps
+/// (`rowner_retries` times `rowner_loops`): a few milliseconds at most,
+/// however long the pauses between two looks are (`max_backoff`).
+const READER_SPINS: u32 = 100_000;
 /// Looks at a held lock whose holder has not recorded itself, taken as a
 /// running holder (see `writer_running`).
 const OWNER_UNSET_LOOKS: u32 = 8;
+/// How often a sleeping writer is woken and finds the lock taken again
+/// before it is overdue. Barring readers for a writer that has yet to run
+/// leaves the lock idle, so the first losses do not.
+const LOSSES: u32 = 4;
 
 const fn readers(w: usize) -> usize {
     (w & COUNT_MASK) >> SHIFT
@@ -81,14 +99,14 @@ fn too_many_readers() -> ! {
     panic!("too many read holds of one lock");
 }
 
-/// The owner field for the thread at `addr`: its address divided by 8, or
-/// zero if that does not fit (a kernel address is canonical in 48 bits and
-/// threads are 8-aligned, so it does; zero is "unknown", and a lock held by
-/// an unknown thread is waited for a few looks, not by spinning on it).
+/// The owner field for the thread at `addr`: its address divided by its
+/// alignment, or zero if that does not fit (a kernel address is canonical in
+/// 48 bits and threads are aligned, so it does; zero is "unknown", and a lock
+/// held by an unknown thread is waited for a few looks, not by spinning on it).
 fn owner_field(addr: usize) -> usize {
     let a = addr.cast_signed();
-    // Canonical: bits 63..47 all equal; aligned: low three bits clear.
-    if (a << 16) >> 16 != a || addr & 7 != 0 {
+    // Canonical: bits 63..47 all equal; aligned: the low bits clear.
+    if (a << 16) >> 16 != a || addr & ((1 << SHIFT) - 1) != 0 {
         return 0;
     }
     ((addr >> SHIFT) << OWNER_SHIFT) & OWNER_MASK
@@ -307,7 +325,7 @@ impl RwCore {
     fn write_unlock_counted(&self, releasing: &AtomicUsize) {
         witness::release(self.class, ptr::from_ref(self).addr());
         let w = self.word.load(Ordering::Relaxed);
-        if w & (WAITERS | COUNT_MASK) != 0
+        if w & (WAITERS | OVERDUE | COUNT_MASK) != 0
             || self
                 .word
                 .compare_exchange(w, UNLOCKED, Ordering::Release, Ordering::Relaxed)
@@ -348,7 +366,7 @@ impl RwCore {
             let spin = if w & WRITER != 0 {
                 self.writer_running(&mut unset)
             } else {
-                reader_spins += 1;
+                reader_spins += backoff;
                 reader_spins < READER_SPINS
             };
             if spin {
@@ -360,15 +378,27 @@ impl RwCore {
                 continue;
             }
             let mut got = false;
+            // Looks at the queue: one before the first sleep, then up to
+            // two after each wake (`wait_until`).
+            let mut looks = 0;
             note.sleeps += 1;
             self.writers_q.wait_until(s, || {
+                let mark = if looks < 2 * LOSSES {
+                    looks += 1;
+                    0
+                } else {
+                    OVERDUE
+                };
+                let waits = WRITE_WAITERS | mark;
                 let mut w = self.word.load(Ordering::Relaxed);
                 loop {
                     if w & WRITER == 0 && readers(w) == 0 {
-                        // Keep both bits: other writers may still sleep.
+                        // Keep both waiters' bits: other writers may still
+                        // sleep. One of them that is overdue too says so
+                        // again as it is woken.
                         match self.word.compare_exchange_weak(
                             w,
-                            w | WRITER | me,
+                            (w & !mark) | WRITER | me,
                             Ordering::Acquire,
                             Ordering::Relaxed,
                         ) {
@@ -378,12 +408,12 @@ impl RwCore {
                             }
                             Err(v) => w = v,
                         }
-                    } else if w & WRITE_WAITERS != 0 {
+                    } else if w & waits == waits {
                         return false;
                     } else {
                         match self.word.compare_exchange_weak(
                             w,
-                            w | WRITE_WAITERS,
+                            w | waits,
                             Ordering::Relaxed,
                             Ordering::Relaxed,
                         ) {
@@ -409,7 +439,7 @@ impl RwCore {
         // names only us is the common case; a sleeper, or a reader's count
         // that is about to be given back, is not.
         let w = self.word.load(Ordering::Relaxed);
-        if w & (WAITERS | COUNT_MASK) != 0
+        if w & (WAITERS | OVERDUE | COUNT_MASK) != 0
             || self
                 .word
                 .compare_exchange(w, UNLOCKED, Ordering::Release, Ordering::Relaxed)
@@ -457,6 +487,11 @@ impl RwCore {
             // Readers (or tries) arrived meanwhile, or a writer holds the
             // lock: whoever is last out, or the writer's unlock, wakes.
             if readers(w) != 0 || w & WRITER != 0 || w & WAITERS == 0 {
+                return;
+            }
+            // An overdue writer is awake and on its way: readers woken now
+            // would find themselves barred. Its unlock wakes them.
+            if w & (WRITE_WAITERS | OVERDUE) == OVERDUE {
                 return;
             }
             let writers = w & WRITE_WAITERS != 0;

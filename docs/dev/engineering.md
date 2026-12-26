@@ -98,7 +98,7 @@ no lint enforces it.
 
 1. `unsafe_op_in_unsafe_fn` is denied. Crates that do not need `unsafe` use
    `#![forbid(unsafe_code)]`: the default for driver crates and pure crates (under `lib/`, only
-   `lib/base/regs`, `export` and `ktest` contain `unsafe`).
+   `lib/base/regs`, `plain`, `export` and `ktest` contain `unsafe`).
 2. Every `unsafe` block has a `// SAFETY:` comment stating the invariant relied on
    (`undocumented_unsafe_blocks` is denied).
 3. Every `unsafe fn` documents its contract under `# Safety`.

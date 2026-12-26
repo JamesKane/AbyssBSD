@@ -35,24 +35,22 @@ pub(crate) mod misc;
 pub(crate) mod stack;
 pub(crate) mod vm;
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
 use abi::kinfo::*;
-use abi::resource::{RUSAGE_CHILDREN, RUSAGE_SELF, RUSAGE_THREAD, Rusage};
+use abi::resource::Rusage;
 use abi::time::Timeval;
 use sched::Sleepable;
 use sysctl::{Number, ReadError};
 
 use crate::proc::{ExecHold, Process};
 use crate::uaccess::Plain;
+use crate::usage::{process_usage, thread_usage};
 use crate::uthread::UserThread;
-
-// SAFETY: integers, signal sets, timevals, and byte arrays, with no
-// padding (abi's `no_implicit_padding` test; `abi-check` the layout).
-unsafe impl Plain for KinfoProc {}
 
 /// Copies `src` into a NUL-terminated field.
 pub(crate) fn text(dst: &mut [u8], src: &[u8]) {
@@ -85,149 +83,6 @@ pub(crate) fn zeroed<T: Plain>() -> alloc::boxed::Box<T> {
 /// Microseconds as a `timeval`.
 pub(crate) fn timeval(us: u64) -> Timeval {
     Timeval::from_us(us)
-}
-
-/// Resource use, as FreeBSD's `struct rusage` keeps it, plus the run time
-/// behind its times: a process's children's (`p_cru`), added to as each
-/// is reaped.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Usage {
-    pub(crate) utime_us: u64,
-    pub(crate) stime_us: u64,
-    pub(crate) maxrss_kb: i64,
-    pub(crate) nvcsw: u64,
-    pub(crate) nivcsw: u64,
-    /// Page faults and signals taken, by [`sched::Tally`].
-    pub(crate) tallies: [u64; sched::Tally::COUNT],
-    /// `ru_inblock`, `ru_oublock`, `ru_msgsnd`, `ru_msgrcv`.
-    pub(crate) io: [u64; 4],
-}
-
-impl Usage {
-    /// `ruadd`: sums, and the larger peak.
-    fn add(&mut self, o: &Self) {
-        self.utime_us += o.utime_us;
-        self.stime_us += o.stime_us;
-        self.maxrss_kb = self.maxrss_kb.max(o.maxrss_kb);
-        self.nvcsw += o.nvcsw;
-        self.nivcsw += o.nivcsw;
-        for (a, b) in self.tallies.iter_mut().zip(o.tallies) {
-            *a += b;
-        }
-        for (a, b) in self.io.iter_mut().zip(o.io) {
-            *a += b;
-        }
-    }
-
-    pub(crate) fn rusage(&self) -> Rusage {
-        let [minor, major, signals] = self.tallies.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
-        Rusage {
-            ru_minflt: minor,
-            ru_majflt: major,
-            ru_nsignals: signals,
-            ru_utime: timeval(self.utime_us),
-            ru_stime: timeval(self.stime_us),
-            ru_maxrss: self.maxrss_kb,
-            ru_nvcsw: i64::try_from(self.nvcsw).unwrap_or(i64::MAX),
-            ru_nivcsw: i64::try_from(self.nivcsw).unwrap_or(i64::MAX),
-            ru_inblock: i64::try_from(self.io[0]).unwrap_or(i64::MAX),
-            ru_oublock: i64::try_from(self.io[1]).unwrap_or(i64::MAX),
-            ru_msgsnd: i64::try_from(self.io[2]).unwrap_or(i64::MAX),
-            ru_msgrcv: i64::try_from(self.io[3]).unwrap_or(i64::MAX),
-            ..Rusage::default()
-        }
-    }
-}
-
-/// `t`'s user and system time in microseconds, as reported: never below
-/// what was reported before (`calcru1`).
-pub(crate) fn thread_times(t: &sched::Thread) -> (u64, u64) {
-    let us = crate::time::ticks_to_ns(t.runtime()) / 1000;
-    let (user, sys) = crate::statclock::split_runtime(us, t.stat_ticks());
-    t.monotonic_times(user, sys, us)
-}
-
-/// A thread's usage: its run time divided into user and system time by
-/// its statistics ticks (`calcru`), its context switches, faults and
-/// signals.
-fn thread_usage(t: &sched::Thread) -> Usage {
-    let (user, sys) = thread_times(t);
-    let (nvcsw, nivcsw) = t.context_switches();
-    Usage {
-        utime_us: user,
-        stime_us: sys,
-        maxrss_kb: 0,
-        nvcsw,
-        nivcsw,
-        tallies: t.tallies(),
-        io: [0; 4],
-    }
-}
-
-/// What `p`'s threads used, those gone included (as last reported when
-/// they left, `ruxagg`).
-pub(crate) fn process_usage(p: &Process) -> Usage {
-    let mut u = Usage::default();
-    p.each_thread(|t| {
-        if let Some(s) = t.sched() {
-            u.add(&thread_usage(&s));
-        }
-        true
-    });
-    let (user, sys) = p.dead_times();
-    u.utime_us += user;
-    u.stime_us += sys;
-    let (nvcsw, nivcsw) = p.dead_switches();
-    u.nvcsw += nvcsw;
-    u.nivcsw += nivcsw;
-    for (a, b) in u.tallies.iter_mut().zip(p.dead_tallies()) {
-        *a += b;
-    }
-    for (a, c) in u.io.iter_mut().zip(&p.io_counts) {
-        *a += c.load(core::sync::atomic::Ordering::Relaxed);
-    }
-    u
-}
-
-/// `getrusage(who)` for the current thread `t` of `p` (`kern_getrusage`):
-/// the process's own use, its reaped children's, or the thread's. The
-/// peak resident size is the one `kinfo_proc` reports.
-pub(crate) fn getrusage(
-    s: &Sleepable,
-    p: &Process,
-    t: &UserThread,
-    who: i32,
-) -> Result<Rusage, Errno> {
-    let mut u = match who {
-        RUSAGE_SELF => process_usage(p),
-        RUSAGE_CHILDREN => return Ok(p.child_usage.lock().rusage()),
-        RUSAGE_THREAD => t
-            .sched()
-            .map_or_else(Usage::default, |st| thread_usage(&st)),
-        _ => return Err(Errno::EINVAL),
-    };
-    let (_, resident, _) = space_sizes(s, p);
-    let kstacks = u64::try_from(p.thread_count()).unwrap_or(0) * crate::threads::STACK_PAGES;
-    u.maxrss_kb = i64::try_from(resident + kstacks).unwrap_or(i64::MAX) * 4;
-    Ok(u.rusage())
-}
-
-/// `p`'s child `c` was reaped: its exit usage, which holds its own
-/// children's, goes to `p`'s children's usage (`proc_reap`'s `ruadd`).
-pub(crate) fn reaped(p: &Process, c: &Process) {
-    let (u, _) = exit_usage(c);
-    p.child_usage.lock().add(&u);
-}
-
-/// What an exited `c` used, its reaped children's use included, as
-/// `exit1` adds `p_cru` into `p_ru` before the parent sees it; and what
-/// its reaped children used: `wait6`'s `__wrusage` (`wait_fill_wrusage`'s
-/// `wru_self` and `wru_children`). `wait4`'s rusage is the first.
-pub(crate) fn exit_usage(c: &Process) -> (Usage, Usage) {
-    let children = *c.child_usage.lock();
-    let mut own = process_usage(c);
-    own.add(&children);
-    (own, children)
 }
 
 /// `p`'s address space, as kinfo_proc counts it: the bytes it maps but
@@ -293,8 +148,22 @@ fn freebsd_priority(p: sched::Priority) -> u8 {
     }
 }
 
+/// The job counts (`ki_jobc`) one request has asked for, by group: counted
+/// for every process, a group would cost the square of its size.
+#[derive(Default)]
+struct JobCounts(BTreeMap<i32, i16>);
+
+impl JobCounts {
+    fn of(&mut self, group: i32) -> i16 {
+        *self
+            .0
+            .entry(group)
+            .or_insert_with(|| i16::try_from(crate::proc::job_count(group)).unwrap_or(i16::MAX))
+    }
+}
+
 /// The process part of `p`'s `kinfo_proc` (`fill_kinfo_proc_only`).
-fn fill_process(s: &Sleepable, p: &Process, k: &mut KinfoProc) {
+fn fill_process(s: &Sleepable, p: &Process, jobs: &mut JobCounts, k: &mut KinfoProc) {
     k.ki_pid = p.pid();
     k.ki_ppid = p.ppid();
     k.ki_pgid = p.pgid();
@@ -302,6 +171,8 @@ fn fill_process(s: &Sleepable, p: &Process, k: &mut KinfoProc) {
     k.ki_tdev = NODEV;
     k.ki_tdev_freebsd11 = u32::MAX;
     k.ki_numthreads = i32::try_from(p.thread_count()).unwrap_or(i32::MAX);
+    k.ki_jobc = jobs.of(k.ki_pgid);
+    k.ki_fibnum = i32::from(p.fib.load(core::sync::atomic::Ordering::Relaxed));
     (k.ki_reaper, k.ki_reapsubtree) = crate::proc::reaper_of(p.pid());
     k.ki_flag = P_INMEM;
     {
@@ -534,9 +405,15 @@ fn aggregate_pctcpu(p: &Process) -> u32 {
 }
 
 /// `p` as `struct kinfo_proc`, with thread `t`'s part.
-fn fill(s: &Sleepable, p: &Process, t: Option<&UserThread>, per_thread: bool) -> KinfoProc {
+fn fill(
+    s: &Sleepable,
+    p: &Process,
+    jobs: &mut JobCounts,
+    t: Option<&UserThread>,
+    per_thread: bool,
+) -> KinfoProc {
     let mut k = KinfoProc::default();
-    fill_process(s, p, &mut k);
+    fill_process(s, p, jobs, &mut k);
     if let Some(t) = t {
         fill_thread(p, t, per_thread, &mut k);
     } else {
@@ -556,12 +433,8 @@ fn fill(s: &Sleepable, p: &Process, t: Option<&UserThread>, per_thread: bool) ->
 #[allow(dead_code, reason = "for core dumps' notes")]
 pub(crate) fn proc_entries(s: &Sleepable, p: &Process, per_thread: bool) -> Vec<u8> {
     let mut out = Vec::new();
-    entries(s, &mut out, p, per_thread);
-    out
-}
-
-fn entries(s: &Sleepable, out: &mut Vec<u8>, p: &Process, per_thread: bool) {
     proc_entries_to(s, p, per_thread, &mut |b| out.extend_from_slice(b));
+    out
 }
 
 /// As [`proc_entries`], each `kinfo_proc` given to `emit` as it is made.
@@ -571,16 +444,34 @@ pub(crate) fn proc_entries_to(
     per_thread: bool,
     emit: &mut dyn FnMut(&[u8]),
 ) {
+    entries(s, p, &mut JobCounts::default(), per_thread, emit);
+}
+
+fn entries(
+    s: &Sleepable,
+    p: &Process,
+    jobs: &mut JobCounts,
+    per_thread: bool,
+    emit: &mut dyn FnMut(&[u8]),
+) {
     let threads = if per_thread {
         p.threads()
     } else {
         p.first_thread().into_iter().collect()
     };
     if threads.is_empty() {
-        emit(crate::uaccess::bytes_of(&fill(s, p, None, per_thread)));
+        emit(crate::uaccess::bytes_of(&fill(
+            s, p, jobs, None, per_thread,
+        )));
     }
     for t in &threads {
-        emit(crate::uaccess::bytes_of(&fill(s, p, Some(t), per_thread)));
+        emit(crate::uaccess::bytes_of(&fill(
+            s,
+            p,
+            jobs,
+            Some(t),
+            per_thread,
+        )));
     }
 }
 
@@ -595,8 +486,11 @@ fn select(out: &mut Vec<u8>, per_thread: bool, keep: impl Fn(&Process) -> bool) 
     // Only what the caller may see (`p_cansee`).
     let me = Process::current();
     let visible = |p: &Process| me.as_ref().is_none_or(|me| me.can_see(p).is_ok());
+    let mut jobs = JobCounts::default();
     for p in procs.iter().filter(|p| keep(p) && visible(p)) {
-        entries(&s, out, p, per_thread);
+        entries(&s, p, &mut jobs, per_thread, &mut |b| {
+            out.extend_from_slice(b);
+        });
     }
 }
 
@@ -734,7 +628,7 @@ pub(crate) fn init(s: &Sleepable) {
                 // SAFETY: a sysctl handler runs in the thread that made the request,
                 // holding no spin lock, and the token stays a local of the handler.
                 let s = unsafe { sleepable() };
-                entries(&s, out, &p, td);
+                proc_entries_to(&s, &p, td, &mut |b| out.extend_from_slice(b));
                 Ok(())
             }),
             (select::PGRP, "pgrp", |r, td, out| {

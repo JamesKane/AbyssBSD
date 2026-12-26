@@ -23,10 +23,6 @@ use sync::SpinLock;
 
 use crate::softclock::Callout;
 
-// SAFETY: `struct splice` is integers, its alignment pad an explicit
-// field, and a `timeval` (two integers), with no padding.
-unsafe impl crate::uaccess::Plain for abi::socket::Splice {}
-
 static WORK: WaitQueue = WaitQueue::new();
 
 fn wake_worker() {

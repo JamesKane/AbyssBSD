@@ -4,11 +4,13 @@
 
 use crate::layout::{Arches, ConstValue};
 
-/// `fsid_t`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Fsid {
-    pub val: [i32; 2],
+plain::plain! {
+    /// `fsid_t`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Fsid {
+        pub val: [i32; 2],
+    }
 }
 
 /// `struct fid`: a file system's own part of a file handle.
@@ -69,34 +71,36 @@ pub const MNAMELEN: usize = 1024;
 /// `STATFS_VERSION`.
 pub const STATFS_VERSION: u32 = 0x2014_0518;
 
-/// `struct statfs`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Statfs {
-    pub f_version: u32,
-    pub f_type: u32,
-    pub f_flags: u64,
-    pub f_bsize: u64,
-    pub f_iosize: u64,
-    pub f_blocks: u64,
-    pub f_bfree: u64,
-    pub f_bavail: i64,
-    pub f_files: u64,
-    pub f_ffree: i64,
-    pub f_syncwrites: u64,
-    pub f_asyncwrites: u64,
-    pub f_syncreads: u64,
-    pub f_asyncreads: u64,
-    pub f_nvnodelistsize: u32,
-    pub f_spare0: u32,
-    pub f_spare: [u64; 9],
-    pub f_namemax: u32,
-    pub f_owner: u32,
-    pub f_fsid: Fsid,
-    pub f_charspare: [u8; 80],
-    pub f_fstypename: [u8; MFSNAMELEN],
-    pub f_mntfromname: [u8; MNAMELEN],
-    pub f_mntonname: [u8; MNAMELEN],
+plain::plain! {
+    /// `struct statfs`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Statfs {
+        pub f_version: u32,
+        pub f_type: u32,
+        pub f_flags: u64,
+        pub f_bsize: u64,
+        pub f_iosize: u64,
+        pub f_blocks: u64,
+        pub f_bfree: u64,
+        pub f_bavail: i64,
+        pub f_files: u64,
+        pub f_ffree: i64,
+        pub f_syncwrites: u64,
+        pub f_asyncwrites: u64,
+        pub f_syncreads: u64,
+        pub f_asyncreads: u64,
+        pub f_nvnodelistsize: u32,
+        pub f_spare0: u32,
+        pub f_spare: [u64; 9],
+        pub f_namemax: u32,
+        pub f_owner: u32,
+        pub f_fsid: Fsid,
+        pub f_charspare: [u8; 80],
+        pub f_fstypename: [u8; MFSNAMELEN],
+        pub f_mntfromname: [u8; MNAMELEN],
+        pub f_mntonname: [u8; MNAMELEN],
+    }
 }
 
 impl Default for Statfs {
@@ -130,20 +134,22 @@ impl Default for Statfs {
     }
 }
 
-/// `struct xvfsconf`: one configured file system type, as `vfs.conflist`
-/// (and so `getvfsbyname` and `lsvfs`) reports it. The pointers are
-/// exported as null.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Xvfsconf {
-    pub vfc_vfsops: u64,
-    pub vfc_name: [u8; MFSNAMELEN],
-    pub vfc_typenum: i32,
-    /// How many of this type are mounted.
-    pub vfc_refcount: i32,
-    pub vfc_flags: i32,
-    pub _pad: [u8; 4],
-    pub vfc_next: u64,
+plain::plain! {
+    /// `struct xvfsconf`: one configured file system type, as `vfs.conflist`
+    /// (and so `getvfsbyname` and `lsvfs`) reports it. The pointers are
+    /// exported as null.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Xvfsconf {
+        pub vfc_vfsops: u64,
+        pub vfc_name: [u8; MFSNAMELEN],
+        pub vfc_typenum: i32,
+        /// How many of this type are mounted.
+        pub vfc_refcount: i32,
+        pub vfc_flags: i32,
+        pub _pad: [u8; 4],
+        pub vfc_next: u64,
+    }
 }
 
 /// `vfc_flags` values.
@@ -203,50 +209,56 @@ pub const MNT_FORCE: u64 = 0x0008_0000;
 /// `unmount`: the path is `FSID:<val0>:<val1>`.
 pub const MNT_BYFSID: u64 = 0x0800_0000;
 
-/// `struct oexport_args`, the export information the old `mount(2)`
-/// arguments carry: kept whole, never read (no file system here exports).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OexportArgs {
-    pub ex_flags: i32,
-    pub ex_root: u32,
-    /// `struct xucred ex_anon` and the address, mask, and index-file
-    /// fields after it.
-    pub rest: [u64; 16],
+plain::plain! {
+    /// `struct oexport_args`, the export information the old `mount(2)`
+    /// arguments carry: kept whole, never read (no file system here exports).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct OexportArgs {
+        pub ex_flags: i32,
+        pub ex_root: u32,
+        /// `struct xucred ex_anon` and the address, mask, and index-file
+        /// fields after it.
+        pub rest: [u64; 16],
+    }
 }
 
-/// `struct ufs_args`: UFS's arguments to the old `mount(2)`
-/// (`ffs_cmount`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UfsArgs {
-    /// The device's path.
-    pub fspec: u64,
-    pub export: OexportArgs,
+plain::plain! {
+    /// `struct ufs_args`: UFS's arguments to the old `mount(2)`
+    /// (`ffs_cmount`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct UfsArgs {
+        /// The device's path.
+        pub fspec: u64,
+        pub export: OexportArgs,
+    }
 }
 
-/// `struct msdosfs_args`: msdosfs's arguments to the old `mount(2)`
-/// (`msdosfs_cmount`). The kernel's own (its header shows it only under
-/// `_KERNEL`), so `abi-check` cannot see it; its size is pinned below.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MsdosfsArgs {
-    pub fspec: u64,
-    pub export: OexportArgs,
-    pub uid: u32,
-    pub gid: u32,
-    pub mask: u16,
-    pub _pad0: u16,
-    /// `MSDOSFSMNT_*`.
-    pub flags: i32,
-    pub unused1: i32,
-    pub unused2: [u16; 128],
-    pub _pad1: u32,
-    pub cs_win: u64,
-    pub cs_dos: u64,
-    pub cs_local: u64,
-    pub dirmask: u16,
-    pub _pad2: [u16; 3],
+plain::plain! {
+    /// `struct msdosfs_args`: msdosfs's arguments to the old `mount(2)`
+    /// (`msdosfs_cmount`). The kernel's own (its header shows it only under
+    /// `_KERNEL`), so `abi-check` cannot see it; its size is pinned below.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct MsdosfsArgs {
+        pub fspec: u64,
+        pub export: OexportArgs,
+        pub uid: u32,
+        pub gid: u32,
+        pub mask: u16,
+        pub _pad0: u16,
+        /// `MSDOSFSMNT_*`.
+        pub flags: i32,
+        pub unused1: i32,
+        pub unused2: [u16; 128],
+        pub _pad1: u32,
+        pub cs_win: u64,
+        pub cs_dos: u64,
+        pub cs_local: u64,
+        pub dirmask: u16,
+        pub _pad2: [u16; 3],
+    }
 }
 const _: () =
     assert!(size_of::<MsdosfsArgs>() == 456 && core::mem::offset_of!(MsdosfsArgs, dirmask) == 448);

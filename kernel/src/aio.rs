@@ -63,11 +63,7 @@ use crate::fs::file::{File, FileKind};
 use crate::fs::uio::UserIo;
 use crate::mm::space::AddressSpace;
 use crate::proc::Process;
-use crate::uaccess::{Plain, UserPtr};
-
-// SAFETY: integers and a `sigevent`, the padding explicit fields; any
-// bits valid.
-unsafe impl Plain for Aiocb {}
+use crate::uaccess::UserPtr;
 
 /// `MAX_AIO_PROCS`, `TARGET_AIO_PROCS`, ... (sys/aio.h, vfs_aio.c).
 static ENABLE_UNSAFE: AtomicI32 = AtomicI32::new(0);

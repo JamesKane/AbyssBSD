@@ -31,111 +31,115 @@ pub const KINFO_PROC_SIZE: usize = 1088;
 /// `ki_structsize`'s value: the size, as the `int` it is stored in.
 const STRUCTSIZE: i32 = 1088;
 
-/// `struct priority`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Priority {
-    pub pri_class: u8,
-    pub pri_level: u8,
-    pub pri_native: u8,
-    pub pri_user: u8,
+plain::plain! {
+    /// `struct priority`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Priority {
+        pub pri_class: u8,
+        pub pri_level: u8,
+        pub pri_native: u8,
+        pub pri_user: u8,
+    }
 }
 
-/// `struct kinfo_proc`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KinfoProc {
-    pub ki_structsize: i32,
-    pub ki_layout: i32,
-    pub ki_args: u64,
-    pub ki_paddr: u64,
-    pub ki_addr: u64,
-    pub ki_tracep: u64,
-    pub ki_textvp: u64,
-    pub ki_fd: u64,
-    pub ki_vmspace: u64,
-    pub ki_wchan: u64,
-    pub ki_pid: i32,
-    pub ki_ppid: i32,
-    pub ki_pgid: i32,
-    pub ki_tpgid: i32,
-    pub ki_sid: i32,
-    pub ki_tsid: i32,
-    pub ki_jobc: i16,
-    pub ki_spare_short1: i16,
-    pub ki_tdev_freebsd11: u32,
-    pub ki_siglist: Sigset,
-    pub ki_sigmask: Sigset,
-    pub ki_sigignore: Sigset,
-    pub ki_sigcatch: Sigset,
-    pub ki_uid: u32,
-    pub ki_ruid: u32,
-    pub ki_svuid: u32,
-    pub ki_rgid: u32,
-    pub ki_svgid: u32,
-    pub ki_ngroups: i16,
-    pub ki_spare_short2: i16,
-    pub ki_groups: [u32; KI_NGROUPS],
-    pub ki_size: u64,
-    pub ki_rssize: i64,
-    pub ki_swrss: i64,
-    pub ki_tsize: i64,
-    pub ki_dsize: i64,
-    pub ki_ssize: i64,
-    pub ki_xstat: u16,
-    pub ki_acflag: u16,
-    pub ki_pctcpu: u32,
-    pub ki_estcpu: u32,
-    pub ki_slptime: u32,
-    pub ki_swtime: u32,
-    pub ki_cow: u32,
-    pub ki_runtime: u64,
-    pub ki_start: Timeval,
-    pub ki_childtime: Timeval,
-    pub ki_flag: i64,
-    pub ki_kiflag: i64,
-    pub ki_traceflag: i32,
-    pub ki_stat: u8,
-    pub ki_nice: i8,
-    pub ki_lock: u8,
-    pub ki_rqindex: u8,
-    pub ki_oncpu_old: u8,
-    pub ki_lastcpu_old: u8,
-    pub ki_tdname: [u8; TDNAMLEN + 1],
-    pub ki_wmesg: [u8; WMESGLEN + 1],
-    pub ki_login: [u8; LOGNAMELEN + 1],
-    pub ki_lockname: [u8; LOCKNAMELEN + 1],
-    pub ki_comm: [u8; COMMLEN + 1],
-    pub ki_emul: [u8; KI_EMULNAMELEN + 1],
-    pub ki_loginclass: [u8; LOGINCLASSLEN + 1],
-    pub ki_moretdname: [u8; MAXCOMLEN - TDNAMLEN + 1],
-    pub ki_sparestrings: [u8; 38],
-    pub ki_spareints: [i32; KI_NSPARE_INT],
-    pub ki_reaper: i32,
-    pub ki_reapsubtree: i32,
-    pub ki_tdev: u64,
-    pub ki_oncpu: i32,
-    pub ki_lastcpu: i32,
-    pub ki_tracer: i32,
-    pub ki_flag2: i32,
-    pub ki_fibnum: i32,
-    pub ki_cr_flags: u32,
-    pub ki_jid: i32,
-    pub ki_numthreads: i32,
-    pub ki_tid: i32,
-    pub ki_pri: Priority,
-    pub ki_rusage: Rusage,
-    pub ki_rusage_ch: Rusage,
-    pub ki_pcb: u64,
-    pub ki_kstack: u64,
-    pub ki_udata: u64,
-    pub ki_tdaddr: u64,
-    pub ki_pd: u64,
-    pub ki_uerrmsg: u64,
-    pub ki_spareptrs: [u64; KI_NSPARE_PTR],
-    pub ki_sparelongs: [i64; KI_NSPARE_LONG],
-    pub ki_sflag: i64,
-    pub ki_tdflags: i64,
+plain::plain! {
+    /// `struct kinfo_proc`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct KinfoProc {
+        pub ki_structsize: i32,
+        pub ki_layout: i32,
+        pub ki_args: u64,
+        pub ki_paddr: u64,
+        pub ki_addr: u64,
+        pub ki_tracep: u64,
+        pub ki_textvp: u64,
+        pub ki_fd: u64,
+        pub ki_vmspace: u64,
+        pub ki_wchan: u64,
+        pub ki_pid: i32,
+        pub ki_ppid: i32,
+        pub ki_pgid: i32,
+        pub ki_tpgid: i32,
+        pub ki_sid: i32,
+        pub ki_tsid: i32,
+        pub ki_jobc: i16,
+        pub ki_spare_short1: i16,
+        pub ki_tdev_freebsd11: u32,
+        pub ki_siglist: Sigset,
+        pub ki_sigmask: Sigset,
+        pub ki_sigignore: Sigset,
+        pub ki_sigcatch: Sigset,
+        pub ki_uid: u32,
+        pub ki_ruid: u32,
+        pub ki_svuid: u32,
+        pub ki_rgid: u32,
+        pub ki_svgid: u32,
+        pub ki_ngroups: i16,
+        pub ki_spare_short2: i16,
+        pub ki_groups: [u32; KI_NGROUPS],
+        pub ki_size: u64,
+        pub ki_rssize: i64,
+        pub ki_swrss: i64,
+        pub ki_tsize: i64,
+        pub ki_dsize: i64,
+        pub ki_ssize: i64,
+        pub ki_xstat: u16,
+        pub ki_acflag: u16,
+        pub ki_pctcpu: u32,
+        pub ki_estcpu: u32,
+        pub ki_slptime: u32,
+        pub ki_swtime: u32,
+        pub ki_cow: u32,
+        pub ki_runtime: u64,
+        pub ki_start: Timeval,
+        pub ki_childtime: Timeval,
+        pub ki_flag: i64,
+        pub ki_kiflag: i64,
+        pub ki_traceflag: i32,
+        pub ki_stat: u8,
+        pub ki_nice: i8,
+        pub ki_lock: u8,
+        pub ki_rqindex: u8,
+        pub ki_oncpu_old: u8,
+        pub ki_lastcpu_old: u8,
+        pub ki_tdname: [u8; TDNAMLEN + 1],
+        pub ki_wmesg: [u8; WMESGLEN + 1],
+        pub ki_login: [u8; LOGNAMELEN + 1],
+        pub ki_lockname: [u8; LOCKNAMELEN + 1],
+        pub ki_comm: [u8; COMMLEN + 1],
+        pub ki_emul: [u8; KI_EMULNAMELEN + 1],
+        pub ki_loginclass: [u8; LOGINCLASSLEN + 1],
+        pub ki_moretdname: [u8; MAXCOMLEN - TDNAMLEN + 1],
+        pub ki_sparestrings: [u8; 38],
+        pub ki_spareints: [i32; KI_NSPARE_INT],
+        pub ki_reaper: i32,
+        pub ki_reapsubtree: i32,
+        pub ki_tdev: u64,
+        pub ki_oncpu: i32,
+        pub ki_lastcpu: i32,
+        pub ki_tracer: i32,
+        pub ki_flag2: i32,
+        pub ki_fibnum: i32,
+        pub ki_cr_flags: u32,
+        pub ki_jid: i32,
+        pub ki_numthreads: i32,
+        pub ki_tid: i32,
+        pub ki_pri: Priority,
+        pub ki_rusage: Rusage,
+        pub ki_rusage_ch: Rusage,
+        pub ki_pcb: u64,
+        pub ki_kstack: u64,
+        pub ki_udata: u64,
+        pub ki_tdaddr: u64,
+        pub ki_pd: u64,
+        pub ki_uerrmsg: u64,
+        pub ki_spareptrs: [u64; KI_NSPARE_PTR],
+        pub ki_sparelongs: [i64; KI_NSPARE_LONG],
+        pub ki_sflag: i64,
+        pub ki_tdflags: i64,
+    }
 }
 
 impl Default for KinfoProc {
@@ -655,28 +659,31 @@ const fn c(c_name: &'static str, header: &'static str, value: i64) -> ConstValue
 /// `PATH_MAX`: the paths records end in.
 pub const PATH_MAX: usize = 1024;
 
-/// `struct kinfo_file`'s fixed part and its per-type part `U` (one of the
-/// `kf_un` union's members, each padded to the union's 304 bytes), as
-/// `kern.proc.filedesc` and `F_KINFO` return it (`sys/user.h`). A record
-/// is cut after its path's NUL and rounded up to 8 bytes, its
-/// `kf_structsize` saying how long it is (`pack_kinfo`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KinfoFile<U> {
-    pub kf_structsize: i32,
-    pub kf_type: i32,
-    pub kf_fd: i32,
-    pub kf_ref_count: i32,
-    pub kf_flags: i32,
-    pub kf_pad0: i32,
-    pub kf_offset: i64,
-    pub kf_un: U,
-    pub kf_status: u16,
-    pub kf_pad1: u16,
-    pub _kf_ispare0: i32,
-    pub kf_cap_rights: crate::capsicum::CapRights,
-    pub _kf_cap_spare: u64,
-    pub kf_path: [u8; PATH_MAX],
+plain::plain! {
+    for [KfFile, KfSock, KfPipe, KfPts, KfProc, KfEventfd, KfInotify, KfTimerfd, KfJail, KfKqueue, KfNone]
+    /// `struct kinfo_file`'s fixed part and its per-type part `U` (one of the
+    /// `kf_un` union's members, each padded to the union's 304 bytes), as
+    /// `kern.proc.filedesc` and `F_KINFO` return it (`sys/user.h`). A record
+    /// is cut after its path's NUL and rounded up to 8 bytes, its
+    /// `kf_structsize` saying how long it is (`pack_kinfo`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct KinfoFile<U> {
+        pub kf_structsize: i32,
+        pub kf_type: i32,
+        pub kf_fd: i32,
+        pub kf_ref_count: i32,
+        pub kf_flags: i32,
+        pub kf_pad0: i32,
+        pub kf_offset: i64,
+        pub kf_un: U,
+        pub kf_status: u16,
+        pub kf_pad1: u16,
+        pub _kf_ispare0: i32,
+        pub kf_cap_rights: crate::capsicum::CapRights,
+        pub _kf_cap_spare: u64,
+        pub kf_path: [u8; PATH_MAX],
+    }
 }
 
 /// `KINFO_FILE_SIZE`.
@@ -710,22 +717,24 @@ impl<U: Default> Default for KinfoFile<U> {
 /// A `struct sockaddr_storage`, as bytes.
 pub type SockaddrStorage = [u8; 128];
 
-/// `kf_un.kf_sock`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KfSock {
-    pub kf_sock_sendq: u32,
-    pub kf_sock_domain0: i32,
-    pub kf_sock_type0: i32,
-    pub kf_sock_protocol0: i32,
-    pub kf_sa_local: SockaddrStorage,
-    pub kf_sa_peer: SockaddrStorage,
-    pub kf_sock_pcb: u64,
-    pub kf_sock_inpcb: u64,
-    pub kf_sock_unpconn: u64,
-    pub kf_sock_snd_sb_state: u16,
-    pub kf_sock_rcv_sb_state: u16,
-    pub kf_sock_recvq: u32,
+plain::plain! {
+    /// `kf_un.kf_sock`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct KfSock {
+        pub kf_sock_sendq: u32,
+        pub kf_sock_domain0: i32,
+        pub kf_sock_type0: i32,
+        pub kf_sock_protocol0: i32,
+        pub kf_sa_local: SockaddrStorage,
+        pub kf_sa_peer: SockaddrStorage,
+        pub kf_sock_pcb: u64,
+        pub kf_sock_inpcb: u64,
+        pub kf_sock_unpconn: u64,
+        pub kf_sock_snd_sb_state: u16,
+        pub kf_sock_rcv_sb_state: u16,
+        pub kf_sock_recvq: u32,
+    }
 }
 
 impl Default for KfSock {
@@ -747,23 +756,25 @@ impl Default for KfSock {
     }
 }
 
-/// `kf_un.kf_file`: vnodes (and FIFOs, devices).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfFile {
-    pub kf_file_type: i32,
-    pub kf_spareint: [i32; 3],
-    pub kf_spareint64: [u64; 29],
-    pub kf_file_nlink: u64,
-    pub kf_file_fsid: u64,
-    pub kf_file_rdev: u64,
-    pub kf_file_fileid: u64,
-    pub kf_file_size: u64,
-    pub kf_file_fsid_freebsd11: u32,
-    pub kf_file_rdev_freebsd11: u32,
-    pub kf_file_mode: u16,
-    pub kf_file_pad0: u16,
-    pub kf_file_pad1: u32,
+plain::plain! {
+    /// `kf_un.kf_file`: vnodes (and FIFOs, devices).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfFile {
+        pub kf_file_type: i32,
+        pub kf_spareint: [i32; 3],
+        pub kf_spareint64: [u64; 29],
+        pub kf_file_nlink: u64,
+        pub kf_file_fsid: u64,
+        pub kf_file_rdev: u64,
+        pub kf_file_fileid: u64,
+        pub kf_file_size: u64,
+        pub kf_file_fsid_freebsd11: u32,
+        pub kf_file_rdev_freebsd11: u32,
+        pub kf_file_mode: u16,
+        pub kf_file_pad0: u16,
+        pub kf_file_pad1: u32,
+    }
 }
 
 /// `kf_un.kf_sem` (POSIX semaphores; padded to the union's size).
@@ -777,106 +788,113 @@ pub struct KfSem {
     pub _pad: [u16; 13],
 }
 
-/// `kf_un.kf_pipe`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfPipe {
-    pub kf_spareint: [u32; 4],
-    pub kf_spareint64: [u64; 32],
-    pub kf_pipe_addr: u64,
-    pub kf_pipe_peer: u64,
-    pub kf_pipe_buffer_cnt: u32,
-    pub kf_pipe_buffer_in: u32,
-    pub kf_pipe_buffer_out: u32,
-    pub kf_pipe_buffer_size: u32,
+plain::plain! {
+    /// `kf_un.kf_pipe`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfPipe {
+        pub kf_spareint: [u32; 4],
+        pub kf_spareint64: [u64; 32],
+        pub kf_pipe_addr: u64,
+        pub kf_pipe_peer: u64,
+        pub kf_pipe_buffer_cnt: u32,
+        pub kf_pipe_buffer_in: u32,
+        pub kf_pipe_buffer_out: u32,
+        pub kf_pipe_buffer_size: u32,
+    }
 }
 
-/// `kf_un.kf_pts`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfPts {
-    pub kf_spareint: [u32; 4],
-    pub kf_spareint64: [u64; 32],
-    pub kf_pts_dev_freebsd11: u32,
-    pub kf_pts_pad0: u32,
-    pub kf_pts_dev: u64,
-    pub kf_pts_pad1: [u32; 4],
+plain::plain! {
+    /// `kf_un.kf_pts`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfPts {
+        pub kf_spareint: [u32; 4],
+        pub kf_spareint64: [u64; 32],
+        pub kf_pts_dev_freebsd11: u32,
+        pub kf_pts_pad0: u32,
+        pub kf_pts_dev: u64,
+        pub kf_pts_pad1: [u32; 4],
+    }
 }
 
-/// `kf_un.kf_proc` (process descriptors; padded).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfProc {
-    pub kf_spareint: [u32; 4],
-    pub kf_spareint64: [u64; 32],
-    pub kf_pid: i32,
-    pub _pad: [u32; 7],
+plain::plain! {
+    /// `kf_un.kf_proc` (process descriptors; padded).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfProc {
+        pub kf_spareint: [u32; 4],
+        pub kf_spareint64: [u64; 32],
+        pub kf_pid: i32,
+        pub _pad: [u32; 7],
+    }
 }
 
-/// `kf_un.kf_eventfd` (padded).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfEventfd {
-    pub kf_eventfd_value: u64,
-    pub kf_eventfd_flags: u32,
-    pub kf_eventfd_spareint: [u32; 3],
-    pub kf_eventfd_addr: u64,
-    pub _pad: KfPad<34>,
+plain::plain! {
+    /// `kf_un.kf_eventfd` (padded).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfEventfd {
+        pub kf_eventfd_value: u64,
+        pub kf_eventfd_flags: u32,
+        pub kf_eventfd_spareint: [u32; 3],
+        pub kf_eventfd_addr: u64,
+        pub _pad: plain::Padding<34>,
+    }
 }
 
-/// `kf_un.kf_inotify` (padded).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfInotify {
-    pub kf_inotify_npending: u64,
-    pub kf_inotify_nbpending: u64,
-    pub _pad: KfPad<36>,
+plain::plain! {
+    /// `kf_un.kf_inotify` (padded).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfInotify {
+        pub kf_inotify_npending: u64,
+        pub kf_inotify_nbpending: u64,
+        pub _pad: plain::Padding<36>,
+    }
 }
 
-/// `kf_un.kf_timerfd` (padded).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfTimerfd {
-    pub kf_timerfd_clockid: u32,
-    pub kf_timerfd_flags: u32,
-    pub kf_timerfd_addr: u64,
-    pub _pad: KfPad<36>,
+plain::plain! {
+    /// `kf_un.kf_timerfd` (padded).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfTimerfd {
+        pub kf_timerfd_clockid: u32,
+        pub kf_timerfd_flags: u32,
+        pub kf_timerfd_addr: u64,
+        pub _pad: plain::Padding<36>,
+    }
 }
 
-/// `kf_un.kf_jail` (padded).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfJail {
-    pub kf_jid: i32,
-    pub _pad0: u32,
-    pub _pad: KfPad<37>,
+plain::plain! {
+    /// `kf_un.kf_jail` (padded).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfJail {
+        pub kf_jid: i32,
+        pub _pad0: u32,
+        pub _pad: plain::Padding<37>,
+    }
 }
 
-/// `kf_un.kf_kqueue` (padded).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfKqueue {
-    pub kf_kqueue_addr: u64,
-    pub kf_kqueue_count: i32,
-    pub kf_kqueue_state: i32,
-    pub _pad: KfPad<36>,
+plain::plain! {
+    /// `kf_un.kf_kqueue` (padded).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfKqueue {
+        pub kf_kqueue_addr: u64,
+        pub kf_kqueue_count: i32,
+        pub kf_kqueue_state: i32,
+        pub _pad: plain::Padding<36>,
+    }
 }
 
-/// No per-type part (`KF_TYPE_NONE`, `KF_TYPE_SHM`'s is in `kf_file`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KfNone {
-    pub _pad: KfPad<38>,
-}
-
-/// `N` words of padding, zero.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KfPad<const N: usize>(pub [u64; N]);
-
-impl<const N: usize> Default for KfPad<N> {
-    fn default() -> Self {
-        Self([0; N])
+plain::plain! {
+    /// No per-type part (`KF_TYPE_NONE`, `KF_TYPE_SHM`'s is in `kf_file`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KfNone {
+        pub _pad: plain::Padding<38>,
     }
 }
 
@@ -963,33 +981,35 @@ pub const KF_FLAG_EXEC: i32 = 0x0000_4000;
 /// `kf_status`.
 pub const KF_ATTR_VALID: u16 = 0x0001;
 
-/// `struct kinfo_vmentry` (`kern.proc.vmmap`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KinfoVmentry {
-    pub kve_structsize: i32,
-    pub kve_type: i32,
-    pub kve_start: u64,
-    pub kve_end: u64,
-    pub kve_offset: u64,
-    pub kve_vn_fileid: u64,
-    pub kve_vn_fsid_freebsd11: u32,
-    pub kve_flags: i32,
-    pub kve_resident: i32,
-    pub kve_private_resident: i32,
-    pub kve_protection: i32,
-    pub kve_ref_count: i32,
-    pub kve_shadow_count: i32,
-    pub kve_vn_type: i32,
-    pub kve_vn_size: u64,
-    pub kve_vn_rdev_freebsd11: u32,
-    pub kve_vn_mode: u16,
-    pub kve_status: u16,
-    /// `kve_vn_fsid` for a vnode, `kve_obj` otherwise.
-    pub kve_type_spec: u64,
-    pub kve_vn_rdev: u64,
-    pub _kve_ispare: [i32; 8],
-    pub kve_path: [u8; PATH_MAX],
+plain::plain! {
+    /// `struct kinfo_vmentry` (`kern.proc.vmmap`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct KinfoVmentry {
+        pub kve_structsize: i32,
+        pub kve_type: i32,
+        pub kve_start: u64,
+        pub kve_end: u64,
+        pub kve_offset: u64,
+        pub kve_vn_fileid: u64,
+        pub kve_vn_fsid_freebsd11: u32,
+        pub kve_flags: i32,
+        pub kve_resident: i32,
+        pub kve_private_resident: i32,
+        pub kve_protection: i32,
+        pub kve_ref_count: i32,
+        pub kve_shadow_count: i32,
+        pub kve_vn_type: i32,
+        pub kve_vn_size: u64,
+        pub kve_vn_rdev_freebsd11: u32,
+        pub kve_vn_mode: u16,
+        pub kve_status: u16,
+        /// `kve_vn_fsid` for a vnode, `kve_obj` otherwise.
+        pub kve_type_spec: u64,
+        pub kve_vn_rdev: u64,
+        pub _kve_ispare: [i32; 8],
+        pub kve_path: [u8; PATH_MAX],
+    }
 }
 
 /// `KINFO_VMENTRY_SIZE`.
@@ -1061,14 +1081,16 @@ pub const KVME_FLAG_USER_WIRED: i32 = 0x0000_0040;
 pub const KVME_FLAG_SYSVSHM: i32 = 0x0000_0080;
 pub const KVME_FLAG_POSIXSHM: i32 = 0x0000_0100;
 
-/// `struct kinfo_kstack` (`kern.proc.kstack`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KinfoKstack {
-    pub kkst_tid: i32,
-    pub kkst_state: i32,
-    pub kkst_trace: [u8; KKST_MAXLEN],
-    pub _kkst_ispare: [i32; 16],
+plain::plain! {
+    /// `struct kinfo_kstack` (`kern.proc.kstack`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct KinfoKstack {
+        pub kkst_tid: i32,
+        pub kkst_state: i32,
+        pub kkst_trace: [u8; KKST_MAXLEN],
+        pub _kkst_ispare: [i32; 16],
+    }
 }
 
 /// `KKST_MAXLEN` and `KINFO_KSTACK_SIZE`.
@@ -1093,32 +1115,36 @@ pub const KKST_STATE_STACKOK: i32 = 0;
 pub const KKST_STATE_SWAPPED: i32 = 1;
 pub const KKST_STATE_RUNNING: i32 = 2;
 
-/// `struct kinfo_sigtramp` (`kern.proc.sigtramp`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KinfoSigtramp {
-    pub ksigtramp_start: u64,
-    pub ksigtramp_end: u64,
-    pub ksigtramp_spare: [u64; 4],
+plain::plain! {
+    /// `struct kinfo_sigtramp` (`kern.proc.sigtramp`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KinfoSigtramp {
+        pub ksigtramp_start: u64,
+        pub ksigtramp_end: u64,
+        pub ksigtramp_spare: [u64; 4],
+    }
 }
 
-/// `struct kinfo_vm_layout` (`kern.proc.vm_layout`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct KinfoVmLayout {
-    pub kvm_min_user_addr: u64,
-    pub kvm_max_user_addr: u64,
-    pub kvm_text_addr: u64,
-    pub kvm_text_size: u64,
-    pub kvm_data_addr: u64,
-    pub kvm_data_size: u64,
-    pub kvm_stack_addr: u64,
-    pub kvm_stack_size: u64,
-    pub kvm_map_flags: i32,
-    pub _pad: i32,
-    pub kvm_shp_addr: u64,
-    pub kvm_shp_size: u64,
-    pub kvm_spare: [u64; 12],
+plain::plain! {
+    /// `struct kinfo_vm_layout` (`kern.proc.vm_layout`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct KinfoVmLayout {
+        pub kvm_min_user_addr: u64,
+        pub kvm_max_user_addr: u64,
+        pub kvm_text_addr: u64,
+        pub kvm_text_size: u64,
+        pub kvm_data_addr: u64,
+        pub kvm_data_size: u64,
+        pub kvm_stack_addr: u64,
+        pub kvm_stack_size: u64,
+        pub kvm_map_flags: i32,
+        pub _pad: i32,
+        pub kvm_shp_addr: u64,
+        pub kvm_shp_size: u64,
+        pub kvm_spare: [u64; 12],
+    }
 }
 
 /// `kvm_map_flags`.
@@ -1129,22 +1155,24 @@ pub const KMAP_FLAG_WXORX: i32 = 0x08;
 pub const KMAP_FLAG_ASLR_STACK: i32 = 0x10;
 pub const KMAP_FLAG_ASLR_SHARED_PAGE: i32 = 0x20;
 
-/// `struct kinfo_knote` (`kern.proc.kqueue`), with the vnode part of its
-/// union (the larger; a pipe's `knt_pipe_ino` is its first word).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KinfoKnote {
-    pub knt_kq_fd: i32,
-    pub _pad0: i32,
-    pub knt_event: crate::event::Kevent,
-    pub knt_status: i32,
-    pub knt_extdata: i32,
-    pub knt_spare0: [u64; 4],
-    pub knt_vnode_type: i32,
-    pub _pad1: i32,
-    pub knt_vnode_fsid: u64,
-    pub knt_vnode_fileid: u64,
-    pub knt_vnode_fullpath: [u8; PATH_MAX],
+plain::plain! {
+    /// `struct kinfo_knote` (`kern.proc.kqueue`), with the vnode part of its
+    /// union (the larger; a pipe's `knt_pipe_ino` is its first word).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct KinfoKnote {
+        pub knt_kq_fd: i32,
+        pub _pad0: i32,
+        pub knt_event: crate::event::Kevent,
+        pub knt_status: i32,
+        pub knt_extdata: i32,
+        pub knt_spare0: [u64; 4],
+        pub knt_vnode_type: i32,
+        pub _pad1: i32,
+        pub knt_vnode_fsid: u64,
+        pub knt_vnode_fileid: u64,
+        pub knt_vnode_fullpath: [u8; PATH_MAX],
+    }
 }
 
 impl Default for KinfoKnote {
@@ -1177,22 +1205,24 @@ pub const KNOTE_EXTDATA_NONE: i32 = 0;
 pub const KNOTE_EXTDATA_VNODE: i32 = 1;
 pub const KNOTE_EXTDATA_PIPE: i32 = 2;
 
-/// `struct kinfo_lockf` (`kern.lockf`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KinfoLockf {
-    pub kl_structsize: i32,
-    pub kl_rw: i32,
-    pub kl_type: i32,
-    pub kl_pid: i32,
-    pub kl_sysid: i32,
-    pub kl_pad0: i32,
-    pub kl_file_fsid: u64,
-    pub kl_file_rdev: u64,
-    pub kl_file_fileid: u64,
-    pub kl_start: i64,
-    pub kl_len: i64,
-    pub kl_path: [u8; PATH_MAX],
+plain::plain! {
+    /// `struct kinfo_lockf` (`kern.lockf`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct KinfoLockf {
+        pub kl_structsize: i32,
+        pub kl_rw: i32,
+        pub kl_type: i32,
+        pub kl_pid: i32,
+        pub kl_sysid: i32,
+        pub kl_pad0: i32,
+        pub kl_file_fsid: u64,
+        pub kl_file_rdev: u64,
+        pub kl_file_fileid: u64,
+        pub kl_start: i64,
+        pub kl_len: i64,
+        pub kl_path: [u8; PATH_MAX],
+    }
 }
 
 impl Default for KinfoLockf {
@@ -1221,45 +1251,51 @@ pub const KLOCKF_TYPE_FLOCK: i32 = 0x01;
 pub const KLOCKF_TYPE_PID: i32 = 0x02;
 pub const KLOCKF_TYPE_REMOTE: i32 = 0x03;
 
-/// `struct loadavg` (`vm.loadavg`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Loadavg {
-    pub ldavg: [u32; 3],
-    pub _pad: u32,
-    pub fscale: i64,
+plain::plain! {
+    /// `struct loadavg` (`vm.loadavg`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Loadavg {
+        pub ldavg: [u32; 3],
+        pub _pad: u32,
+        pub fscale: i64,
+    }
 }
 
-/// `struct vmtotal` (`vm.vmtotal`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Vmtotal {
-    pub t_vm: u64,
-    pub t_avm: u64,
-    pub t_rm: u64,
-    pub t_arm: u64,
-    pub t_vmshr: u64,
-    pub t_avmshr: u64,
-    pub t_rmshr: u64,
-    pub t_armshr: u64,
-    pub t_free: u64,
-    pub t_rq: i16,
-    pub t_dw: i16,
-    pub t_pw: i16,
-    pub t_sl: i16,
-    pub t_sw: i16,
-    pub t_pad: [u16; 3],
+plain::plain! {
+    /// `struct vmtotal` (`vm.vmtotal`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Vmtotal {
+        pub t_vm: u64,
+        pub t_avm: u64,
+        pub t_rm: u64,
+        pub t_arm: u64,
+        pub t_vmshr: u64,
+        pub t_avmshr: u64,
+        pub t_rmshr: u64,
+        pub t_armshr: u64,
+        pub t_free: u64,
+        pub t_rq: i16,
+        pub t_dw: i16,
+        pub t_pw: i16,
+        pub t_sl: i16,
+        pub t_sw: i16,
+        pub t_pad: [u16; 3],
+    }
 }
 
-/// `struct clockinfo` (`kern.clockrate`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Clockinfo {
-    pub hz: i32,
-    pub tick: i32,
-    pub spare: i32,
-    pub stathz: i32,
-    pub profhz: i32,
+plain::plain! {
+    /// `struct clockinfo` (`kern.clockrate`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Clockinfo {
+        pub hz: i32,
+        pub tick: i32,
+        pub spare: i32,
+        pub stathz: i32,
+        pub profhz: i32,
+    }
 }
 
 /// `TDF_*`: `ki_tdflags` bits `ps` reads.

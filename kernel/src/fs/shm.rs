@@ -159,7 +159,7 @@ impl Shm {
             ),
         });
         // Its mappings name it (`kern.proc.vmmap`).
-        crate::kinfo::vm::note_shm(&shm.object, &shm);
+        crate::mm::owner::note_shm(&shm.object, &shm);
         shm
     }
 

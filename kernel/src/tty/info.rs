@@ -141,7 +141,7 @@ pub(crate) fn status_line(sid: Option<i32>, pgrp: i32, at_column0: bool) -> Vec<
         (u64::from(pctcpu) * 10_000 + crate::statclock::FSCALE / 2) >> crate::statclock::FSHIFT;
     // SAFETY: called only by `Tty::info`, in thread context with no spin
     // lock held (see there); the token stays a local.
-    let s = unsafe { crate::kinfo::sleepable() };
+    let s = unsafe { sched::Sleepable::assume() };
     let rss_kb = if p.is_zombie() {
         0
     } else {
@@ -154,7 +154,7 @@ pub(crate) fn status_line(sid: Option<i32>, pgrp: i32, at_column0: bool) -> Vec<
             * 4
     };
     let real_us = crate::time::now_ns().saturating_sub(p.started()) / 1000;
-    let u = crate::kinfo::process_usage(p);
+    let u = crate::usage::process_usage(p);
     let comm = p.image().comm;
     let _ = write!(
         out,

@@ -72,5 +72,8 @@ Say in the report whether the merged tree was built or tested.
 
 Only when the owner asks, or agreed to it with the merge. First: `git -C .claude/worktrees/NAME status --short` is
 empty, `git branch --merged main` lists the branch, and nothing runs from there. Then
-`git worktree remove .claude/worktrees/NAME`. If git refuses, find out why rather than adding `--force`. Keep the
+`git worktree remove .claude/worktrees/NAME`. If git refuses, find out why rather than adding `--force`. "Working trees
+containing submodules cannot be removed" is the Otorongo checkout: `--force` is right once `git -C
+.claude/worktrees/NAME/desktop/otorongo` shows a clean `status`, no `stash list` and no commits in `log --branches HEAD
+--not --remotes`. Do not `submodule deinit`: that changes the configuration the main checkout shares. Keep the
 branch unless told otherwise, and delete your own `TMPDIR` and server mirror.

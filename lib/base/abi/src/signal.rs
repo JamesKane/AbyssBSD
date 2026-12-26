@@ -231,59 +231,67 @@ const fn c(c_name: &'static str, value: i64) -> ConstValue {
 /// Words in a `sigset_t` (`_SIG_WORDS`).
 pub const SIG_WORDS: usize = 4;
 
-/// `sigset_t`: one bit per signal, 128 signals.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sigset {
-    pub bits: [u32; SIG_WORDS],
+plain::plain! {
+    /// `sigset_t`: one bit per signal, 128 signals.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sigset {
+        pub bits: [u32; SIG_WORDS],
+    }
 }
 
-/// `struct sigaction`.
-///
-/// The handler is a union of two function pointers in C; here it is the raw
-/// user-space address, which also encodes `SIG_DFL` (0) and `SIG_IGN` (1).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sigaction {
-    pub sa_handler: u64,
-    pub sa_flags: i32,
-    pub sa_mask: Sigset,
-    /// The C struct's tail padding, explicit so copies never carry stray
-    /// kernel bytes.
-    pub _pad: u32,
+plain::plain! {
+    /// `struct sigaction`.
+    ///
+    /// The handler is a union of two function pointers in C; here it is the raw
+    /// user-space address, which also encodes `SIG_DFL` (0) and `SIG_IGN` (1).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sigaction {
+        pub sa_handler: u64,
+        pub sa_flags: i32,
+        pub sa_mask: Sigset,
+        /// The C struct's tail padding, explicit so copies never carry stray
+        /// kernel bytes.
+        pub _pad: u32,
+    }
 }
 
 const _: () = assert!(size_of::<Sigaction>() == 32);
 
-/// `siginfo_t`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Siginfo {
-    pub si_signo: i32,
-    pub si_errno: i32,
-    pub si_code: i32,
-    pub si_pid: i32,
-    pub si_uid: u32,
-    pub si_status: i32,
-    /// The faulting address, for a fault.
-    pub si_addr: u64,
-    /// `union sigval`, as its pointer member.
-    pub si_value: u64,
-    /// The `_reason` union: `si_trapno` (a fault's machine trap number),
-    /// `si_timerid`, and the rest.
-    pub si_trapno: i32,
-    pub _reason: [i32; 9],
+plain::plain! {
+    /// `siginfo_t`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Siginfo {
+        pub si_signo: i32,
+        pub si_errno: i32,
+        pub si_code: i32,
+        pub si_pid: i32,
+        pub si_uid: u32,
+        pub si_status: i32,
+        /// The faulting address, for a fault.
+        pub si_addr: u64,
+        /// `union sigval`, as its pointer member.
+        pub si_value: u64,
+        /// The `_reason` union: `si_trapno` (a fault's machine trap number),
+        /// `si_timerid`, and the rest.
+        pub si_trapno: i32,
+        pub _reason: [i32; 9],
+    }
 }
 
-/// `stack_t`: an alternate signal stack.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StackT {
-    pub ss_sp: u64,
-    pub ss_size: u64,
-    pub ss_flags: i32,
-    /// The C struct's tail padding.
-    pub _pad: u32,
+plain::plain! {
+    /// `stack_t`: an alternate signal stack.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct StackT {
+        pub ss_sp: u64,
+        pub ss_size: u64,
+        pub ss_flags: i32,
+        /// The C struct's tail padding.
+        pub _pad: u32,
+    }
 }
 
 impl Sigset {

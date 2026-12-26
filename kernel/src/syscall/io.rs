@@ -27,12 +27,7 @@ use crate::fs::file::{File, FileKind};
 use crate::fs::pipe;
 use crate::fs::uio::UserIo;
 use crate::proc::Process;
-use crate::uaccess::{self, Plain, UserPtr};
-
-// SAFETY: integers and timespecs, padding explicit (`abi-check`).
-unsafe impl Plain for Stat {}
-// SAFETY: integers and byte arrays, no padding (`abi-check`).
-unsafe impl Plain for Statfs {}
+use crate::uaccess::{self, UserPtr};
 
 /// The most one transfer moves (`IOSIZE_MAX`, `SSIZE_MAX`).
 const IOSIZE_MAX: u64 = i64::MAX as u64;

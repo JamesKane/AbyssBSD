@@ -99,12 +99,6 @@ pub(crate) fn adjtime(delta: Option<&Timeval>) -> Timeval {
     tv
 }
 
-// SAFETY: integers and a timespec, the tail padding an explicit field;
-// any bits valid.
-unsafe impl crate::uaccess::Plain for Ntptimeval {}
-// SAFETY: integers, the padding explicit fields; any bits valid.
-unsafe impl crate::uaccess::Plain for Timex {}
-
 /// Adds `kern.ntp_pll` (with `PPS_SYNC`, as GENERIC has it).
 pub(crate) fn sysctl_init(s: &Sleepable) {
     crate::sysctl::with(s, |t| {

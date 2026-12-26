@@ -16,50 +16,56 @@ pub const LINKER_UNLOAD_NORMAL: i32 = 0;
 /// Unload even a module that refuses.
 pub const LINKER_UNLOAD_FORCE: i32 = 1;
 
-/// `struct kld_file_stat`.
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct KldFileStat {
-    pub version: i32,
-    pub name: [u8; MAXPATHLEN],
-    pub refs: i32,
-    pub id: i32,
-    /// Alignment for `address`.
-    pub _pad0: [u8; 4],
-    pub address: u64,
-    pub size: u64,
-    pub pathname: [u8; MAXPATHLEN],
+plain::plain! {
+    /// `struct kld_file_stat`.
+    #[derive(Clone, Copy, Debug)]
+    #[repr(C)]
+    pub struct KldFileStat {
+        pub version: i32,
+        pub name: [u8; MAXPATHLEN],
+        pub refs: i32,
+        pub id: i32,
+        /// Alignment for `address`.
+        pub _pad0: [u8; 4],
+        pub address: u64,
+        pub size: u64,
+        pub pathname: [u8; MAXPATHLEN],
+    }
 }
 
 /// `sizeof(struct kld_file_stat_1)`: the record before `pathname`.
 pub const KLD_FILE_STAT_1_SIZE: usize = core::mem::offset_of!(KldFileStat, pathname);
 
-/// `struct module_stat`.
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct ModuleStat {
-    pub version: i32,
-    pub name: [u8; MAXMODNAME],
-    pub refs: i32,
-    pub id: i32,
-    /// Alignment for `data`.
-    pub _pad0: [u8; 4],
-    /// `modspecific_t`, a union of `int`, `u_int`, `long`, and `u_long`.
-    pub data: u64,
+plain::plain! {
+    /// `struct module_stat`.
+    #[derive(Clone, Copy, Debug)]
+    #[repr(C)]
+    pub struct ModuleStat {
+        pub version: i32,
+        pub name: [u8; MAXMODNAME],
+        pub refs: i32,
+        pub id: i32,
+        /// Alignment for `data`.
+        pub _pad0: [u8; 4],
+        /// `modspecific_t`, a union of `int`, `u_int`, `long`, and `u_long`.
+        pub data: u64,
+    }
 }
 
-/// `struct module_stat_v2`, the record before names grew to
-/// `MAXPATHLEN` (`kern_module.c`'s own, in no header).
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct ModuleStatV2 {
-    pub version: i32,
-    pub name: [u8; MAXMODNAMEV1V2],
-    pub refs: i32,
-    pub id: i32,
-    /// Alignment for `data`.
-    pub _pad0: [u8; 4],
-    pub data: u64,
+plain::plain! {
+    /// `struct module_stat_v2`, the record before names grew to
+    /// `MAXPATHLEN` (`kern_module.c`'s own, in no header).
+    #[derive(Clone, Copy, Debug)]
+    #[repr(C)]
+    pub struct ModuleStatV2 {
+        pub version: i32,
+        pub name: [u8; MAXMODNAMEV1V2],
+        pub refs: i32,
+        pub id: i32,
+        /// Alignment for `data`.
+        pub _pad0: [u8; 4],
+        pub data: u64,
+    }
 }
 
 /// `sizeof(struct module_stat_v1)` (the second version's record before

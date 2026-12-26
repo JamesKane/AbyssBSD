@@ -12,13 +12,15 @@ pub mod amd64 {
     /// Copies out the XSAVE area past its legacy part.
     pub const GET_XFPUSTATE: u64 = 132;
 
-    /// `struct amd64_get_xfpustate`.
-    #[repr(C)]
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct GetXfpustate {
-        pub addr: u64,
-        pub len: i32,
-        pub _pad: u32,
+    plain::plain! {
+        /// `struct amd64_get_xfpustate`.
+        #[repr(C)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct GetXfpustate {
+            pub addr: u64,
+            pub len: i32,
+            pub _pad: u32,
+        }
     }
     /// The base libc's start-up sets: the FS base, also remembered as the
     /// thread's TLS base (restored for signal handlers).

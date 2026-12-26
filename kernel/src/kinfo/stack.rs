@@ -21,10 +21,7 @@ use sysctl::{Number, Tree};
 
 use super::{Access, arg, process};
 use crate::proc::Process;
-use crate::uaccess::{Plain, bytes_of};
-
-// SAFETY: integers and a byte array, no padding (size asserted in abi).
-unsafe impl Plain for KinfoKstack {}
+use crate::uaccess::bytes_of;
 
 /// Frames recorded at most (`STACK_MAX`).
 const STACK_MAX: usize = 18;

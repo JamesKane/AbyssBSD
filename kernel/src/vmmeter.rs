@@ -31,14 +31,7 @@ use sched::Sleepable;
 use sysctl::{Number, ReadError, Value};
 
 use crate::statclock::{self, CPUSTATES};
-use crate::uaccess::{Plain, bytes_of};
-
-// SAFETY: integers and explicit padding, no implicit padding.
-unsafe impl Plain for Loadavg {}
-// SAFETY: as above.
-unsafe impl Plain for Vmtotal {}
-// SAFETY: as above.
-unsafe impl Plain for Clockinfo {}
+use crate::uaccess::bytes_of;
 
 /// Pages in all, free, and held by memory objects.
 pub(crate) fn pages() -> (u64, u64, u64) {

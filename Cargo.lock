@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "abi"
 version = "0.0.0"
+dependencies = [
+ "plain",
+]
 
 [[package]]
 name = "acpi"
@@ -875,6 +878,7 @@ dependencies = [
  "ktls",
  "mbuf",
  "net",
+ "plain",
  "sync",
  "tcp",
 ]
@@ -1009,6 +1013,7 @@ dependencies = [
  "nvme",
  "panthor-driver",
  "pci",
+ "plain",
  "process",
  "pt",
  "random",
@@ -1320,6 +1325,7 @@ dependencies = [
  "epoch",
  "hal",
  "mbuf",
+ "plain",
  "sync",
 ]
 
@@ -1425,6 +1431,10 @@ dependencies = [
  "nv",
  "sync",
 ]
+
+[[package]]
+name = "plain"
+version = "0.0.0"
 
 [[package]]
 name = "process"

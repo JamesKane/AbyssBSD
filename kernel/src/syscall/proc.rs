@@ -17,11 +17,8 @@ use hal::frame::UserFrame;
 use crate::arch::trap::TrapFrame;
 use crate::cred::{Ids, Priv};
 use crate::proc::Among;
-use crate::uaccess::{self, Plain, UserPtr};
+use crate::uaccess::{self, UserPtr};
 use crate::uthread::UserThread;
-
-// SAFETY: integers and timevals only, no padding.
-unsafe impl Plain for Rusage {}
 
 /// `MAXPATHLEN`.
 const MAXPATHLEN: usize = 1024;
@@ -343,7 +340,7 @@ pub(super) fn fexecve(
 /// `getrusage(who, rusage)`.
 pub(super) fn getrusage(s: &Sleepable, who: u64, rusage: u64) -> SysResult {
     let t = UserThread::current().ok_or(Errno::ESRCH)?;
-    let ru = crate::kinfo::getrusage(s, t.process(), &t, int(who))?;
+    let ru = crate::usage::getrusage(s, t.process(), &t, int(who))?;
     UserPtr::<Rusage>::new(rusage).write(&ru)?;
     Ok(0)
 }
@@ -514,12 +511,13 @@ pub(super) fn getpgrp() -> SysResult {
     Ok(u64::from(process()?.pgid().unsigned_abs()))
 }
 
-/// `getpgid(pid)` and `getsid(pid)`: of this process or another.
+/// `getpgid(pid)` and `getsid(pid)`: of this process or another, a zombie
+/// too (`pfind_any`).
 pub(super) fn getpgid(pid: u64, session: bool) -> SysResult {
     let me = process()?;
     let p = match int(pid) {
         0 => me,
-        pid => crate::proc::find_living(pid).ok_or(Errno::ESRCH)?,
+        pid => crate::proc::find(pid).ok_or(Errno::ESRCH)?,
     };
     let v = if session { p.sid() } else { p.pgid() };
     Ok(u64::from(v.unsigned_abs()))
@@ -809,10 +807,6 @@ pub(super) fn setloginclass(name: u64) -> SysResult {
     })?;
     Ok(0)
 }
-
-// SAFETY: integers and addresses, no padding (`abi-check` holds the C
-// layout).
-unsafe impl Plain for abi::ucred::Setcred {}
 
 /// `SETCREDF_*`.
 mod setcredf {

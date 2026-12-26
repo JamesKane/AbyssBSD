@@ -120,6 +120,7 @@ mod uaccess;
 mod ugen;
 mod uidinfo;
 mod umtx;
+mod usage;
 mod uthread;
 mod uuid;
 mod vmmeter;

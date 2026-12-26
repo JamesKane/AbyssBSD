@@ -76,6 +76,9 @@ before the machine, and check with one plain command. No answer does not show th
 Then confirm the kernel under test is the one running: `sysctl kern.bootfile` and `uname -v`. A failed copy or a
 panic brings back the old kernel, and its results look like yours.
 
+Run the programs of `tests/user` over ssh under `set -m` and without `timeout`, or some fail on stock too: the group of a
+shell without a terminal is orphaned, so `SIGTSTP` is ignored, and `timeout` is the reaper of what they leave.
+
 ## 5. Read before you ask
 
 - `dmesg`, `/var/log/messages`, and the serial log where there is a cable (one reader on the port at a time).

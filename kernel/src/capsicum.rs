@@ -204,10 +204,7 @@ use abi::capsicum::{
 };
 use sched::Sleepable;
 
-use crate::uaccess::{self, Plain, UserPtr};
-
-// SAFETY: two words, no padding (`abi-check`).
-unsafe impl Plain for CapRights {}
+use crate::uaccess::{self, UserPtr};
 
 /// The calling process.
 fn me() -> Result<alloc::sync::Arc<Process>, Errno> {

@@ -335,6 +335,22 @@ pub(crate) fn init(s: &Sleepable) {
     ALWAYS_CONSOLE.store(tunable("kern.always_console_output", 0), Ordering::Relaxed);
     crate::sysctl::with(s, |t| {
         let kern = t.child(t.root(), "kern").expect("kern node");
+        t.add_handler(
+            kern,
+            sysctl::Number::Auto,
+            "msgbuf",
+            "Contents of kernel message buffer",
+            Arc::new(|rest: &[i32], out: &mut alloc::vec::Vec<u8>| {
+                if !rest.is_empty() {
+                    return Err(sysctl::ReadError::Invalid);
+                }
+                crate::fs::priv_check(crate::cred::Priv::Msgbuf)
+                    .map_err(sysctl::ReadError::Failed)?;
+                out.extend_from_slice(&crate::console::msgbuf());
+                Ok(())
+            }),
+        )
+        .expect("kern.msgbuf");
         let knob =
             |t: &mut sysctl::Tree, name: &str, descr: &str, flags: u32, v: &'static AtomicI32| {
                 t.add_writable(

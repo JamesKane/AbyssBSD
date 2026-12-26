@@ -169,23 +169,25 @@ pub struct In6Ifreq {
     pub ifr_ifru: [u64; 34],
 }
 
-/// `struct nd_ifinfo`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NdIfinfo {
-    pub linkmtu: u32,
-    pub maxmtu: u32,
-    pub basereachable: u32,
-    pub reachable: u32,
-    pub retrans: u32,
-    pub flags: u32,
-    pub recalctm: i32,
-    pub chlim: u8,
-    pub initialized: u8,
-    pub randomseed0: [u8; 8],
-    pub randomseed1: [u8; 8],
-    pub randomid: [u8; 8],
-    pub _pad: [u8; 2],
+plain::plain! {
+    /// `struct nd_ifinfo`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct NdIfinfo {
+        pub linkmtu: u32,
+        pub maxmtu: u32,
+        pub basereachable: u32,
+        pub reachable: u32,
+        pub retrans: u32,
+        pub flags: u32,
+        pub recalctm: i32,
+        pub chlim: u8,
+        pub initialized: u8,
+        pub randomseed0: [u8; 8],
+        pub randomseed1: [u8; 8],
+        pub randomid: [u8; 8],
+        pub _pad: [u8; 2],
+    }
 }
 
 /// `struct in6_ndireq` (`SIOCGIFINFO_IN6`).
@@ -204,16 +206,18 @@ pub struct In6Ndifreq {
     pub ifindex: u64,
 }
 
-/// `struct in6_addrpolicy` (`SIOCAADDRCTL_POLICY`,
-/// `net.inet6.ip6.addrctlpolicy`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct In6Addrpolicy {
-    pub addr: crate::inet::SockaddrIn6,
-    pub addrmask: crate::inet::SockaddrIn6,
-    pub preced: i32,
-    pub label: i32,
-    pub r#use: u64,
+plain::plain! {
+    /// `struct in6_addrpolicy` (`SIOCAADDRCTL_POLICY`,
+    /// `net.inet6.ip6.addrctlpolicy`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct In6Addrpolicy {
+        pub addr: crate::inet::SockaddrIn6,
+        pub addrmask: crate::inet::SockaddrIn6,
+        pub preced: i32,
+        pub label: i32,
+        pub r#use: u64,
+    }
 }
 
 /// `IPV6CTL_ADDRCTLPOLICY`: `net.inet6.ip6.addrctlpolicy`'s number.
@@ -246,148 +250,164 @@ pub struct Ifstat {
     pub ascii: [u8; IFSTATMAX + 1],
 }
 
-/// `struct if_data`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct IfData {
-    pub ifi_type: u8,
-    pub ifi_physical: u8,
-    pub ifi_addrlen: u8,
-    pub ifi_hdrlen: u8,
-    pub ifi_link_state: u8,
-    pub ifi_vhid: u8,
-    pub ifi_datalen: u16,
-    pub ifi_mtu: u32,
-    pub ifi_metric: u32,
-    pub ifi_baudrate: u64,
-    pub ifi_ipackets: u64,
-    pub ifi_ierrors: u64,
-    pub ifi_opackets: u64,
-    pub ifi_oerrors: u64,
-    pub ifi_collisions: u64,
-    pub ifi_ibytes: u64,
-    pub ifi_obytes: u64,
-    pub ifi_imcasts: u64,
-    pub ifi_omcasts: u64,
-    pub ifi_iqdrops: u64,
-    pub ifi_oqdrops: u64,
-    pub ifi_noproto: u64,
-    pub ifi_hwassist: u64,
-    pub ifi_epoch: i64,
-    pub ifi_lastchange: [i64; 2],
+plain::plain! {
+    /// `struct if_data`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct IfData {
+        pub ifi_type: u8,
+        pub ifi_physical: u8,
+        pub ifi_addrlen: u8,
+        pub ifi_hdrlen: u8,
+        pub ifi_link_state: u8,
+        pub ifi_vhid: u8,
+        pub ifi_datalen: u16,
+        pub ifi_mtu: u32,
+        pub ifi_metric: u32,
+        pub ifi_baudrate: u64,
+        pub ifi_ipackets: u64,
+        pub ifi_ierrors: u64,
+        pub ifi_opackets: u64,
+        pub ifi_oerrors: u64,
+        pub ifi_collisions: u64,
+        pub ifi_ibytes: u64,
+        pub ifi_obytes: u64,
+        pub ifi_imcasts: u64,
+        pub ifi_omcasts: u64,
+        pub ifi_iqdrops: u64,
+        pub ifi_oqdrops: u64,
+        pub ifi_noproto: u64,
+        pub ifi_hwassist: u64,
+        pub ifi_epoch: i64,
+        pub ifi_lastchange: [i64; 2],
+    }
 }
 
-/// `struct if_msghdrl` (`NET_RT_IFLISTL`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct IfMsghdrl {
-    pub ifm_msglen: u16,
-    pub ifm_version: u8,
-    pub ifm_type: u8,
-    pub ifm_addrs: i32,
-    pub ifm_flags: i32,
-    pub ifm_index: u16,
-    pub _ifm_spare1: u16,
-    pub ifm_len: u16,
-    pub ifm_data_off: u16,
-    pub _ifm_spare2: i32,
-    pub ifm_data: IfData,
+plain::plain! {
+    /// `struct if_msghdrl` (`NET_RT_IFLISTL`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct IfMsghdrl {
+        pub ifm_msglen: u16,
+        pub ifm_version: u8,
+        pub ifm_type: u8,
+        pub ifm_addrs: i32,
+        pub ifm_flags: i32,
+        pub ifm_index: u16,
+        pub _ifm_spare1: u16,
+        pub ifm_len: u16,
+        pub ifm_data_off: u16,
+        pub _ifm_spare2: i32,
+        pub ifm_data: IfData,
+    }
 }
 
-/// `struct ifma_msghdr` (`NET_RT_IFMALIST`, `RTM_NEWMADDR`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct IfmaMsghdr {
-    pub ifmam_msglen: u16,
-    pub ifmam_version: u8,
-    pub ifmam_type: u8,
-    pub ifmam_addrs: i32,
-    pub ifmam_flags: i32,
-    pub ifmam_index: u16,
-    pub _ifmam_spare1: u16,
+plain::plain! {
+    /// `struct ifma_msghdr` (`NET_RT_IFMALIST`, `RTM_NEWMADDR`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct IfmaMsghdr {
+        pub ifmam_msglen: u16,
+        pub ifmam_version: u8,
+        pub ifmam_type: u8,
+        pub ifmam_addrs: i32,
+        pub ifmam_flags: i32,
+        pub ifmam_index: u16,
+        pub _ifmam_spare1: u16,
+    }
 }
 
-/// `struct if_msghdr` (`NET_RT_IFLIST`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct IfMsghdr {
-    pub ifm_msglen: u16,
-    pub ifm_version: u8,
-    pub ifm_type: u8,
-    pub ifm_addrs: i32,
-    pub ifm_flags: i32,
-    pub ifm_index: u16,
-    pub _ifm_spare1: u16,
-    pub ifm_data: IfData,
+plain::plain! {
+    /// `struct if_msghdr` (`NET_RT_IFLIST`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct IfMsghdr {
+        pub ifm_msglen: u16,
+        pub ifm_version: u8,
+        pub ifm_type: u8,
+        pub ifm_addrs: i32,
+        pub ifm_flags: i32,
+        pub ifm_index: u16,
+        pub _ifm_spare1: u16,
+        pub ifm_data: IfData,
+    }
 }
 
-/// `struct ifa_msghdrl`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct IfaMsghdrl {
-    pub ifam_msglen: u16,
-    pub ifam_version: u8,
-    pub ifam_type: u8,
-    pub ifam_addrs: i32,
-    pub ifam_flags: i32,
-    pub ifam_index: u16,
-    pub _ifam_spare1: u16,
-    pub ifam_len: u16,
-    pub ifam_data_off: u16,
-    pub ifam_metric: i32,
-    pub ifam_data: IfData,
+plain::plain! {
+    /// `struct ifa_msghdrl`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct IfaMsghdrl {
+        pub ifam_msglen: u16,
+        pub ifam_version: u8,
+        pub ifam_type: u8,
+        pub ifam_addrs: i32,
+        pub ifam_flags: i32,
+        pub ifam_index: u16,
+        pub _ifam_spare1: u16,
+        pub ifam_len: u16,
+        pub ifam_data_off: u16,
+        pub ifam_metric: i32,
+        pub ifam_data: IfData,
+    }
 }
 
-/// `struct ifa_msghdr`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct IfaMsghdr {
-    pub ifam_msglen: u16,
-    pub ifam_version: u8,
-    pub ifam_type: u8,
-    pub ifam_addrs: i32,
-    pub ifam_flags: i32,
-    pub ifam_index: u16,
-    pub _ifam_spare1: u16,
-    pub ifam_metric: i32,
+plain::plain! {
+    /// `struct ifa_msghdr`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct IfaMsghdr {
+        pub ifam_msglen: u16,
+        pub ifam_version: u8,
+        pub ifam_type: u8,
+        pub ifam_addrs: i32,
+        pub ifam_flags: i32,
+        pub ifam_index: u16,
+        pub _ifam_spare1: u16,
+        pub ifam_metric: i32,
+    }
 }
 
-/// `struct rt_metrics`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RtMetrics {
-    pub rmx_locks: u64,
-    pub rmx_mtu: u64,
-    pub rmx_hopcount: u64,
-    pub rmx_expire: u64,
-    pub rmx_recvpipe: u64,
-    pub rmx_sendpipe: u64,
-    pub rmx_ssthresh: u64,
-    pub rmx_rtt: u64,
-    pub rmx_rttvar: u64,
-    pub rmx_pksent: u64,
-    pub rmx_weight: u64,
-    pub rmx_nhidx: u64,
-    pub rmx_filler: [u64; 2],
+plain::plain! {
+    /// `struct rt_metrics`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct RtMetrics {
+        pub rmx_locks: u64,
+        pub rmx_mtu: u64,
+        pub rmx_hopcount: u64,
+        pub rmx_expire: u64,
+        pub rmx_recvpipe: u64,
+        pub rmx_sendpipe: u64,
+        pub rmx_ssthresh: u64,
+        pub rmx_rtt: u64,
+        pub rmx_rttvar: u64,
+        pub rmx_pksent: u64,
+        pub rmx_weight: u64,
+        pub rmx_nhidx: u64,
+        pub rmx_filler: [u64; 2],
+    }
 }
 
-/// `struct rt_msghdr`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RtMsghdr {
-    pub rtm_msglen: u16,
-    pub rtm_version: u8,
-    pub rtm_type: u8,
-    pub rtm_index: u16,
-    pub _rtm_spare1: u16,
-    pub rtm_flags: i32,
-    pub rtm_addrs: i32,
-    pub rtm_pid: i32,
-    pub rtm_seq: i32,
-    pub rtm_errno: i32,
-    pub rtm_fmask: i32,
-    pub rtm_inits: u64,
-    pub rtm_rmx: RtMetrics,
+plain::plain! {
+    /// `struct rt_msghdr`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct RtMsghdr {
+        pub rtm_msglen: u16,
+        pub rtm_version: u8,
+        pub rtm_type: u8,
+        pub rtm_index: u16,
+        pub _rtm_spare1: u16,
+        pub rtm_flags: i32,
+        pub rtm_addrs: i32,
+        pub rtm_pid: i32,
+        pub rtm_seq: i32,
+        pub rtm_errno: i32,
+        pub rtm_fmask: i32,
+        pub rtm_inits: u64,
+        pub rtm_rmx: RtMetrics,
+    }
 }
 
 /// `RTM_VERSION` and message types.

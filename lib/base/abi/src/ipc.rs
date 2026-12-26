@@ -5,45 +5,51 @@
 
 use crate::layout::{Arches, ConstValue};
 
-/// `struct ipc_perm`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct IpcPerm {
-    pub cuid: u32,
-    pub cgid: u32,
-    pub uid: u32,
-    pub gid: u32,
-    pub mode: u16,
-    pub seq: u16,
-    pub _pad: u32,
-    pub key: i64,
+plain::plain! {
+    /// `struct ipc_perm`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct IpcPerm {
+        pub cuid: u32,
+        pub cgid: u32,
+        pub uid: u32,
+        pub gid: u32,
+        pub mode: u16,
+        pub seq: u16,
+        pub _pad: u32,
+        pub key: i64,
+    }
 }
 
-/// `struct shmid_ds`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ShmidDs {
-    pub shm_perm: IpcPerm,
-    pub shm_segsz: u64,
-    pub shm_lpid: i32,
-    pub shm_cpid: i32,
-    pub shm_nattch: u32,
-    pub _pad: u32,
-    pub shm_atime: i64,
-    pub shm_dtime: i64,
-    pub shm_ctime: i64,
+plain::plain! {
+    /// `struct shmid_ds`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct ShmidDs {
+        pub shm_perm: IpcPerm,
+        pub shm_segsz: u64,
+        pub shm_lpid: i32,
+        pub shm_cpid: i32,
+        pub shm_nattch: u32,
+        pub _pad: u32,
+        pub shm_atime: i64,
+        pub shm_dtime: i64,
+        pub shm_ctime: i64,
+    }
 }
 
-/// `struct semid_ds`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SemidDs {
-    pub sem_perm: IpcPerm,
-    pub sem_base: u64,
-    pub sem_nsems: u16,
-    pub _pad: [u16; 3],
-    pub sem_otime: i64,
-    pub sem_ctime: i64,
+plain::plain! {
+    /// `struct semid_ds`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SemidDs {
+        pub sem_perm: IpcPerm,
+        pub sem_base: u64,
+        pub sem_nsems: u16,
+        pub _pad: [u16; 3],
+        pub sem_otime: i64,
+        pub sem_ctime: i64,
+    }
 }
 
 /// `struct sembuf`.
@@ -55,21 +61,23 @@ pub struct Sembuf {
     pub sem_flg: i16,
 }
 
-/// `struct msqid_ds`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MsqidDs {
-    pub msg_perm: IpcPerm,
-    pub msg_first: u64,
-    pub msg_last: u64,
-    pub msg_cbytes: u64,
-    pub msg_qnum: u64,
-    pub msg_qbytes: u64,
-    pub msg_lspid: i32,
-    pub msg_lrpid: i32,
-    pub msg_stime: i64,
-    pub msg_rtime: i64,
-    pub msg_ctime: i64,
+plain::plain! {
+    /// `struct msqid_ds`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct MsqidDs {
+        pub msg_perm: IpcPerm,
+        pub msg_first: u64,
+        pub msg_last: u64,
+        pub msg_cbytes: u64,
+        pub msg_qnum: u64,
+        pub msg_qbytes: u64,
+        pub msg_lspid: i32,
+        pub msg_lrpid: i32,
+        pub msg_stime: i64,
+        pub msg_rtime: i64,
+        pub msg_ctime: i64,
+    }
 }
 
 /// Access bits.

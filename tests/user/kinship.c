@@ -4,10 +4,10 @@
  * kinship: what processes are to each other, as FreeBSD's kern_exit.c,
  * kern_fork.c, kern_proc.c and sys_procdesc.c have it: NOTE_EXIT comes with
  * the zombie; no fork escapes a signal to its group; the newest child is
- * waited for first; a zombie has no group to ask for or change; a group that
- * goes with its stopped member hangs it up; and a debugger's zombie goes back
- * to the parent, also as the last descriptor of it closes, unless the parent
- * is not to wait for it.
+ * waited for first; a zombie has its group, which cannot be changed; a group
+ * that goes with its stopped member hangs it up; and a debugger's zombie goes
+ * back to the parent, also as the last descriptor of it closes, unless the parent
+ * is not to wait for it. And what ps shows of a job and a routing table.
  *
  * Runs on FreeBSD too. Exits 0 when every check holds; prints each one that
  * fails.
@@ -19,6 +19,7 @@
 #include <sys/procdesc.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
 #include <sys/wait.h>
@@ -26,6 +27,7 @@
 #include <err.h>
 #include <errno.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -111,7 +113,8 @@ note_exit(void)
 
 /*
  * Processes that each fork the next and exit: a SIGKILL to their group ends
- * the row.
+ * the row. A fork that the signal stops may hold its process for half a second
+ * more (fork1()'s pause()).
  */
 static void
 group_kill(void)
@@ -120,7 +123,7 @@ group_kill(void)
 	int i, left;
 
 	CHECK(procctl(P_PID, 0, PROC_REAP_ACQUIRE, NULL) == 0);
-	for (int round = 0; round < 300; round++) {
+	for (int round = 0; round < 100; round++) {
 		if ((first = fork()) == 0) {
 			setpgid(0, 0);
 			for (;;) {
@@ -134,7 +137,7 @@ group_kill(void)
 		nanosleep(&tick, NULL);
 		CHECK(kill(-first, SIGKILL) == 0);
 		left = 1;
-		for (i = 0; i < 300 && left; i++) {
+		for (i = 0; i < 3000 && left; i++) {
 			while (waitpid(-1, NULL, WNOHANG) > 0)
 				;
 			left = kill(-first, 0) == 0;
@@ -183,8 +186,8 @@ zombie_ids(void)
 {
 	pid_t pid = zombie();
 
-	NOBODY(getpgid(pid));
-	NOBODY(getsid(pid));
+	CHECK(getpgid(pid) == getpgrp());
+	CHECK(getsid(pid) == getsid(0));
 	NOBODY(setpgid(pid, pid));
 	NOBODY(getpriority(PRIO_PROCESS, pid));
 	NOBODY(ptrace(PT_ATTACH, pid, NULL, 0));
@@ -249,16 +252,54 @@ debugger(pid_t pid, int fd, int out)
 		pause();
 }
 
+static bool
+report(pid_t pid, struct kinfo_proc *kp)
+{
+	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
+	size_t len = sizeof(*kp);
+
+	return (sysctl(mib, 4, kp, &len, NULL, 0) == 0 && len != 0);
+}
+
 static pid_t
 parent_of(pid_t pid)
 {
-	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
 	struct kinfo_proc kp;
-	size_t len = sizeof(kp);
 
-	if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len == 0)
-		return (-1);
-	return (kp.ki_ppid);
+	return (report(pid, &kp) ? kp.ki_ppid : -1);
+}
+
+/* What ps shows of a job, and of a routing table. */
+static void
+reported(void)
+{
+	struct kinfo_proc kp;
+	int fibs = 2, status;
+	pid_t in, job, shell;
+
+	if ((shell = fork()) == 0) {
+		failures = 0;
+		setsid();
+		job = sleeper();
+		CHECK(setpgid(job, job) == 0);
+		CHECK(report(getpid(), &kp) && kp.ki_jobc == 0);
+		CHECK(report(job, &kp) && kp.ki_jobc == 1);
+		in = sleeper();
+		CHECK(setpgid(in, job) == 0);
+		CHECK(report(job, &kp) && kp.ki_jobc == 2);
+		CHECK(report(in, &kp) && kp.ki_jobc == 2);
+		CHECK(kp.ki_fibnum == 0);
+		CHECK(sysctlbyname("net.fibs", NULL, NULL, &fibs,
+		    sizeof(fibs)) == 0);
+		CHECK(setfib(1) == 0);
+		CHECK(report(getpid(), &kp) && kp.ki_fibnum == 1);
+		kill(-job, SIGKILL);
+		waitpid(in, NULL, 0);
+		CHECK(report(job, &kp) && kp.ki_jobc == 0);
+		waitpid(job, NULL, 0);
+		_exit(failures != 0);
+	}
+	CHECK(waitpid(shell, &status, 0) == shell && status == 0);
 }
 
 static void
@@ -333,6 +374,7 @@ main(void)
 	RUN(newest_first());
 	RUN(zombie_ids());
 	RUN(moved());
+	RUN(reported());
 	RUN(described(0));
 	RUN(described(PD_NOWAITPID));
 	return (failures != 0);

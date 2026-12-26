@@ -114,31 +114,35 @@ pub const CMGROUP_MAX: usize = 16;
 pub const XU_NGROUPS: usize = 16;
 pub const XUCRED_VERSION: u32 = 0;
 
-/// `struct msghdr`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Msghdr {
-    pub msg_name: u64,
-    pub msg_namelen: u32,
-    pub _pad0: u32,
-    pub msg_iov: u64,
-    pub msg_iovlen: i32,
-    pub _pad1: u32,
-    pub msg_control: u64,
-    pub msg_controllen: u32,
-    pub msg_flags: i32,
+plain::plain! {
+    /// `struct msghdr`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Msghdr {
+        pub msg_name: u64,
+        pub msg_namelen: u32,
+        pub _pad0: u32,
+        pub msg_iov: u64,
+        pub msg_iovlen: i32,
+        pub _pad1: u32,
+        pub msg_control: u64,
+        pub msg_controllen: u32,
+        pub msg_flags: i32,
+    }
 }
 
-/// `struct sf_hdtr`: `sendfile`'s headers and trailers.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SfHdtr {
-    pub headers: u64,
-    pub hdr_cnt: i32,
-    pub _pad0: u32,
-    pub trailers: u64,
-    pub trl_cnt: i32,
-    pub _pad1: u32,
+plain::plain! {
+    /// `struct sf_hdtr`: `sendfile`'s headers and trailers.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SfHdtr {
+        pub headers: u64,
+        pub hdr_cnt: i32,
+        pub _pad0: u32,
+        pub trailers: u64,
+        pub trl_cnt: i32,
+        pub _pad1: u32,
+    }
 }
 
 /// `sendfile` flags; the high 16 bits are readahead pages
@@ -242,16 +246,18 @@ pub struct Linger {
     pub l_linger: i32,
 }
 
-/// `struct splice`: `SO_SPLICE`'s argument, the sink's descriptor (-1
-/// to unsplice), the most bytes to move (0: no limit), and the timeout.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Splice {
-    pub sp_fd: i32,
-    /// Alignment for `sp_max`.
-    pub _pad0: [u8; 4],
-    pub sp_max: i64,
-    pub sp_idle: crate::time::Timeval,
+plain::plain! {
+    /// `struct splice`: `SO_SPLICE`'s argument, the sink's descriptor (-1
+    /// to unsplice), the most bytes to move (0: no limit), and the timeout.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Splice {
+        pub sp_fd: i32,
+        /// Alignment for `sp_max`.
+        pub _pad0: [u8; 4],
+        pub sp_max: i64,
+        pub sp_idle: crate::time::Timeval,
+    }
 }
 
 pub(crate) const CONSTANTS: &[ConstValue] = &[
