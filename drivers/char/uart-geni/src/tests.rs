@@ -100,8 +100,6 @@ impl Registers for &Model {
                 active |= s.sender != Sender::Works;
                 u32::from(active) | (u32::from(s.receiving) << 12)
             }
-            TX_PACKING | RX_PACKING => [0x0f, 0x4380e][usize::from(s.word == 4)],
-            0x2c | 0x24 => [0, 0xc3e0e][usize::from(s.word == 4)],
             // What came is one burst, so its last word may be partly filled.
             RX_FIFO_STATUS => {
                 let words = u32::try_from(s.rx.len().div_ceil(s.word)).unwrap();
@@ -110,8 +108,9 @@ impl Registers for &Model {
             }
             RX_FIFO => {
                 assert!(!s.rx.is_empty(), "read of an empty FIFO");
-                // Bytes past the data are whatever was there before.
-                let mut w = [0xee; 4];
+                // Bytes of a burst's last word past its data are whatever was
+                // there before; with one byte in a word the rest is zero.
+                let mut w = if s.word == 4 { [0xee; 4] } else { [0; 4] };
                 for b in w.iter_mut().take(s.word) {
                     *b = s.rx.pop_front().unwrap_or(0xee);
                 }
@@ -171,7 +170,7 @@ impl Registers for &Model {
 }
 
 #[test]
-fn text_goes_out_in_commands_that_fit_the_fifo() {
+fn text_goes_out_whatever_the_packing() {
     for word in [1, 4] {
         let m = Model::packed(Sender::Works, word);
         let mut u = Uart::init(&m);
@@ -179,8 +178,7 @@ fn text_goes_out_in_commands_that_fit_the_fifo() {
         u.put(b'!');
         let s = m.0.borrow();
         assert_eq!(s.line, b"AbyssBSD on a Dragon\r\nsecond line\r\n!");
-        assert!(s.commands.iter().all(|&n| (1..=16).contains(&n)));
-        assert_eq!(s.commands.iter().sum::<u32>() as usize, s.line.len());
+        assert!(s.commands.iter().all(|&n| n == 1));
         assert_eq!(s.left, 0);
     }
 }

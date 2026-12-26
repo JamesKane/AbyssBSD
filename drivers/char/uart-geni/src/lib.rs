@@ -4,9 +4,13 @@
 //!
 //! The engine has two halves that run commands: the primary one sends, the
 //! secondary one receives. Firmware leaves the speed, the framing, the FIFO
-//! packing (one to four bytes in each 32-bit word, lowest first) and a running
-//! receive command, and all of that stays; the packing is read from the
-//! engine. Sending is a command for a number of bytes, then the words.
+//! packing and a running receive command, and all of that stays.
+//!
+//! How many bytes a FIFO word holds depends on the packing, and firmware
+//! differs: the Radxa Dragon Q8B's has four, the specification says one. So
+//! each byte is sent by its own command, as OpenBSD's `qcuart` does, which is
+//! right for either; and a received word's bytes are counted by the FIFO's
+//! status.
 //!
 //! Written from the clean-room specification `specs/qcom-sc8280xp`, 01 §2
 //! and §3. FreeBSD 15.2 has no driver for it.
@@ -16,9 +20,6 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-/// The receive and transmit FIFOs' packing, two registers each.
-const RX_PACKING: usize = 0x020;
-const TX_PACKING: usize = 0x028;
 /// `SE_GENI_STATUS`: which halves run a command.
 const STATUS: usize = 0x040;
 const STATUS_M_ACTIVE: u32 = 1 << 0;
@@ -58,11 +59,7 @@ const M_SEC_IRQ: u32 = 1 << 31;
 /// `GENI_M` and `GENI_S` in `SE_IRQ_EN`.
 const SE_IRQ_GENI: u32 = (1 << 2) | (1 << 3);
 
-/// Bytes in one command: they fit the transmit FIFO's 16 words with one byte
-/// in each.
-const TX_DEPTH: usize = 16;
-
-/// Polls before giving up on a stuck transmitter. A full FIFO takes 1.4 ms
+/// Polls before giving up on a stuck transmitter. A byte takes 87 us
 /// at 115200, and a poll is an uncached read of 100 ns or so.
 const SPIN_LIMIT: u32 = 200_000;
 
@@ -87,26 +84,10 @@ impl Registers for regs::Mmio {
 #[derive(Debug)]
 pub struct Uart<R = regs::Mmio> {
     regs: R,
-    /// Bytes in a word of the transmit FIFO.
-    tx_word: usize,
-    /// Bytes in a word of the receive FIFO.
-    rx_word: u32,
     /// Bytes taken from the receive FIFO and not returned yet: the bytes,
     /// next one lowest, and from bit 32 how many. The callers hold the
     /// console's lock, so the order does not matter.
     taken: AtomicU64,
-}
-
-/// Bytes in a FIFO word, from the packing registers at `offset`: up to four
-/// 10-bit vectors, two in each register, of which bit 0 marks the last.
-fn bytes_per_word<R: Registers>(regs: &R, offset: usize) -> u32 {
-    let (a, b) = (regs.read(offset), regs.read(offset + 4));
-    match (a & 1, a >> 10 & 1, b & 1) {
-        (1, ..) => 1,
-        (_, 1, _) => 2,
-        (_, _, 1) => 3,
-        _ => 4,
-    }
 }
 
 impl<R: Registers> Uart<R> {
@@ -114,8 +95,6 @@ impl<R: Registers> Uart<R> {
     /// if firmware does not.
     pub fn init(regs: R) -> Self {
         let u = Self {
-            tx_word: bytes_per_word(&regs, TX_PACKING) as usize,
-            rx_word: bytes_per_word(&regs, RX_PACKING),
             taken: AtomicU64::new(0),
             regs,
         };
@@ -146,27 +125,15 @@ impl<R: Registers> Uart<R> {
             })
     }
 
-    /// Sends up to a FIFO's worth of bytes with one command. A transmitter
-    /// that stays stuck loses them.
-    fn send(&self, bytes: &[u8]) {
-        debug_assert!(bytes.len() <= TX_DEPTH);
-        if bytes.is_empty() || !self.ready() {
+    /// Sends one byte, after those before it. A transmitter that stays stuck
+    /// loses it.
+    pub fn put(&self, b: u8) {
+        if !self.ready() {
             return;
         }
-        // No more than the FIFO's depth, so it fits.
-        self.regs
-            .write(TX_TRANS_LEN, u32::try_from(bytes.len()).unwrap_or(0));
+        self.regs.write(TX_TRANS_LEN, 1);
         self.regs.write(M_CMD0, CMD_START);
-        for word in bytes.chunks(self.tx_word) {
-            let mut w = [0; 4];
-            w[..word.len()].copy_from_slice(word);
-            self.regs.write(TX_FIFO, u32::from_le_bytes(w));
-        }
-    }
-
-    /// Sends one byte, after those before it.
-    pub fn put(&self, b: u8) {
-        self.send(&[b]);
+        self.regs.write(TX_FIFO, u32::from(b));
     }
 
     /// The next byte of the word taken last, or of the FIFO's next word.
@@ -179,14 +146,17 @@ impl<R: Registers> Uart<R> {
             if words == 0 {
                 return None;
             }
-            // Only the last word can be partly filled.
+            let word = self.regs.read(RX_FIFO);
+            bytes = u64::from(word);
+            // Only the last word can be partly filled, and says so. Another
+            // is full: one byte or four, by the packing. The rest of a word
+            // of one byte is zero, so zeros at the end are not data.
             let valid = (s & RX_LAST_VALID) >> 28;
             n = u64::from(if words == 1 && s & RX_LAST != 0 && valid != 0 {
-                valid.min(self.rx_word)
+                valid.min(4)
             } else {
-                self.rx_word
+                4 - (word.leading_zeros() / 8).min(3)
             });
-            bytes = u64::from(self.regs.read(RX_FIFO));
         }
         self.taken
             .store((n - 1) << 32 | bytes >> 8, Ordering::Relaxed);
@@ -243,22 +213,12 @@ impl<R: Registers> Uart<R> {
 
 impl<R: Registers> core::fmt::Write for Uart<R> {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let mut buf = [0u8; TX_DEPTH];
-        let mut n = 0;
         for b in s.bytes() {
-            // Room for a line's end, which is two bytes.
-            if n + 2 > TX_DEPTH {
-                self.send(&buf[..n]);
-                n = 0;
-            }
             if b == b'\n' {
-                buf[n] = b'\r';
-                n += 1;
+                self.put(b'\r');
             }
-            buf[n] = b;
-            n += 1;
+            self.put(b);
         }
-        self.send(&buf[..n]);
         Ok(())
     }
 }
