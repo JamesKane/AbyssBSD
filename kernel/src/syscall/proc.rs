@@ -514,12 +514,13 @@ pub(super) fn getpgrp() -> SysResult {
     Ok(u64::from(process()?.pgid().unsigned_abs()))
 }
 
-/// `getpgid(pid)` and `getsid(pid)`: of this process or another.
+/// `getpgid(pid)` and `getsid(pid)`: of this process or another, a zombie
+/// too (`pfind_any`).
 pub(super) fn getpgid(pid: u64, session: bool) -> SysResult {
     let me = process()?;
     let p = match int(pid) {
         0 => me,
-        pid => crate::proc::find_living(pid).ok_or(Errno::ESRCH)?,
+        pid => crate::proc::find(pid).ok_or(Errno::ESRCH)?,
     };
     let v = if session { p.sid() } else { p.pgid() };
     Ok(u64::from(v.unsigned_abs()))
