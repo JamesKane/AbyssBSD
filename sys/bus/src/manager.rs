@@ -2784,6 +2784,20 @@ impl Manager {
         Some(self.topo.read(s).node(id)?.ident.clone())
     }
 
+    /// The resources firmware gives the ACPI devices whose `_HID` is `hid`,
+    /// with a driver or without: for a driver whose device is in the same
+    /// chipset block as another's, and is described only by that one.
+    #[must_use]
+    pub fn acpi_resources(&self, hid: &str, s: &Sleepable) -> Vec<Resource> {
+        let t = self.topo.read(s);
+        t.nodes
+            .iter()
+            .flatten()
+            .filter(|n| matches!(&n.ident, Ident::Acpi(id, _) if id.hid.as_deref() == Some(hid)))
+            .flat_map(|n| n.resources.iter().copied())
+            .collect()
+    }
+
     /// `id`'s description.
     #[must_use]
     pub fn description(&self, id: DeviceId, s: &Sleepable) -> Option<String> {

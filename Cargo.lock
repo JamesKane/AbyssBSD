@@ -937,6 +937,7 @@ dependencies = [
  "devtree",
  "ichwd",
  "pci",
+ "sched",
 ]
 
 [[package]]

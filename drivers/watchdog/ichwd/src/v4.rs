@@ -6,7 +6,9 @@
 //! through the primary-to-sideband bridge (`31:1`): a window with 64 KiB for
 //! each unit. Firmware hides that bridge, so that its configuration space
 //! reads as ones; it still takes writes, so it is shown for as long as its
-//! address is read. The power management function (`31:2`) is hidden on the
+//! address is read. Some firmware locks it away for good (the MSI PRO
+//! Z690-A's): then the window is where the ACPI tables put the chipset's GPIO
+//! controller, whose registers are in it too. The power management function (`31:2`) is hidden on the
 //! newer chipsets as well, and then its ports are where Intel's firmware
 //! always puts them.
 //!
@@ -39,6 +41,14 @@ const BAR_KIND: u32 = 0b0100;
 /// The SMBus unit's General Control register in the window: unit `0xc6`,
 /// register `0xc`.
 const GENERAL_CONTROL: u64 = 0xc6 << 16 | 0xc;
+
+/// The window's size, to which it is aligned, and one unit's share.
+const WINDOW: u64 = 1 << 28;
+const UNIT: u64 = 1 << 16;
+/// The chipset's GPIO controller in the ACPI tables, and the units its
+/// communities are (as the Z690-A's tables have them).
+pub const GPIO: &str = "INTC1056";
+const GPIO_UNITS: core::ops::RangeInclusive<u64> = 0x69..=0x6e;
 
 /// The power management function's I/O base, and where it is by default.
 const PMBASE: u16 = 0x40;
@@ -124,9 +134,11 @@ pub fn find(smbus: &impl Config) -> Option<&'static Chipset> {
         .find(|c| id == u32::from(c.device) << 16 | 0x8086)
 }
 
-/// Finds the registers of `chipset`'s watchdog.
+/// Finds the registers of `chipset`'s watchdog. `gpio` is the memory (base
+/// and length) of the [`GPIO`] controller, if the tables have one.
 pub fn place(
     chipset: &Chipset,
+    gpio: &[(u64, u64)],
     smbus: &impl Config,
     sideband: &impl Config,
     power: &impl Config,
@@ -146,7 +158,10 @@ pub fn place(
     Ok(Place {
         tco,
         smi: base + crate::SMI_OFFSET,
-        control: window(sideband).ok_or(Missing::Sideband)? + GENERAL_CONTROL,
+        control: window(sideband)
+            .or_else(|| window_of(gpio))
+            .ok_or(Missing::Sideband)?
+            + GENERAL_CONTROL,
     })
 }
 
@@ -165,6 +180,20 @@ fn window(sideband: &impl Config) -> Option<u64> {
     let base = u64::from(high) << 32 | u64::from(low & !0xf);
     // All ones (no bridge) has another kind.
     (low & 0xf == BAR_KIND && base != 0).then_some(base)
+}
+
+/// The window that all of the GPIO controller's memory is in, if each part of
+/// it is one of its units: the driver writes there, so nothing is guessed.
+fn window_of(gpio: &[(u64, u64)]) -> Option<u64> {
+    let base = gpio.first()?.0 & !(WINDOW - 1);
+    let unit = |&(at, len): &(u64, u64)| {
+        len == UNIT
+            && at.is_multiple_of(UNIT)
+            && at
+                .checked_sub(base)
+                .is_some_and(|off| GPIO_UNITS.contains(&(off / UNIT)))
+    };
+    (base != 0 && gpio.iter().all(unit)).then_some(base)
 }
 
 #[cfg(test)]
@@ -234,7 +263,7 @@ mod tests {
         let chipset = find(&smbus).unwrap();
         assert_eq!(chipset.desc, "Alder Lake watchdog timer");
         assert_eq!(
-            place(chipset, &smbus, &sideband, &Fake::gone()),
+            place(chipset, &[], &smbus, &sideband, &Fake::gone()),
             Ok(Place {
                 tco: 0x400,
                 smi: 0x1830,
@@ -245,11 +274,49 @@ mod tests {
         assert_eq!(*sideband.writes.lock().unwrap(), [(0xe1, 0), (0xe1, 1)]);
     }
 
+    /// The Z690-A's GPIO controller, as its tables describe it.
+    const Z690A_GPIO: [(u64, u64); 5] = [
+        (0xe06e_0000, 0x1_0000),
+        (0xe06d_0000, 0x1_0000),
+        (0xe06b_0000, 0x1_0000),
+        (0xe06a_0000, 0x1_0000),
+        (0xe069_0000, 0x1_0000),
+    ];
+
+    #[test]
+    fn a_bridge_locked_away_is_found_by_the_gpio_controller() {
+        let smbus = z690a();
+        let with = |gpio: &[(u64, u64)]| {
+            place(
+                find(&smbus).unwrap(),
+                gpio,
+                &smbus,
+                &Fake::gone(),
+                &Fake::gone(),
+            )
+            .map(|place| place.control)
+        };
+        assert_eq!(with(&Z690A_GPIO), Ok(0xe0c6_000c));
+        // Anything unlike the controller's units says nothing of a window.
+        for odd in [
+            (0xe06e_0000, 0x1000),
+            (0xe06e_1000, 0x1_0000),
+            (0xe0c6_0000, 0x1_0000),
+            (0xf06e_0000, 0x1_0000),
+            (0xd06e_0000, 0x1_0000),
+        ] {
+            let mut gpio = Z690A_GPIO;
+            gpio[2] = odd;
+            assert_eq!(with(&gpio), Err(Missing::Sideband), "{odd:x?}");
+        }
+        assert_eq!(with(&[(0x6e_0000, 0x1_0000)]), Err(Missing::Sideband));
+    }
+
     #[test]
     fn leaves_a_visible_bridge_visible() {
         let smbus = z690a();
         let sideband = Fake::new(&[(0, 0x7aa0_8086), (0x10, 0x4), (0x14, 0x40)]);
-        let place = place(find(&smbus).unwrap(), &smbus, &sideband, &Fake::gone()).unwrap();
+        let place = place(find(&smbus).unwrap(), &[], &smbus, &sideband, &Fake::gone()).unwrap();
         assert_eq!(place.control, 0x40_00c6_000c);
         assert!(sideband.writes.lock().unwrap().is_empty());
     }
@@ -259,7 +326,7 @@ mod tests {
         let smbus = Fake::new(&[(0, 0xa1a3_8086), (0x50, 0x401), (0x54, 0x100)]);
         let chipset = find(&smbus).unwrap();
         let at = |power: &Fake| {
-            place(chipset, &smbus, &bridge(0xfd00_0004, 0), power).map(|place| place.smi)
+            place(chipset, &[], &smbus, &bridge(0xfd00_0004, 0), power).map(|place| place.smi)
         };
         assert_eq!(
             at(&Fake::new(&[(0, 0xa1a1_8086), (0x40, 0x501)])),
@@ -273,7 +340,7 @@ mod tests {
     fn refuses_what_firmware_did_not_set_up() {
         let chipset = find(&z690a()).unwrap();
         let try_with = |smbus: &Fake, sideband: &Fake| {
-            place(chipset, smbus, sideband, &Fake::gone()).unwrap_err()
+            place(chipset, &[], smbus, sideband, &Fake::gone()).unwrap_err()
         };
         let good = bridge(0xe000_0004, 0);
         for regs in [[(0x50, 0x401), (0x54, 0x1)], [(0x50, 0x1), (0x54, 0x101)]] {
