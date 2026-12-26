@@ -33,7 +33,8 @@ default it branches from `origin/main`, and local `main` is usually far ahead of
   `docs/overview/roadmap.md` conflict most. Add to them; do not reflow or reorder.
 - In a long-lived branch, merge `main` into it now and then, so the last merge is small.
 - **Otorongo** is a submodule. A branch made before it became one gets an empty `desktop/otorongo` when it merges
-  `main`: run `git submodule update --init` there. A change to a file under it belongs to Otorongo's repository
+  `main`: run `git -c protocol.file.allow=always submodule update --init` there (the option is needed while this
+  checkout's configuration names the local copy, `git config submodule.desktop/otorongo.url`). A change to a file under it belongs to Otorongo's repository
   (`~/Projects/OS/Otorongo`), not to an AbyssBSD branch: commit it there, then move the pointer here.
 
 ### When a command is refused
