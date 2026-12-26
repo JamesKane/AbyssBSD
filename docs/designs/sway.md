@@ -1,7 +1,7 @@
 # The Sway desktop
 
-Status: partly built. The configuration and scripts are in `desktop/sway/` and work in QEMU on x86_64; the package is
-built and installs on AbyssBSD and FreeBSD; the medium and the hardware runs are not done
+Status: partly built. Package, medium and installer work in QEMU on x86_64 and aarch64. No machine with a graphics card
+has run it, and it is not compared with stock on one.
 
 The second desktop of Release 2 ([roadmap](../overview/roadmap.md) §2.3): Sway, a tiling Wayland compositor, from FreeBSD's
 packages, with configuration files kept here. We change none of the programs. The same package runs on stock FreeBSD with
@@ -179,8 +179,8 @@ Sway is one of the desktops the installer offers ([installer](../system/installe
 
 ## 10. Order of work
 
-1. The medium, the installer and the boot case, x86_64 then aarch64.
-2. The X870E, then the comparison with stock.
+1. The X870E, installed from the medium onto its second NVMe.
+2. The comparison with stock FreeBSD on the same machine.
 
 ## 11. Decided by the owner
 
