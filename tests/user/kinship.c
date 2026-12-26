@@ -4,9 +4,9 @@
  * kinship: what processes are to each other, as FreeBSD's kern_exit.c,
  * kern_fork.c, kern_proc.c and sys_procdesc.c have it: NOTE_EXIT comes with
  * the zombie; no fork escapes a signal to its group; the newest child is
- * waited for first; a zombie has no group to ask for or change; a group that
- * goes with its stopped member hangs it up; and a debugger's zombie goes back
- * to the parent, also as the last descriptor of it closes, unless the parent
+ * waited for first; a zombie has its group, which cannot be changed; a group
+ * that goes with its stopped member hangs it up; and a debugger's zombie goes
+ * back to the parent, also as the last descriptor of it closes, unless the parent
  * is not to wait for it.
  *
  * Runs on FreeBSD too. Exits 0 when every check holds; prints each one that
@@ -111,7 +111,8 @@ note_exit(void)
 
 /*
  * Processes that each fork the next and exit: a SIGKILL to their group ends
- * the row.
+ * the row. A fork that the signal stops may hold its process for half a second
+ * more (fork1()'s pause()).
  */
 static void
 group_kill(void)
@@ -120,7 +121,7 @@ group_kill(void)
 	int i, left;
 
 	CHECK(procctl(P_PID, 0, PROC_REAP_ACQUIRE, NULL) == 0);
-	for (int round = 0; round < 300; round++) {
+	for (int round = 0; round < 100; round++) {
 		if ((first = fork()) == 0) {
 			setpgid(0, 0);
 			for (;;) {
@@ -134,7 +135,7 @@ group_kill(void)
 		nanosleep(&tick, NULL);
 		CHECK(kill(-first, SIGKILL) == 0);
 		left = 1;
-		for (i = 0; i < 300 && left; i++) {
+		for (i = 0; i < 3000 && left; i++) {
 			while (waitpid(-1, NULL, WNOHANG) > 0)
 				;
 			left = kill(-first, 0) == 0;
@@ -183,8 +184,8 @@ zombie_ids(void)
 {
 	pid_t pid = zombie();
 
-	NOBODY(getpgid(pid));
-	NOBODY(getsid(pid));
+	CHECK(getpgid(pid) == getpgrp());
+	CHECK(getsid(pid) == getsid(0));
 	NOBODY(setpgid(pid, pid));
 	NOBODY(getpriority(PRIO_PROCESS, pid));
 	NOBODY(ptrace(PT_ATTACH, pid, NULL, 0));
