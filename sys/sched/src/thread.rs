@@ -89,8 +89,11 @@ pub(crate) struct Inner {
     pub(crate) contested: Contested,
     /// The CPU the thread last ran on, or is queued for.
     pub(crate) cpu: CpuId,
-    /// Pinned to one CPU.
+    /// Bound to one CPU by the kernel, whatever `allowed` says (FreeBSD's
+    /// `TSF_BOUND`).
     pub(crate) bound: Option<CpuId>,
+    /// The CPUs it may run on, one bit each (`td_cpuset`'s mask).
+    pub(crate) allowed: u64,
     /// When the thread last went on a CPU, in platform time.
     pub(crate) since: u64,
     /// Time-sharing state, for threads in the time-sharing range.
@@ -112,6 +115,20 @@ pub(crate) struct Inner {
     /// When the thread last went to sleep, in platform time
     /// (`td_slptick`); 0 while it has not slept since it woke.
     pub(crate) slept_at: u64,
+}
+
+impl Inner {
+    /// Whether the thread may run on `cpu` (`THREAD_CAN_SCHED`, and the
+    /// binding).
+    pub(crate) fn may_run(&self, cpu: CpuId) -> bool {
+        self.bound
+            .map_or_else(|| in_mask(self.allowed, cpu), |b| b == cpu)
+    }
+}
+
+/// Whether `mask` has `cpu`.
+pub(crate) fn in_mask(mask: u64, cpu: CpuId) -> bool {
+    mask.checked_shr(cpu.0).is_some_and(|m| m & 1 != 0)
 }
 
 /// A small set of mutexes (see [`Inner::contested`]).
@@ -578,6 +595,7 @@ impl Thread {
                 contested: Contested::new(),
                 cpu,
                 bound: None,
+                allowed: u64::MAX,
                 since: 0,
                 ts: (priority >= Priority::TIMESHARE && priority < Priority::IDLE)
                     .then(|| crate::ts::Usage::new(priority.get() - Priority::TIMESHARE.get(), 0)),

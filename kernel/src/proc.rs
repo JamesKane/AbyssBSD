@@ -2009,9 +2009,7 @@ impl Process {
         } else {
             b.fpu()
         };
-        if let Some(cpu) = crate::uthread::bound(new.cpus.mask) {
-            b = b.bind(cpu);
-        }
+        b = b.allowed(new.cpus.mask);
         match b.spawn_raw(enter, arg) {
             Ok(_) => Ok(t),
             Err(_) => {
@@ -3542,6 +3540,8 @@ fn enter(s: &Sleepable, arg: usize) -> ! {
         &sched::current_thread(),
         thread.process().nice.load(Ordering::Relaxed),
     );
+    // And its CPUs, for a `cpuset_setaffinity` that missed it in the same way.
+    sched::set_allowed(&sched::current_thread(), thread.cpus());
     // SAFETY: a `UserThread`, the one type the kernel's readers of
     // `sched::owner_at` cast to (this is the only call with a value); no
     // borrow of an older value is live, the thread having had none.
