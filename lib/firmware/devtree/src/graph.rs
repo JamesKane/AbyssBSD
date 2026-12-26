@@ -36,8 +36,9 @@ pub enum EdgeKind {
     Power,
     /// The consumer waits until the supplier has *settled*: attached,
     /// failed, or matched by no driver. Then it attaches whatever the
-    /// outcome. Ordered as [`EdgeKind::Required`] while the supplier is
-    /// attached (an IOMMU and the devices it translates: they run
+    /// outcome. Shut down as [`EdgeKind::Required`] while the supplier is
+    /// attached; a detach of the supplier alone takes only a consumer that
+    /// depends on it in fact ([`Edge::detaches`]) (an IOMMU and the devices it translates: they run
     /// untranslated if it does not attach; docs/drivers/iommu.md §4.3; what a
     /// `_DEP` names).
     Settle,
@@ -56,12 +57,6 @@ impl EdgeKind {
     #[must_use]
     pub const fn waits(self) -> bool {
         matches!(self, Self::Required | Self::Power | Self::Settle)
-    }
-
-    /// Whether the consumer detaches before an attached supplier does.
-    #[must_use]
-    pub const fn orders_detach(self) -> bool {
-        self.waits()
     }
 
     /// Whether cycle breaking drops this kind first.
@@ -145,6 +140,21 @@ pub struct Edge<N> {
 }
 
 impl<N> Edge<N> {
+    /// Whether the consumer detaches before its attached supplier does,
+    /// where `uses` is whether it took something the supplier provides. A
+    /// settle edge is a hint for the order: a device that only came after
+    /// its supplier runs on without it, as in FreeBSD, which does not read
+    /// `_DEP`. An IOMMU's translation is in use whether or not the device
+    /// asked for it.
+    #[must_use]
+    pub fn detaches(&self, uses: bool) -> bool {
+        match self.kind {
+            EdgeKind::Required | EdgeKind::Power => true,
+            EdgeKind::Settle => uses || self.origin == Origin::Iort,
+            EdgeKind::Optional | EdgeKind::Order => false,
+        }
+    }
+
     fn is_tree(&self) -> bool {
         self.origin == Origin::Tree
     }
@@ -591,7 +601,17 @@ mod tests {
         let order = g.shutdown_order().unwrap();
         let pos = |n: u32| order.iter().position(|&m| m == n).unwrap();
         assert!(pos(2) < pos(5) && pos(4) < pos(5));
-        assert!(EdgeKind::Settle.orders_detach() && !EdgeKind::Settle.gates_attach());
+        assert!(!EdgeKind::Settle.gates_attach());
+        // A detach of the supplier alone takes what uses it.
+        let hint = dep(5, 2, EdgeKind::Settle);
+        assert!(!hint.detaches(false) && hint.detaches(true));
+        let iort = Edge {
+            origin: Origin::Iort,
+            ..hint
+        };
+        assert!(iort.detaches(false));
+        assert!(dep(5, 2, EdgeKind::Required).detaches(false));
+        assert!(!dep(5, 2, EdgeKind::Optional).detaches(true));
         // Cycle breaking treats it as soft.
         g.add_edge(dep(2, 5, EdgeKind::Required));
         let dropped = g.break_cycles().unwrap();

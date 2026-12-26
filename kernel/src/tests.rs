@@ -2613,7 +2613,8 @@ pub(crate) mod bus_test {
     /// Models 23, 24, and 25 wait for a supplier to settle (a settle
     /// edge): one whose attach fails (`broken`, model 5), one no driver
     /// matches (model 98), and one that attaches slowly (model 7, which
-    /// model 25 has as its bus data).
+    /// model 25 has as its bus data). Model 26 names model 9 as a hint for
+    /// the order alone (`_DEP`).
     pub(crate) struct DepBus;
 
     impl Driver for DepBus {
@@ -2631,7 +2632,7 @@ pub(crate) mod bus_test {
         fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
             let mut add = |model| cx.add_child(Ident::Test(TestIdent { model }), None, vec![]);
             let (early, late, a, b) = (add(8), add(9), add(10), add(11));
-            let (failed, unmatched) = (add(23), add(24));
+            let (failed, unmatched, hinted) = (add(23), add(24), add(26));
             let (broken, nobody, slow) = (add(5), add(98), add(7));
             let after_slow = cx.add_child(
                 Ident::Test(TestIdent { model: 25 }),
@@ -2645,6 +2646,7 @@ pub(crate) mod bus_test {
             cx.add_dependency(failed, broken, Settle, Iort);
             cx.add_dependency(unmatched, nobody, Settle, Iort);
             cx.add_dependency(after_slow, slow, Settle, Iort);
+            cx.add_dependency(hinted, late, Settle, Dep);
             Ok(())
         }
         fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
@@ -2682,6 +2684,10 @@ pub(crate) mod bus_test {
             },
             TestId {
                 model: 25,
+                rank: Rank::DEFAULT,
+            },
+            TestId {
+                model: 26,
                 rank: Rank::DEFAULT,
             },
         ]);
@@ -2734,11 +2740,12 @@ pub(crate) mod bus_test {
         }
         fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
             use bus::{Line, LineKind};
-            use devtree::graph::{EdgeKind::Required, Origin::Platform};
-            // The consumer first: its supplier edge holds it back.
+            use devtree::graph::{EdgeKind::Settle, Origin::Platform};
+            // The consumer first: its supplier edge holds it back. The
+            // edge is only a hint; taking the lines is what ties them.
             let user = cx.add_child(Ident::Test(TestIdent { model: 15 }), None, vec![]);
             let prov = cx.add_child(Ident::Test(TestIdent { model: 14 }), None, vec![]);
-            cx.add_dependency(user, prov, Required, Platform);
+            cx.add_dependency(user, prov, Settle, Platform);
             let line = |kind, name: Option<&str>, id| Line {
                 kind,
                 name: name.map(String::from),
@@ -4950,6 +4957,21 @@ ktest! {
                 _ => NodeState::Attached,
             };
             assert_eq!(m.state(c, &s), Some(want));
+        }
+        // A detach takes what needs the device (model 8) and what it
+        // translates for (model 25), and not what only came after it
+        // (model 26).
+        let kid = |model| {
+            m.children(db, &s)
+                .into_iter()
+                .find(|&c| matches!(m.ident(c, &s), Some(Ident::Test(t)) if t.model == model))
+                .expect("a child of the bus")
+        };
+        for supplier in [9, 7] {
+            m.detach(kid(supplier), bus::DetachReason::Requested, &s).expect("detach");
+        }
+        for (model, want) in [(8, NodeState::NotPresent), (25, NodeState::NotPresent), (26, NodeState::Attached)] {
+            assert_eq!(m.state(kid(model), &s), Some(want), "model {model}");
         }
         m.shutdown_under(db, &s);
         let _ = m.take_events();

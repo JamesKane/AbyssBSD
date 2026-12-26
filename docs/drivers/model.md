@@ -274,7 +274,7 @@ firmware before any driver runs:
 | **Optional** | Consumer attaches without it and is told when it appears | Ordered once present | An I2S port an audio card can do without |
 | **Order** | Not gated | Ordered | A USB4 port's `usb4-host-interface` reference |
 | **Power** | Consumer waits | Ordered; the supplier stays powered while the consumer is | A DP transmitter in the display controller's power domain |
-| **Settle** | Consumer waits until the supplier has *settled*: attached, failed, or matched by no driver. Then it attaches whatever the outcome | Ordered while the supplier is attached, as Required | An SMMU and its host bridges; what a `_DEP` names |
+| **Settle** | Consumer waits until the supplier has *settled*: attached, failed, or matched by no driver. Then it attaches whatever the outcome | Ordered while the supplier is attached, as Required. A `detach` of the supplier alone takes the consumer only if it uses one of its providers, or is translated by it | An SMMU and its host bridges; what a `_DEP` names |
 
 Order and Power stay apart from Required because of cycles: a DP transmitter needs the display
 processor's power domain while the processor uses the transmitter as its encoder.
