@@ -352,11 +352,10 @@ pub(crate) fn reaper_of(pid: i32) -> (i32, i32) {
     FAMILY.lock().reaper_of(pid)
 }
 
-/// How many of `pid`'s group have a parent that does job control for it
-/// (`ki_jobc`).
-pub(crate) fn job_count_of(pid: i32) -> usize {
-    let family = FAMILY.lock();
-    family.job_count(family.group_of(pid).0)
+/// How many members of `group` have a parent that does job control for it
+/// (`ki_jobc`). It looks at each member, so a listing asks once for a group.
+pub(crate) fn job_count(group: i32) -> usize {
+    FAMILY.lock().job_count(group)
 }
 
 /// The pid given last (`kern.lastpid`).

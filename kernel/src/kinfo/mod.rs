@@ -35,6 +35,7 @@ pub(crate) mod misc;
 pub(crate) mod stack;
 pub(crate) mod vm;
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -147,8 +148,22 @@ fn freebsd_priority(p: sched::Priority) -> u8 {
     }
 }
 
+/// The job counts (`ki_jobc`) one request has asked for, by group: counted
+/// for every process, a group would cost the square of its size.
+#[derive(Default)]
+struct JobCounts(BTreeMap<i32, i16>);
+
+impl JobCounts {
+    fn of(&mut self, group: i32) -> i16 {
+        *self
+            .0
+            .entry(group)
+            .or_insert_with(|| i16::try_from(crate::proc::job_count(group)).unwrap_or(i16::MAX))
+    }
+}
+
 /// The process part of `p`'s `kinfo_proc` (`fill_kinfo_proc_only`).
-fn fill_process(s: &Sleepable, p: &Process, k: &mut KinfoProc) {
+fn fill_process(s: &Sleepable, p: &Process, jobs: &mut JobCounts, k: &mut KinfoProc) {
     k.ki_pid = p.pid();
     k.ki_ppid = p.ppid();
     k.ki_pgid = p.pgid();
@@ -156,7 +171,7 @@ fn fill_process(s: &Sleepable, p: &Process, k: &mut KinfoProc) {
     k.ki_tdev = NODEV;
     k.ki_tdev_freebsd11 = u32::MAX;
     k.ki_numthreads = i32::try_from(p.thread_count()).unwrap_or(i32::MAX);
-    k.ki_jobc = i16::try_from(crate::proc::job_count_of(p.pid())).unwrap_or(i16::MAX);
+    k.ki_jobc = jobs.of(k.ki_pgid);
     k.ki_fibnum = i32::from(p.fib.load(core::sync::atomic::Ordering::Relaxed));
     (k.ki_reaper, k.ki_reapsubtree) = crate::proc::reaper_of(p.pid());
     k.ki_flag = P_INMEM;
@@ -390,9 +405,15 @@ fn aggregate_pctcpu(p: &Process) -> u32 {
 }
 
 /// `p` as `struct kinfo_proc`, with thread `t`'s part.
-fn fill(s: &Sleepable, p: &Process, t: Option<&UserThread>, per_thread: bool) -> KinfoProc {
+fn fill(
+    s: &Sleepable,
+    p: &Process,
+    jobs: &mut JobCounts,
+    t: Option<&UserThread>,
+    per_thread: bool,
+) -> KinfoProc {
     let mut k = KinfoProc::default();
-    fill_process(s, p, &mut k);
+    fill_process(s, p, jobs, &mut k);
     if let Some(t) = t {
         fill_thread(p, t, per_thread, &mut k);
     } else {
@@ -412,12 +433,8 @@ fn fill(s: &Sleepable, p: &Process, t: Option<&UserThread>, per_thread: bool) ->
 #[allow(dead_code, reason = "for core dumps' notes")]
 pub(crate) fn proc_entries(s: &Sleepable, p: &Process, per_thread: bool) -> Vec<u8> {
     let mut out = Vec::new();
-    entries(s, &mut out, p, per_thread);
-    out
-}
-
-fn entries(s: &Sleepable, out: &mut Vec<u8>, p: &Process, per_thread: bool) {
     proc_entries_to(s, p, per_thread, &mut |b| out.extend_from_slice(b));
+    out
 }
 
 /// As [`proc_entries`], each `kinfo_proc` given to `emit` as it is made.
@@ -427,16 +444,34 @@ pub(crate) fn proc_entries_to(
     per_thread: bool,
     emit: &mut dyn FnMut(&[u8]),
 ) {
+    entries(s, p, &mut JobCounts::default(), per_thread, emit);
+}
+
+fn entries(
+    s: &Sleepable,
+    p: &Process,
+    jobs: &mut JobCounts,
+    per_thread: bool,
+    emit: &mut dyn FnMut(&[u8]),
+) {
     let threads = if per_thread {
         p.threads()
     } else {
         p.first_thread().into_iter().collect()
     };
     if threads.is_empty() {
-        emit(crate::uaccess::bytes_of(&fill(s, p, None, per_thread)));
+        emit(crate::uaccess::bytes_of(&fill(
+            s, p, jobs, None, per_thread,
+        )));
     }
     for t in &threads {
-        emit(crate::uaccess::bytes_of(&fill(s, p, Some(t), per_thread)));
+        emit(crate::uaccess::bytes_of(&fill(
+            s,
+            p,
+            jobs,
+            Some(t),
+            per_thread,
+        )));
     }
 }
 
@@ -451,8 +486,11 @@ fn select(out: &mut Vec<u8>, per_thread: bool, keep: impl Fn(&Process) -> bool) 
     // Only what the caller may see (`p_cansee`).
     let me = Process::current();
     let visible = |p: &Process| me.as_ref().is_none_or(|me| me.can_see(p).is_ok());
+    let mut jobs = JobCounts::default();
     for p in procs.iter().filter(|p| keep(p) && visible(p)) {
-        entries(&s, out, p, per_thread);
+        entries(&s, p, &mut jobs, per_thread, &mut |b| {
+            out.extend_from_slice(b);
+        });
     }
 }
 
@@ -590,7 +628,7 @@ pub(crate) fn init(s: &Sleepable) {
                 // SAFETY: a sysctl handler runs in the thread that made the request,
                 // holding no spin lock, and the token stays a local of the handler.
                 let s = unsafe { sleepable() };
-                entries(&s, out, &p, td);
+                proc_entries_to(&s, &p, td, &mut |b| out.extend_from_slice(b));
                 Ok(())
             }),
             (select::PGRP, "pgrp", |r, td, out| {
