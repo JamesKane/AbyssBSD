@@ -20,6 +20,7 @@ use crate::regs::Window;
 
 pub mod clocks;
 pub mod device;
+mod fresh;
 pub mod graphics;
 pub mod kept;
 pub mod link;

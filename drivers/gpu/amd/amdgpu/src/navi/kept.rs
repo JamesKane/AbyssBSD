@@ -16,6 +16,7 @@
 
 use alloc::vec::Vec;
 
+use super::fresh;
 use crate::regs::Window;
 
 /// Registers in a row, by the first one's byte address and how many.
@@ -100,6 +101,9 @@ const PARTS: &[(usize, u32, u32)] = &[
 const PLUG: usize = 0x1_4f58;
 const PLUG_LINES: usize = 6;
 const PLUG_KEPT: u32 = 0x13ff_1fff;
+/// Sensed (`dcn10_link_encoder_enable_hpd`), and to hold as long as the
+/// firmware has it.
+const PLUG_SENSED: u32 = 0x10fa_09c4;
 
 /// Every register that is kept, with the bits kept and those set.
 fn all() -> impl Iterator<Item = (usize, u32, u32)> {
@@ -113,6 +117,17 @@ fn all() -> impl Iterator<Item = (usize, u32, u32)> {
     runs.chain(PARTS.iter().copied()).chain(plugs)
 }
 
+/// The value of a register that [`super::fresh`] knows.
+fn fresh_value<W: Window + ?Sized>(w: &W, at: usize) -> Option<u32> {
+    if let Some((_, hub)) = fresh::MEMORY.iter().find(|(ours, _)| *ours == at) {
+        return Some(w.read32(*hub));
+    }
+    fresh::VALUES.iter().find_map(|(first, values)| {
+        let n = at.checked_sub(*first)? / 4;
+        values.get(n).copied()
+    })
+}
+
 /// What the registers were.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kept(Vec<u32>);
@@ -121,6 +136,22 @@ impl Kept {
     /// Reads them, while the pipe is as it is to be again.
     pub fn read<W: Window + ?Sized>(w: &W) -> Self {
         Self(all().map(|(at, ..)| w.read32(at)).collect())
+    }
+
+    /// What they are to be where the firmware set no pipe up
+    /// ([`super::fresh`]), with the display powered, its clocks on, and the
+    /// memory hub set up.
+    pub fn fresh<W: Window + ?Sized>(w: &W) -> Self {
+        let mut kept = Self::read(w);
+        for ((at, ..), value) in all().zip(&mut kept.0) {
+            if let Some(known) = fresh_value(w, at) {
+                *value = known;
+            }
+            if (0..PLUG_LINES).any(|n| at == PLUG + n * crate::rdna2::hpd::LINE_STRIDE) {
+                *value = PLUG_SENSED;
+            }
+        }
+        kept
     }
 
     /// Writes them back. The pipe is stopped, its plane blank. `differs` is
@@ -275,6 +306,64 @@ mod tests {
         assert_eq!(after.read32(0x1_4004), 0x1300);
         assert_eq!(after.read32(0xe7a0), 0x1234);
         assert_eq!(after.read32(0xeacc), 1);
+    }
+
+    /// The registers as a firmware with a monitor left them.
+    fn captured() -> BTreeMap<usize, u32> {
+        let hex = |s: &str| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok();
+        include_str!("../../../../../../tests/corpus/z690a/abyssbsd/navi22-as-found.txt")
+            .lines()
+            .filter_map(|line| {
+                let (at, value) = line.split_once(" @")?.1.split_once(" = ")?;
+                Some((usize::try_from(hex(at)?).ok()?, hex(value.trim())?))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_pipe_nobody_set_up_gets_what_the_firmware_sets_with_a_monitor() {
+        let captured = captured();
+        let chip = Chip::default();
+        for (_, hub) in fresh::MEMORY {
+            chip.write32(hub, captured[&hub]);
+        }
+        let kept = Kept::fresh(&chip);
+        let mut compared = 0;
+        for ((at, mask, set), value) in all().zip(&kept.0) {
+            let Some(was) = captured.get(&at) else {
+                continue;
+            };
+            compared += 1;
+            let was = match at {
+                // The pitch, less one.
+                0xeb1c => was - 1,
+                _ => was & mask | set,
+            };
+            assert_eq!(value & mask | set, was, "{at:#x}");
+        }
+        // And the six plug lines.
+        assert_eq!(compared, 92 + 6);
+        // The generator is off, and every plug is sensed.
+        kept.put_back(&chip, &mut |at, _, _| panic!("{at:#x}"));
+        assert_eq!(chip.read32(0x1_4004) & 1, 0);
+        assert_eq!(chip.read32(PLUG), PLUG_SENSED);
+    }
+
+    #[test]
+    fn what_is_known_of_a_fresh_pipe_is_kept_and_the_rest_left_alone() {
+        let kept: BTreeSet<usize> = all().map(|(at, ..)| at).collect();
+        let mut seen = BTreeSet::new();
+        for (first, values) in fresh::VALUES {
+            for n in 0..values.len() {
+                assert!(kept.contains(&(first + 4 * n)), "{first:#x} + {n}");
+                assert!(seen.insert(first + 4 * n), "{first:#x} + {n}");
+            }
+        }
+        // `HUBPREQ0_DCSURF_FLIP_CONTROL2`: nothing tells of it.
+        let chip = Chip::default();
+        chip.write32(0xeb70, 0x1234);
+        Kept::fresh(&chip).put_back(&chip, &mut |_, _, _| {});
+        assert_eq!(chip.read32(0xeb70), 0x1234);
     }
 
     #[test]

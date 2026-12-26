@@ -47,6 +47,8 @@ pub(crate) enum Failed {
     Gone,
     /// The firmware set no mode, or its picture was on no output known.
     NothingFound,
+    /// The pipe did not get its power.
+    Unpowered,
     /// The display microcontroller's firmware does not run.
     NoMicrocontroller,
     /// The power firmware does not run.
@@ -417,6 +419,11 @@ impl Amd {
             .fold(0, |all, o| all | 1 << o.pin)
     }
 
+    /// Whether anything is plugged into the card, whatever the output's kind.
+    pub(super) fn is_anything_plugged(&self, gpu: &Aperture) -> bool {
+        self.plugs(gpu, &self.outputs()) != 0
+    }
+
     /// Those outputs.
     pub(super) fn ports(&self) -> Vec<Output> {
         let mut all = self.outputs();
@@ -464,17 +471,59 @@ impl Amd {
         self.modeset_busy.store(false, Ordering::Release);
     }
 
-    /// After a reset of the chip, with the microcontroller's firmware loaded:
-    /// has the display as the firmware set it up, `kept`, the pipe stopped.
-    pub(super) fn display_again(&self, gpu: &Arc<Aperture>, kept: &Kept) {
-        /// So many registers that took nothing are logged.
-        const TOLD: usize = 16;
+    /// Powers the first pipe, its clocks on. Whether the microcontroller took
+    /// the command for it, and whether the pipe has its power.
+    fn power_pipe(&self, gpu: &Arc<Aperture>) -> (bool, bool) {
         let w = Bar5(gpu);
         let told = self.command(gpu, &dmcub::initialise_pipes());
         let powered = kept::power_on(&w, &pause);
         kept::set_clocks_up(&w, &pause);
+        (told, powered)
+    }
+
+    /// Where the firmware showed nothing, with the microcontroller's firmware
+    /// loaded: sets the first pipe up, stopped, and the transmitters. What it
+    /// was set up as is for [`Self::display_again`].
+    pub(super) fn display_fresh(&self, gpu: &Arc<Aperture>) -> Result<Kept, Failed> {
+        let w = Bar5(gpu);
+        if !self.dmcub_up.load(Ordering::Acquire) || !dmcub::running(&w) {
+            return Err(Failed::NoMicrocontroller);
+        }
+        // It may count, with no monitor to see it.
+        if pipe::is_running(&w) {
+            pipe::stop(&w, &pause).map_err(Failed::Pipe)?;
+        }
+        let (told, powered) = self.power_pipe(gpu);
+        self.log(format_args!(
+            "display: set up for the first time: command taken {told}, power on {powered}"
+        ));
+        if !told {
+            return Err(Failed::NoMicrocontroller);
+        }
+        if !powered {
+            return Err(Failed::Unpowered);
+        }
+        let kept = Kept::fresh(&w);
+        self.put_back(gpu, &kept);
+        self.ready_transmitters(gpu)?;
+        Ok(kept)
+    }
+
+    /// After a reset of the chip, with the microcontroller's firmware loaded:
+    /// has the display as the firmware set it up, `kept`, the pipe stopped.
+    pub(super) fn display_again(&self, gpu: &Arc<Aperture>, kept: &Kept) {
+        let (told, powered) = self.power_pipe(gpu);
+        self.log(format_args!(
+            "display: set up again: command taken {told}, power on {powered}"
+        ));
+        self.put_back(gpu, kept);
+    }
+
+    fn put_back(&self, gpu: &Aperture, kept: &Kept) {
+        /// So many registers that took nothing are logged.
+        const TOLD: usize = 16;
         let mut wrong = 0;
-        let all = kept.put_back(&w, &mut |at, wrote, now| {
+        let all = kept.put_back(&Bar5(gpu), &mut |at, wrote, now| {
             if wrong < TOLD {
                 self.log(format_args!(
                     "display: @{at:#07x} is {now:#010x}, not {wrote:#010x}"
@@ -482,10 +531,7 @@ impl Amd {
             }
             wrong += 1;
         });
-        self.log(format_args!(
-            "display: set up again: command taken {told}, power on {powered}, {wrong} of {all} \
-             registers differ"
-        ));
+        self.log(format_args!("display: {wrong} of {all} registers differ"));
     }
 
     /// Off: the monitor the firmware used, the pipe, the clocks.

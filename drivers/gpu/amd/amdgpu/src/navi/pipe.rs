@@ -8,7 +8,8 @@
 //! What the firmware set and no mode changes stays, so its values are read
 //! before anything is stopped ([`Found`]), and every mode starts from them.
 //! The fields that say when the plane fetches are worked out as on Raphael
-//! ([`modeset::plan_retimed_at`]).
+//! ([`modeset::plan_retimed_at`]). Where the firmware set none, for want of a
+//! monitor, they start from a mode it sets with one ([`Found::fresh`]).
 
 use kms_check::Mode;
 
@@ -86,7 +87,57 @@ pub struct Found {
     pub size: (u32, u32, u32, u32),
 }
 
+/// The width of a line of the console's surface where the firmware showed
+/// nothing, as the pitch register has it.
+pub(super) const FRESH_PITCH: u32 = 2560 - 1;
+
 impl Found {
+    /// The pipe as a firmware sets it up for 2560x1440 at 60 Hz, the scaler
+    /// left out, for a card whose firmware found no monitor.
+    #[must_use]
+    pub const fn fresh() -> Self {
+        const SIZE: u32 = 0x05a0_0a00;
+        const ACROSS: u32 = 0x0070_0a70;
+        const DOWN: u32 = 0x0026_05c6;
+        Self {
+            // As `modeset::BASELINE` has them.
+            baseline: Baseline([
+                0xa9f,
+                ACROSS,
+                0x0020_0000,
+                0,
+                0x5c8,
+                DOWN,
+                0x0005_0000,
+                0,
+                0x0001_4e5e,
+                0x0001_e641,
+                0x0026_0017,
+                0x1136,
+                0x0140_02a8,
+                0xd,
+                SIZE,
+                SIZE,
+                SIZE,
+                ACROSS,
+                DOWN,
+                0x0a00_05a0,
+                FRESH_PITCH,
+                0,
+                0,
+                0,
+                0x10,
+                0,
+            ]),
+            ready: 0x12c,
+            start: 0xd,
+            prefetch: 0x2808_0000,
+            pitch: FRESH_PITCH,
+            pixel_khz: 241_500,
+            size: (2560, 1440, 2720, 1481),
+        }
+    }
+
     /// Reads it. `None` if no mode was ever set.
     pub fn read<W: Window + ?Sized>(w: &W) -> Option<Self> {
         let (phase, whole) = (w.read32(RATIO_PHASE), w.read32(RATIO_WHOLE));
@@ -437,6 +488,34 @@ pub(crate) mod tests {
         // A display that was never on has nothing to start from.
         c.registers.borrow_mut().clear();
         assert_eq!(Found::read(&c), None);
+    }
+
+    #[test]
+    fn a_pipe_nobody_set_up_runs_the_modes_as_the_firmwares_does() {
+        let by = |found: &Found, c: &Card, mode: &Mode| {
+            set(c, found, mode).unwrap();
+            start(c, &|_| {}).unwrap();
+        };
+        for mode in [firmwares(), full_hd()] {
+            let theirs = Card::new();
+            by(&Found::read(&theirs).unwrap(), &theirs, &mode);
+            let ours = Card::new();
+            ours.registers.borrow_mut().clear();
+            by(&Found::fresh(), &ours, &mode);
+            for (name, at) in modeset::BASELINE.iter().take(20) {
+                // The capture in `Card` has not the scaler's or the pattern's.
+                if theirs.get(*at) != 0 {
+                    assert_eq!(ours.get(*at), theirs.get(*at), "{name}");
+                }
+            }
+            for at in [RATIO_PHASE, RATIO_WHOLE, READY, PREFETCH, VERTICAL, SOURCES] {
+                assert_eq!(ours.get(at), theirs.get(at), "{at:#x}");
+            }
+        }
+        // A smaller surface's lines are as far apart.
+        let c = Card::new();
+        present_console(&c, &Found::fresh(), 0x80_0000_0000);
+        assert_eq!(c.get(flip::SURFACE_PITCH), 2559);
     }
 
     #[test]
