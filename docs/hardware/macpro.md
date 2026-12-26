@@ -208,7 +208,7 @@ goes back there.**
 - **No watchdog.** `ichwd` finds the TCO watchdog disabled (strap or block, unknown). A software watchdog (per-CPU NMI
   or APIC timer that logs to the ring and resets through ACPI) is an option; FreeBSD has none either.
 - EIST through `_PSS`/`_PCT` (the firmware's state runs without it) and `_CST` idle.
-- The CS4208's jacks, S/PDIF and microphone; DisplayPort sound across mode sets, plugging and resets. HDMI is not driven.
+- The CS4208's jacks, S/PDIF and microphone; DisplayPort sound across plugging and resets. HDMI is not driven.
 - Thunderbolt 2 enumeration and hot plug.
 - Out of scope: Wi-Fi (BCM4360), Bluetooth.
 - Open questions: whether cold and warm boots differ in the GOP output; whether `MSLG` reaches 15 only when the GPUs
