@@ -131,6 +131,53 @@ impl Regs {
     }
 }
 
+impl Regs {
+    /// Resets the link (`hdac_reset`): stops the DMA engines of the first
+    /// `streams` streams and the rings, puts the controller in reset for at
+    /// least 100 us, and, if `wakeup`, takes it out again and waits for the
+    /// codecs' own reset (521 us at least).
+    fn reset(&self, streams: usize, wakeup: bool) -> Result<(), &'static str> {
+        for i in 0..streams {
+            self.write32(reg::SD_BASE + i * reg::SD_STEP, 0);
+        }
+        self.write8(reg::CORBCTL, 0);
+        self.write8(reg::RIRBCTL, 0);
+        self.write32(reg::DPLBASE, 0);
+        self.write32(reg::DPUBASE, 0);
+        self.write32(reg::GCTL, self.read32(reg::GCTL) & !reg::GCTL_CRST);
+        if !self.wait_crst(false) {
+            return Err("unable to put the controller in reset");
+        }
+        if !wakeup {
+            return Ok(());
+        }
+        delay_us(100);
+        self.write32(reg::GCTL, self.read32(reg::GCTL) | reg::GCTL_CRST);
+        if !self.wait_crst(true) {
+            return Err("the controller is stuck in reset");
+        }
+        delay_us(1000);
+        Ok(())
+    }
+
+    fn wait_crst(&self, want: bool) -> bool {
+        for _ in 0..POLLS {
+            if (self.read32(reg::GCTL) & reg::GCTL_CRST != 0) == want {
+                return true;
+            }
+            delay_us(10);
+        }
+        false
+    }
+
+    /// Brings the link up and reads what the controller can do. In this
+    /// order (`hdac_attach`): one that firmware left in reset need not say.
+    fn capabilities(&self) -> Result<Caps, &'static str> {
+        self.reset(Caps::of(self.read16(reg::GCAP)).streams(), true)?;
+        Ok(Caps::of(self.read16(reg::GCAP)))
+    }
+}
+
 /// One controller: its registers and rings. The codecs' drivers reach it
 /// through [`Link`]s that hold it weakly, so detaching the controller
 /// never waits on them.
@@ -169,42 +216,8 @@ fn delay_us(us: u64) {
 }
 
 impl Controller {
-    /// Resets the link (`hdac_reset`): stops every DMA engine, puts the
-    /// controller in reset for at least 100 us, and, if `wakeup`, takes it
-    /// out again and waits for the codecs' own reset (521 us at least).
     fn reset(&self, wakeup: bool) -> Result<(), &'static str> {
-        let m = &self.mmio;
-        for i in 0..self.caps.streams() {
-            m.write32(reg::SD_BASE + i * reg::SD_STEP, 0);
-        }
-        m.write8(reg::CORBCTL, 0);
-        m.write8(reg::RIRBCTL, 0);
-        m.write32(reg::DPLBASE, 0);
-        m.write32(reg::DPUBASE, 0);
-        m.write32(reg::GCTL, m.read32(reg::GCTL) & !reg::GCTL_CRST);
-        if !self.wait_crst(false) {
-            return Err("unable to put the controller in reset");
-        }
-        if !wakeup {
-            return Ok(());
-        }
-        delay_us(100);
-        m.write32(reg::GCTL, m.read32(reg::GCTL) | reg::GCTL_CRST);
-        if !self.wait_crst(true) {
-            return Err("the controller is stuck in reset");
-        }
-        delay_us(1000);
-        Ok(())
-    }
-
-    fn wait_crst(&self, want: bool) -> bool {
-        for _ in 0..POLLS {
-            if (self.mmio.read32(reg::GCTL) & reg::GCTL_CRST != 0) == want {
-                return true;
-            }
-            delay_us(10);
-        }
-        false
+        self.mmio.reset(self.caps.streams(), wakeup)
     }
 
     /// Sends `verb` to codec `cad` and waits for its response (`None` if
@@ -536,11 +549,11 @@ impl Hdac {
     fn bring_up(
         cx: &mut AttachCx<'_>,
         mmio: Regs,
+        caps: Caps,
         flavor: Flavor,
         tag: DmaTag,
         was_reset: impl FnOnce(),
     ) -> Result<Self, AttachError> {
-        let caps = Caps::of(mmio.read16(reg::GCAP));
         let corb_size = reg::ring_entries(mmio.read8(reg::CORBSIZE)).unwrap_or(256);
         let rirb_size = reg::ring_entries(mmio.read8(reg::RIRBSIZE)).unwrap_or(256);
         let corb = tag
@@ -569,9 +582,18 @@ impl Hdac {
                 },
             ),
         };
-        // Quiesce, then bring the link up: FreeBSD resets twice, once to
-        // read the capabilities and once with the rings allocated.
-        ctlr.reset(true).map_err(AttachError::Device)?;
+        if bus::bootverbose() {
+            bus::manager().log(format_args!(
+                "hdac{}: Caps: OSS {}, ISS {}, BSS {}, NSDO {}{}, CORB {corb_size}, RIRB {rirb_size}",
+                cx.unit(),
+                caps.output_streams,
+                caps.input_streams,
+                caps.bidirectional_streams,
+                1 << caps.serial_data_out,
+                if caps.addr64 { ", 64bit" } else { "" },
+            ));
+        }
+        // Again, as FreeBSD does, with the rings allocated.
         ctlr.reset(true).map_err(AttachError::Device)?;
         // Only now may a PCI function master the bus: until its reset it
         // may have a former driver's addresses.
@@ -736,7 +758,11 @@ impl Driver for Hdac {
         let child = cx.bus_data_arc::<PciChild>().ok_or(AttachError::Decline)?;
         let mmio = cx.mmio_bytes(0)?;
         child.enable_memory();
-        let caps = Caps::of(mmio.read16(reg::GCAP));
+        let regs = Regs {
+            mmio,
+            words_only: false,
+        };
+        let caps = regs.capabilities().map_err(AttachError::Device)?;
         let tag = cx.dma_tag(DmaConstraints {
             addr_bits: if caps.addr64 { 64 } else { 32 },
             // The rings are 128-byte aligned (`HDA_DMA_ALIGNMENT`).
@@ -752,11 +778,7 @@ impl Driver for Hdac {
             },
             ..DmaConstraints::UNLIMITED
         })?;
-        let regs = Regs {
-            mmio,
-            words_only: false,
-        };
-        Self::bring_up(cx, regs, Flavor::Standard, tag, || {
+        Self::bring_up(cx, regs, caps, Flavor::Standard, tag, || {
             child.set_bus_master(true)
         })
     }
@@ -857,8 +879,9 @@ impl Driver for HdacSky1 {
             mmio,
             words_only: true,
         };
+        let caps = regs.capabilities().map_err(AttachError::Device)?;
         Ok(Self {
-            hdac: Hdac::bring_up(cx, regs, Flavor::Sky1, tag, || ())?,
+            hdac: Hdac::bring_up(cx, regs, caps, Flavor::Sky1, tag, || ())?,
             verbs,
             _clocks: clocks,
             _reset: reset,
