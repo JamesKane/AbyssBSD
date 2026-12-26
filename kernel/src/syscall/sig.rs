@@ -446,7 +446,7 @@ fn wait_for(s: &Sleepable, set: Sigset, limit: Limit) -> Result<Siginfo, Errno> 
             break Err(Errno::EAGAIN);
         }
         let _w = sched::wait_message("sigwait");
-        match crate::time::wait_interruptible(s, &q, || false, left) {
+        match signal::wait_stoppable(s, &q, || false, left) {
             Wait::TimedOut => {}
             Wait::Done => {}
             Wait::Interrupted => {

@@ -190,8 +190,17 @@ impl Job {
         }
     }
 
+    /// Whether a thread asleep may be counted as parked where it is
+    /// (`sig_suspend_threads`): not while another wants to be alone, as it
+    /// has to come to the boundary.
+    pub fn may_hold(&self) -> bool {
+        self.is_stopped_by_signal() && self.single.is_none()
+    }
+
     /// Starts a stop by `sig`, for the debugger if `trace`: the threads
-    /// are then to be interrupted. One before it is forgotten.
+    /// are then to be held in their sleeps ([`may_hold`](Self::may_hold)),
+    /// each [parked](Self::park), or interrupted. One before it is
+    /// forgotten.
     pub fn begin_stop(&mut self, sig: u32, trace: bool) {
         self.stop = Some(Stop {
             sig,
