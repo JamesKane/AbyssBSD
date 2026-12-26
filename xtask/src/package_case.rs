@@ -8,6 +8,9 @@
 //!
 //! And the `<arch>-upgrade` and `<arch>-upgrade-zfs` boot cases (§5): `pkg` upgrades the whole base
 //! of such a system from the release before while it runs, and it starts again with our kernel.
+//!
+//! And the `<arch>-update` boot case (§5): `freebsd-update` patches a system from `base.txz`, with a
+//! kernel among the patches, and ours still starts. It fetches from FreeBSD's servers.
 
 use std::fs;
 use std::time::Duration;
@@ -15,7 +18,7 @@ use std::time::Duration;
 use crate::arch::Arch;
 use crate::expect::{Session, Step, step};
 use crate::nextboot::log_in;
-use crate::qemu::{Vm, Vmm};
+use crate::qemu::{Net, Vm, Vmm};
 use crate::util::Result;
 use crate::{build, image};
 
@@ -268,6 +271,76 @@ fn upgrade(s: &mut Session, more: &[&[Step]]) -> Result<()> {
     s.send("shutdown -p now\n")
 }
 
+/// `freebsd-update` replaces what is at a path its index names, whatever is there: the stand-in in
+/// `/boot/kernel` shows that the patches have a kernel, and that it is put in place.
+const PATCH: &[Step] = &[
+    step(
+        "case $(freebsd-version -u) in 15.1-RELEASE) echo before-$((6*7));; esac\n",
+        "\nbefore-42\r\n",
+        "the userland is the release before's, without patches",
+    ),
+    step(
+        "find -s /boot/kernel.ABYSSBSD -type f -exec sha256 {} + > /root/ours && \
+         mkdir -p /boot/kernel && echo stand-in > /boot/kernel/kernel; echo stand-in-$?\n",
+        "\nstand-in-0\r\n",
+        "a file where FreeBSD's kernel goes",
+    ),
+    // `uname -r` is the kernel's, which says this release.
+    step(
+        "PAGER=cat freebsd-update --not-running-from-cron --currently-running 15.1-RELEASE fetch \
+         < /dev/null > /root/fetch.log 2>&1; r=$?; tail -5 /root/fetch.log; echo fetch-$r\n",
+        "\nfetch-0\r\n",
+        "the patches are fetched",
+    ),
+    step(
+        "PAGER=cat freebsd-update --not-running-from-cron --currently-running 15.1-RELEASE install \
+         < /dev/null > /root/install.log 2>&1; r=$?; tail -5 /root/install.log; echo install-$r\n",
+        "\ninstall-0\r\n",
+        "the patches are installed",
+    ),
+];
+
+/// After the patches, before the restart and again after.
+const PATCHED: &[Step] = &[
+    step(
+        "case $(freebsd-version -u) in 15.1-RELEASE-p*) echo patched-$((6*7));; esac\n",
+        "\npatched-42\r\n",
+        "the userland has the patches",
+    ),
+    step(
+        "[ $(stat -f %z /boot/kernel/kernel) -gt 10000000 ] && \
+         strings /boot/kernel/kernel | grep -q '^FreeBSD 15.1-RELEASE-p'; echo theirs-$?\n",
+        "\ntheirs-0\r\n",
+        "FreeBSD's kernel was among them, and is in /boot/kernel",
+    ),
+    step(
+        "find -s /boot/kernel.ABYSSBSD -type f -exec sha256 {} + | cmp - /root/ours; echo same-$?\n",
+        "\nsame-0\r\n",
+        "our kernel and modules are as they were",
+    ),
+    step(
+        "case $(sysctl -n kern.bootfile) in /boot/kernel.ABYSSBSD/kernel) echo ours-$((6*7));; esac\n",
+        "\nours-42\r\n",
+        "our kernel runs",
+    ),
+];
+
+pub(crate) fn update_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
+    run(arch, release, "update", image::build_update_root, |s| {
+        log_in(s)?;
+        s.script(&[SET_PROMPT], MINUTE)?;
+        s.script(PATCH, 60 * MINUTE)?;
+        s.script(PATCHED, 5 * MINUTE)?;
+        s.send("shutdown -r now\n")?;
+
+        log_in(s)?;
+        s.script(&[SET_PROMPT], MINUTE)?;
+        s.script(crate::multiuser::LOGGED_IN, 5 * MINUTE)?;
+        s.script(PATCHED, 5 * MINUTE)?;
+        s.send("shutdown -p now\n")
+    })
+}
+
 pub(crate) fn boot_case(arch: Arch, release: bool) -> Result<std::result::Result<(), String>> {
     run(arch, release, "package", image::build_packages_root, boots)
 }
@@ -310,6 +383,7 @@ fn run(
         smp: 4,
         mem: "2G".into(),
         allow_reset: true,
+        net: (name == "update").then(|| Net::User { forwards: vec![] }),
         ..Vm::new(Vmm::Qemu, arch, disk.clone())
     };
     let mut session = Session::start(vm, &dir.join("boot.log"))?;

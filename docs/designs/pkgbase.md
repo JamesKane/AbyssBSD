@@ -172,7 +172,7 @@ in [installer](../system/installer.md) §2.7. On a ZFS root, an upgrade into a n
 `pkg` goes by the release of the userland that runs: it asks before it takes packages of a newer one, and stops when nobody
 answers. A move from 15.1 to 15.2 is therefore something an administrator starts, with `pkg -o IGNORE_OSVERSION=yes` for
 `update` and `upgrade`. The boot cases `<arch>-upgrade` and `<arch>-upgrade-zfs` do the second and third rows, from a system `pkg` installed on the
-build host.
+build host. `<arch>-update` does the first: FreeBSD's patched kernel arrives in `/boot/kernel`, and ours is unchanged and starts.
 
 The first four rows on both architectures are the Release 2 exit ([roadmap](../overview/roadmap.md) §2.4).
 
@@ -180,7 +180,7 @@ The first four rows on both architectures are the Release 2 exit ([roadmap](../o
 
 1. The kernel's directory, and the ELF note the loader chooses by (built).
 2. The loader's older handoff versions, when there is a second one.
-3. `cargo xtask package`, the packages, their scripts and the EFI partition script (built); upgrade tests in `xtask`.
+3. `cargo xtask package`, the packages, their scripts and the EFI partition script (built); upgrade tests in `xtask` (built).
 4. Roots from packages in `xtask` (built, for one boot case), and the installer (built).
 5. The exit runs, and a trial against 16.0's packages.
 
