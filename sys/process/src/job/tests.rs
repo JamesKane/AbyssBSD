@@ -28,6 +28,21 @@ fn a_stop_is_told_once_when_the_last_thread_parks() {
 }
 
 #[test]
+fn threads_asleep_are_held_for_a_signal_only() {
+    let mut j = Job::default();
+    assert!(!j.may_hold());
+    j.begin_stop(SIGSTOP, false);
+    assert!(j.may_hold());
+    // One thread wants to be alone: the others have to move.
+    assert_eq!(j.single(1, Mode::Boundary, 2), Alone::Wait);
+    assert!(!j.may_hold());
+    j.end_single(1);
+    assert!(j.may_hold());
+    j.begin_stop(SIGTRAP, true);
+    assert!(!j.may_hold());
+}
+
+#[test]
 fn a_thread_that_leaves_completes_a_stop() {
     let mut j = Job::default();
     j.begin_stop(SIGSTOP, false);

@@ -17,6 +17,7 @@ use amdgpu::navi::pipe::{self, Found};
 use amdgpu::rdna2::{dmcub, flip, hpd, modeset};
 use amdgpu::regs::Window;
 use amdgpu::si::outputs::{Monitor, ask};
+use amdgpu::sound::Sink;
 use displayport::aux::{Aux, Error as AuxError};
 use displayport::dpcd::Caps;
 use displayport::link::{Limits, Link};
@@ -47,6 +48,8 @@ pub(crate) enum Failed {
     Gone,
     /// The firmware set no mode, or its picture was on no output known.
     NothingFound,
+    /// The pipe did not get its power.
+    Unpowered,
     /// The display microcontroller's firmware does not run.
     NoMicrocontroller,
     /// The power firmware does not run.
@@ -67,6 +70,11 @@ pub(crate) enum Failed {
 /// What the monitor and the board can do of a link.
 pub(super) fn limits(output: Output, caps: &Caps) -> Limits {
     Limits::of(caps, output.rate, 4, 4)
+}
+
+/// What the monitor plays, if it does.
+pub(super) fn sink(monitor: &Monitor) -> Option<Sink> {
+    Sink::new(&edid::parse(&monitor.identification).ok()?)
 }
 
 fn pause(us: u32) {
@@ -322,7 +330,9 @@ impl Amd {
         self.ready_transmitters(gpu)?;
         let (monitor, mode) = self.display_mode(gpu, &found, output)?;
         let caps = monitor.receiver.map_err(|_| Failed::Receiver)?;
-        self.show_mode(gpu, &found, (output, &caps), &mode, &|| {})?;
+        let sink = sink(&monitor);
+        let to = (output, &caps, sink.as_ref());
+        self.show_mode(gpu, &found, to, &mode, &|| {})?;
         self.log_frames(gpu, "on");
         Ok(())
     }
@@ -351,14 +361,15 @@ impl Amd {
         Ok(())
     }
 
-    /// Has the pipe run `mode` and the monitor show it. `surface` is told when
+    /// Has the pipe run `mode` and the monitor show it, and play sound if it
+    /// can. `surface` is told when
     /// the surface of that mode can be set. The pipe runs too after
     /// [`Failed::Link`] and [`Failed::NoStream`].
     pub(super) fn show_mode(
         &self,
         gpu: &Arc<Aperture>,
         found: &Found,
-        (output, caps): (Output, &Caps),
+        (output, caps, sink): (Output, &Caps, Option<&Sink>),
         mode: &Mode,
         surface: &dyn Fn(),
     ) -> Result<Link, Failed> {
@@ -383,16 +394,50 @@ impl Amd {
                     wire.were_taken()
                 ));
             }
+            let plays = link.is_ok() && sink.is_some_and(|sink| wire.prepare_sound(sink));
             let sends = link
                 .as_ref()
                 .is_ok_and(|l| wire.start_stream(mode.clock_khz, *l));
             pipe::show(&w, true, &pause);
+            if sends && plays {
+                let runs = wire.start_sound();
+                self.log(format_args!("display: sound, its clock runs: {runs}"));
+            }
             if sends || link.is_err() {
                 link
             } else {
                 Err(Failed::NoStream)
             }
         })
+    }
+
+    /// Has the monitor on `output` play sound again, if its picture is there,
+    /// or no more.
+    pub(super) fn sound_too(&self, gpu: &Arc<Aperture>, output: Output, sink: Option<&Sink>) {
+        self.with_wire(gpu, output, |wire| match sink {
+            Some(sink) if wire.is_streaming() && !wire.is_sounding() => {
+                if wire.prepare_sound(sink) {
+                    wire.start_sound();
+                }
+            }
+            Some(_) => {}
+            None => wire.stop_sound(),
+        });
+    }
+
+    /// Logs each output's sound as it is; not while a mode is set, for the
+    /// endpoints are read through an index. Changes nothing.
+    pub(crate) fn sound_state(&self) -> Result<(), abi::errno::Errno> {
+        let gpu = self.gpu()?;
+        if self.modeset_busy.swap(true, Ordering::AcqRel) {
+            return Err(abi::errno::Errno::EBUSY);
+        }
+        for output in self.ports() {
+            let state = self.with_wire(&gpu, output, |wire| wire.sound_state());
+            crate::amd::log_sound(output.block, &state, &|l| self.log(l));
+        }
+        self.give_turn();
+        Ok(())
     }
 
     /// Turns an output off; the pipe goes on.
@@ -415,6 +460,11 @@ impl Amd {
             .iter()
             .filter(|o| hpd::sensed(w.read32(hpd::int_status(o.pin.into()))))
             .fold(0, |all, o| all | 1 << o.pin)
+    }
+
+    /// Whether anything is plugged into the card, whatever the output's kind.
+    pub(super) fn is_anything_plugged(&self, gpu: &Aperture) -> bool {
+        self.plugs(gpu, &self.outputs()) != 0
     }
 
     /// Those outputs.
@@ -464,17 +514,59 @@ impl Amd {
         self.modeset_busy.store(false, Ordering::Release);
     }
 
-    /// After a reset of the chip, with the microcontroller's firmware loaded:
-    /// has the display as the firmware set it up, `kept`, the pipe stopped.
-    pub(super) fn display_again(&self, gpu: &Arc<Aperture>, kept: &Kept) {
-        /// So many registers that took nothing are logged.
-        const TOLD: usize = 16;
+    /// Powers the first pipe, its clocks on. Whether the microcontroller took
+    /// the command for it, and whether the pipe has its power.
+    fn power_pipe(&self, gpu: &Arc<Aperture>) -> (bool, bool) {
         let w = Bar5(gpu);
         let told = self.command(gpu, &dmcub::initialise_pipes());
         let powered = kept::power_on(&w, &pause);
         kept::set_clocks_up(&w, &pause);
+        (told, powered)
+    }
+
+    /// Where the firmware showed nothing, with the microcontroller's firmware
+    /// loaded: sets the first pipe up, stopped, and the transmitters. What it
+    /// was set up as is for [`Self::display_again`].
+    pub(super) fn display_fresh(&self, gpu: &Arc<Aperture>) -> Result<Kept, Failed> {
+        let w = Bar5(gpu);
+        if !self.dmcub_up.load(Ordering::Acquire) || !dmcub::running(&w) {
+            return Err(Failed::NoMicrocontroller);
+        }
+        // It may count, with no monitor to see it.
+        if pipe::is_running(&w) {
+            pipe::stop(&w, &pause).map_err(Failed::Pipe)?;
+        }
+        let (told, powered) = self.power_pipe(gpu);
+        self.log(format_args!(
+            "display: set up for the first time: command taken {told}, power on {powered}"
+        ));
+        if !told {
+            return Err(Failed::NoMicrocontroller);
+        }
+        if !powered {
+            return Err(Failed::Unpowered);
+        }
+        let kept = Kept::fresh(&w);
+        self.put_back(gpu, &kept);
+        self.ready_transmitters(gpu)?;
+        Ok(kept)
+    }
+
+    /// After a reset of the chip, with the microcontroller's firmware loaded:
+    /// has the display as the firmware set it up, `kept`, the pipe stopped.
+    pub(super) fn display_again(&self, gpu: &Arc<Aperture>, kept: &Kept) {
+        let (told, powered) = self.power_pipe(gpu);
+        self.log(format_args!(
+            "display: set up again: command taken {told}, power on {powered}"
+        ));
+        self.put_back(gpu, kept);
+    }
+
+    fn put_back(&self, gpu: &Aperture, kept: &Kept) {
+        /// So many registers that took nothing are logged.
+        const TOLD: usize = 16;
         let mut wrong = 0;
-        let all = kept.put_back(&w, &mut |at, wrote, now| {
+        let all = kept.put_back(&Bar5(gpu), &mut |at, wrote, now| {
             if wrong < TOLD {
                 self.log(format_args!(
                     "display: @{at:#07x} is {now:#010x}, not {wrote:#010x}"
@@ -482,10 +574,7 @@ impl Amd {
             }
             wrong += 1;
         });
-        self.log(format_args!(
-            "display: set up again: command taken {told}, power on {powered}, {wrong} of {all} \
-             registers differ"
-        ));
+        self.log(format_args!("display: {wrong} of {all} registers differ"));
     }
 
     /// Off: the monitor the firmware used, the pipe, the clocks.

@@ -184,9 +184,26 @@ pub(crate) struct UserThread {
     /// The child of a traced `vfork` it still waits for
     /// (`td_rfppwait_p`).
     pub(crate) vfork_child: SpinLock<Option<Arc<Process>>>,
+    /// Whether it is in a sleep a stop may hold it in ([`Rest`]).
+    rest: AtomicU8,
     /// Its credential (`td_ucred`): its own copy of the process's, read
     /// with no lock and no count by the thread itself ([`OwnCred`]).
     cred: OwnCred,
+}
+
+/// How a thread rests, for a signal that stops its process.
+///
+/// A thread in [`UserThread::asleep`] can be held there: it counts as
+/// parked at once, without running (`thread_suspend_one` on a thread with
+/// `TDF_SINTR` in `sig_suspend_threads`). Whatever ends its sleep, it does
+/// not go on before the hold ends. Holds are made and ended with the
+/// process's `job` locked, which counts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum Rest {
+    Awake,
+    Asleep,
+    Held,
 }
 
 impl UserThread {
@@ -225,6 +242,7 @@ impl UserThread {
                 code: AtomicU32::new(0),
                 dbg: crate::ptrace::ThreadDebug::default(),
                 vfork_child: SpinLock::new(None),
+                rest: AtomicU8::new(Rest::Awake as u8),
                 cred: OwnCred::new(process),
             }
         });
@@ -379,6 +397,44 @@ impl UserThread {
         if let Some(t) = self.sched() {
             t.interrupt(ast);
         }
+    }
+
+    /// Runs `sleep`, an interruptible sleep of the current thread, in which
+    /// a stop may hold it; one that did is over when this returns.
+    ///
+    /// Whoever finds the thread awake interrupts it, and `sleep` looks for
+    /// that after this has marked it (both sequentially consistent), so a
+    /// stop either holds it or ends the sleep.
+    pub(crate) fn asleep<R>(&self, s: &Sleepable, sleep: impl FnOnce() -> R) -> R {
+        self.rest.store(Rest::Asleep as u8, Ordering::SeqCst);
+        let r = sleep();
+        while !self.change_rest(Rest::Asleep, Rest::Awake) {
+            self.process.stop_wait.wait_until(s, || !self.is_held());
+        }
+        r
+    }
+
+    fn change_rest(&self, from: Rest, to: Rest) -> bool {
+        self.rest
+            .compare_exchange(from as u8, to as u8, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// Holds it in its sleep, if it is in one. The process's `job` is
+    /// locked, and counts it as parked then.
+    pub(crate) fn hold(&self) -> bool {
+        self.change_rest(Rest::Asleep, Rest::Held)
+    }
+
+    /// Ends its hold, if it is held; `job` is locked, and counts it no
+    /// more. The process's `stop_wait` is to be woken.
+    pub(crate) fn release(&self) -> bool {
+        self.change_rest(Rest::Held, Rest::Asleep)
+    }
+
+    /// Whether a stop holds it in its sleep.
+    pub(crate) fn is_held(&self) -> bool {
+        self.rest.load(Ordering::SeqCst) == Rest::Held as u8
     }
 
     /// [`sched::Thread::poke`] on its scheduler thread, if it has one.

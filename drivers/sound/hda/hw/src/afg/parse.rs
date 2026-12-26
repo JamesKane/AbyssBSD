@@ -4,6 +4,7 @@
 
 use alloc::vec::Vec;
 
+use super::gpio;
 use super::model::{Bind, Conn, Pin, Widget};
 use super::{Config, Inputs, RawWidget, quirk};
 use crate::graph::WidgetKind;
@@ -76,6 +77,7 @@ impl Config {
         let first_nid = inp.widgets.first().map_or(0, |w| w.nid);
         let mut widgets: Vec<Widget> = inp.widgets.iter().map(|r| widget_parse(inp, r)).collect();
         let quirks = quirks_for(inp.codec_id);
+        let gpio = gpio_for(inp.codec_id, inp.subsystem);
         // hdaa_widget_patch: the beeper. On some codecs it is an input pin
         // that cannot be recorded alone; make the parser see a beep widget.
         let beeper = match inp.codec_id {
@@ -113,6 +115,7 @@ impl Config {
             codec_id: inp.codec_id,
             subsystem: inp.subsystem,
             quirks,
+            gpio,
             first_nid,
             widgets,
             ctls: Vec::new(),
@@ -139,6 +142,18 @@ fn pin_groups(codec_id: u32, subsystem: u32) -> &'static [(u8, u8)] {
         // and takes over from the line-out while something is plugged in.
         (0x10ec_0255, 0x1028_085c) => &[(33, 0x2f)],
         _ => &[],
+    }
+}
+
+/// Boards whose speakers have an amplifier that a general purpose pin of the
+/// codec switches on: the word for the pins (`hdac_quirks`' `HDAA_GPIO_SET`).
+fn gpio_for(codec_id: u32, subsystem: u32) -> u32 {
+    match (codec_id, subsystem) {
+        // Cirrus Logic CS4208: FreeBSD's rows for the MacBook Air 6,1 and
+        // 6,2. The Mac Pro 6,1 has none there; its firmware leaves the pin an
+        // output at 0, and it is taken to do the same.
+        (0x1013_4208, 0x106b_7100 | 0x106b_7200 | 0x106b_7800) => gpio::set(0),
+        _ => 0,
     }
 }
 

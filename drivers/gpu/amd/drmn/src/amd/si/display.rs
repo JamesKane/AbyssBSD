@@ -32,6 +32,8 @@ use amdgpu::si::memory_hub::{self, Map};
 use amdgpu::si::modeset::{self, Path};
 use amdgpu::si::outputs::{self, Monitor, Output, SideChannel};
 use amdgpu::si::scanout::{Adopted, Layout, NotAdoptable, Scanout, Tiling, adopt};
+use amdgpu::si::sound::Sound;
+use amdgpu::sound::Sink;
 use amdgpu::vbios::Image;
 use displayport::aux::Error as AuxError;
 use displayport::dpcd::Caps;
@@ -117,6 +119,8 @@ struct Known {
     modes: Vec<Mode>,
     size_mm: (u32, u32),
     identification: Vec<u8>,
+    /// What it plays, if it does.
+    sink: Option<Sink>,
 }
 
 impl Known {
@@ -158,6 +162,7 @@ impl Known {
             modes: Vec::new(),
             size_mm: edid.size_mm,
             identification: monitor.identification.clone(),
+            sink: Sink::new(&edid),
         })
     }
 
@@ -180,6 +185,7 @@ impl Known {
             output: self.output,
             receiver: self.receiver?,
             depth: self.depth,
+            sink: self.sink.as_ref(),
         }))
     }
 
@@ -525,6 +531,36 @@ impl Screen {
         Err(Errno::EIO)
     }
 
+    /// Has the monitor play sound beside the picture that is there, if it does
+    /// not yet, or no more. The firmware's picture has none.
+    fn sound_too(&self, s: &Sleepable, on: bool) {
+        let (Some(display), Some(gpu), Some(modes), Some(monitor)) = (
+            self.display.upgrade(),
+            self.gpu.upgrade(),
+            &self.modes,
+            self.monitor(),
+        ) else {
+            return;
+        };
+        if !display.asking.wait(s) {
+            return;
+        }
+        let running = modes.lock().running();
+        let plays = monitor.with_path(&gpu, self.controller(), |path| {
+            let before = path.is_sounding();
+            match &running {
+                Some(mode) if on && !before => drop(path.start_sound(mode)),
+                _ if !on => path.stop_sound(),
+                _ => {}
+            }
+            Some(path.is_sounding()).filter(|now| *now != before)
+        });
+        display.asking.give();
+        if let Some(plays) = plays.flatten() {
+            display.log(format_args!("sound beside the picture: {plays}"));
+        }
+    }
+
     /// Tries a link that did not come up again, a few times: a monitor may be
     /// slow to wake.
     fn retry(&self, s: &Sleepable) {
@@ -552,11 +588,16 @@ impl Screen {
             .find(|(output, _)| *output == before.output)
             .or_else(|| answered().next())
         else {
+            if !self.connected() {
+                // The picture goes on, for whoever comes next.
+                self.sound_too(s, false);
+            }
             return true;
         };
         let known = output == before.output && monitor.identification == before.identification;
         if known && monitor.holds {
-            // It only said something.
+            // It only said something, or was back before its picture went.
+            self.sound_too(s, true);
             return false;
         }
         let Some(gpu) = self.gpu.upgrade() else {
@@ -1004,6 +1045,25 @@ impl SiDisplay {
         self.log(format_args!("still looking at the monitors"));
     }
 
+    /// Logs each output's sound as it is; not while a mode is set, for the
+    /// endpoints are read through an index. Changes nothing.
+    fn sound_state(&self) -> Result<(), Errno> {
+        let gpu = self.aperture.upgrade().ok_or(Errno::ENXIO)?;
+        if !self.asking.take() {
+            return Err(Errno::EBUSY);
+        }
+        let registers = Writing(&gpu);
+        for output in Self::outputs(&gpu) {
+            if let Some(block) = outputs::encoder_block(&output)
+                && let Some(sound) = Sound::new(&registers, block)
+            {
+                crate::amd::log_sound(block, &sound.state(), &|l| self.log(l));
+            }
+        }
+        self.asking.give();
+        Ok(())
+    }
+
     fn outputs(gpu: &Aperture) -> Vec<Output> {
         super::vbios_image(gpu)
             .and_then(|rom| Image::parse(rom).ok())
@@ -1034,6 +1094,9 @@ impl SiDisplay {
             })
         };
         let mut before = there();
+        if let Some(shown) = shown {
+            shown.screen.sound_too(s, true);
+        }
         while self.watch.load(Ordering::Acquire) {
             bus::manager().wait_timeout(
                 s,
@@ -1292,6 +1355,14 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, display: &Arc<
             .map(|_| ())
             .map_err(|_| Errno::EAGAIN)
         },
+    );
+    let d = Arc::clone(display);
+    sysctl::add_trigger(
+        t,
+        node,
+        "si_sound",
+        "Write 1 to log the state of each output's sound (changes nothing)",
+        move || d.sound_state(),
     );
     let d = Arc::clone(display);
     sysctl::add_trigger_with(

@@ -65,6 +65,11 @@ pub fn cant_mask() -> Sigset {
     set_of(&[SIGKILL, SIGSTOP])
 }
 
+/// What stops a process by default (`SIG_STOPSIGMASK`).
+pub fn stops() -> Sigset {
+    set_of(&[SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU])
+}
+
 /// What the `sigfastblock` word blocks.
 pub fn fastblock_mask() -> Sigset {
     let mut s = Sigset {

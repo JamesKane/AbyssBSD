@@ -10,7 +10,8 @@
 //! integrated Radeon), [`navi`] (the Radeon RX 6750 XT, of the same
 //! generation) and [`si`] (Southern Islands: the Mac Pro's FirePro
 //! D700s). Here at the top is what both use: the Video BIOS ([`vbios`]) and
-//! its command tables ([`atom`]), the register window ([`regs`]) and the
+//! its command tables ([`atom`]), sound on the monitors' endpoints
+//! ([`sound`]), the register window ([`regs`]) and the
 //! firmware files' common header ([`gcfw`]).
 //!
 //! The layouts come from sources that are MIT-licensed files of AMD's
@@ -34,5 +35,6 @@ pub mod navi;
 pub mod rdna2;
 pub mod regs;
 pub mod si;
+pub mod sound;
 pub mod uapi;
 pub mod vbios;

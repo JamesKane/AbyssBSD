@@ -115,6 +115,17 @@ impl Modes {
         }
     }
 
+    /// The first monitor of a card whose firmware found none: `mode` is what
+    /// the console is shown in from now on, as the firmware's would be.
+    /// Nothing runs yet.
+    pub(crate) fn adopt(&mut self, mode: Mode) {
+        if same(&self.wanted, &self.firmware) {
+            self.wanted = mode;
+        }
+        self.firmware = mode;
+        self.running = None;
+    }
+
     pub(crate) fn firmware(&self) -> &Mode {
         &self.firmware
     }
@@ -217,6 +228,26 @@ mod tests {
             size,
             layout: Layout::Rows,
         }
+    }
+
+    #[test]
+    fn the_first_monitors_mode_is_the_consoles() {
+        // Nothing was ever shown: the mode is a limit only.
+        let mut m = Modes::new(quad());
+        m.begin();
+        m.adopt(full());
+        assert!(same(&m.due(&[full()]).unwrap(), &full()));
+        m.end(&full());
+        assert!(m.due(&[full()]).is_none());
+        // What a program set before stays its own.
+        let mut m = Modes::new(quad());
+        m.begin();
+        let slow = mode(1280, 720, 74_250, 30);
+        m.want(Some(&slow));
+        m.adopt(full());
+        assert!(same(&m.target(&[full(), slow]).unwrap(), &full()));
+        m.show(frame((1280, 720)));
+        assert!(same(&m.target(&[full(), slow]).unwrap(), &slow));
     }
 
     #[test]

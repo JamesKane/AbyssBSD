@@ -35,7 +35,8 @@
 //! widget tweaks of `hdaa_patch` for codecs the project has no hardware
 //! for (AD1983, AD1986A, AD1981HD, ALC269, CX2058x, VT1708S); the
 //! board-specific quirk rows (GPIO and enable lines for named laptops and
-//! boards) and pin patches but for the machines in `parse::pin_groups`;
+//! boards) and pin patches but for the machines in `parse::gpio_for` and
+//! `parse::pin_groups`;
 //! device hints (`hdaa_local_patch`); and `hdaa_patch_direct`,
 //! which pokes vendor registers. None of them applies to Realtek ALC1220
 //! with subsystem 0x1458a0c3, the codec this model is proven against.
@@ -50,6 +51,7 @@
 
 mod ctl;
 mod dump;
+mod gpio;
 mod jack;
 mod mixer;
 mod model;
@@ -67,6 +69,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub use dump::{bits_text, gpio_config_text, gpio_state_text, pin_config_text, quirks_text};
+pub use gpio::GpioPins;
 pub use jack::Presence;
 pub use model::{
     AmpRegister, AmpSetting, Assoc, Bind, Chan, Conn, Ctl, Dir, Location, MAX_DEPTH, Mixer, Nid,
@@ -181,6 +184,9 @@ pub struct Config {
     pub subsystem: u32,
     /// Quirk bits in force ([`quirk`]).
     pub quirks: u32,
+    /// What the general purpose pins are to do, three bits for each
+    /// ([`gpio`]); 0 leaves them as the firmware did.
+    pub gpio: u32,
     /// First widget's node number.
     pub first_nid: Nid,
     /// All widgets, enabled or not, in node order.

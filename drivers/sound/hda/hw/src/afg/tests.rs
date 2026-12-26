@@ -1076,3 +1076,21 @@ fn each_node_reads_as_it_does_on_freebsd() {
         assert_eq!(quirks_text(cfg.quirks), want, "{} quirks", fx.name);
     }
 }
+
+#[test]
+fn only_the_boards_named_have_a_pin_switch_their_amplifier() {
+    let word = |codec_id, subsystem| {
+        Config::build(&Inputs {
+            codec_id,
+            subsystem,
+            ..inputs(Vec::new())
+        })
+        .gpio
+    };
+    // The MacBook Airs of FreeBSD's rows, and the Mac Pro.
+    for board in [0x106b_7100, 0x106b_7200, 0x106b_7800] {
+        assert_eq!(word(0x1013_4208, board), 1);
+    }
+    assert_eq!(word(0x1013_4208, 0x106b_0000), 0);
+    assert_eq!(word(0x10ec_0897, 0x106b_7800), 0);
+}

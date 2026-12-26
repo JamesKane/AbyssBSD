@@ -100,7 +100,7 @@ pub const ENDPOINT_INDEX: usize = 0xe118;
 pub const ENDPOINT_DATA: usize = 0xe11c;
 /// The endpoint's channel and speaker register.
 pub const EP_CHANNEL_SPEAKER: u32 = 0x25;
-/// The first audio descriptor (descriptor i is `+ i`).
+/// The first audio descriptor: coding type 1's, the others' after it.
 pub const EP_AUDIO_DESCRIPTOR: u32 = 0x28;
 /// The hot-plug control: bit 0 clock-gating disable, bit 31 audio enabled.
 pub const EP_HOTPLUG: u32 = 0x54;
@@ -253,15 +253,14 @@ pub const fn lpcm_descriptor() -> u32 {
 
 /// Step 2 (08 section 4.6): the endpoint's configuration, bracketed by the
 /// clock-gating disable. With no EDID the descriptor is the stereo LPCM one;
-/// descriptor index 1 is linear PCM (the CTA-861 coding type; the index
-/// mapping is the specification's "descriptor i", assumed to follow the
-/// coding type). The codec's supported rates (32, 44.1, 48 kHz) are set too.
+/// descriptor 0 is linear PCM: they follow the CTA-861 coding types, which
+/// start at 1. The codec's supported rates (32, 44.1, 48 kHz) are set too.
 pub fn endpoint_configure<W: Window + ?Sized>(w: &W) {
     update(w, CODEC_RATES, 0xfff, 0x70);
     let hotplug = endpoint_read(w, EP_HOTPLUG);
     endpoint_write(w, EP_HOTPLUG, hotplug | 1);
     endpoint_write(w, EP_CHANNEL_SPEAKER, stereo_speakers());
-    endpoint_write(w, EP_AUDIO_DESCRIPTOR + 1, lpcm_descriptor());
+    endpoint_write(w, EP_AUDIO_DESCRIPTOR, lpcm_descriptor());
     let hotplug = endpoint_read(w, EP_HOTPLUG);
     endpoint_write(w, EP_HOTPLUG, hotplug & !1);
 }
@@ -288,8 +287,8 @@ pub fn endpoint_configure_for<W: Window + ?Sized>(w: &W, sink: &edid::Edid) {
         EP_CHANNEL_SPEAKER,
         u32::from(sink.audio.speakers) | (1 << 16),
     );
-    for (format, d) in (1u32..).zip(sink.audio.descriptors.iter().skip(1)) {
-        endpoint_write(w, EP_AUDIO_DESCRIPTOR + format, descriptor_word(*d));
+    for (at, d) in (EP_AUDIO_DESCRIPTOR..).zip(sink.audio.descriptors.iter().skip(1)) {
+        endpoint_write(w, at, descriptor_word(*d));
     }
     endpoint_write(
         w,
@@ -691,7 +690,7 @@ mod tests {
         m.endpoint.borrow_mut().insert(EP_HOTPLUG, 0x8000_0000);
         endpoint_configure(&m);
         assert_eq!(m.ep(EP_CHANNEL_SPEAKER), 0x0001_0001);
-        assert_eq!(m.ep(EP_AUDIO_DESCRIPTOR + 1), 0x0007_0701);
+        assert_eq!(m.ep(EP_AUDIO_DESCRIPTOR), 0x0007_0701);
         // The bracket: bit 0 set before the writes, cleared after, bit 31 kept.
         assert_eq!(m.ep(EP_HOTPLUG), 0x8000_0000);
         let hot: Vec<u32> = m
@@ -711,9 +710,9 @@ mod tests {
         let mut sink = edid_sample();
         endpoint_configure_for(&m, &sink);
         assert_eq!(m.ep(EP_CHANNEL_SPEAKER), 0x0001_0001);
-        assert_eq!(m.ep(EP_AUDIO_DESCRIPTOR + 1), 0x0007_0701);
-        assert_eq!(m.ep(EP_AUDIO_DESCRIPTOR + 2), 0x0050_0705);
-        assert_eq!(m.ep(EP_AUDIO_DESCRIPTOR + 3), 0);
+        assert_eq!(m.ep(EP_AUDIO_DESCRIPTOR), 0x0007_0701);
+        assert_eq!(m.ep(EP_AUDIO_DESCRIPTOR + 1), 0x0050_0705);
+        assert_eq!(m.ep(EP_AUDIO_DESCRIPTOR + 2), 0);
         assert_eq!(m.ep(EP_SINK_INFO), 0x1234_ac10);
         assert_eq!(m.ep(EP_SINK_INFO + 1), 7);
         assert_eq!(m.ep(EP_SINK_INFO + 4), u32::from_le_bytes(*b"TEST"));

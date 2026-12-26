@@ -29,6 +29,21 @@ pub(crate) fn video_bios(gpu: &vgapci::Aperture) -> Option<alloc::vec::Vec<u8>> 
     .ok()
 }
 
+/// Logs the state of an encoder's sound.
+pub(crate) fn log_sound(
+    encoder: u8,
+    state: &[(&'static str, u32)],
+    log: &dyn Fn(core::fmt::Arguments<'_>),
+) {
+    use core::fmt::Write as _;
+    let mut line = alloc::string::String::new();
+    for (name, value) in state {
+        // Writing to a string does not fail.
+        let _ = write!(line, " {name}={value:#x}");
+    }
+    log(format_args!("sound of encoder {encoder}:{line}"));
+}
+
 /// Logs a video BIOS in hex, 64 bytes a line, to keep a copy for tests.
 pub(crate) fn log_video_bios(image: &[u8], log: &dyn Fn(core::fmt::Arguments<'_>)) {
     log(format_args!("VBIOS: {} bytes", image.len()));

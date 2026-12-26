@@ -25,14 +25,20 @@ Behavior reference: FreeBSD's `sys/kern/kern_fork.c`, `kern_exit.c`, `kern_proc.
 
 Only what is in the crate has unit tests. The rest is tested by booting (`tests/user/`, kyua).
 
-## 2. What is wrong with it
+## 2. When a stop starts
 
-**A stop starts when a thread takes the signal, not when it is sent.** `tdsendsignal` marks the process stopped at once, and
-counts each thread in an interruptible sleep as stopped where it is. Ours stops once a thread has looked at its signals. Read
-in FreeBSD's source, not compared by a program yet, two things follow:
-- `kill(pid, SIGSTOP)` and `kill(pid, SIGCONT)` in a row, to a sleeping process, are a stop and a continue there, and the
-  parent hears of the continue. Here the second often cancels the first, and the parent hears nothing.
-- A process whose only thread waits for its `vfork` child is stopped within a second there, and here when the wait is over.
+When its signal is sent, as in `tdsendsignal`, if stopping is what the signal does: `Process::begin_stop`, called by `send_as`.
+
+- **Threads in a sleep that a signal can end are held where they are** and count as stopped at once (`sig_suspend_threads`). So
+  `kill(pid, SIGSTOP)` and `kill(pid, SIGCONT)` in a row, to a sleeping process, are a stop and a continue, and the parent hears of
+  both. A held thread that is woken does not go on before the hold ends (`UserThread::asleep`); one that is not sleeps on.
+- **The others are interrupted**, and park at the boundary or where they would sleep. The parent hears once the last has.
+- A sleep that defers stops (`sleep_deferring`, FreeBSD's `sigdeferstop`) is not held: its thread has what others need.
+- While one thread wants to be alone (`thread_single`) none is held: they have to come to the boundary.
+- A thread takes a stop signal itself only if the signal had to wait: it was blocked, or the process is a `vfork` child whose parent
+  waits (`P_PPWAIT`). A traced process's signals go to its debugger.
+
+`tests/user/jobnews.c` checks this, here and on FreeBSD 15.2.
 
 ## 3. Where to cut
 

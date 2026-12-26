@@ -54,6 +54,7 @@ pub mod powerplay;
 pub mod reset;
 pub mod scanout;
 pub mod smc;
+pub mod sound;
 pub mod state;
 pub mod survey;
 pub mod tables;

@@ -17,7 +17,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 
-use hda::afg::{bits_text, gpio_config_text, gpio_state_text, pin_config_text, quirks_text};
+use hda::afg::{
+    GpioPins, bits_text, gpio_config_text, gpio_state_text, pin_config_text, quirks_text,
+};
 use hda::verb;
 use sched::Sleepable;
 
@@ -64,6 +66,30 @@ impl Gpio {
             g.direction = get(verb::get_gpio_direction(cad, nid));
         }
         g
+    }
+
+    /// Has the pins do what `config` says (`hdaa_gpio_commit`), if it says
+    /// anything.
+    pub(crate) fn commit(s: &Sleepable, link: &Link, nid: u8, config: u32) {
+        let now = Self::read(s, link, nid);
+        let pins = GpioPins {
+            data: now.data,
+            enable: now.enable,
+            direction: now.direction,
+        };
+        let Some(pins) = pins.configured(config, now.both) else {
+            return;
+        };
+        let cad = link.cad;
+        // There are eight at the most.
+        let low = |bits: u32| (bits & 0xff) as u8;
+        for command in [
+            verb::set_gpio_enable_mask(cad, nid, low(pins.enable)),
+            verb::set_gpio_direction(cad, nid, low(pins.direction)),
+            verb::set_gpio_data(cad, nid, low(pins.data)),
+        ] {
+            let _ = link.command(s, command);
+        }
     }
 }
 
@@ -162,7 +188,10 @@ pub(crate) fn add(t: &mut sysctl::Tree, node: sysctl::NodeId, group: &Arc<Group>
         t,
         "gpio_config",
         "GPIO configuration",
-        Box::new(move |out| out.push_str(&gpio_config_text(0, g.gpio.lock().both))),
+        Box::new(move |out| {
+            let config = g.config.lock().gpio;
+            out.push_str(&gpio_config_text(config, g.gpio.lock().both));
+        }),
     );
     let g = Arc::clone(group);
     text(

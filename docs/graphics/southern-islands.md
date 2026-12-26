@@ -175,6 +175,14 @@ With the engines up, power management runs steps 3 to 5 only (they made the gold
 
 On the Mac: 60, 100, 120 and 144 Hz set first try in 36 to 53 ms, four lanes at top rate, steady.
 
+### 12.5 Sound
+
+**Not yet run on the machine.** A monitor that says it plays has sound over DisplayPort (`amdgpu/src/sound.rs`, shared with Navi 22, and `si/sound.rs`, after `dce_v6_0_afmt_setmode`): with each mode once its link is trained, and beside the firmware's picture once the card is made. It ends before the picture goes, and when the monitor is pulled out. The other endpoints are silenced. The sound driver sees the monitor at the pin.
+
+- **The clock.** The endpoints want 24 MHz as a ratio of the links' reference clock. The reference takes the BIOS's display engine clock, raised to 600 MHz or more. This GPU's links run from another: the BIOS's own pixel clock ratio gives 499.05 MHz, at either display engine clock (`0x47f8fce0`/`0x94ba7e50` for 241.5 MHz, on the machine and by its tables). The driver works it out from that ratio at every start.
+- The reference's offset of the sixth endpoint (`0x179d`) is one short of its register header (`0x179e`), which is used here.
+- `si_sound=1` logs each output's state; `m` to `n` is as 512 times the sample rate to the link's clock.
+
 ## 13. Triggers
 
 For `hw.drmn.kms=0` and recovery testing (published unless `hw.drmn.debug=0`; a display refusal protects the live picture unless allowed). Nothing runs at attach in this mode.

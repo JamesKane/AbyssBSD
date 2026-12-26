@@ -4,7 +4,8 @@
 //!
 //! - **Posting** ([`post`]) does at once what cannot wait. `SIGCONT`
 //!   continues a stopped process and cancels pending stops; a stop
-//!   cancels a pending `SIGCONT`; `SIGKILL` ends a stop. A signal the
+//!   cancels a pending `SIGCONT`, and stops the process there and then if
+//!   that is its action; `SIGKILL` ends a stop. A signal the
 //!   process ignores is dropped; the rest are queued with their
 //!   `siginfo`, and the thread is interrupted unless it blocks the signal.
 //! - **Delivery** happens in the process's own thread on its way back to
@@ -570,7 +571,8 @@ pub(crate) fn post_thread(t: &Arc<UserThread>, info: Siginfo) -> Result<(), Errn
 
 /// Sends a signal (see [`post`]) and does at once what cannot wait:
 /// `SIGCONT` continues a stopped process and cancels pending stops; a stop
-/// cancels a pending `SIGCONT`; `SIGKILL` ends a stop. A signal the
+/// cancels a pending `SIGCONT`, and stops the process, threads asleep where
+/// they are; `SIGKILL` ends a stop. A signal the
 /// process ignores is dropped, and one to a zombie succeeds doing nothing.
 fn send(p: &Arc<Process>, to: Option<&Arc<UserThread>>, info: Siginfo) -> Result<(), Errno> {
     send_as(p, to, info, false)
@@ -617,8 +619,7 @@ fn send_as(
         let masked = target.as_ref().is_some_and(|(_, m)| *m);
         let default = !ignored && !masked && !st.caught(sig);
         if prop & CONT != 0 {
-            let stops = set_of(&[SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU]);
-            discard_everywhere(p, &mut st, stops);
+            discard_everywhere(p, &mut st, stops());
         }
         if prop & STOP != 0 {
             // A terminal's stop does nothing to an orphaned group, not
@@ -633,6 +634,24 @@ fn send_as(
                 && let Some(parent) = &parent
             {
                 dequeue_child(parent, p.pid());
+            }
+            // Stopped already, it has nothing more to do, caught or not.
+            if !masked && !traced && p.is_stopped() {
+                return Ok(());
+            }
+            // The stop is the process's from here on, and nothing waits
+            // for a thread to take. A `vfork` child has it wait until its
+            // parent runs again (`P_PPWAIT`), and one being killed is not
+            // held up.
+            if default
+                && !traced
+                && !p.vforked()
+                && !st.pending().has(SIGKILL)
+                && let Some(changed) = p.begin_stop(sig)
+            {
+                drop(st);
+                p.stop_begun(None, changed);
+                return Ok(());
             }
         }
         match to {
@@ -658,12 +677,15 @@ fn send_as(
         } else {
             // The target looks at its signals on its way out
             // (`signotify`); a stop keeps it asleep, but for a `SIGKILL`
-            // to a process not traced (`tdsendsignal`). One making a call
-            // for its debugger runs, whatever the process does.
+            // to a process not traced (`tdsendsignal`). One held in its
+            // sleep leaves that, to look at the signal once it is let go.
+            // One making a call for its debugger runs, whatever the
+            // process does.
             let stopped = p.is_stopped();
             let notify = target.filter(|(_, masked)| !masked).map(|(t, _)| {
                 let wake = !stopped
                     || (sig == SIGKILL && !traced)
+                    || t.is_held()
                     || t.dbg.has(crate::ptrace::tdb::INREMOTEREQ);
                 (t, wake)
             });
@@ -788,6 +810,17 @@ enum Next {
     Trace(u32, Siginfo),
 }
 
+/// What thread `t` of `p`, with signal state `ts`, may act on now, its
+/// `sigfastblock` word aside: no stop while a `vfork` parent waits for the
+/// process (`P_PPWAIT` in `issignal`).
+fn ready(p: &Process, st: &Signals, ts: &ThreadSignals) -> Sigset {
+    let ready = st.ready(ts);
+    if p.vforked() {
+        return ready.minus(stops());
+    }
+    ready
+}
+
 /// Takes the next signal that needs action from those sent to thread `t`
 /// or its process (the thread's first), dropping ignored ones on the way.
 /// `None` when nothing is deliverable.
@@ -797,7 +830,7 @@ fn next(t: &UserThread) -> Option<Next> {
     let mut st = p.signals.lock();
     let mut ts = t.sig.lock();
     loop {
-        let ready = st.ready(&ts);
+        let ready = ready(p, &st, &ts);
         let Some(sig) = ready.minus(fast).first() else {
             // A `sigsuspend` whose signal reached no handler gets its
             // mask back.
@@ -859,8 +892,10 @@ fn next(t: &UserThread) -> Option<Next> {
 /// until it is continued (or killed); the parent hears once all have.
 fn stop(s: &Sleepable, t: &UserThread, sig: u32) {
     let p = t.process();
-    p.begin_stop(t, sig);
-    p.park(s, t);
+    if let Some(changed) = p.begin_stop(sig) {
+        p.stop_begun(Some(t), changed);
+        p.park(s, t);
+    }
 }
 
 /// The current thread at the user boundary: it parks while the process
@@ -1305,7 +1340,7 @@ fn interrupted_by(s: &Sleepable) -> (Option<Errno>, bool) {
         let fast = fastblocked(&t);
         let mut st = p.signals.lock();
         let mut ts = t.sig.lock();
-        let ready = st.ready(&ts);
+        let ready = ready(p, &st, &ts);
         let Some(sig) = ready.minus(fast).first() else {
             return (None, stopped);
         };
@@ -1366,11 +1401,27 @@ pub(crate) fn is_due() -> bool {
             && (p.suspension(t) != Suspension::None || {
                 let fast = fastblocked(t);
                 let st = p.signals.lock();
-                let ready = st.ready(&t.sig.lock());
+                let ready = ready(p, &st, &t.sig.lock());
                 ready.minus(fast).first().is_some()
             })
     })
     .unwrap_or(false)
+}
+
+/// [`crate::time::wait_interruptible`], in which a stop holds a user thread
+/// without waking it. The caller goes on with [`interruption`] if it was
+/// interrupted, where it parks if it was not held.
+pub(crate) fn wait_stoppable(
+    s: &Sleepable,
+    q: &WaitQueue,
+    mut cond: impl FnMut() -> bool,
+    ns: Option<u64>,
+) -> Wait {
+    let mut wait = || crate::time::wait_interruptible(s, q, &mut cond, ns);
+    match UserThread::with_current(|t| t.asleep(s, &mut wait)) {
+        Some(w) => w,
+        None => wait(),
+    }
 }
 
 /// Sleeps on `q` until `cond` holds or `ns` nanoseconds pass (`None`: no
@@ -1386,7 +1437,7 @@ pub(crate) fn sleep(
     let deadline = ns.map(|ns| crate::time::now_ns().saturating_add(ns));
     loop {
         let left = deadline.map(|d| d.saturating_sub(crate::time::now_ns()));
-        match crate::time::wait_interruptible(s, q, &mut cond, left) {
+        match wait_stoppable(s, q, &mut cond, left) {
             Wait::Done => return Ok(Woke::Done),
             Wait::TimedOut => return Ok(Woke::TimedOut),
             Wait::Interrupted => {
@@ -1473,7 +1524,7 @@ pub(crate) fn sleep_after_stop_signal(
     mut cond: impl FnMut() -> bool,
 ) -> Result<(), Errno> {
     loop {
-        match crate::time::wait_interruptible(s, q, &mut cond, None) {
+        match wait_stoppable(s, q, &mut cond, None) {
             Wait::Done => return Ok(()),
             Wait::TimedOut => {}
             Wait::Interrupted => match interrupted_by(s) {

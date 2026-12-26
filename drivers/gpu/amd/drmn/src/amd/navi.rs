@@ -89,7 +89,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
         );
     }
     type Step = fn(&Arc<Amd>) -> Result<(), Errno>;
-    let steps: [(&str, &str, Step); 18] = [
+    let steps: [(&str, &str, Step); 19] = [
         ("vbios_dump", "Write 1 to log the video BIOS in hex", |a| {
             dump(a)
         }),
@@ -156,6 +156,11 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             "display_state",
             "Write 1 to log the display's pipe, outputs and links (reads only)",
             |a| a.display_state(),
+        ),
+        (
+            "display_sound",
+            "Write 1 to log the state of each output's sound (changes nothing)",
+            |a| a.sound_state(),
         ),
         (
             "display_fw",

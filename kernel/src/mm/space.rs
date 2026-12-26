@@ -1692,7 +1692,7 @@ impl AddressSpace {
     /// (FreeBSD's `vm_map_lookup` for `VM_PROT_WRITE` in `umtx_key_get`):
     /// for any mapping if `any`, else only for one children inherit
     /// shared (`None` otherwise). The write lookup gives a copy-on-write
-    /// mapping its own copy first, and fails as a write would.
+    /// mapping its own object first; no page is copied or mapped.
     pub(crate) fn object_at(
         &self,
         s: &Sleepable,
@@ -1710,22 +1710,11 @@ impl AddressSpace {
         access: Access,
         any: bool,
     ) -> Result<Option<(Arc<vm::object::Object>, u64)>, FaultError> {
-        let (map, r, _) = self.resolve(s, va, access)?;
-        // A write lookup may have copied the page: the mapping goes to the
-        // copy, as a fault's would (the old page is let go when the shadow
-        // is next folded into). A read finds the page as it is.
-        if access != Access::Read {
-            self.enter_resolved(&r)?;
-        }
-        let e = map.entry(va).ok_or(FaultError::NotMapped)?;
-        if !any && e.inherit() != vm::map::Inherit::Share {
+        let (object, offset, inherit) = fault::locate(&mut self.map.lock(s), va, access)?;
+        if !any && inherit != vm::map::Inherit::Share {
             return Ok(None);
         }
-        let object = e.object().cloned().ok_or(FaultError::NotMapped)?;
-        Ok(Some((
-            object,
-            e.index_of(va) * PAGE_SIZE + va.get() % PAGE_SIZE,
-        )))
+        Ok(Some((object, offset)))
     }
 
     /// Resolves a fault at `va` and maps the page, and counts it for the

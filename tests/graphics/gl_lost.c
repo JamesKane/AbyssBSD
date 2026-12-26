@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-/* What a program finds after a reset of the chip that loses video memory: how much of a buffer there is left,
- * and whether new contexts draw. Mesa keeps a shader for as long as a context of the display has it, with its
- * code in video memory; a new context that asks for the same one gets that. So a compositor that makes its new
- * renderer before it ends the old one may draw with a lost shader.
+/* What a program finds after a reset of the chip that ends every context: how much of a buffer in video memory
+ * there is left, and whether new contexts draw. Mesa copies the code of new shaders to video memory with a context
+ * of its own, and does not see that it ended: the first new shaders are then not there, and the engine hangs. Those
+ * an old context still has are not copied again. AMD_DEBUG=nodmashaders does without the copy.
  *
  * cc -O2 $(pkg-config --cflags libdrm_amdgpu) -I/usr/local/include -L/usr/local/lib -o gl_lost gl_lost.c \
  *     -lEGL -lOpenGL -lgbm -ldrm_amdgpu
@@ -154,7 +154,7 @@ main(int argc, char **argv)
 	printf("video memory: %u of %u words looked at are as they were\n", kept, seen);
 	printf("the old context is told %#x\n", glGetGraphicsResetStatus());
 
-	/* The one that may hang the engine is after the one that should not. */
+	/* The first new shaders after the reset. */
 	EGLContext other = context();
 	bad |= !draws("a new context, shaders of its own", 1);
 	EGLContext same = context();

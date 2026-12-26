@@ -28,9 +28,11 @@ use displayport::train::{self, Pattern, Source, train, wake};
 use kms_check::Mode;
 
 use super::outputs::{Output, SideChannel, encoder_block};
+use super::sound::{Sound, reference_khz};
 use super::survey::DISPLAY_OFFSETS;
 use crate::atom::{self, Interpreter};
 use crate::regs::Window;
+use crate::sound::Sink;
 use crate::vbios::Image;
 
 /// Dword index in the first controller.
@@ -261,6 +263,8 @@ pub struct Path<'a, B: atom::Io> {
     pub receiver: Caps,
     /// The monitor's bits for each colour, if it says.
     pub depth: Option<u8>,
+    /// What it plays, if it does.
+    pub sink: Option<&'a Sink>,
 }
 
 /// Runs a table with the first of its parameters given, the rest being 0.
@@ -460,10 +464,39 @@ impl<B: atom::Io> Path<'_, B> {
             self.bits(),
         );
         wires.encoder(Encoder::VideoOn);
+        if trained.is_ok() {
+            self.start_sound(mode);
+        }
         match wires.failed.get() {
             Some(error) => Err(error),
             None => trained.map_err(Error::Link),
         }
+    }
+
+    fn sound(&self) -> Option<Sound<'_>> {
+        Sound::new(self.registers, encoder_block(&self.output)?)
+    }
+
+    /// Lets the monitor play sound while the controller runs `mode`, if it
+    /// plays any. Whether it does.
+    pub fn start_sound(&self, mode: &Mode) -> bool {
+        let reference = reference_khz(self.registers, self.controller, mode.clock_khz);
+        match (self.sound(), self.sink, reference) {
+            (Some(sound), Some(sink), Some(khz)) => sound.start(sink, self.controller, khz),
+            _ => false,
+        }
+    }
+
+    /// Ends the sound alone.
+    pub fn stop_sound(&self) {
+        if let Some(sound) = self.sound() {
+            sound.stop();
+        }
+    }
+
+    #[must_use]
+    pub fn is_sounding(&self) -> bool {
+        self.sound().is_some_and(|sound| sound.is_on())
     }
 
     /// Turns the output off: the picture is to go to another.
@@ -594,6 +627,7 @@ impl<B: atom::Io> Transmitter<'_, '_, B> {
     }
 
     fn turn_off(&self) {
+        self.path.stop_sound();
         self.encoder(Encoder::VideoOff);
         // A monitor that was pulled out does not hear it.
         let channel = self.path.side_channel();

@@ -101,7 +101,8 @@ holds no sleepable lock at the boundary.
 - A process signal goes to the process pending set and to one thread that does not block it (FreeBSD's
   `sigtd`); a thread-directed signal to that thread's set.
 - `sigprocmask` is per thread; `sigwait` and friends take from both sets.
-- Stops stop every thread; `SIGKILL` reaches threads in any sleep.
+- A stop starts when its signal is sent: threads asleep are held where they are, the others park on their way out
+  ([design](../designs/process-core.md), §2). It stops every thread; `SIGKILL` reaches threads in any sleep.
 
 ### 4.5 TLS and the user context
 

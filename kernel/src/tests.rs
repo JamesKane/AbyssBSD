@@ -7714,12 +7714,13 @@ mod user_memory {
     }
 
     ktest! {
-        /// A key lookup for a umtx word resolves it for writing, which gives
-        /// a copy-on-write page its own copy: the space's mapping goes to
-        /// the copy, not still to the page it came from, which is freed
-        /// when the shadow is next folded into (a fork after the other
-        /// side has gone) and must by then be mapped nowhere.
-        fn key_lookup_maps_the_copy_it_made() {
+        /// A key lookup for a umtx word gives a copy-on-write mapping its own
+        /// object and touches no page: the mapping stays as it was, the
+        /// write that follows makes the copy, and the word's name is the
+        /// same before and after it. The page the copy was made from is
+        /// freed when the shadow is next folded into (a fork after the
+        /// other side has gone) and must by then be mapped nowhere.
+        fn key_lookup_leaves_the_mapping() {
             let s = cx();
             let before = settled_free_pages(&s);
             let parent = AddressSpace::new().unwrap();
@@ -7733,13 +7734,21 @@ mod user_memory {
             assert_eq!(read_u64(a + PAGE), Ok(101));
             let shared = parent.translate(VirtAddr::new(a + PAGE));
             assert!(shared.is_some());
-            parent.object_at(&s, VirtAddr::new(a + PAGE), true).unwrap();
-            assert_ne!(
+            let name = || {
+                let at = VirtAddr::new(a + PAGE);
+                let (object, offset) = parent.object_at(&s, at, true).unwrap().unwrap();
+                (Arc::as_ptr(&object), offset)
+            };
+            let first = name();
+            assert_eq!(
                 parent.translate(VirtAddr::new(a + PAGE)),
                 shared,
-                "the mapping still shows the page the copy was made from"
+                "the lookup changed the mapping"
             );
             assert_eq!(read_u64(a + PAGE), Ok(101));
+            UserPtr::<u64>::new(a + PAGE).write(&101).unwrap();
+            assert_ne!(parent.translate(VirtAddr::new(a + PAGE)), shared);
+            assert_eq!(name(), first, "the write changed the word's name");
             // The child goes; the next fork folds the shadow into its
             // backing object, freeing the page the copy replaced.
             leave();

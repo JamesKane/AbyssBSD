@@ -30,7 +30,7 @@
 use alloc::sync::Arc;
 
 use crate::map::{Entry, Inherit, Prot, Role, VmMap};
-use crate::object::{Evicted, Found, Held, LookupError, MemAttr, Object, PageIndex};
+use crate::object::{Evicted, Found, Held, LookupError, MemAttr, Object, PageIndex, PageOps};
 use crate::{PAGE_SIZE, Pfn, VirtAddr};
 
 /// The kind of access that faulted.
@@ -124,6 +124,44 @@ fn is_shared_and_there(entry: &Entry, page: VirtAddr) -> bool {
             .is_some_and(|o| held_within(o, entry.index_of(page)).is_some())
 }
 
+/// Gives `entry` an object if it has none yet, and for a write to a
+/// copy-on-write one an object of its own.
+fn give_object(entry: &mut Entry, pages: &'static dyn PageOps, write: bool) {
+    let object = entry
+        .object
+        .get_or_insert_with(|| Held::new(Object::process_anonymous(pages)));
+    if write && entry.needs_copy {
+        // The entry's own copy: a shadow over the shared object, from
+        // this entry's offset on.
+        *object = Held::new(Object::shadow(Arc::clone(object), entry.offset));
+        entry.offset = 0;
+        entry.needs_copy = false;
+    }
+}
+
+/// What names the memory at `va`: its object, the byte offset of `va` in
+/// it, and what a child inherits of the mapping (FreeBSD's
+/// `vm_map_lookup`). A lookup for writing first gives a copy-on-write
+/// mapping its own object, so that the name stays the same when a page is
+/// written. No page is looked for, copied or mapped: what is mapped already
+/// shows the page a read would find, and stays right.
+pub fn locate(
+    map: &mut VmMap,
+    va: VirtAddr,
+    access: Access,
+) -> Result<(Arc<Object>, u64, Inherit), FaultError> {
+    let pages = map.pages;
+    let page = va.align_down(PAGE_SIZE);
+    let entry = map.entry_mut(page).ok_or(FaultError::NotMapped)?;
+    if !entry.prot.contains(access.needs()) {
+        return Err(FaultError::Protection);
+    }
+    give_object(entry, pages, access == Access::Write);
+    let object = entry.object().cloned().ok_or(FaultError::NotMapped)?;
+    let offset = entry.index_of(page) * PAGE_SIZE + va.get() % PAGE_SIZE;
+    Ok((object, offset, entry.inherit()))
+}
+
 /// Resolves a fault at `va` for `access`.
 pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome, FaultError> {
     let pages = map.pages;
@@ -150,16 +188,7 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
         return Err(FaultError::Protection);
     }
     let write = matches!(access, Access::Write | Access::Copy);
-    let object = entry
-        .object
-        .get_or_insert_with(|| Held::new(Object::process_anonymous(pages)));
-    if write && entry.needs_copy {
-        // The entry's own copy: a shadow over the shared object, from
-        // this entry's offset on.
-        *object = Held::new(Object::shadow(Arc::clone(object), entry.offset));
-        entry.offset = 0;
-        entry.needs_copy = false;
-    }
+    give_object(entry, pages, write);
     let entry = &*entry;
     // Made above.
     let Some(object) = &entry.object else {
