@@ -238,9 +238,9 @@ channel), codecs that convert and route, and sometimes a clock provider or ampli
 |---|---|---|
 | `drivers/sound/dummy` (`snd_dummy`) | None | Built |
 | `drivers/sound/hda/driver` (`hdac`, `hdacc`, `hdaa`, `pcm`) | HD Audio: QEMU `ich9-intel-hda`, Realtek ALC1220 (X870E), ALC255 (Dell OptiPlex 3060), ALC269VC (Orange Pi 6 Plus, over ACPI) | Built |
-| Same, HDMI and DisplayPort pins | AMD Radeon and Intel codecs | Built; needs the display driver ([radeon.md](../graphics/radeon.md), [southern-islands.md](../graphics/southern-islands.md), [intel-uhd630.md](../graphics/intel-uhd630.md)). Plays over DisplayPort on the Mac Pro's D700; on the RX 6750 XT not yet run |
+| Same, HDMI and DisplayPort pins | AMD Radeon and Intel codecs | Built; needs the display driver ([radeon.md](../graphics/radeon.md), [southern-islands.md](../graphics/southern-islands.md), [intel-uhd630.md](../graphics/intel-uhd630.md)). Plays over DisplayPort on the Mac Pro's D700 and the RX 6750 XT |
 | Same | Cirrus Logic CS4208 (Mac Pro) | Internal speaker plays; the jacks, S/PDIF and microphone not tried |
-| Same | Realtek ALC897 (Z690-A) | Built; not yet run on the machine |
+| Same | Realtek ALC897 (Z690-A) | The front jack plays; the rear jacks run, not listened to; inputs not tried |
 | `drivers/usb/uaudio` | USB Audio | Class 1 only |
 | Sky1 DisplayPort audio (I²S, DMA-350, specification 03) | Orange Pi 6 Plus | Not built |
 

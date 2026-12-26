@@ -1,0 +1,87 @@
+# Navi 22 started with no monitor, which came later by a KVM switch, and its sound (2026-12-26, kernel 2d9c5d0a).
+
+## the start
+drmn0: display: found None on None
+drmn0: display: found None on None
+drmn0: display: pipe 0's control 0x00000300 after the training
+drmn0: display: pipe 0's control 0x00000300 after the secure OS's start
+drmn0: display: pipe 0's control 0x00000300 after the power management's start
+drmn0: display: found None on None
+drmn0: display: set up for the first time: command taken true, power on true
+drmn0: display: @0x10640 is 0x24100000, not 0x24000000
+drmn0: display: @0x10780 is 0x00000100, not 0x00000000
+drmn0: display: @0x13400 is 0x01000000, not 0x00000000
+drmn0: display: @0x13510 is 0x10000000, not 0x00000000
+drmn0: display: 4 of 301 registers differ
+drmn0: display: transmitters initialised
+drmn0: display: no monitor yet
+drmn0: started after 10885 ms
+
+## display_state, no monitor
+drmn0: display: State { found: None, output: None, initialised: true }
+drmn0:   DENTIST_DISPCLK_CNTL @0x00490 = 0x64190064
+drmn0:   DPPCLK_DTO_CTRL @0x005d8 = 0x00000000
+drmn0:   OTG0_PIXEL_RATE_CNTL @0x00500 = 0x0000c010
+drmn0:   DP_DTO0_PHASE @0x00504 = 0x00000000
+drmn0:   DP_DTO0_MODULO @0x00508 = 0x2b82ea80
+drmn0:   VTG0_CONTROL @0x0e7a0 = 0x00000000
+drmn0:   HUBP0_DCHUBP_CNTL @0x0eacc = 0x000f000b
+drmn0:   HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS @0x0eb28 = 0x00000000
+drmn0:   HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH @0x0eb2c = 0x00000000
+drmn0:   OPP_PIPE0_OPP_PIPE_CONTROL @0x13530 = 0x00000003
+drmn0:   DPG0_DPG_CONTROL @0x13450 = 0x00000000
+drmn0:   ODM0_OPTC_INPUT_GLOBAL_CONTROL @0x13e28 = 0x80000000
+drmn0:   ODM0_OPTC_DATA_SOURCE_SELECT @0x13e2c = 0x00fff000
+drmn0:   ODM0_OPTC_INPUT_CLOCK_CONTROL @0x13e3c = 0x00000007
+drmn0:   OTG0_OTG_CONTROL @0x14004 = 0x00001300
+drmn0:   OTG0_OTG_STATUS_POSITION @0x14028 = 0x0a9f05c6
+drmn0:   OTG0_OTG_STATUS_FRAME_COUNT @0x14030 = 0x00000000
+drmn0:   OTG0_OTG_CLOCK_CONTROL @0x14118 = 0x00000103
+drmn0:   Output { kind: DisplayPort, connector: 19, block: 4, pin: 5, channel: 5, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   Output { kind: DisplayPort, connector: 19, block: 0, pin: 0, channel: 3, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   Output { kind: Hdmi, connector: 12, block: 2, pin: 3, channel: 1, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   Output { kind: Hdmi, connector: 12, block: 3, pin: 1, channel: 0, rate: Hbr3 }: plugged false, wires on false, sending false
+drmn0:   microcontroller running true, scratch0 0x3
+
+## the monitor comes
+drmn0: display: plugs 0x20, told: true
+drmn0: display: Output { kind: DisplayPort, connector: 19, block: 4, pin: 5, channel: 5, rate: Hbr3 }: Ok(Caps { revision: 18, max_rate: Hbr2, max_lanes: 4, enhanced_framing: true, tps3: true, tps4: false, downspread: true, fast_train: false, aux_interval_us: 0 }), link (0, 0), holds false
+drmn0:   2560x1440 of 2720x1481 at 241500 kHz
+drmn0:   2560x1440 of 2666x1543 at 592000 kHz
+drmn0:   640x480 of 800x525 at 25200 kHz
+drmn0:   720x480 of 858x525 at 27000 kHz
+drmn0:   1280x720 of 1650x750 at 74250 kHz
+drmn0:   1280x720 of 1980x750 at 74250 kHz
+drmn0:   1920x1080 of 2640x1125 at 148500 kHz
+drmn0:   720x576 of 864x625 at 27000 kHz
+drmn0:   1920x1080 of 2200x1125 at 148500 kHz
+drmn0:   2560x1440 of 2666x1525 at 487870 kHz
+drmn0:   2560x1440 of 2666x1510 at 402560 kHz
+drmn0:   1440x900 of 1600x926 at 88750 kHz
+drmn0:   1280x1440 of 1744x1493 at 156000 kHz
+VT: console framebuffer 2560x1440 at 0x50000000
+drmn0: display: the first monitor, 2560x1440; the console is on it: true
+drmn0: display: clocks: Most { memory: 1124, hub: 1200, display: 1217, pipe: 1217 }, Ok(Granted { memory: 1124, hub: 1200, display: 562, pipe: 562, link: 810 })
+drmn0: display: link Link { rate: Hbr, lanes: 4 }, commands taken: true
+drmn0: display: sound, its clock runs: true
+drmn0: display: 2560x1440 at 241500 kHz on output 4, in 77 ms: Ok(Link { rate: Hbr, lanes: 4 })
+
+## display_sound while each of pcm0 to pcm5 plays silence at 48 kHz
+pcm0:
+drmn0: sound of encoder 4: sending=0x1111 packets=0x4000801 status=0x0 clock=0x101 m=0x0 n=0x8000 endpoint=0x4 pin=0x185600f0 presence=0x80000000 speakers=0x20001 linear=0x7070701
+drmn0: sound of encoder 0: sending=0x0 packets=0x4000800 status=0x0 clock=0x0 m=0x0 n=0x8000 endpoint=0x0 pin=0x185600f0 presence=0x0 speakers=0x0 linear=0x7010701
+pcm1:
+drmn0: sound of encoder 4: sending=0x1111 packets=0x4000801 status=0x0 clock=0x101 m=0x0 n=0x8000 endpoint=0x4 pin=0x185600f0 presence=0x80000000 speakers=0x20001 linear=0x7070701
+drmn0: sound of encoder 0: sending=0x0 packets=0x4000800 status=0x0 clock=0x0 m=0x0 n=0x8000 endpoint=0x0 pin=0x185600f0 presence=0x0 speakers=0x0 linear=0x7010701
+pcm2:
+drmn0: sound of encoder 4: sending=0x1111 packets=0x4000801 status=0x0 clock=0x101 m=0x0 n=0x8000 endpoint=0x4 pin=0x185600f0 presence=0x80000000 speakers=0x20001 linear=0x7070701
+drmn0: sound of encoder 0: sending=0x0 packets=0x4000800 status=0x0 clock=0x0 m=0x0 n=0x8000 endpoint=0x0 pin=0x185600f0 presence=0x0 speakers=0x0 linear=0x7010701
+pcm3:
+drmn0: sound of encoder 4: sending=0x1111 packets=0x4000801 status=0x0 clock=0x101 m=0x0 n=0x8000 endpoint=0x4 pin=0x185600f0 presence=0x80000000 speakers=0x20001 linear=0x7070701
+drmn0: sound of encoder 0: sending=0x0 packets=0x4000800 status=0x0 clock=0x0 m=0x0 n=0x8000 endpoint=0x0 pin=0x185600f0 presence=0x0 speakers=0x0 linear=0x7010701
+pcm4:
+drmn0: sound of encoder 4: sending=0x1111 packets=0x801 status=0x40000010 clock=0x101 m=0xbac n=0x8000 endpoint=0x4 pin=0x185600f0 presence=0x80000000 speakers=0x20001 linear=0x7070701
+drmn0: sound of encoder 0: sending=0x0 packets=0x4000800 status=0x0 clock=0x0 m=0x0 n=0x8000 endpoint=0x0 pin=0x185600f0 presence=0x0 speakers=0x0 linear=0x7010701
+pcm5:
+drmn0: sound of encoder 4: sending=0x1111 packets=0x4000801 status=0x40000000 clock=0x101 m=0x0 n=0x8000 endpoint=0x4 pin=0x185600f0 presence=0x80000000 speakers=0x20001 linear=0x7070701
+drmn0: sound of encoder 0: sending=0x0 packets=0x4000800 status=0x0 clock=0x0 m=0x0 n=0x8000 endpoint=0x0 pin=0x185600f0 presence=0x0 speakers=0x0 linear=0x7010701
