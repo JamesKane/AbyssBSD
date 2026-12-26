@@ -610,6 +610,9 @@ enum Root {
     Upgrade,
     /// That on a ZFS pool, and with FreeBSD's kernel installed beside ours.
     UpgradeZfs,
+    /// The installed root of the release before, from its `base.txz`, with a network: for
+    /// `freebsd-update` to patch.
+    Update,
     /// [`Root::Stick`] carrying the installer: [`Root::Release`]'s disk,
     /// cut into its ESP and root, `abyss-install`, and the offline packages
     /// (docs/system/installer.md §4.7).
@@ -667,6 +670,7 @@ fn ufs_root(
         Root::Pkgbase => "pkgbaseroot",
         Root::Upgrade => "upgraderoot",
         Root::UpgradeZfs => "upgradezfsroot",
+        Root::Update => "updateroot",
         Root::Medium => "mediumroot",
     };
     let tests = !matches!(
@@ -678,6 +682,7 @@ fn ufs_root(
             | Root::Pkgbase
             | Root::Upgrade
             | Root::UpgradeZfs
+            | Root::Update
     );
     let zfs = root.zfs();
     // What goes over the base: made afresh each time.
@@ -702,8 +707,12 @@ fn ufs_root(
         (base, spec)
     } else {
         stage_kernel(&images, &stage)?;
-        let spec = fs::read_to_string(crate::base::spec(arch)?)?;
-        (crate::base::full(arch)?, spec)
+        let release = match root {
+            Root::Update => crate::base::BEFORE,
+            _ => crate::base::RELEASE,
+        };
+        let spec = fs::read_to_string(crate::base::spec_of(release, arch)?)?;
+        (crate::base::full_of(release, arch)?, spec)
     };
     let hints = stage.join(KERNEL_DIR).join(crate::module::HINTS);
     if root == Root::Multiuser {
@@ -747,7 +756,7 @@ fn ufs_root(
     }
     fs::write(stage.join("etc/fstab"), table)?;
     if !matches!(root, Root::Tests | Root::ZfsTests) {
-        let files = if root == Root::Net {
+        let files = if matches!(root, Root::Net | Root::Update) {
             crate::net::installed_files(&base)?
         } else if matches!(root, Root::Board | Root::Machine) {
             crate::net::board_files(&base, authorized_key.unwrap_or_default())?
@@ -855,7 +864,7 @@ fn ufs_root(
                 .args(match root {
                     Root::Kyua => ["-b", "1g", "-f", "30000"],
                     // `pkg` keeps the packages it fetches, and writes the new files first.
-                    Root::Upgrade => ["-b", "2g", "-f", "50000"],
+                    Root::Upgrade | Root::Update => ["-b", "2g", "-f", "50000"],
                     // `ABYSS_ROOT_FREE=6g`: room for a package set (a graphics
                     // stack is a few gigabytes), for a development image.
                     _ => match std::env::var("ABYSS_ROOT_FREE") {
@@ -888,6 +897,7 @@ fn ufs_root(
         | Root::Pkgbase
         | Root::Upgrade
         | Root::UpgradeZfs
+        | Root::Update
         | Root::Medium => cmdline.to_owned(),
     };
     let disk = make_disk(
@@ -917,6 +927,7 @@ fn ufs_root(
         Root::Pkgbase => "disk-pkgbase.img",
         Root::Upgrade => "disk-upgrade.img",
         Root::UpgradeZfs => "disk-upgrade-zfs.img",
+        Root::Update => "disk-update.img",
         Root::Medium => "disk-medium.img",
     });
     fs::write(&path, &disk)?;
@@ -949,6 +960,15 @@ pub(crate) fn build_upgrade_zfs_root(
     cmdline: &str,
 ) -> Result<PathBuf> {
     ufs_root(arch, opts, cmdline, Root::UpgradeZfs, None)
+}
+
+/// A system of the release before, from `base.txz`, for `freebsd-update` ([`Root::Update`]).
+pub(crate) fn build_update_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::Update, None)
 }
 
 /// This release's packages and ours, and the configuration that names them, onto the stage of a

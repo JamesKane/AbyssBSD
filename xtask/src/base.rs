@@ -28,6 +28,9 @@ use crate::util::{self, Result};
 /// The release whose files are fetched: the one the kernel reports.
 pub(crate) const RELEASE: &str = abi::sysctl::identity::OSRELEASE;
 
+/// The release before it, whose base the `<arch>-update` case patches.
+pub(crate) const BEFORE: &str = "15.1-RELEASE";
+
 /// What a workstation copies of the root to build test programs.
 const SYSROOT_MEMBERS: &[&str] = &[
     "usr/include",
@@ -54,29 +57,40 @@ const TESTS_DIR: &str = "usr/tests/abyss";
 /// What is unpacked from `base.txz`.
 const MEMBERS: &[&str] = &["./rescue", "./lib", "./usr/include", "./usr/lib"];
 
-/// `base.txz`'s SHA-256, from each architecture's `MANIFEST` of [`RELEASE`]:
-/// they change with it.
-const fn base_sha256(arch: Arch) -> &'static str {
+/// `base.txz`'s SHA-256, from each architecture's `MANIFEST` of `release`,
+/// [`RELEASE`] or [`BEFORE`]: they change with it.
+fn base_sha256(release: &str, arch: Arch) -> &'static str {
     match arch {
+        Arch::X86_64 if release == BEFORE => {
+            "3768988b151c20f965679062b065c63a977d6bbb9f47fd83695ec2c40790c18f"
+        }
+        Arch::Aarch64 if release == BEFORE => {
+            "5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98"
+        }
         Arch::X86_64 => "832a89c513861f73a8e5c13ef36be481dc06e4d3375c82c306ec76c239437a17",
         Arch::Aarch64 => "3728bedd87e5eb2d5c8c9c050603d4b1c1ba2407412f65c2a3334415f0a022c5",
     }
 }
 
-/// The release's distribution directory for `arch`.
-fn url(arch: Arch) -> String {
+/// `release`'s distribution directory for `arch`.
+fn url(release: &str, arch: Arch) -> String {
     let platform = match arch {
         Arch::X86_64 => "amd64/amd64",
         Arch::Aarch64 => "arm64/aarch64",
     };
-    format!("https://download.freebsd.org/releases/{platform}/{RELEASE}")
+    format!("https://download.freebsd.org/releases/{platform}/{release}")
 }
 
 /// Where `arch`'s base lives: `base.txz`, `root/`, and `rescue.tar`.
 pub(crate) fn dir(arch: Arch) -> PathBuf {
+    dir_of(RELEASE, arch)
+}
+
+/// Where `arch`'s base of `release` lives.
+fn dir_of(release: &str, arch: Arch) -> PathBuf {
     let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
     home.join("abyss/dist")
-        .join(RELEASE)
+        .join(release)
         .join(arch.freebsd_name())
 }
 
@@ -176,10 +190,15 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
 
 /// `arch`'s unpacked base, fetching and verifying it on first use.
 pub(crate) fn root(arch: Arch) -> Result<PathBuf> {
+    root_of(RELEASE, arch)
+}
+
+/// [`root`] of `release`.
+fn root_of(release: &str, arch: Arch) -> Result<PathBuf> {
     if !cfg!(target_os = "freebsd") {
         return Err("fetch-base runs on the build server (use --remote)".into());
     }
-    let dir = dir(arch);
+    let dir = dir_of(release, arch);
     let root = dir.join("root");
     if root.join("rescue/sh").exists() {
         return Ok(root);
@@ -194,12 +213,12 @@ pub(crate) fn root(arch: Arch) -> Result<PathBuf> {
                 .arg("-q")
                 .arg("-o")
                 .arg(&tmp)
-                .arg(format!("{}/base.txz", url(arch))),
+                .arg(format!("{}/base.txz", url(release, arch))),
         )?;
         fs::rename(&tmp, &txz)?;
     }
     let got = util::output(Command::new("sha256").arg("-q").arg(&txz))?;
-    if got.trim() != base_sha256(arch) {
+    if got.trim() != base_sha256(release, arch) {
         // A bad download is not kept: the next run fetches it again.
         fs::remove_file(&txz)?;
         return Err(format!("{}: SHA-256 mismatch (removed)", txz.display()).into());
@@ -883,9 +902,14 @@ pub(crate) fn pjdfstest_suite(arch: Arch) -> Result<PathBuf> {
 /// The whole of `arch`'s `base.txz`, unpacked once beside it. Unpacked
 /// unprivileged, it has lost owners and file flags: [`spec`] has them.
 pub(crate) fn full(arch: Arch) -> Result<PathBuf> {
+    full_of(RELEASE, arch)
+}
+
+/// [`full`] of `release`.
+pub(crate) fn full_of(release: &str, arch: Arch) -> Result<PathBuf> {
     // Fetches and checks base.txz if need be.
-    root(arch)?;
-    let dir = dir(arch);
+    root_of(release, arch)?;
+    let dir = dir_of(release, arch);
     let full = dir.join("full");
     if full.join("bin/sh").exists() {
         return Ok(full);
@@ -934,7 +958,7 @@ pub(crate) fn tests(arch: Arch) -> Result<PathBuf> {
                 .arg("-q")
                 .arg("-o")
                 .arg(&tmp)
-                .arg(format!("{}/tests.txz", url(arch))),
+                .arg(format!("{}/tests.txz", url(RELEASE, arch))),
         )?;
         fs::rename(&tmp, &txz)?;
     }
@@ -976,8 +1000,13 @@ pub(crate) fn data_spec(arch: Arch) -> Result<PathBuf> {
 /// owner, mode, file flags, and link target), for `makefs -F` to give a
 /// [`full`] unpacking what it lost.
 pub(crate) fn spec(arch: Arch) -> Result<PathBuf> {
-    root(arch)?;
-    let dir = dir(arch);
+    spec_of(RELEASE, arch)
+}
+
+/// [`spec`] of `release`.
+pub(crate) fn spec_of(release: &str, arch: Arch) -> Result<PathBuf> {
+    root_of(release, arch)?;
+    let dir = dir_of(release, arch);
     let spec = dir.join("base.mtree");
     if spec.exists() {
         return Ok(spec);
