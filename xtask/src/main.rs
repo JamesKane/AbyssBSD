@@ -102,7 +102,8 @@ commands:
                                                          try a kernel for one boot on a reference machine's AbyssBSD
                                                          disk (checked by serial number); --keep makes it the
                                                          machine's, --loader replaces the loader
-  package     [--arch <a|all>] [--version V] [--key FILE]
+  package     [--arch <a|all>] [--version V] [--key FILE] [--with DIR]
+              [--public FILE] [--url URL]
                                                          the kernel and the loader as packages for pkg(8), and their
                                                          repository; off FreeBSD, what create.sh makes them from there
   acpidump    --arch <a> [--vmm qemu|bhyve] [--machine M] [--iommu] --out DIR

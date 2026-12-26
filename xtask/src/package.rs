@@ -5,7 +5,8 @@
 //! - `AbyssBSD-loader`: `/boot/abyss/loader.efi`, and the script that copies it to the EFI partition;
 //! - `AbyssBSD-kernel`: the kernel, its modules and `linker.hints`, in [`bootproto::KERNEL_DIR`];
 //! - `AbyssBSD-kernel-dbg`: their debug information, where FreeBSD puts it;
-//! - `AbyssBSD-sway`: the Sway desktop's configuration and scripts (docs/designs/sway.md §3), from `desktop/sway`.
+//! - `AbyssBSD-sway`: the Sway desktop's configuration and scripts (docs/designs/sway.md §3), from `desktop/sway`;
+//! - `AbyssBSD-repository`: where the repository is public, and the key it is signed with, once there is one (§3.4).
 //!
 //! The files are staged and the manifests written on any host. Only `pkg` writes packages, so
 //! `create.sh` beside them does the rest, here if this is FreeBSD.
@@ -15,6 +16,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crypto::sha256;
 
 use crate::arch::Arch;
 use crate::build::{self, Images, Options};
@@ -26,6 +29,16 @@ const SCRIPTS: &str = "tools/package";
 const LOADER_DIR: &str = "/boot/abyss";
 /// Where FreeBSD's `-dbg` packages put debug information.
 const DEBUG_ROOT: &str = "/usr/lib/debug";
+/// The repository's name, in `pkg`'s configuration and in what `pkg` notes of each package.
+pub(crate) const REPOSITORY: &str = "AbyssBSD";
+/// The public key of the published repository, in [`SCRIPTS`], once the owner has made one.
+const PUBLIC_KEY: &str = "repository.pub";
+/// Where the packages are published, one GitHub release for each major release and architecture
+/// (`tools/package/publish.sh`). `pkg` puts the running system's major release in.
+const PUBLISHED: &str =
+    "https://github.com/JamesKane/AbyssBSD/releases/download/packages-${VERSION_MAJOR}-";
+/// The directory of its keys on a system, as `pkg` wants it.
+const KEYS: &str = "/usr/share/keys/abyssbsd";
 /// The Sway desktop's files, and what of FreeBSD's it is made of (docs/designs/sway.md §2).
 const SWAY: &str = "desktop/sway";
 const SWAY_PACKAGES: &str = include_str!("../../desktop/sway/packages");
@@ -34,16 +47,30 @@ const SWAY_PACKAGES: &str = include_str!("../../desktop/sway/packages");
 const CREATE: &str = r#"#!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Makes the packages and their repository with pkg(8), on FreeBSD (cargo xtask package).
-# usage: create.sh [KEY]    KEY: the private key that signs the repository
+# usage: create.sh [KEY [DIR]]    KEY: the private RSA key that signs the repository
+#                                 DIR: further packages to put in it
 set -e
 key=$(test -z "$1" || realpath "$1")
+more=$(test -z "$2" || realpath "$2")
 cd "$(dirname "$0")"
 rm -rf repo
 mkdir repo
 for name in %NAMES%; do
 	pkg -o ABI=%ABI% -o OSVERSION=%OSVERSION% create -M $name.manifest -p $name.plist -r $name -o repo
 done
-pkg -o ABI=%ABI% -o OSVERSION=%OSVERSION% repo repo ${key:+"$key"}
+for p in ${more:+"$more"/*.pkg}; do
+	# GitHub renames a file with a comma, which an epoch has.
+	cp "$p" "repo/$(basename "$p" | tr , .)"
+done
+if [ -z "$key" ]; then
+	pkg -o ABI=%ABI% -o OSVERSION=%OSVERSION% repo repo
+	exit
+fi
+if [ -f repository.pub ] && ! openssl rsa -in "$key" -pubout 2> /dev/null | cmp -s - repository.pub; then
+	echo "create.sh: $key is not the key that AbyssBSD-repository names" >&2
+	exit 1
+fi
+pkg -o ABI=%ABI% -o OSVERSION=%OSVERSION% repo repo signing_command: sh sign.sh "$key"
 "#;
 
 pub(crate) fn cmd(mut args: Args) -> Result<()> {
@@ -54,15 +81,25 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         None => next_version()?,
     };
     let key = args.take_value("--key")?;
+    let more = args.take_value("--with")?;
+    let public = args.take_value("--public")?.map(PathBuf::from);
+    let url = args.take_value("--url")?;
     args.finish()?;
     let opts = Options {
         release: true,
         ktest: false,
     };
     for arch in arches {
-        let dir = stage(arch, opts, &version)?;
+        let mut published = Published::ours(arch);
+        if let Some(key) = &public {
+            published = Some(Published::with_key(arch, key.clone()));
+        }
+        if let (Some(p), Some(url)) = (&mut published, &url) {
+            p.url.clone_from(url);
+        }
+        let dir = stage(arch, opts, &version, published.as_ref())?;
         if std::env::consts::OS == "freebsd" {
-            create(&dir, key.as_deref())?;
+            create(&dir, key.as_deref(), more.as_deref())?;
             println!(
                 "package: {} {version}: {}",
                 arch,
@@ -81,13 +118,88 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
 
 /// The packages of `arch` in an unsigned repository, on FreeBSD: its directory.
 pub(crate) fn repository(arch: Arch, opts: Options) -> Result<PathBuf> {
-    let dir = stage(arch, opts, &next_version()?)?;
-    create(&dir, None)?;
+    let dir = stage(arch, opts, &next_version()?, Published::ours(arch).as_ref())?;
+    create(&dir, None, None)?;
     Ok(dir.join("repo"))
 }
 
-fn create(dir: &Path, key: Option<&str>) -> Result<()> {
-    util::run(Command::new("sh").arg(dir.join("create.sh")).args(key))
+/// The same with the packages in `more`, signed with `key`, and with the package that names
+/// `published`.
+pub(crate) fn signed_repository(
+    arch: Arch,
+    opts: Options,
+    published: &Published,
+    key: &Path,
+    more: &Path,
+) -> Result<PathBuf> {
+    let dir = stage(arch, opts, &next_version()?, Some(published))?;
+    create(&dir, key.to_str(), more.to_str())?;
+    Ok(dir.join("repo"))
+}
+
+fn create(dir: &Path, key: Option<&str>, more: Option<&str>) -> Result<()> {
+    util::run(
+        Command::new("sh")
+            .arg(dir.join("create.sh"))
+            .arg(key.unwrap_or(""))
+            .arg(more.unwrap_or("")),
+    )
+}
+
+/// The package that names the published repository, as a line for the installer's list; nothing
+/// while there is no key.
+pub(crate) fn public_package() -> &'static str {
+    if util::root().join(SCRIPTS).join(PUBLIC_KEY).is_file() {
+        "AbyssBSD-repository\n"
+    } else {
+        ""
+    }
+}
+
+/// Where the repository is, for the systems that use it, and its public key.
+pub(crate) struct Published {
+    pub(crate) url: String,
+    pub(crate) key: PathBuf,
+}
+
+impl Published {
+    /// The project's own, once it has a key.
+    fn ours(arch: Arch) -> Option<Self> {
+        let key = util::root().join(SCRIPTS).join(PUBLIC_KEY);
+        key.is_file().then(|| Self::with_key(arch, key))
+    }
+
+    fn with_key(arch: Arch, key: PathBuf) -> Self {
+        Self {
+            url: format!("{PUBLISHED}{}", arch.freebsd_name()),
+            key,
+        }
+    }
+
+    /// `pkg`'s configuration. The priority is above FreeBSD's repositories' (0): where both have a
+    /// package `pkg` takes ours, also when FreeBSD's is newer.
+    fn conf(&self) -> String {
+        format!(
+            "# AbyssBSD's packages. To change this, make /usr/local/etc/pkg/repos/{REPOSITORY}.conf, for example with\n\
+             #   {REPOSITORY}: {{ enabled: no }}\n\
+             {REPOSITORY}: {{\n  url: \"{}\",\n  mirror_type: \"none\",\n  signature_type: \"fingerprints\",\n  \
+             fingerprints: \"{KEYS}\",\n  priority: 10,\n  enabled: yes\n}}\n",
+            self.url
+        )
+    }
+
+    /// The key as `pkg` keeps the ones it trusts.
+    fn fingerprint(&self) -> Result<String> {
+        let key = fs::read(&self.key).map_err(|e| format!("{}: {e}", self.key.display()))?;
+        if !key.starts_with(b"-----BEGIN PUBLIC KEY-----\n") {
+            return Err(format!("{} is no public key", self.key.display()).into());
+        }
+        let sum: String = sha256::digest(&key)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Ok(format!("function: \"sha256\"\nfingerprint: \"{sum}\"\n"))
+    }
 }
 
 /// The FreeBSD release, then the time in minutes: a later build is a later version.
@@ -237,7 +349,12 @@ fn json(s: &str) -> String {
 }
 
 /// Builds `arch` and lays the packages out; the directory they are in.
-fn stage(arch: Arch, opts: Options, version: &str) -> Result<PathBuf> {
+fn stage(
+    arch: Arch,
+    opts: Options,
+    version: &str,
+    published: Option<&Published>,
+) -> Result<PathBuf> {
     let images = build::all(arch, opts)?;
     let dir = util::root()
         .join("build")
@@ -245,12 +362,20 @@ fn stage(arch: Arch, opts: Options, version: &str) -> Result<PathBuf> {
         .join("packages");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir)?;
-    let packages = [
+    let mut packages = vec![
         loader(&dir, &images)?,
         kernel(&dir, &images)?,
         debug(&dir, &images)?,
         sway(&dir)?,
     ];
+    if let Some(published) = published {
+        packages.push(repository_package(&dir, published)?);
+        fs::copy(&published.key, dir.join(PUBLIC_KEY))?;
+    }
+    fs::copy(
+        util::root().join(SCRIPTS).join("sign.sh"),
+        dir.join("sign.sh"),
+    )?;
     for p in &packages {
         fs::write(
             dir.join(format!("{}.manifest", p.name)),
@@ -346,6 +471,39 @@ fn debug(dir: &Path, images: &Images) -> Result<Package> {
             0o444,
         )?;
     }
+    Ok(p)
+}
+
+/// What makes a system use the published repository. A new key or place reaches it as an upgrade.
+fn repository_package(dir: &Path, published: &Published) -> Result<Package> {
+    let mut p = Package {
+        name: "AbyssBSD-repository",
+        comment: "AbyssBSD package repository: its place and its key",
+        desc: "Has pkg take AbyssBSD's packages, and where FreeBSD has them too, ours before FreeBSD's.",
+        vital: false,
+        deps: &[],
+        ports: Vec::new(),
+        scripts: &[],
+        root: dir.join("AbyssBSD-repository"),
+        files: Vec::new(),
+        dirs: vec![
+            format!("{KEYS}/trusted"),
+            format!("{KEYS}/revoked"),
+            KEYS.to_owned(),
+        ],
+    };
+    for d in &p.dirs {
+        fs::create_dir_all(p.root.join(d.trim_start_matches('/')))?;
+    }
+    let text = dir.join("text");
+    for (contents, to) in [
+        (published.conf(), format!("/etc/pkg/{REPOSITORY}.conf")),
+        (published.fingerprint()?, format!("{KEYS}/trusted/packages")),
+    ] {
+        fs::write(&text, contents)?;
+        p.add(&text, to, 0o444)?;
+    }
+    fs::remove_file(&text)?;
     Ok(p)
 }
 
@@ -458,6 +616,35 @@ mod tests {
                 .contains(&"/usr/local/share/abyss-sway/waybar".to_owned())
         );
         assert!(!p.dirs.iter().any(|d| d.ends_with("profile.d")));
+    }
+
+    /// `pkg` finds the place, the key and ours first.
+    #[test]
+    fn repository_is_named() {
+        let dir = util::root().join("build/tmp/package-repository-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let key = dir.join("k.pub");
+        fs::write(
+            &key,
+            "-----BEGIN PUBLIC KEY-----\nAA==\n-----END PUBLIC KEY-----\n",
+        )
+        .unwrap();
+        let published = Published::with_key(Arch::X86_64, key.clone());
+        let p = repository_package(&dir, &published).unwrap();
+        let conf = fs::read_to_string(p.root.join("etc/pkg/AbyssBSD.conf")).unwrap();
+        let print =
+            fs::read_to_string(p.root.join("usr/share/keys/abyssbsd/trusted/packages")).unwrap();
+        assert!(conf.contains("/download/packages-${VERSION_MAJOR}-amd64\",\n"));
+        assert!(conf.contains("\n  priority: 10,\n") && conf.contains("\nAbyssBSD: {\n"));
+        assert_eq!(
+            print.len(),
+            "function: \"sha256\"\nfingerprint: \"\"\n".len() + 64
+        );
+        assert_eq!(p.files.len(), 2);
+        fs::write(&key, "-----BEGIN PRIVATE KEY-----\n").unwrap();
+        assert!(repository_package(&dir, &published).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The scripts name the kernel's directory themselves.

@@ -11,15 +11,19 @@
 //!
 //! And the `<arch>-update` boot case (§5): `freebsd-update` patches a system from `base.txz`, with a
 //! kernel among the patches, and ours still starts. It fetches from FreeBSD's servers.
+//!
+//! And the `<arch>-repository` boot case (§3.4): a system that uses our published repository.
 
 use std::fs;
+use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use crate::arch::Arch;
 use crate::expect::{Session, Step, step};
 use crate::nextboot::log_in;
 use crate::qemu::{Net, Vm, Vmm};
-use crate::util::Result;
+use crate::util::{self, Result};
 use crate::{build, image};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -31,7 +35,7 @@ const INSTALL: &[Step] = &[
     step(
         "mkdir -p /usr/local/etc/pkg/repos && cd /usr/local/etc/pkg/repos && \
          echo 'FreeBSD-ports: { enabled: no } FreeBSD-ports-kmods: { enabled: no }' > FreeBSD.conf && \
-         echo 'AbyssBSD-base: { url: \"file:///repo\", signature_type: \"none\" }' > AbyssBSD.conf && \
+         echo 'AbyssBSD: { url: \"file:///repo\", signature_type: \"none\" }' > AbyssBSD.conf && \
          cd / && echo conf-$?\n",
         "\nconf-0\r\n",
         "the repository",
@@ -361,7 +365,7 @@ fn run(
     release: bool,
     name: &str,
     build: fn(Arch, build::Options, &str) -> Result<std::path::PathBuf>,
-    script: fn(&mut Session) -> Result<()>,
+    script: impl FnOnce(&mut Session) -> Result<()>,
 ) -> Result<std::result::Result<(), String>> {
     let opts = build::Options {
         release,
@@ -383,7 +387,7 @@ fn run(
         smp: 4,
         mem: "2G".into(),
         allow_reset: true,
-        net: (name == "update").then(|| Net::User { forwards: vec![] }),
+        net: matches!(name, "update" | "repository").then(|| Net::User { forwards: vec![] }),
         ..Vm::new(Vmm::Qemu, arch, disk.clone())
     };
     let mut session = Session::start(vm, &dir.join("boot.log"))?;
@@ -400,6 +404,319 @@ fn run(
         println!("{arch}-{name}: serial log in {}", dir.display());
     }
     Ok(verdict)
+}
+
+/// The published repository (docs/designs/pkgbase.md §3.4), served as GitHub serves a release's
+/// files. A system takes our copy of a package in place of the medium's, keeps it while FreeBSD's is newer,
+/// follows ours, refuses a catalogue signed with another key, and goes back to FreeBSD's copy when
+/// ours is gone.
+pub(crate) fn repository_case(
+    arch: Arch,
+    release: bool,
+) -> Result<std::result::Result<(), String>> {
+    let dir = crate::util::root()
+        .join("build")
+        .join(arch.to_string())
+        .join("repository");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)?;
+    let opts = build::Options {
+        release,
+        ktest: false,
+    };
+    let host = Host::new(dir.join("www"))?;
+    let port = host.port;
+    let base = format!("http://10.0.2.2:{port}");
+    let (key, other) = (dir.join("key"), dir.join("other"));
+    let public = dir.join("key.pub");
+    for k in [&key, &other] {
+        util::run(Command::new("openssl").args(["genrsa", "-out"]).arg(k))?;
+    }
+    util::run(
+        Command::new("openssl")
+            .args(["rsa", "-pubout", "-in"])
+            .arg(&key)
+            .arg("-out")
+            .arg(&public),
+    )?;
+    let published = crate::package::Published {
+        url: format!(
+            "{base}/releases/download/packages-${{VERSION_MAJOR}}-{}",
+            arch.freebsd_name()
+        ),
+        key: public,
+    };
+    // Each stage of the world: the versions FreeBSD has and we have, and who signs.
+    let probe = |stage: usize, side: &str, version: Option<&str>| -> Result<std::path::PathBuf> {
+        let at = host.root.join(format!("{stage}/{side}"));
+        fs::create_dir_all(&at)?;
+        make_probe(arch, &dir.join("probe"), &at, "abyss-probe-other", "1")?;
+        if let Some(version) = version {
+            make_probe(arch, &dir.join("probe"), &at, "abyss-probe", version)?;
+        }
+        Ok(at)
+    };
+    let sign = |at: &Path, key: &Path| {
+        util::run(
+            Command::new("pkg")
+                .arg("repo")
+                .arg(at)
+                .args(["signing_command:", "sh"])
+                .arg(util::root().join("tools/package/sign.sh"))
+                .arg(key),
+        )
+    };
+    for (stage, theirs, ours, key) in [
+        (0, "1.0", None, &key),
+        (1, "1.1", Some("1.0_1"), &key),
+        (2, "1.1", Some("1.1_1"), &key),
+        (3, "1.1", Some("9"), &other),
+        (4, "1.2", None, &key),
+    ] {
+        util::run(
+            Command::new("pkg")
+                .arg("repo")
+                .arg(probe(stage, "theirs", Some(theirs))?),
+        )?;
+        if stage > 0 {
+            sign(&probe(stage, "ours", ours)?, key)?;
+        }
+    }
+    // The first has all our packages, made by the command that makes the real ones; an epoch's
+    // comma goes from the file's name.
+    let more = dir.join("more");
+    fs::create_dir_all(&more)?;
+    make_probe(arch, &dir.join("probe"), &more, "abyss-probe", "1.0_1")?;
+    make_probe(arch, &dir.join("probe"), &more, "abyss-probe-other", "1_1")?;
+    make_probe(
+        arch,
+        &dir.join("probe"),
+        &more,
+        "abyss-probe-epoch",
+        "1.0,1",
+    )?;
+    let whole = crate::package::signed_repository(arch, opts, &published, &key, &more)?;
+    util::run(
+        Command::new("cp")
+            .arg("-R")
+            .arg(&whole)
+            .arg(host.root.join("0/ours")),
+    )?;
+    let first = fs::read_dir(host.root.join("0/ours"))?
+        .filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned()))
+        .find(|n| n.starts_with("AbyssBSD-repository-"))
+        .ok_or("no AbyssBSD-repository package")?;
+
+    run(
+        arch,
+        release,
+        "repository",
+        image::build_packages_root,
+        |s| {
+            log_in(s)?;
+            s.script(&[SET_PROMPT], MINUTE)?;
+            let mut ask = |send: &str, want: &str, what: &str| -> Result<()> {
+                s.send(&format!("{send}\n"))?;
+                s.expect(want, 10 * MINUTE)
+                    .and_then(|()| s.expect(crate::expect::PROMPT, MINUTE))
+                    .map_err(|e| format!("{what}: {e}").into())
+            };
+            ask(
+                "dhclient vtnet0 > /dev/null 2>&1; echo net-$?",
+                "\nnet-0\r\n",
+                "the network",
+            )?;
+            // As an install leaves it: the package is from the medium's repository, which is then gone.
+            let theirs = |name: &str| {
+                format!(
+                    "echo '{name}: {{ url: \"{base}/theirs\", mirror_type: \"none\", \
+                     signature_type: \"none\", enabled: yes }}'"
+                )
+            };
+            ask(
+                &format!(
+                    "mkdir -p /usr/local/etc/pkg/repos /root/medium && {} > /root/medium/medium.conf && \
+                     pkg-static -R /root/medium install -y abyss-probe; echo medium-$?",
+                    theirs("medium")
+                ),
+                "\nmedium-0\r\n",
+                "a package from the medium",
+            )?;
+            ask(
+                &format!(
+                    "(echo 'FreeBSD-ports-kmods: {{ enabled: no }}'; {}) > /usr/local/etc/pkg/repos/FreeBSD.conf; \
+                     pkg-static install -y abyss-probe-other; echo theirs-$?",
+                    theirs("FreeBSD-ports")
+                ),
+                "\ntheirs-0\r\n",
+                "a package from FreeBSD's repository",
+            )?;
+            ask(
+                &format!(
+                    "fetch -qo /root/r.pkg {base}/releases/download/packages-15-{}/{first} && \
+                 pkg-static add /root/r.pkg; echo added-$?",
+                    arch.freebsd_name()
+                ),
+                "\nadded-0\r\n",
+                "the package that names our repository",
+            )?;
+            let version = "pkg-static query '%n-%v %R' abyss-probe";
+            let upgrade = "pkg-static update -f && pkg-static upgrade -y";
+            ask(
+                &format!("{upgrade}; {version}"),
+                "\nabyss-probe-1.0_1 AbyssBSD\r\n",
+                "ours replaces the medium's",
+            )?;
+            // `pkg` leaves a package with the repository it came from, while that is there.
+            ask(
+                "pkg-static install -y -r AbyssBSD abyss-probe-other; \
+                 pkg-static query '%n-%v %R' abyss-probe-other",
+                "\nabyss-probe-other-1_1 AbyssBSD\r\n",
+                "ours replaces FreeBSD's when asked for",
+            )?;
+            ask(
+                "pkg-static install -y AbyssBSD-kernel abyss-probe-epoch && \
+             pkg-static check -s AbyssBSD-kernel AbyssBSD-loader AbyssBSD-repository; echo kernel-$?",
+                "\nkernel-0\r\n",
+                "the kernel comes from the signed repository",
+            )?;
+            host.show(1);
+            ask(
+                &format!("{upgrade}; {version}"),
+                "\nabyss-probe-1.0_1 AbyssBSD\r\n",
+                "ours stays while FreeBSD's is newer",
+            )?;
+            host.show(2);
+            ask(
+                &format!("{upgrade}; {version}"),
+                "\nabyss-probe-1.1_1 AbyssBSD\r\n",
+                "ours is upgraded",
+            )?;
+            // `pkg` goes on with the catalogue it has, and says so only in words.
+            host.show(3);
+            ask(
+                "pkg-static update -f 2>&1 | grep -q 'No trusted public keys found'; echo refused-$?",
+                "\nrefused-0\r\n",
+                "a catalogue signed with another key is refused",
+            )?;
+            ask(
+                &format!("pkg-static upgrade -y; {version}"),
+                "\nabyss-probe-1.1_1 AbyssBSD\r\n",
+                "nothing of it is installed",
+            )?;
+            host.show(4);
+            ask(
+                &format!("{upgrade}; {version}"),
+                "\nabyss-probe-1.2 FreeBSD-ports\r\n",
+                "FreeBSD's copy returns when ours is gone",
+            )?;
+            s.send("shutdown -p now\n")
+        },
+    )
+}
+
+/// A package of one small file, in `to`.
+fn make_probe(arch: Arch, work: &Path, to: &Path, name: &str, version: &str) -> Result<()> {
+    let _ = fs::remove_dir_all(work);
+    let file = format!("/usr/local/share/{name}");
+    let at = work.join(&file[1..]);
+    fs::create_dir_all(at.parent().ok_or("no parent")?)?;
+    fs::write(&at, version)?;
+    fs::write(
+        work.join("manifest"),
+        format!(
+            "name: {name}\nversion: \"{version}\"\norigin: test/{name}\ncomment: probe\ndesc: probe\n\
+             maintainer: root@localhost\nwww: http://localhost\nprefix: /\n"
+        ),
+    )?;
+    fs::write(work.join("plist"), format!("@(root,wheel,0444,) {file}\n"))?;
+    util::run(
+        Command::new("pkg")
+            .arg("-o")
+            .arg(format!("ABI={}", crate::package::abi_string(arch)))
+            .arg("create")
+            .arg("-M")
+            .arg(work.join("manifest"))
+            .arg("-p")
+            .arg(work.join("plist"))
+            .arg("-r")
+            .arg(work)
+            .arg("-o")
+            .arg(to),
+    )
+}
+
+/// A web server for the guest, which finds it at 10.0.2.2: `/theirs/F` is a file of the stage
+/// shown, and `/releases/download/TAG/F` sends the client on to another place, as GitHub does.
+struct Host {
+    root: std::path::PathBuf,
+    port: u16,
+    stage: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Host {
+    fn new(root: std::path::PathBuf) -> Result<Self> {
+        fs::create_dir_all(&root)?;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let stage = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (files, shown) = (root.clone(), stage.clone());
+        // It ends with the process.
+        std::thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let at = files.join(shown.load(std::sync::atomic::Ordering::SeqCst).to_string());
+                std::thread::spawn(move || {
+                    // A client that goes away is its own affair.
+                    let _ = answer(client, &at, port);
+                });
+            }
+        });
+        Ok(Self { root, port, stage })
+    }
+
+    fn show(&self, stage: usize) {
+        self.stage.store(stage, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn answer(mut client: std::net::TcpStream, at: &Path, port: u16) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut lines = BufReader::new(client.try_clone()?).lines();
+    let request = lines.next().transpose()?.unwrap_or_default();
+    for header in lines {
+        if header?.is_empty() {
+            break;
+        }
+    }
+    let path = request.split(' ').nth(1).unwrap_or("");
+    let path = path.split('?').next().unwrap_or("");
+    let name = path.rsplit('/').next().unwrap_or("");
+    if path.starts_with("/releases/download/") {
+        return write!(
+            client,
+            "HTTP/1.1 302 Found\r\nLocation: http://10.0.2.2:{port}/ours/{name}?token=a%2Fb\r\n\
+             Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
+    let side = if path.starts_with("/ours/") {
+        "ours"
+    } else {
+        "theirs"
+    };
+    match fs::read(at.join(side).join(name)) {
+        Ok(body) => {
+            write!(
+                client,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )?;
+            client.write_all(&body)
+        }
+        Err(_) => write!(
+            client,
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ),
+    }
 }
 
 fn boots(s: &mut Session) -> Result<()> {

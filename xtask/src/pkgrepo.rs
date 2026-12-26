@@ -123,8 +123,9 @@ pub(crate) fn repositories(base: &Path, ours: &Path) -> String {
     format!(
         "FreeBSD-base: {{ url: \"file://{}\", signature_type: \"fingerprints\", \
          fingerprints: \"/usr/share/keys/{KEYS}\", enabled: yes }}\n\
-         AbyssBSD-base: {{ url: \"file://{}\", signature_type: \"none\", enabled: yes }}\n",
+         {}: {{ url: \"file://{}\", signature_type: \"none\", enabled: yes }}\n",
         base.display(),
+        crate::package::REPOSITORY,
         ours.display()
     )
 }
