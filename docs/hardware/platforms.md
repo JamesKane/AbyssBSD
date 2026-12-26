@@ -148,7 +148,7 @@ Status words:
 | `re` | Realtek RTL8168H/8111H (`10ec:8168` rev `0x15`, chip 0x54000000); other revisions refused | `drivers/net/re` | Experimental (OptiPlex: DHCP, 118 MB/s in, 117 out; one queue, MSI-X, checksum and VLAN offload both ways, interrupt moderation by chip timer; no jumbo, TSO, Wake-on-LAN) |
 | `rge` | Realtek RTL8125, Killer E3000 (2.5 GbE), RTL8126 (5 GbE): X870E `10ec:8125`, B650E `10ec:3000`, Orange Pi; MSI-X, checksum offload, PHY microcode patching | `drivers/net/rge`; `specs/realtek-rtl8125-delta` | Supported on the Orange Pi (RTL8126) and X870E (RTL8125D rev 1, with TSO); Experimental, host-tested only (RTL8125D rev 2); Planned (RTL8125, 8125B and E3000, 8127, RSS) |
 | `dwc_eqos` | Synopsys EQoS 1 GbE (`0xCAC82000`) with MDIO and RTL8211F (BPI-SM10) | `specs/spacemit-k3` (06) | Planned |
-| `tcx` | Toshiba TC956x: two XGMAC2 2.5 GbE ports with QCA8081 PHYs, behind the TC9563 switch (Q8B) | `drivers/net/tcx`, from `specs/tc956x`; [facts](radxa-dragon-q8b/ethernet-tc956x.md) | Experimental: one queue, MSI, no transmit checksum offload or TSO, full duplex only; host model tests; on the Q8B at 1000Base-T on the second port: DHCP, ssh, 1 GB in at 0.92 Gb/s and 300 MB out at 0.86, checksums equal; 2.5 Gb/s and the first port's link not tried |
+| `tcx` | Toshiba TC956x: two XGMAC2 2.5 GbE ports with QCA8081 PHYs, behind the TC9563 switch (Q8B) | `drivers/net/tcx`, from `specs/tc956x`; [facts](radxa-dragon-q8b/ethernet-tc956x.md) | Experimental: one queue, MSI, no transmit checksum offload or TSO, full duplex only; host model tests; on the Q8B at 1000Base-T on each port: DHCP, ssh, 1 GB in at 0.92 to 0.94 Gb/s and 300 MB out at 0.84 to 0.94, checksums equal; 2.5 Gb/s and both ports linked at once not tried |
 
 ### 3.6 Input
 

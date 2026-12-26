@@ -57,9 +57,11 @@ lent back and forth with another project, which has partitions and boot entries 
 
 SC8280XP. Read `docs/hardware/radxa-dragon-q8b/lessons.md` first; booting is in its `firmware-acpi-boot.md` §6.
 
-- **Address:** 192.168.0.22 (2026-12-26, `tcx1`):
+- **Address:** 192.168.0.18 with the cable in `tcx0`, 192.168.0.22 in `tcx1` (2026-12-26; now `tcx0`):
   `ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts.abyss-stick-dragon root@ADDR`. A newly
   written stick makes a new host key: compare it with the one printed on serial at its first boot.
+- **After moving the cable while it runs**, the old port keeps its address and the route, as on FreeBSD, and nothing
+  answers: over serial, `ifconfig tcxN inet OLDADDR delete`, or restart.
 - **Serial:** `/dev/ttyUSB0` at 115200 (the cable is shared with the Orange Pi, so ask which board it is on). Root logs
   in without a password.
 - **AbyssBSD runs from a USB stick only.** The NVMe holds Ubuntu and FreeBSD: only read it.
@@ -73,7 +75,7 @@ SC8280XP. Read `docs/hardware/radxa-dragon-q8b/lessons.md` first; booting is in 
 
 Intel UHD 630, RTL8168H. Survey: `tests/corpus/opt3060/`.
 
-- **Address:** 192.168.0.18 (2026-12-23). AbyssBSD on the stick:
+- **Address:** 192.168.0.18 on 2026-12-23; the Dragon had it on 2026-12-26, so check the host key. AbyssBSD on the stick:
   `ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts.abyss-stick-dell root@ADDR`.
   FreeBSD: `jkane`, `HostKeyAlias=192.168.0.28`, `doas`.
 - **AbyssBSD runs from the USB stick only.** The internal SSD holds FreeBSD: leave it alone.
