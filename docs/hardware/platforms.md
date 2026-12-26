@@ -132,7 +132,9 @@ Status words:
 | `ahci` (`ada*`) | SATA AHCI 1.3.1: NCQ, DMA, MSI-X/MSI/INTx | `drivers/block/ahci` | Supported (QEMU, bhyve); Experimental (X870E's AMD 600; Z690's Intel 600, its root disk; B650E's AMD and ASMedia not run; Intel RAID mode `8086:2822` on the OptiPlex, read only, 420–450 MB/s) |
 | `md` | Memory disks (malloc, swap-backed) | `sys/storage` | Supported |
 | `umass` (`da*`) | USB mass storage: Bulk-Only and UAS | `drivers/usb/umass`, `lib/protocol/scsi` | Supported (QEMU; X870E, OptiPlex, Mac Pro run from USB media) |
-| `sdhci_msm` / `k3-sdhci` | SC8280XP SDHCI-MSM v5; SpacemiT K3 SD/MMC | `specs/qcom-sc8280xp` (01), `specs/spacemit-k3` (03) | Planned |
+| `sdhci_pci` (`mmcsd*`) | SD card controllers on PCI: SD memory cards to 50 MHz × 4, ADMA2 or the data port | `drivers/block/sdhci`, `sys/mmc` | Supported (QEMU); no real controller run |
+| `sdhci_acpi` (`mmcsd*`) | SC8280XP SDHCI-MSM v5 (`QCOM2466`); Intel's and AMD's in ACPI | `drivers/block/sdhci`; `specs/qcom-sc8280xp` (01) | Experimental (simulated controller only) |
+| `k3-sdhci` | SpacemiT K3 SD/MMC | `specs/spacemit-k3` (03) | Planned |
 | `k3-ufs` | SpacemiT K3 UFS (128 GB module) | `specs/spacemit-k3` (17) | Planned |
 | `virtio-scsi` | VirtIO SCSI | none | Planned |
 

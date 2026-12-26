@@ -54,6 +54,7 @@ boot/loader-efi/src/tests.rs	ebf04ec5ddb5ad7b	1	46646038+	review agents (Claude 
 boot/loader-efi/src/tracked.rs	cf2a933d181c9dd7	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/ufs.rs	ce52119a6f8653af	4	4a1c4069+	the change's author (Claude Opus 5.5), reading; tested
 boot/loader-efi/src/zfs.rs	0e606039db43d70e	1	6cbac53a	review agent (Claude Sonnet 5.5), reading only, of Z4; fixes by the lead, tested
+drivers/block/sdhci/src/tests.rs	71424d20f011436c	4	88e605dd+	the change's author (Claude Opus 5.6), reading; tested
 drivers/bus/i2c/cdnc-i2c/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/bus/i2c/geni-iic/src/tests.rs	7341f8cfa54b979f	1	29aeadac+	the change's author (Claude Opus 5.6), reading; tested
 drivers/gpio/cdns-gpio/src/tests.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -241,6 +242,7 @@ sys/mbuf/src/chain.rs	13c52f2c16ada0c0	19	adb9dc3f+	eighth review agent (Claude 
 sys/mbuf/src/mbuf.rs	c37313755d46ed9b	26	adb9dc3f+	eighth review agent (Claude Sonnet 5.5), two rounds; the second's two points by the lead, tested
 sys/mbuf/src/tests.rs	02a6cad75cb421e5	7	adb9dc3f+	eighth review agent (Claude Sonnet 5.5), two rounds; the second's two points by the lead, tested
 sys/mbuf/src/zone.rs	9399d034fba059a6	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/mmc/src/tests.rs	7341f8cfa54b979f	1	88e605dd+	the change's author (Claude Opus 5.6), reading; tested
 sys/module/src/lib.rs	441759a9c24d04f7	4	49917b56	review agent (Claude Sonnet 5.5), two rounds; its fixes read by the lead
 sys/module/src/pnp.rs	35fa95df5b0d902d	4	0ffa1028	Claude Sonnet 5.5
 sys/net/src/link_tests.rs	cac51bde3707952d	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

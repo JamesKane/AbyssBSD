@@ -43,6 +43,7 @@ Evidence is one of:
 | SATA (AHCI) | `ahci` (`ada`) | CI; Z690-A, 2026-11-25 (its root). Intel RAID mode: OptiPlex 3060, 2026-12-16, reading only |
 | virtio-blk | `vtblk` (`vtbd`) | CI |
 | USB mass storage (bulk-only and UAS) | `umass` (`da`) | CI. The X870E, the OptiPlex 3060 and the Mac Pro have run from USB media, December 2026 |
+| SD memory cards on standard PCI controllers | `sdhci_pci`, `mmcsd` | CI: `x86_64-sdcard`, `aarch64-sdcard`. No real controller has run. MMC, eMMC and SDIO are not supported |
 
 ## 4. Network
 

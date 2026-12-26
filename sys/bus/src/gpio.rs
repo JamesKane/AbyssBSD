@@ -454,6 +454,11 @@ impl GpioPins {
         self.pins.get(i).copied()
     }
 
+    /// The controller they are on.
+    pub(crate) fn source(&self) -> &Arc<GpioSource> {
+        &self.source
+    }
+
     fn at(&self, i: usize) -> Result<u32, ProviderError> {
         self.source.live()?;
         self.pin(i).ok_or(ProviderError::NoSuchLine)
