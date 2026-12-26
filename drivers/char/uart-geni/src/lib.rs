@@ -7,9 +7,9 @@
 //! packing and a running receive command, and all of that stays.
 //!
 //! How many bytes a FIFO word holds depends on the packing, and firmware
-//! may differ: the Radxa Dragon Q8B's has four. So each byte is sent by its own command, as OpenBSD's `qcuart` does, which is
-//! right for either; and a received word's bytes are counted by the FIFO's
-//! status.
+//! may differ: the Radxa Dragon Q8B's has four. So each byte is sent by its own
+//! command, as OpenBSD's `qcuart` does, which is right for either; and a
+//! received word's bytes are counted by the FIFO's status.
 //!
 //! Written from the clean-room specification `specs/qcom-sc8280xp`, 01 §2
 //! and §3, and FreeBSD's sys/dev/iicbus/controller/qcom/geni_iic.c, which has
