@@ -606,7 +606,12 @@ impl Driver for PciBus {
         );
         let n = u64::from(self.bus);
         cx.hold(kind, (n, n), None);
-        for f in scan(self.data.cfg, self.domain, self.bus, self.data.depth) {
+        let slots = self
+            .data
+            .port
+            .as_ref()
+            .map_or(crate::enumerate::SLOT_MAX, |p| p.last_slot());
+        for f in scan(self.data.cfg, self.domain, self.bus, slots, self.data.depth) {
             let res = resources(&f, &self.data);
             let path = acpi_path(&self.data, f.addr);
             let ident = Ident::Pci(f.header.ident, f.addr, path);

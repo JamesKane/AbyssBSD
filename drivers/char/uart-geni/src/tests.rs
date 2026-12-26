@@ -21,6 +21,8 @@ enum Sender {
 
 struct State {
     sender: Sender,
+    /// Bytes in a FIFO word, both ways.
+    word: usize,
     /// Bytes the running send still wants.
     left: u32,
     /// Polls of the status until a complete send ends.
@@ -50,9 +52,15 @@ impl State {
 }
 
 impl Model {
+    /// As the Dragon's firmware leaves it: four bytes in a word.
     fn new(sender: Sender) -> Self {
+        Self::packed(sender, 4)
+    }
+
+    fn packed(sender: Sender, word: usize) -> Self {
         Self(RefCell::new(State {
             sender,
+            word,
             left: 0,
             busy: 0,
             line: Vec::new(),
@@ -92,8 +100,23 @@ impl Registers for &Model {
                 active |= s.sender != Sender::Works;
                 u32::from(active) | (u32::from(s.receiving) << 12)
             }
-            RX_FIFO_STATUS => u32::try_from(s.rx.len()).unwrap(),
-            RX_FIFO => u32::from(s.rx.pop_front().expect("read of an empty FIFO")),
+            TX_PACKING | RX_PACKING => [0x0f, 0x4380e][usize::from(s.word == 4)],
+            0x2c | 0x24 => [0, 0xc3e0e][usize::from(s.word == 4)],
+            // What came is one burst, so its last word may be partly filled.
+            RX_FIFO_STATUS => {
+                let words = u32::try_from(s.rx.len().div_ceil(s.word)).unwrap();
+                let valid = u32::try_from(s.rx.len() % s.word).unwrap();
+                words | if words > 0 { 1 << 31 | valid << 28 } else { 0 }
+            }
+            RX_FIFO => {
+                assert!(!s.rx.is_empty(), "read of an empty FIFO");
+                // Bytes past the data are whatever was there before.
+                let mut w = [0xee; 4];
+                for b in w.iter_mut().take(s.word) {
+                    *b = s.rx.pop_front().unwrap_or(0xee);
+                }
+                u32::from_le_bytes(w)
+            }
             S_IRQ_STATUS => s.s_status,
             M_IRQ_STATUS => 0,
             SE_IRQ_EN => s.se_enable,
@@ -114,8 +137,10 @@ impl Registers for &Model {
             }
             TX_FIFO => {
                 assert!(s.left > 0, "more bytes than the command's");
-                s.line.push(u8::try_from(v).unwrap());
-                s.left -= 1;
+                // The engine sends a word's bytes and drops the rest of it.
+                let n = s.word.min(s.left as usize);
+                s.line.extend_from_slice(&v.to_le_bytes()[..n]);
+                s.left -= u32::try_from(n).unwrap();
                 if s.left == 0 {
                     s.busy = 3;
                 }
@@ -147,15 +172,30 @@ impl Registers for &Model {
 
 #[test]
 fn text_goes_out_in_commands_that_fit_the_fifo() {
-    let m = Model::new(Sender::Works);
-    let mut u = Uart::init(&m);
-    u.write_str("AbyssBSD on a Dragon\nsecond line\n").unwrap();
-    u.put(b'!');
-    let s = m.0.borrow();
-    assert_eq!(s.line, b"AbyssBSD on a Dragon\r\nsecond line\r\n!");
-    assert!(s.commands.iter().all(|&n| (1..=16).contains(&n)));
-    assert_eq!(s.commands.iter().sum::<u32>() as usize, s.line.len());
-    assert_eq!(s.left, 0);
+    for word in [1, 4] {
+        let m = Model::packed(Sender::Works, word);
+        let mut u = Uart::init(&m);
+        u.write_str("AbyssBSD on a Dragon\nsecond line\n").unwrap();
+        u.put(b'!');
+        let s = m.0.borrow();
+        assert_eq!(s.line, b"AbyssBSD on a Dragon\r\nsecond line\r\n!");
+        assert!(s.commands.iter().all(|&n| (1..=16).contains(&n)));
+        assert_eq!(s.commands.iter().sum::<u32>() as usize, s.line.len());
+        assert_eq!(s.left, 0);
+    }
+}
+
+#[test]
+fn every_byte_of_a_word_is_received_and_no_more() {
+    for word in [1, 4] {
+        let m = Model::packed(Sender::Works, word);
+        let u = Uart::init(&m);
+        for text in ["r", "root\r", "id; uname\r"] {
+            text.bytes().for_each(|b| m.receive(b));
+            let got: Vec<u8> = core::iter::from_fn(|| u.get()).collect();
+            assert_eq!(got, text.as_bytes());
+        }
+    }
 }
 
 #[test]

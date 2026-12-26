@@ -248,6 +248,36 @@ fn capability_loops_are_bounded() {
     );
 }
 
+/// Behind a root port or a switch's downstream port only slot 0 is read, but
+/// on amd64 (FreeBSD's `pcib_maxslots`).
+#[test]
+fn a_ports_link_has_one_slot() {
+    struct Slots(RefCell<Vec<u8>>);
+    impl ConfigSpace for Slots {
+        fn read32(&self, a: PciAddress, _: u16) -> u32 {
+            self.0.borrow_mut().push(a.slot);
+            u32::MAX
+        }
+        fn write32(&self, _: PciAddress, _: u16, _: u32) {}
+    }
+    use enumerate::{last_slot, scan};
+    for (express, amd64, last) in [
+        (Some(4), false, 0),
+        (Some(6), false, 0),
+        (Some(5), false, 31),
+        (Some(7), false, 31),
+        (None, false, 31),
+        (Some(4), true, 31),
+    ] {
+        assert_eq!(last_slot(express, amd64), last, "{express:?} {amd64}");
+        let cfg = Slots(RefCell::default());
+        assert!(scan(&cfg, 0, 1, last, 1).is_empty());
+        let mut read = cfg.0.into_inner();
+        read.dedup();
+        assert_eq!(read, (0..=last).collect::<Vec<u8>>());
+    }
+}
+
 #[test]
 fn enumeration_is_depth_first_and_follows_bridges() {
     let fake = Fake::default();
