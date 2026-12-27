@@ -1821,6 +1821,7 @@ pub use owner::{DmaOwner, Lent, quarantined_bytes};
 /// What modules import from here that only this crate can name.
 pub(crate) fn exports() {
     export::keep!(
+        DmaTag::block_for_life,
         DmaTag::alloc_limit,
         DmaTag::floor,
         DmaOwner::stopped,
