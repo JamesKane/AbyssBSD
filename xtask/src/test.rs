@@ -670,6 +670,9 @@ impl Drop for Swtpm {
 
 /// The low-memory cases' RAM.
 const LOWMEM_MEM: &str = "512M";
+/// The same for ZFS's cases (`abyss.test.kld_small`), whose cache limits
+/// (128 MiB) must be less than what the memory disk and the kernel leave.
+const KLD_LOWMEM_MEM: &str = "544M";
 /// The low-memory cases' disk (the kernel test finds it by this size).
 const LOWMEM_DISK: u64 = 1536 << 20;
 
@@ -2833,7 +2836,12 @@ fn boot(
     };
     let vm = if case.lowmem {
         Vm {
-            mem: LOWMEM_MEM.into(),
+            mem: if case.cmdline.contains("abyss.test.kld_small") {
+                KLD_LOWMEM_MEM
+            } else {
+                LOWMEM_MEM
+            }
+            .into(),
             ..vm
         }
     } else {
