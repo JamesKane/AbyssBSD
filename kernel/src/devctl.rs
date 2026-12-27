@@ -489,6 +489,56 @@ pub(crate) mod ktests {
     }
 
     ktest! {
+        /// `devctl reset -d` of a function, and of the bus behind a port with
+        /// all below it: each detaches, is reset, and works again.
+        fn devctl_reset_with_detach() {
+            let s = cx();
+            let m = bus::manager();
+            let d2 = open(&s, b"devctl2").unwrap();
+            let ask = |req: u32, name: &str, flags: i32| d2.ioctl(&s, req, &mut devreq(name, flags));
+            let find = || crate::devices::find_named(m, &s, crate::devices::nexus(), "vtrnd0").expect("vtrnd0");
+            let (transport, _) = find();
+            let parent = m.parent(transport, &s).unwrap();
+            let bus_name = m.nameunit(parent, &s).unwrap();
+            // What of a function's registers a reset must not lose.
+            let kept = || {
+                let e = pci::user::snapshot().1.into_iter().find(|e| e.id == find().0).unwrap();
+                let read = |r| pci::user::read_config(&e.child, r, pci::config::Width::Dword);
+                [0, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x3c].map(read)
+            };
+            let before = kept();
+            for (name, twice) in [(None, true), (Some(&bus_name), true)] {
+                for _ in 0..1 + usize::from(twice) {
+                    let name = name.cloned().unwrap_or_else(|| m.nameunit(find().0, &s).unwrap());
+                    let _ = m.take_events();
+                    assert_eq!(ask(DEV_RESET, &name, DEVF_RESET_DETACH), Ok(()), "{name}");
+                    m.wait_idle(&s);
+                    let events = m.take_events();
+                    assert!(events.iter().any(|e| e.starts_with("-vtrnd0 at ")), "{events:?}");
+                    assert!(events.iter().any(|e| e.starts_with("+vtrnd0 at ")), "{events:?}");
+                    assert_eq!(kept(), before, "{name}");
+                    let mut buf = [0u8; 32];
+                    assert_eq!(virtio_random::read(&s, &mut buf), Some(32));
+                }
+            }
+            // A bus that is not behind a port, and a device whose bus resets nothing.
+            let root = m.parent(m.parent(parent, &s).unwrap(), &s).unwrap();
+            let root = m.nameunit(root, &s).unwrap();
+            assert_eq!(ask(DEV_RESET, &root, DEVF_RESET_DETACH), Err(Errno::ENXIO), "{root}");
+            assert_eq!(ask(DEV_RESET, "vtrnd0", DEVF_RESET_DETACH), Err(Errno::ENXIO));
+            // The NVMe controller, with its disk.
+            if crate::devices::find_named(m, &s, crate::devices::nexus(), "nvme0").is_some() {
+                assert_eq!(ask(DEV_RESET, "nvme0", DEVF_RESET_DETACH), Ok(()));
+                m.wait_idle(&s);
+                assert!(crate::devices::find_named(m, &s, crate::devices::nexus(), "nvme0").is_some());
+            } else {
+                kprintln!("ktest: no nvme0 on this machine");
+            }
+            let _ = m.take_events();
+        }
+    }
+
+    ktest! {
         /// A PCI function deleted from the tree and `/dev/pci` comes back,
         /// and works, once its bus is scanned again; the bus's other
         /// functions stay as they are, as they do for a second scan.

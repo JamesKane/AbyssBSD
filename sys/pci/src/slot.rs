@@ -8,10 +8,12 @@
 //! apart. FreeBSD's `pcib_hotplug_present` reads the same two: the slot's
 //! presence detect state, and the data link's.
 //!
-//! Behavior reference: sys/dev/pci/pci_pci.c (`pcib_hotplug_present`).
+//! Behavior reference: sys/dev/pci/pci_pci.c (`pcib_hotplug_present`),
+//! sys/dev/pci/pci.c (`pcie_link_reset`).
 
 use alloc::sync::Arc;
 
+use abi::errno::Errno;
 use devtree::strings::PciAddress;
 
 use crate::bus::PciBusData;
@@ -23,6 +25,7 @@ use crate::header::COMMAND;
 mod reg {
     pub(super) const FLAGS: u16 = 0x02;
     pub(super) const LINK_CAP: u16 = 0x0c;
+    pub(super) const LINK_CTL: u16 = 0x10;
     pub(super) const LINK_STATUS: u16 = 0x12;
     pub(super) const SLOT_CAP: u16 = 0x14;
     pub(super) const SLOT_STATUS: u16 = 0x1a;
@@ -34,6 +37,12 @@ const FLAGS_SLOT: u16 = 0x0100;
 const LINK_CAP_DL_ACTIVE: u32 = 0x0010_0000;
 /// `PCIEM_LINK_STA_DL_ACTIVE`: it is.
 const LINK_STATUS_DL_ACTIVE: u16 = 0x2000;
+/// `PCIEM_LINK_STA_TRAINING`: it is being set up.
+const LINK_STATUS_TRAINING: u16 = 0x0800;
+/// `PCIEM_LINK_CTL_LINK_DIS` and `PCIEM_LINK_CTL_RETRAIN_LINK`: take the link
+/// down; set it up again.
+const LINK_CTL_DISABLE: u16 = 0x0010;
+const LINK_CTL_RETRAIN: u16 = 0x0020;
 /// `PCIEM_SLOT_CAP_HPC`: the slot is hot-pluggable.
 const SLOT_CAP_HOT_PLUG: u32 = 0x40;
 /// `PCIEM_SLOT_STA_PDS`: there is a card in it.
@@ -73,6 +82,51 @@ impl Port {
         self.last_slot
     }
 
+    /// The capability and its flags register, of a port whose secondary side is
+    /// a link.
+    fn link(&self, cfg: &dyn ConfigSpace) -> Option<(u16, u16)> {
+        let at = self.express?;
+        let flags = cfg.read16(self.addr, at + reg::FLAGS);
+        let kind = (flags >> 4) & 0xf;
+        matches!(kind, TYPE_ROOT_PORT | TYPE_DOWNSTREAM_PORT).then_some((at, flags))
+    }
+
+    /// Whether the bus behind the port is a link, which it can reset.
+    pub(crate) fn has_link(&self) -> bool {
+        self.link(self.on.cfg).is_some()
+    }
+
+    /// Takes the port's link down and up again, which resets what is at its
+    /// other end, and waits until that may be asked for its registers
+    /// (`pcie_link_reset`).
+    ///
+    /// # Errors
+    ///
+    /// `ENXIO` if it has no link, `ETIMEDOUT` if the link does not come back:
+    /// nothing below may be touched then.
+    pub(crate) fn reset_link(&self, pause: crate::power::Pause<'_>) -> Result<(), Errno> {
+        let cfg = self.on.cfg;
+        let (at, _) = self.link(cfg).ok_or(Errno::ENXIO)?;
+        let status = || cfg.read16(self.addr, at + reg::LINK_STATUS);
+        let up = || status() & LINK_STATUS_DL_ACTIVE != 0;
+        // A port that reports its link, and reported it up, will again.
+        let reports = cfg.read32(self.addr, at + reg::LINK_CAP) & LINK_CAP_DL_ACTIVE != 0 && up();
+        let ctl = cfg.read16(self.addr, at + reg::LINK_CTL) & !LINK_CTL_DISABLE;
+        let set = |v| cfg.write16(self.addr, at + reg::LINK_CTL, v);
+        set(ctl | LINK_CTL_DISABLE);
+        pause(20);
+        set(ctl | LINK_CTL_RETRAIN);
+        if reports && !crate::power::wait_until(pause, up) {
+            return Err(Errno::ETIMEDOUT);
+        }
+        // What is there has this long before it must answer.
+        pause(100);
+        if status() & LINK_STATUS_TRAINING != 0 {
+            return Err(Errno::ETIMEDOUT);
+        }
+        Ok(())
+    }
+
     /// Whether nothing below the port, which answers, can reach memory: its
     /// link is down, which resets what is at the far end (PCIe base
     /// specification §2.9.1), or, of a port that does not report its link,
@@ -80,13 +134,9 @@ impl Port {
     /// detection says, something is there if it is up. Memory writes that came
     /// through before are ahead of the answers these reads get.
     fn cut_off(&self, cfg: &dyn ConfigSpace) -> bool {
-        let Some(at) = self.express else {
+        let Some((at, flags)) = self.link(cfg) else {
             return false;
         };
-        let flags = cfg.read16(self.addr, at + reg::FLAGS);
-        if !matches!((flags >> 4) & 0xf, TYPE_ROOT_PORT | TYPE_DOWNSTREAM_PORT) {
-            return false;
-        }
         if cfg.read32(self.addr, at + reg::LINK_CAP) & LINK_CAP_DL_ACTIVE != 0 {
             return cfg.read16(self.addr, at + reg::LINK_STATUS) & LINK_STATUS_DL_ACTIVE == 0;
         }

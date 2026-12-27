@@ -135,6 +135,25 @@ enum Source {
 struct Input {
     source: Source,
     window: Option<Arc<dyn IoDomain>>,
+    /// The message the source has, once connected: address and data.
+    message: Option<(u64, u32)>,
+    masked: bool,
+    /// The function's registers cannot be reached, or are about to be lost:
+    /// `message` and `masked` change here only, until [`restore`].
+    asleep: bool,
+}
+
+impl Input {
+    /// A masked source without a message.
+    fn new(source: Source, window: Option<Arc<dyn IoDomain>>) -> Self {
+        Self {
+            source,
+            window,
+            message: None,
+            masked: true,
+            asleep: false,
+        }
+    }
 }
 
 /// The PCI MSI domain.
@@ -281,6 +300,23 @@ impl Source {
 }
 
 impl MsiDomain {
+    /// Changes input `hw`'s message, mask or both, here and, unless the
+    /// function is asleep, in the source `write` is given. The caller is in a
+    /// `TABLES` section.
+    fn change(&self, hw: u32, set: impl FnOnce(&mut Input), write: impl FnOnce(Source)) {
+        let source = {
+            let mut v = self.sources.lock();
+            let Some(i) = v.get_mut(hw as usize).and_then(Option::as_mut) else {
+                return;
+            };
+            set(i);
+            (!i.asleep).then_some(i.source)
+        };
+        if let Some(s) = source {
+            write(s);
+        }
+    }
+
     fn source(&self, hw: u32) -> Option<Source> {
         Some(self.sources.lock().get(hw as usize)?.as_ref()?.source)
     }
@@ -374,6 +410,7 @@ impl IrqDomain for MsiDomain {
         let Input {
             source: src,
             window,
+            ..
         } = self.input(hw).ok_or(IrqError::NoSuchInput)?;
         let p = PLATFORM.get().ok_or(IrqError::NoSuchInput)?;
         let (addr, data, root) = p.compose(src.function(), cpu).ok_or(IrqError::NoVector)?;
@@ -388,8 +425,14 @@ impl IrqDomain for MsiDomain {
                 return Err(IrqError::NoVector);
             }
         };
-        src.set_masked(true);
-        src.write_message(addr, data);
+        self.change(
+            hw,
+            |i| (i.message, i.masked) = (Some((addr, data)), true),
+            |src| {
+                src.set_masked(true);
+                src.write_message(addr, data);
+            },
+        );
         Ok(root)
     }
 
@@ -398,8 +441,14 @@ impl IrqDomain for MsiDomain {
         let Some(src) = self.source(hw) else {
             return;
         };
-        src.set_masked(true);
-        src.write_message(0, 0);
+        self.change(
+            hw,
+            |i| (i.message, i.masked) = (None, true),
+            |src| {
+                src.set_masked(true);
+                src.write_message(0, 0);
+            },
+        );
         if let Some(p) = PLATFORM.get() {
             p.release(src.function(), cpu, root);
         }
@@ -417,6 +466,7 @@ impl IrqDomain for MsiDomain {
         let Input {
             source: src,
             window,
+            ..
         } = self.input(hw).ok_or(IrqError::NoSuchInput)?;
         let p = PLATFORM.get().ok_or(IrqError::NoSuchInput)?;
         let (addr, data, root) = match p
@@ -434,7 +484,11 @@ impl IrqDomain for MsiDomain {
         .and_then(|a| publish(root).map(|()| a));
         match ready {
             Ok(addr) => {
-                src.write_message(addr, data);
+                self.change(
+                    hw,
+                    |i| i.message = Some((addr, data)),
+                    |src| src.write_message(addr, data),
+                );
                 Ok(root)
             }
             Err(e) => {
@@ -453,8 +507,10 @@ impl IrqDomain for MsiDomain {
     /// One lost while a function's messages were off.
     fn raise(&self, hw: u32, at: Place) {
         let _table = TABLES.enter();
-        if let (Some(s), Some(p)) = (self.source(hw), PLATFORM.get())
-            && !s.keeps_masked()
+        // One asleep sends nothing.
+        if let (Some(i), Some(p)) = (self.input(hw), PLATFORM.get())
+            && !i.asleep
+            && !i.source.keeps_masked()
         {
             p.raise(at);
         }
@@ -462,16 +518,66 @@ impl IrqDomain for MsiDomain {
 
     fn mask(&self, hw: u32) {
         let _table = TABLES.enter();
-        if let Some(s) = self.source(hw) {
-            s.set_masked(true);
-        }
+        self.change(hw, |i| i.masked = true, |s| s.set_masked(true));
     }
 
     fn unmask(&self, hw: u32) {
         let _table = TABLES.enter();
-        if let Some(s) = self.source(hw) {
-            s.set_masked(false);
+        self.change(hw, |i| i.masked = false, |s| s.set_masked(false));
+    }
+}
+
+/// Has the messages of the function at `a` changed only in memory from now
+/// on, until [`restore`]: on return nothing here touches its registers or
+/// its table. Call it from a thread, outside any interrupt handler.
+pub(crate) fn sleep(a: PciAddress) {
+    for i in PCI_MSI.sources.lock().iter_mut().flatten() {
+        if i.source.function() == a {
+            i.asleep = true;
         }
+    }
+    // Whoever found one awake is in a section that began before now.
+    TABLES.synchronize(&mut || hal::spin_hint());
+}
+
+/// Writes the messages of `child`, whose other registers are back and which
+/// decodes its memory, and turns them on as the message controls `msi` and
+/// `msix` had them; ends [`sleep`] (`pci_resume_msi`, `pci_resume_msix`).
+pub(crate) fn restore(child: &PciChild, msi: Option<u16>, msix: Option<u16>) {
+    let (cfg, a) = (child.cfg, child.function.addr);
+    let at = |id| caps::find(&child.function.caps, id).map(|c| u16::from(c.offset) + 2);
+    let msix = at(caps::id::MSIX).zip(msix);
+    if let Some((at, ctl)) = msix {
+        cfg.write16(a, at, ctl | MSIX_FUNCTION_MASK);
+    }
+    if let Some((at, ctl)) = at(caps::id::MSI).zip(msi) {
+        // Off while it is written; one with a mask is on otherwise.
+        cfg.write16(a, at, ctl & !MSI_ENABLE);
+    }
+    let _table = TABLES.enter();
+    // The lock is held across the writes, so that a change made meanwhile is
+    // either in the copy written here or written after.
+    let mut v = PCI_MSI.sources.lock();
+    for i in v.iter_mut().flatten() {
+        if i.source.function() != a || !i.asleep {
+            continue;
+        }
+        let (addr, data) = i.message.unwrap_or((0, 0));
+        i.source.set_masked(true);
+        i.source.write_message(addr, data);
+        if !i.masked {
+            i.source.set_masked(false);
+        }
+        if let Source::Msi { cap, .. } = i.source
+            && let Some(ctl) = msi.filter(|c| c & MSI_MASKABLE != 0)
+        {
+            cfg.write16(a, u16::from(cap) + 2, ctl);
+        }
+        i.asleep = false;
+    }
+    drop(v);
+    if let Some((at, ctl)) = msix {
+        cfg.write16(a, at, ctl);
     }
 }
 
@@ -578,10 +684,7 @@ pub fn enable_msix(
                 addr: a,
             };
             s.set_masked(true);
-            PCI_MSI.add(Input {
-                source: s,
-                window: window.clone(),
-            })
+            PCI_MSI.add(Input::new(s, window.clone()))
         })
         .collect();
     cfg.write16(a, at + 2, (ctl | MSIX_ENABLE) & !MSIX_FUNCTION_MASK);
@@ -639,5 +742,5 @@ pub fn enable_msi(child: &PciChild, ctx: Option<&Context>) -> Result<u32, MsiErr
     cfg.write16(a, at + 2, ctl | MSI_ENABLE);
     let cmd = cfg.read16(a, COMMAND);
     cfg.write16(a, COMMAND, cmd | CMD_INTX_DISABLE);
-    Ok(PCI_MSI.add(Input { source: s, window }))
+    Ok(PCI_MSI.add(Input::new(s, window)))
 }

@@ -38,6 +38,7 @@ pub mod enumerate;
 pub mod header;
 pub mod hostb;
 pub mod msi;
+pub mod power;
 pub mod requester;
 pub mod slot;
 pub mod user;

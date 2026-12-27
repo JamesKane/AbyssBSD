@@ -521,7 +521,7 @@ impl Driver for AcpiPciBridge {
             (self.bus, self.subordinate),
             &self.windows,
         );
-        cx.add_child(
+        let id = cx.add_child(
             Ident::PciBus {
                 domain: self.domain,
                 bus: self.bus,
@@ -530,6 +530,8 @@ impl Driver for AcpiPciBridge {
             Some(Arc::clone(&self.data) as Arc<dyn core::any::Any + Send + Sync>),
             Vec::new(),
         );
+        let link = pci::power::Link::new(&self.data, self.domain, (self.bus, self.subordinate));
+        cx.set_child_ops(id, Arc::new(link));
         Ok(())
     }
 

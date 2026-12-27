@@ -563,6 +563,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `MsiPlatform` is an `unsafe trait`: `map` returns a mapping of `n * 16` bytes (`enable_msix` checks `offset + len <= bar.size` first). The table is written only at entries below `n`, and unmapped by `remove` once its last entry is gone.
 - Table writes run in sections of the `TABLES` epoch (`sys/epoch`, preemptible), entered before the input is looked up; `remove` takes the inputs out under the lock and waits before it unmaps. So `remove` is called in thread context with preemption on and no spin lock held, else it can spin forever.
 - `retarget` and `raise` run in such a section too, and write only the entry of their own input.
+- `sleep` ends every such write to a function's table before it returns; `restore`, in a section and under the domain's lock, is the first to write again. The caller has the function decode its memory by then.
 
 ### sys/pci/src/tests.rs
 - Tests: an `Ecam` over a 2 MiB heap buffer; reads of a leaked fake MSI-X table.

@@ -97,6 +97,8 @@ pub struct PciChild {
     pub(crate) bus: Arc<PciBusData>,
     /// Its VPD, once read (`/dev/pci`).
     pub(crate) vpd: sync::Once<Option<crate::vpd::Vpd>>,
+    /// Its registers as they were when last kept ([`crate::power`]).
+    pub(crate) saved: sync::SpinLock<Option<crate::power::Saved>>,
 }
 
 impl core::fmt::Debug for PciChild {
@@ -285,24 +287,32 @@ impl PciChild {
         }
     }
 
-    /// Has the resizable base address registers their saved sizes: after a
-    /// reset they are the chip's own, and a register takes no address that is
-    /// not a multiple of its size (`pci_restore_bar_sizes`).
-    fn restore_bar_sizes(&self, saved: &ConfigState) {
+    /// The control registers of the resizable base address registers.
+    pub(crate) fn bar_size_registers(&self) -> Vec<u16> {
         /// The first control register, and how far it is to the next.
         const CONTROL: u16 = 8;
         const STRIDE: u16 = 8;
-        const SIZE: u32 = 0x3f << 8;
-        let a = self.function.addr;
         let sizes = |c: &&crate::ExtCapability| c.id == crate::caps::id::RESIZABLE_BAR;
         let Some(cap) = self.function.ext_caps.iter().find(sizes) else {
-            return;
+            return Vec::new();
         };
-        let first = saved.dword(cap.offset + CONTROL).unwrap_or(0);
+        // How many there are is fixed: the same after a reset.
+        let first = self.read32(cap.offset + CONTROL);
         let count = u16::try_from((first >> 5) & 7).unwrap_or(0).min(6);
-        for at in (0..count).map(|i| cap.offset + CONTROL + STRIDE * i) {
+        (0..count)
+            .map(|i| cap.offset + CONTROL + STRIDE * i)
+            .collect()
+    }
+
+    /// Has the resizable base address registers their saved sizes: after a
+    /// reset they are the chip's own, and a register takes no address that is
+    /// not a multiple of its size (`pci_restore_bar_sizes`).
+    pub(crate) fn restore_bar_sizes(&self, saved: &dyn Fn(u16) -> Option<u32>) {
+        const SIZE: u32 = 0x3f << 8;
+        let a = self.function.addr;
+        for at in self.bar_size_registers() {
             let now = self.cfg.read32(a, at);
-            let Some(was) = saved.dword(at).filter(|was| (was ^ now) & SIZE != 0) else {
+            let Some(was) = saved(at).filter(|was| (was ^ now) & SIZE != 0) else {
                 continue;
             };
             // Not while it decodes.
@@ -323,7 +333,7 @@ impl PciChild {
     pub fn restore_state(&self, saved: &ConfigState) {
         let a = self.function.addr;
         let at = |i: usize| u16::try_from(i * 4).unwrap_or(0);
-        self.restore_bar_sizes(saved);
+        self.restore_bar_sizes(&|r| saved.dword(r));
         // Everything after the header.
         let vpd = crate::caps::find(&self.function.caps, crate::vpd::CAP_ID)
             .map(|c| usize::from(c.offset) / 4);
@@ -513,7 +523,8 @@ const RELAXED_ORD_ENABLE: u16 = 1 << 4;
 /// data, and the buffer be unmapped on the completion with the data
 /// still in flight (the board port's `db2f0538c8b`, docs/drivers/iommu.md §4.4).
 /// `hw.iommu.relaxed_ordering=1` keeps it. The bit is cleared in the
-/// function itself; nothing restores a saved configuration over it yet.
+/// function itself, before anything keeps its registers over a reset
+/// ([`crate::power`]).
 impl bus::iommu::RequesterHook for PciChild {
     fn translated(&self) -> bool {
         if iommu_framework::relaxed_ordering() {
@@ -555,17 +566,6 @@ impl bus::Quiesce for PciChild {
             }
             _ => Ok(()),
         }
-    }
-}
-
-impl bus::ChildOps for PciChild {
-    fn present(&self) -> bool {
-        // One that answers is there, whatever the port says of its link.
-        self.read16(COMMAND) != u16::MAX || !crate::slot::is_cut_off(&self.bus)
-    }
-
-    fn deleted(&self) {
-        crate::user::remove(self.function.addr);
     }
 }
 
@@ -641,7 +641,10 @@ impl PciBus {
             function: f,
             bus: Arc::clone(&self.data),
             vpd: sync::Once::new(),
+            saved: sync::SpinLock::new(None),
         });
+        // For one that is reset because it no longer answers.
+        child.save();
         let id = cx.add_child(ident, Some(Arc::clone(&child) as _), res);
         crate::user::add(id, Arc::clone(&child));
         cx.set_quiesce_hook(id, Arc::clone(&child) as _);

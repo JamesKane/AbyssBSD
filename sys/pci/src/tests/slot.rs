@@ -115,6 +115,7 @@ fn function(ports: &[Option<Says>], there: bool) -> PciChild {
     }
     PciChild {
         vpd: sync::Once::new(),
+        saved: sync::SpinLock::new(None),
         cfg,
         function,
         bus,
@@ -162,4 +163,78 @@ fn a_silent_function_is_stopped_only_if_its_port_says_so() {
     assert!(stops(&[empty, None, None], false));
     assert!(!stops(&[full, None, None], false));
     assert!(!stops(&[None, None], false));
+}
+
+/// A port whose link takes a while to come up again, or never does.
+struct Relinks {
+    link_up: bool,
+    /// Reads of the link status until it is up; `None`: never.
+    after: Mutex<Option<u32>>,
+    asked_below: core::sync::atomic::AtomicBool,
+}
+
+impl ConfigSpace for Relinks {
+    fn read32(&self, a: PciAddress, offset: u16) -> u32 {
+        if a.bus != 0 {
+            self.asked_below
+                .store(true, core::sync::atomic::Ordering::Relaxed);
+        }
+        let port = Says {
+            kind: ROOT_PORT,
+            slot: Some(true),
+            link: Some(true),
+        };
+        if offset == CAP + 0x10 {
+            let mut left = self.after.lock().unwrap();
+            let up = *left == Some(0);
+            *left = left.map(|n| n.saturating_sub(1));
+            return u32::from(up) << (13 + 16);
+        }
+        *port.registers().get(&offset).unwrap_or(&0)
+    }
+
+    fn write32(&self, _: PciAddress, offset: u16, v: u32) {
+        if offset == CAP + 0x10 && v & 0x10 != 0 && self.link_up {
+            // Down, and it takes this long.
+            *self.after.lock().unwrap() = Some(20);
+        } else if offset == CAP + 0x10 && v & 0x10 != 0 {
+            *self.after.lock().unwrap() = None;
+        }
+    }
+}
+
+#[test]
+fn nothing_below_a_port_is_asked_until_its_link_is_back() {
+    for link_up in [true, false] {
+        let cfg: &'static Relinks = Box::leak(Box::new(Relinks {
+            link_up,
+            after: Mutex::new(Some(0)),
+            asked_below: false.into(),
+        }));
+        let on = Arc::new(PciBusData {
+            cfg,
+            adr_paths: Vec::new(),
+            intx: Vec::new(),
+            depth: 0,
+            upstream: crate::requester::Upstream::Host,
+            port: None,
+            apertures: Vec::new(),
+        });
+        let caps = [Capability {
+            id: id::PCIE,
+            offset: CAP.to_le_bytes()[0],
+        }];
+        let port = Port::new(at(0), &caps, &on);
+        assert!(port.has_link());
+        let slept = core::cell::Cell::new(0);
+        let r = port.reset_link(&|ms| slept.set(slept.get() + ms));
+        if link_up {
+            assert_eq!(r, Ok(()));
+        } else {
+            assert_eq!(r, Err(abi::errno::Errno::ETIMEDOUT));
+            assert!((1000..1200).contains(&slept.get()));
+        }
+        let asked = &cfg.asked_below;
+        assert!(!asked.load(core::sync::atomic::Ordering::Relaxed));
+    }
 }

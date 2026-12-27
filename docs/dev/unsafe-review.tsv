@@ -272,7 +272,7 @@ sys/net/src/tests.rs	cac51bde3707952d	1	46646038+	review agents (Claude Fable 5.
 sys/net/src/view.rs	875a24b3d0e82777	3	3cb9b2a4+	review agent (Claude Opus 5.6), reading only; its two findings fixed and tested by the lead
 sys/pci/src/config.rs	28107880d13e4da9	7	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
 sys/pci/src/msi.rs	bebea6945744a258	3	d33d913f+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
-sys/pci/src/tests.rs	50b81243041c74ca	4	d33d913f+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+sys/pci/src/tests.rs	9f55508ddac177b9	6	ee5181c5+	the change's author (Claude Opus 5.6), reading; tested
 sys/sched/src/context.rs	0916327e18390cf1	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/sched/src/fpu.rs	bb9acc946a4079b3	15	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 sys/sched/src/lib.rs	46a8cba94f7cf490	38	becc92ef+	review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; fixes by the author, tested, not reviewed again

@@ -4,6 +4,9 @@
 //!
 //! A bus records these on a node with [`crate::StartCx::set_child_ops`].
 
+use abi::errno::Errno;
+use sched::Sleepable;
+
 /// A bus's operations on one child.
 pub trait ChildOps: Send + Sync {
     /// Whether the device is still there (`BUS_CHILD_PRESENT`). A device
@@ -15,4 +18,25 @@ pub trait ChildOps: Send + Sync {
     /// The child's node has left the tree (`BUS_CHILD_DELETED`). Its driver
     /// had stopped.
     fn deleted(&self) {}
+
+    /// Resets the device and all below it (`BUS_RESET_CHILD`), and has it as
+    /// before but for what its driver set. `quiet` stops the drivers of the
+    /// device and of all below it; an implementation calls it once it knows
+    /// that it can reset the device, and touches the device only if it
+    /// succeeds. Nothing below the device is attached or resumed before this
+    /// returns, with an error or not.
+    ///
+    /// # Errors
+    ///
+    /// `ENXIO` if the bus does not reset its children, `EOPNOTSUPP` if this
+    /// one cannot be, `quiet`'s error, `ETIMEDOUT` if the device did not come
+    /// back.
+    fn reset(
+        &self,
+        s: &Sleepable,
+        quiet: &mut dyn FnMut() -> Result<(), Errno>,
+    ) -> Result<(), Errno> {
+        let _ = (s, quiet);
+        Err(Errno::ENXIO)
+    }
 }

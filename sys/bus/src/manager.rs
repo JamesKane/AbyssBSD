@@ -27,7 +27,7 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use devtree::graph::{Edge, EdgeKind, Graph, Origin, Supply};
 use devtree::matching::Rank;
 use devtree::units::Units;
-use sched::lock::{LockClass, SxLock};
+use sched::lock::{LockClass, Mutex, SxLock};
 use sched::{Sleepable, WaitQueue};
 use sync::{Once, SpinLock};
 
@@ -53,6 +53,7 @@ pub use modules::{ModuleDrivers, RemoveError, intern};
 pub use devctl::DEFAULT_QUEUE as DEVCTL_DEFAULT_QUEUE;
 
 static TOPOLOGY: LockClass = LockClass::new("bus topology", 300);
+static CHANGING: LockClass = LockClass::new("bus change", 6);
 
 struct Node {
     generation: u32,
@@ -110,8 +111,8 @@ struct Node {
     quiesce_hook: Option<Arc<dyn crate::Quiesce>>,
     /// What else its bus does for it.
     child_ops: Option<Arc<dyn crate::ChildOps>>,
-    /// Its binding is out for an operation on the attached device
-    /// ([`Manager::with_binding`]).
+    /// An operation has it: its binding is out ([`Manager::with_binding`]),
+    /// or it has none and may not get one ([`Manager::hold_detached`]).
     in_use: bool,
     /// Since it attached, the instance of a device that depends on it was
     /// kept ([`crate::DetachReport::kept`]), with whatever of this one's
@@ -328,6 +329,23 @@ impl Topology {
         (!self.units.in_use(class, unit)).then(|| alloc::format!("{class}{unit}"))
     }
 
+    /// Whether node `index`, or one below it, does not let its driver go: the
+    /// driver says so, or the kernel owns the device. (A bus's detach fails if
+    /// a child's does, `bus_generic_detach`.)
+    fn refuses(&self, index: u32) -> bool {
+        let mut stack = alloc::vec![index];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.nodes.get(i as usize).and_then(Option::as_ref) else {
+                continue;
+            };
+            if n.adopted.is_some() || n.binding.as_ref().is_some_and(|b| b.may_detach().is_err()) {
+                return true;
+            }
+            stack.extend(&n.children);
+        }
+        false
+    }
+
     fn attached(&self, index: u32) -> bool {
         self.nodes
             .get(index as usize)
@@ -359,6 +377,9 @@ pub struct Manager {
     /// [`Options::disabled_hint`].
     disabled_hint: fn(&str, u32) -> bool,
     topo: SxLock<Topology>,
+    /// Held across a rescan, suspend, resume or reset, which are one at a
+    /// time (FreeBSD holds `bus_topo_lock`).
+    changing: Mutex<()>,
     /// The device a kernel dump needs to the end: shut down after every other
     /// (docs/kernel/dumps.md §6).
     shutdown_last: SpinLock<Option<DeviceId>>,
@@ -513,6 +534,7 @@ pub fn init(
         .set(Manager {
             platform,
             topo: SxLock::new(&TOPOLOGY, topo),
+            changing: Mutex::new(&CHANGING, ()),
             shutdown_last: SpinLock::new(None),
             jobs: SpinLock::new(VecDeque::new()),
             jobs_q: WaitQueue::new(),
@@ -1285,7 +1307,50 @@ impl Manager {
         Some(r)
     }
 
-    /// The topology, for writing, once no operation has `id`'s binding.
+    /// Detaches `id`, if it is attached, and keeps it from attaching until
+    /// [`Self::let_attach`]. Whether it was attached.
+    fn hold_detached(
+        &self,
+        id: DeviceId,
+        why: DetachReason,
+        s: &Sleepable,
+    ) -> Result<bool, DetachError> {
+        let mut had = false;
+        loop {
+            self.wait_settled(id, s);
+            {
+                let mut t = self.topo_unused(id, s);
+                let n = t.node_mut(id).ok_or(DetachError::NoSuchDevice)?;
+                match n.state {
+                    NodeState::Attached => {}
+                    NodeState::Attaching => continue,
+                    NodeState::Waiting(_) | NodeState::Detaching(_) => {
+                        return Err(DetachError::Busy);
+                    }
+                    _ => {
+                        n.in_use = true;
+                        return Ok(had);
+                    }
+                }
+            }
+            match self.detach(id, why, s) {
+                Ok(()) => had = true,
+                // Something else began meanwhile.
+                Err(DetachError::NotAttached) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Ends [`Self::hold_detached`].
+    fn let_attach(&self, id: DeviceId, s: &Sleepable) {
+        if let Some(n) = self.topo.write(s).node_mut(id) {
+            n.in_use = false;
+        }
+        self.settled();
+    }
+
+    /// The topology, for writing, once no operation has `id`.
     fn topo_unused(&self, id: DeviceId, s: &Sleepable) -> sched::lock::WriteGuard<'_, Topology> {
         loop {
             // Read before looking, so one that ends after the look still
@@ -1639,7 +1704,8 @@ impl Manager {
     /// Chooses a driver for `id`, allocates its unit, and queues it if its
     /// suppliers are attached. Topology lock held.
     fn match_node(&self, t: &mut Topology, id: DeviceId) {
-        let Some(n) = t.node(id) else {
+        // One held detached is matched again after.
+        let Some(n) = t.node(id).filter(|n| !n.in_use) else {
             return;
         };
         let mut best: Option<(usize, Rank)> = None;
@@ -2374,10 +2440,7 @@ impl Manager {
             if n.state != NodeState::Attached {
                 return Err(DetachError::NotAttached);
             }
-            if why == DetachReason::Requested
-                && (n.adopted.is_some()
-                    || n.binding.as_ref().is_some_and(|b| b.may_detach().is_err()))
-            {
+            if matches!(why, DetachReason::Requested | DetachReason::Reset) && t.refuses(id.index) {
                 return Err(DetachError::Busy);
             }
             let unit = n.unit.unwrap_or(0);
@@ -2518,7 +2581,7 @@ impl Manager {
         let Some(n) = t.node_mut(id) else {
             return Err(AttachRequestError::NoSuchDevice);
         };
-        if !matches!(n.state, NodeState::NotPresent | NodeState::Failed(_)) {
+        if !matches!(n.state, NodeState::NotPresent | NodeState::Failed(_)) || n.in_use {
             return Err(AttachRequestError::HasDriver);
         }
         n.declined.clear();
@@ -2549,7 +2612,7 @@ impl Manager {
 
     /// Removes a node that is not attached (and its subtree) from the tree.
     fn delete(&self, id: DeviceId, s: &Sleepable) {
-        let mut t = self.topo.write(s);
+        let mut t = self.topo_unused(id, s);
         let mut gone = Vec::new();
         let mut stack = alloc::vec![id];
         while let Some(id) = stack.pop() {

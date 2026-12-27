@@ -287,7 +287,7 @@ impl Driver for PciPciBridge {
             (self.bus, self.subordinate),
             &self.windows,
         );
-        cx.add_child(
+        let id = cx.add_child(
             Ident::PciBus {
                 domain: self.domain,
                 bus: self.bus,
@@ -296,6 +296,8 @@ impl Driver for PciPciBridge {
             Some(Arc::clone(&self.data) as _),
             Vec::new(),
         );
+        let link = crate::power::Link::new(&self.data, self.domain, (self.bus, self.subordinate));
+        cx.set_child_ops(id, Arc::new(link));
         Ok(())
     }
 

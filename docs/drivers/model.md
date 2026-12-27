@@ -862,7 +862,8 @@ Subsystems send the notifications `devd`'s stock rules expect (`ACPI`, `IFNET`, 
 | `DEV_DELETE` | Detach and delete a node. Without force, only one its bus says has gone (`ChildOps::present`) |
 | `DEV_FREEZE`, `DEV_THAW` | Hold and release new attaches |
 | `DEV_GET_PATH` | Path by locator |
-| `DEV_SUSPEND`, `DEV_RESUME`, `DEV_RESET` | Not built: answer `ENXIO`, `EINVAL`, `ENXIO` |
+| `DEV_RESET` | §13.3 |
+| `DEV_SUSPEND`, `DEV_RESUME` | Not built: answer `ENXIO`, `EINVAL` |
 
 Names resolve by nameunit, `pciD:B:S:F` or ACPI path. All changing requests need driver privilege.
 `/dev/devctl` is mode 0600, `/dev/devctl2` 0644.
@@ -929,8 +930,21 @@ A driver whose device can recover without losing state userland holds does so it
 reset with buffers and open files intact). A device that cannot be brought back is failed or
 reported gone.
 
-Not built: framework-level reset and rebind (detach with reason `Reset`, a bus function-level or
-port reset, re-attach keeping published class objects) and `DEV_RESET`.
+A device is also reset from outside its driver (`DEV_RESET`), by its bus (`ChildOps::reset`):
+
+- **A PCI function** by its function level reset, or by a trip through power state D3 if that resets
+  it. One with neither is refused (`EOPNOTSUPP`) before its driver is touched. A bridge's reset is
+  one of all behind it.
+- **The bus behind a PCI Express port** (`devctl reset pci1`) by taking the port's link down. Until the
+  link is up again nothing below the port is touched (§10.3).
+- With `DEVF_RESET_DETACH` the drivers of the device and of all below it detach first, with reason
+  `Reset`; one that refuses makes it `EBUSY`. The device cannot attach until the reset is over.
+- The bus keeps the registers PCI defines, for every function reset, and puts them back
+  (`sys/pci/src/power.rs`). The messages of interrupts are written again from the interrupt domain's
+  own copy, as an interrupt may move meanwhile.
+- A device that does not answer within a second stays without a driver (`ETIMEDOUT`).
+
+Not built: re-attaching so that published class objects stay.
 
 ## 14. Not built and open
 
