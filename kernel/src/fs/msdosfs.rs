@@ -97,6 +97,8 @@ struct Shared {
     ids: SpinLock<Ids>,
     /// In-core files and their objects, for `sync`.
     cells: SpinLock<BTreeMap<u64, InCore>>,
+    /// When the syncer last wrote the files' pages and entries.
+    data_synced: AtomicU64,
 }
 
 /// An in-core file, and its object if it is a regular file.
@@ -177,6 +179,7 @@ impl MsdosFs {
                     ..Ids::default()
                 }),
                 cells: SpinLock::new(BTreeMap::new()),
+                data_synced: AtomicU64::new(crate::time::now_ns()),
             }),
         })
     }
@@ -309,8 +312,16 @@ impl Shared {
         if !self.rw {
             return Ok(());
         }
+        self.sync_files(s)?;
+        self.fat.io().cache.sync(s).map_err(|_| Errno::EIO)
+    }
+
+    /// Writes every in-core file's pages, and FSInfo if it changed; their
+    /// changed entries are delayed metadata from now.
+    fn sync_files(&self, s: &Sleepable) -> Result<(), Errno> {
         for (c, o) in self.live() {
             if let Some(o) = o {
+                o.remove_write(s);
                 let _ = o.sync(0, u64::MAX);
             }
             let mut st = c.state.lock(s);
@@ -322,9 +333,7 @@ impl Shared {
             }
         }
         let mut a = self.alloc.lock(s);
-        self.fat.write_fsinfo(s, &mut a).map_err(errno)?;
-        drop(a);
-        self.fat.io().cache.sync(s).map_err(|_| Errno::EIO)
+        self.fat.write_fsinfo(s, &mut a).map_err(errno)
     }
 }
 
@@ -541,9 +550,22 @@ impl FileSystem for MsdosFs {
     }
 
     fn sync_aged(&self, s: &Sleepable, before: u64) {
-        if self.shared.rw {
-            let _ = self.shared.fat.io().cache.write_aged(s, before);
+        if !self.shared.rw {
+            return;
         }
+        // Metadata as it ages; everything every 30 seconds, as UFS's: a
+        // stick pulled out without an unmount has what was written before
+        // (FreeBSD's syncer writes a file's delayed buffers at that age).
+        // Nothing is asked of a disk with nothing to write, which may sleep.
+        let now = crate::time::now_ns();
+        let last = self.shared.data_synced.load(Ordering::Relaxed);
+        let due = before == u64::MAX || now.saturating_sub(last) >= 30_000_000_000;
+        if due {
+            self.shared.data_synced.store(now, Ordering::Relaxed);
+            let _ = self.shared.sync_files(s);
+        }
+        let before = if due { u64::MAX } else { before };
+        let _ = self.shared.fat.io().cache.write_aged(s, before);
     }
 
     fn unmount(&self, s: &Sleepable) -> Result<(), Errno> {

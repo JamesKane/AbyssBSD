@@ -38,6 +38,7 @@ const SYSCALL_MASK: u64 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 14) | (1 << 18
 
 unsafe extern "C" {
     fn abyss_syscall_entry();
+    fn abyss_isolated_syscall_entry();
 }
 
 /// Whether the CPU has SMEP: the kernel cannot execute user pages.
@@ -58,7 +59,18 @@ pub fn has_smap() -> bool {
 /// touching them outside the copy routines) where the CPU has them, and
 /// the CPU's number in `IA32_TSC_AUX` for `rdtscp` and `rdpid` (libc's
 /// `sched_getcpu`). Call on every CPU, after [`crate::gdt::load`].
+///
+/// Call it once on each CPU as it starts: interrupts masked, the kernel's
+/// own tables loaded, no user thread yet.
 pub fn init_cpu() {
+    // SAFETY: called once on each CPU as it starts, interrupts masked, on
+    // the kernel's tables (the callers' rule above).
+    unsafe { crate::isolate::init_cpu() };
+    let entry = if crate::isolate::on() {
+        abyss_isolated_syscall_entry as *const ()
+    } else {
+        abyss_syscall_entry as *const ()
+    };
     let leaf7 = core::arch::x86_64::__cpuid_count(7, 0);
     let mut cr4 = crate::cpu::cr4();
     let fsgsbase = leaf7.ebx & 1 != 0;
@@ -86,7 +98,7 @@ pub fn init_cpu() {
         let star =
             (u64::from(crate::gdt::USER_DS) - 8) << 48 | u64::from(crate::gdt::KERNEL_CS) << 32;
         crate::cpu::wrmsr(MSR_STAR, star);
-        crate::cpu::wrmsr(MSR_LSTAR, abyss_syscall_entry as *const () as u64);
+        crate::cpu::wrmsr(MSR_LSTAR, entry as u64);
         crate::cpu::wrmsr(MSR_SFMASK, SYSCALL_MASK);
         let efer = crate::cpu::rdmsr(crate::cpu::MSR_EFER);
         crate::cpu::wrmsr(crate::cpu::MSR_EFER, efer | EFER_SCE);

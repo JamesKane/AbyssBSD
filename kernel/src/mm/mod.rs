@@ -19,6 +19,8 @@ mod combining;
 pub(crate) mod dma;
 mod heap;
 pub(crate) mod held;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod isolation;
 pub(crate) mod kmem;
 pub(crate) mod kstack;
 pub(crate) mod owner;
@@ -41,6 +43,7 @@ use vm::vmem::{Span, Vmem, VmemError};
 use vm::{Order, Pfn};
 
 use crate::arch;
+use crate::vmmeter::{COUNTS, Count};
 use arch::mmu::Mmu;
 use hal::mmu::Paging as _;
 
@@ -410,6 +413,13 @@ pub(crate) fn free_single_pages_run(pa: PhysAddr, count: u64) {
 
 /// Returns a block from [`alloc_pages`]. A bad free is a kernel bug.
 pub(crate) fn free_pages(pa: PhysAddr, order: Order) {
+    COUNTS.add(Count::Freed as usize, order.pages());
+    free_pages_uncounted(pa, order);
+}
+
+/// [`free_pages`] of a block whose pages were counted as each was freed (a
+/// reservation).
+fn free_pages_uncounted(pa: PhysAddr, order: Order) {
     let pfn = Pfn::containing(pa);
     // An object's page in a reservation goes back to it (`KernelPages::free`),
     // never straight here.
@@ -1317,7 +1327,7 @@ impl Frames {
 /// Copies the kernel's half of the live kernel root (entries 256 to 511)
 /// into `root`, the root of a table being built, so that the new table
 /// shares the kernel's tables (where `Paging::ROOT_HOLDS_KERNEL`).
-pub(super) fn copy_kernel_half(root: PhysAddr) {
+fn copy_kernel_half(root: PhysAddr) {
     let from = dmap(kernel_root()).expect("kernel root outside the DMAP");
     let to = dmap(root).expect("page-table frame outside the DMAP");
     let (from, to) = (from.get() as *const u64, to.get() as *mut u64);
@@ -1333,8 +1343,35 @@ pub(super) fn copy_kernel_half(root: PhysAddr) {
     }
 }
 
+/// An empty table for a user space, its kernel half filled in.
+fn new_user_table() -> Option<PageTable<Format>> {
+    #[cfg(target_arch = "x86_64")]
+    let isolated = crate::arch::isolate::on().then(isolation::new_root);
+    #[cfg(not(target_arch = "x86_64"))]
+    let isolated = None;
+    let table = match isolated {
+        Some(pair) => pair,
+        None => PageTable::new(&mut Frames, pt::PageSize::Size4K).ok(),
+    }?;
+    if Mmu::ROOT_HOLDS_KERNEL {
+        // The same root entries, so the same tables.
+        copy_kernel_half(table.root());
+    }
+    Some(table)
+}
+
+/// Frees the root of a [`new_user_table`], whose other tables are gone.
+fn free_user_root(root: PhysAddr) {
+    #[cfg(target_arch = "x86_64")]
+    if crate::arch::isolate::on() {
+        isolation::free_root(root);
+        return;
+    }
+    pt::Memory::free_frame(&mut Frames, root);
+}
+
 /// Looks up `va` in the live kernel tables.
-#[cfg_attr(not(feature = "ktest"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "ktest", target_arch = "x86_64")), allow(dead_code))]
 pub(crate) fn translate(va: VirtAddr) -> Option<pt::Translation> {
     KERNEL_MAP.lock().as_ref()?.translate(&mut Frames, va)
 }

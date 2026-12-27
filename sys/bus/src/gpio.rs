@@ -171,6 +171,11 @@ pub trait Gpio: Send + Sync {
         let _ = (s, pin);
         Err(ProviderError::Unsupported)
     }
+    /// `pin`'s bias; [`Pull::Default`] if the controller has none to set.
+    fn pull(&self, s: &Sleepable, pin: u32) -> Result<Pull, ProviderError> {
+        let _ = (s, pin);
+        Ok(Pull::Default)
+    }
     /// What `pin` can be.
     fn caps(&self, pin: u32) -> PinCaps {
         let _ = pin;
@@ -352,6 +357,10 @@ impl RawPin<'_> {
         self.imp.state(s, self.pin)
     }
 
+    pub fn pull(&self, s: &Sleepable) -> Result<Pull, ProviderError> {
+        self.imp.pull(s, self.pin)
+    }
+
     #[must_use]
     pub fn caps(&self) -> PinCaps {
         self.imp.caps(self.pin)
@@ -443,6 +452,11 @@ impl GpioPins {
     #[must_use]
     pub fn pin(&self, i: usize) -> Option<u32> {
         self.pins.get(i).copied()
+    }
+
+    /// The controller they are on.
+    pub(crate) fn source(&self) -> &Arc<GpioSource> {
+        &self.source
     }
 
     fn at(&self, i: usize) -> Result<u32, ProviderError> {

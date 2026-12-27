@@ -402,7 +402,7 @@ impl Drop for Thread {
     }
 }
 
-/// What `getrusage` counts per thread besides its switches.
+/// What is counted per thread besides its switches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tally {
     /// A page fault that needed no input (`ru_minflt`).
@@ -412,11 +412,14 @@ pub enum Tally {
     MajorFault,
     /// A signal handler entered (`ru_nsignals`).
     Signal,
+    /// A page copied for a write (`td_cow`, which `getrusage` leaves out
+    /// and `ki_cow` reports).
+    CowFault,
 }
 
 impl Tally {
     /// How many there are.
-    pub const COUNT: usize = 3;
+    pub const COUNT: usize = 4;
 }
 
 /// A kernel thread. `#[repr(C)]`, its architecture block first: the HAL

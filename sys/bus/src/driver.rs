@@ -805,7 +805,10 @@ impl<'a> AttachCx<'a> {
             .filter(|l| l.kind == LineKind::Mailbox)
             .nth(index)
             .ok_or(ResourceError::NoSuchLine)?;
-        match self.mgr.provider(self.s, l.supplier, LineKind::Mailbox)? {
+        match self
+            .mgr
+            .provider(self.s, self.node, l.supplier, LineKind::Mailbox)?
+        {
             Provided::Mailbox(m) => Ok(m.channel(l.id)),
             _ => Err(ResourceError::NoProvider),
         }
@@ -815,7 +818,10 @@ impl<'a> AttachCx<'a> {
     /// property `name` (`cix,usbphy_syscon`).
     pub fn region(&mut self, name: &str) -> Result<crate::region::RegionHandle, ResourceError> {
         let l = self.line(LineKind::Region, Some(name))?;
-        match self.mgr.provider(self.s, l.supplier, LineKind::Region)? {
+        match self
+            .mgr
+            .provider(self.s, self.node, l.supplier, LineKind::Region)?
+        {
             Provided::Region(r) => Ok(r.handle()),
             _ => Err(ResourceError::NoProvider),
         }
@@ -846,7 +852,10 @@ impl<'a> AttachCx<'a> {
     /// line's supplier is a required edge.
     pub fn clock(&mut self, name: Option<&str>) -> Result<ClockHandle, ResourceError> {
         let l = self.line(LineKind::Clock, name)?;
-        match self.mgr.provider(self.s, l.supplier, LineKind::Clock)? {
+        match self
+            .mgr
+            .provider(self.s, self.node, l.supplier, LineKind::Clock)?
+        {
             Provided::Clocks(c) => Ok(c.handle(l.id)),
             _ => Err(ResourceError::NoProvider),
         }
@@ -856,7 +865,10 @@ impl<'a> AttachCx<'a> {
     /// joins the line's holders without changing it.
     pub fn reset(&mut self, name: Option<&str>) -> Result<ResetHandle, ResourceError> {
         let l = self.line(LineKind::Reset, name)?;
-        match self.mgr.provider(self.s, l.supplier, LineKind::Reset)? {
+        match self
+            .mgr
+            .provider(self.s, self.node, l.supplier, LineKind::Reset)?
+        {
             Provided::Resets(r) => Ok(r.handle(self.s, l.id)),
             _ => Err(ResourceError::NoProvider),
         }
@@ -868,7 +880,7 @@ impl<'a> AttachCx<'a> {
         let l = self.line(LineKind::PowerDomain, name)?;
         match self
             .mgr
-            .provider(self.s, l.supplier, LineKind::PowerDomain)?
+            .provider(self.s, self.node, l.supplier, LineKind::PowerDomain)?
         {
             Provided::Domains(d) => Ok(d.handle(self.s, l.id)),
             _ => Err(ResourceError::NoProvider),
@@ -949,7 +961,10 @@ impl<'a> AttachCx<'a> {
             })
             .nth(index)
             .ok_or(ResourceError::NoSuchLine)?;
-        match self.mgr.provider(self.s, use_.0, LineKind::Gpio)? {
+        match self
+            .mgr
+            .provider(self.s, self.node, use_.0, LineKind::Gpio)?
+        {
             Provided::Gpio(g) => Ok((use_.1, g)),
             _ => Err(ResourceError::NoProvider),
         }
@@ -1011,6 +1026,38 @@ impl<'a> AttachCx<'a> {
         })
     }
 
+    /// The interrupt of `pins`' `i`th pin, for a line firmware gives as I/O
+    /// ([`AttachCx::gpio`]) and the driver wants to be told about: a card's
+    /// detection switch (FreeBSD's `gpio_alloc_intr_resource`). The driver
+    /// has made the pin an input, and keeps `pins` for as long as it lives.
+    pub fn pin_interrupt(
+        &mut self,
+        pins: &GpioPins,
+        i: usize,
+        trigger: irq::Trigger,
+        polarity: irq::Polarity,
+    ) -> Result<IrqLine, ResourceError> {
+        if self.injected() {
+            return Err(ResourceError::NoSuchLine);
+        }
+        let hw = pins.pin(i).ok_or(ResourceError::NoSuchLine)?;
+        let domain = pins
+            .source()
+            .interrupts()
+            .ok_or(ResourceError::NoProvider)?;
+        self.ledger.issue();
+        Ok(IrqLine {
+            resource: Resource::Irq {
+                domain,
+                hw,
+                trigger,
+                polarity,
+            },
+            ledger: Arc::clone(&self.ledger),
+            pin: None,
+        })
+    }
+
     /// The device's `index`th I2C connection (ACPI `I2cSerialBusV2`), in
     /// firmware's order: the device at its address on its bus.
     pub fn i2c(&mut self, index: usize) -> Result<I2cDevice, ResourceError> {
@@ -1027,7 +1074,7 @@ impl<'a> AttachCx<'a> {
             })
             .nth(index)
             .ok_or(ResourceError::NoSuchLine)?;
-        match self.mgr.provider(self.s, sup, LineKind::I2c)? {
+        match self.mgr.provider(self.s, self.node, sup, LineKind::I2c)? {
             Provided::I2c(i) => Ok(i.device(target)),
             _ => Err(ResourceError::NoProvider),
         }
@@ -1040,7 +1087,10 @@ impl<'a> AttachCx<'a> {
             .mgr
             .parent(self.node, self.s)
             .ok_or(ResourceError::NoProvider)?;
-        match self.mgr.provider(self.s, parent, LineKind::I2c)? {
+        match self
+            .mgr
+            .provider(self.s, self.node, parent, LineKind::I2c)?
+        {
             Provided::I2c(i) => Ok(i),
             _ => Err(ResourceError::NoProvider),
         }

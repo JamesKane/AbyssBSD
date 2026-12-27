@@ -45,6 +45,7 @@ use super::{
 const PAGE_BYTES: usize = 4096;
 const _: () = assert!(PAGE_BYTES as u64 == PAGE_SIZE);
 use crate::arch;
+use crate::vmmeter::{COUNTS, Count};
 use arch::mmu::Mmu;
 use arch::user::Memory;
 use hal::mmu::{Paging as _, SpaceTag};
@@ -179,6 +180,13 @@ fn reservation_full(pfn: vm::Pfn) -> bool {
     reserv::enabled() && super::reservation_table().is_some_and(|t| t.full(pfn))
 }
 
+/// Counts a page copied for a write, for the system and the thread
+/// (`v_cow_faults`, `td_cow`).
+fn count_copied() {
+    COUNTS.add(Count::CowFaults as usize, 1);
+    sched::current().tally(sched::Tally::CowFault);
+}
+
 /// Pages `vm` objects hold (anonymous memory and file pages): what
 /// `vm.stats.vm.v_active_count` reports.
 pub(crate) static OBJECT_PAGES: sync::PerCpuCounter = sync::PerCpuCounter::new();
@@ -198,6 +206,10 @@ unsafe impl PageOps for KernelPages {
 
     fn unmap(&self, s: &sched::Sleepable, cut: &[vm::object::Evicted]) {
         AddressSpace::revoke_all(s, cut);
+    }
+
+    fn write_protect(&self, s: &sched::Sleepable, pages: &[vm::object::Evicted]) {
+        AddressSpace::write_protect_all(s, pages);
     }
 
     fn alloc_block(&self, order: u32) -> Option<Pfn> {
@@ -251,7 +263,7 @@ unsafe impl PageOps for KernelPages {
             -i64::try_from(reserv::PAGES).unwrap_or(0),
             core::sync::atomic::Ordering::Relaxed,
         );
-        free_pages(first.addr(), reservation_order());
+        super::free_pages_uncounted(first.addr(), reservation_order());
     }
 
     unsafe fn split_block(&self, first: Pfn) {
@@ -286,6 +298,7 @@ unsafe impl PageOps for KernelPages {
 
     fn free_combining(&self, pfn: Pfn) {
         OBJECT_PAGES.add(-1, core::sync::atomic::Ordering::Relaxed);
+        COUNTS.add(Count::Freed as usize, 1);
         super::mapped::freeing(pfn.addr());
         super::combining::give(pfn);
     }
@@ -336,6 +349,9 @@ unsafe impl PageOps for KernelPages {
             // contract), unmapped and out of its object; it is freed as the
             // answer says and not touched otherwise.
             .map_or(reserv::Unclaimed::Ordinary, |t| unsafe { t.unclaim(pfn) });
+        if !matches!(kept, reserv::Unclaimed::Ordinary) {
+            COUNTS.add(Count::Freed as usize, 1);
+        }
         match kept {
             reserv::Unclaimed::Ordinary => free_pages(pfn.addr(), Order::ZERO),
             reserv::Unclaimed::Kept => {
@@ -960,13 +976,7 @@ impl AddressSpace {
     }
 
     fn with_map(map: VmMap) -> Result<Arc<Self>, SpaceError> {
-        let mut frames = Frames;
-        let table = PageTable::<Format>::new(&mut frames, pt::PageSize::Size4K)
-            .map_err(|_| SpaceError::OutOfMemory)?;
-        if Mmu::ROOT_HOLDS_KERNEL {
-            // The kernel's half: the same root entries, so the same tables.
-            super::copy_kernel_half(table.root());
-        }
+        let table = super::new_user_table().ok_or(SpaceError::OutOfMemory)?;
         let space = Arc::new(Self {
             map: Mutex::new(&MAP_LOCK, map),
             tables: SpinLock::new(table),
@@ -1085,6 +1095,37 @@ impl AddressSpace {
         }
         #[cfg(feature = "ktest")]
         Self::wait_for_ending(s);
+    }
+
+    /// Takes write access from every mapping of `pages` in every address
+    /// space, and flushes (`pmap_remove_write`): they stay mapped for reading.
+    /// Waits for each map's lock in turn, as [`Self::revoke_all`]. `pages` is
+    /// in [`Self::order_victims`]'s order.
+    pub(crate) fn write_protect_all(s: &Sleepable, pages: &[vm::object::Evicted]) {
+        for space in Self::live_spaces() {
+            space.each_mapping(s, pages, |tables, va, _, p| {
+                if !tables
+                    .translate(&mut Frames, va)
+                    .is_some_and(|t| t.pa == p.pfn.addr() && t.attrs.write)
+                {
+                    return false;
+                }
+                // A large mapping is taken apart; with no memory for that it
+                // goes, and is there again when it is next used. Flushing
+                // any address of it flushes it all.
+                tables.protect(
+                    &mut Frames,
+                    va,
+                    PAGE_SIZE,
+                    |a| Attrs { write: false, ..a },
+                    |_| (),
+                    |va, pa| super::mapped::remove(va.get(), pa),
+                );
+                true
+            });
+            Self::let_go(space);
+        }
+        // A space on its way out stores nothing: no thread runs in it.
     }
 
     /// Reads and clears the referenced bit of every mapping of `victims`'
@@ -1633,16 +1674,28 @@ impl AddressSpace {
         let mut idle = 0;
         // Whether a page was read from its file or the swap device.
         let mut read = false;
+        COUNTS.add(Count::Faults as usize, 1);
         loop {
             let mut map = self.map.lock(s);
             let wait = match fault::resolve(&mut map, va, access) {
-                Ok(fault::Outcome::Map(r)) => return Ok((map, r, read)),
+                Ok(fault::Outcome::Map(r, source)) => {
+                    match source {
+                        fault::Source::Present => {}
+                        fault::Source::Zeroed => COUNTS.add(Count::ZeroFilled as usize, 1),
+                        fault::Source::Copied => count_copied(),
+                    }
+                    if read {
+                        COUNTS.add(Count::IoFaults as usize, 1);
+                    }
+                    return Ok((map, r, read));
+                }
                 // The page went into an object other mappings share: the
                 // older page's mappings through it go, everywhere (ours
                 // too, which the next turn maps anew), with no map locked.
                 // Rare: a shadow shared after `minherit(INHERIT_SHARE)`.
                 Ok(fault::Outcome::Shared(old)) => {
                     drop(map);
+                    count_copied();
                     Self::revoke_all(s, core::slice::from_ref(&old));
                     continue;
                 }
@@ -2166,6 +2219,14 @@ impl AddressSpace {
         self.tables.lock().translate(&mut Frames, va).map(|t| t.pa)
     }
 
+    /// Runs `f` with the root of its tables, which stay as they are
+    /// meanwhile.
+    #[cfg(all(feature = "ktest", target_arch = "x86_64"))]
+    pub(super) fn with_root<R>(&self, f: impl FnOnce(PhysAddr) -> R) -> R {
+        let tables = self.tables.lock();
+        f(tables.root())
+    }
+
     /// The leaf that maps `va`, with its attributes.
     #[cfg(feature = "ktest")]
     pub(crate) fn leaf(&self, va: VirtAddr) -> Option<pt::Translation> {
@@ -2216,7 +2277,7 @@ impl Drop for AddressSpace {
             assert!(!table.has_aside(), "tables set aside outlived mappings");
         }
         table.free_tables(&mut frames, VirtAddr::ZERO, user_end());
-        pt::Memory::free_frame(&mut frames, table.root());
+        super::free_user_root(table.root());
         free_tag(self.tag);
         // Its System V segments are detached (`shmexit`).
         crate::sysv::shm_exited(core::mem::take(self.sysv_shm.get_mut()));
@@ -2384,6 +2445,15 @@ pub(crate) fn report_mappers(pa: u64) {
 /// The page-fault hook: resolves faults on user addresses from user mode,
 /// or from the kernel's copy routines, in the current thread's space.
 pub(crate) fn page_fault(f: &arch::PageFault) -> bool {
+    let resolved = resolve_fault(f);
+    // One from user mode that was not is counted by `syscall::user_trap`.
+    if resolved || !f.user {
+        COUNTS.count_masked(Count::Traps as usize);
+    }
+    resolved
+}
+
+fn resolve_fault(f: &arch::PageFault) -> bool {
     if !(f.user || f.in_copy) || Memory::address(f.address) >= user_end() {
         return false;
     }

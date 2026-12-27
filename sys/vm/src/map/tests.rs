@@ -146,7 +146,7 @@ impl Proc {
         self.faults += 1;
         let r = loop {
             match resolve(&mut self.map, va(page) + 123, access)? {
-                crate::fault::Outcome::Map(r) => break r,
+                crate::fault::Outcome::Map(r, _) => break r,
                 // The map lock would be let go here.
                 crate::fault::Outcome::Fill(o, i) => {
                     o.fill(i).map_err(|_| FaultError::PastEnd)?;
@@ -1306,7 +1306,7 @@ fn a_device_mapping_reaches_the_device_pages_write_combining() {
     // Past the device's pages.
     assert_eq!(p.access(3, Access::Read), Err(FaultError::PastEnd));
     match resolve(&mut p.map, va(1), Access::Write) {
-        Ok(crate::fault::Outcome::Map(r)) => {
+        Ok(crate::fault::Outcome::Map(r, _)) => {
             assert_eq!(
                 (r.pfn, r.prot, r.attr),
                 (Pfn(1002), Prot::RW, MemAttr::WriteCombining)
@@ -1375,9 +1375,31 @@ unsafe impl PageOps for Typed {
 
 fn resolved(map: &mut VmMap, page: u64, access: Access) -> crate::fault::Resolved {
     match resolve(map, va(page), access) {
-        Ok(crate::fault::Outcome::Map(r)) => r,
+        Ok(crate::fault::Outcome::Map(r, _)) => r,
         other => panic!("page {page}: {other:?}"),
     }
+}
+
+/// What `vm.stats.vm` counts: a page made of zeros, one copied, and one that
+/// was there.
+#[test]
+fn a_fault_says_where_its_page_came_from() {
+    use crate::fault::{Outcome, Source};
+    let ops: &'static Typed = Box::leak(Box::default());
+    let mut map = VmMap::new(VirtAddr::new(BASE)..VirtAddr::new(BASE + (1 << 30)), ops);
+    let object = Object::anonymous(ops);
+    map.insert(Entry::private(range(0, 2), Prot::RW, Prot::ALL, object, 0))
+        .unwrap();
+    let source = |map: &mut VmMap, page, access| match resolve(map, va(page), access) {
+        Ok(Outcome::Map(_, source)) => source,
+        other => panic!("page {page}: {other:?}"),
+    };
+    assert_eq!(source(&mut map, 0, Access::Read), Source::Zeroed);
+    assert_eq!(source(&mut map, 0, Access::Read), Source::Present);
+    let mut child = map.fork().unwrap().child;
+    assert_eq!(source(&mut child, 0, Access::Read), Source::Present);
+    assert_eq!(source(&mut child, 0, Access::Write), Source::Copied);
+    assert_eq!(source(&mut child, 0, Access::Write), Source::Present);
 }
 
 /// A child that inherited a graphics buffer's mapping as a copy

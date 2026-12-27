@@ -43,6 +43,8 @@ Evidence is one of:
 | SATA (AHCI) | `ahci` (`ada`) | CI; Z690-A, 2026-11-25 (its root). Intel RAID mode: OptiPlex 3060, 2026-12-16, reading only |
 | virtio-blk | `vtblk` (`vtbd`) | CI |
 | USB mass storage (bulk-only and UAS) | `umass` (`da`) | CI. The X870E, the OptiPlex 3060 and the Mac Pro have run from USB media, December 2026 |
+| SD memory cards on standard PCI controllers | `sdhci_pci`, `mmcsd` | CI: `x86_64-sdcard`, `aarch64-sdcard`. No real controller has run. MMC, eMMC and SDIO are not supported |
+| SD memory cards on Qualcomm's controller (SC8280XP) | `sdhci_acpi`, `mmcsd` | Radxa Dragon Q8B, 2026-12-26: a 32 GB card at 50 MHz and 4 bits, read, written and with UFS, swapped, and pulled while being written |
 
 ## 4. Network
 
@@ -58,6 +60,7 @@ Evidence is one of:
 | Qualcomm TSENS temperature sensors (SC8280XP) | `tsens` | Radxa Dragon Q8B, 2026-12-26. Reads only; no cooling |
 | Qualcomm EPSS CPU frequency control (SC8280XP) | `epss` | Radxa Dragon Q8B, 2026-12-26, every step. Set with `dev.cpu.0.freq`; `powerd` does not suit two kinds of core |
 | Qualcomm GENI I²C (SC8280XP) | `geniiic` | Radxa Dragon Q8B, 2026-12-26, with its clock chip only, at 400 kHz |
+| Qualcomm TLMM pins (SC8280XP) | `gpio` | Radxa Dragon Q8B, 2026-12-26: every pin read. No pin driven and no pin interrupt taken yet |
 | ACPI Time and Alarm Device | `acpi_tad` | Radxa Dragon Q8B, 2026-12-26: read, set, and right after a restart. No alarms |
 | Toshiba TC956x (2.5 GbE) | `tcx` | Radxa Dragon Q8B, 2026-12-26, each port at 1 Gb/s. One queue, no transmit offloads |
 

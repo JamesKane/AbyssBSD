@@ -30,10 +30,9 @@ pub(crate) fn init(s: &Sleepable) {
     {
         // `initializecpu`: the tunable, if set, decides; if not, the
         // flush is on where SMEP is and IBRS is off (it always is here).
-        let on = match crate::boot::value("machdep.mitigations.cpu_flush_rsb_ctxsw") {
-            Some(v) => v.trim().parse::<i32>().is_ok_and(|v| v != 0),
-            None => crate::arch::user::has_smep(),
-        };
+        let on = crate::boot::value("machdep.mitigations.cpu_flush_rsb_ctxsw")
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .map_or_else(crate::arch::user::has_smep, |v| v != 0);
         crate::arch::context::set_flush_rsb_ctxsw(on);
     }
     crate::sysctl::with(s, |t| {
@@ -87,7 +86,7 @@ pub(crate) fn init(s: &Sleepable) {
                 Number::Auto,
                 "pti",
                 "Page Table Isolation enabled",
-                Value::int(0),
+                Value::int(i32::from(crate::arch::isolate::on())),
             )
             .expect("vm.pmap.pti");
         }

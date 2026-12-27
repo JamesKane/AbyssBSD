@@ -64,6 +64,12 @@ pub(crate) fn process_usage(p: &Process) -> Usage {
     u
 }
 
+/// The time `p` has run in user mode, in nanoseconds: `CLOCK_VIRTUAL`, and
+/// what `ITIMER_VIRTUAL` counts.
+pub(crate) fn user_ns(p: &Process) -> u64 {
+    process_usage(p).utime_us.saturating_mul(1000)
+}
+
 /// `getrusage(who)` for the current thread `t` of `p` (`kern_getrusage`):
 /// the process's own use, its reaped children's, or the thread's. The
 /// peak resident size is the one `kinfo_proc` reports.

@@ -36,6 +36,7 @@ Boot riscv64 (Sv48) and riscv64-sv39 for `arch/riscv64` and the paging or addres
 | `boot/` (loader) | `x86_64-warm-reset`, `x86_64-nextboot` *, `x86_64-kaslr` as they apply |
 | `drivers/iommu`, DMA | `aarch64-smmu`, `aarch64-smmu-warm-reset` |
 | Console, `sys/vt`, keyboard | `x86_64-console` |
+| SD cards (`sys/mmc`, `drivers/block/sdhci`) | `x86_64-sdcard` |
 | Sound | `x86_64-audio`, `x86_64-uaudio` |
 | `sys/drm`, virtio-gpu | `x86_64-virtio-gpu` |
 | Panic, dumps, watchdog | `x86_64-panic-reset`, the `x86_64-dump-*` case concerned, `x86_64-watchdog` |

@@ -252,6 +252,8 @@ fn errno(e: ProviderError) -> Errno {
         ProviderError::NoSuchLine | ProviderError::OutOfRange => Errno::EINVAL,
         ProviderError::Unsupported => Errno::EOPNOTSUPP,
         ProviderError::Revoked => Errno::ENXIO,
+        // A pin that is a peripheral's.
+        ProviderError::Claimed => Errno::EBUSY,
         _ => Errno::EIO,
     }
 }
@@ -272,6 +274,12 @@ impl Node {
             PinState::Output => pin::OUTPUT,
             PinState::Peripheral => 0,
         };
+        let flags = flags
+            | match raw.pull(s).map_err(errno)? {
+                Pull::Up => pin::PULLUP,
+                Pull::Down => pin::PULLDOWN,
+                Pull::None | Pull::Default => 0,
+            };
         let c = raw.caps();
         let caps = [
             (c.input, pin::INPUT),
@@ -324,6 +332,8 @@ impl Node {
         let pull = match (flags & pin::PULLUP != 0, flags & pin::PULLDOWN != 0) {
             (true, _) => Pull::Up,
             (_, true) => Pull::Down,
+            // Neither, where the controller has them, is neither.
+            _ if caps & (pin::PULLUP | pin::PULLDOWN) != 0 => Pull::None,
             _ => Pull::Default,
         };
         let raw = self.bus.source.raw(p.gp_pin).map_err(errno)?;

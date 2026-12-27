@@ -171,9 +171,44 @@ impl hal::frame::UserFrame for TrapFrame {
 global_asm!(
     r#"
     .section .text.trap, "ax"
-    .balign 16
-    .global abyss_trap_vectors
-abyss_trap_vectors:
+
+    .macro abyss_save
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    .endm
+
+    .macro abyss_restore
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rbp
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    .endm
+
+    .macro abyss_vectors paranoid, debug, common
     .set vector, 0
     .rept 256
     .balign 16
@@ -183,14 +218,20 @@ abyss_trap_vectors:
     .endif
     push vector
     .if vector == 2 || vector == 8 || vector == 18
-    jmp abyss_trap_paranoid
+    jmp \paranoid
     .elseif vector == 1
-    jmp abyss_trap_debug
+    jmp \debug
     .else
-    jmp abyss_trap_common
+    jmp \common
     .endif
     .set vector, vector + 1
     .endr
+    .endm
+
+    .balign 16
+    .global abyss_trap_vectors
+abyss_trap_vectors:
+    abyss_vectors abyss_trap_paranoid, abyss_trap_debug, abyss_trap_common
 
     /*
      * NMI, double fault, machine check: they can arrive anywhere, even
@@ -281,21 +322,7 @@ abyss_trap_common:
     jmp abyss_trap_saved
 6:  pop rax
 abyss_trap_saved:
-    push rax
-    push rbx
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    push rbp
-    push r8
-    push r9
-    push r10
-    push r11
-    push r12
-    push r13
-    push r14
-    push r15
+    abyss_save
     mov rdi, rsp
     cld
     /*
@@ -310,21 +337,7 @@ abyss_trap_saved:
 8:  call {dispatch}
     .global abyss_trap_exit
 abyss_trap_exit:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rbp
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    pop rbx
-    pop rax
+    abyss_restore
     /* The paranoid vectors swap back if they swapped. */
     cmp qword ptr [rsp], 2
     je 3f
@@ -341,6 +354,8 @@ abyss_trap_exit:
 9:
     test byte ptr [rsp + 24], 3
     jz 2f
+    cmp byte ptr [rip + {isolated}], 0
+    jne abyss_isolated_exit
     swapgs
 2:  add rsp, 16
     .global abyss_iretq
@@ -367,47 +382,169 @@ abyss_syscall_entry:
     push rcx
     push 0
     push {syscall_vector}
-    push rax
-    push rbx
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    push rbp
-    push r8
-    push r9
-    push r10
-    push r11
-    push r12
-    push r13
-    push r14
-    push r15
+    abyss_save
     mov rdi, rsp
     cld
     call {syscall_dispatch}
     /* A frame `sysret` cannot restore takes the trap path. */
     test eax, eax
     jnz abyss_trap_exit
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rbp
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    pop rbx
-    pop rax
+    abyss_restore
     add rsp, 16
     /* rip, cs, rflags, rsp, ss */
     mov rcx, [rsp]
     mov r11, [rsp + 16]
     mov rsp, [rsp + 24]
+    swapgs
+    sysretq
+
+    /*
+     * The same with page table isolation (`isolate`): user mode runs on
+     * tables with no kernel memory but this section, the IDT and each
+     * CPU's block (its GS data, GDT, TSS, and the stacks the CPU switches
+     * to by itself). Every way in loads the kernel's tables before it
+     * touches anything else, and every way out leaves them last.
+     */
+    .balign 16
+    .global abyss_isolated_vectors
+abyss_isolated_vectors:
+    abyss_vectors abyss_isolated_paranoid, abyss_isolated_debug, abyss_isolated_common
+
+    /* To the tables of the next entry, whose first load may flush. */
+    .macro abyss_user_tables
+    mov gs:[{scratch}], rax
+    mov rax, gs:[{user_next}]
+    mov cr3, rax
+    mov rax, gs:[{user_keep}]
+    mov gs:[{user_next}], rax
+    mov rax, gs:[{scratch}]
+    .endm
+
+abyss_isolated_debug:
+    test byte ptr [rsp + 24], 3
+    jz abyss_isolated_paranoid
+    jmp 7f
+
+    /*
+     * From user mode the CPU is on its block's entry stack: the frame
+     * moves to the thread's kernel stack. So it does from an `iretq`
+     * that could not return to user mode: the one below, or for an NMI
+     * the one all others use. That one's own frame, still on the entry or
+     * interrupt stack, `dispatch` reads first of all.
+     */
+abyss_isolated_common:
+    test byte ptr [rsp + 24], 3
+    jnz 7f
+    push rax
+    lea rax, [rip + abyss_isolated_iretq]
+    cmp rax, [rsp + 24]
+    je 4f
+    lea rax, [rip + abyss_iretq]
+    cmp rax, [rsp + 24]
+    jne 3f
+    mov rax, [rsp + 48]
+    test byte ptr [rax + 8], 3
+    jnz 4f
+3:  pop rax
+    jmp abyss_trap_saved
+4:  pop rax
+7:  swapgs
+    push rax
+    mov rax, gs:[{kernel_tables}]
+    mov cr3, rax
+    mov rax, rsp
+    mov rsp, gs:[{kstack}]
+    push qword ptr [rax + 56]
+    push qword ptr [rax + 48]
+    push qword ptr [rax + 40]
+    push qword ptr [rax + 32]
+    push qword ptr [rax + 24]
+    push qword ptr [rax + 16]
+    push qword ptr [rax + 8]
+    mov rax, [rax]
+    jmp abyss_trap_saved
+
+    /*
+     * As `abyss_trap_paranoid`, and either tables may be loaded: what was
+     * is kept in r12 meanwhile, and put back.
+     */
+abyss_isolated_paranoid:
+    push rax
+    push rcx
+    push rdx
+    test byte ptr [rsp + 48], 3
+    jnz 5f
+    mov ecx, {gs_base}
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [rsp + 80]
+    mov eax, 0
+    je 1f
+5:  swapgs
+    mov eax, 1
+1:  mov [rsp + 32], rax
+    pop rdx
+    pop rcx
+    pop rax
+    abyss_save
+    mov r12, cr3
+    mov rax, gs:[{kernel_tables}]
+    mov cr3, rax
+    mov rdi, rsp
+    cld
+    cmp byte ptr [rip + {smap}], 0
+    je 8f
+    clac
+8:  call {dispatch}
+    mov cr3, r12
+    jmp abyss_trap_exit
+
+    /* The registers are the user's; the frame leaves the thread's stack. */
+abyss_isolated_exit:
+    mov gs:[{scratch}], rax
+    mov rax, gs:[{entry_stack}]
+    add rsp, 16
+    pop qword ptr [rax - 40]
+    pop qword ptr [rax - 32]
+    pop qword ptr [rax - 24]
+    pop qword ptr [rax - 16]
+    pop qword ptr [rax - 8]
+    lea rsp, [rax - 40]
+    mov rax, gs:[{scratch}]
+    abyss_user_tables
+    swapgs
+    .global abyss_isolated_iretq
+abyss_isolated_iretq:
+    iretq
+
+    .balign 16
+    .global abyss_isolated_syscall_entry
+abyss_isolated_syscall_entry:
+    swapgs
+    mov gs:[{scratch}], rsp
+    mov rsp, gs:[{kernel_tables}]
+    mov cr3, rsp
+    mov rsp, gs:[{kstack}]
+    push {user_ds}
+    push qword ptr gs:[{scratch}]
+    push r11
+    push {user_cs}
+    push rcx
+    push 0
+    push {syscall_vector}
+    abyss_save
+    mov rdi, rsp
+    cld
+    call {syscall_dispatch}
+    test eax, eax
+    jnz abyss_trap_exit
+    abyss_restore
+    add rsp, 16
+    mov rcx, [rsp]
+    mov r11, [rsp + 16]
+    mov rsp, [rsp + 24]
+    abyss_user_tables
     swapgs
     sysretq
     "#,
@@ -417,6 +554,11 @@ abyss_syscall_entry:
     smap = sym crate::user::SMAP,
     scratch = const crate::gdt::SCRATCH_OFFSET,
     kstack = const crate::gdt::KSTACK_OFFSET,
+    isolated = sym crate::isolate::ON,
+    kernel_tables = const crate::gdt::KERNEL_TABLES_OFFSET,
+    user_next = const crate::gdt::USER_NEXT_OFFSET,
+    user_keep = const crate::gdt::USER_KEEP_OFFSET,
+    entry_stack = const crate::gdt::ENTRY_STACK_OFFSET,
     user_ds = const crate::gdt::USER_DS,
     user_cs = const crate::gdt::USER_CS,
     syscall_vector = const SYSCALL_VECTOR,
@@ -427,6 +569,7 @@ pub const SYSCALL_VECTOR: u64 = 256;
 
 unsafe extern "C" {
     static abyss_trap_vectors: [[u8; 16]; 256];
+    static abyss_isolated_vectors: [[u8; 16]; 256];
 }
 
 /// One interrupt gate.
@@ -452,9 +595,18 @@ const EMPTY_GATE: Gate = Gate {
     reserved: 0,
 };
 
-// Written once by `init_boot_cpu` on the boot CPU before interrupts; read
-// only by the CPU afterwards.
-static IDT: Racy<[Gate; 256]> = Racy::new([EMPTY_GATE; 256]);
+// Written on the boot CPU before interrupts and other CPUs, by
+// `init_boot_cpu` and `use_isolated_vectors`; read only by the CPU.
+static IDT: Racy<Idt> = Racy::new(Idt([EMPTY_GATE; 256]));
+
+/// A page of its own: user mode's tables map it under isolation.
+#[repr(C, align(4096))]
+struct Idt([Gate; 256]);
+
+/// The IDT's address and size, for those tables.
+pub(crate) fn idt_span() -> (u64, u64) {
+    (IDT.get() as u64, size_of::<Idt>() as u64)
+}
 
 /// Fills and loads the IDT.
 ///
@@ -462,11 +614,43 @@ static IDT: Racy<[Gate; 256]> = Racy::new([EMPTY_GATE; 256]);
 ///
 /// Call once, on the boot CPU, after the GDT and TSS are loaded.
 pub(crate) unsafe fn init_boot_cpu() {
-    let idt = IDT.get();
-    // SAFETY: single-threaded early boot; the stubs are in our image.
+    // SAFETY: per the caller's contract; the stubs are in our image.
     unsafe {
-        for (v, gate) in (*idt).iter_mut().enumerate() {
-            let target = (&raw const abyss_trap_vectors[v]) as u64;
+        fill(&raw const abyss_trap_vectors);
+        load_idt();
+    }
+}
+
+/// Points the IDT at the entry code for page table isolation.
+///
+/// # Safety
+///
+/// On the boot CPU before any other starts, with interrupts masked, and
+/// this CPU's block ready for that code (`isolate::init_cpu`).
+pub(crate) unsafe fn use_isolated_vectors() {
+    let (old, new) = (
+        &raw const abyss_trap_vectors,
+        &raw const abyss_isolated_vectors,
+    );
+    // An NMI can come meanwhile. Either stub serves it now, and its gate
+    // names one or the other: only the lowest part of the address differs.
+    assert_eq!(old as u64 >> 16, new as u64 >> 16);
+    assert_eq!(old as u64 >> 16, (new as u64 + 4095) >> 16);
+    // SAFETY: per the caller's contract, and as above.
+    unsafe { fill(new) };
+}
+
+/// # Safety
+///
+/// `vectors` are entry stubs that work now, and nothing uses the IDT
+/// meanwhile, or its stubs do too and differ from them only in the lowest
+/// 16 bits of their addresses.
+unsafe fn fill(vectors: *const [[u8; 16]; 256]) {
+    let idt = IDT.get();
+    // SAFETY: per the caller's contract.
+    unsafe {
+        for (v, gate) in (*idt).0.iter_mut().enumerate() {
+            let target = (&raw const (*vectors)[v]) as u64;
             let ist = match v {
                 1 => IST_DEBUG,
                 2 => IST_NMI,
@@ -488,7 +672,6 @@ pub(crate) unsafe fn init_boot_cpu() {
                 reserved: 0,
             };
         }
-        load_idt();
     }
 }
 
@@ -559,6 +742,8 @@ fn device_not_available() -> bool {
 unsafe extern "C" {
     /// The `iretq` that returns from every trap.
     fn abyss_iretq();
+    /// The one that returns to user mode under page table isolation.
+    fn abyss_isolated_iretq();
 }
 
 fn handle(frame: &mut TrapFrame) {
@@ -587,7 +772,8 @@ fn handle(frame: &mut TrapFrame) {
         0
     };
     if frame.cs & 3 == 0
-        && frame.rip == abyss_iretq as *const () as u64
+        && (frame.rip == abyss_iretq as *const () as u64
+            || frame.rip == abyss_isolated_iretq as *const () as u64)
         && !matches!(trap, Trap::Nmi)
     {
         // The return to user mode faulted on the frame it was given: the
@@ -596,7 +782,12 @@ fn handle(frame: &mut TrapFrame) {
         // user mode at the address it could not return to (the entry
         // code has put the kernel's GS back).
         // SAFETY: the stack pointer at `iretq` points at the five words
-        // it pops, on this thread's kernel stack, above this frame.
+        // it pops, on this thread's kernel stack, above this frame, or
+        // under isolation on this CPU's entry stack or (from an NMI) an
+        // interrupt stack. Nothing uses those before interrupts are
+        // enabled but one more NMI in the latter case: it would replace
+        // the words with others as valid to read, and this be fatal as a
+        // kernel fault.
         let failed = unsafe { (frame.rsp as *const [u64; 5]).read() };
         if failed[1] & 3 != 0 {
             [frame.rip, frame.cs, frame.rflags, frame.rsp, frame.ss] = failed;
@@ -851,7 +1042,8 @@ pub struct TrapReport {
     pub frame: TrapFrame,
     /// What happened.
     pub trap: Trap,
-    /// The page-table root at the time.
+    /// The page-table root the handler ran on (under page table isolation the
+    /// kernel's, whichever was loaded when the trap came).
     pub cr3: u64,
     /// The trap came from kernel mode but GS held the user's base (a bug
     /// on a user-mode boundary); the handler swapped it back.

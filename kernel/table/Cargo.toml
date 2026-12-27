@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 acpi-platform = { path = "../../lib/firmware/acpi-platform" }
 ahci = { path = "../../drivers/block/ahci" }
+mmc = { path = "../../sys/mmc" }
+sdhci = { path = "../../drivers/block/sdhci" }
 apei = { path = "../../drivers/monitoring/apei" }
 acpi = { path = "../../sys/acpi" }
 bus = { path = "../../sys/bus" }
@@ -66,6 +68,7 @@ qcom-sc8280xp = { path = "../../platform/qualcomm/sc8280xp/description" }
 acpi-tad = { path = "../../drivers/time/acpi-tad" }
 geni-iic = { path = "../../drivers/bus/i2c/geni-iic" }
 cdnc-i2c = { path = "../../drivers/bus/i2c/cdnc-i2c" }
+tlmm = { path = "../../drivers/gpio/tlmm" }
 cdns-gpio = { path = "../../drivers/gpio/cdns-gpio" }
 gpiobus = { path = "../../sys/gpio" }
 rts5453 = { path = "../../drivers/usb/rts5453" }

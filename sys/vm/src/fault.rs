@@ -82,15 +82,27 @@ pub struct Resolved {
     pub attr: MemAttr,
 }
 
+/// Where the page a fault maps came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// It was there.
+    Present,
+    /// Made for this fault, all zeros (`v_zfod`).
+    Zeroed,
+    /// Made for this fault, a copy of one below (`v_cow_faults`).
+    Copied,
+}
+
 /// What a fault needs.
 #[derive(Debug)]
 pub enum Outcome {
     /// Map this.
-    Map(Resolved),
+    Map(Resolved, Source),
     /// Read page `PageIndex` of this pager object first (no map lock
     /// held), then resolve again.
     Fill(Arc<Object>, PageIndex),
-    /// The write copied the page into an object that other mappings share
+    /// The write copied the page ([`Source::Copied`], which the next
+    /// [`resolve`] no longer says) into an object that other mappings share
     /// (a shadow two processes share after `minherit(INHERIT_SHARE)` and
     /// a fork): they may still map the older page from the object below,
     /// and would go on reading it. Remove every mapping of that page (the
@@ -211,6 +223,7 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
             LookupError::OutOfMemory => FaultError::OutOfMemory,
             LookupError::PastEnd | LookupError::Io => FaultError::PastEnd,
         })?;
+    let mut source = Source::Present;
     let (pfn, prot) = match found {
         Found::Fill(o, i) => return Ok(Outcome::Fill(o, i)),
         Found::Top(pfn) if entry.needs_copy => (pfn, read_only),
@@ -248,6 +261,7 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
                     pfn,
                 }));
             }
+            source = Source::Copied;
             (copy, entry.prot)
         }
         Found::Backing(pfn) => (pfn, read_only),
@@ -255,6 +269,7 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
             let pfn = object
                 .insert_reserved(index, None, block(object))
                 .ok_or_else(|| not_inserted(object, index))?;
+            source = Source::Zeroed;
             // A zero page in a still-shared object is shared too.
             (
                 pfn,
@@ -267,12 +282,13 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
         }
     };
     let attr = object.attr_of(index, pfn);
-    Ok(Outcome::Map(Resolved {
+    let resolved = Resolved {
         page,
         pfn,
         prot,
         attr,
-    }))
+    };
+    Ok(Outcome::Map(resolved, source))
 }
 
 /// The page at `index` of a mapping of `object` that some object of its

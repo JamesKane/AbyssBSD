@@ -53,6 +53,10 @@ macro_rules! drivers {
             apei::DRIVER,
             ahci::AHCI,
             ahci::AHCICH,
+            sdhci::pci::DRIVER,
+            sdhci::acpi::DRIVER,
+            mmc::MMC,
+            mmc::MMCSD,
             vgapci::DRIVER,
             hda_driver::HDAC,
             hda_driver::HDACC,
@@ -166,6 +170,7 @@ pub static AARCH64: &[DriverDecl] = drivers![
     rts5453::DRIVER,
     tsens::DRIVER,
     epss::DRIVER,
+    tlmm::DRIVER,
     geni_iic::DRIVER,
     acpi_tad::DRIVER,
 ];

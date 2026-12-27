@@ -2132,6 +2132,11 @@ impl Process {
         if self.pgid() != group || crate::signal::is_due() {
             return Err(Errno::ERESTART);
         }
+        // `vm_dsize + vm_ssize`, before the child can change them.
+        let data_pages = space.data_segment().1.div_ceil(::vm::PAGE_SIZE)
+            + space
+                .proc_stack(s)
+                .map_or(0, |st| st.size.div_ceil(::vm::PAGE_SIZE));
         let child = Self::create(space, Layout::default(), Some((self, by)), files);
         // `KQUEUE_CPONFORK` kqueues' knotes, for the descriptors the child
         // has (`kqueue_fork_copy`).
@@ -2225,6 +2230,18 @@ impl Process {
             return Err(Errno::EAGAIN);
         }
         drop(hold);
+        // `fork1` knows `fork` and `vfork` by their flags alone: a process
+        // descriptor or a shared descriptor table makes it an `rfork`.
+        crate::vmmeter::forked(
+            if pd.is_some() || share_files {
+                crate::vmmeter::MadeBy::Rfork
+            } else if vfork {
+                crate::vmmeter::MadeBy::Vfork
+            } else {
+                crate::vmmeter::MadeBy::Fork
+            },
+            data_pages,
+        );
         self.last_child.store(child.pid, Ordering::Relaxed);
         crate::event::proc_forked(self, child.pid);
         if vfork {

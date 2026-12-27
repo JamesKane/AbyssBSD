@@ -468,6 +468,7 @@ dependencies = [
  "iicbus",
  "isa",
  "linlondp",
+ "mmc",
  "nvme",
  "panthor-driver",
  "pchtherm",
@@ -478,6 +479,7 @@ dependencies = [
  "rts5453",
  "rx8803",
  "sbsa-gwdt",
+ "sdhci",
  "sky1-audss",
  "sky1-clk",
  "sky1-dp",
@@ -492,6 +494,7 @@ dependencies = [
  "snd-dummy",
  "tcx",
  "timers",
+ "tlmm",
  "tpm",
  "tsens",
  "uart",
@@ -1226,6 +1229,17 @@ name = "mii"
 version = "0.0.0"
 
 [[package]]
+name = "mmc"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "sched",
+ "storage",
+ "sync",
+ "vm",
+]
+
+[[package]]
 name = "modelcheck"
 version = "0.0.0"
 
@@ -1651,6 +1665,24 @@ name = "scsi"
 version = "0.0.0"
 
 [[package]]
+name = "sdhci"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "devtree",
+ "hal",
+ "irq",
+ "mmc",
+ "pci",
+ "regs",
+ "sched",
+ "sync",
+ "sysctl",
+ "vm",
+]
+
+[[package]]
 name = "security"
 version = "0.0.0"
 dependencies = [
@@ -1939,6 +1971,22 @@ version = "0.0.0"
 dependencies = [
  "bus",
  "devtree",
+]
+
+[[package]]
+name = "tlmm"
+version = "0.0.0"
+dependencies = [
+ "acpi",
+ "acpi-corpus",
+ "aml",
+ "bus",
+ "devtree",
+ "gpiobus",
+ "irq",
+ "regs",
+ "sched",
+ "sync",
 ]
 
 [[package]]

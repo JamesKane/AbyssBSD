@@ -120,7 +120,7 @@ Status words:
 | Realtek RTS5453H USB-C PD | Orange Pi / Orion O6 | Port status, roles, DP alt-mode HPD and pins | `drivers/usb/rts5453`; `specs/sky1-peripherals` (04) | Supported (polled status; board at 0x30, 0x31); feeding the PHY and DP transmitter Planned |
 | ITE IT8689E/IT87952E Super I/O and Gigabyte WMI | X870E | Fan tachometers, 6 PWM channels, voltages, temperatures, SMBus interlock, WMI temperatures (`0x8689/0x8695/0x8696`) | `specs/ite-it87-superio` | Planned |
 | SpacemiT K3 clocks, resets, pins, GPIO, I²C, SPI, PWM, PDMA, PMIC, thermal | BPI-SM10 | Only where UEFI/ACPI and RPMI do not own them (§8) | `specs/spacemit-k3` (01, 02, 04, 05, 09–11, 14, 15) | Planned |
-| SC8280XP core SoC and PEP replacements | Q8B | GENI UART/I²C, TLMM GPIO, SCM and PAS, Command DB, RPMh votes, EPSS DVFS, TSENS (replacing Windows' `PEP0`/`QCOM0617`) | `drivers/char/uart-geni`, `drivers/bus/i2c/geni-iic`, `drivers/monitoring/tsens`, `platform/qualcomm/sc8280xp`; `specs/qcom-sc8280xp` (01–03) | UART, I²C and EPSS supported; TSENS Experimental; the rest Planned |
+| SC8280XP core SoC and PEP replacements | Q8B | GENI UART/I²C, TLMM GPIO, SCM and PAS, Command DB, RPMh votes, EPSS DVFS, TSENS (replacing Windows' `PEP0`/`QCOM0617`) | `drivers/char/uart-geni`, `drivers/bus/i2c/geni-iic`, `drivers/gpio/tlmm`, `drivers/monitoring/tsens`, `platform/qualcomm/sc8280xp`; `specs/qcom-sc8280xp` (01–03) | UART, I²C and EPSS supported; TSENS and TLMM Experimental; the rest Planned |
 | SC8280XP GLINK and PMIC USB-C | Q8B | TCSR mutex, SMEM v12, IPCC, GLINK, QRTR, Type-C/DP alt-mode notices | `specs/qcom-sc8280xp` (04) | Planned |
 
 ### 3.4 Storage
@@ -132,7 +132,9 @@ Status words:
 | `ahci` (`ada*`) | SATA AHCI 1.3.1: NCQ, DMA, MSI-X/MSI/INTx | `drivers/block/ahci` | Supported (QEMU, bhyve); Experimental (X870E's AMD 600; Z690's Intel 600, its root disk; B650E's AMD and ASMedia not run; Intel RAID mode `8086:2822` on the OptiPlex, read only, 420–450 MB/s) |
 | `md` | Memory disks (malloc, swap-backed) | `sys/storage` | Supported |
 | `umass` (`da*`) | USB mass storage: Bulk-Only and UAS | `drivers/usb/umass`, `lib/protocol/scsi` | Supported (QEMU; X870E, OptiPlex, Mac Pro run from USB media) |
-| `sdhci_msm` / `k3-sdhci` | SC8280XP SDHCI-MSM v5; SpacemiT K3 SD/MMC | `specs/qcom-sc8280xp` (01), `specs/spacemit-k3` (03) | Planned |
+| `sdhci_pci` (`mmcsd*`) | SD card controllers on PCI: SD memory cards to 50 MHz × 4, ADMA2 or the data port | `drivers/block/sdhci`, `sys/mmc` | Supported (QEMU); no real controller run |
+| `sdhci_acpi` (`mmcsd*`) | SC8280XP SDHCI-MSM v5 (`QCOM2466`); Intel's and AMD's in ACPI | `drivers/block/sdhci`; `specs/qcom-sc8280xp` (01) | Supported on the Q8B (2026-12-26: 23 MB/s read, 17 MB/s written, UFS, cards swapped and pulled in use); Intel's and AMD's Experimental (not run) |
+| `k3-sdhci` | SpacemiT K3 SD/MMC | `specs/spacemit-k3` (03) | Planned |
 | `k3-ufs` | SpacemiT K3 UFS (128 GB module) | `specs/spacemit-k3` (17) | Planned |
 | `virtio-scsi` | VirtIO SCSI | none | Planned |
 

@@ -187,24 +187,33 @@ pub(crate) fn ioapic_pins() -> u32 {
 
 /// The TSC frequency, measured against the ACPI PM timer.
 fn calibrate_tsc() -> u64 {
-    // Ten 10 ms samples; keep the median to shrug off an interrupted one.
-    let mut samples = [0u64; 5];
-    for s in &mut samples {
-        match pm_wait_tsc(10_000_000) {
-            Some(t) => *s = t * 100,
-            None => {
-                kprintln!("time: no ACPI PM timer; assuming a 1 GHz TSC");
-                return 1_000_000_000;
-            }
-        }
-    }
+    let Some((read, mask)) = pm_timer() else {
+        kprintln!("time: no ACPI PM timer; assuming a 1 GHz TSC");
+        return 1_000_000_000;
+    };
+    // The median of five over 10 ms each.
+    let mut samples = [0u64; 5].map(|_| {
+        hal::clock::measure(
+            arch::cpu::timestamp,
+            &read,
+            mask,
+            PM_HZ,
+            pm_ticks(10_000_000),
+        )
+    });
     samples.sort_unstable();
     samples[2]
 }
 
-/// Busy-waits `ns` on the ACPI PM timer and returns the TSC ticks taken.
-fn pm_wait_tsc(ns: u64) -> Option<u64> {
-    const PM_HZ: u64 = 3_579_545;
+/// The ACPI PM timer's rate.
+const PM_HZ: u64 = 3_579_545;
+
+fn pm_ticks(ns: u64) -> u32 {
+    u32::try_from(PM_HZ * ns / crate::time::NANOS).unwrap_or(u32::MAX)
+}
+
+/// The ACPI PM timer: how to read it, and the mask it wraps at.
+fn pm_timer() -> Option<(impl Fn() -> u32, u32)> {
     let fadt = crate::acpi::find(*b"FACP")?;
     let pm = acpi_tables::fadt::parse(&fadt).ok()?.pm_timer()?;
     if pm.block.space != acpi_tables::AddressSpace::Io {
@@ -214,8 +223,13 @@ fn pm_wait_tsc(ns: u64) -> Option<u64> {
     let mask = if pm.bits == 32 { u32::MAX } else { 0xff_ffff };
     // SAFETY: the FADT names this port as the PM timer; reads are
     // side-effect free.
-    let read = || unsafe { arch::cpu::inl(port) } & mask;
-    let want = u32::try_from(PM_HZ * ns / crate::time::NANOS).ok()?;
+    Some((move || unsafe { arch::cpu::inl(port) } & mask, mask))
+}
+
+/// Busy-waits `ns` on the ACPI PM timer and returns the TSC ticks taken.
+fn pm_wait_tsc(ns: u64) -> Option<u64> {
+    let (read, mask) = pm_timer()?;
+    let want = pm_ticks(ns);
     let start = read();
     let tsc0 = arch::cpu::timestamp();
     while read().wrapping_sub(start) & mask < want {

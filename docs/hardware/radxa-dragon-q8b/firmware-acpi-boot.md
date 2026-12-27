@@ -80,7 +80,8 @@ file is marked used). FreeBSD's `ext2fs` refuses an ext4 needing recovery; `debu
   stick by itself after a five-second countdown, though it prints `Boot Device : NVME`, and it does so after a restart
   too. The console is on serial and on the HDMI display.
 - **Works:** 8 CPUs, the ITS, NVMe (only ever read), USB-A with hubs, storage, keyboard and mouse, both
-  2.5 GbE ports (`tcx`), the temperature sensors (`tsens`), CPU frequency (`epss`), the firmware's framebuffer.
+  2.5 GbE ports (`tcx`), the temperature sensors (`tsens`), CPU frequency (`epss`),
+  the pins (`gpio`; read only so far), the firmware's framebuffer.
 - **`fsx`** on the stick (seven runs of 1,500 to 3,000 operations, four of them at once) and `fsck_ffs -f -n` after a restart find
   nothing wrong.
 - **The device tree** has every device of FreeBSD's `devinfo -v` (`dumps/freebsd/q8b-dmesg.txt`) but the 46 whose `_STA`

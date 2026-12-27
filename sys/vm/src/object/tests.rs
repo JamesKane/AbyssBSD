@@ -281,10 +281,10 @@ fn a_paced_start_asks_before_each_piece() {
     let pager = Recorder::new(256, 1, None);
     let o = dirty(Frames::leak(true), &pager, 0, 1000);
     let mut left = std::vec::Vec::new();
-    o.start_sync_paced(0, u64::MAX, &mut || left.push(o.dirty_pages()));
+    o.start_sync_paced(0, u64::MAX, &mut |_| left.push(o.dirty_pages()));
     assert_eq!(left, [1000, 744, 488, 232]);
     assert_eq!(o.dirty_pages(), 0);
-    o.start_sync_paced(0, u64::MAX, &mut || panic!("nothing is dirty"));
+    o.start_sync_paced(0, u64::MAX, &mut |_| panic!("nothing is dirty"));
 }
 
 /// A long dirty run goes in whole transfers, each ending where a block
@@ -1434,6 +1434,44 @@ fn a_page_stays_dirty_until_no_mapping_can_store_to_it() {
     o.remove_write(&s);
     o.sync(0, u64::MAX).unwrap();
     assert_eq!(o.dirty_pages(), 0);
+    drop(mapped);
+}
+
+/// A file mapped writable is written once for each time it is stored to, not at every sync:
+/// both ways a file is written take write access from its mappings first.
+#[test]
+fn a_mapped_file_is_written_again_only_after_another_store() {
+    let pager = Recorder::new(8, 1, None);
+    let o = dirty(Frames::leak(false), &pager, 0, 600);
+    let mapped = Held::new(Arc::clone(&o));
+    let times = |i: u64| {
+        let written = pager.written.lock().unwrap();
+        written.times.get(&i).copied().unwrap_or(0)
+    };
+    let s = sleeper();
+    for i in 0..600 {
+        o.mark_mapped_writable(i);
+    }
+    o.sync_waiting(&s, 0, u64::MAX).unwrap();
+    assert_eq!((o.dirty_pages(), times(0), times(599)), (0, 1, 1));
+    o.sync_waiting(&s, 0, u64::MAX).unwrap();
+    assert_eq!((times(0), times(599)), (1, 1), "nothing was stored to");
+    o.mark_mapped_writable(7);
+    o.mark_mapped_writable(500);
+    let mut waits = 0;
+    o.start_sync_all(&s, &mut || waits += 1);
+    assert_eq!(
+        o.sync(0, u64::MAX),
+        Ok(()),
+        "what this pager does not start"
+    );
+    assert_eq!((o.dirty_pages(), waits > 0), (0, true));
+    assert_eq!((times(7), times(8), times(500)), (2, 1, 2));
+    // Only the range asked for: the rest keeps its mappings, and stays dirty.
+    o.mark_mapped_writable(7);
+    o.mark_mapped_writable(500);
+    o.sync_waiting(&s, 0, 100).unwrap();
+    assert_eq!((o.is_dirty(7), o.is_dirty(500)), (false, true));
     drop(mapped);
 }
 

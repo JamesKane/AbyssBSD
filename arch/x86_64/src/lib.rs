@@ -23,6 +23,7 @@ mod entry;
 pub mod fixup;
 pub mod fpu;
 mod gdt;
+pub mod isolate;
 pub mod mmu;
 pub mod smp;
 pub mod trap;

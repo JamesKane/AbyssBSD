@@ -1593,6 +1593,53 @@ ktest! {
 
 #[cfg(target_arch = "x86_64")]
 ktest! {
+    /// NMIs land anywhere on the way into the kernel and out of it, while
+    /// another CPU does little but system calls: which GS base and (under
+    /// page table isolation) which tables are loaded there differs from
+    /// one instruction to the next.
+    fn nmis_during_system_calls_harm_nothing() {
+        use crate::panic::{EXPECTED_NMIS, TEST_NMIS};
+        use crate::proc::{Exit, Process};
+        let s = cx();
+        let others = u32::try_from(sched::online_cpus()).unwrap() - 1;
+        if others == 0 {
+            return;
+        }
+        let spawn = |other| {
+            let args: [&[u8]; 5] =
+                [b"dd", b"if=/dev/zero", b"of=/dev/null", b"bs=1", b"count=300000"];
+            Process::spawn(&s, b"/rescue/dd", &args, &[], Some(other)).unwrap()
+        };
+        let (mut sent, mut runs) = (0, 0);
+        while sent < 50_000 {
+            let other = hal::CpuId(u32::from(hal::cpu_id().0 == 0));
+            let p = spawn(other);
+            runs += 1;
+            assert!(runs < 100, "this thread keeps to dd's CPU: {sent} sent");
+            for _ in 0..5_000 {
+                let _pin = sched::preempt_disable();
+                let others = if hal::cpu_id() == other { 0 } else { others };
+                if others == 0 {
+                    continue;
+                }
+                let before = TEST_NMIS.load(Ordering::Relaxed);
+                EXPECTED_NMIS.fetch_add(others, Ordering::Relaxed);
+                arch::apic::send_nmi_all_but_self();
+                let t = crate::time::now_ns();
+                while TEST_NMIS.load(Ordering::Relaxed) != before + others {
+                    assert!(crate::time::now_ns() - t < 1_000_000_000, "an NMI not taken");
+                    core::hint::spin_loop();
+                }
+                sent += 1;
+            }
+            assert_eq!(p.wait(&s), Exit::Code(0));
+        }
+        kprintln!("nmi: {sent} to each other CPU during {runs} runs of dd");
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+ktest! {
     /// FreeBSD's default on these processors (`initializecpu`): with SMEP
     /// and IBRS off, every context switch flushes the return stack
     /// buffer, and `machdep.mitigations.flush_rsb_ctxsw` says so. Threads
@@ -1613,10 +1660,10 @@ ktest! {
         assert!(arch::context::flush_rsb_ctxsw());
         assert_eq!(read(), 1i32.to_ne_bytes());
         // What is off says so under FreeBSD's names.
-        for name in [
-            "machdep.mitigations.ibrs.active",
-            "hw.ibrs_active",
-            "vm.pmap.pti",
+        for (name, on) in [
+            ("machdep.mitigations.ibrs.active", false),
+            ("hw.ibrs_active", false),
+            ("vm.pmap.pti", arch::isolate::on()),
         ] {
             let v = crate::sysctl::read(&s, |t| {
                 let oid = t.name2oid(name).expect(name);
@@ -1624,7 +1671,7 @@ ktest! {
                 t.read(&oid, &mut v).expect("read");
                 v
             });
-            assert_eq!(v, 0i32.to_ne_bytes(), "{name}");
+            assert_eq!(v, i32::from(on).to_ne_bytes(), "{name}");
         }
         for _ in 0..64 {
             sched::yield_now();
@@ -2626,7 +2673,8 @@ pub(crate) mod bus_test {
     /// Models 23, 24, and 25 wait for a supplier to settle (a settle
     /// edge): one whose attach fails (`broken`, model 5), one no driver
     /// matches (model 98), and one that attaches slowly (model 7, which
-    /// model 25 has as its bus data).
+    /// model 25 has as its bus data). Model 26 names model 9 as a hint for
+    /// the order alone (`_DEP`).
     pub(crate) struct DepBus;
 
     impl Driver for DepBus {
@@ -2644,7 +2692,7 @@ pub(crate) mod bus_test {
         fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
             let mut add = |model| cx.add_child(Ident::Test(TestIdent { model }), None, vec![]);
             let (early, late, a, b) = (add(8), add(9), add(10), add(11));
-            let (failed, unmatched) = (add(23), add(24));
+            let (failed, unmatched, hinted) = (add(23), add(24), add(26));
             let (broken, nobody, slow) = (add(5), add(98), add(7));
             let after_slow = cx.add_child(
                 Ident::Test(TestIdent { model: 25 }),
@@ -2658,6 +2706,7 @@ pub(crate) mod bus_test {
             cx.add_dependency(failed, broken, Settle, Iort);
             cx.add_dependency(unmatched, nobody, Settle, Iort);
             cx.add_dependency(after_slow, slow, Settle, Iort);
+            cx.add_dependency(hinted, late, Settle, Dep);
             Ok(())
         }
         fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
@@ -2695,6 +2744,10 @@ pub(crate) mod bus_test {
             },
             TestId {
                 model: 25,
+                rank: Rank::DEFAULT,
+            },
+            TestId {
+                model: 26,
                 rank: Rank::DEFAULT,
             },
         ]);
@@ -2747,11 +2800,12 @@ pub(crate) mod bus_test {
         }
         fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
             use bus::{Line, LineKind};
-            use devtree::graph::{EdgeKind::Required, Origin::Platform};
-            // The consumer first: its supplier edge holds it back.
+            use devtree::graph::{EdgeKind::Settle, Origin::Platform};
+            // The consumer first: its supplier edge holds it back. The
+            // edge is only a hint; taking the lines is what ties them.
             let user = cx.add_child(Ident::Test(TestIdent { model: 15 }), None, vec![]);
             let prov = cx.add_child(Ident::Test(TestIdent { model: 14 }), None, vec![]);
-            cx.add_dependency(user, prov, Required, Platform);
+            cx.add_dependency(user, prov, Settle, Platform);
             let line = |kind, name: Option<&str>, id| Line {
                 kind,
                 name: name.map(String::from),
@@ -4963,6 +5017,21 @@ ktest! {
                 _ => NodeState::Attached,
             };
             assert_eq!(m.state(c, &s), Some(want));
+        }
+        // A detach takes what needs the device (model 8) and what it
+        // translates for (model 25), and not what only came after it
+        // (model 26).
+        let kid = |model| {
+            m.children(db, &s)
+                .into_iter()
+                .find(|&c| matches!(m.ident(c, &s), Some(Ident::Test(t)) if t.model == model))
+                .expect("a child of the bus")
+        };
+        for supplier in [9, 7] {
+            m.detach(kid(supplier), bus::DetachReason::Requested, &s).expect("detach");
+        }
+        for (model, want) in [(8, NodeState::NotPresent), (25, NodeState::NotPresent), (26, NodeState::Attached)] {
+            assert_eq!(m.state(kid(model), &s), Some(want), "model {model}");
         }
         m.shutdown_under(db, &s);
         let _ = m.take_events();
@@ -8600,6 +8669,153 @@ mod user_memory {
         }
     }
 
+    /// Runs `script` in `/rescue/sh`.
+    fn rescue(s: &sched::Sleepable, script: &str) -> crate::proc::Exit {
+        crate::proc::Process::spawn(
+            s,
+            b"/rescue/sh",
+            &[b"sh", b"-c", script.as_bytes()],
+            &[b"PATH=/rescue", b"HOME=/"],
+            None,
+        )
+        .unwrap()
+        .wait(s)
+    }
+
+    /// Whether `cond` holds within ten seconds.
+    fn soon(s: &sched::Sleepable, cond: impl Fn() -> bool) -> bool {
+        for _ in 0..200 {
+            if cond() {
+                return true;
+            }
+            crate::time::sleep_ns(s, 50_000_000);
+        }
+        cond()
+    }
+
+    ktest! {
+        /// SD cards on PCI controllers, one moving data by descriptors and
+        /// one through its port (`cargo xtask test`'s `*-sdcard` cases;
+        /// skipped without them): random data written to the raw card
+        /// reads back the same, in blocks of several sizes; the UFS2
+        /// read-write workload passes, deletes erasing the card; and the
+        /// controllers detach and attach again.
+        fn sd_card_file_systems() {
+            let s = cx();
+            let m = bus::manager();
+            if storage::find("mmcsd0").is_none() {
+                kprintln!("sdcard: no mmcsd0; skipped");
+                return;
+            }
+            let how = "for c in 0:DMA 1:PIO; do \
+                 case \"$(sysctl -n dev.sdhci_pci.${c%:*}.slot0.debug.dumpcaps)\" in \
+                 *\" ${c#*:} \"*) ;; *) exit 1;; esac; done";
+            assert_eq!(rescue(&s, how), crate::proc::Exit::Code(0), "how data goes");
+            for d in ["mmcsd0", "mmcsd1"] {
+                assert!(storage::find(d).is_some(), "{d}");
+                // Each word through the port leaves the virtual machine:
+                // little data there.
+                let (mib, sizes) = if d == "mmcsd0" {
+                    (8, "512 4k 128k 1m")
+                } else {
+                    (1, "512 128k")
+                };
+                let script = alloc::format!(
+                    "dd if=/dev/random of=/tmp/sd.in bs=1m count={mib} 2>/dev/null || exit 1; \
+                     want=$(md5 -q /tmp/sd.in); \
+                     for bs in {sizes}; do \
+                         dd if=/tmp/sd.in of=/dev/{d} bs=$bs seek=3 2>/dev/null || exit 2; \
+                         [ \"$(dd if=/dev/{d} bs=$bs skip=3 2>/dev/null | head -c $(({mib} * 1048576)) | md5 -q)\" = $want ] || exit 3; \
+                     done; \
+                     rm /tmp/sd.in; exit 7"
+                );
+                assert_eq!(rescue(&s, &script), crate::proc::Exit::Code(7), "{d}");
+            }
+            ufs_workload(&s, "/dev/mmcsd0", true, 2000);
+            let script = "f=/rescue/rescue; want=$(md5 -q $f); \
+                newfs -U /dev/mmcsd1 > /dev/null || exit 1; mkdir -p /tmp/sd; \
+                mount /dev/mmcsd1 /tmp/sd && cp $f /tmp/sd/a || exit 2; \
+                /usr/tests/fsx/fsx -q -N 300 -S 5 /tmp/sd/f > /dev/null || exit 3; \
+                umount /tmp/sd && mount /dev/mmcsd1 /tmp/sd || exit 4; \
+                [ \"$(md5 -q /tmp/sd/a)\" = $want ] || exit 5; \
+                rm /tmp/sd/a && umount /tmp/sd || exit 6; \
+                fsck_ffs -f -n /dev/mmcsd1 > /dev/null || exit 8";
+            assert_eq!(rescue(&s, script), crate::proc::Exit::Code(0), "mmcsd1");
+            let controllers = ["sdhci_pci0", "sdhci_pci1"].map(|c| {
+                super::find_named(m, &s, crate::devices::nexus(), c)
+                    .expect(c)
+                    .1
+            });
+            for _ in 0..3 {
+                for c in controllers {
+                    m.detach(c, bus::DetachReason::Requested, &s).expect("detach");
+                }
+                assert!(storage::find("mmcsd0").is_none() && storage::find("mmcsd1").is_none());
+                for c in controllers {
+                    m.probe_and_attach(c, &s).expect("attach");
+                }
+                m.wait_idle(&s);
+                assert!(soon(&s, || storage::find("mmcsd0").is_some()
+                    && storage::find("mmcsd1").is_some()));
+            }
+            let _ = m.take_events();
+            kprintln!("sdcard: file systems, and the controllers detached and attached");
+        }
+    }
+
+    ktest! {
+        /// The first controller's card pulled out while fsx runs on it: fsx
+        /// fails, the disk goes, UFS is unmounted forcibly; put back, the
+        /// card is found and works. `cargo xtask test` pulls it and puts it
+        /// back at the lines printed here. Skipped without the card.
+        fn sd_card_pulled_and_put_back() {
+            use crate::proc::Process;
+            const BYTES: u64 = 64 << 20;
+            let s = cx();
+            let card = || find_disk(&cx(), "mmcsd", |_, d| d.bytes() == BYTES);
+            let Some(disk) = card() else {
+                kprintln!("sdcard: no card to pull; skipped");
+                return;
+            };
+            let dev = alloc::string::String::from(disk.name());
+            drop(disk);
+            let script = alloc::format!(
+                "newfs -U /dev/{dev} > /dev/null || exit 1; mkdir -p /tmp/sd && \
+                 mount /dev/{dev} /tmp/sd || exit 2; : > /tmp/sd.up; \
+                 /usr/tests/fsx/fsx -q -N 100000000 -S 6 /tmp/sd/f > /dev/null 2>&1; exit 7"
+            );
+            let p = Process::spawn(
+                &s,
+                b"/rescue/sh",
+                &[b"sh", b"-c", script.as_bytes()],
+                &[b"PATH=/rescue", b"HOME=/"],
+                None,
+            )
+            .unwrap();
+            let mounted = || {
+                crate::fs::namespace()
+                    .mounts()
+                    .iter()
+                    .any(|x| x.on() == b"/tmp/sd")
+            };
+            assert!(soon(&s, mounted), "mounted on /tmp/sd");
+            crate::time::sleep_ns(&s, 1_000_000_000);
+            kprintln!("sdcard: pull");
+            assert_eq!(p.wait(&s), crate::proc::Exit::Code(7));
+            assert!(soon(&s, || card().is_none()), "the disk withdrawn");
+            assert!(soon(&s, || !mounted()), "/tmp/sd forcibly unmounted");
+            kprintln!("sdcard: insert");
+            assert!(soon(&s, || card().is_some()), "the card is found");
+            let dev = alloc::string::String::from(card().unwrap().name());
+            let script = alloc::format!(
+                "newfs /dev/{dev} > /dev/null && fsck_ffs -f -n /dev/{dev} > /dev/null"
+            );
+            assert_eq!(rescue(&s, &script), crate::proc::Exit::Code(0));
+            let _ = bus::manager().take_events();
+            kprintln!("sdcard: back in");
+        }
+    }
+
     /// The read-write workload on the 32 MiB test disk, made by FreeBSD's
     /// `newfs` (with soft updates if `soft`).
     fn ufs_read_write(soft: bool) {
@@ -8922,6 +9138,37 @@ mod user_memory {
                 let _ = crate::fs::parent_of(&s, &p, crate::fs::At::Cwd, f, false)
                     .and_then(|d| vfs::ops::remove(&s, &d.dir, &d.name, crate::fs::cred(&s), false));
             }
+        }
+    }
+
+    ktest! {
+        /// The syncer writes a FAT file's data, with nobody asking for it: a
+        /// stick pulled out later has it.
+        fn msdosfs_syncer_writes_file_data() {
+            let s = cx();
+            let exit = rescue_sh(&s, "[ -d /boot/efi/EFI ] || exit 3; \
+                dd if=/dev/zero of=/boot/efi/aged.bin bs=64k count=8 2>/dev/null");
+            if exit == crate::proc::Exit::Code(3) {
+                kprintln!("msdosfs: no ESP; skipped");
+                return;
+            }
+            assert_eq!(exit, crate::proc::Exit::Code(0));
+            let root = crate::fs::root();
+            let l = vfs::namei::Lookup {
+                start: &root,
+                root: &root,
+                follow: true,
+                beneath: false,
+                create: false,
+                cred: crate::fs::cred(&s),
+            };
+            let v = crate::fs::namespace().lookup(&s, &l, b"/boot/efi/aged.bin").unwrap();
+            let o = v.object(&s).unwrap();
+            // As in the second when the file's 30 are over.
+            v.mount().fs().sync_aged(&s, u64::MAX);
+            assert_eq!(o.dirty_pages(), 0, "written without a sync");
+            drop((o, v));
+            assert_eq!(rescue_sh(&s, "rm /boot/efi/aged.bin"), crate::proc::Exit::Code(0));
         }
     }
 
