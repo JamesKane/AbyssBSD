@@ -208,6 +208,18 @@ impl ::irq::IrqDomain for GicSpiDomain {
         gic::set_spi_enabled(spi, false);
     }
 
+    /// `gic_v3_bind_intr`. Its root id is the machine's, not a CPU's.
+    fn retarget(
+        &self,
+        spi: u32,
+        from: ::irq::Place,
+        cpu: CpuId,
+        _: &mut dyn FnMut(u32) -> Result<(), ::irq::IrqError>,
+    ) -> Result<u32, ::irq::IrqError> {
+        gic::reroute_spi(spi, hw_id(cpu).ok_or(::irq::IrqError::NoVector)?);
+        Ok(from.root)
+    }
+
     fn mask(&self, spi: u32) {
         gic::set_spi_enabled(spi, false);
     }

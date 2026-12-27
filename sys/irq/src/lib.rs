@@ -24,6 +24,8 @@
 //!   masked and reported, as FreeBSD's `hw.intr_storm_threshold` does;
 //! - per-CPU allocation of root ids for controllers that have per-CPU
 //!   vectors (x86);
+//! - moving a connected input to another CPU ([`bind`], `cpuset -x`)
+//!   without losing an interrupt or running its handlers on two CPUs;
 //! - **cascaded domains** ([`cascade`]): a device that multiplexes
 //!   interrupts onto one input of its own (a GPIO controller) publishes a
 //!   domain whose inputs get root ids from a range no controller reports,
@@ -111,6 +113,15 @@ pub enum IrqError {
     Unsupported,
 }
 
+/// Where an input arrives: a CPU, and the root id reported there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The CPU.
+    pub cpu: CpuId,
+    /// The root id.
+    pub root: u32,
+}
+
 /// A source of interrupts: one interrupt controller's inputs (or, later,
 /// a bus's message-signalled ones).
 pub trait IrqDomain: Send + Sync {
@@ -131,6 +142,35 @@ pub trait IrqDomain: Send + Sync {
     fn mask(&self, hw: u32);
     /// Unmasks input `hw`.
     fn unmask(&self, hw: u32);
+    /// Moves connected input `hw` from `from` to `cpu` (`PIC_BIND_INTR`,
+    /// `pic_assign_cpu`), returning its root id there. The input is masked
+    /// and stays so, and no CPU is in its handlers.
+    ///
+    /// A root id other than `from`'s is given to `publish` before the
+    /// hardware can report it; nothing may fail once that succeeded. The old
+    /// one stays allocated until [`IrqDomain::retire`]. On an error the input
+    /// is as it was.
+    fn retarget(
+        &self,
+        hw: u32,
+        from: Place,
+        cpu: CpuId,
+        publish: &mut dyn FnMut(u32) -> Result<(), IrqError>,
+    ) -> Result<u32, IrqError> {
+        let _ = (hw, from, cpu, publish);
+        Err(IrqError::Unsupported)
+    }
+    /// Frees the root id that input `hw` had before it moved: nothing
+    /// arrives there any more.
+    fn retire(&self, hw: u32, old: Place) {
+        let _ = (hw, old);
+    }
+    /// Raises input `hw`'s interrupt at `at` once by software, if one that
+    /// came while the input was masked for a move may have been lost. Its
+    /// handlers find out whether there was anything.
+    fn raise(&self, hw: u32, at: Place) {
+        let _ = (hw, at);
+    }
     /// Whether handlers must run in a thread (for example GPIO behind a
     /// bus that needs I/O to acknowledge, or ACPI GED).
     fn threaded_only(&self) -> bool {
@@ -166,17 +206,27 @@ struct Line {
     /// an interrupt pin's own, an MSI's from [`MSI_FIRST`] on (as x86's
     /// `first_msi_irq` follows the I/O APIC pins).
     number: u32,
-    /// The CPU its interrupt threads are bound to (`ie_cpu`), if any.
+    /// The CPU it was bound to (`ie_cpu`), if any.
     bound: SpinLock<Option<CpuId>>,
+    /// The CPU its interrupt threads are bound to, if any.
+    threads: SpinLock<Option<CpuId>>,
     trigger: Trigger,
-    cpu: CpuId,
-    root: u32,
+    /// Where it arrives. Changed only by the thread that set `moving`.
+    place: SpinLock<Place>,
+    /// A thread is in [`bind`] for the line. Set under `LINES`. Until it is
+    /// clear no handler is removed, so the line and its entries live.
+    moving: AtomicBool,
     /// The first handler; each links to the next.
     entries: AtomicPtr<Entry>,
     /// Holds on the line's mask: threads woken for this (level-triggered)
-    /// line that have not run yet, and installs in progress; the line is
-    /// unmasked when the last is released.
-    busy: AtomicU32,
+    /// line that have not run yet, installs in progress and a move; the line
+    /// is unmasked when the last is released. The mask changes under the
+    /// lock, with the count: an unmask that came later than its count could
+    /// land in the middle of a move.
+    holds: SpinLock<u32>,
+    /// Threads in [`Installed::remove`] for one of its handlers, counted
+    /// under `LINES`: the one that frees the line is the last out.
+    removers: AtomicU32,
     /// Its last handler is being removed: a thread finishing late must
     /// not unmask it (with no slot, a held level input would storm).
     dead: AtomicBool,
@@ -251,8 +301,9 @@ static DEPTH: [AtomicU8; MAX_CPUS] = [const { AtomicU8::new(0) }; MAX_CPUS];
 
 /// Connected lines by input, for sharing. Installs and removals hold it.
 struct Lines(Vec<*mut Line>);
-// SAFETY: the pointers are only followed under the lock, and lines are
-// freed only after being unlinked from it.
+// SAFETY: the pointers are only followed under the lock, or by the thread
+// that set the line's `moving` under it, which `remove` waits for; and lines
+// are freed only after being unlinked from it.
 unsafe impl Send for Lines {}
 static LINES: SpinLock<Lines> = SpinLock::new(Lines(Vec::new()));
 /// Interrupts with no handler.
@@ -365,7 +416,7 @@ impl fmt::Debug for Installed {
             .field("name", &e.handler.name)
             .field("domain", &l.domain.name())
             .field("hw", &l.hw)
-            .field("root", &l.root)
+            .field("place", &*l.place.lock())
             .finish()
     }
 }
@@ -437,11 +488,13 @@ pub fn install(
                 hw,
                 number,
                 bound: SpinLock::new(None),
+                threads: SpinLock::new(None),
                 trigger,
-                cpu,
-                root,
+                place: SpinLock::new(Place { cpu, root }),
+                moving: AtomicBool::new(false),
                 entries: AtomicPtr::new(ptr::null_mut()),
-                busy: AtomicU32::new(0),
+                holds: SpinLock::new(0),
+                removers: AtomicU32::new(0),
                 dead: AtomicBool::new(false),
                 strays: AtomicU64::new(0),
                 storm: SpinLock::new((0, 0)),
@@ -478,9 +531,9 @@ pub fn install(
     // SAFETY: the entry is ours until published below.
     if let Some(it) = unsafe { &(*entry).ithread } {
         let _ = it.entry.set(entry.expose_provenance());
-        // A line already bound binds its new thread too.
+        // A line whose threads are bound binds its new one too.
         // SAFETY: the line is registered and we hold the lock.
-        let bound = *unsafe { &*line }.bound.lock();
+        let bound = *unsafe { &*line }.threads.lock();
         if let (Some(cpu), Some(t)) = (bound, it.thread.get()) {
             sched::set_bound(t, Some(cpu));
         }
@@ -491,7 +544,7 @@ pub fn install(
     let l = unsafe { &*line };
     // Held while linking, released like a thread's: a shared line that a
     // thread holds masked stays masked until that thread is done.
-    l.busy.fetch_add(1, Ordering::AcqRel);
+    l.hold(false);
     let mut link = &l.entries;
     loop {
         let next = link.load(Ordering::Acquire);
@@ -550,17 +603,110 @@ impl IThread {
 }
 
 impl Line {
-    /// Drops one hold on the line's mask; the last unmasks it.
-    fn release(&self) {
-        if self.busy.fetch_sub(1, Ordering::AcqRel) == 1 && !self.dead.load(Ordering::SeqCst) {
-            self.domain.unmask(self.hw);
-            // `remove` sets `dead` before it masks: if it masked between
-            // our check and our unmask, put its mask back.
-            if self.dead.load(Ordering::SeqCst) {
-                self.domain.mask(self.hw);
-            }
+    /// Adds a hold on the line's mask, masking it now if `mask`.
+    fn hold(&self, mask: bool) {
+        let mut holds = self.holds.lock();
+        *holds += 1;
+        if mask {
+            self.domain.mask(self.hw);
         }
     }
+
+    /// Drops one hold on the line's mask; the last unmasks it.
+    fn release(&self) {
+        let mut holds = self.holds.lock();
+        *holds -= 1;
+        if *holds == 0 && !self.dead.load(Ordering::SeqCst) {
+            self.domain.unmask(self.hw);
+        }
+    }
+
+    /// Binds its interrupt threads to `cpu`, or frees them. With the list
+    /// locked, no entry comes or goes meanwhile.
+    fn bind_threads(&self, cpu: Option<CpuId>) {
+        let _lines = LINES.lock();
+        *self.threads.lock() = cpu;
+        let mut e = self.entries.load(Ordering::Acquire);
+        // SAFETY: a registered line's entries live under the lock.
+        while let Some(en) = unsafe { e.as_ref() } {
+            if let Some(t) = en.ithread.as_ref().and_then(|it| it.thread.get()) {
+                sched::set_bound(t, cpu);
+            }
+            e = en.next.load(Ordering::Acquire);
+        }
+    }
+
+    /// Moves the interrupt to `cpu` (`intr_assign_cpu`). `moving` is ours.
+    ///
+    /// The line is masked all the while, and the CPU it leaves takes what
+    /// was under way before and after the hardware changes: so its handlers
+    /// never run on both CPUs at once, a level's end of interrupt reaches the
+    /// controller before the route changes, and nothing arrives at the old
+    /// root id once it is free.
+    fn move_to(&self, cpu: CpuId) -> Result<(), IrqError> {
+        let from = *self.place.lock();
+        if from.cpu == cpu {
+            return Ok(());
+        }
+        let t = table();
+        let old = t.slot(from.cpu, from.root).ok_or(IrqError::NoVector)?;
+        let me = ptr::from_ref(self).cast_mut();
+        self.hold(true);
+        settle(from.cpu);
+        let mut published = None;
+        let moved = self.domain.retarget(self.hw, from, cpu, &mut |root| {
+            if published.is_some() {
+                return Err(IrqError::Busy);
+            }
+            let slot = t.slot(cpu, root).ok_or(IrqError::NoVector)?;
+            slot.compare_exchange(ptr::null_mut(), me, Ordering::Release, Ordering::Relaxed)
+                .map_err(|_| IrqError::Busy)?;
+            published = Some(slot);
+            Ok(())
+        });
+        // The slot it arrives at must have the line: the one published, or
+        // the old one if the id is the whole machine's (a GIC's).
+        let to = moved.and_then(|root| {
+            t.slot(cpu, root)
+                .filter(|new| ptr::eq(*new, published.unwrap_or(old)))
+                .map(|_| Place { cpu, root })
+                .ok_or(IrqError::NoVector)
+        });
+        match to {
+            Ok(to) => {
+                *self.place.lock() = to;
+                settle(from.cpu);
+                if published.is_some() {
+                    old.store(ptr::null_mut(), Ordering::Release);
+                    self.domain.retire(self.hw, from);
+                }
+            }
+            // No slot but `place`'s may have the line when it is freed.
+            Err(_) => {
+                if let Some(slot) = published {
+                    slot.store(ptr::null_mut(), Ordering::Release);
+                }
+            }
+        }
+        if self.masked_by_storm.load(Ordering::Relaxed) {
+            // It stays masked.
+            *self.holds.lock() -= 1;
+            return to.map(|_| ());
+        }
+        self.release();
+        // One lost while it was masked, even if it did not move.
+        self.domain.raise(self.hw, to.unwrap_or(from));
+        to.map(|_| ())
+    }
+}
+
+/// Returns once CPU `cpu` has taken every interrupt that was pending on it:
+/// the calling thread runs there, with interrupts on, and goes back
+/// (FreeBSD's `sched_bind` in `apic_free_vector`).
+fn settle(cpu: CpuId) {
+    let was = sched::bound_cpu();
+    sched::move_to(Some(cpu));
+    sched::move_to(was);
 }
 
 impl Installed {
@@ -579,7 +725,7 @@ impl Installed {
     /// The root id the input arrives at.
     #[must_use]
     pub fn root(&self) -> u32 {
-        self.line().root
+        self.line().place.lock().root
     }
 
     /// Interrupts handled so far (filter or thread).
@@ -601,12 +747,13 @@ impl Installed {
     /// handler again.
     pub fn remove(self, s: &Sleepable) {
         let e = self.entry;
-        let mut lines = LINES.lock();
-        // SAFETY: the entry and its line live until freed below; the lock
-        // keeps the chain still.
+        // SAFETY: the entry and its line live until freed below.
         let (entry, lp) = unsafe { (&*e, (*e).line.cast_mut()) };
         // SAFETY: as above.
         let line = unsafe { &*lp };
+        // The lock keeps the chain still, and the line where it arrives, once
+        // nobody is moving it.
+        let mut lines = lock_unmoving(s, |_| Some(lp)).0;
         let mut link = &line.entries;
         loop {
             let cur = link.load(Ordering::Acquire);
@@ -620,11 +767,15 @@ impl Installed {
             // SAFETY: chained entries live until unlinked under the lock.
             link = unsafe { &(*cur).next };
         }
+        line.removers.fetch_add(1, Ordering::Relaxed);
         let last = line.entries.load(Ordering::Acquire).is_null();
         if last {
+            let holds = line.holds.lock();
             line.dead.store(true, Ordering::SeqCst);
             line.domain.mask(line.hw);
-            if let Some(slot) = table().slot(line.cpu, line.root) {
+            drop(holds);
+            let at = *line.place.lock();
+            if let Some(slot) = table().slot(at.cpu, at.root) {
                 slot.store(ptr::null_mut(), Ordering::Release);
             }
             lines.0.retain(|&l| l != lp);
@@ -677,14 +828,25 @@ impl Installed {
             }
         }
         if last {
-            line.domain.disconnect(line.hw, line.cpu, line.root);
+            // Another handler's thread may be finishing still, and releases
+            // the line then.
+            let mut tries = 0;
+            while line.removers.load(Ordering::Acquire) != 1 {
+                sched::let_run(s, &mut tries);
+            }
+            let at = *line.place.lock();
+            line.domain.disconnect(line.hw, at.cpu, at.root);
         }
         // SAFETY: unlinked, no CPU is walking the line, and its thread is
-        // gone: nothing else holds the entry (or, for the last, the line).
+        // gone: nothing else holds the entry (or, for the last, the line:
+        // every other remover is done with it).
         unsafe {
             drop(Box::from_raw(e));
             if last {
                 drop(Box::from_raw(lp));
+            } else {
+                // Not touched after this.
+                line.removers.fetch_sub(1, Ordering::Release);
             }
         }
     }
@@ -725,9 +887,14 @@ pub fn dispatch(root: u32, cx: &IrqCx) -> bool {
     // Interrupts are masked: nothing else on this CPU changes the depth
     // until we put it back.
     depth.store(d + 1, Ordering::Relaxed);
-    // SAFETY: published by `install`, and `remove` cannot free the line or
-    // an entry on it while this CPU's mark names the line.
+    // SAFETY: published by `install` or `move_to`, and `remove` cannot free
+    // the line or an entry on it while this CPU's mark names the line (it
+    // begins after a move is over, when one slot has the line).
     let line = unsafe { &*l };
+    #[cfg(feature = "ktest")]
+    if let Some(l) = LAST_CPU.get(line.number as usize) {
+        l.store(cpu.0, Ordering::Relaxed);
+    }
     let mut claimed = false;
     let mut masked = false;
     let mut e = line.entries.load(Ordering::Acquire);
@@ -750,11 +917,8 @@ pub fn dispatch(root: u32, cx: &IrqCx) -> bool {
                     && !it.pending.swap(true, Ordering::AcqRel)
                 {
                     if line.trigger == Trigger::Level {
-                        line.busy.fetch_add(1, Ordering::AcqRel);
-                        if !masked {
-                            line.domain.mask(line.hw);
-                            masked = true;
-                        }
+                        line.hold(!masked);
+                        masked = true;
                     }
                     it.q.wake_one();
                 }
@@ -804,46 +968,107 @@ fn line_number(lines: &Lines, domain: &dyn IrqDomain, hw: u32) -> u32 {
     (MSI_FIRST..).find(|&n| !taken(n)).unwrap_or(u32::MAX)
 }
 
-/// Binds line `number`'s interrupt threads to `cpu`, or frees them
-/// (`None`); `false` if there is no such line. The interrupt itself
-/// stays on the CPU it was connected on.
-pub fn bind_ithread(number: u32, cpu: Option<CpuId>) -> bool {
-    let lines = LINES.lock();
-    // SAFETY: registered lines live until removed from the list, which
-    // needs the lock we hold.
-    let Some(line) = lines
-        .0
-        .iter()
-        .map(|&l| unsafe { &*l })
-        .find(|l| l.number == number)
-    else {
-        return false;
-    };
-    *line.bound.lock() = cpu;
-    let mut e = line.entries.load(Ordering::Acquire);
-    // SAFETY: a line's entries live while it is registered.
-    while let Some(en) = unsafe { e.as_ref() } {
-        if let Some(t) = en.ithread.as_ref().and_then(|it| it.thread.get()) {
-            sched::set_bound(t, cpu);
-        }
-        e = en.next.load(Ordering::Acquire);
-    }
-    true
+/// What of a line [`bind`] binds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bind {
+    /// The interrupt and its threads (`CPU_WHICH_IRQ`, `intr_event_bind`).
+    Both,
+    /// The interrupt alone (`CPU_WHICH_INTRHANDLER`).
+    Interrupt,
+    /// Its threads alone (`CPU_WHICH_ITHREAD`).
+    Threads,
 }
 
-/// The CPU line `number`'s interrupt threads are bound to: `None` if there
-/// is no such line, `Some(None)` if they run anywhere.
-#[must_use]
-pub fn ithread_cpu(number: u32) -> Option<Option<CpuId>> {
-    let lines = LINES.lock();
-    // SAFETY: as in `bind_ithread`.
+/// The list of lines, locked while nobody is moving the line `find` names.
+fn lock_unmoving(
+    s: &Sleepable,
+    find: impl Fn(&Lines) -> Option<*mut Line>,
+) -> (sync::SpinGuard<'static, Lines>, Option<*mut Line>) {
+    let mut tries = 0;
+    loop {
+        let lines = LINES.lock();
+        let l = find(&lines);
+        // SAFETY: what `find` names is registered, or its caller's own.
+        if l.is_none_or(|l| !unsafe { &*l }.moving.load(Ordering::Acquire)) {
+            return (lines, l);
+        }
+        drop(lines);
+        sched::let_run(s, &mut tries);
+    }
+}
+
+/// The registered line `number`.
+fn numbered(lines: &Lines, number: u32) -> Option<*mut Line> {
+    // SAFETY: registered lines live while the list's lock is held.
     lines
         .0
         .iter()
-        .map(|&l| unsafe { &*l })
-        .find(|l| l.number == number)
-        .map(|l| *l.bound.lock())
+        .copied()
+        .find(|&l| unsafe { (*l).number } == number)
 }
+
+/// Binds line `number`'s interrupt, its threads or both to `cpu`, moving the
+/// interrupt there; `None` unbinds, and the interrupt stays where it is
+/// (`_intr_event_bind`). It may be in use: no interrupt is lost.
+///
+/// # Errors
+///
+/// [`IrqError::NoSuchInput`] if there is no such line, or why its domain
+/// cannot move it; nothing is bound then.
+pub fn bind(s: &Sleepable, number: u32, cpu: Option<CpuId>, what: Bind) -> Result<(), IrqError> {
+    let (lines, l) = lock_unmoving(s, |lines| numbered(lines, number));
+    let l = l.ok_or(IrqError::NoSuchInput)?;
+    // SAFETY: registered, and not freed before `moving` is clear again.
+    let line = unsafe { &*l };
+    line.moving.store(true, Ordering::Release);
+    drop(lines);
+    let threads = *line.threads.lock();
+    if what != Bind::Interrupt {
+        line.bind_threads(cpu);
+    }
+    let r = match cpu {
+        Some(cpu) if what != Bind::Threads => line.move_to(cpu),
+        _ => Ok(()),
+    };
+    if r.is_ok() && what != Bind::Threads {
+        *line.bound.lock() = cpu;
+    }
+    if r.is_err() && what != Bind::Interrupt {
+        line.bind_threads(threads);
+    }
+    line.moving.store(false, Ordering::Release);
+    r
+}
+
+/// The CPU line `number`'s interrupt is bound to: `None` if there is no such
+/// line, `Some(None)` if it is not bound.
+#[must_use]
+pub fn bound_cpu(number: u32) -> Option<Option<CpuId>> {
+    let lines = LINES.lock();
+    // SAFETY: registered lines live while the list's lock is held.
+    numbered(&lines, number).map(|l| *unsafe { &*l }.bound.lock())
+}
+
+/// As [`bound_cpu`], for the line's interrupt threads.
+#[must_use]
+pub fn ithread_cpu(number: u32) -> Option<Option<CpuId>> {
+    let lines = LINES.lock();
+    // SAFETY: as in `bound_cpu`.
+    numbered(&lines, number).map(|l| *unsafe { &*l }.threads.lock())
+}
+
+/// The CPU that dispatched line `number` last.
+#[cfg(feature = "ktest")]
+#[must_use]
+pub fn last_cpu(number: u32) -> Option<CpuId> {
+    let c = LAST_CPU.get(number as usize)?.load(Ordering::Relaxed);
+    (c != u32::MAX).then_some(CpuId(c))
+}
+
+/// For [`last_cpu`], by the lines' numbers. (Not in the lines: a module's
+/// copy of this crate must lay them out as the kernel's does.)
+#[cfg(feature = "ktest")]
+static LAST_CPU: [AtomicU32; 256] = [const { AtomicU32::new(u32::MAX) }; 256];
 
 /// Every connected line, in the order connected (`intrcnt`'s sources): its
 /// number, its handlers' names joined by spaces (`ie_fullname`), and the

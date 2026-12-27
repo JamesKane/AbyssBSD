@@ -353,6 +353,14 @@ pub fn route_spi(id: u32, mpidr: u64) {
     gicd().write(Gicd::IROUTER.at(index(id)), affinity(mpidr));
 }
 
+/// Routes shared interrupt `id`, which is disabled, to the CPU with `mpidr`
+/// once no CPU can be given it any more by the old route. Pending, it stays
+/// so, and goes to the new one when it is enabled.
+pub fn reroute_spi(id: u32, mpidr: u64) {
+    wait_rwp(gicd());
+    route_spi(id, mpidr);
+}
+
 /// Enables or disables shared interrupt `id`.
 pub fn set_spi_enabled(id: u32, enabled: bool) {
     let d = gicd();

@@ -693,6 +693,17 @@ unsafe impl msi::MsiPlatform for FakeIts {
         Some((TRANSLATER, 7, 8192))
     }
     fn release(&self, _: PciAddress, _: hal::CpuId, _: u32) {}
+    /// As an ITS from CPU 0 to 1, and with a message for each CPU beyond.
+    fn move_to(&self, _: PciAddress, _: irq::Place, cpu: hal::CpuId) -> Option<msi::Moved> {
+        Some(match cpu.0 {
+            0 | 1 => msi::Moved::Behind,
+            n => msi::Moved::Message {
+                addr: TRANSLATER + 4,
+                data: 7 + n,
+                root: 8192 + n,
+            },
+        })
+    }
     fn doorbell(&self, _: PciAddress) -> Option<u64> {
         Some(TRANSLATER)
     }
@@ -902,6 +913,80 @@ fn messages_go_through_the_functions_domain() {
         before
     );
     assert_eq!(Arc::strong_count(&broken), 2);
+}
+
+/// Moving a message's interrupt to another CPU (`pci_remap_intr_method`): the
+/// function gets the new message, through its domain, once its root id is
+/// published; or keeps the one it has if the platform moved what is behind
+/// it, or if publishing failed.
+#[test]
+fn a_moved_message_is_rewritten_when_it_changes() {
+    use ::bus::iommu::Context;
+    use alloc::sync::Arc;
+    use irq::{IrqDomain, IrqError, Place};
+
+    msi::set_platform(&FAKE_ITS);
+    let child = msi_function();
+    let (edge, high) = (irq::Trigger::Edge, irq::Polarity::High);
+    let at = Place {
+        cpu: hal::CpuId::BOOT,
+        root: 8192,
+    };
+    let domain = Arc::new(FakeDomain::default());
+    let ctx = Context::Translated(Arc::clone(&domain) as _);
+
+    let hws = msi::enable_msix(&child, 1, Some(&ctx)).unwrap();
+    let table = msi::PCI_MSI.table_of(hws[0]).expect("an MSI-X input");
+    let msix = || {
+        [0, 1, 2, 3].map(|dword| {
+            // SAFETY: the fake platform's table, 64 dwords, leaked.
+            unsafe { core::ptr::with_exposed_provenance::<u32>(table + dword * 4).read() }
+        })
+    };
+    let msi_child = msi_function();
+    let hw = msi::enable_msi(&msi_child, None).unwrap();
+    let msi_regs = || {
+        (
+            msi_child.read16(0x62) & 1,
+            msi_child.read32(0x64),
+            msi_child.read16(0x6c),
+        )
+    };
+    for hw in [hws[0], hw] {
+        assert_eq!(
+            msi::PCI_MSI.connect(hw, edge, high, hal::CpuId::BOOT),
+            Ok(8192)
+        );
+    }
+    let before = (msix(), msi_regs());
+    for hw in [hws[0], hw] {
+        let mut unused = |_| panic!("the root id stays");
+        let moved = msi::PCI_MSI.retarget(hw, at, hal::CpuId(1), &mut unused);
+        assert_eq!(moved, Ok(8192));
+        let mut fails = |_| Err(IrqError::Busy);
+        let moved = msi::PCI_MSI.retarget(hw, at, hal::CpuId(2), &mut fails);
+        assert_eq!(moved, Err(IrqError::Busy));
+    }
+    assert_eq!((msix(), msi_regs()), before);
+    for hw in [hws[0], hw] {
+        let mut published = None;
+        let moved = msi::PCI_MSI.retarget(hw, at, hal::CpuId(2), &mut |root| {
+            assert_eq!(msi_regs(), before.1, "written before it is published");
+            published = Some(root);
+            Ok(())
+        });
+        assert_eq!((moved, published), (Ok(8194), Some(8194)));
+        if hw == hws[0] {
+            // Still masked, and at the doorbell's mapping.
+            assert_eq!(msix(), [(DOORBELL_IOVA + 0x44) as u32, 0, 9, 1]);
+        }
+    }
+    // Off, having no mask, until it is unmasked.
+    assert_eq!(msi_regs(), (0, (TRANSLATER + 4) as u32, 9));
+    msi::PCI_MSI.unmask(hw);
+    assert_eq!(msi_regs(), (1, (TRANSLATER + 4) as u32, 9));
+    msi::PCI_MSI.remove(&hws);
+    msi::PCI_MSI.remove(&[hw]);
 }
 
 /// The MSI-X table is in the BAR whose register the capability names, not

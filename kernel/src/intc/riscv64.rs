@@ -336,6 +336,37 @@ impl ::irq::IrqDomain for AplicDomain {
         ::irq::free_vector(cpu, root);
     }
 
+    fn retarget(
+        &self,
+        gsi: u32,
+        from: ::irq::Place,
+        cpu: CpuId,
+        publish: &mut dyn FnMut(u32) -> Result<(), ::irq::IrqError>,
+    ) -> Result<u32, ::irq::IrqError> {
+        use ::irq::IrqError;
+        let index = hart_index(cpu).ok_or(IrqError::NoVector)?;
+        let id = alloc(cpu).ok_or(IrqError::NoVector)?;
+        if let Err(e) = publish(id) {
+            ::irq::free_vector(cpu, id);
+            return Err(e);
+        }
+        let level = LEVELS[from.cpu.index()][from.root as usize].load(Ordering::Relaxed);
+        LEVELS[cpu.index()][id as usize].store(level, Ordering::Relaxed);
+        // One that came while the source was off is still pending in it. A
+        // message the APLIC sent just before is taken to have arrived: it
+        // is not waited for (the specification's way is one more message,
+        // by `genmsi`, to the same hart).
+        Aplic::with(gsi, |a, n| {
+            a.regs.write32(source(TARGET, n), index << 18 | id);
+        });
+        Ok(id)
+    }
+
+    fn retire(&self, _: u32, old: ::irq::Place) {
+        LEVELS[old.cpu.index()][old.root as usize].store(0, Ordering::Relaxed);
+        ::irq::free_vector(old.cpu, old.root);
+    }
+
     fn mask(&self, gsi: u32) {
         Aplic::with(gsi, |a, n| a.regs.write32(CLRIENUM, n));
     }
@@ -372,6 +403,26 @@ unsafe impl pci::msi::MsiPlatform for ImsicMsi {
 
     fn release(&self, _: pci::PciAddress, cpu: CpuId, root: u32) {
         ::irq::free_vector(cpu, root);
+    }
+
+    fn move_to(
+        &self,
+        from: pci::PciAddress,
+        _: ::irq::Place,
+        cpu: CpuId,
+    ) -> Option<pci::msi::Moved> {
+        let (addr, data, root) = self.compose(from, cpu)?;
+        Some(pci::msi::Moved::Message { addr, data, root })
+    }
+
+    fn raise(&self, at: ::irq::Place) {
+        let file = FILE[at.cpu.index()].load(Ordering::Acquire);
+        if file != 0 {
+            // SAFETY: that CPU's interrupt file, mapped for good by
+            // `init_this_cpu`.
+            let regs = unsafe { Mmio::new(file as *mut u8 as usize, 4096) };
+            regs.write32(0, at.root);
+        }
     }
 
     /// None: no RISC-V IOMMU is driven.

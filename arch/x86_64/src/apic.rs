@@ -466,6 +466,28 @@ impl IoApic {
         self.write(0x10 + 2 * pin, low);
     }
 
+    /// Sends input `pin` to `vector` on APIC `dest` from now on, keeping how
+    /// it signals and its mask, which must be set.
+    pub fn redirect(&self, pin: u32, vector: u8, dest: u32) {
+        let low = self.read(0x10 + 2 * pin);
+        self.write(0x11 + 2 * pin, dest << 24);
+        self.write(0x10 + 2 * pin, (low & !0xff) | u32::from(vector));
+    }
+
+    /// Whether input `pin` is level-triggered.
+    #[must_use]
+    pub fn is_level(&self, pin: u32) -> bool {
+        self.read(0x10 + 2 * pin) & (1 << 15) != 0
+    }
+
+    /// Whether a CPU took level-triggered input `pin`'s interrupt and its end
+    /// has not arrived here (Remote IRR). The end names the vector, so the
+    /// input must keep it until then, or it never interrupts again.
+    #[must_use]
+    pub fn awaits_end(&self, pin: u32) -> bool {
+        self.read(0x10 + 2 * pin) & (1 << 14) != 0
+    }
+
     /// Masks or unmasks input `pin`, keeping its routing.
     pub fn set_masked(&self, pin: u32, masked: bool) {
         let low = self.read(0x10 + 2 * pin);

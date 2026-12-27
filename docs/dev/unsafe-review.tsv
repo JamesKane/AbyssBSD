@@ -112,9 +112,9 @@ kernel/src/hwpstate_amd.rs	7b6ae4fef3660f53	6	60aa0d0e+	author's self-review (Cl
 kernel/src/hwpstate_intel.rs	ba73c12ce6694fbd	2	60aa0d0e+	author's self-review (Claude Opus 5.6)
 kernel/src/intc/aarch64.rs	687476b3261ef372	4	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/intc/mod.rs	f8d5ba553c2ebd32	1	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
-kernel/src/intc/riscv64.rs	813ae0dd6d6bec65	3	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
-kernel/src/intc/x86_64.rs	57453d3be5e5026d	6	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
-kernel/src/its.rs	45c3741db4220eea	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/intc/riscv64.rs	8b6e8159133263f3	3	d33d913f+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+kernel/src/intc/x86_64.rs	80a80736c545141e	6	d33d913f+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+kernel/src/its.rs	a09dac8fc04cdaff	4	d33d913f+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/kinfo/file.rs	1dcb7fcc4090e725	4	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/kinfo/misc.rs	4da7b458fb52f125	6	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/kinfo/mod.rs	cea150fded8a6f7e	5	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
@@ -162,7 +162,7 @@ kernel/src/syscall/kld.rs	dccf56277f9d7fa6	1	6cbac53a	review agent (Claude Sonne
 kernel/src/syscall/misc.rs	6a2dfe3a821370e7	2	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/syscall/mod.rs	a8c7a8eee7d57f9f	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/path.rs	90383cdd0043c352	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/tests.rs	983e1298f3943f57	57	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+kernel/src/tests.rs	ac2ef3561d90a252	58	d33d913f+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/threads.rs	8a29d146d8b2a3cf	4	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/time.rs	39106e985aa2de00	19	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/timers.rs	17f74f90381a0cf5	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -258,7 +258,7 @@ sys/iicbus/src/iic/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude F
 sys/inet/src/pcbhash.rs	6b14c2a5bee489ec	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/inet/src/state.rs	10ee11f34e8681d4	2	2ca99f7c+	Claude Opus 5.6
 sys/iommu/src/domain.rs	6dca674c66143778	3	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
-sys/irq/src/lib.rs	494e8f1f4c548045	26	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/irq/src/lib.rs	468f71e6d6227a12	29	d33d913f+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 sys/mbuf/src/chain.rs	13c52f2c16ada0c0	19	adb9dc3f+	eighth review agent (Claude Sonnet 5.5), two rounds; the second's two points by the lead, tested
 sys/mbuf/src/mbuf.rs	c37313755d46ed9b	26	adb9dc3f+	eighth review agent (Claude Sonnet 5.5), two rounds; the second's two points by the lead, tested
 sys/mbuf/src/tests.rs	02a6cad75cb421e5	7	adb9dc3f+	eighth review agent (Claude Sonnet 5.5), two rounds; the second's two points by the lead, tested
@@ -271,8 +271,8 @@ sys/net/src/rtsock.rs	ce0f9130365f834a	1	46646038+	review agents (Claude Fable 5
 sys/net/src/tests.rs	cac51bde3707952d	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/net/src/view.rs	875a24b3d0e82777	3	3cb9b2a4+	review agent (Claude Opus 5.6), reading only; its two findings fixed and tested by the lead
 sys/pci/src/config.rs	28107880d13e4da9	7	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
-sys/pci/src/msi.rs	689899166340ee9e	3	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
-sys/pci/src/tests.rs	6428d5da11d65b21	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/pci/src/msi.rs	bebea6945744a258	3	d33d913f+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+sys/pci/src/tests.rs	50b81243041c74ca	4	d33d913f+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 sys/sched/src/context.rs	0916327e18390cf1	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/sched/src/fpu.rs	bb9acc946a4079b3	15	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 sys/sched/src/lib.rs	46a8cba94f7cf490	38	becc92ef+	review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; fixes by the author, tested, not reviewed again

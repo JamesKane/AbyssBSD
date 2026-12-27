@@ -1229,13 +1229,13 @@ impl<D: Driver> StartCx<'_, D> {
             thread: thread.map(|_| thread_shim::<D> as irq::ThreadFn),
             arg,
         };
-        let on = cpu
-            .filter(|c| *c != hal::CpuId::BOOT)
-            .and_then(|c| irq::install(domain, hw, trigger, polarity, c, handler()).ok());
+        let on = cpu.and_then(|c| irq::install(domain, hw, trigger, polarity, c, handler()).ok());
         let installed = match on {
             Some(i) => {
-                // Its thread with it (`intr_event_bind_ithread`).
-                let _ = irq::bind_ithread(i.number(), cpu);
+                // Its thread with it, and both bound. (A line shared with a
+                // driver that chose another CPU moves here, as
+                // `bus_bind_intr` has it.)
+                let _ = irq::bind(self.s, i.number(), cpu, irq::Bind::Both);
                 i
             }
             None => irq::install(domain, hw, trigger, polarity, hal::CpuId::BOOT, handler())

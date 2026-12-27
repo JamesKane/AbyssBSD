@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 use bus::iommu::Context;
 use devtree::strings::PciAddress;
 use hal::CpuId;
-use irq::{IrqDomain, IrqError, Polarity, Trigger};
+use irq::{IrqDomain, IrqError, Place, Polarity, Trigger};
 use sync::{Once, SpinLock};
 use vm::dma::IoDomain;
 
@@ -37,6 +37,23 @@ use crate::bus::PciChild;
 use crate::caps::{self, Capability};
 use crate::config::ConfigSpace;
 use crate::header::{CMD_INTX_DISABLE, COMMAND};
+
+/// How [`MsiPlatform::move_to`] moved a message's interrupt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    /// Behind the message, which stays as it is, and so does its root id.
+    Behind,
+    /// Not yet: the function must send this message instead, whose root id
+    /// is allocated.
+    Message {
+        /// The address to write to.
+        addr: u64,
+        /// What to write.
+        data: u32,
+        /// The root id dispatch will see.
+        root: u32,
+    },
+}
 
 /// What message-signalled interrupts need from the platform.
 ///
@@ -54,6 +71,17 @@ pub unsafe trait MsiPlatform: Sync {
     fn compose(&self, from: PciAddress, cpu: CpuId) -> Option<(u64, u32, u32)>;
     /// Frees a root from [`MsiPlatform::compose`].
     fn release(&self, from: PciAddress, cpu: CpuId, root: u32);
+    /// Moves the interrupt of function `from`'s message that arrives at `at`
+    /// to `cpu`. `None` if it cannot, with nothing changed.
+    fn move_to(&self, from: PciAddress, at: Place, cpu: CpuId) -> Option<Moved> {
+        let _ = (from, at, cpu);
+        None
+    }
+    /// Interrupts `at.cpu` as a message with root id `at.root` would. Needed
+    /// where [`MsiPlatform::move_to`] changes messages.
+    fn raise(&self, at: Place) {
+        let _ = at;
+    }
     /// The physical address function `from`'s messages are written to,
     /// whose page a translating IOMMU must map (on arm64 the ITS's
     /// `GITS_TRANSLATER`). `None` when messages are not DMA an IOMMU
@@ -195,6 +223,22 @@ impl Source {
         }
     }
 
+    /// Whether an interrupt that comes while the source is masked is kept,
+    /// and sent after.
+    fn keeps_masked(self) -> bool {
+        match self {
+            Self::MsiX { .. } => true,
+            Self::Msi { cfg, addr, cap } => {
+                cfg.read16(addr, u16::from(cap) + 2) & MSI_MASKABLE != 0
+            }
+        }
+    }
+
+    /// Masks or unmasks the source. A function without a mask has its
+    /// messages turned off instead (as `pci_remap_intr_method` does), and
+    /// what it would have sent is lost. Once this has masked, every message
+    /// sent before has reached the CPU: the answer to a read does not pass
+    /// them.
     fn set_masked(self, masked: bool) {
         match self {
             Self::MsiX { table, entry, .. } => {
@@ -208,6 +252,9 @@ impl Source {
                         v & !ENTRY_MASKED
                     };
                     hal::io::write(p, v);
+                    if masked {
+                        let _ = hal::io::read(p);
+                    }
                 }
             }
             Self::Msi { cfg, addr: a, cap } => {
@@ -217,6 +264,16 @@ impl Source {
                     let mask_at = at + if ctl & MSI_64BIT != 0 { 16 } else { 12 };
                     let v = cfg.read32(a, mask_at);
                     cfg.write32(a, mask_at, if masked { v | 1 } else { v & !1 });
+                } else {
+                    let ctl = if masked {
+                        ctl & !MSI_ENABLE
+                    } else {
+                        ctl | MSI_ENABLE
+                    };
+                    cfg.write16(a, at + 2, ctl);
+                }
+                if masked {
+                    let _ = cfg.read16(a, at + 2);
                 }
             }
         }
@@ -345,6 +402,61 @@ impl IrqDomain for MsiDomain {
         src.write_message(0, 0);
         if let Some(p) = PLATFORM.get() {
             p.release(src.function(), cpu, root);
+        }
+    }
+
+    /// `msi_assign_cpu`, `gicv3_its_bind_intr`.
+    fn retarget(
+        &self,
+        hw: u32,
+        from: Place,
+        cpu: CpuId,
+        publish: &mut dyn FnMut(u32) -> Result<(), IrqError>,
+    ) -> Result<u32, IrqError> {
+        let _table = TABLES.enter();
+        let Input {
+            source: src,
+            window,
+        } = self.input(hw).ok_or(IrqError::NoSuchInput)?;
+        let p = PLATFORM.get().ok_or(IrqError::NoSuchInput)?;
+        let (addr, data, root) = match p
+            .move_to(src.function(), from, cpu)
+            .ok_or(IrqError::NoVector)?
+        {
+            Moved::Behind => return Ok(from.root),
+            Moved::Message { addr, data, root } => (addr, data, root),
+        };
+        let ready = match window.as_deref().map(|d| d.doorbell(addr)) {
+            None => Ok(addr),
+            Some(Ok(a)) => Ok(a),
+            Some(Err(_)) => Err(IrqError::NoVector),
+        }
+        .and_then(|a| publish(root).map(|()| a));
+        match ready {
+            Ok(addr) => {
+                src.write_message(addr, data);
+                Ok(root)
+            }
+            Err(e) => {
+                p.release(src.function(), cpu, root);
+                Err(e)
+            }
+        }
+    }
+
+    fn retire(&self, hw: u32, old: Place) {
+        if let (Some(s), Some(p)) = (self.source(hw), PLATFORM.get()) {
+            p.release(s.function(), old.cpu, old.root);
+        }
+    }
+
+    /// One lost while a function's messages were off.
+    fn raise(&self, hw: u32, at: Place) {
+        let _table = TABLES.enter();
+        if let (Some(s), Some(p)) = (self.source(hw), PLATFORM.get())
+            && !s.keeps_masked()
+        {
+            p.raise(at);
         }
     }
 

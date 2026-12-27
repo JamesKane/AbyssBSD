@@ -479,6 +479,11 @@ Interrupts form a hierarchy of **IRQ domains**, as in FreeBSD's INTRNG:
   `Schedule`. Threaded-only domains accept only thread handlers.
 - **Dispatch is direct**: one indirect call, no lookup, lock or allocation. Removing a handler
   clears the slot and waits for any CPU still running it, so teardown is synchronous.
+- **Moving a line** (`irq::bind`, `cpuset -x`): the line is masked, the CPU it leaves takes what is
+  pending, the domain changes the route (`IrqDomain::retarget`), and that CPU takes what was under
+  way once more before its old root id is freed. So handlers never run on two CPUs at once, and no
+  interrupt is lost: one that a masked input cannot keep (an I/O APIC edge, an MSI without
+  per-vector masking) is raised again by software, so a filter may be called with nothing to do.
 - **Storm detection**: a line that keeps firing `Stray` is masked and logged, as
   `hw.intr_storm_threshold` does.
 - **Cascaded domains** (`sys/irq/src/cascade.rs`): a GPIO controller implements `Cascade` and holds a
@@ -489,7 +494,8 @@ Interrupts form a hierarchy of **IRQ domains**, as in FreeBSD's INTRNG:
   one of 64 static `IrqDomain` slots that forward to the driver while the domain lives. Both-edges
   inputs exist only for these domains.
 
-Not built: driver-published domains for aggregate devices (a display's status register), wake
+Not built: on RISC-V, waiting for a message an APLIC sent just before its source moved (`genmsi`);
+driver-published domains for aggregate devices (a display's status register), wake
 interrupts, and interrupt remapping.
 
 ### 8.4 DMA

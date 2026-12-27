@@ -501,6 +501,11 @@ None is known to be a memory error that current code can reach unless stated.
   side always sees the other (this also holds for removing one handler of a shared line,
   where the slot stays set and dispatch re-reads the chain after its fence). An interrupt thread
   is joined before its entry and line are freed.
+- `bind` follows a line after dropping `LINES`: it set the line's `moving` under it, and `remove`
+  starts only once that is clear. During a move two slots may have the line; `move_to` clears one of
+  them before `moving`, whatever the domain answers, so `place` names the only one `remove` must clear.
+- Several handlers of a line may be removed at once. `removers` counts them; the last, which frees the
+  line, waits until it is alone, and the others do not touch the line after they are counted out.
 
 ### sys/mbuf/src/chain.rs
 - A chain owns its nodes (`head`..`tail` through `next`); every node pointer followed is one of them. `hint` is null or a node of this chain (`pop_front` clears it when it pops that node; `split_off`, `take` and `replace` start with null).
@@ -557,6 +562,7 @@ None is known to be a memory error that current code can reach unless stated.
 ### sys/pci/src/msi.rs
 - `MsiPlatform` is an `unsafe trait`: `map` returns a mapping of `n * 16` bytes (`enable_msix` checks `offset + len <= bar.size` first). The table is written only at entries below `n`, and unmapped by `remove` once its last entry is gone.
 - Table writes run in sections of the `TABLES` epoch (`sys/epoch`, preemptible), entered before the input is looked up; `remove` takes the inputs out under the lock and waits before it unmaps. So `remove` is called in thread context with preemption on and no spin lock held, else it can spin forever.
+- `retarget` and `raise` run in such a section too, and write only the entry of their own input.
 
 ### sys/pci/src/tests.rs
 - Tests: an `Ecam` over a 2 MiB heap buffer; reads of a leaked fake MSI-X table.
@@ -788,7 +794,7 @@ None is known to be a memory error that current code can reach unless stated.
 - The interrupt controller sites are divided among this file, `intc/x86_64.rs` and `intc/aarch64.rs`; their invariants are under `intc/aarch64.rs`.
 
 ### kernel/src/intc/riscv64.rs
-- Invariants: each interrupt file and APLIC is mapped for good before its address is published (`FILE`, Release/Acquire). APLIC register offsets come from a source number checked against `sources` (at most 1023). `LEVELS` is indexed by a claimed identity below 256; higher ones are off and ignored. `ImsicMsi::map` returns the kernel mapper's own mapping, which stays until `unmap`.
+- Invariants: each interrupt file and APLIC is mapped for good before its address is published (`FILE`, Release/Acquire). APLIC register offsets come from a source number checked against `sources` (at most 1023). `LEVELS` is indexed by a claimed identity below 256; higher ones are off and ignored. `ImsicMsi::map` returns the kernel mapper's own mapping, which stays until `unmap`. `raise` writes to a CPU's published file as `send` does.
 
 ### kernel/src/intc/x86_64.rs
 - See `intc/aarch64.rs`.
