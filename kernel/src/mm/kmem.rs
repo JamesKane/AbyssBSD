@@ -20,7 +20,6 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 
 use addr::VirtAddr;
 use bootproto::layout::{KVA_BASE, KVA_SIZE};
-use pt::Attrs;
 use sched::Sleepable;
 
 use super::KVA;
@@ -146,9 +145,11 @@ pub(crate) fn alloc(bytes: usize) -> Option<NonNull<u8>> {
     if let Some(p) = reuse(bytes) {
         return Some(p);
     }
-    map(bytes, 4096, |va, span| {
-        super::map_fresh(va, span, Attrs::KERNEL_RW)
-    })
+    // More than there is of memory will never come, however long one waits.
+    if bytes > 16 << 20 && bytes as u64 / 4096 > super::phys_stats().managed {
+        return None;
+    }
+    map(bytes, 4096, super::map_fresh_heap)
 }
 
 /// As [`alloc`], aligned to `bytes`, a power of two: a slab. (Not one of the
@@ -160,17 +161,29 @@ pub(crate) fn alloc_aligned(bytes: usize) -> Option<NonNull<u8>> {
     map(bytes, bytes as u64, super::map_fresh_slab)
 }
 
-/// `bytes` of addresses aligned to `align`, with the fresh pages `fill` maps there.
+/// `bytes` of addresses aligned to `align`, with the fresh pages `fill` maps there. When it
+/// fails it says how many bytes, from the start, it leaves mapped.
 fn map(
     bytes: usize,
     align: u64,
-    fill: impl Fn(VirtAddr, u64) -> Result<(), pt::MapError>,
+    fill: impl Fn(VirtAddr, u64) -> Result<(), u64>,
 ) -> Option<NonNull<u8>> {
     let span = bytes as u64;
     let va = VirtAddr::new(KVA.lock().alloc(span, align).ok()?);
-    if fill(va, span).is_err() {
-        // Cannot fail: the range was just allocated.
-        let _ = KVA.lock().free(va.get(), span);
+    if let Err(done) = fill(va, span) {
+        if done < span {
+            // Without room to note them, the addresses are lost: nothing uses them.
+            let _ = KVA.lock().free(va.get() + done, span - done);
+        }
+        if done > 0
+            && let Some(p) = NonNull::new(va.get() as *mut u8)
+        {
+            let done = usize::try_from(done).expect("part of `bytes`");
+            // Relaxed: a statistic, which `drain` takes this from again.
+            HELD.fetch_add(done / 4096, Ordering::Relaxed);
+            // SAFETY: whole pages mapped at `va` for this block, which nobody was given.
+            unsafe { unmap_later(p, done) };
+        }
         return None;
     }
     // Relaxed: a statistic.

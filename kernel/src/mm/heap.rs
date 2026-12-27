@@ -29,7 +29,7 @@ unsafe impl PageSource for KernelPages {
         {
             return None;
         }
-        let pa = super::alloc_pages(order)?;
+        let pa = super::alloc_pages_for(order, super::pageout::heap_class())?;
         let va = dmap(pa)?;
         NonNull::new(va.get() as *mut u8)
     }
@@ -38,6 +38,26 @@ unsafe impl PageSource for KernelPages {
         let pa = dmap_to_phys(addr::VirtAddr::new(p.as_ptr() as u64))
             .expect("heap page outside the DMAP");
         super::free_pages(pa, order);
+    }
+
+    fn wait_more(&self, bytes: usize, since: &mut u64) -> bool {
+        bytes <= WAITED_FOR && super::pageout::wait_longer(since)
+    }
+
+    fn may_wait(&self) -> bool {
+        super::pageout::may_wait()
+    }
+
+    fn in_time(&self, since: &mut u64) -> bool {
+        super::pageout::may_wait_since(since)
+    }
+
+    fn at_last<R>(&self, f: impl FnOnce() -> R) -> R {
+        // A CPU being started has no thread, and does not wait anyway.
+        if hal::current_thread().is_null() {
+            return f();
+        }
+        sched::no_wait(f)
     }
 
     fn alloc_mapped(&self, bytes: usize) -> Option<NonNull<u8>> {
@@ -83,6 +103,10 @@ unsafe impl PageSource for KernelPages {
 #[cfg(feature = "ktest")]
 pub(crate) static NO_BLOCKS: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+
+/// The largest request a thread waits on for: any larger one's caller must
+/// cope without.
+const WAITED_FOR: usize = 64 << 10;
 
 /// Pages the heap reclaims at a time when the buddy allocator is out of
 /// the block it needs.

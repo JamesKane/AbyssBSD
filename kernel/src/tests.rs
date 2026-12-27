@@ -468,6 +468,46 @@ ktest! {
 }
 
 ktest! {
+    fn a_large_request_that_fails_part_way_gives_all_back() {
+        use crate::mm::kmem;
+        // A size nobody else asks for.
+        const BYTES: usize = 0x0070_3000;
+        bus::manager().wait_idle(&cx());
+        crate::mm::FAIL_PART_WAY.store(BYTES as u64, Ordering::Relaxed);
+        // Others allocate meanwhile: what comes back does so in one round of a few.
+        let mut last = None;
+        for _ in 0..5 {
+            kmem::flush();
+            let held = || (kmem::pages_held(), crate::mm::KVA.lock().allocated());
+            let before = held();
+            let p = kmem::alloc(BYTES);
+            // The mapped part is still held until the `kmem` thread has unmapped it.
+            kmem::flush();
+            let after = held();
+            if let Some(p) = p {
+                panic!("{p:?}: the request was to fail");
+            }
+            if after == before {
+                last = None;
+                break;
+            }
+            last = Some((before, after));
+        }
+        crate::mm::FAIL_PART_WAY.store(0, Ordering::Relaxed);
+        assert_eq!(last, None, "pages held and addresses in use, before and after");
+        // The same request now finds its memory, at addresses that work to the last byte.
+        let p = kmem::alloc(BYTES).expect("memory");
+        // SAFETY: `BYTES` just allocated, no one else's; freed once below.
+        unsafe {
+            p.write_bytes(0x5a, BYTES);
+            assert_eq!(p.add(BYTES - 1).read(), 0x5a);
+            kmem::free(p, BYTES);
+        }
+        assert!(kmem::alloc(1 << 50).is_none(), "more than there is of memory");
+    }
+}
+
+ktest! {
     fn kernel_stacks_have_guard_pages() {
         use crate::mm::kstack::KernelStack;
         // Five pages: threads' usual four would come from the stack cache.
@@ -8939,6 +8979,11 @@ mod user_memory {
                 }
             }
             assert_eq!(exit, crate::proc::Exit::Code(7));
+            // Nobody is killed while there is memory to be had.
+            let free = crate::mm::pageout::FREE_AT_KILL.load(Ordering::Relaxed);
+            let target = crate::mm::thresholds().free_target;
+            kprintln!("lowmem: {free} pages free at the kill, of a target of {target}");
+            assert!(free <= target, "{free} pages were free, {target} are enough");
         }
     }
 

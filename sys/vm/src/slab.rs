@@ -79,12 +79,41 @@ pub unsafe trait PageSource {
     unsafe fn free_pages(&self, p: NonNull<u8>, order: Order);
 
     /// A block of `order` could not be had: frees what memory can be freed
-    /// without waiting (caches), and returns whether anything was, so a
-    /// retry may succeed. The heap calls it from thread context only,
-    /// holding none of its own locks; the caller of the allocation may
-    /// hold others, so it must never wait for a lock.
+    /// (caches), and returns whether anything was, so a retry may succeed.
+    /// The heap calls it from thread context only, holding none of its own
+    /// locks. The caller of the allocation may hold others: it must never
+    /// wait for a lock, and may sleep, for a bounded time, only where that
+    /// caller may.
     fn reclaim(&self, _order: Order) -> bool {
         false
+    }
+
+    /// Whether the caller may wait for memory. One that may not is served by
+    /// [`Self::at_last`] before anything is reclaimed for it.
+    fn may_wait(&self) -> bool {
+        true
+    }
+
+    /// Whether a request may go on reclaiming; `since` as for
+    /// [`Self::wait_more`].
+    fn in_time(&self, _since: &mut u64) -> bool {
+        true
+    }
+
+    /// A request for `bytes` got nothing at all: waits a while, if the caller
+    /// may and it is worth it (`M_WAITOK`), and returns whether to ask again.
+    /// `since` is the source's to keep for the request, 0 at first: when it
+    /// began to wait, say. As [`Self::reclaim`], called with none of the
+    /// heap's locks held.
+    fn wait_more(&self, _bytes: usize, _since: &mut u64) -> bool {
+        false
+    }
+
+    /// Runs `f`, an allocation that waited for memory in vain or could not
+    /// wait: [`Self::alloc_pages`] and the mapped blocks may now give pages
+    /// kept for such a need.
+    fn at_last<R>(&self, f: impl FnOnce() -> R) -> R {
+        f()
     }
 
     /// `bytes` (a multiple of the page size) of memory that need not lie
@@ -92,6 +121,8 @@ pub unsafe trait PageSource {
     /// virtual memory (FreeBSD's `kmem_malloc`; its `malloc` serves every
     /// request over 64 KiB so). `None` if the source has none, or no
     /// memory; the heap then takes a block from [`Self::alloc_pages`].
+    /// May sleep where the caller may: called with none of the heap's locks
+    /// held, and outside the magazines' critical section.
     fn alloc_mapped(&self, _bytes: usize) -> Option<NonNull<u8>> {
         None
     }
@@ -624,10 +655,10 @@ impl<S: PageSource, const CPUS: usize> Heap<S, CPUS> {
 
     /// The page source is out of blocks for `layout`: give the depots'
     /// objects back to their slabs (`uma_reclaim`'s drain), then have the
-    /// source reclaim, retrying after each round while it frees anything
-    /// (`malloc(M_WAITOK)` would instead sleep in `vm_wait` for the page
-    /// daemon, which an allocator that may be called holding spin locks
-    /// cannot). Interrupt handlers get null at once.
+    /// source reclaim, retrying after each round while it frees anything,
+    /// and then as long as the source has the caller wait
+    /// (`malloc(M_WAITOK)`'s `vm_wait`, but for callers that hold spin locks).
+    /// Interrupt handlers get null at once.
     #[cold]
     fn allocate_short(&self, layout: Layout) -> *mut u8 {
         if hal::interrupt::active() {
@@ -641,6 +672,29 @@ impl<S: PageSource, const CPUS: usize> Heap<S, CPUS> {
                 None => return ptr::null_mut(),
             },
         };
+        if !self.source.may_wait() {
+            let p = self.allocate_at_last(layout, class);
+            if !p.is_null() {
+                return p;
+            }
+        }
+        let mut since = 0;
+        loop {
+            let p = self.allocate_reclaiming(layout, class, order, &mut since);
+            if !p.is_null() || !self.source.wait_more(layout.size(), &mut since) {
+                return p;
+            }
+        }
+    }
+
+    /// One round of [`Self::allocate_short`].
+    fn allocate_reclaiming(
+        &self,
+        layout: Layout,
+        class: Option<usize>,
+        order: Order,
+        since: &mut u64,
+    ) -> *mut u8 {
         let mut drained = false;
         loop {
             // Freeing pages one by one seldom makes a block, and nobody
@@ -654,10 +708,25 @@ impl<S: PageSource, const CPUS: usize> Heap<S, CPUS> {
                 self.reclaim();
             }
             let p = self.try_allocate(layout);
-            if !p.is_null() || (!mapped && !self.source.reclaim(order)) {
+            if !p.is_null() {
                 return p;
             }
+            if !mapped && !(self.source.reclaim(order) && self.source.in_time(since)) {
+                break;
+            }
         }
+        self.allocate_at_last(layout, class)
+    }
+
+    /// An attempt that may use the pages kept for want of others.
+    fn allocate_at_last(&self, layout: Layout, class: Option<usize>) -> *mut u8 {
+        self.source.at_last(|| {
+            let p = self.try_allocate(layout);
+            if p.is_null() && class.is_some_and(|c| self.map_slab(c)) {
+                return self.try_allocate(layout);
+            }
+            p
+        })
     }
 
     /// Gives class `c`, whose slabs are of several pages, one of single
@@ -1274,6 +1343,8 @@ mod tests {
         step: i64,
         rounds: AtomicI64,
         orders: std::sync::Mutex<Vec<Order>>,
+        /// The wait after which another round frees pages.
+        wait: Option<u64>,
     }
 
     // SAFETY: HostPages' blocks, as above.
@@ -1296,6 +1367,14 @@ mod tests {
             // back instead.
             self.pages.out.fetch_sub(self.step, Ordering::Relaxed);
             true
+        }
+
+        fn wait_more(&self, _bytes: usize, times: &mut u64) -> bool {
+            if self.wait == Some(*times) {
+                self.rounds.store(1, Ordering::Relaxed);
+            }
+            *times += 1;
+            self.wait.is_some_and(|w| *times <= w + 1)
         }
     }
 
@@ -1394,6 +1473,7 @@ mod tests {
             step: 4,
             rounds: AtomicI64::new(5),
             orders: std::sync::Mutex::new(Vec::new()),
+            wait: None,
         };
         let heap: Heap<Reclaiming, 1> = Heap::new(source);
         // 64 KiB needs 16 pages: four rounds of 4.
@@ -1409,6 +1489,86 @@ mod tests {
         // SAFETY: a nonzero size.
         assert!(unsafe { heap.alloc(l) }.is_null());
         assert_eq!(heap.source().orders.lock().unwrap().len(), 6);
+    }
+
+    /// Pages only [`PageSource::at_last`] gives, to a caller that may not wait.
+    #[derive(Default)]
+    struct Deep {
+        pages: HostPages,
+        deep: core::sync::atomic::AtomicBool,
+        reclaims: AtomicI64,
+    }
+
+    // SAFETY: HostPages' blocks, as above.
+    unsafe impl PageSource for Deep {
+        fn alloc_pages(&self, order: Order) -> Option<NonNull<u8>> {
+            self.deep
+                .load(Ordering::Relaxed)
+                .then(|| self.pages.alloc_pages(order))
+                .flatten()
+        }
+
+        unsafe fn free_pages(&self, p: NonNull<u8>, order: Order) {
+            // SAFETY: the caller's contract.
+            unsafe { self.pages.free_pages(p, order) }
+        }
+
+        fn reclaim(&self, _order: Order) -> bool {
+            self.reclaims.fetch_add(1, Ordering::Relaxed);
+            false
+        }
+
+        fn may_wait(&self) -> bool {
+            false
+        }
+
+        fn at_last<R>(&self, f: impl FnOnce() -> R) -> R {
+            self.deep.store(true, Ordering::Relaxed);
+            let r = f();
+            self.deep.store(false, Ordering::Relaxed);
+            r
+        }
+    }
+
+    #[test]
+    fn who_may_not_wait_goes_deep_before_anything_is_reclaimed() {
+        let heap: Heap<Deep, 1> = Heap::new(Deep::default());
+        for size in [64, 4096, 65536] {
+            let l = layout(size, 8);
+            // SAFETY: a nonzero size.
+            let p = unsafe { heap.alloc(l) };
+            assert!(!p.is_null(), "{size} bytes");
+            // SAFETY: from `alloc` with `l`.
+            unsafe { heap.dealloc(p, l) };
+        }
+        assert_eq!(heap.source().reclaims.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn an_allocation_waits_on_while_its_source_has_it_wait() {
+        for (step, found) in [(4, true), (1, false)] {
+            let heap: Heap<Reclaiming, 1> = Heap::new(Reclaiming {
+                pages: HostPages {
+                    limit: Some(0),
+                    ..HostPages::default()
+                },
+                step,
+                rounds: AtomicI64::new(0),
+                orders: std::sync::Mutex::new(Vec::new()),
+                wait: Some(2),
+            });
+            let l = layout(16384, 8);
+            // SAFETY: a nonzero size.
+            let p = unsafe { heap.alloc(l) };
+            assert_eq!(!p.is_null(), found);
+            // In vain three times; then a page's worth comes, which is enough or is not.
+            let asked = heap.source().orders.lock().unwrap().len();
+            assert_eq!(asked, if found { 4 } else { 5 });
+            if found {
+                // SAFETY: from `alloc` with `l`.
+                unsafe { heap.dealloc(p, l) };
+            }
+        }
     }
 
     fn layout(size: usize, align: usize) -> Layout {

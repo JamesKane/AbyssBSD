@@ -25,6 +25,8 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use sched::Sleepable;
 
+use vm::pageout::AllocClass;
+
 use super::{free_count, thresholds};
 
 /// The daemon is running or has been woken (`vmd_pageout_wanted`): wakers
@@ -145,18 +147,74 @@ static DAEMON: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize
 
 /// Whether the calling thread is the daemon (`curproc == pageproc`).
 pub(crate) fn is_daemon() -> bool {
-    DAEMON.load(Ordering::Relaxed) == core::ptr::from_ref(&*sched::current()) as usize
+    // Not through `sched::current`: a CPU being started allocates before it has a thread.
+    let me = hal::current_thread() as usize;
+    me != 0 && me == DAEMON.load(Ordering::Relaxed)
 }
 
-/// Whether the calling thread is the daemon or the laundry thread (both are in FreeBSD's
-/// `pageproc`), which may go deeper into the free pages: what they need a page for frees more.
-pub(crate) fn is_pageout() -> bool {
-    let me = core::ptr::from_ref(&*sched::current()) as usize;
-    me == DAEMON.load(Ordering::Relaxed) || me == LAUNDRY_THREAD.load(Ordering::Relaxed)
+/// How deep into the free pages the calling thread may go for want of others: the daemon
+/// deepest, as what it needs a page for frees more. The laundry thread, though in FreeBSD's
+/// `pageproc` too, goes no deeper than the rest of the kernel: writing a page through ZFS may
+/// take any number, and would leave the daemon none.
+pub(super) fn kernel_class() -> AllocClass {
+    if hal::interrupt::active() {
+        AllocClass::Interrupt
+    } else if is_daemon() {
+        AllocClass::Pageout
+    } else {
+        AllocClass::System
+    }
+}
+
+/// Whether the calling thread is the laundry thread.
+fn is_laundry() -> bool {
+    let me = hal::current_thread() as usize;
+    me != 0 && me == LAUNDRY_THREAD.load(Ordering::Relaxed)
+}
+
+/// Whether the calling thread is the daemon or the laundry thread, whose need of a page comes
+/// before a program's.
+pub(super) fn is_pageout() -> bool {
+    is_daemon() || is_laundry()
 }
 
 /// The daemon exists, so waiting for it can end.
 static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this context may wait for the page daemon: a thread, not a
+/// pageout one, with interrupts and preemption enabled.
+pub(super) fn may_wait() -> bool {
+    if !STARTED.load(Ordering::Acquire)
+        || hal::current_thread().is_null()
+        || sched::preemption_disabled()
+        || sched::current().no_wait()
+        // The daemon cannot wait for itself.
+        || is_daemon()
+    {
+        return false;
+    }
+    let saved = hal::irq::disable();
+    let enabled = hal::irq::were_enabled(&saved);
+    hal::irq::restore(saved);
+    enabled
+}
+
+/// How deep into the free pages the heap may go here. At first only as deep as a thread that can
+/// wait, though the heap asks with its locks held and cannot tell whether its caller could: a
+/// request that finds nothing comes back with `no_wait` set (`PageSource::at_last`), and goes
+/// deeper then, and what does not come back (a magazine, a block tried for speed) is not needed.
+pub(super) fn heap_class() -> AllocClass {
+    if hal::interrupt::active()
+        || !STARTED.load(Ordering::Acquire)
+        || hal::current_thread().is_null()
+        || sched::current().no_wait()
+        || is_pageout()
+    {
+        kernel_class()
+    } else {
+        AllocClass::Waiting
+    }
+}
 
 /// Waits for the page daemon for a heap allocation that found no block
 /// (FreeBSD's `M_WAITOK` in `vm_wait`), if this context may sleep: in a
@@ -164,20 +222,7 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 /// gives up, since the caller may hold a lock the daemon needs (a map's).
 /// Returns whether a pass freed anything.
 pub(crate) fn wait_for_heap() -> bool {
-    if !STARTED.load(Ordering::Acquire)
-        || sched::preemption_disabled()
-        || sched::current().no_wait()
-    {
-        return false;
-    }
-    // The daemon cannot wait for itself.
-    if is_daemon() {
-        return false;
-    }
-    let saved = hal::irq::disable();
-    let enabled = hal::irq::were_enabled(&saved);
-    hal::irq::restore(saved);
-    if !enabled {
+    if !may_wait() {
         return false;
     }
     // SAFETY: a thread with interrupts and preemption enabled may sleep.
@@ -191,6 +236,46 @@ pub(crate) fn wait_for_heap() -> bool {
     }
     false
 }
+
+/// How deep a mapped block's pages may go. Asked with none of the heap's locks held, so a caller
+/// that cannot wait goes deep at once: a part mapped and given up would not be free again in time
+/// for its next attempt.
+pub(super) fn mapping_class() -> AllocClass {
+    if may_wait() {
+        heap_class()
+    } else {
+        kernel_class()
+    }
+}
+
+/// Whether an allocation that has waited since `since` may go on waiting: for [`LONGEST_WAIT_NS`]
+/// in all, as the caller may hold what everyone waits for. `since` is 0 at first, and set here.
+pub(super) fn may_wait_since(since: &mut u64) -> bool {
+    let now = crate::time::now_ns().max(1);
+    if *since == 0 {
+        *since = now;
+    }
+    now.saturating_sub(*since) < LONGEST_WAIT_NS
+}
+
+/// A heap allocation found nothing even in the pages kept for want of others:
+/// pauses, if this context may sleep, for pages on their way to the disk to
+/// arrive, or a process to be killed. False once it has waited long enough
+/// ([`may_wait_since`]).
+pub(super) fn wait_longer(since: &mut u64) -> bool {
+    if !may_wait() || !may_wait_since(since) {
+        return false;
+    }
+    // SAFETY: a thread with interrupts and preemption enabled may sleep.
+    let s = unsafe { Sleepable::assume() };
+    crate::time::sleep_ns(&s, WRITE_PAUSE_NS);
+    true
+}
+
+/// The longest an allocation goes on trying, give or take a round of it (a large block's pieces
+/// have as long again each time they are tried): twice what the daemon gives the disk
+/// before it kills a process.
+const LONGEST_WAIT_NS: u64 = 30_000_000_000;
 
 /// Starts the daemon.
 pub(crate) fn start() {
@@ -700,6 +785,10 @@ const OOM_PASSES: u32 = 2;
 /// How long a killed process may take to exit before another is killed (`vm.oom_pf_secs`).
 const VICTIM_WAIT_NS: u64 = 10_000_000_000;
 
+/// Free pages, as `v_free_count` tells them, when a process was last killed for want of memory.
+#[cfg(feature = "ktest")]
+pub(crate) static FREE_AT_KILL: AtomicU64 = AtomicU64::new(u64::MAX);
+
 /// Whether some swap device has a free slot.
 fn swap_has_room() -> bool {
     crate::swap::has_room()
@@ -751,6 +840,8 @@ fn oom_kill() {
         return;
     };
     *VICTIM.lock() = Some((alloc::sync::Arc::downgrade(&p), now));
+    #[cfg(feature = "ktest")]
+    FREE_AT_KILL.store(super::free_frames(), Ordering::Relaxed);
     kprintln!(
         "pid {} ({}), jid 0, uid {}: out of swap space; killed ({} pages)",
         p.pid(),
