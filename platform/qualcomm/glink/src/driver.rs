@@ -10,7 +10,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use abi::errno::Errno;
 use abi::sysctl::{ctlflag, ctltype};
 use bus::{
-    AttachCx, AttachError, Busy, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason,
+    AttachCx, AttachError, Busy, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx,
+    StopReason,
 };
 use qcom_ipcc::doorbell::Signal;
 use qcom_ipcc::smem::{Error, Item};
@@ -366,6 +367,8 @@ impl Drop for Port {
 /// `qcom_glinkN`.
 pub struct Glink {
     shared: Arc<Shared>,
+    /// The processor's hardware beside it, for the link's user.
+    resources: Vec<Resource>,
     thread: SpinLock<Option<Arc<Thread>>>,
 }
 
@@ -401,6 +404,7 @@ impl Driver for Glink {
                 rang: AtomicBool::new(false),
                 stop: AtomicBool::new(false),
             }),
+            resources: cx.resources().to_vec(),
             thread: SpinLock::new(None),
         })
     }
@@ -414,7 +418,12 @@ impl Driver for Glink {
         *self.thread.lock() = Some(thread);
         let (class, desc) = self.shared.edge.user;
         let channels: Arc<dyn Any + Send + Sync> = Arc::new(Channels(Arc::clone(&self.shared)));
-        cx.add_child(Ident::AcpiChild { class, desc }, Some(channels), Vec::new());
+        let user = cx.add_child(
+            Ident::AcpiChild { class, desc },
+            Some(channels),
+            self.resources.clone(),
+        );
+        cx.hand_on_lines(user);
         let unit = self.shared.unit;
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {

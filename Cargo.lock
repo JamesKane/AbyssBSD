@@ -476,6 +476,7 @@ dependencies = [
  "qcom-adsp",
  "qcom-glink",
  "qcom-ipcc",
+ "qcom-lpass",
  "qcom-sc8280xp",
  "qcom-scm",
  "qcom-spf",
@@ -1590,6 +1591,19 @@ dependencies = [
  "regs",
  "sched",
  "sync",
+]
+
+[[package]]
+name = "qcom-lpass"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "qcom-spf",
+ "regs",
+ "sched",
+ "sync",
+ "sysctl",
 ]
 
 [[package]]

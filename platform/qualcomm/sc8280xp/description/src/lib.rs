@@ -9,6 +9,8 @@
 //!   ([`EPSS`]).
 //! - The audio DSP's device has an interrupt and no memory ([`ADSP_MEMORY`]), and nothing names
 //!   the firmware a board's maker signed for it ([`DRAGON_Q8B`]).
+//! - The sound hardware beside the audio DSP has no registers either, nor has the sound chip its
+//!   reset ([`SOUND_MEMORY`], [`SOUND_CHIP_RESET`]).
 //! - The IORT gives the audio DSP's child two streams on the main `SMMUv2`; the DSP uses one
 //!   ([`ADSP_STREAMS`]).
 //! - The inter-processor communication controller has interrupts and no registers, and nothing
@@ -22,7 +24,7 @@
 
 use acpi_platform::{DeviceProperty, Extracted, FirmwareIdentity, PlatformSource, PropertyValue};
 use aml::{Host, Interpreter, NodeId};
-use devtree::platform::{DeviceLink, DmaStreams, ExtraMemory, FirmwareAgent};
+use devtree::platform::{DeviceLink, DmaStreams, ExtraMemory, FirmwareAgent, GpioLine};
 
 /// The platform's name in diagnostics.
 pub const NAME: &str = "qcom-sc8280xp";
@@ -77,6 +79,31 @@ pub const ADSP_HID: &str = "QCOM061B";
 /// The memory the UEFI map reserves for the audio DSP, base and length: the devicetree's
 /// `adsp-region` of the same firmware.
 pub const ADSP_MEMORY: (u64, u64) = (0x86c0_0000, 0x200_0000);
+
+/// The sound hardware beside the audio DSP that playback through the sound chip needs, base,
+/// length and what it is, in the order `qcom_lpass` takes them: the devicetree's `rxmacro`, `swr1`,
+/// `txmacro`, `swr2`, `vamacro`, and of `lpass_audiocc`, `lpasscc` and `lpass_tlmm` what those need.
+/// An access hangs the machine unless the DSP was asked for its power.
+pub const SOUND_MEMORY: [(u64, u64, &str); 9] = [
+    (0x0320_0000, 0x1000, "the playback block"),
+    (0x0321_0000, 0x2000, "the playback block's SoundWire link"),
+    (0x0322_0000, 0x1000, "the recording block"),
+    (0x032a_90a0, 4, "the reset of the playback block's link"),
+    (0x0333_0000, 0x2000, "the recording block's SoundWire link"),
+    (0x0337_0000, 0x1000, "the voice block"),
+    (0x033c_0000, 0x2_0000, "the sound hardware's pins"),
+    (0x033e_c010, 4, "the reset of the recording block's link"),
+    (
+        0x0355_a000,
+        4,
+        "the slew rates of the sound hardware's pins",
+    ),
+];
+
+/// The pin controller's `_HID`, and its pin that holds the sound chip in reset while low: the
+/// devicetree's `reset-gpios`.
+pub const TLMM_HID: &str = "QCOM060C";
+pub const SOUND_CHIP_RESET: u32 = 106;
 
 /// The main `SMMUv2`.
 pub const MAIN_SMMU: u64 = 0x1500_0000;
@@ -153,7 +180,7 @@ impl PlatformSource for Sc8280xp {
             let mut all = devices.iter().copied();
             all.find(|&d| i.hid(d, h).ok().flatten().as_deref() == Some(hid))
         };
-        let (adsp, ipcc) = (find(ADSP_HID), find(IPCC_HID));
+        let (adsp, ipcc, tlmm) = (find(ADSP_HID), find(IPCC_HID), find(TLMM_HID));
         if let Some(device) = ipcc {
             for (base, len, why) in IPCC_MEMORY {
                 x.description.extra_memory.push(ExtraMemory {
@@ -176,6 +203,22 @@ impl PlatformSource for Sc8280xp {
                 len: ADSP_MEMORY.1,
                 why: "the audio DSP's memory, which its _CRS leaves out",
             });
+            for (base, len, why) in SOUND_MEMORY {
+                x.description.extra_memory.push(ExtraMemory {
+                    device,
+                    base,
+                    len,
+                    why,
+                });
+            }
+            x.description
+                .gpio_lines
+                .extend(tlmm.map(|controller| GpioLine {
+                    consumer: device,
+                    controller,
+                    pin: SOUND_CHIP_RESET,
+                    why: "the sound chip's reset, which no object names",
+                }));
             x.description.dma_streams.push(DmaStreams {
                 device,
                 unit: MAIN_SMMU,

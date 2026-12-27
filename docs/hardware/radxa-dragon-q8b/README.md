@@ -65,6 +65,11 @@ graphs MultiMedia1 → RX_CODEC_DMA_RX_0 → RX macro (interpolators 0/1) → RX
 - The RX macro's interpolator paths must be on, or the DSP keeps every buffer until the graph stops.
 - Codec registers are reached through the **TX** SoundWire link, on the VA macro's clock. Codec reset is TLMM GPIO 106,
   active low; UEFI leaves it in reset.
+- AbyssBSD's driver of the sound hardware is `qcom_lpass0` (`platform/qualcomm/lpass`), a child of `qcom_spf0`. The
+  platform description gives the ADSP the hardware's nine register windows and the reset pin, which go down to it. Its
+  registers can be reached only once the DSP has granted the power and all four clocks. It lets the chip out of reset,
+  starts both links and reads the chip's identity, `0x230217010d00` on the TX link and `0x240217010d00` on the RX link;
+  `dev.qcom_lpass.0.state` says how far it got. It has not run on the board yet, and nothing plays.
 - Blocks must be whole milliseconds (multiples of 192 bytes) at 48 kHz 16-bit stereo, or a buzz appears at the block rate.
 - Codec and SoundWire sequences were captured from Linux with kprobes on `qcom_swrm_cpu_reg_write` (all commands go
   through FIFO register 0x300) and `regmap_reg_write`. **Do not read the macros' regmaps in debugfs while unclocked: the

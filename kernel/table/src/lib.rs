@@ -176,6 +176,7 @@ pub static AARCH64: &[DriverDecl] = drivers![
     qcom_ipcc::DRIVER,
     qcom_glink::DRIVER,
     qcom_spf::DRIVER,
+    qcom_lpass::DRIVER,
     tlmm::DRIVER,
     geni_iic::DRIVER,
     acpi_tad::DRIVER,

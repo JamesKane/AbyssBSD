@@ -609,6 +609,7 @@ fn platform_edges(
     all.power_sequences.append(&mut d.power_sequences);
     all.extra_memory.append(&mut d.extra_memory);
     all.dma_streams.append(&mut d.dma_streams);
+    all.gpio_lines.append(&mut d.gpio_lines);
     out.malformed.extend(x.malformed);
 }
 

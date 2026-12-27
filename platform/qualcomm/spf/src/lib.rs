@@ -40,7 +40,7 @@ pub mod resource;
 #[cfg(test)]
 mod tests;
 
-pub use driver::{CLASS, DESC, DRIVER, QcomSpf, Spf};
+pub use driver::{CLASS, DESC, DRIVER, HARDWARE, QcomSpf, Spf};
 
 /// The little-endian word at `at`.
 fn word(b: &[u8], at: usize) -> Option<u32> {

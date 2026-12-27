@@ -192,7 +192,7 @@ Status words:
 | `snd_dummy` | No hardware | Plays into nothing, records silence at clock pace, as FreeBSD's | `drivers/sound/dummy` | Supported |
 | `qcom-iris-vpu` | Q8B | Iris VPU 2.0 (`0x0aa00000`): PAS 9, videocc, HFI Gen2, V4L2 | `specs/qcom-iris-vpu`; [facts](radxa-dragon-q8b/vpu.md) | Planned |
 | `qcom-fastrpc` | Q8B | Compute DSP (Hexagon v68): PAS 18, GLINK, 14 SMMU banks, `/dev/fastrpc-cdsp*` | `specs/qcom-fastrpc`; [facts](radxa-dragon-q8b/npu.md) | Planned |
-| `qcom-audioreach` | Q8B | AudioReach over ADSP GLINK, SoundWire, WCD9385 | `platform/qualcomm/spf` (`qcom_spf`); Qualcomm's BSD-3-Clause headers (github.com/AudioReach); `specs/qcom-sc8280xp` (05) for the rest | The sound service's state is Experimental (Q8B, 2026-12-27: reports ready at boot); its clock and power requests have only host tests; graphs, SoundWire and the codec Planned |
+| `qcom-audioreach` | Q8B | AudioReach over ADSP GLINK, SoundWire, WCD9385 | `platform/qualcomm/{spf,lpass}` (`qcom_spf`, `qcom_lpass`); Qualcomm's BSD-3-Clause headers (github.com/AudioReach); `specs/qcom-sc8280xp` (05) for the rest | The sound service's state is Experimental (Q8B, 2026-12-27: reports ready at boot); its clock and power requests, the SoundWire links and the codec's identity have only host tests; graphs and playback Planned |
 | `spacemit-i2s` | BPI-SM10 | K3 I²S | `specs/spacemit-k3` (12) | Planned |
 
 ## 4. Orange Pi 6 Plus (CIX P1 / Sky1)

@@ -82,9 +82,12 @@ fn the_audio_dsp() {
         .extract(&mut i, &mut h, &[adsp])
         .description
         .extra_memory;
-    let [memory] = extra.as_slice() else {
-        panic!("one range: {extra:?}");
+    // Its own memory first: the rest goes on to the driver of the sound hardware.
+    let [memory, sound @ ..] = extra.as_slice() else {
+        panic!("no range");
     };
+    let sound = sound.iter().map(|m| (m.base, m.len));
+    assert!(sound.eq(crate::SOUND_MEMORY.iter().map(|m| (m.0, m.1))));
     assert_eq!(
         (memory.device, memory.base, memory.len),
         (adsp, 0x86c0_0000, 0x200_0000)
@@ -108,6 +111,43 @@ fn the_audio_dsp() {
         panic!("a string");
     };
     assert!(dts.contains(path));
+}
+
+/// The sound hardware's registers and the sound chip's reset are the devicetree's.
+#[test]
+fn the_sound_hardware() {
+    let dts = include_str!("../../../../../docs/hardware/radxa-dragon-q8b/dumps/dt/live.dts");
+    let whole = |base: u64, len: u64| format!("reg = <0x00 {base:#x} 0x00 {len:#x}>;");
+    for i in [0, 1, 2, 4, 5] {
+        let (base, len, what) = crate::SOUND_MEMORY[i];
+        assert!(dts.contains(&whole(base, len)), "{what}");
+    }
+    // The others are parts of a clock controller's or the pin controller's.
+    assert!(dts.contains(&whole(0x32a_9000, 0x1000)));
+    assert!(dts.contains(&whole(0x33e_0000, 0x1_2000)));
+    assert!(dts.contains("reg = <0x00 0x33c0000 0x00 0x20000 0x00 0x3550000 0x00 0x10000>;"));
+    let inside = [
+        (3, 0x32a_9000, 0x1000),
+        (7, 0x33e_0000, 0x1_2000),
+        (8, 0x355_0000, 0x1_0000),
+    ];
+    for (i, base, len) in inside {
+        let (at, n, what) = crate::SOUND_MEMORY[i];
+        assert!(at >= base && at + n <= base + len, "{what}");
+    }
+
+    let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+    let at = |p: &str| i.lookup(&aml::AmlPath::parse(p).unwrap()).unwrap();
+    let (adsp, tlmm) = (at("\\_SB.ADSP"), at("\\_SB.GIO0"));
+    let d = PLATFORM.extract(&mut i, &mut h, &[adsp, tlmm]).description;
+    let [reset] = d.gpio_lines.as_slice() else {
+        panic!("one pin: {:?}", d.gpio_lines);
+    };
+    assert_eq!(
+        (reset.consumer, reset.controller, reset.pin),
+        (adsp, tlmm, 106)
+    );
+    assert!(dts.contains(&format!("reset-gpios = <0x57 {:#x} 0x01>;", reset.pin)));
 }
 
 /// The audio DSP's one stream is the devicetree's, on the IORT's main unit, which also lists it for

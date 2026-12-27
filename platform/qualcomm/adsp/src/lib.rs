@@ -3,7 +3,8 @@
 //! signed firmware. On the Radxa Dragon Q8B that firmware runs the fan, which is at full speed
 //! until then.
 //!
-//! The platform description gives the device the memory set aside for the DSP and, in the
+//! The platform description gives the device the memory set aside for the DSP, the registers of
+//! the sound hardware, which go on to the driver of the DSP's sound service, and, in the
 //! property `firmware-name`, the image's name in linux-firmware. The image is read once the root
 //! file system is mounted and `qcom_scm0` is there, copied to that memory, and started by the
 //! secure world ([`qcom_scm::Secure::start`]).
@@ -34,8 +35,8 @@ use core::any::Any;
 use abi::errno::Errno;
 use abi::sysctl::{ctlflag, ctltype};
 use bus::{
-    AttachCx, AttachError, Busy, Driver, DriverDecl, Ident, Ids, MmioGrant, StartCx, StopCx,
-    StopReason,
+    AttachCx, AttachError, Busy, Driver, DriverDecl, Ident, Ids, MmioGrant, Resource, StartCx,
+    StopCx, StopReason,
 };
 use devtree::ids::AcpiId;
 use qcom_glink::Edge;
@@ -213,6 +214,8 @@ impl Dsp {
 /// `qcom_adsp0`.
 pub struct Adsp {
     dsp: Arc<Dsp>,
+    /// The sound hardware, which belongs to the DSP's service.
+    sound: Vec<Resource>,
     thread: SpinLock<Option<Arc<Thread>>>,
 }
 
@@ -245,7 +248,10 @@ impl Driver for Adsp {
         let Some(aml::Value::String(firmware)) = name else {
             return Err(AttachError::Device("no firmware known for this board"));
         };
+        let windows = cx.resources().iter().copied();
+        let windows = windows.filter(|r| matches!(r, Resource::Memory { .. }));
         Ok(Self {
+            sound: windows.skip(1).collect(),
             dsp: Arc::new(Dsp {
                 unit: cx.unit(),
                 firmware,
@@ -268,14 +274,15 @@ impl Driver for Adsp {
         let thread = sched::spawn("qcom_adsp", sched::Priority::KERNEL, move |s| dsp.run(s))
             .map_err(|_| AttachError::NoMemory)?;
         *self.thread.lock() = Some(thread);
-        cx.add_child(
+        let link = cx.add_child(
             Ident::AcpiChild {
                 class: qcom_glink::CLASS,
                 desc: "Qualcomm GLINK channels",
             },
             Some(Arc::clone(&self.dsp.edge) as Arc<dyn Any + Send + Sync>),
-            Vec::new(),
+            self.sound.clone(),
         );
+        cx.hand_on_lines(link);
         let unit = self.dsp.unit;
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {

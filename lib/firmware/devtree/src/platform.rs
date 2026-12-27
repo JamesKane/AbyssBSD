@@ -210,6 +210,21 @@ pub struct DmaStreams<N> {
     pub why: &'static str,
 }
 
+/// A pin a device's driver drives, which its `_CRS` leaves out (the SC8280XP's sound chip, whose
+/// reset the namespace does not mention). Its driver claims it as any other GPIO line, after those
+/// of the `_CRS`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GpioLine<N> {
+    /// The device that is given it.
+    pub consumer: N,
+    /// The pin controller. The consumer waits until it has settled, and attaches without it.
+    pub controller: N,
+    /// The pin, by the controller's numbering.
+    pub pin: u32,
+    /// Why firmware's description lacks it.
+    pub why: &'static str,
+}
+
 /// A platform's description.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Description<N> {
@@ -235,6 +250,8 @@ pub struct Description<N> {
     pub extra_memory: Vec<ExtraMemory<N>>,
     /// Streams of devices' DMA.
     pub dma_streams: Vec<DmaStreams<N>>,
+    /// Pins added to devices' lines.
+    pub gpio_lines: Vec<GpioLine<N>>,
 }
 
 impl<N> Default for Description<N> {
@@ -251,6 +268,7 @@ impl<N> Default for Description<N> {
             power_sequences: Vec::new(),
             extra_memory: Vec::new(),
             dma_streams: Vec::new(),
+            gpio_lines: Vec::new(),
         }
     }
 }
@@ -270,6 +288,7 @@ impl<N: PartialEq> Description<N> {
             && self.power_sequences.is_empty()
             && self.extra_memory.is_empty()
             && self.dma_streams.is_empty()
+            && self.gpio_lines.is_empty()
     }
 
     /// The clock `consumer`'s driver asks for by `name` (`None`: its

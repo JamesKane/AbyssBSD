@@ -1372,6 +1372,13 @@ impl<D: Driver> StartCx<'_, D> {
         }
     }
 
+    /// Gives child `part` the lines this driver's own device has, in place of any of its own: for
+    /// a part of the device with a driver of its own, which firmware does not list.
+    pub fn hand_on_lines(&mut self, part: DeviceId) {
+        let lines = self.mgr.lines(self.s, self.binding.node);
+        self.set_lines(part, lines);
+    }
+
     /// Puts DMA limits on child `consumer` and its descendants: their
     /// tags satisfy these as well as their drivers' own. A bus says what
     /// firmware says of the path to memory (ACPI `_CCA`).

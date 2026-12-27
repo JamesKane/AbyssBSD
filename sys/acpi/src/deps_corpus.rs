@@ -967,9 +967,9 @@ fn an_smmu_the_firmware_keeps_is_left_alone() {
     assert!(p.consumers.iter().any(|c| c.path == "\\_SB_.PCI2"));
 }
 
-/// Streams a platform states reach the walk by the device's path.
+/// Streams and pins a platform states reach the walk by the device's path.
 #[test]
-fn a_platform_states_a_devices_streams() {
+fn a_platform_states_a_devices_streams_and_pins() {
     struct States;
     impl acpi_platform::PlatformSource for States {
         fn name(&self) -> &'static str {
@@ -1003,6 +1003,14 @@ fn a_platform_states_a_devices_streams() {
                     coherent: false,
                     why: "a test",
                 });
+            x.description.gpio_lines.push(devtree::platform::GpioLine {
+                consumer: device,
+                controller: i
+                    .lookup(&aml::AmlPath::parse("\\_SB.GIO0").unwrap())
+                    .unwrap(),
+                pin: 106,
+                why: "a test",
+            });
             x
         }
     }
@@ -1016,6 +1024,14 @@ fn a_platform_states_a_devices_streams() {
     assert_eq!(s.device, "\\_SB_.ADSP");
     assert!(w.found.iter().any(|f| f.device.path == s.device));
     assert_eq!((s.unit, s.streams), (0x1500_0000, &[0xc01][..]));
+
+    let adsp = w.found.iter().find(|f| f.device.path == s.device).unwrap();
+    let pins = adsp.lines.iter().filter(|l| l.0 == bus::LineKind::Gpio);
+    let pins: Vec<_> = pins.map(|l| (l.2.as_str(), l.3)).collect();
+    assert_eq!(pins, [("\\_SB_.GIO0", 106)]);
+    let settles = |d: &&crate::bus::ChildDep| d.0 == "\\_SB_.GIO0";
+    let dep = adsp.deps.iter().find(settles).unwrap();
+    assert_eq!(dep.1, devtree::graph::EdgeKind::Settle);
 }
 
 /// What the Q8B needs to reach a root file system: its console, the USB

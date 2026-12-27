@@ -4,12 +4,14 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::errno::Errno;
 use abi::sysctl::{ctlflag, ctltype};
 use bus::{
-    AttachCx, AttachError, Busy, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason,
+    AttachCx, AttachError, Busy, Driver, DriverDecl, Ident, Ids, Resource as Hardware, StartCx,
+    StopCx, StopReason,
 };
 use qcom_glink::{Channels, Client, Port};
 use sched::{Sleepable, Thread, WaitQueue};
@@ -25,6 +27,9 @@ use crate::{bytes, word};
 /// What the driver of the DSP names the link's user, and its description.
 pub const CLASS: &str = "spf";
 pub const DESC: &str = "Qualcomm DSP sound service";
+
+/// What it names the driver of the sound hardware beside the DSP, whose bus data are the [`Spf`].
+pub const HARDWARE: &str = "lpass";
 
 /// The channels, and the receive buffers for each: how many, and of what size.
 const ROUTER: (&str, (u32, u32)) = ("IPCRTR", (8, 1024));
@@ -175,6 +180,24 @@ impl Spf {
         sent.and(answer)
     }
 
+    /// Whether the service takes commands.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        *self.phase.lock() == Phase::Ready && self.domain_up() && self.channel_open()
+    }
+
+    /// Waits until the service takes commands, or `over` holds, which [`Self::wake`] has looked
+    /// at again. Whether it takes them.
+    pub fn wait_ready(&self, s: &Sleepable, over: &dyn Fn() -> bool) -> bool {
+        self.wake.wait_until(s, || over() || self.is_ready());
+        self.is_ready()
+    }
+
+    /// Wakes who waits in [`Self::wait_ready`].
+    pub fn wake(&self) {
+        self.wake.wake_all();
+    }
+
     /// Asks for a power domain or a clock of the sound hardware, which is on afterwards.
     pub fn request(&self, s: &Sleepable, what: Resource) -> Result<(), Error> {
         let how = (resource::REQUEST, resource::REQUESTED);
@@ -258,6 +281,7 @@ impl Spf {
                         self.log(format_args!("it does not reach shared memory: {e:?}"));
                     }
                     *self.reached.lock() = Some(reached);
+                    self.wake.wake_all();
                 }
                 Err(Error::Down) => continue,
                 Err(e) => self.failed(e),
@@ -353,6 +377,7 @@ impl Spf {
 #[derive(Debug)]
 pub struct QcomSpf {
     spf: Arc<Spf>,
+    hardware: Vec<Hardware>,
     thread: SpinLock<Option<Arc<Thread>>>,
 }
 
@@ -388,6 +413,7 @@ impl Driver for QcomSpf {
                 stop: AtomicBool::new(false),
                 wake: WaitQueue::new(),
             }),
+            hardware: cx.resources().to_vec(),
             thread: SpinLock::new(None),
         })
     }
@@ -397,6 +423,17 @@ impl Driver for QcomSpf {
         let thread = sched::spawn("qcom_spf", sched::Priority::KERNEL, move |s| spf.run(s))
             .map_err(|_| AttachError::NoMemory)?;
         *self.thread.lock() = Some(thread);
+        if !self.hardware.is_empty() {
+            let part = cx.add_child(
+                Ident::AcpiChild {
+                    class: HARDWARE,
+                    desc: "Qualcomm sound hardware",
+                },
+                Some(Arc::clone(&self.spf) as Arc<dyn Any + Send + Sync>),
+                self.hardware.clone(),
+            );
+            cx.hand_on_lines(part);
+        }
         let unit = self.spf.unit;
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {

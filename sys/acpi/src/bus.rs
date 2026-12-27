@@ -367,6 +367,22 @@ pub(crate) fn walk(
             ));
         }
     }
+    // Pins the platform gives a device beyond its `_CRS`, after those of the `_CRS`.
+    for l in &p.gpio_lines {
+        if let Some(f) = found.iter_mut().find(|f| f.device.node == l.consumer) {
+            let path = alloc::format!("{}", interp.path(l.controller));
+            f.deps
+                .push((path.clone(), EdgeKind::Settle, Origin::Platform));
+            let detail = LineDetail::Gpio(bus::gpio::GpioUse {
+                pins: alloc::vec![l.pin],
+                mode: bus::gpio::GpioMode::Io(bus::gpio::Restriction::None),
+                shared: false,
+                pull: bus::gpio::Pull::Default,
+                debounce_us: 0,
+            });
+            f.lines.push((LineKind::Gpio, None, path, l.pin, detail));
+        }
+    }
     // Ranges two parties touch: what drivers of children overlapping
     // AML's must ask for knowingly, and how many overlaps between
     // children nothing declares (the first driver to map one wins).
