@@ -269,6 +269,10 @@ riscv64 has this case in both paging modes (`riscv64-multiuser`, `riscv64-multiu
 others of §4.3 and §4.4 `riscv64-shell`, `-console`, `-net` (without `pkg`: FreeBSD has no riscv64
 packages), `-nextboot` and `-zfsroot`.
 
+No FreeBSD output is recorded for riscv64: `riscv64-shell` runs the differential scenarios and `devinfo`, says that
+it skips their comparison, and checks FreeBSD's test cases against amd64's results. The whole case takes well over an
+hour under emulation; `--quick`, `ABYSS_DIFF` and `ABYSS_ATF` narrow it.
+
 **Network** (`<a>-net` on QEMU's user network, `x86_64-bhyve-net` on the test bridge; FreeBSD
 hosts). The installed root with `bsdinstall`'s DHCP and SLAAC lines for `vtnet0` and `sshd`:
 addresses and routes, `ping` and `ping -6`, DNS, `fetch` over HTTPS, `pkg install`, then `ssh` and

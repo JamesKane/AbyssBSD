@@ -984,8 +984,10 @@ pub(crate) fn atf_verdict(console: &str) -> Result<usize> {
         let unloaded = !loaded
             && status == "skipped"
             && result.contains("Required kmods are not loaded: snd_dummy.");
+        // What FreeBSD's own test says it lacks on riscv; the baseline is amd64's.
+        let lacking = status == "expected_failure" && result.contains(" not implemented on riscv,");
         match freebsd.get(case) {
-            Some(&want) if want == status || unloaded => matched += 1,
+            Some(&want) if want == status || unloaded || lacking => matched += 1,
             _ if known.contains(&case) => {}
             Some(want) => wrong.push(format!("{case}: {result} (FreeBSD: {want})")),
             None => wrong.push(format!("{case}: {result} (FreeBSD has no such case)")),

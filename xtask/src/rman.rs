@@ -85,7 +85,9 @@ fn corpus(arch: Arch, vmm: Vmm) -> &'static str {
     match (arch, vmm) {
         (Arch::X86_64, Vmm::Bhyve) => "bhyve",
         (Arch::X86_64, Vmm::Qemu) => "qemu-x86_64",
-        (Arch::Aarch64 | Arch::Riscv64, _) => "qemu-aarch64",
+        (Arch::Aarch64, _) => "qemu-aarch64",
+        // Not recorded: `verdict` says so and leaves the comparison out.
+        (Arch::Riscv64, _) => "qemu-riscv64",
     }
 }
 
