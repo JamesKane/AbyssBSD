@@ -87,11 +87,11 @@ macro_rules! widths {
         impl Width for $t {
             unsafe fn read(p: *const Self) -> Self {
                 // SAFETY: per the caller's contract.
-                unsafe { p.read_volatile() }
+                unsafe { arch_io::read(p) }
             }
             unsafe fn write(p: *mut Self, v: Self) {
                 // SAFETY: per the caller's contract.
-                unsafe { p.write_volatile(v) }
+                unsafe { arch_io::write(p, v) }
             }
         }
     )*};

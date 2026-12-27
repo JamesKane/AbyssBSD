@@ -35,7 +35,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     }
     let vmm = match arch {
         Arch::X86_64 => Vmm::Bhyve,
-        Arch::Aarch64 => Vmm::Qemu,
+        Arch::Aarch64 | Arch::Riscv64 => Vmm::Qemu,
     };
     if qemu::skip_test("install-test", vmm, arch) {
         return Ok(());
@@ -375,6 +375,7 @@ fn check_facts(facts: &str, t: &OverSsh<'_>) -> Result<()> {
     let want = match t.arch {
         Arch::X86_64 => "amd64",
         Arch::Aarch64 => "aarch64",
+        Arch::Riscv64 => "riscv64",
     };
     if one("arch") != want {
         return Err(format!("the machine is {}, not {want}", one("arch")).into());

@@ -42,6 +42,8 @@ use abi::errno::Errno;
 use abi::event::{EV_EOF, EVFILT_READ, POLLHUP, POLLIN, POLLOUT, POLLRDNORM, POLLWRNORM};
 use abi::fcntl::{FREAD, FWRITE};
 use abi::hidraw::*;
+use abi::ioctl::{FIOASYNC, FIONBIO, TIOCSPGRP};
+use abi::signal::SIGIO;
 use abi::usb::UsbGenDescriptor;
 use bus::{AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason};
 use devtree::ids::HidId;
@@ -142,6 +144,8 @@ struct State {
     queue: VecDeque<Vec<u8>>,
     immed: bool,
     uhid: bool,
+    /// The process that asked for `SIGIO` (`sc_async`): nobody can name another.
+    sigio: Option<Arc<dyn vfs::event::sigio::Owner>>,
 }
 
 /// One `hidraw` device.
@@ -159,15 +163,19 @@ struct Raw {
 impl Raw {
     /// `hidraw_intr`: a report queued unless the queue is full.
     fn intr(&self, report: &[u8]) {
-        {
+        let sigio = {
             let mut st = self.state.lock();
             if !st.open || st.queue.len() >= HIDRAW_BUFFER_SIZE - 1 {
                 return;
             }
             st.queue.push_back(report.to_vec());
-        }
+            st.sigio.clone()
+        };
         self.wait.wake_all();
         self.notify.notify(0);
+        if let Some(p) = sigio {
+            p.signal(SIGIO, false);
+        }
     }
 
     fn largest(&self) -> usize {
@@ -261,6 +269,10 @@ impl Drop for Open {
     }
 }
 
+fn int(arg: &[u8]) -> i32 {
+    arg.first_chunk().map_or(0, |b| i32::from_ne_bytes(*b))
+}
+
 fn fill(dst: &mut [u8], s: &str) {
     let n = s.len().min(dst.len().saturating_sub(1));
     dst[..n].copy_from_slice(&s.as_bytes()[..n]);
@@ -291,7 +303,32 @@ impl Open {
         let writable = fflag & FWRITE != 0;
         let data = raw.child.bus_data();
         match cmd {
-            abi::ioctl::FIONBIO => return Ok(0),
+            FIONBIO => return Ok(0),
+            FIOASYNC => {
+                let new = if int(arg) != 0 {
+                    vfs::event::sigio::caller()
+                } else {
+                    None
+                };
+                let mut st = raw.state.lock();
+                // One that has exited no longer holds it.
+                if new.is_some() && st.sigio.as_ref().is_some_and(|p| p.id() != 0) {
+                    return Err(Errno::EBUSY);
+                }
+                let old = core::mem::replace(&mut st.sigio, new);
+                drop(st);
+                drop(old);
+                return Ok(0);
+            }
+            TIOCSPGRP => {
+                let to = raw.state.lock().sigio.clone();
+                let group = to.map_or(0, |p| p.group());
+                return match group {
+                    0 => Err(Errno::EINVAL),
+                    g if g != int(arg) => Err(Errno::EPERM),
+                    _ => Ok(0),
+                };
+            }
             HIDRAW_GET_REPORT_DESC => {
                 if data.raw.is_empty() {
                     return Err(Errno::EOPNOTSUPP);

@@ -39,7 +39,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
 use abi::errno::Errno;
 use abi::evdev::*;
-use abi::ioctl::{FIOASYNC, FIOGETOWN, FIONBIO, FIONREAD, FIOSETOWN, param_len};
+use abi::ioctl::{FIONBIO, FIONREAD, param_len};
 use abi::time::{Timeval, clock};
 use sched::{Sleepable, WaitQueue};
 use sync::{Once, SpinLock};
@@ -1115,12 +1115,11 @@ impl CharDevice for Open {
         if c.revoked.load(Ordering::Acquire) {
             return Err(Errno::ENODEV);
         }
+        if let Some(r) = c.notify.sigio_ioctl(None, req, arg, None) {
+            return r.map(|()| 0);
+        }
         match req {
-            FIONBIO | FIOASYNC | FIOSETOWN => return Ok(0),
-            FIOGETOWN => {
-                put(arg, &0i32.to_ne_bytes());
-                return Ok(0);
-            }
+            FIONBIO => return Ok(0),
             FIONREAD => {
                 let n = c.ring.lock().len() * EVENT_SIZE;
                 put(arg, &i32::try_from(n).unwrap_or(i32::MAX).to_ne_bytes());

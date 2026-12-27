@@ -1,5 +1,4 @@
 # path	digest	sites	reviewed at	reviewed by
-arch/aarch64/mem/src/lib.rs	db6dc29b57fc1457	20	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/backtrace.rs	768ec677b3430d0f	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/cache.rs	578ae90924f5395d	15	1e3fe743+	the change's author (Claude Opus 5.6), reading; tested
 arch/aarch64/src/clock.rs	7d493df7ee9ef795	4	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
@@ -16,10 +15,28 @@ arch/aarch64/src/smp.rs	223bb30f679c86b3	8	c5d87e23+	a review agent (Claude Opus
 arch/aarch64/src/trap.rs	c160f77b2ed51811	10	4ebefe6e+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fix by the author, tested, not reviewed again
 arch/aarch64/src/user.rs	158b7155d4f65617	39	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 arch/hal/src/fpstate.rs	db4622689df19b0c	1	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
-arch/hal/src/lib.rs	5ace773927278250	58	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+arch/hal/src/lib.rs	98acf01e4803c154	61	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
 arch/hal/src/mmu.rs	23cc7799f33381d2	9	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 arch/hal/src/uaccess.rs	d1139e40b275ed16	7	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
-arch/setjmp/src/lib.rs	9c4feab7c359ef04	2	3dd1b3d4+	review agent (Claude Sonnet 5.5), reading only
+arch/io/src/lib.rs	aa1d7729837c872a	3	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
+arch/mem/src/lib.rs	07dff144ec54e322	26	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/loader/src/lib.rs	4b87c76fb1a00cb3	5	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/backtrace.rs	98b7eac0f7f213cf	2	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/clock.rs	0004a4609b6c28dc	2	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/context.rs	f7af53f1bfb0da3f	3	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/cpu.rs	01df6c8ba8f554ca	18	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/crypto.rs	48b813716de3ba1a	2	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/entry.rs	c9e7f89426c09174	4	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/fixup.rs	1209892804b73c4a	7	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/fpu.rs	acce305c5dc1954f	9	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/imsic.rs	09a0fff99bf16638	4	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/lib.rs	a9ef3a9fc048d7bd	40	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/mmu.rs	47f3375d29085a59	15	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/sbi.rs	ada4c5d52931d7c0	11	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/smp.rs	c8ff75f1a766b7f0	2	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/trap.rs	0a5f4e5a4de04211	10	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/riscv64/src/user.rs	9cad63247f02d427	22	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+arch/setjmp/src/lib.rs	340a2d6cc6f88c94	3	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
 arch/x86_64/mem/src/lib.rs	721ff427e70e3261	16	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/x86_64/src/apic.rs	39617c700229cd8c	18	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 arch/x86_64/src/backtrace.rs	053198a8e742344b	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -39,16 +56,16 @@ arch/x86_64/src/trap.rs	3b2ab83d1400979e	24	44cca3ac+	a review agent (Claude Opu
 arch/x86_64/src/user.rs	674a78a7d7f7596d	39	44cca3ac+	a review agent (Claude Opus 5.6), reading only, two rounds of the uncommitted change, the second covering the fixes of the first; only comments changed after it
 boot/efi/src/devpath.rs	880ea983897f3073	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/efi/src/file.rs	8f3a65bcda5281be	10	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-boot/efi/src/lib.rs	2900e9e01f56bab1	43	24aa199e+	the change's author (Claude Opus 5.5), reading; tested
-boot/efi/src/raw.rs	7f9d9b5a532f6e88	6	24aa199e+	the change's author (Claude Opus 5.5), reading; tested
+boot/efi/src/lib.rs	2a6b46125b9faa98	45	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+boot/efi/src/raw.rs	e259c297008e89d5	6	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
 boot/efi/src/tests.rs	3ec4724d07229209	18	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/devices.rs	81ed885bae5315f8	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/handoff.rs	a230b82365780d92	3	24aa199e+	the change's author (Claude Opus 5.5), reading; tested
 boot/loader-efi/src/heap.rs	35283b523812676b	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/kernel.rs	ee00582107493b63	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/logring.rs	5259657e5fe21864	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-boot/loader-efi/src/main.rs	9c487d3b1300f619	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-boot/loader-efi/src/paging.rs	fddb3007ebcfe55f	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+boot/loader-efi/src/main.rs	c2a3d2ea24c43f55	6	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
+boot/loader-efi/src/paging.rs	5182a0de2c66e16b	3	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
 boot/loader-efi/src/rng.rs	fb77b0c4e6f9ce18	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/smbios.rs	ed6277bb0cb54d09	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/tests.rs	ebf04ec5ddb5ad7b	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -67,7 +84,7 @@ drivers/iommu/smmu/src/tests_dma.rs	fce53988cb20490d	4	46646038+	review agents (
 drivers/time/rx8803/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/usb/rts5453/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/acpi.rs	9c382cc18510ed8c	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/acpi_bus.rs	fbba7007b473e695	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/acpi_bus.rs	916a92d3271dd1d7	6	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
 kernel/src/acting.rs	1708095b538d5365	1	efcc6945+	review agent (Claude Opus 5.6), reading only; fixes by the lead, tested
 kernel/src/aio.rs	9022d86590da0f25	4	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/beep.rs	d204decf53f83a6f	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -79,7 +96,7 @@ kernel/src/devctl.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.
 kernel/src/devices.rs	bd1f4214ead8f063	1	edda2269+	the change's author (Claude Opus 5.6), reading; tested
 kernel/src/devstat.rs	5f750336c51ed530	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/exports.rs	bc4ce34ef78775d9	38	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
-kernel/src/firmware.rs	6a5a0578284c584c	11	05e63e8c+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+kernel/src/firmware.rs	13c8b3fce5b82552	11	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
 kernel/src/firmware_call.rs	dcfdbace5256a556	5	c5d87e23+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/fs/cd9660.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/fs/devfs.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -95,6 +112,7 @@ kernel/src/hwpstate_amd.rs	7b6ae4fef3660f53	6	60aa0d0e+	author's self-review (Cl
 kernel/src/hwpstate_intel.rs	ba73c12ce6694fbd	2	60aa0d0e+	author's self-review (Claude Opus 5.6)
 kernel/src/intc/aarch64.rs	687476b3261ef372	4	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/intc/mod.rs	f8d5ba553c2ebd32	1	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+kernel/src/intc/riscv64.rs	813ae0dd6d6bec65	3	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
 kernel/src/intc/x86_64.rs	57453d3be5e5026d	6	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/its.rs	45c3741db4220eea	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/kinfo/file.rs	1dcb7fcc4090e725	4	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
@@ -115,13 +133,13 @@ kernel/src/mm/isolation.rs	804e8d770131d6db	2	44cca3ac+	a review agent (Claude O
 kernel/src/mm/kmem.rs	71a58d1bfda5a6fa	4	171f7120+	ninth review agent (Claude Sonnet 5.5); its fixes by the lead, tested
 kernel/src/mm/mod.rs	5a4c8bded1f7aa41	15	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested
 kernel/src/mm/pageout.rs	1c39a8fcb3417635	3	dcd8712b	review agent (Claude Sonnet 5.5), reading only, two rounds of the uncommitted step; fixes by the lead, tested, not all reviewed again
-kernel/src/mm/space.rs	2aa8cdf445bad2e8	14	5b6c8924+	the change's author (Claude Opus 5.6), reading; host and user tests
+kernel/src/mm/space.rs	b67a234fbf240593	14	6e33af5e+	the change's author (Claude Opus 5.6), reading; user tests on both architectures
 kernel/src/net/bpf.rs	941067786e6261cf	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/net/sysctl.rs	3a608fc277a8fb95	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/panic.rs	b8716a11562f864d	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/pci.rs	78fc250cadc5c55d	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/pciio.rs	4331377bce5eef05	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/power.rs	401ac90121af1d09	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/pciio.rs	bcc2ed7699cd2e7d	2	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
+kernel/src/power.rs	7ead0d138264c0a5	3	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
 kernel/src/proc.rs	fa9536295232a1cc	12	8fa88e27+	the change's author (Claude Opus 5.6), reading the two new sites only; tested
 kernel/src/prof.rs	c41594b2c758649b	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/ptrace.rs	6255a2bb81ba1024	15	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
@@ -130,11 +148,12 @@ kernel/src/shared_page.rs	3498bda6f5390bc9	8	f41dd938+	a review agent (Claude Op
 kernel/src/signal/mod.rs	c03a108cf5df3dfb	16	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/smp/aarch64.rs	9790d6c3f66321eb	4	e299eb51+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/smp/mod.rs	e800320b79299eee	4	e299eb51+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+kernel/src/smp/riscv64.rs	6479a85141d91831	1	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
 kernel/src/smp/x86_64.rs	aaf98875b1d88b92	3	44cca3ac+	a review agent (Claude Opus 5.6), reading only, two rounds of the uncommitted change, the second covering the fixes of the first; only comments changed after it
 kernel/src/softclock.rs	2c242e0109d081fa	12	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/sound.rs	0835c5fc5e522ac9	2	93ad5ccd	session lead (Claude Opus 5.6), two sites
 kernel/src/statclock.rs	c643ac1afdd56f71	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/stress.rs	3708c721dace54d0	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/stress.rs	22570e9c3e0b4c54	3	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
 kernel/src/swap.rs	012dbf5623ed0a83	3	82a2acdf+	tenth review agent, two rounds; fixes by the lead, tested
 kernel/src/symbols.rs	6d36162a4760ca16	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/event.rs	e745cb5720068d75	7	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
@@ -143,7 +162,7 @@ kernel/src/syscall/kld.rs	dccf56277f9d7fa6	1	6cbac53a	review agent (Claude Sonne
 kernel/src/syscall/misc.rs	6a2dfe3a821370e7	2	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/syscall/mod.rs	a8c7a8eee7d57f9f	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/syscall/path.rs	90383cdd0043c352	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/tests.rs	a1488f19fca73799	55	c7e31061+	review agent (Claude Opus 5.6), reading only, of the X17 tail's a_gpu_that_does_not_stop_is_kept
+kernel/src/tests.rs	983e1298f3943f57	57	0b32ad80+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, not reviewed again
 kernel/src/threads.rs	8a29d146d8b2a3cf	4	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/time.rs	39106e985aa2de00	19	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/timers.rs	17f74f90381a0cf5	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -156,8 +175,8 @@ kernel/src/vtcons.rs	acb2cb69a26c0911	1	46646038+	review agents (Claude Fable 5.
 lib/base/export/src/lib.rs	6c2d6c5029b016b5	4	49917b56	review agent (Claude Sonnet 5.5), two rounds; its fixes read by the lead
 lib/base/ktest/src/lib.rs	6887811e3af434a4	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 lib/base/plain/src/lib.rs	25995b2e775f4db7	9	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
-lib/base/regs/src/block.rs	18cbcd37515ae24e	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-lib/base/regs/src/lib.rs	31837123be2519c8	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+lib/base/regs/src/block.rs	3d74455c89b213f4	5	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
+lib/base/regs/src/lib.rs	5c7400883f9e2c70	11	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
 lib/base/regs/src/shared.rs	4427369d96b09cc1	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 modules/fusefs/src/file/data.rs	0835c5fc5e522ac9	2	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 modules/fusefs/src/kernel.rs	2208a353beb76f07	4	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
@@ -251,8 +270,8 @@ sys/net/src/link_tests.rs	cac51bde3707952d	1	46646038+	review agents (Claude Fab
 sys/net/src/rtsock.rs	ce0f9130365f834a	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/net/src/tests.rs	cac51bde3707952d	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/net/src/view.rs	875a24b3d0e82777	3	3cb9b2a4+	review agent (Claude Opus 5.6), reading only; its two findings fixed and tested by the lead
-sys/pci/src/config.rs	0f558d0587a516bd	7	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-sys/pci/src/msi.rs	51c254c18634ead9	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/pci/src/config.rs	28107880d13e4da9	7	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
+sys/pci/src/msi.rs	689899166340ee9e	3	0b32ad80+	the change's author (Claude Opus 5.6), reading: volatile accesses through arch/io
 sys/pci/src/tests.rs	6428d5da11d65b21	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/sched/src/context.rs	0916327e18390cf1	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/sched/src/fpu.rs	bb9acc946a4079b3	15	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again

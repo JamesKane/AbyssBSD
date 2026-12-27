@@ -71,6 +71,8 @@ unsafe impl Sync for Utsname {}
 const MACHINE: &core::ffi::CStr = c"amd64";
 #[cfg(target_arch = "aarch64")]
 const MACHINE: &core::ffi::CStr = c"arm64";
+#[cfg(target_arch = "riscv64")]
+const MACHINE: &core::ffi::CStr = c"riscv";
 
 /// The system a pool's history and labels name: FreeBSD, as `uname -s` says.
 static UTSNAME: Utsname = Utsname {

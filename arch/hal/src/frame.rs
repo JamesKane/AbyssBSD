@@ -27,9 +27,8 @@ pub trait UserFrame: Copy + Default {
     /// the call's real number.
     const INDIRECT_REG_ARGS: usize;
 
-    /// Whether [`Self::set_step`] can. The kernel does not build where it
-    /// cannot yet: `PT_STEP` would have to fail (riscv's
-    /// `ptrace_single_step` returns `EOPNOTSUPP`).
+    /// Whether [`Self::set_step`] can. Where it cannot, `PT_STEP` and its
+    /// like fail with `EOPNOTSUPP` (riscv's `ptrace_single_step`).
     const CAN_STEP: bool;
 
     /// Whether `sigreturn` leaves the thread in no system call, which its

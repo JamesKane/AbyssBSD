@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `memcpy` and `memset` for the arm64 kernel, replacing the
+//! `memcpy` and `memset` for the arm64 and riscv64 kernels, replacing the
 //! `compiler_builtins` ones (which are weak).
 //!
 //! Those move one 8-byte word per loop iteration. Signal frames, contexts,
 //! FPU images, and the kernel's structures are copied all the time, and on
 //! the Orange Pi 6 Plus `memcpy` was a quarter of a signal's delivery. Here
 //! the bulk of a copy or a fill is 64 bytes per iteration, as four pairs
-//! of general registers (`LDP`/`STP`): the kernel is soft-float, and the
-//! FP/SIMD registers are the user's.
+//! of general registers (arm64's `LDP`/`STP`): the kernel is soft-float, and
+//! the FP/SIMD registers are the user's.
 //!
 //! Like the generic versions, these make no unaligned access, so they are
 //! safe on Device memory (a driver may copy into a shared-memory mailbox):
@@ -107,8 +107,87 @@ mod mv {
     }
 }
 
+/// RISC-V's: the same, with single words for the pairs it does not have.
+#[cfg(target_arch = "riscv64")]
+mod mv {
+    use core::arch::asm;
+
+    #[inline(always)]
+    pub(crate) unsafe fn ld1(p: *const u8) -> u8 {
+        let v: u64;
+        // SAFETY: the caller's contract.
+        unsafe {
+            asm!("lbu {v}, 0({p})", p = in(reg) p, v = out(reg) v, options(nostack, readonly, preserves_flags))
+        };
+        v.to_le_bytes()[0]
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn st1(p: *mut u8, v: u8) {
+        // SAFETY: the caller's contract.
+        unsafe {
+            asm!("sb {v}, 0({p})", p = in(reg) p, v = in(reg) u64::from(v), options(nostack, preserves_flags))
+        };
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn ld8(p: *const u8) -> u64 {
+        let v;
+        // SAFETY: the caller's contract.
+        unsafe {
+            asm!("ld {v}, 0({p})", p = in(reg) p, v = out(reg) v, options(nostack, readonly, preserves_flags))
+        };
+        v
+    }
+
+    #[inline(always)]
+    pub(crate) unsafe fn st8(p: *mut u8, v: u64) {
+        // SAFETY: the caller's contract.
+        unsafe {
+            asm!("sd {v}, 0({p})", p = in(reg) p, v = in(reg) v, options(nostack, preserves_flags))
+        };
+    }
+
+    /// 64 bytes from `s` to `d`, both 8-byte aligned.
+    #[inline(always)]
+    pub(crate) unsafe fn copy64(d: *mut u8, s: *const u8) {
+        // SAFETY: the caller's contract.
+        unsafe {
+            asm!(
+                "ld {a}, 0({s})", "ld {b}, 8({s})",
+                "ld {c}, 16({s})", "ld {e}, 24({s})",
+                "sd {a}, 0({d})", "sd {b}, 8({d})",
+                "sd {c}, 16({d})", "sd {e}, 24({d})",
+                "ld {a}, 32({s})", "ld {b}, 40({s})",
+                "ld {c}, 48({s})", "ld {e}, 56({s})",
+                "sd {a}, 32({d})", "sd {b}, 40({d})",
+                "sd {c}, 48({d})", "sd {e}, 56({d})",
+                s = in(reg) s, d = in(reg) d,
+                a = out(reg) _, b = out(reg) _, c = out(reg) _, e = out(reg) _,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+
+    /// `w` into the 64 bytes at `d`, 8-byte aligned.
+    #[inline(always)]
+    pub(crate) unsafe fn fill64(d: *mut u8, w: u64) {
+        // SAFETY: the caller's contract.
+        unsafe {
+            asm!(
+                "sd {w}, 0({d})", "sd {w}, 8({d})",
+                "sd {w}, 16({d})", "sd {w}, 24({d})",
+                "sd {w}, 32({d})", "sd {w}, 40({d})",
+                "sd {w}, 48({d})", "sd {w}, 56({d})",
+                d = in(reg) d, w = in(reg) w,
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+}
+
 /// The same moves for host tests, checking the alignment each promises.
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(any(target_arch = "aarch64", target_arch = "riscv64")))]
 mod mv {
     pub(crate) unsafe fn ld1(p: *const u8) -> u8 {
         // SAFETY: the caller's contract.
@@ -158,7 +237,13 @@ fn head(d: *const u8, n: usize) -> usize {
 ///
 /// `src..src + n` is readable, `dst..dst + n` writable, and they do not
 /// overlap.
-#[cfg_attr(all(target_os = "none", target_arch = "aarch64"), unsafe(no_mangle))]
+#[cfg_attr(
+    all(
+        target_os = "none",
+        any(target_arch = "aarch64", target_arch = "riscv64")
+    ),
+    unsafe(no_mangle)
+)]
 pub unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     let (mut d, mut s) = (dst.cast::<u8>(), src.cast::<u8>());
     let mut n = n;
@@ -214,7 +299,13 @@ pub unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) 
 /// # Safety
 ///
 /// `dst..dst + n` is writable.
-#[cfg_attr(all(target_os = "none", target_arch = "aarch64"), unsafe(no_mangle))]
+#[cfg_attr(
+    all(
+        target_os = "none",
+        any(target_arch = "aarch64", target_arch = "riscv64")
+    ),
+    unsafe(no_mangle)
+)]
 pub unsafe extern "C" fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void {
     let mut d = dst.cast::<u8>();
     let mut n = n;

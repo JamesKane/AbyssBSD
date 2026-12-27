@@ -352,3 +352,72 @@ fn survives_corruption() {
         .0;
     torture(*b"APIC", 6, &arm);
 }
+
+#[test]
+fn riscv_controllers() {
+    let rintc = |hart: u64, uid: u32, flags: u32| {
+        B::new()
+            .u8(1)
+            .u8(0)
+            .u32(flags)
+            .u64(hart)
+            .u32(uid)
+            .u32(0)
+            .u64(0x2800_0000 + (hart << 12))
+            .u32(0x1000)
+    };
+    let body = header(0, 0)
+        .entry(24, &rintc(0, 0, 1))
+        .entry(24, &rintc(5, 1, 0))
+        .entry(
+            25,
+            &B::new()
+                .u16(1)
+                .u32(0)
+                .u16(255)
+                .u16(0)
+                .u8(0)
+                .u8(3)
+                .u8(1)
+                .u8(24),
+        )
+        .entry(
+            26,
+            &B::new()
+                .u8(1)
+                .u8(2)
+                .u32(0)
+                .u64(0)
+                .u16(0)
+                .u16(96)
+                .u32(32)
+                .u64(0xd00_0000)
+                .u32(0x8000),
+        )
+        .0;
+    let m = one(*b"APIC", 7, &body);
+    let t = parse(&Sdt::read(&&m, 0).unwrap()).unwrap();
+    let cpus: Vec<_> = t.cpus().collect();
+    assert_eq!(cpus[0].hw_id, HwId::Hart(0));
+    assert_eq!((cpus[1].hw_id, cpus[1].enabled), (HwId::Hart(5), false));
+    assert_eq!(t.enabled_cpu_count(), 1);
+    let e: Vec<_> = t.entries().map(Result::unwrap).collect();
+    let MadtEntry::RiscvIntc(r) = e[1] else {
+        panic!("{:?}", e[1]);
+    };
+    assert_eq!((r.imsic_base, r.imsic_size), (0x2800_5000, 0x1000));
+    let MadtEntry::Imsic(i) = e[2] else {
+        panic!("{:?}", e[2]);
+    };
+    assert_eq!(
+        (i.identities, i.hart_index_bits, i.group_index_bits),
+        (255, 3, 1)
+    );
+    assert_eq!(i.group_index_shift, 24);
+    let MadtEntry::Aplic(a) = e[3] else {
+        panic!("{:?}", e[3]);
+    };
+    assert_eq!((a.id, a.sources, a.gsi_base), (2, 96, 32));
+    assert_eq!((a.physical_base, a.size), (0xd00_0000, 0x8000));
+    torture(*b"APIC", 7, &body);
+}

@@ -10,8 +10,12 @@ management or cloud APIs (§1.2). It is a personality beside [linuxulator.md](li
 It covers the kernel personality (Mach ports and traps, XNU system calls, commpage, `ulock`, `workqueue`,
 `IOSurface`), the user runtime (Mach-O, `dyld`, language runtimes, `libSystem`, `libdispatch`, Metal over Vulkan,
 Foundation, AppKit, audio, controllers), the toolchain and SDK, and immutable runtime bundles. References: Apple's
-published interfaces, Otorongo (`desktop/otorongo/README.md`) and its personality bridge
-(`desktop/otorongo/docs/PERSONALITY-BRIDGE.md`).
+published interfaces, Otorongo (`desktop/otorongo/README.md`) and its two designs for this
+(`desktop/otorongo/docs/designs/macos-personality.md`, `desktop/otorongo/docs/designs/objective-c.md`), and the
+application survey: the imports of fourteen macOS programs (eight games, a Chromium browser and five other
+applications), with what the games and the browser do when run on a Mac
+(`~/Projects/OS/KaneBSD/docs/research/darwin-app-survey.md`). Its counts are minimums: an import list has no
+Objective-C method and no symbol looked up at run time.
 
 > [!IMPORTANT]
 > Linux has POSIX, ELF and Mesa; Windows has DXVK, vkd3d-proton, FAudio and decades of Win32 work. **macOS GUI
@@ -34,9 +38,9 @@ published interfaces, Otorongo (`desktop/otorongo/README.md`) and its personalit
 | G3 | No cost to FreeBSD processes: `Abi::Darwin64` behind `feature = "darwin64"` |
 | G4 | Games first (the small Cocoa, CoreAudio, GameController and Metal surface of Unity, Unreal, Godot, SDL, Feral/Aspyr ports), then the wider Cocoa surface (§7.1). This is an order, not a scope limit |
 | G5 | Immutable versioned bundles and per-app jails for `.app` bundles, as [windows-games.md](windows-games.md) §8 |
-| G6 | BSD-2-Clause for AbyssBSD code: Rust for kernel, loader and services; Swift for frameworks from Otorongo (§7.3); assembly, C or Objective-C where the Apple ABI demands. Anything beyond Rust and approved Swift needs a decision. No GPL source. Apache-2.0 and APSL-2.0 upstream components need a policy decision (§8) |
+| G6 | BSD-2-Clause for AbyssBSD code: Rust for kernel, loader and services. The frameworks from Otorongo are Objective-C and C (Foundation, CoreFoundation, AppKit) and Swift behind C interfaces (CoreGraphics, the text engine) (§7.3); assembly where the Apple ABI demands. Any other language needs a decision. No GPL source. Apache-2.0 and APSL-2.0 upstream components need a policy decision (§8) |
 | G7 | No silent stubs: unimplemented traps, syscalls and selectors fail and log once (`crate::firstuse`) |
-| G8 | Cocoa development on device (edit, build, ad hoc sign, run, debug, test) with no Mac or Apple account, producing macOS 14 Mach-O. Otorongo's native Swift build is a second, earlier path (§5.4) |
+| G8 | Cocoa development on device (edit, build, ad hoc sign, run, debug, test) with no Mac or Apple account, producing macOS 14 Mach-O. Otorongo's native Objective-C build is a second, earlier path (§5.4) |
 | G9 | C, C++, Objective-C(++) and Swift as peers, mixed targets included, at run and build time |
 | G10 | Follow the retired release, not the current one (§1.3): a target that stopped changing can be finished |
 
@@ -58,6 +62,16 @@ with the real API's "unavailable" or "signed out" result where one exists, else 
 Nothing reports a purchase, entitlement or sync as successful. The exclusion covers only Apple's mechanisms: a
 third party's protection or online service is ordinary application code, neither excluded nor promised.
 
+#### Frameworks present by name
+
+A program that links a framework outright does not start without it, even where it never calls it. The surveyed
+programs link these so: GameKit, StoreKit, MultipeerConnectivity, MetalFX, MetricKit, ForceFeedback, WebKit, and in
+Chromium's case about sixty libraries (printing, passkeys, Bluetooth, text recognition). So a framework that is
+excluded, deferred or not yet built still has a bundle entry with the classes and symbols the reference
+applications import, under the rule above: Apple's own "not available" answer where one exists, else a failure
+that names the call. The bundle's manifest lists each framework as present, present by name, or absent. These
+entries are needed from tier 1 (§7.1), before the framework they stand for.
+
 #### Other non-goals
 
 | Excluded | Detail |
@@ -71,7 +85,8 @@ third party's protection or online service is ordinary application code, neither
 
 #### Deferred (not excluded, not yet scheduled)
 
-SwiftUI (§10 Q8), WebKit, a local Keychain (many applications need it; Touch ID is separate), MetalFX.
+SwiftUI (§10 Q8), a local Keychain (many applications need it; Touch ID is separate), MetalFX. WebKit is to be
+reevaluated (§7.4).
 
 ### 1.3 Target Release Policy
 
@@ -89,6 +104,8 @@ SwiftUI (§10 Q8), WebKit, a local Keychain (many applications need it; Touch ID
   (rebuilding from textual interfaces is untested).
 - When Apple stops servicing macOS 15 (third parties estimate autumn 2027), moving is a deliberate decision with
   an API gap survey and a new bundle. Old bundles stay for rollback.
+- Of the surveyed programs, Baldur's Gate 3 asks for macOS 11 and the five applications for 13 or older.
+  Cyberpunk 2077 asks for 15.5, above the ceiling (§10 Q13).
 
 ---
 
@@ -185,6 +202,11 @@ Apple Silicon uses 16 KiB pages, AbyssBSD `aarch64` 4 KiB. This direction is tra
 1. Report `vm_page_size = 16384`, `vm_page_shift = 14` in the commpage and `hw.pagesize`.
 2. Round all Darwin `mmap` and `mach_vm_allocate/protect/deallocate` ranges to 16 KiB.
 3. Enforce 16 KiB segment alignment in `dyld`.
+4. Give a file mapping zeros from the end of the file to the next 16 KiB boundary, where a 4 KiB mapping raises
+   `SIGBUS`. In a shared mapping those zeros are part of a page every mapper sees, so one process's write there is
+   read by another. Who owns that tail, that FreeBSD processes never see it, and what truncation does to it need a
+   design in `sys/vm`.
+5. Report in 16 KiB pages wherever a call counts pages (`mincore`, `task_info`, `mach_vm_region`).
 
 ### 4.3 System Call Placement (Kernel vs. Reflected)
 
@@ -193,8 +215,19 @@ As [windows-games.md](windows-games.md) §4.3, recorded in `lib/darwin-abi`:
 | Placement | Calls |
 |---|---|
 | Kernel | `mach_msg`/`mach_msg2`, port, task, thread and VM traps, `ulock_wait`/`wake`, `kevent64`/`kevent_qos`, `workqueue`, BSD file, socket and process calls, `IOSurface` ioctls |
-| Reflected to `libdarwinrt.so` | Exotic `sysctl`s, `csops`, `necp` and `sandbox_ms` (Seatbelt) stubs |
+| Reflected to `libdarwinrt.so` | Exotic `sysctl`s, `csops`, `necp` |
+| Open | The sandbox (§10 Q14) |
 | Unimplemented | `ENOSYS` / `KERN_NOT_SUPPORTED`, logged once |
+
+**Calls made past `libSystem`.** Some programs make system calls through `syscall()` or an instruction of their
+own: Baldur's Gate 3 calls number 286 from its physics library as each thread starts, and Cyberpunk 2077 imports
+`syscall`. So XNU's public numbers keep their meaning and answer as macOS does, also where our `libSystem` would
+not use them.
+
+**The sandbox.** Chromium compiles rules in Apple's sandbox language (`sandbox_compile_string`, `sandbox_apply`),
+applies them to its own processes and passes extensions between them; an Electron application shares that code.
+Such a program runs with `--no-sandbox`, which is a test and not a browser for use. A real sandbox is a policy a
+process puts on itself, with a compiler for the rule language in the bundle, and rules that name files by path.
 
 ### 4.4 `sys/mach`: In-Kernel Mach Microkernel Primitives
 
@@ -206,19 +239,50 @@ A host-testable crate, sibling to `sys/ntobj`:
 | IPC space and ports | Per-task name table; rights `SEND`, `SEND_ONCE`, `RECEIVE`, `DEAD_NAME`, `PORT_SET`; reference counts, `MACH_NOTIFY_DEAD_NAME`, kernel-enforced transfer |
 | `mach_msg`, `mach_msg2` | Queues with inline payloads, port descriptors, out-of-line memory (copy-on-write VM slices), audit trailers |
 | Semaphores, clocks | `semaphore_wait`/`signal` on `sys/sched` queues; `mach_wait_until` on kernel timers |
+| Exceptions | A fault becomes a message to the exception port and the thread waits for the reply, in the faulting process too: crash reporters use this |
+
+**Semaphores come first, and are measured.** Baldur's Gate 3 keeps most of its threads in `semaphore_wait` and
+`semaphore_timedwait`, and all but two of the surveyed arm64 programs import them. A wait or a signal pays nothing
+that a message needs, and is measured beside `sys/umtx`. Of the eight games three import `mach_msg`; Chromium uses
+ports as its own transport (port sets, notifications, memory entries, `bootstrap_check_in`), so it needs all of
+this crate.
+
+**Out-of-line memory from a shared mapping** cannot use fork's copy-on-write, which would make the sender's own
+mapping private and cut it off from what it shares. Private memory is copied on write; pages of shared memory are
+copied when the message is sent.
 
 ### 4.5 XNU BSD Subsystem Mapping
 
 | XNU primitive | Backing | Notes |
 |---|---|---|
-| `__ulock_wait`/`wake` | `sys/umtx` | Direct match (`UL_COMPARE_AND_WAIT`, `UL_UNFAIR_LOCK` with owner PI) |
+| `__ulock_wait`/`wake`, `__ulock_wait2` | `sys/umtx` | Direct match (`UL_COMPARE_AND_WAIT`, `UL_UNFAIR_LOCK` with owner PI). Chromium calls the first two itself, so they are exported and not private to our `libpthread`. Source of the interface: §8 |
+| `os_sync_wait_on_address` and its sisters | `sys/umtx`, in `libSystem` | Where Cyberpunk 2077's main thread waits |
+| `posix_spawn` | `kernel/src/proc.rs` | A system call there. Baldur's Gate 3's bundle program replaces itself with `POSIX_SPAWN_SETEXEC`, picks an ISA with `posix_spawnattr_setbinpref_np`, and finds itself with `proc_pidpath` |
+| `MAP_JIT`, `pthread_jit_write_protect_np` | `sys/vm` | Apple's CPUs make the memory writable for one thread and executable for the others. Ours cannot: the memory is both and the call does nothing, which is weaker and is documented |
+| FSEvents | `sys/vfs`, `sys/event` | Changes anywhere below a directory, for one listener. Chromium, Zed, LM Studio and Affinity Photo import it; `kqueue` and `inotify` watch one directory at a time |
+| Error numbers | `lib/darwin-abi` | 1 to 81 agree with FreeBSD's; later ones differ (`ECANCELED` is 89, `EOPNOTSUPP` is 102 and apart from `ENOTSUP`). Errors also reach programs as data (`SO_ERROR`, a `kevent`), so each such place translates |
 | `kevent64`, `kevent_qos` | `kqueue` | 64-bit udata/ext fields, QoS hints |
-| `bsdthread_*`, `workq_kernreturn` | `UserThread`, `sys/sched` | Kernel-managed worker pool for `libdispatch` |
+| `bsdthread_*`, `workq_kernreturn` | `UserThread`, `sys/sched` | Kernel-managed worker pool for `libdispatch`. `libdispatch` also runs on a thread pool of its own, which serves until this is measured as needed |
 | Commpage (`0x7fffffe00000` x86, `0x0000000fffffc000` arm64) | `shared_page.rs` | Feeds `mach_absolute_time` and CPU capabilities |
 | Case-insensitive paths, `/compat/darwin` | `sys/vfs` | [linuxulator.md](linuxulator.md) §6 and [windows-games.md](windows-games.md) §6 |
 | Extended attributes, `getattrlist` | `sys/vfs` | Resource forks (`com.apple.ResourceFork`), Finder info, birth time |
 | `IOSurface` | `sys/drm`, dma-buf, `shm` | Zero-copy cross-process surfaces |
 | Mach exceptions (`EXC_BAD_ACCESS`, `EXC_CRASH`) | `kernel/src/signal/` | Sent to the exception port if registered, else a BSD signal frame |
+
+### 4.6 What an Application Asks of a Machine
+
+A program uses CPU features without the kernel, so the bundle's manifest names, for each reference application,
+the ISA, the CPU features and the memory it needs.
+
+| Need | Seen in | Consequence |
+|---|---|---|
+| AVX2 on `x86_64`, asked with `CPUID` and `XGETBV` | Baldur's Gate 3, which refuses to start without it | The kernel enables and saves the wide registers per thread, and Darwin's signal frame carries them. The Mac Pro (Late 2013) has no AVX2 |
+| The features of Apple's M1 on `aarch64` (ARMv8.5 with `lse`, `dotprod`, `fullfp16`, `jsconv`, `flagm`, `rcpc`, `sha3` among them), used unasked | Every `arm64` program: it is Apple's compiler default | Every CPU of a board must have them, checked per board before it is promised. QEMU's CPU model for the `aarch64` tests must have them too |
+| Over 7 GB in the main menu | Baldur's Gate 3, Cyberpunk 2077 | Not the OptiPlex 3060 (8 GiB shared with its GPU) |
+| One ISA only | Cyberpunk 2077 and the surveyed Chromium build (Brave) are `arm64` only; four of the games are `x86_64` only | The manifest says so; nothing translates (§1.2) |
+
+Original Sin 2 carries an `x86_64h` (Haswell) slice beside the plain one. The plain slice is always there, so
+slice choice may ignore `x86_64h`.
 
 ---
 
@@ -227,8 +291,12 @@ A host-testable crate, sibling to `sys/ntobj`:
 ### 5.1 Mach-O Parsing & Launch (`lib/macho` + `darwinrun`)
 
 - **`lib/macho`** (host-tested, `no_std`, no `unsafe`): 64-bit and fat headers (picks the host slice),
-  `LC_SEGMENT_64`, `LC_MAIN`, `LC_LOAD_DYLIB`, `LC_LOAD_WEAK_DYLIB`, `LC_RPATH`, `LC_DYLD_CHAINED_FIXUPS`,
-  `LC_DYLD_EXPORTS_TRIE`, `LC_CODE_SIGNATURE` (parsed, not enforced). It rejects `cryptid != 0` as FairPlay, and
+  `LC_SEGMENT_64`, `LC_MAIN` and the older `LC_UNIXTHREAD` (Grim Fandango starts by it), `LC_LOAD_DYLIB`,
+  `LC_LOAD_WEAK_DYLIB`, `LC_RPATH`, both forms of fixups (`LC_DYLD_INFO`, which the five older surveyed games use
+  throughout, and `LC_DYLD_CHAINED_FIXUPS` with `LC_DYLD_EXPORTS_TRIE`, which
+  Chromium and four of the five applications use; Baldur's Gate 3 and Cyberpunk 2077 each need both),
+  `LC_CODE_SIGNATURE` (parsed, not enforced: GOG adds files after signing, so two surveyed games have a bundle
+  signature that does not hold). It rejects `cryptid != 0` as FairPlay, and
   binaries above the ceiling, naming the version needed.
 - **Activation:** the kernel does not parse Mach-O. `imgact_binmisc` sends the magics (`0xFEEDFACF`,
   `0xCFFAEDFE`, `0xCAFEBABE`/`0xBEBAFECA`) to `darwinrun`, which enters `Darwin64` via `procctl`, maps `dyld` as
@@ -242,14 +310,15 @@ A host-testable crate, sibling to `sys/ntobj`:
 |---|---|
 | `libSystem.B.dylib` | Re-exports `libsystem_kernel`, `_c`, `_pthread`, `_malloc`, `_platform`, `libdispatch`, `libdyld`, `libxpc` |
 | `libdispatch` | Apache-2.0 upstream, on `kevent_qos` and `workqueue` |
-| `libobjc.A.dylib` | 64-bit non-fragile ABI: `objc_msgSend` in assembly, tagged pointers, ARC, `__objc_classlist`/`__objc_selrefs`, weak references, `@autoreleasepool` |
+| `libobjc.A.dylib` | 64-bit non-fragile ABI: `objc_msgSend` in assembly, tagged pointers, ARC, `__objc_classlist`/`__objc_selrefs`, weak references, `@autoreleasepool`. The surveyed programs import about 95 of its entry points: message sends, reference counting, exceptions, properties, associated objects, class creation. Every framework of §7.3 runs on it, so its source (§10 Q1) gates them all |
 | Swift runtime, standard library, concurrency | Apache-2.0 with Runtime Library Exception. Apps expect the ABI-stable Swift 5 runtime: `__swift5_types`, `__swift5_proto`, witness tables, calling conventions, ObjC interop. Apple-framework overlays are separate work, only as complete as the frameworks; unpublished ones must be written |
 | C++ (`libc++`, `libc++abi`, `libunwind`, `compiler-rt`) | LLVM, built to the Darwin ABI. Unwinding handles compact unwind and DWARF; C++ and ObjC exceptions cross each other |
 | `darwinlaunchd` | Per-session Mach bootstrap registry (`bootstrap_look_up`/`register`) for WindowServer, CoreAudio, `notifyd`, XPC. Off the IPC hot path, like `ntsessd` |
 
 Otorongo already runs a session name service (`bootstrapd`) and designs pasteboard, notification and launch
 services. Its proposed default, adopted as the recommendation, is one set of services per session, with
-`darwinlaunchd` bridging Mach-O clients (`desktop/otorongo/docs/design/SERVICES-IPC-BUNDLES.md`). Under another
+`darwinlaunchd` bridging Mach-O clients (`desktop/otorongo/docs/desktop/services.md`,
+`desktop/otorongo/docs/designs/macos-personality.md` §7). Under another
 desktop, those services must still be started for Darwin processes.
 
 ### 5.3 What "Support" Means per Language
@@ -269,14 +338,20 @@ Both paths are wanted:
 
 | | Native Otorongo | macOS target (G8) |
 |---|---|---|
-| Output | FreeBSD ELF `.app`, no personality | Mach-O `.app` for macOS 14, runs on `Darwin64` and a Mac |
-| Languages | Swift (Cocoa API); no ObjC interop | C, C++, ObjC(++), Swift |
+| Output | FreeBSD ELF `.app` on `libobjc2`, no personality | Mach-O `.app` for macOS 14, runs on `Darwin64` and a Mac |
+| Languages | Objective-C and C. Swift on FreeBSD cannot call Objective-C, so a Swift program has no AppKit there | C, C++, ObjC(++), Swift |
 | Cocoa surface | What Otorongo has | What the bundle implements |
-| Availability | In progress on amd64 (`desktop/otorongo/docs/ROADMAP.md`) | D2 command line, D3 windows, D7 complete |
+| Availability | Designed, not built: Otorongo's AppKit is Swift today (`desktop/otorongo/docs/overview/roadmap.md`) | D2 command line, D3 windows, D7 complete |
 
-The **two-SDK test** links them: one Swift source builds against Apple's SDK on a Mac and against Otorongo. The
-documented differences are action methods and selectors (`@IBAction`, `Selector("…")`, `@Responder`) and the
-package dependency (`desktop/otorongo/samples/TWO-SDK.md`).
+**One source links them:** an Objective-C program for Otorongo builds on a Mac from the same source, and from the
+same source as Mach-O for the personality. The kits themselves are that case (§7.3). Otorongo's Swift AppKit, its
+two-SDK test and its action shim (`desktop/otorongo/samples/TWO-SDK.md`) last only until the Objective-C AppKit
+replaces it.
+
+**Swift programs against the kits** exist on the Mach-O side only. There Swift has Objective-C interoperation, so
+a Swift program sees Foundation and AppKit as Objective-C classes through our headers and module maps, as it sees
+Apple's. Foundation's Swift interface, which of the surveyed programs only the SwiftUI one imports, is not
+designed.
 
 **Host model (recommended):** compilers run as native AbyssBSD programs cross-targeting
 `x86_64-apple-macos14` and `arm64-apple-macos14`, so they neither depend on the personality nor pay for it.
@@ -285,7 +360,7 @@ Running unmodified macOS toolchains is a compatibility test (D2), not a developm
 | Need | Plan | State |
 |---|---|---|
 | C-family compiler | Clang | Upstream |
-| Swift compiler | `swiftc` with Darwin targets on AbyssBSD | Partly shown: spike C (`desktop/otorongo/docs/spikes/C-objc-interop.md`) built an AppKit slice for both Apple triples from a Linux host without Apple's SDK (Swift 6.3.1, own headers, swift.org's macOS stdlib, distribution `lld`). Static only, no Foundation. A FreeBSD host is unproven; there is no FreeBSD `aarch64` Swift package |
+| Swift compiler | `swiftc` with Darwin targets on AbyssBSD | Partly shown: a spike (`desktop/otorongo/spikes/objc-interop/`) built an AppKit slice for both Apple triples from a Linux host without Apple's SDK (Swift 6.3.1, own headers, swift.org's macOS stdlib, distribution `lld`). Static only, no Foundation. A FreeBSD host is unproven; there is no FreeBSD `aarch64` Swift package |
 | Linker and binary tools | `lld`, `llvm-lipo`, `llvm-ar`, `dsymutil` | Upstream; check chained fixups and Swift/ObjC metadata at D0 |
 | macOS SDK (headers, module maps, Swift interfaces, `.tbd`) | Our own, describing the bundle (§8, §10 Q9) | Large new work, growing per framework |
 | Build systems | `make`, CMake, Package Manager, `.app` bundling | Xcode projects open (§10 Q7) |
@@ -307,14 +382,18 @@ macOS games use one of three paths.
 
 ### Path A: Vulkan-Passthrough Shortcut (High-Value Early Win)
 
-Many ports (Source 2 titles, Baldur's Gate 3, Godot/Vulkan, DXVK-macOS) use Vulkan and ship
-`libMoltenVK.dylib`. A per-title `libMoltenVK.dylib`/`libvulkan.1.dylib` override thunks straight to Mesa
-(`VK_KHR_wayland_surface`), giving native-speed gaming before Metal translation exists.
+Some ports (Source 2 titles, Godot/Vulkan, DXVK-macOS) use Vulkan and ship `libMoltenVK.dylib`. A per-title
+`libMoltenVK.dylib`/`libvulkan.1.dylib` override thunks straight to Mesa (`VK_KHR_wayland_surface`), at native
+speed without Metal translation. **None of the eight surveyed games takes this path:** Baldur's Gate 3 among them
+draws with Metal. It is a shortcut for the titles that have it, and no stage waits for it.
 
-### Path B: Legacy OpenGL 4.1 Core
+### Path B: Legacy OpenGL
 
-A thin `OpenGL.framework` over Mesa OpenGL (Zink, RADV, panvk) on Wayland/EGL, translating only `CGL` context
-creation and pixel formats.
+A thin `OpenGL.framework` over Mesa OpenGL (Zink, RADV, panvk) on Wayland/EGL, translating only `CGL` and
+`NSOpenGLContext` context creation and pixel formats. Four of the five older surveyed games draw this way, and two
+of them (Pool of Radiance under DOSBox, Baldur's Gate: Enhanced Edition) use the old fixed functions (`glBegin`,
+`glMatrixMode`), so Mesa's compatibility profile is needed and not only 4.1 core. The three newest games and all
+five applications call no OpenGL. This path is a branch beside Path C, and neither waits for the other.
 
 ### Path C: Native Metal 2 / Metal 3 → Vulkan (The Main Challenge)
 
@@ -338,6 +417,17 @@ Unity, Unreal, RE Engine and Apple-native titles use `Metal`, `MetalKit` and `CA
 | Precompiled `.metallib` (AIR, customized LLVM bitcode with `air.*` intrinsics) | AIR → SPIR-V: a clean-room Rust bitcode reader and lowering, or a permissive translator such as `Iridium` (evaluate at D0) |
 | Runtime MSL source (`newLibraryWithSource:`; a C++14 dialect) | No mature open MSL → SPIR-V compiler (Naga and Tint only emit MSL). Either (a) a Clang MSL frontend to AIR and then our backend, or (b) a Rust frontend for the subset games use |
 
+**The compiled format comes first.** All four surveyed Metal games that were looked into ship compiled `.metallib`
+files (Baldur's Gate 3: 31,223 functions in three files, for version 2.2 of the shader language; Cyberpunk 2077:
+21,366 blobs in two caches). Only Divinity: Original Sin 2 ships shader source as well, and whether it compiles
+that source is not known. So the reader of AIR is the first part of Metal to build, and the source compiler waits
+for a title that needs it.
+
+**How much of Metal.** Baldur's Gate 3 names about 170 methods of Metal, with no ray tracing, mesh shaders,
+tessellation, argument encoders or indirect command buffers among them; it does dispatch compute with indirect
+arguments. Cyberpunk 2077's program names Metal 4, ray tracing and mesh shaders, and whether it uses them in play
+is not known. A trace of a loaded game answers both.
+
 Shader caches go in the title's writable layer, keyed by GPU driver and bundle version.
 
 ---
@@ -348,15 +438,15 @@ Shader caches go in the title's writable layer, keyed by GPU driver and bundle v
 
 | Tier | Workloads | Frameworks | Size |
 |---|---|---|---|
-| 1: game-viable | SDL, GLFW, Unity, Unreal, Godot, Metal games | Basic `Foundation`, `CoreFoundation`, minimal `AppKit` (run loop, one window/view, `NSEvent`, `NSScreen`, cursor lock, relative motion), `QuartzCore` (`CAMetalLayer`, `CVDisplayLink`), `CoreAudio`/`AudioToolbox`, `GameController`, `IOKit` HID, `Security` stubs | Large but bounded (hundreds of classes and selectors) |
-| 2: applications (after tier 1) | Editors, productivity, apps built on device | Full `Foundation`, `Core Data`, full `AppKit` (Auto Layout, bindings, nibs, tables, menus, text, documents, print, drag and drop, accessibility), `CoreGraphics` (including PDF), `CoreText` (HarfBuzz/FreeType), `CoreAnimation`, `CoreImage`, `AVFoundation` without FairPlay | Massive, multi-year; from Otorongo's kits (§7.3), subject to §10 Q12 |
+| 1: game-viable | SDL, GLFW, Unity, Unreal, Godot, Metal games | Basic `Foundation`, `CoreFoundation`, minimal `AppKit` (run loop, one window/view, `NSEvent`, `NSScreen`, cursor lock, relative motion), `QuartzCore` (`CAMetalLayer`, `CVDisplayLink`), `CoreAudio`/`AudioToolbox`, `GameController`, `IOKit` HID (36 and 51 symbols in two of the older games), `Security` stubs, and the frameworks present by name (§1.2) | Large but bounded. Seven surveyed games import 2,352 symbols on `x86_64`: `libSystem` 732, `libc++` 349, CoreFoundation 149, OpenGL 135, AppKit 84 |
+| 2: applications (after tier 1) | Editors, productivity, apps built on device | Full `Foundation`, `Core Data`, full `AppKit` (Auto Layout, bindings, nibs, tables, menus, text, documents, print, drag and drop, accessibility), `CoreGraphics` (including PDF), `CoreText` (HarfBuzz/FreeType), `CoreAnimation`, `CoreImage`, `AVFoundation` without FairPlay | Massive, multi-year; from Otorongo's kits (§7.3). One browser imports more than five games together (2,744 symbols, 357 of them AppKit's); the fourteen programs import 8,161 on `arm64`, a quarter of them for the one SwiftUI program |
 
 ### 7.2 Mapping to AbyssBSD Native Services
 
 - **Windows.** `NSWindow` is a Wayland `xdg_toplevel`; `relative-pointer` and `pointer-constraints` capture the
   mouse; frame callbacks or `wp_presentation` drive `CVDisplayLink`. Darwin processes use standard Wayland only,
   so any compositor works. AppKit draws its own frames; Otorongo extensions (global menu, sheets, layering) are
-  probed and degrade (`desktop/otorongo/docs/adr/0004-standard-protocols-first.md`).
+  probed and degrade (`desktop/otorongo/docs/designs/macos-personality.md` §4).
 - **Audio.** `AudioUnit`/`AudioQueue`/`AudioObject*`/`AVAudioEngine` on `sound(4)`, later native shared-memory
   streams ([audio](../devices/audio.md) §6.4).
 - **Input.** `sys/evdev` and `sys/hid` with `devd` hotplug, into `GCController` and `IOHIDManager`.
@@ -367,52 +457,100 @@ Shader caches go in the title's writable layer, keyed by GPU driver and bundle v
 
 ### 7.3 Otorongo: the Framework Source
 
-Otorongo (`desktop/otorongo/README.md`) is AbyssBSD's desktop: a Mac OS X 10.2 (Jaguar) work-alike in Swift on
-Wayland with a Cocoa-shaped SDK. It is native FreeBSD software needing no personality, and one of the desktops
-Darwin applications run under. It is also **the planned source of the Cocoa frameworks**: its kits are rebuilt as
-Mach-O with an Objective-C face inside the runtime bundle
-(`desktop/otorongo/docs/PERSONALITY-BRIDGE.md`). This document does not schedule Otorongo's work.
+Otorongo (`desktop/otorongo/README.md`) is AbyssBSD's desktop: a Mac OS X 10.2 (Jaguar) work-alike on Wayland with
+a Cocoa-shaped SDK. It is native FreeBSD software needing no personality, and one of the desktops Darwin
+applications run under. It is also **the planned source of the Cocoa frameworks.** Foundation, CoreFoundation and
+AppKit are designed as Objective-C and C, one source built twice: as ELF on `libobjc2` natively, and as Mach-O on
+the personality's Apple-ABI runtime inside the runtime bundle (`desktop/otorongo/docs/designs/objective-c.md`,
+`desktop/otorongo/docs/designs/macos-personality.md`). None of the Objective-C kits is built. Otorongo's AppKit is
+Swift today, on the toolchain's Foundation, and that source with its tests is the description of the Objective-C
+one. This document does not schedule Otorongo's work.
 
 | Need | From Otorongo | Stays here |
 |---|---|---|
-| AppKit | `AppKit` kit | The macOS 14 surface beyond it |
-| CoreGraphics | Kit on cairo | A C interface for Mach-O callers |
-| CoreText | Its text engine | The `CoreText` face |
-| QuartzCore | Display link (planned) | `CAMetalLayer`, CoreAnimation |
-| Services (§5.2) | `bootstrapd` and designs | The Mach bridge |
-| Foundation, CoreFoundation, Core Data | None (natively the toolchain's Foundation, not ObjC-bridged) | All |
-| `libobjc`, `dyld`, `libSystem`, Metal, GameController, CoreAudio | None | All (sharing CoreAudio is open) |
+| Foundation, CoreFoundation | Its own, in Objective-C and C: toll-free bridged, with the classes of the constants each ABI's compiler lays out | The surface beyond what Otorongo needs; Core Data |
+| AppKit | Its AppKit in Objective-C | The macOS 14 surface beyond it |
+| CoreGraphics | Kit in Swift on cairo, behind Apple's own C interface (`CGContextRef` and its functions) | Nothing for the face: Mach-O programs import that same interface |
+| CoreText | Its text engine in Swift, behind a C interface | The `CoreText` face on the same functions |
+| QuartzCore | Display link (designed) | `CAMetalLayer`, CoreAnimation |
+| Services (§5.2) | `bootstrapd`, `pbs`, `notifyd`, `lsd` | The Mach bridge |
+| `libobjc` with Apple's binary interface, `dyld`, `libSystem`, Metal, GameController, CoreAudio | None | All (sharing CoreAudio is open) |
 
-**Coverage.** It is not a finished AppKit: it starts from Jaguar's classes and grows with its applications; its
-phase documents are authoritative. Its API-shape decision (`desktop/otorongo/docs/adr/0003-framework-api-shape.md`)
-limits visual style, not API version, superseding the class-list boundary in its framework design. Auto Layout,
-bindings, CoreAnimation and TextKit 2 are not built, and core members are missing or differ
-(`desktop/otorongo/docs/reviews/2026-11-30-cocoa-compatibility.md`).
+**Why Objective-C.** Each reason is from what the surveyed programs do:
 
-**One source for both.** Otorongo's "option A" recompiles the Swift framework source for Apple targets with ObjC
-interop; "option B", the fallback, is C-callable engines with ObjC facades. Spike C showed Swift classes exporting
-Apple class names and selectors in Mach-O (nothing ran). Dependencies it established:
+- They subclass the kits: 57 classes of AppKit and 11 of Foundation, down to the cells of tables and combo boxes.
+  A Swift class survives that only while four rules are kept in every class (overridable members `dynamic`, all
+  others `final` or private, no stored field whose size another library decides, no class member reached through
+  `type(of:)`), and breaking one is a crash in the program, not a build error. Objective-C needs no rule.
+- They hold objects whose layout the compiler fixed (constant strings in every `arm64` program; constant numbers,
+  arrays and dictionaries), with a class reference Foundation must supply.
+- They use the runtime directly: classes made while running, exchanged implementations, associated objects,
+  categories on Foundation's classes, `NSException`, key-value observing.
+- Foundation cannot be Swift even with interoperation: Swift exports a `String` member only through a Foundation
+  that already bridges it to `NSString`.
 
-- **Foundation blocks it.** Public `String` members are not exported without an ObjC-bridged Foundation, and
-  `swift-corelibs-foundation` is not one. §10 Q1 therefore gates Otorongo's ObjC face as well as D2.
-- Every Darwin app loading these kits also loads the Swift and concurrency runtimes, even pure ObjC ones.
-- Public classes, selectors, enums and option sets follow the API-shape decision.
+**What follows for the personality:**
 
-> [!WARNING]
-> **Subclassing is unproven and could limit option A.** Cocoa apps subclass `NSView`, `NSWindowController`,
-> `NSDocument` and others. Swift maintainers have said subclassing a Swift class from ObjC is unsupported
-> ([forum thread](https://forums.swift.org/t/cannot-subclass-a-class-with-objc-subclassing-restricted-attribute/5674/)),
-> but that error is a compile-time header attribute, which binaries built against Apple's headers never saw. The
-> run-time questions are whether the framework's own Swift calls go through the ObjC runtime to an override, and
-> whether the subclass's layout holds. This probably affects Swift apps too, which see AppKit as ObjC classes.
-> Spike C did not test it (its one subclass is of `NSObject`). It is the first thing to test (§10 Q12). Outcomes:
-> option A works; works under source rules (e.g. `@objc dynamic` on overridable members); or subclassable classes
-> need real ObjC implementations over Swift engines (option B), far more work for AppKit.
+- **The Apple-ABI runtime gates every framework.** `libobjc2` has another binary interface than the one unmodified
+  programs were compiled for, so the Mach-O build needs `libobjc.A.dylib` (§5.2), and where it comes from is §10 Q1.
+- **Foundation's order of work** is what the programs import: 82 classes of Foundation, 25 bridged classes, 334 C
+  symbols of CoreFoundation (`CFRunLoop` the largest group). What every program needs comes first (strings,
+  collections, the run loop, bundles, user defaults); then what a large game adds (`NSURLSession`, `NSTask`,
+  `NSOperationQueue`, JSON and property lists); then what applications add (keyed archiving, key-value coding and
+  observing, formatters, Apple events).
+- **The Swift runtime is still in every process that uses the kits,** because CoreGraphics and the text engine
+  are Swift. The bundle pins one Swift version for them and for its Swift runtime.
+- **The native libraries below them** (cairo, HarfBuzz, FreeType, fontconfig, `libwayland`) are reached as §10 Q11
+  decides.
+- **The evidence is small.** A framework of three classes on `libobjc2`, subclassed by a program, with a later
+  release of the framework under the same program binary, on Linux and FreeBSD amd64. The same sources compile to
+  Mach-O for both ISAs, and are neither linked nor run. The exit of the shared work is a Mach-O AppKit test
+  application that runs under the personality on frameworks built from Otorongo's source.
+
+**What programs ask of AppKit** beyond classes and selectors:
+
+- A program may never return from the notice that its launch has finished, and run its whole life inside it
+  (DOSBox, Original Sin 2, Baldur's Gate 3). That notice itself arrives through an Apple Event.
+- A program may run its own loop in `main` and take AppKit's events itself (Grim Fandango).
+- Chromium and Electron subclass `NSThemeFrame` and `NSNextStepFrame`, which Apple never documented. They exist
+  by name.
+- Nibs are keyed archives: four programs import `NSKeyedUnarchiver`, and Affinity Photo brings 507 nib files. Auto
+  Layout, bindings, nib loading and CoreAnimation are not designed in Otorongo.
 
 **Appearance.** Otorongo draws Aqua. Unchanged, macOS 14 apps get Jaguar's look and control metrics; fixed
 layouts or custom drawing that assume modern metrics, dark mode or visual-effect views may render wrongly. Apple
 fonts and symbol art cannot ship. Which later metrics to honour is decided per need on the reference
 applications.
+
+### 7.4 WebKit: to be Reevaluated
+
+WebKit is open source, and programs use it as a framework. Baldur's Gate 3's launcher is a web page in a
+`WKWebView` (the argument `-NoLauncher 1` goes past it), and Affinity Photo links WebKit outright. Until this is
+decided, WebKit is present by name (§1.2), which starts both.
+
+The reevaluation is whether WebKit is built for real, once, for two uses:
+
+| Use | What it gives |
+|---|---|
+| A `WebKit.framework` in the runtime bundle | Launchers, sign-in pages, help and the many applications that embed a web view work, where a framework present by name only lets them start |
+| A browser of our own for Otorongo | The desktop's browser, on the same engine. ADE, Otorongo's predecessor, considered one on WebKit |
+
+What it has to weigh:
+
+- **The other browser route.** Chromium's source is open and FreeBSD's ports carry it. A back end of its
+  window-system layer for the desktop gives a native browser that needs neither the personality nor AppKit, and
+  serves no Mach-O program that links WebKit. Whether that port builds without X11, D-Bus and GTK is not checked.
+- **Which port of WebKit.** The Mac port stands on AppKit, CoreGraphics, CoreText, CoreAnimation and CFNetwork,
+  so it is a test of the frameworks as much as a user of them. The ports FreeBSD carries stand on GTK or on a
+  small embedding library, and give neither `WKWebView`'s interface nor Otorongo's look.
+- **Processes.** WebKit runs a process for content and one for the network, and macOS started three more for the
+  launcher's one view. The Mac port joins them with XPC and Mach ports and confines them with the sandbox
+  (§10 Q14).
+- **JIT.** JavaScriptCore runs without it, and with it needs `MAP_JIT` (§4.5).
+- **Licence.** WebCore and JavaScriptCore are LGPL-2.1, the rest BSD-2-Clause (confirm per directory at D0). LGPL
+  libraries are linked dynamically only (`desktop/otorongo/docs/dev/engineering.md` §2.2), which a framework is.
+
+It is decided at D0 with the reference applications (§10 Q10, Q15).
 
 ---
 
@@ -429,10 +567,13 @@ Apache-2.0.
 | Clang, `lld`, LLDB, `libc++`, `libc++abi`, `libunwind`, `compiler-rt` | Apache-2.0 with LLVM Exception | Permissive (confirm at D0) |
 | Apple's macOS SDK | Proprietary (Xcode and Apple SDKs Agreement) | Recommended not to ship or require it (§10 Q9). The agreement appears to limit use to Apple hardware (confirm at D0) |
 | AbyssBSD macOS SDK | Ours from public documentation, plus allowed headers keeping their licences | Provenance rules needed first (§10 Q9) |
-| `dyld`, `objc4`, `CoreFoundation`, `libsystem` | Apple Open Source, APSL-2.0 (file-level copyleft, not GPL) | Policy decision required (§10 Q1) |
-| Otorongo kits | Ours, BSD-2-Clause (decision still marked proposed) | Clean; `desktop/otorongo/LICENSES.md` travels with the bundle: cairo (under MPL-1.1), pixman, FreeType, HarfBuzz, fontconfig, Wayland, fonts |
+| `dyld`, `objc4`, `libsystem` | Apple Open Source, APSL-2.0 (file-level copyleft, not GPL) | Policy decision required (§10 Q1). If used, APSL files stay in the runtime's tree, unmixed with BSD-licensed files. XNU's source is not read by those who write the kernel side |
+| Otorongo kits, its Foundation and CoreFoundation included | Otorongo's, BSD-2-Clause, from Apple's public documentation and observed behaviour. Apple's APSL sources are not consulted for them | Clean; `desktop/otorongo/LICENSES.md` travels with the bundle: cairo (under MPL-1.1), pixman, FreeType, HarfBuzz, fontconfig, Wayland, fonts. Candidate sources for parts of Foundation, unchecked file by file: the C CoreFoundation inside `swift-corelibs-foundation` (Apache-2.0), Cocotron's Foundation (MIT) |
+| `libobjc2` | MIT | Linked, native build only. Not Apple's binary interface |
+| Interfaces absent from the public SDK: `ulock` (`__ulock_wait2`), `psynch`, `kevent_qos`, `EVFILT_WORKLOOP`, the private calls Chromium makes (`CGSSetWindowAlpha`, `SLSGetDisplayLink`, `responsibility_…`) | Each needs a source by name before it is built: published code under a permissive licence (LLVM's libc++ declares `__ulock_wait` and `__ulock_wake`), or a clean-room specification | Without one it is left out, and our own libraries do without it. Private calls we do have are on a published list; the rest fail by name |
+| WebKit | LGPL-2.1 and BSD-2-Clause | Dynamic linking only; §7.4 |
 | Cocotron | MIT | Permissive |
-| GNUstep | LGPL-2.1+ | Same open LGPL question as [windows-games.md](windows-games.md) §13 Q1 |
+| GNUstep | LGPL-2.1+ | In Otorongo, `gnustep-base` may be linked dynamically as a native stand-in while its own Foundation is incomplete; its sources are not read and nothing ships on it. In the bundle: the same open LGPL question as [windows-games.md](windows-games.md) §13 Q1 |
 | Darling | GPL-3.0 | Never consulted |
 | Indium / Iridium | Darling ecosystem, probably GPL/MIT mix | Do not consult until verified at source |
 
@@ -462,37 +603,43 @@ Apache-2.0.
 | `sound(4)` and native streams | [audio](../devices/audio.md) | D4 |
 | Clang/LLVM running on AbyssBSD | Self-hosting | D2 |
 | A Swift compiler on AbyssBSD targeting macOS | FreeBSD `swift6` (amd64) natively; spike C targeted Apple from Linux. The combination and any `aarch64` FreeBSD Swift are unshown, a risk to both-ISA exits | D2, D7 |
-| Otorongo's ObjC face (its Phase 8, which expects D2/D3 underway) | `desktop/otorongo/docs/ROADMAP.md` | D3 |
-| Otorongo Phase 5 (tables, text, documents, panels) and keyed nib loading (when needed) | Same | D6, D7 |
+| An Apple-ABI Objective-C runtime | §10 Q1 | D2, and every framework after it |
+| Otorongo's Foundation and CoreFoundation, and the small AppKit, in Objective-C | `desktop/otorongo/docs/designs/objective-c.md` | D3 |
+| Otorongo's full AppKit in Objective-C (tables, text, documents, panels), keyed archiving and nib loading | Same | D6, D7 |
 
 ### 9.3 Proposed Phasing (D0–D7)
 
 | Stage | Work | Exit criterion |
 |---|---|---|
-| D0 | Corpus scanner of imports, selectors, frameworks; licence audit; AIR vs. runtime MSL survey; spike building all four languages for macOS 14 without Apple's SDK; subclassing experiment; resource-compiler survey; reference apps; decisions including bundle languages (G6) | §10 Q1, Q2, Q7–Q12 settled |
-| D1 | `Darwin64`, `darwin-abi`, `macho`, `sys/mach`, commpage, `ulock`, version identity, `darwinrun`, minimal `libSystem` | CLI hello and Mach IPC/`ulock`/`kqueue` conformance on both ISAs in QEMU, against macOS 14 ground truth |
+| D0 | The application survey, kept current with the reference applications, and extended by the Objective-C selectors each program calls (they are in its sections, and need no run) and by a trace of Metal in a loaded game; licence audit, with a source by name for each interface absent from the public SDK (§8); spike building all four languages for macOS 14 without Apple's SDK; the M1 feature check of each `aarch64` board and of QEMU's CPU model (§4.6); resource-compiler survey; the WebKit reevaluation (§7.4) | §10 Q1, Q7–Q11, Q13–Q15 settled |
+| D1 | `Darwin64`, `darwin-abi`, `macho` with both entry forms and both fixup forms, `sys/mach` with semaphores first, commpage, `ulock`, 16 KiB pages, `posix_spawn`, Darwin's signal frame, version identity, `darwinrun`, minimal `libSystem` | CLI hello and Mach semaphore/IPC/`ulock`/`kqueue` conformance on both ISAs in QEMU, against macOS 14 ground truth; a semaphore wait and signal measured beside `sys/umtx` |
 | D2 | `dyld`, `libdispatch`, `workqueue`, `libobjc`, C++ and Swift runtimes, `darwinlaunchd`, first SDK slice, cross toolchain, signing, command-line LLDB | Stock CLI tools (Swift, ObjC, Rust, C++, Homebrew) run; all four languages, including a mixed program, are built and debugged on device |
-| D3 | Minimal AppKit, CoreAudio, controllers, MoltenVK shim, OpenGL shim, SDK slice | SDL2/Vulkan and OpenGL apps render with sound and input (QEMU Venus and hardware); a no-XIB AppKit app in ObjC and Swift is built and run on device |
-| D4 | Metal over Vulkan, AIR → SPIR-V | Metal samples and first precompiled-shader games reach scripted frames on RADV/panvk |
-| D5 | Runtime MSL, bundles, manifests, jails, launcher integration (Otorongo Launch Services or another desktop's) | First engine Metal games run reliably with rollback |
-| D6 | CoreGraphics, CoreText, CoreAnimation, full Foundation, Core Data, broader AppKit, excluded-API behaviour | Reference Cocoa apps run, including older builds; apps linking excluded frameworks launch |
+| D3 | Foundation and CoreFoundation for what every program needs, minimal AppKit, frameworks present by name, CoreAudio, controllers, IOKit HID, OpenGL shim with the compatibility profile, MoltenVK shim, SDK slice | `DOSBox -version` runs, then SDL2 and OpenGL apps render with sound and input (QEMU Venus and hardware), the first OpenGL game of the reference list among them; a no-XIB AppKit app in ObjC and Swift is built and run on device |
+| D4 | Metal over Vulkan, AIR → SPIR-V. It does not wait for the OpenGL shim | Metal samples and the first precompiled-shader games of the reference list reach scripted frames on RADV/panvk |
+| D5 | Bundles, manifests with each application's machine needs (§4.6), jails, launcher integration (Otorongo Launch Services or another desktop's); runtime MSL when a reference title needs it | First engine Metal games run reliably with rollback |
+| D6 | CoreGraphics, CoreText, CoreAnimation, full Foundation, Core Data, broader AppKit with keyed archives and nibs, FSEvents, the sandbox if §10 Q14 says so | Reference Cocoa apps run, including older builds |
 | D7 | XIB/storyboard, asset and model compilers, XCTest, bundling, debugger and language server, Xcode decision | On a clean install, an ObjC and a Swift app with interface files and assets are built, tested, debugged and run; the builds run on a macOS 14 Mac |
 
 ---
 
 ## 10. Open Questions
 
-1. **APSL-2.0 policy.** May bundles ship Apple's `dyld`, `objc4`, `CoreFoundation`, `libsystem_c` unmodified, or
-   must the runtime be clean-room BSD/Apache? Shipping them cuts years off D2; clean-room keeps provenance
-   uniform.
-2. **Runtime MSL.** How common is it against precompiled `.metallib` in target games? If common, a Clang MSL
-   frontend is far more realistic than a Rust C++14 parser.
+1. **APSL-2.0 policy, and the Objective-C runtime above all.** May bundles ship Apple's `dyld`, `objc4` and
+   `libsystem_c` unmodified, or must the runtime be clean-room BSD/Apache? Foundation and CoreFoundation are out
+   of the question: Otorongo writes them and does not consult Apple's sources (§7.3). What is left decides the
+   critical path, because every framework runs on an Objective-C runtime with Apple's binary interface, `objc4` is
+   the only one that exists, and `libobjc2` has another interface. Shipping `objc4` cuts years off D2; a
+   clean-room runtime keeps provenance uniform and is a large work of its own before any framework runs.
+2. **Runtime MSL** (settled by the survey): compiled `.metallib` first. All four Metal games looked into ship it,
+   and one ships source as well (§6). If a source compiler is needed, a Clang MSL frontend is far more realistic
+   than a Rust C++14 parser.
 3. **Version identity** (settled): the newest unserviced release, macOS 14 (§1.3).
 4. **General GUI apps** (settled): Cocoa applications and building them on device are goals, after games.
 5. **Ground-truth oracle.** Apple's licence restricts virtualization to Apple hardware, so recording truth (and
    the D7 check) needs a macOS 14 Mac per ISA compared. A Mac Pro (2013) is in hand; Apple's last release for it
    is macOS 12 (confirm). The two-SDK test is a second oracle; its Mac half is partly run (record that Mac's
-   version).
+   version). The application survey ran on macOS 27.2.1 on Apple silicon, with Rosetta for
+   `x86_64`: it shows what programs import and do, and is not ground truth for macOS 14.
 6. **16 KiB edge cases.** Do `arm64` games rely on 16 KiB fault granularity (guard pages, JIT/GC write barriers)
    that needs protection grouping in `sys/vm`?
 7. **Xcode.** Does development need Xcode.app, or the §5.4 toolchain with any editor (assumed here)? Xcode is
@@ -505,12 +652,28 @@ Apache-2.0.
    how each file's origin is recorded. Depends on Q1. Precedent:
    `desktop/otorongo/docs/adr/0002-licence.md`.
 10. **Reference applications** for D3–D7: redistributable or obtainable without the App Store; some Cocoa ones
-    with source.
-11. **Native libraries from Mach-O.** Do the rebuilt kits call cairo, HarfBuzz, FreeType, fontconfig and
-    `libwayland` as ELF through thunks (§4.1), or as Mach-O builds? Thunks need every call, callback and allocator
-    crossing right; Mach-O builds suit immutability but duplicate the stack.
-12. **Subclassing** (§7.3). Settle on a Mac at D0 (the personality has no ObjC runtime before D2): ObjC and Swift
-    subclasses, built as against an ObjC framework, of a class in a Swift framework. Check that framework calls
-    reach overrides and added ivars survive, with plain and `@objc dynamic` members, with and without library
-    evolution (which Otorongo uses). Repeat on the personality's runtime at D2. If all fail, which classes become
-    ObjC facades, and what changes in the API-shape decision?
+    with source. The survey's order is the candidate list. OpenGL: Pool of Radiance (the smallest real game),
+    Baldur's Gate: Enhanced Edition, Grim Fandango. Metal: Return to Monkey Island, Baldur's Gate 3, Divinity:
+    Original Sin 2. Applications: Zed (subclasses `NSView` alone and draws with Metal), Blender, a Chromium
+    browser and an Electron application, Affinity Photo (the test of AppKit: 45 subclassed classes, 507 nibs). A
+    Chromium browser without a window, GPU, sandbox or JIT is a test of processes, Mach messages and libraries
+    that can run beside the first of them.
+11. **Native libraries from Mach-O.** Do the kits call cairo, HarfBuzz, FreeType, fontconfig and `libwayland`
+    as ELF through thunks (§4.1), or as Mach-O builds? Thunks need every call, callback and allocator crossing
+    right; Mach-O builds suit immutability but duplicate the stack. The same question holds for Mesa under Metal
+    and OpenGL. It is decided before the Mach-O build of the kits, since CoreGraphics and AppKit's Wayland client
+    stand on these libraries.
+12. **Subclassing** (settled): the kits that programs subclass are Objective-C (§7.3).
+13. **The ceiling and the newest games.** Cyberpunk 2077 asks for macOS 15.5 and is `arm64` only; Baldur's Gate 3
+    fits the ceiling on both ISAs. Is a title above the ceiling a reason to move it before Apple stops servicing
+    macOS 15, or does such a title wait (§1.3)? And are these two games primary targets here, which puts Metal
+    ahead of OpenGL?
+14. **The sandbox.** Is Apple's sandbox, put on by a process itself, in scope (§4.3)? Without it Chromium and
+    Electron applications run only unconfined, which is a compatibility test and not safe use. With it the kernel
+    needs a policy of that kind and a way from a file to its path, and the bundle a compiler for the rule
+    language. A native browser (§7.4) removes the need for browsing, not for Electron applications.
+15. **WebKit** (§7.4): present by name only, or built once as the bundle's `WebKit.framework` and the engine of a
+    browser for Otorongo; and which browser the desktop ships.
+16. **Code signatures.** Checked, or only reported? A broken bundle signature cannot refuse a program (§5.1), and
+    `arm64` programs are always signed, at least by the linker. What `csops` answers for a program whose
+    signature was not checked must not be a false "valid".

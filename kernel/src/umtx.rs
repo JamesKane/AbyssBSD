@@ -138,7 +138,7 @@ impl umtx::Env for Ctx<'_> {
             return Ok(private());
         }
         let space = self.space();
-        if addr >= crate::mm::space::USER_END {
+        if addr >= crate::mm::space::user_end() {
             return Err(Errno::EFAULT);
         }
         match space.object_at(self.s, addr::VirtAddr::new(addr), share == Share::Process) {

@@ -20,7 +20,7 @@ pub struct Fault;
 /// where the instruction needs it).
 ///
 /// "In the user half" means that [`Self::address`] of the range's start, and
-/// the start's plus its length, are at most `mmu::Paging::USER_END`. The
+/// the start's plus its length, are at most `mmu::Paging::user_end()`. The
 /// caller checks it: not every architecture's instructions here run with the
 /// program's rights.
 pub trait UserMemory {

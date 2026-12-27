@@ -1,5 +1,5 @@
 [package]
-name = "arch-aarch64-mem"
+name = "arch-mem"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

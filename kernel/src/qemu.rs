@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Reporting a test verdict as QEMU's exit status, when the command line
 //! asks for it (`abyss.qemu_exit=1`, set by `cargo xtask test`). x86 uses
-//! the `isa-debug-exit` device; aarch64 uses semihosting. Both are absent
+//! the `isa-debug-exit` device; the others use semihosting. Both are absent
 //! (and the semihosting call would trap) on other machines, hence the flag.
 
 /// Exits QEMU with a status reflecting `passed`, if enabled; otherwise
@@ -18,6 +18,6 @@ pub(crate) fn exit(passed: bool) {
         // sets the flag.
         unsafe { crate::arch::cpu::outl(0xf4, value) };
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(not(target_arch = "x86_64"))]
     crate::arch::cpu::semihosting_exit(if passed { 0 } else { 1 });
 }

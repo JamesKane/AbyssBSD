@@ -5,6 +5,7 @@
  * user mode reads (the kernel emulates the mrs), on arm64: each feature
  * bit is set exactly when its field reaches it, the fields the kernel
  * hides read as their safe values, and the CPU's own MIDR is readable.
+ * On riscv64 it holds the extensions every CPU has, a bit for each letter.
  * On amd64 there is no AT_HWCAP (programs ask CPUID).
  *
  * Exits 0 on success; prints what failed otherwise.
@@ -92,6 +93,26 @@ main(void)
 	if (failed)
 		return (1);
 	printf("hwcap: ok (%#lx %#lx)\n", hwcap, hwcap2);
+	return (0);
+}
+#elif defined(__riscv)
+#include <machine/elf.h>
+
+int
+main(void)
+{
+	u_long hwcap = 0, want = HWCAP_ISA_G | HWCAP_ISA_C;
+
+	if (elf_aux_info(AT_HWCAP, &hwcap, sizeof(hwcap)) != 0) {
+		printf("hwcap: no AT_HWCAP\n");
+		return (1);
+	}
+	/* FreeBSD's riscv64 programs are built for these. */
+	if ((hwcap & want) != want) {
+		printf("hwcap: %#lx lacks some of %#lx\n", hwcap, want);
+		return (1);
+	}
+	printf("hwcap: ok (%#lx)\n", hwcap);
 	return (0);
 }
 #else

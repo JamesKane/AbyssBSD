@@ -89,6 +89,11 @@ fn cpu_source() -> u32 {
     {
         PURE_ARMV8
     }
+    // S-mode has no instruction for it, and `cpu_bytes` nothing to give.
+    #[cfg(target_arch = "riscv64")]
+    {
+        31
+    }
 }
 
 /// `kern.random.harvest.mask`, `mask_bin`, and `mask_symbolic`

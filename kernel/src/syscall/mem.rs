@@ -21,7 +21,7 @@ use vm::map::{Inherit, MapError, Prot};
 
 use super::{SysResult, int};
 use crate::arch::mmu::Mmu;
-use crate::mm::space::{AddressSpace, Anon, AnonKind, Prefault, SpaceError, USER_END, USER_START};
+use crate::mm::space::{AddressSpace, Anon, AnonKind, Prefault, SpaceError, USER_START, user_end};
 use crate::proc::Process;
 
 fn map_error(e: SpaceError) -> Errno {
@@ -77,7 +77,7 @@ fn pages(addr: u64, len: u64) -> Result<(VirtAddr, VirtAddr), Errno> {
         .checked_add(len)
         .and_then(|e| e.checked_next_multiple_of(PAGE_SIZE))
         .ok_or(Errno::EINVAL)?;
-    if start < USER_START || end > USER_END {
+    if start < USER_START || end > user_end() {
         return Err(Errno::EINVAL);
     }
     Ok((VirtAddr::new(start), VirtAddr::new(end)))
@@ -383,14 +383,18 @@ fn place(
     if fixed && !addr.is_multiple_of(PAGE_SIZE) {
         return Err(Errno::EINVAL);
     }
-    let (start, end) = pages(
-        if addr == 0 && !fixed {
-            USER_START
-        } else {
-            addr
-        },
-        len,
-    )?;
+    // A hint with no room at it is no hint (`vm_map_find_min`), be it above the
+    // address space; a length no address has room for finds none.
+    let addr = if fixed || pages(addr, len).is_ok() {
+        addr
+    } else {
+        0
+    };
+    let (start, end) = if addr == 0 && !fixed {
+        pages(USER_START, len).map_err(|_| Errno::ENOMEM)?
+    } else {
+        pages(addr, len)?
+    };
     let len = end.get() - start.get();
     if let Some(r) = AddressSpace::with_current(|a| wx_check(a, prot)) {
         r?;
@@ -508,7 +512,7 @@ pub(super) fn mprotect(s: &Sleepable, addr: u64, len: u64, prot: u64) -> SysResu
     AddressSpace::with_current(|space| wx_check(space, prot)).ok_or(Errno::EINVAL)??;
     // What is outside the user half has no mappings to change, and is no
     // error (`VM_MAP_RANGE_CHECK`).
-    let (start, end) = (first.max(USER_START), end.min(USER_END));
+    let (start, end) = (first.max(USER_START), end.min(user_end()));
     if start >= end {
         return Ok(0);
     }
@@ -575,7 +579,7 @@ pub(super) fn mincore(s: &Sleepable, addr: u64, len: u64, vec: u64) -> SysResult
         .checked_add(len)
         .and_then(|e| e.checked_next_multiple_of(PAGE_SIZE))
         .ok_or(Errno::ENOMEM)?;
-    if end > USER_END || end < first {
+    if end > user_end() || end < first {
         return Err(Errno::ENOMEM);
     }
     let space = Process::current().ok_or(Errno::EINVAL)?.space();
@@ -638,7 +642,7 @@ pub(super) fn obreak(s: &Sleepable, nsize: u64) -> SysResult {
     if new < base {
         return Ok(old);
     }
-    if new > USER_END || (new - base > cur(rlimit::DATA) && new > old) {
+    if new > user_end() || (new - base > cur(rlimit::DATA) && new > old) {
         return Err(Errno::ENOMEM);
     }
     let wired = space.wired();

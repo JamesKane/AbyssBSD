@@ -33,6 +33,50 @@ use sysctl::{Number, ReadError, Value};
 use crate::statclock::{self, CPUSTATES};
 use crate::uaccess::bytes_of;
 
+/// What the kernel counts as it happens (`struct vmmeter`): the index of
+/// each in [`COUNTS`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Count {
+    /// Page faults and other exceptions, and returns to user mode with work
+    /// to do, which FreeBSD's `ast` counts as traps.
+    Traps,
+    Syscalls,
+    Faults,
+    IoFaults,
+    CowFaults,
+    ZeroFilled,
+    Freed,
+    Forks,
+    ForkPages,
+    Vforks,
+    VforkPages,
+    Rforks,
+    RforkPages,
+}
+
+/// The counts, by [`Count`].
+pub(crate) static COUNTS: sync::CpuWords<{ Count::RforkPages as usize + 1 }> =
+    sync::CpuWords::new();
+
+/// The system call a process was made by, as `fork1` tells them apart.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum MadeBy {
+    Fork,
+    Vfork,
+    Rfork,
+}
+
+/// Counts a process made, `pages` being its data and stack.
+pub(crate) fn forked(how: MadeBy, pages: u64) {
+    let (calls, of) = match how {
+        MadeBy::Fork => (Count::Forks, Count::ForkPages),
+        MadeBy::Vfork => (Count::Vforks, Count::VforkPages),
+        MadeBy::Rfork => (Count::Rforks, Count::RforkPages),
+    };
+    COUNTS.add(calls as usize, 1);
+    COUNTS.add(of as usize, pages);
+}
+
 /// Pages in all, free, and held by memory objects.
 pub(crate) fn pages() -> (u64, u64, u64) {
     let st = crate::mm::phys_stats();
@@ -63,21 +107,6 @@ fn thresholds() -> [u64; 7] {
         t.interrupt_free_min,
         t.free_severe,
     ]
-}
-
-/// Context switches system-wide.
-fn switches() -> u64 {
-    crate::proc::all()
-        .iter()
-        .map(|p| {
-            let mut n = 0;
-            p.each_thread(|t| {
-                n += t.sched().map_or(0, |s| s.switches());
-                true
-            });
-            n
-        })
-        .sum()
 }
 
 /// `vm.vmtotal` (`vmtotal`): threads by state, and memory.
@@ -213,8 +242,8 @@ pub(crate) fn init(s: &Sleepable) {
                 })),
             );
         }
-        // The counters (`VM_STATS_VM`): the page daemon's and the swap
-        // pager's, and zero for the rest.
+        // The counters (`VM_STATS_VM`), and zero for what is not counted
+        // here (`docs/overview/deviations.md`).
         for (name, descr) in [
             ("v_vm_faults", "Address memory faults"),
             ("v_io_faults", "Page faults requiring I/O"),
@@ -248,7 +277,7 @@ pub(crate) fn init(s: &Sleepable) {
             ("v_kthreadpages", "VM pages affected by fork() by kernel"),
         ] {
             use crate::mm::pageout;
-            use vm::object::{PAGER_COUNTS, SWAP_COUNTS};
+            use vm::object::{PAGER_COUNTS, PAGES_ENDED, SWAP_COUNTS};
             let counter = match name {
                 "v_swapin" => Some(&SWAP_COUNTS.reads),
                 "v_swappgsin" => Some(&SWAP_COUNTS.pages_read),
@@ -264,15 +293,29 @@ pub(crate) fn init(s: &Sleepable) {
                 "v_dfree" => Some(&pageout::DFREE),
                 _ => None,
             };
-            add(
-                svm,
-                Number::Auto,
-                name,
-                descr,
-                Value::U64(Box::new(move || {
-                    counter.map_or(0, |c| c.load(Ordering::Relaxed))
-                })),
-            );
+            let here = match name {
+                "v_vm_faults" => Some(Count::Faults),
+                "v_io_faults" => Some(Count::IoFaults),
+                "v_cow_faults" => Some(Count::CowFaults),
+                "v_zfod" => Some(Count::ZeroFilled),
+                "v_tfree" => Some(Count::Freed),
+                "v_forks" => Some(Count::Forks),
+                "v_forkpages" => Some(Count::ForkPages),
+                "v_vforks" => Some(Count::Vforks),
+                "v_vforkpages" => Some(Count::VforkPages),
+                "v_rforks" => Some(Count::Rforks),
+                "v_rforkpages" => Some(Count::RforkPages),
+                _ => None,
+            };
+            let read: Box<dyn Fn() -> u64 + Send + Sync> = match (here, counter) {
+                (Some(i), _) => Box::new(move || COUNTS.get(i as usize)),
+                (None, Some(c)) => Box::new(|| c.load(Ordering::Relaxed)),
+                (None, None) if name == "v_pfree" => {
+                    Box::new(|| u64::try_from(PAGES_ENDED.sum(Ordering::Relaxed)).unwrap_or(0))
+                }
+                (None, None) => Box::new(|| 0),
+            };
+            add(svm, Number::Auto, name, descr, Value::U64(read));
         }
         // `vm.stats.sys`.
         add(
@@ -280,21 +323,21 @@ pub(crate) fn init(s: &Sleepable) {
             Number::Auto,
             "v_swtch",
             "Context switches",
-            Value::U64(Box::new(switches)),
+            Value::U64(Box::new(sched::switches)),
         );
         add(
             ssys,
             Number::Auto,
             "v_trap",
             "Traps",
-            Value::U64(Box::new(|| 0)),
+            Value::U64(Box::new(|| COUNTS.get(Count::Traps as usize))),
         );
         add(
             ssys,
             Number::Auto,
             "v_syscall",
             "System calls",
-            Value::U64(Box::new(|| 0)),
+            Value::U64(Box::new(|| COUNTS.get(Count::Syscalls as usize))),
         );
         add(
             ssys,

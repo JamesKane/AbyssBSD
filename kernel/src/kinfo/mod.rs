@@ -298,9 +298,19 @@ fn fill_process(s: &Sleepable, p: &Process, jobs: &mut JobCounts, k: &mut KinfoP
     usage.maxrss_kb = k.ki_rssize * 4;
     k.ki_rusage = usage.rusage();
     k.ki_runtime = usage.utime_us + usage.stime_us;
+    // Of the threads it has now (`fill_kinfo_proc_only`).
+    p.each_thread(|t| {
+        k.ki_cow = k.ki_cow.wrapping_add(t.sched().map_or(0, |t| copied(&t)));
+        true
+    });
     let children = *p.child_usage.lock();
     k.ki_rusage_ch = children.rusage();
     k.ki_childtime = timeval(children.utime_us + children.stime_us);
+}
+
+/// Pages copied for `t`'s writes (`td_cow`).
+fn copied(t: &sched::Thread) -> u32 {
+    u32::try_from(t.tallies()[sched::Tally::CowFault as usize]).unwrap_or(u32::MAX)
 }
 
 /// The thread part (`fill_kinfo_thread`): for one entry per thread

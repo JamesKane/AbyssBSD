@@ -392,6 +392,7 @@ pub(crate) fn keep() {
         arc_gem,
         arc_syncobj,
         arc_fence,
+        arc_sigio,
         arc_wake,
         arc_iodomain,
         arc_dma_owner,
@@ -518,6 +519,7 @@ const fn same_last_name(a: &str, b: &str) -> bool {
 }
 
 drop_slow!(arc_ledger, bus::driver::Ledger);
+drop_slow!(arc_sigio, event::sigio::Sigio);
 drop_slow!(arc_gpio, bus::gpio::GpioSource);
 drop_slow!(arc_clock, bus::provider::ClockSource);
 drop_slow!(arc_domain, bus::provider::DomainSource);

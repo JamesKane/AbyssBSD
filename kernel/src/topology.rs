@@ -21,15 +21,22 @@ use sync::SpinLock;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ident {
     /// `MIDR_EL1`'s fields.
-    #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+    #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
     Arm {
         implementer: u8,
         part: u16,
         variant: u8,
         revision: u8,
     },
+    /// `mvendorid`, `marchid` and `mimpid`, as the firmware says them.
+    #[cfg_attr(not(target_arch = "riscv64"), allow(dead_code))]
+    Riscv {
+        vendor: u64,
+        arch: u64,
+        implementation: u64,
+    },
     /// CPUID's vendor, signature, and (on hybrid parts) core type.
-    #[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     X86 {
         vendor: [u8; 12],
         family: u32,
@@ -42,6 +49,15 @@ pub(crate) enum Ident {
 impl Ident {
     /// This CPU's identity.
     pub(crate) fn this_cpu() -> Self {
+        #[cfg(target_arch = "riscv64")]
+        {
+            let [vendor, arch, implementation] = crate::arch::sbi::machine_ids();
+            Self::Riscv {
+                vendor,
+                arch,
+                implementation,
+            }
+        }
         #[cfg(target_arch = "aarch64")]
         {
             let m = crate::arch::cpu::midr();
@@ -117,6 +133,28 @@ impl Ident {
             },
             Self::Arm { implementer: 0, .. } => "QEMU emulated core",
             Self::Arm { .. } => "Arm-architecture core",
+            // `identcpu.c`'s tables. The open-source ones' numbers are global.
+            Self::Riscv { arch: 1, .. } => "UC Berkeley Rocket",
+            Self::Riscv { arch: 2, .. } => "UC Berkeley Boom",
+            Self::Riscv { arch: 5, .. } => "UC Berkeley Spike",
+            Self::Riscv { arch: 10, .. } => "University of Cambridge RVBS",
+            Self::Riscv {
+                vendor: 0x489,
+                arch,
+                ..
+            } => match arch {
+                0x8000_0000_0000_0007 => "SiFive 6/7/P200/X200-Series Processor",
+                0x8000_0000_0000_0008 => "SiFive P550/P650 Processor",
+                _ => "SiFive",
+            },
+            Self::Riscv { vendor: 0x5b7, .. } => "T-Head",
+            // QEMU's `mvendorid` is 0, and its `marchid` 42.
+            Self::Riscv {
+                vendor: 0,
+                arch: 42,
+                ..
+            } => "QEMU emulated core",
+            Self::Riscv { .. } => "RISC-V core",
             Self::X86 { vendor, .. } if &vendor == b"AuthenticAMD" => "AMD",
             Self::X86 { vendor, .. } if &vendor == b"GenuineIntel" => "Intel",
             Self::X86 { .. } => "x86-64",
@@ -155,6 +193,15 @@ impl core::fmt::Display for Ident {
                 "{} (implementer {implementer:#04x}, part {part:#05x}, r{variant}p{revision})",
                 self.name()
             ),
+            Self::Riscv {
+                vendor,
+                arch,
+                implementation,
+            } => write!(
+                f,
+                "{} (mvendorid {vendor:#x}, marchid {arch:#x}, mimpid {implementation:#x})",
+                self.name()
+            ),
             Self::X86 {
                 family,
                 model,
@@ -190,9 +237,11 @@ pub(crate) struct CpuInfo {
 static CPUS: SpinLock<[Option<CpuInfo>; MAX_CPUS]> = SpinLock::new([None; MAX_CPUS]);
 
 /// `hw.model`: the boot CPU's name, as `identcpu.c` makes it.
+#[cfg(not(target_arch = "riscv64"))]
 static MODEL: sync::Once<alloc::string::String> = sync::Once::new();
 
-/// `hw.model`.
+/// `hw.model`, which riscv64 has not.
+#[cfg(not(target_arch = "riscv64"))]
 pub(crate) fn model() -> &'static str {
     MODEL.get().map_or("", alloc::string::String::as_str)
 }
@@ -200,6 +249,7 @@ pub(crate) fn model() -> &'static str {
 /// The boot CPU's `hw.model`: on arm64 its MIDR's implementer, part,
 /// variant, and revision (`print_cpu_midr`); on amd64 the CPUID brand
 /// string without its leading spaces, else "Hammer" (`printcpuinfo`).
+#[cfg(not(target_arch = "riscv64"))]
 fn this_model() -> alloc::string::String {
     #[cfg(target_arch = "aarch64")]
     {
@@ -234,6 +284,7 @@ fn this_model() -> alloc::string::String {
 /// Identifies this CPU, records its place, and tells the scheduler its
 /// capacity. Runs on each CPU as it comes up.
 pub(crate) fn record_this_cpu(cpu: CpuId) {
+    #[cfg(not(target_arch = "riscv64"))]
     if cpu == CpuId::BOOT {
         let _ = MODEL.set(this_model());
     }
@@ -256,6 +307,39 @@ pub(crate) fn record_this_cpu(cpu: CpuId) {
 }
 
 /// (package, cluster, core, is an SMT thread) for this CPU.
+#[cfg(target_arch = "riscv64")]
+fn place() -> (u32, u32, u32, bool) {
+    use acpi_tables::madt::MadtEntry;
+    let hart = crate::intc::hw_id(hal::cpu_id()).unwrap_or(0);
+    let uid = crate::acpi::find(*b"APIC")
+        .and_then(|t| acpi_tables::madt::parse(&t).ok())
+        .and_then(|m| {
+            m.entries().filter_map(Result::ok).find_map(|e| match e {
+                MadtEntry::RiscvIntc(r) if r.hart_id == hart => Some(r.processor_uid),
+                _ => None,
+            })
+        });
+    let fallback = (0, 0, u32::try_from(hart).unwrap_or(0), false);
+    by_pptt(uid, fallback)
+}
+
+/// Where the PPTT has the processor `uid`, or `fallback` if it does not say.
+#[cfg(not(target_arch = "x86_64"))]
+fn by_pptt(uid: Option<u32>, fallback: (u32, u32, u32, bool)) -> (u32, u32, u32, bool) {
+    let pptt = crate::acpi::find(*b"PPTT").and_then(|t| acpi_tables::pptt::parse(&t).ok());
+    uid.zip(pptt)
+        .and_then(|(uid, pptt)| pptt.topology(uid))
+        .map_or(fallback, |t| {
+            (
+                t.package.map_or(0, |n| n.offset),
+                t.cluster.map_or(0, |n| n.offset),
+                t.core.offset,
+                t.is_thread(),
+            )
+        })
+}
+
+/// (package, cluster, core, is an SMT thread) for this CPU.
 #[cfg(target_arch = "aarch64")]
 fn place() -> (u32, u32, u32, bool) {
     use acpi_tables::madt::MadtEntry;
@@ -270,19 +354,7 @@ fn place() -> (u32, u32, u32, bool) {
                 _ => None,
             })
         });
-    let pptt = crate::acpi::find(*b"PPTT").and_then(|t| acpi_tables::pptt::parse(&t).ok());
-    match (uid, pptt) {
-        (Some(uid), Some(pptt)) => match pptt.topology(uid) {
-            Some(t) => (
-                t.package.map_or(0, |n| n.offset),
-                t.cluster.map_or(0, |n| n.offset),
-                t.core.offset,
-                t.is_thread(),
-            ),
-            None => fallback,
-        },
-        _ => fallback,
-    }
+    by_pptt(uid, fallback)
 }
 
 /// The extended topology leaf: 0x1F where it is enumerated (as Intel
@@ -342,9 +414,9 @@ fn place() -> (u32, u32, u32, bool) {
 }
 
 /// Whether this CPU's core runs more than one thread. `smt_thread` (this
-/// CPU is a core's second or later thread) is enough on aarch64, where the
-/// PPTT marks every thread of such a core.
-#[cfg(target_arch = "aarch64")]
+/// CPU is a core's second or later thread) is enough where the PPTT
+/// marks every thread of such a core.
+#[cfg(not(target_arch = "x86_64"))]
 fn smt_core(smt_thread: bool) -> bool {
     smt_thread
 }
@@ -431,6 +503,7 @@ fn uids() -> &'static [(CpuId, u32)] {
                 let id = match c.hw_id {
                     acpi_tables::madt::HwId::Apic(a) => u64::from(a),
                     acpi_tables::madt::HwId::Mpidr(m) => m,
+                    acpi_tables::madt::HwId::Hart(h) => h,
                     acpi_tables::madt::HwId::GicCpuInterface(_) => return None,
                 };
                 (id == hw).then_some((cpu, c.uid))

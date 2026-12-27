@@ -418,6 +418,44 @@ machine(void)
 }
 #endif
 
+#ifdef __riscv
+/* The trap number is scause's; the address is the instruction's but for a page fault. */
+#define	SCAUSE_ILLEGAL		2
+#define	SCAUSE_BREAKPOINT	3
+#define	SCAUSE_LOAD_MISALIGNED	4
+#define	SCAUSE_STORE_MISALIGNED	6
+#define	SCAUSE_LOAD_PAGE_FAULT	13
+#define	SCAUSE_STORE_PAGE_FAULT	15
+#define	FAR	0x1234567890abcde8ul	/* in no half, in any paging mode */
+
+FAULT(ebreak, "", "ebreak")
+FAULT(unimp, "", ".word 0")
+FAULT(csr, "", "csrr t0, sstatus", ::: "t0")
+FAULT(lr, "addi t0, sp, -63", "lr.d t1, (t0)", ::: "t0", "t1")
+FAULT(amo, "addi t0, sp, -63", "amoadd.d t1, zero, (t0)", ::: "t0", "t1", "memory")
+FAULT(far_load, "li t0, 0x1234567890abcde8", "ld t1, 0(t0)", ::: "t0", "t1")
+FAULT(far_store, "li t0, 0x1234567890abcde8", "sd zero, 0(t0)", ::: "t0", "memory")
+
+static void
+machine(void)
+{
+	expect("ebreak", do_ebreak, SIGTRAP, TRAP_BRKPT, PC(ebreak),
+	    SCAUSE_BREAKPOINT);
+	expect("an illegal instruction", do_unimp, SIGILL, ILL_ILLTRP,
+	    PC(unimp), SCAUSE_ILLEGAL);
+	expect("a supervisor register", do_csr, SIGILL, ILL_ILLTRP, PC(csr),
+	    SCAUSE_ILLEGAL);
+	expect("an unaligned lr", do_lr, SIGBUS, BUS_ADRALN, PC(lr),
+	    SCAUSE_LOAD_MISALIGNED);
+	expect("an unaligned amoadd", do_amo, SIGBUS, BUS_ADRALN, PC(amo),
+	    SCAUSE_STORE_MISALIGNED);
+	expect("a load from no address", do_far_load, SIGSEGV, SEGV_MAPERR, FAR,
+	    SCAUSE_LOAD_PAGE_FAULT);
+	expect("a store to no address", do_far_store, SIGSEGV, SEGV_MAPERR, FAR,
+	    SCAUSE_STORE_PAGE_FAULT);
+}
+#endif
+
 int
 main(void)
 {

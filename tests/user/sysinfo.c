@@ -4,7 +4,7 @@
  * sysinfo: what system-information tools (fastfetch, dmidecode, iostat,
  * gstat) read of the kernel and the loader:
  *
- * - hw.model names the CPU;
+ * - hw.model names the CPU (FreeBSD has none on riscv64);
  * - the loader's hint.smbios.0.mem is an SMBIOS entry point that
  *   /dev/mem maps read-only, its structure table maps too, and the
  *   table's system information (type 1) names the product the loader put
@@ -387,8 +387,13 @@ main(void)
 	char model[128];
 	size_t sz = sizeof(model);
 
+#ifdef __riscv
+	if (sysctlbyname("hw.model", model, &sz, NULL, 0) == 0 || errno != ENOENT)
+		FAIL("hw.model: errno %d", errno);
+#else
 	if (sysctlbyname("hw.model", model, &sz, NULL, 0) != 0 || sz < 2)
 		FAIL("hw.model: errno %d, %zu bytes", errno, sz);
+#endif
 	if (smbios() != 0)
 		return (1);
 	if (devstats() != 0)

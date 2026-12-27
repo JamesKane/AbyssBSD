@@ -166,6 +166,34 @@ fn relocations_aarch64() {
 }
 
 #[test]
+fn relocations_riscv64() {
+    let first = |kind| {
+        let b = image(243, kind);
+        let elf = Elf::parse(&b).unwrap();
+        assert_eq!(elf.machine, Machine::Riscv64);
+        elf.relocations().unwrap().iter().next().unwrap()
+    };
+    assert!(matches!(first(3), Relocation::Relative { .. }));
+    // R_RISCV_64, which its linkers write where others have GLOB_DAT, and R_RISCV_JUMP_SLOT.
+    assert!(matches!(
+        first(2),
+        Relocation::Symbolic {
+            kind: SymbolUse::Absolute,
+            ..
+        }
+    ));
+    assert!(matches!(
+        first(5),
+        Relocation::Symbolic {
+            kind: SymbolUse::Slot,
+            ..
+        }
+    ));
+    // x86's RELATIVE number is a thread-local one here.
+    assert!(matches!(first(8), Relocation::Unsupported { kind: 8, .. }));
+}
+
+#[test]
 fn sections_and_symbols() {
     let b = image(62, 8);
     let elf = Elf::parse(&b).unwrap();

@@ -93,6 +93,10 @@ unsafe fn call<R>(f: impl FnOnce(&RuntimeServices) -> R) -> Result<R, Errno> {
     let simd = sched::simd();
     // Firmware expects the control registers as they are at boot.
     simd.load_initial();
+    // Whose initial state on riscv64 is "off", which firmware does not
+    // expect. (`simd` puts the thread's own back.)
+    #[cfg(target_arch = "riscv64")]
+    let _ = arch::fpu::start();
     // Held across the call: runtime services are not reentrant.
     let guard = RUNTIME.lock();
     let rt = (*guard).ok_or(Errno::ENXIO)?;

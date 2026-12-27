@@ -128,6 +128,21 @@ pub(crate) fn group(pgid: i32) -> Vec<Arc<Process>> {
     FAMILY.lock().members(pgid).cloned().collect()
 }
 
+/// The session process group `pgid` is in, and what lasts as long as the group.
+pub(crate) fn group_life(pgid: i32) -> Option<(i32, alloc::sync::Weak<()>)> {
+    let mut f = FAMILY.lock();
+    Some((f.session_of(pgid)?, f.group_life(pgid)?))
+}
+
+/// [`group`], if it still is the one `life` was taken of.
+pub(crate) fn group_living(pgid: i32, life: &alloc::sync::Weak<()>) -> Vec<Arc<Process>> {
+    let f = FAMILY.lock();
+    if life.strong_count() == 0 {
+        return Vec::new();
+    }
+    f.members(pgid).cloned().collect()
+}
+
 /// The session process group `pgid` is in, if there is such a group.
 pub(crate) fn session_of(pgid: i32) -> Option<i32> {
     FAMILY.lock().session_of(pgid)
@@ -2132,6 +2147,11 @@ impl Process {
         if self.pgid() != group || crate::signal::is_due() {
             return Err(Errno::ERESTART);
         }
+        // `vm_dsize + vm_ssize`, before the child can change them.
+        let data_pages = space.data_segment().1.div_ceil(::vm::PAGE_SIZE)
+            + space
+                .proc_stack(s)
+                .map_or(0, |st| st.size.div_ceil(::vm::PAGE_SIZE));
         let child = Self::create(space, Layout::default(), Some((self, by)), files);
         // `KQUEUE_CPONFORK` kqueues' knotes, for the descriptors the child
         // has (`kqueue_fork_copy`).
@@ -2225,6 +2245,18 @@ impl Process {
             return Err(Errno::EAGAIN);
         }
         drop(hold);
+        // `fork1` knows `fork` and `vfork` by their flags alone: a process
+        // descriptor or a shared descriptor table makes it an `rfork`.
+        crate::vmmeter::forked(
+            if pd.is_some() || share_files {
+                crate::vmmeter::MadeBy::Rfork
+            } else if vfork {
+                crate::vmmeter::MadeBy::Vfork
+            } else {
+                crate::vmmeter::MadeBy::Fork
+            },
+            data_pages,
+        );
         self.last_child.store(child.pid, Ordering::Relaxed);
         crate::event::proc_forked(self, child.pid);
         if vfork {
@@ -3579,7 +3611,9 @@ fn enter(s: &Sleepable, arg: usize) -> ! {
 /// Where a test process's stack ends (just below the top of the user
 /// half, as FreeBSD's `USRSTACK` is).
 #[cfg_attr(not(feature = "ktest"), allow(dead_code))]
-pub(crate) const STACK_TOP: u64 = space::USER_END - (1 << 21);
+pub(crate) fn stack_top() -> u64 {
+    space::user_end() - (1 << 21)
+}
 
 /// A descriptor table of its own.
 fn own(t: FdTable) -> Arc<Mutex<FdTable>> {

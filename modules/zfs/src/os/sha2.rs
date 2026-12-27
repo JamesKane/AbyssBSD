@@ -2,9 +2,12 @@
 //! SHA-2's block functions under the names OpenZFS gives its assembly. Its x86_64 one and
 //! aarch64's `armv7` one say every processor supports them, so it measures them at load and
 //! may checksum every block with them: these are the kernel's own compression functions.
+//! riscv64 has none: OpenZFS uses its portable C there.
 //!
 //! Behavior reference: OpenZFS's module/icp/algs/sha2/sha2_generic.c, for the contract: the
 //! state words, and whole blocks by their count.
+
+#![cfg(not(target_arch = "riscv64"))]
 
 /// # Safety
 /// `state` holds eight words and `data` `blocks` blocks of `N` bytes.

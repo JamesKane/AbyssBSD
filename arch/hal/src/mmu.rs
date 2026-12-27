@@ -32,8 +32,10 @@ pub trait Paging {
     /// The page table format.
     type Format: pt::Format;
 
-    /// The end of the user half of the address space.
-    const USER_END: u64;
+    /// The end of the user half of the address space. It is the same for as
+    /// long as the kernel runs, and a constant but where the machine decides
+    /// (RISC-V's paging mode).
+    fn user_end() -> u64;
 
     /// How many address space tags there are, [`SpaceTag::SHARED`] among
     /// them, or 0 if translations are not tagged and loading a space drops
@@ -56,10 +58,10 @@ pub trait Paging {
     const STALE_FAULTS: bool;
 
     /// Whether the TLB may hold that an entry was invalid after it has
-    /// become valid (RISC-V without Svvptc). The kernel does not build for
-    /// such a unit yet: a fault on the kernel's own new mappings, and
-    /// [`Self::STALE_FAULTS`]' second look, would have to flush the page
-    /// before the access is tried again (riscv's `pmap_fault`).
+    /// become valid (RISC-V without Svvptc). Where it may, the page is flushed
+    /// before an access is tried again, after a fault was resolved and at
+    /// [`Self::STALE_FAULTS`]' second look (riscv's `pmap_fault`), and
+    /// [`Self::sync_new_mappings`] has every CPU forget the kernel's.
     const CACHES_INVALID: bool;
 
     /// Whether the hardware sets an entry's referenced bit, so that one
@@ -101,10 +103,11 @@ pub trait Paging {
     /// half while `f` runs. Interrupts must be disabled.
     unsafe fn with_tables<R>(root: PhysAddr, f: impl FnOnce() -> R) -> R;
 
-    /// Makes entries that changed from invalid to valid visible to every
-    /// CPU's table walks. (What a TLB may hold of the invalid ones is
-    /// [`Self::CACHES_INVALID`]'s matter.)
-    fn sync_new_mappings();
+    /// Makes the kernel's entries for `[va, va + len)`, which changed from
+    /// invalid to valid, visible to every CPU's table walks, and has every CPU
+    /// forget that they were invalid if its TLB may hold that
+    /// ([`Self::CACHES_INVALID`]). `va` is page-aligned.
+    fn sync_new_mappings(va: VirtAddr, len: u64);
 
     /// Drops every translation this CPU holds, and only this CPU, the
     /// kernel's included. It is not to be moved meanwhile.

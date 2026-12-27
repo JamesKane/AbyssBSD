@@ -383,7 +383,12 @@ impl Entry {
         if let Some(object) = &self.object
             && object.one_mapping()
         {
-            object.free_range(self.offset, self.offset + self.pages());
+            let end = self.offset + self.pages();
+            if Arc::strong_count(object) == 1 {
+                object.free_last_range(self.offset, end);
+            } else {
+                object.free_range(self.offset, end);
+            }
         }
         self.keep
     }

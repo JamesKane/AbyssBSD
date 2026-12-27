@@ -73,7 +73,7 @@ pub struct PageFault {
 }
 
 /// Saved callee-saved register state of a thread that is not running.
-/// The layout is the arch crate's business; 16 words fit both ISAs.
+/// The layout is the arch crate's business; 16 words fit every ISA.
 #[repr(C, align(16))]
 #[derive(Clone, Debug, Default)]
 pub struct Context {
@@ -86,15 +86,17 @@ impl Context {
         &mut self.regs
     }
 
-    /// The frame pointer saved at the switch (`rbp`, `x29`): where a walk
+    /// The frame pointer saved at the switch (`rbp`, `x29`, `s0`): where a walk
     /// of a switched-out thread's kernel stack starts. Word layouts are
     /// the arch crates' (x86_64: `rbx, rbp, ...`; aarch64: `x19..x28,
-    /// x29, ...`).
+    /// x29, ...`; riscv64: `s0..s11, ra, sp`).
     #[must_use]
     pub const fn frame_pointer(&self) -> u64 {
         #[cfg(target_arch = "aarch64")]
         let fp = self.regs[10];
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(target_arch = "riscv64")]
+        let fp = self.regs[0];
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "riscv64")))]
         let fp = self.regs[1];
         fp
     }
@@ -111,7 +113,9 @@ impl Context {
     pub unsafe fn frame_pointer_racy(this: *const Self) -> u64 {
         #[cfg(target_arch = "aarch64")]
         const WORD: usize = 10;
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(target_arch = "riscv64")]
+        const WORD: usize = 0;
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "riscv64")))]
         const WORD: usize = 1;
         // SAFETY: the word is inside the context, which is allocated by
         // this function's contract; the load is volatile, so a store by
@@ -193,7 +197,8 @@ pub unsafe fn set_cpu_local(p: *mut ()) {
 }
 
 /// A pause between looks at something another CPU is about to change
-/// (FreeBSD's `cpu_spinwait`): `PAUSE` on amd64, `YIELD` on arm64. Rust's
+/// (FreeBSD's `cpu_spinwait`): `PAUSE` on amd64 and riscv64 (Zihintpause, a
+/// plain fence hint to a CPU without it), `YIELD` on arm64. Rust's
 /// own hint is `ISB` on arm64, many times longer, which stretched every
 /// lock's backoff and the idle loop's spin past FreeBSD's.
 #[inline(always)]
@@ -417,11 +422,11 @@ pub mod fpu {
 
     /// Whether the registers load lazily: a thread whose state is not in
     /// them runs with the CPU set to trap its first FP/SIMD instruction
-    /// ([`set_ts`]; FreeBSD's `fpudna`). Not on arm64, where they are
-    /// loaded at every switch in.
+    /// ([`set_ts`]; FreeBSD's `fpudna`). Not on arm64 and riscv64, where
+    /// they are loaded at every switch in.
     #[cfg(target_arch = "x86_64")]
     pub const LAZY: bool = true;
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
     pub const LAZY: bool = false;
 
     /// Sets or clears the trap on the next FP/SIMD instruction; a save or
@@ -1040,8 +1045,13 @@ pub fn cpu_id() -> CpuId {
 /// compiler. The arm64 forms are Linux's `dma_wmb`/`dma_rmb` (DMB in the
 /// outer-shareable domain, where devices observe) and FreeBSD's `wmb`
 /// (DSB ST).
+pub use arch_io as io;
+
 pub mod dma {
-    #[cfg(not(all(target_arch = "aarch64", target_os = "none")))]
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_os = "none"),
+        all(target_arch = "riscv64", target_os = "none")
+    )))]
     use core::sync::atomic::{Ordering, fence};
 
     /// Orders earlier writes to DMA memory before later ones, as a device
@@ -1054,7 +1064,15 @@ pub mod dma {
         unsafe {
             core::arch::asm!("dmb oshst", options(nostack, preserves_flags));
         }
-        #[cfg(not(all(target_arch = "aarch64", target_os = "none")))]
+        #[cfg(all(target_arch = "riscv64", target_os = "none"))]
+        // SAFETY: a barrier; no memory or register effects.
+        unsafe {
+            core::arch::asm!("fence ow, ow", options(nostack, preserves_flags));
+        }
+        #[cfg(not(any(
+            all(target_arch = "aarch64", target_os = "none"),
+            all(target_arch = "riscv64", target_os = "none")
+        )))]
         fence(Ordering::Release);
     }
 
@@ -1068,7 +1086,15 @@ pub mod dma {
         unsafe {
             core::arch::asm!("dmb oshld", options(nostack, preserves_flags));
         }
-        #[cfg(not(all(target_arch = "aarch64", target_os = "none")))]
+        #[cfg(all(target_arch = "riscv64", target_os = "none"))]
+        // SAFETY: a barrier; no memory or register effects.
+        unsafe {
+            core::arch::asm!("fence ir, ir", options(nostack, preserves_flags));
+        }
+        #[cfg(not(any(
+            all(target_arch = "aarch64", target_os = "none"),
+            all(target_arch = "riscv64", target_os = "none")
+        )))]
         fence(Ordering::Acquire);
     }
 
@@ -1090,8 +1116,16 @@ pub mod dma {
         unsafe {
             core::arch::asm!("sfence", options(nostack, preserves_flags));
         }
+        #[cfg(all(target_arch = "riscv64", target_os = "none"))]
+        // SAFETY: a barrier; no memory or register effects. A register
+        // write is device output (`o`), which a fence of memory alone does
+        // not order.
+        unsafe {
+            core::arch::asm!("fence w, ow", options(nostack, preserves_flags));
+        }
         #[cfg(not(any(
             all(target_arch = "aarch64", target_os = "none"),
+            all(target_arch = "riscv64", target_os = "none"),
             all(target_arch = "x86_64", target_os = "none")
         )))]
         {
@@ -1127,7 +1161,11 @@ pub mod mem {
     /// kernel).
     #[inline(always)]
     pub unsafe fn freeze(p: *mut u8, len: usize) {
-        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        #[cfg(any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64"
+        ))]
         // SAFETY: the block has no instructions. It is not marked
         // `nomem` or `readonly`, so the compiler must take it to have
         // written the caller's range, which the caller may write.
@@ -1139,7 +1177,11 @@ pub mod mem {
                 options(nostack, preserves_flags)
             );
         }
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(not(any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64"
+        )))]
         // SAFETY: the caller may write the range.
         unsafe {
             core::ptr::write_bytes(p, 0, len);
@@ -1180,7 +1222,7 @@ pub mod mem {
             );
         }
         #[cfg(all(target_arch = "aarch64", target_os = "none"))]
-        // SAFETY: the kernel's own `memcpy` (`arch-aarch64-mem`), whose
+        // SAFETY: the kernel's own `memcpy` (`arch-mem`), whose
         // every load and store is assembly too, 64 bytes at a time and
         // ascending, called from assembly so that the compiler sees a
         // call it knows nothing of and not a copy; the caller's ranges.
@@ -1223,7 +1265,24 @@ pub mod mem {
                 options(nostack)
             );
         }
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(target_arch = "riscv64")]
+        // SAFETY: the kernel's own `memcpy` (`arch-mem`), as on arm64; in
+        // the loader, the compiler's, which no call from assembly lets it
+        // look into. A C call: the registers it may change are declared.
+        unsafe {
+            core::arch::asm!(
+                "call memcpy",
+                inout("a0") dst => _,
+                inout("a1") src => _,
+                inout("a2") len => _,
+                clobber_abi("C"),
+            );
+        }
+        #[cfg(not(any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64"
+        )))]
         // SAFETY: the caller's ranges. An architecture without its own
         // copy here has the language's, and its caveat.
         unsafe {
@@ -1288,7 +1347,23 @@ pub mod mem {
                 options(nostack)
             );
         }
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(target_arch = "riscv64")]
+        // SAFETY: the kernel's own `memset`, as `copy_shared` calls its
+        // `memcpy`; the caller's range.
+        unsafe {
+            core::arch::asm!(
+                "call memset",
+                inout("a0") dst => _,
+                inout("a1") u64::from(byte) => _,
+                inout("a2") len => _,
+                clobber_abi("C"),
+            );
+        }
+        #[cfg(not(any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64"
+        )))]
         // SAFETY: the caller's range (see `copy_shared`).
         unsafe {
             core::ptr::write_bytes(dst, byte, len);

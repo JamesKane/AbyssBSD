@@ -125,9 +125,8 @@ pub(crate) const LOGGED_IN: &[Step] = &[
 ];
 
 /// What only AbyssBSD's multi-user root and QEMU machine can be asked: with QEMU's `edu`
-/// device present and nothing configured, stock `devmatch` loads the test driver's module, and
-/// names the graphics module for a card; and stock `kldxref` writes the installed modules' hints
-/// as `cargo xtask` did (docs/drivers/modules.md §8.2).
+/// device present and nothing configured, stock `devmatch` loads the test driver's module; and
+/// stock `kldxref` writes the installed modules' hints as `cargo xtask` did (docs/drivers/modules.md §8.2).
 pub(crate) const DEVMATCH: &[Step] = &[
     step(
         "for i in $(jot 60); do kldstat -q -n ktest_edu.ko && break; sleep 1; done; \
@@ -136,18 +135,39 @@ pub(crate) const DEVMATCH: &[Step] = &[
         "devmatch loads the edu device's driver with nothing configured",
     ),
     step(
-        "for v in 1002 10de; do devmatch -p \"? at channel=0 vendor=0x$v device=0x2786 subvendor=0x1462 \\
-         subdevice=0x5137 class=0x030000 on vgapci0\"; done | tr '\\n' ' '; echo\n",
-        "amdgpu.ko nvgpu.ko \r\n",
-        "devmatch names the graphics module for a card",
-    ),
-    step(
         "mkdir /tmp/hints && cp /boot/kernel.ABYSSBSD/*.ko /tmp/hints/ && kldxref /tmp/hints \
          && cmp /tmp/hints/linker.hints /boot/kernel.ABYSSBSD/linker.hints && echo hints-$((6*7))\n",
         "\nhints-42\r\n",
         "kldxref writes the installed modules' hints as the build did",
     ),
 ];
+
+/// As [`DEVMATCH`], for the architectures the graphics modules are built for: stock `devmatch`
+/// names the module for a card.
+pub(crate) const DEVMATCH_CARD: &[Step] = &[step(
+    "for v in 1002 10de; do devmatch -p \"? at channel=0 vendor=0x$v device=0x2786 subvendor=0x1462 \\
+         subdevice=0x5137 class=0x030000 on vgapci0\"; done | tr '\\n' ' '; echo\n",
+    "amdgpu.ko nvgpu.ko \r\n",
+    "devmatch names the graphics module for a card",
+)];
+
+/// Sets the clock on `arch`'s QEMU machine, if it starts with a wrong one. riscv64's has no clock
+/// its ACPI tables describe, and its firmware starts from the date it was built: `cron` then takes
+/// a new crontab for an older one than the image's, and certificates are not valid yet. `cron` starts
+/// again after it, as it sleeps through the change.
+pub(crate) fn clock_steps(arch: Arch) -> Vec<Step> {
+    if arch != Arch::Riscv64 {
+        return Vec::new();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    // A step lives as long as the run; xtask exits after it.
+    let set = Box::leak(
+        format!("date -u -f %s {now} > /dev/null && service cron onerestart > /dev/null && echo clock-$((6*7))\n").into_boxed_str(),
+    );
+    vec![step(set, "\nclock-42\r\n", "date sets the clock")]
+}
 
 /// How the console is reached besides the serial port.
 pub(crate) struct Screen<'a> {
@@ -161,12 +181,14 @@ pub(crate) struct Screen<'a> {
 /// then on the serial console, runs the checks, and shuts down. Returns
 /// whether the machine powered off by itself.
 ///
-/// Any of `give_up` appearing before the prompt fails the run at once.
+/// Any of `give_up` appearing before the prompt fails the run at once. `first` runs before the
+/// checks, and `extra` after them.
 pub(crate) fn login_script(
     mut session: Session,
     screen: Option<&Screen<'_>>,
     boot_timeout: Duration,
     give_up: &[&str],
+    first: &[Step],
     extra: &[Step],
 ) -> (Result<()>, Result<bool>) {
     let result = (|| -> Result<()> {
@@ -187,6 +209,7 @@ pub(crate) fn login_script(
             .map_err(|e| format!("serial login: {e}"))?;
         session.send("PS1='@''sh> '\n")?;
         session.expect(PROMPT, Duration::from_secs(30))?;
+        session.script(first, Duration::from_secs(30))?;
         session.script(LOGGED_IN, Duration::from_secs(150))?;
         session.script(extra, Duration::from_secs(150))?;
         session.send("shutdown -p now\n")
@@ -262,7 +285,7 @@ pub(crate) fn unexpected_first_uses(console: &str) -> Result<Vec<String>> {
 /// script against it. On amd64 the default is both bhyve (serial only)
 /// and QEMU (`ttyv0` too); arm64 runs in QEMU.
 pub(crate) fn cmd_freebsd_multiuser(mut args: Args) -> Result<()> {
-    let arches = Arch::from_args(&mut args)?;
+    let arches = Arch::complete_from_args(&mut args)?;
     let only = args
         .take_value("--vmm")?
         .map(|v| Vmm::parse(&v))
@@ -307,6 +330,7 @@ pub(crate) fn cmd_freebsd_multiuser(mut args: Args) -> Result<()> {
                 session,
                 screen.as_ref(),
                 Duration::from_secs(1800),
+                &[],
                 &[],
                 &[],
             );

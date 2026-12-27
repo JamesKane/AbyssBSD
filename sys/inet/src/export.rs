@@ -93,7 +93,7 @@ fn xsocket(so: &Socket, uid: u32) -> Xsocket {
         so_qlen: qlen,
         so_incqlen: 0,
         so_qlimit: qlimit,
-        so_pgid: 0,
+        so_pgid: so.rd.sigio().map_or(0, |s| s.get()),
         so_uid: uid,
         so_fibnum: 0,
         so_spare32: [0; 7],

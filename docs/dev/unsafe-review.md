@@ -48,7 +48,10 @@ None is known to be a memory error that current code can reach unless stated.
 
 ## 3. Architecture code (`arch/`)
 
-### arch/aarch64/mem/src/lib.rs
+### arch/io/src/lib.rs
+- Invariants: `read` and `write` are one volatile access to a pointer the caller vouches for: mapped, aligned, and with an effect on the device that is wanted. The fences around it on riscv64 have no effect of their own.
+
+### arch/mem/src/lib.rs
 - The `mv` moves: each pointer aligned to its size and inside a range the caller may
   touch; `memcpy`/`memset`: the C contracts (readable source, writable destination, no overlap);
   the misaligned-source path reads whole aligned words that hold the range's first and last bytes
@@ -143,6 +146,54 @@ None is known to be a memory error that current code can reach unless stated.
 - `enter_user` jumps to the common exit path with sp at the frame and interrupts masked. The frame must be 16-byte aligned (`TrapFrame` asks only for 8): it becomes `SP_EL1`, and a misaligned one is a stack alignment fault.
 - System register writes (CNTKCTL, SCTLR.MSCEn/SPAN, TCR.E0PD1, MDSCR.SS, TPIDR_EL0, TTBR0) change only EL0's view.
 
+### arch/riscv64/loader/src/lib.rs
+- Invariants: boot services give 1:1 addresses. While `has_sv48` tries a mode, interrupts are off and the scratch table maps all below 2^47 where it is, which the loader and all RAM are. An unsupported mode leaves `satp` unchanged. `enter` is called after boot services ended, with the entry of a loaded kernel.
+
+### arch/riscv64/src/backtrace.rs
+- Invariants: every read goes through `probe_read`, so an unmapped record ends the walk. The caller vouches that `low..high` is ordinary memory where it is mapped; `walk` covers the whole upper half and is only for the caller's own or the interrupted stack. A chain must ascend, and ends after 64 records.
+
+### arch/riscv64/src/clock.rs
+- Invariants: `rdtime` and `fence r, i` have no effect on memory. `stimecmp` is written only after `use_compare(true)`, which the kernel calls when every hart has Sstc; otherwise the write is an illegal instruction.
+
+### arch/riscv64/src/context.rs
+- Invariants: `abyss_context_switch` saves and loads `s0`-`s11`, `ra` and `sp` in `hal::Context`'s first 14 words, under `hal::switch`'s contract (interrupts masked, both contexts valid). `tp` belongs to the CPU and is not switched. `init` gives a new thread a 16-byte aligned stack, and `abyss_thread_start` never returns.
+
+### arch/riscv64/src/cpu.rs
+- Invariants: in the kernel `tp` points at this CPU's `CpuLocal` for good (`init_boot_cpu`, `init_cpu`), and the compiler never uses it. A field is read in one instruction, so a preemption cannot split finding the block from reading it; it is changed only with interrupts masked. The thread pointer is null or a live thread that starts with a `ThreadLocal`. `STACK_OFFSET` and `SCRATCH_OFFSET` are shared with the trap entry. `pmu_read` needs `mcounteren` set by the firmware.
+
+### arch/riscv64/src/crypto.rs
+- Invariants: the symbols are for the linker only; `available` is false, and a call is a breakpoint trap.
+
+### arch/riscv64/src/entry.rs
+- Invariants: `_start` runs once, in S-mode with interrupts off, under tables that map RAM 1:1 and the kernel's half. `abyss_ap_start` runs with translation off, after a `fence.i`, and reads `ApBoot` at fixed offsets; the fetch after `satp` faults into `stvec`, which holds the 4-byte aligned virtual address of label 6. The two address words are relocated by the loader. Nothing may trap before `trap::init_cpu`.
+
+### arch/riscv64/src/fixup.rs
+- Invariants: the linker script brackets `abyss_extable`, an array of address pairs relocated by the loader and never written after. The probe's load has an entry, and its faults are never given to the VM. `probe_exec`'s callee either returns or faults at its own address with `ra` naming the call. Callers of `probe_read` keep it off registers whose read has an effect.
+
+### arch/riscv64/src/fpu.rs
+- Invariants: the kernel is soft-float, so the registers are the running thread's whenever `sstatus.FS` is on, and the trap exit takes `FS` from the CPU. A save area is `area_size` bytes, 8-byte aligned, and its last word says whether the thread has started the unit; `restore` loads registers only then. `init_area`'s state is "not started", so code that may use the unit in the kernel (the firmware) calls `start` after `Simd::load_initial`.
+
+### arch/riscv64/src/imsic.rs
+- Invariants: `siselect`, `sireg` and `stopei` reach only this CPU's interrupt file; interrupts are masked between selecting and accessing a register. `init_cpu` runs after the trap vector is installed, and clears the enable bits up to the identity it is given, which must be the file's highest. `claim` orders the claim before every later access.
+
+### arch/riscv64/src/lib.rs
+- Invariants: the `abyss_*` hooks are defined once by `kernel_hooks!` with the declared signatures, and the `hal` hooks are checked against its `*Fn` types; each passes its caller's contract on. `Racy` has one use, `cpu::CPU0`, touched only by the CPU whose `tp` points at it.
+
+### arch/riscv64/src/mmu.rs
+- Invariants: every table loaded maps the kernel's half as the current one does. There are no address space tags: `activate` drops all translations that are not global. A flush reaches this CPU only; other CPUs are called, or reached through the firmware for the kernel's new mappings and for code. The entry format never needs break-before-make. `with_tables` runs with interrupts masked and puts `tp` back. Cache operations run only where every hart has Zicbom, on mapped memory.
+
+### arch/riscv64/src/sbi.rs
+- Invariants: the firmware follows SBI 2.0 and changes only `a0` and `a1`. Questions, fences and the timer change no memory of the kernel's; a failed remote fence is a panic. `hart_start` makes earlier writes visible; its caller vouches for the entry point and its argument.
+
+### arch/riscv64/src/smp.rs
+- Invariants: `ApBoot`'s fields are at the offsets the entry assembly reads. `ApStart` and the CPU block are alive and this CPU's alone, for good. `ap_start` runs once, with interrupts masked, and sets the block before the trap vector.
+
+### arch/riscv64/src/trap.rs
+- Invariants: `sscratch` is 0 in the kernel and the CPU's block in user mode, and nothing between an exit's write of it and `sret` can fault. `TrapFrame`'s layout is the assembly's (288 bytes). The entry clears `SUM`, and the exit takes it from the frame and `FS` from the CPU. The exit's `sc.d` drops any reservation. `sstatus` in a user frame comes only from the CPU or `UserFrame::user`. An overflowing kernel stack is written below its guard page before the fatal report.
+
+### arch/riscv64/src/user.rs
+- Invariants: the caller has checked that the range is in the user half: with `SUM` set these accesses would reach kernel memory too. Every user access has an entry in the fix-up table, and both fix-ups clear `SUM`, whose mask is in `t6`. The copy reads whole aligned words that hold a byte of the range, so it stays in the range's pages. `enter_user`'s frame is at the top of the thread's kernel stack, with interrupts masked. The code slices are bracketed by symbols in read-only data.
+
 ### arch/hal/src/fpstate.rs
 - A contract only (traits); no code of its own.
 
@@ -156,6 +207,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `mem::freeze` is an empty assembly block declared able to write memory through its pointer: the bytes count as initialized. It holds only for ordinary kernel memory that no other agent changes.
 - `mem::copy_shared`/`fill_shared` are assembly, for memory that a program may write concurrently. The one live reference allowed to the destination is the one the pointer was made from; the ranges do not overlap, or the destination is the lower.
 - `Context::frame_pointer_racy` projects with `&raw const` (no reference) and reads once, volatile.
+- On riscv64 `dma::write_barrier` and `read_barrier` name device accesses besides memory, as arm64's cover them.
 
 ### arch/hal/src/mmu.rs
 - Declarations only. Each `unsafe fn`'s contract is what the kernel upholds and both implementations rely on.
@@ -167,7 +219,7 @@ None is known to be a memory error that current code can reach unless stated.
 - "In the user half" is judged of the address without the tag bits the CPU can be told to ignore.
 
 ### arch/setjmp/src/lib.rs
-- `global_asm` only: the registers the C ABI saves, in 64 bytes (x86_64) and 104 (aarch64) of the C's `jmp_buf`.
+- `global_asm` only: the registers the C ABI saves, in 64 bytes (x86_64), 104 (aarch64) and 112 (riscv64) of the C's `jmp_buf`.
 - The frame that called `setjmp` is still live on the same thread at `longjmp`, and no Rust frame with a destructor or a held guard is between.
 
 ### arch/x86_64/mem/src/lib.rs
@@ -735,6 +787,9 @@ None is known to be a memory error that current code can reach unless stated.
 ### kernel/src/intc/mod.rs
 - The interrupt controller sites are divided among this file, `intc/x86_64.rs` and `intc/aarch64.rs`; their invariants are under `intc/aarch64.rs`.
 
+### kernel/src/intc/riscv64.rs
+- Invariants: each interrupt file and APLIC is mapped for good before its address is published (`FILE`, Release/Acquire). APLIC register offsets come from a source number checked against `sources` (at most 1023). `LEVELS` is indexed by a claimed identity below 256; higher ones are off and ignored. `ImsicMsi::map` returns the kernel mapper's own mapping, which stays until `unmap`.
+
 ### kernel/src/intc/x86_64.rs
 - See `intc/aarch64.rs`.
 
@@ -826,7 +881,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `resolve` also returns device-object pages, which have no direct-map address: `debug_rw` and `peek` refuse a mapping with a device object in its chain.
 - A user mapping or another CPU may write a page during any kernel access, so pages are reached by address (`PageBytes`), never by slice, except a page nothing else has yet (`alloc_filled`).
 - `with_current`: the thread's space is always this type (`sched::set_address_space` is called only from `install`) and lives until the thread sets another. `install` is `unsafe`: the caller is not inside `with_current`'s closure or any borrow the scheduler lent. The tests' `enter`/`leave` helpers are safe wrappers called only from a test's top level.
-- `activate`: a root whose upper half is the kernel's (x86; under page table isolation the first of its pair) or a lower-half table with its own ASID (arm64). `cred_entered` in `page_fault` only for a fault from user mode. `timestamp` takes the caller's `&Sleepable`.
+- `activate`: a root whose upper half is the kernel's (x86; under page table isolation the first of its pair) or a lower-half table with its own ASID (arm64). `cred_entered` in `resolve_fault` only for a fault from user mode. `timestamp` takes the caller's `&Sleepable`.
 - `place` is the only way from a program's address to a place in a space (it handles tagged addresses). The tagged-address setting is made before a space is first loaded and copied to a forked child before it runs.
 - `KernelPages::unmap` forwards to `revoke_all`, which takes each map lock and flushes before returning; its callers hold no map lock. `write_protect` does the same through `write_protect_all` and leaves the pages mapped for reading: it is not enough to free them.
 - `KernelPages` reservations: `claim` zeroes or copies the whole frame through the direct map on a frame only its caller knows; `free` takes only an unmapped page and keeps one a reservation covers out of the buddy allocator (test kernels panic otherwise); `user_page` takes reservations back only with preemption enabled. `alloc_combining` frames are in no object and no page table.
@@ -887,6 +942,9 @@ None is known to be a memory error that current code can reach unless stated.
 ### kernel/src/smp/mod.rs
 - `start_cpus` runs once (it asserts so), on the boot CPU, and asks for each CPU once, one after the other. A number and a stack are used again only if the CPU was not started; after one that did not check in, nothing is started and its stack is kept (it may still come up and read the trampoline).
 
+### kernel/src/smp/riscv64.rs
+- Invariants: `entry` is the physical address of `abyss_ap_start` in the loaded image, which is physically contiguous. The three boxes are in the direct map and are freed only for an SBI error that says the hart was refused; after any other the CPU counts as started.
+
 ### kernel/src/smp/x86_64.rs
 - INIT goes to no CPU that runs: `in_number_order` gives each ID once, and none above `apic::max_id`, which would be cut to another's. The per-CPU block is zeroed and leaked (all-zero is valid for `CpuBlock`). The low trampoline pages are reserved and touched by one CPU until the start-up IPI, and rewritten only once the last CPU started has checked in.
 - Under isolation the block is in user mode's shared tables before the CPU starts; that it is leaked keeps those mappings valid.
@@ -945,7 +1003,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Test code in threads: pages and stacks the test owns, through the DMAP; device
   registers mapped for the test; `IrqCx::assume` only with interrupts masked; one deliberate
   fault on the guard page to end the run.
-- `probe_read` of a user address is used only where the CPU has SMAP or PAN, so it faults.
+- `probe_read` of a user address is used only where the CPU has SMAP, PAN or `sstatus.SUM`, so it faults.
 - A test that detaches a driver over its own page frees it only after both bindings are detached and their granted ranges are back.
 
 ### kernel/src/threads.rs
@@ -1040,11 +1098,13 @@ None is known to be a memory error that current code can reach unless stated.
   fails is made only when boot services were not exited (an exit failure halts). Both
   `SYSTEM_TABLE` copies are cleared before `ExitBootServices`, so the panic handler and the heap
   make no boot-service call afterwards. `jump` transmutes the entry address of a loaded,
-  relocated, bounds-checked image.
+  relocated, bounds-checked image. On riscv64 `arch_riscv64_loader::enter` takes its place, with one
+  table that holds the 1:1 mappings too.
 
 ### boot/loader-efi/src/paging.rs
 - page-table frames are fresh identity-mapped pages from `alloc_frame`, zeroed before
-  use; `frame()` borrows `&mut self`, so two frame references never coexist.
+  use; `frame()` borrows `&mut self`, so two frame references never coexist. On riscv64 a fresh page is lent to
+  `has_sv48` as a scratch table; all RAM is below `DMAP_SIZE` by then.
 
 ### boot/loader-efi/src/rng.rs
 - The RNG protocol pointer is the one firmware returned; RDRAND is used only after
@@ -1100,7 +1160,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `Width::read`/`write` are volatile accesses to a pointer the caller vouches for. `register_block!` checks each register's offset, alignment and extent against `B::SIZE` at compile time; `Reg::new` and `RegArray::new` check them too, in the macro's constants.
 
 ### lib/base/regs/src/lib.rs
-- `Mmio::block`/`Mmio::new` are `unsafe`: `[base, base+len)` is mapped device memory while the value and its copies are used. Untyped accesses check alignment and bounds at run time with `checked_add` (device-reported offsets reach them).
+- `Mmio::block`/`Mmio::new` are `unsafe`: `[base, base+len)` is mapped device memory while the value and its copies are used. Untyped accesses check alignment and bounds at run time with `checked_add` (device-reported offsets reach them). Each access is `arch_io`'s.
 
 ### lib/base/regs/src/shared.rs
 - `DeviceShared` is implemented only for integers, arrays of `DeviceShared`, and

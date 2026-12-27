@@ -32,6 +32,9 @@
 //!
 //! Behavior reference: sys/kern/kern_sig.c, sys/kern/subr_sleepqueue.c.
 
+#[cfg(target_arch = "riscv64")]
+#[path = "riscv64.rs"]
+mod machdep;
 #[cfg(target_arch = "aarch64")]
 #[path = "aarch64.rs"]
 mod machdep;
@@ -264,7 +267,7 @@ impl FpuImage {
     }
 
     /// Replaces the image with the initial state.
-    #[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(super) fn reset(&mut self) {
         // SAFETY: an area of the size and alignment the HAL needs.
         unsafe { hal::fpu::init(self.ptr.as_ptr()) };
@@ -278,7 +281,7 @@ impl FpuImage {
     /// The image as 64-bit words, for moving registers a word at a time:
     /// the kernel's arm64 target makes no unaligned access, so a word read
     /// out of the byte view is eight byte loads.
-    #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+    #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
     pub(super) fn words(&self) -> &[u64] {
         // SAFETY: the area is `len` initialized bytes, aligned to
         // `hal::fpu::ALIGN` (at least a word's), ours.
@@ -286,7 +289,7 @@ impl FpuImage {
     }
 
     /// [`Self::words`], to write.
-    #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
+    #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
     pub(super) fn words_mut(&mut self) -> &mut [u64] {
         // SAFETY: as `words`, borrowed mutably.
         unsafe { core::slice::from_raw_parts_mut(self.ptr.as_ptr().cast::<u64>(), self.len / 8) }
@@ -968,6 +971,8 @@ pub(crate) fn user_return(frame: &mut TrapFrame) -> bool {
 /// [`user_return`] with work pending.
 #[inline(never)]
 fn user_return_work(frame: &mut TrapFrame) -> bool {
+    // `ast_prep` counts a trap.
+    crate::vmmeter::COUNTS.count_masked(crate::vmmeter::Count::Traps as usize);
     let t = sched::current();
     let mut rewritten = false;
     // Where a debugger finds this thread's registers if it stops on the

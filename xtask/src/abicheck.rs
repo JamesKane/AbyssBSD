@@ -198,6 +198,7 @@ fn applies(arches: Arches, arch: Arch) -> bool {
         Arches::All => true,
         Arches::Amd64 => arch == Arch::X86_64,
         Arches::Arm64 => arch == Arch::Aarch64,
+        Arches::Riscv64 => arch == Arch::Riscv64,
     }
 }
 
@@ -313,6 +314,7 @@ fn compile_remote(arch: Arch, source: &str) -> Result<()> {
         match arch {
             Arch::X86_64 => "amd64",
             Arch::Aarch64 => "arm64",
+            Arch::Riscv64 => "riscv",
         },
         arch.freebsd_name()
     );

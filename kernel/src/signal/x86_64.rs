@@ -269,7 +269,7 @@ pub(crate) fn prepare_context(
 }
 
 fn canonical(a: u64) -> bool {
-    a < crate::mm::space::USER_END
+    a < crate::mm::space::user_end()
 }
 
 /// The FPU state `mc` describes, checked so the CPU loads it without

@@ -278,8 +278,13 @@ sandboxed(void)
 	/* No tracing of another process; of itself, some requests. */
 	FAILS(ptrace(PT_ATTACH, other, NULL, 0), ECAPMODE);
 	CHECK(thr_self(&tid) == 0, "%s", strerror(errno));
+#ifdef __riscv
+	/* Allowed, but the architecture has no stepping. */
+	FAILS(ptrace(PT_CLEARSTEP, (pid_t)tid, NULL, 0), EOPNOTSUPP);
+#else
 	CHECK(ptrace(PT_CLEARSTEP, (pid_t)tid, NULL, 0) == 0, "%s",
 	    strerror(errno));
+#endif
 	FAILS(ptrace(PT_CLEARSTEP, getpid(), NULL, 0), ECAPMODE);
 	traced = fork();
 	if (traced == 0)

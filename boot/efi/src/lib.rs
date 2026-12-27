@@ -279,6 +279,19 @@ impl SystemTable {
         Ok(out.cast())
     }
 
+    /// The calling CPU's hart ID (RISC-V's boot protocol).
+    ///
+    /// # Errors
+    ///
+    /// The firmware's, or that it has no such protocol.
+    pub fn boot_hart(&self) -> Result<u64> {
+        let p = self.locate_protocol::<raw::RiscvBoot>()?;
+        let mut hart = 0usize;
+        // SAFETY: firmware returned a live protocol; `hart` is writable.
+        unsafe { ((*p).get_boot_hartid)(p, &raw mut hart) }.ok()?;
+        Ok(hart as u64)
+    }
+
     /// The device path of `handle`, if it has one.
     pub fn device_path(&self, handle: Handle) -> Option<DevicePath<'_>> {
         let p = self.handle_protocol::<raw::DevicePathNode>(handle).ok()?;
@@ -633,6 +646,11 @@ unsafe impl Protocol for raw::DevicePathNode {
 // SAFETY: see above.
 unsafe impl Protocol for raw::Rng {
     const GUID: Guid = Guid::must_parse("3152BCA5-EADE-433D-862E-C01CDC291F44");
+}
+
+// SAFETY: see above.
+unsafe impl Protocol for raw::RiscvBoot {
+    const GUID: Guid = Guid::must_parse("CCD15FEC-6F73-4EEC-8395-3E69E4B940BF");
 }
 
 /// How [`SystemTable::reset`] should reset the platform.

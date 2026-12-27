@@ -191,13 +191,36 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
                     continue;
                 }
                 println!("== boot tests ({name}, {vmm:?})");
-                match multiuser(arch, vmm, release, usb, iommu)? {
+                match multiuser(arch, vmm, release, usb, iommu, None)? {
                     Ok(()) => println!("{name}: PASS"),
                     Err(why) => {
                         println!("{name}: FAIL: {why}");
                         failed.push("multiuser");
                     }
                 }
+            }
+        }
+        // And on a riscv64 processor with the smaller address space.
+        let name = "riscv64-multiuser-sv39";
+        if arches.contains(&Arch::Riscv64) && wanted(name) {
+            if cfg!(target_os = "freebsd") {
+                println!("== boot tests ({name}, Qemu)");
+                match multiuser(
+                    Arch::Riscv64,
+                    Vmm::Qemu,
+                    release,
+                    usb,
+                    false,
+                    Some(SV39_CPU),
+                )? {
+                    Ok(()) => println!("{name}: PASS"),
+                    Err(why) => {
+                        println!("{name}: FAIL: {why}");
+                        failed.push("multiuser-sv39");
+                    }
+                }
+            } else {
+                println!("== boot tests ({name}): skipped, needs a FreeBSD host (makefs)");
             }
         }
         // The networked boot (ROADMAP P7.0), passing since P7.6:
@@ -248,7 +271,10 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         for (kind, case) in cases {
             for &arch in &arches {
                 let name = format!("{arch}-{kind}");
-                if !wanted(&name) || qemu::skip_test(&name, Vmm::Qemu, arch) {
+                if !has_kind(arch, kind)
+                    || !wanted(&name)
+                    || qemu::skip_test(&name, Vmm::Qemu, arch)
+                {
                     continue;
                 }
                 if !cfg!(target_os = "freebsd") {
@@ -291,6 +317,19 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     Ok(())
 }
 
+/// The processor whose largest address space is Sv39's (docs/kernel/isa-seam.md).
+const SV39_CPU: &str = "rv64,sv57=off,sv48=off";
+
+/// Whether `arch` has the boot case of this `kind`. riscv64 has those of FreeBSD's base system:
+/// no packages, installer or stick are made for it.
+fn has_kind(arch: Arch, kind: &str) -> bool {
+    arch != Arch::Riscv64
+        || matches!(
+            kind,
+            "shell" | "console" | "multiuser" | "net" | "nextboot" | "zfsroot"
+        )
+}
+
 /// Every boot-tier case for `arches`, by the name `--case` takes, longest
 /// first (by what an emulated or bhyve run of each has taken), so the
 /// long ones start at once and the short ones fill in around them.
@@ -326,6 +365,9 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
             "update",
             "repository",
         ] {
+            if !has_kind(arch, kind) {
+                continue;
+            }
             names.push(format!("{arch}-{kind}"));
             if !matches!(
                 kind,
@@ -351,16 +393,20 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
             }
         }
     }
+    if arches.contains(&Arch::Riscv64) {
+        names.push("riscv64-multiuser-sv39".into());
+    }
     // Minutes, roughly, from the CI logs of 2026-11-09.
     let minutes = |n: &str| match n {
         "aarch64-shell" => 25,
         "x86_64-shell" => 22,
         "x86_64-bhyve-shell" => 9,
         "aarch64" | "aarch64-el2" | "aarch64-smmu" | "aarch64-smmu-warm-reset" => 6,
-        "x86_64" | "aarch64-net" | "aarch64-multiuser" => 5,
+        "x86_64" | "riscv64" | "riscv64-sv39" | "aarch64-net" | "aarch64-multiuser" => 5,
         n if [
             "-net",
             "-multiuser",
+            "-multiuser-sv39",
             "-stick",
             "-installer",
             "-installer-zfs",
@@ -477,7 +523,7 @@ fn stress(
     let run = vm.run_captured(Duration::from_secs(duration + 300), &log, verbose)?;
     let pass_status = match arch {
         Arch::X86_64 => 33,
-        Arch::Aarch64 => 0,
+        Arch::Aarch64 | Arch::Riscv64 => 0,
     };
     let verdict = match run.outcome {
         Outcome::Passed if run.exit_code == Some(pass_status) => Ok(()),
@@ -798,6 +844,43 @@ const BOOT_CASES: &[BootCase] = &[
         devices: &["edu"],
     },
     BootCase {
+        name: "riscv64",
+        vmm: Vmm::Qemu,
+        arch: Arch::Riscv64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        cmdline: "",
+        pass_status: 0,
+        expect: &[],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &["edu"],
+    },
+    // A machine with three levels of page table only.
+    BootCase {
+        name: "riscv64-sv39",
+        vmm: Vmm::Qemu,
+        arch: Arch::Riscv64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        cmdline: "",
+        pass_status: 0,
+        expect: &[],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: Some("rv64,sv57=off,sv48=off"),
+        smbios_system: None,
+        devices: &["edu"],
+    },
+    BootCase {
         name: "x86_64-kld",
         vmm: Vmm::Qemu,
         arch: Arch::X86_64,
@@ -966,6 +1049,57 @@ const BOOT_CASES: &[BootCase] = &[
         pass_status: 0,
         expect: &[
             "kld: graphics held",
+            "kld: zfs loads and unloads",
+            "kld: zfs pool on a file",
+            "kld: zfs pools on disks",
+            "kld: FreeBSD's pool lists as there",
+            "kld: FreeBSD's pool's access lists decide as there",
+            "kld: FreeBSD's pool's files keep who they are as vnodes go",
+            "kld: FreeBSD's pool's files read and map as there",
+            "kld: FreeBSD's pool takes new names and keeps them",
+            "kld: FreeBSD's pool lets names go and frees what they named",
+            "kld: FreeBSD's pool moves names and keeps them moved",
+            "kld: FreeBSD's pool changes attributes and keeps them changed",
+            "kld: FreeBSD's pool takes writes and keeps them",
+            "kld: FreeBSD's pool replays its intent log as there",
+            "kld: lists set on FreeBSD's pool read and chmod as there",
+            "kld: extended attributes set on FreeBSD's pool read as there",
+            "kld: what a mapping writes reaches the pool",
+            "kld: blocks cloned in a pool's datasets",
+            "kld: a log's clones and attribute directory replayed as on FreeBSD",
+            "kld: sendfile of a dataset's file",
+            "kld: a mounted dataset rolled back",
+            "kld: a mounted dataset lives",
+            "kld: a file doomed by a forced unmount answers as FreeBSD's",
+            "kld: a file doomed by a forced unmount outlives the module",
+            "kld: fsx on a dataset as on FreeBSD",
+            "kld: zfs datasets mount",
+            "kld: zfs control device answers",
+            "kld: zfs porting layer passes",
+            "kld: securelevel refused",
+            "kld: passed",
+        ],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &["edu"],
+    },
+    BootCase {
+        name: "riscv64-kld",
+        vmm: Vmm::Qemu,
+        arch: Arch::Riscv64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        // tests/user/kld.c alone, with the driver framework's verifier, raising
+        // kern.securelevel at its end.
+        cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
+                  abyss.test.user=kld abyss.test.kld_securelevel=1 abyss.test.zfs_disks=1",
+        pass_status: 0,
+        expect: &[
             "kld: zfs loads and unloads",
             "kld: zfs pool on a file",
             "kld: zfs pools on disks",
@@ -1972,13 +2106,15 @@ const BOOT_CASES: &[BootCase] = &[
 /// the root must be left clean, and the console may hold no first use of
 /// an interface outside `tests/multiuser/absent.txt`. The first uses go
 /// to `build/<arch>/multiuser<suffix>-first-use.txt` either way. With
-/// `iommu`, an SMMUv3 translates every device (suffix `-smmu`).
+/// `iommu`, an SMMUv3 translates every device (suffix `-smmu`). `cpu` is QEMU's model in place
+/// of the usual one (suffix `-sv39`).
 fn multiuser(
     arch: Arch,
     vmm: Vmm,
     release: bool,
     usb: bool,
     iommu: bool,
+    cpu: Option<&str>,
 ) -> Result<std::result::Result<(), String>> {
     if iommu && (arch != Arch::Aarch64 || vmm != Vmm::Qemu) {
         return Ok(Err("--iommu is aarch64's, in QEMU (SMMUv3)".into()));
@@ -1989,10 +2125,11 @@ fn multiuser(
     };
     let lock = image::lock()?;
     let disk = image::build_multiuser_root(arch, opts, "boot_multicons=YES boot_serial=YES")?;
-    let suffix = match (vmm, iommu) {
-        (Vmm::Bhyve, _) => "-bhyve",
-        (Vmm::Qemu, true) => "-smmu",
-        (Vmm::Qemu, false) => "",
+    let suffix = match (vmm, iommu, cpu) {
+        (Vmm::Bhyve, ..) => "-bhyve",
+        (Vmm::Qemu, true, _) => "-smmu",
+        (Vmm::Qemu, false, Some(_)) => "-sv39",
+        (Vmm::Qemu, false, None) => "",
     };
     let disk = {
         let copy = disk.with_file_name(format!("disk-multiuser{suffix}.img"));
@@ -2011,6 +2148,7 @@ fn multiuser(
         usb: usb || qemu,
         qmp: qemu.then(|| sock.clone()),
         iommu,
+        cpu: cpu.map(str::to_owned),
         // For `devmatch` to find a driver for.
         devices: if qemu {
             vec!["-device".into(), "edu".into()]
@@ -2030,10 +2168,11 @@ fn multiuser(
         screen.as_ref(),
         Duration::from_secs(600),
         &["panic:", "(no init)"],
-        if qemu {
-            crate::multiuser::DEVMATCH
-        } else {
-            &[]
+        &crate::multiuser::clock_steps(arch),
+        &match (qemu, arch) {
+            (false, _) => Vec::new(),
+            (true, Arch::Riscv64) => crate::multiuser::DEVMATCH.to_vec(),
+            (true, _) => [crate::multiuser::DEVMATCH, crate::multiuser::DEVMATCH_CARD].concat(),
         },
     );
     let console = std::fs::read_to_string(&log).unwrap_or_default();
@@ -2454,6 +2593,8 @@ fn boot(
         (Vmm::Qemu, true) => {
             "abyss.verifier=1 abyss.qemu_exit=1 abyss.test.warm_reset=1 abyss.test.power_button=1"
         }
+        // riscv64's `virt` has no power button in its ACPI tables.
+        (Vmm::Qemu, false) if case.arch == Arch::Riscv64 => "abyss.verifier=1 abyss.qemu_exit=1",
         (Vmm::Qemu, false) => "abyss.verifier=1 abyss.qemu_exit=1 abyss.test.power_button=1",
     };
     // `ABYSS_TEST_ONLY=a::b,c::d`: only those kernel tests, for a quicker
@@ -2491,10 +2632,15 @@ fn boot(
         Ok(p)
     };
     let scratch = blank("scratch")?;
-    // The UFS2 read-write test's own disk (32 MiB, which tells it apart),
-    // which no other test writes.
+    // The UFS2 read-write test's own disk (its size tells it apart), which
+    // no other test writes. riscv64's `/rescue/rescue`, 42 MiB, goes on it.
     let ufsrw = disk.with_file_name(format!("ufsrw-{}.img", case.name));
-    std::fs::File::create(&ufsrw)?.set_len(32 << 20)?;
+    let ufsrw_bytes = if case.arch == Arch::Riscv64 {
+        96 << 20
+    } else {
+        32 << 20
+    };
+    std::fs::File::create(&ufsrw)?.set_len(ufsrw_bytes)?;
     let nvme = blank("nvme")?;
     let sata = blank("sata")?;
     // The UFS2 test disk, read-only (vtbd2), if fetch-base made it.
@@ -2522,7 +2668,7 @@ fn boot(
             // q35 has an ICH9 AHCI controller built in; virt needs one.
             let bus = match case.arch {
                 Arch::X86_64 => "ide.0",
-                Arch::Aarch64 => {
+                Arch::Aarch64 | Arch::Riscv64 => {
                     d.extend(["-device".into(), "ahci,id=ahci0".into()]);
                     "ahci0.0"
                 }
@@ -2551,7 +2697,7 @@ fn boot(
             Vmm::Qemu => {
                 let ahci_port = match case.arch {
                     Arch::X86_64 => "ide.1",
-                    Arch::Aarch64 => "ahci0.1",
+                    Arch::Aarch64 | Arch::Riscv64 => "ahci0.1",
                 };
                 devices.extend([
                     "-drive".into(),
@@ -2669,7 +2815,7 @@ fn boot(
     }
     let vm = Vm {
         el2: case.el2,
-        cpu: case.cpu,
+        cpu: case.cpu.map(str::to_owned),
         smbios_system: case.smbios_system,
         iommu: case.iommu,
         venus: is_venus(case),
@@ -2699,7 +2845,12 @@ fn boot(
     let secs = std::env::var("ABYSS_BOOT_SECS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(if usb { 900 } else { 600 });
+        .unwrap_or(match (case.arch, usb) {
+            // ZFS's checksums and `fsx` on it are slower still there.
+            (Arch::Riscv64, _) => 1800,
+            (_, true) => 900,
+            (_, false) => 600,
+        });
     let run = vm.run_captured(Duration::from_secs(secs), &log, verbose)?;
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let verdict = match run.outcome {
@@ -2882,6 +3033,11 @@ fn check_log(text: &str, case: &BootCase) -> std::result::Result<(), String> {
     let mut missing: Vec<&str> = FAULT_REPORT
         .iter()
         .copied()
+        // riscv64's trap cause does not say why the page faulted.
+        .map(|l| match l {
+            "unmapped read in kernel mode" if case.arch == Arch::Riscv64 => "read (scause 0xd)",
+            l => l,
+        })
         .filter(|l| !text.contains(l))
         .collect();
     if case.el2 && !text.contains("entered at EL2") {
@@ -2919,6 +3075,8 @@ pub(crate) fn cmd_check(args: Args) -> Result<()> {
         "arch-x86_64",
         "--exclude",
         "arch-aarch64",
+        "--exclude",
+        "arch-riscv64",
         "--all-targets",
         "--",
         "-D",
@@ -2928,6 +3086,7 @@ pub(crate) fn cmd_check(args: Args) -> Result<()> {
         let arch_crate = match arch {
             Arch::X86_64 => "arch-x86_64",
             Arch::Aarch64 => "arch-aarch64",
+            Arch::Riscv64 => "arch-riscv64",
         };
         for (what, target, packages) in [
             ("loader", arch.uefi_target(), &["loader-efi"][..]),

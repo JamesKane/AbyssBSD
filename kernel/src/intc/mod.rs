@@ -21,6 +21,8 @@ use crate::arch;
 
 #[cfg(target_arch = "aarch64")]
 mod aarch64;
+#[cfg(target_arch = "riscv64")]
+mod riscv64;
 #[cfg(target_arch = "x86_64")]
 mod x86_64;
 #[cfg(target_arch = "aarch64")]
@@ -30,6 +32,8 @@ use machine::Machine;
 pub(crate) use machine::redistributor;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use machine::{ioapic_pins, ioapic_windows, sci_irq};
+#[cfg(target_arch = "riscv64")]
+use riscv64 as machine;
 #[cfg(target_arch = "x86_64")]
 use x86_64 as machine;
 

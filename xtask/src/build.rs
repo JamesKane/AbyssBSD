@@ -97,7 +97,13 @@ pub(crate) fn loader(arch: Arch, opts: Options) -> Result<PathBuf> {
         cargo.args(["--features", "ktest"]);
     }
     util::run(&mut cargo)?;
-    Ok(profile_dir(target, opts).join("loader-efi.efi"))
+    let dir = profile_dir(target, opts);
+    let efi = dir.join("loader-efi.efi");
+    if arch == Arch::Riscv64 {
+        let pie = std::fs::read(dir.join("loader-efi"))?;
+        std::fs::write(&efi, crate::pe::from_pie(&pie)?)?;
+    }
+    Ok(efi)
 }
 
 /// Builds the kernel and its modules in one Cargo invocation, so that the crates they share are

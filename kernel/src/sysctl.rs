@@ -21,12 +21,16 @@ static TREE: Once<SxLock<Tree>> = Once::new();
 /// `hw.machine`: the machine class.
 const MACHINE: &str = if cfg!(target_arch = "x86_64") {
     "amd64"
+} else if cfg!(target_arch = "riscv64") {
+    "riscv"
 } else {
     "arm64"
 };
 /// `hw.machine_arch`: the architecture.
 const MACHINE_ARCH: &str = if cfg!(target_arch = "x86_64") {
     "amd64"
+} else if cfg!(target_arch = "riscv64") {
+    "riscv64"
 } else {
     "aarch64"
 };
@@ -34,8 +38,8 @@ const MACHINE_ARCH: &str = if cfg!(target_arch = "x86_64") {
 /// `kern.vm_guest`: the hypervisor FreeBSD's `identcpu` would find, by
 /// the CPUID hypervisor bit and the vendor signature at 0x40000000 (and
 /// the leaves past it, where one may stand in for another); "generic"
-/// for one it does not know, "none" on bare metal. arm64 says "none", as
-/// FreeBSD's does.
+/// for one it does not know, "none" on bare metal. The others say "none",
+/// as FreeBSD's do.
 pub(crate) fn vm_guest() -> &'static str {
     #[cfg(target_arch = "x86_64")]
     {
@@ -72,7 +76,7 @@ pub(crate) fn vm_guest() -> &'static str {
         }
         guest
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(not(target_arch = "x86_64"))]
     "none"
 }
 
@@ -147,9 +151,26 @@ pub(crate) fn init() {
         let pmap = t
             .add_node(v, Number::Auto, "pmap", "VM/pmap parameters")
             .expect("vm.pmap");
-        let pde = t
-            .add_node(pmap, Number::Auto, "pde", "2MB page mapping counters")
-            .expect("vm.pmap.pde");
+        // The level of the tables that maps them, by each architecture's name for it.
+        let level = if cfg!(target_arch = "x86_64") {
+            "pde"
+        } else {
+            "l2"
+        };
+        let large = t
+            .add_node(pmap, Number::Auto, level, "2MB page mapping counters")
+            .expect("vm.pmap's large pages");
+        #[cfg(target_arch = "riscv64")]
+        t.add_value(
+            pmap,
+            Number::Auto,
+            "mode",
+            "translation mode, 0 = SV39, 1 = SV48",
+            Value::Int(alloc::boxed::Box::new(|| {
+                i32::from(crate::arch::mmu::mode() == "Sv48")
+            })),
+        )
+        .expect("vm.pmap.mode");
         for (name, about, count) in [
             (
                 "demotions",
@@ -168,7 +189,7 @@ pub(crate) fn init() {
             ),
         ] {
             t.add_value(
-                pde,
+                large,
                 Number::Auto,
                 name,
                 about,
@@ -176,7 +197,7 @@ pub(crate) fn init() {
                     count.load(core::sync::atomic::Ordering::Relaxed)
                 })),
             )
-            .expect("vm.pmap.pde");
+            .expect("vm.pmap's large pages");
         }
         t.add_value(
             v,
@@ -383,7 +404,8 @@ pub(crate) fn init() {
         Value::text(MACHINE_ARCH),
     );
     // `hw.model` (identcpu.c's `cpu_model`): the boot CPU's name, recorded
-    // when it is identified, after this tree is built.
+    // when it is identified, after this tree is built. FreeBSD's riscv has none.
+    #[cfg(not(target_arch = "riscv64"))]
     add(
         h,
         Number::Fixed(hw::MODEL),

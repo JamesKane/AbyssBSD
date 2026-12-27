@@ -33,8 +33,8 @@ use sched::{Sleepable, WaitQueue};
 use sync::Once;
 use vfs::{CharDevice, Uio};
 
-use crate::signal::sigio::Sigio;
 use crate::softclock::Callout;
+use event::Sigio;
 
 /// Someone has `/dev/klog` open (`log_open`).
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -155,7 +155,7 @@ fn tick(_s: &Sleepable, _: usize) {
     if crate::console::take_log_trigger() {
         NOTIFY.notify(0);
         if ASYNC.load(Ordering::Acquire) {
-            SIGIO.signal();
+            SIGIO.signal(abi::signal::SIGIO, false);
         }
         WAIT.wake_all();
     }

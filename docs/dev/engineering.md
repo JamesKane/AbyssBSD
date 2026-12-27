@@ -20,11 +20,14 @@ The rules for code in this repository.
   linker scripts and `-C` flags set by `xtask`. This is why the kernel has no stack canaries or
   branch protection ([hardening.md §4](../kernel/hardening.md#4-compiler-protections)).
 
-  | Role | AMD64 | ARM64 | RV64 (not built) |
+  | Role | AMD64 | ARM64 | RV64 |
   |---|---|---|---|
-  | Loader | `x86_64-unknown-uefi` | `aarch64-unknown-uefi` | `riscv64gc-unknown-uefi` (needs a prebuilt `core`) |
-  | Kernel | `x86_64-unknown-none` | `aarch64-unknown-none-softfloat` | `riscv64gc-unknown-none-elf` |
+  | Loader | `x86_64-unknown-uefi` | `aarch64-unknown-uefi` | `riscv64imac-unknown-none-elf` |
+  | Kernel | `x86_64-unknown-none` | `aarch64-unknown-none-softfloat` | `riscv64imac-unknown-none-elf` |
   | Host tests | host triple | host triple | host triple |
+
+  Rust has no UEFI target for RV64 with a prebuilt `core`: the loader is linked as a position-independent
+  ELF, and `xtask/src/pe.rs` makes the PE image of it.
 
 - Profiles: `panic = "abort"`. Debug builds are `opt-level = 1`, the kernel crate and module crates
   `2`. Release builds use fat LTO and one codegen unit and keep symbols (stripped at install).

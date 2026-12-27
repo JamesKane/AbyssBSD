@@ -58,6 +58,20 @@ const SMBIOS_ARGS: &[&str] = &[
     "-smbios",
     "type=3,manufacturer=AbyssBSD Project,version=3.0",
 ];
+const RISCV64_CODE: &[&str] = &[
+    "/usr/share/edk2/riscv/RISCV_VIRT_CODE.fd",
+    "/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd",
+    "/usr/local/share/qemu/edk2-riscv-code.fd",
+    "/usr/share/qemu/edk2-riscv-code.fd",
+];
+const RISCV64_VARS: &[&str] = &[
+    "/usr/share/edk2/riscv/RISCV_VIRT_VARS.fd",
+    "/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd",
+    "/usr/local/share/qemu/edk2-riscv-vars.fd",
+    "/usr/share/qemu/edk2-riscv-vars.fd",
+];
+/// The size of each of riscv64 `virt`'s two flash devices.
+const RISCV64_FLASH: u64 = 32 << 20;
 const BHYVE_CODE: &str = "/usr/local/share/uefi-firmware/BHYVE_UEFI_CODE.fd";
 const BHYVE_VARS: &str = "/usr/local/share/uefi-firmware/BHYVE_UEFI_VARS.fd";
 
@@ -164,7 +178,7 @@ pub(crate) struct Vm {
     pub(crate) usb: bool,
     /// QEMU: a named CPU model (`IvyBridge-v2`) instead of the host's
     /// (KVM) or `max` (TCG), to boot on an older processor's feature set.
-    pub(crate) cpu: Option<&'static str>,
+    pub(crate) cpu: Option<String>,
     /// QEMU: the SMBIOS system structure (type 1) in place of the test
     /// machine's, with the test devices (`-smbios type=1,...` syntax).
     pub(crate) smbios_system: Option<&'static str>,
@@ -303,6 +317,8 @@ pub(crate) fn cmd_run(mut args: Args) -> Result<()> {
         .map_or(Ok(4), |s| s.parse())
         .map_err(|_| "bad --smp")?;
     let mem = args.take_value("--mem")?.unwrap_or_else(|| "2G".into());
+    // A CPU model, such as `rv64,sv57=off,sv48=off` for riscv64's three levels.
+    let cpu = args.take_value("--cpu")?;
     let gdb = args.take_flag("--gdb");
     let display = args.take_flag("--display");
     let el2 = args.take_flag("--el2");
@@ -355,6 +371,7 @@ pub(crate) fn cmd_run(mut args: Args) -> Result<()> {
     };
     let vm = Vm {
         net,
+        cpu,
         smp,
         mem,
         gdb,
@@ -388,6 +405,7 @@ pub(crate) fn cmd_run(mut args: Args) -> Result<()> {
         let gdb = match arch {
             Arch::X86_64 => "gdb",
             Arch::Aarch64 => "gdb-multiarch (or gdb with aarch64 support)",
+            Arch::Riscv64 => "gdb-multiarch (or gdb with riscv64 support)",
         };
         eprintln!("xtask: QEMU is waiting for a debugger on localhost:1234; the kernel is unslid");
         eprintln!(
@@ -602,14 +620,35 @@ impl Vm {
                 find("ABYSS_FW_CODE", AARCH64_CODE)?,
                 find("ABYSS_FW_VARS", AARCH64_VARS)?,
             ),
+            Arch::Riscv64 => (
+                "qemu-system-riscv64",
+                find("ABYSS_FW_CODE", RISCV64_CODE)?,
+                find("ABYSS_FW_VARS", RISCV64_VARS)?,
+            ),
         };
         // Firmware writes its variable store, so each run gets a fresh copy.
         let vars_copy = self.disk.with_extension("vars.fd");
         fs::copy(&vars, &vars_copy).map_err(|e| format!("{}: {e}", vars.display()))?;
+        // riscv64's `virt` wants its flash full size; some hosts' files are not.
+        let code = if self.arch == Arch::Riscv64 {
+            let full = self.disk.with_extension("code.fd");
+            fs::copy(&code, &full).map_err(|e| format!("{}: {e}", code.display()))?;
+            for f in [&full, &vars_copy] {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(f)?
+                    .set_len(RISCV64_FLASH)?;
+            }
+            full
+        } else {
+            code
+        };
 
         let mut c = Command::new(bin);
         match self.arch {
-            Arch::X86_64 if self.iommu => return Err("--iommu is aarch64's (SMMUv3)".into()),
+            Arch::X86_64 | Arch::Riscv64 if self.iommu => {
+                return Err("--iommu is aarch64's (SMMUv3)".into());
+            }
             Arch::X86_64 => c.args(["-machine", self.machine.as_deref().unwrap_or("q35")]),
             Arch::Aarch64 => {
                 let mut m = String::from("virt,gic-version=3,acpi=on");
@@ -621,6 +660,9 @@ impl Vm {
                 }
                 c.arg("-machine").arg(m)
             }
+            // The Advanced Interrupt Architecture: message-signalled interrupts
+            // and no PLIC.
+            Arch::Riscv64 => c.args(["-machine", "virt,acpi=on,aia=aplic-imsic"]),
         };
         // Behind the SMMU, a virtio device must say it honours the
         // platform's DMA translation; without it QEMU's bypass the vIOMMU.
@@ -635,7 +677,9 @@ impl Vm {
         if self.test_devices {
             match self.arch {
                 Arch::X86_64 => c.args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]),
-                Arch::Aarch64 => c.args(["-semihosting-config", "enable=on,target=native"]),
+                Arch::Aarch64 | Arch::Riscv64 => {
+                    c.args(["-semihosting-config", "enable=on,target=native"])
+                }
             };
             // Known SMBIOS strings, which the loader must put in the kernel
             // environment as FreeBSD's does (`smbios.*`; kernel/src/kenv.rs's
@@ -655,7 +699,14 @@ impl Vm {
         };
         let cpu = self
             .cpu
+            .as_deref()
             .unwrap_or(if accel == "kvm" { "host" } else { "max" });
+        // `max` has draft extensions, which the firmware need not know.
+        let cpu = if self.arch == Arch::Riscv64 && cpu == "max" {
+            "rv64"
+        } else {
+            cpu
+        };
         c.args(["-accel", accel, "-cpu", cpu]);
         c.arg("-smp").arg(self.smp.to_string());
         c.arg("-m").arg(&self.mem);
@@ -728,7 +779,7 @@ impl Vm {
         } else {
             c.arg("-device").arg(pci("virtio-rng-pci"));
         }
-        if self.arch == Arch::Aarch64 {
+        if self.arch != Arch::X86_64 {
             // `virt` has no display; ramfb gives edk2 a linear-framebuffer
             // GOP (virtio-gpu's GOP is blit-only).
             c.args(["-device", "ramfb,id=video0"]);
@@ -815,6 +866,9 @@ impl Vm {
             let p = self.disk.with_extension(format!("usb-{what}.img"));
             let size = if what == "bbb" {
                 USB_BBB_DISK_SIZE
+            } else if self.arch == Arch::Riscv64 {
+                // Its `/rescue/rescue`, 42 MiB, goes on them.
+                3 * USB_DISK_SIZE
             } else {
                 USB_DISK_SIZE
             };

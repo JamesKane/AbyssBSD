@@ -520,3 +520,12 @@ pub struct Rng {
     pub get_info: Slot,
     pub get_rng: unsafe extern "efiapi" fn(*mut Rng, *const RawGuid, usize, *mut u8) -> Status,
 }
+
+/// `RISCV_EFI_BOOT_PROTOCOL` (the RISC-V UEFI Protocol Specification).
+#[repr(C)]
+#[derive(Debug)]
+#[allow(missing_docs)]
+pub struct RiscvBoot {
+    pub revision: u64,
+    pub get_boot_hartid: unsafe extern "efiapi" fn(*mut RiscvBoot, *mut usize) -> Status,
+}

@@ -7,10 +7,12 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering, fence};
 
 use sched::WaitQueue;
 
+use abi::errno::Errno;
 use abi::event::{EV_EOF, EV_ONESHOT};
 use sync::PreemptLock;
 
 use crate::kqueue::{Knote, Kqueue};
+use crate::sigio::{OldNames, Request, Sigio};
 
 /// Something to wake: a thread in `poll` or `select`, or the threads
 /// scanning a kqueue. Called with spin locks held, so it must not sleep.
@@ -25,6 +27,8 @@ struct Inner {
     knotes: Vec<Arc<Knote>>,
     /// Pollers, until their call ends (a dead one is pruned).
     pollers: Pollers,
+    /// Whom it signals, once a program has asked (`so_sigio`, `pipe_sigio`).
+    sigio: Option<Arc<Sigio>>,
 }
 
 /// An object's pollers: the first in place, the others in a list. Nearly
@@ -138,6 +142,7 @@ impl Notify {
             inner: PreemptLock::new(Inner {
                 knotes: Vec::new(),
                 pollers: Pollers::new(),
+                sigio: None,
             }),
             sleepers: AtomicU32::new(0),
             wakes: AtomicU32::new(0),
@@ -233,7 +238,10 @@ impl Notify {
     }
 
     fn rearm(armed: &AtomicBool, i: &Inner) {
-        if i.knotes.is_empty() && i.pollers.is_empty() {
+        if i.knotes.is_empty()
+            && i.pollers.is_empty()
+            && !i.sigio.as_ref().is_some_and(|s| s.is_on())
+        {
             armed.store(false, Ordering::Relaxed);
         }
     }
@@ -288,7 +296,13 @@ impl Notify {
     /// The object's state changed: pollers wake (`selwakeup`) and knotes
     /// see `hint` (`KNOTE_LOCKED`).
     pub fn notify(&self, hint: u64) {
-        self.deliver(hint, true);
+        self.deliver(hint, true, true);
+    }
+
+    /// [`Notify::notify`] without the owner's `SIGIO`: the change is one the object does not signal,
+    /// or its other side just has.
+    pub fn notify_quietly(&self, hint: u64) {
+        self.deliver(hint, true, false);
     }
 
     /// The descriptor is closing (`seldrain`): its pollers wake to find it
@@ -311,10 +325,10 @@ impl Notify {
     /// Only the knotes see `hint`, the pollers stay asleep (`KNOTE`
     /// without `selwakeup`: the VFS's notes, process events).
     pub fn knote(&self, hint: u64) {
-        self.deliver(hint, false);
+        self.deliver(hint, false, false);
     }
 
-    fn deliver(&self, hint: u64, pollers: bool) {
+    fn deliver(&self, hint: u64, pollers: bool, signal: bool) {
         self.changed();
         fence(Ordering::SeqCst);
         if pollers {
@@ -329,7 +343,7 @@ impl Notify {
         // Taken off under the lock, woken after it: a wakeup (and the
         // interrupt to another CPU it may send) does not hold up the
         // object's other waiters and notifiers.
-        let mut woken = {
+        let (mut woken, sigio) = {
             let mut i = self.inner.lock();
             // Nothing moves when no poller waits (a kqueue's object).
             let woken = if pollers && !i.pollers.is_empty() {
@@ -343,7 +357,8 @@ impl Notify {
                 }
             }
             Self::rearm(&self.armed, &i);
-            woken
+            let sigio = i.sigio.as_ref().filter(|s| signal && s.is_on()).cloned();
+            (woken, sigio)
         };
         for p in woken.iter_mut().flat_map(Pollers::drain) {
             if let Some(p) = p.upgrade() {
@@ -352,6 +367,60 @@ impl Notify {
         }
         for kq in watched {
             kq.sel.notify(0);
+        }
+        if let Some(s) = sigio {
+            s.io(false);
+        }
+    }
+
+    /// Whom the object signals, if a program has asked.
+    pub fn sigio(&self) -> Option<Arc<Sigio>> {
+        self.inner.lock().sigio.clone()
+    }
+
+    /// `FIOASYNC`, `FIOSETOWN`, `FIOGETOWN` and the `old` names for them; `None` for another
+    /// request. While on, each notification signals the owner too. `with` is the object's other
+    /// side, if it has one: both have the same owner.
+    pub fn sigio_ioctl(
+        &self,
+        with: Option<&Self>,
+        req: u32,
+        arg: &mut [u8],
+        old: OldNames,
+    ) -> Option<Result<(), Errno>> {
+        let r = Request::of(req, arg, old)?;
+        // What an object nobody has asked anything of has: nothing is made to say so.
+        let nothing = matches!(
+            r,
+            Request::Async(false) | Request::Set(0) | Request::Get { .. }
+        );
+        let s = match self.sigio() {
+            Some(s) => s,
+            None if nothing => return Some(Sigio::new().request(r, arg)),
+            None => {
+                let new = Arc::new(Sigio::new());
+                Arc::clone(self.inner.lock().sigio.get_or_insert(new))
+            }
+        };
+        let done = s.request(r, arg);
+        for n in core::iter::once(self).chain(with) {
+            let mut i = n.inner.lock();
+            if i.sigio.is_none() {
+                i.sigio = Some(Arc::clone(&s));
+            }
+            if s.is_on() {
+                n.armed.store(true, Ordering::Relaxed);
+            } else {
+                Self::rearm(&n.armed, &i);
+            }
+        }
+        Some(done)
+    }
+
+    /// Urgent data came (`sohasoutofband`): `SIGURG` to the owner, asked for `SIGIO` or not.
+    pub fn urgent(&self) {
+        if let Some(s) = self.sigio() {
+            s.signal(abi::signal::SIGURG, false);
         }
     }
 
@@ -368,8 +437,9 @@ impl Notify {
                     p.wake();
                 }
             }
-            self.armed.store(false, Ordering::Relaxed);
-            core::mem::take(&mut i.knotes)
+            let k = core::mem::take(&mut i.knotes);
+            Self::rearm(&self.armed, &i);
+            k
         };
         for kn in knotes {
             kn.detached(EV_EOF | EV_ONESHOT);

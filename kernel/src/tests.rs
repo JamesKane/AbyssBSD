@@ -1521,6 +1521,19 @@ fn fpu_rounds(id: u8) {
             assert_eq!(out, pattern, "fpu {id}: V registers changed");
             assert_eq!(sve_out, sve_pattern, "fpu {id}: Z registers changed");
         }
+        #[cfg(target_arch = "riscv64")]
+        {
+            // SAFETY: this thread has FP state.
+            unsafe { arch::fpu::load_call_store(&pattern, &mut out, yield_between) };
+            for r in 0..32 {
+                let at = r * arch::fpu::STRIDE;
+                assert_eq!(
+                    out[at..at + 8],
+                    pattern[at..at + 8],
+                    "fpu {id}: f{r} changed"
+                );
+            }
+        }
     }
 }
 
@@ -1775,7 +1788,7 @@ ktest! {
                 cpu: hal::CpuId,
             ) -> Result<u32, ::irq::IrqError> {
                 // A root no real input arrives at.
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(not(target_arch = "aarch64"))]
                 return ::irq::alloc_vector(cpu).ok_or(::irq::IrqError::NoVector);
                 #[cfg(target_arch = "aarch64")]
                 {
@@ -1784,7 +1797,7 @@ ktest! {
                 }
             }
             fn disconnect(&self, _: u32, cpu: hal::CpuId, root: u32) {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(not(target_arch = "aarch64"))]
                 ::irq::free_vector(cpu, root);
                 let _ = (cpu, root);
                 DISCONNECTED.store(true, SeqCst);
@@ -1867,7 +1880,7 @@ ktest! {
                 cpu: hal::CpuId,
             ) -> Result<u32, ::irq::IrqError> {
                 // A root no real input arrives at.
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(not(target_arch = "aarch64"))]
                 return ::irq::alloc_vector(cpu).ok_or(::irq::IrqError::NoVector);
                 #[cfg(target_arch = "aarch64")]
                 {
@@ -1876,7 +1889,7 @@ ktest! {
                 }
             }
             fn disconnect(&self, _: u32, cpu: hal::CpuId, root: u32) {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(not(target_arch = "aarch64"))]
                 ::irq::free_vector(cpu, root);
                 let _ = (cpu, root);
             }
@@ -1976,7 +1989,7 @@ ktest! {
                 _: Polarity,
                 cpu: hal::CpuId,
             ) -> Result<u32, IrqError> {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(not(target_arch = "aarch64"))]
                 return ::irq::alloc_vector(cpu).ok_or(IrqError::NoVector);
                 #[cfg(target_arch = "aarch64")]
                 {
@@ -1985,7 +1998,7 @@ ktest! {
                 }
             }
             fn disconnect(&self, _: u32, cpu: hal::CpuId, root: u32) {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(not(target_arch = "aarch64"))]
                 ::irq::free_vector(cpu, root);
                 let _ = (cpu, root);
             }
@@ -6289,7 +6302,7 @@ ktest! {
         };
         let acpi0 = named(crate::devices::nexus(), "acpi0");
         let pcib0 = named(acpi0, "pcib0");
-        // x86's `acpi_pcib_acpi`, arm64's `pci_host_generic_acpi`.
+        // x86's `acpi_pcib_acpi`, the others' `pci_host_generic_acpi`.
         let host = if cfg!(target_arch = "x86_64") {
             "ACPI Host-PCI bridge"
         } else {
@@ -7165,8 +7178,14 @@ ktest! {
         let res: alloc::vec::Vec<u32> = clock::registered().iter().map(|r| r.1).collect();
         assert!(res.is_sorted(), "{res:?}");
         let now = crate::time::realtime_ns().expect("the time of day was set") / 1_000_000_000;
-        // After this was written, and before 2100.
-        assert!((1_790_000_000..4_102_444_800).contains(&now), "{now}");
+        // After this was written, and before 2100. QEMU's riscv64 firmware
+        // has no clock to read, and starts from the date it was built.
+        let earliest = if cfg!(target_arch = "riscv64") {
+            1_700_000_000
+        } else {
+            1_790_000_000
+        };
+        assert!((earliest..4_102_444_800).contains(&now), "{now}");
         // Every clock that answers agrees with it within a few seconds.
         for (name, t) in clocks {
             let Ok(t) = t else { continue };
@@ -7486,7 +7505,7 @@ mod user_memory {
             // Beyond the mapping, and outside the user half.
             assert_eq!(read_u64(a + 16 * PAGE), Err(Fault));
             assert_eq!(copy_in(&mut buf, a + 16 * PAGE - 2), Err(Fault));
-            assert_eq!(copy_in(&mut buf, space::USER_END - 2), Err(Fault));
+            assert_eq!(copy_in(&mut buf, space::user_end() - 2), Err(Fault));
             assert_eq!(copy_in(&mut buf, u64::MAX - 1), Err(Fault));
             assert_eq!(read_u64(0), Err(Fault));
             // A string that ends at the mapping's last byte.
@@ -7706,7 +7725,7 @@ mod user_memory {
 
     ktest! {
         /// The kernel cannot read a user page outside the copy routines
-        /// (SMAP on amd64, PAN on arm64), nor run one (SMEP, `PXN`): a
+        /// (SMAP on amd64, PAN on arm64, SUM on riscv64), nor run one (SMEP, `PXN`): a
         /// plain load from a page that is there, and a call into one that
         /// user mode may run, both fault. Without the protection the load
         /// returns the page's word and the call returns.
@@ -7720,6 +7739,8 @@ mod user_memory {
             let code: &[u8] = &[0xc3];
             #[cfg(target_arch = "aarch64")]
             let code: &[u8] = &0xd65f_03c0u32.to_le_bytes();
+            #[cfg(target_arch = "riscv64")]
+            let code: &[u8] = &0x0000_8067u32.to_le_bytes();
             copy_out(a, code).unwrap();
             UserPtr::<u64>::new(a + PAGE).write(&0x5a5a_0000_1111_2222).unwrap();
             let rx = Prot::from_bits(Prot::READ.bits() | Prot::EXEC.bits()).unwrap();
@@ -7738,6 +7759,9 @@ mod user_memory {
             let (data, run) = (crate::arch::user::has_smap(), crate::arch::user::has_smep());
             #[cfg(target_arch = "aarch64")]
             let (data, run) = (crate::arch::user::has_pan(), true);
+            // `sstatus.SUM`, which every processor has.
+            #[cfg(target_arch = "riscv64")]
+            let (data, run) = (true, true);
             // The test machines' processors have them all (but the
             // stand-in for the 2013 Mac Pro, which has no SMAP).
             assert!(run, "no SMEP");
@@ -7883,7 +7907,7 @@ mod user_memory {
     /// one thread bound to this CPU. Returns the exit status once every
     /// page is back.
     fn run_program(code: &[u8]) -> i32 {
-        use crate::proc::{Process, STACK_TOP};
+        use crate::proc::{Process, stack_top};
         let s = cx();
         let before = settled_free_pages(&s);
         let space = AddressSpace::new().unwrap();
@@ -7906,7 +7930,7 @@ mod user_memory {
         space
             .map_anonymous(
                 &s,
-                Some(VirtAddr::new(STACK_TOP - 4 * PAGE)),
+                Some(VirtAddr::new(stack_top() - 4 * PAGE)),
                 HINT,
                 4 * PAGE,
                 Prot::RW,
@@ -7914,7 +7938,7 @@ mod user_memory {
             .unwrap();
         // Bound, so only that CPU ever loads the space (and it lets go at
         // exit).
-        let p = Process::spawn_code(space, text, STACK_TOP, Some(hal::cpu_id()));
+        let p = Process::spawn_code(space, text, stack_top(), Some(hal::cpu_id()));
         let status = match p.wait(&s) {
             crate::proc::Exit::Code(c) => c,
             crate::proc::Exit::Signal(sig) | crate::proc::Exit::Dumped(sig) => {
@@ -7931,7 +7955,7 @@ mod user_memory {
         fn shared_page_is_mapped_read_only() {
             let s = cx();
             let space = AddressSpace::new().unwrap();
-            let page = 0x7000_0000_0000;
+            let page = 0x30_0000_0000; // within every paging mode
             crate::shared_page::map(&s, &space, page).unwrap();
             let tk = crate::shared_page::timekeep_address(page);
             assert!((page..page + PAGE).contains(&tk));
@@ -8141,7 +8165,7 @@ mod user_memory {
 
     ktest! {
         fn exec_layout_is_randomized_within_bounds() {
-            use crate::exec::{Layout, MAXDSIZ, MAXSSIZ, USRSTACK};
+            use crate::exec::{Layout, MAXDSIZ, MAXSSIZ, usrstack};
             let s = cx();
             let root = crate::fs::root();
             let echo = crate::fs::namespace()
@@ -8174,7 +8198,7 @@ mod user_memory {
                     )
                     .unwrap();
                 // The top page is a guard: mapped, with no access at all.
-                let top = VirtAddr::new(USRSTACK);
+                let top = VirtAddr::new(usrstack());
                 assert!(space.fault(&s, top, vm::fault::Access::Read).is_err());
                 space.clear(&s);
                 image.layout
@@ -8184,11 +8208,11 @@ mod user_memory {
             for Layout { anon_loc, stack_top, shared_page, .. } in [a, b] {
                 // /rescue/echo's data is below 64 MiB; the layout is above
                 // the data limit, anon_loc in the lower half of what is left.
-                assert!((MAXDSIZ..USRSTACK / 2 + (MAXDSIZ + (64 << 20)) / 2).contains(&anon_loc));
+                assert!((MAXDSIZ..usrstack() / 2 + (MAXDSIZ + (64 << 20)) / 2).contains(&anon_loc));
                 assert!(anon_loc.is_multiple_of(2 << 20));
-                assert!((MAXDSIZ + MAXSSIZ..=USRSTACK).contains(&stack_top));
+                assert!((MAXDSIZ + MAXSSIZ..=usrstack()).contains(&stack_top));
                 assert!(stack_top.is_multiple_of(8));
-                assert!((MAXDSIZ..USRSTACK).contains(&shared_page));
+                assert!((MAXDSIZ..usrstack()).contains(&shared_page));
             }
         }
     }
@@ -8797,7 +8821,13 @@ mod user_memory {
     fn ufs_read_write(soft: bool) {
         let s = cx();
         // Its own 32 MiB virtio disk, whatever its unit now.
-        let Some(scratch) = find_disk(&s, "vtbd", |_, d| d.bytes() == 32 << 20) else {
+        // riscv64's is larger: so is its `/rescue/rescue`, which goes on it.
+        let size = if cfg!(target_arch = "riscv64") {
+            96 << 20
+        } else {
+            32 << 20
+        };
+        let Some(scratch) = find_disk(&s, "vtbd", |_, d| d.bytes() == size) else {
             kprintln!("ufs: no read-write test disk; skipped");
             return;
         };
@@ -10235,7 +10265,8 @@ ktest! {
     fn crypto_matches_the_published_vectors() {
         // Every machine the boot tier uses has them (QEMU's `max` CPU, the
         // build server's): the software fallback is tested on the host.
-        assert!(kcrypto::accelerated(), "AES and carry-less multiply instructions not found");
+        // riscv64 has software only.
+        assert!(cfg!(target_arch = "riscv64") || kcrypto::accelerated(), "AES and carry-less multiply instructions not found");
         // GCM test case 4 (McGrew and Viega), and its text under a
         // 256-bit key.
         let p = unhex(
@@ -10341,6 +10372,15 @@ ktest! {
                     unsafe { arch::fpu::load_call_store(&pattern, &mut out, &sve, &mut sve_out, crypto_between) };
                     assert_eq!(out, pattern, "V registers");
                     assert_eq!(sve_out, sve, "Z registers");
+                }
+                #[cfg(target_arch = "riscv64")]
+                {
+                    // SAFETY: this thread has FP state.
+                    unsafe { arch::fpu::load_call_store(&pattern, &mut out, crypto_between) };
+                    for r in 0..32 {
+                        let at = r * arch::fpu::STRIDE;
+                        assert_eq!(out[at..at + 8], pattern[at..at + 8], "f{r}");
+                    }
                 }
             })
             .expect("spawn");

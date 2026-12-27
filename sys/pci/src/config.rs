@@ -216,12 +216,12 @@ impl ConfigSpace for Ecam {
             Width::Word => match self.addr_of::<u16>(a, offset, width) {
                 // SAFETY: inside the mapped window, aligned (checked by
                 // `addr_of`), per `new`'s contract.
-                Some(p) => u32::from(unsafe { p.read_volatile() }),
+                Some(p) => u32::from(unsafe { hal::io::read(p) }),
                 None => u32::MAX,
             },
             Width::Byte => match self.addr_of::<u8>(a, offset, width) {
                 // SAFETY: as above.
-                Some(p) => u32::from(unsafe { p.read_volatile() }),
+                Some(p) => u32::from(unsafe { hal::io::read(p) }),
                 None => u32::MAX,
             },
         }
@@ -233,13 +233,13 @@ impl ConfigSpace for Ecam {
             Width::Word => {
                 if let Some(p) = self.addr_of::<u16>(a, offset, width) {
                     // SAFETY: as in `read_width`.
-                    unsafe { p.write_volatile(v as u16) }
+                    unsafe { hal::io::write(p, v as u16) }
                 }
             }
             Width::Byte => {
                 if let Some(p) = self.addr_of::<u8>(a, offset, width) {
                     // SAFETY: as in `read_width`.
-                    unsafe { p.write_volatile(v as u8) }
+                    unsafe { hal::io::write(p, v as u8) }
                 }
             }
         }
@@ -249,7 +249,7 @@ impl ConfigSpace for Ecam {
         match self.addr(a, offset) {
             // SAFETY: inside the mapped window (checked by `addr`), per
             // `new`'s contract.
-            Some(p) => unsafe { p.read_volatile() },
+            Some(p) => unsafe { hal::io::read(p) },
             None => u32::MAX,
         }
     }
@@ -257,7 +257,7 @@ impl ConfigSpace for Ecam {
     fn write32(&self, a: PciAddress, offset: u16, v: u32) {
         if let Some(p) = self.addr(a, offset) {
             // SAFETY: as in `read32`.
-            unsafe { p.write_volatile(v) }
+            unsafe { hal::io::write(p, v) }
         }
     }
 

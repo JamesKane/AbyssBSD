@@ -21,6 +21,7 @@ use crate::util::Result;
 /// running in the foreground) for the prompt. Waiting for the prompt keeps
 /// input from arriving before the shell reads it, which the terminal would
 /// echo twice.
+#[derive(Clone, Copy)]
 pub(crate) struct Step {
     pub(crate) send: &'static str,
     pub(crate) expect: &'static str,
@@ -332,7 +333,12 @@ pub(crate) const SYSINFO: &[Step] = &[
         "\n0x\r\n",
         "hint.smbios.0.mem",
     ),
-    step("sysctl -n hw.model | grep -c .\n", "\n1\r\n", "hw.model"),
+    // FreeBSD has none on riscv.
+    step(
+        "m=$(sysctl -n hw.model 2>/dev/null | grep -c .); [ $(uname -m) = riscv ] && m=$((1 - m)); echo model-$m\n",
+        "\nmodel-1\r\n",
+        "hw.model",
+    ),
     step(
         "d=$(sysctl -n kern.disks | tr ' ' '\\n' | grep -E '^(nda|vtbd|ada)' | sort | head -1); \
          geom disk list $d | grep -c -e 'rotationrate: ' -e 'ident: [^( ]'\n",
@@ -403,7 +409,7 @@ pub(crate) fn cam(arch: Arch, usb: bool) -> Vec<&'static [Step]> {
     }
     v.push(match arch {
         Arch::X86_64 => CAM_WILDCARDS_X86_64,
-        Arch::Aarch64 => CAM_WILDCARDS_AARCH64,
+        Arch::Aarch64 | Arch::Riscv64 => CAM_WILDCARDS_AARCH64,
     });
     if usb {
         v.push(CAM_USB);
@@ -618,7 +624,7 @@ const CAM_USER_TEST: &[Step] = &[step(
 pub(crate) fn pciconf(arch: Arch) -> &'static [Step] {
     match arch {
         Arch::X86_64 => PCICONF_X86_64,
-        Arch::Aarch64 => PCICONF_AARCH64,
+        Arch::Aarch64 | Arch::Riscv64 => PCICONF_AARCH64,
     }
 }
 
@@ -978,8 +984,10 @@ pub(crate) fn atf_verdict(console: &str) -> Result<usize> {
         let unloaded = !loaded
             && status == "skipped"
             && result.contains("Required kmods are not loaded: snd_dummy.");
+        // What FreeBSD's own test says it lacks on riscv; the baseline is amd64's.
+        let lacking = status == "expected_failure" && result.contains(" not implemented on riscv,");
         match freebsd.get(case) {
-            Some(&want) if want == status || unloaded => matched += 1,
+            Some(&want) if want == status || unloaded || lacking => matched += 1,
             _ if known.contains(&case) => {}
             Some(want) => wrong.push(format!("{case}: {result} (FreeBSD: {want})")),
             None => wrong.push(format!("{case}: {result} (FreeBSD has no such case)")),
