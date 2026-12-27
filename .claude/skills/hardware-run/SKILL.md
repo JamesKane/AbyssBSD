@@ -48,6 +48,9 @@ entry, and sets BootNext. If it refuses, find out why; do not go round it by han
 `linker.hints` in `/boot/kernel.test`, then `nextboot -k kernel.test`. Modules load only into the kernel of their
 own build. Check the copies' SHA-256.
 
+One good start does not prove what runs at start-up: a race with firmware can show once in ten. Start the test kernel
+several times before it replaces the default (the Dragon lost its sound that way).
+
 Before every restart, answer two questions:
 
 - **Which system will the firmware start?** Often not the one running. Read `efibootmgr`, then set BootNext

@@ -38,7 +38,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use iommu::gas::{Request, SPACE_48, Space};
 use iommu::{Iova, PAGE};
 use pt::smmu::Smmu;
-use pt::{Cache, Frame, PageTable, PhysAddr, VirtAddr};
+use pt::{Cache, Format as _, Frame, PageTable, PhysAddr, VirtAddr};
 use sync::SpinLock;
 use vm::dma::{DmaConstraints, DmaError, DmaMemory, IoDomain, IoMapping, Reach};
 
@@ -63,6 +63,9 @@ pub trait Invalidate: Send + Sync {
 pub struct Params {
     /// Its ASID on its unit.
     pub asid: u16,
+    /// The bits of its input addresses, 32 to 48. Up to 39 the unit's walk starts at level 1
+    /// (Arm ARM D8.3, 4 KiB granule), which [`Domain::walk_start`] accounts for.
+    pub input_bits: u32,
     /// The first physical address its unit cannot output (`1 << OAS`).
     pub reach: u64,
     /// The unit's table walks snoop the CPU's caches.
@@ -79,6 +82,9 @@ pub enum DomainError {
     /// The range is malformed or overlaps what it may not.
     Invalid,
 }
+
+/// The most input address bits of a walk that starts at level 1.
+const LEVEL1_BITS: u32 = 39;
 
 /// The input address boundary `pt`'s `map` will not cross in one call
 /// (the CPU formats' half; the SMMU's TTB0 covers both halves).
@@ -166,8 +172,10 @@ pub struct Domain {
     unit: Weak<dyn Invalidate>,
     mem: &'static dyn DmaMemory,
     p: Params,
-    /// The level-0 table: the CD's TTB0.
+    /// The level-0 table.
     root: u64,
+    /// The table the unit's walk starts from: the root, or the one level-1 table below it.
+    start: u64,
     /// Held while the tables change.
     tables: SpinLock<()>,
     space: SpinLock<Space>,
@@ -188,29 +196,44 @@ impl core::fmt::Debug for Domain {
 }
 
 impl Domain {
-    /// A domain with an empty 48-bit space and an empty level-0 table.
+    /// A domain with an empty space of `p.input_bits` bits and empty tables.
     ///
     /// # Errors
     ///
-    /// [`DomainError::NoMemory`].
+    /// [`DomainError::NoMemory`], or [`DomainError::Invalid`] for a space no unit has.
     pub fn new(
         mem: &'static dyn DmaMemory,
         unit: Weak<dyn Invalidate>,
         p: Params,
     ) -> Result<Arc<Self>, DomainError> {
-        let space = Space::new(SPACE_48).map_err(|_| DomainError::NoMemory)?;
+        if !(32..=48).contains(&p.input_bits) {
+            return Err(DomainError::Invalid);
+        }
+        let space = Space::new(1 << p.input_bits).map_err(|_| DomainError::NoMemory)?;
         let mut f = Frames {
             mem,
             below: p.reach,
             touched: (!p.walk_coherent).then(Vec::new),
         };
         let root = pt::Memory::alloc_frame(&mut f).ok_or(DomainError::NoMemory)?;
+        let mut start = root;
+        if p.input_bits <= LEVEL1_BITS {
+            // The whole space lies below the root's first entry. It never changes, as
+            // intermediate tables stay.
+            let Some(table) = pt::Memory::alloc_frame(&mut f) else {
+                pt::Memory::free_frame(&mut f, root);
+                return Err(DomainError::NoMemory);
+            };
+            pt::Memory::frame(&mut f, root)[0] = Smmu::table(table);
+            start = table;
+        }
         f.flush();
         Ok(Arc::new(Self {
             unit,
             mem,
             p,
             root: root.get(),
+            start: start.get(),
             tables: SpinLock::new(()),
             space: SpinLock::new(space),
             doorbell: SpinLock::new(None),
@@ -219,10 +242,15 @@ impl Domain {
         }))
     }
 
-    /// The level-0 table's address (the CD's TTB0).
+    /// The address of the table the unit's walk starts from (TTB0).
     #[must_use]
-    pub fn root(&self) -> u64 {
-        self.root
+    pub fn walk_start(&self) -> u64 {
+        self.start
+    }
+
+    /// The end of its input addresses.
+    fn end(&self) -> u64 {
+        1 << self.p.input_bits
     }
 
     /// The domain's ASID.
@@ -261,7 +289,7 @@ impl Domain {
     /// that overlaps a mapping.
     pub fn reserve(&self, start: u64, end: u64) -> Result<(), DomainError> {
         let s = start & !(PAGE - 1);
-        let e = end.min(SPACE_48).next_multiple_of(PAGE);
+        let e = end.min(self.end()).next_multiple_of(PAGE);
         if s >= e {
             return Ok(());
         }
@@ -287,7 +315,7 @@ impl Domain {
     /// that overlaps an ordinary mapping or reservation.
     pub fn identity_map(&self, start: u64, end: u64) -> Result<(), DomainError> {
         let s = start & !(PAGE - 1);
-        let e = end.min(SPACE_48).next_multiple_of(PAGE);
+        let e = end.min(self.end()).next_multiple_of(PAGE);
         if s >= e {
             return Ok(());
         }
@@ -461,7 +489,7 @@ impl IoDomain for Domain {
         }
         let offset = first % PAGE;
         // The tag's limits apply to the bus side (§4.5).
-        let limit = c.limit().saturating_sub(1).min(SPACE_48 - 1);
+        let limit = c.limit().saturating_sub(1).min(self.end() - 1);
         let mut r = Request::new(total)
             .offset(offset)
             .align(c.align.max(1))

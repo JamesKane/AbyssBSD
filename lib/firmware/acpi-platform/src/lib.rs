@@ -248,9 +248,9 @@ pub trait PlatformSource: Sync {
         &[]
     }
 
-    /// The register bases of the `SMMUv3`s firmware `id` lists in the IORT but
-    /// keeps for itself (a hypervisor below the OS owns them), which nothing
-    /// in the table marks. They get no device, their registers are not even
+    /// The register bases of the SMMUs firmware `id` lists in the IORT that the
+    /// OS must leave alone, which nothing in the table marks: a hypervisor
+    /// below the OS owns them, or they have no power until a driver sees to it. They get no device, their registers are not even
     /// read, and what they serve is untranslated. None by default.
     fn kept_smmus(&self, id: &FirmwareIdentity) -> &'static [u64] {
         let _ = id;

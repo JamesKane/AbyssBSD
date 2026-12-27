@@ -81,6 +81,7 @@ drivers/gpu/arm/linlondp/src/card_tests.rs	1ad1eb300fbddb7a	2	290350af+	a review
 drivers/gpu/cix/sky1-usbdp-phy/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/gpu/intel/drmn/src/card_tests.rs	ec2b0e3bc648e529	2	2f999399	author's self-review (Claude Opus 5.6)
 drivers/iommu/smmu/src/tests_dma.rs	fce53988cb20490d	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+drivers/iommu/smmuv2/src/tests_dma.rs	4e8d8ff797ac88e6	2	476d0c9d+	the change's author (Claude Opus 5.6), reading; tested
 drivers/time/rx8803/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/usb/rts5453/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/acpi.rs	9c382cc18510ed8c	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

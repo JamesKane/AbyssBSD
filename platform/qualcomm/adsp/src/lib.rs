@@ -3,14 +3,15 @@
 //! signed firmware. On the Radxa Dragon Q8B that firmware runs the fan, which is at full speed
 //! until then.
 //!
-//! The platform description gives the device the memory set aside for the DSP and, in the
+//! The platform description gives the device the memory set aside for the DSP, the registers of
+//! the sound hardware, which go on to the driver of the DSP's sound service, and, in the
 //! property `firmware-name`, the image's name in linux-firmware. The image is read once the root
 //! file system is mounted and `qcom_scm0` is there, copied to that memory, and started by the
 //! secure world ([`qcom_scm::Secure::start`]).
 //!
-//! Nothing here talks to the DSP once it runs: not to the services it offers, nor about a crash
-//! of its firmware. Nor can it be stopped, which needs a handshake; the driver stays attached
-//! while it runs, and it runs until the machine is reset.
+//! Once it runs, its child `qcom_glink0` joins the message link that the DSP's services are
+//! reached by. Nothing here hears of a crash of its firmware. Nor can it be stopped, which needs
+//! a handshake; the driver stays attached while it runs, and it runs until the machine is reset.
 //!
 //! Behavior reference: the FreeBSD port's `sys/dev/qcom_adsp/qcom_adsp.c` (BSD-2-Clause);
 //! OpenBSD's `sys/dev/fdt/qcpas.c` (ISC).
@@ -29,14 +30,17 @@ mod tests;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::any::Any;
 
 use abi::errno::Errno;
 use abi::sysctl::{ctlflag, ctltype};
 use bus::{
-    AttachCx, AttachError, Busy, Driver, DriverDecl, Ident, Ids, MmioGrant, StartCx, StopCx,
-    StopReason,
+    AttachCx, AttachError, Busy, Driver, DriverDecl, Ident, Ids, MmioGrant, Resource, StartCx,
+    StopCx, StopReason,
 };
 use devtree::ids::AcpiId;
+use qcom_glink::Edge;
+use qcom_ipcc::doorbell::Signal;
 use qcom_scm::{Peripheral, Secure, StartError};
 use regs::Bytes;
 use sched::{Sleepable, Thread, WaitQueue};
@@ -61,6 +65,10 @@ pub fn set_files(f: &'static dyn Files) {
 /// How long `qcom_scm0` is waited for once the root file system is mounted, in seconds.
 const SCM_WAIT: u32 = 60;
 const SECOND_NS: u64 = 1_000_000_000;
+
+/// The DSP's number in the shared memory, and its doorbell for the message rings.
+const HOST: u16 = 2;
+const SIGNAL: Signal = Signal { client: 3, id: 0 };
 
 /// How far the start got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +115,8 @@ struct Dsp {
     wake: WaitQueue,
     /// The memory, until the image is in it.
     memory: SpinLock<Option<Window>>,
+    /// The message link, for the child that joins it.
+    edge: Arc<Edge>,
 }
 
 impl Dsp {
@@ -149,6 +159,7 @@ impl Dsp {
         let end = match self.boot(s) {
             Ok(()) => {
                 self.log(format_args!("running {}", self.firmware));
+                self.edge.started();
                 State::Running
             }
             Err(why) => State::Failed(why),
@@ -203,6 +214,8 @@ impl Dsp {
 /// `qcom_adsp0`.
 pub struct Adsp {
     dsp: Arc<Dsp>,
+    /// The sound hardware, which belongs to the DSP's service.
+    sound: Vec<Resource>,
     thread: SpinLock<Option<Arc<Thread>>>,
 }
 
@@ -235,13 +248,24 @@ impl Driver for Adsp {
         let Some(aml::Value::String(firmware)) = name else {
             return Err(AttachError::Device("no firmware known for this board"));
         };
+        // The first window and the first interrupt are the DSP's own.
+        let all = cx.resources().iter().copied();
+        let windows = all.clone().filter(|r| matches!(r, Resource::Memory { .. }));
+        let lines = all.filter(|r| matches!(r, Resource::Irq { .. }));
         Ok(Self {
+            sound: windows.skip(1).chain(lines.skip(1)).collect(),
             dsp: Arc::new(Dsp {
                 unit: cx.unit(),
                 firmware,
                 state: SpinLock::new(State::Waiting),
                 wake: WaitQueue::new(),
                 memory: SpinLock::new(Some(Window(cx.mmio_bytes(0)?))),
+                edge: Arc::new(Edge::new(
+                    "audio DSP",
+                    HOST,
+                    SIGNAL,
+                    (qcom_spf::CLASS, qcom_spf::DESC),
+                )),
             }),
             thread: SpinLock::new(None),
         })
@@ -252,6 +276,15 @@ impl Driver for Adsp {
         let thread = sched::spawn("qcom_adsp", sched::Priority::KERNEL, move |s| dsp.run(s))
             .map_err(|_| AttachError::NoMemory)?;
         *self.thread.lock() = Some(thread);
+        let link = cx.add_child(
+            Ident::AcpiChild {
+                class: qcom_glink::CLASS,
+                desc: "Qualcomm GLINK channels",
+            },
+            Some(Arc::clone(&self.dsp.edge) as Arc<dyn Any + Send + Sync>),
+            self.sound.clone(),
+        );
+        cx.hand_on_lines(link);
         let unit = self.dsp.unit;
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {

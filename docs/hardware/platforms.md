@@ -90,7 +90,7 @@ Status words:
 | Power and events | ACPI S5, FADT reset, power button (`acpi_button`) | PSCI off/reset, ACPI GED (`acpi_ged`), power button | SBI SRST, ACPI/RPMI power key | `sys/acpi` | Supported; RV64 in QEMU |
 | UEFI runtime services | `GetTime`, `Get/SetVariable`, `ResetSystem`; `/dev/efi` serves `efivar`, `efibootmgr` | same | same | `boot/efi`, `kernel/src/efidev.rs` | Supported |
 | Firmware mailbox | none | PCC (PCCT 2/3 in AML) and SCMI (clocks, resets, power domains, perf) | RPMI over SBI MPXY | `lib/firmware/aml`, `platform/cix/sky1/{mbox,clk,pd}` | AML PCC Experimental; SCMI supported on the Orange Pi; RPMI Planned |
-| IOMMU | VT-d, AMD-Vi | SMMUv3 (IORT), SMMUv2 (SC8280XP) | RISC-V IOMMU (`0xC0F00000`) | `drivers/iommu/smmu`, `sys/iommu`, `lib/cpu/iommu`; [iommu.md](../drivers/iommu.md) | SMMUv3 supported on the Orange Pi (CI `aarch64-smmu`); rest Planned |
+| IOMMU | VT-d, AMD-Vi | SMMUv3 (IORT), SMMUv2 (SC8280XP) | RISC-V IOMMU (`0xC0F00000`) | `drivers/iommu/{smmu,smmuv2}`, `sys/iommu`, `lib/cpu/iommu`; [iommu.md](../drivers/iommu.md) | SMMUv3 supported on the Orange Pi (CI `aarch64-smmu`); SMMUv2 Experimental (Dragon Q8B, 2026-12-27: its audio DSP reads and writes a page through it); rest Planned |
 | CPU frequency and idle | ACPI `_CST`/`_PSS`/CPPC (`_CPC`), `MWAIT`, HWP | PSCI `_LPI`, CPPC (`_CPC` with SCMI fastchannel and AMU), Qualcomm EPSS (`QCOM0617`) | SBI HSM and CPPC | `sys/acpi/src/cppc.rs`, `sys/cpufreq`, `kernel/src/hwpstate_{intel,amd}.rs`, `platform/qualcomm/sc8280xp/epss` | CPPC supported (Orange Pi); EPSS supported (Q8B, 2026-12-26), by hand and by `powerd`; AMD CPPC through MSRs, as FreeBSD's `hwpstate_amd`, supported (X870E); Intel HWP (as `hwpstate_intel`) Experimental (OptiPlex, stock's register values); idle states, `_CST`, `_PSS` Planned |
 | Temperature sensors | AMD 17h/19h/1Ah via SMN (`amdsmn`, `amdtemp`); Intel chipsets Haswell to Comet Lake (`pchtherm`); Intel CPU sensors (`coretemp`); Apple SMC with fan policy (`asmc`) | Qualcomm TSENS (`tsens`) | none | `drivers/monitoring/{amdsmn,amdtemp,pchtherm,tsens}`, `kernel/src/coretemp.rs`, `platform/apple/mac/smc` | Supported (AMD, X870E); Experimental (Intel chipset, `coretemp`, `asmc`; `tsens`: on the Q8B every sensor reads, each CPU's rises with its load; its power-off at 110 °C is host-tested only) |
 
@@ -121,7 +121,7 @@ Status words:
 | ITE IT8689E/IT87952E Super I/O and Gigabyte WMI | X870E | Fan tachometers, 6 PWM channels, voltages, temperatures, SMBus interlock, WMI temperatures (`0x8689/0x8695/0x8696`) | `specs/ite-it87-superio` | Planned |
 | SpacemiT K3 clocks, resets, pins, GPIO, I²C, SPI, PWM, PDMA, PMIC, thermal | BPI-SM10 | Only where UEFI/ACPI and RPMI do not own them (§8) | `specs/spacemit-k3` (01, 02, 04, 05, 09–11, 14, 15) | Planned |
 | SC8280XP core SoC and PEP replacements | Q8B | GENI UART/I²C, TLMM GPIO, SCM and PAS, Command DB, RPMh votes, EPSS DVFS, TSENS (replacing Windows' `PEP0`/`QCOM0617`) | `drivers/char/uart-geni`, `drivers/bus/i2c/geni-iic`, `drivers/gpio/tlmm`, `drivers/monitoring/tsens`, `platform/qualcomm/{sc8280xp,scm,adsp}`; `specs/qcom-sc8280xp` (01–03) | UART, I²C and EPSS supported; TSENS and TLMM Experimental; SCM and the audio DSP's start (`qcom_scm`, `qcom_adsp`) Experimental: on the Q8B (2026-12-26) the DSP starts by hand and at boot; the rest Planned |
-| SC8280XP GLINK and PMIC USB-C | Q8B | TCSR mutex, SMEM v12, IPCC, GLINK, QRTR, Type-C/DP alt-mode notices | `specs/qcom-sc8280xp` (04) | Planned |
+| SC8280XP GLINK and PMIC USB-C | Q8B | TCSR mutex, SMEM v12, IPCC, GLINK, QRTR, Type-C/DP alt-mode notices | `platform/qualcomm/{ipcc,glink}`; `specs/qcom-sc8280xp` (04) | TCSR mutex, SMEM, IPCC and GLINK Experimental (Q8B, 2026-12-27: joins the audio DSP and lists its eight channels; two of them are open); QRTR as far as the sound service needs it (`qcom_spf`), Type-C Planned |
 
 ### 3.4 Storage
 
@@ -192,7 +192,7 @@ Status words:
 | `snd_dummy` | No hardware | Plays into nothing, records silence at clock pace, as FreeBSD's | `drivers/sound/dummy` | Supported |
 | `qcom-iris-vpu` | Q8B | Iris VPU 2.0 (`0x0aa00000`): PAS 9, videocc, HFI Gen2, V4L2 | `specs/qcom-iris-vpu`; [facts](radxa-dragon-q8b/vpu.md) | Planned |
 | `qcom-fastrpc` | Q8B | Compute DSP (Hexagon v68): PAS 18, GLINK, 14 SMMU banks, `/dev/fastrpc-cdsp*` | `specs/qcom-fastrpc`; [facts](radxa-dragon-q8b/npu.md) | Planned |
-| `qcom-audioreach` | Q8B | AudioReach over ADSP GLINK, SoundWire, WCD9385 | `specs/qcom-sc8280xp` (05) | Planned |
+| `qcom-audioreach` | Q8B | AudioReach over ADSP GLINK, SoundWire, WCD9385 | `platform/qualcomm/{spf,lpass}` (`qcom_spf`, `qcom_lpass`); Qualcomm's BSD-3-Clause headers (github.com/AudioReach) and topology (github.com/linux-msm/audioreach-topology); `specs/qcom-sc8280xp` (05) for the rest | The sound service's state is Experimental (Q8B, 2026-12-27: reports ready at boot); so are the sound hardware's power and clocks, the SoundWire links and the codec's identity (both links answer at boot); so is headphone playback (2026-12-27: heard on both sides); jack detection and stopping the links when idle work; recording Planned |
 | `spacemit-i2s` | BPI-SM10 | K3 I²S | `specs/spacemit-k3` (12) | Planned |
 
 ## 4. Orange Pi 6 Plus (CIX P1 / Sky1)

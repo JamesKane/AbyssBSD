@@ -923,7 +923,7 @@ impl acpi_platform::PlatformSource for Keeps {
     }
 
     fn kept_smmus(&self, _: &FirmwareIdentity) -> &'static [u64] {
-        &[0x14f8_0000]
+        &[0x14f8_0000, 0x3da_0000]
     }
 }
 
@@ -955,10 +955,101 @@ fn an_smmu_the_firmware_keeps_is_left_alone() {
     assert!(p.consumers.is_empty(), "{:?}", p.consumers);
     let note = "acpi0: the SMMUv3 at 0x14f80000 is the firmware's: left alone";
     assert!(p.notes.iter().any(|n| n == note), "{:?}", p.notes);
+    // The graphics processor's unit has no power until its driver turns it on.
+    let bases: Vec<u64> = p.older.iter().map(|s| s.base).collect();
+    assert_eq!(bases, [0x1500_0000]);
+    let note = "acpi0: the SMMUv2 at 0x3da0000 is left alone";
+    assert!(p.notes.iter().any(|n| n == note), "{:?}", p.notes);
     let p = walk(&[]);
+    assert_eq!(p.older.len(), 2);
     assert_eq!(p.smmus.len(), 1);
     assert_eq!(p.smmus[0].smmu.base, 0x14f8_0000);
     assert!(p.consumers.iter().any(|c| c.path == "\\_SB_.PCI2"));
+}
+
+/// Streams and pins a platform states reach the walk by the device's path.
+#[test]
+fn a_platform_states_a_devices_streams_and_pins() {
+    struct States;
+    impl acpi_platform::PlatformSource for States {
+        fn name(&self) -> &'static str {
+            "states"
+        }
+        fn applies(
+            &self,
+            _: &FirmwareIdentity,
+            _: &mut Interpreter,
+            _: &mut dyn aml::Host,
+            _: &[aml::NodeId],
+        ) -> bool {
+            true
+        }
+        fn extract(
+            &self,
+            i: &mut Interpreter,
+            _: &mut dyn aml::Host,
+            _: &[aml::NodeId],
+        ) -> acpi_platform::Extracted {
+            let mut x = acpi_platform::Extracted::default();
+            let device = i
+                .lookup(&aml::AmlPath::parse("\\_SB.ADSP").unwrap())
+                .unwrap();
+            x.description
+                .dma_streams
+                .push(devtree::platform::DmaStreams {
+                    device,
+                    unit: 0x1500_0000,
+                    streams: &[0xc01],
+                    coherent: false,
+                    why: "a test",
+                });
+            x.description
+                .extra_interrupts
+                .push(devtree::platform::ExtraInterrupt {
+                    device,
+                    gsi: 552,
+                    why: "a test",
+                });
+            x.description.gpio_lines.push(devtree::platform::GpioLine {
+                consumer: device,
+                controller: i
+                    .lookup(&aml::AmlPath::parse("\\_SB.GIO0").unwrap())
+                    .unwrap(),
+                pin: 106,
+                why: "a test",
+            });
+            x
+        }
+    }
+    let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+    let id = FirmwareIdentity::default();
+    let dma = dma_controllers("radxa-q8b");
+    let w = crate::bus::walk(&mut i, &mut h, &dma, &[&States], &id, None);
+    let [s] = w.streams.as_slice() else {
+        panic!("one device: {:?}", w.streams);
+    };
+    assert_eq!(s.device, "\\_SB_.ADSP");
+    assert!(w.found.iter().any(|f| f.device.path == s.device));
+    assert_eq!((s.unit, s.streams), (0x1500_0000, &[0xc01][..]));
+
+    let adsp = w.found.iter().find(|f| f.device.path == s.device).unwrap();
+    let irqs = adsp.device.crs.iter().filter_map(|r| match r {
+        aml::resource::Resource::ExtendedIrq(e) => Some(e),
+        _ => None,
+    });
+    let irqs: Vec<_> = irqs.collect();
+    let [_, wake] = irqs.as_slice() else {
+        panic!("its own, and one more: {irqs:?}");
+    };
+    assert_eq!(wake.interrupts, [552]);
+    assert_eq!(wake.trigger, aml::resource::Trigger::Edge);
+
+    let pins = adsp.lines.iter().filter(|l| l.0 == bus::LineKind::Gpio);
+    let pins: Vec<_> = pins.map(|l| (l.2.as_str(), l.3)).collect();
+    assert_eq!(pins, [("\\_SB_.GIO0", 106)]);
+    let settles = |d: &&crate::bus::ChildDep| d.0 == "\\_SB_.GIO0";
+    let dep = adsp.deps.iter().find(settles).unwrap();
+    assert_eq!(dep.1, devtree::graph::EdgeKind::Settle);
 }
 
 /// What the Q8B needs to reach a root file system: its console, the USB

@@ -157,6 +157,8 @@ pub(crate) struct Walk {
     pub(crate) iort: crate::iort::IortPlan,
     /// Firmware services the platform description says are there, added as children.
     pub(crate) agents: Vec<devtree::platform::FirmwareAgent>,
+    /// Streams the platform description states, by the device's path.
+    pub(crate) streams: Vec<devtree::platform::DmaStreams<String>>,
 }
 
 /// The name a firmware agent's child goes by among the walk's paths (no namespace path
@@ -337,6 +339,22 @@ pub(crate) fn walk(
                 }));
         }
     }
+    // Interrupts likewise.
+    for x in &p.extra_interrupts {
+        if let Some(f) = found.iter_mut().find(|f| f.device.node == x.device) {
+            f.device
+                .crs
+                .push(AmlResource::ExtendedIrq(aml::resource::ExtendedIrq {
+                    consumer: true,
+                    trigger: aml::resource::Trigger::Edge,
+                    polarity: aml::resource::Polarity::ActiveHigh,
+                    shared: false,
+                    wake: false,
+                    interrupts: alloc::vec![x.gsi],
+                    source: None,
+                }));
+        }
+    }
     // The register windows the applying platforms say `_DSD` references.
     let region_names: Vec<&'static str> = platforms
         .iter()
@@ -363,6 +381,22 @@ pub(crate) fn walk(
                 0,
                 LineDetail::None,
             ));
+        }
+    }
+    // Pins the platform gives a device beyond its `_CRS`, after those of the `_CRS`.
+    for l in &p.gpio_lines {
+        if let Some(f) = found.iter_mut().find(|f| f.device.node == l.consumer) {
+            let path = alloc::format!("{}", interp.path(l.controller));
+            f.deps
+                .push((path.clone(), EdgeKind::Settle, Origin::Platform));
+            let detail = LineDetail::Gpio(bus::gpio::GpioUse {
+                pins: alloc::vec![l.pin],
+                mode: bus::gpio::GpioMode::Io(bus::gpio::Restriction::None),
+                shared: false,
+                pull: bus::gpio::Pull::Default,
+                debounce_us: 0,
+            });
+            f.lines.push((LineKind::Gpio, None, path, l.pin, detail));
         }
     }
     // Ranges two parties touch: what drivers of children overlapping
@@ -458,6 +492,18 @@ pub(crate) fn walk(
         })
         .unwrap_or_default();
     notes.extend(iort.notes.iter().cloned());
+    let streams = deps
+        .platform
+        .dma_streams
+        .iter()
+        .map(|d| devtree::platform::DmaStreams {
+            device: alloc::format!("{}", interp.path(d.device)),
+            unit: d.unit,
+            streams: d.streams,
+            coherent: d.coherent,
+            why: d.why,
+        })
+        .collect();
     Walk {
         found,
         notes,
@@ -466,6 +512,7 @@ pub(crate) fn walk(
         declared_shared,
         iort,
         agents: deps.platform.agents.clone(),
+        streams,
     }
 }
 
@@ -865,6 +912,7 @@ impl Driver for AcpiBus {
             declared_shared,
             iort,
             agents,
+            streams,
         } = svc.run(cx.sleepable(), move |i, h| {
             walk(i, h, &dma, &platforms, &id, iort)
         });
@@ -951,6 +999,22 @@ impl Driver for AcpiBus {
                 )
             })
             .collect();
+        let mut older: Vec<(u64, bus::DeviceId)> = Vec::new();
+        for s in &iort.older {
+            let id = cx.add_child(
+                Ident::AcpiChild {
+                    class: "smmuv2",
+                    desc: crate::iort::SMMU_V2_DESC,
+                },
+                Some(Arc::new(*s)),
+                alloc::vec![Resource::Memory {
+                    base: s.base,
+                    len: s.span,
+                    prefetchable: false,
+                }],
+            );
+            older.push((s.base, id));
+        }
         if !error_device {
             cx.add_child(
                 Ident::AcpiChild {
@@ -1045,6 +1109,35 @@ impl Driver for AcpiBus {
                 }
             };
             cx.set_dma_translation(consumer, tr);
+        }
+        // The IORT's lists for an SMMUv2 are not taken: only what the platform states.
+        for d in streams {
+            let unit = older.iter().find(|u| u.0 == d.unit).map(|u| u.1);
+            let (Some(consumer), Some(unit)) = (child(&d.device), unit) else {
+                continue;
+            };
+            if recorded.contains(&consumer) {
+                continue;
+            }
+            recorded.push(consumer);
+            cx.add_dependency(consumer, unit, EdgeKind::Settle, Origin::Platform);
+            if !d.coherent {
+                cx.set_dma_constraints(
+                    consumer,
+                    vm::dma::DmaConstraints {
+                        coherency: vm::dma::Coherency::NonCoherent,
+                        ..vm::dma::DmaConstraints::UNLIMITED
+                    },
+                );
+            }
+            cx.set_dma_translation(
+                consumer,
+                bus::iommu::Translation::Named {
+                    unit,
+                    streams: d.streams.iter().map(|&s| s..=s).collect(),
+                    identity: Vec::new(),
+                },
+            );
         }
         // A PCI function's companion's dependencies, for the PCI bus's
         // node when it comes.

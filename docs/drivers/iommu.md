@@ -4,8 +4,8 @@ Status: partly built
 
 DMA translation on arm64 through the SMMUv3 as the IORT describes it: the framework (units, domains,
 contexts, IOVA allocation), the `Iommu` backend of `vm::dma`, MSI through translation and the
-hardware driver. PCI DMA and MSI translation are built; named components, x86 IOMMUs and the SMMUv2
-are not (§9).
+hardware driver. PCI DMA and MSI translation are built; named components and x86 IOMMUs are not, and
+an SMMUv2 is only identified (§8.2, §9).
 
 Behavior reference: sys/arm64/iommu (smmu.c, smmu_acpi.c, iommu.c, iommu_pmap.c), sys/dev/iommu
 (busdma_iommu.c, iommu_gas.c), sys/arm64/acpica/acpi_iort.c, gicv3_its.c (`gicv3_iommu_init`). The
@@ -371,7 +371,9 @@ they bypass it. `-trace 'smmuv3_*'` helps debugging. The plain `aarch64` case st
   reaching the doorbell.
 - `lib/firmware/devtree`: a failed, unmatched or attached supplier releases Settle consumers.
 
-## 8. The board
+## 8. The boards
+
+### 8.1 Orange Pi 6 Plus
 
 Both SMMU units translate (`dev.smmu.N.dma: 1`): the two NVMe controllers, both `rge` ports and the
 PCIe `xhci` run translated on MSI-X with relaxed ordering off; RMR streams stay bypassed; the board
@@ -384,11 +386,62 @@ Translation turns silent corruption into faults naming the device, so read the e
 MSI-X vector does not arrive while DMA works, look for a translation fault at the doorbell IOVA, then
 at the ITS device ID.
 
+### 8.2 Radxa Dragon Q8B
+
+`acpi0` adds an `smmuv2` child per SMMUv1 or v2 the IORT lists, except those the platform leaves alone
+(`kept_smmus`): the graphics processor's has no power, so an access would reset the machine.
+`drivers/iommu/smmuv2` takes an MMU-500 as firmware configured it and adds to that: a stream the
+platform description gives a device (`DmaStreams`) gets a free context bank with a `sys/iommu` domain
+when the device's driver first asks for DMA. The IORT's own lists for an SMMUv2 are not taken, because
+the hypervisor resets the machine for a write it does not allow
+([lessons](../hardware/radxa-dragon-q8b/lessons.md) §1).
+
+- **Writes.** Only `context.rs` can make one, and only to a bank that is off and that no stream uses,
+  and to a match register that is not valid. The unit's global configuration, and the banks and
+  matches firmware uses, are never written, nor is a bank's `ACTLR`: whether the hypervisor allows that is not
+  known. `CBAR` takes one value, `0x0001f300`. All writes are 32 bits wide.
+- **Order.** The bank is set up, read back, and its old translations forgotten; then it is turned on;
+  then `S2CR`; the match last. A register that did not keep its value ends it, and the stream goes on
+  faulting as before.
+- **Address space.** The unit's 36 bits: the walk starts at level 1, and the domain gives that table's
+  address (`Params::input_bits`, `Domain::walk_start`). The bank's number is its ASID.
+- **Unmapping** forgets the bank's whole address space (`TLBIASID`, then a sync of at most 10 ms). Its
+  users map their buffers once.
+- **Faults** end as reads of zero and lost writes (`SCTLR.CFRE` clear), so that a wrong address does not
+  bring the device's processor down. `dev.smmuv2.N.state` shows a bank's fault; there is no interrupt
+  handler.
+- **Users.** The audio DSP, stream `0xc01`, not coherent: its buffers are uncached. `smmuv2N` cannot be
+  detached once it translates a stream. Every other stream is as UEFI left it.
+- **Tests** run the driver against the captured registers and a hypervisor that refuses every write not
+  known to be harmless, with a walk of the real tables (`tests_dma.rs`). On the board
+  the DSP reads and writes memory through bank 7, with no fault
+  ([capture](../hardware/radxa-dragon-q8b/dumps/freebsd/smmuv2-state-audio.txt)). The bank does not keep
+  `SCTLR.ASIDPNE`, and `sCR0` reads `0x00210406` there against `0x00200406` in the first capture, though the
+  driver never writes it; what sets bit 16 is not known.
+
+As UEFI leaves the main unit at `0x15000000`
+([capture](../hardware/radxa-dragon-q8b/dumps/freebsd/smmuv2-state.txt)):
+
+- 110 context banks, stage 1 only; 162 stream matches, 128 of them reachable; 36-bit input and output
+  addresses; coherent walks.
+- A stream that matches nothing faults (`sCR0.USFCFG`), and the fault can reset the machine.
+- Nine matches are in use, all to context banks whose translation is off (`SCTLR.M` 0), never to
+  `S2CR` bypass:
+
+| Stream, mask | Bank | Device |
+|---|---|---|
+| `0xe0`, `0x4a0` | 0, 1 | UFS |
+| `0x4e0`, `0xc0` | 2, 3 | SD card |
+| `0x1000`, `0x402` | 4 | Display |
+| `0x584`, `0x11` | 5 | Graphics (the IORT's list) |
+| `0x820`, `0x860`, `0x800` | 6 (shared) | The three USB controllers |
+
 ## 9. Not built
 
 - x86 DMAR and AMD-Vi, interrupt remapping (FreeBSD leaves them off by default on amd64). The
   framework is ISA-neutral so they plug in as units.
-- SMMUv2 (SC8280XP) and the Qualcomm apps-SMMU arrangement.
+- For an SMMUv2: interrupts for faults, devices with several streams, pass-through, and taking over the
+  streams firmware set up.
 - Named-component contexts and RMR identity maps (§4.9).
 - Stage 2, nesting, passthrough, IOMMU groups, ATS, PRI, PASIDs, substreams, HTTU, the SMMU's own
   MSIs, hotplug, PMCG.

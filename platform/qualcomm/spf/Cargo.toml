@@ -1,0 +1,18 @@
+[package]
+name = "qcom-spf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+abi = { path = "../../../lib/base/abi" }
+bus = { path = "../../../sys/bus" }
+qcom-glink = { path = "../glink" }
+sched = { path = "../../../sys/sched" }
+sync = { path = "../../../sys/sync" }
+sysctl = { path = "../../../sys/sysctl" }
+vm = { path = "../../../sys/vm" }
+
+[lints]
+workspace = true

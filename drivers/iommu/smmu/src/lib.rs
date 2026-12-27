@@ -539,6 +539,7 @@ where
             me,
             Params {
                 asid: asid.0,
+                input_bits: pt::smmu::INPUT_BITS,
                 reach: 1u64 << oas.bits(),
                 walk_coherent: features.coherent,
                 device_coherent: req.coherent,
@@ -550,7 +551,8 @@ where
                 d.reserve(start, start.saturating_add(len))
                     .map_err(|_| unit::Error::NoMemory)?;
             }
-            let cd = ContextDescriptor::new(asid, PhysAddr::new(d.root()), oas, features.coherent);
+            let cd =
+                ContextDescriptor::new(asid, PhysAddr::new(d.walk_start()), oas, features.coherent);
             self.with_unit(|u| u.attach_stage1(stream, &cd))
                 .unwrap_or(Err(unit::Error::NoStream(stream)))?;
             Ok(d)
@@ -646,6 +648,7 @@ where
             me,
             Params {
                 asid: asid.0,
+                input_bits: pt::smmu::INPUT_BITS,
                 reach: 1u64 << oas.bits(),
                 walk_coherent: features.coherent,
                 device_coherent: req.coherent,
@@ -671,7 +674,8 @@ where
                 return Err(e);
             }
         };
-        let cd = ContextDescriptor::new(asid, PhysAddr::new(d.root()), oas, features.coherent);
+        let cd =
+            ContextDescriptor::new(asid, PhysAddr::new(d.walk_start()), oas, features.coherent);
         let mut done: Vec<u32> = Vec::new();
         for &s in streams {
             let r = self
