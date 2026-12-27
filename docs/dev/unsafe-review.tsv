@@ -144,7 +144,7 @@ kernel/src/proc.rs	fa9536295232a1cc	12	8fa88e27+	the change's author (Claude Opu
 kernel/src/prof.rs	c41594b2c758649b	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/ptrace.rs	6255a2bb81ba1024	15	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/qemu.rs	7e1c38969d804948	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/shared_page.rs	3498bda6f5390bc9	8	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
+kernel/src/shared_page.rs	29e911447afa1e81	8	44536cee+	the change's author (Claude Opus 5.6), reading; the unsafe blocks themselves are unchanged; tested
 kernel/src/signal/mod.rs	c03a108cf5df3dfb	16	62027198+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested
 kernel/src/smp/aarch64.rs	9790d6c3f66321eb	4	e299eb51+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/smp/mod.rs	e800320b79299eee	4	e299eb51+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
