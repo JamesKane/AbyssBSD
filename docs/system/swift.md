@@ -78,7 +78,7 @@ Foundation, FoundationEssentials, FoundationInternationalization and ICU data), 
   `desktop/otorongo/ports/lang/swift-runtime`, not on `lang/swift6`.
 
 **`otorongo-kits`** (`make-kits-pkg.sh`): the six kit libraries in `/usr/local/lib/otorongo`, depending on
-`swift-runtime`. See `desktop/otorongo/docs/PORTS.md`. Cross-building them needs `-Xcc -fPIC` (clang does not
+`swift-runtime`. See `desktop/otorongo/docs/dev/packaging.md`. Cross-building them needs `-Xcc -fPIC` (clang does not
 make position-independent code for aarch64 FreeBSD by default) and `-Xlinker -L` to the package prefix (a
 program linking a kit also names `-lxkbcommon` and the like).
 

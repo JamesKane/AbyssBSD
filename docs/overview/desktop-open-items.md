@@ -3,9 +3,10 @@
 Status: reference
 
 Open work on the Otorongo desktop that `desktop/otorongo/docs/` does not record. Otorongo's own documents
-are the home of everything else: flaky tests and AppKit deviations (`HANDOFF.md`), settings that are saved
-and not applied (`PHASE6.md`), the ports and packaging gaps (`PORTS.md`, `HANDOFF.md`), the wlroots and
-libwayland rules to check (`ADE-LESSONS.md`), and the metal runs (`d3/`, `d4/`, `d5/`). The roadmap is
+are the home of everything else: its roadmap (`overview/roadmap.md`) says where each open item is, among them flaky
+tests (§3.5), settings that are saved and not applied (`desktop/applications.md`), the ports and packaging gaps
+(`dev/packaging.md`), the compositor (`desktop/windowserver.md`), and what has run on which machine
+(`dev/platforms.md`). The Sway desktop's open items are in [sway](../designs/sway.md) §9. Our roadmap is
 [roadmap](roadmap.md).
 
 ## 1. Compositor

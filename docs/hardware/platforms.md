@@ -7,7 +7,7 @@ The firmware and CPU floors, the reference machines and the rules for each, and 
 
 ## 1. Platform requirements
 
-| Requirement | AMD64 | ARM64 | RV64 (designed) |
+| Requirement | AMD64 | ARM64 | RV64 (in QEMU) |
 |---|---|---|---|
 | Firmware | 64-bit **EFI 1.10+** with GOP (Graphics Output Protocol). A CSM may be present; it is never used | UEFI 2.7+, **Arm SystemReady (SR/ES/IR-with-ACPI) or SBSA/BSA-conformant** | UEFI + ACPI (RVI BRS) |
 | ACPI | 2.0+ layout: RSDP 2.0/XSDT, MADT, FADT, MCFG, DSDT, at any later table revision | 6.3+: MADT (GICC/GICD/GICR/ITS), GTDT, MCFG, SPCR, IORT, PPTT | 6.6+: RHCT, MADT (RINTC/IMSIC/APLIC) |
@@ -40,7 +40,7 @@ Machines that provide only a devicetree (most hobby Arm boards without SystemRea
 
 ## 2. Reference platforms
 
-| Tier | AMD64 | ARM64 | RV64 (designed) |
+| Tier | AMD64 | ARM64 | RV64 (in QEMU) |
 |---|---|---|---|
 | **Tier 1, virtual** (CI gate) | QEMU q35 + OVMF; bhyve UEFI | QEMU virt (gicv3, acpi=on) + edk2 | QEMU virt (aia=aplic-imsic, acpi=on) + edk2 |
 | **Tier 1, physical** | Ryzen 9 7900X / X870E (§5), test machine; Ryzen 7 9700X / B650E (§6), dev workstation; Core i7-12700KF / Z690-A (§7), build server | **Orange Pi 6 Plus** (§4) | **Banana Pi BPI-SM10** (§8), Tier 1 only once it boots UEFI with ACPI |
@@ -76,18 +76,18 @@ Status words:
 
 | Function | AMD64 | ARM64 | RV64 | Crate / spec | Status |
 |---|---|---|---|---|---|
-| Early console, serial | 16550 (`uart`, `ttyu*`/`cuau*`, SPCR or COM1) | PL011/SBSA (`uart`; SPCR, else **DBG2**); Qualcomm GENI (SPCR type `0x13`, console only; not run) | 16550 (32-bit stride, SPCR) | `drivers/char/{uart,uart-16550,uart-pl011,uart-geni}` | Supported (AMD64, ARM64); Planned (RV64) |
-| Framebuffer console and `ttyv0`–`ttyvb` | GOP (`fb-console`, `vt`) | same | same | `drivers/gpu/firmware/fb-console`, `sys/vt` | Supported; RV64 Planned |
+| Early console, serial | 16550 (`uart`, `ttyu*`/`cuau*`, SPCR or COM1) | PL011/SBSA (`uart`; SPCR, else **DBG2**); Qualcomm GENI (SPCR type `0x13`, the Q8B's console) | 16550 (32-bit stride, SPCR) | `drivers/char/{uart,uart-16550,uart-pl011,uart-geni}` | Supported (AMD64, ARM64); RV64 in QEMU |
+| Framebuffer console and `ttyv0`–`ttyvb` | GOP (`fb-console`, `vt`) | same | same | `drivers/gpu/firmware/fb-console`, `sys/vt` | Supported; RV64 in QEMU |
 | Persistent boot log | RAM ring surviving warm reset; the loader saves it to `\EFI\ABYSS\PREVLOG.TXT` next boot | same, but the Orange Pi's memory does not survive a reset (§4) | same | `lib/base/logring`, `boot/loader-efi` | Supported |
-| Interrupt controller | x2APIC/xAPIC, I/O APIC | GICv3 | AIA (APLIC MSI mode, S-level IMSIC) | `arch/*`, `sys/irq` | Supported; RV64 Planned |
-| MSI / MSI-X | LAPIC routing | GICv3 ITS | IMSIC | `sys/irq`, `sys/pci` | Supported; RV64 Planned |
-| Core timers | Invariant TSC (calibrated against ACPI PM timer), LAPIC, 8254 (`attimer`), HPET | Arm generic timer | SBI timer (`Sstc`) | `arch/*`, `drivers/time/timers` | Supported; RV64 Planned |
+| Interrupt controller | x2APIC/xAPIC, I/O APIC | GICv3 | AIA (APLIC MSI mode, S-level IMSIC) | `arch/*`, `sys/irq` | Supported; RV64 in QEMU |
+| MSI / MSI-X | LAPIC routing | GICv3 ITS | IMSIC | `sys/irq`, `sys/pci` | Supported; RV64 in QEMU |
+| Core timers | Invariant TSC (calibrated against ACPI PM timer), LAPIC, 8254 (`attimer`), HPET | Arm generic timer | SBI timer (`Sstc`) | `arch/*`, `drivers/time/timers` | Supported; RV64 in QEMU |
 | Broadcast/wake timer | HPET / LAPIC | Platform timer where the generic timer stops in deep idle (Sky1: CIX GPT `CIXH1007`) | none | `platform/cix/sky1/gpt`; `specs/sky1-soc` | `sky1_gpt` runs the counter (Experimental); use as a wake timer Planned (only deep idle needs it) |
-| SMP bring-up | INIT-SIPI | PSCI (HVC/SMC per FADT) | SBI HSM | `arch/*` | Supported; RV64 Planned |
+| SMP bring-up | INIT-SIPI | PSCI (HVC/SMC per FADT) | SBI HSM | `arch/*` | Supported; RV64 in QEMU |
 | RTC | CMOS (`atrtc`, `PNP0B00`, FADT century), UEFI `GetTime` | UEFI `GetTime`; I²C RX8900 (`rx8803`); ACPI's time and alarm device (`acpi_tad`) | UEFI `GetTime`; SpacemiT MMP RTC / RPMI | `drivers/time/{acpi-tad,atrtc,rx8803}`, `kernel/src/efirtc.rs`, `sys/clock` | Supported (`atrtc`, `efirtc`: read and set, FreeBSD's clock list; `rx8803` on the Orange Pi at 0x32 on `iicbus3`; `acpi_tad` on the Q8B, 2026-12-26); RV64 Planned |
 | Watchdog | Intel TCO (`ichwd`); AMD FCH (`amdsbwd`) | SBSA generic (`sbsa_gwdt`, GTDT; Sky1 `WOR`-refresh quirk) | SpacemiT K3 (`0xD4014000`) | `drivers/watchdog/*`; `specs/spacemit-k3` | Supported (`ichwd`, TCO version 2); Experimental (`ichwd` version 4: 100 to 700 series; `amdsbwd`, `sbsa_gwdt`); Planned (RV64) |
 | Entropy | `RDRAND`/`RDSEED`, `virtio-random` | `RNDR` (`FEAT_RNG`), `virtio-random`; SMCCC TRNG later | `Zkr` / `virtio-random` | `drivers/char/virtio-random`, `sys/random` | Supported |
-| Power and events | ACPI S5, FADT reset, power button (`acpi_button`) | PSCI off/reset, ACPI GED (`acpi_ged`), power button | SBI SRST, ACPI/RPMI power key | `sys/acpi` | Supported; RV64 Planned |
+| Power and events | ACPI S5, FADT reset, power button (`acpi_button`) | PSCI off/reset, ACPI GED (`acpi_ged`), power button | SBI SRST, ACPI/RPMI power key | `sys/acpi` | Supported; RV64 in QEMU |
 | UEFI runtime services | `GetTime`, `Get/SetVariable`, `ResetSystem`; `/dev/efi` serves `efivar`, `efibootmgr` | same | same | `boot/efi`, `kernel/src/efidev.rs` | Supported |
 | Firmware mailbox | none | PCC (PCCT 2/3 in AML) and SCMI (clocks, resets, power domains, perf) | RPMI over SBI MPXY | `lib/firmware/aml`, `platform/cix/sky1/{mbox,clk,pd}` | AML PCC Experimental; SCMI supported on the Orange Pi; RPMI Planned |
 | IOMMU | VT-d, AMD-Vi | SMMUv3 (IORT), SMMUv2 (SC8280XP) | RISC-V IOMMU (`0xC0F00000`) | `drivers/iommu/smmu`, `sys/iommu`, `lib/cpu/iommu`; [iommu.md](../drivers/iommu.md) | SMMUv3 supported on the Orange Pi (CI `aarch64-smmu`); rest Planned |
@@ -169,7 +169,7 @@ Status words:
 |---|---|---|---|---|
 | `gop-kms` | Any UEFI platform | Simple atomic KMS (kernel mode setting) over the GOP framebuffer (`/dev/dri/card0`), with handover to native drivers | `drivers/gpu/firmware/gop-kms`, `sys/drm` | Supported |
 | `vgapci` | Any PCI VGA function (class 0300h) | FreeBSD's generic display attachment (place in the tree, `devinfo` name). Maps only the register aperture for a `drmn` child, so firmware decoding and the GOP framebuffer stay | `drivers/gpu/vgapci` | Supported (QEMU, X870E) |
-| `drmn` (`amdgpu`), RDNA2 | Radeon 610M `1002:164e` (X870E; B650E's same family); Navi 22 `1002:73df`, one DisplayPort monitor, there at the start or later (after a reset of the whole chip a fault in Mesa leaves Sway's desktop black for a while) | Child of `vgapci` (`drmn` is FreeBSD `drm-kmod`'s node name): firmware, HDMI modes and hot plug, graphics/compute/DMA engines, reset, render node for `radeonsi` | `drivers/gpu/amd/{drmn,amdgpu,kms}`; `specs/amd-rdna2`; [radeon](../graphics/radeon.md) | Supported on the X870E (Sway, OpenGL with stock packages, faster than `drm-kmod` in glmark2); Planned (Vulkan capture, modes above 148.5 MHz, Navi 22) |
+| `drmn` (`amdgpu`), RDNA2 | Radeon 610M `1002:164e` (X870E; B650E's same family); Navi 22 `1002:73df`, one DisplayPort monitor, there at the start or later (after a reset of the whole chip a fault in Mesa leaves Sway's desktop black for a while) | Child of `vgapci` (`drmn` is FreeBSD `drm-kmod`'s node name): firmware, HDMI modes and hot plug, graphics/compute/DMA engines, reset, render node for `radeonsi` | `drivers/gpu/amd/{drmn,amdgpu,kms}`; `specs/amd-rdna2`; [radeon](../graphics/radeon.md) | Supported on the X870E (Sway, OpenGL with stock packages, faster than `drm-kmod` in glmark2); Experimental (Navi 22 on the Z690-A: Sway to 144 Hz); Planned (Vulkan capture, modes above 148.5 MHz on the 610M) |
 | `drmn` (`amdgpu`), Southern Islands | Mac Pro's two D700 (Tahiti XT `1002:6798`) | Engines, power management, render node, display modes and hot plug | `drivers/gpu/amd/{drmn,amdgpu}`; [southern-islands](../graphics/southern-islands.md) | Experimental (runs on the Mac Pro; state in that document) |
 | `drmn` (`nvgpu`) | RTX 4070 (`AD104`); the B650E's 5070 Ti not covered | Identifies the chip, reads VBIOS and firmware, runs the security microcode's FRTS command on request (`dev.drmn.N.{flush_page,gsp_reset,frts}`) | `drivers/gpu/nvidia/{drmn,nvgpu}`; `specs/nvidia-nova` | Experimental; GSP boot and after Planned |
 | `drmn` (`i915kms`) | Intel UHD 630 `8086:3e91` | Display (HDMI; DisplayPort on the host only), `iris`, `anv`, video decode with stock packages, clock scaling and sleep; `dev.drmn.N.{display,registers,ggtt,engines}` | `drivers/gpu/intel/{drmn,i915}`, `drivers/gpu/common/displayport`; [intel](../graphics/intel-uhd630.md) | Experimental (as fast as `drm-kmod`; no DisplayPort monitor tried) |

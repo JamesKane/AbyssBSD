@@ -85,7 +85,7 @@ not use `ly`; the session starts from a login on the console. The design is in [
 |---|---|
 | Graphics | Each step's exit in [graphics](../graphics/overview.md): a capture of Sway from stock packages. M-G.5 may use patched `libdrm` and Mesa packages |
 | ZFS | The ZFS tests of FreeBSD's kyua suite are triaged; pools move both ways with FreeBSD; a ZFS root boots; the ZFS component passes the gate (it is at 1.017 against 1.02) |
-| Desktop | Installed with the Otorongo choice, on both architectures in QEMU and on metal (X870E and Orange Pi 6 Plus): login window, login, file manager, text editor, terminal, Firefox, and the Jaguar checklist in `desktop/otorongo/docs/PHASE7.md` |
+| Desktop | Installed with the Otorongo choice, on both architectures in QEMU and on metal (X870E and Orange Pi 6 Plus): login window, login, file manager, text editor, terminal, Firefox, and the acceptance checklist in `desktop/otorongo/docs/overview/roadmap.md` §1.1 |
 | Sway | A new user logs in and has terminal, browser, bar, launcher, notifications, screen lock, screenshot and recording with sound, accelerated on the X870E. The same profile runs on FreeBSD with `drm-kmod`; differences are listed |
 | Installer | Each layout installs in QEMU on both architectures and on the X870E's second NVMe, and boots to the chosen desktop's login |
 | Matching behaviors, networking | Their kyua cases pass or are listed; the components they touch still pass, the network one with `pf` loaded and not |
@@ -96,30 +96,30 @@ not use `ly`; the session starts from a login on the console. The design is in [
 
 | Area | What exists |
 |---|---|
-| Boot | Own UEFI loader and kernel on x86_64 and aarch64, KASLR, ACPI only, UFS2 and ZFS roots, GELI, `nextboot`, persistent log on the ESP |
+| Boot | Own UEFI loader and kernel on x86_64 and aarch64, and on riscv64 in QEMU; KASLR, ACPI only, UFS2 and ZFS roots, GELI, `nextboot`, persistent log on the ESP |
 | Core | SMP, preemptive scheduler, buddy and slab allocators, witness, epochs, FP/SIMD with SVE, IPIs and TLB shootdown |
 | ISA seam | `hal` contracts for page tables, trap frame, user traps, user memory and floating point, clocks and interrupt controllers ([ISA seam](../kernel/isa-seam.md)) |
 | Memory | VM objects, copy-on-write, mmap, page daemon, laundry, swap, out-of-memory kill, kernel zone, `kmem` arena |
 | Processes | FreeBSD multi-user: `rtld`, `libthr` and umtx, kqueue, ptys, jails, Capsicum, process descriptors, ptrace with hardware breakpoints, POSIX and System V IPC, AIO |
-| Storage | NVMe, AHCI, virtio-blk, USB mass storage; CAM, GEOM classes for disks, partitions, labels, `md` and GELI; UFS2 with SU+J, tmpfs, devfs, msdosfs, nullfs, fdescfs, cd9660; OpenZFS 2.4.4 as `zfs.ko` |
+| Storage | NVMe, AHCI, virtio-blk, USB mass storage, SD cards; CAM, GEOM classes for disks, partitions, labels, `md` and GELI; UFS2 with SU+J, tmpfs, devfs, msdosfs, nullfs, fdescfs, cd9660, `fusefs`; OpenZFS 2.4.4 as `zfs.ko` |
 | Networking | TCP, UDP, IPv4 and IPv6, kernel TLS, netlink, VNET jails, `pf`, `vlan`, `lagg`, `gif`, `wg`, bridge with spanning tree; virtio-net, `igc`, `re`, `rge`, `bge`, `tcx` |
 | Devices | PCIe, AML interpreter, Arm SMMUv3, xHCI, hubs, HID, mass storage, virtio-input, virtual terminals, evdev |
 | Sound | The engine, `/dev/dsp` and mixers, a native stream interface, HD Audio (PCI and the Sky1's), USB audio, aggregate devices, `snd_dummy` |
-| Graphics | DRM core, synchronization objects, dma-buf, `gop-kms`, virtio-gpu (2D and Venus), Sky1 display and `panthor`, AMD RDNA2 (display, OpenGL ES, video modes), Southern Islands (engines, render node, display, modes, power), Intel UHD 630 |
-| Robustness | Kernel text dumps, hardening, `unsafe` review with a digest check, a model checker for lock-free code (`tools/modelcheck`) |
+| Graphics | DRM core, synchronization objects, dma-buf, `gop-kms`, virtio-gpu (2D and Venus), Sky1 display and `panthor`, AMD RDNA2 (Radeon 610M and RX 6750 XT: display, OpenGL, video modes, reset), Southern Islands (engines, render node, display, modes, power), Intel UHD 630 |
+| Robustness | Kernel text dumps, hardening with page table isolation on Intel processors open to Meltdown, `unsafe` review with a digest check, a model checker for lock-free code (`tools/modelcheck`) |
 | Self-hosting | amd64 builds itself with the pinned toolchain from `rustup-init` |
-| Userland | Installer and live medium, Otorongo on both architectures, Swift 6 toolchain and runtime for aarch64 |
+| Userland | Installer and live medium, the base system and our kernel as packages, Otorongo and the Sway desktop on both architectures, Swift 6 toolchain and runtime for aarch64 |
 
 Physical machines that run it: X870E, Orange Pi 6 Plus, Dell OptiPlex 3060 Micro, Mac Pro (Late 2013),
-and the Z690-A build server.
+Radxa Dragon Q8B, and the Z690-A build server.
 
 ## 4. Designed, not built
 
 ### 4.1 Release 2 work left
 
 - **Graphics:** M-G.1's exit on both reference machines; M-G.3 on KVM hardware; M-G.5 with shipped
-  packages (patched `libdrm` in `ports/graphics/libdrm`; Mesa with `panvk`); M-G.6's Vulkan capture and
-  the Z690-A's card; the Mac Pro's in-place render-node recovery run and its comparison with stock.
+  packages (patched `libdrm` in `ports/graphics/libdrm`; Mesa with `panvk`); M-G.6's Vulkan capture; the
+  Mac Pro's comparison with stock.
 - **Desktop:** Sway's runs on graphics cards ([sway](../designs/sway.md)); jail confinement; the remaining applications of §2.3; accessibility;
   `mac_priority` (unprivileged real-time threads, which needs a real-time CPU budget and so a decision on
   `RLIMIT_RTTIME`).
@@ -212,13 +212,12 @@ Behavior differences are in [deviations](deviations.md). This table is work and 
 | ZFS | Speed: `fsync` 1.27, create 1.24, warm sequential read 1.20, extract 1.11, readdir and random read 1.13, unlink 1.10. One unexplained X870E reset on unmount or export after a large copy. Stale snapshot name after rename; cipher and HMAC state not wiped; no `zfs.mount_snapshot` jail parameter; `ETXTBSY` on setting an attribute through `..`; over-quota writes leave pages dirty; a read-only export can answer `EBUSY`; mount-point rename `EBUSY` against `EXDEV`; ACL `who=0`; a 16 MiB extended-attribute cap; the last reference may drop on the sync thread. No pjdfstest or full CI on aarch64 since the speed work. See [ZFS](../storage/zfs.md) |
 | Sound | On hardware: DisplayPort sound on the Dell, across chip resets on both AMD cards, and across plugging on the D700; the Mac Pro's jacks; the Z690-A's rear jacks and inputs, and whether its front headphone jack reports a plug; DisplayPort sound and jack sensing on the Sky1, raw MIDI (test with a USB MIDI keyboard); idle power; HD Audio polls instead of using interrupts, plays 48 kHz 16-bit stereo and has no `polling` or `pindump`; `uaudio` lacks capture latency compensation, `bDelay`, the feature-unit mixer, 24-bit, rate changes and UAC2; mix, record and CPU benchmarks need a paced device, and `snd.ctl` at 1.18 is unexplained; the Mac Pro's CS4208 needs GPIO0 driven high for its speaker amplifier; no real-time priority for unprivileged threads |
 | Graphics, general | Asynchronous flips, variable refresh. A late-flip benchmark under load as a gate. Venus: no `CLOCK_MONOTONIC_RAW`, which two Vulkan conformance cases want; explicit sync needs a patch to the wlroots port |
-| Radeon | Why a clock change under the first load hangs a shader core (the clock is held at its maximum); fence interrupts instead of polling; compute and DMA rings; SCDC; modes beyond the 1080p60 watermark model, interlaced and above 148.5 MHz; hotplug on other connectors; scan-out of buffers other than the firmware's; compute preemption and wave-kill recovery; the first output enable after a disable fails (AMD and Sky1) |
+| Radeon | Why a clock change under the first load hangs a shader core (the clock is held at its maximum); half speed after a reset of the whole chip; SCDC; modes beyond the 1080p60 watermark model, interlaced and above 148.5 MHz; hotplug on other connectors; scan-out of buffers other than the firmware's; compute preemption and wave-kill recovery; the first output enable after a disable fails (AMD and Sky1) |
 | Orange Pi graphics | `panthor` does not rotate busy groups on the tick, so a low-priority client can starve; a possible reboot under Sway; witness violations and grant leaks at reboot; two IOMMU translation faults after a Sway restart; the display link relight path has never run; unloading `linlondp` leaks the 7 MiB console framebuffer and answers no unplug |
 | Machines | Orange Pi: `nvme0` fatal status at boot seen once; xHCI first-transfer timeouts; the board sometimes does not return from a reboot (deviations). X870E: USB port 11 fails enumeration at boot (not compared with stock); `amdsbwd` and other RTL8125 revisions untested on hardware |
 | Desktop | See [desktop open items](desktop-open-items.md) and `desktop/otorongo/docs/` |
 | Tools | `cargo xtask deploy` knows only a UFS `abyssroot`, so a ZFS-root install takes a copied kernel. Exports used only by modules break only in release builds, and no check covers it. Image builds need FreeBSD's source tree for its test programs, so they do not run on AbyssBSD; the loader's PE time stamp differs between builds |
 | Tests | QEMU 11.1.3 or later is needed (10.1 and 10.2 race); the `aarch64-el2` boot case times out now and then |
-| ISA seam | A CPU start contract; moving the process and thread lifecycle to a host-tested crate ([ISA seam](../kernel/isa-seam.md)) |
 | Hardware | SMMUv2 for the Radxa; x86 VT-d and AMD-Vi with interrupt remapping, ATS and PASIDs come after Release 2 ([IOMMU](../drivers/iommu.md)) |
 
 ## 6. The three Release 2 machines
@@ -228,8 +227,8 @@ Best effort: none holds back the release. The aim for each is multi-user from it
 
 | Machine | State | Needed |
 |---|---|---|
-| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, display, USB-A, NVMe (read, never written), 2.5 GbE (`tcx`), SD cards, the clock, the audio DSP's start ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md)). Read the board's `lessons.md` first | Power and clock votes, `powerd` over two kinds of core, SMMUv2 under Qualcomm's hypervisor. Display and GPU (`msm`) are not in Release 2's list |
-| Mac Pro, Late 2013 (amd64) | Multi-user from a USB disk, `bge`, fan policy, a FirePro D700 that draws and displays ([Mac Pro](../hardware/macpro.md)) | The second card, recovery and comparison runs, the rest of the MP exit |
+| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, display, USB-A, NVMe (read, never written), Ethernet (`tcx`, run at 1 Gb/s), SD cards, pins, temperatures, CPU frequency, the clock, the audio DSP's start ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md)). Read the board's `lessons.md` first | Power and clock votes, `powerd` over two kinds of core, SMMUv2 under Qualcomm's hypervisor. Display and GPU (`msm`) are not in Release 2's list |
+| Mac Pro, Late 2013 (amd64) | Multi-user from a USB disk, `bge`, fan policy, both FirePro D700s, one with the monitor and Sway, recovery from a hung GPU, the speaker and DisplayPort sound ([Mac Pro](../hardware/macpro.md)) | The comparison with stock, the rest of the MP exit |
 | Dell OptiPlex 3060 Micro (amd64) | Multi-user from a USB stick: `re`, SATA in RAID mode (read, never written), sensors, TPM, WMI, sound, and the UHD 630 | By hand: DisplayPort, a second monitor, an adaptor. An install, and so writing its SSD, is **not approved** |
 
 Real installs are approved only for the X870E's second NVMe, chosen by serial number.

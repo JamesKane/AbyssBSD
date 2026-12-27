@@ -36,23 +36,21 @@ carry no history: git has it.
 
 | Area | Documents |
 |---|---|
-| Kernel | [architecture contracts](kernel/isa-seam.md), [processes](kernel/processes.md), [memory](kernel/memory.md), [hardening](kernel/hardening.md), [dumps](kernel/dumps.md) |
+| Kernel | [architecture contracts](kernel/isa-seam.md), [processes](kernel/processes.md), [the process core as a crate](designs/process-core.md), [FreeBSD's formats at the kernel's edge](designs/kernel-edge.md), [memory](kernel/memory.md), [hardening](kernel/hardening.md), [dumps](kernel/dumps.md) |
 | Drivers | [model](drivers/model.md), [writing drivers](drivers/writing-drivers.md), [layout and modules](drivers/modules.md), [IOMMU](drivers/iommu.md) |
 | Storage | [VFS](storage/vfs.md), [ZFS](storage/zfs.md), [FUSE](storage/fusefs.md) |
 | Network | [stack](net/networking.md), [interfaces on interfaces](net/interfaces.md), [pf](net/pf.md) |
 | Devices | [USB, input, terminals](devices/usb-input-vt.md), [audio](devices/audio.md) |
 | Graphics | [overview](graphics/overview.md), [Sky1 display](graphics/sky1-display.md), [panthor](graphics/panthor.md), [Radeon](graphics/radeon.md), [Southern Islands](graphics/southern-islands.md), [Intel UHD 630](graphics/intel-uhd630.md) |
-| System | [installing](system/installing.md), [loader and installer](system/installer.md), [boot splash](system/boot-splash.md), [Swift](system/swift.md) |
+| System | [installing](system/installing.md), [loader and installer](system/installer.md), [packaged base system](designs/pkgbase.md), [the Sway desktop](designs/sway.md), [Swift](system/swift.md) |
 
 The desktop, Otorongo, is a separate project (a git submodule at `desktop/otorongo/`), documented in its own `docs/`.
 
 ## Designed, not built
 
-[packaged base system](designs/pkgbase.md), [the Sway desktop](designs/sway.md), [bhyve](designs/bhyve.md), [Linuxulator](designs/linuxulator.md), [macOS applications](designs/darwin.md),
+[bhyve](designs/bhyve.md), [Linuxulator](designs/linuxulator.md), [macOS applications](designs/darwin.md),
 [Windows games](designs/windows-games.md), [reference manuals](designs/manuals.md),
-[the process core as a crate](designs/process-core.md),
-[FreeBSD's formats at the kernel's edge](designs/kernel-edge.md),
-[Scoria desktop](designs/desktop-scoria.md) (deferred).
+[boot splash](system/boot-splash.md), [Scoria desktop](designs/desktop-scoria.md) (deferred).
 
 ## Hardware
 
