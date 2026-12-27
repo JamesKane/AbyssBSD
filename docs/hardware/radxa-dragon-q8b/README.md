@@ -92,6 +92,9 @@ ones a child asks for. `dev.qcom_glink.0.channels` lists them.
 Its child `qcom_spf0` (`platform/qualcomm/spf`) opens `IPCRTR`, greets the router, and asks service 66 about the domain
 `msm/adsp/audio_pd`. Once that is up it opens `adsp_apps` and asks the sound service whether it is ready. It sends
 nothing else by itself. `dev.qcom_spf.0.state` says how far it got, `dev.qcom_spf.0.services` what the router announced.
+On the board it is `ready` at boot. The DSP is node 5, and its registry is 66, instance `0x4a01`, port 3; the others
+are 769, 43, 15 (three times), 51 and 24. The registry takes the domain's name as the value itself, with no length
+inside it.
 
 The commands on `adsp_apps` are published by Qualcomm (<https://github.com/AudioReach>, BSD-3-Clause): `gpr_packet.h`,
 `apm_api.h`, `prm_api.h`, `audio_hw_clk_api.h` and the headers of each module. They come before the clean-room chapter
