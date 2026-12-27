@@ -11,7 +11,8 @@ It covers the kernel personality (Mach ports and traps, XNU system calls, commpa
 `IOSurface`), the user runtime (Mach-O, `dyld`, language runtimes, `libSystem`, `libdispatch`, Metal over Vulkan,
 Foundation, AppKit, audio, controllers), the toolchain and SDK, and immutable runtime bundles. References: Apple's
 published interfaces, Otorongo (`desktop/otorongo/README.md`) and its two designs for this
-(`desktop/otorongo/docs/designs/macos-personality.md`, `desktop/otorongo/docs/designs/objective-c.md`), and the
+(`desktop/otorongo/docs/designs/macos-personality.md`, `desktop/otorongo/docs/designs/objective-c.md`), Tiqsi
+(`https://github.com/JamesKane/Tiqsi`, its `docs/requirements/`), which is Foundation and CoreFoundation, and the
 application survey: the imports of fourteen macOS programs (eight games, a Chromium browser and five other
 applications), with what the games and the browser do when run on a Mac
 (`~/Projects/OS/KaneBSD/docs/research/darwin-app-survey.md`). Its counts are minimums: an import list has no
@@ -38,7 +39,7 @@ Objective-C method and no symbol looked up at run time.
 | G3 | No cost to FreeBSD processes: `Abi::Darwin64` behind `feature = "darwin64"` |
 | G4 | Games first (the small Cocoa, CoreAudio, GameController and Metal surface of Unity, Unreal, Godot, SDL, Feral/Aspyr ports), then the wider Cocoa surface (§7.1). This is an order, not a scope limit |
 | G5 | Immutable versioned bundles and per-app jails for `.app` bundles, as [windows-games.md](windows-games.md) §8 |
-| G6 | BSD-2-Clause for AbyssBSD code: Rust for kernel, loader and services. The frameworks from Otorongo are Objective-C and C (Foundation, CoreFoundation, AppKit) and Swift behind C interfaces (CoreGraphics, the text engine) (§7.3); assembly where the Apple ABI demands. Any other language needs a decision. No GPL source. Apache-2.0 and APSL-2.0 upstream components need a policy decision (§8) |
+| G6 | BSD-2-Clause for AbyssBSD code: Rust for kernel, loader and services. The frameworks are Objective-C and C (Foundation and CoreFoundation from Tiqsi, AppKit from Otorongo) and Swift behind C interfaces (Otorongo's CoreGraphics and text engine) (§7.3); assembly where the Apple ABI demands. Any other language needs a decision. No GPL source. Apache-2.0 and APSL-2.0 upstream components need a policy decision (§8) |
 | G7 | No silent stubs: unimplemented traps, syscalls and selectors fail and log once (`crate::firstuse`) |
 | G8 | Cocoa development on device (edit, build, ad hoc sign, run, debug, test) with no Mac or Apple account, producing macOS 14 Mach-O. Otorongo's native Objective-C build is a second, earlier path (§5.4) |
 | G9 | C, C++, Objective-C(++) and Swift as peers, mixed targets included, at run and build time |
@@ -340,7 +341,7 @@ Both paths are wanted:
 |---|---|---|
 | Output | FreeBSD ELF `.app` on `libobjc2`, no personality | Mach-O `.app` for macOS 14, runs on `Darwin64` and a Mac |
 | Languages | Objective-C and C. Swift on FreeBSD cannot call Objective-C, so a Swift program has no AppKit there | C, C++, ObjC(++), Swift |
-| Cocoa surface | What Otorongo has | What the bundle implements |
+| Cocoa surface | What Otorongo and Tiqsi have | What the bundle implements |
 | Availability | Designed, not built: Otorongo's AppKit is Swift today (`desktop/otorongo/docs/overview/roadmap.md`) | D2 command line, D3 windows, D7 complete |
 
 **One source links them:** an Objective-C program for Otorongo builds on a Mac from the same source, and from the
@@ -459,18 +460,26 @@ Shader caches go in the title's writable layer, keyed by GPU driver and bundle v
 
 Otorongo (`desktop/otorongo/README.md`) is AbyssBSD's desktop: a Mac OS X 10.2 (Jaguar) work-alike on Wayland with
 a Cocoa-shaped SDK. It is native FreeBSD software needing no personality, and one of the desktops Darwin
-applications run under. It is also **the planned source of the Cocoa frameworks.** Foundation, CoreFoundation and
-AppKit are designed as Objective-C and C, one source built twice: as ELF on `libobjc2` natively, and as Mach-O on
-the personality's Apple-ABI runtime inside the runtime bundle (`desktop/otorongo/docs/designs/objective-c.md`,
-`desktop/otorongo/docs/designs/macos-personality.md`). None of the Objective-C kits is built. Otorongo's AppKit is
+applications run under. It is also **the planned source of the Cocoa frameworks above Foundation.** Foundation,
+CoreFoundation and AppKit are designed as Objective-C and C, one source built twice: as ELF on `libobjc2`
+natively, and as Mach-O on the personality's Apple-ABI runtime inside the runtime bundle
+(`desktop/otorongo/docs/designs/objective-c.md`, `desktop/otorongo/docs/designs/macos-personality.md`).
+
+**Foundation and CoreFoundation are Tiqsi's** (`https://github.com/JamesKane/Tiqsi`): a project of its own, which
+depends on neither Otorongo nor AbyssBSD and ships both builds as dynamic libraries. Its requirements are its
+`docs/requirements/`: the surface in the order the surveyed programs need it, the binary interface, and a Mac as
+the oracle for every test. AppKit stays Otorongo's, on Tiqsi. Tiqsi is not in this tree; how the bundle's build
+takes it is §10 Q17.
+
+None of the Objective-C kits is built. Otorongo's AppKit is
 Swift today, on the toolchain's Foundation, and that source with its tests is the description of the Objective-C
 one. This document does not schedule Otorongo's work.
 
-| Need | From Otorongo | Stays here |
+| Need | From Otorongo, or from Tiqsi where named | Stays here |
 |---|---|---|
-| Foundation, CoreFoundation | Its own, in Objective-C and C: toll-free bridged, with the classes of the constants each ABI's compiler lays out | The surface beyond what Otorongo needs; Core Data |
+| Foundation, CoreFoundation | Tiqsi's, in Objective-C and C: toll-free bridged, with the classes of the constants each ABI's compiler lays out, and a C interface by which another kit registers a CoreFoundation type | Core Data; the frameworks beside them (`CFNetwork`, `Security`, `CoreServices`) |
 | AppKit | Its AppKit in Objective-C | The macOS 14 surface beyond it |
-| CoreGraphics | Kit in Swift on cairo, behind Apple's own C interface (`CGContextRef` and its functions) | Nothing for the face: Mach-O programs import that same interface |
+| CoreGraphics | Kit in Swift on cairo, behind Apple's own C interface (`CGContextRef` and its functions). Its types are CoreFoundation objects, registered with Tiqsi's CoreFoundation: programs call `CFRetain` on a `CGImageRef` and keep a `CGColorRef` in an `NSArray` | Nothing for the face: Mach-O programs import that same interface |
 | CoreText | Its text engine in Swift, behind a C interface | The `CoreText` face on the same functions |
 | QuartzCore | Display link (designed) | `CAMetalLayer`, CoreAnimation |
 | Services (§5.2) | `bootstrapd`, `pbs`, `notifyd`, `lsd` | The Mach bridge |
@@ -494,10 +503,19 @@ one. This document does not schedule Otorongo's work.
 - **The Apple-ABI runtime gates every framework.** `libobjc2` has another binary interface than the one unmodified
   programs were compiled for, so the Mach-O build needs `libobjc.A.dylib` (§5.2), and where it comes from is §10 Q1.
 - **Foundation's order of work** is what the programs import: 82 classes of Foundation, 25 bridged classes, 334 C
-  symbols of CoreFoundation (`CFRunLoop` the largest group). What every program needs comes first (strings,
+  symbols of CoreFoundation (`CFRunLoop` and `CFString` the largest groups). Tiqsi's `docs/requirements/surface.md`
+  sorts them into tiers, with the lists for each symbol. What every program needs comes first (strings,
   collections, the run loop, bundles, user defaults); then what a large game adds (`NSURLSession`, `NSTask`,
   `NSOperationQueue`, JSON and property lists); then what applications add (keyed archiving, key-value coding and
   observing, formatters, Apple events).
+- **Each symbol is exported from the library the programs import it from.** The bridged classes, and with them
+  `NSException`, `NSInvocation`, `NSRunLoop`, `NSTimer` and `NSUserDefaults`, are CoreFoundation's exports. And
+  `NSObject` is imported from `libobjc` by every program and from CoreFoundation by two of the older games, so the
+  personality's `libobjc` and Tiqsi's CoreFoundation make it reachable under both names. How is not designed.
+- **Tiqsi's Mach-O build is tested on a Mac before the personality has a runtime:** the same tests run against
+  Apple's Foundation, against Tiqsi's Mach-O build on Apple's `libobjc` and `libSystem`, and against its ELF
+  build. Whether a process on a Mac can do without Apple's CoreFoundation is unproven. If it can, the frameworks
+  have run on an Apple-ABI runtime before D2 ends.
 - **The Swift runtime is still in every process that uses the kits,** because CoreGraphics and the text engine
   are Swift. The bundle pins one Swift version for them and for its Swift runtime.
 - **The native libraries below them** (cairo, HarfBuzz, FreeType, fontconfig, `libwayland`) are reached as §10 Q11
@@ -505,7 +523,7 @@ one. This document does not schedule Otorongo's work.
 - **The evidence is small.** A framework of three classes on `libobjc2`, subclassed by a program, with a later
   release of the framework under the same program binary, on Linux and FreeBSD amd64. The same sources compile to
   Mach-O for both ISAs, and are neither linked nor run. The exit of the shared work is a Mach-O AppKit test
-  application that runs under the personality on frameworks built from Otorongo's source.
+  application that runs under the personality on frameworks built from Otorongo's and Tiqsi's source.
 
 **What programs ask of AppKit** beyond classes and selectors:
 
@@ -568,12 +586,13 @@ Apache-2.0.
 | Apple's macOS SDK | Proprietary (Xcode and Apple SDKs Agreement) | Recommended not to ship or require it (§10 Q9). The agreement appears to limit use to Apple hardware (confirm at D0) |
 | AbyssBSD macOS SDK | Ours from public documentation, plus allowed headers keeping their licences | Provenance rules needed first (§10 Q9) |
 | `dyld`, `objc4`, `libsystem` | Apple Open Source, APSL-2.0 (file-level copyleft, not GPL) | Policy decision required (§10 Q1). If used, APSL files stay in the runtime's tree, unmixed with BSD-licensed files. XNU's source is not read by those who write the kernel side |
-| Otorongo kits, its Foundation and CoreFoundation included | Otorongo's, BSD-2-Clause, from Apple's public documentation and observed behaviour. Apple's APSL sources are not consulted for them | Clean; `desktop/otorongo/LICENSES.md` travels with the bundle: cairo (under MPL-1.1), pixman, FreeType, HarfBuzz, fontconfig, Wayland, fonts. Candidate sources for parts of Foundation, unchecked file by file: the C CoreFoundation inside `swift-corelibs-foundation` (Apache-2.0), Cocotron's Foundation (MIT) |
+| Otorongo's kits | Otorongo's, BSD-2-Clause, from Apple's public documentation and observed behaviour | Clean; `desktop/otorongo/LICENSES.md` travels with the bundle: cairo (under MPL-1.1), pixman, FreeType, HarfBuzz, fontconfig, Wayland, fonts |
+| Tiqsi: Foundation and CoreFoundation | Tiqsi's own code is BSD-2-Clause, from Apple's public documentation and behaviour observed on a Mac; Apple's binaries are never taken apart. Allowed as sources, each file checked by its header and staying under its own licence: the C CoreFoundation inside `swift-corelibs-foundation` (Apache-2.0), Apple's published CoreFoundation (APSL-2.0), Cocotron's Foundation (MIT) | No file is checked or taken yet. Tiqsi's `LICENSES.md` travels with the bundle, with the notices of every Apache-2.0 and APSL file in the libraries |
 | `libobjc2` | MIT | Linked, native build only. Not Apple's binary interface |
 | Interfaces absent from the public SDK: `ulock` (`__ulock_wait2`), `psynch`, `kevent_qos`, `EVFILT_WORKLOOP`, the private calls Chromium makes (`CGSSetWindowAlpha`, `SLSGetDisplayLink`, `responsibility_…`) | Each needs a source by name before it is built: published code under a permissive licence (LLVM's libc++ declares `__ulock_wait` and `__ulock_wake`), or a clean-room specification | Without one it is left out, and our own libraries do without it. Private calls we do have are on a published list; the rest fail by name |
 | WebKit | LGPL-2.1 and BSD-2-Clause | Dynamic linking only; §7.4 |
 | Cocotron | MIT | Permissive |
-| GNUstep | LGPL-2.1+ | In Otorongo, `gnustep-base` may be linked dynamically as a native stand-in while its own Foundation is incomplete; its sources are not read and nothing ships on it. In the bundle: the same open LGPL question as [windows-games.md](windows-games.md) §13 Q1 |
+| GNUstep | LGPL-2.1+ | In Otorongo, `gnustep-base` may be linked dynamically as a native stand-in while Tiqsi's Foundation is incomplete; its sources are not read and nothing ships on it. In the bundle: the same open LGPL question as [windows-games.md](windows-games.md) §13 Q1 |
 | Darling | GPL-3.0 | Never consulted |
 | Indium / Iridium | Darling ecosystem, probably GPL/MIT mix | Do not consult until verified at source |
 
@@ -604,8 +623,10 @@ Apache-2.0.
 | Clang/LLVM running on AbyssBSD | Self-hosting | D2 |
 | A Swift compiler on AbyssBSD targeting macOS | FreeBSD `swift6` (amd64) natively; spike C targeted Apple from Linux. The combination and any `aarch64` FreeBSD Swift are unshown, a risk to both-ISA exits | D2, D7 |
 | An Apple-ABI Objective-C runtime | §10 Q1 | D2, and every framework after it |
-| Otorongo's Foundation and CoreFoundation, and the small AppKit, in Objective-C | `desktop/otorongo/docs/designs/objective-c.md` | D3 |
-| Otorongo's full AppKit in Objective-C (tables, text, documents, panels), keyed archiving and nib loading | Same | D6, D7 |
+| Tiqsi's Foundation and CoreFoundation, as far as what every program needs | Tiqsi, `docs/requirements/surface.md` §4.1 | D3 |
+| Otorongo's small AppKit in Objective-C, on Tiqsi | `desktop/otorongo/docs/designs/objective-c.md` | D3 |
+| Tiqsi's keyed archiving, key-value coding and observing, formatters | Tiqsi, `docs/requirements/surface.md` §4.3 | D6 |
+| Otorongo's full AppKit in Objective-C (tables, text, documents, panels) and nib loading | `desktop/otorongo/docs/designs/objective-c.md` | D6, D7 |
 
 ### 9.3 Proposed Phasing (D0–D7)
 
@@ -626,7 +647,7 @@ Apache-2.0.
 
 1. **APSL-2.0 policy, and the Objective-C runtime above all.** May bundles ship Apple's `dyld`, `objc4` and
    `libsystem_c` unmodified, or must the runtime be clean-room BSD/Apache? Foundation and CoreFoundation are out
-   of the question: Otorongo writes them and does not consult Apple's sources (§7.3). What is left decides the
+   of the question: they are Tiqsi's, under its own rules for sources (§7.3, §8). What is left decides the
    critical path, because every framework runs on an Objective-C runtime with Apple's binary interface, `objc4` is
    the only one that exists, and `libobjc2` has another interface. Shipping `objc4` cuts years off D2; a
    clean-room runtime keeps provenance uniform and is a large work of its own before any framework runs.
@@ -677,3 +698,7 @@ Apache-2.0.
 16. **Code signatures.** Checked, or only reported? A broken bundle signature cannot refuse a program (§5.1), and
     `arm64` programs are always signed, at least by the linker. What `csops` answers for a program whose
     signature was not checked must not be a false "valid".
+17. **How the bundle takes Tiqsi.** As a second submodule beside `desktop/otorongo`, built by this tree's tools
+    with the Darwin toolchain, or as frameworks that Tiqsi's own build installs. Otorongo has the same question
+    for the ELF build, and one answer should serve both. And which Mac runs Tiqsi's tests for the bundle's
+    release is Q5 again.
