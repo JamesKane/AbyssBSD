@@ -94,7 +94,7 @@ Its child `qcom_spf0` (`platform/qualcomm/spf`) opens `IPCRTR`, greets the route
 nothing else by itself, but for one check of the memory it shares with the DSP: it maps a page and has the DSP stop the
 graphs of an empty list there. The DSP refuses that (error 2) and writes the error into the page, which shows that it
 both read and wrote it. `dev.qcom_spf.0.state` says how far it got, `dev.qcom_spf.0.memory` what the check found, and
-`dev.qcom_spf.0.services` what the router announced. The check has not run on the board yet.
+`dev.qcom_spf.0.services` what the router announced. On the board the DSP reaches it.
 On the board it is `ready` at boot. The DSP is node 5, and its registry is 66, instance `0x4a01`, port 3; the others
 are 769, 43, 15 (three times), 51 and 24. The registry takes the domain's name as the value itself, with no length
 inside it.

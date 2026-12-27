@@ -413,8 +413,11 @@ the hypervisor resets the machine for a write it does not allow
 - **Users.** The audio DSP, stream `0xc01`, not coherent: its buffers are uncached. `smmuv2N` cannot be
   detached once it translates a stream. Every other stream is as UEFI left it.
 - **Tests** run the driver against the captured registers and a hypervisor that refuses every write not
-  known to be harmless, with a walk of the real tables (`tests_dma.rs`). On the board it has only been
-  read.
+  known to be harmless, with a walk of the real tables (`tests_dma.rs`). On the board
+  the DSP reads and writes memory through bank 7, with no fault
+  ([capture](../hardware/radxa-dragon-q8b/dumps/freebsd/smmuv2-state-audio.txt)). The bank does not keep
+  `SCTLR.ASIDPNE`, and `sCR0` reads `0x00210406` there against `0x00200406` in the first capture, though the
+  driver never writes it; what sets bit 16 is not known.
 
 As UEFI leaves the main unit at `0x15000000`
 ([capture](../hardware/radxa-dragon-q8b/dumps/freebsd/smmuv2-state.txt)):
