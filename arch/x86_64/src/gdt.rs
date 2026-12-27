@@ -76,22 +76,40 @@ struct CpuLocal {
     /// Interrupt nesting (`hal::interrupt`).
     interrupts: u32,
     /// The running thread's kernel stack top, where `syscall` entry
-    /// switches to (the TSS's `rsp0` holds the same, for traps).
+    /// switches to (the TSS's `rsp0` holds the same, for traps, but under
+    /// page table isolation the entry stack's top).
     kstack: u64,
     /// The user stack pointer, while `syscall` entry switches stacks.
     scratch: u64,
+    /// Under page table isolation (`isolate`), what entry from user mode
+    /// loads into `CR3`,
+    kernel_tables: u64,
+    /// what the next return to user mode does (which may flush),
+    user_next: u64,
+    /// what the ones after it do (which need not),
+    user_keep: u64,
+    /// and the top of the stack traps from user mode arrive on.
+    entry_stack: u64,
 }
 
 /// One CPU's descriptor tables, interrupt stacks, and `GS` block. The
 /// boot CPU's is static; the kernel allocates one per other CPU. All-zero
 /// memory is a valid unused block (it is large, so allocate it in place).
-#[repr(C)]
+/// Whole pages of its own: under page table isolation user mode's tables
+/// map it.
+#[repr(C, align(4096))]
 pub struct CpuBlock {
     local: CpuLocal,
     gdt: [u64; 7],
     tss: Tss,
     ist: [Stack; 4],
+    /// Where traps from user mode arrive under page table isolation.
+    entry: EntryStack,
 }
+
+/// Room for two trap frames and more.
+#[repr(C, align(16))]
+struct EntryStack([u64; 64]);
 
 impl core::fmt::Debug for CpuBlock {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -116,10 +134,15 @@ impl CpuBlock {
                 interrupts: 0,
                 kstack: 0,
                 scratch: 0,
+                kernel_tables: 0,
+                user_next: 0,
+                user_keep: 0,
+                entry_stack: 0,
             },
             gdt: [0; 7],
             tss: TSS_INIT,
             ist: [const { Stack([0; IST_STACK_SIZE]) }; 4],
+            entry: EntryStack([0; 64]),
         }
     }
 }
@@ -160,6 +183,9 @@ pub(crate) unsafe fn init_boot_cpu() {
 pub(crate) unsafe fn load(block: &'static mut CpuBlock, cpu: u32) {
     // An all-zero block is valid input: everything is (re)built here.
     block.tss = TSS_INIT;
+    // On a CPU started late, for an NMI before `isolate::init_cpu` (the
+    // boot CPU has other vectors until then).
+    block.local.kernel_tables = crate::cpu::cr3();
     for (slot, stack) in [IST_DOUBLE_FAULT, IST_NMI, IST_MACHINE_CHECK, IST_DEBUG]
         .into_iter()
         .zip(block.ist.iter_mut())
@@ -341,6 +367,74 @@ const _: () = assert!(core::mem::offset_of!(CpuLocal, scratch) == SCRATCH_OFFSET
 /// entry code.
 pub(crate) const KSTACK_OFFSET: usize = 48;
 pub(crate) const SCRATCH_OFFSET: usize = 56;
+/// Those of the words page table isolation uses.
+pub(crate) const KERNEL_TABLES_OFFSET: usize = 64;
+pub(crate) const USER_NEXT_OFFSET: usize = 72;
+pub(crate) const USER_KEEP_OFFSET: usize = 80;
+pub(crate) const ENTRY_STACK_OFFSET: usize = 88;
+const _: () = assert!(core::mem::offset_of!(CpuLocal, kernel_tables) == KERNEL_TABLES_OFFSET);
+const _: () = assert!(core::mem::offset_of!(CpuLocal, user_next) == USER_NEXT_OFFSET);
+const _: () = assert!(core::mem::offset_of!(CpuLocal, user_keep) == USER_KEEP_OFFSET);
+const _: () = assert!(core::mem::offset_of!(CpuLocal, entry_stack) == ENTRY_STACK_OFFSET);
+
+/// The boot CPU's block, for user mode's tables.
+pub(crate) fn boot_block() -> *const CpuBlock {
+    CPU0.get()
+}
+
+/// Has traps from user mode arrive on this CPU's entry stack from now on:
+/// [`set_kernel_stack`] no longer changes where.
+///
+/// # Safety
+///
+/// Interrupts are masked, and the entry code is isolation's from now on.
+pub(crate) unsafe fn use_entry_stack() {
+    let block: *mut CpuBlock;
+    // SAFETY: `gs:[0]` is this CPU's block, which only this CPU touches,
+    // and with interrupts masked nothing else on it does.
+    unsafe {
+        asm!("mov {}, gs:[0]", out(reg) block, options(nostack, readonly));
+        let top = (&raw const (*block).entry).add(1) as u64;
+        (*block).local.entry_stack = top;
+        (&raw mut (*block).tss.rsp)
+            .cast::<u64>()
+            .write_unaligned(top);
+    }
+}
+
+/// Sets this CPU's tables for entry and exit.
+///
+/// # Safety
+///
+/// Not preempted. Each is a value for `CR3`: `kernel` maps the whole
+/// kernel, and the user's are the second root of the space about to be
+/// loaded, or 0 if user mode does not run before the next call.
+pub(crate) unsafe fn set_tables(kernel: u64, user_next: u64, user_keep: u64) {
+    // SAFETY: as for `set_cpu_local`; each word is written whole. An NMI in
+    // between reads only `kernel`, whose old and new values both serve it,
+    // and puts back the `CR3` it found.
+    unsafe {
+        asm!(
+            "mov gs:[{ko}], {k}",
+            "mov gs:[{no}], {n}",
+            "mov gs:[{eo}], {e}",
+            ko = const KERNEL_TABLES_OFFSET,
+            no = const USER_NEXT_OFFSET,
+            eo = const USER_KEEP_OFFSET,
+            k = in(reg) kernel,
+            n = in(reg) user_next,
+            e = in(reg) user_keep,
+            options(nostack, preserves_flags),
+        );
+    }
+}
+
+/// Has the next return to user mode drop user mode's translations: its
+/// load of `CR3` keeps them only with bit 63 set.
+pub(crate) fn flush_on_return() {
+    // SAFETY: as for `set_cpu_local`; one instruction, so on one CPU.
+    unsafe { asm!("btr qword ptr gs:[{}], 63", const USER_NEXT_OFFSET, options(nostack)) };
+}
 
 /// Sets the stack traps and `syscall` from user mode switch to: the
 /// thread about to run's kernel stack top.
@@ -352,6 +446,9 @@ pub(crate) fn set_kernel_stack(top: u64) {
     unsafe {
         asm!("mov {}, gs:[0]", out(reg) block, options(nostack, readonly));
         (*block).local.kstack = top;
+        if (*block).local.entry_stack != 0 {
+            return;
+        }
         let rsp0 = (&raw mut (*block).tss.rsp).cast::<u64>();
         rsp0.write_unaligned(top);
     }

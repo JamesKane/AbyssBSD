@@ -32,7 +32,15 @@ SECTIONS
 
     .text : {
         KEEP(*(.text.boot))
+        /*
+         * The entry code, on pages of its own: amd64's page table isolation
+         * maps them, and no other code, for user mode (arch/x86_64 isolate.rs).
+         */
+        . = ALIGN(0x1000);
+        __entry_start = .;
         *(.text.trap)
+        . = ALIGN(0x1000);
+        __entry_end = .;
         *(.text .text.*)
         /*
          * amd64's routines that open user access (arch/x86_64 user.rs),

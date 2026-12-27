@@ -189,6 +189,12 @@ fn kmain(boot_info: PhysAddr) -> ! {
     intc::init_boot_cpu();
     intc::init_dispatch();
     threads::init_fpu(true);
+    // SAFETY: once, on the boot CPU, interrupts masked, on the kernel's
+    // tables; no other CPU, user space or user mode yet.
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        mm::isolation::init();
+    }
     arch::user::init_cpu();
     threads::init();
     time::init_cpu();

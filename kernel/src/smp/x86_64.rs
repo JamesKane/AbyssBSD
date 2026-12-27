@@ -60,6 +60,7 @@ impl Starter for Machine {
         // SAFETY: the per-CPU block is large, and made of integers, raw
         // pointers and arrays of them, of which all zeros are values.
         let block = unsafe { leak_zeroed::<arch::CpuBlock>() };
+        crate::mm::isolation::add_cpu(arch::isolate::block(block));
         let start = Box::leak(Box::new(smp::ApStart { cpu: cpu.0, block }));
         let put = |off: usize, v: u64| {
             // SAFETY: the trampoline page is ours (reserved low memory, in the

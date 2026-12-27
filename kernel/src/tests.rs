@@ -1580,6 +1580,53 @@ ktest! {
 
 #[cfg(target_arch = "x86_64")]
 ktest! {
+    /// NMIs land anywhere on the way into the kernel and out of it, while
+    /// another CPU does little but system calls: which GS base and (under
+    /// page table isolation) which tables are loaded there differs from
+    /// one instruction to the next.
+    fn nmis_during_system_calls_harm_nothing() {
+        use crate::panic::{EXPECTED_NMIS, TEST_NMIS};
+        use crate::proc::{Exit, Process};
+        let s = cx();
+        let others = u32::try_from(sched::online_cpus()).unwrap() - 1;
+        if others == 0 {
+            return;
+        }
+        let spawn = |other| {
+            let args: [&[u8]; 5] =
+                [b"dd", b"if=/dev/zero", b"of=/dev/null", b"bs=1", b"count=300000"];
+            Process::spawn(&s, b"/rescue/dd", &args, &[], Some(other)).unwrap()
+        };
+        let (mut sent, mut runs) = (0, 0);
+        while sent < 50_000 {
+            let other = hal::CpuId(u32::from(hal::cpu_id().0 == 0));
+            let p = spawn(other);
+            runs += 1;
+            assert!(runs < 100, "this thread keeps to dd's CPU: {sent} sent");
+            for _ in 0..5_000 {
+                let _pin = sched::preempt_disable();
+                let others = if hal::cpu_id() == other { 0 } else { others };
+                if others == 0 {
+                    continue;
+                }
+                let before = TEST_NMIS.load(Ordering::Relaxed);
+                EXPECTED_NMIS.fetch_add(others, Ordering::Relaxed);
+                arch::apic::send_nmi_all_but_self();
+                let t = crate::time::now_ns();
+                while TEST_NMIS.load(Ordering::Relaxed) != before + others {
+                    assert!(crate::time::now_ns() - t < 1_000_000_000, "an NMI not taken");
+                    core::hint::spin_loop();
+                }
+                sent += 1;
+            }
+            assert_eq!(p.wait(&s), Exit::Code(0));
+        }
+        kprintln!("nmi: {sent} to each other CPU during {runs} runs of dd");
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+ktest! {
     /// FreeBSD's default on these processors (`initializecpu`): with SMEP
     /// and IBRS off, every context switch flushes the return stack
     /// buffer, and `machdep.mitigations.flush_rsb_ctxsw` says so. Threads
@@ -1600,10 +1647,10 @@ ktest! {
         assert!(arch::context::flush_rsb_ctxsw());
         assert_eq!(read(), 1i32.to_ne_bytes());
         // What is off says so under FreeBSD's names.
-        for name in [
-            "machdep.mitigations.ibrs.active",
-            "hw.ibrs_active",
-            "vm.pmap.pti",
+        for (name, on) in [
+            ("machdep.mitigations.ibrs.active", false),
+            ("hw.ibrs_active", false),
+            ("vm.pmap.pti", arch::isolate::on()),
         ] {
             let v = crate::sysctl::read(&s, |t| {
                 let oid = t.name2oid(name).expect(name);
@@ -1611,7 +1658,7 @@ ktest! {
                 t.read(&oid, &mut v).expect("read");
                 v
             });
-            assert_eq!(v, 0i32.to_ne_bytes(), "{name}");
+            assert_eq!(v, i32::from(on).to_ne_bytes(), "{name}");
         }
         for _ in 0..64 {
             sched::yield_now();

@@ -115,10 +115,10 @@ is missing. It takes CI's lock, so it never overlaps a CI run. `--prepare` only 
 The FreeBSD side is the release's VM image with `kbench.ko` built against that release's sources,
 both checked against its published SHA-256 sums.
 
-The FreeBSD guest boots with `vm.pmap.pti=0`. Stock FreeBSD on the bare i7-12700KF runs without
+Both guests boot with `vm.pmap.pti=0`. Stock FreeBSD on the bare i7-12700KF runs without
 page table isolation (PTI) because the CPU reports `RDCL_NO`, but bhyve does not pass that register
 through, so a default guest would turn PTI on (`getpid` 240 ns against 67 ns on the host). PTI is
-the only mitigation whose default this changes. The guest logs `vm.pmap.pti`, `hw.ibrs_active` and
+the only mitigation whose default this changes. The FreeBSD guest logs `vm.pmap.pti`, `hw.ibrs_active` and
 `hw.mds_disable_state` before each run.
 
 | Option | Effect |
