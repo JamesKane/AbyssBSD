@@ -75,6 +75,8 @@ graphs MultiMedia1 → RX_CODEC_DMA_RX_0 → RX macro (interpolators 0/1) → RX
   and reads two back, then adds the sound device. While a program plays, it keeps eight blocks of 5 ms with the DSP, and
   for a second more. The `vol` control is the DSP's volume, 0.6 dB a step. `dev.qcom_lpass.0.playback` says what plays,
   how often the DSP ran out of sound, and why a stream failed.
+- On some starts the sound service refuses the first question whether it is ready, with error 1, and says yes a second
+  later. The driver asks up to ten times.
 - Five seconds after the last use both links and the four clocks stop; the two power votes stay. SPI 520, which the
   platform description gives the ADSP, then says that a plug went in or out. While the links run the driver looks at the
   jack once a second. `dev.qcom_lpass.0.{jack,links}` show both, and `devd` hears of a plug as from HD Audio (`SND`,

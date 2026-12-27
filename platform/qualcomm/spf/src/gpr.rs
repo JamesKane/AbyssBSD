@@ -19,6 +19,16 @@ pub const GET_STATE: u32 = 0x0100_1021;
 pub const STATE: u32 = 0x0200_1007;
 pub const READY: u32 = 1;
 
+/// What the answer to [`GET_STATE`] says: whether the service is ready. One that is still starting
+/// may refuse the question instead of answering it, so a refusal is not final.
+pub(crate) fn is_ready(answer: &Result<Vec<u8>, Error>) -> Result<bool, Error> {
+    match answer {
+        Ok(a) => word(a, 0).map(|v| v == READY).ok_or(Error::Malformed),
+        Err(Error::Refused(_)) => Ok(false),
+        Err(e) => Err(*e),
+    }
+}
+
 /// The answer to a command that has none of its own, and to one that failed.
 pub const RESULT: u32 = 0x0200_1005;
 /// Says only that the command arrived.
