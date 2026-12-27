@@ -3,8 +3,9 @@
 //! `XPT_NVME_IO` and `XPT_NVME_ADMIN`): a command from userland, its
 //! data in a kernel buffer, run to completion.
 //!
-//! - Admin commands go on the admin queue, polled under its lock, as the
-//!   driver's own do.
+//! - Admin commands go on the admin queue under its lock, as the driver's
+//!   own do. One that never completes ends aborted by the reset that
+//!   follows.
 //! - I/O commands take a command ID on the caller's CPU's I/O queue,
 //!   beside the disks' requests (waiting while the queue is full or
 //!   being reset), and complete through the same interrupt path: retried
@@ -26,11 +27,12 @@ use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
 use vm::object::IoBuf;
 
+use crate::admin::ADMIN_FAILED;
 use crate::status::{self, Status};
 use crate::timeout::Deadline;
 use crate::{
-    ADMIN_FAILED, Command, Controller, Data, InFlight, PRP_LIST, QueueStats, Recovery, Req,
-    prp_pair, prp_shaped, sleep_ms,
+    Command, Controller, Data, InFlight, PRP_LIST, QueueStats, Recovery, Req, prp_pair, prp_shaped,
+    sleep_ms,
 };
 
 /// How a pass-through command ended.
@@ -176,26 +178,43 @@ impl Controller {
         }
     }
 
-    /// An admin command, polled.
+    /// An admin command.
     fn admin_pass(&self, s: &Sleepable, c: &NvmeCommand, mut data: Data) -> Outcome {
         let mut cmd = command(c);
-        let mut admin = self.admin.lock(s);
+        let mut admin = loop {
+            let admin = self.admin.lock(s);
+            if self.failed.load(Ordering::Acquire) {
+                return aborted(data.unmap().into_vec());
+            }
+            if !self.watch.reset_wanted.load(Ordering::Acquire) {
+                break admin;
+            }
+            // One before it never completed: this waits for the reset.
+            let seen = self.watch.resets.load(Ordering::Acquire);
+            drop(admin);
+            if !self.wait_reset(s, seen) {
+                return aborted(data.unmap().into_vec());
+            }
+        };
         let segs: &[vm::dma::Segment] = match &data {
             Data::None => &[],
             Data::Read(d) => d.segments(),
             Data::Write(d) => d.segments(),
         };
         (cmd.prp1, cmd.prp2) = prp_pair(segs, &self.admin_prp, 0);
-        let r = admin.run(&self.regs, s, &cmd, self.admin_timeout_ms());
+        // A reset takes the admin lock, so none ends before it is let go.
+        let seen = self.watch.resets.load(Ordering::Acquire);
+        let r = self.admin_command(s, &mut admin, &cmd);
         drop(admin);
         let (status, dw0) = match r {
             Ok(dw0) => (0, dw0),
-            // Never completed: as the reset that follows a timeout
-            // would end it. Without one, the controller may yet carry it
-            // out, so it keeps the buffer.
+            // Never completed: the reset ends it. If that fails the
+            // controller may yet carry it out, so it keeps the buffer.
             Err(ADMIN_FAILED) => {
-                data.keep();
-                data = Data::None;
+                if !self.wait_reset(s, seen) {
+                    data.keep();
+                    data = Data::None;
+                }
                 (status::make(0, status::SC_ABORTED_BY_REQUEST, true), 0)
             }
             Err(st) => (st, 0),

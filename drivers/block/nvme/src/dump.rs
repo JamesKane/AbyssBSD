@@ -90,6 +90,9 @@ impl Controller {
             return None;
         }
         let mut admin = self.admin.lock(s);
+        if self.failed.load(Ordering::Acquire) {
+            return None;
+        }
         if let Some(q) = self.dump.lock().clone() {
             return Some(q);
         }
@@ -112,13 +115,14 @@ impl Controller {
             self.log(format_args!("no memory for the dump queue"));
             return None;
         };
-        let t = self.admin_timeout_ms();
         let (cq, sq) = {
             let r = q.rings.lock();
             (r.cq.bus_addr(), r.sq.bus_addr())
         };
-        if admin.run(&self.regs, s, &create_cq(&q, cq), t).is_err()
-            || admin.run(&self.regs, s, &create_sq(&q, sq), t).is_err()
+        if self
+            .admin_command(s, &mut admin, &create_cq(&q, cq))
+            .and_then(|_| self.admin_command(s, &mut admin, &create_sq(&q, sq)))
+            .is_err()
         {
             self.log(format_args!("creating the dump queue failed"));
             return None;

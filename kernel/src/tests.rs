@@ -7027,6 +7027,71 @@ ktest! {
     }
 }
 
+/// Reads back the number of queues from `nvme0` (an admin command, Get Features) as
+/// `nvmecontrol admin-passthru` does: the completion's status and the milliseconds it took.
+fn nvme0_admin_command(s: &sched::Sleepable) -> (u16, u64) {
+    use abi::nvme::{NVME_PASSTHROUGH_CMD, NvmePtCommand};
+    let v = crate::fs::devfs::vnode_of(s, b"nvme0").expect("/dev/nvme0");
+    let dev = v.device(s).unwrap().ops.clone();
+    let mut arg = [0u8; size_of::<NvmePtCommand>()];
+    // Dword 0's opcode, and dword 10: feature 7.
+    arg[0] = 0x0a;
+    arg[40] = 7;
+    let start = crate::time::counter();
+    dev.ioctl(s, NVME_PASSTHROUGH_CMD, &mut arg)
+        .expect("passed through");
+    let ms = (crate::time::counter() - start) * 1000 / crate::time::frequency();
+    let at = core::mem::offset_of!(NvmePtCommand, cpl) + 14;
+    (u16::from_ne_bytes([arg[at], arg[at + 1]]), ms)
+}
+
+ktest! {
+    /// An admin command's sender sleeps until the interrupt; one whose interrupt is missed is
+    /// found at its deadline; one that is never answered has the controller reset and ends
+    /// aborted, and the next one works.
+    fn nvme_admin_commands_complete_by_interrupt_and_time_out() {
+        let s = cx();
+        let m = bus::manager();
+        assert!(find_named(m, &s, crate::devices::nexus(), "nvme0").is_some());
+        let _ = m.take_events();
+        let calls = nvme0_counter(&s, "adminq.num_intr_handler_calls");
+        let cmds = nvme0_counter(&s, "adminq.num_cmds");
+        for _ in 0..8 {
+            let (status, ms) = nvme0_admin_command(&s);
+            assert_eq!(status, 0);
+            assert!(ms < 1000, "{ms} ms");
+        }
+        assert_eq!(nvme0_counter(&s, "adminq.num_cmds"), cmds + 8);
+        assert!(nvme0_counter(&s, "adminq.num_intr_handler_calls") >= calls + 8);
+        let missed = {
+            let _faults = Nvme0Faults::new();
+            nvme::fault::ignore_interrupts(true);
+            let (status, ms) = nvme0_admin_command(&s);
+            assert_eq!(status, 0);
+            ms
+        };
+        assert!(missed >= 1000, "completed in {missed} ms, before the timeout");
+        let resets = |events: &[alloc::string::String]| {
+            events.iter().filter(|e| e.contains("type=RESET") && e.contains("success")).count()
+        };
+        assert_eq!(resets(&m.take_events()), 0);
+        let lost = {
+            let _faults = Nvme0Faults::new();
+            nvme::fault::lose_admin_completions(1);
+            let (status, ms) = nvme0_admin_command(&s);
+            // Generic status 7, aborted by request, do not retry.
+            assert_eq!(status >> 1 & 0x7ff, 7, "status {status:#x}");
+            ms
+        };
+        assert!(lost >= 1000, "ended in {lost} ms, before the timeout");
+        assert_eq!(resets(&m.take_events()), 1);
+        assert_eq!(nvme0_admin_command(&s).0, 0);
+        let after = nvme0_round_trip(&s, 4 << 20, 0x77);
+        assert!(after < 1000, "{after} ms after the reset");
+        kprintln!("nvme0: a lost admin command ended by a reset in {lost} ms");
+    }
+}
+
 ktest! {
     fn ahci_writes_and_reads_back() {
         let s = cx();

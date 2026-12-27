@@ -12,7 +12,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 static UNIT: AtomicU32 = AtomicU32::new(u32::MAX);
 static IGNORE_INTERRUPTS: AtomicBool = AtomicBool::new(false);
 static LOSE: AtomicU32 = AtomicU32::new(0);
-/// The I/O timeout in milliseconds, 0 for the controller's own.
+static LOSE_ADMIN: AtomicU32 = AtomicU32::new(0);
+/// The timeout in milliseconds, 0 for the controller's own.
 static TIMEOUT_MS: AtomicU64 = AtomicU64::new(0);
 
 // Relaxed throughout: the hooks are set before the I/O they affect is
@@ -23,6 +24,7 @@ pub fn target(unit: Option<u32>) {
     if unit.is_none() {
         IGNORE_INTERRUPTS.store(false, Ordering::Relaxed);
         LOSE.store(0, Ordering::Relaxed);
+        LOSE_ADMIN.store(0, Ordering::Relaxed);
         TIMEOUT_MS.store(0, Ordering::Relaxed);
     }
     UNIT.store(unit.unwrap_or(u32::MAX), Ordering::Relaxed);
@@ -108,7 +110,12 @@ pub fn lose_completions(n: u32) {
     LOSE.store(n, Ordering::Relaxed);
 }
 
-/// Times the controller's I/O out after `ms` milliseconds (below the
+/// Drops the controller's next `n` admin completions.
+pub fn lose_admin_completions(n: u32) {
+    LOSE_ADMIN.store(n, Ordering::Relaxed);
+}
+
+/// Times the controller's commands out after `ms` milliseconds (below the
 /// sysctl's five-second floor), or after its own period with `None`.
 pub fn timeout_ms(ms: Option<u64>) {
     TIMEOUT_MS.store(ms.unwrap_or(0), Ordering::Relaxed);
@@ -124,9 +131,18 @@ pub(crate) fn ignoring(unit: u32) -> bool {
 
 /// Whether to drop this completion of `unit`'s.
 pub(crate) fn lose(unit: u32) -> bool {
-    LOSE.load(Ordering::Relaxed) != 0
+    take_one(&LOSE, unit)
+}
+
+/// The same for an admin completion.
+pub(crate) fn lose_admin(unit: u32) -> bool {
+    take_one(&LOSE_ADMIN, unit)
+}
+
+fn take_one(left: &AtomicU32, unit: u32) -> bool {
+    left.load(Ordering::Relaxed) != 0
         && targets(unit)
-        && LOSE
+        && left
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .is_ok()
 }
@@ -134,4 +150,9 @@ pub(crate) fn lose(unit: u32) -> bool {
 pub(crate) fn timeout_override_ns(unit: u32) -> Option<u64> {
     let ms = TIMEOUT_MS.load(Ordering::Relaxed);
     (ms != 0 && targets(unit)).then(|| ms.saturating_mul(1_000_000))
+}
+
+/// The same for admin commands, in milliseconds.
+pub(crate) fn admin_timeout_ms(unit: u32) -> Option<u64> {
+    timeout_override_ns(unit).map(|ns| ns / 1_000_000)
 }
