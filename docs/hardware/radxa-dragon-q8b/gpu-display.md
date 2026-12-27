@@ -71,7 +71,7 @@ GX is collapsed through the GMU. CX stays on while loaded (the SMMU is in CX, so
 - Command DB: AOP message RAM dictionary at `0xc3f000c` gives `{0x80860000, 0x13f0}`, 160 entries; `gfx.lvl` `0x30050`,
   levels 0 64 128 192 224 256 320 384 416.
 - SMMU (MMU-500): GPU SMMU `0x3DA0000`, 4K pages, 9 SMRs, 7 banks, NUMS2CB=0. Attach passively (it may be unpowered). Apps
-  SMMU `0x15000000`: **leave UEFI's 9 identity SMRs (display, USB, PCIe) alone.**
+  SMMU `0x15000000`: **leave UEFI's 9 stream matches (display, USB, SD, UFS) alone** ([IOMMU](../../drivers/iommu.md) §8.2).
 - **Stream IDs exactly as Linux:** GPU `(0, 0xc00)`, `(1, 0xc00)`; GMU `(5, 0xc00)` ([lessons.md](lessons.md)).
 - The GMU's PTEs need privileged mappings: EL0-writable pages are PXN and the GMU fetches privileged (FSR `0x8` at
   `0x4000`).

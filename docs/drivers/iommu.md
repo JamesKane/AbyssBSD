@@ -4,8 +4,8 @@ Status: partly built
 
 DMA translation on arm64 through the SMMUv3 as the IORT describes it: the framework (units, domains,
 contexts, IOVA allocation), the `Iommu` backend of `vm::dma`, MSI through translation and the
-hardware driver. PCI DMA and MSI translation are built; named components, x86 IOMMUs and the SMMUv2
-are not (§9).
+hardware driver. PCI DMA and MSI translation are built; named components and x86 IOMMUs are not, and
+an SMMUv2 is only identified (§8.2, §9).
 
 Behavior reference: sys/arm64/iommu (smmu.c, smmu_acpi.c, iommu.c, iommu_pmap.c), sys/dev/iommu
 (busdma_iommu.c, iommu_gas.c), sys/arm64/acpica/acpi_iort.c, gicv3_its.c (`gicv3_iommu_init`). The
@@ -371,7 +371,9 @@ they bypass it. `-trace 'smmuv3_*'` helps debugging. The plain `aarch64` case st
   reaching the doorbell.
 - `lib/firmware/devtree`: a failed, unmatched or attached supplier releases Settle consumers.
 
-## 8. The board
+## 8. The boards
+
+### 8.1 Orange Pi 6 Plus
 
 Both SMMU units translate (`dev.smmu.N.dma: 1`): the two NVMe controllers, both `rge` ports and the
 PCIe `xhci` run translated on MSI-X with relaxed ordering off; RMR streams stay bypassed; the board
@@ -384,11 +386,37 @@ Translation turns silent corruption into faults naming the device, so read the e
 MSI-X vector does not arrive while DMA works, look for a translation fault at the doorbell IOVA, then
 at the ITS device ID.
 
+### 8.2 Radxa Dragon Q8B
+
+`acpi0` adds an `smmuv2` child per SMMUv1 or v2 the IORT lists, except those the platform leaves alone
+(`kept_smmus`): the graphics processor's has no power, so an access would reset the machine.
+`drivers/iommu/smmuv2` takes an MMU-500, reads its identification registers and shows its state in
+`dev.smmuv2.N.state`. It never writes a register: a hypervisor resets the machine for a write it does
+not allow ([lessons](../hardware/radxa-dragon-q8b/lessons.md) §1). Nothing depends on it, and no device
+is translated by it.
+
+As UEFI leaves the main unit at `0x15000000`
+([capture](../hardware/radxa-dragon-q8b/dumps/freebsd/smmuv2-state.txt)):
+
+- 110 context banks, stage 1 only; 162 stream matches, 128 of them reachable; 36-bit input and output
+  addresses; coherent walks.
+- A stream that matches nothing faults (`sCR0.USFCFG`), and the fault can reset the machine.
+- Nine matches are in use, all to context banks whose translation is off (`SCTLR.M` 0), never to
+  `S2CR` bypass:
+
+| Stream, mask | Bank | Device |
+|---|---|---|
+| `0xe0`, `0x4a0` | 0, 1 | UFS |
+| `0x4e0`, `0xc0` | 2, 3 | SD card |
+| `0x1000`, `0x402` | 4 | Display |
+| `0x584`, `0x11` | 5 | Graphics (the IORT's list) |
+| `0x820`, `0x860`, `0x800` | 6 (shared) | The three USB controllers |
+
 ## 9. Not built
 
 - x86 DMAR and AMD-Vi, interrupt remapping (FreeBSD leaves them off by default on amd64). The
   framework is ISA-neutral so they plug in as units.
-- SMMUv2 (SC8280XP) and the Qualcomm apps-SMMU arrangement.
+- Translation by an SMMUv2 (SC8280XP). The main unit takes 36-bit input addresses; domains are 48-bit.
 - Named-component contexts and RMR identity maps (§4.9).
 - Stage 2, nesting, passthrough, IOMMU groups, ATS, PRI, PASIDs, substreams, HTTU, the SMMU's own
   MSIs, hotplug, PMCG.

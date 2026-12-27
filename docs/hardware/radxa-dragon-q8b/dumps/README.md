@@ -18,5 +18,6 @@ redacted: the UUID is zeroed in place, including in `live.dtb`.
 | `freebsd/gfxpeek-out.txt` | MDSS/DPU scan-out path as UEFI leaves it; GPU CC/GDSC state | Peek module |
 | `freebsd/gpupwr-out.txt`, `gputest-out.txt` | GPU CX power-up steps and results | Test driver on ACPI `QCOM0636` |
 | `freebsd/smmu-out.txt` | GPU SMMU ID registers, SMR/S2CR/context-bank state, programming steps | Test driver; each access logged and synced |
+| `freebsd/smmuv2-state.txt` | Apps SMMU as UEFI leaves it: global registers, streams in use, their context banks | AbyssBSD's `dev.smmuv2.0.state`, read only |
 | `freebsd/scm-out.txt` | SCM calls available, and PAS support answers | `qcom_scm` test module |
 | `freebsd/cmddb-out.txt` | RPMh Command DB entries | `qcom_cmd_db` test |
