@@ -67,6 +67,7 @@ qcom-adsp = { path = "../../platform/qualcomm/adsp" }
 qcom-glink = { path = "../../platform/qualcomm/glink" }
 qcom-ipcc = { path = "../../platform/qualcomm/ipcc" }
 qcom-scm = { path = "../../platform/qualcomm/scm" }
+qcom-spf = { path = "../../platform/qualcomm/spf" }
 tsens = { path = "../../drivers/monitoring/tsens" }
 qcom-sc8280xp = { path = "../../platform/qualcomm/sc8280xp/description" }
 acpi-tad = { path = "../../drivers/time/acpi-tad" }

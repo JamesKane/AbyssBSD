@@ -13,6 +13,7 @@ bus = { path = "../../../sys/bus" }
 qcom-glink = { path = "../glink" }
 qcom-ipcc = { path = "../ipcc" }
 qcom-scm = { path = "../scm" }
+qcom-spf = { path = "../spf" }
 regs = { path = "../../../lib/base/regs" }
 devtree = { path = "../../../lib/firmware/devtree" }
 sched = { path = "../../../sys/sched" }

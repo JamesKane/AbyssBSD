@@ -4,10 +4,12 @@
 //!
 //! The other processor offers its services as channels, each opened by name. This driver joins
 //! the link once that processor runs, and keeps the list of the channels it announced
-//! (`dev.qcom_glink.N.channels`). It opens none by itself: that is for the driver of a service.
+//! (`dev.qcom_glink.N.channels`). It opens one when the driver of a service, a child, asks for it
+//! by name ([`Channels::open`]).
 //!
 //! - [`pipe`]: the two rings.
 //! - [`link`]: the protocol, over the rings alone.
+//! - `ports`: which driver has which channel.
 //!
 //! Two rules come from the Radxa Dragon Q8B's audio DSP, which otherwise stops answering on some
 //! boots (docs/hardware/radxa-dragon-q8b/README.md §2.3): a channel is opened only after the
@@ -26,7 +28,9 @@ extern crate std;
 mod driver;
 pub mod link;
 pub mod pipe;
+mod ports;
 #[cfg(test)]
 mod tests;
 
-pub use driver::{CLASS, DRIVER, Edge, Glink};
+pub use driver::{CLASS, Channels, DRIVER, Edge, Glink, Port};
+pub use ports::Client;

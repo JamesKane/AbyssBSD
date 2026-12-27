@@ -252,7 +252,12 @@ impl Driver for Adsp {
                 state: SpinLock::new(State::Waiting),
                 wake: WaitQueue::new(),
                 memory: SpinLock::new(Some(Window(cx.mmio_bytes(0)?))),
-                edge: Arc::new(Edge::new("audio DSP", HOST, SIGNAL)),
+                edge: Arc::new(Edge::new(
+                    "audio DSP",
+                    HOST,
+                    SIGNAL,
+                    (qcom_spf::CLASS, qcom_spf::DESC),
+                )),
             }),
             thread: SpinLock::new(None),
         })

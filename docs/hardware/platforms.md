@@ -121,7 +121,7 @@ Status words:
 | ITE IT8689E/IT87952E Super I/O and Gigabyte WMI | X870E | Fan tachometers, 6 PWM channels, voltages, temperatures, SMBus interlock, WMI temperatures (`0x8689/0x8695/0x8696`) | `specs/ite-it87-superio` | Planned |
 | SpacemiT K3 clocks, resets, pins, GPIO, I²C, SPI, PWM, PDMA, PMIC, thermal | BPI-SM10 | Only where UEFI/ACPI and RPMI do not own them (§8) | `specs/spacemit-k3` (01, 02, 04, 05, 09–11, 14, 15) | Planned |
 | SC8280XP core SoC and PEP replacements | Q8B | GENI UART/I²C, TLMM GPIO, SCM and PAS, Command DB, RPMh votes, EPSS DVFS, TSENS (replacing Windows' `PEP0`/`QCOM0617`) | `drivers/char/uart-geni`, `drivers/bus/i2c/geni-iic`, `drivers/gpio/tlmm`, `drivers/monitoring/tsens`, `platform/qualcomm/{sc8280xp,scm,adsp}`; `specs/qcom-sc8280xp` (01–03) | UART, I²C and EPSS supported; TSENS and TLMM Experimental; SCM and the audio DSP's start (`qcom_scm`, `qcom_adsp`) Experimental: on the Q8B (2026-12-26) the DSP starts by hand and at boot; the rest Planned |
-| SC8280XP GLINK and PMIC USB-C | Q8B | TCSR mutex, SMEM v12, IPCC, GLINK, QRTR, Type-C/DP alt-mode notices | `platform/qualcomm/{ipcc,glink}`; `specs/qcom-sc8280xp` (04) | TCSR mutex, SMEM, IPCC and GLINK Experimental (Q8B, 2026-12-27: joins the audio DSP and lists its eight channels; none is opened); QRTR and Type-C Planned |
+| SC8280XP GLINK and PMIC USB-C | Q8B | TCSR mutex, SMEM v12, IPCC, GLINK, QRTR, Type-C/DP alt-mode notices | `platform/qualcomm/{ipcc,glink}`; `specs/qcom-sc8280xp` (04) | TCSR mutex, SMEM, IPCC and GLINK Experimental (Q8B, 2026-12-27: joins the audio DSP and lists its eight channels; opening one has not run on the board); QRTR as far as the sound service needs it (`qcom_spf`), Type-C Planned |
 
 ### 3.4 Storage
 
@@ -192,7 +192,7 @@ Status words:
 | `snd_dummy` | No hardware | Plays into nothing, records silence at clock pace, as FreeBSD's | `drivers/sound/dummy` | Supported |
 | `qcom-iris-vpu` | Q8B | Iris VPU 2.0 (`0x0aa00000`): PAS 9, videocc, HFI Gen2, V4L2 | `specs/qcom-iris-vpu`; [facts](radxa-dragon-q8b/vpu.md) | Planned |
 | `qcom-fastrpc` | Q8B | Compute DSP (Hexagon v68): PAS 18, GLINK, 14 SMMU banks, `/dev/fastrpc-cdsp*` | `specs/qcom-fastrpc`; [facts](radxa-dragon-q8b/npu.md) | Planned |
-| `qcom-audioreach` | Q8B | AudioReach over ADSP GLINK, SoundWire, WCD9385 | `specs/qcom-sc8280xp` (05) | Planned |
+| `qcom-audioreach` | Q8B | AudioReach over ADSP GLINK, SoundWire, WCD9385 | `platform/qualcomm/spf` (`qcom_spf`); Qualcomm's BSD-3-Clause headers (github.com/AudioReach); `specs/qcom-sc8280xp` (05) for the rest | The sound service's state and its clock and power requests are Experimental (host tests only, not run on the board); graphs, SoundWire and the codec Planned |
 | `spacemit-i2s` | BPI-SM10 | K3 I²S | `specs/spacemit-k3` (12) | Planned |
 
 ## 4. Orange Pi 6 Plus (CIX P1 / Sky1)

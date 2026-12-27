@@ -11,6 +11,7 @@ use regs::Mmio32;
 
 use crate::link::{Event, Link, Local, Refused};
 use crate::pipe::{Broken, Pipes};
+use crate::ports::{Client, Ports};
 
 /// Shared words. The other side finds the indexes in the other order.
 #[derive(Clone, Debug)]
@@ -171,30 +172,40 @@ fn a_channel_is_opened_only_once_announced() {
 fn messages_go_both_ways_through_the_buffers() {
     let mut b = bench_at(0);
     let c = b.opened("adsp_apps");
-    // No buffer over there yet: one is asked for.
-    assert_eq!(b.link.send(c, b"hello"), Err(Refused::NoBuffer));
+    // No buffer over there yet: one is asked for, once, and the messages wait in order.
+    b.link.send(c, b"hello").unwrap();
+    b.link.send(c, b"x").unwrap();
     b.turn().unwrap();
     assert_eq!(b.heard(), [head(7, 1), 5]);
-    b.say(&[head(5, 9), 2, 512, 40, 16, 41]);
     b.say(&[head(8, 9), 1]);
     b.turn().unwrap();
-    // The smaller of the two.
-    b.link.send(c, b"hello").unwrap();
+    assert_eq!(b.heard(), []);
+    b.say(&[head(5, 9), 2, 512, 40, 16, 41]);
     b.turn().unwrap();
+    // The smaller of the two first.
     let hello = [u32::from_le_bytes(*b"hell"), u32::from(b'o')];
+    let x = [u32::from(b'x'), 0];
     assert_eq!(
         b.heard(),
-        [&[head(9, 1), 41, 5, 0][..], &hello[..]].concat()
+        [
+            &[head(9, 1), 41, 5, 0][..],
+            &hello,
+            &[head(9, 1), 40, 1, 0],
+            &x
+        ]
+        .concat()
     );
-    // It is taken until given back.
+    // Both are taken until given back. One that is refused is asked for again later.
     b.link.send(c, b"x").unwrap();
-    assert_eq!(b.link.send(c, b"x"), Err(Refused::NoBuffer));
-    b.say(&[head(14, 9), 41]);
+    b.turn().unwrap();
+    assert_eq!(b.heard(), [head(7, 1), 1]);
+    b.say(&[head(8, 9), 0]);
     b.say(&[head(6, 9), 40]);
     b.turn().unwrap();
-    b.heard();
-    b.link.send(c, b"again").unwrap();
-    assert_eq!(b.link.send(c, b"x"), Err(Refused::NoBuffer), "40 is gone");
+    assert_eq!(b.heard(), [head(7, 1), 1], "40 is gone");
+    b.say(&[head(14, 9), 41]);
+    b.turn().unwrap();
+    assert_eq!(b.heard(), [&[head(9, 1), 41, 1, 0][..], &x].concat());
 
     // A message in two pieces, with another in the other buffer between them.
     b.turn().unwrap();
@@ -364,6 +375,30 @@ fn nonsense_is_survived() {
     }
 }
 
+/// A side that takes nothing makes the sender stop, and does not end the link.
+#[test]
+fn only_so_much_is_held() {
+    let mut b = bench_at(0);
+    let c = b.opened("adsp_apps");
+    let sent = (0..10_000).take_while(|_| b.link.send(c, &[0; 512]).is_ok());
+    assert!((16..256).contains(&sent.count()));
+    assert_eq!(b.link.send(c, &[0; 512]), Err(Refused::Busy));
+    assert_eq!(b.link.send(c, &[0; 8193]), Err(Refused::TooLong));
+    let offers: Vec<u32> = (0..256).flat_map(|n| [512, n]).collect();
+    for some in offers.chunks(64) {
+        let mut m = vec![head(5, 9), 32];
+        m.extend(some);
+        b.say(&m);
+        b.turn().unwrap();
+        b.heard();
+    }
+    while b.link.blocked() {
+        b.turn().unwrap();
+        b.heard();
+    }
+    b.link.send(c, &[0; 512]).unwrap();
+}
+
 /// The other side can make this one keep only so much.
 #[test]
 fn a_flood_ends_the_link() {
@@ -378,4 +413,75 @@ fn a_flood_ends_the_link() {
         }
     }
     assert!(end.is_err());
+}
+
+#[derive(Default)]
+struct Told(Mutex<Vec<String>>);
+
+impl Client for Told {
+    fn ready(&self) {
+        self.0.lock().unwrap().push("ready".into());
+    }
+    fn message(&self, data: &[u8]) {
+        let text = String::from_utf8(data.to_vec()).unwrap();
+        self.0.lock().unwrap().push(text);
+    }
+    fn closed(&self) {
+        self.0.lock().unwrap().push("closed".into());
+    }
+}
+
+/// A driver may ask before or after the channel is offered, and hears of its own channel only.
+#[test]
+fn drivers_get_the_channels_they_want() {
+    let mut b = bench_at(0);
+    let mut ports = Ports::default();
+    let (one, two) = (Arc::new(Told::default()), Arc::new(Told::default()));
+    let turn = |b: &mut Bench, ports: &mut Ports| {
+        let calls: Vec<_> = b
+            .turn()
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| ports.event(e))
+            .collect();
+        ports.open(&mut b.link);
+        b.turn().unwrap();
+        for c in calls {
+            c.make();
+        }
+        b.heard()
+    };
+    let first = ports.want("IPCRTR", (1, 64), one.clone()).unwrap();
+    assert_eq!(
+        ports.want("IPCRTR", (1, 64), two.clone()),
+        Err(Refused::Open)
+    );
+    b.say(&[head(0, 1), 7]);
+    turn(&mut b, &mut ports);
+    assert_eq!(ports.local(first), None, "not offered yet");
+    b.announce(9, "IPCRTR");
+    b.announce(10, "adsp_apps");
+    let sent = turn(&mut b, &mut ports);
+    let mut open = vec![head(2, 1), 7];
+    open.extend(text("IPCRTR"));
+    assert!(sent.ends_with(&open), "the one that is wanted: {sent:x?}");
+    let second = ports.want("adsp_apps", (1, 64), two.clone()).unwrap();
+    turn(&mut b, &mut ports);
+    b.say(&[head(4, 1), 0]);
+    b.say(&[head(4, 2), 0]);
+    turn(&mut b, &mut ports);
+    b.say(&[head(9, 10), 1, 2, 0, u32::from_le_bytes(*b"hi\0\0"), 0]);
+    b.say(&[head(3, 9), 0]);
+    b.announce(11, "IPCRTR");
+    let sent = turn(&mut b, &mut ports);
+    assert_eq!(*one.0.lock().unwrap(), ["ready", "closed"]);
+    assert_eq!(*two.0.lock().unwrap(), ["ready", "hi"]);
+    open[0] = head(2, 3);
+    assert!(sent.ends_with(&open), "opened again: {sent:x?}");
+
+    ports.release(second);
+    b.say(&[head(9, 10), 1, 2, 0, 0, 0]);
+    turn(&mut b, &mut ports);
+    assert_eq!(two.0.lock().unwrap().len(), 2);
+    assert_eq!(Arc::strong_count(&two), 1);
 }

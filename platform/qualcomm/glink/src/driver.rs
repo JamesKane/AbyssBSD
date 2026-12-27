@@ -4,6 +4,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::errno::Errno;
@@ -18,8 +19,9 @@ use sched::{Sleepable, Thread, WaitQueue};
 use sync::SpinLock;
 use sysctl::Number;
 
-use crate::link::Link;
+use crate::link::{Link, Refused};
 use crate::pipe::{Broken, INDEXES, Pipes};
+use crate::ports::{Client, Ports};
 
 /// What the driver that starts a processor names its child.
 pub const CLASS: &str = "glink";
@@ -41,6 +43,9 @@ pub struct Edge {
     pub signal: Signal,
     /// What it is, in messages.
     pub name: &'static str,
+    /// The class and description of the child that uses its channels. Its bus data are the
+    /// [`Channels`].
+    pub user: (&'static str, &'static str),
     running: AtomicBool,
     wake: WaitQueue,
 }
@@ -48,8 +53,14 @@ pub struct Edge {
 impl Edge {
     /// The processor, which does not run yet.
     #[must_use]
-    pub fn new(name: &'static str, host: u16, signal: Signal) -> Self {
+    pub fn new(
+        name: &'static str,
+        host: u16,
+        signal: Signal,
+        user: (&'static str, &'static str),
+    ) -> Self {
         Self {
+            user,
             host,
             signal,
             name,
@@ -81,11 +92,17 @@ enum State {
     Stopped,
 }
 
+/// The link and its users, which change together.
+struct Wired {
+    link: Link,
+    ports: Ports,
+}
+
 struct Shared {
     unit: u32,
     edge: Arc<Edge>,
     state: SpinLock<State>,
-    link: SpinLock<Link>,
+    link: SpinLock<Wired>,
     /// The indexes when they were last looked at.
     indexes: SpinLock<[u32; 8]>,
     /// The doorbell rang.
@@ -113,6 +130,12 @@ impl Shared {
         self.stop.load(Ordering::Acquire)
     }
 
+    /// Something is to be done, besides what the doorbell says.
+    fn poke(&self) {
+        self.rang.store(true, Ordering::Release);
+        self.edge.wake.wake_all();
+    }
+
     fn sleep(&self, s: &Sleepable, ms: u64) {
         bus::manager().wait_timeout(s, &self.edge.wake, &mut || self.stopping(), ms * MS);
     }
@@ -138,10 +161,7 @@ impl Shared {
             Err(e) => return self.failed(e),
         };
         let me = Arc::clone(self);
-        let rung = Arc::new(move || {
-            me.rang.store(true, Ordering::Release);
-            me.edge.wake.wake_all();
-        });
+        let rung = Arc::new(move || me.poke());
         if !ipcc.doorbells.listen(self.edge.signal, rung) {
             return self.failed("its doorbell is taken");
         }
@@ -152,6 +172,10 @@ impl Shared {
         ipcc.doorbells.unlisten(self.edge.signal);
         if let Err(Broken(e)) = end {
             self.failed(e);
+            let calls = self.link.lock().ports.end();
+            for call in calls {
+                call.make();
+            }
         }
     }
 
@@ -202,24 +226,28 @@ impl Shared {
         ipcc: &Ipcc,
         pipes: &mut Pipes<Item<Window>>,
     ) -> Result<(), Broken> {
-        let mut events = Vec::new();
+        let (mut events, mut calls) = (Vec::new(), Vec::new());
         loop {
             // Taken before the ring is looked at: a later ring is about something later.
             self.rang.store(false, Ordering::Relaxed);
             core::sync::atomic::fence(Ordering::SeqCst);
             let (more, ring, blocked) = {
-                let mut link = self.link.lock();
+                let mut wired = self.link.lock();
+                let Wired { link, ports } = &mut *wired;
                 let more = link.receive(pipes, &mut events)?;
+                calls.extend(events.drain(..).filter_map(|e| ports.event(e)));
+                ports.open(link);
                 let ring = link.flush(pipes)?;
                 (more, ring, link.blocked())
             };
             if ring {
                 ipcc.doorbells.ring(self.edge.signal);
             }
-            // No driver has a channel open, so there is nobody to tell of the rest.
-            events.clear();
             *self.indexes.lock() = pipes.raw();
             self.now_up();
+            for call in calls.drain(..) {
+                call.make();
+            }
             if self.stopping() {
                 return Ok(());
             }
@@ -237,7 +265,7 @@ impl Shared {
     }
 
     fn now_up(&self) {
-        let up = self.link.lock().up();
+        let up = self.link.lock().link.up();
         let mut state = self.state.lock();
         let news = up && *state == State::Greeting;
         if news {
@@ -266,10 +294,72 @@ impl Shared {
             let indexes = *self.indexes.lock();
             out.extend_from_slice(alloc::format!(", indexes {indexes:x?}").as_bytes());
         }
-        let strays = self.link.lock().strays();
+        let strays = self.link.lock().link.strays();
         if strays > 0 {
             out.extend_from_slice(alloc::format!(", {strays} stray messages").as_bytes());
         }
+    }
+}
+
+/// The channels of a link: the bus data of its [`Edge::user`].
+pub struct Channels(Arc<Shared>);
+
+impl core::fmt::Debug for Channels {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Channels").field(&self.0.edge.name).finish()
+    }
+}
+
+impl Channels {
+    /// Opens channel `name` for `client`, with `count` receive buffers of `size` bytes, once the
+    /// other side offers it: then [`Client::ready`] is called. No channel is ever closed, so
+    /// there is one driver for each.
+    pub fn open(
+        &self,
+        name: &'static str,
+        (count, size): (u32, u32),
+        client: Arc<dyn Client>,
+    ) -> Result<Port, Refused> {
+        let mut wired = self.0.link.lock();
+        let port = wired.ports.want(name, (count, size), client)?;
+        drop(wired);
+        self.0.poke();
+        Ok(Port {
+            shared: Arc::clone(&self.0),
+            port,
+        })
+    }
+}
+
+/// An open channel, or one that will be. Its driver is told no more once this is dropped.
+pub struct Port {
+    shared: Arc<Shared>,
+    port: usize,
+}
+
+impl core::fmt::Debug for Port {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Port").field(&self.port).finish()
+    }
+}
+
+impl Port {
+    /// Sends a message, in order with the others.
+    pub fn send(&self, data: &[u8]) -> Result<(), Refused> {
+        let mut wired = self.shared.link.lock();
+        let local = wired.ports.local(self.port).ok_or(Refused::NoChannel)?;
+        wired.link.send(local, data)?;
+        drop(wired);
+        self.shared.poke();
+        Ok(())
+    }
+}
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        // Dropped without the lock: it may hold the last of what it refers to.
+        let client = self.shared.link.lock().ports.release(self.port);
+        drop(client);
     }
 }
 
@@ -303,7 +393,10 @@ impl Driver for Glink {
                 unit: cx.unit(),
                 edge,
                 state: SpinLock::new(State::Waiting),
-                link: SpinLock::new(Link::new()),
+                link: SpinLock::new(Wired {
+                    link: Link::new(),
+                    ports: Ports::default(),
+                }),
                 indexes: SpinLock::new([0; 8]),
                 rang: AtomicBool::new(false),
                 stop: AtomicBool::new(false),
@@ -319,6 +412,9 @@ impl Driver for Glink {
         })
         .map_err(|_| AttachError::NoMemory)?;
         *self.thread.lock() = Some(thread);
+        let (class, desc) = self.shared.edge.user;
+        let channels: Arc<dyn Any + Send + Sync> = Arc::new(Channels(Arc::clone(&self.shared)));
+        cx.add_child(Ident::AcpiChild { class, desc }, Some(channels), Vec::new());
         let unit = self.shared.unit;
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {
@@ -345,8 +441,8 @@ impl Driver for Glink {
             };
             add("state", "The link's state", Shared::describe);
             add("channels", "Channels the processor offers", |s, out| {
-                let link = s.link.lock();
-                for (n, name) in link.channels().enumerate() {
+                let wired = s.link.lock();
+                for (n, name) in wired.link.channels().enumerate() {
                     if n > 0 {
                         out.push(b' ');
                     }

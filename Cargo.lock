@@ -478,6 +478,7 @@ dependencies = [
  "qcom-ipcc",
  "qcom-sc8280xp",
  "qcom-scm",
+ "qcom-spf",
  "re",
  "rge",
  "rts5453",
@@ -1558,6 +1559,7 @@ dependencies = [
  "qcom-glink",
  "qcom-ipcc",
  "qcom-scm",
+ "qcom-spf",
  "regs",
  "sched",
  "sync",
@@ -1609,6 +1611,18 @@ dependencies = [
  "devtree",
  "sched",
  "sync",
+]
+
+[[package]]
+name = "qcom-spf"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "qcom-glink",
+ "sched",
+ "sync",
+ "sysctl",
 ]
 
 [[package]]

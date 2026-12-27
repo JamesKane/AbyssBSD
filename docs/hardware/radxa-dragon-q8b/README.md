@@ -86,8 +86,18 @@ services, including 66 (service-registry notifier, says when the audio domain is
 
 AbyssBSD's drivers are `qcom_ipcc` (doorbells and SMEM, `platform/qualcomm/ipcc`; the platform description gives it the
 three windows and makes the ADSP depend on it) and its user `qcom_glink0`, a child of `qcom_adsp0`
-(`platform/qualcomm/glink`). It joins the link once the ADSP runs, acknowledges each announced channel, and opens none.
-`dev.qcom_glink.0.channels` lists them.
+(`platform/qualcomm/glink`). It joins the link once the ADSP runs, acknowledges each announced channel, and opens the
+ones a child asks for. `dev.qcom_glink.0.channels` lists them.
+
+Its child `qcom_spf0` (`platform/qualcomm/spf`) opens `IPCRTR`, greets the router, and asks service 66 about the domain
+`msm/adsp/audio_pd`. Once that is up it opens `adsp_apps` and asks the sound service whether it is ready. It sends
+nothing else by itself. `dev.qcom_spf.0.state` says how far it got, `dev.qcom_spf.0.services` what the router announced.
+
+The commands on `adsp_apps` are published by Qualcomm (<https://github.com/AudioReach>, BSD-3-Clause): `gpr_packet.h`,
+`apm_api.h`, `prm_api.h`, `audio_hw_clk_api.h` and the headers of each module. They come before the clean-room chapter
+05, which differs from them: the header has 24 bytes, not 20; the power blocks are 1 (digital blocks) and 2 (codec), not
+100 and 101; the playback block's clocks from the recording block are `0x312` and `0x313`, not `0x307` and `0x308`,
+which are the voice block's.
 
 ### 2.5 TLMM GPIO
 

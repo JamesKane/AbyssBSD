@@ -43,6 +43,9 @@ const MAX_INTENTS: usize = 256;
 const MAX_MESSAGE: u32 = 8192;
 /// The most words queued for the ring.
 const MAX_QUEUE: usize = 16 * 1024;
+/// The most words of messages that wait for a channel's buffers and the ring. Below
+/// [`MAX_QUEUE`], which a driver's messages alone then never reach.
+const MAX_HELD: usize = MAX_QUEUE / 2;
 /// The most messages one [`Link::receive`] takes.
 const BATCH: usize = 256;
 
@@ -70,11 +73,9 @@ pub enum Refused {
     NoChannel,
     /// It is open already.
     Open,
-    /// The other side has no buffer for the message now. It was asked for one.
-    NoBuffer,
     /// Longer than any message may be.
     TooLong,
-    /// Too much waits for the ring.
+    /// Too much waits for the other side.
     Busy,
 }
 
@@ -97,6 +98,10 @@ struct Mine {
     next_intent: u32,
     /// Buffers offered once it is open: how many, and of what size.
     offer: (u32, u32),
+    /// Messages the other side has no buffer for yet, in order.
+    held: VecDeque<Vec<u8>>,
+    /// It was asked for one, and has not answered.
+    asked: bool,
 }
 
 #[derive(Debug)]
@@ -214,6 +219,8 @@ impl Link {
             intents: Vec::new(),
             next_intent: 1,
             offer: (count, size),
+            held: VecDeque::new(),
+            asked: false,
         });
         let mut text = Vec::from(name.as_bytes());
         text.push(0);
@@ -224,35 +231,60 @@ impl Link {
         Ok(Local(id))
     }
 
-    /// Sends `data` on `channel`.
+    /// Sends `data` on `channel`, as soon as the other side has a buffer for it.
     pub fn send(&mut self, channel: Local, data: &[u8]) -> Result<(), Refused> {
-        let len = u32::try_from(data.len()).map_err(|_| Refused::TooLong)?;
-        if len > MAX_MESSAGE {
+        if data.len() > MAX_MESSAGE as usize {
             return Err(Refused::TooLong);
         }
-        if self.queued + data.len() / 4 > MAX_QUEUE {
+        // With what a message's header takes, so that small ones count too.
+        let words = |d: &[u8]| d.len().div_ceil(4) + 6;
+        let mine = self.channels.iter().filter_map(|c| c.mine.as_ref());
+        let held: usize = mine.flat_map(|m| m.held.iter()).map(|d| words(d)).sum();
+        if self.queued + held + words(data) > MAX_HELD {
             return Err(Refused::Busy);
         }
-        let c = self
-            .channels
-            .iter_mut()
-            .find(|c| {
-                c.mine
-                    .as_ref()
-                    .is_some_and(|m| m.id == channel.0 && m.ready)
-            })
-            .ok_or(Refused::NoChannel)?;
-        // The smallest that will do.
-        let fit = c.intents.iter_mut().filter(|i| !i.used && i.size >= len);
-        let Some(intent) = fit.min_by_key(|i| i.size) else {
-            self.queue(alloc::vec![first(RX_INTENT_REQ, channel.0), len]);
-            return Err(Refused::NoBuffer);
+        let of = |c: &Channel| {
+            c.mine
+                .as_ref()
+                .is_some_and(|m| m.id == channel.0 && m.ready)
         };
-        intent.used = true;
-        let mut message = alloc::vec![first(TX_DATA, channel.0), intent.id, len, 0];
-        message.extend(words(data));
-        self.queue(message);
+        let at = self.channels.iter().position(of);
+        let at = at.ok_or(Refused::NoChannel)?;
+        if let Some(m) = self.channels[at].mine.as_mut() {
+            m.held.push_back(Vec::from(data));
+        }
+        self.post(at);
         Ok(())
+    }
+
+    /// Sends what channel number `at` holds, as far as there are buffers, and asks for one if
+    /// there are too few.
+    fn post(&mut self, at: usize) {
+        let c = &mut self.channels[at];
+        let Some(m) = c.mine.as_mut() else { return };
+        let mut out = Vec::new();
+        while let Some(data) = m.held.front() {
+            let Ok(len) = u32::try_from(data.len()) else {
+                return;
+            };
+            // The smallest that will do.
+            let fit = c.intents.iter_mut().filter(|i| !i.used && i.size >= len);
+            let Some(intent) = fit.min_by_key(|i| i.size) else {
+                if !m.asked {
+                    m.asked = true;
+                    out.push(alloc::vec![first(RX_INTENT_REQ, m.id), len]);
+                }
+                break;
+            };
+            intent.used = true;
+            let mut message = alloc::vec![first(TX_DATA, m.id), intent.id, len, 0];
+            message.extend(words(data));
+            out.push(message);
+            m.held.pop_front();
+        }
+        for message in out {
+            self.queue(message);
+        }
     }
 
     /// Takes the messages that wait and adds what they mean to `events`. Whether to call again
@@ -335,10 +367,11 @@ impl Link {
             }
             OPEN_ACK => self.opened(param, events),
             INTENT => {
-                let Some(c) = self.channels.iter_mut().find(|c| c.remote == param) else {
+                let Some(at) = self.channels.iter().position(|c| c.remote == param) else {
                     self.strays += 1;
                     return Ok(());
                 };
+                let c = &mut self.channels[at];
                 for &[size, id] in body.as_chunks::<2>().0 {
                     if c.intents.len() >= MAX_INTENTS {
                         return Err(Broken("too many buffers"));
@@ -350,26 +383,43 @@ impl Link {
                         data: Vec::new(),
                     });
                 }
+                if let Some(m) = c.mine.as_mut() {
+                    m.asked = false;
+                }
+                self.post(at);
             }
             RX_DONE | RX_DONE_W_REUSE => {
-                let channel = self.channels.iter_mut().find(|c| c.remote == param);
-                let found = channel.and_then(|c| {
-                    let at = c.intents.iter().position(|i| i.id == value && i.used)?;
-                    Some((c, at))
-                });
-                match found {
-                    Some((c, at)) if command == RX_DONE => {
-                        c.intents.remove(at);
+                let used = |i: &Intent| i.id == value && i.used;
+                let of = |c: &Channel| c.remote == param && c.intents.iter().any(used);
+                let Some(at) = self.channels.iter().position(of) else {
+                    self.strays += 1;
+                    return Ok(());
+                };
+                let intents = &mut self.channels[at].intents;
+                if command == RX_DONE {
+                    intents.retain(|i| !used(i));
+                } else {
+                    for i in intents.iter_mut().filter(|i| used(i)) {
+                        i.used = false;
                     }
-                    Some((c, at)) => c.intents[at].used = false,
-                    None => self.strays += 1,
                 }
+                self.post(at);
             }
             RX_INTENT_REQ => self.asked_for_buffer(param, value),
             TX_DATA | TX_DATA_CONT => return self.data(param, value, body, events),
             READ_NOTIF => self.ring = true,
-            // The buffer itself is what counts; and nothing here closes or signals.
-            RX_INTENT_REQ_ACK | CLOSE_ACK | SIGNALS => {}
+            // A buffer that is granted comes by itself. After a refusal the next buffer that
+            // comes back is a chance to ask again.
+            RX_INTENT_REQ_ACK => {
+                let channel = self.channels.iter_mut().find(|c| c.remote == param);
+                if let Some(m) = channel.and_then(|c| c.mine.as_mut())
+                    && value == 0
+                {
+                    m.asked = false;
+                }
+            }
+            // Nothing here closes or signals.
+            CLOSE_ACK | SIGNALS => {}
             _ => return Err(Broken("an unknown command")),
         }
         Ok(())
