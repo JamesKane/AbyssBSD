@@ -44,6 +44,7 @@ Evidence is one of:
 | virtio-blk | `vtblk` (`vtbd`) | CI |
 | USB mass storage (bulk-only and UAS) | `umass` (`da`) | CI. The X870E, the OptiPlex 3060 and the Mac Pro have run from USB media, December 2026 |
 | SD memory cards on standard PCI controllers | `sdhci_pci`, `mmcsd` | CI: `x86_64-sdcard`, `aarch64-sdcard`. No real controller has run. MMC, eMMC and SDIO are not supported |
+| SD memory cards on Qualcomm's controller (SC8280XP) | `sdhci_acpi`, `mmcsd` | Radxa Dragon Q8B, 2026-12-26: a 32 GB card at 50 MHz and 4 bits, read, written and with UFS. A card just put in may stay silent until it is put in again |
 
 ## 4. Network
 

@@ -203,7 +203,7 @@ fn identify(host: &dyn Host, s: &Sleepable, log: Log<'_>) -> Option<Card> {
         host,
         s,
         log,
-        quiet: true,
+        quiet: !bus::bootverbose(),
     };
     // `mmc_power_up`: at the highest voltage, first without a clock.
     let Some(vdd) = caps.voltages.checked_ilog2() else {
@@ -223,7 +223,8 @@ fn identify(host: &dyn Host, s: &Sleepable, log: Log<'_>) -> Option<Card> {
 
     bus.idle();
     bus.if_cond();
-    let window = bus.op_cond(0).unwrap_or(0) & ocr::VOLTAGE;
+    let asked = bus.op_cond(0).unwrap_or(0);
+    let window = asked & ocr::VOLTAGE;
     if window == 0 {
         log(format_args!("No compatible cards found on bus"));
         return None;
@@ -232,13 +233,19 @@ fn identify(host: &dyn Host, s: &Sleepable, log: Log<'_>) -> Option<Card> {
     let high = if bus.if_cond() { ocr::CCS } else { 0 };
     // Its answer is not needed: a card that did not power up does not
     // answer the next command.
-    let _ = bus.op_cond(high | window);
+    let up = bus.op_cond(high | window);
+    if !bus.quiet {
+        log(format_args!(
+            "Operating conditions 0x{asked:08x}, offered 0x{:08x}: {up:08x?}",
+            high | window
+        ));
+    }
 
     let mut req = Request::new(cmd::ALL_SEND_CID, 0, Response::Long);
     if let Err(e) = bus.command(&mut req, RETRIES) {
-        if e != MmcError::Timeout {
-            log(format_args!("Error reading CID {}", e.code()));
-        }
+        // FreeBSD says nothing of a timeout, after which the slot looks
+        // empty with a card in it.
+        log(format_args!("Error reading CID {}", e.code()));
         return None;
     }
     let cid = Cid::parse(&req.answer);

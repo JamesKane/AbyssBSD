@@ -133,7 +133,7 @@ Status words:
 | `md` | Memory disks (malloc, swap-backed) | `sys/storage` | Supported |
 | `umass` (`da*`) | USB mass storage: Bulk-Only and UAS | `drivers/usb/umass`, `lib/protocol/scsi` | Supported (QEMU; X870E, OptiPlex, Mac Pro run from USB media) |
 | `sdhci_pci` (`mmcsd*`) | SD card controllers on PCI: SD memory cards to 50 MHz × 4, ADMA2 or the data port | `drivers/block/sdhci`, `sys/mmc` | Supported (QEMU); no real controller run |
-| `sdhci_acpi` (`mmcsd*`) | SC8280XP SDHCI-MSM v5 (`QCOM2466`); Intel's and AMD's in ACPI | `drivers/block/sdhci`; `specs/qcom-sc8280xp` (01) | Experimental (simulated controller only) |
+| `sdhci_acpi` (`mmcsd*`) | SC8280XP SDHCI-MSM v5 (`QCOM2466`); Intel's and AMD's in ACPI | `drivers/block/sdhci`; `specs/qcom-sc8280xp` (01) | Experimental (Q8B, 2026-12-26: 23 MB/s read, 17 MB/s written, UFS; one insertion of two left the card silent until it was put in again; no Intel or AMD one run) |
 | `k3-sdhci` | SpacemiT K3 SD/MMC | `specs/spacemit-k3` (03) | Planned |
 | `k3-ufs` | SpacemiT K3 UFS (128 GB module) | `specs/spacemit-k3` (17) | Planned |
 | `virtio-scsi` | VirtIO SCSI | none | Planned |
