@@ -70,8 +70,10 @@ impl Edge {
 enum State {
     /// For the processor to be started.
     Waiting,
-    /// For its half of the rings, or its version.
+    /// For its half of the rings.
     Joining,
+    /// For its version.
+    Greeting,
     Up,
     /// And why, which is logged too.
     Failed(&'static str),
@@ -84,6 +86,8 @@ struct Shared {
     edge: Arc<Edge>,
     state: SpinLock<State>,
     link: SpinLock<Link>,
+    /// The indexes when they were last looked at.
+    indexes: SpinLock<[u32; 8]>,
     /// The doorbell rang.
     rang: AtomicBool,
     stop: AtomicBool,
@@ -141,6 +145,7 @@ impl Shared {
         if !ipcc.doorbells.listen(self.edge.signal, rung) {
             return self.failed("its doorbell is taken");
         }
+        *self.state.lock() = State::Greeting;
         // What was written before anyone listened.
         self.rang.store(true, Ordering::Relaxed);
         let end = self.serve(s, &ipcc, &mut pipes);
@@ -213,6 +218,7 @@ impl Shared {
             }
             // No driver has a channel open, so there is nobody to tell of the rest.
             events.clear();
+            *self.indexes.lock() = pipes.raw();
             self.now_up();
             if self.stopping() {
                 return Ok(());
@@ -233,7 +239,7 @@ impl Shared {
     fn now_up(&self) {
         let up = self.link.lock().up();
         let mut state = self.state.lock();
-        let news = up && *state == State::Joining;
+        let news = up && *state == State::Greeting;
         if news {
             *state = State::Up;
         }
@@ -247,13 +253,18 @@ impl Shared {
         let state = *self.state.lock();
         out.extend_from_slice(match state {
             State::Waiting => b"waiting for the processor".as_slice(),
-            State::Joining => b"joining",
+            State::Joining => b"waiting for its half of the rings",
+            State::Greeting => b"waiting for its version",
             State::Up => b"up",
             State::Failed(_) => b"failed",
             State::Stopped => b"stopped",
         });
         if let State::Failed(why) = state {
             out.extend_from_slice(alloc::format!(" ({why})").as_bytes());
+        }
+        if state != State::Up {
+            let indexes = *self.indexes.lock();
+            out.extend_from_slice(alloc::format!(", indexes {indexes:x?}").as_bytes());
         }
         let strays = self.link.lock().strays();
         if strays > 0 {
@@ -293,6 +304,7 @@ impl Driver for Glink {
                 edge,
                 state: SpinLock::new(State::Waiting),
                 link: SpinLock::new(Link::new()),
+                indexes: SpinLock::new([0; 8]),
                 rang: AtomicBool::new(false),
                 stop: AtomicBool::new(false),
             }),
@@ -348,7 +360,7 @@ impl Driver for Glink {
     /// The other side cannot be told to begin again, so a link that was joined stays.
     fn may_detach(&self) -> Result<(), Busy> {
         match *self.shared.state.lock() {
-            State::Joining | State::Up => Err(Busy),
+            State::Joining | State::Greeting | State::Up => Err(Busy),
             State::Waiting | State::Failed(_) | State::Stopped => Ok(()),
         }
     }

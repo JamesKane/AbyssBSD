@@ -45,10 +45,10 @@ struct Bench {
 /// Both ends of a pair of rings, taken up at `at`.
 fn bench_at(at: u32) -> Bench {
     let (indexes, a, b) = (Ram::new(0x20), Ram::new(RING), Ram::new(RING));
-    for i in [0, 4, 0x10, 0x14] {
+    for i in [0, 4, 8, 0xc] {
         indexes.write32(i, at);
     }
-    let theirs = Ram(Arc::clone(&indexes.0), 0x10);
+    let theirs = Ram(Arc::clone(&indexes.0), 8);
     Bench {
         link: Link::new(),
         pipes: Pipes::new(indexes.clone(), (a.clone(), RING), (b.clone(), RING)).unwrap(),
@@ -356,7 +356,7 @@ fn nonsense_is_survived() {
         assert!(b.turn().is_err(), "{m:x?}");
     }
     for bad in [4, 1024, u32::MAX] {
-        for at in [0, 0x14] {
+        for at in [0, 0xc] {
             let mut b = bench_at(0);
             b.indexes.write32(at, bad);
             assert!(b.turn().is_err(), "index {at:#x} = {bad:#x}");

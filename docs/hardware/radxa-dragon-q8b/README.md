@@ -79,7 +79,7 @@ graphs MultiMedia1 → RX_CODEC_DMA_RX_0 → RX macro (interpolators 0/1) → RX
 
 SMEM at `0x80900000` (2 MB, version 12; not in FreeBSD's physical segments), TCSR mutex lock 3 at `0x1f40000`, IPCC at
 `0x408000` (ACPI `IPCC` `QCOM06C2` gives only interrupts, SPI 229 first). The APPS–ADSP partition (host 2) items:
-descriptor 478, our ring 479, the DSP's 480, 16 KB each. The DSP announces GLINK v1 (features 0x7); agree on 0x1 (intent
+descriptor 478 (four words in a row: our ring's tail and head, then the DSP's ring's), our ring 479, the DSP's 480, 16 KB each. The DSP announces GLINK v1 (features 0x7); agree on 0x1 (intent
 reuse). It opens `glink_ssr`, `IPCRTR`, `adsp_apps` (GPR), `fastrpcglink-apps-dsp`, `LOOPBACK_CTL_LPASS`,
 `PMIC_RTR_ADSP_APPS`, `PMIC_LOGS_ADSP_APPS`, `RADXA_SVC_ADSP_APPS`. A QRTR HELLO on `IPCRTR` gets node 5 and eight
 services, including 66 (service-registry notifier, says when the audio domain is up) and 43 (subsystem control).

@@ -7,11 +7,13 @@
 
 use regs::Mmio32;
 
-/// The indexes' places: where the other side reads, where this side writes, and the reverse.
+/// The indexes' places: where the other side reads, where this side writes, and the reverse. Four
+/// words in a row, as OpenBSD has them; the clean-room specification has a gap in the middle, and
+/// the Q8B's audio DSP then seems to say nothing.
 const TX_TAIL: usize = 0x00;
 const TX_HEAD: usize = 0x04;
-const RX_TAIL: usize = 0x10;
-const RX_HEAD: usize = 0x14;
+const RX_TAIL: usize = 0x08;
+const RX_HEAD: usize = 0x0c;
 /// The bytes of the indexes' item.
 pub const INDEXES: u32 = 0x20;
 
@@ -66,6 +68,11 @@ impl<M: Mmio32> Pipes<M> {
             rx,
             rx_len,
         })
+    }
+
+    /// The indexes' item as it is, to tell what a silent link is waiting for.
+    pub(crate) fn raw(&self) -> [u32; 8] {
+        core::array::from_fn(|n| self.indexes.read32(n * 4))
     }
 
     /// The most bytes that can wait to be read.
