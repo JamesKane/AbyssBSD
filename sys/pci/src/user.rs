@@ -59,6 +59,16 @@ pub(crate) fn add(id: DeviceId, child: Arc<PciChild>) {
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Takes the function at `a` off the list (`pci_child_deleted`).
+pub(crate) fn remove(a: crate::PciAddress) {
+    let mut l = LIST.lock();
+    let before = l.len();
+    l.retain(|e| e.child.function.addr != a);
+    if l.len() != before {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// Takes bus `bus`'s functions off the list.
 pub(crate) fn remove_bus(domain: u32, bus: u8) {
     let mut l = LIST.lock();

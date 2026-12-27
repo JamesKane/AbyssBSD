@@ -858,7 +858,8 @@ Subsystems send the notifications `devd`'s stock rules expect (`ACPI`, `IFNET`, 
 |---|---|
 | `DEV_ATTACH`, `DEV_DETACH` (`DEVF_FORCE_DETACH`), `DEV_ENABLE`, `DEV_DISABLE` | Manager operations |
 | `DEV_SET_DRIVER`, `DEV_CLEAR_DRIVER` | Driver pin (§7.2) |
-| `DEV_RESCAN`, `DEV_DELETE` | Re-enumerate a bus; detach and delete a node |
+| `DEV_RESCAN` | `Driver::rescan`: a PCI bus adds the functions it finds new, removes those that have gone and leaves the others alone (only their header is read). `ENODEV` from other drivers |
+| `DEV_DELETE` | Detach and delete a node. Without force, only one its bus says has gone (`ChildOps::present`) |
 | `DEV_FREEZE`, `DEV_THAW` | Hold and release new attaches |
 | `DEV_GET_PATH` | Path by locator |
 | `DEV_SUSPEND`, `DEV_RESUME`, `DEV_RESET` | Not built: answer `ENXIO`, `EINVAL`, `ENXIO` |
@@ -934,6 +935,8 @@ port reset, re-attach keeping published class objects) and `DEV_RESET`.
 ## 14. Not built and open
 
 - System suspend and resume, wake interrupts.
+- Addresses for a PCI function the firmware gave none: a rescan logs and leaves out a function none
+  of whose address registers has one.
 - PCIe hotplug and USB4 tunnels: needs a port-service driver, `_OSC` negotiation, sub-allocated bus
   numbers and windows, and IOMMU-translated or bounced DMA below external ports (never direct).
 - IOMMU groups and device passthrough; x86 IOMMUs ([iommu.md](iommu.md) §9).

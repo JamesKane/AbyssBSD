@@ -21,6 +21,7 @@ use core::any::Any;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use abi::errno::Errno;
 use irq::{Filter, Installed};
 use regs::{Bytes, Mmio, RegisterBlock};
 use sched::lock::{LockClass, Mutex};
@@ -91,6 +92,18 @@ pub trait Driver: Sized + Send + Sync + 'static {
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         let _ = cx;
         Ok(())
+    }
+
+    /// For a bus: looks for devices that came or went since `start`, adds
+    /// and removes children accordingly, and leaves the others alone
+    /// (`BUS_RESCAN`). What it adds attaches once this returns.
+    ///
+    /// # Errors
+    ///
+    /// `ENODEV` from a driver that has no such operation.
+    fn rescan(&self, cx: &mut StartCx<'_, Self>) -> Result<(), Errno> {
+        let _ = cx;
+        Err(Errno::ENODEV)
     }
 
     /// Stops the hardware: no more DMA, interrupts masked at the device.
@@ -1327,6 +1340,37 @@ impl<D: Driver> StartCx<'_, D> {
 }
 
 impl<D: Driver> StartCx<'_, D> {
+    /// The children this driver added that are still in the tree, with
+    /// their identities, in the order it added them.
+    #[must_use]
+    pub fn children(&self) -> Vec<(DeviceId, Ident)> {
+        let ids = self.binding.sources.iter().filter_map(|s| match s {
+            Source::Child(id) => Some(*id),
+            Source::Irq(..) | Source::Dev(_) => None,
+        });
+        ids.filter_map(|id| Some((id, self.mgr.ident(id, self.s)?)))
+            .collect()
+    }
+
+    /// Detaches child `id`, whose device has gone, and takes it out of the
+    /// tree.
+    pub fn remove_child(&mut self, id: DeviceId) {
+        if self.children_contains(id) {
+            self.mgr
+                .delete_child(id, crate::types::DetachReason::Gone, self.s);
+            self.binding
+                .sources
+                .retain(|s| !matches!(s, Source::Child(c) if *c == id));
+        }
+    }
+
+    /// Records what else this bus does for a child ([`crate::ChildOps`]).
+    pub fn set_child_ops(&mut self, child: DeviceId, ops: Arc<dyn crate::ChildOps>) {
+        if self.children_contains(child) {
+            self.mgr.set_child_ops(self.s, child, ops);
+        }
+    }
+
     /// Makes child `consumer` depend on `supplier` (another node), for a
     /// firmware dependency that names a sibling added after it, with the
     /// edge's kind and where firmware said so. Children do not attach
@@ -1727,6 +1771,7 @@ pub struct DetachReport {
 /// A binding, type-erased.
 pub(crate) trait Bound: Send + Sync {
     fn start(&mut self, mgr: &'static Manager, s: &Sleepable) -> Result<(), AttachError>;
+    fn rescan(&mut self, mgr: &'static Manager, s: &Sleepable) -> Result<(), Errno>;
     fn may_detach(&self) -> Result<(), Busy>;
     /// Children created by `start` (detached first).
     fn children(&self) -> Vec<DeviceId>;
@@ -1762,6 +1807,19 @@ impl<D: Driver> Bound for Binding<D> {
         // shared reference while the context holds the binding's other
         // fields mutably (sources, ledger), which do not contain it.
         unsafe { &*d }.start(&mut cx)
+    }
+
+    fn rescan(&mut self, mgr: &'static Manager, s: &Sleepable) -> Result<(), Errno> {
+        let d: *const D = self.driver.expect("instance").as_ptr();
+        let mut cx = StartCx {
+            binding: self,
+            mgr,
+            s,
+        };
+        // SAFETY: as in `start`: the instance lives until detach, which
+        // needs the binding this borrows, and the context's fields do not
+        // contain it.
+        unsafe { &*d }.rescan(&mut cx)
     }
 
     fn may_detach(&self) -> Result<(), Busy> {

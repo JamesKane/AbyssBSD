@@ -25,6 +25,7 @@
 
 extern crate alloc;
 
+mod child;
 mod confighook;
 pub mod devnode;
 pub mod driver;
@@ -46,6 +47,7 @@ pub mod space;
 mod sysctl;
 pub mod types;
 
+pub use child::ChildOps;
 pub use devnode::DevNode;
 pub use driver::{
     AttachCx, DetachReport, Driver, DriverDecl, Hint, IoGrant, IrqLine, Ledger, MmioGrant, StartCx,

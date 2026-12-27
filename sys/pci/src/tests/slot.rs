@@ -76,6 +76,11 @@ fn at(bus: u8) -> PciAddress {
 /// of which each may be missing by now; whether it is there; and how it
 /// stops.
 fn stops(ports: &[Option<Says>], there: bool) -> bool {
+    function(ports, there).quiesce().is_ok()
+}
+
+/// The function [`stops`] is about.
+fn function(ports: &[Option<Says>], there: bool) -> PciChild {
     let cfg: &'static Machine = Box::leak(Box::new(Machine(Mutex::new(BTreeMap::new()))));
     let below = |port, depth| {
         Arc::new(PciBusData {
@@ -108,13 +113,28 @@ fn stops(ports: &[Option<Says>], there: bool) -> bool {
         let regs = BTreeMap::from([(COMMAND, u32::from(CMD_BUS_MASTER))]);
         cfg.0.lock().unwrap().insert(addr.bus, regs);
     }
-    let child = PciChild {
+    PciChild {
         vpd: sync::Once::new(),
         cfg,
         function,
         bus,
+    }
+}
+
+#[test]
+fn a_function_is_gone_only_if_it_is_silent_and_its_port_says_so() {
+    use ::bus::ChildOps;
+    let port = |up| {
+        Some(Says {
+            kind: ROOT_PORT,
+            slot: Some(up),
+            link: Some(up),
+        })
     };
-    child.quiesce().is_ok()
+    assert!(!function(&[port(false)], false).present());
+    assert!(function(&[port(false)], true).present());
+    assert!(function(&[port(true)], false).present());
+    assert!(function(&[], false).present());
 }
 
 #[test]

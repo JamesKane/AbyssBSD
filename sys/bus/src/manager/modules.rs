@@ -216,6 +216,7 @@ impl Manager {
                 };
                 match n.state {
                     NodeState::Attaching | NodeState::Detaching(_) => changing = true,
+                    NodeState::Attached if n.in_use => changing = true,
                     NodeState::Attached => {
                         refused |= n.binding.as_ref().is_some_and(|b| b.may_detach().is_err());
                         attached.push(id);

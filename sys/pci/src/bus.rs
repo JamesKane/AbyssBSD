@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx, StopReason,
 };
@@ -557,6 +558,17 @@ impl bus::Quiesce for PciChild {
     }
 }
 
+impl bus::ChildOps for PciChild {
+    fn present(&self) -> bool {
+        // One that answers is there, whatever the port says of its link.
+        self.read16(COMMAND) != u16::MAX || !crate::slot::is_cut_off(&self.bus)
+    }
+
+    fn deleted(&self) {
+        crate::user::remove(self.function.addr);
+    }
+}
+
 /// `pciN`.
 #[derive(Debug)]
 pub struct PciBus {
@@ -601,6 +613,46 @@ fn acpi_path(data: &PciBusData, a: PciAddress) -> Option<String> {
         .map(|(_, p)| p.clone())
 }
 
+impl PciBus {
+    /// The highest slot to look at.
+    fn last_slot(&self) -> u8 {
+        let port = self.data.port.as_ref();
+        port.map_or(crate::enumerate::SLOT_MAX, |p| p.last_slot())
+    }
+
+    /// Adds function `f` as a child.
+    fn add(&self, cx: &mut StartCx<'_, Self>, mut f: Function) {
+        // From here on a memory BAR is at its CPU address.
+        f.bars.retain_mut(|b| {
+            if b.kind == BarKind::Io {
+                return true;
+            }
+            let cpu = cpu_address(&self.data.apertures, b.base, b.size);
+            b.base = cpu.unwrap_or(0);
+            cpu.is_some()
+        });
+        let res = resources(&f, &self.data);
+        let path = acpi_path(&self.data, f.addr);
+        let ident = Ident::Pci(f.header.ident, f.addr, path);
+        let express = crate::requester::express_type(self.data.cfg, f.addr, &f.caps);
+        let rid = self.data.upstream.requester(f.addr, express.is_some());
+        let child = Arc::new(PciChild {
+            cfg: self.data.cfg,
+            function: f,
+            bus: Arc::clone(&self.data),
+            vpd: sync::Once::new(),
+        });
+        let id = cx.add_child(ident, Some(Arc::clone(&child) as _), res);
+        crate::user::add(id, Arc::clone(&child));
+        cx.set_quiesce_hook(id, Arc::clone(&child) as _);
+        cx.set_child_ops(id, Arc::clone(&child) as _);
+        if let Some(rid) = rid {
+            cx.set_requester_id(id, rid);
+            cx.set_requester_hook(id, child);
+        }
+    }
+}
+
 impl Driver for PciBus {
     const NAME: &'static str = "pci";
     const IDS: Ids = Ids::PciBus;
@@ -638,39 +690,45 @@ impl Driver for PciBus {
         );
         let n = u64::from(self.bus);
         cx.hold(kind, (n, n), None);
-        let slots = self
-            .data
-            .port
-            .as_ref()
-            .map_or(crate::enumerate::SLOT_MAX, |p| p.last_slot());
-        for mut f in scan(self.data.cfg, self.domain, self.bus, slots, self.data.depth) {
-            // From here on a memory BAR is at its CPU address.
-            f.bars.retain_mut(|b| {
-                if b.kind == BarKind::Io {
-                    return true;
-                }
-                let cpu = cpu_address(&self.data.apertures, b.base, b.size);
-                b.base = cpu.unwrap_or(0);
-                cpu.is_some()
-            });
-            let res = resources(&f, &self.data);
-            let path = acpi_path(&self.data, f.addr);
-            let ident = Ident::Pci(f.header.ident, f.addr, path);
-            let express = crate::requester::express_type(self.data.cfg, f.addr, &f.caps);
-            let rid = self.data.upstream.requester(f.addr, express.is_some());
-            let child = Arc::new(PciChild {
-                cfg: self.data.cfg,
-                function: f,
-                bus: Arc::clone(&self.data),
-                vpd: sync::Once::new(),
-            });
-            let id = cx.add_child(ident, Some(Arc::clone(&child) as _), res);
-            crate::user::add(id, Arc::clone(&child));
-            cx.set_quiesce_hook(id, Arc::clone(&child) as _);
-            if let Some(rid) = rid {
-                cx.set_requester_id(id, rid);
-                cx.set_requester_hook(id, child);
+        let slots = self.last_slot();
+        for f in scan(self.data.cfg, self.domain, self.bus, slots, self.data.depth) {
+            self.add(cx, f);
+        }
+        Ok(())
+    }
+
+    /// `pci_rescan_method`: a function at an address the bus has a child
+    /// for is that child, whatever it is now.
+    fn rescan(&self, cx: &mut StartCx<'_, Self>) -> Result<(), Errno> {
+        let children: Vec<_> = cx
+            .children()
+            .into_iter()
+            .filter_map(|(id, ident)| match ident {
+                Ident::Pci(_, a, _) => Some((id, a)),
+                _ => None,
+            })
+            .collect();
+        let known: Vec<_> = children.iter().map(|&(_, a)| a).collect();
+        let (data, slots) = (&self.data, self.last_slot());
+        let found =
+            crate::enumerate::rescan(data.cfg, self.domain, self.bus, slots, data.depth, &known);
+        for (id, a) in children {
+            if !found.kept.contains(&a) {
+                cx.remove_child(id);
             }
+        }
+        for f in found.new {
+            if f.lacks_addresses() {
+                let a = f.addr;
+                bus::manager().log(format_args!(
+                    "pci{}: {}:{} has no addresses from the firmware and cannot be used",
+                    cx.unit(),
+                    a.slot,
+                    a.function
+                ));
+                continue;
+            }
+            self.add(cx, f);
         }
         Ok(())
     }

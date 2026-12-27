@@ -9,7 +9,7 @@
 //!   drops what it held. A device's nomatch event goes out once.
 //! - Each request answers with the error FreeBSD's `devctl2_ioctl` gives,
 //!   in its order. What the driver model has no operation for (suspend,
-//!   resume, rescan, reset) is answered as FreeBSD's bus methods answer
+//!   resume, reset) is answered as FreeBSD's bus methods answer
 //!   for a bus without one.
 //!
 //! Behavior reference: sys/kern/kern_devctl.c (the queue,
@@ -521,26 +521,31 @@ impl Manager {
         Ok(())
     }
 
-    /// `DEV_RESCAN`: no bus here rescans (`bus_null_rescan`).
+    /// `DEV_RESCAN`: the bus `id` looks for devices that came or went
+    /// ([`crate::Driver::rescan`]); returns once the new ones have attached
+    /// or failed to.
     ///
     /// # Errors
     ///
-    /// `ENXIO` if not attached, else `ENODEV`.
-    pub fn devctl_rescan(&self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
-        match self.state(id, s) {
-            Some(NodeState::Attached) => Err(Errno::ENODEV),
-            _ => Err(Errno::ENXIO),
+    /// `ENXIO` if not attached, `ENODEV` from a driver that does not rescan
+    /// (`bus_null_rescan`), else what the bus reports.
+    pub fn devctl_rescan(&'static self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
+        if self.state(id, s) != Some(NodeState::Attached) {
+            return Err(Errno::ENXIO);
         }
+        self.with_binding(id, s, |b| b.rescan(self, s))
+            .unwrap_or(Err(Errno::ENODEV))?;
+        self.wait_settled(id, s);
+        Ok(())
     }
 
     /// `DEV_DELETE`: takes the device (detached first) out of the tree.
-    /// Every bus here reports its children present (`root_child_present`),
-    /// so only a forced delete goes ahead.
+    /// Without `force`, only one its bus says has gone.
     ///
     /// # Errors
     ///
-    /// `EINVAL` for the root, `EBUSY` without `force` or while it attaches
-    /// or detaches, `ENXIO` for a device the kernel owns.
+    /// `EINVAL` for the root, `EBUSY` if it is there and not `force`, or while
+    /// it attaches or detaches, `ENXIO` for a device the kernel owns.
     pub fn devctl_delete(&self, id: DeviceId, force: bool, s: &Sleepable) -> Result<(), Errno> {
         let Some((state, ..)) = self.devctl_view(id, s) else {
             return Err(Errno::ENOENT);
@@ -548,7 +553,7 @@ impl Manager {
         if id == self.root() {
             return Err(Errno::EINVAL);
         }
-        if !force {
+        if !force && self.child_present(id, s) {
             return Err(Errno::EBUSY);
         }
         match state {

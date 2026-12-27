@@ -442,6 +442,7 @@ pub(crate) mod ktests {
             assert_eq!(ask(DEV_RESET, "vtrnd0", 2), Err(Errno::EINVAL));
             assert_eq!(ask(DEV_RESET, "vtrnd0", 0), Err(Errno::ENXIO));
             assert_eq!(ask(DEV_DELETE, "vtrnd0", 0), Err(Errno::EBUSY));
+            assert_eq!(ask(DEV_DELETE, &tname, 0), Err(Errno::EBUSY));
             assert_eq!(ask(DEV_DELETE, "root0", DEVF_FORCE_DELETE), Err(Errno::EINVAL));
             assert_eq!(ask(DEV_DETACH, "nexus0", DEVF_FORCE_DETACH), Err(Errno::ENXIO));
             assert_eq!(ask(DEV_FREEZE, "", 0), Ok(()));
@@ -483,6 +484,52 @@ pub(crate) mod ktests {
             assert_eq!(m.state(transport, &s), Some(bus::NodeState::Attached));
             assert!(crate::devices::find_named(m, &s, crate::devices::nexus(), "vtrnd0").is_some());
             assert_eq!(virtio_random::read(&s, &mut buf), Some(32));
+            let _ = m.take_events();
+        }
+    }
+
+    ktest! {
+        /// A PCI function deleted from the tree and `/dev/pci` comes back,
+        /// and works, once its bus is scanned again; the bus's other
+        /// functions stay as they are, as they do for a second scan.
+        fn devctl_rescan_finds_a_deleted_function() {
+            let s = cx();
+            let m = bus::manager();
+            let d2 = open(&s, b"devctl2").unwrap();
+            let ask = |req: u32, name: &str, flags: i32| d2.ioctl(&s, req, &mut devreq(name, flags));
+            let (transport, _) =
+                crate::devices::find_named(m, &s, crate::devices::nexus(), "vtrnd0").expect("vtrnd0");
+            let Some(bus::Ident::Pci(_, at, _)) = m.ident(transport, &s) else {
+                panic!("vtrnd0 is not on PCI");
+            };
+            let selector = format!("pci{}:{}:{}:{}", at.domain, at.bus, at.slot, at.function);
+            let parent = m.parent(transport, &s).unwrap();
+            let bus_name = m.nameunit(parent, &s).unwrap();
+            let listed = || pci::user::snapshot().1.iter().filter(|e| e.child.function.addr == at).count();
+            let others = || {
+                let mut c = m.children(parent, &s);
+                c.retain(|&c| m.lookup(&selector, &s) != Some(c));
+                c.into_iter().map(|c| (c, m.state(c, &s))).collect::<alloc::vec::Vec<_>>()
+            };
+            let before = others();
+            assert_eq!(listed(), 1);
+            // Nothing changed: nothing changes.
+            assert_eq!(ask(DEV_RESCAN, &bus_name, 0), Ok(()));
+            assert_eq!(m.state(transport, &s), Some(bus::NodeState::Attached));
+            for _ in 0..3 {
+                assert_eq!(ask(DEV_DELETE, &selector, DEVF_FORCE_DELETE), Ok(()));
+                assert_eq!(m.lookup(&selector, &s), None);
+                assert_eq!(listed(), 0);
+                assert_eq!(others(), before);
+                assert_eq!(ask(DEV_RESCAN, &bus_name, 0), Ok(()));
+                m.wait_idle(&s);
+                assert_eq!((listed(), others()), (1, before.clone()));
+                let back = m.lookup(&selector, &s).expect("the function again");
+                assert_eq!(m.state(back, &s), Some(bus::NodeState::Attached));
+                assert!(crate::devices::find_named(m, &s, crate::devices::nexus(), "vtrnd0").is_some());
+                let mut buf = [0u8; 32];
+                assert_eq!(virtio_random::read(&s, &mut buf), Some(32));
+            }
             let _ = m.take_events();
         }
     }

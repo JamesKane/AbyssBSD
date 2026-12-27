@@ -1247,3 +1247,30 @@ fn a_reset_that_resizes_a_window_leaves_it_where_it_was() {
     assert_eq!(c[0x208 / 4], 0x0000_0820);
     assert_eq!(c[1], 0x0000_0006);
 }
+
+#[test]
+fn a_rescan_reads_only_the_header_of_what_is_known() {
+    let fake = Fake::default();
+    let with_bar = |d: u16, header: u8, base: u32| {
+        let mut f = device(0x1af4, d, 0x01_00_00, header);
+        f.regs.insert(0x10, base);
+        f.bar_masks.insert(0x10, 0xffff_c000);
+        f
+    };
+    fake.add(0, 3, 0, with_bar(0x1042, 0x80, 0xfe00_0000));
+    fake.add(0, 3, 2, with_bar(0x1043, 0, 0xfe00_4000));
+    fake.add(0, 5, 0, with_bar(0x1044, 0, 0));
+    // Known: one that is still there, and one that has gone.
+    let known = [addr(0, 3, 0), addr(0, 4, 0)];
+    let r = crate::enumerate::rescan(&fake, 0, 0, 31, 0, &known);
+    assert_eq!(r.kept, [addr(0, 3, 0)]);
+    let new: Vec<_> = r
+        .new
+        .iter()
+        .map(|f| (f.addr, f.lacks_addresses()))
+        .collect();
+    assert_eq!(new, [(addr(0, 3, 2), false), (addr(0, 5, 0), true)]);
+    // Sizing a function turns its decoding off: not of one in use.
+    let writes = |s, f| fake.fns.borrow()[&(0, s, f)].command_writes;
+    assert_eq!((writes(3, 0), writes(3, 2)), (0, 2));
+}

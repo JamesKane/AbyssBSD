@@ -237,7 +237,7 @@ platform/cix/sky1/clk/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (C
 platform/cix/sky1/reset/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/acpi/src/opregion.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bufcache/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-sys/bus/src/driver.rs	5fb50ff4894bc6f5	15	eab87d92+	review agent (Claude Opus 5.6), reading only, one round; fixes by the lead, tested, not reviewed again
+sys/bus/src/driver.rs	c5eb7dd89701205f	16	2a1fc41b+	the change's author (Claude Opus 5.6), reading; tested
 sys/bus/src/gate.rs	4fceea3ee3724352	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/gpio.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/bus/src/i2c.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
