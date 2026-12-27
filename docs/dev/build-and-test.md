@@ -225,6 +225,7 @@ register dump, symbolized backtrace and exit status.
 | `x86_64-ivybridge` | Mac Pro stand-in: Ivy Bridge CPU, Apple SMBIOS strings, `asmc` ([Mac Pro](../hardware/macpro.md)) |
 | `<a>-tpm` | TPM 2.0 behind `swtpm` |
 | `<a>-virtio-gpu`, `x86_64-virtio-gpu-venus`, `aarch64-iommu-virtio-gpu` | `vtgpu`, with Venus or behind the SMMU |
+| `<a>-sdcard` | SD cards on two PCI controllers, one with descriptor DMA and one without: file systems, detach and attach, a card pulled out in use and put back |
 | `<a>-audio`, `<a>-audio-file`, `<a>-native`, `x86_64-uaudio`, `x86_64-uaudio-unplug`, `<a>-uaudio-aggregate` | HD Audio and USB audio; the `-file` and `-native` cases check the written WAV ([audio](../devices/audio.md)) |
 
 The reset and watchdog cases skip the user-memory tests (the file-system, USB-disk and user-program

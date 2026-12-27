@@ -1,0 +1,20 @@
+[package]
+name = "mmc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# A simulated card, for the tests of a controller's driver.
+sim = []
+
+[dependencies]
+bus = { path = "../bus" }
+sched = { path = "../sched" }
+storage = { path = "../storage" }
+sync = { path = "../sync" }
+vm = { path = "../vm" }
+
+[lints]
+workspace = true

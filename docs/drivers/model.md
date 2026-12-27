@@ -704,7 +704,7 @@ attached consumers, and the gate makes a mistake there fail safely.
 | `Clock` | enable, disable, round and set rate | `cx.clock(name)` |
 | `Reset` | assert, deassert, pulse (counted) | `cx.reset(name)` |
 | `PowerDomain` | vote a performance level; votes combine by maximum | `cx.power_domain(name)` |
-| `Gpio` | configure, get, set, release, the pins' interrupt domain. Pins are claimed exclusively unless every holder's descriptor says shared | `cx.gpio(i)`, `cx.gpio_interrupt(i)` (`_CRS` order) |
+| `Gpio` | configure, get, set, release, the pins' interrupt domain. Pins are claimed exclusively unless every holder's descriptor says shared | `cx.gpio(i)`, `cx.gpio_interrupt(i)` (`_CRS` order), `cx.pin_interrupt(..)` for a pin held as I/O |
 | `I2c` | FreeBSD `iic_msg` transfers (repeated START, one STOP), one at a time or under one hold; reset | `cx.i2c(i)` (`I2cSerialBusV2`) |
 | `Mailbox` | message registers and channel doorbells | `cx.mailbox(..)` (`_DSD mboxes`) |
 | `RegisterRegion` | lease a field subset of a shared block (§8.1) | `cx.region(name)` |

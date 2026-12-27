@@ -1629,6 +1629,23 @@ pub fn all() -> Vec<Arc<Disk>> {
 /// Publishes a disk, announces it as FreeBSD does, and publishes its GPT
 /// partitions. Call from the driver's `start`, ready for I/O.
 pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Arc<Disk> {
+    announce(&format!("{}{}", info.name, info.unit), &info);
+    publish_announced(s, info, queues)
+}
+
+/// The line `da` and its like print for a disk.
+fn announce(name: &str, info: &DiskInfo) {
+    let bytes = info.sectors.saturating_mul(u64::from(info.sector_size));
+    bus::manager().log(format_args!(
+        "{name}: {} ({} {} byte sectors)",
+        size_text(bytes),
+        info.sectors,
+        info.sector_size
+    ));
+}
+
+/// [`publish`] for a disk whose driver has announced it in words of its own (`mmcsd`).
+pub fn publish_announced(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Arc<Disk> {
     let name = format!("{}{}", info.name, info.unit);
     let device_stat = Stat::device(
         info.name,
@@ -1650,6 +1667,7 @@ pub fn publish_provider(
     queues: Arc<dyn DiskQueues>,
     tables: bool,
 ) -> Arc<Disk> {
+    announce(name, &info);
     publish_as(s, String::from(name), None, false, !tables, info, queues)
 }
 
@@ -1696,13 +1714,6 @@ fn publish_as(
             room: AtomicUsize::new(0),
         },
     });
-    bus::manager().log(format_args!(
-        "{}: {} ({} {} byte sectors)",
-        disk.name,
-        size_text(disk.bytes()),
-        disk.sectors(),
-        disk.sector_size
-    ));
     {
         let _list = LIST.lock(s);
         DISKS.lock().push(Arc::clone(&disk));

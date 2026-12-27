@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 acpi-platform = { path = "../../lib/firmware/acpi-platform" }
 ahci = { path = "../../drivers/block/ahci" }
+mmc = { path = "../../sys/mmc" }
+sdhci = { path = "../../drivers/block/sdhci" }
 apei = { path = "../../drivers/monitoring/apei" }
 acpi = { path = "../../sys/acpi" }
 bus = { path = "../../sys/bus" }

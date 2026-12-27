@@ -631,6 +631,29 @@ const LOWMEM_DISK: u64 = 1536 << 20;
 /// the case's disks by its size).
 const ZFS_BLANK_DISK: u64 = 192 << 20;
 
+/// Two SD card controllers with a card each: one as it comes, whose card is
+/// pulled out and put back, and one that says it has no descriptor DMA, so
+/// that data goes through its port.
+fn sd_cards(disk: &std::path::Path, devices: &mut Vec<String>) -> Result<()> {
+    let first = crate::qemu::sd_card(disk);
+    let second = disk.with_extension("sdcard1");
+    for (i, (img, mib, caps)) in [(first, 64, ""), (second, 32, ",capareg=0x057034b4")]
+        .into_iter()
+        .enumerate()
+    {
+        std::fs::File::create(&img)?.set_len(mib << 20)?;
+        devices.extend([
+            "-device".into(),
+            format!("sdhci-pci,id=sdhci{i}{caps}"),
+            "-drive".into(),
+            format!("if=none,id=sdcard{i},format=raw,file={}", img.display()),
+            "-device".into(),
+            format!("sd-card,drive=sdcard{i}"),
+        ]);
+    }
+    Ok(())
+}
+
 /// The `-kld` cases' disks: fresh copies of pools FreeBSD 15.1 made (`tests/corpus/zfs`: an
 /// ordinary one of 128 MiB, a `gzip` one of 160 MiB), and a blank one.
 fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<()> {
@@ -1750,6 +1773,43 @@ const BOOT_CASES: &[BootCase] = &[
         smbios_system: None,
         devices: &[],
     },
+    // SD cards on PCI controllers: file systems, and a card pulled out and put back.
+    BootCase {
+        name: "x86_64-sdcard",
+        vmm: Vmm::Qemu,
+        arch: Arch::X86_64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        cmdline: "abyss.test.sdcard=1 abyss.test.only=kernel::tests::user_memory::sd_card",
+        pass_status: 33,
+        expect: &["at mmc0 50.0MHz/4bit/65535-block", "sdcard: back in"],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &[],
+    },
+    BootCase {
+        name: "aarch64-sdcard",
+        vmm: Vmm::Qemu,
+        arch: Arch::Aarch64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        cmdline: "abyss.test.sdcard=1 abyss.test.only=kernel::tests::user_memory::sd_card",
+        pass_status: 0,
+        expect: &["at mmc0 50.0MHz/4bit/65535-block", "sdcard: back in"],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &[],
+    },
     // A5: two USB audio devices as one aggregate; each writes its own file.
     BootCase {
         name: "x86_64-uaudio-aggregate",
@@ -2527,6 +2587,9 @@ fn boot(
             "-device".into(),
             "virtio-blk-pci,drive=zfsreboot".into(),
         ]);
+    }
+    if case.cmdline.contains("abyss.test.sdcard=1") {
+        sd_cards(&disk, &mut devices)?;
     }
     // The low-memory cases' disk, sparse.
     if case.lowmem {
