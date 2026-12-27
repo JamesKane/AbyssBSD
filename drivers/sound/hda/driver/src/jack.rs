@@ -4,57 +4,130 @@
 //! looked at, and a change goes through the configuration, which moves the signal between
 //! speakers and headphones or picks the recording source, and tells `devd`.
 //!
-//! FreeBSD takes the pins' unsolicited responses where they have them and polls only the
-//! headphone redirection pin; this driver has no interrupt, so it polls every pin. The same
-//! thread reads the general purpose pins' registers for `dev.hdaa.N.gpio_state` and the others,
-//! so those values are as old as one round.
+//! A pin says so itself where it can, by an unsolicited response; the headphone redirection pin
+//! is polled where it cannot. On a controller that is polled every pin is. The same thread reads
+//! the general purpose pins' registers for `dev.hdaa.N.gpio_state` and the others: each look at
+//! one of those has them read again for the next.
 //!
 //! Behavior reference: sys/dev/sound/pci/hda/hdaa.c (15.1).
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
 
-use hda::afg::{Dir, Presence};
+use hda::afg::{Dir, JackSense, Presence};
 use hda::stream;
 use sched::Sleepable;
 
 use crate::codec::Group;
 
-/// How often the pins are looked at.
+/// How often the pins that are polled are looked at.
 const POLL_NS: u64 = 250_000_000;
 /// The first look waits for the sound devices to attach.
 const FIRST_NS: u64 = 100_000_000;
 
-fn pause(s: &Sleepable, g: &Group, ns: u64) {
-    let _ = bus::manager().wait_timeout(s, &g.wake, &mut || g.quit.load(Ordering::Acquire), ns);
+/// A pin that is watched, and the tag it reports changes with.
+struct Watched {
+    jack: JackSense,
+    tag: Option<u8>,
+}
+
+impl Watched {
+    /// Has the pin report its changes, if it can and the controller would hear of them.
+    fn start(s: &Sleepable, g: &Group, jack: JackSense, heard: bool) -> Self {
+        let tag = if heard && jack.unsolicited {
+            g.link.take_tag(jack.nid)
+        } else {
+            None
+        };
+        if tag.is_some() {
+            let _ = g
+                .link
+                .command(s, stream::set_unsolicited(g.link.cad, jack.nid, tag));
+        }
+        Self { jack, tag }
+    }
+
+    fn stop(&self, s: &Sleepable, g: &Group) {
+        if let Some(tag) = self.tag {
+            let _ = g
+                .link
+                .command(s, stream::set_unsolicited(g.link.cad, self.jack.nid, None));
+            g.link.return_tag(tag);
+        }
+    }
+
+    /// Its change matters, and only looking finds it.
+    const fn silent(&self) -> bool {
+        self.tag.is_none() && self.jack.redirects
+    }
 }
 
 pub(crate) fn run(s: &Sleepable, g: &Arc<Group>, unit: u32) {
-    let pins = g.config.lock().jack_sense_candidates();
+    let jacks = g.config.lock().jack_sense_candidates();
     let gpio = g.gpio.lock().any();
-    if pins.is_empty() && !gpio {
+    let Some(ctlr) = g.link.controller() else {
+        return;
+    };
+    if jacks.is_empty() && !gpio {
         return;
     }
-    pause(s, g, FIRST_NS);
-    let cad = g.link.cad;
-    while !g.quit.load(Ordering::Acquire) {
+    let ear = &g.ear;
+    let quit = || g.quit.load(Ordering::Acquire);
+    if bus::manager().wait_timeout(s, &ear.wake, &mut || quit(), FIRST_NS) {
+        return;
+    }
+    ctlr.listen(ear);
+    let heard = ctlr.interrupts();
+    let pins: Vec<Watched> = jacks
+        .into_iter()
+        .map(|jack| Watched::start(s, g, jack, heard))
+        .collect();
+    // The first look is at every pin; later ones at those that spoke, and by the clock at those
+    // that are polled.
+    let (mut first, mut due) = (true, true);
+    while !quit() {
+        if ear.arrived.swap(false, Ordering::AcqRel) {
+            ctlr.flush(s);
+        }
+        let news = ear.heard.swap(0, Ordering::AcqRel);
+        let polling = ctlr.polling();
         // The general purpose pins `sysctl` shows are read here, where a codec command may wait.
-        if gpio {
+        if gpio && (g.gpio_asked.swap(false, Ordering::AcqRel) || due && polling) {
             *g.gpio.lock() = crate::tree::Gpio::read(s, &g.link, g.nid);
         }
-        for jack in &pins {
-            let Some(sense) = g.link.command(s, stream::get_pin_sense(cad, jack.nid)) else {
-                continue;
-            };
-            let change = g
-                .config
-                .lock()
-                .presence(jack.nid, sense & stream::SENSE_PRESENCE != 0);
-            if let Some(p) = change {
-                changed(s, g, unit, &p, sense);
+        for pin in &pins {
+            let spoke = pin.tag.is_some_and(|t| news & (1 << t) != 0);
+            if first || spoke || due && (polling || pin.silent()) {
+                look(s, g, unit, pin.jack.nid);
             }
         }
-        pause(s, g, POLL_NS);
+        first = false;
+        let mut news = || quit() || ear.news() || g.gpio_asked.load(Ordering::Acquire);
+        due = if polling || pins.iter().any(Watched::silent) {
+            !bus::manager().wait_timeout(s, &ear.wake, &mut news, POLL_NS)
+        } else {
+            ear.wake.wait_until(s, news);
+            false
+        };
+    }
+    ctlr.unlisten(ear);
+    for pin in &pins {
+        pin.stop(s, g);
+    }
+}
+
+/// Looks at pin `nid`, and carries out what has changed.
+fn look(s: &Sleepable, g: &Group, unit: u32, nid: u8) {
+    let Some(sense) = g.link.command(s, stream::get_pin_sense(g.link.cad, nid)) else {
+        return;
+    };
+    let change = g
+        .config
+        .lock()
+        .presence(nid, sense & stream::SENSE_PRESENCE != 0);
+    if let Some(p) = change {
+        changed(s, g, unit, &p, sense);
     }
 }
 

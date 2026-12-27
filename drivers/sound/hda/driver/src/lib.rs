@@ -4,8 +4,7 @@
 //! `hdaa` (the codec's audio function group). `hdac` attaches on PCI, and on
 //! ACPI for the CIX Sky1's controller.
 //!
-//! This is the controller and the codec's graph. Streams, the mixer and the
-//! `pcm` devices wait for the sound engine (docs/devices/audio.md §7.2).
+//! docs/devices/audio.md §7.2 describes it.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -16,6 +15,7 @@ mod audio;
 mod codec;
 mod commit;
 mod controller;
+mod events;
 mod jack;
 mod names;
 mod sky1;

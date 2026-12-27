@@ -10,6 +10,7 @@ acpi = { path = "../../../../sys/acpi" }
 bus = { path = "../../../../sys/bus" }
 devtree = { path = "../../../../lib/firmware/devtree" }
 hda = { path = "../hw" }
+irq = { path = "../../../../sys/irq" }
 pcm = { path = "../../../../lib/pcm" }
 sound = { path = "../../../../sys/sound" }
 pci = { path = "../../../../sys/pci" }

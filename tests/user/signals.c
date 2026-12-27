@@ -277,9 +277,11 @@ children(void)
 		kill(getpid(), SIGTERM);
 		_exit(99);
 	}
+	/* Not collected yet: that takes back a SIGCHLD not yet delivered. */
+	CHECK(waitid(P_PID, pid, NULL, WEXITED | WNOWAIT) == 0);
+	CHECK(hits >= 1);
 	CHECK(waitpid(pid, &st, 0) == pid);
 	CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
-	CHECK(hits >= 1);
 
 	/* 8 bits of the exit code reach waitpid, all of them siginfo. */
 	{

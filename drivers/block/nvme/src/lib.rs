@@ -3,7 +3,7 @@
 //! (FreeBSD 15's default, `hw.nvme.use_nvd=0`).
 //!
 //! - Attach resets the controller, brings up the admin queue, and runs
-//!   admin commands synchronously, polling the admin completion queue:
+//!   admin commands one at a time (`admin.rs`):
 //!   identify, the number of I/O queues, and one completion and
 //!   submission queue pair per CPU (as many as the controller and the
 //!   MSI-X vectors allow; one pair on INTx).
@@ -27,6 +27,8 @@
 //!   counting a retry (`nvme_io_qpair_enable`); a request out of retries
 //!   fails with `EIO`. A reset that fails fails the controller: what it
 //!   held fails with `EIO`, and its namespaces are withdrawn (`ENXIO`).
+//!   An admin command that times out has the watchdog reset the controller
+//!   too, and ends aborted.
 //! - Stop stops the watchdog, withdraws the namespaces, shuts the
 //!   controller down normally, disables it, and fails what it still held.
 //! - Its namespaces' disks, nodes, and CAM bus come from a configuration
@@ -51,6 +53,7 @@
 
 extern crate alloc;
 
+mod admin;
 mod dump;
 pub mod fault;
 mod pass;
@@ -70,6 +73,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering, 
 
 use abi::errno::Errno;
 use abi::sysctl::{ctlflag, ctltype};
+use admin::{ADMIN_FAILED, Admin, AdminQueue};
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, MmioGrant, StartCx, StopCx,
     StopReason,
@@ -159,8 +163,6 @@ const MAX_TRANSFER: usize = 1024 * 1024;
 /// size divides a page.
 const PRP_LIST: usize = MAX_TRANSFER / PAGE * 8;
 const _: () = assert!(PAGE.is_multiple_of(PRP_LIST));
-/// A polled admin command that never completes, or a controller gone.
-const ADMIN_FAILED: Status = 0xffff;
 
 static QUEUE_LOCK: LockClass = LockClass::new("nvme queue", 500);
 /// Outside everything the configuration hook takes (publishing a disk
@@ -311,9 +313,10 @@ struct Regs {
     /// `INTMC`) holds while either is served.
     intx: bool,
     /// Holders of that mask: the interrupt thread while it reaps
-    /// (`nvme_ctrlr_shared_handler`), a polled admin command until its
-    /// completion is taken, and attach until it is done. The controller is
-    /// unmasked when the last lets go.
+    /// (`nvme_ctrlr_shared_handler`), attach until it is done, and a reset
+    /// from before the I/O queue is disabled, whose completions nobody
+    /// then takes, until it is enabled again. The controller is unmasked
+    /// when the last lets go.
     masks: SpinLock<u32>,
 }
 
@@ -572,10 +575,18 @@ struct Watch {
     /// when it finds nothing outstanding.
     armed: AtomicBool,
     stopping: AtomicBool,
+    /// An admin command timed out: the controller is to be reset. Set and
+    /// cleared under the admin lock.
+    reset_wanted: AtomicBool,
+    /// Resets done, whichever way they ended; `settled` is woken for each.
+    resets: AtomicU32,
+    settled: WaitQueue,
 }
 
 /// What the sysctls read and set.
 struct Knobs {
+    /// The admin queue's. `retries` stays 0: its commands are not sent again.
+    admin: Arc<QueueStats>,
     /// Per I/O queue.
     stats: Vec<QueueStats>,
     /// `dev.nvme.N.timeout_period`, seconds.
@@ -585,6 +596,11 @@ struct Knobs {
 }
 
 impl Knobs {
+    /// The counters of I/O queue `i`, or of the admin queue.
+    fn queue(&self, i: Option<usize>) -> &QueueStats {
+        i.map_or(&self.admin, |i| &self.stats[i])
+    }
+
     /// `admin_timeout_period`, or `timeout_period`.
     fn period(&self, admin: bool) -> &AtomicU32 {
         if admin {
@@ -620,6 +636,7 @@ pub struct Controller {
     max_transfer: usize,
     disks: SpinLock<Vec<Arc<Disk>>>,
     admin: Mutex<Admin>,
+    admin_queue: Arc<AdminQueue>,
     /// Identify data, for the admin commands.
     identify: DmaCoherent<u8>,
     /// The identify controller data attach read (`cdata`).
@@ -702,7 +719,35 @@ impl Controller {
     }
 
     fn admin_timeout_ms(&self) -> u64 {
-        u64::from(self.knobs.admin_timeout_period.load(Ordering::Relaxed)) * 1000
+        fault::admin_timeout_ms(self.unit).unwrap_or_else(|| {
+            u64::from(self.knobs.admin_timeout_period.load(Ordering::Relaxed)) * 1000
+        })
+    }
+
+    /// Runs an admin command on the running controller. One that never
+    /// completes has the watchdog reset the controller once `admin` is let
+    /// go ([`Controller::wait_reset`]).
+    fn admin_command(&self, s: &Sleepable, admin: &mut Admin, c: &Command) -> Result<u32, Status> {
+        let r = admin.run(&self.regs, s, c, self.admin_timeout_ms());
+        if core::mem::take(&mut admin.missed) && !self.isr_warned.swap(true, Ordering::Relaxed) {
+            self.log(format_args!("System interrupt issues?"));
+        }
+        if r == Err(ADMIN_FAILED) {
+            self.watch.reset_wanted.store(true, Ordering::Release);
+            self.watch.queue.wake_all();
+        }
+        r
+    }
+
+    /// Waits for the reset after the first `seen`, which someone has asked
+    /// for. Whether the controller was reset, and so has let go of
+    /// everything it was given: false if that failed, or the driver stops.
+    fn wait_reset(&self, s: &Sleepable, seen: u32) -> bool {
+        let w = &self.watch;
+        let done = || w.resets.load(Ordering::Acquire) != seen;
+        w.settled
+            .wait_until(s, || done() || w.stopping.load(Ordering::Acquire));
+        done() && !self.failed.load(Ordering::Acquire)
     }
 
     /// The I/O timeout in nanoseconds.
@@ -951,7 +996,7 @@ impl Controller {
 
     /// Disables and enables the controller, with the admin queue reset
     /// (`nvme_ctrlr_hw_reset`). Fails if it is gone or never ready.
-    fn hw_reset(&self, s: &Sleepable, admin: &mut Admin) -> Result<(), ()> {
+    fn hw_reset(&self, s: &Sleepable) -> Result<(), ()> {
         let regs = &self.regs;
         // `nvme_ctrlr_disable`: EN and RDY must agree before EN changes.
         let cc = regs.mmio.read32(reg::CC);
@@ -967,9 +1012,8 @@ impl Controller {
         }
         self.wait_ready(s, false)?;
         // `nvme_ctrlr_enable`, with the admin queue as new.
-        admin.rings.reset();
-        regs.set_admin(&admin.rings);
-        // Masked while admin commands are polled (INTx, MSI).
+        self.admin_queue.hand_over(regs);
+        // Masked while the I/O queues are disabled (INTx, MSI).
         regs.mmio.write32(reg::INTMS, u32::MAX);
         regs.mmio.write32(reg::CC, CC_EN | CC_ENTRIES);
         self.wait_ready(s, true)?;
@@ -1175,9 +1219,12 @@ impl Controller {
     /// (`nvme_ctrlr_reset_task`), or fails it.
     fn reset(&self, s: &Sleepable) {
         let mut admin = self.admin.lock(s);
+        self.watch.reset_wanted.store(false, Ordering::Release);
         self.devctl_log("RESET", "event=\"start\"");
+        self.admin_queue.set_interrupts(false);
+        self.regs.mask();
         self.disable_queues(s);
-        let ok = match self.hw_reset(s, &mut admin) {
+        let ok = match self.hw_reset(s) {
             Ok(()) => {
                 self.devctl_log("RESET", "event=\"success\"");
                 match self.restart(s, &mut admin) {
@@ -1193,15 +1240,25 @@ impl Controller {
                 false
             }
         };
+        if ok {
+            self.admin_queue.set_interrupts(true);
+        } else {
+            // Before another command can be sent.
+            self.failed.store(true, Ordering::Release);
+        }
         // The disks' locks come before the admin lock.
         drop(admin);
         if ok {
             for q in 0..self.queues.len() {
                 self.enable_queue(s, q);
             }
+            // A controller that failed stays masked.
+            self.regs.unmask();
         } else {
             self.fail(s);
         }
+        self.watch.resets.fetch_add(1, Ordering::AcqRel);
+        self.watch.settled.wake_all();
     }
 }
 
@@ -1361,66 +1418,9 @@ impl DiskQueues for NsQueues {
     }
 }
 
-/// The admin queue: polled, one command at a time.
-struct Admin {
-    rings: Rings,
-    next_cid: u16,
-}
-
 /// Sleeps `ms` milliseconds.
 fn sleep_ms(s: &Sleepable, ms: u64) {
     bus::manager().sleep_ms(s, ms);
-}
-
-impl Admin {
-    /// Runs `c` and waits for its completion, at most `timeout_ms`: dword
-    /// 0, or the status ([`ADMIN_FAILED`] if it never completed or the
-    /// controller is gone).
-    fn run(
-        &mut self,
-        regs: &Regs,
-        s: &Sleepable,
-        c: &Command,
-        timeout_ms: u64,
-    ) -> Result<u32, Status> {
-        // Under INTx the admin completion would hold the input the I/O
-        // queue shares until it is polled: masked until then.
-        regs.mask();
-        let r = self.poll(regs, s, c, timeout_ms);
-        regs.unmask();
-        r
-    }
-
-    fn poll(
-        &mut self,
-        regs: &Regs,
-        s: &Sleepable,
-        c: &Command,
-        timeout_ms: u64,
-    ) -> Result<u32, Status> {
-        let cid = self.next_cid;
-        self.next_cid = self.next_cid.wrapping_add(1);
-        self.rings.push(c, cid);
-        regs.sq_doorbell(0, self.rings.tail);
-        for _ in 0..timeout_ms.max(1) {
-            if let Some(cpl) = self.rings.pop() {
-                regs.cq_doorbell(0, self.rings.head);
-                if cpl.cid != cid {
-                    continue;
-                }
-                return if cpl.status == 0 {
-                    Ok(cpl.dw0)
-                } else {
-                    Err(cpl.status)
-                };
-            }
-            if regs.csts() == GONE {
-                break;
-            }
-            sleep_ms(s, 1);
-        }
-        Err(ADMIN_FAILED)
-    }
 }
 
 /// Turns off a controller: after an attach that failed once it was
@@ -1546,6 +1546,10 @@ fn completions(d: &Nvme, vector: usize, s: &Sleepable) {
     }
     // `nvme_ctrlr_shared_handler`: under INTx, masked while reaping.
     ctrl.regs.mask();
+    // The admin queue is on the first.
+    if vector == 0 {
+        ctrl.admin_queue.interrupt(&ctrl.regs);
+    }
     for q in 0..ctrl.queues.len() {
         if ctrl.vectors[q] != vector {
             continue;
@@ -1558,21 +1562,28 @@ fn completions(d: &Nvme, vector: usize, s: &Sleepable) {
 }
 
 /// The watchdog thread: every half second while commands are
-/// outstanding, [`Controller::timeout`]; asleep otherwise.
+/// outstanding, [`Controller::timeout`]; asleep otherwise. It also does the
+/// reset an admin command asks for.
 fn watchdog(ctrl: &Controller, s: &Sleepable) {
     let w = &ctrl.watch;
     // Acquire: pairs with stop's release.
     let stopping = || w.stopping.load(Ordering::Acquire);
+    let wanted = || w.reset_wanted.load(Ordering::Acquire);
     loop {
-        w.queue
-            .wait_until(s, || w.armed.load(Ordering::Relaxed) || stopping());
+        w.queue.wait_until(s, || {
+            w.armed.load(Ordering::Relaxed) || wanted() || stopping()
+        });
+        if !wanted() && !stopping() {
+            let mut now = || wanted() || stopping();
+            bus::manager().wait_timeout(s, &w.queue, &mut now, timeout::CHECK_NS);
+        }
         if stopping() {
             return;
         }
-        let mut stop = stopping;
-        bus::manager().wait_timeout(s, &w.queue, &mut stop, timeout::CHECK_NS);
-        if stopping() {
-            return;
+        if wanted() {
+            ctrl.log(format_args!("Resetting controller due to a timeout."));
+            ctrl.reset(s);
+            continue;
         }
         ctrl.timeout(s);
     }
@@ -1660,52 +1671,69 @@ impl Nvme {
                     ctltype::S64,
                     "IU",
                     Value::S64(Box::new(move || {
-                        c.stats.iter().map(|q| read(field(q))).sum()
+                        core::iter::once(&*c.admin)
+                            .chain(&c.stats)
+                            .map(|q| read(field(q)))
+                            .sum()
                     })),
                 );
             }
-            let Ok(ioq) = t.add_node(node, Number::Auto, "ioq", "I/O Queues") else {
-                return;
-            };
-            for i in 0..self.ctrl.queues.len() {
-                let Ok(qn) = t.add_node(ioq, Number::Auto, &format!("{i}"), "IO Queue") else {
-                    continue;
-                };
-                let entries = self.ctrl.knobs.stats[i].entries;
-                let _ = t.add_value(
-                    qn,
-                    Number::Auto,
-                    "num_entries",
-                    "Number of entries in hardware queue",
-                    Value::Uint(Box::new(move || entries)),
-                );
-                let _ = t.add_value(
-                    qn,
-                    Number::Auto,
-                    "num_trackers",
-                    "Number of trackers pre-allocated for this queue pair",
-                    Value::Uint(Box::new(move || entries - 1)),
-                );
-                for (name, descr, field) in STATS {
-                    let c = Arc::clone(&self.ctrl.knobs);
+            // `nvme_sysctl_initialize_queue`.
+            let queue = |t: &mut sysctl::Tree, qn, trackers: u32, i: Option<usize>| {
+                let knobs = &self.ctrl.knobs;
+                let entries = knobs.queue(i).entries;
+                for (name, descr, v) in [
+                    (
+                        "num_entries",
+                        "Number of entries in hardware queue",
+                        entries,
+                    ),
+                    (
+                        "num_trackers",
+                        "Number of trackers pre-allocated for this queue pair",
+                        trackers,
+                    ),
+                ] {
                     let _ = t.add_value(
                         qn,
                         Number::Auto,
                         name,
                         descr,
-                        Value::S64(Box::new(move || read(field(&c.stats[i])))),
+                        Value::Uint(Box::new(move || v)),
                     );
                 }
-                let c = Arc::clone(&self.ctrl.knobs);
+                for (name, descr, field) in STATS {
+                    let c = Arc::clone(knobs);
+                    let _ = t.add_value(
+                        qn,
+                        Number::Auto,
+                        name,
+                        descr,
+                        Value::S64(Box::new(move || read(field(c.queue(i))))),
+                    );
+                }
+                let c = Arc::clone(knobs);
                 let _ = t.add_value(
                     qn,
                     Number::Auto,
                     "recovery",
                     "Current recovery state of the queue",
                     Value::Uint(Box::new(move || {
-                        c.stats[i].recovery.load(Ordering::Relaxed)
+                        c.queue(i).recovery.load(Ordering::Relaxed)
                     })),
                 );
+            };
+            if let Ok(qn) = t.add_node(node, Number::Auto, "adminq", "Admin Queue") {
+                queue(t, qn, 1, None);
+            }
+            let Ok(ioq) = t.add_node(node, Number::Auto, "ioq", "I/O Queues") else {
+                return;
+            };
+            for i in 0..self.ctrl.queues.len() {
+                let entries = self.ctrl.knobs.stats[i].entries;
+                if let Ok(qn) = t.add_node(ioq, Number::Auto, &format!("{i}"), "IO Queue") {
+                    queue(t, qn, entries - 1, Some(i));
+                }
             }
         });
     }
@@ -1776,9 +1804,9 @@ impl Driver for Nvme {
         // that failed, still has the addresses of queues that are gone.
         child.set_bus_master(true);
         let admin_entries = ADMIN_ENTRIES.min(mqes.saturating_add(1));
-        let rings = Rings::new(&rings_tag, admin_entries)?;
-        regs.set_admin(&rings);
-        // Interrupts stay masked while admin commands are polled.
+        let admin_queue = AdminQueue::new(cx.unit(), &rings_tag, admin_entries)?;
+        admin_queue.hand_over(&regs);
+        // Interrupts stay masked until there is a handler for them.
         regs.mmio.write32(reg::INTMS, u32::MAX);
         regs.mmio.write32(reg::CC, CC_EN | CC_ENTRIES);
         // From here a return with an error leaves the controller off, as
@@ -1800,7 +1828,7 @@ impl Driver for Nvme {
                 return Err(AttachError::Device("injected attach failure, left on"));
             }
         }
-        let mut admin = Admin { rings, next_cid: 0 };
+        let mut admin = Admin::new(&admin_queue);
 
         let identify = tag
             .coherent::<u8>(PAGE)
@@ -2000,6 +2028,7 @@ impl Driver for Nvme {
                 spare: AtomicU16::new(spare),
                 dump: SpinLock::new(None),
                 knobs: Arc::new(Knobs {
+                    admin: Arc::clone(&admin_queue.stats),
                     stats,
                     timeout_period: AtomicU32::new(io_period),
                     admin_timeout_period: AtomicU32::new(admin_period),
@@ -2008,6 +2037,7 @@ impl Driver for Nvme {
                 max_transfer,
                 disks: SpinLock::new(Vec::new()),
                 admin: Mutex::new(&ADMIN_LOCK, admin),
+                admin_queue,
                 identify,
                 cdata,
                 vs: version,
@@ -2023,6 +2053,9 @@ impl Driver for Nvme {
                     queue: WaitQueue::new(),
                     armed: AtomicBool::new(false),
                     stopping: AtomicBool::new(false),
+                    reset_wanted: AtomicBool::new(false),
+                    resets: AtomicU32::new(0),
+                    settled: WaitQueue::new(),
                 },
             }),
             unit,
@@ -2048,6 +2081,7 @@ impl Driver for Nvme {
                 .flatten();
             cx.interrupt_on(line, Some(filter), Some(completions), v, cpu)?;
         }
+        self.ctrl.admin_queue.set_interrupts(true);
         let ctrl = Arc::clone(&self.ctrl);
         let t = sched::Builder::new("nvme watchdog")
             .priority(sched::Priority::KERNEL)
@@ -2093,6 +2127,7 @@ impl Driver for Nvme {
         // Release: pairs with the watchdog's acquire.
         w.stopping.store(true, Ordering::Release);
         w.queue.wake_all();
+        w.settled.wake_all();
         let t = self.watchdog.lock().take();
         if let Some(t) = t {
             t.join(s);

@@ -14,6 +14,9 @@
  * it plays to all of them: the last one's write must fail with EBUSY and not wait, as FreeBSD's
  * does, and play again once another has closed.
  *
+ * The controller interrupts as blocks of a stream go by, and with dev.hdac.0.polling set plays as
+ * well without.
+ *
  * Exits 0 on success; prints what failed otherwise.
  */
 
@@ -266,6 +269,78 @@ all_streams(void)
 	printf("hda: a device with no stream left says busy\n");
 }
 
+/* The interrupts of the HD Audio controller, or -1 if it is not in the list. */
+static long
+interrupts(void)
+{
+	static char names[65536];
+	static unsigned long counts[8192];
+	size_t nlen = sizeof(names), clen = sizeof(counts), i;
+	const char *p;
+
+	if (sysctlbyname("hw.intrnames", names, &nlen, NULL, 0) != 0 ||
+	    sysctlbyname("hw.intrcnt", counts, &clen, NULL, 0) != 0)
+		return (-1);
+	for (p = names, i = 0; p < names + nlen && i < clen / sizeof(counts[0]);
+	    p += strlen(p) + 1, i++)
+		if (strstr(p, "hdac") != NULL)
+			return ((long)counts[i]);
+	return (-1);
+}
+
+/* The interrupts one second of silence takes. */
+static long
+interrupts_of_a_second(void)
+{
+	long before, after;
+	int fd, v;
+
+	fd = open("/dev/dsp0", O_WRONLY);
+	CHECK(fd >= 0, "open dsp0");
+	if (fd < 0)
+		return (-1);
+	v = AFMT_S16_LE;
+	CHECK(ioctl(fd, SNDCTL_DSP_SETFMT, &v) == 0, "format");
+	v = 2;
+	CHECK(ioctl(fd, SNDCTL_DSP_CHANNELS, &v) == 0, "channels");
+	v = RATE;
+	CHECK(ioctl(fd, SNDCTL_DSP_SPEED, &v) == 0, "speed");
+	before = interrupts();
+	CHECK(before >= 0, "hdac0 has no interrupt");
+	CHECK(silence(fd) == 0, "silence");
+	CHECK(ioctl(fd, SNDCTL_DSP_SYNC, 0) == 0, "sync");
+	after = interrupts();
+	close(fd);
+	return (after - before);
+}
+
+static void
+interrupt_or_poll(void)
+{
+	size_t len = sizeof(int);
+	long n;
+	int v = -1;
+
+	if (sysctlbyname("dev.hdac.0.polling", &v, &len, NULL, 0) != 0)
+		return;
+	CHECK(v == 0, "polling is %d", v);
+	n = interrupts_of_a_second();
+	/* One a block: at the least a few dozen, whatever the block. */
+	CHECK(n >= 30, "%ld interrupts in a second", n);
+	printf("hda: %ld interrupts in a second\n", n);
+	v = 2;
+	CHECK(sysctlbyname("dev.hdac.0.polling", NULL, NULL, &v, sizeof(v)) == -1 &&
+	    errno == EINVAL, "polling takes 0 and 1");
+	v = 1;
+	CHECK(sysctlbyname("dev.hdac.0.polling", NULL, NULL, &v, sizeof(v)) == 0, "set polling");
+	n = interrupts_of_a_second();
+	CHECK(n == 0, "%ld interrupts while polling", n);
+	v = 0;
+	CHECK(sysctlbyname("dev.hdac.0.polling", NULL, NULL, &v, sizeof(v)) == 0, "clear polling");
+	n = interrupts_of_a_second();
+	CHECK(n >= 30, "%ld interrupts in a second after polling", n);
+}
+
 int
 main(void)
 {
@@ -285,6 +360,7 @@ main(void)
 	if (has_input())
 		capture();
 	all_streams();
+	interrupt_or_poll();
 	if (failed != 0)
 		return (1);
 	printf("hda: ok\n");

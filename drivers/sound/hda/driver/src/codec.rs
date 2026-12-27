@@ -21,6 +21,7 @@ use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
 
 use crate::controller::Link;
+use crate::events::Ear;
 use crate::names;
 
 /// What `hdacc` hands the driver of a function group.
@@ -128,13 +129,16 @@ pub(crate) struct Group {
     pub(crate) function: Function,
     pub(crate) config: sync::SpinLock<Config>,
     pub(crate) sent: Mutex<crate::commit::Sent>,
-    /// The general purpose pins' registers, read again as the jack thread goes round.
+    /// The general purpose pins' registers, as the jack thread last read them, and whether
+    /// someone has looked at them since.
     pub(crate) gpio: sync::SpinLock<crate::tree::Gpio>,
+    pub(crate) gpio_asked: core::sync::atomic::AtomicBool,
     /// The sound devices that are attached, by their index in the configuration.
     pub(crate) pcms: sync::SpinLock<Vec<(usize, alloc::sync::Weak<sound::pcm::Pcm>)>>,
     /// The jack thread is to end.
     pub(crate) quit: core::sync::atomic::AtomicBool,
-    pub(crate) wake: sched::WaitQueue,
+    /// What wakes it.
+    pub(crate) ear: Arc<Ear>,
 }
 
 /// The groups attached, for [`tone_test`].
@@ -149,9 +153,18 @@ pub fn tone_test(s: &Sleepable, seconds: u32) -> Option<crate::tone::Report> {
 }
 
 /// `hdaaN`.
-#[derive(Debug)]
 pub(crate) struct Hdaa {
     group: Arc<Group>,
+    /// The jack thread, from start.
+    jacks: sync::SpinLock<Option<Arc<sched::Thread>>>,
+}
+
+impl core::fmt::Debug for Hdaa {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Hdaa")
+            .field("group", &self.group)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Driver for Hdaa {
@@ -195,12 +208,16 @@ impl Driver for Hdaa {
             config: sync::SpinLock::new(config),
             sent: Mutex::new(&SENT_LOCK, crate::commit::Sent::default()),
             gpio: sync::SpinLock::new(crate::tree::Gpio::read(s, &fg.link, fg.nid)),
+            gpio_asked: core::sync::atomic::AtomicBool::new(false),
             pcms: sync::SpinLock::new(Vec::new()),
             quit: core::sync::atomic::AtomicBool::new(false),
-            wake: sched::WaitQueue::new(),
+            ear: Ear::new(fg.link.cad),
         });
         GROUPS.lock().push(Arc::downgrade(&group));
-        Ok(Self { group })
+        Ok(Self {
+            group,
+            jacks: sync::SpinLock::new(None),
+        })
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
@@ -236,9 +253,10 @@ impl Driver for Hdaa {
         }
         // `hdaa_sense_init`: the jacks are looked at, and watched.
         let jacks = Arc::clone(&self.group);
-        let _ = sched::spawn("hda-jack", sched::Priority::KERNEL, move |s| {
+        let watch = sched::spawn("hda-jack", sched::Priority::KERNEL, move |s| {
             crate::jack::run(s, &jacks, unit);
         });
+        *self.jacks.lock() = watch.ok();
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {
                 return;
@@ -275,12 +293,16 @@ impl Driver for Hdaa {
         Ok(())
     }
 
-    fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {
-        // `hdaa_sense_deinit`: the thread ends within a period.
+    fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
+        // `hdaa_sense_deinit`, by the thread as it ends.
         self.group
             .quit
             .store(true, core::sync::atomic::Ordering::Release);
-        self.group.wake.wake_all();
+        self.group.ear.wake.wake_all();
+        let jacks = self.jacks.lock().take();
+        if let Some(t) = jacks {
+            t.join(cx.sleepable());
+        }
     }
 }
 

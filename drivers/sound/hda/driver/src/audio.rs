@@ -8,8 +8,9 @@
 //! writing what changed.
 //!
 //! The streams are fixed at 48 kHz, 16 bits, stereo, as FreeBSD's `hdaa` offers a codec that
-//! supports it; the engine's feeders convert for the programs. The position is the stream's link
-//! position (`LPIB`), polled, so there is no interrupt to take.
+//! supports it; the engine's feeders convert for the programs. The stream's interrupt wakes the
+//! thread at the end of each block, and the link position (`LPIB`) says how far the hardware is.
+//! On a controller that is polled the thread wakes by the clock.
 //!
 //! Behavior reference: sys/dev/sound/pci/hda/hdaa.c (15.1): `hdaa_pcm_attach`,
 //! `hdaa_channel_*`, `hdaa_audio_ctl_ossmixer_*`.
@@ -24,7 +25,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use bus::{AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason};
 use hda::stream;
 use pcm::format::{Format, SampleFormat};
-use sched::{Sleepable, WaitQueue};
+use sched::Sleepable;
 use sound::mixer::{Level, MixerSpec, NRDEVICES, VolumeModel};
 use sound::pcm::{HwSpec, MAX_CYCLE_FRAMES, MemoryFactory, MixerHook, Pcm, PcmConfig};
 use sound::ring::{Memory, VecMemory};
@@ -32,21 +33,27 @@ use vm::dma::{DmaCoherent, DmaConstraints, DmaTag};
 
 use crate::codec::Group;
 use crate::controller::{Dir, Stream};
+use crate::events::Signal;
 
 /// The rate, sample size and channels of the streams.
 const RATE: u32 = 48_000;
 const FRAME_BYTES: usize = 4;
 const CHANNELS: u8 = 2;
-/// Each stream's buffer: 4096 frames (85 ms) in four fragments.
+/// Each stream's buffer: 4096 frames (85 ms) in blocks of 256 (5.3 ms).
 const BUFFER_BYTES: usize = 4096 * FRAME_BYTES;
-const FRAGMENTS: usize = 4;
+const FRAGMENTS: usize = 16;
+#[allow(clippy::cast_possible_truncation, reason = "a small constant")]
+const BLOCK_FRAMES: u32 = (BUFFER_BYTES / FRAGMENTS / FRAME_BYTES) as u32;
 /// How far ahead of the hardware the output buffer is kept (40 ms).
 const LEAD_FRAMES: u64 = 1920;
-/// The thread's period while a stream runs, and while none does.
-const BUSY_NS: u64 = 4_000_000;
+/// How long the thread waits: polling a stream that runs, for the interrupt of one (which comes
+/// each block; a lost one costs no sound), and with none running.
+const POLL_NS: u64 = 4_000_000;
+const LOST_NS: u64 = 20_000_000;
 /// How far ahead of the hardware the first frame a pass writes is, in frames: the lead, less what
 /// the hardware played since the last pass.
-const OUTPUT_LATENCY: u32 = 1920 - 192;
+#[allow(clippy::cast_possible_truncation, reason = "a small constant")]
+const OUTPUT_LATENCY: u32 = LEAD_FRAMES as u32 - BLOCK_FRAMES;
 const IDLE_NS: u64 = 10_000_000;
 
 /// The converter one direction of a device streams through, and whether it is digital.
@@ -117,7 +124,7 @@ struct Device {
     /// The mute mask the amplifiers have.
     muted: AtomicU32,
     quit: AtomicBool,
-    wake: WaitQueue,
+    signal: Arc<Signal>,
 }
 
 impl Device {
@@ -297,7 +304,7 @@ fn service(
         && out.is_none()
         && let Some(side) = d.play
     {
-        match ctlr.open_stream(Dir::Out, BUFFER_BYTES, FRAGMENTS, format) {
+        match ctlr.open_stream(Dir::Out, BUFFER_BYTES, FRAGMENTS, format, Some(&d.signal)) {
             Ok(st) => {
                 d.converter_up(s, side, st.tag, format);
                 st.fill(0);
@@ -320,7 +327,7 @@ fn service(
         && inn.is_none()
         && let Some(side) = d.rec
     {
-        match ctlr.open_stream(Dir::In, BUFFER_BYTES, FRAGMENTS, format) {
+        match ctlr.open_stream(Dir::In, BUFFER_BYTES, FRAGMENTS, format, Some(&d.signal)) {
             Ok(st) => {
                 d.converter_up(s, side, st.tag, format);
                 st.fill(0);
@@ -463,10 +470,16 @@ fn run(s: &Sleepable, d: &Arc<Device>) {
         let busy = out.is_some() || inn.is_some();
         let _ = bus::manager().wait_timeout(
             s,
-            &d.wake,
-            &mut || d.quit.load(Ordering::Acquire),
-            if busy { BUSY_NS } else { IDLE_NS },
+            &d.signal.wake,
+            &mut || d.quit.load(Ordering::Acquire) || d.signal.fired.load(Ordering::Acquire),
+            match (busy, ctlr.polling()) {
+                (false, _) => IDLE_NS,
+                (true, true) => POLL_NS,
+                (true, false) => LOST_NS,
+            },
         );
+        // Before the position is read: a block that ends after this wakes it again.
+        d.signal.fired.store(false, Ordering::Release);
         d.mixer(s);
         service(s, d, &ctlr, &mut out, &mut inn, &mut sc);
     }
@@ -635,7 +648,6 @@ impl Driver for HdaPcm {
             mix_format: Format::new(SampleFormat::S16Le, 2),
             mix_rate: RATE,
             alias: None,
-            // Ours is a polled ring, not FreeBSD's 512 bytes with an interrupt per block.
             hw_buffer: (
                 u32::try_from(BUFFER_BYTES).unwrap_or(0),
                 u32::try_from(BUFFER_BYTES / FRAGMENTS).unwrap_or(0),
@@ -665,7 +677,7 @@ impl Driver for HdaPcm {
                 pending,
                 muted: AtomicU32::new(0),
                 quit: AtomicBool::new(false),
-                wake: WaitQueue::new(),
+                signal: Signal::new(),
             }),
             thread: sync::SpinLock::new(None),
         })
@@ -683,7 +695,7 @@ impl Driver for HdaPcm {
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         sound::registry::remove(cx.sleepable(), &self.dev.pcm);
         self.dev.quit.store(true, Ordering::Release);
-        self.dev.wake.wake_all();
+        self.dev.signal.wake.wake_all();
         // It ends within a period, and its streams with it.
         let t = self.thread.lock().take();
         if let Some(t) = t {
