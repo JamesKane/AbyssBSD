@@ -671,7 +671,7 @@ Apache-2.0.
    appears unlicensed on non-Apple hardware and ties development to Apple downloads. If ours: which sources
    (public docs, APSL/Apache headers, MIT), whether symbol lists observed from binaries or a Mac may be used, and
    how each file's origin is recorded. Depends on Q1. Precedent:
-   `desktop/otorongo/docs/adr/0002-licence.md`.
+   `desktop/otorongo/docs/dev/engineering.md` §2.
 10. **Reference applications** for D3–D7: redistributable or obtainable without the App Store; some Cocoa ones
     with source. The survey's order is the candidate list. OpenGL: Pool of Radiance (the smallest real game),
     Baldur's Gate: Enhanced Edition, Grim Fandango. Metal: Return to Monkey Island, Baldur's Gate 3, Divinity:

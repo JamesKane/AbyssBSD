@@ -309,7 +309,7 @@ stalls the default pipe, which is then reset. Fixture: `tests/corpus/x870e/usb/x
 | Engine | Host tests of `sys/sound` under a simulated device (underruns, rerouting with no lost or repeated sample, aggregate drift, native streams, taps) |
 | `sound(4)` face | `tests/user/sound.c`; the `sound` differential scenario (`mixer`, `sndctl`, `sndstat`); `soundreq` and `soundflow` against the corpus; FreeBSD's `sys/sound` under kyua (both guests load `snd_dummy` through `kld_list`) |
 | QEMU | `{x86_64,aarch64}-audio` (duplex codec, null back end: play, configure, read capture); `-audio-file` (the WAV QEMU writes must hold a marker and 38,400 exact frames of 1 kHz and 2 kHz sine, checked by `xtask/src/audiocheck.rs`); `-native` (a playing client makes only `kevent` calls; gain, move, detach, taps, other users refused); `x86_64-uaudio`, `-uaudio-unplug`, `{x86_64,aarch64}-uaudio-aggregate` |
-| Gaps | Capture content in QEMU (no back end supplies input); the Z690-A has not been run |
+| Gaps | Capture content in QEMU (no back end supplies input); inputs and rear jacks of the Z690-A, and the Mac Pro's jacks |
 
 Timing-dependent cases are not compared with FreeBSD's results.
 

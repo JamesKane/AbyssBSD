@@ -96,7 +96,7 @@ FreeBSD's own (`efiboot0`, `rootfs0`), so the two can share a machine.
 
 ## 5. Copy the system onto it
 
-The image's two partitions go into the first and third. The root then grows to fill its partition
+The image's two partitions go into the first and third. The root then grows to fill its partition,
 is brought up to date by a full check (the image's maker records no directory depths), and gets
 soft-updates journaling, which FreeBSD's installer turns on too:
 
@@ -193,18 +193,19 @@ Log in as root. `uname -s` says `FreeBSD`, so that FreeBSD's software runs; `una
 - **A machine with no serial port:** the loader saves the previous boot's kernel messages to
   `EFI/ABYSS/PREVLOG.TXT` on the EFI partition. Read it from the other system.
 - **A black screen or a reset on a machine with a recent Radeon card:** add
-  `hw.drmn.kms=0 hw.drmn.debug=0` to the command line. The display driver was written for one
-  integrated Radeon (the 610M) and the 2013 Mac Pro's FirePro D700s only.
+  `hw.drmn.kms=0 hw.drmn.debug=0` to the command line. The display driver was written for
+  the integrated 610M, the RX 6750 XT and the 2013 Mac Pro's FirePro D700s only.
 - **The root is not found:** the kernel mounts what `/etc/fstab` on the root names for `/`. Check
   that the label there matches the partition's (`gpart show -l`).
 
 ## 10. The graphical installer
 
 The medium boots to a live session with the installer open. It asks for a disk, a desktop
-(Otorongo or none; Sway is not on the medium), a layout (UFS, ZFS, or encrypted ZFS) and an account,
+(Otorongo, Sway or none), a layout (UFS, ZFS, or encrypted ZFS) and an account,
 shows what will be erased, and installs without a network. The account is the administrator: root has no
 password, and `doas` takes its place. With encrypted ZFS the account's password also unlocks the disk
-at each start. All three layouts are tested in QEMU on both architectures and boot on the X870E.
+at each start. All three layouts are tested in QEMU on both architectures and boot on the X870E. Sway has been
+installed in QEMU only ([Sway](../designs/sway.md)).
 
 Making the medium needs the build server ([build and test](../dev/build-and-test.md)) with Otorongo's
 packages built on it:
