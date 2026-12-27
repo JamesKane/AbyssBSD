@@ -17,7 +17,7 @@ use core::sync::atomic::{Ordering, fence};
 
 use vm::dma::{DmaCoherent, DmaError, DmaTag};
 
-use crate::transport::VirtioDevice;
+use crate::transport::{QueueError, VirtioDevice};
 
 /// Descriptor flag: the chain continues at `next`.
 const DESC_NEXT: u16 = 1;
@@ -117,6 +117,26 @@ impl Ring {
             event_idx: false,
             kicked: 0,
         })
+    }
+
+    /// Empties the ring, for a device that was reset: every chain is
+    /// forgotten, and the memory is as [`Self::new`] left it.
+    pub(crate) fn clear(&mut self) {
+        for i in 0..self.mem.len() {
+            self.mem.write(i, 0);
+        }
+        let n = self.next.len();
+        for (next, i) in self.next.iter_mut().zip(1..=self.size) {
+            *next = i;
+        }
+        self.next[n - 1] = NONE;
+        self.chain.fill(0);
+        self.writable.fill(0);
+        self.free_head = 0;
+        self.free = self.size;
+        self.avail_idx = 0;
+        self.last_used = 0;
+        self.kicked = 0;
     }
 
     /// Entries in the ring.
@@ -350,6 +370,8 @@ pub struct Virtqueue {
     index: u16,
     /// Where the device is told of new buffers ([`VirtioDevice::notify`]).
     notify_off: usize,
+    /// Between [`Self::suspend`] and [`Self::wake`].
+    asleep: bool,
 }
 
 impl Virtqueue {
@@ -359,7 +381,33 @@ impl Virtqueue {
             dev,
             index,
             notify_off,
+            asleep: false,
         }
+    }
+
+    /// The device is about to be reset for its power to go: until
+    /// [`Self::wake`] the queue takes no chain (it is as if full), gives no
+    /// completion, and does not touch the device. What the device held, the
+    /// driver settles.
+    pub fn suspend(&mut self) {
+        self.asleep = true;
+    }
+
+    /// Sets the emptied queue up on its device again, after
+    /// [`VirtioDevice::resume`]; interrupts are on, as in a new one.
+    ///
+    /// # Errors
+    ///
+    /// The device's queue is not what it was.
+    pub fn restart(&mut self) -> Result<(), QueueError> {
+        self.ring.clear();
+        self.dev.restart_queue(self.index, &self.ring)
+    }
+
+    /// Has the queue work again, once the device is
+    /// [ready](VirtioDevice::ready).
+    pub fn wake(&mut self) {
+        self.asleep = false;
     }
 
     /// The queue's number on its device.
@@ -376,12 +424,15 @@ impl Virtqueue {
 
     /// See [`Ring::push`].
     pub fn push(&mut self, out: &[(u64, u32)], inp: &[(u64, u32)]) -> Result<u16, Full> {
+        if self.asleep {
+            return Err(Full);
+        }
         self.ring.push(out, inp)
     }
 
     /// Tells the device about buffers pushed, unless it said not to.
     pub fn kick(&mut self) {
-        if self.ring.needs_notify() {
+        if !self.asleep && self.ring.needs_notify() {
             self.dev.notify(self.index, self.notify_off);
         }
     }
@@ -394,6 +445,9 @@ impl Virtqueue {
 
     /// See [`Ring::pop`].
     pub fn pop(&mut self) -> Result<Option<Used>, RingError> {
+        if self.asleep {
+            return Ok(None);
+        }
         self.ring.pop()
     }
 

@@ -434,9 +434,9 @@ pub(crate) mod ktests {
             assert!(path.starts_with("/nexus0/") && path.ends_with(&format!("/{tname}/vtrnd0")), "{path}");
             assert_eq!(m.device_path(m.root(), BUS_LOCATOR_UEFI, &s).as_deref(), Ok("/"));
             assert_eq!(m.device_path(rnd, BUS_LOCATOR_UEFI, &s), Err(Errno::EIO));
-            // What the driver model cannot do, as a bus without it answers.
+            // What a bus without it answers.
             assert_eq!(ask(DEV_ATTACH, "vtrnd0", 0), Err(Errno::EBUSY));
-            assert_eq!(ask(DEV_SUSPEND, "vtrnd0", 0), Err(Errno::ENXIO));
+            assert_eq!(ask(DEV_SUSPEND, "root0", 0), Err(Errno::EINVAL));
             assert_eq!(ask(DEV_RESUME, "vtrnd0", 0), Err(Errno::EINVAL));
             assert_eq!(ask(DEV_RESCAN, "vtrnd0", 0), Err(Errno::ENODEV));
             assert_eq!(ask(DEV_RESET, "vtrnd0", 2), Err(Errno::EINVAL));
@@ -484,6 +484,146 @@ pub(crate) mod ktests {
             assert_eq!(m.state(transport, &s), Some(bus::NodeState::Attached));
             assert!(crate::devices::find_named(m, &s, crate::devices::nexus(), "vtrnd0").is_some());
             assert_eq!(virtio_random::read(&s, &mut buf), Some(32));
+            let _ = m.take_events();
+        }
+    }
+
+    ktest! {
+        /// `devctl suspend` of a transport takes what is on it along, and
+        /// `devctl resume` brings both back; a detach does so by itself.
+        fn devctl_suspend_and_resume() {
+            let s = cx();
+            let m = bus::manager();
+            let d2 = open(&s, b"devctl2").unwrap();
+            let ask = |req: u32, name: &str| d2.ioctl(&s, req, &mut devreq(name, 0));
+            let find = |name: &str| crate::devices::find_named(m, &s, crate::devices::nexus(), name);
+            let mut buf = [0u8; 32];
+            let (transport, rnd) = find("vtrnd0").expect("vtrnd0");
+            let tname = m.nameunit(transport, &s).unwrap();
+            for _ in 0..2 {
+                assert_eq!(ask(DEV_SUSPEND, &tname), Ok(()));
+                assert!(m.is_suspended(transport, &s) && m.is_suspended(rnd, &s));
+                assert_eq!(ask(DEV_SUSPEND, &tname), Err(Errno::EBUSY));
+                // Its parent is suspended.
+                assert_eq!(ask(DEV_RESUME, "vtrnd0"), Err(Errno::EBUSY));
+                assert_eq!(virtio_random::read(&s, &mut buf), Some(0));
+                assert_eq!(ask(DEV_RESUME, &tname), Ok(()));
+                assert!(!m.is_suspended(transport, &s) && !m.is_suspended(rnd, &s));
+                assert_eq!(ask(DEV_RESUME, &tname), Err(Errno::EINVAL));
+                assert_eq!(virtio_random::read(&s, &mut buf), Some(32));
+            }
+            // The child by itself, its parent awake.
+            assert_eq!(ask(DEV_SUSPEND, "vtrnd0"), Ok(()));
+            assert!(!m.is_suspended(transport, &s));
+            assert_eq!(ask(DEV_RESUME, "vtrnd0"), Ok(()));
+            assert_eq!(virtio_random::read(&s, &mut buf), Some(32));
+            // The bus with all on it, whose functions keep their registers.
+            let parent = m.nameunit(m.parent(transport, &s).unwrap(), &s).unwrap();
+            let kept = || {
+                let e = pci::user::snapshot().1.into_iter().find(|e| e.id == transport).unwrap();
+                let read = |r| pci::user::read_config(&e.child, r, pci::config::Width::Dword);
+                [0, 4, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x3c].map(read)
+            };
+            let before = kept();
+            assert_eq!(ask(DEV_SUSPEND, &parent), Ok(()), "{parent}");
+            assert_eq!(ask(DEV_RESUME, &parent), Ok(()), "{parent}");
+            assert_eq!(kept(), before);
+            assert_eq!(virtio_random::read(&s, &mut buf), Some(32));
+            // Detached while suspended, and back.
+            assert_eq!(ask(DEV_SUSPEND, &tname), Ok(()));
+            assert_eq!(ask(DEV_DETACH, &tname), Ok(()));
+            let e = pci::user::snapshot().1.into_iter().find(|e| e.id == transport).unwrap();
+            let a = e.child.function.addr;
+            assert_eq!(ask(DEV_ATTACH, &format!("pci{}:{}:{}:{}", a.domain, a.bus, a.slot, a.function)), Ok(()));
+            m.wait_idle(&s);
+            assert_eq!(virtio_random::read(&s, &mut buf), Some(32));
+            // Every device of these there is, its disk read before, across
+            // and after.
+            let mut seen = 0;
+            for name in ["vtblk0", "vtnet0", "nvme0", "ahci0", "hdac0", "igc0", "re0", "bge0"] {
+                if find(name).is_none() {
+                    continue;
+                }
+                seen += 1;
+                assert_eq!(ask(DEV_SUSPEND, name), Ok(()), "{name}");
+                assert!(m.is_suspended(find(name).unwrap().1, &s));
+                assert_eq!(ask(DEV_RESUME, name), Ok(()), "{name}");
+                kprintln!("ktest: {name} suspended and resumed");
+            }
+            assert!(seen > 0);
+            let _ = m.take_events();
+        }
+    }
+
+    ktest! {
+        /// A disk's requests sent while it is suspended wait, and are done
+        /// once it is back.
+        fn suspended_disks_hold_requests() {
+            let s = cx();
+            let m = bus::manager();
+            let d2 = open(&s, b"devctl2").unwrap();
+            let ask = |req: u32, name: &str| d2.ioctl(&s, req, &mut devreq(name, 0));
+            for (dev, disk) in [("vtblk0", "vtbd0"), ("nvme0", "nda0"), ("ahci0", "ada0")] {
+                let Some(d) = storage::find(disk) else { continue };
+                if crate::devices::find_named(m, &s, crate::devices::nexus(), dev).is_none() {
+                    continue;
+                }
+                let parts: [(u64, usize); 32] = core::array::from_fn(|i| (i as u64 * 4096, 4096));
+                let want = d.read_parts(&s, &parts).unwrap();
+                for _ in 0..3 {
+                    assert_eq!(ask(DEV_SUSPEND, dev), Ok(()), "{dev}");
+                    let pending = d.start_read_parts(&s, &parts);
+                    m.sleep_ms(&s, 20);
+                    assert_eq!(ask(DEV_RESUME, dev), Ok(()), "{dev}");
+                    let got = d.finish_reads(&s, pending).unwrap();
+                    assert!(got == want, "{dev}");
+                }
+                kprintln!("ktest: {disk} held its requests");
+            }
+        }
+    }
+
+    ktest! {
+        /// A USB controller's devices are taken for unplugged when it is
+        /// suspended, and found again when it resumes.
+        fn suspended_usb_controller_finds_its_devices_again() {
+            let s = cx();
+            let m = bus::manager();
+            let d2 = open(&s, b"devctl2").unwrap();
+            let ask = |req: u32, name: &str| d2.ioctl(&s, req, &mut devreq(name, 0));
+            let find = |name: &str| crate::devices::find_named(m, &s, crate::devices::nexus(), name);
+            let Some((_, xhci)) = find("xhci0") else {
+                kprintln!("ktest: no xhci0 on this machine");
+                return;
+            };
+            // What is attached below it.
+            let below = || {
+                m.wait_idle(&s);
+                let (mut n, mut todo) = (0, alloc::vec![xhci]);
+                while let Some(id) = todo.pop() {
+                    n += usize::from(m.state(id, &s) == Some(bus::NodeState::Attached));
+                    todo.extend(m.children(id, &s));
+                }
+                n
+            };
+            let before = below();
+            assert!(before > 2, "{before}");
+            // It has no suspended state of its own.
+            assert_eq!(ask(DEV_SUSPEND, "usbus0"), Err(Errno::EOPNOTSUPP));
+            for _ in 0..3 {
+                assert_eq!(ask(DEV_SUSPEND, "xhci0"), Ok(()));
+                assert!(m.is_suspended(xhci, &s));
+                assert_eq!(below(), 1);
+                assert_eq!(ask(DEV_RESUME, "xhci0"), Ok(()));
+                for _ in 0..200 {
+                    if below() == before {
+                        break;
+                    }
+                    m.sleep_ms(&s, 50);
+                }
+                assert_eq!(below(), before);
+            }
+            kprintln!("ktest: xhci0 has its {before} devices again");
             let _ = m.take_events();
         }
     }

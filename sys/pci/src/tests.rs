@@ -511,6 +511,7 @@ fn drivers_write_only_device_registers() {
     let child = PciChild {
         vpd: sync::Once::new(),
         saved: sync::SpinLock::new(None),
+        away: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {
@@ -718,6 +719,17 @@ unsafe impl msi::MsiPlatform for FakeIts {
 
 static FAKE_ITS: FakeIts = FakeIts;
 
+/// Held by each test with inputs in [`msi::PCI_MSI`]: their functions have one
+/// address, and one put to sleep takes the others along.
+static MSI_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn msi_test() -> std::sync::MutexGuard<'static, ()> {
+    msi::set_platform(&FAKE_ITS);
+    MSI_TEST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// An IOMMU domain that maps one doorbell page, as `sys/iommu`'s does
 /// (the real one is tested against the SMMU model in `drivers/iommu/smmu`).
 #[derive(Default)]
@@ -818,6 +830,7 @@ fn msix_function(last: u32, table: u32, bars: Vec<Bar>) -> crate::bus::PciChild 
     PciChild {
         vpd: sync::Once::new(),
         saved: sync::SpinLock::new(None),
+        away: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {
@@ -845,7 +858,7 @@ fn messages_go_through_the_functions_domain() {
     use core::sync::atomic::Ordering::Relaxed;
     use irq::IrqDomain;
 
-    msi::set_platform(&FAKE_ITS);
+    let _one = msi_test();
     let child = msi_function();
     let cpu = hal::CpuId::BOOT;
     let (edge, high) = (irq::Trigger::Edge, irq::Polarity::High);
@@ -927,7 +940,7 @@ fn a_moved_message_is_rewritten_when_it_changes() {
     use alloc::sync::Arc;
     use irq::{IrqDomain, IrqError, Place};
 
-    msi::set_platform(&FAKE_ITS);
+    let _one = msi_test();
     let child = msi_function();
     let (edge, high) = (irq::Trigger::Edge, irq::Polarity::High);
     let at = Place {
@@ -1144,6 +1157,7 @@ fn child_on(
     PciChild {
         vpd: sync::Once::new(),
         saved: sync::SpinLock::new(None),
+        away: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {
@@ -1393,7 +1407,7 @@ fn a_reset_function_gets_its_registers_back() {
 fn messages_changed_in_a_functions_sleep_are_written_after_it() {
     use irq::{IrqDomain, Place};
 
-    msi::set_platform(&FAKE_ITS);
+    let _one = msi_test();
     let child = msi_function();
     let (edge, high) = (irq::Trigger::Edge, irq::Polarity::High);
     let boot = hal::CpuId::BOOT;

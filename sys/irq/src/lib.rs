@@ -709,6 +709,28 @@ fn settle(cpu: CpuId) {
     sched::move_to(was);
 }
 
+/// Waits until no CPU that began to dispatch `line` before now still does.
+fn wait_for_dispatch(line: &Line) {
+    core::sync::atomic::fence(Ordering::SeqCst);
+    for (cpu, r) in RUNNING
+        .iter()
+        .enumerate()
+        .flat_map(|(cpu, rs)| rs.iter().map(move |r| (cpu, r)))
+    {
+        let mut spins = 0u64;
+        while ptr::eq(r.load(Ordering::Acquire), line) {
+            core::hint::spin_loop();
+            spins += 1;
+            if spins == 1 << 30 {
+                sched::lock::report(format_args!(
+                    "irq: waiting for hw {}: CPU {cpu} is still dispatching its line",
+                    line.hw
+                ));
+            }
+        }
+    }
+}
+
 impl Installed {
     fn line(&self) -> &Line {
         // SAFETY: the entry and its line live until `remove`.
@@ -739,6 +761,12 @@ impl Installed {
     #[must_use]
     pub fn storm_masked(&self) -> bool {
         self.line().masked_by_storm.load(Ordering::Relaxed)
+    }
+
+    /// Waits until no CPU is still walking the handler's line: a call of its
+    /// filter that began before this has ended. Its thread may still run.
+    pub fn drain(&self) {
+        wait_for_dispatch(self.line());
     }
 
     /// Unlinks the handler, waits until no CPU is still walking its line,
@@ -783,24 +811,7 @@ impl Installed {
         drop(lines);
         // A CPU that loaded the line before the unlink marked it running
         // first; wait for every such CPU to finish walking it.
-        core::sync::atomic::fence(Ordering::SeqCst);
-        for (cpu, r) in RUNNING
-            .iter()
-            .enumerate()
-            .flat_map(|(cpu, rs)| rs.iter().map(move |r| (cpu, r)))
-        {
-            let mut spins = 0u64;
-            while r.load(Ordering::Acquire) == lp {
-                core::hint::spin_loop();
-                spins += 1;
-                if spins == 1 << 30 {
-                    sched::lock::report(format_args!(
-                        "irq: removing {} (hw {}): CPU {cpu} is still dispatching its line",
-                        entry.handler.name, line.hw
-                    ));
-                }
-            }
-        }
+        wait_for_dispatch(line);
         if let Some(it) = &entry.ithread {
             it.exit.store(true, Ordering::Release);
             it.q.wake_all();

@@ -413,8 +413,8 @@ None is known to be a memory error that current code can reach unless stated.
 
 ### sys/bus/src/driver.rs
 - MMIO: `Platform` is an `unsafe trait`; `map_device` mapped at least `B::SIZE` (or `len`) bytes, unmapped only by the grant's drop.
-- Interrupt shims: the boxed `IrqShim`, the driver instance and the binding's serializer live until detach has removed the handler synchronously (a failed start is detached too).
-- Binding: the instance is a leaked `Box` freed once at detach. `Send`/`Sync` rest on `Driver: Send + Sync` and one thread running start or detach.
+- Interrupt shims: the boxed `IrqShim`, the driver instance and the binding's serializer and `Calls` live until detach has removed the handler synchronously (a failed start is detached too).
+- Binding: the instance is a leaked `Box` freed once at detach. `Send`/`Sync` rest on `Driver: Send + Sync` and one thread running start or detach; suspend and resume take `&self` with the binding out of its node, so neither runs beside them.
 - An attach that succeeds vouches for the DMA memory it dropped. The instance is dropped only once its device has stopped, and otherwise kept with its grants and its module pinned. An attach that fails and leaves a device running calls `AttachCx::still_running`.
 
 ### sys/bus/src/gate.rs

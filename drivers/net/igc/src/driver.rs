@@ -34,6 +34,7 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicU8, Ordering};
 
+use abi::errno::Errno;
 use abi::net::{ifcap, iff};
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, MmioGrant, StartCx, StopCx,
@@ -255,8 +256,10 @@ impl Shared {
             .set_filter(fl & iff::PROMISC != 0, fl & iff::ALLMULTI != 0, groups);
     }
 
-    /// Whether the link is up, without touching a chip gone from the bus.
+    /// Whether the link is up, without touching a chip gone from the bus or
+    /// off: the state changes under the lock.
     fn link_up(&self) -> bool {
+        let _tx = self.tx.lock();
         matches!(self.state(), State::Running | State::Down) && self.chip.link().up
     }
 
@@ -463,6 +466,26 @@ impl Shared {
         }
     }
 
+    /// Stops the chip for its power to go (`igc_if_suspend`); it stays off
+    /// until [`Self::wake_up`], and nothing touches it meanwhile.
+    fn sleep(&self, s: &Sleepable) {
+        let mut g = self.core.lock(s);
+        self.updown.sleep();
+        self.halt(&mut g);
+        // Whoever sets the filter looks at the state under this lock.
+        drop(self.filter.lock());
+    }
+
+    /// Starts the chip afresh if the interface is up (`igc_if_resume`).
+    fn wake_up(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.updown.wake();
+        self.follow(s);
+        if self.state() == State::Gone {
+            return Err(Errno::EIO);
+        }
+        Ok(())
+    }
+
     /// The once-a-second tick: retries a failed reinitialization, checks
     /// the controller still answers, follows the link, reaps sent frames and
     /// counts the watchdog down, and takes received frames that waited a
@@ -633,7 +656,8 @@ impl Shared {
 
     /// The media words `igc_if_media_status` reports.
     fn media(&self) -> Media {
-        let l = if self.state() == State::Gone {
+        let tx = self.tx.lock();
+        let l = if self.state() == State::Gone || self.updown.asleep() {
             LinkState {
                 up: false,
                 speed: Speed::M10,
@@ -642,6 +666,7 @@ impl Shared {
         } else {
             self.chip.link()
         };
+        drop(tx);
         let mut active = ifm::ETHER;
         if l.up {
             active |= if l.full_duplex { ifm::FDX } else { ifm::HDX };
@@ -935,6 +960,15 @@ impl Driver for Igc {
             .map_err(|_| AttachError::NoMemory)?;
         *self.ticker.lock() = Some(t);
         Ok(())
+    }
+
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.sleep(s);
+        Ok(())
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.wake_up(s)
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {

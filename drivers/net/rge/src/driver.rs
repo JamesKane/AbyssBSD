@@ -45,6 +45,7 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
+use abi::errno::Errno;
 use abi::net::{ifcap, iff};
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, MmioGrant, StartCx, StopCx,
@@ -365,8 +366,10 @@ impl Shared {
         self.chip.set_filter(promisc, hash);
     }
 
-    /// Whether the link is up, without touching a chip gone from the bus.
+    /// Whether the link is up, without touching a chip gone from the bus or
+    /// off: the state changes under the lock.
     fn link_up(&self) -> bool {
+        let _tx = self.tx.lock();
         matches!(self.state(), State::Running | State::Down) && self.chip.link_up()
     }
 
@@ -634,6 +637,26 @@ impl Shared {
             // however soon that is.
             self.port.link_state(false);
         }
+    }
+
+    /// Stops the chip for its power to go (`rge_suspend`); it stays off
+    /// until [`Self::wake_up`], and nothing touches it meanwhile.
+    fn sleep(&self, s: &Sleepable) {
+        let mut g = self.core.lock(s);
+        self.updown.sleep();
+        self.halt(&mut g);
+        // Whoever sets the filter looks at the state under this lock.
+        drop(self.filter.lock());
+    }
+
+    /// Starts the chip afresh if the interface is up (`rge_resume`).
+    fn wake_up(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.updown.wake();
+        self.follow(s);
+        if self.state() == State::Gone {
+            return Err(Errno::EIO);
+        }
+        Ok(())
     }
 
     /// The once-a-second tick (`rge_tick`): retries a failed
@@ -935,12 +958,14 @@ impl Shared {
 
     /// The media words `rge_ifmedia_sts` reports.
     fn media(&self) -> Media {
-        let st = if self.state() == State::Gone {
+        let tx = self.tx.lock();
+        let st = if self.state() == State::Gone || self.updown.asleep() {
             0
         } else {
             self.chip.phystat()
         };
         let up = st & r::PHYSTAT_LINK != 0;
+        drop(tx);
         let mut active = ifm::ETHER;
         if up {
             let fast = r::PHYSTAT_1000MBPS | r::PHYSTAT_2500MBPS | r::PHYSTAT_5000MBPS;
@@ -1261,6 +1286,15 @@ impl Driver for Rge {
             .map_err(|_| AttachError::NoMemory)?;
         *self.ticker.lock() = Some(t);
         Ok(())
+    }
+
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.sleep(s);
+        Ok(())
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.wake_up(s)
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {

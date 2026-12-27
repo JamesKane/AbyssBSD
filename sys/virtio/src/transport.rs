@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 
 use bus::{IoGrant, MmioGrant};
 use regs::Bytes;
+use sync::SpinLock;
 use vm::dma::DmaTag;
 
 use crate::ring::{Ring, Virtqueue};
@@ -127,6 +128,9 @@ pub struct VirtioDevice {
     /// `ACCESS_PLATFORM` was negotiated: the device's addresses go through
     /// the platform's translation.
     pub(crate) access_platform: core::sync::atomic::AtomicBool,
+    /// Its configuration may be read: false between [`Self::suspend`] and
+    /// [`Self::resume`].
+    pub(crate) awake: SpinLock<bool>,
 }
 
 /// A range of a device's memory that the processor and the device share
@@ -500,8 +504,16 @@ impl VirtioDevice {
         };
         let mut ring = Ring::new(tag, size).map_err(|_| QueueError::NoMemory)?;
         ring.set_event_idx(self.event_idx.load(core::sync::atomic::Ordering::Relaxed));
+        let notify_off = self.enable_queue(q, &ring)?;
+        Ok(Virtqueue::new(ring, Arc::clone(self), q, notify_off))
+    }
+
+    /// Gives queue `q` its ring and its interrupt vector; where it is
+    /// notified. The queue is selected.
+    fn enable_queue(&self, q: u16, ring: &Ring) -> Result<usize, QueueError> {
+        let size = ring.size();
         let vector = self.queue_vector(q);
-        let notify_off = match &self.regs {
+        Ok(match &self.regs {
             Regs::Modern {
                 notify_multiplier, ..
             } => {
@@ -532,8 +544,41 @@ impl VirtioDevice {
                 io.write32(legacy::QUEUE_PFN, pfn);
                 0
             }
-        };
-        Ok(Virtqueue::new(ring, Arc::clone(self), q, notify_off))
+        })
+    }
+
+    /// Queue `q` set up again on the ring it had ([`Virtqueue::restart`]).
+    pub(crate) fn restart_queue(&self, q: u16, ring: &Ring) -> Result<(), QueueError> {
+        let max = self.queue_max(q);
+        // A legacy device's size is not for the driver to choose.
+        if max < ring.size() || !self.is_modern() && max != ring.size() {
+            return Err(QueueError::NoQueue);
+        }
+        self.enable_queue(q, ring).map(|_| ())
+    }
+
+    /// Resets the device for its power to go: from here until
+    /// [`Self::resume`] its configuration reads as all ones. Its queues
+    /// are suspended first ([`Virtqueue::suspend`]).
+    pub fn suspend(&self) {
+        *self.awake.lock() = false;
+        self.reset();
+    }
+
+    /// Negotiates again the `features` in effect before
+    /// [`Self::suspend`]. The queues' [`Virtqueue::restart`],
+    /// [`Self::ready`] and [`Virtqueue::wake`] follow, in that order.
+    ///
+    /// # Errors
+    ///
+    /// The device refused them, or offers others now.
+    pub fn resume(&self, features: u64) -> Result<(), NegotiateError> {
+        if self.negotiate(features)? != features {
+            self.fail();
+            return Err(NegotiateError::Refused);
+        }
+        *self.awake.lock() = true;
+        Ok(())
     }
 
     /// Tells the device queue `q` has new buffers. `off` is where in the
@@ -580,6 +625,10 @@ impl VirtioDevice {
     /// outside it).
     #[must_use]
     pub fn config8(&self, off: u16) -> u8 {
+        let awake = self.awake.lock();
+        if !*awake {
+            return u8::MAX;
+        }
         match self.config_at(off, 1) {
             Some(ConfigAt::Mmio(g, at)) => g.read8(at),
             Some(ConfigAt::Io(io, at)) => io.read8(at),
@@ -590,6 +639,10 @@ impl VirtioDevice {
     /// Reads the 16-bit field at `off` in the device configuration.
     #[must_use]
     pub fn config16(&self, off: u16) -> u16 {
+        let awake = self.awake.lock();
+        if !*awake {
+            return u16::MAX;
+        }
         match self.config_at(off, 2) {
             Some(ConfigAt::Mmio(g, at)) => g.read16(at),
             Some(ConfigAt::Io(io, at)) => io.read16(at),
@@ -600,6 +653,10 @@ impl VirtioDevice {
     /// Reads the 32-bit field at `off` in the device configuration.
     #[must_use]
     pub fn config32(&self, off: u16) -> u32 {
+        let awake = self.awake.lock();
+        if !*awake {
+            return u32::MAX;
+        }
         match self.config_at(off, 4) {
             Some(ConfigAt::Mmio(g, at)) => g.read32(at),
             Some(ConfigAt::Io(io, at)) => io.read32(at),
@@ -623,6 +680,10 @@ impl VirtioDevice {
     /// Writes the byte at `off` in the device configuration (ignored
     /// outside it).
     pub fn set_config8(&self, off: u16, v: u8) {
+        let awake = self.awake.lock();
+        if !*awake {
+            return;
+        }
         match self.config_at(off, 1) {
             Some(ConfigAt::Mmio(g, at)) => g.write8(at, v),
             Some(ConfigAt::Io(io, at)) => io.write8(at, v),
@@ -633,6 +694,10 @@ impl VirtioDevice {
     /// Writes the 32-bit field at `off` in the device configuration
     /// (ignored outside it).
     pub fn set_config32(&self, off: u16, v: u32) {
+        let awake = self.awake.lock();
+        if !*awake {
+            return;
+        }
         match self.config_at(off, 4) {
             Some(ConfigAt::Mmio(g, at)) => g.write32(at, v),
             Some(ConfigAt::Io(io, at)) => io.write32(at, v),

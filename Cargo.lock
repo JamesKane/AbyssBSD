@@ -2194,12 +2194,14 @@ dependencies = [
 name = "virtio"
 version = "0.0.0"
 dependencies = [
+ "abi",
  "bus",
  "devtree",
  "irq",
  "pci",
  "regs",
  "sched",
+ "sync",
  "vm",
 ]
 
@@ -2207,6 +2209,7 @@ dependencies = [
 name = "virtio-blk"
 version = "0.0.0"
 dependencies = [
+ "abi",
  "bus",
  "devtree",
  "irq",
@@ -2274,6 +2277,7 @@ dependencies = [
 name = "virtio-random"
 version = "0.0.0"
 dependencies = [
+ "abi",
  "bus",
  "devtree",
  "irq",
@@ -2343,6 +2347,7 @@ version = "0.0.0"
 name = "xhci-driver"
 version = "0.0.0"
 dependencies = [
+ "abi",
  "bus",
  "devtree",
  "hal",

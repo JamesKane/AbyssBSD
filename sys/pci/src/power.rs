@@ -23,6 +23,7 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::Ordering;
 
 use abi::errno::Errno;
 use sched::Sleepable;
@@ -163,10 +164,16 @@ impl PciChild {
 
     /// Keeps the function's registers, and changes of its messages, until
     /// [`Self::restore`]. Of one that does not answer, the registers kept
-    /// while it did stay.
+    /// while it did stay; as they do of one put away before.
     fn put_away(&self) {
-        crate::msi::sleep(self.function.addr);
-        self.save();
+        if !self.away.swap(true, Ordering::Relaxed) {
+            crate::msi::sleep(self.function.addr);
+            self.save();
+        }
+    }
+
+    fn is_bridge(&self) -> bool {
+        self.function.header.kind == HeaderType::Bridge
     }
 
     /// Keeps the function's registers. Of one that does not answer, those
@@ -206,6 +213,7 @@ impl PciChild {
         }
         crate::config::write_command(self.cfg, a, saved.command);
         crate::msi::restore(self, saved.msi, saved.msix);
+        self.away.store(false, Ordering::Relaxed);
     }
 
     /// Its power management status register, if it has one.
@@ -346,6 +354,33 @@ fn around(
 }
 
 impl bus::ChildOps for PciChild {
+    fn suspending(&self) {
+        self.save();
+    }
+
+    /// `pci_suspend_child`'s power state. A bridge stays on: functions
+    /// without a driver behind it can still be asked for their registers,
+    /// which not every machine survives if nothing answers.
+    fn power_off(&self, s: &Sleepable) {
+        crate::msi::sleep(self.function.addr);
+        self.away.store(true, Ordering::Relaxed);
+        if !self.is_bridge() {
+            self.set_power(false, &pause(s));
+        }
+    }
+
+    /// `pci_resume_child`. One that a reset of what is above it brought back
+    /// already is as it should be.
+    fn power_on(&self, s: &Sleepable) -> Result<(), Errno> {
+        if self.away.load(Ordering::Relaxed) {
+            let pause = pause(s);
+            self.set_power(true, &pause);
+            self.wait_ready(&pause)?;
+            self.restore();
+        }
+        Ok(())
+    }
+
     fn present(&self) -> bool {
         // One that answers is there, whatever the port says of its link.
         self.answers() || !crate::slot::is_cut_off(&self.bus)

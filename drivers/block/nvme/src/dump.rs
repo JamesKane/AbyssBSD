@@ -89,7 +89,7 @@ impl Controller {
             self.log(format_args!("no spare queue pair for dumps"));
             return None;
         }
-        let mut admin = self.admin.lock(s);
+        let mut admin = self.admin_awake(s);
         if self.failed.load(Ordering::Acquire) {
             return None;
         }

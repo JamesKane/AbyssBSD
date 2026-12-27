@@ -296,6 +296,17 @@ pub enum Need {
     Device(DeviceId),
 }
 
+/// How a driver's devices are suspended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuspendBy {
+    /// Its [`crate::Driver::suspend`] and [`crate::Driver::resume`] are called.
+    Asking,
+    /// A device is detached, with all below it, when its parent suspends, and
+    /// attaches again once the parent has resumed. It cannot be suspended by
+    /// itself.
+    Detaching,
+}
+
 /// Why a node is being detached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DetachReason {

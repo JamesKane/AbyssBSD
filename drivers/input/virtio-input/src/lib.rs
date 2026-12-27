@@ -33,6 +33,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use abi::evdev::{
     BTN_MISC, EV_ABS, EV_CNT, EV_KEY, EV_LED, EV_MSC, EV_REL, EV_REP, EV_SND, EV_SW, EV_SYN,
     InputId, LED_CAPSL, LED_NUML, LED_SCROLLL, SYN_REPORT,
@@ -305,6 +306,7 @@ impl Sink {
 /// A `vtinputN` instance.
 pub struct VtInput {
     dev: Arc<VirtioDevice>,
+    features: u64,
     unit: u32,
     config: Config,
     events: Mutex<Events>,
@@ -390,7 +392,8 @@ impl Driver for VtInput {
         let dev = cx
             .bus_data_arc::<VirtioDevice>()
             .ok_or(AttachError::Decline)?;
-        dev.negotiate(0)
+        let features = dev
+            .negotiate(0)
             .map_err(|_| AttachError::Device("feature negotiation failed"))?;
         let config = Config::read(&dev);
         // Once a queue is set up the device may DMA: any failure from here
@@ -439,6 +442,7 @@ impl Driver for VtInput {
         }
         Ok(Self {
             dev,
+            features,
             unit: cx.unit(),
             config,
             events: Mutex::new(&QUEUE_LOCK, events),
@@ -499,6 +503,33 @@ impl Driver for VtInput {
         });
         *self.sink.lock() = Some(Arc::new(Sink { evdev: ev, kbd }));
         let mut q = self.events.lock(cx.sleepable());
+        for i in 0..q.slots.len() {
+            q.post(i);
+        }
+        q.vq.kick();
+        Ok(())
+    }
+
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.events.lock(s).vq.suspend();
+        self.status.lock().vq.suspend();
+        self.dev.suspend();
+        Ok(())
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        let mut q = self.events.lock(s);
+        self.dev.resume(self.features).map_err(|_| Errno::EIO)?;
+        q.vq.restart().map_err(|_| Errno::EIO)?;
+        {
+            let mut st = self.status.lock();
+            st.vq.restart().map_err(|_| Errno::EIO)?;
+            st.vq.set_interrupts(false);
+        }
+        self.dev.ready();
+        self.status.lock().vq.wake();
+        q.vq.wake();
+        q.slots.fill(None);
         for i in 0..q.slots.len() {
             q.post(i);
         }

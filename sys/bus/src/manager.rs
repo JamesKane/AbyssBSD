@@ -47,6 +47,7 @@ use crate::types::{
 
 mod devctl;
 mod modules;
+mod power;
 
 pub use modules::{ModuleDrivers, RemoveError, intern};
 
@@ -114,6 +115,8 @@ struct Node {
     /// An operation has it: its binding is out ([`Manager::with_binding`]),
     /// or it has none and may not get one ([`Manager::hold_detached`]).
     in_use: bool,
+    /// Its driver has suspended (FreeBSD's `DF_SUSPENDED`).
+    suspended: bool,
     /// Since it attached, the instance of a device that depends on it was
     /// kept ([`crate::DetachReport::kept`]), with whatever of this one's
     /// grants it holds.
@@ -361,8 +364,9 @@ impl Topology {
             return Supply::Settled;
         };
         match n.state {
-            // What an operation adds below it attaches once that is over.
-            NodeState::Attached if n.in_use => Supply::Pending,
+            // What an operation adds below it attaches once that is over, and
+            // nothing does below a suspended device.
+            NodeState::Attached if n.in_use || n.suspended => Supply::Pending,
             NodeState::Attached => Supply::Attached,
             NodeState::Failed(_) | NodeState::Gone => Supply::Settled,
             NodeState::NotPresent if n.driver.is_none() => Supply::Settled,
@@ -523,6 +527,7 @@ pub fn init(
         quiesce_hook: None,
         child_ops: None,
         in_use: false,
+        suspended: false,
         lent_to_kept: false,
     }));
     topo.graph.add_node(0);
@@ -772,6 +777,7 @@ impl Manager {
                 quiesce_hook: None,
                 child_ops: None,
                 in_use: false,
+                suspended: false,
                 lent_to_kept: false,
             };
             if index as usize == t.nodes.len() {
@@ -851,6 +857,7 @@ impl Manager {
             quiesce_hook: None,
             child_ops: None,
             in_use: false,
+            suspended: false,
             lent_to_kept: false,
         };
         let (index, generation) = match t.free.pop() {
@@ -1017,6 +1024,7 @@ impl Manager {
             quiesce_hook: o.quiesce_hook,
             child_ops: o.child_ops,
             in_use: false,
+            suspended: false,
             lent_to_kept: o.lent_to_kept,
         };
         if index as usize == t.nodes.len() {
@@ -1279,7 +1287,7 @@ impl Manager {
     /// device's own node or what is above it: their detach may be waiting
     /// for this.
     fn with_binding<R>(
-        &'static self,
+        &self,
         id: DeviceId,
         s: &Sleepable,
         f: impl FnOnce(&mut dyn Bound) -> R,
@@ -1681,6 +1689,7 @@ impl Manager {
             quiesce_hook: None,
             child_ops: None,
             in_use: false,
+            suspended: false,
             lent_to_kept: false,
         };
         let (index, generation) = match t.free.pop() {
@@ -2433,7 +2442,14 @@ impl Manager {
     ) -> Result<(), DetachError> {
         // Take the binding out under the lock; the node becomes ours.
         let (binding, children, name, unit, provides, mut sysctl, driver) = {
-            let mut t = self.topo_unused(id, s);
+            // A driver stops its device, which it can only reach awake.
+            let mut t = loop {
+                self.wake(id, s);
+                let t = self.topo_unused(id, s);
+                if !t.node(id).is_some_and(|n| n.suspended) {
+                    break t;
+                }
+            };
             let Some(n) = t.node(id) else {
                 return Err(DetachError::NoSuchDevice);
             };
@@ -2940,6 +2956,9 @@ impl Manager {
         let mut flags = if n.disabled.is_some() { 0 } else { df::ENABLED };
         if state == ds::ATTACHED {
             flags |= df::ATTACHED_ONCE;
+        }
+        if n.suspended {
+            flags |= df::SUSPENDED;
         }
         let f = Fields {
             nameunit: &nameunit,

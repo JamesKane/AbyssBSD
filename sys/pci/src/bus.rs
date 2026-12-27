@@ -16,6 +16,7 @@ use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx, StopReason,
 };
 use devtree::strings::PciAddress;
+use sched::Sleepable;
 
 use crate::bar::BarKind;
 use crate::config::ConfigSpace;
@@ -99,6 +100,8 @@ pub struct PciChild {
     pub(crate) vpd: sync::Once<Option<crate::vpd::Vpd>>,
     /// Its registers as they were when last kept ([`crate::power`]).
     pub(crate) saved: sync::SpinLock<Option<crate::power::Saved>>,
+    /// Its registers may be lost, and are to be put back from `saved`.
+    pub(crate) away: core::sync::atomic::AtomicBool,
 }
 
 impl core::fmt::Debug for PciChild {
@@ -642,6 +645,7 @@ impl PciBus {
             bus: Arc::clone(&self.data),
             vpd: sync::Once::new(),
             saved: sync::SpinLock::new(None),
+            away: false.into(),
         });
         // For one that is reset because it no longer answers.
         child.save();
@@ -733,6 +737,12 @@ impl Driver for PciBus {
             }
             self.add(cx, f);
         }
+        Ok(())
+    }
+
+    /// It only passes its children's accesses on, and its bus keeps its
+    /// registers.
+    fn suspend(&self, _: &Sleepable) -> Result<(), Errno> {
         Ok(())
     }
 

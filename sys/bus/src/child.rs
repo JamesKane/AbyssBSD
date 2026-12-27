@@ -19,6 +19,26 @@ pub trait ChildOps: Send + Sync {
     /// had stopped.
     fn deleted(&self) {}
 
+    /// The device's driver is about to suspend: what the bus must have to put
+    /// back later is as it is now.
+    fn suspending(&self) {}
+
+    /// The device's driver has suspended: its power may go.
+    fn power_off(&self, s: &Sleepable) {
+        let _ = s;
+    }
+
+    /// Undoes [`Self::power_off`], and has the device's registers as at
+    /// [`Self::suspending`], but for its driver's.
+    ///
+    /// # Errors
+    ///
+    /// The device does not answer.
+    fn power_on(&self, s: &Sleepable) -> Result<(), Errno> {
+        let _ = s;
+        Ok(())
+    }
+
     /// Resets the device and all below it (`BUS_RESET_CHILD`), and has it as
     /// before but for what its driver set. `quiet` stops the drivers of the
     /// device and of all below it; an implementation calls it once it knows

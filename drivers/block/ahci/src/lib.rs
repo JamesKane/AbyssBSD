@@ -39,6 +39,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, MmioGrant, Resource, StartCx,
     StopCx, StopReason,
@@ -310,6 +311,16 @@ pub struct Drive {
     trim_blocks: usize,
 }
 
+/// Whether the port may be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Power {
+    On,
+    /// Suspended: what comes waits.
+    Asleep,
+    /// Its drive did not come back from a suspend: what comes fails.
+    Lost,
+}
+
 struct PortState {
     mem: DmaCoherent<u8>,
     /// A TRIM's blocks of ranges: it is not queued, so one at a time.
@@ -319,6 +330,7 @@ struct PortState {
     /// Slots issued to the hardware.
     issued: u32,
     drive: Option<Drive>,
+    power: Power,
 }
 
 /// One port, shared by the controller and its channel.
@@ -336,6 +348,23 @@ impl core::fmt::Debug for Port {
             .field("index", &self.index)
             .finish_non_exhaustive()
     }
+}
+
+/// How long a suspend waits for the commands under way.
+const SLEEP_WAIT_MS: u64 = 10_000;
+
+/// Puts the controller in AHCI mode and resets it, interrupts off; whether
+/// the reset ended.
+fn reset(mmio: &MmioGrant<Bytes>, s: &Sleepable) -> bool {
+    mmio.write32(GHC, mmio.read32(GHC) | GHC_AE);
+    mmio.write32(GHC, mmio.read32(GHC) | GHC_HR);
+    for _ in 0..1000 {
+        if mmio.read32(GHC) & GHC_HR == 0 {
+            return true;
+        }
+        sleep_ms(s, 1);
+    }
+    mmio.read32(GHC) & GHC_HR == 0
 }
 
 fn sleep_ms(s: &Sleepable, ms: u64) {
@@ -439,6 +468,51 @@ impl Port {
         f[12] = count as u8;
         f[13] = (count >> 8) as u8;
         f
+    }
+
+    /// Lets what was issued finish, then stops the port (`ahci_ch_suspend`).
+    fn sleep(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.state.lock(s).power = Power::Asleep;
+        for _ in 0..SLEEP_WAIT_MS {
+            let st = self.state.lock(s);
+            if st.issued == 0 && st.slots.iter().all(Option::is_none) {
+                // Stopped or not, it has no command, and its memory stays.
+                self.stop_all(s);
+                self.write(PX_IE, 0);
+                return Ok(());
+            }
+            drop(st);
+            sleep_ms(s, 1);
+        }
+        self.state.lock(s).power = Power::On;
+        self.kick(s);
+        Err(Errno::EAGAIN)
+    }
+
+    /// Brings the port up again (`ahci_ch_resume`), and looks whether its
+    /// drive is the one it was.
+    fn wake(&self, s: &Sleepable) -> Result<(), Errno> {
+        let was = self.state.lock(s).drive.clone();
+        let is = self.init(s);
+        let same = match (&was, &is) {
+            (None, _) => true,
+            (Some(a), Ok(Some(b))) => {
+                (&a.serial, &a.model, a.sectors, a.sector_size)
+                    == (&b.serial, &b.model, b.sectors, b.sector_size)
+            }
+            _ => false,
+        };
+        self.state.lock(s).power = if same { Power::On } else { Power::Lost };
+        self.kick(s);
+        if same { Ok(()) } else { Err(Errno::ENXIO) }
+    }
+
+    /// Has the disk's queue looked at.
+    fn kick(&self, s: &Sleepable) {
+        let disk = self.disk.lock().clone();
+        if let Some(d) = disk {
+            d.resume(s, 0);
+        }
     }
 
     /// Brings the port up and identifies its drive, if it has one.
@@ -616,10 +690,7 @@ impl Port {
         for e in done {
             e.deliver();
         }
-        let disk = self.disk.lock().clone();
-        if let Some(d) = disk {
-            d.resume(s, 0);
-        }
+        self.kick(s);
     }
 
     /// The received D2H register FIS.
@@ -680,6 +751,17 @@ impl DiskQueues for Port {
         let Some(drive) = st.drive.clone() else {
             return;
         };
+        match st.power {
+            Power::On => {}
+            Power::Asleep => return,
+            Power::Lost => {
+                drop(st);
+                for bio in bios.drain(..) {
+                    bio.complete(Err(BioError::Gone));
+                }
+                return;
+            }
+        }
         let depth = drive.ncq.unwrap_or(1);
         let shift = drive.sector_size.trailing_zeros();
         let (mut ci, mut sact) = (0u32, 0u32);
@@ -846,16 +928,7 @@ impl Driver for Ahci {
             .map_or((0, 0), |b| (b.base, b.base + b.size.max(1) - 1));
         let mmio = cx.mmio_bytes(index)?;
         child.enable_memory();
-        // AHCI mode, then a controller reset.
-        mmio.write32(GHC, mmio.read32(GHC) | GHC_AE);
-        mmio.write32(GHC, mmio.read32(GHC) | GHC_HR);
-        for _ in 0..1000 {
-            if mmio.read32(GHC) & GHC_HR == 0 {
-                break;
-            }
-            sleep_ms(s, 1);
-        }
-        if mmio.read32(GHC) & GHC_HR != 0 {
+        if !reset(&mmio, s) {
             return Err(AttachError::Device("controller reset timeout"));
         }
         // Only now: until its reset it may have a former driver's addresses.
@@ -906,6 +979,7 @@ impl Driver for Ahci {
                         slots: (0..SLOTS).map(|_| None).collect(),
                         issued: 0,
                         drive: None,
+                        power: Power::On,
                     },
                 ),
                 tag: tag.clone(),
@@ -965,6 +1039,22 @@ impl Driver for Ahci {
             }
         }
         Ok(())
+    }
+
+    /// `ahci_pci_suspend`: the channels have stopped.
+    fn suspend(&self, _: &Sleepable) -> Result<(), Errno> {
+        let m = &self.ctlr.mmio;
+        m.write32(GHC, m.read32(GHC) & !GHC_IE);
+        Ok(())
+    }
+
+    /// `ahci_pci_resume`.
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        let m = &self.ctlr.mmio;
+        let ok = reset(m, s);
+        m.write32(IS, u32::MAX);
+        m.write32(GHC, m.read32(GHC) | GHC_AE | GHC_IE);
+        if ok { Ok(()) } else { Err(Errno::EIO) }
     }
 
     fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {
@@ -1078,6 +1168,14 @@ impl Driver for AhciCh {
         *self.device.lock() = Some(dev);
         *self.bus.lock() = Some(bus);
         Ok(())
+    }
+
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.port.sleep(s)
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.port.wake(s)
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {

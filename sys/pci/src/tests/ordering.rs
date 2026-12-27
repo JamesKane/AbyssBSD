@@ -72,6 +72,7 @@ fn command_writes_are_in_effect_on_return() {
     let child = PciChild {
         vpd: sync::Once::new(),
         saved: sync::SpinLock::new(None),
+        away: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {

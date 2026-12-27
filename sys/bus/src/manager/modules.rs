@@ -22,7 +22,9 @@ use sync::SpinLock;
 
 use super::{Manager, StartPhase, Topology};
 use crate::driver::{DriverDecl, Hint};
-use crate::types::{Announce, AttachError, DetachReason, DeviceId, Ids, NodeState, UnitOrder};
+use crate::types::{
+    Announce, AttachError, DetachReason, DeviceId, Ids, NodeState, SuspendBy, UnitOrder,
+};
 
 /// The strings copied out of modules, each kept once.
 static STRINGS: SpinLock<BTreeSet<&'static str>> = SpinLock::new(BTreeSet::new());
@@ -102,6 +104,7 @@ fn retired(name: &'static str) -> DriverDecl {
         yields: &[],
         hints: &[],
         announce: Announce::Quiet,
+        suspend: SuspendBy::Asking,
         unit_order: UnitOrder::Discovery,
         describe: |_, _| String::new(),
         unit: |_, _| None,

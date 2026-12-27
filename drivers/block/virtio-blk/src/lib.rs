@@ -23,6 +23,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, StartCx, StopCx, StopReason,
 };
@@ -119,7 +120,21 @@ struct Queue {
     vq: Virtqueue,
     headers: DmaCoherent<u8>,
     slots: Vec<Option<InFlight>>,
+    state: State,
 }
+
+/// Whether requests go to the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Running,
+    /// Suspending or suspended: they wait with the disk class.
+    Held,
+    /// It did not come back from a suspend: they fail.
+    Dead,
+}
+
+/// How long a suspend waits for the requests on the device.
+const QUIET_MS: u32 = 10_000;
 
 /// The queue state the disk calls into.
 pub struct Shared {
@@ -242,6 +257,27 @@ impl Shared {
     }
 }
 
+impl Shared {
+    /// Has the class send again what waited.
+    fn go_on(&self, s: &Sleepable, state: State) {
+        self.queue.lock(s).state = state;
+        let disk = self.disk.lock().clone();
+        if let Some(disk) = disk {
+            disk.resume(s, 0);
+        }
+    }
+
+    /// Sets the device's queue up again.
+    fn restart(&self, s: &Sleepable, dev: &VirtioDevice, features: u64) -> Result<(), Errno> {
+        let mut q = self.queue.lock(s);
+        dev.resume(features).map_err(|_| Errno::EIO)?;
+        q.vq.restart().map_err(|_| Errno::EIO)?;
+        dev.ready();
+        q.vq.wake();
+        Ok(())
+    }
+}
+
 impl DiskQueues for Shared {
     fn queues(&self) -> usize {
         1
@@ -249,6 +285,16 @@ impl DiskQueues for Shared {
 
     fn submit(&self, s: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
         let mut q = self.queue.lock(s);
+        match q.state {
+            State::Running => {}
+            State::Held => return,
+            State::Dead => {
+                for bio in bios.drain(..) {
+                    bio.complete(Err(BioError::Gone));
+                }
+                return;
+            }
+        }
         let mut started = 0;
         // The first that does not fit goes back, and those behind it wait with it.
         while let Some(mut bio) = bios.pop_front() {
@@ -343,6 +389,7 @@ impl DiskQueues for Shared {
 #[derive(Debug)]
 pub struct VtBlk {
     dev: Arc<VirtioDevice>,
+    features: u64,
     shared: Arc<Shared>,
     info: DiskInfo,
     line: SpinLock<Option<IrqLine>>,
@@ -456,6 +503,7 @@ impl Driver for VtBlk {
                         vq,
                         headers,
                         slots: (0..size).map(|_| None).collect(),
+                        state: State::Running,
                     },
                 ),
                 tag,
@@ -472,6 +520,7 @@ impl Driver for VtBlk {
         }
         Ok(Self {
             dev,
+            features,
             shared: Arc::new(shared),
             info,
             line: SpinLock::new(line),
@@ -496,6 +545,35 @@ impl Driver for VtBlk {
         });
         *self.shared.disk.lock() = Some(disk);
         Ok(())
+    }
+
+    /// `vtblk_suspend`: requests wait, and those on the device finish.
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.queue.lock(s).state = State::Held;
+        for _ in 0..QUIET_MS {
+            let mut q = self.shared.queue.lock(s);
+            if q.slots.iter().all(Option::is_none) {
+                q.vq.suspend();
+                drop(q);
+                self.dev.suspend();
+                return Ok(());
+            }
+            drop(q);
+            bus::manager().sleep_ms(s, 1);
+        }
+        self.shared.go_on(s, State::Running);
+        Err(Errno::EAGAIN)
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        let r = self.shared.restart(s, &self.dev, self.features);
+        let state = if r.is_ok() {
+            State::Running
+        } else {
+            State::Dead
+        };
+        self.shared.go_on(s, state);
+        r
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {

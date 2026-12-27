@@ -13,6 +13,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx, StopReason,
 };
@@ -20,6 +21,8 @@ use devtree::ids::{PciId, PciIdent, VirtioIdent};
 use devtree::matching::Rank;
 use pci::bus::PciChild;
 use pci::{BarKind, Function, caps};
+use sched::Sleepable;
+use sync::SpinLock;
 
 use crate::transport::{COMMON_SIZE, Regs, Vectors, Window};
 use crate::{SharedRegion, VENDOR, VirtioDevice, device_name};
@@ -353,6 +356,7 @@ impl Driver for Modern {
             queues: 0,
             event_idx: core::sync::atomic::AtomicBool::new(false),
             access_platform: core::sync::atomic::AtomicBool::new(false),
+            awake: SpinLock::new(true),
         };
         dev.reset();
         dev.queues = dev.modern_queues();
@@ -361,6 +365,11 @@ impl Driver for Modern {
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         self.0.start_child(cx);
+        Ok(())
+    }
+
+    /// The device's own driver has reset it.
+    fn suspend(&self, _: &Sleepable) -> Result<(), Errno> {
         Ok(())
     }
 
@@ -405,6 +414,7 @@ impl Driver for Legacy {
             queues: 0,
             event_idx: core::sync::atomic::AtomicBool::new(false),
             access_platform: core::sync::atomic::AtomicBool::new(false),
+            awake: SpinLock::new(true),
         };
         dev.reset();
         dev.queues = (0..LEGACY_MAX_QUEUES)
@@ -415,6 +425,11 @@ impl Driver for Legacy {
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         self.0.start_child(cx);
+        Ok(())
+    }
+
+    /// The device's own driver has reset it.
+    fn suspend(&self, _: &Sleepable) -> Result<(), Errno> {
         Ok(())
     }
 

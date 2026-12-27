@@ -15,11 +15,13 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx, StopReason,
 };
 use devtree::ids::PciId;
 use devtree::matching::Rank;
+use sched::Sleepable;
 
 use crate::PciAddress;
 use crate::bus::{PciBusData, PciChild};
@@ -298,6 +300,12 @@ impl Driver for PciPciBridge {
         );
         let link = crate::power::Link::new(&self.data, self.domain, (self.bus, self.subordinate));
         cx.set_child_ops(id, Arc::new(link));
+        Ok(())
+    }
+
+    /// It only passes its children's accesses on, and its bus keeps its
+    /// registers.
+    fn suspend(&self, _: &Sleepable) -> Result<(), Errno> {
         Ok(())
     }
 

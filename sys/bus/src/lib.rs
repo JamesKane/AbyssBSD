@@ -83,8 +83,8 @@ pub use space::{AddressSpace, Range, Sharing};
 pub use sysctl::device_node;
 pub use types::{
     Announce, AttachError, Busy, Concurrency, DetachReason, DeviceId, Ident, Ids, IicIdent, Line,
-    LineDetail, LineKind, Need, NodeState, Resource, ResourceError, StopReason, TestId, TestIdent,
-    UnitOrder, WaitReason,
+    LineDetail, LineKind, Need, NodeState, Resource, ResourceError, StopReason, SuspendBy, TestId,
+    TestIdent, UnitOrder, WaitReason,
 };
 
 /// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).

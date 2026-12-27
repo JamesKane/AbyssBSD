@@ -23,6 +23,7 @@ use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use bus::provider::{ClockHandle, Micros, ResetHandle};
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, Resource, StartCx, StopCx,
@@ -201,6 +202,8 @@ pub(crate) struct Controller {
     /// Buffers of streams that did not stop. They go with this, once the
     /// controller has stopped, or never (docs/drivers/model.md §8.4).
     stuck: sync::SpinLock<Vec<Buffer>>,
+    /// Suspended ([`Self::sleep`]).
+    asleep: core::sync::atomic::AtomicBool,
     events: Events,
 }
 
@@ -226,6 +229,100 @@ impl Controller {
         self.mmio.reset(self.caps.streams(), wakeup)
     }
 
+    /// Starts the command and response rings afresh after a reset, and
+    /// returns which codecs came out of it.
+    fn run_rings(&self, s: &Sleepable) -> u16 {
+        let m = &self.mmio;
+        let mut r = self.rings.lock(s);
+        (r.corb_wp, r.rirb_rp) = (0, 0);
+        // The command ring.
+        m.write8(reg::CORBSIZE, reg::ring_size_select(r.corb_size));
+        let corb_pa = r.corb.bus_addr();
+        m.write32(reg::CORBLBASE, low(corb_pa));
+        m.write32(reg::CORBUBASE, low(corb_pa >> 32));
+        m.write16(reg::CORBWP, 0);
+        m.write16(reg::CORBRP, reg::CORBRP_RST);
+        if self.flavor == Flavor::Sky1 {
+            // The specification's handshake: the reset bit reads back set,
+            // is cleared, and reads back clear. The Sky1's ring does not
+            // start without it (the owner's FreeBSD driver); bounded, as
+            // some controllers never read it back set.
+            self.wait_corbrp_rst(true);
+            m.write16(reg::CORBRP, 0);
+            self.wait_corbrp_rst(false);
+        } else {
+            m.write16(reg::CORBRP, 0);
+        }
+        // The response ring. It says when `RINTCNT` responses have come
+        // (`command` and the interrupt clear that). Not on the Sky1, whose
+        // status cannot be cleared.
+        m.write8(reg::RIRBSIZE, reg::ring_size_select(r.rirb_size));
+        let rirb_pa = r.rirb.bus_addr();
+        m.write32(reg::RIRBLBASE, low(rirb_pa));
+        m.write32(reg::RIRBUBASE, low(rirb_pa >> 32));
+        m.write16(reg::RIRBWP, reg::RIRBWP_RST);
+        m.write16(reg::RINTCNT, r.rirb_size / 2);
+        m.write8(reg::RIRBCTL, 0);
+        drop(r);
+        // Start both engines, take no wake events, and read which codecs
+        // came out of reset.
+        m.write8(reg::CORBCTL, m.read8(reg::CORBCTL) | reg::CORBCTL_RUN);
+        let says = match self.flavor {
+            Flavor::Standard => reg::RIRBCTL_RINTCTL,
+            Flavor::Sky1 => 0,
+        };
+        m.write8(
+            reg::RIRBCTL,
+            m.read8(reg::RIRBCTL) | reg::RIRBCTL_DMAEN | says,
+        );
+        m.write16(reg::WAKEEN, 0);
+        let present = m.read16(reg::STATESTS);
+        m.write16(reg::STATESTS, present);
+        m.write32(reg::GCTL, m.read32(reg::GCTL) | reg::GCTL_UNSOL);
+        delay_us(1000);
+        present
+    }
+
+    /// Whether the controller is suspended: then nothing reads or writes a
+    /// register.
+    fn asleep(&self) -> bool {
+        self.asleep.load(core::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// `hdac_suspend`: the sound devices have let their streams go. One that
+    /// still has a stream (the test tone's) keeps it awake.
+    fn sleep(&self, s: &Sleepable) -> Result<(), Errno> {
+        use core::sync::atomic::Ordering;
+        self.asleep.store(true, Ordering::SeqCst);
+        let busy = self.busy.load(Ordering::SeqCst) != 0;
+        if busy {
+            self.asleep.store(false, Ordering::SeqCst);
+            return Err(Errno::EBUSY);
+        }
+        // Whoever is at the registers has them under one of these.
+        drop(self.events.enabled.lock());
+        let _r = self.rings.lock(s);
+        if self.reset(false).is_err() {
+            // It moves nothing, but its rings may be running.
+            bus::manager().log(format_args!("hdac: did not go into reset"));
+        }
+        Ok(())
+    }
+
+    /// `hdac_resume`; `present` codecs are to answer.
+    fn wake(&self, s: &Sleepable, present: u16) -> Result<(), Errno> {
+        let up = self.reset(true).is_ok();
+        let found = if up { self.run_rings(s) } else { 0 };
+        self.asleep
+            .store(false, core::sync::atomic::Ordering::SeqCst);
+        self.enable(|_| ());
+        if up && found & present == present {
+            Ok(())
+        } else {
+            Err(Errno::EIO)
+        }
+    }
+
     /// Sends `verb` to codec `cad` and waits for its response (`None` if
     /// none came in 100 ms).
     pub(crate) fn command(&self, s: &Sleepable, cad: u8, verb: u32) -> Option<u32> {
@@ -233,6 +330,9 @@ impl Controller {
             return None;
         }
         let mut r = self.rings.lock(s);
+        if self.asleep() {
+            return None;
+        }
         let m = &self.mmio;
         let verb = verb & 0x0fff_ffff | u32::from(cad) << 28;
         r.corb_wp = (r.corb_wp + 1) % r.corb_size;
@@ -279,6 +379,9 @@ impl Controller {
     /// Takes the responses the interrupt told of.
     pub(crate) fn flush(&self, s: &Sleepable) {
         let mut r = self.rings.lock(s);
+        if self.asleep() {
+            return;
+        }
         let _ = self.drain(&mut r, None);
     }
 
@@ -302,7 +405,9 @@ impl Controller {
         }
         let mut e = self.events.enabled.lock();
         change(&mut e);
-        self.mmio.write32(reg::INTCTL, e.register());
+        if !self.asleep() {
+            self.mmio.write32(reg::INTCTL, e.register());
+        }
     }
 
     /// The handler is there: the controller may interrupt.
@@ -527,11 +632,17 @@ impl Controller {
         let mut found = None;
         let _ = self
             .busy
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |busy| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |busy| {
                 found = stream::allocate(self.caps, dir == Dir::Out, busy);
                 found.map(|(i, _)| busy | 1 << i)
             });
         let (index, tag) = found.ok_or("every stream is in use")?;
+        // Looked at once the stream is taken, as `sleep` looks at the
+        // streams once it has said so.
+        if self.asleep() {
+            self.release(index);
+            return Err("the controller is suspended");
+        }
         let built = (|| {
             let bdl = self
                 .tag
@@ -705,6 +816,7 @@ impl Hdac {
             tag,
             busy: core::sync::atomic::AtomicU64::new(0),
             stuck: sync::SpinLock::new(Vec::new()),
+            asleep: core::sync::atomic::AtomicBool::new(false),
             events: Events::new(caps.streams()),
             rings: Mutex::new(
                 &RING_LOCK,
@@ -734,54 +846,7 @@ impl Hdac {
         // Only now may a PCI function master the bus: until its reset it
         // may have a former driver's addresses.
         was_reset();
-        let m = &ctlr.mmio;
-        let s = cx.sleepable();
-        let r = ctlr.rings.lock(s);
-        // The command ring.
-        m.write8(reg::CORBSIZE, reg::ring_size_select(corb_size));
-        let corb_pa = r.corb.bus_addr();
-        m.write32(reg::CORBLBASE, low(corb_pa));
-        m.write32(reg::CORBUBASE, low(corb_pa >> 32));
-        m.write16(reg::CORBWP, 0);
-        m.write16(reg::CORBRP, reg::CORBRP_RST);
-        if flavor == Flavor::Sky1 {
-            // The specification's handshake: the reset bit reads back set,
-            // is cleared, and reads back clear. The Sky1's ring does not
-            // start without it (the owner's FreeBSD driver); bounded, as
-            // some controllers never read it back set.
-            ctlr.wait_corbrp_rst(true);
-            m.write16(reg::CORBRP, 0);
-            ctlr.wait_corbrp_rst(false);
-        } else {
-            m.write16(reg::CORBRP, 0);
-        }
-        // The response ring. It says when `RINTCNT` responses have come
-        // (`command` and the interrupt clear that). Not on the Sky1, whose
-        // status cannot be cleared.
-        m.write8(reg::RIRBSIZE, reg::ring_size_select(rirb_size));
-        let rirb_pa = r.rirb.bus_addr();
-        m.write32(reg::RIRBLBASE, low(rirb_pa));
-        m.write32(reg::RIRBUBASE, low(rirb_pa >> 32));
-        m.write16(reg::RIRBWP, reg::RIRBWP_RST);
-        m.write16(reg::RINTCNT, rirb_size / 2);
-        m.write8(reg::RIRBCTL, 0);
-        drop(r);
-        // Start both engines, take no wake events, and read which codecs
-        // came out of reset.
-        m.write8(reg::CORBCTL, m.read8(reg::CORBCTL) | reg::CORBCTL_RUN);
-        let says = match flavor {
-            Flavor::Standard => reg::RIRBCTL_RINTCTL,
-            Flavor::Sky1 => 0,
-        };
-        m.write8(
-            reg::RIRBCTL,
-            m.read8(reg::RIRBCTL) | reg::RIRBCTL_DMAEN | says,
-        );
-        m.write16(reg::WAKEEN, 0);
-        let present = m.read16(reg::STATESTS);
-        m.write16(reg::STATESTS, present);
-        m.write32(reg::GCTL, m.read32(reg::GCTL) | reg::GCTL_UNSOL);
-        delay_us(1000);
+        let present = ctlr.run_rings(cx.sleepable());
         Ok(Self {
             ctlr: Arc::new(ctlr),
             present,
@@ -812,8 +877,8 @@ impl Hdac {
                         Ok(())
                     }
                     1 => Ok(()),
-                    0 => Err(abi::errno::Errno::ENXIO),
-                    _ => Err(abi::errno::Errno::EINVAL),
+                    0 => Err(Errno::ENXIO),
+                    _ => Err(Errno::EINVAL),
                 }),
             );
         });
@@ -1001,6 +1066,14 @@ impl Driver for Hdac {
         Ok(())
     }
 
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.ctlr.sleep(s)
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.ctlr.wake(s, self.present)
+    }
+
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         // Leave the link in reset (`hdac_detach`'s `hdac_reset(sc, false)`).
         if let Err(why) = self.ctlr.reset(false) {
@@ -1035,6 +1108,17 @@ pub(crate) struct HdacSky1 {
 impl core::fmt::Debug for HdacSky1 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.hdac.fmt(f)
+    }
+}
+
+impl HdacSky1 {
+    /// The board's codec settings go to codec 0 before it is probed.
+    fn send_verbs(&self, s: &Sleepable) {
+        if reg::codec_present(self.hdac.present, 0) {
+            for &v in self.verbs {
+                let _ = self.hdac.ctlr.command(s, 0, v);
+            }
+        }
     }
 }
 
@@ -1102,15 +1186,20 @@ impl Driver for HdacSky1 {
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
-        // The board's codec settings go to codec 0 before it is probed.
-        if reg::codec_present(self.hdac.present, 0) {
-            let s = cx.sleepable();
-            for &v in self.verbs {
-                let _ = self.hdac.ctlr.command(s, 0, v);
-            }
-        }
+        self.send_verbs(cx.sleepable());
         self.hdac.add_codecs(cx);
         self.hdac.add_values(cx);
+        Ok(())
+    }
+
+    /// Its clocks go on: the audio subsystem shares them.
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.hdac.ctlr.sleep(s)
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.hdac.ctlr.wake(s, self.hdac.present)?;
+        self.send_verbs(s);
         Ok(())
     }
 

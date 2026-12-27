@@ -165,6 +165,9 @@ const PRP_LIST: usize = MAX_TRANSFER / PAGE * 8;
 const _: () = assert!(PAGE.is_multiple_of(PRP_LIST));
 
 static QUEUE_LOCK: LockClass = LockClass::new("nvme queue", 500);
+/// The lock class of [`Controller::power`], under which a failed
+/// controller's disks are withdrawn.
+static POWER_LOCK: LockClass = LockClass::new("nvme power", 395);
 /// Outside everything the configuration hook takes (publishing a disk
 /// reads it).
 static CONFIG_LOCK: LockClass = LockClass::new("nvme config", 400);
@@ -490,6 +493,8 @@ impl InFlight {
 enum Recovery {
     /// Normal operation.
     None,
+    /// New requests wait, for a suspend; what is sent completes.
+    Held,
     /// Disabled while the controller resets: interrupts are ignored and
     /// new requests wait.
     Waiting,
@@ -549,7 +554,7 @@ impl QueueStats {
     fn set_recovery(&self, r: Recovery) {
         let v = match r {
             Recovery::None => 0,
-            Recovery::Waiting => 1,
+            Recovery::Held | Recovery::Waiting => 1,
         };
         self.recovery.store(v, Ordering::Relaxed);
     }
@@ -636,6 +641,11 @@ pub struct Controller {
     max_transfer: usize,
     disks: SpinLock<Vec<Arc<Disk>>>,
     admin: Mutex<Admin>,
+    /// Held by whoever resets it or takes its power: the watchdog, a
+    /// suspend and a resume.
+    power: Mutex<()>,
+    /// Suspended: nothing touches its registers.
+    asleep: AtomicBool,
     admin_queue: Arc<AdminQueue>,
     /// Identify data, for the admin commands.
     identify: DmaCoherent<u8>,
@@ -808,7 +818,7 @@ impl Controller {
         let mut out = Reaped::default();
         let stats = &self.knobs.stats[q];
         let mut io = self.queues[q].lock(s);
-        if io.recovery != Recovery::None {
+        if io.recovery == Recovery::Waiting {
             // The queue is disabled for a reset: what completed is sent
             // again once it is enabled.
             QueueStats::add(
@@ -1215,31 +1225,113 @@ impl Controller {
         }
     }
 
+    /// The right to send admin commands, once the controller is not
+    /// suspended (FreeBSD queues them until it resumes).
+    fn admin_awake(&self, s: &Sleepable) -> sched::lock::MutexGuard<'_, Admin> {
+        loop {
+            let g = self.admin.lock(s);
+            // Set under this lock.
+            if !self.asleep.load(Ordering::Acquire) {
+                return g;
+            }
+            drop(g);
+            self.watch
+                .settled
+                .wait_until(s, || !self.asleep.load(Ordering::Acquire));
+        }
+    }
+
+    /// `nvme_ctrlr_suspend`: new requests wait, those on the controller
+    /// finish (one that does not is sent again by [`Self::wake`]), and it
+    /// shuts down.
+    fn sleep(&self, s: &Sleepable) {
+        let _power = self.power.lock(s);
+        if self.failed.load(Ordering::Acquire) {
+            let _admin = self.admin.lock(s);
+            self.asleep.store(true, Ordering::Release);
+            return;
+        }
+        for q in &self.queues {
+            q.lock(s).recovery = Recovery::Held;
+        }
+        for _ in 0..SLEEP_WAIT_MS {
+            if self
+                .queues
+                .iter()
+                .all(|q| q.lock(s).outstanding().next().is_none())
+            {
+                break;
+            }
+            sleep_ms(s, 1);
+        }
+        let _admin = self.admin.lock(s);
+        self.admin_queue.set_interrupts(false);
+        self.regs.mask();
+        self.disable_queues(s);
+        shut_down(&self.regs, s);
+        self.asleep.store(true, Ordering::Release);
+    }
+
+    /// `nvme_ctrlr_resume`: a reset, after which what waited is sent. One
+    /// that does not reset is failed.
+    fn wake(&self, s: &Sleepable) -> Result<(), ()> {
+        let _power = self.power.lock(s);
+        if self.failed.load(Ordering::Acquire) {
+            self.asleep.store(false, Ordering::Release);
+        } else {
+            let admin = self.admin.lock(s);
+            self.watch.reset_wanted.store(false, Ordering::Release);
+            let r = self.hw_reset(s).map_err(|()| "it did not reset");
+            self.come_back(s, admin, r);
+        }
+        self.watch.settled.wake_all();
+        if self.failed.load(Ordering::Acquire) {
+            Err(())
+        } else {
+            Ok(())
+        }
+    }
+
     /// Resets the controller and sends what it held again
-    /// (`nvme_ctrlr_reset_task`), or fails it.
+    /// (`nvme_ctrlr_reset_task`), or fails it. The caller has `power`.
     fn reset(&self, s: &Sleepable) {
-        let mut admin = self.admin.lock(s);
+        let admin = self.admin.lock(s);
         self.watch.reset_wanted.store(false, Ordering::Release);
         self.devctl_log("RESET", "event=\"start\"");
         self.admin_queue.set_interrupts(false);
         self.regs.mask();
         self.disable_queues(s);
-        let ok = match self.hw_reset(s) {
-            Ok(()) => {
-                self.devctl_log("RESET", "event=\"success\"");
-                match self.restart(s, &mut admin) {
-                    Ok(()) => true,
-                    Err(why) => {
-                        self.log(format_args!("{why}"));
-                        false
-                    }
+        let r = self.hw_reset(s);
+        self.devctl_log(
+            "RESET",
+            if r.is_ok() {
+                "event=\"success\""
+            } else {
+                "event=\"timed_out\""
+            },
+        );
+        self.come_back(s, admin, r.map_err(|()| ""));
+    }
+
+    /// Goes on after a hardware reset that ended with `r`, the queues
+    /// disabled and the controller masked: sets it up and sends what
+    /// waited, or fails it.
+    fn come_back(
+        &self,
+        s: &Sleepable,
+        mut admin: sched::lock::MutexGuard<'_, Admin>,
+        r: Result<(), &'static str>,
+    ) {
+        let ok = match r.and_then(|()| self.restart(s, &mut admin)) {
+            Ok(()) => true,
+            Err(why) => {
+                if !why.is_empty() {
+                    self.log(format_args!("{why}"));
                 }
-            }
-            Err(()) => {
-                self.devctl_log("RESET", "event=\"timed_out\"");
                 false
             }
         };
+        self.asleep.store(false, Ordering::Release);
         if ok {
             self.admin_queue.set_interrupts(true);
         } else {
@@ -1444,6 +1536,21 @@ fn give_up(regs: &Regs, s: &Sleepable, timeout_ms: u64) {
     fault::record_gave_up(regs.mmio.read32(reg::CC));
 }
 
+/// How long a suspend waits for the commands on the controller.
+const SLEEP_WAIT_MS: u32 = 1000;
+
+/// A normal shutdown (`nvme_ctrlr_shutdown`), for at most a second.
+fn shut_down(regs: &Regs, s: &Sleepable) {
+    let cc = regs.mmio.read32(reg::CC);
+    regs.mmio.write32(reg::CC, cc | CC_SHN_NORMAL);
+    for _ in 0..1000 {
+        if regs.csts() & (3 << 2) == CSTS_SHST_DONE {
+            break;
+        }
+        sleep_ms(s, 1);
+    }
+}
+
 /// Waits until `CSTS.RDY` is `ready`, for at most CAP.TO (attach).
 fn wait_ready(regs: &Regs, s: &Sleepable, ready: bool, timeout_ms: u64) -> Result<(), AttachError> {
     for _ in 0..timeout_ms.max(1) {
@@ -1566,6 +1673,7 @@ fn completions(d: &Nvme, vector: usize, s: &Sleepable) {
 /// reset an admin command asks for.
 fn watchdog(ctrl: &Controller, s: &Sleepable) {
     let w = &ctrl.watch;
+    let asleep = || ctrl.asleep.load(Ordering::Acquire);
     // Acquire: pairs with stop's release.
     let stopping = || w.stopping.load(Ordering::Acquire);
     let wanted = || w.reset_wanted.load(Ordering::Acquire);
@@ -1579,6 +1687,12 @@ fn watchdog(ctrl: &Controller, s: &Sleepable) {
         }
         if stopping() {
             return;
+        }
+        let power = ctrl.power.lock(s);
+        if asleep() {
+            drop(power);
+            w.settled.wait_until(s, || !asleep() || stopping());
+            continue;
         }
         if wanted() {
             ctrl.log(format_args!("Resetting controller due to a timeout."));
@@ -2037,6 +2151,8 @@ impl Driver for Nvme {
                 max_transfer,
                 disks: SpinLock::new(Vec::new()),
                 admin: Mutex::new(&ADMIN_LOCK, admin),
+                power: Mutex::new(&POWER_LOCK, ()),
+                asleep: AtomicBool::new(false),
                 admin_queue,
                 identify,
                 cdata,
@@ -2120,6 +2236,15 @@ impl Driver for Nvme {
         Ok(())
     }
 
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.ctrl.sleep(s);
+        Ok(())
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.ctrl.wake(s).map_err(|()| Errno::EIO)
+    }
+
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         let s = cx.sleepable();
         // The watchdog first: no reset may race the shutdown.
@@ -2172,14 +2297,7 @@ impl Driver for Nvme {
         }
         let regs = &self.ctrl.regs;
         // A normal shutdown, then disabled: no more DMA.
-        let cc = regs.mmio.read32(reg::CC);
-        regs.mmio.write32(reg::CC, cc | CC_SHN_NORMAL);
-        for _ in 0..1000 {
-            if regs.csts() & (3 << 2) == CSTS_SHST_DONE {
-                break;
-            }
-            sleep_ms(s, 1);
-        }
+        shut_down(regs, s);
         // Masked first: the controller must not leave its INTx input
         // asserted once our handler is gone.
         give_up(regs, s, 1000);

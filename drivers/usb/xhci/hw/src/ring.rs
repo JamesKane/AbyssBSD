@@ -15,6 +15,7 @@
 //! over a vector.
 
 use alloc::collections::VecDeque;
+use alloc::vec::Vec;
 use core::sync::atomic::{Ordering, fence};
 
 use crate::trb::{self, Trb, flag};
@@ -103,23 +104,40 @@ impl<M: TrbMemory, T> ProducerRing<M, T> {
     pub fn new(mem: M) -> Self {
         let n = mem.slots();
         assert!(n >= 2, "a ring needs a slot and its link");
-        for i in 0..n {
-            mem.write_body(i, [0; 3]);
-            mem.write_control(i, 0);
-        }
-        let l = trb::link(mem.bus_addr(), true);
-        mem.write_body(n - 1, [l.0[0], l.0[1], l.0[2]]);
-        // The link's cycle bit stays clear (the controller's) until the
-        // producer reaches it.
-        mem.write_control(n - 1, l.0[3]);
-        Self {
+        let mut ring = Self {
             mem,
             usable: n - 1,
             enqueue: 0,
             cycle: true,
             used: 0,
             chains: VecDeque::new(),
+        };
+        ring.clear();
+        ring
+    }
+
+    fn clear(&mut self) {
+        for i in 0..self.usable {
+            self.mem.write_body(i, [0; 3]);
+            self.mem.write_control(i, 0);
         }
+        let l = trb::link(self.mem.bus_addr(), true);
+        self.mem.write_body(self.usable, [l.0[0], l.0[1], l.0[2]]);
+        // The link's cycle bit stays clear (the controller's) until the
+        // producer reaches it.
+        self.mem.write_control(self.usable, l.0[3]);
+        (self.enqueue, self.cycle, self.used) = (0, true, 0);
+    }
+
+    /// Empties the ring and goes back to its start, for a controller that
+    /// is not running it. A command ring given to the controller must be:
+    /// `CRCR` takes a pointer to 64 bytes, and one within the ring would
+    /// have it run up to three old commands. Returns the outstanding tags,
+    /// oldest first.
+    pub fn restart(&mut self) -> Vec<T> {
+        let tags = self.drain().collect();
+        self.clear();
+        tags
     }
 
     /// The memory.
@@ -303,15 +321,24 @@ pub struct EventRing<M> {
 impl<M: TrbMemory> EventRing<M> {
     /// A ring over `mem`, cleared. The consumer cycle state starts at 1.
     pub fn new(mem: M) -> Self {
-        for i in 0..mem.slots() {
-            mem.write_body(i, [0; 3]);
-            mem.write_control(i, 0);
-        }
-        Self {
+        let mut ring = Self {
             mem,
             dequeue: 0,
             cycle: true,
+        };
+        ring.restart();
+        ring
+    }
+
+    /// Clears it, for a controller that was reset: that one writes from the
+    /// start again.
+    pub fn restart(&mut self) {
+        for i in 0..self.mem.slots() {
+            self.mem.write_body(i, [0; 3]);
+            self.mem.write_control(i, 0);
         }
+        self.dequeue = 0;
+        self.cycle = true;
     }
 
     /// The memory.
