@@ -173,6 +173,8 @@ pub static AARCH64: &[DriverDecl] = drivers![
     epss::DRIVER,
     qcom_scm::DRIVER,
     qcom_adsp::DRIVER,
+    qcom_ipcc::DRIVER,
+    qcom_glink::DRIVER,
     tlmm::DRIVER,
     geni_iic::DRIVER,
     acpi_tad::DRIVER,

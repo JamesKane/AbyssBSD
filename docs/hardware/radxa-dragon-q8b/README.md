@@ -84,6 +84,11 @@ reuse). It opens `glink_ssr`, `IPCRTR`, `adsp_apps` (GPR), `fastrpcglink-apps-ds
 `PMIC_RTR_ADSP_APPS`, `PMIC_LOGS_ADSP_APPS`, `RADXA_SVC_ADSP_APPS`. A QRTR HELLO on `IPCRTR` gets node 5 and eight
 services, including 66 (service-registry notifier, says when the audio domain is up) and 43 (subsystem control).
 
+AbyssBSD's drivers are `qcom_ipcc` (doorbells and SMEM, `platform/qualcomm/ipcc`; the platform description gives it the
+three windows and makes the ADSP depend on it) and its user `qcom_glink0`, a child of `qcom_adsp0`
+(`platform/qualcomm/glink`). It joins the link once the ADSP runs, acknowledges each announced channel, and opens none.
+`dev.qcom_glink.0.channels` lists them.
+
 ### 2.5 TLMM GPIO
 
 `\_SB.GIO0` (`QCOM060C`, `0xf100000`), 228 pins; SoC ID from `\_SB.SOID` = 449. AbyssBSD's driver is `drivers/gpio/tlmm`.

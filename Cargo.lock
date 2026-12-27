@@ -474,6 +474,8 @@ dependencies = [
  "pchtherm",
  "pci",
  "qcom-adsp",
+ "qcom-glink",
+ "qcom-ipcc",
  "qcom-sc8280xp",
  "qcom-scm",
  "re",
@@ -1553,11 +1555,39 @@ dependencies = [
  "aml",
  "bus",
  "devtree",
+ "qcom-glink",
+ "qcom-ipcc",
  "qcom-scm",
  "regs",
  "sched",
  "sync",
  "sysctl",
+]
+
+[[package]]
+name = "qcom-glink"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "hal",
+ "qcom-ipcc",
+ "regs",
+ "sched",
+ "sync",
+ "sysctl",
+]
+
+[[package]]
+name = "qcom-ipcc"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "devtree",
+ "hal",
+ "regs",
+ "sched",
+ "sync",
 ]
 
 [[package]]

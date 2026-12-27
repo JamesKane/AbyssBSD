@@ -109,3 +109,28 @@ fn the_audio_dsp() {
     };
     assert!(dts.contains(path));
 }
+
+/// The communication controller gets the devicetree's registers and shared memory, and the audio
+/// DSP waits for it.
+#[test]
+fn the_shared_memory() {
+    let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+    let at = |p: &str| i.lookup(&aml::AmlPath::parse(p).unwrap()).unwrap();
+    let (adsp, ipcc) = (at("\\_SB.ADSP"), at("\\_SB.IPCC"));
+    let d = PLATFORM.extract(&mut i, &mut h, &[adsp, ipcc]).description;
+    let mine = d.extra_memory.iter().filter(|m| m.device == ipcc);
+    let mine: std::vec::Vec<_> = mine.map(|m| (m.base, m.len)).collect();
+    assert_eq!(mine, crate::IPCC_MEMORY.map(|m| (m.0, m.1)));
+    let [link] = d.links.as_slice() else {
+        panic!("one link: {:?}", d.links);
+    };
+    assert_eq!((link.supplier, link.consumer), (ipcc, adsp));
+    let dts = include_str!("../../../../../docs/hardware/radxa-dragon-q8b/dumps/dt/live.dts");
+    for reg in [
+        "reg = <0x00 0x408000 0x00 0x1000>;",
+        "reg = <0x00 0x80900000 0x00 0x200000>;",
+        "reg = <0x00 0x1f40000 0x00 0x20000>;",
+    ] {
+        assert!(dts.contains(reg), "{reg}");
+    }
+}

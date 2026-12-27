@@ -9,6 +9,8 @@
 //!   ([`EPSS`]).
 //! - The audio DSP's device has an interrupt and no memory ([`ADSP_MEMORY`]), and nothing names
 //!   the firmware a board's maker signed for it ([`DRAGON_Q8B`]).
+//! - The inter-processor communication controller has interrupts and no registers, and nothing
+//!   names the memory the processors share ([`IPCC_MEMORY`]).
 //!
 //! Matched by the root table's OEM fields, whose revision is the chip's
 //! number: every board with Qualcomm's firmware for this chip.
@@ -18,7 +20,7 @@
 
 use acpi_platform::{DeviceProperty, Extracted, FirmwareIdentity, PlatformSource, PropertyValue};
 use aml::{Host, Interpreter, NodeId};
-use devtree::platform::{ExtraMemory, FirmwareAgent};
+use devtree::platform::{DeviceLink, ExtraMemory, FirmwareAgent};
 
 /// The platform's name in diagnostics.
 pub const NAME: &str = "qcom-sc8280xp";
@@ -74,6 +76,26 @@ pub const ADSP_HID: &str = "QCOM061B";
 /// `adsp-region` of the same firmware.
 pub const ADSP_MEMORY: (u64, u64) = (0x86c0_0000, 0x200_0000);
 
+/// The inter-processor communication controller's `_HID`.
+pub const IPCC_HID: &str = "QCOM06C2";
+
+/// What its driver needs, base, length and why: its own registers, the memory the processors
+/// share, which the UEFI map reserves, and the one of the hardware's locks that guards it (the
+/// devicetree's `ipcc`, `smem-region` and `hwlock` 3).
+pub const IPCC_MEMORY: [(u64, u64, &str); 3] = [
+    (
+        0x0040_8000,
+        0x1000,
+        "its registers, which its _CRS leaves out",
+    ),
+    (0x8090_0000, 0x20_0000, "the memory the processors share"),
+    (
+        0x01f4_3000,
+        4,
+        "the lock of the memory the processors share",
+    ),
+];
+
 /// The Radxa Dragon Q8B's (SMBIOS maker and product) audio DSP firmware, by its name in
 /// linux-firmware. Radxa's own image, which also runs the board's fan.
 pub const DRAGON_Q8B: &[DeviceProperty] = &[DeviceProperty {
@@ -117,10 +139,27 @@ impl PlatformSource for Sc8280xp {
         let mut x = Extracted::default();
         x.description.agents.extend(TSENS);
         x.description.agents.extend(EPSS);
-        let adsp = devices
-            .iter()
-            .find(|&&d| i.hid(d, h).ok().flatten().as_deref() == Some(ADSP_HID));
-        if let Some(&device) = adsp {
+        let mut find = |hid| {
+            let mut all = devices.iter().copied();
+            all.find(|&d| i.hid(d, h).ok().flatten().as_deref() == Some(hid))
+        };
+        let (adsp, ipcc) = (find(ADSP_HID), find(IPCC_HID));
+        if let Some(device) = ipcc {
+            for (base, len, why) in IPCC_MEMORY {
+                x.description.extra_memory.push(ExtraMemory {
+                    device,
+                    base,
+                    len,
+                    why,
+                });
+            }
+            // The DSP's message link is made of both.
+            x.description.links.extend(adsp.map(|consumer| DeviceLink {
+                supplier: device,
+                consumer,
+            }));
+        }
+        if let Some(device) = adsp {
             x.description.extra_memory.push(ExtraMemory {
                 device,
                 base: ADSP_MEMORY.0,
