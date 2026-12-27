@@ -7,13 +7,15 @@
 //! §2.3). So a [`DspAddress`] is only made here, from memory that is translated.
 
 use alloc::vec::Vec;
+use core::mem::ManuallyDrop;
 
 use bus::AttachCx;
 use bus::iommu::Translation;
 use vm::dma::{Backend, DmaCoherent, DmaConstraints, DmaTag};
 
 use crate::bytes;
-use crate::gpr::{Error, MANAGER};
+use crate::gpr::{Error, MANAGER, RESULT};
+use crate::word;
 
 /// The size and alignment of what the DSP maps.
 pub const PAGE: u32 = 4096;
@@ -25,6 +27,10 @@ pub const UNMAP: u32 = 0x0100_100d;
 const POOL: u32 = 3 | 1 << 16;
 /// Cached by the DSP, and commands give addresses, not offsets.
 const PLAIN: u32 = 0;
+
+/// Hands a block of sound to a graph, and says that it was played.
+pub const PLAY: u32 = 0x0400_100a;
+pub const PLAYED: u32 = 0x0500_1004;
 
 /// Stops the graphs a list names, and the list.
 pub const STOP_GRAPHS: u32 = 0x0100_1003;
@@ -46,6 +52,12 @@ impl DspAddress {
     pub(crate) fn new(bus: u64, stream: u32) -> Option<Self> {
         let low = u32::try_from(bus).ok()?;
         Some(Self { low, stream })
+    }
+
+    /// The address `by` bytes on.
+    fn after(self, by: u32) -> Option<Self> {
+        let low = self.low.checked_add(by)?;
+        Some(Self { low, ..self })
     }
 
     /// Its low and high halves.
@@ -107,6 +119,59 @@ impl Memory {
             address,
             size,
         })
+    }
+}
+
+/// Memory the DSP has mapped. It stays allocated when this is dropped, as the DSP may still use
+/// it; [`crate::Spf::unmap`] gives it back.
+#[derive(Debug)]
+pub struct Mapped {
+    pub(crate) shared: ManuallyDrop<Shared>,
+    /// The DSP's name for it.
+    pub(crate) handle: u32,
+}
+
+impl Mapped {
+    pub(crate) fn new(shared: Shared, handle: u32) -> Self {
+        Self {
+            shared: ManuallyDrop::new(shared),
+            handle,
+        }
+    }
+
+    /// Puts `sound` at `at` and gives the payload of [`PLAY`] for it, if it fits.
+    #[must_use]
+    pub fn block(&self, at: u32, sound: &[u8]) -> Option<Vec<u8>> {
+        let size = u32::try_from(sound.len()).ok()?;
+        let end = at.checked_add(size)?;
+        if end > self.shared.size {
+            return None;
+        }
+        self.shared.memory.copy_from_slice(at as usize, sound);
+        Some(play(self.shared.address.after(at)?, self.handle, size))
+    }
+}
+
+/// The payload of [`PLAY`]: the block, no time to play it at, and no notes about it.
+pub(crate) fn play(at: DspAddress, handle: u32, size: u32) -> Vec<u8> {
+    let [low, high] = at.halves();
+    bytes(&[low, high, handle, size, 0, 0, 0, 0, 0, 0, 0])
+}
+
+/// What the DSP says of a block it was sent, from the opcode and payload of its packet: nothing
+/// yet, or whether the block was played.
+#[must_use]
+pub fn played(opcode: u32, payload: &[u8]) -> Option<Result<(), Error>> {
+    let status = match opcode {
+        PLAYED => word(payload, 12),
+        RESULT => word(payload, 4),
+        _ => return None,
+    };
+    match status {
+        Some(0) if opcode == PLAYED => Some(Ok(())),
+        Some(0) => None,
+        Some(e) => Some(Err(Error::Refused(e))),
+        None => Some(Err(Error::Malformed)),
     }
 }
 

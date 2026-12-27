@@ -69,8 +69,15 @@ graphs MultiMedia1 → RX_CODEC_DMA_RX_0 → RX macro (interpolators 0/1) → RX
   platform description gives the ADSP the hardware's nine register windows and the reset pin, which go down to it. Its
   registers can be reached only once the DSP has granted the power and all four clocks. It lets the chip out of reset,
   starts both links and reads the chip's identity, `0x230217010d00` on the TX link and `0x240217010d00` on the RX link;
-  `dev.qcom_lpass.0.state` says how far it got. On the board both answer at boot. The chip's own registers
-  (`0x3000` and up) are not read yet, and nothing plays.
+  `dev.qcom_lpass.0.state` says how far it got. On the board both answer at boot.
+- Playback (`pcmN` on `qcom_lpass0`) has not run on the board yet. The driver makes the chip's settings over the TX link
+  and reads two back, then adds the sound device. While a program plays, it keeps eight blocks of 5 ms with the DSP, and
+  for a second more. The `vol` control is the DSP's volume, 0.6 dB a step. `dev.qcom_lpass.0.playback` says what plays,
+  how often the DSP ran out of sound, and why a stream failed. The links run on when nothing plays, and the jack is not
+  watched.
+- The two graphs, with their numbers, are those of the `audioreach-topology` project's file for this board
+  (`SC8280XP-Radxa-Dragon-Q8B.m4`, BSD-3-Clause, github.com/linux-msm/audioreach-topology). Container kinds are the
+  older numbers: 2 for the stream, 3 for the device.
 - Blocks must be whole milliseconds (multiples of 192 bytes) at 48 kHz 16-bit stereo, or a buzz appears at the block rate.
 - Codec and SoundWire sequences were captured from Linux with kprobes on `qcom_swrm_cpu_reg_write` (all commands go
   through FIFO register 0x300) and `regmap_reg_write`. **Do not read the macros' regmaps in debugfs while unclocked: the

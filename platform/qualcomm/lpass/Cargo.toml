@@ -8,9 +8,11 @@ publish.workspace = true
 [dependencies]
 abi = { path = "../../../lib/base/abi" }
 bus = { path = "../../../sys/bus" }
+pcm = { path = "../../../lib/pcm" }
 qcom-spf = { path = "../spf" }
 regs = { path = "../../../lib/base/regs" }
 sched = { path = "../../../sys/sched" }
+sound = { path = "../../../sys/sound" }
 sync = { path = "../../../sys/sync" }
 sysctl = { path = "../../../sys/sysctl" }
 

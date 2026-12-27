@@ -1599,9 +1599,11 @@ version = "0.0.0"
 dependencies = [
  "abi",
  "bus",
+ "pcm",
  "qcom-spf",
  "regs",
  "sched",
+ "sound",
  "sync",
  "sysctl",
 ]

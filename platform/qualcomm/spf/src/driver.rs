@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::mem::ManuallyDrop;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use abi::errno::Errno;
@@ -19,8 +20,8 @@ use sync::SpinLock;
 use sysctl::Number;
 
 use crate::domain::{State as Domain, Watch};
-use crate::gpr::{self, Calls, Error};
-use crate::memory::{self, Memory};
+use crate::gpr::{self, Calls, Error, Packet};
+use crate::memory::{self, Mapped, Memory};
 use crate::resource::{self, Resource};
 use crate::{bytes, word};
 
@@ -52,6 +53,12 @@ enum Phase {
     Failed(Error),
 }
 
+/// Who gets the packets that answer no command. Called where the link's messages arrive: it must
+/// not wait for another one.
+pub trait Listener: Send + Sync {
+    fn packet(&self, p: &Packet<'_>);
+}
+
 /// The sound service of a DSP.
 pub struct Spf {
     unit: u32,
@@ -62,6 +69,8 @@ pub struct Spf {
     open: AtomicBool,
     watch: SpinLock<Watch>,
     calls: SpinLock<Calls>,
+    /// The listener, and the number of this side its packets are for.
+    listener: SpinLock<Option<(u32, Arc<dyn Listener>)>>,
     phase: SpinLock<Phase>,
     memory: Result<Memory, &'static str>,
     /// Whether the DSP was seen to reach it; an error if it was not.
@@ -117,9 +126,14 @@ impl Client for Commands {
     }
 
     fn message(&self, data: &[u8]) {
-        let taken = gpr::parse(data).is_some_and(|p| self.0.calls.lock().packet(&p));
-        if taken {
+        let Some(p) = gpr::parse(data) else { return };
+        if self.0.calls.lock().packet(&p) {
             self.0.wake.wake_all();
+            return;
+        }
+        let listener = self.0.listener.lock().clone();
+        if let Some((_, l)) = listener.filter(|(to, _)| *to == p.to) {
+            l.packet(&p);
         }
     }
 
@@ -160,6 +174,17 @@ impl Spf {
         &self,
         s: &Sleepable,
         to: u32,
+        how: (u32, u32),
+        payload: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        self.command_as(s, (gpr::MANAGER, to), how, payload)
+    }
+
+    /// The same, from number `from` of this side.
+    pub fn command_as(
+        &self,
+        s: &Sleepable,
+        (from, to): (u32, u32),
         (opcode, wanted): (u32, u32),
         payload: &[u8],
     ) -> Result<Vec<u8>, Error> {
@@ -169,7 +194,7 @@ impl Spf {
         let sent = if !self.domain_up() || !self.channel_open() || self.stopping() {
             Err(Error::Down)
         } else {
-            let p = gpr::packet(gpr::MANAGER, to, token, opcode, payload);
+            let p = gpr::packet(from, to, token, opcode, payload);
             port.send(&p).map_err(|_| Error::Busy)
         };
         if sent.is_ok() {
@@ -178,6 +203,51 @@ impl Spf {
         }
         let answer = self.calls.lock().end(token);
         sent.and(answer)
+    }
+
+    /// Sends a packet and does not wait: what answers it goes to the [`Listener`]. `token` has its
+    /// highest bit set, which those of commands do not.
+    pub fn post(
+        &self,
+        (from, to): (u32, u32),
+        token: u32,
+        opcode: u32,
+        payload: &[u8],
+    ) -> Result<(), Error> {
+        let port = self.commands.lock().clone().ok_or(Error::Down)?;
+        if !self.is_ready() {
+            return Err(Error::Down);
+        }
+        let p = gpr::packet(from, to, token, opcode, payload);
+        port.send(&p).map_err(|_| Error::Busy)
+    }
+
+    /// Has the packets for number `to` of this side go to `listener`, instead of any before it.
+    pub fn listen(&self, to: u32, listener: Arc<dyn Listener>) {
+        *self.listener.lock() = Some((to, listener));
+    }
+
+    /// Allocates `pages` of memory and has the DSP map them.
+    pub fn map(&self, s: &Sleepable, pages: u32) -> Result<Mapped, Error> {
+        let memory = self.memory.as_ref().map_err(|_| Error::NoMemory)?;
+        let shared = memory.share(pages)?;
+        let mapped = self.command(s, gpr::MANAGER, memory::MAP, &shared.map());
+        match mapped.map(|m| word(&m, 0)) {
+            Ok(Some(h)) if h != 0 => Ok(Mapped::new(shared, h)),
+            other => {
+                // It may be mapped all the same.
+                core::mem::forget(shared);
+                Err(other.err().unwrap_or(Error::Malformed))
+            }
+        }
+    }
+
+    /// Has the DSP forget memory that no graph uses any more, and frees it.
+    pub fn unmap(&self, s: &Sleepable, m: Mapped) -> Result<(), Error> {
+        let unmap = (memory::UNMAP, gpr::RESULT);
+        self.command(s, gpr::MANAGER, unmap, &bytes(&[m.handle]))?;
+        drop(ManuallyDrop::into_inner(m.shared));
+        Ok(())
     }
 
     /// Whether the service takes commands.
@@ -212,26 +282,11 @@ impl Spf {
 
     /// Has the DSP read and write shared memory.
     fn check_memory(&self, s: &Sleepable) -> Result<(), Error> {
-        let memory = self.memory.as_ref().map_err(|_| Error::NoMemory)?;
-        let page = memory.share(1)?;
-        let mapped = self.command(s, gpr::MANAGER, memory::MAP, &page.map());
-        let handle = match mapped.map(|m| word(&m, 0)) {
-            Ok(Some(h)) if h != 0 => h,
-            other => {
-                // It may be mapped all the same.
-                core::mem::forget(page);
-                return Err(other.err().unwrap_or(Error::Malformed));
-            }
-        };
+        let page = self.map(s, 1)?;
         let stop = (memory::STOP_GRAPHS, gpr::RESULT);
-        let answer = self.command(s, gpr::MANAGER, stop, &page.ask(handle));
-        let reached = page.reached(&answer);
-        let unmap = (memory::UNMAP, gpr::RESULT);
-        if let Err(e) = self.command(s, gpr::MANAGER, unmap, &bytes(&[handle])) {
-            // The DSP may still use it.
-            core::mem::forget(page);
-            return Err(e);
-        }
+        let answer = self.command(s, gpr::MANAGER, stop, &page.shared.ask(page.handle));
+        let reached = page.shared.reached(&answer);
+        self.unmap(s, page)?;
         match answer {
             _ if reached => Ok(()),
             Err(e) => Err(e),
@@ -409,6 +464,7 @@ impl Driver for QcomSpf {
                 open: AtomicBool::new(false),
                 watch: SpinLock::new(Watch::new()),
                 calls: SpinLock::new(Calls::default()),
+                listener: SpinLock::new(None),
                 phase: SpinLock::new(Phase::Waiting),
                 stop: AtomicBool::new(false),
                 wake: WaitQueue::new(),

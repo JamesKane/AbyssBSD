@@ -7,6 +7,7 @@ use std::vec::Vec;
 
 use crate::domain::{AUDIO, State, Watch};
 use crate::gpr::{self, Calls, Error};
+use crate::graph::{Graph, Module};
 use crate::memory::{self, DspAddress};
 use crate::qrtr::{self, Address};
 use crate::resource::{Block, Clock, Resource};
@@ -300,4 +301,108 @@ fn a_plain_result_is_an_answer() {
         assert!(c.packet(&gpr::parse(&p).unwrap()));
         assert_eq!(c.end(t), want);
     }
+}
+
+/// Two modules after one of another graph, word by word.
+#[test]
+fn a_graph_is_described() {
+    const MODULES: [Module; 2] = [
+        Module {
+            kind: 0x0700_1015,
+            number: 0x6111,
+            inputs: 1,
+            outputs: 1,
+        },
+        Module {
+            kind: 0x0700_1023,
+            number: 0x6112,
+            inputs: 1,
+            outputs: 0,
+        },
+    ];
+    let g = Graph {
+        number: 0x4011,
+        direction: 1,
+        container: 3,
+        stack: 8192,
+        modules: &MODULES,
+    };
+    let graphs = [
+        1,
+        0x4011,
+        3,
+        0x0800_100e,
+        4,
+        2,
+        0x0800_100f,
+        4,
+        1,
+        0x0800_1010,
+        4,
+        1,
+    ];
+    let containers = [
+        1,
+        0x4011,
+        4,
+        0x0800_1011,
+        8,
+        1,
+        3,
+        0x0800_1012,
+        4,
+        1,
+        0x0800_1013,
+        4,
+        8192,
+        0x0800_1014,
+        4,
+        2,
+    ];
+    let modules = [
+        1,
+        0x4011,
+        0x4011,
+        2,
+        0x0700_1015,
+        0x6111,
+        0x0700_1023,
+        0x6112,
+    ];
+    let ports = 0x0800_1015;
+    let properties = [2, 0x6111, 1, ports, 8, 1, 1, 0x6112, 1, ports, 8, 1, 0, 0];
+    let connections = [2, 0x6006, 1, 0x6111, 2, 0x6111, 1, 0x6112, 2, 0];
+    let mut want = vec![0, 0, 0, 5 * 16 + 4 * (12 + 16 + 8 + 14 + 10)];
+    want.extend([1, 0x0800_1001, 48, 0]);
+    want.extend(graphs);
+    want.extend([1, 0x0800_1000, 64, 0]);
+    want.extend(containers);
+    want.extend([1, 0x0800_1002, 32, 0]);
+    want.extend(modules);
+    want.extend([1, 0x0800_1003, 56, 0]);
+    want.extend(properties);
+    want.extend([1, 0x0800_1004, 40, 0]);
+    want.extend(connections);
+    assert_eq!(g.open(Some(0x6006)), bytes(&want));
+    let itself = bytes(&[0, 0, 0, 24, 1, 0x0800_1005, 8, 0, 1, 0x4011]);
+    assert_eq!(g.itself(), itself);
+}
+
+#[test]
+fn a_block_of_sound_is_named() {
+    let at = DspAddress::new(0x1000, 0xc01).unwrap();
+    let want = [0x1000, 1, 0x77, 960, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(memory::play(at, 0x77, 960), bytes(&want));
+    let played = |opcode, words: &[u32]| memory::played(opcode, &bytes(words));
+    let done = 0x0500_1004;
+    assert_eq!(
+        played(done, &[0x1000, 1, 0x77, 0, 0, 0, 0, 0]),
+        Some(Ok(()))
+    );
+    let refused = Some(Err(Error::Refused(1)));
+    assert_eq!(played(done, &[0x1000, 1, 0x77, 1, 0, 0, 0, 0]), refused);
+    assert_eq!(played(done, &[]), Some(Err(Error::Malformed)));
+    assert_eq!(played(gpr::RESULT, &[memory::PLAY, 1]), refused);
+    assert_eq!(played(gpr::RESULT, &[memory::PLAY, 0]), None);
+    assert_eq!(played(0x0200_1006, &[memory::PLAY]), None);
 }

@@ -50,6 +50,8 @@ pub enum Trouble {
     Stuck,
     /// The device did not answer a read.
     NoAnswer,
+    /// A register of the device does not keep what is written: its address, and what it holds.
+    NotKept(u16, u8),
 }
 
 /// 19.2 MHz, the rate of every clock.
@@ -88,6 +90,43 @@ const CLOCKS: [(Block, usize, u32, u32); 19] = [
     (Block::Playback, 0x108, 2, 0),
     (Block::Recording, 0x08, 2, 0),
     (Block::Voice, 0x08, 2, 0),
+];
+
+/// The way of 48 kHz stereo through the playback block to the headphones' ports: a register, its
+/// value when on, and its value when off. The digital volume is left alone, at 0 dB.
+const PATHS: [(usize, u32, u32); 30] = [
+    (0x028, 0x80, 0x00),
+    (0x03c, 0x80, 0x00),
+    (0x07c, 0x08, 0x00),
+    (0x08c, 0x08, 0x00),
+    (0x200, 0x01, 0x00),
+    (0x208, 0x00, 0x02),
+    (0x21c, 0x00, 0x01),
+    (0x220, 0xc0, 0x00),
+    (0x81c, 0x08, 0x28),
+    (0x85c, 0x08, 0x28),
+    (0xa2c, 0x50, 0x00),
+    (0xaac, 0x50, 0x00),
+    // Left is the first channel the DSP sends, right the second.
+    (0x180, 0x05, 0x00),
+    (0x188, 0x06, 0x00),
+    (0x404, 0x4c, 0x00),
+    (0x408, 0x65, 0x64),
+    (0x410, 0x03, 0x00),
+    (0x424, 0x0c, 0x08),
+    (0x42c, 0x14, 0x00),
+    (0x434, 0x02, 0x00),
+    (0x440, 0x09, 0x08),
+    (0x484, 0x4c, 0x00),
+    (0x488, 0x65, 0x64),
+    (0x490, 0x03, 0x00),
+    (0x4a4, 0x0c, 0x08),
+    (0x4ac, 0x14, 0x00),
+    (0x4b4, 0x02, 0x00),
+    (0x4c0, 0x09, 0x08),
+    // Their clocks, at 48 kHz.
+    (0x400, 0x24, 0x04),
+    (0x480, 0x24, 0x04),
 ];
 
 /// The hardware before the DSP was asked for its power.
@@ -164,6 +203,22 @@ impl<I: Io> Powered<I> {
         }
         let v = self.read(block, at)?;
         Ok(done(v).then_some(v))
+    }
+
+    /// Opens the way through the playback block.
+    pub fn paths_on(&self) -> Result<(), Trouble> {
+        for (at, on, _) in PATHS {
+            self.write(Block::Playback, at, on)?;
+        }
+        Ok(())
+    }
+
+    /// Closes it, in the reverse order.
+    pub fn paths_off(&self) -> Result<(), Trouble> {
+        for (at, _, off) in PATHS.into_iter().rev() {
+            self.write(Block::Playback, at, off)?;
+        }
+        Ok(())
     }
 
     /// Starts the clocks of the blocks, and those of the links, for the first time.

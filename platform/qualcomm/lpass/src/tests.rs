@@ -7,10 +7,16 @@ use std::collections::{BTreeMap, VecDeque};
 use std::vec;
 use std::vec::Vec;
 
-use qcom_spf::gpr::Error;
+use qcom_spf::gpr::{self, Error};
+use qcom_spf::graph;
 use qcom_spf::resource::{self, Clock, Resource};
 
 use crate::blocks::{Block, Io, Powered, SUPPLIES, Trouble, Unpowered};
+use crate::chip::Chip;
+use crate::playback::{
+    BLOCK_BYTES, BLOCKS as SOUND, Failure, Playback, Returned, STREAM_PORT, Service,
+};
+use crate::route;
 use crate::soundwire::{Link, PLAYBACK, RECORDING};
 
 const RX_ID: [u8; 6] = [0x24, 0x02, 0x17, 0x01, 0x0d, 0x00];
@@ -37,6 +43,12 @@ struct Model {
     /// The device does not answer at all.
     mute: Cell<bool>,
     no_chip: Cell<bool>,
+    /// The devices' registers, but for their identities.
+    device: RefCell<BTreeMap<(Block, u16), u8>>,
+    /// The bank of the playback link's ports that is in use.
+    bank: Cell<usize>,
+    /// The chip keeps nothing that is written to it.
+    deaf: Cell<bool>,
     /// The DSP goes down after this many accesses.
     dies_after: Cell<Option<u32>>,
 }
@@ -88,6 +100,8 @@ impl Io for &Model {
         match at {
             0x0 => 0x0106_0000,
             0x14 => u32::from(self.runs(b)),
+            // The broadcast was done.
+            0x200 => 0x400,
             0x100 => 8 << 10 | 8 << 15,
             0x30c => {
                 let wires = self.wires.borrow();
@@ -122,6 +136,16 @@ impl Io for &Model {
             let w = wires.entry(link).or_default();
             w.pulsed = self.reg(b, at) & 2 != 0 && v & 2 == 0;
         }
+        if at == 0x300 {
+            assert!(v & 0xffff < 0x8000);
+            let (to, value) = (u16::try_from(v & 0xffff).unwrap(), v.to_le_bytes()[3]);
+            match v >> 20 & 0xf {
+                1 => self.told(b, to, value),
+                15 => self.switched(b, to, value),
+                other => panic!("device {other}"),
+            }
+            return;
+        }
         if at == 0x304 && matches!(b, Block::PlaybackLink | Block::RecordingLink) {
             let id = if b == Block::PlaybackLink {
                 RX_ID
@@ -130,7 +154,9 @@ impl Io for &Model {
             };
             assert_eq!(v >> 20, 0x011, "one byte, of device 1");
             let from = usize::try_from(v & 0xffff).unwrap();
-            let byte = id[from - 0x50];
+            let own = u16::try_from(from).unwrap();
+            let kept = self.device.borrow().get(&(b, own)).copied();
+            let byte = kept.unwrap_or_else(|| *id.get(from.wrapping_sub(0x50)).unwrap_or(&0));
             let answer = v >> 16 << 8 & 0xf00 | u32::from(byte);
             let mut wires = self.wires.borrow_mut();
             let w = wires.entry(b).or_default();
@@ -154,6 +180,62 @@ impl Io for &Model {
 
     fn alive(&self) -> bool {
         self.dies_after.get() != Some(0)
+    }
+}
+
+impl Model {
+    fn of_chip(&self, at: u16) -> u8 {
+        let all = self.device.borrow();
+        all.get(&(Block::RecordingLink, at)).copied().unwrap_or(0)
+    }
+
+    /// Whether samples get from the playback block to the chip.
+    fn flows(&self) -> bool {
+        let bank = self.bank.get();
+        let ports = [(1, 3), (2, 1), (4, 1)];
+        let both = ports.iter().all(|&(n, channels): &(u16, u8)| {
+            let own = 0x100 * n + 0x20 + if bank == 0 { 0 } else { 0x10 };
+            let all = self.device.borrow();
+            let device = all.get(&(Block::PlaybackLink, own)).copied();
+            let at = 0x1124 + 0x100 * usize::from(n - 1) + 0x40 * bank;
+            let controller = self.reg(Block::PlaybackLink, at).to_le_bytes()[3];
+            device == Some(channels) && controller == channels
+        });
+        both && self.paths()
+    }
+
+    fn paths(&self) -> bool {
+        [0x400, 0x480].map(|at| self.reg(Block::Playback, at)) == [0x24; 2]
+    }
+
+    /// A device got a value for its register.
+    fn told(&self, b: Block, at: u16, v: u8) {
+        if self.deaf.get() {
+            return;
+        }
+        if at >= 0x3000 {
+            assert_eq!(b, Block::RecordingLink, "the chip's registers are there");
+        }
+        if at == 0x3009 && v & 0xc0 == 0xc0 {
+            assert!(self.flows(), "the amplifiers came on with nothing to play");
+        }
+        self.device.borrow_mut().insert((b, at), v);
+    }
+
+    /// Every device was told to change over to another bank.
+    fn switched(&self, b: Block, at: u16, v: u8) {
+        assert_eq!((b, v), (Block::PlaybackLink, 0x0f));
+        let amplified = self.of_chip(0x3009) & 0xc0 != 0;
+        assert!(!amplified, "the samples ended under the amplifiers");
+        self.bank.set(match at {
+            0x60 => 0,
+            0x70 => 1,
+            _ => panic!("{at:#x}"),
+        });
+    }
+
+    fn quiet(&self) -> bool {
+        self.of_chip(0x3009) == 0 && !self.flows() && !self.paths()
     }
 }
 
@@ -306,4 +388,262 @@ fn nothing_is_touched_once_the_dsp_is_down() {
         }
     }
     assert!((100..1000).contains(&gone.len()), "{}", gone.len());
+}
+
+fn chip<'a, 'm>(hw: &'a Powered<&'m Model>) -> Result<Chip<'a, &'m Model>, Trouble> {
+    hw.start_clocks()?;
+    let registers = Link::start(hw, &RECORDING)?;
+    let samples = Link::start(hw, &PLAYBACK)?;
+    Chip::set_up(hw, registers, samples)
+}
+
+#[test]
+fn a_chip_that_keeps_nothing_is_noticed() {
+    let m = Model::default();
+    let hw = power(&m);
+    m.deaf.set(true);
+    assert_eq!(chip(&hw).unwrap_err(), Trouble::NotKept(0x301c, 0));
+    let m = Model::default();
+    let hw = power(&m);
+    chip(&hw).unwrap();
+    assert_eq!(m.of_chip(0x3014), 0x8d);
+    assert!(m.quiet());
+}
+
+/// The headphones come on and go off as often as wanted, and nothing stays on.
+#[test]
+fn the_headphones_go_on_and_off() {
+    let m = Model::default();
+    let hw = power(&m);
+    let chip = chip(&hw).unwrap();
+    for _ in 0..3 {
+        chip.headphones_on().unwrap();
+        assert!(m.flows());
+        assert_eq!(m.of_chip(0x3009), 0xf8);
+        // Port 1 for the controller: two channels, every fourth sample.
+        assert_eq!(m.reg(Block::PlaybackLink, 0x1124), 0x0300_0003);
+        assert_eq!(m.reg(Block::PlaybackLink, 0x1424), 0x0100_0107);
+        chip.headphones_off().unwrap();
+        assert!(m.quiet());
+    }
+}
+
+/// A DSP that takes only what is in order.
+struct Dsp<'m> {
+    m: &'m Model,
+    open: RefCell<Vec<u32>>,
+    running: RefCell<Vec<u32>>,
+    prepared: RefCell<Vec<u32>>,
+    level: Cell<Option<u32>>,
+    sent: RefCell<Vec<(u32, u32)>>,
+    /// Which command is not taken, and how it fails.
+    bad: Option<(usize, Error)>,
+    asked: Cell<usize>,
+}
+
+impl<'m> Dsp<'m> {
+    fn new(m: &'m Model) -> Self {
+        Self {
+            m,
+            open: RefCell::default(),
+            running: RefCell::default(),
+            prepared: RefCell::default(),
+            level: Cell::new(None),
+            sent: RefCell::default(),
+            bad: None,
+            asked: Cell::new(0),
+        }
+    }
+
+    fn empty(&self) -> bool {
+        self.open.borrow().is_empty() && self.running.borrow().is_empty()
+    }
+
+    /// What it sends when the block `token` was played.
+    fn back(&self, token: u32, status: u32) -> Vec<u8> {
+        let payload = [0, 1, 7, status, 0, 0, 0, 0];
+        let head = [
+            56 << 8 | 0x60,
+            0x0203,
+            0x6001,
+            STREAM_PORT,
+            token,
+            0x0500_1004,
+        ];
+        let words = [&head[..], &payload].concat();
+        words.iter().flat_map(|w: &u32| w.to_le_bytes()).collect()
+    }
+}
+
+fn words(p: &[u8]) -> Vec<u32> {
+    let w = p
+        .chunks(4)
+        .map(|c| u32::from_le_bytes(c.try_into().unwrap()));
+    w.collect()
+}
+
+impl Service for Dsp<'_> {
+    fn command(&self, from: u32, to: u32, opcode: u32, payload: &[u8]) -> Result<(), Error> {
+        let n = self.asked.replace(self.asked.get() + 1);
+        let w = words(payload);
+        assert_eq!((w[0], w[1], w[2]), (0, 0, 0), "in the message itself");
+        assert_eq!(w[3] as usize, payload.len() - 16);
+        let refused = self.bad.filter(|b| b.0 == n).map(|b| b.1);
+        if matches!(refused, Some(Error::Refused(_))) {
+            return Err(refused.unwrap());
+        }
+        let (mut open, mut running) = (self.open.borrow_mut(), self.running.borrow_mut());
+        let named = w[w.len() - 1];
+        match opcode {
+            graph::OPEN => {
+                if w[9] == 0x4011 {
+                    assert_eq!(*open, [0x4001], "it goes on from the other");
+                    let joined = [0x6006, 1, 0x6110, 2];
+                    assert!(w.windows(4).any(|c| c == joined));
+                }
+                open.push(w[9]);
+            }
+            graph::SET if w[5] == 0x0800_1035 => {
+                assert!(running.contains(&0x4001));
+                self.level.set(Some(w[8]));
+            }
+            graph::SET => {
+                assert!(open.contains(&if w[4] < 0x6100 { 0x4001 } else { 0x4011 }));
+                let own = w[4] == route::FIRST;
+                assert_eq!((from, to), if own { (STREAM_PORT, w[4]) } else { (1, 1) });
+            }
+            graph::PREPARE => {
+                assert!(open.contains(&named));
+                self.prepared.borrow_mut().push(named);
+            }
+            graph::START => {
+                assert!(self.prepared.borrow().contains(&named));
+                if named == 0x4011 {
+                    assert!(self.m.flows() && self.level.get().is_some());
+                }
+                running.push(named);
+            }
+            graph::STOP => running.retain(|g| *g != named),
+            graph::CLOSE => {
+                assert!(!running.contains(&named), "closed while it ran");
+                assert!(self.m.quiet() || self.m.dies_after.get() == Some(0));
+                open.retain(|g| *g != named);
+            }
+            other => panic!("{other:#x}"),
+        }
+        refused.map_or(Ok(()), Err)
+    }
+
+    fn play(&self, slot: u32, sound: &[u8], token: u32) -> Result<(), Error> {
+        assert_eq!(self.running.borrow().len(), 2);
+        assert!(slot < SOUND && sound.len() == BLOCK_BYTES as usize);
+        self.sent.borrow_mut().push((slot, token));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_stream_plays_and_ends() {
+    let m = Model::default();
+    let hw = power(&m);
+    let chip = chip(&hw).unwrap();
+    let (dsp, back) = (Dsp::new(&m), Returned::default());
+    let heard = |p: Vec<u8>| back.packet(&gpr::parse(&p).unwrap());
+    let mut old = 0;
+    for stream in 1..4 {
+        dsp.sent.borrow_mut().clear();
+        let mut p = Playback::start(&dsp, &chip, &back, stream, 50, |b| b.fill(1)).unwrap();
+        // 30 dB down.
+        assert_eq!(dsp.level.get(), Some(259));
+        let sent = dsp.sent.borrow().clone();
+        assert!(sent.iter().map(|s| s.0).eq(0..8));
+        assert!(!heard(dsp.back(old, 0)), "the stream before's");
+        for s in &sent[..3] {
+            assert!(heard(dsp.back(s.1, 0)));
+        }
+        assert!(back.any());
+        assert_eq!(p.refill(|b| b.fill(2)), Ok(3));
+        assert!(!back.any());
+        let more: Vec<u32> = dsp.sent.borrow()[8..].iter().map(|s| s.0).collect();
+        assert_eq!((more, p.dry, p.blocks), (vec![0, 1, 2], 0, 11));
+        for s in &dsp.sent.borrow()[3..] {
+            assert!(heard(dsp.back(s.1, 0)));
+        }
+        assert_eq!((p.refill(|_| ()), p.dry), (Ok(8), 1));
+        p.volume(0).unwrap();
+        assert_eq!(dsp.level.get(), Some(0));
+        old = dsp.sent.borrow()[11].1;
+        heard(dsp.back(old, 3));
+        let e = Failure::Dsp("a block", Error::Refused(3));
+        assert_eq!(p.refill(|_| ()), Err(e));
+        p.stop().unwrap();
+        assert!(dsp.empty() && m.quiet());
+    }
+}
+
+/// Whichever command fails, all that was begun is ended, and the failure told.
+#[test]
+fn a_start_that_fails_leaves_nothing_on() {
+    for how in [Error::Refused(5), Error::Timeout] {
+        let mut failures = 0;
+        for n in 0..100 {
+            let m = Model::default();
+            let hw = power(&m);
+            let chip = chip(&hw).unwrap();
+            let mut dsp = Dsp::new(&m);
+            dsp.bad = Some((n, how));
+            let back = Returned::default();
+            let r = Playback::start(&dsp, &chip, &back, 1, 50, |_| ());
+            let Err(e) = r else { break };
+            assert!(matches!(e, Failure::Dsp(_, h) if h == how), "{n}: {e:?}");
+            assert!(dsp.empty() && m.quiet(), "{n}: {e:?}");
+            failures += 1;
+        }
+        // Two to open; settings for five modules and for three; two to prepare, two
+        // to start, and the volume.
+        assert_eq!(failures, 15);
+    }
+}
+
+/// The DSP goes down with the power, anywhere in a stream: every register is left alone from then.
+#[test]
+fn playing_ends_with_the_dsp() {
+    let mut gone = 0;
+    for n in 0..1000 {
+        let m = Model::default();
+        let hw = power(&m);
+        let chip = chip(&hw).unwrap();
+        let (dsp, back) = (Dsp::new(&m), Returned::default());
+        m.dies_after.set(Some(n));
+        let r = Playback::start(&dsp, &chip, &back, 1, 50, |_| ()).and_then(Playback::stop);
+        match r {
+            Err(Failure::Hardware(_, Trouble::Gone)) => gone += 1,
+            other => {
+                assert_eq!(other, Ok(()));
+                break;
+            }
+        }
+    }
+    assert!((200..1000).contains(&gone), "{gone}");
+}
+
+/// The formats, written out from Qualcomm's headers.
+#[test]
+fn the_modules_agree_on_the_format() {
+    let stream = route::STREAM.modules;
+    let first = &route::settings(&stream[0])[0];
+    let bytes: Vec<u8> = first.value.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let mut want = vec![1, 0, 0, 0, 0, 0x10, 0, 9, 18, 0, 0, 0];
+    want.extend(48_000u32.to_le_bytes());
+    want.extend([16, 0, 1, 1, 16, 0, 15, 0, 1, 0, 2, 0, 1, 2, 0, 0]);
+    assert_eq!((first.parameter, bytes), (0x0800_100c, want));
+    let second = &route::settings(&stream[1])[0];
+    let bytes: Vec<u8> = second.value.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let mut want = vec![1, 0, 0, 0, 0, 0x10, 0, 9, 18, 0, 0, 0];
+    want.extend([
+        16, 0, 1, 0, 16, 0, 15, 0, 1, 0, 1, 0, 0, 0, 2, 0, 1, 2, 0, 0,
+    ]);
+    assert_eq!((second.parameter, bytes), (0x0800_1008, want));
+    let level = |v| route::volume(v).value[0];
+    assert_eq!([level(100), level(0)], [0x2000, 0]);
 }

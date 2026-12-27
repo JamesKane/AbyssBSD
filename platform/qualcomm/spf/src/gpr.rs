@@ -47,8 +47,9 @@ pub enum Error {
 /// A packet that was received.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Packet<'a> {
-    /// The module it is from.
+    /// The module it is from, and whom of this side it is for.
     pub from: u32,
+    pub to: u32,
     pub token: u32,
     pub opcode: u32,
     pub payload: &'a [u8],
@@ -76,6 +77,7 @@ pub fn parse(p: &[u8]) -> Option<Packet<'_>> {
     }
     Some(Packet {
         from: word(p, 8)?,
+        to: word(p, 12)?,
         token: word(p, 16)?,
         opcode: word(p, 20)?,
         payload: p.get(header..size)?,
