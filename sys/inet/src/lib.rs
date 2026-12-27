@@ -806,7 +806,12 @@ impl Socket {
             self.rd.notify(0);
         }
         if sides & side::WR != 0 && spliced & splice::SND == 0 {
-            self.wr.notify(0);
+            if sides & side::RD != 0 && spliced & splice::RCV == 0 {
+                // The readers' side has signalled the owner.
+                self.wr.notify_quietly(0);
+            } else {
+                self.wr.notify(0);
+            }
         }
         if spliced != 0 {
             self.splice_wake();

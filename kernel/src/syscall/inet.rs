@@ -16,7 +16,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
-use abi::fcntl::{FREAD, FWRITE, O_NONBLOCK};
+use abi::fcntl::{FREAD, FWRITE, O_ASYNC, O_NONBLOCK};
 use abi::inet::{IPPROTO_IP, IPPROTO_IPV6, IPPROTO_TCP, IPPROTO_UDP, ip, ipv6, tcp};
 use abi::ktls::{TLS_ENABLE_V0_SIZE, TlsEnable};
 use abi::socket::{
@@ -72,7 +72,8 @@ fn install(
             O_NONBLOCK
         } else {
             0
-        };
+        }
+        | flags & O_ASYNC;
     let fdf = FdFlags {
         cloexec: flags & SOCK_CLOEXEC != 0,
         clofork: flags & SOCK_CLOFORK != 0,
@@ -165,6 +166,9 @@ pub(super) fn accept(
     let mut nflags = flags & (SOCK_CLOEXEC | SOCK_CLOFORK);
     if (inherit && nonblock(f)) || flags & SOCK_NONBLOCK != 0 {
         nflags |= SOCK_NONBLOCK;
+    }
+    if inherit {
+        nflags |= super::socket::inherit_sigio(f, &so.rd, &new.rd, &new.wr);
     }
     let peer = new.peername().map_or_else(|_| Vec::new(), |sa| sa.encode());
     let caps = process()?

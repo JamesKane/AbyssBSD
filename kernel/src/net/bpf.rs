@@ -29,9 +29,9 @@ use net::{Family, Vnet};
 use sched::{Sleepable, WaitQueue};
 use vfs::{CharDevice, Uio};
 
-use crate::signal::sigio::Sigio;
 use crate::softclock::Callout;
 use crate::uaccess;
+use event::Sigio;
 
 /// `TIOCSPGRP`, `TIOCGPGRP`: the old owner requests.
 const TIOCSPGRP: u32 = 0x8004_7476;
@@ -61,7 +61,7 @@ impl Waker {
         self.wq.wake_all();
         self.notify.notify(0);
         if self.async_on.load(Ordering::Acquire) {
-            self.sigio.signal_with(self.sig.load(Ordering::Relaxed));
+            self.sigio.signal(self.sig.load(Ordering::Relaxed), false);
         }
     }
 }

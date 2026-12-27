@@ -462,3 +462,93 @@ fn notifications_race_scans() {
     assert_eq!(q.knotes(), 0);
     assert!(t.objs.iter().all(|o| o.notify.knotes() == 0));
 }
+
+/// An owner that counts its signals.
+struct Counted(AtomicUsize);
+
+impl crate::sigio::Owner for Counted {
+    fn id(&self) -> i32 {
+        7
+    }
+    fn group(&self) -> i32 {
+        3
+    }
+    fn signal(&self, sig: u32, _ctty: bool) {
+        self.0.fetch_add(sig as usize, Ordering::SeqCst);
+    }
+}
+
+static COUNTED: Counted = Counted(AtomicUsize::new(0));
+
+struct Handle;
+
+impl crate::sigio::Owner for Handle {
+    fn id(&self) -> i32 {
+        COUNTED.id()
+    }
+    fn group(&self) -> i32 {
+        COUNTED.group()
+    }
+    fn signal(&self, sig: u32, ctty: bool) {
+        COUNTED.signal(sig, ctty);
+    }
+}
+
+struct Table7;
+
+impl crate::sigio::Owners for Table7 {
+    fn find(&self, id: i32) -> Result<Arc<dyn crate::sigio::Owner>, Errno> {
+        if id == 7 {
+            Ok(Arc::new(Handle))
+        } else {
+            Err(Errno::ESRCH)
+        }
+    }
+    fn caller(&self) -> Option<Arc<dyn crate::sigio::Owner>> {
+        None
+    }
+}
+
+#[test]
+fn an_owner_is_signalled_from_both_sides_while_it_asks() {
+    use abi::ioctl::{FIOASYNC, FIOGETOWN, FIOSETOWN};
+    use abi::signal::{SIGIO, SIGURG};
+    crate::sigio::set_owners(&Table7);
+    let (rd, wr) = (Notify::new(), Notify::new());
+    let old = Some((1, 2));
+    let ask = |req, v: i32| {
+        let mut b = v.to_ne_bytes();
+        let r = rd.sigio_ioctl(Some(&wr), req, &mut b, old);
+        r.map(|r| r.map(|()| i32::from_ne_bytes(b)))
+    };
+    let sent = || COUNTED.0.swap(0, Ordering::SeqCst);
+    assert_eq!(ask(3, 0), None, "another request is not its business");
+    assert_eq!(ask(FIOGETOWN, 1), Some(Ok(0)));
+    assert!(rd.sigio().is_none(), "asking made nothing");
+    assert_eq!(ask(FIOSETOWN, 7), Some(Ok(7)));
+    rd.notify(0);
+    assert_eq!(sent(), 0, "an owner alone hears nothing");
+    assert!(!rd.is_armed());
+    rd.urgent();
+    assert_eq!(sent(), SIGURG as usize);
+    assert_eq!(ask(FIOASYNC, 1), Some(Ok(1)));
+    assert!(rd.is_armed() && wr.is_armed());
+    rd.notify(0);
+    wr.notify(0);
+    assert_eq!(sent(), 2 * SIGIO as usize);
+    rd.knote(0);
+    assert_eq!(sent(), 0, "a note is not news");
+    rd.clear();
+    assert!(rd.is_armed(), "an owner stays");
+    assert_eq!(ask(2, 0), Some(Ok(-7)), "the older name negates");
+    assert_eq!(ask(1, -7), Some(Ok(-7)));
+    assert_eq!(ask(FIOGETOWN, 0), Some(Ok(7)));
+    assert_eq!(ask(FIOSETOWN, 8), Some(Err(Errno::ESRCH)));
+    assert_eq!(
+        ask(FIOGETOWN, 9),
+        Some(Ok(0)),
+        "and the owner before is gone"
+    );
+    assert_eq!(ask(FIOASYNC, 0), Some(Ok(0)));
+    assert!(!rd.is_armed() && !wr.is_armed());
+}

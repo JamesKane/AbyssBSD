@@ -286,6 +286,10 @@ pub(crate) enum FileKind {
     SyncObj(Arc<drm::SyncObj>),
 }
 
+/// `SIOCSPGRP` and `SIOCGPGRP`, the older names for a socket's owner (`soo_ioctl`).
+pub(crate) const SOCKET_OWNER: event::sigio::OldNames =
+    Some((abi::net::sio::SIOCSPGRP, abi::net::sio::SIOCGPGRP));
+
 /// An open file.
 pub(crate) struct File {
     kind: FileKind,
@@ -998,8 +1002,16 @@ impl File {
             }
             FileKind::Inet(so) => crate::net::ioctl::soioctl(&so.so, req, arg),
             FileKind::Netlink(nl) => nl.ioctl(req, arg),
+            FileKind::Socket(so)
+                if let Some(r) = so
+                    .so
+                    .rd
+                    .sigio_ioctl(Some(&so.so.wr), req, arg, SOCKET_OWNER) =>
+            {
+                r.map(|()| 0)
+            }
             FileKind::Socket(so) => match req {
-                FIONBIO | FIOASYNC => Ok(0),
+                FIONBIO => Ok(0),
                 FIONREAD => {
                     put(arg, so.so.nread());
                     Ok(0)
@@ -1056,6 +1068,7 @@ impl File {
                 FIONBIO | FIOASYNC => Ok(0),
                 _ => drm::sync_file::ioctl(f, s, req, arg),
             },
+            FileKind::Fifo(f) if let Some(r) = f.sigio_ioctl(req, arg) => r.map(|()| 0),
             FileKind::Fifo(f) => match req {
                 // `pipe_ioctl`: nothing to read through an end not open
                 // for reading.
@@ -1068,9 +1081,10 @@ impl File {
                     put(arg, n);
                     Ok(0)
                 }
-                FIONBIO | FIOASYNC => Ok(0),
+                FIONBIO => Ok(0),
                 _ => Err(Errno::ENOTTY),
             },
+            FileKind::Pipe(p) if let Some(r) = p.sigio_ioctl(req, arg) => r.map(|()| 0),
             FileKind::Pipe(p) => match req {
                 FIONREAD => {
                     put(arg, p.readable());

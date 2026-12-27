@@ -288,6 +288,10 @@ struct Channel {
     notify: ChannelNotify,
 }
 
+/// The older names for a pipe's owner.
+pub(super) const PIPE_OWNER: event::sigio::OldNames =
+    Some((abi::ioctl::TIOCSPGRP, abi::ioctl::TIOCGPGRP));
+
 /// A channel's `Notify`: its own, in the pipe (FreeBSD's `pipe_sel` lies
 /// in `struct pipe`), so a `poll` over many pipes touches no object but
 /// the pipes; or a FIFO's, which its vnode shares.
@@ -838,6 +842,11 @@ impl End {
     /// Its pipe, which a FIFO's filters read.
     pub(crate) fn pipe(&self) -> &Arc<Pipe> {
         &self.pipe
+    }
+
+    /// Whom the end signals (`pipe_ioctl`): it hears of what it reads from, as `poll` does.
+    pub(crate) fn sigio_ioctl(&self, req: u32, arg: &mut [u8]) -> Option<Result<(), Errno>> {
+        self.rx().notify.sigio_ioctl(None, req, arg, PIPE_OWNER)
     }
 
     /// `pipe_poll` for a file open with `fflags`: a poller is registered

@@ -30,7 +30,7 @@ use vfs::{CharDevice, Uio};
 
 use crate::cred::Priv;
 use crate::fs::devfs;
-use crate::signal::sigio::Sigio;
+use event::Sigio;
 
 /// `TIOCSPGRP`, `TIOCGPGRP`.
 const TIOCSPGRP: u32 = 0x8004_7476;
@@ -60,7 +60,7 @@ impl Waker {
         self.wq.wake_all();
         self.notify.notify(0);
         if self.tun.upgrade().is_some_and(|t| t.async_io()) {
-            self.sigio.signal();
+            self.sigio.signal(abi::signal::SIGIO, false);
         }
     }
 }

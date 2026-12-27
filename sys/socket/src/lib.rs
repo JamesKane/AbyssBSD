@@ -408,7 +408,7 @@ impl Socket {
     /// Wakes readers and writers (a change to state they wait on).
     fn wake(&self) {
         self.rd.notify(0);
-        self.wr.notify(0);
+        self.wr.notify_quietly(0);
     }
 
     // --- Naming ---
@@ -987,7 +987,7 @@ impl Socket {
         p.rcv.push_data(now);
         let left = p.rcv.stream_space();
         // `sorwakeup_locked`: only if something waits for it.
-        let wake = p.rcv.rd_wait;
+        let wake = p.rcv.rd_wait || peer.rd.is_armed();
         if wake && !peer.rd.is_armed() {
             p.rcv.rd_wait = false;
         }
@@ -1168,7 +1168,8 @@ impl Socket {
             out.control.clear();
         }
         if let Some(p) = peer {
-            p.wr.notify(0);
+            // No `SIGIO` for room (`uipc_wakeup_writer`).
+            p.wr.notify_quietly(0);
         }
         Ok(out)
     }

@@ -128,6 +128,21 @@ pub(crate) fn group(pgid: i32) -> Vec<Arc<Process>> {
     FAMILY.lock().members(pgid).cloned().collect()
 }
 
+/// The session process group `pgid` is in, and what lasts as long as the group.
+pub(crate) fn group_life(pgid: i32) -> Option<(i32, alloc::sync::Weak<()>)> {
+    let mut f = FAMILY.lock();
+    Some((f.session_of(pgid)?, f.group_life(pgid)?))
+}
+
+/// [`group`], if it still is the one `life` was taken of.
+pub(crate) fn group_living(pgid: i32, life: &alloc::sync::Weak<()>) -> Vec<Arc<Process>> {
+    let f = FAMILY.lock();
+    if life.strong_count() == 0 {
+        return Vec::new();
+    }
+    f.members(pgid).cloned().collect()
+}
+
 /// The session process group `pgid` is in, if there is such a group.
 pub(crate) fn session_of(pgid: i32) -> Option<i32> {
     FAMILY.lock().session_of(pgid)

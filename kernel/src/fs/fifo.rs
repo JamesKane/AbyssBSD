@@ -261,6 +261,12 @@ impl FifoFile {
         self.pipegen != self.fifo.wgen.load(Ordering::Acquire)
     }
 
+    /// Whom the FIFO signals (`pipe_ioctl`): both ends have the one pipe, and its owner.
+    pub(crate) fn sigio_ioctl(&self, req: u32, arg: &mut [u8]) -> Option<Result<(), Errno>> {
+        let owner = super::pipe::PIPE_OWNER;
+        self.fifo.notify.sigio_ioctl(None, req, arg, owner)
+    }
+
     /// `pipe_poll` for a named pipe open with `fflags`.
     pub(crate) fn poll(
         &self,

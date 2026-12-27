@@ -27,7 +27,6 @@ use abi::evdev::{
     BTN_MOUSE, BUS_VIRTUAL, EV_KEY, EV_REL, INPUT_PROP_POINTER, InputId, REL_HWHEEL, REL_WHEEL,
     REL_X, REL_Y,
 };
-use abi::ioctl::{FIOGETOWN, FIOSETOWN};
 use abi::mouse::*;
 use sched::{Sleepable, WaitQueue};
 use sync::{Once, SpinLock};
@@ -60,6 +59,8 @@ static STATE: SpinLock<State> = SpinLock::new(State {
     opens: 0,
 });
 static WAIT: WaitQueue = WaitQueue::new();
+/// `sysmouse_sigio` and `SM_ASYNC`: the device's, whoever has it open.
+static SIGIO: vfs::event::Sigio = vfs::event::Sigio::new();
 static EVDEV: Once<Option<Arc<evdev::Device>>> = Once::new();
 
 /// Makes `/dev/sysmouse` and its evdev device (`sysmouse_drvinit`), and
@@ -189,6 +190,7 @@ pub fn process_event(mi: &MouseInfo) {
         q.push_back(packet(x, y, z, buttons));
         drop(st);
         WAIT.wake_all();
+        SIGIO.io(false);
     }
 }
 
@@ -297,11 +299,12 @@ fn int(arg: &[u8]) -> i32 {
         .map_or(0, i32::from_ne_bytes)
 }
 
-/// `sysmouse_ioctl`. `FIONBIO` and `FIOASYNC` are the file's.
+/// `sysmouse_ioctl`. `FIONBIO` is the file's.
 fn ioctl(req: u32, arg: &mut [u8]) -> Result<(), Errno> {
+    if let Some(r) = SIGIO.ioctl(req, arg, None) {
+        return r;
+    }
     match req {
-        FIOSETOWN => {}
-        FIOGETOWN => put(arg, &0i32.to_ne_bytes()),
         MOUSE_GETHWINFO => {
             let hw = MouseHw {
                 buttons: 10,

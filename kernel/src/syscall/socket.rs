@@ -14,7 +14,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
-use abi::fcntl::{AT_FDCWD, FREAD, FWRITE, O_NONBLOCK};
+use abi::fcntl::{AT_FDCWD, FREAD, FWRITE, O_ASYNC, O_NONBLOCK};
 use abi::socket::{
     AF_UNIX, CMSG_HDR, MSG_CMSG_CLOEXEC, MSG_CMSG_CLOFORK, MSG_CTRUNC, MSG_TRUNC, Msghdr,
     SCM_BINTIME, SCM_CREDS, SCM_MONOTONIC, SCM_REALTIME, SCM_RIGHTS, SCM_TIMESTAMP, SHUT_RDWR,
@@ -76,7 +76,8 @@ fn install_caps(
             O_NONBLOCK
         } else {
             0
-        };
+        }
+        | flags & O_ASYNC;
     let fdf = FdFlags {
         cloexec: flags & SOCK_CLOEXEC != 0,
         clofork: flags & SOCK_CLOFORK != 0,
@@ -391,6 +392,27 @@ pub(super) fn put_name(sa: &[u8], name: u64, lenp: u64, real: bool) -> Result<()
         .map_err(|_| Errno::EFAULT)
 }
 
+/// What `accept` passes on of whom the listener `f` signals (`ACCEPT4_INHERIT`): the owner, named
+/// again by the caller, and `O_ASYNC`, which it returns for the new file. `rd` and `wr` are the
+/// new socket's.
+pub(super) fn inherit_sigio(
+    f: &File,
+    listener: &event::Notify,
+    rd: &event::Notify,
+    wr: &event::Notify,
+) -> u32 {
+    use abi::ioctl::{FIOASYNC, FIOSETOWN};
+    if let Some(owner) = listener.sigio().map(|s| s.get()).filter(|&o| o != 0) {
+        // One the caller may not name is not passed on.
+        let _ = rd.sigio_ioctl(Some(wr), FIOSETOWN, &mut owner.to_ne_bytes(), None);
+    }
+    let on = f.flags() & O_ASYNC;
+    if on != 0 {
+        let _ = rd.sigio_ioctl(Some(wr), FIOASYNC, &mut 1i32.to_ne_bytes(), None);
+    }
+    on
+}
+
 /// `accept(s, name, anamelen)` and `accept4(..., flags)` (`None`:
 /// `accept`, which the listener's non-blocking flag passes to).
 pub(super) fn accept4(
@@ -434,6 +456,9 @@ pub(super) fn accept4(
     let mut nflags = flags & (SOCK_CLOEXEC | SOCK_CLOFORK);
     if (inherit && nonblock(&f)) || flags & SOCK_NONBLOCK != 0 {
         nflags |= SOCK_NONBLOCK;
+    }
+    if inherit {
+        nflags |= inherit_sigio(&f, &so.rd, &new.rd, &new.wr);
     }
     let peer = new.peername().unwrap_or_else(|_| socket::noname());
     // The new descriptor has the listener's limits (`kern_accept4`).

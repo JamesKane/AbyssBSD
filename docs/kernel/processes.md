@@ -204,6 +204,14 @@ Each object's `Notify` holds the threads in `poll`/`select` on it and the attach
 calls `notify` with its own lock held; knote filters run then and only read state. Waiters re-collect
 after waking. This keeps the event layer a leaf of every object's lock order.
 
+It also holds whom the object signals, once a program has asked (`event::Sigio`: the owner `F_SETOWN`
+names, and `O_ASYNC`): a notification then sends `SIGIO` as well, after the lock. An object nobody has
+asked pays nothing, as the owner counts as one more waiter. `notify_quietly` is for the changes FreeBSD
+does not signal. The kernel supplies the owners (`kernel/src/signal/sigio.rs`): a process or a group,
+neither kept alive, so a later one of the same number is never signalled. Terminals, `/dev/sysmouse`,
+`bpf`, `tun` and the log devices hold a `Sigio` of their own and say when it sends; `hidraw` holds the
+one process that asked.
+
 ### 7.3 poll and select
 
 `poll`, `ppoll`, `select`, `pselect` collect state, register if nothing is ready, and sleep once;

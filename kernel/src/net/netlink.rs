@@ -297,8 +297,12 @@ impl NetlinkFile {
     }
 
     pub(crate) fn ioctl(&self, req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
+        let owner = crate::fs::file::SOCKET_OWNER;
+        if let Some(r) = self.nl.rd.sigio_ioctl(Some(&self.nl.wr), req, arg, owner) {
+            return r.map(|()| 0);
+        }
         match req {
-            abi::ioctl::FIONBIO | abi::ioctl::FIOASYNC => Ok(0),
+            abi::ioctl::FIONBIO => Ok(0),
             // `soo_ioctl`: all that waits to be read (`sbavail`), all
             // that waits to be processed, and the room left for more.
             abi::ioctl::FIONREAD | abi::ioctl::FIONWRITE | abi::ioctl::FIONSPACE => {

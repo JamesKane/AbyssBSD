@@ -34,12 +34,14 @@ extern crate std;
 
 mod kqueue;
 mod notify;
+pub mod sigio;
 #[cfg(test)]
 mod tests;
 mod user;
 
 pub use kqueue::{Filter, Ident, Knote, Kqueue, Note, Source};
 pub use notify::{Notify, Wake};
+pub use sigio::Sigio;
 pub use user::{KqueueFilter, UserFilter};
 
 /// `KQ_NEVENTS`: how many events a scan collects between copies out.

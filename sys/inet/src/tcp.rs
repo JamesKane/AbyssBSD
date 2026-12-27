@@ -162,6 +162,8 @@ pub(crate) struct Side {
     flow: u32,
     /// Readers or writers to wake once the lock goes.
     wake: bool,
+    /// Urgent data came: its owner to signal once the lock goes.
+    urgent: bool,
     /// Whole TLS records to open once the lock goes.
     tls: bool,
     /// Acknowledged send data, freed once the lock goes (`sbcut`'s
@@ -203,6 +205,7 @@ impl Tcb {
                 path: Path::default(),
                 flow: 0,
                 wake: false,
+                urgent: false,
                 tls: false,
                 freed: Chain::default(),
             },
@@ -369,6 +372,7 @@ impl Sock for View<'_> {
         self.side.oobmark = oobmark as usize;
         self.side.atmark = oobmark == 0;
         self.side.wake = true;
+        self.side.urgent = true;
     }
     fn oob_byte(&mut self, c: u8) {
         self.side.oob = Oob::Have(c);
@@ -832,6 +836,7 @@ struct Done {
     fate: Fate,
     deadline: Option<u64>,
     wake: bool,
+    urgent: bool,
     tls: bool,
     nofdref: bool,
     /// [`Side::freed`], dropped with this after the lock.
@@ -921,6 +926,7 @@ impl Socket {
                     tcb.tp.next_deadline()
                 },
                 wake: core::mem::take(&mut tcb.side.wake),
+                urgent: core::mem::take(&mut tcb.side.urgent),
                 tls: core::mem::take(&mut tcb.side.tls),
                 nofdref: tcb.side.nofdref,
                 _freed: core::mem::take(&mut tcb.side.freed),
@@ -939,6 +945,9 @@ impl Socket {
     fn finish(self: &Arc<Self>, d: Done) {
         if d.tls {
             crate::tls::enqueue(self);
+        }
+        if d.urgent {
+            self.rd.urgent();
         }
         if d.wake {
             self.wake_soon(crate::side::RD | crate::side::WR);
