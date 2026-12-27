@@ -31,8 +31,9 @@ PEER=${PERF_PEER:-192.168.0.14}	# p7's far end: the build server
 CLASSES=${PERF_CLASSES:-"big:0,1,10,11 mid:6,7,8,9 little:2,3,4,5 all:"}
 # One CPU of each cluster (a cluster shares its frequency), slowest top
 # level first. A write to dev.cpu.N.freq sets every cluster to its level
-# nearest the value on upstream FreeBSD and AbyssBSD (cpufreq_curr_sysctl),
-# but only N's cluster on the board's branch: writing each cluster's top
+# nearest the value on upstream FreeBSD (cpufreq_curr_sysctl), nearest the
+# same share of its top on AbyssBSD, and only N's cluster on the board's
+# branch: writing each cluster's top
 # level in this order, the fastest last, leaves every cluster at its top
 # either way.
 CLUSTERS="2 8 6 10 0"

@@ -114,7 +114,7 @@ The Radxa Dragon Q8B's own blocks:
 | Device | Driver | Evidence |
 |---|---|---|
 | Qualcomm TSENS temperature sensors (SC8280XP) | `tsens` | Radxa Dragon Q8B, 2026-12-26. Reads only; no cooling |
-| Qualcomm EPSS CPU frequency control (SC8280XP) | `epss` | Radxa Dragon Q8B, 2026-12-26, every step. Set with `dev.cpu.0.freq`; `powerd` does not suit two kinds of core |
+| Qualcomm EPSS CPU frequency control (SC8280XP) | `epss` | Radxa Dragon Q8B, 2026-12-26, every step. Set with `dev.cpu.0.freq`, by hand or by `powerd`; both groups of cores move together |
 | Qualcomm GENI I²C (SC8280XP) | `geniiic` | Radxa Dragon Q8B, 2026-12-26, with its clock chip only, at 400 kHz |
 | Qualcomm TLMM pins (SC8280XP) | `gpio` | Radxa Dragon Q8B, 2026-12-26: every pin read; the SD card slot uses one and its interrupt |
 | Qualcomm audio DSP start (SC8280XP) | `qcom_scm`, `qcom_adsp` | Radxa Dragon Q8B, 2026-12-26: started by hand and at boot, with Radxa's image in `/boot/firmware`, which is not shipped. No sound, USB-C services or crash recovery |

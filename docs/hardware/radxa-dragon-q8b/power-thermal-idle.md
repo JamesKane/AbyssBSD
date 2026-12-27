@@ -20,8 +20,13 @@ ACPI gives none of this (no `_CPC`, `_PSS`, `_TMP`), so all are native drivers w
 - Two cpufreq devices (under each domain's first core). FreeBSD's `cpufreq` set every device when one was set (flag
   domain-independent), and powerd must sum load per domain.
 - **AbyssBSD's driver is `epss`** (`platform/qualcomm/sc8280xp/epss`). At each step of both domains, a timed loop
-  measures the clock the table gives. Detaching gives the firmware's votes back. `powerd(8)` takes its levels from CPU 0, a
-  small core, so it would never run the big ones above 2400 MHz; it stays off.
+  measures the clock the table gives. Detaching gives the firmware's votes back. `powerd(8)` knows
+  only CPU 0, a small core; what it asks for there, the big cores get as the same share of their highest step, so the two
+  groups move together.
+- `powerd` (hiadaptive, its default without an AC line sensor) measured on AbyssBSD with the ADSP running: idle at 300/825 MHz,
+  the mean of all sensors 34.6 °C and the hottest 35.6, against 35.9 and 38.0 at the top steps. One busy core brings both
+  groups to the top within 0.5 s; back at the lowest 20 s after. Added time: 0.2 to 0.3 s on a job of 0.1 s, 0.15 to
+  0.25 s on one of 1 s, under 1% on one of 15 s or more.
 - The registers and tables are in `dumps/freebsd/qcpeek-out.txt`.
 - **Panic hazard:** `cpu_get_pcpu(dev)` reads the ivar from the parent; for the cpu device itself match
   `pcpu->pc_device`.
